@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>OmniDuplex</title><link rel="stylesheet" href="style.css"></head>
+<body><main><header><h1>OmniDuplex <small>VOICE LAB</small></h1><span id="status">Disconnected</span></header>
+<p>AURA · Full cascade · Turn-commit duplex</p>
+<section class="controls"><button id="connect">Connect microphone</button><button id="camera">Camera</button><button id="commit">Commit turn</button><button id="stop">Stop playback locally</button><button id="disconnect">Disconnect</button><label><input type="checkbox" id="auto" checked> Auto commit (energy VAD)</label></section>
+<section class="metrics"><article>Commit → text<strong id="ttft">—</strong></article><article>Commit → audio<strong id="ttfa">—</strong></article><article>Input RMS<strong id="rms">—</strong></article></section>
+<section><h2>Session settings</h2><label>Silence ms <input id="silence" type="number" value="600" min="200" max="3000"></label><label>RMS threshold <input id="threshold" type="number" step=".001" value=".015" min=".001" max="1"></label><label>Speaker <input id="speaker" value="Vivian"></label><label>Instructions <textarea id="prompt">You are AURA. Reply briefly in Chinese.</textarea></label><video id="video" autoplay muted playsinline></video></section>
+<section><h2>Conversation</h2><div id="conversation"></div></section>
+<section><h2>Protocol events</h2><button id="export">Export JSONL</button><pre id="events"></pre></section>
+<footer>Experimental client. Energy VAD is not semantic VAD. Local stop does not guarantee server cancellation. Metrics are browser-observed.</footer></main><script type="module" src="app.js"></script></body></html>
