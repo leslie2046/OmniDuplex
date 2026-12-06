@@ -1,0 +1,44 @@
+#!/bin/sh
+# Prepare before stopping v1; separate Compose project preserves the patched v1 container.
+set -eu
+cd "$(dirname "$0")/.."
+v2() { docker compose -p omniduplex-v2 -f docker-compose.v2.yml "$@"; }
+case "${1:-prepare}" in
+prepare)
+  v2 config --quiet
+  v2 pull
+  v2 run --rm --no-deps -T --entrypoint python aura - <<'PY'
+from huggingface_hub import snapshot_download, hf_hub_download
+import onnxruntime as ort
+from vllm_omni.engine.duplex.smart_turn import SMART_TURN_REPO_ID, SMART_TURN_FILENAME, SMART_TURN_REVISION
+from vllm_omni.engine.duplex.vad import SILERO_VAD_REPO_ID, SILERO_VAD_FILENAME, SILERO_VAD_REVISION
+from vllm_omni.model_executor.models.aura_omni.two_token_logits import AuraTwoTokenLogitsProcessor
+for repo in ("aurateam/AURA_2", "Qwen/Qwen3-ASR-1.7B", "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"):
+    print(snapshot_download(repo_id=repo), flush=True)
+for repo, name, rev in ((SMART_TURN_REPO_ID, SMART_TURN_FILENAME, SMART_TURN_REVISION),
+                        (SILERO_VAD_REPO_ID, SILERO_VAD_FILENAME, SILERO_VAD_REVISION)):
+    path = hf_hub_download(repo_id=repo, filename=name, revision=rev)
+    ort.InferenceSession(path, providers=["CPUExecutionProvider"])
+    print("ONNX OK:", path, flush=True)
+PY
+  ;;
+start)
+  v2 config --quiet
+  # Stop, never remove, the old services: they contain the local ASR fix.
+  docker compose stop webui aura
+  if ! v2 up -d --pull never; then
+    v2 stop || true
+    docker compose start aura webui
+    exit 1
+  fi
+  v2 ps
+  ;;
+rollback)
+  v2 stop
+  docker compose start aura webui
+  ;;
+logs)
+  v2 logs -f aura
+  ;;
+*) echo "Usage: sh scripts/aura-v2.sh {prepare|start|rollback|logs}" >&2; exit 2;;
+esac

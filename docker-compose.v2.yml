@@ -1,0 +1,39 @@
+services:
+  aura:
+    image: vllm/vllm-omni:nightly-ec4b3cb5021a84a44b9f28757136262b78b43d4f
+    ipc: host
+    restart: unless-stopped
+    environment:
+      HF_HOME: /root/.cache/huggingface
+      HF_ENDPOINT: ${HF_ENDPOINT:-https://huggingface.co}
+      VLLM_WORKER_MULTIPROC_METHOD: spawn
+    volumes:
+      - ${HF_CACHE:-./cache/huggingface}:/root/.cache/huggingface
+      - ./deploy/aura_omni_v2.yaml:/config/aura.yaml:ro
+    ports:
+      - "127.0.0.1:${AURA_PORT:-8092}:8092"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${GPU_ID:-0}"]
+              capabilities: [gpu]
+    entrypoint: ["vllm"]
+    command: ["serve", "aurateam/AURA_2", "--omni", "--deploy-config", "/config/aura.yaml", "--trust-remote-code", "--host", "0.0.0.0", "--port", "8092"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8092/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 600s
+  webui:
+    image: nginx:1.28-alpine
+    restart: unless-stopped
+    ports:
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8080}:80"
+    volumes:
+      - ./webui:/usr/share/nginx/html:ro
+      - ./deploy/nginx-v2.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - aura
