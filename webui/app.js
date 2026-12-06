@@ -8,7 +8,7 @@ function eventId(e){return e.response_id||e.response?.id||null;}
 function retire(id){if(id){muted.add(id);retired.add(id);}}
 function interruptPlayback(reason){
  const ids=new Set([...sources].map(m=>m.id));if(responseId)ids.add(responseId);
- for(const id of ids)retire(id);
+ for(const id of ids){retire(id);chatFinish(id,true);}
  stopLocal();awaitingResponse=true;responsePending=false;
  log("local",{type:"playback.interrupted",reason,response_ids:[...ids]});
 }
@@ -24,10 +24,68 @@ function currentEvent(e){const id=eventId(e);return !!id&&id===responseId&&!awai
 function flushAudio(){if(!pending.length)return;const pcm=new Int16Array(pending.reduce((n,a)=>n+a.length,0));let offset=0;for(const a of pending){pcm.set(a,offset);offset+=a.length;}const duration=pcm.length/16;endMs+=duration;send({type:"input_audio_buffer.append",audio:base64(new Uint8Array(pcm.buffer)),format:"pcm16",sample_rate_hz:16000,duration_ms:duration,audio_end_ms:endMs,...(smartTurn?{}:{is_speech:pendingSpeech}),video_frames:[frame()]},true);pending=[];pendingSpeech=false;}
 function log(direction,event){const copy={...event};for(const k of ["audio","video_frames"])if(copy[k])copy[k]="[media omitted]";if(/audio\.delta$/.test(copy.type||""))copy.delta="[audio omitted]";const item={time:new Date().toISOString(),direction,...copy};events.push(item);if(events.length>5000)events.shift();if($("diagnostics").open)renderEvents();}
 function send(event,record=true){if(ws?.readyState!==WebSocket.OPEN)return false;ws.send(JSON.stringify(event));if(record)log("out",event);return true;}
-function say(text){$("conversation").textContent+=text;$("conversation").scrollTop=$("conversation").scrollHeight;}
+let chatTurns=[], chatResponses=new Map(), chatInputs=new Map(), chatActive=null;
+function chatScroll(){const el=$("conversation");el.scrollTop=el.scrollHeight;}
+function chatNode(tag,cls,text){const el=document.createElement(tag);el.className=cls;if(text!==undefined)el.textContent=text;return el;}
+function chatInputId(e){return e?.item_id||e?.input_item_id||e?.item?.id||null;}
+function chatNewTurn(e={}){
+ const id=chatInputId(e);
+ if(id&&chatInputs.has(id))return chatInputs.get(id);
+ if(chatActive&&!chatActive.response&&!chatActive.finished)chatActive.finished=true;
+ const group=chatNode("div","chat-turn");
+ const user=chatNode("div","chat-message user-message");
+ const userBody=chatNode("div","chat-bubble user-bubble");
+ userBody.append(chatNode("div","chat-author","你 · ASR"));
+ const userText=chatNode("div","chat-text chat-placeholder","正在识别…");userBody.append(userText);user.append(userBody);
+ const answer=chatNode("div","chat-message assistant-message");answer.hidden=true;
+ const avatar=chatNode("span","chat-avatar","A");
+ const body=chatNode("div","chat-bubble assistant-bubble");
+ body.append(chatNode("div","chat-author","AURA"));
+ const assistantText=chatNode("div","chat-text","");const state=chatNode("div","chat-state","");body.append(assistantText,state);answer.append(avatar,body);
+ const note=chatNode("div","chat-note","");note.hidden=true;
+ group.append(user,answer,note);$("conversation").append(group);
+ const turn={group,userText,answer,assistantText,state,note,id,response:null,asr:"",hasAsr:false,finished:false,channel:null};chatTurns.push(turn);if(id)chatInputs.set(id,turn);chatActive=turn;chatScroll();return turn;
+}
+function chatBindResponse(e){
+ const id=eventId(e);if(!id)return;
+ if(chatResponses.has(id))return;
+ const turn=chatTurns.find(t=>!t.response&&!t.finished)||chatNewTurn();
+ turn.response=id;chatResponses.set(id,turn);
+}
+function chatASR(e){
+ const id=chatInputId(e);let turn=(id&&chatInputs.get(id))||(eventId(e)&&chatResponses.get(eventId(e)));
+ if(!turn)turn=chatTurns.find(t=>!t.hasAsr&&!t.finished)||chatActive||chatNewTurn(e);
+ if(id&&!chatInputs.has(id))chatInputs.set(id,turn);
+ const text=e.transcript??e.text??e.delta??"";
+ if(typeof text!=="string")return;
+ if(e.transcript!==undefined||e.text!==undefined||/completed|done|final/.test(e.type||""))turn.asr=text;else turn.asr+=text;
+ turn.hasAsr=Boolean(turn.asr)||/completed|done|final/.test(e.type||"");
+ turn.userText.textContent=turn.asr||"未识别到有效语音";turn.userText.classList.toggle("chat-placeholder",!turn.asr);chatScroll();
+}
+function chatDelta(e){
+ const turn=chatResponses.get(eventId(e));if(!turn)return;
+ const text=e.delta??e.text??"";if(typeof text!=="string"||!text)return;
+ const channel=/audio_transcript/.test(e.type)?"audio":"text";
+ // Prefer the first transcript channel; avoid duplicate mirrored text.
+ if(turn.channel&&turn.channel!==channel)return;turn.channel=channel;
+ turn.answer.hidden=false;turn.note.hidden=true;turn.assistantText.textContent+=text;turn.state.textContent="";chatScroll();
+}
+function chatListen(e){
+ const turn=chatResponses.get(eventId(e))||chatActive;if(!turn||turn.finished)return;
+ turn.finished=true;if(!turn.assistantText.textContent){turn.answer.hidden=true;turn.note.textContent="◌  保持聆听 · 未生成回复";turn.note.hidden=false;}chatScroll();
+}
+function chatFinish(id,interrupted=false){
+ const turn=chatResponses.get(id);if(!turn)return;
+ turn.finished=true;
+ if(interrupted){if(turn.assistantText.textContent){turn.state.textContent="已打断";}else if(!turn.note.hidden){return;}else{turn.note.textContent="回复已打断";turn.note.hidden=false;}}
+ else if(!turn.assistantText.textContent&&turn.note.hidden){turn.note.textContent="未生成文本回复";turn.note.hidden=false;}
+ chatScroll();
+}
+function chatReset(clear=false){chatTurns=[];chatResponses.clear();chatInputs.clear();chatActive=null;if(clear)$("conversation").replaceChildren();}
+function say(text){const msg=String(text).trim();if(!msg)return;const note=chatNode("div","chat-notice",msg);$("conversation").append(note);chatScroll();}
 function base64(bytes){let s="";for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(s);}
 function frame(){const v=$("video");const c=document.createElement("canvas");c.width=320;c.height=240;const g=c.getContext("2d");if(v.videoWidth)g.drawImage(v,0,0,320,240);else{g.fillStyle="#202020";g.fillRect(0,0,320,240);}return c.toDataURL("image/jpeg",.7).split(",")[1];}
-function commit(){if(smartTurn||!ready||!turnMs)return;if(!awaitingResponse)interruptPlayback("new_turn");flushAudio();commitAt=performance.now();ttft=ttfa=false;$("ttft").textContent=$("ttfa").textContent="—";send({type:"input_audio_buffer.commit",final:true,response_create:true});spoken=false;quiet=0;turnMs=0;speechMs=0;preRoll=[];setPhase("thinking");say("\n[Turn committed]\n");}
+function commit(){if(smartTurn||!ready||!turnMs)return;if(!awaitingResponse)interruptPlayback("new_turn");flushAudio();commitAt=performance.now();ttft=ttfa=false;$("ttft").textContent=$("ttfa").textContent="—";send({type:"input_audio_buffer.commit",final:true,response_create:true});spoken=false;quiet=0;turnMs=0;speechMs=0;preRoll=[];setPhase("thinking");chatNewTurn();}
 function capture(pcm){
  if(!ready)return;
  let sum=0;for(const v of pcm)sum+=(v/32768)**2;
@@ -65,15 +123,15 @@ function receive(e){
  log("in",e);const t=e.type||"";
  if(t==="session.created"){ready=true;$("status").textContent="Connected";syncControls();setPhase("listening");return;}
  if(smartTurn&&t==="input_audio_buffer.speech_started"){if(responsePending||sources.size)interruptPlayback("server_speech_started");setPhase("listening");return;}
- if(smartTurn&&t==="input_audio_buffer.committed"){if(responsePending||sources.size)interruptPlayback("server_commit");commitAt=performance.now();ttft=ttfa=false;$("ttft").textContent=$("ttfa").textContent="—";setPhase("thinking");say("\n[Smart Turn committed]\n");return;}
- if(t==="response.created"){if(beginResponse(e)){setPhase("thinking");say("\nAssistant: ");}return;}
- if(/input_audio_transcription|input_audio_transcript|asr\.transcript/.test(t)){say("\nASR: "+(e.transcript||e.text||e.delta||"")+"\n");return;}
+ if(smartTurn&&t==="input_audio_buffer.committed"){if(responsePending||sources.size)interruptPlayback("server_commit");commitAt=performance.now();ttft=ttfa=false;$("ttft").textContent=$("ttfa").textContent="—";setPhase("thinking");chatNewTurn(e);return;}
+ if(t==="response.created"){if(beginResponse(e)){setPhase("thinking");chatBindResponse(e);}return;}
+ if(/input_audio_transcription|input_audio_transcript|asr\.transcript/.test(t)){chatASR(e);return;}
  if(t==="error"){say("\nError: "+JSON.stringify(e.error||e)+"\n");if(["invalid_input_modality","semantic_vad_unavailable","server_vad_unavailable","invalid_turn_detection","turn_detection_unsupported"].includes(e.error?.code)||/semantic_vad|turn_detection/i.test(e.error?.message||""))disconnect();return;}
- if(t==="response.listen"||t==="response.model_listen"){if(!eventId(e)||currentEvent(e)){responsePending=false;if(!sources.size)setPhase("listening");say("\n[Listen]\n");}return;}
+ if(t==="response.listen"||t==="response.model_listen"){if(!eventId(e)||currentEvent(e)){responsePending=false;if(!sources.size)setPhase("listening");chatListen(e);}return;}
  if(!currentEvent(e))return;
- if(["response.output_text.delta","response.text.delta","response.output_audio_transcript.delta","response.audio_transcript.delta"].includes(t)){if(!ttft&&commitAt){$("ttft").textContent=Math.round(performance.now()-commitAt)+" ms";ttft=true;}say(e.delta||e.text||"");}
+ if(["response.output_text.delta","response.text.delta","response.output_audio_transcript.delta","response.audio_transcript.delta"].includes(t)){if(!ttft&&commitAt){$("ttft").textContent=Math.round(performance.now()-commitAt)+" ms";ttft=true;}chatDelta(e);}
  if(["response.output_audio.delta","response.audio.delta"].includes(t)){if(!ttfa&&commitAt){$("ttfa").textContent=Math.round(performance.now()-commitAt)+" ms";ttfa=true;}setPhase("speaking");audio(e);}
- if(t==="response.done"){responsePending=false;if(!sources.size)setPhase("listening");}
+ if(t==="response.done"){chatFinish(eventId(e));responsePending=false;if(!sources.size)setPhase("listening");}
 }
 function stopLocal(){
  if(responseId)retire(responseId);
@@ -84,7 +142,7 @@ function stopLocal(){
  sources.clear();nextPlay=now;responsePending=false;if(ready)setPhase("listening");
 }
 async function disconnect(){ready=false;sessionGeneration++;stopLocal();if(ws?.readyState===WebSocket.OPEN){send({type:"session.close"});ws.close();}else ws?.close();ws=null;mic?.getTracks().forEach(t=>t.stop());cam?.getTracks().forEach(t=>t.stop());mic=cam=null;$("video").srcObject=null;node?.disconnect();if(ctx&&ctx.state!=="closed")await ctx.close();ctx=null;$("status").textContent="Disconnected";$("connect").disabled=false;setPhase("idle");syncCamera();syncControls();}
-async function connect(){if(ws)return;smartTurn=$("turnMode").value!=="legacy";$("connect").disabled=true;try{if(!navigator.mediaDevices)throw Error("Use HTTPS or localhost for microphone access.");ctx=new AudioContext();await ctx.resume();mic=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});await ctx.audioWorklet.addModule("pcm-worklet.js");node=new AudioWorkletNode(ctx,"pcm-capture");node.port.onmessage=e=>capture(e.data);const gain=ctx.createGain();gain.gain.value=0;ctx.createMediaStreamSource(mic).connect(node).connect(gain).connect(ctx.destination);endMs=turnMs=quiet=lastFrame=commitAt=0;spoken=false;pending=[];pendingSpeech=false;preRoll=[];speechMs=0;muted.clear();retired.clear();playback.clear();responseId=null;nextPlay=0;awaitingResponse=false;responsePending=false;bargeMs=0;sessionGeneration++;const socket=new WebSocket((location.protocol==="https:"?"wss:":"ws:")+"//"+location.host+"/v1/realtime?duplex=1&model="+encodeURIComponent(model));ws=socket;$("status").textContent="Connecting";setPhase("connecting");syncControls();socket.onopen=()=>send({type:"session.update",session:{model,modalities:["text","audio"],input_audio_format:"pcm16",output_audio_format:"pcm16",sample_rate_hz:16000,audio:{input:{sample_rate_hz:16000},output:{sample_rate_hz:24000}},turn_detection:smartTurn?{type:"semantic_vad",eagerness:$("turnMode").value,create_response:true,interrupt_response:true}:null,instructions:$("prompt").value,extra_body:{auto_response:!smartTurn,aura_system_prompt:$("prompt").value,tts_task_type:"CustomVoice",tts_language:$("language").value,tts_speaker:$("speaker").value}}});socket.onmessage=e=>{if(ws===socket)try{receive(JSON.parse(e.data));}catch(err){say("\n"+err.message+"\n");}};socket.onclose=()=>{if(ws===socket)disconnect();};socket.onerror=()=>say("\nWebSocket error; check server health and logs.\n");}catch(e){say("\n"+e.message+"\n");await disconnect();}}
+async function connect(){if(ws)return;chatReset();smartTurn=$("turnMode").value!=="legacy";$("connect").disabled=true;try{if(!navigator.mediaDevices)throw Error("Use HTTPS or localhost for microphone access.");ctx=new AudioContext();await ctx.resume();mic=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});await ctx.audioWorklet.addModule("pcm-worklet.js");node=new AudioWorkletNode(ctx,"pcm-capture");node.port.onmessage=e=>capture(e.data);const gain=ctx.createGain();gain.gain.value=0;ctx.createMediaStreamSource(mic).connect(node).connect(gain).connect(ctx.destination);endMs=turnMs=quiet=lastFrame=commitAt=0;spoken=false;pending=[];pendingSpeech=false;preRoll=[];speechMs=0;muted.clear();retired.clear();playback.clear();responseId=null;nextPlay=0;awaitingResponse=false;responsePending=false;bargeMs=0;sessionGeneration++;const socket=new WebSocket((location.protocol==="https:"?"wss:":"ws:")+"//"+location.host+"/v1/realtime?duplex=1&model="+encodeURIComponent(model));ws=socket;$("status").textContent="Connecting";setPhase("connecting");syncControls();socket.onopen=()=>send({type:"session.update",session:{model,modalities:["text","audio"],input_audio_format:"pcm16",output_audio_format:"pcm16",sample_rate_hz:16000,audio:{input:{sample_rate_hz:16000},output:{sample_rate_hz:24000}},turn_detection:smartTurn?{type:"semantic_vad",eagerness:$("turnMode").value,create_response:true,interrupt_response:true}:null,instructions:$("prompt").value,extra_body:{auto_response:!smartTurn,aura_system_prompt:$("prompt").value,tts_task_type:"CustomVoice",tts_language:$("language").value,tts_speaker:$("speaker").value}}});socket.onmessage=e=>{if(ws===socket)try{receive(JSON.parse(e.data));}catch(err){say("\n"+err.message+"\n");}};socket.onclose=()=>{if(ws===socket)disconnect();};socket.onerror=()=>say("\nWebSocket error; check server health and logs.\n");}catch(e){say("\n"+e.message+"\n");await disconnect();}}
 $("connect").onclick=connect;$("disconnect").onclick=disconnect;$("commit").onclick=commit;$("stop").onclick=()=>interruptPlayback("manual_stop");$("camera").onclick=async()=>{try{if(cam){cam.getTracks().forEach(t=>t.stop());cam=null;$("video").srcObject=null;}else{cam=await navigator.mediaDevices.getUserMedia({video:{width:320,height:240}});$("video").srcObject=cam;}}catch(e){say("\nCamera: "+e.message+"\n");}finally{syncCamera();}};$("export").onclick=()=>{const a=document.createElement("a");const url=URL.createObjectURL(new Blob([events.map(e=>JSON.stringify(e)).join("\n")],{type:"application/x-ndjson"}));a.href=url;a.download="omni-events.jsonl";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 
 const voiceDescriptions={"Vivian":"普通话 · 清亮女声","Serena":"普通话 · 温柔女声","Uncle_Fu":"普通话 · 沉稳男声","Dylan":"北京话 · 青年男声","Eric":"四川话 · 活泼男声","Ryan":"英语 · 节奏感男声","Aiden":"英语 · 阳光男声","Ono_Anna":"日语 · 轻盈女声","Sohee":"韩语 · 温暖女声"};
@@ -96,7 +154,7 @@ function setPhase(phase){const states={idle:["准备就绪","开始一场对话"
 function updateMeter(rms){const energy=Math.min(1,Math.max(0,rms*5));$("level").style.width=energy*100+"%";document.querySelector(".stage").style.setProperty("--energy",energy);}
 function renderEvents(){$("events").textContent=events.slice(-80).map(e=>JSON.stringify(e)).join("\n");$("events").scrollTop=$("events").scrollHeight;}
 $("diagnostics").ontoggle=()=>{if($("diagnostics").open)renderEvents();};
-$("clear").onclick=()=>{$("conversation").textContent="";};
+$("clear").onclick=()=>chatReset(true);
 $("theme").onclick=()=>{const t=document.documentElement.dataset.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=t;preference("theme",t);};
 document.documentElement.dataset.theme=preference("theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");
 const savedVoice=preference("speaker");if(savedVoice&&voiceDescriptions[savedVoice])$("speaker").value=savedVoice;
