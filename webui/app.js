@@ -1,12 +1,12 @@
 import { requiresVideoInput, videoFields } from "./audio-input.js";
-import { interruptionConfig } from "./interruption-config.js";
+import { interruptionConfig } from "./interruption-config.js?v=2";
 import { buildSessionPrompt } from "./session-prompt.js";
 import { ResponseAudioQueue } from "./response-audio-queue.js";
 import {visionEligible} from "./vision-gate.js";
 import {ToolLoop} from "./tool-loop.js?v=console2";
 import {ClientRegistry} from "./client-tools.js?v=sse1";
 const $=id=>document.getElementById(id);
-let ws,ctx,mic,cam,node,ready=false,endMs=0,spoken=false,quiet=0,turnMs=0,commitAt=0,ttft=false,ttfa=false,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map();
+let ws,ctx,mic,cam,node,ready=false,endMs=0,spoken=false,quiet=0,turnMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map();
 const model="aurateam/AURA_2";
 let pending=[],pendingSpeech=false,preRoll=[],speechMs=0;
 let smartTurn=true;
@@ -76,6 +76,7 @@ const responseAudio=new ResponseAudioQueue(playAudio);
 
 function eventId(e){return e.response_id||e.response?.id||null;}
 function duckPlayback(id=null){
+ if(id===duckedResponse)return;
  if(duckedResponse) {
    const gain=outputGains.get(duckedResponse);
    if(gain)gain.gain.setTargetAtTime(1,ctx.currentTime,.015);
@@ -145,7 +146,7 @@ let chatTurns=[], chatResponses=new Map(), chatInputs=new Map(), chatActive=null
 function chatScroll(){const el=$("conversation");el.scrollTop=el.scrollHeight;}
 function chatNode(tag,cls,text){const el=document.createElement(tag);el.className=cls;if(text!==undefined)el.textContent=text;return el;}
 function chatInputId(e){return e?.item_id||e?.input_item_id||e?.item?.id||null;}
-function chatNewTurn(e={},visual=false){
+function chatNewTurn(e={},visual=false,receivedAt=performance.now()){
  const id=chatInputId(e);
  if(id&&chatInputs.has(id))return chatInputs.get(id);
  if(chatActive&&!chatActive.response&&!chatActive.finished)chatActive.finished=true;
@@ -160,9 +161,24 @@ function chatNewTurn(e={},visual=false){
  body.append(chatNode("div","chat-author","AURA"));
  const assistantText=chatNode("div","chat-text","");const state=chatNode("div","chat-state","");body.append(assistantText,state);answer.append(avatar,body);
  const note=chatNode("div","chat-note","");note.hidden=true;
- group.append(user,answer,note);$("conversation").append(group);
+ const latency=chatNode("div","chat-turn-latency");
+ latency.title="从语音转写完成、文字发送或视觉轮次提交，到收到第一个文本片段或音频包。";
+ const firstText=chatNode("span","chat-ttft","—");
+ const firstAudio=chatNode("span","chat-ttfa","—");
+ const textLabel=chatNode("span","","TTFT ");textLabel.append(firstText);
+ const audioLabel=chatNode("span","","TTFA ");audioLabel.append(firstAudio);
+ latency.append(textLabel,audioLabel);
+ group.append(user,answer,note,latency);$("conversation").append(group);
  if(visual)group.hidden=true;
- const turn={group,userText,answer,assistantText,state,note,id,response:null,asr:"",hasAsr:visual,visual,finished:false,channel:null,tools:[]};chatTurns.push(turn);updateTurnCount();if(id)chatInputs.set(id,turn);chatActive=turn;chatScroll();return turn;
+ const turn={group,userText,answer,assistantText,state,note,id,response:null,asr:"",hasAsr:visual,visual,finished:false,channel:null,tools:[],latency:{firstText,firstAudio,startedAt:visual?receivedAt:null,textAt:null,audioAt:null}};
+ chatTurns.push(turn);updateTurnCount();if(id)chatInputs.set(id,turn);chatActive=turn;renderTurnLatency(turn);chatScroll();return turn;
+}
+function renderTurnLatency(turn){
+ const {firstText,firstAudio,startedAt,textAt,audioAt}=turn.latency;
+ const format=at=>startedAt!==null&&at!==null&&at>=startedAt?Math.round(at-startedAt)+" ms":"—";
+ firstText.textContent=format(textAt);
+ firstAudio.textContent=format(audioAt);
+ if(turn===chatActive){$("ttft").textContent=firstText.textContent;$("ttfa").textContent=firstAudio.textContent;}
 }
 function chatBindResponse(e){
  const id=eventId(e);if(!id)return;
@@ -174,7 +190,7 @@ function chatBindResponse(e){
  if(v){v.phase="response";v.responseId=id;visionResponses.set(id,v);}
  turn.response=id;chatResponses.set(id,turn);if((typed&&!follow)||(follow&&textPending?.turn===follow)){textPending.response=id;const typed=textPending;clearTimeout(typed.timer);typed.timer=setTimeout(()=>failText("文字回复超时，请重新连接"),120000);}
 }
-function chatASR(e){
+function chatASR(e,receivedAt){
  const id=chatInputId(e);let turn=(id&&chatInputs.get(id))||(eventId(e)&&chatResponses.get(eventId(e)));
  if(!turn&&textPending)return;
  if(!turn)turn=chatTurns.find(t=>!t.hasAsr&&!t.finished)||chatActive||chatNewTurn(e);
@@ -182,17 +198,20 @@ function chatASR(e){
  if(id&&!chatInputs.has(id))chatInputs.set(id,turn);
  const text=e.transcript??e.text??e.delta??"";
  if(typeof text!=="string")return;
- if(turn.visual){if(!text.trim())return;turn.visual=false;turn.group.hidden=false;turn.userText.parentElement.querySelector(".chat-author").textContent="你 · ASR";const v=visionResponses.get(turn.response)||visionAwait;if(v)v.contested=true;}
- if(e.transcript!==undefined||e.text!==undefined||/completed|done|final/.test(e.type||""))turn.asr=text;else turn.asr+=text;
- turn.hasAsr=Boolean(turn.asr)||/completed|done|final/.test(e.type||"");
+ if(turn.visual){if(!text.trim())return;turn.visual=false;turn.latency.startedAt=null;turn.group.hidden=false;turn.userText.parentElement.querySelector(".chat-author").textContent="你 · ASR";const v=visionResponses.get(turn.response)||visionAwait;if(v)v.contested=true;renderTurnLatency(turn);}
+ const final=/completed|done|final/.test(e.type||"")||e.is_final===true||e.type==="asr.transcript";
+ if(final&&turn.latency.startedAt===null){turn.latency.startedAt=receivedAt;renderTurnLatency(turn);}
+ if(e.transcript!==undefined||e.text!==undefined||final)turn.asr=text;else turn.asr+=text;
+ turn.hasAsr=Boolean(turn.asr)||final;
  turn.userText.textContent=turn.asr||"未识别到有效语音";turn.userText.classList.toggle("chat-placeholder",!turn.asr);chatScroll();
 }
-function chatDelta(e){
+function chatDelta(e,receivedAt){
  const turn=chatResponses.get(eventId(e));if(!turn)return;
  const text=e.delta??e.text??"";if(typeof text!=="string"||!text)return;
  const channel=/audio_transcript/.test(e.type)?"audio":"text";
  // Prefer the first transcript channel; avoid duplicate mirrored text.
  if(turn.channel&&turn.channel!==channel)return;turn.channel=channel;
+ if(text.trim()&&turn.latency.textAt===null){turn.latency.textAt=receivedAt;renderTurnLatency(turn);}
  turn.group.hidden=false;turn.answer.hidden=false;turn.note.hidden=true;turn.assistantText.textContent+=text;turn.state.textContent="";chatScroll();
 }
 function chatListen(e){
@@ -206,7 +225,7 @@ function chatFinish(id,interrupted=false){
  else if(!turn.assistantText.textContent&&turn.note.hidden){turn.note.textContent="未生成文本回复";turn.note.hidden=false;}
  chatScroll();
 }
-function chatReset(clear=false){chatTurns=[];chatResponses.clear();chatInputs.clear();chatActive=null;if(clear){$("conversation").replaceChildren();toolCards.clear();}updateTurnCount();}
+function chatReset(clear=false){chatTurns=[];chatResponses.clear();chatInputs.clear();chatActive=null;$("ttft").textContent=$("ttfa").textContent="—";if(clear){$("conversation").replaceChildren();toolCards.clear();}updateTurnCount();}
 function say(text){const msg=String(text).trim();if(!msg)return;const note=chatNode("div","chat-notice",msg);$("conversation").append(note);chatScroll();}
 function base64(bytes){let s="";for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(s);}
 function captureFrame(){
@@ -216,7 +235,7 @@ function captureFrame(){
  canvas.getContext("2d").drawImage($("video"),0,0,canvas.width,canvas.height);
  return canvas.toDataURL("image/jpeg",.7).split(",")[1];
 }
-function commit(){if(smartTurn||!ready||!canSendAudio()||!turnMs)return;flushAudio();commitAt=performance.now();ttft=ttfa=false;$("ttft").textContent=$("ttfa").textContent="—";send({type:"input_audio_buffer.commit",final:true,response_create:true});spoken=false;quiet=0;turnMs=0;speechMs=0;preRoll=[];setPhase("thinking");chatNewTurn();}
+function commit(){if(smartTurn||!ready||!canSendAudio()||!turnMs)return;flushAudio();send({type:"input_audio_buffer.commit",final:true,response_create:true});spoken=false;quiet=0;turnMs=0;speechMs=0;preRoll=[];setPhase("thinking");chatNewTurn();}
 function capture(pcm){
  if(!ready||!sessionConfigured||!canSendAudio())return;
  let sum=0;for(const v of pcm)sum+=(v/32768)**2;
@@ -302,6 +321,7 @@ function playAudio(e){
  source.start(start);
 }
 function receive(e){
+ const receivedAt=performance.now();
  log("in",e);const t=e.type||"";
  if((t==="session.created"||t==="session.updated")&&e.session?.capabilities){
    videoRequired=requiresVideoInput(e.session.capabilities);
@@ -319,7 +339,7 @@ function receive(e){
      finishVision(eventId(e),"cancelled");
    }
    const reason=e.response?.status_details?.reason||t;
-   const acousticInterruption=reason==="interruption_instant";
+   const acousticInterruption=["interruption_instant","interruption_duration"].includes(reason);
    interruptPlayback(reason,acousticInterruption?null:eventId(e));
    return;
  }
@@ -332,17 +352,23 @@ function receive(e){
    if(!sources.size)setPhase("listening");
    return;
  }
+ if(t==="overlap.decision"&&interruptionMode==="semantic"&&voicePending&&e.action==="listen"){
+   const speech=e.metadata?.interruption_speech_detected;
+   if(speech===false)duckPlayback();
+   else if(speech===true&&!duckedResponse)startSoftInterruption();
+   return;
+ }
  if(smartTurn&&t==="input_audio_buffer.committed"){
    const v=visionAwait?.phase==="sent"?visionAwait:null;
    const visual=Boolean(v&&!v.contested&&!voicePending);
    voicePending=false;visionBuffered=false;lastVisionCommitAt=performance.now();
-   commitAt=performance.now();ttft=ttfa=false;$("ttft").textContent=$("ttfa").textContent="—";if(!sources.size)setPhase("thinking");
-   const turn=chatNewTurn(e,visual);
+   if(!sources.size)setPhase("thinking");
+   const turn=chatNewTurn(e,visual,receivedAt);
    if(v){v.phase="committed";v.turn=turn;if(!visual)log("local",{type:"vision.contested",event_id:v.eventId});}
    responsePending=true;return;
  }
  if(t==="response.created"){if(beginResponse(e)){if(!sources.size)setPhase("thinking");chatBindResponse(e);}return;}
- if(/input_audio_transcription|input_audio_transcript|asr\.transcript/.test(t)){chatASR(e);return;}
+ if(/input_audio_transcription|input_audio_transcript|asr\.transcript/.test(t)){chatASR(e,receivedAt);return;}
  if(t==="error"){duckPlayback();if(textPending&&(!textPending.response||e.error?.event_id===textPending.eventId||e.error?.event_id===textPending.createId))failText(e.error?.message||"文字请求失败");if(visionAwait&&(e.error?.event_id===visionAwait.eventId||e.event_id===visionAwait.eventId||e.error?.code==="input_audio_buffer_empty")){visionStats.errors++;visionAwait=null;renderVisionStats();visionStatus("视觉提交失败，请查看协议日志");}say("\nError: "+JSON.stringify(e.error||e)+"\n");if(["invalid_input_modality","semantic_vad_unavailable","server_vad_unavailable","invalid_turn_detection","turn_detection_unsupported"].includes(e.error?.code)||/semantic_vad|turn_detection/i.test(e.error?.message||""))disconnect();return;}
  if(t==="response.listen"||t==="response.model_listen"){
    const decision=e.response?.metadata;
@@ -359,8 +385,15 @@ function receive(e){
  }
  if(t==="response.done"){finishVision(eventId(e),e.response?.status||"completed");if(textPending?.response===eventId(e)&&!toolLoop.busy)finishText();}
  if(!currentEvent(e))return;
- if(["response.output_text.delta","response.text.delta","response.output_audio_transcript.delta","response.audio_transcript.delta"].includes(t)){const v=visionResponses.get(eventId(e));if(v&&e.delta)v.responded=true;if(!ttft&&commitAt){$("ttft").textContent=Math.round(performance.now()-commitAt)+" ms";ttft=true;}chatDelta(e);}
- if(["response.output_audio.delta","response.audio.delta"].includes(t)){const v=visionResponses.get(eventId(e));if(v)v.responded=true;lastPlaybackAt=performance.now();if(!ttfa&&commitAt){$("ttfa").textContent=Math.round(performance.now()-commitAt)+" ms";ttfa=true;}setPhase("speaking");responseAudio.append(eventId(e),e);}
+ if(["response.output_text.delta","response.text.delta","response.output_audio_transcript.delta","response.audio_transcript.delta"].includes(t)){const v=visionResponses.get(eventId(e));if(v&&e.delta)v.responded=true;chatDelta(e,receivedAt);}
+ if(["response.output_audio.delta","response.audio.delta"].includes(t)){
+   const id=eventId(e),v=visionResponses.get(id),turn=chatResponses.get(id);
+   if(v)v.responded=true;
+   lastPlaybackAt=receivedAt;
+   const audio=e.delta||e.audio;
+   if(turn&&typeof audio==="string"&&audio&&turn.latency.audioAt===null){turn.latency.audioAt=receivedAt;renderTurnLatency(turn);}
+   setPhase("speaking");responseAudio.append(id,e);
+ }
  if(t==="response.done"){
    const id=eventId(e);
    if(!toolLoop.busy)chatFinish(id);
@@ -419,12 +452,12 @@ async function connect(){
    const gain=ctx.createGain();
    gain.gain.value=0;
    ctx.createMediaStreamSource(mic).connect(node).connect(gain).connect(ctx.destination);
-   endMs=turnMs=quiet=lastFrame=commitAt=speechMs=nextPlay=0;
+   endMs=turnMs=quiet=lastFrame=speechMs=nextPlay=0;
    spoken=pendingSpeech=responsePending=false;
    pending=[];preRoll=[];
    retired.clear();playback.clear();responseAudio.clear();
    responseId=null;
-   const { mode, overlap_policy, turn_detection }=interruptionConfig($("interruptionMode").value,$("turnMode").value);
+   const { mode, earlyBargeIn, overlap_policy, turn_detection }=interruptionConfig($("interruptionMode").value,$("turnMode").value);
    interruptionMode=mode;
    sessionGeneration++;
    const protocol=location.protocol==="https:"?"wss:":"ws:";
@@ -449,6 +482,7 @@ async function connect(){
        instructions,
        extra_body:{
          interruption_mode:interruptionMode,
+         ...(earlyBargeIn?{interruption_early_barge_in:true,interruption_duration_ms:500}:{}),
          auto_response:!smartTurn,
          aura_system_prompt:instructions,
          tts_task_type:"CustomVoice",
@@ -756,8 +790,8 @@ function sendText(){
  turn.userText.parentElement.querySelector(".chat-author").textContent=mode==="event"?"业务事件 · 调试":"你 · 文本";
  const text=mode==="event"?"【业务事件（客户端调试输入）】\n"+raw:raw;
  textPending={turn,eventId,createId,response:null,timer:setTimeout(()=>failText("文字请求未收到响应，请检查服务端补丁或重新连接"),30000)};
- commitAt=performance.now();ttft=ttfa=false;$("ttft").textContent=$("ttfa").textContent="—";
  responsePending=true;setPhase("thinking");
+ turn.latency.startedAt=performance.now();
  if(!send({type:"conversation.item.create",event_id:eventId,item:{id,type:"message",role:"user",content:[{type:"input_text",text}]}})||!send({type:"response.create",event_id:createId})){responsePending=false;failText("发送失败");return;}
  input.value="";syncTextControls();
 }

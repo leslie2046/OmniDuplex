@@ -3,6 +3,7 @@ export function interruptionConfig(mode, turnMode) {
   const instant = smartTurn && mode === "instant";
   return {
     mode: instant ? "instant" : "semantic",
+    earlyBargeIn: smartTurn && !instant,
     overlap_policy: instant ? "barge_in_on_speech" : "listen_only",
     turn_detection: smartTurn ? {
       type: "semantic_vad",

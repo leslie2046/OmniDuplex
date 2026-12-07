@@ -6,6 +6,7 @@ import { interruptionConfig } from "../webui/interruption-config.js";
 test("semantic mode listens while Smart Turn detects the turn boundary", () => {
   assert.deepEqual(interruptionConfig("semantic", "auto"), {
     mode: "semantic",
+    earlyBargeIn: true,
     overlap_policy: "listen_only",
     turn_detection: {
       type: "semantic_vad",
@@ -19,6 +20,7 @@ test("semantic mode listens while Smart Turn detects the turn boundary", () => {
 test("instant mode enables speech-triggered barge-in in Smart Turn", () => {
   assert.deepEqual(interruptionConfig("instant", "high"), {
     mode: "instant",
+    earlyBargeIn: false,
     overlap_policy: "barge_in_on_speech",
     turn_detection: {
       type: "semantic_vad",
@@ -32,6 +34,7 @@ test("instant mode enables speech-triggered barge-in in Smart Turn", () => {
 test("client VAD uses listen_only with no server turn detector", () => {
   assert.deepEqual(interruptionConfig("instant", "legacy"), {
     mode: "semantic",
+    earlyBargeIn: false,
     overlap_policy: "listen_only",
     turn_detection: null,
   });

@@ -132,6 +132,7 @@ body:has(#chatPage:not([hidden])) { overflow: hidden; }
 .workspace#chatPage .chat-author { font-size: 11px; }
 .workspace#chatPage .chat-text { font-size: 15px; line-height: 1.8; }
 .workspace#chatPage .chat-avatar { margin-top: 3px; width: 30px; height: 30px; }
+.chat-turn-latency { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: -8px 0 0 45px; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 .workspace#chatPage .tool-call { max-width: calc(100% - 40px); background: var(--panel); }
 .workspace#chatPage .empty-hint { flex: 1; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 8px; padding: 12px; text-align: center; color: var(--muted); }
 .workspace#chatPage #conversation:empty { flex: 0; padding: 0; }
