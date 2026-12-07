@@ -102,7 +102,7 @@ function beginResponse(e){
 function currentEvent(e){const id=eventId(e);return !!id&&id===responseId&&!awaitingResponse&&!retired.has(id)&&!muted.has(id);}
 
 function flushAudio(){if(!pending.length)return;const pcm=new Int16Array(pending.reduce((n,a)=>n+a.length,0));let offset=0;for(const a of pending){pcm.set(a,offset);offset+=a.length;}const duration=pcm.length/16;endMs+=duration;send({type:"input_audio_buffer.append",audio:base64(new Uint8Array(pcm.buffer)),format:"pcm16",sample_rate_hz:16000,duration_ms:duration,audio_end_ms:endMs,...(smartTurn?{}:{is_speech:pendingSpeech}),video_frames:[frame()]},true);if(smartTurn&&cam&&$("video").videoWidth)visionBuffered=true;pending=[];pendingSpeech=false;}
-function log(direction,event){const copy={...event};for(const k of ["audio","video_frames"])if(copy[k])copy[k]="[media omitted]";if(/audio\.delta$/.test(copy.type||""))copy.delta="[audio omitted]";const item={time:new Date().toISOString(),direction,...copy};events.push(item);if(events.length>5000)events.shift();if($("diagnostics").open)renderEvents();}
+function log(direction,event){const copy={...event};for(const k of ["audio","video_frames"])if(copy[k])copy[k]="[media omitted]";if(/audio\.delta$/.test(copy.type||""))copy.delta="[audio omitted]";const item={time:new Date().toISOString(),direction,...copy};events.push(item);if(events.length>5000)events.shift();if(!$("logsPage").hidden)scheduleLogRender();}
 function send(event,record=true){if(ws?.readyState!==WebSocket.OPEN)return false;ws.send(JSON.stringify(event));if(record)log("out",event);return true;}
 let chatTurns=[], chatResponses=new Map(), chatInputs=new Map(), chatActive=null;
 function chatScroll(){const el=$("conversation");el.scrollTop=el.scrollHeight;}
@@ -255,8 +255,19 @@ function syncControls(){syncTextControls();syncToolControls();syncVisionControls
 function syncCamera(){syncVisionControls();const active=Boolean(cam);$("video").parentElement.dataset.active=String(active);$("cameraStatus").textContent=active?"已开启":"未开启";$("camera").setAttribute("aria-pressed",String(active));}
 function setPhase(phase){syncTextControls();const states={idle:["准备就绪","开始一场对话","点击下方麦克风连接 AURA"],connecting:["正在连接","正在连接","建立实时会话"],listening:["聆听中","我在听","自然说话，停顿后自动提交"],thinking:["处理中","正在思考","识别与生成回复"],speaking:["回复中","正在回复","实时流式语音播放"]};const s=states[phase]||states.idle;document.querySelector(".stage").dataset.phase=phase;$("phase").textContent=s[0];$("stageLabel").textContent=s[1];$("stageHint").textContent=s[2];if(phase==="idle"){$("rms").textContent="—";updateMeter(0);}}
 function updateMeter(rms){const energy=Math.min(1,Math.max(0,rms*5));$("level").style.width=energy*100+"%";document.querySelector(".stage").style.setProperty("--energy",energy);}
-function renderEvents(){$("events").textContent=events.slice(-80).map(e=>JSON.stringify(e)).join("\n");$("events").scrollTop=$("events").scrollHeight;}
-$("diagnostics").ontoggle=()=>{if($("diagnostics").open)renderEvents();};
+let logRenderQueued=false;
+function scheduleLogRender(){if(logRenderQueued)return;logRenderQueued=true;requestAnimationFrame(()=>{logRenderQueued=false;if(!$("logsPage").hidden)renderEvents();});}
+function renderEvents(){
+ const query=$("logSearch").value.trim().toLowerCase(),direction=$("logDirection").value;
+ const matches=events.filter(e=>(!direction||e.direction===direction)&&(!query||JSON.stringify(e).toLowerCase().includes(query)));
+ const shown=matches.slice(-500);const target=$("events");
+ target.textContent=shown.map(e=>JSON.stringify(e)).join("\n")||"暂无匹配事件";
+ $("logCount").textContent=matches.length+" / "+events.length+" 条"+(matches.length>500?" · 显示最近 500 条":"");
+ if($("logFollow").checked)target.scrollTop=target.scrollHeight;
+}
+$("logSearch").oninput=renderEvents;$("logDirection").onchange=renderEvents;
+$("logFollow").onchange=()=>{if($("logFollow").checked)renderEvents();};
+$("clearLogs").onclick=()=>{events.length=0;renderEvents();};
 $("clear").onclick=()=>chatReset(true);
 $("theme").onclick=()=>{const t=document.documentElement.dataset.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=t;preference("theme",t);};
 document.documentElement.dataset.theme=preference("theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");
@@ -414,3 +425,22 @@ $("textInput").oninput=syncTextControls;
 $("textInput").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();sendText();}};
 setInterval(syncTextControls,200);
 syncTextControls();
+
+ // Route existing DOM nodes, never recreate session controls or media elements.
+ const pages={chat:["实时对话","语音 · 视觉 · 文本 · 工具调用"],settings:["会话设置","模型参数 · 主动视觉 · Function Call / MCP"],logs:["开发者日志","Realtime 协议事件 · 调试与诊断"]};
+ $("cameraMount").append(document.querySelector(".camera-panel"));
+ $("manualMount").append($("manualCall"));
+ function mirrorStatus(source,target){const s=$(source),t=$(target);if(!s||!t)return;const update=()=>{t.textContent=s.textContent;};new MutationObserver(update).observe(s,{childList:true,characterData:true,subtree:true});update();}
+ mirrorStatus("toolStatus","liveToolStatus");
+ const visionStatusNode=visionPanel.querySelector("#visionStatus");
+ if(visionStatusNode)mirrorStatus("visionStatus","liveVisionStatus");else $("liveVisionStatus").textContent="请在设置页查看视觉运行状态";
+ function showPage(){
+   const route=location.hash.slice(1),page=Object.hasOwn(pages,route)?route:"chat";
+   for(const el of document.querySelectorAll("[data-page]"))el.hidden=el.dataset.page!==page;
+   for(const link of document.querySelectorAll("[data-page-link]")){if(link.dataset.pageLink===page)link.setAttribute("aria-current","page");else link.removeAttribute("aria-current");}
+   $("pageTitle").textContent=pages[page][0];$("pageSubtitle").textContent=pages[page][1];
+   if(page==="chat")requestAnimationFrame(chatScroll);
+   if(page==="logs")renderEvents();
+   window.scrollTo(0,0);
+ }
+ window.addEventListener("hashchange",showPage);showPage();
