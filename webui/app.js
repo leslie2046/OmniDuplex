@@ -1,3 +1,4 @@
+import { supportsAudioOnly, videoFields } from "./audio-input.js";
 import { buildSessionPrompt } from "./session-prompt.js";
 import { ResponseAudioQueue } from "./response-audio-queue.js";
 import {visionEligible} from "./vision-gate.js";
@@ -8,13 +9,14 @@ let ws,ctx,mic,cam,node,ready=false,endMs=0,spoken=false,quiet=0,turnMs=0,commit
 const model="aurateam/AURA_2";
 let pending=[],pendingSpeech=false,preRoll=[],speechMs=0;
 let smartTurn=true;
+let audioOnlySupported=false;
 let sessionConfigured=false,voicePending=false,visionAwait=null,visionBuffered=false;
 let lastVoiceAt=0,lastVisionCommitAt=0,lastPlaybackAt=-Infinity;
 let visionStats={ticks:0,silent:0,respond:0,cancelled:0,errors:0};
 const visionResponses=new Map();
 function visionStatus(text){const el=$("visionStatus");if(el&&el.textContent!==text)el.textContent=text;}
 function renderVisionStats(){const el=$("visionStats");if(el)el.textContent=`提交 ${visionStats.ticks} · 静默 ${visionStats.silent} · 回复 ${visionStats.respond} · 取消/异常 ${visionStats.cancelled+visionStats.errors}`;}
-function resetVision(){sessionConfigured=false;voicePending=false;visionAwait=null;visionBuffered=false;lastVoiceAt=lastVisionCommitAt=performance.now();lastPlaybackAt=-Infinity;visionResponses.clear();visionStats={ticks:0,silent:0,respond:0,cancelled:0,errors:0};renderVisionStats();}
+function resetVision(){sessionConfigured=false;audioOnlySupported=false;voicePending=false;visionAwait=null;visionBuffered=false;lastVoiceAt=lastVisionCommitAt=performance.now();lastPlaybackAt=-Infinity;visionResponses.clear();visionStats={ticks:0,silent:0,respond:0,cancelled:0,errors:0};renderVisionStats();}
 function visionEnabled(){return $("visionEnabled")?.checked===true;}
 function syncVisionControls(){
  const enabled=visionEnabled();
@@ -111,7 +113,31 @@ function currentEvent(e){
  return Boolean(id&&!retired.has(id)&&(id===responseId||responseAudio.has(id)));
 }
 
-function flushAudio(){if(!pending.length)return;const pcm=new Int16Array(pending.reduce((n,a)=>n+a.length,0));let offset=0;for(const a of pending){pcm.set(a,offset);offset+=a.length;}const duration=pcm.length/16;endMs+=duration;send({type:"input_audio_buffer.append",audio:base64(new Uint8Array(pcm.buffer)),format:"pcm16",sample_rate_hz:16000,duration_ms:duration,audio_end_ms:endMs,...(smartTurn?{}:{is_speech:pendingSpeech}),video_frames:[frame()]},true);if(smartTurn&&cam&&$("video").videoWidth)visionBuffered=true;pending=[];pendingSpeech=false;}
+function flushAudio(){
+ if(!pending.length)return;
+ const pcm=new Int16Array(pending.reduce((size,chunk)=>size+chunk.length,0));
+ let offset=0;
+ for(const chunk of pending){
+   pcm.set(chunk,offset);
+   offset+=chunk.length;
+ }
+ const duration=pcm.length/16;
+ endMs+=duration;
+ const cameraReady=Boolean(cam&&$("video").videoWidth);
+ send({
+   type:"input_audio_buffer.append",
+   audio:base64(new Uint8Array(pcm.buffer)),
+   format:"pcm16",
+   sample_rate_hz:16000,
+   duration_ms:duration,
+   audio_end_ms:endMs,
+   ...(smartTurn?{}:{is_speech:pendingSpeech}),
+   ...videoFields({cameraReady,audioOnlySupported,captureFrame:()=>frame(cameraReady)}),
+ });
+ if(smartTurn&&cameraReady)visionBuffered=true;
+ pending=[];
+ pendingSpeech=false;
+}
 function log(direction,event){const copy={...event};for(const k of ["audio","video_frames"])if(copy[k])copy[k]="[media omitted]";if(/audio\.delta$/.test(copy.type||""))copy.delta="[audio omitted]";const item={time:new Date().toISOString(),direction,...copy};events.push(item);if(events.length>5000)events.shift();if(!$("logsPage").hidden)scheduleLogRender();}
 function send(event,record=true){if(ws?.readyState!==WebSocket.OPEN)return false;ws.send(JSON.stringify(event));if(record)log("out",event);return true;}
 let chatTurns=[], chatResponses=new Map(), chatInputs=new Map(), chatActive=null;
@@ -182,7 +208,7 @@ function chatFinish(id,interrupted=false){
 function chatReset(clear=false){chatTurns=[];chatResponses.clear();chatInputs.clear();chatActive=null;if(clear){$("conversation").replaceChildren();toolCards.clear();}updateTurnCount();}
 function say(text){const msg=String(text).trim();if(!msg)return;const note=chatNode("div","chat-notice",msg);$("conversation").append(note);chatScroll();}
 function base64(bytes){let s="";for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(s);}
-function frame(){const v=$("video");const c=document.createElement("canvas");c.width=320;c.height=240;const g=c.getContext("2d");if(v.videoWidth)g.drawImage(v,0,0,320,240);else{g.fillStyle="#202020";g.fillRect(0,0,320,240);}return c.toDataURL("image/jpeg",.7).split(",")[1];}
+function frame(cameraReady){const v=$("video");const c=document.createElement("canvas");c.width=320;c.height=240;const g=c.getContext("2d");if(cameraReady)g.drawImage(v,0,0,320,240);else{g.fillStyle="#202020";g.fillRect(0,0,320,240);}return c.toDataURL("image/jpeg",.7).split(",")[1];}
 function commit(){if(smartTurn||!ready||!turnMs)return;flushAudio();commitAt=performance.now();ttft=ttfa=false;$("ttft").textContent=$("ttfa").textContent="—";send({type:"input_audio_buffer.commit",final:true,response_create:true});spoken=false;quiet=0;turnMs=0;speechMs=0;preRoll=[];setPhase("thinking");chatNewTurn();}
 function capture(pcm){
  if(!ready||!sessionConfigured)return;
@@ -270,6 +296,9 @@ function playAudio(e){
 }
 function receive(e){
  log("in",e);const t=e.type||"";
+ if((t==="session.created"||t==="session.updated")&&e.session?.capabilities){
+   audioOnlySupported=supportsAudioOnly(e.session.capabilities);
+ }
  if(t==="response.output_item.done"&&e.item?.type==="function_call"&&currentEvent(e)){toolLoop.call(e);return;}
  if(t==="session.updated"){
    const confirmedMode=e.session?.interruption_mode;

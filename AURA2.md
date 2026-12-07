@@ -69,3 +69,26 @@ docker compose -p omniduplex-v2 -f docker-compose.v2.yml \
 ```
 
 服务就绪后新建会话，关闭主动视觉，依次说「讲个小红帽的故事」和「讲两个笑话」。如果第二轮仍输出相同的固定句子，再新建会话从文字输入发送「讲两个笑话」，用来判断语音和文字两条路径是否都会复现。服务端的 `AURA_CONTEXT` 和 `[asr2aura] vision-follow` 日志可以确认历史长度，以及 Stage 1 的语音转写是否为空。
+
+### 对照语音和文字输入
+
+带有音频单模态支持的后端会在会话能力里声明视频可选。关闭摄像头时，新版 WebUI 只发送音频。开启摄像头时仍发送真实画面，主动视觉开关控制是否在无人说话时主动提交画面。旧镜像要求每个语音分片带视频，新 WebUI 会保留兼容行为。
+
+在构建机更新 `vllm-omni` 的 `aura-v2` 分支，构建并上传新镜像。
+
+```sh
+git pull --ff-only origin aura-v2 &&
+PUSH=1 IMAGE_REPOSITORY=localhost:6000/leslie2046/vllm-omni \\
+  bash scripts/build-aura-v2.sh aura-v2-audio-only
+```
+
+在 L20 的 OmniDuplex `.env` 中设置 `AURA_V2_IMAGE=60.171.108.62:6000/leslie2046/vllm-omni:aura-v2-audio-only`，更新 WebUI 后拉取并重建后端。
+
+```sh
+git pull --ff-only origin main &&
+docker compose -p omniduplex-v2 -f docker-compose.v2.yml pull aura &&
+docker compose -p omniduplex-v2 -f docker-compose.v2.yml \\
+  up -d --no-deps --force-recreate --pull never aura
+```
+
+刷新页面并重连，保持摄像头关闭。服务端 `AURA_CONTEXT` 中的 `source=speech`、非零的 `input_chars` 和 `pending_video=0` 对应纯语音轮次。先说「讲两个笑话」，再用文字输入同样的请求，比较是否都直接给出笑话。
