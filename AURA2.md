@@ -13,3 +13,10 @@ Use WEB_BIND=127.0.0.1 (default) unless public binding is intentional. Existing 
 Refresh browser after health and warmup. Smart Turn uses the existing server-side semantic_vad configuration; actual compatibility on v2 must be tested. Tools are not wired into this WebUI. The model uses CC BY-NC 4.0; commercial deployment needs separate authorization.
 
 Upstream: https://github.com/vllm-project/vllm-omni/blob/ec4b3cb5021a84a44b9f28757136262b78b43d4f/vllm_omni/deploy/aura_omni_v2.yaml
+
+
+## 语音打断
+
+WebUI 的「打断策略」默认是语义模式。检测到说话后，当前回复降到 30% 音量。AURA 输出 `<|silent|>` 时恢复音量并继续播放，输出 `<|respond|>` 时取消旧回复，开始新回复。持续模式需要连续检测到 500 ms 语音，即时模式在检出语音后取消，关闭模式保留正在播报的回复。手动停止适用于四种模式。
+
+四种模式需要 `leslie2046/vllm-omni` 的 `aura-v2` 分支中包含打断实现的镜像。使用该仓库的 `scripts/build-aura-v2.sh` 构建后，将镜像地址填入 `AURA_V2_IMAGE`。WebUI 连接旧版后端时会提示当前使用旧版打断策略。

@@ -1,6 +1,6 @@
 services:
   aura:
-    image: vllm/vllm-omni:nightly-ec4b3cb5021a84a44b9f28757136262b78b43d4f
+    image: ${AURA_V2_IMAGE:-vllm/vllm-omni:nightly-ec4b3cb5021a84a44b9f28757136262b78b43d4f}
     ipc: host
     restart: unless-stopped
     environment:
