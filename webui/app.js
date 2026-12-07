@@ -1,6 +1,6 @@
 import {visionEligible} from "./vision-gate.js";
-import {ToolLoop} from "./tool-loop.js";
-import {ClientRegistry} from "./client-tools.js";
+import {ToolLoop} from "./tool-loop.js?v=console2";
+import {ClientRegistry} from "./client-tools.js?v=console2";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,spoken=false,quiet=0,turnMs=0,commitAt=0,ttft=false,ttfa=false,nextPlay=0,lastFrame=0,events=[],sources=new Set(),muted=new Set(),responseId=null,playback=new Map();
 let model="aurateam/AURA";
@@ -122,7 +122,7 @@ function chatNewTurn(e={},visual=false){
  const note=chatNode("div","chat-note","");note.hidden=true;
  group.append(user,answer,note);$("conversation").append(group);
  if(visual)group.hidden=true;
- const turn={group,userText,answer,assistantText,state,note,id,response:null,asr:"",hasAsr:visual,visual,finished:false,channel:null};chatTurns.push(turn);if(id)chatInputs.set(id,turn);chatActive=turn;chatScroll();return turn;
+ const turn={group,userText,answer,assistantText,state,note,id,response:null,asr:"",hasAsr:visual,visual,finished:false,channel:null,tools:[]};chatTurns.push(turn);updateTurnCount();if(id)chatInputs.set(id,turn);chatActive=turn;chatScroll();return turn;
 }
 function chatBindResponse(e){
  const id=eventId(e);if(!id)return;
@@ -163,7 +163,7 @@ function chatFinish(id,interrupted=false){
  else if(!turn.assistantText.textContent&&turn.note.hidden){turn.note.textContent="未生成文本回复";turn.note.hidden=false;}
  chatScroll();
 }
-function chatReset(clear=false){chatTurns=[];chatResponses.clear();chatInputs.clear();chatActive=null;if(clear)$("conversation").replaceChildren();}
+function chatReset(clear=false){chatTurns=[];chatResponses.clear();chatInputs.clear();chatActive=null;if(clear){$("conversation").replaceChildren();toolCards.clear();}updateTurnCount();}
 function say(text){const msg=String(text).trim();if(!msg)return;const note=chatNode("div","chat-notice",msg);$("conversation").append(note);chatScroll();}
 function base64(bytes){let s="";for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(s);}
 function frame(){const v=$("video");const c=document.createElement("canvas");c.width=320;c.height=240;const g=c.getContext("2d");if(v.videoWidth)g.drawImage(v,0,0,320,240);else{g.fillStyle="#202020";g.fillRect(0,0,320,240);}return c.toDataURL("image/jpeg",.7).split(",")[1];}
@@ -295,11 +295,11 @@ const toolLoop=new ToolLoop({
  canFollow:()=>ready&&!voicePending&&!sources.size,
  turn:id=>chatResponses.get(id),
  status:text=>{$("toolStatus").textContent=text;},
- record:event=>log("local",event),
+ record:event=>{log("local",event);renderToolEvent(event);},
  execute:(name,args,signal)=>registry.run(name,args,signal)
 });
 async function loadToolCatalog(){
- toolCatalog=[];
+ toolCatalog=[];renderToolCatalog();
  if(model!=="aurateam/AURA_2"||!$("toolEnabled")?.checked){await registry.close();return;}
  $("toolStatus").textContent="正在注册客户端工具…";
  try{
@@ -307,7 +307,7 @@ async function loadToolCatalog(){
    if(Array.isArray(config.servers))config.mcpServers=Object.fromEntries(config.servers.map(x=>[x.id,x]));
    if(!Array.isArray(functions)||!config.mcpServers||typeof config.mcpServers!=="object"||Array.isArray(config.mcpServers))throw Error("Invalid configuration");
    const data=await registry.configure(functions,config.mcpServers,manualTool,AbortSignal.timeout(25000));
-   toolCatalog=data.tools;$("toolList").textContent=toolCatalog.map(x=>x.name).join(" · ")||"无可用工具";
+   toolCatalog=data.tools;renderToolCatalog();
    $("toolStatus").textContent="已注册 "+toolCatalog.length+" 个工具"+(data.errors.length?"；"+data.errors.join("；"):"");
  }catch(e){$("toolStatus").textContent="注册失败："+e.message;}
 }
@@ -315,11 +315,11 @@ function syncToolControls(){const e=$("toolEnabled");if(!e)return;const active=B
 const toolPanel=document.createElement("section");toolPanel.className="panel settings";
 toolPanel.innerHTML=`<div class="section-head"><div><span class="eyebrow">06 / TOOLS</span><h2>客户端 Function Call / MCP</h2></div></div>
 <label class="switch-line"><span><strong>启用工具调用</strong><small>重新连接生效 · 浏览器直接执行</small></span><input type="checkbox" id="toolEnabled"><span class="switch" aria-hidden="true"></span></label>
-<label class="field">Function Call JSON<textarea id="functionConfig" rows="9" spellcheck="false"></textarea></label>
-<label class="field">MCP Servers JSON<textarea id="mcpConfig" rows="9" spellcheck="false"></textarea></label>
-<button id="toolDiscover" class="action">发现 / 注册工具</button><p id="toolStatus" class="subtle">等待连接</p><p id="toolList" class="subtle"></p>
+<details class="advanced"><summary>Function Call JSON</summary><label class="field"><textarea aria-label="Function Call JSON" id="functionConfig" rows="10" spellcheck="false"></textarea></label></details>
+<details class="advanced"><summary>MCP Servers JSON</summary><label class="field"><textarea aria-label="MCP Servers JSON" id="mcpConfig" rows="10" spellcheck="false"></textarea></label></details>
+<button id="toolDiscover" class="action">发现 / 注册工具</button><p id="toolStatus" class="subtle">等待连接</p><div id="toolList" class="registered-tools"></div>
 <div id="manualCall" hidden><strong>待执行客户端工具</strong><pre id="manualArgs"></pre><label class="field">填写工具结果<textarea id="manualResult" rows="4"></textarea></label><button id="manualSubmit" class="action">返回结果</button><button id="manualReject" class="action">拒绝调用</button></div>
-<p class="subtle">配置仅保留在当前页面内存。远程 HTTP/MCP 必须允许浏览器 CORS；HTTPS 页面不能直接访问不安全的 HTTP 地址。</p>`;
+<p class="subtle">配置仅保留在当前页面。外部 MCP 需支持 CORS。</p>`;
 visionPanel.after(toolPanel);
 $("toolEnabled").checked=preference("toolEnabled")!=="false";
 $("toolEnabled").onchange=()=>preference("toolEnabled",String($("toolEnabled").checked));
@@ -329,3 +329,48 @@ $("toolDiscover").onclick=loadToolCatalog;
 $("manualSubmit").onclick=()=>manualPending?.finish(null,$("manualResult").value);
 $("manualReject").onclick=()=>manualPending?.finish(Error("User rejected tool call"));
 syncToolControls();runtimeModelReady.then(syncToolControls);
+
+const toolCards=new Map();
+function updateTurnCount(){const el=$("turnCount");if(el)el.textContent=$("conversation").querySelectorAll(".chat-turn:not([hidden])").length+" 轮";}
+function renderToolCatalog(){
+ const list=$("toolList");if(!list)return;list.replaceChildren();
+ const mcpCount=toolCatalog.filter(t=>registry.routes.get(t.name)?.source==="mcp").length;
+ $("toolMetric").textContent=String(toolCatalog.length);
+ $("toolMetricDetail").textContent=toolCatalog.length?"Function "+(toolCatalog.length-mcpCount)+" · MCP "+mcpCount:"尚未注册工具";
+ for(const t of toolCatalog){const row=chatNode("div","registered-tool");const info=chatNode("div","registered-info");info.append(chatNode("strong","",t.name),chatNode("small","",t.description||""));const source=registry.routes.get(t.name)?.source==="mcp"?"MCP":"Function";row.append(chatNode("span","tool-symbol","◇"),info,chatNode("span","tool-kind",source));list.append(row);}
+ if(!toolCatalog.length)list.append(chatNode("div","subtle","暂无已注册工具"));
+}
+function formatToolValue(v){if(typeof v==="string"){try{return JSON.stringify(JSON.parse(v),null,2);}catch{return v;}}return JSON.stringify(v??{},null,2);}
+function renderToolEvent(e){
+ if(e.type==="tool.start"){
+   const turn=chatResponses.get(e.response_id)||chatActive;if(!turn)return;
+   const card=chatNode("details","tool-call");card.open=true;
+   const summary=chatNode("summary","tool-call-head");
+   const title=chatNode("span","tool-call-title");title.append(chatNode("span","tool-symbol","◇"),chatNode("strong","",e.name));
+   const status=chatNode("span","tool-state","调用中");status.dataset.status="running";
+   const duration=chatNode("span","tool-duration","—");summary.append(title,status,duration);
+   const content=chatNode("div","tool-call-content");
+   const args=chatNode("div","tool-data");args.append(chatNode("span","eyebrow","调用参数"),chatNode("pre","",formatToolValue(e.arguments)));
+   const result=chatNode("div","tool-data");const output=chatNode("pre","","等待工具结果…");result.append(chatNode("span","eyebrow","执行结果"),output);content.append(args,result);card.append(summary,content);
+   turn.group.hidden=false;turn.group.insertBefore(card,turn.answer);turn.tools.push(card);
+   toolCards.set(e.call_id,{card,status,duration,output});updateTurnCount();chatScroll();
+ }else if(e.type==="tool.finish"||e.type==="tool.cancel"){
+   const v=toolCards.get(e.call_id);if(!v)return;
+   const state=e.type==="tool.cancel"?"cancelled":e.ok===false?"failed":"completed";
+   v.status.dataset.status=state;v.status.textContent={cancelled:"已取消",failed:"失败",completed:"已完成"}[state];
+   v.duration.textContent=Number.isFinite(e.elapsed_ms)?e.elapsed_ms+" ms":"—";
+   v.output.textContent=e.type==="tool.cancel"?"客户端已取消等待；外部操作可能已经执行。":formatToolValue(e.output);
+   // Keep long result payloads collapsed; users can inspect them on demand.
+   if(state==="completed")v.card.open=false;chatScroll();
+ }
+}
+$("exportChat").onclick=()=>{
+ const text=[...$("conversation").querySelectorAll(".chat-turn:not([hidden]),.chat-notice")].map(n=>n.innerText).join("\n\n");
+ const url=URL.createObjectURL(new Blob([text],{type:"text/plain;charset=utf-8"}));const link=document.createElement("a");link.href=url;link.download="omni-conversation.txt";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+renderToolCatalog();
+// Keep the sidebar independently scrollable on desktop; advanced editors stay collapsed.
+const visionHeading=visionPanel.querySelector("h2");if(visionHeading)visionHeading.textContent="主动视觉交互";
+const configPanel=document.querySelector(".side > .settings");
+const legacyToggle=$("auto").closest(".switch-line"), legacyFields=$("silence").closest(".two");
+const legacyDetails=document.createElement("details");legacyDetails.className="advanced legacy-config";legacyDetails.innerHTML="<summary>传统 VAD 参数</summary>";legacyToggle.before(legacyDetails);legacyDetails.append(legacyToggle,legacyFields);
