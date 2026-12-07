@@ -1,5 +1,6 @@
 import {visionEligible} from "./vision-gate.js";
 import {ToolLoop} from "./tool-loop.js";
+import {ClientRegistry} from "./client-tools.js";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,spoken=false,quiet=0,turnMs=0,commitAt=0,ttft=false,ttfa=false,nextPlay=0,lastFrame=0,events=[],sources=new Set(),muted=new Set(),responseId=null,playback=new Map();
 let model="aurateam/AURA";
@@ -237,7 +238,7 @@ function stopLocal(){
  for(const [id,p] of partial){const ms=(playback.get(id)||0)+p.ms;playback.set(id,ms);send({type:"playback.ack",response_id:id,item_id:p.item,played_ms:Math.round(ms),committed_ms:Math.round(ms)},false);}
  sources.clear();nextPlay=now;responsePending=false;if(ready)setPhase("listening");
 }
-async function disconnect(){toolLoop.cancel();ready=false;sessionConfigured=false;visionAwait=null;visionResponses.clear();voicePending=false;sessionGeneration++;stopLocal();if(ws?.readyState===WebSocket.OPEN){send({type:"session.close"});ws.close();}else ws?.close();ws=null;mic?.getTracks().forEach(t=>t.stop());cam?.getTracks().forEach(t=>t.stop());mic=cam=null;$("video").srcObject=null;node?.disconnect();if(ctx&&ctx.state!=="closed")await ctx.close();ctx=null;$("status").textContent="Disconnected";$("connect").disabled=false;setPhase("idle");syncCamera();syncControls();}
+async function disconnect(){toolLoop.cancel();void registry.close();ready=false;sessionConfigured=false;visionAwait=null;visionResponses.clear();voicePending=false;sessionGeneration++;stopLocal();if(ws?.readyState===WebSocket.OPEN){send({type:"session.close"});ws.close();}else ws?.close();ws=null;mic?.getTracks().forEach(t=>t.stop());cam?.getTracks().forEach(t=>t.stop());mic=cam=null;$("video").srcObject=null;node?.disconnect();if(ctx&&ctx.state!=="closed")await ctx.close();ctx=null;$("status").textContent="Disconnected";$("connect").disabled=false;setPhase("idle");syncCamera();syncControls();}
 async function connect(){if(ws||$("connect").disabled)return;$("connect").disabled=true;await runtimeModelReady;chatReset();resetVision();toolLoop.reset();smartTurn=$("turnMode").value!=="legacy";$("connect").disabled=true;try{await loadToolCatalog();if(!navigator.mediaDevices)throw Error("Use HTTPS or localhost for microphone access.");ctx=new AudioContext();await ctx.resume();mic=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});await ctx.audioWorklet.addModule("pcm-worklet.js");node=new AudioWorkletNode(ctx,"pcm-capture");node.port.onmessage=e=>capture(e.data);const gain=ctx.createGain();gain.gain.value=0;ctx.createMediaStreamSource(mic).connect(node).connect(gain).connect(ctx.destination);endMs=turnMs=quiet=lastFrame=commitAt=0;spoken=false;pending=[];pendingSpeech=false;preRoll=[];speechMs=0;muted.clear();retired.clear();playback.clear();responseId=null;nextPlay=0;awaitingResponse=false;responsePending=false;bargeMs=0;sessionGeneration++;const socket=new WebSocket((location.protocol==="https:"?"wss:":"ws:")+"//"+location.host+"/v1/realtime?duplex=1&model="+encodeURIComponent(model));ws=socket;$("status").textContent="Connecting";setPhase("connecting");syncControls();socket.onopen=()=>send({type:"session.update",session:{model,modalities:["text","audio"],...(toolCatalog.length?{tools:toolCatalog}:{}),input_audio_format:"pcm16",output_audio_format:"pcm16",sample_rate_hz:16000,audio:{input:{sample_rate_hz:16000},output:{sample_rate_hz:24000}},turn_detection:smartTurn?{type:"semantic_vad",eagerness:$("turnMode").value,create_response:true,interrupt_response:true}:null,instructions:sessionPrompt(),extra_body:{auto_response:!smartTurn,aura_system_prompt:sessionPrompt(),tts_task_type:"CustomVoice",tts_language:$("language").value,tts_speaker:$("speaker").value}}});socket.onmessage=e=>{if(ws===socket)try{receive(JSON.parse(e.data));}catch(err){say("\n"+err.message+"\n");}};socket.onclose=()=>{if(ws===socket)disconnect();};socket.onerror=()=>say("\nWebSocket error; check server health and logs.\n");}catch(e){say("\n"+e.message+"\n");await disconnect();}}
 $("connect").onclick=connect;$("disconnect").onclick=disconnect;$("commit").onclick=commit;$("stop").onclick=()=>interruptPlayback("manual_stop");$("camera").onclick=async()=>{try{if(cam){cam.getTracks().forEach(t=>t.stop());cam=null;$("video").srcObject=null;}else{cam=await navigator.mediaDevices.getUserMedia({video:{width:320,height:240}});$("video").srcObject=cam;}}catch(e){say("\nCamera: "+e.message+"\n");}finally{syncCamera();}};$("export").onclick=()=>{const a=document.createElement("a");const url=URL.createObjectURL(new Blob([events.map(e=>JSON.stringify(e)).join("\n")],{type:"application/x-ndjson"}));a.href=url;a.download="omni-events.jsonl";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 
@@ -278,42 +279,52 @@ $("visionEnabled").onchange=()=>{preference("visionEnabled",String($("visionEnab
 renderVisionStats();syncVisionControls();
 
 let toolCatalog=[];
-const toolLoop = new ToolLoop({
- send,
- current: id=>ready&&id===responseId&&!retired.has(id),
+const registry=new ClientRegistry();
+let manualPending=null;
+function manualTool(name,args,signal){
+ return new Promise((resolve,reject)=>{
+   if(manualPending){reject(Error("Another manual call pending"));return;}
+   $("manualCall").hidden=false;$("manualArgs").textContent=JSON.stringify({name,arguments:args},null,2);$("manualResult").value="";
+   const finish=(error,value)=>{if(!manualPending)return;manualPending=null;$("manualCall").hidden=true;signal.removeEventListener("abort",abort);error?reject(error):resolve(value);};
+   const abort=()=>finish(Error("Tool cancelled"));
+   manualPending={finish};signal.addEventListener("abort",abort,{once:true});if(signal.aborted)abort();
+ });
+}
+const toolLoop=new ToolLoop({
+ send,current:id=>ready&&id===responseId&&!retired.has(id),
  canFollow:()=>ready&&!voicePending&&!sources.size,
- turn: id=>chatResponses.get(id),
- status: text=>{if($("toolStatus"))$("toolStatus").textContent=text;},
- record:(event)=>log("local",event),
- execute: async (name,args,signal)=>{
-   const r=await fetch("./api/tools/call",{method:"POST",headers:toolHeaders(),body:JSON.stringify({name,arguments:args}),signal});
-   if(!r.ok)throw Error("Tool HTTP "+r.status);
-   const data=await r.json();
-   return JSON.stringify(data);
- }
+ turn:id=>chatResponses.get(id),
+ status:text=>{$("toolStatus").textContent=text;},
+ record:event=>log("local",event),
+ execute:(name,args,signal)=>registry.run(name,args,signal)
 });
-function toolHeaders(){const h={"Content-Type":"application/json"};const key=$("toolToken")?.value.trim();if(key)h.Authorization="Bearer "+key;return h;}
 async function loadToolCatalog(){
  toolCatalog=[];
- if(model!=="aurateam/AURA_2"||!$("toolEnabled")?.checked)return;
- $("toolStatus").textContent="正在发现工具…";
+ if(model!=="aurateam/AURA_2"||!$("toolEnabled")?.checked){await registry.close();return;}
+ $("toolStatus").textContent="正在注册客户端工具…";
  try{
-   const r=await fetch("./api/tools",{headers:toolHeaders(),cache:"no-store",signal:AbortSignal.timeout(20000)});
-   if(!r.ok)throw Error("HTTP "+r.status);
-   const data=await r.json();if(!Array.isArray(data.tools))throw Error("Invalid catalog");
-   toolCatalog=data.tools;
-   $("toolList").textContent=toolCatalog.map(x=>x.name).join(" · ")||"无可用工具";
-   $("toolStatus").textContent="已加载 "+toolCatalog.length+" 个工具"+(data.unavailable?.length?"；部分 MCP 不可用":"");
- }catch(e){$("toolStatus").textContent="工具服务不可用："+e.message+"；继续普通语音会话";}
+   const functions=JSON.parse($("functionConfig").value||"[]"), config=JSON.parse($("mcpConfig").value||"{}");
+   if(!Array.isArray(functions)||!config.mcpServers||typeof config.mcpServers!=="object"||Array.isArray(config.mcpServers))throw Error("Invalid configuration");
+   const data=await registry.configure(functions,config.mcpServers,manualTool,AbortSignal.timeout(25000));
+   toolCatalog=data.tools;$("toolList").textContent=toolCatalog.map(x=>x.name).join(" · ")||"无可用工具";
+   $("toolStatus").textContent="已注册 "+toolCatalog.length+" 个工具"+(data.errors.length?"；"+data.errors.join("；"):"");
+ }catch(e){$("toolStatus").textContent="注册失败："+e.message;}
 }
-function syncToolControls(){const e=$("toolEnabled");if(!e)return;e.disabled=Boolean(ws)||model!=="aurateam/AURA_2";$("toolToken").disabled=Boolean(ws);$("toolDiscover").disabled=Boolean(ws);}
+function syncToolControls(){const e=$("toolEnabled");if(!e)return;const active=Boolean(ws);e.disabled=active||model!=="aurateam/AURA_2";for(const id of ["functionConfig","mcpConfig","toolDiscover"])$(id).disabled=active;}
 const toolPanel=document.createElement("section");toolPanel.className="panel settings";
-toolPanel.innerHTML=`<div class="section-head"><div><span class="eyebrow">06 / TOOLS</span><h2>Function Call / MCP</h2></div></div>
-<label class="switch-line"><span><strong>启用工具调用</strong><small>重新连接生效</small></span><input type="checkbox" id="toolEnabled"><span class="switch" aria-hidden="true"></span></label>
-<label class="field">工具网关访问令牌（可选）<input id="toolToken" type="password" autocomplete="off" placeholder="服务端配置的访问令牌"></label>
-<button id="toolDiscover" class="action">发现工具</button><p id="toolStatus" class="subtle">等待连接</p><p id="toolList" class="subtle"></p>`;
+toolPanel.innerHTML=`<div class="section-head"><div><span class="eyebrow">06 / TOOLS</span><h2>客户端 Function Call / MCP</h2></div></div>
+<label class="switch-line"><span><strong>启用工具调用</strong><small>重新连接生效 · 浏览器直接执行</small></span><input type="checkbox" id="toolEnabled"><span class="switch" aria-hidden="true"></span></label>
+<label class="field">Function Call JSON<textarea id="functionConfig" rows="9" spellcheck="false"></textarea></label>
+<label class="field">MCP Servers JSON<textarea id="mcpConfig" rows="9" spellcheck="false"></textarea></label>
+<button id="toolDiscover" class="action">发现 / 注册工具</button><p id="toolStatus" class="subtle">等待连接</p><p id="toolList" class="subtle"></p>
+<div id="manualCall" hidden><strong>待执行客户端工具</strong><pre id="manualArgs"></pre><label class="field">填写工具结果<textarea id="manualResult" rows="4"></textarea></label><button id="manualSubmit" class="action">返回结果</button><button id="manualReject" class="action">拒绝调用</button></div>
+<p class="subtle">配置仅保留在当前页面内存。远程 HTTP/MCP 必须允许浏览器 CORS；HTTPS 页面不能直接访问不安全的 HTTP 地址。</p>`;
 visionPanel.after(toolPanel);
 $("toolEnabled").checked=preference("toolEnabled")!=="false";
 $("toolEnabled").onchange=()=>preference("toolEnabled",String($("toolEnabled").checked));
+$("functionConfig").value=JSON.stringify([{type:"function",name:"get_robot_status",description:"查询机器人状态",parameters:{type:"object",properties:{},additionalProperties:false},execution:{type:"manual"}}],null,2);
+$("mcpConfig").value=JSON.stringify({mcpServers:{}},null,2);
 $("toolDiscover").onclick=loadToolCatalog;
+$("manualSubmit").onclick=()=>manualPending?.finish(null,$("manualResult").value);
+$("manualReject").onclick=()=>manualPending?.finish(Error("User rejected tool call"));
 syncToolControls();runtimeModelReady.then(syncToolControls);
