@@ -471,7 +471,7 @@ for(const event of ["loadeddata","playing","waiting"])$("video").addEventListene
 $("export").onclick=()=>{const a=document.createElement("a");const url=URL.createObjectURL(new Blob([events.map(e=>JSON.stringify(e)).join("\n")],{type:"application/x-ndjson"}));a.href=url;a.download="omni-events.jsonl";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 
 function preference(key,value){try{if(value===undefined)return localStorage.getItem("omni."+key);localStorage.setItem("omni."+key,value);}catch{}return null;}
-function syncControls(){syncTextControls();syncToolControls();syncVisionControls();const active=Boolean(ws);$("status").dataset.connected=String(ready);$("commit").disabled=!ready||smartTurn||!canSendAudio();$("stop").disabled=!ready;$("disconnect").disabled=!active;for(const id of ["speaker","language","prompt","turnMode","interruptionMode","ttsStyle","ttsInstruct","ttsReset","thinkerMaxTokens","thinkerTemperature","thinkerLength","thinkerReset"]){const control=$(id);if(control)control.disabled=active;}for(const id of ["auto","silence","threshold"])$(id).disabled=$("turnMode").value!=="legacy";}
+function syncControls(){syncTextControls();syncToolControls();syncVisionControls();const active=Boolean(ws);$("status").dataset.connected=String(ready);$("connect").hidden=ready;$("commit").disabled=!ready||smartTurn||!canSendAudio();$("stop").disabled=!ready;$("disconnect").disabled=!active;for(const id of ["speaker","language","prompt","turnMode","interruptionMode","ttsStyle","ttsInstruct","ttsReset","thinkerMaxTokens","thinkerTemperature","thinkerLength","thinkerReset"]){const control=$(id);if(control)control.disabled=active;}for(const id of ["auto","silence","threshold"])$(id).disabled=$("turnMode").value!=="legacy";}
 function cameraReady(){
  const video=$("video");
  return Boolean(cam&&video.srcObject===cam&&video.readyState>=2&&video.videoWidth&&
@@ -519,10 +519,10 @@ function syncCamera(){
  const active=Boolean(cam);
  const hasVideo=cameraReady();
  const canSpeak=!videoRequired||hasVideo;
- document.querySelector(".stage").dataset.camera=String(active);
- $("video").parentElement.dataset.active=String(active);
+ $("cameraMount").hidden=!active&&!cameraOpening;
  $("cameraStatus").textContent=hasVideo?"已开启":active||cameraOpening?"等待画面":"未开启";
  $("inputModalities").textContent=hasVideo?"音频 + 文本 + 视频":canSpeak?"音频 + 文本":"文本 · 后端要求开启摄像头才能发送语音";
+ $("audioInputWarning").hidden=canSpeak;
  $("camera").setAttribute("aria-pressed",String(active||cameraOpening));
  $("camera").title=active?"关闭摄像头":cameraOpening?"取消开启摄像头":"开启摄像头";
  $("cameraLabel").textContent=$("camera").title;
@@ -535,8 +535,17 @@ function syncCamera(){
  }
  syncVisionControls();
 }
-function setPhase(phase){syncTextControls();const states={idle:["准备就绪","开始一场对话","点击下方麦克风连接 AURA"],connecting:["正在连接","正在连接","建立实时会话"],listening:["聆听中","我在听","自然说话，停顿后自动提交"],thinking:["处理中","正在思考","识别与生成回复"],speaking:["回复中","正在回复","实时流式语音播放"]};const s=states[phase]||states.idle;document.querySelector(".stage").dataset.phase=phase;$("phase").textContent=s[0];$("stageLabel").textContent=s[1];$("stageHint").textContent=s[2];if(phase==="idle"){$("rms").textContent="—";updateMeter(0);}}
-function updateMeter(rms){const energy=Math.min(1,Math.max(0,rms*5));$("level").style.width=energy*100+"%";document.querySelector(".stage").style.setProperty("--energy",energy);}
+const phaseLabels={idle:"",connecting:"正在连接",listening:"聆听中",thinking:"处理中",speaking:"回复中"};
+function setPhase(phase){
+ syncTextControls();
+ const voiceStatus=$("voiceStatus");
+ voiceStatus.dataset.phase=phase;
+ voiceStatus.hidden=phase==="idle";
+ const label=$("phase");
+ if(label.textContent!==phaseLabels[phase])label.textContent=phaseLabels[phase];
+ if(phase==="idle"){$("rms").textContent="—";updateMeter(0);}
+}
+function updateMeter(rms){const energy=Math.min(1,Math.max(0,rms*5));$("level").style.width=energy*100+"%";}
 let logRenderQueued=false;
 function scheduleLogRender(){if(logRenderQueued)return;logRenderQueued=true;requestAnimationFrame(()=>{logRenderQueued=false;if(!$("logsPage").hidden)renderEvents();});}
 function renderEvents(){
@@ -550,7 +559,18 @@ function renderEvents(){
 $("logSearch").oninput=renderEvents;$("logDirection").onchange=renderEvents;
 $("logFollow").onchange=()=>{if($("logFollow").checked)renderEvents();};
 $("clearLogs").onclick=()=>{events.length=0;renderEvents();};
-$("clear").onclick=()=>chatReset(true);
+const chatMenu=$("chatMenu");
+const chatMenuTrigger=chatMenu.querySelector("summary");
+document.addEventListener("click",event=>{
+ if(chatMenu.open&&!chatMenu.contains(event.target))chatMenu.open=false;
+});
+chatMenu.addEventListener("keydown",event=>{
+ if(event.key!=="Escape"||!chatMenu.open)return;
+ event.preventDefault();
+ chatMenu.open=false;
+ chatMenuTrigger.focus();
+});
+$("clear").onclick=()=>{chatReset(true);chatMenu.open=false;chatMenuTrigger.focus();};
 $("theme").onclick=()=>{const t=document.documentElement.dataset.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=t;preference("theme",t);};
 document.documentElement.dataset.theme=preference("theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");
 
@@ -710,6 +730,7 @@ function renderToolEvent(e){
 $("exportChat").onclick=()=>{
  const text=[...$("conversation").querySelectorAll(".chat-turn:not([hidden]),.chat-notice")].map(n=>n.innerText).join("\n\n");
  const url=URL.createObjectURL(new Blob([text],{type:"text/plain;charset=utf-8"}));const link=document.createElement("a");link.href=url;link.download="omni-conversation.txt";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ chatMenu.open=false;chatMenuTrigger.focus();
 };
 renderToolCatalog();
 function textBlockReason(){
@@ -720,8 +741,9 @@ function textBlockReason(){
 }
 function syncTextControls(){
  const button=$("textSend"),status=$("textStatus");if(!button||!status)return;
- const reason=textBlockReason();button.disabled=Boolean(reason)||!$("textInput").value.trim();
- const next=reason||"就绪";if(status.textContent!==next)status.textContent=next;
+ const hasDraft=Boolean($("textInput").value.trim()),reason=textBlockReason();button.disabled=Boolean(reason)||!hasDraft;
+ status.hidden=!hasDraft||!reason;
+ if(status.textContent!==reason)status.textContent=reason;
 }
 function finishText(){if(!textPending)return;clearTimeout(textPending.timer);textPending=null;syncTextControls();}
 function failText(message){if(!textPending)return;responsePending=false;const turn=textPending.turn;turn.finished=true;turn.note.hidden=false;turn.note.textContent=message;finishText();}
@@ -755,6 +777,7 @@ const settingsPanes=[...document.querySelectorAll("[data-settings-pane]")];
 function showPage(){
  const [route,section]=location.hash.slice(1).split("/");
  const page=Object.hasOwn(pages,route)?route:"chat";
+ if(page!=="chat")chatMenu.open=false;
  for(const el of document.querySelectorAll("[data-page]"))el.hidden=el.dataset.page!==page;
  for(const link of document.querySelectorAll("[data-page-link]")){
    if(link.dataset.pageLink===page)link.setAttribute("aria-current","page");
