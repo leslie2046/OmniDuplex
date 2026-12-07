@@ -42,8 +42,15 @@ tune-context)
   v2 restart aura
   v2 ps
   ;;
+native-tts|native-tts-off)
+  mode=enable
+  if [ "$1" = native-tts-off ]; then mode=disable; fi
+  v2 exec -T aura python - "$mode" < scripts/patch-aura-native-tts.py
+  v2 restart aura
+  v2 ps
+  ;;
 logs)
   v2 logs -f aura
   ;;
-*) echo "Usage: sh scripts/aura-v2.sh {prepare|start|rollback|tune-context|logs}" >&2; exit 2;;
+*) echo "Usage: sh scripts/aura-v2.sh {prepare|start|rollback|tune-context|native-tts|native-tts-off|logs}" >&2; exit 2;;
 esac
