@@ -1,20 +1,119 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>OmniDuplex — Realtime Console</title><link rel="stylesheet" href="style.css?v=gen1"></head>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>OmniDuplex — Realtime Console</title><link rel="stylesheet" href="style.css?v=settings1"></head>
 <body><main class="shell">
 <header class="top"><a class="brand" href="#chat"><span class="mark"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M4 16h4l3-8 5 16 5-16 3 8h4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>OmniDuplex<small>REALTIME CONSOLE</small></span></a><nav class="page-nav" aria-label="工作台导航"><a href="#chat" data-page-link="chat" aria-current="page"><svg viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 3v-5a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2Z"/></svg>对话</a><a href="#settings" data-page-link="settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/><circle cx="12" cy="12" r="7"/></svg>设置</a><a href="#logs" data-page-link="logs"><svg viewBox="0 0 24 24"><path d="m8 6-6 6 6 6m8-12 6 6-6 6M14 4l-4 16"/></svg>日志</a></nav><div class="top-right"><span class="connection"><i></i><span id="status" role="status">Disconnected</span></span><button id="theme" class="icon-btn" title="切换主题" aria-label="切换主题">◐</button></div></header>
 <div class="intro"><div><h1 id="pageTitle">实时对话</h1><p id="pageSubtitle">语音 · 视觉 · 文本 · 工具调用</p></div><span class="model-tag"><i></i>AURA 2.0 · Qwen3.5</span></div>
 <div class="workspace" id="chatPage" data-page="chat"><div class="chat-performance" aria-label="实时性能"><span>TTFT <strong id="ttft">—</strong></span><span>TTFA <strong id="ttfa">—</strong></span><span>Tools <strong id="toolMetric">0</strong><small id="toolMetricDetail">尚未注册工具</small></span></div>
 <div class="primary">
 <section class="studio panel"><div class="call-header"><span class="subtle" id="phase" aria-live="polite">准备就绪</span><span id="inputModalities" class="call-label" role="status">音频 + 文本</span></div>
-<div class="stage"><div id="cameraMount"></div><div class="halo"></div><div class="orb"><div class="orb-core"></div><svg viewBox="0 0 160 160" aria-hidden="true"><circle cx="80" cy="80" r="69"/><circle cx="80" cy="80" r="56"/><path d="M34 80h12l8-24 13 48 13-64 13 64 13-48 8 24h12"/></svg></div><div class="stage-label" id="stageLabel">开始一场对话</div><div class="stage-hint" id="stageHint">点击下方麦克风连接 AURA</div><div class="level" aria-hidden="true"><span id="level"></span></div><div class="stage-bottom"><span>MIC INPUT</span><span id="rms">—</span></div></div>
+<div class="stage"><div id="cameraMount"><section class="panel camera-panel"><div class="section-head"><div><span class="eyebrow">04 / VISION</span><h2>视觉输入</h2></div><span id="cameraStatus" class="subtle">未开启</span></div><div class="viewfinder"><video id="video" autoplay muted playsinline></video><div class="camera-empty">CAMERA OFF<br><small>关闭时不采集画面</small></div></div></section></div><div class="halo"></div><div class="orb"><div class="orb-core"></div><svg viewBox="0 0 160 160" aria-hidden="true"><circle cx="80" cy="80" r="69"/><circle cx="80" cy="80" r="56"/><path d="M34 80h12l8-24 13 48 13-64 13 64 13-48 8 24h12"/></svg></div><div class="stage-label" id="stageLabel">开始一场对话</div><div class="stage-hint" id="stageHint">点击下方麦克风连接 AURA</div><div class="level" aria-hidden="true"><span id="level"></span></div><div class="stage-bottom"><span>MIC INPUT</span><span id="rms">—</span></div></div>
 </section>
 
-<section class="panel transcript"><div class="section-head"><div><h2>对话</h2></div><div class="transcript-actions"><span id="turnCount" class="subtle">0 轮</span><button id="exportChat" class="quiet-btn">导出</button><button id="clear" class="quiet-btn">清空</button></div></div><div id="conversation" role="log" aria-live="polite"></div><div class="empty-hint"><strong>今天想聊些什么？</strong><span>开始语音会话，或输入文字与 AURA 交流。</span></div><form id="textComposer" class="text-composer"><div class="composer-head"><label for="textMode">文字触发</label><select id="textMode" aria-label="消息类型"><option value="user">用户文本</option><option value="event">业务事件（调试）</option></select><span id="textStatus" role="status">连接后可发送</span></div><div id="manualMount"></div><div class="composer-input"><textarea id="textInput" rows="2" maxlength="4000" placeholder="输入消息，Enter 发送，Shift+Enter 换行" aria-label="文字消息"></textarea><button id="textSend" type="submit" class="primary-btn" disabled>发送 ↗</button></div><div class="toolbar"><button id="connect" class="primary-btn" title="开始语音会话"><svg viewBox="0 0 24 24" fill="none"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3m-4 0h8"/></svg>语音会话</button><button id="camera" class="action"><svg viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="13" height="14" rx="3"/><path d="m16 10 5-3v10l-5-3"/></svg><span id="cameraLabel">开启摄像头</span></button><button id="commit" class="action">提交</button><button id="stop" class="action">停止播放</button><button id="disconnect" class="action end">结束通话</button></div></form></section>
+<section class="panel transcript"><div class="section-head"><div><h2>对话</h2></div><div class="transcript-actions"><span id="turnCount" class="subtle">0 轮</span><button id="exportChat" class="quiet-btn">导出</button><button id="clear" class="quiet-btn">清空</button></div></div><div id="conversation" role="log" aria-live="polite"></div><div class="empty-hint"><strong>今天想聊些什么？</strong><span>开始语音会话，或输入文字与 AURA 交流。</span></div><form id="textComposer" class="text-composer"><div class="composer-head"><label for="textMode">文字触发</label><select id="textMode" aria-label="消息类型"><option value="user">用户文本</option><option value="event">业务事件（调试）</option></select><span id="textStatus" role="status">连接后可发送</span></div><div id="manualMount"><div id="manualCall" hidden><strong>待执行客户端工具</strong><pre id="manualArgs"></pre><label class="field">填写工具结果<textarea id="manualResult" rows="4"></textarea></label><button id="manualSubmit" class="action" type="button">返回结果</button><button id="manualReject" class="action" type="button">拒绝调用</button></div></div><div class="composer-input"><textarea id="textInput" rows="2" maxlength="4000" placeholder="输入消息，Enter 发送，Shift+Enter 换行" aria-label="文字消息"></textarea><button id="textSend" type="submit" class="primary-btn" disabled>发送 ↗</button></div><div class="toolbar"><button id="connect" class="primary-btn" title="开始语音会话"><svg viewBox="0 0 24 24" fill="none"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3m-4 0h8"/></svg>语音会话</button><button id="camera" class="action"><svg viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="13" height="14" rx="3"/><path d="m16 10 5-3v10l-5-3"/></svg><span id="cameraLabel">开启摄像头</span></button><button id="commit" class="action">提交</button><button id="stop" class="action">停止播放</button><button id="disconnect" class="action end">结束通话</button></div></form></section>
 </div>
-</div><section id="settingsPage" data-page="settings" hidden><div class="page-note">设置保留在当前页面，标记为重新连接生效的配置不会影响正在进行的会话。</div><div class="side settings-grid"><section class="panel settings context-settings"><h2>上下文配置</h2><div class="context-limit"><strong id="contextLimit">—</strong><span>配置上限 / tokens</span></div><p id="contextBudget" class="subtle">等待模型识别</p><p class="subtle">实际 Token 用量请查看服务端 AURA_CONTEXT 日志；浏览器未收到真实用量时不显示估算百分比。</p></section><section class="panel settings thinker-settings"><div class="section-head"><div><span class="eyebrow">THINKER / GENERATION</span><h2>生成参数</h2></div><span class="subtle">重新连接生效</span></div><label class="field">最大输出 Token<select id="thinkerMaxTokens"><option value="257">257</option><option value="513">513</option><option value="1025">1025</option><option value="2049" selected>2049（默认）</option><option value="4097">4097</option></select></label><label class="field">Temperature <span id="thinkerTempValue" class="field-note">0.30</span><input id="thinkerTemperature" type="range" min="0" max="1" step="0.05" value="0.3"></label><label class="field">回答长度偏好<select id="thinkerLength"><option value="short">简洁</option><option value="auto" selected>自动（遵循用户要求）</option><option value="detail">详细</option><option value="long">长篇</option></select></label><p id="thinkerBudget" class="subtle"></p><p class="subtle">最大输出是上限，不强制达到；Silent / Respond 保持启用。需要安装服务端生成参数补丁。</p><button id="thinkerReset" class="quiet-btn" type="button">恢复默认</button></section><section class="panel settings"><div class="section-head"><div><span class="eyebrow">03 / CONFIGURATION</span><h2>会话设置</h2></div></div><label class="field">发音人 <span class="field-note">下次连接生效</span><select id="speaker"><option value="Vivian">Vivian · 普通话 · 清亮女声</option><option value="Serena">Serena · 普通话 · 温柔女声</option><option value="Uncle_Fu">Uncle_Fu · 普通话 · 沉稳男声</option><option value="Dylan">Dylan · 北京话 · 青年男声</option><option value="Eric">Eric · 四川话 · 活泼男声</option><option value="Ryan">Ryan · 英语 · 节奏感男声</option><option value="Aiden">Aiden · 英语 · 阳光男声</option><option value="Ono_Anna">Ono_Anna · 日语 · 轻盈女声</option><option value="Sohee">Sohee · 韩语 · 温暖女声</option></select></label><div class="voice-preview"><span class="voice-avatar" id="voiceInitial">V</span><div><strong id="voiceName">Vivian</strong><small id="voiceDetail">普通话 · 清亮女声</small></div><span class="voice-badge">CustomVoice</span></div><label class="field">合成语言<select id="language"><option value="Chinese">中文</option><option value="Auto">自动识别</option><option>English</option><option>Japanese</option><option>Korean</option><option>German</option><option>French</option><option>Russian</option><option>Portuguese</option><option>Spanish</option><option>Italian</option></select></label><div class="tts-settings"><div class="tts-heading"><h3>语音风格</h3><span class="subtle">TTS / CustomVoice</span></div><label class="field" for="ttsStyle">语音风格预设<select id="ttsStyle"><option value="default">默认音色（无指令）</option><option value="calm" selected>自然平稳（推荐）</option><option value="service">专业客服</option><option value="neutral">冷静理性</option><option value="custom">自定义</option></select></label><label class="field" for="ttsInstruct">TTS Instruct<textarea id="ttsInstruct" rows="4" maxlength="1000" placeholder="留空使用模型默认语音风格">用自然、平静、温和的语气说话，保持音高、音量和语速稳定，避免夸张的情绪表达。</textarea></label><div class="tts-help"><span id="ttsStyleHint" class="subtle">仅控制合成语气，不改变回复内容；重新连接后生效。</span><span id="ttsInstructCount" class="subtle"></span></div><button id="ttsReset" type="button" class="quiet-btn">恢复自然平稳</button></div><details class="advanced"><summary>系统提示词</summary><label class="field prompt-field"><textarea id="prompt" rows="8">你是一个自然、友善的中文语音助手。简单问题简洁回答，复杂任务充分回答，不确定用户意思时简短询问。
+</div><section id="settingsPage" class="settings-page" data-page="settings" aria-labelledby="settingsTitle" hidden>
+  <aside class="settings-sidebar">
+    <h1 id="settingsTitle">设置</h1>
+    <nav class="settings-nav" aria-label="设置分类">
+      <a href="#settings/voice" data-settings-link="voice" aria-current="page">语音与打断</a>
+      <a href="#settings/model" data-settings-link="model">模型与生成</a>
+      <a href="#settings/vision" data-settings-link="vision">主动视觉</a>
+      <a href="#settings/tools" data-settings-link="tools">工具与 MCP</a>
+    </nav>
+  </aside>
+  <div class="settings-content">
+    <section data-settings-pane="voice" aria-labelledby="voiceSettingsTitle">
+      <header class="settings-heading"><h2 id="voiceSettingsTitle">语音与打断</h2><p>更改后重新连接生效。</p></header>
+      <section class="setting-group" aria-labelledby="synthesisSettingsTitle">
+        <h3 id="synthesisSettingsTitle">语音合成</h3>
+        <label class="setting-row"><span class="setting-label"><strong>发音人</strong></span><select id="speaker"><option value="Vivian">Vivian · 普通话 · 清亮女声</option><option value="Serena">Serena · 普通话 · 温柔女声</option><option value="Uncle_Fu">Uncle_Fu · 普通话 · 沉稳男声</option><option value="Dylan">Dylan · 北京话 · 青年男声</option><option value="Eric">Eric · 四川话 · 活泼男声</option><option value="Ryan">Ryan · 英语 · 节奏感男声</option><option value="Aiden">Aiden · 英语 · 阳光男声</option><option value="Ono_Anna">Ono_Anna · 日语 · 轻盈女声</option><option value="Sohee">Sohee · 韩语 · 温暖女声</option></select></label>
+        <label class="setting-row"><span class="setting-label"><strong>合成语言</strong></span><select id="language"><option value="Chinese">中文</option><option value="Auto">自动识别</option><option>English</option><option>Japanese</option><option>Korean</option><option>German</option><option>French</option><option>Russian</option><option>Portuguese</option><option>Spanish</option><option>Italian</option></select></label>
+        <label class="setting-row"><span class="setting-label"><strong>语音风格</strong><small>控制播报语气。</small></span><select id="ttsStyle"><option value="default">默认音色（无指令）</option><option value="calm" selected>自然平稳（推荐）</option><option value="service">专业客服</option><option value="neutral">冷静理性</option><option value="custom">自定义</option></select></label>
+        <details class="setting-details" id="ttsDetails">
+          <summary>自定义语音指令</summary>
+          <div class="setting-details-body">
+            <label class="field" for="ttsInstruct">TTS Instruct<textarea id="ttsInstruct" rows="4" maxlength="1000" placeholder="留空使用模型默认语音风格">用自然、平静、温和的语气说话，保持音高、音量和语速稳定，避免夸张的情绪表达。</textarea></label>
+            <div class="setting-actions"><button id="ttsReset" type="button" class="quiet-btn">恢复自然平稳</button><span id="ttsInstructCount" class="subtle"></span></div>
+          </div>
+        </details>
+      </section>
+      <section class="setting-group" aria-labelledby="turnSettingsTitle">
+        <h3 id="turnSettingsTitle">轮次与打断</h3>
+        <label class="setting-row"><span class="setting-label"><strong>轮次检测</strong><small>控制何时提交用户的语音。</small></span><select id="turnMode"><option value="high">Smart Turn · 低延迟</option><option value="auto">Smart Turn · 均衡</option><option value="low">Smart Turn · 耐心等待</option><option value="legacy">客户端 VAD</option></select></label>
+        <label class="setting-row"><span class="setting-label"><strong>打断策略</strong><small>即时打断需要 Smart Turn。</small></span><select id="interruptionMode"><option value="semantic">语义 · AURA 判定</option><option value="instant">即时 · 检出说话即打断</option></select></label>
+        <details id="legacySettings" class="setting-details" hidden>
+          <summary>客户端 VAD 参数</summary>
+          <div class="setting-details-body">
+        <label class="switch-line setting-row"><span class="setting-label"><strong>自动提交</strong><small>根据音量和停顿提交语音。</small></span><input type="checkbox" id="auto" checked><span class="switch" aria-hidden="true"></span></label>
+        <label class="setting-row"><span class="setting-label"><strong>静音时间（ms）</strong></span><input id="silence" type="number" value="600" min="200" max="3000"></label>
+        <label class="setting-row"><span class="setting-label"><strong>RMS 阈值</strong></span><input id="threshold" type="number" step=".001" value=".015" min=".001" max="1"></label>
+          </div>
+        </details>
+      </section>
+    </section>
 
-需要回应时输出 &lt;|respond|&gt;，随后给出实际回答。无需回应时只输出 &lt;|silent|&gt;。</textarea></label></details><div class="rule"></div><label class="switch-line"><span><strong>自动提交</strong><small>Energy VAD · 音量检测</small></span><input type="checkbox" id="auto" checked><span class="switch" aria-hidden="true"></span></label><div class="two"><label class="field">静音时间 (ms)<input id="silence" type="number" value="600" min="200" max="3000"></label><label class="field">RMS 阈值<input id="threshold" type="number" step=".001" value=".015" min=".001" max="1"></label></div></section>
-<section class="panel camera-panel"><div class="section-head"><div><span class="eyebrow">04 / VISION</span><h2>视觉输入</h2></div><span id="cameraStatus" class="subtle">未开启</span></div><div class="viewfinder"><video id="video" autoplay muted playsinline></video><div class="camera-empty">CAMERA OFF<br><small>关闭时不采集画面</small></div></div></section></div></section>
+    <section data-settings-pane="model" aria-labelledby="modelSettingsTitle" hidden>
+      <header class="settings-heading"><h2 id="modelSettingsTitle">模型与生成</h2><p>更改后重新连接生效。</p></header>
+      <section class="setting-group" aria-labelledby="generationSettingsTitle">
+        <h3 id="generationSettingsTitle">生成参数</h3>
+        <label class="setting-row"><span class="setting-label"><strong>最大输出 Token</strong></span><select id="thinkerMaxTokens"><option value="257">257</option><option value="513">513</option><option value="1025">1025</option><option value="2049" selected>2049（默认）</option><option value="4097">4097</option></select></label>
+        <label class="setting-row"><span class="setting-label"><strong>Temperature <span id="thinkerTempValue" class="setting-value" aria-hidden="true">0.30</span></strong></span><input id="thinkerTemperature" type="range" min="0" max="1" step="0.05" value="0.3"></label>
+        <label class="setting-row"><span class="setting-label"><strong>回答长度</strong></span><select id="thinkerLength"><option value="short">简洁</option><option value="auto" selected>自动（遵循用户要求）</option><option value="detail">详细</option><option value="long">长篇</option></select></label>
+        <div class="setting-actions"><button id="thinkerReset" class="quiet-btn" type="button">恢复默认</button></div>
+      </section>
+      <section class="setting-group" aria-labelledby="contextSettingsTitle">
+        <h3 id="contextSettingsTitle">提示词与上下文</h3>
+        <details class="setting-details">
+          <summary>系统提示词</summary>
+          <div class="setting-details-body"><label class="field" for="prompt">提示词内容<textarea id="prompt" rows="8">你是一个自然、友善的中文语音助手。简单问题简洁回答，复杂任务充分回答，不确定用户意思时简短询问。
+
+需要回应时输出 &lt;|respond|&gt;，随后给出实际回答。无需回应时只输出 &lt;|silent|&gt;。</textarea></label></div>
+        </details>
+        <details class="setting-details">
+          <summary><span>上下文配置</span><span class="setting-value">16,384 tokens</span></summary>
+          <div class="setting-details-body context-summary">
+            <p>仓库默认配置：输出上限 2,049 · 历史 30 轮 · 视频 8 轮</p>
+            <p id="thinkerBudget"></p>
+            <p>实际 Token 用量见服务端 AURA_CONTEXT 日志。</p>
+          </div>
+        </details>
+      </section>
+    </section>
+
+    <section data-settings-pane="vision" aria-labelledby="visionSettingsTitle" hidden>
+      <header class="settings-heading"><h2 id="visionSettingsTitle">主动视觉</h2><p>使用 Smart Turn 并开启摄像头后，AURA 可以主动处理画面。</p></header>
+      <section class="setting-group" aria-label="主动视觉配置">
+        <label class="switch-line setting-row"><span class="setting-label"><strong>启用主动视觉</strong><small>重新连接后生效。</small></span><input type="checkbox" id="visionEnabled"><span class="switch" aria-hidden="true"></span></label>
+        <label class="setting-row"><span class="setting-label"><strong>交互模式</strong><small>重新连接后生效。</small></span><select id="visionMode"><option value="both">混合模式</option><option value="conditional">条件触发 Proactive QA</option><option value="autonomous">自主交互 MIC</option></select></label>
+        <label class="setting-row"><span class="setting-label"><strong>视觉轮次间隔</strong></span><select id="visionInterval"><option value="500">0.5 秒</option><option value="1000">1 秒</option><option value="2000">2 秒</option><option value="5000">5 秒</option></select></label>
+        <label class="setting-row"><span class="setting-label"><strong>播报结束后冷却</strong></span><select id="visionCooldown"><option value="1000">1 秒</option><option value="3000">3 秒</option><option value="5000">5 秒</option><option value="10000">10 秒</option></select></label>
+        <div class="setting-status"><p id="visionStatus" role="status">等待连接</p><p id="visionStats"></p></div>
+      </section>
+    </section>
+
+    <section data-settings-pane="tools" aria-labelledby="toolSettingsTitle" hidden>
+      <header class="settings-heading"><h2 id="toolSettingsTitle">工具与 MCP</h2><p>配置由浏览器执行的 Function Call 和 MCP 工具。</p></header>
+      <section class="setting-group" aria-labelledby="toolConfigTitle">
+        <h3 id="toolConfigTitle">工具配置</h3>
+        <label class="switch-line setting-row"><span class="setting-label"><strong>启用工具调用</strong><small>重新连接后生效。</small></span><input type="checkbox" id="toolEnabled"><span class="switch" aria-hidden="true"></span></label>
+        <details class="setting-details">
+          <summary>Function Call JSON</summary>
+          <div class="setting-details-body"><textarea aria-label="Function Call JSON" id="functionConfig" rows="10" spellcheck="false"></textarea></div>
+        </details>
+        <details class="setting-details">
+          <summary>MCP Servers JSON</summary>
+          <div class="setting-details-body"><textarea aria-label="MCP Servers JSON" id="mcpConfig" rows="10" spellcheck="false"></textarea></div>
+        </details>
+        <p class="setting-status">JSON 配置保留至页面刷新。外部 MCP 需支持 CORS。</p>
+      </section>
+      <section class="setting-group" aria-labelledby="toolCatalogTitle">
+        <div class="setting-group-heading"><h3 id="toolCatalogTitle">已注册工具</h3><button id="toolDiscover" type="button" class="action">发现 / 注册工具</button></div>
+        <p id="toolStatus" class="setting-status" role="status">等待注册</p>
+        <div id="toolList" class="registered-tools"></div>
+      </section>
+    </section>
+  </div>
+</section>
 <section id="logsPage" data-page="logs" hidden><section class="panel diagnostics" id="diagnostics"><div class="section-head"><div><span class="eyebrow">DEVELOPER / REALTIME EVENTS</span><h2>协议事件与调试日志</h2></div><span id="logCount" class="subtle">0 条</span></div><div class="log-toolbar"><input id="logSearch" type="search" placeholder="搜索事件、内容、ID…" aria-label="搜索日志"><select id="logDirection" aria-label="事件方向"><option value="">全部方向</option><option value="in">接收 IN</option><option value="out">发送 OUT</option><option value="local">本地 LOCAL</option></select><label class="log-follow"><input id="logFollow" type="checkbox" checked>自动滚动</label><button id="export" class="action">导出 JSONL</button><button id="clearLogs" class="action">清空日志</button></div><pre id="events" tabindex="0" aria-label="实时协议事件"></pre></section></section>
 <footer><span>OMNIDUPLEX / LOCAL AI</span><span>浏览器观测延迟 · 本地停止播放不等于服务端取消</span></footer>
-</main><script type="module" src="app.js?v=gen5"></script></body></html>
+</main><script type="module" src="app.js?v=settings1"></script></body></html>

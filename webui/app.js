@@ -1,4 +1,5 @@
 import { requiresVideoInput, videoFields } from "./audio-input.js";
+import { interruptionConfig } from "./interruption-config.js";
 import { buildSessionPrompt } from "./session-prompt.js";
 import { ResponseAudioQueue } from "./response-audio-queue.js";
 import {visionEligible} from "./vision-gate.js";
@@ -86,7 +87,7 @@ function duckPlayback(id=null){
  }
 }
 function startSoftInterruption(){
- if(!["semantic","duration"].includes(interruptionMode))return;
+ if(interruptionMode!=="semantic")return;
  duckPlayback(sources.values().next().value?.id||responseAudio.first||null);
 }
 function interruptPlayback(reason, id=null){
@@ -248,7 +249,7 @@ function capture(pcm){
    if(pending.length&&pendingSpeech!==speech)flushAudio();
    pending.push(pcm);turnMs+=20;pendingSpeech ||= speech;
    if(speech){if(!spoken&&overlapping)startSoftInterruption();spoken=true;quiet=0;}
-   else if(spoken){quiet+=20;if(interruptionMode==="duration")duckPlayback();}
+   else if(spoken)quiet+=20;
  }
  if(pending.length>=5)flushAudio();
  if((auto&&spoken&&quiet>=Number($("silence").value))||turnMs>=30000)commit();
@@ -309,7 +310,7 @@ function receive(e){
  if(t==="response.output_item.done"&&e.item?.type==="function_call"&&currentEvent(e)){toolLoop.call(e);return;}
  if(t==="session.updated"){
    const confirmedMode=e.session?.interruption_mode;
-   if(["semantic","instant","duration","disabled"].includes(confirmedMode))interruptionMode=confirmedMode;
+   if(["semantic","instant"].includes(confirmedMode))interruptionMode=confirmedMode;
    sessionConfigured=true;syncVisionControls();syncTextControls();return;
  }
  if(t==="output_audio_buffer.cleared"||(t==="response.done"&&e.response?.status==="cancelled")){
@@ -318,7 +319,7 @@ function receive(e){
      finishVision(eventId(e),"cancelled");
    }
    const reason=e.response?.status_details?.reason||t;
-   const acousticInterruption=["interruption_instant","interruption_duration"].includes(reason);
+   const acousticInterruption=reason==="interruption_instant";
    interruptPlayback(reason,acousticInterruption?null:eventId(e));
    return;
  }
@@ -329,10 +330,6 @@ function receive(e){
    if(visionAwait?.phase==="sent")visionAwait.contested=true;
    startSoftInterruption();
    if(!sources.size)setPhase("listening");
-   return;
- }
- if(t==="input_audio_buffer.speech_stopped"){
-   if(interruptionMode==="duration")duckPlayback();
    return;
  }
  if(smartTurn&&t==="input_audio_buffer.committed"){
@@ -427,7 +424,8 @@ async function connect(){
    pending=[];preRoll=[];
    retired.clear();playback.clear();responseAudio.clear();
    responseId=null;
-   interruptionMode=$("interruptionMode").value;
+   const { mode, overlap_policy, turn_detection }=interruptionConfig($("interruptionMode").value,$("turnMode").value);
+   interruptionMode=mode;
    sessionGeneration++;
    const protocol=location.protocol==="https:"?"wss:":"ws:";
    const socket=new WebSocket(protocol+"//"+location.host+"/v1/realtime?duplex=1&model="+encodeURIComponent(model));
@@ -446,16 +444,11 @@ async function connect(){
        output_audio_format:"pcm16",
        sample_rate_hz:16000,
        audio:{input:{sample_rate_hz:16000},output:{sample_rate_hz:24000}},
-       turn_detection:smartTurn?{
-         type:"semantic_vad",
-         eagerness:$("turnMode").value,
-         create_response:true,
-         interrupt_response:false,
-       }:null,
+       overlap_policy,
+       turn_detection,
        instructions,
        extra_body:{
          interruption_mode:interruptionMode,
-         interruption_duration_ms:500,
          auto_response:!smartTurn,
          aura_system_prompt:instructions,
          tts_task_type:"CustomVoice",
@@ -477,9 +470,7 @@ $("connect").onclick=connect;$("disconnect").onclick=disconnect;$("commit").oncl
 for(const event of ["loadeddata","playing","waiting"])$("video").addEventListener(event,syncCamera);
 $("export").onclick=()=>{const a=document.createElement("a");const url=URL.createObjectURL(new Blob([events.map(e=>JSON.stringify(e)).join("\n")],{type:"application/x-ndjson"}));a.href=url;a.download="omni-events.jsonl";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 
-const voiceDescriptions={"Vivian":"普通话 · 清亮女声","Serena":"普通话 · 温柔女声","Uncle_Fu":"普通话 · 沉稳男声","Dylan":"北京话 · 青年男声","Eric":"四川话 · 活泼男声","Ryan":"英语 · 节奏感男声","Aiden":"英语 · 阳光男声","Ono_Anna":"日语 · 轻盈女声","Sohee":"韩语 · 温暖女声"};
 function preference(key,value){try{if(value===undefined)return localStorage.getItem("omni."+key);localStorage.setItem("omni."+key,value);}catch{}return null;}
-function syncVoice(){const v=$("speaker").value;$("voiceInitial").textContent=v[0];$("voiceName").textContent=v;$("voiceDetail").textContent=voiceDescriptions[v]||"";preference("speaker",v);}
 function syncControls(){syncTextControls();syncToolControls();syncVisionControls();const active=Boolean(ws);$("status").dataset.connected=String(ready);$("commit").disabled=!ready||smartTurn||!canSendAudio();$("stop").disabled=!ready;$("disconnect").disabled=!active;for(const id of ["speaker","language","prompt","turnMode","interruptionMode","ttsStyle","ttsInstruct","ttsReset","thinkerMaxTokens","thinkerTemperature","thinkerLength","thinkerReset"]){const control=$(id);if(control)control.disabled=active;}for(const id of ["auto","silence","threshold"])$(id).disabled=$("turnMode").value!=="legacy";}
 function cameraReady(){
  const video=$("video");
@@ -575,7 +566,7 @@ const storedTtsInstruct=preference("ttsInstruct");
 $("ttsInstruct").value=storedTtsInstruct===null?ttsPresets.calm:storedTtsInstruct.slice(0,1000);
 $("ttsStyle").onchange=()=>{
  const style=$("ttsStyle").value;
- if(style==="custom"){$("ttsInstruct").focus();return;}
+ if(style==="custom"){$("ttsDetails").open=true;$("ttsInstruct").focus();return;}
  if(Object.hasOwn(ttsPresets,style)){$("ttsInstruct").value=ttsPresets[style];updateTtsStyle(true);}
 };
 $("ttsInstruct").oninput=()=>updateTtsStyle(true);
@@ -601,39 +592,36 @@ for(const [id,fallback] of [["thinkerMaxTokens","2049"],["thinkerTemperature","0
 $("thinkerReset").onclick=()=>{$("thinkerMaxTokens").value="2049";$("thinkerTemperature").value="0.3";$("thinkerLength").value="auto";updateThinkerSettings(true);};
 updateThinkerSettings();
 
-const savedVoice=preference("speaker");if(savedVoice&&voiceDescriptions[savedVoice])$("speaker").value=savedVoice;
+const savedVoice=preference("speaker");if([...$("speaker").options].some(option=>option.value===savedVoice))$("speaker").value=savedVoice;
 const savedLanguage=preference("language");if(savedLanguage&&Array.from($("language").options).some(o=>o.value===savedLanguage))$("language").value=savedLanguage;
-$("speaker").onchange=syncVoice;$("language").onchange=()=>preference("language",$("language").value);syncVoice();syncCamera();setPhase("idle");
+$("speaker").onchange=()=>preference("speaker",$("speaker").value);
+$("language").onchange=()=>preference("language",$("language").value);
+syncCamera();setPhase("idle");
 
-const turnMode=document.createElement("select");turnMode.id="turnMode";for(const [value,label] of [["high","Smart Turn · 低延迟"],["auto","Smart Turn · 均衡"],["low","Smart Turn · 耐心等待"],["legacy","客户端 VAD"]]){const o=document.createElement("option");o.value=value;o.textContent=label;turnMode.append(o);}const turnField=document.createElement("label");turnField.className="field";turnField.textContent="轮次检测（重新连接生效）";turnField.append(turnMode);document.querySelector(".switch-line").before(turnField);const savedTurn=preference("turnMode");if([...turnMode.options].some(o=>o.value===savedTurn))turnMode.value=savedTurn;turnMode.onchange=()=>{preference("turnMode",turnMode.value);smartTurn=turnMode.value!=="legacy";syncControls();};smartTurn=turnMode.value!=="legacy";
-const interruptionSelect=document.createElement("select");
-interruptionSelect.id="interruptionMode";
-for(const [value,label] of [["semantic","语义 · AURA 判定"],["instant","即时 · 检出说话即打断"],["duration","持续 · 500 ms"],["disabled","关闭自动打断"]]){
- const option=document.createElement("option");
- option.value=value;
- option.textContent=label;
- interruptionSelect.append(option);
-}
-const interruptionField=document.createElement("label");
-interruptionField.className="field";
-interruptionField.textContent="打断策略（重新连接生效）";
-interruptionField.append(interruptionSelect);
-turnField.after(interruptionField);
+const turnMode=$("turnMode");
+const savedTurn=preference("turnMode");
+if([...turnMode.options].some(option=>option.value===savedTurn))turnMode.value=savedTurn;
+smartTurn=turnMode.value!=="legacy";
+const interruptionSelect=$("interruptionMode");
 const savedInterruption=preference("interruptionMode");
-if([...interruptionSelect.options].some(option=>option.value===savedInterruption))interruptionSelect.value=savedInterruption;
+function syncInterruptionOptions(mode){
+ const instantOption=interruptionSelect.querySelector('option[value="instant"]');
+ $("legacySettings").hidden=smartTurn;
+ instantOption.disabled=!smartTurn;
+ instantOption.textContent=smartTurn?"即时 · 检出说话即打断":"即时 · 需使用 Smart Turn";
+ interruptionSelect.value=interruptionConfig(mode,turnMode.value).mode;
+}
+syncInterruptionOptions(savedInterruption);
+turnMode.onchange=()=>{
+ preference("turnMode",turnMode.value);
+ smartTurn=turnMode.value!=="legacy";
+ syncInterruptionOptions(interruptionSelect.value);
+ preference("interruptionMode",interruptionSelect.value);
+ syncControls();
+};
 interruptionSelect.onchange=()=>preference("interruptionMode",interruptionSelect.value);
 syncControls();
 
-const visionPanel=document.createElement("section");
-visionPanel.className="panel settings";
-visionPanel.innerHTML=`<div class="section-head"><div><span class="eyebrow">05 / PROACTIVE</span><h2>主动视觉交互</h2></div></div>
-<label class="switch-line"><span><strong>启用 Vision Tick</strong><small>Smart Turn + 摄像头 · 重新连接生效</small></span><input type="checkbox" id="visionEnabled"><span class="switch" aria-hidden="true"></span></label>
-<label class="field">交互模式（重新连接生效）<select id="visionMode"><option value="both">混合模式</option><option value="conditional">条件触发 Proactive QA</option><option value="autonomous">自主交互 MIC</option></select></label>
-<label class="field">视觉轮次间隔<select id="visionInterval"><option value="500">0.5 秒</option><option value="1000">1 秒</option><option value="2000">2 秒</option><option value="5000">5 秒</option></select></label>
-<label class="field">播报结束后冷却<select id="visionCooldown"><option value="1000">1 秒</option><option value="3000">3 秒</option><option value="5000">5 秒</option><option value="10000">10 秒</option></select></label>
-<p id="visionStatus" class="subtle">等待连接</p><p id="visionStats" class="subtle"></p>
-<p class="subtle">语音优先；静默视觉轮次不显示聊天气泡。建议先测试举手、招手与迎宾。</p>`;
-document.querySelector(".camera-panel").after(visionPanel);
 $("visionEnabled").checked=preference("visionEnabled")==="true";
 for(const [id,fallback] of [["visionMode","both"],["visionInterval","2000"],["visionCooldown","3000"]]){
  const el=$(id),saved=preference(id);el.value=[...el.options].some(o=>o.value===saved)?saved:fallback;
@@ -676,15 +664,6 @@ async function loadToolCatalog(){
  }catch(e){$("toolStatus").textContent="注册失败："+e.message;}
 }
 function syncToolControls(){const e=$("toolEnabled");if(!e)return;const active=Boolean(ws);e.disabled=active;for(const id of ["functionConfig","mcpConfig","toolDiscover"])$(id).disabled=active;}
-const toolPanel=document.createElement("section");toolPanel.className="panel settings";
-toolPanel.innerHTML=`<div class="section-head"><div><span class="eyebrow">06 / TOOLS</span><h2>客户端 Function Call / MCP</h2></div></div>
-<label class="switch-line"><span><strong>启用工具调用</strong><small>重新连接生效 · 浏览器直接执行</small></span><input type="checkbox" id="toolEnabled"><span class="switch" aria-hidden="true"></span></label>
-<details class="advanced"><summary>Function Call JSON</summary><label class="field"><textarea aria-label="Function Call JSON" id="functionConfig" rows="10" spellcheck="false"></textarea></label></details>
-<details class="advanced"><summary>MCP Servers JSON</summary><label class="field"><textarea aria-label="MCP Servers JSON" id="mcpConfig" rows="10" spellcheck="false"></textarea></label></details>
-<button id="toolDiscover" class="action">发现 / 注册工具</button><p id="toolStatus" class="subtle">等待连接</p><div id="toolList" class="registered-tools"></div>
-<div id="manualCall" hidden><strong>待执行客户端工具</strong><pre id="manualArgs"></pre><label class="field">填写工具结果<textarea id="manualResult" rows="4"></textarea></label><button id="manualSubmit" class="action">返回结果</button><button id="manualReject" class="action">拒绝调用</button></div>
-<p class="subtle">配置仅保留在当前页面。外部 MCP 需支持 CORS。</p>`;
-visionPanel.after(toolPanel);
 $("toolEnabled").checked=preference("toolEnabled")!=="false";
 $("toolEnabled").onchange=()=>preference("toolEnabled",String($("toolEnabled").checked));
 $("functionConfig").value=JSON.stringify([{type:"function",name:"current_datetime",description:"获取客户端当前真实日期、时间、星期和时区；用户询问现在几点、今天日期或星期时必须调用。",parameters:{type:"object",properties:{timezone:{type:"string",description:"可选 IANA 时区，如 Asia/Shanghai；省略使用客户端系统时区"}},additionalProperties:false},execution:{type:"local",handler:"current_datetime"}}],null,2);
@@ -733,12 +712,6 @@ $("exportChat").onclick=()=>{
  const url=URL.createObjectURL(new Blob([text],{type:"text/plain;charset=utf-8"}));const link=document.createElement("a");link.href=url;link.download="omni-conversation.txt";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 };
 renderToolCatalog();
-// Keep the sidebar independently scrollable on desktop; advanced editors stay collapsed.
-const visionHeading=visionPanel.querySelector("h2");if(visionHeading)visionHeading.textContent="主动视觉交互";
-const configPanel=document.querySelector(".side > .settings");
-const legacyToggle=$("auto").closest(".switch-line"), legacyFields=$("silence").closest(".two");
-const legacyDetails=document.createElement("details");legacyDetails.className="advanced legacy-config";legacyDetails.innerHTML="<summary>传统 VAD 参数</summary>";legacyToggle.before(legacyDetails);legacyDetails.append(legacyToggle,legacyFields);
-
 function textBlockReason(){
  if(!ready||!sessionConfigured||ws?.readyState!==WebSocket.OPEN)return "连接后可发送";
  if(textPending||responsePending||sources.size||visionAwait||toolLoop.busy)return "等待当前轮次结束";
@@ -772,20 +745,34 @@ $("textInput").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.
 setInterval(syncTextControls,200);
 syncTextControls();
 
- // Route existing DOM nodes, never recreate session controls or media elements.
- const pages={chat:["实时对话","语音 · 视觉 · 文本 · 工具调用"],settings:["会话设置","模型参数 · 主动视觉 · Function Call / MCP"],logs:["开发者日志","Realtime 协议事件 · 调试与诊断"]};
- $("cameraMount").append(document.querySelector(".camera-panel"));
- $("manualMount").append($("manualCall"));
- function showPage(){
-   const route=location.hash.slice(1),page=Object.hasOwn(pages,route)?route:"chat";
-   for(const el of document.querySelectorAll("[data-page]"))el.hidden=el.dataset.page!==page;
-   for(const link of document.querySelectorAll("[data-page-link]")){if(link.dataset.pageLink===page)link.setAttribute("aria-current","page");else link.removeAttribute("aria-current");}
-   $("pageTitle").textContent=pages[page][0];$("pageSubtitle").textContent=pages[page][1];
-   if(page==="chat")requestAnimationFrame(chatScroll);
-   if(page==="logs")renderEvents();
-   window.scrollTo(0,0);
- }
- window.addEventListener("hashchange",showPage);showPage();
+const pages={
+ chat:["实时对话","语音 · 视觉 · 文本 · 工具调用"],
+ settings:["设置",""],
+ logs:["开发者日志","Realtime 协议事件 · 调试与诊断"],
+};
+const settingsPanes=[...document.querySelectorAll("[data-settings-pane]")];
 
-$("contextLimit").textContent="16,384";
-$("contextBudget").textContent="仓库默认配置：输出上限 2,049 · 历史 30 轮 · 视频 8 轮";
+function showPage(){
+ const [route,section]=location.hash.slice(1).split("/");
+ const page=Object.hasOwn(pages,route)?route:"chat";
+ for(const el of document.querySelectorAll("[data-page]"))el.hidden=el.dataset.page!==page;
+ for(const link of document.querySelectorAll("[data-page-link]")){
+   if(link.dataset.pageLink===page)link.setAttribute("aria-current","page");
+   else link.removeAttribute("aria-current");
+ }
+ $("pageTitle").textContent=pages[page][0];
+ $("pageSubtitle").textContent=pages[page][1];
+ if(page==="settings"){
+   const pane=settingsPanes.some(el=>el.dataset.settingsPane===section)?section:"voice";
+   for(const el of settingsPanes)el.hidden=el.dataset.settingsPane!==pane;
+   for(const link of document.querySelectorAll("[data-settings-link]")){
+     if(link.dataset.settingsLink===pane)link.setAttribute("aria-current","page");
+     else link.removeAttribute("aria-current");
+   }
+ }
+ if(page==="chat")requestAnimationFrame(chatScroll);
+ if(page==="logs")renderEvents();
+ window.scrollTo(0,0);
+}
+window.addEventListener("hashchange",showPage);
+showPage();
