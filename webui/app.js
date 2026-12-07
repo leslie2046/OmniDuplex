@@ -1,6 +1,6 @@
 import {visionEligible} from "./vision-gate.js";
 import {ToolLoop} from "./tool-loop.js?v=console2";
-import {ClientRegistry} from "./client-tools.js?v=console2";
+import {ClientRegistry} from "./client-tools.js?v=sse1";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,spoken=false,quiet=0,turnMs=0,commitAt=0,ttft=false,ttfa=false,nextPlay=0,lastFrame=0,events=[],sources=new Set(),muted=new Set(),responseId=null,playback=new Map();
 let model="aurateam/AURA";
