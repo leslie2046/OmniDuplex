@@ -360,7 +360,7 @@ toolPanel.innerHTML=`<div class="section-head"><div><span class="eyebrow">06 / T
 visionPanel.after(toolPanel);
 $("toolEnabled").checked=preference("toolEnabled")!=="false";
 $("toolEnabled").onchange=()=>preference("toolEnabled",String($("toolEnabled").checked));
-$("functionConfig").value=JSON.stringify([{type:"function",name:"get_robot_status",description:"查询机器人状态",parameters:{type:"object",properties:{},additionalProperties:false},execution:{type:"manual"}},{type:"function",name:"current_datetime",description:"获取客户端当前真实日期、时间、星期和时区；用户询问现在几点、今天日期或星期时必须调用。",parameters:{type:"object",properties:{timezone:{type:"string",description:"可选 IANA 时区，如 Asia/Shanghai；省略使用客户端系统时区"}},additionalProperties:false},execution:{type:"local",handler:"current_datetime"}}],null,2);
+$("functionConfig").value=JSON.stringify([{type:"function",name:"current_datetime",description:"获取客户端当前真实日期、时间、星期和时区；用户询问现在几点、今天日期或星期时必须调用。",parameters:{type:"object",properties:{timezone:{type:"string",description:"可选 IANA 时区，如 Asia/Shanghai；省略使用客户端系统时区"}},additionalProperties:false},execution:{type:"local",handler:"current_datetime"}}],null,2);
 $("mcpConfig").value=JSON.stringify({mcpServers:{}},null,2);
 $("toolDiscover").onclick=loadToolCatalog;
 $("manualSubmit").onclick=()=>manualPending?.finish(null,$("manualResult").value);
