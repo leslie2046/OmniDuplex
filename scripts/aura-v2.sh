@@ -60,8 +60,22 @@ tune-generation)
   v2 restart aura
   v2 ps
   ;;
+stream-asr)
+  if [ "$#" -lt 3 ] || [ "$#" -gt 4 ]; then
+    echo "Usage: sh scripts/aura-v2.sh stream-asr ws://host:port/v1/realtime model [timeout_ms]" >&2
+    exit 2
+  fi
+  v2 exec -T aura python - enable "$2" "$3" "${4:-500}" < scripts/patch-aura-stream-asr.py
+  v2 restart aura
+  v2 ps
+  ;;
+stream-asr-off)
+  v2 exec -T aura python - disable < scripts/patch-aura-stream-asr.py
+  v2 restart aura
+  v2 ps
+  ;;
 logs)
   v2 logs -f aura
   ;;
-*) echo "Usage: sh scripts/aura-v2.sh {prepare|start|rollback|tune-context|native-tts|native-tts-off|tune-generation|logs}" >&2; exit 2;;
+*) echo "Usage: sh scripts/aura-v2.sh {prepare|start|rollback|tune-context|native-tts|native-tts-off|tune-generation|stream-asr|stream-asr-off|logs}" >&2; exit 2;;
 esac
