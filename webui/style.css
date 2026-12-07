@@ -92,3 +92,5 @@ body:has(#chatPage:not([hidden])){overflow:hidden}
 /* CustomVoice instruct settings — follows the existing light/dark palette. */
 .tts-settings{border-top:1px solid var(--line);padding-top:14px;margin:14px 0;min-width:0}
 .tts-heading{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:12px}.tts-heading h3{font-size:14px;margin:0}.tts-settings textarea{min-height:100px;resize:vertical;line-height:1.7;font:inherit;font-weight:400}.tts-help{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;margin:-3px 0 9px}.tts-help #ttsInstructCount{white-space:nowrap;font-variant-numeric:tabular-nums}.tts-settings .quiet-btn{font-size:12px}.tts-settings :disabled{opacity:.65;cursor:not-allowed}
+
+.thinker-settings input[type="range"]{width:100%;accent-color:var(--accent,#176b56);padding:0}.thinker-settings .field-note{font-variant-numeric:tabular-nums}.thinker-settings #thinkerBudget{margin:10px 0}

@@ -78,11 +78,11 @@ stages:
     logits_processors:
       - "vllm_omni.model_executor.models.aura_omni.two_token_logits:AuraTwoTokenLogitsProcessor"
     default_sampling_params:
-      temperature: 0.2
+      temperature: 0.3
       top_p: 1.0
       top_k: -1
       # One control token plus the reply body.
-      max_tokens: 1025
+      max_tokens: 2049
       min_tokens: 0
       repetition_penalty: 1.0
       # <|silent|>, <|im_end|>. <|respond|> (248077) is not a stop.
@@ -97,7 +97,8 @@ stages:
     enable_prefix_caching: false
     async_scheduling: true
     max_num_batched_tokens: 4096
-    max_model_len: 4096
+    # Leave room for 4096 codec frames plus text conditioning.
+    max_model_len: 8192
     devices: "0"
     # Stage1 -> Stage2 is fed by the orchestrator (aura2tts). A from_stage_1
     # connector edge would park the Talker in WAITING_FOR_CHUNK and clear its
@@ -108,8 +109,8 @@ stages:
     default_sampling_params:
       temperature: 0.5
       top_k: 50
-      # Headroom for long tool answers; 12 Hz x 1024 is about 85 s.
-      max_tokens: 1024
+      # Up to ~328 seconds at 12.5 frames/s; actual output ends at EOS.
+      max_tokens: 4096
       # A one-character reply wants EOS within ~5 frames. Holding it to 8
       # pushes it into trailing silence, where it often never samples EOS.
       min_tokens: 2

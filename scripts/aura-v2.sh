@@ -49,8 +49,19 @@ native-tts|native-tts-off)
   v2 restart aura
   v2 ps
   ;;
+tune-generation)
+  v2 exec -T aura python - < scripts/patch-aura-generation.py
+  # A bind-mounted file can still refer to the old inode after git replaces it.
+  # Fail safely rather than recreate the patched container automatically.
+  if ! v2 exec -T aura cat /config/aura.yaml | cmp -s deploy/aura_omni_v2.yaml -; then
+    echo "Container sees stale YAML. Recreating would lose installed patches; inspect the bind mount before restart." >&2
+    exit 1
+  fi
+  v2 restart aura
+  v2 ps
+  ;;
 logs)
   v2 logs -f aura
   ;;
-*) echo "Usage: sh scripts/aura-v2.sh {prepare|start|rollback|tune-context|native-tts|native-tts-off|logs}" >&2; exit 2;;
+*) echo "Usage: sh scripts/aura-v2.sh {prepare|start|rollback|tune-context|native-tts|native-tts-off|tune-generation|logs}" >&2; exit 2;;
 esac
