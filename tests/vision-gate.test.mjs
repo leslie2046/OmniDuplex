@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {visionEligible} from "../webui/vision-gate.mjs";
+import {visionEligible} from "../webui/vision-gate.js";
 const base={enabled:true,configured:true,ready:true,camera:true,smartTurn:true,voicePending:false,busy:false,inFlight:false,quietMs:800,sinceCommitMs:1000,intervalMs:1000,sincePlaybackMs:3000,cooldownMs:3000,bufferedFrame:true};
 assert.equal(visionEligible(base),true);
 for(const field of ["enabled","configured","ready","camera","smartTurn","bufferedFrame"])assert.equal(visionEligible({...base,[field]:false}),false,field);
