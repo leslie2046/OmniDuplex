@@ -304,6 +304,7 @@ async function loadToolCatalog(){
  $("toolStatus").textContent="正在注册客户端工具…";
  try{
    const functions=JSON.parse($("functionConfig").value||"[]"), config=JSON.parse($("mcpConfig").value||"{}");
+   if(Array.isArray(config.servers))config.mcpServers=Object.fromEntries(config.servers.map(x=>[x.id,x]));
    if(!Array.isArray(functions)||!config.mcpServers||typeof config.mcpServers!=="object"||Array.isArray(config.mcpServers))throw Error("Invalid configuration");
    const data=await registry.configure(functions,config.mcpServers,manualTool,AbortSignal.timeout(25000));
    toolCatalog=data.tools;$("toolList").textContent=toolCatalog.map(x=>x.name).join(" · ")||"无可用工具";
