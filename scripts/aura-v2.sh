@@ -37,8 +37,13 @@ rollback)
   v2 stop
   docker compose start aura webui
   ;;
+tune-context)
+  v2 exec -T aura python - < scripts/patch-aura-context.py
+  v2 restart aura
+  v2 ps
+  ;;
 logs)
   v2 logs -f aura
   ;;
-*) echo "Usage: sh scripts/aura-v2.sh {prepare|start|rollback|logs}" >&2; exit 2;;
+*) echo "Usage: sh scripts/aura-v2.sh {prepare|start|rollback|tune-context|logs}" >&2; exit 2;;
 esac

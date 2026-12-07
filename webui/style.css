@@ -22,3 +22,5 @@ html[data-theme=dark]{--bg:#101714;--line:#2d3b32;--accent:#8de5b7}
 @media(max-width:999px){.workspace#chatPage #conversation{max-height:520px}.workspace#chatPage{grid-template-columns:minmax(0,1fr) 250px}}
 @media(max-width:760px){.shell{padding:0 12px}.top{height:auto;min-height:66px;flex-wrap:wrap;padding:8px 0;gap:8px}.top .brand{font-size:16px}.top .page-nav{order:3;width:100%;justify-content:space-between}.page-nav a{flex:1;justify-content:center;padding:8px}.workspace#chatPage,.settings-grid.side{grid-template-columns:1fr}.live-side{display:grid;grid-template-columns:1fr 1fr}.live-side #cameraMount{grid-column:1/-1}.settings-grid .panel:last-child{grid-column:auto}.log-toolbar input[type=search]{flex-basis:100%}.diagnostics #events{height:60vh}.intro{padding:14px 0}.top-right{gap:6px}}
 @media(max-width:440px){.live-side{display:flex}.composer-head{flex-wrap:wrap}.composer-head #textStatus{margin-left:0}.top .brand small{font-size:8px}}
+
+.context-limit{display:flex;flex-direction:column;margin-top:9px}.context-limit strong{font-size:27px;letter-spacing:-1px;font-variant-numeric:tabular-nums}.context-limit span{font-size:11px;color:var(--muted)}

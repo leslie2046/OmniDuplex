@@ -288,7 +288,7 @@ visionPanel.innerHTML=`<div class="section-head"><div><span class="eyebrow">05 /
 <p class="subtle">语音优先；静默视觉轮次不显示聊天气泡。建议先测试举手、招手与迎宾。</p>`;
 document.querySelector(".camera-panel").after(visionPanel);
 $("visionEnabled").checked=preference("visionEnabled")!=="false";
-for(const [id,fallback] of [["visionMode","both"],["visionInterval","1000"],["visionCooldown","3000"]]){
+for(const [id,fallback] of [["visionMode","both"],["visionInterval","2000"],["visionCooldown","3000"]]){
  const el=$(id),saved=preference(id);el.value=[...el.options].some(o=>o.value===saved)?saved:fallback;
  el.onchange=()=>{preference(id,el.value);syncVisionControls();};
 }
@@ -444,3 +444,5 @@ syncTextControls();
    window.scrollTo(0,0);
  }
  window.addEventListener("hashchange",showPage);showPage();
+
+runtimeModelReady.then(()=>{if(model==="aurateam/AURA_2"){$("contextLimit").textContent="16,384";$("contextBudget").textContent="仓库默认配置：输出上限 1,025 · 历史 30 轮 · 视频 8 轮（需应用补丁）";}else{$("contextBudget").textContent="该配置针对 AURA 2.0";}});

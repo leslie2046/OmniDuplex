@@ -69,7 +69,8 @@ stages:
     # Kept false on the V2 deploy as a conservative setting. The MRV2 processor
     # does not read the output list; async scheduling with V2 is not measured.
     async_scheduling: false
-    max_model_len: 8192
+    # 16K experimental context on L20; verify GPU cache capacity at startup.
+    max_model_len: 16384
     max_num_batched_tokens: 8192
     devices: "0"
     model: aurateam/AURA_2
@@ -81,7 +82,7 @@ stages:
       top_p: 1.0
       top_k: -1
       # One control token plus the reply body.
-      max_tokens: 513
+      max_tokens: 1025
       min_tokens: 0
       repetition_penalty: 1.0
       # <|silent|>, <|im_end|>. <|respond|> (248077) is not a stop.
