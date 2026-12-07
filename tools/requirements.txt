@@ -1,5 +1,0 @@
-fastapi>=0.115,<1
-uvicorn>=0.34,<1
-mcp>=1.12,<2
-jsonschema>=4.23,<5
-tzdata
