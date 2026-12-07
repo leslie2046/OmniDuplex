@@ -1,4 +1,4 @@
-import { supportsAudioOnly, videoFields } from "./audio-input.js";
+import { requiresVideoInput, videoFields } from "./audio-input.js";
 import { buildSessionPrompt } from "./session-prompt.js";
 import { ResponseAudioQueue } from "./response-audio-queue.js";
 import {visionEligible} from "./vision-gate.js";
@@ -9,14 +9,14 @@ let ws,ctx,mic,cam,node,ready=false,endMs=0,spoken=false,quiet=0,turnMs=0,commit
 const model="aurateam/AURA_2";
 let pending=[],pendingSpeech=false,preRoll=[],speechMs=0;
 let smartTurn=true;
-let audioOnlySupported=false;
+let videoRequired=false, cameraOpening=false, cameraGeneration=0;
 let sessionConfigured=false,voicePending=false,visionAwait=null,visionBuffered=false;
 let lastVoiceAt=0,lastVisionCommitAt=0,lastPlaybackAt=-Infinity;
 let visionStats={ticks:0,silent:0,respond:0,cancelled:0,errors:0};
 const visionResponses=new Map();
 function visionStatus(text){const el=$("visionStatus");if(el&&el.textContent!==text)el.textContent=text;}
 function renderVisionStats(){const el=$("visionStats");if(el)el.textContent=`提交 ${visionStats.ticks} · 静默 ${visionStats.silent} · 回复 ${visionStats.respond} · 取消/异常 ${visionStats.cancelled+visionStats.errors}`;}
-function resetVision(){sessionConfigured=false;audioOnlySupported=false;voicePending=false;visionAwait=null;visionBuffered=false;lastVoiceAt=lastVisionCommitAt=performance.now();lastPlaybackAt=-Infinity;visionResponses.clear();visionStats={ticks:0,silent:0,respond:0,cancelled:0,errors:0};renderVisionStats();}
+function resetVision(){sessionConfigured=false;videoRequired=false;voicePending=false;visionAwait=null;visionBuffered=false;lastVoiceAt=lastVisionCommitAt=performance.now();lastPlaybackAt=-Infinity;visionResponses.clear();visionStats={ticks:0,silent:0,respond:0,cancelled:0,errors:0};renderVisionStats();}
 function visionEnabled(){return $("visionEnabled")?.checked===true;}
 function syncVisionControls(){
  const enabled=visionEnabled();
@@ -27,19 +27,19 @@ function syncVisionControls(){
  $("visionMode").disabled=!enabled||Boolean(ws);
  if(!enabled)visionStatus("已关闭");
  else if(!smartTurn)visionStatus("请切换到 Smart Turn");
- else if(!cam)visionStatus("等待开启摄像头");
+ else if(!cameraReady())visionStatus(cam||cameraOpening?"正在等待画面":"等待开启摄像头");
  else if(!ready||!sessionConfigured)visionStatus("等待连接");
 }
 let textPending=null;
 function visionTick(now){
  if(textPending){visionStatus("文字轮次进行中");return;}
  if(toolLoop.busy){visionStatus("工具调用中");return;}
- if(!visionEnabled()||!smartTurn||!ready||!sessionConfigured||!cam||!$("video").videoWidth){syncVisionControls();return;}
+ if(!visionEnabled()||!smartTurn||!ready||!sessionConfigured||!cameraReady()){syncVisionControls();return;}
  if(responsePending||sources.size){if(sources.size)lastPlaybackAt=now;visionStatus("语音交互优先");return;}
  if(visionAwait){visionStatus(now-visionAwait.at>30000?"视觉请求尚未结束，请查看日志或重新连接":"正在分析画面");return;}
  if(voicePending||now-lastVoiceAt<800){visionStatus("等待语音轮次结束");return;}
  const intervalMs=Number($("visionInterval").value),cooldownMs=Number($("visionCooldown").value);
- if(!visionEligible({enabled:true,configured:sessionConfigured,ready,camera:Boolean(cam),smartTurn,voicePending,busy:responsePending||sources.size>0,inFlight:Boolean(visionAwait),quietMs:now-lastVoiceAt,sinceCommitMs:now-lastVisionCommitAt,intervalMs,sincePlaybackMs:now-lastPlaybackAt,cooldownMs,bufferedFrame:visionBuffered})){visionStatus("持续观察 · 等待下一次视觉轮次");return;}
+ if(!visionEligible({enabled:true,configured:sessionConfigured,ready,camera:true,smartTurn,voicePending,busy:responsePending||sources.size>0,inFlight:Boolean(visionAwait),quietMs:now-lastVoiceAt,sinceCommitMs:now-lastVisionCommitAt,intervalMs,sincePlaybackMs:now-lastPlaybackAt,cooldownMs,bufferedFrame:visionBuffered})){visionStatus("持续观察 · 等待下一次视觉轮次");return;}
  // The preceding flush carries real camera frames and continuous mic audio.
  // Never clear the server buffer or mark buffered speech as silence.
  const eventId="vision_"+crypto.randomUUID();
@@ -114,7 +114,7 @@ function currentEvent(e){
 }
 
 function flushAudio(){
- if(!pending.length)return;
+ if(!pending.length||!canSendAudio())return;
  const pcm=new Int16Array(pending.reduce((size,chunk)=>size+chunk.length,0));
  let offset=0;
  for(const chunk of pending){
@@ -123,7 +123,7 @@ function flushAudio(){
  }
  const duration=pcm.length/16;
  endMs+=duration;
- const cameraReady=Boolean(cam&&$("video").videoWidth);
+ const includeVideo=cameraReady();
  send({
    type:"input_audio_buffer.append",
    audio:base64(new Uint8Array(pcm.buffer)),
@@ -132,9 +132,9 @@ function flushAudio(){
    duration_ms:duration,
    audio_end_ms:endMs,
    ...(smartTurn?{}:{is_speech:pendingSpeech}),
-   ...videoFields({cameraReady,audioOnlySupported,captureFrame:()=>frame(cameraReady)}),
+   ...videoFields(includeVideo, captureFrame),
  });
- if(smartTurn&&cameraReady)visionBuffered=true;
+ if(smartTurn&&includeVideo)visionBuffered=true;
  pending=[];
  pendingSpeech=false;
 }
@@ -208,10 +208,16 @@ function chatFinish(id,interrupted=false){
 function chatReset(clear=false){chatTurns=[];chatResponses.clear();chatInputs.clear();chatActive=null;if(clear){$("conversation").replaceChildren();toolCards.clear();}updateTurnCount();}
 function say(text){const msg=String(text).trim();if(!msg)return;const note=chatNode("div","chat-notice",msg);$("conversation").append(note);chatScroll();}
 function base64(bytes){let s="";for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(s);}
-function frame(cameraReady){const v=$("video");const c=document.createElement("canvas");c.width=320;c.height=240;const g=c.getContext("2d");if(cameraReady)g.drawImage(v,0,0,320,240);else{g.fillStyle="#202020";g.fillRect(0,0,320,240);}return c.toDataURL("image/jpeg",.7).split(",")[1];}
-function commit(){if(smartTurn||!ready||!turnMs)return;flushAudio();commitAt=performance.now();ttft=ttfa=false;$("ttft").textContent=$("ttfa").textContent="—";send({type:"input_audio_buffer.commit",final:true,response_create:true});spoken=false;quiet=0;turnMs=0;speechMs=0;preRoll=[];setPhase("thinking");chatNewTurn();}
+function captureFrame(){
+ const canvas=document.createElement("canvas");
+ canvas.width=320;
+ canvas.height=240;
+ canvas.getContext("2d").drawImage($("video"),0,0,canvas.width,canvas.height);
+ return canvas.toDataURL("image/jpeg",.7).split(",")[1];
+}
+function commit(){if(smartTurn||!ready||!canSendAudio()||!turnMs)return;flushAudio();commitAt=performance.now();ttft=ttfa=false;$("ttft").textContent=$("ttfa").textContent="—";send({type:"input_audio_buffer.commit",final:true,response_create:true});spoken=false;quiet=0;turnMs=0;speechMs=0;preRoll=[];setPhase("thinking");chatNewTurn();}
 function capture(pcm){
- if(!ready||!sessionConfigured)return;
+ if(!ready||!sessionConfigured||!canSendAudio())return;
  let sum=0;for(const v of pcm)sum+=(v/32768)**2;
  const rms=Math.sqrt(sum/pcm.length);$("rms").textContent=rms.toFixed(3);updateMeter(rms);
  const speech=rms>=Number($("threshold").value);
@@ -297,7 +303,8 @@ function playAudio(e){
 function receive(e){
  log("in",e);const t=e.type||"";
  if((t==="session.created"||t==="session.updated")&&e.session?.capabilities){
-   audioOnlySupported=supportsAudioOnly(e.session.capabilities);
+   videoRequired=requiresVideoInput(e.session.capabilities);
+   syncCamera();
  }
  if(t==="response.output_item.done"&&e.item?.type==="function_call"&&currentEvent(e)){toolLoop.call(e);return;}
  if(t==="session.updated"){
@@ -393,7 +400,7 @@ function stopLocal(ids){
  nextPlay=Math.max(now,...[...sources].map(m=>m.start+m.duration));
  if(ready&&!sources.size)setPhase(responsePending?"thinking":"listening");
 }
-async function disconnect(){if(textPending)failText("连接已断开");toolLoop.cancel();void registry.close();ready=false;sessionConfigured=false;visionAwait=null;visionResponses.clear();voicePending=false;sessionGeneration++;responseAudio.clear();duckPlayback();stopLocal();if(ws?.readyState===WebSocket.OPEN){send({type:"session.close"});ws.close();}else ws?.close();ws=null;mic?.getTracks().forEach(t=>t.stop());cam?.getTracks().forEach(t=>t.stop());mic=cam=null;$("video").srcObject=null;node?.disconnect();if(ctx&&ctx.state!=="closed")await ctx.close();ctx=null;$("status").textContent="Disconnected";$("connect").disabled=false;setPhase("idle");syncCamera();syncControls();}
+async function disconnect(){if(textPending)failText("连接已断开");toolLoop.cancel();void registry.close();ready=false;sessionConfigured=false;visionAwait=null;visionResponses.clear();voicePending=false;sessionGeneration++;responseAudio.clear();duckPlayback();stopLocal();if(ws?.readyState===WebSocket.OPEN){send({type:"session.close"});ws.close();}else ws?.close();ws=null;mic?.getTracks().forEach(t=>t.stop());mic=null;closeCamera();node?.disconnect();if(ctx&&ctx.state!=="closed")await ctx.close();ctx=null;$("status").textContent="Disconnected";$("connect").disabled=false;setPhase("idle");syncCamera();syncControls();}
 async function connect(){
  if(ws||$("connect").disabled)return;
  $("connect").disabled=true;
@@ -466,13 +473,77 @@ async function connect(){
    await disconnect();
  }
 }
-$("connect").onclick=connect;$("disconnect").onclick=disconnect;$("commit").onclick=commit;$("stop").onclick=()=>{interruptPlayback("manual_stop");send({type:"output_audio_buffer.clear"});};$("camera").onclick=async()=>{try{if(cam){cam.getTracks().forEach(t=>t.stop());cam=null;$("video").srcObject=null;}else{cam=await navigator.mediaDevices.getUserMedia({video:{width:320,height:240}});$("video").srcObject=cam;}}catch(e){say("\nCamera: "+e.message+"\n");}finally{syncCamera();}};$("export").onclick=()=>{const a=document.createElement("a");const url=URL.createObjectURL(new Blob([events.map(e=>JSON.stringify(e)).join("\n")],{type:"application/x-ndjson"}));a.href=url;a.download="omni-events.jsonl";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+$("connect").onclick=connect;$("disconnect").onclick=disconnect;$("commit").onclick=commit;$("stop").onclick=()=>{interruptPlayback("manual_stop");send({type:"output_audio_buffer.clear"});};$("camera").onclick=toggleCamera;
+for(const event of ["loadeddata","playing","waiting"])$("video").addEventListener(event,syncCamera);
+$("export").onclick=()=>{const a=document.createElement("a");const url=URL.createObjectURL(new Blob([events.map(e=>JSON.stringify(e)).join("\n")],{type:"application/x-ndjson"}));a.href=url;a.download="omni-events.jsonl";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 
 const voiceDescriptions={"Vivian":"普通话 · 清亮女声","Serena":"普通话 · 温柔女声","Uncle_Fu":"普通话 · 沉稳男声","Dylan":"北京话 · 青年男声","Eric":"四川话 · 活泼男声","Ryan":"英语 · 节奏感男声","Aiden":"英语 · 阳光男声","Ono_Anna":"日语 · 轻盈女声","Sohee":"韩语 · 温暖女声"};
 function preference(key,value){try{if(value===undefined)return localStorage.getItem("omni."+key);localStorage.setItem("omni."+key,value);}catch{}return null;}
 function syncVoice(){const v=$("speaker").value;$("voiceInitial").textContent=v[0];$("voiceName").textContent=v;$("voiceDetail").textContent=voiceDescriptions[v]||"";preference("speaker",v);}
-function syncControls(){syncTextControls();syncToolControls();syncVisionControls();const active=Boolean(ws);$("status").dataset.connected=String(ready);$("commit").disabled=!ready||smartTurn;$("stop").disabled=!ready;$("disconnect").disabled=!active;for(const id of ["speaker","language","prompt","turnMode","interruptionMode","ttsStyle","ttsInstruct","ttsReset","thinkerMaxTokens","thinkerTemperature","thinkerLength","thinkerReset"]){const control=$(id);if(control)control.disabled=active;}for(const id of ["auto","silence","threshold"])$(id).disabled=$("turnMode").value!=="legacy";}
-function syncCamera(){syncVisionControls();const active=Boolean(cam);document.querySelector(".stage").dataset.camera=String(active);$("video").parentElement.dataset.active=String(active);$("cameraStatus").textContent=active?"已开启":"未开启";$("camera").setAttribute("aria-pressed",String(active));$("camera").title=active?"关闭摄像头":"开启摄像头";}
+function syncControls(){syncTextControls();syncToolControls();syncVisionControls();const active=Boolean(ws);$("status").dataset.connected=String(ready);$("commit").disabled=!ready||smartTurn||!canSendAudio();$("stop").disabled=!ready;$("disconnect").disabled=!active;for(const id of ["speaker","language","prompt","turnMode","interruptionMode","ttsStyle","ttsInstruct","ttsReset","thinkerMaxTokens","thinkerTemperature","thinkerLength","thinkerReset"]){const control=$(id);if(control)control.disabled=active;}for(const id of ["auto","silence","threshold"])$(id).disabled=$("turnMode").value!=="legacy";}
+function cameraReady(){
+ const video=$("video");
+ return Boolean(cam&&video.srcObject===cam&&video.readyState>=2&&video.videoWidth&&
+   cam.getVideoTracks().some(track=>track.readyState==="live"&&!track.muted));
+}
+function canSendAudio(){return !videoRequired||cameraReady();}
+
+function closeCamera(){
+ cameraGeneration++;
+ cameraOpening=false;
+ const stream=cam;
+ cam=null;
+ $("video").srcObject=null;
+ visionBuffered=false;
+ stream?.getTracks().forEach(track=>track.stop());
+ syncCamera();
+}
+async function toggleCamera(){
+ if(cam||cameraOpening){closeCamera();return;}
+ const generation=++cameraGeneration;
+ cameraOpening=true;
+ syncCamera();
+ try{
+   const stream=await navigator.mediaDevices.getUserMedia({video:{width:320,height:240}});
+   if(generation!==cameraGeneration){
+     stream.getTracks().forEach(track=>track.stop());
+     return;
+   }
+   cam=stream;
+   $("video").srcObject=stream;
+   for(const track of stream.getVideoTracks()){
+     track.addEventListener("mute",()=>{if(cam===stream){visionBuffered=false;syncCamera();}});
+     track.addEventListener("unmute",()=>{if(cam===stream)syncCamera();});
+     track.addEventListener("ended",()=>{
+       if(cam===stream&&!stream.getVideoTracks().some(track=>track.readyState==="live"))closeCamera();
+     });
+   }
+ }catch(err){
+   if(generation===cameraGeneration)say("摄像头："+err.message);
+ }finally{
+   if(generation===cameraGeneration){cameraOpening=false;syncCamera();}
+ }
+}
+function syncCamera(){
+ const active=Boolean(cam);
+ const hasVideo=cameraReady();
+ const canSpeak=!videoRequired||hasVideo;
+ document.querySelector(".stage").dataset.camera=String(active);
+ $("video").parentElement.dataset.active=String(active);
+ $("cameraStatus").textContent=hasVideo?"已开启":active||cameraOpening?"等待画面":"未开启";
+ $("inputModalities").textContent=hasVideo?"音频 + 文本 + 视频":canSpeak?"音频 + 文本":"文本 · 后端要求开启摄像头才能发送语音";
+ $("camera").setAttribute("aria-pressed",String(active||cameraOpening));
+ $("camera").title=active?"关闭摄像头":cameraOpening?"取消开启摄像头":"开启摄像头";
+ $("cameraLabel").textContent=$("camera").title;
+ $("commit").disabled=!ready||smartTurn||!canSpeak;
+ if(!canSpeak){
+   pending=[];
+   preRoll=[];
+   pendingSpeech=spoken=false;
+   speechMs=quiet=turnMs=0;
+ }
+ syncVisionControls();
+}
 function setPhase(phase){syncTextControls();const states={idle:["准备就绪","开始一场对话","点击下方麦克风连接 AURA"],connecting:["正在连接","正在连接","建立实时会话"],listening:["聆听中","我在听","自然说话，停顿后自动提交"],thinking:["处理中","正在思考","识别与生成回复"],speaking:["回复中","正在回复","实时流式语音播放"]};const s=states[phase]||states.idle;document.querySelector(".stage").dataset.phase=phase;$("phase").textContent=s[0];$("stageLabel").textContent=s[1];$("stageHint").textContent=s[2];if(phase==="idle"){$("rms").textContent="—";updateMeter(0);}}
 function updateMeter(rms){const energy=Math.min(1,Math.max(0,rms*5));$("level").style.width=energy*100+"%";document.querySelector(".stage").style.setProperty("--energy",energy);}
 let logRenderQueued=false;

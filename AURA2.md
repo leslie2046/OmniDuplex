@@ -72,13 +72,15 @@ docker compose -p omniduplex-v2 -f docker-compose.v2.yml \
 
 ### 对照语音和文字输入
 
-带有音频单模态支持的后端会在会话能力里声明视频可选。关闭摄像头时，新版 WebUI 只发送音频。开启摄像头时仍发送真实画面，主动视觉开关控制是否在无人说话时主动提交画面。旧镜像要求每个语音分片带视频，新 WebUI 会保留兼容行为。
+摄像头按钮可以在同一个会话内切换输入模态。摄像头关闭或暂时没有画面时使用 `audio + text`。摄像头开始提供真实画面后，随新的音频分片发送视频，切换到 `audio + text + video`。再次关闭后，新的分片省略 `video_frames`。已经发给后端的画面仍属于原会话上下文。
+
+主动视觉开关控制无人说话时是否主动提交画面。仅支持视频必选的旧镜像在没有画面时暂停语音上传，文字仍可发送。
 
 在构建机更新 `vllm-omni` 的 `aura-v2` 分支，构建并上传新镜像。
 
 ```sh
 git pull --ff-only origin aura-v2 &&
-PUSH=1 IMAGE_REPOSITORY=localhost:6000/leslie2046/vllm-omni \\
+PUSH=1 IMAGE_REPOSITORY=localhost:6000/leslie2046/vllm-omni \
   bash scripts/build-aura-v2.sh aura-v2-audio-only
 ```
 
@@ -87,7 +89,7 @@ PUSH=1 IMAGE_REPOSITORY=localhost:6000/leslie2046/vllm-omni \\
 ```sh
 git pull --ff-only origin main &&
 docker compose -p omniduplex-v2 -f docker-compose.v2.yml pull aura &&
-docker compose -p omniduplex-v2 -f docker-compose.v2.yml \\
+docker compose -p omniduplex-v2 -f docker-compose.v2.yml \
   up -d --no-deps --force-recreate --pull never aura
 ```
 
