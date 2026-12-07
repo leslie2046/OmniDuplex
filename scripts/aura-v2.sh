@@ -7,7 +7,8 @@ case "${1:-prepare}" in
 prepare)
   v2 config --quiet
   v2 pull
-  v2 run --rm --no-deps -T --entrypoint python aura - <<'PY'
+  # The prepare container populates the cache used by offline serving.
+  v2 run --rm --no-deps -T -e HF_HUB_OFFLINE=0 --entrypoint python aura - <<'PY'
 from huggingface_hub import snapshot_download, hf_hub_download
 import onnxruntime as ort
 from vllm_omni.engine.duplex.smart_turn import SMART_TURN_REPO_ID, SMART_TURN_FILENAME, SMART_TURN_REVISION

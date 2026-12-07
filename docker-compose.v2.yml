@@ -6,6 +6,7 @@ services:
     environment:
       HF_HOME: /root/.cache/huggingface
       HF_ENDPOINT: ${HF_ENDPOINT:-https://huggingface.co}
+      HF_HUB_OFFLINE: "${HF_HUB_OFFLINE:-1}"
       VLLM_WORKER_MULTIPROC_METHOD: spawn
     volumes:
       - ${HF_CACHE:-./cache/huggingface}:/root/.cache/huggingface

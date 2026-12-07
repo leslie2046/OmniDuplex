@@ -42,6 +42,17 @@ sh scripts/aura-v2.sh start
 sh scripts/aura-v2.sh logs
 ```
 
+### 使用离线模型缓存
+
+AURA 容器默认设置 `HF_HUB_OFFLINE=1`，从 `HF_CACHE` 挂载的目录加载模型、分词器和检测器。已有缓存时可直接启动。更新现有部署后，重建一次后端容器以读取新环境变量。
+
+```sh
+docker compose -p omniduplex-v2 -f docker-compose.v2.yml \
+  up -d --no-deps --force-recreate --pull never aura
+```
+
+缓存缺文件时，运行 `sh scripts/aura-v2.sh prepare` 在线补齐。该脚本只在一次性的准备容器里允许访问 Hugging Face。需要让运行中的服务联网时，在 `.env` 中设置 `HF_HUB_OFFLINE=0` 后重建后端容器。
+
 Use WEB_BIND=127.0.0.1 (default) unless public binding is intentional. Existing .env cache, ports and GPU selection are reused. Use `sh scripts/aura-v2.sh stop` to stop this deployment.
 
 Refresh browser after health and warmup. Smart Turn uses the existing server-side semantic_vad configuration; actual compatibility on v2 must be tested. The model uses CC BY-NC 4.0; commercial deployment needs separate authorization.
