@@ -62,10 +62,11 @@ stages:
     gpu_memory_utilization: 0.55
     enforce_eager: true
     trust_remote_code: true
-    # Native hybrid KV / Mamba prefix cache (uses_native_kv_cache_only).
-    enable_prefix_caching: true
+    # Keep cross-request prefix reuse off on the L20 while investigating
+    # repeated Thinker replies to different, correctly transcribed requests.
+    enable_prefix_caching: false
     engine_extras:
-      mamba_cache_mode: align
+      mamba_cache_mode: none
     # Kept false on the V2 deploy as a conservative setting. The MRV2 processor
     # does not read the output list; async scheduling with V2 is not measured.
     async_scheduling: false

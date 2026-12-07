@@ -54,3 +54,18 @@ Upstream: https://github.com/vllm-project/vllm-omni/blob/ec4b3cb5021a84a44b9f287
 WebUI 的「打断策略」默认是语义模式。检测到说话后，当前回复降到 30% 音量。AURA 输出 `<|silent|>` 时恢复音量并继续播放，输出 `<|respond|>` 时取消旧回复，开始新回复。持续模式需要连续检测到 500 ms 语音，即时模式在检出语音后取消，关闭模式保留正在播报的回复。手动停止适用于四种模式。
 
 四种模式需要 `leslie2046/vllm-omni` 的 `aura-v2` 分支中包含打断实现的镜像。Compose 默认使用上面的私有仓库镜像。自行构建其他版本时可通过 `AURA_V2_IMAGE` 指定镜像。主动视觉默认关闭，可以在会话设置里启用。浏览器根据服务端的取消事件停止自动打断的回复。
+
+
+## 排查多轮重复回复
+
+单卡 L20 配置暂时关闭了 Stage 1 的跨请求前缀复用，以隔离 Thinker 的混合 KV 和 Mamba 状态缓存。AURA 的对话历史仍会传入每轮请求。历史较长时，首字延迟可能增加。
+
+如果已在运行 AURA 2，更新后用本机已有镜像重建 `aura`，让容器读取新版 YAML。
+
+```sh
+git pull --ff-only origin main &&
+docker compose -p omniduplex-v2 -f docker-compose.v2.yml \
+  up -d --no-deps --force-recreate --pull never aura
+```
+
+服务就绪后新建会话，关闭主动视觉，依次说「讲个小红帽的故事」和「讲两个笑话」。如果第二轮仍输出相同的固定句子，再新建会话从文字输入发送「讲两个笑话」，用来判断语音和文字两条路径是否都会复现。服务端的 `AURA_CONTEXT` 和 `[asr2aura] vision-follow` 日志可以确认历史长度，以及 Stage 1 的语音转写是否为空。
