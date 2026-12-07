@@ -1,22 +1,19 @@
 # OmniDuplex
 
-Self-hosted AURA full-duplex voice lab powered by vLLM-Omni v0.34.0.
+Self-hosted AURA 2 full-duplex console with Qwen3-ASR and Qwen3-TTS served by vLLM-Omni.
 
 ## Quick start
 
-Requires Linux, Docker Compose, NVIDIA Container Toolkit and a dedicated GPU. First deployment targets a single L20; VRAM fit is not yet hardware-validated.
+Requires Linux, Docker Compose, NVIDIA Container Toolkit and a GPU. See the [L20 deployment guide](AURA2.md) for Docker and registry setup.
 
 ```sh
+# For a fresh checkout without an existing .env
 cp .env.example .env
-sh scripts/prepare.sh
-docker compose up -d
-docker compose logs -f aura
+sh scripts/aura-v2.sh prepare
+sh scripts/aura-v2.sh start
+sh scripts/aura-v2.sh logs
 ```
 
-Open http://localhost:8080 (or use SSH port forwarding `ssh -L 8080:127.0.0.1:8080 user@server`). For remote browser access configure an authenticated HTTPS reverse proxy; microphone capture requires a secure context. Do not expose the unauthenticated inference endpoint publicly.
+Open http://localhost:8080. For browser access from another machine, use SSH port forwarding, for example `ssh -L 8080:127.0.0.1:8080 user@server`, or use an authenticated HTTPS reverse proxy for microphone access.
 
-AURA v1 uses turn-commit duplex, not incremental ASR-to-LLM prefill. The browser uses local energy-based VAD or manual commit; it keeps listening during playback. Metrics are client-observed, not GPU stage timings. See the [upstream example](https://github.com/vllm-project/vllm-omni/tree/v0.34.0/examples/online_serving/aura_omni).
-
-## Status
-
-Initial experimental implementation; GPU integration and browser audio tests are required before production use.
+Smart Turn controls automatic speech commits. AURA's Silent/Respond decision controls whether the session answers. Proactive visual turns can be enabled in session settings. The browser measures TTFT and TTFA from received Realtime events.

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Prepare before stopping v1; separate Compose project preserves the patched v1 container.
+# Keep the Compose project name stable across existing AURA 2 deployments.
 set -eu
 cd "$(dirname "$0")/.."
 v2() { docker compose -p omniduplex-v2 -f docker-compose.v2.yml "$@"; }
@@ -24,18 +24,11 @@ PY
   ;;
 start)
   v2 config --quiet
-  # Stop, never remove, the old services: they contain the local ASR fix.
-  docker compose stop webui aura
-  if ! v2 up -d --pull never; then
-    v2 stop || true
-    docker compose start aura webui
-    exit 1
-  fi
+  v2 up -d --pull never
   v2 ps
   ;;
-rollback)
+stop)
   v2 stop
-  docker compose start aura webui
   ;;
 tune-context)
   v2 exec -T aura python - < scripts/patch-aura-context.py
@@ -63,5 +56,5 @@ tune-generation)
 logs)
   v2 logs -f aura
   ;;
-*) echo "Usage: sh scripts/aura-v2.sh {prepare|start|rollback|tune-context|native-tts|native-tts-off|tune-generation|logs}" >&2; exit 2;;
+*) echo "Usage: sh scripts/aura-v2.sh {prepare|start|stop|tune-context|native-tts|native-tts-off|tune-generation|logs}" >&2; exit 2;;
 esac
