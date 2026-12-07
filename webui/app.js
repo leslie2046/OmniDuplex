@@ -1,3 +1,4 @@
+import {visionEligible} from "./vision-gate.mjs";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,spoken=false,quiet=0,turnMs=0,commitAt=0,ttft=false,ttfa=false,nextPlay=0,lastFrame=0,events=[],sources=new Set(),muted=new Set(),responseId=null,playback=new Map();
 let model="aurateam/AURA";
@@ -16,8 +17,64 @@ async function loadRuntimeModel(){
   }catch(err){console.warn("Runtime model config unavailable",err);}
 }
 const runtimeModelReady=loadRuntimeModel();
+runtimeModelReady.then(()=>syncVisionControls());
 let pending=[],pendingSpeech=false,preRoll=[],speechMs=0;
 let smartTurn=true;
+let sessionConfigured=false,voicePending=false,visionAwait=null,visionBuffered=false;
+let lastVoiceAt=0,lastVisionCommitAt=0,lastPlaybackAt=-Infinity;
+let visionStats={ticks:0,silent:0,respond:0,cancelled:0,errors:0};
+const visionResponses=new Map();
+function visionStatus(text){const el=$("visionStatus");if(el&&el.textContent!==text)el.textContent=text;}
+function renderVisionStats(){const el=$("visionStats");if(el)el.textContent=`提交 ${visionStats.ticks} · 静默 ${visionStats.silent} · 回复 ${visionStats.respond} · 取消/异常 ${visionStats.cancelled+visionStats.errors}`;}
+function resetVision(){sessionConfigured=false;voicePending=false;visionAwait=null;visionBuffered=false;lastVoiceAt=lastVisionCommitAt=performance.now();lastPlaybackAt=-Infinity;visionResponses.clear();visionStats={ticks:0,silent:0,respond:0,cancelled:0,errors:0};renderVisionStats();}
+function visionEnabled(){return model==="aurateam/AURA_2"&&$("visionEnabled")?.checked===true;}
+function syncVisionControls(){
+ const enabled=visionEnabled(),supported=model==="aurateam/AURA_2";
+ const toggle=$("visionEnabled");if(!toggle)return;
+ toggle.disabled=!supported;
+ $("visionInterval").disabled=!enabled;
+ $("visionCooldown").disabled=!enabled;
+ $("visionMode").disabled=!enabled||Boolean(ws);
+ if(!supported)visionStatus("仅 AURA 2.0 支持此实验功能");
+ else if(!enabled)visionStatus("已关闭");
+ else if(!smartTurn)visionStatus("请切换到 Smart Turn");
+ else if(!cam)visionStatus("等待开启摄像头");
+ else if(!ready||!sessionConfigured)visionStatus("等待连接");
+}
+function visionTick(now){
+ if(!visionEnabled()||!smartTurn||!ready||!sessionConfigured||!cam||!$("video").videoWidth){syncVisionControls();return;}
+ if(responsePending||sources.size){if(sources.size)lastPlaybackAt=now;visionStatus("语音交互优先");return;}
+ if(visionAwait){visionStatus(now-visionAwait.at>30000?"视觉请求尚未结束，请查看日志或重新连接":"正在分析画面");return;}
+ if(voicePending||now-lastVoiceAt<800){visionStatus("等待语音轮次结束");return;}
+ const intervalMs=Number($("visionInterval").value),cooldownMs=Number($("visionCooldown").value);
+ if(!visionEligible({enabled:true,configured:sessionConfigured,ready,camera:Boolean(cam),smartTurn,voicePending,busy:responsePending||sources.size>0,inFlight:Boolean(visionAwait),quietMs:now-lastVoiceAt,sinceCommitMs:now-lastVisionCommitAt,intervalMs,sincePlaybackMs:now-lastPlaybackAt,cooldownMs,bufferedFrame:visionBuffered})){visionStatus("持续观察 · 等待下一次视觉轮次");return;}
+ // The preceding flush carries real camera frames and continuous mic audio.
+ // Never clear the server buffer or mark buffered speech as silence.
+ const eventId="vision_"+crypto.randomUUID();
+ visionAwait={at:now,eventId,phase:"sent",contested:false,responded:false,silent:false};
+ if(!send({type:"input_audio_buffer.commit",event_id:eventId,final:true,create_response:true,response_create:true})){visionAwait=null;return;}
+ visionBuffered=false;lastVisionCommitAt=now;visionStats.ticks++;renderVisionStats();visionStatus("正在分析画面");
+ log("local",{type:"vision.tick",event_id:eventId,interval_ms:intervalMs});
+}
+function finishVision(id, status){
+ const v=visionResponses.get(id);if(!v)return;
+ visionResponses.delete(id);
+ if(status==="cancelled"||status==="failed"||status==="incomplete")visionStats.cancelled++;
+ else if(v.silent)visionStats.silent++;
+ else if(v.responded)visionStats.respond++;
+ else visionStats.errors++;
+ if(visionAwait===v)visionAwait=null;
+ renderVisionStats();visionStatus("持续观察");
+ log("local",{type:"vision.result",response_id:id,status,silent:v.silent,responded:v.responded});
+}
+function sessionPrompt(){
+ let prompt=$("prompt").value;
+ if(!visionEnabled())return prompt;
+ const mode=$("visionMode").value;
+ const policy=mode==="conditional"?"仅在用户预先要求观察的条件满足时主动回复；没有明确观察任务就保持静默。":mode==="autonomous"?"没有用户说话时，可根据明确的招手、靠近、离开或求助等新视觉事件主动发起交互。":"既可执行用户交代的视觉监控任务，也可在明确的新视觉交互事件出现时主动问候或帮助。";
+ return prompt+"\n\n主动视觉交互规则："+policy+" 静态画面、路过、无关动作保持静默；同一事件只回复一次，不要反复描述画面。正常语音请求仍直接回答。";
+}
+
 let awaitingResponse=false, responsePending=false, bargeMs=0, sessionGeneration=0, retired=new Set();
 function eventId(e){return e.response_id||e.response?.id||null;}
 function retire(id){if(id){muted.add(id);retired.add(id);}}
@@ -36,22 +93,22 @@ function beginResponse(e){
 }
 function currentEvent(e){const id=eventId(e);return !!id&&id===responseId&&!awaitingResponse&&!retired.has(id)&&!muted.has(id);}
 
-function flushAudio(){if(!pending.length)return;const pcm=new Int16Array(pending.reduce((n,a)=>n+a.length,0));let offset=0;for(const a of pending){pcm.set(a,offset);offset+=a.length;}const duration=pcm.length/16;endMs+=duration;send({type:"input_audio_buffer.append",audio:base64(new Uint8Array(pcm.buffer)),format:"pcm16",sample_rate_hz:16000,duration_ms:duration,audio_end_ms:endMs,...(smartTurn?{}:{is_speech:pendingSpeech}),video_frames:[frame()]},true);pending=[];pendingSpeech=false;}
+function flushAudio(){if(!pending.length)return;const pcm=new Int16Array(pending.reduce((n,a)=>n+a.length,0));let offset=0;for(const a of pending){pcm.set(a,offset);offset+=a.length;}const duration=pcm.length/16;endMs+=duration;send({type:"input_audio_buffer.append",audio:base64(new Uint8Array(pcm.buffer)),format:"pcm16",sample_rate_hz:16000,duration_ms:duration,audio_end_ms:endMs,...(smartTurn?{}:{is_speech:pendingSpeech}),video_frames:[frame()]},true);if(smartTurn&&cam&&$("video").videoWidth)visionBuffered=true;pending=[];pendingSpeech=false;}
 function log(direction,event){const copy={...event};for(const k of ["audio","video_frames"])if(copy[k])copy[k]="[media omitted]";if(/audio\.delta$/.test(copy.type||""))copy.delta="[audio omitted]";const item={time:new Date().toISOString(),direction,...copy};events.push(item);if(events.length>5000)events.shift();if($("diagnostics").open)renderEvents();}
 function send(event,record=true){if(ws?.readyState!==WebSocket.OPEN)return false;ws.send(JSON.stringify(event));if(record)log("out",event);return true;}
 let chatTurns=[], chatResponses=new Map(), chatInputs=new Map(), chatActive=null;
 function chatScroll(){const el=$("conversation");el.scrollTop=el.scrollHeight;}
 function chatNode(tag,cls,text){const el=document.createElement(tag);el.className=cls;if(text!==undefined)el.textContent=text;return el;}
 function chatInputId(e){return e?.item_id||e?.input_item_id||e?.item?.id||null;}
-function chatNewTurn(e={}){
+function chatNewTurn(e={},visual=false){
  const id=chatInputId(e);
  if(id&&chatInputs.has(id))return chatInputs.get(id);
  if(chatActive&&!chatActive.response&&!chatActive.finished)chatActive.finished=true;
  const group=chatNode("div","chat-turn");
  const user=chatNode("div","chat-message user-message");
  const userBody=chatNode("div","chat-bubble user-bubble");
- userBody.append(chatNode("div","chat-author","你 · ASR"));
- const userText=chatNode("div","chat-text chat-placeholder","正在识别…");userBody.append(userText);user.append(userBody);
+ userBody.append(chatNode("div","chat-author",visual?"视觉触发":"你 · ASR"));
+ const userText=chatNode("div","chat-text chat-placeholder",visual?"摄像头画面":"正在识别…");userBody.append(userText);user.append(userBody);
  const answer=chatNode("div","chat-message assistant-message");answer.hidden=true;
  const avatar=chatNode("span","chat-avatar","A");
  const body=chatNode("div","chat-bubble assistant-bubble");
@@ -59,12 +116,15 @@ function chatNewTurn(e={}){
  const assistantText=chatNode("div","chat-text","");const state=chatNode("div","chat-state","");body.append(assistantText,state);answer.append(avatar,body);
  const note=chatNode("div","chat-note","");note.hidden=true;
  group.append(user,answer,note);$("conversation").append(group);
- const turn={group,userText,answer,assistantText,state,note,id,response:null,asr:"",hasAsr:false,finished:false,channel:null};chatTurns.push(turn);if(id)chatInputs.set(id,turn);chatActive=turn;chatScroll();return turn;
+ if(visual)group.hidden=true;
+ const turn={group,userText,answer,assistantText,state,note,id,response:null,asr:"",hasAsr:visual,visual,finished:false,channel:null};chatTurns.push(turn);if(id)chatInputs.set(id,turn);chatActive=turn;chatScroll();return turn;
 }
 function chatBindResponse(e){
  const id=eventId(e);if(!id)return;
  if(chatResponses.has(id))return;
- const turn=chatTurns.find(t=>!t.response&&!t.finished)||chatNewTurn();
+ const v=visionAwait?.phase==="committed"?visionAwait:null;
+ const turn=v?.turn||chatTurns.find(t=>!t.response&&!t.finished)||chatNewTurn();
+ if(v){v.phase="response";v.responseId=id;visionResponses.set(id,v);}
  turn.response=id;chatResponses.set(id,turn);
 }
 function chatASR(e){
@@ -73,6 +133,7 @@ function chatASR(e){
  if(id&&!chatInputs.has(id))chatInputs.set(id,turn);
  const text=e.transcript??e.text??e.delta??"";
  if(typeof text!=="string")return;
+ if(turn.visual){if(!text.trim())return;turn.visual=false;turn.group.hidden=false;turn.userText.parentElement.querySelector(".chat-author").textContent="你 · ASR";const v=visionResponses.get(turn.response)||visionAwait;if(v)v.contested=true;}
  if(e.transcript!==undefined||e.text!==undefined||/completed|done|final/.test(e.type||""))turn.asr=text;else turn.asr+=text;
  turn.hasAsr=Boolean(turn.asr)||/completed|done|final/.test(e.type||"");
  turn.userText.textContent=turn.asr||"未识别到有效语音";turn.userText.classList.toggle("chat-placeholder",!turn.asr);chatScroll();
@@ -83,7 +144,7 @@ function chatDelta(e){
  const channel=/audio_transcript/.test(e.type)?"audio":"text";
  // Prefer the first transcript channel; avoid duplicate mirrored text.
  if(turn.channel&&turn.channel!==channel)return;turn.channel=channel;
- turn.answer.hidden=false;turn.note.hidden=true;turn.assistantText.textContent+=text;turn.state.textContent="";chatScroll();
+ turn.group.hidden=false;turn.answer.hidden=false;turn.note.hidden=true;turn.assistantText.textContent+=text;turn.state.textContent="";chatScroll();
 }
 function chatListen(e){
  const turn=chatResponses.get(eventId(e))||chatActive;if(!turn||turn.finished)return;
@@ -108,9 +169,11 @@ function capture(pcm){
  const speech=rms>=Number($("threshold").value);
  if(ws.bufferedAmount>1024*1024){say("\nNetwork backpressure; disconnecting.\n");disconnect();return;}
  if(smartTurn){
+   const now=performance.now();if(rms>=Math.min(.008,Number($("threshold").value)*.6))lastVoiceAt=now;
+   if(sources.size)lastPlaybackAt=now;
    pending.push(pcm);pendingSpeech ||= speech;
    // Continuous audio including silence; server Silero + Smart Turn owns commits.
-   if(pending.length>=10)flushAudio();
+   if(pending.length>=10){flushAudio();visionTick(now);}
    return;
  }
  const auto=$("auto").checked;
@@ -136,16 +199,27 @@ function capture(pcm){
 function audio(e){const id=eventId(e);if(!currentEvent(e))return;const data=e.delta||e.audio;if(typeof data!=="string"||!data||!ctx)return;const raw=atob(data);const n=Math.floor(raw.length/2);if(!n)return;const rate=e.sample_rate_hz||24000;const buf=ctx.createBuffer(1,n,rate);const f=buf.getChannelData(0);for(let i=0;i<n;i++){let x=raw.charCodeAt(i*2)|(raw.charCodeAt(i*2+1)<<8);if(x>=32768)x-=65536;f[i]=x/32768;}const source=ctx.createBufferSource();source.buffer=buf;source.connect(ctx.destination);const start=Math.max(ctx.currentTime+.02,nextPlay);nextPlay=start+buf.duration;const meta={source,id,start,duration:buf.duration,item:e.item_id,generation:sessionGeneration};sources.add(meta);source.onended=()=>{sources.delete(meta);if(meta.generation!==sessionGeneration||!currentEvent(e))return;if(!sources.size&&ready&&!responsePending)setPhase("listening");const ms=(playback.get(id)||0)+buf.duration*1000;playback.set(id,ms);send({type:"playback.ack",response_id:id,item_id:e.item_id,played_ms:Math.round(ms),committed_ms:Math.round(ms)},false);};source.start(start);}
 function receive(e){
  log("in",e);const t=e.type||"";
+ if(t==="session.updated"){sessionConfigured=true;syncVisionControls();return;}
  if(t==="session.created"){ready=true;$("status").textContent="Connected";syncControls();setPhase("listening");return;}
- if(smartTurn&&t==="input_audio_buffer.speech_started"){if(responsePending||sources.size)interruptPlayback("server_speech_started");setPhase("listening");return;}
- if(smartTurn&&t==="input_audio_buffer.committed"){if(responsePending||sources.size)interruptPlayback("server_commit");commitAt=performance.now();ttft=ttfa=false;$("ttft").textContent=$("ttfa").textContent="—";setPhase("thinking");chatNewTurn(e);return;}
+ if(smartTurn&&t==="input_audio_buffer.speech_started"){voicePending=true;lastVoiceAt=performance.now();if(visionAwait?.phase==="sent")visionAwait.contested=true;if(responsePending||sources.size)interruptPlayback("server_speech_started");setPhase("listening");return;}
+ if(smartTurn&&t==="input_audio_buffer.committed"){
+   const v=visionAwait?.phase==="sent"?visionAwait:null;
+   const visual=Boolean(v&&!v.contested&&!voicePending);
+   voicePending=false;visionBuffered=false;lastVisionCommitAt=performance.now();
+   if(responsePending||sources.size)interruptPlayback("server_commit");
+   commitAt=performance.now();ttft=ttfa=false;$("ttft").textContent=$("ttfa").textContent="—";setPhase("thinking");
+   const turn=chatNewTurn(e,visual);
+   if(v){v.phase="committed";v.turn=turn;if(!visual)log("local",{type:"vision.contested",event_id:v.eventId});}
+   responsePending=true;return;
+ }
  if(t==="response.created"){if(beginResponse(e)){setPhase("thinking");chatBindResponse(e);}return;}
  if(/input_audio_transcription|input_audio_transcript|asr\.transcript/.test(t)){chatASR(e);return;}
- if(t==="error"){say("\nError: "+JSON.stringify(e.error||e)+"\n");if(["invalid_input_modality","semantic_vad_unavailable","server_vad_unavailable","invalid_turn_detection","turn_detection_unsupported"].includes(e.error?.code)||/semantic_vad|turn_detection/i.test(e.error?.message||""))disconnect();return;}
- if(t==="response.listen"||t==="response.model_listen"){if(!eventId(e)||currentEvent(e)){responsePending=false;if(!sources.size)setPhase("listening");chatListen(e);}return;}
+ if(t==="error"){if(visionAwait&&(e.error?.event_id===visionAwait.eventId||e.event_id===visionAwait.eventId||e.error?.code==="input_audio_buffer_empty")){visionStats.errors++;visionAwait=null;renderVisionStats();visionStatus("视觉提交失败，请查看协议日志");}say("\nError: "+JSON.stringify(e.error||e)+"\n");if(["invalid_input_modality","semantic_vad_unavailable","server_vad_unavailable","invalid_turn_detection","turn_detection_unsupported"].includes(e.error?.code)||/semantic_vad|turn_detection/i.test(e.error?.message||""))disconnect();return;}
+ if(t==="response.listen"||t==="response.model_listen"){const v=visionResponses.get(eventId(e));if(v)v.silent=true;if(!eventId(e)||currentEvent(e)){responsePending=false;if(!sources.size)setPhase("listening");chatListen(e);}return;}
+ if(t==="response.done")finishVision(eventId(e),e.response?.status||"completed");
  if(!currentEvent(e))return;
- if(["response.output_text.delta","response.text.delta","response.output_audio_transcript.delta","response.audio_transcript.delta"].includes(t)){if(!ttft&&commitAt){$("ttft").textContent=Math.round(performance.now()-commitAt)+" ms";ttft=true;}chatDelta(e);}
- if(["response.output_audio.delta","response.audio.delta"].includes(t)){if(!ttfa&&commitAt){$("ttfa").textContent=Math.round(performance.now()-commitAt)+" ms";ttfa=true;}setPhase("speaking");audio(e);}
+ if(["response.output_text.delta","response.text.delta","response.output_audio_transcript.delta","response.audio_transcript.delta"].includes(t)){const v=visionResponses.get(eventId(e));if(v&&e.delta)v.responded=true;if(!ttft&&commitAt){$("ttft").textContent=Math.round(performance.now()-commitAt)+" ms";ttft=true;}chatDelta(e);}
+ if(["response.output_audio.delta","response.audio.delta"].includes(t)){const v=visionResponses.get(eventId(e));if(v)v.responded=true;lastPlaybackAt=performance.now();if(!ttfa&&commitAt){$("ttfa").textContent=Math.round(performance.now()-commitAt)+" ms";ttfa=true;}setPhase("speaking");audio(e);}
  if(t==="response.done"){chatFinish(eventId(e));responsePending=false;if(!sources.size)setPhase("listening");}
 }
 function stopLocal(){
@@ -156,15 +230,15 @@ function stopLocal(){
  for(const [id,p] of partial){const ms=(playback.get(id)||0)+p.ms;playback.set(id,ms);send({type:"playback.ack",response_id:id,item_id:p.item,played_ms:Math.round(ms),committed_ms:Math.round(ms)},false);}
  sources.clear();nextPlay=now;responsePending=false;if(ready)setPhase("listening");
 }
-async function disconnect(){ready=false;sessionGeneration++;stopLocal();if(ws?.readyState===WebSocket.OPEN){send({type:"session.close"});ws.close();}else ws?.close();ws=null;mic?.getTracks().forEach(t=>t.stop());cam?.getTracks().forEach(t=>t.stop());mic=cam=null;$("video").srcObject=null;node?.disconnect();if(ctx&&ctx.state!=="closed")await ctx.close();ctx=null;$("status").textContent="Disconnected";$("connect").disabled=false;setPhase("idle");syncCamera();syncControls();}
-async function connect(){if(ws||$("connect").disabled)return;$("connect").disabled=true;await runtimeModelReady;chatReset();smartTurn=$("turnMode").value!=="legacy";$("connect").disabled=true;try{if(!navigator.mediaDevices)throw Error("Use HTTPS or localhost for microphone access.");ctx=new AudioContext();await ctx.resume();mic=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});await ctx.audioWorklet.addModule("pcm-worklet.js");node=new AudioWorkletNode(ctx,"pcm-capture");node.port.onmessage=e=>capture(e.data);const gain=ctx.createGain();gain.gain.value=0;ctx.createMediaStreamSource(mic).connect(node).connect(gain).connect(ctx.destination);endMs=turnMs=quiet=lastFrame=commitAt=0;spoken=false;pending=[];pendingSpeech=false;preRoll=[];speechMs=0;muted.clear();retired.clear();playback.clear();responseId=null;nextPlay=0;awaitingResponse=false;responsePending=false;bargeMs=0;sessionGeneration++;const socket=new WebSocket((location.protocol==="https:"?"wss:":"ws:")+"//"+location.host+"/v1/realtime?duplex=1&model="+encodeURIComponent(model));ws=socket;$("status").textContent="Connecting";setPhase("connecting");syncControls();socket.onopen=()=>send({type:"session.update",session:{model,modalities:["text","audio"],input_audio_format:"pcm16",output_audio_format:"pcm16",sample_rate_hz:16000,audio:{input:{sample_rate_hz:16000},output:{sample_rate_hz:24000}},turn_detection:smartTurn?{type:"semantic_vad",eagerness:$("turnMode").value,create_response:true,interrupt_response:true}:null,instructions:$("prompt").value,extra_body:{auto_response:!smartTurn,aura_system_prompt:$("prompt").value,tts_task_type:"CustomVoice",tts_language:$("language").value,tts_speaker:$("speaker").value}}});socket.onmessage=e=>{if(ws===socket)try{receive(JSON.parse(e.data));}catch(err){say("\n"+err.message+"\n");}};socket.onclose=()=>{if(ws===socket)disconnect();};socket.onerror=()=>say("\nWebSocket error; check server health and logs.\n");}catch(e){say("\n"+e.message+"\n");await disconnect();}}
+async function disconnect(){ready=false;sessionConfigured=false;visionAwait=null;visionResponses.clear();voicePending=false;sessionGeneration++;stopLocal();if(ws?.readyState===WebSocket.OPEN){send({type:"session.close"});ws.close();}else ws?.close();ws=null;mic?.getTracks().forEach(t=>t.stop());cam?.getTracks().forEach(t=>t.stop());mic=cam=null;$("video").srcObject=null;node?.disconnect();if(ctx&&ctx.state!=="closed")await ctx.close();ctx=null;$("status").textContent="Disconnected";$("connect").disabled=false;setPhase("idle");syncCamera();syncControls();}
+async function connect(){if(ws||$("connect").disabled)return;$("connect").disabled=true;await runtimeModelReady;chatReset();resetVision();smartTurn=$("turnMode").value!=="legacy";$("connect").disabled=true;try{if(!navigator.mediaDevices)throw Error("Use HTTPS or localhost for microphone access.");ctx=new AudioContext();await ctx.resume();mic=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});await ctx.audioWorklet.addModule("pcm-worklet.js");node=new AudioWorkletNode(ctx,"pcm-capture");node.port.onmessage=e=>capture(e.data);const gain=ctx.createGain();gain.gain.value=0;ctx.createMediaStreamSource(mic).connect(node).connect(gain).connect(ctx.destination);endMs=turnMs=quiet=lastFrame=commitAt=0;spoken=false;pending=[];pendingSpeech=false;preRoll=[];speechMs=0;muted.clear();retired.clear();playback.clear();responseId=null;nextPlay=0;awaitingResponse=false;responsePending=false;bargeMs=0;sessionGeneration++;const socket=new WebSocket((location.protocol==="https:"?"wss:":"ws:")+"//"+location.host+"/v1/realtime?duplex=1&model="+encodeURIComponent(model));ws=socket;$("status").textContent="Connecting";setPhase("connecting");syncControls();socket.onopen=()=>send({type:"session.update",session:{model,modalities:["text","audio"],input_audio_format:"pcm16",output_audio_format:"pcm16",sample_rate_hz:16000,audio:{input:{sample_rate_hz:16000},output:{sample_rate_hz:24000}},turn_detection:smartTurn?{type:"semantic_vad",eagerness:$("turnMode").value,create_response:true,interrupt_response:true}:null,instructions:sessionPrompt(),extra_body:{auto_response:!smartTurn,aura_system_prompt:sessionPrompt(),tts_task_type:"CustomVoice",tts_language:$("language").value,tts_speaker:$("speaker").value}}});socket.onmessage=e=>{if(ws===socket)try{receive(JSON.parse(e.data));}catch(err){say("\n"+err.message+"\n");}};socket.onclose=()=>{if(ws===socket)disconnect();};socket.onerror=()=>say("\nWebSocket error; check server health and logs.\n");}catch(e){say("\n"+e.message+"\n");await disconnect();}}
 $("connect").onclick=connect;$("disconnect").onclick=disconnect;$("commit").onclick=commit;$("stop").onclick=()=>interruptPlayback("manual_stop");$("camera").onclick=async()=>{try{if(cam){cam.getTracks().forEach(t=>t.stop());cam=null;$("video").srcObject=null;}else{cam=await navigator.mediaDevices.getUserMedia({video:{width:320,height:240}});$("video").srcObject=cam;}}catch(e){say("\nCamera: "+e.message+"\n");}finally{syncCamera();}};$("export").onclick=()=>{const a=document.createElement("a");const url=URL.createObjectURL(new Blob([events.map(e=>JSON.stringify(e)).join("\n")],{type:"application/x-ndjson"}));a.href=url;a.download="omni-events.jsonl";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 
 const voiceDescriptions={"Vivian":"普通话 · 清亮女声","Serena":"普通话 · 温柔女声","Uncle_Fu":"普通话 · 沉稳男声","Dylan":"北京话 · 青年男声","Eric":"四川话 · 活泼男声","Ryan":"英语 · 节奏感男声","Aiden":"英语 · 阳光男声","Ono_Anna":"日语 · 轻盈女声","Sohee":"韩语 · 温暖女声"};
 function preference(key,value){try{if(value===undefined)return localStorage.getItem("omni."+key);localStorage.setItem("omni."+key,value);}catch{}return null;}
 function syncVoice(){const v=$("speaker").value;$("voiceInitial").textContent=v[0];$("voiceName").textContent=v;$("voiceDetail").textContent=voiceDescriptions[v]||"";preference("speaker",v);}
-function syncControls(){const active=Boolean(ws);$("status").dataset.connected=String(ready);$("commit").disabled=!ready||smartTurn;$("stop").disabled=!ready;$("disconnect").disabled=!active;for(const id of ["speaker","language","prompt","turnMode"])$(id).disabled=active;for(const id of ["auto","silence","threshold"])$(id).disabled=$("turnMode").value!=="legacy";}
-function syncCamera(){const active=Boolean(cam);$("video").parentElement.dataset.active=String(active);$("cameraStatus").textContent=active?"已开启":"未开启";$("camera").setAttribute("aria-pressed",String(active));}
+function syncControls(){syncVisionControls();const active=Boolean(ws);$("status").dataset.connected=String(ready);$("commit").disabled=!ready||smartTurn;$("stop").disabled=!ready;$("disconnect").disabled=!active;for(const id of ["speaker","language","prompt","turnMode"])$(id).disabled=active;for(const id of ["auto","silence","threshold"])$(id).disabled=$("turnMode").value!=="legacy";}
+function syncCamera(){syncVisionControls();const active=Boolean(cam);$("video").parentElement.dataset.active=String(active);$("cameraStatus").textContent=active?"已开启":"未开启";$("camera").setAttribute("aria-pressed",String(active));}
 function setPhase(phase){const states={idle:["准备就绪","开始一场对话","点击下方麦克风连接 AURA"],connecting:["正在连接","正在连接","建立实时会话"],listening:["聆听中","我在听","自然说话，停顿后自动提交"],thinking:["处理中","正在思考","识别与生成回复"],speaking:["回复中","正在回复","实时流式语音播放"]};const s=states[phase]||states.idle;document.querySelector(".stage").dataset.phase=phase;$("phase").textContent=s[0];$("stageLabel").textContent=s[1];$("stageHint").textContent=s[2];if(phase==="idle"){$("rms").textContent="—";updateMeter(0);}}
 function updateMeter(rms){const energy=Math.min(1,Math.max(0,rms*5));$("level").style.width=energy*100+"%";document.querySelector(".stage").style.setProperty("--energy",energy);}
 function renderEvents(){$("events").textContent=events.slice(-80).map(e=>JSON.stringify(e)).join("\n");$("events").scrollTop=$("events").scrollHeight;}
@@ -177,3 +251,21 @@ const savedLanguage=preference("language");if(savedLanguage&&Array.from($("langu
 $("speaker").onchange=syncVoice;$("language").onchange=()=>preference("language",$("language").value);syncVoice();syncCamera();setPhase("idle");
 
 const turnMode=document.createElement("select");turnMode.id="turnMode";for(const [value,label] of [["high","Smart Turn · 低延迟"],["auto","Smart Turn · 均衡"],["low","Smart Turn · 耐心等待"],["legacy","原有客户端 VAD"]]){const o=document.createElement("option");o.value=value;o.textContent=label;turnMode.append(o);}const turnField=document.createElement("label");turnField.className="field";turnField.textContent="轮次检测（重新连接生效）";turnField.append(turnMode);document.querySelector(".switch-line").before(turnField);const savedTurn=preference("turnMode");if([...turnMode.options].some(o=>o.value===savedTurn))turnMode.value=savedTurn;turnMode.onchange=()=>{preference("turnMode",turnMode.value);smartTurn=turnMode.value!=="legacy";syncControls();};smartTurn=turnMode.value!=="legacy";syncControls();
+
+const visionPanel=document.createElement("section");
+visionPanel.className="panel settings";
+visionPanel.innerHTML=`<div class="section-head"><div><span class="eyebrow">05 / PROACTIVE</span><h2>主动视觉交互</h2></div></div>
+<label class="switch-line"><span><strong>启用 Vision Tick</strong><small>实验功能 · Smart Turn + 摄像头</small></span><input type="checkbox" id="visionEnabled"><span class="switch" aria-hidden="true"></span></label>
+<label class="field">交互模式（重新连接生效）<select id="visionMode"><option value="both">混合模式</option><option value="conditional">条件触发 Proactive QA</option><option value="autonomous">自主交互 MIC</option></select></label>
+<label class="field">视觉轮次间隔<select id="visionInterval"><option value="500">0.5 秒</option><option value="1000">1 秒</option><option value="2000">2 秒</option><option value="5000">5 秒</option></select></label>
+<label class="field">播报结束后冷却<select id="visionCooldown"><option value="1000">1 秒</option><option value="3000">3 秒</option><option value="5000">5 秒</option><option value="10000">10 秒</option></select></label>
+<p id="visionStatus" class="subtle">等待连接</p><p id="visionStats" class="subtle"></p>
+<p class="subtle">语音优先；静默视觉轮次不显示聊天气泡。建议先测试举手、招手与迎宾。</p>`;
+document.querySelector(".camera-panel").after(visionPanel);
+$("visionEnabled").checked=preference("visionEnabled")!=="false";
+for(const [id,fallback] of [["visionMode","both"],["visionInterval","1000"],["visionCooldown","3000"]]){
+ const el=$(id),saved=preference(id);el.value=[...el.options].some(o=>o.value===saved)?saved:fallback;
+ el.onchange=()=>{preference(id,el.value);syncVisionControls();};
+}
+$("visionEnabled").onchange=()=>{preference("visionEnabled",String($("visionEnabled").checked));lastVisionCommitAt=performance.now();syncVisionControls();};
+renderVisionStats();syncVisionControls();
