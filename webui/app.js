@@ -43,7 +43,9 @@ function syncVisionControls(){
  else if(!cam)visionStatus("等待开启摄像头");
  else if(!ready||!sessionConfigured)visionStatus("等待连接");
 }
+let textPending=null;
 function visionTick(now){
+ if(textPending){visionStatus("文字轮次进行中");return;}
  if(toolLoop.busy){visionStatus("工具调用中");return;}
  if(!visionEnabled()||!smartTurn||!ready||!sessionConfigured||!cam||!$("video").videoWidth){syncVisionControls();return;}
  if(responsePending||sources.size){if(sources.size)lastPlaybackAt=now;visionStatus("语音交互优先");return;}
@@ -83,6 +85,7 @@ let awaitingResponse=false, responsePending=false, bargeMs=0, sessionGeneration=
 function eventId(e){return e.response_id||e.response?.id||null;}
 function retire(id){if(id){muted.add(id);retired.add(id);}}
 function interruptPlayback(reason){
+ if(textPending)failText("文字轮次已打断");
  toolLoop.cancel();
  const ids=new Set([...sources].map(m=>m.id));if(responseId)ids.add(responseId);
  for(const id of ids){retire(id);chatFinish(id,true);}
@@ -129,13 +132,16 @@ function chatBindResponse(e){
  if(chatResponses.has(id))return;
  const v=visionAwait?.phase==="committed"?visionAwait:null;
  const follow=toolLoop.takeFollowup();
- const turn=follow||v?.turn||chatTurns.find(t=>!t.response&&!t.finished)||chatNewTurn();
+ const typed=textPending&&!textPending.response?textPending:null;
+ const turn=follow||typed?.turn||v?.turn||chatTurns.find(t=>!t.response&&!t.finished)||chatNewTurn();
  if(v){v.phase="response";v.responseId=id;visionResponses.set(id,v);}
- turn.response=id;chatResponses.set(id,turn);
+ turn.response=id;chatResponses.set(id,turn);if((typed&&!follow)||(follow&&textPending?.turn===follow)){textPending.response=id;const typed=textPending;clearTimeout(typed.timer);typed.timer=setTimeout(()=>failText("文字回复超时，请重新连接"),120000);}
 }
 function chatASR(e){
  const id=chatInputId(e);let turn=(id&&chatInputs.get(id))||(eventId(e)&&chatResponses.get(eventId(e)));
+ if(!turn&&textPending)return;
  if(!turn)turn=chatTurns.find(t=>!t.hasAsr&&!t.finished)||chatActive||chatNewTurn(e);
+ if(turn.typed)return;
  if(id&&!chatInputs.has(id))chatInputs.set(id,turn);
  const text=e.transcript??e.text??e.delta??"";
  if(typeof text!=="string")return;
@@ -207,9 +213,9 @@ function receive(e){
  log("in",e);const t=e.type||"";
  if(t==="response.output_item.done"&&e.item?.type==="function_call"&&currentEvent(e)){toolLoop.call(e);return;}
  if(t==="response.done")toolLoop.done(e);
- if(t==="session.updated"){sessionConfigured=true;syncVisionControls();return;}
+ if(t==="session.updated"){sessionConfigured=true;syncVisionControls();syncTextControls();return;}
  if(t==="session.created"){ready=true;$("status").textContent="Connected";syncControls();setPhase("listening");return;}
- if(smartTurn&&t==="input_audio_buffer.speech_started"){toolLoop.cancel();voicePending=true;lastVoiceAt=performance.now();if(visionAwait?.phase==="sent")visionAwait.contested=true;if(responsePending||sources.size)interruptPlayback("server_speech_started");setPhase("listening");return;}
+ if(smartTurn&&t==="input_audio_buffer.speech_started"){if(textPending)failText("文字轮次被语音打断");toolLoop.cancel();voicePending=true;lastVoiceAt=performance.now();if(visionAwait?.phase==="sent")visionAwait.contested=true;if(responsePending||sources.size)interruptPlayback("server_speech_started");setPhase("listening");return;}
  if(smartTurn&&t==="input_audio_buffer.committed"){
    const v=visionAwait?.phase==="sent"?visionAwait:null;
    const visual=Boolean(v&&!v.contested&&!voicePending);
@@ -222,9 +228,9 @@ function receive(e){
  }
  if(t==="response.created"){if(beginResponse(e)){setPhase("thinking");chatBindResponse(e);}return;}
  if(/input_audio_transcription|input_audio_transcript|asr\.transcript/.test(t)){chatASR(e);return;}
- if(t==="error"){if(visionAwait&&(e.error?.event_id===visionAwait.eventId||e.event_id===visionAwait.eventId||e.error?.code==="input_audio_buffer_empty")){visionStats.errors++;visionAwait=null;renderVisionStats();visionStatus("视觉提交失败，请查看协议日志");}say("\nError: "+JSON.stringify(e.error||e)+"\n");if(["invalid_input_modality","semantic_vad_unavailable","server_vad_unavailable","invalid_turn_detection","turn_detection_unsupported"].includes(e.error?.code)||/semantic_vad|turn_detection/i.test(e.error?.message||""))disconnect();return;}
+ if(t==="error"){if(textPending&&(!textPending.response||e.error?.event_id===textPending.eventId||e.error?.event_id===textPending.createId))failText(e.error?.message||"文字请求失败");if(visionAwait&&(e.error?.event_id===visionAwait.eventId||e.event_id===visionAwait.eventId||e.error?.code==="input_audio_buffer_empty")){visionStats.errors++;visionAwait=null;renderVisionStats();visionStatus("视觉提交失败，请查看协议日志");}say("\nError: "+JSON.stringify(e.error||e)+"\n");if(["invalid_input_modality","semantic_vad_unavailable","server_vad_unavailable","invalid_turn_detection","turn_detection_unsupported"].includes(e.error?.code)||/semantic_vad|turn_detection/i.test(e.error?.message||""))disconnect();return;}
  if(t==="response.listen"||t==="response.model_listen"){const v=visionResponses.get(eventId(e));if(v)v.silent=true;if(!eventId(e)||currentEvent(e)){responsePending=false;if(!sources.size)setPhase("listening");chatListen(e);}return;}
- if(t==="response.done")finishVision(eventId(e),e.response?.status||"completed");
+ if(t==="response.done"){finishVision(eventId(e),e.response?.status||"completed");if(textPending?.response===eventId(e)&&!toolLoop.busy)finishText();}
  if(!currentEvent(e))return;
  if(["response.output_text.delta","response.text.delta","response.output_audio_transcript.delta","response.audio_transcript.delta"].includes(t)){const v=visionResponses.get(eventId(e));if(v&&e.delta)v.responded=true;if(!ttft&&commitAt){$("ttft").textContent=Math.round(performance.now()-commitAt)+" ms";ttft=true;}chatDelta(e);}
  if(["response.output_audio.delta","response.audio.delta"].includes(t)){const v=visionResponses.get(eventId(e));if(v)v.responded=true;lastPlaybackAt=performance.now();if(!ttfa&&commitAt){$("ttfa").textContent=Math.round(performance.now()-commitAt)+" ms";ttfa=true;}setPhase("speaking");audio(e);}
@@ -238,16 +244,16 @@ function stopLocal(){
  for(const [id,p] of partial){const ms=(playback.get(id)||0)+p.ms;playback.set(id,ms);send({type:"playback.ack",response_id:id,item_id:p.item,played_ms:Math.round(ms),committed_ms:Math.round(ms)},false);}
  sources.clear();nextPlay=now;responsePending=false;if(ready)setPhase("listening");
 }
-async function disconnect(){toolLoop.cancel();void registry.close();ready=false;sessionConfigured=false;visionAwait=null;visionResponses.clear();voicePending=false;sessionGeneration++;stopLocal();if(ws?.readyState===WebSocket.OPEN){send({type:"session.close"});ws.close();}else ws?.close();ws=null;mic?.getTracks().forEach(t=>t.stop());cam?.getTracks().forEach(t=>t.stop());mic=cam=null;$("video").srcObject=null;node?.disconnect();if(ctx&&ctx.state!=="closed")await ctx.close();ctx=null;$("status").textContent="Disconnected";$("connect").disabled=false;setPhase("idle");syncCamera();syncControls();}
+async function disconnect(){if(textPending)failText("连接已断开");toolLoop.cancel();void registry.close();ready=false;sessionConfigured=false;visionAwait=null;visionResponses.clear();voicePending=false;sessionGeneration++;stopLocal();if(ws?.readyState===WebSocket.OPEN){send({type:"session.close"});ws.close();}else ws?.close();ws=null;mic?.getTracks().forEach(t=>t.stop());cam?.getTracks().forEach(t=>t.stop());mic=cam=null;$("video").srcObject=null;node?.disconnect();if(ctx&&ctx.state!=="closed")await ctx.close();ctx=null;$("status").textContent="Disconnected";$("connect").disabled=false;setPhase("idle");syncCamera();syncControls();}
 async function connect(){if(ws||$("connect").disabled)return;$("connect").disabled=true;await runtimeModelReady;chatReset();resetVision();toolLoop.reset();smartTurn=$("turnMode").value!=="legacy";$("connect").disabled=true;try{await loadToolCatalog();if(!navigator.mediaDevices)throw Error("Use HTTPS or localhost for microphone access.");ctx=new AudioContext();await ctx.resume();mic=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}});await ctx.audioWorklet.addModule("pcm-worklet.js");node=new AudioWorkletNode(ctx,"pcm-capture");node.port.onmessage=e=>capture(e.data);const gain=ctx.createGain();gain.gain.value=0;ctx.createMediaStreamSource(mic).connect(node).connect(gain).connect(ctx.destination);endMs=turnMs=quiet=lastFrame=commitAt=0;spoken=false;pending=[];pendingSpeech=false;preRoll=[];speechMs=0;muted.clear();retired.clear();playback.clear();responseId=null;nextPlay=0;awaitingResponse=false;responsePending=false;bargeMs=0;sessionGeneration++;const socket=new WebSocket((location.protocol==="https:"?"wss:":"ws:")+"//"+location.host+"/v1/realtime?duplex=1&model="+encodeURIComponent(model));ws=socket;$("status").textContent="Connecting";setPhase("connecting");syncControls();socket.onopen=()=>send({type:"session.update",session:{model,modalities:["text","audio"],...(toolCatalog.length?{tools:toolCatalog}:{}),input_audio_format:"pcm16",output_audio_format:"pcm16",sample_rate_hz:16000,audio:{input:{sample_rate_hz:16000},output:{sample_rate_hz:24000}},turn_detection:smartTurn?{type:"semantic_vad",eagerness:$("turnMode").value,create_response:true,interrupt_response:true}:null,instructions:sessionPrompt(),extra_body:{auto_response:!smartTurn,aura_system_prompt:sessionPrompt(),tts_task_type:"CustomVoice",tts_language:$("language").value,tts_speaker:$("speaker").value}}});socket.onmessage=e=>{if(ws===socket)try{receive(JSON.parse(e.data));}catch(err){say("\n"+err.message+"\n");}};socket.onclose=()=>{if(ws===socket)disconnect();};socket.onerror=()=>say("\nWebSocket error; check server health and logs.\n");}catch(e){say("\n"+e.message+"\n");await disconnect();}}
 $("connect").onclick=connect;$("disconnect").onclick=disconnect;$("commit").onclick=commit;$("stop").onclick=()=>interruptPlayback("manual_stop");$("camera").onclick=async()=>{try{if(cam){cam.getTracks().forEach(t=>t.stop());cam=null;$("video").srcObject=null;}else{cam=await navigator.mediaDevices.getUserMedia({video:{width:320,height:240}});$("video").srcObject=cam;}}catch(e){say("\nCamera: "+e.message+"\n");}finally{syncCamera();}};$("export").onclick=()=>{const a=document.createElement("a");const url=URL.createObjectURL(new Blob([events.map(e=>JSON.stringify(e)).join("\n")],{type:"application/x-ndjson"}));a.href=url;a.download="omni-events.jsonl";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 
 const voiceDescriptions={"Vivian":"普通话 · 清亮女声","Serena":"普通话 · 温柔女声","Uncle_Fu":"普通话 · 沉稳男声","Dylan":"北京话 · 青年男声","Eric":"四川话 · 活泼男声","Ryan":"英语 · 节奏感男声","Aiden":"英语 · 阳光男声","Ono_Anna":"日语 · 轻盈女声","Sohee":"韩语 · 温暖女声"};
 function preference(key,value){try{if(value===undefined)return localStorage.getItem("omni."+key);localStorage.setItem("omni."+key,value);}catch{}return null;}
 function syncVoice(){const v=$("speaker").value;$("voiceInitial").textContent=v[0];$("voiceName").textContent=v;$("voiceDetail").textContent=voiceDescriptions[v]||"";preference("speaker",v);}
-function syncControls(){syncToolControls();syncVisionControls();const active=Boolean(ws);$("status").dataset.connected=String(ready);$("commit").disabled=!ready||smartTurn;$("stop").disabled=!ready;$("disconnect").disabled=!active;for(const id of ["speaker","language","prompt","turnMode"])$(id).disabled=active;for(const id of ["auto","silence","threshold"])$(id).disabled=$("turnMode").value!=="legacy";}
+function syncControls(){syncTextControls();syncToolControls();syncVisionControls();const active=Boolean(ws);$("status").dataset.connected=String(ready);$("commit").disabled=!ready||smartTurn;$("stop").disabled=!ready;$("disconnect").disabled=!active;for(const id of ["speaker","language","prompt","turnMode"])$(id).disabled=active;for(const id of ["auto","silence","threshold"])$(id).disabled=$("turnMode").value!=="legacy";}
 function syncCamera(){syncVisionControls();const active=Boolean(cam);$("video").parentElement.dataset.active=String(active);$("cameraStatus").textContent=active?"已开启":"未开启";$("camera").setAttribute("aria-pressed",String(active));}
-function setPhase(phase){const states={idle:["准备就绪","开始一场对话","点击下方麦克风连接 AURA"],connecting:["正在连接","正在连接","建立实时会话"],listening:["聆听中","我在听","自然说话，停顿后自动提交"],thinking:["处理中","正在思考","识别与生成回复"],speaking:["回复中","正在回复","实时流式语音播放"]};const s=states[phase]||states.idle;document.querySelector(".stage").dataset.phase=phase;$("phase").textContent=s[0];$("stageLabel").textContent=s[1];$("stageHint").textContent=s[2];if(phase==="idle"){$("rms").textContent="—";updateMeter(0);}}
+function setPhase(phase){syncTextControls();const states={idle:["准备就绪","开始一场对话","点击下方麦克风连接 AURA"],connecting:["正在连接","正在连接","建立实时会话"],listening:["聆听中","我在听","自然说话，停顿后自动提交"],thinking:["处理中","正在思考","识别与生成回复"],speaking:["回复中","正在回复","实时流式语音播放"]};const s=states[phase]||states.idle;document.querySelector(".stage").dataset.phase=phase;$("phase").textContent=s[0];$("stageLabel").textContent=s[1];$("stageHint").textContent=s[2];if(phase==="idle"){$("rms").textContent="—";updateMeter(0);}}
 function updateMeter(rms){const energy=Math.min(1,Math.max(0,rms*5));$("level").style.width=energy*100+"%";document.querySelector(".stage").style.setProperty("--energy",energy);}
 function renderEvents(){$("events").textContent=events.slice(-80).map(e=>JSON.stringify(e)).join("\n");$("events").scrollTop=$("events").scrollHeight;}
 $("diagnostics").ontoggle=()=>{if($("diagnostics").open)renderEvents();};
@@ -374,3 +380,37 @@ const visionHeading=visionPanel.querySelector("h2");if(visionHeading)visionHeadi
 const configPanel=document.querySelector(".side > .settings");
 const legacyToggle=$("auto").closest(".switch-line"), legacyFields=$("silence").closest(".two");
 const legacyDetails=document.createElement("details");legacyDetails.className="advanced legacy-config";legacyDetails.innerHTML="<summary>传统 VAD 参数</summary>";legacyToggle.before(legacyDetails);legacyDetails.append(legacyToggle,legacyFields);
+
+function textBlockReason(){
+ if(model!=="aurateam/AURA_2")return "仅 AURA 2.0 支持";
+ if(!ready||!sessionConfigured||ws?.readyState!==WebSocket.OPEN)return "连接后可发送";
+ if(textPending||responsePending||sources.size||visionAwait||toolLoop.busy)return "等待当前轮次结束";
+ if(voicePending||spoken||(!smartTurn&&turnMs>0)||(smartTurn&&performance.now()-lastVoiceAt<800))return "等待语音结束";
+ return "";
+}
+function syncTextControls(){
+ const button=$("textSend"),status=$("textStatus");if(!button||!status)return;
+ const reason=textBlockReason();button.disabled=Boolean(reason)||!$("textInput").value.trim();
+ const next=reason||"就绪";if(status.textContent!==next)status.textContent=next;
+}
+function finishText(){if(!textPending)return;clearTimeout(textPending.timer);textPending=null;syncTextControls();}
+function failText(message){if(!textPending)return;responsePending=false;const turn=textPending.turn;turn.finished=true;turn.note.hidden=false;turn.note.textContent=message;finishText();}
+function sendText(){
+ const input=$("textInput"),raw=input.value.trim();if(!raw||raw.length>4000||textBlockReason())return;
+ const mode=$("textMode").value;
+ const id="item_"+crypto.randomUUID().replaceAll("-",""),eventId="text_"+crypto.randomUUID(),createId="create_"+crypto.randomUUID();
+ const turn=chatNewTurn({item_id:id});turn.typed=true;turn.hasAsr=true;turn.asr=raw;
+ turn.userText.textContent=raw;turn.userText.classList.remove("chat-placeholder");
+ turn.userText.parentElement.querySelector(".chat-author").textContent=mode==="event"?"业务事件 · 调试":"你 · 文本";
+ const text=mode==="event"?"【业务事件（客户端调试输入）】\n"+raw:raw;
+ textPending={turn,eventId,createId,response:null,timer:setTimeout(()=>failText("文字请求未收到响应，请检查服务端补丁或重新连接"),30000)};
+ commitAt=performance.now();ttft=ttfa=false;$("ttft").textContent=$("ttfa").textContent="—";
+ responsePending=true;setPhase("thinking");
+ if(!send({type:"conversation.item.create",event_id:eventId,item:{id,type:"message",role:"user",content:[{type:"input_text",text}]}})||!send({type:"response.create",event_id:createId})){responsePending=false;failText("发送失败");return;}
+ input.value="";syncTextControls();
+}
+$("textComposer").onsubmit=e=>{e.preventDefault();sendText();};
+$("textInput").oninput=syncTextControls;
+$("textInput").onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();sendText();}};
+setInterval(syncTextControls,200);
+syncTextControls();
