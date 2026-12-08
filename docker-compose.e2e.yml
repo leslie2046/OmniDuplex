@@ -1,12 +1,7 @@
 # Independent native end-to-end speech deployment. Does not change AURA's Compose project.
 services:
   minicpm:
-    image: ${E2E_IMAGE:-omniduplex-e2e:minicpmo-o45-v0.34.0}
-    build:
-      context: .
-      dockerfile: deploy/Dockerfile.minicpm-o45
-      args:
-        VLLM_OMNI_BASE_IMAGE: ${E2E_BASE_IMAGE:-vllm/vllm-omni:v0.34.0}
+    image: ${E2E_IMAGE:-60.171.108.62:6000/leslie2046/vllm-omni:e2e-v0.34.0}
     ipc: host
     init: true
     restart: unless-stopped

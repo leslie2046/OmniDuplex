@@ -5,7 +5,7 @@ not change, rebuild, proxy through, or stop the AURA deployment. The existing
 AURA Compose project, AURA configuration and WebUI are not modified.
 
 - Native model: `openbmb/MiniCPM-o-4_5`
-- Runtime: `vllm/vllm-omni:v0.34.0` plus MiniCPM Code2Wav dependency
+- Runtime image: `60.171.108.62:6000/leslie2046/vllm-omni:e2e-v0.34.0` (built in `leslie2046/vllm-omni`, branch `e2e`)
 - API: `WS /v1/realtime?duplex=1`, `POST /v1/chat/completions`,
   `GET /v1/models`, `GET /health`
 - Default bind: `127.0.0.1:8093` (not exposed publicly)
@@ -18,7 +18,21 @@ model-conditioned text and 24 kHz speech. Its *internal* Thinker, Talker and
 Code2Wav stages are part of one model-serving pipeline. No standalone ASR,
 general-purpose LLM, or Qwen TTS service is configured.
 
-## Prepare
+## Build and publish the runtime image (build host only)
+
+The image is built in the [vllm-omni e2e branch](https://github.com/leslie2046/vllm-omni/tree/e2e), not here. On the registry/build host, from the vllm-omni checkout:
+
+```sh
+git fetch origin e2e
+git switch e2e
+git pull --ff-only origin e2e
+PUSH=1 IMAGE_REPOSITORY=localhost:6000/leslie2046/vllm-omni \
+  bash scripts/build-e2e.sh e2e-v0.34.0
+```
+
+See [E2E_BUILD.md](https://github.com/leslie2046/vllm-omni/blob/e2e/E2E_BUILD.md). The tag must be built and pushed before preparing the inference server. The deployment host must already trust the registry; for an existing AURA host use its registry configuration unchanged.
+
+## Prepare (inference host)
 
 Requires Docker Compose v2, NVIDIA Container Toolkit, access to the image
 registry and model files, and sufficient free GPU memory and disk space.
@@ -30,15 +44,13 @@ cp .env.e2e.example .env.e2e
 sh scripts/e2e.sh prepare
 ```
 
-`prepare` builds **only the e2e image** and downloads the model to the
+`prepare` pulls **only the prebuilt e2e image** from the registry and downloads the model to the
 persistent cache (online). Running inference defaults to HF_HUB_OFFLINE=1.
 The default cache path matches AURA's default and may be reused without
 changing AURA. If your AURA .env uses a different `HF_CACHE`, configure
 `E2E_HF_CACHE` accordingly.
 
-The custom image installs `step-audio2==1.0.0`, needed by the internal
-Code2Wav decoder. It replaces the obsolete `stepaudio2-minicpmo` dependency
-**inside the E2E image only**. Neither package is installed in AURA.
+The upstream-runtime-derived image includes the `step-audio2==1.0.0` dependency needed by Code2Wav. The image is built and checked in the separate vllm-omni repository. OmniDuplex does not install packages or build runtime images. AURA is unaffected.
 
 ## Start, observe, stop
 

@@ -29,7 +29,7 @@ check_aura() {
 case "${1:-help}" in
   prepare)
     e2e config --quiet
-    e2e build minicpm
+    e2e pull minicpm
     # Download into the shared persistent cache before offline serving.
     e2e run --rm --no-deps -T -e HF_HUB_OFFLINE=0 --entrypoint python minicpm - <<'PY'
 from huggingface_hub import snapshot_download
@@ -39,7 +39,7 @@ PY
   start)
     e2e config --quiet
     check_aura
-    # prepare is explicit; no surprise image build, model download or AURA restart.
+    # prepare is explicit; no surprise image pull, model download or AURA restart.
     e2e up -d --no-deps --no-build --pull never minicpm
     e2e ps
     ;;
