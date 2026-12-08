@@ -31,6 +31,14 @@ test("instant mode enables speech-triggered barge-in in Smart Turn", () => {
   });
 });
 
+test("Smart Turn keeps semantic interruption when early barge-in is disabled", () => {
+  const defaults = interruptionConfig("semantic", "auto");
+  assert.deepEqual(interruptionConfig("semantic", "auto", false), {
+    ...defaults,
+    earlyBargeIn: false,
+  });
+});
+
 test("client VAD uses listen_only with no server turn detector", () => {
   assert.deepEqual(interruptionConfig("instant", "legacy"), {
     mode: "semantic",

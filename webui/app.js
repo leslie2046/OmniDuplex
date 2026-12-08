@@ -1,5 +1,5 @@
 import { requiresVideoInput, videoFields } from "./audio-input.js";
-import { interruptionConfig } from "./interruption-config.js?v=2";
+import { interruptionConfig } from "./interruption-config.js?v=3";
 import { buildSessionPrompt } from "./session-prompt.js";
 import { ResponseAudioQueue } from "./response-audio-queue.js";
 import {visionEligible} from "./vision-gate.js";
@@ -70,7 +70,7 @@ function sessionPrompt(){
 }
 
 let responsePending=false, sessionGeneration=0;
-let interruptionMode="semantic", duckedResponse=null;
+let interruptionMode="semantic", duckedResponse=null, softInterruptionGain=.3;
 const retired=new Set(), outputGains=new Map();
 const responseAudio=new ResponseAudioQueue(playAudio);
 
@@ -84,7 +84,7 @@ function duckPlayback(id=null){
  duckedResponse=id;
  if(id){
    const gain=outputGains.get(id);
-   if(gain)gain.gain.setTargetAtTime(.3,ctx.currentTime,.015);
+   if(gain)gain.gain.setTargetAtTime(softInterruptionGain,ctx.currentTime,.015);
  }
 }
 function startSoftInterruption(){
@@ -296,7 +296,7 @@ function playAudio(e){
  let gain=outputGains.get(id);
  if(!gain){
    gain=ctx.createGain();
-   gain.gain.value=duckedResponse===id ? .3 : 1;
+   gain.gain.value=duckedResponse===id ? softInterruptionGain : 1;
    gain.connect(ctx.destination);
    outputGains.set(id,gain);
  }
@@ -351,8 +351,9 @@ function receive(e){
    if(!sources.size)setPhase("listening");
    return;
  }
- if(t==="overlap.decision"&&interruptionMode==="semantic"&&voicePending&&e.action==="listen"){
-   const speech=e.metadata?.interruption_speech_detected;
+ if(t==="overlap.decision"&&interruptionMode==="semantic"&&voicePending&&e.action==="listen"&&e.reason==="aura_interruption_semantic"){
+   const duration=e.metadata?.overlap_speech_ms;
+   const speech=e.metadata?.interruption_speech_detected??(typeof duration==="number"?duration>0:undefined);
    if(speech===false)duckPlayback();
    else if(speech===true&&!duckedResponse)startSoftInterruption();
    return;
@@ -433,17 +434,25 @@ async function disconnect(){if(textPending)failText("连接已断开");toolLoop.
 async function connect(){
  if(ws||$("connect").disabled)return;
  $("connect").disabled=true;
+ syncVoiceInputControls();
  chatReset();
  resetVision();
  toolLoop.reset();
- smartTurn=$("turnMode").value!=="legacy";
+ const turnMode=$("turnMode").value;
+ smartTurn=turnMode!=="legacy";
+ const { mode, earlyBargeIn, overlap_policy, turn_detection }=interruptionConfig(
+   $("interruptionMode").value,turnMode,$("earlyBargeIn").checked
+ );
+ const interruptionDurationMs=$("interruptionDuration").valueAsNumber;
+ softInterruptionGain=$("softInterruptionVolume").valueAsNumber/100;
+ const microphoneConstraints=Object.fromEntries(microphoneOptions.map(id=>[id,$(id).checked]));
  try{
    await loadToolCatalog();
    if(!navigator.mediaDevices)throw Error("Use HTTPS or localhost for microphone access.");
    ctx=new AudioContext();
    await ctx.resume();
    mic=await navigator.mediaDevices.getUserMedia({
-     audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true},
+     audio:{channelCount:1,...microphoneConstraints},
    });
    await ctx.audioWorklet.addModule("pcm-worklet.js");
    node=new AudioWorkletNode(ctx,"pcm-capture");
@@ -456,7 +465,6 @@ async function connect(){
    pending=[];preRoll=[];
    retired.clear();playback.clear();responseAudio.clear();
    responseId=null;
-   const { mode, earlyBargeIn, overlap_policy, turn_detection }=interruptionConfig($("interruptionMode").value,$("turnMode").value);
    interruptionMode=mode;
    sessionGeneration++;
    const protocol=location.protocol==="https:"?"wss:":"ws:";
@@ -481,7 +489,8 @@ async function connect(){
        instructions,
        extra_body:{
          interruption_mode:interruptionMode,
-         ...(earlyBargeIn?{interruption_early_barge_in:true,interruption_duration_ms:500}:{}),
+         interruption_early_barge_in:earlyBargeIn,
+         ...(earlyBargeIn?{interruption_duration_ms:interruptionDurationMs}:{}),
          auto_response:!smartTurn,
          aura_system_prompt:instructions,
          tts_task_type:"CustomVoice",
@@ -504,7 +513,17 @@ for(const event of ["loadeddata","playing","waiting"])$("video").addEventListene
 $("export").onclick=()=>{const a=document.createElement("a");const url=URL.createObjectURL(new Blob([events.map(e=>JSON.stringify(e)).join("\n")],{type:"application/x-ndjson"}));a.href=url;a.download="omni-events.jsonl";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 
 function preference(key,value){try{if(value===undefined)return localStorage.getItem("omni."+key);localStorage.setItem("omni."+key,value);}catch{}return null;}
-function syncControls(){syncTextControls();syncToolControls();syncVisionControls();const active=Boolean(ws);$("status").dataset.connected=String(ready);$("connect").hidden=ready;$("commit").disabled=!ready||smartTurn||!canSendAudio();$("stop").disabled=!ready;$("disconnect").disabled=!active;for(const id of ["speaker","language","prompt","turnMode","interruptionMode","ttsStyle","ttsInstruct","ttsReset","thinkerMaxTokens","thinkerTemperature","thinkerLength","thinkerReset"]){const control=$(id);if(control)control.disabled=active;}for(const id of ["auto","silence","threshold"])$(id).disabled=$("turnMode").value!=="legacy";}
+const microphoneOptions=["echoCancellation","noiseSuppression","autoGainControl"];
+function syncVoiceInputControls(){
+ const active=Boolean(ws)||$("connect").disabled;
+ const semantic=$("interruptionMode").value==="semantic";
+ const canUseEarly=smartTurn&&semantic;
+ $("semanticInterruptionSettings").hidden=!semantic;
+ $("earlyBargeInRow").hidden=!canUseEarly;
+ $("interruptionDurationRow").hidden=!canUseEarly||!$("earlyBargeIn").checked;
+ for(const id of ["turnMode","interruptionMode","earlyBargeIn","interruptionDuration","softInterruptionVolume",...microphoneOptions])$(id).disabled=active;
+}
+function syncControls(){syncTextControls();syncToolControls();syncVisionControls();syncVoiceInputControls();const active=Boolean(ws);$("status").dataset.connected=String(ready);$("connect").hidden=ready;$("commit").disabled=!ready||smartTurn||!canSendAudio();$("stop").disabled=!ready;$("disconnect").disabled=!active;for(const id of ["speaker","language","prompt","ttsStyle","ttsInstruct","ttsReset","thinkerMaxTokens","thinkerTemperature","thinkerLength","thinkerReset"]){const control=$(id);if(control)control.disabled=active;}for(const id of ["auto","silence","threshold"])$(id).disabled=$("turnMode").value!=="legacy";}
 function cameraReady(){
  const video=$("video");
  return Boolean(cam&&video.srcObject===cam&&video.readyState>=2&&video.videoWidth&&
@@ -672,7 +691,28 @@ turnMode.onchange=()=>{
  preference("interruptionMode",interruptionSelect.value);
  syncControls();
 };
-interruptionSelect.onchange=()=>preference("interruptionMode",interruptionSelect.value);
+interruptionSelect.onchange=()=>{
+ preference("interruptionMode",interruptionSelect.value);
+ syncVoiceInputControls();
+};
+for(const id of ["earlyBargeIn",...microphoneOptions]){
+ const control=$(id);
+ const stored=preference(id);
+ if(stored==="true"||stored==="false")control.checked=stored==="true";
+ control.onchange=()=>{preference(id,String(control.checked));syncVoiceInputControls();};
+}
+for(const [id,unit] of [["interruptionDuration"," ms"],["softInterruptionVolume","%"]]){
+ const control=$(id),stored=preference(id);
+ const value=Number(stored);
+ if(stored!==null&&stored.trim()!==""&&Number.isFinite(value)&&value>=Number(control.min)&&value<=Number(control.max))control.value=stored;
+ const update=()=>{
+   const text=control.value+unit;
+   $(id+"Value").textContent=text;
+   control.setAttribute("aria-valuetext",text);
+ };
+ control.oninput=()=>{update();preference(id,control.value);};
+ update();
+}
 syncControls();
 
 $("visionEnabled").checked=preference("visionEnabled")==="true";

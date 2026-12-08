@@ -100,13 +100,32 @@
       <section class="setting-group" aria-labelledby="turnSettingsTitle">
         <h3 id="turnSettingsTitle">轮次与打断</h3>
         <label class="setting-row"><span class="setting-label"><strong>轮次检测</strong><small>控制何时提交用户的语音。</small></span><select id="turnMode"><option value="high">Smart Turn · 低延迟</option><option value="auto">Smart Turn · 均衡</option><option value="low">Smart Turn · 耐心等待</option><option value="legacy">客户端 VAD</option></select></label>
-        <label class="setting-row"><span class="setting-label"><strong>打断策略</strong><small>Smart Turn 下，语义模式先降音量，连续说话约 500 ms 后停播。即时模式在检出说话时停播。</small></span><select id="interruptionMode"><option value="semantic">语义 · AURA 判定</option><option value="instant">即时 · 检出说话即打断</option></select></label>
+        <label class="setting-row"><span class="setting-label"><strong>打断策略</strong><small>语义模式先降低播报音量，即时模式检出说话后直接停播。</small></span><select id="interruptionMode"><option value="semantic">语义 · AURA 判定</option><option value="instant">即时 · 检出说话即打断</option></select></label>
+        <details id="semanticInterruptionSettings" class="setting-details">
+          <summary>语义打断参数</summary>
+          <div class="setting-details-body">
+            <label id="earlyBargeInRow" class="switch-line setting-row"><span class="setting-label"><strong>持续说话时提前停播</strong><small>关闭后，由 AURA 判断是否停播。</small></span><input type="checkbox" id="earlyBargeIn" checked><span class="switch" aria-hidden="true"></span></label>
+            <label id="interruptionDurationRow" class="setting-row"><span class="setting-label"><strong>连续说话门槛 <span id="interruptionDurationValue" class="setting-value" aria-hidden="true">500 ms</span></strong></span><input id="interruptionDuration" type="range" min="200" max="2000" step="50" value="500"></label>
+            <label class="setting-row"><span class="setting-label"><strong>软打断音量 <span id="softInterruptionVolumeValue" class="setting-value" aria-hidden="true">30%</span></strong><small>检测到插话时，旧播报降到这个音量。</small></span><input id="softInterruptionVolume" type="range" min="0" max="100" step="5" value="30"></label>
+          </div>
+        </details>
         <details id="legacySettings" class="setting-details" hidden>
           <summary>客户端 VAD 参数</summary>
           <div class="setting-details-body">
         <label class="switch-line setting-row"><span class="setting-label"><strong>自动提交</strong><small>根据音量和停顿提交语音。</small></span><input type="checkbox" id="auto" checked><span class="switch" aria-hidden="true"></span></label>
         <label class="setting-row"><span class="setting-label"><strong>静音时间（ms）</strong></span><input id="silence" type="number" value="600" min="200" max="3000"></label>
         <label class="setting-row"><span class="setting-label"><strong>RMS 阈值</strong></span><input id="threshold" type="number" step=".001" value=".015" min=".001" max="1"></label>
+          </div>
+        </details>
+      </section>
+      <section class="setting-group" aria-labelledby="microphoneSettingsTitle">
+        <h3 id="microphoneSettingsTitle">麦克风</h3>
+        <details class="setting-details">
+          <summary>高级采集选项</summary>
+          <div class="setting-details-body">
+            <label class="switch-line setting-row"><span class="setting-label"><strong>回声消除</strong><small>减少扬声器播报被麦克风收录。</small></span><input type="checkbox" id="echoCancellation" checked><span class="switch" aria-hidden="true"></span></label>
+            <label class="switch-line setting-row"><span class="setting-label"><strong>降噪</strong></span><input type="checkbox" id="noiseSuppression" checked><span class="switch" aria-hidden="true"></span></label>
+            <label class="switch-line setting-row"><span class="setting-label"><strong>自动增益</strong></span><input type="checkbox" id="autoGainControl" checked><span class="switch" aria-hidden="true"></span></label>
           </div>
         </details>
       </section>
@@ -176,4 +195,4 @@
 </section>
 <section id="logsPage" data-page="logs" hidden><section class="panel diagnostics" id="diagnostics"><div class="section-head"><div><span class="eyebrow">DEVELOPER / REALTIME EVENTS</span><h2>协议事件与调试日志</h2></div><span id="logCount" class="subtle">0 条</span></div><div class="log-toolbar"><input id="logSearch" type="search" placeholder="搜索事件、内容、ID…" aria-label="搜索日志"><select id="logDirection" aria-label="事件方向"><option value="">全部方向</option><option value="in">接收 IN</option><option value="out">发送 OUT</option><option value="local">本地 LOCAL</option></select><label class="log-follow"><input id="logFollow" type="checkbox" checked>自动滚动</label><button id="export" class="action">导出 JSONL</button><button id="clearLogs" class="action">清空日志</button></div><pre id="events" tabindex="0" aria-label="实时协议事件"></pre></section></section>
 <footer><span>OMNIDUPLEX / LOCAL AI</span><span>浏览器观测延迟 · 本地停止播放不等于服务端取消</span></footer>
-</main><script type="module" src="app.js?v=chat4"></script></body></html>
+</main><script type="module" src="app.js?v=voice-settings1"></script></body></html>
