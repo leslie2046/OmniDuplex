@@ -1,0 +1,50 @@
+# Independent native end-to-end speech deployment. Does not change AURA's Compose project.
+services:
+  minicpm:
+    image: ${E2E_IMAGE:-omniduplex-e2e:minicpmo-o45-v0.34.0}
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.minicpm-o45
+      args:
+        VLLM_OMNI_BASE_IMAGE: ${E2E_BASE_IMAGE:-vllm/vllm-omni:v0.34.0}
+    ipc: host
+    init: true
+    restart: unless-stopped
+    environment:
+      HF_HOME: /root/.cache/huggingface
+      HF_ENDPOINT: ${HF_ENDPOINT:-https://huggingface.co}
+      HF_HUB_OFFLINE: "${E2E_HF_HUB_OFFLINE:-1}"
+      HF_TOKEN: ${HF_TOKEN:-}
+      VLLM_WORKER_MULTIPROC_METHOD: spawn
+    volumes:
+      - ${E2E_HF_CACHE:-./cache/huggingface}:/root/.cache/huggingface
+    ports:
+      - "${E2E_BIND:-127.0.0.1}:${E2E_PORT:-8093}:8093"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${E2E_GPU_ID:-0}"]
+              capabilities: [gpu]
+    entrypoint: ["vllm"]
+    # Official MiniCPM-o 4.5 single-GPU duplex profile is selected by --omni.
+    # No AURA-stage, ASR or external TTS service is involved.
+    command:
+      - serve
+      - openbmb/MiniCPM-o-4_5
+      - --omni
+      - --trust-remote-code
+      - --served-model-name
+      - openbmb/MiniCPM-o-4_5
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8093"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8093/health', timeout=10)"]
+      interval: 30s
+      timeout: 15s
+      retries: 10
+      start_period: 1200s
+    stop_grace_period: 120s

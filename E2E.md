@@ -1,0 +1,111 @@
+# Independent end-to-end backend (MiniCPM-o 4.5)
+
+This is a **separate** vLLM-Omni native full-duplex model deployment. It does
+not change, rebuild, proxy through, or stop the AURA deployment. The existing
+AURA Compose project, AURA configuration and WebUI are not modified.
+
+- Native model: `openbmb/MiniCPM-o-4_5`
+- Runtime: `vllm/vllm-omni:v0.34.0` plus MiniCPM Code2Wav dependency
+- API: `WS /v1/realtime?duplex=1`, `POST /v1/chat/completions`,
+  `GET /v1/models`, `GET /health`
+- Default bind: `127.0.0.1:8093` (not exposed publicly)
+- Compose project: `omniduplex-e2e` (AURA uses `omniduplex-v2`)
+- Hardware: single large-memory NVIDIA GPU initial experiment; **L20 46 GB
+  has not been verified** for this release/profile. Start with one client.
+
+MiniCPM-o 4.5 directly understands multimodal user input and produces
+model-conditioned text and 24 kHz speech. Its *internal* Thinker, Talker and
+Code2Wav stages are part of one model-serving pipeline. No standalone ASR,
+general-purpose LLM, or Qwen TTS service is configured.
+
+## Prepare
+
+Requires Docker Compose v2, NVIDIA Container Toolkit, access to the image
+registry and model files, and sufficient free GPU memory and disk space.
+
+```sh
+git pull --ff-only origin main
+cp .env.e2e.example .env.e2e
+# Adjust E2E_GPU_ID, E2E_HF_CACHE, HF_ENDPOINT before running.
+sh scripts/e2e.sh prepare
+```
+
+`prepare` builds **only the e2e image** and downloads the model to the
+persistent cache (online). Running inference defaults to HF_HUB_OFFLINE=1.
+The default cache path matches AURA's default and may be reused without
+changing AURA. If your AURA .env uses a different `HF_CACHE`, configure
+`E2E_HF_CACHE` accordingly.
+
+The custom image installs `step-audio2==1.0.0`, needed by the internal
+Code2Wav decoder. It replaces the obsolete `stepaudio2-minicpmo` dependency
+**inside the E2E image only**. Neither package is installed in AURA.
+
+## Start, observe, stop
+
+```sh
+sh scripts/e2e.sh start
+sh scripts/e2e.sh ps
+sh scripts/e2e.sh logs
+sh scripts/e2e.sh smoke
+sh scripts/e2e.sh realtime-check
+sh scripts/e2e.sh stop
+```
+
+If AURA is running, `start` stops **with an error, leaving AURA running**.
+On one L20, do not co-locate both large models without a measured VRAM budget.
+With a separate available GPU, set `E2E_GPU_ID` in `.env.e2e` and explicitly
+run `E2E_ALLOW_CONCURRENT=1 sh scripts/e2e.sh start`. This bypasses only the
+script's AURA-running guard; it does not manage either GPU or AURA.
+
+The HTTP smoke checks health, model listing and text generation. The Realtime
+check tests the native duplex WebSocket session handshake and advertised
+capabilities. Neither substitutes for an end-to-end microphone/audio-output
+test or a measured latency/concurrency benchmark.
+
+## API examples
+
+```sh
+curl -fsS http://127.0.0.1:8093/health
+curl -fsS http://127.0.0.1:8093/v1/models
+
+curl -fsS http://127.0.0.1:8093/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"openbmb/MiniCPM-o-4_5","messages":[{"role":"user","content":"你好，请简短介绍自己"}],"modalities":["text"]}'
+```
+
+Native continuous audio: `ws://127.0.0.1:8093/v1/realtime?duplex=1`.
+For a *full* speech test, use upstream vLLM-Omni v0.34.0's
+`examples/online_serving/minicpmo/realtime_duplex_demo.py` with a 16 kHz,
+mono PCM16 WAV. It streams text/audio and saves the 24 kHz output:
+
+```sh
+python examples/online_serving/minicpmo/realtime_duplex_demo.py \
+  --url 'ws://127.0.0.1:8093/v1/realtime?duplex=1' \
+  --model openbmb/MiniCPM-o-4_5 \
+  --input-wav ./test_16k_mono.wav \
+  --output-dir /tmp/minicpm-e2e-smoke
+```
+
+The example is in **the upstream vLLM-Omni source checkout**, not in this
+OmniDuplex repository. Run it on a machine where that example and dependencies
+are available.
+
+### Browser access and compatibility
+
+AURA's current WebUI is AURA-specific (model name, Silent/Respond
+interruption logic and generation controls). **Do not point it at MiniCPM**
+without a separate protocol-aware client implementation. This change
+deliberately adds only a backend; AURA's UI, proxy and settings remain intact.
+
+For remote access, use `ssh -L 8093:127.0.0.1:8093 user@server` or put a
+separately authenticated TLS reverse proxy in front of the E2E API. Do not
+expose the unrestricted inference endpoint publicly.
+
+## Upstream references
+
+- https://github.com/vllm-project/vllm-omni/blob/v0.34.0/examples/online_serving/minicpmo/README.md
+- https://github.com/vllm-project/vllm-omni/blob/v0.34.0/vllm_omni/deploy/minicpmo_4_5.yaml
+- https://github.com/vllm-project/vllm-omni/blob/v0.34.0/docs/serving/realtime_duplex_api.md
+
+Test full-duplex overlap, audio continuity, TTFT/TTFA, GPU peak VRAM and
+multimodal handling on your actual hardware before production use.

@@ -1,0 +1,9 @@
+# This image belongs only to docker-compose.e2e.yml. Never use it to replace AURA.
+ARG VLLM_OMNI_BASE_IMAGE=vllm/vllm-omni:v0.34.0
+FROM ${VLLM_OMNI_BASE_IMAGE}
+
+# MiniCPM-o 4.5's Code2Wav stage loads cosyvoice2.* from step-audio2.
+# Do not mix the legacy stepaudio2-minicpmo package with step-audio2.
+RUN python -m pip uninstall -y stepaudio2-minicpmo || true
+RUN python -m pip install --no-cache-dir "step-audio2==1.0.0" \
+    && python -c "import cosyvoice2; print('MiniCPM Code2Wav dependency OK')"
