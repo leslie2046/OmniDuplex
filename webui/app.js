@@ -1,15 +1,22 @@
 import { requiresVideoInput, videoFields } from "./audio-input.js";
-import { interruptionConfig } from "./interruption-config.js?v=3";
+import { interruptionConfig } from "./interruption-config.js?v=4";
 import { buildSessionPrompt } from "./session-prompt.js";
 import { ResponseAudioQueue } from "./response-audio-queue.js";
 import {visionEligible} from "./vision-gate.js";
-import {ToolLoop} from "./tool-loop.js?v=console2";
+import {ToolLoop} from "./tool-loop.js?v=timeout1";
 import {ClientRegistry} from "./client-tools.js?v=sse1";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,spoken=false,quiet=0,turnMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map();
 const model="aurateam/AURA_2";
 let pending=[],pendingSpeech=false,preRoll=[],speechMs=0;
-let smartTurn=true;
+let serverTurnDetection=true;
+let sessionCapabilities=null, sessionUpdateId=null, nextTtsUpdate=null, activeToolTimeout=null;
+const serverVadFields={
+ serverVadSilence:"silence_duration_ms",
+ serverVadThreshold:"threshold",
+ serverVadPrefix:"prefix_padding_ms",
+ serverVadMinSpeech:"min_speech_duration_ms",
+};
 let videoRequired=false, cameraOpening=false, cameraGeneration=0;
 let sessionConfigured=false,voicePending=false,visionAwait=null,visionBuffered=false;
 let lastVoiceAt=0,lastVisionCommitAt=0,lastPlaybackAt=-Infinity;
@@ -27,7 +34,7 @@ function syncVisionControls(){
  $("visionCooldown").disabled=!enabled;
  $("visionMode").disabled=!enabled||Boolean(ws);
  if(!enabled)visionStatus("已关闭");
- else if(!smartTurn)visionStatus("请切换到 Smart Turn");
+ else if(!serverTurnDetection)visionStatus("请启用服务端轮次检测");
  else if(!cameraReady())visionStatus(cam||cameraOpening?"正在等待画面":"等待开启摄像头");
  else if(!ready||!sessionConfigured)visionStatus("等待连接");
 }
@@ -35,12 +42,12 @@ let textPending=null;
 function visionTick(now){
  if(textPending){visionStatus("文字轮次进行中");return;}
  if(toolLoop.busy){visionStatus("工具调用中");return;}
- if(!visionEnabled()||!smartTurn||!ready||!sessionConfigured||!cameraReady()){syncVisionControls();return;}
+ if(!visionEnabled()||!serverTurnDetection||!ready||!sessionConfigured||!cameraReady()){syncVisionControls();return;}
  if(responsePending||sources.size){if(sources.size)lastPlaybackAt=now;visionStatus("语音交互优先");return;}
  if(visionAwait){visionStatus(now-visionAwait.at>30000?"视觉请求尚未结束，请查看日志或重新连接":"正在分析画面");return;}
  if(voicePending||now-lastVoiceAt<800){visionStatus("等待语音轮次结束");return;}
  const intervalMs=Number($("visionInterval").value),cooldownMs=Number($("visionCooldown").value);
- if(!visionEligible({enabled:true,configured:sessionConfigured,ready,camera:true,smartTurn,voicePending,busy:responsePending||sources.size>0,inFlight:Boolean(visionAwait),quietMs:now-lastVoiceAt,sinceCommitMs:now-lastVisionCommitAt,intervalMs,sincePlaybackMs:now-lastPlaybackAt,cooldownMs,bufferedFrame:visionBuffered})){visionStatus("持续观察 · 等待下一次视觉轮次");return;}
+ if(!visionEligible({enabled:true,configured:sessionConfigured,ready,camera:true,smartTurn:serverTurnDetection,voicePending,busy:responsePending||sources.size>0,inFlight:Boolean(visionAwait),quietMs:now-lastVoiceAt,sinceCommitMs:now-lastVisionCommitAt,intervalMs,sincePlaybackMs:now-lastPlaybackAt,cooldownMs,bufferedFrame:visionBuffered})){visionStatus("持续观察 · 等待下一次视觉轮次");return;}
  // The preceding flush carries real camera frames and continuous mic audio.
  // Never clear the server buffer or mark buffered speech as silence.
  const eventId="vision_"+crypto.randomUUID();
@@ -65,7 +72,7 @@ function sessionPrompt(){
    instructions:$("prompt").value,
    lengthPreference:generationLengthPrompt($("thinkerLength").value),
    toolsEnabled:toolCatalog.length>0,
-   visionMode:visionEnabled()&&smartTurn?$("visionMode").value:null,
+   visionMode:visionEnabled()&&serverTurnDetection?$("visionMode").value:null,
  });
 }
 
@@ -133,10 +140,10 @@ function flushAudio(){
    sample_rate_hz:16000,
    duration_ms:duration,
    audio_end_ms:endMs,
-   ...(smartTurn?{}:{is_speech:pendingSpeech}),
+   ...(serverTurnDetection?{}:{is_speech:pendingSpeech}),
    ...videoFields(includeVideo, captureFrame),
  });
- if(smartTurn&&includeVideo)visionBuffered=true;
+ if(serverTurnDetection&&includeVideo)visionBuffered=true;
  pending=[];
  pendingSpeech=false;
 }
@@ -234,14 +241,14 @@ function captureFrame(){
  canvas.getContext("2d").drawImage($("video"),0,0,canvas.width,canvas.height);
  return canvas.toDataURL("image/jpeg",.7).split(",")[1];
 }
-function commit(){if(smartTurn||!ready||!canSendAudio()||!turnMs)return;flushAudio();send({type:"input_audio_buffer.commit",final:true,response_create:true});spoken=false;quiet=0;turnMs=0;speechMs=0;preRoll=[];setPhase("thinking");chatNewTurn();}
+function commit(){if(serverTurnDetection||!ready||!canSendAudio()||!turnMs)return;flushAudio();send({type:"input_audio_buffer.commit",final:true,response_create:true});spoken=false;quiet=0;turnMs=0;speechMs=0;preRoll=[];setPhase("thinking");chatNewTurn();}
 function capture(pcm){
  if(!ready||!sessionConfigured||!canSendAudio())return;
  let sum=0;for(const v of pcm)sum+=(v/32768)**2;
  const rms=Math.sqrt(sum/pcm.length);$("rms").textContent=rms.toFixed(3);updateMeter(rms);
  const speech=rms>=Number($("threshold").value);
  if(ws.bufferedAmount>1024*1024){say("\nNetwork backpressure; disconnecting.\n");disconnect();return;}
- if(smartTurn){
+ if(serverTurnDetection){
    const now=performance.now();if(rms>=Math.min(.008,Number($("threshold").value)*.6))lastVoiceAt=now;
    if(sources.size)lastPlaybackAt=now;
    pending.push(pcm);pendingSpeech ||= speech;
@@ -323,14 +330,46 @@ function receive(e){
  const receivedAt=performance.now();
  log("in",e);const t=e.type||"";
  if((t==="session.created"||t==="session.updated")&&e.session?.capabilities){
-   videoRequired=requiresVideoInput(e.session.capabilities);
+   sessionCapabilities=e.session.capabilities;
+   videoRequired=requiresVideoInput(sessionCapabilities);
    syncCamera();
+ }
+ if(t==="duplex.function_call.settled"){
+   const {call_id,state}=e.event||{};
+   toolLoop.settle(call_id,state);
+   return;
+ }
+ if(["conversation.item.added","conversation.item.created","conversation.item.done"].includes(t)&&e.item?.type==="function_call_output"){
+   toolLoop.settle(e.item.call_id,"accepted");
+   return;
+ }
+ if(t==="error"&&e.error?.code==="tool_result_timeout")return;
+ if(t==="error"&&nextTtsUpdate&&e.error?.event_id===nextTtsUpdate.id){
+   finishNextTts(e.error.message||"语音指令设置失败");
+   return;
+ }
+ if(t==="error"&&sessionUpdateId&&e.error?.event_id===sessionUpdateId){
+   say(e.error.message||"会话配置失败");
+   void disconnect();
+   return;
  }
  if(t==="response.output_item.done"&&e.item?.type==="function_call"&&currentEvent(e)){toolLoop.call(e);return;}
  if(t==="session.updated"){
    const confirmedMode=e.session?.interruption_mode;
    if(["semantic","instant"].includes(confirmedMode))interruptionMode=confirmedMode;
-   sessionConfigured=true;syncVisionControls();syncTextControls();return;
+   if(nextTtsUpdate&&e.session?.extra_body?.tts_next_instruct?.id===nextTtsUpdate.id){
+     finishNextTts("已设置，将在下一次提交的语音或文字轮次使用。");
+   }
+   if(!sessionConfigured&&$("outputMode").value==="text"&&(
+     !sessionCapabilities?.supports_text_only_output||
+     e.session?.output_modalities?.join(",")!=="text"
+   )){
+     say("服务端未确认仅文本输出，请更新 AURA 后端或选择语音 + 文本。");
+     void disconnect();
+     return;
+   }
+   sessionUpdateId=null;
+   sessionConfigured=true;syncControls();return;
  }
  if(t==="output_audio_buffer.cleared"||(t==="response.done"&&e.response?.status==="cancelled")){
    if(t==="response.done"){
@@ -344,7 +383,7 @@ function receive(e){
  }
  if(t==="response.done")toolLoop.done(e);
  if(t==="session.created"){ready=true;$("status").textContent="Connected";syncControls();setPhase("listening");return;}
- if(smartTurn&&t==="input_audio_buffer.speech_started"){
+ if(serverTurnDetection&&t==="input_audio_buffer.speech_started"){
    voicePending=true;lastVoiceAt=performance.now();
    if(visionAwait?.phase==="sent")visionAwait.contested=true;
    startSoftInterruption();
@@ -358,7 +397,7 @@ function receive(e){
    else if(speech===true&&!duckedResponse)startSoftInterruption();
    return;
  }
- if(smartTurn&&t==="input_audio_buffer.committed"){
+ if(serverTurnDetection&&t==="input_audio_buffer.committed"){
    const v=visionAwait?.phase==="sent"?visionAwait:null;
    const visual=Boolean(v&&!v.contested&&!voicePending);
    voicePending=false;visionBuffered=false;lastVisionCommitAt=performance.now();
@@ -430,18 +469,31 @@ function stopLocal(ids){
  nextPlay=Math.max(now,...[...sources].map(m=>m.start+m.duration));
  if(ready&&!sources.size)setPhase(responsePending?"thinking":"listening");
 }
-async function disconnect(){if(textPending)failText("连接已断开");toolLoop.cancel();void registry.close();ready=false;sessionConfigured=false;visionAwait=null;visionResponses.clear();voicePending=false;sessionGeneration++;responseAudio.clear();duckPlayback();stopLocal();if(ws?.readyState===WebSocket.OPEN){send({type:"session.close"});ws.close();}else ws?.close();ws=null;mic?.getTracks().forEach(t=>t.stop());mic=null;closeCamera();node?.disconnect();if(ctx&&ctx.state!=="closed")await ctx.close();ctx=null;$("status").textContent="Disconnected";$("connect").disabled=false;setPhase("idle");syncCamera();syncControls();}
+async function disconnect(){sessionCapabilities=null;sessionUpdateId=null;activeToolTimeout=null;sessionConfigured=false;finishNextTts("");if(textPending)failText("连接已断开");toolLoop.cancel();void registry.close();ready=false;visionAwait=null;visionResponses.clear();voicePending=false;sessionGeneration++;responseAudio.clear();duckPlayback();stopLocal();if(ws?.readyState===WebSocket.OPEN){send({type:"session.close"});ws.close();}else ws?.close();ws=null;mic?.getTracks().forEach(t=>t.stop());mic=null;closeCamera();node?.disconnect();if(ctx&&ctx.state!=="closed")await ctx.close();ctx=null;$("status").textContent="Disconnected";$("connect").disabled=false;setPhase("idle");syncCamera();syncControls();}
 async function connect(){
  if(ws||$("connect").disabled)return;
+ const turnMode=$("turnMode").value;
+ let serverVad;
+ if(turnMode==="server_vad"){
+   const invalid=Object.keys(serverVadFields).find(id=>!$(id).validity.valid);
+   if(invalid){openInvalidSetting("voice",invalid,"请检查服务端 VAD 参数。");return;}
+   serverVad=Object.fromEntries(Object.entries(serverVadFields).map(([id,key])=>[key,$(id).valueAsNumber]));
+ }
+ const timeout=$("toolTimeout");
+ const timeoutSeconds=timeout.valueAsNumber;
+ if($("toolEnabled").checked&&(timeout.validity.badInput||(timeout.value&&!(Number.isFinite(timeoutSeconds)&&timeoutSeconds>0)))){
+   openInvalidSetting("tools","toolTimeout","工具结果超时必须是大于 0 的秒数。");
+   return;
+ }
+ activeToolTimeout=$("toolEnabled").checked&&timeout.value ? timeoutSeconds : null;
  $("connect").disabled=true;
  syncVoiceInputControls();
  chatReset();
  resetVision();
  toolLoop.reset();
- const turnMode=$("turnMode").value;
- smartTurn=turnMode!=="legacy";
+ serverTurnDetection=turnMode!=="legacy";
  const { mode, earlyBargeIn, overlap_policy, turn_detection }=interruptionConfig(
-   $("interruptionMode").value,turnMode,$("earlyBargeIn").checked
+   $("interruptionMode").value,turnMode,$("earlyBargeIn").checked,serverVad
  );
  const interruptionDurationMs=$("interruptionDuration").valueAsNumber;
  softInterruptionGain=$("softInterruptionVolume").valueAsNumber/100;
@@ -475,9 +527,10 @@ async function connect(){
    syncControls();
    socket.onopen=()=>{
      const instructions=sessionPrompt();
-     send({type:"session.update",session:{
+     sessionUpdateId="session_"+crypto.randomUUID();
+     send({type:"session.update",event_id:sessionUpdateId,session:{
        model,
-       modalities:["text","audio"],
+       modalities:$("outputMode").value==="text"?["text"]:["text","audio"],
        ...thinkerSettings(),
        ...(toolCatalog.length?{tools:toolCatalog}:{}),
        input_audio_format:"pcm16",
@@ -491,8 +544,9 @@ async function connect(){
          interruption_mode:interruptionMode,
          interruption_early_barge_in:earlyBargeIn,
          ...(earlyBargeIn?{interruption_duration_ms:interruptionDurationMs}:{}),
-         auto_response:!smartTurn,
+         auto_response:!serverTurnDetection,
          aura_system_prompt:instructions,
+         ...(activeToolTimeout!==null?{tool_result_timeout_s:activeToolTimeout}:{}),
          tts_task_type:"CustomVoice",
          tts_language:$("language").value,
          tts_speaker:$("speaker").value,
@@ -514,16 +568,53 @@ $("export").onclick=()=>{const a=document.createElement("a");const url=URL.creat
 
 function preference(key,value){try{if(value===undefined)return localStorage.getItem("omni."+key);localStorage.setItem("omni."+key,value);}catch{}return null;}
 const microphoneOptions=["echoCancellation","noiseSuppression","autoGainControl"];
+function openInvalidSetting(pane,id,message){
+ location.hash="settings/"+pane;
+ showPage();
+ const control=$(id),details=control.closest("details");
+ if(details)details.open=true;
+ control.setCustomValidity(message);
+ control.reportValidity();
+ control.setCustomValidity("");
+ control.focus();
+}
+function syncNextTts(){
+ const next=$("ttsInstructScope").value==="next";
+ $("sessionTtsSettings").hidden=next;
+ $("nextTtsSettings").hidden=!next;
+ const available=sessionConfigured&&sessionCapabilities?.supports_next_turn_tts_instruct&&$("outputMode").value==="audio";
+ $("armNextTts").disabled=!available||Boolean(nextTtsUpdate);
+ if(!sessionConfigured)$("nextTtsStatus").textContent="连接后可应用到下一轮。";
+ else if($("outputMode").value==="text")$("nextTtsStatus").textContent="仅文本模式会跳过语音合成。";
+ else if(!available)$("nextTtsStatus").textContent="当前后端未提供单轮语音指令。";
+ else if($("nextTtsStatus").textContent==="连接后可应用到下一轮。")$("nextTtsStatus").textContent="设置后再开始下一轮。";
+}
+function finishNextTts(message){
+ clearTimeout(nextTtsUpdate?.timer);
+ nextTtsUpdate=null;
+ $("nextTtsStatus").textContent=message||"连接后可应用到下一轮。";
+ syncNextTts();
+}
+$("ttsInstructScope").onchange=syncNextTts;
+$("armNextTts").onclick=()=>{
+ const id="tts_"+crypto.randomUUID();
+ const instruct=$("ttsNextInstruct").value.trim();
+ if(!send({type:"session.update",event_id:id,session:{extra_body:{tts_next_instruct:{id,instruct}}}}))return;
+ nextTtsUpdate={id,timer:setTimeout(()=>finishNextTts("等待服务端确认超时，请查看协议日志。"),10000)};
+ $("nextTtsStatus").textContent="正在等待服务端确认…";
+ syncNextTts();
+};
 function syncVoiceInputControls(){
  const active=Boolean(ws)||$("connect").disabled;
  const semantic=$("interruptionMode").value==="semantic";
- const canUseEarly=smartTurn&&semantic;
+ const canUseEarly=serverTurnDetection&&semantic;
  $("semanticInterruptionSettings").hidden=!semantic;
+ $("serverVadSettings").hidden=$("turnMode").value!=="server_vad";
  $("earlyBargeInRow").hidden=!canUseEarly;
  $("interruptionDurationRow").hidden=!canUseEarly||!$("earlyBargeIn").checked;
- for(const id of ["turnMode","interruptionMode","earlyBargeIn","interruptionDuration","softInterruptionVolume",...microphoneOptions])$(id).disabled=active;
+ for(const id of ["turnMode","interruptionMode","earlyBargeIn","interruptionDuration","softInterruptionVolume","outputMode",...Object.keys(serverVadFields),...microphoneOptions])$(id).disabled=active;
 }
-function syncControls(){syncTextControls();syncToolControls();syncVisionControls();syncVoiceInputControls();const active=Boolean(ws);$("status").dataset.connected=String(ready);$("connect").hidden=ready;$("commit").disabled=!ready||smartTurn||!canSendAudio();$("stop").disabled=!ready;$("disconnect").disabled=!active;for(const id of ["speaker","language","prompt","ttsStyle","ttsInstruct","ttsReset","thinkerMaxTokens","thinkerTemperature","thinkerLength","thinkerReset"]){const control=$(id);if(control)control.disabled=active;}for(const id of ["auto","silence","threshold"])$(id).disabled=$("turnMode").value!=="legacy";}
+function syncControls(){syncTextControls();syncNextTts();syncToolControls();syncVisionControls();syncVoiceInputControls();const active=Boolean(ws);$("status").dataset.connected=String(ready);$("connect").hidden=ready;$("commit").disabled=!ready||serverTurnDetection||!canSendAudio();$("stop").disabled=!ready||$("outputMode").value==="text";$("disconnect").disabled=!active;for(const id of ["speaker","language","prompt","ttsStyle","ttsInstruct","ttsReset","thinkerMaxTokens","thinkerTemperature","thinkerLength","thinkerReset"]){const control=$(id);if(control)control.disabled=active;}for(const id of ["auto","silence","threshold"])$(id).disabled=$("turnMode").value!=="legacy";}
 function cameraReady(){
  const video=$("video");
  return Boolean(cam&&video.srcObject===cam&&video.readyState>=2&&video.videoWidth&&
@@ -578,7 +669,7 @@ function syncCamera(){
  $("camera").setAttribute("aria-pressed",String(active||cameraOpening));
  $("camera").title=active?"关闭摄像头":cameraOpening?"取消开启摄像头":"开启摄像头";
  $("cameraLabel").textContent=$("camera").title;
- $("commit").disabled=!ready||smartTurn||!canSpeak;
+ $("commit").disabled=!ready||serverTurnDetection||!canSpeak;
  if(!canSpeak){
    pending=[];
    preRoll=[];
@@ -638,7 +729,13 @@ const storedTtsInstruct=preference("ttsInstruct");
 $("ttsInstruct").value=storedTtsInstruct===null?ttsPresets.calm:storedTtsInstruct.slice(0,1000);
 $("ttsStyle").onchange=()=>{
  const style=$("ttsStyle").value;
- if(style==="custom"){$("ttsDetails").open=true;$("ttsInstruct").focus();return;}
+ if(style==="custom"){
+   $("ttsInstructScope").value="session";
+   syncNextTts();
+   $("ttsDetails").open=true;
+   $("ttsInstruct").focus();
+   return;
+ }
  if(Object.hasOwn(ttsPresets,style)){$("ttsInstruct").value=ttsPresets[style];updateTtsStyle(true);}
 };
 $("ttsInstruct").oninput=()=>updateTtsStyle(true);
@@ -670,23 +767,34 @@ $("speaker").onchange=()=>preference("speaker",$("speaker").value);
 $("language").onchange=()=>preference("language",$("language").value);
 syncCamera();setPhase("idle");
 
+const outputMode=$("outputMode");
+if(preference("outputMode")==="text")outputMode.value="text";
+outputMode.onchange=()=>{preference("outputMode",outputMode.value);syncControls();};
+for(const id of Object.keys(serverVadFields)){
+ const control=$(id),stored=preference(id);
+ if(stored!==null){
+   control.value=stored;
+   if(!control.validity.valid)control.value=control.defaultValue;
+ }
+ control.onchange=()=>{if(control.validity.valid)preference(id,control.value);};
+}
 const turnMode=$("turnMode");
 const savedTurn=preference("turnMode");
 if([...turnMode.options].some(option=>option.value===savedTurn))turnMode.value=savedTurn;
-smartTurn=turnMode.value!=="legacy";
+serverTurnDetection=turnMode.value!=="legacy";
 const interruptionSelect=$("interruptionMode");
 const savedInterruption=preference("interruptionMode");
 function syncInterruptionOptions(mode){
  const instantOption=interruptionSelect.querySelector('option[value="instant"]');
- $("legacySettings").hidden=smartTurn;
- instantOption.disabled=!smartTurn;
- instantOption.textContent=smartTurn?"即时 · 检出说话即打断":"即时 · 需使用 Smart Turn";
+ $("legacySettings").hidden=serverTurnDetection;
+ instantOption.disabled=!serverTurnDetection;
+ instantOption.textContent=serverTurnDetection?"即时 · 检出说话即打断":"即时 · 需使用服务端轮次检测";
  interruptionSelect.value=interruptionConfig(mode,turnMode.value).mode;
 }
 syncInterruptionOptions(savedInterruption);
 turnMode.onchange=()=>{
  preference("turnMode",turnMode.value);
- smartTurn=turnMode.value!=="legacy";
+ serverTurnDetection=turnMode.value!=="legacy";
  syncInterruptionOptions(interruptionSelect.value);
  preference("interruptionMode",interruptionSelect.value);
  syncControls();
@@ -756,9 +864,11 @@ async function loadToolCatalog(){
    $("toolStatus").textContent="已注册 "+toolCatalog.length+" 个工具"+(data.errors.length?"；"+data.errors.join("；"):"");
  }catch(e){$("toolStatus").textContent="注册失败："+e.message;}
 }
-function syncToolControls(){const e=$("toolEnabled");if(!e)return;const active=Boolean(ws);e.disabled=active;for(const id of ["functionConfig","mcpConfig","toolDiscover"])$(id).disabled=active;}
+function syncToolControls(){const e=$("toolEnabled");if(!e)return;const active=Boolean(ws);e.disabled=active;$("toolTimeout").disabled=active||!e.checked;for(const id of ["functionConfig","mcpConfig","toolDiscover"])$(id).disabled=active;}
 $("toolEnabled").checked=preference("toolEnabled")!=="false";
-$("toolEnabled").onchange=()=>preference("toolEnabled",String($("toolEnabled").checked));
+$("toolTimeout").value=preference("toolTimeout")||"";
+$("toolTimeout").onchange=()=>{const input=$("toolTimeout");if(!input.validity.badInput&&(!input.value||input.valueAsNumber>0))preference("toolTimeout",input.value);};
+$("toolEnabled").onchange=()=>{preference("toolEnabled",String($("toolEnabled").checked));syncToolControls();};
 $("functionConfig").value=JSON.stringify([{type:"function",name:"current_datetime",description:"获取客户端当前真实日期、时间、星期和时区；用户询问现在几点、今天日期或星期时必须调用。",parameters:{type:"object",properties:{timezone:{type:"string",description:"可选 IANA 时区，如 Asia/Shanghai；省略使用客户端系统时区"}},additionalProperties:false},execution:{type:"local",handler:"current_datetime"}}],null,2);
 $("mcpConfig").value=JSON.stringify({mcpServers:{}},null,2);
 $("toolDiscover").onclick=loadToolCatalog;
@@ -787,15 +897,20 @@ function renderToolEvent(e){
    const duration=chatNode("span","tool-duration","—");summary.append(title,status,duration);
    const content=chatNode("div","tool-call-content");
    const args=chatNode("div","tool-data");args.append(chatNode("span","eyebrow","调用参数"),chatNode("pre","",formatToolValue(e.arguments)));
-   const result=chatNode("div","tool-data");const output=chatNode("pre","","等待工具结果…");result.append(chatNode("span","eyebrow","执行结果"),output);content.append(args,result);card.append(summary,content);
+   const result=chatNode("div","tool-data");const output=chatNode("pre","",activeToolTimeout===null?"等待工具结果…":`等待工具结果 · 服务端超时 ${activeToolTimeout} 秒`);result.append(chatNode("span","eyebrow","执行结果"),output);content.append(args,result);card.append(summary,content);
    turn.group.hidden=false;turn.group.insertBefore(card,turn.answer);turn.tools.push(card);
    toolCards.set(e.call_id,{card,status,duration,output});updateTurnCount();chatScroll();
- }else if(e.type==="tool.finish"||e.type==="tool.cancel"){
+ }else if(["tool.finish","tool.cancel","tool.timeout"].includes(e.type)){
    const v=toolCards.get(e.call_id);if(!v)return;
-   const state=e.type==="tool.cancel"?"cancelled":e.ok===false?"failed":"completed";
-   v.status.dataset.status=state;v.status.textContent={cancelled:"已取消",failed:"失败",completed:"已完成"}[state];
+   const state=e.type==="tool.timeout"?"timed_out":e.type==="tool.cancel"?"cancelled":e.ok===false?"failed":"completed";
+   v.status.dataset.status=state;v.status.textContent={timed_out:"服务端超时",cancelled:"已取消",failed:"失败",completed:"已完成"}[state];
    v.duration.textContent=Number.isFinite(e.elapsed_ms)?e.elapsed_ms+" ms":"—";
-   v.output.textContent=e.type==="tool.cancel"?"客户端已取消等待；外部操作可能已经执行。":formatToolValue(e.output);
+   if(state==="timed_out"){
+     v.output.textContent=activeToolTimeout===null?"服务端等待工具结果超时。":`服务端等待工具结果超时（${activeToolTimeout} 秒）。`;
+     v.card.open=true;
+   }else{
+     v.output.textContent=state==="cancelled"?"客户端已取消等待，外部操作可能已经执行。":formatToolValue(e.output);
+   }
    // Keep long result payloads collapsed; users can inspect them on demand.
    if(state==="completed")v.card.open=false;chatScroll();
  }
@@ -809,7 +924,7 @@ renderToolCatalog();
 function textBlockReason(){
  if(!ready||!sessionConfigured||ws?.readyState!==WebSocket.OPEN)return "连接后可发送";
  if(textPending||responsePending||sources.size||visionAwait||toolLoop.busy)return "等待当前轮次结束";
- if(voicePending||spoken||(!smartTurn&&turnMs>0)||(smartTurn&&performance.now()-lastVoiceAt<800))return "等待语音结束";
+ if(voicePending||spoken||(!serverTurnDetection&&turnMs>0)||(serverTurnDetection&&performance.now()-lastVoiceAt<800))return "等待语音结束";
  return "";
 }
 function syncTextControls(){

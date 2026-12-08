@@ -54,3 +54,26 @@ test("removed or missing preferences default to semantic mode", () => {
     assert.deepEqual(interruptionConfig(mode, "high"), expected);
   }
 });
+
+test("server VAD sends its thresholds and retains the selected interruption policy", () => {
+  const serverVad = {
+    threshold: 0.62,
+    silence_duration_ms: 750,
+    prefix_padding_ms: 240,
+    min_speech_duration_ms: 128,
+  };
+  const semantic = interruptionConfig("semantic", "server_vad", true, serverVad);
+  assert.deepEqual(semantic.turn_detection, {
+    type: "server_vad",
+    ...serverVad,
+    create_response: true,
+    interrupt_response: false,
+  });
+  assert.equal(semantic.overlap_policy, "listen_only");
+  assert.equal(semantic.earlyBargeIn, true);
+
+  const instant = interruptionConfig("instant", "server_vad");
+  assert.equal(instant.turn_detection.interrupt_response, true);
+  assert.equal(instant.overlap_policy, "barge_in_on_speech");
+  assert.equal(instant.earlyBargeIn, false);
+});
