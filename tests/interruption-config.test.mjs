@@ -39,13 +39,11 @@ test("Smart Turn keeps semantic interruption when early barge-in is disabled", (
   });
 });
 
-test("client VAD uses listen_only with no server turn detector", () => {
-  assert.deepEqual(interruptionConfig("instant", "legacy"), {
-    mode: "semantic",
-    earlyBargeIn: false,
-    overlap_policy: "listen_only",
-    turn_detection: null,
-  });
+test("a saved client VAD selection falls back to the default Smart Turn mode", () => {
+  assert.deepEqual(
+    interruptionConfig("instant", "legacy"),
+    interruptionConfig("instant", "high"),
+  );
 });
 
 test("removed or missing preferences default to semantic mode", () => {

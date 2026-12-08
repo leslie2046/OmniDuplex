@@ -1,15 +1,14 @@
 import { requiresVideoInput, videoFields } from "./audio-input.js";
-import { interruptionConfig } from "./interruption-config.js?v=4";
+import { interruptionConfig } from "./interruption-config.js?v=5";
 import { buildSessionPrompt } from "./session-prompt.js";
 import { ResponseAudioQueue } from "./response-audio-queue.js";
-import {visionEligible} from "./vision-gate.js";
+import {visionEligible} from "./vision-gate.js?v=2";
 import {ToolLoop} from "./tool-loop.js?v=timeout1";
 import {ClientRegistry} from "./client-tools.js?v=sse1";
 const $=id=>document.getElementById(id);
-let ws,ctx,mic,cam,node,ready=false,endMs=0,spoken=false,quiet=0,turnMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map();
+let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map();
 const model="aurateam/AURA_2";
-let pending=[],pendingSpeech=false,preRoll=[],speechMs=0;
-let serverTurnDetection=true;
+let pending=[];
 let sessionCapabilities=null, sessionUpdateId=null, activeToolTimeout=null;
 const serverVadFields={
  serverVadSilence:"silence_duration_ms",
@@ -34,7 +33,6 @@ function syncVisionControls(){
  $("visionCooldown").disabled=!enabled;
  $("visionMode").disabled=!enabled||Boolean(ws);
  if(!enabled)visionStatus("已关闭");
- else if(!serverTurnDetection)visionStatus("请启用服务端轮次检测");
  else if(!cameraReady())visionStatus(cam||cameraOpening?"正在等待画面":"等待开启摄像头");
  else if(!ready||!sessionConfigured)visionStatus("等待连接");
 }
@@ -42,12 +40,12 @@ let textPending=null;
 function visionTick(now){
  if(textPending){visionStatus("文字轮次进行中");return;}
  if(toolLoop.busy){visionStatus("工具调用中");return;}
- if(!visionEnabled()||!serverTurnDetection||!ready||!sessionConfigured||!cameraReady()){syncVisionControls();return;}
+ if(!visionEnabled()||!ready||!sessionConfigured||!cameraReady()){syncVisionControls();return;}
  if(responsePending||sources.size){if(sources.size)lastPlaybackAt=now;visionStatus("语音交互优先");return;}
  if(visionAwait){visionStatus(now-visionAwait.at>30000?"视觉请求尚未结束，请查看日志或重新连接":"正在分析画面");return;}
  if(voicePending||now-lastVoiceAt<800){visionStatus("等待语音轮次结束");return;}
  const intervalMs=Number($("visionInterval").value),cooldownMs=Number($("visionCooldown").value);
- if(!visionEligible({enabled:true,configured:sessionConfigured,ready,camera:true,smartTurn:serverTurnDetection,voicePending,busy:responsePending||sources.size>0,inFlight:Boolean(visionAwait),quietMs:now-lastVoiceAt,sinceCommitMs:now-lastVisionCommitAt,intervalMs,sincePlaybackMs:now-lastPlaybackAt,cooldownMs,bufferedFrame:visionBuffered})){visionStatus("持续观察 · 等待下一次视觉轮次");return;}
+ if(!visionEligible({enabled:true,configured:sessionConfigured,ready,camera:true,voicePending,busy:responsePending||sources.size>0,inFlight:Boolean(visionAwait),quietMs:now-lastVoiceAt,sinceCommitMs:now-lastVisionCommitAt,intervalMs,sincePlaybackMs:now-lastPlaybackAt,cooldownMs,bufferedFrame:visionBuffered})){visionStatus("持续观察 · 等待下一次视觉轮次");return;}
  // The preceding flush carries real camera frames and continuous mic audio.
  // Never clear the server buffer or mark buffered speech as silence.
  const eventId="vision_"+crypto.randomUUID();
@@ -72,7 +70,7 @@ function sessionPrompt(){
    instructions:$("prompt").value,
    lengthPreference:generationLengthPrompt($("thinkerLength").value),
    toolsEnabled:toolCatalog.length>0,
-   visionMode:visionEnabled()&&serverTurnDetection?$("visionMode").value:null,
+   visionMode:visionEnabled()?$("visionMode").value:null,
  });
 }
 
@@ -140,12 +138,10 @@ function flushAudio(){
    sample_rate_hz:16000,
    duration_ms:duration,
    audio_end_ms:endMs,
-   ...(serverTurnDetection?{}:{is_speech:pendingSpeech}),
    ...videoFields(includeVideo, captureFrame),
  });
- if(serverTurnDetection&&includeVideo)visionBuffered=true;
+ if(includeVideo)visionBuffered=true;
  pending=[];
- pendingSpeech=false;
 }
 function log(direction,event){const copy={...event};for(const k of ["audio","video_frames"])if(copy[k])copy[k]="[media omitted]";if(/audio\.delta$/.test(copy.type||""))copy.delta="[audio omitted]";const item={time:new Date().toISOString(),direction,...copy};events.push(item);if(events.length>5000)events.shift();if(!$("logsPage").hidden)scheduleLogRender();}
 function send(event,record=true){if(ws?.readyState!==WebSocket.OPEN)return false;ws.send(JSON.stringify(event));if(record)log("out",event);return true;}
@@ -241,43 +237,17 @@ function captureFrame(){
  canvas.getContext("2d").drawImage($("video"),0,0,canvas.width,canvas.height);
  return canvas.toDataURL("image/jpeg",.7).split(",")[1];
 }
-function commit(){if(serverTurnDetection||!ready||!canSendAudio()||!turnMs)return;flushAudio();send({type:"input_audio_buffer.commit",final:true,response_create:true});spoken=false;quiet=0;turnMs=0;speechMs=0;preRoll=[];setPhase("thinking");chatNewTurn();}
 function capture(pcm){
  if(!ready||!sessionConfigured||!canSendAudio())return;
  let sum=0;for(const v of pcm)sum+=(v/32768)**2;
  const rms=Math.sqrt(sum/pcm.length);$("rms").textContent=rms.toFixed(3);updateMeter(rms);
- const speech=rms>=Number($("threshold").value);
  if(ws.bufferedAmount>1024*1024){say("\nNetwork backpressure; disconnecting.\n");disconnect();return;}
- if(serverTurnDetection){
-   const now=performance.now();if(rms>=Math.min(.008,Number($("threshold").value)*.6))lastVoiceAt=now;
-   if(sources.size)lastPlaybackAt=now;
-   pending.push(pcm);pendingSpeech ||= speech;
-   // Continuous audio including silence; server Silero + Smart Turn owns commits.
-   if(pending.length>=10){flushAudio();visionTick(now);}
-   return;
- }
- const auto=$("auto").checked;
- const overlapping=responsePending||sources.size;
- if(auto&&!spoken){
-   preRoll.push(pcm);if(preRoll.length>15)preRoll.shift();
-   if(!speech){speechMs=0;return;}
-   speechMs+=20;
-   if(speechMs<80)return;
-   if(overlapping)startSoftInterruption();
-   spoken=true;quiet=0;
-   const onset=preRoll.length-speechMs/20;
-   pending.push(...preRoll.slice(0,onset));
-   if(pending.length)flushAudio();
-   pending.push(...preRoll.slice(onset));
-   turnMs+=preRoll.length*20;pendingSpeech=true;preRoll=[];
- }else{
-   if(pending.length&&pendingSpeech!==speech)flushAudio();
-   pending.push(pcm);turnMs+=20;pendingSpeech ||= speech;
-   if(speech){if(!spoken&&overlapping)startSoftInterruption();spoken=true;quiet=0;}
-   else if(spoken)quiet+=20;
- }
- if(pending.length>=5)flushAudio();
- if((auto&&spoken&&quiet>=Number($("silence").value))||turnMs>=30000)commit();
+ const now=performance.now();
+ // Delay visual and typed requests while mic activity may still be in transit.
+ if(rms>=.008)lastVoiceAt=now;
+ if(sources.size)lastPlaybackAt=now;
+ pending.push(pcm);
+ if(pending.length>=10){flushAudio();visionTick(now);}
 }
 
 function releaseOutputGain(id){
@@ -376,7 +346,7 @@ function receive(e){
  }
  if(t==="response.done")toolLoop.done(e);
  if(t==="session.created"){ready=true;$("status").textContent="Connected";syncControls();setPhase("listening");return;}
- if(serverTurnDetection&&t==="input_audio_buffer.speech_started"){
+ if(t==="input_audio_buffer.speech_started"){
    voicePending=true;lastVoiceAt=performance.now();
    if(visionAwait?.phase==="sent")visionAwait.contested=true;
    startSoftInterruption();
@@ -390,7 +360,7 @@ function receive(e){
    else if(speech===true&&!duckedResponse)startSoftInterruption();
    return;
  }
- if(serverTurnDetection&&t==="input_audio_buffer.committed"){
+ if(t==="input_audio_buffer.committed"){
    const v=visionAwait?.phase==="sent"?visionAwait:null;
    const visual=Boolean(v&&!v.contested&&!voicePending);
    voicePending=false;visionBuffered=false;lastVisionCommitAt=performance.now();
@@ -484,7 +454,6 @@ async function connect(){
  chatReset();
  resetVision();
  toolLoop.reset();
- serverTurnDetection=turnMode!=="legacy";
  const { mode, earlyBargeIn, overlap_policy, turn_detection }=interruptionConfig(
    $("interruptionMode").value,turnMode,$("earlyBargeIn").checked,serverVad
  );
@@ -505,9 +474,9 @@ async function connect(){
    const gain=ctx.createGain();
    gain.gain.value=0;
    ctx.createMediaStreamSource(mic).connect(node).connect(gain).connect(ctx.destination);
-   endMs=turnMs=quiet=lastFrame=speechMs=nextPlay=0;
-   spoken=pendingSpeech=responsePending=false;
-   pending=[];preRoll=[];
+   endMs=lastFrame=nextPlay=0;
+   responsePending=false;
+   pending=[];
    retired.clear();playback.clear();responseAudio.clear();
    responseId=null;
    interruptionMode=mode;
@@ -537,7 +506,7 @@ async function connect(){
          interruption_mode:interruptionMode,
          interruption_early_barge_in:earlyBargeIn,
          ...(earlyBargeIn?{interruption_duration_ms:interruptionDurationMs}:{}),
-         auto_response:!serverTurnDetection,
+         auto_response:false,
          aura_system_prompt:instructions,
          ...(activeToolTimeout!==null?{tool_result_timeout_s:activeToolTimeout}:{}),
          tts_task_type:"CustomVoice",
@@ -555,7 +524,7 @@ async function connect(){
    await disconnect();
  }
 }
-$("connect").onclick=connect;$("disconnect").onclick=disconnect;$("commit").onclick=commit;$("stop").onclick=()=>{interruptPlayback("manual_stop");send({type:"output_audio_buffer.clear"});};$("camera").onclick=toggleCamera;
+$("connect").onclick=connect;$("disconnect").onclick=disconnect;$("stop").onclick=()=>{interruptPlayback("manual_stop");send({type:"output_audio_buffer.clear"});};$("camera").onclick=toggleCamera;
 for(const event of ["loadeddata","playing","waiting"])$("video").addEventListener(event,syncCamera);
 $("export").onclick=()=>{const a=document.createElement("a");const url=URL.createObjectURL(new Blob([events.map(e=>JSON.stringify(e)).join("\n")],{type:"application/x-ndjson"}));a.href=url;a.download="omni-events.jsonl";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 
@@ -574,14 +543,12 @@ function openInvalidSetting(pane,id,message){
 function syncVoiceInputControls(){
  const active=Boolean(ws)||$("connect").disabled;
  const semantic=$("interruptionMode").value==="semantic";
- const canUseEarly=serverTurnDetection&&semantic;
  $("semanticInterruptionSettings").hidden=!semantic;
  $("serverVadSettings").hidden=$("turnMode").value!=="server_vad";
- $("earlyBargeInRow").hidden=!canUseEarly;
- $("interruptionDurationRow").hidden=!canUseEarly||!$("earlyBargeIn").checked;
+ $("interruptionDurationRow").hidden=!semantic||!$("earlyBargeIn").checked;
  for(const id of ["turnMode","interruptionMode","earlyBargeIn","interruptionDuration","softInterruptionVolume","outputMode",...Object.keys(serverVadFields),...microphoneOptions])$(id).disabled=active;
 }
-function syncControls(){syncTextControls();syncToolControls();syncVisionControls();syncVoiceInputControls();const active=Boolean(ws);$("status").dataset.connected=String(ready);$("connect").hidden=ready;$("commit").disabled=!ready||serverTurnDetection||!canSendAudio();$("stop").disabled=!ready||$("outputMode").value==="text";$("disconnect").disabled=!active;for(const id of ["speaker","language","prompt","ttsStyle","ttsInstruct","ttsReset","thinkerMaxTokens","thinkerTemperature","thinkerLength","thinkerReset"]){const control=$(id);if(control)control.disabled=active;}for(const id of ["auto","silence","threshold"])$(id).disabled=$("turnMode").value!=="legacy";}
+function syncControls(){syncTextControls();syncToolControls();syncVisionControls();syncVoiceInputControls();const active=Boolean(ws);$("status").dataset.connected=String(ready);$("connect").hidden=ready;$("stop").disabled=!ready||$("outputMode").value==="text";$("disconnect").disabled=!active;for(const id of ["speaker","language","prompt","ttsStyle","ttsInstruct","ttsReset","thinkerMaxTokens","thinkerTemperature","thinkerLength","thinkerReset"]){const control=$(id);if(control)control.disabled=active;}}
 function cameraReady(){
  const video=$("video");
  return Boolean(cam&&video.srcObject===cam&&video.readyState>=2&&video.videoWidth&&
@@ -636,13 +603,7 @@ function syncCamera(){
  $("camera").setAttribute("aria-pressed",String(active||cameraOpening));
  $("camera").title=active?"关闭摄像头":cameraOpening?"取消开启摄像头":"开启摄像头";
  $("cameraLabel").textContent=$("camera").title;
- $("commit").disabled=!ready||serverTurnDetection||!canSpeak;
- if(!canSpeak){
-   pending=[];
-   preRoll=[];
-   pendingSpeech=spoken=false;
-   speechMs=quiet=turnMs=0;
- }
+ if(!canSpeak)pending=[];
  syncVisionControls();
 }
 const phaseLabels={idle:"",connecting:"正在连接",listening:"聆听中",thinking:"处理中",speaking:"回复中"};
@@ -746,22 +707,11 @@ for(const id of Object.keys(serverVadFields)){
 const turnMode=$("turnMode");
 const savedTurn=preference("turnMode");
 if([...turnMode.options].some(option=>option.value===savedTurn))turnMode.value=savedTurn;
-serverTurnDetection=turnMode.value!=="legacy";
+else if(savedTurn!==null)preference("turnMode",turnMode.value);
 const interruptionSelect=$("interruptionMode");
-const savedInterruption=preference("interruptionMode");
-function syncInterruptionOptions(mode){
- const instantOption=interruptionSelect.querySelector('option[value="instant"]');
- $("legacySettings").hidden=serverTurnDetection;
- instantOption.disabled=!serverTurnDetection;
- instantOption.textContent=serverTurnDetection?"即时 · 检出说话即打断":"即时 · 需使用服务端轮次检测";
- interruptionSelect.value=interruptionConfig(mode,turnMode.value).mode;
-}
-syncInterruptionOptions(savedInterruption);
+interruptionSelect.value=interruptionConfig(preference("interruptionMode"),turnMode.value).mode;
 turnMode.onchange=()=>{
  preference("turnMode",turnMode.value);
- serverTurnDetection=turnMode.value!=="legacy";
- syncInterruptionOptions(interruptionSelect.value);
- preference("interruptionMode",interruptionSelect.value);
  syncControls();
 };
 interruptionSelect.onchange=()=>{
@@ -889,7 +839,7 @@ renderToolCatalog();
 function textBlockReason(){
  if(!ready||!sessionConfigured||ws?.readyState!==WebSocket.OPEN)return "连接后可发送";
  if(textPending||responsePending||sources.size||visionAwait||toolLoop.busy)return "等待当前轮次结束";
- if(voicePending||spoken||(!serverTurnDetection&&turnMs>0)||(serverTurnDetection&&performance.now()-lastVoiceAt<800))return "等待语音结束";
+ if(voicePending||performance.now()-lastVoiceAt<800)return "等待语音结束";
  return "";
 }
 function syncTextControls(){

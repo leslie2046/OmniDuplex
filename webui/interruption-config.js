@@ -6,19 +6,18 @@ const defaultServerVad = {
 };
 
 export function interruptionConfig(mode, turnMode, allowEarlyBargeIn = true, serverVad = defaultServerVad) {
-  const serverDetection = turnMode !== "legacy";
-  const instant = serverDetection && mode === "instant";
+  const instant = mode === "instant";
   const detector = turnMode === "server_vad"
     ? { type: "server_vad", ...serverVad }
-    : { type: "semantic_vad", eagerness: turnMode };
+    : { type: "semantic_vad", eagerness: ["high", "auto", "low"].includes(turnMode) ? turnMode : "high" };
   return {
     mode: instant ? "instant" : "semantic",
-    earlyBargeIn: serverDetection && !instant && allowEarlyBargeIn,
+    earlyBargeIn: !instant && allowEarlyBargeIn,
     overlap_policy: instant ? "barge_in_on_speech" : "listen_only",
-    turn_detection: serverDetection ? {
+    turn_detection: {
       ...detector,
       create_response: true,
       interrupt_response: instant,
-    } : null,
+    },
   };
 }

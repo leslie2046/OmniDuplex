@@ -149,7 +149,7 @@ body:has(#chatPage:not([hidden])) { overflow: hidden; }
 .workspace#chatPage .toolbar button { border-radius: 18px; padding: 6px 10px; flex: none; min-width: 0; font-size: 12px; }
 .workspace#chatPage .toolbar .primary-btn { background: var(--ink); color: var(--panel); }
 .workspace#chatPage .toolbar .end:not(:disabled) { color: var(--danger); }
-.workspace#chatPage :is(#commit, #stop, #disconnect):disabled { display: none; }
+.workspace#chatPage :is(#stop, #disconnect):disabled { display: none; }
 
 .composer-utilities { display: flex; align-items: center; gap: 8px; max-width: 100%; }
 .composer-utilities select { width: auto; max-width: 134px; border: 0; background: transparent; padding: 4px; color: var(--muted); font-size: 11px; }
