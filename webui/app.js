@@ -178,7 +178,6 @@ function renderTurnLatency(turn){
  const format=at=>startedAt!==null&&at!==null&&at>=startedAt?Math.round(at-startedAt)+" ms":"—";
  firstText.textContent=format(textAt);
  firstAudio.textContent=format(audioAt);
- if(turn===chatActive){$("ttft").textContent=firstText.textContent;$("ttfa").textContent=firstAudio.textContent;}
 }
 function chatBindResponse(e){
  const id=eventId(e);if(!id)return;
@@ -225,7 +224,7 @@ function chatFinish(id,interrupted=false){
  else if(!turn.assistantText.textContent&&turn.note.hidden){turn.note.textContent="未生成文本回复";turn.note.hidden=false;}
  chatScroll();
 }
-function chatReset(clear=false){chatTurns=[];chatResponses.clear();chatInputs.clear();chatActive=null;$("ttft").textContent=$("ttfa").textContent="—";if(clear){$("conversation").replaceChildren();toolCards.clear();}updateTurnCount();}
+function chatReset(clear=false){chatTurns=[];chatResponses.clear();chatInputs.clear();chatActive=null;if(clear){$("conversation").replaceChildren();toolCards.clear();}updateTurnCount();}
 function say(text){const msg=String(text).trim();if(!msg)return;const note=chatNode("div","chat-notice",msg);$("conversation").append(note);chatScroll();}
 function base64(bytes){let s="";for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(s);}
 function captureFrame(){
@@ -555,7 +554,7 @@ function syncCamera(){
  const canSpeak=!videoRequired||hasVideo;
  $("cameraMount").hidden=!active&&!cameraOpening;
  $("cameraStatus").textContent=hasVideo?"已开启":active||cameraOpening?"等待画面":"未开启";
- $("inputModalities").textContent=hasVideo?"音频 + 文本 + 视频":canSpeak?"音频 + 文本":"文本 · 后端要求开启摄像头才能发送语音";
+ $("inputModalities").textContent=hasVideo?"音频 + 文本 + 视频":canSpeak?"音频 + 文本":"仅文本";
  $("audioInputWarning").hidden=canSpeak;
  $("camera").setAttribute("aria-pressed",String(active||cameraOpening));
  $("camera").title=active?"关闭摄像头":cameraOpening?"取消开启摄像头":"开启摄像头";
@@ -733,7 +732,7 @@ function renderToolCatalog(){
  const list=$("toolList");if(!list)return;list.replaceChildren();
  const mcpCount=toolCatalog.filter(t=>registry.routes.get(t.name)?.source==="mcp").length;
  $("toolMetric").textContent=String(toolCatalog.length);
- $("toolMetricDetail").textContent=toolCatalog.length?"Function "+(toolCatalog.length-mcpCount)+" · MCP "+mcpCount:"尚未注册工具";
+ $("toolMetricDetail").textContent=toolCatalog.length?"Function "+(toolCatalog.length-mcpCount)+" · MCP "+mcpCount:"";
  for(const t of toolCatalog){const row=chatNode("div","registered-tool");const info=chatNode("div","registered-info");info.append(chatNode("strong","",t.name),chatNode("small","",t.description||""));const source=registry.routes.get(t.name)?.source==="mcp"?"MCP":"Function";row.append(chatNode("span","tool-symbol","◇"),info,chatNode("span","tool-kind",source));list.append(row);}
  if(!toolCatalog.length)list.append(chatNode("div","subtle","暂无已注册工具"));
 }
