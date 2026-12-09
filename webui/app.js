@@ -7,7 +7,7 @@ import {ToolLoop} from "./tool-loop.js?v=timeout1";
 import {ClientRegistry} from "./client-tools.js?v=sse1";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map();
-import {backends,nativeSession,nativeFrameBoundary} from "./backend-adapter.js?v=2";
+import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl} from "./backend-adapter.js?v=3";
 let backendKey=preference("backend")==="minicpm"?"minicpm":"aura";
 const native=()=>backendKey==="minicpm";
 const backend=()=>backends[backendKey];
@@ -490,8 +490,7 @@ async function connect(){
    responseId=null;
    interruptionMode=native()?"native":mode;
    sessionGeneration++;
-   const protocol=location.protocol==="https:"?"wss:":"ws:";
-   const socket=new WebSocket(protocol+"//"+location.host+backend().path+"?duplex=1&model="+encodeURIComponent(backend().model));
+   const socket=new WebSocket(backendSocketUrl(backendKey,location.origin));
    ws=socket;
    $("status").textContent="Connecting";
    setPhase("connecting");
@@ -499,7 +498,7 @@ async function connect(){
    socket.onopen=()=>{
      
      sessionUpdateId="session_"+crypto.randomUUID();
-     if(native()){send({type:"session.update",event_id:sessionUpdateId,session:nativeSession()});return;}
+     if(native()){send({type:"session.update",event_id:sessionUpdateId,session:nativeSession({language:$("nativeLanguage").value,instructions:$("nativePrompt").value})});return;}
      const instructions=sessionPrompt();
      send({type:"session.update",event_id:sessionUpdateId,session:{
        model:backend().model,
@@ -891,7 +890,7 @@ const settingsPanes=[...document.querySelectorAll("[data-settings-pane]")];
 
 function syncBackendControls(){
  const active=Boolean(ws)||$("connect").disabled;
- $("backendSelect").disabled=active;
+ $("backendSelect").disabled=active;$("nativeLanguage").disabled=active;$("nativePrompt").disabled=active;
  for(const el of document.querySelectorAll("[data-aura-only]"))el.hidden=native();
  for(const el of document.querySelectorAll("[data-native-only]"))el.hidden=!native();
  for(const el of document.querySelectorAll(".model-tag,.chat-model"))el.textContent=backend().label;
@@ -923,6 +922,10 @@ function showPage(){
  window.scrollTo(0,0);
 }
 $("backendSelect").value=backendKey;
+$("nativeLanguage").value=["auto","zh","en"].includes(preference("nativeLanguage"))?preference("nativeLanguage"):"auto";
+$("nativePrompt").value=preference("nativePrompt")||"";
+$("nativeLanguage").onchange=()=>preference("nativeLanguage",$("nativeLanguage").value);
+$("nativePrompt").onchange=()=>preference("nativePrompt",$("nativePrompt").value);
 $("backendSelect").onchange=()=>{if(ws||$("connect").disabled){$("backendSelect").value=backendKey;return;}backendKey=$("backendSelect").value;preference("backend",backendKey);syncCamera();syncControls();};
 window.addEventListener("hashchange",showPage);
 showPage();syncControls();

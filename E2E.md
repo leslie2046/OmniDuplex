@@ -119,7 +119,7 @@ are available.
 
 ### Browser access and compatibility
 
-The shared WebUI supports AURA (default) and MiniCPM native duplex. Select the backend under Settings / Voice. MiniCPM uses continuous PCM16 audio, camera frames at model unit boundaries, native listen/speak and playback ACKs. AURA-only settings are hidden. The MiniCPM handshake mirrors the official client preset and omits custom instructions, which the current runtime rejects. Native latency is measured from the server speech-ended event when present, otherwise omitted; it is not the same measurement as AURA's ASR-based TTFT/TTFA.
+The shared WebUI supports AURA (default) and MiniCPM native duplex. Select the backend under Settings / Voice. MiniCPM uses continuous PCM16 audio, camera frames at model unit boundaries, native listen/speak and playback ACKs. AURA-only settings are hidden. The MiniCPM WebSocket uses `autostart=0` so the first `session.update` creates the session with optional `instructions`. With `?model=` alone, the server opens a default session before reading the client message, and changing instructions afterwards is rejected. Reply language (Chinese/English) is a prompt preference, not a hard decoder language switch. Leave language on Auto and instructions blank for the upstream default. Changes require reconnecting. Native latency is measured from the server speech-ended event when present, otherwise omitted; it is not the same measurement as AURA's ASR-based TTFT/TTFA.
 
 On an existing AURA host, recreate only WebUI and attach it to the shared E2E network:
 

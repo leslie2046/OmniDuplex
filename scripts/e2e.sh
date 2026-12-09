@@ -100,9 +100,9 @@ from vllm_omni.clients.duplex import DuplexClient
 from vllm_omni.clients.minicpmo_4_5 import create_duplex_session_config
 
 async def main():
-    config = create_duplex_session_config()
+    config = create_duplex_session_config(instructions="Streaming Omni Conversation. Please respond in English.")
     async with DuplexClient(
-        "ws://127.0.0.1:8093/v1/realtime?duplex=1",
+        "ws://127.0.0.1:8093/v1/realtime?duplex=1&autostart=0",
         model="openbmb/MiniCPM-o-4_5",
         config=config,
         handshake_timeout_s=60,
@@ -112,6 +112,9 @@ async def main():
             raise RuntimeError("Missing duplex session capabilities")
         if capabilities.get("implementation_level") != "model_native_duplex":
             raise RuntimeError(f"Unexpected duplex implementation: {capabilities}")
+        if client.session_info.get("instructions") != config.instructions:
+            raise RuntimeError("Custom initial instructions were not echoed by the server")
+        print("Initial instructions:", client.session_info["instructions"])
         print("Native duplex session OK:", client.session_id)
         print("Capabilities:", capabilities)
     print("Realtime session closed OK")

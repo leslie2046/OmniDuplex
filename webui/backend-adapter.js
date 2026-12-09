@@ -2,7 +2,22 @@ export const backends={
  aura:{model:"aurateam/AURA_2",label:"AURA 2.0 · Qwen3.5",name:"AURA",path:"/v1/realtime"},
  minicpm:{model:"openbmb/MiniCPM-o-4_5",label:"MiniCPM-o 4.5 · Native Duplex",name:"MiniCPM",path:"/e2e/v1/realtime"},
 };
-export function nativeSession(){
- return {model:backends.minicpm.model,modalities:["audio","text"],input_audio_format:"pcm16",output_audio_format:"pcm16",turn_detection:null,overlap_policy:"listen_only",playback_commit_policy:"ack_only",extra_body:{auto_response:true,force_listen_count:0}};
+export function backendSocketUrl(key,origin){
+ const profile=backends[key];
+ const url=new URL(profile.path,origin);
+ url.protocol=url.protocol==="https:"?"wss:":"ws:";
+ url.searchParams.set("duplex","1");
+ url.searchParams.set("model",profile.model);
+ // Suppress server-side default session creation. Instructions and reference
+ // audio are immutable once the native session is opened.
+ if(key==="minicpm")url.searchParams.set("autostart","0");
+ return url.href;
+}
+export function nativeSession({language="auto",instructions=""}={}){
+ const custom=instructions.trim();
+ const languageInstruction={zh:"请使用中文回复。",en:"Please respond in English."}[language]||"";
+ const prompt=[custom||"Streaming Omni Conversation.",languageInstruction].filter(Boolean).join("\n");
+
+ return {model:backends.minicpm.model,...((custom||languageInstruction)?{instructions:prompt}:{}),modalities:["audio","text"],input_audio_format:"pcm16",output_audio_format:"pcm16",turn_detection:null,overlap_policy:"listen_only",playback_commit_policy:"ack_only",extra_body:{auto_response:true,force_listen_count:0}};
 }
 export function nativeFrameBoundary(endSamples,period=1000){return endSamples>0&&endSamples%(period*16)===0;}
