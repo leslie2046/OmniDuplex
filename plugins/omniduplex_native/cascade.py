@@ -18,6 +18,8 @@ def build_pipeline(judged=False):
         from vllm_omni.model_executor.models.aura_omni.pipeline import AURA_OMNI_JUDGED_PIPELINE
         base = AURA_OMNI_JUDGED_PIPELINE
     stages = list(base.stages)
+    if judged:
+        stages[1] = replace(stages[1], custom_process_input_func="omniduplex_native.bridge.asr2judge_with_context")
     index = 2 if judged else 1
     stages[index] = replace(
         stages[index],
