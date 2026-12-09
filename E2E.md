@@ -119,10 +119,17 @@ are available.
 
 ### Browser access and compatibility
 
-AURA's current WebUI is AURA-specific (model name, Silent/Respond
-interruption logic and generation controls). **Do not point it at MiniCPM**
-without a separate protocol-aware client implementation. This change
-deliberately adds only a backend; AURA's UI, proxy and settings remain intact.
+The shared WebUI supports AURA (default) and MiniCPM native duplex. Select the backend under Settings / Voice. MiniCPM uses continuous PCM16 audio, camera frames at model unit boundaries, native listen/speak and playback ACKs. AURA-only settings are hidden. Native latency is measured from the server speech-ended event when present, otherwise omitted; it is not the same measurement as AURA's ASR-based TTFT/TTFA.
+
+On an existing AURA host, recreate only WebUI and attach it to the shared E2E network:
+
+```sh
+sh scripts/e2e.sh start
+docker compose -p omniduplex-v2 -f docker-compose.v2.yml up -d --no-deps --force-recreate --pull never webui
+sh scripts/e2e.sh webui-connect
+```
+
+Repeat webui-connect after WebUI recreation. The AURA Compose and backend remain unchanged. On one L20, stop the current model manually before starting the other. The UI does not manage GPU processes. Browser media requires HTTPS or localhost. MiniCPM tool calls and independent text turns are not supported.
 
 For remote access, use `ssh -L 8093:127.0.0.1:8093 user@server` or put a
 separately authenticated TLS reverse proxy in front of the E2E API. Do not

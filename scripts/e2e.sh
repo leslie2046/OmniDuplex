@@ -28,6 +28,7 @@ check_aura() {
 
 case "${1:-help}" in
   prepare)
+    docker network inspect omniduplex-e2e-shared >/dev/null 2>&1 || docker network create omniduplex-e2e-shared >/dev/null
     e2e config --quiet
     e2e pull minicpm
     # Download into the shared persistent cache before offline serving.
@@ -39,9 +40,18 @@ PY
   start)
     e2e config --quiet
     check_aura
+    docker network inspect omniduplex-e2e-shared >/dev/null 2>&1 || docker network create omniduplex-e2e-shared >/dev/null
     # prepare is explicit; no surprise image pull, model download or AURA restart.
     e2e up -d --no-deps --no-build --pull never minicpm
     e2e ps
+    ;;
+  webui-connect)
+    docker network inspect omniduplex-e2e-shared >/dev/null 2>&1 || docker network create omniduplex-e2e-shared >/dev/null
+    ui="$(docker ps -q --filter label=com.docker.compose.project=omniduplex-v2 --filter label=com.docker.compose.service=webui)"
+    if [ -z "$ui" ]; then echo "Start the existing WebUI container first." >&2; exit 1; fi
+    if [ "$(docker inspect -f '{{if index .NetworkSettings.Networks "omniduplex-e2e-shared"}}yes{{end}}' "$ui")" != yes ]; then docker network connect omniduplex-e2e-shared "$ui"; fi
+    docker exec "$ui" nginx -t
+    docker exec "$ui" nginx -s reload
     ;;
   stop)
     e2e stop minicpm
@@ -110,7 +120,7 @@ asyncio.run(main())
 PY
     ;;
   *)
-    echo "Usage: sh scripts/e2e.sh {prepare|start|stop|ps|logs|smoke|realtime-check}" >&2
+    echo "Usage: sh scripts/e2e.sh {prepare|start|stop|ps|logs|smoke|realtime-check|webui-connect}" >&2
     exit 2
     ;;
 esac

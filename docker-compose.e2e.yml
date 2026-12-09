@@ -2,6 +2,9 @@
 services:
   minicpm:
     image: ${E2E_IMAGE:-60.171.108.62:6000/leslie2046/vllm-omni:e2e-v0.34.0}
+    networks:
+      - default
+      - e2e_shared
     ipc: host
     init: true
     restart: unless-stopped
@@ -46,3 +49,8 @@ services:
       retries: 10
       start_period: 1200s
     stop_grace_period: 120s
+
+networks:
+  e2e_shared:
+    name: omniduplex-e2e-shared
+    external: true
