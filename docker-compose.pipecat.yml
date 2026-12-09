@@ -1,6 +1,6 @@
 services:
   gateway:
-    image: ${PIPECAT_IMAGE:-60.171.108.62:6000/leslie2046/pipecat-gateway:pipecat-v1.18.0-1}
+    image: ${PIPECAT_IMAGE:-60.171.108.62:6000/leslie2046/pipecat-gateway:pipecat-v1.18.0-6}
     init: true
     restart: unless-stopped
     environment:
@@ -41,11 +41,12 @@ services:
               device_ids: ["${PIPECAT_GPU_ID:-0}"]
               capabilities: [gpu]
   tts:
-    image: ${PIPECAT_OMNI_IMAGE:-60.171.108.62:6000/leslie2046/vllm-omni:e2e-v0.34.0}
+    image: ${PIPECAT_TTS_IMAGE:-60.171.108.62:6000/leslie2046/vllm-omni:tts-incremental-081d2b5}
     init: true
     ipc: host
     restart: unless-stopped
-    entrypoint: ["vllm"]
+    # Fail at startup instead of allowing older servers to ignore model_input_mode.
+    entrypoint: ["/bin/sh", "-ec", "python -c 'from vllm_omni.entrypoints.openai.protocol.audio import StreamingSpeechSessionConfig as C; assert \"model_input_mode\" in C.model_fields' && exec vllm \"$@\"", "--"]
     command: ["serve", "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice", "--omni", "--trust-remote-code", "--deploy-config", "/config/tts.yaml", "--host", "0.0.0.0", "--port", "8096"]
     environment: *hf
     volumes:

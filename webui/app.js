@@ -956,6 +956,9 @@ function syncBackendControls(){
  for(const el of document.querySelectorAll("[data-cascade-only]"))el.hidden=!cascade();
  for(const el of document.querySelectorAll("[data-cascade-unsupported]"))el.hidden=cascade()||native();
  for(const id of ["cascadeLlm","cascadeSmart","cascadeJudge","cascadeInterruption"])$(id).disabled=active;
+ // Native incremental Qwen3-TTS currently supports explicit Chinese/English.
+ for(const option of $("language").options)option.disabled=cascade()&&!["Chinese","English"].includes(option.value);
+ if(cascade()&&!["Chinese","English"].includes($("language").value))$("language").value="Chinese";
  $("camera").hidden=cascade();
  for(const el of document.querySelectorAll(".model-tag,.chat-model"))el.textContent=backend().label;
  $("textInput").disabled=native();$("textMode").disabled=native();

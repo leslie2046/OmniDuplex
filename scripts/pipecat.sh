@@ -18,6 +18,7 @@ case "${1:-}" in
   pc run --rm --no-deps -T -e HF_HUB_OFFLINE=0 --entrypoint python asr -c 'from huggingface_hub import snapshot_download; snapshot_download("Qwen/Qwen3-ASR-1.7B"); snapshot_download("Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice")'
   ;;
  prepare-gateway) network; pc config --quiet; pc pull gateway ;;
+ prepare-tts) network; pc config --quiet; pc pull tts ;;
  start) guard; network; pc up -d --no-build --pull never asr tts gateway; pc ps ;;
  gateway-only) network; pc up -d --no-deps --no-build --pull never gateway ;;
  stop) pc stop ;;
@@ -31,5 +32,5 @@ case "${1:-}" in
   if [ "$(docker inspect -f '{{if index .NetworkSettings.Networks "omniduplex-e2e-shared"}}yes{{end}}' "$ui")" != yes ]; then docker network connect omniduplex-e2e-shared "$ui"; fi
   docker exec "$ui" nginx -t; docker exec "$ui" nginx -s reload
   ;;
- *) echo 'Usage: sh scripts/pipecat.sh {prepare|prepare-gateway|start|gateway-only|stop|ps|logs|smoke|webui-connect}'; exit 2 ;;
+ *) echo 'Usage: sh scripts/pipecat.sh {prepare|prepare-gateway|prepare-tts|start|gateway-only|stop|ps|logs|smoke|webui-connect}'; exit 2 ;;
 esac
