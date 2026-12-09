@@ -1,5 +1,9 @@
 # OmniDuplex
 
+## Native unified backend migration
+
+See [native deployment](deploy/native/README.md). MiniCPM-o and an experimental Cascade pipeline target one official vLLM-Omni image. The legacy deployment below remains available for rollback.
+
 Self-hosted AURA 2 full-duplex console with Qwen3-ASR and Qwen3-TTS served by vLLM-Omni.
 
 ## Quick start

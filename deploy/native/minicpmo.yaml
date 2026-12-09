@@ -1,0 +1,149 @@
+# Experimental CUDA-only L20 profile; adapted from Apache-2.0 vLLM-Omni v0.34.0.
+# Source: 06a28821a7f72bdb436c3df656b10f67fded0846, vllm_omni/deploy/minicpmo_4_5.yaml
+pipeline: minicpmo_4_5
+model_runner: v1
+async_chunk: true
+session_mode: duplex
+duplex_session:
+  max_sessions: 1
+trust_remote_code: true
+enable_prefix_caching: false
+connectors:
+  connector_of_shared_memory:
+    name: SharedMemoryConnector
+    extra:
+      connector_get_sleep_s: 0.01
+      connector_get_max_wait_first_chunk: 3000
+      connector_get_max_wait: 300
+      codec_chunk_frames: 25
+      codec_left_context_frames: 3
+      enable_hift_graph: false
+      cfm_cross_bucket_merge: true
+      hift_graph_continuation_frames: [3, 34]
+      hift_graph_exact_batch_sizes: [1]
+      enable_cfm_graph: false
+      cfm_fused_body: true
+      cfm_npu_cross_reference_batching: true
+      enable_code2wav_encoder_graph: false
+      code2wav_encoder_graph_rows: 4
+      code2wav_encoder_max_graphs: 12
+      code2wav_encoder_capture_after: 8
+      max_graph_batch: 1
+      micro_batch_size: 1
+      cfm_precapture_empty_cache: false
+      cfm_max_graphs: 32
+      cfm_graph_precapture_at_init: false
+      token2wav_n_timesteps: 5
+stages:
+  - stage_id: 0
+    max_num_seqs: 1
+    gpu_memory_utilization: 0.60
+    enforce_eager: true
+    enable_prefix_caching: false
+    tensor_parallel_size: 1
+    max_model_len: 8192
+    max_num_batched_tokens: 4096
+    devices: "0"
+    interleave_mm_strings: true
+    media_io_kwargs:
+      video:
+        fps: 1
+        num_frames: 16
+    limit_mm_per_prompt:
+      image: 8
+      audio: 8
+      video: 1
+    default_sampling_params:
+      temperature: 0.0
+      top_p: 1.0
+      top_k: -1
+      max_tokens: 2048
+      seed: 42
+      detokenize: true
+      repetition_penalty: 1.0
+  - stage_id: 1
+    max_num_seqs: 1
+    gpu_memory_utilization: 0.12
+    enforce_eager: true
+    max_num_batched_tokens: 4096
+    max_model_len: 4096
+    devices: "0"
+    output_connectors:
+      to_stage_2: connector_of_shared_memory
+    default_sampling_params:
+      temperature: 0.8
+      top_p: 0.85
+      top_k: 25
+      repetition_penalty: 1.05
+      min_tokens: 50
+      max_tokens: 4096
+      seed: 42
+      detokenize: false
+  - stage_id: 2
+    max_num_seqs: 1
+    gpu_memory_utilization: 0.18
+    enforce_eager: true
+    enable_chunked_prefill: false
+    max_num_batched_tokens: 65536
+    max_model_len: 65536
+    devices: "0"
+    input_connectors:
+      from_stage_1: connector_of_shared_memory
+    default_sampling_params:
+      temperature: 0.0
+      top_p: 1.0
+      top_k: -1
+      max_tokens: 65536
+      detokenize: true
+platforms:
+  cuda:
+    model_runner: v2
+    connectors:
+      connector_of_shared_memory:
+        extra:
+          hift_graph_continuation_frames: [3, 43]
+          hift_graph_capture_batch_sizes: [1]
+          token2wav_spk_cpu_reference: false
+          token2wav_spk_cuda_graph: false
+          token2wav_s3_cuda_graph: false
+          ref_setup_batch_size: 1
+          token2wav_float16: true
+          cfm_drop_upstream_att_buffer: true
+    cuda_mps: false
+    stages:
+      - stage_id: 0
+        kv_cache_memory_bytes: 2147483648
+        enable_prefix_caching: false
+        speculative_config:
+          method: ngram
+          num_speculative_tokens: 7
+          prompt_lookup_min: 1
+          prompt_lookup_max: 4
+        kernel_config:
+          ir_op_priority:
+            rms_norm: [native]
+            fused_add_rms_norm: [native]
+        compilation_config:
+          custom_ops: [none, +silu_and_mul, +rotary_embedding]
+          pass_config:
+            fuse_norm_quant: false
+            fuse_act_quant: false
+            enable_qk_norm_rope_fusion: false
+        attention_backend: TRITON_ATTN
+      - stage_id: 1
+        attention_backend: FLASH_ATTN
+        max_logprobs: 0
+        kv_cache_memory_bytes: 1073741824  # 1 GiB
+        speculative_config:
+          method: ngram
+          num_speculative_tokens: 15
+          prompt_lookup_min: 1
+          prompt_lookup_max: 1
+        async_scheduling: false
+        default_sampling_params:
+          stop_token_ids: [1]
+      - stage_id: 2
+        num_replicas: 1
+        devices: "0"
+        gpu_memory_utilization: 0.18
+        max_num_seqs: 1

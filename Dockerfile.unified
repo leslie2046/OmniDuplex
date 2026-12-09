@@ -1,0 +1,6 @@
+# One image, upstream engine and protocol untouched.
+ARG OMNI_BASE_IMAGE=vllm/vllm-omni:v0.34.0
+FROM ${OMNI_BASE_IMAGE}
+COPY plugins/ /opt/omniduplex/plugins/
+ENV PYTHONPATH=/opt/omniduplex/plugins
+ENTRYPOINT ["python","-m","omniduplex_native.launch"]

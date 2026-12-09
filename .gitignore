@@ -7,3 +7,5 @@ __pycache__/
 /deploy/mcp.json
 
 .env.pipecat
+
+.env.unified

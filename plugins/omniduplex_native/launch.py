@@ -1,0 +1,24 @@
+"""Register optional external pipelines, then invoke the upstream CLI."""
+import os
+import sys
+from pathlib import Path
+
+def main():
+    import yaml
+    if "--deploy-config" not in sys.argv:
+        raise SystemExit("Pass --deploy-config explicitly")
+    config_path = Path(sys.argv[sys.argv.index("--deploy-config") + 1])
+    config = yaml.safe_load(config_path.read_text())
+    pipeline = config.get("pipeline")
+    if pipeline == "omniduplex_cascade":
+        if os.environ.get("OMNI_EXPERIMENTAL_CASCADE") != "1":
+            raise SystemExit("Cascade is experimental; set OMNI_EXPERIMENTAL_CASCADE=1 for integration testing")
+        from omniduplex_native.cascade import register
+        register()
+    elif pipeline != "minicpmo_4_5":
+        raise SystemExit("Unsupported unified profile: " + str(pipeline))
+    from vllm_omni.entrypoints.cli.main import main as upstream_main
+    upstream_main()
+
+if __name__ == "__main__":
+    main()
