@@ -154,7 +154,7 @@ function flushAudio(){
  if(includeVideo)visionBuffered=true;
  pending=[];
 }
-function log(direction,event){const copy={...event};if(copy.session?.extra_body&&Object.hasOwn(copy.session.extra_body,"cascade_llm_api_key"))copy.session={...copy.session,extra_body:{...copy.session.extra_body,cascade_llm_api_key:"[redacted]"}};if(copy.session?.ref_audio)copy.session={...copy.session,ref_audio:"[reference audio omitted]"};for(const k of ["audio","video_frames","ref_audio"])if(copy[k])copy[k]="[media omitted]";if(/audio\.delta$/.test(copy.type||""))copy.delta="[audio omitted]";const item={time:new Date().toISOString(),direction,...copy};events.push(item);if(events.length>5000)events.shift();if(!$("logsPage").hidden)scheduleLogRender();}
+function log(direction,event){const copy={...event};if(copy.session?.extra_body&&Object.hasOwn(copy.session.extra_body,"cascade_llm_api_key"))copy.session={...copy.session,extra_body:{...copy.session.extra_body,cascade_llm_api_key:"[redacted]"}};if(copy.session?.extra_body?.cascade_judge_config)copy.session={...copy.session,extra_body:{...copy.session.extra_body,cascade_judge_config:{...copy.session.extra_body.cascade_judge_config,api_key:"[redacted]"}}};if(copy.session?.ref_audio)copy.session={...copy.session,ref_audio:"[reference audio omitted]"};for(const k of ["audio","video_frames","ref_audio"])if(copy[k])copy[k]="[media omitted]";if(/audio\.delta$/.test(copy.type||""))copy.delta="[audio omitted]";const item={time:new Date().toISOString(),direction,...copy};events.push(item);if(events.length>5000)events.shift();if(!$("logsPage").hidden)scheduleLogRender();}
 function send(event,record=true){if(ws?.readyState!==WebSocket.OPEN)return false;ws.send(JSON.stringify(event));if(record)log("out",event);return true;}
 let chatTurns=[], chatResponses=new Map(), chatInputs=new Map(), chatActive=null;
 function chatScroll(){const el=$("conversation");el.scrollTop=el.scrollHeight;}
@@ -559,7 +559,7 @@ async function connect(){
      sessionUpdateId="session_"+crypto.randomUUID();
      if(native()){send({type:"session.update",event_id:sessionUpdateId,session:nativeSession({language:$("nativeLanguage").value,instructions:$("nativePrompt").value,refAudio:nativeRefAudio})});return;}
      const instructions=sessionPrompt();
-     if(cascade()){let sampling;try{sampling=cascadeSamplingSettings();}catch(err){say(err.message);disconnect();return;}send({type:"session.update",event_id:sessionUpdateId,session:{model:backend().model,instructions,modalities:$("outputMode").value==="text"?["text"]:["audio","text"],tools:toolCatalog,extra_body:{...sampling,cascade_llm_model:$("cascadeLlm").value.trim(),cascade_llm_base_url:$("cascadeLlmBaseUrl").value.trim(),cascade_llm_api_key:$("cascadeLlmApiKey").value.trim(),smart_turn_enabled:$("cascadeSmart").checked,response_judge_enabled:$("cascadeJudge").checked,interruption_mode:$("cascadeInterruption").value,tts_speaker:$("speaker").value,tts_language:$("language").value,tts_instruct:$("ttsInstruct").value.trim()}}});return;}
+     if(cascade()){let sampling;try{sampling={...cascadeSamplingSettings(),cascade_judge_config:judgeSettings()};}catch(err){say(err.message);disconnect();return;}send({type:"session.update",event_id:sessionUpdateId,session:{model:backend().model,instructions,modalities:$("outputMode").value==="text"?["text"]:["audio","text"],tools:toolCatalog,extra_body:{...sampling,cascade_llm_model:$("cascadeLlm").value.trim(),cascade_llm_base_url:$("cascadeLlmBaseUrl").value.trim(),cascade_llm_api_key:$("cascadeLlmApiKey").value.trim(),smart_turn_enabled:$("cascadeSmart").checked,response_judge_enabled:$("cascadeJudge").checked,interruption_mode:$("cascadeInterruption").value,tts_speaker:$("speaker").value,tts_language:$("language").value,tts_instruct:$("ttsInstruct").value.trim()}}});return;}
      send({type:"session.update",event_id:sessionUpdateId,session:{
        model:backend().model,
        modalities:$("outputMode").value==="text"?["text"]:["text","audio"],
@@ -740,6 +740,13 @@ updateTtsStyle();
 
 const lengthPrompts={short:"默认简洁回答，但用户指定字数或要求详细时必须尽可能满足。",auto:"回答长度遵循用户要求；明确指定字数、段落或详细程度时尽可能满足，不擅自缩短。讲故事应有背景、人物、情节发展、冲突、高潮和结局；长篇任务不要过早结束。简单问题简洁回答。",detail:"默认充分展开解释，提供具体细节和例子；明确指定字数时尽可能满足。",long:"默认采用长篇完整回答，故事包含完整情节和结局，详细问题充分展开；仍遵循用户明确要求。"};
 function generationLengthPrompt(mode){return lengthPrompts[mode]||lengthPrompts.auto;}
+function judgeSettings(){
+ const cfg={model:$("judgeModel").value.trim(),base_url:$("judgeUrl").value.trim(),api_key:$("judgeKey").value.trim(),prompt:$("judgePrompt").value,context:$("judgeContext").value,error_policy:$("judgePolicy").value,enable_thinking:$("judgeThinking").value==="true"};
+ for(const [id,key] of [["judgeTemp","temperature"],["judgeTopP","top_p"],["judgeTokens","max_tokens"],["judgeTimeout","timeout_ms"]]){
+   const e=$(id);if(e.value==="")continue;if(!e.validity.valid)throw Error("无效 Judge 参数："+key);cfg[key]=Number(e.value);
+ }
+ return cfg;
+}
 function cascadeProtocol(){
  const mode=$("cascadeLlmProtocol").value;
  return mode==="auto"?($("cascadeLlmBaseUrl").value.trim()?"standard":"vllm"):mode;
@@ -1001,6 +1008,7 @@ function syncBackendControls(){
  for(const el of document.querySelectorAll("[data-cascade-unsupported]"))el.hidden=cascade()||native();
  for(const id of ["cascadeLlm","cascadeLlmBaseUrl","cascadeLlmApiKey","cascadeSmart","cascadeJudge","cascadeInterruption","cascadeInputMode"])$(id).disabled=active;
  syncCascadeSampling(active);
+ for(const id of ["judgeModel","judgeUrl","judgeKey","judgeTemp","judgeTopP","judgeTokens","judgeTimeout","judgeContext","judgePolicy","judgeThinking","judgePrompt"])$(id).disabled=active;
  // Native incremental Qwen3-TTS currently supports explicit Chinese/English.
  for(const option of $("language").options)option.disabled=cascade()&&!["Chinese","English"].includes(option.value);
  if(cascade()&&!["Chinese","English"].includes($("language").value))$("language").value="Chinese";
@@ -1040,6 +1048,7 @@ $("cascadeLlm").value=preference("cascadeLlm")||"";
 $("cascadeLlmBaseUrl").value=preference("cascadeLlmBaseUrl")||"";
 $("cascadeLlmBaseUrl").onchange=()=>{preference("cascadeLlmBaseUrl",$("cascadeLlmBaseUrl").value);syncCascadeSampling(Boolean(ws));};
 initCascadeSampling();
+for(const id of ["judgeModel","judgeUrl","judgeTemp","judgeTopP","judgeTokens","judgeTimeout","judgeContext","judgePolicy","judgeThinking","judgePrompt"]){const e=$(id),v=preference(id);if(v!==null)e.value=v;e.onchange=()=>preference(id,e.value);}
 $("cascadeLlmApiKey").value="";
 $("cascadePrompt").value=preference("cascadePrompt")||DEFAULT_CASCADE_PROMPT;
 $("cascadePrompt").onchange=()=>preference("cascadePrompt",$("cascadePrompt").value);
