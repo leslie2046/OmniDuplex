@@ -7,8 +7,9 @@ import {ToolLoop} from "./tool-loop.js?v=timeout1";
 import {ClientRegistry} from "./client-tools.js?v=sse1";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map();
-import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock} from "./backend-adapter.js?v=4";
-let backendKey=preference("backend")==="minicpm"?"minicpm":"aura";
+import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock} from "./backend-adapter.js?v=5";
+let backendKey=["minicpm","pipecat"].includes(preference("backend"))?preference("backend"):"aura";
+const cascade=()=>backendKey==="pipecat";
 const native=()=>backendKey==="minicpm";
 const backend=()=>backends[backendKey];
 let heartbeat=null,nativeRefAudio=null,nativeVoiceLoad=0;
@@ -29,7 +30,7 @@ const visionResponses=new Map();
 function visionStatus(text){const el=$("visionStatus");if(el&&el.textContent!==text)el.textContent=text;}
 function renderVisionStats(){const el=$("visionStats");if(el)el.textContent=`提交 ${visionStats.ticks} · 静默 ${visionStats.silent} · 回复 ${visionStats.respond} · 取消/异常 ${visionStats.cancelled+visionStats.errors}`;}
 function resetVision(){sessionConfigured=false;videoRequired=false;voicePending=false;visionAwait=null;visionBuffered=false;lastVoiceAt=lastVisionCommitAt=performance.now();lastPlaybackAt=-Infinity;visionResponses.clear();visionStats={ticks:0,silent:0,respond:0,cancelled:0,errors:0};renderVisionStats();}
-function visionEnabled(){return !native()&&$("visionEnabled")?.checked===true;}
+function visionEnabled(){return !native()&&!cascade()&&$("visionEnabled")?.checked===true;}
 function syncVisionControls(){
  const enabled=visionEnabled();
  const toggle=$("visionEnabled");if(!toggle)return;
@@ -135,7 +136,7 @@ function flushAudio(){
  }
  const duration=pcm.length/16;
  endMs+=duration;
- const includeVideo=cameraReady()&&(!native()||nativeFrameBoundary(Math.round(endMs*16),sessionCapabilities?.chunk_period_ms||1000));
+ const includeVideo=!cascade()&&cameraReady()&&(!native()||nativeFrameBoundary(Math.round(endMs*16),sessionCapabilities?.chunk_period_ms||1000));
  send({
    type:"input_audio_buffer.append",
    audio:base64(new Uint8Array(pcm.buffer)),
@@ -164,7 +165,7 @@ function chatNewTurn(e={},visual=false,receivedAt=performance.now()){
  userBody.append(chatNode("div","chat-author",visual?"视觉触发":native()?"你 · 音频":"你 · ASR"));
  const userText=chatNode("div","chat-text chat-placeholder",visual?"摄像头画面":native()?"语音输入（未提供转写）":"正在识别…");userBody.append(userText);user.append(userBody);
  const answer=chatNode("div","chat-message assistant-message");answer.hidden=true;
- const avatar=chatNode("span","chat-avatar",native()?"M":"A");
+ const avatar=chatNode("span","chat-avatar",native()?"M":cascade()?"P":"A");
  const body=chatNode("div","chat-bubble assistant-bubble");
  body.append(chatNode("div","chat-author",backend().name));
  const assistantText=chatNode("div","chat-text","");const state=chatNode("div","chat-state","");body.append(assistantText,state);answer.append(avatar,body);
@@ -307,7 +308,7 @@ function receive(e){
  const receivedAt=performance.now();
  log("in",e);const t=e.type||"";
  if(native()&&t==="input_audio_buffer.speech_stopped"){nativeClock.serverEnd(receivedAt);voicePending=false;return;}
- if(native()&&t==="error"&&!sessionConfigured){say(e.error?.message||"原生会话配置失败");void disconnect();return;}
+ if((native()||cascade())&&t==="error"&&!sessionConfigured){say(e.error?.message||"会话配置失败");void disconnect();return;}
  if((t==="session.created"||t==="session.updated")&&e.session?.capabilities){
    sessionCapabilities=e.session.capabilities;
    videoRequired=requiresVideoInput(sessionCapabilities);
@@ -358,7 +359,7 @@ function receive(e){
  if(t==="input_audio_buffer.speech_started"){
    voicePending=true;lastVoiceAt=performance.now();
    if(visionAwait?.phase==="sent")visionAwait.contested=true;
-   if(!native())startSoftInterruption();
+   if(!native()&&!cascade())startSoftInterruption();
    if(!sources.size)setPhase("listening");
    return;
  }
@@ -371,18 +372,20 @@ function receive(e){
  }
  if(t==="input_audio_buffer.committed"){
    if(native()){voicePending=false;return;}
+   if(cascade())voicePending=false;
    const v=visionAwait?.phase==="sent"?visionAwait:null;
    const visual=Boolean(v&&!v.contested&&!voicePending);
    voicePending=false;visionBuffered=false;lastVisionCommitAt=performance.now();
    if(!sources.size)setPhase("thinking");
    const turn=chatNewTurn(e,visual,receivedAt);
    if(v){v.phase="committed";v.turn=turn;if(!visual)log("local",{type:"vision.contested",event_id:v.eventId});}
-   responsePending=true;return;
+   if(!cascade())responsePending=true;return;
  }
  if(t==="response.created"){if(beginResponse(e)){if(!sources.size)setPhase("thinking");chatBindResponse(e);}return;}
  if(/input_audio_transcription|input_audio_transcript|asr\.transcript/.test(t)){chatASR(e,receivedAt);return;}
  if(t==="error"){duckPlayback();if(textPending&&(!textPending.response||e.error?.event_id===textPending.eventId||e.error?.event_id===textPending.createId))failText(e.error?.message||"文字请求失败");if(visionAwait&&(e.error?.event_id===visionAwait.eventId||e.event_id===visionAwait.eventId||e.error?.code==="input_audio_buffer_empty")){visionStats.errors++;visionAwait=null;renderVisionStats();visionStatus("视觉提交失败，请查看协议日志");}say("\nError: "+JSON.stringify(e.error||e)+"\n");if(["invalid_input_modality","semantic_vad_unavailable","server_vad_unavailable","invalid_turn_detection","turn_detection_unsupported"].includes(e.error?.code)||/semantic_vad|turn_detection/i.test(e.error?.message||""))disconnect();return;}
  if(t==="response.listen"||t==="response.model_listen"){
+   if(cascade()){chatListen(e);if(!sources.size&&!responseAudio.responses.size){responsePending=false;setPhase("listening");}return;}
    if(native()){if(!responsePending&&!sources.size)setPhase("listening");return;}
    const decision=e.response?.metadata;
    if(decision?.reason==="silence_or_noise"&&decision.model_listen!==true)return;
@@ -448,7 +451,7 @@ async function connect(){
  if(ws||$("connect").disabled)return;
  const turnMode=$("turnMode").value;
  let serverVad;
- if(!native()&&turnMode==="server_vad"){
+ if(!native()&&!cascade()&&turnMode==="server_vad"){
    const invalid=Object.keys(serverVadFields).find(id=>!$(id).validity.valid);
    if(invalid){openInvalidSetting("voice",invalid,"请检查服务端 VAD 参数。");return;}
    serverVad=Object.fromEntries(Object.entries(serverVadFields).map(([id,key])=>[key,$(id).valueAsNumber]));
@@ -502,6 +505,7 @@ async function connect(){
      sessionUpdateId="session_"+crypto.randomUUID();
      if(native()){send({type:"session.update",event_id:sessionUpdateId,session:nativeSession({language:$("nativeLanguage").value,instructions:$("nativePrompt").value,refAudio:nativeRefAudio})});return;}
      const instructions=sessionPrompt();
+     if(cascade()){send({type:"session.update",event_id:sessionUpdateId,session:{model:backend().model,instructions,modalities:$("outputMode").value==="text"?["text"]:["audio","text"],...thinkerSettings(),tools:toolCatalog,extra_body:{cascade_llm_model:$("cascadeLlm").value.trim(),smart_turn_enabled:$("cascadeSmart").checked,response_judge_enabled:$("cascadeJudge").checked,interruption_mode:$("cascadeInterruption").value,tts_speaker:$("speaker").value,tts_language:$("language").value,tts_instruct:$("ttsInstruct").value.trim()}}});return;}
      send({type:"session.update",event_id:sessionUpdateId,session:{
        model:backend().model,
        modalities:$("outputMode").value==="text"?["text"]:["text","audio"],
@@ -610,7 +614,7 @@ function syncCamera(){
  const canSpeak=!videoRequired||hasVideo;
  $("cameraMount").hidden=!active&&!cameraOpening;
  $("cameraStatus").textContent=hasVideo?"已开启":active||cameraOpening?"等待画面":"未开启";
- $("inputModalities").textContent=native()?(hasVideo?"音频 + 视频":"音频"):hasVideo?"音频 + 文本 + 视频":canSpeak?"音频 + 文本":"仅文本";
+ $("inputModalities").textContent=cascade()?"音频 + 文本":native()?(hasVideo?"音频 + 视频":"音频"):hasVideo?"音频 + 文本 + 视频":canSpeak?"音频 + 文本":"仅文本";
  $("audioInputWarning").hidden=canSpeak;
  $("camera").setAttribute("aria-pressed",String(active||cameraOpening));
  $("camera").title=active?"关闭摄像头":cameraOpening?"取消开启摄像头":"开启摄像头";
@@ -895,6 +899,10 @@ function syncBackendControls(){
  $("backendSelect").disabled=active;$("nativeLanguage").disabled=active;$("nativePrompt").disabled=active;$("nativeVoiceFile").disabled=active;$("nativeVoiceReset").disabled=active;
  for(const el of document.querySelectorAll("[data-aura-only]"))el.hidden=native();
  for(const el of document.querySelectorAll("[data-native-only]"))el.hidden=!native();
+ for(const el of document.querySelectorAll("[data-cascade-only]"))el.hidden=!cascade();
+ for(const el of document.querySelectorAll("[data-cascade-unsupported]"))el.hidden=cascade()||native();
+ for(const id of ["cascadeLlm","cascadeSmart","cascadeJudge","cascadeInterruption"])$(id).disabled=active;
+ $("camera").hidden=cascade();
  for(const el of document.querySelectorAll(".model-tag,.chat-model"))el.textContent=backend().label;
  $("textInput").disabled=native();$("textMode").disabled=native();
  $("textInput").placeholder=native()?"MiniCPM 原生会话仅支持音频/视频输入":"输入消息，Enter 发送，Shift+Enter 换行";
@@ -924,6 +932,11 @@ function showPage(){
  window.scrollTo(0,0);
 }
 $("backendSelect").value=backendKey;
+$("cascadeLlm").value=preference("cascadeLlm")||"";
+$("cascadeSmart").checked=preference("cascadeSmart")!=="false";
+$("cascadeJudge").checked=preference("cascadeJudge")!=="false";
+$("cascadeInterruption").value=["instant","semantic","disabled"].includes(preference("cascadeInterruption"))?preference("cascadeInterruption"):"semantic";
+for(const id of ["cascadeLlm","cascadeSmart","cascadeJudge","cascadeInterruption"])$(id).onchange=()=>preference(id,$(id).type==="checkbox"?String($(id).checked):$(id).value);
 $("nativeLanguage").value=["auto","zh","en"].includes(preference("nativeLanguage"))?preference("nativeLanguage"):"auto";
 $("nativePrompt").value=preference("nativePrompt")||"";
 $("nativeLanguage").onchange=()=>preference("nativeLanguage",$("nativeLanguage").value);

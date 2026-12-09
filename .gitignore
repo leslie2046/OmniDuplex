@@ -5,3 +5,5 @@ __pycache__/
 *.wav
 
 /deploy/mcp.json
+
+.env.pipecat

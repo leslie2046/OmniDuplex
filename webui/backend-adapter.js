@@ -1,5 +1,6 @@
 export const backends={
  aura:{model:"aurateam/AURA_2",label:"AURA 2.0 · Qwen3.5",name:"AURA",path:"/v1/realtime"},
+ pipecat:{model:"pipecat-cascade",label:"Pipecat · Cascade",name:"Pipecat",path:"/cascade/v1/realtime"},
  minicpm:{model:"openbmb/MiniCPM-o-4_5",label:"MiniCPM-o 4.5 · Native Duplex",name:"MiniCPM",path:"/e2e/v1/realtime"},
 };
 export function backendSocketUrl(key,origin){
