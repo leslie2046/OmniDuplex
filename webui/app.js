@@ -1,3 +1,4 @@
+import {makeProfile,validateProfile,scrubToolConfig} from "./session-profiles.js?v=1";
 import { requiresVideoInput, videoFields } from "./audio-input.js";
 import { interruptionConfig } from "./interruption-config.js?v=5";
 import { buildSessionPrompt, buildCascadePrompt, DEFAULT_CASCADE_PROMPT } from "./session-prompt.js?v=3";
@@ -1035,7 +1036,7 @@ function showPage(){
  $("pageTitle").textContent=pages[page][0];
  $("pageSubtitle").textContent=pages[page][1];
  if(page==="settings"){
-   const pane=!native()&&settingsPanes.some(el=>el.dataset.settingsPane===section)?section:"voice";
+   const pane=(section==="profiles"||!native())&&settingsPanes.some(el=>el.dataset.settingsPane===section)?section:"voice";
    for(const el of settingsPanes)el.hidden=el.dataset.settingsPane!==pane;
    for(const link of document.querySelectorAll("[data-settings-link]")){
      if(link.dataset.settingsLink===pane)link.setAttribute("aria-current","page");
@@ -1080,5 +1081,44 @@ $("nativeVoiceFile").onchange=async()=>{
 };
 $("nativeVoiceReset").onclick=()=>{++nativeVoiceLoad;nativeRefAudio=null;$("nativeVoiceFile").value="";$("nativeVoicePreview").removeAttribute("src");$("nativeVoiceStatus").textContent="模型默认音色";};
 $("backendSelect").onchange=()=>{if(ws||$("connect").disabled){$("backendSelect").value=backendKey;return;}backendKey=$("backendSelect").value;preference("backend",backendKey);syncCamera();syncControls();};
+const profileIds=new Set([...document.querySelectorAll("#settingsPage input[id],#settingsPage select[id],#settingsPage textarea[id]")].filter(e=>!["password","file","button"].includes(e.type)&&!e.id.startsWith("profile")).map(e=>e.id));
+let profiles={};
+try{const saved=JSON.parse(preference("profiles")||"{}");for(const p of Object.values(saved)){const v=validateProfile(p,profileIds);Object.defineProperty(profiles,v.name,{value:v,writable:true,enumerable:true,configurable:true});}}catch{}
+function profileMessage(text){$("profileStatus").textContent=text;}
+function refreshProfiles(name){
+ const select=$("profileSelect");select.replaceChildren(...Object.keys(profiles).sort().map(n=>{const o=document.createElement("option");o.value=o.textContent=n;return o;}));
+ if(name&&Object.hasOwn(profiles,name))select.value=name;
+}
+function storeProfile(p){
+ Object.defineProperty(profiles,p.name,{value:p,writable:true,enumerable:true,configurable:true});
+ preference("profiles",JSON.stringify(profiles));refreshProfiles(p.name);
+}
+function captureProfile(){
+ const values={};
+ for(const id of profileIds){const e=$(id);values[id]=e.type==="checkbox"?e.checked:["functionConfig","mcpConfig"].includes(id)?scrubToolConfig(e.value):e.value;}
+ return makeProfile($("profileName").value,values);
+}
+function applyProfile(p){
+ if(ws||$("connect").disabled)throw Error("请先结束会话");
+ const changes=[];
+ for(const [id,value] of Object.entries(p.values)){
+   const e=$(id);
+   if(e.type==="checkbox"){if(typeof value!=="boolean")throw Error("无效开关："+id);}
+   else if(typeof value!=="string"||(e.tagName==="SELECT"&&![...e.options].some(o=>o.value===value)))throw Error("无效字段："+id);
+   const probe=e.cloneNode(true);if(e.type!=="checkbox"){probe.value=value;if(!probe.validity.valid)throw Error("参数超出范围："+id);}
+   changes.push([e,value]);
+ }
+ for(const [e,v] of changes){if(e.type==="checkbox")e.checked=v;else e.value=v;}
+ $("cascadeLlmApiKey").value=$("judgeKey").value="";
+ for(const [e] of changes)e.dispatchEvent(new Event("change",{bubbles:true}));
+ syncControls();profileMessage("已应用："+p.name+"。请重新填写认证及远程工具地址。");
+}
+function profileAction(fn){try{fn();}catch(e){profileMessage(e.message);}}
+$("profileSave").onclick=()=>profileAction(()=>{if(ws||$("connect").disabled)throw Error("请先结束会话");const p=captureProfile();if(Object.hasOwn(profiles,p.name)&&!confirm("覆盖同名配置？"))return;storeProfile(p);profileMessage("已保存："+p.name);});
+$("profileApply").onclick=()=>profileAction(()=>{const p=profiles[$("profileSelect").value];if(!p)throw Error("请选择配置");applyProfile(p);});
+$("profileDelete").onclick=()=>profileAction(()=>{const name=$("profileSelect").value;if(!Object.hasOwn(profiles,name))return;if(!confirm("删除配置 "+name+"？"))return;delete profiles[name];preference("profiles",JSON.stringify(profiles));refreshProfiles();profileMessage("已删除");});
+$("profileExport").onclick=()=>profileAction(()=>{const p=profiles[$("profileSelect").value];if(!p)throw Error("请选择配置");const url=URL.createObjectURL(new Blob([JSON.stringify(p,null,2)],{type:"application/json"}));const link=document.createElement("a");link.href=url;link.download="omniduplex-profile.json";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
+$("profileImport").onchange=async()=>{try{const f=$("profileImport").files[0];if(!f)return;if(f.size>512000)throw Error("配置文件不能超过 512 KB");const p=validateProfile(JSON.parse(await f.text()),profileIds);if(Object.hasOwn(profiles,p.name)&&!confirm("覆盖同名配置？"))return;storeProfile(p);profileMessage("已导入，点击应用后生效。");}catch(e){profileMessage(e.message);}finally{$("profileImport").value="";}};
+refreshProfiles();
 window.addEventListener("hashchange",showPage);
 showPage();syncControls();
