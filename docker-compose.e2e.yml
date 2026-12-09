@@ -13,6 +13,7 @@ services:
       VLLM_WORKER_MULTIPROC_METHOD: spawn
     volumes:
       - ${E2E_HF_CACHE:-./cache/huggingface}:/root/.cache/huggingface
+      - ./deploy/minicpmo_4_5_l20.yaml:/config/minicpmo.yaml:ro
     ports:
       - "${E2E_BIND:-127.0.0.1}:${E2E_PORT:-8093}:8093"
     deploy:
@@ -23,12 +24,14 @@ services:
               device_ids: ["${E2E_GPU_ID:-0}"]
               capabilities: [gpu]
     entrypoint: ["vllm"]
-    # Official MiniCPM-o 4.5 single-GPU duplex profile is selected by --omni.
+    # Explicit low-memory single-GPU duplex profile.
     # No AURA-stage, ASR or external TTS service is involved.
     command:
       - serve
       - openbmb/MiniCPM-o-4_5
       - --omni
+      - --deploy-config
+      - /config/minicpmo.yaml
       - --trust-remote-code
       - --served-model-name
       - openbmb/MiniCPM-o-4_5

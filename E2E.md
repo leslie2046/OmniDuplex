@@ -52,6 +52,21 @@ changing AURA. If your AURA .env uses a different `HF_CACHE`, configure
 
 The upstream-runtime-derived image includes the `step-audio2==1.0.0` dependency needed by Code2Wav. The image is built and checked in the separate vllm-omni repository. OmniDuplex does not install packages or build runtime images. AURA is unaffected.
 
+## L20 memory profile (experimental)
+
+The Compose service explicitly mounts `deploy/minicpmo_4_5_l20.yaml` and selects it using `--deploy-config`. The v0.34.0 upstream CUDA profile allocated fixed 8/4 GiB KV pools and two Code2Wav replicas; startup on the L20 failed while loading Code2Wav. This profile uses 2/1 GiB KV pools, one replica, one session, 8192 Thinker context, smaller multimodal profiling limits, eager execution and disabled inner vocoder CUDA graphs/MPS. Stage 1 retains its upstream K-step speculative settings and stop token. This is a first-pass configuration, not GPU-qualified. Lower context and eager execution may reduce session length and throughput. Verify memory and audio continuity before increasing limits.
+
+For an already downloaded model and pulled image, update without preparing again:
+
+```sh
+sh scripts/e2e.sh stop
+git pull --ff-only origin main
+sh scripts/e2e.sh start
+sh scripts/e2e.sh logs
+```
+
+Check free GPU memory before starting; other GPU workloads can still cause OOM. No AURA files or runtime image are changed.
+
 ## Start, observe, stop
 
 ```sh
