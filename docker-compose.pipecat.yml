@@ -1,6 +1,6 @@
 services:
   gateway:
-    image: ${PIPECAT_IMAGE:-60.171.108.62:6000/leslie2046/pipecat-gateway:pipecat-v1.18.0-8}
+    image: ${PIPECAT_IMAGE:-60.171.108.62:6000/leslie2046/pipecat-gateway:pipecat-v1.18.0-9}
     init: true
     restart: unless-stopped
     environment:
