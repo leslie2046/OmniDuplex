@@ -1,0 +1,14 @@
+import assert from "node:assert/strict";
+import {PcmJitterBuffer} from "./pcm-jitter-buffer.js";
+let wall=0,clock=0,end=0,played=[],reports=[],timers=new Map(),seq=0;
+const q=new PcmJitterBuffer({config:()=>({initial:240,rebuffer:240,maxWait:400,adaptive:true}),clock:()=>clock,wall:()=>wall,setTimer:(fn,ms)=>{timers.set(++seq,fn);return seq;},clearTimer:id=>timers.delete(id),play:chunk=>{let start=Math.max(clock+.015,end);end=start+chunk/1000;played.push(chunk);return {start,end};},report:(id,s)=>reports.push(s)});
+q.append("a",80,80);assert.equal(played.length,0);assert(q.busy);
+wall=100;q.append("a",160,160);assert.deepEqual(played,[80,160]);assert.equal(reports.at(-1).initial_buffer_ms,240);
+clock=end+.1;wall+=300;q.append("a",80,80);assert.equal(played.length,2);
+q.append("a",240,240);assert.equal(played.length,4);assert.equal(reports.at(-1).underrun_count,1);assert(reports.at(-1).underrun_ms>=100);
+q.finish("a");assert(!q.has("a"));
+q.append("b",40,40);q.finish("b");assert.equal(played.at(-1),40);
+q.append("c",40,40);const pending=[...timers.values()][0];q.discard(new Set(["c"]));pending();assert(!q.busy);assert.equal(played.length,5);
+q.append("d",40,40);[...timers.values()][0]();assert.equal(played.length,6);
+q.clear();assert.equal(q.adaptiveMs,0);
+console.log("PCM jitter buffer tests passed");

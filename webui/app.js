@@ -1,3 +1,4 @@
+import {PcmJitterBuffer} from "./pcm-jitter-buffer.js?v=1";
 import {makeProfile,validateProfile,scrubToolConfig} from "./session-profiles.js?v=1";
 import { requiresVideoInput, videoFields } from "./audio-input.js";
 import { interruptionConfig } from "./interruption-config.js?v=5";
@@ -89,7 +90,19 @@ function sessionPrompt(){
 let responsePending=false, sessionGeneration=0;
 let interruptionMode="semantic", duckedResponse=null, softInterruptionGain=.3;
 const retired=new Set(), outputGains=new Map();
-const responseAudio=new ResponseAudioQueue(playAudio);
+const jitter=new PcmJitterBuffer({
+ config:()=>({initial:Number($("playbackInitial").value),rebuffer:Number($("playbackRebuffer").value),maxWait:Number($("playbackMaxWait").value),adaptive:$("playbackAdaptive").checked}),
+ clock:()=>ctx?.currentTime||0,wall:()=>performance.now(),setTimer:(fn,ms)=>setTimeout(fn,ms),clearTimer:id=>clearTimeout(id),
+ play:playAudio,report:(id,stats)=>{const turn=chatResponses.get(id);if(turn){const byResponse=turn.latency.playbackStats??=new Map();byResponse.set(id,stats);renderTurnLatency(turn);}}
+});
+const responseAudio=new ResponseAudioQueue(e=>{
+ if(!cascade()){playAudio(e);return;}
+ const data=e.delta||e.audio;if(typeof data!=="string"||!data)return;
+ // Base64 encodes PCM16 mono; account for padding without decoding twice.
+ const bytes=Math.floor(data.length*3/4)-(data.endsWith("==")?2:data.endsWith("=")?1:0);
+ jitter.append(eventId(e),e,Math.floor(bytes/2)/(e.sample_rate_hz||24000)*1000);
+});
+const playbackBusy=()=>sources.size>0||jitter.busy;
 
 function eventId(e){return e.response_id||e.response?.id||null;}
 function duckPlayback(id=null){
@@ -106,10 +119,10 @@ function duckPlayback(id=null){
 }
 function startSoftInterruption(){
  if(interruptionMode!=="semantic")return;
- duckPlayback(sources.values().next().value?.id||responseAudio.first||null);
+ duckPlayback(sources.values().next().value?.id||jitter.first||responseAudio.first||null);
 }
 function interruptPlayback(reason, id=null){
- const ids=id?new Set([id]):new Set([...outputGains.keys(),...responseAudio.responses.keys()]);
+ const ids=id?new Set([id]):new Set([...outputGains.keys(),...responseAudio.responses.keys(),...jitter.states.keys()]);
  if(!id&&responseId)ids.add(responseId);
  if(!id||id===responseId){
    if(textPending&&(!id||textPending.response===id))failText("文字轮次已打断");
@@ -209,12 +222,15 @@ function renderTurnLatency(turn){
    const l=turn.latency, fromEnd=at=>l.speechEndAt!==null&&at!==null&&at>=l.speechEndAt?"≈"+Math.round(at-l.speechEndAt)+" ms":"—";
    if(turn.typed){l.e2eText.textContent=format(textAt);l.e2eAudio.textContent=format(audioAt);}else{l.e2eText.textContent=fromEnd(textAt);l.e2eAudio.textContent=fromEnd(audioAt);}
    const stages=l.stages;
+   const stats=[...(l.playbackStats?.values()||[])],first=stats.find(s=>s.initial_buffer_ms!==null);
+   const playbackRows=first?[chatNode("div","","首播缓冲： "+showPlayback(first.initial_buffer_ms)+" · 等待 "+showPlayback(first.initial_wait_ms)),chatNode("div","","欠载： "+stats.reduce((n,s)=>n+s.underrun_count,0)+" 次 · "+showPlayback(stats.reduce((n,s)=>n+s.underrun_ms,0))),chatNode("div","","音频包间隔 P95（各响应最大值）： "+showPlayback(Math.max(...stats.map(s=>s.chunk_interval_p95_ms??-1))))]:[];
+   function showPlayback(v){return Number.isFinite(v)&&v>=0?Math.round(v)+" ms":"—";}
    const show=v=>Number.isFinite(v)?Math.round(v)+" ms":"—";
    const rows=[["轮次结束等待（含 Smart Turn）",stages.endpoint_ms],["Smart Turn 计算",stages.smart_turn_ms],["ASR",stages.asr_ms],["Response Judge",stages.response_judge],["LLM 首文本",stages.llm_ttft],["TTS 首包",stages.tts_first_audio]];
-   if(turn.typed){l.timingBody.replaceChildren(chatNode("div","","文字输入：跳过 VAD / Smart Turn / ASR / Response Judge"),...rows.slice(4).map(([name,v])=>chatNode("div","",name+"： "+show(v))),chatNode("div","","预计首音播放： "+format(l.playAt)));return;}
+   if(turn.typed){l.timingBody.replaceChildren(chatNode("div","","文字输入：跳过 VAD / Smart Turn / ASR / Response Judge"),...rows.slice(4).map(([name,v])=>chatNode("div","",name+"： "+show(v))),chatNode("div","","预计首音播放： "+format(l.playAt)),...playbackRows);return;}
    const reasons={smart_turn:"Smart Turn 判定完成",vad:"VAD 结束",silence_timeout:"静音超时兜底",max_duration:"最大轮次时长"};
    const probability=Number.isFinite(stages.smart_turn_probability)?(stages.smart_turn_probability*100).toFixed(1)+"%":"—";
-   l.timingBody.replaceChildren(...rows.map(([name,v])=>chatNode("div","",name+"： "+show(v))),chatNode("div","","轮次结束原因： "+(reasons[stages.endpoint_reason]||"—")),chatNode("div","","Smart Turn 推理次数： "+(stages.smart_turn_count??"—")+" · 完成概率： "+probability),chatNode("div","","预计首音播放： "+fromEnd(l.playAt)));
+   l.timingBody.replaceChildren(...rows.map(([name,v])=>chatNode("div","",name+"： "+show(v))),chatNode("div","","轮次结束原因： "+(reasons[stages.endpoint_reason]||"—")),chatNode("div","","Smart Turn 推理次数： "+(stages.smart_turn_count??"—")+" · 完成概率： "+probability),chatNode("div","","预计首音播放： "+fromEnd(l.playAt)),...playbackRows);
  }
 }
 function chatBindResponse(e){
@@ -296,7 +312,7 @@ function capture(pcm){
 }
 
 function releaseOutputGain(id){
- if(responseAudio.has(id)||[...sources].some(source=>source.id===id))return;
+ if(responseAudio.has(id)||jitter.has(id)||[...sources].some(source=>source.id===id))return;
  outputGains.get(id)?.disconnect();
  outputGains.delete(id);
  if(duckedResponse===id)duckPlayback();
@@ -328,7 +344,7 @@ function playAudio(e){
  // Rebuffer cascade audio only when the playback cursor has underrun.
  // Preserve the original timing for native/AURA backends.
  const now=ctx.currentTime;
- const start=cascade() ? (nextPlay<=now+.005 ? now+.12 : nextPlay) : Math.max(now+.02,nextPlay);
+ const start=cascade() ? (nextPlay<=now+.005 ? now+.015 : nextPlay) : Math.max(now+.02,nextPlay);
  nextPlay=start+buf.duration;
  const meta={source,id,start,duration:buf.duration,item:e.item_id,generation:sessionGeneration};
  sources.add(meta);
@@ -336,7 +352,7 @@ function playAudio(e){
    sources.delete(meta);
    source.disconnect();
    if(meta.generation!==sessionGeneration||retired.has(id))return;
-   if(!sources.size&&ready&&!responsePending)setPhase("listening");
+   if(!playbackBusy()&&ready&&!responsePending)setPhase("listening");
    const ms=(playback.get(id)||0)+buf.duration*1000;
    playback.set(id,ms);
    send({type:"playback.ack",response_id:id,item_id:e.item_id,played_ms:Math.round(ms),committed_ms:Math.round(ms)},false);
@@ -350,6 +366,7 @@ function playAudio(e){
    }
  }
  source.start(start);
+ return {start,end:nextPlay};
 }
 function receive(e){
  const receivedAt=performance.now();
@@ -415,7 +432,7 @@ function receive(e){
    voicePending=true;lastVoiceAt=performance.now();
    if(visionAwait?.phase==="sent")visionAwait.contested=true;
    if(!native()&&!cascade())startSoftInterruption();
-   if(!sources.size)setPhase("listening");
+   if(!playbackBusy())setPhase("listening");
    return;
  }
  if(t==="overlap.decision"&&interruptionMode==="semantic"&&voicePending&&e.action==="listen"&&e.reason==="aura_interruption_semantic"){
@@ -431,23 +448,23 @@ function receive(e){
    const v=visionAwait?.phase==="sent"?visionAwait:null;
    const visual=Boolean(v&&!v.contested&&!voicePending);
    voicePending=false;visionBuffered=false;lastVisionCommitAt=performance.now();
-   if(!sources.size)setPhase("thinking");
+   if(!playbackBusy())setPhase("thinking");
    const turn=chatNewTurn(e,visual,receivedAt);
    if(v){v.phase="committed";v.turn=turn;if(!visual)log("local",{type:"vision.contested",event_id:v.eventId});}
    responsePending=true;return;
  }
- if(t==="response.created"){if(beginResponse(e)){if(!sources.size)setPhase("thinking");chatBindResponse(e);}return;}
+ if(t==="response.created"){if(beginResponse(e)){if(!playbackBusy())setPhase("thinking");chatBindResponse(e);}return;}
  if(/input_audio_transcription|input_audio_transcript|asr\.transcript/.test(t)){chatASR(e,receivedAt);return;}
  if(t==="error"){duckPlayback();if(textPending&&(!textPending.response||e.error?.event_id===textPending.eventId||e.error?.event_id===textPending.createId))failText(e.error?.message||"文字请求失败");if(visionAwait&&(e.error?.event_id===visionAwait.eventId||e.event_id===visionAwait.eventId||e.error?.code==="input_audio_buffer_empty")){visionStats.errors++;visionAwait=null;renderVisionStats();visionStatus("视觉提交失败，请查看协议日志");}say("\nError: "+JSON.stringify(e.error||e)+"\n");if(["invalid_input_modality","semantic_vad_unavailable","server_vad_unavailable","invalid_turn_detection","turn_detection_unsupported"].includes(e.error?.code)||/semantic_vad|turn_detection/i.test(e.error?.message||""))disconnect();return;}
  if(t==="response.listen"||t==="response.model_listen"){
-   if(cascade()){chatListen(e);if(!sources.size&&!responseAudio.responses.size){responsePending=false;setPhase("listening");}syncTextControls();return;}
-   if(native()){if(!responsePending&&!sources.size)setPhase("listening");return;}
+   if(cascade()){chatListen(e);if(!playbackBusy()&&!responseAudio.responses.size){responsePending=false;setPhase("listening");}syncTextControls();return;}
+   if(native()){if(!responsePending&&!playbackBusy())setPhase("listening");return;}
    const decision=e.response?.metadata;
    if(decision?.reason==="silence_or_noise"&&decision.model_listen!==true)return;
    const id=eventId(e),v=visionResponses.get(id);
    if(v)v.silent=true;
    if(decision?.model_listen===true||e.model_listen===true||t==="response.model_listen")duckPlayback();
-   if(!id||id===responseId){responsePending=false;if(!sources.size)setPhase("listening");chatListen(e);}
+   if(!id||id===responseId){responsePending=false;if(!playbackBusy())setPhase("listening");chatListen(e);}
    return;
  }
  if(t==="response.speak"){
@@ -469,12 +486,14 @@ function receive(e){
    const id=eventId(e);
    if(!toolLoop.busy)chatFinish(id);
    responseAudio.finish(id);
+   if(cascade()){jitter.finish(id);const stats=chatResponses.get(id)?.latency.playbackStats?.get(id);if(stats)log("local",{type:"playback.quality",response_id:id,...stats});}
    if(e.response?.status==="failed")duckPlayback();
    releaseOutputGain(id);
-   if(id===responseId){responsePending=false;if(!sources.size)setPhase(toolLoop.busy?"thinking":"listening");}
+   if(id===responseId){responsePending=false;if(!playbackBusy())setPhase(toolLoop.busy?"thinking":"listening");}
  }
 }
 function stopLocal(ids){
+ jitter.discard(ids);
  const now=ctx?.currentTime||0;
  const partial=new Map();
  for(const m of sources){
@@ -499,7 +518,7 @@ function stopLocal(ids){
    if(!ids||ids.has(id)){gain.disconnect();outputGains.delete(id);}
  }
  nextPlay=Math.max(now,...[...sources].map(m=>m.start+m.duration));
- if(ready&&!sources.size)setPhase(responsePending?"thinking":"listening");
+ if(ready&&!playbackBusy())setPhase(responsePending?"thinking":"listening");
 }
 async function disconnect(){clearInterval(heartbeat);heartbeat=null;nativeClock.reset();sessionCapabilities=null;sessionUpdateId=null;activeToolTimeout=null;sessionConfigured=false;if(textPending)failText("连接已断开");toolLoop.cancel();void registry.close();ready=false;visionAwait=null;visionResponses.clear();voicePending=false;sessionGeneration++;responseAudio.clear();duckPlayback();stopLocal();if(ws?.readyState===WebSocket.OPEN){send({type:"session.close"});ws.close();}else ws?.close();ws=null;mic?.getTracks().forEach(t=>t.stop());mic=null;closeCamera();node?.disconnect();if(ctx&&ctx.state!=="closed")await ctx.close();ctx=null;$("status").textContent="Disconnected";$("connect").disabled=false;setPhase("idle");syncCamera();syncControls();}
 async function connect(){
@@ -547,7 +566,7 @@ async function connect(){
    endMs=lastFrame=nextPlay=0;
    responsePending=false;
    pending=[];
-   retired.clear();playback.clear();responseAudio.clear();
+   retired.clear();playback.clear();responseAudio.clear();jitter.clear();
    responseId=null;
    interruptionMode=native()?"native":mode;
    sessionGeneration++;
@@ -620,7 +639,7 @@ function syncVoiceInputControls(){
  $("interruptionDurationRow").hidden=!semantic||!$("earlyBargeIn").checked;
  for(const id of ["turnMode","interruptionMode","earlyBargeIn","interruptionDuration","softInterruptionVolume","outputMode",...Object.keys(serverVadFields),...microphoneOptions])$(id).disabled=active;
 }
-function syncControls(){syncTextControls();syncToolControls();syncVisionControls();syncVoiceInputControls();const active=Boolean(ws);$("status").dataset.connected=String(ready);$("connect").hidden=ready;$("stop").disabled=!ready||(!native()&&$("outputMode").value==="text");$("disconnect").disabled=!active;for(const id of ["speaker","language","prompt","ttsStyle","ttsInstruct","ttsReset","thinkerMaxTokens","thinkerTemperature","thinkerLength","thinkerReset"]){const control=$(id);if(control)control.disabled=active;}syncBackendControls();}
+function syncControls(){syncTextControls();syncToolControls();syncVisionControls();syncVoiceInputControls();const active=Boolean(ws);$("status").dataset.connected=String(ready);$("connect").hidden=ready;$("stop").disabled=!ready||(!native()&&$("outputMode").value==="text");$("disconnect").disabled=!active;for(const id of ["playbackInitial","playbackRebuffer","playbackMaxWait","playbackAdaptive","speaker","language","prompt","ttsStyle","ttsInstruct","ttsReset","thinkerMaxTokens","thinkerTemperature","thinkerLength","thinkerReset"]){const control=$(id);if(control)control.disabled=active;}syncBackendControls();}
 function cameraReady(){
  const video=$("video");
  return Boolean(cam&&video.srcObject===cam&&video.readyState>=2&&video.videoWidth&&
@@ -882,7 +901,7 @@ function manualTool(name,args,signal){
 }
 const toolLoop=new ToolLoop({
  send,current:id=>ready&&id===responseId&&!retired.has(id),
- canFollow:()=>ready&&!voicePending&&!sources.size,
+ canFollow:()=>ready&&!voicePending&&!playbackBusy(),
  turn:id=>chatResponses.get(id),
  status:text=>{$("toolStatus").textContent=text;},
  record:event=>{log("local",event);renderToolEvent(event);},
@@ -967,7 +986,7 @@ renderToolCatalog();
 function textBlockReason(){
  if(native())return "原生 MiniCPM 会话不支持独立文字轮次";
  if(!ready||!sessionConfigured||ws?.readyState!==WebSocket.OPEN)return "连接后可发送";
- if(textPending||responsePending||sources.size||visionAwait||toolLoop.busy)return "等待当前轮次结束";
+ if(textPending||responsePending||playbackBusy()||visionAwait||toolLoop.busy)return "等待当前轮次结束";
  if(voicePending||(!cascade()&&performance.now()-lastVoiceAt<800))return "等待语音结束";
  return "";
 }
@@ -1083,6 +1102,7 @@ $("nativeVoiceFile").onchange=async()=>{
 };
 $("nativeVoiceReset").onclick=()=>{++nativeVoiceLoad;nativeRefAudio=null;$("nativeVoiceFile").value="";$("nativeVoicePreview").removeAttribute("src");$("nativeVoiceStatus").textContent="模型默认音色";};
 $("backendSelect").onchange=()=>{if(ws||$("connect").disabled){$("backendSelect").value=backendKey;return;}backendKey=$("backendSelect").value;preference("backend",backendKey);syncCamera();syncControls();};
+for(const id of ["playbackInitial","playbackRebuffer","playbackMaxWait","playbackAdaptive"]){const e=$(id),v=preference(id);if(e.type==="checkbox"){if(v!==null)e.checked=v==="true";}else if([...e.options].some(o=>o.value===v))e.value=v;e.onchange=()=>preference(id,e.type==="checkbox"?String(e.checked):e.value);}
 const profileIds=new Set([...document.querySelectorAll("#settingsPage input[id],#settingsPage select[id],#settingsPage textarea[id]")].filter(e=>!["password","file","button"].includes(e.type)&&!e.id.startsWith("profile")).map(e=>e.id));
 let profiles={};
 try{const saved=JSON.parse(preference("profiles")||"{}");for(const p of Object.values(saved)){const v=validateProfile(p,profileIds);Object.defineProperty(profiles,v.name,{value:v,writable:true,enumerable:true,configurable:true});}}catch{}
