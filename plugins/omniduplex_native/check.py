@@ -3,9 +3,9 @@ def main():
     from importlib.metadata import version
     from vllm_omni.engine.duplex.response_judge import after_judge
     from vllm_omni.model_executor.models.aura_omni.duplex.tools_utils import extract_finished_tool_calls
-    from omniduplex_native.bridge import asr2llm, judge2llm
+    from omniduplex_native.bridge import asr2llm, judge2llm, asr2judge_with_context
     print("vllm:", version("vllm"), "vllm-omni:", version("vllm-omni"))
-    assert all(callable(x) for x in (after_judge, extract_finished_tool_calls, asr2llm, judge2llm))
+    assert all(callable(x) for x in (after_judge, extract_finished_tool_calls, asr2llm, judge2llm, asr2judge_with_context))
     from vllm_omni.config.pipeline_registry import resolve_pipeline_config
     from omniduplex_native.cascade import register
     register()
