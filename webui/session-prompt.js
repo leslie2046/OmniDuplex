@@ -30,9 +30,9 @@ export const DEFAULT_CASCADE_PROMPT = "你是一个自然、友善的中文语�
 export function buildCascadePrompt({ instructions, lengthPreference, toolsEnabled }) {
   const paragraphs = [
     instructions.trim() || DEFAULT_CASCADE_PROMPT,
-    "优先回应用户当前的请求，结合对话历史理解上下文。使用自然、适合口语播报的语言，直接提供实际回答。",
+    "始终以用户最新一条消息为当前任务。历史对话仅用于理解上下文、指代关系和用户意图；除非用户明确要求继续，否则不要继续回答上一轮未完成的任务。使用自然、适合口语播报的语言，直接提供实际回答。",
     lengthPreference,
   ];
-  if (toolsEnabled) paragraphs.push("需要实时数据、精确计算或外部知识时，按需调用已提供的工具，并根据工具结果回答。");
+  if (toolsEnabled) paragraphs.push("需要实时数据、精确计算或外部知识时，按需调用已提供的工具。工具调用返回结果后，只回答当前用户的问题，不要主动重复之前的问题或答案。");
   return paragraphs.filter(Boolean).join("\n\n");
 }
