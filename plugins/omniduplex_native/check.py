@@ -1,5 +1,11 @@
 """Run inside the built image before GPU smoke tests."""
 def main():
+    from importlib.metadata import version
+    from vllm_omni.engine.duplex.response_judge import after_judge
+    from vllm_omni.model_executor.models.aura_omni.duplex.tools_utils import extract_finished_tool_calls
+    from omniduplex_native.bridge import asr2llm, judge2llm
+    print("vllm:", version("vllm"), "vllm-omni:", version("vllm-omni"))
+    assert all(callable(x) for x in (after_judge, extract_finished_tool_calls, asr2llm, judge2llm))
     from vllm_omni.config.pipeline_registry import resolve_pipeline_config
     from omniduplex_native.cascade import register
     register()
@@ -10,6 +16,7 @@ def main():
         print(key, [(s.stage_id, s.model_stage, s.model_arch) for s in p.stages])
     from omniduplex_native.cascade import CascadeDuplexPlugin
     assert not CascadeDuplexPlugin.__abstractmethods__, CascadeDuplexPlugin.__abstractmethods__
+    print("Native pipeline / Judge / function-call import checks passed")
 if __name__ == "__main__":
     main()
 

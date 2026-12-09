@@ -1,6 +1,22 @@
-# One image, upstream engine and protocol untouched.
+# Reuse the official CUDA/PyTorch/vLLM stack. Upgrade only vLLM-Omni.
 ARG OMNI_BASE_IMAGE=vllm/vllm-omni:v0.34.0
 FROM ${OMNI_BASE_IMAGE}
+ARG OMNI_SOURCE_COMMIT=01f5a2e29a4b5ee3717a152122e33ae645950a97
+LABEL org.opencontainers.image.base.name="${OMNI_BASE_IMAGE}" \
+      io.omniduplex.vllm-omni.commit="${OMNI_SOURCE_COMMIT}"
+WORKDIR /opt/omniduplex
+# An empty commit explicitly requests the unmodified package in the base image.
+# --no-deps prevents accidental changes to the underlying inference stack.
+# Build isolation installs only Python packaging tools, not the runtime stack.
+RUN set -eu; \
+    if [ -n "$OMNI_SOURCE_COMMIT" ]; then \
+      printf '%s\n' "$OMNI_SOURCE_COMMIT" | grep -Eq '^[0-9a-f]{40}$'; \
+      VLLM_OMNI_TARGET_DEVICE=cuda VLLM_OMNI_VERSION_OVERRIDE="0.34.0+g$OMNI_SOURCE_COMMIT" \
+        python -m pip install --no-cache-dir --no-deps --force-reinstall \
+        "https://github.com/vllm-project/vllm-omni/archive/${OMNI_SOURCE_COMMIT}.tar.gz"; \
+    fi
 COPY plugins/ /opt/omniduplex/plugins/
 ENV PYTHONPATH=/opt/omniduplex/plugins
+# Fail at build time if the fixed runtime does not satisfy the new APIs.
+RUN python -m omniduplex_native.check
 ENTRYPOINT ["python","-m","omniduplex_native.launch"]
