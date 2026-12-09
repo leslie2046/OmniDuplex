@@ -9,3 +9,6 @@ __pycache__/
 .env.pipecat
 
 .env.unified
+
+# Local upstream installation artifacts
+/wheels/*.whl

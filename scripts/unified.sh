@@ -13,7 +13,23 @@ case "${1:-}" in
       echo 'OMNI_SOURCE_COMMIT must be a full 40-character Git SHA (or empty to keep the base package)' >&2
       exit 2
     fi
-    docker build -f Dockerfile.unified --build-arg "OMNI_BASE_IMAGE=$OMNI_BASE_IMAGE" --build-arg "OMNI_SOURCE_COMMIT=$OMNI_SOURCE_COMMIT" -t "$IMAGE_REPOSITORY:$IMAGE_TAG" .
+    OMNI_PACKAGE_SOURCE=online
+    OMNI_WHEEL_FILE=""
+    if [ -n "${OMNI_WHEEL:-}" ]; then
+      case "$OMNI_WHEEL" in
+        wheels/vllm_omni-*.whl) ;;
+        *) echo 'OMNI_WHEEL must be a vllm_omni wheel directly under wheels/' >&2; exit 2 ;;
+      esac
+      OMNI_WHEEL_FILE=${OMNI_WHEEL#wheels/}
+      case "$OMNI_WHEEL_FILE" in */*) echo 'Nested wheel paths are not supported' >&2; exit 2 ;; esac
+      [ -f "$OMNI_WHEEL" ] || { echo "Wheel not found: $OMNI_WHEEL" >&2; exit 2; }
+      OMNI_PACKAGE_SOURCE=wheel
+      # Do not assert an upstream SHA for a user-provided wheel.
+      OMNI_SOURCE_COMMIT=""
+    elif [ -z "$OMNI_SOURCE_COMMIT" ]; then
+      OMNI_PACKAGE_SOURCE=base
+    fi
+    DOCKER_BUILDKIT=1 docker build -f Dockerfile.unified --build-arg "OMNI_BASE_IMAGE=$OMNI_BASE_IMAGE" --build-arg "OMNI_SOURCE_COMMIT=$OMNI_SOURCE_COMMIT" --build-arg "OMNI_WHEEL_FILE=$OMNI_WHEEL_FILE" --build-arg "OMNI_PACKAGE_SOURCE=$OMNI_PACKAGE_SOURCE" -t "$IMAGE_REPOSITORY:$IMAGE_TAG" .
     docker run --rm --entrypoint python "$IMAGE_REPOSITORY:$IMAGE_TAG" -m omniduplex_native.check
     [ "${PUSH:-0}" != 1 ] || docker push "$IMAGE_REPOSITORY:$IMAGE_TAG"
     ;;

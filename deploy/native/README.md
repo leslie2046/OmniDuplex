@@ -21,3 +21,25 @@ The unified WebUI reads `/native-profile.json` from Nginx and locks selection to
 
 ## Judged pipeline and experimental FC
 Requires an upstream base image with the Judge and tool APIs inspected at source commit 01f5a2e29a4b5ee3717a152122e33ae645950a97. The old v0.34.0 image is insufficient. The default build installs that exact upstream source commit on the release base; no newer image tag is assumed. Both plain and judged pipelines preserve the upstream internal stage role "aura" for its stage layout; actual LLM weights are Qwen3-1.7B, not AURA. The native FC candidate uses upstream AURA XML tool formatting, not the Qwen3 Hermes parser. Browser MCP direct transport only; CORS proxy not migrated. ReAct planning is now available via browser prompt policy and sequential tool rounds, not a separate server-side Action parser. Judge uses current transcript only. All require runtime validation.
+
+
+## Local wheel installation (preferred for repeated builds)
+Reuse an existing upstream checkout on the build host. Use a separate detached worktree so existing branches are not changed. Build the wheel inside the same official CUDA base for matching Python and platform metadata.
+
+```sh
+git -C ~/vllm-omni fetch upstream main
+git -C ~/vllm-omni worktree add --detach ~/vllm-omni-wheel-src 01f5a2e29a4b5ee3717a152122e33ae645950a97
+cd ~/OmniDuplex
+mkdir -p wheels
+docker run --rm --entrypoint sh \
+  -v "$HOME/vllm-omni-wheel-src:/src:ro" \
+  -v "$PWD/wheels:/out" \
+  vllm/vllm-omni:v0.34.0 -c 'export VLLM_OMNI_TARGET_DEVICE=cuda VLLM_OMNI_VERSION_OVERRIDE=0.34.0+g01f5a2e29a4b5ee3717a152122e33ae645950a97; cp -a /src /tmp/omni-src; cd /tmp/omni-src; uv build --wheel --out-dir /out'
+```
+
+Select the exact wheel filename printed by `ls wheels/*.whl`:
+```sh
+OMNI_WHEEL=wheels/<exact-vllm_omni-wheel-filename>.whl PUSH=1 sh scripts/unified.sh build
+```
+
+A supplied wheel takes precedence over online source installation. Wheel files are ignored by Git and mounted from the build context, not copied into an image layer. The wheel install uses no runtime dependencies and does not download the source archive. Wheel creation may need packaging dependencies; fully offline creation requires them to be cached. With no wheel, the pinned online archive remains the default; set `OMNI_SOURCE_COMMIT=""` to retain the base package. All modes must pass the same native compatibility checks. A plain v0.34.0 package is not expected to pass the judged-pipeline check.

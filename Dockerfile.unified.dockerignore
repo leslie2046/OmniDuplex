@@ -2,3 +2,6 @@
 !Dockerfile.unified
 !plugins/
 !plugins/**
+!wheels/
+!wheels/.gitkeep
+!wheels/*.whl
