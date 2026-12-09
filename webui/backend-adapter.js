@@ -13,11 +13,22 @@ export function backendSocketUrl(key,origin){
  if(key==="minicpm")url.searchParams.set("autostart","0");
  return url.href;
 }
-export function nativeSession({language="auto",instructions=""}={}){
+export function nativeSession({language="auto",instructions="",refAudio=null}={}){
  const custom=instructions.trim();
  const languageInstruction={zh:"请使用中文回复。",en:"Please respond in English."}[language]||"";
  const prompt=[custom||"Streaming Omni Conversation.",languageInstruction].filter(Boolean).join("\n");
 
- return {model:backends.minicpm.model,...((custom||languageInstruction)?{instructions:prompt}:{}),modalities:["audio","text"],input_audio_format:"pcm16",output_audio_format:"pcm16",turn_detection:null,overlap_policy:"listen_only",playback_commit_policy:"ack_only",extra_body:{auto_response:true,force_listen_count:0}};
+ return {model:backends.minicpm.model,...((custom||languageInstruction)?{instructions:prompt}:{}),...(refAudio?{ref_audio:refAudio}:{}),modalities:["audio","text"],input_audio_format:"pcm16",output_audio_format:"pcm16",turn_detection:null,overlap_policy:"listen_only",playback_commit_policy:"ack_only",extra_body:{auto_response:true,force_listen_count:0}};
 }
 export function nativeFrameBoundary(endSamples,period=1000){return endSamples>0&&endSamples%(period*16)===0;}
+
+// Measurement only: never gates audio, commits turns, or interrupts playback.
+export class NativeLatencyClock {
+ constructor(){this.reset();}
+ reset(){this.last=null;this.frames=0;this.end=null;}
+ observe(rms,at){
+   if(rms>=0.008){if(this.last===null||at-this.last>=300){this.frames=0;this.end=null;}this.last=at;this.frames++;if(this.frames>=5)this.end={at,source:"rms"};}
+ }
+ serverEnd(at){this.end={at,source:"server"};}
+ take(at){const end=this.end;this.reset();return end&&at>=end.at&&at-end.at<=15000?end:null;}
+}

@@ -7,11 +7,12 @@ import {ToolLoop} from "./tool-loop.js?v=timeout1";
 import {ClientRegistry} from "./client-tools.js?v=sse1";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map();
-import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl} from "./backend-adapter.js?v=3";
+import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock} from "./backend-adapter.js?v=4";
 let backendKey=preference("backend")==="minicpm"?"minicpm":"aura";
 const native=()=>backendKey==="minicpm";
 const backend=()=>backends[backendKey];
-let heartbeat=null,nativeSpeechEndAt=null;
+let heartbeat=null,nativeRefAudio=null,nativeVoiceLoad=0;
+const nativeClock=new NativeLatencyClock();
 let pending=[];
 let sessionCapabilities=null, sessionUpdateId=null, activeToolTimeout=null;
 const serverVadFields={
@@ -147,7 +148,7 @@ function flushAudio(){
  if(includeVideo)visionBuffered=true;
  pending=[];
 }
-function log(direction,event){const copy={...event};for(const k of ["audio","video_frames"])if(copy[k])copy[k]="[media omitted]";if(/audio\.delta$/.test(copy.type||""))copy.delta="[audio omitted]";const item={time:new Date().toISOString(),direction,...copy};events.push(item);if(events.length>5000)events.shift();if(!$("logsPage").hidden)scheduleLogRender();}
+function log(direction,event){const copy={...event};if(copy.session?.ref_audio)copy.session={...copy.session,ref_audio:"[reference audio omitted]"};for(const k of ["audio","video_frames","ref_audio"])if(copy[k])copy[k]="[media omitted]";if(/audio\.delta$/.test(copy.type||""))copy.delta="[audio omitted]";const item={time:new Date().toISOString(),direction,...copy};events.push(item);if(events.length>5000)events.shift();if(!$("logsPage").hidden)scheduleLogRender();}
 function send(event,record=true){if(ws?.readyState!==WebSocket.OPEN)return false;ws.send(JSON.stringify(event));if(record)log("out",event);return true;}
 let chatTurns=[], chatResponses=new Map(), chatInputs=new Map(), chatActive=null;
 function chatScroll(){const el=$("conversation");el.scrollTop=el.scrollHeight;}
@@ -161,7 +162,7 @@ function chatNewTurn(e={},visual=false,receivedAt=performance.now()){
  const user=chatNode("div","chat-message user-message");
  const userBody=chatNode("div","chat-bubble user-bubble");
  userBody.append(chatNode("div","chat-author",visual?"视觉触发":native()?"你 · 音频":"你 · ASR"));
- const userText=chatNode("div","chat-text chat-placeholder",visual?"摄像头画面":native()?"原生音频输入":"正在识别…");userBody.append(userText);user.append(userBody);
+ const userText=chatNode("div","chat-text chat-placeholder",visual?"摄像头画面":native()?"语音输入（未提供转写）":"正在识别…");userBody.append(userText);user.append(userBody);
  const answer=chatNode("div","chat-message assistant-message");answer.hidden=true;
  const avatar=chatNode("span","chat-avatar",native()?"M":"A");
  const body=chatNode("div","chat-bubble assistant-bubble");
@@ -169,7 +170,7 @@ function chatNewTurn(e={},visual=false,receivedAt=performance.now()){
  const assistantText=chatNode("div","chat-text","");const state=chatNode("div","chat-state","");body.append(assistantText,state);answer.append(avatar,body);
  const note=chatNode("div","chat-note","");note.hidden=true;
  const latency=chatNode("div","chat-turn-latency");
- latency.title=native()?"从服务端语音结束事件到首字/首音频；未收到结束事件时不显示延迟。":"从语音转写完成、文字发送或视觉轮次提交，到收到第一个文本片段或音频包。";
+ latency.title=native()?"从服务端语音结束事件或浏览器 RMS 估算的最后有效发声到首字/首音频；≈ 表示估算，不参与轮次决策。":"从语音转写完成、文字发送或视觉轮次提交，到收到第一个文本片段或音频包。";
  const firstText=chatNode("span","chat-ttft","—");
  const firstAudio=chatNode("span","chat-ttfa","—");
  const textLabel=chatNode("span","","TTFT ");textLabel.append(firstText);
@@ -177,12 +178,12 @@ function chatNewTurn(e={},visual=false,receivedAt=performance.now()){
  latency.append(textLabel,audioLabel);
  group.append(user,answer,note,latency);$("conversation").append(group);
  if(visual)group.hidden=true;
- const turn={group,userText,answer,assistantText,state,note,id,response:null,asr:"",hasAsr:visual,visual,finished:false,channel:null,tools:[],latency:{firstText,firstAudio,startedAt:native()?nativeSpeechEndAt:visual?receivedAt:null,textAt:null,audioAt:null}};
+ const turn={group,userText,answer,assistantText,state,note,id,response:null,asr:"",hasAsr:visual,visual,finished:false,channel:null,tools:[],latency:{firstText,firstAudio,startedAt:visual?receivedAt:null,source:null,textAt:null,audioAt:null}};
  chatTurns.push(turn);updateTurnCount();if(id)chatInputs.set(id,turn);chatActive=turn;renderTurnLatency(turn);chatScroll();return turn;
 }
 function renderTurnLatency(turn){
  const {firstText,firstAudio,startedAt,textAt,audioAt}=turn.latency;
- const format=at=>startedAt!==null&&at!==null&&at>=startedAt?Math.round(at-startedAt)+" ms":"—";
+ const format=at=>startedAt!==null&&at!==null&&at>=startedAt?(turn.latency.source==="rms"?"≈":"")+Math.round(at-startedAt)+" ms":"—";
  firstText.textContent=format(textAt);
  firstAudio.textContent=format(audioAt);
 }
@@ -194,7 +195,7 @@ function chatBindResponse(e){
  const typed=textPending&&!textPending.response?textPending:null;
  const turn=follow||typed?.turn||v?.turn||chatTurns.find(t=>!t.response&&!t.finished)||chatNewTurn();
  if(v){v.phase="response";v.responseId=id;visionResponses.set(id,v);}
- if(native()){if(nativeSpeechEndAt!==null)turn.latency.startedAt=nativeSpeechEndAt;nativeSpeechEndAt=null;renderTurnLatency(turn);}
+ if(native()){const end=nativeClock.take(performance.now());if(end){turn.latency.startedAt=end.at;turn.latency.source=end.source;}renderTurnLatency(turn);}
  turn.response=id;chatResponses.set(id,turn);if((typed&&!follow)||(follow&&textPending?.turn===follow)){textPending.response=id;const typed=textPending;clearTimeout(typed.timer);typed.timer=setTimeout(()=>failText("文字回复超时，请重新连接"),120000);}
 }
 function chatASR(e,receivedAt){
@@ -250,6 +251,7 @@ function capture(pcm){
  const now=performance.now();
  // Delay visual and typed requests while mic activity may still be in transit.
  if(rms>=.008)lastVoiceAt=now;
+ if(native())nativeClock.observe(rms,now);
  if(sources.size)lastPlaybackAt=now;
  pending.push(pcm);
  if(pending.length>=10){flushAudio();visionTick(now);}
@@ -304,7 +306,7 @@ function playAudio(e){
 function receive(e){
  const receivedAt=performance.now();
  log("in",e);const t=e.type||"";
- if(native()&&t==="input_audio_buffer.speech_stopped"){nativeSpeechEndAt=receivedAt;voicePending=false;return;}
+ if(native()&&t==="input_audio_buffer.speech_stopped"){nativeClock.serverEnd(receivedAt);voicePending=false;return;}
  if(native()&&t==="error"&&!sessionConfigured){say(e.error?.message||"原生会话配置失败");void disconnect();return;}
  if((t==="session.created"||t==="session.updated")&&e.session?.capabilities){
    sessionCapabilities=e.session.capabilities;
@@ -441,7 +443,7 @@ function stopLocal(ids){
  nextPlay=Math.max(now,...[...sources].map(m=>m.start+m.duration));
  if(ready&&!sources.size)setPhase(responsePending?"thinking":"listening");
 }
-async function disconnect(){clearInterval(heartbeat);heartbeat=null;nativeSpeechEndAt=null;sessionCapabilities=null;sessionUpdateId=null;activeToolTimeout=null;sessionConfigured=false;if(textPending)failText("连接已断开");toolLoop.cancel();void registry.close();ready=false;visionAwait=null;visionResponses.clear();voicePending=false;sessionGeneration++;responseAudio.clear();duckPlayback();stopLocal();if(ws?.readyState===WebSocket.OPEN){send({type:"session.close"});ws.close();}else ws?.close();ws=null;mic?.getTracks().forEach(t=>t.stop());mic=null;closeCamera();node?.disconnect();if(ctx&&ctx.state!=="closed")await ctx.close();ctx=null;$("status").textContent="Disconnected";$("connect").disabled=false;setPhase("idle");syncCamera();syncControls();}
+async function disconnect(){clearInterval(heartbeat);heartbeat=null;nativeClock.reset();sessionCapabilities=null;sessionUpdateId=null;activeToolTimeout=null;sessionConfigured=false;if(textPending)failText("连接已断开");toolLoop.cancel();void registry.close();ready=false;visionAwait=null;visionResponses.clear();voicePending=false;sessionGeneration++;responseAudio.clear();duckPlayback();stopLocal();if(ws?.readyState===WebSocket.OPEN){send({type:"session.close"});ws.close();}else ws?.close();ws=null;mic?.getTracks().forEach(t=>t.stop());mic=null;closeCamera();node?.disconnect();if(ctx&&ctx.state!=="closed")await ctx.close();ctx=null;$("status").textContent="Disconnected";$("connect").disabled=false;setPhase("idle");syncCamera();syncControls();}
 async function connect(){
  if(ws||$("connect").disabled)return;
  const turnMode=$("turnMode").value;
@@ -498,7 +500,7 @@ async function connect(){
    socket.onopen=()=>{
      
      sessionUpdateId="session_"+crypto.randomUUID();
-     if(native()){send({type:"session.update",event_id:sessionUpdateId,session:nativeSession({language:$("nativeLanguage").value,instructions:$("nativePrompt").value})});return;}
+     if(native()){send({type:"session.update",event_id:sessionUpdateId,session:nativeSession({language:$("nativeLanguage").value,instructions:$("nativePrompt").value,refAudio:nativeRefAudio})});return;}
      const instructions=sessionPrompt();
      send({type:"session.update",event_id:sessionUpdateId,session:{
        model:backend().model,
@@ -890,7 +892,7 @@ const settingsPanes=[...document.querySelectorAll("[data-settings-pane]")];
 
 function syncBackendControls(){
  const active=Boolean(ws)||$("connect").disabled;
- $("backendSelect").disabled=active;$("nativeLanguage").disabled=active;$("nativePrompt").disabled=active;
+ $("backendSelect").disabled=active;$("nativeLanguage").disabled=active;$("nativePrompt").disabled=active;$("nativeVoiceFile").disabled=active;$("nativeVoiceReset").disabled=active;
  for(const el of document.querySelectorAll("[data-aura-only]"))el.hidden=native();
  for(const el of document.querySelectorAll("[data-native-only]"))el.hidden=!native();
  for(const el of document.querySelectorAll(".model-tag,.chat-model"))el.textContent=backend().label;
@@ -926,6 +928,20 @@ $("nativeLanguage").value=["auto","zh","en"].includes(preference("nativeLanguage
 $("nativePrompt").value=preference("nativePrompt")||"";
 $("nativeLanguage").onchange=()=>preference("nativeLanguage",$("nativeLanguage").value);
 $("nativePrompt").onchange=()=>preference("nativePrompt",$("nativePrompt").value);
+$("nativeVoiceFile").onchange=async()=>{
+ const generation=++nativeVoiceLoad,file=$("nativeVoiceFile").files[0];
+ nativeRefAudio=null;$("nativeVoicePreview").removeAttribute("src");
+ if(!file){$("nativeVoiceStatus").textContent="模型默认音色";return;}
+ try{
+   if(file.size>5*1024*1024)throw Error("参考音频不能超过 5 MiB");
+   const buffer=await file.arrayBuffer(),v=new DataView(buffer);
+   if(buffer.byteLength<44||v.getUint32(0)!==0x52494646||v.getUint32(8)!==0x57415645)throw Error("请选择有效 WAV 文件");
+   const data="data:audio/wav;base64,"+base64(new Uint8Array(buffer));
+   if(generation!==nativeVoiceLoad)return;
+   nativeRefAudio=data;$("nativeVoicePreview").src=data;$("nativeVoiceStatus").textContent=file.name+" · 自定义音色";
+ }catch(err){if(generation!==nativeVoiceLoad)return;$("nativeVoiceFile").value="";$("nativeVoiceStatus").textContent=err.message;}
+};
+$("nativeVoiceReset").onclick=()=>{++nativeVoiceLoad;nativeRefAudio=null;$("nativeVoiceFile").value="";$("nativeVoicePreview").removeAttribute("src");$("nativeVoiceStatus").textContent="模型默认音色";};
 $("backendSelect").onchange=()=>{if(ws||$("connect").disabled){$("backendSelect").value=backendKey;return;}backendKey=$("backendSelect").value;preference("backend",backendKey);syncCamera();syncControls();};
 window.addEventListener("hashchange",showPage);
 showPage();syncControls();
