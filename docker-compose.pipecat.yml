@@ -1,10 +1,8 @@
 services:
   gateway:
-    image: ${PIPECAT_IMAGE:-python:3.12-slim}
+    image: ${PIPECAT_IMAGE:-60.171.108.62:6000/leslie2046/pipecat-gateway:pipecat-v1.18.0-1}
     init: true
     restart: unless-stopped
-    working_dir: /app
-    entrypoint: ["/venv/bin/python", "-m", "uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8094", "--ws-max-size", "1048576"]
     environment:
       PIPECAT_ROUTER_URL: ${PIPECAT_ROUTER_URL:-http://host.docker.internal:8099/v1}
       PIPECAT_ROUTER_API_KEY: ${PIPECAT_ROUTER_API_KEY:-}
@@ -13,9 +11,7 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
-      - ./gateway/pipecat:/app:ro
       - ./deploy/pipecat.yaml:/config/pipecat.yaml:ro
-      - ./cache/pipecat/venv:/venv
     ports:
       - "127.0.0.1:${PIPECAT_PORT:-8094}:8094"
     networks: [default, shared]

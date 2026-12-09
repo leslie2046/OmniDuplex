@@ -15,16 +15,15 @@ guard() {
 case "${1:-}" in
  prepare)
   network; pc config --quiet; pc pull
-  mkdir -p cache/pipecat/venv
-  pc run --rm --no-deps -T --entrypoint sh gateway -c 'python -m venv /venv && /venv/bin/pip install -r /app/requirements.txt && /venv/bin/python -c "from server import app"'
   pc run --rm --no-deps -T -e HF_HUB_OFFLINE=0 --entrypoint python asr -c 'from huggingface_hub import snapshot_download; snapshot_download("Qwen/Qwen3-ASR-1.7B"); snapshot_download("Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice")'
   ;;
+ prepare-gateway) network; pc config --quiet; pc pull gateway ;;
  start) guard; network; pc up -d --no-build --pull never asr tts gateway; pc ps ;;
  gateway-only) network; pc up -d --no-deps --no-build --pull never gateway ;;
  stop) pc stop ;;
  ps) pc ps ;;
  logs) pc logs -f "${2:-gateway}" ;;
- smoke) pc exec -T gateway /venv/bin/python -c 'import httpx; r=httpx.get("http://127.0.0.1:8094/ready",timeout=20); print(r.text); r.raise_for_status()' ;;
+ smoke) pc exec -T gateway python -c 'import httpx; r=httpx.get("http://127.0.0.1:8094/ready",timeout=20); print(r.text); r.raise_for_status()' ;;
  webui-connect)
   network
   ui="$(docker ps -q --filter label=com.docker.compose.project=omniduplex-v2 --filter label=com.docker.compose.service=webui)"
@@ -32,5 +31,5 @@ case "${1:-}" in
   if [ "$(docker inspect -f '{{if index .NetworkSettings.Networks "omniduplex-e2e-shared"}}yes{{end}}' "$ui")" != yes ]; then docker network connect omniduplex-e2e-shared "$ui"; fi
   docker exec "$ui" nginx -t; docker exec "$ui" nginx -s reload
   ;;
- *) echo 'Usage: sh scripts/pipecat.sh {prepare|start|gateway-only|stop|ps|logs|smoke|webui-connect}'; exit 2 ;;
+ *) echo 'Usage: sh scripts/pipecat.sh {prepare|prepare-gateway|start|gateway-only|stop|ps|logs|smoke|webui-connect}'; exit 2 ;;
 esac
