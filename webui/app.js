@@ -154,7 +154,7 @@ function flushAudio(){
  if(includeVideo)visionBuffered=true;
  pending=[];
 }
-function log(direction,event){const copy={...event};if(copy.session?.ref_audio)copy.session={...copy.session,ref_audio:"[reference audio omitted]"};for(const k of ["audio","video_frames","ref_audio"])if(copy[k])copy[k]="[media omitted]";if(/audio\.delta$/.test(copy.type||""))copy.delta="[audio omitted]";const item={time:new Date().toISOString(),direction,...copy};events.push(item);if(events.length>5000)events.shift();if(!$("logsPage").hidden)scheduleLogRender();}
+function log(direction,event){const copy={...event};if(copy.session?.extra_body&&Object.hasOwn(copy.session.extra_body,"cascade_llm_api_key"))copy.session={...copy.session,extra_body:{...copy.session.extra_body,cascade_llm_api_key:"[redacted]"}};if(copy.session?.ref_audio)copy.session={...copy.session,ref_audio:"[reference audio omitted]"};for(const k of ["audio","video_frames","ref_audio"])if(copy[k])copy[k]="[media omitted]";if(/audio\.delta$/.test(copy.type||""))copy.delta="[audio omitted]";const item={time:new Date().toISOString(),direction,...copy};events.push(item);if(events.length>5000)events.shift();if(!$("logsPage").hidden)scheduleLogRender();}
 function send(event,record=true){if(ws?.readyState!==WebSocket.OPEN)return false;ws.send(JSON.stringify(event));if(record)log("out",event);return true;}
 let chatTurns=[], chatResponses=new Map(), chatInputs=new Map(), chatActive=null;
 function chatScroll(){const el=$("conversation");el.scrollTop=el.scrollHeight;}
@@ -559,7 +559,7 @@ async function connect(){
      sessionUpdateId="session_"+crypto.randomUUID();
      if(native()){send({type:"session.update",event_id:sessionUpdateId,session:nativeSession({language:$("nativeLanguage").value,instructions:$("nativePrompt").value,refAudio:nativeRefAudio})});return;}
      const instructions=sessionPrompt();
-     if(cascade()){send({type:"session.update",event_id:sessionUpdateId,session:{model:backend().model,instructions,modalities:$("outputMode").value==="text"?["text"]:["audio","text"],...thinkerSettings(),tools:toolCatalog,extra_body:{cascade_llm_model:$("cascadeLlm").value.trim(),smart_turn_enabled:$("cascadeSmart").checked,response_judge_enabled:$("cascadeJudge").checked,interruption_mode:$("cascadeInterruption").value,tts_speaker:$("speaker").value,tts_language:$("language").value,tts_instruct:$("ttsInstruct").value.trim()}}});return;}
+     if(cascade()){send({type:"session.update",event_id:sessionUpdateId,session:{model:backend().model,instructions,modalities:$("outputMode").value==="text"?["text"]:["audio","text"],...thinkerSettings(),tools:toolCatalog,extra_body:{cascade_llm_model:$("cascadeLlm").value.trim(),cascade_llm_base_url:$("cascadeLlmBaseUrl").value.trim(),cascade_llm_api_key:$("cascadeLlmApiKey").value.trim(),smart_turn_enabled:$("cascadeSmart").checked,response_judge_enabled:$("cascadeJudge").checked,interruption_mode:$("cascadeInterruption").value,tts_speaker:$("speaker").value,tts_language:$("language").value,tts_instruct:$("ttsInstruct").value.trim()}}});return;}
      send({type:"session.update",event_id:sessionUpdateId,session:{
        model:backend().model,
        modalities:$("outputMode").value==="text"?["text"]:["text","audio"],
@@ -955,7 +955,7 @@ function syncBackendControls(){
  for(const el of document.querySelectorAll("[data-native-only]"))el.hidden=!native();
  for(const el of document.querySelectorAll("[data-cascade-only]"))el.hidden=!cascade();
  for(const el of document.querySelectorAll("[data-cascade-unsupported]"))el.hidden=cascade()||native();
- for(const id of ["cascadeLlm","cascadeSmart","cascadeJudge","cascadeInterruption"])$(id).disabled=active;
+ for(const id of ["cascadeLlm","cascadeLlmBaseUrl","cascadeLlmApiKey","cascadeSmart","cascadeJudge","cascadeInterruption"])$(id).disabled=active;
  // Native incremental Qwen3-TTS currently supports explicit Chinese/English.
  for(const option of $("language").options)option.disabled=cascade()&&!["Chinese","English"].includes(option.value);
  if(cascade()&&!["Chinese","English"].includes($("language").value))$("language").value="Chinese";
@@ -990,6 +990,9 @@ function showPage(){
 }
 $("backendSelect").value=backendKey;
 $("cascadeLlm").value=preference("cascadeLlm")||"";
+$("cascadeLlmBaseUrl").value=preference("cascadeLlmBaseUrl")||"";
+$("cascadeLlmBaseUrl").onchange=()=>preference("cascadeLlmBaseUrl",$("cascadeLlmBaseUrl").value);
+$("cascadeLlmApiKey").value="";
 $("cascadePrompt").value=preference("cascadePrompt")||DEFAULT_CASCADE_PROMPT;
 $("cascadePrompt").onchange=()=>preference("cascadePrompt",$("cascadePrompt").value);
 $("cascadeSmart").checked=preference("cascadeSmart")!=="false";

@@ -1,11 +1,12 @@
 services:
   gateway:
-    image: ${PIPECAT_IMAGE:-60.171.108.62:6000/leslie2046/pipecat-gateway:pipecat-v1.18.0-6}
+    image: ${PIPECAT_IMAGE:-60.171.108.62:6000/leslie2046/pipecat-gateway:pipecat-v1.18.0-7}
     init: true
     restart: unless-stopped
     environment:
       PIPECAT_ROUTER_URL: ${PIPECAT_ROUTER_URL:-http://host.docker.internal:8099/v1}
       PIPECAT_ROUTER_API_KEY: ${PIPECAT_ROUTER_API_KEY:-}
+      PIPECAT_LLM_ALLOWED_BASE_URLS: ${PIPECAT_LLM_ALLOWED_BASE_URLS:-}
       PIPECAT_ASR_URL: ${PIPECAT_ASR_URL:-http://asr:8095/v1}
       PIPECAT_TTS_URL: ${PIPECAT_TTS_URL:-http://tts:8096/v1}
       PIPECAT_TTS_DEBUG: ${PIPECAT_TTS_DEBUG:-0}
