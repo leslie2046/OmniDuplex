@@ -8,6 +8,8 @@ services:
       PIPECAT_ROUTER_API_KEY: ${PIPECAT_ROUTER_API_KEY:-}
       PIPECAT_ASR_URL: ${PIPECAT_ASR_URL:-http://asr:8095/v1}
       PIPECAT_TTS_URL: ${PIPECAT_TTS_URL:-http://tts:8096/v1}
+      PIPECAT_TTS_DEBUG: ${PIPECAT_TTS_DEBUG:-0}
+      PIPECAT_TTS_DEBUG_DIR: ${PIPECAT_TTS_DEBUG_DIR:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
