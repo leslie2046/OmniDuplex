@@ -1,0 +1,28 @@
+# Copy this file to <alias>.conf and edit the alias and trusted upstream.
+# Example browser config: {"url":"https://mcp.example.com/mcp","proxy":"example","allowedTools":[]}
+# Require access authentication on the external WebUI reverse proxy.
+# Do not set proxy_pass from request headers or query parameters.
+location ^~ /mcp-proxy/example/ {
+  # The trailing slash replaces /mcp-proxy/example/ with /.
+  proxy_pass https://mcp.example.com/;
+  proxy_http_version 1.1;
+  proxy_ssl_server_name on;
+  proxy_ssl_verify on;
+  proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+  proxy_set_header Host mcp.example.com;
+  proxy_set_header Connection "";
+  proxy_set_header Cookie "";
+  proxy_set_header Origin "";
+  proxy_set_header Referer "";
+  proxy_set_header X-Forwarded-For "";
+  proxy_set_header X-Real-IP "";
+  proxy_hide_header Set-Cookie;
+  proxy_hide_header Location;
+  proxy_buffering off;
+  proxy_request_buffering off;
+  proxy_cache off;
+  proxy_read_timeout 3600s;
+  proxy_send_timeout 60s;
+  client_max_body_size 1m;
+  limit_except GET POST DELETE { deny all; }
+}

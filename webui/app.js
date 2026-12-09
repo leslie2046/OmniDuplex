@@ -4,7 +4,7 @@ import { buildSessionPrompt, buildCascadePrompt, DEFAULT_CASCADE_PROMPT } from "
 import { ResponseAudioQueue } from "./response-audio-queue.js";
 import {visionEligible} from "./vision-gate.js?v=2";
 import {ToolLoop} from "./tool-loop.js?v=timeout1";
-import {ClientRegistry} from "./client-tools.js?v=sse1";
+import {ClientRegistry} from "./client-tools.js?v=proxy1";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map();
 import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock} from "./backend-adapter.js?v=5";
