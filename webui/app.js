@@ -74,7 +74,7 @@ function finishVision(id, status){
 function sessionPrompt(){
  if(cascade())return buildCascadePrompt({
    instructions:$("cascadePrompt").value,
-   lengthPreference:generationLengthPrompt($("thinkerLength").value),
+   lengthPreference:generationLengthPrompt($("cascadeLength").value),
    toolsEnabled:toolCatalog.length>0,
  });
  return buildSessionPrompt({
@@ -559,7 +559,7 @@ async function connect(){
      sessionUpdateId="session_"+crypto.randomUUID();
      if(native()){send({type:"session.update",event_id:sessionUpdateId,session:nativeSession({language:$("nativeLanguage").value,instructions:$("nativePrompt").value,refAudio:nativeRefAudio})});return;}
      const instructions=sessionPrompt();
-     if(cascade()){send({type:"session.update",event_id:sessionUpdateId,session:{model:backend().model,instructions,modalities:$("outputMode").value==="text"?["text"]:["audio","text"],...thinkerSettings(),tools:toolCatalog,extra_body:{cascade_llm_model:$("cascadeLlm").value.trim(),cascade_llm_base_url:$("cascadeLlmBaseUrl").value.trim(),cascade_llm_api_key:$("cascadeLlmApiKey").value.trim(),smart_turn_enabled:$("cascadeSmart").checked,response_judge_enabled:$("cascadeJudge").checked,interruption_mode:$("cascadeInterruption").value,tts_speaker:$("speaker").value,tts_language:$("language").value,tts_instruct:$("ttsInstruct").value.trim()}}});return;}
+     if(cascade()){let sampling;try{sampling=cascadeSamplingSettings();}catch(err){say(err.message);disconnect();return;}send({type:"session.update",event_id:sessionUpdateId,session:{model:backend().model,instructions,modalities:$("outputMode").value==="text"?["text"]:["audio","text"],tools:toolCatalog,extra_body:{...sampling,cascade_llm_model:$("cascadeLlm").value.trim(),cascade_llm_base_url:$("cascadeLlmBaseUrl").value.trim(),cascade_llm_api_key:$("cascadeLlmApiKey").value.trim(),smart_turn_enabled:$("cascadeSmart").checked,response_judge_enabled:$("cascadeJudge").checked,interruption_mode:$("cascadeInterruption").value,tts_speaker:$("speaker").value,tts_language:$("language").value,tts_instruct:$("ttsInstruct").value.trim()}}});return;}
      send({type:"session.update",event_id:sessionUpdateId,session:{
        model:backend().model,
        modalities:$("outputMode").value==="text"?["text"]:["text","audio"],
@@ -740,6 +740,49 @@ updateTtsStyle();
 
 const lengthPrompts={short:"默认简洁回答，但用户指定字数或要求详细时必须尽可能满足。",auto:"回答长度遵循用户要求；明确指定字数、段落或详细程度时尽可能满足，不擅自缩短。讲故事应有背景、人物、情节发展、冲突、高潮和结局；长篇任务不要过早结束。简单问题简洁回答。",detail:"默认充分展开解释，提供具体细节和例子；明确指定字数时尽可能满足。",long:"默认采用长篇完整回答，故事包含完整情节和结局，详细问题充分展开；仍遵循用户明确要求。"};
 function generationLengthPrompt(mode){return lengthPrompts[mode]||lengthPrompts.auto;}
+function cascadeProtocol(){
+ const mode=$("cascadeLlmProtocol").value;
+ return mode==="auto"?($("cascadeLlmBaseUrl").value.trim()?"standard":"vllm"):mode;
+}
+function cascadeSamplingSettings(){
+ const protocol=cascadeProtocol(), params={};
+ for(const row of document.querySelectorAll("[data-llm-param]")){
+   const key=row.dataset.llmParam, mode=row.dataset.llmMode;
+   if(mode!=="standard"&&mode!==(protocol==="vllm"?"vllm":"reasoning"))continue;
+   if(!$("llmOn_"+key).checked)continue;
+   const input=$("llmVal_"+key);
+   if(!input.validity.valid||input.value.trim()===""||(key==="top_k"&&Number(input.value)===0))throw new Error("无效的主 LLM 参数："+key);
+   params[key]=key==="enable_thinking"?input.value==="true":key==="reasoning_effort"?input.value:Number(input.value);
+ }
+ return {cascade_llm_params:params,cascade_llm_extensions:protocol};
+}
+function syncCascadeSampling(active){
+ const protocol=cascadeProtocol();
+ for(const row of document.querySelectorAll("[data-llm-param]")){
+   const key=row.dataset.llmParam,mode=row.dataset.llmMode;
+   row.hidden=mode!=="standard"&&mode!==(protocol==="vllm"?"vllm":"reasoning");
+   $("llmOn_"+key).disabled=active;
+   $("llmVal_"+key).disabled=active||!$("llmOn_"+key).checked;
+ }
+ for(const id of ["cascadeLlmProtocol","cascadeLength","cascadeSamplingReset"])$(id).disabled=active;
+}
+function initCascadeSampling(){
+ const ids=["cascadeLlmProtocol","cascadeLength",...Array.from(document.querySelectorAll("[data-llm-param]")).flatMap(row=>["llmOn_"+row.dataset.llmParam,"llmVal_"+row.dataset.llmParam])];
+ const defaults=Object.fromEntries(ids.map(id=>[id,$(id).type==="checkbox"?$(id).checked:$(id).value]));
+ for(const id of ids){
+   const el=$(id),saved=preference(id);
+   if(saved!==null){
+     if(el.type==="checkbox")el.checked=saved==="true";
+     else if(el.tagName==="SELECT"){if([...el.options].some(o=>o.value===saved))el.value=saved;}
+     else{el.value=saved;if(!el.validity.valid||el.value==="")el.value=defaults[id];}
+   }
+   el.onchange=()=>{preference(id,el.type==="checkbox"?String(el.checked):el.value);syncCascadeSampling(Boolean(ws));};
+ }
+ $("cascadeSamplingReset").onclick=()=>{
+   for(const id of ids){const el=$(id);if(el.type==="checkbox")el.checked=defaults[id];else el.value=defaults[id];preference(id,String(defaults[id]));}
+   syncCascadeSampling(Boolean(ws));
+ };
+}
 function thinkerSettings(){return {max_response_output_tokens:Number($("thinkerMaxTokens").value),temperature:Number($("thinkerTemperature").value)};}
 function updateThinkerSettings(save=false){
  const p=thinkerSettings();
@@ -956,6 +999,7 @@ function syncBackendControls(){
  for(const el of document.querySelectorAll("[data-cascade-only]"))el.hidden=!cascade();
  for(const el of document.querySelectorAll("[data-cascade-unsupported]"))el.hidden=cascade()||native();
  for(const id of ["cascadeLlm","cascadeLlmBaseUrl","cascadeLlmApiKey","cascadeSmart","cascadeJudge","cascadeInterruption"])$(id).disabled=active;
+ syncCascadeSampling(active);
  // Native incremental Qwen3-TTS currently supports explicit Chinese/English.
  for(const option of $("language").options)option.disabled=cascade()&&!["Chinese","English"].includes(option.value);
  if(cascade()&&!["Chinese","English"].includes($("language").value))$("language").value="Chinese";
@@ -991,7 +1035,8 @@ function showPage(){
 $("backendSelect").value=backendKey;
 $("cascadeLlm").value=preference("cascadeLlm")||"";
 $("cascadeLlmBaseUrl").value=preference("cascadeLlmBaseUrl")||"";
-$("cascadeLlmBaseUrl").onchange=()=>preference("cascadeLlmBaseUrl",$("cascadeLlmBaseUrl").value);
+$("cascadeLlmBaseUrl").onchange=()=>{preference("cascadeLlmBaseUrl",$("cascadeLlmBaseUrl").value);syncCascadeSampling(Boolean(ws));};
+initCascadeSampling();
 $("cascadeLlmApiKey").value="";
 $("cascadePrompt").value=preference("cascadePrompt")||DEFAULT_CASCADE_PROMPT;
 $("cascadePrompt").onchange=()=>preference("cascadePrompt",$("cascadePrompt").value);
