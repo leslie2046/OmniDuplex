@@ -6,7 +6,7 @@ import { buildSessionPrompt, buildCascadePrompt, DEFAULT_CASCADE_PROMPT } from "
 import { ResponseAudioQueue } from "./response-audio-queue.js";
 import {visionEligible} from "./vision-gate.js?v=2";
 import {ToolLoop} from "./tool-loop.js?v=timeout2";
-import {ClientRegistry} from "./client-tools.js?v=proxy2";
+import {ClientRegistry} from "./client-tools.js?v=proxy3";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map();
 import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock} from "./backend-adapter.js?v=5";
@@ -226,7 +226,7 @@ function renderTurnLatency(turn){
    const playbackRows=first?[chatNode("div","","首播缓冲： "+showPlayback(first.initial_buffer_ms)+" · 等待 "+showPlayback(first.initial_wait_ms)),chatNode("div","","欠载： "+stats.reduce((n,s)=>n+s.underrun_count,0)+" 次 · "+showPlayback(stats.reduce((n,s)=>n+s.underrun_ms,0))),chatNode("div","","音频包间隔 P95（各响应最大值）： "+showPlayback(Math.max(...stats.map(s=>s.chunk_interval_p95_ms??-1))))]:[];
    function showPlayback(v){return Number.isFinite(v)&&v>=0?Math.round(v)+" ms":"—";}
    const show=v=>Number.isFinite(v)?Math.round(v)+" ms":"—";
-   const rows=[["轮次结束等待（含 Smart Turn）",stages.endpoint_ms],["Smart Turn 计算",stages.smart_turn_ms],["ASR",stages.asr_ms],["Response Judge",stages.response_judge],["LLM 首文本",stages.llm_ttft],["TTS 首包",stages.tts_first_audio]];
+   const rows=[["轮次结束等待（含 Smart Turn）",stages.endpoint_ms],["Smart Turn 计算",stages.smart_turn_ms],["ASR",stages.asr_ms],["Response Judge",stages.response_judge],["LLM 首文本",stages.llm_ttft],["TTS 首包",stages.tts_first_audio]];if(Number.isFinite(stages.direct_tool_answer))rows.push(["工具直接回答（跳过二次 LLM）",stages.direct_tool_answer]);
    if(turn.typed){l.timingBody.replaceChildren(chatNode("div","","文字输入：跳过 VAD / Smart Turn / ASR / Response Judge"),...rows.slice(4).map(([name,v])=>chatNode("div","",name+"： "+show(v))),chatNode("div","","预计首音播放： "+format(l.playAt)),...playbackRows);return;}
    const reasons={smart_turn:"Smart Turn 判定完成",vad:"VAD 结束",silence_timeout:"静音超时兜底",max_duration:"最大轮次时长"};
    const probability=Number.isFinite(stages.smart_turn_probability)?(stages.smart_turn_probability*100).toFixed(1)+"%":"—";
@@ -373,7 +373,7 @@ function receive(e){
  log("in",e);const t=e.type||"";
  if(cascade()&&t==="cascade.metric"){
    const turn=(e.item_id&&chatInputs.get(e.item_id))||(e.response_id&&chatResponses.get(e.response_id));
-   if(turn&&["response_judge","llm_ttft","tts_first_audio"].includes(e.stage)&&Number.isFinite(e.elapsed_ms)&&turn.latency.stages[e.stage]===undefined){
+   if(turn&&["response_judge","llm_ttft","tts_first_audio","direct_tool_answer"].includes(e.stage)&&Number.isFinite(e.elapsed_ms)&&turn.latency.stages[e.stage]===undefined){
      turn.latency.stages[e.stage]=e.elapsed_ms;
      renderTurnLatency(turn);
    }
@@ -580,7 +580,7 @@ async function connect(){
      sessionUpdateId="session_"+crypto.randomUUID();
      if(native()){send({type:"session.update",event_id:sessionUpdateId,session:nativeSession({language:$("nativeLanguage").value,instructions:$("nativePrompt").value,refAudio:nativeRefAudio})});return;}
      const instructions=sessionPrompt();
-     if(cascade()){let sampling;try{sampling={...cascadeSamplingSettings(),cascade_judge_config:judgeSettings(),...(activeToolTimeout!==null?{cascade_tool_timeout_s:activeToolTimeout}:{})};}catch(err){say(err.message);disconnect();return;}send({type:"session.update",event_id:sessionUpdateId,session:{model:backend().model,instructions,modalities:$("outputMode").value==="text"?["text"]:["audio","text"],tools:toolCatalog,extra_body:{...sampling,cascade_llm_model:$("cascadeLlm").value.trim(),cascade_llm_base_url:$("cascadeLlmBaseUrl").value.trim(),cascade_llm_api_key:$("cascadeLlmApiKey").value.trim(),smart_turn_enabled:$("cascadeSmart").checked,response_judge_enabled:$("cascadeJudge").checked,interruption_mode:$("cascadeInterruption").value,tts_speaker:$("speaker").value,tts_language:$("language").value,tts_instruct:$("ttsInstruct").value.trim()}}});return;}
+     if(cascade()){let sampling;try{sampling={...cascadeSamplingSettings(),cascade_judge_config:judgeSettings(),cascade_direct_answer_tools:[...registry.routes.values()].filter(r=>r.directAnswer).map(r=>r.spec.name),...(activeToolTimeout!==null?{cascade_tool_timeout_s:activeToolTimeout}:{})};}catch(err){say(err.message);disconnect();return;}send({type:"session.update",event_id:sessionUpdateId,session:{model:backend().model,instructions,modalities:$("outputMode").value==="text"?["text"]:["audio","text"],tools:toolCatalog,extra_body:{...sampling,cascade_llm_model:$("cascadeLlm").value.trim(),cascade_llm_base_url:$("cascadeLlmBaseUrl").value.trim(),cascade_llm_api_key:$("cascadeLlmApiKey").value.trim(),smart_turn_enabled:$("cascadeSmart").checked,response_judge_enabled:$("cascadeJudge").checked,interruption_mode:$("cascadeInterruption").value,tts_speaker:$("speaker").value,tts_language:$("language").value,tts_instruct:$("ttsInstruct").value.trim()}}});return;}
      send({type:"session.update",event_id:sessionUpdateId,session:{
        model:backend().model,
        modalities:$("outputMode").value==="text"?["text"]:["text","audio"],
