@@ -24,3 +24,15 @@ export function buildSessionPrompt({ instructions, lengthPreference, toolsEnable
   }
   return paragraphs.filter(Boolean).join("\n\n");
 }
+
+export const DEFAULT_CASCADE_PROMPT = "你是一个自然、友善的中文语音助手。简单问题简洁回答，复杂任务充分回答，不确定用户意思时简短询问。";
+
+export function buildCascadePrompt({ instructions, lengthPreference, toolsEnabled }) {
+  const paragraphs = [
+    instructions.trim() || DEFAULT_CASCADE_PROMPT,
+    "优先回应用户当前的请求，结合对话历史理解上下文。使用自然、适合口语播报的语言，直接提供实际回答。",
+    lengthPreference,
+  ];
+  if (toolsEnabled) paragraphs.push("需要实时数据、精确计算或外部知识时，按需调用已提供的工具，并根据工具结果回答。");
+  return paragraphs.filter(Boolean).join("\n\n");
+}

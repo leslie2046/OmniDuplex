@@ -1,6 +1,6 @@
 import { requiresVideoInput, videoFields } from "./audio-input.js";
 import { interruptionConfig } from "./interruption-config.js?v=5";
-import { buildSessionPrompt } from "./session-prompt.js";
+import { buildSessionPrompt, buildCascadePrompt, DEFAULT_CASCADE_PROMPT } from "./session-prompt.js?v=2";
 import { ResponseAudioQueue } from "./response-audio-queue.js";
 import {visionEligible} from "./vision-gate.js?v=2";
 import {ToolLoop} from "./tool-loop.js?v=timeout1";
@@ -72,6 +72,11 @@ function finishVision(id, status){
  log("local",{type:"vision.result",response_id:id,status,silent:v.silent,responded:v.responded});
 }
 function sessionPrompt(){
+ if(cascade())return buildCascadePrompt({
+   instructions:$("cascadePrompt").value,
+   lengthPreference:generationLengthPrompt($("thinkerLength").value),
+   toolsEnabled:toolCatalog.length>0,
+ });
  return buildSessionPrompt({
    instructions:$("prompt").value,
    lengthPreference:generationLengthPrompt($("thinkerLength").value),
@@ -899,7 +904,7 @@ const settingsPanes=[...document.querySelectorAll("[data-settings-pane]")];
 
 function syncBackendControls(){
  const active=Boolean(ws)||$("connect").disabled;
- $("backendSelect").disabled=active;$("nativeLanguage").disabled=active;$("nativePrompt").disabled=active;$("nativeVoiceFile").disabled=active;$("nativeVoiceReset").disabled=active;
+ $("backendSelect").disabled=active;$("nativeLanguage").disabled=active;$("nativePrompt").disabled=active;$("cascadePrompt").disabled=active;$("nativeVoiceFile").disabled=active;$("nativeVoiceReset").disabled=active;
  for(const el of document.querySelectorAll("[data-aura-only]"))el.hidden=native();
  for(const el of document.querySelectorAll("[data-native-only]"))el.hidden=!native();
  for(const el of document.querySelectorAll("[data-cascade-only]"))el.hidden=!cascade();
@@ -936,6 +941,8 @@ function showPage(){
 }
 $("backendSelect").value=backendKey;
 $("cascadeLlm").value=preference("cascadeLlm")||"";
+$("cascadePrompt").value=preference("cascadePrompt")||DEFAULT_CASCADE_PROMPT;
+$("cascadePrompt").onchange=()=>preference("cascadePrompt",$("cascadePrompt").value);
 $("cascadeSmart").checked=preference("cascadeSmart")!=="false";
 $("cascadeJudge").checked=preference("cascadeJudge")!=="false";
 $("cascadeInterruption").value=["instant","semantic","disabled"].includes(preference("cascadeInterruption"))?preference("cascadeInterruption"):"semantic";
