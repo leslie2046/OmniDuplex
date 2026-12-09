@@ -1,5 +1,6 @@
 export const backends={
  aura:{model:"aurateam/AURA_2",label:"AURA 2.0 · Qwen3.5",name:"AURA",path:"/v1/realtime"},
+ nativecascade:{model:"Qwen/Qwen3-ASR-1.7B",label:"Cascade · Native experimental",name:"Cascade",path:"/v1/realtime"},
  pipecat:{model:"pipecat-cascade",label:"Pipecat · Cascade",name:"Pipecat",path:"/cascade/v1/realtime"},
  minicpm:{model:"openbmb/MiniCPM-o-4_5",label:"MiniCPM-o 4.5 · Native Duplex",name:"MiniCPM",path:"/e2e/v1/realtime"},
 };
@@ -11,7 +12,7 @@ export function backendSocketUrl(key,origin){
  url.searchParams.set("model",profile.model);
  // Suppress server-side default session creation. Instructions and reference
  // audio are immutable once the native session is opened.
- if(key==="minicpm")url.searchParams.set("autostart","0");
+ if(key==="minicpm"||key==="nativecascade")url.searchParams.set("autostart","0");
  return url.href;
 }
 export function nativeSession({language="auto",instructions="",refAudio=null}={}){
@@ -32,4 +33,8 @@ export class NativeLatencyClock {
  }
  serverEnd(at){this.end={at,source:"server"};}
  take(at){const end=this.end;this.reset();return end&&at>=end.at&&at-end.at<=15000?end:null;}
+}
+
+export function nativeCascadeSession({model=backends.nativecascade.model,instructions="",speaker="Vivian",language="Chinese",instruct=""}={}){
+ return {model,instructions:instructions.trim()||"你是一个自然、简洁的中文语音助手。",modalities:["text","audio"],input_audio_format:"pcm16",output_audio_format:"pcm16",sample_rate_hz:16000,audio:{input:{sample_rate_hz:16000},output:{sample_rate_hz:24000}},turn_detection:{type:"semantic_vad",eagerness:"auto",create_response:true,interrupt_response:true},overlap_policy:"barge_in_on_speech",extra_body:{auto_response:false,tts_task_type:"CustomVoice",tts_speaker:speaker,tts_language:language,tts_instruct:instruct}};
 }

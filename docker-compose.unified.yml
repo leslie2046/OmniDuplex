@@ -38,5 +38,6 @@ services:
     volumes:
       - ./webui:/usr/share/nginx/html:ro
       - ./deploy/native/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./deploy/native/${OMNI_PROFILE:-minicpmo}.json:/etc/nginx/native-profile.json:ro
     depends_on:
       - omni

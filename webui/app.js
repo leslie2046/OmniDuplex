@@ -9,10 +9,14 @@ import {ToolLoop} from "./tool-loop.js?v=timeout2";
 import {ClientRegistry} from "./client-tools.js?v=proxy2";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map();
-import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock} from "./backend-adapter.js?v=5";
-let backendKey=["minicpm","pipecat"].includes(preference("backend"))?preference("backend"):"aura";
+import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession} from "./backend-adapter.js?v=6";
+let deployment=null;
+try{const r=await fetch("/native-profile.json",{cache:"no-store"});if(r.ok&&(r.headers.get("content-type")||"").includes("application/json")){const p=await r.json();if(["minicpm","nativecascade"].includes(p.backend)&&p.model)deployment=p;}}catch{}
+let backendKey=deployment?.backend||(["minicpm","pipecat"].includes(preference("backend"))?preference("backend"):"aura");
+const nativeCascade=()=>backendKey==="nativecascade";
+if(deployment){backends[backendKey]={...backends[backendKey],model:deployment.model};}
 const cascade=()=>backendKey==="pipecat";
-const native=()=>backendKey==="minicpm";
+const native=()=>backendKey==="minicpm"||nativeCascade();
 const backend=()=>backends[backendKey];
 let heartbeat=null,nativeRefAudio=null,nativeVoiceLoad=0;
 const nativeClock=new NativeLatencyClock();
@@ -580,6 +584,7 @@ async function connect(){
    socket.onopen=()=>{
      
      sessionUpdateId="session_"+crypto.randomUUID();
+     if(nativeCascade()){send({type:"session.update",event_id:sessionUpdateId,session:nativeCascadeSession({model:backend().model,instructions:$("nativePrompt").value})});return;}
      if(native()){send({type:"session.update",event_id:sessionUpdateId,session:nativeSession({language:$("nativeLanguage").value,instructions:$("nativePrompt").value,refAudio:nativeRefAudio})});return;}
      const instructions=sessionPrompt();
      if(cascade()){let sampling;try{sampling={...cascadeSamplingSettings(),cascade_judge_config:judgeSettings(),...contextSettings(),...(activeToolTimeout!==null?{cascade_tool_timeout_s:activeToolTimeout}:{})};}catch(err){say(err.message);disconnect();return;}send({type:"session.update",event_id:sessionUpdateId,session:{model:backend().model,instructions,modalities:$("outputMode").value==="text"?["text"]:["audio","text"],tools:toolCatalog,extra_body:{...sampling,cascade_llm_model:$("cascadeLlm").value.trim(),cascade_llm_base_url:$("cascadeLlmBaseUrl").value.trim(),cascade_llm_api_key:$("cascadeLlmApiKey").value.trim(),smart_turn_enabled:$("cascadeSmart").checked,response_judge_enabled:$("cascadeJudge").checked,interruption_mode:$("cascadeInterruption").value,tts_speaker:$("speaker").value,tts_language:$("language").value,tts_instruct:$("ttsInstruct").value.trim()}}});return;}
@@ -1036,7 +1041,7 @@ const settingsPanes=[...document.querySelectorAll("[data-settings-pane]")];
 
 function syncBackendControls(){
  const active=Boolean(ws)||$("connect").disabled;
- $("backendSelect").disabled=active;$("nativeLanguage").disabled=active;$("nativePrompt").disabled=active;$("cascadePrompt").disabled=active;$("nativeVoiceFile").disabled=active;$("nativeVoiceReset").disabled=active;
+ $("backendSelect").disabled=active||Boolean(deployment);$("nativeLanguage").disabled=active;$("nativePrompt").disabled=active;$("cascadePrompt").disabled=active;$("nativeVoiceFile").disabled=active;$("nativeVoiceReset").disabled=active;
  for(const el of document.querySelectorAll("[data-aura-only]"))el.hidden=native();
  for(const el of document.querySelectorAll("[data-native-only]"))el.hidden=!native();
  for(const el of document.querySelectorAll("[data-cascade-only]"))el.hidden=!cascade();
@@ -1047,11 +1052,12 @@ function syncBackendControls(){
  // Native incremental Qwen3-TTS currently supports explicit Chinese/English.
  for(const option of $("language").options)option.disabled=cascade()&&!["Chinese","English"].includes(option.value);
  if(cascade()&&!["Chinese","English"].includes($("language").value))$("language").value="Chinese";
- $("camera").hidden=cascade();
+ $("camera").hidden=cascade()||nativeCascade();
+ for(const el of document.querySelectorAll("[data-minicpm-only]"))el.hidden=backendKey!=="minicpm";
  for(const el of document.querySelectorAll(".model-tag,.chat-model"))el.textContent=backend().label;
  $("textInput").disabled=native();$("textMode").disabled=native();
  $("textInput").placeholder=native()?"MiniCPM 原生会话仅支持音频/视频输入":"输入消息，Enter 发送，Shift+Enter 换行";
- $("nativeCapabilities").textContent=sessionCapabilities?`原生轮次：${sessionCapabilities.supports_model_native_turn_policy?"支持":"不支持"} · 音频周期 ${sessionCapabilities.chunk_period_ms??"?"} ms · 工具 ${sessionCapabilities.max_tools??0}`:"连接后读取服务端能力；默认原生聆听/回复，连续音频输入。";
+ $("nativeCapabilities").textContent=nativeCascade()?"实验性原生 Cascade · 官方 Smart Turn · Judge 尚未接入":sessionCapabilities?`原生轮次：${sessionCapabilities.supports_model_native_turn_policy?"支持":"不支持"} · 音频周期 ${sessionCapabilities.chunk_period_ms??"?"} ms · 工具 ${sessionCapabilities.max_tools??0}`:"连接后读取服务端能力；默认原生聆听/回复，连续音频输入。";
 }
 function showPage(){
  const [route,section]=location.hash.slice(1).split("/");
@@ -1078,6 +1084,7 @@ function showPage(){
  if(page==="logs")renderEvents();
  window.scrollTo(0,0);
 }
+if(deployment){const select=$("backendSelect");select.replaceChildren(new Option(backends[backendKey].label,backendKey));}
 $("backendSelect").value=backendKey;
 $("cascadeInputMode").value=preference("cascadeInputMode")==="text"?"text":"both";
 $("cascadeInputMode").onchange=()=>{preference("cascadeInputMode",$("cascadeInputMode").value);syncCamera();syncTextControls();};

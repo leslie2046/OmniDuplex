@@ -28,6 +28,7 @@ case "${1:-}" in
     compose config --quiet
     compose up -d --no-build
     ;;
+  check) compose run --rm --no-deps --entrypoint python omni -m omniduplex_native.check ;;
   pull) compose pull ;;
   stop) compose down ;;
   ps) compose ps ;;

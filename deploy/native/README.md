@@ -9,3 +9,5 @@ Build on build host: copy .env.unified.example to .env.unified; PUSH=1 sh script
 Inference host: copy the env file, set OMNI_IMAGE, sh scripts/unified.sh pull, then sh scripts/unified.sh start minicpmo. Stop legacy GPU workloads first. WebUI port defaults to 18081 to avoid collisions. Select MiniCPM-o in the shared WebUI. No legacy MCP relay in this deployment.
 
 Cascade is for integration work only. Set OMNI_EXPERIMENTAL_CASCADE=1 in .env.unified before starting. Official Smart Turn is a runtime/session policy, not a custom gateway. Capability negotiation, stage model loading, data plane, context, Smart Turn and actual audio output all require GPU smoke tests. FC/ReAct, external LLM and dynamic MCP are not claimed supported by the candidate.
+
+The unified WebUI reads `/native-profile.json` from Nginx and locks selection to the deployed model. The experimental cascade currently exposes only voice interaction and prompt settings; its judge and tool integration are not implemented. Run `sh scripts/unified.sh check` inside the deployment environment before starting Cascade.
