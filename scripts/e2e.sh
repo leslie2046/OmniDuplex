@@ -69,6 +69,7 @@ body = json.dumps({
     "model": "openbmb/MiniCPM-o-4_5",
     "messages": [{"role": "user", "content": "Reply with one short Chinese greeting."}],
     "modalities": ["text"],
+    "chat_template_kwargs": {"enable_thinking": False},
 }).encode()
 req = urllib.request.Request(
     base + "/v1/chat/completions",
@@ -85,24 +86,25 @@ PY
   realtime-check)
     e2e exec -T minicpm python - <<'PY'
 import asyncio
-import json
-import websockets
+from vllm_omni.clients.duplex import DuplexClient
+from vllm_omni.clients.minicpmo_4_5 import create_duplex_session_config
 
 async def main():
-    uri = "ws://127.0.0.1:8093/v1/realtime?duplex=1"
-    async with websockets.connect(uri, open_timeout=30, max_size=None) as ws:
-        for _ in range(10):
-            event = json.loads(await asyncio.wait_for(ws.recv(), timeout=30))
-            kind = event.get("type")
-            if kind == "error":
-                raise RuntimeError(str(event))
-            if kind == "session.created":
-                session = event.get("session") or {}
-                if "capabilities" not in session:
-                    raise RuntimeError("Missing duplex session.capabilities; wrong backend?")
-                print("Native duplex session OK; capabilities:", session["capabilities"])
-                return
-        raise RuntimeError("Did not receive session.created")
+    config = create_duplex_session_config()
+    async with DuplexClient(
+        "ws://127.0.0.1:8093/v1/realtime?duplex=1",
+        model="openbmb/MiniCPM-o-4_5",
+        config=config,
+        handshake_timeout_s=60,
+    ) as client:
+        capabilities = client.session_info.get("capabilities")
+        if not isinstance(capabilities, dict):
+            raise RuntimeError("Missing duplex session capabilities")
+        if capabilities.get("implementation_level") != "model_native_duplex":
+            raise RuntimeError(f"Unexpected duplex implementation: {capabilities}")
+        print("Native duplex session OK:", client.session_id)
+        print("Capabilities:", capabilities)
+    print("Realtime session closed OK")
 
 asyncio.run(main())
 PY
