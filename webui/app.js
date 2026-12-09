@@ -7,12 +7,11 @@ import {ToolLoop} from "./tool-loop.js?v=timeout1";
 import {ClientRegistry} from "./client-tools.js?v=sse1";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map();
-import {backends,nativeSession,nativeFrameBoundary} from "./backend-adapter.js";
+import {backends,nativeSession,nativeFrameBoundary} from "./backend-adapter.js?v=2";
 let backendKey=preference("backend")==="minicpm"?"minicpm":"aura";
 const native=()=>backendKey==="minicpm";
 const backend=()=>backends[backendKey];
 let heartbeat=null,nativeSpeechEndAt=null;
-const nativePromptDefault="你是一个自然、友善的中文语音助手。简单问题简洁回答，复杂任务充分回答。";
 let pending=[];
 let sessionCapabilities=null, sessionUpdateId=null, activeToolTimeout=null;
 const serverVadFields={
@@ -498,9 +497,10 @@ async function connect(){
    setPhase("connecting");
    syncControls();
    socket.onopen=()=>{
-     const instructions=native()?($("nativePrompt").value.trim()||nativePromptDefault):sessionPrompt();
+     
      sessionUpdateId="session_"+crypto.randomUUID();
-     if(native()){send({type:"session.update",event_id:sessionUpdateId,session:nativeSession(instructions)});return;}
+     if(native()){send({type:"session.update",event_id:sessionUpdateId,session:nativeSession()});return;}
+     const instructions=sessionPrompt();
      send({type:"session.update",event_id:sessionUpdateId,session:{
        model:backend().model,
        modalities:$("outputMode").value==="text"?["text"]:["text","audio"],
@@ -891,7 +891,7 @@ const settingsPanes=[...document.querySelectorAll("[data-settings-pane]")];
 
 function syncBackendControls(){
  const active=Boolean(ws)||$("connect").disabled;
- $("backendSelect").disabled=active;$("nativePrompt").disabled=active;
+ $("backendSelect").disabled=active;
  for(const el of document.querySelectorAll("[data-aura-only]"))el.hidden=native();
  for(const el of document.querySelectorAll("[data-native-only]"))el.hidden=!native();
  for(const el of document.querySelectorAll(".model-tag,.chat-model"))el.textContent=backend().label;
@@ -923,8 +923,6 @@ function showPage(){
  window.scrollTo(0,0);
 }
 $("backendSelect").value=backendKey;
-$("nativePrompt").value=preference("nativePrompt")||nativePromptDefault;
-$("nativePrompt").onchange=()=>preference("nativePrompt",$("nativePrompt").value);
 $("backendSelect").onchange=()=>{if(ws||$("connect").disabled){$("backendSelect").value=backendKey;return;}backendKey=$("backendSelect").value;preference("backend",backendKey);syncCamera();syncControls();};
 window.addEventListener("hashchange",showPage);
 showPage();syncControls();
