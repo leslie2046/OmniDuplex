@@ -7,14 +7,15 @@ case "${1:-}" in
   build)
     IMAGE_REPOSITORY=${IMAGE_REPOSITORY:-localhost:6000/leslie2046/omniduplex}
     IMAGE_TAG=${IMAGE_TAG:-0.34.0-native1}
-    docker build -f Dockerfile.unified --build-arg "OMNI_BASE_IMAGE=${OMNI_BASE_IMAGE:-vllm/vllm-omni:v0.34.0}" -t "$IMAGE_REPOSITORY:$IMAGE_TAG" .
+    : "${OMNI_BASE_IMAGE:?Set OMNI_BASE_IMAGE to a verified upstream image containing Response Judge and AURA tool support}"
+    docker build -f Dockerfile.unified --build-arg "OMNI_BASE_IMAGE=$OMNI_BASE_IMAGE" -t "$IMAGE_REPOSITORY:$IMAGE_TAG" .
     [ "${PUSH:-0}" != 1 ] || docker push "$IMAGE_REPOSITORY:$IMAGE_TAG"
     ;;
   start)
     case "${2:-minicpmo}" in
       minicpmo) OMNI_PROFILE=minicpmo; OMNI_MODEL=openbmb/MiniCPM-o-4_5 ;;
       cascade) OMNI_PROFILE=cascade; OMNI_MODEL=Qwen/Qwen3-ASR-1.7B ;;
-      cascade_judge) echo 'Blocked: pinned upstream Response Judge stage is not available; do not silently omit it.' >&2; exit 2 ;;
+      cascade_judge) OMNI_PROFILE=cascade_judge; OMNI_MODEL=Qwen/Qwen3-ASR-1.7B ;;
       *) echo 'Unknown profile' >&2; exit 2 ;;
     esac
     export OMNI_PROFILE OMNI_MODEL

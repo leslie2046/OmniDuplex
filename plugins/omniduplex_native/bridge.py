@@ -7,3 +7,6 @@ def asr2llm(source_outputs, prompt=None, requires_multimodal_data=False):
         # Qwen3 non-thinking mode via its ChatML template convention.
         item["prompt"] += "<think>\n\n</think>\n\n"
     return inputs
+
+from vllm_omni.engine.duplex.response_judge import after_judge
+judge2llm = after_judge(asr2llm)

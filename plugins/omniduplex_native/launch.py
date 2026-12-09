@@ -10,7 +10,7 @@ def main():
     config_path = Path(sys.argv[sys.argv.index("--deploy-config") + 1])
     config = yaml.safe_load(config_path.read_text())
     pipeline = config.get("pipeline")
-    if pipeline == "omniduplex_cascade":
+    if pipeline in ("omniduplex_cascade", "omniduplex_cascade_judged"):
         if os.environ.get("OMNI_EXPERIMENTAL_CASCADE") != "1":
             raise SystemExit("Cascade is experimental; set OMNI_EXPERIMENTAL_CASCADE=1 for integration testing")
         from omniduplex_native.cascade import register

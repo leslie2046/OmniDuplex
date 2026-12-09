@@ -408,6 +408,7 @@ function receive(e){
    return;
  }
  if(t==="response.output_item.done"&&e.item?.type==="function_call"&&currentEvent(e)){toolLoop.call(e);return;}
+ if(nativeCascade()&&t==="response.function_call_arguments.done"&&currentEvent(e)){toolLoop.call({...e,item:{type:"function_call",call_id:e.call_id,name:e.name,arguments:e.arguments}});return;}
  if(t==="session.updated"){
    const confirmedMode=e.session?.interruption_mode;
    if(["semantic","instant"].includes(confirmedMode))interruptionMode=confirmedMode;
@@ -464,7 +465,7 @@ function receive(e){
  if(t==="error"){duckPlayback();if(textPending&&(!textPending.response||e.error?.event_id===textPending.eventId||e.error?.event_id===textPending.createId))failText(e.error?.message||"文字请求失败");if(visionAwait&&(e.error?.event_id===visionAwait.eventId||e.event_id===visionAwait.eventId||e.error?.code==="input_audio_buffer_empty")){visionStats.errors++;visionAwait=null;renderVisionStats();visionStatus("视觉提交失败，请查看协议日志");}say("\nError: "+JSON.stringify(e.error||e)+"\n");if(["invalid_input_modality","semantic_vad_unavailable","server_vad_unavailable","invalid_turn_detection","turn_detection_unsupported"].includes(e.error?.code)||/semantic_vad|turn_detection/i.test(e.error?.message||""))disconnect();return;}
  if(t==="response.listen"||t==="response.model_listen"){
    if(cascade()){chatListen(e);if(!playbackBusy()&&!responseAudio.responses.size){responsePending=false;setPhase("listening");}syncTextControls();return;}
-   if(native()){if(!responsePending&&!playbackBusy())setPhase("listening");return;}
+   if(native()){if(nativeCascade()){chatListen(e);responsePending=false;}if(!responsePending&&!playbackBusy())setPhase("listening");return;}
    const decision=e.response?.metadata;
    if(decision?.reason==="silence_or_noise"&&decision.model_listen!==true)return;
    const id=eventId(e),v=visionResponses.get(id);
@@ -538,7 +539,7 @@ async function connect(){
  }
  const timeout=$("toolTimeout");
  const timeoutSeconds=timeout.valueAsNumber;
- if(!native()&&$("toolEnabled").checked&&(timeout.validity.badInput||(timeout.value&&!(Number.isFinite(timeoutSeconds)&&timeoutSeconds>0)))){
+ if((!native()||nativeCascade())&&$("toolEnabled").checked&&(timeout.validity.badInput||(timeout.value&&!(Number.isFinite(timeoutSeconds)&&timeoutSeconds>0)))){
    openInvalidSetting("tools","toolTimeout","工具结果超时必须是大于 0 的秒数。");
    return;
  }
@@ -556,7 +557,7 @@ async function connect(){
  softInterruptionGain=$("softInterruptionVolume").valueAsNumber/100;
  const microphoneConstraints=Object.fromEntries(microphoneOptions.map(id=>[id,$(id).checked]));
  try{
-   if(!native())await loadToolCatalog();else{toolCatalog=[];renderToolCatalog();}
+   if(!native()||nativeCascade())await loadToolCatalog();else{toolCatalog=[];renderToolCatalog();}
    ctx=new AudioContext();
    await ctx.resume();
    if(!cascade()||$("cascadeInputMode").value!=="text"){
@@ -584,7 +585,7 @@ async function connect(){
    socket.onopen=()=>{
      
      sessionUpdateId="session_"+crypto.randomUUID();
-     if(nativeCascade()){send({type:"session.update",event_id:sessionUpdateId,session:nativeCascadeSession({model:backend().model,instructions:$("nativePrompt").value})});return;}
+     if(nativeCascade()){send({type:"session.update",event_id:sessionUpdateId,session:nativeCascadeSession({model:backend().model,instructions:$("nativePrompt").value,tools:toolCatalog,toolTimeout:activeToolTimeout})});return;}
      if(native()){send({type:"session.update",event_id:sessionUpdateId,session:nativeSession({language:$("nativeLanguage").value,instructions:$("nativePrompt").value,refAudio:nativeRefAudio})});return;}
      const instructions=sessionPrompt();
      if(cascade()){let sampling;try{sampling={...cascadeSamplingSettings(),cascade_judge_config:judgeSettings(),...contextSettings(),...(activeToolTimeout!==null?{cascade_tool_timeout_s:activeToolTimeout}:{})};}catch(err){say(err.message);disconnect();return;}send({type:"session.update",event_id:sessionUpdateId,session:{model:backend().model,instructions,modalities:$("outputMode").value==="text"?["text"]:["audio","text"],tools:toolCatalog,extra_body:{...sampling,cascade_llm_model:$("cascadeLlm").value.trim(),cascade_llm_base_url:$("cascadeLlmBaseUrl").value.trim(),cascade_llm_api_key:$("cascadeLlmApiKey").value.trim(),smart_turn_enabled:$("cascadeSmart").checked,response_judge_enabled:$("cascadeJudge").checked,interruption_mode:$("cascadeInterruption").value,tts_speaker:$("speaker").value,tts_language:$("language").value,tts_instruct:$("ttsInstruct").value.trim()}}});return;}
@@ -931,6 +932,7 @@ async function loadToolCatalog(){
    if(Array.isArray(config.servers))config.mcpServers=Object.fromEntries(config.servers.map(x=>[x.id,x]));
    if(!Array.isArray(functions)||!config.mcpServers||typeof config.mcpServers!=="object"||Array.isArray(config.mcpServers))throw Error("Invalid configuration");
    const servers=Object.fromEntries(Object.entries(config.mcpServers).map(([name,cfg])=>[name,{...cfg,proxy:cfg.proxy??($("mcpDynamic").checked?"dynamic":null),relayKey:$("mcpRelayKey").value}]));
+   if(nativeCascade()&&Object.values(servers).some(cfg=>cfg.proxy))throw Error("原生部署当前仅支持浏览器直连 MCP（服务必须允许 CORS）；代理尚未迁移。");
    const data=await registry.configure(functions,servers,manualTool,AbortSignal.timeout(25000));
    toolCatalog=data.tools;renderToolCatalog();
    $("toolStatus").textContent="已注册 "+toolCatalog.length+" 个工具"+(data.errors.length?"；"+data.errors.join("；"):"");
@@ -1042,7 +1044,7 @@ const settingsPanes=[...document.querySelectorAll("[data-settings-pane]")];
 function syncBackendControls(){
  const active=Boolean(ws)||$("connect").disabled;
  $("backendSelect").disabled=active||Boolean(deployment);$("nativeLanguage").disabled=active;$("nativePrompt").disabled=active;$("cascadePrompt").disabled=active;$("nativeVoiceFile").disabled=active;$("nativeVoiceReset").disabled=active;
- for(const el of document.querySelectorAll("[data-aura-only]"))el.hidden=native();
+ for(const el of document.querySelectorAll("[data-aura-only]"))el.hidden=native()&&!(nativeCascade()&&(el.dataset.settingsLink==="tools"||el.dataset.settingsPane==="tools"||el.closest('[data-settings-pane="tools"]')));
  for(const el of document.querySelectorAll("[data-native-only]"))el.hidden=!native();
  for(const el of document.querySelectorAll("[data-cascade-only]"))el.hidden=!cascade();
  for(const el of document.querySelectorAll("[data-cascade-unsupported]"))el.hidden=cascade()||native();
@@ -1057,7 +1059,7 @@ function syncBackendControls(){
  for(const el of document.querySelectorAll(".model-tag,.chat-model"))el.textContent=backend().label;
  $("textInput").disabled=native();$("textMode").disabled=native();
  $("textInput").placeholder=native()?"MiniCPM 原生会话仅支持音频/视频输入":"输入消息，Enter 发送，Shift+Enter 换行";
- $("nativeCapabilities").textContent=nativeCascade()?"实验性原生 Cascade · 官方 Smart Turn · Judge 尚未接入":sessionCapabilities?`原生轮次：${sessionCapabilities.supports_model_native_turn_policy?"支持":"不支持"} · 音频周期 ${sessionCapabilities.chunk_period_ms??"?"} ms · 工具 ${sessionCapabilities.max_tools??0}`:"连接后读取服务端能力；默认原生聆听/回复，连续音频输入。";
+ $("nativeCapabilities").textContent=nativeCascade()?"实验性原生 Cascade · 官方 Smart Turn · Judge 按部署配置 · 实验性 FC":sessionCapabilities?`原生轮次：${sessionCapabilities.supports_model_native_turn_policy?"支持":"不支持"} · 音频周期 ${sessionCapabilities.chunk_period_ms??"?"} ms · 工具 ${sessionCapabilities.max_tools??0}`:"连接后读取服务端能力；默认原生聆听/回复，连续音频输入。";
 }
 function showPage(){
  const [route,section]=location.hash.slice(1).split("/");
@@ -1072,7 +1074,7 @@ function showPage(){
  $("pageSubtitle").textContent=pages[page][1];
  if(page==="settings"){
    const requested=section==="model"?"llm":section;
-   const available=({voice:true,asr:cascade(),llm:true,judge:cascade(),tts:true,tools:!native(),vision:!native()&&!cascade(),profiles:true});
+   const available=({voice:true,asr:cascade(),llm:true,judge:cascade(),tts:true,tools:!native()||nativeCascade(),vision:!native()&&!cascade(),profiles:true});
    const pane=available[requested]&&settingsPanes.some(el=>el.dataset.settingsPane===requested)?requested:"voice";
    for(const el of settingsPanes)el.hidden=el.dataset.settingsPane!==pane;
    for(const link of document.querySelectorAll("[data-settings-link]")){

@@ -12,23 +12,30 @@ from vllm_omni.model_executor.models.aura_omni.duplex.plugin import AuraDuplexPl
 
 DEFAULT_PROMPT = "You are a helpful voice assistant. Answer the latest user question concisely and naturally."
 
-def build_pipeline():
-    stages = list(AURA_OMNI_PIPELINE.stages)
-    stages[1] = replace(
-        stages[1],
-        model_stage="llm",
+def build_pipeline(judged=False):
+    base = AURA_OMNI_PIPELINE
+    if judged:
+        from vllm_omni.model_executor.models.aura_omni.pipeline import AURA_OMNI_JUDGED_PIPELINE
+        base = AURA_OMNI_JUDGED_PIPELINE
+    stages = list(base.stages)
+    index = 2 if judged else 1
+    stages[index] = replace(
+        stages[index],
+        # Preserve upstream role name for AuraStageLayout; weights are a text LLM.
+        model_stage="aura",
         model_arch="Qwen3ForCausalLM",
         requires_multimodal_data=False,
-        custom_process_input_func="omniduplex_native.bridge.asr2llm",
+        custom_process_input_func="omniduplex_native.bridge.judge2llm" if judged else "omniduplex_native.bridge.asr2llm",
     )
-    return replace(AURA_OMNI_PIPELINE,
-        model_type="omniduplex_cascade",
+    return replace(base,
+        model_type="omniduplex_cascade_judged" if judged else "omniduplex_cascade",
         default_deploy_config_name=None,
         duplex_plugin="omniduplex_native.cascade.CascadeDuplexPlugin",
         stages=tuple(stages))
 
 def register():
     register_pipeline(build_pipeline())
+    register_pipeline(build_pipeline(judged=True))
 
 class CascadeDuplexPlugin(AuraDuplexPlugin):
     plugin_id = "omniduplex_cascade"
@@ -44,7 +51,9 @@ class CascadeDuplexPlugin(AuraDuplexPlugin):
         return tuple(defaults)
 
     def decide_output(self, **kwargs):
-        # A plain text model has no AURA silent token contract.
+        # Delegate only the official judge decision, never AURA silent IDs.
+        if self.stages.judge is not None and kwargs.get("stage_id") == self.stages.judge:
+            return super().decide_output(**kwargs)
         return None
 
     async def prepare_runtime_config(self, config, *, model_config):
@@ -61,3 +70,8 @@ class CascadeDuplexPlugin(AuraDuplexPlugin):
 
     def release_concurrent_turn_requests(self, **kwargs):
         return False
+
+    def plan_partial_stage_output(self, orchestrator, stage_id, replica_id, output, req_state):
+        # Tool turns must not leak partial action syntax to speech. The upstream
+        # sentence bridge understands its own XML tool markup.
+        return super().plan_partial_stage_output(orchestrator, stage_id, replica_id, output, req_state)
