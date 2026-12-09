@@ -288,7 +288,10 @@ function playAudio(e){
  const source=ctx.createBufferSource();
  source.buffer=buf;
  source.connect(gain);
- const start=Math.max(ctx.currentTime+.02,nextPlay);
+ // Rebuffer cascade audio only when the playback cursor has underrun.
+ // Preserve the original timing for native/AURA backends.
+ const now=ctx.currentTime;
+ const start=cascade() ? (nextPlay<=now+.005 ? now+.12 : nextPlay) : Math.max(now+.02,nextPlay);
  nextPlay=start+buf.duration;
  const meta={source,id,start,duration:buf.duration,item:e.item_id,generation:sessionGeneration};
  sources.add(meta);
