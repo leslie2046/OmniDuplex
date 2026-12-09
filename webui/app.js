@@ -1065,7 +1065,9 @@ function showPage(){
  $("pageTitle").textContent=pages[page][0];
  $("pageSubtitle").textContent=pages[page][1];
  if(page==="settings"){
-   const pane=(section==="profiles"||!native())&&settingsPanes.some(el=>el.dataset.settingsPane===section)?section:"voice";
+   const requested=section==="model"?"llm":section;
+   const available=({voice:true,asr:cascade(),llm:true,judge:cascade(),tts:true,tools:!native(),vision:!native()&&!cascade(),profiles:true});
+   const pane=available[requested]&&settingsPanes.some(el=>el.dataset.settingsPane===requested)?requested:"voice";
    for(const el of settingsPanes)el.hidden=el.dataset.settingsPane!==pane;
    for(const link of document.querySelectorAll("[data-settings-link]")){
      if(link.dataset.settingsLink===pane)link.setAttribute("aria-current","page");
@@ -1110,7 +1112,7 @@ $("nativeVoiceFile").onchange=async()=>{
  }catch(err){if(generation!==nativeVoiceLoad)return;$("nativeVoiceFile").value="";$("nativeVoiceStatus").textContent=err.message;}
 };
 $("nativeVoiceReset").onclick=()=>{++nativeVoiceLoad;nativeRefAudio=null;$("nativeVoiceFile").value="";$("nativeVoicePreview").removeAttribute("src");$("nativeVoiceStatus").textContent="模型默认音色";};
-$("backendSelect").onchange=()=>{if(ws||$("connect").disabled){$("backendSelect").value=backendKey;return;}backendKey=$("backendSelect").value;preference("backend",backendKey);syncCamera();syncControls();};
+$("backendSelect").onchange=()=>{if(ws||$("connect").disabled){$("backendSelect").value=backendKey;return;}backendKey=$("backendSelect").value;preference("backend",backendKey);syncCamera();syncControls();showPage();};
 for(const id of ["playbackInitial","playbackRebuffer","playbackMaxWait","playbackAdaptive"]){const e=$(id),v=preference(id);if(e.type==="checkbox"){if(v!==null)e.checked=v==="true";}else if([...e.options].some(o=>o.value===v))e.value=v;e.onchange=()=>preference(id,e.type==="checkbox"?String(e.checked):e.value);}
 const profileIds=new Set([...document.querySelectorAll("#settingsPage input[id],#settingsPage select[id],#settingsPage textarea[id]")].filter(e=>!["password","file","button"].includes(e.type)&&!e.id.startsWith("profile")).map(e=>e.id));
 let profiles={};
