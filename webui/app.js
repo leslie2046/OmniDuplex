@@ -222,15 +222,16 @@ function renderTurnLatency(turn){
    const l=turn.latency, fromEnd=at=>l.speechEndAt!==null&&at!==null&&at>=l.speechEndAt?"≈"+Math.round(at-l.speechEndAt)+" ms":"—";
    if(turn.typed){l.e2eText.textContent=format(textAt);l.e2eAudio.textContent=format(audioAt);}else{l.e2eText.textContent=fromEnd(textAt);l.e2eAudio.textContent=fromEnd(audioAt);}
    const stages=l.stages;
+   const info=l.contextInfo;const contextRows=info?[chatNode("div","","工具模式： "+info.tool_mode.toUpperCase()+" · 上下文估算 "+info.estimated_input_tokens+"/"+info.budget+" · 裁剪 "+info.dropped_turns+" 轮")]:[];
    const stats=[...(l.playbackStats?.values()||[])],first=stats.find(s=>s.initial_buffer_ms!==null);
    const playbackRows=first?[chatNode("div","","首播缓冲： "+showPlayback(first.initial_buffer_ms)+" · 等待 "+showPlayback(first.initial_wait_ms)),chatNode("div","","欠载： "+stats.reduce((n,s)=>n+s.underrun_count,0)+" 次 · "+showPlayback(stats.reduce((n,s)=>n+s.underrun_ms,0))),chatNode("div","","音频包间隔 P95（各响应最大值）： "+showPlayback(Math.max(...stats.map(s=>s.chunk_interval_p95_ms??-1))))]:[];
    function showPlayback(v){return Number.isFinite(v)&&v>=0?Math.round(v)+" ms":"—";}
    const show=v=>Number.isFinite(v)?Math.round(v)+" ms":"—";
    const rows=[["轮次结束等待（含 Smart Turn）",stages.endpoint_ms],["Smart Turn 计算",stages.smart_turn_ms],["ASR",stages.asr_ms],["Response Judge",stages.response_judge],["LLM 首文本",stages.llm_ttft],["TTS 首包",stages.tts_first_audio]];
-   if(turn.typed){l.timingBody.replaceChildren(chatNode("div","","文字输入：跳过 VAD / Smart Turn / ASR / Response Judge"),...rows.slice(4).map(([name,v])=>chatNode("div","",name+"： "+show(v))),chatNode("div","","预计首音播放： "+format(l.playAt)),...playbackRows);return;}
+   if(turn.typed){l.timingBody.replaceChildren(chatNode("div","","文字输入：跳过 VAD / Smart Turn / ASR / Response Judge"),...rows.slice(4).map(([name,v])=>chatNode("div","",name+"： "+show(v))),chatNode("div","","预计首音播放： "+format(l.playAt)),...playbackRows,...contextRows);return;}
    const reasons={smart_turn:"Smart Turn 判定完成",vad:"VAD 结束",silence_timeout:"静音超时兜底",max_duration:"最大轮次时长"};
    const probability=Number.isFinite(stages.smart_turn_probability)?(stages.smart_turn_probability*100).toFixed(1)+"%":"—";
-   l.timingBody.replaceChildren(...rows.map(([name,v])=>chatNode("div","",name+"： "+show(v))),chatNode("div","","轮次结束原因： "+(reasons[stages.endpoint_reason]||"—")),chatNode("div","","Smart Turn 推理次数： "+(stages.smart_turn_count??"—")+" · 完成概率： "+probability),chatNode("div","","预计首音播放： "+fromEnd(l.playAt)),...playbackRows);
+   l.timingBody.replaceChildren(...rows.map(([name,v])=>chatNode("div","",name+"： "+show(v))),chatNode("div","","轮次结束原因： "+(reasons[stages.endpoint_reason]||"—")),chatNode("div","","Smart Turn 推理次数： "+(stages.smart_turn_count??"—")+" · 完成概率： "+probability),chatNode("div","","预计首音播放： "+fromEnd(l.playAt)),...playbackRows,...contextRows);
  }
 }
 function chatBindResponse(e){
@@ -371,6 +372,7 @@ function playAudio(e){
 function receive(e){
  const receivedAt=performance.now();
  log("in",e);const t=e.type||"";
+ if(cascade()&&t==="cascade.context"){const turn=chatResponses.get(e.response_id);if(turn){turn.latency.contextInfo=e;renderTurnLatency(turn);}return;}
  if(cascade()&&t==="cascade.metric"){
    const turn=(e.item_id&&chatInputs.get(e.item_id))||(e.response_id&&chatResponses.get(e.response_id));
    if(turn&&["response_judge","llm_ttft","tts_first_audio"].includes(e.stage)&&Number.isFinite(e.elapsed_ms)&&turn.latency.stages[e.stage]===undefined){
@@ -580,7 +582,7 @@ async function connect(){
      sessionUpdateId="session_"+crypto.randomUUID();
      if(native()){send({type:"session.update",event_id:sessionUpdateId,session:nativeSession({language:$("nativeLanguage").value,instructions:$("nativePrompt").value,refAudio:nativeRefAudio})});return;}
      const instructions=sessionPrompt();
-     if(cascade()){let sampling;try{sampling={...cascadeSamplingSettings(),cascade_judge_config:judgeSettings(),...(activeToolTimeout!==null?{cascade_tool_timeout_s:activeToolTimeout}:{})};}catch(err){say(err.message);disconnect();return;}send({type:"session.update",event_id:sessionUpdateId,session:{model:backend().model,instructions,modalities:$("outputMode").value==="text"?["text"]:["audio","text"],tools:toolCatalog,extra_body:{...sampling,cascade_llm_model:$("cascadeLlm").value.trim(),cascade_llm_base_url:$("cascadeLlmBaseUrl").value.trim(),cascade_llm_api_key:$("cascadeLlmApiKey").value.trim(),smart_turn_enabled:$("cascadeSmart").checked,response_judge_enabled:$("cascadeJudge").checked,interruption_mode:$("cascadeInterruption").value,tts_speaker:$("speaker").value,tts_language:$("language").value,tts_instruct:$("ttsInstruct").value.trim()}}});return;}
+     if(cascade()){let sampling;try{sampling={...cascadeSamplingSettings(),cascade_judge_config:judgeSettings(),...contextSettings(),...(activeToolTimeout!==null?{cascade_tool_timeout_s:activeToolTimeout}:{})};}catch(err){say(err.message);disconnect();return;}send({type:"session.update",event_id:sessionUpdateId,session:{model:backend().model,instructions,modalities:$("outputMode").value==="text"?["text"]:["audio","text"],tools:toolCatalog,extra_body:{...sampling,cascade_llm_model:$("cascadeLlm").value.trim(),cascade_llm_base_url:$("cascadeLlmBaseUrl").value.trim(),cascade_llm_api_key:$("cascadeLlmApiKey").value.trim(),smart_turn_enabled:$("cascadeSmart").checked,response_judge_enabled:$("cascadeJudge").checked,interruption_mode:$("cascadeInterruption").value,tts_speaker:$("speaker").value,tts_language:$("language").value,tts_instruct:$("ttsInstruct").value.trim()}}});return;}
      send({type:"session.update",event_id:sessionUpdateId,session:{
        model:backend().model,
        modalities:$("outputMode").value==="text"?["text"]:["text","audio"],
@@ -761,6 +763,12 @@ updateTtsStyle();
 
 const lengthPrompts={short:"默认简洁回答，但用户指定字数或要求详细时必须尽可能满足。",auto:"回答长度遵循用户要求；明确指定字数、段落或详细程度时尽可能满足，不擅自缩短。讲故事应有背景、人物、情节发展、冲突、高潮和结局；长篇任务不要过早结束。简单问题简洁回答。",detail:"默认充分展开解释，提供具体细节和例子；明确指定字数时尽可能满足。",long:"默认采用长篇完整回答，故事包含完整情节和结局，详细问题充分展开；仍遵循用户明确要求。"};
 function generationLengthPrompt(mode){return lengthPrompts[mode]||lengthPrompts.auto;}
+function contextSettings(){
+ const fields=[["cascadeContextBudget","cascade_context_budget"],["cascadeHistoryTurns","cascade_history_turns"],["cascadeOutputReserve","cascade_output_reserve"]];
+ const config={cascade_tool_mode:$("cascadeToolMode").value};
+ for(const [id,key] of fields){const e=$(id);if(id==="cascadeOutputReserve"&&!e.value)continue;if(!e.validity.valid||e.value==="")throw Error("无效上下文参数："+key);config[key]=Number(e.value);}
+ return config;
+}
 function judgeSettings(){
  const cfg={model:$("judgeModel").value.trim(),base_url:$("judgeUrl").value.trim(),api_key:$("judgeKey").value.trim(),prompt:$("judgePrompt").value,context:$("judgeContext").value,error_policy:$("judgePolicy").value,enable_thinking:$("judgeThinking").value==="true"};
  for(const [id,key] of [["judgeTemp","temperature"],["judgeTopP","top_p"],["judgeTokens","max_tokens"],["judgeTimeout","timeout_ms"]]){
@@ -1035,7 +1043,7 @@ function syncBackendControls(){
  for(const el of document.querySelectorAll("[data-cascade-unsupported]"))el.hidden=cascade()||native();
  for(const id of ["cascadeLlm","cascadeLlmBaseUrl","cascadeLlmApiKey","cascadeSmart","cascadeJudge","cascadeInterruption","cascadeInputMode"])$(id).disabled=active;
  syncCascadeSampling(active);
- for(const id of ["judgeModel","judgeUrl","judgeKey","judgeTemp","judgeTopP","judgeTokens","judgeTimeout","judgeContext","judgePolicy","judgeThinking","judgePrompt"])$(id).disabled=active;
+ for(const id of ["cascadeToolMode","cascadeContextBudget","cascadeHistoryTurns","cascadeOutputReserve","judgeModel","judgeUrl","judgeKey","judgeTemp","judgeTopP","judgeTokens","judgeTimeout","judgeContext","judgePolicy","judgeThinking","judgePrompt"])$(id).disabled=active;
  // Native incremental Qwen3-TTS currently supports explicit Chinese/English.
  for(const option of $("language").options)option.disabled=cascade()&&!["Chinese","English"].includes(option.value);
  if(cascade()&&!["Chinese","English"].includes($("language").value))$("language").value="Chinese";
@@ -1075,6 +1083,7 @@ $("cascadeLlm").value=preference("cascadeLlm")||"";
 $("cascadeLlmBaseUrl").value=preference("cascadeLlmBaseUrl")||"";
 $("cascadeLlmBaseUrl").onchange=()=>{preference("cascadeLlmBaseUrl",$("cascadeLlmBaseUrl").value);syncCascadeSampling(Boolean(ws));};
 initCascadeSampling();
+for(const id of ["cascadeToolMode","cascadeContextBudget","cascadeHistoryTurns","cascadeOutputReserve"]){const e=$(id),v=preference(id);if(v!==null)e.value=v;e.onchange=()=>preference(id,e.value);}
 for(const id of ["judgeModel","judgeUrl","judgeTemp","judgeTopP","judgeTokens","judgeTimeout","judgeContext","judgePolicy","judgeThinking","judgePrompt"]){const e=$(id),v=preference(id);if(v!==null)e.value=v;e.onchange=()=>preference(id,e.value);}
 $("cascadeLlmApiKey").value="";
 $("cascadePrompt").value=preference("cascadePrompt")||DEFAULT_CASCADE_PROMPT;
