@@ -46,7 +46,7 @@ services:
     ipc: host
     restart: unless-stopped
     # Fail at startup instead of allowing older servers to ignore model_input_mode.
-    entrypoint: ["/bin/sh", "-ec", "python -c 'from vllm_omni.entrypoints.openai.protocol.audio import StreamingSpeechSessionConfig as C; assert \"model_input_mode\" in C.model_fields' && exec vllm \"$@\"", "--"]
+    entrypoint: ["/bin/sh", "-ec", "python -c 'from vllm_omni.entrypoints.openai.protocol.audio import StreamingSpeechSessionConfig as C; assert \"model_input_mode\" in C.model_fields' && exec vllm \"$$@\"", "--"]
     command: ["serve", "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice", "--omni", "--trust-remote-code", "--deploy-config", "/config/tts.yaml", "--host", "0.0.0.0", "--port", "8096"]
     environment: *hf
     volumes:
