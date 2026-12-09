@@ -13,20 +13,22 @@ async function readRpc(r,id){
  return await r.json();
 }
 export class McpClient {
- constructor(config){this.url=endpoint(config.url??config.endpoint);this.headers=headers(config.headers);this.id=0;this.protocol="2025-03-26";this.session=null;this.proxy=config.proxy??null;if(this.proxy!==null&&!/^[A-Za-z0-9_-]{1,64}$/.test(this.proxy))throw Error("Invalid MCP proxy alias");}
- requestUrl(value){const target=new URL(value,this.url);if(target.origin!==new URL(this.url).origin||target.username||target.password)throw Error("Unsafe MCP endpoint");return this.proxy?"/mcp-proxy/"+this.proxy+target.pathname+target.search:target.href;}
+ constructor(config){this.url=endpoint(config.url??config.endpoint);this.headers=headers(config.headers);this.id=0;this.protocol="2025-03-26";this.session=null;this.proxy=config.proxy??null;this.relayKey=config.relayKey??"";this.timeout=Math.max(1000,Math.min(120000,Number(config.requestTimeoutMs)||30000));if(this.proxy!==null&&!/^[A-Za-z0-9_-]{1,64}$/.test(this.proxy))throw Error("Invalid MCP proxy alias");}
+ requestUrl(value){const target=new URL(value,this.url);if(target.origin!==new URL(this.url).origin||target.username||target.password)throw Error("Unsafe MCP endpoint");return this.proxy&&this.proxy!=="dynamic"?"/mcp-proxy/"+this.proxy+target.pathname+target.search:target.href;}
+ request(value,options={}){const target=this.requestUrl(value);if(this.proxy!=="dynamic")return fetch(target,options);if(!this.relayKey)throw Error("请填写 MCP 动态代理访问密钥");return fetch("/mcp-relay",{...options,headers:{"X-Omni-Mcp-Key":this.relayKey,"X-Omni-Mcp-Url":new URL(value,this.url).href,"X-Omni-Mcp-Headers":JSON.stringify(options.headers||{})}});}
  async rpc(method,params={},signal,notification=false){
    const id=++this.id;const body={jsonrpc:"2.0",method,params,...(notification?{}:{id})};
    const h={...this.headers,"Content-Type":"application/json","Accept":"application/json, text/event-stream","MCP-Protocol-Version":this.protocol};
    if(this.session)h["Mcp-Session-Id"]=this.session;
-   const r=await fetch(this.requestUrl(this.url),{method:"POST",headers:h,body:JSON.stringify(body),signal,redirect:"error",credentials:"omit"});
+   const deadline=AbortSignal.timeout(this.timeout);const combined=signal?AbortSignal.any([signal,deadline]):deadline;
+   const r=await this.request(this.url,{method:"POST",headers:h,body:JSON.stringify(body),signal:combined,redirect:"error",credentials:"omit"});
    this.session=r.headers.get("Mcp-Session-Id")||this.session;
    const msg=await readRpc(r,id);if(notification)return;
    if(!msg||msg.id!==id||msg.error)throw Error(msg?.error?.message||"Invalid MCP response");return msg.result;
  }
  async init(signal){const result=await this.rpc("initialize",{protocolVersion:this.protocol,capabilities:{},clientInfo:{name:"OmniDuplex-Web",version:"1.0"}},signal);if(!result?.protocolVersion)throw Error("MCP initialize failed");this.protocol=result.protocolVersion;await this.rpc("notifications/initialized",{},signal,true);}
  async tools(signal){let cursor,all=[];for(let i=0;i<10;i++){const r=await this.rpc("tools/list",cursor?{cursor}:{},signal);all.push(...(r.tools||[]));cursor=r.nextCursor;if(!cursor)return all;}throw Error("MCP pagination limit");}
- async close(){if(!this.session)return;try{await fetch(this.requestUrl(this.url),{method:"DELETE",headers:{...this.headers,"Mcp-Session-Id":this.session,"MCP-Protocol-Version":this.protocol},credentials:"omit",redirect:"error",signal:AbortSignal.timeout(3000)});}catch{}this.session=null;}
+ async close(){if(!this.session)return;try{await this.request(this.url,{method:"DELETE",headers:{...this.headers,"Mcp-Session-Id":this.session,"MCP-Protocol-Version":this.protocol},credentials:"omit",redirect:"error",signal:AbortSignal.timeout(3000)});}catch{}this.session=null;}
 }
 // Legacy MCP HTTP+SSE: a persistent GET stream carries JSON-RPC replies.
 export class SseMcpClient extends McpClient {
@@ -46,7 +48,7 @@ export class SseMcpClient extends McpClient {
    finally{signal?.removeEventListener("abort",abort);}
  }
  async readStream(){
-   const r=await fetch(this.requestUrl(this.url),{headers:{...this.headers,Accept:"text/event-stream"},signal:this.controller.signal,credentials:"omit",redirect:"error",cache:"no-store"});
+   const r=await this.request(this.url,{headers:{...this.headers,Accept:"text/event-stream"},signal:this.controller.signal,credentials:"omit",redirect:"error",cache:"no-store"});
    if(!r.ok)throw Error("SSE GET HTTP "+r.status);
    if(!(r.headers.get("content-type")||"").includes("text/event-stream"))throw Error("Expected SSE response");
    const reader=r.body.getReader(),decoder=new TextDecoder();let buffer="";
@@ -95,7 +97,7 @@ export class SseMcpClient extends McpClient {
      reply.catch(()=>{});
    }
    try{
-     const r=await fetch(this.requestUrl(this.messageUrl),{method:"POST",headers:{...this.headers,"Content-Type":"application/json"},body:JSON.stringify(body),signal:combined,credentials:"omit",redirect:"error"});
+     const r=await this.request(this.messageUrl,{method:"POST",headers:{...this.headers,"Content-Type":"application/json"},body:JSON.stringify(body),signal:combined,credentials:"omit",redirect:"error"});
      if(!r.ok)throw Error("SSE POST HTTP "+r.status);
      if(notification)return;
      return await reply;

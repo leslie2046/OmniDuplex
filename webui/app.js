@@ -5,7 +5,7 @@ import { buildSessionPrompt, buildCascadePrompt, DEFAULT_CASCADE_PROMPT } from "
 import { ResponseAudioQueue } from "./response-audio-queue.js";
 import {visionEligible} from "./vision-gate.js?v=2";
 import {ToolLoop} from "./tool-loop.js?v=timeout2";
-import {ClientRegistry} from "./client-tools.js?v=proxy1";
+import {ClientRegistry} from "./client-tools.js?v=proxy2";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map();
 import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock} from "./backend-adapter.js?v=5";
@@ -898,12 +898,13 @@ async function loadToolCatalog(){
    const functions=JSON.parse($("functionConfig").value||"[]"), config=JSON.parse($("mcpConfig").value||"{}");
    if(Array.isArray(config.servers))config.mcpServers=Object.fromEntries(config.servers.map(x=>[x.id,x]));
    if(!Array.isArray(functions)||!config.mcpServers||typeof config.mcpServers!=="object"||Array.isArray(config.mcpServers))throw Error("Invalid configuration");
-   const data=await registry.configure(functions,config.mcpServers,manualTool,AbortSignal.timeout(25000));
+   const servers=Object.fromEntries(Object.entries(config.mcpServers).map(([name,cfg])=>[name,{...cfg,proxy:cfg.proxy??($("mcpDynamic").checked?"dynamic":null),relayKey:$("mcpRelayKey").value}]));
+   const data=await registry.configure(functions,servers,manualTool,AbortSignal.timeout(25000));
    toolCatalog=data.tools;renderToolCatalog();
    $("toolStatus").textContent="已注册 "+toolCatalog.length+" 个工具"+(data.errors.length?"；"+data.errors.join("；"):"");
  }catch(e){$("toolStatus").textContent="注册失败："+e.message;}
 }
-function syncToolControls(){const e=$("toolEnabled");if(!e)return;const active=Boolean(ws);e.disabled=active;$("toolTimeout").disabled=active||!e.checked;for(const id of ["functionConfig","mcpConfig","toolDiscover","toolConcurrency","toolExecutionTimeout"])$(id).disabled=active;}
+function syncToolControls(){const e=$("toolEnabled");if(!e)return;const active=Boolean(ws);e.disabled=active;$("toolTimeout").disabled=active||!e.checked;for(const id of ["functionConfig","mcpConfig","toolDiscover","toolConcurrency","toolExecutionTimeout","mcpDynamic","mcpRelayKey"])$(id).disabled=active;}
 $("toolEnabled").checked=preference("toolEnabled")!=="false";
 $("toolTimeout").value=preference("toolTimeout")||"";
 for(const id of ["toolConcurrency","toolExecutionTimeout"]){const e=$(id),v=preference(id);if([...e.options].some(o=>o.value===v))e.value=v;e.onchange=()=>preference(id,e.value);}
@@ -911,6 +912,7 @@ $("toolTimeout").onchange=()=>{const input=$("toolTimeout");if(!input.validity.b
 $("toolEnabled").onchange=()=>{preference("toolEnabled",String($("toolEnabled").checked));syncToolControls();};
 $("functionConfig").value=JSON.stringify([{type:"function",name:"current_datetime",description:"获取客户端当前真实日期、时间、星期和时区；用户询问现在几点、今天日期或星期时必须调用。",parameters:{type:"object",properties:{timezone:{type:"string",description:"可选 IANA 时区，如 Asia/Shanghai；省略使用客户端系统时区"}},additionalProperties:false},execution:{type:"local",handler:"current_datetime"}}],null,2);
 $("mcpConfig").value=JSON.stringify({mcpServers:{}},null,2);
+$("mcpDynamic").checked=preference("mcpDynamic")==="true";$("mcpDynamic").onchange=()=>preference("mcpDynamic",String($("mcpDynamic").checked));
 $("toolDiscover").onclick=loadToolCatalog;
 $("manualSubmit").onclick=()=>manualPending?.finish(null,$("manualResult").value);
 $("manualReject").onclick=()=>manualPending?.finish(Error("User rejected tool call"));
