@@ -5,3 +5,8 @@ WebUI registers tools in session.update.tools; execution is owned by the browser
 Migration from the retired gateway: before pulling, run `docker compose -p omniduplex-v2 -f docker-compose.v2.yml rm -s -f tools` if the old tools service was created. After pulling, recreate only webui with `WEB_BIND=0.0.0.0 docker compose -p omniduplex-v2 -f docker-compose.v2.yml up -d --no-deps --force-recreate webui` (use your existing bind address). Do not restart aura. Old local MCP config is ignored; remove it and obsolete gateway credentials from .env manually if no longer needed.
 
 Built-in browser handler: register `current_datetime` with `execution: {type: "local", handler: "current_datetime"}` and an optional string `timezone` argument. Uses the actual client clock and defaults to the client's system timezone. No HTTP or MCP required. Included in the default Function Call JSON.
+
+
+## Unified Native Cascade tool modes
+
+The unified WebUI registers Function/MCP schemas directly on `session.update.tools` and executes calls in the browser. Choose **FC** (direct native function calls) or **ReAct** (one step at a time, evaluating each tool observation before choosing another function call). Both modes reuse the upstream vLLM-Omni native `response.function_call_arguments.done` / `conversation.item.create` / `response.create` flow. ReAct does *not* emit literal Action/Observation text into the TTS pipeline. Tool discovery failures prevent connecting with an incomplete registry. MCP Streamable HTTP/SSE endpoints must permit CORS; the Native container has no MCP proxy. For production use, restrict tools to an explicit allowlist, protect powerful actions with approval, and verify the upstream Qwen3/AURA tool-parser compatibility with a live GPU test.

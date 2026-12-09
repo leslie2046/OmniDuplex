@@ -1,3 +1,4 @@
+import {nativeToolInstructions} from "./native-tool-mode.js";
 export const backends={
  aura:{model:"aurateam/AURA_2",label:"AURA 2.0 · Qwen3.5",name:"AURA",path:"/v1/realtime"},
  nativecascade:{model:"Qwen/Qwen3-ASR-1.7B",label:"Cascade · Native experimental",name:"Cascade",path:"/v1/realtime"},
@@ -35,6 +36,7 @@ export class NativeLatencyClock {
  take(at){const end=this.end;this.reset();return end&&at>=end.at&&at-end.at<=15000?end:null;}
 }
 
-export function nativeCascadeSession({model=backends.nativecascade.model,instructions="",speaker="Vivian",language="Chinese",instruct="",tools=[],toolTimeout=null}={}){
- return {model,...(tools.length?{tools}:{}),instructions:instructions.trim()||"你是一个自然、简洁的中文语音助手。",modalities:["text","audio"],input_audio_format:"pcm16",output_audio_format:"pcm16",sample_rate_hz:16000,audio:{input:{sample_rate_hz:16000},output:{sample_rate_hz:24000}},turn_detection:{type:"semantic_vad",eagerness:"auto",create_response:true,interrupt_response:true},overlap_policy:"barge_in_on_speech",extra_body:{auto_response:false,...(toolTimeout!==null?{tool_result_timeout_s:toolTimeout}:{}),tts_task_type:"CustomVoice",tts_speaker:speaker,tts_language:language,tts_instruct:instruct}};
+export function nativeCascadeSession({model=backends.nativecascade.model,instructions="",speaker="Vivian",language="Chinese",instruct="",tools=[],toolTimeout=null,toolMode="fc"}={}){
+ const prompt=(instructions.trim()||"你是一个自然、简洁的中文语音助手。")+nativeToolInstructions(toolMode,tools.length>0);
+ return {model,...(tools.length?{tools}:{}),instructions:prompt,modalities:["text","audio"],input_audio_format:"pcm16",output_audio_format:"pcm16",sample_rate_hz:16000,audio:{input:{sample_rate_hz:16000},output:{sample_rate_hz:24000}},turn_detection:{type:"semantic_vad",eagerness:"auto",create_response:true,interrupt_response:true},overlap_policy:"barge_in_on_speech",extra_body:{auto_response:false,...(toolTimeout!==null?{tool_result_timeout_s:toolTimeout}:{}),tts_task_type:"CustomVoice",tts_speaker:speaker,tts_language:language,tts_instruct:instruct}};
 }

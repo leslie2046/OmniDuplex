@@ -5,11 +5,12 @@ import { interruptionConfig } from "./interruption-config.js?v=5";
 import { buildSessionPrompt, buildCascadePrompt, DEFAULT_CASCADE_PROMPT } from "./session-prompt.js?v=3";
 import { ResponseAudioQueue } from "./response-audio-queue.js";
 import {visionEligible} from "./vision-gate.js?v=2";
-import {ToolLoop} from "./tool-loop.js?v=timeout2";
+import {ToolLoop} from "./tool-loop.js?v=round3";
+import {FunctionCallCollector} from "./function-calls.js?v=1";
 import {ClientRegistry} from "./client-tools.js?v=proxy2";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map();
-import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession} from "./backend-adapter.js?v=6";
+import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession} from "./backend-adapter.js?v=tools7";
 let deployment=null;
 try{const r=await fetch("/native-profile.json",{cache:"no-store"});if(r.ok&&(r.headers.get("content-type")||"").includes("application/json")){const p=await r.json();if(["minicpm","nativecascade"].includes(p.backend)&&p.model)deployment=p;}}catch{}
 let backendKey=deployment?.backend||(["minicpm","pipecat"].includes(preference("backend"))?preference("backend"):"aura");
@@ -245,6 +246,7 @@ function chatBindResponse(e){
  const follow=toolLoop.takeFollowup();
  const typed=textPending&&!textPending.response?textPending:null;
  const turn=(cascade()&&e.input_item_id?chatInputs.get(e.input_item_id):null)||follow||typed?.turn||v?.turn||chatTurns.find(t=>!t.response&&!t.finished)||chatNewTurn();
+ if(!follow)toolLoop.newTurn(turn);
  if(v){v.phase="response";v.responseId=id;visionResponses.set(id,v);}
  if(native()){const end=nativeClock.take(performance.now());if(end){turn.latency.startedAt=end.at;turn.latency.source=end.source;}renderTurnLatency(turn);}
  turn.response=id;chatResponses.set(id,turn);if((typed&&!follow)||(follow&&textPending?.turn===follow)){textPending.response=id;const typed=textPending;clearTimeout(typed.timer);typed.timer=setTimeout(()=>failText("文字回复超时，请重新连接"),120000);}
@@ -407,8 +409,8 @@ function receive(e){
    void disconnect();
    return;
  }
- if(t==="response.output_item.done"&&e.item?.type==="function_call"&&currentEvent(e)){toolLoop.call(e);return;}
- if(nativeCascade()&&t==="response.function_call_arguments.done"&&currentEvent(e)){toolLoop.call({...e,item:{type:"function_call",call_id:e.call_id,name:e.name,arguments:e.arguments}});return;}
+ const completedCall=callCollector.take(e);
+ if(completedCall&&currentEvent(completedCall)){toolLoop.call(completedCall);return;}
  if(t==="session.updated"){
    const confirmedMode=e.session?.interruption_mode;
    if(["semantic","instant"].includes(confirmedMode))interruptionMode=confirmedMode;
@@ -434,7 +436,7 @@ function receive(e){
    return;
  }
  if(t==="response.done")toolLoop.done(e);
- if(t==="session.created"){if(native()){sessionConfigured=true;sessionUpdateId=null;clearInterval(heartbeat);heartbeat=setInterval(()=>send({type:"session.heartbeat"},false),30000);}ready=true;$("status").textContent="Connected";syncControls();setPhase("listening");return;}
+ if(t==="session.created"){if(native()){sessionConfigured=true;sessionUpdateId=null;clearInterval(heartbeat);heartbeat=setInterval(()=>send({type:"session.heartbeat"},false),30000);}if(nativeCascade()&&toolCatalog.length&&sessionCapabilities&&(sessionCapabilities.tool_mode==="none"||(Number.isInteger(sessionCapabilities.max_tools)&&toolCatalog.length>sessionCapabilities.max_tools))){say("当前 Native Cascade 后端不支持已注册工具数量或协议，请更新官方镜像。");void disconnect();return;}ready=true;$("status").textContent="Connected";syncControls();setPhase("listening");return;}
  if(t==="input_audio_buffer.speech_started"){
    voicePending=true;lastVoiceAt=performance.now();
    if(visionAwait?.phase==="sent")visionAwait.contested=true;
@@ -527,7 +529,7 @@ function stopLocal(ids){
  nextPlay=Math.max(now,...[...sources].map(m=>m.start+m.duration));
  if(ready&&!playbackBusy())setPhase(responsePending?"thinking":"listening");
 }
-async function disconnect(){clearInterval(heartbeat);heartbeat=null;nativeClock.reset();sessionCapabilities=null;sessionUpdateId=null;activeToolTimeout=null;sessionConfigured=false;if(textPending)failText("连接已断开");toolLoop.cancel();void registry.close();ready=false;visionAwait=null;visionResponses.clear();voicePending=false;sessionGeneration++;responseAudio.clear();duckPlayback();stopLocal();if(ws?.readyState===WebSocket.OPEN){send({type:"session.close"});ws.close();}else ws?.close();ws=null;mic?.getTracks().forEach(t=>t.stop());mic=null;closeCamera();node?.disconnect();if(ctx&&ctx.state!=="closed")await ctx.close();ctx=null;$("status").textContent="Disconnected";$("connect").disabled=false;setPhase("idle");syncCamera();syncControls();}
+async function disconnect(){clearInterval(heartbeat);heartbeat=null;callCollector.reset();nativeClock.reset();sessionCapabilities=null;sessionUpdateId=null;activeToolTimeout=null;sessionConfigured=false;if(textPending)failText("连接已断开");toolLoop.cancel();void registry.close();ready=false;visionAwait=null;visionResponses.clear();voicePending=false;sessionGeneration++;responseAudio.clear();duckPlayback();stopLocal();if(ws?.readyState===WebSocket.OPEN){send({type:"session.close"});ws.close();}else ws?.close();ws=null;mic?.getTracks().forEach(t=>t.stop());mic=null;closeCamera();node?.disconnect();if(ctx&&ctx.state!=="closed")await ctx.close();ctx=null;$("status").textContent="Disconnected";$("connect").disabled=false;setPhase("idle");syncCamera();syncControls();}
 async function connect(){
  if(ws||$("connect").disabled)return;
  const turnMode=$("turnMode").value;
@@ -557,7 +559,7 @@ async function connect(){
  softInterruptionGain=$("softInterruptionVolume").valueAsNumber/100;
  const microphoneConstraints=Object.fromEntries(microphoneOptions.map(id=>[id,$(id).checked]));
  try{
-   if(!native()||nativeCascade())await loadToolCatalog();else{toolCatalog=[];renderToolCatalog();}
+   if(!native()||nativeCascade()){const registered=await loadToolCatalog();if(registered?.errors?.length)throw Error("客户端工具注册失败："+registered.errors.join("；"));}else{toolCatalog=[];renderToolCatalog();}
    ctx=new AudioContext();
    await ctx.resume();
    if(!cascade()||$("cascadeInputMode").value!=="text"){
@@ -585,7 +587,7 @@ async function connect(){
    socket.onopen=()=>{
      
      sessionUpdateId="session_"+crypto.randomUUID();
-     if(nativeCascade()){send({type:"session.update",event_id:sessionUpdateId,session:nativeCascadeSession({model:backend().model,instructions:$("nativePrompt").value,tools:toolCatalog,toolTimeout:activeToolTimeout})});return;}
+     if(nativeCascade()){send({type:"session.update",event_id:sessionUpdateId,session:nativeCascadeSession({model:backend().model,instructions:$("nativePrompt").value,tools:toolCatalog,toolTimeout:activeToolTimeout,toolMode:$("cascadeToolMode").value})});return;}
      if(native()){send({type:"session.update",event_id:sessionUpdateId,session:nativeSession({language:$("nativeLanguage").value,instructions:$("nativePrompt").value,refAudio:nativeRefAudio})});return;}
      const instructions=sessionPrompt();
      if(cascade()){let sampling;try{sampling={...cascadeSamplingSettings(),cascade_judge_config:judgeSettings(),...contextSettings(),...(activeToolTimeout!==null?{cascade_tool_timeout_s:activeToolTimeout}:{})};}catch(err){say(err.message);disconnect();return;}send({type:"session.update",event_id:sessionUpdateId,session:{model:backend().model,instructions,modalities:$("outputMode").value==="text"?["text"]:["audio","text"],tools:toolCatalog,extra_body:{...sampling,cascade_llm_model:$("cascadeLlm").value.trim(),cascade_llm_base_url:$("cascadeLlmBaseUrl").value.trim(),cascade_llm_api_key:$("cascadeLlmApiKey").value.trim(),smart_turn_enabled:$("cascadeSmart").checked,response_judge_enabled:$("cascadeJudge").checked,interruption_mode:$("cascadeInterruption").value,tts_speaker:$("speaker").value,tts_language:$("language").value,tts_instruct:$("ttsInstruct").value.trim()}}});return;}
@@ -913,14 +915,17 @@ function manualTool(name,args,signal){
    manualPending={finish};signal.addEventListener("abort",abort,{once:true});if(signal.aborted)abort();
  });
 }
+const callCollector=new FunctionCallCollector();
 const toolLoop=new ToolLoop({
  send,current:id=>ready&&id===responseId&&!retired.has(id),
  canFollow:()=>ready&&!voicePending&&!playbackBusy(),
  turn:id=>chatResponses.get(id),
  status:text=>{$("toolStatus").textContent=text;},
  record:event=>{log("local",event);renderToolEvent(event);},
- concurrency:()=>Number($("toolConcurrency").value),
+ concurrency:()=>nativeCascade()&&$("cascadeToolMode").value==="react"?1:Number($("toolConcurrency").value),
  timeoutMs:()=>Number($("toolExecutionTimeout").value)*1000,
+ continuation:()=>sessionCapabilities?.function_call_output_continuation||"client_response_create",
+ nativeProtocol:()=>nativeCascade(),
  execute:(name,args,signal)=>registry.run(name,args,signal)
 });
 async function loadToolCatalog(){
@@ -936,9 +941,10 @@ async function loadToolCatalog(){
    const data=await registry.configure(functions,servers,manualTool,AbortSignal.timeout(25000));
    toolCatalog=data.tools;renderToolCatalog();
    $("toolStatus").textContent="已注册 "+toolCatalog.length+" 个工具"+(data.errors.length?"；"+data.errors.join("；"):"");
- }catch(e){$("toolStatus").textContent="注册失败："+e.message;}
+   return data;
+ }catch(e){$("toolStatus").textContent="注册失败："+e.message;throw e;}
 }
-function syncToolControls(){const e=$("toolEnabled");if(!e)return;const active=Boolean(ws);e.disabled=active;$("toolTimeout").disabled=active||!e.checked;for(const id of ["functionConfig","mcpConfig","toolDiscover","toolConcurrency","toolExecutionTimeout","mcpDynamic","mcpRelayKey"])$(id).disabled=active;}
+function syncToolControls(){const e=$("toolEnabled");if(!e)return;const active=Boolean(ws);e.disabled=active;$("toolTimeout").disabled=active||!e.checked;for(const id of ["functionConfig","mcpConfig","toolDiscover","toolConcurrency","toolExecutionTimeout","mcpDynamic","mcpRelayKey"])$(id).disabled=active; if(nativeCascade()){$("mcpDynamic").disabled=true;$("mcpRelayKey").disabled=true;}}
 $("toolEnabled").checked=preference("toolEnabled")!=="false";
 $("toolTimeout").value=preference("toolTimeout")||"";
 for(const id of ["toolConcurrency","toolExecutionTimeout"]){const e=$(id),v=preference(id);if([...e.options].some(o=>o.value===v))e.value=v;e.onchange=()=>preference(id,e.value);}
@@ -947,7 +953,7 @@ $("toolEnabled").onchange=()=>{preference("toolEnabled",String($("toolEnabled").
 $("functionConfig").value=JSON.stringify([{type:"function",name:"current_datetime",description:"获取客户端当前真实日期、时间、星期和时区；用户询问现在几点、今天日期或星期时必须调用。",parameters:{type:"object",properties:{timezone:{type:"string",description:"可选 IANA 时区，如 Asia/Shanghai；省略使用客户端系统时区"}},additionalProperties:false},execution:{type:"local",handler:"current_datetime"}}],null,2);
 $("mcpConfig").value=JSON.stringify({mcpServers:{}},null,2);
 $("mcpDynamic").checked=preference("mcpDynamic")==="true";$("mcpDynamic").onchange=()=>preference("mcpDynamic",String($("mcpDynamic").checked));
-$("toolDiscover").onclick=loadToolCatalog;
+$("toolDiscover").onclick=()=>{void loadToolCatalog().catch(()=>{});};
 $("manualSubmit").onclick=()=>manualPending?.finish(null,$("manualResult").value);
 $("manualReject").onclick=()=>manualPending?.finish(Error("User rejected tool call"));
 syncToolControls();
@@ -1047,6 +1053,8 @@ function syncBackendControls(){
  for(const el of document.querySelectorAll("[data-aura-only]"))el.hidden=native()&&!(nativeCascade()&&(el.dataset.settingsLink==="tools"||el.dataset.settingsPane==="tools"||el.closest('[data-settings-pane="tools"]')));
  for(const el of document.querySelectorAll("[data-native-only]"))el.hidden=!native();
  for(const el of document.querySelectorAll("[data-cascade-only]"))el.hidden=!cascade();
+ for(const el of document.querySelectorAll("[data-tool-mode]"))el.hidden=!(cascade()||nativeCascade());
+ $("toolModeHelp").textContent=nativeCascade()?"ReAct：逐步工具策略，底层仍使用官方 function_call 事件；FC：直接按模型工具调用执行。两者均不向 TTS 发送控制文本。":"Pipecat ReAct：Action / Observation 文本协议；FC：原生工具调用。";
  for(const el of document.querySelectorAll("[data-cascade-unsupported]"))el.hidden=cascade()||native();
  for(const id of ["cascadeLlm","cascadeLlmBaseUrl","cascadeLlmApiKey","cascadeSmart","cascadeJudge","cascadeInterruption","cascadeInputMode"])$(id).disabled=active;
  syncCascadeSampling(active);
@@ -1059,7 +1067,7 @@ function syncBackendControls(){
  for(const el of document.querySelectorAll(".model-tag,.chat-model"))el.textContent=backend().label;
  $("textInput").disabled=native();$("textMode").disabled=native();
  $("textInput").placeholder=native()?"MiniCPM 原生会话仅支持音频/视频输入":"输入消息，Enter 发送，Shift+Enter 换行";
- $("nativeCapabilities").textContent=nativeCascade()?"实验性原生 Cascade · 官方 Smart Turn · Judge 按部署配置 · 实验性 FC":sessionCapabilities?`原生轮次：${sessionCapabilities.supports_model_native_turn_policy?"支持":"不支持"} · 音频周期 ${sessionCapabilities.chunk_period_ms??"?"} ms · 工具 ${sessionCapabilities.max_tools??0}`:"连接后读取服务端能力；默认原生聆听/回复，连续音频输入。";
+ $("nativeCapabilities").textContent=nativeCascade()?"实验性原生 Cascade · 官方 Smart Turn · Judge 按部署配置 · FC/ReAct（原生工具协议）":sessionCapabilities?`原生轮次：${sessionCapabilities.supports_model_native_turn_policy?"支持":"不支持"} · 音频周期 ${sessionCapabilities.chunk_period_ms??"?"} ms · 工具 ${sessionCapabilities.max_tools??0}`:"连接后读取服务端能力；默认原生聆听/回复，连续音频输入。";
 }
 function showPage(){
  const [route,section]=location.hash.slice(1).split("/");
