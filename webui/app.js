@@ -206,11 +206,11 @@ function renderTurnLatency(turn){
  firstAudio.textContent=format(audioAt);
  if(turn.latency.cascade){
    const l=turn.latency, fromEnd=at=>l.speechEndAt!==null&&at!==null&&at>=l.speechEndAt?"≈"+Math.round(at-l.speechEndAt)+" ms":"—";
-   l.e2eText.textContent=fromEnd(textAt);
-   l.e2eAudio.textContent=fromEnd(audioAt);
+   if(turn.typed){l.e2eText.textContent=format(textAt);l.e2eAudio.textContent=format(audioAt);}else{l.e2eText.textContent=fromEnd(textAt);l.e2eAudio.textContent=fromEnd(audioAt);}
    const stages=l.stages;
    const show=v=>Number.isFinite(v)?Math.round(v)+" ms":"—";
    const rows=[["轮次结束等待（含 Smart Turn）",stages.endpoint_ms],["Smart Turn 计算",stages.smart_turn_ms],["ASR",stages.asr_ms],["Response Judge",stages.response_judge],["LLM 首文本",stages.llm_ttft],["TTS 首包",stages.tts_first_audio]];
+   if(turn.typed){l.timingBody.replaceChildren(chatNode("div","","文字输入：跳过 VAD / Smart Turn / ASR / Response Judge"),...rows.slice(4).map(([name,v])=>chatNode("div","",name+"： "+show(v))),chatNode("div","","预计首音播放： "+format(l.playAt)));return;}
    const reasons={smart_turn:"Smart Turn 判定完成",vad:"VAD 结束",silence_timeout:"静音超时兜底",max_duration:"最大轮次时长"};
    const probability=Number.isFinite(stages.smart_turn_probability)?(stages.smart_turn_probability*100).toFixed(1)+"%":"—";
    l.timingBody.replaceChildren(...rows.map(([name,v])=>chatNode("div","",name+"： "+show(v))),chatNode("div","","轮次结束原因： "+(reasons[stages.endpoint_reason]||"—")),chatNode("div","","Smart Turn 推理次数： "+(stages.smart_turn_count??"—")+" · 完成概率： "+probability),chatNode("div","","预计首音播放： "+fromEnd(l.playAt)));
@@ -433,13 +433,13 @@ function receive(e){
    if(!sources.size)setPhase("thinking");
    const turn=chatNewTurn(e,visual,receivedAt);
    if(v){v.phase="committed";v.turn=turn;if(!visual)log("local",{type:"vision.contested",event_id:v.eventId});}
-   if(!cascade())responsePending=true;return;
+   responsePending=true;return;
  }
  if(t==="response.created"){if(beginResponse(e)){if(!sources.size)setPhase("thinking");chatBindResponse(e);}return;}
  if(/input_audio_transcription|input_audio_transcript|asr\.transcript/.test(t)){chatASR(e,receivedAt);return;}
  if(t==="error"){duckPlayback();if(textPending&&(!textPending.response||e.error?.event_id===textPending.eventId||e.error?.event_id===textPending.createId))failText(e.error?.message||"文字请求失败");if(visionAwait&&(e.error?.event_id===visionAwait.eventId||e.event_id===visionAwait.eventId||e.error?.code==="input_audio_buffer_empty")){visionStats.errors++;visionAwait=null;renderVisionStats();visionStatus("视觉提交失败，请查看协议日志");}say("\nError: "+JSON.stringify(e.error||e)+"\n");if(["invalid_input_modality","semantic_vad_unavailable","server_vad_unavailable","invalid_turn_detection","turn_detection_unsupported"].includes(e.error?.code)||/semantic_vad|turn_detection/i.test(e.error?.message||""))disconnect();return;}
  if(t==="response.listen"||t==="response.model_listen"){
-   if(cascade()){chatListen(e);if(!sources.size&&!responseAudio.responses.size){responsePending=false;setPhase("listening");}return;}
+   if(cascade()){chatListen(e);if(!sources.size&&!responseAudio.responses.size){responsePending=false;setPhase("listening");}syncTextControls();return;}
    if(native()){if(!responsePending&&!sources.size)setPhase("listening");return;}
    const decision=e.response?.metadata;
    if(decision?.reason==="silence_or_noise"&&decision.model_listen!==true)return;
@@ -530,18 +530,18 @@ async function connect(){
  const microphoneConstraints=Object.fromEntries(microphoneOptions.map(id=>[id,$(id).checked]));
  try{
    if(!native())await loadToolCatalog();else{toolCatalog=[];renderToolCatalog();}
-   if(!navigator.mediaDevices)throw Error("Use HTTPS or localhost for microphone access.");
    ctx=new AudioContext();
    await ctx.resume();
-   mic=await navigator.mediaDevices.getUserMedia({
-     audio:{channelCount:1,...microphoneConstraints},
-   });
-   await ctx.audioWorklet.addModule("pcm-worklet.js");
-   node=new AudioWorkletNode(ctx,"pcm-capture");
-   node.port.onmessage=e=>capture(e.data);
-   const gain=ctx.createGain();
-   gain.gain.value=0;
-   ctx.createMediaStreamSource(mic).connect(node).connect(gain).connect(ctx.destination);
+   if(!cascade()||$("cascadeInputMode").value!=="text"){
+     if(!navigator.mediaDevices)throw Error("Use HTTPS or localhost for microphone access.");
+     mic=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,...microphoneConstraints}});
+     await ctx.audioWorklet.addModule("pcm-worklet.js");
+     node=new AudioWorkletNode(ctx,"pcm-capture");
+     node.port.onmessage=e=>capture(e.data);
+     const gain=ctx.createGain();
+     gain.gain.value=0;
+     ctx.createMediaStreamSource(mic).connect(node).connect(gain).connect(ctx.destination);
+   }
    endMs=lastFrame=nextPlay=0;
    responsePending=false;
    pending=[];
@@ -668,7 +668,7 @@ function syncCamera(){
  const canSpeak=!videoRequired||hasVideo;
  $("cameraMount").hidden=!active&&!cameraOpening;
  $("cameraStatus").textContent=hasVideo?"已开启":active||cameraOpening?"等待画面":"未开启";
- $("inputModalities").textContent=cascade()?"音频 + 文本":native()?(hasVideo?"音频 + 视频":"音频"):hasVideo?"音频 + 文本 + 视频":canSpeak?"音频 + 文本":"仅文本";
+ $("inputModalities").textContent=cascade()?($("cascadeInputMode").value==="text"?"仅文本":"音频 + 文本"):native()?(hasVideo?"音频 + 视频":"音频"):hasVideo?"音频 + 文本 + 视频":canSpeak?"音频 + 文本":"仅文本";
  $("audioInputWarning").hidden=canSpeak;
  $("camera").setAttribute("aria-pressed",String(active||cameraOpening));
  $("camera").title=active?"关闭摄像头":cameraOpening?"取消开启摄像头":"开启摄像头";
@@ -953,7 +953,7 @@ function textBlockReason(){
  if(native())return "原生 MiniCPM 会话不支持独立文字轮次";
  if(!ready||!sessionConfigured||ws?.readyState!==WebSocket.OPEN)return "连接后可发送";
  if(textPending||responsePending||sources.size||visionAwait||toolLoop.busy)return "等待当前轮次结束";
- if(voicePending||performance.now()-lastVoiceAt<800)return "等待语音结束";
+ if(voicePending||(!cascade()&&performance.now()-lastVoiceAt<800))return "等待语音结束";
  return "";
 }
 function syncTextControls(){
@@ -975,6 +975,7 @@ function sendText(){
  textPending={turn,eventId,createId,response:null,timer:setTimeout(()=>failText("文字请求未收到响应，请检查服务端补丁或重新连接"),30000)};
  responsePending=true;setPhase("thinking");
  turn.latency.startedAt=performance.now();
+ if(cascade()){turn.latency.firstText.closest(".chat-turn-latency").title="从文字发送到首文本或首音频；不含语音识别。";renderTurnLatency(turn);}
  if(!send({type:"conversation.item.create",event_id:eventId,item:{id,type:"message",role:"user",content:[{type:"input_text",text}]}})||!send({type:"response.create",event_id:createId})){responsePending=false;failText("发送失败");return;}
  input.value="";syncTextControls();
 }
@@ -998,7 +999,7 @@ function syncBackendControls(){
  for(const el of document.querySelectorAll("[data-native-only]"))el.hidden=!native();
  for(const el of document.querySelectorAll("[data-cascade-only]"))el.hidden=!cascade();
  for(const el of document.querySelectorAll("[data-cascade-unsupported]"))el.hidden=cascade()||native();
- for(const id of ["cascadeLlm","cascadeLlmBaseUrl","cascadeLlmApiKey","cascadeSmart","cascadeJudge","cascadeInterruption"])$(id).disabled=active;
+ for(const id of ["cascadeLlm","cascadeLlmBaseUrl","cascadeLlmApiKey","cascadeSmart","cascadeJudge","cascadeInterruption","cascadeInputMode"])$(id).disabled=active;
  syncCascadeSampling(active);
  // Native incremental Qwen3-TTS currently supports explicit Chinese/English.
  for(const option of $("language").options)option.disabled=cascade()&&!["Chinese","English"].includes(option.value);
@@ -1033,6 +1034,8 @@ function showPage(){
  window.scrollTo(0,0);
 }
 $("backendSelect").value=backendKey;
+$("cascadeInputMode").value=preference("cascadeInputMode")==="text"?"text":"both";
+$("cascadeInputMode").onchange=()=>{preference("cascadeInputMode",$("cascadeInputMode").value);syncCamera();syncTextControls();};
 $("cascadeLlm").value=preference("cascadeLlm")||"";
 $("cascadeLlmBaseUrl").value=preference("cascadeLlmBaseUrl")||"";
 $("cascadeLlmBaseUrl").onchange=()=>{preference("cascadeLlmBaseUrl",$("cascadeLlmBaseUrl").value);syncCascadeSampling(Boolean(ws));};
