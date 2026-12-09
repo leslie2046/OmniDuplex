@@ -211,7 +211,9 @@ function renderTurnLatency(turn){
    const stages=l.stages;
    const show=v=>Number.isFinite(v)?Math.round(v)+" ms":"—";
    const rows=[["轮次结束等待（含 Smart Turn）",stages.endpoint_ms],["Smart Turn 计算",stages.smart_turn_ms],["ASR",stages.asr_ms],["Response Judge",stages.response_judge],["LLM 首文本",stages.llm_ttft],["TTS 首包",stages.tts_first_audio]];
-   l.timingBody.replaceChildren(...rows.map(([name,v])=>chatNode("div","",name+"： "+show(v))),chatNode("div","","预计首音播放： "+fromEnd(l.playAt)));
+   const reasons={smart_turn:"Smart Turn 判定完成",vad:"VAD 结束",silence_timeout:"静音超时兜底",max_duration:"最大轮次时长"};
+   const probability=Number.isFinite(stages.smart_turn_probability)?(stages.smart_turn_probability*100).toFixed(1)+"%":"—";
+   l.timingBody.replaceChildren(...rows.map(([name,v])=>chatNode("div","",name+"： "+show(v))),chatNode("div","","轮次结束原因： "+(reasons[stages.endpoint_reason]||"—")),chatNode("div","","Smart Turn 推理次数： "+(stages.smart_turn_count??"—")+" · 完成概率： "+probability),chatNode("div","","预计首音播放： "+fromEnd(l.playAt)));
  }
 }
 function chatBindResponse(e){
