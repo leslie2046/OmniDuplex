@@ -3,7 +3,7 @@ import { interruptionConfig } from "./interruption-config.js?v=5";
 import { buildSessionPrompt, buildCascadePrompt, DEFAULT_CASCADE_PROMPT } from "./session-prompt.js?v=3";
 import { ResponseAudioQueue } from "./response-audio-queue.js";
 import {visionEligible} from "./vision-gate.js?v=2";
-import {ToolLoop} from "./tool-loop.js?v=timeout1";
+import {ToolLoop} from "./tool-loop.js?v=timeout2";
 import {ClientRegistry} from "./client-tools.js?v=proxy1";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map();
@@ -516,6 +516,7 @@ async function connect(){
    openInvalidSetting("tools","toolTimeout","工具结果超时必须是大于 0 的秒数。");
    return;
  }
+ if(cascade()&&timeout.value&&!(timeoutSeconds>=1&&timeoutSeconds<=300)){openInvalidSetting("tools","toolTimeout","Pipecat 工具超时需为 1–300 秒。");return;}
  activeToolTimeout=$("toolEnabled").checked&&timeout.value ? timeoutSeconds : null;
  $("connect").disabled=true;
  syncVoiceInputControls();
@@ -559,7 +560,7 @@ async function connect(){
      sessionUpdateId="session_"+crypto.randomUUID();
      if(native()){send({type:"session.update",event_id:sessionUpdateId,session:nativeSession({language:$("nativeLanguage").value,instructions:$("nativePrompt").value,refAudio:nativeRefAudio})});return;}
      const instructions=sessionPrompt();
-     if(cascade()){let sampling;try{sampling={...cascadeSamplingSettings(),cascade_judge_config:judgeSettings()};}catch(err){say(err.message);disconnect();return;}send({type:"session.update",event_id:sessionUpdateId,session:{model:backend().model,instructions,modalities:$("outputMode").value==="text"?["text"]:["audio","text"],tools:toolCatalog,extra_body:{...sampling,cascade_llm_model:$("cascadeLlm").value.trim(),cascade_llm_base_url:$("cascadeLlmBaseUrl").value.trim(),cascade_llm_api_key:$("cascadeLlmApiKey").value.trim(),smart_turn_enabled:$("cascadeSmart").checked,response_judge_enabled:$("cascadeJudge").checked,interruption_mode:$("cascadeInterruption").value,tts_speaker:$("speaker").value,tts_language:$("language").value,tts_instruct:$("ttsInstruct").value.trim()}}});return;}
+     if(cascade()){let sampling;try{sampling={...cascadeSamplingSettings(),cascade_judge_config:judgeSettings(),...(activeToolTimeout!==null?{cascade_tool_timeout_s:activeToolTimeout}:{})};}catch(err){say(err.message);disconnect();return;}send({type:"session.update",event_id:sessionUpdateId,session:{model:backend().model,instructions,modalities:$("outputMode").value==="text"?["text"]:["audio","text"],tools:toolCatalog,extra_body:{...sampling,cascade_llm_model:$("cascadeLlm").value.trim(),cascade_llm_base_url:$("cascadeLlmBaseUrl").value.trim(),cascade_llm_api_key:$("cascadeLlmApiKey").value.trim(),smart_turn_enabled:$("cascadeSmart").checked,response_judge_enabled:$("cascadeJudge").checked,interruption_mode:$("cascadeInterruption").value,tts_speaker:$("speaker").value,tts_language:$("language").value,tts_instruct:$("ttsInstruct").value.trim()}}});return;}
      send({type:"session.update",event_id:sessionUpdateId,session:{
        model:backend().model,
        modalities:$("outputMode").value==="text"?["text"]:["text","audio"],
@@ -884,6 +885,8 @@ const toolLoop=new ToolLoop({
  turn:id=>chatResponses.get(id),
  status:text=>{$("toolStatus").textContent=text;},
  record:event=>{log("local",event);renderToolEvent(event);},
+ concurrency:()=>Number($("toolConcurrency").value),
+ timeoutMs:()=>Number($("toolExecutionTimeout").value)*1000,
  execute:(name,args,signal)=>registry.run(name,args,signal)
 });
 async function loadToolCatalog(){
@@ -899,9 +902,10 @@ async function loadToolCatalog(){
    $("toolStatus").textContent="已注册 "+toolCatalog.length+" 个工具"+(data.errors.length?"；"+data.errors.join("；"):"");
  }catch(e){$("toolStatus").textContent="注册失败："+e.message;}
 }
-function syncToolControls(){const e=$("toolEnabled");if(!e)return;const active=Boolean(ws);e.disabled=active;$("toolTimeout").disabled=active||!e.checked;for(const id of ["functionConfig","mcpConfig","toolDiscover"])$(id).disabled=active;}
+function syncToolControls(){const e=$("toolEnabled");if(!e)return;const active=Boolean(ws);e.disabled=active;$("toolTimeout").disabled=active||!e.checked;for(const id of ["functionConfig","mcpConfig","toolDiscover","toolConcurrency","toolExecutionTimeout"])$(id).disabled=active;}
 $("toolEnabled").checked=preference("toolEnabled")!=="false";
 $("toolTimeout").value=preference("toolTimeout")||"";
+for(const id of ["toolConcurrency","toolExecutionTimeout"]){const e=$(id),v=preference(id);if([...e.options].some(o=>o.value===v))e.value=v;e.onchange=()=>preference(id,e.value);}
 $("toolTimeout").onchange=()=>{const input=$("toolTimeout");if(!input.validity.badInput&&(!input.value||input.valueAsNumber>0))preference("toolTimeout",input.value);};
 $("toolEnabled").onchange=()=>{preference("toolEnabled",String($("toolEnabled").checked));syncToolControls();};
 $("functionConfig").value=JSON.stringify([{type:"function",name:"current_datetime",description:"获取客户端当前真实日期、时间、星期和时区；用户询问现在几点、今天日期或星期时必须调用。",parameters:{type:"object",properties:{timezone:{type:"string",description:"可选 IANA 时区，如 Asia/Shanghai；省略使用客户端系统时区"}},additionalProperties:false},execution:{type:"local",handler:"current_datetime"}}],null,2);
@@ -928,20 +932,21 @@ function renderToolEvent(e){
    const card=chatNode("details","tool-call");card.open=true;
    const summary=chatNode("summary","tool-call-head");
    const title=chatNode("span","tool-call-title");title.append(chatNode("span","tool-symbol","◇"),chatNode("strong","",e.name));
-   const status=chatNode("span","tool-state","调用中");status.dataset.status="running";
+   const status=chatNode("span","tool-state",e.queued?"排队中":"调用中");status.dataset.status="running";
    const duration=chatNode("span","tool-duration","—");summary.append(title,status,duration);
    const content=chatNode("div","tool-call-content");
    const args=chatNode("div","tool-data");args.append(chatNode("span","eyebrow","调用参数"),chatNode("pre","",formatToolValue(e.arguments)));
    const result=chatNode("div","tool-data");const output=chatNode("pre","",activeToolTimeout===null?"等待工具结果…":`等待工具结果 · 服务端超时 ${activeToolTimeout} 秒`);result.append(chatNode("span","eyebrow","执行结果"),output);content.append(args,result);card.append(summary,content);
    turn.group.hidden=false;turn.group.insertBefore(card,turn.answer);turn.tools.push(card);
    toolCards.set(e.call_id,{card,status,duration,output});updateTurnCount();chatScroll();
+ }else if(e.type==="tool.running"){const v=toolCards.get(e.call_id);if(v)v.status.textContent="调用中";
  }else if(["tool.finish","tool.cancel","tool.timeout"].includes(e.type)){
    const v=toolCards.get(e.call_id);if(!v)return;
    const state=e.type==="tool.timeout"?"timed_out":e.type==="tool.cancel"?"cancelled":e.ok===false?"failed":"completed";
-   v.status.dataset.status=state;v.status.textContent={timed_out:"服务端超时",cancelled:"已取消",failed:"失败",completed:"已完成"}[state];
+   v.status.dataset.status=state;v.status.textContent={timed_out:"超时",cancelled:"已取消",failed:"失败",completed:"已完成"}[state];
    v.duration.textContent=Number.isFinite(e.elapsed_ms)?e.elapsed_ms+" ms":"—";
    if(state==="timed_out"){
-     v.output.textContent=activeToolTimeout===null?"服务端等待工具结果超时。":`服务端等待工具结果超时（${activeToolTimeout} 秒）。`;
+     v.output.textContent=e.output?formatToolValue(e.output):"服务端等待工具结果超时。";
      v.card.open=true;
    }else{
      v.output.textContent=state==="cancelled"?"客户端已取消等待，外部操作可能已经执行。":formatToolValue(e.output);

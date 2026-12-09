@@ -33,9 +33,10 @@ export class ToolLoop {
      c.settled=true;
      let ok=true;
      try{const result=JSON.parse(c.output);ok=result?.ok!==false&&!result?.isError;}catch{}
-     this.record(b,c,"tool.finish",{ok,output:c.output});
+     let timedOut=false;try{timedOut=JSON.parse(c.output)?.timed_out===true;}catch{}
+     this.record(b,c,timedOut?"tool.timeout":"tool.finish",{ok,output:c.output});
    }
-   this.advance();
+   this.drain();this.advance();
  }
  get busy(){return Boolean(this.batch||this.follow);}
  takeFollowup(){const t=this.follow;this.follow=null;return t?.turn||null;}
@@ -45,28 +46,41 @@ export class ToolLoop {
    if(this.batch&&this.batch.id!==id)this.cancel();
    if(!this.batch)this.batch={id,calls:[],done:false,turn:this.io.turn(id)};
    const b=this.batch;this.seen.add(i.call_id);
-   const c={id:i.call_id,name:i.name,output:null,settled:false,controller:new AbortController(),started:performance.now()};b.calls.push(c);
-   this.io.status("正在调用 "+i.name);this.io.record({type:"tool.start",name:i.name,call_id:i.call_id,response_id:id,arguments:i.arguments});
-   Promise.resolve().then(()=>{
+   const c={id:i.call_id,name:i.name,args:i.arguments,output:null,settled:false,running:false,controller:new AbortController(),started:performance.now()};b.calls.push(c);
+   this.io.record({type:"tool.start",name:i.name,call_id:i.call_id,response_id:id,arguments:i.arguments,queued:true});
+ }
+ drain(){
+   const b=this.batch;if(!b||!b.done)return;
+   const limit=this.io.concurrency?.()||4;
+   let running=b.calls.filter(c=>c.running&&!c.settled).length;
+   for(const c of b.calls){if(running>=limit)break;if(c.running||c.settled)continue;running++;this.run(b,c);}
+ }
+ run(b,c){
+   const id=b.id;c.running=true;
+   this.io.status("正在调用 "+c.name);this.record(b,c,"tool.running");
+   const timeout=this.io.timeoutMs?.()||30000;
+   const timer=setTimeout(()=>c.controller.abort("timeout"),timeout);
+   const abort=new Promise((_,reject)=>c.controller.signal.addEventListener("abort",()=>reject(Error(c.controller.signal.reason==="timeout"?"Tool execution timeout":"Tool cancelled")),{once:true}));
+   Promise.race([abort,Promise.resolve().then(()=>{
      if(c.controller.signal.aborted)throw Error("Tool cancelled");
      if(this.rounds>=5)throw Error("Tool round limit reached");
-     const args=typeof i.arguments==="string"?JSON.parse(i.arguments||"{}"):i.arguments||{};
+     const args=typeof c.args==="string"?JSON.parse(c.args||"{}"):c.args||{};
      if(!args||typeof args!=="object"||Array.isArray(args))throw Error("Invalid arguments");
-     return this.io.execute(i.name,args,c.controller.signal);
-   }).catch(err=>JSON.stringify({ok:false,error:String(err.message||err)})).then(output=>{
+     return this.io.execute(c.name,args,c.controller.signal);
+   })]).catch(err=>JSON.stringify({ok:false,error:String(err.message||err),...(c.controller.signal.reason==="timeout"?{timed_out:true}:{})})).then(output=>{
      if(this.batch!==b||c.settled)return;
+     c.output=output;
      if(!this.io.current(id)||!this.io.send({type:"conversation.item.create",item:{type:"function_call_output",call_id:c.id,output}})){
        this.cancel();
        return;
      }
-     c.output=output;
-   });
+   }).finally(()=>clearTimeout(timer));
  }
  done(e){
    const id=e.response?.id||e.response_id;
    if(!this.batch||this.batch.id!==id)return;
    if(e.response?.status!=="completed"){this.cancel();return;}
-   this.batch.done=true;this.advance();
+   this.batch.done=true;this.drain();this.advance();
  }
  advance(){
    const b=this.batch;if(!b||!b.done||b.calls.some(c=>!c.settled))return;
