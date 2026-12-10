@@ -27,7 +27,37 @@ def verify():
         raise RuntimeError("Installed Runtime lacks the listen_only generation/playback gate")
     if 'session.reserve_history_item(f"item_{prior_response}")' not in inspect.getsource(DuplexSessionRunner._defer_commit_behind_active_response):
         raise RuntimeError("Installed Runtime lacks the listen_only ACK history reservation")
-    print("Native listen_only Runtime validation passed (playback gate + history reservation)", flush=True)
+    # Exercise the actual installed release method with both event orderings.
+    from types import SimpleNamespace
+    from unittest.mock import Mock, patch
+    from vllm_omni.engine.duplex.session import runner
+    if "_maybe_release_listen_only_turn()" not in inspect.getsource(DuplexSessionRunner._run):
+        raise RuntimeError("Installed Runtime lacks the mailbox release recheck")
+    for busy_sequence in ((True, False, False), (False, False)):
+        pending = {"audio": "retained"}
+        state = SimpleNamespace(
+            deferred_response_create=True, deferred_precreate_response=True,
+            mergeable_committed_audio=lambda: pending,
+        )
+        fake = SimpleNamespace(
+            session=SimpleNamespace(
+                state=runner.DuplexSessionState.OPEN,
+                config=SimpleNamespace(overlap_policy="listen_only"),
+                capabilities=SimpleNamespace(supports_turn_commit_only=True),
+            ),
+            model_state=state, run=SimpleNamespace(closing=False), tasks=object(),
+            _session_auto_responds=lambda: False,
+            _promote_deferred_overlap_later=Mock(),
+        )
+        for busy in busy_sequence:
+            with patch.object(runner.helpers, "response_in_progress", return_value=busy):
+                DuplexSessionRunner._maybe_release_listen_only_turn(fake)
+            if busy:
+                assert state.deferred_response_create
+                fake._promote_deferred_overlap_later.assert_not_called()
+        fake._promote_deferred_overlap_later.assert_called_once_with(pending, True)
+        assert not state.deferred_response_create and not state.deferred_precreate_response
+    print("Native listen_only Runtime validation passed (playback gate + history reservation + deferred release)", flush=True)
 
 
 if __name__ == "__main__":
