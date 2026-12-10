@@ -38,6 +38,7 @@ case "${1:-}" in
       minicpmo) OMNI_PROFILE=minicpmo; OMNI_MODEL=openbmb/MiniCPM-o-4_5 ;;
       cascade) OMNI_PROFILE=cascade; OMNI_MODEL=Qwen/Qwen3-ASR-1.7B ;;
       cascade_judge) OMNI_PROFILE=cascade_judge; OMNI_MODEL=Qwen/Qwen3-ASR-1.7B ;;
+      cascade_judge_9b) OMNI_PROFILE=cascade_judge_9b; OMNI_MODEL=Qwen/Qwen3-ASR-1.7B ;;
       *) echo 'Unknown profile' >&2; exit 2 ;;
     esac
     export OMNI_PROFILE OMNI_MODEL
@@ -56,5 +57,5 @@ case "${1:-}" in
   stop) compose down ;;
   ps) compose ps ;;
   logs) compose logs -f omni ;;
-  *) echo 'Usage: sh scripts/unified.sh {build|pull|start minicpmo|start cascade|stop|ps|logs}'; exit 2 ;;
+  *) echo 'Usage: sh scripts/unified.sh {build|pull|start minicpmo|start cascade|start cascade_judge|start cascade_judge_9b|stop|ps|logs}'; exit 2 ;;
 esac
