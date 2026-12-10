@@ -2,7 +2,7 @@ import {completedPlaybackCursor} from "./playback-cursor.js?v=1";
 import {nativeHotPatch} from "./native-session.js?v=6";
 import {PcmJitterBuffer} from "./pcm-jitter-buffer.js?v=2";
 import {makeProfile,validateProfile,scrubToolConfig} from "./session-profiles.js?v=1";
-import { requiresVideoInput, videoFields, microphoneOptions, audioProcessingStatus } from "./audio-input.js";
+import { requiresVideoInput, videoFields, microphoneOptions, audioProcessingStatus } from "./audio-input.js?v=audio3a1";
 import { interruptionConfig } from "./interruption-config.js?v=5";
 import { buildSessionPrompt, buildCascadePrompt, DEFAULT_CASCADE_PROMPT } from "./session-prompt.js?v=3";
 import { ResponseAudioQueue } from "./response-audio-queue.js?v=2";
