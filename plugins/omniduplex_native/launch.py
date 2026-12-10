@@ -22,6 +22,12 @@ def main():
     if "--headless" in sys.argv and os.environ.get("OMNI_HEADLESS_PHASE_LOCK") == "1":
         from omniduplex_native.patch_headless_init import verify as verify_headless_init
         verify_headless_init()
+    role = os.environ.get("OMNI_EXTERNAL_RUNTIME_ROLE", "")
+    if role:
+        if "--headless" in sys.argv or "--duplex-engine-backend-as-process" not in sys.argv:
+            raise SystemExit("External runtime requires a non-headless duplex process backend")
+        from omniduplex_native.external_runtime import install
+        install(role)
     from vllm_omni.entrypoints.cli.main import main as upstream_main
     upstream_main()
 
