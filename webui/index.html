@@ -211,7 +211,31 @@
         </details>
         <details class="setting-details">
           <summary title="mcpConfig — 客户端 MCP 服务配置 JSON">MCP Servers JSON <span class="setting-param-name">（mcpConfig）</span></summary>
-          <div class="setting-details-body"><label title="mcpDynamic — 客户端动态 MCP 代理选项。" class="setting-row"><span>默认使用动态 MCP 代理<span class="setting-param-name">（mcpDynamic）</span></span><input id="mcpDynamic" type="checkbox"></label><label title="mcpRelayKey — 客户端动态代理认证密钥。" class="field">动态代理访问密钥<span class="setting-param-name">（mcpRelayKey）</span><input id="mcpRelayKey" type="password" autocomplete="off" placeholder="管理员配置的代理密钥"></label><textarea title="mcpConfig — 客户端 MCP 服务配置 JSON。" aria-label="MCP Servers JSON" id="mcpConfig" rows="10" spellcheck="false"></textarea></div>
+          <div class="setting-details-body"><label title="mcpDynamic — 客户端动态 MCP 代理选项。" class="setting-row"><span>默认使用动态 MCP 代理<span class="setting-param-name">（mcpDynamic）</span></span><input id="mcpDynamic" type="checkbox"></label><label title="mcpRelayKey — 客户端动态代理认证密钥。" class="field">动态代理访问密钥<span class="setting-param-name">（mcpRelayKey）</span><input id="mcpRelayKey" type="password" autocomplete="off" placeholder="管理员配置的代理密钥"></label><textarea title="mcpConfig — 客户端 MCP 服务配置 JSON。" aria-label="MCP Servers JSON" id="mcpConfig" rows="10" spellcheck="false"></textarea><details class="setting-details"><summary>MCP 配置示例 · Streamable HTTP / SSE</summary><div class="setting-details-body"><p class="setting-status">以下为可复制的模板，示例服务默认禁用，不会发起网络请求。替换 URL、认证信息和工具名称后，将 enabled 改为 true。allowedTools 必须显式填写，空数组表示允许全部工具。</p><textarea rows="23" readonly spellcheck="false" aria-label="MCP 配置示例">{
+  "mcpServers": {
+    "example_http": {
+      "enabled": false,
+      "transport": "streamable-http",
+      "url": "https://mcp.example.com/mcp",
+      "allowedTools": [
+        "search"
+      ],
+      "requestTimeoutMs": 30000
+    },
+    "example_sse": {
+      "enabled": false,
+      "transport": "sse",
+      "url": "https://mcp.example.com/sse",
+      "headers": {
+        "Authorization": "Bearer YOUR_TOKEN"
+      },
+      "allowedTools": [
+        "search"
+      ],
+      "requestTimeoutMs": 30000
+    }
+  }
+}</textarea><p class="setting-status">浏览器直连需要 MCP 服务支持 CORS。其他支持代理的后端可按部署配置填写 proxy；Native Cascade 不启用动态代理。</p></div></details></div>
         </details>
         <p class="setting-status">JSON 配置保留至页面刷新。动态代理使用受信 HTTPS Origin 白名单；无需逐个配置 Nginx。每个服务可填写 "proxy": "dynamic" 或原有静态别名；未指定时遵循上方默认开关。支持 Streamable HTTP 和 SSE。</p>
       </section>
