@@ -956,7 +956,7 @@ $("thinkerReset").onclick=()=>{$("thinkerMaxTokens").value="2049";$("thinkerTemp
 updateThinkerSettings();
 
 const savedVoice=preference("speaker");if([...$("speaker").options].some(option=>option.value===savedVoice))$("speaker").value=savedVoice;
-const savedLanguage=preference("language");if(savedLanguage&&Array.from($("language").options).some(o=>o.value===savedLanguage))$("language").value=savedLanguage;
+$("language").value="Auto";
 $("speaker").onchange=()=>preference("speaker",$("speaker").value);
 $("language").onchange=()=>preference("language",$("language").value);
 syncCamera();setPhase("idle");
@@ -1184,7 +1184,7 @@ function syncBackendControls(){
  for(const id of ["cascadeToolMode","cascadeContextBudget","cascadeHistoryTurns","cascadeOutputReserve","judgeModel","judgeUrl","judgeKey","judgeTemp","judgeTopP","judgeTokens","judgeTimeout","judgeContext","judgePolicy","judgeThinking","judgePrompt"])$(id).disabled=active;
  // Native incremental Qwen3-TTS currently supports explicit Chinese/English.
  for(const option of $("language").options)option.disabled=cascade()&&!["Chinese","English"].includes(option.value);
- if(cascade()&&!["Chinese","English"].includes($("language").value))$("language").value="Chinese";
+  $("language").value=cascade()?"Chinese":"Auto";
  $("camera").hidden=cascade()||nativeCascade();
  for(const el of document.querySelectorAll("[data-minicpm-only]"))el.hidden=backendKey!=="minicpm";
  for(const el of document.querySelectorAll(".model-tag,.chat-model"))el.textContent=backend().label;
@@ -1243,7 +1243,7 @@ for(const id of ["nativeOverlap","nativeEagerness","nativeTurnDetection","native
  }
  el.onchange=()=>{if(el.validity.valid)preference(id,el.value);syncControls();};
 }
-$("nativeLanguage").value=["auto","zh","en"].includes(preference("nativeLanguage"))?preference("nativeLanguage"):"auto";
+$("nativeLanguage").value="auto";
 $("nativePrompt").value=preference("nativePrompt")||nativePromptDefault();
 $("nativeLanguage").onchange=()=>preference("nativeLanguage",$("nativeLanguage").value);
 $("nativePrompt").onchange=()=>preference("nativePrompt",$("nativePrompt").value);
@@ -1294,6 +1294,7 @@ function applyProfile(p){
  for(const [e,v] of changes){if(e.type==="checkbox")e.checked=v;else e.value=v;}
  $("cascadeLlmApiKey").value=$("judgeKey").value="";
  for(const [e] of changes)e.dispatchEvent(new Event("change",{bubbles:true}));
+ $("nativeLanguage").value="auto";$("language").value=cascade()?"Chinese":"Auto";
  syncControls();profileMessage("已应用："+p.name+"。请重新填写认证及远程工具地址。");
 }
 function profileAction(fn){try{fn();}catch(e){profileMessage(e.message);}}
