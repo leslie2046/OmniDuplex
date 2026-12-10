@@ -30,3 +30,16 @@ test("server VAD uses only native server fields for both overlap modes",()=>{
  assert.throws(()=>nativeTurnPolicy("listen_only","auto","server_vad",{silence_duration_ms:-1}));
  assert.throws(()=>nativeTurnPolicy("listen_only","auto","custom"));
 });
+
+test("custom Smart Turn is validated and isolated from server VAD",()=>{
+ for(const overlap of ["listen_only","barge_in_on_speech"]){
+  const smart={candidate_silence_ms:500,max_silence_ms:3000,completion_threshold:0.7};
+  const policy=nativeTurnPolicy(overlap,"custom","semantic_vad",{},smart);
+  assert.deepEqual(policy.turn_detection,{type:"semantic_vad",create_response:true,interrupt_response:overlap==="barge_in_on_speech",eagerness:"auto",...smart});
+  assert.equal(nativeTurnPolicy(overlap,"medium","semantic_vad",{},smart).turn_detection.candidate_silence_ms,undefined);
+  assert.equal(nativeTurnPolicy(overlap,"custom","server_vad",{},smart).turn_detection.completion_threshold,undefined);
+ }
+ assert.throws(()=>nativeTurnPolicy("listen_only","custom","semantic_vad",{},{candidate_silence_ms:500,max_silence_ms:100}));
+ assert.throws(()=>nativeTurnPolicy("listen_only","custom","semantic_vad",{},{completion_threshold:0}));
+ assert.throws(()=>nativeTurnPolicy("listen_only","custom","semantic_vad",{},{candidate_silence_ms:32.5}));
+});
