@@ -217,6 +217,11 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
                       segment_output_metadata, output, streaming_context=None):
         if not segment_finished:
             return None
+        # No transcript must never answer a previous user turn in plain Cascade.
+        if stage_id == 0 and not clean_asr(output_text(output)):
+            return DuplexOutputDecision(action=DuplexOutputAction.DIRECT_RESPONSE,
+                                        metadata={"model_listen": True, "listen_source": "asr_empty",
+                                                  "duplex_direct_response": True})
         if self.judge is not None and stage_id == self.judge and judge_rejects(output, streaming_context):
             return DuplexOutputDecision(action=DuplexOutputAction.DIRECT_RESPONSE,
                                         metadata={"model_listen": True, "listen_source": "response_judge",

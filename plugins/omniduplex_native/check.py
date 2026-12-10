@@ -24,6 +24,9 @@ def main():
         print(key, [(s.stage_id, s.model_stage, s.model_arch) for s in p.stages])
     from omniduplex_native.cascade import CascadeDuplexPlugin
     assert not CascadeDuplexPlugin.__abstractmethods__, CascadeDuplexPlugin.__abstractmethods__
+    from vllm.tool_parsers import ToolParserManager
+    for name in ("qwen3_json", "qwen3_xml"):
+        assert callable(ToolParserManager.get_tool_parser(name)), name
     print("Native pipeline / Judge / function-call import checks passed")
 if __name__ == "__main__":
     main()

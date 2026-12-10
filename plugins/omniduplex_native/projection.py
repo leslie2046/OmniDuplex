@@ -47,8 +47,7 @@ class CascadeDataPlane(DuplexDataPlane):
         self.closed.add(request_id)
 
     def close_stream(self, request_id):
-        # A stream close cannot turn previously delivered audio into a new delta.
-        pass
+        self.mark_terminal(request_id)
 
     def close_session(self, session_id, *, active_request_id=None):
         for request_id in list(self.requests):
@@ -66,7 +65,9 @@ class CascadeDataPlane(DuplexDataPlane):
         rid = getattr(output, "request_id", None)
         if not isinstance(rid, str) or rid in self.closed:
             return
-        state = self.requests.setdefault(rid, Request())
+        state = self.requests.get(rid)
+        if state is None:
+            return
         stage = getattr(output, "stage_id", None)
         inner = getattr(output, "request_output", None)
         finished = bool(getattr(output, "finished", False) or getattr(inner, "finished", False))
@@ -79,8 +80,9 @@ class CascadeDataPlane(DuplexDataPlane):
         meta = getattr(decision, "metadata", {}) or {}
         if meta.get("model_listen"):
             self.mark_terminal(rid)
+            source = meta.get("listen_source", "response_judge")
             yield event(stage_role="thinker", is_listen=True, text="", end_of_turn=True,
-                        reason="response_judge", listen_source="response_judge",
+                        reason=source, listen_source=source,
                         model_listen=True, abort_data_plane_request=True)
             return
         if stage == self.llm:

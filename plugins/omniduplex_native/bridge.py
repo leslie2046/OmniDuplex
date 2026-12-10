@@ -34,8 +34,9 @@ def asr2llm(source_outputs, prompt=None, requires_multimodal_data=False, *, targ
         info = dict((source or {}).get("additional_information") or {})
         history = list(info.get("cascade_history", []))
         text = transcript(output, source)
-        if text:
-            history.append({"role": "user", "content": text})
+        if not text:
+            continue
+        history.append({"role": "user", "content": text})
         result.append({"prompt": native_prompt(tokenizer, info.get("instructions", DEFAULT_PROMPT), history,
                                               info.get("cascade_tools", []), budget=int(info["cascade_prompt_budget"])),
                        "additional_information": info})

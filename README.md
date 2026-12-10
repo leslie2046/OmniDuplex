@@ -70,6 +70,30 @@ P0：架构与协议基础；P1：实时交互；P2：客户端配置与扩展�
 
 Native Cascade 设置页支持原生会话热更新请求、初始历史（通过 conversation.item.create）、业务上下文（通过 instructions）、原生 Overlap/Semantic VAD 策略，以及重置服务端会话。热更新只发送可更新字段；模型、轮次检测配置和初始历史修改仍需重新连接。服务端确认后提示成功，尚需真实 GPU/浏览器回归。Streaming ASR 仍待原生增量音频模型接口，不将提交后转写标记为已实现。
 
+### 自动化验收
+
+本地前端和 Python 语法检查：
+
+```sh
+sh scripts/test-native.sh --frontend-only
+```
+
+使用已构建镜像执行后端单元测试（无 GPU）：
+
+```sh
+OMNI_TEST_IMAGE=omniduplex:0.34.0-native sh scripts/test-native.sh
+```
+
+真实 GPU 服务启动后，用独立 Realtime 客户端验证文本轮次和会话更新（需安装 Python websockets）：
+
+```sh
+python3 scripts/native-smoke.py
+# 测试音频、首包延迟及提交前 ASR 转写
+python3 scripts/native-smoke.py --wav sample-16k.wav --require-streaming-asr
+```
+
+第二条严格流式 ASR 验收目前预期尚不能通过；不得用提交后的转写替代。当前上游固定版本的 Cascade 是 turn-commit-only，Qwen3-ASR 尚未接入该 Runtime 的实时增量音频/转写通道。需要上游原生支持或明确设计新的模型适配，不能伪造 partial 事件。
+
 ### 验证标准
 
 - 单卡 L20 上 native4 的 Qwen3.5-9B BF16 带 Judge 配置已报告成功启动，Code2Wav 显存预算调整至 3%。

@@ -66,6 +66,10 @@ Only unfinished scope and acceptance work are listed below. Stable IDs preserve 
 
 P0 = architecture and protocol foundation; P1 = real-time interaction; P2 = client configuration and extensibility. Priorities indicate implementation order, not completion.
 
+### Automated checks
+
+Run `sh scripts/test-native.sh --frontend-only` for syntax/frontend checks and `OMNI_TEST_IMAGE=omniduplex:0.34.0-native sh scripts/test-native.sh` for image-backed Python tests. With the GPU server running, `python3 scripts/native-smoke.py` checks text turns and session updates; use `--wav sample-16k.wav --require-streaming-asr` for the strict pre-commit transcript test (requires websockets). The pinned turn-commit Cascade has no verified live incremental ASR path, so this strict criterion remains pending.
+
 ### Current baseline and verification
 
 - The standalone native Cascade and Cascade + Judge profiles have been introduced; the Qwen3.5-9B BF16 judged profile has been reported running on a single NVIDIA L20 (after local GPU budget adjustments).
