@@ -35,7 +35,7 @@ These are code paths present on `main`, including partially implemented features
 | 1 | Standard Realtime protocol | Native WebSocket session, audio, conversation, response and tool event integration. |
 | 2 | Incremental TTS (experimental) | Opt-in native PartialStageForward and upstream sentence splitter; queued Talker updates. Tool-enabled turns retain whole-text synthesis. GPU validation pending. |
 | 4 | Interruption and response policy | Native optional Response Judge with bounded dialogue context; overlap and cancellation baseline. |
-| 5 | Native Smart Turn | Native Semantic VAD eagerness and overlap policy settings; behavioral validation pending. |
+| 5 | Native Smart Turn | Native Semantic VAD eagerness and speech barge-in. The pinned upstream requires barge_in_on_speech and interrupt_response=true when turn detection is enabled; listen_only requires turn_detection=null and is disabled in this automatic commit-only cascade. |
 | 6 | Configurable TTS speaker and instructions | CustomVoice speaker, language and style instructions in session fields and WebUI; idle session.update support; GPU validation pending. |
 | 7 | Configurable LLM system prompt | Session instructions, model-native template, business context and idle update requests. |
 | 8 | Client tools and MCP | Browser function/MCP registry, discovery and invocation, FC/ReAct continuation code; official vLLM ToolParserManager with Qwen3 JSON / Qwen3.5 XML selection; end-to-end validation pending. |

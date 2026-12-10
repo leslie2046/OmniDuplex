@@ -1,4 +1,4 @@
-import {nativeModalities,nativeTurnPolicy,nativeInstructions} from "./native-session.js?v=1";
+import {nativeModalities,nativeTurnPolicy,nativeInstructions} from "./native-session.js?v=2";
 import {nativeToolInstructions} from "./native-tool-mode.js";
 export const backends={
  aura:{model:"aurateam/AURA_2",label:"AURA 2.0 · Qwen3.5",name:"AURA",path:"/v1/realtime"},

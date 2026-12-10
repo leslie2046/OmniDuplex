@@ -1,4 +1,4 @@
-import {nativeHotPatch,nativeHistoryItems} from "./native-session.js?v=1";
+import {nativeHotPatch,nativeHistoryItems} from "./native-session.js?v=2";
 import {PcmJitterBuffer} from "./pcm-jitter-buffer.js?v=2";
 import {makeProfile,validateProfile,scrubToolConfig} from "./session-profiles.js?v=1";
 import { requiresVideoInput, videoFields } from "./audio-input.js";
@@ -11,7 +11,7 @@ import {FunctionCallCollector} from "./function-calls.js?v=1";
 import {ClientRegistry} from "./client-tools.js?v=proxy2";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map();
-import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession} from "./backend-adapter.js?v=native25";
+import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession} from "./backend-adapter.js?v=native26";
 let deployment=null;
 try{const r=await fetch("/native-profile.json",{cache:"no-store"});if(r.ok&&(r.headers.get("content-type")||"").includes("application/json")){const p=await r.json();if(["minicpm","nativecascade"].includes(p.backend)&&p.model)deployment=p;}}catch{}
 let backendKey=deployment?.backend||(["minicpm","pipecat"].includes(preference("backend"))?preference("backend"):"aura");
@@ -1109,7 +1109,10 @@ function syncBackendControls(){
  for(const el of document.querySelectorAll("[data-cascade-only]"))el.hidden=!cascade()&&!(nativeCascade()&&el.hasAttribute("data-native-cascade-compatible"));
  for(const el of document.querySelectorAll("[data-native-cascade-only]"))el.hidden=!nativeCascade();
  for(const id of ["nativeTemperature","nativeMaxTokens","nativeTopP","nativeTopK","nativeBusinessContext"])$(id).disabled=Boolean(hotUpdateId);
- for(const id of ["nativeHistory","nativeOverlap","nativeEagerness"])$(id).disabled=active;
+ // Migrate an invalid choice retained by the browser after the previous UI.
+ if($("nativeOverlap").value==="listen_only")$("nativeOverlap").value="barge_in_on_speech";
+ $("nativeOverlap").disabled=true;
+ for(const id of ["nativeHistory","nativeEagerness"])$(id).disabled=active;
  if(nativeCascade())for(const id of ["speaker","language","ttsStyle","ttsInstruct","ttsReset","outputMode"])$(id).disabled=Boolean(hotUpdateId);
  $("nativeApply").disabled=!nativeCascade()||!ready||!sessionConfigured||Boolean(hotUpdateId);
  for(const el of document.querySelectorAll("[data-tool-mode]"))el.hidden=!(cascade()||nativeCascade());
