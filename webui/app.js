@@ -1185,6 +1185,7 @@ function syncBackendControls(){
  for(const el of document.querySelectorAll(".model-tag,.chat-model"))el.textContent=backend().label;
  $("textInput").disabled=native()&&!nativeCascade();$("textMode").disabled=native()&&!nativeCascade();
  $("textInput").placeholder=native()&&!nativeCascade()?"MiniCPM 原生会话仅支持音频/视频输入":"输入消息，Enter 发送，Shift+Enter 换行";
+ $("nativePipelineSummary").textContent="ASR → "+(deployment?.judge===true?"Response Judge → ":deployment?.judge===false?"":"Response Judge（按部署） → ")+"LLM → TTS Talker → Code2Wav · "+(deployment?.model||backend().model);
  $("nativeCapabilities").textContent=nativeCascade()?"实验性原生 Cascade · 官方 Smart Turn · Judge 按部署配置 · FC/ReAct（原生工具协议）":sessionCapabilities?`原生轮次：${sessionCapabilities.supports_model_native_turn_policy?"支持":"不支持"} · 音频周期 ${sessionCapabilities.chunk_period_ms??"?"} ms · 工具 ${sessionCapabilities.max_tools??0}`:"连接后读取服务端能力；默认原生聆听/回复，连续音频输入。";
 }
 function showPage(){
@@ -1199,9 +1200,9 @@ function showPage(){
  $("pageTitle").textContent=pages[page][0];
  $("pageSubtitle").textContent=pages[page][1];
  if(page==="settings"){
-   const requested=section==="model"?"llm":section;
-   const available=({voice:true,asr:cascade(),llm:true,judge:cascade(),tts:true,tools:!native()||nativeCascade(),vision:!native()&&!cascade(),profiles:true});
-   const pane=available[requested]&&settingsPanes.some(el=>el.dataset.settingsPane===requested)?requested:"voice";
+   const requested=({model:"llm",judge:"llm",profiles:"pipeline",vision:"pipeline"})[section]||section;
+   const available=({pipeline:true,voice:true,asr:true,llm:true,tts:true,tools:true});
+   const pane=available[requested]&&settingsPanes.some(el=>el.dataset.settingsPane===requested)?requested:"pipeline";
    for(const el of settingsPanes)el.hidden=el.dataset.settingsPane!==pane;
    for(const link of document.querySelectorAll("[data-settings-link]")){
      if(link.dataset.settingsLink===pane)link.setAttribute("aria-current","page");
