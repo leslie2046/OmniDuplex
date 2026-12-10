@@ -5,8 +5,8 @@ cd "$(dirname "$0")/.."
 compose() { docker compose --env-file .env.unified -p omniduplex-unified -f docker-compose.unified.yml "$@"; }
 case "${1:-}" in
   build)
-    IMAGE_REPOSITORY=${IMAGE_REPOSITORY:-localhost:6000/leslie2046/omniduplex}
-    IMAGE_TAG=${IMAGE_TAG:-0.34.0-native3}
+    IMAGE_REPOSITORY=${IMAGE_REPOSITORY:-omniduplex}
+    IMAGE_TAG=${IMAGE_TAG:-0.34.0-native}
     OMNI_BASE_IMAGE=${OMNI_BASE_IMAGE:-vllm/vllm-omni:v0.34.0}
     OMNI_SOURCE_COMMIT=${OMNI_SOURCE_COMMIT-01f5a2e29a4b5ee3717a152122e33ae645950a97}
     if [ -n "$OMNI_SOURCE_COMMIT" ] && ! printf '%s\n' "$OMNI_SOURCE_COMMIT" | grep -Eq '^[0-9a-f]{40}$'; then

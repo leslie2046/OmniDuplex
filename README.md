@@ -94,7 +94,7 @@ test -f .env.unified || cp .env.unified.example .env.unified
 
 ```sh
 IMAGE_REPOSITORY=omniduplex \
-IMAGE_TAG=0.34.0-native7 \
+IMAGE_TAG=0.34.0-native \
 sh scripts/unified.sh build
 ```
 
@@ -104,22 +104,22 @@ sh scripts/unified.sh build
 
 ```sh
 IMAGE_REPOSITORY=60.171.108.62:6000/leslie2046/omniduplex \
-IMAGE_TAG=0.34.0-native7 \
+IMAGE_TAG=0.34.0-native \
 PUSH=1 \
 sh scripts/unified.sh build
 ```
 
 如需认证先 docker login。优先使用 HTTPS；可信私有 HTTP 仓库需在构建及部署机器配置 Docker insecure-registries。
 
-**快速构建：** 若已有兼容的 native6 镜像，且其包含固定上游版本，可复用已安装的 vLLM-Omni：
+**快速构建：** 若已有兼容的 0.34.0-native 镜像，且其包含固定上游版本，可复用已安装的 vLLM-Omni：
 
 ```sh
-docker tag 60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native6 omniduplex-base:native6
+docker tag 60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native omniduplex-base:native
 
-OMNI_BASE_IMAGE=omniduplex-base:native6 \
+OMNI_BASE_IMAGE=omniduplex-base:native \
 OMNI_SOURCE_COMMIT="" \
 IMAGE_REPOSITORY=60.171.108.62:6000/leslie2046/omniduplex \
-IMAGE_TAG=0.34.0-native7 \
+IMAGE_TAG=0.34.0-native \
 PUSH=1 \
 sh scripts/unified.sh build
 ```
@@ -131,12 +131,12 @@ sh scripts/unified.sh build
 本地构建时在 GPU 服务器 .env.unified 中设置：
 
 ```dotenv
-OMNI_IMAGE=omniduplex:0.34.0-native7
+OMNI_IMAGE=omniduplex:0.34.0-native
 OMNI_EXPERIMENTAL_CASCADE=1
 OMNI_INCREMENTAL_TTS=0
 ```
 
-私有仓库部署改为 OMNI_IMAGE=60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native7，然后执行：
+私有仓库部署改为 OMNI_IMAGE=60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native，然后执行：
 
 ```sh
 sh scripts/unified.sh pull
@@ -187,16 +187,18 @@ sh scripts/unified.sh logs
 
 ### 6. 更新与回退
 
+使用固定镜像标签；部署端先拉取新镜像（私有仓库部署），停止后重新创建容器，避免沿用旧镜像。
+
 ```sh
 git pull origin main
-# 按第 2 步构建/推送新镜像，更新 .env.unified 的 OMNI_IMAGE
+# 按第 2 步构建/推送，同一个镜像标签保持不变
 # 私有仓库部署在 GPU 主机执行 pull
 sh scripts/unified.sh stop
 sh scripts/unified.sh start cascade_judge_9b
 sh scripts/unified.sh logs
 ```
 
-回退时恢复兼容的旧镜像和部署配置，关闭实验开关并重启。WebUI 和 YAML 通过挂载加载，仅修改这些文件通常无需重新构建镜像。
+固定使用 0.34.0-native 标签，不再逐次增加后缀数字。覆盖标签前，如需回退，请将当前运行镜像额外保存为本地 omniduplex:rollback（或记录镜像 digest 并确保仓库保留该镜像）。回退时临时设置 OMNI_IMAGE 指向备份，恢复部署配置、关闭实验开关并重启。WebUI 和 YAML 通过挂载加载，仅修改这些文件通常无需重新构建镜像。
 
 ## 历史 AURA 部署（仅回退）
 

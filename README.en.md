@@ -94,7 +94,7 @@ Build locally using the official base image and the script's pinned vLLM-Omni co
 
 ```sh
 IMAGE_REPOSITORY=omniduplex \
-IMAGE_TAG=0.34.0-native7 \
+IMAGE_TAG=0.34.0-native \
 sh scripts/unified.sh build
 ```
 
@@ -104,22 +104,22 @@ The build script also runs the native compatibility/import checks. These checks 
 
 ```sh
 IMAGE_REPOSITORY=60.171.108.62:6000/leslie2046/omniduplex \
-IMAGE_TAG=0.34.0-native7 \
+IMAGE_TAG=0.34.0-native \
 PUSH=1 \
 sh scripts/unified.sh build
 ```
 
 Authenticate first if the registry requires it. Prefer HTTPS; a trusted private HTTP-only registry requires Docker daemon insecure-registry configuration on both build and deployment hosts.
 
-**Faster rebuild from an existing compatible native image:** if the local native6 image already contains the pinned upstream vLLM-Omni commit, reuse it without reinstalling the upstream package:
+**Faster rebuild from an existing compatible native image:** if the local 0.34.0-native image already contains the pinned upstream vLLM-Omni commit, reuse it without reinstalling the upstream package:
 
 ```sh
-docker tag 60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native6 omniduplex-base:native6
+docker tag 60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native omniduplex-base:native
 
-OMNI_BASE_IMAGE=omniduplex-base:native6 \
+OMNI_BASE_IMAGE=omniduplex-base:native \
 OMNI_SOURCE_COMMIT="" \
 IMAGE_REPOSITORY=60.171.108.62:6000/leslie2046/omniduplex \
-IMAGE_TAG=0.34.0-native7 \
+IMAGE_TAG=0.34.0-native \
 PUSH=1 \
 sh scripts/unified.sh build
 ```
@@ -131,12 +131,12 @@ The base image must already be present locally; pull it first if necessary. Use 
 Edit `.env.unified` on the GPU host. For a locally built image:
 
 ```dotenv
-OMNI_IMAGE=omniduplex:0.34.0-native7
+OMNI_IMAGE=omniduplex:0.34.0-native
 OMNI_EXPERIMENTAL_CASCADE=1
 OMNI_INCREMENTAL_TTS=0
 ```
 
-For the private-registry image, use `OMNI_IMAGE=60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native7` instead and run:
+For the private-registry image, use `OMNI_IMAGE=60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native` instead and run:
 
 ```sh
 sh scripts/unified.sh pull
@@ -187,18 +187,18 @@ The official parser is selected for Qwen3 JSON and Qwen3.5 XML. Set OMNI_TOOL_PA
 
 ### 6. Update and roll back
 
-Pull the latest repository code, rebuild and use a new image tag for backend Python changes. For registry deployments, push from the build machine and pull on the GPU host. Set `OMNI_IMAGE` to the new tag before restarting.
+Pull the latest repository code and rebuild using the same fixed `0.34.0-native` tag. For registry deployments, push from the build machine and pull on the GPU host before restarting. Keep `OMNI_IMAGE` unchanged.
 
 ```sh
 git pull origin main
-# Build/push as in step 2, update OMNI_IMAGE in .env.unified,
+# Build/push as in step 2 using the same tag,
 # and pull on the GPU host if using a registry.
 sh scripts/unified.sh stop
 sh scripts/unified.sh start cascade_judge_9b
 sh scripts/unified.sh logs
 ```
 
-For rollback, restore the previous compatible image tag and deployment configuration, disable experimental flags as necessary, and restart. WebUI and deployment YAML are bind-mounted; changes to those files alone generally do not require rebuilding the backend image.
+Before overwriting the fixed tag, preserve the running image under a local backup tag such as omniduplex:rollback, or record its digest and retain it in the registry. For rollback, temporarily point OMNI_IMAGE to the backup and restore compatible deployment configuration. WebUI and deployment YAML are bind-mounted; changes to those files alone generally do not require rebuilding the backend image.
 
 ## Legacy AURA deployment (rollback only)
 
