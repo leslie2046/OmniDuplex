@@ -50,5 +50,5 @@ export function nativeHotPatch(session) {
     ...("temperature" in session?{temperature:session.temperature}:{}),
     ...("max_tokens" in session?{max_tokens:session.max_tokens}:{}),
     extra_body:Object.fromEntries(Object.entries(session.extra_body).filter(([k])=>
-      ["tts_speaker","tts_language","tts_instruct","top_p","top_k"].includes(k)))};
+      ["tts_speaker","tts_language","tts_instruct","top_p","top_k","min_p","presence_penalty","repetition_penalty"].includes(k)))};
 }
