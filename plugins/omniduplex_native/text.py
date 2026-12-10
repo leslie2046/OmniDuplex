@@ -40,9 +40,10 @@ def speech_prefix(text):
     text = clean_reply(text)
     if TOOL_TAG in text:
         return text.split(TOOL_TAG, 1)[0]
-    for size in range(min(len(text), len(TOOL_TAG) - 1), 0, -1):
-        if text.endswith(TOOL_TAG[:size]):
-            return text[:-size]
+    for tag in (TOOL_TAG, "<think>", "</think>", "<|im_end|>", "<|endoftext|>"):
+        for size in range(min(len(text), len(tag) - 1), 0, -1):
+            if text.endswith(tag[:size]):
+                return text[:-size]
     return text
 
 

@@ -34,7 +34,7 @@ class Request:
     modalities: tuple = ("text", "audio")
     tools: list = field(default_factory=list)
     text: str = ""
-    offset: int = 0
+    audio_sent: bool = False
     calls_emitted: bool = False
 
 
@@ -64,8 +64,8 @@ class CascadeDataPlane(DuplexDataPlane):
         self.closed.add(request_id)
 
     def close_stream(self, request_id):
-        if request_id in self.requests:
-            self.requests[request_id].offset = 0
+        # A stream close cannot turn previously delivered audio into a new delta.
+        pass
 
     def close_session(self, session_id, *, active_request_id=None):
         for request_id in list(self.requests):
@@ -123,35 +123,30 @@ class CascadeDataPlane(DuplexDataPlane):
         if stage != self.codec:
             return
         mm = getattr(output, "multimodal_output", None) or getattr(completion(output), "multimodal_output", None) or {}
-        audio = next((mm[k] for k in ("audio", "model_outputs", "latent", "hidden") if k in mm), None) if isinstance(mm, Mapping) else None
-        if audio is not None:
-            if isinstance(audio, list) and len(audio) == 1:
-                audio = audio[0]
-            if hasattr(audio, "detach"):
-                audio = audio.detach().cpu().float().numpy()
-            samples = np.asarray(audio, dtype=np.float32).reshape(-1)
-            count = len(samples)
-            if count > state.offset:
-                delta = samples[state.offset:]
-                state.offset = count
-            elif count < state.offset:
-                delta = samples
-                state.offset += count
-            else:
-                delta = samples[:0]
-            sr = mm.get("sr", mm.get("sample_rate_hz", 24000))
-            if isinstance(sr, list):
+        audio = mm.get("audio") if isinstance(mm, Mapping) else None
+        chunks = [] if audio is None else audio if isinstance(audio, (list, tuple)) else [audio]
+        arrays = [np.asarray(chunk.detach().cpu().float().numpy() if hasattr(chunk, "detach") else chunk,
+                             dtype=np.float32).reshape(-1) for chunk in chunks]
+        samples = np.concatenate(arrays) if arrays else np.empty(0, dtype=np.float32)
+        # Code2Wav is explicitly configured for DELTA: every output is new audio.
+        if samples.size and "audio" in state.modalities:
+            sr = mm.get("sr", mm.get("sample_rate", mm.get("sample_rate_hz", 24000)))
+            if isinstance(sr, (list, tuple)):
                 sr = sr[0]
             sr = int(sr.item() if hasattr(sr, "item") else sr)
+            if sr <= 0 or not np.isfinite(samples).all():
+                raise ValueError("Invalid Code2Wav audio")
             fmt = getattr(context, "response_format", "pcm16")
-            encoded = self.encode_audio(delta, sr, fmt, getattr(context, "speed", None)) if len(delta) else None
+            encoded = self.encode_audio(samples, sr, fmt, getattr(context, "speed", None))
             if encoded:
-                yield event(stage_role="tts", is_listen=False, audio=encoded, audio_format=fmt,
-                            sample_rate_hz=sr, audio_duration_ms=round(len(delta)*1000/sr),
-                            end_of_turn=finished, abort_data_plane_request=finished)
+                state.audio_sent = True
+                yield event(stage_role="tts", is_listen=False, audio_data=encoded, audio_format=fmt,
+                            sample_rate_hz=sr, audio_duration_ms=round(samples.size*1000/sr),
+                            audio_complete=finished, end_of_turn=finished, abort_data_plane_request=finished)
                 if finished:
                     self.mark_terminal(rid)
                     return
         if finished:
             self.mark_terminal(rid)
-            yield event(stage_role="tts", is_listen=False, text="", end_of_turn=True, abort_data_plane_request=True)
+            yield event(stage_role="tts", is_listen=False, text="", audio_complete=True,
+                        end_of_turn=True, abort_data_plane_request=True)

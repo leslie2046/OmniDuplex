@@ -3,6 +3,9 @@ import base64
 import json
 from collections.abc import Mapping
 import numpy as np
+from vllm import SamplingParams
+from vllm.sampling_params import RequestOutputKind
+from omniduplex_native.prompt import load_tokenizer, native_prompt
 from vllm_omni.config.pipeline_registry import register_pipeline
 from vllm_omni.engine.duplex.config import DuplexCapabilities
 from vllm_omni.engine.duplex.contracts import DuplexAppendPlan, DuplexOutputAction, DuplexOutputDecision, ToolCallAbandonReason
@@ -31,6 +34,9 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         super().__init__(encode_audio)
         self.llm = 1
         self.judge = None
+        self.llm_tokenizer = None
+        self.llm_context_limit = None
+        self.codec = 3
         self.data_plane = CascadeDataPlane(encode_audio)
 
     def configure_pipeline(self, pipeline_config):
@@ -38,7 +44,18 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         roles = {s.model_stage: s.stage_id for s in pipeline_config.stages}
         self.llm = roles["llm"]
         self.judge = roles.get("response_judge")
-        self.data_plane.configure(self.llm, roles["code2wav"])
+        self.codec = roles["code2wav"]
+        self.data_plane.configure(self.llm, self.codec)
+
+    def configure_resolved_stages(self, stages, *, local_full_pipeline):
+        super().configure_resolved_stages(stages, local_full_pipeline=local_full_pipeline)
+        stage = next(s for s in stages if s.stage_id == self.llm)
+        mc = stage.model_config
+        self.llm_tokenizer = load_tokenizer(stage.load_config.tokenizer or mc.model,
+                                            mc.tokenizer_revision or mc.revision, mc.trust_remote_code)
+        self.llm_context_limit = stage.scheduler_config.max_model_len
+        if not self.llm_context_limit or self.llm_context_limit < 1:
+            raise DuplexRuntimeConfigError("Cascade requires an explicit positive LLM max_model_len")
 
     def create_session_state(self):
         return DefaultDuplexModelSessionState(audio_buffer=CommitBuffer())
@@ -47,8 +64,8 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         return DuplexCapabilities(
             supports_input_append=True, supports_replace_latest_chunk=False,
             supports_reencode_context=True, supports_turn_commit_only=True,
-            supports_text_only_turn=True, required_input_modalities=frozenset({"audio"}),
-            optional_input_modalities=frozenset({"text"}), supports_independent_io_streams=True,
+            supports_text_only_turn=True, required_input_modalities=frozenset(),
+            optional_input_modalities=frozenset({"audio"}), supports_independent_io_streams=True,
             supports_realtime_endpoint=True, supports_multi_session=max_sessions > 1,
             supports_multi_session_same_replica=max_sessions > 1, supports_session_lease=True,
             supports_session_resume=True, session_admission_mode="engine_managed",
@@ -58,19 +75,43 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             stage_handoff_transport="stage_connector", target_barge_in_latency_ms=None)
 
     def configure_sampling_params(self, *, runtime_config, defaults):
-        return tuple(defaults)
+        configured = []
+        for i, params in enumerate(defaults):
+            if isinstance(params, SamplingParams):
+                params = params.clone()
+                params.output_kind = (RequestOutputKind.DELTA if i == self.codec else
+                                      RequestOutputKind.CUMULATIVE if i == self.llm else RequestOutputKind.FINAL_ONLY)
+                if i == self.llm:
+                    params.skip_special_tokens = False
+                    for key in ('temperature', 'max_tokens', 'top_p', 'top_k'):
+                        if runtime_config.get(key) is not None:
+                            setattr(params, key, runtime_config[key])
+            configured.append(params)
+        return tuple(configured)
 
     async def prepare_runtime_config(self, config, *, model_config):
         return self.runtime_config_for_update(config, {})
 
     def runtime_config_for_update(self, config, current):
+        self.validate_client_extra_body(config.extra_body)
         updated = dict(current)
         extra = config.extra_body or {}
+        for key in ('temperature', 'max_tokens'):
+            updated[key] = getattr(config, key, None)
+        for key, low, high in (('top_p', 0.0, 1.0), ('top_k', -1, 100000)):
+            if key in extra:
+                value = extra[key]
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high or (key == 'top_p' and value == 0) or (key == 'top_k' and not isinstance(value, int)):
+                    raise DuplexRuntimeConfigError('Invalid ' + key)
+                updated[key] = value
+        # Thinking remains disabled until reasoning-aware streaming/tool parsing is validated.
         if extra.get("tts_task_type", "CustomVoice") != "CustomVoice":
             raise DuplexRuntimeConfigError("Cascade currently supports CustomVoice TTS only")
         updated["instructions"] = config.instructions or current.get("instructions") or DEFAULT_PROMPT
-        for key, default in zip(TTS_KEYS, ("Vivian", "Chinese", "")):
+        for key, default in zip(TTS_KEYS, (config.voice or "Vivian", "Chinese", "")):
             updated[key] = extra.get(key, current.get(key, default))
+            if not isinstance(updated[key], str):
+                raise DuplexRuntimeConfigError("Invalid " + key)
         if "realtime_tools" in extra:
             raw = extra["realtime_tools"] or []
             updated["tools"] = [{"type": "function", "function": {k: t[k] for k in ("name", "description", "parameters") if k in t}}
@@ -101,7 +142,12 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         tools = runtime_config.get("tools", [])
         if len(exchanges) >= 5:
             tools = []
+        llm_params = sampling_params[self.llm]
+        budget = self.llm_context_limit - int(llm_params.max_tokens)
+        if budget <= 0:
+            raise DuplexRuntimeConfigError("LLM max_tokens exceeds context budget")
         info = {"instructions": runtime_config["instructions"], "cascade_history": history,
+                "cascade_prompt_budget": budget,
                 "cascade_tools": tools, **{key: runtime_config[key] for key in TTS_KEYS}}
         self.data_plane.set_request(request_id, session_config.get("modalities", ["text", "audio"]),
                                     tools)
@@ -119,7 +165,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         else:
             if not history:
                 raise DuplexRuntimeConfigError("No text conversation to answer")
-            prompt = {"prompt": render_prompt(info["instructions"], history, tools, exchanges),
+            prompt = {"prompt": native_prompt(self.llm_tokenizer, info["instructions"], history, tools, exchanges, budget=budget),
                       "additional_information": info}
         prompt["_cascade_exchanges"] = exchanges
         return DuplexAppendPlan(prompt=prompt)

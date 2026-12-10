@@ -5,6 +5,7 @@ from vllm_omni.model_executor.models.qwen3_tts.prompt_embeds_builder import Qwen
 from vllm.tokenizers import cached_tokenizer_from_config
 from omniduplex_native.text import clean_asr, output_text, render_prompt, speech_prefix, DEFAULT_PROMPT
 from omniduplex_native.judge_context import contextual_transcript
+from omniduplex_native.prompt import native_prompt
 
 
 def source_prompts(outputs, prompt):
@@ -24,7 +25,8 @@ def judge_transcript(output, prompt):
                                  (prompt.get("additional_information") or {}).get("cascade_history", []))
 
 
-def asr2llm(source_outputs, prompt=None, requires_multimodal_data=False):
+def asr2llm(source_outputs, prompt=None, requires_multimodal_data=False, *, target_model_config):
+    tokenizer = cached_tokenizer_from_config(target_model_config)
     result = []
     for output, source in source_prompts(source_outputs, prompt):
         info = dict((source or {}).get("additional_information") or {})
@@ -32,8 +34,8 @@ def asr2llm(source_outputs, prompt=None, requires_multimodal_data=False):
         text = transcript(output, source)
         if text:
             history.append({"role": "user", "content": text})
-        result.append({"prompt": render_prompt(info.get("instructions", DEFAULT_PROMPT), history,
-                                              info.get("cascade_tools", [])),
+        result.append({"prompt": native_prompt(tokenizer, info.get("instructions", DEFAULT_PROMPT), history,
+                                              info.get("cascade_tools", []), budget=int(info["cascade_prompt_budget"])),
                        "additional_information": info})
     return result
 
