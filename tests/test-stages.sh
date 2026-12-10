@@ -11,6 +11,11 @@ cat > "$tmp/bin/docker" <<'MOCK'
 #!/bin/sh
 printf '%s\n' "$*" >> "$DOCKER_LOG"
 case "$*" in
+  *"ps -a -q "*) echo worker-id ;;
+  "inspect --format {{.State.Status}} worker-id") echo running ;;
+  *"logs --no-color head")
+    if [ "${MOCK_FAIL:-0}" = 1 ]; then exit 0; fi
+    for stage in 0 1 2 3 4; do echo "Remote LLM replica attached stage=$stage replica=0"; done ;;
   "ps -q --filter label=com.docker.compose.project=omniduplex-stages --filter label=com.docker.compose.service=head")
     if [ "${MOCK_HEAD:-0}" = 1 ]; then echo head-id; fi ;;
 esac
@@ -20,10 +25,15 @@ export PATH="$tmp/bin:$PATH" DOCKER_LOG="$tmp/log"
 run() { sh "$tmp/scripts/stages.sh" "$@"; }
 run cascade_judge_9b start
 grep -F 'up -d --no-build --no-recreate head' "$DOCKER_LOG"
-grep -F 'up -d --no-build --no-recreate --no-deps asr judge llm talker code2wav webui' "$DOCKER_LOG"
+for service in asr judge llm talker code2wav webui; do
+  grep -F "up -d --no-build --no-recreate --no-deps $service" "$DOCKER_LOG"
+done
 : > "$DOCKER_LOG"
 run cascade start
-grep -F 'up -d --no-build --no-recreate --no-deps asr llm talker code2wav webui' "$DOCKER_LOG"
+for service in asr llm talker code2wav webui; do
+  grep -F "up -d --no-build --no-recreate --no-deps $service" "$DOCKER_LOG"
+done
+if grep -F 'up -d --no-build --no-recreate --no-deps judge' "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
 MOCK_HEAD=1 run cascade_judge_9b restart llm
 grep -F 'up -d --no-build --no-deps --force-recreate llm' "$DOCKER_LOG"
@@ -31,4 +41,7 @@ test "$(grep -c 'up -d' "$DOCKER_LOG")" -eq 1
 if run cascade_judge_9b restart head; then exit 1; fi
 if run cascade restart judge; then exit 1; fi
 if run cascade restart asr; then exit 1; fi
+ : > "$DOCKER_LOG"
+if MOCK_HEAD=1 MOCK_FAIL=1 OMNI_STAGE_WAIT_SECONDS=0 run cascade start; then exit 1; fi
+if grep -F 'up -d --no-build --no-recreate --no-deps llm' "$DOCKER_LOG"; then exit 1; fi
 echo 'Native stage lifecycle command tests passed'
