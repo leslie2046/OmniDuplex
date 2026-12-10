@@ -64,7 +64,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             raise DuplexRuntimeConfigError("Cascade requires an explicit positive LLM max_model_len")
 
     def configure_async_chunk(self, *, enabled):
-        self.incremental_tts = bool(enabled and os.environ.get("OMNI_INCREMENTAL_TTS") == "1")
+        self.incremental_tts = bool(enabled and os.environ.get("OMNI_INCREMENTAL_TTS", "1") == "1")
 
     def resumable_downstream_stage_ids(self, *, stage_count):
         return frozenset(i for i in (self.llm + 1, self.codec) if i < stage_count) if self.incremental_tts else frozenset()
@@ -73,9 +73,11 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         if not self.incremental_tts:
             return None
         state = self.data_plane.requests.get(req_state.request_id)
-        # Until the native parser is integrated, keep tool-enabled turns on
-        # the whole-text path (never speak a partially generated tool call).
-        if state is None or "audio" not in state.modalities or state.tools:
+        # Supported Qwen parsers share the tool_call envelope. Never stream
+        # an unknown parser format into speech before its syntax is validated.
+        if state is None or "audio" not in state.modalities:
+            return None
+        if state.tools and self.data_plane.parser_name not in {"qwen3_json", "qwen3_xml"}:
             return None
         return plan_sentence_forward(stage_id, output, req_state, llm=self.llm)
 
