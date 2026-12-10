@@ -73,19 +73,126 @@ P0 = architecture and protocol foundation; P1 = real-time interaction; P2 = clie
 
 ## Native unified backend
 
-See [native deployment](deploy/native/README.md) for deployment details. The native profiles share one vLLM-Omni-based image.
+One vLLM-Omni-based image serves all native profiles. Requires Linux, Docker Compose v2, NVIDIA Container Toolkit, and the corresponding model checkpoints. See [native deployment](deploy/native/README.md) for details.
+
+### 1. Prepare the repository
 
 ```sh
-# Use an existing configured .env.unified and native backend image.
-# Stop the active profile before switching on the same GPU.
+git clone https://github.com/leslie2046/OmniDuplex.git
+cd OmniDuplex
+# On an existing checkout, use git pull origin main instead.
+test -f .env.unified || cp .env.unified.example .env.unified
+```
+
+Set `HF_CACHE` in `.env.unified` to your existing Hugging Face cache directory. The default offline mode (`HF_HUB_OFFLINE=1`) requires the models to be cached before startup.
+
+### 2. Build the backend image
+
+Build locally using the official base image and the script's pinned vLLM-Omni commit:
+
+```sh
+IMAGE_REPOSITORY=omniduplex \
+IMAGE_TAG=0.34.0-native5 \
+sh scripts/unified.sh build
+```
+
+The build script also runs the native compatibility/import checks. These checks do not replace GPU integration tests.
+
+**Alternative: build and push to a private registry** (replace the registry address with your own if necessary):
+
+```sh
+IMAGE_REPOSITORY=60.171.108.62:6000/leslie2046/omniduplex \
+IMAGE_TAG=0.34.0-native5 \
+PUSH=1 \
+sh scripts/unified.sh build
+```
+
+Authenticate first if the registry requires it. Prefer HTTPS; a trusted private HTTP-only registry requires Docker daemon insecure-registry configuration on both build and deployment hosts.
+
+**Faster rebuild from an existing compatible native image:** if the local native4 image already contains the pinned upstream vLLM-Omni commit, reuse it without reinstalling the upstream package:
+
+```sh
+docker tag 60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native4 omniduplex-base:native4
+
+OMNI_BASE_IMAGE=omniduplex-base:native4 \
+OMNI_SOURCE_COMMIT="" \
+IMAGE_REPOSITORY=60.171.108.62:6000/leslie2046/omniduplex \
+IMAGE_TAG=0.34.0-native5 \
+PUSH=1 \
+sh scripts/unified.sh build
+```
+
+The base image must already be present locally; pull it first if necessary. Use the full build if its upstream version is uncertain.
+
+### 3. Configure the deployment
+
+Edit `.env.unified` on the GPU host. For a locally built image:
+
+```dotenv
+OMNI_IMAGE=omniduplex:0.34.0-native5
+OMNI_EXPERIMENTAL_CASCADE=1
+OMNI_INCREMENTAL_TTS=0
+```
+
+For the private-registry image, use `OMNI_IMAGE=60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native5` instead and run:
+
+```sh
+sh scripts/unified.sh pull
+```
+
+Keep your existing HF_CACHE, ports and GPU settings. The 9B BF16 profile is experimental and may require GPU budget adjustments or stopping other GPU services.
+
+### 4. Start a pipeline
+
+Stop the active profile before switching on the same GPU. Choose one profile:
+
+| Profile | Architecture |
+| --- | --- |
+| `cascade` | Local ASR + Qwen3-1.7B + TTS |
+| `cascade_judge` | Local ASR + Response Judge + Qwen3-1.7B + TTS |
+| `cascade_judge_9b` | Local ASR + Response Judge + Qwen3.5-9B BF16 + TTS |
+| `minicpmo` | Native MiniCPM-o 4.5 end-to-end comparison |
+
+```sh
 sh scripts/unified.sh stop
 sh scripts/unified.sh start cascade_judge_9b
 sh scripts/unified.sh logs
 ```
 
-For experimental incremental TTS, set `OMNI_INCREMENTAL_TTS=1` in `.env.unified` and rebuild the updated backend image. Default is off (whole-text handoff). The current architecture diagram depicts that default. The pinned Qwen3-TTS codec uses the upstream historically named terminal flag; no JoyAI or AURA plugin is imported.
+Use another profile name in the start command to switch models. The default API is `http://127.0.0.1:8090`; the default WebUI is `http://127.0.0.1:18081` (see your `.env.unified`). Use SSH forwarding or an authenticated HTTPS reverse proxy for remote microphone access.
 
-Other profiles: `cascade`, `cascade_judge`, and `minicpmo`. Check the deployment guide and local model cache before starting. The 9B profile is experimental and may require GPU budget adjustments.
+```sh
+sh scripts/unified.sh ps
+curl http://127.0.0.1:8090/health
+nvidia-smi
+```
+
+### 5. Enable experimental incremental TTS
+
+Set `OMNI_INCREMENTAL_TTS=1` in `.env.unified` using the updated backend image, then restart the selected profile:
+
+```sh
+sh scripts/unified.sh stop
+sh scripts/unified.sh start cascade_judge_9b
+sh scripts/unified.sh logs
+```
+
+Set the flag back to `0` and restart to return to whole-text synthesis. The default is off. Tool-enabled turns currently retain whole-text synthesis. The current architecture diagram depicts the default path. The pinned Qwen3-TTS codec uses an upstream historically named terminal flag; no JoyAI or AURA plugin is imported. GPU validation remains pending.
+
+### 6. Update and roll back
+
+Pull the latest repository code, rebuild and use a new image tag for backend Python changes. For registry deployments, push from the build machine and pull on the GPU host. Set `OMNI_IMAGE` to the new tag before restarting.
+
+```sh
+git pull origin main
+# Build/push as in step 2, update OMNI_IMAGE in .env.unified,
+# and pull on the GPU host if using a registry.
+sh scripts/unified.sh stop
+sh scripts/unified.sh start cascade_judge_9b
+sh scripts/unified.sh logs
+```
+
+For rollback, restore the previous compatible image tag and deployment configuration, disable experimental flags as necessary, and restart. WebUI and deployment YAML are bind-mounted; changes to those files alone generally do not require rebuilding the backend image.
 
 ## Legacy AURA deployment (rollback only)
 
