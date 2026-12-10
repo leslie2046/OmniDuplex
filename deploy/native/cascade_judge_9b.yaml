@@ -11,6 +11,8 @@ connectors:
   connector_of_shared_memory:
     name: SharedMemoryConnector
     extra:
+      # Same host IPC, common scope for independently launched stages.
+      wakeup_scope: omniduplex-native-cascade_judge_9b
       codec_streaming: true
       connector_get_sleep_s: 0.01
       connector_get_max_wait_first_chunk: 3000
@@ -22,6 +24,7 @@ connectors:
       decode_cudagraph_capture_sizes: [25, 73, 97, 169, 325]
 stages:
   - stage_id: 0
+    async_chunk: false
     max_num_seqs: 1
     # Explicit KV cache avoids cross-process device profiling for cache sizing.
     kv_cache_memory_bytes: 1073741824
@@ -38,6 +41,7 @@ stages:
       top_k: -1
       max_tokens: 256
   - stage_id: 1
+    async_chunk: false
     # Response judge: one YES/NO token, current transcript plus bounded last spoken pair.
     hf_overrides:
       response_judge:
@@ -64,6 +68,7 @@ stages:
       temperature: 0.0
       max_tokens: 1
   - stage_id: 2
+    async_chunk: false
     max_num_seqs: 1
     # Explicit KV cache avoids cross-process device profiling for cache sizing.
     kv_cache_memory_bytes: 2147483648
@@ -87,6 +92,7 @@ stages:
       max_tokens: 256
       repetition_penalty: 1.0
   - stage_id: 3
+    async_chunk: true
     max_num_seqs: 1
     # Explicit KV cache avoids cross-process device profiling for cache sizing.
     kv_cache_memory_bytes: 1073741824
@@ -112,6 +118,7 @@ stages:
       top_k: 50
       top_p: 1.0
   - stage_id: 4
+    async_chunk: true
     max_num_seqs: 1
     gpu_memory_utilization: 0.03
     enforce_eager: false
