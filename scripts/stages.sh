@@ -47,6 +47,43 @@ check_head_generation() {
     exit 2
   fi
 }
+# Wait for the head to attach the native engine, not merely for Docker to start.
+# Each stage must finish GPU profiling before the next begins.
+wait_stage() {
+  service=$1
+  stage_id=$2
+  timeout=${OMNI_STAGE_WAIT_SECONDS:-1200}
+  elapsed=0
+  while [ "$elapsed" -lt "$timeout" ]; do
+    id=$(compose ps -a -q "$service")
+    if [ -n "$id" ]; then
+      state=$(docker inspect --format '{{.State.Status}}' "$id")
+      case "$state" in
+        exited|dead)
+          echo "Stage $service failed during initialization ($state)" >&2
+          compose logs --tail 100 "$service" >&2
+          return 1 ;;
+        running)
+          if compose logs --no-color head 2>&1 | grep -Eq "Remote LLM replica attached stage=$stage_id replica=0([^0-9]|$)"; then
+            return 0
+          fi ;;
+      esac
+    fi
+    if ! head_running; then
+      echo 'Head exited while waiting for stage attachment' >&2
+      return 1
+    fi
+    sleep 2
+    elapsed=$((elapsed + 2))
+  done
+  echo "Timed out waiting for $service (stage $stage_id)" >&2
+  compose logs --tail 100 "$service" >&2
+  return 1
+}
+start_stage() {
+  compose up -d --no-build --no-recreate --no-deps "$1"
+  wait_stage "$1" "$2"
+}
 case "${2:-}" in
   config) compose config ;;
   start)
@@ -63,11 +100,12 @@ case "${2:-}" in
     compose config --quiet
     # Do not wait for head HTTP health: the head waits for stage registration.
     compose up -d --no-build --no-recreate head
-    if [ "$JUDGED" = 1 ]; then
-      compose up -d --no-build --no-recreate --no-deps asr judge llm talker code2wav webui
-    else
-      compose up -d --no-build --no-recreate --no-deps asr llm talker code2wav webui
-    fi
+    start_stage asr 0
+    if [ "$JUDGED" = 1 ]; then start_stage judge 1; fi
+    start_stage llm "$OMNI_LLM_STAGE_ID"
+    start_stage talker "$OMNI_TALKER_STAGE_ID"
+    start_stage code2wav "$OMNI_CODEC_STAGE_ID"
+    compose up -d --no-build --no-recreate --no-deps webui
     ;;
   restart)
     check_profile
