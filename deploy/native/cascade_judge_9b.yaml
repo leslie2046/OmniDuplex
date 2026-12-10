@@ -84,7 +84,12 @@ stages:
       model_type: qwen3_5
       architectures: [Qwen3_5ForConditionalGeneration]
     limit_mm_per_prompt: {image: 0, video: 0}
-    enforce_eager: true
+    # Enable CUDA Graph for LLM decode; keep capture sizes small on shared L20.
+    # MTP intentionally remains disabled for the Graph-only baseline.
+    enforce_eager: false
+    compilation_config:
+      cudagraph_capture_sizes: [1, 2, 4, 8]
+      max_cudagraph_capture_size: 8
     default_sampling_params:
       temperature: 0.7
       top_p: 0.8
