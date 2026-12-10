@@ -199,7 +199,6 @@ function bindNativeEndpoint(turn,id){
  if(stamp){Object.assign(turn.latency,stamp);nativeEndpoints.delete(id);}
 }
 function elapsed(a,b){return Number.isFinite(a)&&Number.isFinite(b)&&b>=a?b-a:null;}
-function nativeDuration(v){return Number.isFinite(v)?Math.round(v)+" ms":"—";}
 
 function chatScroll(){const el=$("conversation");el.scrollTop=el.scrollHeight;}
 function chatNode(tag,cls,text){const el=document.createElement(tag);el.className=cls;if(text!==undefined)el.textContent=text;return el;}
@@ -304,6 +303,7 @@ function chatBindResponse(e){
 }
 function chatASR(e,receivedAt){
  const id=chatInputId(e);let turn=(id&&chatInputs.get(id))||(eventId(e)&&chatResponses.get(eventId(e)));
+ if(nativeCascade()&&!turn&&id){const candidates=chatTurns.filter(t=>t.response&&!t.finished&&!t.typed&&!t.hasAsr&&!t.id);if(candidates.length===1){turn=candidates[0];turn.id=id;chatInputs.set(id,turn);}else return;}
  if(!turn&&textPending)return;
  if(!turn)turn=chatTurns.find(t=>!t.hasAsr&&!t.finished)||chatActive||chatNewTurn(e);
  if(turn.typed)return;
@@ -524,7 +524,7 @@ function receive(e){
    return;
  }
  if(t==="input_audio_buffer.committed"){
-   if(native()){if(nativeCascade()&&chatInputId(e)&&!nativeCommitted.includes(chatInputId(e)))nativeCommitted.push(chatInputId(e));voicePending=false;return;}
+   if(native()){if(nativeCascade()&&chatInputId(e)&&!nativeCommitted.includes(chatInputId(e))){nativeCommitted.push(chatInputId(e));if(nativeCommitted.length>128)nativeCommitted.shift();}voicePending=false;return;}
    if(cascade())voicePending=false;
    const v=visionAwait?.phase==="sent"?visionAwait:null;
    const visual=Boolean(v&&!v.contested&&!voicePending);
