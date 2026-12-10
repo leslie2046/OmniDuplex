@@ -222,11 +222,11 @@ function chatNewTurn(e={},visual=false,receivedAt=performance.now()){
    latency.append(tl,al);
    latency.title="TTFT/TTFA：收到 ASR 完成事件到首文本/首音频；E2E 为服务端 VAD 估算发声结束到首包，网络差异未校准。";
  }
- if(nativeCascade()){timingDetails.querySelector("summary").textContent="播放质量";}
+ if(nativeCascade()){timingDetails.querySelector("summary").textContent="性能详情";}
  group.append(user,answer,note,latency);
  if(bufferedPlayback())group.append(timingDetails);$("conversation").append(group);
  if(visual)group.hidden=true;
- const turn={group,userText,answer,assistantText,state,note,id,response:null,asr:"",hasAsr:visual,visual,finished:false,channel:null,tools:[],latency:{firstText,firstAudio,e2eText,e2eAudio,timingBody,cascade:cascade(),stages:{},speechEndAt:null,playAt:null,startedAt:visual?receivedAt:null,source:null,textAt:null,audioAt:null}};
+ const turn={group,userText,answer,assistantText,state,note,id,response:null,asr:"",hasAsr:visual,visual,finished:false,channel:null,tools:[],latency:{firstText,firstAudio,e2eText,e2eAudio,timingBody,nativeCascade:nativeCascade(),judge:deployment?.judge,cascade:cascade(),stages:{},speechEndAt:null,playAt:null,startedAt:visual?receivedAt:null,source:null,textAt:null,audioAt:null}};
  chatTurns.push(turn);updateTurnCount();if(id)chatInputs.set(id,turn);chatActive=turn;renderTurnLatency(turn);chatScroll();return turn;
 }
 function renderTurnLatency(turn){
@@ -234,11 +234,20 @@ function renderTurnLatency(turn){
  const format=at=>startedAt!==null&&at!==null&&at>=startedAt?(turn.latency.source==="rms"?"≈":"")+Math.round(at-startedAt)+" ms":"—";
  firstText.textContent=format(textAt);
  firstAudio.textContent=format(audioAt);
- if(nativeCascade()){
+ if(turn.latency.nativeCascade){
    const l=turn.latency;
    const stats=[...(l.playbackStats?.values()||[])],first=stats.find(s=>s.initial_buffer_ms!==null);
    const ms=v=>Number.isFinite(v)?Math.round(v)+" ms":"—";
-   l.timingBody.replaceChildren(chatNode("div","","预计首音播放： "+format(l.playAt)),...(first?[chatNode("div","","首播缓冲： "+ms(first.initial_buffer_ms)+" · 等待 "+ms(first.initial_wait_ms)),chatNode("div","","欠载： "+stats.reduce((n,s)=>n+s.underrun_count,0)+" 次 · "+ms(stats.reduce((n,s)=>n+s.underrun_ms,0)))]:[]));
+   const stageRows=[];
+   const names=l.judge===false?["ASR","LLM","TTS Talker","Code2Wav"]:["ASR","Response Judge","LLM","TTS Talker","Code2Wav"];
+   const snapshots=l.nativeStageMetrics||new Map();
+   for(const [response,metrics] of snapshots){
+     if(snapshots.size>1)stageRows.push(chatNode("div","","响应 "+([...snapshots.keys()].indexOf(response)+1)));
+     for(const [id,m] of Object.entries(metrics).sort(([a],[b])=>Number(a)-Number(b))){
+       stageRows.push(chatNode("div","",(l.judge===undefined?"Stage "+id:(names[Number(id)]||"Stage "+id))+"： 首输出 "+ms(m.serving_time_to_first_output_ms)+" · 推理耗时 "+ms(m.stage_gen_time_ms)));
+     }
+   }
+   l.timingBody.replaceChildren(...(stageRows.length?stageRows:[chatNode("div","","阶段耗时：暂无服务端指标")]),chatNode("div","","预计首音播放： "+format(l.playAt)),...(first?[chatNode("div","","首播缓冲： "+ms(first.initial_buffer_ms)+" · 等待 "+ms(first.initial_wait_ms)),chatNode("div","","欠载： "+stats.reduce((n,s)=>n+s.underrun_count,0)+" 次 · "+ms(stats.reduce((n,s)=>n+s.underrun_ms,0)))]:[]));
  }
  if(turn.latency.cascade){
    const l=turn.latency, fromEnd=at=>l.speechEndAt!==null&&at!==null&&at>=l.speechEndAt?"≈"+Math.round(at-l.speechEndAt)+" ms":"—";
@@ -397,6 +406,16 @@ function playAudio(e){
 function receive(e){
  const receivedAt=performance.now();
  log("in",e);const t=e.type||"";
+ if(nativeCascade()){
+   const id=eventId(e),turn=chatResponses.get(id);
+   const metrics=e.response?.metadata?.vllm_omni?.stage_metrics??e.metadata?.vllm_omni?.stage_metrics??e.vllm_omni?.stage_metrics;
+   if(turn&&metrics&&typeof metrics==="object"&&!Array.isArray(metrics)){
+     const byResponse=turn.latency.nativeStageMetrics??=new Map();
+     const previous=byResponse.get(id)||{};
+     for(const [stage,value] of Object.entries(metrics))if(value&&typeof value==="object")previous[stage]={...previous[stage],...value};
+     byResponse.set(id,previous);renderTurnLatency(turn);
+   }
+ }
  if(cascade()&&t==="cascade.context"){const turn=chatResponses.get(e.response_id);if(turn){turn.latency.contextInfo=e;renderTurnLatency(turn);}return;}
  if(cascade()&&t==="cascade.metric"){
    const turn=(e.item_id&&chatInputs.get(e.item_id))||(e.response_id&&chatResponses.get(e.response_id));
