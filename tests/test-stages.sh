@@ -12,6 +12,11 @@ cat > "$tmp/bin/docker" <<'MOCK'
 printf '%s\n' "$*" >> "$DOCKER_LOG"
 case "$*" in
   *"ps -a -q "*) echo worker-id ;;
+  *"ps -q head") echo head-id ;;
+  "logs --since "*head-id)
+    if [ "${MOCK_FAIL:-0}" != 1 ]; then
+      echo "[MembershipController] attached remote replica stage=2 replica=7 addr=tcp://127.0.0.1:12345"
+    fi ;;
   "inspect --format {{.State.Status}} worker-id") echo running ;;
   *"logs --no-color head")
     if [ "${MOCK_FAIL:-0}" = 1 ]; then exit 0; fi
@@ -37,6 +42,10 @@ if grep -F 'up -d --no-build --no-recreate --no-deps judge' "$DOCKER_LOG"; then 
 : > "$DOCKER_LOG"
 MOCK_HEAD=1 run cascade_judge_9b restart llm
 grep -F 'up -d --no-build --no-deps --force-recreate llm' "$DOCKER_LOG"
+test "$(grep -c 'up -d' "$DOCKER_LOG")" -eq 1
+grep -F "logs --since " "$DOCKER_LOG"
+: > "$DOCKER_LOG"
+if MOCK_HEAD=1 MOCK_FAIL=1 OMNI_STAGE_WAIT_SECONDS=0 run cascade_judge_9b restart llm; then exit 1; fi
 test "$(grep -c 'up -d' "$DOCKER_LOG")" -eq 1
 if run cascade_judge_9b restart head; then exit 1; fi
 if run cascade restart judge; then exit 1; fi
