@@ -10,6 +10,7 @@ import {visionEligible} from "./vision-gate.js?v=2";
 import {ToolLoop} from "./tool-loop.js?v=round3";
 import {FunctionCallCollector} from "./function-calls.js?v=1";
 import {ClientRegistry} from "./client-tools.js?v=proxy2";
+import {mergeStageObservations,pcmDurationMs,timelinePoints} from "./performance-metrics.js?v=1";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map(), playbackAck=new Map();
 import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession} from "./backend-adapter.js?v=native30";
@@ -111,8 +112,8 @@ const responseAudio=new ResponseAudioQueue(e=>{
  if(!bufferedPlayback()){playAudio(e);return;}
  const data=e.delta||e.audio;if(typeof data!=="string"||!data)return;
  // Base64 encodes PCM16 mono; account for padding without decoding twice.
- const bytes=Math.floor(data.length*3/4)-(data.endsWith("==")?2:data.endsWith("=")?1:0);
- jitter.append(eventId(e),e,Math.floor(bytes/2)/(e.sample_rate_hz||24000)*1000);
+ const duration=pcmDurationMs(data,e.sample_rate_hz??24000);
+ if(duration!==null)jitter.append(eventId(e),e,duration);
 },id=>{
  if(bufferedPlayback()){
    jitter.finish(id);
@@ -247,6 +248,23 @@ function chatNewTurn(e={},visual=false,receivedAt=performance.now()){
  const turn={group,userText,answer,assistantText,state,note,id,response:null,asr:"",hasAsr:visual,visual,finished:false,channel:null,tools:[],latency:{firstText,firstAudio,e2eText,e2eAudio,timingBody,nativeCascade:nativeCascade(),judge:deployment?.judge,cascade:cascade(),stages:{},speechEndAt:null,playAt:null,startedAt:visual?receivedAt:null,source:null,textAt:null,audioAt:null}};
  chatTurns.push(turn);updateTurnCount();if(id)chatInputs.set(id,turn);chatActive=turn;renderTurnLatency(turn);chatScroll();return turn;
 }
+function metricRow(text,help){
+ const row=chatNode("div","",text);if(help)row.title=help;return row;
+}
+function renderClientTimeline(l,typed){
+ const points=timelinePoints(l,typed);
+ const panel=chatNode("div","");panel.style.margin="10px 0";
+ panel.append(metricRow("客户端事件时序（ms）","使用 performance.now() 的同一时间轴；首播为 Web Audio 调度估算，服务端 Stage 耗时不拼接到此时间轴。"));
+ if(!points.length){panel.append(metricRow("暂无有效时间点"));return panel;}
+ const max=Math.max(1,...points.map(p=>p.ms));
+ for(const p of points){
+   const row=chatNode("div","");row.style.cssText="display:grid;grid-template-columns:minmax(110px,145px) 1fr 70px;align-items:center;gap:8px;font-size:12px;margin:5px 0";
+   const track=chatNode("div","");track.style.cssText="height:8px;background:rgba(127,127,127,.15);border-radius:4px";
+   const bar=chatNode("div","");bar.style.cssText="height:8px;border-radius:4px;background:#318d83;min-width:2px;width:"+p.ms/max*100+"%";track.append(bar);
+   row.append(chatNode("span","",p.name),track,chatNode("span","",Math.round(p.ms)+" ms"));panel.append(row);
+ }
+ return panel;
+}
 function renderTurnLatency(turn){
  const {firstText,firstAudio,startedAt,textAt,audioAt}=turn.latency;
  const format=at=>startedAt!==null&&at!==null&&at>=startedAt?(turn.latency.source==="rms"?"≈":"")+Math.round(at-startedAt)+" ms":"—";
@@ -268,10 +286,26 @@ function renderTurnLatency(turn){
      if(snapshots.size>1)stageRows.push(chatNode("div","","响应 "+([...snapshots.keys()].indexOf(response)+1)));
      for(const id of Object.keys({...Object.fromEntries(names.map((_,i)=>[i,{}])),...metrics}).sort((a,b)=>Number(a)-Number(b))){
        const m=metrics[id]||{};
-       stageRows.push(chatNode("div","",(l.judge===undefined?"Stage "+id:(names[Number(id)]||"Stage "+id))+"： 首输出 "+ms(m.serving_time_to_first_output_ms)+" · 推理耗时 "+ms(m.stage_gen_time_ms)));
+       const name=l.judge===undefined?"Stage "+id:(names[Number(id)]||"Stage "+id);
+       stageRows.push(metricRow(name+"： 首输出指标（首次上报） "+ms(m.firstObservedMs)+(m.changed?" · 后续上报 "+ms(m.latestObservedMs):"")+" · 生成耗时指标（最新上报） "+ms(m.latestGenMs),
+         "上游 serving_time_to_first_output_ms / stage_gen_time_ms 原值；首次上报不保证对应首个分句，最新值不保证是整轮累计耗时；不能与客户端 TTFA 直接比较。"+(m.changed?" 此轮上游首输出指标发生变化。":"")));
      }
    }
-   l.timingBody.replaceChildren(chatNode("div","","轮次检测等待（估算）： "+(endpoint===null?"—":"≈"+ms(endpoint))),chatNode("div","","轮次结束至 ASR 完成： "+ms(elapsed(l.endpointAt,l.startedAt))),... (stageRows.length?stageRows:[chatNode("div","","阶段耗时：暂无服务端指标")]),chatNode("div","","E2E 首音播放： "+fromEnd(l.playAt)),chatNode("div","","预计首音播放（ASR 后）： "+format(l.playAt)),chatNode("div","","首音频至最后音频包： "+ms(audioSpan)),chatNode("div","","已接收音频： "+(audioMs?ms(audioMs):"—")+" · "+(l.audioPackets||0)+" 包"),chatNode("div","","音频接收跨度 / 音频时长（非 TTS RTF）： "+(audioMs&&audioSpan!==null&&l.completedAudio?(audioSpan/audioMs).toFixed(3):"—")),...(first?[chatNode("div","","首播缓冲： "+ms(first.initial_buffer_ms)+" · 等待 "+ms(first.initial_wait_ms)),chatNode("div","","欠载： "+stats.reduce((n,s)=>n+s.underrun_count,0)+" 次 · "+ms(stats.reduce((n,s)=>n+s.underrun_ms,0)))]:[]));
+   const playedMs=[...(l.playedByResponse?.values()||[])].reduce((sum,v)=>sum+v,0);
+   l.timingBody.replaceChildren(
+     metricRow("客户端轮次与首包","以下为客户端接收事件间隔，不代表服务端纯推理耗时。"),
+     metricRow("轮次检测等待（估算）： "+(endpoint===null?"—":"≈"+ms(endpoint)),"估算发声结束至收到轮次结束事件，包含网络差异。"),
+     metricRow("轮次结束事件至 ASR 完成事件： "+ms(elapsed(l.endpointAt,l.startedAt)),"客户端收到两个事件的时间差。"),
+     metricRow("服务端 Stage 原始指标","上游统计口径独立，缺失显示 —；不合计、不推算。"),
+     ...(stageRows.length?stageRows:[metricRow("暂无服务端指标")]),
+     metricRow("预计 E2E 首播： "+fromEnd(l.playAt),"Web Audio 调度时间估算，非扬声器实际出声。"),
+     metricRow("预计首播（ASR 后）： "+format(l.playAt)),
+     metricRow("首音频至最后音频包： "+ms(audioSpan),"客户端接收跨度；未完成回复仅为当前观测值。"),
+     metricRow("已接收 PCM 音频： "+(audioMs?ms(audioMs):"—")+" · "+(l.audioPackets||0)+" 包","按 PCM16 单声道字节数及采样率计算；去除同 event_id 重复事件，不假定内容相同的包是重复包。"),
+     metricRow("已播放音频（调度估算）： "+ms(playedMs),"完整播放缓冲与打断时已播放部分之和，不代表硬件出声实测。"),
+     metricRow("音频接收跨度 / 音频时长（非 TTS RTF）： "+(audioMs&&audioSpan!==null&&l.completedAudio&&(l.audioPackets||0)>1?(audioSpan/audioMs).toFixed(3):"—"),"仅完整响应且至少两包时显示，非模型 RTF。"),
+     ...(first?[metricRow("首播前缓冲音频量： "+ms(first.initial_buffer_ms)+" · 缓冲等待 "+ms(first.initial_wait_ms),"缓冲量是音频时长；等待为进入播放队列至开始调度的墙钟间隔。"),metricRow("欠载： "+stats.reduce((n,s)=>n+s.underrun_count,0)+" 次 · "+ms(stats.reduce((n,s)=>n+s.underrun_ms,0)))]:[]),
+     renderClientTimeline(l,turn.typed));
  }
  if(turn.latency.cascade){
    const l=turn.latency, fromEnd=at=>l.speechEndAt!==null&&at!==null&&at>=l.speechEndAt?"≈"+Math.round(at-l.speechEndAt)+" ms":"—";
@@ -418,6 +452,7 @@ function playAudio(e){
    if(!playbackBusy()&&ready&&!responsePending)setPhase("listening");
    const ms=(playback.get(id)||0)+buf.duration*1000;
    playback.set(id,ms);
+   recordPlayedAudio(id,ms);
    const cursor=nativeCascade()?completedPlaybackCursor(e,ms,playbackAck.get(id)||0):Math.round(ms);
    playbackAck.set(id,cursor);
    send({type:"playback.ack",response_id:id,item_id:e.item_id,played_ms:cursor,committed_ms:cursor},nativeCascade());
@@ -442,8 +477,7 @@ function receive(e){
    if(turn&&metrics&&typeof metrics==="object"&&!Array.isArray(metrics)){
      const byResponse=turn.latency.nativeStageMetrics??=new Map();
      const previous=byResponse.get(id)||{};
-     for(const [stage,value] of Object.entries(metrics))if(value&&typeof value==="object")previous[stage]={...previous[stage],...value};
-     byResponse.set(id,previous);renderTurnLatency(turn);
+     byResponse.set(id,mergeStageObservations(previous,metrics));renderTurnLatency(turn);
    }
  }
  if(cascade()&&t==="cascade.context"){const turn=chatResponses.get(e.response_id);if(turn){turn.latency.contextInfo=e;renderTurnLatency(turn);}return;}
@@ -564,9 +598,14 @@ function receive(e){
    if(v)v.responded=true;
    lastPlaybackAt=receivedAt;
    const audio=e.delta||e.audio;
+   if(turn?.latency.nativeCascade){
+     const l=turn.latency;
+     if(pcmDurationMs(audio,e.sample_rate_hz??24000)===null)return;
+     if(typeof e.event_id==="string"&&e.event_id){const seen=l.audioEventIds??=new Set();if(seen.has(e.event_id))return;seen.add(e.event_id);}
+   }
    if(turn&&typeof audio==="string"&&audio){
      const l=turn.latency;if(l.audioAt===null)l.audioAt=receivedAt;
-     if(l.nativeCascade){const bytes=Math.floor(audio.length*3/4)-(audio.endsWith("==")?2:audio.endsWith("=")?1:0);l.receivedAudioMs=(l.receivedAudioMs||0)+Math.floor(bytes/2)/(e.sample_rate_hz||24000)*1000;l.audioPackets=(l.audioPackets||0)+1;l.lastAudioAt=receivedAt;}
+     if(l.nativeCascade){const duration=pcmDurationMs(audio,e.sample_rate_hz??24000);if(duration!==null){l.receivedAudioMs=(l.receivedAudioMs||0)+duration;l.audioPackets=(l.audioPackets||0)+1;l.lastAudioAt=receivedAt;}}
      renderTurnLatency(turn);
    }
    setPhase("speaking");responseAudio.append(id,e);
@@ -581,6 +620,7 @@ function receive(e){
    if(id===responseId){responsePending=false;if(!playbackBusy())setPhase(toolLoop.busy?"thinking":"listening");}
  }
 }
+function recordPlayedAudio(id,ms){const turn=chatResponses.get(id);if(turn?.latency.nativeCascade){(turn.latency.playedByResponse??=new Map()).set(id,ms);renderTurnLatency(turn);}}
 function stopLocal(ids){
  jitter.discard(ids);
  const now=ctx?.currentTime||0;
@@ -601,6 +641,7 @@ function stopLocal(ids){
  for(const [id,p] of partial){
    const ms=(playback.get(id)||0)+p.ms;
    playback.set(id,ms);
+   recordPlayedAudio(id,ms);
    const cursor=Math.max(playbackAck.get(id)||0,Math.round(ms));
    playbackAck.set(id,cursor);
    send({type:"playback.ack",response_id:id,item_id:p.item,played_ms:cursor,committed_ms:cursor},nativeCascade());
