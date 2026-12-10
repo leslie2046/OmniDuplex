@@ -33,7 +33,7 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 | --- | --- | --- |
 | 0 | 原生全级联架构 | 独立普通/带 Judge 的 Cascade；9B 单容器已启动验证。新增原生 Headless 分容器部署及单 Stage 重建命令（待 GPU 验收）。 |
 | 1 | 标准 Realtime 协议 | 原生 WebSocket 会话、音频、对话、响应及工具事件基础接入。 |
-| 2 | 增量 TTS（实验性） | 官方 PartialStageForward 和分句器、Talker 队列更新；默认关闭，注册工具时回退整段合成，GPU 验证待完成。 |
+| 2 | 增量 TTS（实验性） | 官方 PartialStageForward 和分句器、Talker 队列更新；默认开启；Qwen JSON/XML 工具会话支持安全分句，工具续答 GPU 验证待完成。 |
 | 4 | 打断与回复策略 | 可选原生 Response Judge、有限历史上下文、Overlap 和取消基础实现。 |
 | 5 | 原生 Smart Turn | 原生 Semantic VAD 灵敏度、语音打断与 listen_only 播放期间聆听；通过最小兼容补丁解耦自动轮次检测与打断，GPU 验收待完成。 |
 | 6 | TTS 音色与提示词 | WebUI 和会话字段支持 CustomVoice 发音人、语言、风格指令，空闲时可申请原生会话热更新，真实模型验收待完成。 |
@@ -52,7 +52,7 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 | --- | --- | --- | --- |
 | 0 | 原生全级联 | 回归验证独立 Stage、单 Stage 重注册、跨 Master 重启的权重保留，确认运行路径无 AURA 专用依赖。 | P0 |
 | 1 | 标准 Realtime | 使用 WebUI 和独立客户端验证标准会话、错误、取消及响应事件。 | P0 |
-| 2 | 增量 TTS | GPU 验证连续分句、终止标记和取消；长回答首音频早于 LLM 完成；工具会话增量合成。 | P1 |
+| 2 | 增量 TTS | GPU 验证连续分句、终止标记和取消；长回答首音频早于 LLM 完成；工具会话增量合成及多步续答 GPU 验收。 | P1 |
 | 3 | Streaming ASR | 用户说话期间增量识别，通过原生事件输出 partial/final，处理修订，每轮只提交一次最终转写；不能以提交后整段识别冒充流式 ASR。 | P1 |
 | 4 | 打断与回复策略 | 验证真实打断、旁人说话、静默、继续说话、拒绝回复及过期音频隔离。 | P1 |
 | 5 | Smart Turn | 验证自然停顿、未完句、自然结束及与 Judge 的协同。 | P1 |
@@ -224,7 +224,7 @@ sh scripts/unified.sh build
 ```dotenv
 OMNI_IMAGE=omniduplex:0.34.0-native
 OMNI_EXPERIMENTAL_CASCADE=1
-OMNI_INCREMENTAL_TTS=0
+OMNI_INCREMENTAL_TTS=1
 ```
 
 私有仓库部署改为 OMNI_IMAGE=60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native，然后执行：
@@ -260,7 +260,7 @@ curl http://127.0.0.1:8090/health
 nvidia-smi
 ```
 
-### 5. 开启实验性增量 TTS
+### 5. 增量 TTS（默认开启）
 
 使用更新后的镜像，在 .env.unified 设置 OMNI_INCREMENTAL_TTS=1，重新启动：
 
@@ -270,11 +270,11 @@ sh scripts/unified.sh start cascade_judge_9b
 sh scripts/unified.sh logs
 ```
 
-默认关闭；设置为 0 后重启即可回退整段文本合成。注册工具的轮次暂时采用整段合成。复用上游 Qwen3-TTS 历史命名的终止标记，不引入 JoyAI/AURA Plugin。GPU 实测待完成。
+默认开启；设置为 0 后重启即可回退整段文本合成。Qwen3 JSON / Qwen3.5 XML 工具轮次可播报工具标记之前的自然语言，工具结果续答继续增量合成；其他解析器仍回退整段合成。复用上游 Qwen3-TTS 历史命名的终止标记，不引入 JoyAI/AURA Plugin。GPU 实测待完成。
 
 ### 工具解析器配置
 
-默认根据 Qwen3 / Qwen3.5 模型选择官方解析器；可在 .env.unified 通过 OMNI_TOOL_PARSER 指定上游注册名称（例如 qwen3_json、qwen3_xml）。其他模型需显式配置兼容解析器。当前完整工具调用在 LLM 结束时解析，尚未实现工具参数增量输出；工具轮次仍回退整段 TTS。
+默认根据 Qwen3 / Qwen3.5 模型选择官方解析器；可在 .env.unified 通过 OMNI_TOOL_PARSER 指定上游注册名称（例如 qwen3_json、qwen3_xml）。其他模型需显式配置兼容解析器。当前完整工具调用在 LLM 结束时解析，尚未实现工具参数增量输出；工具调用参数仍在 LLM 完成时解析；支持的 Qwen 工具格式可使用增量 TTS。
 
 ### 6. 更新与回退
 
