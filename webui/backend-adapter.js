@@ -1,4 +1,4 @@
-import {nativeModalities,nativeTurnPolicy,nativeInstructions} from "./native-session.js?v=4";
+import {nativeModalities,nativeTurnPolicy,nativeInstructions} from "./native-session.js?v=5";
 import {nativeToolInstructions} from "./native-tool-mode.js";
 export const backends={
  aura:{model:"aurateam/AURA_2",label:"AURA 2.0 · Qwen3.5",name:"AURA",path:"/v1/realtime"},
@@ -37,10 +37,10 @@ export class NativeLatencyClock {
  take(at){const end=this.end;this.reset();return end&&at>=end.at&&at-end.at<=15000?end:null;}
 }
 
-export function nativeCascadeSession({model=backends.nativecascade.model,instructions="",speaker="Vivian",language="Chinese",instruct="",tools=[],toolTimeout=null,toolMode="fc",outputMode="audio",temperature=null,maxTokens=null,topP=null,topK=null,context="",replyLanguage="auto",overlap="barge_in_on_speech",eagerness="auto",turnDetection="semantic_vad",serverVad={}}={}){
+export function nativeCascadeSession({model=backends.nativecascade.model,instructions="",speaker="Vivian",language="Chinese",instruct="",tools=[],toolTimeout=null,toolMode="fc",outputMode="audio",temperature=null,maxTokens=null,topP=null,topK=null,context="",replyLanguage="auto",overlap="barge_in_on_speech",eagerness="auto",turnDetection="semantic_vad",serverVad={},smartTurn={}}={}){
  const prompt=nativeInstructions(instructions,context,replyLanguage)+nativeToolInstructions(toolMode,tools.length>0);
  const numeric={temperature,max_tokens:maxTokens};
  const extras={top_p:topP,top_k:topK};
  for(const [key,value] of Object.entries({...numeric,...extras}))if(value!==null&&(!Number.isFinite(value)|| (key==="temperature"&&(value<0||value>2))||(key==="max_tokens"&&(!Number.isInteger(value)||value<1))||(key==="top_p"&&(value<=0||value>1))||(key==="top_k"&&(!Number.isInteger(value)||value< -1))))throw Error("Invalid "+key);
- return {model,tools,instructions:prompt,modalities:nativeModalities(outputMode),...Object.fromEntries(Object.entries(numeric).filter(([,v])=>v!==null)),input_audio_format:"pcm16",output_audio_format:"pcm16",sample_rate_hz:16000,audio:{input:{sample_rate_hz:16000},output:{sample_rate_hz:24000}},...nativeTurnPolicy(overlap,eagerness,turnDetection,serverVad),playback_commit_policy:"ack_only",extra_body:{auto_response:false,...Object.fromEntries(Object.entries(extras).filter(([,v])=>v!==null)),...(toolTimeout!==null?{tool_result_timeout_s:toolTimeout}:{}),tts_task_type:"CustomVoice",tts_speaker:speaker,tts_language:language,tts_instruct:instruct}};
+ return {model,tools,instructions:prompt,modalities:nativeModalities(outputMode),...Object.fromEntries(Object.entries(numeric).filter(([,v])=>v!==null)),input_audio_format:"pcm16",output_audio_format:"pcm16",sample_rate_hz:16000,audio:{input:{sample_rate_hz:16000},output:{sample_rate_hz:24000}},...nativeTurnPolicy(overlap,eagerness,turnDetection,serverVad,smartTurn),playback_commit_policy:"ack_only",extra_body:{auto_response:false,...Object.fromEntries(Object.entries(extras).filter(([,v])=>v!==null)),...(toolTimeout!==null?{tool_result_timeout_s:toolTimeout}:{}),tts_task_type:"CustomVoice",tts_speaker:speaker,tts_language:language,tts_instruct:instruct}};
 }
