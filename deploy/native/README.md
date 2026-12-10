@@ -1,5 +1,5 @@
 # Native migration (experimental)
-One image derived from official vLLM-Omni v0.34.0, with a pinned upstream Python package update and no upstream source patches. Existing deployments stay intact.
+One image derived from official vLLM-Omni v0.34.0, with a pinned upstream Python package update and targeted compatibility patches for listen_only and shared-GPU headless initialization. Existing deployments stay intact.
 
 MiniCPM-o uses the existing L20 profile and official duplex plugin. Cascade is a candidate external pipeline (ASR -> text Qwen3 -> Talker -> Code2Wav) defined independently in `omniduplex_native.topology` using native StagePipelineConfig contracts; it is NOT a verified production deployment. The old Pipecat gateway is not used in this path.
 
@@ -43,3 +43,18 @@ OMNI_WHEEL=wheels/<exact-vllm_omni-wheel-filename>.whl PUSH=1 sh scripts/unified
 ```
 
 A supplied wheel takes precedence over online source installation. Wheel files are ignored by Git and mounted from the build context, not copied into an image layer. The wheel install uses no runtime dependencies and does not download the source archive. Wheel creation may need packaging dependencies; fully offline creation requires them to be cached. With no wheel, the pinned online archive remains the default; set `OMNI_SOURCE_COMMIT=""` to retain the base package. All modes must pass the same native compatibility checks. A plain v0.34.0 package is not expected to pass the judged-pipeline check.
+
+
+## Native distributed stage deployment
+
+The distributed deployment uses the upstream CLI: a head with `--stage-id none`, and independent workers with `--headless --stage-id N`. Native master registration, coordinator heartbeats, dynamic replica membership and stage connectors are retained. Compose and lifecycle scripts are project-owned; the Cascade pipeline and compatibility patches remain project extensions.
+
+```sh
+sh scripts/stages.sh cascade_judge_9b start
+sh scripts/stages.sh cascade_judge_9b restart llm
+sh scripts/stages.sh cascade_judge_9b verify
+```
+
+Worker restart waits for a new native replica attachment without recreating other containers. Disconnect active sessions before maintenance. GPU inference recovery has not been independently verified for all workers. Head restart remains a coordinated deployment restart because the head owns the deployment generation and serving sockets. The experimental external runtime IPC transport is removed. If it was deployed previously, use the original Compose configuration from commit 144a0aec to stop that deployment before switching. Do not use the removed OMNI_EXTERNAL_RUNTIME=1 option.
+
+The original distributed deployment already uses native CLI flags; pulling these cleanup changes does not itself require restarting running containers. Rebuild the image when changing installed Python code.
