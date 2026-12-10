@@ -1,94 +1,96 @@
 # OmniDuplex
 
-OmniDuplex is a self-hosted, full-duplex voice interaction project built on the native vLLM-Omni runtime and Realtime protocol. Its primary direction is a modular, fully cascaded ASR → LLM → TTS pipeline, with optional native Response Judge and Smart Turn. MiniCPM-o remains a separate native end-to-end backend for comparison.
+[English](README.en.md) | 简体中文
 
-## Architecture
+基于 vLLM-Omni 原生 Duplex Runtime 和 Realtime 协议的自部署全双工实时语音交互项目。主线采用模块化全级联 ASR → LLM → TTS，支持可选的原生 Response Judge 和 Smart Turn。MiniCPM-o 作为独立的原生端到端对照方案。
 
-### Current implementation
+## 架构设计
 
-![Current OmniDuplex architecture: client, native runtime and five-stage cascade](docs/architecture-current.svg)
+### 当前实现
 
-Smart Turn and overlap policies are runtime/session controls, not extra inference stages. Plain cascade omits Judge. Text-only output can bypass TTS. MiniCPM-o is a separate native end-to-end comparison backend. The diagram shows implemented code paths; not every path is GPU-validated.
+![当前全级联架构](docs/architecture-current.svg)
 
-### Target streaming architecture
+Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立推理 Stage。普通 Cascade 不加载 Judge；仅文本输出可绕过 TTS。架构图展示默认整段文本合成路径，并非所有代码路径都已经通过 GPU 验证。
 
-![Target streaming architecture: incremental ASR and TTS](docs/architecture-target.svg)
+### 目标流式架构
 
-Target logical flow, not an implemented stage topology. Partial ASR must not automatically trigger replies; native Smart Turn and Response Judge control turn commitment and response eligibility. Incremental TTS starts before LLM completion.
+![目标全链路流式架构](docs/architecture-target.svg)
 
-### Design principles
+目标是用户说话期间增量 ASR，原生 Smart Turn 控制轮次提交，Response Judge 判定是否回复，LLM 生成过程中增量驱动 TTS。部分转写不能直接触发回复。目标图不代表全部功能已经实现。
 
-- **Native-first:** use vLLM-Omni's Duplex Runtime, Orchestrator, stage scheduling, model plugins, connectors and Realtime API. Extend through documented/native extension points rather than introducing a parallel runtime or a proprietary wire protocol.
-- **Independent cascade:** no dependency on AURA-specific models, tokens, input buffers, parsers or plugins. The cascade must remain independently deployable.
-- **Modular models:** ASR, Judge, LLM and TTS are independently configurable. Use model-native chat templates and tool parsers where applicable; avoid assuming one LLM family works with every checkpoint.
-- **Unified deployment:** one backend image, separate deployment profiles, and one WebUI. Prefer upstream contributions when a missing generic capability requires upstream changes.
+### 设计原则
 
-## Existing features
+- **原生优先**：复用 vLLM-Omni Duplex Runtime、Orchestrator、Stage 调度、Plugin、Connector 和 Realtime API，不另建调度器或自定义通信协议。
+- **独立级联**：不依赖 AURA 专用模型、Token、输入缓冲、Parser 或 Plugin。
+- **模型模块化**：ASR、Judge、LLM、TTS 独立配置，使用模型原生 Chat Template 和 Tool Parser。
+- **统一部署**：一个后端镜像、多套 Pipeline 配置、一个 WebUI；缺失的通用能力优先考虑向上游贡献。
 
-These are code paths present on `main`, including partially implemented features. Implementation does not imply GPU or end-to-end verification. Native4 9B startup was reported successful; subsequent changes require regression tests.
+## 已有功能
 
-| ID | Existing capability | Implementation status |
+以下为 main 分支已有代码路径，包括部分实现的能力。代码存在不等于端到端验收通过。native4 的 9B Pipeline 已在单卡 L20 上成功启动，后续代码仍需回归验证。
+
+| ID | 已有功能 | 实现进度 |
 | --- | --- | --- |
-| 0 | Native full-cascade architecture | Independent native plain/judged cascade; Qwen3.5-9B startup reported successful on L20 (native4). |
-| 1 | Standard Realtime protocol | Native WebSocket session, audio, conversation, response and tool event integration. |
-| 2 | Incremental TTS (experimental) | Opt-in native PartialStageForward and upstream sentence splitter; queued Talker updates. Tool-enabled turns retain whole-text synthesis. GPU validation pending. |
-| 4 | Interruption and response policy | Native optional Response Judge with bounded dialogue context; overlap and cancellation baseline. |
-| 5 | Native Smart Turn | Native turn policy configuration; behavioral validation pending. |
-| 6 | Configurable TTS speaker and instructions | CustomVoice speaker, language and style instructions in session fields and WebUI; reconnect applies settings. |
-| 7 | Configurable LLM system prompt | Session system instructions and model-native chat template. |
-| 8 | Client tools and MCP | Browser function/MCP registry, discovery and invocation, FC/ReAct continuation code; Qwen JSON-tag adapter. |
-| 9 | Pluggable models and inference parameters | Deployment model selection and memory budgets; LLM tokenizer, temperature, max tokens, top-p and top-k. |
-| 10 | Multi-turn context and session management | Token-budget trimming of complete turns, system prompt and current tool exchanges; uses native per-stage sampling snapshot (native5 append regression fixed in source). |
-| 11 | Multimodal input and output controls | Text-turn path, microphone-optional text input and text-only output selection. |
-| 14 | Streaming audio playback and interruption synchronization | Codec DELTA projection and browser response audio queue. |
+| 0 | 原生全级联架构 | 独立普通/带 Judge 的 Cascade；9B 已启动验证。 |
+| 1 | 标准 Realtime 协议 | 原生 WebSocket 会话、音频、对话、响应及工具事件基础接入。 |
+| 2 | 增量 TTS（实验性） | 官方 PartialStageForward 和分句器、Talker 队列更新；默认关闭，注册工具时回退整段合成，GPU 验证待完成。 |
+| 4 | 打断与回复策略 | 可选原生 Response Judge、有限历史上下文、Overlap 和取消基础实现。 |
+| 5 | 原生 Smart Turn | 原生轮次策略配置，行为验证待完成。 |
+| 6 | TTS 音色与提示词 | WebUI 和会话字段支持 CustomVoice 发音人、语言、风格指令，重新连接生效。 |
+| 7 | LLM 系统提示词 | 会话 instructions 和模型原生 Chat Template。 |
+| 8 | 客户端 Tools / MCP | 浏览器工具注册、发现与执行、FC/ReAct 续接代码；原生解析器适配见下文。 |
+| 9 | 模型与推理参数 | 部署模型、显存预算、LLM Tokenizer、Temperature、Max Tokens、Top P、Top K。 |
+| 10 | 多轮上下文 | Token 预算、完整轮次裁剪、系统提示词和当前工具事务；已修正 native5 的采样参数索引异常。 |
+| 11 | 多模态控制 | 文本轮次、无需麦克风的文本输入、仅文本输出选择。 |
+| 14 | 流式播放与打断 | Codec DELTA 投影、浏览器响应级音频队列。 |
 
-## Roadmap — pending development
+## Roadmap — 待开发功能
 
-Only unfinished scope and acceptance work are listed below. Stable IDs preserve the original roadmap numbering; an ID may appear in both sections when only part of the feature is implemented.
+仅列出尚未完成的能力和验收工作。保留原编号；部分实现的项目可能同时出现在两个章节。
 
-| ID | Capability | Remaining work / acceptance criteria | Priority |
+| ID | 功能 | 剩余工作与验收标准 | 优先级 |
 | --- | --- | --- | --- |
-| 0 | Native full-cascade architecture | Regression-test independent native stages and confirm no AURA-specific runtime dependencies. | P0 |
-| 1 | Standard Realtime protocol | Verify native protocol with WebUI and independent clients, including errors and cancellation. | P0 |
-| 2 | Incremental streaming TTS | Validate the opt-in sentence forwarding implementation on GPU. Verify ordered consecutive chunks without dropped/repeated speech, terminal markers and cancellation; extend to tool-enabled turns after native parser integration. Distinguish LLM-to-TTS incremental synthesis from existing Talker-to-Code2Wav codec streaming. Test that first audio arrives before LLM completion on sufficiently long responses, and that cancellation stops queued and active audio. | P1 |
-| 3 | Streaming ASR | Consume incoming audio incrementally and publish partial/final transcripts with native events. Reconcile revisions correctly and commit a final transcript exactly once per turn. Do not treat whole-utterance transcription after commit as streaming ASR. | P1 |
-| 4 | Interruption and response policy | Validate genuine barge-in, unrelated speech, silence, continuation, rejected turns and stale-output prevention. | P1 |
-| 5 | Native Smart Turn | Verify pauses, incomplete sentences, end-of-turn and Judge interaction with upstream Smart Turn. | P1 |
-| 6 | Configurable TTS speaker and instructions | Validate speaker/language/instructions against model capabilities and verify hot session updates. | P2 |
-| 7 | Configurable LLM system prompt | Verify updated instructions persist and take effect in subsequent turns. | P2 |
-| 8 | Client tools and MCP | Integrate model-native Tool Parser and verify multi-step FC/ReAct, MCP invocation, timeout, cancellation, CORS and credential isolation. | P2 |
-| 9 | Pluggable models and inference parameters | Generalize architecture/template/parser resolution and validate model switching, quantization and supported session parameters; reasoning must not leak into speech. | P0 |
-| 10 | Multi-turn context and session management | Support native client history/business context, session reset, complete tool history and playback-aware interrupted-response reconciliation. | P1 |
-| 11 | Multimodal input and output controls | Validate capability negotiation, audio-only output where supported, image/video for capable backends and native live modality updates. | P2 |
-| 14 | Streaming audio playback and interruption synchronization | Verify ordered playback, adaptive buffering, underrun detection, cancellation by response ID, AEC coordination, no gaps or stale audio. | P1 |
+| 0 | 原生全级联 | 回归验证独立 Stage，确认运行路径无 AURA 专用依赖。 | P0 |
+| 1 | 标准 Realtime | 使用 WebUI 和独立客户端验证标准会话、错误、取消及响应事件。 | P0 |
+| 2 | 增量 TTS | GPU 验证连续分句、终止标记和取消；长回答首音频早于 LLM 完成；工具会话增量合成。 | P1 |
+| 3 | Streaming ASR | 用户说话期间增量识别，通过原生事件输出 partial/final，处理修订，每轮只提交一次最终转写；不能以提交后整段识别冒充流式 ASR。 | P1 |
+| 4 | 打断与回复策略 | 验证真实打断、旁人说话、静默、继续说话、拒绝回复及过期音频隔离。 | P1 |
+| 5 | Smart Turn | 验证自然停顿、未完句、自然结束及与 Judge 的协同。 | P1 |
+| 6 | TTS 参数 | 按模型能力校验音色、语言和指令，验证会话热更新。 | P2 |
+| 7 | LLM 提示词 | 验证会话内更新、跨轮保留及后续回复生效。 | P2 |
+| 8 | Tools / MCP | 完善原生 Tool Parser、FC/ReAct 多步续接、MCP 调用、超时、取消、CORS 与凭据隔离。 | P2 |
+| 9 | 模型可插拔 | 通用模型架构、模板与 Parser 解析；验证模型切换、量化和采样参数；思考内容不得进入播报。 | P0 |
+| 10 | 上下文与会话管理 | 客户端历史/业务上下文、会话重置、完整工具历史、按实际播放修正打断后的回复。 | P1 |
+| 11 | 多模态 | 原生能力协商、支持时仅音频输出、图像/视频及会话内模态更新。 | P2 |
+| 14 | 音频连续播放 | 有序播放、自适应缓冲、欠载检测、按 response ID 取消、AEC 协同，无断裂/重复/过期音频。 | P1 |
 
-P0 = architecture and protocol foundation; P1 = real-time interaction; P2 = client configuration and extensibility. Priorities indicate implementation order, not completion.
+P0：架构与协议基础；P1：实时交互；P2：客户端配置与扩展。
 
-### Current baseline and verification
+### 验证标准
 
-- The standalone native Cascade and Cascade + Judge profiles have been introduced; the Qwen3.5-9B BF16 judged profile has been reported running on a single NVIDIA L20 (after local GPU budget adjustments).
-- Startup and import checks do not establish end-to-end feature correctness. Full streaming ASR, incremental LLM-to-TTS synthesis, native turn control, tool continuation and cross-model compatibility require explicit integration tests.
-- Track TTFT, TTFA, ASR partial/final latency, interruption-to-audio-stop latency, tool-call success rate and audio continuity. Record test conditions and distinguish first received audio from first audible playback.
-- A milestone is complete only when its native protocol behavior and real audio interaction have been verified, including regression tests for the other supported profiles.
+- 单卡 L20 上 native4 的 Qwen3.5-9B BF16 带 Judge 配置已报告成功启动，Code2Wav 显存预算调整至 3%。
+- 启动和导入检查不能代替真实语音、协议及模型兼容性测试。
+- 记录 TTFT、TTFA、ASR partial/final 延迟、打断至停止播放延迟、工具成功率、音频连续性，区分收到首音频包与实际首播。
+- 实现后将对应部分移入已有功能；实测通过后再标记验收完成。
 
-## Native unified backend
+## 原生统一后端部署
 
-One vLLM-Omni-based image serves all native profiles. Requires Linux, Docker Compose v2, NVIDIA Container Toolkit, and the corresponding model checkpoints. See [native deployment](deploy/native/README.md) for details.
+需要 Linux、Docker Compose v2、NVIDIA Container Toolkit 和对应模型权重。详见[原生部署指南](deploy/native/README.md)。
 
-### 1. Prepare the repository
+### 1. 准备代码
 
 ```sh
 git clone https://github.com/leslie2046/OmniDuplex.git
 cd OmniDuplex
-# On an existing checkout, use git pull origin main instead.
+# 已有仓库执行 git pull origin main
 test -f .env.unified || cp .env.unified.example .env.unified
 ```
 
-Set `HF_CACHE` in `.env.unified` to your existing Hugging Face cache directory. The default offline mode (`HF_HUB_OFFLINE=1`) requires the models to be cached before startup.
+在 .env.unified 中设置 HF_CACHE 为本机模型缓存目录。默认 HF_HUB_OFFLINE=1，启动前需要缓存所有模型。
 
-### 2. Build the backend image
+### 2. 构建镜像
 
-Build locally using the official base image and the script's pinned vLLM-Omni commit:
+从官方基础镜像完整构建，脚本固定 vLLM-Omni 上游版本：
 
 ```sh
 IMAGE_REPOSITORY=omniduplex \
@@ -96,9 +98,9 @@ IMAGE_TAG=0.34.0-native6 \
 sh scripts/unified.sh build
 ```
 
-The build script also runs the native compatibility/import checks. These checks do not replace GPU integration tests.
+构建时执行原生接口导入检查，不代表 GPU 集成测试通过。
 
-**Alternative: build and push to a private registry** (replace the registry address with your own if necessary):
+推送至私有仓库（按实际仓库地址调整）：
 
 ```sh
 IMAGE_REPOSITORY=60.171.108.62:6000/leslie2046/omniduplex \
@@ -107,9 +109,9 @@ PUSH=1 \
 sh scripts/unified.sh build
 ```
 
-Authenticate first if the registry requires it. Prefer HTTPS; a trusted private HTTP-only registry requires Docker daemon insecure-registry configuration on both build and deployment hosts.
+如需认证先 docker login。优先使用 HTTPS；可信私有 HTTP 仓库需在构建及部署机器配置 Docker insecure-registries。
 
-**Faster rebuild from an existing compatible native image:** if the local native4 image already contains the pinned upstream vLLM-Omni commit, reuse it without reinstalling the upstream package:
+**快速构建：** 若已有兼容的 native4 镜像，且其包含固定上游版本，可复用已安装的 vLLM-Omni：
 
 ```sh
 docker tag 60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native4 omniduplex-base:native4
@@ -122,11 +124,11 @@ PUSH=1 \
 sh scripts/unified.sh build
 ```
 
-The base image must already be present locally; pull it first if necessary. Use the full build if its upstream version is uncertain.
+基础镜像须在本地存在，否则先拉取；不确定版本时完整构建。
 
-### 3. Configure the deployment
+### 3. 配置部署
 
-Edit `.env.unified` on the GPU host. For a locally built image:
+本地构建时在 GPU 服务器 .env.unified 中设置：
 
 ```dotenv
 OMNI_IMAGE=omniduplex:0.34.0-native6
@@ -134,24 +136,24 @@ OMNI_EXPERIMENTAL_CASCADE=1
 OMNI_INCREMENTAL_TTS=0
 ```
 
-For the private-registry image, use `OMNI_IMAGE=60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native6` instead and run:
+私有仓库部署改为 OMNI_IMAGE=60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native6，然后执行：
 
 ```sh
 sh scripts/unified.sh pull
 ```
 
-Keep your existing HF_CACHE, ports and GPU settings. The 9B BF16 profile is experimental and may require GPU budget adjustments or stopping other GPU services.
+保留已有 HF_CACHE、端口和 GPU 配置。9B BF16 可能需要调整显存预算或停止其他 GPU 服务。
 
-### 4. Start a pipeline
+### 4. 启动 Pipeline
 
-Stop the active profile before switching on the same GPU. Choose one profile:
+同一 GPU 切换前先停止已有服务。
 
-| Profile | Architecture |
+| Profile | 架构 |
 | --- | --- |
-| `cascade` | Local ASR + Qwen3-1.7B + TTS |
-| `cascade_judge` | Local ASR + Response Judge + Qwen3-1.7B + TTS |
-| `cascade_judge_9b` | Local ASR + Response Judge + Qwen3.5-9B BF16 + TTS |
-| `minicpmo` | Native MiniCPM-o 4.5 end-to-end comparison |
+| `cascade` | 本地 ASR + Qwen3-1.7B + TTS |
+| `cascade_judge` | 本地 ASR + Judge + Qwen3-1.7B + TTS |
+| `cascade_judge_9b` | 本地 ASR + Judge + Qwen3.5-9B BF16 + TTS |
+| `minicpmo` | MiniCPM-o 4.5 原生端到端 |
 
 ```sh
 sh scripts/unified.sh stop
@@ -159,7 +161,7 @@ sh scripts/unified.sh start cascade_judge_9b
 sh scripts/unified.sh logs
 ```
 
-Use another profile name in the start command to switch models. The default API is `http://127.0.0.1:8090`; the default WebUI is `http://127.0.0.1:18081` (see your `.env.unified`). Use SSH forwarding or an authenticated HTTPS reverse proxy for remote microphone access.
+默认 API：http://127.0.0.1:8090；WebUI：http://127.0.0.1:18081，以 .env.unified 为准。远程麦克风访问使用 SSH 转发或经过认证的 HTTPS 反向代理。
 
 ```sh
 sh scripts/unified.sh ps
@@ -167,9 +169,9 @@ curl http://127.0.0.1:8090/health
 nvidia-smi
 ```
 
-### 5. Enable experimental incremental TTS
+### 5. 开启实验性增量 TTS
 
-Set `OMNI_INCREMENTAL_TTS=1` in `.env.unified` using the updated backend image, then restart the selected profile:
+使用更新后的镜像，在 .env.unified 设置 OMNI_INCREMENTAL_TTS=1，重新启动：
 
 ```sh
 sh scripts/unified.sh stop
@@ -177,39 +179,31 @@ sh scripts/unified.sh start cascade_judge_9b
 sh scripts/unified.sh logs
 ```
 
-Set the flag back to `0` and restart to return to whole-text synthesis. The default is off. Tool-enabled turns currently retain whole-text synthesis. The current architecture diagram depicts the default path. The pinned Qwen3-TTS codec uses an upstream historically named terminal flag; no JoyAI or AURA plugin is imported. GPU validation remains pending.
+默认关闭；设置为 0 后重启即可回退整段文本合成。注册工具的轮次暂时采用整段合成。复用上游 Qwen3-TTS 历史命名的终止标记，不引入 JoyAI/AURA Plugin。GPU 实测待完成。
 
-### 6. Update and roll back
-
-Pull the latest repository code, rebuild and use a new image tag for backend Python changes. For registry deployments, push from the build machine and pull on the GPU host. Set `OMNI_IMAGE` to the new tag before restarting.
+### 6. 更新与回退
 
 ```sh
 git pull origin main
-# Build/push as in step 2, update OMNI_IMAGE in .env.unified,
-# and pull on the GPU host if using a registry.
+# 按第 2 步构建/推送新镜像，更新 .env.unified 的 OMNI_IMAGE
+# 私有仓库部署在 GPU 主机执行 pull
 sh scripts/unified.sh stop
 sh scripts/unified.sh start cascade_judge_9b
 sh scripts/unified.sh logs
 ```
 
-For rollback, restore the previous compatible image tag and deployment configuration, disable experimental flags as necessary, and restart. WebUI and deployment YAML are bind-mounted; changes to those files alone generally do not require rebuilding the backend image.
+回退时恢复兼容的旧镜像和部署配置，关闭实验开关并重启。WebUI 和 YAML 通过挂载加载，仅修改这些文件通常无需重新构建镜像。
 
-## Legacy AURA deployment (rollback only)
+## 历史 AURA 部署（仅回退）
 
-Self-hosted AURA 2 full-duplex console with Qwen3-ASR and Qwen3-TTS served by vLLM-Omni.
-
-### Quick start
-
-Requires Linux, Docker Compose, NVIDIA Container Toolkit and a GPU. See the [L20 deployment guide](AURA2.md) for Docker and registry setup.
+旧 AURA 2 + Qwen3-ASR + Qwen3-TTS 部署保留作为回退路径，详见 [AURA2.md](AURA2.md)。
 
 ```sh
-# For a fresh checkout without an existing .env
+# 仅新部署时初始化 .env
 cp .env.example .env
 sh scripts/aura-v2.sh prepare
 sh scripts/aura-v2.sh start
 sh scripts/aura-v2.sh logs
 ```
 
-Open http://localhost:8080. For browser access from another machine, use SSH port forwarding, for example `ssh -L 8080:127.0.0.1:8080 user@server`, or use an authenticated HTTPS reverse proxy for microphone access.
-
-In the legacy AURA deployment, Smart Turn controls automatic speech commits. AURA's Silent/Respond decision controls whether the session answers. Proactive visual turns can be enabled in session settings. The browser measures TTFT and TTFA from received Realtime events.
+默认 http://localhost:8080；远程访问可使用 SSH 转发或认证 HTTPS 反向代理。旧方案使用 Smart Turn 和 AURA Silent/Respond 机制，不属于独立 Cascade 主线。
