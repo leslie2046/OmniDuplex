@@ -33,7 +33,7 @@ These are code paths present on `main`, including partially implemented features
 | --- | --- | --- |
 | 0 | Native full-cascade architecture | Independent native plain/judged cascade; Qwen3.5-9B startup reported successful on L20 (native4). |
 | 1 | Standard Realtime protocol | Native WebSocket session, audio, conversation, response and tool event integration. |
-| 2 | Incremental TTS (experimental) | Opt-in native PartialStageForward and upstream sentence splitter; queued Talker updates. Tool-enabled turns retain whole-text synthesis. GPU validation pending. |
+| 2 | Incremental TTS (experimental) | Default-on native PartialStageForward and upstream sentence splitter; queued Talker updates. Supported Qwen JSON/XML tool turns stream safe natural-language prefixes. Tool continuation GPU validation pending. |
 | 4 | Interruption and response policy | Native optional Response Judge with bounded dialogue context; overlap and cancellation baseline. |
 | 5 | Native Smart Turn | Native Semantic VAD eagerness and both overlap modes. A minimal build-time patch to the pinned upstream turn_detection.py, session/runner.py and session/emitter.py permits listen_only with interrupt_response=false, retaining native deferred audio commits until playback ACK. The WebUI acknowledges the server cumulative cursor after the corresponding PCM chunk finishes, and deferred commits reserve the prior assistant history position before newer input is committed. Requires image rebuild; GPU validation pending. |
 | 6 | Configurable TTS speaker and instructions | CustomVoice speaker, language and style instructions in session fields and WebUI; idle session.update support; GPU validation pending. |
@@ -52,7 +52,7 @@ Only unfinished scope and acceptance work are listed below. Stable IDs preserve 
 | --- | --- | --- | --- |
 | 0 | Native full-cascade architecture | Regression-test independent native stages and confirm no AURA-specific runtime dependencies. | P0 |
 | 1 | Standard Realtime protocol | Verify native protocol with WebUI and independent clients, including errors and cancellation. | P0 |
-| 2 | Incremental streaming TTS | Validate the opt-in sentence forwarding implementation on GPU. Verify ordered consecutive chunks without dropped/repeated speech, terminal markers and cancellation; extend to tool-enabled turns after native parser integration. Distinguish LLM-to-TTS incremental synthesis from existing Talker-to-Code2Wav codec streaming. Test that first audio arrives before LLM completion on sufficiently long responses, and that cancellation stops queued and active audio. | P1 |
+| 2 | Incremental streaming TTS | Validate the default-on sentence forwarding implementation on GPU. Verify ordered consecutive chunks without dropped/repeated speech, terminal markers and cancellation; validate tool-enabled turns and multi-step continuations. Distinguish LLM-to-TTS incremental synthesis from existing Talker-to-Code2Wav codec streaming. Test that first audio arrives before LLM completion on sufficiently long responses, and that cancellation stops queued and active audio. | P1 |
 | 3 | Streaming ASR | Consume incoming audio incrementally and publish partial/final transcripts with native events. Reconcile revisions correctly and commit a final transcript exactly once per turn. Do not treat whole-utterance transcription after commit as streaming ASR. | P1 |
 | 4 | Interruption and response policy | Validate genuine barge-in, unrelated speech, silence, continuation, rejected turns and stale-output prevention. | P1 |
 | 5 | Native Smart Turn | Verify pauses, incomplete sentences, end-of-turn and Judge interaction with upstream Smart Turn. | P1 |
@@ -156,7 +156,7 @@ Edit `.env.unified` on the GPU host. For a locally built image:
 ```dotenv
 OMNI_IMAGE=omniduplex:0.34.0-native
 OMNI_EXPERIMENTAL_CASCADE=1
-OMNI_INCREMENTAL_TTS=0
+OMNI_INCREMENTAL_TTS=1
 ```
 
 For the private-registry image, use `OMNI_IMAGE=60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native` instead and run:
@@ -192,7 +192,7 @@ curl http://127.0.0.1:8090/health
 nvidia-smi
 ```
 
-### 5. Enable experimental incremental TTS
+### 5. Incremental TTS (enabled by default)
 
 Set `OMNI_INCREMENTAL_TTS=1` in `.env.unified` using the updated backend image, then restart the selected profile:
 
@@ -202,11 +202,11 @@ sh scripts/unified.sh start cascade_judge_9b
 sh scripts/unified.sh logs
 ```
 
-Set the flag back to `0` and restart to return to whole-text synthesis. The default is off. Tool-enabled turns currently retain whole-text synthesis. The current architecture diagram depicts the default path. The pinned Qwen3-TTS codec uses an upstream historically named terminal flag; no JoyAI or AURA plugin is imported. GPU validation remains pending.
+Set the flag back to `0` and restart to return to whole-text synthesis. The default is on. Qwen3 JSON and Qwen3.5 XML tool turns may stream natural-language prefixes before the tool envelope, and tool-result continuations use the same sentence queue. Unknown parser formats retain whole-text synthesis. The pinned Qwen3-TTS codec uses an upstream historically named terminal flag; no JoyAI or AURA plugin is imported. GPU validation remains pending.
 
 ### Tool parser configuration
 
-The official parser is selected for Qwen3 JSON and Qwen3.5 XML. Set OMNI_TOOL_PARSER in .env.unified to an upstream registered name for an explicit override. Other model families require a compatible parser configuration. Completed calls are parsed at LLM completion; incremental tool arguments and sentence TTS in tool-enabled turns remain pending.
+The official parser is selected for Qwen3 JSON and Qwen3.5 XML. Set OMNI_TOOL_PARSER in .env.unified to an upstream registered name for an explicit override. Other model families require a compatible parser configuration. Completed calls are parsed at LLM completion; incremental tool arguments remain pending; sentence TTS is enabled for supported Qwen tool formats.
 
 ### 6. Update and roll back
 
