@@ -7,33 +7,10 @@ into the ordinary text model.
 from dataclasses import replace
 
 from vllm_omni.config.pipeline_registry import register_pipeline
-from vllm_omni.model_executor.models.aura_omni.pipeline import AURA_OMNI_PIPELINE
 from vllm_omni.model_executor.models.aura_omni.duplex.plugin import AuraDuplexPlugin
+from omniduplex_native.topology import build_pipeline
 
 DEFAULT_PROMPT = "You are a helpful voice assistant. Answer the latest user question concisely and naturally."
-
-def build_pipeline(judged=False):
-    base = AURA_OMNI_PIPELINE
-    if judged:
-        from vllm_omni.model_executor.models.aura_omni.pipeline import AURA_OMNI_JUDGED_PIPELINE
-        base = AURA_OMNI_JUDGED_PIPELINE
-    stages = list(base.stages)
-    if judged:
-        stages[1] = replace(stages[1], custom_process_input_func="omniduplex_native.bridge.asr2judge_with_context")
-    index = 2 if judged else 1
-    stages[index] = replace(
-        stages[index],
-        # Preserve upstream role name for AuraStageLayout; weights are a text LLM.
-        model_stage="aura",
-        model_arch="Qwen3ForCausalLM",
-        requires_multimodal_data=False,
-        custom_process_input_func="omniduplex_native.bridge.judge2llm" if judged else "omniduplex_native.bridge.asr2llm",
-    )
-    return replace(base,
-        model_type="omniduplex_cascade_judged" if judged else "omniduplex_cascade",
-        default_deploy_config_name=None,
-        duplex_plugin="omniduplex_native.cascade.CascadeDuplexPlugin",
-        stages=tuple(stages))
 
 def register():
     register_pipeline(build_pipeline())
