@@ -1,0 +1,44 @@
+# Opt-in experimental API/runtime separation. Apply on top of docker-compose.stages.yml.
+# Head remains the long-lived owner of native stage sockets and model orchestration.
+services:
+  head:
+    command: ["serve", "Qwen/Qwen3-ASR-1.7B", "--omni", "--duplex-engine-backend-as-process", "--deploy-config", "/config/${OMNI_STAGE_PROFILE}.yaml", "--trust-remote-code", "--stage-id", "none", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}", "--init-timeout", "${OMNI_INIT_TIMEOUT:-1800}", "--host", "127.0.0.1", "--port", "${OMNI_PORT:-8090}"]
+    environment:
+      OMNI_EXTERNAL_RUNTIME_ROLE: runtime
+      OMNI_RUNTIME_SOCKET: /run/omniduplex/runtime.sock
+    labels:
+      io.omniduplex.external-runtime: "1"
+    volumes:
+      - runtime-ipc:/run/omniduplex
+    healthcheck:
+      test: ["CMD", "test", "-S", "/run/omniduplex/runtime.sock"]
+  frontend:
+    image: ${OMNI_FRONTEND_IMAGE:-${OMNI_IMAGE:-omniduplex:0.34.0-native}}
+    init: true
+    network_mode: host
+    restart: "no"
+    stop_grace_period: 60s
+    labels:
+      io.omniduplex.stage-profile: "${OMNI_STAGE_PROFILE}"
+      io.omniduplex.external-runtime: "1"
+    environment:
+      HF_HOME: /root/.cache/huggingface
+      HF_ENDPOINT: ${HF_ENDPOINT:-https://huggingface.co}
+      HF_HUB_OFFLINE: "${HF_HUB_OFFLINE:-1}"
+      OMNI_EXPERIMENTAL_CASCADE: "${OMNI_EXPERIMENTAL_CASCADE:-0}"
+      OMNI_EXTERNAL_RUNTIME_ROLE: frontend
+      OMNI_RUNTIME_SOCKET: /run/omniduplex/runtime.sock
+      OMNI_PORT: "${OMNI_PORT:-8090}"
+    volumes:
+      - ${HF_CACHE:-./cache/huggingface}:/root/.cache/huggingface
+      - ./deploy/native:/config:ro
+      - runtime-ipc:/run/omniduplex
+    command: ["serve", "Qwen/Qwen3-ASR-1.7B", "--omni", "--duplex-engine-backend-as-process", "--deploy-config", "/config/${OMNI_STAGE_PROFILE}.yaml", "--trust-remote-code", "--stage-id", "none", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}", "--init-timeout", "${OMNI_INIT_TIMEOUT:-1800}", "--host", "127.0.0.1", "--port", "${OMNI_PORT:-8090}"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:'+os.environ['OMNI_PORT']+'/health',timeout=10)"]
+      interval: 5s
+      timeout: 15s
+      retries: 12
+      start_period: 30s
+volumes:
+  runtime-ipc:
