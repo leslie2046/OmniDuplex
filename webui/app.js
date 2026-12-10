@@ -2,7 +2,7 @@ import {completedPlaybackCursor} from "./playback-cursor.js?v=1";
 import {nativeHotPatch} from "./native-session.js?v=6";
 import {PcmJitterBuffer} from "./pcm-jitter-buffer.js?v=2";
 import {makeProfile,validateProfile,scrubToolConfig} from "./session-profiles.js?v=1";
-import { requiresVideoInput, videoFields } from "./audio-input.js";
+import { requiresVideoInput, videoFields, microphoneOptions, audioProcessingStatus } from "./audio-input.js";
 import { interruptionConfig } from "./interruption-config.js?v=5";
 import { buildSessionPrompt, buildCascadePrompt, DEFAULT_CASCADE_PROMPT } from "./session-prompt.js?v=3";
 import { ResponseAudioQueue } from "./response-audio-queue.js?v=2";
@@ -674,6 +674,7 @@ async function connect(){
    if(!(cascade()||nativeCascade())||$("cascadeInputMode").value!=="text"){
      if(!navigator.mediaDevices)throw Error("Use HTTPS or localhost for microphone access.");
      mic=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,...microphoneConstraints}});
+      log("local",{type:"client.audio_processing",processing:syncAudioProcessing()});
      await ctx.audioWorklet.addModule("pcm-worklet.js");
      node=new AudioWorkletNode(ctx,"pcm-capture");
      node.port.onmessage=e=>capture(e.data);
@@ -739,7 +740,22 @@ for(const event of ["loadeddata","playing","waiting"])$("video").addEventListene
 $("export").onclick=()=>{const a=document.createElement("a");const url=URL.createObjectURL(new Blob([events.map(e=>JSON.stringify(e)).join("\n")],{type:"application/x-ndjson"}));a.href=url;a.download="omni-events.jsonl";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 
 function preference(key,value){try{if(value===undefined)return localStorage.getItem("omni."+key);localStorage.setItem("omni."+key,value);}catch{}return null;}
-const microphoneOptions=["echoCancellation","noiseSuppression","autoGainControl"];
+function readAudioProcessing(){
+ const requested=Object.fromEntries(microphoneOptions.map(id=>[id,$(id).checked]));
+ const supported=navigator.mediaDevices?.getSupportedConstraints?.()??{};
+ const track=mic?.getAudioTracks()[0];
+ return audioProcessingStatus(requested,supported,track?.readyState==="live"?track.getSettings?.():null);
+}
+function syncAudioProcessing(){
+ const status=readAudioProcessing();
+ for(const id of microphoneOptions){
+   const s=status[id];
+   $(id+"Status").textContent=s.actual!==null
+     ? (s.actual?"实际已开启":"实际已关闭")+(s.actual!==s.requested?"（与请求不一致）":"")
+     : !navigator.mediaDevices?"当前环境无法访问麦克风":!s.supported?"浏览器未声明支持":mic?"实际状态未知":"浏览器支持 · 连接后确认";
+ }
+ return status;
+}
 function openInvalidSetting(pane,id,message){
  location.hash="settings/"+pane;
  showPage();
@@ -757,6 +773,7 @@ function syncVoiceInputControls(){
  $("serverVadSettings").hidden=$("turnMode").value!=="server_vad";
  $("interruptionDurationRow").hidden=!semantic||!$("earlyBargeIn").checked;
  for(const id of ["turnMode","interruptionMode","earlyBargeIn","interruptionDuration","softInterruptionVolume","outputMode",...Object.keys(serverVadFields),...microphoneOptions])$(id).disabled=active;
+ syncAudioProcessing();
 }
 function syncControls(){syncTextControls();syncToolControls();syncVisionControls();syncVoiceInputControls();const active=Boolean(ws);$("status").dataset.connected=String(ready);$("connect").hidden=ready;$("stop").disabled=!ready||(!native()&&$("outputMode").value==="text");$("disconnect").disabled=!active;for(const id of ["playbackInitial","playbackRebuffer","playbackMaxWait","playbackAdaptive","speaker","language","prompt","ttsStyle","ttsInstruct","ttsReset","thinkerMaxTokens","thinkerTemperature","thinkerLength","thinkerReset"]){const control=$(id);if(control)control.disabled=active;}syncBackendControls();}
 function cameraReady(){
