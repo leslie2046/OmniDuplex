@@ -797,7 +797,7 @@ chatMenu.addEventListener("keydown",event=>{
  chatMenu.open=false;
  chatMenuTrigger.focus();
 });
-$("clear").onclick=()=>{chatReset(true);chatMenu.open=false;chatMenuTrigger.focus();};
+$("clear").onclick=()=>{chatReset(true);chatMenu.open=false;};
 $("nativeResetSession").onclick=async()=>{await disconnect();chatReset(true);await connect();};
 $("nativeApply").onclick=applyNativeSettings;
 $("theme").onclick=()=>{const t=document.documentElement.dataset.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=t;preference("theme",t);};
