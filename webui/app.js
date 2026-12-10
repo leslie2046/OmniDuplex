@@ -10,7 +10,7 @@ import {visionEligible} from "./vision-gate.js?v=2";
 import {ToolLoop} from "./tool-loop.js?v=round3";
 import {FunctionCallCollector} from "./function-calls.js?v=1";
 import {ClientRegistry} from "./client-tools.js?v=proxy2";
-import {mergeStageObservations,pcmDurationMs,combinedWaterfall} from "./performance-metrics.js?v=4";
+import {mergeStageObservations,pcmDurationMs,combinedWaterfall} from "./performance-metrics.js?v=5";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map(), playbackAck=new Map();
 import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession} from "./backend-adapter.js?v=native30";
@@ -255,7 +255,7 @@ function renderCombinedWaterfall(l,typed){
  const chart=combinedWaterfall(l,typed);
  const panel=chatNode("section","client-waterfall wf-combined");
  const body=chatNode("div","wf-scroll");const grid=chatNode("div","wf-grid");
- panel.append(chatNode("div","wf-heading","性能瀑布图"),chatNode("div","wf-caption","统一毫秒刻度 · 服务端与客户端独立零点，未进行时钟同步"),body);body.append(grid);
+ panel.append(chatNode("div","wf-heading","性能瀑布图"),chatNode("div","wf-caption",chart.aligned?"统一零点："+chart.latency.originLabel+" · ASR 完成事件估算对齐（含网络误差）":"统一毫秒刻度 · 缺少可靠对齐锚点，服务端与客户端使用独立零点"),body);body.append(grid);
  const axis=chatNode("div","wf-row wf-axis");
  const ticks=chatNode("div","wf-ticks");
  for(let i=0;i<=4;i++)ticks.append(chatNode("span","",String(i*chart.step)));
@@ -268,7 +268,7 @@ function renderCombinedWaterfall(l,typed){
      const first=stage&&Number.isFinite(r.start)&&Number.isFinite(r.first)?r.first-r.start:null;
      const duration=known?r.end-r.start:null;
      const value=known?(r.estimated?"≈":stage&&!r.complete?"≥":"")+fmt(duration):"—";
-     const label=stage?r.name+"：提交 "+fmt(r.submit)+" · 首输出 "+fmt(r.first)+" · 末输出 "+fmt(r.last)+" · 完成 "+fmt(r.finish)+" ms；提交至首输出 "+fmt(first)+" ms，提交至完成 "+value+" ms（含等待）":known?r.name+"："+fmt(r.start)+" → "+fmt(r.end)+" ms；区间 "+value+" ms":r.name+"：尚无有效事件区间";
+     const label=stage?r.name+"：提交 "+fmt(chart.aligned?r.alignedSubmit:r.submit)+" · 首输出 "+fmt(r.first)+" · 末输出 "+fmt(chart.aligned?r.alignedLast:r.last)+" · 完成 "+fmt(chart.aligned?r.alignedFinish:r.finish)+" ms；提交至首输出 "+fmt(first)+" ms，提交至完成 "+value+" ms（含等待）"+(chart.aligned?"；位置为 ASR 锚点估算对齐":""):known?r.name+"："+fmt(r.start)+" → "+fmt(r.end)+" ms；区间 "+value+" ms":r.name+"：尚无有效事件区间";
      row.title=label;row.setAttribute("aria-label",label);
      const bar=(from,to,cls)=>{
        if(!Number.isFinite(from)||!Number.isFinite(to)||to<from)return;
@@ -284,13 +284,17 @@ function renderCombinedWaterfall(l,typed){
      row.append(chatNode("span","wf-label",r.name),track,chatNode("span","wf-value",fmt(first)),chatNode("span","wf-value",value));grid.append(row);
    }
  };
+ if(chart.turnRows.length){
+   grid.append(chatNode("div","wf-group","轮次检测 · 客户端"));
+   draw(chart.turnRows,false);
+ }
  chart.stages.forEach((c,i)=>{
-   grid.append(chatNode("div","wf-group","模型 Stage"+(chart.stages.length>1?" · 响应 "+(i+1):"")+" · 零点：本响应首次 Stage 提交"));
+   grid.append(chatNode("div","wf-group","模型 Stage"+(chart.stages.length>1?" · 响应 "+(i+1):"")+(chart.aligned?" · ASR 锚点对齐（估算）":" · 独立零点：本响应首次 Stage 提交")));
    draw(c.rows,true);
  });
  grid.append(chatNode("div","wf-group","首包延迟 · 零点："+(chart.latency.available?chart.latency.originLabel:"暂无有效时间点")));
  draw(chart.latency.rows,false);
- panel.append(chatNode("div","wf-caption","浅色：提交至首输出（含等待）；实色：首输出至完成；竖线：首输出。耗时为提交至完成，≥ 为未完成的已观测跨度。TTFT / TTFA 从 ASR 完成起算（文字输入从提交起算）；E2E 从估算发声结束起算。缺失不推算。"));
+ panel.append(chatNode("div","wf-caption","浅色：提交至首输出（含等待）；实色：首输出至完成；竖线：首输出。耗时为提交至完成，≥ 为未完成的已观测跨度。TTFT / TTFA 从 ASR 完成起算（文字输入从提交起算）；E2E 从估算发声结束起算。"+(chart.aligned?"Stage 位置含 ASR 事件传输延迟误差，区间耗时不变。":"无可靠锚点时不强行对齐。")+"缺失不推算。"));
  return panel;
 }
 function renderTurnLatency(turn){

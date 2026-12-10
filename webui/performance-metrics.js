@@ -92,10 +92,34 @@ export function stageWaterfall(metrics,judge){
  return {rows,...waterfallScale(rows.flatMap(r=>[r.start,r.first,r.end]))};
 }
 
-/** Same scale, explicitly separate origins: no fabricated cross-clock alignment. */
+/** Align a single voice response using observed ASR completion as a clock anchor.
+ * Client receives that event after transport delay, so this is approximate.
+ * Never align unrelated tool responses or invent a missing timestamp.
+ */
 export function combinedWaterfall(l,typed=false){
  const latency=latencyWaterfall(l,typed);
  const entries=l.nativeStageMetrics?.size?[...l.nativeStageMetrics.values()]:[{}];
+ const origin=typed?l.startedAt:Number.isFinite(l.speechEndAt)?l.speechEndAt:l.startedAt;
  const stages=entries.map(metrics=>stageWaterfall(metrics,l.judge));
- return {latency,stages,...waterfallScale([latency,...stages].flatMap(c=>c.rows.flatMap(r=>[r.start,r.first,r.end])))};
+ let aligned=false;
+ if(!typed&&entries.length===1&&Number.isFinite(origin)&&Number.isFinite(l.startedAt)){
+   const asr=stages[0].rows[0];
+   // Completion (not first output) corresponds to the final ASR event.
+   if(asr?.complete&&Number.isFinite(asr.finish)){
+     const shift=l.startedAt-origin-asr.finish;
+     if(Number.isFinite(shift)&&shift>=0){
+       const move=v=>Number.isFinite(v)?v+shift:null;
+       stages[0]={...stages[0],shift,rows:stages[0].rows.map(r=>({
+         ...r,start:move(r.start),first:move(r.first),end:move(r.end),
+         alignedSubmit:move(r.submit),alignedLast:move(r.last),alignedFinish:move(r.finish)
+       }))};
+       aligned=true;
+     }
+   }
+ }
+ const turnRows=[];
+ if(!typed&&Number.isFinite(l.speechEndAt)&&Number.isFinite(l.endpointAt)&&l.endpointAt>=l.speechEndAt){
+   turnRows.push({name:"轮次检测等待",kind:"wait",estimated:true,start:0,end:l.endpointAt-l.speechEndAt});
+ }
+ return {latency,stages,turnRows,aligned,...waterfallScale([...latency.rows,...stages.flatMap(c=>c.rows),...turnRows].flatMap(r=>[r.start,r.first,r.end]))};
 }

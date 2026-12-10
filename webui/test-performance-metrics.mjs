@@ -36,12 +36,29 @@ test("stage waterfall preserves request offsets and never uses upstream fallback
  assert.equal(stageWaterfall({},false).rows[1].name,"LLM");
 });
 
-test("combined waterfall shares integer scale without shifting independent origins",()=>{
+test("combined waterfall aligns single voice response at ASR completion",()=>{
  const c=combinedWaterfall({speechEndAt:100,startedAt:900,textAt:980,audioAt:1367,judge:true,nativeStageMetrics:new Map([["r",{"0":{raw:{omni_observed_submit_ms:0,omni_observed_first_ms:68.4,omni_observed_finish_ms:68.4}}}]])});
- assert.equal(c.stages[0].rows[0].start,0);
- assert.equal(c.stages[0].rows[0].first,68.4);
+ assert.equal(c.aligned,true);
+ assert.ok(Math.abs(c.stages[0].rows[0].start-731.6)<1e-9);
+ assert.equal(c.stages[0].rows[0].first,800);
+ assert.equal(c.stages[0].rows[0].end,800);
+ assert.ok(Math.abs(c.stages[0].rows[0].end-c.stages[0].rows[0].start-68.4)<1e-9);
  assert.equal(c.latency.rows[0].start,800);
  assert.equal(c.latency.rows[3].end,1267);
  assert.ok(c.scale>=1267);assert.ok(Number.isInteger(c.step));
  assert.ok(Number.isInteger(combinedWaterfall({}).step));
+});
+
+test("alignment preserves unknowns and refuses multi-response or invalid anchors",()=>{
+ const metrics={"0":{raw:{omni_observed_submit_ms:0,omni_observed_first_ms:60,omni_observed_finish_ms:60}},"2":{raw:{omni_observed_submit_ms:80,omni_observed_first_ms:150,omni_observed_finish_ms:300}}};
+ const l={speechEndAt:100,endpointAt:800,startedAt:900,textAt:1000,judge:true,nativeStageMetrics:new Map([["a",metrics]])};
+ const c=combinedWaterfall(l);
+ assert.equal(c.turnRows[0].end,700);
+ assert.equal(c.stages[0].rows[2].start,820);
+ assert.equal(c.stages[0].rows[2].end,1040);
+ assert.equal(c.stages[0].rows[3].start,null);
+ assert.equal(combinedWaterfall(l,true).aligned,false);
+ assert.equal(combinedWaterfall({...l,startedAt:120}).aligned,false);
+ assert.equal(combinedWaterfall({...l,nativeStageMetrics:new Map([["a",metrics],["b",metrics]])}).aligned,false);
+ assert.equal(combinedWaterfall({...l,nativeStageMetrics:new Map([["a",{}]])}).aligned,false);
 });
