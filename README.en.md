@@ -77,6 +77,25 @@ Run `sh scripts/test-native.sh --frontend-only` for syntax/frontend checks and `
 - Track TTFT, TTFA, ASR partial/final latency, interruption-to-audio-stop latency, tool-call success rate and audio continuity. Record test conditions and distinguish first received audio from first audible playback.
 - A milestone is complete only when its native protocol behavior and real audio interaction have been verified, including regression tests for the other supported profiles.
 
+## Native disaggregated stages (experimental)
+
+Use the upstream frontend-only head (`--stage-id none`) and independent headless model workers (`--headless --stage-id N`). See the [Chinese deployment guide](README.md) and [architecture](docs/architecture-stages.svg). All services share the fixed image tag and existing pipeline YAML. Same-host only: host networking, IPC and shared initialization locks. Master/API bind loopback; the WebUI is configurable.
+
+```sh
+sh scripts/unified.sh stop
+sh scripts/stages.sh cascade_judge_9b config
+sh scripts/stages.sh cascade_judge_9b pull
+sh scripts/stages.sh cascade_judge_9b start
+sh scripts/stages.sh cascade_judge_9b ps
+sh scripts/stages.sh cascade_judge_9b verify
+# After ending the current session, replace only the LLM worker:
+sh scripts/stages.sh cascade_judge_9b pull llm
+sh scripts/stages.sh cascade_judge_9b restart llm
+sh scripts/stages.sh cascade_judge_9b logs llm
+```
+
+The new script does not recreate other services on a targeted restart. Native Duplex re-registration and GPU memory usage still require integration validation. The head owns the deployment ID and transport endpoints: restarting it or changing head-owned topology/tokenizer/bridge configuration requires coordinated restart; preserving model weights across a head restart is not yet supported. WebUI updates remain bind-mounted. Do not run both deployments on the same GPU/ports.
+
 ## Native unified backend
 
 One vLLM-Omni-based image serves all native profiles. Requires Linux, Docker Compose v2, NVIDIA Container Toolkit, and the corresponding model checkpoints. See [native deployment](deploy/native/README.md) for details.

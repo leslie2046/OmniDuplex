@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 400" width="1000" height="400" role="img" aria-labelledby="title">
+<title id="title">Native stage container separation on a single host</title>
+<defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#64748b"/></marker></defs>
+<rect x="1" y="1" width="998" height="398" rx="16" fill="#f8fafc" stroke="#cbd5e1"/>
+<g font-family="Arial, sans-serif" text-anchor="middle" fill="#0f172a">
+<text x="500" y="30" font-size="20" font-weight="700">Native distributed cascade · single host</text>
+<rect x="340" y="45" width="320" height="45" rx="9" fill="#ffffff" stroke="#94a3b8"/>
+<text x="500" y="73" font-size="16" font-weight="600">WebUI / Realtime client</text>
+<path d="M500 90 V112" stroke="#64748b" marker-end="url(#a)"/>
+<rect x="70" y="115" width="860" height="85" rx="10" fill="#e8f3ff" stroke="#93b9e8"/>
+<text x="500" y="143" font-size="20" font-weight="700">Head container · no local model stage</text>
+<text x="500" y="169" font-size="15">Realtime API · Duplex Orchestrator · OmniMaster / Coordinator</text>
+<text x="500" y="188" font-size="12" fill="#475569">Native ZMQ registration and scheduling</text>
+<path d="M124 200 V245" stroke="#64748b" marker-end="url(#a)"/><rect x="35" y="248" width="178" height="79" rx="8" fill="#ecfdf5" stroke="#6ee7b7"/><text x="124" y="275" font-size="16" font-weight="700">ASR</text><text x="124" y="297" font-size="12">Headless stage 0</text><text x="124" y="314" font-size="11" fill="#475569">Independent container</text><path d="M312 200 V245" stroke="#64748b" marker-end="url(#a)"/><rect x="223" y="248" width="178" height="79" rx="8" fill="#fff7ed" stroke="#fdba74"/><text x="312" y="275" font-size="16" font-weight="700">Response Judge</text><text x="312" y="297" font-size="12">Headless stage 1</text><text x="312" y="314" font-size="11" fill="#475569">Optional container</text><path d="M500 200 V245" stroke="#64748b" marker-end="url(#a)"/><rect x="411" y="248" width="178" height="79" rx="8" fill="#ecfdf5" stroke="#6ee7b7"/><text x="500" y="275" font-size="16" font-weight="700">LLM</text><text x="500" y="297" font-size="12">Headless stage 2</text><text x="500" y="314" font-size="11" fill="#475569">Independent container</text><path d="M688 200 V245" stroke="#64748b" marker-end="url(#a)"/><rect x="599" y="248" width="178" height="79" rx="8" fill="#f5f3ff" stroke="#c4b5fd"/><text x="688" y="275" font-size="16" font-weight="700">TTS Talker</text><text x="688" y="297" font-size="12">Headless stage 3</text><text x="688" y="314" font-size="11" fill="#475569">Independent container</text><path d="M876 200 V245" stroke="#64748b" marker-end="url(#a)"/><rect x="787" y="248" width="178" height="79" rx="8" fill="#f5f3ff" stroke="#c4b5fd"/><text x="876" y="275" font-size="16" font-weight="700">Code2Wav</text><text x="876" y="297" font-size="12">Headless stage 4</text><text x="876" y="314" font-size="11" fill="#475569">Independent container</text>
+<path d="M777 327 V346 H876 V327" fill="none" stroke="#7c3aed" stroke-width="2" marker-end="url(#a)"/>
+<text x="827" y="365" font-size="12" fill="#6d28d9">SharedMemory codec chunks</text>
+<text x="500" y="386" font-size="12" fill="#475569">Same fixed image · same pipeline YAML · isolated container lifecycles · head restart still changes deployment generation</text>
+</g></svg>

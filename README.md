@@ -101,6 +101,69 @@ python3 scripts/native-smoke.py --wav sample-16k.wav --require-streaming-asr
 - 记录 TTFT、TTFA、ASR partial/final 延迟、打断至停止播放延迟、工具成功率、音频连续性，区分收到首音频包与实际首播。
 - 实现后将对应部分移入已有功能；实测通过后再标记验收完成。
 
+## 原生 Stage 解耦部署（实验性）
+
+与单容器部署并存。采用 vLLM-Omni 原生 `--stage-id none`（API + Orchestrator + OmniMaster）和 `--headless --stage-id N`，不使用自定义 HTTP Stage 协议。
+
+![独立 Stage 容器架构](docs/architecture-stages.svg)
+
+- 9B/1.7B 带 Judge：head、asr、judge、llm、talker、code2wav、webui 七个容器；普通 cascade 不启动 judge。
+- 所有服务复用固定镜像 `omniduplex:0.34.0-native`，共享同一份 Pipeline YAML。head 不启动本地模型 Stage，但需要 GPU 可见以完成原生平台/配置发现。
+- 同一主机使用 host network、host IPC、SharedMemoryConnector 和共享初始化锁目录。Master 与 API 绑定 127.0.0.1；WebUI 通过 WEB_BIND/WEB_PORT 决定监听地址。仅适用于可信单机部署，不能直接跨主机使用。
+- **边界：** 原生 Headless 支持独立 Stage 注册和重启，但具体 Duplex 动态重注册、单卡显存及音频流需 GPU 验证。重启 Stage 前结束当前会话；重启后建立新会话。Master 拥有 deployment ID 与 ZMQ 地址，重启 Master 仍须协调重启全部 Stage；不能把容器拆分等同于 Master 无损热重启。修改模型架构、Tokenizer、Stage 数目或 Head 侧配置也须重新初始化整个 Pipeline。WebUI 修改无需重启模型。
+
+### 首次切换
+
+镜像构建与推送沿用下方原生统一后端部署命令，不改变镜像标签。先停止原单容器部署，在 .env.unified 中确保 OMNI_EXPERIMENTAL_CASCADE=1，OMNI_IMAGE 指向所需镜像：
+
+```sh
+git pull origin main
+sh scripts/unified.sh stop
+sh scripts/stages.sh cascade_judge_9b config
+sh scripts/stages.sh cascade_judge_9b pull
+sh scripts/stages.sh cascade_judge_9b start
+sh scripts/stages.sh cascade_judge_9b ps
+sh scripts/stages.sh cascade_judge_9b logs head
+```
+
+等待 head 的 HTTP 健康检查通过：
+
+```sh
+sh scripts/stages.sh cascade_judge_9b verify
+```
+
+使用原 WebUI 端口；无需改变 Realtime 客户端地址。首次启动时 head 等待远程 Stage 注册，不能等待 head 健康后才启动 Stage。
+
+### 单独更新 Stage
+
+结束当前对话后，构建/推送镜像（如果修改了后端代码），只更新指定 Stage。例如：
+
+```sh
+git pull origin main
+sh scripts/stages.sh cascade_judge_9b pull llm
+sh scripts/stages.sh cascade_judge_9b restart llm
+sh scripts/stages.sh cascade_judge_9b logs llm
+```
+
+命令只重建 llm 容器，不重建其他容器；如果涉及 Head 侧 Prompt、Bridge、调度、协议或模型配置，不能仅靠重启 LLM 更新 Head 中的代码。单 Stage 的重新注册与恢复目前尚未实测；如无法恢复，可完整 stop/start 回退。
+
+服务名：head、asr、judge（可选）、llm、talker、code2wav、webui。WebUI 文件更新直接拉代码即可；如果需要重建 Nginx，执行 restart webui。
+
+```sh
+# 整体关闭 / 切换 Profile
+sh scripts/stages.sh cascade_judge_9b stop
+sh scripts/stages.sh cascade_judge start
+```
+
+可在 .env.unified 中设置 OMNI_MASTER_PORT（默认 29580）、OMNI_STAGE_INIT_TIMEOUT（默认 1200 秒）、OMNI_INIT_TIMEOUT（默认 1800 秒）以及 ASR_GPU_ID、JUDGE_GPU_ID、LLM_GPU_ID、TALKER_GPU_ID、CODEC_GPU_ID（缺省沿用 GPU_ID）。当前 YAML 的 devices: "0" 指每个容器中可见的单张 GPU。分容器会增加 CUDA context 等开销，单 L20 上需重新检查显存余量；不能认为单容器配置一定可原样运行。
+
+### 验收标准
+
+1. head 不启动本地模型进程，五个 headless Stage 正常注册。
+2. 完成语音、文本、多轮、listen_only、工具调用及流式 TTS 基础验证。
+3. 记录其他 Stage 容器 ID 和 GPU 进程，重启一个 Stage；其他容器和模型进程保持，重新连接后对话恢复。
+4. 验证 Stage 崩溃与重注册；Master 重启保留已加载权重属于后续独立能力。
+
 ## 原生统一后端部署
 
 需要 Linux、Docker Compose v2、NVIDIA Container Toolkit 和对应模型权重。详见[原生部署指南](deploy/native/README.md)。

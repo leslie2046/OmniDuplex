@@ -44,7 +44,7 @@ case "${1:-}" in
     esac
     export OMNI_PROFILE OMNI_MODEL
     if [ "${OMNI_ALLOW_CONCURRENT:-0}" != 1 ]; then
-      for p in omniduplex-v2:aura omniduplex-e2e:minicpm omniduplex-pipecat:asr omniduplex-pipecat:tts; do
+      for p in omniduplex-stages:head omniduplex-stages:asr omniduplex-stages:judge omniduplex-stages:llm omniduplex-stages:talker omniduplex-stages:code2wav omniduplex-stages:webui omniduplex-v2:aura omniduplex-e2e:minicpm omniduplex-pipecat:asr omniduplex-pipecat:tts; do
         if [ -n "$(docker ps -q --filter label=com.docker.compose.project=${p%:*} --filter label=com.docker.compose.service=${p#*:})" ]; then
           echo "Stop legacy ${p%:*}/${p#*:} manually before using the same GPU." >&2; exit 1
         fi

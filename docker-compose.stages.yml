@@ -1,0 +1,128 @@
+# Same-host native distributed deployment. One headless process per model stage.
+# Host IPC is required by the existing SharedMemoryConnector (Talker -> Code2Wav).
+# Master, coordinator and API sockets bind to loopback; only WebUI can be exposed.
+x-runtime: &runtime
+  image: ${OMNI_IMAGE:-omniduplex:0.34.0-native}
+  init: true
+  network_mode: host
+  ipc: host
+  restart: "no"
+  stop_grace_period: 120s
+  labels:
+    io.omniduplex.stage-profile: "${OMNI_STAGE_PROFILE:?select a cascade profile}"
+  environment:
+    HF_HOME: /root/.cache/huggingface
+    HF_ENDPOINT: ${HF_ENDPOINT:-https://huggingface.co}
+    HF_HUB_OFFLINE: "${HF_HUB_OFFLINE:-1}"
+    VLLM_WORKER_MULTIPROC_METHOD: spawn
+    OMNI_TOOL_PARSER: "${OMNI_TOOL_PARSER:-}"
+    OMNI_INCREMENTAL_TTS: "${OMNI_INCREMENTAL_TTS:-0}"
+    OMNI_EXPERIMENTAL_CASCADE: "${OMNI_EXPERIMENTAL_CASCADE:-0}"
+  volumes:
+    - ${HF_CACHE:-./cache/huggingface}:/root/.cache/huggingface
+    - ./deploy/native:/config:ro
+    # Keep upstream per-device initialization locks in one shared namespace.
+    - stage-tmp:/tmp
+
+x-worker: &worker
+  <<: *runtime
+  depends_on:
+    head:
+      condition: service_started
+
+services:
+  head:
+    <<: *runtime
+    # GPU visibility is for platform/config discovery, not model weights.
+    # --stage-id none launches no local model stage.
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${GPU_ID:-0}"]
+              capabilities: [gpu]
+    command: ["serve", "Qwen/Qwen3-ASR-1.7B", "--omni", "--deploy-config", "/config/${OMNI_STAGE_PROFILE}.yaml", "--trust-remote-code", "--stage-id", "none", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}", "--init-timeout", "${OMNI_INIT_TIMEOUT:-1800}", "--host", "127.0.0.1", "--port", "${OMNI_PORT:-8090}"]
+    environment:
+      HF_HOME: /root/.cache/huggingface
+      HF_ENDPOINT: ${HF_ENDPOINT:-https://huggingface.co}
+      HF_HUB_OFFLINE: "${HF_HUB_OFFLINE:-1}"
+      VLLM_WORKER_MULTIPROC_METHOD: spawn
+      OMNI_TOOL_PARSER: "${OMNI_TOOL_PARSER:-}"
+      OMNI_INCREMENTAL_TTS: "${OMNI_INCREMENTAL_TTS:-0}"
+      OMNI_EXPERIMENTAL_CASCADE: "${OMNI_EXPERIMENTAL_CASCADE:-0}"
+      OMNI_PORT: "${OMNI_PORT:-8090}"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:'+os.environ['OMNI_PORT']+'/health',timeout=10)"]
+      interval: 30s
+      timeout: 15s
+      retries: 10
+      start_period: 1800s
+  asr:
+    <<: *worker
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${ASR_GPU_ID:-${GPU_ID:-0}}"]
+              capabilities: [gpu]
+    command: ["serve", "Qwen/Qwen3-ASR-1.7B", "--omni", "--deploy-config", "/config/${OMNI_STAGE_PROFILE}.yaml", "--trust-remote-code", "--headless", "--stage-id", "0", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--omni-replica-address", "127.0.0.1", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}"]
+  judge:
+    <<: *worker
+    profiles: ["judged"]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${JUDGE_GPU_ID:-${GPU_ID:-0}}"]
+              capabilities: [gpu]
+    command: ["serve", "Qwen/Qwen3-ASR-1.7B", "--omni", "--deploy-config", "/config/${OMNI_STAGE_PROFILE}.yaml", "--trust-remote-code", "--headless", "--stage-id", "1", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--omni-replica-address", "127.0.0.1", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}"]
+  llm:
+    <<: *worker
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${LLM_GPU_ID:-${GPU_ID:-0}}"]
+              capabilities: [gpu]
+    command: ["serve", "Qwen/Qwen3-ASR-1.7B", "--omni", "--deploy-config", "/config/${OMNI_STAGE_PROFILE}.yaml", "--trust-remote-code", "--headless", "--stage-id", "${OMNI_LLM_STAGE_ID}", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--omni-replica-address", "127.0.0.1", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}"]
+  talker:
+    <<: *worker
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${TALKER_GPU_ID:-${GPU_ID:-0}}"]
+              capabilities: [gpu]
+    command: ["serve", "Qwen/Qwen3-ASR-1.7B", "--omni", "--deploy-config", "/config/${OMNI_STAGE_PROFILE}.yaml", "--trust-remote-code", "--headless", "--stage-id", "${OMNI_TALKER_STAGE_ID}", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--omni-replica-address", "127.0.0.1", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}"]
+  code2wav:
+    <<: *worker
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              device_ids: ["${CODEC_GPU_ID:-${GPU_ID:-0}}"]
+              capabilities: [gpu]
+    command: ["serve", "Qwen/Qwen3-ASR-1.7B", "--omni", "--deploy-config", "/config/${OMNI_STAGE_PROFILE}.yaml", "--trust-remote-code", "--headless", "--stage-id", "${OMNI_CODEC_STAGE_ID}", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--omni-replica-address", "127.0.0.1", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}"]
+  webui:
+    image: nginx:1.28-alpine
+    network_mode: host
+    restart: unless-stopped
+    labels:
+      io.omniduplex.stage-profile: "${OMNI_STAGE_PROFILE}"
+    environment:
+      WEB_BIND: "${WEB_BIND:-127.0.0.1}"
+      WEB_PORT: "${WEB_PORT:-18081}"
+      OMNI_PORT: "${OMNI_PORT:-8090}"
+      NGINX_ENVSUBST_FILTER: "^(WEB_BIND|WEB_PORT|OMNI_PORT)$"
+    volumes:
+      - ./webui:/usr/share/nginx/html:ro
+      - ./deploy/native/nginx-stages.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - ./deploy/native/${OMNI_STAGE_PROFILE}.json:/etc/nginx/native-profile.json:ro
+volumes:
+  stage-tmp:
