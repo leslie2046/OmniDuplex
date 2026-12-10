@@ -1,10 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Independent Cascade topology using the native vLLM-Omni stage contracts.
-
-The execution layout is deliberately compatible with the current duplex
-adapter. In particular the internal LLM role remains "aura" until the
-adapter is migrated; no AURA model architecture or pipeline template is used.
-"""
+"""Independent native ASR / optional judge / LLM / TTS topology."""
 from vllm_omni.config.stage_config import (
     PipelineConfig,
     StageExecutionType,
@@ -13,9 +8,7 @@ from vllm_omni.config.stage_config import (
 
 _BRIDGE = "omniduplex_native.bridge"
 _TTS = "vllm_omni.model_executor.stage_input_processors.qwen3_tts"
-# Temporary compatibility boundary: replace with a generic text-to-TTS bridge
-# together with the duplex data-plane migration.
-_TTS_INPUT = "vllm_omni.model_executor.stage_input_processors.aura_omni.aura2tts"
+_TTS_INPUT = f"{_BRIDGE}.llm2tts"
 
 
 def build_pipeline(judged=False):
@@ -43,7 +36,7 @@ def build_pipeline(judged=False):
         ))
     stages.extend((
         StagePipelineConfig(
-            stage_id=llm, model_stage="aura",  # legacy duplex adapter role only
+            stage_id=llm, model_stage="llm",
             execution_type=StageExecutionType.LLM_AR,
             input_sources=(llm - 1,), final_output=True, final_output_type="text",
             owns_tokenizer=True, requires_multimodal_data=False,

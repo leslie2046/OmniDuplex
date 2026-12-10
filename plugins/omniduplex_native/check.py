@@ -2,10 +2,9 @@
 def main():
     from importlib.metadata import version
     from vllm_omni.engine.duplex.response_judge import after_judge
-    from vllm_omni.model_executor.models.aura_omni.duplex.tools_utils import extract_finished_tool_calls
-    from omniduplex_native.bridge import asr2llm, judge2llm, asr2judge_with_context
+    from omniduplex_native.bridge import asr2llm, judge2llm, asr2judge_with_context, llm2tts
     print("vllm:", version("vllm"), "vllm-omni:", version("vllm-omni"))
-    assert all(callable(x) for x in (after_judge, extract_finished_tool_calls, asr2llm, judge2llm, asr2judge_with_context))
+    assert all(callable(x) for x in (after_judge, llm2tts, asr2llm, judge2llm, asr2judge_with_context))
     from vllm_omni.config.pipeline_registry import resolve_pipeline_config
     from omniduplex_native.cascade import register
     from omniduplex_native.topology import build_pipeline
@@ -15,7 +14,8 @@ def main():
         assert [s.stage_id for s in stages] == list(range(len(stages)))
         assert [s.input_sources for s in stages] == [()] + [(i,) for i in range(len(stages)-1)]
         assert stages[2 if judged else 1].model_arch == "Qwen3ForCausalLM"
-        assert all("Aura" not in s.model_arch for s in stages)
+        assert stages[2 if judged else 1].model_stage == "llm"
+        assert all("aura" not in str(s).lower() for s in stages)
     register()
     for key in ("minicpmo_4_5", "omniduplex_cascade", "omniduplex_cascade_judged"):
         p = resolve_pipeline_config(key)

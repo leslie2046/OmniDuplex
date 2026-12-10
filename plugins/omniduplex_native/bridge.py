@@ -1,29 +1,66 @@
-"""Audio-only cascade adapters; preserve upstream judge and history ownership."""
+"""Native ASR/Judge/LLM/Talker bridges; no model-specific duplex inheritance."""
 from vllm_omni.engine.duplex.response_judge import after_judge, judge_input
-from vllm_omni.model_executor.stage_input_processors.aura_omni import asr2aura, _judge_transcript
-from omniduplex_native.judge_context import contextual_transcript, ensure_non_thinking_prefix
+from vllm_omni.inputs.data import OmniTokensPrompt
+from vllm_omni.model_executor.models.qwen3_tts.prompt_embeds_builder import Qwen3TTSPromptEmbedsBuilder
+from vllm.tokenizers import cached_tokenizer_from_config
+from omniduplex_native.text import clean_asr, output_text, render_prompt, speech_prefix, DEFAULT_PROMPT
+from omniduplex_native.judge_context import contextual_transcript
+
+
+def source_prompts(outputs, prompt):
+    prompts = prompt if isinstance(prompt, list) else [prompt] * len(outputs)
+    return zip(outputs, prompts)
+
+
+def transcript(output, prompt):
+    info = (prompt or {}).get("additional_information") or {}
+    if info.get("is_speech") is False:
+        return ""
+    return clean_asr(output_text(output))
+
+
+def judge_transcript(output, prompt):
+    return contextual_transcript(transcript(output, prompt),
+                                 (prompt.get("additional_information") or {}).get("cascade_history", []))
 
 
 def asr2llm(source_outputs, prompt=None, requires_multimodal_data=False):
-    inputs = asr2aura(source_outputs, prompt, requires_multimodal_data=False)
-    for item in inputs:
-        item["prompt"] = ensure_non_thinking_prefix(item["prompt"])
-    return inputs
+    result = []
+    for output, source in source_prompts(source_outputs, prompt):
+        info = dict((source or {}).get("additional_information") or {})
+        history = list(info.get("cascade_history", []))
+        text = transcript(output, source)
+        if text:
+            history.append({"role": "user", "content": text})
+        result.append({"prompt": render_prompt(info.get("instructions", DEFAULT_PROMPT), history,
+                                              info.get("cascade_tools", [])),
+                       "additional_information": info})
+    return result
 
 
-def _contextual_judge_transcript(source_output, src_prompt):
-    transcript = _judge_transcript(source_output, src_prompt)
-    if not transcript.strip():
-        # Preserve upstream empty-transcript fail-open, including tool followups.
-        return transcript
-    info = src_prompt.get("additional_information") or {}
-    session_id = info.get("session_id") or info.get("aura_session_id")
-    messages = ()
-    if info.get("aura_duplex") and isinstance(session_id, str) and session_id:
-        from vllm_omni.model_executor.models.aura_omni.duplex.history import get_or_create_session_history
-        messages = tuple(get_or_create_session_history(session_id).messages)
-    return contextual_transcript(transcript, messages)
-
-
-asr2judge_with_context = judge_input(_contextual_judge_transcript)
+asr2judge_with_context = judge_input(judge_transcript)
 judge2llm = after_judge(asr2llm)
+
+
+def llm2tts(source_outputs, prompt=None, requires_multimodal_data=False, *, target_model_config):
+    tokenizer = cached_tokenizer_from_config(target_model_config)
+    config = target_model_config.hf_config.talker_config
+    result = []
+    for output, source in source_prompts(source_outputs, prompt):
+        text = speech_prefix(output_text(output)).strip()
+        if not text:
+            continue
+        info = (source or {}).get("additional_information") or {}
+        speaker = str(info.get("tts_speaker", "Vivian")).strip().lower()
+        if speaker not in {str(key).lower() for key in (getattr(config, "spk_id", {}) or {})}:
+            raise ValueError("Unsupported Qwen3-TTS speaker: " + speaker)
+        tts = {"task_type": ["CustomVoice"], "language": [info.get("tts_language", "Chinese")],
+               "speaker": [speaker], "instruct": [info.get("tts_instruct", "")], "text": [text]}
+        length = Qwen3TTSPromptEmbedsBuilder.estimate_prompt_len_from_additional_information(
+            additional_information=tts, task_type="CustomVoice",
+            tokenize_prompt=lambda text: tokenizer.encode(text, add_special_tokens=True),
+            codec_language_id=getattr(config, "codec_language_id", None),
+            spk_is_dialect=getattr(config, "spk_is_dialect", None))
+        result.append(OmniTokensPrompt(prompt_token_ids=[0] * max(1, length),
+                                      additional_information=tts, model_intermediate_buffer=dict(tts)))
+    return result
