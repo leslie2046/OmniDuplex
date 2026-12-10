@@ -56,8 +56,8 @@ export function clientWaterfall(l,typed=false){
 
 function waterfallScale(values){
  const max=Math.max(1,...values.filter(Number.isFinite));
- const magnitude=10**Math.floor(Math.log10(max/4));
- const step=([1,2,2.5,5,10].find(n=>n*magnitude>=max/4)??10)*magnitude;
+ const magnitude=10**Math.floor(Math.log10(Math.max(1,max/4)));
+ const step=Math.ceil(([1,2,2.5,5,10].find(n=>n*magnitude>=max/4)??10)*magnitude);
  return {step,scale:step*4};
 }
 // Latency definitions match the headline metrics, not playback scheduling.
@@ -90,4 +90,12 @@ export function stageWaterfall(metrics,judge){
    return {name:judge===undefined?"Stage "+id:names[Number(id)]||"Stage "+id,kind:judge===undefined?"wait":kinds[Number(id)]||"wait",submit,first,last,finish,start:valid?submit:null,end,observedEnd:end!==null,complete:valid&&finish!==null&&finish>=first};
  });
  return {rows,...waterfallScale(rows.flatMap(r=>[r.start,r.first,r.end]))};
+}
+
+/** Same scale, explicitly separate origins: no fabricated cross-clock alignment. */
+export function combinedWaterfall(l,typed=false){
+ const latency=latencyWaterfall(l,typed);
+ const entries=l.nativeStageMetrics?.size?[...l.nativeStageMetrics.values()]:[{}];
+ const stages=entries.map(metrics=>stageWaterfall(metrics,l.judge));
+ return {latency,stages,...waterfallScale([latency,...stages].flatMap(c=>c.rows.flatMap(r=>[r.start,r.first,r.end])))};
 }

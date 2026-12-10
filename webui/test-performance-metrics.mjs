@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {mergeStageObservations,pcmDurationMs,timelinePoints,clientWaterfall,latencyWaterfall,stageWaterfall} from "./performance-metrics.js";
+import {mergeStageObservations,pcmDurationMs,timelinePoints,clientWaterfall,latencyWaterfall,stageWaterfall,combinedWaterfall} from "./performance-metrics.js";
 test("later TTS reports never overwrite first observed metric",()=>{
  const a=mergeStageObservations({},{"3":{serving_time_to_first_output_ms:500,stage_gen_time_ms:800}});
  const b=mergeStageObservations(a,{"3":{serving_time_to_first_output_ms:5628,stage_gen_time_ms:8944}});
@@ -34,4 +34,14 @@ test("stage waterfall preserves request offsets and never uses upstream fallback
  const c=stageWaterfall({"0":{raw:{omni_observed_submit_ms:0,omni_observed_first_ms:63,omni_observed_finish_ms:63}},"3":{raw:{serving_time_to_first_output_ms:1893}},"4":{raw:{omni_observed_submit_ms:1,omni_observed_first_ms:746,omni_observed_last_ms:2772}}},true);
  assert.equal(c.rows[0].end,63);assert.equal(c.rows[3].start,null);assert.equal(c.rows[4].start,1);assert.equal(c.rows[4].end,2772);assert.equal(c.rows[4].complete,false);
  assert.equal(stageWaterfall({},false).rows[1].name,"LLM");
+});
+
+test("combined waterfall shares integer scale without shifting independent origins",()=>{
+ const c=combinedWaterfall({speechEndAt:100,startedAt:900,textAt:980,audioAt:1367,judge:true,nativeStageMetrics:new Map([["r",{"0":{raw:{omni_observed_submit_ms:0,omni_observed_first_ms:68.4,omni_observed_finish_ms:68.4}}}]])});
+ assert.equal(c.stages[0].rows[0].start,0);
+ assert.equal(c.stages[0].rows[0].first,68.4);
+ assert.equal(c.latency.rows[0].start,800);
+ assert.equal(c.latency.rows[3].end,1267);
+ assert.ok(c.scale>=1267);assert.ok(Number.isInteger(c.step));
+ assert.ok(Number.isInteger(combinedWaterfall({}).step));
 });

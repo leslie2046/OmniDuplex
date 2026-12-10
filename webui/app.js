@@ -10,7 +10,7 @@ import {visionEligible} from "./vision-gate.js?v=2";
 import {ToolLoop} from "./tool-loop.js?v=round3";
 import {FunctionCallCollector} from "./function-calls.js?v=1";
 import {ClientRegistry} from "./client-tools.js?v=proxy2";
-import {mergeStageObservations,pcmDurationMs,clientWaterfall,latencyWaterfall,stageWaterfall} from "./performance-metrics.js?v=3";
+import {mergeStageObservations,pcmDurationMs,combinedWaterfall} from "./performance-metrics.js?v=4";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map(), playbackAck=new Map();
 import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession} from "./backend-adapter.js?v=native30";
@@ -251,51 +251,47 @@ function chatNewTurn(e={},visual=false,receivedAt=performance.now()){
 function metricRow(text,help){
  const row=chatNode("div","",text);if(help)row.title=help;return row;
 }
-function renderWaterfall(chart,title,caption,{stage=false}={}){
- const panel=chatNode("section","client-waterfall");
- panel.append(chatNode("div","wf-heading",title),chatNode("div","wf-caption",caption));
+function renderCombinedWaterfall(l,typed){
+ const chart=combinedWaterfall(l,typed);
+ const panel=chatNode("section","client-waterfall wf-combined");
+ const body=chatNode("div","wf-scroll");const grid=chatNode("div","wf-grid");
+ panel.append(chatNode("div","wf-heading","性能瀑布图"),chatNode("div","wf-caption","统一毫秒刻度 · 服务端与客户端独立零点，未进行时钟同步"),body);body.append(grid);
  const axis=chatNode("div","wf-row wf-axis");
  const ticks=chatNode("div","wf-ticks");
- for(let i=0;i<=4;i++)ticks.append(chatNode("span","",String(Math.round(i*chart.step))));
- axis.append(chatNode("span","",stage?"模型阶段":"事件区间"),ticks,chatNode("span","","耗时"));panel.append(axis);
- for(const r of chart.rows){
-   const row=chatNode("div","wf-row");
-   const track=chatNode("div","wf-track");
-   const known=r.start!==null&&r.end!==null;
-   const duration=known?Math.round(r.end-r.start):null;
-   const value=known?(r.estimated?"≈":stage&&!r.complete?"≥":"")+duration+" ms":"—";
-   const label=stage?r.name+"：提交 "+(r.submit??"—")+" · 首输出 "+(r.first??"—")+" · 末输出 "+(r.last??"—")+" · 完成 "+(r.finish??"—")+" ms；提交至完成包含等待":known?r.name+"："+Math.round(r.start)+" → "+Math.round(r.end)+" ms；区间 "+value:r.name+"：尚无有效事件区间";
-   row.title=label;row.setAttribute("aria-label",label);
-   const bar=(from,to,cls)=>{
-     if(!Number.isFinite(from)||!Number.isFinite(to)||to<from)return;
-     const b=chatNode("span","wf-bar wf-"+r.kind+" "+cls);
-     b.style.left=from/chart.scale*100+"%";b.style.width=(to-from)/chart.scale*100+"%";track.append(b);
-   };
-   if(stage&&r.start!==null){
-     bar(r.start,r.first,"wf-before-first");
-     if(known)bar(r.first,r.end,"");
-     const point=chatNode("span","wf-first-point");point.style.left=r.first/chart.scale*100+"%";track.append(point);
-   }else if(known)bar(r.start,r.end,"");
-   else track.append(chatNode("span","wf-missing","未采集"));
-   row.append(chatNode("span","wf-label",r.name),track,chatNode("span","wf-value",value));panel.append(row);
- }
- return panel;
-}
-function renderClientTimeline(l,typed){
- const chart=latencyWaterfall(l,typed);
- const panel=renderWaterfall(chart,"首包延迟（TTFT / TTFA）","零点："+(chart.available?chart.originLabel:"暂无有效时间点")+" · 客户端时钟 · ms");
- panel.append(chatNode("div","wf-caption","TTFT / TTFA 从 ASR 完成（或文字提交）起算；E2E 从估算发声结束起算。TTFA 是音频包到达，不是播放时间。"));
- return panel;
-}
-function renderStageTimelines(l){
- const snapshots=l.nativeStageMetrics||new Map();
- const entries=snapshots.size?[...snapshots.values()]:[{}];
- return entries.map((metrics,i)=>{
-   const chart=stageWaterfall(metrics,l.judge);
-   const panel=renderWaterfall(chart,"模型 Stage 瀑布图"+(entries.length>1?" · 响应 "+(i+1):""),"零点：本响应首个 Stage 提交 · 服务端时钟 · ms",{stage:true});
-   panel.append(chatNode("div","wf-caption","浅色：提交至首有效输出（含排队、预热等待）；实色：首输出至完成；竖线：首输出。≥ 表示尚无完成事件。缺失不推算，非模型独占计算耗时。"));
-   return panel;
+ for(let i=0;i<=4;i++)ticks.append(chatNode("span","",String(i*chart.step)));
+ axis.append(chatNode("span","","阶段 / 指标"),ticks,chatNode("span","wf-value","首输出 (ms)"),chatNode("span","wf-value","耗时 (ms)"));grid.append(axis);
+ const fmt=v=>Number.isFinite(v)?String(Math.round(v)):"—";
+ const draw=(rows,stage)=>{
+   for(const r of rows){
+     const row=chatNode("div","wf-row");const track=chatNode("div","wf-track");
+     const known=Number.isFinite(r.start)&&Number.isFinite(r.end);
+     const first=stage&&Number.isFinite(r.start)&&Number.isFinite(r.first)?r.first-r.start:null;
+     const duration=known?r.end-r.start:null;
+     const value=known?(r.estimated?"≈":stage&&!r.complete?"≥":"")+fmt(duration):"—";
+     const label=stage?r.name+"：提交 "+fmt(r.submit)+" · 首输出 "+fmt(r.first)+" · 末输出 "+fmt(r.last)+" · 完成 "+fmt(r.finish)+" ms；提交至首输出 "+fmt(first)+" ms，提交至完成 "+value+" ms（含等待）":known?r.name+"："+fmt(r.start)+" → "+fmt(r.end)+" ms；区间 "+value+" ms":r.name+"：尚无有效事件区间";
+     row.title=label;row.setAttribute("aria-label",label);
+     const bar=(from,to,cls)=>{
+       if(!Number.isFinite(from)||!Number.isFinite(to)||to<from)return;
+       const b=chatNode("span","wf-bar wf-"+r.kind+" "+cls);
+       b.style.left=from/chart.scale*100+"%";b.style.width=(to-from)/chart.scale*100+"%";track.append(b);
+     };
+     if(stage&&Number.isFinite(r.start)&&Number.isFinite(r.first)){
+       bar(r.start,r.first,"wf-before-first");
+       if(known)bar(r.first,r.end,"");
+       const point=chatNode("span","wf-first-point");point.style.left=r.first/chart.scale*100+"%";track.append(point);
+     }else if(known)bar(r.start,r.end,"");
+     else track.append(chatNode("span","wf-missing","未采集"));
+     row.append(chatNode("span","wf-label",r.name),track,chatNode("span","wf-value",fmt(first)),chatNode("span","wf-value",value));grid.append(row);
+   }
+ };
+ chart.stages.forEach((c,i)=>{
+   grid.append(chatNode("div","wf-group","模型 Stage"+(chart.stages.length>1?" · 响应 "+(i+1):"")+" · 零点：本响应首次 Stage 提交"));
+   draw(c.rows,true);
  });
+ grid.append(chatNode("div","wf-group","首包延迟 · 零点："+(chart.latency.available?chart.latency.originLabel:"暂无有效时间点")));
+ draw(chart.latency.rows,false);
+ panel.append(chatNode("div","wf-caption","浅色：提交至首输出（含等待）；实色：首输出至完成；竖线：首输出。耗时为提交至完成，≥ 为未完成的已观测跨度。TTFT / TTFA 从 ASR 完成起算（文字输入从提交起算）；E2E 从估算发声结束起算。缺失不推算。"));
+ return panel;
 }
 function renderTurnLatency(turn){
  const {firstText,firstAudio,startedAt,textAt,audioAt}=turn.latency;
@@ -342,7 +338,7 @@ function renderTurnLatency(turn){
      metricRow("音频接收跨度 / 音频时长（非 TTS RTF）： "+(audioMs&&audioSpan!==null&&l.completedAudio&&(l.audioPackets||0)>1?(audioSpan/audioMs).toFixed(3):"—"),"仅完整响应且至少两包时显示，非模型 RTF。"),
      );
    rawDetails.append(rawBody);
-   l.timingBody.replaceChildren(renderClientTimeline(l,turn.typed),...renderStageTimelines(l),rawDetails);
+   l.timingBody.replaceChildren(renderCombinedWaterfall(l,turn.typed),rawDetails);
  }
  if(turn.latency.cascade){
    const l=turn.latency, fromEnd=at=>l.speechEndAt!==null&&at!==null&&at>=l.speechEndAt?"≈"+Math.round(at-l.speechEndAt)+" ms":"—";
