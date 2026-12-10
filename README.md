@@ -314,3 +314,7 @@ sh scripts/aura-v2.sh logs
 ### Stage 性能指标（实验性）
 
 原生 Cascade 新增请求级单调时钟观测，复用原有 `vllm_omni.stage_metrics` 元数据。Stage 提交、首次/最后有效输出及真实终止由 Orchestrator 可见事件记录；Talker Codec 可能直接经 Connector 传输而不可见，缺失显示 —。原始上游指标仍保留，不将累计生成耗时称为纯推理时间。需要重建后端镜像并 GPU 验收；不引入 OTEL。
+
+### 日常快速构建（本地 Runtime Base）
+
+构建机已准备 `omniduplex-base:native` 时，直接运行 `git pull` 和 `sh scripts/unified.sh build`。默认复用本地基础镜像、跳过源码重装，并推送 `localhost:6000/leslie2046/omniduplex:0.34.0-native`。缺少本地基础镜像时直接报错，不自动回退到联网安装。可用环境变量覆盖所有默认值（例如 `PUSH=0` 禁止推送）。需要从官方镜像重新安装固定上游版本时，显式指定 `OMNI_BASE_IMAGE=vllm/vllm-omni:v0.34.0 OMNI_SOURCE_COMMIT=01f5a2e29a4b5ee3717a152122e33ae645950a97`。
