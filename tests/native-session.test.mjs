@@ -20,3 +20,13 @@ test("business context and safe hot patch",()=>{
  assert.throws(()=>nativeInstructions("prompt","[]"));
  assert.deepEqual(nativeHotPatch({model:"x",instructions:"p",modalities:["audio"],temperature:0.3,tools:[],extra_body:{tts_speaker:"Serena",top_p:0.9,auto_response:false,tool_result_timeout_s:5}}),{instructions:"p",modalities:["audio"],temperature:0.3,extra_body:{tts_speaker:"Serena",top_p:0.9}});
 });
+
+test("server VAD uses only native server fields for both overlap modes",()=>{
+ for(const overlap of ["listen_only","barge_in_on_speech"]){
+  const policy=nativeTurnPolicy(overlap,"auto","server_vad",{threshold:0.6,prefix_padding_ms:200,silence_duration_ms:400,min_speech_duration_ms:128});
+  assert.deepEqual(policy,{overlap_policy:overlap,turn_detection:{type:"server_vad",create_response:true,interrupt_response:overlap==="barge_in_on_speech",threshold:0.6,prefix_padding_ms:200,silence_duration_ms:400,min_speech_duration_ms:128}});
+ }
+ assert.throws(()=>nativeTurnPolicy("listen_only","auto","server_vad",{threshold:0}));
+ assert.throws(()=>nativeTurnPolicy("listen_only","auto","server_vad",{silence_duration_ms:-1}));
+ assert.throws(()=>nativeTurnPolicy("listen_only","auto","custom"));
+});
