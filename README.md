@@ -2,53 +2,112 @@
 
 OmniDuplex is a self-hosted, full-duplex voice interaction project built on the native vLLM-Omni runtime and Realtime protocol. Its primary direction is a modular, fully cascaded ASR → LLM → TTS pipeline, with optional native Response Judge and Smart Turn. MiniCPM-o remains a separate native end-to-end backend for comparison.
 
-## Roadmap
+## Architecture
 
-### Architecture and protocol principles
+### Current implementation
+
+```mermaid
+flowchart TB
+    subgraph Client["WebUI / Realtime client"]
+        MIC["Microphone / text input"]
+        PLAY["Text display / audio playback"]
+        TOOLS["Client tools / MCP"]
+    end
+    subgraph Runtime["Native vLLM-Omni Duplex Runtime"]
+        WS["Realtime WebSocket / session"]
+        TURN["Smart Turn / overlap / cancellation"]
+        ORCH["Native Duplex Orchestrator"]
+        WS <--> ORCH
+        TURN -.-> ORCH
+    end
+    subgraph Cascade["Local Cascade"]
+        ASR["Qwen3-ASR-1.7B"]
+        J{"Optional Response Judge"}
+        LLM["Qwen3-1.7B / Qwen3.5-9B"]
+        TTS["Qwen3-TTS Talker"]
+        WAV["Code2Wav"]
+        ASR --> J
+        J -->|YES| LLM
+        ASR -.->|Plain cascade| LLM
+        LLM -->|Complete reply text| TTS
+        TTS -->|Codec chunks| WAV
+    end
+    MIC --> WS
+    WS <--> TOOLS
+    ORCH -->|Committed audio| ASR
+    ORCH -->|Text turn| LLM
+    J -->|NO / listen| ORCH
+    LLM -->|Text / tool events| ORCH
+    WAV -->|Audio chunks| ORCH
+    WS --> PLAY
+```
+
+Smart Turn and overlap policies are runtime/session controls, not extra inference stages. Plain cascade omits Judge. Text-only output can bypass TTS. MiniCPM-o is a separate native end-to-end comparison backend. The diagram shows implemented code paths; not every path is GPU-validated.
+
+### Target streaming architecture
+
+```mermaid
+flowchart LR
+    IN["Live audio"] --> ASR["Streaming ASR"]
+    ASR -->|Partial / final transcripts| GATE["Native turn / response policy"]
+    GATE -->|Committed eligible turn| LLM["Streaming LLM"]
+    LLM -->|Stable incremental text| TTS["Incremental TTS"]
+    TTS -->|Codec chunks| WAV["Streaming Code2Wav"]
+    WAV --> OUT["Continuous playback"]
+    CANCEL["Native interruption / cancellation"] -.-> LLM
+    CANCEL -.-> TTS
+    CANCEL -.-> OUT
+    CLIENT["Realtime client / tools / MCP"] <-->|Native events via runtime| LLM
+```
+
+Target logical flow, not an implemented stage topology. Partial ASR must not automatically trigger replies; native Smart Turn and Response Judge control turn commitment and response eligibility. Incremental TTS starts before LLM completion.
+
+### Design principles
 
 - **Native-first:** use vLLM-Omni's Duplex Runtime, Orchestrator, stage scheduling, model plugins, connectors and Realtime API. Extend through documented/native extension points rather than introducing a parallel runtime or a proprietary wire protocol.
 - **Independent cascade:** no dependency on AURA-specific models, tokens, input buffers, parsers or plugins. The cascade must remain independently deployable.
 - **Modular models:** ASR, Judge, LLM and TTS are independently configurable. Use model-native chat templates and tool parsers where applicable; avoid assuming one LLM family works with every checkpoint.
 - **Unified deployment:** one backend image, separate deployment profiles, and one WebUI. Prefer upstream contributions when a missing generic capability requires upstream changes.
 
-```mermaid
-flowchart LR
-    C[Realtime client] <--> R[Native vLLM-Omni Duplex Runtime]
-    R --> A[Streaming ASR]
-    A --> S[Native Smart Turn]
-    S --> J{Response policy / optional native Judge}
-    J -->|Respond| L[Streaming LLM]
-    J -->|Listen| R
-    L -->|Incremental text| T[Incremental TTS]
-    T --> W[Code2Wav / streaming audio]
-    W --> R
-    L <-->|Tool calls and results via Realtime| C
-    C <-->|Registered tools| M[MCP servers]
-```
+## Existing features
 
-The diagram describes the target logical flow, not a new stage topology: Smart Turn, turn policy and interruption are runtime/session controls, and their execution must follow upstream semantics. Smart Turn need not consume ASR text or run as a separate pipeline stage.
+These are code paths present on `main`, including partially implemented features. Implementation does not imply GPU or end-to-end verification. Native4 9B startup was reported successful; subsequent changes require regression tests.
 
-### Development milestones
+| ID | Existing capability | Implementation status |
+| --- | --- | --- |
+| 0 | Native full-cascade architecture | Independent native plain/judged cascade; Qwen3.5-9B startup reported successful on L20 (native4). |
+| 1 | Standard Realtime protocol | Native WebSocket session, audio, conversation, response and tool event integration. |
+| 4 | Interruption and response policy | Native optional Response Judge with bounded dialogue context; overlap and cancellation baseline. |
+| 5 | Native Smart Turn | Native turn policy configuration; behavioral validation pending. |
+| 6 | Configurable TTS speaker and instructions | CustomVoice speaker, language and style instructions in session fields and WebUI; reconnect applies settings. |
+| 7 | Configurable LLM system prompt | Session system instructions and model-native chat template. |
+| 8 | Client tools and MCP | Browser function/MCP registry, discovery and invocation, FC/ReAct continuation code; Qwen JSON-tag adapter. |
+| 9 | Pluggable models and inference parameters | Deployment model selection and memory budgets; LLM tokenizer, temperature, max tokens, top-p and top-k. |
+| 10 | Multi-turn context and session management | Token-budget trimming of complete turns, system prompt and current tool exchanges. |
+| 11 | Multimodal input and output controls | Text-turn path, microphone-optional text input and text-only output selection. |
+| 14 | Streaming audio playback and interruption synchronization | Codec DELTA projection and browser response audio queue. |
 
-| ID | Capability | Target and acceptance criteria | Priority | Progress |
-| --- | --- | --- | --- | --- |
-| 0 | Native full-cascade architecture | ASR, optional Judge, LLM, Talker and Code2Wav run through native vLLM-Omni stages. No AURA-specific dependency in the cascade path. Model selection and resource budgets are configurable by deployment profile. | P0 | Startup verified (native4, 9B); regression pending |
-| 1 | Standard Realtime protocol | Use upstream WebSocket session, input audio, conversation, response, cancellation, text/audio streaming and tool-call events. Session updates and errors follow the pinned upstream schema; no parallel proprietary protocol. Verify with native Realtime clients as well as WebUI. | P0 | Implemented baseline; protocol integration pending |
-| 2 | Incremental streaming TTS | Forward stable, speakable LLM text segments to TTS before LLM generation completes, using native partial forwarding/streaming extension points. Synthesize and play consecutive chunks in order, without dropping or repeating text/audio. Distinguish LLM-to-TTS incremental synthesis from existing Talker-to-Code2Wav codec streaming. Test that first audio arrives before LLM completion on sufficiently long responses, and that cancellation stops queued and active audio. | P1 | Planned |
-| 3 | Streaming ASR | Consume incoming audio incrementally and publish partial/final transcripts with native events. Reconcile revisions correctly and commit a final transcript exactly once per turn. Do not treat whole-utterance transcription after commit as streaming ASR. | P1 | Planned |
-| 4 | Interruption and response policy | Support native Response Judge to decide whether to answer, with optional bounded dialogue context. Keep interruption/overlap handling distinct from response eligibility; use native cancellation and turn lifecycle semantics to prevent stale output. Verify genuine barge-in, unrelated speech, silence, continuation and rejected turns. | P1 | Partial: native Judge; interruption validation pending |
-| 5 | Native Smart Turn | Integrate upstream Smart Turn with audio buffering and turn completion using native configuration and events. Verify pauses, incomplete sentences, natural end-of-turn and interaction with interruption and Judge. Do not introduce a replacement client-side turn detector. | P1 | Partial: native session policy; behavioral tests pending |
-| 6 | Configurable TTS speaker and instructions | Expose supported speaker, language where applicable, and speaking-style instructions through standard session configuration or upstream-supported extension fields. Validate against the selected TTS model; updates apply to subsequent synthesis without restarting the backend. | P2 | Implemented: session fields + WebUI; GPU/hot-update validation pending |
-| 7 | Configurable LLM system prompt | Expose session-level system instructions through the native Realtime session update mechanism. Preserve the prompt across turns and use the selected model's native chat template; verify updates take effect in subsequent responses. | P2 | Implemented: native template + session instructions; regression pending |
-| 8 | Client tools and MCP | Register function schemas from the client using native Realtime tools; execute client-side tools and send native function-call outputs back for model continuation. Support client-side MCP server registration, tool discovery, schema conversion and invocation. Support multi-step tool use (FC/ReAct) through the same native event lifecycle; handle errors, cancellation and timeouts. Keep MCP credentials out of model prompts, and validate browser transport/CORS and trust boundaries. | P2 | Partial: client registry and FC lifecycle; native parser / MCP E2E pending |
-| 9 | Pluggable models and inference parameters | Independently configure ASR, LLM, TTS and Judge checkpoints, quantization, GPU budgets and supported sampling parameters. Use model-native architecture resolution, chat templates and tool parsers. Expose supported session-level parameters without requiring a backend restart; deployment-level model changes may require a restart. Verify model switching without editing pipeline code for supported model families. | P0 | Partial: LLM tokenizer and sampling; broader model support pending |
-| 10 | Multi-turn context and session management | Accept client-provided conversation history and business context through upstream-supported mechanisms. Enforce token budgets and trim complete dialogue turns while preserving system instructions and intact tool-call/result chains. Support session reset and reconcile interrupted assistant responses with actual playback progress when the protocol provides the necessary information. | P1 | Partial: token budget and complete-turn trim; context injection/playback reconciliation pending |
-| 11 | Multimodal input and output controls | Negotiate supported input/output modalities using native Realtime capabilities. Support text and audio input, text-only/audio-only/combined output where supported, and image/video input for capable backends. Permit session-level modality changes where upstream supports them; reject unsupported combinations explicitly rather than pretending every pipeline supports every modality. | P2 | Partial: Cascade text/audio selection; capability and live-update tests pending |
-| 14 | Streaming audio playback and interruption synchronization | Implement ordered continuous playback, bounded adaptive buffering, underrun detection and cancellation-aware queue management. On interruption or response cancellation, stop playback promptly and discard stale audio by response identity; coordinate browser/device AEC where available. Verify first-syllable continuity, playback latency, absence of gaps or duplicate chunks, and no stale audio after interruption. | P1 | Partial: codec DELTA and existing client queue; playback regression pending |
+## Roadmap — pending development
 
-P0 establishes the architectural, protocol and model-configuration baseline. P1 delivers real streaming, turn-taking, context management and interruption-safe playback. P2 completes session configuration, modality controls and client-side extensibility. Roadmap IDs are stable; gaps indicate unselected proposals. Priorities indicate implementation order, not a claim of completion.
+Only unfinished scope and acceptance work are listed below. Stable IDs preserve the original roadmap numbering; an ID may appear in both sections when only part of the feature is implemented.
 
-Progress labels distinguish implementation from verification. **Implemented** means the code path exists, not that all acceptance tests pass. **Partial** means outstanding scope; **Planned** means the core feature is not implemented.
+| ID | Capability | Remaining work / acceptance criteria | Priority |
+| --- | --- | --- | --- |
+| 0 | Native full-cascade architecture | Regression-test independent native stages and confirm no AURA-specific runtime dependencies. | P0 |
+| 1 | Standard Realtime protocol | Verify native protocol with WebUI and independent clients, including errors and cancellation. | P0 |
+| 2 | Incremental streaming TTS | Forward stable, speakable LLM text segments to TTS before LLM generation completes, using native partial forwarding/streaming extension points. Synthesize and play consecutive chunks in order, without dropping or repeating text/audio. Distinguish LLM-to-TTS incremental synthesis from existing Talker-to-Code2Wav codec streaming. Test that first audio arrives before LLM completion on sufficiently long responses, and that cancellation stops queued and active audio. | P1 |
+| 3 | Streaming ASR | Consume incoming audio incrementally and publish partial/final transcripts with native events. Reconcile revisions correctly and commit a final transcript exactly once per turn. Do not treat whole-utterance transcription after commit as streaming ASR. | P1 |
+| 4 | Interruption and response policy | Validate genuine barge-in, unrelated speech, silence, continuation, rejected turns and stale-output prevention. | P1 |
+| 5 | Native Smart Turn | Verify pauses, incomplete sentences, end-of-turn and Judge interaction with upstream Smart Turn. | P1 |
+| 6 | Configurable TTS speaker and instructions | Validate speaker/language/instructions against model capabilities and verify hot session updates. | P2 |
+| 7 | Configurable LLM system prompt | Verify updated instructions persist and take effect in subsequent turns. | P2 |
+| 8 | Client tools and MCP | Integrate model-native Tool Parser and verify multi-step FC/ReAct, MCP invocation, timeout, cancellation, CORS and credential isolation. | P2 |
+| 9 | Pluggable models and inference parameters | Generalize architecture/template/parser resolution and validate model switching, quantization and supported session parameters; reasoning must not leak into speech. | P0 |
+| 10 | Multi-turn context and session management | Support native client history/business context, session reset, complete tool history and playback-aware interrupted-response reconciliation. | P1 |
+| 11 | Multimodal input and output controls | Validate capability negotiation, audio-only output where supported, image/video for capable backends and native live modality updates. | P2 |
+| 14 | Streaming audio playback and interruption synchronization | Verify ordered playback, adaptive buffering, underrun detection, cancellation by response ID, AEC coordination, no gaps or stale audio. | P1 |
+
+P0 = architecture and protocol foundation; P1 = real-time interaction; P2 = client configuration and extensibility. Priorities indicate implementation order, not completion.
 
 ### Current baseline and verification
 
