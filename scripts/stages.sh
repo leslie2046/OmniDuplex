@@ -55,7 +55,7 @@ check_head_generation() {
   fi
 }
 # Wait for the head to attach the native engine, not merely for Docker to start.
-# Each stage must finish GPU profiling before the next begins.
+# Serial fallback waits for each initial attachment before launching the next.
 wait_stage() {
   service=$1
   stage_id=$2
@@ -91,6 +91,77 @@ start_stage() {
   compose up -d --no-build --no-recreate --no-deps "$1"
   wait_stage "$1" "$2"
 }
+
+# All containers start together; upstream phase locks serialize only profiling.
+# Poll every worker in one pass so an early exit in any stage fails promptly.
+start_parallel() {
+  workers="asr llm talker code2wav"
+  if [ "$JUDGED" = 1 ]; then workers="asr judge llm talker code2wav"; fi
+  # Intentional word splitting: workers contains only fixed service names.
+  echo "Starting model stages in parallel: $workers"
+  compose up -d --no-build --no-recreate --no-deps $workers
+  pending=$workers
+  elapsed=0
+  timeout=${OMNI_STAGE_WAIT_SECONDS:-1200}
+  while [ "$elapsed" -lt "$timeout" ]; do
+    if ! head_running; then
+      echo 'Head exited while waiting for stage attachments' >&2
+      return 1
+    fi
+    head_log=$(compose logs --no-color head 2>&1)
+    remaining=""
+    for worker in $workers; do
+      id=$(compose ps -a -q "$worker")
+      state=missing
+      if [ -n "$id" ]; then state=$(docker inspect --format '{{.State.Status}}' "$id"); fi
+      case "$state" in
+        exited|dead)
+          echo "Stage $worker failed during initialization ($state)" >&2
+          compose logs --tail 100 "$worker" >&2
+          return 1 ;;
+        running)
+          sid=$(stage_id_for "$worker")
+          if printf '%s\n' "$head_log" | grep -Eq "Remote LLM replica attached stage=$sid replica=[0-9]+([^0-9]|$)"; then
+            continue
+          fi ;;
+      esac
+      remaining="$remaining $worker"
+    done
+    pending=$remaining
+    if [ -z "$pending" ]; then
+      echo 'All model stages attached'
+      return 0
+    fi
+    sleep 2
+    elapsed=$((elapsed + 2))
+  done
+  echo "Timed out waiting for stages:$pending" >&2
+  for worker in $pending; do compose logs --tail 100 "$worker" >&2; done
+  return 1
+}
+# Report actual available VRAM. An optional operator-provided minimum is a
+# free-memory guard, not a proof of total model/activation/graph memory demand.
+gpu_preflight() {
+  minimum=${OMNI_MIN_FREE_GPU_MIB:-0}
+  case "$minimum" in ''|*[!0-9]*) echo 'OMNI_MIN_FREE_GPU_MIB must be a nonnegative integer' >&2; return 2 ;; esac
+  if ! command -v nvidia-smi >/dev/null 2>&1; then
+    if [ "$minimum" -ne 0 ]; then echo 'nvidia-smi required for configured VRAM guard' >&2; return 1; fi
+    echo 'Warning: nvidia-smi unavailable; GPU capacity not checked' >&2
+    return 0
+  fi
+  report=$(nvidia-smi --query-gpu=index,memory.total,memory.free --format=csv,noheader,nounits) || return 1
+  printf 'GPU index, total MiB, free MiB:\n%s\n' "$report"
+  if [ "$minimum" -gt 0 ]; then
+    # Explicitly select GPUs for the optional guard; default is GPU 0.
+    ids=${OMNI_PREFLIGHT_GPU_IDS:-0}
+    printf '%s\n' "$report" | awk -F, -v ids="$ids" -v min="$minimum" '
+      BEGIN { n=split(ids, a, ","); for(i=1;i<=n;i++) wanted[a[i]+0]=1 }
+      { gsub(/ /,"",$1); if ($1 in wanted) { seen[$1]=1; if ($3+0<min) bad=1 } }
+      END { for (i in wanted) if (!(i in seen)) bad=1; exit bad ? 1 : 0 }
+    ' || { echo "Configured minimum free GPU memory not met ($minimum MiB on GPUs $ids)" >&2; return 1; }
+  fi
+}
+
 # Serialize maintenance operations on this host. Never hold a GPU worker's
 # initialization lock across its whole lifetime.
 maintenance_lock() {
@@ -161,14 +232,20 @@ case "${2:-}" in
         fi
       done
     fi
+    case "${OMNI_PARALLEL_STAGE_INIT:-1}" in 0|1) ;; *) echo 'OMNI_PARALLEL_STAGE_INIT must be 0 or 1' >&2; exit 2 ;; esac
     compose config --quiet
+    if ! head_running; then gpu_preflight; fi
     # Do not wait for head HTTP health: the head waits for stage registration.
     compose up -d --no-build --no-recreate head
-    start_stage asr 0
-    if [ "$JUDGED" = 1 ]; then start_stage judge 1; fi
-    start_stage llm "$OMNI_LLM_STAGE_ID"
-    start_stage talker "$OMNI_TALKER_STAGE_ID"
-    start_stage code2wav "$OMNI_CODEC_STAGE_ID"
+    if [ "${OMNI_PARALLEL_STAGE_INIT:-1}" = 1 ]; then
+      start_parallel
+    else
+      start_stage asr 0
+      if [ "$JUDGED" = 1 ]; then start_stage judge 1; fi
+      start_stage llm "$OMNI_LLM_STAGE_ID"
+      start_stage talker "$OMNI_TALKER_STAGE_ID"
+      start_stage code2wav "$OMNI_CODEC_STAGE_ID"
+    fi
     compose up -d --no-build --no-recreate --no-deps webui
     ;;
   restart)
