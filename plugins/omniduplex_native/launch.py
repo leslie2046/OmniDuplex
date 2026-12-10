@@ -19,6 +19,9 @@ def main():
         register()
     elif pipeline != "minicpmo_4_5":
         raise SystemExit("Unsupported unified profile: " + str(pipeline))
+    if "--headless" in sys.argv and os.environ.get("OMNI_HEADLESS_PHASE_LOCK") == "1":
+        from omniduplex_native.patch_headless_init import verify as verify_headless_init
+        verify_headless_init()
     from vllm_omni.entrypoints.cli.main import main as upstream_main
     upstream_main()
 

@@ -38,10 +38,20 @@ check_profile() {
     fi
   done
 }
+head_running() {
+  [ -n "$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter label=com.docker.compose.service=head)" ]
+}
+check_head_generation() {
+  if ! head_running && [ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT")" ]; then
+    echo 'Head is stopped but stage containers still exist. Run stop then start to reset the native deployment generation.' >&2
+    exit 2
+  fi
+}
 case "${2:-}" in
   config) compose config ;;
   start)
     check_profile
+    check_head_generation
     if [ "${OMNI_ALLOW_CONCURRENT:-0}" != 1 ]; then
       for p in omniduplex-unified omniduplex-v2 omniduplex-e2e omniduplex-pipecat; do
         if [ -n "$(docker ps -q --filter "label=com.docker.compose.project=$p")" ]; then
@@ -65,6 +75,9 @@ case "${2:-}" in
     if [ "$service" = head ]; then
       echo 'Native master owns deployment generation and stage sockets. Restarting head requires a coordinated stop/start; model retention across head restarts is not supported.' >&2
       exit 2
+    fi
+    if [ "$service" != webui ] && ! head_running; then
+      echo 'Head must be running before restarting a stage.' >&2; exit 2
     fi
     # Recreate only the target so a newly pulled fixed tag is actually used.
     # Do not run this while a conversation is active.

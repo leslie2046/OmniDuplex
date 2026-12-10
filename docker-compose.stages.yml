@@ -18,6 +18,7 @@ x-runtime: &runtime
     OMNI_TOOL_PARSER: "${OMNI_TOOL_PARSER:-}"
     OMNI_INCREMENTAL_TTS: "${OMNI_INCREMENTAL_TTS:-0}"
     OMNI_EXPERIMENTAL_CASCADE: "${OMNI_EXPERIMENTAL_CASCADE:-0}"
+    OMNI_HEADLESS_PHASE_LOCK: "1"
   volumes:
     - ${HF_CACHE:-./cache/huggingface}:/root/.cache/huggingface
     - ./deploy/native:/config:ro

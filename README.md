@@ -31,7 +31,7 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 
 | ID | 已有功能 | 实现进度 |
 | --- | --- | --- |
-| 0 | 原生全级联架构 | 独立普通/带 Judge 的 Cascade；9B 已启动验证。 |
+| 0 | 原生全级联架构 | 独立普通/带 Judge 的 Cascade；9B 单容器已启动验证。新增原生 Headless 分容器部署及单 Stage 重建命令（待 GPU 验收）。 |
 | 1 | 标准 Realtime 协议 | 原生 WebSocket 会话、音频、对话、响应及工具事件基础接入。 |
 | 2 | 增量 TTS（实验性） | 官方 PartialStageForward 和分句器、Talker 队列更新；默认关闭，注册工具时回退整段合成，GPU 验证待完成。 |
 | 4 | 打断与回复策略 | 可选原生 Response Judge、有限历史上下文、Overlap 和取消基础实现。 |
@@ -50,7 +50,7 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 
 | ID | 功能 | 剩余工作与验收标准 | 优先级 |
 | --- | --- | --- | --- |
-| 0 | 原生全级联 | 回归验证独立 Stage，确认运行路径无 AURA 专用依赖。 | P0 |
+| 0 | 原生全级联 | 回归验证独立 Stage、单 Stage 重注册、跨 Master 重启的权重保留，确认运行路径无 AURA 专用依赖。 | P0 |
 | 1 | 标准 Realtime | 使用 WebUI 和独立客户端验证标准会话、错误、取消及响应事件。 | P0 |
 | 2 | 增量 TTS | GPU 验证连续分句、终止标记和取消；长回答首音频早于 LLM 完成；工具会话增量合成。 | P1 |
 | 3 | Streaming ASR | 用户说话期间增量识别，通过原生事件输出 partial/final，处理修订，每轮只提交一次最终转写；不能以提交后整段识别冒充流式 ASR。 | P1 |
@@ -114,7 +114,7 @@ python3 scripts/native-smoke.py --wav sample-16k.wav --require-streaming-asr
 
 ### 首次切换
 
-镜像构建与推送沿用下方原生统一后端部署命令，不改变镜像标签。先停止原单容器部署，在 .env.unified 中确保 OMNI_EXPERIMENTAL_CASCADE=1，OMNI_IMAGE 指向所需镜像：
+首次使用解耦部署必须先重新构建/推送镜像（沿用下方原生统一后端命令，不改变标签）。新增 headless 初始化补丁仅打开上游已有的 SH/EX 阶段锁，共享 /tmp 防止同卡模型初始化期间互相干扰。先停止原单容器部署，在 .env.unified 中确保 OMNI_EXPERIMENTAL_CASCADE=1，OMNI_IMAGE 指向所需镜像：
 
 ```sh
 git pull origin main

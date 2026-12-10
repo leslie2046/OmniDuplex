@@ -94,7 +94,7 @@ sh scripts/stages.sh cascade_judge_9b restart llm
 sh scripts/stages.sh cascade_judge_9b logs llm
 ```
 
-The new script does not recreate other services on a targeted restart. Native Duplex re-registration and GPU memory usage still require integration validation. The head owns the deployment ID and transport endpoints: restarting it or changing head-owned topology/tokenizer/bridge configuration requires coordinated restart; preserving model weights across a head restart is not yet supported. WebUI updates remain bind-mounted. Do not run both deployments on the same GPU/ports.
+Rebuild the image first: the opt-in headless initialization patch enables upstream SH/EX device phase locks in a shared /tmp volume. The new script does not recreate other services on a targeted restart. Native Duplex re-registration and GPU memory usage still require integration validation. The head owns the deployment ID and transport endpoints: restarting it or changing head-owned topology/tokenizer/bridge configuration requires coordinated restart; preserving model weights across a head restart is not yet supported. WebUI updates remain bind-mounted. Do not run both deployments on the same GPU/ports.
 
 ## Native unified backend
 
