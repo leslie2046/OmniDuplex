@@ -6,7 +6,7 @@ from collections.abc import Mapping
 import numpy as np
 from vllm import SamplingParams
 from vllm.sampling_params import RequestOutputKind
-from omniduplex_native.prompt import load_tokenizer, native_prompt
+from omniduplex_native.prompt import load_tokenizer, native_prompt, llm_prompt_budget
 from vllm_omni.config.pipeline_registry import register_pipeline
 from vllm_omni.engine.duplex.config import DuplexCapabilities
 from vllm_omni.engine.duplex.contracts import DuplexAppendPlan, DuplexOutputAction, DuplexOutputDecision, ToolCallAbandonReason
@@ -161,10 +161,12 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         tools = runtime_config.get("tools", [])
         if len(exchanges) >= 5:
             tools = []
-        llm_params = sampling_params[self.llm]
-        budget = self.llm_context_limit - int(llm_params.max_tokens)
-        if budget <= 0:
-            raise DuplexRuntimeConfigError("LLM max_tokens exceeds context budget")
+        # The native plan_append argument is the selected entry-stage params;
+        # the complete per-stage snapshot is provided in session_config.
+        try:
+            budget = llm_prompt_budget(session_config, self.llm, self.llm_context_limit)
+        except ValueError as exc:
+            raise DuplexRuntimeConfigError(str(exc)) from exc
         info = {"instructions": runtime_config["instructions"], "cascade_history": history,
                 "cascade_prompt_budget": budget,
                 "cascade_tools": tools, **{key: runtime_config[key] for key in TTS_KEYS}}

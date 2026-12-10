@@ -41,3 +41,17 @@ def native_prompt(tokenizer, system, history, tools, exchanges=(), *, budget, th
         if len(turns) <= 1:
             raise ValueError("Current user turn, system prompt and tool context exceed LLM token budget")
         turns.pop(0)
+
+
+def llm_prompt_budget(session_config, llm_stage_id, context_limit):
+    """Use the full per-stage snapshot, not the entry-stage SamplingParams."""
+    stages = session_config.get("stage_sampling_params")
+    if not isinstance(stages, (list, tuple)) or not 0 <= llm_stage_id < len(stages):
+        raise ValueError("Missing native per-stage sampling parameters")
+    max_tokens = getattr(stages[llm_stage_id], "max_tokens", None)
+    if type(max_tokens) is not int or max_tokens <= 0:
+        raise ValueError("LLM max_tokens must be a positive integer")
+    budget = context_limit - max_tokens
+    if budget <= 0:
+        raise ValueError("LLM max_tokens exceeds context budget")
+    return budget

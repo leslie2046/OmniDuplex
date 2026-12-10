@@ -1,5 +1,6 @@
 import unittest
-from omniduplex_native.prompt import native_prompt
+from omniduplex_native.prompt import native_prompt, llm_prompt_budget
+from types import SimpleNamespace
 from omniduplex_native.text import speech_prefix
 
 class FakeTokenizer:
@@ -29,3 +30,21 @@ class NativePromptTests(unittest.TestCase):
         self.assertEqual(speech_prefix("hello<thi"), "hello")
         self.assertEqual(speech_prefix("<think>secret"), "")
         self.assertEqual(speech_prefix("hello<tool_ca"), "hello")
+
+
+class PromptBudgetTests(unittest.TestCase):
+    def test_judged_audio_uses_llm_not_asr_budget(self):
+        params = tuple(SimpleNamespace(max_tokens=n) for n in (256, 1, 512, 4096, 65536))
+        self.assertEqual(llm_prompt_budget({"stage_sampling_params": params}, 2, 4096), 3584)
+
+    def test_plain_cascade(self):
+        params = [SimpleNamespace(max_tokens=n) for n in (256, 1024, 4096, 65536)]
+        self.assertEqual(llm_prompt_budget({"stage_sampling_params": params}, 1, 8192), 7168)
+
+    def test_invalid_or_missing_snapshot(self):
+        with self.assertRaises(ValueError):
+            llm_prompt_budget({}, 2, 4096)
+        with self.assertRaises(ValueError):
+            llm_prompt_budget({"stage_sampling_params": SimpleNamespace(max_tokens=256)}, 2, 4096)
+        with self.assertRaises(ValueError):
+            llm_prompt_budget({"stage_sampling_params": [SimpleNamespace(max_tokens=4096)]}, 0, 4096)

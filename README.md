@@ -38,7 +38,7 @@ These are code paths present on `main`, including partially implemented features
 | 7 | Configurable LLM system prompt | Session system instructions and model-native chat template. |
 | 8 | Client tools and MCP | Browser function/MCP registry, discovery and invocation, FC/ReAct continuation code; Qwen JSON-tag adapter. |
 | 9 | Pluggable models and inference parameters | Deployment model selection and memory budgets; LLM tokenizer, temperature, max tokens, top-p and top-k. |
-| 10 | Multi-turn context and session management | Token-budget trimming of complete turns, system prompt and current tool exchanges. |
+| 10 | Multi-turn context and session management | Token-budget trimming of complete turns, system prompt and current tool exchanges; uses native per-stage sampling snapshot (native5 append regression fixed in source). |
 | 11 | Multimodal input and output controls | Text-turn path, microphone-optional text input and text-only output selection. |
 | 14 | Streaming audio playback and interruption synchronization | Codec DELTA projection and browser response audio queue. |
 
@@ -92,7 +92,7 @@ Build locally using the official base image and the script's pinned vLLM-Omni co
 
 ```sh
 IMAGE_REPOSITORY=omniduplex \
-IMAGE_TAG=0.34.0-native5 \
+IMAGE_TAG=0.34.0-native6 \
 sh scripts/unified.sh build
 ```
 
@@ -102,7 +102,7 @@ The build script also runs the native compatibility/import checks. These checks 
 
 ```sh
 IMAGE_REPOSITORY=60.171.108.62:6000/leslie2046/omniduplex \
-IMAGE_TAG=0.34.0-native5 \
+IMAGE_TAG=0.34.0-native6 \
 PUSH=1 \
 sh scripts/unified.sh build
 ```
@@ -117,7 +117,7 @@ docker tag 60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native4 omniduplex-ba
 OMNI_BASE_IMAGE=omniduplex-base:native4 \
 OMNI_SOURCE_COMMIT="" \
 IMAGE_REPOSITORY=60.171.108.62:6000/leslie2046/omniduplex \
-IMAGE_TAG=0.34.0-native5 \
+IMAGE_TAG=0.34.0-native6 \
 PUSH=1 \
 sh scripts/unified.sh build
 ```
@@ -129,12 +129,12 @@ The base image must already be present locally; pull it first if necessary. Use 
 Edit `.env.unified` on the GPU host. For a locally built image:
 
 ```dotenv
-OMNI_IMAGE=omniduplex:0.34.0-native5
+OMNI_IMAGE=omniduplex:0.34.0-native6
 OMNI_EXPERIMENTAL_CASCADE=1
 OMNI_INCREMENTAL_TTS=0
 ```
 
-For the private-registry image, use `OMNI_IMAGE=60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native5` instead and run:
+For the private-registry image, use `OMNI_IMAGE=60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native6` instead and run:
 
 ```sh
 sh scripts/unified.sh pull
