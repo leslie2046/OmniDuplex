@@ -1,4 +1,4 @@
-import {nativeHotPatch,nativeHistoryItems} from "./native-session.js?v=3";
+import {nativeHotPatch} from "./native-session.js?v=3";
 import {PcmJitterBuffer} from "./pcm-jitter-buffer.js?v=2";
 import {makeProfile,validateProfile,scrubToolConfig} from "./session-profiles.js?v=1";
 import { requiresVideoInput, videoFields } from "./audio-input.js";
@@ -24,7 +24,7 @@ const backend=()=>backends[backendKey];
 let heartbeat=null,nativeRefAudio=null,nativeVoiceLoad=0;
 const nativeClock=new NativeLatencyClock();
 let pending=[];
-let sessionCapabilities=null, sessionUpdateId=null, activeToolTimeout=null, hotUpdateId=null, hotUpdateTimer=null, initialHistory=[];
+let sessionCapabilities=null, sessionUpdateId=null, activeToolTimeout=null, hotUpdateId=null, hotUpdateTimer=null;
 const serverVadFields={
  serverVadSilence:"silence_duration_ms",
  serverVadThreshold:"threshold",
@@ -460,7 +460,7 @@ function receive(e){
    finishVision(id,e.response.status);
    return;
  }
- if(t==="session.created"){if(native()){sessionConfigured=true;sessionUpdateId=null;clearInterval(heartbeat);heartbeat=setInterval(()=>send({type:"session.heartbeat"},false),30000);}if(nativeCascade()&&toolCatalog.length&&sessionCapabilities&&(sessionCapabilities.tool_mode==="none"||(Number.isInteger(sessionCapabilities.max_tools)&&toolCatalog.length>sessionCapabilities.max_tools))){say("当前 Native Cascade 后端不支持已注册工具数量或协议，请更新官方镜像。");void disconnect();return;}if(nativeCascade()){for(const item of initialHistory)send({type:"conversation.item.create",item});initialHistory=[];}ready=true;$("status").textContent="Connected";syncControls();setPhase("listening");return;}
+ if(t==="session.created"){if(native()){sessionConfigured=true;sessionUpdateId=null;clearInterval(heartbeat);heartbeat=setInterval(()=>send({type:"session.heartbeat"},false),30000);}if(nativeCascade()&&toolCatalog.length&&sessionCapabilities&&(sessionCapabilities.tool_mode==="none"||(Number.isInteger(sessionCapabilities.max_tools)&&toolCatalog.length>sessionCapabilities.max_tools))){say("当前 Native Cascade 后端不支持已注册工具数量或协议，请更新官方镜像。");void disconnect();return;}ready=true;$("status").textContent="Connected";syncControls();setPhase("listening");return;}
  if(t==="input_audio_buffer.speech_started"){
    voicePending=true;lastVoiceAt=performance.now();
    if(visionAwait?.phase==="sent")visionAwait.contested=true;
@@ -552,11 +552,11 @@ function stopLocal(ids){
  nextPlay=Math.max(now,...[...sources].map(m=>m.start+m.duration));
  if(ready&&!playbackBusy())setPhase(responsePending?"thinking":"listening");
 }
-async function disconnect(){clearTimeout(hotUpdateTimer);hotUpdateTimer=null;hotUpdateId=null;initialHistory=[];clearInterval(heartbeat);heartbeat=null;callCollector.reset();nativeClock.reset();sessionCapabilities=null;sessionUpdateId=null;activeToolTimeout=null;sessionConfigured=false;if(textPending)failText("连接已断开");toolLoop.cancel();void registry.close();ready=false;visionAwait=null;visionResponses.clear();voicePending=false;sessionGeneration++;responseAudio.clear();duckPlayback();stopLocal();if(ws?.readyState===WebSocket.OPEN){send({type:"session.close"});ws.close();}else ws?.close();ws=null;mic?.getTracks().forEach(t=>t.stop());mic=null;closeCamera();node?.disconnect();if(ctx&&ctx.state!=="closed")await ctx.close();ctx=null;$("status").textContent="Disconnected";$("connect").disabled=false;setPhase("idle");syncCamera();syncControls();}
+async function disconnect(){clearTimeout(hotUpdateTimer);hotUpdateTimer=null;hotUpdateId=null;clearInterval(heartbeat);heartbeat=null;callCollector.reset();nativeClock.reset();sessionCapabilities=null;sessionUpdateId=null;activeToolTimeout=null;sessionConfigured=false;if(textPending)failText("连接已断开");toolLoop.cancel();void registry.close();ready=false;visionAwait=null;visionResponses.clear();voicePending=false;sessionGeneration++;responseAudio.clear();duckPlayback();stopLocal();if(ws?.readyState===WebSocket.OPEN){send({type:"session.close"});ws.close();}else ws?.close();ws=null;mic?.getTracks().forEach(t=>t.stop());mic=null;closeCamera();node?.disconnect();if(ctx&&ctx.state!=="closed")await ctx.close();ctx=null;$("status").textContent="Disconnected";$("connect").disabled=false;setPhase("idle");syncCamera();syncControls();}
 function readNativeCascadeSession(){
  const number=id=>$(id).value===""?null:$(id).valueAsNumber;
  return nativeCascadeSession({model:backend().model,instructions:$("nativePrompt").value,
- context:$("nativeBusinessContext").value,replyLanguage:$("nativeLanguage").value,
+ replyLanguage:$("nativeLanguage").value,
  speaker:$("speaker").value,language:$("language").value,instruct:$("ttsInstruct").value,
  outputMode:$("outputMode").value,temperature:number("nativeTemperature"),maxTokens:number("nativeMaxTokens"),
  topP:number("nativeTopP"),topK:number("nativeTopK"),tools:toolCatalog,toolTimeout:activeToolTimeout,
@@ -637,7 +637,7 @@ async function connect(){
    socket.onopen=()=>{
      
      sessionUpdateId="session_"+crypto.randomUUID();
-     if(nativeCascade()){try{initialHistory=nativeHistoryItems($("nativeHistory").value,()=> "item_"+crypto.randomUUID().replaceAll("-",""));send({type:"session.update",event_id:sessionUpdateId,session:readNativeCascadeSession()});}catch(err){say(err.message);void disconnect();}return;}
+     if(nativeCascade()){try{send({type:"session.update",event_id:sessionUpdateId,session:readNativeCascadeSession()});}catch(err){say(err.message);void disconnect();}return;}
      if(native()){send({type:"session.update",event_id:sessionUpdateId,session:nativeSession({language:$("nativeLanguage").value,instructions:$("nativePrompt").value,refAudio:nativeRefAudio})});return;}
      const instructions=sessionPrompt();
      if(cascade()){let sampling;try{sampling={...cascadeSamplingSettings(),cascade_judge_config:judgeSettings(),...contextSettings(),...(activeToolTimeout!==null?{cascade_tool_timeout_s:activeToolTimeout}:{})};}catch(err){say(err.message);disconnect();return;}send({type:"session.update",event_id:sessionUpdateId,session:{model:backend().model,instructions,modalities:$("outputMode").value==="text"?["text"]:["audio","text"],tools:toolCatalog,extra_body:{...sampling,cascade_llm_model:$("cascadeLlm").value.trim(),cascade_llm_base_url:$("cascadeLlmBaseUrl").value.trim(),cascade_llm_api_key:$("cascadeLlmApiKey").value.trim(),smart_turn_enabled:$("cascadeSmart").checked,response_judge_enabled:$("cascadeJudge").checked,interruption_mode:$("cascadeInterruption").value,tts_speaker:$("speaker").value,tts_language:$("language").value,tts_instruct:$("ttsInstruct").value.trim()}}});return;}
@@ -793,7 +793,7 @@ chatMenu.addEventListener("keydown",event=>{
  chatMenuTrigger.focus();
 });
 $("clear").onclick=()=>{chatReset(true);chatMenu.open=false;chatMenuTrigger.focus();};
-$("nativeResetSession").onclick=async()=>{await disconnect();chatReset(true);$("nativeHistory").value="";await connect();};
+$("nativeResetSession").onclick=async()=>{await disconnect();chatReset(true);await connect();};
 $("nativeApply").onclick=applyNativeSettings;
 $("theme").onclick=()=>{const t=document.documentElement.dataset.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=t;preference("theme",t);};
 document.documentElement.dataset.theme=preference("theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");
@@ -1108,8 +1108,8 @@ function syncBackendControls(){
  for(const el of document.querySelectorAll("[data-native-only]"))el.hidden=!native();
  for(const el of document.querySelectorAll("[data-cascade-only]"))el.hidden=!cascade()&&!(nativeCascade()&&el.hasAttribute("data-native-cascade-compatible"));
  for(const el of document.querySelectorAll("[data-native-cascade-only]"))el.hidden=!nativeCascade();
- for(const id of ["nativeTemperature","nativeMaxTokens","nativeTopP","nativeTopK","nativeBusinessContext"])$(id).disabled=Boolean(hotUpdateId);
- for(const id of ["nativeHistory","nativeOverlap","nativeEagerness"])$(id).disabled=active;
+ for(const id of ["nativeTemperature","nativeMaxTokens","nativeTopP","nativeTopK"])$(id).disabled=Boolean(hotUpdateId);
+ for(const id of ["nativeOverlap","nativeEagerness"])$(id).disabled=active;
  if(nativeCascade())for(const id of ["speaker","language","ttsStyle","ttsInstruct","ttsReset","outputMode"])$(id).disabled=Boolean(hotUpdateId);
  $("nativeApply").disabled=!nativeCascade()||!ready||!sessionConfigured||Boolean(hotUpdateId);
  for(const el of document.querySelectorAll("[data-tool-mode]"))el.hidden=!(cascade()||nativeCascade());

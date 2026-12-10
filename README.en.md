@@ -40,7 +40,7 @@ These are code paths present on `main`, including partially implemented features
 | 7 | Configurable LLM system prompt | Session instructions, model-native template, business context and idle update requests. |
 | 8 | Client tools and MCP | Browser function/MCP registry, discovery and invocation, FC/ReAct continuation code; official vLLM ToolParserManager with Qwen3 JSON / Qwen3.5 XML selection; end-to-end validation pending. |
 | 9 | Pluggable models and inference parameters | Deployment model selection and memory budgets; LLM tokenizer, temperature, max tokens, top-p and top-k. |
-| 10 | Multi-turn context and session management | Token-budget trimming, native initial history injection, business context, reset and current tool exchanges; uses native per-stage sampling snapshot (native5 append regression fixed in source). |
+| 10 | Multi-turn context and session management | Token-budget trimming, native history injection and business context helpers (not exposed in WebUI), reset and current tool exchanges; uses native per-stage sampling snapshot (native5 append regression fixed in source). |
 | 11 | Multimodal input and output controls | Text-turn path, microphone-optional input, text/audio/combined output selection and native update requests. |
 | 14 | Streaming audio playback and interruption synchronization | Codec DELTA projection, ordered response audio queue, native cascade adaptive startup/rebuffering and cancellation/error discard; browser validation pending. |
 
@@ -190,6 +190,8 @@ Set the flag back to `0` and restart to return to whole-text synthesis. The defa
 The official parser is selected for Qwen3 JSON and Qwen3.5 XML. Set OMNI_TOOL_PARSER in .env.unified to an upstream registered name for an explicit override. Other model families require a compatible parser configuration. Completed calls are parsed at LLM completion; incremental tool arguments and sentence TTS in tool-enabled turns remain pending.
 
 ### 6. Update and roll back
+
+After pushing and pulling the fixed tag, recreate the container and run `sh scripts/unified.sh verify` to check the installed Runtime in the running container. Cascade startup also checks listen-only compatibility. Images carry the Git revision label. The WebUI no longer exposes initial history or business context JSON fields; underlying protocol helpers remain.
 
 Pull the latest repository code and rebuild using the same fixed `0.34.0-native` tag. For registry deployments, push from the build machine and pull on the GPU host before restarting. Keep `OMNI_IMAGE` unchanged.
 

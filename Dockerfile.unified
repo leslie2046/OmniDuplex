@@ -5,7 +5,9 @@ FROM ${OMNI_BASE_IMAGE}
 ARG OMNI_SOURCE_COMMIT=01f5a2e29a4b5ee3717a152122e33ae645950a97
 ARG OMNI_WHEEL_FILE=
 ARG OMNI_PACKAGE_SOURCE=online
-LABEL org.opencontainers.image.base.name="${OMNI_BASE_IMAGE}" \
+ARG OMNI_BUILD_REVISION=unknown
+LABEL org.opencontainers.image.revision="${OMNI_BUILD_REVISION}" \
+      org.opencontainers.image.base.name="${OMNI_BASE_IMAGE}" \
       io.omniduplex.vllm-omni.commit="${OMNI_SOURCE_COMMIT}" \
       io.omniduplex.vllm-omni.package-source="${OMNI_PACKAGE_SOURCE}"
 WORKDIR /opt/omniduplex

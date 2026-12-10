@@ -29,7 +29,8 @@ case "${1:-}" in
     elif [ -z "$OMNI_SOURCE_COMMIT" ]; then
       OMNI_PACKAGE_SOURCE=base
     fi
-    DOCKER_BUILDKIT=1 docker build -f Dockerfile.unified --build-arg "OMNI_BASE_IMAGE=$OMNI_BASE_IMAGE" --build-arg "OMNI_SOURCE_COMMIT=$OMNI_SOURCE_COMMIT" --build-arg "OMNI_WHEEL_FILE=$OMNI_WHEEL_FILE" --build-arg "OMNI_PACKAGE_SOURCE=$OMNI_PACKAGE_SOURCE" -t "$IMAGE_REPOSITORY:$IMAGE_TAG" .
+    BUILD_REVISION=$(git rev-parse HEAD 2>/dev/null || printf unknown)
+    DOCKER_BUILDKIT=1 docker build --build-arg "OMNI_BUILD_REVISION=$BUILD_REVISION" -f Dockerfile.unified --build-arg "OMNI_BASE_IMAGE=$OMNI_BASE_IMAGE" --build-arg "OMNI_SOURCE_COMMIT=$OMNI_SOURCE_COMMIT" --build-arg "OMNI_WHEEL_FILE=$OMNI_WHEEL_FILE" --build-arg "OMNI_PACKAGE_SOURCE=$OMNI_PACKAGE_SOURCE" -t "$IMAGE_REPOSITORY:$IMAGE_TAG" .
     docker run --rm --entrypoint python "$IMAGE_REPOSITORY:$IMAGE_TAG" -m omniduplex_native.check
     [ "${PUSH:-0}" != 1 ] || docker push "$IMAGE_REPOSITORY:$IMAGE_TAG"
     ;;
@@ -50,12 +51,13 @@ case "${1:-}" in
       done
     fi
     compose config --quiet
-    compose up -d --no-build
+    compose up -d --no-build --force-recreate
     ;;
   check) compose run --rm --no-deps --entrypoint python omni -m omniduplex_native.check ;;
+  verify) compose exec -T omni python - < plugins/omniduplex_native/verify_listen_only.py ;;
   pull) compose pull ;;
   stop) compose down ;;
   ps) compose ps ;;
   logs) compose logs -f omni ;;
-  *) echo 'Usage: sh scripts/unified.sh {build|pull|start minicpmo|start cascade|start cascade_judge|start cascade_judge_9b|stop|ps|logs}'; exit 2 ;;
+  *) echo 'Usage: sh scripts/unified.sh {build|pull|start minicpmo|start cascade|start cascade_judge|start cascade_judge_9b|stop|ps|logs|verify}'; exit 2 ;;
 esac

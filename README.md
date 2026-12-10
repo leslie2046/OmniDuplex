@@ -40,7 +40,7 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 | 7 | LLM 系统提示词 | 会话 instructions、原生 Chat Template、空闲热更新请求及业务上下文。 |
 | 8 | 客户端 Tools / MCP | 浏览器工具注册、发现与执行、FC/ReAct 续接代码；已接入官方 vLLM ToolParserManager：Qwen3 JSON / Qwen3.5 XML；端到端验证待完成。 |
 | 9 | 模型与推理参数 | 部署模型、显存预算、LLM Tokenizer、Temperature、Max Tokens、Top P、Top K。 |
-| 10 | 多轮上下文 | Token 预算、完整轮次裁剪、系统提示词、初始历史原生注入、业务上下文、会话重置和当前工具事务；已修正 native5 的采样参数索引异常。 |
+| 10 | 多轮上下文 | Token 预算、完整轮次裁剪、系统提示词、原生协议历史注入与业务上下文辅助接口（不在 WebUI 展示）、会话重置和当前工具事务；已修正 native5 的采样参数索引异常。 |
 | 11 | 多模态控制 | 文本轮次、无需麦克风的文本输入、文本/音频/组合输出选择及原生热更新请求。 |
 | 14 | 流式播放与打断 | Codec DELTA 投影、按响应排序的音频队列；Native Cascade 已接入自适应首播/欠载缓冲，取消或异常响应丢弃残留音频。浏览器实测待完成。 |
 
@@ -68,7 +68,7 @@ P0：架构与协议基础；P1：实时交互；P2：客户端配置与扩展�
 
 ### 会话设置
 
-Native Cascade 设置页支持原生会话热更新请求、初始历史（通过 conversation.item.create）、业务上下文（通过 instructions）、原生 Semantic VAD 灵敏度及语音打断策略，以及重置服务端会话。构建时对固定上游版本应用最小 listen_only 兼容补丁（turn_detection.py、session/runner.py），支持 semantic_vad + interrupt_response=false + overlap_policy=listen_only。原生 Smart Turn 继续自动提交；播放期间的语音保留，待当前播报完成和最终 playback.ack 后处理。手动取消仍可用。该实现不是未经修改的官方 Runtime，尚待真实 GPU 回归。更新此功能必须重建后端镜像。热更新只发送可更新字段；模型、轮次检测配置和初始历史修改仍需重新连接。服务端确认后提示成功，尚需真实 GPU/浏览器回归。Streaming ASR 仍待原生增量音频模型接口，不将提交后转写标记为已实现。
+Native Cascade 设置页支持原生会话热更新请求、原生 Semantic VAD 灵敏度及语音打断策略，以及重置服务端会话。构建时对固定上游版本应用最小 listen_only 兼容补丁（turn_detection.py、session/runner.py），支持 semantic_vad + interrupt_response=false + overlap_policy=listen_only。原生 Smart Turn 继续自动提交；播放期间的语音保留，待当前播报完成和最终 playback.ack 后处理。手动取消仍可用。该实现不是未经修改的官方 Runtime，尚待真实 GPU 回归。更新此功能必须重建后端镜像。WebUI 不再展示业务上下文与初始历史 JSON 输入框；保留底层协议能力。热更新只发送可更新字段；模型和轮次检测配置修改仍需重新连接。服务端确认后提示成功，尚需真实 GPU/浏览器回归。Streaming ASR 仍待原生增量音频模型接口，不将提交后转写标记为已实现。
 
 ### 自动化验收
 
@@ -214,6 +214,8 @@ sh scripts/unified.sh logs
 默认根据 Qwen3 / Qwen3.5 模型选择官方解析器；可在 .env.unified 通过 OMNI_TOOL_PARSER 指定上游注册名称（例如 qwen3_json、qwen3_xml）。其他模型需显式配置兼容解析器。当前完整工具调用在 LLM 结束时解析，尚未实现工具参数增量输出；工具轮次仍回退整段 TTS。
 
 ### 6. 更新与回退
+
+固定标签不代表镜像内容相同。构建并推送后，部署端确认 `.env.unified` 的 `OMNI_IMAGE` 指向正确仓库，拉取并重建容器，然后执行 `sh scripts/unified.sh verify`。此命令从当前仓库向运行中的容器注入检查脚本，直接验证实际安装的 `listen_only` 协议及播放 ACK 补丁，即使容器镜像较旧也能检查。启动时亦会验证补丁，构建镜像记录 Git SHA 标签。
 
 使用固定镜像标签；部署端先拉取新镜像（私有仓库部署），停止后重新创建容器，避免沿用旧镜像。
 

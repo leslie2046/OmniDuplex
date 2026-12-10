@@ -13,6 +13,8 @@ def main():
     if pipeline in ("omniduplex_cascade", "omniduplex_cascade_judged"):
         if os.environ.get("OMNI_EXPERIMENTAL_CASCADE") != "1":
             raise SystemExit("Cascade is experimental; set OMNI_EXPERIMENTAL_CASCADE=1 for integration testing")
+        from omniduplex_native.verify_listen_only import verify
+        verify()
         from omniduplex_native.cascade import register
         register()
     elif pipeline != "minicpmo_4_5":

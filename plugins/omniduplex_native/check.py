@@ -37,6 +37,8 @@ def main():
             assert config.interrupt_response is interrupt
     assert validate_realtime_turn_detection({"overlap_policy": "barge_in_on_speech",
         "turn_detection": {"type": "semantic_vad", "interrupt_response": False}}) is not None
+    from omniduplex_native.verify_listen_only import verify
+    verify()
     print("Native pipeline / Judge / function-call / listen_only checks passed")
 if __name__ == "__main__":
     main()
