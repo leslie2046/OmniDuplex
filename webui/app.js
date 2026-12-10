@@ -304,7 +304,6 @@ function renderTurnLatency(turn){
  firstAudio.textContent=format(audioAt);
  if(turn.latency.nativeCascade){
    const l=turn.latency;
-   const stats=[...(l.playbackStats?.values()||[])],first=stats.find(s=>s.initial_buffer_ms!==null);
    const ms=v=>Number.isFinite(v)?Math.round(v)+" ms":"—";
    const fromEnd=at=>{const v=elapsed(turn.typed?l.startedAt:l.speechEndAt,at);return v===null?"—":(turn.typed?"":"≈")+ms(v);};
    l.e2eText.textContent=fromEnd(textAt);l.e2eAudio.textContent=fromEnd(audioAt);
@@ -328,7 +327,6 @@ function renderTurnLatency(turn){
          "serving_time_to_first_output_ms / stage_gen_time_ms；上游可能累计多个分段，不代表本 Stage 独占推理时间。"));
      }
    }
-   const playedMs=[...(l.playedByResponse?.values()||[])].reduce((sum,v)=>sum+v,0);
    const rawOpen=l.timingBody.querySelector(".wf-raw")?.open??false;
    const rawDetails=chatNode("details","wf-raw");rawDetails.open=rawOpen;
    rawDetails.append(chatNode("summary","","原始性能指标"));
@@ -341,11 +339,7 @@ function renderTurnLatency(turn){
      ...(stageRows.length?stageRows:[metricRow("暂无服务端指标")]),
      metricRow("预计 E2E 首播： "+fromEnd(l.playAt),"Web Audio 调度时间估算，非扬声器实际出声。"),
      metricRow("预计首播（ASR 后）： "+format(l.playAt)),
-     metricRow("首音频至最后音频包： "+ms(audioSpan),"客户端接收跨度；未完成回复仅为当前观测值。"),
-     metricRow("已接收 PCM 音频： "+(audioMs?ms(audioMs):"—")+" · "+(l.audioPackets||0)+" 包","按 PCM16 单声道字节数及采样率计算；去除同 event_id 重复事件，不假定内容相同的包是重复包。"),
-     metricRow("已播放音频（调度估算）： "+ms(playedMs),"完整播放缓冲与打断时已播放部分之和，不代表硬件出声实测。"),
      metricRow("音频接收跨度 / 音频时长（非 TTS RTF）： "+(audioMs&&audioSpan!==null&&l.completedAudio&&(l.audioPackets||0)>1?(audioSpan/audioMs).toFixed(3):"—"),"仅完整响应且至少两包时显示，非模型 RTF。"),
-     ...(first?[metricRow("首播前缓冲音频量： "+ms(first.initial_buffer_ms)+" · 缓冲等待 "+ms(first.initial_wait_ms),"缓冲量是音频时长；等待为进入播放队列至开始调度的墙钟间隔。"),metricRow("欠载： "+stats.reduce((n,s)=>n+s.underrun_count,0)+" 次 · "+ms(stats.reduce((n,s)=>n+s.underrun_ms,0)))]:[]),
      );
    rawDetails.append(rawBody);
    l.timingBody.replaceChildren(renderClientTimeline(l,turn.typed),...renderStageTimelines(l),rawDetails);
