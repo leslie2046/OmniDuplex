@@ -343,3 +343,13 @@ body:has(#chatPage:not([hidden])) { overflow: hidden; }
 /* Actual configuration keys are secondary to human-readable labels. */
 .setting-param-name{font-size:.82em;font-weight:400;opacity:.72;overflow-wrap:anywhere;cursor:help}
 #settingsPage label[title] .setting-param-name{text-decoration:underline dotted;text-underline-offset:3px}
+
+/* Client waterfall: one shared relative axis; intervals are not cumulative bars. */
+.client-waterfall{margin:8px 0 12px;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);white-space:normal;font-size:12px;min-width:0}
+.wf-heading{font-weight:700;color:var(--ink);font-size:13px}.wf-caption{font-size:11px;color:var(--muted);margin:5px 0 8px}
+.wf-row{display:grid;grid-template-columns:minmax(100px,140px) minmax(80px,1fr) 72px;gap:8px;align-items:center;margin:7px 0;font-variant-numeric:tabular-nums}
+.wf-axis{font-size:10px;color:var(--muted);margin:12px 0 6px}.wf-ticks{display:flex;justify-content:space-between;gap:0;min-width:0}.wf-ticks span{transform:translateX(-50%)}.wf-ticks span:first-child{transform:none}.wf-ticks span:last-child{transform:none}
+.wf-track{height:17px;position:relative;background:repeating-linear-gradient(to right,var(--line) 0,var(--line) 1px,transparent 1px,transparent 25%);border-right:1px solid var(--line);border-radius:2px}
+.wf-bar{position:absolute;top:3px;height:11px;min-width:2px;border-radius:3px;background:#64748b}.wf-asr{background:#397cce}.wf-text{background:#27875d}.wf-audio{background:#c47b25}.wf-play{background:#64748b}.wf-receive{background:#168c91}.wf-wait{background:#8894a5}.wf-missing{display:block;color:var(--muted);font-size:10px;line-height:17px;padding-left:5px}.wf-value{text-align:right;white-space:nowrap;color:var(--ink)}.wf-label{overflow-wrap:anywhere;color:var(--ink)}
+.wf-raw>summary{cursor:pointer;color:var(--muted);font-size:12px}.wf-raw-body{margin-top:8px}
+@media(max-width:500px){.client-waterfall{padding:8px}.wf-row{grid-template-columns:minmax(76px,100px) minmax(60px,1fr) 60px;gap:5px;font-size:11px}.wf-axis{font-size:9px}}

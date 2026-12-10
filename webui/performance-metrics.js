@@ -28,3 +28,28 @@ export function timelinePoints(l,typed=false){
    ["首文本",l.textAt],["首音频包",l.audioAt],["预计首播",l.playAt],["最后音频包",l.lastAudioAt]
  ].filter(([name,at],i)=>Number.isFinite(at)&&at>=origin&&!(i===2&&!typed&&origin===l.startedAt&&!Number.isFinite(l.speechEndAt))).map(([name,at])=>({name,ms:at-origin})).sort((a,b)=>a.ms-b.ms);
 }
+
+/** Client-clock intervals only. Missing or reversed endpoints are not fabricated. */
+export function clientWaterfall(l,typed=false){
+ const speech=!typed&&Number.isFinite(l.speechEndAt);
+ const endpoint=!typed&&Number.isFinite(l.endpointAt);
+ const origin=typed?l.startedAt:speech?l.speechEndAt:endpoint?l.endpointAt:l.startedAt;
+ const originLabel=typed?"文字提交":speech?"发声结束（估算）":endpoint?"轮次结束事件":"ASR 完成事件";
+ const valid=at=>Number.isFinite(origin)&&Number.isFinite(at)&&at>=origin;
+ const rows=[];
+ const interval=(name,a,b,kind,estimated=false)=>{
+   const ok=valid(a)&&valid(b)&&b>=a;
+   rows.push({name,kind,estimated,start:ok?a-origin:null,end:ok?b-origin:null});
+ };
+ if(!typed){
+   interval("轮次检测等待",l.speechEndAt,l.endpointAt,"wait",true);
+   interval("轮次结束 → ASR",l.endpointAt,l.startedAt,"asr");
+ }
+ interval(typed?"提交 → 首文本":"ASR → 首文本",l.startedAt,l.textAt,"text");
+ interval(typed?"提交 → 首音频":"ASR → 首音频",l.startedAt,l.audioAt,"audio");
+ interval("首音频 → 预计首播",l.audioAt,l.playAt,"play",true);
+ interval("首音频 → 末包",l.audioAt,l.lastAudioAt,"receive");
+ const max=Math.max(1,...rows.map(r=>r.end??0));
+ const step=Math.max(50,Math.ceil(max/4/50)*50);
+ return {originLabel,estimatedOrigin:speech,available:Number.isFinite(origin),rows,scale:step*4,step};
+}
