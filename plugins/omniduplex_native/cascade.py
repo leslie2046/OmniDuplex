@@ -1,6 +1,7 @@
 """Independent turn-commit Cascade using the framework-owned Duplex contracts."""
 import base64
 import json
+import os
 from collections.abc import Mapping
 import numpy as np
 from vllm import SamplingParams
@@ -15,6 +16,7 @@ from omniduplex_native.topology import build_pipeline
 from omniduplex_native.pcm import CommitBuffer
 from omniduplex_native.text import DEFAULT_PROMPT, clean_asr, output_text, render_prompt, speech_prefix
 from omniduplex_native.projection import CascadeDataPlane
+from omniduplex_native.sentence_stream import plan_sentence_forward
 
 TTS_KEYS = ("tts_speaker", "tts_language", "tts_instruct")
 PRIVATE = frozenset({"cascade_batch", "cascade_results", "cascade_exchanges"})
@@ -37,6 +39,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         self.llm_tokenizer = None
         self.llm_context_limit = None
         self.codec = 3
+        self.incremental_tts = False
         self.data_plane = CascadeDataPlane(encode_audio)
 
     def configure_pipeline(self, pipeline_config):
@@ -56,6 +59,22 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         self.llm_context_limit = stage.scheduler_config.max_model_len
         if not self.llm_context_limit or self.llm_context_limit < 1:
             raise DuplexRuntimeConfigError("Cascade requires an explicit positive LLM max_model_len")
+
+    def configure_async_chunk(self, *, enabled):
+        self.incremental_tts = bool(enabled and os.environ.get("OMNI_INCREMENTAL_TTS") == "1")
+
+    def resumable_downstream_stage_ids(self, *, stage_count):
+        return frozenset(i for i in (self.llm + 1, self.codec) if i < stage_count) if self.incremental_tts else frozenset()
+
+    def plan_partial_stage_output(self, orchestrator, stage_id, replica_id, output, req_state):
+        if not self.incremental_tts:
+            return None
+        state = self.data_plane.requests.get(req_state.request_id)
+        # Until the native parser is integrated, keep tool-enabled turns on
+        # the whole-text path (never speak a partially generated tool call).
+        if state is None or "audio" not in state.modalities or state.tools:
+            return None
+        return plan_sentence_forward(stage_id, output, req_state, llm=self.llm)
 
     def create_session_state(self):
         return DefaultDuplexModelSessionState(audio_buffer=CommitBuffer())
@@ -79,7 +98,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         for i, params in enumerate(defaults):
             if isinstance(params, SamplingParams):
                 params = params.clone()
-                params.output_kind = (RequestOutputKind.DELTA if i == self.codec else
+                params.output_kind = (RequestOutputKind.DELTA if i == self.codec or (self.incremental_tts and i == self.llm + 1) else
                                       RequestOutputKind.CUMULATIVE if i == self.llm else RequestOutputKind.FINAL_ONLY)
                 if i == self.llm:
                     params.skip_special_tokens = False
