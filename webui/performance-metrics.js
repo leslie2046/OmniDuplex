@@ -53,3 +53,41 @@ export function clientWaterfall(l,typed=false){
  const step=Math.max(50,Math.ceil(max/4/50)*50);
  return {originLabel,estimatedOrigin:speech,available:Number.isFinite(origin),rows,scale:step*4,step};
 }
+
+function waterfallScale(values){
+ const max=Math.max(1,...values.filter(Number.isFinite));
+ const magnitude=10**Math.floor(Math.log10(max/4));
+ const step=([1,2,2.5,5,10].find(n=>n*magnitude>=max/4)??10)*magnitude;
+ return {step,scale:step*4};
+}
+// Latency definitions match the headline metrics, not playback scheduling.
+export function latencyWaterfall(l,typed=false){
+ const speech=Number.isFinite(l.speechEndAt)&&!typed;
+ const origin=typed?l.startedAt:speech?l.speechEndAt:l.startedAt;
+ const rows=[];
+ function add(name,a,b,kind,estimated){
+   const ok=[origin,a,b].every(Number.isFinite)&&a>=origin&&b>=a;
+   rows.push({name,kind,estimated,start:ok?a-origin:null,end:ok?b-origin:null});
+ }
+ add("TTFT",l.startedAt,l.textAt,"text",l.source==="rms");
+ add("TTFA",l.startedAt,l.audioAt,"audio",l.source==="rms");
+ add("E2E-TTFT",typed?l.startedAt:l.speechEndAt,l.textAt,"text",!typed);
+ add("E2E-TTFA",typed?l.startedAt:l.speechEndAt,l.audioAt,"audio",!typed);
+ return {rows,available:Number.isFinite(origin),originLabel:typed?"文字提交":speech?"发声结束（估算）":"ASR 完成事件（E2E 缺失）",...waterfallScale(rows.map(r=>r.end))};
+}
+// Each response owns its server request axis. Never splice upstream cumulative
+// metrics into observed timestamps, and never infer missing boundaries.
+export function stageWaterfall(metrics,judge){
+ const names=judge===false?["ASR","LLM","TTS Talker","Code2Wav"]:["ASR","Response Judge","LLM","TTS Talker","Code2Wav"];
+ const kinds=judge===false?["asr","text","audio","receive"]:["asr","judge","text","audio","receive"];
+ const ids=Object.keys({...Object.fromEntries(names.map((_,i)=>[i,{}])),...metrics}).sort((a,b)=>Number(a)-Number(b));
+ const rows=ids.map(id=>{
+   const raw=metrics[id]?.raw||{};
+   const value=k=>Number.isFinite(raw[k])&&raw[k]>=0?raw[k]:null;
+   const submit=value("omni_observed_submit_ms"),first=value("omni_observed_first_ms"),last=value("omni_observed_last_ms"),finish=value("omni_observed_finish_ms");
+   const valid=submit!==null&&first!==null&&first>=submit;
+   const end=valid?(finish!==null&&finish>=first?finish:last!==null&&last>=first?last:null):null;
+   return {name:judge===undefined?"Stage "+id:names[Number(id)]||"Stage "+id,kind:judge===undefined?"wait":kinds[Number(id)]||"wait",submit,first,last,finish,start:valid?submit:null,end,observedEnd:end!==null,complete:valid&&finish!==null&&finish>=first};
+ });
+ return {rows,...waterfallScale(rows.flatMap(r=>[r.start,r.first,r.end]))};
+}

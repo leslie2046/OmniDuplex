@@ -10,7 +10,7 @@ import {visionEligible} from "./vision-gate.js?v=2";
 import {ToolLoop} from "./tool-loop.js?v=round3";
 import {FunctionCallCollector} from "./function-calls.js?v=1";
 import {ClientRegistry} from "./client-tools.js?v=proxy2";
-import {mergeStageObservations,pcmDurationMs,clientWaterfall} from "./performance-metrics.js?v=2";
+import {mergeStageObservations,pcmDurationMs,clientWaterfall,latencyWaterfall,stageWaterfall} from "./performance-metrics.js?v=3";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map(), playbackAck=new Map();
 import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession} from "./backend-adapter.js?v=native30";
@@ -251,34 +251,51 @@ function chatNewTurn(e={},visual=false,receivedAt=performance.now()){
 function metricRow(text,help){
  const row=chatNode("div","",text);if(help)row.title=help;return row;
 }
-function renderClientTimeline(l,typed){
- const chart=clientWaterfall(l,typed);
+function renderWaterfall(chart,title,caption,{stage=false}={}){
  const panel=chatNode("section","client-waterfall");
- const heading=chatNode("div","wf-heading","客户端端到端瀑布图");
- panel.append(heading,chatNode("div","wf-caption","零点："+(chart.available?chart.originLabel:"暂无有效时间点")+" · 单位 ms · 同一客户端时钟"));
- if(!chart.available)return panel;
+ panel.append(chatNode("div","wf-heading",title),chatNode("div","wf-caption",caption));
  const axis=chatNode("div","wf-row wf-axis");
  const ticks=chatNode("div","wf-ticks");
- for(let i=0;i<=4;i++)ticks.append(chatNode("span","",String(i*chart.step)));
- axis.append(chatNode("span","","事件区间"),ticks,chatNode("span","","耗时"));panel.append(axis);
+ for(let i=0;i<=4;i++)ticks.append(chatNode("span","",String(Math.round(i*chart.step))));
+ axis.append(chatNode("span","",stage?"模型阶段":"事件区间"),ticks,chatNode("span","","耗时"));panel.append(axis);
  for(const r of chart.rows){
    const row=chatNode("div","wf-row");
    const track=chatNode("div","wf-track");
    const known=r.start!==null&&r.end!==null;
    const duration=known?Math.round(r.end-r.start):null;
-   const value=known?(r.estimated?"≈":"")+duration+" ms":"—";
-   const label=known?r.name+"："+Math.round(r.start)+" → "+Math.round(r.end)+" ms；区间 "+value:r.name+"：尚无有效事件区间";
+   const value=known?(r.estimated?"≈":stage&&!r.complete?"≥":"")+duration+" ms":"—";
+   const label=stage?r.name+"：提交 "+(r.submit??"—")+" · 首输出 "+(r.first??"—")+" · 末输出 "+(r.last??"—")+" · 完成 "+(r.finish??"—")+" ms；提交至完成包含等待":known?r.name+"："+Math.round(r.start)+" → "+Math.round(r.end)+" ms；区间 "+value:r.name+"：尚无有效事件区间";
    row.title=label;row.setAttribute("aria-label",label);
-   if(known){
-     const bar=chatNode("span","wf-bar wf-"+r.kind);
-     bar.style.left=r.start/chart.scale*100+"%";
-     bar.style.width=(r.end-r.start)/chart.scale*100+"%";
-     track.append(bar);
-   }else track.append(chatNode("span","wf-missing","未采集"));
+   const bar=(from,to,cls)=>{
+     if(!Number.isFinite(from)||!Number.isFinite(to)||to<from)return;
+     const b=chatNode("span","wf-bar wf-"+r.kind+" "+cls);
+     b.style.left=from/chart.scale*100+"%";b.style.width=(to-from)/chart.scale*100+"%";track.append(b);
+   };
+   if(stage&&r.start!==null){
+     bar(r.start,r.first,"wf-before-first");
+     if(known)bar(r.first,r.end,"");
+     const point=chatNode("span","wf-first-point");point.style.left=r.first/chart.scale*100+"%";track.append(point);
+   }else if(known)bar(r.start,r.end,"");
+   else track.append(chatNode("span","wf-missing","未采集"));
    row.append(chatNode("span","wf-label",r.name),track,chatNode("span","wf-value",value));panel.append(row);
  }
- const summary=chatNode("div","wf-caption","区间可重叠，不应相加；预计首播是 Web Audio 调度估算，非扬声器实测。");
- panel.append(summary);return panel;
+ return panel;
+}
+function renderClientTimeline(l,typed){
+ const chart=latencyWaterfall(l,typed);
+ const panel=renderWaterfall(chart,"首包延迟（TTFT / TTFA）","零点："+(chart.available?chart.originLabel:"暂无有效时间点")+" · 客户端时钟 · ms");
+ panel.append(chatNode("div","wf-caption","TTFT / TTFA 从 ASR 完成（或文字提交）起算；E2E 从估算发声结束起算。TTFA 是音频包到达，不是播放时间。"));
+ return panel;
+}
+function renderStageTimelines(l){
+ const snapshots=l.nativeStageMetrics||new Map();
+ const entries=snapshots.size?[...snapshots.values()]:[{}];
+ return entries.map((metrics,i)=>{
+   const chart=stageWaterfall(metrics,l.judge);
+   const panel=renderWaterfall(chart,"模型 Stage 瀑布图"+(entries.length>1?" · 响应 "+(i+1):""),"零点：本响应首个 Stage 提交 · 服务端时钟 · ms",{stage:true});
+   panel.append(chatNode("div","wf-caption","浅色：提交至首有效输出（含排队、预热等待）；实色：首输出至完成；竖线：首输出。≥ 表示尚无完成事件。缺失不推算，非模型独占计算耗时。"));
+   return panel;
+ });
 }
 function renderTurnLatency(turn){
  const {firstText,firstAudio,startedAt,textAt,audioAt}=turn.latency;
@@ -331,7 +348,7 @@ function renderTurnLatency(turn){
      ...(first?[metricRow("首播前缓冲音频量： "+ms(first.initial_buffer_ms)+" · 缓冲等待 "+ms(first.initial_wait_ms),"缓冲量是音频时长；等待为进入播放队列至开始调度的墙钟间隔。"),metricRow("欠载： "+stats.reduce((n,s)=>n+s.underrun_count,0)+" 次 · "+ms(stats.reduce((n,s)=>n+s.underrun_ms,0)))]:[]),
      );
    rawDetails.append(rawBody);
-   l.timingBody.replaceChildren(renderClientTimeline(l,turn.typed),rawDetails);
+   l.timingBody.replaceChildren(renderClientTimeline(l,turn.typed),...renderStageTimelines(l),rawDetails);
  }
  if(turn.latency.cascade){
    const l=turn.latency, fromEnd=at=>l.speechEndAt!==null&&at!==null&&at>=l.speechEndAt?"≈"+Math.round(at-l.speechEndAt)+" ms":"—";

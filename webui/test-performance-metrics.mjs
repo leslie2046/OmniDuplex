@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {mergeStageObservations,pcmDurationMs,timelinePoints,clientWaterfall} from "./performance-metrics.js";
+import {mergeStageObservations,pcmDurationMs,timelinePoints,clientWaterfall,latencyWaterfall,stageWaterfall} from "./performance-metrics.js";
 test("later TTS reports never overwrite first observed metric",()=>{
  const a=mergeStageObservations({},{"3":{serving_time_to_first_output_ms:500,stage_gen_time_ms:800}});
  const b=mergeStageObservations(a,{"3":{serving_time_to_first_output_ms:5628,stage_gen_time_ms:8944}});
@@ -22,4 +22,16 @@ test("waterfall fallback and unknown or reversed points",()=>{
  const typed=clientWaterfall({startedAt:0,textAt:25},true);
  assert.equal(typed.rows.length,4);assert.equal(typed.rows[0].end,25);
  assert.equal(clientWaterfall({}).available,false);
+});
+
+test("headline latency intervals share client origin but preserve ASR start",()=>{
+ const c=latencyWaterfall({speechEndAt:100,startedAt:1036,textAt:1133,audioAt:1722});
+ assert.deepEqual(c.rows.map(r=>[r.start,r.end]),[[936,1033],[936,1622],[0,1033],[0,1622]]);
+ assert.equal(latencyWaterfall({startedAt:10,textAt:20}).rows[2].end,null);
+ assert.equal(latencyWaterfall({startedAt:10,textAt:20},true).rows[2].end,10);
+});
+test("stage waterfall preserves request offsets and never uses upstream fallback",()=>{
+ const c=stageWaterfall({"0":{raw:{omni_observed_submit_ms:0,omni_observed_first_ms:63,omni_observed_finish_ms:63}},"3":{raw:{serving_time_to_first_output_ms:1893}},"4":{raw:{omni_observed_submit_ms:1,omni_observed_first_ms:746,omni_observed_last_ms:2772}}},true);
+ assert.equal(c.rows[0].end,63);assert.equal(c.rows[3].start,null);assert.equal(c.rows[4].start,1);assert.equal(c.rows[4].end,2772);assert.equal(c.rows[4].complete,false);
+ assert.equal(stageWaterfall({},false).rows[1].name,"LLM");
 });
