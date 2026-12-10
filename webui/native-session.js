@@ -8,12 +8,8 @@ export function nativeModalities(mode) {
 export function nativeTurnPolicy(overlap, eagerness) {
   if (!["listen_only", "barge_in_on_speech"].includes(overlap)) throw new Error("Invalid overlap policy");
   if (!["auto", "low", "medium", "high"].includes(eagerness)) throw new Error("Invalid semantic VAD eagerness");
-  // The pinned native Runtime requires barge_in_on_speech whenever a server
-  // turn detector is configured. listen_only requires turn_detection=null,
-  // which would disable automatic commits in this turn-commit-only cascade.
-  if (overlap === "listen_only") throw new Error("当前原生 Cascade 不支持 Smart Turn 与播放期间聆听同时启用");
   return {overlap_policy: overlap, turn_detection: {type:"semantic_vad", eagerness,
-    create_response:true, interrupt_response:true}};
+    create_response:true, interrupt_response:overlap === "barge_in_on_speech"}};
 }
 export function nativeInstructions(instructions, context, language="auto") {
   const lang = {zh:"请使用中文回复。", en:"Please respond in English."}[language] || "";

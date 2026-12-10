@@ -35,7 +35,7 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 | 1 | 标准 Realtime 协议 | 原生 WebSocket 会话、音频、对话、响应及工具事件基础接入。 |
 | 2 | 增量 TTS（实验性） | 官方 PartialStageForward 和分句器、Talker 队列更新；默认关闭，注册工具时回退整段合成，GPU 验证待完成。 |
 | 4 | 打断与回复策略 | 可选原生 Response Judge、有限历史上下文、Overlap 和取消基础实现。 |
-| 5 | 原生 Smart Turn | 原生 Semantic VAD 灵敏度配置与语音打断；播放期间聆听与 Smart Turn 的组合受上游限制。 |
+| 5 | 原生 Smart Turn | 原生 Semantic VAD 灵敏度、语音打断与 listen_only 播放期间聆听；通过最小兼容补丁解耦自动轮次检测与打断，GPU 验收待完成。 |
 | 6 | TTS 音色与提示词 | WebUI 和会话字段支持 CustomVoice 发音人、语言、风格指令，空闲时可申请原生会话热更新，真实模型验收待完成。 |
 | 7 | LLM 系统提示词 | 会话 instructions、原生 Chat Template、空闲热更新请求及业务上下文。 |
 | 8 | 客户端 Tools / MCP | 浏览器工具注册、发现与执行、FC/ReAct 续接代码；已接入官方 vLLM ToolParserManager：Qwen3 JSON / Qwen3.5 XML；端到端验证待完成。 |
@@ -68,7 +68,7 @@ P0：架构与协议基础；P1：实时交互；P2：客户端配置与扩展�
 
 ### 会话设置
 
-Native Cascade 设置页支持原生会话热更新请求、初始历史（通过 conversation.item.create）、业务上下文（通过 instructions）、原生 Semantic VAD 灵敏度及语音打断策略，以及重置服务端会话。固定上游版本要求开启 Smart Turn 时使用 barge_in_on_speech 和 interrupt_response=true；listen_only 仅适用于 turn_detection=null，当前 Cascade 无模型自主管理轮次能力，因此 WebUI 禁用该选项，自动聆听不打断仍待实现。热更新只发送可更新字段；模型、轮次检测配置和初始历史修改仍需重新连接。服务端确认后提示成功，尚需真实 GPU/浏览器回归。Streaming ASR 仍待原生增量音频模型接口，不将提交后转写标记为已实现。
+Native Cascade 设置页支持原生会话热更新请求、初始历史（通过 conversation.item.create）、业务上下文（通过 instructions）、原生 Semantic VAD 灵敏度及语音打断策略，以及重置服务端会话。构建时对固定上游版本应用最小 listen_only 兼容补丁（turn_detection.py、session/runner.py），支持 semantic_vad + interrupt_response=false + overlap_policy=listen_only。原生 Smart Turn 继续自动提交；播放期间的语音保留，待当前播报完成和最终 playback.ack 后处理。手动取消仍可用。该实现不是未经修改的官方 Runtime，尚待真实 GPU 回归。更新此功能必须重建后端镜像。热更新只发送可更新字段；模型、轮次检测配置和初始历史修改仍需重新连接。服务端确认后提示成功，尚需真实 GPU/浏览器回归。Streaming ASR 仍待原生增量音频模型接口，不将提交后转写标记为已实现。
 
 ### 自动化验收
 

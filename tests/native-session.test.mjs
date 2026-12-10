@@ -5,7 +5,7 @@ test("native modalities and overlap policy",()=>{
  assert.deepEqual(nativeModalities("audio-only"),["audio"]);
  assert.deepEqual(nativeModalities("text"),["text"]);
  assert.deepEqual(nativeTurnPolicy("barge_in_on_speech","low"),{overlap_policy:"barge_in_on_speech",turn_detection:{type:"semantic_vad",eagerness:"low",create_response:true,interrupt_response:true}});
- assert.throws(()=>nativeTurnPolicy("listen_only","low"),/不支持/);
+ assert.deepEqual(nativeTurnPolicy("listen_only","low"),{overlap_policy:"listen_only",turn_detection:{type:"semantic_vad",eagerness:"low",create_response:true,interrupt_response:false}});
  assert.throws(()=>nativeModalities("video"));
  assert.throws(()=>nativeTurnPolicy("custom","auto"));
 });
