@@ -1,5 +1,5 @@
 import {completedPlaybackCursor} from "./playback-cursor.js?v=1";
-import {nativeHotPatch} from "./native-session.js?v=3";
+import {nativeHotPatch} from "./native-session.js?v=4";
 import {PcmJitterBuffer} from "./pcm-jitter-buffer.js?v=2";
 import {makeProfile,validateProfile,scrubToolConfig} from "./session-profiles.js?v=1";
 import { requiresVideoInput, videoFields } from "./audio-input.js";
@@ -12,7 +12,7 @@ import {FunctionCallCollector} from "./function-calls.js?v=1";
 import {ClientRegistry} from "./client-tools.js?v=proxy2";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map(), playbackAck=new Map();
-import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession} from "./backend-adapter.js?v=native27";
+import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession} from "./backend-adapter.js?v=native28";
 let deployment=null;
 try{const r=await fetch("/native-profile.json",{cache:"no-store"});if(r.ok&&(r.headers.get("content-type")||"").includes("application/json")){const p=await r.json();if(["minicpm","nativecascade"].includes(p.backend)&&p.model)deployment=p;}}catch{}
 let backendKey=deployment?.backend||(["minicpm","pipecat"].includes(preference("backend"))?preference("backend"):"aura");
@@ -584,7 +584,7 @@ function readNativeCascadeSession(){
  speaker:$("speaker").value,language:$("language").value,instruct:$("ttsInstruct").value,
  outputMode:$("outputMode").value,temperature:number("nativeTemperature"),maxTokens:number("nativeMaxTokens"),
  topP:number("nativeTopP"),topK:number("nativeTopK"),tools:toolCatalog,toolTimeout:activeToolTimeout,
- toolMode:$("cascadeToolMode").value,overlap:$("nativeOverlap").value,eagerness:$("nativeEagerness").value});
+ toolMode:$("cascadeToolMode").value,overlap:$("nativeOverlap").value,eagerness:$("nativeEagerness").value,turnDetection:$("nativeTurnDetection").value,serverVad:{threshold:number("nativeVadThreshold"),prefix_padding_ms:number("nativeVadPrefix"),silence_duration_ms:number("nativeVadSilence"),min_speech_duration_ms:number("nativeVadMinSpeech")}});
 }
 function finishHotUpdate(message){
  clearTimeout(hotUpdateTimer);hotUpdateTimer=null;hotUpdateId=null;
@@ -1133,7 +1133,10 @@ function syncBackendControls(){
  for(const el of document.querySelectorAll("[data-cascade-only]"))el.hidden=!cascade()&&!(nativeCascade()&&el.hasAttribute("data-native-cascade-compatible"));
  for(const el of document.querySelectorAll("[data-native-cascade-only]"))el.hidden=!nativeCascade();
  for(const id of ["nativeTemperature","nativeMaxTokens","nativeTopP","nativeTopK"])$(id).disabled=Boolean(hotUpdateId);
- for(const id of ["nativeOverlap","nativeEagerness"])$(id).disabled=active;
+ const serverVad=$("nativeTurnDetection").value==="server_vad";
+ $("nativeSemanticRow").hidden=serverVad;
+ $("nativeServerVadRows").hidden=!serverVad;
+ for(const id of ["nativeOverlap","nativeEagerness","nativeTurnDetection","nativeVadThreshold","nativeVadPrefix","nativeVadSilence","nativeVadMinSpeech"])$(id).disabled=active;
  if(nativeCascade())for(const id of ["speaker","language","ttsStyle","ttsInstruct","ttsReset","outputMode"])$(id).disabled=Boolean(hotUpdateId);
  $("nativeApply").disabled=!nativeCascade()||!ready||!sessionConfigured||Boolean(hotUpdateId);
  for(const el of document.querySelectorAll("[data-tool-mode]"))el.hidden=!(cascade()||nativeCascade());
@@ -1194,6 +1197,14 @@ $("cascadeSmart").checked=preference("cascadeSmart")!=="false";
 $("cascadeJudge").checked=preference("cascadeJudge")!=="false";
 $("cascadeInterruption").value=["instant","semantic","disabled"].includes(preference("cascadeInterruption"))?preference("cascadeInterruption"):"semantic";
 for(const id of ["cascadeLlm","cascadeSmart","cascadeJudge","cascadeInterruption"])$(id).onchange=()=>preference(id,$(id).type==="checkbox"?String($(id).checked):$(id).value);
+for(const id of ["nativeOverlap","nativeEagerness","nativeTurnDetection","nativeVadThreshold","nativeVadPrefix","nativeVadSilence","nativeVadMinSpeech"]){
+ const el=$(id),saved=preference(id);
+ if(saved!==null){
+   if(el.tagName==="SELECT"){if([...el.options].some(o=>o.value===saved))el.value=saved;}
+   else {const initial=el.value;el.value=saved;if(!el.validity.valid)el.value=initial;}
+ }
+ el.onchange=()=>{if(el.validity.valid)preference(id,el.value);syncControls();};
+}
 $("nativeLanguage").value=["auto","zh","en"].includes(preference("nativeLanguage"))?preference("nativeLanguage"):"auto";
 $("nativePrompt").value=preference("nativePrompt")||"";
 $("nativeLanguage").onchange=()=>preference("nativeLanguage",$("nativeLanguage").value);
