@@ -6,59 +6,13 @@ OmniDuplex is a self-hosted, full-duplex voice interaction project built on the 
 
 ### Current implementation
 
-```mermaid
-flowchart TB
-    subgraph Client["WebUI / Realtime client"]
-        MIC["Microphone / text input"]
-        PLAY["Text display / audio playback"]
-        TOOLS["Client tools / MCP"]
-    end
-    subgraph Runtime["Native vLLM-Omni Duplex Runtime"]
-        WS["Realtime WebSocket / session"]
-        TURN["Smart Turn / overlap / cancellation"]
-        ORCH["Native Duplex Orchestrator"]
-        WS <--> ORCH
-        TURN -.-> ORCH
-    end
-    subgraph Cascade["Local Cascade"]
-        ASR["Qwen3-ASR-1.7B"]
-        J{"Optional Response Judge"}
-        LLM["Qwen3-1.7B / Qwen3.5-9B"]
-        TTS["Qwen3-TTS Talker"]
-        WAV["Code2Wav"]
-        ASR --> J
-        J -->|YES| LLM
-        ASR -.->|Plain cascade| LLM
-        LLM -->|Complete reply text| TTS
-        TTS -->|Codec chunks| WAV
-    end
-    MIC --> WS
-    WS <--> TOOLS
-    ORCH -->|Committed audio| ASR
-    ORCH -->|Text turn| LLM
-    J -->|NO / listen| ORCH
-    LLM -->|Text / tool events| ORCH
-    WAV -->|Audio chunks| ORCH
-    WS --> PLAY
-```
+![Current OmniDuplex architecture: client, native runtime and five-stage cascade](docs/architecture-current.svg)
 
 Smart Turn and overlap policies are runtime/session controls, not extra inference stages. Plain cascade omits Judge. Text-only output can bypass TTS. MiniCPM-o is a separate native end-to-end comparison backend. The diagram shows implemented code paths; not every path is GPU-validated.
 
 ### Target streaming architecture
 
-```mermaid
-flowchart LR
-    IN["Live audio"] --> ASR["Streaming ASR"]
-    ASR -->|Partial / final transcripts| GATE["Native turn / response policy"]
-    GATE -->|Committed eligible turn| LLM["Streaming LLM"]
-    LLM -->|Stable incremental text| TTS["Incremental TTS"]
-    TTS -->|Codec chunks| WAV["Streaming Code2Wav"]
-    WAV --> OUT["Continuous playback"]
-    CANCEL["Native interruption / cancellation"] -.-> LLM
-    CANCEL -.-> TTS
-    CANCEL -.-> OUT
-    CLIENT["Realtime client / tools / MCP"] <-->|Native events via runtime| LLM
-```
+![Target streaming architecture: incremental ASR and TTS](docs/architecture-target.svg)
 
 Target logical flow, not an implemented stage topology. Partial ASR must not automatically trigger replies; native Smart Turn and Response Judge control turn commitment and response eligibility. Incremental TTS starts before LLM completion.
 

@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 560" width="1040" height="560" role="img" aria-labelledby="title"><title id="title">Target streaming architecture</title><defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#64748b"/></marker><marker id="teal" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#0f766e"/></marker><marker id="orange" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#b45309"/></marker></defs><g font-family="Arial, Helvetica, sans-serif">
+<rect x="1" y="1" width="1038" height="558" rx="18" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="30" y="34" font-size="22" fill="#0f172a" font-weight="700" text-anchor="start">TARGET  /  Full-chain streaming</text>
+<text x="1010" y="34" font-size="12" fill="#b45309" font-weight="700" text-anchor="end">PLANNED</text>
+<rect x="24" y="54" width="992" height="75" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="44" y="78" font-size="12" fill="#64748b" font-weight="700" text-anchor="start">01  CLIENT</text>
+<text x="520" y="82" font-size="20" fill="#0f172a" font-weight="700" text-anchor="middle">WebUI / Realtime client</text>
+<text x="520" y="107" font-size="15" fill="#334155" font-weight="400" text-anchor="middle">Microphone &amp; text input   |   Text &amp; audio playback   |   Function tools / MCP</text>
+<path d="M520 129 V151" stroke="#64748b" stroke-width="2" fill="none"  marker-end="url(#arrow)"/>
+<text x="535" y="144" font-size="11" fill="#64748b" font-weight="400" text-anchor="start">Realtime WebSocket</text>
+<rect x="24" y="154" width="992" height="100" rx="12" fill="#e8f3ff" stroke="#93b9e8" stroke-width="1.5"/>
+<text x="44" y="177" font-size="12" fill="#1d4ed8" font-weight="700" text-anchor="start">02  RUNTIME</text>
+<text x="520" y="184" font-size="21" fill="#1e3a8a" font-weight="700" text-anchor="middle">vLLM-Omni native Duplex Runtime</text>
+<text x="520" y="208" font-size="15" fill="#334155" font-weight="400" text-anchor="middle">Session management  /  Orchestrator  /  Stage scheduling</text>
+<text x="520" y="231" font-size="14" fill="#334155" font-weight="400" text-anchor="middle">Smart Turn: when to commit   |   Overlap / cancellation: when to interrupt</text>
+<path d="M520 254 V285" stroke="#64748b" stroke-width="2" fill="none"  marker-end="url(#arrow)"/>
+<text x="535" y="274" font-size="12" fill="#64748b" font-weight="400" text-anchor="start">Live audio / committed eligible turns</text>
+<rect x="24" y="288" width="992" height="181" rx="12" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5"/>
+<text x="44" y="311" font-size="12" fill="#64748b" font-weight="700" text-anchor="start">03  LOCAL CASCADE</text>
+<rect x="44" y="328" width="170" height="90" rx="10" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"/>
+<text x="129" y="351" font-size="17" fill="#1d4ed8" font-weight="700" text-anchor="middle">ASR</text>
+<text x="129" y="375" font-size="13" fill="#334155" font-weight="400" text-anchor="middle">Qwen3-ASR-1.7B</text>
+<text x="129" y="398" font-size="12" fill="#475569" font-weight="400" text-anchor="middle">Live partials</text>
+<path d="M214 373 H237" stroke="#64748b" stroke-width="2" fill="none"  marker-end="url(#arrow)"/>
+<rect x="237" y="328" width="170" height="90" rx="10" fill="#fff7ed" stroke="#fdba74" stroke-width="1.5"/>
+<text x="322" y="351" font-size="17" fill="#9a3412" font-weight="700" text-anchor="middle">Response Judge</text>
+<text x="322" y="375" font-size="13" fill="#334155" font-weight="400" text-anchor="middle">Qwen3-1.7B</text>
+<text x="322" y="398" font-size="12" fill="#475569" font-weight="400" text-anchor="middle">Optional YES / NO</text>
+<path d="M407 373 H430" stroke="#64748b" stroke-width="2" fill="none"  marker-end="url(#arrow)"/>
+<rect x="430" y="328" width="170" height="90" rx="10" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.5"/>
+<text x="515" y="351" font-size="17" fill="#047857" font-weight="700" text-anchor="middle">LLM</text>
+<text x="515" y="375" font-size="13" fill="#334155" font-weight="400" text-anchor="middle">Qwen3 / Qwen3.5</text>
+<text x="515" y="398" font-size="12" fill="#475569" font-weight="400" text-anchor="middle">Token stream</text>
+<path d="M600 373 H623" stroke="#64748b" stroke-width="2" fill="none"  marker-end="url(#arrow)"/>
+<rect x="623" y="328" width="170" height="90" rx="10" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1.5"/>
+<text x="708" y="351" font-size="17" fill="#6d28d9" font-weight="700" text-anchor="middle">TTS Talker</text>
+<text x="708" y="375" font-size="13" fill="#334155" font-weight="400" text-anchor="middle">Qwen3-TTS</text>
+<text x="708" y="398" font-size="12" fill="#475569" font-weight="400" text-anchor="middle">Incremental text</text>
+<path d="M793 373 H816" stroke="#64748b" stroke-width="2" fill="none"  marker-end="url(#arrow)"/>
+<rect x="816" y="328" width="170" height="90" rx="10" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1.5"/>
+<text x="901" y="351" font-size="17" fill="#6d28d9" font-weight="700" text-anchor="middle">Code2Wav</text>
+<text x="901" y="375" font-size="13" fill="#334155" font-weight="400" text-anchor="middle">Audio decoder</text>
+<text x="901" y="398" font-size="12" fill="#475569" font-weight="400" text-anchor="middle">Codec chunks</text>
+<text x="44" y="444" font-size="13" fill="#475569" font-weight="400" text-anchor="start">Judge omitted in plain cascade. NO = listen; text turns can enter LLM directly.</text>
+<rect x="24" y="482" width="992" height="56" rx="12" fill="#fff7ed" stroke="#fdba74" stroke-width="1.5"/>
+<text x="520" y="505" font-size="16" fill="#9a3412" font-weight="700" text-anchor="middle">Next milestone: streaming ASR + LLM-to-TTS incremental synthesis</text>
+<text x="520" y="524" font-size="13" fill="#334155" font-weight="400" text-anchor="middle">First audio before LLM completion; cancellation stops stale playback.</text>
+</g></svg>
