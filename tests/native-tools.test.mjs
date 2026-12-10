@@ -13,7 +13,10 @@ test("native FC and ReAct share standard session.tools wire schema",()=>{
  assert.match(react.instructions,/function_call/);
  assert.doesNotMatch(fc.instructions,/ReAct/);
  assert.equal(fc.extra_body.auto_response,false);
- assert.deepEqual(nativeCascadeSession({tools:[],toolMode:"react"}).tools,undefined);
+ // Explicit empty array clears previously declared tools on session.update.
+ const disabled=nativeCascadeSession({tools:[],toolMode:"react"});
+ assert.deepEqual(disabled.tools,[]);
+ assert.doesNotMatch(disabled.instructions,/ReAct/);
  assert.throws(()=>nativeToolInstructions("other",true),/Unsupported/);
 });
 test("function-call collector joins tool name and argument fragments",()=>{
