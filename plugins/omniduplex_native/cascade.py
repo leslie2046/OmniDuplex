@@ -107,7 +107,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
                                       RequestOutputKind.CUMULATIVE if i == self.llm else RequestOutputKind.FINAL_ONLY)
                 if i == self.llm:
                     params.skip_special_tokens = False
-                    for key in ('temperature', 'max_tokens', 'top_p', 'top_k'):
+                    for key in ('temperature', 'max_tokens', 'top_p', 'top_k', 'min_p', 'presence_penalty', 'repetition_penalty'):
                         if runtime_config.get(key) is not None:
                             setattr(params, key, runtime_config[key])
             configured.append(params)
@@ -122,10 +122,10 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         extra = config.extra_body or {}
         for key in ('temperature', 'max_tokens'):
             updated[key] = getattr(config, key, None)
-        for key, low, high in (('top_p', 0.0, 1.0), ('top_k', -1, 100000)):
+        for key, low, high in (('top_p', 0.0, 1.0), ('top_k', -1, 100000), ('min_p', 0.0, 1.0), ('presence_penalty', -2.0, 2.0), ('repetition_penalty', 0.01, 2.0)):
             if key in extra:
                 value = extra[key]
-                if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high or (key == 'top_p' and value == 0) or (key == 'top_k' and not isinstance(value, int)):
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not low <= value <= high or (key == 'top_p' and value == 0) or (key == 'top_k' and (not isinstance(value, int) or value == 0)):
                     raise DuplexRuntimeConfigError('Invalid ' + key)
                 updated[key] = value
         # Thinking remains disabled until reasoning-aware streaming/tool parsing is validated.
