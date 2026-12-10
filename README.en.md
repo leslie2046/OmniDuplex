@@ -42,7 +42,7 @@ These are code paths present on `main`, including partially implemented features
 | 9 | Pluggable models and inference parameters | Deployment model selection and memory budgets; LLM tokenizer, temperature, max tokens, top-p and top-k. |
 | 10 | Multi-turn context and session management | Token-budget trimming of complete turns, system prompt and current tool exchanges; uses native per-stage sampling snapshot (native5 append regression fixed in source). |
 | 11 | Multimodal input and output controls | Text-turn path, microphone-optional text input and text-only output selection. |
-| 14 | Streaming audio playback and interruption synchronization | Codec DELTA projection and browser response audio queue. |
+| 14 | Streaming audio playback and interruption synchronization | Codec DELTA projection, ordered response audio queue, native cascade adaptive startup/rebuffering and cancellation/error discard; browser validation pending. |
 
 ## Roadmap — pending development
 
@@ -62,7 +62,7 @@ Only unfinished scope and acceptance work are listed below. Stable IDs preserve 
 | 9 | Pluggable models and inference parameters | Generalize architecture/template/parser resolution and validate model switching, quantization and supported session parameters; reasoning must not leak into speech. | P0 |
 | 10 | Multi-turn context and session management | Support native client history/business context, session reset, complete tool history and playback-aware interrupted-response reconciliation. | P1 |
 | 11 | Multimodal input and output controls | Validate capability negotiation, audio-only output where supported, image/video for capable backends and native live modality updates. | P2 |
-| 14 | Streaming audio playback and interruption synchronization | Verify ordered playback, adaptive buffering, underrun detection, cancellation by response ID, AEC coordination, no gaps or stale audio. | P1 |
+| 14 | Streaming audio playback and interruption synchronization | Verify ordered playback, adaptive buffering, underrun recovery, cancellation by response ID and AEC coordination in real browsers, with no gaps or stale audio. | P1 |
 
 P0 = architecture and protocol foundation; P1 = real-time interaction; P2 = client configuration and extensibility. Priorities indicate implementation order, not completion.
 

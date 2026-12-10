@@ -1,7 +1,8 @@
 // A later answer can arrive while AURA is still streaming earlier TTS.
 export class ResponseAudioQueue {
- constructor(play) {
+ constructor(play, onFinish = () => {}) {
    this.play = play;
+   this.onFinish = onFinish;
    this.responses = new Map();
  }
  start(id) {
@@ -33,6 +34,7 @@ export class ResponseAudioQueue {
      for (const chunk of chunks) this.play(chunk);
      if (!response.done) break;
      this.responses.delete(id);
+     this.onFinish(id);
    }
  }
 }

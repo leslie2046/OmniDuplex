@@ -1,9 +1,9 @@
-import {PcmJitterBuffer} from "./pcm-jitter-buffer.js?v=1";
+import {PcmJitterBuffer} from "./pcm-jitter-buffer.js?v=2";
 import {makeProfile,validateProfile,scrubToolConfig} from "./session-profiles.js?v=1";
 import { requiresVideoInput, videoFields } from "./audio-input.js";
 import { interruptionConfig } from "./interruption-config.js?v=5";
 import { buildSessionPrompt, buildCascadePrompt, DEFAULT_CASCADE_PROMPT } from "./session-prompt.js?v=3";
-import { ResponseAudioQueue } from "./response-audio-queue.js";
+import { ResponseAudioQueue } from "./response-audio-queue.js?v=2";
 import {visionEligible} from "./vision-gate.js?v=2";
 import {ToolLoop} from "./tool-loop.js?v=round3";
 import {FunctionCallCollector} from "./function-calls.js?v=1";
@@ -18,6 +18,7 @@ const nativeCascade=()=>backendKey==="nativecascade";
 if(deployment){backends[backendKey]={...backends[backendKey],model:deployment.model};}
 const cascade=()=>backendKey==="pipecat";
 const native=()=>backendKey==="minicpm"||nativeCascade();
+const bufferedPlayback=()=>cascade()||nativeCascade();
 const backend=()=>backends[backendKey];
 let heartbeat=null,nativeRefAudio=null,nativeVoiceLoad=0;
 const nativeClock=new NativeLatencyClock();
@@ -101,13 +102,20 @@ const jitter=new PcmJitterBuffer({
  play:playAudio,report:(id,stats)=>{const turn=chatResponses.get(id);if(turn){const byResponse=turn.latency.playbackStats??=new Map();byResponse.set(id,stats);renderTurnLatency(turn);}}
 });
 const responseAudio=new ResponseAudioQueue(e=>{
- if(!cascade()){playAudio(e);return;}
+ if(!bufferedPlayback()){playAudio(e);return;}
  const data=e.delta||e.audio;if(typeof data!=="string"||!data)return;
  // Base64 encodes PCM16 mono; account for padding without decoding twice.
  const bytes=Math.floor(data.length*3/4)-(data.endsWith("==")?2:data.endsWith("=")?1:0);
  jitter.append(eventId(e),e,Math.floor(bytes/2)/(e.sample_rate_hz||24000)*1000);
+},id=>{
+ if(bufferedPlayback()){
+   jitter.finish(id);
+   const stats=chatResponses.get(id)?.latency.playbackStats?.get(id);
+   if(stats)log("local",{type:"playback.quality",response_id:id,...stats});
+ }
+ releaseOutputGain(id);
 });
-const playbackBusy=()=>sources.size>0||jitter.busy;
+const playbackBusy=()=>sources.size>0||jitter.busy||[...responseAudio.responses.values()].some(r=>r.chunks.length>0);
 
 function eventId(e){return e.response_id||e.response?.id||null;}
 function duckPlayback(id=null){
@@ -212,6 +220,7 @@ function chatNewTurn(e={},visual=false,receivedAt=performance.now()){
    latency.append(tl,al);
    latency.title="TTFT/TTFA：收到 ASR 完成事件到首文本/首音频；E2E 为服务端 VAD 估算发声结束到首包，网络差异未校准。";
  }
+ if(nativeCascade()){timingDetails.querySelector("summary").textContent="播放质量";}
  group.append(user,answer,note,latency);
  if(cascade())group.append(timingDetails);$("conversation").append(group);
  if(visual)group.hidden=true;
@@ -223,6 +232,12 @@ function renderTurnLatency(turn){
  const format=at=>startedAt!==null&&at!==null&&at>=startedAt?(turn.latency.source==="rms"?"≈":"")+Math.round(at-startedAt)+" ms":"—";
  firstText.textContent=format(textAt);
  firstAudio.textContent=format(audioAt);
+ if(nativeCascade()){
+   const l=turn.latency;
+   const stats=[...(l.playbackStats?.values()||[])],first=stats.find(s=>s.initial_buffer_ms!==null);
+   const ms=v=>Number.isFinite(v)?Math.round(v)+" ms":"—";
+   l.timingBody.replaceChildren(chatNode("div","","预计首音播放： "+format(l.playAt)),...(first?[chatNode("div","","首播缓冲： "+ms(first.initial_buffer_ms)+" · 等待 "+ms(first.initial_wait_ms)),chatNode("div","","欠载： "+stats.reduce((n,s)=>n+s.underrun_count,0)+" 次 · "+ms(stats.reduce((n,s)=>n+s.underrun_ms,0)))]:[]));
+ }
  if(turn.latency.cascade){
    const l=turn.latency, fromEnd=at=>l.speechEndAt!==null&&at!==null&&at>=l.speechEndAt?"≈"+Math.round(at-l.speechEndAt)+" ms":"—";
    if(turn.typed){l.e2eText.textContent=format(textAt);l.e2eAudio.textContent=format(audioAt);}else{l.e2eText.textContent=fromEnd(textAt);l.e2eAudio.textContent=fromEnd(audioAt);}
@@ -328,7 +343,7 @@ function releaseOutputGain(id){
 function playAudio(e){
  const id=eventId(e);
  const data=e.delta||e.audio;
- if(typeof data!=="string"||!data||!ctx)return;
+ if(!id||retired.has(id)||typeof data!=="string"||!data||!ctx)return;
  const raw=atob(data),n=Math.floor(raw.length/2);
  if(!n)return;
  const buf=ctx.createBuffer(1,n,e.sample_rate_hz||24000);
@@ -351,7 +366,7 @@ function playAudio(e){
  // Rebuffer cascade audio only when the playback cursor has underrun.
  // Preserve the original timing for native/AURA backends.
  const now=ctx.currentTime;
- const start=cascade() ? (nextPlay<=now+.005 ? now+.015 : nextPlay) : Math.max(now+.02,nextPlay);
+ const start=bufferedPlayback() ? (nextPlay<=now+.005 ? now+.015 : nextPlay) : Math.max(now+.02,nextPlay);
  nextPlay=start+buf.duration;
  const meta={source,id,start,duration:buf.duration,item:e.item_id,generation:sessionGeneration};
  sources.add(meta);
@@ -365,7 +380,7 @@ function playAudio(e){
    send({type:"playback.ack",response_id:id,item_id:e.item_id,played_ms:Math.round(ms),committed_ms:Math.round(ms)},false);
    releaseOutputGain(id);
  };
- if(cascade()){
+ if(bufferedPlayback()){
    const turn=chatResponses.get(id);
    if(turn&&turn.latency.playAt===null){
      turn.latency.playAt=performance.now()+Math.max(0,start-ctx.currentTime)*1000;
@@ -436,6 +451,12 @@ function receive(e){
    return;
  }
  if(t==="response.done")toolLoop.done(e);
+ if(t==="response.done"&&["failed","incomplete"].includes(e.response?.status)){
+   const id=eventId(e);
+   if(id)interruptPlayback(e.response.status,id);
+   finishVision(id,e.response.status);
+   return;
+ }
  if(t==="session.created"){if(native()){sessionConfigured=true;sessionUpdateId=null;clearInterval(heartbeat);heartbeat=setInterval(()=>send({type:"session.heartbeat"},false),30000);}if(nativeCascade()&&toolCatalog.length&&sessionCapabilities&&(sessionCapabilities.tool_mode==="none"||(Number.isInteger(sessionCapabilities.max_tools)&&toolCatalog.length>sessionCapabilities.max_tools))){say("当前 Native Cascade 后端不支持已注册工具数量或协议，请更新官方镜像。");void disconnect();return;}ready=true;$("status").textContent="Connected";syncControls();setPhase("listening");return;}
  if(t==="input_audio_buffer.speech_started"){
    voicePending=true;lastVoiceAt=performance.now();
@@ -495,7 +516,6 @@ function receive(e){
    const id=eventId(e);
    if(!toolLoop.busy)chatFinish(id);
    responseAudio.finish(id);
-   if(cascade()){jitter.finish(id);const stats=chatResponses.get(id)?.latency.playbackStats?.get(id);if(stats)log("local",{type:"playback.quality",response_id:id,...stats});}
    if(e.response?.status==="failed")duckPlayback();
    releaseOutputGain(id);
    if(id===responseId){responsePending=false;if(!playbackBusy())setPhase(toolLoop.busy?"thinking":"listening");}

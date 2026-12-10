@@ -39,3 +39,21 @@ test("a silent overlapping turn leaves the active TTS stream intact", () => {
   queue.finish("speaking");
   assert.equal(queue.first, undefined);
 });
+
+test("completion callback follows ordered audio rather than arrival order", () => {
+  const events = [];
+  const q = new ResponseAudioQueue(chunk => events.push(chunk), id => events.push("done:" + id));
+  q.start("a"); q.start("b");
+  q.append("b", "b1"); q.finish("b");
+  assert.deepEqual(events, []);
+  q.append("a", "a1"); q.finish("a");
+  assert.deepEqual(events, ["a1", "done:a", "b1", "done:b"]);
+});
+
+test("discarded responses do not flush buffered audio or completion callbacks", () => {
+  const events = [];
+  const q = new ResponseAudioQueue(chunk => events.push(chunk), id => events.push("done:" + id));
+  q.start("a"); q.start("b"); q.append("b", "b1"); q.finish("b");
+  q.discard(["b"]); q.finish("a"); q.append("b", "late");
+  assert.deepEqual(events, ["done:a"]);
+});
