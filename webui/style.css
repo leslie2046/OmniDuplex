@@ -339,3 +339,7 @@ body:has(#chatPage:not([hidden])) { overflow: hidden; }
 .settings-content .setting-value { text-align:right; overflow-wrap:anywhere; }
 @media (max-width:760px) { .settings-nav { grid-template-columns:repeat(3,minmax(0,1fr)); } }
 @media (max-width:390px) { .settings-nav { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+
+/* Actual configuration keys are secondary to human-readable labels. */
+.setting-param-name{font-size:.82em;font-weight:400;opacity:.72;overflow-wrap:anywhere;cursor:help}
+#settingsPage label[title] .setting-param-name{text-decoration:underline dotted;text-underline-offset:3px}
