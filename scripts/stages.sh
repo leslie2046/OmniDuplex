@@ -15,16 +15,17 @@ case "$OMNI_STAGE_PROFILE" in
 esac
 export OMNI_STAGE_PROFILE OMNI_LLM_STAGE_ID OMNI_TALKER_STAGE_ID OMNI_CODEC_STAGE_ID
 PROJECT=omniduplex-stages
+EXTERNAL=${OMNI_EXTERNAL_RUNTIME:-0}
+case "$EXTERNAL" in 0|1) ;; *) echo 'OMNI_EXTERNAL_RUNTIME must be 0 or 1' >&2; exit 2 ;; esac
 compose() {
-  if [ "$JUDGED" = 1 ]; then
-    docker compose --env-file .env.unified -p "$PROJECT" -f docker-compose.stages.yml --profile judged "$@"
-  else
-    docker compose --env-file .env.unified -p "$PROJECT" -f docker-compose.stages.yml "$@"
-  fi
+  if [ "$JUDGED" = 1 ]; then set -- --profile judged "$@"; fi
+  if [ "$EXTERNAL" = 1 ]; then set -- -f docker-compose.stages.external.yml "$@"; fi
+  docker compose --env-file .env.unified -p "$PROJECT" -f docker-compose.stages.yml "$@"
 }
 validate_service() {
   case "$1" in
     head|asr|llm|talker|code2wav|webui) ;;
+    frontend) [ "$EXTERNAL" = 1 ] || { echo "Frontend requires OMNI_EXTERNAL_RUNTIME=1" >&2; exit 2; } ;;
     judge) [ "$JUDGED" = 1 ] || { echo 'This profile has no judge' >&2; exit 2; } ;;
     *) usage ;;
   esac
@@ -40,6 +41,37 @@ check_profile() {
 }
 head_running() {
   [ -n "$(docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter label=com.docker.compose.service=head)" ]
+}
+check_external_mode() {
+  id=$(compose ps -a -q head)
+  [ -n "$id" ] || return 0
+  actual=$(docker inspect --format '{{ index .Config.Labels "io.omniduplex.external-runtime" }}' "$id")
+  case "$actual" in 1) actual=1 ;; *) actual=0 ;; esac
+  if [ "$actual" != "$EXTERNAL" ]; then
+    echo "Existing head uses OMNI_EXTERNAL_RUNTIME=$actual; stop with that mode before switching." >&2
+    exit 2
+  fi
+}
+wait_health() {
+  health_target=$1
+  elapsed=0
+  timeout=${OMNI_STAGE_WAIT_SECONDS:-1200}
+  while [ "$elapsed" -lt "$timeout" ]; do
+    health_id=$(compose ps -a -q "$health_target")
+    if [ -n "$health_id" ]; then
+      health_state=$(docker inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$health_id")
+      case "$health_state" in
+        'running healthy') return 0 ;;
+        exited*|dead*|*unhealthy)
+          compose logs --tail 100 "$health_target" >&2
+          return 1 ;;
+      esac
+    fi
+    sleep 2
+    elapsed=$((elapsed + 2))
+  done
+  echo "Timed out waiting for $health_target health" >&2
+  return 1
 }
 check_head_generation() {
   if ! head_running && [ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT")" ]; then
@@ -144,6 +176,7 @@ case "${2:-}" in
   start)
     maintenance_lock
     check_profile
+    check_external_mode
     check_head_generation
     if [ "${OMNI_ALLOW_CONCURRENT:-0}" != 1 ]; then
       for p in omniduplex-unified omniduplex-v2 omniduplex-e2e omniduplex-pipecat; do
@@ -161,11 +194,17 @@ case "${2:-}" in
     start_stage llm "$OMNI_LLM_STAGE_ID"
     start_stage talker "$OMNI_TALKER_STAGE_ID"
     start_stage code2wav "$OMNI_CODEC_STAGE_ID"
+    if [ "$EXTERNAL" = 1 ]; then
+      wait_health head
+      compose up -d --no-build --no-recreate --no-deps frontend
+      wait_health frontend
+    fi
     compose up -d --no-build --no-recreate --no-deps webui
     ;;
   restart)
     maintenance_lock
     check_profile
+    check_external_mode
     service=${3:-}; validate_service "$service"
     if [ "$service" = head ]; then
       echo 'Native master owns deployment generation and stage sockets. Restarting head requires a coordinated stop/start; model retention across head restarts is not supported.' >&2
@@ -176,6 +215,10 @@ case "${2:-}" in
     fi
     if [ "$service" = webui ]; then
       compose up -d --no-build --no-deps --force-recreate webui
+    elif [ "$service" = frontend ]; then
+      wait_health head
+      compose up -d --no-build --no-deps --force-recreate frontend
+      wait_health frontend
     else
       restart_worker "$service"
     fi
@@ -184,13 +227,15 @@ case "${2:-}" in
     check_profile
     if [ -n "${3:-}" ]; then validate_service "$3"; compose pull "$3"; else compose pull; fi
     ;;
-  stop) maintenance_lock; check_profile; compose down ;;
+  stop) maintenance_lock; check_profile; check_external_mode; compose down ;;
   ps) check_profile; compose ps -a ;;
   logs) check_profile; if [ -n "${3:-}" ]; then validate_service "$3"; compose logs -f "$3"; else compose logs -f head; fi ;;
   verify)
     check_profile
     compose exec -T head python - < plugins/omniduplex_native/verify_listen_only.py
-    compose exec -T head python -c 'import os, urllib.request; print(urllib.request.urlopen("http://127.0.0.1:"+os.environ["OMNI_PORT"]+"/health",timeout=10).status)'
+    api_service=head
+    if [ "$EXTERNAL" = 1 ]; then api_service=frontend; fi
+    compose exec -T "$api_service" python -c 'import os, urllib.request; print(urllib.request.urlopen("http://127.0.0.1:"+os.environ["OMNI_PORT"]+"/health",timeout=10).status)'
     ;;
   *) usage ;;
 esac
