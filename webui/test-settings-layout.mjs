@@ -7,7 +7,7 @@ for(const pane of ["voice","asr","llm","judge","tts","tools","vision","profiles"
  assert(html.includes('data-settings-pane="'+pane+'"'));
  assert(html.includes('data-settings-link="'+pane+'"'));
 }
-for(const [id,pane] of Object.entries({cascadeLlm:"llm",judgeModel:"judge",cascadeJudge:"judge",speaker:"tts",playbackInitial:"tts",cascadeToolMode:"tools",mcpConfig:"tools",cascadeSmart:"voice",backendSelect:"voice"})){
+for(const [id,pane] of Object.entries({cascadeLlm:"llm",judgeModel:"judge",cascadeJudge:"judge",speaker:"tts",playbackInitial:"tts",cascadeToolMode:"tools",mcpConfig:"tools",cascadeSmart:"voice",nativeOverlap:"voice",nativeEagerness:"voice",nativeApply:"llm",nativeResetSession:"llm",backendSelect:"voice"})){
  const before=html.slice(0,html.indexOf('id="'+id+'"'));
  const sections=[...before.matchAll(/data-settings-pane="([^"]+)"/g)];
  assert.equal(sections.at(-1)?.[1],pane,id);
