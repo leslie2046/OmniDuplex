@@ -10,7 +10,7 @@ import {FunctionCallCollector} from "./function-calls.js?v=1";
 import {ClientRegistry} from "./client-tools.js?v=proxy2";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map();
-import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession} from "./backend-adapter.js?v=tools7";
+import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession} from "./backend-adapter.js?v=native24";
 let deployment=null;
 try{const r=await fetch("/native-profile.json",{cache:"no-store"});if(r.ok&&(r.headers.get("content-type")||"").includes("application/json")){const p=await r.json();if(["minicpm","nativecascade"].includes(p.backend)&&p.model)deployment=p;}}catch{}
 let backendKey=deployment?.backend||(["minicpm","pipecat"].includes(preference("backend"))?preference("backend"):"aura");
@@ -562,7 +562,7 @@ async function connect(){
    if(!native()||nativeCascade()){const registered=await loadToolCatalog();if(registered?.errors?.length)throw Error("客户端工具注册失败："+registered.errors.join("；"));}else{toolCatalog=[];renderToolCatalog();}
    ctx=new AudioContext();
    await ctx.resume();
-   if(!cascade()||$("cascadeInputMode").value!=="text"){
+   if(!(cascade()||nativeCascade())||$("cascadeInputMode").value!=="text"){
      if(!navigator.mediaDevices)throw Error("Use HTTPS or localhost for microphone access.");
      mic=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,...microphoneConstraints}});
      await ctx.audioWorklet.addModule("pcm-worklet.js");
@@ -587,7 +587,7 @@ async function connect(){
    socket.onopen=()=>{
      
      sessionUpdateId="session_"+crypto.randomUUID();
-     if(nativeCascade()){send({type:"session.update",event_id:sessionUpdateId,session:nativeCascadeSession({model:backend().model,instructions:$("nativePrompt").value,tools:toolCatalog,toolTimeout:activeToolTimeout,toolMode:$("cascadeToolMode").value})});return;}
+     if(nativeCascade()){try{const number=id=>$(id).value===""?null:$(id).valueAsNumber;send({type:"session.update",event_id:sessionUpdateId,session:nativeCascadeSession({model:backend().model,instructions:$("nativePrompt").value,speaker:$("speaker").value,language:$("language").value,instruct:$("ttsInstruct").value,outputMode:$("outputMode").value,temperature:number("nativeTemperature"),maxTokens:number("nativeMaxTokens"),topP:number("nativeTopP"),topK:number("nativeTopK"),tools:toolCatalog,toolTimeout:activeToolTimeout,toolMode:$("cascadeToolMode").value})});}catch(err){say(err.message);void disconnect();}return;}
      if(native()){send({type:"session.update",event_id:sessionUpdateId,session:nativeSession({language:$("nativeLanguage").value,instructions:$("nativePrompt").value,refAudio:nativeRefAudio})});return;}
      const instructions=sessionPrompt();
      if(cascade()){let sampling;try{sampling={...cascadeSamplingSettings(),cascade_judge_config:judgeSettings(),...contextSettings(),...(activeToolTimeout!==null?{cascade_tool_timeout_s:activeToolTimeout}:{})};}catch(err){say(err.message);disconnect();return;}send({type:"session.update",event_id:sessionUpdateId,session:{model:backend().model,instructions,modalities:$("outputMode").value==="text"?["text"]:["audio","text"],tools:toolCatalog,extra_body:{...sampling,cascade_llm_model:$("cascadeLlm").value.trim(),cascade_llm_base_url:$("cascadeLlmBaseUrl").value.trim(),cascade_llm_api_key:$("cascadeLlmApiKey").value.trim(),smart_turn_enabled:$("cascadeSmart").checked,response_judge_enabled:$("cascadeJudge").checked,interruption_mode:$("cascadeInterruption").value,tts_speaker:$("speaker").value,tts_language:$("language").value,tts_instruct:$("ttsInstruct").value.trim()}}});return;}
@@ -699,7 +699,7 @@ function syncCamera(){
  const canSpeak=!videoRequired||hasVideo;
  $("cameraMount").hidden=!active&&!cameraOpening;
  $("cameraStatus").textContent=hasVideo?"已开启":active||cameraOpening?"等待画面":"未开启";
- $("inputModalities").textContent=cascade()?($("cascadeInputMode").value==="text"?"仅文本":"音频 + 文本"):native()?(hasVideo?"音频 + 视频":"音频"):hasVideo?"音频 + 文本 + 视频":canSpeak?"音频 + 文本":"仅文本";
+ $("inputModalities").textContent=(cascade()||nativeCascade())?($("cascadeInputMode").value==="text"?"仅文本":"音频 + 文本"):native()?(hasVideo?"音频 + 视频":"音频"):hasVideo?"音频 + 文本 + 视频":canSpeak?"音频 + 文本":"仅文本";
  $("audioInputWarning").hidden=canSpeak;
  $("camera").setAttribute("aria-pressed",String(active||cameraOpening));
  $("camera").title=active?"关闭摄像头":cameraOpening?"取消开启摄像头":"开启摄像头";
@@ -1005,10 +1005,11 @@ $("exportChat").onclick=()=>{
 };
 renderToolCatalog();
 function textBlockReason(){
- if(native())return "原生 MiniCPM 会话不支持独立文字轮次";
+ if(native()&&!nativeCascade())return "原生 MiniCPM 会话不支持独立文字轮次";
+ if(nativeCascade()&&sessionCapabilities?.supports_text_only_turn===false)return "当前服务端不支持文字轮次";
  if(!ready||!sessionConfigured||ws?.readyState!==WebSocket.OPEN)return "连接后可发送";
  if(textPending||responsePending||playbackBusy()||visionAwait||toolLoop.busy)return "等待当前轮次结束";
- if(voicePending||(!cascade()&&performance.now()-lastVoiceAt<800))return "等待语音结束";
+ if(voicePending||(!(cascade()||nativeCascade())&&performance.now()-lastVoiceAt<800))return "等待语音结束";
  return "";
 }
 function syncTextControls(){
@@ -1050,9 +1051,11 @@ const settingsPanes=[...document.querySelectorAll("[data-settings-pane]")];
 function syncBackendControls(){
  const active=Boolean(ws)||$("connect").disabled;
  $("backendSelect").disabled=active||Boolean(deployment);$("nativeLanguage").disabled=active;$("nativePrompt").disabled=active;$("cascadePrompt").disabled=active;$("nativeVoiceFile").disabled=active;$("nativeVoiceReset").disabled=active;
- for(const el of document.querySelectorAll("[data-aura-only]"))el.hidden=native()&&!(nativeCascade()&&(el.dataset.settingsLink==="tools"||el.dataset.settingsPane==="tools"||el.closest('[data-settings-pane="tools"]')));
+ for(const el of document.querySelectorAll("[data-aura-only]"))el.hidden=native()&&!(nativeCascade()&&(el.dataset.settingsLink==="tools"||el.dataset.settingsPane==="tools"||el.closest('[data-settings-pane="tools"]')||el.hasAttribute("data-native-cascade-compatible")));
  for(const el of document.querySelectorAll("[data-native-only]"))el.hidden=!native();
- for(const el of document.querySelectorAll("[data-cascade-only]"))el.hidden=!cascade();
+ for(const el of document.querySelectorAll("[data-cascade-only]"))el.hidden=!cascade()&&!(nativeCascade()&&el.hasAttribute("data-native-cascade-compatible"));
+ for(const el of document.querySelectorAll("[data-native-cascade-only]"))el.hidden=!nativeCascade();
+ for(const id of ["nativeTemperature","nativeMaxTokens","nativeTopP","nativeTopK"])$(id).disabled=active;
  for(const el of document.querySelectorAll("[data-tool-mode]"))el.hidden=!(cascade()||nativeCascade());
  $("toolModeHelp").textContent=nativeCascade()?"ReAct：逐步工具策略，底层仍使用官方 function_call 事件；FC：直接按模型工具调用执行。两者均不向 TTS 发送控制文本。":"Pipecat ReAct：Action / Observation 文本协议；FC：原生工具调用。";
  for(const el of document.querySelectorAll("[data-cascade-unsupported]"))el.hidden=cascade()||native();
@@ -1065,8 +1068,8 @@ function syncBackendControls(){
  $("camera").hidden=cascade()||nativeCascade();
  for(const el of document.querySelectorAll("[data-minicpm-only]"))el.hidden=backendKey!=="minicpm";
  for(const el of document.querySelectorAll(".model-tag,.chat-model"))el.textContent=backend().label;
- $("textInput").disabled=native();$("textMode").disabled=native();
- $("textInput").placeholder=native()?"MiniCPM 原生会话仅支持音频/视频输入":"输入消息，Enter 发送，Shift+Enter 换行";
+ $("textInput").disabled=native()&&!nativeCascade();$("textMode").disabled=native()&&!nativeCascade();
+ $("textInput").placeholder=native()&&!nativeCascade()?"MiniCPM 原生会话仅支持音频/视频输入":"输入消息，Enter 发送，Shift+Enter 换行";
  $("nativeCapabilities").textContent=nativeCascade()?"实验性原生 Cascade · 官方 Smart Turn · Judge 按部署配置 · FC/ReAct（原生工具协议）":sessionCapabilities?`原生轮次：${sessionCapabilities.supports_model_native_turn_policy?"支持":"不支持"} · 音频周期 ${sessionCapabilities.chunk_period_ms??"?"} ms · 工具 ${sessionCapabilities.max_tools??0}`:"连接后读取服务端能力；默认原生聆听/回复，连续音频输入。";
 }
 function showPage(){
@@ -1115,6 +1118,7 @@ $("nativeLanguage").value=["auto","zh","en"].includes(preference("nativeLanguage
 $("nativePrompt").value=preference("nativePrompt")||"";
 $("nativeLanguage").onchange=()=>preference("nativeLanguage",$("nativeLanguage").value);
 $("nativePrompt").onchange=()=>preference("nativePrompt",$("nativePrompt").value);
+for(const id of ["nativeTemperature","nativeMaxTokens","nativeTopP","nativeTopK"]){const e=$(id);e.value=preference(id)||"";e.onchange=()=>preference(id,e.value);}
 $("nativeVoiceFile").onchange=async()=>{
  const generation=++nativeVoiceLoad,file=$("nativeVoiceFile").files[0];
  nativeRefAudio=null;$("nativeVoicePreview").removeAttribute("src");
