@@ -52,6 +52,7 @@ services:
       OMNI_TOOL_PARSER: "${OMNI_TOOL_PARSER:-}"
       OMNI_INCREMENTAL_TTS: "${OMNI_INCREMENTAL_TTS:-1}"
       OMNI_EXPERIMENTAL_CASCADE: "${OMNI_EXPERIMENTAL_CASCADE:-0}"
+      OMNI_AUDIO_IDLE_TIMEOUT_S: "${OMNI_AUDIO_IDLE_TIMEOUT_S:-60}"
       OMNI_PORT: "${OMNI_PORT:-8090}"
     healthcheck:
       test: ["CMD", "python", "-c", "import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:'+os.environ['OMNI_PORT']+'/health',timeout=10)"]

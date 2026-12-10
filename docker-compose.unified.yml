@@ -12,6 +12,7 @@ services:
       OMNI_TOOL_PARSER: "${OMNI_TOOL_PARSER:-}"
       OMNI_INCREMENTAL_TTS: "${OMNI_INCREMENTAL_TTS:-1}"
       OMNI_EXPERIMENTAL_CASCADE: "${OMNI_EXPERIMENTAL_CASCADE:-0}"
+      OMNI_AUDIO_IDLE_TIMEOUT_S: "${OMNI_AUDIO_IDLE_TIMEOUT_S:-60}"
     volumes:
       - ${HF_CACHE:-./cache/huggingface}:/root/.cache/huggingface
       - ./deploy/native:/config:ro
