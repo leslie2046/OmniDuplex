@@ -79,7 +79,8 @@ class CascadeDataPlane(DuplexDataPlane):
         decision = get_duplex_output_decision(output)
         meta = getattr(decision, "metadata", {}) or {}
         if meta.get("model_listen"):
-            self.mark_terminal(rid)
+            # The native model channel owns terminal bookkeeping. Marking here
+            # would make it discard the terminal event as already closed.
             source = meta.get("listen_source", "response_judge")
             yield event(stage_role="thinker", is_listen=True, text="", end_of_turn=True,
                         reason=source, listen_source=source,
@@ -102,7 +103,6 @@ class CascadeDataPlane(DuplexDataPlane):
                         yield event(stage_role="thinker", is_listen=False, end_of_turn=False,
                                     cascade_function_call=call, cascade_tool_ends_turn=direct and i == len(calls)-1)
                 elif direct:
-                    self.mark_terminal(rid)
                     yield event(stage_role="thinker", is_listen=False, text="", end_of_turn=True,
                                 abort_data_plane_request=True)
             return
@@ -130,9 +130,7 @@ class CascadeDataPlane(DuplexDataPlane):
                             sample_rate_hz=sr, audio_duration_ms=round(samples.size*1000/sr),
                             audio_complete=finished, end_of_turn=finished, abort_data_plane_request=finished)
                 if finished:
-                    self.mark_terminal(rid)
                     return
         if finished:
-            self.mark_terminal(rid)
             yield event(stage_role="tts", is_listen=False, text="", audio_complete=True,
                         end_of_turn=True, abort_data_plane_request=True)
