@@ -17,6 +17,10 @@ let deployment=null;
 try{const r=await fetch("/native-profile.json",{cache:"no-store"});if(r.ok&&(r.headers.get("content-type")||"").includes("application/json")){const p=await r.json();if(["minicpm","nativecascade"].includes(p.backend)&&p.model)deployment=p;}}catch{}
 let backendKey=deployment?.backend||(["minicpm","pipecat"].includes(preference("backend"))?preference("backend"):"aura");
 const nativeCascade=()=>backendKey==="nativecascade";
+const nativeSamplingDefaults={nativeTemperature:"0.5",nativeMaxTokens:"256",nativeTopP:"1",nativeTopK:"-1"};
+const nativePromptDefault=()=>backendKey==="minicpm"?"Streaming Omni Conversation.":"你是一个自然、简洁的中文语音助手。";
+const settingsDefaults=new Map([...document.querySelectorAll("#settingsPage input[id],#settingsPage select[id],#settingsPage textarea[id]")].map(e=>[e.id,e.type==="checkbox"?e.defaultChecked:e.value]));
+
 if(deployment){backends[backendKey]={...backends[backendKey],model:deployment.model};}
 const cascade=()=>backendKey==="pipecat";
 const native=()=>backendKey==="minicpm"||nativeCascade();
@@ -1157,6 +1161,7 @@ const settingsPanes=[...document.querySelectorAll("[data-settings-pane]")];
 
 function syncBackendControls(){
  const active=Boolean(ws)||$("connect").disabled;
+ for(const button of document.querySelectorAll("[data-reset-settings]"))button.disabled=active;
  const onlyAudio=Array.from($("outputMode").options).find(o=>o.value==="audio-only");if(onlyAudio){onlyAudio.disabled=!nativeCascade();if(!nativeCascade()&&$("outputMode").value==="audio-only")$("outputMode").value="audio";}
  $("backendSelect").disabled=active||Boolean(deployment);$("nativeLanguage").disabled=active&&!nativeCascade();$("nativePrompt").disabled=active&&!nativeCascade();$("cascadePrompt").disabled=active;$("nativeVoiceFile").disabled=active;$("nativeVoiceReset").disabled=active;
  for(const el of document.querySelectorAll("[data-aura-only]"))el.hidden=native()&&!(nativeCascade()&&(el.dataset.settingsLink==="tools"||el.dataset.settingsPane==="tools"||el.closest('[data-settings-pane="tools"]')||el.hasAttribute("data-native-cascade-compatible")));
@@ -1239,10 +1244,10 @@ for(const id of ["nativeOverlap","nativeEagerness","nativeTurnDetection","native
  el.onchange=()=>{if(el.validity.valid)preference(id,el.value);syncControls();};
 }
 $("nativeLanguage").value=["auto","zh","en"].includes(preference("nativeLanguage"))?preference("nativeLanguage"):"auto";
-$("nativePrompt").value=preference("nativePrompt")||"";
+$("nativePrompt").value=preference("nativePrompt")||nativePromptDefault();
 $("nativeLanguage").onchange=()=>preference("nativeLanguage",$("nativeLanguage").value);
 $("nativePrompt").onchange=()=>preference("nativePrompt",$("nativePrompt").value);
-for(const id of ["nativeTemperature","nativeMaxTokens","nativeTopP","nativeTopK"]){const e=$(id);e.value=preference(id)||"";e.onchange=()=>preference(id,e.value);}
+for(const id of ["nativeTemperature","nativeMaxTokens","nativeTopP","nativeTopK"]){const e=$(id);e.value=preference(id)||nativeSamplingDefaults[id];e.onchange=()=>preference(id,e.value);}
 $("nativeVoiceFile").onchange=async()=>{
  const generation=++nativeVoiceLoad,file=$("nativeVoiceFile").files[0];
  nativeRefAudio=null;$("nativeVoicePreview").removeAttribute("src");
@@ -1298,5 +1303,35 @@ $("profileDelete").onclick=()=>profileAction(()=>{const name=$("profileSelect").
 $("profileExport").onclick=()=>profileAction(()=>{const p=profiles[$("profileSelect").value];if(!p)throw Error("请选择配置");const url=URL.createObjectURL(new Blob([JSON.stringify(p,null,2)],{type:"application/json"}));const link=document.createElement("a");link.href=url;link.download="omniduplex-profile.json";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
 $("profileImport").onchange=async()=>{try{const f=$("profileImport").files[0];if(!f)return;if(f.size>512000)throw Error("配置文件不能超过 512 KB");const p=validateProfile(JSON.parse(await f.text()),profileIds);if(Object.hasOwn(profiles,p.name)&&!confirm("覆盖同名配置？"))return;storeProfile(p);profileMessage("已导入，点击应用后生效。");}catch(e){profileMessage(e.message);}finally{$("profileImport").value="";}};
 refreshProfiles();
+for(const id of ["functionConfig","mcpConfig"])settingsDefaults.set(id,$(id).value);
+settingsDefaults.set("toolEnabled",true);
+settingsDefaults.set("visionInterval","2000");
+settingsDefaults.set("visionCooldown","3000");
+settingsDefaults.set("cascadePrompt",DEFAULT_CASCADE_PROMPT);
+for(const [id,value] of Object.entries(nativeSamplingDefaults))settingsDefaults.set(id,value);
+function resetSettingsPane(pane){
+ if(ws||$("connect").disabled)return;
+ if(!confirm("恢复本页默认参数？已保存的会话配置不会删除。"))return;
+ const controls=[...pane.querySelectorAll("input[id],select[id],textarea[id]")].filter(e=>!e.id.startsWith("profile")&&e.type!=="file"&&e.type!=="password"&&!(e.id==="backendSelect"&&deployment));
+ for(const e of controls){
+   if(!settingsDefaults.has(e.id))continue;
+   const v=e.id==="nativePrompt"?nativePromptDefault():settingsDefaults.get(e.id);
+   if(e.type==="checkbox")e.checked=v;else e.value=v;
+   preference(e.id,String(v));
+ }
+ for(const e of controls){
+   if(e.id==="ttsStyle")continue;
+   e.dispatchEvent(new Event("input",{bubbles:true}));
+   e.dispatchEvent(new Event("change",{bubbles:true}));
+ }
+ if(pane.dataset.settingsPane==="tts")$("nativeVoiceReset").click();
+ if(pane.dataset.settingsPane==="tools"){toolCatalog=[];renderToolCatalog();$("toolStatus").textContent="等待注册";}
+ syncControls();
+ pane.querySelector("[data-reset-status]").textContent="已恢复默认参数，重新连接后生效。";
+}
+for(const pane of settingsPanes){
+ const button=pane.querySelector("[data-reset-settings]");
+ if(button)button.onclick=()=>resetSettingsPane(pane);
+}
 window.addEventListener("hashchange",showPage);
 showPage();syncControls();
