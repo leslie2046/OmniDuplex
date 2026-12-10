@@ -5,10 +5,17 @@ export function nativeModalities(mode) {
   if (mode === "audio") return ["text", "audio"];
   throw new Error("Unsupported output mode");
 }
-export function nativeTurnPolicy(overlap, eagerness="auto", type="semantic_vad", vad={}) {
+export function nativeTurnPolicy(overlap, eagerness="auto", type="semantic_vad", vad={}, smart={}) {
   if (!["listen_only", "barge_in_on_speech"].includes(overlap)) throw new Error("Invalid overlap policy");
   const common={type,create_response:true,interrupt_response:overlap === "barge_in_on_speech"};
   if(type==="semantic_vad"){
+    if(eagerness==="custom"){
+      const {candidate_silence_ms=500,max_silence_ms=3000,completion_threshold=0.5}=smart;
+      if(!Number.isInteger(candidate_silence_ms)||candidate_silence_ms<32||candidate_silence_ms>8000)throw Error("首次静音阈值须为 32–8000 ms 的整数");
+      if(!Number.isInteger(max_silence_ms)||max_silence_ms<candidate_silence_ms||max_silence_ms>30000)throw Error("最大静音等待须不小于首次静音阈值且不超过 30000 ms");
+      if(!Number.isFinite(completion_threshold)||completion_threshold<=0||completion_threshold>1)throw Error("完成概率阈值须大于 0 且不超过 1");
+      return {overlap_policy:overlap,turn_detection:{...common,eagerness:"auto",candidate_silence_ms,max_silence_ms,completion_threshold}};
+    }
     if (!["auto", "low", "medium", "high"].includes(eagerness)) throw new Error("Invalid semantic VAD eagerness");
     return {overlap_policy:overlap,turn_detection:{...common,eagerness}};
   }
