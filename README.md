@@ -38,7 +38,7 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 | 5 | 原生 Smart Turn | 原生轮次策略配置，行为验证待完成。 |
 | 6 | TTS 音色与提示词 | WebUI 和会话字段支持 CustomVoice 发音人、语言、风格指令，重新连接生效。 |
 | 7 | LLM 系统提示词 | 会话 instructions 和模型原生 Chat Template。 |
-| 8 | 客户端 Tools / MCP | 浏览器工具注册、发现与执行、FC/ReAct 续接代码；原生解析器适配见下文。 |
+| 8 | 客户端 Tools / MCP | 浏览器工具注册、发现与执行、FC/ReAct 续接代码；已接入官方 vLLM ToolParserManager：Qwen3 JSON / Qwen3.5 XML；端到端验证待完成。 |
 | 9 | 模型与推理参数 | 部署模型、显存预算、LLM Tokenizer、Temperature、Max Tokens、Top P、Top K。 |
 | 10 | 多轮上下文 | Token 预算、完整轮次裁剪、系统提示词和当前工具事务；已修正 native5 的采样参数索引异常。 |
 | 11 | 多模态控制 | 文本轮次、无需麦克风的文本输入、仅文本输出选择。 |
@@ -58,7 +58,7 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 | 5 | Smart Turn | 验证自然停顿、未完句、自然结束及与 Judge 的协同。 | P1 |
 | 6 | TTS 参数 | 按模型能力校验音色、语言和指令，验证会话热更新。 | P2 |
 | 7 | LLM 提示词 | 验证会话内更新、跨轮保留及后续回复生效。 | P2 |
-| 8 | Tools / MCP | 完善原生 Tool Parser、FC/ReAct 多步续接、MCP 调用、超时、取消、CORS 与凭据隔离。 | P2 |
+| 8 | Tools / MCP | 验证官方 Tool Parser 的真实模型输出、FC/ReAct 多步续接、MCP 调用、超时、取消、CORS 与凭据隔离。 | P2 |
 | 9 | 模型可插拔 | 通用模型架构、模板与 Parser 解析；验证模型切换、量化和采样参数；思考内容不得进入播报。 | P0 |
 | 10 | 上下文与会话管理 | 客户端历史/业务上下文、会话重置、完整工具历史、按实际播放修正打断后的回复。 | P1 |
 | 11 | 多模态 | 原生能力协商、支持时仅音频输出、图像/视频及会话内模态更新。 | P2 |
@@ -94,7 +94,7 @@ test -f .env.unified || cp .env.unified.example .env.unified
 
 ```sh
 IMAGE_REPOSITORY=omniduplex \
-IMAGE_TAG=0.34.0-native6 \
+IMAGE_TAG=0.34.0-native7 \
 sh scripts/unified.sh build
 ```
 
@@ -104,22 +104,22 @@ sh scripts/unified.sh build
 
 ```sh
 IMAGE_REPOSITORY=60.171.108.62:6000/leslie2046/omniduplex \
-IMAGE_TAG=0.34.0-native6 \
+IMAGE_TAG=0.34.0-native7 \
 PUSH=1 \
 sh scripts/unified.sh build
 ```
 
 如需认证先 docker login。优先使用 HTTPS；可信私有 HTTP 仓库需在构建及部署机器配置 Docker insecure-registries。
 
-**快速构建：** 若已有兼容的 native4 镜像，且其包含固定上游版本，可复用已安装的 vLLM-Omni：
+**快速构建：** 若已有兼容的 native6 镜像，且其包含固定上游版本，可复用已安装的 vLLM-Omni：
 
 ```sh
-docker tag 60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native4 omniduplex-base:native4
+docker tag 60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native6 omniduplex-base:native6
 
-OMNI_BASE_IMAGE=omniduplex-base:native4 \
+OMNI_BASE_IMAGE=omniduplex-base:native6 \
 OMNI_SOURCE_COMMIT="" \
 IMAGE_REPOSITORY=60.171.108.62:6000/leslie2046/omniduplex \
-IMAGE_TAG=0.34.0-native6 \
+IMAGE_TAG=0.34.0-native7 \
 PUSH=1 \
 sh scripts/unified.sh build
 ```
@@ -131,12 +131,12 @@ sh scripts/unified.sh build
 本地构建时在 GPU 服务器 .env.unified 中设置：
 
 ```dotenv
-OMNI_IMAGE=omniduplex:0.34.0-native6
+OMNI_IMAGE=omniduplex:0.34.0-native7
 OMNI_EXPERIMENTAL_CASCADE=1
 OMNI_INCREMENTAL_TTS=0
 ```
 
-私有仓库部署改为 OMNI_IMAGE=60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native6，然后执行：
+私有仓库部署改为 OMNI_IMAGE=60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native7，然后执行：
 
 ```sh
 sh scripts/unified.sh pull
@@ -180,6 +180,10 @@ sh scripts/unified.sh logs
 ```
 
 默认关闭；设置为 0 后重启即可回退整段文本合成。注册工具的轮次暂时采用整段合成。复用上游 Qwen3-TTS 历史命名的终止标记，不引入 JoyAI/AURA Plugin。GPU 实测待完成。
+
+### 工具解析器配置
+
+默认根据 Qwen3 / Qwen3.5 模型选择官方解析器；可在 .env.unified 通过 OMNI_TOOL_PARSER 指定上游注册名称（例如 qwen3_json、qwen3_xml）。其他模型需显式配置兼容解析器。当前完整工具调用在 LLM 结束时解析，尚未实现工具参数增量输出；工具轮次仍回退整段 TTS。
 
 ### 6. 更新与回退
 

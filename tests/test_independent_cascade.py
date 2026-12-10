@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from omniduplex_native.text import clean_asr, render_prompt, speech_prefix
 from omniduplex_native.pcm import CommitBuffer
-from omniduplex_native.projection import parse_calls
+from omniduplex_native.tool_parser import parser_name_for_model
 from omniduplex_native.cascade import CascadeDuplexPlugin
 from omniduplex_native.topology import build_pipeline
 
@@ -33,10 +33,8 @@ class IndependentCascadeTests(unittest.TestCase):
         self.assertEqual(clean_asr("language Chinese<asr_text>你好"), "你好")
         self.assertEqual(speech_prefix("你好<tool_ca"), "你好")
         self.assertEqual(speech_prefix("<think>hidden</think>你好"), "你好")
-        tools = [{"function": {"name": "weather"}}]
-        calls = parse_calls('<tool_call>{"name":"weather","arguments":{"city":"上海"}}</tool_call>', "req", tools)
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(parse_calls('<tool_call>{"name":"unknown","arguments":{}}</tool_call>', "req", tools), [])
+        self.assertEqual(parser_name_for_model("Qwen/Qwen3-1.7B", "Qwen3ForCausalLM"), "qwen3_json")
+        self.assertEqual(parser_name_for_model("Qwen/Qwen3.5-9B", "Qwen3_5ForConditionalGeneration"), "qwen3_xml")
         self.assertIn("你好", render_prompt("system", [{"role": "user", "content": "你好"}], []))
 
 

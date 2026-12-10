@@ -38,7 +38,7 @@ These are code paths present on `main`, including partially implemented features
 | 5 | Native Smart Turn | Native turn policy configuration; behavioral validation pending. |
 | 6 | Configurable TTS speaker and instructions | CustomVoice speaker, language and style instructions in session fields and WebUI; reconnect applies settings. |
 | 7 | Configurable LLM system prompt | Session system instructions and model-native chat template. |
-| 8 | Client tools and MCP | Browser function/MCP registry, discovery and invocation, FC/ReAct continuation code; Qwen JSON-tag adapter. |
+| 8 | Client tools and MCP | Browser function/MCP registry, discovery and invocation, FC/ReAct continuation code; official vLLM ToolParserManager with Qwen3 JSON / Qwen3.5 XML selection; end-to-end validation pending. |
 | 9 | Pluggable models and inference parameters | Deployment model selection and memory budgets; LLM tokenizer, temperature, max tokens, top-p and top-k. |
 | 10 | Multi-turn context and session management | Token-budget trimming of complete turns, system prompt and current tool exchanges; uses native per-stage sampling snapshot (native5 append regression fixed in source). |
 | 11 | Multimodal input and output controls | Text-turn path, microphone-optional text input and text-only output selection. |
@@ -58,7 +58,7 @@ Only unfinished scope and acceptance work are listed below. Stable IDs preserve 
 | 5 | Native Smart Turn | Verify pauses, incomplete sentences, end-of-turn and Judge interaction with upstream Smart Turn. | P1 |
 | 6 | Configurable TTS speaker and instructions | Validate speaker/language/instructions against model capabilities and verify hot session updates. | P2 |
 | 7 | Configurable LLM system prompt | Verify updated instructions persist and take effect in subsequent turns. | P2 |
-| 8 | Client tools and MCP | Integrate model-native Tool Parser and verify multi-step FC/ReAct, MCP invocation, timeout, cancellation, CORS and credential isolation. | P2 |
+| 8 | Client tools and MCP | Validate native Tool Parser against real model output and verify multi-step FC/ReAct, MCP invocation, timeout, cancellation, CORS and credential isolation. | P2 |
 | 9 | Pluggable models and inference parameters | Generalize architecture/template/parser resolution and validate model switching, quantization and supported session parameters; reasoning must not leak into speech. | P0 |
 | 10 | Multi-turn context and session management | Support native client history/business context, session reset, complete tool history and playback-aware interrupted-response reconciliation. | P1 |
 | 11 | Multimodal input and output controls | Validate capability negotiation, audio-only output where supported, image/video for capable backends and native live modality updates. | P2 |
@@ -94,7 +94,7 @@ Build locally using the official base image and the script's pinned vLLM-Omni co
 
 ```sh
 IMAGE_REPOSITORY=omniduplex \
-IMAGE_TAG=0.34.0-native6 \
+IMAGE_TAG=0.34.0-native7 \
 sh scripts/unified.sh build
 ```
 
@@ -104,22 +104,22 @@ The build script also runs the native compatibility/import checks. These checks 
 
 ```sh
 IMAGE_REPOSITORY=60.171.108.62:6000/leslie2046/omniduplex \
-IMAGE_TAG=0.34.0-native6 \
+IMAGE_TAG=0.34.0-native7 \
 PUSH=1 \
 sh scripts/unified.sh build
 ```
 
 Authenticate first if the registry requires it. Prefer HTTPS; a trusted private HTTP-only registry requires Docker daemon insecure-registry configuration on both build and deployment hosts.
 
-**Faster rebuild from an existing compatible native image:** if the local native4 image already contains the pinned upstream vLLM-Omni commit, reuse it without reinstalling the upstream package:
+**Faster rebuild from an existing compatible native image:** if the local native6 image already contains the pinned upstream vLLM-Omni commit, reuse it without reinstalling the upstream package:
 
 ```sh
-docker tag 60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native4 omniduplex-base:native4
+docker tag 60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native6 omniduplex-base:native6
 
-OMNI_BASE_IMAGE=omniduplex-base:native4 \
+OMNI_BASE_IMAGE=omniduplex-base:native6 \
 OMNI_SOURCE_COMMIT="" \
 IMAGE_REPOSITORY=60.171.108.62:6000/leslie2046/omniduplex \
-IMAGE_TAG=0.34.0-native6 \
+IMAGE_TAG=0.34.0-native7 \
 PUSH=1 \
 sh scripts/unified.sh build
 ```
@@ -131,12 +131,12 @@ The base image must already be present locally; pull it first if necessary. Use 
 Edit `.env.unified` on the GPU host. For a locally built image:
 
 ```dotenv
-OMNI_IMAGE=omniduplex:0.34.0-native6
+OMNI_IMAGE=omniduplex:0.34.0-native7
 OMNI_EXPERIMENTAL_CASCADE=1
 OMNI_INCREMENTAL_TTS=0
 ```
 
-For the private-registry image, use `OMNI_IMAGE=60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native6` instead and run:
+For the private-registry image, use `OMNI_IMAGE=60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native7` instead and run:
 
 ```sh
 sh scripts/unified.sh pull
@@ -180,6 +180,10 @@ sh scripts/unified.sh logs
 ```
 
 Set the flag back to `0` and restart to return to whole-text synthesis. The default is off. Tool-enabled turns currently retain whole-text synthesis. The current architecture diagram depicts the default path. The pinned Qwen3-TTS codec uses an upstream historically named terminal flag; no JoyAI or AURA plugin is imported. GPU validation remains pending.
+
+### Tool parser configuration
+
+The official parser is selected for Qwen3 JSON and Qwen3.5 XML. Set OMNI_TOOL_PARSER in .env.unified to an upstream registered name for an explicit override. Other model families require a compatible parser configuration. Completed calls are parsed at LLM completion; incremental tool arguments and sentence TTS in tool-enabled turns remain pending.
 
 ### 6. Update and roll back
 

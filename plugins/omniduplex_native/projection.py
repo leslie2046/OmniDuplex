@@ -1,32 +1,13 @@
 """Project ordinary LLM completions and native codec audio into Duplex events."""
 from dataclasses import dataclass, field
-import hashlib
 import json
-import re
 from collections.abc import Mapping
 import numpy as np
 from vllm_omni.engine.duplex.contracts import duplex_resource_request_belongs_to_session, duplex_turn_id_from_request_id
 from vllm_omni.engine.duplex.plugin import DuplexDataPlane
 from vllm_omni.outputs.duplex import get_duplex_output_decision
-from omniduplex_native.text import completion, output_text, speech_prefix
-
-
-def parse_calls(text, request_id, tools):
-    # Qwen3 Hermes-format completion adapter; wire/tool lifecycle remains
-    # framework-owned. Do not execute undeclared or malformed calls.
-    names = {tool["function"]["name"] for tool in tools}
-    result = []
-    for index, match in enumerate(re.finditer(r"<tool_call>\s*(.*?)\s*</tool_call>", text, re.S)):
-        try:
-            value = json.loads(match.group(1))
-            if not isinstance(value, dict) or value.get("name") not in names or not isinstance(value.get("arguments"), dict):
-                continue
-            digest = hashlib.sha256(f"{request_id}:{index}".encode()).hexdigest()[:24]
-            result.append({"call_id": "call_" + digest, "name": value["name"],
-                           "arguments": json.dumps(value["arguments"], ensure_ascii=False)})
-        except (ValueError, TypeError):
-            continue
-    return result
+from omniduplex_native.text import completion, output_text, speech_prefix, clean_reply
+from omniduplex_native.tool_parser import extract_native_calls
 
 
 @dataclass
@@ -43,6 +24,8 @@ class CascadeDataPlane(DuplexDataPlane):
         self.encode_audio = encode_audio
         self.requests = {}
         self.closed = set()
+        self.tokenizer = None
+        self.parser_name = None
         self.configure(1, 3)
 
     def configure(self, llm, codec):
@@ -108,7 +91,8 @@ class CascadeDataPlane(DuplexDataPlane):
                 state.text = spoken
                 yield event(stage_role="thinker", is_listen=False, text=delta, end_of_turn=False)
             if finished:
-                calls = [] if state.calls_emitted else parse_calls(raw, rid, state.tools)
+                calls = [] if state.calls_emitted else extract_native_calls(
+                    clean_reply(raw), rid, state.tools, self.tokenizer, self.parser_name)
                 state.calls_emitted = True
                 direct = "audio" not in state.modalities or not spoken.strip()
                 if calls:

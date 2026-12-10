@@ -17,6 +17,7 @@ from omniduplex_native.pcm import CommitBuffer
 from omniduplex_native.text import DEFAULT_PROMPT, clean_asr, output_text, render_prompt, speech_prefix
 from omniduplex_native.projection import CascadeDataPlane
 from omniduplex_native.sentence_stream import plan_sentence_forward
+from omniduplex_native.tool_parser import parser_name_for_model
 
 TTS_KEYS = ("tts_speaker", "tts_language", "tts_instruct")
 PRIVATE = frozenset({"cascade_batch", "cascade_results", "cascade_exchanges"})
@@ -56,6 +57,8 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         mc = stage.model_config
         self.llm_tokenizer = load_tokenizer(stage.load_config.tokenizer or mc.model,
                                             mc.tokenizer_revision or mc.revision, mc.trust_remote_code)
+        self.data_plane.tokenizer = self.llm_tokenizer
+        self.data_plane.parser_name = parser_name_for_model(mc.model, mc.model_arch, os.environ.get('OMNI_TOOL_PARSER'))
         self.llm_context_limit = stage.scheduler_config.max_model_len
         if not self.llm_context_limit or self.llm_context_limit < 1:
             raise DuplexRuntimeConfigError("Cascade requires an explicit positive LLM max_model_len")
@@ -133,6 +136,8 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
                 raise DuplexRuntimeConfigError("Invalid " + key)
         if "realtime_tools" in extra:
             raw = extra["realtime_tools"] or []
+            if raw and not self.data_plane.parser_name:
+                raise DuplexRuntimeConfigError("No native tool parser configured for this LLM")
             updated["tools"] = [{"type": "function", "function": {k: t[k] for k in ("name", "description", "parameters") if k in t}}
                                 for t in raw if t.get("type") == "function" and isinstance(t.get("name"), str)]
         return updated
