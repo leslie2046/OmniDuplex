@@ -286,9 +286,14 @@ function renderTurnLatency(turn){
      if(snapshots.size>1)stageRows.push(chatNode("div","","响应 "+([...snapshots.keys()].indexOf(response)+1)));
      for(const id of Object.keys({...Object.fromEntries(names.map((_,i)=>[i,{}])),...metrics}).sort((a,b)=>Number(a)-Number(b))){
        const m=metrics[id]||{};
+       const raw=m.raw||{};
        const name=l.judge===undefined?"Stage "+id:(names[Number(id)]||"Stage "+id);
-       stageRows.push(metricRow(name+"： 首输出指标（首次上报） "+ms(m.firstObservedMs)+(m.changed?" · 后续上报 "+ms(m.latestObservedMs):"")+" · 生成耗时指标（最新上报） "+ms(m.latestGenMs),
-         "上游 serving_time_to_first_output_ms / stage_gen_time_ms 原值；首次上报不保证对应首个分句，最新值不保证是整轮累计耗时；不能与客户端 TTFA 直接比较。"+(m.changed?" 此轮上游首输出指标发生变化。":"")));
+       const submit=raw.omni_observed_submit_ms, first=raw.omni_observed_first_ms, last=raw.omni_observed_last_ms, finish=raw.omni_observed_finish_ms;
+       const relative=elapsed(submit,first);
+       stageRows.push(metricRow(name+"： 提交至首有效输出 "+ms(relative)+" · 首输出（请求轴） "+ms(first)+" · 最后有效输出 "+ms(last)+" · 完成 "+ms(finish),
+         "服务端同一 perf_counter 时间轴，以首次 Stage 提交为 0；提交至首输出含排队及预热等待。Talker 仅统计 Orchestrator 可见的有效 Codec，Code2Wav 统计可见 PCM。连接器直传不一定可见；缺失不推算。"));
+       stageRows.push(metricRow("　上游原始：请求级首输出 "+ms(m.firstObservedMs)+" · 累计生成指标 "+ms(m.latestGenMs),
+         "serving_time_to_first_output_ms / stage_gen_time_ms；上游可能累计多个分段，不代表本 Stage 独占推理时间。"));
      }
    }
    const playedMs=[...(l.playedByResponse?.values()||[])].reduce((sum,v)=>sum+v,0);
@@ -296,7 +301,7 @@ function renderTurnLatency(turn){
      metricRow("客户端轮次与首包","以下为客户端接收事件间隔，不代表服务端纯推理耗时。"),
      metricRow("轮次检测等待（估算）： "+(endpoint===null?"—":"≈"+ms(endpoint)),"估算发声结束至收到轮次结束事件，包含网络差异。"),
      metricRow("轮次结束事件至 ASR 完成事件： "+ms(elapsed(l.endpointAt,l.startedAt)),"客户端收到两个事件的时间差。"),
-     metricRow("服务端 Stage 原始指标","上游统计口径独立，缺失显示 —；不合计、不推算。"),
+     metricRow("服务端 Stage（请求轴 / 原始指标）","服务端单调时钟与客户端时钟独立；缺失显示 —。"),
      ...(stageRows.length?stageRows:[metricRow("暂无服务端指标")]),
      metricRow("预计 E2E 首播： "+fromEnd(l.playAt),"Web Audio 调度时间估算，非扬声器实际出声。"),
      metricRow("预计首播（ASR 后）： "+format(l.playAt)),
@@ -380,6 +385,7 @@ function chatListen(e){
 function chatFinish(id,interrupted=false){
  const turn=chatResponses.get(id);if(!turn)return;
  turn.finished=true;
+ if(interrupted&&turn.latency.nativeCascade){turn.latency.completedAudio=false;renderTurnLatency(turn);}
  if(interrupted){if(turn.assistantText.textContent){turn.state.textContent="已打断";}else if(!turn.note.hidden){return;}else{turn.note.textContent="回复已打断";turn.note.hidden=false;}}
  else if(!turn.assistantText.textContent&&turn.note.hidden){turn.note.textContent="未生成文本回复";turn.note.hidden=false;}
  chatScroll();
@@ -474,7 +480,7 @@ function receive(e){
  if(nativeCascade()){
    const id=eventId(e),turn=chatResponses.get(id);
    const metrics=e.response?.metadata?.vllm_omni?.stage_metrics??e.metadata?.vllm_omni?.stage_metrics??e.vllm_omni?.stage_metrics;
-   if(turn&&metrics&&typeof metrics==="object"&&!Array.isArray(metrics)){
+   if(turn&&!retired.has(id)&&metrics&&typeof metrics==="object"&&!Array.isArray(metrics)){
      const byResponse=turn.latency.nativeStageMetrics??=new Map();
      const previous=byResponse.get(id)||{};
      byResponse.set(id,mergeStageObservations(previous,metrics));renderTurnLatency(turn);

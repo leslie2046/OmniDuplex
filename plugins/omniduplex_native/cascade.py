@@ -2,6 +2,7 @@
 import base64
 import json
 import os
+import time
 from collections.abc import Mapping
 import numpy as np
 from vllm import SamplingParams
@@ -16,6 +17,7 @@ from omniduplex_native.topology import build_pipeline
 from omniduplex_native.pcm import CommitBuffer
 from omniduplex_native.text import DEFAULT_PROMPT, clean_asr, output_text, render_prompt, speech_prefix
 from omniduplex_native.projection import CascadeDataPlane
+from omniduplex_native.stage_timing import has_codec, has_pcm
 from omniduplex_native.sentence_stream import plan_sentence_forward
 from omniduplex_native.tool_parser import parser_name_for_model
 
@@ -80,6 +82,31 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         if state.tools and self.data_plane.parser_name not in {"qwen3_json", "qwen3_xml"}:
             return None
         return plan_sentence_forward(stage_id, output, req_state, llm=self.llm)
+
+    def observe_stage_timing(self, stage_id, output, req_state, pool):
+        state = self.data_plane.requests.get(req_state.request_id)
+        if state is None or self.data_plane.is_terminal(req_state.request_id):
+            return
+        # Read the timestamp before inspecting tensors. Keep the observer out
+        # of scheduling and never let diagnostics break an inference request.
+        now = time.perf_counter()
+        try:
+            if stage_id == self.codec:
+                nonempty = has_pcm(output)
+            elif stage_id == self.llm + 1:
+                nonempty = has_codec(output)
+            else:
+                nonempty = bool(output_text(output))
+            segment_finished = getattr(output, "is_segment_finished", None)
+            if segment_finished is None:
+                segment_finished = bool(req_state.streaming.enabled and
+                                        req_state.streaming.segment(stage_id).finished)
+            finished = bool(getattr(output, "finished", False)) and not segment_finished
+            state.timing.observe(stage_id, req_state.stage_submit_perf, now,
+                                 nonempty=nonempty, finished=finished)
+        except Exception:
+            # Timing is optional; unavailable values stay missing.
+            return
 
     def create_session_state(self):
         return DefaultDuplexModelSessionState(audio_buffer=CommitBuffer())

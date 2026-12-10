@@ -310,3 +310,7 @@ sh scripts/aura-v2.sh logs
 ```
 
 默认 http://localhost:8080；远程访问可使用 SSH 转发或认证 HTTPS 反向代理。旧方案使用 Smart Turn 和 AURA Silent/Respond 机制，不属于独立 Cascade 主线。
+
+### Stage 性能指标（实验性）
+
+原生 Cascade 新增请求级单调时钟观测，复用原有 `vllm_omni.stage_metrics` 元数据。Stage 提交、首次/最后有效输出及真实终止由 Orchestrator 可见事件记录；Talker Codec 可能直接经 Connector 传输而不可见，缺失显示 —。原始上游指标仍保留，不将累计生成耗时称为纯推理时间。需要重建后端镜像并 GPU 验收；不引入 OTEL。

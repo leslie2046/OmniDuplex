@@ -8,6 +8,7 @@ from vllm_omni.engine.duplex.plugin import DuplexDataPlane
 from vllm_omni.outputs.duplex import get_duplex_output_decision
 from omniduplex_native.text import completion, output_text, speech_prefix, clean_reply
 from omniduplex_native.tool_parser import extract_native_calls
+from omniduplex_native.stage_timing import StageTiming
 
 
 @dataclass
@@ -17,6 +18,7 @@ class Request:
     text: str = ""
     audio_sent: bool = False
     calls_emitted: bool = False
+    timing: StageTiming = field(default_factory=StageTiming)
 
 
 class CascadeDataPlane(DuplexDataPlane):
@@ -74,7 +76,8 @@ class CascadeDataPlane(DuplexDataPlane):
         turn = duplex_turn_id_from_request_id(rid)
 
         def event(**fields):
-            return {"data_plane_request_id": rid, "model_turn_id": turn, **fields}
+            return {"data_plane_request_id": rid, "model_turn_id": turn,
+                    "stage_metrics": state.timing.snapshot(), **fields}
 
         decision = get_duplex_output_decision(output)
         meta = getattr(decision, "metadata", {}) or {}
