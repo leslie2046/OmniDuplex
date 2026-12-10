@@ -12,7 +12,7 @@ import {FunctionCallCollector} from "./function-calls.js?v=1";
 import {ClientRegistry} from "./client-tools.js?v=proxy2";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map(), playbackAck=new Map();
-import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession} from "./backend-adapter.js?v=native28";
+import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession} from "./backend-adapter.js?v=native29";
 let deployment=null;
 try{const r=await fetch("/native-profile.json",{cache:"no-store"});if(r.ok&&(r.headers.get("content-type")||"").includes("application/json")){const p=await r.json();if(["minicpm","nativecascade"].includes(p.backend)&&p.model)deployment=p;}}catch{}
 let backendKey=deployment?.backend||(["minicpm","pipecat"].includes(preference("backend"))?preference("backend"):"aura");
@@ -615,7 +615,7 @@ function readNativeCascadeSession(){
  speaker:$("speaker").value,language:$("language").value,instruct:$("ttsInstruct").value,
  outputMode:$("outputMode").value,temperature:number("nativeTemperature"),maxTokens:number("nativeMaxTokens"),
  topP:number("nativeTopP"),topK:number("nativeTopK"),tools:toolCatalog,toolTimeout:activeToolTimeout,
- toolMode:$("cascadeToolMode").value,overlap:$("nativeOverlap").value,eagerness:$("nativeEagerness").value,turnDetection:$("nativeTurnDetection").value,serverVad:{threshold:number("nativeVadThreshold"),prefix_padding_ms:number("nativeVadPrefix"),silence_duration_ms:number("nativeVadSilence"),min_speech_duration_ms:number("nativeVadMinSpeech")}});
+ toolMode:$("cascadeToolMode").value,overlap:$("nativeOverlap").value,eagerness:$("nativeEagerness").value,turnDetection:$("nativeTurnDetection").value,serverVad:{threshold:number("nativeVadThreshold"),prefix_padding_ms:number("nativeVadPrefix"),silence_duration_ms:number("nativeVadSilence"),min_speech_duration_ms:number("nativeVadMinSpeech")},smartTurn:{candidate_silence_ms:number("nativeSmartCandidate"),max_silence_ms:number("nativeSmartMax"),completion_threshold:number("nativeSmartThreshold")}});
 }
 function finishHotUpdate(message){
  clearTimeout(hotUpdateTimer);hotUpdateTimer=null;hotUpdateId=null;
@@ -1166,8 +1166,9 @@ function syncBackendControls(){
  for(const id of ["nativeTemperature","nativeMaxTokens","nativeTopP","nativeTopK"])$(id).disabled=Boolean(hotUpdateId);
  const serverVad=$("nativeTurnDetection").value==="server_vad";
  $("nativeSemanticRow").hidden=serverVad;
+ $("nativeSmartTurnRows").hidden=serverVad||$("nativeEagerness").value!=="custom";
  $("nativeServerVadRows").hidden=!serverVad;
- for(const id of ["nativeOverlap","nativeEagerness","nativeTurnDetection","nativeVadThreshold","nativeVadPrefix","nativeVadSilence","nativeVadMinSpeech"])$(id).disabled=active;
+ for(const id of ["nativeOverlap","nativeEagerness","nativeTurnDetection","nativeVadThreshold","nativeVadPrefix","nativeVadSilence","nativeVadMinSpeech","nativeSmartCandidate","nativeSmartMax","nativeSmartThreshold"])$(id).disabled=active;
  if(nativeCascade())for(const id of ["speaker","language","ttsStyle","ttsInstruct","ttsReset","outputMode"])$(id).disabled=Boolean(hotUpdateId);
  $("nativeApply").disabled=!nativeCascade()||!ready||!sessionConfigured||Boolean(hotUpdateId);
  for(const el of document.querySelectorAll("[data-tool-mode]"))el.hidden=!(cascade()||nativeCascade());
@@ -1228,7 +1229,7 @@ $("cascadeSmart").checked=preference("cascadeSmart")!=="false";
 $("cascadeJudge").checked=preference("cascadeJudge")!=="false";
 $("cascadeInterruption").value=["instant","semantic","disabled"].includes(preference("cascadeInterruption"))?preference("cascadeInterruption"):"semantic";
 for(const id of ["cascadeLlm","cascadeSmart","cascadeJudge","cascadeInterruption"])$(id).onchange=()=>preference(id,$(id).type==="checkbox"?String($(id).checked):$(id).value);
-for(const id of ["nativeOverlap","nativeEagerness","nativeTurnDetection","nativeVadThreshold","nativeVadPrefix","nativeVadSilence","nativeVadMinSpeech"]){
+for(const id of ["nativeOverlap","nativeEagerness","nativeTurnDetection","nativeVadThreshold","nativeVadPrefix","nativeVadSilence","nativeVadMinSpeech","nativeSmartCandidate","nativeSmartMax","nativeSmartThreshold"]){
  const el=$(id),saved=preference(id);
  if(saved!==null){
    if(el.tagName==="SELECT"){if([...el.options].some(o=>o.value===saved))el.value=saved;}
