@@ -1,3 +1,4 @@
+import {completedPlaybackCursor} from "./playback-cursor.js?v=1";
 import {nativeHotPatch} from "./native-session.js?v=3";
 import {PcmJitterBuffer} from "./pcm-jitter-buffer.js?v=2";
 import {makeProfile,validateProfile,scrubToolConfig} from "./session-profiles.js?v=1";
@@ -10,7 +11,7 @@ import {ToolLoop} from "./tool-loop.js?v=round3";
 import {FunctionCallCollector} from "./function-calls.js?v=1";
 import {ClientRegistry} from "./client-tools.js?v=proxy2";
 const $=id=>document.getElementById(id);
-let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map();
+let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map(), playbackAck=new Map();
 import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession} from "./backend-adapter.js?v=native27";
 let deployment=null;
 try{const r=await fetch("/native-profile.json",{cache:"no-store"});if(r.ok&&(r.headers.get("content-type")||"").includes("application/json")){const p=await r.json();if(["minicpm","nativecascade"].includes(p.backend)&&p.model)deployment=p;}}catch{}
@@ -378,7 +379,9 @@ function playAudio(e){
    if(!playbackBusy()&&ready&&!responsePending)setPhase("listening");
    const ms=(playback.get(id)||0)+buf.duration*1000;
    playback.set(id,ms);
-   send({type:"playback.ack",response_id:id,item_id:e.item_id,played_ms:Math.round(ms),committed_ms:Math.round(ms)},false);
+   const cursor=nativeCascade()?completedPlaybackCursor(e,ms,playbackAck.get(id)||0):Math.round(ms);
+   playbackAck.set(id,cursor);
+   send({type:"playback.ack",response_id:id,item_id:e.item_id,played_ms:cursor,committed_ms:cursor},nativeCascade());
    releaseOutputGain(id);
  };
  if(bufferedPlayback()){
@@ -544,7 +547,9 @@ function stopLocal(ids){
  for(const [id,p] of partial){
    const ms=(playback.get(id)||0)+p.ms;
    playback.set(id,ms);
-   send({type:"playback.ack",response_id:id,item_id:p.item,played_ms:Math.round(ms),committed_ms:Math.round(ms)},false);
+   const cursor=Math.max(playbackAck.get(id)||0,Math.round(ms));
+   playbackAck.set(id,cursor);
+   send({type:"playback.ack",response_id:id,item_id:p.item,played_ms:cursor,committed_ms:cursor},nativeCascade());
  }
  for(const [id,gain] of outputGains){
    if(!ids||ids.has(id)){gain.disconnect();outputGains.delete(id);}
@@ -625,7 +630,7 @@ async function connect(){
    endMs=lastFrame=nextPlay=0;
    responsePending=false;
    pending=[];
-   retired.clear();playback.clear();responseAudio.clear();jitter.clear();
+   retired.clear();playback.clear();playbackAck.clear();responseAudio.clear();jitter.clear();
    responseId=null;
    interruptionMode=native()?"native":mode;
    sessionGeneration++;

@@ -68,7 +68,7 @@ P0：架构与协议基础；P1：实时交互；P2：客户端配置与扩展�
 
 ### 会话设置
 
-Native Cascade 设置页支持原生会话热更新请求、原生 Semantic VAD 灵敏度及语音打断策略，以及重置服务端会话。构建时对固定上游版本应用最小 listen_only 兼容补丁（turn_detection.py、session/runner.py），支持 semantic_vad + interrupt_response=false + overlap_policy=listen_only。原生 Smart Turn 继续自动提交；播放期间的语音保留，待当前播报完成和最终 playback.ack 后处理。手动取消仍可用。该实现不是未经修改的官方 Runtime，尚待真实 GPU 回归。更新此功能必须重建后端镜像。WebUI 不再展示业务上下文与初始历史 JSON 输入框；保留底层协议能力。热更新只发送可更新字段；模型和轮次检测配置修改仍需重新连接。服务端确认后提示成功，尚需真实 GPU/浏览器回归。Streaming ASR 仍待原生增量音频模型接口，不将提交后转写标记为已实现。
+Native Cascade 设置页支持原生会话热更新请求、原生 Semantic VAD 灵敏度及语音打断策略，以及重置服务端会话。构建时对固定上游版本应用最小 listen_only 兼容补丁（turn_detection.py、session/runner.py、session/emitter.py），支持 semantic_vad + interrupt_response=false + overlap_policy=listen_only。原生 Smart Turn 继续自动提交；播放期间的语音保留，待当前播报完成和最终 playback.ack 后处理。WebUI 按已播完音频包对应的服务端累计时长确认 ACK；延迟提交前保留上一轮 assistant 历史位置，避免 ACK 被判定过期；生成结束不等于播放结束。手动取消仍可用。该实现不是未经修改的官方 Runtime，尚待真实 GPU 回归。更新此功能必须重建后端镜像。WebUI 不再展示业务上下文与初始历史 JSON 输入框；保留底层协议能力。热更新只发送可更新字段；模型和轮次检测配置修改仍需重新连接。服务端确认后提示成功，尚需真实 GPU/浏览器回归。Streaming ASR 仍待原生增量音频模型接口，不将提交后转写标记为已实现。
 
 ### 自动化验收
 

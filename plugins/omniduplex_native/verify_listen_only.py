@@ -22,7 +22,12 @@ def verify():
     source = inspect.getsource(DuplexSessionRunner._on_command)
     if "DuplexOverlapPolicy.LISTEN_ONLY.value" not in source:
         raise RuntimeError("Installed Runtime lacks the listen_only playback ACK promotion patch")
-    print("Native listen_only Runtime validation passed", flush=True)
+    from vllm_omni.engine.duplex.session.emitter import SessionEmitter
+    if "A generation terminal is not a playback terminal" not in inspect.getsource(SessionEmitter._apply_outbound_session_event):
+        raise RuntimeError("Installed Runtime lacks the listen_only generation/playback gate")
+    if 'session.reserve_history_item(f"item_{prior_response}")' not in inspect.getsource(DuplexSessionRunner._defer_commit_behind_active_response):
+        raise RuntimeError("Installed Runtime lacks the listen_only ACK history reservation")
+    print("Native listen_only Runtime validation passed (playback gate + history reservation)", flush=True)
 
 
 if __name__ == "__main__":
