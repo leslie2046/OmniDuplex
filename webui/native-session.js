@@ -5,11 +5,19 @@ export function nativeModalities(mode) {
   if (mode === "audio") return ["text", "audio"];
   throw new Error("Unsupported output mode");
 }
-export function nativeTurnPolicy(overlap, eagerness) {
+export function nativeTurnPolicy(overlap, eagerness="auto", type="semantic_vad", vad={}) {
   if (!["listen_only", "barge_in_on_speech"].includes(overlap)) throw new Error("Invalid overlap policy");
-  if (!["auto", "low", "medium", "high"].includes(eagerness)) throw new Error("Invalid semantic VAD eagerness");
-  return {overlap_policy: overlap, turn_detection: {type:"semantic_vad", eagerness,
-    create_response:true, interrupt_response:overlap === "barge_in_on_speech"}};
+  const common={type,create_response:true,interrupt_response:overlap === "barge_in_on_speech"};
+  if(type==="semantic_vad"){
+    if (!["auto", "low", "medium", "high"].includes(eagerness)) throw new Error("Invalid semantic VAD eagerness");
+    return {overlap_policy:overlap,turn_detection:{...common,eagerness}};
+  }
+  if(type!=="server_vad")throw new Error("Invalid turn detection type");
+  const {threshold=0.5,prefix_padding_ms=300,silence_duration_ms=500,min_speech_duration_ms=96}=vad;
+  if(!Number.isFinite(threshold)||threshold<=0.15||threshold>1)throw new Error("Invalid VAD threshold");
+  const durations={prefix_padding_ms,silence_duration_ms,min_speech_duration_ms};
+  for(const [key,value] of Object.entries(durations))if(!Number.isInteger(value)||value<0)throw new Error("Invalid "+key);
+  return {overlap_policy:overlap,turn_detection:{...common,threshold,...durations}};
 }
 export function nativeInstructions(instructions, context, language="auto") {
   const lang = {zh:"请使用中文回复。", en:"Please respond in English."}[language] || "";
