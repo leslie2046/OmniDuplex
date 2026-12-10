@@ -58,7 +58,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         self.llm_tokenizer = load_tokenizer(stage.load_config.tokenizer or mc.model,
                                             mc.tokenizer_revision or mc.revision, mc.trust_remote_code)
         self.data_plane.tokenizer = self.llm_tokenizer
-        self.data_plane.parser_name = parser_name_for_model(mc.model, mc.model_arch, os.environ.get('OMNI_TOOL_PARSER'))
+        self.data_plane.parser_name = parser_name_for_model(mc.model, getattr(mc, 'model_arch', None), os.environ.get('OMNI_TOOL_PARSER'))
         self.llm_context_limit = stage.scheduler_config.max_model_len
         if not self.llm_context_limit or self.llm_context_limit < 1:
             raise DuplexRuntimeConfigError("Cascade requires an explicit positive LLM max_model_len")
@@ -129,10 +129,10 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         # Thinking remains disabled until reasoning-aware streaming/tool parsing is validated.
         if extra.get("tts_task_type", "CustomVoice") != "CustomVoice":
             raise DuplexRuntimeConfigError("Cascade currently supports CustomVoice TTS only")
-        updated["instructions"] = config.instructions or current.get("instructions") or DEFAULT_PROMPT
+        updated["instructions"] = config.instructions if config.instructions is not None else DEFAULT_PROMPT
         for key, default in zip(TTS_KEYS, (config.voice or "Vivian", "Chinese", "")):
             updated[key] = extra.get(key, current.get(key, default))
-            if not isinstance(updated[key], str):
+            if not isinstance(updated[key], str) or len(updated[key]) > (1000 if key == "tts_instruct" else 128):
                 raise DuplexRuntimeConfigError("Invalid " + key)
         if "realtime_tools" in extra:
             raw = extra["realtime_tools"] or []
@@ -154,7 +154,8 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
                    if role in ("user", "assistant") and text.strip()]
         # Bound complete user-led turns, not an arbitrary message suffix.
         starts = [i for i, msg in enumerate(history) if msg["role"] == "user"]
-        history = history[starts[-8] if len(starts) >= 8 else starts[0]:] if starts else []
+        # Actual tokenizer budget is the primary bound; preserve all complete turns until trimming.
+        history = history[starts[0]:] if starts else []
         exchanges = []
         # A new speech or typed turn retires prior tool outputs. A bare create
         # with a completed batch continues directly at the LLM stage.

@@ -35,13 +35,13 @@ These are code paths present on `main`, including partially implemented features
 | 1 | Standard Realtime protocol | Native WebSocket session, audio, conversation, response and tool event integration. |
 | 2 | Incremental TTS (experimental) | Opt-in native PartialStageForward and upstream sentence splitter; queued Talker updates. Tool-enabled turns retain whole-text synthesis. GPU validation pending. |
 | 4 | Interruption and response policy | Native optional Response Judge with bounded dialogue context; overlap and cancellation baseline. |
-| 5 | Native Smart Turn | Native turn policy configuration; behavioral validation pending. |
-| 6 | Configurable TTS speaker and instructions | CustomVoice speaker, language and style instructions in session fields and WebUI; reconnect applies settings. |
-| 7 | Configurable LLM system prompt | Session system instructions and model-native chat template. |
+| 5 | Native Smart Turn | Native Semantic VAD eagerness and overlap policy settings; behavioral validation pending. |
+| 6 | Configurable TTS speaker and instructions | CustomVoice speaker, language and style instructions in session fields and WebUI; idle session.update support; GPU validation pending. |
+| 7 | Configurable LLM system prompt | Session instructions, model-native template, business context and idle update requests. |
 | 8 | Client tools and MCP | Browser function/MCP registry, discovery and invocation, FC/ReAct continuation code; official vLLM ToolParserManager with Qwen3 JSON / Qwen3.5 XML selection; end-to-end validation pending. |
 | 9 | Pluggable models and inference parameters | Deployment model selection and memory budgets; LLM tokenizer, temperature, max tokens, top-p and top-k. |
-| 10 | Multi-turn context and session management | Token-budget trimming of complete turns, system prompt and current tool exchanges; uses native per-stage sampling snapshot (native5 append regression fixed in source). |
-| 11 | Multimodal input and output controls | Text-turn path, microphone-optional text input and text-only output selection. |
+| 10 | Multi-turn context and session management | Token-budget trimming, native initial history injection, business context, reset and current tool exchanges; uses native per-stage sampling snapshot (native5 append regression fixed in source). |
+| 11 | Multimodal input and output controls | Text-turn path, microphone-optional input, text/audio/combined output selection and native update requests. |
 | 14 | Streaming audio playback and interruption synchronization | Codec DELTA projection, ordered response audio queue, native cascade adaptive startup/rebuffering and cancellation/error discard; browser validation pending. |
 
 ## Roadmap — pending development
@@ -60,7 +60,7 @@ Only unfinished scope and acceptance work are listed below. Stable IDs preserve 
 | 7 | Configurable LLM system prompt | Verify updated instructions persist and take effect in subsequent turns. | P2 |
 | 8 | Client tools and MCP | Validate native Tool Parser against real model output and verify multi-step FC/ReAct, MCP invocation, timeout, cancellation, CORS and credential isolation. | P2 |
 | 9 | Pluggable models and inference parameters | Generalize architecture/template/parser resolution and validate model switching, quantization and supported session parameters; reasoning must not leak into speech. | P0 |
-| 10 | Multi-turn context and session management | Support native client history/business context, session reset, complete tool history and playback-aware interrupted-response reconciliation. | P1 |
+| 10 | Multi-turn context and session management | Validate native history/business context and session reset; complete tool history and playback-aware reconciliation. | P1 |
 | 11 | Multimodal input and output controls | Validate capability negotiation, audio-only output where supported, image/video for capable backends and native live modality updates. | P2 |
 | 14 | Streaming audio playback and interruption synchronization | Verify ordered playback, adaptive buffering, underrun recovery, cancellation by response ID and AEC coordination in real browsers, with no gaps or stale audio. | P1 |
 

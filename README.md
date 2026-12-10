@@ -35,13 +35,13 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 | 1 | 标准 Realtime 协议 | 原生 WebSocket 会话、音频、对话、响应及工具事件基础接入。 |
 | 2 | 增量 TTS（实验性） | 官方 PartialStageForward 和分句器、Talker 队列更新；默认关闭，注册工具时回退整段合成，GPU 验证待完成。 |
 | 4 | 打断与回复策略 | 可选原生 Response Judge、有限历史上下文、Overlap 和取消基础实现。 |
-| 5 | 原生 Smart Turn | 原生轮次策略配置，行为验证待完成。 |
-| 6 | TTS 音色与提示词 | WebUI 和会话字段支持 CustomVoice 发音人、语言、风格指令，重新连接生效。 |
-| 7 | LLM 系统提示词 | 会话 instructions 和模型原生 Chat Template。 |
+| 5 | 原生 Smart Turn | 原生 Semantic VAD 灵敏度与 Overlap 策略客户端配置，行为验证待完成。 |
+| 6 | TTS 音色与提示词 | WebUI 和会话字段支持 CustomVoice 发音人、语言、风格指令，空闲时可申请原生会话热更新，真实模型验收待完成。 |
+| 7 | LLM 系统提示词 | 会话 instructions、原生 Chat Template、空闲热更新请求及业务上下文。 |
 | 8 | 客户端 Tools / MCP | 浏览器工具注册、发现与执行、FC/ReAct 续接代码；已接入官方 vLLM ToolParserManager：Qwen3 JSON / Qwen3.5 XML；端到端验证待完成。 |
 | 9 | 模型与推理参数 | 部署模型、显存预算、LLM Tokenizer、Temperature、Max Tokens、Top P、Top K。 |
-| 10 | 多轮上下文 | Token 预算、完整轮次裁剪、系统提示词和当前工具事务；已修正 native5 的采样参数索引异常。 |
-| 11 | 多模态控制 | 文本轮次、无需麦克风的文本输入、仅文本输出选择。 |
+| 10 | 多轮上下文 | Token 预算、完整轮次裁剪、系统提示词、初始历史原生注入、业务上下文、会话重置和当前工具事务；已修正 native5 的采样参数索引异常。 |
+| 11 | 多模态控制 | 文本轮次、无需麦克风的文本输入、文本/音频/组合输出选择及原生热更新请求。 |
 | 14 | 流式播放与打断 | Codec DELTA 投影、按响应排序的音频队列；Native Cascade 已接入自适应首播/欠载缓冲，取消或异常响应丢弃残留音频。浏览器实测待完成。 |
 
 ## Roadmap — 待开发功能
@@ -60,11 +60,15 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 | 7 | LLM 提示词 | 验证会话内更新、跨轮保留及后续回复生效。 | P2 |
 | 8 | Tools / MCP | 验证官方 Tool Parser 的真实模型输出、FC/ReAct 多步续接、MCP 调用、超时、取消、CORS 与凭据隔离。 | P2 |
 | 9 | 模型可插拔 | 通用模型架构、模板与 Parser 解析；验证模型切换、量化和采样参数；思考内容不得进入播报。 | P0 |
-| 10 | 上下文与会话管理 | 客户端历史/业务上下文、会话重置、完整工具历史、按实际播放修正打断后的回复。 | P1 |
-| 11 | 多模态 | 原生能力协商、支持时仅音频输出、图像/视频及会话内模态更新。 | P2 |
+| 10 | 上下文与会话管理 | 验证客户端历史/业务上下文注入与会话重置；完整工具历史、按实际播放修正打断后的回复。 | P1 |
+| 11 | 多模态 | 验证原生能力协商、仅音频输出和会话内模态更新；图像/视频需对应模型支持。 | P2 |
 | 14 | 音频连续播放 | 验证有序播放、自适应缓冲、欠载恢复、按 response ID 取消及 AEC 协同；浏览器真实播放无断裂/重复/过期音频。 | P1 |
 
 P0：架构与协议基础；P1：实时交互；P2：客户端配置与扩展。
+
+### 会话设置
+
+Native Cascade 设置页支持原生会话热更新请求、初始历史（通过 conversation.item.create）、业务上下文（通过 instructions）、原生 Overlap/Semantic VAD 策略，以及重置服务端会话。热更新只发送可更新字段；模型、轮次检测配置和初始历史修改仍需重新连接。服务端确认后提示成功，尚需真实 GPU/浏览器回归。Streaming ASR 仍待原生增量音频模型接口，不将提交后转写标记为已实现。
 
 ### 验证标准
 
