@@ -84,9 +84,65 @@ start_stage() {
   compose up -d --no-build --no-recreate --no-deps "$1"
   wait_stage "$1" "$2"
 }
+# Serialize maintenance operations on this host. Never hold a GPU worker's
+# initialization lock across its whole lifetime.
+maintenance_lock() {
+  command -v flock >/dev/null 2>&1 || { echo 'flock (util-linux) is required' >&2; exit 2; }
+  exec 9> "${OMNI_STAGE_LOCK_FILE:-.omniduplex-stage.lock}"
+  flock -n 9 || { echo 'Another stage maintenance operation is running' >&2; exit 2; }
+}
+stage_id_for() {
+  case "$1" in
+    asr) echo 0 ;;
+    judge) echo 1 ;;
+    llm) echo "$OMNI_LLM_STAGE_ID" ;;
+    talker) echo "$OMNI_TALKER_STAGE_ID" ;;
+    code2wav) echo "$OMNI_CODEC_STAGE_ID" ;;
+  esac
+}
+restart_worker() {
+  target=$1
+  sid=$(stage_id_for "$target")
+  head_id=$(compose ps -q head)
+  [ -n "$head_id" ] || { echo 'Head is not running' >&2; return 1; }
+  # Fresh log boundary: replica IDs are auto-assigned by the native master and
+  # are NOT necessarily zero after a worker restart.
+  since=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
+  echo "Restarting only $target (stage $sid); disconnect active sessions first."
+  compose up -d --no-build --no-deps --force-recreate "$target"
+  elapsed=0
+  timeout=${OMNI_STAGE_WAIT_SECONDS:-1200}
+  while [ "$elapsed" -lt "$timeout" ]; do
+    if [ "$(compose ps -q head)" != "$head_id" ]; then
+      echo 'Head generation changed during worker restart' >&2
+      return 1
+    fi
+    worker_id=$(compose ps -a -q "$target")
+    if [ -n "$worker_id" ]; then
+      state=$(docker inspect --format '{{.State.Status}}' "$worker_id")
+      case "$state" in
+        exited|dead)
+          echo "Stage $target failed ($state)" >&2
+          compose logs --tail 100 "$target" >&2
+          return 1 ;;
+        running)
+          if docker logs --since "$since" "$head_id" 2>&1 | grep -Eq "\\[MembershipController\\] attached remote replica stage=$sid replica=[0-9]+ addr="; then
+            echo "Stage $target dynamically attached; other containers were not recreated."
+            return 0
+          fi ;;
+      esac
+    fi
+    sleep 2
+    elapsed=$((elapsed + 2))
+  done
+  echo "Timed out waiting for a fresh native membership attachment for $target" >&2
+  compose logs --tail 100 "$target" >&2
+  return 1
+}
 case "${2:-}" in
   config) compose config ;;
   start)
+    maintenance_lock
     check_profile
     check_head_generation
     if [ "${OMNI_ALLOW_CONCURRENT:-0}" != 1 ]; then
@@ -108,6 +164,7 @@ case "${2:-}" in
     compose up -d --no-build --no-recreate --no-deps webui
     ;;
   restart)
+    maintenance_lock
     check_profile
     service=${3:-}; validate_service "$service"
     if [ "$service" = head ]; then
@@ -117,15 +174,17 @@ case "${2:-}" in
     if [ "$service" != webui ] && ! head_running; then
       echo 'Head must be running before restarting a stage.' >&2; exit 2
     fi
-    # Recreate only the target so a newly pulled fixed tag is actually used.
-    # Do not run this while a conversation is active.
-    compose up -d --no-build --no-deps --force-recreate "$service"
+    if [ "$service" = webui ]; then
+      compose up -d --no-build --no-deps --force-recreate webui
+    else
+      restart_worker "$service"
+    fi
     ;;
   pull)
     check_profile
     if [ -n "${3:-}" ]; then validate_service "$3"; compose pull "$3"; else compose pull; fi
     ;;
-  stop) check_profile; compose down ;;
+  stop) maintenance_lock; check_profile; compose down ;;
   ps) check_profile; compose ps -a ;;
   logs) check_profile; if [ -n "${3:-}" ]; then validate_service "$3"; compose logs -f "$3"; else compose logs -f head; fi ;;
   verify)
