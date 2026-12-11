@@ -113,7 +113,12 @@ services:
     command: ["serve", "Qwen/Qwen3-ASR-1.7B", "--omni", "--deploy-config", "/config/${OMNI_STAGE_PROFILE}.yaml", "--trust-remote-code", "--headless", "--stage-id", "${OMNI_CODEC_STAGE_ID}", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--omni-replica-address", "127.0.0.1", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}"]
   mcp-relay:
     image: omniduplex-mcp-relay:1
-    build: ./gateway/mcp_relay
+    build:
+      context: ./gateway/mcp_relay
+      args:
+        MCP_PIP_INDEX_URL: "${MCP_PIP_INDEX_URL:-https://mirrors.cloud.tencent.com/pypi/simple}"
+        MCP_PIP_TIMEOUT: "${MCP_PIP_TIMEOUT:-120}"
+        MCP_PIP_RETRIES: "${MCP_PIP_RETRIES:-10}"
     restart: unless-stopped
     labels:
       io.omniduplex.stage-profile: "${OMNI_STAGE_PROFILE}"

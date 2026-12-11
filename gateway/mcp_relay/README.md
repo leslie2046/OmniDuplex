@@ -8,3 +8,6 @@ OMNI_MCP_PROXY_ALIASES='{"juhe":"https://mcp.juhe.cn"}'
 ```
 Use trusted HTTPS origins only; the administrator trusts their DNS and service endpoints. No redirects, cookies or ambient proxies. Protect WebUI with HTTPS. Alias requests use the same authenticated relay and must also match the origin allowlist. Browser credentials are not stored by relay. Do not commit secrets.
 For existing stage deployment: git pull, then scripts/stages.sh cascade_judge_9b restart mcp-relay and restart webui (via sh). No model restart. Initial CPU image build needs network access to Python image and pip packages. Direct MCP remains available without the relay.
+
+### Package download timeout
+The relay build defaults to Tencent's PyPI mirror. Override `MCP_PIP_INDEX_URL`, `MCP_PIP_TIMEOUT` (seconds), and `MCP_PIP_RETRIES` in `.env.unified` if needed. To use upstream PyPI, set `MCP_PIP_INDEX_URL=https://pypi.org/simple`. Rebuild only the relay with `sh scripts/stages.sh cascade_judge_9b restart mcp-relay`.
