@@ -48,7 +48,7 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 | 17 | Stage 性能指标与瀑布图 | 85% | 已实现 Stage 级耗时观测；指标精度与覆盖范围待完善。 |
 | 18 | 服务端空闲连接超时 | 90% | 60 秒无有效输入自动关闭，支持配置；资源释放与稳定性待验证。 |
 | 19 | 多会话并发 | 50% | Cascade 配置开放 4 路会话，各 Stage 仍为 1；新增独立并发测试脚本，待 GPU 验收。 |
-| 3 | Streaming ASR | 50% | 实验性 Realtime ASR sidecar 已接入 Cascade，环境变量切换；GPU 验证、单权重部署、Partial UI 和指标待完成。 |
+| 3 | Streaming ASR | 50% | 独立 Realtime ASR 已验证增量输出并修复重复识别；短窗口准确率不理想，正式 Cascade 集成冻结。 |
 
 ## Roadmap — 待开发功能
 
@@ -58,7 +58,7 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 | --- | --- | --- | --- |
 | 0 | 原生全级联 | 回归验证独立 Stage、单 Stage 重注册、跨 Master 重启的权重保留，确认运行路径无 AURA 专用依赖。 | P0 |
 | 1 | 标准 Realtime | 使用 WebUI 和独立客户端验证标准会话、错误、取消及响应事件。 | P0 |
-| 3 | Streaming ASR | 用户说话期间增量识别，通过原生事件输出 partial/final，处理修订，每轮只提交一次最终转写；不能以提交后整段识别冒充流式 ASR。 | P1 |
+| 3 | Streaming ASR | 用户说话期间增量识别，通过原生事件输出 partial/final，处理修订，每轮只提交一次最终转写；不能以提交后整段识别冒充流式 ASR。 | 冻结 |
 | 4 | 打断与回复策略 | 验证真实打断、旁人说话、静默、继续说话、拒绝回复及过期音频隔离。 | P1 |
 | 5 | Smart Turn | 验证自然停顿、未完句、自然结束及与 Judge 的协同。 | P1 |
 | 6 | TTS 参数 | 按模型能力校验音色、语言和指令，验证会话热更新。 | P2 |
@@ -81,7 +81,7 @@ Native Cascade 设置页支持原生会话热更新请求、原生 Semantic VAD 
 
 ### 原生流式 ASR 独立验证（实验性）
 
-新增 [Qwen3ASRRealtimeGeneration 验证与实验性集成](REALTIME_ASR.md)。默认 OMNI_STREAMING_ASR=0 保持整段 ASR；设置 1 使用独立官方 Realtime ASR 服务，在 Smart Turn 提交后将最终转写送入 Judge/LLM，异常回退整段 ASR。需要额外 GPU 显存；尚待真实 GPU 验收。
+新增 [Qwen3ASRRealtimeGeneration 验证与实验性集成](REALTIME_ASR.md)。正式 unified/stages Compose 强制 OMNI_STREAMING_ASR=0，避免旧 .env.unified 或 shell 中的 1 意外启动实验路径。此前实验集成访问 Headless OmniStageModelConfig.hf_config 导致 Head 初始化失败；该集成冻结，独立 ASR 测试脚本保留。
 
 ### 自动化验收
 

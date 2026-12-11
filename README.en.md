@@ -53,7 +53,7 @@ Only unfinished scope and acceptance work are listed below. Stable IDs preserve 
 | 0 | Native full-cascade architecture | Regression-test independent native stages and confirm no AURA-specific runtime dependencies. | P0 |
 | 1 | Standard Realtime protocol | Verify native protocol with WebUI and independent clients, including errors and cancellation. | P0 |
 | 2 | Incremental streaming TTS | Validate the default-on sentence forwarding implementation on GPU. Verify ordered consecutive chunks without dropped/repeated speech, terminal markers and cancellation; validate tool-enabled turns and multi-step continuations. Distinguish LLM-to-TTS incremental synthesis from existing Talker-to-Code2Wav codec streaming. Test that first audio arrives before LLM completion on sufficiently long responses, and that cancellation stops queued and active audio. | P1 |
-| 3 | Streaming ASR | Consume incoming audio incrementally and publish partial/final transcripts with native events. Reconcile revisions correctly and commit a final transcript exactly once per turn. Do not treat whole-utterance transcription after commit as streaming ASR. | P1 |
+| 3 | Streaming ASR | Consume incoming audio incrementally and publish partial/final transcripts with native events. Reconcile revisions correctly and commit a final transcript exactly once per turn. Do not treat whole-utterance transcription after commit as streaming ASR. | Frozen |
 | 4 | Interruption and response policy | Validate genuine barge-in, unrelated speech, silence, continuation, rejected turns and stale-output prevention. | P1 |
 | 5 | Native Smart Turn | Verify pauses, incomplete sentences, end-of-turn and Judge interaction with upstream Smart Turn. | P1 |
 | 6 | Configurable TTS speaker and instructions | Validate speaker/language/instructions against model capabilities and verify hot session updates. | P2 |
@@ -244,3 +244,5 @@ sh scripts/aura-v2.sh logs
 Open http://localhost:8080. For browser access from another machine, use SSH port forwarding, for example `ssh -L 8080:127.0.0.1:8080 user@server`, or use an authenticated HTTPS reverse proxy for microphone access.
 
 In the legacy AURA deployment, Smart Turn controls automatic speech commits. AURA's Silent/Respond decision controls whether the session answers. Proactive visual turns can be enabled in session settings. The browser measures TTFT and TTFA from received Realtime events.
+
+Production Compose deployments force `OMNI_STREAMING_ASR=0`, even if a stale environment requests 1. The standalone ASR experiment remains available; its Cascade adapter is frozen pending a better streaming model and integration validation.
