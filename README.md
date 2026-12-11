@@ -342,3 +342,5 @@ Native WebSocket sessions close with reason `audio_idle_timeout` after 60 second
 ### Native Server-side MCP（第一版，待集成验收）
 
 默认 Cascade WebUI 使用服务端 MCP：Head 内官方 MCP Python SDK 执行 Streamable HTTP；不再默认启动 Relay。客户端可直接指定任意 HTTP(S) MCP URL、query token、headers 或 authorization（Bearer token），无需配置服务端环境变量。旧管理员别名仍可作为兼容回退。客户端首次 session.update 的 tools 可混合 `{type:"mcp",server_label:"juhe",server_url:"https://mcp.juhe.cn/mcp?token=YOUR_TOKEN",allowed_tools:[],require_approval:"never",timeout_ms:3000}` 和标准 function；服务端展开 MCP 工具定义，使用原生 function_call_output 准入及 response.create 续接，客户端继续执行自己的 Function。客户端指定地址由 Head 直接访问，包括内网地址；此模式仅适用于可信客户端和受控网络，不能直接暴露给不可信用户。凭据不进入模型工具定义。暂不支持审批和 SSE。MCP 注册必须在首次连接，修改需要重连。每次调用独立 SDK 会话，支持超时与取消，不保证外部副作用回滚。WebUI 保留 execution=client 的旧模式；Relay 为可选 profile。构建需要基础镜像已有 MCP SDK。需重建后端镜像并重启 Pipeline，尚未验证真实 GPU、混合批次与 ACK 续答。
+
+WebUI 工具设置已拆分为 Function Calling 与 MCP 独立开关（Function 默认开启，MCP 默认关闭）。MCP 仅在 Native Cascade 模式可用，WebUI 不再执行 MCP 或展示代理设置；连接前的检查按钮只验证 JSON 和客户端 Function，MCP 实际发现发生于首次 session.update。旧版后端的 MCP 浏览器注册入口不再提供。

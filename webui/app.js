@@ -1,3 +1,4 @@
+import {serverMcpDeclarations,redactMcpDeclarations} from "./server-mcp-config.js?v=1";
 import {completedPlaybackCursor} from "./playback-cursor.js?v=1";
 import {nativeHotPatch} from "./native-session.js?v=6";
 import {PcmJitterBuffer} from "./pcm-jitter-buffer.js?v=2";
@@ -188,7 +189,7 @@ function flushAudio(){
  if(includeVideo)visionBuffered=true;
  pending=[];
 }
-function log(direction,event){const copy={...event};if(copy.session?.extra_body&&Object.hasOwn(copy.session.extra_body,"cascade_llm_api_key"))copy.session={...copy.session,extra_body:{...copy.session.extra_body,cascade_llm_api_key:"[redacted]"}};if(copy.session?.extra_body?.cascade_judge_config)copy.session={...copy.session,extra_body:{...copy.session.extra_body,cascade_judge_config:{...copy.session.extra_body.cascade_judge_config,api_key:"[redacted]"}}};if(copy.session?.ref_audio)copy.session={...copy.session,ref_audio:"[reference audio omitted]"};for(const k of ["audio","video_frames","ref_audio"])if(copy[k])copy[k]="[media omitted]";if(/audio\.delta$/.test(copy.type||""))copy.delta="[audio omitted]";const item={time:new Date().toISOString(),direction,...copy};events.push(item);if(events.length>5000)events.shift();if(!$("logsPage").hidden)scheduleLogRender();}
+function log(direction,event){const copy={...event};if(Array.isArray(copy.session?.tools))copy.session={...copy.session,tools:redactMcpDeclarations(copy.session.tools)};if(copy.session?.extra_body&&Object.hasOwn(copy.session.extra_body,"cascade_llm_api_key"))copy.session={...copy.session,extra_body:{...copy.session.extra_body,cascade_llm_api_key:"[redacted]"}};if(copy.session?.extra_body?.cascade_judge_config)copy.session={...copy.session,extra_body:{...copy.session.extra_body,cascade_judge_config:{...copy.session.extra_body.cascade_judge_config,api_key:"[redacted]"}}};if(copy.session?.ref_audio)copy.session={...copy.session,ref_audio:"[reference audio omitted]"};for(const k of ["audio","video_frames","ref_audio"])if(copy[k])copy[k]="[media omitted]";if(/audio\.delta$/.test(copy.type||""))copy.delta="[audio omitted]";const item={time:new Date().toISOString(),direction,...copy};events.push(item);if(events.length>5000)events.shift();if(!$("logsPage").hidden)scheduleLogRender();}
 function send(event,record=true){if(ws?.readyState!==WebSocket.OPEN)return false;ws.send(JSON.stringify(event));if(record)log("out",event);return true;}
 let chatTurns=[], chatResponses=new Map(), chatInputs=new Map(), chatActive=null;
 const nativeEndpoints=new Map(), nativeCommitted=[];
@@ -618,7 +619,7 @@ function receive(e){
    finishVision(id,e.response.status);
    return;
  }
- if(t==="session.created"){if(serverMcpTools.length)$("toolStatus").textContent="服务端 MCP 已连接";if(native()){sessionConfigured=true;sessionUpdateId=null;clearInterval(heartbeat);heartbeat=setInterval(()=>send({type:"session.heartbeat"},false),30000);}if(nativeCascade()&&toolCatalog.length&&sessionCapabilities&&(sessionCapabilities.tool_mode==="none"||(Number.isInteger(sessionCapabilities.max_tools)&&toolCatalog.length>sessionCapabilities.max_tools))){say("当前 Native Cascade 后端不支持已注册工具数量或协议，请更新官方镜像。");void disconnect();return;}ready=true;$("status").textContent="Connected";syncControls();setPhase("listening");return;}
+ if(t==="session.created"){if(serverMcpTools.length){$("toolStatus").textContent="服务端 MCP 已连接";}if(native()){sessionConfigured=true;sessionUpdateId=null;clearInterval(heartbeat);heartbeat=setInterval(()=>send({type:"session.heartbeat"},false),30000);}if(nativeCascade()&&toolCatalog.length&&sessionCapabilities&&(sessionCapabilities.tool_mode==="none"||(Number.isInteger(sessionCapabilities.max_tools)&&toolCatalog.length>sessionCapabilities.max_tools))){say("当前 Native Cascade 后端不支持已注册工具数量或协议，请更新官方镜像。");void disconnect();return;}ready=true;renderToolCatalog();$("status").textContent="Connected";syncControls();setPhase("listening");return;}
  if(t==="input_audio_buffer.speech_started"){
    voicePending=true;lastVoiceAt=performance.now();
    if(visionAwait?.phase==="sent")visionAwait.contested=true;
@@ -763,12 +764,12 @@ async function connect(){
  }
  const timeout=$("toolTimeout");
  const timeoutSeconds=timeout.valueAsNumber;
- if((!native()||nativeCascade())&&$("toolEnabled").checked&&(timeout.validity.badInput||(timeout.value&&!(Number.isFinite(timeoutSeconds)&&timeoutSeconds>0)))){
+ if((!native()||nativeCascade())&&toolsEnabled()&&(timeout.validity.badInput||(timeout.value&&!(Number.isFinite(timeoutSeconds)&&timeoutSeconds>0)))){
    openInvalidSetting("tools","toolTimeout","工具结果超时必须是大于 0 的秒数。");
    return;
  }
  if(cascade()&&timeout.value&&!(timeoutSeconds>=1&&timeoutSeconds<=300)){openInvalidSetting("tools","toolTimeout","Pipecat 工具超时需为 1–300 秒。");return;}
- activeToolTimeout=$("toolEnabled").checked&&timeout.value ? timeoutSeconds : null;
+ activeToolTimeout=toolsEnabled()&&timeout.value ? timeoutSeconds : null;
  $("connect").disabled=true;
  syncVoiceInputControls();
  chatReset();
@@ -781,7 +782,7 @@ async function connect(){
  softInterruptionGain=$("softInterruptionVolume").valueAsNumber/100;
  const microphoneConstraints=Object.fromEntries(microphoneOptions.map(id=>[id,$(id).checked]));
  try{
-   if(!native()||nativeCascade()){const registered=await loadToolCatalog();if(registered?.errors?.length)throw Error("客户端工具注册失败："+registered.errors.join("；"));}else{toolCatalog=[];renderToolCatalog();}
+   if(!native()||nativeCascade()){const registered=await loadToolCatalog();if(registered?.errors?.length)throw Error("客户端工具注册失败："+registered.errors.join("；"));}else{toolCatalog=[];serverMcpTools=[];renderToolCatalog();}
    ctx=new AudioContext();
    await ctx.resume();
    if(!(cascade()||nativeCascade())||$("cascadeInputMode").value!=="text"){
@@ -1146,6 +1147,7 @@ renderVisionStats();syncVisionControls();
 
 let toolCatalog=[];
 let serverMcpTools=[];
+const toolsEnabled=()=>$('functionEnabled').checked||(nativeCascade()&&$('mcpEnabled').checked);
 const isServerMcpName=name=>serverMcpTools.some(t=>name.startsWith(t.server_label+'__'));
 const registry=new ClientRegistry();
 let manualPending=null;
@@ -1176,38 +1178,44 @@ const toolLoop=new ToolLoop({
 });
 async function loadToolCatalog(){
  toolCatalog=[];serverMcpTools=[];renderToolCatalog();
- if(!$("toolEnabled")?.checked){await registry.close();return;}
- $("toolStatus").textContent="正在注册客户端工具…";
+ await registry.close();
+ if(!toolsEnabled()){$("toolStatus").textContent="工具已关闭";return {tools:[],errors:[]};}
+ $("toolStatus").textContent="正在检查工具配置…";
  try{
-   const functions=JSON.parse($("functionConfig").value||"[]"), config=JSON.parse($("mcpConfig").value||"{}");
-   if(Array.isArray(config.servers))config.mcpServers=Object.fromEntries(config.servers.map(x=>[x.id,x]));
-   if(!Array.isArray(functions)||!config.mcpServers||typeof config.mcpServers!=="object"||Array.isArray(config.mcpServers))throw Error("Invalid configuration");
-   const servers=Object.fromEntries(Object.entries(config.mcpServers).map(([name,cfg])=>[name,{...cfg,proxy:cfg.proxy??($("mcpDynamic").checked?"dynamic":null),relayKey:$("mcpRelayKey").value}]));
-   if(nativeCascade())for(const [label,cfg] of Object.entries(servers)){
-     if(cfg.enabled===false){delete servers[label];continue;}
-     if(cfg.execution==="client"){if(cfg.proxy)cfg.authenticatedRelay=true;continue;}
-     serverMcpTools.push({type:"mcp",server_label:label,...(cfg.endpoint||cfg.server_url?{server_url:cfg.endpoint||cfg.server_url}:{}),...(cfg.headers?{headers:cfg.headers}:{}),...(cfg.token||cfg.authorization?{authorization:cfg.authorization||cfg.token}:{}),transport:cfg.transport||"streamable-http",allowed_tools:cfg.allowedTools||[],disabled_tools:cfg.disabledTools||[],timeout_ms:cfg.requestTimeoutMs||3000,require_approval:"never"});
-     delete servers[label];
+   let functions=[];
+   if($("functionEnabled").checked){
+     try{functions=JSON.parse($("functionConfig").value||"[]");}catch{throw Error("Function Call JSON 格式错误，请检查双引号及多余逗号");}
+     if(!Array.isArray(functions))throw Error("Function Call JSON 必须为数组");
    }
-   const data=await registry.configure(functions,servers,manualTool,AbortSignal.timeout(25000));
-   toolCatalog=data.tools;renderToolCatalog();
-   $("toolStatus").textContent="已注册 "+toolCatalog.length+" 个客户端工具，"+serverMcpTools.length+" 个服务端 MCP 待连接"+(data.errors.length?"；"+data.errors.join("；"):"");
+   const mcp=nativeCascade()&&$("mcpEnabled").checked?serverMcpDeclarations($("mcpConfig").value):[];
+   const data=await registry.configure(functions,{},manualTool,AbortSignal.timeout(25000));
+   if(data.errors.length)throw Error(data.errors.join("；"));
+   if(mcp.some(t=>data.tools.some(f=>f.name.startsWith(t.server_label+"__"))))throw Error("Function 名称不能使用已注册 MCP 服务前缀");
+   toolCatalog=data.tools;serverMcpTools=mcp;renderToolCatalog();
+   $("toolStatus").textContent="已检查 "+toolCatalog.length+" 个 Function，"+serverMcpTools.length+" 个 MCP 服务；连接后由服务端发现 MCP 工具";
    return data;
- }catch(e){$("toolStatus").textContent="注册失败："+e.message;throw e;}
+ }catch(e){await registry.close();toolCatalog=[];serverMcpTools=[];renderToolCatalog();$("toolStatus").textContent="配置失败："+e.message;throw e;}
 }
-function syncToolControls(){const e=$("toolEnabled");if(!e)return;const active=Boolean(ws);e.disabled=active;$("toolTimeout").disabled=active||!e.checked;for(const id of ["functionConfig","mcpConfig","toolDiscover","toolConcurrency","toolExecutionTimeout","toolMaxRounds","toolChainTimeout","mcpDynamic","mcpRelayKey"])$(id).disabled=active;}
-$("toolEnabled").checked=preference("toolEnabled")!=="false";
+function syncToolControls(){
+ const f=$("functionEnabled"),m=$("mcpEnabled");if(!f||!m)return;
+ const active=Boolean(ws)||$("connect").disabled;
+ f.disabled=active;m.disabled=active||!nativeCascade();
+ $("functionConfig").disabled=active||!f.checked;
+ $("mcpConfig").disabled=active||!m.checked||!nativeCascade();
+ for(const id of ["toolTimeout","toolDiscover","toolConcurrency","toolExecutionTimeout","toolMaxRounds","toolChainTimeout"])$(id).disabled=active||!toolsEnabled();
+}
+$("functionEnabled").checked=(preference("functionEnabled")??preference("toolEnabled"))!=="false";
+$("mcpEnabled").checked=preference("mcpEnabled")==="true";
 $("toolTimeout").value=preference("toolTimeout")||"";
 for(const id of ["toolConcurrency","toolExecutionTimeout","toolMaxRounds","toolChainTimeout"]){const e=$(id),v=preference(id);if([...e.options].some(o=>o.value===v))e.value=v;e.onchange=()=>preference(id,e.value);}
 $("toolTimeout").onchange=()=>{const input=$("toolTimeout");if(!input.validity.badInput&&(!input.value||input.valueAsNumber>0))preference("toolTimeout",input.value);};
-$("toolEnabled").onchange=()=>{preference("toolEnabled",String($("toolEnabled").checked));syncToolControls();};
+for(const id of ["functionEnabled","mcpEnabled"])$(id).onchange=()=>{preference(id,String($(id).checked));toolCatalog=[];serverMcpTools=[];renderToolCatalog();$("toolStatus").textContent="等待检查配置";syncToolControls();};
 $("functionConfig").value=JSON.stringify([{type:"function",name:"current_datetime",description:"获取客户端当前真实日期、时间、星期和时区；用户询问现在几点、今天日期或星期时必须调用。",parameters:{type:"object",properties:{timezone:{type:"string",description:"可选 IANA 时区，如 Asia/Shanghai；省略使用客户端系统时区"}},additionalProperties:false},execution:{type:"local",handler:"current_datetime"}}],null,2);
 $("mcpConfig").value=JSON.stringify({mcpServers:nativeCascade()?{juhe:{
- name:"聚合数据",enabled:false,execution:"server",endpoint:"https://mcp.juhe.cn/mcp?token=YOUR_TOKEN",
- transport:"streamable-http",toolNamePrefix:"juhe__",requestTimeoutMs:3000,
+ name:"聚合数据",enabled:true,endpoint:"https://mcp.juhe.cn/mcp?token=YOUR_TOKEN",
+ transport:"streamable-http",requestTimeoutMs:3000,
  allowedTools:[],disabledTools:[]
 }}:{}},null,2);
-$("mcpDynamic").checked=preference("mcpDynamic")==="true";$("mcpDynamic").onchange=()=>preference("mcpDynamic",String($("mcpDynamic").checked));
 $("toolDiscover").onclick=()=>{void loadToolCatalog().catch(()=>{});};
 $("manualSubmit").onclick=()=>manualPending?.finish(null,$("manualResult").value);
 $("manualReject").onclick=()=>manualPending?.finish(Error("User rejected tool call"));
@@ -1221,7 +1229,8 @@ function renderToolCatalog(){
  $("toolMetric").textContent=String(toolCatalog.length);
  $("toolMetricDetail").textContent=toolCatalog.length?"Function "+(toolCatalog.length-mcpCount)+" · MCP "+mcpCount:"";
  for(const t of toolCatalog){const row=chatNode("div","registered-tool");const info=chatNode("div","registered-info");info.append(chatNode("strong","",t.name),chatNode("small","",t.description||""));const source=registry.routes.get(t.name)?.source==="mcp"?"MCP":"Function";row.append(chatNode("span","tool-symbol","◇"),info,chatNode("span","tool-kind",source));list.append(row);}
- if(!toolCatalog.length)list.append(chatNode("div","subtle","暂无已注册工具"));
+ for(const t of serverMcpTools){const row=chatNode("div","registered-tool");const info=chatNode("div","registered-info");info.append(chatNode("strong","",t.server_label),chatNode("small","",ready?"服务端 MCP 已连接":"连接时发现工具"));row.append(chatNode("span","tool-symbol","◇"),info,chatNode("span","tool-kind","Server MCP"));list.append(row);}
+ if(!toolCatalog.length&&!serverMcpTools.length)list.append(chatNode("div","subtle","暂无已注册工具"));
 }
 function formatToolValue(v){if(typeof v==="string"){try{return JSON.stringify(JSON.parse(v),null,2);}catch{return v;}}return JSON.stringify(v??{},null,2);}
 function renderToolEvent(e){
@@ -1449,7 +1458,8 @@ $("profileExport").onclick=()=>profileAction(()=>{const p=profiles[$("profileSel
 $("profileImport").onchange=async()=>{try{const f=$("profileImport").files[0];if(!f)return;if(f.size>512000)throw Error("配置文件不能超过 512 KB");const p=validateProfile(JSON.parse(await f.text()),profileIds);if(Object.hasOwn(profiles,p.name)&&!confirm("覆盖同名配置？"))return;storeProfile(p);profileMessage("已导入，点击应用后生效。");}catch(e){profileMessage(e.message);}finally{$("profileImport").value="";}};
 refreshProfiles();
 for(const id of ["functionConfig","mcpConfig"])settingsDefaults.set(id,$(id).value);
-settingsDefaults.set("toolEnabled",true);
+settingsDefaults.set("functionEnabled",true);
+settingsDefaults.set("mcpEnabled",false);
 settingsDefaults.set("visionInterval","2000");
 settingsDefaults.set("visionCooldown","3000");
 settingsDefaults.set("cascadePrompt",DEFAULT_CASCADE_PROMPT);
@@ -1470,7 +1480,7 @@ function resetSettingsPane(pane){
    e.dispatchEvent(new Event("change",{bubbles:true}));
  }
  if(pane.dataset.settingsPane==="tts")$("nativeVoiceReset").click();
- if(pane.dataset.settingsPane==="tools"){toolCatalog=[];renderToolCatalog();$("toolStatus").textContent="等待注册";}
+ if(pane.dataset.settingsPane==="tools"){toolCatalog=[];serverMcpTools=[];renderToolCatalog();$("toolStatus").textContent="等待注册";}
  syncControls();
  pane.querySelector("[data-reset-status]").textContent="已恢复默认参数，重新连接后生效。";
 }
