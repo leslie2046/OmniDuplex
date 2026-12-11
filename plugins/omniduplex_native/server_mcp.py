@@ -96,7 +96,12 @@ async def rpc(cfg, operation, *args):
         async with asyncio.timeout(cfg["timeout"]):
             phase = "transport"
             async with safe_client(headers=cfg["headers"], timeout=http.Timeout(cfg["timeout"])) as client:
-                async with streamable_http_client(cfg["url"], http_client=client) as (reader, writer, _):
+                async with streamable_http_client(cfg["url"], http_client=client) as streams:
+                    # MCP v1 yields (reader, writer, get_session_id); v2
+                    # removes the callback and yields only two streams.
+                    reader, writer, *legacy_session_id = streams
+                    if len(legacy_session_id) > 1:
+                        raise RuntimeError("Unexpected MCP transport stream count")
                     async with ClientSession(reader, writer) as session:
                         phase = "initialize"
                         await session.initialize()

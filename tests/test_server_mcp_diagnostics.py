@@ -44,3 +44,41 @@ class McpTransportTest(unittest.IsolatedAsyncioTestCase):
             ) as load:
                 self.assertEqual(sdk_http_module(), module)
                 load.assert_called_once_with(module)
+
+
+class McpRpcTransportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_discovery_accepts_v1_and_v2_transport_streams(self):
+        from contextlib import asynccontextmanager
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+        from omniduplex_native.server_mcp import rpc, sdk_http_module
+
+        http = sdk_http_module()
+        for stream_count in (2, 3):
+            with self.subTest(stream_count=stream_count):
+                reader, writer = object(), object()
+                streams = (reader, writer) if stream_count == 2 else (reader, writer, lambda: None)
+                session = SimpleNamespace(
+                    initialize=AsyncMock(),
+                    list_tools=AsyncMock(return_value=SimpleNamespace(tools=["weather"], nextCursor=None)),
+                    call_tool=AsyncMock(return_value="ok"),
+                )
+
+                @asynccontextmanager
+                async def transport(url, *, http_client):
+                    self.assertIsInstance(http_client, http.AsyncClient)
+                    yield streams
+
+                @asynccontextmanager
+                async def client_session(r, w):
+                    self.assertIs(r, reader)
+                    self.assertIs(w, writer)
+                    yield session
+
+                cfg = {"url": "https://example.com/mcp", "headers": {}, "timeout": 3, "label": "test"}
+                with patch("mcp.client.streamable_http.streamable_http_client", transport), patch(
+                    "mcp.ClientSession", client_session
+                ), patch("omniduplex_native.server_mcp.sdk_http_module", return_value=http):
+                    self.assertEqual(await rpc(cfg, "list"), ["weather"])
+                    self.assertEqual(await rpc(cfg, "call", "weather", {}), "ok")
+                self.assertEqual(session.initialize.await_count, 2)
