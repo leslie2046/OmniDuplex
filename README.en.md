@@ -66,6 +66,57 @@ Only unfinished scope and acceptance work are listed below. Stable IDs preserve 
 
 P0 = architecture and protocol foundation; P1 = real-time interaction; P2 = client configuration and extensibility. Priorities indicate implementation order, not completion.
 
+## Platform Roadmap — Admin Console and Control Plane (planned)
+
+> **Status: planned, not implemented.** This roadmap does not imply that `main` currently has OIDC login, API Key authentication, an MCP Registry, or a persistent platform database. It runs alongside the existing native Realtime/Cascade roadmap without replacing the vLLM-Omni engine.
+
+### Architecture and ownership
+
+- **Admin Console frontend:** a standalone web application for overview dashboards, users/roles, API Keys, MCP Servers, model/session health, Metrics/Traces visualization and audit logs.
+- **Admin API backend:** a separate service providing OIDC SSO, local identities/RBAC, API Key lifecycle, MCP registration/sharing, policy, audit history and observability queries.
+- **API Gateway:** the **only required endpoint for Realtime WebUI, Kwano/robots and SDK clients** (HTTPS/WSS). Authenticates API Keys or short-lived session tokens, checks quota/scope/policies, applies rate limits, and proxies the existing standard Realtime WebSocket protocol. Clients do not connect directly to Admin API, PostgreSQL or MCP Servers.
+- **Data Plane:** keep the native vLLM-Omni Head and independent ASR/Judge/LLM/Talker/Code2Wav stages. An isolated MCP Executor handles authorized server-side tools. Admin/Gateway deployment must not force GPU model restarts.
+- **Persistence and monitoring:** PostgreSQL is authoritative for users, organizations, Keys, MCPs, grants and audits; Redis is optional for cache/rate limiting. OpenTelemetry exports OTLP **Metrics and Traces** to Collector/Prometheus/Tempo/Jaeger/Grafana, with native Console visualizations for the common dashboards and trace waterfalls.
+
+```text
+OIDC IdP (GitLab / Keycloak / Authentik / compliant OIDC provider)
+                         |
+Admin Web --> Admin API (OIDC / RBAC / Keys / MCP Registry / Audit)
+                         |                   |
+                    PostgreSQL            Redis (optional)
+
+Realtime WebUI / Kwano / SDK
+              |
+         API Gateway (Auth / ACL / Quota / WSS)
+              |
+      vLLM-Omni Realtime Head ----> MCP Executor ----> registered MCP Servers
+              |
+      ASR / Judge / LLM / Talker / Code2Wav
+
+Gateway / Head / MCP Executor --> OpenTelemetry --> monitoring backends
+```
+
+### Identity and resource permissions
+
+- **Generic, environment-configured OIDC — not GitHub-specific OAuth login.** Configure `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URI`, scopes and claim mapping from environment variables. Use Discovery, Authorization Code + PKCE, issuer/audience/signature/state/nonce validation and secure browser sessions. Support standard providers such as GitLab, Keycloak and Authentik. Store external identity by unique **(issuer, sub)**; never key identities by mutable username or email. Do not create a local password login path.
+- **Local users/roles/organizations:** invitation/allowlist by default; Super Admin, Admin, Developer, Viewer roles; reserve `organizations` and `organization_members` for later multi-tenancy (one default organization suffices initially). OIDC authenticates; platform RBAC and ACL authorize.
+- **API Keys:** create, rotate, revoke, expire, set scopes/quotas and inspect usage. Reveal secret once, then store only a prefix and a secure hash. A Key is a restricted calling principal, not inherited administrator access; reserve service accounts for production robots. Browser clients use short-lived Gateway-issued credentials.
+- **MCP Registry:** user-/organization-owned servers, Streamable HTTP connection tests, tool/schema discovery, health/disable controls, encrypted server-side credentials and tool allowlists. Visibility defaults to **Private**, with explicit Organization or admin-managed Global sharing.
+- **Defense in depth:** a call requires an active Key, `mcp:invoke` scope, MCP server grant and tool grant. Enforce the **Key → Server → Tool** ACL at MCP Executor execution time, including when the model emits a tool name not exposed in discovery. Registration does not grant every Key automatic access. Restrict MCP outbound network access to prevent SSRF; avoid forwarding arbitrary client-supplied MCP URLs directly to Head.
+- **Client simplicity:** Realtime clients only need Gateway URL, credentials and the standard Realtime protocol. Authorized server-side MCP discovery and execution remain transparent; separately authorized client-side Function tools may coexist.
+
+### Planned milestones (none completed yet)
+
+| Phase | Priority | Deliverables | Acceptance criteria |
+| --- | --- | --- | --- |
+| Platform P0 · Foundation | P0 | Standalone Admin Web/API, PostgreSQL/Alembic, generic OIDC config, sessions, RBAC, user management, audit events | Works with interchangeable compliant OIDC IdPs; unauthorized logins denied; no model restart for Admin changes |
+| Platform P1 · API Gateway | P0 | Key issuance/revocation/rotation, scoped WSS proxy, cached authorization, quotas and rate limits, short-lived browser credentials, service-account-ready schema | Realtime clients use only Gateway; invalid/unauthorized Keys rejected; regression-test active audio sessions |
+| Platform P2 · MCP Registry | P0 | Server CRUD, discovery/tests, credential encryption, Private/Organization/Global policy, Key→Server→Tool grants, isolated Executor | Cross-user and cross-Key isolation; unauthorized generated tool calls refused; revocation effective |
+| Platform P3 · Observability | P1 | OTLP Metrics/Traces, per-session/Key usage, latency percentiles, trace waterfalls, MCP call/error monitoring | Trace/metrics correlation; server-observed versus browser TTFT/TTFA clearly distinguished; no sensitive telemetry |
+| Platform P4 · Operations | P2 | Model/stage health, quotas, alerts, audit search, backup/restore, policy cache invalidation, releases/rollback | Admin-only deployment does not restart GPU models; revocation, failure and rollback integration tests |
+
+**Proposed directories (not yet created):** `admin-web/`, `services/admin-api/`, `services/api-gateway/`, `services/mcp-executor/`, `migrations/`, `deploy/platform/`, and `docker-compose.platform.yml`. Keep `webui/` as the Realtime client and `docker-compose.stages.yml` for inference. Admin frontend/backend and Gateway must build and roll back independently.
+
 ### Automated checks
 
 Run `sh scripts/test-native.sh --frontend-only` for syntax/frontend checks and `OMNI_TEST_IMAGE=omniduplex:0.34.0-native sh scripts/test-native.sh` for image-backed Python tests. With the GPU server running, `python3 scripts/native-smoke.py` checks text turns and session updates; use `--wav sample-16k.wav --require-streaming-asr` for the strict pre-commit transcript test (requires websockets). The pinned turn-commit Cascade has no verified live incremental ASR path, so this strict criterion remains pending.
