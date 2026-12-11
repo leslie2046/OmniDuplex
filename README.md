@@ -47,7 +47,7 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 | 16 | Stage 独立部署 | 85% | Headless Stage 分容器已运行；独立重启与重注册待验证。 |
 | 17 | Stage 性能指标与瀑布图 | 85% | 已实现 Stage 级耗时观测；指标精度与覆盖范围待完善。 |
 | 18 | 服务端空闲连接超时 | 90% | 60 秒无有效输入自动关闭，支持配置；资源释放与稳定性待验证。 |
-| 19 | 多会话并发 | 50% | 待进行多会话隔离、容量及稳定性压测。 |
+| 19 | 多会话并发 | 50% | Cascade 配置开放 4 路会话，各 Stage 仍为 1；新增独立并发测试脚本，待 GPU 验收。 |
 | 3 | Streaming ASR | 50% | 实验性 Realtime ASR sidecar 已接入 Cascade，环境变量切换；GPU 验证、单权重部署、Partial UI 和指标待完成。 |
 
 ## Roadmap — 待开发功能
@@ -334,3 +334,7 @@ Native WebSocket sessions close with reason `audio_idle_timeout` after 60 second
 ### Native MCP relay
 
 原生部署支持独立 CPU MCP Relay（动态代理与认证静态别名）。配置与更新见 [MCP Relay](gateway/mcp_relay/README.md)。
+
+### 多会话并发验收（第一阶段）
+
+三个 Cascade profile 默认 `duplex_session.max_sessions: 4`，所有 Stage 的 `max_num_seqs: 1` 保持不变。修改会话容量须协调重启整个 Pipeline；不需要重新构建镜像。先停止独立实验 ASR sidecar（如正在运行）。使用 `python3 scripts/native-bench.py --concurrency 4 --rounds 3 --output bench-text.json` 验证并发准入和独立文本轮次（随机编号探针），再使用 `python3 scripts/native-bench.py --concurrency 4 --rounds 3 --wav test.wav --output bench-audio.json` 验证音频链路。脚本采用原生 Realtime 显式 commit，不测 Smart Turn；TTFA 为首音频包到达，不是实际播放。编号匹配失败可能由模型指令遵循造成，不能单独证明串扰；相同 WAV 的测试也不能证明音频隔离。当前尚未验证并发 GPU 实测、打断、播放 ACK、Stage 排队及显存峰值。不要将 4 路准入配置等同于 4 路实时生成能力。

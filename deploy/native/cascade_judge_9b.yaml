@@ -3,7 +3,7 @@ pipeline: omniduplex_cascade_judged
 model_runner: v2
 session_mode: duplex
 duplex_session:
-  max_sessions: 1
+  max_sessions: 4  # Admission experiment; stage batching remains at 1.
 # DuplexOrchestrator forwards ASR/judge/LLM through their input processors;
 # only Talker → Code2Wav (stage 3 → 4) consumes asynchronous codec chunks.
 async_chunk: true

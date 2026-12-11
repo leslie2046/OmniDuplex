@@ -3,7 +3,7 @@ pipeline: omniduplex_cascade
 model_runner: v2
 session_mode: duplex
 duplex_session:
-  max_sessions: 1
+  max_sessions: 4  # Admission experiment; stage batching remains at 1.
 # Default false: safer if this file is ever loaded by turn-based OmniOrchestrator,
 # which does not apply DuplexOmniOrchestrator._stage_receives_async_chunks().
 # Duplex Realtime Stage2→3 (Talker/Code2Wav) still needs async chunks — set
