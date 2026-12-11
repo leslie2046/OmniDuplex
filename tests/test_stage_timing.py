@@ -72,3 +72,15 @@ class StageTimingTest(unittest.TestCase):
         self.assertAlmostEqual(row["omni_observed_raw_terminal_ms"],500)
         self.assertAlmostEqual(row["omni_observed_finish_ms"],510)
         self.assertEqual(row["omni_observed_output_kind"],"upstream_nonempty")
+
+    def test_codec_snapshot_uses_real_observations(self):
+        from unittest.mock import patch
+        from omniduplex_native.stage_timing import StageTiming
+        t = StageTiming()
+        t.observe(3, {0: 10, 3: 10.3, 4: 10}, 11, nonempty=True)
+        with patch("omniduplex_native.codec_timing.read", side_effect=lambda rid, kind: (10.4, 10.6) if kind == "frame" else (10.5, 10.5)):
+            with patch("time.perf_counter", return_value=12):
+                snapshot = t.codec_snapshot("duplex-s.test", 3, 4)
+        self.assertAlmostEqual(snapshot["3"]["omni_codec_first_ms"], 400)
+        self.assertAlmostEqual(snapshot["3"]["omni_codec_last_ms"], 600)
+        self.assertAlmostEqual(snapshot["4"]["omni_codec_recv_ms"], 500)

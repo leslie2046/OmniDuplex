@@ -31,7 +31,7 @@ test("headline latency intervals share client origin but preserve ASR start",()=
  assert.equal(latencyWaterfall({startedAt:10,textAt:20},true).rows[2].end,10);
 });
 test("stage waterfall preserves request offsets and never uses upstream fallback",()=>{
- const c=stageWaterfall({"0":{raw:{omni_observed_submit_ms:0,omni_observed_first_ms:63,omni_observed_finish_ms:63}},"3":{raw:{serving_time_to_first_output_ms:1893}},"4":{raw:{omni_observed_submit_ms:1,omni_observed_first_ms:746,omni_observed_last_ms:2772}}},true);
+ const c=stageWaterfall({"0":{raw:{omni_observed_submit_ms:0,omni_observed_first_ms:63,omni_observed_finish_ms:63}},"3":{raw:{serving_time_to_first_output_ms:1893}},"4":{raw:{omni_observed_submit_ms:0,omni_codec_recv_ms:1,omni_observed_first_ms:746,omni_observed_last_ms:2772}}},true);
  assert.equal(c.rows[0].end,63);assert.equal(c.rows[3].start,null);assert.equal(c.rows[4].start,1);assert.equal(c.rows[4].end,2772);assert.equal(c.rows[4].complete,false);
  assert.equal(stageWaterfall({},false).rows[1].name,"LLM");
 });
@@ -82,5 +82,11 @@ test("raw Talker terminal remains visible without first output",()=>{
 });
 test("Talker output semantics are preserved",()=>{
  const chart=stageWaterfall({3:{raw:{omni_observed_submit_ms:100,omni_observed_first_ms:150,omni_observed_last_ms:300,omni_observed_output_kind:"upstream_nonempty"}}},true);
- assert.equal(chart.rows[3].outputKind,"upstream_nonempty");
+ assert.equal(chart.rows[3].outputKind,"codec_frame");
+ assert.equal(chart.rows[3].first,null);
+});
+
+test("codec timeline uses measured frame and receive boundaries",()=>{
+ const c=stageWaterfall({3:{raw:{omni_observed_submit_ms:310,omni_observed_first_ms:1293,omni_codec_first_ms:390,omni_codec_last_ms:900,omni_observed_finish_ms:1000}},4:{raw:{omni_observed_submit_ms:0,omni_codec_recv_ms:420,omni_observed_first_ms:518,omni_observed_finish_ms:1100}}},true);
+ assert.equal(c.rows[3].first,390);assert.equal(c.rows[3].last,900);assert.equal(c.rows[4].start,420);assert.equal(c.rows[4].first,518);
 });

@@ -276,7 +276,7 @@ function renderCombinedWaterfall(l,typed){
      const value=known?(r.estimated?"≈":stage&&!r.complete?"≥":"")+fmt(duration):"—";
      const label=stage?r.name+"：提交 "+fmt(chart.aligned?r.alignedSubmit:r.submit)+" · 首输出 "+fmt(r.first)+" · 末输出 "+fmt(chart.aligned?r.alignedLast:r.last)+" · 完成 "+fmt(chart.aligned?r.alignedFinish:r.finish)+" ms；提交至首输出 "+fmt(first)+" ms，提交至完成 "+value+" ms（含等待）"+(chart.aligned?"；位置为 ASR 锚点估算对齐":""):known?r.name+"："+fmt(r.start)+" → "+fmt(r.end)+" ms；区间 "+value+" ms":r.name+"：尚无有效事件区间";
      const accessibleLabel=stage&&r.kind==="judge"?r.name+"：总耗时 "+value+" ms":label;
-     const outputNote=r.outputKind==="upstream_nonempty"?"；Talker 为官方非空模型输出观测，非有效 Codec 首帧时间。":"";
+     const outputNote=r.outputKind==="codec_frame"?"；首末输出为有效 Codec 帧观测。":r.outputKind==="codec_receive"?"；起点为首次接收有效 Codec 数据，非请求注册。":"";
      row.title=accessibleLabel+outputNote;row.setAttribute("aria-label",accessibleLabel+outputNote);
      const bar=(from,to,cls)=>{
        if(!Number.isFinite(from)||!Number.isFinite(to)||to<from)return;
@@ -302,7 +302,7 @@ function renderCombinedWaterfall(l,typed){
  });
  grid.append(chatNode("div","wf-group","首包延迟 · 零点："+(chart.latency.available?chart.latency.originLabel:"暂无有效时间点")));
  draw(chart.latency.rows,false);
- panel.append(chatNode("div","wf-caption","浅色：提交至首输出（含等待）；实色：首输出至完成；竖线：首输出。耗时为提交至完成，≥ 为未完成的已观测跨度。TTFT / TTFA 从 ASR 完成起算（文字输入从提交起算）；E2E 从估算发声结束起算。"+(chart.aligned?"Stage 位置含 ASR 事件传输延迟误差，区间耗时不变。":"无可靠锚点时不强行对齐。")+"缺失不推算。"));
+ panel.append(chatNode("div","wf-caption",(chart.scale<fullScale?"首包视图：超出时间窗的条形已截断，右侧仍为完整观测耗时。":"")+"浅色：提交至首输出（含等待）；实色：首输出至完成；竖线：首输出。耗时为提交至完成，≥ 为未完成的已观测跨度。TTFT / TTFA 从 ASR 完成起算（文字输入从提交起算）；E2E 从估算发声结束起算。"+(chart.aligned?"Stage 位置含 ASR 事件传输延迟误差，区间耗时不变。":"无可靠锚点时不强行对齐。")+"缺失不推算。"));
  return panel;
 }
 function renderTurnLatency(turn){
