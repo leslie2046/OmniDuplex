@@ -65,6 +65,6 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("wav")
     p.add_argument("--url", default="ws://127.0.0.1:8093/v1/realtime")
-    p.add_argument("--model", default="Qwen/Qwen3-ASR-1.7B")
+    p.add_argument("--model", default="Qwen/Qwen3-ASR-0.6B")
     p.add_argument("--timeout", type=float, default=60)
     asyncio.run(run(p.parse_args()))

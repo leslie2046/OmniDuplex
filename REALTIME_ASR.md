@@ -5,7 +5,7 @@ The existing Cascade ASR stage remains unchanged. Do not run both on a GPU witho
 the extra model weights and KV cache. The script uses the existing backend image and native
 Qwen3ASRRealtimeGeneration class; it does not implement ASR inference.
 
-Official supported-model examples list Qwen3-ASR-0.6B; 1.7B is the candidate to validate.
+Qwen3-ASR-0.6B is the default streaming model; 1.7B remains an optional candidate. The batch Cascade ASR stays at 1.7B.
 The upstream native implementation has used five-second audio segments; check the installed
 version rather than assuming low-latency partial output for short turns.
 
@@ -19,8 +19,7 @@ python3 scripts/realtime-asr-smoke.py speech-16k.wav
 sh scripts/realtime-asr.sh stop
 ```
 
-To test the officially listed 0.6B, set ASR_MODEL=Qwen/Qwen3-ASR-0.6B for start
-and pass --model Qwen/Qwen3-ASR-0.6B to the smoke test.
+The start script and smoke test default to Qwen3-ASR-0.6B. For 1.7B, override ASR_MODEL at start, --model in the smoke test, and OMNI_STREAMING_ASR_MODEL in the Cascade environment.
 The smoke test fails unless a nonempty transcription.delta is received before final commit.
 
 Integration blocker: the current Cascade plugin advertises supports_turn_commit_only and

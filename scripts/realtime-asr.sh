@@ -2,7 +2,7 @@
 # Isolated upstream vLLM ASR validation; not an Omni Duplex stage.
 set -eu
 cd "$(dirname "$0")/.."
-MODEL=${ASR_MODEL:-Qwen/Qwen3-ASR-1.7B}
+MODEL=${ASR_MODEL:-Qwen/Qwen3-ASR-0.6B}
 IMAGE=${OMNI_IMAGE:-omniduplex:0.34.0-native}
 NAME=${ASR_CONTAINER:-omniduplex-realtime-asr}
 PORT=${ASR_PORT:-8093}

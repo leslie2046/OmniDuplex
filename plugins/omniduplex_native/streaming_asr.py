@@ -55,7 +55,7 @@ class Turn:
         import websockets
 
         url = os.environ.get("OMNI_STREAMING_ASR_URL", "ws://127.0.0.1:8093/v1/realtime")
-        model = os.environ.get("OMNI_STREAMING_ASR_MODEL", "Qwen/Qwen3-ASR-1.7B")
+        model = os.environ.get("OMNI_STREAMING_ASR_MODEL", "Qwen/Qwen3-ASR-0.6B")
         timeout = float(os.environ.get("OMNI_STREAMING_ASR_TIMEOUT_S", "30"))
         async with websockets.connect(url, open_timeout=timeout, close_timeout=2) as ws:
             async def send(**event):
