@@ -19,6 +19,7 @@ case "${1:-}" in
      -v "$PWD/scripts/realtime-asr-entry.py:/tmp/realtime-asr-entry.py:ro" \
      --entrypoint python "$IMAGE" /tmp/realtime-asr-entry.py serve "$MODEL" --host 0.0.0.0 --port 8000 \
      --hf-overrides '{"architectures":["Qwen3ASRRealtimeGeneration"]}' \
+     --no-enable-prefix-caching --mm-processor-cache-gb 0 \
      --gpu-memory-utilization "${ASR_GPU_MEMORY_UTILIZATION:-0.08}" \
      --max-model-len "${ASR_MAX_MODEL_LEN:-4096}" --max-num-seqs "${ASR_MAX_NUM_SEQS:-1}" \
      --kv-cache-memory-bytes "${ASR_KV_CACHE_BYTES:-1073741824}" --trust-remote-code

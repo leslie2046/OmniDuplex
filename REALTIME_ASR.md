@@ -41,3 +41,7 @@ Audio is sent to the official Realtime socket as accepted PCM arrives, while nat
 ### Configurable streaming segment
 
 The standalone ASR startup script defaults to `OMNI_STREAMING_ASR_SEGMENT_MS=1000`. It applies a guarded patch to the installed upstream model inside the container before launching vLLM (no image rebuild). Override with `OMNI_STREAMING_ASR_SEGMENT_MS=2000 sh scripts/realtime-asr.sh start` after removing the previous container. The original upstream setting is 5000 ms. Short segments may reduce recognition quality and split words; compare actual transcripts. The server logs the effective segment duration. If the installed upstream source differs, startup fails explicitly rather than silently using 5 seconds.
+
+### Repeated audio segment diagnostic
+
+The Realtime ASR sidecar now disables prefix caching and the multimodal processor cache, and gives every segment a unique audio UUID. This is a targeted diagnostic/workaround for repeated recognition across equal-length segments, not a proven fix for upstream streaming KV/encoder state. Keep the 1000 ms window for A/B comparison. If repetitions persist, investigate the resumable request's encoder state and audio positions; do not hide repeated text via deduplication.

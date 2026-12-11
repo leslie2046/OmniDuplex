@@ -17,6 +17,18 @@ new = "        segment_duration_s = " + repr(ms / 1000.0) + "\n"
 if source.count(old) != 1:
     raise SystemExit("Unexpected upstream Qwen3-ASR segment code; refusing to start")
 source = source.replace(old, new, 1)
+# Distinct audio identity for every streaming segment, including equal lengths.
+anchor = "            return cls.get_generation_prompt(\n"
+if source.count(anchor) != 1:
+    raise SystemExit("Unexpected upstream realtime prompt builder")
+source = source.replace(anchor, "            prompt = cls.get_generation_prompt(\n", 1)
+anchor = "        async for audio_chunk in audio_stream:\n"
+if source.count(anchor) != 1:
+    raise SystemExit("Unexpected upstream realtime audio loop")
+source = source.replace(anchor,
+    '            import uuid\n'
+    '            prompt["multi_modal_uuids"] = {"audio": [uuid.uuid4().hex]}\n'
+    '            return prompt\n\n' + anchor, 1)
 compile(source, str(path), "exec")
 path.write_text(source)
 print(f"Qwen3-ASR realtime segment: {ms} ms", flush=True)
