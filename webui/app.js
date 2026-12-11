@@ -10,7 +10,7 @@ import {visionEligible} from "./vision-gate.js?v=2";
 import {ToolLoop} from "./tool-loop.js?v=round3";
 import {FunctionCallCollector} from "./function-calls.js?v=1";
 import {ClientRegistry} from "./client-tools.js?v=proxy2";
-import {mergeStageObservations,pcmDurationMs,combinedWaterfall,llmPerformance} from "./performance-metrics.js?v=6";
+import {mergeStageObservations,pcmDurationMs,combinedWaterfall,llmPerformance} from "./performance-metrics.js?v=7";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map(), playbackAck=new Map();
 import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession} from "./backend-adapter.js?v=native30";
@@ -271,7 +271,8 @@ function renderCombinedWaterfall(l,typed){
      const value=known?(r.estimated?"≈":stage&&!r.complete?"≥":"")+fmt(duration):"—";
      const label=stage?r.name+"：提交 "+fmt(chart.aligned?r.alignedSubmit:r.submit)+" · 首输出 "+fmt(r.first)+" · 末输出 "+fmt(chart.aligned?r.alignedLast:r.last)+" · 完成 "+fmt(chart.aligned?r.alignedFinish:r.finish)+" ms；提交至首输出 "+fmt(first)+" ms，提交至完成 "+value+" ms（含等待）"+(chart.aligned?"；位置为 ASR 锚点估算对齐":""):known?r.name+"："+fmt(r.start)+" → "+fmt(r.end)+" ms；区间 "+value+" ms":r.name+"：尚无有效事件区间";
      const accessibleLabel=stage&&r.kind==="judge"?r.name+"：总耗时 "+value+" ms":label;
-     row.title=accessibleLabel;row.setAttribute("aria-label",accessibleLabel);
+     const outputNote=r.outputKind==="upstream_nonempty"?"；Talker 为官方非空模型输出观测，非有效 Codec 首帧时间。":"";
+     row.title=accessibleLabel+outputNote;row.setAttribute("aria-label",accessibleLabel+outputNote);
      const bar=(from,to,cls)=>{
        if(!Number.isFinite(from)||!Number.isFinite(to)||to<from)return;
        const b=chatNode("span","wf-bar wf-"+r.kind+" "+cls);
@@ -344,12 +345,13 @@ function renderTurnLatency(turn){
        const cell=v=>Number.isFinite(v)?String(Math.round(v)):"—";
        const values=[name,cell(raw.omni_observed_submit_ms),judge?"":cell(raw.omni_observed_first_ms),cell(raw.omni_observed_last_ms),cell(raw.omni_observed_finish_ms),judge?"":cell(m.firstObservedMs),cell(m.latestGenMs)];
        for(const v of values)row.append(chatNode("td","",v));
+       if(raw.omni_observed_output_kind==="upstream_nonempty")row.title="Talker 首末输出使用官方非空模型输出判定，不等同于有效 Codec 帧。";
        tbody.append(row);
      }
      table.append(tbody);wrap.append(table);rawBody.append(wrap);
    }
    if(!snapshots.size)rawBody.append(metricRow("暂无服务端指标"));
-   else rawBody.append(chatNode("div","wf-caption","单位 ms；提交 / 首末输出 / 完成为请求轴时间，上游为原始统计。缺失不推算。"));
+   else rawBody.append(chatNode("div","wf-caption","单位 ms；提交 / 首末输出 / 完成为请求轴时间，上游为原始统计。缺失不推算。Talker 首末输出为官方非空输出观测，非 Codec 首末帧。"));
    rawDetails.append(rawBody);
    const llmRows=[];
    const metricValue=(v,digits,unit="")=>Number.isFinite(v)?v.toFixed(digits)+unit:"—";

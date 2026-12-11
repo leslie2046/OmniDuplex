@@ -72,3 +72,15 @@ test("LLM metrics preserve server token counts and missing data",()=>{
  assert.equal(llmPerformance({},true).tps,null);
  assert.equal(llmPerformance({2:{raw:{...raw,omni_llm_token_count_invalid:true}}},true).tps,null);
 });
+
+test("raw Talker terminal remains visible without first output",()=>{
+ const chart=stageWaterfall({3:{raw:{omni_observed_submit_ms:100,omni_observed_finish_ms:500}}},true);
+ assert.equal(chart.rows[3].start,100);
+ assert.equal(chart.rows[3].first,null);
+ assert.equal(chart.rows[3].end,500);
+ assert.equal(chart.rows[3].complete,true);
+});
+test("Talker output semantics are preserved",()=>{
+ const chart=stageWaterfall({3:{raw:{omni_observed_submit_ms:100,omni_observed_first_ms:150,omni_observed_last_ms:300,omni_observed_output_kind:"upstream_nonempty"}}},true);
+ assert.equal(chart.rows[3].outputKind,"upstream_nonempty");
+});

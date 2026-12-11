@@ -84,10 +84,12 @@ export function stageWaterfall(metrics,judge){
  const rows=ids.map(id=>{
    const raw=metrics[id]?.raw||{};
    const value=k=>Number.isFinite(raw[k])&&raw[k]>=0?raw[k]:null;
-   const submit=value("omni_observed_submit_ms"),first=value("omni_observed_first_ms"),last=value("omni_observed_last_ms"),finish=value("omni_observed_finish_ms");
-   const valid=submit!==null&&first!==null&&first>=submit;
-   const end=valid?(finish!==null&&finish>=first?finish:last!==null&&last>=first?last:null):null;
-   return {name:judge===undefined?"Stage "+id:names[Number(id)]||"Stage "+id,kind:judge===undefined?"wait":kinds[Number(id)]||"wait",submit,first,last,finish,start:valid?submit:null,end,observedEnd:end!==null,complete:valid&&finish!==null&&finish>=first};
+   const submit=value("omni_observed_submit_ms"),firstRaw=value("omni_observed_first_ms"),last=value("omni_observed_last_ms"),finish=value("omni_observed_finish_ms");
+   const first=submit!==null&&firstRaw!==null&&firstRaw>=submit?firstRaw:null;
+   const valid=first!==null;
+   const complete=submit!==null&&finish!==null&&finish>=submit&&(!valid||finish>=first);
+   const end=complete?finish:valid&&last!==null&&last>=first?last:null;
+   return {name:judge===undefined?"Stage "+id:names[Number(id)]||"Stage "+id,kind:judge===undefined?"wait":kinds[Number(id)]||"wait",outputKind:raw.omni_observed_output_kind,submit,first,last,finish,start:valid||complete?submit:null,end,observedEnd:end!==null,complete};
  });
  return {rows,...waterfallScale(rows.flatMap(r=>[r.start,r.first,r.end]))};
 }

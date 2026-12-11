@@ -1,6 +1,6 @@
 import unittest
 from types import SimpleNamespace
-from omniduplex_native.stage_timing import StageTiming, llm_token_counts
+from omniduplex_native.stage_timing import StageTiming, llm_token_counts, talker_output_visible, talker_terminal_success
 
 class StageTimingTest(unittest.TestCase):
     def test_first_output_and_prewarms(self):
@@ -49,3 +49,26 @@ class StageTimingTest(unittest.TestCase):
         inner=SimpleNamespace(prompt_token_ids=[4,5],outputs=[item])
         self.assertEqual(llm_token_counts(SimpleNamespace(request_output=inner)),(2,3))
         self.assertEqual(llm_token_counts(SimpleNamespace()),(None,None))
+
+    def test_talker_uses_native_nonempty_and_true_terminal(self):
+        pool=SimpleNamespace(has_non_empty_output=lambda out: bool(out.token_ids))
+        self.assertTrue(talker_output_visible(pool,SimpleNamespace(token_ids=[42])))
+        self.assertFalse(talker_output_visible(pool,SimpleNamespace(token_ids=[])))
+        terminal=SimpleNamespace(finish_reason=SimpleNamespace(name="STOP"),is_segment_finished=False)
+        self.assertTrue(talker_terminal_success(terminal))
+        terminal.is_segment_finished=True
+        self.assertFalse(talker_terminal_success(terminal))
+        terminal.is_segment_finished=False
+        terminal.finish_reason.name="ABORT"
+        self.assertFalse(talker_terminal_success(terminal))
+        t=StageTiming()
+        t.observe(3,{2:10,3:10.1},10.2,nonempty=True,output_kind="upstream_nonempty")
+        t.observe(3,{2:10,3:10.3},10.4,nonempty=True,output_kind="upstream_nonempty")
+        t.observe(3,{2:10,3:10.3},10.5,finished=True,raw_terminal=True)
+        t.observe(3,{2:10,3:10.3},10.51,nonempty=True,output_kind="upstream_nonempty")
+        row=t.snapshot()["3"]
+        self.assertAlmostEqual(row["omni_observed_first_ms"],200)
+        self.assertAlmostEqual(row["omni_observed_last_ms"],510)
+        self.assertAlmostEqual(row["omni_observed_raw_terminal_ms"],500)
+        self.assertAlmostEqual(row["omni_observed_finish_ms"],510)
+        self.assertEqual(row["omni_observed_output_kind"],"upstream_nonempty")

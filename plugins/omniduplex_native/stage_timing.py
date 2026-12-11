@@ -13,7 +13,7 @@ class StageTiming:
     origin: float | None = None
     stages: dict = field(default_factory=dict)
 
-    def observe(self, stage, submits, now, *, nonempty=False, finished=False):
+    def observe(self, stage, submits, now, *, nonempty=False, finished=False, output_kind=None, raw_terminal=False):
         valid = {i: t for i, t in submits.items()
                  if isinstance(t, (int, float)) and math.isfinite(t) and 0 < t <= now}
         if not valid:
@@ -29,8 +29,17 @@ class StageTiming:
         if nonempty:
             row.setdefault("omni_observed_first_ms", elapsed)
             row["omni_observed_last_ms"] = elapsed
+            if output_kind is not None:
+                row["omni_observed_output_kind"] = output_kind
+        if raw_terminal:
+            row.setdefault("omni_observed_raw_terminal_ms", elapsed)
         if finished:
             row.setdefault("omni_observed_finish_ms", elapsed)
+        if "omni_observed_raw_terminal_ms" in row and "omni_observed_last_ms" in row:
+            # The raw terminal is routed before its processed output in a poll.
+            # Include any output from that poll in the observed completion.
+            row["omni_observed_finish_ms"] = max(
+                row["omni_observed_raw_terminal_ms"], row["omni_observed_last_ms"])
 
     def observe_llm_tokens(self, stage, now, *, input_tokens, output_tokens):
         """Cumulative engine token IDs, timed at the server output boundary.
@@ -131,3 +140,18 @@ def llm_token_counts(output):
         tokens = getattr(item, "token_ids", None)
     return (len(prompt) if prompt is not None else None,
             len(tokens) if tokens is not None else None)
+
+
+def talker_output_visible(pool, output):
+    """Use the upstream StagePool predicate even when codec payloads travel directly.
+
+    This is an observed engine output, not a verified valid codec frame.
+    """
+    return bool(pool.has_non_empty_output(output))
+
+
+def talker_terminal_success(eco):
+    """A raw request terminal, not a resumable sentence park or cancellation."""
+    reason = getattr(eco, "finish_reason", None)
+    return (not getattr(eco, "is_segment_finished", False)
+            and getattr(reason, "name", None) in {"STOP", "LENGTH"})

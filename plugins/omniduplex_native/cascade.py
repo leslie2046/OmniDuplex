@@ -18,7 +18,8 @@ from omniduplex_native.topology import build_pipeline
 from omniduplex_native.pcm import CommitBuffer
 from omniduplex_native.text import DEFAULT_PROMPT, clean_asr, output_text, render_prompt, speech_prefix
 from omniduplex_native.projection import CascadeDataPlane
-from omniduplex_native.stage_timing import has_codec, has_pcm, llm_token_counts
+from omniduplex_native.stage_timing import (has_pcm, llm_token_counts,
+    talker_output_visible, talker_terminal_success)
 from omniduplex_native.sentence_stream import plan_sentence_forward
 from omniduplex_native.tool_parser import parser_name_for_model
 
@@ -94,10 +95,12 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         # of scheduling and never let diagnostics break an inference request.
         now = time.perf_counter()
         try:
+            output_kind = None
             if stage_id == self.codec:
                 nonempty = has_pcm(output)
             elif stage_id == self.llm + 1:
-                nonempty = has_codec(output)
+                nonempty = talker_output_visible(pool, output)
+                output_kind = "upstream_nonempty"
             else:
                 nonempty = bool(output_text(output))
             segment_finished = getattr(output, "is_segment_finished", None)
@@ -106,7 +109,8 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
                                         req_state.streaming.segment(stage_id).finished)
             finished = bool(getattr(output, "finished", False)) and not segment_finished
             state.timing.observe(stage_id, req_state.stage_submit_perf, now,
-                                 nonempty=nonempty, finished=finished)
+                                 nonempty=nonempty, finished=finished,
+                                 output_kind=output_kind)
             if stage_id == self.llm:
                 prompt_count, output_count = llm_token_counts(output)
                 state.timing.observe_llm_tokens(stage_id, now, input_tokens=prompt_count,
@@ -120,6 +124,22 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
                                 row.get("omni_llm_tps"), row.get("omni_llm_tpot_ms"))
         except Exception:
             # Timing is optional; unavailable values stay missing.
+            return
+
+    def observe_raw_stage_terminal(self, stage_id, eco, req_state):
+        # The native raw terminal can be swallowed by the output processor for
+        # a non-final stage. Capture its actual arrival, without forwarding it.
+        if stage_id != self.llm + 1:
+            return
+        try:
+            if not talker_terminal_success(eco):
+                return
+            state = self.data_plane.requests.get(req_state.request_id)
+            if state is None or self.data_plane.is_terminal(req_state.request_id):
+                return
+            state.timing.observe(stage_id, req_state.stage_submit_perf,
+                                 time.perf_counter(), finished=True, raw_terminal=True)
+        except Exception:
             return
 
     def create_session_state(self):
