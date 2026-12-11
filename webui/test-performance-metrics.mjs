@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {mergeStageObservations,pcmDurationMs,timelinePoints,clientWaterfall,latencyWaterfall,stageWaterfall,combinedWaterfall,llmPerformance} from "./performance-metrics.js";
+import {mergeStageObservations,pcmDurationMs,timelinePoints,clientWaterfall,latencyWaterfall,stageWaterfall,combinedWaterfall,llmPerformance,codecHandoffMs,audioReceiveRtf} from "./performance-metrics.js";
 test("later TTS reports never overwrite first observed metric",()=>{
  const a=mergeStageObservations({},{"3":{serving_time_to_first_output_ms:500,stage_gen_time_ms:800}});
  const b=mergeStageObservations(a,{"3":{serving_time_to_first_output_ms:5628,stage_gen_time_ms:8944}});
@@ -89,4 +89,19 @@ test("Talker output semantics are preserved",()=>{
 test("codec timeline uses measured frame and receive boundaries",()=>{
  const c=stageWaterfall({3:{raw:{omni_observed_submit_ms:310,omni_observed_first_ms:1293,omni_codec_first_ms:390,omni_codec_last_ms:900,omni_observed_finish_ms:1000}},4:{raw:{omni_observed_submit_ms:0,omni_codec_recv_ms:420,omni_observed_first_ms:518,omni_observed_finish_ms:1100}}},true);
  assert.equal(c.rows[3].first,390);assert.equal(c.rows[3].last,900);assert.equal(c.rows[4].start,420);assert.equal(c.rows[4].first,518);
+});
+
+test("codec handoff uses measured same-response boundaries only",()=>{
+ const metrics={3:{raw:{omni_codec_first_ms:261}},4:{raw:{omni_codec_recv_ms:424}}};
+ assert.equal(codecHandoffMs(metrics,true),163);
+ assert.equal(codecHandoffMs({2:metrics[3],3:metrics[4]},false),163);
+ assert.equal(codecHandoffMs(metrics,undefined),null);
+ assert.equal(codecHandoffMs({3:metrics[3]},true),null);
+ assert.equal(codecHandoffMs({...metrics,4:{raw:{omni_codec_recv_ms:200}}},true),null);
+});
+test("receive RTF requires complete multi-packet PCM response",()=>{
+ const l={audioAt:100,lastAudioAt:208,receivedAudioMs:1000,audioPackets:2,completedAudio:true};
+ assert.equal(audioReceiveRtf(l),0.108);
+ for(const change of [{completedAudio:false},{audioPackets:1},{receivedAudioMs:0},{lastAudioAt:99},{audioAt:null}])
+   assert.equal(audioReceiveRtf({...l,...change}),null);
 });

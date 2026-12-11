@@ -10,7 +10,7 @@ import {visionEligible} from "./vision-gate.js?v=2";
 import {ToolLoop} from "./tool-loop.js?v=multi4";
 import {FunctionCallCollector} from "./function-calls.js?v=1";
 import {ClientRegistry} from "./client-tools.js?v=proxy3";
-import {mergeStageObservations,pcmDurationMs,combinedWaterfall,llmPerformance} from "./performance-metrics.js?v=8";
+import {mergeStageObservations,pcmDurationMs,combinedWaterfall,llmPerformance,codecHandoffMs,audioReceiveRtf} from "./performance-metrics.js?v=9";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map(), playbackAck=new Map();
 import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession} from "./backend-adapter.js?v=native31";
@@ -316,8 +316,7 @@ function renderTurnLatency(turn){
    const fromEnd=at=>{const v=elapsed(turn.typed?l.startedAt:l.speechEndAt,at);return v===null?"—":(turn.typed?"":"≈")+ms(v);};
    l.e2eText.textContent=fromEnd(textAt);l.e2eAudio.textContent=fromEnd(audioAt);
    const endpoint=elapsed(l.speechEndAt,l.endpointAt);
-   const audioSpan=elapsed(l.audioAt,l.lastAudioAt);
-   const audioMs=l.receivedAudioMs||0;
+   const receiveRtf=audioReceiveRtf(l);
    const names=l.judge===false?["ASR","LLM","TTS Talker","Code2Wav"]:["ASR","Response Judge","LLM","TTS Talker","Code2Wav"];
    const snapshots=l.nativeStageMetrics||new Map();
    const rawOpen=l.timingBody.querySelector(".wf-raw")?.open??false;
@@ -331,15 +330,17 @@ function renderTurnLatency(turn){
      pair("结束 → ASR",ms(elapsed(l.endpointAt,l.startedAt))),
      pair("E2E 首播",fromEnd(l.playAt),"预计首播，非扬声器实际出声"),
      pair("ASR 后首播",format(l.playAt),"预计首播"),
-     pair("接收 / 音频时长",audioMs&&audioSpan!==null&&l.completedAudio&&(l.audioPackets||0)>1?(audioSpan/audioMs).toFixed(3):"—","音频接收跨度与音频时长之比，非 TTS RTF")
+     pair("Audio Receive RTF",receiveRtf===null?"—":receiveRtf.toFixed(3),"（末音频包接收时刻 − 首音频包接收时刻）/ 已接收 PCM 总时长；仅完整响应且至少两个有效音频包，无量纲，不含首包等待，非模型推理 RTF")
    );
    rawBody.append(summary);
    for(const [response,metrics] of snapshots){
      if(snapshots.size>1)rawBody.append(chatNode("div","wf-raw-response","响应 "+([...snapshots.keys()].indexOf(response)+1)));
+     const handoff=codecHandoffMs(metrics,l.judge);
+     rawBody.append(pair("Talker → Code2Wav 衔接等待",ms(handoff),"同一请求轴：首个 Codec 接收时刻 − 首个有效 Codec 帧观测时刻；含累积、传输及调度，不是纯传输耗时"));
      const wrap=chatNode("div","wf-raw-scroll");
      const table=chatNode("table","wf-raw-table");
      const thead=chatNode("thead",""), header=chatNode("tr","");
-     for(const label of ["Stage","提交","首输出","末输出","完成","上游首输出","上游耗时"])header.append(chatNode("th","",label));
+     for(const label of ["Stage","提交时刻","首输出时刻","末输出时刻","完成时刻","首输出延迟","观测耗时","上游首输出延迟*","上游生成耗时*"])header.append(chatNode("th","",label));
      thead.append(header);table.append(thead);
      const tbody=chatNode("tbody","");
      for(const id of Object.keys({...Object.fromEntries(names.map((_,i)=>[i,{}])),...metrics}).sort((a,b)=>Number(a)-Number(b))){
@@ -349,15 +350,18 @@ function renderTurnLatency(turn){
        const row=chatNode("tr","");
        const cell=v=>Number.isFinite(v)?String(Math.round(v)):"—";
        const talker=name==="TTS Talker",codec=name==="Code2Wav";
-       const values=[name,cell(codec?raw.omni_codec_recv_ms:raw.omni_observed_submit_ms),judge?"":cell(talker?raw.omni_codec_first_ms:raw.omni_observed_first_ms),cell(talker?raw.omni_codec_last_ms:raw.omni_observed_last_ms),cell(raw.omni_observed_finish_ms),judge?"":cell(m.firstObservedMs),cell(m.latestGenMs)];
+       const submit=codec?raw.omni_codec_recv_ms:raw.omni_observed_submit_ms;
+       const first=talker?raw.omni_codec_first_ms:raw.omni_observed_first_ms;
+       const finish=raw.omni_observed_finish_ms;
+       const values=[name,cell(submit),judge?"—":cell(first),cell(talker?raw.omni_codec_last_ms:raw.omni_observed_last_ms),cell(finish),judge?"—":cell(elapsed(submit,first)),cell(elapsed(submit,finish)),judge?"—":cell(m.firstObservedMs),cell(m.latestGenMs)];
        for(const v of values)row.append(chatNode("td","",v));
-       if(talker)row.title="首末输出为有效 Codec 帧观测；上游首输出为原始统计。";
+       if(talker)row.title="首末输出为有效 Codec 帧观测；上游首输出延迟为首次收到的原始统计，分句更新可能改变其基准。";
        tbody.append(row);
      }
      table.append(tbody);wrap.append(table);rawBody.append(wrap);
    }
    if(!snapshots.size)rawBody.append(metricRow("暂无服务端指标"));
-   else rawBody.append(chatNode("div","wf-caption","单位 ms；提交 / 首末输出 / 完成为请求轴时间，上游为原始统计。缺失不推算。Talker 首末输出为有效 Codec 帧观测；Code2Wav 提交列为首个 Codec 接收时间。"));
+   else rawBody.append(chatNode("div","wf-caption","单位 ms；时刻为同一响应请求轴的相对时间，延迟与耗时为时间差。Talker 首末输出为有效 Codec 帧观测；Code2Wav 提交时刻为首个 Codec 接收时刻。* 上游首输出延迟为首次收到的 serving_time_to_first_output_ms，上游生成耗时为最新 stage_gen_time_ms；流式分句可能更新上游统计基准，二者不可直接相减或作为请求轴时刻。缺失不推算。"));
    rawDetails.append(rawBody);
    const llmRows=[];
    const metricValue=(v,digits,unit="")=>Number.isFinite(v)?v.toFixed(digits)+unit:"—";

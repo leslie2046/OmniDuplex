@@ -137,3 +137,19 @@ export function llmPerformance(metrics,judge){
  const value=k=>!raw.omni_llm_token_count_invalid&&Number.isFinite(raw[k])&&raw[k]>=0?raw[k]:null;
  return {input:value("omni_llm_input_tokens"),output:value("omni_llm_output_tokens"),decode:value("omni_llm_decode_ms"),tps:value("omni_llm_tps"),tpot:value("omni_llm_tpot_ms"),complete:Number.isFinite(raw.omni_observed_finish_ms)};
 }
+
+// Same response and same host request axis; never fall back to upstream stats.
+export function codecHandoffMs(metrics,judge){
+ if(typeof judge!=="boolean")return null;
+ const first=metrics[judge?3:2]?.raw?.omni_codec_first_ms;
+ const recv=metrics[judge?4:3]?.raw?.omni_codec_recv_ms;
+ return Number.isFinite(first)&&first>=0&&Number.isFinite(recv)&&recv>=first?recv-first:null;
+}
+
+// Browser receive span / decoded PCM duration, not model generation RTF.
+export function audioReceiveRtf(l){
+ const {audioAt,lastAudioAt,receivedAudioMs,audioPackets,completedAudio}=l;
+ if(!completedAudio||!(audioPackets>1)||!Number.isFinite(receivedAudioMs)||receivedAudioMs<=0||
+    !Number.isFinite(audioAt)||!Number.isFinite(lastAudioAt)||lastAudioAt<audioAt)return null;
+ return (lastAudioAt-audioAt)/receivedAudioMs;
+}
