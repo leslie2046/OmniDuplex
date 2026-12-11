@@ -2,6 +2,7 @@
 # Reuse the official CUDA/PyTorch/vLLM stack. Upgrade only vLLM-Omni.
 ARG OMNI_BASE_IMAGE=vllm/vllm-omni:v0.34.0
 FROM ${OMNI_BASE_IMAGE}
+ARG OMNI_BASE_IMAGE
 ARG OMNI_SOURCE_COMMIT=01f5a2e29a4b5ee3717a152122e33ae645950a97
 ARG OMNI_WHEEL_FILE=
 ARG OMNI_PACKAGE_SOURCE=online
@@ -30,6 +31,5 @@ RUN python -c 'import asyncio; from mcp import ClientSession; from omniduplex_na
 # Fail at build time if the fixed runtime does not satisfy the new APIs.
 RUN python -m omniduplex_native.patch_listen_only && python -m omniduplex_native.patch_headless_init && python -m omniduplex_native.patch_stage_timing && python -m omniduplex_native.patch_input_idle && python -m omniduplex_native.patch_streaming_asr && python -m omniduplex_native.patch_server_mcp && python -m omniduplex_native.check
 # MCP regression gate uses the actual runtime dependencies, without GPU/network.
-COPY tests/test_server_mcp_diagnostics.py /tmp/omniduplex-mcp-tests/test_server_mcp_diagnostics.py
-RUN python -m unittest discover -s /tmp/omniduplex-mcp-tests -v && rm -rf /tmp/omniduplex-mcp-tests
+RUN --mount=type=bind,source=tests/test_server_mcp_diagnostics.py,target=/tmp/test_server_mcp_diagnostics.py,readonly python -m unittest discover -s /tmp -p test_server_mcp_diagnostics.py -v
 ENTRYPOINT ["python","-m","omniduplex_native.launch"]
