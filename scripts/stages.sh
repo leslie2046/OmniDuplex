@@ -246,7 +246,6 @@ case "${2:-}" in
       start_stage talker "$OMNI_TALKER_STAGE_ID"
       start_stage code2wav "$OMNI_CODEC_STAGE_ID"
     fi
-    compose up -d --build --no-deps mcp-relay
     compose up -d --no-build --no-recreate --no-deps webui
     ;;
   restart)

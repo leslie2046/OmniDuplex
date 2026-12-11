@@ -338,3 +338,7 @@ Native WebSocket sessions close with reason `audio_idle_timeout` after 60 second
 ### 多会话并发验收（第一阶段）
 
 三个 Cascade profile 默认 `duplex_session.max_sessions: 4`，所有 Stage 的 `max_num_seqs: 1` 保持不变。修改会话容量须协调重启整个 Pipeline；不需要重新构建镜像。先停止独立实验 ASR sidecar（如正在运行）。使用 `python3 scripts/native-bench.py --concurrency 4 --rounds 3 --output bench-text.json` 验证并发准入和独立文本轮次（随机编号探针），再使用 `python3 scripts/native-bench.py --concurrency 4 --rounds 3 --wav test.wav --output bench-audio.json` 验证音频链路。脚本采用原生 Realtime 显式 commit，不测 Smart Turn；TTFA 为首音频包到达，不是实际播放。编号匹配失败可能由模型指令遵循造成，不能单独证明串扰；相同 WAV 的测试也不能证明音频隔离。当前尚未验证并发 GPU 实测、打断、播放 ACK、Stage 排队及显存峰值。不要将 4 路准入配置等同于 4 路实时生成能力。
+
+### Native Server-side MCP（第一版，待集成验收）
+
+默认 Cascade WebUI 使用服务端 MCP：Head 内官方 MCP Python SDK 执行 Streamable HTTP；不再默认启动 Relay。管理员在 `.env.unified` 设置 `OMNI_MCP_JUHE_TOKEN`（聚合数据）或 `OMNI_SERVER_MCP_SERVERS`（JSON alias → `{url, headers?, allowed_tools?}`，可信 HTTPS）。客户端首次 session.update 的 tools 可混合 `{type:"mcp",server_label:"juhe",allowed_tools:[],require_approval:"never",timeout_ms:3000}` 和标准 function；服务端展开 MCP 工具定义，使用原生 function_call_output 准入及 response.create 续接，客户端继续执行自己的 Function。MCP 地址和凭据由管理员控制，不允许任意客户端 URL；仅向可信且已认证的客户端开放 Realtime，管理员应设置工具 allowlist，暂不支持审批和 SSE。MCP 注册必须在首次连接，修改需要重连。每次调用独立 SDK 会话，支持超时与取消，不保证外部副作用回滚。WebUI 保留 execution=client 的旧模式；Relay 为可选 profile。构建需要基础镜像已有 MCP SDK。需重建后端镜像并重启 Pipeline，尚未验证真实 GPU、混合批次与 ACK 续答。

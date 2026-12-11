@@ -60,6 +60,8 @@ services:
       OMNI_STREAMING_ASR_MODEL: "${OMNI_STREAMING_ASR_MODEL:-Qwen/Qwen3-ASR-0.6B}"
       OMNI_STREAMING_ASR_TIMEOUT_S: "${OMNI_STREAMING_ASR_TIMEOUT_S:-30}"
       OMNI_EXPERIMENTAL_CASCADE: "${OMNI_EXPERIMENTAL_CASCADE:-0}"
+      OMNI_SERVER_MCP_SERVERS: "${OMNI_SERVER_MCP_SERVERS:-{}}"
+      OMNI_MCP_JUHE_TOKEN: "${OMNI_MCP_JUHE_TOKEN:-}"
       OMNI_AUDIO_IDLE_TIMEOUT_S: "${OMNI_AUDIO_IDLE_TIMEOUT_S:-60}"
       OMNI_PORT: "${OMNI_PORT:-8090}"
     healthcheck:
@@ -120,6 +122,7 @@ services:
               capabilities: [gpu]
     command: ["serve", "Qwen/Qwen3-ASR-1.7B", "--omni", "--deploy-config", "/config/${OMNI_STAGE_PROFILE}.yaml", "--trust-remote-code", "--headless", "--stage-id", "${OMNI_CODEC_STAGE_ID}", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--omni-replica-address", "127.0.0.1", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}"]
   mcp-relay:
+    profiles: ["legacy-mcp-relay"]
     image: omniduplex-mcp-relay:1
     build:
       context: ./gateway/mcp_relay

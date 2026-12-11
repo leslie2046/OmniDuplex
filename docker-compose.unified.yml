@@ -16,6 +16,8 @@ services:
       OMNI_STREAMING_ASR_MODEL: "${OMNI_STREAMING_ASR_MODEL:-Qwen/Qwen3-ASR-0.6B}"
       OMNI_STREAMING_ASR_TIMEOUT_S: "${OMNI_STREAMING_ASR_TIMEOUT_S:-30}"
       OMNI_EXPERIMENTAL_CASCADE: "${OMNI_EXPERIMENTAL_CASCADE:-0}"
+      OMNI_SERVER_MCP_SERVERS: "${OMNI_SERVER_MCP_SERVERS:-{}}"
+      OMNI_MCP_JUHE_TOKEN: "${OMNI_MCP_JUHE_TOKEN:-}"
       OMNI_AUDIO_IDLE_TIMEOUT_S: "${OMNI_AUDIO_IDLE_TIMEOUT_S:-60}"
     volumes:
       - ${HF_CACHE:-./cache/huggingface}:/root/.cache/huggingface
@@ -38,6 +40,7 @@ services:
       start_period: 1200s
     stop_grace_period: 120s
   mcp-relay:
+    profiles: ["legacy-mcp-relay"]
     image: omniduplex-mcp-relay:1
     build:
       context: ./gateway/mcp_relay

@@ -41,7 +41,7 @@ export class ToolLoop {
    this.io.record({type,name:call.name,call_id:call.id,response_id:batch.id,
      elapsed_ms:Math.round(performance.now()-call.started),...fields});
  }
- settle(callId,state){
+ settle(callId,state,output){
    const b=this.batch,c=b?.calls.find(c=>c.id===callId);
    if(!c||c.settled)return;
    if(state==="timed_out"||state==="cancelled"){
@@ -49,7 +49,8 @@ export class ToolLoop {
      this.record(b,c,state==="timed_out"?"tool.timeout":"tool.cancel");
      this.io.status(state==="timed_out"?"服务端等待工具结果超时":"工具调用已取消");
    }else if(state==="accepted"){
-     if(c.output===null)return;
+     if(c.remote&&typeof output==='string')c.output=output;
+     if(c.output===null&&!c.remote)return;
      c.settled=true;
      let ok=true;try{const result=JSON.parse(c.output);ok=result?.ok!==false&&!result?.isError;}catch{}
      this.record(b,c,"tool.finish",{ok,output:c.output});
@@ -65,7 +66,7 @@ export class ToolLoop {
    if(!this.batch)this.batch={id,calls:[],done:this.completed.has(id),turn:this.io.turn(id),failed:false};
    const b=this.batch;this.seen.add(i.call_id);
    const c={id:i.call_id,name:i.name,args:i.arguments,output:null,settled:false,running:false,
-     controller:new AbortController(),started:performance.now()};
+     controller:new AbortController(),started:performance.now(),remote:Boolean(this.io.serverOwned?.(i.name))};
    b.calls.push(c);
    this.io.record({type:"tool.start",name:i.name,call_id:i.call_id,response_id:id,arguments:i.arguments,queued:true});
    // The official duplex protocol accepts a result as soon as a call is published.
@@ -77,7 +78,7 @@ export class ToolLoop {
    const b=this.batch;if(!b)return;
    const limit=Math.max(1,Math.min(8,Number(this.io.concurrency?.()||4)));
    let running=b.calls.filter(c=>c.running&&!c.settled).length;
-   for(const c of b.calls){if(running>=limit)break;if(c.running||c.settled)continue;running++;this.run(b,c);}
+   for(const c of b.calls){if(running>=limit)break;if(c.running||c.settled)continue;if(c.remote){c.running=true;this.record(b,c,'tool.running');continue;}running++;this.run(b,c);}
  }
  run(b,c){
    c.running=true;this.io.status("正在调用 "+c.name);this.record(b,c,"tool.running");

@@ -1,0 +1,270 @@
+"""Session-owned MCP execution at the native Realtime serving boundary.
+
+Only administrator-configured HTTPS endpoints are accepted. The model receives
+ordinary native function definitions; the engine ledger still admits results.
+"""
+import asyncio
+import base64
+import json
+import logging
+import os
+import re
+import uuid
+from urllib.parse import urlsplit, urlencode
+
+logger = logging.getLogger(__name__)
+NAME = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+MAX_OUTPUT = 65536
+
+
+def configured_servers():
+    servers = json.loads(os.environ.get("OMNI_SERVER_MCP_SERVERS", "{}"))
+    if not isinstance(servers, dict):
+        raise ValueError("Invalid server MCP configuration")
+    token = os.environ.get("OMNI_MCP_JUHE_TOKEN")
+    if token and "juhe" not in servers:
+        servers["juhe"] = {"url": "https://mcp.juhe.cn/mcp?" + urlencode({"token": token})}
+    return servers
+
+
+def safe_client(*, headers=None, timeout=None, auth=None):
+    import httpx
+    return httpx.AsyncClient(headers=headers, timeout=timeout, auth=auth,
+                             follow_redirects=False, trust_env=False)
+
+
+async def rpc(cfg, operation, *args):
+    from mcp import ClientSession
+    from mcp.client.streamable_http import streamablehttp_client
+    async with asyncio.timeout(cfg["timeout"]):
+        async with streamablehttp_client(cfg["url"], headers=cfg["headers"],
+                timeout=cfg["timeout"], sse_read_timeout=cfg["timeout"],
+                httpx_client_factory=safe_client) as (reader, writer, _):
+            async with ClientSession(reader, writer) as session:
+                await session.initialize()
+                if operation == "list":
+                    result = []
+                    cursor = None
+                    for _ in range(8):
+                        page = await session.list_tools(cursor=cursor)
+                        result.extend(page.tools)
+                        cursor = page.nextCursor
+                        if not cursor:
+                            return result
+                    raise ValueError("Too many MCP tool pages")
+                return await session.call_tool(*args)
+
+
+async def register(payload):
+    tools = payload.get("tools")
+    if not isinstance(tools, list) or not any(isinstance(t, dict) and t.get("type") == "mcp" for t in tools):
+        return payload, None
+    servers = configured_servers()
+    definitions, routes = [], {}
+    labels = set()
+    for tool in tools:
+        if not isinstance(tool, dict):
+            raise ValueError("Invalid tool definition")
+        if tool.get("type") != "mcp":
+            definitions.append(tool)
+            continue
+        label = tool.get("server_label")
+        if not isinstance(label, str) or not NAME.fullmatch(label) or label in labels or label not in servers:
+            raise ValueError("MCP server alias is not configured or is duplicated")
+        labels.add(label)
+        if len(labels) > 4:
+            raise ValueError("Maximum four MCP servers per session")
+        admin = servers[label]
+        if not isinstance(admin, dict):
+            raise ValueError("Invalid administrator MCP configuration")
+        url = admin.get("url", "")
+        parsed = urlsplit(url)
+        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.fragment:
+            raise ValueError("MCP requires an administrator-configured HTTPS endpoint")
+        if tool.get("server_url") not in (None, url):
+            raise ValueError("Client MCP URL must match the administrator endpoint")
+        if tool.get("require_approval", "never") != "never":
+            raise ValueError("MCP approval workflow is not supported")
+        if tool.get("transport", "streamable-http") != "streamable-http":
+            raise ValueError("Server MCP currently supports Streamable HTTP only")
+        allow = tool.get("allowed_tools", [])
+        disabled = tool.get("disabled_tools", [])
+        admin_allow = admin.get("allowed_tools", [])
+        if any(not isinstance(v, list) or not all(isinstance(x, str) for x in v)
+               for v in (allow, disabled, admin_allow)):
+            raise ValueError("MCP tool filters must be string arrays")
+        timeout = tool.get("timeout_ms", 3000)
+        if type(timeout) is not int or not 1000 <= timeout <= 30000:
+            raise ValueError("Invalid MCP timeout_ms")
+        cfg = {"url": url, "headers": admin.get("headers", {}), "timeout": timeout / 1000}
+        try:
+            discovered = await rpc(cfg, "list")
+        except Exception:
+            # SDK/HTTP exceptions can embed the credential-bearing URL.
+            raise ValueError("MCP discovery failed for " + label) from None
+        for remote in discovered:
+            if (allow and remote.name not in allow) or remote.name in disabled or (admin_allow and remote.name not in admin_allow):
+                continue
+            name = label + "__" + remote.name
+            if not NAME.fullmatch(name) or name in routes:
+                raise ValueError("Invalid or duplicate MCP function name")
+            routes[name] = (cfg, remote.name)
+            definitions.append({"type": "function", "name": name,
+                "description": remote.description or "", "parameters": remote.inputSchema})
+    names = [t.get("name") for t in definitions]
+    if len(names) != len(set(names)) or len(names) > 32:
+        raise ValueError("Duplicate tools or maximum 32 tools exceeded")
+    if not routes:
+        raise ValueError("No MCP tools discovered")
+    return {**payload, "tools": definitions}, Coordinator(routes)
+
+
+class Coordinator:
+    def __init__(self, routes):
+        self.routes = routes
+        self.calls = {}
+        self.tasks = {}
+        self.response = None
+        self.done = False
+        self.audio_bytes = 0
+        self.played_ms = 0
+        self.closed = False
+        self.follow = None
+        self.owned_ids = set()
+        self.semaphore = asyncio.Semaphore(4)
+
+    def reset(self):
+        for task in self.tasks.values():
+            task.cancel()
+        self.tasks.clear()
+        if self.follow:
+            self.follow.cancel()
+        self.follow = None
+        self.calls.clear()
+        self.response = None
+        self.done = False
+        self.audio_bytes = 0
+        self.played_ms = 0
+
+    async def close(self):
+        tasks = list(self.tasks.values()) + ([self.follow] if self.follow else [])
+        self.closed = True
+        self.reset()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def execute(self, handle, envelope, call_id, name, arguments):
+        cfg, remote = self.routes[name]
+        try:
+            args = json.loads(arguments)
+            if not isinstance(args, dict):
+                raise ValueError("Invalid tool arguments")
+            async with self.semaphore:
+                result = await rpc(cfg, "call", remote, args)
+            output = result.model_dump_json(by_alias=True, exclude_none=True)
+            if len(output.encode()) > MAX_OUTPUT:
+                output = json.dumps({"isError": True, "content": [{"type": "text", "text": "MCP result exceeded size limit"}]})
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            output = json.dumps({"isError": True, "content": [{"type": "text", "text": "MCP execution failed or timed out"}]})
+        if self.closed or handle.closed or call_id not in self.calls:
+            return
+        try:
+            await handle.submit(envelope.translate({"type": "conversation.item.create",
+                "event_id": uuid.uuid4().hex, "item": {"type": "function_call_output",
+                "call_id": call_id, "output": output}}))
+        except Exception:
+            logger.warning("Server MCP result submission failed")
+            self.reset()
+
+    def maybe_follow(self, handle, envelope):
+        if (self.closed or handle.closed or self.follow or not self.done or not self.calls
+                or any(v.get("state") != "accepted" for v in self.calls.values())
+                or self.played_ms + 1 < self.audio_bytes / 48):
+            return
+        async def submit():
+            try:
+                await handle.submit(envelope.translate({"type": "response.create", "event_id": uuid.uuid4().hex}))
+            except Exception:
+                logger.warning("Server MCP continuation submission failed")
+        self.follow = asyncio.create_task(submit())
+
+    def input(self, payload, handle, envelope):
+        kind = payload.get("type")
+        if kind in {"response.cancel", "output_audio_buffer.clear", "session.close", "input_audio_buffer.commit"}:
+            self.reset()
+        item = payload.get("item") or {}
+        if kind == "conversation.item.create" and isinstance(item, dict):
+            if item.get("type") == "function_call_output" and item.get("call_id") in self.owned_ids:
+                raise ValueError("MCP tool outputs are owned by the server")
+            if item.get("role") == "user":
+                self.reset()
+        if kind == "function_call.cancel":
+            cid = payload.get("call_id")
+            if cid in self.calls:
+                self.reset()
+        if kind == "session.update" and isinstance(payload.get("session"), dict) and "tools" in payload["session"]:
+            raise ValueError("Reconnect to change MCP tools")
+        if kind in {"playback.ack", "audio.playback_ack"} and payload.get("response_id") == self.response:
+            played = payload.get("committed_ms", payload.get("played_ms"))
+            if isinstance(played, (int, float)):
+                self.played_ms = max(self.played_ms, played)
+        # Do not allow a client to race the server's continuation.
+        if kind == "response.create" and self.calls:
+            raise ValueError("Server owns tool continuation")
+
+    def observe(self, payload, handle, envelope):
+        kind = payload.get("type")
+        item = payload.get("item") or {}
+        response = payload.get("response") or {}
+        rid = payload.get("response_id") or response.get("id")
+        if kind == "response.created":
+            self.reset()
+            self.response = rid
+        elif kind in {"input_audio_buffer.speech_started", "output_audio_buffer.cleared"}:
+            self.reset()
+        elif kind in {"response.output_audio.delta", "response.audio.delta"} and rid == self.response:
+            data = payload.get("delta") or payload.get("audio")
+            if isinstance(data, str):
+                try:
+                    self.audio_bytes += len(base64.b64decode(data, validate=True))
+                except ValueError:
+                    pass
+        elif kind in {"response.output_item.added", "response.output_item.done",
+                      "response.function_call_arguments.done", "response.function_call_arguments.delta"} and rid == self.response:
+            if kind.startswith("response.output_item") and item.get("type") != "function_call":
+                return
+            cid = payload.get("call_id") or item.get("call_id")
+            if not isinstance(cid, str):
+                return
+            call = self.calls.setdefault(cid, {"state": "pending", "parts": ""})
+            call["name"] = payload.get("name") or item.get("name") or call.get("name")
+            args = payload.get("arguments", item.get("arguments"))
+            if isinstance(args, str):
+                call["arguments"] = args
+            if kind.endswith(".delta") and isinstance(payload.get("delta"), str):
+                call["parts"] += payload["delta"]
+            if kind in {"response.output_item.done", "response.function_call_arguments.done"}:
+                call["complete"] = True
+            name = call.get("name")
+            if call.get("complete") and name in self.routes and cid not in self.owned_ids:
+                if len(self.owned_ids) >= 4096:
+                    self.reset()
+                    return
+                self.owned_ids.add(cid)
+                self.tasks[cid] = asyncio.create_task(self.execute(handle, envelope, cid, name,
+                    call.get("arguments", call["parts"] or "{}")))
+        elif kind in {"conversation.item.created", "conversation.item.added", "conversation.item.done"} and item.get("type") == "function_call_output":
+            cid = item.get("call_id")
+            if cid in self.calls:
+                self.calls[cid]["state"] = "accepted"
+        elif kind == "duplex.function_call.settled":
+            event = payload.get("event") or {}
+            if event.get("call_id") in self.calls and event.get("state") in {"cancelled", "timed_out"}:
+                self.reset()
+        elif kind == "response.done" and rid == self.response:
+            if response.get("status") != "completed":
+                self.reset()
+            else:
+                self.done = True
+        self.maybe_follow(handle, envelope)

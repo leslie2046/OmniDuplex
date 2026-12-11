@@ -7,7 +7,7 @@ import { interruptionConfig } from "./interruption-config.js?v=5";
 import { buildSessionPrompt, buildCascadePrompt, DEFAULT_CASCADE_PROMPT } from "./session-prompt.js?v=3";
 import { ResponseAudioQueue } from "./response-audio-queue.js?v=2";
 import {visionEligible} from "./vision-gate.js?v=2";
-import {ToolLoop} from "./tool-loop.js?v=multi4";
+import {ToolLoop} from "./tool-loop.js?v=serverMcp1";
 import {FunctionCallCollector} from "./function-calls.js?v=1";
 import {ClientRegistry} from "./client-tools.js?v=proxy3";
 import {mergeStageObservations,pcmDurationMs,combinedWaterfall,llmPerformance,codecHandoffMs,audioReceiveRtf} from "./performance-metrics.js?v=9";
@@ -574,7 +574,7 @@ function receive(e){
    return;
  }
  if(["conversation.item.added","conversation.item.created","conversation.item.done"].includes(t)&&e.item?.type==="function_call_output"){
-   toolLoop.settle(e.item.call_id,"accepted");
+   toolLoop.settle(e.item.call_id,"accepted",e.item.output);
    return;
  }
  if(t==="error"&&e.error?.code==="tool_result_timeout")return;
@@ -618,7 +618,7 @@ function receive(e){
    finishVision(id,e.response.status);
    return;
  }
- if(t==="session.created"){if(native()){sessionConfigured=true;sessionUpdateId=null;clearInterval(heartbeat);heartbeat=setInterval(()=>send({type:"session.heartbeat"},false),30000);}if(nativeCascade()&&toolCatalog.length&&sessionCapabilities&&(sessionCapabilities.tool_mode==="none"||(Number.isInteger(sessionCapabilities.max_tools)&&toolCatalog.length>sessionCapabilities.max_tools))){say("当前 Native Cascade 后端不支持已注册工具数量或协议，请更新官方镜像。");void disconnect();return;}ready=true;$("status").textContent="Connected";syncControls();setPhase("listening");return;}
+ if(t==="session.created"){if(serverMcpTools.length)$("toolStatus").textContent="服务端 MCP 已连接";if(native()){sessionConfigured=true;sessionUpdateId=null;clearInterval(heartbeat);heartbeat=setInterval(()=>send({type:"session.heartbeat"},false),30000);}if(nativeCascade()&&toolCatalog.length&&sessionCapabilities&&(sessionCapabilities.tool_mode==="none"||(Number.isInteger(sessionCapabilities.max_tools)&&toolCatalog.length>sessionCapabilities.max_tools))){say("当前 Native Cascade 后端不支持已注册工具数量或协议，请更新官方镜像。");void disconnect();return;}ready=true;$("status").textContent="Connected";syncControls();setPhase("listening");return;}
  if(t==="input_audio_buffer.speech_started"){
    voicePending=true;lastVoiceAt=performance.now();
    if(visionAwait?.phase==="sent")visionAwait.contested=true;
@@ -731,7 +731,7 @@ function readNativeCascadeSession(){
  replyLanguage:$("nativeLanguage").value,
  speaker:$("speaker").value,language:$("language").value,instruct:$("ttsInstruct").value,
  outputMode:$("outputMode").value,temperature:number("nativeTemperature"),maxTokens:number("nativeMaxTokens"),
- topP:number("nativeTopP"),topK:number("nativeTopK"),minP:number("nativeMinP"),presencePenalty:number("nativePresencePenalty"),repetitionPenalty:number("nativeRepetitionPenalty"),tools:toolCatalog,toolTimeout:activeToolTimeout,
+ topP:number("nativeTopP"),topK:number("nativeTopK"),minP:number("nativeMinP"),presencePenalty:number("nativePresencePenalty"),repetitionPenalty:number("nativeRepetitionPenalty"),tools:[...toolCatalog,...serverMcpTools],toolTimeout:activeToolTimeout,
  toolMode:$("cascadeToolMode").value,maxToolRounds:Number($("toolMaxRounds").value),overlap:$("nativeOverlap").value,eagerness:$("nativeEagerness").value,turnDetection:$("nativeTurnDetection").value,serverVad:{threshold:number("nativeVadThreshold"),prefix_padding_ms:number("nativeVadPrefix"),silence_duration_ms:number("nativeVadSilence"),min_speech_duration_ms:number("nativeVadMinSpeech")},smartTurn:{candidate_silence_ms:number("nativeSmartCandidate"),max_silence_ms:number("nativeSmartMax"),completion_threshold:number("nativeSmartThreshold")}});
 }
 function finishHotUpdate(message){
@@ -1145,6 +1145,8 @@ $("visionEnabled").onchange=()=>{preference("visionEnabled",String($("visionEnab
 renderVisionStats();syncVisionControls();
 
 let toolCatalog=[];
+let serverMcpTools=[];
+const isServerMcpName=name=>serverMcpTools.some(t=>name.startsWith(t.server_label+'__'));
 const registry=new ClientRegistry();
 let manualPending=null;
 function manualTool(name,args,signal){
@@ -1167,12 +1169,13 @@ const toolLoop=new ToolLoop({
  maxRounds:()=>nativeCascade()||cascade()?Number($("toolMaxRounds").value):6,
  chainTimeoutMs:()=>nativeCascade()||cascade()?Number($("toolChainTimeout").value)*1000:0,
  timeoutMs:()=>Number($("toolExecutionTimeout").value)*1000,
- continuation:()=>sessionCapabilities?.function_call_output_continuation||"client_response_create",
+ continuation:()=>serverMcpTools.length?"automatic":sessionCapabilities?.function_call_output_continuation||"client_response_create",
+ serverOwned:isServerMcpName,
  nativeProtocol:()=>nativeCascade(),
  execute:(name,args,signal)=>registry.run(name,args,signal)
 });
 async function loadToolCatalog(){
- toolCatalog=[];renderToolCatalog();
+ toolCatalog=[];serverMcpTools=[];renderToolCatalog();
  if(!$("toolEnabled")?.checked){await registry.close();return;}
  $("toolStatus").textContent="正在注册客户端工具…";
  try{
@@ -1180,10 +1183,15 @@ async function loadToolCatalog(){
    if(Array.isArray(config.servers))config.mcpServers=Object.fromEntries(config.servers.map(x=>[x.id,x]));
    if(!Array.isArray(functions)||!config.mcpServers||typeof config.mcpServers!=="object"||Array.isArray(config.mcpServers))throw Error("Invalid configuration");
    const servers=Object.fromEntries(Object.entries(config.mcpServers).map(([name,cfg])=>[name,{...cfg,proxy:cfg.proxy??($("mcpDynamic").checked?"dynamic":null),relayKey:$("mcpRelayKey").value}]));
-   if(nativeCascade())for(const cfg of Object.values(servers))if(cfg.proxy)cfg.authenticatedRelay=true;
+   if(nativeCascade())for(const [label,cfg] of Object.entries(servers)){
+     if(cfg.enabled===false){delete servers[label];continue;}
+     if(cfg.execution==="client"){if(cfg.proxy)cfg.authenticatedRelay=true;continue;}
+     serverMcpTools.push({type:"mcp",server_label:label,transport:cfg.transport||"streamable-http",allowed_tools:cfg.allowedTools||[],disabled_tools:cfg.disabledTools||[],timeout_ms:cfg.requestTimeoutMs||3000,require_approval:"never"});
+     delete servers[label];
+   }
    const data=await registry.configure(functions,servers,manualTool,AbortSignal.timeout(25000));
    toolCatalog=data.tools;renderToolCatalog();
-   $("toolStatus").textContent="已注册 "+toolCatalog.length+" 个工具"+(data.errors.length?"；"+data.errors.join("；"):"");
+   $("toolStatus").textContent="已注册 "+toolCatalog.length+" 个客户端工具，"+serverMcpTools.length+" 个服务端 MCP 待连接"+(data.errors.length?"；"+data.errors.join("；"):"");
    return data;
  }catch(e){$("toolStatus").textContent="注册失败："+e.message;throw e;}
 }
@@ -1195,7 +1203,7 @@ $("toolTimeout").onchange=()=>{const input=$("toolTimeout");if(!input.validity.b
 $("toolEnabled").onchange=()=>{preference("toolEnabled",String($("toolEnabled").checked));syncToolControls();};
 $("functionConfig").value=JSON.stringify([{type:"function",name:"current_datetime",description:"获取客户端当前真实日期、时间、星期和时区；用户询问现在几点、今天日期或星期时必须调用。",parameters:{type:"object",properties:{timezone:{type:"string",description:"可选 IANA 时区，如 Asia/Shanghai；省略使用客户端系统时区"}},additionalProperties:false},execution:{type:"local",handler:"current_datetime"}}],null,2);
 $("mcpConfig").value=JSON.stringify({mcpServers:nativeCascade()?{juhe:{
- name:"聚合数据",enabled:true,endpoint:"https://mcp.juhe.cn/mcp",proxy:"juhe",
+ name:"聚合数据",enabled:true,execution:"server",
  transport:"streamable-http",toolNamePrefix:"juhe__",requestTimeoutMs:3000,
  allowedTools:[],disabledTools:[]
 }}:{}},null,2);
