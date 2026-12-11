@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import uuid
+import time
 from urllib.parse import urlsplit, urlencode
 
 logger = logging.getLogger(__name__)
@@ -33,26 +34,74 @@ def safe_client(*, headers=None, timeout=None, auth=None):
                              follow_redirects=False, trust_env=False)
 
 
-async def rpc(cfg, operation, *args):
-    from mcp import ClientSession
-    from mcp.client.streamable_http import streamable_http_client
+def error_summary(exc):
+    """Report exception classes and HTTP status, never raw URLs/headers."""
     import httpx
-    async with asyncio.timeout(cfg["timeout"]):
-        async with safe_client(headers=cfg["headers"], timeout=httpx.Timeout(cfg["timeout"])) as client:
-            async with streamable_http_client(cfg["url"], http_client=client) as (reader, writer, _):
-                async with ClientSession(reader, writer) as session:
-                    await session.initialize()
-                    if operation == "list":
-                        result = []
-                        cursor = None
-                        for _ in range(8):
-                            page = await session.list_tools(cursor=cursor)
-                            result.extend(page.tools)
-                            cursor = page.nextCursor
-                            if not cursor:
-                                return result
-                        raise ValueError("Too many MCP tool pages")
-                    return await session.call_tool(*args)
+    seen = set()
+    details = []
+    def visit(error):
+        if id(error) in seen or len(seen) >= 16:
+            return
+        seen.add(id(error))
+        kind = type(error).__name__
+        if isinstance(error, httpx.HTTPStatusError):
+            kind += " HTTP " + str(error.response.status_code)
+        if kind not in details:
+            details.append(kind)
+        for child in getattr(error, "exceptions", ()):
+            visit(child)
+        cause = error.__cause__ or error.__context__
+        if cause is not None:
+            visit(cause)
+    visit(exc)
+    return " / ".join(details)
+
+
+class McpRpcError(RuntimeError):
+    pass
+
+
+async def rpc(cfg, operation, *args):
+    started = time.monotonic()
+    phase = "sdk_import"
+    label = cfg.get("label", "unknown")
+    try:
+        from mcp import ClientSession
+        from mcp.client.streamable_http import streamable_http_client
+        import httpx
+        async with asyncio.timeout(cfg["timeout"]):
+            phase = "transport"
+            async with safe_client(headers=cfg["headers"], timeout=httpx.Timeout(cfg["timeout"])) as client:
+                async with streamable_http_client(cfg["url"], http_client=client) as (reader, writer, _):
+                    async with ClientSession(reader, writer) as session:
+                        phase = "initialize"
+                        await session.initialize()
+                        logger.info("MCP %s initialized elapsed_ms=%d", label, (time.monotonic()-started)*1000)
+                        if operation == "list":
+                            phase = "tools/list"
+                            result = []
+                            cursor = None
+                            for _ in range(8):
+                                page = await session.list_tools(cursor=cursor)
+                                result.extend(page.tools)
+                                cursor = page.nextCursor
+                                if not cursor:
+                                    break
+                            else:
+                                raise ValueError("Too many MCP tool pages")
+                            logger.info("MCP %s discovered tools=%d elapsed_ms=%d", label, len(result), (time.monotonic()-started)*1000)
+                        else:
+                            phase = "tools/call"
+                            result = await session.call_tool(*args)
+                        phase = "cleanup"
+        logger.info("MCP %s operation=%s completed elapsed_ms=%d", label, operation, (time.monotonic()-started)*1000)
+        return result
+    except Exception as exc:
+        detail = error_summary(exc)
+        elapsed = round((time.monotonic()-started)*1000)
+        logger.warning("MCP %s operation=%s phase=%s failed elapsed_ms=%d error=%s",
+                       label, operation, phase, elapsed, detail)
+        raise McpRpcError(f"{phase}: {detail} ({elapsed} ms)") from None
 
 
 async def register(payload):
@@ -119,12 +168,11 @@ async def register(payload):
         timeout = tool.get("timeout_ms", 3000)
         if type(timeout) is not int or not 1000 <= timeout <= 30000:
             raise ValueError("Invalid MCP timeout_ms")
-        cfg = {"url": url, "headers": headers, "timeout": timeout / 1000}
+        cfg = {"url": url, "headers": headers, "timeout": timeout / 1000, "label": label}
         try:
             discovered = await rpc(cfg, "list")
-        except Exception:
-            # SDK/HTTP exceptions can embed the credential-bearing URL.
-            raise ValueError("MCP discovery failed for " + label) from None
+        except McpRpcError as exc:
+            raise ValueError("MCP discovery failed for " + label + ": " + str(exc)) from None
         for remote in discovered:
             if (allow and remote.name not in allow) or remote.name in disabled or (admin_allow and remote.name not in admin_allow):
                 continue
