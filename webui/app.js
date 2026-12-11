@@ -7,13 +7,13 @@ import { interruptionConfig } from "./interruption-config.js?v=5";
 import { buildSessionPrompt, buildCascadePrompt, DEFAULT_CASCADE_PROMPT } from "./session-prompt.js?v=3";
 import { ResponseAudioQueue } from "./response-audio-queue.js?v=2";
 import {visionEligible} from "./vision-gate.js?v=2";
-import {ToolLoop} from "./tool-loop.js?v=round3";
+import {ToolLoop} from "./tool-loop.js?v=multi4";
 import {FunctionCallCollector} from "./function-calls.js?v=1";
 import {ClientRegistry} from "./client-tools.js?v=proxy3";
 import {mergeStageObservations,pcmDurationMs,combinedWaterfall,llmPerformance} from "./performance-metrics.js?v=8";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map(), playbackAck=new Map();
-import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession} from "./backend-adapter.js?v=native30";
+import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession} from "./backend-adapter.js?v=native31";
 let deployment=null;
 try{const r=await fetch("/native-profile.json",{cache:"no-store"});if(r.ok&&(r.headers.get("content-type")||"").includes("application/json")){const p=await r.json();if(["minicpm","nativecascade"].includes(p.backend)&&p.model)deployment=p;}}catch{}
 let backendKey=deployment?.backend||(["minicpm","pipecat"].includes(preference("backend"))?preference("backend"):"aura");
@@ -394,12 +394,12 @@ function chatBindResponse(e){
  const id=eventId(e);if(!id)return;
  if(chatResponses.has(id))return;
  const v=visionAwait?.phase==="committed"?visionAwait:null;
- const follow=toolLoop.takeFollowup();
+ const follow=toolLoop.takeFollowup(id);
  const typed=textPending&&!textPending.response?textPending:null;
  const explicitInput=e.input_item_id||e.response?.metadata?.duplex_event?.input_item_id||e.response?.metadata?.duplex_event?.realtime_item_id;
  const nativeInput=nativeCascade()&&!follow&&!typed&&!v?(explicitInput||(nativeCommitted.length===1?nativeCommitted[0]:null)):null;
  if(nativeInput){const i=nativeCommitted.indexOf(nativeInput);if(i>=0)nativeCommitted.splice(i,1);}
- const turn=((cascade()||nativeCascade())&&explicitInput?chatInputs.get(explicitInput):null)||follow||typed?.turn||v?.turn||(nativeInput?chatNewTurn({item_id:nativeInput}):null)||chatTurns.find(t=>!t.response&&!t.finished)||chatNewTurn();
+ const turn=follow||((cascade()||nativeCascade())&&explicitInput?chatInputs.get(explicitInput):null)||typed?.turn||v?.turn||(nativeInput?chatNewTurn({item_id:nativeInput}):null)||chatTurns.find(t=>!t.response&&!t.finished)||chatNewTurn();
  if(!follow)toolLoop.newTurn(turn);
  if(v){v.phase="response";v.responseId=id;visionResponses.set(id,v);}
  if(nativeCascade()){bindNativeEndpoint(turn,nativeInput);renderTurnLatency(turn);}
@@ -660,7 +660,7 @@ function receive(e){
  }
  if(t==="response.done"){finishVision(eventId(e),e.response?.status||"completed");if(textPending?.response===eventId(e)&&!toolLoop.busy)finishText();}
  if(!currentEvent(e))return;
- if(["response.output_text.delta","response.text.delta","response.output_audio_transcript.delta","response.audio_transcript.delta"].includes(t)){const v=visionResponses.get(eventId(e));if(v&&e.delta)v.responded=true;chatDelta(e,receivedAt);}
+ if(["response.output_text.delta","response.text.delta","response.output_audio_transcript.delta","response.audio_transcript.delta"].includes(t)){if(e.delta?.trim())toolLoop.answering(eventId(e));const v=visionResponses.get(eventId(e));if(v&&e.delta)v.responded=true;chatDelta(e,receivedAt);}
  if(["response.output_audio.delta","response.audio.delta"].includes(t)){
    const id=eventId(e),v=visionResponses.get(id),turn=chatResponses.get(id);
    if(v)v.responded=true;
@@ -728,7 +728,7 @@ function readNativeCascadeSession(){
  speaker:$("speaker").value,language:$("language").value,instruct:$("ttsInstruct").value,
  outputMode:$("outputMode").value,temperature:number("nativeTemperature"),maxTokens:number("nativeMaxTokens"),
  topP:number("nativeTopP"),topK:number("nativeTopK"),minP:number("nativeMinP"),presencePenalty:number("nativePresencePenalty"),repetitionPenalty:number("nativeRepetitionPenalty"),tools:toolCatalog,toolTimeout:activeToolTimeout,
- toolMode:$("cascadeToolMode").value,overlap:$("nativeOverlap").value,eagerness:$("nativeEagerness").value,turnDetection:$("nativeTurnDetection").value,serverVad:{threshold:number("nativeVadThreshold"),prefix_padding_ms:number("nativeVadPrefix"),silence_duration_ms:number("nativeVadSilence"),min_speech_duration_ms:number("nativeVadMinSpeech")},smartTurn:{candidate_silence_ms:number("nativeSmartCandidate"),max_silence_ms:number("nativeSmartMax"),completion_threshold:number("nativeSmartThreshold")}});
+ toolMode:$("cascadeToolMode").value,maxToolRounds:Number($("toolMaxRounds").value),overlap:$("nativeOverlap").value,eagerness:$("nativeEagerness").value,turnDetection:$("nativeTurnDetection").value,serverVad:{threshold:number("nativeVadThreshold"),prefix_padding_ms:number("nativeVadPrefix"),silence_duration_ms:number("nativeVadSilence"),min_speech_duration_ms:number("nativeVadMinSpeech")},smartTurn:{candidate_silence_ms:number("nativeSmartCandidate"),max_silence_ms:number("nativeSmartMax"),completion_threshold:number("nativeSmartThreshold")}});
 }
 function finishHotUpdate(message){
  clearTimeout(hotUpdateTimer);hotUpdateTimer=null;hotUpdateId=null;
@@ -1010,7 +1010,7 @@ const lengthPrompts={short:"默认简洁回答，但用户指定字数或要求�
 function generationLengthPrompt(mode){return lengthPrompts[mode]||lengthPrompts.auto;}
 function contextSettings(){
  const fields=[["cascadeContextBudget","cascade_context_budget"],["cascadeHistoryTurns","cascade_history_turns"],["cascadeOutputReserve","cascade_output_reserve"]];
- const config={cascade_tool_mode:$("cascadeToolMode").value};
+ const config={cascade_tool_mode:$("cascadeToolMode").value,cascade_max_tool_rounds:Number($("toolMaxRounds").value)};
  for(const [id,key] of fields){const e=$(id);if(id==="cascadeOutputReserve"&&!e.value)continue;if(!e.validity.valid||e.value==="")throw Error("无效上下文参数："+key);config[key]=Number(e.value);}
  return config;
 }
@@ -1155,11 +1155,13 @@ function manualTool(name,args,signal){
 const callCollector=new FunctionCallCollector();
 const toolLoop=new ToolLoop({
  send,current:id=>ready&&id===responseId&&!retired.has(id),
- canFollow:()=>ready&&!voicePending&&!playbackBusy(),
+ canFollow:()=>ready&&!responsePending&&!voicePending&&!playbackBusy(),
  turn:id=>chatResponses.get(id),
  status:text=>{$("toolStatus").textContent=text;},
  record:event=>{log("local",event);renderToolEvent(event);},
- concurrency:()=>nativeCascade()&&$("cascadeToolMode").value==="react"?1:Number($("toolConcurrency").value),
+ concurrency:()=>Number($("toolConcurrency").value),
+ maxRounds:()=>nativeCascade()||cascade()?Number($("toolMaxRounds").value):6,
+ chainTimeoutMs:()=>nativeCascade()||cascade()?Number($("toolChainTimeout").value)*1000:0,
  timeoutMs:()=>Number($("toolExecutionTimeout").value)*1000,
  continuation:()=>sessionCapabilities?.function_call_output_continuation||"client_response_create",
  nativeProtocol:()=>nativeCascade(),
@@ -1181,10 +1183,10 @@ async function loadToolCatalog(){
    return data;
  }catch(e){$("toolStatus").textContent="注册失败："+e.message;throw e;}
 }
-function syncToolControls(){const e=$("toolEnabled");if(!e)return;const active=Boolean(ws);e.disabled=active;$("toolTimeout").disabled=active||!e.checked;for(const id of ["functionConfig","mcpConfig","toolDiscover","toolConcurrency","toolExecutionTimeout","mcpDynamic","mcpRelayKey"])$(id).disabled=active;}
+function syncToolControls(){const e=$("toolEnabled");if(!e)return;const active=Boolean(ws);e.disabled=active;$("toolTimeout").disabled=active||!e.checked;for(const id of ["functionConfig","mcpConfig","toolDiscover","toolConcurrency","toolExecutionTimeout","toolMaxRounds","toolChainTimeout","mcpDynamic","mcpRelayKey"])$(id).disabled=active;}
 $("toolEnabled").checked=preference("toolEnabled")!=="false";
 $("toolTimeout").value=preference("toolTimeout")||"";
-for(const id of ["toolConcurrency","toolExecutionTimeout"]){const e=$(id),v=preference(id);if([...e.options].some(o=>o.value===v))e.value=v;e.onchange=()=>preference(id,e.value);}
+for(const id of ["toolConcurrency","toolExecutionTimeout","toolMaxRounds","toolChainTimeout"]){const e=$(id),v=preference(id);if([...e.options].some(o=>o.value===v))e.value=v;e.onchange=()=>preference(id,e.value);}
 $("toolTimeout").onchange=()=>{const input=$("toolTimeout");if(!input.validity.badInput&&(!input.value||input.valueAsNumber>0))preference("toolTimeout",input.value);};
 $("toolEnabled").onchange=()=>{preference("toolEnabled",String($("toolEnabled").checked));syncToolControls();};
 $("functionConfig").value=JSON.stringify([{type:"function",name:"current_datetime",description:"获取客户端当前真实日期、时间、星期和时区；用户询问现在几点、今天日期或星期时必须调用。",parameters:{type:"object",properties:{timezone:{type:"string",description:"可选 IANA 时区，如 Asia/Shanghai；省略使用客户端系统时区"}},additionalProperties:false},execution:{type:"local",handler:"current_datetime"}}],null,2);
@@ -1307,7 +1309,7 @@ function syncBackendControls(){
  if(nativeCascade())for(const id of ["speaker","language","ttsStyle","ttsInstruct","ttsReset","outputMode"])$(id).disabled=Boolean(hotUpdateId);
  $("nativeApply").disabled=!nativeCascade()||!ready||!sessionConfigured||Boolean(hotUpdateId);
  for(const el of document.querySelectorAll("[data-tool-mode]"))el.hidden=!(cascade()||nativeCascade());
- $("toolModeHelp").textContent=nativeCascade()?"ReAct：逐步工具策略，底层仍使用官方 function_call 事件；FC：直接按模型工具调用执行。两者均不向 TTS 发送控制文本。":"Pipecat ReAct：Action / Observation 文本协议；FC：原生工具调用。";
+ $("toolModeHelp").textContent=nativeCascade()?"ReAct：根据工具结果逐步决策；FC：直接按模型工具调用执行。两者均支持多轮与并发，使用原生 function_call 事件，不向 TTS 发送控制文本。":"Pipecat ReAct：Action / Observation；FC：原生工具调用。两者均支持多轮与并发。";
  for(const el of document.querySelectorAll("[data-cascade-unsupported]"))el.hidden=cascade()||native();
  for(const id of ["cascadeLlm","cascadeLlmBaseUrl","cascadeLlmApiKey","cascadeSmart","cascadeJudge","cascadeInterruption","cascadeInputMode"])$(id).disabled=active;
  syncCascadeSampling(active);

@@ -11,6 +11,9 @@ test("native FC and ReAct share standard session.tools wire schema",()=>{
  assert.deepEqual(fc.tools,tools);assert.deepEqual(react.tools,tools);
  assert.match(react.instructions,/ReAct/);
  assert.match(react.instructions,/function_call/);
+ for(const session of [fc,react]){assert.match(session.instructions,/并发调用/);assert.match(session.instructions,/继续调用/);assert.doesNotMatch(session.instructions,/一次只调用一个/);assert.equal(session.extra_body.cascade_max_tool_rounds,5);}
+ assert.equal(nativeCascadeSession({maxToolRounds:3}).extra_body.cascade_max_tool_rounds,3);
+ assert.throws(()=>nativeCascadeSession({maxToolRounds:0}),/Invalid max tool rounds/);
  assert.doesNotMatch(fc.instructions,/ReAct/);
  assert.equal(fc.extra_body.auto_response,false);
  // Explicit empty array clears previously declared tools on session.update.

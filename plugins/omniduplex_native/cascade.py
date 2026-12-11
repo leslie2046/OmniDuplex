@@ -197,6 +197,10 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             updated[key] = extra.get(key, current.get(key, default))
             if not isinstance(updated[key], str) or len(updated[key]) > (1000 if key == "tts_instruct" else 128):
                 raise DuplexRuntimeConfigError("Invalid " + key)
+        max_rounds = extra.get("cascade_max_tool_rounds", current.get("max_tool_rounds", 5))
+        if type(max_rounds) is not int or not 1 <= max_rounds <= 5:
+            raise DuplexRuntimeConfigError("Invalid cascade_max_tool_rounds")
+        updated["max_tool_rounds"] = max_rounds
         if "realtime_tools" in extra:
             raw = extra["realtime_tools"] or []
             if raw and not self.data_plane.parser_name:
@@ -228,7 +232,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             exchanges = [*runtime_config.get("cascade_exchanges", []),
                          [pending[key] for key in runtime_config["cascade_batch"]]]
         tools = runtime_config.get("tools", [])
-        if len(exchanges) >= 5:
+        if len(exchanges) >= runtime_config.get("max_tool_rounds", 5):
             tools = []
         # The native plan_append argument is the selected entry-stage params;
         # the complete per-stage snapshot is provided in session_config.
