@@ -265,23 +265,25 @@ function renderCombinedWaterfall(l,typed){
    for(const r of rows){
      const row=chatNode("div","wf-row");const track=chatNode("div","wf-track");
      const known=Number.isFinite(r.start)&&Number.isFinite(r.end);
-     const first=stage&&Number.isFinite(r.start)&&Number.isFinite(r.first)?r.first-r.start:null;
+     const showFirst=stage&&r.kind!=="judge";
+     const first=showFirst&&Number.isFinite(r.start)&&Number.isFinite(r.first)?r.first-r.start:null;
      const duration=known?r.end-r.start:null;
      const value=known?(r.estimated?"≈":stage&&!r.complete?"≥":"")+fmt(duration):"—";
      const label=stage?r.name+"：提交 "+fmt(chart.aligned?r.alignedSubmit:r.submit)+" · 首输出 "+fmt(r.first)+" · 末输出 "+fmt(chart.aligned?r.alignedLast:r.last)+" · 完成 "+fmt(chart.aligned?r.alignedFinish:r.finish)+" ms；提交至首输出 "+fmt(first)+" ms，提交至完成 "+value+" ms（含等待）"+(chart.aligned?"；位置为 ASR 锚点估算对齐":""):known?r.name+"："+fmt(r.start)+" → "+fmt(r.end)+" ms；区间 "+value+" ms":r.name+"：尚无有效事件区间";
-     row.title=label;row.setAttribute("aria-label",label);
+     const accessibleLabel=stage&&r.kind==="judge"?r.name+"：总耗时 "+value+" ms":label;
+     row.title=accessibleLabel;row.setAttribute("aria-label",accessibleLabel);
      const bar=(from,to,cls)=>{
        if(!Number.isFinite(from)||!Number.isFinite(to)||to<from)return;
        const b=chatNode("span","wf-bar wf-"+r.kind+" "+cls);
        b.style.left=from/chart.scale*100+"%";b.style.width=(to-from)/chart.scale*100+"%";track.append(b);
      };
-     if(stage&&Number.isFinite(r.start)&&Number.isFinite(r.first)){
+     if(showFirst&&Number.isFinite(r.start)&&Number.isFinite(r.first)){
        bar(r.start,r.first,"wf-before-first");
        if(known)bar(r.first,r.end,"");
        const point=chatNode("span","wf-first-point");point.style.left=r.first/chart.scale*100+"%";track.append(point);
      }else if(known)bar(r.start,r.end,"");
      else track.append(chatNode("span","wf-missing","未采集"));
-     row.append(chatNode("span","wf-label",r.name),track,chatNode("span","wf-value",fmt(first)),chatNode("span","wf-value",value));grid.append(row);
+     row.append(chatNode("span","wf-label",r.name),track,chatNode("span","wf-value",stage&&r.kind==="judge"?"":fmt(first)),chatNode("span","wf-value",value));grid.append(row);
    }
  };
  if(chart.turnRows.length){
@@ -310,37 +312,44 @@ function renderTurnLatency(turn){
    const endpoint=elapsed(l.speechEndAt,l.endpointAt);
    const audioSpan=elapsed(l.audioAt,l.lastAudioAt);
    const audioMs=l.receivedAudioMs||0;
-   const stageRows=[];
    const names=l.judge===false?["ASR","LLM","TTS Talker","Code2Wav"]:["ASR","Response Judge","LLM","TTS Talker","Code2Wav"];
    const snapshots=l.nativeStageMetrics||new Map();
-   for(const [response,metrics] of snapshots){
-     if(snapshots.size>1)stageRows.push(chatNode("div","","响应 "+([...snapshots.keys()].indexOf(response)+1)));
-     for(const id of Object.keys({...Object.fromEntries(names.map((_,i)=>[i,{}])),...metrics}).sort((a,b)=>Number(a)-Number(b))){
-       const m=metrics[id]||{};
-       const raw=m.raw||{};
-       const name=l.judge===undefined?"Stage "+id:(names[Number(id)]||"Stage "+id);
-       const submit=raw.omni_observed_submit_ms, first=raw.omni_observed_first_ms, last=raw.omni_observed_last_ms, finish=raw.omni_observed_finish_ms;
-       const relative=elapsed(submit,first);
-       stageRows.push(metricRow(name+"： 提交至首有效输出 "+ms(relative)+" · 首输出（请求轴） "+ms(first)+" · 最后有效输出 "+ms(last)+" · 完成 "+ms(finish),
-         "服务端同一 perf_counter 时间轴，以首次 Stage 提交为 0；提交至首输出含排队及预热等待。Talker 仅统计 Orchestrator 可见的有效 Codec，Code2Wav 统计可见 PCM。连接器直传不一定可见；缺失不推算。"));
-       stageRows.push(metricRow("　上游原始：请求级首输出 "+ms(m.firstObservedMs)+" · 累计生成指标 "+ms(m.latestGenMs),
-         "serving_time_to_first_output_ms / stage_gen_time_ms；上游可能累计多个分段，不代表本 Stage 独占推理时间。"));
-     }
-   }
    const rawOpen=l.timingBody.querySelector(".wf-raw")?.open??false;
    const rawDetails=chatNode("details","wf-raw");rawDetails.open=rawOpen;
    rawDetails.append(chatNode("summary","","原始性能指标"));
    const rawBody=chatNode("div","wf-raw-body");
-   rawBody.append(
-     metricRow("客户端轮次与首包","以下为客户端接收事件间隔，不代表服务端纯推理耗时。"),
-     metricRow("轮次检测等待（估算）： "+(endpoint===null?"—":"≈"+ms(endpoint)),"估算发声结束至收到轮次结束事件，包含网络差异。"),
-     metricRow("轮次结束事件至 ASR 完成事件： "+ms(elapsed(l.endpointAt,l.startedAt)),"客户端收到两个事件的时间差。"),
-     metricRow("服务端 Stage（请求轴 / 原始指标）","服务端单调时钟与客户端时钟独立；缺失显示 —。"),
-     ...(stageRows.length?stageRows:[metricRow("暂无服务端指标")]),
-     metricRow("预计 E2E 首播： "+fromEnd(l.playAt),"Web Audio 调度时间估算，非扬声器实际出声。"),
-     metricRow("预计首播（ASR 后）： "+format(l.playAt)),
-     metricRow("音频接收跨度 / 音频时长（非 TTS RTF）： "+(audioMs&&audioSpan!==null&&l.completedAudio&&(l.audioPackets||0)>1?(audioSpan/audioMs).toFixed(3):"—"),"仅完整响应且至少两包时显示，非模型 RTF。"),
-     );
+   const summary=chatNode("div","wf-raw-summary");
+   const pair=(name,value,help)=>{const item=chatNode("div","wf-raw-pair");item.title=help||"";item.append(chatNode("span","",name),chatNode("strong","",value));return item;};
+   summary.append(
+     pair("轮次检测",endpoint===null?"—":"≈"+ms(endpoint),"估算发声结束至轮次结束事件"),
+     pair("结束 → ASR",ms(elapsed(l.endpointAt,l.startedAt))),
+     pair("E2E 首播",fromEnd(l.playAt),"预计首播，非扬声器实际出声"),
+     pair("ASR 后首播",format(l.playAt),"预计首播"),
+     pair("接收 / 音频时长",audioMs&&audioSpan!==null&&l.completedAudio&&(l.audioPackets||0)>1?(audioSpan/audioMs).toFixed(3):"—","音频接收跨度与音频时长之比，非 TTS RTF")
+   );
+   rawBody.append(summary);
+   for(const [response,metrics] of snapshots){
+     if(snapshots.size>1)rawBody.append(chatNode("div","wf-raw-response","响应 "+([...snapshots.keys()].indexOf(response)+1)));
+     const wrap=chatNode("div","wf-raw-scroll");
+     const table=chatNode("table","wf-raw-table");
+     const thead=chatNode("thead",""), header=chatNode("tr","");
+     for(const label of ["Stage","提交","首输出","末输出","完成","上游首输出","上游耗时"])header.append(chatNode("th","",label));
+     thead.append(header);table.append(thead);
+     const tbody=chatNode("tbody","");
+     for(const id of Object.keys({...Object.fromEntries(names.map((_,i)=>[i,{}])),...metrics}).sort((a,b)=>Number(a)-Number(b))){
+       const m=metrics[id]||{},raw=m.raw||{};
+       const name=l.judge===undefined?"Stage "+id:(names[Number(id)]||"Stage "+id);
+       const judge=name==="Response Judge";
+       const row=chatNode("tr","");
+       const cell=v=>Number.isFinite(v)?String(Math.round(v)):"—";
+       const values=[name,cell(raw.omni_observed_submit_ms),judge?"":cell(raw.omni_observed_first_ms),cell(raw.omni_observed_last_ms),cell(raw.omni_observed_finish_ms),judge?"":cell(m.firstObservedMs),cell(m.latestGenMs)];
+       for(const v of values)row.append(chatNode("td","",v));
+       tbody.append(row);
+     }
+     table.append(tbody);wrap.append(table);rawBody.append(wrap);
+   }
+   if(!snapshots.size)rawBody.append(metricRow("暂无服务端指标"));
+   else rawBody.append(chatNode("div","wf-caption","单位 ms；提交 / 首末输出 / 完成为请求轴时间，上游为原始统计。缺失不推算。"));
    rawDetails.append(rawBody);
    const llmRows=[];
    const metricValue=(v,digits,unit="")=>Number.isFinite(v)?v.toFixed(digits)+unit:"—";
