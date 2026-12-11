@@ -28,15 +28,36 @@ def configured_servers():
     return servers
 
 
+def sdk_http_module():
+    """Use the HTTP client family declared by the installed MCP transport."""
+    import inspect
+    from importlib import import_module
+    from mcp.client.streamable_http import streamable_http_client
+    parameter = inspect.signature(streamable_http_client).parameters["http_client"]
+    annotation = str(parameter.annotation)
+    if "httpx2." in annotation:
+        return import_module("httpx2")
+    if "httpx." in annotation:
+        return import_module("httpx")
+    # Unknown annotations must not silently select an incompatible transport.
+    raise RuntimeError("Unsupported MCP HTTP client annotation")
+
+
 def safe_client(*, headers=None, timeout=None, auth=None):
-    import httpx
-    return httpx.AsyncClient(headers=headers, timeout=timeout, auth=auth,
-                             follow_redirects=False, trust_env=False)
+    http = sdk_http_module()
+    return http.AsyncClient(headers=headers, timeout=timeout, auth=auth,
+                            follow_redirects=False, trust_env=False)
 
 
 def error_summary(exc):
     """Report exception classes and HTTP status, never raw URLs/headers."""
-    import httpx
+    from importlib import import_module
+    status_errors = []
+    for module in ("httpx", "httpx2"):
+        try:
+            status_errors.append(import_module(module).HTTPStatusError)
+        except ImportError:
+            pass
     seen = set()
     details = []
     def visit(error):
@@ -44,7 +65,7 @@ def error_summary(exc):
             return
         seen.add(id(error))
         kind = type(error).__name__
-        if isinstance(error, httpx.HTTPStatusError):
+        if isinstance(error, tuple(status_errors)):
             kind += " HTTP " + str(error.response.status_code)
         if kind not in details:
             details.append(kind)
@@ -68,10 +89,13 @@ async def rpc(cfg, operation, *args):
     try:
         from mcp import ClientSession
         from mcp.client.streamable_http import streamable_http_client
-        import httpx
+        from importlib.metadata import version
+        http = sdk_http_module()
+        logger.info("MCP transport sdk=%s http_client=%s version=%s",
+                    version("mcp"), http.__name__, version(http.__name__))
         async with asyncio.timeout(cfg["timeout"]):
             phase = "transport"
-            async with safe_client(headers=cfg["headers"], timeout=httpx.Timeout(cfg["timeout"])) as client:
+            async with safe_client(headers=cfg["headers"], timeout=http.Timeout(cfg["timeout"])) as client:
                 async with streamable_http_client(cfg["url"], http_client=client) as (reader, writer, _):
                     async with ClientSession(reader, writer) as session:
                         phase = "initialize"

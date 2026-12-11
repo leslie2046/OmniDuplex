@@ -23,9 +23,10 @@ RUN --mount=type=bind,source=wheels,target=/tmp/omniduplex-wheels,readonly set -
         uv pip install --python "$(command -v python)" --no-cache --no-deps --reinstall \
         "https://github.com/vllm-project/vllm-omni/archive/${OMNI_SOURCE_COMMIT}.tar.gz"; \
     fi
-RUN python -c 'from mcp import ClientSession; from mcp.client.streamable_http import streamable_http_client; import inspect; assert "http_client" in inspect.signature(streamable_http_client).parameters'
 COPY plugins/ /opt/omniduplex/plugins/
 ENV PYTHONPATH=/opt/omniduplex/plugins
+# Check the actual SDK-compatible HTTP client without accessing the network.
+RUN python -c 'import asyncio; from mcp import ClientSession; from omniduplex_native.server_mcp import safe_client, sdk_http_module; c = safe_client(timeout=sdk_http_module().Timeout(3)); assert isinstance(c, sdk_http_module().AsyncClient); asyncio.run(c.aclose())'
 # Fail at build time if the fixed runtime does not satisfy the new APIs.
 RUN python -m omniduplex_native.patch_listen_only && python -m omniduplex_native.patch_headless_init && python -m omniduplex_native.patch_stage_timing && python -m omniduplex_native.patch_input_idle && python -m omniduplex_native.patch_streaming_asr && python -m omniduplex_native.patch_server_mcp && python -m omniduplex_native.check
 ENTRYPOINT ["python","-m","omniduplex_native.launch"]
