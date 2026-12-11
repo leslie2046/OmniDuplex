@@ -17,6 +17,7 @@ case "${1:-}" in
      -e "HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-1}" -e "HF_ENDPOINT=${HF_ENDPOINT:-https://huggingface.co}" \
      --entrypoint vllm "$IMAGE" serve "$MODEL" --host 0.0.0.0 --port 8000 \
      --hf-overrides '{"architectures":["Qwen3ASRRealtimeGeneration"]}' \
+     --gpu-memory-utilization "${ASR_GPU_MEMORY_UTILIZATION:-0.08}" \
      --max-model-len "${ASR_MAX_MODEL_LEN:-4096}" --max-num-seqs "${ASR_MAX_NUM_SEQS:-1}" \
      --kv-cache-memory-bytes "${ASR_KV_CACHE_BYTES:-1073741824}" --trust-remote-code
    ;;
