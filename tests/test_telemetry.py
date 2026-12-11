@@ -76,7 +76,9 @@ class TelemetryTest(unittest.TestCase):
         self.assertEqual(tracer.spans[1].start, 1_500_000_000)
         self.assertEqual(tracer.spans[1].end_ns, 1_800_000_000)
         self.assertAlmostEqual(instruments["asr_to_text"].records[0][0], 300)
-        self.assertAlmostEqual(instruments["handoff"].records[0][0], 200)
+        # Talker submit predates the first observed LLM output in this fixture;
+        # never fabricate a negative handoff duration.
+        self.assertEqual(instruments["handoff"].records, [])
         self.assertEqual(instruments["requests"].records[0][1], {"outcome": "closed"})
 
     def test_incomplete_stage_is_not_fabricated(self):
