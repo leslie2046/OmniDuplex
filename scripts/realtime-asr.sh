@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 MODEL=${ASR_MODEL:-Qwen/Qwen3-ASR-0.6B}
-IMAGE=${OMNI_IMAGE:-omniduplex:0.34.0-native}
+IMAGE=${OMNI_IMAGE:-60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native}
 NAME=${ASR_CONTAINER:-omniduplex-realtime-asr}
 PORT=${ASR_PORT:-8093}
 CACHE=${HF_CACHE:-$PWD/cache/huggingface}
