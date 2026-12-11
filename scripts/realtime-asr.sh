@@ -15,7 +15,9 @@ case "${1:-}" in
    docker run -d --name "$NAME" --gpus "device=${ASR_GPU_ID:-0}" --ipc host \
      -p "127.0.0.1:$PORT:8000" -v "$CACHE:/root/.cache/huggingface" \
      -e "HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-1}" -e "HF_ENDPOINT=${HF_ENDPOINT:-https://huggingface.co}" \
-     --entrypoint vllm "$IMAGE" serve "$MODEL" --host 0.0.0.0 --port 8000 \
+     -e "OMNI_STREAMING_ASR_SEGMENT_MS=${OMNI_STREAMING_ASR_SEGMENT_MS:-1000}" \
+     -v "$PWD/scripts/realtime-asr-entry.py:/tmp/realtime-asr-entry.py:ro" \
+     --entrypoint python "$IMAGE" /tmp/realtime-asr-entry.py serve "$MODEL" --host 0.0.0.0 --port 8000 \
      --hf-overrides '{"architectures":["Qwen3ASRRealtimeGeneration"]}' \
      --gpu-memory-utilization "${ASR_GPU_MEMORY_UTILIZATION:-0.08}" \
      --max-model-len "${ASR_MAX_MODEL_LEN:-4096}" --max-num-seqs "${ASR_MAX_NUM_SEQS:-1}" \
