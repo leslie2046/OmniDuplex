@@ -11,3 +11,6 @@ For existing stage deployment: git pull, then scripts/stages.sh cascade_judge_9b
 
 ### Package download timeout
 The relay build defaults to Tencent's PyPI mirror. Override `MCP_PIP_INDEX_URL`, `MCP_PIP_TIMEOUT` (seconds), and `MCP_PIP_RETRIES` in `.env.unified` if needed. To use upstream PyPI, set `MCP_PIP_INDEX_URL=https://pypi.org/simple`. Rebuild only the relay with `sh scripts/stages.sh cascade_judge_9b restart mcp-relay`.
+
+### Default Juhe MCP configuration
+Native Cascade WebUI preloads the enabled Juhe MCP entry (alias `juhe`, 3000 ms, all tools). Configure the alias and trusted origin above, set `OMNI_MCP_JUHE_TOKEN` in the private .env.unified and enter the relay access key in the UI. The relay inserts the token only for the authenticated Juhe alias and exact HTTPS /mcp endpoint when no token was supplied. No token is embedded in frontend assets. Until configured, discovery of the default enabled entry may fail; disable the entry when not using Juhe. Restart mcp-relay after changing environment. Existing explicit token URLs remain supported.

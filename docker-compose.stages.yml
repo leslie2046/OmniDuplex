@@ -128,6 +128,7 @@ services:
       OMNI_MCP_PROXY_KEY: "${OMNI_MCP_PROXY_KEY:-}"
       OMNI_MCP_ALLOWED_ORIGINS: "${OMNI_MCP_ALLOWED_ORIGINS:-}"
       OMNI_MCP_PROXY_ALIASES: "${OMNI_MCP_PROXY_ALIASES:-}"
+      OMNI_MCP_JUHE_TOKEN: "${OMNI_MCP_JUHE_TOKEN:-}"
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     read_only: true

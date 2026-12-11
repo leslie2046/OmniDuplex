@@ -1188,7 +1188,11 @@ for(const id of ["toolConcurrency","toolExecutionTimeout"]){const e=$(id),v=pref
 $("toolTimeout").onchange=()=>{const input=$("toolTimeout");if(!input.validity.badInput&&(!input.value||input.valueAsNumber>0))preference("toolTimeout",input.value);};
 $("toolEnabled").onchange=()=>{preference("toolEnabled",String($("toolEnabled").checked));syncToolControls();};
 $("functionConfig").value=JSON.stringify([{type:"function",name:"current_datetime",description:"获取客户端当前真实日期、时间、星期和时区；用户询问现在几点、今天日期或星期时必须调用。",parameters:{type:"object",properties:{timezone:{type:"string",description:"可选 IANA 时区，如 Asia/Shanghai；省略使用客户端系统时区"}},additionalProperties:false},execution:{type:"local",handler:"current_datetime"}}],null,2);
-$("mcpConfig").value=JSON.stringify({mcpServers:{}},null,2);
+$("mcpConfig").value=JSON.stringify({mcpServers:nativeCascade()?{juhe:{
+ name:"聚合数据",enabled:true,endpoint:"https://mcp.juhe.cn/mcp",proxy:"juhe",
+ transport:"streamable-http",toolNamePrefix:"juhe__",requestTimeoutMs:3000,
+ allowedTools:[],disabledTools:[]
+}}:{}},null,2);
 $("mcpDynamic").checked=preference("mcpDynamic")==="true";$("mcpDynamic").onchange=()=>preference("mcpDynamic",String($("mcpDynamic").checked));
 $("toolDiscover").onclick=()=>{void loadToolCatalog().catch(()=>{});};
 $("manualSubmit").onclick=()=>manualPending?.finish(null,$("manualResult").value);

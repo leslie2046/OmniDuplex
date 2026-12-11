@@ -15,6 +15,7 @@ MCP_PROXY_KEY = os.getenv("OMNI_MCP_PROXY_KEY", "")
 MCP_PROXY_ORIGINS = os.getenv("OMNI_MCP_ALLOWED_ORIGINS", "")
 MCP_PROXY_ALIASES = os.getenv("OMNI_MCP_PROXY_ALIASES") or "{}"
 MCP_PROXY_SLOTS = asyncio.Semaphore(32)
+JUHE_TOKEN = os.getenv("OMNI_MCP_JUHE_TOKEN", "")
 
 def mcp_origin(value):
     if not isinstance(value, str) or len(value) > 8192 or any(ord(c) < 33 or ord(c) == 127 for c in value) or "\\" in value:
@@ -44,6 +45,16 @@ def mcp_target(value, origins):
     if (parsed.scheme, parsed.host.lower(), parsed.port or 443) != origin:
         raise ValueError("Ambiguous MCP URL")
     return parsed
+
+
+def apply_juhe_token(target, alias, token):
+    """Only the explicit trusted Juhe alias and exact MCP endpoint receive the secret."""
+    if (alias == "juhe" and token
+            and mcp_origin(str(target)) == ("https", "mcp.juhe.cn", 443)
+            and target.raw_path.split(b"?", 1)[0] == b"/mcp"
+            and "token" not in target.params):
+        return target.copy_merge_params({"token": token})
+    return target
 
 
 def mcp_headers(value):
@@ -81,6 +92,7 @@ async def mcp_relay(request: Request):
                 raise ValueError("Unknown MCP alias")
             if mcp_origin(str(target)) != mcp_origin(aliases[alias]):
                 raise ValueError("Alias origin mismatch")
+        target = apply_juhe_token(target, alias, JUHE_TOKEN)
         headers = mcp_headers(json.loads(request.headers.get("x-omni-mcp-headers", "{}")))
     except (ValueError, TypeError, UnicodeError, KeyError):
         return JSONResponse({"error": "Invalid or disallowed MCP target/headers"}, status_code=403)
