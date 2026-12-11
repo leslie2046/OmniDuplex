@@ -45,3 +45,7 @@ The standalone ASR startup script defaults to `OMNI_STREAMING_ASR_SEGMENT_MS=100
 ### Repeated audio segment diagnostic
 
 The Realtime ASR sidecar now disables prefix caching and the multimodal processor cache, and gives every segment a unique audio UUID. This is a targeted diagnostic/workaround for repeated recognition across equal-length segments, not a proven fix for upstream streaming KV/encoder state. Keep the 1000 ms window for A/B comparison. If repetitions persist, investigate the resumable request's encoder state and audio positions; do not hide repeated text via deduplication.
+
+### Single-turn scheduler reset (vLLM 0.34.0)
+
+The Qwen3-ASR realtime model produces standalone ChatML prompts. Generic resumable scheduling appends prior ASR outputs to subsequent prompts, causing historical transcript repetition even with prefix and MM processor caches disabled. The sidecar now applies a scoped backport of [vLLM PR #56218](https://github.com/vllm-project/vllm/pull/56218): discard prior segment tokens, multimodal features, KV blocks and block hashes together, release the runner slot, and restart prefill with the next segment under the same native Realtime request. Other model architectures are not changed. The 1000 ms window and unique UUIDs remain unchanged. This is a correctness-first per-segment reset, not cross-segment acoustic context or stable-window KV reuse. The installed scheduler must match the guarded 0.34.0 layout; otherwise startup fails explicitly. GPU regression testing is required.

@@ -17,6 +17,7 @@ case "${1:-}" in
      -e "HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-1}" -e "HF_ENDPOINT=${HF_ENDPOINT:-https://huggingface.co}" \
      -e "OMNI_STREAMING_ASR_SEGMENT_MS=${OMNI_STREAMING_ASR_SEGMENT_MS:-1000}" \
      -v "$PWD/scripts/realtime-asr-entry.py:/tmp/realtime-asr-entry.py:ro" \
+     -v "$PWD/scripts/realtime-asr-scheduler.py:/tmp/realtime-asr-scheduler.py:ro" \
      --entrypoint python "$IMAGE" /tmp/realtime-asr-entry.py serve "$MODEL" --host 0.0.0.0 --port 8000 \
      --hf-overrides '{"architectures":["Qwen3ASRRealtimeGeneration"]}' \
      --no-enable-prefix-caching --mm-processor-cache-gb 0 \

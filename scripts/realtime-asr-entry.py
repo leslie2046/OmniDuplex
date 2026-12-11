@@ -44,4 +44,7 @@ print("Realtime ASR: unique audio UUID hook enabled (2 yield sites)", flush=True
 compile(source, str(path), "exec")
 path.write_text(source)
 print(f"Qwen3-ASR realtime segment: {ms} ms", flush=True)
+# Load the sibling mounted helper without importing the scheduler itself.
+import runpy
+runpy.run_path("/tmp/realtime-asr-scheduler.py")["install"]()
 os.execvp("vllm", ["vllm", *sys.argv[1:]])
