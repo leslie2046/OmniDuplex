@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1
+# Use BuildKit's bundled Dockerfile frontend to avoid an external image pull.
 # Reuse the official CUDA/PyTorch/vLLM stack. Upgrade only vLLM-Omni.
 ARG OMNI_BASE_IMAGE=vllm/vllm-omni:v0.34.0
 FROM ${OMNI_BASE_IMAGE}
