@@ -35,24 +35,24 @@ def safe_client(*, headers=None, timeout=None, auth=None):
 
 async def rpc(cfg, operation, *args):
     from mcp import ClientSession
-    from mcp.client.streamable_http import streamablehttp_client
+    from mcp.client.streamable_http import streamable_http_client
+    import httpx
     async with asyncio.timeout(cfg["timeout"]):
-        async with streamablehttp_client(cfg["url"], headers=cfg["headers"],
-                timeout=cfg["timeout"], sse_read_timeout=cfg["timeout"],
-                httpx_client_factory=safe_client) as (reader, writer, _):
-            async with ClientSession(reader, writer) as session:
-                await session.initialize()
-                if operation == "list":
-                    result = []
-                    cursor = None
-                    for _ in range(8):
-                        page = await session.list_tools(cursor=cursor)
-                        result.extend(page.tools)
-                        cursor = page.nextCursor
-                        if not cursor:
-                            return result
-                    raise ValueError("Too many MCP tool pages")
-                return await session.call_tool(*args)
+        async with safe_client(headers=cfg["headers"], timeout=httpx.Timeout(cfg["timeout"])) as client:
+            async with streamable_http_client(cfg["url"], http_client=client) as (reader, writer, _):
+                async with ClientSession(reader, writer) as session:
+                    await session.initialize()
+                    if operation == "list":
+                        result = []
+                        cursor = None
+                        for _ in range(8):
+                            page = await session.list_tools(cursor=cursor)
+                            result.extend(page.tools)
+                            cursor = page.nextCursor
+                            if not cursor:
+                                return result
+                        raise ValueError("Too many MCP tool pages")
+                    return await session.call_tool(*args)
 
 
 async def register(payload):

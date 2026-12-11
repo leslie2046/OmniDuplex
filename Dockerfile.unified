@@ -23,7 +23,7 @@ RUN --mount=type=bind,source=wheels,target=/tmp/omniduplex-wheels,readonly set -
         uv pip install --python "$(command -v python)" --no-cache --no-deps --reinstall \
         "https://github.com/vllm-project/vllm-omni/archive/${OMNI_SOURCE_COMMIT}.tar.gz"; \
     fi
-RUN python -c 'from mcp import ClientSession; from mcp.client.streamable_http import streamablehttp_client'
+RUN python -c 'from mcp import ClientSession; from mcp.client.streamable_http import streamable_http_client; import inspect; assert "http_client" in inspect.signature(streamable_http_client).parameters'
 COPY plugins/ /opt/omniduplex/plugins/
 ENV PYTHONPATH=/opt/omniduplex/plugins
 # Fail at build time if the fixed runtime does not satisfy the new APIs.
