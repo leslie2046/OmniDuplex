@@ -26,5 +26,5 @@ RUN --mount=type=bind,source=wheels,target=/tmp/omniduplex-wheels,readonly set -
 COPY plugins/ /opt/omniduplex/plugins/
 ENV PYTHONPATH=/opt/omniduplex/plugins
 # Fail at build time if the fixed runtime does not satisfy the new APIs.
-RUN python -m omniduplex_native.patch_listen_only && python -m omniduplex_native.patch_headless_init && python -m omniduplex_native.patch_stage_timing && python -m omniduplex_native.patch_input_idle && python -m omniduplex_native.check
+RUN python -m omniduplex_native.patch_listen_only && python -m omniduplex_native.patch_headless_init && python -m omniduplex_native.patch_stage_timing && python -m omniduplex_native.patch_input_idle && python -m omniduplex_native.patch_streaming_asr && python -m omniduplex_native.check
 ENTRYPOINT ["python","-m","omniduplex_native.launch"]

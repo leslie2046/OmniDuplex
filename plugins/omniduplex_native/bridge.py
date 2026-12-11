@@ -1,5 +1,5 @@
 """Native ASR/Judge/LLM/Talker bridges; no model-specific duplex inheritance."""
-from vllm_omni.engine.duplex.response_judge import after_judge, judge_input
+from vllm_omni.engine.duplex.response_judge import after_judge, judge_input, JudgeSpec, _chat_rejects
 from vllm_omni.inputs.data import OmniTokensPrompt
 from vllm_omni.model_executor.models.qwen3_tts.prompt_embeds_builder import Qwen3TTSPromptEmbedsBuilder
 from vllm.tokenizers import cached_tokenizer_from_config
@@ -17,6 +17,8 @@ def source_prompts(outputs, prompt):
 
 def transcript(output, prompt):
     info = (prompt or {}).get("additional_information") or {}
+    if info.get('streaming_asr_text'):
+        return str(info['streaming_asr_text'])
     if info.get("is_speech") is False:
         return ""
     return clean_asr(output_text(output))
@@ -44,7 +46,20 @@ def asr2llm(source_outputs, prompt=None, requires_multimodal_data=False, *, targ
 
 
 asr2judge_with_context = judge_input(judge_transcript)
-judge2llm = after_judge(asr2llm)
+_batch_judge2llm = after_judge(asr2llm)
+
+
+def judge2llm(source_outputs, prompt=None, requires_multimodal_data=False, streaming_context=None, *, target_model_config):
+    result = []
+    for output, source in source_prompts(source_outputs, prompt):
+        info = (source or {}).get('additional_information') or {}
+        if info.get('streaming_asr_text'):
+            spec = JudgeSpec('chat_yes_no', {'reject_label': info.get('streaming_asr_reject_label', 'NO')})
+            if not _chat_rejects(spec, output):
+                result.extend(asr2llm([output], source, requires_multimodal_data, target_model_config=target_model_config))
+        else:
+            result.extend(_batch_judge2llm([output], source, requires_multimodal_data, streaming_context, target_model_config=target_model_config))
+    return result
 
 
 def llm2tts(source_outputs, prompt=None, requires_multimodal_data=False, *, target_model_config):

@@ -48,7 +48,7 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 | 17 | Stage 性能指标与瀑布图 | 85% | 已实现 Stage 级耗时观测；指标精度与覆盖范围待完善。 |
 | 18 | 服务端空闲连接超时 | 90% | 60 秒无有效输入自动关闭，支持配置；资源释放与稳定性待验证。 |
 | 19 | 多会话并发 | 50% | 待进行多会话隔离、容量及稳定性压测。 |
-| 3 | Streaming ASR | 20% | 已有独立 Realtime 验证工具，尚未接入 Cascade。 |
+| 3 | Streaming ASR | 50% | 实验性 Realtime ASR sidecar 已接入 Cascade，环境变量切换；GPU 验证、单权重部署、Partial UI 和指标待完成。 |
 
 ## Roadmap — 待开发功能
 
@@ -81,7 +81,7 @@ Native Cascade 设置页支持原生会话热更新请求、原生 Semantic VAD 
 
 ### 原生流式 ASR 独立验证（实验性）
 
-新增 [Qwen3ASRRealtimeGeneration 验证工具](REALTIME_ASR.md)，使用官方 vLLM Realtime 接口验证 1.7B/0.6B 在 final commit 之前输出转写。尚未接入 Cascade，现有轮次提交路径保持不变。
+新增 [Qwen3ASRRealtimeGeneration 验证与实验性集成](REALTIME_ASR.md)。默认 OMNI_STREAMING_ASR=0 保持整段 ASR；设置 1 使用独立官方 Realtime ASR 服务，在 Smart Turn 提交后将最终转写送入 Judge/LLM，异常回退整段 ASR。需要额外 GPU 显存；尚待真实 GPU 验收。
 
 ### 自动化验收
 

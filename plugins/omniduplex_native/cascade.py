@@ -16,6 +16,9 @@ from vllm_omni.engine.duplex.plugin import DefaultDuplexModelSessionState, Duple
 from vllm_omni.engine.duplex.response_judge import judge_rejects
 from omniduplex_native.topology import build_pipeline
 from omniduplex_native.pcm import CommitBuffer
+from omniduplex_native.streaming_asr import enabled, StreamingCommitBuffer
+from vllm_omni.engine.duplex.response_judge import JudgeSpec, _chat_prompt, _chat_rejects
+from omniduplex_native.judge_context import contextual_transcript
 from omniduplex_native.text import DEFAULT_PROMPT, clean_asr, output_text, render_prompt, speech_prefix
 from omniduplex_native.projection import CascadeDataPlane
 from omniduplex_native.stage_timing import (has_pcm, llm_token_counts,
@@ -47,6 +50,9 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         self.llm_context_limit = None
         self.codec = 3
         self.incremental_tts = False
+        self.streaming_asr = enabled()
+        self.streaming_judge_config = None
+        self.streaming_judge_spec = None
         self.data_plane = CascadeDataPlane(encode_audio)
 
     def configure_pipeline(self, pipeline_config):
@@ -59,6 +65,11 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
 
     def configure_resolved_stages(self, stages, *, local_full_pipeline):
         super().configure_resolved_stages(stages, local_full_pipeline=local_full_pipeline)
+        if self.streaming_asr and self.judge is not None:
+            self.streaming_judge_config = next(s.model_config for s in stages if s.stage_id == self.judge)
+            self.streaming_judge_spec = JudgeSpec.for_model_config(self.streaming_judge_config)
+            if self.streaming_judge_spec.format != 'chat_yes_no':
+                raise DuplexRuntimeConfigError('Experimental streaming ASR requires chat_yes_no Judge')
         stage = next(s for s in stages if s.stage_id == self.llm)
         mc = stage.model_config
         self.llm_tokenizer = load_tokenizer(stage.load_config.tokenizer or mc.model,
@@ -143,7 +154,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             return
 
     def create_session_state(self):
-        return DefaultDuplexModelSessionState(audio_buffer=CommitBuffer())
+        return DefaultDuplexModelSessionState(audio_buffer=StreamingCommitBuffer() if self.streaming_asr else CommitBuffer())
 
     def capabilities(self, *, max_sessions):
         return DuplexCapabilities(
@@ -210,6 +221,8 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         return updated
 
     def input_stage_id(self, payload):
+        if self.streaming_asr and isinstance(payload, Mapping) and payload.get('_streaming_asr_text'):
+            return self.judge if self.judge is not None else self.llm
         return 0 if isinstance(payload, Mapping) and payload.get("audio") else self.llm
 
     def plan_append(self, *, request_id, fence, session_config, runtime_config, seq, turn_seq, payload, final, sampling_params):
@@ -245,7 +258,17 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
                 "cascade_tools": tools, **{key: runtime_config[key] for key in TTS_KEYS}}
         self.data_plane.set_request(request_id, session_config.get("modalities", ["text", "audio"]),
                                     tools)
-        if audio:
+        streaming_text = payload.get('_streaming_asr_text') if self.streaming_asr else None
+        if streaming_text:
+            info['streaming_asr_text'] = streaming_text
+            info['streaming_asr_reject_label'] = str(self.streaming_judge_spec.options.get('reject_label', 'NO')) if self.streaming_judge_spec else 'NO'
+            self.data_plane.requests[request_id].streaming_asr = True
+            if self.judge is not None:
+                prompt = _chat_prompt(self.streaming_judge_spec, contextual_transcript(streaming_text, history), self.streaming_judge_config)
+                prompt['additional_information'] = info
+            else:
+                prompt = {'prompt': native_prompt(self.llm_tokenizer, info['instructions'], [*history, {'role': 'user', 'content': streaming_text}], tools, exchanges, budget=budget), 'additional_information': info}
+        elif audio:
             if payload.get("format") != "pcm_f32le" or payload.get("sample_rate_hz") != 16000:
                 raise DuplexRuntimeConfigError("Expected normalized 16 kHz float32 PCM")
             samples = np.frombuffer(base64.b64decode(audio, validate=True), dtype="<f4").copy()
@@ -289,7 +312,10 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             return DuplexOutputDecision(action=DuplexOutputAction.DIRECT_RESPONSE,
                                         metadata={"model_listen": True, "listen_source": "asr_empty",
                                                   "duplex_direct_response": True})
-        if self.judge is not None and stage_id == self.judge and judge_rejects(output, streaming_context):
+        state = self.data_plane.requests.get(getattr(output, 'request_id', None))
+        if self.judge is not None and stage_id == self.judge and (
+                _chat_rejects(self.streaming_judge_spec, output) if getattr(state, 'streaming_asr', False)
+                else judge_rejects(output, streaming_context)):
             return DuplexOutputDecision(action=DuplexOutputAction.DIRECT_RESPONSE,
                                         metadata={"model_listen": True, "listen_source": "response_judge",
                                                   "duplex_direct_response": True})

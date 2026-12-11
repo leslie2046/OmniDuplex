@@ -32,3 +32,9 @@ Do not emit fake partial events or bypass Judge by using the current text-only p
 
 References: https://docs.vllm.ai/en/latest/serving/online_serving/speech_to_text/
 and https://docs.vllm.ai/en/stable/models/supported_models/
+
+## Experimental Cascade integration
+
+Set `OMNI_STREAMING_ASR=1` in .env.unified and start the upstream Realtime ASR service using the existing script on a GPU with sufficient free memory. The default `0` keeps the original batch path. Headless deployment uses the loopback URL; unified container deployment needs an explicitly reachable URL. Rebuild the backend image and recreate the pipeline after changing the flag. The existing batch ASR stage is still loaded as a fallback, so this version requires extra VRAM; use a separate GPU for the Realtime service. This is NOT the final single-weight Stage architecture.
+
+Audio is sent to the official Realtime socket as accepted PCM arrives, while native Smart Turn retains commit authority. The final text is used only for an exact matching committed payload; merged, empty, timed-out or failed turns use existing batch ASR. The final text enters the configured chat_yes_no Judge or LLM, never partial text. Logs report whether a genuine delta preceded commit. Partial WebUI events and streaming-specific Stage timing are not implemented yet. GPU validation, cancellation, overlap, multi-session and tool regression are required. The official upstream segment duration may be five seconds; use long speech for the strict precommit test. Do not expose the ASR socket publicly.
