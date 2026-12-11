@@ -12,6 +12,7 @@ import re
 import uuid
 import time
 from contextlib import asynccontextmanager
+from omniduplex_native.telemetry import trace_mcp_rpc
 from urllib.parse import urlsplit, urlencode
 
 logger = logging.getLogger(__name__)
@@ -102,6 +103,7 @@ class McpRpcError(RuntimeError):
     pass
 
 
+@trace_mcp_rpc
 async def rpc(cfg, operation, *args):
     started = time.monotonic()
     phase = "sdk_import"
