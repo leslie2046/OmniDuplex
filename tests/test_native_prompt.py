@@ -1,4 +1,5 @@
 import unittest
+import json
 from omniduplex_native.prompt import native_prompt, llm_prompt_budget
 from types import SimpleNamespace
 from omniduplex_native.text import speech_prefix
@@ -48,3 +49,36 @@ class PromptBudgetTests(unittest.TestCase):
             llm_prompt_budget({"stage_sampling_params": SimpleNamespace(max_tokens=256)}, 2, 4096)
         with self.assertRaises(ValueError):
             llm_prompt_budget({"stage_sampling_params": [SimpleNamespace(max_tokens=4096)]}, 0, 4096)
+
+class ToolContextBudgetTests(unittest.TestCase):
+    def test_parallel_observations_are_compacted_without_losing_call_ids(self):
+        class CharTokenizer(FakeTokenizer):
+            def encode(self, text, **kwargs):
+                return list(text)
+
+        tok = CharTokenizer()
+        batch = [
+            {"call_id": "weather", "name": "weather", "arguments": "{}",
+             "output": json.dumps({"city": "Nanjing", "weather": "sunny", "data": "x" * 4000})},
+            {"call_id": "oil", "name": "oil", "arguments": "{}",
+             "output": json.dumps({"city": "Nanjing", "price": 7.5, "data": "y" * 4000})},
+        ]
+        result = native_prompt(tok, "system", [{"role": "user", "content": "weather and oil"}],
+                               [], [batch], budget=800)
+        self.assertLessEqual(len(result), 800)
+        calls = next(m for m in tok.messages if "tool_calls" in m)["tool_calls"]
+        self.assertEqual([c["id"] for c in calls], ["weather", "oil"])
+        outputs = [m for m in tok.messages if m["role"] == "tool"]
+        self.assertEqual([m["tool_call_id"] for m in outputs], ["weather", "oil"])
+        for m in outputs:
+            self.assertTrue(json.loads(m["content"])["truncated"])
+        self.assertIn("sunny", outputs[0]["content"])
+        self.assertIn("7.5", outputs[1]["content"])
+        self.assertEqual(len(batch[0]["output"]) > 4000, True)
+
+    def test_small_observation_is_preserved_exactly(self):
+        tok = FakeTokenizer()
+        batch = [{"call_id": "a", "name": "weather", "arguments": "{}", "output": '{"ok":true}'}]
+        native_prompt(tok, "system", [{"role": "user", "content": "weather"}],
+                      [], [batch], budget=100)
+        self.assertEqual(tok.messages[-1]["content"], batch[0]["output"])
