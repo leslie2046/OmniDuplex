@@ -10,7 +10,7 @@
 
 ![当前全级联架构](docs/architecture-current.svg)
 
-Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立推理 Stage。普通 Cascade 不加载 Judge；仅文本输出可绕过 TTS。架构图展示默认整段文本合成路径，并非所有代码路径都已经通过 GPU 验证。
+Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立推理 Stage。普通 Cascade 不加载 Judge；仅文本输出可绕过 TTS。架构图展示整段文本合成路径（当前默认启用增量 TTS），并非所有代码路径都已经通过 GPU 验证。
 
 ### 目标流式架构
 
@@ -25,24 +25,30 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 - **模型模块化**：ASR、Judge、LLM、TTS 独立配置，使用模型原生 Chat Template 和 Tool Parser。
 - **统一部署**：一个后端镜像、多套 Pipeline 配置、一个 WebUI；缺失的通用能力优先考虑向上游贡献。
 
-## 已有功能
+## 功能完成进度（2026-12-11）
 
-以下为 main 分支已有代码路径，包括部分实现的能力。代码存在不等于端到端验收通过。native4 的 9B Pipeline 已在单卡 L20 上成功启动，后续代码仍需回归验证。
+完成度为工程估计，并非测试覆盖率。100% 表示当前功能范围已实现且实际使用确认；低于 100% 表示仍有集成、兼容性或验收工作。
 
-| ID | 已有功能 | 实现进度 |
-| --- | --- | --- |
-| 0 | 原生全级联架构 | 独立普通/带 Judge 的 Cascade；9B 单容器已启动验证。新增原生 Headless 分容器部署及单 Stage 重建命令（待 GPU 验收）。 |
-| 1 | 标准 Realtime 协议 | 原生 WebSocket 会话、音频、对话、响应及工具事件基础接入。 |
-| 2 | 增量 TTS（实验性） | 官方 PartialStageForward 和分句器、Talker 队列更新；默认开启；Qwen JSON/XML 工具会话支持安全分句，工具续答 GPU 验证待完成。 |
-| 4 | 打断与回复策略 | 可选原生 Response Judge、有限历史上下文、Overlap 和取消基础实现。 |
-| 5 | 原生 Smart Turn | 原生 Semantic VAD 灵敏度、语音打断与 listen_only 播放期间聆听；通过最小兼容补丁解耦自动轮次检测与打断，GPU 验收待完成。 |
-| 6 | TTS 音色与提示词 | WebUI 和会话字段支持 CustomVoice 发音人、语言、风格指令，空闲时可申请原生会话热更新，真实模型验收待完成。 |
-| 7 | LLM 系统提示词 | 会话 instructions、原生 Chat Template、空闲热更新请求及业务上下文。 |
-| 8 | 客户端 Tools / MCP | 浏览器工具注册、发现与执行、FC/ReAct 续接代码；已接入官方 vLLM ToolParserManager：Qwen3 JSON / Qwen3.5 XML；端到端验证待完成。 |
-| 9 | 模型与推理参数 | 部署模型、显存预算、LLM Tokenizer、Temperature、Max Tokens、Top P、Top K。 |
-| 10 | 多轮上下文 | Token 预算、完整轮次裁剪、系统提示词、原生协议历史注入与业务上下文辅助接口（不在 WebUI 展示）、会话重置和当前工具事务；已修正 native5 的采样参数索引异常。 |
-| 11 | 多模态控制 | 文本轮次、无需麦克风的文本输入、文本/音频/组合输出选择及原生热更新请求。 |
-| 14 | 流式播放与打断 | Codec DELTA 投影、按响应排序的音频队列；Native Cascade 已接入自适应首播/欠载缓冲，取消或异常响应丢弃残留音频。浏览器实测待完成。 |
+| ID | 功能 | 完成度 | 实现进度 |
+| --- | --- | ---: | --- |
+| 0 | 原生全级联架构 | 95% | 普通/带 Judge 的 Cascade；9B 单容器及 Headless 分容器已运行，故障恢复待验证。 |
+| 1 | 标准 Realtime 协议 | 90% | 原生 WebSocket 会话、音频、对话、响应及工具事件基础接入。 |
+| 2 | Streaming TTS | 100% | 增量分句、PartialStageForward、Talker 队列更新；默认开启，实际部署已确认可用。 |
+| 4 | 打断与回复策略 | 80% | 可选原生 Response Judge、有限历史上下文、Overlap 和取消基础实现。 |
+| 5 | 原生 Smart Turn | 80% | 原生 Semantic VAD 灵敏度、语音打断与 listen_only 播放期间聆听；通过最小兼容补丁解耦自动轮次检测与打断，GPU 验收待完成。 |
+| 6 | TTS 音色与提示词 | 85% | WebUI 和会话字段支持 CustomVoice 发音人、语言、风格指令，空闲时可申请原生会话热更新，真实模型验收待完成。 |
+| 7 | LLM 系统提示词 | 85% | 会话 instructions、原生 Chat Template、空闲热更新请求及业务上下文。 |
+| 8 | Tools / MCP | 80% | 浏览器工具注册、发现与执行、独立 MCP Relay；超时、取消、凭据隔离等边界待验收。 |
+| 9 | 模型与推理参数 | 85% | 部署模型、显存预算、LLM Tokenizer、Temperature、Max Tokens、Top P、Top K。 |
+| 10 | 多轮上下文 | 85% | Token 预算、完整轮次裁剪、系统提示词、原生协议历史注入与业务上下文辅助接口（不在 WebUI 展示）、会话重置和当前工具事务；已修正 native5 的采样参数索引异常。 |
+| 11 | 多模态控制 | 80% | 文本轮次、无需麦克风的文本输入、文本/音频/组合输出选择及原生热更新请求。 |
+| 14 | 流式播放与打断 | 80% | Codec DELTA 投影、按响应排序的音频队列；Native Cascade 已接入自适应首播/欠载缓冲，取消或异常响应丢弃残留音频。浏览器实测待完成。 |
+| 15 | Function Calling / ReAct | 100% | 官方 Qwen3 JSON / Qwen3.5 XML Tool Parser、多步工具续接，实际部署已确认可用。 |
+| 16 | Stage 独立部署 | 85% | Headless Stage 分容器已运行；独立重启与重注册待验证。 |
+| 17 | Stage 性能指标与瀑布图 | 85% | 已实现 Stage 级耗时观测；指标精度与覆盖范围待完善。 |
+| 18 | 服务端空闲连接超时 | 90% | 60 秒无有效输入自动关闭，支持配置；资源释放与稳定性待验证。 |
+| 19 | 多会话并发 | 50% | 待进行多会话隔离、容量及稳定性压测。 |
+| 3 | Streaming ASR | 20% | 已有独立 Realtime 验证工具，尚未接入 Cascade。 |
 
 ## Roadmap — 待开发功能
 
@@ -52,17 +58,20 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 | --- | --- | --- | --- |
 | 0 | 原生全级联 | 回归验证独立 Stage、单 Stage 重注册、跨 Master 重启的权重保留，确认运行路径无 AURA 专用依赖。 | P0 |
 | 1 | 标准 Realtime | 使用 WebUI 和独立客户端验证标准会话、错误、取消及响应事件。 | P0 |
-| 2 | 增量 TTS | GPU 验证连续分句、终止标记和取消；长回答首音频早于 LLM 完成；工具会话增量合成及多步续答 GPU 验收。 | P1 |
 | 3 | Streaming ASR | 用户说话期间增量识别，通过原生事件输出 partial/final，处理修订，每轮只提交一次最终转写；不能以提交后整段识别冒充流式 ASR。 | P1 |
 | 4 | 打断与回复策略 | 验证真实打断、旁人说话、静默、继续说话、拒绝回复及过期音频隔离。 | P1 |
 | 5 | Smart Turn | 验证自然停顿、未完句、自然结束及与 Judge 的协同。 | P1 |
 | 6 | TTS 参数 | 按模型能力校验音色、语言和指令，验证会话热更新。 | P2 |
 | 7 | LLM 提示词 | 验证会话内更新、跨轮保留及后续回复生效。 | P2 |
-| 8 | Tools / MCP | 验证官方 Tool Parser 的真实模型输出、FC/ReAct 多步续接、MCP 调用、超时、取消、CORS 与凭据隔离。 | P2 |
+| 8 | Tools / MCP | 验证 MCP 调用、超时、取消、CORS 与凭据隔离；FC/ReAct 已完成。 | P2 |
 | 9 | 模型可插拔 | 通用模型架构、模板与 Parser 解析；验证模型切换、量化和采样参数；思考内容不得进入播报。 | P0 |
 | 10 | 上下文与会话管理 | 验证客户端历史/业务上下文注入与会话重置；完整工具历史、按实际播放修正打断后的回复。 | P1 |
 | 11 | 多模态 | 验证原生能力协商、仅音频输出和会话内模态更新；图像/视频需对应模型支持。 | P2 |
 | 14 | 音频连续播放 | 验证有序播放、自适应缓冲、欠载恢复、按 response ID 取消及 AEC 协同；浏览器真实播放无断裂/重复/过期音频。 | P1 |
+| 16 | Stage 独立部署 | 验证独立重启、故障恢复及其他 Stage 不受影响。 | P0 |
+| 17 | 性能指标 | 完善排队、推理、传输、首包和实际播放时间的区分。 | P1 |
+| 18 | 会话超时 | 验证资源释放及长时间稳定性。 | P1 |
+| 19 | 多会话并发 | 验证会话隔离、并发吞吐、显存及延迟分位。 | P0 |
 
 P0：架构与协议基础；P1：实时交互；P2：客户端配置与扩展。
 
@@ -274,11 +283,11 @@ sh scripts/unified.sh start cascade_judge_9b
 sh scripts/unified.sh logs
 ```
 
-默认开启；设置为 0 后重启即可回退整段文本合成。Qwen3 JSON / Qwen3.5 XML 工具轮次可播报工具标记之前的自然语言，工具结果续答继续增量合成；其他解析器仍回退整段合成。复用上游 Qwen3-TTS 历史命名的终止标记，不引入 JoyAI/AURA Plugin。GPU 实测待完成。
+默认开启；设置为 0 后重启即可回退整段文本合成。Qwen3 JSON / Qwen3.5 XML 工具轮次可播报工具标记之前的自然语言，工具结果续答继续增量合成；其他解析器仍回退整段合成。复用上游 Qwen3-TTS 历史命名的终止标记，不引入 JoyAI/AURA Plugin。Streaming TTS 已经实际部署确认可用。
 
 ### 工具解析器配置
 
-默认根据 Qwen3 / Qwen3.5 模型选择官方解析器；可在 .env.unified 通过 OMNI_TOOL_PARSER 指定上游注册名称（例如 qwen3_json、qwen3_xml）。其他模型需显式配置兼容解析器。当前完整工具调用在 LLM 结束时解析，尚未实现工具参数增量输出；工具调用参数仍在 LLM 完成时解析；支持的 Qwen 工具格式可使用增量 TTS。
+默认根据 Qwen3 / Qwen3.5 模型选择官方解析器；可在 .env.unified 通过 OMNI_TOOL_PARSER 指定上游注册名称（例如 qwen3_json、qwen3_xml）。其他模型需显式配置兼容解析器。Function Calling / ReAct 已经实际部署确认可用。当前完整工具调用在 LLM 结束时解析，尚未实现工具参数增量输出；支持的 Qwen 工具格式可使用增量 TTS。
 
 ### 6. 更新与回退
 
