@@ -65,8 +65,8 @@ class McpRpcTransportTests(unittest.IsolatedAsyncioTestCase):
                 )
 
                 @asynccontextmanager
-                async def transport(url, *, http_client):
-                    self.assertIsInstance(http_client, http.AsyncClient)
+                async def transport(url, *, http_client=None):
+                    self.assertIsNone(http_client)
                     yield streams
 
                 @asynccontextmanager
@@ -82,3 +82,19 @@ class McpRpcTransportTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(await rpc(cfg, "list"), ["weather"])
                     self.assertEqual(await rpc(cfg, "call", "weather", {}), "ok")
                 self.assertEqual(session.initialize.await_count, 2)
+
+    async def test_custom_headers_keep_custom_http_client(self):
+        from contextlib import asynccontextmanager
+        from unittest.mock import patch
+        from omniduplex_native.server_mcp import mcp_transport, sdk_http_module
+        http = sdk_http_module()
+        @asynccontextmanager
+        async def transport(url, *, http_client):
+            self.assertIsInstance(http_client, http.AsyncClient)
+            self.assertEqual(http_client.headers["Authorization"], "Bearer example")
+            yield (object(), object())
+        with patch("mcp.client.streamable_http.streamable_http_client", transport), patch(
+            "omniduplex_native.server_mcp.sdk_http_module", return_value=http
+        ):
+            async with mcp_transport({"url":"https://example.com/mcp","headers":{"Authorization":"Bearer example"},"timeout":3}) as streams:
+                self.assertEqual(len(streams), 2)

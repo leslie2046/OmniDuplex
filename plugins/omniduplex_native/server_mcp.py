@@ -11,6 +11,7 @@ import os
 import re
 import uuid
 import time
+from contextlib import asynccontextmanager
 from urllib.parse import urlsplit, urlencode
 
 logger = logging.getLogger(__name__)
@@ -49,6 +50,21 @@ def safe_client(*, headers=None, timeout=None, auth=None):
                             follow_redirects=False, trust_env=False)
 
 
+@asynccontextmanager
+async def mcp_transport(cfg):
+    from mcp.client.streamable_http import streamable_http_client
+    # Match the SDK's own transport defaults for query-token endpoints.
+    # Supplying a bare AsyncClient bypasses the SDK's HTTP configuration.
+    if not cfg["headers"]:
+        async with streamable_http_client(cfg["url"]) as streams:
+            yield streams
+        return
+    http = sdk_http_module()
+    async with safe_client(headers=cfg["headers"], timeout=http.Timeout(cfg["timeout"])) as client:
+        async with streamable_http_client(cfg["url"], http_client=client) as streams:
+            yield streams
+
+
 def error_summary(exc):
     """Report exception classes and HTTP status, never raw URLs/headers."""
     from importlib import import_module
@@ -65,6 +81,10 @@ def error_summary(exc):
             return
         seen.add(id(error))
         kind = type(error).__name__
+        if kind in {"MCPError", "McpError"}:
+            code = getattr(getattr(error, "error", None), "code", None)
+            if type(code) is int:
+                kind += " code=" + str(code)
         if isinstance(error, tuple(status_errors)):
             kind += " HTTP " + str(error.response.status_code)
         if kind not in details:
@@ -91,38 +111,38 @@ async def rpc(cfg, operation, *args):
         from mcp.client.streamable_http import streamable_http_client
         from importlib.metadata import version
         http = sdk_http_module()
-        logger.info("MCP transport sdk=%s http_client=%s version=%s",
-                    version("mcp"), http.__name__, version(http.__name__))
+        logger.info("MCP transport sdk=%s http_client=%s version=%s mode=%s",
+                    version("mcp"), http.__name__, version(http.__name__),
+                    "custom_headers" if cfg["headers"] else "sdk_default")
         async with asyncio.timeout(cfg["timeout"]):
             phase = "transport"
-            async with safe_client(headers=cfg["headers"], timeout=http.Timeout(cfg["timeout"])) as client:
-                async with streamable_http_client(cfg["url"], http_client=client) as streams:
-                    # MCP v1 yields (reader, writer, get_session_id); v2
-                    # removes the callback and yields only two streams.
-                    reader, writer, *legacy_session_id = streams
-                    if len(legacy_session_id) > 1:
-                        raise RuntimeError("Unexpected MCP transport stream count")
-                    async with ClientSession(reader, writer) as session:
-                        phase = "initialize"
-                        await session.initialize()
-                        logger.info("MCP %s initialized elapsed_ms=%d", label, (time.monotonic()-started)*1000)
-                        if operation == "list":
-                            phase = "tools/list"
-                            result = []
-                            cursor = None
-                            for _ in range(8):
-                                page = await session.list_tools(cursor=cursor)
-                                result.extend(page.tools)
-                                cursor = page.nextCursor
-                                if not cursor:
-                                    break
-                            else:
-                                raise ValueError("Too many MCP tool pages")
-                            logger.info("MCP %s discovered tools=%d elapsed_ms=%d", label, len(result), (time.monotonic()-started)*1000)
+            async with mcp_transport(cfg) as streams:
+                # MCP v1 yields (reader, writer, get_session_id); v2
+                # removes the callback and yields only two streams.
+                reader, writer, *legacy_session_id = streams
+                if len(legacy_session_id) > 1:
+                    raise RuntimeError("Unexpected MCP transport stream count")
+                async with ClientSession(reader, writer) as session:
+                    phase = "initialize"
+                    await session.initialize()
+                    logger.info("MCP %s initialized elapsed_ms=%d", label, (time.monotonic()-started)*1000)
+                    if operation == "list":
+                        phase = "tools/list"
+                        result = []
+                        cursor = None
+                        for _ in range(8):
+                            page = await session.list_tools(cursor=cursor) if cursor else await session.list_tools()
+                            result.extend(page.tools)
+                            cursor = getattr(page, "next_cursor", getattr(page, "nextCursor", None))
+                            if not cursor:
+                                break
                         else:
-                            phase = "tools/call"
-                            result = await session.call_tool(*args)
-                        phase = "cleanup"
+                            raise ValueError("Too many MCP tool pages")
+                        logger.info("MCP %s discovered tools=%d elapsed_ms=%d", label, len(result), (time.monotonic()-started)*1000)
+                    else:
+                        phase = "tools/call"
+                        result = await session.call_tool(*args)
+                    phase = "cleanup"
         logger.info("MCP %s operation=%s completed elapsed_ms=%d", label, operation, (time.monotonic()-started)*1000)
         return result
     except Exception as exc:
