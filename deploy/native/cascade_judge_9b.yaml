@@ -20,7 +20,7 @@ connectors:
       codec_chunk_frames: 25
       codec_left_context_frames: 72
       # initial=1 can stall Code2Wav on the first undersized chunk under duplex.
-      initial_codec_chunk_frames: 8
+      initial_codec_chunk_frames: 4
       decode_cudagraph_capture_sizes: [25, 73, 97, 169, 325]
 stages:
   - stage_id: 0
@@ -85,8 +85,10 @@ stages:
       architectures: [Qwen3_5ForConditionalGeneration]
     limit_mm_per_prompt: {image: 0, video: 0}
     # Enable CUDA Graph for LLM decode; keep capture sizes small on shared L20.
-    # MTP intentionally remains disabled for the Graph-only baseline.
     enforce_eager: false
+    speculative_config:
+      method: mtp
+      num_speculative_tokens: 2
     compilation_config:
       cudagraph_capture_sizes: [1, 2, 4, 8]
       max_cudagraph_capture_size: 8
