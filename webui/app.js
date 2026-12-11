@@ -1186,7 +1186,7 @@ async function loadToolCatalog(){
    if(nativeCascade())for(const [label,cfg] of Object.entries(servers)){
      if(cfg.enabled===false){delete servers[label];continue;}
      if(cfg.execution==="client"){if(cfg.proxy)cfg.authenticatedRelay=true;continue;}
-     serverMcpTools.push({type:"mcp",server_label:label,transport:cfg.transport||"streamable-http",allowed_tools:cfg.allowedTools||[],disabled_tools:cfg.disabledTools||[],timeout_ms:cfg.requestTimeoutMs||3000,require_approval:"never"});
+     serverMcpTools.push({type:"mcp",server_label:label,...(cfg.endpoint||cfg.server_url?{server_url:cfg.endpoint||cfg.server_url}:{}),...(cfg.headers?{headers:cfg.headers}:{}),...(cfg.token||cfg.authorization?{authorization:cfg.authorization||cfg.token}:{}),transport:cfg.transport||"streamable-http",allowed_tools:cfg.allowedTools||[],disabled_tools:cfg.disabledTools||[],timeout_ms:cfg.requestTimeoutMs||3000,require_approval:"never"});
      delete servers[label];
    }
    const data=await registry.configure(functions,servers,manualTool,AbortSignal.timeout(25000));
@@ -1203,7 +1203,7 @@ $("toolTimeout").onchange=()=>{const input=$("toolTimeout");if(!input.validity.b
 $("toolEnabled").onchange=()=>{preference("toolEnabled",String($("toolEnabled").checked));syncToolControls();};
 $("functionConfig").value=JSON.stringify([{type:"function",name:"current_datetime",description:"获取客户端当前真实日期、时间、星期和时区；用户询问现在几点、今天日期或星期时必须调用。",parameters:{type:"object",properties:{timezone:{type:"string",description:"可选 IANA 时区，如 Asia/Shanghai；省略使用客户端系统时区"}},additionalProperties:false},execution:{type:"local",handler:"current_datetime"}}],null,2);
 $("mcpConfig").value=JSON.stringify({mcpServers:nativeCascade()?{juhe:{
- name:"聚合数据",enabled:true,execution:"server",
+ name:"聚合数据",enabled:false,execution:"server",endpoint:"https://mcp.juhe.cn/mcp?token=YOUR_TOKEN",
  transport:"streamable-http",toolNamePrefix:"juhe__",requestTimeoutMs:3000,
  allowedTools:[],disabledTools:[]
 }}:{}},null,2);

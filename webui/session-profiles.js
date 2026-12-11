@@ -7,7 +7,7 @@ export function scrubToolConfig(value){
      const out={};
      for(const [k,v] of Object.entries(x)){
        if(["__proto__","constructor","prototype"].includes(k)||/^(headers|authorization|api[_-]?key|token|secret|password|credential|proxy[_-]?key)$/i.test(k))continue;
-       if(["url","endpoint"].includes(k)&&typeof v==="string"){
+       if(["url","endpoint","server_url"].includes(k)&&typeof v==="string"){
          const u=new URL(v);u.username="";u.password="";u.search="";u.hash="";
          // Endpoint paths can be bearer capabilities too. Require re-entry for all remote tools.
          out[k]=u.origin+"/";continue;

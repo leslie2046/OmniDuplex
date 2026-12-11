@@ -1,6 +1,6 @@
 """Session-owned MCP execution at the native Realtime serving boundary.
 
-Only administrator-configured HTTPS endpoints are accepted. The model receives
+Clients may register HTTP(S) endpoints and credentials per session. The model receives
 ordinary native function definitions; the engine ledger still admits results.
 """
 import asyncio
@@ -59,7 +59,7 @@ async def register(payload):
     tools = payload.get("tools")
     if not isinstance(tools, list) or not any(isinstance(t, dict) and t.get("type") == "mcp" for t in tools):
         return payload, None
-    servers = configured_servers()
+    servers = None
     definitions, routes = [], {}
     labels = set()
     for tool in tools:
@@ -69,20 +69,43 @@ async def register(payload):
             definitions.append(tool)
             continue
         label = tool.get("server_label")
-        if not isinstance(label, str) or not NAME.fullmatch(label) or label in labels or label not in servers:
-            raise ValueError("MCP server alias is not configured or is duplicated")
+        if not isinstance(label, str) or not NAME.fullmatch(label) or label in labels:
+            raise ValueError("Invalid or duplicate MCP server label")
         labels.add(label)
         if len(labels) > 4:
             raise ValueError("Maximum four MCP servers per session")
-        admin = servers[label]
-        if not isinstance(admin, dict):
-            raise ValueError("Invalid administrator MCP configuration")
-        url = admin.get("url", "")
-        parsed = urlsplit(url)
-        if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.fragment:
-            raise ValueError("MCP requires an administrator-configured HTTPS endpoint")
-        if tool.get("server_url") not in (None, url):
-            raise ValueError("Client MCP URL must match the administrator endpoint")
+        # Explicit client endpoint takes precedence over legacy server aliases.
+        if "server_url" in tool:
+            url = tool["server_url"]
+            admin = {}
+        else:
+            if servers is None:
+                servers = configured_servers()
+            admin = servers.get(label)
+            if not isinstance(admin, dict):
+                raise ValueError("Specify MCP server_url or a configured alias")
+            url = admin.get("url", "")
+        if not isinstance(url, str):
+            raise ValueError("Invalid MCP server_url")
+        try:
+            parsed = urlsplit(url)
+            valid = parsed.scheme in {"http", "https"} and parsed.hostname and not parsed.fragment and not parsed.username and not parsed.password
+            parsed.port
+        except ValueError:
+            valid = False
+        if not valid:
+            raise ValueError("MCP requires a valid HTTP(S) endpoint")
+        headers = tool.get("headers", admin.get("headers", {}))
+        if not isinstance(headers, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in headers.items()):
+            raise ValueError("MCP headers must be a string mapping")
+        headers = dict(headers)
+        token = tool.get("authorization", tool.get("token"))
+        if token is not None:
+            if not isinstance(token, str) or not token.strip():
+                raise ValueError("Invalid MCP authorization")
+            if any(k.lower() == "authorization" for k in headers):
+                raise ValueError("Specify only one MCP Authorization value")
+            headers["Authorization"] = token if token.lower().startswith("bearer ") else "Bearer " + token
         if tool.get("require_approval", "never") != "never":
             raise ValueError("MCP approval workflow is not supported")
         if tool.get("transport", "streamable-http") != "streamable-http":
@@ -96,7 +119,7 @@ async def register(payload):
         timeout = tool.get("timeout_ms", 3000)
         if type(timeout) is not int or not 1000 <= timeout <= 30000:
             raise ValueError("Invalid MCP timeout_ms")
-        cfg = {"url": url, "headers": admin.get("headers", {}), "timeout": timeout / 1000}
+        cfg = {"url": url, "headers": headers, "timeout": timeout / 1000}
         try:
             discovered = await rpc(cfg, "list")
         except Exception:
