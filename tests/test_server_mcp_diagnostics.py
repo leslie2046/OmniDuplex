@@ -139,3 +139,63 @@ class McpToolRegistrationTests(unittest.IsolatedAsyncioTestCase):
         result = CallToolResult.model_validate({"content": [{"type": "text", "text": "ok"}], "isError": False})
         import json
         self.assertEqual(json.loads(result.model_dump_json(by_alias=True, exclude_none=True))["content"][0]["text"], "ok")
+
+
+class McpCoordinatorTests(unittest.IsolatedAsyncioTestCase):
+    async def test_mixed_tools_wait_for_both_results_and_playback(self):
+        import base64
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+        from omniduplex_native.server_mcp import Coordinator
+        cfg = {"label":"test","timeout":3}
+        c = Coordinator({"test__echo":(cfg,"echo")})
+        handle = SimpleNamespace(closed=False, submit=AsyncMock())
+        envelope = SimpleNamespace(translate=lambda event:event)
+        def event(kind, **kw):
+            c.observe({"type":kind, **kw},handle,envelope)
+        result = SimpleNamespace(model_dump_json=lambda **kw:'{"content":[{"type":"text","text":"ok"}]}')
+        with patch("omniduplex_native.server_mcp.rpc",new=AsyncMock(return_value=result)) as rpc:
+            event("response.created",response={"id":"r"})
+            event("response.audio.delta",response_id="r",delta=base64.b64encode(bytes(4800)).decode())
+            event("response.output_item.added",response_id="r",item={"type":"function_call","call_id":"a","name":"test__echo","arguments":""})
+            event("response.function_call_arguments.delta",response_id="r",call_id="a",delta='{"value":1}')
+            event("response.function_call_arguments.done",response_id="r",call_id="a")
+            event("response.output_item.done",response_id="r",item={"type":"function_call","call_id":"b","name":"local","arguments":"{}"})
+            event("input_audio_buffer.speech_started")
+            await c.tasks["a"]
+            rpc.assert_awaited_once_with(cfg,"call","echo",{"value":1})
+            self.assertEqual(handle.submit.await_count,1)
+            self.assertEqual(handle.submit.call_args.args[0]["item"]["call_id"],"a")
+            event("response.done",response={"id":"r","status":"completed"})
+            for call in ("a","b"):
+                event("conversation.item.created",item={"type":"function_call_output","call_id":call})
+            self.assertIsNone(c.follow)
+            c.input({"type":"playback.ack","response_id":"r","played_ms":100},handle,envelope)
+            c.maybe_follow(handle,envelope)
+            await c.follow
+            c.maybe_follow(handle,envelope)
+            self.assertEqual(handle.submit.await_count,2)
+            self.assertEqual(handle.submit.call_args.args[0]["type"],"response.create")
+            await c.close()
+
+    async def test_cancel_prevents_late_output(self):
+        import asyncio
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+        from omniduplex_native.server_mcp import Coordinator
+        c = Coordinator({"test__echo":({},"echo")})
+        handle = SimpleNamespace(closed=False,submit=AsyncMock())
+        envelope = SimpleNamespace(translate=lambda event:event)
+        started = asyncio.Event()
+        async def delayed(*args):
+            started.set()
+            await asyncio.sleep(60)
+        with patch("omniduplex_native.server_mcp.rpc",new=delayed):
+            c.observe({"type":"response.created","response":{"id":"r"}},handle,envelope)
+            c.observe({"type":"response.output_item.done","response_id":"r","item":{"type":"function_call","name":"test__echo","call_id":"a","arguments":"{}"}},handle,envelope)
+            await started.wait()
+            task=c.tasks["a"]
+            c.input({"type":"response.cancel"},handle,envelope)
+            await asyncio.gather(task,return_exceptions=True)
+            handle.submit.assert_not_awaited()
+            await c.close()

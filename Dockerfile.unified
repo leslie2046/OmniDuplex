@@ -29,4 +29,7 @@ ENV PYTHONPATH=/opt/omniduplex/plugins
 RUN python -c 'import asyncio; from mcp import ClientSession; from omniduplex_native.server_mcp import safe_client, sdk_http_module; c = safe_client(timeout=sdk_http_module().Timeout(3)); assert isinstance(c, sdk_http_module().AsyncClient); asyncio.run(c.aclose())'
 # Fail at build time if the fixed runtime does not satisfy the new APIs.
 RUN python -m omniduplex_native.patch_listen_only && python -m omniduplex_native.patch_headless_init && python -m omniduplex_native.patch_stage_timing && python -m omniduplex_native.patch_input_idle && python -m omniduplex_native.patch_streaming_asr && python -m omniduplex_native.patch_server_mcp && python -m omniduplex_native.check
+# MCP regression gate uses the actual runtime dependencies, without GPU/network.
+COPY tests/test_server_mcp_diagnostics.py /tmp/omniduplex-mcp-tests/test_server_mcp_diagnostics.py
+RUN python -m unittest discover -s /tmp/omniduplex-mcp-tests -v && rm -rf /tmp/omniduplex-mcp-tests
 ENTRYPOINT ["python","-m","omniduplex_native.launch"]

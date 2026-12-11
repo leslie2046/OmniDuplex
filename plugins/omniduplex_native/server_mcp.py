@@ -141,7 +141,7 @@ async def rpc(cfg, operation, *args):
                         logger.info("MCP %s discovered tools=%d elapsed_ms=%d", label, len(result), (time.monotonic()-started)*1000)
                     else:
                         phase = "tools/call"
-                        result = await session.call_tool(*args)
+                        result = await session.call_tool(args[0], arguments=args[1])
                     phase = "cleanup"
         logger.info("MCP %s operation=%s completed elapsed_ms=%d", label, operation, (time.monotonic()-started)*1000)
         return result
@@ -295,7 +295,8 @@ class Coordinator:
                 output = json.dumps({"isError": True, "content": [{"type": "text", "text": "MCP result exceeded size limit"}]})
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception as exc:
+            logger.warning("Server MCP execution failed tool=%s error=%s", name, error_summary(exc))
             output = json.dumps({"isError": True, "content": [{"type": "text", "text": "MCP execution failed or timed out"}]})
         if self.closed or handle.closed or call_id not in self.calls:
             return
@@ -309,7 +310,7 @@ class Coordinator:
 
     def maybe_follow(self, handle, envelope):
         if (self.closed or handle.closed or self.follow or not self.done or not self.calls
-                or any(v.get("state") != "accepted" for v in self.calls.values())
+                or any(v.get("state") != "accepted" or not v.get("complete") for v in self.calls.values())
                 or self.played_ms + 1 < self.audio_bytes / 48):
             return
         async def submit():
@@ -351,7 +352,7 @@ class Coordinator:
         if kind == "response.created":
             self.reset()
             self.response = rid
-        elif kind in {"input_audio_buffer.speech_started", "output_audio_buffer.cleared"}:
+        elif kind in {"input_audio_buffer.committed", "output_audio_buffer.cleared"}:
             self.reset()
         elif kind in {"response.output_audio.delta", "response.audio.delta"} and rid == self.response:
             data = payload.get("delta") or payload.get("audio")
@@ -370,7 +371,7 @@ class Coordinator:
             call = self.calls.setdefault(cid, {"state": "pending", "parts": ""})
             call["name"] = payload.get("name") or item.get("name") or call.get("name")
             args = payload.get("arguments", item.get("arguments"))
-            if isinstance(args, str):
+            if isinstance(args, str) and args:
                 call["arguments"] = args
             if kind.endswith(".delta") and isinstance(payload.get("delta"), str):
                 call["parts"] += payload["delta"]
@@ -390,8 +391,11 @@ class Coordinator:
                 self.calls[cid]["state"] = "accepted"
         elif kind == "duplex.function_call.settled":
             event = payload.get("event") or {}
-            if event.get("call_id") in self.calls and event.get("state") in {"cancelled", "timed_out"}:
-                self.reset()
+            if event.get("call_id") in self.calls:
+                if event.get("state") in {"cancelled", "timed_out"}:
+                    self.reset()
+                elif event.get("state") == "accepted":
+                    self.calls[event["call_id"]]["state"] = "accepted"
         elif kind == "response.done" and rid == self.response:
             if response.get("status") != "completed":
                 self.reset()
