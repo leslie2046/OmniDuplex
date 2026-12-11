@@ -32,6 +32,41 @@ class StageTiming:
         if finished:
             row.setdefault("omni_observed_finish_ms", elapsed)
 
+    def observe_llm_tokens(self, stage, now, *, input_tokens, output_tokens):
+        """Cumulative engine token IDs, timed at the server output boundary.
+
+        The first output can contain multiple tokens (e.g. speculative decode).
+        Count only tokens after that first batch when calculating decode rate.
+        """
+        if self.origin is None:
+            return
+        row = self.stages.setdefault(str(stage), {})
+        if input_tokens is not None:
+            row["omni_llm_input_tokens"] = input_tokens
+        if output_tokens is None:
+            return
+        previous = row.get("omni_llm_output_tokens", 0)
+        if output_tokens < previous:
+            # A reset is not a cumulative stream; avoid publishing a bogus rate.
+            row["omni_llm_token_count_invalid"] = True
+        if row.get("omni_llm_token_count_invalid"):
+            for key in ("omni_llm_output_tokens", "omni_llm_decode_ms", "omni_llm_tps", "omni_llm_tpot_ms"):
+                row.pop(key, None)
+            return
+        row["omni_llm_output_tokens"] = output_tokens
+        if output_tokens <= previous:
+            return
+        elapsed = (now - self.origin) * 1000
+        row.setdefault("omni_llm_first_token_ms", elapsed)
+        row.setdefault("omni_llm_first_batch_tokens", output_tokens)
+        row["omni_llm_last_token_ms"] = elapsed
+        count = output_tokens - row["omni_llm_first_batch_tokens"]
+        duration = elapsed - row["omni_llm_first_token_ms"]
+        if count > 0 and duration > 0:
+            row["omni_llm_decode_ms"] = duration
+            row["omni_llm_tps"] = count * 1000 / duration
+            row["omni_llm_tpot_ms"] = duration / count
+
     def snapshot(self):
         return {key: dict(row) for key, row in self.stages.items()}
 
@@ -80,3 +115,19 @@ def has_codec(output):
                  (codes.max(dim=1).values < 2048)).any().item()):
             return True
     return False
+
+
+def llm_token_counts(output):
+    """Read IDs from the native cumulative completion, never re-tokenize text."""
+    inner = getattr(output, "request_output", None)
+    request = inner if inner is not None else output
+    completions = getattr(request, "outputs", None)
+    item = completions[0] if completions else request
+    prompt = getattr(request, "prompt_token_ids", None)
+    if prompt is None:
+        prompt = getattr(output, "prompt_token_ids", None)
+    tokens = getattr(item, "cumulative_token_ids", None)
+    if tokens is None:
+        tokens = getattr(item, "token_ids", None)
+    return (len(prompt) if prompt is not None else None,
+            len(tokens) if tokens is not None else None)

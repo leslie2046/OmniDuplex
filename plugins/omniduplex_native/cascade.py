@@ -1,6 +1,7 @@
 """Independent turn-commit Cascade using the framework-owned Duplex contracts."""
 import base64
 import json
+import logging
 import os
 import time
 from collections.abc import Mapping
@@ -17,9 +18,11 @@ from omniduplex_native.topology import build_pipeline
 from omniduplex_native.pcm import CommitBuffer
 from omniduplex_native.text import DEFAULT_PROMPT, clean_asr, output_text, render_prompt, speech_prefix
 from omniduplex_native.projection import CascadeDataPlane
-from omniduplex_native.stage_timing import has_codec, has_pcm
+from omniduplex_native.stage_timing import has_codec, has_pcm, llm_token_counts
 from omniduplex_native.sentence_stream import plan_sentence_forward
 from omniduplex_native.tool_parser import parser_name_for_model
+
+logger = logging.getLogger(__name__)
 
 TTS_KEYS = ("tts_speaker", "tts_language", "tts_instruct")
 PRIVATE = frozenset({"cascade_batch", "cascade_results", "cascade_exchanges"})
@@ -104,6 +107,17 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             finished = bool(getattr(output, "finished", False)) and not segment_finished
             state.timing.observe(stage_id, req_state.stage_submit_perf, now,
                                  nonempty=nonempty, finished=finished)
+            if stage_id == self.llm:
+                prompt_count, output_count = llm_token_counts(output)
+                state.timing.observe_llm_tokens(stage_id, now, input_tokens=prompt_count,
+                                                output_tokens=output_count)
+                row = state.timing.stages.get(str(stage_id), {})
+                if finished and not row.get("omni_llm_metrics_logged"):
+                    row["omni_llm_metrics_logged"] = True
+                    logger.info("LLM performance request=%s input_tokens=%s output_tokens=%s decode_ms=%s TPS=%s TPOT_ms=%s",
+                                req_state.request_id, row.get("omni_llm_input_tokens"),
+                                row.get("omni_llm_output_tokens"), row.get("omni_llm_decode_ms"),
+                                row.get("omni_llm_tps"), row.get("omni_llm_tpot_ms"))
         except Exception:
             # Timing is optional; unavailable values stay missing.
             return

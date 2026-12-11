@@ -123,3 +123,11 @@ export function combinedWaterfall(l,typed=false){
  }
  return {latency,stages,turnRows,aligned,...waterfallScale([...latency.rows,...stages.flatMap(c=>c.rows),...turnRows].flatMap(r=>[r.start,r.first,r.end]))};
 }
+
+// Server cumulative token IDs and output timestamps; no browser token estimates.
+export function llmPerformance(metrics,judge){
+ const id=judge===false?"1":judge===true?"2":Object.keys(metrics).find(k=>Object.hasOwn(metrics[k]?.raw||{},"omni_llm_output_tokens"));
+ const raw=metrics[id]?.raw||{};
+ const value=k=>!raw.omni_llm_token_count_invalid&&Number.isFinite(raw[k])&&raw[k]>=0?raw[k]:null;
+ return {input:value("omni_llm_input_tokens"),output:value("omni_llm_output_tokens"),decode:value("omni_llm_decode_ms"),tps:value("omni_llm_tps"),tpot:value("omni_llm_tpot_ms"),complete:Number.isFinite(raw.omni_observed_finish_ms)};
+}

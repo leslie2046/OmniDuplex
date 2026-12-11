@@ -1,5 +1,6 @@
 import unittest
-from omniduplex_native.stage_timing import StageTiming
+from types import SimpleNamespace
+from omniduplex_native.stage_timing import StageTiming, llm_token_counts
 
 class StageTimingTest(unittest.TestCase):
     def test_first_output_and_prewarms(self):
@@ -26,3 +27,25 @@ class StageTimingTest(unittest.TestCase):
         a.observe(0,{0:10},10.1,nonempty=True)
         a.snapshot()["0"]["omni_observed_first_ms"]=999
         self.assertAlmostEqual(a.snapshot()["0"]["omni_observed_first_ms"],100)
+
+    def test_cumulative_llm_tokens_and_first_batch(self):
+        t=StageTiming()
+        t.observe(2,{2:10},10.1,nonempty=True)
+        t.observe_llm_tokens(2,10.1,input_tokens=80,output_tokens=2)
+        self.assertNotIn("omni_llm_tps",t.snapshot()["2"])
+        t.observe_llm_tokens(2,10.5,input_tokens=80,output_tokens=22)
+        t.observe_llm_tokens(2,11,input_tokens=80,output_tokens=22)
+        row=t.snapshot()["2"]
+        self.assertEqual(row["omni_llm_input_tokens"],80)
+        self.assertEqual(row["omni_llm_output_tokens"],22)
+        self.assertAlmostEqual(row["omni_llm_tps"],50)
+        self.assertAlmostEqual(row["omni_llm_tpot_ms"],20)
+        self.assertAlmostEqual(row["omni_llm_decode_ms"],400)
+        t.observe_llm_tokens(2,12,input_tokens=80,output_tokens=1)
+        self.assertNotIn("omni_llm_tps",t.snapshot()["2"])
+
+    def test_actual_token_ids(self):
+        item=SimpleNamespace(token_ids=[3],cumulative_token_ids=[1,2,3])
+        inner=SimpleNamespace(prompt_token_ids=[4,5],outputs=[item])
+        self.assertEqual(llm_token_counts(SimpleNamespace(request_output=inner)),(2,3))
+        self.assertEqual(llm_token_counts(SimpleNamespace()),(None,None))

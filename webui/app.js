@@ -10,7 +10,7 @@ import {visionEligible} from "./vision-gate.js?v=2";
 import {ToolLoop} from "./tool-loop.js?v=round3";
 import {FunctionCallCollector} from "./function-calls.js?v=1";
 import {ClientRegistry} from "./client-tools.js?v=proxy2";
-import {mergeStageObservations,pcmDurationMs,combinedWaterfall} from "./performance-metrics.js?v=5";
+import {mergeStageObservations,pcmDurationMs,combinedWaterfall,llmPerformance} from "./performance-metrics.js?v=6";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map(), playbackAck=new Map();
 import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession} from "./backend-adapter.js?v=native30";
@@ -342,7 +342,20 @@ function renderTurnLatency(turn){
      metricRow("音频接收跨度 / 音频时长（非 TTS RTF）： "+(audioMs&&audioSpan!==null&&l.completedAudio&&(l.audioPackets||0)>1?(audioSpan/audioMs).toFixed(3):"—"),"仅完整响应且至少两包时显示，非模型 RTF。"),
      );
    rawDetails.append(rawBody);
-   l.timingBody.replaceChildren(renderCombinedWaterfall(l,turn.typed),rawDetails);
+   const llmRows=[];
+   const metricValue=(v,digits,unit="")=>Number.isFinite(v)?v.toFixed(digits)+unit:"—";
+   for(const [response,metrics] of snapshots){
+     const m=llmPerformance(metrics,l.judge);
+     const label=snapshots.size>1?" · 响应 "+([...snapshots.keys()].indexOf(response)+1):"";
+     const panel=chatNode("section","client-waterfall");
+     panel.append(chatNode("div","wf-heading","LLM 生成性能"+label+(m.complete?"":"（进行中 / 未完成）")),
+       metricRow("TPS： "+metricValue(m.tps,2," tokens/s")+" · TPOT： "+metricValue(m.tpot,2," ms/token"),
+         "服务端 Orchestrator 观测的生成速度；首批之后的 Token 数 / 首末批输出时间差，不含首批等待；包含服务端调度与传输开销。"),
+       metricRow("Input Tokens： "+metricValue(m.input,0)+" · Output Tokens： "+metricValue(m.output,0)+" · Decode Time： "+metricValue(m.decode,0," ms"),
+         "模型实际 Token ID 数量（包括工具语法和特殊 Token）；Decode Time 为首末输出批次间隔。"));
+     llmRows.push(panel);
+   }
+   l.timingBody.replaceChildren(...llmRows,renderCombinedWaterfall(l,turn.typed),rawDetails);
  }
  if(turn.latency.cascade){
    const l=turn.latency, fromEnd=at=>l.speechEndAt!==null&&at!==null&&at>=l.speechEndAt?"≈"+Math.round(at-l.speechEndAt)+" ms":"—";

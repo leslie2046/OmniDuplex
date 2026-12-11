@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {mergeStageObservations,pcmDurationMs,timelinePoints,clientWaterfall,latencyWaterfall,stageWaterfall,combinedWaterfall} from "./performance-metrics.js";
+import {mergeStageObservations,pcmDurationMs,timelinePoints,clientWaterfall,latencyWaterfall,stageWaterfall,combinedWaterfall,llmPerformance} from "./performance-metrics.js";
 test("later TTS reports never overwrite first observed metric",()=>{
  const a=mergeStageObservations({},{"3":{serving_time_to_first_output_ms:500,stage_gen_time_ms:800}});
  const b=mergeStageObservations(a,{"3":{serving_time_to_first_output_ms:5628,stage_gen_time_ms:8944}});
@@ -61,4 +61,14 @@ test("alignment preserves unknowns and refuses multi-response or invalid anchors
  assert.equal(combinedWaterfall({...l,startedAt:120}).aligned,false);
  assert.equal(combinedWaterfall({...l,nativeStageMetrics:new Map([["a",metrics],["b",metrics]])}).aligned,false);
  assert.equal(combinedWaterfall({...l,nativeStageMetrics:new Map([["a",{}]])}).aligned,false);
+});
+
+test("LLM metrics preserve server token counts and missing data",()=>{
+ const raw={omni_llm_input_tokens:80,omni_llm_output_tokens:22,omni_llm_decode_ms:400,omni_llm_tps:50,omni_llm_tpot_ms:20,omni_observed_finish_ms:500};
+ const expected={input:80,output:22,decode:400,tps:50,tpot:20,complete:true};
+ assert.deepEqual(llmPerformance({2:{raw}},true),expected);
+ assert.deepEqual(llmPerformance({1:{raw}},false),expected);
+ assert.deepEqual(llmPerformance({2:{raw}},undefined),expected);
+ assert.equal(llmPerformance({},true).tps,null);
+ assert.equal(llmPerformance({2:{raw:{...raw,omni_llm_token_count_invalid:true}}},true).tps,null);
 });
