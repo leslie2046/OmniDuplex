@@ -1147,7 +1147,7 @@ renderVisionStats();syncVisionControls();
 
 let toolCatalog=[];
 let serverMcpTools=[];
-const toolsEnabled=()=>$('functionEnabled').checked||(nativeCascade()&&$('mcpEnabled').checked);
+function toolsEnabled(){return Boolean($('functionEnabled')?.checked||(nativeCascade()&&$('mcpEnabled')?.checked));}
 const isServerMcpName=name=>serverMcpTools.some(t=>name.startsWith(t.server_label+'__'));
 const registry=new ClientRegistry();
 let manualPending=null;
