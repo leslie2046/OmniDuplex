@@ -98,3 +98,44 @@ class McpRpcTransportTests(unittest.IsolatedAsyncioTestCase):
         ):
             async with mcp_transport({"url":"https://example.com/mcp","headers":{"Authorization":"Bearer example"},"timeout":3}) as streams:
                 self.assertEqual(len(streams), 2)
+
+
+class McpToolRegistrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_registration_accepts_both_sdk_field_styles(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, patch
+        from omniduplex_native.server_mcp import register
+        schema = {"type": "object", "properties": {"city": {"type": "string"}},
+                  "required": ["city"]}
+        for field in ("inputSchema", "input_schema"):
+            with self.subTest(field=field):
+                remote = SimpleNamespace(name="get_weather", description="weather", **{field: schema})
+                payload = {"tools": [
+                    {"type": "function", "name": "local", "parameters": {"type": "object"}},
+                    {"type": "mcp", "server_label": "juhe",
+                     "server_url": "https://example.com/mcp?token=example"}
+                ]}
+                with patch("omniduplex_native.server_mcp.rpc", new=AsyncMock(return_value=[remote])):
+                    normalized, coordinator = await register(payload)
+                self.assertEqual(normalized["tools"][0], payload["tools"][0])
+                self.assertEqual(normalized["tools"][1], {
+                    "type": "function", "name": "juhe__get_weather",
+                    "description": "weather", "parameters": schema})
+                self.assertIn("juhe__get_weather", coordinator.routes)
+                await coordinator.close()
+
+    def test_missing_schema_rejected(self):
+        from types import SimpleNamespace
+        from omniduplex_native.server_mcp import tool_input_schema
+        with self.assertRaisesRegex(ValueError, "invalid input schema"):
+            tool_input_schema(SimpleNamespace(name="invalid"))
+
+    def test_installed_sdk_tool_and_result_models(self):
+        from mcp.types import Tool, CallToolResult
+        from omniduplex_native.server_mcp import tool_input_schema
+        schema = {"type": "object", "properties": {}}
+        tool = Tool.model_validate({"name": "test", "inputSchema": schema})
+        self.assertEqual(tool_input_schema(tool), schema)
+        result = CallToolResult.model_validate({"content": [{"type": "text", "text": "ok"}], "isError": False})
+        import json
+        self.assertEqual(json.loads(result.model_dump_json(by_alias=True, exclude_none=True))["content"][0]["text"], "ok")

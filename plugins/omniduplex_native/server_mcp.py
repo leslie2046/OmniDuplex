@@ -153,6 +153,16 @@ async def rpc(cfg, operation, *args):
         raise McpRpcError(f"{phase}: {detail} ({elapsed} ms)") from None
 
 
+def tool_input_schema(tool):
+    """Normalize MCP v1/v2 Python attributes without changing JSON Schema."""
+    schema = getattr(tool, "input_schema", None)
+    if schema is None:
+        schema = getattr(tool, "inputSchema", None)
+    if not isinstance(schema, dict):
+        raise ValueError("MCP tool has missing or invalid input schema")
+    return schema
+
+
 async def register(payload):
     tools = payload.get("tools")
     if not isinstance(tools, list) or not any(isinstance(t, dict) and t.get("type") == "mcp" for t in tools):
@@ -230,7 +240,7 @@ async def register(payload):
                 raise ValueError("Invalid or duplicate MCP function name")
             routes[name] = (cfg, remote.name)
             definitions.append({"type": "function", "name": name,
-                "description": remote.description or "", "parameters": remote.inputSchema})
+                "description": remote.description or "", "parameters": tool_input_schema(remote)})
     names = [t.get("name") for t in definitions]
     if len(names) != len(set(names)) or len(names) > 32:
         raise ValueError("Duplicate tools or maximum 32 tools exceeded")
