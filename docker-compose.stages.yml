@@ -111,6 +111,22 @@ services:
               device_ids: ["${CODEC_GPU_ID:-${GPU_ID:-0}}"]
               capabilities: [gpu]
     command: ["serve", "Qwen/Qwen3-ASR-1.7B", "--omni", "--deploy-config", "/config/${OMNI_STAGE_PROFILE}.yaml", "--trust-remote-code", "--headless", "--stage-id", "${OMNI_CODEC_STAGE_ID}", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--omni-replica-address", "127.0.0.1", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}"]
+  mcp-relay:
+    image: omniduplex-mcp-relay:1
+    build: ./gateway/mcp_relay
+    restart: unless-stopped
+    labels:
+      io.omniduplex.stage-profile: "${OMNI_STAGE_PROFILE}"
+    ports:
+      - "127.0.0.1:${OMNI_MCP_PORT:-8095}:8095"
+    environment:
+      OMNI_MCP_PROXY_KEY: "${OMNI_MCP_PROXY_KEY:-}"
+      OMNI_MCP_ALLOWED_ORIGINS: "${OMNI_MCP_ALLOWED_ORIGINS:-}"
+      OMNI_MCP_PROXY_ALIASES: "${OMNI_MCP_PROXY_ALIASES:-}"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp"]
   webui:
     image: nginx:1.28-alpine
     network_mode: host
@@ -121,7 +137,8 @@ services:
       WEB_BIND: "${WEB_BIND:-127.0.0.1}"
       WEB_PORT: "${WEB_PORT:-18081}"
       OMNI_PORT: "${OMNI_PORT:-8090}"
-      NGINX_ENVSUBST_FILTER: "^(WEB_BIND|WEB_PORT|OMNI_PORT)$"
+      OMNI_MCP_PORT: "${OMNI_MCP_PORT:-8095}"
+      NGINX_ENVSUBST_FILTER: "^(WEB_BIND|WEB_PORT|OMNI_PORT|OMNI_MCP_PORT)$"
     volumes:
       - ./webui:/usr/share/nginx/html:ro
       - ./deploy/native/nginx-stages.conf.template:/etc/nginx/templates/default.conf.template:ro

@@ -13,9 +13,9 @@ async function readRpc(r,id){
  return await r.json();
 }
 export class McpClient {
- constructor(config){this.url=endpoint(config.url??config.endpoint);this.headers=headers(config.headers);this.id=0;this.protocol="2025-03-26";this.session=null;this.proxy=config.proxy??null;this.relayKey=config.relayKey??"";this.timeout=Math.max(1000,Math.min(120000,Number(config.requestTimeoutMs)||30000));if(this.proxy!==null&&!/^[A-Za-z0-9_-]{1,64}$/.test(this.proxy))throw Error("Invalid MCP proxy alias");}
+ constructor(config){this.url=endpoint(config.url??config.endpoint);this.headers=headers(config.headers);this.id=0;this.protocol="2025-03-26";this.session=null;this.proxy=config.proxy??null;this.relayKey=config.relayKey??"";this.authenticatedRelay=Boolean(config.authenticatedRelay);this.timeout=Math.max(1000,Math.min(120000,Number(config.requestTimeoutMs)||30000));if(this.proxy!==null&&!/^[A-Za-z0-9_-]{1,64}$/.test(this.proxy))throw Error("Invalid MCP proxy alias");}
  requestUrl(value){const target=new URL(value,this.url);if(target.origin!==new URL(this.url).origin||target.username||target.password)throw Error("Unsafe MCP endpoint");return this.proxy&&this.proxy!=="dynamic"?"/mcp-proxy/"+this.proxy+target.pathname+target.search:target.href;}
- request(value,options={}){const target=this.requestUrl(value);if(this.proxy!=="dynamic")return fetch(target,options);if(!this.relayKey)throw Error("请填写 MCP 动态代理访问密钥");return fetch("/mcp-relay",{...options,headers:{"X-Omni-Mcp-Key":this.relayKey,"X-Omni-Mcp-Url":new URL(value,this.url).href,"X-Omni-Mcp-Headers":JSON.stringify(options.headers||{})}});}
+ request(value,options={}){const target=this.requestUrl(value);if(this.proxy!=="dynamic"&&!(this.authenticatedRelay&&this.proxy))return fetch(target,options);if(!this.relayKey)throw Error("请填写 MCP 动态代理访问密钥");return fetch("/mcp-relay",{...options,headers:{"X-Omni-Mcp-Key":this.relayKey,"X-Omni-Mcp-Url":new URL(value,this.url).href,"X-Omni-Mcp-Headers":JSON.stringify(options.headers||{}),...(this.proxy!=="dynamic"?{"X-Omni-Mcp-Alias":this.proxy}:{})}});}
  async rpc(method,params={},signal,notification=false){
    const id=++this.id;const body={jsonrpc:"2.0",method,params,...(notification?{}:{id})};
    const h={...this.headers,"Content-Type":"application/json","Accept":"application/json, text/event-stream","MCP-Protocol-Version":this.protocol};

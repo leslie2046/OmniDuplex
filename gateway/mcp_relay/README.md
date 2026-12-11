@@ -1,0 +1,10 @@
+# Native MCP relay
+Browser still owns MCP protocol and tools. Optional authenticated CPU relay supports Streamable HTTP and legacy SSE. No vLLM changes.
+Set in .env.unified:
+```dotenv
+OMNI_MCP_PROXY_KEY=<random secret>
+OMNI_MCP_ALLOWED_ORIGINS=https://mcp.juhe.cn
+OMNI_MCP_PROXY_ALIASES='{"juhe":"https://mcp.juhe.cn"}'
+```
+Use trusted HTTPS origins only; the administrator trusts their DNS and service endpoints. No redirects, cookies or ambient proxies. Protect WebUI with HTTPS. Alias requests use the same authenticated relay and must also match the origin allowlist. Browser credentials are not stored by relay. Do not commit secrets.
+For existing stage deployment: git pull, then scripts/stages.sh cascade_judge_9b restart mcp-relay and restart webui (via sh). No model restart. Initial CPU image build needs network access to Python image and pip packages. Direct MCP remains available without the relay.

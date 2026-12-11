@@ -58,11 +58,12 @@ case "${1:-}" in
       done
     fi
     compose config --quiet
+    compose build mcp-relay
     compose up -d --no-build --force-recreate
     ;;
   check) compose run --rm --no-deps --entrypoint python omni -m omniduplex_native.check ;;
   verify) compose exec -T omni python - < plugins/omniduplex_native/verify_listen_only.py ;;
-  pull) compose pull ;;
+  pull) compose pull --ignore-buildable ;;
   stop) compose down ;;
   ps) compose ps ;;
   logs) compose logs -f omni ;;

@@ -9,7 +9,7 @@ import { ResponseAudioQueue } from "./response-audio-queue.js?v=2";
 import {visionEligible} from "./vision-gate.js?v=2";
 import {ToolLoop} from "./tool-loop.js?v=round3";
 import {FunctionCallCollector} from "./function-calls.js?v=1";
-import {ClientRegistry} from "./client-tools.js?v=proxy2";
+import {ClientRegistry} from "./client-tools.js?v=proxy3";
 import {mergeStageObservations,pcmDurationMs,combinedWaterfall,llmPerformance} from "./performance-metrics.js?v=7";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map(), playbackAck=new Map();
@@ -1168,14 +1168,14 @@ async function loadToolCatalog(){
    if(Array.isArray(config.servers))config.mcpServers=Object.fromEntries(config.servers.map(x=>[x.id,x]));
    if(!Array.isArray(functions)||!config.mcpServers||typeof config.mcpServers!=="object"||Array.isArray(config.mcpServers))throw Error("Invalid configuration");
    const servers=Object.fromEntries(Object.entries(config.mcpServers).map(([name,cfg])=>[name,{...cfg,proxy:cfg.proxy??($("mcpDynamic").checked?"dynamic":null),relayKey:$("mcpRelayKey").value}]));
-   if(nativeCascade()&&Object.values(servers).some(cfg=>cfg.proxy))throw Error("原生部署当前仅支持浏览器直连 MCP（服务必须允许 CORS）；代理尚未迁移。");
+   if(nativeCascade())for(const cfg of Object.values(servers))if(cfg.proxy)cfg.authenticatedRelay=true;
    const data=await registry.configure(functions,servers,manualTool,AbortSignal.timeout(25000));
    toolCatalog=data.tools;renderToolCatalog();
    $("toolStatus").textContent="已注册 "+toolCatalog.length+" 个工具"+(data.errors.length?"；"+data.errors.join("；"):"");
    return data;
  }catch(e){$("toolStatus").textContent="注册失败："+e.message;throw e;}
 }
-function syncToolControls(){const e=$("toolEnabled");if(!e)return;const active=Boolean(ws);e.disabled=active;$("toolTimeout").disabled=active||!e.checked;for(const id of ["functionConfig","mcpConfig","toolDiscover","toolConcurrency","toolExecutionTimeout","mcpDynamic","mcpRelayKey"])$(id).disabled=active; if(nativeCascade()){$("mcpDynamic").disabled=true;$("mcpRelayKey").disabled=true;}}
+function syncToolControls(){const e=$("toolEnabled");if(!e)return;const active=Boolean(ws);e.disabled=active;$("toolTimeout").disabled=active||!e.checked;for(const id of ["functionConfig","mcpConfig","toolDiscover","toolConcurrency","toolExecutionTimeout","mcpDynamic","mcpRelayKey"])$(id).disabled=active;}
 $("toolEnabled").checked=preference("toolEnabled")!=="false";
 $("toolTimeout").value=preference("toolTimeout")||"";
 for(const id of ["toolConcurrency","toolExecutionTimeout"]){const e=$(id),v=preference(id);if([...e.options].some(o=>o.value===v))e.value=v;e.onchange=()=>preference(id,e.value);}

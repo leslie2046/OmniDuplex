@@ -18,6 +18,14 @@ server {
   }
   location = /health { proxy_pass http://127.0.0.1:${OMNI_PORT}/health; }
   location = /v1/models { proxy_pass http://127.0.0.1:${OMNI_PORT}/v1/models; }
-  location /mcp-relay { return 404; }
+  location = /mcp-relay {
+    proxy_pass http://127.0.0.1:${OMNI_MCP_PORT}/mcp-relay;
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_buffering off;
+    proxy_read_timeout 3600s;
+    client_max_body_size 1m;
+    access_log off;
+  }
   location /mcp-proxy/ { return 404; }
 }

@@ -25,7 +25,7 @@ compose() {
 }
 validate_service() {
   case "$1" in
-    head|asr|llm|talker|code2wav|webui) ;;
+    head|asr|llm|talker|code2wav|webui|mcp-relay) ;;
     judge) [ "$JUDGED" = 1 ] || { echo 'This profile has no judge' >&2; exit 2; } ;;
     *) usage ;;
   esac
@@ -246,6 +246,7 @@ case "${2:-}" in
       start_stage talker "$OMNI_TALKER_STAGE_ID"
       start_stage code2wav "$OMNI_CODEC_STAGE_ID"
     fi
+    compose up -d --build --no-deps mcp-relay
     compose up -d --no-build --no-recreate --no-deps webui
     ;;
   restart)
@@ -257,10 +258,12 @@ case "${2:-}" in
       echo 'Native master owns deployment generation and stage sockets. Restarting head requires a coordinated stop/start; model retention across head restarts is not supported.' >&2
       exit 2
     fi
-    if [ "$service" != webui ] && ! head_running; then
+    if [ "$service" != webui ] && [ "$service" != mcp-relay ] && ! head_running; then
       echo 'Head must be running before restarting a stage.' >&2; exit 2
     fi
-    if [ "$service" = webui ]; then
+    if [ "$service" = mcp-relay ]; then
+      compose up -d --build --no-deps --force-recreate mcp-relay
+    elif [ "$service" = webui ]; then
       compose up -d --no-build --no-deps --force-recreate webui
     else
       restart_worker "$service"
@@ -268,7 +271,7 @@ case "${2:-}" in
     ;;
   pull)
     check_profile
-    if [ -n "${3:-}" ]; then validate_service "$3"; compose pull "$3"; else compose pull; fi
+    if [ -n "${3:-}" ]; then validate_service "$3"; compose pull "$3"; else compose pull --ignore-buildable; fi
     ;;
   stop) maintenance_lock; check_profile; check_native_mode; compose down ;;
   ps) check_profile; compose ps -a ;;

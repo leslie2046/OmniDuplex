@@ -321,3 +321,7 @@ sh scripts/aura-v2.sh logs
 
 ### Server input idle timeout
 Native WebSocket sessions close with reason `audio_idle_timeout` after 60 seconds without a nonempty audio append or user text input. Silence PCM counts as input; control traffic does not. Active responses may finish, with at most 120 additional seconds of grace. Configure `OMNI_AUDIO_IDLE_TIMEOUT_S` in `.env.unified` (0 disables the extra guard; upstream timeouts remain). The normal upstream close path owns cancellation and resource release. This is a transport read-loop guard, not a replacement for engine lease reaping.
+
+### Native MCP relay
+
+原生部署支持独立 CPU MCP Relay（动态代理与认证静态别名）。配置与更新见 [MCP Relay](gateway/mcp_relay/README.md)。
