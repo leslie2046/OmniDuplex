@@ -39,7 +39,37 @@ def patch_raw_terminal():
     path.write_text(source)
 
 
+def patch_codec():
+    targets = (
+        ("vllm_omni.model_executor.stage_input_processors.qwen3_tts",
+         "    transfer_manager.code_prompt_token_ids[request_id].append(frame.detach().to(torch.long).reshape(-1).contiguous())",
+         """    # OmniDuplex codec frame observation
+    from omniduplex_native.codec_timing import record
+    record(request_id, "frame")"""),
+        ("vllm_omni.distributed.omni_connectors.model_runner.omni_connector_payload_transport",
+         "                payload_consumable = self._payload_is_consumable(payload_data)",
+         """                # OmniDuplex codec receive observation
+                if self._payload_value_has_content(new_ids):
+                    from omniduplex_native.codec_timing import record
+                    record(external_req_id, "recv")"""),
+    )
+    for module, anchor, hook in targets:
+        spec = importlib.util.find_spec(module)
+        if spec is None or spec.origin is None:
+            raise RuntimeError("Cannot locate " + module)
+        path = Path(spec.origin)
+        source = path.read_text()
+        if hook in source:
+            continue
+        if source.count(anchor) != 1:
+            raise RuntimeError("Unsupported codec timing anchor: " + module)
+        source = source.replace(anchor, anchor + "\n" + hook)
+        compile(source, str(path), "exec")
+        path.write_text(source)
+
+
 def patch():
+    patch_codec()
     patch_raw_terminal()
     spec = importlib.util.find_spec("vllm_omni.engine.duplex_orchestrator")
     if spec is None or spec.origin is None:

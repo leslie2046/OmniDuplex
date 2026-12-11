@@ -76,6 +76,34 @@ class StageTiming:
             row["omni_llm_tps"] = count * 1000 / duration
             row["omni_llm_tpot_ms"] = duration / count
 
+    def codec_snapshot(self, rid, talker, codec):
+        from omniduplex_native.codec_timing import read
+        result = self.snapshot()
+        if self.origin is None:
+            return result
+        # Same-host perf_counter is shared by the native worker processes.
+        # Reject stale data or observations outside this request's lifetime.
+        now = __import__("time").perf_counter()
+        for stage, kind in ((talker, "frame"), (codec, "recv")):
+            row = result.get(str(stage))
+            if row is None:
+                continue
+            times = read(rid, kind)
+            if times is None:
+                continue
+            first, last = times
+            if not self.origin <= first <= last <= now:
+                continue
+            a, b = (first-self.origin)*1000, (last-self.origin)*1000
+            if kind == "frame":
+                if a < row.get("omni_observed_submit_ms", 0):
+                    continue
+                row["omni_codec_first_ms"] = a
+                row["omni_codec_last_ms"] = b
+            else:
+                row["omni_codec_recv_ms"] = a
+        return result
+
     def snapshot(self):
         return {key: dict(row) for key, row in self.stages.items()}
 

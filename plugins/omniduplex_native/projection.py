@@ -77,7 +77,7 @@ class CascadeDataPlane(DuplexDataPlane):
 
         def event(**fields):
             return {"data_plane_request_id": rid, "model_turn_id": turn,
-                    "stage_metrics": state.timing.snapshot(), **fields}
+                    "stage_metrics": state.timing.codec_snapshot(rid, self.llm + 1, self.codec), **fields}
 
         decision = get_duplex_output_decision(output)
         meta = getattr(decision, "metadata", {}) or {}

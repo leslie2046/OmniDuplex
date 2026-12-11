@@ -84,12 +84,16 @@ export function stageWaterfall(metrics,judge){
  const rows=ids.map(id=>{
    const raw=metrics[id]?.raw||{};
    const value=k=>Number.isFinite(raw[k])&&raw[k]>=0?raw[k]:null;
-   const submit=value("omni_observed_submit_ms"),firstRaw=value("omni_observed_first_ms"),last=value("omni_observed_last_ms"),finish=value("omni_observed_finish_ms");
+   const talker=judge!==undefined&&kinds[Number(id)]==="audio";
+   const codec=judge!==undefined&&kinds[Number(id)]==="receive";
+   const submit=codec?value("omni_codec_recv_ms"):value("omni_observed_submit_ms");
+   const firstRaw=talker?value("omni_codec_first_ms"):value("omni_observed_first_ms");
+   const last=talker?value("omni_codec_last_ms"):value("omni_observed_last_ms"),finish=value("omni_observed_finish_ms");
    const first=submit!==null&&firstRaw!==null&&firstRaw>=submit?firstRaw:null;
    const valid=first!==null;
    const complete=submit!==null&&finish!==null&&finish>=submit&&(!valid||finish>=first);
    const end=complete?finish:valid&&last!==null&&last>=first?last:null;
-   return {name:judge===undefined?"Stage "+id:names[Number(id)]||"Stage "+id,kind:judge===undefined?"wait":kinds[Number(id)]||"wait",outputKind:raw.omni_observed_output_kind,submit,first,last,finish,start:valid||complete?submit:null,end,observedEnd:end!==null,complete};
+   return {name:judge===undefined?"Stage "+id:names[Number(id)]||"Stage "+id,kind:judge===undefined?"wait":kinds[Number(id)]||"wait",outputKind:talker?"codec_frame":codec?"codec_receive":raw.omni_observed_output_kind,submit,first,last,finish,start:valid||complete?submit:null,end,observedEnd:end!==null,complete};
  });
  return {rows,...waterfallScale(rows.flatMap(r=>[r.start,r.first,r.end]))};
 }

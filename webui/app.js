@@ -10,7 +10,7 @@ import {visionEligible} from "./vision-gate.js?v=2";
 import {ToolLoop} from "./tool-loop.js?v=round3";
 import {FunctionCallCollector} from "./function-calls.js?v=1";
 import {ClientRegistry} from "./client-tools.js?v=proxy3";
-import {mergeStageObservations,pcmDurationMs,combinedWaterfall,llmPerformance} from "./performance-metrics.js?v=7";
+import {mergeStageObservations,pcmDurationMs,combinedWaterfall,llmPerformance} from "./performance-metrics.js?v=8";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map(), playbackAck=new Map();
 import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession} from "./backend-adapter.js?v=native30";
@@ -253,9 +253,14 @@ function metricRow(text,help){
 }
 function renderCombinedWaterfall(l,typed){
  const chart=combinedWaterfall(l,typed);
+ const fullScale=chart.scale;
+ const shortScale=Math.max(2000,Math.ceil(Math.max(0,...chart.latency.rows.map(r=>r.end??0))/500)*500);
+ if(!l.waterfallFull){chart.scale=Math.min(fullScale,shortScale);chart.step=chart.scale/4;}
  const panel=chatNode("section","client-waterfall wf-combined");
  const body=chatNode("div","wf-scroll");const grid=chatNode("div","wf-grid");
- panel.append(chatNode("div","wf-heading","性能瀑布图"),chatNode("div","wf-caption",chart.aligned?"统一零点："+chart.latency.originLabel+" · ASR 完成事件估算对齐（含网络误差）":"统一毫秒刻度 · 缺少可靠对齐锚点，服务端与客户端使用独立零点"),body);body.append(grid);
+ const heading=chatNode("div","wf-heading","性能瀑布图");
+ const toggle=chatNode("button","wf-zoom",l.waterfallFull?"首包视图":"完整视图");toggle.type="button";toggle.onclick=()=>{l.waterfallFull=!l.waterfallFull;panel.replaceWith(renderCombinedWaterfall(l,typed));};heading.append(toggle);
+ panel.append(heading,chatNode("div","wf-caption",chart.aligned?"统一零点："+chart.latency.originLabel+" · ASR 完成事件估算对齐（含网络误差）":"统一毫秒刻度 · 缺少可靠对齐锚点，服务端与客户端使用独立零点"),body);body.append(grid);
  const axis=chatNode("div","wf-row wf-axis");
  const ticks=chatNode("div","wf-ticks");
  for(let i=0;i<=4;i++)ticks.append(chatNode("span","",String(i*chart.step)));
@@ -276,12 +281,12 @@ function renderCombinedWaterfall(l,typed){
      const bar=(from,to,cls)=>{
        if(!Number.isFinite(from)||!Number.isFinite(to)||to<from)return;
        const b=chatNode("span","wf-bar wf-"+r.kind+" "+cls);
-       b.style.left=from/chart.scale*100+"%";b.style.width=(to-from)/chart.scale*100+"%";track.append(b);
+       if(from>=chart.scale)return; b.style.left=from/chart.scale*100+"%";b.style.width=(Math.min(to,chart.scale)-from)/chart.scale*100+"%";track.append(b);
      };
      if(showFirst&&Number.isFinite(r.start)&&Number.isFinite(r.first)){
        bar(r.start,r.first,"wf-before-first");
        if(known)bar(r.first,r.end,"");
-       const point=chatNode("span","wf-first-point");point.style.left=r.first/chart.scale*100+"%";track.append(point);
+       const point=chatNode("span","wf-first-point");point.style.left=r.first/chart.scale*100+"%";if(r.first<=chart.scale)track.append(point);
      }else if(known)bar(r.start,r.end,"");
      else track.append(chatNode("span","wf-missing","未采集"));
      row.append(chatNode("span","wf-label",r.name),track,chatNode("span","wf-value",stage&&r.kind==="judge"?"":fmt(first)),chatNode("span","wf-value",value));grid.append(row);
@@ -343,15 +348,16 @@ function renderTurnLatency(turn){
        const judge=name==="Response Judge";
        const row=chatNode("tr","");
        const cell=v=>Number.isFinite(v)?String(Math.round(v)):"—";
-       const values=[name,cell(raw.omni_observed_submit_ms),judge?"":cell(raw.omni_observed_first_ms),cell(raw.omni_observed_last_ms),cell(raw.omni_observed_finish_ms),judge?"":cell(m.firstObservedMs),cell(m.latestGenMs)];
+       const talker=name==="TTS Talker",codec=name==="Code2Wav";
+       const values=[name,cell(codec?raw.omni_codec_recv_ms:raw.omni_observed_submit_ms),judge?"":cell(talker?raw.omni_codec_first_ms:raw.omni_observed_first_ms),cell(talker?raw.omni_codec_last_ms:raw.omni_observed_last_ms),cell(raw.omni_observed_finish_ms),judge?"":cell(m.firstObservedMs),cell(m.latestGenMs)];
        for(const v of values)row.append(chatNode("td","",v));
-       if(raw.omni_observed_output_kind==="upstream_nonempty")row.title="Talker 首末输出使用官方非空模型输出判定，不等同于有效 Codec 帧。";
+       if(talker)row.title="首末输出为有效 Codec 帧观测；上游首输出为原始统计。";
        tbody.append(row);
      }
      table.append(tbody);wrap.append(table);rawBody.append(wrap);
    }
    if(!snapshots.size)rawBody.append(metricRow("暂无服务端指标"));
-   else rawBody.append(chatNode("div","wf-caption","单位 ms；提交 / 首末输出 / 完成为请求轴时间，上游为原始统计。缺失不推算。Talker 首末输出为官方非空输出观测，非 Codec 首末帧。"));
+   else rawBody.append(chatNode("div","wf-caption","单位 ms；提交 / 首末输出 / 完成为请求轴时间，上游为原始统计。缺失不推算。Talker 首末输出为有效 Codec 帧观测；Code2Wav 提交列为首个 Codec 接收时间。"));
    rawDetails.append(rawBody);
    const llmRows=[];
    const metricValue=(v,digits,unit="")=>Number.isFinite(v)?v.toFixed(digits)+unit:"—";
