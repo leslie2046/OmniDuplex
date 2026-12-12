@@ -1,11 +1,16 @@
 import asyncio
 import base64
 import json
+import os
 import unittest
+from contextlib import ExitStack
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
+import yaml
+from vllm_omni.config.omni_config import VllmOmniConfig
 from vllm_omni.engine.duplex.session.model_channel import ModelChannel
-from omniduplex_native.api_profile import REQUEST_KEY
+from omniduplex_native.api_profile import REQUEST_KEY, prepare_profile
 from omniduplex_native.bridge import asr2llm, judge_transcript
 from omniduplex_native.text import clean_asr, render_prompt, speech_prefix
 from omniduplex_native.pcm import CommitBuffer
@@ -25,6 +30,23 @@ class IndependentCascadeTests(unittest.TestCase):
         plugin.configure_pipeline(pipeline)
         self.assertEqual(plugin.input_stage_id({"type": "conversation"}), roles.index("llm"))
         self.assertEqual(plugin.input_stage_id({"audio": "AAAAAA=="}), 0)
+
+    def test_judge_profiles_resolve_with_structured_config(self):
+        deploy_dir = Path(__file__).resolve().parents[1] / "deploy" / "native"
+        pipeline = build_pipeline()
+        for profile in ("cascade_judge_9b", "cascade_judge_api"):
+            with self.subTest(profile=profile), ExitStack() as stack:
+                path = deploy_dir / f"{profile}.yaml"
+                argv = ["serve", "--deploy-config", str(path), "--stage-id", "none"]
+                stack.enter_context(patch.dict(os.environ))
+                prepared = prepare_profile(yaml.safe_load(path.read_text()), argv)
+                if prepared is not None:
+                    stack.enter_context(prepared)
+                resolved = VllmOmniConfig.from_pipeline_config(pipeline, deploy_config_path=argv[2])
+                stage = resolved.stage_by_id(1).model_config
+                self.assertEqual(stage.model, "Qwen/Qwen3.5-4B")
+                self.assertEqual(stage.model_arch, "Qwen3_5ForConditionalGeneration")
+                self.assertEqual(stage.limit_mm_per_prompt, {"image": 0, "video": 0})
 
     def test_pcm_rollback(self):
         buf = CommitBuffer()
