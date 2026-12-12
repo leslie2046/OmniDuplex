@@ -1,4 +1,4 @@
-// Browser-owned registry. Optional same-origin MCP relay bypasses browser CORS.
+// Browser-owned registry.
 const validName=n=>typeof n==="string"&&/^[A-Za-z0-9_-]{1,64}$/.test(n);
 function endpoint(value){const u=new URL(value);if(!["https:","http:"].includes(u.protocol)||u.username||u.password)throw Error("Invalid HTTP endpoint");return u.href;}
 function headers(value){if(value===undefined)return {};if(!value||typeof value!=="object"||Array.isArray(value)||Object.values(value).some(v=>typeof v!=="string"))throw Error("headers must be string values");return value;}
@@ -19,18 +19,12 @@ export class McpClient {
    this.id=0;
    this.protocol="2025-03-26";
    this.session=null;
-   this.proxy=config.proxy??null;
-   this.relayKey=config.relayKey??"";
    this.timeout=Math.max(1000,Math.min(120000,Number(config.requestTimeoutMs)||30000));
-   if(this.proxy!==null&&!validName(this.proxy))throw Error("Invalid MCP proxy alias");
-   if(this.proxy&&this.proxy!=="dynamic"&&!config.authenticatedRelay)throw Error("静态 MCP 代理已移除，请改用直连或动态 Relay");
  }
  requestUrl(value){const target=new URL(value,this.url);if(target.origin!==new URL(this.url).origin||target.username||target.password)throw Error("Unsafe MCP endpoint");return target.href;}
  request(value,options={}){
    const target=this.requestUrl(value);
-   if(!this.proxy)return fetch(target,options);
-   if(!this.relayKey)throw Error("请填写 MCP 动态代理访问密钥");
-   return fetch("/mcp-relay",{...options,headers:{"X-Omni-Mcp-Key":this.relayKey,"X-Omni-Mcp-Url":target,"X-Omni-Mcp-Headers":JSON.stringify(options.headers||{}),...(this.proxy!=="dynamic"?{"X-Omni-Mcp-Alias":this.proxy}:{})}});
+   return fetch(target,options);
  }
  async rpc(method,params={},signal,notification=false){
    const id=++this.id;const body={jsonrpc:"2.0",method,params,...(notification?{}:{id})};
@@ -135,7 +129,7 @@ export class ClientRegistry {
  async configure(functions,servers,manual,signal){
    await this.close();const errors=[];
    for(const entry of functions){try{const spec=entry.function||entry;const tool={type:"function",name:spec.name,description:spec.description||"",parameters:spec.parameters};const cfg=entry.execution||{type:"manual"};if(cfg.type==="manual")this.add(tool,(args,s)=>manual(tool.name,args,s));else if(cfg.type==="local"&&cfg.handler==="current_datetime"){this.add(tool,(args)=>currentDatetime(args));}else if(cfg.type==="http"){const url=endpoint(cfg.url),h=headers(cfg.headers);this.add(tool,async(args,s)=>{const r=await fetch(url,{method:"POST",headers:{...h,"Content-Type":"application/json"},body:JSON.stringify(args),signal:s,credentials:"omit",redirect:"error"});if(!r.ok)throw Error("HTTP "+r.status);return (await r.text()).slice(0,12000);});}else throw Error("execution must be manual, http, or a supported local handler");}catch(e){errors.push(e.message);}}
-   for(const [name,cfg] of Object.entries(servers)){let client;try{if(!validName(name))throw Error("Invalid MCP server ID");if(!cfg||typeof cfg!=="object"||Array.isArray(cfg))throw Error("MCP server config must be an object");if(cfg.enabled===false)continue;if(cfg.transport&&!["streamable-http","sse"].includes(cfg.transport))throw Error("Unsupported MCP transport");const allow=cfg.allowedTools??cfg.allowTools;const deny=cfg.disabledTools??[];if(!Array.isArray(allow)||!Array.isArray(deny)||[...allow,...deny].some(x=>typeof x!=="string"))throw Error("Set allowedTools (or allowTools) explicitly; [] allows all");client=cfg.transport==="sse"?new SseMcpClient(cfg):new McpClient(cfg);this.clients.push(client);await client.init(signal);const tools=await client.tools(signal);for(const t of tools.filter(t=>(!allow.length||allow.includes(t.name))&&!deny.includes(t.name))){const alias=((cfg.toolNamePrefix??("mcp_"+name+"_"))+t.name).replace(/[^A-Za-z0-9_-]/g,"_").slice(0,64);this.add({type:"function",name:alias,description:t.description||t.name,parameters:t.inputSchema},async(args,s)=>{const result=await client.rpc("tools/call",{name:t.name,arguments:args},s);return JSON.stringify({ok:!result.isError,text:(result.content||[]).filter(x=>x.type==="text").map(x=>x.text).join("\n"),structured:result.structuredContent}).slice(0,12000);},"mcp");}}catch(e){if(client){await client.close();this.clients=this.clients.filter(c=>c!==client);}errors.push(name+": "+(e instanceof TypeError?"Network request failed (check CORS, TLS, DNS, proxy alias or connectivity)":e.message));}}
+   for(const [name,cfg] of Object.entries(servers)){let client;try{if(!validName(name))throw Error("Invalid MCP server ID");if(!cfg||typeof cfg!=="object"||Array.isArray(cfg))throw Error("MCP server config must be an object");if(cfg.enabled===false)continue;if(cfg.transport&&!["streamable-http","sse"].includes(cfg.transport))throw Error("Unsupported MCP transport");const allow=cfg.allowedTools??cfg.allowTools;const deny=cfg.disabledTools??[];if(!Array.isArray(allow)||!Array.isArray(deny)||[...allow,...deny].some(x=>typeof x!=="string"))throw Error("Set allowedTools (or allowTools) explicitly; [] allows all");client=cfg.transport==="sse"?new SseMcpClient(cfg):new McpClient(cfg);this.clients.push(client);await client.init(signal);const tools=await client.tools(signal);for(const t of tools.filter(t=>(!allow.length||allow.includes(t.name))&&!deny.includes(t.name))){const alias=((cfg.toolNamePrefix??("mcp_"+name+"_"))+t.name).replace(/[^A-Za-z0-9_-]/g,"_").slice(0,64);this.add({type:"function",name:alias,description:t.description||t.name,parameters:t.inputSchema},async(args,s)=>{const result=await client.rpc("tools/call",{name:t.name,arguments:args},s);return JSON.stringify({ok:!result.isError,text:(result.content||[]).filter(x=>x.type==="text").map(x=>x.text).join("\n"),structured:result.structuredContent}).slice(0,12000);},"mcp");}}catch(e){if(client){await client.close();this.clients=this.clients.filter(c=>c!==client);}errors.push(name+": "+(e instanceof TypeError?"Network request failed (check CORS, TLS, DNS or connectivity)":e.message));}}
    return {tools:[...this.routes.values()].map(x=>x.spec),errors};
  }
  async run(name,args,signal){const route=this.routes.get(name);if(!route)throw Error("Tool not registered");return await route.run(args,signal);}

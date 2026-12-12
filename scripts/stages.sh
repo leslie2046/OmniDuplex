@@ -33,7 +33,7 @@ compose() {
 }
 validate_service() {
   case "$1" in
-    head|asr|judge|llm|talker|code2wav|webui|mcp-relay) ;;
+    head|asr|judge|llm|talker|code2wav|webui) ;;
     llm-api) [ "$API_LLM" = 1 ] || { echo 'The llm-api worker requires cascade_judge_api.' >&2; exit 2; } ;;
     *) usage ;;
   esac
@@ -304,12 +304,10 @@ case "${2:-}" in
       echo 'Native master owns deployment generation and stage sockets. Restarting head requires a coordinated stop/start; model retention across head restarts is not supported.' >&2
       exit 2
     fi
-    if [ "$service" != webui ] && [ "$service" != mcp-relay ] && ! head_running; then
+    if [ "$service" != webui ] && ! head_running; then
       echo 'Head must be running before restarting a stage.' >&2; exit 2
     fi
-    if [ "$service" = mcp-relay ]; then
-      compose up -d --build --no-deps --force-recreate mcp-relay
-    elif [ "$service" = webui ]; then
+    if [ "$service" = webui ]; then
       compose up -d --no-build --no-deps --force-recreate webui
     elif [ "$service" = llm-api ]; then
       compose up -d --no-build --no-deps --force-recreate llm-api

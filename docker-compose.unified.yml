@@ -48,25 +48,6 @@ services:
       retries: 10
       start_period: 1200s
     stop_grace_period: 120s
-  mcp-relay:
-    profiles: ["legacy-mcp-relay"]
-    image: omniduplex-mcp-relay:1
-    build:
-      context: ./gateway/mcp_relay
-      args:
-        MCP_PIP_INDEX_URL: "${MCP_PIP_INDEX_URL:-https://mirrors.cloud.tencent.com/pypi/simple}"
-        MCP_PIP_TIMEOUT: "${MCP_PIP_TIMEOUT:-120}"
-        MCP_PIP_RETRIES: "${MCP_PIP_RETRIES:-10}"
-    restart: unless-stopped
-    environment:
-      OMNI_MCP_PROXY_KEY: "${OMNI_MCP_PROXY_KEY:-}"
-      OMNI_MCP_ALLOWED_ORIGINS: "${OMNI_MCP_ALLOWED_ORIGINS:-}"
-      OMNI_MCP_PROXY_ALIASES: "${OMNI_MCP_PROXY_ALIASES:-}"
-      OMNI_MCP_JUHE_TOKEN: "${OMNI_MCP_JUHE_TOKEN:-}"
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    read_only: true
-    tmpfs: ["/tmp"]
   webui:
     image: nginx:1.28-alpine
     restart: unless-stopped

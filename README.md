@@ -48,7 +48,7 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 | 5 | 原生 Smart Turn | 待验证 | 原生 Semantic VAD 灵敏度、语音打断与 listen_only 播放期间聆听；通过最小兼容补丁解耦自动轮次检测与打断，GPU 验收待完成。 |
 | 6 | TTS 音色与提示词 | 待验证 | WebUI 和会话字段支持 CustomVoice 发音人、语言、风格指令，重新连接后应用，真实模型验收待完成。 |
 | 7 | LLM 系统提示词 | 待验证 | 会话 instructions、原生 Chat Template 及业务上下文。 |
-| 8 | Tools / MCP | 待验证 | 浏览器工具注册、发现与执行、独立 MCP Relay；超时、取消、凭据隔离等边界待验收。 |
+| 8 | Tools / MCP | 待验证 | 浏览器执行 Function，Head 发现并执行 MCP 工具；超时、取消、凭据隔离等边界待验收。 |
 | 9 | 模型与推理参数 | 开发中 | 部署模型、显存预算、LLM Tokenizer、Temperature、Max Tokens、Top P、Top K。 |
 | 10 | 多轮上下文 | 开发中 | Token 预算、完整轮次裁剪、系统提示词、原生协议历史注入与业务上下文辅助接口（不在 WebUI 展示）、会话重置和当前工具事务；已修正 native5 的采样参数索引异常。 |
 | 11 | 多模态控制 | 待验证 | 文本轮次、无需麦克风的文本输入、文本/音频/组合输出选择。 |
@@ -407,16 +407,12 @@ sh scripts/aura-v2.sh logs
 ### Server input idle timeout
 Native WebSocket sessions close with reason `audio_idle_timeout` after 60 seconds without a nonempty audio append or user text input. Silence PCM counts as input; control traffic does not. Active responses may finish, with at most 120 additional seconds of grace. Configure `OMNI_AUDIO_IDLE_TIMEOUT_S` in `.env.unified` (0 disables the extra guard; upstream timeouts remain). The normal upstream close path owns cancellation and resource release. This is a transport read-loop guard, not a replacement for engine lease reaping.
 
-### Native MCP relay
-
-原生部署支持独立 CPU MCP Relay（动态代理与认证静态别名）。配置与更新见 [MCP Relay](gateway/mcp_relay/README.md)。
-
 ### 多会话并发验收（第一阶段）
 
 三个 Cascade profile 默认 `duplex_session.max_sessions: 4`，所有 Stage 的 `max_num_seqs: 1` 保持不变。修改会话容量须协调重启整个 Pipeline；不需要重新构建镜像。先停止独立实验 ASR sidecar（如正在运行）。使用 `python3 scripts/native-bench.py --concurrency 4 --rounds 3 --output bench-text.json` 验证并发准入和独立文本轮次（随机编号探针），再使用 `python3 scripts/native-bench.py --concurrency 4 --rounds 3 --wav test.wav --output bench-audio.json` 验证音频链路。脚本采用原生 Realtime 显式 commit，不测 Smart Turn；TTFA 为首音频包到达，不是实际播放。编号匹配失败可能由模型指令遵循造成，不能单独证明串扰；相同 WAV 的测试也不能证明音频隔离。当前尚未验证并发 GPU 实测、打断、播放 ACK、Stage 排队及显存峰值。不要将 4 路准入配置等同于 4 路实时生成能力。
 
 ### Native Server-side MCP（第一版，待集成验收）
 
-默认 Cascade WebUI 使用服务端 MCP：Head 内官方 MCP Python SDK 执行 Streamable HTTP；不再默认启动 Relay。客户端可直接指定任意 HTTP(S) MCP URL、query token、headers 或 authorization（Bearer token），无需配置服务端环境变量。旧管理员别名仍可作为兼容回退。客户端首次 session.update 的 tools 可混合 `{type:"mcp",server_label:"juhe",server_url:"https://mcp.juhe.cn/mcp?token=YOUR_TOKEN",allowed_tools:[],require_approval:"never",timeout_ms:3000}` 和标准 function；服务端展开 MCP 工具定义，使用原生 function_call_output 准入及 response.create 续接，客户端继续执行自己的 Function。客户端指定地址由 Head 直接访问，包括内网地址；此模式仅适用于可信客户端和受控网络，不能直接暴露给不可信用户。凭据不进入模型工具定义。暂不支持审批和 SSE。MCP 注册必须在首次连接，修改需要重连。每次调用独立 SDK 会话，支持超时与取消，不保证外部副作用回滚。WebUI 保留 execution=client 的旧模式；Relay 为可选 profile。构建需要基础镜像已有 MCP SDK。需重建后端镜像并重启 Pipeline，尚未验证真实 GPU、混合批次与 ACK 续答。
+默认 Cascade WebUI 使用服务端 MCP：Head 内官方 MCP Python SDK 执行 Streamable HTTP。客户端可直接指定任意 HTTP(S) MCP URL、query token、headers 或 authorization（Bearer token），无需配置服务端环境变量。旧管理员别名仍可作为兼容回退。客户端首次 session.update 的 tools 可混合 `{type:"mcp",server_label:"juhe",server_url:"https://mcp.juhe.cn/mcp?token=YOUR_TOKEN",allowed_tools:[],require_approval:"never",timeout_ms:3000}` 和标准 function；服务端展开 MCP 工具定义，使用原生 function_call_output 准入及 response.create 续接，客户端继续执行自己的 Function。客户端指定地址由 Head 直接访问，包括内网地址；此模式仅适用于可信客户端和受控网络，不能直接暴露给不可信用户。凭据不进入模型工具定义。暂不支持审批和 SSE。MCP 注册必须在首次连接，修改需要重连。每次调用独立 SDK 会话，支持超时与取消，不保证外部副作用回滚。构建需要基础镜像已有 MCP SDK。需重建后端镜像并重启 Pipeline，尚未验证真实 GPU、混合批次与 ACK 续答。
 
-WebUI 工具设置已拆分为 Function Calling 与 MCP 独立开关（Function 默认开启，MCP 默认关闭）。MCP 仅在 Native Cascade 模式可用，WebUI 不再执行 MCP 或展示代理设置；连接前的检查按钮只验证 JSON 和客户端 Function，MCP 实际发现发生于首次 session.update。旧版后端的 MCP 浏览器注册入口不再提供。
+WebUI 工具设置已拆分为 Function Calling 与 MCP 独立开关（Function 默认开启，MCP 默认关闭）。MCP 仅在 Native Cascade 模式可用，WebUI 不再执行 MCP ；连接前的检查按钮只验证 JSON 和客户端 Function，MCP 实际发现发生于首次 session.update。旧版后端的 MCP 浏览器注册入口不再提供。

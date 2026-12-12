@@ -33,14 +33,3 @@ Existing chat TTFT/TTFA use ASR completion as baseline; current gateway sends
 transcription after judge decision, so browser figures exclude judge time.
 No GPU qualification yet; L20 budgets are starting points, start with one
 session. No guarantee of adequate VRAM alongside existing router services.
-
-## Dynamic MCP relay
-
-The Pipecat gateway relays MCP GET, POST and DELETE requests to administrator-approved HTTPS origins. To enable it, configure `.env.pipecat` and recreate the gateway.
-
-```ini
-PIPECAT_MCP_PROXY_KEY=<random secret>
-PIPECAT_MCP_ALLOWED_ORIGINS=https://mcp.juhe.cn
-```
-
-The shared WebUI Nginx forwards `/mcp-relay` to the gateway. Compatible browser clients send `"proxy":"dynamic"` in the server configuration and supply the relay key. The client sends the target URL and MCP headers with each request. The gateway validates HTTPS certificates and rejects redirects.
