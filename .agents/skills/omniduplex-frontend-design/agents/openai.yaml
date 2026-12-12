@@ -1,0 +1,4 @@
+interface:
+  display_name: "OmniDuplex 前端设计"
+  short_description: "设计和评审 OmniDuplex 控制台的双主题页面与组件"
+  default_prompt: "使用 $omniduplex-frontend-design 按项目视觉规范设计控制台页面，检查明暗主题和移动端布局。"
