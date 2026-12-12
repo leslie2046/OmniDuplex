@@ -241,6 +241,14 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         if type(max_rounds) is not int or not 1 <= max_rounds <= 5:
             raise DuplexRuntimeConfigError("Invalid cascade_max_tool_rounds")
         updated["max_tool_rounds"] = max_rounds
+        if "cascade_history_turns" in extra:
+            history_turns = extra["cascade_history_turns"]
+            if history_turns is None:
+                updated.pop("cascade_history_turns", None)
+            elif type(history_turns) is int and 0 <= history_turns <= 1000:
+                updated["cascade_history_turns"] = history_turns
+            else:
+                raise DuplexRuntimeConfigError("Invalid cascade_history_turns")
         if "realtime_tools" in extra:
             raw = extra["realtime_tools"] or []
             if raw and not self.data_plane.parser_name:
@@ -285,6 +293,8 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         info = {"instructions": runtime_config["instructions"], "cascade_history": history,
                 "cascade_prompt_budget": budget,
                 "cascade_tools": tools, **{key: runtime_config[key] for key in TTS_KEYS}}
+        if "cascade_history_turns" in runtime_config:
+            info["cascade_history_turns"] = runtime_config["cascade_history_turns"]
         input_source_id = None
         if audio or (self.streaming_asr and payload.get("_streaming_asr_text")):
             input_source_id = session_config.get("conversation_user_source_ids", {}).get(payload.get("realtime_item_id"))
@@ -314,7 +324,8 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             if api_stage_enabled(self.llm):
                 prompt = api_prompt(info, history, exchanges)
             else:
-                prompt = {"prompt": native_prompt(self.llm_tokenizer, info["instructions"], history, tools, exchanges, budget=budget),
+                prompt = {"prompt": native_prompt(self.llm_tokenizer, info["instructions"], history, tools, exchanges,
+                                                  budget=budget, history_turns=info.get("cascade_history_turns")),
                           "additional_information": info}
         prompt["_cascade_exchanges"] = exchanges
         return DuplexAppendPlan(prompt=prompt)

@@ -76,7 +76,7 @@ def api_prompt(info, history, exchanges=()):
     context limit is authoritative. Drop only complete old user-led turns.
     """
     from omniduplex_native.prompt import complete_turns
-    turns = complete_turns(history)
+    turns = complete_turns(history, info.get("cascade_history_turns"))
     if not turns:
         raise ValueError("No user turn to send to API LLM")
     tools = info.get("cascade_tools", [])

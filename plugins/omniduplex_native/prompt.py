@@ -10,17 +10,18 @@ def load_tokenizer(model, revision=None, trust_remote_code=False):
     from transformers import AutoTokenizer
     return AutoTokenizer.from_pretrained(model, revision=revision, trust_remote_code=trust_remote_code)
 
-def complete_turns(history):
+def complete_turns(history, history_turns=None):
     turns = []
     for msg in history:
         if msg["role"] == "user":
             turns.append([msg])
         elif turns:
             turns[-1].append(msg)
-    return turns
+    # The last user-led group is the current turn.
+    return turns if history_turns is None else turns[-(history_turns + 1):]
 
-def native_prompt(tokenizer, system, history, tools, exchanges=(), *, budget, thinking=False):
-    turns = complete_turns(history)
+def native_prompt(tokenizer, system, history, tools, exchanges=(), *, budget, thinking=False, history_turns=None):
+    turns = complete_turns(history, history_turns)
     if not turns:
         raise ValueError("No user turn to render")
     suffix = []
