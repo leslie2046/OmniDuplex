@@ -25,53 +25,75 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 - **模型模块化**：ASR、Judge、LLM、TTS 独立配置，使用模型原生 Chat Template 和 Tool Parser。
 - **统一部署**：一个后端镜像、多套 Pipeline 配置、一个 WebUI；缺失的通用能力优先考虑向上游贡献。
 
-## 功能完成进度（2026-12-11）
+## 功能状态（2026-12-12）
 
-完成度为工程估计，并非测试覆盖率。100% 表示当前功能范围已实现且实际使用确认；低于 100% 表示仍有集成、兼容性或验收工作。
+状态以实际开发及验收为准，不使用估算完成度百分比。
 
-| ID | 功能 | 完成度 | 实现进度 |
-| --- | --- | ---: | --- |
-| 0 | 原生全级联架构 | 95% | 普通/带 Judge 的 Cascade；9B 单容器及 Headless 分容器已运行，故障恢复待验证。 |
-| 1 | 标准 Realtime 协议 | 90% | 原生 WebSocket 会话、音频、对话、响应及工具事件基础接入。 |
-| 2 | Streaming TTS | 100% | 增量分句、PartialStageForward、Talker 队列更新；默认开启，实际部署已确认可用。 |
-| 4 | 打断与回复策略 | 80% | 可选原生 Response Judge、有限历史上下文、Overlap 和取消基础实现。 |
-| 5 | 原生 Smart Turn | 80% | 原生 Semantic VAD 灵敏度、语音打断与 listen_only 播放期间聆听；通过最小兼容补丁解耦自动轮次检测与打断，GPU 验收待完成。 |
-| 6 | TTS 音色与提示词 | 85% | WebUI 和会话字段支持 CustomVoice 发音人、语言、风格指令，空闲时可申请原生会话热更新，真实模型验收待完成。 |
-| 7 | LLM 系统提示词 | 85% | 会话 instructions、原生 Chat Template、空闲热更新请求及业务上下文。 |
-| 8 | Tools / MCP | 80% | 浏览器工具注册、发现与执行、独立 MCP Relay；超时、取消、凭据隔离等边界待验收。 |
-| 9 | 模型与推理参数 | 85% | 部署模型、显存预算、LLM Tokenizer、Temperature、Max Tokens、Top P、Top K。 |
-| 10 | 多轮上下文 | 85% | Token 预算、完整轮次裁剪、系统提示词、原生协议历史注入与业务上下文辅助接口（不在 WebUI 展示）、会话重置和当前工具事务；已修正 native5 的采样参数索引异常。 |
-| 11 | 多模态控制 | 80% | 文本轮次、无需麦克风的文本输入、文本/音频/组合输出选择及原生热更新请求。 |
-| 14 | 流式播放与打断 | 80% | Codec DELTA 投影、按响应排序的音频队列；Native Cascade 已接入自适应首播/欠载缓冲，取消或异常响应丢弃残留音频。浏览器实测待完成。 |
-| 15 | Function Calling / ReAct | 100% | 官方 Qwen3 JSON / Qwen3.5 XML Tool Parser、多步工具续接，实际部署已确认可用。 |
-| 16 | Stage 独立部署 | 85% | Headless Stage 分容器已运行；独立重启与重注册待验证。 |
-| 17 | Stage 性能指标与瀑布图 | 85% | 已实现 Stage 级耗时观测；指标精度与覆盖范围待完善。 |
-| 18 | 服务端空闲连接超时 | 90% | 60 秒无有效输入自动关闭，支持配置；资源释放与稳定性待验证。 |
-| 19 | 多会话并发 | 50% | Cascade 配置开放 4 路会话，各 Stage 仍为 1；新增独立并发测试脚本，待 GPU 验收。 |
-| 3 | Streaming ASR | 50% | 独立 Realtime ASR 已验证增量输出并修复重复识别；短窗口准确率不理想，正式 Cascade 集成冻结。 |
+| 状态 | 定义 |
+| --- | --- |
+| 待开发 | 尚未开始开发 |
+| 开发中 | 已开始开发，但约定功能范围尚未实现完整 |
+| 待验证 | 约定功能已实现，等待实际环境功能验收 |
+| 已完成 | 开发完成，且对应功能在实际环境验证通过 |
+| 已冻结 | 暂停开发，等待上游支持或技术方案调整 |
 
-## Roadmap — 待开发功能
+代码提交、PR 合并、镜像构建或单元测试通过均不能单独作为“已完成”的依据。实际验收通过后才更新状态；若仍有未实现的功能，维持“开发中”，或拆分为独立任务。
 
-仅列出尚未完成的能力和验收工作。保留原编号；部分实现的项目可能同时出现在两个章节。
-
-| ID | 功能 | 剩余工作与验收标准 | 优先级 |
+| ID | 功能 | 状态 | 实现与验收情况 |
 | --- | --- | --- | --- |
-| 0 | 原生全级联 | 回归验证独立 Stage、单 Stage 重注册、跨 Master 重启的权重保留，确认运行路径无 AURA 专用依赖。 | P0 |
-| 1 | 标准 Realtime | 使用 WebUI 和独立客户端验证标准会话、错误、取消及响应事件。 | P0 |
-| 3 | Streaming ASR | 用户说话期间增量识别，通过原生事件输出 partial/final，处理修订，每轮只提交一次最终转写；不能以提交后整段识别冒充流式 ASR。 | 冻结 |
-| 4 | 打断与回复策略 | 验证真实打断、旁人说话、静默、继续说话、拒绝回复及过期音频隔离。 | P1 |
-| 5 | Smart Turn | 验证自然停顿、未完句、自然结束及与 Judge 的协同。 | P1 |
-| 6 | TTS 参数 | 按模型能力校验音色、语言和指令，验证会话热更新。 | P2 |
-| 7 | LLM 提示词 | 验证会话内更新、跨轮保留及后续回复生效。 | P2 |
-| 8 | Tools / MCP | 验证 MCP 调用、超时、取消、CORS 与凭据隔离；FC/ReAct 已完成。 | P2 |
-| 9 | 模型可插拔 | 通用模型架构、模板与 Parser 解析；验证模型切换、量化和采样参数；思考内容不得进入播报。 | P0 |
-| 10 | 上下文与会话管理 | 验证客户端历史/业务上下文注入与会话重置；完整工具历史、按实际播放修正打断后的回复。 | P1 |
-| 11 | 多模态 | 验证原生能力协商、仅音频输出和会话内模态更新；图像/视频需对应模型支持。 | P2 |
-| 14 | 音频连续播放 | 验证有序播放、自适应缓冲、欠载恢复、按 response ID 取消及 AEC 协同；浏览器真实播放无断裂/重复/过期音频。 | P1 |
-| 16 | Stage 独立部署 | 验证独立重启、故障恢复及其他 Stage 不受影响。 | P0 |
-| 17 | 性能指标 | 完善排队、推理、传输、首包和实际播放时间的区分。 | P1 |
-| 18 | 会话超时 | 验证资源释放及长时间稳定性。 | P1 |
-| 19 | 多会话并发 | 验证会话隔离、并发吞吐、显存及延迟分位。 | P0 |
+| 0 | 原生全级联架构 | 开发中 | 普通/带 Judge 的 Cascade；9B 单容器及 Headless 分容器已运行，故障恢复待验证。 |
+| 1 | 标准 Realtime 协议 | 待验证 | 原生 WebSocket 会话、音频、对话、响应及工具事件基础接入。 |
+| 2 | Streaming TTS | 已完成 | 增量分句、PartialStageForward、Talker 队列更新；默认开启，实际部署已确认可用。 |
+| 4 | 打断与回复策略 | 待验证 | 可选原生 Response Judge、有限历史上下文、Overlap 和取消基础实现。 |
+| 5 | 原生 Smart Turn | 待验证 | 原生 Semantic VAD 灵敏度、语音打断与 listen_only 播放期间聆听；通过最小兼容补丁解耦自动轮次检测与打断，GPU 验收待完成。 |
+| 6 | TTS 音色与提示词 | 待验证 | WebUI 和会话字段支持 CustomVoice 发音人、语言、风格指令，空闲时可申请原生会话热更新，真实模型验收待完成。 |
+| 7 | LLM 系统提示词 | 待验证 | 会话 instructions、原生 Chat Template、空闲热更新请求及业务上下文。 |
+| 8 | Tools / MCP | 待验证 | 浏览器工具注册、发现与执行、独立 MCP Relay；超时、取消、凭据隔离等边界待验收。 |
+| 9 | 模型与推理参数 | 开发中 | 部署模型、显存预算、LLM Tokenizer、Temperature、Max Tokens、Top P、Top K。 |
+| 10 | 多轮上下文 | 开发中 | Token 预算、完整轮次裁剪、系统提示词、原生协议历史注入与业务上下文辅助接口（不在 WebUI 展示）、会话重置和当前工具事务；已修正 native5 的采样参数索引异常。 |
+| 11 | 多模态控制 | 待验证 | 文本轮次、无需麦克风的文本输入、文本/音频/组合输出选择及原生热更新请求。 |
+| 14 | 流式播放与打断 | 待验证 | Codec DELTA 投影、按响应排序的音频队列；Native Cascade 已接入自适应首播/欠载缓冲，取消或异常响应丢弃残留音频。浏览器实测待完成。 |
+| 15 | Function Calling / ReAct | 已完成 | 官方 Qwen3 JSON / Qwen3.5 XML Tool Parser、多步工具续接，实际部署已确认可用。 |
+| 16 | Stage 独立部署 | 待验证 | Headless Stage 分容器已运行；独立重启与重注册待验证。 |
+| 17 | Stage 性能指标与瀑布图 | 开发中 | 已实现 Stage 级耗时观测；指标精度与覆盖范围待完善。 |
+| 18 | 服务端空闲连接超时 | 待验证 | 60 秒无有效输入自动关闭，支持配置；资源释放与稳定性待验证。 |
+| 19 | 多会话并发 | 开发中 | Cascade 配置开放 4 路会话，各 Stage 仍为 1；新增独立并发测试脚本，待 GPU 验收。 |
+| 3 | Streaming ASR | 已冻结 | 独立 Realtime ASR 已验证增量输出并修复重复识别；短窗口准确率不理想，正式 Cascade 集成冻结。 |
+| 20 | OpenTelemetry 基础采集与导出 | 待验证 | PR #3 已合并；Head 侧 OTLP/HTTP Metrics、Traces、Stage Span、MCP 耗时与结果分类、延迟分桶及 SDK 回归测试已实现，待 Docker 构建与真实 Collector 验收。详见 [部署指南](docs/OPENTELEMETRY.md)。 |
+| 21 | MCP 与 Request Trace 关联 | 待开发 | MCP Span 当前独立，尚未贯通请求上下文。 |
+| 22 | 客户端真实 TTFT / TTFA | 待开发 | Head 侧已有代理指标，尚未采集客户端接收时钟。 |
+| 23 | 会话与模型运行遥测 | 待开发 | 会话建立/关闭/取消/并发、TPS/TPOT 聚合、GPU 显存及 Stage 状态。 |
+| 24 | Collector 独立部署 | 待开发 | 尚无独立监控 Compose。 |
+| 25 | Grafana Dashboard | 待开发 | 尚无预置监控面板。 |
+
+## Roadmap — 待开发与待验证任务
+
+仅列出尚未完成的能力和验收工作。保留原编号；状态与上表一致，优先级不代表完成状态。
+
+| ID | 功能 | 状态 | 剩余工作与验收标准 | 优先级 |
+| --- | --- | --- | --- | --- |
+| 0 | 原生全级联 | 开发中 | 回归验证独立 Stage、单 Stage 重注册、跨 Master 重启的权重保留，确认运行路径无 AURA 专用依赖。 | P0 |
+| 1 | 标准 Realtime | 待验证 | 使用 WebUI 和独立客户端验证标准会话、错误、取消及响应事件。 | P0 |
+| 3 | Streaming ASR | 已冻结 | 用户说话期间增量识别，通过原生事件输出 partial/final，处理修订，每轮只提交一次最终转写；不能以提交后整段识别冒充流式 ASR。 | — |
+| 4 | 打断与回复策略 | 待验证 | 验证真实打断、旁人说话、静默、继续说话、拒绝回复及过期音频隔离。 | P1 |
+| 5 | Smart Turn | 待验证 | 验证自然停顿、未完句、自然结束及与 Judge 的协同。 | P1 |
+| 6 | TTS 参数 | 待验证 | 按模型能力校验音色、语言和指令，验证会话热更新。 | P2 |
+| 7 | LLM 提示词 | 待验证 | 验证会话内更新、跨轮保留及后续回复生效。 | P2 |
+| 8 | Tools / MCP | 待验证 | 验证 MCP 调用、超时、取消、CORS 与凭据隔离；FC/ReAct 已完成。 | P2 |
+| 9 | 模型可插拔 | 开发中 | 通用模型架构、模板与 Parser 解析；验证模型切换、量化和采样参数；思考内容不得进入播报。 | P0 |
+| 10 | 上下文与会话管理 | 开发中 | 验证客户端历史/业务上下文注入与会话重置；完整工具历史、按实际播放修正打断后的回复。 | P1 |
+| 11 | 多模态 | 待验证 | 验证原生能力协商、仅音频输出和会话内模态更新；图像/视频需对应模型支持。 | P2 |
+| 14 | 音频连续播放 | 待验证 | 验证有序播放、自适应缓冲、欠载恢复、按 response ID 取消及 AEC 协同；浏览器真实播放无断裂/重复/过期音频。 | P1 |
+| 16 | Stage 独立部署 | 待验证 | 验证独立重启、故障恢复及其他 Stage 不受影响。 | P0 |
+| 17 | 性能指标 | 开发中 | 完善排队、推理、传输、首包和实际播放时间的区分。 | P1 |
+| 18 | 会话超时 | 待验证 | 验证资源释放及长时间稳定性。 | P1 |
+| 19 | 多会话并发 | 开发中 | 验证会话隔离、并发吞吐、显存及延迟分位。 | P0 |
+| 20 | OpenTelemetry 基础采集与导出 | 待验证 | Docker 构建回归测试通过，真实 Collector 收到 Metrics 和 Traces，验证 Stage 时间、采样及隐私。 | P1 |
+| 21 | MCP 与 Request Trace 关联 | 待开发 | 同一请求下关联 MCP 调用与续接链路，验证并发隔离。 | P1 |
+| 22 | 客户端真实 TTFT / TTFA | 待开发 | 区分客户端接收首文本、首音频包与实际首播时间。 | P1 |
+| 23 | 会话与模型运行遥测 | 待开发 | 增加会话生命周期与并发指标、TPS/TPOT 聚合、GPU 显存及 Stage 状态监控。 | P1 |
+| 24 | Collector 独立部署 | 待开发 | 提供独立 Compose 和 OTLP 接收/导出配置。 | P1 |
+| 25 | Grafana Dashboard | 待开发 | 提供延迟、吞吐、错误、并发及 Trace 查询预置面板。 | P2 |
 
 P0：架构与协议基础；P1：实时交互；P2：客户端配置与扩展。
 
@@ -116,13 +138,13 @@ Gateway / Head / MCP Executor --> OpenTelemetry --> Observability backends
 
 ### 分期交付（全部待开发）
 
-| 阶段 | 优先级 | 交付范围 | 验收要点 |
-| --- | --- | --- | --- |
-| Platform P0 · 控制台底座 | P0 | 独立 Admin Web + Admin API、PostgreSQL/Alembic、通用环境变量 OIDC、用户会话、RBAC、用户列表/启停、审计日志 | 可使用替换的标准 OIDC IdP 登录；未授权账号不可访问；配置修改不重启模型 |
-| Platform P1 · API Gateway | P0 | API Key 创建/吊销/轮换/Scope、Gateway WSS 代理、权限缓存与限流、短期客户端凭证、应用/服务账户预留 | Realtime 客户端仅连 Gateway；无效/越权 Key 被拒绝，已建立的音频会话行为可回归验证 |
-| Platform P2 · MCP Registry | P0 | MCP Server CRUD、工具发现/测试、凭证加密、Private/Organization/Global、Key→Server→Tool ACL、独立 Executor | 不同用户/Key 隔离；未授权工具即使由 LLM 生成也不能执行；吊销立即生效 |
-| Platform P3 · Observability | P1 | OTLP Metrics + Traces、会话与 Key 维度统计、请求/延迟分位、Trace 瀑布图、MCP 调用/错误可视化 | 指标与 Trace 可关联；区分服务端观测时间和客户端 TTFT/TTFA，敏感内容不进入遥测 |
-| Platform P4 · 运营与可靠性 | P2 | 模型/Stage 状态、配额、告警、审计检索、备份恢复、权限缓存失效、发布/回滚 | 管理端单独发布不影响 GPU 模型；故障、撤销权限及回滚有集成测试 |
+| 阶段 | 状态 | 优先级 | 交付范围 | 验收要点 |
+| --- | --- | --- | --- | --- |
+| Platform P0 · 控制台底座 | 待开发 | P0 | 独立 Admin Web + Admin API、PostgreSQL/Alembic、通用环境变量 OIDC、用户会话、RBAC、用户列表/启停、审计日志 | 可使用替换的标准 OIDC IdP 登录；未授权账号不可访问；配置修改不重启模型 |
+| Platform P1 · API Gateway | 待开发 | P0 | API Key 创建/吊销/轮换/Scope、Gateway WSS 代理、权限缓存与限流、短期客户端凭证、应用/服务账户预留 | Realtime 客户端仅连 Gateway；无效/越权 Key 被拒绝，已建立的音频会话行为可回归验证 |
+| Platform P2 · MCP Registry | 待开发 | P0 | MCP Server CRUD、工具发现/测试、凭证加密、Private/Organization/Global、Key→Server→Tool ACL、独立 Executor | 不同用户/Key 隔离；未授权工具即使由 LLM 生成也不能执行；吊销立即生效 |
+| Platform P3 · Observability | 待开发 | P1 | OTLP Metrics + Traces、会话与 Key 维度统计、请求/延迟分位、Trace 瀑布图、MCP 调用/错误可视化 | 指标与 Trace 可关联；区分服务端观测时间和客户端 TTFT/TTFA，敏感内容不进入遥测 |
+| Platform P4 · 运营与可靠性 | 待开发 | P2 | 模型/Stage 状态、配额、告警、审计检索、备份恢复、权限缓存失效、发布/回滚 | 管理端单独发布不影响 GPU 模型；故障、撤销权限及回滚有集成测试 |
 
 **建议新增目录（尚未创建）**：`admin-web/`、`services/admin-api/`、`services/api-gateway/`、`services/mcp-executor/`、`migrations/`、`deploy/platform/`，以及独立的 `docker-compose.platform.yml`。保持现有 `webui/` 为 Realtime 客户端、现有 `docker-compose.stages.yml` 为推理部署。管理后台前后端及 Gateway 应可独立构建、升级与回退。
 
