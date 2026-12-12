@@ -105,11 +105,11 @@ P0 = architecture and protocol foundation; P1 = real-time interaction; P2 = clie
 
 ### Architecture and ownership
 
-- **Admin Console frontend:** a standalone web application for overview dashboards, users/roles, API Keys, MCP Servers, model/session health, Metrics/Traces visualization and audit logs.
-- **Admin API backend:** a separate service providing OIDC SSO, local identities/RBAC, API Key lifecycle, MCP registration/sharing, policy, audit history and observability queries.
+- **Admin Console frontend:** a standalone React + TypeScript + Vite + Ant Design application ([design in Chinese](docs/CONSOLE.md)) for overview dashboards, users/roles, API Keys, MCP Servers, model/session health, Metrics/Traces visualization and audit logs.
+- **Admin API backend:** a separate FastAPI service providing OIDC SSO, local identities/RBAC, API Key lifecycle, MCP registration/sharing, policy, audit history and observability queries.
 - **API Gateway:** the **only required endpoint for Realtime WebUI, Kwano/robots and SDK clients** (HTTPS/WSS). Authenticates API Keys or short-lived session tokens, checks quota/scope/policies, applies rate limits, and proxies the existing standard Realtime WebSocket protocol. Clients do not connect directly to Admin API, PostgreSQL or MCP Servers.
 - **Data Plane:** keep the native vLLM-Omni Head and independent ASR/Judge/LLM/Talker/Code2Wav stages. An isolated MCP Executor handles authorized server-side tools. Admin/Gateway deployment must not force GPU model restarts.
-- **Persistence and monitoring:** PostgreSQL is authoritative for users, organizations, Keys, MCPs, grants and audits; Redis is optional for cache/rate limiting. OpenTelemetry exports OTLP **Metrics and Traces** to Collector/Prometheus/Tempo/Jaeger/Grafana, with native Console visualizations for the common dashboards and trace waterfalls.
+- **Persistence and monitoring:** PostgreSQL is authoritative for users, Keys, MCPs, grants and audits; Redis is optional for cache/rate limiting. OpenTelemetry exports OTLP **Metrics and Traces** to Collector/Prometheus/Tempo/Jaeger/Grafana, with native Console visualizations for the common dashboards and trace waterfalls.
 
 ```text
 OIDC IdP (GitLab / Keycloak / Authentik / compliant OIDC provider)
@@ -132,9 +132,9 @@ Gateway / Head / MCP Executor --> OpenTelemetry --> monitoring backends
 ### Identity and resource permissions
 
 - **Generic, environment-configured OIDC — not GitHub-specific OAuth login.** Configure `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_REDIRECT_URI`, scopes and claim mapping from environment variables. Use Discovery, Authorization Code + PKCE, issuer/audience/signature/state/nonce validation and secure browser sessions. Support standard providers such as GitLab, Keycloak and Authentik. Store external identity by unique **(issuer, sub)**; never key identities by mutable username or email. Do not create a local password login path.
-- **Local users/roles/organizations:** invitation/allowlist by default; Super Admin, Admin, Developer, Viewer roles; reserve `organizations` and `organization_members` for later multi-tenancy (one default organization suffices initially). OIDC authenticates; platform RBAC and ACL authorize.
-- **API Keys:** create, rotate, revoke, expire, set scopes/quotas and inspect usage. Reveal secret once, then store only a prefix and a secure hash. A Key is a restricted calling principal, not inherited administrator access; reserve service accounts for production robots. Browser clients use short-lived Gateway-issued credentials.
-- **MCP Registry:** user-/organization-owned servers, Streamable HTTP connection tests, tool/schema discovery, health/disable controls, encrypted server-side credentials and tool allowlists. Visibility defaults to **Private**, with explicit Organization or admin-managed Global sharing.
+- **Access:** single instance with two local roles, `admin` and `user`. OIDC authenticates identities. Administrators approve new users and manage access. Personal resources belong to individual users.
+- **API Keys:** create, rotate, revoke, expire, set scopes/quotas and inspect usage. Reveal secret once, then store only a prefix and a secure hash. A Key is a restricted calling principal, not inherited administrator access. Browser clients use short-lived Gateway-issued credentials.
+- **MCP Registry:** user-owned servers, Streamable HTTP connection tests, tool/schema discovery, health/disable controls, encrypted server-side credentials and tool allowlists. Visibility defaults to **Private**, with admin-managed Global services.
 - **Defense in depth:** a call requires an active Key, `mcp:invoke` scope, MCP server grant and tool grant. Enforce the **Key → Server → Tool** ACL at MCP Executor execution time, including when the model emits a tool name not exposed in discovery. Registration does not grant every Key automatic access. Restrict MCP outbound network access to prevent SSRF; avoid forwarding arbitrary client-supplied MCP URLs directly to Head.
 - **Client simplicity:** Realtime clients only need Gateway URL, credentials and the standard Realtime protocol. Authorized server-side MCP discovery and execution remain transparent; separately authorized client-side Function tools may coexist.
 
@@ -143,8 +143,8 @@ Gateway / Head / MCP Executor --> OpenTelemetry --> monitoring backends
 | Phase | Status | Priority | Deliverables | Acceptance criteria |
 | --- | --- | --- | --- | --- |
 | Platform P0 · Foundation | Pending development | P0 | Standalone Admin Web/API, PostgreSQL/Alembic, generic OIDC config, sessions, RBAC, user management, audit events | Works with interchangeable compliant OIDC IdPs; unauthorized logins denied; no model restart for Admin changes |
-| Platform P1 · API Gateway | Pending development | P0 | Key issuance/revocation/rotation, scoped WSS proxy, cached authorization, quotas and rate limits, short-lived browser credentials, service-account-ready schema | Realtime clients use only Gateway; invalid/unauthorized Keys rejected; regression-test active audio sessions |
-| Platform P2 · MCP Registry | Pending development | P0 | Server CRUD, discovery/tests, credential encryption, Private/Organization/Global policy, Key→Server→Tool grants, isolated Executor | Cross-user and cross-Key isolation; unauthorized generated tool calls refused; revocation effective |
+| Platform P1 · API Gateway | Pending development | P0 | Key issuance/revocation/rotation, scoped WSS proxy, cached authorization, quotas and rate limits, short-lived browser credentials | Realtime clients use only Gateway; invalid/unauthorized Keys rejected; regression-test active audio sessions |
+| Platform P2 · MCP Registry | Pending development | P0 | Server CRUD, discovery/tests, credential encryption, Private/Global policy, Key→Server→Tool grants, isolated Executor | Cross-user and cross-Key isolation; unauthorized generated tool calls refused; revocation effective |
 | Platform P3 · Observability | Pending development | P1 | OTLP Metrics/Traces, per-session/Key usage, latency percentiles, trace waterfalls, MCP call/error monitoring | Trace/metrics correlation; server-observed versus browser TTFT/TTFA clearly distinguished; no sensitive telemetry |
 | Platform P4 · Operations | Pending development | P2 | Model/stage health, quotas, alerts, audit search, backup/restore, policy cache invalidation, releases/rollback | Admin-only deployment does not restart GPU models; revocation, failure and rollback integration tests |
 

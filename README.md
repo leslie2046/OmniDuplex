@@ -105,11 +105,11 @@ P0：架构与协议基础；P1：实时交互；P2：客户端配置与扩展�
 
 ### 目标与服务边界
 
-- **Admin Console（前端）**：独立 Web 管理控制台，提供总览、用户与角色管理、API Keys、MCP Servers、模型/会话状态、Metrics/Traces 可视化及审计日志。
-- **Admin API（后端）**：独立服务，负责 OIDC SSO 回调、用户/角色、API Key 生命周期、MCP 注册/共享授权、系统配置、审计及观测数据查询。
+- **Admin Console（前端）**：基于 React + TypeScript + Vite + Ant Design 的独立控制台（[功能设计](docs/CONSOLE.md)），提供总览、用户与角色管理、API Keys、MCP Servers、模型/会话状态、Metrics/Traces 可视化及审计日志。
+- **Admin API（后端）**：独立 FastAPI 服务，负责 OIDC SSO 回调、用户/角色、API Key 生命周期、MCP 注册/共享授权、系统配置、审计及观测数据查询。
 - **API Gateway（客户端统一入口）**：现有 Realtime WebUI、Kwano/机器人和第三方 SDK 只连接 Gateway（HTTPS/WSS）；由 Gateway 校验 Key/短期令牌、执行权限/额度/限流，并转发标准 Realtime 协议和 WebSocket 流，不要求客户端直接访问 Admin API、数据库或 MCP Server。
 - **Data Plane（保持解耦）**：继续使用原生 vLLM-Omni Head、ASR、Judge、LLM、Talker、Code2Wav Stage；MCP Executor 独立执行平台已授权的服务端工具。控制台或 Gateway 更新不应重启 GPU 模型容器。
-- **存储与可观测性**：PostgreSQL 为用户、组织、Keys、MCP、授权及审计的权威存储；Redis 可选用于缓存/限流；OpenTelemetry OTLP Metrics + Traces 接 Collector、Prometheus/Tempo/Jaeger、Grafana，并在 Console 内展示常见指标和链路瀑布图。
+- **存储与可观测性**：PostgreSQL 为用户、Keys、MCP、授权及审计的权威存储；Redis 可选用于缓存/限流；OpenTelemetry OTLP Metrics + Traces 接 Collector、Prometheus/Tempo/Jaeger、Grafana，并在 Console 内展示常见指标和链路瀑布图。
 
 ```text
 OIDC IdP (GitLab / Keycloak / Authentik / any compliant OIDC)
@@ -132,9 +132,9 @@ Gateway / Head / MCP Executor --> OpenTelemetry --> Observability backends
 ### 身份、API Key 与 MCP 权限
 
 - **通用 OIDC，不绑定 GitHub 登录**：以 `OIDC_ISSUER_URL`、`OIDC_CLIENT_ID`、`OIDC_CLIENT_SECRET`、`OIDC_REDIRECT_URI`、Scopes/Claims 等环境变量配置符合标准的 IdP；优先支持 GitLab、Keycloak、Authentik 等。通过 OIDC Discovery + Authorization Code Flow + PKCE 登录，严格校验 issuer/audience/签名/state/nonce；Admin Web 使用安全 Cookie Session，不自建密码认证。外部身份以 **(issuer, sub)** 唯一绑定用户，不以邮箱或用户名作为唯一身份。
-- **用户和组织**：默认管理员邀请或白名单准入；角色可设 Super Admin、Admin、Developer、Viewer；预留 `organizations` / `organization_members`，第一版可仅用默认组织。OIDC 负责身份认证，本地 RBAC/ACL 负责授权。
-- **API Keys**：管理端创建、按需授权、设置有效期/额度、轮换、吊销和查看调用统计；原文仅显示一次，数据库只持久化可检索前缀和安全哈希；Key 的 Scope 与对应资源授权必须同时成立。机器人/服务账户作为独立调用主体预留，避免生产 Key 隐含管理员身份；浏览器不长期保存生产 Key，使用 Gateway 签发的短期凭证。
-- **MCP Registry**：用户或组织注册、管理 MCP Server（连接测试、Streamable HTTP、工具发现/Schema、健康检查、启停、工具白名单）；MCP 默认为 **Private**，可显式授权为 Organization 或管理员管理的 Global。注册不意味着用户所有 Key 自动获得全部工具权限。
+- **账号与权限**：单实例，仅管理员（`admin`）和普通用户（`user`）两种角色。OIDC 验证身份，管理员审批新用户，平台按角色和资源归属授权。
+- **API Keys**：管理端创建、按需授权、设置有效期/额度、轮换、吊销和查看调用统计；原文仅显示一次，数据库只持久化可检索前缀和安全哈希；Key 的 Scope 与对应资源授权必须同时成立。Key 不继承管理员权限；浏览器不长期保存生产 Key，使用 Gateway 签发的短期凭证。
+- **MCP Registry**：用户注册、管理 MCP Server（连接测试、Streamable HTTP、工具发现/Schema、健康检查、启停、工具白名单）；MCP 默认为 **Private**，另由管理员维护全局共享服务（Global）。注册不意味着用户所有 Key 自动获得全部工具权限。
 - **授权规则**：仅当 Key 有效、具备 `mcp:invoke` Scope、MCP ACL 允许且 Tool ACL 允许时才可调用；支持 **Key → MCP Server → Tool** 授权与撤销，服务端 MCP Executor 在每次执行时重新校验。敏感凭证服务端加密存储，禁止将不可信 MCP URL 直接透传给 Head；必须进行 SSRF/出站网络隔离。
 - **协议**：客户端继续使用标准 Realtime WebSocket 接口；工具发现和服务端执行对客户端透明，不再要求客户端自己维护 MCP Server 地址或执行 MCP 请求。客户端本地 Function Tools 可以作为独立、明确授权的兼容机制保留。
 
@@ -143,8 +143,8 @@ Gateway / Head / MCP Executor --> OpenTelemetry --> Observability backends
 | 阶段 | 状态 | 优先级 | 交付范围 | 验收要点 |
 | --- | --- | --- | --- | --- |
 | Platform P0 · 控制台底座 | 待开发 | P0 | 独立 Admin Web + Admin API、PostgreSQL/Alembic、通用环境变量 OIDC、用户会话、RBAC、用户列表/启停、审计日志 | 可使用替换的标准 OIDC IdP 登录；未授权账号不可访问；配置修改不重启模型 |
-| Platform P1 · API Gateway | 待开发 | P0 | API Key 创建/吊销/轮换/Scope、Gateway WSS 代理、权限缓存与限流、短期客户端凭证、应用/服务账户预留 | Realtime 客户端仅连 Gateway；无效/越权 Key 被拒绝，已建立的音频会话行为可回归验证 |
-| Platform P2 · MCP Registry | 待开发 | P0 | MCP Server CRUD、工具发现/测试、凭证加密、Private/Organization/Global、Key→Server→Tool ACL、独立 Executor | 不同用户/Key 隔离；未授权工具即使由 LLM 生成也不能执行；吊销立即生效 |
+| Platform P1 · API Gateway | 待开发 | P0 | API Key 创建/吊销/轮换/Scope、Gateway WSS 代理、权限缓存与限流、短期客户端凭证 | Realtime 客户端仅连 Gateway；无效/越权 Key 被拒绝，已建立的音频会话行为可回归验证 |
+| Platform P2 · MCP Registry | 待开发 | P0 | MCP Server CRUD、工具发现/测试、凭证加密、Private/Global、Key→Server→Tool ACL、独立 Executor | 不同用户/Key 隔离；未授权工具即使由 LLM 生成也不能执行；吊销立即生效 |
 | Platform P3 · Observability | 待开发 | P1 | OTLP Metrics + Traces、会话与 Key 维度统计、请求/延迟分位、Trace 瀑布图、MCP 调用/错误可视化 | 指标与 Trace 可关联；区分服务端观测时间和客户端 TTFT/TTFA，敏感内容不进入遥测 |
 | Platform P4 · 运营与可靠性 | 待开发 | P2 | 模型/Stage 状态、配额、告警、审计检索、备份恢复、权限缓存失效、发布/回滚 | 管理端单独发布不影响 GPU 模型；故障、撤销权限及回滚有集成测试 |
 
