@@ -12,6 +12,7 @@ def main():
     assert [s.model_stage for s in stages] == ["asr", "response_judge", "llm", "qwen3_tts", "code2wav"]
     assert [s.stage_id for s in stages] == list(range(len(stages)))
     assert [s.input_sources for s in stages] == [()] + [(i,) for i in range(len(stages)-1)]
+    assert stages[1].model_arch == "Qwen3_5ForConditionalGeneration"
     assert stages[2].model_arch == "Qwen3ForCausalLM"
     assert all("aura" not in str(s).lower() for s in stages)
     register()

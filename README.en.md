@@ -257,9 +257,9 @@ Stop the active profile before switching on the same GPU. Choose one profile:
 
 | Profile | Architecture |
 | --- | --- |
-| `cascade_judge_9b` | Local ASR + 4B FP8 Response Judge + Qwen3.5-9B BF16 + TTS |
+| `cascade_judge_9b` | Local ASR + Qwen3.5-4B Response Judge + Qwen3.5-9B BF16 + TTS |
 
-Use `cascade_judge_9b` for the local LLM or `cascade_judge_api` in the distributed deployment for a remote LLM. Both profiles use `Qwen/Qwen3-4B-Instruct-2507-FP8` for single-token `YES` or `NO` decisions. Restart the full pipeline when upgrading the Judge so the head and judge load the new configuration together. If the model is missing from the shared Hugging Face cache, prefix the first start command with `HF_HUB_OFFLINE=0` to allow downloads.
+Use `cascade_judge_9b` for the local LLM or `cascade_judge_api` in the distributed deployment for a remote LLM. Both profiles use `Qwen/Qwen3.5-4B` for single-token `YES` or `NO` decisions. Restart the full pipeline when upgrading the Judge so the head and judge load the new configuration together. If the model is missing from the shared Hugging Face cache, prefix the first start command with `HF_HUB_OFFLINE=0` to allow downloads.
 
 To migrate a running headless deployment that uses `cascade` or `cascade_judge`, stop the old profile with the previous script before upgrading and starting `cascade_judge_9b`.
 | `minicpmo` | Native MiniCPM-o 4.5 end-to-end comparison |

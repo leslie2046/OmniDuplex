@@ -26,7 +26,7 @@ def build_pipeline():
             stage_id=1, model_stage="response_judge",
             execution_type=StageExecutionType.LLM_AR,
             input_sources=(0,), owns_tokenizer=True, engine_output_type="text",
-            model_arch="ResponseJudgeQwen3ForCausalLM",
+            model_arch="Qwen3_5ForConditionalGeneration",
             custom_process_input_func=f"{_BRIDGE}.asr2judge_with_context",
             sampling_constraints={"detokenize": True},
         ),

@@ -184,7 +184,7 @@ python3 scripts/native-smoke.py --wav sample-16k.wav --require-streaming-asr
 
 ### 验证标准
 
-- 单卡 L20 上 native4 的 Qwen3.5-9B BF16 搭配 1.7B Judge 曾报告成功启动，Code2Wav 显存预算为 3%。升级到 4B FP8 Judge 后需重新实测。
+- 单卡 L20 上 native4 的 Qwen3.5-9B BF16 搭配 1.7B Judge 曾报告成功启动，Code2Wav 显存预算为 3%。升级到 Qwen3.5-4B Judge 后需重新实测。
 - 启动和导入检查不能代替真实语音、协议及模型兼容性测试。
 - 记录 TTFT、TTFA、ASR partial/final 延迟、打断至停止播放延迟、工具成功率、音频连续性，区分收到首音频包与实际首播。
 - 实现后将对应部分移入已有功能；实测通过后再标记验收完成。
@@ -200,7 +200,7 @@ python3 scripts/native-smoke.py --wav sample-16k.wav --require-streaming-asr
 - 同一主机使用 host network、host IPC、SharedMemoryConnector 和共享初始化锁目录。Master 与 API 绑定 127.0.0.1；WebUI 通过 WEB_BIND/WEB_PORT 决定监听地址。仅适用于可信单机部署，不能直接跨主机使用。
 - **边界：** 原生 Headless 支持独立 Stage 注册和重启，但具体 Duplex 动态重注册、单卡显存及音频流需 GPU 验证。重启 Stage 前结束当前会话；重启后建立新会话。Master 拥有 deployment ID 与 ZMQ 地址，重启 Master 仍须协调重启全部 Stage；不能把容器拆分等同于 Master 无损热重启。修改模型架构、Tokenizer、Stage 数目或 Head 侧配置也须重新初始化整个 Pipeline。WebUI 修改无需重启模型。
 
-本地主 LLM 使用 `cascade_judge_9b`，远程主 LLM 使用 `cascade_judge_api`。两者的 Judge 均使用 `Qwen/Qwen3-4B-Instruct-2507-FP8`，每次判定生成一个 `YES` 或 `NO` token。升级 Judge 时完整重启 Pipeline，让 Head 和 Judge 一起加载新配置。若共享 Hugging Face 缓存里还没有新模型，首次启动命令前加 `HF_HUB_OFFLINE=0` 允许下载。
+本地主 LLM 使用 `cascade_judge_9b`，远程主 LLM 使用 `cascade_judge_api`。两者的 Judge 均使用 `Qwen/Qwen3.5-4B`，每次判定生成一个 `YES` 或 `NO` token。升级 Judge 时完整重启 Pipeline，让 Head 和 Judge 一起加载新配置。若共享 Hugging Face 缓存里还没有新模型，首次启动命令前加 `HF_HUB_OFFLINE=0` 允许下载。
 
 如果仍在运行旧的 `cascade` 或 `cascade_judge` 分容器部署，先用旧版脚本停止原 Profile，再升级并启动 `cascade_judge_9b`。
 
@@ -332,7 +332,7 @@ sh scripts/unified.sh pull
 
 | Profile | 架构 |
 | --- | --- |
-| `cascade_judge_9b` | 本地 ASR + 4B FP8 Judge + Qwen3.5-9B BF16 + TTS |
+| `cascade_judge_9b` | 本地 ASR + Qwen3.5-4B Judge + Qwen3.5-9B BF16 + TTS |
 | `minicpmo` | MiniCPM-o 4.5 原生端到端 |
 
 ```sh

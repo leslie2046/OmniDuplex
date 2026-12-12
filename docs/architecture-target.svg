@@ -24,7 +24,7 @@
 <path d="M214 373 H237" stroke="#64748b" stroke-width="2" fill="none"  marker-end="url(#arrow)"/>
 <rect x="237" y="328" width="170" height="90" rx="10" fill="#fff7ed" stroke="#fdba74" stroke-width="1.5"/>
 <text x="322" y="351" font-size="17" fill="#9a3412" font-weight="700" text-anchor="middle">Response Judge</text>
-<text x="322" y="375" font-size="13" fill="#334155" font-weight="400" text-anchor="middle">Qwen3-4B FP8</text>
+<text x="322" y="375" font-size="13" fill="#334155" font-weight="400" text-anchor="middle">Qwen3.5-4B</text>
 <text x="322" y="398" font-size="12" fill="#475569" font-weight="400" text-anchor="middle">YES / NO</text>
 <path d="M407 373 H430" stroke="#64748b" stroke-width="2" fill="none"  marker-end="url(#arrow)"/>
 <rect x="430" y="328" width="170" height="90" rx="10" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.5"/>
