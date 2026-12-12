@@ -1,5 +1,6 @@
 """Request-owned API stream client; no local model weights or GPU executor."""
 import asyncio
+from contextlib import aclosing
 from dataclasses import dataclass
 from omniduplex_native.api_llm import ApiLLMError, stream_chat
 
@@ -36,10 +37,11 @@ class ApiStageClient:
 
     async def _run(self, request_id, fence, messages, tools, sampling):
         try:
-            async for output in self._stream(self.config, messages, tools=tools, sampling=sampling):
-                if self._active.get(request_id) is not fence:
-                    return
-                await self.outputs_queue.put((fence, StageEvent(request_id, output)))
+            async with aclosing(self._stream(self.config, messages, tools=tools, sampling=sampling)) as stream:
+                async for output in stream:
+                    if self._active.get(request_id) is not fence:
+                        return
+                    await self.outputs_queue.put((fence, StageEvent(request_id, output)))
         except asyncio.CancelledError:
             raise
         except Exception as exc:

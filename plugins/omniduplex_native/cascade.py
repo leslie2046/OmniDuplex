@@ -30,7 +30,7 @@ from omniduplex_native.api_profile import enabled as api_stage_enabled, api_prom
 logger = logging.getLogger(__name__)
 
 TTS_KEYS = ("tts_speaker", "tts_language", "tts_instruct")
-PRIVATE = frozenset({"cascade_batch", "cascade_results", "cascade_exchanges"})
+PRIVATE = frozenset({"cascade_batch", "cascade_results", "cascade_exchanges", "cascade_api_calls"})
 
 
 def register():
@@ -299,7 +299,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
     def runtime_patch_for_submitted_prompt(self, prompt):
         if "_cascade_exchanges" not in prompt:
             return None
-        return {"cascade_batch": [], "cascade_results": [],
+        return {"cascade_batch": [], "cascade_results": [], "cascade_api_calls": {},
                 "cascade_exchanges": prompt.pop("_cascade_exchanges")}
 
     def user_transcript(self, *, stage_id, output, prompt, finished):
@@ -344,8 +344,12 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
     def function_call_releases_turn(self, model_result):
         return model_result.get("cascade_tool_ends_turn") is True
 
-    def note_published_function_call(self, runtime_config, *, call_id, history_len):
-        return {**runtime_config, "cascade_batch": [*runtime_config.get("cascade_batch", []), call_id]}
+    def note_published_function_call(self, runtime_config, *, call_id, history_len, api_context=None):
+        updated = {**runtime_config, "cascade_batch": [*runtime_config.get("cascade_batch", []), call_id]}
+        if api_context is not None:
+            updated["cascade_api_calls"] = {**runtime_config.get("cascade_api_calls", {}),
+                                            call_id: json.loads(api_context)}
+        return updated
 
     def runtime_config_for_function_output(self, config, current, item, *, history_len=None):
         call_id = item.get("call_id")
@@ -356,8 +360,11 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         args = json.loads(item["arguments"])
         if not isinstance(args, dict):
             raise DuplexRuntimeConfigError("Invalid tool arguments")
-        return {**current, "cascade_results": [*current.get("cascade_results", []),
-                {k: item[k] for k in ("call_id", "name", "arguments", "output")}]}
+        result = {k: item[k] for k in ("call_id", "name", "arguments", "output")}
+        api_context = current.get("cascade_api_calls", {}).get(call_id)
+        if api_context is not None:
+            result["api_context"] = api_context
+        return {**current, "cascade_results": [*current.get("cascade_results", []), result]}
 
     def has_pending_tool_followup(self, runtime_config):
         batch = runtime_config.get("cascade_batch") or []
@@ -365,4 +372,5 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         return bool(batch) and set(batch) <= ready
 
     def retire_pending_function_output(self, config, current):
-        return {**current, "cascade_batch": [], "cascade_results": [], "cascade_exchanges": []}
+        return {**current, "cascade_batch": [], "cascade_results": [],
+                "cascade_exchanges": [], "cascade_api_calls": {}}

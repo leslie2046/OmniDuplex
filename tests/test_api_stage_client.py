@@ -1,7 +1,12 @@
 import asyncio
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
+
+import uvicorn
 from omniduplex_native.api_llm import ApiLLMConfig, ApiLLMOutput, ApiLLMError
 from omniduplex_native.api_stage_client import ApiStageClient
+from omniduplex_native.api_worker import WorkerEndpoint, check_worker, create_app, stream_worker
 
 
 class ApiStageClientTests(unittest.IsolatedAsyncioTestCase):
@@ -51,3 +56,73 @@ class ApiStageClientTests(unittest.IsolatedAsyncioTestCase):
         client = self.make_client(stream)
         await client.add_request_async("a", [])
         self.assertEqual((await asyncio.wait_for(client.get_output_async(), 1)).error, "Remote LLM HTTP 503")
+
+
+class ApiWorkerTests(unittest.IsolatedAsyncioTestCase):
+    async def start_worker(self, provider):
+        directory = self.enterContext(TemporaryDirectory())
+        socket = str(Path(directory) / "stage.sock")
+        config = ApiLLMConfig("http://router/v1", "model")
+        server = uvicorn.Server(uvicorn.Config(create_app(config, provider), uds=socket, log_level="error"))
+        task = asyncio.create_task(server.serve())
+
+        async def stop():
+            server.should_exit = True
+            await asyncio.wait_for(task, 3)
+
+        self.addAsyncCleanup(stop)
+        async with asyncio.timeout(3):
+            while not server.started:
+                self.assertFalse(task.done(), "Worker stopped before listening")
+                await asyncio.sleep(0.01)
+        await asyncio.to_thread(check_worker, socket)
+        client = ApiStageClient(WorkerEndpoint(socket, 2), stream=stream_worker)
+        self.addAsyncCleanup(client.aclose)
+        return client
+
+    async def test_socket_preserves_stream_text_tool_calls_and_usage(self):
+        call = {"id": "remote-call", "name": "weather", "arguments": "{}"}
+
+        async def provider(config, messages, *, tools, sampling):
+            self.assertEqual(messages, [{"role": "user", "content": "weather"}])
+            self.assertEqual(tools[0]["function"]["name"], "weather")
+            self.assertEqual(sampling, {"temperature": 0})
+            yield ApiLLMOutput("查")
+            yield ApiLLMOutput("查询", (call,), "tool_calls", 11, 5, "private continuation data")
+
+        client = await self.start_worker(provider)
+        await client.add_request_async("turn", [{"role": "user", "content": "weather"}],
+                                       tools=[{"function": {"name": "weather"}}], sampling={"temperature": 0})
+        first = await asyncio.wait_for(client.get_output_async(), 2)
+        final = await asyncio.wait_for(client.get_output_async(), 2)
+        self.assertEqual(first.output, ApiLLMOutput("查"))
+        self.assertEqual(final.output, ApiLLMOutput("查询", (call,), "tool_calls", 11, 5, "private continuation data"))
+
+    async def test_cancelling_head_request_closes_worker_provider_stream(self):
+        closed = asyncio.Event()
+
+        async def provider(config, messages, **kwargs):
+            try:
+                yield ApiLLMOutput("partial")
+                await asyncio.Event().wait()
+            finally:
+                closed.set()
+
+        client = await self.start_worker(provider)
+        await client.add_request_async("turn", [{"role": "user", "content": "hello"}])
+        await asyncio.wait_for(client.get_output_async(), 2)
+        await client.abort_requests_async(["turn"])
+        await asyncio.wait_for(closed.wait(), 2)
+
+    async def test_worker_reports_upstream_http_error_to_head(self):
+        async def provider(config, messages, **kwargs):
+            raise ApiLLMError("Remote LLM HTTP 400")
+            yield
+
+        client = await self.start_worker(provider)
+        with self.assertLogs("uvicorn.error", level="WARNING") as logs:
+            await client.add_request_async("turn", [{"role": "tool", "content": "result"}])
+            event = await asyncio.wait_for(client.get_output_async(), 2)
+        self.assertEqual(event.error, "Remote LLM HTTP 400")
+        self.assertIn("last_role=tool", logs.output[0])
+        self.assertNotIn("result", logs.output[0])

@@ -65,7 +65,7 @@ Commits, merged PRs, successful builds and unit tests alone do not establish com
 | 23 | Session and model telemetry | Pending development | Session lifecycle, concurrency, aggregated TPS/TPOT, GPU memory and stage health metrics pending. |
 | 24 | Standalone Collector deployment | Pending development | Standalone monitoring Compose and Collector configuration pending. |
 | 25 | Grafana dashboards | Pending development | Prebuilt monitoring dashboards pending. |
-| 26 | LLM API backend | Pending validation | Experimental [API pipeline](deploy/native/cascade_judge_api.yaml) wired to native StagePool; real-environment acceptance pending. |
+| 26 | LLM API backend | Pending validation | Stage 2 of the experimental [API pipeline](docs/API_LLM.md) calls the remote model from the CPU-only `llm-api` container. Head routes requests through the native StagePool. |
 
 ## Roadmap — pending development and validation
 

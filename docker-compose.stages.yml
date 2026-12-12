@@ -45,6 +45,14 @@ x-worker: &worker
 services:
   head:
     <<: *runtime
+    labels:
+      io.omniduplex.stage-profile: "${OMNI_STAGE_PROFILE:?select a cascade profile}"
+      io.omniduplex.api-worker: "${OMNI_SPLIT_API_WORKER:-0}"
+    volumes:
+      - ${HF_CACHE:-./cache/huggingface}:/root/.cache/huggingface
+      - ./deploy/native:/config:ro
+      - stage-tmp:/tmp
+      - api-stage-socket:/run/omniduplex-api:ro
     # GPU visibility is for platform/config discovery, not model weights.
     # --stage-id none launches no local model stage.
     deploy:
@@ -74,9 +82,6 @@ services:
       OMNI_STREAMING_ASR_MODEL: "${OMNI_STREAMING_ASR_MODEL:-Qwen/Qwen3-ASR-0.6B}"
       OMNI_STREAMING_ASR_TIMEOUT_S: "${OMNI_STREAMING_ASR_TIMEOUT_S:-30}"
       OMNI_EXPERIMENTAL_CASCADE: "${OMNI_EXPERIMENTAL_CASCADE:-0}"
-      OMNI_LLM_API_BASE_URL: "${OMNI_LLM_API_BASE_URL:-}"
-      OMNI_LLM_API_KEY: "${OMNI_LLM_API_KEY:-}"
-      OMNI_LLM_API_MODEL: "${OMNI_LLM_API_MODEL:-}"
       OMNI_SERVER_MCP_SERVERS: "${OMNI_SERVER_MCP_SERVERS:-{}}"
       OMNI_MCP_JUHE_TOKEN: "${OMNI_MCP_JUHE_TOKEN:-}"
       OMNI_AUDIO_IDLE_TIMEOUT_S: "${OMNI_AUDIO_IDLE_TIMEOUT_S:-60}"
@@ -110,6 +115,7 @@ services:
     command: ["serve", "Qwen/Qwen3-ASR-1.7B", "--omni", "--deploy-config", "/config/${OMNI_STAGE_PROFILE}.yaml", "--trust-remote-code", "--headless", "--stage-id", "1", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--omni-replica-address", "127.0.0.1", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}"]
   llm:
     <<: *worker
+    profiles: ["local-llm"]
     deploy:
       resources:
         reservations:
@@ -118,6 +124,28 @@ services:
               device_ids: ["${LLM_GPU_ID:-${GPU_ID:-0}}"]
               capabilities: [gpu]
     command: ["serve", "Qwen/Qwen3-ASR-1.7B", "--omni", "--deploy-config", "/config/${OMNI_STAGE_PROFILE}.yaml", "--trust-remote-code", "--headless", "--stage-id", "${OMNI_LLM_STAGE_ID}", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--omni-replica-address", "127.0.0.1", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}"]
+  llm-api:
+    profiles: ["api-llm"]
+    image: ${OMNI_IMAGE:-omniduplex:0.34.0-native}
+    init: true
+    network_mode: host
+    restart: "no"
+    labels:
+      io.omniduplex.stage-profile: "${OMNI_STAGE_PROFILE:?select a cascade profile}"
+    entrypoint: ["python", "-m", "omniduplex_native.api_worker"]
+    command: ["--deploy-config", "/config/cascade_judge_api.yaml"]
+    environment:
+      OMNI_LLM_API_BASE_URL: "${OMNI_LLM_API_BASE_URL:-}"
+      OMNI_LLM_API_KEY: "${OMNI_LLM_API_KEY:-}"
+      OMNI_LLM_API_MODEL: "${OMNI_LLM_API_MODEL:-}"
+    volumes:
+      - ./deploy/native:/config:ro
+      - api-stage-socket:/run/omniduplex-api
+    healthcheck:
+      test: ["CMD", "python", "-m", "omniduplex_native.api_worker", "--check"]
+      interval: 3s
+      timeout: 3s
+      retries: 5
   talker:
     <<: *worker
     deploy:
@@ -179,3 +207,4 @@ services:
       - ./deploy/native/${OMNI_STAGE_PROFILE}.json:/etc/nginx/native-profile.json:ro
 volumes:
   stage-tmp:
+  api-stage-socket:

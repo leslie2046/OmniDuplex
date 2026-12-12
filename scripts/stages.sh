@@ -16,6 +16,8 @@ case "$OMNI_STAGE_PROFILE" in
 esac
 API_LLM=0
 if [ "$OMNI_STAGE_PROFILE" = cascade_judge_api ]; then API_LLM=1; fi
+OMNI_SPLIT_API_WORKER=$API_LLM
+export OMNI_SPLIT_API_WORKER
 export OMNI_STAGE_PROFILE OMNI_LLM_STAGE_ID OMNI_TALKER_STAGE_ID OMNI_CODEC_STAGE_ID
 PROJECT=omniduplex-stages
 if [ "${OMNI_EXTERNAL_RUNTIME:-0}" != 0 ]; then
@@ -24,12 +26,15 @@ if [ "${OMNI_EXTERNAL_RUNTIME:-0}" != 0 ]; then
 fi
 compose() {
   if [ "$JUDGED" = 1 ]; then set -- --profile judged "$@"; fi
+  if [ "$API_LLM" = 1 ]; then set -- --profile api-llm "$@"
+  else set -- --profile local-llm "$@"
+  fi
   docker compose --env-file .env.unified -p "$PROJECT" -f docker-compose.stages.yml "$@"
 }
 validate_service() {
   case "$1" in
-    head|asr|talker|code2wav|webui|mcp-relay) ;;
-    llm) [ "$API_LLM" = 0 ] || { echo "API LLM runs in head; no local llm worker" >&2; exit 2; } ;;
+    head|asr|llm|talker|code2wav|webui|mcp-relay) ;;
+    llm-api) [ "$API_LLM" = 1 ] || { echo 'The llm-api worker requires cascade_judge_api.' >&2; exit 2; } ;;
     judge) [ "$JUDGED" = 1 ] || { echo 'This profile has no judge' >&2; exit 2; } ;;
     *) usage ;;
   esac
@@ -57,8 +62,18 @@ check_head_generation() {
     echo 'Head is stopped but stage containers still exist. Run stop then start to reset the native deployment generation.' >&2
     exit 2
   fi
+  if [ "$API_LLM" = 1 ] && head_running; then
+    current_head=$(compose ps -q head)
+    if [ "$(docker inspect --format '{{ index .Config.Labels "io.omniduplex.api-worker" }}' "$current_head")" != 1 ]; then
+      echo 'Head still uses the previous in-process API stage. Run stop then start with the updated image.' >&2
+      exit 2
+    fi
+  fi
 }
-# Wait for the head to attach the native engine, not merely for Docker to start.
+api_worker_ready() {
+  [ "$(docker inspect --format '{{.State.Health.Status}}' "$1")" = healthy ]
+}
+# Wait for the native stage attachment or for the API socket to accept requests.
 # Serial fallback waits for each initial attachment before launching the next.
 wait_stage() {
   service=$1
@@ -75,7 +90,9 @@ wait_stage() {
           compose logs --tail 100 "$service" >&2
           return 1 ;;
         running)
-          if compose logs --no-color head 2>&1 | grep -Eq "Remote LLM replica attached stage=$stage_id replica=0([^0-9]|$)"; then
+          if [ "$service" = llm-api ]; then
+            if api_worker_ready "$id"; then return 0; fi
+          elif compose logs --no-color head 2>&1 | grep -Eq "Remote LLM replica attached stage=$stage_id replica=0([^0-9]|$)"; then
             return 0
           fi ;;
       esac
@@ -101,11 +118,23 @@ start_stage() {
 start_parallel() {
   workers="asr llm talker code2wav"
   if [ "$JUDGED" = 1 ]; then workers="asr judge llm talker code2wav"; fi
-  if [ "$API_LLM" = 1 ]; then workers="asr judge talker code2wav"; fi
+  if [ "$API_LLM" = 1 ]; then workers="asr judge llm-api talker code2wav"; fi
   # Intentional word splitting: workers contains only fixed service names.
   echo "Starting model stages in parallel: $workers"
-  compose up -d --no-build --no-recreate --no-deps $workers
+  started_at=$(date +%s)
+  compose up -d --no-build --no-recreate head $workers
+  head_id=$(compose ps -q head)
+  # Start and maintenance operations hold the same lock; collect stable worker IDs once.
+  worker_containers=$(docker ps -a --filter "label=com.docker.compose.project=$PROJECT" \
+    --format '{{.ID}} {{.Label "com.docker.compose.service"}}')
+  worker_ids=""
+  for worker in $workers; do
+    id=$(printf '%s\n' "$worker_containers" | awk -v service="$worker" '$2 == service {print $1}')
+    [ -n "$id" ] || { echo "Stage $worker has no container" >&2; return 1; }
+    worker_ids="$worker_ids $id"
+  done
   pending=$workers
+  reported=""
   elapsed=0
   timeout=${OMNI_STAGE_WAIT_SECONDS:-1200}
   while [ "$elapsed" -lt "$timeout" ]; do
@@ -113,28 +142,41 @@ start_parallel() {
       echo 'Head exited while waiting for stage attachments' >&2
       return 1
     fi
-    head_log=$(compose logs --no-color head 2>&1)
+    head_log=$(docker logs "$head_id" 2>&1)
+    # Each line contains the service, process state and Docker health status.
+    states=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.service"}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' $worker_ids)
     remaining=""
     for worker in $workers; do
-      id=$(compose ps -a -q "$worker")
-      state=missing
-      if [ -n "$id" ]; then state=$(docker inspect --format '{{.State.Status}}' "$id"); fi
+      row=$(printf '%s\n' "$states" | awk -v service="$worker" '$1 == service {print $2, $3}')
+      ready=0
+      state=${row%% *}
       case "$state" in
         exited|dead)
           echo "Stage $worker failed during initialization ($state)" >&2
           compose logs --tail 100 "$worker" >&2
           return 1 ;;
         running)
-          sid=$(stage_id_for "$worker")
-          if printf '%s\n' "$head_log" | grep -Eq "Remote LLM replica attached stage=$sid replica=[0-9]+([^0-9]|$)"; then
-            continue
+          if [ "$worker" = llm-api ]; then
+            if [ "${row#* }" = healthy ]; then ready=1; fi
+          else
+            sid=$(stage_id_for "$worker")
+            if printf '%s\n' "$head_log" | grep -Eq "Remote LLM replica attached stage=$sid replica=[0-9]+([^0-9]|$)"; then
+              ready=1
+            fi
           fi ;;
       esac
-      remaining="$remaining $worker"
+      if [ "$ready" = 0 ]; then
+        remaining="$remaining $worker"
+      else
+        case " $reported " in
+          *" $worker "*) ;;
+          *) echo "Stage $worker ready after $(($(date +%s) - started_at))s"; reported="$reported $worker" ;;
+        esac
+      fi
     done
     pending=$remaining
     if [ -z "$pending" ]; then
-      echo 'All model stages attached'
+      echo 'All model stages ready'
       return 0
     fi
     sleep 2
@@ -178,7 +220,7 @@ stage_id_for() {
   case "$1" in
     asr) echo 0 ;;
     judge) echo 1 ;;
-    llm) echo "$OMNI_LLM_STAGE_ID" ;;
+    llm|llm-api) echo "$OMNI_LLM_STAGE_ID" ;;
     talker) echo "$OMNI_TALKER_STAGE_ID" ;;
     code2wav) echo "$OMNI_CODEC_STAGE_ID" ;;
   esac
@@ -222,6 +264,8 @@ restart_worker() {
   compose logs --tail 100 "$target" >&2
   return 1
 }
+service=${3:-}
+if [ "$API_LLM" = 1 ] && [ "$service" = llm ]; then service=llm-api; fi
 case "${2:-}" in
   config) compose config ;;
   start)
@@ -240,14 +284,14 @@ case "${2:-}" in
     case "${OMNI_PARALLEL_STAGE_INIT:-1}" in 0|1) ;; *) echo 'OMNI_PARALLEL_STAGE_INIT must be 0 or 1' >&2; exit 2 ;; esac
     compose config --quiet
     if ! head_running; then gpu_preflight; fi
-    # Do not wait for head HTTP health: the head waits for stage registration.
-    compose up -d --no-build --no-recreate head
     if [ "${OMNI_PARALLEL_STAGE_INIT:-1}" = 1 ]; then
       start_parallel
     else
+      # Do not wait for head HTTP health: the head waits for stage registration.
+      compose up -d --no-build --no-recreate head
       start_stage asr 0
       if [ "$JUDGED" = 1 ]; then start_stage judge 1; fi
-      if [ "$API_LLM" = 0 ]; then start_stage llm "$OMNI_LLM_STAGE_ID"; fi
+      if [ "$API_LLM" = 1 ]; then start_stage llm-api "$OMNI_LLM_STAGE_ID"; else start_stage llm "$OMNI_LLM_STAGE_ID"; fi
       start_stage talker "$OMNI_TALKER_STAGE_ID"
       start_stage code2wav "$OMNI_CODEC_STAGE_ID"
     fi
@@ -257,7 +301,7 @@ case "${2:-}" in
     maintenance_lock
     check_profile
     check_native_mode
-    service=${3:-}; validate_service "$service"
+    validate_service "$service"
     if [ "$service" = head ]; then
       echo 'Native master owns deployment generation and stage sockets. Restarting head requires a coordinated stop/start; model retention across head restarts is not supported.' >&2
       exit 2
@@ -269,19 +313,23 @@ case "${2:-}" in
       compose up -d --build --no-deps --force-recreate mcp-relay
     elif [ "$service" = webui ]; then
       compose up -d --no-build --no-deps --force-recreate webui
+    elif [ "$service" = llm-api ]; then
+      compose up -d --no-build --no-deps --force-recreate llm-api
+      wait_stage llm-api "$OMNI_LLM_STAGE_ID"
     else
       restart_worker "$service"
     fi
     ;;
   pull)
     check_profile
-    if [ -n "${3:-}" ]; then validate_service "$3"; compose pull "$3"; else compose pull --ignore-buildable; fi
+    if [ -n "$service" ]; then validate_service "$service"; compose pull "$service"; else compose pull --ignore-buildable; fi
     ;;
   stop) maintenance_lock; check_profile; check_native_mode; compose down ;;
   ps) check_profile; compose ps -a ;;
-  logs) check_profile; if [ -n "${3:-}" ]; then validate_service "$3"; compose logs -f "$3"; else compose logs -f head; fi ;;
+  logs) check_profile; if [ -n "$service" ]; then validate_service "$service"; compose logs -f "$service"; else compose logs -f head; fi ;;
   verify)
     check_profile
+    if [ "$API_LLM" = 1 ]; then compose exec -T head python -m omniduplex_native.api_worker --check; fi
     compose exec -T head python - < plugins/omniduplex_native/verify_listen_only.py
     compose exec -T head python -c 'import os, urllib.request; print(urllib.request.urlopen("http://127.0.0.1:"+os.environ["OMNI_PORT"]+"/health",timeout=10).status)'
     ;;

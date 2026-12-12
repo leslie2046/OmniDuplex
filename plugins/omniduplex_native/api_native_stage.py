@@ -1,13 +1,15 @@
 """Adapt the native StagePool contract to a server-owned HTTP text stage."""
 import hashlib
 import json
+import os
 from types import SimpleNamespace
 from vllm.outputs import CompletionOutput, RequestOutput
 from vllm.v1.engine import FinishReason
 from vllm.v1.engine.output_processor import OutputProcessorOutput
 from vllm_omni.engine import OmniEngineCoreOutput, OmniEngineCoreOutputs
-from omniduplex_native.api_profile import REQUEST_KEY, config_from_env
+from omniduplex_native.api_profile import REQUEST_KEY, TIMEOUT_ENV
 from omniduplex_native.api_stage_client import ApiStageClient
+from omniduplex_native.api_worker import SOCKET_PATH, WorkerEndpoint, stream_worker
 
 
 class ApiRawOutput(OmniEngineCoreOutput):
@@ -24,16 +26,22 @@ def native_output(rid, event, *, aborted=False):
                                   finish_reason=reason, stop_reason=None)
     completion.cumulative_text = data.text
     completion.api_usage = (data.prompt_tokens, data.completion_tokens)
+    assistant = {"content": data.text}
+    if data.reasoning_content is not None:
+        assistant["reasoning_content"] = data.reasoning_content
     completion.api_tool_calls = [] if aborted else [
         {"call_id": "call_" + hashlib.sha256(f"{rid}:{i}".encode()).hexdigest()[:24],
-         "name": call["name"], "arguments": call["arguments"]}
+         "name": call["name"], "arguments": call["arguments"],
+         "api_context": json.dumps({"id": call["id"], "assistant": assistant,
+                                    **({"extra_content": call["extra_content"]} if "extra_content" in call else {})},
+                                   ensure_ascii=False)}
         for i, call in enumerate(data.tool_calls)]
     return RequestOutput(request_id=rid, prompt=None, prompt_token_ids=None,
                          prompt_logprobs=None, outputs=[completion], finished=final)
 
 
 class NativeApiStageClient:
-    """The pool sees one logical replica. HTTP work is scoped to each request."""
+    """Connect the native pool to the separately managed API worker."""
     def __init__(self, plan):
         metadata = plan.metadata
         for name in ("stage_id", "replica_id", "stage_type", "model_stage",
@@ -45,7 +53,8 @@ class NativeApiStageClient:
         self.replica_id = plan.replica_id
         self.vllm_config = plan.stage_vllm_config
         self.client_addresses = {}
-        self._transport = ApiStageClient(config_from_env())
+        endpoint = WorkerEndpoint(SOCKET_PATH, float(os.environ[TIMEOUT_ENV]))
+        self._transport = ApiStageClient(endpoint, stream=stream_worker)
         self.outputs_queue = self._transport.outputs_queue
 
     async def add_request_async(self, request):

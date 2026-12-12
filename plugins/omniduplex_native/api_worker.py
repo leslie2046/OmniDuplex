@@ -1,0 +1,114 @@
+"""CPU-only worker for the API LLM stage and its private streaming transport."""
+import argparse
+from contextlib import aclosing
+from dataclasses import asdict, dataclass
+import json
+import logging
+from pathlib import Path
+
+import httpx
+from starlette.applications import Starlette
+from starlette.responses import Response, StreamingResponse
+from starlette.routing import Route
+
+from omniduplex_native.api_llm import ApiLLMError, ApiLLMOutput, stream_chat
+
+SOCKET_PATH = "/run/omniduplex-api/worker/stage.sock"
+INTERNAL_URL = "http://llm-api"
+logger = logging.getLogger("uvicorn.error")
+
+
+@dataclass(frozen=True)
+class WorkerEndpoint:
+    socket_path: str
+    timeout: float
+
+
+def create_app(config, provider_stream=stream_chat):
+    async def health(request):
+        return Response(status_code=204)
+
+    async def generate(request):
+        data = await request.json()
+        messages = data["messages"]
+        tools = data["tools"]
+        sampling = data["sampling"]
+
+        async def events():
+            previous_text = ""
+            try:
+                async with aclosing(provider_stream(config, messages, tools=tools, sampling=sampling)) as stream:
+                    async for output in stream:
+                        event = asdict(output)
+                        event["text"] = output.text[len(previous_text):]
+                        previous_text = output.text
+                        yield json.dumps(event, ensure_ascii=False) + "\n"
+            except ApiLLMError as exc:
+                logger.warning("Stage 2 provider request failed (tools=%d, last_role=%s): %s",
+                               len(tools), messages[-1]["role"], exc)
+                yield json.dumps({"error": str(exc)}) + "\n"
+
+        return StreamingResponse(events(), media_type="application/x-ndjson")
+
+    return Starlette(routes=[Route("/health", health), Route("/generate", generate, methods=["POST"])])
+
+
+async def stream_worker(endpoint, messages, *, tools=(), sampling=None):
+    payload = {"messages": messages, "tools": list(tools), "sampling": sampling}
+    text = ""
+    # Allow the worker to report its own provider timeout before the socket read expires.
+    timeout = httpx.Timeout(endpoint.timeout + 5, connect=3)
+    try:
+        async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=endpoint.socket_path),
+                                     base_url=INTERNAL_URL, timeout=timeout) as client:
+            async with client.stream("POST", "/generate", json=payload) as response:
+                response.raise_for_status()
+                async for line in response.aiter_lines():
+                    event = json.loads(line)
+                    if "error" in event:
+                        raise ApiLLMError(event["error"])
+                    text += event["text"]
+                    event["text"] = text
+                    event["tool_calls"] = tuple(event["tool_calls"])
+                    output = ApiLLMOutput(**event)
+                    yield output
+                    if output.finish_reason is not None:
+                        return
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        raise ApiLLMError("API LLM worker unavailable or stream interrupted") from None
+    raise ApiLLMError("API LLM worker stream ended without completion")
+
+
+def check_worker(socket_path=SOCKET_PATH):
+    with httpx.Client(transport=httpx.HTTPTransport(uds=socket_path), timeout=2) as client:
+        client.get(INTERNAL_URL + "/health").raise_for_status()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--deploy-config", type=Path)
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args()
+    if args.check:
+        try:
+            check_worker()
+        except httpx.HTTPError:
+            raise SystemExit("API LLM worker is not ready") from None
+        return
+    if args.deploy_config is None:
+        parser.error("--deploy-config is required to run the worker")
+    import uvicorn
+    import yaml
+    from omniduplex_native.api_profile import api_stage, config_from_env
+    try:
+        _, spec = api_stage(yaml.safe_load(args.deploy_config.read_text()))
+        config = config_from_env(spec)
+    except (ValueError, KeyError, TypeError):
+        raise SystemExit("Invalid API LLM worker profile or credentials") from None
+    directory = Path(SOCKET_PATH).parent
+    directory.mkdir(mode=0o700, exist_ok=True)
+    uvicorn.run(create_app(config), uds=SOCKET_PATH, access_log=False, timeout_graceful_shutdown=5)
+
+
+if __name__ == "__main__":
+    main()

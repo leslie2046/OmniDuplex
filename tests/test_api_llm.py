@@ -46,6 +46,53 @@ class ApiLLMTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ApiLLMError, "HTTP 401"):
             await self.collect([], status=401)
 
+    async def test_tool_continuation_replays_provider_id_text_and_metadata(self):
+        tools = [{"type": "function", "function": {"name": "current_datetime"}}]
+        signature = {"google": {"thought_signature": "opaque"}}
+        original = [{"role": "user", "content": "What time is it?"}]
+
+        def handler(request):
+            messages = json.loads(request.content)["messages"]
+            if messages[-1]["role"] == "tool":
+                assistant = messages[-2]
+                call = assistant["tool_calls"][0]
+                if assistant.get("reasoning_content") != "private thought":
+                    return httpx.Response(400, json={"error": {"message": "reasoning_content required; private provider detail"}})
+                self.assertEqual(assistant["content"], "Let me check.")
+                self.assertEqual(messages[-3]["role"], "user")
+                self.assertEqual(call["id"], "provider-original")
+                self.assertEqual(call["extra_content"], signature)
+                self.assertEqual(messages[-1]["tool_call_id"], "provider-original")
+                self.assertEqual(messages[-1]["content"], "12:34")
+                events = [{"choices": [{"delta": {"content": "It is 12:34."}, "finish_reason": "stop"}]}]
+            else:
+                events = [
+                    {"choices": [{"delta": {"reasoning_content": "private ", "content": "Let me check."}}]},
+                    {"choices": [{"delta": {"reasoning_content": "thought", "tool_calls": [
+                        {"index": 0, "id": "provider-original", "extra_content": signature,
+                         "function": {"name": "current_datetime", "arguments": "{}"}}]},
+                        "finish_reason": "tool_calls"}]},
+                ]
+            return httpx.Response(200, text="".join("data: " + json.dumps(event) + "\n\n" for event in events))
+
+        config = ApiLLMConfig("http://router/v1", "model")
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            first = [o async for o in stream_chat(config, original, tools=tools, client=client)]
+            self.assertIsNone(first[0].reasoning_content)
+            final = first[-1]
+            call = final.tool_calls[0]
+            batch = [{"call_id": "native-id", "name": call["name"], "arguments": call["arguments"],
+                      "output": "12:34",
+                      "api_context": {"id": call["id"], "extra_content": call["extra_content"],
+                                      "assistant": {"content": final.text, "reasoning_content": final.reasoning_content}}}]
+            broken = chat_messages("system", original, [[{**batch[0], "api_context": {}}]])
+            with self.assertRaisesRegex(ApiLLMError, r"^Remote LLM HTTP 400 \(reasoning_content\)$"):
+                _ = [o async for o in stream_chat(config, broken, tools=tools, client=client)]
+            spoken_history = [*original, {"role": "assistant", "content": "Let me check."}]
+            resumed = chat_messages("system", spoken_history, [batch])
+            answer = [o async for o in stream_chat(config, resumed, tools=tools, client=client)]
+            self.assertEqual(answer[-1].text, "It is 12:34.")
+
     def test_config(self):
         with self.assertRaises(ValueError):
             ApiLLMConfig("http://user:secret@router/v1", "model")

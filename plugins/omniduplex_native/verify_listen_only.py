@@ -1,8 +1,24 @@
 """Verify the installed native Runtime, including the exact Realtime validator."""
 import inspect
+from importlib.util import find_spec
+from pathlib import Path
+
+
+def verify_startup():
+    """Check the installed patches without importing the Duplex runtime."""
+    from omniduplex_native.patch_listen_only import EDITS
+    spec = find_spec("vllm_omni")
+    if spec is None or spec.origin is None:
+        raise RuntimeError("vllm_omni is not installed")
+    root = Path(spec.origin).parent
+    for relative, edits in EDITS.items():
+        source = (root / relative).read_text()
+        if any(replacement not in source for _, replacement in edits):
+            raise RuntimeError(f"Installed Runtime lacks listen_only changes in {relative}; rebuild the image")
 
 
 def verify():
+    verify_startup()
     from vllm_omni.engine.duplex import turn_detection
     from vllm_omni.engine.duplex import realtime_commands
     print("Turn detection module:", turn_detection.__file__, flush=True)

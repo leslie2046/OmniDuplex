@@ -38,16 +38,29 @@ class ApiLLMConfig:
 
 
 def chat_messages(system, history, exchanges=()):
+    exchanges = [batch for batch in exchanges if batch]
     messages = [{"role": "system", "content": system}]
     messages.extend({"role": m["role"], "content": m["content"]} for m in history
                     if m["role"] in ("user", "assistant"))
+    if exchanges and "api_context" in exchanges[0][0]:
+        # Playback may have committed the assistant prefix already. Replay the
+        # provider's original assistant turn once, together with its calls.
+        while messages[-1]["role"] == "assistant":
+            messages.pop()
     for batch in exchanges:
-        calls = [{"id": r["call_id"], "type": "function",
-                  "function": {"name": r["name"], "arguments": r["arguments"]}}
-                 for r in batch]
-        messages.append({"role": "assistant", "content": None, "tool_calls": calls})
-        messages.extend({"role": "tool", "tool_call_id": r["call_id"],
-                         "content": r["output"]} for r in batch)
+        calls = []
+        for result in batch:
+            context = result.get("api_context", {})
+            call = {"id": context.get("id", result["call_id"]), "type": "function",
+                    "function": {"name": result["name"], "arguments": result["arguments"]}}
+            if "extra_content" in context:
+                call["extra_content"] = context["extra_content"]
+            calls.append(call)
+        assistant = {"role": "assistant", "content": "",
+                     **batch[0].get("api_context", {}).get("assistant", {}), "tool_calls": calls}
+        messages.append(assistant)
+        messages.extend({"role": "tool", "tool_call_id": call["id"], "content": result["output"]}
+                        for call, result in zip(calls, batch, strict=True))
     return messages
 
 
@@ -58,6 +71,7 @@ class ApiLLMOutput:
     finish_reason: str | None = None
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    reasoning_content: str | None = field(default=None, repr=False)
 
 
 async def sse_data(lines):
@@ -74,12 +88,29 @@ async def sse_data(lines):
         yield "\n".join(data)
 
 
+async def http_error(response):
+    message = f"Remote LLM HTTP {response.status_code}"
+    if response.status_code == 400:
+        try:
+            async with asyncio.timeout(1):
+                async for chunk in response.aiter_bytes(chunk_size=4097):
+                    if len(chunk) <= 4096:
+                        # Provider bodies can echo request data. Report only known field names.
+                        diagnostic = chunk.lower()
+                        for field_name in ("reasoning_content", "thought_signature", "tool_call_id", "tool_calls"):
+                            if field_name.encode() in diagnostic:
+                                return ApiLLMError(f"{message} ({field_name})")
+                    break
+        except (TimeoutError, httpx.HTTPError):
+            pass
+    return ApiLLMError(message)
+
+
 async def stream_chat(config, messages, *, tools=(), sampling=None, client=None):
     """Yield cumulative visible text, then exactly one validated terminal output.
 
     Cancellation closes the HTTP response; no implicit retries or local fallback.
-    Provider reasoning fields are ignored. Tool arguments are buffered until
-    terminal validation, never forwarded to speech.
+    Tool context is kept on the terminal output for the provider continuation.
     """
     payload = {"model": config.model, "messages": messages, "stream": True}
     if config.include_usage:
@@ -97,12 +128,13 @@ async def stream_chat(config, messages, *, tools=(), sampling=None, client=None)
     owned = client is None
     client = client or httpx.AsyncClient(timeout=config.timeout, follow_redirects=False)
     text, calls, finish, usage = "", {}, None, {}
+    reasoning = None
     try:
         async with asyncio.timeout(config.timeout):
             async with client.stream("POST", config.endpoint, json=payload, headers=headers,
                                      timeout=config.timeout) as response:
                 if response.status_code != 200:
-                    raise ApiLLMError(f"Remote LLM HTTP {response.status_code}")
+                    raise await http_error(response)
                 async for data in sse_data(response.aiter_lines()):
                     if data == "[DONE]":
                         break
@@ -115,6 +147,9 @@ async def stream_chat(config, messages, *, tools=(), sampling=None, client=None)
                         if choice.get("index", 0) != 0 or finish is not None:
                             raise ApiLLMError("Unexpected remote LLM choice")
                         delta = choice.get("delta") or {}
+                        fragment = delta.get("reasoning_content")
+                        if isinstance(fragment, str):
+                            reasoning = (reasoning or "") + fragment
                         content = delta.get("content")
                         if content:
                             if not isinstance(content, str):
@@ -130,6 +165,9 @@ async def stream_chat(config, messages, *, tools=(), sampling=None, client=None)
                             function = part.get("function") or {}
                             call["name"] += function.get("name") or ""
                             call["arguments"] += function.get("arguments") or ""
+                            extra = part.get("extra_content")
+                            if isinstance(extra, dict):
+                                call.setdefault("extra_content", {}).update(extra)
                         finish = choice.get("finish_reason")
         if finish not in ("stop", "length", "tool_calls"):
             raise ApiLLMError("Remote LLM stream ended without a supported terminal reason")
@@ -146,7 +184,7 @@ async def stream_chat(config, messages, *, tools=(), sampling=None, client=None)
             value = usage.get(key)
             return value if type(value) is int and value >= 0 else None
         yield ApiLLMOutput(text, tuple(calls[i] for i in sorted(calls)), finish,
-                           count("prompt_tokens"), count("completion_tokens"))
+                           count("prompt_tokens"), count("completion_tokens"), reasoning if calls else None)
     except (httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError):
         raise ApiLLMError("Remote LLM transport or protocol failure") from None
     finally:

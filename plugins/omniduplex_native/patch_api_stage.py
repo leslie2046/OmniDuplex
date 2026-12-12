@@ -7,10 +7,11 @@ import importlib.util
 
 
 def edit(module, edits):
-    spec = importlib.util.find_spec(module)
+    package, *relative = module.split(".")
+    spec = importlib.util.find_spec(package)
     if spec is None or spec.origin is None:
         raise RuntimeError("Cannot locate " + module)
-    path = Path(spec.origin)
+    path = Path(spec.origin).parent.joinpath(*relative).with_suffix(".py")
     source = path.read_text()
     for anchor, replacement in edits:
         if replacement in source:
@@ -23,6 +24,23 @@ def edit(module, edits):
 
 
 def patch():
+    edit("vllm_omni.engine.duplex.session.model_channel", [
+        ("""    call = _coerce_function_call(parsed)
+    return call if call is not None else _INVALID_FUNCTION_CALL
+""", """    call = _coerce_function_call(parsed)
+    if call is not None and isinstance(parsed.get("api_context"), str):
+        call["api_context"] = parsed["api_context"]
+    return call if call is not None else _INVALID_FUNCTION_CALL
+"""),
+        ("""                history_len=len(session.history),
+            )
+        except Exception:
+            # The call is already in the ledger""", """                history_len=len(session.history),
+                **({"api_context": function_call["api_context"]} if "api_context" in function_call else {}),
+            )
+        except Exception:
+            # The call is already in the ledger"""),
+    ])
     edit("vllm_omni.engine.stage_runtime", [
         ("""        if plan.launch_mode == "remote":
             return self._initialize_remote_replica(plan, stage_init_timeout)
