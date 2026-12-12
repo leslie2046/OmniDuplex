@@ -24,6 +24,7 @@ RUN --mount=type=bind,source=wheels,target=/tmp/omniduplex-wheels,readonly set -
         uv pip install --python "$(command -v python)" --no-cache --no-deps --reinstall \
         "https://github.com/vllm-project/vllm-omni/archive/${OMNI_SOURCE_COMMIT}.tar.gz"; \
     fi
+RUN uv pip install --python "$(command -v python)" "opentelemetry-sdk>=1.35,<2" "opentelemetry-exporter-otlp-proto-http>=1.35,<2"
 COPY plugins/ /opt/omniduplex/plugins/
 ENV PYTHONPATH=/opt/omniduplex/plugins
 # Check the actual SDK-compatible HTTP client without accessing the network.
@@ -31,5 +32,7 @@ RUN python -c 'import asyncio; from mcp import ClientSession; from omniduplex_na
 # Fail at build time if the fixed runtime does not satisfy the new APIs.
 RUN python -m omniduplex_native.patch_listen_only && python -m omniduplex_native.patch_headless_init && python -m omniduplex_native.patch_stage_timing && python -m omniduplex_native.patch_input_idle && python -m omniduplex_native.patch_streaming_asr && python -m omniduplex_native.patch_server_mcp && python -m omniduplex_native.check
 # MCP regression gate uses the actual runtime dependencies, without GPU/network.
-RUN --mount=type=bind,source=tests/test_server_mcp_diagnostics.py,target=/tmp/test_server_mcp_diagnostics.py,readonly python -m unittest discover -s /tmp -p test_server_mcp_diagnostics.py -v
+RUN --mount=type=bind,source=tests/test_server_mcp_diagnostics.py,target=/tmp/test_server_mcp_diagnostics.py,readonly \
+    --mount=type=bind,source=tests/test_telemetry.py,target=/tmp/test_telemetry.py,readonly \
+    python -m unittest discover -s /tmp -p 'test_*.py' -v
 ENTRYPOINT ["python","-m","omniduplex_native.launch"]

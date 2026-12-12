@@ -1,6 +1,8 @@
 """Project ordinary LLM completions and native codec audio into Duplex events."""
 from dataclasses import dataclass, field
 import json
+import time
+from omniduplex_native.telemetry import emit_request
 from collections.abc import Mapping
 import numpy as np
 from vllm_omni.engine.duplex.contracts import duplex_resource_request_belongs_to_session, duplex_turn_id_from_request_id
@@ -19,6 +21,8 @@ class Request:
     audio_sent: bool = False
     calls_emitted: bool = False
     timing: StageTiming = field(default_factory=StageTiming)
+    started_perf: float = field(default_factory=time.perf_counter)
+    started_ns: int = field(default_factory=time.time_ns)
 
 
 class CascadeDataPlane(DuplexDataPlane):
@@ -32,6 +36,9 @@ class CascadeDataPlane(DuplexDataPlane):
 
     def configure(self, llm, codec):
         self.llm, self.codec = llm, codec
+        self.stage_roles = {"asr": 0, "llm": llm, "talker": llm + 1, "code2wav": codec}
+        if llm == 2:
+            self.stage_roles["response_judge"] = 1
 
     def set_request(self, request_id, modalities, tools):
         self.closed.discard(request_id)
@@ -44,9 +51,13 @@ class CascadeDataPlane(DuplexDataPlane):
     def is_terminal(self, request_id):
         return request_id in self.closed
 
-    def mark_terminal(self, request_id):
-        self.requests.pop(request_id, None)
+    def mark_terminal(self, request_id, *, outcome="closed"):
+        state = self.requests.pop(request_id, None)
         self.closed.add(request_id)
+        if state is not None:
+            emit_request(request_id, state.timing, started_perf=state.started_perf,
+                         started_ns=state.started_ns, roles=self.stage_roles,
+                         outcome=outcome, modalities=state.modalities)
 
     def close_stream(self, request_id):
         self.mark_terminal(request_id)
@@ -54,7 +65,7 @@ class CascadeDataPlane(DuplexDataPlane):
     def close_session(self, session_id, *, active_request_id=None):
         for request_id in list(self.requests):
             if request_id == active_request_id or duplex_resource_request_belongs_to_session(request_id, session_id):
-                self.requests.pop(request_id, None)
+                self.mark_terminal(request_id, outcome="session_closed")
         self.closed = {rid for rid in self.closed if not duplex_resource_request_belongs_to_session(rid, session_id)}
 
     def project(self, result, *, context=None):
