@@ -9,3 +9,4 @@
 !tests/test_server_mcp_diagnostics.py
 !tests/test_telemetry.py
 !tests/test_api_llm.py
+!tests/test_api_stage_client.py

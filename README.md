@@ -65,7 +65,7 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 | 23 | 会话与模型运行遥测 | 待开发 | 会话建立/关闭/取消/并发、TPS/TPOT 聚合、GPU 显存及 Stage 状态。 |
 | 24 | Collector 独立部署 | 待开发 | 尚无独立监控 Compose。 |
 | 25 | Grafana Dashboard | 待开发 | 尚无预置监控面板。 |
-| 26 | LLM API 后端 | 开发中 | 已添加独立 SSE 传输模块、回归测试及独立 [API 流水线配置](deploy/native/cascade_judge_api.yaml)；尚未接入原生 StagePool，启动入口暂时拒绝执行。 |
+| 26 | LLM API 后端 | 开发中 | 已添加独立 SSE 传输模块、请求级异步 Stage Client（含取消与输出隔离）、回归测试及独立 [API 流水线配置](deploy/native/cascade_judge_api.yaml)；尚未接入原生 StagePool，启动入口暂时拒绝执行。 |
 
 ## Roadmap — 待开发与待验证任务
 
