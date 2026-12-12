@@ -19,13 +19,14 @@ export class ToolLoop {
  answering(id){if(id===this.chainResponse&&!this.batch&&!this.follow){clearTimeout(this.chainTimer);this.chainTimer=null;}}
  expireChain(){
    const b=this.batch, id=this.chainResponse;
+   const waitingForReply=this.follow?.sent;
    // Cancel every unsettled native ledger entry, including queued tools.
    for(const c of b?.calls||[])if(!c.settled){
      c.settled=true;c.controller.abort("timeout");this.record(b,c,"tool.timeout",{error:"Tool chain timeout"});
      if(this.io.nativeProtocol?.())this.io.send({type:"function_call.cancel",call_id:c.id,reason:"failed"});
    }
    this.cancel();
-   if(id&&this.io.current(id))this.io.send({type:"response.cancel",response_id:id});
+   if(!waitingForReply&&id&&this.io.current(id))this.io.send({type:"response.cancel",response_id:id});
    this.io.status("工具调用链总超时");
  }
  cancel(){
@@ -58,7 +59,21 @@ export class ToolLoop {
    this.drain();this.advance();
  }
  get busy(){return Boolean(this.batch||this.follow);}
- takeFollowup(id){const t=this.follow;if(!t?.sent){if(t)this.cancel();return null;}this.follow=null;clearTimeout(this.timer);if(id&&!this.armChain(id))this.expireChain();return t.turn||null;}
+ cancelAutomaticFollowup(){
+   if(this.follow?.automatic)this.cancel();
+ }
+ takeFollowup(id,inputId){
+   const pending=this.follow;
+   if(!pending)return null;
+   if(!pending.sent||(pending.automatic&&inputId&&pending.turn?.id&&inputId!==pending.turn.id)){
+     this.cancel();
+     return null;
+   }
+   this.follow=null;
+   clearTimeout(this.timer);
+   if(id&&!this.armChain(id))this.expireChain();
+   return pending.turn||null;
+ }
  call(e){
    const i=e.item,id=e.response_id;
    if(!id||!i?.call_id||!i.name||this.seen.has(i.call_id)||!this.io.current(id))return;
@@ -136,7 +151,11 @@ export class ToolLoop {
    if(this.rounds++>=this.maxRounds()){this.clearChain();this.io.status("工具轮次已达上限，请重新提问");return;}
    const continuation=this.io.continuation?.()||"client_response_create";
    if(continuation==="automatic"){
-     this.clearChain();this.io.status("工具结果已接受，模型将自动继续");
+     this.follow=b;
+     b.automatic=true;
+     b.sent=true;
+     if(!this.chainTimer)this.timer=setTimeout(()=>this.expireChain(),120000);
+     this.io.status("工具结果已接受，模型将自动继续");
      return;
    }
    if(continuation!=="client_response_create"){

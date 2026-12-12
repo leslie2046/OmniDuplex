@@ -6,7 +6,7 @@ import { interruptionConfig } from "./interruption-config.js?v=5";
 import { buildSessionPrompt, buildCascadePrompt, DEFAULT_CASCADE_PROMPT } from "./session-prompt.js?v=3";
 import { ResponseAudioQueue } from "./response-audio-queue.js?v=2";
 import {visionEligible} from "./vision-gate.js?v=2";
-import {ToolLoop} from "./tool-loop.js?v=serverMcp1";
+import {ToolLoop} from "./tool-loop.js?v=serverMcp2";
 import {FunctionCallCollector} from "./function-calls.js?v=1";
 import {ClientRegistry} from "./client-tools.js?v=proxy3";
 import {mergeStageObservations,pcmDurationMs,combinedWaterfall,llmPerformance,codecHandoffMs,audioReceiveRtf} from "./performance-metrics.js?v=9";
@@ -207,12 +207,13 @@ function elapsed(a,b){return Number.isFinite(a)&&Number.isFinite(b)&&b>=a?b-a:nu
 function chatScroll(){const el=$("conversation");el.scrollTop=el.scrollHeight;}
 function chatNode(tag,cls,text){const el=document.createElement(tag);el.className=cls;if(text!==undefined)el.textContent=text;return el;}
 function chatInputId(e){return e?.item_id||e?.input_item_id||e?.item?.id||null;}
-function chatNewTurn(e={},visual=false,receivedAt=performance.now()){
+function chatNewTurn(e={},visual=false,receivedAt=performance.now(),{assistantOnly=false}={}){
  const id=chatInputId(e);
  if(id&&chatInputs.has(id))return chatInputs.get(id);
  if(chatActive&&!chatActive.response&&!chatActive.finished)chatActive.finished=true;
  const group=chatNode("div","chat-turn");
  const user=chatNode("div","chat-message user-message");
+ user.hidden=assistantOnly;
  const userBody=chatNode("div","chat-bubble user-bubble");
  userBody.append(chatNode("div","chat-author",visual?"视觉触发":native()?"你 · 音频":"你 · ASR"));
  const userText=chatNode("div","chat-text chat-placeholder",visual?"摄像头画面":native()?"语音输入（未提供转写）":"正在识别…");userBody.append(userText);user.append(userBody);
@@ -397,12 +398,15 @@ function chatBindResponse(e){
  const id=eventId(e);if(!id)return;
  if(chatResponses.has(id))return;
  const v=visionAwait?.phase==="committed"?visionAwait:null;
- const follow=toolLoop.takeFollowup(id);
- const typed=textPending&&!textPending.response?textPending:null;
+ const textOnly=(cascade()||nativeCascade())&&$("cascadeInputMode").value==="text";
  const explicitInput=e.input_item_id||e.response?.metadata?.duplex_event?.input_item_id||e.response?.metadata?.duplex_event?.realtime_item_id;
- const nativeInput=nativeCascade()&&!follow&&!typed&&!v?(explicitInput||(nativeCommitted.length===1?nativeCommitted[0]:null)):null;
+ const follow=toolLoop.takeFollowup(id,explicitInput);
+ const sameTextInput=textOnly&&(!explicitInput||explicitInput===textPending?.turn.id);
+ const typed=textPending&&(!textPending.response||sameTextInput)?textPending:null;
+ const nativeInput=nativeCascade()&&!textOnly&&!follow&&!typed&&!v?(explicitInput||(nativeCommitted.length===1?nativeCommitted[0]:null)):null;
  if(nativeInput){const i=nativeCommitted.indexOf(nativeInput);if(i>=0)nativeCommitted.splice(i,1);}
- const turn=follow||((cascade()||nativeCascade())&&explicitInput?chatInputs.get(explicitInput):null)||typed?.turn||v?.turn||(nativeInput?chatNewTurn({item_id:nativeInput}):null)||chatTurns.find(t=>!t.response&&!t.finished)||chatNewTurn();
+ const matchedTurn=follow||((cascade()||nativeCascade())&&explicitInput?chatInputs.get(explicitInput):null)||typed?.turn||v?.turn||(nativeInput?chatNewTurn({item_id:nativeInput}):null)||chatTurns.find(t=>!t.response&&!t.finished);
+ const turn=matchedTurn||chatNewTurn({},false,undefined,{assistantOnly:textOnly});
  if(!follow)toolLoop.newTurn(turn);
  if(v){v.phase="response";v.responseId=id;visionResponses.set(id,v);}
  if(nativeCascade()){bindNativeEndpoint(turn,nativeInput);renderTurnLatency(turn);}
@@ -631,7 +635,20 @@ function receive(e){
    return;
  }
  if(t==="input_audio_buffer.committed"){
-   if(native()){if(nativeCascade()&&chatInputId(e)&&!nativeCommitted.includes(chatInputId(e))){nativeCommitted.push(chatInputId(e));if(nativeCommitted.length>128)nativeCommitted.shift();}voicePending=false;return;}
+   if(native()){
+     if(nativeCascade()){
+       const inputId=chatInputId(e);
+       if(inputId){
+         toolLoop.cancelAutomaticFollowup();
+         if(!nativeCommitted.includes(inputId)){
+           nativeCommitted.push(inputId);
+           if(nativeCommitted.length>128)nativeCommitted.shift();
+         }
+       }
+     }
+     voicePending=false;
+     return;
+   }
    if(cascade())voicePending=false;
    const v=visionAwait?.phase==="sent"?visionAwait:null;
    const visual=Boolean(v&&!v.contested&&!voicePending);
