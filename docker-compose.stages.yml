@@ -10,7 +10,7 @@ x-runtime: &runtime
   stop_grace_period: 120s
   labels:
     io.omniduplex.stage-profile: "${OMNI_STAGE_PROFILE:?select a cascade profile}"
-  environment:
+  environment: &runtime-env
     HF_HOME: /root/.cache/huggingface
     HF_ENDPOINT: ${HF_ENDPOINT:-https://huggingface.co}
     HF_HUB_OFFLINE: "${HF_HUB_OFFLINE:-1}"
@@ -32,6 +32,7 @@ x-runtime: &runtime
     OMNI_HEADLESS_PHASE_LOCK: "1"
   volumes:
     - ${HF_CACHE:-./cache/huggingface}:/root/.cache/huggingface
+    - vllm-cache:/root/.cache/vllm
     - ./deploy/native:/config:ro
     # Keep upstream per-device initialization locks in one shared namespace.
     - stage-tmp:/tmp
@@ -50,6 +51,7 @@ services:
       io.omniduplex.api-worker: "${OMNI_SPLIT_API_WORKER:-0}"
     volumes:
       - ${HF_CACHE:-./cache/huggingface}:/root/.cache/huggingface
+      - vllm-cache:/root/.cache/vllm
       - ./deploy/native:/config:ro
       - stage-tmp:/tmp
       - api-stage-socket:/run/omniduplex-api:ro
@@ -65,6 +67,7 @@ services:
     command: ["serve", "Qwen/Qwen3-ASR-1.7B", "--omni", "--deploy-config", "/config/${OMNI_STAGE_PROFILE}.yaml", "--trust-remote-code", "--stage-id", "none", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}", "--init-timeout", "${OMNI_INIT_TIMEOUT:-1800}", "--host", "127.0.0.1", "--port", "${OMNI_PORT:-8090}"]
     environment:
       HF_HOME: /root/.cache/huggingface
+      VLLM_CACHE_ROOT: /root/.cache/vllm/head
       HF_ENDPOINT: ${HF_ENDPOINT:-https://huggingface.co}
       HF_HUB_OFFLINE: "${HF_HUB_OFFLINE:-1}"
       VLLM_WORKER_MULTIPROC_METHOD: spawn
@@ -94,6 +97,9 @@ services:
       start_period: 1800s
   asr:
     <<: *worker
+    environment:
+      <<: *runtime-env
+      VLLM_CACHE_ROOT: /root/.cache/vllm/asr
     deploy:
       resources:
         reservations:
@@ -105,6 +111,9 @@ services:
   judge:
     <<: *worker
     profiles: ["judged"]
+    environment:
+      <<: *runtime-env
+      VLLM_CACHE_ROOT: /root/.cache/vllm/judge
     deploy:
       resources:
         reservations:
@@ -116,6 +125,9 @@ services:
   llm:
     <<: *worker
     profiles: ["local-llm"]
+    environment:
+      <<: *runtime-env
+      VLLM_CACHE_ROOT: /root/.cache/vllm/llm
     deploy:
       resources:
         reservations:
@@ -148,6 +160,9 @@ services:
       retries: 5
   talker:
     <<: *worker
+    environment:
+      <<: *runtime-env
+      VLLM_CACHE_ROOT: /root/.cache/vllm/talker
     deploy:
       resources:
         reservations:
@@ -158,6 +173,9 @@ services:
     command: ["serve", "Qwen/Qwen3-ASR-1.7B", "--omni", "--deploy-config", "/config/${OMNI_STAGE_PROFILE}.yaml", "--trust-remote-code", "--headless", "--stage-id", "${OMNI_TALKER_STAGE_ID}", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--omni-replica-address", "127.0.0.1", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}"]
   code2wav:
     <<: *worker
+    environment:
+      <<: *runtime-env
+      VLLM_CACHE_ROOT: /root/.cache/vllm/code2wav
     deploy:
       resources:
         reservations:
@@ -208,3 +226,4 @@ services:
 volumes:
   stage-tmp:
   api-stage-socket:
+  vllm-cache:

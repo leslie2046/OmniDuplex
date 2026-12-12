@@ -57,4 +57,15 @@ sh scripts/stages.sh cascade_judge_9b verify
 
 Worker restart waits for a new native replica attachment without recreating other containers. Disconnect active sessions before maintenance. GPU inference recovery has not been independently verified for all workers. Head restart remains a coordinated deployment restart because the head owns the deployment generation and serving sockets. The experimental external runtime IPC transport is removed. If it was deployed previously, use the original Compose configuration from commit 144a0aec to stop that deployment before switching. Do not use the removed OMNI_EXTERNAL_RUNTIME=1 option.
 
+The `omniduplex-stages_vllm-cache` Docker volume preserves vLLM model metadata
+and compilation artifacts across container recreation and the normal
+`stages.sh stop` / `start` cycle. Head and each GPU stage have their own
+directory in the volume. Both API and local LLM profiles reuse the directories
+for their common stages. The remote API worker uses no vLLM cache.
+
+For an existing deployment, stop and start the current profile once with the
+updated Compose file to apply the mount. The first start with the volume
+populates the cache. Later starts can reuse compatible artifacts. A Compose
+`down --volumes` removes the volume.
+
 The original distributed deployment already uses native CLI flags; pulling these cleanup changes does not itself require restarting running containers. Rebuild the image when changing installed Python code.

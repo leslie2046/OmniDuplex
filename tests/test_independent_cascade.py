@@ -1,5 +1,12 @@
+import asyncio
+import base64
+import json
 import unittest
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
+from vllm_omni.engine.duplex.session.model_channel import ModelChannel
+from omniduplex_native.api_profile import REQUEST_KEY
+from omniduplex_native.bridge import asr2llm, judge_transcript
 from omniduplex_native.text import clean_asr, render_prompt, speech_prefix
 from omniduplex_native.pcm import CommitBuffer
 from omniduplex_native.tool_parser import parser_name_for_model
@@ -36,6 +43,75 @@ class IndependentCascadeTests(unittest.TestCase):
         self.assertEqual(parser_name_for_model("Qwen/Qwen3-1.7B", "Qwen3ForCausalLM"), "qwen3_json")
         self.assertEqual(parser_name_for_model("Qwen/Qwen3.5-9B", "Qwen3_5ForConditionalGeneration"), "qwen3_xml")
         self.assertIn("你好", render_prompt("system", [{"role": "user", "content": "你好"}], []))
+
+    def test_judge_rejection_removes_only_that_input_from_future_prompts(self):
+        plugin = CascadeDuplexPlugin(lambda *_: None)
+        plugin.configure_pipeline(build_pipeline(judged=True))
+        plugin.llm_context_limit = 8192
+        state = plugin.create_session_state()
+        config = {
+            "conversation": [
+                {"role": "user", "content": "你是谁？"},
+                {"role": "assistant", "content": "我是语音助手。"},
+                {"role": "user", "content": [{"type": "audio_url", "transcript": "现在几点啦？"}]},
+                {"role": "user", "content": [{"type": "audio_url"}]},
+            ],
+            "conversation_item_ids": ("accepted", "answered", "rejected", "next"),
+            "conversation_user_source_ids": {"accepted": 1, "rejected": 2, "next": 3},
+            "stage_sampling_params": [None, None, SimpleNamespace(max_tokens=512)],
+        }
+        runtime = {"instructions": "system", "tts_speaker": "Vivian", "tts_language": "Chinese", "tts_instruct": ""}
+
+        def audio_prompt(request_id, item_id):
+            payload = {"audio": base64.b64encode(b"\0" * 4).decode(), "format": "pcm_f32le",
+                       "sample_rate_hz": 16000, "is_speech": True, "realtime_item_id": item_id}
+            prompt_config = plugin.prepare_prompt_config(config, state=state, payload=payload)
+            return plugin.plan_append(request_id=request_id, fence=None, session_config=prompt_config,
+                                      runtime_config=runtime, seq=0, turn_seq=0, payload=payload,
+                                      final=True, sampling_params=None).prompt
+
+        audio_prompt("listen-only", "rejected")
+        session = SimpleNamespace(session_id="session", epoch=1, active_request_id="listen-only",
+                                  active_response_id=None, capabilities=SimpleNamespace(emits_audio=True),
+                                  clear_request=Mock())
+        channel = SimpleNamespace(
+            _ctx=SimpleNamespace(plugin=plugin, model_state=state, session=session,
+                                 run=SimpleNamespace(fast_path_active=False, closing=False)),
+            _out=SimpleNamespace(auto_responds=lambda: False, emit=Mock()),
+            _end_active_response_before_future_model_turn=Mock(),
+            _terminal_listen_turn_id=Mock(return_value=None), _attach_runtime_metadata=Mock(),
+            _abort_request=AsyncMock(), _release_ephemeral_request=AsyncMock(),
+        )
+        asyncio.run(ModelChannel._on_model_listen(
+            channel, {"model_listen": True, "end_of_turn": True, "listen_source": "response_judge",
+                      "abort_data_plane_request": True},
+            model_turn_id=None, data_plane_request_id="listen-only", expected_epoch=1,
+        ))
+        self.assertEqual(channel._out.emit.call_args.args[0]["type"], "response.listen")
+        self.assertTrue(plugin.data_plane.is_terminal("listen-only"))
+        source = audio_prompt("accepted-next", "next")
+        with patch("omniduplex_native.bridge.output_text", return_value="讲个故事。"):
+            judge_input = json.loads(judge_transcript(None, source))
+            self.assertEqual(judge_input["current_utterance"], "讲个故事。")
+            self.assertEqual(judge_input["previous_turn"]["user"], "你是谁？")
+            with patch("omniduplex_native.bridge.api_stage_enabled", return_value=True):
+                api = asr2llm([None], source, target_model_config=None)[0]
+                messages = json.loads(api["additional_information"][REQUEST_KEY])["messages"]
+                self.assertEqual([msg["content"] for msg in messages],
+                                 ["system", "你是谁？", "我是语音助手。", "讲个故事。"])
+            with patch("omniduplex_native.bridge.api_stage_enabled", return_value=False), patch(
+                "omniduplex_native.bridge.cached_tokenizer_from_config"
+            ), patch("omniduplex_native.bridge.native_prompt", return_value="rendered") as render:
+                asr2llm([None], source, target_model_config=None)
+                self.assertEqual(render.call_args.args[2], messages[1:])
+        self.assertEqual(config["conversation"][2]["content"][0]["transcript"], "现在几点啦？")
+        self.assertIs(plugin.prepare_prompt_config(config, state=plugin.create_session_state(), payload={}), config)
+
+        # Reusing the public item ID for a new source must not hide its input.
+        config["conversation_user_source_ids"]["rejected"] = 4
+        retained = plugin.prepare_prompt_config(config, state=state, payload={})
+        self.assertIn("rejected", retained["conversation_item_ids"])
+        self.assertFalse(state.rejected_user_sources)
 
 
 if __name__ == "__main__":

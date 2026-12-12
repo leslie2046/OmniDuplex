@@ -5,6 +5,7 @@ import logging
 import os
 import time
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 import numpy as np
 from vllm import SamplingParams
 from vllm.sampling_params import RequestOutputKind
@@ -36,6 +37,11 @@ PRIVATE = frozenset({"cascade_batch", "cascade_results", "cascade_exchanges", "c
 def register():
     register_pipeline(build_pipeline())
     register_pipeline(build_pipeline(judged=True))
+
+
+@dataclass(slots=True)
+class CascadeSessionState(DefaultDuplexModelSessionState):
+    rejected_user_sources: set[int] = field(default_factory=set)
 
 
 class CascadeDuplexPlugin(DuplexModelPlugin):
@@ -158,7 +164,25 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             return
 
     def create_session_state(self):
-        return DefaultDuplexModelSessionState(audio_buffer=StreamingCommitBuffer() if self.streaming_asr else CommitBuffer())
+        return CascadeSessionState(audio_buffer=StreamingCommitBuffer() if self.streaming_asr else CommitBuffer())
+
+    def note_judge_rejection(self, state, request_id):
+        request = self.data_plane.requests.get(request_id)
+        if request is not None and request.input_source_id is not None:
+            state.rejected_user_sources.add(request.input_source_id)
+
+    def prepare_prompt_config(self, config, *, state, payload):
+        if not state.rejected_user_sources:
+            return config
+        sources = config["conversation_user_source_ids"]
+        state.rejected_user_sources.intersection_update(sources.values())
+        retained = [(message, item_id) for message, item_id in
+                    zip(config["conversation"], config["conversation_item_ids"], strict=True)
+                    if sources.get(item_id) not in state.rejected_user_sources]
+        return {**config, "conversation": [message for message, _ in retained],
+                "conversation_item_ids": tuple(item_id for _, item_id in retained),
+                "conversation_user_source_ids": {item_id: source_id for item_id, source_id in sources.items()
+                                                 if source_id not in state.rejected_user_sources}}
 
     def capabilities(self, *, max_sessions):
         return DuplexCapabilities(
@@ -262,8 +286,11 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         info = {"instructions": runtime_config["instructions"], "cascade_history": history,
                 "cascade_prompt_budget": budget,
                 "cascade_tools": tools, **{key: runtime_config[key] for key in TTS_KEYS}}
+        input_source_id = None
+        if self.judge is not None and (audio or (self.streaming_asr and payload.get("_streaming_asr_text"))):
+            input_source_id = session_config.get("conversation_user_source_ids", {}).get(payload.get("realtime_item_id"))
         self.data_plane.set_request(request_id, session_config.get("modalities", ["text", "audio"]),
-                                    tools)
+                                    tools, input_source_id=input_source_id)
         streaming_text = payload.get('_streaming_asr_text') if self.streaming_asr else None
         if streaming_text:
             info['streaming_asr_text'] = streaming_text

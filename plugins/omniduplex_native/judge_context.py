@@ -25,7 +25,7 @@ def last_spoken_pair(messages):
         if not isinstance(question, str) or not isinstance(answer, str):
             continue
         answer = answer.strip()
-        if not question.strip() or not answer or "<tool_call>" in answer:
+        if not question.strip() or answer in {"", "<|silent|>"} or "<tool_call>" in answer:
             continue
         return {"user": _safe_text(question[-CONTEXT_CHARS:]),
                 "assistant": _safe_text(answer[-CONTEXT_CHARS:])}

@@ -23,6 +23,7 @@ class Request:
     timing: StageTiming = field(default_factory=StageTiming)
     started_perf: float = field(default_factory=time.perf_counter)
     started_ns: int = field(default_factory=time.time_ns)
+    input_source_id: int | None = None
 
 
 class CascadeDataPlane(DuplexDataPlane):
@@ -40,9 +41,9 @@ class CascadeDataPlane(DuplexDataPlane):
         if llm == 2:
             self.stage_roles["response_judge"] = 1
 
-    def set_request(self, request_id, modalities, tools):
+    def set_request(self, request_id, modalities, tools, *, input_source_id=None):
         self.closed.discard(request_id)
-        self.requests[request_id] = Request(tuple(modalities), list(tools))
+        self.requests[request_id] = Request(tuple(modalities), list(tools), input_source_id=input_source_id)
 
     def begin_request(self, request_id):
         self.closed.discard(request_id)
