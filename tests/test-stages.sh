@@ -59,4 +59,12 @@ if run cascade restart asr; then exit 1; fi
  : > "$DOCKER_LOG"
 if OMNI_PARALLEL_STAGE_INIT=0 MOCK_HEAD=1 MOCK_FAIL=1 OMNI_STAGE_WAIT_SECONDS=0 run cascade start; then exit 1; fi
 if grep -F 'up -d --no-build --no-recreate --no-deps llm' "$DOCKER_LOG"; then exit 1; fi
+ : > "$DOCKER_LOG"
+run cascade_judge_api start
+grep -F 'up -d --no-build --no-recreate --no-deps asr judge talker code2wav' "$DOCKER_LOG"
+if grep -Eq 'up -d.*( llm|llm )' "$DOCKER_LOG"; then exit 1; fi
+: > "$DOCKER_LOG"
+OMNI_PARALLEL_STAGE_INIT=0 run cascade_judge_api start
+if grep -Eq 'up -d.*( llm|llm )' "$DOCKER_LOG"; then exit 1; fi
+if MOCK_HEAD=1 run cascade_judge_api restart llm; then exit 1; fi
 echo 'Native stage lifecycle command tests passed'

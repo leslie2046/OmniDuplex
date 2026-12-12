@@ -65,7 +65,7 @@ Commits, merged PRs, successful builds and unit tests alone do not establish com
 | 23 | Session and model telemetry | Pending development | Session lifecycle, concurrency, aggregated TPS/TPOT, GPU memory and stage health metrics pending. |
 | 24 | Standalone Collector deployment | Pending development | Standalone monitoring Compose and Collector configuration pending. |
 | 25 | Grafana dashboards | Pending development | Prebuilt monitoring dashboards pending. |
-| 26 | LLM API backend | In development | Standalone SSE transport and regression tests added; not yet integrated with StagePool. |
+| 26 | LLM API backend | Pending validation | API profile, native StagePool adapter, SSE, structured tool calls and cancellation implemented; live Router/GPU acceptance pending. See [REMOTE_LLM.md](docs/REMOTE_LLM.md). |
 
 ## Roadmap — pending development and validation
 
@@ -95,7 +95,7 @@ Only unfinished scope is listed. Stable IDs match the feature table; priority is
 | 23 | Session and model telemetry | Pending development | Add lifecycle/concurrency, aggregated TPS/TPOT, GPU memory and stage health metrics. | P1 |
 | 24 | Standalone Collector deployment | Pending development | Provide standalone Compose and OTLP receiver/export configuration. | P1 |
 | 25 | Grafana dashboards | Pending development | Provide latency, throughput, errors, concurrency and trace-query dashboards. | P2 |
-| 26 | LLM API backend | In development | Streaming transport implemented; StagePool integration, deployment switching, tool events and cancellation acceptance remain. | P0 |
+| 26 | LLM API backend | Pending validation | Verify real Router, text/audio turns, incremental TTS, FC/ReAct/MCP, cancellation, failures, GPU memory and local-profile regressions. | P0 |
 
 P0 = architecture and protocol foundation; P1 = real-time interaction; P2 = client configuration and extensibility.
 

@@ -4,16 +4,19 @@ set -eu
 cd "$(dirname "$0")/.."
 [ -f .env.unified ] || { echo 'cp .env.unified.example .env.unified first' >&2; exit 2; }
 usage() {
-  echo 'Usage: sh scripts/stages.sh {cascade|cascade_judge|cascade_judge_9b} {config|start|stop|ps|logs [service]|pull [service]|restart service|verify}' >&2
+  echo 'Usage: sh scripts/stages.sh {cascade|cascade_judge|cascade_judge_9b|cascade_judge_api} {config|start|stop|ps|logs [service]|pull [service]|restart service|verify}' >&2
   exit 2
 }
 OMNI_STAGE_PROFILE=${1:-}
+LLM_API=0
+OMNI_LLM_BACKEND=local
 case "$OMNI_STAGE_PROFILE" in
   cascade) OMNI_LLM_STAGE_ID=1; OMNI_TALKER_STAGE_ID=2; OMNI_CODEC_STAGE_ID=3; JUDGED=0 ;;
   cascade_judge|cascade_judge_9b) OMNI_LLM_STAGE_ID=2; OMNI_TALKER_STAGE_ID=3; OMNI_CODEC_STAGE_ID=4; JUDGED=1 ;;
+  cascade_judge_api) OMNI_LLM_STAGE_ID=2; OMNI_TALKER_STAGE_ID=3; OMNI_CODEC_STAGE_ID=4; JUDGED=1; LLM_API=1; OMNI_LLM_BACKEND=api ;;
   *) usage ;;
 esac
-export OMNI_STAGE_PROFILE OMNI_LLM_STAGE_ID OMNI_TALKER_STAGE_ID OMNI_CODEC_STAGE_ID
+export OMNI_STAGE_PROFILE OMNI_LLM_STAGE_ID OMNI_TALKER_STAGE_ID OMNI_CODEC_STAGE_ID OMNI_LLM_BACKEND
 PROJECT=omniduplex-stages
 if [ "${OMNI_EXTERNAL_RUNTIME:-0}" != 0 ]; then
   echo 'Experimental external runtime was removed; use native headless deployment.' >&2
@@ -25,7 +28,8 @@ compose() {
 }
 validate_service() {
   case "$1" in
-    head|asr|llm|talker|code2wav|webui|mcp-relay) ;;
+    head|asr|talker|code2wav|webui|mcp-relay) ;;
+    llm) [ "$LLM_API" = 0 ] || { echo 'API LLM is hosted in head; no GPU llm service in this profile' >&2; exit 2; } ;;
     judge) [ "$JUDGED" = 1 ] || { echo 'This profile has no judge' >&2; exit 2; } ;;
     *) usage ;;
   esac
@@ -97,6 +101,7 @@ start_stage() {
 start_parallel() {
   workers="asr llm talker code2wav"
   if [ "$JUDGED" = 1 ]; then workers="asr judge llm talker code2wav"; fi
+  if [ "$LLM_API" = 1 ]; then workers="asr judge talker code2wav"; fi
   # Intentional word splitting: workers contains only fixed service names.
   echo "Starting model stages in parallel: $workers"
   compose up -d --no-build --no-recreate --no-deps $workers
@@ -242,7 +247,7 @@ case "${2:-}" in
     else
       start_stage asr 0
       if [ "$JUDGED" = 1 ]; then start_stage judge 1; fi
-      start_stage llm "$OMNI_LLM_STAGE_ID"
+      if [ "$LLM_API" = 0 ]; then start_stage llm "$OMNI_LLM_STAGE_ID"; fi
       start_stage talker "$OMNI_TALKER_STAGE_ID"
       start_stage code2wav "$OMNI_CODEC_STAGE_ID"
     fi

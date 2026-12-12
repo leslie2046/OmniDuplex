@@ -77,6 +77,14 @@ services:
       OMNI_SERVER_MCP_SERVERS: "${OMNI_SERVER_MCP_SERVERS:-{}}"
       OMNI_MCP_JUHE_TOKEN: "${OMNI_MCP_JUHE_TOKEN:-}"
       OMNI_AUDIO_IDLE_TIMEOUT_S: "${OMNI_AUDIO_IDLE_TIMEOUT_S:-60}"
+      # API LLM configuration belongs to the head only.
+      OMNI_LLM_BACKEND: "${OMNI_LLM_BACKEND:-local}"
+      OMNI_LLM_API_BASE_URL: "${OMNI_LLM_API_BASE_URL:-}"
+      OMNI_LLM_API_MODEL: "${OMNI_LLM_API_MODEL:-}"
+      OMNI_LLM_API_KEY: "${OMNI_LLM_API_KEY:-}"
+      OMNI_LLM_API_TIMEOUT_S: "${OMNI_LLM_API_TIMEOUT_S:-30}"
+      OMNI_LLM_API_INCLUDE_USAGE: "${OMNI_LLM_API_INCLUDE_USAGE:-1}"
+      OMNI_LLM_API_VLLM_PARAMS: "${OMNI_LLM_API_VLLM_PARAMS:-0}"
       OMNI_PORT: "${OMNI_PORT:-8090}"
     healthcheck:
       test: ["CMD", "python", "-c", "import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:'+os.environ['OMNI_PORT']+'/health',timeout=10)"]

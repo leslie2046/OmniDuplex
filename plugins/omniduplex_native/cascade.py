@@ -9,6 +9,7 @@ import numpy as np
 from vllm import SamplingParams
 from vllm.sampling_params import RequestOutputKind
 from omniduplex_native.prompt import load_tokenizer, native_prompt, llm_prompt_budget
+from omniduplex_native.remote_llm import enabled as api_llm_enabled, api_prompt
 from vllm_omni.config.pipeline_registry import register_pipeline
 from vllm_omni.engine.duplex.config import DuplexCapabilities
 from vllm_omni.engine.duplex.contracts import DuplexAppendPlan, DuplexOutputAction, DuplexOutputDecision, ToolCallAbandonReason
@@ -75,7 +76,8 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         self.llm_tokenizer = load_tokenizer(stage.load_config.tokenizer or mc.model,
                                             mc.tokenizer_revision or mc.revision, mc.trust_remote_code)
         self.data_plane.tokenizer = self.llm_tokenizer
-        self.data_plane.parser_name = parser_name_for_model(mc.model, getattr(mc, 'model_arch', None), os.environ.get('OMNI_TOOL_PARSER'))
+        self.data_plane.parser_name = ('api_chat' if api_llm_enabled() else
+            parser_name_for_model(mc.model, getattr(mc, 'model_arch', None), os.environ.get('OMNI_TOOL_PARSER')))
         self.llm_context_limit = stage.scheduler_config.max_model_len
         if not self.llm_context_limit or self.llm_context_limit < 1:
             raise DuplexRuntimeConfigError("Cascade requires an explicit positive LLM max_model_len")
@@ -94,7 +96,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         # an unknown parser format into speech before its syntax is validated.
         if state is None or "audio" not in state.modalities:
             return None
-        if state.tools and self.data_plane.parser_name not in {"qwen3_json", "qwen3_xml"}:
+        if state.tools and self.data_plane.parser_name not in {"qwen3_json", "qwen3_xml", "api_chat"}:
             return None
         return plan_sentence_forward(stage_id, output, req_state, llm=self.llm)
 
@@ -258,6 +260,11 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
                 "cascade_tools": tools, **{key: runtime_config[key] for key in TTS_KEYS}}
         self.data_plane.set_request(request_id, session_config.get("modalities", ["text", "audio"]),
                                     tools)
+        def llm_prompt(messages):
+            if api_llm_enabled():
+                return api_prompt(self.llm_tokenizer, info, messages, tools, exchanges, budget=budget)
+            return {"prompt": native_prompt(self.llm_tokenizer, info["instructions"], messages,
+                                            tools, exchanges, budget=budget), "additional_information": info}
         streaming_text = payload.get('_streaming_asr_text') if self.streaming_asr else None
         if streaming_text:
             info['streaming_asr_text'] = streaming_text
@@ -267,7 +274,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
                 prompt = _chat_prompt(self.streaming_judge_spec, contextual_transcript(streaming_text, history), self.streaming_judge_config)
                 prompt['additional_information'] = info
             else:
-                prompt = {'prompt': native_prompt(self.llm_tokenizer, info['instructions'], [*history, {'role': 'user', 'content': streaming_text}], tools, exchanges, budget=budget), 'additional_information': info}
+                prompt = llm_prompt([*history, {'role': 'user', 'content': streaming_text}])
         elif audio:
             if payload.get("format") != "pcm_f32le" or payload.get("sample_rate_hz") != 16000:
                 raise DuplexRuntimeConfigError("Expected normalized 16 kHz float32 PCM")
@@ -282,8 +289,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         else:
             if not history:
                 raise DuplexRuntimeConfigError("No text conversation to answer")
-            prompt = {"prompt": native_prompt(self.llm_tokenizer, info["instructions"], history, tools, exchanges, budget=budget),
-                      "additional_information": info}
+            prompt = llm_prompt(history)
         prompt["_cascade_exchanges"] = exchanges
         return DuplexAppendPlan(prompt=prompt)
 

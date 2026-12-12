@@ -58,3 +58,7 @@ sh scripts/stages.sh cascade_judge_9b verify
 Worker restart waits for a new native replica attachment without recreating other containers. Disconnect active sessions before maintenance. GPU inference recovery has not been independently verified for all workers. Head restart remains a coordinated deployment restart because the head owns the deployment generation and serving sockets. The experimental external runtime IPC transport is removed. If it was deployed previously, use the original Compose configuration from commit 144a0aec to stop that deployment before switching. Do not use the removed OMNI_EXTERNAL_RUNTIME=1 option.
 
 The original distributed deployment already uses native CLI flags; pulling these cleanup changes does not itself require restarting running containers. Rebuild the image when changing installed Python code.
+
+## API-backed LLM stage (pending validation)
+
+Use `sh scripts/stages.sh cascade_judge_api start` with the server-side API configuration in [REMOTE_LLM.md](../../docs/REMOTE_LLM.md). The API LLM stage is a CPU client in the Head; ASR, Judge, Talker and Code2Wav remain native workers. No native LLM worker or LLM weight allocation is expected. Head warm restart remains unsupported.
