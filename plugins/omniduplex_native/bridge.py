@@ -6,6 +6,7 @@ from vllm.tokenizers import cached_tokenizer_from_config
 from omniduplex_native.text import clean_asr, output_text, render_prompt, speech_prefix, DEFAULT_PROMPT
 from omniduplex_native.judge_context import contextual_transcript
 from omniduplex_native.prompt import native_prompt
+from omniduplex_native.remote_llm import enabled as api_llm_enabled, api_prompt
 from omniduplex_native.sentence_stream import PARTIAL, CLOSE, LAST
 from vllm_omni.data_entry_keys import JOYAI_FINISH_ON_NEXT_STOP_KEY
 
@@ -39,9 +40,13 @@ def asr2llm(source_outputs, prompt=None, requires_multimodal_data=False, *, targ
         if not text:
             continue
         history.append({"role": "user", "content": text})
-        result.append({"prompt": native_prompt(tokenizer, info.get("instructions", DEFAULT_PROMPT), history,
-                                              info.get("cascade_tools", []), budget=int(info["cascade_prompt_budget"])),
-                       "additional_information": info})
+        if api_llm_enabled():
+            result.append(api_prompt(tokenizer, info, history, info.get("cascade_tools", []),
+                                     budget=int(info["cascade_prompt_budget"])))
+        else:
+            result.append({"prompt": native_prompt(tokenizer, info.get("instructions", DEFAULT_PROMPT), history,
+                                                  info.get("cascade_tools", []), budget=int(info["cascade_prompt_budget"])),
+                           "additional_information": info})
     return result
 
 
