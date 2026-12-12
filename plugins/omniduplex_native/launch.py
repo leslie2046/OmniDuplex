@@ -9,6 +9,9 @@ def main():
         raise SystemExit("Pass --deploy-config explicitly")
     config_path = Path(sys.argv[sys.argv.index("--deploy-config") + 1])
     config = yaml.safe_load(config_path.read_text())
+    # Fail closed before upstream config parsing or model initialization.
+    if any(s.get("backend") == "api" for s in config.get("stages", [])):
+        raise SystemExit("API LLM pipeline is reserved; native StagePool integration is not yet enabled")
     pipeline = config.get("pipeline")
     if pipeline in ("omniduplex_cascade", "omniduplex_cascade_judged"):
         if os.environ.get("OMNI_EXPERIMENTAL_CASCADE") != "1":

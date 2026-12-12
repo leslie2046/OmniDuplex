@@ -4,11 +4,14 @@ set -eu
 cd "$(dirname "$0")/.."
 [ -f .env.unified ] || { echo 'cp .env.unified.example .env.unified first' >&2; exit 2; }
 usage() {
-  echo 'Usage: sh scripts/stages.sh {cascade|cascade_judge|cascade_judge_9b} {config|start|stop|ps|logs [service]|pull [service]|restart service|verify}' >&2
+  echo 'Usage: sh scripts/stages.sh {cascade|cascade_judge|cascade_judge_9b|cascade_judge_api} {config|start|stop|ps|logs [service]|pull [service]|restart service|verify}' >&2
   exit 2
 }
 OMNI_STAGE_PROFILE=${1:-}
 case "$OMNI_STAGE_PROFILE" in
+  cascade_judge_api)
+    echo "API LLM pipeline is reserved; native StagePool integration is not yet enabled." >&2
+    exit 2 ;;
   cascade) OMNI_LLM_STAGE_ID=1; OMNI_TALKER_STAGE_ID=2; OMNI_CODEC_STAGE_ID=3; JUDGED=0 ;;
   cascade_judge|cascade_judge_9b) OMNI_LLM_STAGE_ID=2; OMNI_TALKER_STAGE_ID=3; OMNI_CODEC_STAGE_ID=4; JUDGED=1 ;;
   *) usage ;;

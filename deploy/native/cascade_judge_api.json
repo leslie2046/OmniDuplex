@@ -1,0 +1,1 @@
+{"backend":"nativecascade","model":"Qwen/Qwen3-ASR-1.7B","judge":true,"pipeline":"cascade_judge_api","llmBackend":"api","available":false}
