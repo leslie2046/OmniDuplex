@@ -65,6 +65,7 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 | 23 | 会话与模型运行遥测 | 待开发 | 会话建立/关闭/取消/并发、TPS/TPOT 聚合、GPU 显存及 Stage 状态。 |
 | 24 | Collector 独立部署 | 待开发 | 尚无独立监控 Compose。 |
 | 25 | Grafana Dashboard | 待开发 | 尚无预置监控面板。 |
+| 26 | LLM API 后端 | 开发中 | 已添加独立 SSE 传输模块及回归测试；尚未接入原生 StagePool。 |
 
 ## Roadmap — 待开发与待验证任务
 
@@ -94,6 +95,7 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 | 23 | 会话与模型运行遥测 | 待开发 | 增加会话生命周期与并发指标、TPS/TPOT 聚合、GPU 显存及 Stage 状态监控。 | P1 |
 | 24 | Collector 独立部署 | 待开发 | 提供独立 Compose 和 OTLP 接收/导出配置。 | P1 |
 | 25 | Grafana Dashboard | 待开发 | 提供延迟、吞吐、错误、并发及 Trace 查询预置面板。 | P2 |
+| 26 | LLM API 后端 | 开发中 | OpenAI-compatible SSE 传输基础模块已实现；StagePool 接入、部署切换、原生工具事件与取消联调尚未完成。 | P0 |
 
 P0：架构与协议基础；P1：实时交互；P2：客户端配置与扩展。
 
