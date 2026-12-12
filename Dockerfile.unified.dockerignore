@@ -7,3 +7,4 @@
 !wheels/*.whl
 !tests/
 !tests/test_server_mcp_diagnostics.py
+!tests/test_telemetry.py

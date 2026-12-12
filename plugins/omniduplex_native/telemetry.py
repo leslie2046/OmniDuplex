@@ -42,6 +42,7 @@ def configure(*, head=True):
     from opentelemetry.sdk.trace.sampling import ParentBased, TraceIdRatioBased
     from opentelemetry.sdk.metrics import MeterProvider
     from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
+    from opentelemetry.sdk.metrics.view import View, ExplicitBucketHistogramAggregation
 
     resource = Resource.create({
         "service.name": os.getenv("OMNI_OTEL_SERVICE_NAME")
@@ -52,7 +53,18 @@ def configure(*, head=True):
     provider = TracerProvider(resource=resource,
                               sampler=ParentBased(TraceIdRatioBased(fraction)))
     provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
-    meter_provider = MeterProvider(resource=resource, metric_readers=[
+    latency_buckets = (5, 10, 20, 40, 60, 80, 100, 150, 200, 300, 500,
+                       750, 1000, 1500, 2000, 3000, 5000, 10000, 30000, 60000)
+    latency_names = ("stage.first_output", "stage.observed_duration",
+                     "turn.asr_to_first_text", "turn.asr_to_first_pcm",
+                     "handoff.llm_to_talker", "mcp.duration")
+    views = [View(instrument_name="omniduplex." + name,
+                  aggregation=ExplicitBucketHistogramAggregation(latency_buckets))
+             for name in latency_names]
+    views.append(View(instrument_name="omniduplex.llm.tokens",
+                      aggregation=ExplicitBucketHistogramAggregation(
+                          (1, 8, 16, 32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384))))
+    meter_provider = MeterProvider(resource=resource, views=views, metric_readers=[
         PeriodicExportingMetricReader(OTLPMetricExporter(), export_interval_millis=15000)
     ])
     meter = meter_provider.get_meter("omniduplex.native", "1")
@@ -104,7 +116,7 @@ def emit_request(request_id, timing, *, started_perf, started_ns, roles, outcome
 def _emit_snapshot(request_id, rows, origin, started_perf, started_ns,
                    roles, outcome, modalities):
     """Internal seam used by the no-network regression tests."""
-    now_ns = time.time_ns()
+    now_ns = started_ns + int(max(0, time.perf_counter() - started_perf) * 1_000_000_000)
     attrs = {"omniduplex.outcome": outcome,
              "omniduplex.stage_count": len(rows),
              "omniduplex.audio_requested": "audio" in modalities}
@@ -122,8 +134,10 @@ def _emit_snapshot(request_id, rows, origin, started_perf, started_ns,
         return (started_ns + int((origin - started_perf) * 1_000_000_000)
                 + int(ms * 1_000_000))
 
+    # Submission may precede creation of the projection state.
+    root_start = min(started_ns, stamp(0) if origin is not None else started_ns)
     root = _tracer.start_span("omniduplex.request", attributes=attrs,
-                              start_time=started_ns)
+                              start_time=root_start)
     try:
         from opentelemetry import trace
         parent = trace.set_span_in_context(root)
@@ -139,7 +153,7 @@ def _emit_snapshot(request_id, rows, origin, started_perf, started_ns,
             codec_first = _value(row, "omni_codec_first_ms")
             codec_last = _value(row, "omni_codec_last_ms")
             codec_recv = _value(row, "omni_codec_recv_ms")
-            endpoints = [v for v in (last, finish, raw, codec_last, codec_recv) if v is not None]
+            endpoints = [v for v in (first, last, finish, raw, codec_first, codec_last, codec_recv) if v is not None]
             end = max(endpoints) if endpoints else None
             if submit is None or end is None or end < submit:
                 continue  # Do not fabricate a span for an unobserved stage.
@@ -206,14 +220,21 @@ def trace_mcp_rpc(fn):
             "mcp.operation": str(operation),
             "mcp.tool.name": str(args[0]) if operation == "call" and args else "",
         })
+        outcome = "success"
         try:
             result = await fn(cfg, operation, *args)
-            span.set_attribute("mcp.outcome", "success")
+            if operation == "call" and (getattr(result, "isError", False) or
+                                        getattr(result, "is_error", False)):
+                outcome = "tool_error"
+                span.set_status(Status(StatusCode.ERROR))
+            span.set_attribute("mcp.outcome", outcome)
             return result
         except asyncio.CancelledError:
+            outcome = "cancelled"
             span.set_attribute("mcp.outcome", "cancelled")
             raise
         except Exception as exc:
+            outcome = "error"
             span.set_attribute("mcp.outcome", "error")
             span.set_attribute("error.type", type(exc).__name__)
             span.set_status(Status(StatusCode.ERROR))
@@ -221,5 +242,5 @@ def trace_mcp_rpc(fn):
         finally:
             span.end()
             _record("mcp", (time.perf_counter() - started) * 1000,
-                    {"operation": str(operation)})
+                    {"operation": str(operation), "outcome": outcome})
     return wrapped

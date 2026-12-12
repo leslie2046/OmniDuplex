@@ -23,7 +23,8 @@ def main():
         from omniduplex_native.patch_headless_init import verify as verify_headless_init
         verify_headless_init()
     from omniduplex_native.telemetry import configure
-    configure(head="--headless" not in sys.argv)
+    configure(head=pipeline in ("omniduplex_cascade", "omniduplex_cascade_judged")
+              and "--headless" not in sys.argv)
     from vllm_omni.entrypoints.cli.main import main as upstream_main
     upstream_main()
 

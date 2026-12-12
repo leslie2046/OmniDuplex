@@ -52,7 +52,9 @@ stop/start 协调流程重启 head，不要在模型工作时单独重启 head�
 - omniduplex.handoff.llm_to_talker 是 LLM 首次输出到 Talker 提交的间隔，
   可能包含“累积成句再触发 TTS”的时间，不应全部当作排队。
 - omniduplex.llm.tokens 包括输入/输出 Token 数量。
-- omniduplex.mcp.duration 单位 ms；MCP list/call span 独立存在，
+- 延迟直方图使用显式毫秒分桶（5 ms 至 60 s），Token 使用独立分桶；
+  Trace 采样关闭时 Metrics 仍继续累计。
+- omniduplex.mcp.duration 单位 ms，按 operation/outcome 区分成功、工具错误、异常与取消；MCP list/call span 独立存在，
   尚未通过上下文传播绑定至相应 Cascade request。
 - omniduplex.requests 记录退休/清理的 request 次数。对未观测到完成
   的阶段标记 complete=false；不会虚构最后输出或 finish 时间。
@@ -72,3 +74,14 @@ metrics 无论采样率如何都会累计。
 容器日志应出现 "OmniDuplex OTLP HTTP trace/metric export enabled"。
 在 Tempo/Jaeger 按 service.name=omniduplex-head 查询。
 如无数据，先检查 Collector OTLP/HTTP 接收器、网络可达性和导出器日志。
+
+
+## 无 GPU 回归测试
+
+安装与镜像相同范围的 OpenTelemetry SDK 后运行（不连接 Collector）：
+
+~~~bash
+PYTHONPATH=plugins python3 -m unittest discover -s tests -p test_telemetry.py -v
+~~~
+
+测试使用真实 SDK 内存 Span Exporter 和 Metric Reader，验证父子 Span、采样关闭仍有 Metrics、部分 Stage 数据及 MCP 错误/取消。真实 Collector 的 OTLP HTTP 导出仍需部署验收。

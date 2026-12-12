@@ -2,6 +2,7 @@
 import asyncio
 import os
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 from omniduplex_native import telemetry
 from omniduplex_native.stage_timing import StageTiming
@@ -101,6 +102,67 @@ class TelemetryTest(unittest.TestCase):
             return "ok"
         with patch.object(telemetry, "_tracer", None):
             self.assertEqual(asyncio.run(rpc({"label": "test"}, "list")), "ok")
+
+    def test_real_sdk_parentage_and_mcp_outcomes(self):
+        from opentelemetry.sdk.trace import TracerProvider
+        from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+        from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+        from opentelemetry.sdk.trace.sampling import ALWAYS_ON, ALWAYS_OFF
+        from opentelemetry.sdk.metrics import MeterProvider
+        from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+        from opentelemetry.trace import StatusCode
+
+        for sampler in (ALWAYS_ON, ALWAYS_OFF):
+            with self.subTest(sampler=sampler):
+                exporter = InMemorySpanExporter()
+                provider = TracerProvider(sampler=sampler)
+                provider.add_span_processor(SimpleSpanProcessor(exporter))
+                reader = InMemoryMetricReader()
+                meters = MeterProvider(metric_readers=[reader])
+                meter = meters.get_meter("test")
+                instruments = {"requests": meter.create_counter("requests"),
+                               "first": meter.create_histogram("first", unit="ms"),
+                               "mcp": meter.create_histogram("mcp", unit="ms")}
+
+                @telemetry.trace_mcp_rpc
+                async def rpc(cfg, operation, *args):
+                    if operation == "call":
+                        return SimpleNamespace(is_error=True)
+                    raise asyncio.CancelledError()
+
+                try:
+                    with patch.object(telemetry, "_tracer", provider.get_tracer("test")), patch.object(telemetry, "_instruments", instruments):
+                        telemetry._emit_snapshot("private", {
+                            "0": {"omni_observed_submit_ms": 0,
+                                  "omni_observed_first_ms": 20},
+                        }, 10, 10.1, 1_000_000_000, {"asr": 0}, "closed", ())
+                        asyncio.run(rpc({"label": "test"}, "call", "tool", {"secret": "hidden"}))
+                        with self.assertRaises(asyncio.CancelledError):
+                            asyncio.run(rpc({"label": "test"}, "list"))
+                    data = reader.get_metrics_data()
+                    metrics = {m.name: m for r in data.resource_metrics
+                               for scope in r.scope_metrics for m in scope.metrics}
+                    self.assertEqual(metrics["first"].data.data_points[0].count, 1)
+                    self.assertEqual({p.attributes["outcome"] for p in
+                                      metrics["mcp"].data.data_points},
+                                     {"tool_error", "cancelled"})
+                    spans = exporter.get_finished_spans()
+                    if sampler is ALWAYS_OFF:
+                        self.assertEqual(spans, ())
+                    else:
+                        by_name = {s.name: s for s in spans}
+                        root = by_name["omniduplex.request"]
+                        stage = by_name["omniduplex.stage.asr"]
+                        self.assertEqual(stage.parent.span_id, root.context.span_id)
+                        self.assertEqual(stage.context.trace_id, root.context.trace_id)
+                        self.assertLessEqual(root.start_time, stage.start_time)
+                        self.assertFalse(stage.attributes["omniduplex.stage.complete"])
+                        self.assertEqual(by_name["omniduplex.mcp.call"].status.status_code,
+                                         StatusCode.ERROR)
+                        self.assertNotIn("hidden", str([s.attributes for s in spans]))
+                finally:
+                    provider.shutdown()
+                    meters.shutdown()
 
     def test_sample_ratio_validation(self):
         with patch.dict(os.environ, {"OMNI_OTEL_ENABLED": "1",
