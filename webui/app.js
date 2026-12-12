@@ -1,8 +1,6 @@
 import {serverMcpDeclarations,redactMcpDeclarations} from "./server-mcp-config.js?v=1";
 import {completedPlaybackCursor} from "./playback-cursor.js?v=1";
-import {nativeHotPatch} from "./native-session.js?v=6";
 import {PcmJitterBuffer} from "./pcm-jitter-buffer.js?v=2";
-import {makeProfile,validateProfile,scrubToolConfig} from "./session-profiles.js?v=1";
 import { requiresVideoInput, videoFields, microphoneOptions, audioProcessingStatus } from "./audio-input.js?v=audio3a1";
 import { interruptionConfig } from "./interruption-config.js?v=5";
 import { buildSessionPrompt, buildCascadePrompt, DEFAULT_CASCADE_PROMPT } from "./session-prompt.js?v=3";
@@ -31,7 +29,7 @@ const backend=()=>backends[backendKey];
 let heartbeat=null,nativeRefAudio=null,nativeVoiceLoad=0;
 const nativeClock=new NativeLatencyClock();
 let pending=[];
-let sessionCapabilities=null, sessionUpdateId=null, activeToolTimeout=null, hotUpdateId=null, hotUpdateTimer=null;
+let sessionCapabilities=null, sessionUpdateId=null, activeToolTimeout=null;
 const serverVadFields={
  serverVadSilence:"silence_duration_ms",
  serverVadThreshold:"threshold",
@@ -579,7 +577,6 @@ function receive(e){
    return;
  }
  if(t==="error"&&e.error?.code==="tool_result_timeout")return;
- if(t==="error"&&hotUpdateId&&e.error?.event_id===hotUpdateId){finishHotUpdate(e.error.message||"设置更新失败");return;}
  if(t==="error"&&sessionUpdateId&&e.error?.event_id===sessionUpdateId){
    say(e.error.message||"会话配置失败");
    void disconnect();
@@ -588,7 +585,6 @@ function receive(e){
  const completedCall=callCollector.take(e);
  if(completedCall&&currentEvent(completedCall)){toolLoop.call(completedCall);return;}
  if(t==="session.updated"){
-   if(hotUpdateId){finishHotUpdate("服务端已确认，后续轮次生效");return;}
    const confirmedMode=e.session?.interruption_mode;
    if(["semantic","instant"].includes(confirmedMode))interruptionMode=confirmedMode;
    if(!native()&&!sessionConfigured&&$("outputMode").value==="text"&&(
@@ -725,7 +721,7 @@ function stopLocal(ids){
  nextPlay=Math.max(now,...[...sources].map(m=>m.start+m.duration));
  if(ready&&!playbackBusy())setPhase(responsePending?"thinking":"listening");
 }
-async function disconnect(){clearTimeout(hotUpdateTimer);hotUpdateTimer=null;hotUpdateId=null;clearInterval(heartbeat);heartbeat=null;callCollector.reset();nativeClock.reset();nativeEndpoints.clear();nativeCommitted.length=0;sessionCapabilities=null;sessionUpdateId=null;activeToolTimeout=null;sessionConfigured=false;if(textPending)failText("连接已断开");toolLoop.cancel();void registry.close();ready=false;visionAwait=null;visionResponses.clear();voicePending=false;sessionGeneration++;responseAudio.clear();duckPlayback();stopLocal();if(ws?.readyState===WebSocket.OPEN){send({type:"session.close"});ws.close();}else ws?.close();ws=null;mic?.getTracks().forEach(t=>t.stop());mic=null;closeCamera();node?.disconnect();if(ctx&&ctx.state!=="closed")await ctx.close();ctx=null;$("status").textContent="Disconnected";$("connect").disabled=false;setPhase("idle");syncCamera();syncControls();}
+async function disconnect(){clearInterval(heartbeat);heartbeat=null;callCollector.reset();nativeClock.reset();nativeEndpoints.clear();nativeCommitted.length=0;sessionCapabilities=null;sessionUpdateId=null;activeToolTimeout=null;sessionConfigured=false;if(textPending)failText("连接已断开");toolLoop.cancel();void registry.close();ready=false;visionAwait=null;visionResponses.clear();voicePending=false;sessionGeneration++;responseAudio.clear();duckPlayback();stopLocal();if(ws?.readyState===WebSocket.OPEN){send({type:"session.close"});ws.close();}else ws?.close();ws=null;mic?.getTracks().forEach(t=>t.stop());mic=null;closeCamera();node?.disconnect();if(ctx&&ctx.state!=="closed")await ctx.close();ctx=null;$("status").textContent="Disconnected";$("connect").disabled=false;setPhase("idle");syncCamera();syncControls();}
 function readNativeCascadeSession(){
  const number=id=>$(id).value===""?null:$(id).valueAsNumber;
  return nativeCascadeSession({model:backend().model,instructions:$("nativePrompt").value,
@@ -735,24 +731,6 @@ function readNativeCascadeSession(){
  topP:number("nativeTopP"),topK:number("nativeTopK"),minP:number("nativeMinP"),presencePenalty:number("nativePresencePenalty"),repetitionPenalty:number("nativeRepetitionPenalty"),tools:[...toolCatalog,...serverMcpTools],toolTimeout:activeToolTimeout,
  toolMode:$("cascadeToolMode").value,maxToolRounds:Number($("toolMaxRounds").value),overlap:$("nativeOverlap").value,eagerness:$("nativeEagerness").value,turnDetection:$("nativeTurnDetection").value,serverVad:{threshold:number("nativeVadThreshold"),prefix_padding_ms:number("nativeVadPrefix"),silence_duration_ms:number("nativeVadSilence"),min_speech_duration_ms:number("nativeVadMinSpeech")},smartTurn:{candidate_silence_ms:number("nativeSmartCandidate"),max_silence_ms:number("nativeSmartMax"),completion_threshold:number("nativeSmartThreshold")}});
 }
-function finishHotUpdate(message){
- clearTimeout(hotUpdateTimer);hotUpdateTimer=null;hotUpdateId=null;
- $("nativeApplyStatus").textContent=message;syncControls();
-}
-function applyNativeSettings(){
- if(!nativeCascade()||!ready||!sessionConfigured||hotUpdateId||responsePending||voicePending||playbackBusy()||toolLoop.busy||textPending){
-   $("nativeApplyStatus").textContent="等待当前轮次结束后应用";return;
- }
- try{
-   const patch=nativeHotPatch(readNativeCascadeSession());
-   hotUpdateId="update_"+crypto.randomUUID();
-   if(!send({type:"session.update",event_id:hotUpdateId,session:patch}))throw Error("连接已断开");
-   $("nativeApplyStatus").textContent="等待服务端确认";
-   hotUpdateTimer=setTimeout(()=>finishHotUpdate("确认超时，请重新连接核对设置"),10000);
-   syncControls();
- }catch(err){finishHotUpdate(err.message);}
-}
-
 async function connect(){
  if(ws||$("connect").disabled)return;
  const turnMode=$("turnMode").value;
@@ -849,7 +827,14 @@ async function connect(){
    await disconnect();
  }
 }
-$("connect").onclick=connect;$("disconnect").onclick=disconnect;$("stop").onclick=()=>{const id=responseId;interruptPlayback("manual_stop");if(native()&&id)send({type:"response.cancel",response_id:id});send({type:"output_audio_buffer.clear"});};$("camera").onclick=toggleCamera;
+function stopPlayback(){
+ if(native()&&!responsePending&&!playbackBusy()&&!toolLoop.busy)return;
+ const id=native()&&responseId&&!retired.has(responseId)&&(!textPending||textPending.response===responseId)?responseId:null;
+ interruptPlayback("manual_stop");
+ // The native clear command also interrupts generation and accepts completed responses.
+ send(id?{type:"output_audio_buffer.clear",response_id:id}:{type:"output_audio_buffer.clear"});
+}
+$("connect").onclick=connect;$("disconnect").onclick=disconnect;$("stop").onclick=stopPlayback;$("camera").onclick=toggleCamera;
 for(const event of ["loadeddata","playing","waiting"])$("video").addEventListener(event,syncCamera);
 $("export").onclick=()=>{const a=document.createElement("a");const url=URL.createObjectURL(new Blob([events.map(e=>JSON.stringify(e)).join("\n")],{type:"application/x-ndjson"}));a.href=url;a.download="omni-events.jsonl";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 
@@ -889,7 +874,7 @@ function syncVoiceInputControls(){
  for(const id of ["turnMode","interruptionMode","earlyBargeIn","interruptionDuration","softInterruptionVolume","outputMode",...Object.keys(serverVadFields),...microphoneOptions])$(id).disabled=active;
  syncAudioProcessing();
 }
-function syncControls(){syncTextControls();syncToolControls();syncVisionControls();syncVoiceInputControls();const active=Boolean(ws);$("status").dataset.connected=String(ready);$("connect").hidden=ready;$("stop").disabled=!ready||(!native()&&$("outputMode").value==="text");$("disconnect").disabled=!active;for(const id of ["playbackInitial","playbackRebuffer","playbackMaxWait","playbackAdaptive","speaker","language","prompt","ttsStyle","ttsInstruct","ttsReset","thinkerMaxTokens","thinkerTemperature","thinkerLength","thinkerReset"]){const control=$(id);if(control)control.disabled=active;}syncBackendControls();}
+function syncControls(){syncTextControls();syncToolControls();syncVisionControls();syncVoiceInputControls();const active=Boolean(ws);$("status").dataset.connected=String(ready);$("connect").hidden=ready;$("stop").disabled=!ready||(!native()&&$("outputMode").value==="text");$("disconnect").disabled=!active;for(const id of ["playbackInitial","playbackRebuffer","playbackMaxWait","playbackAdaptive","prompt","thinkerMaxTokens","thinkerTemperature","thinkerLength","thinkerReset"]){const control=$(id);if(control)control.disabled=active;}for(const id of ["speaker","language","ttsStyle","ttsInstruct","ttsReset"])$(id).disabled=active&&!nativeCascade();syncBackendControls();}
 function cameraReady(){
  const video=$("video");
  return Boolean(cam&&video.srcObject===cam&&video.readyState>=2&&video.videoWidth&&
@@ -983,8 +968,6 @@ chatMenu.addEventListener("keydown",event=>{
  chatMenuTrigger.focus();
 });
 $("clear").onclick=()=>{chatReset(true);chatMenu.open=false;};
-$("nativeResetSession").onclick=async()=>{await disconnect();chatReset(true);await connect();};
-$("nativeApply").onclick=applyNativeSettings;
 $("theme").onclick=()=>{const t=document.documentElement.dataset.theme==="dark"?"light":"dark";document.documentElement.dataset.theme=t;preference("theme",t);};
 document.documentElement.dataset.theme=preference("theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");
 
@@ -1272,7 +1255,7 @@ function textBlockReason(){
  if(native()&&!nativeCascade())return "原生 MiniCPM 会话不支持独立文字轮次";
  if(nativeCascade()&&sessionCapabilities?.supports_text_only_turn===false)return "当前服务端不支持文字轮次";
  if(!ready||!sessionConfigured||ws?.readyState!==WebSocket.OPEN)return "连接后可发送";
- if(hotUpdateId||textPending||responsePending||playbackBusy()||visionAwait||toolLoop.busy)return "等待当前轮次结束";
+ if(textPending||responsePending||playbackBusy()||visionAwait||toolLoop.busy)return "等待当前轮次结束";
  if(voicePending||(!(cascade()||nativeCascade())&&performance.now()-lastVoiceAt<800))return "等待语音结束";
  return "";
 }
@@ -1321,14 +1304,11 @@ function syncBackendControls(){
  for(const el of document.querySelectorAll("[data-native-only]"))el.hidden=!native();
  for(const el of document.querySelectorAll("[data-cascade-only]"))el.hidden=!cascade()&&!(nativeCascade()&&el.hasAttribute("data-native-cascade-compatible"));
  for(const el of document.querySelectorAll("[data-native-cascade-only]"))el.hidden=!nativeCascade();
- for(const id of Object.keys(nativeSamplingDefaults))$(id).disabled=Boolean(hotUpdateId);
  const serverVad=$("nativeTurnDetection").value==="server_vad";
  $("nativeSemanticRow").hidden=serverVad;
  $("nativeSmartTurnRows").hidden=serverVad||$("nativeEagerness").value!=="custom";
  $("nativeServerVadRows").hidden=!serverVad;
  for(const id of ["nativeOverlap","nativeEagerness","nativeTurnDetection","nativeVadThreshold","nativeVadPrefix","nativeVadSilence","nativeVadMinSpeech","nativeSmartCandidate","nativeSmartMax","nativeSmartThreshold"])$(id).disabled=active;
- if(nativeCascade())for(const id of ["speaker","language","ttsStyle","ttsInstruct","ttsReset","outputMode"])$(id).disabled=Boolean(hotUpdateId);
- $("nativeApply").disabled=!nativeCascade()||!ready||!sessionConfigured||Boolean(hotUpdateId);
  for(const el of document.querySelectorAll("[data-tool-mode]"))el.hidden=!(cascade()||nativeCascade());
  $("toolModeHelp").textContent=nativeCascade()?"ReAct：根据工具结果逐步决策；FC：直接按模型工具调用执行。两者均支持多轮与并发，使用原生 function_call 事件，不向 TTS 发送控制文本。":"Pipecat ReAct：Action / Observation；FC：原生工具调用。两者均支持多轮与并发。";
  for(const el of document.querySelectorAll("[data-cascade-unsupported]"))el.hidden=cascade()||native();
@@ -1343,7 +1323,6 @@ function syncBackendControls(){
  for(const el of document.querySelectorAll(".model-tag,.chat-model"))el.textContent=backend().label;
  $("textInput").disabled=native()&&!nativeCascade();$("textMode").disabled=native()&&!nativeCascade();
  $("textInput").placeholder=native()&&!nativeCascade()?"MiniCPM 原生会话仅支持音频/视频输入":"输入消息，Enter 发送，Shift+Enter 换行";
- $("nativePipelineSummary").textContent="ASR → "+(deployment?.judge===true?"Response Judge → ":deployment?.judge===false?"":"Response Judge（按部署） → ")+"LLM → TTS Talker → Code2Wav · "+(deployment?.model||backend().model);
  $("nativeCapabilities").textContent=nativeCascade()?"实验性原生 Cascade · 官方 Smart Turn · Judge 按部署配置 · FC/ReAct（原生工具协议）":sessionCapabilities?`原生轮次：${sessionCapabilities.supports_model_native_turn_policy?"支持":"不支持"} · 音频周期 ${sessionCapabilities.chunk_period_ms??"?"} ms · 工具 ${sessionCapabilities.max_tools??0}`:"连接后读取服务端能力；默认原生聆听/回复，连续音频输入。";
 }
 function showPage(){
@@ -1358,7 +1337,7 @@ function showPage(){
  $("pageTitle").textContent=pages[page][0];
  $("pageSubtitle").textContent=pages[page][1];
  if(page==="settings"){
-   const requested=({model:"llm",judge:"llm",profiles:"pipeline",vision:"pipeline"})[section]||section;
+   const requested=({model:"llm",judge:"llm",vision:"pipeline"})[section]||section;
    const available=({pipeline:true,voice:true,asr:true,llm:true,tts:true,tools:true});
    const pane=available[requested]&&settingsPanes.some(el=>el.dataset.settingsPane===requested)?requested:"pipeline";
    for(const el of settingsPanes)el.hidden=el.dataset.settingsPane!==pane;
@@ -1417,46 +1396,6 @@ $("nativeVoiceFile").onchange=async()=>{
 $("nativeVoiceReset").onclick=()=>{++nativeVoiceLoad;nativeRefAudio=null;$("nativeVoiceFile").value="";$("nativeVoicePreview").removeAttribute("src");$("nativeVoiceStatus").textContent="模型默认音色";};
 $("backendSelect").onchange=()=>{if(ws||$("connect").disabled){$("backendSelect").value=backendKey;return;}backendKey=$("backendSelect").value;preference("backend",backendKey);syncCamera();syncControls();showPage();};
 for(const id of ["playbackInitial","playbackRebuffer","playbackMaxWait","playbackAdaptive"]){const e=$(id),v=preference(id);if(e.type==="checkbox"){if(v!==null)e.checked=v==="true";}else if([...e.options].some(o=>o.value===v))e.value=v;e.onchange=()=>preference(id,e.type==="checkbox"?String(e.checked):e.value);}
-const profileIds=new Set([...document.querySelectorAll("#settingsPage input[id],#settingsPage select[id],#settingsPage textarea[id]")].filter(e=>!["password","file","button"].includes(e.type)&&!e.id.startsWith("profile")).map(e=>e.id));
-let profiles={};
-try{const saved=JSON.parse(preference("profiles")||"{}");for(const p of Object.values(saved)){const v=validateProfile(p,profileIds);Object.defineProperty(profiles,v.name,{value:v,writable:true,enumerable:true,configurable:true});}}catch{}
-function profileMessage(text){$("profileStatus").textContent=text;}
-function refreshProfiles(name){
- const select=$("profileSelect");select.replaceChildren(...Object.keys(profiles).sort().map(n=>{const o=document.createElement("option");o.value=o.textContent=n;return o;}));
- if(name&&Object.hasOwn(profiles,name))select.value=name;
-}
-function storeProfile(p){
- Object.defineProperty(profiles,p.name,{value:p,writable:true,enumerable:true,configurable:true});
- preference("profiles",JSON.stringify(profiles));refreshProfiles(p.name);
-}
-function captureProfile(){
- const values={};
- for(const id of profileIds){const e=$(id);values[id]=e.type==="checkbox"?e.checked:["functionConfig","mcpConfig"].includes(id)?scrubToolConfig(e.value):e.value;}
- return makeProfile($("profileName").value,values);
-}
-function applyProfile(p){
- if(ws||$("connect").disabled)throw Error("请先结束会话");
- const changes=[];
- for(const [id,value] of Object.entries(p.values)){
-   const e=$(id);
-   if(e.type==="checkbox"){if(typeof value!=="boolean")throw Error("无效开关："+id);}
-   else if(typeof value!=="string"||(e.tagName==="SELECT"&&![...e.options].some(o=>o.value===value)))throw Error("无效字段："+id);
-   const probe=e.cloneNode(true);if(e.type!=="checkbox"){probe.value=value;if(!probe.validity.valid)throw Error("参数超出范围："+id);}
-   changes.push([e,value]);
- }
- for(const [e,v] of changes){if(e.type==="checkbox")e.checked=v;else e.value=v;}
- $("cascadeLlmApiKey").value=$("judgeKey").value="";
- for(const [e] of changes)e.dispatchEvent(new Event("change",{bubbles:true}));
- $("nativeLanguage").value="auto";$("language").value=cascade()?"Chinese":"Auto";
- syncControls();profileMessage("已应用："+p.name+"。请重新填写认证及远程工具地址。");
-}
-function profileAction(fn){try{fn();}catch(e){profileMessage(e.message);}}
-$("profileSave").onclick=()=>profileAction(()=>{if(ws||$("connect").disabled)throw Error("请先结束会话");const p=captureProfile();if(Object.hasOwn(profiles,p.name)&&!confirm("覆盖同名配置？"))return;storeProfile(p);profileMessage("已保存："+p.name);});
-$("profileApply").onclick=()=>profileAction(()=>{const p=profiles[$("profileSelect").value];if(!p)throw Error("请选择配置");applyProfile(p);});
-$("profileDelete").onclick=()=>profileAction(()=>{const name=$("profileSelect").value;if(!Object.hasOwn(profiles,name))return;if(!confirm("删除配置 "+name+"？"))return;delete profiles[name];preference("profiles",JSON.stringify(profiles));refreshProfiles();profileMessage("已删除");});
-$("profileExport").onclick=()=>profileAction(()=>{const p=profiles[$("profileSelect").value];if(!p)throw Error("请选择配置");const url=URL.createObjectURL(new Blob([JSON.stringify(p,null,2)],{type:"application/json"}));const link=document.createElement("a");link.href=url;link.download="omniduplex-profile.json";link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});
-$("profileImport").onchange=async()=>{try{const f=$("profileImport").files[0];if(!f)return;if(f.size>512000)throw Error("配置文件不能超过 512 KB");const p=validateProfile(JSON.parse(await f.text()),profileIds);if(Object.hasOwn(profiles,p.name)&&!confirm("覆盖同名配置？"))return;storeProfile(p);profileMessage("已导入，点击应用后生效。");}catch(e){profileMessage(e.message);}finally{$("profileImport").value="";}};
-refreshProfiles();
 for(const id of ["functionConfig","mcpConfig"])settingsDefaults.set(id,$(id).value);
 settingsDefaults.set("functionEnabled",true);
 settingsDefaults.set("mcpEnabled",false);
@@ -1466,8 +1405,8 @@ settingsDefaults.set("cascadePrompt",DEFAULT_CASCADE_PROMPT);
 for(const [id,value] of Object.entries(nativeSamplingDefaults))settingsDefaults.set(id,value);
 function resetSettingsPane(pane){
  if(ws||$("connect").disabled)return;
- if(!confirm("恢复本页默认参数？已保存的会话配置不会删除。"))return;
- const controls=[...pane.querySelectorAll("input[id],select[id],textarea[id]")].filter(e=>!e.id.startsWith("profile")&&e.type!=="file"&&e.type!=="password"&&!(e.id==="backendSelect"&&deployment));
+ if(!confirm("恢复本页默认参数？"))return;
+ const controls=[...pane.querySelectorAll("input[id],select[id],textarea[id]")].filter(e=>e.type!=="file"&&e.type!=="password"&&!(e.id==="backendSelect"&&deployment));
  for(const e of controls){
    if(!settingsDefaults.has(e.id))continue;
    const v=e.id==="nativePrompt"?nativePromptDefault():settingsDefaults.get(e.id);

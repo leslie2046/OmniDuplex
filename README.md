@@ -46,12 +46,12 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 | 2 | Streaming TTS | 已完成 | 增量分句、PartialStageForward、Talker 队列更新；默认开启，实际部署已确认可用。 |
 | 4 | 打断与回复策略 | 待验证 | 可选原生 Response Judge、有限历史上下文、Overlap 和取消基础实现。 |
 | 5 | 原生 Smart Turn | 待验证 | 原生 Semantic VAD 灵敏度、语音打断与 listen_only 播放期间聆听；通过最小兼容补丁解耦自动轮次检测与打断，GPU 验收待完成。 |
-| 6 | TTS 音色与提示词 | 待验证 | WebUI 和会话字段支持 CustomVoice 发音人、语言、风格指令，空闲时可申请原生会话热更新，真实模型验收待完成。 |
-| 7 | LLM 系统提示词 | 待验证 | 会话 instructions、原生 Chat Template、空闲热更新请求及业务上下文。 |
+| 6 | TTS 音色与提示词 | 待验证 | WebUI 和会话字段支持 CustomVoice 发音人、语言、风格指令，重新连接后应用，真实模型验收待完成。 |
+| 7 | LLM 系统提示词 | 待验证 | 会话 instructions、原生 Chat Template 及业务上下文。 |
 | 8 | Tools / MCP | 待验证 | 浏览器工具注册、发现与执行、独立 MCP Relay；超时、取消、凭据隔离等边界待验收。 |
 | 9 | 模型与推理参数 | 开发中 | 部署模型、显存预算、LLM Tokenizer、Temperature、Max Tokens、Top P、Top K。 |
 | 10 | 多轮上下文 | 开发中 | Token 预算、完整轮次裁剪、系统提示词、原生协议历史注入与业务上下文辅助接口（不在 WebUI 展示）、会话重置和当前工具事务；已修正 native5 的采样参数索引异常。 |
-| 11 | 多模态控制 | 待验证 | 文本轮次、无需麦克风的文本输入、文本/音频/组合输出选择及原生热更新请求。 |
+| 11 | 多模态控制 | 待验证 | 文本轮次、无需麦克风的文本输入、文本/音频/组合输出选择。 |
 | 14 | 流式播放与打断 | 待验证 | Codec DELTA 投影、按响应排序的音频队列；Native Cascade 已接入自适应首播/欠载缓冲，取消或异常响应丢弃残留音频。浏览器实测待完成。 |
 | 15 | Function Calling / ReAct | 已完成 | 官方 Qwen3 JSON / Qwen3.5 XML Tool Parser、多步工具续接，实际部署已确认可用。 |
 | 16 | Stage 独立部署 | 待验证 | Headless Stage 分容器已运行；独立重启与重注册待验证。 |
@@ -152,7 +152,7 @@ Gateway / Head / MCP Executor --> OpenTelemetry --> Observability backends
 
 ### 会话设置
 
-Native Cascade 设置页支持原生会话热更新请求、原生 Semantic VAD 灵敏度及语音打断策略，以及重置服务端会话。构建时对固定上游版本应用最小 listen_only 兼容补丁（turn_detection.py、session/runner.py、session/emitter.py），支持 semantic_vad + interrupt_response=false + overlap_policy=listen_only。原生 Smart Turn 继续自动提交；播放期间的语音保留，待当前播报完成和最终 playback.ack 后处理。WebUI 按已播完音频包对应的服务端累计时长确认 ACK；延迟提交前保留上一轮 assistant 历史位置，避免 ACK 被判定过期；生成结束不等于播放结束。手动取消仍可用。该实现不是未经修改的官方 Runtime，尚待真实 GPU 回归。更新此功能必须重建后端镜像。WebUI 不再展示业务上下文与初始历史 JSON 输入框；保留底层协议能力。热更新只发送可更新字段；模型和轮次检测配置修改仍需重新连接。服务端确认后提示成功，尚需真实 GPU/浏览器回归。Streaming ASR 仍待原生增量音频模型接口，不将提交后转写标记为已实现。
+Native Cascade 设置页支持原生 Semantic VAD 灵敏度及语音打断策略，设置在重新连接后生效。构建时对固定上游版本应用最小 listen_only 兼容补丁（turn_detection.py、session/runner.py、session/emitter.py），支持 semantic_vad + interrupt_response=false + overlap_policy=listen_only。原生 Smart Turn 继续自动提交；播放期间的语音保留，待当前播报完成和最终 playback.ack 后处理。WebUI 按已播完音频包对应的服务端累计时长确认 ACK；延迟提交前保留上一轮 assistant 历史位置，避免 ACK 被判定过期；生成结束不等于播放结束。手动取消仍可用。该实现不是未经修改的官方 Runtime，尚待真实 GPU 回归。更新此功能必须重建后端镜像。WebUI 不再展示业务上下文与初始历史 JSON 输入框；保留底层协议能力。Streaming ASR 仍待原生增量音频模型接口，不将提交后转写标记为已实现。
 
 ### 原生流式 ASR 独立验证（实验性）
 
