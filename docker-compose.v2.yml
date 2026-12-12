@@ -36,6 +36,5 @@ services:
     volumes:
       - ./webui:/usr/share/nginx/html:ro
       - ./deploy/nginx-v2.conf:/etc/nginx/conf.d/default.conf:ro
-      - ./deploy/mcp-proxy:/etc/nginx/mcp-proxy:ro
     depends_on:
       - aura

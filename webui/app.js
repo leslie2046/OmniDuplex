@@ -8,7 +8,7 @@ import { ResponseAudioQueue } from "./response-audio-queue.js?v=2";
 import {visionEligible} from "./vision-gate.js?v=2";
 import {ToolLoop} from "./tool-loop.js?v=serverMcp2";
 import {FunctionCallCollector} from "./function-calls.js?v=1";
-import {ClientRegistry} from "./client-tools.js?v=proxy3";
+import {ClientRegistry} from "./client-tools.js?v=proxy4";
 import {mergeStageObservations,pcmDurationMs,combinedWaterfall,llmPerformance,codecHandoffMs,audioReceiveRtf} from "./performance-metrics.js?v=9";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map(), playbackAck=new Map();
