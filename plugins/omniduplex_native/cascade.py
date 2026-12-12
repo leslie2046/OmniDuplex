@@ -25,6 +25,7 @@ from omniduplex_native.stage_timing import (has_pcm, llm_token_counts,
     talker_output_visible, talker_terminal_success)
 from omniduplex_native.sentence_stream import plan_sentence_forward
 from omniduplex_native.tool_parser import parser_name_for_model
+from omniduplex_native.api_profile import enabled as api_stage_enabled, api_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -72,10 +73,13 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
                 raise DuplexRuntimeConfigError('Experimental streaming ASR requires chat_yes_no Judge')
         stage = next(s for s in stages if s.stage_id == self.llm)
         mc = stage.model_config
-        self.llm_tokenizer = load_tokenizer(stage.load_config.tokenizer or mc.model,
-                                            mc.tokenizer_revision or mc.revision, mc.trust_remote_code)
-        self.data_plane.tokenizer = self.llm_tokenizer
-        self.data_plane.parser_name = parser_name_for_model(mc.model, getattr(mc, 'model_arch', None), os.environ.get('OMNI_TOOL_PARSER'))
+        if api_stage_enabled(self.llm):
+            self.data_plane.parser_name = "openai_api"
+        else:
+            self.llm_tokenizer = load_tokenizer(stage.load_config.tokenizer or mc.model,
+                                                mc.tokenizer_revision or mc.revision, mc.trust_remote_code)
+            self.data_plane.tokenizer = self.llm_tokenizer
+            self.data_plane.parser_name = parser_name_for_model(mc.model, getattr(mc, 'model_arch', None), os.environ.get('OMNI_TOOL_PARSER'))
         self.llm_context_limit = stage.scheduler_config.max_model_len
         if not self.llm_context_limit or self.llm_context_limit < 1:
             raise DuplexRuntimeConfigError("Cascade requires an explicit positive LLM max_model_len")
@@ -94,7 +98,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         # an unknown parser format into speech before its syntax is validated.
         if state is None or "audio" not in state.modalities:
             return None
-        if state.tools and self.data_plane.parser_name not in {"qwen3_json", "qwen3_xml"}:
+        if state.tools and self.data_plane.parser_name not in {"qwen3_json", "qwen3_xml", "openai_api"}:
             return None
         return plan_sentence_forward(stage_id, output, req_state, llm=self.llm)
 
@@ -192,6 +196,8 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         self.validate_client_extra_body(config.extra_body)
         updated = dict(current)
         extra = config.extra_body or {}
+        if api_stage_enabled(self.llm) and any(k in extra for k in ("api", "api_key", "base_url", "api_base_url", "llm_api_key", "llm_api_base_url", "llm_api_model", "llm_backend", "model")):
+            raise DuplexRuntimeConfigError("LLM connection settings are server-owned")
         for key in ('temperature', 'max_tokens'):
             updated[key] = getattr(config, key, None)
         for key, low, high in (('top_p', 0.0, 1.0), ('top_k', -1, 100000), ('min_p', 0.0, 1.0), ('presence_penalty', -2.0, 2.0), ('repetition_penalty', 0.01, 2.0)):
@@ -282,8 +288,11 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         else:
             if not history:
                 raise DuplexRuntimeConfigError("No text conversation to answer")
-            prompt = {"prompt": native_prompt(self.llm_tokenizer, info["instructions"], history, tools, exchanges, budget=budget),
-                      "additional_information": info}
+            if api_stage_enabled(self.llm):
+                prompt = api_prompt(info, history, exchanges)
+            else:
+                prompt = {"prompt": native_prompt(self.llm_tokenizer, info["instructions"], history, tools, exchanges, budget=budget),
+                          "additional_information": info}
         prompt["_cascade_exchanges"] = exchanges
         return DuplexAppendPlan(prompt=prompt)
 

@@ -9,13 +9,13 @@ usage() {
 }
 OMNI_STAGE_PROFILE=${1:-}
 case "$OMNI_STAGE_PROFILE" in
-  cascade_judge_api)
-    echo "API LLM pipeline is reserved; native StagePool integration is not yet enabled." >&2
-    exit 2 ;;
+  cascade_judge_api) OMNI_LLM_STAGE_ID=2; OMNI_TALKER_STAGE_ID=3; OMNI_CODEC_STAGE_ID=4; JUDGED=1 ;;
   cascade) OMNI_LLM_STAGE_ID=1; OMNI_TALKER_STAGE_ID=2; OMNI_CODEC_STAGE_ID=3; JUDGED=0 ;;
   cascade_judge|cascade_judge_9b) OMNI_LLM_STAGE_ID=2; OMNI_TALKER_STAGE_ID=3; OMNI_CODEC_STAGE_ID=4; JUDGED=1 ;;
   *) usage ;;
 esac
+API_LLM=0
+if [ "$OMNI_STAGE_PROFILE" = cascade_judge_api ]; then API_LLM=1; fi
 export OMNI_STAGE_PROFILE OMNI_LLM_STAGE_ID OMNI_TALKER_STAGE_ID OMNI_CODEC_STAGE_ID
 PROJECT=omniduplex-stages
 if [ "${OMNI_EXTERNAL_RUNTIME:-0}" != 0 ]; then
@@ -28,7 +28,8 @@ compose() {
 }
 validate_service() {
   case "$1" in
-    head|asr|llm|talker|code2wav|webui|mcp-relay) ;;
+    head|asr|talker|code2wav|webui|mcp-relay) ;;
+    llm) [ "$API_LLM" = 0 ] || { echo "API LLM runs in head; no local llm worker" >&2; exit 2; } ;;
     judge) [ "$JUDGED" = 1 ] || { echo 'This profile has no judge' >&2; exit 2; } ;;
     *) usage ;;
   esac
@@ -100,6 +101,7 @@ start_stage() {
 start_parallel() {
   workers="asr llm talker code2wav"
   if [ "$JUDGED" = 1 ]; then workers="asr judge llm talker code2wav"; fi
+  if [ "$API_LLM" = 1 ]; then workers="asr judge talker code2wav"; fi
   # Intentional word splitting: workers contains only fixed service names.
   echo "Starting model stages in parallel: $workers"
   compose up -d --no-build --no-recreate --no-deps $workers
@@ -245,7 +247,7 @@ case "${2:-}" in
     else
       start_stage asr 0
       if [ "$JUDGED" = 1 ]; then start_stage judge 1; fi
-      start_stage llm "$OMNI_LLM_STAGE_ID"
+      if [ "$API_LLM" = 0 ]; then start_stage llm "$OMNI_LLM_STAGE_ID"; fi
       start_stage talker "$OMNI_TALKER_STAGE_ID"
       start_stage code2wav "$OMNI_CODEC_STAGE_ID"
     fi

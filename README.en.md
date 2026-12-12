@@ -65,7 +65,7 @@ Commits, merged PRs, successful builds and unit tests alone do not establish com
 | 23 | Session and model telemetry | Pending development | Session lifecycle, concurrency, aggregated TPS/TPOT, GPU memory and stage health metrics pending. |
 | 24 | Standalone Collector deployment | Pending development | Standalone monitoring Compose and Collector configuration pending. |
 | 25 | Grafana dashboards | Pending development | Prebuilt monitoring dashboards pending. |
-| 26 | LLM API backend | In development | Standalone SSE transport, request-scoped async client with cancellation fencing, regression tests and a dedicated [API pipeline profile](deploy/native/cascade_judge_api.yaml) added; startup is blocked until StagePool integration. |
+| 26 | LLM API backend | Pending validation | Experimental [API pipeline](deploy/native/cascade_judge_api.yaml) wired to native StagePool; real-environment acceptance pending. |
 
 ## Roadmap — pending development and validation
 
@@ -95,7 +95,7 @@ Only unfinished scope is listed. Stable IDs match the feature table; priority is
 | 23 | Session and model telemetry | Pending development | Add lifecycle/concurrency, aggregated TPS/TPOT, GPU memory and stage health metrics. | P1 |
 | 24 | Standalone Collector deployment | Pending development | Provide standalone Compose and OTLP receiver/export configuration. | P1 |
 | 25 | Grafana dashboards | Pending development | Provide latency, throughput, errors, concurrency and trace-query dashboards. | P2 |
-| 26 | LLM API backend | In development | Streaming transport and dedicated profile added; StagePool integration, deployment switching, tool events and cancellation acceptance remain. Credentials are server-owned; WebUI may select only deployed authorized pipelines, never override URL, key or model ID. | P0 |
+| 26 | LLM API backend | Pending validation | Experimental native StagePool adapter; Head owns credentials, ASR/Judge/TTS remain local. GPU, cancellation and tools acceptance pending; multi-pipeline selection not yet implemented. | P0 |
 
 P0 = architecture and protocol foundation; P1 = real-time interaction; P2 = client configuration and extensibility.
 

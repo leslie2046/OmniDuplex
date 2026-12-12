@@ -1,4 +1,4 @@
-# Reserved API cascade profile. Runtime integration is not yet enabled.
+# Experimental API cascade profile; use scripts/stages.sh cascade_judge_api start.
 pipeline: omniduplex_cascade_judged
 model_runner: v2
 session_mode: duplex

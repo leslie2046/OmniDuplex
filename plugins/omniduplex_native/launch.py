@@ -9,9 +9,11 @@ def main():
         raise SystemExit("Pass --deploy-config explicitly")
     config_path = Path(sys.argv[sys.argv.index("--deploy-config") + 1])
     config = yaml.safe_load(config_path.read_text())
-    # Fail closed before upstream config parsing or model initialization.
-    if any(s.get("backend") == "api" for s in config.get("stages", [])):
-        raise SystemExit("API LLM pipeline is reserved; native StagePool integration is not yet enabled")
+    from omniduplex_native.api_profile import prepare_profile
+    try:
+        profile_dir = prepare_profile(config, sys.argv)
+    except (ValueError, KeyError, IndexError):
+        raise SystemExit("Invalid server-owned API LLM profile or credentials") from None
     pipeline = config.get("pipeline")
     if pipeline in ("omniduplex_cascade", "omniduplex_cascade_judged"):
         if os.environ.get("OMNI_EXPERIMENTAL_CASCADE") != "1":
@@ -29,7 +31,11 @@ def main():
     configure(head=pipeline in ("omniduplex_cascade", "omniduplex_cascade_judged")
               and "--headless" not in sys.argv)
     from vllm_omni.entrypoints.cli.main import main as upstream_main
-    upstream_main()
+    try:
+        upstream_main()
+    finally:
+        if profile_dir is not None:
+            profile_dir.cleanup()
 
 if __name__ == "__main__":
     main()

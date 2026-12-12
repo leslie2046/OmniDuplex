@@ -160,6 +160,9 @@ def llm_token_counts(output):
     request = inner if inner is not None else output
     completions = getattr(request, "outputs", None)
     item = completions[0] if completions else request
+    usage = getattr(item, "api_usage", None)
+    if usage is not None:
+        return usage
     prompt = getattr(request, "prompt_token_ids", None)
     if prompt is None:
         prompt = getattr(output, "prompt_token_ids", None)

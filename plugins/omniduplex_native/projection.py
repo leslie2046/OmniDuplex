@@ -108,8 +108,10 @@ class CascadeDataPlane(DuplexDataPlane):
                 state.text = spoken
                 yield event(stage_role="thinker", is_listen=False, text=delta, end_of_turn=False)
             if finished:
-                calls = [] if state.calls_emitted else extract_native_calls(
-                    clean_reply(raw), rid, state.tools, self.tokenizer, self.parser_name)
+                api_calls = getattr(completion(output), "api_tool_calls", None)
+                calls = [] if state.calls_emitted else (
+                    api_calls if api_calls is not None else extract_native_calls(
+                        clean_reply(raw), rid, state.tools, self.tokenizer, self.parser_name))
                 state.calls_emitted = True
                 direct = "audio" not in state.modalities or not spoken.strip()
                 if calls:
