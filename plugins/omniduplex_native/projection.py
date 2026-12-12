@@ -33,13 +33,12 @@ class CascadeDataPlane(DuplexDataPlane):
         self.closed = set()
         self.tokenizer = None
         self.parser_name = None
-        self.configure(1, 3)
+        self.configure(2, 4)
 
     def configure(self, llm, codec):
         self.llm, self.codec = llm, codec
-        self.stage_roles = {"asr": 0, "llm": llm, "talker": llm + 1, "code2wav": codec}
-        if llm == 2:
-            self.stage_roles["response_judge"] = 1
+        self.stage_roles = {"asr": 0, "response_judge": 1, "llm": llm,
+                            "talker": llm + 1, "code2wav": codec}
 
     def set_request(self, request_id, modalities, tools, *, input_source_id=None):
         self.closed.discard(request_id)

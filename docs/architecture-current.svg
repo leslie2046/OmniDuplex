@@ -24,8 +24,8 @@
 <path d="M214 373 H237" stroke="#64748b" stroke-width="2" fill="none"  marker-end="url(#arrow)"/>
 <rect x="237" y="328" width="170" height="90" rx="10" fill="#fff7ed" stroke="#fdba74" stroke-width="1.5"/>
 <text x="322" y="351" font-size="17" fill="#9a3412" font-weight="700" text-anchor="middle">Response Judge</text>
-<text x="322" y="375" font-size="13" fill="#334155" font-weight="400" text-anchor="middle">Qwen3-1.7B</text>
-<text x="322" y="398" font-size="12" fill="#475569" font-weight="400" text-anchor="middle">Optional YES / NO</text>
+<text x="322" y="375" font-size="13" fill="#334155" font-weight="400" text-anchor="middle">Qwen3-4B FP8</text>
+<text x="322" y="398" font-size="12" fill="#475569" font-weight="400" text-anchor="middle">YES / NO</text>
 <path d="M407 373 H430" stroke="#64748b" stroke-width="2" fill="none"  marker-end="url(#arrow)"/>
 <rect x="430" y="328" width="170" height="90" rx="10" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.5"/>
 <text x="515" y="351" font-size="17" fill="#047857" font-weight="700" text-anchor="middle">LLM</text>
@@ -41,7 +41,7 @@
 <text x="901" y="351" font-size="17" fill="#6d28d9" font-weight="700" text-anchor="middle">Code2Wav</text>
 <text x="901" y="375" font-size="13" fill="#334155" font-weight="400" text-anchor="middle">Audio decoder</text>
 <text x="901" y="398" font-size="12" fill="#475569" font-weight="400" text-anchor="middle">Codec chunks</text>
-<text x="44" y="444" font-size="13" fill="#475569" font-weight="400" text-anchor="start">Judge omitted in plain cascade. NO = listen; text turns can enter LLM directly.</text>
+<text x="44" y="444" font-size="13" fill="#475569" font-weight="400" text-anchor="start">NO = listen. Typed turns enter the LLM directly.</text>
 <rect x="24" y="482" width="992" height="56" rx="12" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.5"/>
 <text x="520" y="505" font-size="16" fill="#065f46" font-weight="700" text-anchor="middle">Audio and text return to the client through the native Runtime</text>
 <text x="520" y="524" font-size="13" fill="#334155" font-weight="400" text-anchor="middle">Current codec output streams; LLM-to-TTS handoff still waits for complete text.</text>

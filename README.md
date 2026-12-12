@@ -2,7 +2,7 @@
 
 [English](README.en.md) | 简体中文
 
-基于 vLLM-Omni 原生 Duplex Runtime 和 Realtime 协议的自部署全双工实时语音交互项目。主线采用模块化全级联 ASR → LLM → TTS，支持可选的原生 Response Judge 和 Smart Turn。MiniCPM-o 作为独立的原生端到端对照方案。
+基于 vLLM-Omni 原生 Duplex Runtime 和 Realtime 协议的自部署全双工实时语音交互项目。主线采用模块化全级联 ASR → Response Judge → LLM → TTS，支持原生 Smart Turn。MiniCPM-o 作为独立的原生端到端对照方案。
 
 ## 架构设计
 
@@ -10,7 +10,7 @@
 
 ![当前全级联架构](docs/architecture-current.svg)
 
-Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立推理 Stage。普通 Cascade 不加载 Judge；仅文本输出可绕过 TTS。架构图展示整段文本合成路径（当前默认启用增量 TTS），并非所有代码路径都已经通过 GPU 验证。
+Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立推理 Stage。语音轮次在 ASR 后经过 Response Judge，纯文本输出可绕过 TTS。架构图展示整段文本合成路径（当前默认启用增量 TTS），并非所有代码路径都已经通过 GPU 验证。
 
 ### 目标流式架构
 
@@ -44,7 +44,7 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 | 0 | 原生全级联架构 | 开发中 | 普通/带 Judge 的 Cascade；9B 单容器及 Headless 分容器已运行，故障恢复待验证。 |
 | 1 | 标准 Realtime 协议 | 待验证 | 原生 WebSocket 会话、音频、对话、响应及工具事件基础接入。 |
 | 2 | Streaming TTS | 已完成 | 增量分句、PartialStageForward、Talker 队列更新；默认开启，实际部署已确认可用。 |
-| 4 | 打断与回复策略 | 待验证 | 可选原生 Response Judge、有限历史上下文、Overlap 和取消基础实现。 |
+| 4 | 打断与回复策略 | 待验证 | 原生 Response Judge、有限历史上下文、Overlap 和取消基础实现。 |
 | 5 | 原生 Smart Turn | 待验证 | 原生 Semantic VAD 灵敏度、语音打断与 listen_only 播放期间聆听；通过最小兼容补丁解耦自动轮次检测与打断，GPU 验收待完成。 |
 | 6 | TTS 音色与提示词 | 待验证 | WebUI 和会话字段支持 CustomVoice 发音人、语言、风格指令，重新连接后应用，真实模型验收待完成。 |
 | 7 | LLM 系统提示词 | 待验证 | 会话 instructions、原生 Chat Template 及业务上下文。 |
@@ -184,7 +184,7 @@ python3 scripts/native-smoke.py --wav sample-16k.wav --require-streaming-asr
 
 ### 验证标准
 
-- 单卡 L20 上 native4 的 Qwen3.5-9B BF16 带 Judge 配置已报告成功启动，Code2Wav 显存预算调整至 3%。
+- 单卡 L20 上 native4 的 Qwen3.5-9B BF16 搭配 1.7B Judge 曾报告成功启动，Code2Wav 显存预算为 3%。升级到 4B FP8 Judge 后需重新实测。
 - 启动和导入检查不能代替真实语音、协议及模型兼容性测试。
 - 记录 TTFT、TTFA、ASR partial/final 延迟、打断至停止播放延迟、工具成功率、音频连续性，区分收到首音频包与实际首播。
 - 实现后将对应部分移入已有功能；实测通过后再标记验收完成。
@@ -195,10 +195,14 @@ python3 scripts/native-smoke.py --wav sample-16k.wav --require-streaming-asr
 
 ![独立 Stage 容器架构](docs/architecture-stages.svg)
 
-- 9B/1.7B 带 Judge：head、asr、judge、llm、talker、code2wav、webui 七个容器；普通 cascade 不启动 judge。
+- 原生 Cascade 运行 head、asr、judge、llm、talker、code2wav、webui 七个容器。API 配置使用 llm-api 作为 LLM 容器。
 - 所有服务复用固定镜像 `omniduplex:0.34.0-native`，共享同一份 Pipeline YAML。head 不启动本地模型 Stage，但需要 GPU 可见以完成原生平台/配置发现。
 - 同一主机使用 host network、host IPC、SharedMemoryConnector 和共享初始化锁目录。Master 与 API 绑定 127.0.0.1；WebUI 通过 WEB_BIND/WEB_PORT 决定监听地址。仅适用于可信单机部署，不能直接跨主机使用。
 - **边界：** 原生 Headless 支持独立 Stage 注册和重启，但具体 Duplex 动态重注册、单卡显存及音频流需 GPU 验证。重启 Stage 前结束当前会话；重启后建立新会话。Master 拥有 deployment ID 与 ZMQ 地址，重启 Master 仍须协调重启全部 Stage；不能把容器拆分等同于 Master 无损热重启。修改模型架构、Tokenizer、Stage 数目或 Head 侧配置也须重新初始化整个 Pipeline。WebUI 修改无需重启模型。
+
+本地主 LLM 使用 `cascade_judge_9b`，远程主 LLM 使用 `cascade_judge_api`。两者的 Judge 均使用 `Qwen/Qwen3-4B-Instruct-2507-FP8`，每次判定生成一个 `YES` 或 `NO` token。升级 Judge 时完整重启 Pipeline，让 Head 和 Judge 一起加载新配置。若共享 Hugging Face 缓存里还没有新模型，首次启动命令前加 `HF_HUB_OFFLINE=0` 允许下载。
+
+如果仍在运行旧的 `cascade` 或 `cascade_judge` 分容器部署，先用旧版脚本停止原 Profile，再升级并启动 `cascade_judge_9b`。
 
 ### 首次切换
 
@@ -235,12 +239,11 @@ sh scripts/stages.sh cascade_judge_9b logs llm
 
 命令只重建 llm 容器，不重建其他容器；如果涉及 Head 侧 Prompt、Bridge、调度、协议或模型配置，不能仅靠重启 LLM 更新 Head 中的代码。单 Stage 的重新注册与恢复目前尚未实测；如无法恢复，可完整 stop/start 回退。
 
-服务名：head、asr、judge（可选）、llm、talker、code2wav、webui。WebUI 文件更新直接拉代码即可；如果需要重建 Nginx，执行 restart webui。
+服务名：head、asr、judge、llm、talker、code2wav、webui。WebUI 文件更新直接拉代码即可；如果需要重建 Nginx，执行 restart webui。
 
 ```sh
-# 整体关闭 / 切换 Profile
+# 整体关闭
 sh scripts/stages.sh cascade_judge_9b stop
-sh scripts/stages.sh cascade_judge start
 ```
 
 可在 .env.unified 中设置 OMNI_MASTER_PORT（默认 29580）、OMNI_STAGE_INIT_TIMEOUT（默认 1200 秒）、OMNI_INIT_TIMEOUT（默认 1800 秒）以及 ASR_GPU_ID、JUDGE_GPU_ID、LLM_GPU_ID、TALKER_GPU_ID、CODEC_GPU_ID（缺省沿用 GPU_ID）。当前 YAML 的 devices: "0" 指每个容器中可见的单张 GPU。分容器会增加 CUDA context 等开销，单 L20 上需重新检查显存余量；不能认为单容器配置一定可原样运行。
@@ -329,9 +332,7 @@ sh scripts/unified.sh pull
 
 | Profile | 架构 |
 | --- | --- |
-| `cascade` | 本地 ASR + Qwen3-1.7B + TTS |
-| `cascade_judge` | 本地 ASR + Judge + Qwen3-1.7B + TTS |
-| `cascade_judge_9b` | 本地 ASR + Judge + Qwen3.5-9B BF16 + TTS |
+| `cascade_judge_9b` | 本地 ASR + 4B FP8 Judge + Qwen3.5-9B BF16 + TTS |
 | `minicpmo` | MiniCPM-o 4.5 原生端到端 |
 
 ```sh

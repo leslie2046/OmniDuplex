@@ -4,16 +4,17 @@ set -eu
 cd "$(dirname "$0")/.."
 [ -f .env.unified ] || { echo 'cp .env.unified.example .env.unified first' >&2; exit 2; }
 usage() {
-  echo 'Usage: sh scripts/stages.sh {cascade|cascade_judge|cascade_judge_9b|cascade_judge_api} {config|start|stop|ps|logs [service]|pull [service]|restart service|verify}' >&2
+  echo 'Usage: sh scripts/stages.sh {cascade_judge_9b|cascade_judge_api} {config|start|stop|ps|logs [service]|pull [service]|restart service|verify}' >&2
   exit 2
 }
 OMNI_STAGE_PROFILE=${1:-}
 case "$OMNI_STAGE_PROFILE" in
-  cascade_judge_api) OMNI_LLM_STAGE_ID=2; OMNI_TALKER_STAGE_ID=3; OMNI_CODEC_STAGE_ID=4; JUDGED=1 ;;
-  cascade) OMNI_LLM_STAGE_ID=1; OMNI_TALKER_STAGE_ID=2; OMNI_CODEC_STAGE_ID=3; JUDGED=0 ;;
-  cascade_judge|cascade_judge_9b) OMNI_LLM_STAGE_ID=2; OMNI_TALKER_STAGE_ID=3; OMNI_CODEC_STAGE_ID=4; JUDGED=1 ;;
+  cascade_judge_9b|cascade_judge_api) ;;
   *) usage ;;
 esac
+OMNI_LLM_STAGE_ID=2
+OMNI_TALKER_STAGE_ID=3
+OMNI_CODEC_STAGE_ID=4
 API_LLM=0
 if [ "$OMNI_STAGE_PROFILE" = cascade_judge_api ]; then API_LLM=1; fi
 OMNI_SPLIT_API_WORKER=$API_LLM
@@ -25,7 +26,6 @@ if [ "${OMNI_EXTERNAL_RUNTIME:-0}" != 0 ]; then
   exit 2
 fi
 compose() {
-  if [ "$JUDGED" = 1 ]; then set -- --profile judged "$@"; fi
   if [ "$API_LLM" = 1 ]; then set -- --profile api-llm "$@"
   else set -- --profile local-llm "$@"
   fi
@@ -33,9 +33,8 @@ compose() {
 }
 validate_service() {
   case "$1" in
-    head|asr|llm|talker|code2wav|webui|mcp-relay) ;;
+    head|asr|judge|llm|talker|code2wav|webui|mcp-relay) ;;
     llm-api) [ "$API_LLM" = 1 ] || { echo 'The llm-api worker requires cascade_judge_api.' >&2; exit 2; } ;;
-    judge) [ "$JUDGED" = 1 ] || { echo 'This profile has no judge' >&2; exit 2; } ;;
     *) usage ;;
   esac
 }
@@ -116,8 +115,7 @@ start_stage() {
 # All containers start together; upstream phase locks serialize only profiling.
 # Poll every worker in one pass so an early exit in any stage fails promptly.
 start_parallel() {
-  workers="asr llm talker code2wav"
-  if [ "$JUDGED" = 1 ]; then workers="asr judge llm talker code2wav"; fi
+  workers="asr judge llm talker code2wav"
   if [ "$API_LLM" = 1 ]; then workers="asr judge llm-api talker code2wav"; fi
   # Intentional word splitting: workers contains only fixed service names.
   echo "Starting model stages in parallel: $workers"
@@ -290,7 +288,7 @@ case "${2:-}" in
       # Do not wait for head HTTP health: the head waits for stage registration.
       compose up -d --no-build --no-recreate head
       start_stage asr 0
-      if [ "$JUDGED" = 1 ]; then start_stage judge 1; fi
+      start_stage judge 1
       if [ "$API_LLM" = 1 ]; then start_stage llm-api "$OMNI_LLM_STAGE_ID"; else start_stage llm "$OMNI_LLM_STAGE_ID"; fi
       start_stage talker "$OMNI_TALKER_STAGE_ID"
       start_stage code2wav "$OMNI_CODEC_STAGE_ID"

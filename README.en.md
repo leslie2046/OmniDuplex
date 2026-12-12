@@ -2,7 +2,7 @@
 
 [简体中文](README.md)
 
-OmniDuplex is a self-hosted, full-duplex voice interaction project built on the native vLLM-Omni runtime and Realtime protocol. Its primary direction is a modular, fully cascaded ASR → LLM → TTS pipeline, with optional native Response Judge and Smart Turn. MiniCPM-o remains a separate native end-to-end backend for comparison.
+OmniDuplex is a self-hosted, full-duplex voice interaction project built on the native vLLM-Omni runtime and Realtime protocol. Its primary direction is a modular, fully cascaded ASR → Response Judge → LLM → TTS pipeline with native Smart Turn support. MiniCPM-o remains a separate native end-to-end backend for comparison.
 
 ## Architecture
 
@@ -10,7 +10,7 @@ OmniDuplex is a self-hosted, full-duplex voice interaction project built on the 
 
 ![Current OmniDuplex architecture: client, native runtime and five-stage cascade](docs/architecture-current.svg)
 
-Smart Turn and overlap policies are runtime/session controls, not extra inference stages. Plain cascade omits Judge. Text-only output can bypass TTS. MiniCPM-o is a separate native end-to-end comparison backend. The diagram shows implemented code paths; not every path is GPU-validated.
+Smart Turn and overlap policies are runtime/session controls, not extra inference stages. Transcribed speech passes through Response Judge. Text-only output can bypass TTS. MiniCPM-o is a separate native end-to-end comparison backend. The diagram shows implemented code paths; not every path is GPU-validated.
 
 ### Target streaming architecture
 
@@ -41,11 +41,11 @@ Commits, merged PRs, successful builds and unit tests alone do not establish com
 
 | ID | Capability | Status | Implementation / acceptance notes |
 | --- | --- | --- | --- |
-| 0 | Native full-cascade architecture | In development | Native plain/judged cascade runs in unified and headless deployments; recovery and warm reconnect remain incomplete. |
+| 0 | Native full-cascade architecture | In development | Native Cascade with Response Judge runs in unified and headless deployments; recovery and warm reconnect remain incomplete. |
 | 1 | Standard Realtime protocol | Pending validation | Native WebSocket session, audio, response and tool events; independent-client acceptance pending. |
 | 2 | Streaming TTS | Completed | Default-on incremental sentence forwarding and Talker queue updates; verified in actual deployment. |
 | 3 | Streaming ASR | Frozen | Standalone incremental ASR tested; production Cascade integration frozen. |
-| 4 | Interruption and response policy | Pending validation | Optional native Judge, overlap and cancellation implemented; behavioral acceptance pending. |
+| 4 | Interruption and response policy | Pending validation | Native Judge, overlap and cancellation implemented; behavioral acceptance pending. |
 | 5 | Native Smart Turn | Pending validation | Semantic VAD and listen_only compatibility patch implemented; GPU acceptance pending. |
 | 6 | TTS speaker and instructions | Pending validation | CustomVoice speaker, language, instructions and idle updates; real-model acceptance pending. |
 | 7 | LLM system prompt | Pending validation | Session instructions, model-native template and context; live update acceptance pending. |
@@ -156,7 +156,7 @@ Run `sh scripts/test-native.sh --frontend-only` for syntax/frontend checks and `
 
 ### Current baseline and verification
 
-- The standalone native Cascade and Cascade + Judge profiles have been introduced; the Qwen3.5-9B BF16 judged profile has been reported running on a single NVIDIA L20 (after local GPU budget adjustments).
+- The Qwen3.5-9B BF16 profile previously ran on a single NVIDIA L20 with the 1.7B Judge and local GPU budget adjustments.
 - Startup and import checks do not establish end-to-end feature correctness. Full streaming ASR, native turn control and cross-model compatibility still require explicit integration tests. Incremental TTS and FC/ReAct have passed the current deployment scope; retain regression tests.
 - Track TTFT, TTFA, ASR partial/final latency, interruption-to-audio-stop latency, tool-call success rate and audio continuity. Record test conditions and distinguish first received audio from first audible playback.
 - A milestone is complete only when its native protocol behavior and real audio interaction have been verified, including regression tests for the other supported profiles.
@@ -257,9 +257,11 @@ Stop the active profile before switching on the same GPU. Choose one profile:
 
 | Profile | Architecture |
 | --- | --- |
-| `cascade` | Local ASR + Qwen3-1.7B + TTS |
-| `cascade_judge` | Local ASR + Response Judge + Qwen3-1.7B + TTS |
-| `cascade_judge_9b` | Local ASR + Response Judge + Qwen3.5-9B BF16 + TTS |
+| `cascade_judge_9b` | Local ASR + 4B FP8 Response Judge + Qwen3.5-9B BF16 + TTS |
+
+Use `cascade_judge_9b` for the local LLM or `cascade_judge_api` in the distributed deployment for a remote LLM. Both profiles use `Qwen/Qwen3-4B-Instruct-2507-FP8` for single-token `YES` or `NO` decisions. Restart the full pipeline when upgrading the Judge so the head and judge load the new configuration together. If the model is missing from the shared Hugging Face cache, prefix the first start command with `HF_HUB_OFFLINE=0` to allow downloads.
+
+To migrate a running headless deployment that uses `cascade` or `cascade_judge`, stop the old profile with the previous script before upgrading and starting `cascade_judge_9b`.
 | `minicpmo` | Native MiniCPM-o 4.5 end-to-end comparison |
 
 ```sh

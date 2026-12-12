@@ -110,7 +110,6 @@ services:
     command: ["serve", "Qwen/Qwen3-ASR-1.7B", "--omni", "--deploy-config", "/config/${OMNI_STAGE_PROFILE}.yaml", "--trust-remote-code", "--headless", "--stage-id", "0", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--omni-replica-address", "127.0.0.1", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}"]
   judge:
     <<: *worker
-    profiles: ["judged"]
     environment:
       <<: *runtime-env
       VLLM_CACHE_ROOT: /root/.cache/vllm/judge

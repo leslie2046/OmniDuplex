@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Independent native ASR / optional judge / LLM / TTS topology."""
+"""Independent native ASR / Judge / LLM / TTS topology."""
 from vllm_omni.config.stage_config import (
     PipelineConfig,
     StageExecutionType,
@@ -11,10 +11,8 @@ _TTS = "vllm_omni.model_executor.stage_input_processors.qwen3_tts"
 _TTS_INPUT = f"{_BRIDGE}.llm2tts"
 
 
-def build_pipeline(judged=False):
-    llm = 2 if judged else 1
-    talker, code2wav = llm + 1, llm + 2
-    stages = [
+def build_pipeline():
+    stages = (
         StagePipelineConfig(
             stage_id=0, model_stage="asr",
             execution_type=StageExecutionType.LLM_AR,
@@ -23,32 +21,29 @@ def build_pipeline(judged=False):
             model_arch="Qwen3ASRForConditionalGeneration",
             supports_native_mrv2_data_plane=True,
             sampling_constraints={"detokenize": True},
-        )
-    ]
-    if judged:
-        stages.append(StagePipelineConfig(
+        ),
+        StagePipelineConfig(
             stage_id=1, model_stage="response_judge",
             execution_type=StageExecutionType.LLM_AR,
             input_sources=(0,), owns_tokenizer=True, engine_output_type="text",
             model_arch="ResponseJudgeQwen3ForCausalLM",
             custom_process_input_func=f"{_BRIDGE}.asr2judge_with_context",
             sampling_constraints={"detokenize": True},
-        ))
-    stages.extend((
+        ),
         StagePipelineConfig(
-            stage_id=llm, model_stage="llm",
+            stage_id=2, model_stage="llm",
             execution_type=StageExecutionType.LLM_AR,
-            input_sources=(llm - 1,), final_output=True, final_output_type="text",
+            input_sources=(1,), final_output=True, final_output_type="text",
             owns_tokenizer=True, requires_multimodal_data=False,
             engine_output_type="text", model_arch="Qwen3ForCausalLM",
-            custom_process_input_func=f"{_BRIDGE}.judge2llm" if judged else f"{_BRIDGE}.asr2llm",
+            custom_process_input_func=f"{_BRIDGE}.judge2llm",
             supports_native_mrv2_data_plane=True, supports_duplex_mrv2=True,
             sampling_constraints={"detokenize": True},
         ),
         StagePipelineConfig(
-            stage_id=talker, model_stage="qwen3_tts",
+            stage_id=3, model_stage="qwen3_tts",
             execution_type=StageExecutionType.LLM_AR,
-            input_sources=(llm,), owns_tokenizer=True, engine_output_type="latent",
+            input_sources=(2,), owns_tokenizer=True, engine_output_type="latent",
             model_arch="Qwen3TTSTalkerForConditionalGeneration",
             custom_process_input_func=_TTS_INPUT,
             custom_process_next_stage_input_func=f"{_TTS}.talker2code2wav_full_payload",
@@ -58,9 +53,9 @@ def build_pipeline(judged=False):
             sampling_constraints={"detokenize": False, "stop_token_ids": [2150]},
         ),
         StagePipelineConfig(
-            stage_id=code2wav, model_stage="code2wav",
+            stage_id=4, model_stage="code2wav",
             execution_type=StageExecutionType.LLM_GENERATION,
-            input_sources=(talker,), final_output=True, final_output_type="audio",
+            input_sources=(3,), final_output=True, final_output_type="audio",
             engine_output_type="audio", model_arch="Qwen3TTSCode2Wav",
             sync_process_input_func=f"{_TTS}.talker2code2wav_token_only",
             supports_native_mrv2_data_plane=True, supports_duplex_mrv2=True,
@@ -68,11 +63,11 @@ def build_pipeline(judged=False):
             extras={"tts_args": {"max_instructions_length": 500}},
             requires_full_payload_input=True,
         ),
-    ))
+    )
     return PipelineConfig(
-        model_type="omniduplex_cascade_judged" if judged else "omniduplex_cascade",
+        model_type="omniduplex_cascade_judged",
         default_deploy_config_name=None,
         model_arch="Qwen3ASRForConditionalGeneration",
         duplex_plugin="omniduplex_native.cascade.CascadeDuplexPlugin",
-        stages=tuple(stages),
+        stages=stages,
     )

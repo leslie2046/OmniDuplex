@@ -15,16 +15,16 @@ from omniduplex_native.topology import build_pipeline
 
 
 class IndependentCascadeTests(unittest.TestCase):
-    def test_topologies(self):
-        for judged in (False, True):
-            pipeline = build_pipeline(judged)
-            roles = [s.model_stage for s in pipeline.stages]
-            self.assertEqual(roles, ["asr"] + (["response_judge"] if judged else []) + ["llm", "qwen3_tts", "code2wav"])
-            self.assertFalse(pipeline.get_validation_errors())
-            plugin = CascadeDuplexPlugin(lambda *_: None)
-            plugin.configure_pipeline(pipeline)
-            self.assertEqual(plugin.input_stage_id({"type": "conversation"}), roles.index("llm"))
-            self.assertEqual(plugin.input_stage_id({"audio": "AAAAAA=="}), 0)
+    def test_topology(self):
+        pipeline = build_pipeline()
+        roles = [s.model_stage for s in pipeline.stages]
+        self.assertEqual(roles, ["asr", "response_judge", "llm", "qwen3_tts", "code2wav"])
+        self.assertEqual(pipeline.stages[2].input_sources, (1,))
+        self.assertFalse(pipeline.get_validation_errors())
+        plugin = CascadeDuplexPlugin(lambda *_: None)
+        plugin.configure_pipeline(pipeline)
+        self.assertEqual(plugin.input_stage_id({"type": "conversation"}), roles.index("llm"))
+        self.assertEqual(plugin.input_stage_id({"audio": "AAAAAA=="}), 0)
 
     def test_pcm_rollback(self):
         buf = CommitBuffer()
@@ -46,7 +46,7 @@ class IndependentCascadeTests(unittest.TestCase):
 
     def test_judge_rejection_removes_only_that_input_from_future_prompts(self):
         plugin = CascadeDuplexPlugin(lambda *_: None)
-        plugin.configure_pipeline(build_pipeline(judged=True))
+        plugin.configure_pipeline(build_pipeline())
         plugin.llm_context_limit = 8192
         state = plugin.create_session_state()
         config = {

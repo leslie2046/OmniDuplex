@@ -8,16 +8,14 @@ def main():
     from vllm_omni.config.pipeline_registry import resolve_pipeline_config
     from omniduplex_native.cascade import register
     from omniduplex_native.topology import build_pipeline
-    for judged in (False, True):
-        stages = build_pipeline(judged).stages
-        assert len(stages) == (5 if judged else 4)
-        assert [s.stage_id for s in stages] == list(range(len(stages)))
-        assert [s.input_sources for s in stages] == [()] + [(i,) for i in range(len(stages)-1)]
-        assert stages[2 if judged else 1].model_arch == "Qwen3ForCausalLM"
-        assert stages[2 if judged else 1].model_stage == "llm"
-        assert all("aura" not in str(s).lower() for s in stages)
+    stages = build_pipeline().stages
+    assert [s.model_stage for s in stages] == ["asr", "response_judge", "llm", "qwen3_tts", "code2wav"]
+    assert [s.stage_id for s in stages] == list(range(len(stages)))
+    assert [s.input_sources for s in stages] == [()] + [(i,) for i in range(len(stages)-1)]
+    assert stages[2].model_arch == "Qwen3ForCausalLM"
+    assert all("aura" not in str(s).lower() for s in stages)
     register()
-    for key in ("minicpmo_4_5", "omniduplex_cascade", "omniduplex_cascade_judged"):
+    for key in ("minicpmo_4_5", "omniduplex_cascade_judged"):
         p = resolve_pipeline_config(key)
         assert p is not None and p.duplex_plugin, key
         assert not p.get_validation_errors(), key
