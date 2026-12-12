@@ -1,5 +1,6 @@
 import unittest
 import json
+from omniduplex_native.api_profile import REQUEST_KEY, api_prompt
 from omniduplex_native.prompt import native_prompt, llm_prompt_budget
 from types import SimpleNamespace
 from omniduplex_native.text import speech_prefix
@@ -26,6 +27,27 @@ class NativePromptTests(unittest.TestCase):
     def test_reject_oversize_current(self):
         with self.assertRaises(ValueError):
             native_prompt(FakeTokenizer(), "system", [{"role":"user","content":"one two"}], [], budget=2)
+
+    def test_history_limit_preserves_whole_turns_and_current_tool_exchange(self):
+        tokenizer = FakeTokenizer()
+        history = [
+            {"role": "user", "content": "old question"},
+            {"role": "assistant", "content": "old answer"},
+            {"role": "user", "content": "recent question"},
+            {"role": "assistant", "content": "recent answer"},
+            {"role": "user", "content": "current question"},
+        ]
+        exchanges = [[{"call_id": "weather-1", "name": "weather", "arguments": "{}", "output": "sunny"}]]
+        for limit, expected_history in ((0, history[-1:]), (1, history[-3:])):
+            with self.subTest(limit=limit):
+                native_prompt(tokenizer, "system", history, [], exchanges, budget=100, history_turns=limit)
+                info = {"instructions": "system", "cascade_history_turns": limit, "cascade_prompt_budget": 1024}
+                prompt = api_prompt(info, history, exchanges)
+                api_messages = json.loads(prompt["additional_information"][REQUEST_KEY])["messages"]
+                for messages in (tokenizer.messages, api_messages):
+                    self.assertEqual(messages[1:-2], expected_history)
+                    self.assertEqual(messages[-1]["tool_call_id"], "weather-1")
+                    self.assertEqual(messages[-1]["content"], "sunny")
 
     def test_partial_markers(self):
         self.assertEqual(speech_prefix("hello<thi"), "hello")

@@ -12,12 +12,13 @@ import {ClientRegistry} from "./client-tools.js?v=proxy4";
 import {mergeStageObservations,pcmDurationMs,combinedWaterfall,llmPerformance,codecHandoffMs,audioReceiveRtf} from "./performance-metrics.js?v=9";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map(), playbackAck=new Map();
-import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession} from "./backend-adapter.js?v=native31";
+import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession} from "./backend-adapter.js?v=native32";
 let deployment=null;
 try{const r=await fetch("/native-profile.json",{cache:"no-store"});if(r.ok&&(r.headers.get("content-type")||"").includes("application/json")){const p=await r.json();if(["minicpm","nativecascade"].includes(p.backend)&&p.model)deployment=p;}}catch{}
 let backendKey=deployment?.backend||(["minicpm","pipecat"].includes(preference("backend"))?preference("backend"):"aura");
 const nativeCascade=()=>backendKey==="nativecascade";
-const nativeSamplingDefaults={nativeTemperature:"0.7",nativeMaxTokens:"1024",nativeTopP:"0.8",nativeTopK:"20",nativeMinP:"0",nativePresencePenalty:"1.5",nativeRepetitionPenalty:"1"};
+const nativeApiLlm=()=>nativeCascade()&&deployment?.llmBackend==="api";
+const nativeSamplingDefaults={nativeTemperature:"0.7",nativeMaxTokens:"1024",nativeTopP:"0.8",nativeTopK:"20",nativeMinP:"0",nativePresencePenalty:"1.5",nativeRepetitionPenalty:"1",nativeHistoryTurns:""};
 const nativePromptDefault=()=>backendKey==="minicpm"?"Streaming Omni Conversation.":"你是一个自然、简洁的中文语音助手。";
 const settingsDefaults=new Map([...document.querySelectorAll("#settingsPage input[id],#settingsPage select[id],#settingsPage textarea[id]")].map(e=>[e.id,e.type==="checkbox"?e.defaultChecked:e.value]));
 
@@ -743,6 +744,7 @@ function readNativeCascadeSession(){
  const number=id=>$(id).value===""?null:$(id).valueAsNumber;
  return nativeCascadeSession({model:backend().model,instructions:$("nativePrompt").value,
  replyLanguage:$("nativeLanguage").value,
+ llmBackend:nativeApiLlm()?"api":"local",historyTurns:number("nativeHistoryTurns"),
  speaker:$("speaker").value,language:$("language").value,instruct:$("ttsInstruct").value,
  outputMode:$("outputMode").value,temperature:number("nativeTemperature"),maxTokens:number("nativeMaxTokens"),
  topP:number("nativeTopP"),topK:number("nativeTopK"),minP:number("nativeMinP"),presencePenalty:number("nativePresencePenalty"),repetitionPenalty:number("nativeRepetitionPenalty"),tools:[...toolCatalog,...serverMcpTools],toolTimeout:activeToolTimeout,
@@ -750,6 +752,10 @@ function readNativeCascadeSession(){
 }
 async function connect(){
  if(ws||$("connect").disabled)return;
+ if(nativeCascade()&&!$("nativeHistoryTurns").validity.valid){
+   openInvalidSetting("llm","nativeHistoryTurns","历史轮数须为 0–1000 的整数。");
+   return;
+ }
  const turnMode=$("turnMode").value;
  let serverVad;
  if(!native()&&!cascade()&&turnMode==="server_vad"){
@@ -1321,6 +1327,8 @@ function syncBackendControls(){
  for(const el of document.querySelectorAll("[data-native-only]"))el.hidden=!native();
  for(const el of document.querySelectorAll("[data-cascade-only]"))el.hidden=!cascade()&&!(nativeCascade()&&el.hasAttribute("data-native-cascade-compatible"));
  for(const el of document.querySelectorAll("[data-native-cascade-only]"))el.hidden=!nativeCascade();
+ for(const el of document.querySelectorAll("[data-native-local-llm]"))el.hidden=nativeApiLlm();
+ $("nativeApiSamplingHelp").hidden=!nativeApiLlm();
  const serverVad=$("nativeTurnDetection").value==="server_vad";
  $("nativeSemanticRow").hidden=serverVad;
  $("nativeSmartTurnRows").hidden=serverVad||$("nativeEagerness").value!=="custom";
@@ -1396,7 +1404,7 @@ $("nativeLanguage").value="auto";
 $("nativePrompt").value=preference("nativePrompt")||nativePromptDefault();
 $("nativeLanguage").onchange=()=>preference("nativeLanguage",$("nativeLanguage").value);
 $("nativePrompt").onchange=()=>preference("nativePrompt",$("nativePrompt").value);
-for(const id of Object.keys(nativeSamplingDefaults)){const e=$(id);e.value=preference(id)||nativeSamplingDefaults[id];e.onchange=()=>preference(id,e.value);}
+for(const id of Object.keys(nativeSamplingDefaults)){const e=$(id);e.value=preference(id)??nativeSamplingDefaults[id];e.onchange=()=>preference(id,e.value);}
 $("nativeVoiceFile").onchange=async()=>{
  const generation=++nativeVoiceLoad,file=$("nativeVoiceFile").files[0];
  nativeRefAudio=null;$("nativeVoicePreview").removeAttribute("src");

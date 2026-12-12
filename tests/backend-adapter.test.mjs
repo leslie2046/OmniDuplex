@@ -12,3 +12,14 @@ test("latency clock ignores noise bursts and consumes one measured endpoint",()=
 
 test("native cascade session forwards model settings and text-only output",()=>{const s=nativeCascadeSession({speaker:"Serena",language:"English",instruct:"calm",outputMode:"text",temperature:0.3,maxTokens:128,topP:0.8,topK:20});assert.deepEqual(s.modalities,["text"]);assert.equal(s.temperature,0.3);assert.equal(s.max_tokens,128);assert.equal(s.extra_body.top_p,0.8);assert.equal(s.extra_body.top_k,20);assert.equal(s.extra_body.tts_speaker,"Serena");assert.equal(s.extra_body.tts_language,"English");assert.equal(s.extra_body.tts_instruct,"calm");assert.deepEqual(s.tools,[]);});
 test("native cascade leaves unset sampling defaults alone",()=>{const s=nativeCascadeSession();assert.equal(s.temperature,undefined);assert.equal(s.extra_body.top_p,undefined);assert.throws(()=>nativeCascadeSession({topP:0}));});
+test("native API session sends its sampling controls and the history limit",()=>{
+ const session=nativeCascadeSession({llmBackend:"api",temperature:0,maxTokens:128,topP:0.8,topK:20,minP:0.1,presencePenalty:0,repetitionPenalty:1.2,historyTurns:0});
+ assert.equal(session.temperature,0);
+ assert.equal(session.max_tokens,128);
+ assert.equal(session.extra_body.top_p,0.8);
+ assert.equal(session.extra_body.presence_penalty,0);
+ for(const key of ["top_k","min_p","repetition_penalty"])assert.equal(session.extra_body[key],undefined);
+ assert.equal(session.extra_body.cascade_history_turns,0);
+ assert.equal(nativeCascadeSession().extra_body.cascade_history_turns,undefined);
+ assert.throws(()=>nativeCascadeSession({historyTurns:1.5}),/历史轮数/);
+});

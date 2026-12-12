@@ -129,6 +129,19 @@ class IndependentCascadeTests(unittest.TestCase):
         self.assertEqual(config["conversation"][2]["content"][0]["transcript"], "现在几点啦？")
         self.assertIs(plugin.prepare_prompt_config(config, state=plugin.create_session_state(), payload={}), config)
 
+        runtime = plugin.runtime_config_for_update(
+            SimpleNamespace(extra_body={"cascade_history_turns": 0}, instructions="system", voice=None),
+            runtime,
+        )
+        limited_source = audio_prompt("limited-next", "next")
+        with patch("omniduplex_native.bridge.output_text", return_value="讲个故事。"), patch(
+            "omniduplex_native.bridge.api_stage_enabled", return_value=True
+        ):
+            self.assertEqual(json.loads(judge_transcript(None, limited_source))["previous_turn"]["user"], "你是谁？")
+            api = asr2llm([None], limited_source, target_model_config=None)[0]
+            messages = json.loads(api["additional_information"][REQUEST_KEY])["messages"]
+            self.assertEqual([msg["content"] for msg in messages], ["system", "讲个故事。"])
+
         # Reusing the public item ID for a new source must not hide its input.
         config["conversation_user_source_ids"]["rejected"] = 4
         retained = plugin.prepare_prompt_config(config, state=state, payload={})

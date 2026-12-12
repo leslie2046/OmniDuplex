@@ -44,7 +44,8 @@ def asr2llm(source_outputs, prompt=None, requires_multimodal_data=False, *, targ
             result.append(api_prompt(info, history))
         else:
             result.append({"prompt": native_prompt(tokenizer, info.get("instructions", DEFAULT_PROMPT), history,
-                                                  info.get("cascade_tools", []), budget=int(info["cascade_prompt_budget"])),
+                                                  info.get("cascade_tools", []), budget=int(info["cascade_prompt_budget"]),
+                                                  history_turns=info.get("cascade_history_turns")),
                            "additional_information": info})
     return result
 
