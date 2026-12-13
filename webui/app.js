@@ -25,6 +25,7 @@ const nativePromptKey=()=>backendKey==="minicpm"?"e2ePrompt":nativeAura()?"auraN
 const savedNativePrompt=()=>preference(nativePromptKey())??(nativeAura()?preference("prompt"):null)??nativePromptDefault();
 const samplingKey=id=>nativeAura()?"aura."+id:id;
 const samplingDefault=id=>nativeAura()&&["nativeTemperature","nativeMaxTokens"].includes(id)?"":nativeSamplingDefaults[id];
+const savedSampling=id=>preference(samplingKey(id))??(nativeAura()&&id==="nativeTemperature"?preference("thinkerTemperature"):nativeAura()&&id==="nativeMaxTokens"?preference("thinkerMaxTokens"):null)??samplingDefault(id);
 const settingsDefaults=new Map([...document.querySelectorAll("#settingsPage input[id],#settingsPage select[id],#settingsPage textarea[id]")].map(e=>[e.id,e.type==="checkbox"?e.defaultChecked:e.value]));
 
 if(deployment){backends[backendKey]={...backends[backendKey],model:deployment.model};}
@@ -253,7 +254,7 @@ function chatNewTurn(e={},visual=false,receivedAt=performance.now(),{assistantOn
  group.append(user,answer,note,latency);
  if(bufferedPlayback())group.append(timingDetails);$("conversation").append(group);
  if(visual)group.hidden=true;
- const turn={group,userText,answer,assistantText,state,note,id,response:null,asr:"",hasAsr:visual,visual,finished:false,channel:null,tools:[],latency:{firstText,firstAudio,e2eText,e2eAudio,timingBody,nativeMetrics:nativeMetrics(),aura:nativeAura(),judge:nativeAura()?false:deployment?.judge,cascade:cascade(),stages:{},speechEndAt:null,playAt:null,startedAt:visual?receivedAt:null,source:null,textAt:null,audioAt:null}};
+ const turn={group,userText,answer,assistantText,state,note,id,response:null,asr:"",hasAsr:visual,visual,finished:false,channel:null,tools:[],latency:{firstText,firstAudio,e2eText,e2eAudio,timingBody,nativeMetrics:nativeMetrics(),aura:nativeAura(),judge:nativeAura()?false:deployment?.judge,cascade:cascade(),stages:{},speechEndAt:null,playAt:null,startedAt:visual&&!nativeAura()?receivedAt:null,source:null,textAt:null,audioAt:null}};
  chatTurns.push(turn);updateTurnCount();if(id)chatInputs.set(id,turn);chatActive=turn;renderTurnLatency(turn);chatScroll();return turn;
 }
 function metricRow(text,help){
@@ -1367,6 +1368,8 @@ function syncBackendControls(){
  for(const el of document.querySelectorAll("[data-extra-sampling]"))el.hidden=!caps.extraSampling;
  for(const el of document.querySelectorAll("[data-native-local-llm]"))el.hidden=!caps.localSampling;
  $("auraSamplingHelp").hidden=!caps.fusedJudge;
+ $("nativeJudgeInfo").hidden=!caps.turnBased;
+ $("nativeJudgeInfo").textContent=caps.fusedJudge?"响应判定：AURA 模型内置 Silent / Respond，无独立 Judge Stage。":"响应判定：独立 Response Judge，模型由服务端 Pipeline 配置。";
  $("nativeApiSamplingHelp").hidden=!nativeApiLlm();
  const serverVad=$("nativeTurnDetection").value==="server_vad";
  $("nativeSemanticRow").hidden=serverVad;
@@ -1395,7 +1398,7 @@ function syncBackendControls(){
  $("textInput").disabled=nativeAura()||(native()&&!nativeCascade());$("textMode").disabled=nativeAura()||(native()&&!nativeCascade());
  $("textInput").placeholder=nativeAura()?"AURA 原生模式暂不支持独立文字轮次":native()&&!nativeCascade()?"MiniCPM 原生会话仅支持音频/视频输入":"输入消息，Enter 发送，Shift+Enter 换行";
  $("nativeCapabilities").hidden=!native()&&!nativeAura();
- $("nativeCapabilities").textContent=nativeAura()?"AURA 2 原生融合判定级联 · 官方轮次检测 · 需要真实摄像头画面 · 语音和文本输出 · 工具待验证":nativeCascade()?"实验性原生 Cascade · 官方 Smart Turn · Judge 按部署配置 · FC/ReAct（原生工具协议）":sessionCapabilities?`原生轮次：${sessionCapabilities.supports_model_native_turn_policy?"支持":"不支持"} · 音频周期 ${sessionCapabilities.chunk_period_ms??"?"} ms · 工具 ${sessionCapabilities.max_tools??0}`:"连接后读取服务端能力；默认原生聆听/回复，连续音频输入。";
+ $("nativeCapabilities").textContent=nativeAura()?"AURA 2 原生融合判定级联 · 需要真实摄像头画面 · 语音和文本输出 · 客户端工具待验证":nativeCascade()?"实验性原生 Cascade · 官方 Smart Turn · Judge 按部署配置 · FC/ReAct（原生工具协议）":sessionCapabilities?`原生轮次：${sessionCapabilities.supports_model_native_turn_policy?"支持":"不支持"} · 音频周期 ${sessionCapabilities.chunk_period_ms??"?"} ms · 工具 ${sessionCapabilities.max_tools??0}`:"连接后读取服务端能力；默认原生聆听/回复，连续音频输入。";
 }
 function showPage(){
  const [route,section]=location.hash.slice(1).split("/");
@@ -1451,7 +1454,7 @@ $("nativeLanguage").value=["auto","zh","en"].includes(preference("nativeLanguage
 $("nativePrompt").value=savedNativePrompt();
 $("nativeLanguage").onchange=()=>preference("nativeLanguage",$("nativeLanguage").value);
 $("nativePrompt").onchange=()=>preference(nativePromptKey(),$("nativePrompt").value);
-for(const id of Object.keys(nativeSamplingDefaults)){const e=$(id);e.value=preference(samplingKey(id))??samplingDefault(id);e.onchange=()=>preference(samplingKey(id),e.value);}
+for(const id of Object.keys(nativeSamplingDefaults)){const e=$(id);e.value=savedSampling(id);e.onchange=()=>preference(samplingKey(id),e.value);}
 $("nativeVoiceFile").onchange=async()=>{
  const generation=++nativeVoiceLoad,file=$("nativeVoiceFile").files[0];
  nativeRefAudio=null;$("nativeVoicePreview").removeAttribute("src");
