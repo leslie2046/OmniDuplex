@@ -98,6 +98,44 @@ class AuraOptionsTest(unittest.TestCase):
             session.config.overlap_policy = "listen_only"
             self.assertTrue(helpers.next_commit_allowed(session, None, concurrent_turn_requests_released=True))
 
+    def test_typed_turn_selects_current_user_and_commits_only_after_submit(self):
+        from vllm_omni.engine.duplex.contracts import DuplexFence
+        from vllm_omni.model_executor.models.aura_omni.duplex.history import get_or_create_session_history, drop_session_history
+        plugin = AuraDuplexPlugin(Mock())
+        sid = "aura-text-test"
+        history = get_or_create_session_history(sid)
+        history.begin_user_turn("previous")
+        history.commit_turn("previous answer")
+        payload = {"type": "conversation", "_omniduplex_aura_typed": (12,)}
+        session_config = {"conversation": [{"role":"user","content":"old item"},
+            {"role":"assistant","content":"old answer"},
+            {"role":"user","content":[{"type":"text","text":"new question"}]}],
+            "conversation_item_ids": ("old","reply","new"),
+            "conversation_user_source_ids": {"old":11,"new":12}, "modalities":["text"]}
+        try:
+            runtime = asyncio.run(plugin.prepare_runtime_config(
+                DuplexSessionConfig(modalities=["text"], extra_body={"aura_history_turns":0}),
+                model_config=None))
+            self.assertEqual(plugin.input_stage_id(payload), plugin.stages.aura)
+            self.assertEqual(plugin.input_stage_id({"type":"conversation"}), plugin.stages.asr)
+            plan = plugin.plan_append(request_id="typed", fence=DuplexFence(sid,epoch=0,turn_id=1),
+                session_config=session_config, runtime_config=runtime,
+                seq=1, turn_seq=1, payload=payload, final=True, sampling_params=None)
+            self.assertIn("new question", plan.prompt["prompt"])
+            self.assertNotIn("old item", plan.prompt["prompt"])
+            self.assertNotIn("previous answer", plan.prompt["prompt"])
+            self.assertNotIn("multi_modal_data", plan.prompt)
+            self.assertFalse(plugin.prewarms_downstream_stages("typed"))
+            self.assertIsNone(history.pending_user)
+            self.assertEqual(len(history.messages),2)
+            plugin.commit_append_plan("typed")
+            self.assertEqual(history.pending_user,"new question")
+            self.assertEqual(history.messages,[])
+            plugin.commit_model_context(session_id=sid,assistant_text="new answer")
+            self.assertEqual(history.messages[0]["content"],"new question")
+        finally:
+            drop_session_history(sid)
+
 
 if __name__ == "__main__":
     unittest.main()
