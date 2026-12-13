@@ -6,9 +6,7 @@ fork or separate gateway image is needed. The four stages are:
 
 `Qwen3-ASR-1.7B -> AURA_2 (Silent/Respond + LLM) -> Qwen3-TTS Talker -> Code2Wav`
 
-There is no independent Response Judge. The original legacy AURA deployment
-remains separate for rollback. The new profile does not promise compatibility
-with legacy fork-only behavior.
+There is no independent Response Judge. The shared-image headless deployment is the only supported AURA deployment.
 
 ## Start
 
@@ -40,16 +38,7 @@ The same native WebUI reads `deploy/native/aura.json` via Nginx.
 
 ## Independent Stage deployment
 
-The `aura` entry now launches only the headless deployment. `aura_stages`
-is a compatibility alias, not a different deployment. No separate Judge
-is created. If a previous native single-container AURA is still running,
-stop that old unified Compose project before starting headless AURA. Only
-run the following cleanup if the unified project is actually running AURA,
-not another active pipeline:
-
-```sh
-OMNI_PROFILE=aura OMNI_MODEL=aurateam/AURA_2 sh scripts/unified.sh stop
-```
+The `aura` entry launches the headless deployment. No separate Judge is created.
 
 Start or manage the independent stages normally:
 
