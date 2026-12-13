@@ -41,8 +41,11 @@ The same native WebUI reads `deploy/native/aura.json` via Nginx.
 ## Scope and acceptance
 
 * The pinned upstream AURA Plugin advertises required video input; turn on a
-  real camera in WebUI. Pure audio-only operation and generic typed-text turns
-  are not claimed. No fake camera frames are injected.
+  real camera in WebUI for speech/video turns. Independent typed-text input
+  uses conversation.item.create + response.create and submits directly to the
+  AURA LLM stage, bypassing ASR and microphone/camera permissions. Choose
+  text-only input to disable microphone capture. Pure audio-only speech
+  operation remains unsupported. No fake camera frames are injected.
 * The WebUI sends native semantic/server VAD, barge-in, playback ACK,
   instructions and TTS parameters, not old fork-specific interruption fields.
   The shared output selector supports combined audio/text or text-only (no Talker/Code2Wav request). Client tool declarations and
@@ -68,6 +71,8 @@ The same native WebUI reads `deploy/native/aura.json` via Nginx.
   Measure actual memory and TTFT/TTFA. Test a function result follow-up
   separately, including text-only tool continuation, zero/two history rounds,
   configured sampling and two turns committed during listen_only playback.
+  Verify typed input with both output modes and mixed speech/text history,
+  including a tool-result follow-up. Confirm no ASR request for typed input.
   Do not mark completed solely from a successful image build.
 * AURA's model license is CC BY-NC 4.0; commercial use requires appropriate
   authorization. Review the model card before deployment.
