@@ -1,1 +1,1 @@
-{"backend":"minicpm","model":"openbmb/MiniCPM-o-4_5"}
+{"backend":"minicpm","model":"openbmb/MiniCPM-o-4_5","pipeline":"minicpmo","architecture":"end_to_end"}
