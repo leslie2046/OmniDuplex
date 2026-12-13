@@ -38,6 +38,52 @@ The new `deploy/native/aura.yaml` is adapted from the pinned upstream
 prefix reuse. These are starting values, not qualified memory measurements.
 The same native WebUI reads `deploy/native/aura.json` via Nginx.
 
+## Independent Stage deployment
+
+The original `aura` entry retains its single-container deployment. To migrate
+from it, stop it first, then launch the same profile and image in headless
+mode. No separate Judge is created.
+
+```sh
+sh scripts/pipeline.sh aura stop
+sh scripts/pipeline.sh aura_stages config
+sh scripts/pipeline.sh aura_stages pull
+sh scripts/pipeline.sh aura_stages start
+sh scripts/pipeline.sh aura_stages ps
+sh scripts/pipeline.sh aura_stages verify
+```
+
+The native head manages Stage 0 ASR, Stage 1 AURA (service `llm`, alias `aura`),
+Stage 2 Talker, and Stage 3 Code2Wav. Disconnect active sessions before
+maintenance. Pull/recreate one worker at a time and wait for a fresh native
+membership attachment:
+
+```sh
+sh scripts/pipeline.sh aura_stages restart asr
+sh scripts/pipeline.sh aura_stages restart aura
+sh scripts/pipeline.sh aura_stages restart talker
+sh scripts/pipeline.sh aura_stages restart code2wav
+sh scripts/pipeline.sh aura_stages logs aura
+sh scripts/pipeline.sh aura_stages stop
+```
+
+Equivalent lower-level command: `sh scripts/stages.sh aura restart talker`.
+Other workers must retain their container IDs. Head restart requires a full
+coordinated stop/start, and live session continuity during worker restart
+is not guaranteed. The GPU budgets are unchanged; verify free VRAM and fresh
+attachment after every restart.
+
+## TTS live parameters
+
+In the native AURA or Cascade TTS settings, edit speaker/style/instructions
+and click Apply to current session. The client sends a partial
+`session.update` containing only `extra_body.tts_speaker`,
+`tts_language` and `tts_instruct`. The server validates them and returns
+the accepted values in `session.updated.session.tts_parameters`. The
+UI reports confirmation only when all three match. New inference requests
+use the updated values; already submitted requests and buffered audio are
+unchanged. No model restart, MCP re-registration or history reset is needed.
+
 ## Scope and acceptance
 
 * The unified image makes AURA video input optional. Audio-only, video-only
@@ -71,8 +117,8 @@ The same native WebUI reads `deploy/native/aura.json` via Nginx.
   codec observations; the OTLP HTTP exporter is opt-in with
   OMNI_OTEL_ENABLED=1 and OTEL_EXPORTER_OTLP_ENDPOINT. Root/stage spans and
   metrics carry the AURA pipeline label; MCP RPC spans use the shared
-  exporter. Missing timings remain missing. Independent headless restart
-  is outside this profile's acceptance. All new behavior needs GPU acceptance.
+  exporter. Missing timings remain missing. Headless stage restart and TTS
+  live updates are implemented and await real deployment validation.
 * Check all four stages are ready, then use two distinct real audio/video
   turns; confirm input transcript, respond/silent behavior, assistant text
   and PCM, interruption, playback acknowledgement and cleanup on close.
@@ -83,7 +129,10 @@ The same native WebUI reads `deploy/native/aura.json` via Nginx.
   including a tool-result follow-up. Confirm no ASR request for typed input.
   Verify camera-off and camera hot switch, audio-only wire events, mixed
   client/server tool batches in FC and ReAct, tool limit 1/5, cancellation,
-  and stage metrics/OTLP collector receipt. Do not mark completed solely
+  and stage metrics/OTLP collector receipt. Check live voice changes with a
+  second response on the same session, then restart each model worker and
+  verify fresh membership, unchanged other container IDs, and two subsequent
+  successful turns. Do not mark completed solely
   from a successful image build.
 * AURA's model license is CC BY-NC 4.0; commercial use requires appropriate
   authorization. Review the model card before deployment.
