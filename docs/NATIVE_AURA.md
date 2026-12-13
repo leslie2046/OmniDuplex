@@ -49,6 +49,11 @@ not another active pipeline:
 
 ```sh
 OMNI_PROFILE=aura OMNI_MODEL=aurateam/AURA_2 sh scripts/unified.sh stop
+```
+
+Start or manage the independent stages normally:
+
+```sh
 sh scripts/pipeline.sh aura config
 sh scripts/pipeline.sh aura pull
 sh scripts/pipeline.sh aura start
