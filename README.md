@@ -341,7 +341,7 @@ sh scripts/unified.sh pull
 | `minicpmo` | MiniCPM-o 4.5 原生端到端 |
 | `aura` | AURA 2 融合响应判定级联（独立 Stage 容器） |
 
-四种流水线统一入口：`sh scripts/pipeline.sh <cascade_judge_9b|cascade_judge_api|e2e|aura> start`。AURA 2 仅支持 Head + 四个独立模型 Stage，`aura_stages` 为兼容别名。重启单个模型可用 `sh scripts/pipeline.sh aura restart aura`（或 asr/talker/code2wav）；详见 [AURA 部署](docs/NATIVE_AURA.md)。端到端模式不启动独立 ASR/Judge/LLM/TTS 容器，详见 [端到端部署](docs/END_TO_END.md)。
+四种流水线统一入口：`sh scripts/pipeline.sh <cascade_judge_9b|cascade_judge_api|e2e|aura> start`。AURA 2 仅支持 Head + 四个独立模型 Stage。重启单个模型可用 `sh scripts/pipeline.sh aura restart aura`（或 asr/talker/code2wav）；详见 [AURA 部署](docs/NATIVE_AURA.md)。端到端模式不启动独立 ASR/Judge/LLM/TTS 容器，详见 [端到端部署](docs/END_TO_END.md)。
 
 ```sh
 sh scripts/unified.sh stop
@@ -389,20 +389,6 @@ sh scripts/unified.sh logs
 ```
 
 固定使用 0.34.0-native 标签，不再逐次增加后缀数字。覆盖标签前，如需回退，请将当前运行镜像额外保存为本地 omniduplex:rollback（或记录镜像 digest 并确保仓库保留该镜像）。回退时临时设置 OMNI_IMAGE 指向备份，恢复部署配置、关闭实验开关并重启。WebUI 和 YAML 通过挂载加载，仅修改这些文件通常无需重新构建镜像。
-
-## 历史 AURA 部署（仅回退）
-
-旧 AURA 2 + Qwen3-ASR + Qwen3-TTS 部署保留作为回退路径，详见 [AURA2.md](AURA2.md)。
-
-```sh
-# 仅新部署时初始化 .env
-cp .env.example .env
-sh scripts/aura-v2.sh prepare
-sh scripts/aura-v2.sh start
-sh scripts/aura-v2.sh logs
-```
-
-默认 http://localhost:8080；远程访问可使用 SSH 转发或认证 HTTPS 反向代理。旧方案使用 Smart Turn 和 AURA Silent/Respond 机制，不属于独立 Cascade 主线。
 
 ### Stage 性能指标（实验性）
 
