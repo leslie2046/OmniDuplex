@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {stageWaterfall} from "../webui/performance-metrics.js";
 import {backendSocketUrl,nativeAuraSession,nativeCascadeSession,nativeSession,nativeUiCapabilities} from "../webui/backend-adapter.js";
 test("unified AURA disables autostart without changing legacy AURA",()=>{
  const modern=new URL(backendSocketUrl("aura","http://localhost:18081",{nativeAura:true}));
@@ -68,4 +69,11 @@ test("shared AURA sampling fields omit blank values and validate configured valu
  assert.equal(configured.max_response_output_tokens,513);
  assert.throws(()=>nativeAuraSession({temperature:NaN}));
  assert.throws(()=>nativeAuraSession({maxTokens:0}));
+});
+
+test("AURA performance rows follow the four-stage topology without an independent judge",()=>{
+ const metrics=Object.fromEntries([0,1,2,3].map(id=>[id,{raw:{}}]));
+ const chart=stageWaterfall(metrics,false,true);
+ assert.deepEqual(chart.rows.map(row=>row.name),["ASR","AURA · LLM","TTS Talker","Code2Wav"]);
+ assert.deepEqual(stageWaterfall(metrics,false).rows.map(row=>row.name),["ASR","LLM","TTS Talker","Code2Wav"]);
 });
