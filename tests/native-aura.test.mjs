@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {backendSocketUrl,nativeAuraSession,nativeCascadeSession,nativeSession} from "../webui/backend-adapter.js";
+import {backendSocketUrl,nativeAuraSession,nativeCascadeSession,nativeSession,nativeUiCapabilities} from "../webui/backend-adapter.js";
 test("unified AURA disables autostart without changing legacy AURA",()=>{
  const modern=new URL(backendSocketUrl("aura","http://localhost:18081",{nativeAura:true}));
  assert.equal(modern.pathname,"/v1/realtime");
@@ -39,4 +39,33 @@ test("AURA and Cascade share custom Smart Turn parameter validation and payload"
  ])assert.throws(()=>nativeAuraSession({turnMode:"custom",smartTurn:invalid}));
  assert.equal(Object.hasOwn(nativeAuraSession({turnMode:"high",smartTurn}).turn_detection,"candidate_silence_ms"),false);
  assert.equal(Object.hasOwn(nativeAuraSession({turnMode:"server_vad",smartTurn}).turn_detection,"completion_threshold"),false);
+});
+
+test("shared native UI exposes common controls and preserves model boundaries",()=>{
+ const aura=nativeUiCapabilities("aura",{nativeRuntime:true});
+ const local=nativeUiCapabilities("nativecascade",{});
+ const api=nativeUiCapabilities("nativecascade",{llmBackend:"api"});
+ const e2e=nativeUiCapabilities("minicpm",{});
+ const legacy=nativeUiCapabilities("aura",{});
+ for(const k of ["turnBased","sharedAsr","sharedPrompt","bufferedPlayback","stageMetrics","sampling"]){
+   assert.equal(aura[k],true,k);assert.equal(local[k],true,k);assert.equal(api[k],true,k);
+ }
+ for(const k of ["extraSampling","localSampling","overlapSelection","historyLimit","serverMcp","toolMode","typedInput","outputSelection"]){
+   assert.equal(aura[k],false,k);assert.equal(local[k],true,k);
+ }
+ assert.equal(api.localSampling,false);
+ assert.equal(aura.requiresVideo,true);assert.equal(aura.fusedJudge,true);
+ assert.equal(local.requiresVideo,false);assert.equal(local.fusedJudge,false);
+ assert.equal(e2e.sharedPrompt,true);assert.equal(e2e.sharedAsr,false);assert.equal(e2e.stageMetrics,false);
+ assert.equal(legacy.stageMetrics,false);assert.equal(legacy.bufferedPlayback,false);
+});
+test("shared AURA sampling fields omit blank values and validate configured values",()=>{
+ const blank=nativeAuraSession();
+ assert.equal(Object.hasOwn(blank,"temperature"),false);
+ assert.equal(Object.hasOwn(blank,"max_response_output_tokens"),false);
+ const configured=nativeAuraSession({temperature:0,maxTokens:513});
+ assert.equal(configured.temperature,0);
+ assert.equal(configured.max_response_output_tokens,513);
+ assert.throws(()=>nativeAuraSession({temperature:NaN}));
+ assert.throws(()=>nativeAuraSession({maxTokens:0}));
 });
