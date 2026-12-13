@@ -98,6 +98,19 @@ class AuraOptionsTest(unittest.TestCase):
             session.config.overlap_policy = "listen_only"
             self.assertTrue(helpers.next_commit_allowed(session, None, concurrent_turn_requests_released=True))
 
+    def test_audio_only_wire_does_not_publish_assistant_text(self):
+        from vllm_omni.engine.duplex.realtime_events import RealtimeProjectionState, project_internal_event
+        for modes in (["audio"], ["audio", "text"]):
+            state = RealtimeProjectionState(session_id="s")
+            project_internal_event(state, {"type":"response.created","response_id":"r","modalities":modes})
+            events = project_internal_event(state, {"type":"response.output_audio.delta","response_id":"r",
+                                                    "text":"assistant reply"})
+            wire = [e.to_realtime() for e in events]
+            self.assertEqual("assistant reply" in str(wire), "text" in modes)
+            done = project_internal_event(state, {"type":"response.done","response_id":"r",
+                                                   "status":"completed"})
+            self.assertEqual("assistant reply" in str([e.to_realtime() for e in done]), "text" in modes)
+
     def test_camera_optional_and_three_output_modalities(self):
         plugin = AuraDuplexPlugin(Mock())
         caps = plugin.capabilities(max_sessions=1)
