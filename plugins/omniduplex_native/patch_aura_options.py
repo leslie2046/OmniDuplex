@@ -36,6 +36,10 @@ EDITS = {
         ('        if audio is not None and not state.silent:', '        if audio is not None and not state.silent and state.audio_output:'),
         ('        if finished and is_final_audio_stage and not state.terminal:', '        if finished and (is_final_audio_stage or (stage_id == self._stages.aura and not state.audio_output)) and not state.terminal:'),
     ],
+    "engine/duplex/session/helpers.py": [
+        ('    return session.capabilities.supports_concurrent_turn_requests and concurrent_turn_requests_released',
+         '    if session.config.overlap_policy == "listen_only" and session.capabilities.supports_turn_commit_only:\n        return False\n    return session.capabilities.supports_concurrent_turn_requests and concurrent_turn_requests_released'),
+    ],
     "model_executor/stage_input_processors/aura_omni.py": [
         ('            history = get_or_create_session_history(session_id)\n            current_video',
          '            history = get_or_create_session_history(session_id)\n            from omniduplex_native.aura_options import trim_history\n            trim_history(history, _first_value(additional_info.get("aura_history_turns"), None), followup=tool_followup)\n            current_video'),
