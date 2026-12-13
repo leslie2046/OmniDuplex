@@ -98,7 +98,7 @@ def _record(key, value, attrs=None):
 
 
 def emit_request(request_id, timing, *, started_perf, started_ns, roles, outcome,
-                 modalities=()):
+                 modalities=(), pipeline="cascade"):
     """Produce one complete trace at the native request lifecycle boundary."""
     if _tracer is None and not _instruments:
         return
@@ -107,24 +107,24 @@ def emit_request(request_id, timing, *, started_perf, started_ns, roles, outcome
                     if timing.origin is not None and "talker" in roles and "code2wav" in roles
                     else timing.snapshot())
         _emit_snapshot(request_id, snapshot, timing.origin, started_perf, started_ns,
-                       roles, outcome, modalities)
+                       roles, outcome, modalities, pipeline=pipeline)
     except Exception:
         # Telemetry must never change request/session behavior.
         logger.exception("OmniDuplex telemetry export failed")
 
 
 def _emit_snapshot(request_id, rows, origin, started_perf, started_ns,
-                   roles, outcome, modalities):
+                   roles, outcome, modalities, *, pipeline="cascade"):
     """Internal seam used by the no-network regression tests."""
     now_ns = started_ns + int(max(0, time.perf_counter() - started_perf) * 1_000_000_000)
-    attrs = {"omniduplex.outcome": outcome,
+    attrs = {"omniduplex.pipeline": pipeline, "omniduplex.outcome": outcome,
              "omniduplex.stage_count": len(rows),
              "omniduplex.audio_requested": "audio" in modalities}
     if os.getenv("OMNI_OTEL_INCLUDE_REQUEST_ID", "0") == "1":
         attrs["omniduplex.request_id"] = str(request_id)
     counter = _instruments.get("requests")
     if counter is not None:
-        counter.add(1, {"outcome": outcome})
+        counter.add(1, {"outcome": outcome, "pipeline": pipeline})
     if _tracer is None:
         return
 
@@ -144,7 +144,7 @@ def _emit_snapshot(request_id, rows, origin, started_perf, started_ns,
         inverse_roles = {str(sid): role for role, sid in roles.items() if sid is not None}
         for sid, row in sorted(rows.items(), key=lambda entry: int(entry[0])):
             stage = inverse_roles.get(str(sid), "unknown")
-            labels = {"stage": stage}
+            labels = {"stage": stage, "pipeline": pipeline}
             submit = _value(row, "omni_observed_submit_ms")
             first = _value(row, "omni_observed_first_ms")
             last = _value(row, "omni_observed_last_ms")
@@ -183,7 +183,7 @@ def _emit_snapshot(request_id, rows, origin, started_perf, started_ns,
             if stage == "llm":
                 for name, kind in (("omni_llm_input_tokens", "input"),
                                    ("omni_llm_output_tokens", "output")):
-                    _record("tokens", _value(row, name), {"kind": kind})
+                    _record("tokens", _value(row, name), {"kind": kind, "pipeline": pipeline})
 
         def point(role, key):
             sid = roles.get(role)
@@ -200,7 +200,7 @@ def _emit_snapshot(request_id, rows, origin, started_perf, started_ns,
         ):
             if start is not None and end is not None and end >= start:
                 duration = end - start
-                _record(metric, duration)
+                _record(metric, duration, {"pipeline": pipeline})
                 root.set_attribute("omniduplex." + metric + "_ms", duration)
     finally:
         root.end(end_time=max(now_ns, started_ns))
