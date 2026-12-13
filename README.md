@@ -66,7 +66,7 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 | 24 | Collector 独立部署 | 待开发 | 尚无独立监控 Compose。 |
 | 25 | Grafana Dashboard | 待开发 | 尚无预置监控面板。 |
 | 27 | 原生端到端流水线 | 待验证 | MiniCPM-o 4.5 同镜像部署、原生连续音频/视频会话及双轮音频验收脚本；GPU 验收待完成。 |
-| 28 | 原生 AURA 2 流水线 | 待验证 | 同镜像四 Stage；融合 Silent/Respond 判定、官方 AURA Plugin；与 Native Cascade 共用 ASR、Smart Turn、提示词、基础采样、TTS、播放缓冲及性能面板，实际摄像头和 GPU 验收待完成。 |
+| 28 | 原生 AURA 2 流水线 | 待验证 | 同镜像四 Stage；融合 Silent/Respond 判定、官方 AURA Plugin；与 Native Cascade 共用 ASR、Smart Turn、提示词、采样（AURA 惩罚值固定）、历史轮数、仅文本输出、Overlap、TTS、播放缓冲及性能面板，实际摄像头和 GPU 验收待完成。 |
 | 26 | LLM API 后端 | 待验证 | 实验性 [API 流水线](docs/API_LLM.md) 的 Stage 2 由独立 CPU 容器 `llm-api` 调用远程模型，Head 通过原生 StagePool 路由。 |
 
 ## Roadmap — 待开发与待验证任务
