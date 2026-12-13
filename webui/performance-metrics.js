@@ -77,8 +77,8 @@ export function latencyWaterfall(l,typed=false){
 }
 // Each response owns its server request axis. Never splice upstream cumulative
 // metrics into observed timestamps, and never infer missing boundaries.
-export function stageWaterfall(metrics,judge){
- const names=judge===false?["ASR","LLM","TTS Talker","Code2Wav"]:["ASR","Response Judge","LLM","TTS Talker","Code2Wav"];
+export function stageWaterfall(metrics,judge,aura=false){
+ const names=judge===false?["ASR",aura?"AURA · LLM":"LLM","TTS Talker","Code2Wav"]:["ASR","Response Judge","LLM","TTS Talker","Code2Wav"];
  const kinds=judge===false?["asr","text","audio","receive"]:["asr","judge","text","audio","receive"];
  const ids=Object.keys({...Object.fromEntries(names.map((_,i)=>[i,{}])),...metrics}).sort((a,b)=>Number(a)-Number(b));
  const rows=ids.map(id=>{
@@ -106,7 +106,7 @@ export function combinedWaterfall(l,typed=false){
  const latency=latencyWaterfall(l,typed);
  const entries=l.nativeStageMetrics?.size?[...l.nativeStageMetrics.values()]:[{}];
  const origin=typed?l.startedAt:Number.isFinite(l.speechEndAt)?l.speechEndAt:l.startedAt;
- const stages=entries.map(metrics=>stageWaterfall(metrics,l.judge));
+ const stages=entries.map(metrics=>stageWaterfall(metrics,l.judge,l.aura));
  let aligned=false;
  if(!typed&&entries.length===1&&Number.isFinite(origin)&&Number.isFinite(l.startedAt)){
    const asr=stages[0].rows[0];
