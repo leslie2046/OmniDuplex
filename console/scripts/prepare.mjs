@@ -21,3 +21,6 @@ await writeFile(join(output,'tokens.css'), css)
 await writeFile(join(output,'design.ts'),
   'export const palette = ' + JSON.stringify({light, dark:{...light,...dark}}) + ' as const\n' +
   'export const paths = ' + paths[1] + ' as const\n')
+
+const wave = await readFile(new URL('../../.agents/skills/omniduplex-frontend-design/assets/wave.svg', import.meta.url), 'utf8')
+await writeFile(join(output, 'wave.svg'), wave)

@@ -1,0 +1,49 @@
+# 控制台身份与准入服务
+
+本服务独立于推理网关。参见[实施计划](../../docs/CONSOLE_IMPLEMENTATION.md)。使用 Python 3.14、Node.js 24 和 PostgreSQL。以下命令从 console/backend 执行，PowerShell 示例。
+
+## 配置与启动
+
+准备专用 PostgreSQL 数据库、可执行迁移的数据库账号和 OIDC 机密客户端。复制 .env.example 为 .env，填写实际值，不提交 .env。客户端启用授权码、S256 PKCE 和 openid profile email 范围。回调注册为 OD_ORIGIN 加 /auth/callback。本地默认使用 http://127.0.0.1:5173/auth/callback。OIDC issuer 与 Discovery 的 issuer 必须完全一致。当前支持 client_secret_basic 或 client_secret_post、RS256 或 ES256，ID Token 只接受本客户端为唯一受众。姓名和邮箱取自 ID Token，无邮箱时仍可登录。
+
+```powershell
+python -m venv .venv
+.venv/Scripts/python -m pip install -r requirements.txt
+Copy-Item .env.example .env
+# 填写实际配置后执行
+.venv/Scripts/python -m alembic upgrade head
+.venv/Scripts/python -m app.access --subject "首位管理员在该客户端下的实际 sub"
+.venv/Scripts/python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8145 --no-access-log
+```
+
+管理员初始化以当前 issuer 为范围，已存在启用的管理员时不覆盖。先从可信的身份管理渠道核实 subject，不能用展示名或邮箱代替。更换 issuer 时需为新 issuer 初始化管理员。OD_AUTO_APPROVE 默认 false，只影响首次出现的账号。待审批会话可刷新本人状态，审批后无需重登。禁用、角色变更撤销现有会话。服务端按 OD_SESSION_HOURS 绝对过期，登录时清理过期事务和会话。
+
+在另一个终端进入 console，执行 npm ci 和 npm run dev。浏览器使用与 OD_ORIGIN 一致的地址。Vite 把 /auth 和 /api 转给 8145。生产环境部署 console/dist 静态文件，同源反向代理这两个路径，保留 Origin，禁用回调查询串与敏感头日志。使用 HTTPS，关闭 OD_ALLOW_LOCAL_HTTP，配置精确的站点源，不带末尾斜杠。禁止部署测试身份服务、开发服务器和 test-dist。更新数据库前备份，首次迁移的降级会删除账号与审计数据。
+
+## 应用和密钥
+
+升级已有数据库时先执行 `.venv/Scripts/python -m alembic upgrade head`，迁移 0002 新增 apps 和 api_keys。写请求沿用登录会话和 CSRF 校验。接口均限定已启用用户本人。
+
+| 路径 | 操作 |
+| --- | --- |
+| /api/me/apps | GET 列表、POST 创建 |
+| /api/me/apps/{id} | PATCH 更新或启停、DELETE 删除。更新在请求体传 version，删除使用查询参数 version |
+| /api/me/apps/{id}/keys | GET 脱敏列表、POST 签发。expires_at 为带时区的未来时间或 null |
+| /api/me/apps/{id}/keys/{key_id}/rotate 或 /revoke | POST 立即轮换或吊销 |
+
+签发和轮换仅在成功响应中返回一次原文。请勿记录响应体。当前服务尚未对接实时网关。
+
+## 验证
+
+使用独立测试库，OD_TEST_DATABASE_URL 采用 postgresql+psycopg:// 格式，测试账号需要创建和删除测试 schema 的权限。测试使用随机 schema 并在结束时清理。不要使用生产库。
+
+```powershell
+.venv/Scripts/python -m pip install -r requirements-test.txt
+.venv/Scripts/python -m pytest -q
+# 先在 console 目录安装 npm 依赖和 Playwright Chromium
+.venv/Scripts/python -m tests.browser
+```
+
+浏览器测试独占回环端口 8145、8146 和 5173，使用临时签名密钥与两个浏览器上下文。覆盖登录、审批、移动端创建应用、签发、轮换、吊销、禁用与退出。测试服务只在此命令中启动。上线前仍需验证真实身份提供方的回调注册、密钥、声明映射与生产反向代理。
+
+更新接口时在服务运行期间，从 console 运行 npm run api:types，然后执行 npm run verify。

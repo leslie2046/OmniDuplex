@@ -1,0 +1,15 @@
+.appNav { display:flex;flex-wrap:wrap;gap:var(--od-space-2) }
+.appSearch { max-width:420px }
+.appGrid { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:var(--od-gap) }
+.appCard { grid-template-rows:auto 1fr auto auto }
+.appCard a { color:var(--od-link);text-decoration:none }
+.appCard a:hover { text-decoration:underline }
+.keyRow { display:grid;grid-template-columns:1fr 1fr auto;gap:var(--od-space-4);align-items:center;border-top:1px solid var(--od-line);padding-top:var(--od-space-4) }
+.keyRow small { margin-top:var(--od-space-1) }
+.appForm,.appForm label { display:grid;grid-template-columns:minmax(0,1fr);gap:var(--od-space-4);overflow-wrap:anywhere }
+.appForm label { gap:var(--od-space-2) }
+.appForm .ant-select { width:100% }
+.snippet { display:block;overflow-wrap:anywhere;user-select:all;font-family:var(--od-mono);padding:var(--od-space-4);background:var(--od-bg);border-radius:var(--od-control-radius) }
+@media(max-width:760px){
+  .keyRow { grid-template-columns:minmax(0,1fr);gap:var(--od-space-2) }
+}

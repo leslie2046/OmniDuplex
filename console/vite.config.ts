@@ -1,8 +1,15 @@
 import { defineConfig } from 'vite'
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  server: {
+    host: '127.0.0.1',
+    strictPort: true,
+    proxy: { '/api': 'http://127.0.0.1:8145', '/auth': 'http://127.0.0.1:8145' }
+  },
   build: {
+    outDir: mode === 'acceptance' ? 'test-dist' : 'dist',
     rollupOptions: {
+      input: mode === 'acceptance' ? ['index.html', 'samples.html'] : 'index.html',
       onwarn(warning, warn) {
         // This preview is client-only. Ant Design also ships React Server Component markers.
         if (warning.code === 'MODULE_LEVEL_DIRECTIVE' && warning.message.includes('use client')) return
@@ -16,4 +23,4 @@ export default defineConfig({
       }
     }
   }
-})
+}))

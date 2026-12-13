@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@tanstack/react-query": "5.108.7",
     "antd": "5.29.3",
     "react": "19.3.1",
     "react-dom": "19.3.1"
@@ -14,6 +15,7 @@
     "@types/node": "22.20.8",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "openapi-typescript": "7.13.0",
     "postcss": "8.5.35",
     "postcss-value-parser": "4.2.0",
     "typescript": "5.9.3",
@@ -25,9 +27,11 @@
   "scripts": {
     "dev": "node scripts/prepare.mjs && vite",
     "build": "node scripts/prepare.mjs && tsc --noEmit && vite build",
-    "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort",
+    "preview": "vite preview --outDir test-dist --host 127.0.0.1 --port 4173 --strictPort",
     "lint:design": "node scripts/styles.mjs",
     "test": "playwright test",
-    "verify": "npm run lint:design && npm run build && npm test"
+    "verify": "npm run lint:design && npm run build && npm test",
+    "pretest": "node scripts/prepare.mjs && vite build --mode acceptance",
+    "api:types": "openapi-typescript http://127.0.0.1:8145/openapi.json -o src/api.d.ts"
   }
 }

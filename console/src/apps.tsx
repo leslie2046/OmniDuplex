@@ -1,0 +1,175 @@
+import { useEffect, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { Alert, Button, Dialog, Empty, Icon, Input, Select, Spin, Tag } from './ui'
+import { formatTime, queries, request, type Session } from './client'
+import type { components } from './api'
+import './apps.css'
+
+type Schema = components['schemas']
+type App = Schema['AppView']
+type Key = Schema['KeyView']
+type Issued = Schema['Issued']
+type Operation = 'create'|'edit'|'toggle'|'delete'|'issue'|'rotate'|'revoke'
+const modes = {'cascade-local':'本地级联','cascade-api':'API 级联','minicpm-o':'端到端'}
+const states = {active:'有效',revoked:'已吊销',expired:'已到期'}
+const root = '/api/me/apps'
+const address = (id:string)=>'#apps/'+id
+const titles = {create:'创建应用',edit:'编辑应用',toggle:'停用应用',delete:'删除应用',
+  issue:'创建 API 密钥',rotate:'轮换密钥',revoke:'吊销密钥'}
+
+function Copy({value,label}:{value:string;label:string}){
+  const [status,setStatus]=useState('')
+  return <Button icon={<Icon name="Copy"/>} onClick={async()=>{
+    try { await navigator.clipboard.writeText(value);setStatus('已复制') }
+    catch {setStatus('请手动复制')}
+  }}>{status||label}</Button>
+}
+
+export default function Apps({session}:{session:Session}){
+  const [hash,setHash]=useState(location.hash)
+  const [query,setQuery]=useState('')
+  const [operation,setOperation]=useState<Operation>()
+  const [target,setTarget]=useState<App>()
+  const [key,setKey]=useState<Key>()
+  const [issued,setIssued]=useState<Issued>()
+  const [name,setName]=useState('')
+  const [model,setModel]=useState<App['model']>('cascade-local')
+  const [description,setDescription]=useState('')
+  const [expiry,setExpiry]=useState('')
+  const [error,setError]=useState('')
+  const [busy,setBusy]=useState(false)
+  const id=hash.split('/')[1]
+  const showKeys=hash.split('/')[2]==='keys'
+  const list=useQuery({queryKey:['apps',session.user.id],queryFn:()=>request<App[]>(root)})
+  const current=list.data?.find(a=>a.id===id)
+  const keys=useQuery({queryKey:['keys',session.user.id,id],enabled:!!current&&showKeys,
+    queryFn:()=>request<Key[]>(root+'/'+id+'/keys'),refetchInterval:60000})
+  useEffect(()=>{
+    const sync=()=>{setHash(location.hash);setIssued(undefined);setOperation(undefined)}
+    window.addEventListener('hashchange',sync)
+    return ()=>window.removeEventListener('hashchange',sync)
+  },[])
+  function open(op:Operation,a?:App,k?:Key){
+    setOperation(op);setTarget(a);setKey(k);setError('')
+    setName(k?.name ?? (a && op!=='issue' ? a.name : ''))
+    setDescription(a?.description||'');setModel(a?.model||'cascade-local')
+    const date=k?.expires_at?new Date(k.expires_at):null
+    setExpiry(date?new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16):'')
+  }
+  function refresh(){
+    void queries.invalidateQueries({queryKey:['apps',session.user.id]})
+    void queries.invalidateQueries({queryKey:['keys',session.user.id]})
+  }
+  async function submit(){
+    if(busy||!operation)return
+    const csrf=session.csrf
+    const url=root+'/'+target?.id
+    const spec={name:name.trim(),description:description.trim(),model}
+    setError('')
+    setBusy(true)
+    try{
+      if(operation==='create'){
+        const app=await request<App>(root,csrf,spec,'POST')
+        setQuery('')
+        location.hash=address(app.id)
+      }else if(target){
+        if(operation==='edit'||operation==='toggle'){
+          await request<App>(url,csrf,{...spec,version:target.version,
+            enabled:operation==='toggle'?!target.enabled:target.enabled},'PATCH')
+        }else if(operation==='delete'){
+          await request(url+'?version='+target.version,csrf,undefined,'DELETE')
+          location.hash='#apps'
+        }else if(operation==='revoke'){
+          await request(url+'/keys/'+key?.id+'/revoke',csrf)
+        }else{
+          const path=url+'/keys'+(key?'/'+key.id+'/rotate':'')
+          const result=await request<Issued>(path,csrf,{name:name.trim(),
+            expires_at:expiry?new Date(expiry).toISOString():null},'POST')
+          setIssued(result)
+        }
+      }
+      setOperation(undefined)
+    }catch(e){setError(e instanceof Error?e.message:'操作失败，请重试。')}
+    finally{setBusy(false);refresh()}
+  }
+  const visible=list.data?.filter(a=>(a.name+' '+a.id+' '+a.description).toLowerCase().includes(query.trim().toLowerCase()))
+  const editing=operation==='create'||operation==='edit'
+  const issuing=operation==='issue'||operation==='rotate'
+  const title=operation==='toggle'&&!target?.enabled?'启用应用':operation?titles[operation]:''
+  const toggle=(a:App)=><Button icon={<Icon name="Power"/>} disabled={busy} onClick={()=>open('toggle',a)}>{a.enabled?'停用':'启用'}</Button>
+  const state=(a:App)=><span className={'state '+(a.enabled?'active':'')}>{a.enabled?'已启用':'已停用'}</span>
+  const sample='Authorization: Bearer ${OMNIDUPLEX_API_KEY}'
+  return <>
+    {list.isPending?<Spin/>:list.error?<Alert type="error" message="读取应用失败" action={<Button onClick={()=>list.refetch()}>重试</Button>}/>:
+    !id?<><div className="title"><h1>我的应用</h1><Button type="primary" icon={<Icon name="Plus"/>} onClick={()=>open('create')}>创建应用</Button></div>
+      <div className="appSearch"><Input allowClear prefix={<Icon name="Search"/>} placeholder="搜索应用名称、用途或 ID" aria-label="搜索应用" value={query} onChange={e=>setQuery(e.target.value)}/></div>
+      {visible?.length?<div className="appGrid">{visible.map(a=>
+        <article className="panel appCard" key={a.id}>
+          <div className="title"><h2><a href={address(a.id)}>{a.name}</a></h2>{state(a)}</div>
+          <small>{a.description||'未填写用途'}</small>
+          <div className="tools"><Tag>{modes[a.model]}</Tag><span>{a.active_keys} 把有效密钥</span></div>
+          <div className="title">{toggle(a)}<Button type="link" href={address(a.id)}>进入应用 →</Button></div>
+        </article>)}</div>:<section className="panel"><Empty description={query?'没有匹配的应用':'创建第一个应用，选择推理模式并管理接入密钥。'}/></section>}
+    </>:!current?<section className="panel"><Empty description={list.isFetching?'正在读取应用':'应用不存在或无权访问'}/><Button href="#apps">返回我的应用</Button></section>:
+    <>
+      <div className="title"><Button type="link" href="#apps" icon={<Icon name="ArrowLeft"/>}>我的应用</Button>
+        <div className="tools"><Button onClick={()=>open('edit',current)}>编辑应用</Button>{toggle(current)}
+          <Button danger onClick={()=>open('delete',current)}>删除应用</Button></div>
+      </div>
+      <section className="panel"><div className="title"><h1>{current.name}</h1>{state(current)}</div>
+        <nav className="appNav"><Button type={!showKeys?'primary':'text'} href={address(id)}>快速接入</Button>
+          <Button type={showKeys?'primary':'text'} href={address(id)+'/keys'}>API 密钥</Button></nav>
+      </section>
+      {!current.enabled&&<Alert type="warning" message="应用已停用，无法创建或轮换密钥。已有密钥仍可吊销。"/>}
+      {showKeys?<section className="panel">
+        <div className="title"><h2>API 密钥</h2>
+          <Button type="primary" disabled={!current.enabled||busy} onClick={()=>open('issue',current)}>创建密钥</Button></div>
+        <p>密钥只属于当前应用，原文仅在生成后显示一次。实时网关尚未接入。</p>
+        {keys.isPending?<Spin/>:keys.error?<Alert type="error" message="读取密钥失败" action={<Button onClick={()=>keys.refetch()}>重试</Button>}/>:
+          keys.data.length===0?<Empty description="尚未创建密钥"/>:keys.data.map(k=>
+          <article key={k.id} className="keyRow">
+            <div><b>{k.name}</b><small><code>{k.prefix}…</code></small></div>
+            <div><span className={'state '+k.status}>{states[k.status]}</span>
+              <small>{k.revoked_at?'吊销于 '+formatTime(k.revoked_at):k.expires_at?'到期于 '+formatTime(k.expires_at):'长期有效'}</small></div>
+            <div className="tools">{k.status==='active'&&<>
+              <Button disabled={!current.enabled||busy} onClick={()=>open('rotate',current,k)}>轮换</Button>
+              <Button danger disabled={busy} onClick={()=>open('revoke',current,k)}>吊销</Button></>}</div>
+          </article>)}
+      </section>:<div className="appGrid">
+        <section className="panel"><h2>快速接入</h2>
+          <p>将应用密钥存入服务端环境变量。以下为请求头示例，实时网关尚未接入。</p>
+          <code className="snippet">{sample}</code><div className="tools"><Copy value={sample} label="复制示例"/>
+          <Button href={address(id)+'/keys'} icon={<Icon name="KeyRound"/>}>管理密钥</Button></div></section>
+        <section className="panel"><h2>应用信息</h2><dl><dt>App ID</dt><dd>{id}</dd>
+          <dt>推理模式</dt><dd>{modes[current.model]}</dd><dt>调用标识</dt><dd>{current.model}</dd>
+          <dt>用途</dt><dd>{current.description||'未填写'}</dd></dl></section>
+      </div>}
+    </>}
+    <Dialog open={!!operation} title={title} danger={operation==='delete'||operation==='revoke'||operation==='rotate'||operation==='toggle'&&target?.enabled}
+      okText={title} confirmLoading={busy} okButtonProps={{disabled:(editing||issuing)&&!name.trim()}}
+      onOk={submit} onCancel={()=>{if(!busy)setOperation(undefined)}}>
+      <div className="appForm">
+        {(editing||issuing)&&<label>{editing?'应用名称':'密钥用途'}<Input autoFocus value={name} maxLength={64} onChange={e=>setName(e.target.value)}/></label>}
+        {editing&&<><label>应用用途<Input value={description} maxLength={256} onChange={e=>setDescription(e.target.value)}/></label>
+          <label>推理模式<Select value={model} onChange={setModel} options={Object.entries(modes).map(([value,label])=>({label,value}))}/></label>
+          <small>当前仅保存模式选择，部署和供应商模型由后续推理管理接入。</small></>}
+        {issuing&&<label>到期时间（本地时间，留空长期有效）<Input type="datetime-local" value={expiry} onChange={e=>setExpiry(e.target.value)}/></label>}
+        {operation==='rotate'&&<p>创建成功后立即吊销旧密钥 {key?.prefix}…，请及时更新客户端。</p>}
+        {operation==='delete'&&<p>永久删除「{target?.name}」及其全部密钥？此操作无法撤销。</p>}
+        {operation==='toggle'&&<p>{target?.enabled?'停用后暂停应用的密钥使用，保留配置。':'启用后将恢复尚未到期且未吊销的密钥。'}</p>}
+        {operation==='revoke'&&<p>立即吊销「{key?.name}」的密钥 {key?.prefix}…？此操作无法撤销。</p>}
+        {error&&<Alert type="error" message={error}/>}
+      </div>
+    </Dialog>
+    <Dialog open={!!issued} title="保存应用密钥" footer={null} maskClosable={false} onCancel={()=>setIssued(undefined)}>
+      {issued&&<div className="appForm">
+        <Alert type="warning" message="请立即保存，关闭后无法再次查看完整密钥。"/>
+        {issued.replaced&&<small>旧密钥 {issued.replaced.prefix}… 已于 {formatTime(issued.replaced.revoked_at)} 吊销。</small>}
+        <code className="snippet">{issued.secret}</code>
+        <Copy value={issued.secret} label="复制密钥"/>
+        <small>请求头示例</small><code className="snippet">{sample}</code>
+        <Button type="primary" onClick={()=>setIssued(undefined)}>我已保存</Button>
+      </div>}
+    </Dialog>
+  </>
+}

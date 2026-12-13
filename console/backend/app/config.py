@@ -1,0 +1,49 @@
+from urllib.parse import urlsplit
+
+from pydantic import Field, SecretStr, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def trusted_url(value: str, local: bool = False) -> str:
+    parsed = urlsplit(value)
+    loopback = parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+    if not parsed.hostname or parsed.username is not None or parsed.fragment:
+        raise ValueError("Invalid endpoint")
+    if parsed.scheme != "https" and not (local and loopback and parsed.scheme == "http"):
+        raise ValueError("HTTPS required")
+    return value
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="OD_", env_file=".env", extra="ignore")
+    database_url: SecretStr
+    origin: str
+    oidc_issuer: str = Field(max_length=1024)
+    oidc_client_id: str = Field(min_length=1)
+    oidc_client_secret: SecretStr = Field(min_length=1)
+    allow_local_http: bool = False
+    auto_approve: bool = False
+    session_hours: int = Field(default=8, ge=1, le=168)
+
+    @model_validator(mode="after")
+    def validate_urls(self):
+        for value in (self.origin, self.oidc_issuer):
+            trusted_url(value, self.allow_local_http)
+            if urlsplit(value).query:
+                raise ValueError("Unexpected query in issuer or origin")
+        if urlsplit(self.origin).path:
+            raise ValueError("OD_ORIGIN must not contain a path or trailing slash")
+        if not self.database_url.get_secret_value().startswith("postgresql+psycopg://"):
+            raise ValueError("Use postgresql+psycopg://")
+        return self
+
+    @property
+    def secure(self):
+        return self.origin.startswith("https://")
+
+    @property
+    def callback(self):
+        return self.origin + "/auth/callback"
+
+    def cookie(self, key):
+        return ("__Host-" if self.secure else "") + "od_" + key

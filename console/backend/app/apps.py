@@ -1,0 +1,195 @@
+import secrets
+from datetime import datetime
+from typing import Literal
+from uuid import uuid4
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from sqlalchemy import func, or_, select, update
+from sqlalchemy.orm import Session
+
+from .access import digest, now
+from .models import ApiKey, Application, Audit, User
+
+
+class AppInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=64)
+    description: str = Field(default="", max_length=256)
+    model: Literal["cascade-local", "cascade-api", "minicpm-o"]
+
+
+class AppEdit(AppInput):
+    enabled: bool
+    version: int = Field(ge=1)
+
+
+class AppView(AppEdit):
+    id: str
+    created_at: datetime
+    active_keys: int
+
+
+class KeyInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=64)
+    expires_at: AwareDatetime | None = None
+
+
+class KeyView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    name: str
+    prefix: str
+    created_at: datetime
+    expires_at: datetime | None
+    revoked_at: datetime | None
+    status: Literal["active", "expired", "revoked"]
+
+
+class Issued(BaseModel):
+    key: KeyView
+    secret: str
+    replaced: KeyView | None
+
+
+def key_view(key):
+    status = "revoked" if key.revoked_at else (
+        "expired" if key.expires_at and key.expires_at <= now() else "active")
+    return KeyView(id=key.id, name=key.name, prefix=key.prefix, created_at=key.created_at,
+                   expires_at=key.expires_at, revoked_at=key.revoked_at, status=status)
+
+
+def revoke_owner_keys(db, owner_id):
+    ids = select(Application.id).where(Application.owner_id == owner_id)
+    db.execute(update(ApiKey).where(ApiKey.app_id.in_(ids), ApiKey.revoked_at.is_(None))
+               .values(revoked_at=now()))
+
+
+def app_view(item, count):
+    return AppView(id=item.id, name=item.name, description=item.description, model=item.model,
+                   enabled=item.enabled, version=item.version, created_at=item.created_at,
+                   active_keys=count)
+
+
+def active_count():
+    return func.count(ApiKey.id).filter(ApiKey.revoked_at.is_(None),
+                                       or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > now()))
+
+
+def event(db, item, action, before=None, key=None):
+    # Audit only opaque identifiers and safe state, never the secret or user-entered text.
+    ref = item.id + ("/" + key.id if key else "")
+    state = {
+        "app.delete": "deleted", "key.create": "issued", "key.rotate": "issued", "key.revoke": "revoked"
+    }.get(action, item.model + (" enabled" if item.enabled else " disabled"))
+    db.add(Audit(actor_id=item.owner_id, user_id=item.owner_id, action=action,
+                 request_id=secrets.token_hex(16), before=before,
+                 after=ref + " " + state))
+
+
+def router(database, current):
+    api = APIRouter(prefix="/api/me/apps")
+
+    def active(user: User = Depends(current)):
+        if user.status != "active":
+            raise HTTPException(403, "approval_required")
+        return user
+
+    def owned(app_id: str, user: User = Depends(active), db: Session = Depends(database)):
+        item = db.scalar(select(Application).filter_by(id=app_id, owner_id=user.id))
+        if not item:
+            raise HTTPException(404, "app_missing")
+        return item
+
+    def owned_key(key_id: str, item: Application = Depends(owned), db: Session = Depends(database)):
+        key = db.scalar(select(ApiKey).filter_by(id=key_id, app_id=item.id))
+        if not key:
+            raise HTTPException(404, "key_missing")
+        return key
+
+    def save(db, item, action, before=None):
+        if db.scalar(select(Application.id).where(
+                Application.owner_id == item.owner_id, Application.name == item.name,
+                Application.id != item.id).execution_options(autoflush=False)):
+            raise HTTPException(409, "duplicate_app")
+        db.add(item)
+        event(db, item, action, before)
+        db.flush()
+        count = db.scalar(select(active_count()).where(ApiKey.app_id == item.id))
+        db.commit()
+        return app_view(item, count)
+
+    @api.get("")
+    def apps(user: User = Depends(active), db: Session = Depends(database)) -> list[AppView]:
+        rows = db.execute(select(Application, active_count()).outerjoin(ApiKey)
+                          .where(Application.owner_id == user.id).group_by(Application.id)
+                          .order_by(Application.created_at.desc()))
+        return [app_view(item, count) for item, count in rows]
+
+    @api.post("", status_code=201)
+    def create(value: AppInput, user: User = Depends(active), db: Session = Depends(database)) -> AppView:
+        item = Application(id="app_" + uuid4().hex, owner_id=user.id, enabled=True, **value.model_dump())
+        return save(db, item, "app.create")
+
+    @api.patch("/{app_id}")
+    def edit(value: AppEdit, item: Application = Depends(owned), db: Session = Depends(database)) -> AppView:
+        if item.version != value.version:
+            raise HTTPException(409, "app_stale")
+        before = item.model + (" enabled" if item.enabled else " disabled")
+        item.name, item.description, item.model = value.name, value.description, value.model
+        item.enabled = value.enabled
+        item.version += 1
+        return save(db, item, "app.update", before)
+
+    @api.delete("/{app_id}", status_code=204)
+    def remove(version: int = Query(ge=1), item: Application = Depends(owned), db: Session = Depends(database)):
+        if version != item.version:
+            raise HTTPException(409, "app_stale")
+        event(db, item, "app.delete")
+        db.delete(item)
+        db.commit()
+
+    @api.get("/{app_id}/keys")
+    def keys(item: Application = Depends(owned), db: Session = Depends(database)) -> list[KeyView]:
+        return [key_view(k) for k in db.scalars(select(ApiKey).filter_by(app_id=item.id)
+                                                .order_by(ApiKey.created_at.desc()))]
+
+    def issue(db, item, value, previous=None):
+        if not item.enabled:
+            raise HTTPException(409, "app_disabled")
+        if value.expires_at and value.expires_at <= now():
+            raise HTTPException(422, "invalid_expiry")
+        if previous:
+            if key_view(previous).status != "active":
+                raise HTTPException(409, "key_inactive")
+            previous.revoked_at = now()
+        secret = "od_sk_" + secrets.token_urlsafe(36)
+        key = ApiKey(id="key_" + uuid4().hex, app_id=item.id, digest=digest(secret),
+                     prefix=secret[:16], **value.model_dump())
+        db.add(key)
+        event(db, item, "key.rotate" if previous else "key.create",
+              previous.id if previous else None, key)
+        db.commit()
+        return Issued(key=key_view(key), secret=secret, replaced=key_view(previous) if previous else None)
+
+    @api.post("/{app_id}/keys", status_code=201)
+    def create_key(value: KeyInput, item: Application = Depends(owned),
+                   db: Session = Depends(database)) -> Issued:
+        return issue(db, item, value)
+
+    @api.post("/{app_id}/keys/{key_id}/rotate", status_code=201)
+    def rotate(value: KeyInput, key: ApiKey = Depends(owned_key), item: Application = Depends(owned),
+               db: Session = Depends(database)) -> Issued:
+        return issue(db, item, value, key)
+
+    @api.post("/{app_id}/keys/{key_id}/revoke")
+    def revoke(key: ApiKey = Depends(owned_key), item: Application = Depends(owned),
+               db: Session = Depends(database)) -> KeyView:
+        if not key.revoked_at:
+            key.revoked_at = now()
+            event(db, item, "key.revoke", key=key)
+            db.commit()
+        return key_view(key)
+
+    return api

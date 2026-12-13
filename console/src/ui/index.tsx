@@ -96,3 +96,5 @@ export function Trend({title, points, series='sessions'}: {
     <details><summary>查看数据</summary>{points.map(p=><div key={p.label}>{p.label}　{p.value}</div>)}</details>
   </figure>
 }
+
+export { Input, Select, Alert, Spin, Pagination, Empty, Tag } from 'antd'

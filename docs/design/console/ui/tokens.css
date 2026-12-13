@@ -22,6 +22,12 @@
   --od-panel-radius: 14px;
   --od-control-radius: 9px;
   --od-mono: Consolas, "SFMono-Regular", monospace;
+  --od-round: 50%;
+  --od-brand-ink: #ffffff;
+  --od-access-inset: 128px;
+  --od-display: 34px;
+  --od-brand-size: 40px;
+  --od-large-control: 52px;
   --od-title: 26px;
   --od-heading: 18px;
   --od-body: 14px;

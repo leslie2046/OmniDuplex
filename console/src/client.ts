@@ -1,0 +1,58 @@
+import { QueryClient } from '@tanstack/react-query'
+import type { components } from './api'
+
+type Schema = components['schemas']
+export type Account = Schema['Profile']
+export type Session = Schema['Me']
+export type Action = Schema['Change']['action']
+export type Users = Schema['UserList']
+export type Event = Schema['Event']
+
+export const queries = new QueryClient({defaultOptions:{queries:{retry:false}}})
+
+export async function request<T>(url: string, csrf?: string, change?: Schema['Change']|Schema['AppInput']|Schema['AppEdit']|Schema['KeyInput'], method?: 'POST'|'DELETE'|'PATCH'): Promise<T> {
+  const response = await fetch(url, {
+    method: method ?? (change ? 'PATCH' : csrf ? 'POST' : 'GET'),
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: csrf ? {'X-CSRF-Token':csrf, 'Content-Type':'application/json'} : {},
+    body: change && JSON.stringify(change)
+  })
+  if (response.status === 401 && url !== '/api/me') {
+    queries.clear()
+    window.location.replace('/?auth=expired')
+    throw Error('会话已过期')
+  }
+  if (!response.ok) {
+    const data = await response.json().catch(()=>({}))
+    if (response.status === 403 && url !== '/api/me') void queries.invalidateQueries({queryKey:['me']})
+    const messages: Record<string,string> = {
+      duplicate_app:'应用名称已被占用，请换一个名称。',
+      app_stale:'应用已变更，请关闭并刷新后重试。',
+      app_disabled:'应用已停用，请先启用。',
+      key_inactive:'密钥已失效，请刷新列表。',
+      invalid_expiry:'到期时间必须晚于当前时间。',
+      last_admin:'至少保留一位已启用的管理员。',
+      stale:'此用户已被其他管理员修改。请关闭窗口并刷新列表后重试。',
+      invalid_transition:'账号状态已变更，请刷新列表。',
+      csrf:'会话已更新，请刷新后重试。',
+      admin_required:'当前账号没有管理权限。'
+    }
+    throw Error(messages[data.detail] || '请求失败，请稍后重试。')
+  }
+  return response.status === 204 ? undefined as T : response.json()
+}
+
+export async function loadSession(): Promise<Session|null> {
+  const response=await fetch('/api/me',{cache:'no-store'})
+  if (response.status===401) return null
+  if (!response.ok) throw Error('暂时无法获取账号状态，请确认控制台服务可用。')
+  return response.json()
+}
+
+export const statusNames = {active:'已启用',pending:'待审批',disabled:'已禁用'}
+export const roleNames = {user:'普通用户',admin:'管理员'}
+export const actionNames: Record<Action,string> = {
+  approve:'批准', disable:'禁用', restore:'恢复', promote:'设为管理员', demote:'设为普通用户'
+}
+export const formatTime = (v:string|null)=>v ? new Date(v).toLocaleString('zh-CN',{hour12:false}) : '尚未登录'

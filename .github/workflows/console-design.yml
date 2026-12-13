@@ -5,6 +5,7 @@ on:
       - 'console/**'
       - 'docs/design/console/**'
       - 'docs/CONSOLE.md'
+      - 'docs/CONSOLE_IMPLEMENTATION.md'
       - '.agents/skills/omniduplex-frontend-design/**'
       - 'AGENTS.md'
       - '.github/workflows/console-design.yml'
@@ -39,3 +40,41 @@ jobs:
           path: console/test-results/
           retention-days: 7
           if-no-files-found: ignore
+
+  access:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ephemeral-test-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      OD_TEST_DATABASE_URL: postgresql+psycopg://postgres:ephemeral-test-only@127.0.0.1:5432/postgres
+    defaults:
+      run:
+        working-directory: console
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+          cache: pip
+          cache-dependency-path: console/backend/requirements*.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: console/package-lock.json
+      - run: python -m pip install -r backend/requirements-test.txt
+      - run: python -m pytest -q
+        working-directory: console/backend
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium --only-shell
+      - run: python -m tests.browser
+        working-directory: console/backend

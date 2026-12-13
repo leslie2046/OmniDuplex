@@ -1,38 +1,110 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Button, ConsoleTheme, Dialog, Drawer, Icon, Table, Trend, type Mode } from './ui'
-import './sample.css'
+import { QueryClientProvider, useMutation, useQuery } from '@tanstack/react-query'
+import { Alert, Button, ConsoleTheme, Dialog, Icon, Spin, type Mode } from './ui'
+import { loadSession, queries, request, roleNames, type Session } from './client'
+import Apps from './apps'
+import UsersPanel from './users'
+import wave from '../.generated/wave.svg?raw'
+import './console.css'
 
-const rows = [{key:'a',name:'智能客服',count:42},{key:'b',name:'桌面助手',count:58}]
-const points = [8,21,12,30,23,42].map((value,i)=>({label:(10+i)+'时',value}))
+const outcome = new URLSearchParams(location.search).get('auth')
+const errors: Record<string,string> = {
+  expired:'登录已过期，请重新登录。',
+  unavailable:'暂时无法连接身份服务，请稍后重试。',
+  failed:'登录未完成，请重新尝试或联系管理员。'
+}
+if (outcome) history.replaceState(null,'','/')
 
-function Samples() {
-  const [mode,setMode] = useState<Mode>('light')
-  const [detail,setDetail] = useState('')
-  const [cleared,setCleared] = useState(false)
-  const [confirm,setConfirm] = useState(false)
-  return <ConsoleTheme mode={mode}>
-    <main>
-      <header><h1>OmniDuplex · 组件验收</h1>
-        <Button icon={<Icon name={mode==='light'?'Moon':'Sun'}/>}
-          onClick={()=>setMode(mode==='light'?'dark':'light')}>切换主题</Button>
-      </header>
-      <section><Trend title="每小时会话数" points={cleared?[]:points}/></section>
-      <section>
-        <Table dataSource={cleared?[]:rows} columns={[
-          {title:'应用',dataIndex:'name'},
-          {title:'会话数',dataIndex:'count',align:'right'},
-          {title:'操作',align:'right',render:(_,row)=>
-            <Button type="link" onClick={()=>setDetail(row.name)}>详情</Button>}
-        ]}/>
-      </section>
-      <footer>本地示例数据<Button disabled={cleared} type="primary" onClick={()=>setConfirm(true)}>清空示例</Button></footer>
-      <Drawer title="应用详情" open={!!detail} onClose={()=>setDetail('')}>{detail}</Drawer>
-      <Dialog danger title="清空示例" open={confirm} okText="清空"
-        onCancel={()=>setConfirm(false)} onOk={()=>{setConfirm(false);setCleared(true)}}>
-        清空后刷新页面可恢复示例数据。
+function App() {
+  const [theme,setTheme] = useState<Mode>(()=>localStorage.getItem('od-theme')==='dark'?'dark':'light')
+  const [apps,setApps]=useState(location.hash.startsWith('#apps'))
+  useEffect(()=>{
+    const sync=()=>setApps(location.hash.startsWith('#apps'))
+    window.addEventListener('hashchange',sync)
+    return ()=>window.removeEventListener('hashchange',sync)
+  },[])
+  const [help,setHelp] = useState(false)
+  const me = useQuery({
+    queryKey:['me'],queryFn:loadSession,refetchOnWindowFocus:'always',
+    refetchInterval:q=>q.state.data?.user.status==='pending'?15000:q.state.data?60000:false
+  })
+  const logout=useMutation({
+    mutationFn:(s:Session)=>request('/auth/logout',s.csrf),
+    onSuccess:()=>{queries.clear();location.replace('/')}
+  })
+  useEffect(()=>{
+    const refresh=(e:PageTransitionEvent)=>{if(e.persisted)location.reload()}
+    window.addEventListener('pageshow',refresh)
+    return ()=>window.removeEventListener('pageshow',refresh)
+  },[])
+  const session=me.data
+  const user=session?.user
+  const active=user?.status==='active'
+  const pending=user?.status==='pending'
+  const disabled=!session&&outcome==='disabled'
+  const brand=<strong className="brand"><i><Icon name="AudioLines" size={24}/></i>OmniDuplex</strong>
+  const tools=<div className="tools">
+    <Button shape="circle" aria-label="切换主题" icon={<Icon name={theme==='dark'?'Sun':'Moon'}/>}
+      onClick={()=>{
+        const next=theme==='dark'?'light':'dark'
+        localStorage.setItem('od-theme',next)
+        setTheme(next)
+      }}/>
+    {session&&<Button onClick={()=>logout.mutate(session)} loading={logout.isPending}
+      icon={<Icon name="LogOut"/>}>退出登录</Button>}
+  </div>
+  const error=logout.error||me.error
+  return <ConsoleTheme mode={theme}>
+    {active&&session&&!me.error?<div className="workspace">
+      <header>{brand}<div className="tools"><span>{user.name} · {roleNames[user.role]}</span>{tools}</div></header>
+      <main>
+        {error&&<Alert type="error" message={error.message}/>}
+        <nav className="appNav" aria-label="控制台">
+          <Button type={apps?'primary':'text'} icon={<Icon name="Blocks"/>} href="#apps">我的应用</Button>
+          <Button type={apps?'text':'primary'} href="#profile" icon={<Icon name="UserRound"/>}>{user.role==='admin'?'用户管理':'我的账户'}</Button>
+        </nav>
+        {apps?<Apps key={user.id} session={session}/>:user.role==='admin'?<UsersPanel key={user.id} session={session}/>:
+          <section className="profile panel">
+            <Icon name="ShieldCheck" size={32}/><h1>我的账户</h1>
+            <p>你已获准使用 OmniDuplex。</p>
+            <dl><dt>姓名</dt><dd>{user.name}</dd><dt>邮箱</dt><dd>{user.email||'未提供'}</dd>
+            <dt>平台角色</dt><dd>{roleNames[user.role]}</dd><dt>账号状态</dt><dd>已启用</dd></dl>
+          </section>}
+      </main>
+    </div>:<div className="access">
+      <header>{brand}{tools}</header>
+      <aside aria-hidden="true">
+        <div className="signal"><div><span>FULL DUPLEX</span><span>＋</span></div>
+          <div className="wave" dangerouslySetInnerHTML={{__html:wave}}/>
+          <div className="scale"><span>0.0 s</span><span>0.5</span><span>1.0</span><span>1.5</span><span>2.0 s</span></div>
+        </div>
+      </aside>
+      <main><section>
+        {me.isPending?<Spin/>:<>
+          <i className="symbol"><Icon name={pending?'Clock3':disabled?'ShieldAlert':'ShieldCheck'} size={32}/></i>
+          <h1>{me.error?'服务暂不可用':pending?'等待管理员审批':disabled?'账号已禁用':'登录控制台'}</h1>
+          {error&&<Alert type="error" message={error.message}/>}
+          {me.error?<Button type="primary" onClick={()=>me.refetch()}>重试</Button>:pending?
+            <><p>{user.name} · {user.email||'OIDC 账号'}</p>
+              <p>登录已验证，管理员批准后即可进入控制台。页面每 15 秒自动检查一次。</p>
+              <Button type="primary" loading={me.isFetching} onClick={()=>me.refetch()}
+                icon={<Icon name="RotateCcw"/>}>刷新审批状态</Button></>:
+            <><p>{disabled?'此账号已被停用。如需恢复访问，请联系平台管理员。':'使用你的统一身份账号登录 OmniDuplex。'}</p>
+              {outcome&&errors[outcome]&&<Alert type="error" message={errors[outcome]}/>}
+              {disabled?<Button onClick={()=>location.replace('/')}>返回登录</Button>:
+                <Button type="primary" href="/auth/login" icon={<Icon name="ArrowRight"/>}
+                  iconPosition="end">通过 OIDC 登录</Button>}
+              {!disabled&&<small>首次登录时，平台会根据准入设置判断是否需要审批。</small>}</>}
+        </>}
+      </section></main>
+      <footer><span>OmniDuplex · 实时语音平台</span>
+        <Button type="text" icon={<Icon name="Help"/>} onClick={()=>setHelp(true)}>登录帮助</Button>
+      </footer>
+      <Dialog open={help} title="登录帮助" footer={null} onCancel={()=>setHelp(false)}>
+        使用平台配置的统一身份账号登录。若等待审批或账号被禁用，请联系管理员。退出控制台仅结束本地会话。
       </Dialog>
-    </main>
+    </div>}
   </ConsoleTheme>
 }
-createRoot(document.getElementById('root')!).render(<Samples/>)
+createRoot(document.getElementById('root')!).render(<QueryClientProvider client={queries}><App/></QueryClientProvider>)

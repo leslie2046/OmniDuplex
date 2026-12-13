@@ -9,7 +9,7 @@ declare const pages: Record<string, unknown>
 declare function route(): void
 
 async function sample(page:Page) {
-  await page.goto('/')
+  await page.goto('/samples.html')
   await expect(page.getByRole('heading',{name:/OmniDuplex/})).toBeVisible()
 }
 
