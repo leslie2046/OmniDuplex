@@ -32,7 +32,8 @@ stages:
     async_chunk: false
     # 1: the next turn may queue behind an in-flight ASR request.
     max_num_seqs: 1
-    gpu_memory_utilization: 0.14
+    # Fixed KV budget, matching the same ASR model in native Cascade.
+    kv_cache_memory_bytes: 1073741824
     enforce_eager: true
     trust_remote_code: true
     enable_prefix_caching: true
@@ -51,7 +52,9 @@ stages:
     # Orchestrator feeds Stage1 via asr2aura; do not park WAITING_FOR_CHUNK.
     async_chunk: false
     max_num_seqs: 1
-    gpu_memory_utilization: 0.55
+    # Fixed KV budget avoids cross-worker GPU profiling interference.
+    # Retain 16K context for visual turns; validate capacity on GPU.
+    kv_cache_memory_bytes: 2147483648
     enforce_eager: true
     trust_remote_code: true
     # Conservative L20 baseline: disable cross-request hybrid prefix reuse.
@@ -61,7 +64,8 @@ stages:
     # Async scheduling has not been measured for this stage.
     async_scheduling: false
     max_model_len: 16384
-    max_num_batched_tokens: 8192
+    # Bound prefill activation memory on the shared GPU.
+    max_num_batched_tokens: 2048
     devices: "0"
     model: aurateam/AURA_2
     model_arch: AuraQwen3_5ForConditionalGeneration
