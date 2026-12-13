@@ -4,22 +4,29 @@ set -eu
 cd "$(dirname "$0")/.."
 [ -f .env.unified ] || { echo 'cp .env.unified.example .env.unified first' >&2; exit 2; }
 usage() {
-  echo 'Usage: sh scripts/stages.sh {cascade_judge_9b|cascade_judge_api} {config|start|stop|ps|logs [service]|pull [service]|restart service|verify}' >&2
+  echo 'Usage: sh scripts/stages.sh {cascade_judge_9b|cascade_judge_api|aura} {config|start|stop|ps|logs [service]|pull [service]|restart service|verify}' >&2
   exit 2
 }
 OMNI_STAGE_PROFILE=${1:-}
 case "$OMNI_STAGE_PROFILE" in
-  cascade_judge_9b|cascade_judge_api) ;;
+  cascade_judge_9b|cascade_judge_api|aura) ;;
   *) usage ;;
 esac
 OMNI_LLM_STAGE_ID=2
 OMNI_TALKER_STAGE_ID=3
 OMNI_CODEC_STAGE_ID=4
 API_LLM=0
+OMNI_STAGE_MODEL=Qwen/Qwen3-ASR-1.7B
+if [ "$OMNI_STAGE_PROFILE" = aura ]; then
+  OMNI_STAGE_MODEL=aurateam/AURA_2
+  OMNI_LLM_STAGE_ID=1
+  OMNI_TALKER_STAGE_ID=2
+  OMNI_CODEC_STAGE_ID=3
+fi
 if [ "$OMNI_STAGE_PROFILE" = cascade_judge_api ]; then API_LLM=1; fi
 OMNI_SPLIT_API_WORKER=$API_LLM
 export OMNI_SPLIT_API_WORKER
-export OMNI_STAGE_PROFILE OMNI_LLM_STAGE_ID OMNI_TALKER_STAGE_ID OMNI_CODEC_STAGE_ID
+export OMNI_STAGE_PROFILE OMNI_STAGE_MODEL OMNI_LLM_STAGE_ID OMNI_TALKER_STAGE_ID OMNI_CODEC_STAGE_ID
 PROJECT=omniduplex-stages
 if [ "${OMNI_EXTERNAL_RUNTIME:-0}" != 0 ]; then
   echo 'Experimental external runtime was removed; use native headless deployment.' >&2
@@ -29,11 +36,13 @@ compose() {
   if [ "$API_LLM" = 1 ]; then set -- --profile api-llm "$@"
   else set -- --profile local-llm "$@"
   fi
+  if [ "$OMNI_STAGE_PROFILE" != aura ]; then set -- --profile judged "$@"; fi
   docker compose --env-file .env.unified -p "$PROJECT" -f docker-compose.stages.yml "$@"
 }
 validate_service() {
   case "$1" in
-    head|asr|judge|llm|talker|code2wav|webui) ;;
+    head|asr|llm|talker|code2wav|webui) ;;
+    judge) [ "$OMNI_STAGE_PROFILE" != aura ] || { echo "AURA has no separate Judge stage." >&2; exit 2; } ;;
     llm-api) [ "$API_LLM" = 1 ] || { echo 'The llm-api worker requires cascade_judge_api.' >&2; exit 2; } ;;
     *) usage ;;
   esac
@@ -117,6 +126,7 @@ start_stage() {
 start_parallel() {
   workers="asr judge llm talker code2wav"
   if [ "$API_LLM" = 1 ]; then workers="asr judge llm-api talker code2wav"; fi
+  if [ "$OMNI_STAGE_PROFILE" = aura ]; then workers="asr llm talker code2wav"; fi
   # Intentional word splitting: workers contains only fixed service names.
   echo "Starting model stages in parallel: $workers"
   started_at=$(date +%s)
@@ -263,6 +273,7 @@ restart_worker() {
   return 1
 }
 service=${3:-}
+if [ "$OMNI_STAGE_PROFILE" = aura ] && [ "$service" = aura ]; then service=llm; fi
 if [ "$API_LLM" = 1 ] && [ "$service" = llm ]; then service=llm-api; fi
 case "${2:-}" in
   config) compose config ;;
@@ -288,7 +299,7 @@ case "${2:-}" in
       # Do not wait for head HTTP health: the head waits for stage registration.
       compose up -d --no-build --no-recreate head
       start_stage asr 0
-      start_stage judge 1
+      if [ "$OMNI_STAGE_PROFILE" != aura ]; then start_stage judge 1; fi
       if [ "$API_LLM" = 1 ]; then start_stage llm-api "$OMNI_LLM_STAGE_ID"; else start_stage llm "$OMNI_LLM_STAGE_ID"; fi
       start_stage talker "$OMNI_TALKER_STAGE_ID"
       start_stage code2wav "$OMNI_CODEC_STAGE_ID"
