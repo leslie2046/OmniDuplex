@@ -73,5 +73,5 @@ export function nativeUiCapabilities(key,deployment=null){
   bufferedPlayback:turnBased||key==="pipecat",stageMetrics:turnBased,
   sampling:turnBased,extraSampling:turnBased,localSampling:turnBased&&!api,
   overlapSelection:turnBased,historyLimit:turnBased,serverMcp:cascade,toolMode:cascade||key==="pipecat",
-  typedInput:cascade,outputSelection:turnBased,requiresVideo:aura,fusedJudge:aura};
+  typedInput:turnBased,outputSelection:turnBased,requiresVideo:aura,fusedJudge:aura};
 }
