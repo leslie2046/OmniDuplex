@@ -12,7 +12,7 @@ import {ClientRegistry} from "./client-tools.js?v=direct1";
 import {mergeStageObservations,pcmDurationMs,combinedWaterfall,llmPerformance,codecHandoffMs,audioReceiveRtf} from "./performance-metrics.js?v=9";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map(), playbackAck=new Map();
-import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession,nativeAuraSession} from "./backend-adapter.js?v=nativeAura1";
+import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession,nativeAuraSession} from "./backend-adapter.js?v=nativeAuraSmart2";
 let deployment=null;
 try{const r=await fetch("/native-profile.json",{cache:"no-store"});if(r.ok&&(r.headers.get("content-type")||"").includes("application/json")){const p=await r.json();if(["minicpm","nativecascade","aura"].includes(p.backend)&&p.model)deployment=p;}}catch{}
 let backendKey=deployment?.backend||(["minicpm","pipecat"].includes(preference("backend"))?preference("backend"):"aura");
@@ -741,6 +741,12 @@ function stopLocal(ids){
  if(ready&&!playbackBusy())setPhase(responsePending?"thinking":"listening");
 }
 async function disconnect(){clearInterval(heartbeat);heartbeat=null;callCollector.reset();nativeClock.reset();nativeEndpoints.clear();nativeCommitted.length=0;sessionCapabilities=null;sessionUpdateId=null;activeToolTimeout=null;sessionConfigured=false;if(textPending)failText("连接已断开");toolLoop.cancel();void registry.close();ready=false;visionAwait=null;visionResponses.clear();voicePending=false;sessionGeneration++;responseAudio.clear();duckPlayback();stopLocal();if(ws?.readyState===WebSocket.OPEN){send({type:"session.close"});ws.close();}else ws?.close();ws=null;mic?.getTracks().forEach(t=>t.stop());mic=null;closeCamera();node?.disconnect();if(ctx&&ctx.state!=="closed")await ctx.close();ctx=null;$("status").textContent="Disconnected";$("connect").disabled=false;setPhase("idle");syncCamera();syncControls();}
+function readNativeTurnSettings(){
+ const number=id=>$(id).value===""?null:$(id).valueAsNumber;
+ return {eagerness:$("nativeEagerness").value,turnDetection:$("nativeTurnDetection").value,
+ serverVad:{threshold:number("nativeVadThreshold"),prefix_padding_ms:number("nativeVadPrefix"),silence_duration_ms:number("nativeVadSilence"),min_speech_duration_ms:number("nativeVadMinSpeech")},
+ smartTurn:{candidate_silence_ms:number("nativeSmartCandidate"),max_silence_ms:number("nativeSmartMax"),completion_threshold:number("nativeSmartThreshold")}};
+}
 function readNativeCascadeSession(){
  const number=id=>$(id).value===""?null:$(id).valueAsNumber;
  return nativeCascadeSession({model:backend().model,instructions:$("nativePrompt").value,
@@ -749,7 +755,7 @@ function readNativeCascadeSession(){
  speaker:$("speaker").value,language:$("language").value,instruct:$("ttsInstruct").value,
  outputMode:$("outputMode").value,temperature:number("nativeTemperature"),maxTokens:number("nativeMaxTokens"),
  topP:number("nativeTopP"),topK:number("nativeTopK"),minP:number("nativeMinP"),presencePenalty:number("nativePresencePenalty"),repetitionPenalty:number("nativeRepetitionPenalty"),tools:[...toolCatalog,...serverMcpTools],toolTimeout:activeToolTimeout,
- toolMode:$("cascadeToolMode").value,maxToolRounds:Number($("toolMaxRounds").value),overlap:$("nativeOverlap").value,eagerness:$("nativeEagerness").value,turnDetection:$("nativeTurnDetection").value,serverVad:{threshold:number("nativeVadThreshold"),prefix_padding_ms:number("nativeVadPrefix"),silence_duration_ms:number("nativeVadSilence"),min_speech_duration_ms:number("nativeVadMinSpeech")},smartTurn:{candidate_silence_ms:number("nativeSmartCandidate"),max_silence_ms:number("nativeSmartMax"),completion_threshold:number("nativeSmartThreshold")}});
+ toolMode:$("cascadeToolMode").value,maxToolRounds:Number($("toolMaxRounds").value),overlap:$("nativeOverlap").value,...readNativeTurnSettings()});
 }
 async function connect(){
  if(ws||$("connect").disabled)return;
@@ -757,9 +763,18 @@ async function connect(){
    openInvalidSetting("llm","nativeHistoryTurns","历史轮数须为 0–1000 的整数。");
    return;
  }
+ const nativeTurn=readNativeTurnSettings();
+ if(nativeCascade()||nativeAura()){
+   const fields=nativeTurn.turnDetection==="server_vad"?["nativeVadThreshold","nativeVadPrefix","nativeVadSilence","nativeVadMinSpeech"]:nativeTurn.eagerness==="custom"?["nativeSmartCandidate","nativeSmartMax","nativeSmartThreshold"]:[];
+   const invalid=fields.find(id=>!$(id).validity.valid);
+   if(invalid){openInvalidSetting("voice",invalid,"请检查轮次检测参数。");return;}
+   if(nativeTurn.turnDetection==="semantic_vad"&&nativeTurn.eagerness==="custom"&&nativeTurn.smartTurn.max_silence_ms<nativeTurn.smartTurn.candidate_silence_ms){
+     openInvalidSetting("voice","nativeSmartMax","最大静音等待不得小于首次静音阈值。");return;
+   }
+ }
  const turnMode=$("turnMode").value;
  let serverVad;
- if(!native()&&!cascade()&&turnMode==="server_vad"){
+ if(!native()&&!cascade()&&!nativeAura()&&turnMode==="server_vad"){
    const invalid=Object.keys(serverVadFields).find(id=>!$(id).validity.valid);
    if(invalid){openInvalidSetting("voice",invalid,"请检查服务端 VAD 参数。");return;}
    serverVad=Object.fromEntries(Object.entries(serverVadFields).map(([id,key])=>[key,$(id).valueAsNumber]));
@@ -816,7 +831,7 @@ async function connect(){
      if(nativeCascade()){try{send({type:"session.update",event_id:sessionUpdateId,session:readNativeCascadeSession()});}catch(err){say(err.message);void disconnect();}return;}
      if(native()){send({type:"session.update",event_id:sessionUpdateId,session:nativeSession({language:$("nativeLanguage").value,instructions:$("nativePrompt").value,refAudio:nativeRefAudio})});return;}
      const instructions=sessionPrompt();
-     if(nativeAura()){try{send({type:"session.update",event_id:sessionUpdateId,session:nativeAuraSession({model:backend().model,instructions,speaker:$("speaker").value,language:$("language").value,instruct:$("ttsInstruct").value.trim(),temperature:Number($("thinkerTemperature").value),maxTokens:Number($("thinkerMaxTokens").value),tools:toolCatalog,toolTimeout:activeToolTimeout,turnMode,serverVad})});}catch(err){say(err.message);void disconnect();}return;}
+     if(nativeAura()){try{send({type:"session.update",event_id:sessionUpdateId,session:nativeAuraSession({model:backend().model,instructions,speaker:$("speaker").value,language:$("language").value,instruct:$("ttsInstruct").value.trim(),temperature:Number($("thinkerTemperature").value),maxTokens:Number($("thinkerMaxTokens").value),tools:toolCatalog,toolTimeout:activeToolTimeout,turnMode:nativeTurn.turnDetection==="server_vad"?"server_vad":nativeTurn.eagerness,serverVad:nativeTurn.serverVad,smartTurn:nativeTurn.smartTurn})});}catch(err){say(err.message);void disconnect();}return;}
      if(cascade()){let sampling;try{sampling={...cascadeSamplingSettings(),cascade_judge_config:judgeSettings(),...contextSettings(),...(activeToolTimeout!==null?{cascade_tool_timeout_s:activeToolTimeout}:{})};}catch(err){say(err.message);disconnect();return;}send({type:"session.update",event_id:sessionUpdateId,session:{model:backend().model,instructions,modalities:$("outputMode").value==="text"?["text"]:["audio","text"],tools:toolCatalog,extra_body:{...sampling,cascade_llm_model:$("cascadeLlm").value.trim(),cascade_llm_base_url:$("cascadeLlmBaseUrl").value.trim(),cascade_llm_api_key:$("cascadeLlmApiKey").value.trim(),smart_turn_enabled:$("cascadeSmart").checked,response_judge_enabled:$("cascadeJudge").checked,interruption_mode:$("cascadeInterruption").value,tts_speaker:$("speaker").value,tts_language:$("language").value,tts_instruct:$("ttsInstruct").value.trim()}}});return;}
      send({type:"session.update",event_id:sessionUpdateId,session:{
        model:backend().model,
@@ -1346,6 +1361,10 @@ function syncBackendControls(){
  for(const el of document.querySelectorAll("[data-tool-mode]"))el.hidden=!(cascade()||nativeCascade());
  $("toolModeHelp").textContent=nativeCascade()?"ReAct：根据工具结果逐步决策；FC：直接按模型工具调用执行。两者均支持多轮与并发，使用原生 function_call 事件，不向 TTS 发送控制文本。":"Pipecat ReAct：Action / Observation；FC：原生工具调用。两者均支持多轮与并发。";
  for(const el of document.querySelectorAll("[data-cascade-unsupported]"))el.hidden=cascade()||native();
+ $("legacyTurnSettings").hidden=cascade()||native()||nativeAura();
+ $("nativeTurnSettings").hidden=!(nativeCascade()||nativeAura());
+ $("nativeOverlapRow").hidden=nativeAura();
+ $("nativeOverlapHelp").hidden=nativeAura();
  for(const id of ["cascadeLlm","cascadeLlmBaseUrl","cascadeLlmApiKey","cascadeSmart","cascadeJudge","cascadeInterruption","cascadeInputMode"])$(id).disabled=active;
  syncCascadeSampling(active);
  for(const id of ["cascadeToolMode","cascadeContextBudget","cascadeHistoryTurns","cascadeOutputReserve","judgeModel","judgeUrl","judgeKey","judgeTemp","judgeTopP","judgeTokens","judgeTimeout","judgeContext","judgePolicy","judgeThinking","judgePrompt"])$(id).disabled=active;
