@@ -2,7 +2,7 @@
 
 [简体中文](README.md)
 
-OmniDuplex is a self-hosted, full-duplex voice interaction project built on the native vLLM-Omni runtime and Realtime protocol. Its primary direction is a modular, fully cascaded ASR → Response Judge → LLM → TTS pipeline with native Smart Turn support. MiniCPM-o remains a separate native end-to-end backend for comparison.
+OmniDuplex is a self-hosted, full-duplex voice interaction project built on the native vLLM-Omni runtime and Realtime protocol. Its primary direction is a modular, fully cascaded ASR → Response Judge → LLM → TTS pipeline with native Smart Turn support. MiniCPM-o 4.5 is the native end-to-end pipeline in the same backend image.
 
 ## Architecture
 
@@ -65,6 +65,7 @@ Commits, merged PRs, successful builds and unit tests alone do not establish com
 | 23 | Session and model telemetry | Pending development | Session lifecycle, concurrency, aggregated TPS/TPOT, GPU memory and stage health metrics pending. |
 | 24 | Standalone Collector deployment | Pending development | Standalone monitoring Compose and Collector configuration pending. |
 | 25 | Grafana dashboards | Pending development | Prebuilt monitoring dashboards pending. |
+| 27 | Native end-to-end pipeline | Pending validation | Shared-image MiniCPM-o 4.5 deployment and native two-turn audio smoke test; GPU acceptance pending. |
 | 26 | LLM API backend | Pending validation | Stage 2 of the experimental [API pipeline](docs/API_LLM.md) calls the remote model from the CPU-only `llm-api` container. Head routes requests through the native StagePool. |
 
 ## Roadmap — pending development and validation
@@ -95,6 +96,7 @@ Only unfinished scope is listed. Stable IDs match the feature table; priority is
 | 23 | Session and model telemetry | Pending development | Add lifecycle/concurrency, aggregated TPS/TPOT, GPU memory and stage health metrics. | P1 |
 | 24 | Standalone Collector deployment | Pending development | Provide standalone Compose and OTLP receiver/export configuration. | P1 |
 | 25 | Grafana dashboards | Pending development | Provide latency, throughput, errors, concurrency and trace-query dashboards. | P2 |
+| 27 | Native end-to-end pipeline | Pending validation | Verify two audio turns, playback ACK, camera, cancellation, reference voice and latency. See [deployment](docs/END_TO_END.md). | P0 |
 | 26 | LLM API backend | Pending validation | Experimental native StagePool adapter; Head owns credentials, ASR/Judge/TTS remain local. GPU, cancellation and tools acceptance pending; multi-pipeline selection not yet implemented. | P0 |
 
 P0 = architecture and protocol foundation; P1 = real-time interaction; P2 = client configuration and extensibility.
@@ -262,7 +264,9 @@ Stop the active profile before switching on the same GPU. Choose one profile:
 Use `cascade_judge_9b` for the local LLM or `cascade_judge_api` in the distributed deployment for a remote LLM. Both profiles use `Qwen/Qwen3.5-4B` for single-token `YES` or `NO` decisions. Restart the full pipeline when upgrading the Judge so the head and judge load the new configuration together. If the model is missing from the shared Hugging Face cache, prefix the first start command with `HF_HUB_OFFLINE=0` to allow downloads.
 
 To migrate a running headless deployment that uses `cascade` or `cascade_judge`, stop the old profile with the previous script before upgrading and starting `cascade_judge_9b`.
-| `minicpmo` | Native MiniCPM-o 4.5 end-to-end comparison |
+| `minicpmo` | Native MiniCPM-o 4.5 end-to-end |
+
+Unified launcher: `sh scripts/pipeline.sh <cascade_judge_9b|cascade_judge_api|e2e> start`. See [end-to-end deployment](docs/END_TO_END.md).
 
 ```sh
 sh scripts/unified.sh stop
