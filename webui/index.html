@@ -204,9 +204,10 @@
           <div class="setting-details-body">
             <label title="tts_instruct — 控制 TTS 语气及风格。" class="field" for="ttsInstruct">TTS Instruct<span class="setting-param-name">（tts_instruct）</span><textarea id="ttsInstruct" rows="4" maxlength="1000" placeholder="留空使用模型默认语音风格">用自然、平静、温和的语气说话，保持音高、音量和语速稳定，避免夸张的情绪表达。</textarea></label>
             <div class="setting-actions"><button id="ttsReset" type="button" class="quiet-btn">恢复自然平稳</button><span id="ttsInstructCount" class="subtle"></span></div>
-            <p class="setting-status">会话默认指令在重新连接后生效。</p>
+            <p class="setting-status">原生 AURA / Cascade 支持会话内应用语音参数；其他模式重新连接生效。</p>
           </div>
         </details>
+        <div id="nativeTtsApplyRow" class="setting-actions" hidden><button id="nativeTtsApply" type="button" class="quiet-btn" disabled>应用到当前会话</button><span id="nativeTtsStatus" class="setting-status" role="status">连接后可热更新；已开始的合成不改变。</span></div>
       </section>
 
       <section class="setting-group" data-minicpm-only data-native-only hidden><h3>原生音频输出</h3><label title="ref_audio — MiniCPM-o 参考音频，建立会话时发送。" class="field">发音人 · 参考音频 WAV<span class="setting-param-name">（ref_audio）</span><input id="nativeVoiceFile" type="file" accept=".wav,audio/wav"></label><p id="nativeVoiceStatus" class="setting-status">模型默认音色</p><audio id="nativeVoicePreview" controls preload="none"></audio><button id="nativeVoiceReset" type="button" class="quiet-btn">恢复默认音色</button><p class="setting-status">参考音频仅保留在当前页面，建立新会话时发送至模型；建议使用短而清晰的单人语音（最大 5 MiB）。</p></section>
