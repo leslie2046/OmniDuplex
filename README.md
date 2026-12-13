@@ -339,10 +339,9 @@ sh scripts/unified.sh pull
 | --- | --- |
 | `cascade_judge_9b` | 本地 ASR + Qwen3.5-4B Judge + Qwen3.5-9B BF16 + TTS |
 | `minicpmo` | MiniCPM-o 4.5 原生端到端 |
-| `aura` | AURA 2 融合响应判定级联（单容器） |
-| `aura_stages` | AURA 2 同模型独立 Stage 容器 |
+| `aura` | AURA 2 融合响应判定级联（独立 Stage 容器） |
 
-四种流水线统一入口：`sh scripts/pipeline.sh <cascade_judge_9b|cascade_judge_api|e2e|aura|aura_stages> start`。AURA 2 可选择单容器或 Head + 四个独立模型 Stage，重启单个模型可用 `sh scripts/pipeline.sh aura_stages restart aura`（或 asr/talker/code2wav）；详见 [AURA 部署](docs/NATIVE_AURA.md)。端到端模式不启动独立 ASR/Judge/LLM/TTS 容器，详见 [端到端部署](docs/END_TO_END.md)。
+四种流水线统一入口：`sh scripts/pipeline.sh <cascade_judge_9b|cascade_judge_api|e2e|aura> start`。AURA 2 仅支持 Head + 四个独立模型 Stage，`aura_stages` 为兼容别名。重启单个模型可用 `sh scripts/pipeline.sh aura restart aura`（或 asr/talker/code2wav）；详见 [AURA 部署](docs/NATIVE_AURA.md)。端到端模式不启动独立 ASR/Judge/LLM/TTS 容器，详见 [端到端部署](docs/END_TO_END.md)。
 
 ```sh
 sh scripts/unified.sh stop
