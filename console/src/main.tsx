@@ -4,6 +4,7 @@ import { QueryClientProvider, useMutation, useQuery } from '@tanstack/react-quer
 import { Alert, Button, ConsoleTheme, Dialog, Icon, Spin, type Mode } from './ui'
 import { loadSession, queries, request, roleNames, type Session } from './client'
 import Apps from './apps'
+import Playground from './playground'
 import UsersPanel from './users'
 import wave from '../.generated/wave.svg?raw'
 import './console.css'
@@ -18,9 +19,12 @@ if (outcome) history.replaceState(null,'','/')
 
 function App() {
   const [theme,setTheme] = useState<Mode>(()=>localStorage.getItem('od-theme')==='dark'?'dark':'light')
-  const [apps,setApps]=useState(location.hash.startsWith('#apps'))
+  const [route,setRoute]=useState(location.hash)
+  const apps=route.startsWith('#apps')
+  const [page,appId]=route.split('/')
+  const play=page==='#playground'
   useEffect(()=>{
-    const sync=()=>setApps(location.hash.startsWith('#apps'))
+    const sync=()=>setRoute(location.hash)
     window.addEventListener('hashchange',sync)
     return ()=>window.removeEventListener('hashchange',sync)
   },[])
@@ -61,10 +65,11 @@ function App() {
       <main>
         {error&&<Alert type="error" message={error.message}/>}
         <nav className="appNav" aria-label="控制台">
+          <Button type={play?'primary':'text'} icon={<Icon name="Mic"/>} href="#playground">Playground</Button>
           <Button type={apps?'primary':'text'} icon={<Icon name="Blocks"/>} href="#apps">我的应用</Button>
-          <Button type={apps?'text':'primary'} href="#profile" icon={<Icon name="UserRound"/>}>{user.role==='admin'?'用户管理':'我的账户'}</Button>
+          <Button type={apps||play?'text':'primary'} href="#profile" icon={<Icon name="UserRound"/>}>{user.role==='admin'?'用户管理':'我的账户'}</Button>
         </nav>
-        {apps?<Apps key={user.id} session={session}/>:user.role==='admin'?<UsersPanel key={user.id} session={session}/>:
+        {play?<Playground key={user.id} session={session} appId={appId}/>:apps?<Apps key={user.id} session={session}/>:user.role==='admin'?<UsersPanel key={user.id} session={session}/>:
           <section className="profile panel">
             <Icon name="ShieldCheck" size={32}/><h1>我的账户</h1>
             <p>你已获准使用 OmniDuplex。</p>

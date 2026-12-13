@@ -158,7 +158,9 @@ with connect(url, additional_headers=headers) as ws:
             <p>部署实时网关后，在服务端安装 Python websockets 16，将密钥存入环境变量 OMNIDUPLEX_API_KEY。运行示例即可查看首个会话事件。</p>
             <pre className="snippet">{example}</pre>
           </>:<p>实时网关暂未开放此推理模式。</p>}
-          <div className="tools">{current.model==='cascade-local'&&<Copy value={example} label="复制示例"/>}
+          <div className="tools">{current.model==='cascade-local'&&<>
+            {current.enabled&&<Button type="primary" href={'#playground/'+id} icon={<Icon name="Mic"/>}>在线调试</Button>}
+            <Copy value={example} label="复制示例"/></>}
           <Button href={address(id)+'/keys'} icon={<Icon name="KeyRound"/>}>管理密钥</Button></div></section>
         <section className="panel"><h2>应用信息</h2><dl><dt>App ID</dt><dd>{id}</dd>
           <dt>推理模式</dt><dd>{modes[current.model]}</dd><dt>调用标识</dt><dd>{current.model}</dd>

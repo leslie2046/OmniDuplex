@@ -10,8 +10,9 @@ export type Event = Schema['Event']
 
 export const queries = new QueryClient({defaultOptions:{queries:{retry:false}}})
 
-export async function request<T>(url: string, csrf?: string, change?: Schema['Change']|Schema['AppInput']|Schema['AppEdit']|Schema['KeyInput'], method?: 'POST'|'DELETE'|'PATCH'): Promise<T> {
+export async function request<T>(url: string, csrf?: string, change?: Schema['Change']|Schema['AppInput']|Schema['AppEdit']|Schema['KeyInput']|Schema['TicketRequest'], method?: 'POST'|'DELETE'|'PATCH', signal?: AbortSignal): Promise<T> {
   const response = await fetch(url, {
+    signal,
     method: method ?? (change ? 'PATCH' : csrf ? 'POST' : 'GET'),
     credentials: 'same-origin',
     cache: 'no-store',
