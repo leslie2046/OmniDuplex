@@ -1,0 +1,55 @@
+name: omniduplex-console
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: console
+      POSTGRES_DB: omniduplex
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run scripts/console.py init}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "console", "-d", "omniduplex"]
+      interval: 5s
+      timeout: 4s
+      retries: 24
+
+  api:
+    image: omniduplex-console-api:${CONSOLE_TAG:-local}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      OD_DATABASE_URL: postgresql+psycopg://console:${POSTGRES_PASSWORD}@db:5432/omniduplex
+      OD_ORIGIN: ${OD_ORIGIN:?Set OD_ORIGIN}
+      OD_ALLOW_LOCAL_HTTP: "${OD_ALLOW_LOCAL_HTTP:-false}"
+      OD_OIDC_ISSUER: ${OD_OIDC_ISSUER:?Set OD_OIDC_ISSUER}
+      OD_OIDC_CLIENT_ID: ${OD_OIDC_CLIENT_ID:?Set OD_OIDC_CLIENT_ID}
+      OD_OIDC_CLIENT_SECRET: ${OD_OIDC_CLIENT_SECRET:?Set OD_OIDC_CLIENT_SECRET}
+      OD_AUTO_APPROVE: "${OD_AUTO_APPROVE:-false}"
+      OD_SESSION_HOURS: "${OD_SESSION_HOURS:-8}"
+      OD_CASCADE_UPSTREAM:
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8145/openapi.json', timeout=3).close()"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  web:
+    image: omniduplex-console-web:${CONSOLE_TAG:-local}
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${CONSOLE_PORT:-18082}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+volumes:
+  pgdata:

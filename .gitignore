@@ -9,6 +9,7 @@ __pycache__/
 .env.pipecat
 
 .env.unified
+.env.console
 
 # Local upstream installation artifacts
 /wheels/*.whl

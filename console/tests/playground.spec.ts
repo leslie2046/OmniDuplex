@@ -48,6 +48,78 @@ test('应用直达、音频收发、转写、挂断与重新签票',async({page}
   await page.getByText('结束通话').click()
 })
 
+test('文本调试不申请麦克风，支持多轮、流式回复和断线重连',async({page})=>{
+  await page.addInitScript(()=>{
+    navigator.mediaDevices.getUserMedia=async()=>{
+      document.title='请求了麦克风'
+      throw new Error('denied')
+    }
+  })
+  let tickets=0,turns=0
+  const messages:string[]=[]
+  let finish=()=>{}
+  let disconnect=()=>{}
+  await page.route('**/v1/realtime/tickets',route=>{
+    expect(route.request().postDataJSON()).toEqual({app_id:app.id})
+    tickets++
+    return route.fulfill({status:204})
+  })
+  await page.routeWebSocket('**/v1/realtime?model=cascade-local',ws=>{
+    disconnect=()=>{void ws.close()}
+    ws.onMessage(raw=>{
+      const e=JSON.parse(String(raw))
+      if(e.type==='session.update'){
+        expect(e.session).toMatchObject({model:app.model,modalities:['text'],turn_detection:null,
+          instructions:'简短回复',extra_body:{auto_response:false}})
+        ws.send(JSON.stringify({type:'session.created'}))
+      }else if(e.type==='conversation.item.create'){
+        expect(e.item.role).toBe('user')
+        expect(e.item.content[0].type).toBe('input_text')
+        messages.push(e.item.content[0].text)
+      }else if(e.type==='response.create'){
+        expect(messages).toHaveLength(++turns)
+        ws.send(JSON.stringify({type:'response.output_text.delta',delta:'回答'}))
+        finish=()=>{
+          ws.send(JSON.stringify({type:'response.text.delta',delta:String(turns)}))
+          ws.send(JSON.stringify({type:'response.done',response:{status:'completed'}}))
+        }
+      }
+    })
+  })
+  await page.setViewportSize({width:390,height:844})
+  await page.goto('/#playground')
+  await page.getByLabel('系统提示词').fill('简短回复')
+  await page.getByRole('button',{name:'文本对话'}).click()
+  const input=page.getByLabel('文本消息')
+  await expect(input).toBeVisible()
+  await expect(page.getByText('静音',{exact:true})).toHaveCount(0)
+  await input.fill('  ')
+  await expect(page.getByRole('button',{name:'发送'})).toBeDisabled()
+  await input.fill(' 第一问 ')
+  await input.press('Enter')
+  await expect(page.getByRole('log')).toContainText('回答')
+  await input.fill('第二问')
+  await input.press('Enter')
+  await expect(page.getByText('回复中')).toBeDisabled()
+  finish()
+  await expect(page.getByRole('log')).toContainText('回答1')
+  await page.getByRole('button',{name:'发送'}).click()
+  await expect.poll(()=>turns).toBe(2)
+  finish()
+  await expect(page.getByRole('log')).toContainText('回答2')
+  await expect(page.getByRole('log')).toContainText('回答1')
+  expect(messages).toEqual(['第一问','第二问'])
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  disconnect()
+  await expect(page.getByRole('alert')).toContainText('连接已断开')
+  await page.getByText('重新连接文本对话').click()
+  await expect(input).toBeVisible()
+  await expect(page.getByRole('log')).toHaveCount(0)
+  expect(tickets).toBe(2)
+  await page.getByText('结束对话').click()
+  await expect(page).not.toHaveTitle('请求了麦克风')
+})
+
 test('不可用应用和票据拒绝',async({page})=>{
   await page.goto('/#playground/other')
   await expect(page.getByText('开始通话')).toBeDisabled()

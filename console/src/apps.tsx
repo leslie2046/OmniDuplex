@@ -1,14 +1,15 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Dialog, Empty, Icon, Input, Select, Spin, Tag } from './ui'
+import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Select, Spin, Tag } from './ui'
 import { formatTime, queries, request, type Session } from './client'
 import type { components } from './api'
 import SessionLogs from './session-logs'
+import quickstart from './quickstart.py?raw'
 import './apps.css'
 
 type Schema = components['schemas']
 type App = Schema['AppView']
-type Key = Schema['KeyView']
+type Key = Schema['KeyListItem']
 type Issued = Schema['Issued']
 type Operation = 'create'|'edit'|'toggle'|'delete'|'issue'|'rotate'|'revoke'
 const modes = {'cascade-local':'本地级联','cascade-api':'API 级联','minicpm-o':'端到端'}
@@ -24,6 +25,56 @@ function Copy({value,label}:{value:string;label:string}){
     try { await navigator.clipboard.writeText(value);setStatus('已复制') }
     catch {setStatus('请手动复制')}
   }}>{status||label}</Button>
+}
+
+function KeyList({rows,app,busy,open}:{rows:Key[],app:App,busy:boolean,
+  open:(op:'rotate'|'revoke',app:App,key:Key)=>void}){
+  const [query,setQuery]=useState('')
+  const [status,setStatus]=useState('')
+  const [selected,setSelected]=useState<string>()
+  const trigger=useRef<HTMLElement|null>(null)
+  const detail=rows.find(k=>k.id===selected)
+  const term=query.trim().toLowerCase()
+  const visible=rows.filter(k=>(!status||status===k.status)&&
+    (k.name.toLowerCase().includes(term)||k.prefix.toLowerCase().includes(term)))
+  const lastUsed=(k:Key)=>k.last_used_at?formatTime(k.last_used_at):'暂无记录'
+  if(!rows.length)return <Empty description="尚未创建密钥"/>
+  return <>
+    <div className="filters">
+      <Input allowClear prefix={<Icon name="Search"/>} placeholder="搜索用途或密钥前缀"
+        aria-label="搜索用途或密钥前缀" value={query} onChange={e=>setQuery(e.target.value)}/>
+      <Select aria-label="密钥状态" value={status} onChange={setStatus}
+        options={Object.entries({'':'全部状态',...states}).map(([value,label])=>({value,label}))}/>
+      {(query||status)&&<Button type="link" onClick={()=>{setQuery('');setStatus('')}}>重置</Button>}
+    </div>
+    {!visible.length?<Empty description="没有匹配的密钥"/>:visible.map(k=>
+      <article key={k.id} className="keyRow">
+        <div><b>{k.name}</b><small><code>{k.prefix}…</code></small></div>
+        <div><span className={'state '+k.status}>{states[k.status]}</span>
+          <small>{k.revoked_at?'吊销于 '+formatTime(k.revoked_at):k.expires_at?'到期于 '+formatTime(k.expires_at):'长期有效'}</small>
+          <small>最近使用 {lastUsed(k)}</small></div>
+        <div className="tools">
+          <Button type="link" onClick={e=>{trigger.current=e.currentTarget;setSelected(k.id)}}>详情</Button>
+          {k.status==='active'&&<>
+            <Button disabled={!app.enabled||busy} onClick={()=>open('rotate',app,k)}>轮换</Button>
+            <Button danger disabled={busy} onClick={()=>open('revoke',app,k)}>吊销</Button></>}
+        </div>
+      </article>)}
+    <Drawer title="密钥详情" returnFocus={trigger} open={!!detail} onClose={()=>setSelected(undefined)}>
+      {detail&&<div className="appForm">
+        <dl><dt>用途</dt><dd>{detail.name}</dd>
+          <dt>密钥前缀</dt><dd><code>{detail.prefix}…</code></dd>
+          <dt>所属应用</dt><dd>{app.name}</dd>
+          <dt>密钥状态</dt><dd>{states[detail.status]}</dd>
+          <dt>创建时间</dt><dd>{formatTime(detail.created_at)}</dd>
+          <dt>到期时间</dt><dd>{detail.expires_at?formatTime(detail.expires_at):'无到期时间'}</dd>
+          {detail.revoked_at&&<><dt>吊销时间</dt><dd>{formatTime(detail.revoked_at)}</dd></>}
+          <dt>最近使用</dt><dd>{lastUsed(detail)}</dd>
+        </dl>
+        <p>仅可调用所属应用，无控制台管理权限。最近使用按该密钥通过网关鉴权的最后一次 SDK 会话开始时间计算。</p>
+      </div>}
+    </Drawer>
+  </>
 }
 
 export default function Apps({session}:{session:Session}){
@@ -101,20 +152,9 @@ export default function Apps({session}:{session:Session}){
   const toggle=(a:App)=><Button icon={<Icon name="Power"/>} disabled={busy} onClick={()=>open('toggle',a)}>{a.enabled?'停用':'启用'}</Button>
   const state=(a:App)=><span className={'state '+(a.enabled?'active':'')}>{a.enabled?'已启用':'已停用'}</span>
   const sample='Authorization: Bearer ${OMNIDUPLEX_API_KEY}'
-  const endpoint=new URL('/v1/realtime?model=cascade-local',location.origin)
+  const endpoint=new URL(location.origin)
   endpoint.protocol=location.protocol==='https:'?'wss:':'ws:'
-  const example=`import json, os
-from websockets.sync.client import connect
-
-url = ${JSON.stringify(endpoint.href)}
-key = os.environ["OMNIDUPLEX_API_KEY"]
-headers = {"Authorization": "Bearer " + key}
-with connect(url, additional_headers=headers) as ws:
-    ws.send(json.dumps({
-        "type": "session.update",
-        "session": {"model": "cascade-local"}
-    }))
-    print(json.loads(ws.recv(timeout=10))["type"])`
+  const example=quickstart.replace('ws://localhost:8145',endpoint.origin)
   return <>
     {list.isPending?<Spin/>:list.error?<Alert type="error" message="读取应用失败" action={<Button onClick={()=>list.refetch()}>重试</Button>}/>:
     !id?<><div className="title"><h1>我的应用</h1><Button type="primary" icon={<Icon name="Plus"/>} onClick={()=>open('create')}>创建应用</Button></div>
@@ -141,27 +181,21 @@ with connect(url, additional_headers=headers) as ws:
       {showLogs?<SessionLogs key={id} appId={id} userId={session.user.id}/>:showKeys?<section className="panel">
         <div className="title"><h2>API 密钥</h2>
           <Button type="primary" disabled={!current.enabled||busy} onClick={()=>open('issue',current)}>创建密钥</Button></div>
-        <p>密钥只属于当前应用，原文仅在生成后显示一次。实时网关尚未接入。</p>
+        <p>密钥只属于当前应用，原文仅在生成后显示一次。请保存在服务端，勿写入浏览器代码。</p>
+        {current.model!=='cascade-local'&&<Alert type="warning" message="实时网关暂未开放此推理模式。"/>}
         {keys.isPending?<Spin/>:keys.error?<Alert type="error" message="读取密钥失败" action={<Button onClick={()=>keys.refetch()}>重试</Button>}/>:
-          keys.data.length===0?<Empty description="尚未创建密钥"/>:keys.data.map(k=>
-          <article key={k.id} className="keyRow">
-            <div><b>{k.name}</b><small><code>{k.prefix}…</code></small></div>
-            <div><span className={'state '+k.status}>{states[k.status]}</span>
-              <small>{k.revoked_at?'吊销于 '+formatTime(k.revoked_at):k.expires_at?'到期于 '+formatTime(k.expires_at):'长期有效'}</small></div>
-            <div className="tools">{k.status==='active'&&<>
-              <Button disabled={!current.enabled||busy} onClick={()=>open('rotate',current,k)}>轮换</Button>
-              <Button danger disabled={busy} onClick={()=>open('revoke',current,k)}>吊销</Button></>}</div>
-          </article>)}
+          <KeyList key={id} rows={keys.data} app={current} busy={busy} open={open}/>}
       </section>:<div className="appGrid">
         <section className="panel"><h2>快速接入</h2>
           {current.model==='cascade-local'?<>
-            <p>部署实时网关后，在服务端安装 Python websockets 16，将密钥存入环境变量 OMNIDUPLEX_API_KEY。运行示例即可查看首个会话事件。</p>
-            <pre className="snippet">{example}</pre>
+            <p>在服务端运行 <code>python -m pip install websockets==16.0</code>，将本应用的密钥存入环境变量 <code>OMNIDUPLEX_API_KEY</code>。把示例保存为 <code>demo.py</code>，运行 <code>python demo.py</code> 查看一轮文本回复。</p>
           </>:<p>实时网关暂未开放此推理模式。</p>}
           <div className="tools">{current.model==='cascade-local'&&<>
             {current.enabled&&<Button type="primary" href={'#playground/'+id} icon={<Icon name="Mic"/>}>在线调试</Button>}
             <Copy value={example} label="复制示例"/></>}
-          <Button href={address(id)+'/keys'} icon={<Icon name="KeyRound"/>}>管理密钥</Button></div></section>
+          <Button href={address(id)+'/keys'} icon={<Icon name="KeyRound"/>}>管理密钥</Button></div>
+          {current.model==='cascade-local'&&<pre className="snippet" tabIndex={0} aria-label="Python 接入示例">{example}</pre>}
+        </section>
         <section className="panel"><h2>应用信息</h2><dl><dt>App ID</dt><dd>{id}</dd>
           <dt>推理模式</dt><dd>{modes[current.model]}</dd><dt>调用标识</dt><dd>{current.model}</dd>
           <dt>用途</dt><dd>{current.description||'未填写'}</dd></dl></section>

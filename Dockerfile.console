@@ -1,0 +1,27 @@
+FROM python:3.14-slim AS api
+WORKDIR /srv/console
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+COPY console/backend/requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY console/backend/alembic.ini .
+COPY console/backend/migrations migrations
+COPY console/backend/app app
+USER 10001:10001
+EXPOSE 8145
+CMD ["python", "-m", "uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8145", "--no-access-log", "--no-proxy-headers"]
+
+FROM node:24-bookworm-slim AS ui
+WORKDIR /src/console
+COPY console/package.json console/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY docs/design/console/ui/tokens.css docs/design/console/ui/icons.js /src/docs/design/console/ui/
+COPY .agents/skills/omniduplex-frontend-design/assets/wave.svg /src/.agents/skills/omniduplex-frontend-design/assets/
+COPY console/scripts/prepare.mjs scripts/
+COPY console/index.html console/vite.config.ts console/tsconfig.json ./
+COPY console/src src
+RUN npm run build
+
+FROM nginx:stable-alpine AS web
+COPY deploy/console/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=ui /src/console/dist/ /usr/share/nginx/html/
+EXPOSE 8080

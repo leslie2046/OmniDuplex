@@ -1,0 +1,7 @@
+services:
+  api:
+    networks: [default, inference]
+networks:
+  inference:
+    external: true
+    name: ${CONSOLE_OMNI_NETWORK:?Specify the existing inference network}

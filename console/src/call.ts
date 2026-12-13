@@ -3,6 +3,7 @@ import { request } from './client'
 
 export type Line = {id:string, speaker:string, text:string, channel:string}
 type Events = {
+  waiting:(value:boolean)=>void
   connected:()=>void
   ended:(error?:string)=>void
   transcript:(line:Line,append:boolean)=>void
@@ -31,32 +32,40 @@ export class Call {
   private nextStart=0
   private inputMs=0
 
-  constructor(private events:Events) {}
+  private replyTimeout?:number
+  private turn=0
+
+  constructor(private events:Events,private textOnly:boolean) {}
+
+  private async openMicrophone() {
+    const ctx=this.context=new AudioContext()
+    await ctx.resume()
+    if(this.abort.signal.aborted) return
+    const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true}})
+    if(this.abort.signal.aborted) {
+      stream.getTracks().forEach(track=>track.stop())
+      return
+    }
+    this.stream=stream
+    stream.getAudioTracks()[0].onended=()=>this.stop('麦克风已断开。')
+    await ctx.audioWorklet.addModule(captureUrl)
+    if(this.abort.signal.aborted) return
+    const capture=this.capture=new AudioWorkletNode(ctx,'capture',{numberOfOutputs:0})
+    ctx.createMediaStreamSource(stream).connect(capture)
+    capture.port.onmessage=({data})=>{
+      if(!this.ready) return
+      if((this.socket?.bufferedAmount??0)>128000) return this.stop('网络拥堵，请重新连接。')
+      this.inputMs+=20
+      this.send({type:'input_audio_buffer.append',audio:btoa(String.fromCharCode(...new Uint8Array(data))),
+        format:'pcm16',sample_rate_hz:16000,duration_ms:20,audio_end_ms:this.inputMs})
+    }
+  }
 
   async start(appId:string,csrf:string,instructions:string) {
     let error='无法使用麦克风，请检查浏览器权限、音频设备和 HTTPS 连接。'
     try {
-      const ctx=this.context=new AudioContext()
-      await ctx.resume()
+      if(!this.textOnly) await this.openMicrophone()
       if(this.abort.signal.aborted) return
-      const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true}})
-      if(this.abort.signal.aborted) {
-        stream.getTracks().forEach(track=>track.stop())
-        return
-      }
-      this.stream=stream
-      stream.getAudioTracks()[0].onended=()=>this.stop('麦克风已断开。')
-      await ctx.audioWorklet.addModule(captureUrl)
-      if(this.abort.signal.aborted) return
-      const capture=this.capture=new AudioWorkletNode(ctx,'capture',{numberOfOutputs:0})
-      ctx.createMediaStreamSource(stream).connect(capture)
-      capture.port.onmessage=({data})=>{
-        if(!this.ready) return
-        if((this.socket?.bufferedAmount??0)>128000) return this.stop('网络拥堵，请重新连接。')
-        this.inputMs+=20
-        this.send({type:'input_audio_buffer.append',audio:btoa(String.fromCharCode(...new Uint8Array(data))),
-          format:'pcm16',sample_rate_hz:16000,duration_ms:20,audio_end_ms:this.inputMs})
-      }
       this.timeout=window.setTimeout(()=>this.stop('连接超时，请稍后重试。'),20000)
       error='无法获取通话票据，请检查应用权限后重试。'
       await request('/v1/realtime/tickets',csrf,{app_id:appId},'POST',this.abort.signal)
@@ -65,13 +74,31 @@ export class Call {
       const url=new URL('/v1/realtime?model=cascade-local',location.origin)
       url.protocol=location.protocol==='https:'?'wss:':'ws:'
       const socket=this.socket=new WebSocket(url)
-      socket.onopen=()=>this.send({type:'session.update',session:{...settings,instructions}})
+      const session=this.textOnly?{
+        model:settings.model,modalities:['text'],turn_detection:null,extra_body:settings.extra_body,instructions
+      }:{...settings,instructions}
+      socket.onopen=()=>this.send({type:'session.update',session})
       socket.onclose=()=>this.stop(this.ready?'连接已断开，请重新连接。':error)
       socket.onmessage=({data})=>{
         try { this.receive(JSON.parse(data)) }
         catch { this.stop('无法处理实时服务返回的数据。') }
       }
     } catch { this.stop(error) }
+  }
+
+  sendText(value:string) {
+    const text=value.trim()
+    if(!text||!this.textOnly||!this.ready||this.replyTimeout!==undefined||
+      this.socket?.readyState!==WebSocket.OPEN) return false
+    const id='item_'+(++this.turn)
+    this.send({type:'conversation.item.create',item:{
+      id,type:'message',role:'user',content:[{type:'input_text',text}]
+    }})
+    this.send({type:'response.create'})
+    this.events.transcript({id,speaker:'我',text,channel:'text'},false)
+    this.events.waiting(true)
+    this.replyTimeout=window.setTimeout(()=>this.stop('等待回复超时，请重新连接。'),60000)
+    return true
   }
 
   mute(value:boolean) {
@@ -84,6 +111,7 @@ export class Call {
     this.ready=false
     clearTimeout(this.timeout)
     clearInterval(this.heartbeat)
+    clearTimeout(this.replyTimeout)
     this.stream?.getTracks().forEach(track=>track.stop())
     this.capture?.port.close()
     if(this.socket) {
@@ -104,6 +132,12 @@ export class Call {
     const id=e.response_id||e.response?.id||''
     if(type==='error'||(type==='response.done'&&e.response?.status==='failed'))
       return this.stop('实时服务处理失败，请重试。')
+    if(this.textOnly&&type==='response.done') {
+      clearTimeout(this.replyTimeout)
+      this.replyTimeout=undefined
+      this.events.waiting(false)
+      return
+    }
     if((type==='session.created'||type==='session.updated')&&!this.ready) {
       this.ready=true
       clearTimeout(this.timeout)
@@ -117,7 +151,7 @@ export class Call {
       }
       if(!this.playback.size) this.nextStart=0
     } else if(type==='response.output_audio.delta'||type==='response.audio.delta') {
-      this.play(e.delta||e.audio||'',e.sample_rate_hz??24000,id,e.item_id)
+      if(!this.textOnly) this.play(e.delta||e.audio||'',e.sample_rate_hz??24000,id,e.item_id)
     } else if(/input_audio_transcription|input_audio_transcript|asr\.transcript/.test(type)) {
       const text=e.transcript??e.text??e.delta
       if(text) this.events.transcript({speaker:'我',channel:'asr',id:'in-'+(e.item_id||e.input_item_id||''),text},
@@ -125,7 +159,7 @@ export class Call {
     } else if(/^response\.(output_)?(audio_transcript|text)\.(delta|done)$/.test(type)) {
       const text=e.transcript??e.text??e.delta
       if(text) this.events.transcript({speaker:'助手',channel:type.includes('audio')?'audio':'text',
-        id:'out-'+(id||e.item_id||''),text},type.endsWith('.delta'))
+        id:'out-'+(this.textOnly?this.turn:id||e.item_id||''),text},type.endsWith('.delta'))
     }
   }
 

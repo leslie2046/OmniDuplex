@@ -360,6 +360,31 @@ export interface components {
             /** Expires At */
             expires_at?: string | null;
         };
+        /** KeyListItem */
+        KeyListItem: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Prefix */
+            prefix: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Expires At */
+            expires_at: string | null;
+            /** Revoked At */
+            revoked_at: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "expired" | "revoked";
+            /** Last Used At */
+            last_used_at: string | null;
+        };
         /** KeyView */
         KeyView: {
             /** Id */
@@ -837,7 +862,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["KeyView"][];
+                    "application/json": components["schemas"]["KeyListItem"][];
                 };
             };
             /** @description Validation Error */

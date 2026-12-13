@@ -27,6 +27,9 @@ function Studio({apps,app,csrf}:{apps:App[],app?:App,csrf:string}) {
   const [phase,setPhase]=useState<'未连接'|'连接中'|'通话中'|'已结束'>('未连接')
   const [error,setError]=useState<string>()
   const [muted,setMuted]=useState(false)
+  const [textOnly,setTextOnly]=useState(false)
+  const [waiting,setWaiting]=useState(false)
+  const [draft,setDraft]=useState('')
   const [seconds,setSeconds]=useState(0)
   const [lines,setLines]=useState<Line[]>([])
   const [instructions,setInstructions]=useState('')
@@ -47,14 +50,18 @@ function Studio({apps,app,csrf}:{apps:App[],app?:App,csrf:string}) {
     return ()=>clearInterval(timer)
   },[phase])
 
-  function start() {
+  function start(text:boolean) {
     if(!app||active.current) return
+    setTextOnly(text)
+    setDraft('')
+    setWaiting(false)
     setError(undefined)
     setPhase('连接中')
     setSeconds(0)
     setMuted(false)
     setLines([])
     const call=new Call({
+      waiting:setWaiting,
       connected:()=>setPhase('通话中'),
       ended:message=>{
         active.current=null
@@ -70,7 +77,7 @@ function Studio({apps,app,csrf}:{apps:App[],app?:App,csrf:string}) {
         next[index]=append?{...line,text:old.text+line.text}:line
         return next
       })
-    })
+    },text)
     active.current=call
     void call.start(app.id,csrf,instructions)
   }
@@ -82,28 +89,40 @@ function Studio({apps,app,csrf}:{apps:App[],app?:App,csrf:string}) {
           <Select aria-label="调试应用" disabled={busy} value={app?.id} placeholder="选择应用"
             options={apps.map(a=>({value:a.id,label:a.name}))}
             onChange={id=>{location.hash='#playground/'+id}}/>
-          <span className={'state '+(phase==='通话中'?'active':'')}>{phase}</span>
+          <span className={'state '+(phase==='通话中'?'active':'')}>{textOnly&&phase==='通话中'?'已连接':phase}</span>
         </div>
         {!app&&<Alert type="warning" message="应用不可用或无权访问，请重新选择。"/>}
         {error&&<Alert type="error" message={error}/>}
         <div className="callClock">{[Math.floor(seconds/60),seconds%60].map(v=>String(v).padStart(2,'0')).join(':')}</div>
-        <div className="callWave" aria-hidden="true" dangerouslySetInnerHTML={{__html:wave}}/>
+        {(!textOnly||!busy)&&<div className="callWave" aria-hidden="true" dangerouslySetInnerHTML={{__html:wave}}/>}
         <div className="tools callControls">
-          {phase==='通话中'&&<Button shape="round" icon={<Icon name={muted?'MicOff':'Mic'} size={24}/>}
+          {!textOnly&&phase==='通话中'&&<Button shape="round" icon={<Icon name={muted?'MicOff':'Mic'} size={24}/>}
             onClick={()=>{active.current?.mute(!muted);setMuted(!muted)}}>{muted?'取消静音':'静音'}</Button>}
           {busy?<Button danger shape="round" icon={<Icon name="PhoneOff" size={24}/>}
-            onClick={()=>active.current?.stop()}>{phase==='连接中'?'取消连接':'结束通话'}</Button>:
-            <Button type="primary" shape="round" disabled={!app} icon={<Icon name="Phone" size={24}/>}
-              onClick={start}>{phase==='已结束'?'重新连接':'开始通话'}</Button>}
+            onClick={()=>active.current?.stop()}>{phase==='连接中'?'取消连接':textOnly?'结束对话':'结束通话'}</Button>:<>
+            <Button type={textOnly?'default':'primary'} shape="round" disabled={!app} icon={<Icon name="Phone" size={24}/>}
+              onClick={()=>start(false)}>{phase==='已结束'&&!textOnly?'重新连接':'开始通话'}</Button>
+            <Button type={textOnly?'primary':'default'} shape="round" disabled={!app} icon={<Icon name="Send"/>}
+              onClick={()=>start(true)}>{textOnly?'重新连接文本对话':'文本对话'}</Button>
+          </>}
           <Button type="text" aria-expanded={config} onClick={()=>setConfig(!config)}>{config?'收起配置':'展开配置'}</Button>
         </div>
-        <small>通话需要麦克风权限。重新连接或切换应用会清空当前转写。</small>
+        <small>仅语音通话需要麦克风权限。重新连接或切换应用会清空当前对话。</small>
       </section>
       <section className="panel">
-        <h2>实时转写</h2>
-        {!lines.length?<p>通话中的对话会显示在这里。</p>:<div role="log" className="transcript">
+        <h2>{textOnly?'文本对话':'实时转写'}</h2>
+        {!lines.length?<p>{textOnly?'发送消息后，助手的回复会显示在这里。':'通话中的对话会显示在这里。'}</p>:<div role="log" className="transcript">
           {lines.map(line=><div key={line.id}><small>{line.speaker}</small>{line.text}</div>)}
         </div>}
+        {textOnly&&phase==='通话中'&&<form className="composer" onSubmit={event=>{
+          event.preventDefault()
+          if(active.current?.sendText(draft)) setDraft('')
+        }}>
+          <Input autoFocus aria-label="文本消息" maxLength={500} value={draft}
+            placeholder="输入文本消息…" onChange={event=>setDraft(event.target.value)}/>
+          <Button type="primary" htmlType="submit" icon={<Icon name="Send"/>}
+            disabled={!draft.trim()||waiting}>{waiting?'回复中':'发送'}</Button>
+        </form>}
       </section>
     </div>
     {config&&<section className="panel appForm">
@@ -111,7 +130,7 @@ function Studio({apps,app,csrf}:{apps:App[],app?:App,csrf:string}) {
       <p>本地级联 · cascade-local</p>
       <label>系统提示词<Input.TextArea rows={5} maxLength={2000} disabled={busy} value={instructions}
         onChange={e=>setInstructions(e.target.value)} placeholder="可选，例如请用中文简短回答"/></label>
-      <small>仅在本页发起的通话中生效，不更改应用默认配置。</small>
+      <small>仅在本页发起的会话中生效，不更改应用默认配置。</small>
     </section>}
   </div>
 }

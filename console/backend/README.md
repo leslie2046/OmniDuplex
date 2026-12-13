@@ -28,7 +28,7 @@ Copy-Item .env.example .env
 | --- | --- |
 | /api/me/apps | GET 列表、POST 创建 |
 | /api/me/apps/{id} | PATCH 更新或启停、DELETE 删除。更新在请求体传 version，删除使用查询参数 version |
-| /api/me/apps/{id}/keys | GET 脱敏列表、POST 签发。expires_at 为带时区的未来时间或 null |
+| /api/me/apps/{id}/keys | GET 脱敏列表，last_used_at 为该密钥最近一次通过网关鉴权的 SDK 会话开始时间，无记录时为 null。POST 签发，expires_at 为带时区的未来时间或 null |
 | /api/me/apps/{id}/keys/{key_id}/rotate 或 /revoke | POST 立即轮换或吊销 |
 | /api/me/apps/{id}/sessions | GET 本人应用的会话日志。q 匹配会话 ID 或密钥名称，source 可选 browser、sdk，status 可选 open、ended、failed，page 从 1 开始，每页 10 条 |
 

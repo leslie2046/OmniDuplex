@@ -67,6 +67,10 @@ class KeyView(BaseModel):
     status: Literal["active", "expired", "revoked"]
 
 
+class KeyListItem(KeyView):
+    last_used_at: datetime | None
+
+
 class Issued(BaseModel):
     key: KeyView
     secret: str
@@ -202,9 +206,14 @@ def router(database, current):
         ])
 
     @api.get("/{app_id}/keys")
-    def keys(item: Application = Depends(owned), db: Session = Depends(database)) -> list[KeyView]:
-        return [key_view(k) for k in db.scalars(select(ApiKey).filter_by(app_id=item.id)
-                                                .order_by(ApiKey.created_at.desc()))]
+    def keys(item: Application = Depends(owned), db: Session = Depends(database)) -> list[KeyListItem]:
+        usage = (select(RealtimeSession.key_id, func.max(RealtimeSession.started_at).label("last_used"))
+                 .where(RealtimeSession.app_id == item.id, RealtimeSession.source == "sdk")
+                 .group_by(RealtimeSession.key_id).subquery())
+        rows = (select(ApiKey, usage.c.last_used).outerjoin(usage, ApiKey.id == usage.c.key_id)
+                .where(ApiKey.app_id == item.id).order_by(ApiKey.created_at.desc()))
+        return [KeyListItem(**key_view(key).model_dump(), last_used_at=used)
+                for key, used in db.execute(rows)]
 
     def issue(db, item, value, previous=None):
         if not item.enabled:

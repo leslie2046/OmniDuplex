@@ -1,0 +1,123 @@
+"""Build and operate the standalone OmniDuplex console with Docker Compose."""
+import argparse
+import os
+from pathlib import Path
+import re
+import secrets
+import subprocess
+import sys
+
+
+ROOT = Path(__file__).resolve().parents[1]
+ENV = ROOT / ".env.console"
+PROBE = """
+from http.client import HTTPConnection, HTTPException
+from time import sleep
+for attempt in range(8):
+    conn = HTTPConnection('web', 8080, timeout=5)
+    try:
+        conn.request('GET', '/api/me')
+        response = conn.getresponse()
+        if response.status == 401 and b'session_expired' in response.read():
+            break
+    except (OSError, HTTPException):
+        pass
+    finally:
+        conn.close()
+    sleep(2)
+else:
+    raise SystemExit('Unexpected anonymous /api/me response. Check API and database logs.')
+print('Console proxy, API and database ready.')
+"""
+
+
+def initialize():
+    template = (ROOT / ".env.console.example").read_text(encoding="utf-8")
+    content = template.replace("POSTGRES_PASSWORD=", "POSTGRES_PASSWORD=" + secrets.token_hex(32), 1)
+    try:
+        fd = os.open(ENV, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        raise SystemExit(".env.console already exists. Existing configuration unchanged.")
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        stream.write(content)
+    print("Created .env.console. Configure OD_ORIGIN and OD_OIDC_* before deployment.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=["init", "build", "check", "deploy", "status", "logs", "stop"])
+    parser.add_argument("--tag", default="local", help="Image tag for both build and deployment")
+    parser.add_argument("--network", help="Existing Docker network containing the Native Cascade Head")
+    parser.add_argument("--admin-subject", help="Initialize the first admin during deployment (OIDC sub)")
+    parser.add_argument("--skip-build", action="store_true", help="Deploy already built local images")
+    args = parser.parse_args()
+    if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}", args.tag):
+        parser.error("Invalid Docker image tag")
+    if args.action != "deploy" and (args.admin_subject is not None or args.skip_build):
+        parser.error("--admin-subject and --skip-build require deploy")
+    if args.admin_subject is not None and not (args.admin_subject.isascii() and 0 < len(args.admin_subject) <= 255):
+        parser.error("Expected the exact OIDC subject (1-255 ASCII characters)")
+    if args.action == "init":
+        initialize()
+        return
+
+    # Keep unrelated host database and OIDC settings out of Compose interpolation.
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("OD_", "CONSOLE_", "COMPOSE_")) and k != "POSTGRES_PASSWORD"}
+    env["CONSOLE_TAG"] = args.tag
+
+    def run(*command):
+        subprocess.run(["docker", *command], cwd=ROOT, env=env, check=True)
+
+    def build():
+        for target in ("api", "web"):
+            run("build", "-f", "Dockerfile.console", "--target", target,
+                "-t", f"omniduplex-console-{target}:{args.tag}", ".")
+
+    if args.action == "build":
+        build()
+        return
+    if not ENV.is_file():
+        parser.error("Missing .env.console. Run init first.")
+    base = ["compose", "-p", "omniduplex-console", "--env-file", ENV.name, "-f", "docker-compose.console.yml"]
+    if args.network:
+        env["CONSOLE_OMNI_NETWORK"] = args.network
+        base.extend(["-f", "deploy/console/omni-network.yml"])
+
+    def compose(*command):
+        run(*base, *command)
+
+    if args.action == "status":
+        compose("ps", "-a")
+    elif args.action == "logs":
+        compose("logs", "--tail", "100", "-f")
+    elif args.action == "stop":
+        compose("stop")
+    else:
+        compose("config", "--quiet")
+        if args.action == "check":
+            print("Compose configuration valid.")
+            return
+        if args.network:
+            run("network", "inspect", "--format", "{{.Name}}", args.network)
+        if not args.skip_build:
+            build()
+        for target in ("api", "web"):
+            run("image", "inspect", "--format", "{{.Id}}", f"omniduplex-console-{target}:{args.tag}")
+        compose("up", "-d", "--wait", "--wait-timeout", "150", "db")
+        job = ("run", "--rm", "--no-deps", "-T", "api", "python", "-m")
+        compose(*job, "alembic", "upgrade", "head")
+        if args.admin_subject:
+            compose(*job, "app.access", "--subject=" + args.admin_subject)
+        compose("up", "-d", "--wait", "--wait-timeout", "150")
+        compose("exec", "-T", "api", "python", "-c", PROBE)
+        compose("ps")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except FileNotFoundError as exc:
+        sys.exit(f"Command or file not found: {exc.filename}")
+    except subprocess.CalledProcessError as exc:
+        sys.exit(exc.returncode)

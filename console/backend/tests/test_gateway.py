@@ -97,6 +97,7 @@ def test_sdk_stream(setup, gateway):
     keys = "/api/me/apps/" + app["id"] + "/keys"
     issued = client.post(keys, json={"name": "sdk"}).json()
     key_id = issued["key"]["id"]
+    assert client.get(keys).json()[0]["last_used_at"] is None
     headers = {"authorization": "Bearer " + issued["secret"]}
     url = "/v1/realtime"
     for query in ("?model=cascade-api", "?model=cascade-local&model=cascade-local", "?url=other"):
@@ -109,6 +110,10 @@ def test_sdk_stream(setup, gateway):
     with pytest.raises(WebSocketDisconnect), gateway.websocket_connect(url, headers=headers.copy()):
         pytest.fail("revoked key accepted")
     assert_record(setup, app["id"], "sdk", key_id)
+    assert client.post(keys, json={"name": "sdk"}).status_code == 201
+    usage = {row["id"]: row["last_used_at"] for row in client.get(keys).json()}
+    assert usage.pop(key_id) is not None
+    assert list(usage.values()) == [None]
 
 
 @pytest.mark.parametrize("session", [

@@ -2,6 +2,8 @@
 
 [English](README.en.md) | 简体中文
 
+[管理控制台 Docker 部署](#console-docker) · [原生统一后端部署](#原生统一后端部署)
+
 基于 vLLM-Omni 原生 Duplex Runtime 和 Realtime 协议的自部署全双工实时语音交互项目。主线采用模块化全级联 ASR → Response Judge → LLM → TTS，支持原生 Smart Turn。MiniCPM-o 4.5 作为同镜像的原生端到端流水线，AURA 2 作为同镜像的融合响应判定级联实验流水线。
 
 ## 架构设计
@@ -103,6 +105,75 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 | 28 | 原生 AURA 2 流水线 | 待验证 | 验证四 Stage 启动、纯语音/音视频双轮、三种输出模态、Silent/Respond、打断、FC/ReAct/MCP 混合工具及轮数上限、Stage 指标/OTEL、TTS 热更新、四 Stage 独立重启、L20 显存；详见 [AURA 部署](docs/NATIVE_AURA.md)。 | P1 |
 
 P0：架构与协议基础；P1：实时交互；P2：客户端配置与扩展。
+
+<a id="console-docker"></a>
+
+## 管理控制台 Docker 构建与部署
+
+[控制台脚本](scripts/console.py)使用独立的 Compose 项目 `omniduplex-console`，启动 Nginx 静态站点、FastAPI 实时网关和 PostgreSQL 17。控制台本身无需 GPU。部署和停服都不会操作推理容器。仅部署控制台即可管理用户、应用和密钥，Playground 和 SDK 还需要接入 Native Cascade。
+
+### 首次部署
+
+在仓库根目录执行。主机需要 Python 3.10+、运行中的 Docker Engine（Linux 容器）、BuildKit 和 Docker Compose v2.24+。脚本只使用 Python 标准库。Windows 可以将 `python3` 换成 `python`。
+
+```bash
+python3 scripts/console.py init
+```
+
+该命令从[模板](.env.console.example)创建已被 Git 忽略的 `.env.console`，生成随机数据库密码，不覆盖已有文件。编辑并妥善保管此文件。含有 `$` 或 `#` 的字面值用单引号包住。
+
+| 配置项 | 填写方式 |
+| --- | --- |
+| `OD_OIDC_ISSUER` | 身份提供方的 HTTPS issuer，必须与 Discovery 返回值完全一致 |
+| `OD_OIDC_CLIENT_ID`、`OD_OIDC_CLIENT_SECRET` | OIDC 机密客户端凭据，启用授权码、S256 PKCE 和 `openid profile email` |
+| `CONSOLE_PORT`、`OD_ORIGIN` | 本机默认端口为 `18082`，访问地址为 `http://127.0.0.1:18082`。Origin 不带路径或尾斜杠 |
+| `POSTGRES_PASSWORD` | 保留自动生成的十六进制值。数据库卷初始化后只改文件不会更新库内密码 |
+| `OD_CASCADE_UPSTREAM` | 可选。暂不接入推理时保持整行注释，接入方法见下文 |
+
+在身份提供方登记回调 `http://127.0.0.1:18082/auth/callback`，生产环境使用实际 `OD_ORIGIN` 加 `/auth/callback`。取得首位管理员在该客户端下的 **OIDC sub**，不要用邮箱或显示名称代替。替换下面的示例值后执行。
+
+```bash
+python3 scripts/console.py check
+python3 scripts/console.py deploy --admin-subject "YOUR_OIDC_SUB"
+```
+
+`check` 只校验 Compose 配置和必填项。默认 `deploy` 先构建两个镜像，等待数据库就绪，执行 Alembic 迁移，再按需初始化首位管理员、启动服务并通过 Nginx 请求匿名 `/api/me`。该请求应返回 401，表示网关已连接数据库并拒绝匿名访问。迁移失败时脚本会停止。已有活跃管理员时初始化命令不会替换管理员。
+
+打开 [本机控制台](http://127.0.0.1:18082) 验证登录。未配置首位管理员时，新用户默认等待审批，可补跑 `deploy --skip-build --admin-subject "YOUR_OIDC_SUB"`。登录、回调及真实推理需单独验收。
+
+### 单独构建镜像与版本部署
+
+构建不需要 OIDC 密钥或数据库。两个镜像分别为 `omniduplex-console-api:v1` 和 `omniduplex-console-web:v1`。不传 `--tag` 时使用 `local`。
+
+```bash
+python3 scripts/console.py build --tag v1
+python3 scripts/console.py deploy --tag v1 --skip-build
+```
+
+跨主机时用 `docker save -o console-v1.tar omniduplex-console-api:v1 omniduplex-console-web:v1` 导出，目标主机用 `docker load -i console-v1.tar` 导入。目标端还需本仓库的脚本、Compose 配置、独立初始化的环境文件和 `postgres:17-alpine` 镜像。离线部署时也要预先导入数据库镜像。
+
+### 接入已运行的 Native Cascade
+
+若使用 [统一推理部署](docker-compose.unified.yml) 的本地级联配置 `cascade_judge_9b`，在 `.env.console` 中启用 `OD_CASCADE_UPSTREAM=ws://omni:8090/v1/realtime`。用 `docker network ls` 查看推理项目的网络名，将下面的 `omniduplex_default` 替换为实际名称。
+
+```bash
+python3 scripts/console.py deploy --network omniduplex_default
+```
+
+只有 API 会额外加入该网络。以后每次部署都要保留 `--network`。容器内的 `127.0.0.1` 指向容器自身，不能用它连接宿主机的 Head。其他部署方式请使用 API 容器可访问的内网地址，跨不可信网络使用 `wss://`。上游路径固定为 `/v1/realtime`，不带查询参数。验证时创建本地级联应用，在 Playground 完成一轮对话并检查应用日志。
+
+### 生产入口与日常维护
+
+默认仅发布宿主机回环端口，数据库与 API 不发布端口。公网入口由同机 HTTPS 反向代理转发到 `http://127.0.0.1:18082`，将 `OD_ORIGIN` 改成外部 HTTPS 地址，设置 `OD_ALLOW_LOCAL_HTTP=false` 并同步修改回调。转发所有路径，保留 Host、Origin、Cookie、Authorization 和 WebSocket Upgrade 头，避免记录回调查询串、凭据和消息体。不要公开推理端口。
+
+```bash
+python3 scripts/console.py status
+python3 scripts/console.py logs
+python3 scripts/console.py stop
+python3 scripts/console.py deploy --skip-build
+```
+
+`stop` 保留数据库卷。升级前备份 PostgreSQL 和环境文件，使用新标签部署。只有数据库结构向后兼容时才能直接用旧标签加 `--skip-build` 回退应用。不要删除数据库卷或用重新生成的密码覆盖旧配置。更多配置见[后端手册](console/backend/README.md)。
 
 ## Platform Roadmap — 管理控制台与服务化平台（规划中）
 

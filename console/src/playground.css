@@ -3,6 +3,7 @@
 .callClock { text-align:center;font:var(--od-title) var(--od-mono) }
 .callWave svg { display:block;width:100%;height:clamp(90px,14vw,190px);color:var(--od-wave);pointer-events:none }
 .callControls { justify-content:center }
+.composer { display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--od-space-3) }
 .callControls+small { text-align:center }
 .transcript>div { background:var(--od-bg);padding:var(--od-space-3);border-radius:var(--od-control-radius);white-space:pre-wrap }
 @media(min-width:900px) {
