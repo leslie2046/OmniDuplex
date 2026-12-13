@@ -1,0 +1,71 @@
+.problem{min-height:440px;align-content:center;justify-items:center;text-align:center;padding:32px}.problem .ic{width:66px;height:66px;border-radius:20px}.problem svg{width:28px;height:28px}.problem .btn svg{width:16px;height:16px}.problem p{max-width:430px;color:var(--muted)}.problem .row{justify-content:center}
+.skeleton i{display:block;background:var(--bg);height:15px;border-radius:6px;margin:16px 0}.skeleton i:first-child{height:42px;width:42px}.skeleton i:last-child{width:60%}
+.voice.mini{padding:0}.voice.mini .od-wave{display:block;height:112px;margin:0 auto 14px}.mini time{margin:0;font-size:30px}.composer{display:flex;gap:10px}.composer input{min-width:0;flex:1}.conversation{max-height:260px;overflow:auto}.conversation p{padding:9px 14px;background:var(--bg);border-radius:12px;margin:5px 0 12px;overflow-wrap:anywhere}.conversation p:first-of-type{background:var(--soft)}#stream{min-height:330px;max-height:490px}.brand{overflow-wrap:anywhere}.brand i{flex-shrink:0}.voice.mini .row{flex-wrap:wrap}.stack>.tabs{min-width:0}
+@media(max-width:700px){.voice.mini .od-wave{height:86px}.problem{min-height:350px}.stack>.tabs{gap:17px}#stream{min-height:220px}}
+@media(min-width:375px) and (max-width:460px){.apphead .tabs{gap:8px;justify-content:space-between;margin-inline:-6px}.apphead .tabs a{padding-inline:0}}
+
+.usageFilters{display:flex;gap:10px;align-items:center;flex-wrap:wrap;min-width:0;max-width:100%}
+.usageFilters select{max-width:220px;min-width:0;text-overflow:ellipsis}
+@media(max-width:700px){.usageFilters{width:100%;gap:8px}.usageFilters select{flex:1 1 110px;max-width:none}.usageFilters button{padding-inline:2px}}
+
+.traceLayout{align-items:start}
+.turnCard{width:100%;border:0;border-radius:0;padding:18px 0;display:grid;grid-template-columns:100%;gap:13px;text-align:left;white-space:normal}
+.turnCard:first-child{padding-top:0}.turnCard:last-child{padding-bottom:0}
+.turnCard+.turnCard{border-top:1px solid var(--line)}
+.turnCard:not(:disabled):hover{color:var(--text);background:transparent}
+.turnCard:hover .traceLink,.turnCard:focus-visible .traceLink{text-decoration:underline}
+.traceLink,.callLine{display:flex;align-items:center;gap:6px;color:var(--ink);font-size:13px}
+.utterance{display:flex;gap:10px;align-items:flex-start}.utterance.human{justify-content:flex-end}
+.utterance .ic{width:31px;height:31px;border-radius:50%;flex-shrink:0}.utterance svg{width:17px;height:17px}
+.bubble{max-width:78%;padding:10px 15px;background:var(--bg);border-radius:3px 15px 15px 15px;line-height:1.75;overflow-wrap:anywhere}
+.human .bubble{background:var(--soft);border-radius:15px 3px 15px 15px}
+.callLine{margin-left:41px;color:var(--muted);font-size:12px}
+.turnSummary{border-radius:12px;background:var(--bg);padding:14px}.turnSummary p{margin:4px 0 10px;color:var(--text)}.turnSummary p:last-child{margin:4px 0 0}
+dialog.turnDrawer{width:min(560px,100vw)}.turnDrawer .meter{grid-template-columns:88px minmax(0,1fr) 68px}.turnDrawer .line code{flex:1;min-width:0}.turnDrawer #dialogTitle:focus{outline:none}
+@media(min-width:1001px) and (max-width:1250px){.traceLayout{grid-template-columns:minmax(0,1.65fr) minmax(273px,1fr)}}
+@media(max-width:700px){.turnCard .row{gap:6px}.turnCard .between{gap:6px}.turnCard strong,.traceLink{font-size:12px}.utterance{gap:7px}.bubble{max-width:85%;padding:9px 12px}.turnDrawer .meter{grid-template-columns:76px minmax(0,1fr) 62px;font-size:12px}.callLine{margin-left:38px}}
+
+
+.usageStats{display:grid;gap:14px;grid-template-columns:repeat(6,minmax(0,1fr))}
+.usageStats .kpi{padding:17px 15px}.usageStats .kpi .num{font-size:clamp(24px,1.95vw,36px);margin:9px 0 0;white-space:nowrap;letter-spacing:-.7px}
+.usageStats .kpi sub{font-size:13px}.hourly output{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}.hourly output b{font-size:14px;color:var(--text)}
+.hourPlot i{position:absolute;top:0;bottom:0;left:var(--cursor,100%);border-left:1px dashed var(--muted);pointer-events:none}
+.hourPlot input[type=range]{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:crosshair;margin:0;padding:0}
+.hourPlot:focus-within{outline:2px solid var(--ink);outline-offset:4px}
+.hourPlot[data-field=turns] .spark{color:var(--blue)!important}
+.tokens .meter{grid-template-columns:85px minmax(0,1fr) 83px}
+@media(max-width:1399px){.usageStats{grid-template-columns:repeat(3,minmax(0,1fr))}.usageStats .kpi .num{font-size:30px}}
+@media(max-width:700px){.usageStats{gap:10px;grid-template-columns:repeat(2,minmax(0,1fr))}.usageStats .kpi{padding:12px}.usageStats .kpi .num{font-size:clamp(20px,6vw,28px)}.hourly section>.between:first-child{gap:4px}.hourly output b{font-size:12px}.tokens .meter{grid-template-columns:73px minmax(0,1fr) 70px}}
+
+.usageStats .kpi:nth-child(3) .num{font-size:clamp(20px,1.6vw,29px)}
+@media(min-width:701px) and (max-width:1399px){.usageStats .kpi:nth-child(3) .num{font-size:28px}}
+
+.labGrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(315px,31%);gap:18px;align-items:start}
+.labGrid.full{grid-template-columns:100%}
+#labControls[hidden]{display:none}
+.labGrid>*{min-width:0}
+.studio{overflow:hidden;background:linear-gradient(170deg,var(--card) 15%,var(--od-hero) 74%,var(--card));gap:8px}
+.labPicker select{font-weight:600;font-size:17px;background:transparent;border:0;max-width:230px}
+.voice.room{padding:0;margin-top:1px}.roomMeta{color:var(--muted);font-size:13px}
+.voice.room time{font:42px/1.2 var(--od-metric);font-variant-numeric:tabular-nums;margin:6px 0 0}
+.voice.room .od-wave{display:block;opacity:.83;width:100%;height:151px;margin:2px auto 8px}
+.room.live .od-wave{opacity:1;animation:listen 2.5s ease-in-out infinite}
+@keyframes listen{50%{transform:scaleY(.78)}}
+@media(prefers-reduced-motion:reduce){.room.live .od-wave{animation:none}}
+.labButtons{flex-wrap:wrap}.labButtons button{border-radius:24px;padding:10px 17px}.labButtons .primary{padding:12px 28px}
+.labNote{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:6px 14px;text-align:center;margin-top:6px}
+.promptPreview{padding:14px;background:var(--bg);border-radius:10px;max-height:150px;overflow:auto;overflow-wrap:anywhere}
+.promptPreview p{margin:5px 0 0;font-size:13px;white-space:pre-wrap}
+.transcript{padding-top:9px}.transcript .empty{min-height:115px;padding:20px 0}
+.transcript .tabs{gap:20px}.transcript>.text{justify-self:end}
+.dashFilter{gap:10px}.dashActions{flex-wrap:wrap}
+.onboarding>div{max-width:43%}.onboarding .btn{display:inline-flex;margin-top:24px}
+@media(max-width:1140px){.labGrid{grid-template-columns:100%}#labControls{grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}.labGrid>.stack:first-child{min-width:0}}
+@media(max-width:700px){#labControls{grid-template-columns:100%}.labSettings button{min-height:34px;padding:5px 8px;font-size:13px}
+.voice.room .od-wave{height:108px}.voice.room time{font-size:34px}.labPicker select{max-width:145px;font-size:15px}.labPicker{gap:3px}
+.labButtons button{font-size:13px;padding:6px 10px}.onboarding>div{max-width:100%}.onboarding .od-wave{display:none}.onboarding h1{font-size:24px}
+.transcript .tabs{gap:14px}.dashActions{gap:6px}.dashActions .btn,.dashActions button{padding:6px 9px;font-size:13px}.labGrid{gap:14px}}
+
+
+.transcript .conversation .empty p{padding:0;background:none;color:var(--muted)}
+@media(max-width:700px){.hero.onboarding .od-wave{position:static;display:block;width:100%;height:90px;margin-top:20px}.labNote small{font-size:12px}.dashFilter h2{font-size:16px}}

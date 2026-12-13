@@ -155,6 +155,7 @@ const $=s=>document.querySelector(s),root=document.documentElement,login=$('#log
 $('#theme').onclick=e=>{root.dataset.theme=root.dataset.theme==='dark'?'light':'dark';e.currentTarget.setAttribute('aria-label',root.dataset.theme==='dark'?'切换到浅色模式':'切换到深色模式')}
 $('#help').onclick=()=>d.showModal()
 $('#close').onclick=()=>d.close()
+if(location.search.includes('dark')&&root.dataset.theme!=='dark')$('#theme').click()
 login.onclick=()=>{
 if(login.hasAttribute('aria-disabled'))return
 login.setAttribute('aria-disabled','true')
@@ -166,6 +167,14 @@ login.removeAttribute('aria-disabled')
 msg.className=mode==='ok'?'':'error'
 msg.hidden=false
 msg.textContent={ok:'预览模拟认证成功。正式登录后将根据账号状态跳转。',error:'认证已超时，请重新登录。',cancel:'已取消登录。你可以随时重试。'}[mode]
+if(mode==='ok'){
+ msg.textContent='模拟认证成功。'
+ const link=document.createElement('a')
+ link.href='console.html'+(root.dataset.theme==='dark'?'?dark':'')+'#sessions'
+ link.style.color='inherit'
+ link.textContent='进入仪表盘 →'
+ msg.append(link)
+}
 login.querySelector('span').textContent=mode==='ok'?'通过 OIDC 登录':'重新登录'
 },1000)
 }
