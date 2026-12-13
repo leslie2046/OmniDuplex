@@ -12,7 +12,7 @@ import {ClientRegistry} from "./client-tools.js?v=direct1";
 import {mergeStageObservations,pcmDurationMs,combinedWaterfall,llmPerformance,codecHandoffMs,audioReceiveRtf} from "./performance-metrics.js?v=sharedNative1";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map(), playbackAck=new Map();
-import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession,nativeAuraSession,nativeUiCapabilities} from "./backend-adapter.js?v=auraParity1";
+import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession,nativeAuraSession,nativeUiCapabilities} from "./backend-adapter.js?v=auraText1";
 let deployment=null;
 try{const r=await fetch("/native-profile.json",{cache:"no-store"});if(r.ok&&(r.headers.get("content-type")||"").includes("application/json")){const p=await r.json();if(["minicpm","nativecascade","aura"].includes(p.backend)&&p.model)deployment=p;}}catch{}
 let backendKey=deployment?.backend||(["minicpm","pipecat"].includes(preference("backend"))?preference("backend"):"aura");
@@ -409,7 +409,7 @@ function chatBindResponse(e){
  const id=eventId(e);if(!id)return;
  if(chatResponses.has(id))return;
  const v=visionAwait?.phase==="committed"?visionAwait:null;
- const textOnly=(cascade()||nativeCascade())&&$("cascadeInputMode").value==="text";
+ const textOnly=(cascade()||uiCapabilities().typedInput)&&$("cascadeInputMode").value==="text";
  const explicitInput=e.input_item_id||e.response?.metadata?.duplex_event?.input_item_id||e.response?.metadata?.duplex_event?.realtime_item_id;
  const follow=toolLoop.takeFollowup(id,explicitInput);
  const sameTextInput=textOnly&&(!explicitInput||explicitInput===textPending?.turn.id);
@@ -481,7 +481,7 @@ function captureFrame(){
  return canvas.toDataURL("image/jpeg",.7).split(",")[1];
 }
 function capture(pcm){
- if(!ready||!sessionConfigured||!canSendAudio())return;
+ if(!ready||!sessionConfigured||!canSendAudio()||(nativeAura()&&textPending))return;
  let sum=0;for(const v of pcm)sum+=(v/32768)**2;
  const rms=Math.sqrt(sum/pcm.length);$("rms").textContent=rms.toFixed(3);updateMeter(rms);
  if(ws.bufferedAmount>1024*1024){say("\nNetwork backpressure; disconnecting.\n");disconnect();return;}
@@ -812,7 +812,7 @@ async function connect(){
    if(!native()||nativeCascade()){const registered=await loadToolCatalog();if(registered?.errors?.length)throw Error("客户端工具注册失败："+registered.errors.join("；"));}else{toolCatalog=[];serverMcpTools=[];renderToolCatalog();}
    ctx=new AudioContext();
    await ctx.resume();
-   if(!(cascade()||nativeCascade())||$("cascadeInputMode").value!=="text"){
+   if(!(cascade()||uiCapabilities().typedInput)||$("cascadeInputMode").value!=="text"){
      if(!navigator.mediaDevices)throw Error("Use HTTPS or localhost for microphone access.");
      mic=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,...microphoneConstraints}});
       log("local",{type:"client.audio_processing",processing:syncAudioProcessing()});
@@ -979,8 +979,8 @@ function syncCamera(){
  const canSpeak=!videoRequired||hasVideo;
  $("cameraMount").hidden=!active&&!cameraOpening;
  $("cameraStatus").textContent=hasVideo?"已开启":active||cameraOpening?"等待画面":"未开启";
- $("inputModalities").textContent=(cascade()||nativeCascade())?($("cascadeInputMode").value==="text"?"仅文本":"音频 + 文本"):native()?(hasVideo?"音频 + 视频":"音频"):hasVideo?"音频 + 文本 + 视频":canSpeak?"音频 + 文本":"仅文本";
- $("audioInputWarning").hidden=canSpeak;
+ $("inputModalities").textContent=nativeAura()&&$("cascadeInputMode").value==="text"?"仅文本":(cascade()||nativeCascade())?($("cascadeInputMode").value==="text"?"仅文本":"音频 + 文本"):native()?(hasVideo?"音频 + 视频":"音频"):hasVideo?"音频 + 文本 + 视频":canSpeak?"音频 + 文本":"仅文本";
+ $("audioInputWarning").hidden=canSpeak||(nativeAura()&&$("cascadeInputMode").value==="text");
  $("camera").setAttribute("aria-pressed",String(active||cameraOpening));
  $("camera").title=active?"关闭摄像头":cameraOpening?"取消开启摄像头":"开启摄像头";
  $("cameraLabel").textContent=$("camera").title;
@@ -1307,9 +1307,8 @@ $("exportChat").onclick=()=>{
 };
 renderToolCatalog();
 function textBlockReason(){
- if(nativeAura())return "AURA 原生模式暂不支持独立文字轮次";
  if(native()&&!nativeCascade())return "原生 MiniCPM 会话不支持独立文字轮次";
- if(nativeCascade()&&sessionCapabilities?.supports_text_only_turn===false)return "当前服务端不支持文字轮次";
+ if(uiCapabilities().typedInput&&sessionCapabilities?.supports_text_only_turn===false)return "当前服务端不支持文字轮次";
  if(!ready||!sessionConfigured||ws?.readyState!==WebSocket.OPEN)return "连接后可发送";
  if(textPending||responsePending||playbackBusy()||visionAwait||toolLoop.busy)return "等待当前轮次结束";
  if(voicePending||(!(cascade()||nativeCascade())&&performance.now()-lastVoiceAt<800))return "等待语音结束";
@@ -1361,6 +1360,7 @@ function syncBackendControls(){
  for(const el of document.querySelectorAll("[data-native-only]"))el.hidden=!native()&&!nativeAura();
  for(const el of document.querySelectorAll("[data-cascade-only]"))el.hidden=!cascade()&&!(nativeCascade()&&el.hasAttribute("data-native-cascade-compatible"));
  for(const el of document.querySelectorAll("[data-native-cascade-only]"))el.hidden=!nativeCascade();
+ for(const el of document.querySelectorAll("[data-shared-input]"))el.hidden=!(cascade()||caps.typedInput);
  for(const el of document.querySelectorAll("[data-shared-playback]"))el.hidden=!caps.bufferedPlayback;
  for(const el of document.querySelectorAll("[data-shared-asr]"))el.hidden=!caps.sharedAsr;
  for(const el of document.querySelectorAll("[data-shared-sampling]"))el.hidden=!caps.sampling;
@@ -1396,10 +1396,10 @@ function syncBackendControls(){
  $("camera").hidden=cascade()||nativeCascade();
  for(const el of document.querySelectorAll("[data-minicpm-only]"))el.hidden=backendKey!=="minicpm";
  for(const el of document.querySelectorAll(".model-tag,.chat-model"))el.textContent=backend().label;
- $("textInput").disabled=nativeAura()||(native()&&!nativeCascade());$("textMode").disabled=nativeAura()||(native()&&!nativeCascade());
- $("textInput").placeholder=nativeAura()?"AURA 原生模式暂不支持独立文字轮次":native()&&!nativeCascade()?"MiniCPM 原生会话仅支持音频/视频输入":"输入消息，Enter 发送，Shift+Enter 换行";
+ $("textInput").disabled=native()&&!nativeCascade();$("textMode").disabled=native()&&!nativeCascade();
+ $("textInput").placeholder=native()&&!nativeCascade()?"MiniCPM 原生会话仅支持音频/视频输入":"输入消息，Enter 发送，Shift+Enter 换行";
  $("nativeCapabilities").hidden=!native()&&!nativeAura();
- $("nativeCapabilities").textContent=nativeAura()?"AURA 2 原生融合判定级联 · 需要真实摄像头画面 · 支持仅文本输出 · 客户端工具待验证":nativeCascade()?"实验性原生 Cascade · 官方 Smart Turn · Judge 按部署配置 · FC/ReAct（原生工具协议）":sessionCapabilities?`原生轮次：${sessionCapabilities.supports_model_native_turn_policy?"支持":"不支持"} · 音频周期 ${sessionCapabilities.chunk_period_ms??"?"} ms · 工具 ${sessionCapabilities.max_tools??0}`:"连接后读取服务端能力；默认原生聆听/回复，连续音频输入。";
+ $("nativeCapabilities").textContent=nativeAura()?"AURA 2 原生融合判定级联 · 语音轮次需要摄像头 · 独立文本输入及输出 · 客户端工具待验证":nativeCascade()?"实验性原生 Cascade · 官方 Smart Turn · Judge 按部署配置 · FC/ReAct（原生工具协议）":sessionCapabilities?`原生轮次：${sessionCapabilities.supports_model_native_turn_policy?"支持":"不支持"} · 音频周期 ${sessionCapabilities.chunk_period_ms??"?"} ms · 工具 ${sessionCapabilities.max_tools??0}`:"连接后读取服务端能力；默认原生聆听/回复，连续音频输入。";
 }
 function showPage(){
  const [route,section]=location.hash.slice(1).split("/");
