@@ -16,7 +16,7 @@ case "${1:-}" in
   pc config --quiet; pc pull
   pc run --rm --no-deps -T -e HF_HUB_OFFLINE=0 --entrypoint python asr -c 'from huggingface_hub import snapshot_download; snapshot_download("Qwen/Qwen3-ASR-1.7B"); snapshot_download("Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice")'
   ;;
- prepare-gateway) pc config --quiet; pc pull gateway ;;
+ prepare-gateway) pc config --quiet; pc pull gateway webui ;;
  prepare-tts) pc config --quiet; pc pull tts ;;
  start) guard; pc up -d --no-build --pull never asr tts gateway webui; pc ps ;;
  gateway-only) pc up -d --no-deps --no-build --pull never gateway webui ;;
