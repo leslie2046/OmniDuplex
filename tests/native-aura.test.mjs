@@ -106,3 +106,13 @@ test("AURA supports audio-only and native FC/ReAct with server-owned MCP",()=>{
  assert.throws(()=>nativeAuraSession({toolMode:"invalid"}));
  assert.equal(nativeAuraSession({toolMode:"react",tools:[]}).instructions,"");
 });
+
+test("TTS update changes only speech settings and requires accepted parameter echo",()=>{
+ const request=nativeTtsUpdate({speaker:"Vivian",language:"Auto",instruct:""},"tts-1");
+ assert.deepEqual(request,{type:"session.update",event_id:"tts-1",session:{extra_body:{tts_speaker:"Vivian",tts_language:"Auto",tts_instruct:""}}});
+ assert.equal(nativeTtsConfirmed({tts_parameters:request.session.extra_body},request),true);
+ assert.equal(nativeTtsConfirmed({tts_parameters:{...request.session.extra_body,tts_speaker:"Ryan"}},request),false);
+ assert.equal(nativeTtsConfirmed({},request),false);
+ assert.throws(()=>nativeTtsUpdate({speaker:"",language:"Auto",instruct:""},"tts-2"));
+ assert.throws(()=>nativeTtsUpdate({speaker:"Vivian",language:"Auto",instruct:"a".repeat(1001)},"tts-2"));
+});
