@@ -13,7 +13,7 @@ test("four native profiles dispatch to the existing shared-image lifecycle",()=>
    writeFileSync(join(root,"scripts",name+".sh"),'printf "%s|%s|%s|%s\\n" "$0" "$*" "${OMNI_PROFILE:-}" "${OMNI_MODEL:-}"\n');
   }
   const run=(...args)=>spawnSync("sh",["scripts/pipeline.sh",...args],{cwd:root,encoding:"utf8",env:{PATH:process.env.PATH}});
-  for(const profile of ["e2e","minicpmo"]){
+  for(const profile of ["e2e"]){
    const start=run(profile,"start");
    assert.equal(start.status,0);
    assert.equal(start.stdout.trim(),"scripts/unified.sh|start minicpmo|minicpmo|openbmb/MiniCPM-o-4_5");
@@ -33,6 +33,7 @@ test("four native profiles dispatch to the existing shared-image lifecycle",()=>
   assert.equal(run("build").stdout.trim(),"scripts/unified.sh|build||");
   assert.notEqual(run("unknown","start").status,0);
   assert.notEqual(run("aura_stages","start").status,0);
+  assert.notEqual(run("minicpmo","start").status,0);
  }finally{rmSync(root,{recursive:true,force:true});}
 });
 
