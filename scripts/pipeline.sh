@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 usage() {
-  echo 'Usage: sh scripts/pipeline.sh build | {cascade_judge_9b|cascade_judge_api|minicpmo|e2e|aura} {config|start|stop|ps|logs|pull|verify}' >&2
+  echo 'Usage: sh scripts/pipeline.sh build | {cascade_judge_9b|cascade_judge_api|minicpmo|e2e|aura|aura_stages} {config|start|stop|ps|logs [service]|pull [service]|verify|restart service}' >&2
   exit 2
 }
 if [ "${1:-}" = build ]; then
@@ -16,6 +16,9 @@ shift
 case "$profile" in
   cascade_judge_9b|cascade_judge_api)
     exec sh scripts/stages.sh "$profile" "$@"
+    ;;
+  aura_stages)
+    exec sh scripts/stages.sh aura "$@"
     ;;
   minicpmo|e2e|aura)
     case "$profile" in
