@@ -24,6 +24,10 @@ def validated_options(config):
     history = extra.get("aura_history_turns")
     if history is not None and (type(history) is not int or not 0 <= history <= 1000):
         raise DuplexRuntimeConfigError("Invalid aura_history_turns")
+    rounds = extra.get("aura_max_tool_rounds", 5)
+    if type(rounds) is not int or not 1 <= rounds <= 5:
+        raise DuplexRuntimeConfigError("Invalid aura_max_tool_rounds")
+    result["aura_max_tool_rounds"] = rounds
     result["aura_history_turns"] = history
     result["aura_audio_output"] = config.modalities is None or "audio" in config.modalities
     return result
