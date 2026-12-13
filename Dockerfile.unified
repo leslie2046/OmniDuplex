@@ -25,6 +25,16 @@ RUN --mount=type=bind,source=wheels,target=/tmp/omniduplex-wheels,readonly set -
         "https://github.com/vllm-project/vllm-omni/archive/${OMNI_SOURCE_COMMIT}.tar.gz"; \
     fi
 RUN uv pip install --python "$(command -v python)" "opentelemetry-sdk>=1.35,<2" "opentelemetry-exporter-otlp-proto-http>=1.35,<2"
+# MiniCPM-o Stage 2 uses the Step-Audio2 Token2Wav core. Match upstream's
+# pinned dependency (includes top-level cosyvoice2 and HyperPyYAML).
+# Keep the existing CUDA/PyTorch/vLLM stack fixed during dependency resolution.
+RUN set -eu; \
+    python -c 'from importlib.metadata import version; print("\n".join(p+"=="+version(p) for p in ("torch","torchaudio","vllm","vllm-omni","transformers","numpy")))' > /tmp/omniduplex-core-constraints.txt; \
+    uv pip install --python "$(command -v python)" --constraint /tmp/omniduplex-core-constraints.txt "step-audio2==1.0.0"; \
+    rm /tmp/omniduplex-core-constraints.txt
+# Exercise the actual Stage 2 import and YAML-referenced class, not just
+# pipeline registration. No weights, network or GPU are required here.
+RUN python -c 'from hyperpyyaml import load_hyperpyyaml; from vllm_omni.model_executor.models.step_audio2.step_audio2_token2wav import StepAudio2Token2WavCore; from cosyvoice2.flow.flow import CausalMaskedDiffWithXvec'
 COPY plugins/ /opt/omniduplex/plugins/
 ENV PYTHONPATH=/opt/omniduplex/plugins
 # Check the actual SDK-compatible HTTP client without accessing the network.
