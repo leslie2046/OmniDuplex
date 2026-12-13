@@ -12,7 +12,7 @@ import {ClientRegistry} from "./client-tools.js?v=direct1";
 import {mergeStageObservations,pcmDurationMs,combinedWaterfall,llmPerformance,codecHandoffMs,audioReceiveRtf} from "./performance-metrics.js?v=9";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map(), playbackAck=new Map();
-import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession,nativeAuraSession} from "./backend-adapter.js?v=nativeAuraSmart2";
+import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession,nativeAuraSession,nativeUiCapabilities} from "./backend-adapter.js?v=sharedNative1";
 let deployment=null;
 try{const r=await fetch("/native-profile.json",{cache:"no-store"});if(r.ok&&(r.headers.get("content-type")||"").includes("application/json")){const p=await r.json();if(["minicpm","nativecascade","aura"].includes(p.backend)&&p.model)deployment=p;}}catch{}
 let backendKey=deployment?.backend||(["minicpm","pipecat"].includes(preference("backend"))?preference("backend"):"aura");
@@ -20,13 +20,19 @@ const nativeCascade=()=>backendKey==="nativecascade";
 const nativeAura=()=>backendKey==="aura"&&deployment?.nativeRuntime===true;
 const nativeApiLlm=()=>nativeCascade()&&deployment?.llmBackend==="api";
 const nativeSamplingDefaults={nativeTemperature:"0.7",nativeMaxTokens:"1024",nativeTopP:"0.8",nativeTopK:"20",nativeMinP:"0",nativePresencePenalty:"1.5",nativeRepetitionPenalty:"1",nativeHistoryTurns:""};
-const nativePromptDefault=()=>backendKey==="minicpm"?"Streaming Omni Conversation.":"你是一个自然、简洁的中文语音助手。";
+const nativePromptDefault=()=>backendKey==="minicpm"?"Streaming Omni Conversation.":nativeAura()?$("prompt").defaultValue:"你是一个自然、简洁的中文语音助手。";
+const nativePromptKey=()=>backendKey==="minicpm"?"e2ePrompt":nativeAura()?"auraNativePrompt":"nativePrompt";
+const savedNativePrompt=()=>preference(nativePromptKey())??(nativeAura()?preference("prompt"):null)??nativePromptDefault();
+const samplingKey=id=>nativeAura()?"aura."+id:id;
+const samplingDefault=id=>nativeAura()&&["nativeTemperature","nativeMaxTokens"].includes(id)?"":nativeSamplingDefaults[id];
 const settingsDefaults=new Map([...document.querySelectorAll("#settingsPage input[id],#settingsPage select[id],#settingsPage textarea[id]")].map(e=>[e.id,e.type==="checkbox"?e.defaultChecked:e.value]));
 
 if(deployment){backends[backendKey]={...backends[backendKey],model:deployment.model};}
 const cascade=()=>backendKey==="pipecat";
 const native=()=>backendKey==="minicpm"||nativeCascade();
-const bufferedPlayback=()=>cascade()||nativeCascade();
+const uiCapabilities=()=>nativeUiCapabilities(backendKey,deployment);
+const nativeMetrics=()=>uiCapabilities().stageMetrics;
+const bufferedPlayback=()=>uiCapabilities().bufferedPlayback;
 const backend=()=>backends[backendKey];
 let heartbeat=null,nativeRefAudio=null,nativeVoiceLoad=0;
 const nativeClock=new NativeLatencyClock();
@@ -94,7 +100,7 @@ function sessionPrompt(){
    toolsEnabled:toolCatalog.length>0,
  });
  return buildSessionPrompt({
-   instructions:$("prompt").value,
+   instructions:nativeAura()?$("nativePrompt").value:$("prompt").value,
    lengthPreference:generationLengthPrompt($("thinkerLength").value),
    toolsEnabled:toolCatalog.length>0,
    visionMode:visionEnabled()?$("visionMode").value:null,
@@ -237,17 +243,17 @@ function chatNewTurn(e={},visual=false,receivedAt=performance.now(),{assistantOn
  timingDetails.append(chatNode("summary","","阶段耗时"));
  const timingBody=chatNode("div","cascade-timing-body");
  timingDetails.append(timingBody);
- if(cascade()||nativeCascade()){
+ if(cascade()||nativeMetrics()){
    const tl=chatNode("span","","E2E-TTFT ");tl.append(e2eText);
    const al=chatNode("span","","E2E-TTFA ");al.append(e2eAudio);
    latency.append(tl,al);
    latency.title="TTFT/TTFA：收到 ASR 完成事件到首文本/首音频；E2E 为服务端 VAD 估算发声结束到首包，网络差异未校准。";
  }
- if(nativeCascade()){timingDetails.querySelector("summary").textContent="性能详情";latency.title="TTFT/TTFA：ASR 完成到首包；E2E：客户端估算最后发声到首包（≈），缺失时不估算。";}
+ if(nativeMetrics()){timingDetails.querySelector("summary").textContent="性能详情";latency.title="TTFT/TTFA：ASR 完成到首包；E2E：客户端估算最后发声到首包（≈），缺失时不估算。";}
  group.append(user,answer,note,latency);
  if(bufferedPlayback())group.append(timingDetails);$("conversation").append(group);
  if(visual)group.hidden=true;
- const turn={group,userText,answer,assistantText,state,note,id,response:null,asr:"",hasAsr:visual,visual,finished:false,channel:null,tools:[],latency:{firstText,firstAudio,e2eText,e2eAudio,timingBody,nativeCascade:nativeCascade(),judge:deployment?.judge,cascade:cascade(),stages:{},speechEndAt:null,playAt:null,startedAt:visual?receivedAt:null,source:null,textAt:null,audioAt:null}};
+ const turn={group,userText,answer,assistantText,state,note,id,response:null,asr:"",hasAsr:visual,visual,finished:false,channel:null,tools:[],latency:{firstText,firstAudio,e2eText,e2eAudio,timingBody,nativeMetrics:nativeMetrics(),aura:nativeAura(),judge:nativeAura()?false:deployment?.judge,cascade:cascade(),stages:{},speechEndAt:null,playAt:null,startedAt:visual?receivedAt:null,source:null,textAt:null,audioAt:null}};
  chatTurns.push(turn);updateTurnCount();if(id)chatInputs.set(id,turn);chatActive=turn;renderTurnLatency(turn);chatScroll();return turn;
 }
 function metricRow(text,help){
@@ -312,14 +318,14 @@ function renderTurnLatency(turn){
  const format=at=>startedAt!==null&&at!==null&&at>=startedAt?(turn.latency.source==="rms"?"≈":"")+Math.round(at-startedAt)+" ms":"—";
  firstText.textContent=format(textAt);
  firstAudio.textContent=format(audioAt);
- if(turn.latency.nativeCascade){
+ if(turn.latency.nativeMetrics){
    const l=turn.latency;
    const ms=v=>Number.isFinite(v)?Math.round(v)+" ms":"—";
    const fromEnd=at=>{const v=elapsed(turn.typed?l.startedAt:l.speechEndAt,at);return v===null?"—":(turn.typed?"":"≈")+ms(v);};
    l.e2eText.textContent=fromEnd(textAt);l.e2eAudio.textContent=fromEnd(audioAt);
    const endpoint=elapsed(l.speechEndAt,l.endpointAt);
    const receiveRtf=audioReceiveRtf(l);
-   const names=l.judge===false?["ASR","LLM","TTS Talker","Code2Wav"]:["ASR","Response Judge","LLM","TTS Talker","Code2Wav"];
+   const names=l.judge===false?["ASR",l.aura?"AURA · LLM":"LLM","TTS Talker","Code2Wav"]:["ASR","Response Judge","LLM","TTS Talker","Code2Wav"];
    const snapshots=l.nativeStageMetrics||new Map();
    const rawOpen=l.timingBody.querySelector(".wf-raw")?.open??false;
    const rawDetails=chatNode("details","wf-raw");rawDetails.open=rawOpen;
@@ -334,6 +340,8 @@ function renderTurnLatency(turn){
      pair("ASR 后首播",format(l.playAt),"预计首播"),
      pair("Audio Receive RTF",receiveRtf===null?"—":receiveRtf.toFixed(3),"（末音频包接收时刻 − 首音频包接收时刻）/ 已接收 PCM 总时长；仅完整响应且至少两个有效音频包，无量纲，不含首包等待，非模型推理 RTF")
    );
+   const quality=[...(l.playbackStats?.values()||[])];
+   if(quality.length){const first=quality.find(s=>Number.isFinite(s.initial_buffer_ms));summary.append(pair("首播缓冲",ms(first?.initial_buffer_ms)),pair("首播缓冲等待",ms(first?.initial_wait_ms)),pair("播放欠载",String(quality.reduce((n,s)=>n+(s.underrun_count||0),0))+" 次"),pair("欠载时长",ms(quality.reduce((n,s)=>n+(s.underrun_ms||0),0))));}
    rawBody.append(summary);
    for(const [response,metrics] of snapshots){
      if(snapshots.size>1)rawBody.append(chatNode("div","wf-raw-response","响应 "+([...snapshots.keys()].indexOf(response)+1)));
@@ -407,11 +415,11 @@ function chatBindResponse(e){
  const typed=textPending&&(!textPending.response||sameTextInput)?textPending:null;
  const nativeInput=nativeCascade()&&!textOnly&&!follow&&!typed&&!v?(explicitInput||(nativeCommitted.length===1?nativeCommitted[0]:null)):null;
  if(nativeInput){const i=nativeCommitted.indexOf(nativeInput);if(i>=0)nativeCommitted.splice(i,1);}
- const matchedTurn=follow||((cascade()||nativeCascade())&&explicitInput?chatInputs.get(explicitInput):null)||typed?.turn||v?.turn||(nativeInput?chatNewTurn({item_id:nativeInput}):null)||chatTurns.find(t=>!t.response&&!t.finished);
+ const matchedTurn=follow||((cascade()||nativeMetrics())&&explicitInput?chatInputs.get(explicitInput):null)||typed?.turn||v?.turn||(nativeInput?chatNewTurn({item_id:nativeInput}):null)||chatTurns.find(t=>!t.response&&!t.finished);
  const turn=matchedTurn||chatNewTurn({},false,undefined,{assistantOnly:textOnly});
  if(!follow)toolLoop.newTurn(turn);
  if(v){v.phase="response";v.responseId=id;visionResponses.set(id,v);}
- if(nativeCascade()){bindNativeEndpoint(turn,nativeInput);renderTurnLatency(turn);}
+ if(nativeMetrics()){bindNativeEndpoint(turn,nativeInput||explicitInput||turn.id);renderTurnLatency(turn);}
  else if(native()){const end=nativeClock.take(performance.now());if(end){turn.latency.startedAt=end.at;turn.latency.source=end.source;}renderTurnLatency(turn);}
  turn.response=id;chatResponses.set(id,turn);if((typed&&!follow)||(follow&&textPending?.turn===follow)){textPending.response=id;const typed=textPending;clearTimeout(typed.timer);typed.timer=setTimeout(()=>failText("文字回复超时，请重新连接"),120000);}
 }
@@ -426,7 +434,7 @@ function chatASR(e,receivedAt){
  if(typeof text!=="string")return;
  if(turn.visual){if(!text.trim())return;turn.visual=false;turn.latency.startedAt=null;turn.group.hidden=false;turn.userText.parentElement.querySelector(".chat-author").textContent="你 · ASR";const v=visionResponses.get(turn.response)||visionAwait;if(v)v.contested=true;renderTurnLatency(turn);}
  const final=/completed|done|final/.test(e.type||"")||e.is_final===true||e.type==="asr.transcript";
- if(final&&nativeCascade()&&turn.latency.startedAt===null&&text.trim()){turn.latency.startedAt=receivedAt;turn.latency.source="asr";bindNativeEndpoint(turn,id);const i=nativeCommitted.indexOf(id);if(i>=0)nativeCommitted.splice(i,1);renderTurnLatency(turn);}
+ if(final&&nativeMetrics()&&turn.latency.startedAt===null&&text.trim()){turn.latency.startedAt=receivedAt;turn.latency.source="asr";bindNativeEndpoint(turn,id);const i=nativeCommitted.indexOf(id);if(i>=0)nativeCommitted.splice(i,1);renderTurnLatency(turn);}
  if(final&&!native()&&turn.latency.startedAt===null){
    turn.latency.startedAt=receivedAt;
    if(turn.latency.cascade&&e.cascade_timing){
@@ -456,7 +464,7 @@ function chatListen(e){
 function chatFinish(id,interrupted=false){
  const turn=chatResponses.get(id);if(!turn)return;
  turn.finished=true;
- if(interrupted&&turn.latency.nativeCascade){turn.latency.completedAudio=false;renderTurnLatency(turn);}
+ if(interrupted&&turn.latency.nativeMetrics){turn.latency.completedAudio=false;renderTurnLatency(turn);}
  if(interrupted){if(turn.assistantText.textContent){turn.state.textContent="已打断";}else if(!turn.note.hidden){return;}else{turn.note.textContent="回复已打断";turn.note.hidden=false;}}
  else if(!turn.assistantText.textContent&&turn.note.hidden){turn.note.textContent="未生成文本回复";turn.note.hidden=false;}
  chatScroll();
@@ -479,7 +487,7 @@ function capture(pcm){
  const now=performance.now();
  // Delay visual and typed requests while mic activity may still be in transit.
  if(rms>=.008)lastVoiceAt=now;
- if(native())nativeClock.observe(rms,now);
+ if(native()||nativeAura())nativeClock.observe(rms,now);
  if(sources.size)lastPlaybackAt=now;
  pending.push(pcm);
  if(pending.length>=10){flushAudio();visionTick(now);}
@@ -530,9 +538,9 @@ function playAudio(e){
    const ms=(playback.get(id)||0)+buf.duration*1000;
    playback.set(id,ms);
    recordPlayedAudio(id,ms);
-   const cursor=nativeCascade()?completedPlaybackCursor(e,ms,playbackAck.get(id)||0):Math.round(ms);
+   const cursor=nativeMetrics()?completedPlaybackCursor(e,ms,playbackAck.get(id)||0):Math.round(ms);
    playbackAck.set(id,cursor);
-   send({type:"playback.ack",response_id:id,item_id:e.item_id,played_ms:cursor,committed_ms:cursor},nativeCascade());
+   send({type:"playback.ack",response_id:id,item_id:e.item_id,played_ms:cursor,committed_ms:cursor},nativeMetrics());
    releaseOutputGain(id);
  };
  if(bufferedPlayback()){
@@ -548,7 +556,7 @@ function playAudio(e){
 function receive(e){
  const receivedAt=performance.now();
  log("in",e);const t=e.type||"";
- if(nativeCascade()){
+ if(nativeMetrics()){
    const id=eventId(e),turn=chatResponses.get(id);
    const metrics=e.response?.metadata?.vllm_omni?.stage_metrics??e.metadata?.vllm_omni?.stage_metrics??e.vllm_omni?.stage_metrics;
    if(turn&&!retired.has(id)&&metrics&&typeof metrics==="object"&&!Array.isArray(metrics)){
@@ -566,7 +574,7 @@ function receive(e){
    }
    return;
  }
- if(native()&&t==="input_audio_buffer.speech_stopped"){if(nativeCascade())rememberNativeEndpoint(e,receivedAt);else nativeClock.serverEnd(receivedAt);voicePending=false;return;}
+ if((native()||nativeAura())&&t==="input_audio_buffer.speech_stopped"){if(nativeMetrics())rememberNativeEndpoint(e,receivedAt);else nativeClock.serverEnd(receivedAt);voicePending=false;return;}
  if((native()||cascade())&&t==="error"&&!sessionConfigured){say(e.error?.message||"会话配置失败");void disconnect();return;}
  if((t==="session.created"||t==="session.updated")&&e.session?.capabilities){
    sessionCapabilities=e.session.capabilities;
@@ -686,7 +694,7 @@ function receive(e){
    if(v)v.responded=true;
    lastPlaybackAt=receivedAt;
    const audio=e.delta||e.audio;
-   if(turn?.latency.nativeCascade){
+   if(turn?.latency.nativeMetrics){
      const l=turn.latency;
      if(pcmDurationMs(audio,e.sample_rate_hz??24000)===null)return;
      if(typeof e.event_id==="string"&&e.event_id){const seen=l.audioEventIds??=new Set();if(seen.has(e.event_id))return;seen.add(e.event_id);}
@@ -700,7 +708,7 @@ function receive(e){
  }
  if(t==="response.done"){
    const id=eventId(e);
-   const turn=chatResponses.get(id);if(turn?.latency.nativeCascade){turn.latency.completedAudio=e.response?.status==="completed";renderTurnLatency(turn);}
+   const turn=chatResponses.get(id);if(turn?.latency.nativeMetrics){turn.latency.completedAudio=e.response?.status==="completed";renderTurnLatency(turn);}
    if(!toolLoop.busy)chatFinish(id);
    responseAudio.finish(id);
    if(e.response?.status==="failed")duckPlayback();
@@ -708,7 +716,7 @@ function receive(e){
    if(id===responseId){responsePending=false;if(!playbackBusy())setPhase(toolLoop.busy?"thinking":"listening");}
  }
 }
-function recordPlayedAudio(id,ms){const turn=chatResponses.get(id);if(turn?.latency.nativeCascade){(turn.latency.playedByResponse??=new Map()).set(id,ms);renderTurnLatency(turn);}}
+function recordPlayedAudio(id,ms){const turn=chatResponses.get(id);if(turn?.latency.nativeMetrics){(turn.latency.playedByResponse??=new Map()).set(id,ms);renderTurnLatency(turn);}}
 function stopLocal(ids){
  jitter.discard(ids);
  const now=ctx?.currentTime||0;
@@ -732,7 +740,7 @@ function stopLocal(ids){
    recordPlayedAudio(id,ms);
    const cursor=Math.max(playbackAck.get(id)||0,Math.round(ms));
    playbackAck.set(id,cursor);
-   send({type:"playback.ack",response_id:id,item_id:p.item,played_ms:cursor,committed_ms:cursor},nativeCascade());
+   send({type:"playback.ack",response_id:id,item_id:p.item,played_ms:cursor,committed_ms:cursor},nativeMetrics());
  }
  for(const [id,gain] of outputGains){
    if(!ids||ids.has(id)){gain.disconnect();outputGains.delete(id);}
@@ -764,6 +772,7 @@ async function connect(){
    return;
  }
  const nativeTurn=readNativeTurnSettings();
+ if(nativeAura()){const invalid=["nativeTemperature","nativeMaxTokens"].find(id=>!$(id).validity.valid);if(invalid){openInvalidSetting("llm",invalid,"请检查生成参数。");return;}}
  if(nativeCascade()||nativeAura()){
    const fields=nativeTurn.turnDetection==="server_vad"?["nativeVadThreshold","nativeVadPrefix","nativeVadSilence","nativeVadMinSpeech"]:nativeTurn.eagerness==="custom"?["nativeSmartCandidate","nativeSmartMax","nativeSmartThreshold"]:[];
    const invalid=fields.find(id=>!$(id).validity.valid);
@@ -831,7 +840,7 @@ async function connect(){
      if(nativeCascade()){try{send({type:"session.update",event_id:sessionUpdateId,session:readNativeCascadeSession()});}catch(err){say(err.message);void disconnect();}return;}
      if(native()){send({type:"session.update",event_id:sessionUpdateId,session:nativeSession({language:$("nativeLanguage").value,instructions:$("nativePrompt").value,refAudio:nativeRefAudio})});return;}
      const instructions=sessionPrompt();
-     if(nativeAura()){try{send({type:"session.update",event_id:sessionUpdateId,session:nativeAuraSession({model:backend().model,instructions,speaker:$("speaker").value,language:$("language").value,instruct:$("ttsInstruct").value.trim(),temperature:Number($("thinkerTemperature").value),maxTokens:Number($("thinkerMaxTokens").value),tools:toolCatalog,toolTimeout:activeToolTimeout,turnMode:nativeTurn.turnDetection==="server_vad"?"server_vad":nativeTurn.eagerness,serverVad:nativeTurn.serverVad,smartTurn:nativeTurn.smartTurn})});}catch(err){say(err.message);void disconnect();}return;}
+     if(nativeAura()){try{send({type:"session.update",event_id:sessionUpdateId,session:nativeAuraSession({model:backend().model,instructions,speaker:$("speaker").value,language:$("language").value,instruct:$("ttsInstruct").value.trim(),temperature:$("nativeTemperature").value===""?null:$("nativeTemperature").valueAsNumber,maxTokens:$("nativeMaxTokens").value===""?null:$("nativeMaxTokens").valueAsNumber,tools:toolCatalog,toolTimeout:activeToolTimeout,turnMode:nativeTurn.turnDetection==="server_vad"?"server_vad":nativeTurn.eagerness,serverVad:nativeTurn.serverVad,smartTurn:nativeTurn.smartTurn})});}catch(err){say(err.message);void disconnect();}return;}
      if(cascade()){let sampling;try{sampling={...cascadeSamplingSettings(),cascade_judge_config:judgeSettings(),...contextSettings(),...(activeToolTimeout!==null?{cascade_tool_timeout_s:activeToolTimeout}:{})};}catch(err){say(err.message);disconnect();return;}send({type:"session.update",event_id:sessionUpdateId,session:{model:backend().model,instructions,modalities:$("outputMode").value==="text"?["text"]:["audio","text"],tools:toolCatalog,extra_body:{...sampling,cascade_llm_model:$("cascadeLlm").value.trim(),cascade_llm_base_url:$("cascadeLlmBaseUrl").value.trim(),cascade_llm_api_key:$("cascadeLlmApiKey").value.trim(),smart_turn_enabled:$("cascadeSmart").checked,response_judge_enabled:$("cascadeJudge").checked,interruption_mode:$("cascadeInterruption").value,tts_speaker:$("speaker").value,tts_language:$("language").value,tts_instruct:$("ttsInstruct").value.trim()}}});return;}
      send({type:"session.update",event_id:sessionUpdateId,session:{
        model:backend().model,
@@ -1343,28 +1352,36 @@ const pages={
 const settingsPanes=[...document.querySelectorAll("[data-settings-pane]")];
 
 function syncBackendControls(){
+ const caps=uiCapabilities();
  const active=Boolean(ws)||$("connect").disabled;
  for(const button of document.querySelectorAll("[data-reset-settings]"))button.disabled=active;
  const onlyAudio=Array.from($("outputMode").options).find(o=>o.value==="audio-only");if(onlyAudio){onlyAudio.disabled=!nativeCascade();if(!nativeCascade()&&$("outputMode").value==="audio-only")$("outputMode").value="audio";}
  $("backendSelect").disabled=active||Boolean(deployment);$("nativeLanguage").disabled=active;$("nativePrompt").disabled=active;$("cascadePrompt").disabled=active;$("nativeVoiceFile").disabled=active;$("nativeVoiceReset").disabled=active;
  for(const el of document.querySelectorAll("[data-aura-only]"))el.hidden=native()&&!(nativeCascade()&&(el.dataset.settingsLink==="tools"||el.dataset.settingsPane==="tools"||el.closest('[data-settings-pane="tools"]')||el.hasAttribute("data-native-cascade-compatible")));
- for(const el of document.querySelectorAll("[data-native-only]"))el.hidden=!native();
- for(const el of document.querySelectorAll("[data-cascade-only]"))el.hidden=!cascade()&&!(nativeCascade()&&el.hasAttribute("data-native-cascade-compatible"));
+ for(const el of document.querySelectorAll("[data-native-only]"))el.hidden=!native()&&!nativeAura();
+ for(const el of document.querySelectorAll("[data-cascade-only]"))el.hidden=!cascade()&&!(caps.bufferedPlayback&&el.hasAttribute("data-native-cascade-compatible"));
  for(const el of document.querySelectorAll("[data-native-cascade-only]"))el.hidden=!nativeCascade();
- for(const el of document.querySelectorAll("[data-native-local-llm]"))el.hidden=nativeApiLlm();
+ for(const el of document.querySelectorAll("[data-shared-asr]"))el.hidden=!caps.sharedAsr;
+ for(const el of document.querySelectorAll("[data-shared-sampling]"))el.hidden=!caps.sampling;
+ for(const el of document.querySelectorAll("[data-extra-sampling]"))el.hidden=!caps.extraSampling;
+ for(const el of document.querySelectorAll("[data-native-local-llm]"))el.hidden=!caps.localSampling;
+ $("auraSamplingHelp").hidden=!caps.fusedJudge;
  $("nativeApiSamplingHelp").hidden=!nativeApiLlm();
  const serverVad=$("nativeTurnDetection").value==="server_vad";
  $("nativeSemanticRow").hidden=serverVad;
  $("nativeSmartTurnRows").hidden=serverVad||$("nativeEagerness").value!=="custom";
  $("nativeServerVadRows").hidden=!serverVad;
- for(const id of ["nativeOverlap","nativeEagerness","nativeTurnDetection","nativeVadThreshold","nativeVadPrefix","nativeVadSilence","nativeVadMinSpeech","nativeSmartCandidate","nativeSmartMax","nativeSmartThreshold"])$(id).disabled=active;
- for(const el of document.querySelectorAll("[data-tool-mode]"))el.hidden=!(cascade()||nativeCascade());
+ for(const id of ["nativeOverlap","nativeEagerness","nativeTurnDetection","nativeVadThreshold","nativeVadPrefix","nativeVadSilence","nativeVadMinSpeech","nativeSmartCandidate","nativeSmartMax","nativeSmartThreshold",...Object.keys(nativeSamplingDefaults)])$(id).disabled=active;
+ for(const el of document.querySelectorAll("[data-tool-mode]"))el.hidden=!caps.toolMode;
  $("toolModeHelp").textContent=nativeCascade()?"ReAct：根据工具结果逐步决策；FC：直接按模型工具调用执行。两者均支持多轮与并发，使用原生 function_call 事件，不向 TTS 发送控制文本。":"Pipecat ReAct：Action / Observation；FC：原生工具调用。两者均支持多轮与并发。";
  for(const el of document.querySelectorAll("[data-cascade-unsupported]"))el.hidden=cascade()||native();
  $("legacyTurnSettings").hidden=cascade()||native()||nativeAura();
- $("nativeTurnSettings").hidden=!(nativeCascade()||nativeAura());
- $("nativeOverlapRow").hidden=nativeAura();
- $("nativeOverlapHelp").hidden=nativeAura();
+ $("legacyAsrSettings").hidden=cascade()||native()||caps.sharedAsr;
+ $("legacyGenerationSettings").hidden=cascade()||native()||caps.sampling;
+ $("legacyContextSettings").hidden=cascade()||native()||caps.sharedPrompt;
+ $("nativeTurnSettings").hidden=!caps.turnBased;
+ $("nativeOverlapRow").hidden=!caps.overlapSelection;
+ $("nativeOverlapHelp").hidden=!caps.overlapSelection;
  for(const id of ["cascadeLlm","cascadeLlmBaseUrl","cascadeLlmApiKey","cascadeSmart","cascadeJudge","cascadeInterruption","cascadeInputMode"])$(id).disabled=active;
  syncCascadeSampling(active);
  for(const id of ["cascadeToolMode","cascadeContextBudget","cascadeHistoryTurns","cascadeOutputReserve","judgeModel","judgeUrl","judgeKey","judgeTemp","judgeTopP","judgeTokens","judgeTimeout","judgeContext","judgePolicy","judgeThinking","judgePrompt"])$(id).disabled=active;
@@ -1430,10 +1447,10 @@ for(const id of ["nativeOverlap","nativeEagerness","nativeTurnDetection","native
  el.onchange=()=>{if(el.validity.valid)preference(id,el.value);syncControls();};
 }
 $("nativeLanguage").value=["auto","zh","en"].includes(preference("nativeLanguage"))?preference("nativeLanguage"):"auto";
-$("nativePrompt").value=preference(backendKey==="minicpm"?"e2ePrompt":"nativePrompt")||nativePromptDefault();
+$("nativePrompt").value=savedNativePrompt();
 $("nativeLanguage").onchange=()=>preference("nativeLanguage",$("nativeLanguage").value);
-$("nativePrompt").onchange=()=>preference(backendKey==="minicpm"?"e2ePrompt":"nativePrompt",$("nativePrompt").value);
-for(const id of Object.keys(nativeSamplingDefaults)){const e=$(id);e.value=preference(id)??nativeSamplingDefaults[id];e.onchange=()=>preference(id,e.value);}
+$("nativePrompt").onchange=()=>preference(nativePromptKey(),$("nativePrompt").value);
+for(const id of Object.keys(nativeSamplingDefaults)){const e=$(id);e.value=preference(samplingKey(id))??samplingDefault(id);e.onchange=()=>preference(samplingKey(id),e.value);}
 $("nativeVoiceFile").onchange=async()=>{
  const generation=++nativeVoiceLoad,file=$("nativeVoiceFile").files[0];
  nativeRefAudio=null;$("nativeVoicePreview").removeAttribute("src");
@@ -1448,7 +1465,7 @@ $("nativeVoiceFile").onchange=async()=>{
  }catch(err){if(generation!==nativeVoiceLoad)return;$("nativeVoiceFile").value="";$("nativeVoiceStatus").textContent=err.message;}
 };
 $("nativeVoiceReset").onclick=()=>{++nativeVoiceLoad;nativeRefAudio=null;$("nativeVoiceFile").value="";$("nativeVoicePreview").removeAttribute("src");$("nativeVoiceStatus").textContent="模型默认音色";};
-$("backendSelect").onchange=()=>{if(ws||$("connect").disabled){$("backendSelect").value=backendKey;return;}backendKey=$("backendSelect").value;$("nativePrompt").value=preference(backendKey==="minicpm"?"e2ePrompt":"nativePrompt")||nativePromptDefault();preference("backend",backendKey);syncCamera();syncControls();showPage();};
+$("backendSelect").onchange=()=>{if(ws||$("connect").disabled){$("backendSelect").value=backendKey;return;}backendKey=$("backendSelect").value;$("nativePrompt").value=savedNativePrompt();preference("backend",backendKey);syncCamera();syncControls();showPage();};
 for(const id of ["playbackInitial","playbackRebuffer","playbackMaxWait","playbackAdaptive"]){const e=$(id),v=preference(id);if(e.type==="checkbox"){if(v!==null)e.checked=v==="true";}else if([...e.options].some(o=>o.value===v))e.value=v;e.onchange=()=>preference(id,e.type==="checkbox"?String(e.checked):e.value);}
 for(const id of ["functionConfig","mcpConfig"])settingsDefaults.set(id,$(id).value);
 settingsDefaults.set("functionEnabled",true);
@@ -1456,7 +1473,7 @@ settingsDefaults.set("mcpEnabled",false);
 settingsDefaults.set("visionInterval","2000");
 settingsDefaults.set("visionCooldown","3000");
 settingsDefaults.set("cascadePrompt",DEFAULT_CASCADE_PROMPT);
-for(const [id,value] of Object.entries(nativeSamplingDefaults))settingsDefaults.set(id,value);
+for(const id of Object.keys(nativeSamplingDefaults))settingsDefaults.set(id,samplingDefault(id));
 function resetSettingsPane(pane){
  if(ws||$("connect").disabled)return;
  if(!confirm("恢复本页默认参数？"))return;
@@ -1465,7 +1482,7 @@ function resetSettingsPane(pane){
    if(!settingsDefaults.has(e.id))continue;
    const v=e.id==="nativePrompt"?nativePromptDefault():settingsDefaults.get(e.id);
    if(e.type==="checkbox")e.checked=v;else e.value=v;
-   preference(e.id,String(v));
+   preference(e.id==="nativePrompt"?nativePromptKey():Object.hasOwn(nativeSamplingDefaults,e.id)?samplingKey(e.id):e.id,String(v));
  }
  for(const e of controls){
    if(e.id==="ttsStyle")continue;
