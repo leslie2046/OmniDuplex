@@ -48,10 +48,10 @@ test("shared native UI exposes common controls and preserves model boundaries",(
  const api=nativeUiCapabilities("nativecascade",{llmBackend:"api"});
  const e2e=nativeUiCapabilities("minicpm",{});
  const legacy=nativeUiCapabilities("aura",{});
- for(const k of ["turnBased","sharedAsr","sharedPrompt","bufferedPlayback","stageMetrics","sampling","extraSampling","localSampling","overlapSelection","historyLimit","outputSelection"]){
+ for(const k of ["turnBased","sharedAsr","sharedPrompt","bufferedPlayback","stageMetrics","sampling","extraSampling","localSampling","overlapSelection","historyLimit","outputSelection","typedInput"]){
    assert.equal(aura[k],true,k);assert.equal(local[k],true,k);if(k!=="localSampling")assert.equal(api[k],true,k);
  }
- for(const k of ["serverMcp","toolMode","typedInput"]){
+ for(const k of ["serverMcp","toolMode"]){
    assert.equal(aura[k],false,k);assert.equal(local[k],true,k);
  }
  assert.equal(api.localSampling,false);
