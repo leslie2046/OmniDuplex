@@ -49,7 +49,24 @@ export function nativeCascadeSession({model=backends.nativecascade.model,instruc
 }
 
 /** Upstream AURA_2 in the unified image: no legacy fork-only interruption fields. */
-export function nativeAuraSession({model=backends.aura.model,instructions="",speaker="Vivian",language="Chinese",instruct="",temperature=0.3,maxTokens=1025,tools=[],toolTimeout=null,turnMode="auto",serverVad={},smartTurn={}}={}){
+export function nativeAuraSession({model=backends.aura.model,instructions="",speaker="Vivian",language="Chinese",instruct="",temperature=null,maxTokens=null,tools=[],toolTimeout=null,turnMode="auto",serverVad={},smartTurn={}}={}){
  const policy=nativeTurnPolicy("barge_in_on_speech",turnMode==="server_vad"?"auto":turnMode,turnMode==="server_vad"?"server_vad":"semantic_vad",serverVad,smartTurn);
- return {model,instructions,modalities:["text","audio"],tools,temperature,max_response_output_tokens:maxTokens,input_audio_format:"pcm16",output_audio_format:"pcm16",sample_rate_hz:16000,audio:{input:{sample_rate_hz:16000},output:{sample_rate_hz:24000}},...policy,playback_commit_policy:"ack_only",extra_body:{auto_response:false,tts_task_type:"CustomVoice",tts_speaker:speaker,tts_language:language,tts_instruct:instruct,...(toolTimeout!==null?{tool_result_timeout_s:toolTimeout}:{})}};
+ if(temperature!==null&&(!Number.isFinite(temperature)||temperature<0||temperature>2))throw Error("Invalid temperature");
+ if(maxTokens!==null&&(!Number.isInteger(maxTokens)||maxTokens<1))throw Error("Invalid max_tokens");
+ return {model,instructions,modalities:["text","audio"],tools,...(temperature!==null?{temperature}:{}),...(maxTokens!==null?{max_response_output_tokens:maxTokens}:{}),input_audio_format:"pcm16",output_audio_format:"pcm16",sample_rate_hz:16000,audio:{input:{sample_rate_hz:16000},output:{sample_rate_hz:24000}},...policy,playback_commit_policy:"ack_only",extra_body:{auto_response:false,tts_task_type:"CustomVoice",tts_speaker:speaker,tts_language:language,tts_instruct:instruct,...(toolTimeout!==null?{tool_result_timeout_s:toolTimeout}:{})}};
+}
+
+/** UI surface supported by our deployed adapters, not a claim of model training capability.
+ * Keep transport/session differences inside adapters rather than duplicate settings.
+ */
+export function nativeUiCapabilities(key,deployment=null){
+ const aura=key==="aura"&&deployment?.nativeRuntime===true;
+ const cascade=key==="nativecascade";
+ const api=cascade&&deployment?.llmBackend==="api";
+ const turnBased=aura||cascade;
+ return {turnBased,sharedAsr:turnBased,sharedPrompt:turnBased||key==="minicpm",
+  bufferedPlayback:turnBased||key==="pipecat",stageMetrics:turnBased,
+  sampling:turnBased,extraSampling:cascade,localSampling:cascade&&!api,
+  overlapSelection:cascade,historyLimit:cascade,serverMcp:cascade,toolMode:cascade||key==="pipecat",
+  typedInput:cascade,outputSelection:cascade,requiresVideo:aura,fusedJudge:aura};
 }
