@@ -31,9 +31,13 @@ If starting with a fresh cache, download the three models first. The existing
 `HF_HUB_OFFLINE=0` only if an online model download is intended.
 
 The new `deploy/native/aura.yaml` is adapted from the pinned upstream
-`aura_omni_v2.yaml`, with conservative single L20 budgets (0.14/0.55/0.12/0.12),
-16K Thinker context, eager execution, one session and disabled Thinker hybrid
-prefix reuse. These are starting values, not qualified memory measurements.
+`aura_omni_v2.yaml`, with experimental single-L20 budgets: ASR 0.14,
+Thinker 0.55, Talker fixed 1 GiB KV cache (max_num_seqs=1 and
+max_num_batched_tokens=512, matching native Cascade), and Code2Wav 0.12.
+The fixed Talker cache addresses the observed zero-cache startup failure
+under the previous 0.12 profiling budget. Thinker retains 16K context, eager
+execution, one session and disabled hybrid prefix reuse. These are starting
+values, not qualified memory measurements; verify all four stages on GPU.
 The same native WebUI reads `deploy/native/aura.json` via Nginx.
 
 ## Independent Stage deployment
