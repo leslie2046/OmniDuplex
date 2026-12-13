@@ -10,6 +10,7 @@ groups['系统设置']=['settings','limits','retention']
 groups['通用状态']=['empty','loading','retry','forbidden','missing','failure','expired','maintenance']
 Object.assign(overlays,{"key-details":"密钥权限与工具","one-time":"密钥一次性展示","edit-app":"编辑应用","delete-app":"删除应用","tool-result":"工具返回结果","tool-error":"参数校验失败","manual-model":"手动添加模型","provider-balance":"余额查询","import-selection":"批量选择模型","in-use":"模型引用保护","capabilities":"模型能力测试","retention-warning":"缩短保留期限","session-params":"调试参数","function":"注册客户端 Function","tool-calls":"双端工具调用","events":"Realtime 事件","metrics":"性能统计","reconnect":"超时重连"})
 const $=s=>document.querySelector(s)
+Object.assign(overlays,{'play-turn':'Playground · 逐轮性能瀑布图','play-turn-mobile':'Playground · 逐轮性能（手机深色）'})
 groups['操作与异常快照']=Object.keys(overlays)
 Object.keys(groups).forEach(g=>$('#group').add(new Option(g,g)))
 const original={login:['01-login.html','01'],pending:['02-access.html','02-pending'],disabled:['02-access.html#disabled','02-disabled']}

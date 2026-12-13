@@ -59,7 +59,7 @@ function turn(msg,tool='',voice=false){
  if(!mic)return
  const stamp=elapsed()
  const reply=tool==='open_ticket'?'已在客户端打开工单页面。':tool?`已收到 ${tool} 的模拟结果。`:'收到，这是一条模拟回复。你可以继续说话，或选择工具测试调用。'
- lab.turns.push([stamp,msg,reply])
+ lab.turns.push([stamp,msg,reply,samplePerformance(lab.turns.length,app().mode,msg,reply,voice,tool)])
  lab.events.push(stamp+'  '+(voice?'input_audio_buffer.speech_started':'conversation.item.create'))
  if(tool){
  const kind=tool==='open_ticket'?'客户端 Function':'云端 MCP'
@@ -82,12 +82,12 @@ function toggleMic(){
 function playground(){
  if(!apps.length)return firstApp('Playground')
  const a=app(),tools=a.mode===2?[]:activeTools(a),on=ready(a),l=lab
- const messages=l.turns.map(([t,q,r])=>`<div><small>${t}　我</small><p>${e(q)}</p><small>助手</small><p>${e(r)}</p></div>`).join('')
+ const messages=l.turns.map(([t,q,r],i)=>`<div><small>${t}　我</small><p>${e(q)}</p><small>助手</small><p>${e(r)}</p>${turnPerformanceLink(i)}</div>`).join('')
  const panels=[
  `<div class="conversation" aria-live="polite">${messages||blank('开始模拟通话后，用户和助手的消息会显示在这里。')}</div>`,
  table(['时间','执行方','名称','耗时','结果'],l.calls.map(([t,k,n,d],i)=>[t,k,e(n),d+' ms',act('xcall:'+i,'详情','','text')])),
  l.events.length?codeBlock(l.events.join('\n')).replace('复制示例','复制事件'):blank('暂无连接事件'),
- kv([['对话轮数',l.turns.length],['Token 用量',l.turns.reduce((sum,[,q,r])=>sum+Math.ceil((q.length+r.length)*1.5),0)],['首音延迟',l.turns.length?'438 ms':'—'],['模型响应',l.turns.length?stageRows(a.mode)[a.mode===2?0:2][2]+' ms':'—'],['工具调用',l.calls.length+' 次'],['工具总耗时',l.calls.reduce((n,c)=>n+c[3],0)+' ms']])+(l.turns.length?head('Stage 耗时')+kv(stageRows(a.mode).map(([n,,ms])=>[n,ms+' ms'])):'')
+ labSummary()
  ]
 
  const transcript=tabbar(['实时转写','工具记录','Realtime 事件','性能'],l.view)+panels[l.view]+(mic?`<form data-form="xsend" class="composer"><input aria-label="文本消息" name="msg" maxlength="500" placeholder="输入文本消息…" required><button class="primary">${I('Send')}发送</button></form>`:'')
@@ -164,6 +164,7 @@ document.addEventListener('change',ev=>{
 function extraAction(cmd,i,j,el){
  const a=app()
  switch(cmd){
+ case 'xperf':return showPerformance(i,j===1)
  case 'xpanel':lab.collapsed=!lab.collapsed;$('#labControls').hidden=lab.collapsed;$('.labGrid').classList.toggle('full',lab.collapsed);el.setAttribute('aria-expanded',String(!lab.collapsed));el.lastChild.textContent=lab.collapsed?'展开配置':'收起配置';return
  case 'xparams':return modal('调整会话参数',(a.mode===2?'':numberField('temp','Temperature',lab.temp||0.7,0,2,.1)+numberField('max','最大输出 Token',lab.max||512,1,65536)+fieldSelect('voice','音色',['Vivian','使用服务默认音色'],+lab.voice))+field('系统提示词',`<textarea name="prompt" rows="4" placeholder="使用服务默认提示词">${e(lab.prompt)}</textarea>`)+info('仅影响当前调试，不修改应用默认值。'),v=>{Object.assign(lab,v);if(mic)lab.events.push(elapsed()+'  session.updated');dialog.close();render()},'应用')
  case 'xfn':return modal('注册客户端 Function',codeBlock(functionSample)+info('仅注册到本次模拟连接。'),()=>{
@@ -171,7 +172,7 @@ function extraAction(cmd,i,j,el){
  lab.fn=true;if(mic)lab.events.push(elapsed()+'  session.updated · open_ticket');dialog.close();render()
  },'注册')
  case 'xscenario':return modal('模拟异常',info('观察会话在打断与连接故障下的表现。')+act('xinterrupt','打断回复','AudioLines')+act('xdrop','模拟连接超时','CloudOff'))
- case 'xinterrupt':dialog.close();lab.events.push(elapsed()+'  response.cancel');lab.turns.push([elapsed(),'我要补充一下。','已停止播放，等待新的输入。']);lab.view=0;break
+ case 'xinterrupt':dialog.close();lab.events.push(elapsed()+'  response.cancel');lab.turns.push([elapsed(),'我要补充一下。','已停止播放，等待新的输入。',samplePerformance(lab.turns.length,a.mode,'我要补充一下。','',true,'',true)]);lab.view=0;break
  case 'xdrop':dialog.close();toggleMic();lab.events.push(elapsed()+'  error · connection_timeout');lab.view=2;lab.failed=true;break
  case 'xmute':lab.muted=!lab.muted;break
  case 'xspeak':lab.view=0;return turn('继续测试语音输入。','',true)

@@ -1,0 +1,39 @@
+.conversation .perfLink{gap:4px;border-bottom:1px solid var(--od-line);padding-bottom:8px;margin-bottom:12px}
+.conversation .perfLink button{gap:5px}
+.conversation .perfLink small{font-variant-numeric:tabular-nums}
+.transcript .conversation p:last-of-type{margin-bottom:2px}
+dialog.drawer.perfDrawer{--od-drawer-width:880px}
+.perfDrawer>form.stack{gap:12px}
+.perfDrawer .perfQuery{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.perfStats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.perfStats>div{background:var(--od-bg);border-radius:var(--od-control-radius);padding:12px}
+.perfStats small:first-child{display:block}
+.perfStats strong{font:24px/1.5 var(--od-metric)}
+.perfTokens,.perfNote{font-size:13px;color:var(--od-muted)}
+.perfTokens{padding-bottom:13px;border-bottom:1px solid var(--od-line);gap:16px}
+.perfRow{display:grid;grid-template-columns:126px minmax(0,1fr) 60px 60px;align-items:center;gap:12px;font-size:13px;text-align:right;color:var(--od-muted)}
+.perfRow>span:first-child{text-align:left}
+.perfRow code{color:var(--od-text)}
+.perfAxis{display:flex;justify-content:space-between;font:12px var(--od-mono)}
+.perfTrack{position:relative;height:32px;overflow:hidden;background:repeating-linear-gradient(to right,var(--od-line) 0 1px,transparent 1px 25%);border-right:1px solid var(--od-line)}
+.perfTrack i,.perfTrack em{position:absolute;top:11px;height:10px;border-radius:3px;background:var(--od-success);overflow:hidden}
+.perfTrack b{display:block;height:100%;background:var(--od-surface);opacity:.66}
+.perfTrack em{width:2px;top:8px;height:16px;background:var(--od-text);transform:translateX(-1px)}
+.perfChart h4{border-top:1px solid var(--od-line);margin:6px 0 0;padding:9px 0;font-size:13px}
+.perfRow:is([data-stage="轮次检测"],[data-stage="ASR"],[data-stage="Code2Wav"]) .perfTrack i{background:var(--od-blue)}
+.perfRow:is([data-stage="TTS Talker"],[data-stage$="TTFA"]) .perfTrack i{background:var(--od-warning)}
+.perfRow:is([data-stage="Response Judge"],[data-stage="MCP"],[data-stage="Function"]) .perfTrack i{background:var(--od-violet)}
+@media(max-width:600px){
+.perfStats{grid-template-columns:1fr 1fr}
+.perfStats>div{padding:8px}
+.perfStats strong{font-size:20px}
+.perfRow{grid-template-columns:68px minmax(0,1fr) 40px 42px;gap:4px;font-size:12px;line-height:1.25}
+.perfAxis span:nth-child(even){display:none}
+.perfAxis{font-size:10px}
+.perfTokens{gap:5px 12px}
+.perfDrawer h2{font-size:16px}
+.perfDrawer .between{gap:6px}
+}
+dialog.perfDrawer select[name=perfTurn]{width:auto;min-width:160px}
+.perfDrawer .perfQuery{color:var(--od-text)}
+@media(max-width:480px){dialog.perfDrawer select[name=perfTurn]{width:100%}}
