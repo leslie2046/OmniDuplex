@@ -1,0 +1,116 @@
+import { test, expect, type Page } from '@playwright/test'
+import { readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+const archive = (file:string) => pathToFileURL(resolve('../docs/design/console', file)).href
+const viewports = [1440, 1001, 390, 320]
+declare const pages: Record<string, unknown>
+declare function route(): void
+
+async function sample(page:Page) {
+  await page.goto('/')
+  await expect(page.getByRole('heading',{name:/OmniDuplex/})).toBeVisible()
+}
+
+// Use a deterministic local font for pixels only. Other tests run with the real CSS stack.
+async function screenshotFont(page: Page) {
+  const dir = resolve('node_modules/@fontsource-variable/noto-sans-sc')
+  await page.route('**/files/*.woff2', route => route.fulfill({
+    path: join(dir, new URL(route.request().url()).pathname.slice(1)), contentType:'font/woff2'
+  }))
+  await page.addStyleTag({content: readFileSync(join(dir,'index.css'),'utf8') +
+    '* {font-family:"Noto Sans SC Variable" !important}'})
+  await page.evaluate(async () => { await document.fonts.ready })
+}
+
+for(const width of [1440,390]) {
+  test('视觉基线 · '+width,async ({page})=>{
+    await page.setViewportSize({width,height:width===390?844:920})
+    await sample(page)
+    await screenshotFont(page)
+    for (const mode of ['light','dark']){
+      if(mode==='dark') await page.getByText('切换主题').click()
+      await page.mouse.move(0,0)
+      await expect(page.locator('main')).toHaveScreenshot('samples-'+width+'-'+mode+'.png')
+    }
+    await page.getByRole('button',{name:'清空示例'}).click()
+    await expect(page.getByRole('dialog')).toHaveScreenshot('confirm-'+width+'.png')
+  })
+}
+
+test('主题、对话框、焦点与抽屉',async ({page})=>{
+  await sample(page)
+  for(const width of viewports){
+    await page.setViewportSize({width,height:900})
+    await page.getByText('切换主题').click()
+    const surface=await page.evaluate(()=>getComputedStyle(document.documentElement).getPropertyValue('--od-surface').trim())
+    const bg=await page.evaluate(value=>{
+      const el=document.createElement('span')
+      el.style.backgroundColor=value
+      return el.style.backgroundColor
+    },surface)
+    const trigger=page.getByRole('button',{name:'清空示例'})
+    await trigger.click()
+    await expect(page.locator('.ant-modal-content')).toHaveCSS('background-color',bg)
+    await expect(page.getByRole('button',{name:/取\s*消/})).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(trigger).toBeFocused()
+    await page.getByRole('button',{name:/详\s*情/}).first().click()
+    await expect(page.getByRole('dialog')).toContainText('智能客服')
+    await expect(page.locator('.ant-drawer-content')).toHaveCSS('background-color',bg)
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    expect(await page.evaluate(()=>document.body.scrollWidth<=innerWidth)).toBe(true)
+  }
+  await page.getByRole('button',{name:'清空示例'}).click()
+  await page.getByRole('button',{name:/^清\s*空$/}).click()
+  await expect(page.getByText('暂无趋势数据')).toBeVisible()
+})
+
+test('原型 · 双主题、页面溢出与移动端按钮',async ({page})=>{
+  test.setTimeout(180000)
+  const errors:string[]=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  await page.goto(archive('console.html')+'#sessions')
+  const keys=await page.evaluate(()=>Object.keys(pages))
+  expect(keys.length).toBeGreaterThanOrEqual(34)
+  for(const width of viewports){
+    await page.setViewportSize({width,height:900})
+    await page.evaluate(async()=>{await Promise.all(document.getAnimations().filter(a=>a instanceof CSSTransition).map(a=>a.finished.catch(()=>{})))})
+    for (const theme of ['light','dark']){
+      const failures=await page.evaluate(({keys,theme})=>{
+        const result:string[]=[]
+        document.documentElement.dataset.theme=theme
+        for(const key of keys){
+          history.replaceState(null,'','#'+key)
+          route()
+          const main=document.querySelector('main')!
+          if(!main.innerText.trim()||document.body.scrollWidth>innerWidth)result.push(key+" "+document.body.scrollWidth+"/"+innerWidth+" "+main.innerText.slice(0,10))
+          if(innerWidth<=1000)for(const b of document.querySelectorAll<HTMLElement>('button,.btn,.navlink')){
+            if(b.offsetWidth&&(b.offsetHeight<44||b.offsetWidth<44))result.push(key+' '+b.outerHTML.slice(0,95))
+          }
+        }
+        return result
+      },{keys,theme})
+      expect(failures,width+' '+theme).toEqual([])
+    }
+  }
+  expect(errors).toEqual([])
+})
+
+test('原型 · 访问限制、浮层复用与逐轮性能', async ({page})=>{
+  await page.goto(archive('console.html')+'?role=user#users')
+  await expect(page.locator('main')).toContainText('无权访问')
+  await page.goto(archive('console.html')+'?role=user#debug')
+  await page.locator('[data-do=mic]').click()
+  await page.locator('[data-do="xperf:0"]').click()
+  await expect(page.getByRole('dialog')).toContainText('E2E-TTFA')
+  await page.keyboard.press('Escape')
+  await page.goto(archive('design-system.html')+'#layers')
+  const danger=page.locator('[data-sample=danger]')
+  await danger.click()
+  await expect(page.getByText('取消',{exact:true}).and(page.locator('dialog button'))).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(danger).toBeFocused()
+})

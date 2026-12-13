@@ -1,0 +1,41 @@
+name: Console design
+on:
+  push:
+    paths: &console_paths
+      - 'console/**'
+      - 'docs/design/console/**'
+      - 'docs/CONSOLE.md'
+      - '.agents/skills/omniduplex-frontend-design/**'
+      - 'AGENTS.md'
+      - '.github/workflows/console-design.yml'
+  pull_request:
+    paths: *console_paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: console
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: console/package-lock.json
+      - run: npm ci
+      - run: npx playwright install chromium --only-shell
+      - run: npm run verify
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: console-design-diffs
+          path: console/test-results/
+          retention-days: 7
+          if-no-files-found: ignore

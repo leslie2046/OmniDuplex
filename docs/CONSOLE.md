@@ -10,6 +10,10 @@
 
 首个可用版本覆盖 P0 和 P1。用户登录获批后可以直接试通话，开发者可以用应用密钥接入 SDK，管理员可以查清谁在使用服务并撤销访问。
 
+## 工程入口
+
+控制台开发按[项目规则](../AGENTS.md)执行。[公共组件与验收手册](../console/README.md)说明 React 示例、主题生成、样式检查及截图回归。设计变量只在 [tokens.css](design/console/ui/tokens.css) 维护。当前 React 入口用于组件验收，业务页面的完整交互见设计档案。
+
 ## 入口与页面
 
 UI 1.2 设计稿已归档。[验收记录](design/console/REVIEW.md)列出交互检查及演示边界，[业务异常](design/console/design-system.html#business)提供 9 个可恢复的示例。下表阶段指开发计划。

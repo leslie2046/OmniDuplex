@@ -1,0 +1,37 @@
+body {
+  margin: 0;
+  color: var(--od-text);
+  background: var(--od-bg);
+  font: var(--od-body)/1.55 var(--od-font);
+}
+.ant-btn:focus-visible, summary:focus-visible {
+  outline: var(--od-focus) solid var(--od-link);
+  outline-offset: var(--od-focus);
+}
+.ant-modal-mask, .ant-drawer-mask { backdrop-filter: blur(3px); }
+.ant-drawer-content-wrapper { max-width: 100vw; }
+.ant-drawer-right .ant-drawer-content {
+  border-radius: var(--od-panel-radius) 0 0 var(--od-panel-radius);
+}
+.ant-table-tbody > tr.ant-table-row { height: var(--od-row); }
+.od-trend { margin: 0; }
+.od-trend figcaption { font-weight: 600; }
+.od-trend svg { width: 100%; color: var(--od-success); }
+.od-trend text { fill: var(--od-muted); font: var(--od-caption) var(--od-mono); }
+.od-trend .grid { stroke: var(--od-line); }
+.od-trend polyline { stroke: currentColor; stroke-width: 3; }
+.od-trend circle { fill: currentColor; }
+.od-trend[data-series="turns"] svg { color: var(--od-blue); }
+.od-trend[data-series="turns"] polyline { stroke-dasharray: 6 4; }
+.od-trend summary { cursor: pointer; color: var(--od-link); }
+@media (max-width: 1000px), (pointer: coarse) {
+  body :is(.ant-btn,.ant-drawer-close,.ant-modal-close,.od-trend summary) {
+    min-width: var(--od-hit);
+    min-height: var(--od-hit);
+  }
+}
+@media (max-width: 600px) {
+  body .ant-drawer .ant-drawer-content-wrapper { width: 100vw !important; }
+  .ant-drawer-right .ant-drawer-content { border-radius: 0; }
+  .ant-modal .ant-modal-content, .ant-drawer .ant-drawer-body { padding: var(--od-space-4); }
+}

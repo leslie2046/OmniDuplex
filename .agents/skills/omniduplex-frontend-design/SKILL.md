@@ -1,17 +1,24 @@
 ---
 name: omniduplex-frontend-design
-description: 设计、实现或评审 OmniDuplex 管理控制台的页面和组件。适用于 OIDC 登录、仪表盘、Playground、API 密钥、MCP、会话、用户管理、审计和监控的布局、双主题、响应式与交互。仅修改语音客户端 webui/、推理服务或后端接口时不触发。
+description: 设计、实现、修改或评审 OmniDuplex 管理控制台的页面和组件。适用于 OIDC 登录、仪表盘、Playground、API 密钥、MCP、会话、用户管理、审计和监控的布局、双主题、响应式与交互。仅修改语音客户端 webui/、推理服务或后端接口时不触发。
 ---
 
 # OmniDuplex 控制台前端设计
 
 先从[控制台规划](../../../docs/CONSOLE.md)确认使用者、主要操作、数据范围和交付阶段，再检查目标目录现有组件与 API。按请求区分设计稿、代码实现和评审。产品规划中的页面可能还没有实现。
 
+## 执行顺序
+
+1. 查规划与[页面索引](../../../docs/design/console/index.html)，找到实际任务对应的页面、角色、弹层和异常示例。优先参考对应业务稿，仪表盘只提供通用布局基准。
+2. 对照[设计规范](../../../docs/design/console/design-system.html)和[交互规则](references/patterns.md)，检查 [公共组件入口](../../../console/src/ui/index.tsx)。优先复用现有组件，其次扩展公共组件，最后才新增组件并提供可验收示例。供应商使用原始品牌资源。
+3. React 业务页只从公共入口使用设计组件。原型使用 ui/controls.css、ui/components.css、ui/components.js。新增 CSS 颜色、间距、圆角、阴影与字体值从共享变量取用。不要写入生成目录或用内联样式绕过检查。
+4. 按[工程手册](../../../console/README.md)执行检查。修改规范时同步示例、说明和受影响的截图。任何未验证项都要明确说明。
+
 ## 视觉基准
 
 按 [UI 1.2 浮层示例](../../../docs/design/console/design-system.html#layers)检查对话框、抽屉、提示和异常状态。原型引入 ui/controls.css、ui/components.css 和 ui/components.js，复用 odDialog。登录、准入保留原生帮助窗口并共用主题和浮层样式。交付时核对键盘焦点、窄屏滚动、触控目标和减少动态效果，导出已完成进入动画的静态快照。
 
-先打开[声纹 · 界面规范](../../../docs/design/console/design-system.html)。页面与原型共用 [SVG 图标库](../../../docs/design/console/ui/icons.js) 和 [主题变量](../../../docs/design/console/ui/tokens.css)。修改变量时同步 assets/tokens.css。新增图标沿用 24 × 24 画布、1.8 描边、圆端点和 currentColor，并补齐规范页中文检索名。
+先打开[声纹 · 界面规范](../../../docs/design/console/design-system.html)。页面与原型共用 [SVG 图标库](../../../docs/design/console/ui/icons.js) 和 [主题变量](../../../docs/design/console/ui/tokens.css)。主题变量只有这一份。通过 console/scripts/prepare.mjs 生成 React 所需的 CSS、类型化主题和图标路径。新增图标沿用 24 × 24 画布、1.8 描边、圆端点和 currentColor，并补齐规范页中文检索名。
 
 新页面先看[浅色仪表盘](references/light.png)与[深色仪表盘](references/dark.png)，小屏适配参考[手机仪表盘](references/mobile.png)。两版共用信息架构、焦点顺序与组件。截图中的账号、时间和指标是演示数据。
 
@@ -25,7 +32,7 @@ description: 设计、实现或评审 OmniDuplex 管理控制台的页面和组�
 ## 落地
 
 - 按[页面与交互规则](references/patterns.md)选用当前页面的模式。原型可模拟数据并标明范围。生产界面只展示已接入的功能，按服务端身份和资源权限渲染，移除预览用的角色切换。
-- 实现控制台时沿用现有栈。新建时按项目规划使用 React、TypeScript、Vite、Ant Design。将 [tokens.css](assets/tokens.css) 的语义变量合入应用主题入口，用同一主题状态驱动根元素 data-theme 和 ConfigProvider。检查挂载到 body 的抽屉、菜单和弹窗。避免运行时依赖技能目录或污染独立的 webui/。
+- 实现控制台时沿用现有栈。新建时按项目规划使用 React、TypeScript、Vite、Ant Design。将 [tokens.css](../../../docs/design/console/ui/tokens.css) 的语义变量合入应用主题入口，用同一主题状态驱动根元素 data-theme 和 ConfigProvider。检查挂载到 body 的抽屉、菜单和弹窗。避免运行时依赖技能目录或污染独立的 webui/。
 - 需要品牌声波时复用 [wave.svg](assets/wave.svg)。内联到组件以继承 currentColor，应用 .od-wave 样式，禁用指针事件并对读屏隐藏。同页多实例给渐变分配唯一 ID。小屏优先保证文本、按钮完整。
 - 评审时指出偏差对应的页面、角色、视口、影响与修正方式。优先处理权限暴露、主流程受阻、数据含义错误，再调整视觉细节。
 

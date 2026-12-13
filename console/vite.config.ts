@@ -1,0 +1,19 @@
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  build: {
+    rollupOptions: {
+      onwarn(warning, warn) {
+        // This preview is client-only. Ant Design also ships React Server Component markers.
+        if (warning.code === 'MODULE_LEVEL_DIRECTIVE' && warning.message.includes('use client')) return
+        warn(warning)
+      },
+      output: {
+        manualChunks(id) {
+          if (id.includes('/node_modules/react-dom/')) return 'react-dom'
+          if (/\/node_modules\/(rc-|@rc-component\/)/.test(id)) return 'rc'
+        }
+      }
+    }
+  }
+})

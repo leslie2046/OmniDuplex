@@ -1,0 +1,26 @@
+main {
+  max-width: 920px;
+  margin: auto;
+  padding: var(--od-space-6);
+  display: grid;
+  gap: var(--od-gap);
+  grid-template-columns: minmax(0,1fr);
+}
+h1 { margin: 0; font-size: var(--od-title); }
+header,footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--od-space-2);
+}
+section {
+  padding: var(--od-space-6);
+  background: var(--od-surface);
+  border: 1px solid var(--od-line);
+  border-radius: var(--od-panel-radius);
+}
+@media (max-width: 600px) {
+  main, section { padding: var(--od-space-4); }
+  h1 { font-size: var(--od-heading); }
+}

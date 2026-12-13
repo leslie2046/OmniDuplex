@@ -1,0 +1,37 @@
+# OmniDuplex 控制台组件与验收
+
+本目录提供 React、TypeScript、Vite 和 Ant Design 的公共组件与验收页。默认入口只使用本地示例数据。产品交互参见[设计档案](../docs/design/console/index.html)和[控制台规划](../docs/CONSOLE.md)。独立语音客户端继续使用 webui/。
+
+## 运行
+
+使用 Node.js 24，在本目录执行以下命令。
+
+```sh
+npm ci
+npx playwright install chromium --only-shell
+npm run verify
+npm run dev
+```
+
+开发服务器展示公共组件。verify 顺序执行样式检查、主题及图标生成、类型检查、构建、Playwright 测试。测试在 127.0.0.1 的 4173 端口启动本地预览，同时离线打开设计原型。端口被占用时先关闭原预览。
+
+## 从设计到实现
+
+1. 读取[项目 Skill](../.agents/skills/omniduplex-frontend-design/SKILL.md)，确认角色、页面、异常状态及[视觉规范](../docs/design/console/design-system.html)。
+2. 主题值只维护在 [tokens.css](../docs/design/console/ui/tokens.css)。浅色放在根规则，深色只写覆盖值。图标路径来自 [icons.js](../docs/design/console/ui/icons.js)。开发启动和构建时 scripts/prepare.mjs 提取变量与路径，输出到本地 .generated/。修改来源后重新启动开发服务器。生成目录不提交，生产构建不读取 Skill 或设计档案。
+3. 在应用根部使用 ConsoleTheme 统一驱动文档主题、Ant Design ConfigProvider 和挂载在 body 的浮层。页面从 [src/ui](src/ui/index.tsx) 引入 Button、Icon、Table、Dialog、Drawer、Trend。示例见 [src/main.tsx](src/main.tsx)。抽屉支持 detail、trace、performance 三种宽度。危险弹窗传入 danger，明确操作后果和确认按钮文案。
+4. 交互缺失时先补公共组件和示例，再接业务。保留图表文本数据、键盘关闭和焦点返回。组件尺寸、表格列、数据点坐标与媒体查询按内容选择。颜色、间距、字号、圆角、阴影和动效使用语义变量。图标或品牌资源使用原始文件。
+5. 静态原型继续直接引用共享 CSS 和原生浮层。新版页面不得新增历史散落的颜色和间距。改动设计时同步受影响的原型、设计说明和视觉基线。
+
+## 检查范围
+
+- npm run lint:design 检查 src 下的 CSS 颜色和间距字面量、未定义主题变量、JSX 内联样式及公共层之外直接导入 Ant Design。对历史原型的独立 CSS 只检查主题变量引用和重复定义。动态生成的样式、业务含义、文案和资源授权还需人工评审。
+- npm run build 后可运行 npm test。像素基线覆盖 1440 和 390 两种宽度的明暗组件示例，以及两种宽度的深色危险确认。像素测试专用的 Noto Sans SC 由 npm 包在本地提供。其余检查使用真实字体栈。完整原型逐页检查两套主题、四个宽度下的横向溢出及移动端按钮尺寸，另测角色限制和逐轮性能入口。
+- 以 Windows + 锁定版本的 Playwright Chromium 为截图基准。检查失败时查看 test-results 内的实际图、差异图和追踪文件。确认有意调整后，限定受影响的测试更新，再审阅 Git 差异并重新执行 verify。
+
+```sh
+npm test -- --grep "视觉基线 · 390" --update-snapshots=changed
+npm run verify
+```
+
+GitHub Actions 在相关推送或拉取请求中运行相同检查。工作流不自动改写基线。仓库管理员可以在分支保护中将 Console design 的 verify 作业设为合并条件。

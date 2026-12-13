@@ -2,7 +2,7 @@
 .conversation .perfLink button{gap:5px}
 .conversation .perfLink small{font-variant-numeric:tabular-nums}
 .transcript .conversation p:last-of-type{margin-bottom:2px}
-dialog.drawer.perfDrawer{--od-drawer-width:880px}
+dialog.drawer.perfDrawer{--drawer-width:var(--od-performance-width)}
 .perfDrawer>form.stack{gap:12px}
 .perfDrawer .perfQuery{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .perfStats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
