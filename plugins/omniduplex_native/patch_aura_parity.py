@@ -5,6 +5,18 @@ from pathlib import Path
 
 BASE = "model_executor/models/aura_omni/duplex/"
 EDITS = {
+    "engine/duplex/realtime_events.py": [
+        ('    transcript_parts: list[str] = field(default_factory=list)\n',
+         '    transcript_parts: list[str] = field(default_factory=list)\n    publish_text: bool = True\n'),
+        ('        has_audio_modality = not isinstance(modalities, list) or "audio" in modalities',
+         '        has_audio_modality = not isinstance(modalities, list) or "audio" in modalities\n        projection = _response_state(state, response_id)\n        if projection is not None:\n            projection.publish_text = not isinstance(modalities, list) or "text" in modalities'),
+        ('    if event_type == "response.output_audio.delta":\n        response_id = event.get("response_id")\n        audio = event.get("audio", "")',
+         '    if event_type == "response.output_audio.delta":\n        response_id = event.get("response_id")\n        projection = _response_state(state, response_id)\n        if projection is not None and not projection.publish_text:\n            event = {key: value for key, value in event.items() if key not in {"text", "transcript", "assistant_text"}}\n        audio = event.get("audio", "")'),
+        ('    if event_type == "response.text.delta":\n        response_id = event.get("response_id")\n        text = event.get("delta", "")\n        projection = _response_state(state, response_id)',
+         '    if event_type == "response.text.delta":\n        response_id = event.get("response_id")\n        text = event.get("delta", "")\n        projection = _response_state(state, response_id)\n        if projection is not None and not projection.publish_text:\n            return []'),
+        ('    if event_type == "response.done":\n        response_id = event.get("response_id")\n        status = cast("str", event.get("status"))',
+         '    if event_type == "response.done":\n        response_id = event.get("response_id")\n        projection = _response_state(state, response_id)\n        if projection is not None and not projection.publish_text:\n            event = {key: value for key, value in event.items() if key not in {"text", "transcript", "assistant_text"}}\n        status = cast("str", event.get("status"))'),
+    ],
     BASE + "capabilities.py": [
         ('        # Video required, audio optional (vision-only / silent+frames legal).\n        required_input_modalities=frozenset({"video"}),\n        optional_input_modalities=frozenset({"audio"}),',
          '        # At least one input is required by validate_append_modalities; camera is optional.\n        required_input_modalities=frozenset(),\n        optional_input_modalities=frozenset({"audio", "video"}),'),
