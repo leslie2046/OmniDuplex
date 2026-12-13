@@ -17,14 +17,11 @@ case "$profile" in
   cascade_judge_9b|cascade_judge_api)
     exec sh scripts/stages.sh "$profile" "$@"
     ;;
-  aura_stages)
+  aura|aura_stages)
     exec sh scripts/stages.sh aura "$@"
     ;;
-  minicpmo|e2e|aura)
-    case "$profile" in
-      aura) export OMNI_PROFILE=aura OMNI_MODEL=aurateam/AURA_2 ;;
-      *) export OMNI_PROFILE=minicpmo OMNI_MODEL=openbmb/MiniCPM-o-4_5 ;;
-    esac
+  minicpmo|e2e)
+    export OMNI_PROFILE=minicpmo OMNI_MODEL=openbmb/MiniCPM-o-4_5
     [ "$#" -eq 1 ] || usage
     case "$1" in
       start) exec sh scripts/unified.sh start "$OMNI_PROFILE" ;;

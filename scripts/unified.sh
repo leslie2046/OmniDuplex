@@ -44,7 +44,7 @@ case "${1:-}" in
   start)
     case "${2:-minicpmo}" in
       minicpmo) OMNI_PROFILE=minicpmo; OMNI_MODEL=openbmb/MiniCPM-o-4_5 ;;
-      aura) OMNI_PROFILE=aura; OMNI_MODEL=aurateam/AURA_2 ;;
+      aura|aura_stages) echo "AURA single-container deployment was removed. Use sh scripts/pipeline.sh aura start." >&2; exit 2 ;;
       cascade_judge_9b) OMNI_PROFILE=cascade_judge_9b; OMNI_MODEL=Qwen/Qwen3-ASR-1.7B ;;
       *) echo 'Unknown profile' >&2; exit 2 ;;
     esac
@@ -69,5 +69,5 @@ case "${1:-}" in
   stop) compose down ;;
   ps) compose ps ;;
   logs) compose logs -f omni ;;
-  *) echo 'Usage: sh scripts/unified.sh {build|config|pull|start minicpmo|start aura|start cascade_judge_9b|stop|ps|logs|verify}'; exit 2 ;;
+  *) echo 'Usage: sh scripts/unified.sh {build|config|pull|start minicpmo|start cascade_judge_9b|stop|ps|logs|verify}'; exit 2 ;;
 esac

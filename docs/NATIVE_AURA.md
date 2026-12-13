@@ -40,17 +40,25 @@ The same native WebUI reads `deploy/native/aura.json` via Nginx.
 
 ## Independent Stage deployment
 
-The original `aura` entry retains its single-container deployment. To migrate
-from it, stop it first, then launch the same profile and image in headless
-mode. No separate Judge is created.
+The `aura` entry now launches only the headless deployment. `aura_stages`
+is a compatibility alias, not a different deployment. No separate Judge
+is created. If a previous native single-container AURA is still running,
+stop that old unified Compose project before starting headless AURA. Only
+run the following cleanup if the unified project is actually running AURA,
+not another active pipeline:
 
 ```sh
-sh scripts/pipeline.sh aura stop
-sh scripts/pipeline.sh aura_stages config
-sh scripts/pipeline.sh aura_stages pull
-sh scripts/pipeline.sh aura_stages start
-sh scripts/pipeline.sh aura_stages ps
-sh scripts/pipeline.sh aura_stages verify
+OMNI_PROFILE=aura OMNI_MODEL=aurateam/AURA_2 sh scripts/unified.sh stop
+```
+
+Start or manage the independent stages normally:
+
+```sh
+sh scripts/pipeline.sh aura config
+sh scripts/pipeline.sh aura pull
+sh scripts/pipeline.sh aura start
+sh scripts/pipeline.sh aura ps
+sh scripts/pipeline.sh aura verify
 ```
 
 The native head manages Stage 0 ASR, Stage 1 AURA (service `llm`, alias `aura`),
@@ -59,12 +67,12 @@ maintenance. Pull/recreate one worker at a time and wait for a fresh native
 membership attachment:
 
 ```sh
-sh scripts/pipeline.sh aura_stages restart asr
-sh scripts/pipeline.sh aura_stages restart aura
-sh scripts/pipeline.sh aura_stages restart talker
-sh scripts/pipeline.sh aura_stages restart code2wav
-sh scripts/pipeline.sh aura_stages logs aura
-sh scripts/pipeline.sh aura_stages stop
+sh scripts/pipeline.sh aura restart asr
+sh scripts/pipeline.sh aura restart aura
+sh scripts/pipeline.sh aura restart talker
+sh scripts/pipeline.sh aura restart code2wav
+sh scripts/pipeline.sh aura logs aura
+sh scripts/pipeline.sh aura stop
 ```
 
 Equivalent lower-level command: `sh scripts/stages.sh aura restart talker`.

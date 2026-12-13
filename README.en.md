@@ -267,10 +267,9 @@ Use `cascade_judge_9b` for the local LLM or `cascade_judge_api` in the distribut
 
 To migrate a running headless deployment that uses `cascade` or `cascade_judge`, stop the old profile with the previous script before upgrading and starting `cascade_judge_9b`.
 | `minicpmo` | Native MiniCPM-o 4.5 end-to-end |
-| `aura` | Native AURA 2 fused-response cascade (single container) |
-| `aura_stages` | Same AURA 2 pipeline with independently restartable model stages |
+| `aura` | Native AURA 2 fused-response cascade with independently restartable model stages |
 
-Unified launcher: `sh scripts/pipeline.sh <cascade_judge_9b|cascade_judge_api|e2e|aura|aura_stages> start`. AURA and Cascade share in-session TTS parameter updates. With `aura_stages`, disconnect active sessions before `sh scripts/pipeline.sh aura_stages restart aura` (or `asr`, `talker`, `code2wav`). Head restart still requires coordinated stop/start; GPU validation pending. See [end-to-end deployment](docs/END_TO_END.md) and [AURA deployment](docs/NATIVE_AURA.md).
+Unified launcher: `sh scripts/pipeline.sh <cascade_judge_9b|cascade_judge_api|e2e|aura> start`. AURA uses headless stages only (`aura_stages` is a compatibility alias). AURA and Cascade share in-session TTS parameter updates. Disconnect active sessions before `sh scripts/pipeline.sh aura restart aura` (or `asr`, `talker`, `code2wav`). Head restart still requires coordinated stop/start; GPU validation pending. See [end-to-end deployment](docs/END_TO_END.md) and [AURA deployment](docs/NATIVE_AURA.md).
 
 ```sh
 sh scripts/unified.sh stop
