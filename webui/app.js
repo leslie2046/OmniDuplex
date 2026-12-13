@@ -101,7 +101,7 @@ function sessionPrompt(){
  });
  return buildSessionPrompt({
    instructions:nativeAura()?$("nativePrompt").value:$("prompt").value,
-   lengthPreference:generationLengthPrompt($("thinkerLength").value),
+   lengthPreference:nativeAura()?null:generationLengthPrompt($("thinkerLength").value),
    toolsEnabled:toolCatalog.length>0,
    visionMode:visionEnabled()?$("visionMode").value:null,
  });
@@ -435,7 +435,7 @@ function chatASR(e,receivedAt){
  if(turn.visual){if(!text.trim())return;turn.visual=false;turn.latency.startedAt=null;turn.group.hidden=false;turn.userText.parentElement.querySelector(".chat-author").textContent="你 · ASR";const v=visionResponses.get(turn.response)||visionAwait;if(v)v.contested=true;renderTurnLatency(turn);}
  const final=/completed|done|final/.test(e.type||"")||e.is_final===true||e.type==="asr.transcript";
  if(final&&nativeMetrics()&&turn.latency.startedAt===null&&text.trim()){turn.latency.startedAt=receivedAt;turn.latency.source="asr";bindNativeEndpoint(turn,id);const i=nativeCommitted.indexOf(id);if(i>=0)nativeCommitted.splice(i,1);renderTurnLatency(turn);}
- if(final&&!native()&&turn.latency.startedAt===null){
+ if(final&&!native()&&!nativeAura()&&turn.latency.startedAt===null){
    turn.latency.startedAt=receivedAt;
    if(turn.latency.cascade&&e.cascade_timing){
      const timing=e.cascade_timing;
@@ -575,7 +575,7 @@ function receive(e){
    return;
  }
  if((native()||nativeAura())&&t==="input_audio_buffer.speech_stopped"){if(nativeMetrics())rememberNativeEndpoint(e,receivedAt);else nativeClock.serverEnd(receivedAt);voicePending=false;return;}
- if((native()||cascade())&&t==="error"&&!sessionConfigured){say(e.error?.message||"会话配置失败");void disconnect();return;}
+ if((native()||cascade()||nativeAura())&&t==="error"&&!sessionConfigured){say(e.error?.message||"会话配置失败");void disconnect();return;}
  if((t==="session.created"||t==="session.updated")&&e.session?.capabilities){
    sessionCapabilities=e.session.capabilities;
    videoRequired=requiresVideoInput(sessionCapabilities);
@@ -1359,8 +1359,9 @@ function syncBackendControls(){
  $("backendSelect").disabled=active||Boolean(deployment);$("nativeLanguage").disabled=active;$("nativePrompt").disabled=active;$("cascadePrompt").disabled=active;$("nativeVoiceFile").disabled=active;$("nativeVoiceReset").disabled=active;
  for(const el of document.querySelectorAll("[data-aura-only]"))el.hidden=native()&&!(nativeCascade()&&(el.dataset.settingsLink==="tools"||el.dataset.settingsPane==="tools"||el.closest('[data-settings-pane="tools"]')||el.hasAttribute("data-native-cascade-compatible")));
  for(const el of document.querySelectorAll("[data-native-only]"))el.hidden=!native()&&!nativeAura();
- for(const el of document.querySelectorAll("[data-cascade-only]"))el.hidden=!cascade()&&!(caps.bufferedPlayback&&el.hasAttribute("data-native-cascade-compatible"));
+ for(const el of document.querySelectorAll("[data-cascade-only]"))el.hidden=!cascade()&&!(nativeCascade()&&el.hasAttribute("data-native-cascade-compatible"));
  for(const el of document.querySelectorAll("[data-native-cascade-only]"))el.hidden=!nativeCascade();
+ for(const el of document.querySelectorAll("[data-shared-playback]"))el.hidden=!caps.bufferedPlayback;
  for(const el of document.querySelectorAll("[data-shared-asr]"))el.hidden=!caps.sharedAsr;
  for(const el of document.querySelectorAll("[data-shared-sampling]"))el.hidden=!caps.sampling;
  for(const el of document.querySelectorAll("[data-extra-sampling]"))el.hidden=!caps.extraSampling;
@@ -1480,7 +1481,7 @@ function resetSettingsPane(pane){
  const controls=[...pane.querySelectorAll("input[id],select[id],textarea[id]")].filter(e=>e.type!=="file"&&e.type!=="password"&&!(e.id==="backendSelect"&&deployment));
  for(const e of controls){
    if(!settingsDefaults.has(e.id))continue;
-   const v=e.id==="nativePrompt"?nativePromptDefault():settingsDefaults.get(e.id);
+   const v=e.id==="nativePrompt"?nativePromptDefault():Object.hasOwn(nativeSamplingDefaults,e.id)?samplingDefault(e.id):settingsDefaults.get(e.id);
    if(e.type==="checkbox")e.checked=v;else e.value=v;
    preference(e.id==="nativePrompt"?nativePromptKey():Object.hasOwn(nativeSamplingDefaults,e.id)?samplingKey(e.id):e.id,String(v));
  }
