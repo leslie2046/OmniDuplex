@@ -11,8 +11,7 @@
 ```sh
 sh scripts/pipeline.sh cascade_judge_api stop
 # 或 / or: sh scripts/pipeline.sh cascade_judge_9b stop
-# 若使用旧 unified 部署 / old unified deployment:
-# sh scripts/pipeline.sh aura stop
+# 或 / or: sh scripts/pipeline.sh aura stop
 
 sh scripts/pipeline.sh e2e config
 sh scripts/pipeline.sh e2e start

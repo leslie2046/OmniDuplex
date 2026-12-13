@@ -13,11 +13,9 @@ sh scripts/pipecat.sh prepare
 # manually stop AURA/MiniCPM if sharing GPU
 sh scripts/pipecat.sh start
 sh scripts/pipecat.sh smoke
-docker compose -p omniduplex-v2 -f docker-compose.v2.yml up -d --no-deps --force-recreate --pull never webui
-sh scripts/pipecat.sh webui-connect
 ```
 
-Choose Pipecat under WebUI Settings / Voice. Router must be reachable from the
+Open the standalone experimental WebUI at http://127.0.0.1:8080 (override PIPECAT_WEB_BIND/PIPECAT_WEB_PORT) and choose Pipecat under WebUI Settings / Voice. Router must be reachable from the
 container (host gateway address, not loopback-only); use an internal reachable
 URL or configure host binding/firewall. It must list both configured model IDs
 and support streaming OpenAI tool_calls with the correct model parser. If using
