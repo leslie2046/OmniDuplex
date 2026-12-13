@@ -2,7 +2,7 @@
 
 [English](README.en.md) | 简体中文
 
-基于 vLLM-Omni 原生 Duplex Runtime 和 Realtime 协议的自部署全双工实时语音交互项目。主线采用模块化全级联 ASR → Response Judge → LLM → TTS，支持原生 Smart Turn。MiniCPM-o 4.5 作为同镜像的原生端到端流水线。
+基于 vLLM-Omni 原生 Duplex Runtime 和 Realtime 协议的自部署全双工实时语音交互项目。主线采用模块化全级联 ASR → Response Judge → LLM → TTS，支持原生 Smart Turn。MiniCPM-o 4.5 作为同镜像的原生端到端流水线，AURA 2 作为同镜像的融合响应判定级联实验流水线。
 
 ## 架构设计
 
@@ -66,6 +66,7 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 | 24 | Collector 独立部署 | 待开发 | 尚无独立监控 Compose。 |
 | 25 | Grafana Dashboard | 待开发 | 尚无预置监控面板。 |
 | 27 | 原生端到端流水线 | 待验证 | MiniCPM-o 4.5 同镜像部署、原生连续音频/视频会话及双轮音频验收脚本；GPU 验收待完成。 |
+| 28 | 原生 AURA 2 流水线 | 待验证 | 同镜像四 Stage；融合 Silent/Respond 判定、官方 AURA Plugin、统一 WebUI；真实摄像头和 GPU 验收待完成。 |
 | 26 | LLM API 后端 | 待验证 | 实验性 [API 流水线](docs/API_LLM.md) 的 Stage 2 由独立 CPU 容器 `llm-api` 调用远程模型，Head 通过原生 StagePool 路由。 |
 
 ## Roadmap — 待开发与待验证任务
@@ -99,6 +100,7 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 | 26 | LLM API 后端 | 待验证 | 实验性 API Stage 接入原生 StagePool；Head 持有凭据，保留本地 ASR/Judge/TTS，需真实环境验证语音、取消及工具调用；多流水线选择尚未实现。 | P0 |
 
 | 27 | 原生端到端流水线 | 待验证 | 验证连续双轮音频、播放 ACK、摄像头开关、取消、参考音频及真实首包延迟；详见 [端到端部署](docs/END_TO_END.md)。 | P0 |
+| 28 | 原生 AURA 2 流水线 | 待验证 | 验证四 Stage 启动、真实音视频双轮、Silent/Respond、打断、工具回传及 L20 显存；详见 [AURA 部署](docs/NATIVE_AURA.md)。 | P1 |
 
 P0：架构与协议基础；P1：实时交互；P2：客户端配置与扩展。
 
@@ -337,8 +339,9 @@ sh scripts/unified.sh pull
 | --- | --- |
 | `cascade_judge_9b` | 本地 ASR + Qwen3.5-4B Judge + Qwen3.5-9B BF16 + TTS |
 | `minicpmo` | MiniCPM-o 4.5 原生端到端 |
+| `aura` | AURA 2 融合响应判定级联 |
 
-三种流水线统一入口：`sh scripts/pipeline.sh <cascade_judge_9b|cascade_judge_api|e2e> start`。端到端模式不启动独立 ASR/Judge/LLM/TTS 容器，详见 [端到端部署](docs/END_TO_END.md)。
+四种流水线统一入口：`sh scripts/pipeline.sh <cascade_judge_9b|cascade_judge_api|e2e|aura> start`。AURA 2 使用同镜像单容器原生 Stage，详见 [AURA 部署](docs/NATIVE_AURA.md)。端到端模式不启动独立 ASR/Judge/LLM/TTS 容器，详见 [端到端部署](docs/END_TO_END.md)。
 
 ```sh
 sh scripts/unified.sh stop
