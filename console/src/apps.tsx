@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Dialog, Empty, Icon, Input, Select, Spin, Tag } from './ui'
 import { formatTime, queries, request, type Session } from './client'
 import type { components } from './api'
+import SessionLogs from './session-logs'
 import './apps.css'
 
 type Schema = components['schemas']
@@ -40,6 +41,7 @@ export default function Apps({session}:{session:Session}){
   const [busy,setBusy]=useState(false)
   const id=hash.split('/')[1]
   const showKeys=hash.split('/')[2]==='keys'
+  const showLogs=hash.split('/')[2]==='logs'
   const list=useQuery({queryKey:['apps',session.user.id],queryFn:()=>request<App[]>(root)})
   const current=list.data?.find(a=>a.id===id)
   const keys=useQuery({queryKey:['keys',session.user.id,id],enabled:!!current&&showKeys,
@@ -99,6 +101,20 @@ export default function Apps({session}:{session:Session}){
   const toggle=(a:App)=><Button icon={<Icon name="Power"/>} disabled={busy} onClick={()=>open('toggle',a)}>{a.enabled?'停用':'启用'}</Button>
   const state=(a:App)=><span className={'state '+(a.enabled?'active':'')}>{a.enabled?'已启用':'已停用'}</span>
   const sample='Authorization: Bearer ${OMNIDUPLEX_API_KEY}'
+  const endpoint=new URL('/v1/realtime?model=cascade-local',location.origin)
+  endpoint.protocol=location.protocol==='https:'?'wss:':'ws:'
+  const example=`import json, os
+from websockets.sync.client import connect
+
+url = ${JSON.stringify(endpoint.href)}
+key = os.environ["OMNIDUPLEX_API_KEY"]
+headers = {"Authorization": "Bearer " + key}
+with connect(url, additional_headers=headers) as ws:
+    ws.send(json.dumps({
+        "type": "session.update",
+        "session": {"model": "cascade-local"}
+    }))
+    print(json.loads(ws.recv(timeout=10))["type"])`
   return <>
     {list.isPending?<Spin/>:list.error?<Alert type="error" message="读取应用失败" action={<Button onClick={()=>list.refetch()}>重试</Button>}/>:
     !id?<><div className="title"><h1>我的应用</h1><Button type="primary" icon={<Icon name="Plus"/>} onClick={()=>open('create')}>创建应用</Button></div>
@@ -117,11 +133,12 @@ export default function Apps({session}:{session:Session}){
           <Button danger onClick={()=>open('delete',current)}>删除应用</Button></div>
       </div>
       <section className="panel"><div className="title"><h1>{current.name}</h1>{state(current)}</div>
-        <nav className="appNav"><Button type={!showKeys?'primary':'text'} href={address(id)}>快速接入</Button>
-          <Button type={showKeys?'primary':'text'} href={address(id)+'/keys'}>API 密钥</Button></nav>
+        <nav className="appNav"><Button type={!showKeys&&!showLogs?'primary':'text'} href={address(id)}>快速接入</Button>
+          <Button type={showKeys?'primary':'text'} href={address(id)+'/keys'}>API 密钥</Button>
+          <Button type={showLogs?'primary':'text'} href={address(id)+'/logs'}>日志</Button></nav>
       </section>
       {!current.enabled&&<Alert type="warning" message="应用已停用，无法创建或轮换密钥。已有密钥仍可吊销。"/>}
-      {showKeys?<section className="panel">
+      {showLogs?<SessionLogs key={id} appId={id} userId={session.user.id}/>:showKeys?<section className="panel">
         <div className="title"><h2>API 密钥</h2>
           <Button type="primary" disabled={!current.enabled||busy} onClick={()=>open('issue',current)}>创建密钥</Button></div>
         <p>密钥只属于当前应用，原文仅在生成后显示一次。实时网关尚未接入。</p>
@@ -137,8 +154,11 @@ export default function Apps({session}:{session:Session}){
           </article>)}
       </section>:<div className="appGrid">
         <section className="panel"><h2>快速接入</h2>
-          <p>将应用密钥存入服务端环境变量。以下为请求头示例，实时网关尚未接入。</p>
-          <code className="snippet">{sample}</code><div className="tools"><Copy value={sample} label="复制示例"/>
+          {current.model==='cascade-local'?<>
+            <p>部署实时网关后，在服务端安装 Python websockets 16，将密钥存入环境变量 OMNIDUPLEX_API_KEY。运行示例即可查看首个会话事件。</p>
+            <pre className="snippet">{example}</pre>
+          </>:<p>实时网关暂未开放此推理模式。</p>}
+          <div className="tools">{current.model==='cascade-local'&&<Copy value={example} label="复制示例"/>}
           <Button href={address(id)+'/keys'} icon={<Icon name="KeyRound"/>}>管理密钥</Button></div></section>
         <section className="panel"><h2>应用信息</h2><dl><dt>App ID</dt><dd>{id}</dd>
           <dt>推理模式</dt><dd>{modes[current.model]}</dd><dt>调用标识</dt><dd>{current.model}</dd>
@@ -152,12 +172,12 @@ export default function Apps({session}:{session:Session}){
         {(editing||issuing)&&<label>{editing?'应用名称':'密钥用途'}<Input autoFocus value={name} maxLength={64} onChange={e=>setName(e.target.value)}/></label>}
         {editing&&<><label>应用用途<Input value={description} maxLength={256} onChange={e=>setDescription(e.target.value)}/></label>
           <label>推理模式<Select value={model} onChange={setModel} options={Object.entries(modes).map(([value,label])=>({label,value}))}/></label>
-          <small>当前仅保存模式选择，部署和供应商模型由后续推理管理接入。</small></>}
+          <small>实时网关目前仅支持本地级联。{operation==='edit'&&'保存修改将断开当前应用的连接。'}</small></>}
         {issuing&&<label>到期时间（本地时间，留空长期有效）<Input type="datetime-local" value={expiry} onChange={e=>setExpiry(e.target.value)}/></label>}
-        {operation==='rotate'&&<p>创建成功后立即吊销旧密钥 {key?.prefix}…，请及时更新客户端。</p>}
+        {operation==='rotate'&&<p>创建成功后立即吊销旧密钥 {key?.prefix}…，使用旧密钥的连接将断开。请及时更新客户端。</p>}
         {operation==='delete'&&<p>永久删除「{target?.name}」及其全部密钥？此操作无法撤销。</p>}
-        {operation==='toggle'&&<p>{target?.enabled?'停用后暂停应用的密钥使用，保留配置。':'启用后将恢复尚未到期且未吊销的密钥。'}</p>}
-        {operation==='revoke'&&<p>立即吊销「{key?.name}」的密钥 {key?.prefix}…？此操作无法撤销。</p>}
+        {operation==='toggle'&&<p>{target?.enabled?'停用后断开当前连接，暂停密钥使用，保留配置。':'启用后将恢复尚未到期且未吊销的密钥。'}</p>}
+        {operation==='revoke'&&<p>立即吊销「{key?.name}」的密钥 {key?.prefix}…？使用此密钥的连接将断开。此操作无法撤销。</p>}
         {error&&<Alert type="error" message={error}/>}
       </div>
     </Dialog>

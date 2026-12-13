@@ -1,6 +1,6 @@
 # 推理服务与统一入口
 
-第 04 页[交互原型](design/console/04-services.html)。以下为目标设计，网关路由尚未实现。域名与公开标识为建议值。
+第 04 页[交互原型](design/console/04-services.html)。以下为目标设计。[控制台网关](../console/backend/README.md)目前仅支持 cascade-local 固定上游。服务列表、多服务路由和管理界面仍待实现。
 
 | 服务 | 对外 model | 目标部署 | 原生上游 model |
 | --- | --- | --- | --- |

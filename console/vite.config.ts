@@ -4,7 +4,11 @@ export default defineConfig(({ mode }) => ({
   server: {
     host: '127.0.0.1',
     strictPort: true,
-    proxy: { '/api': 'http://127.0.0.1:8145', '/auth': 'http://127.0.0.1:8145' }
+    proxy: {
+      '/api': 'http://127.0.0.1:8145',
+      '/auth': 'http://127.0.0.1:8145',
+      '/v1/realtime': { target: 'http://127.0.0.1:8145', ws: true }
+    }
   },
   build: {
     outDir: mode === 'acceptance' ? 'test-dist' : 'dist',

@@ -6,7 +6,7 @@
 
 打开[完整控制台原型](design/console/console.html)后可通过头像切换角色。API 密钥仅在「我的应用 → 选择应用 → API 密钥」内创建、轮换或吊销。应用所有者可直接在「我的应用」停用或恢复应用。原型使用模拟数据，修改在刷新后重置。登录页可模拟成功并进入仪表盘，不会向身份服务提交请求。
 
-本地已实现登录、准入、应用和密钥管理，实时网关接入待完成。详见[前后端实施计划](CONSOLE_IMPLEMENTATION.md)和[部署与验证](../console/backend/README.md)。对应 [README](../README.md) 中的 Platform Roadmap。单实例部署，只有管理员和普通用户。无需租户、组织、成员关系、空间切换或自定义角色。
+本地已实现登录、准入、应用和密钥管理，本地级联网关已接入，浏览器试通话待完成。详见[前后端实施计划](CONSOLE_IMPLEMENTATION.md)和[部署与验证](../console/backend/README.md)。对应 [README](../README.md) 中的 Platform Roadmap。单实例部署，只有管理员和普通用户。无需租户、组织、成员关系、空间切换或自定义角色。
 
 首个可用版本覆盖 P0 和 P1。用户登录获批后可以直接试通话，开发者可以用应用密钥接入 SDK，管理员可以查清谁在使用服务并撤销访问。
 
@@ -51,7 +51,7 @@ UI 1.2 设计稿已归档。[验收记录](design/console/REVIEW.md)列出交互
 
 ### 2. 试通话与 SDK 接入
 
-选择自己的应用后点击「开始试通话」进入同源部署的现有 `webui/`，获得麦克风许可后向 Gateway 申请一次性短期票据，通过同源 HttpOnly Cookie 完成原生 `/v1/realtime` 握手，校验 Origin 并消费票据。断线重连重新申请。用户无需手动生成密钥。首版先验收 Native Cascade。
+试通话由控制台内置 Playground 承载。`webui/` 仅作为独立测试前端，不依赖它部署或运行控制台。用户在 Playground 选择自己的应用，获得麦克风许可后向 Gateway 申请一次性短期票据，通过同源 HttpOnly Cookie 完成原生 `/v1/realtime` 握手，校验 Origin 并消费票据。断线重连重新申请。用户无需手动生成密钥。首版先验收 Native Cascade。
 
 SDK 用户在「我的应用 → API 密钥」填写用途和到期时间，密钥继承应用授权。创建成功后一次性展示原文及使用环境变量的连接示例。关闭弹窗后仅能查看前缀。轮换时立即吊销旧密钥，仅显示其前缀和吊销时间，新密钥原文仅展示一次。泄露时直接吊销并断开关联连接。
 
@@ -69,7 +69,7 @@ SDK 用户在「我的应用 → API 密钥」填写用途和到期时间，密�
 
 **前端选 React + TypeScript + Vite + Ant Design。** 主要页面是筛选表格、详情抽屉、授权表单与确认弹窗，适合共用组件。React Router 管理路由，TanStack Query 管理查询和失效刷新，基于 FastAPI OpenAPI 生成请求类型。P3 再引入 ECharts。登录后使用的单页应用可以静态部署，无需额外的服务端渲染进程。
 
-**后端选 FastAPI + SQLAlchemy + Alembic + PostgreSQL。** 同一域名下分别路由到控制台静态资源、Admin API、Realtime WebUI 和 Gateway。初期用 PostgreSQL 存储会话和授权，按实际并发需求再引入 Redis。控制台发布独立于推理容器。
+**后端选 FastAPI + SQLAlchemy + Alembic + PostgreSQL。** 同一域名下分别路由到控制台静态资源、Admin API 和 Gateway。初期用 PostgreSQL 存储会话和授权，按实际并发需求再引入 Redis。控制台发布独立于推理容器。
 
 | 调用方 | 拟定接口 | 责任 |
 | --- | --- | --- |

@@ -159,6 +159,23 @@ export interface paths {
         patch: operations["edit_api_me_apps__app_id__patch"];
         trace?: never;
     };
+    "/api/me/apps/{app_id}/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Sessions */
+        get: operations["sessions_api_me_apps__app_id__sessions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/apps/{app_id}/keys": {
         parameters: {
             query?: never;
@@ -205,6 +222,23 @@ export interface paths {
         put?: never;
         /** Revoke */
         post: operations["revoke_api_me_apps__app_id__keys__key_id__revoke_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/realtime/tickets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Issue */
+        post: operations["issue_v1_realtime_tickets_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -379,6 +413,48 @@ export interface components {
             version: number;
             /** Last Login */
             last_login: string | null;
+        };
+        /** SessionLog */
+        SessionLog: {
+            /** Id */
+            id: string;
+            /** App Version */
+            app_version: number;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "browser" | "sdk";
+            /** Key Name */
+            key_name: string | null;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Ended At */
+            ended_at: string | null;
+            /** End Reason */
+            end_reason: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "ended" | "failed";
+            /** Duration Seconds */
+            duration_seconds: number;
+        };
+        /** SessionPage */
+        SessionPage: {
+            /** Items */
+            items: components["schemas"]["SessionLog"][];
+            /** Total */
+            total: number;
+        };
+        /** TicketRequest */
+        TicketRequest: {
+            /** App Id */
+            app_id: string;
         };
         /** UserList */
         UserList: {
@@ -708,6 +784,42 @@ export interface operations {
             };
         };
     };
+    sessions_api_me_apps__app_id__sessions_get: {
+        parameters: {
+            query?: {
+                q?: string;
+                status?: ("open" | "ended" | "failed") | null;
+                source?: ("browser" | "sdk") | null;
+                page?: number;
+            };
+            header?: never;
+            path: {
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     keys_api_me_apps__app_id__keys_get: {
         parameters: {
             query?: never;
@@ -830,6 +942,37 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["KeyView"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    issue_v1_realtime_tickets_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TicketRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

@@ -1,0 +1,70 @@
+"""Public Native Cascade JSON protocol. Never derive a network target from a frame."""
+
+import json
+
+PUBLIC_MODEL = "cascade-local"
+NATIVE_MODEL = "Qwen/Qwen3-ASR-1.7B"
+CLIENT_EVENTS = {
+    "input_audio_buffer.append", "input_audio_buffer.commit", "input_audio_buffer.clear",
+    "output_audio_buffer.clear", "conversation.item.create", "conversation.item.truncate",
+    "conversation.item.delete", "response.create", "response.cancel", "session.update",
+    "session.close", "session.heartbeat", "playback.ack", "playback.interrupted",
+    "playback.quality", "client.audio_processing",
+}
+SESSION_FIELDS = {
+    "model", "instructions", "modalities", "tools", "tool_choice", "temperature",
+    "max_tokens", "input_audio_format", "output_audio_format", "sample_rate_hz", "audio",
+    "overlap_policy", "turn_detection", "playback_commit_policy", "extra_body",
+}
+EXTRA_FIELDS = {
+    "auto_response", "cascade_max_tool_rounds", "cascade_history_turns", "top_p", "top_k",
+    "min_p", "presence_penalty", "repetition_penalty", "tool_result_timeout_s",
+    "tts_task_type", "tts_speaker", "tts_language", "tts_instruct",
+}
+
+
+def parse_event(raw: str) -> dict:
+    event = json.loads(raw)
+    if not isinstance(event, dict) or not isinstance(event.get("type"), str):
+        raise ValueError("invalid_event")
+    return event
+
+
+def to_native(raw: str) -> str:
+    event = parse_event(raw)
+    kind = event["type"]
+    if kind not in CLIENT_EVENTS:
+        raise ValueError("unsupported_event")
+    if kind == "session.update":
+        session = event.get("session")
+        if (event.keys() - {"type", "event_id", "session"} or not isinstance(session, dict)
+                or session.keys() - SESSION_FIELDS or session.get("model", PUBLIC_MODEL) != PUBLIC_MODEL):
+            raise ValueError("invalid_session")
+        extra = session.get("extra_body", {})
+        if not isinstance(extra, dict) or extra.keys() - EXTRA_FIELDS:
+            raise ValueError("unsupported_options")
+        tools = session.get("tools", [])
+        if not isinstance(tools, list) or any(
+            not isinstance(tool, dict) or tool.get("type") != "function"
+            or tool.keys() - {"type", "name", "description", "parameters", "strict"}
+            for tool in tools
+        ):
+            raise ValueError("unsupported_tools")
+        session["model"] = NATIVE_MODEL
+    elif kind == "response.create":
+        if event.keys() - {"type", "event_id", "response"} or event.get("response", {}) != {}:
+            raise ValueError("unsupported_response_options")
+    elif event.keys() & {"session", "model", "tools", "extra_body", "response"}:
+        raise ValueError("unexpected_options")
+    # Reserialize the validated object so duplicate keys cannot be reinterpreted upstream.
+    return json.dumps(event, allow_nan=False, separators=(",", ":"))
+
+
+def to_public(raw: str) -> str:
+    event = parse_event(raw)
+    if event["type"].startswith("session."):
+        for obj in (event, event.get("session")):
+            if isinstance(obj, dict) and "model" in obj:
+                obj["model"] = PUBLIC_MODEL
+        return json.dumps(event, allow_nan=False, separators=(",", ":"))
+    return raw

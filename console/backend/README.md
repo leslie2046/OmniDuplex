@@ -30,8 +30,25 @@ Copy-Item .env.example .env
 | /api/me/apps/{id} | PATCH 更新或启停、DELETE 删除。更新在请求体传 version，删除使用查询参数 version |
 | /api/me/apps/{id}/keys | GET 脱敏列表、POST 签发。expires_at 为带时区的未来时间或 null |
 | /api/me/apps/{id}/keys/{key_id}/rotate 或 /revoke | POST 立即轮换或吊销 |
+| /api/me/apps/{id}/sessions | GET 本人应用的会话日志。q 匹配会话 ID 或密钥名称，source 可选 browser、sdk，status 可选 open、ended、failed，page 从 1 开始，每页 10 条 |
 
-签发和轮换仅在成功响应中返回一次原文。请勿记录响应体。当前服务尚未对接实时网关。
+签发和轮换仅在成功响应中返回一次原文。请勿记录响应体。
+
+## 浏览器实时票据
+
+迁移 0003 新增 realtime_tickets，降级到 0002 会丢弃所有未消费票据。应用或登录会话删除时级联删除对应票据，签发时清理过期记录。
+
+同源 POST /v1/realtime/tickets 携带登录 Cookie、Origin、X-CSRF-Token 和 JSON 请求体 `{"app_id":"app_…"}`。仅已批准用户可为本人启用的 cascade-local 应用申请。成功返回 204，通过 HttpOnly、SameSite=Strict Cookie 下发 30 秒票据，HTTPS 下启用 Secure。每个登录会话仅保留最后一次签发的票据，多标签页共享此限制。禁止记录 Cookie 和 Set-Cookie。
+
+## Native Cascade 实时网关
+
+安装更新后的 requirements.txt 并执行 Alembic upgrade head。将 `OD_CASCADE_UPSTREAM` 设为受信任的内部 Native Cascade 实例，例如 `ws://127.0.0.1:8000/v1/realtime`，不带查询参数。跨非可信网络使用 wss。未配置时拒绝 WebSocket 握手。禁止将上游直接暴露到公网或指向网关自身。Vite 已转发 /v1/realtime 和票据接口。生产反向代理需保留 Origin、Cookie、Authorization 和 WebSocket 升级头，并关闭敏感头和消息体日志。
+
+连接同源 `/v1/realtime`，可选唯一参数 `model=cascade-local`。浏览器握手需要精确匹配的 Origin、登录 Cookie 和一次性票据，重连需重新申请。服务端 SDK 仅发送 `Authorization: Bearer <应用密钥>`，不发送 Origin。Python 示例见应用详情的「快速接入」。网关只向固定上游传递原生模型、duplex=1 和 autostart=0，客户端需发送 session.update。支持 JSON 文本事件和客户端 function 工具，暂不接受 MCP、外部模型配置、带自定义参数的 response.create 或二进制帧。
+
+迁移 0004 新增 realtime_sessions，记录授权成功的连接尝试、归属、应用版本、凭证类型、起止时间和结束原因。删除应用后保留历史标识。降级到 0003 会删除连接记录。进程异常退出时可能缺少结束时间。网关在开始转发前以及连接期间每秒查询数据库复核权限。退出登录会断开对应浏览器连接，密钥轮换、过期或吊销会断开相关 SDK 连接，保存应用修改、停用或删除应用会断开该应用全部连接。权限失效或消息不合规关闭码为 1008，上游连接失败为 1011。
+
+日志仅返回连接元数据和密钥名称，不包含密钥前缀、密钥原文或对话内容。open 表示没有结束记录，进程异常退出后无法仅据此确认在线。正常关闭和权限失效归入 ended，消息格式、上游或权限复核异常归入 failed。
 
 ## 验证
 

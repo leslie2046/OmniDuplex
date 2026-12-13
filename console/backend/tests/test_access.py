@@ -5,6 +5,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from fastapi import WebSocket
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
@@ -14,6 +15,7 @@ from app.access import bootstrap
 from app.config import Settings
 from app.main import create_app
 from app.models import Base
+from app.realtime import consume_ticket
 from tests import provider
 
 
@@ -83,6 +85,66 @@ def signin(cfg, sub, invalid=None):
 
 def profile(client):
     return client.get("/api/me").json()["user"]
+
+
+def test_realtime_tickets(setup):
+    endpoint = "/v1/realtime/tickets"
+    admin = signin(setup, "owner")
+    user = signin(setup, "member")
+    spec = {"name": "试通话", "model": "cascade-local"}
+    app_id = admin.post("/api/me/apps", json=spec).json()["id"]
+    payload = {"app_id": app_id}
+    assert user.post(endpoint, json=payload).status_code == 403
+    assert change(admin, profile(user), "approve").status_code == 200
+    assert user.post(endpoint, json=payload).status_code == 404
+    assert admin.post(endpoint, json=payload, headers={"x-csrf-token": "bad"}).status_code == 403
+    other = admin.post("/api/me/apps", json={"name": "API", "model": "cascade-api"}).json()
+    assert admin.post(endpoint, json={"app_id": other["id"]}).status_code == 409
+
+    engine = create_engine(setup.database_url.get_secret_value())
+    sid = setup.cookie("session")
+    ticket = setup.cookie("realtime")
+
+    def issue():
+        response = admin.post(endpoint, json=payload)
+        assert response.status_code == 204 and not response.content
+        cookie = response.headers["set-cookie"]
+        assert all(flag in cookie for flag in ("Secure", "HttpOnly", "SameSite=strict", "Max-Age=30"))
+        return admin.cookies[ticket], admin.cookies[sid]
+
+    def consume(pair, origin=setup.origin):
+        cookies = f"{ticket}={pair[0]}; {sid}={pair[1]}"
+        socket = WebSocket({"type": "websocket", "headers": [
+            (b"origin", origin.encode()), (b"cookie", cookies.encode())]}, None, None)
+        with Session(engine) as db, db.begin():
+            item = consume_ticket(db, setup, socket)
+            return item.id if item else None
+
+    try:
+        old, fresh = issue(), issue()
+        assert consume(old) is None
+        assert consume(fresh, "https://other.test") is None
+        assert consume((fresh[0], user.cookies[sid])) is None
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(consume, [fresh, fresh]))
+        assert results.count(app_id) == results.count(None) == 1
+        assert consume(fresh) is None
+
+        expired = issue()
+        with engine.begin() as conn:
+            conn.execute(text("UPDATE realtime_tickets SET expires = now() - interval '1 minute'"))
+        assert consume(expired) is None
+        stale = issue()
+        url = "/api/me/apps/" + app_id
+        assert admin.patch(url, json=dict(spec, enabled=False, version=1)).status_code == 200
+        assert admin.post(endpoint, json=payload).status_code == 409
+        assert admin.patch(url, json=dict(spec, enabled=True, version=2)).status_code == 200
+        assert consume(stale) is None
+        logged_out = issue()
+        assert admin.post("/auth/logout").is_success
+        assert consume(logged_out) is None
+    finally:
+        engine.dispose()
 
 
 def change(client, user, action):

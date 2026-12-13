@@ -24,9 +24,16 @@ class Settings(BaseSettings):
     allow_local_http: bool = False
     auto_approve: bool = False
     session_hours: int = Field(default=8, ge=1, le=168)
+    cascade_upstream: str | None = None
 
     @model_validator(mode="after")
     def validate_urls(self):
+        if self.cascade_upstream is not None:
+            target = urlsplit(self.cascade_upstream)
+            if (target.scheme not in {"ws", "wss"} or not target.hostname or
+                    target.username is not None or target.query or target.fragment or
+                    target.path != "/v1/realtime" or target.port == 0):
+                raise ValueError("Invalid OD_CASCADE_UPSTREAM")
         for value in (self.origin, self.oidc_issuer):
             trusted_url(value, self.allow_local_http)
             if urlsplit(value).query:

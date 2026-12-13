@@ -4,12 +4,14 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from threading import Thread
 from urllib.request import ProxyHandler, build_opener
 from urllib.error import URLError
 from uuid import uuid4
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
+from websockets.sync.server import serve
 
 root = Path(__file__).resolve().parents[2]
 db = make_url(os.environ['OD_TEST_DATABASE_URL'])
@@ -40,6 +42,14 @@ def wait(url):
 
 with engine.begin() as conn:
     conn.execute(text('CREATE SCHEMA '+schema))
+def echo(ws):
+    for payload in ws:
+        ws.send(payload)
+
+
+upstream = serve(echo, '127.0.0.1', 0)
+env['OD_CASCADE_UPSTREAM'] = f'ws://127.0.0.1:{upstream.socket.getsockname()[1]}/v1/realtime'
+Thread(target=upstream.serve_forever, daemon=True).start()
 try:
     for args in (['alembic', 'upgrade', 'head'], ['alembic','check'], ['app.access','--subject','owner']):
         subprocess.run([sys.executable, '-m', *args], check=True, env=env)
@@ -53,6 +63,7 @@ try:
     wait('http://127.0.0.1:5173/')
     subprocess.run(['node','scripts/access.mjs'],cwd=root,check=True)
 finally:
+    upstream.shutdown()
     for server in servers:
         server.terminate()
         server.wait(timeout=10)

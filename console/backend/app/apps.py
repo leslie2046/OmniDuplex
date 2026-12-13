@@ -5,11 +5,31 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from .access import digest, now
-from .models import ApiKey, Application, Audit, User
+from .models import ApiKey, Application, Audit, RealtimeSession, User
+
+
+LogStatus = Literal["open", "ended", "failed"]
+
+
+class SessionLog(BaseModel):
+    id: str
+    app_version: int
+    source: Literal["browser", "sdk"]
+    key_name: str | None
+    started_at: datetime
+    ended_at: datetime | None
+    end_reason: str | None
+    status: LogStatus
+    duration_seconds: int
+
+
+class SessionPage(BaseModel):
+    items: list[SessionLog]
+    total: int
 
 
 class AppInput(BaseModel):
@@ -149,6 +169,37 @@ def router(database, current):
         event(db, item, "app.delete")
         db.delete(item)
         db.commit()
+
+    @api.get("/{app_id}/sessions")
+    def sessions(item: Application = Depends(owned), db: Session = Depends(database),
+                 q: str = Query("", max_length=100), status: LogStatus | None = None,
+                 source: Literal["browser", "sdk"] | None = None,
+                 page: int = Query(1, ge=1, le=1000000)) -> SessionPage:
+        log = RealtimeSession
+        state = case((log.ended_at.is_(None), "open"),
+                     (log.end_reason.in_(("client_closed", "upstream_closed", "revoked")), "ended"),
+                     else_="failed")
+        query = select(log, ApiKey.name, state).outerjoin(
+            ApiKey, (ApiKey.id == log.key_id) & (ApiKey.app_id == item.id)
+        ).where(log.app_id == item.id, log.user_id == item.owner_id)
+        if source:
+            query = query.where(log.source == source)
+        if status:
+            query = query.where(state == status)
+        if term := q.strip():
+            query = query.where(or_(log.id.icontains(term, autoescape=True),
+                                    ApiKey.name.icontains(term, autoescape=True)))
+        total = db.scalar(select(func.count()).select_from(query.subquery()))
+        rows = db.execute(query.order_by(log.started_at.desc(), log.id.desc())
+                          .offset((page - 1) * 10).limit(10))
+        stamp = now()
+        return SessionPage(total=total, items=[
+            SessionLog(id=row.id, app_version=row.app_version, source=row.source, key_name=name,
+                       started_at=row.started_at, ended_at=row.ended_at, end_reason=row.end_reason,
+                       status=label, duration_seconds=max(0, int(((row.ended_at or stamp)
+                                                                 - row.started_at).total_seconds())))
+            for row, name, label in rows
+        ])
 
     @api.get("/{app_id}/keys")
     def keys(item: Application = Depends(owned), db: Session = Depends(database)) -> list[KeyView]:

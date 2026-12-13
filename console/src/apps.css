@@ -13,3 +13,5 @@
 @media(max-width:760px){
   .keyRow { grid-template-columns:minmax(0,1fr);gap:var(--od-space-2) }
 }
+pre.snippet { white-space:pre-wrap }
+.logSource { max-width:180px;white-space:normal;overflow-wrap:anywhere }

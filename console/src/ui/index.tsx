@@ -61,8 +61,18 @@ export function Dialog({danger=false, ...props}: ModalProps & {danger?: boolean}
     }}/>
 }
 
-export function Drawer({variant='detail', ...props}: DrawerProps & {variant?: 'detail'|'trace'|'performance'}) {
+export function Drawer({variant='detail', returnFocus, ...props}: DrawerProps & {
+  variant?: 'detail'|'trace'|'performance'
+  returnFocus?: React.RefObject<HTMLElement|null>
+}) {
   const token = {detail: 'drawer-width', trace: 'trace-width', performance: 'performance-width'} as const
+  // Escape during the opening animation can unmount the drawer before afterOpenChange.
+  useLayoutEffect(()=>{
+    if(!props.open && returnFocus?.current){
+      returnFocus.current.focus({preventScroll:true})
+      returnFocus.current=null
+    }
+  },[props.open,returnFocus])
   return <AntDrawer destroyOnHidden placement="right" width={px(palette.light[token[variant]])}
     closeIcon={<Icon name="X"/>} {...props}/>
 }

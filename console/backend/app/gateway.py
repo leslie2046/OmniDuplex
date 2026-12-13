@@ -1,0 +1,172 @@
+import asyncio
+from contextlib import suppress
+from dataclasses import dataclass, field
+from urllib.parse import urlencode
+from uuid import uuid4
+
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from sqlalchemy import Engine, or_, select, update
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+from websockets.asyncio.client import connect
+from websockets.exceptions import ConnectionClosedOK, WebSocketException
+
+from .access import digest, lock_access, now
+from .config import Settings
+from .models import ApiKey, Application, LoginSession, RealtimeSession, User
+from .protocol import NATIVE_MODEL, PUBLIC_MODEL, to_native, to_public
+from .realtime import consume_ticket
+
+CHECK_INTERVAL = 1.0
+
+
+class FixedUpstream(connect):
+    def process_redirect(self, exc):
+        # Never follow a redirect away from the configured inference service.
+        return exc
+
+
+@dataclass(frozen=True)
+class Grant:
+    id: str
+    user_id: int
+    app_id: str
+    version: int
+    key_id: str | None
+    session_digest: str | None = field(repr=False)
+
+
+def active_apps(cfg):
+    return select(Application).join(User, Application.owner_id == User.id).where(
+        Application.enabled, Application.model == PUBLIC_MODEL,
+        User.issuer == cfg.oidc_issuer, User.status == "active")
+
+
+def with_key(query):
+    return query.join(ApiKey, ApiKey.app_id == Application.id).where(
+        ApiKey.revoked_at.is_(None), or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > now()))
+
+
+def authorize(engine, cfg, socket):
+    params = socket.query_params
+    if set(params) - {"model"} or params.getlist("model") not in ([], [PUBLIC_MODEL]):
+        return None
+    headers = socket.headers.getlist("authorization")
+    sid = key_id = None
+    with Session(engine) as db, db.begin():
+        if headers:
+            if len(headers) != 1 or "origin" in socket.headers:
+                return None
+            scheme, _, secret = headers[0].partition(" ")
+            if scheme.lower() != "bearer" or not secret.startswith("od_sk_"):
+                return None
+            lock_access(db)
+            row = db.execute(with_key(active_apps(cfg)).add_columns(ApiKey.id)
+                             .where(ApiKey.digest == digest(secret))).one_or_none()
+            if not row:
+                return None
+            app, key_id = row
+        else:
+            app = consume_ticket(db, cfg, socket)
+            if not app:
+                return None
+            sid = digest(socket.cookies[cfg.cookie("session")])
+        grant = Grant("ses_" + uuid4().hex, app.owner_id, app.id, app.version, key_id, sid)
+        db.add(RealtimeSession(id=grant.id, user_id=app.owner_id, app_id=app.id,
+                               app_version=app.version, source="sdk" if key_id else "browser",
+                               key_id=key_id))
+        return grant
+
+
+def still_authorized(engine, cfg, grant):
+    query = active_apps(cfg).where(Application.id == grant.app_id,
+                                   Application.version == grant.version, User.id == grant.user_id)
+    if grant.key_id:
+        query = with_key(query).where(ApiKey.id == grant.key_id)
+    else:
+        query = query.join(LoginSession, LoginSession.user_id == User.id).where(
+            LoginSession.digest == grant.session_digest, LoginSession.expires > now())
+    with Session(engine) as db:
+        return db.scalar(query.exists().select())
+
+
+def finish(engine, grant, reason):
+    with engine.begin() as conn:
+        conn.execute(update(RealtimeSession).where(RealtimeSession.id == grant.id)
+                     .values(ended_at=now(), end_reason=reason))
+
+
+async def relay(socket, upstream, engine, cfg, grant):
+    async def upload():
+        while True:
+            message = await socket.receive()
+            if message["type"] == "websocket.disconnect":
+                return "client_closed", 1000
+            raw = message.get("text")
+            if raw is None or len(raw) > 2**22:
+                return "invalid_frame", 1008
+            try:
+                payload = to_native(raw)
+            except (ValueError, RecursionError):
+                return "invalid_frame", 1008
+            await upstream.send(payload)
+
+    async def download():
+        async for raw in upstream:
+            if not isinstance(raw, str):
+                return "upstream_error", 1011
+            await socket.send_text(to_public(raw))
+        return "upstream_closed", 1000
+
+    async def monitor():
+        while True:
+            await asyncio.sleep(CHECK_INTERVAL)
+            if not await asyncio.to_thread(still_authorized, engine, cfg, grant):
+                return "revoked", 1008
+
+    tasks = [asyncio.create_task(fn()) for fn in (upload, download, monitor)]
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        return next(iter(done)).result()
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+def gateway_router(cfg: Settings, engine: Engine):
+    api = APIRouter()
+
+    @api.websocket("/v1/realtime")
+    async def realtime(socket: WebSocket):
+        if not cfg.cascade_upstream:
+            await socket.close(code=1008)
+            return
+        grant = await asyncio.to_thread(authorize, engine, cfg, socket)
+        if not grant:
+            await socket.close(code=1008)
+            return
+        query = urlencode({"model": NATIVE_MODEL, "duplex": 1, "autostart": 0})
+        reason, code = "upstream_error", 1011
+        try:
+            await socket.accept()
+            async with FixedUpstream(cfg.cascade_upstream + "?" + query, proxy=None,
+                                     open_timeout=5, close_timeout=1, max_size=2**22) as upstream:
+                if await asyncio.to_thread(still_authorized, engine, cfg, grant):
+                    reason, code = await relay(socket, upstream, engine, cfg, grant)
+                else:
+                    reason, code = "revoked", 1008
+        except WebSocketDisconnect:
+            reason, code = "client_closed", 1000
+        except ConnectionClosedOK:
+            reason, code = "upstream_closed", 1000
+        except SQLAlchemyError:
+            reason, code = "authorization_error", 1011
+        except (OSError, WebSocketException, ValueError, RecursionError):
+            pass
+        finally:
+            await asyncio.to_thread(finish, engine, grant, reason)
+            with suppress(WebSocketDisconnect, RuntimeError):
+                await socket.close(code=code)
+
+    return api

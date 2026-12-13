@@ -34,6 +34,54 @@ try {
   await member.getByText('创建应用').click()
   await modal.locator('input').first().fill('语音测试')
   await confirm.click()
+  await expect(member.locator('pre.snippet')).toContainText('OMNIDUPLEX_API_KEY')
+  for(const width of [320,390,1000,1440]){
+    await member.setViewportSize({width,height:width>900?920:844})
+    await check(member)
+    await member.getByRole('button',{name:'切换主题'}).click()
+    await check(member)
+  }
+  await member.setViewportSize({width:320,height:800})
+  const event=await member.evaluate(async()=>{
+    const {csrf}=await (await fetch('/api/me')).json()
+    const ticket=await fetch('/v1/realtime/tickets',{
+      method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
+      body:JSON.stringify({app_id:location.hash.split('/')[1]})
+    })
+    if(ticket.status!==204)throw Error('Ticket failed: '+ticket.status)
+    return new Promise((resolve,reject)=>{
+      const ws=new WebSocket('ws://'+location.host+'/v1/realtime')
+      const timer=setTimeout(()=>{ws.close();reject(Error('Realtime timeout'))},10000)
+      ws.onopen=()=>ws.send(JSON.stringify({type:'session.update',session:{model:'cascade-local'}}))
+      ws.onmessage=e=>{clearTimeout(timer);resolve(JSON.parse(e.data));ws.close()}
+      ws.onclose=()=>{clearTimeout(timer);reject(Error('Realtime closed'))}
+    })
+  })
+  expect(event.session.model).toBe('cascade-local')
+  await member.getByRole('link',{name:/日\s*志/}).click()
+  await expect(member.getByRole('heading',{name:'会话日志'})).toBeVisible()
+  await expect(member.getByText('共 1 条')).toBeVisible()
+  for(const width of [320,390,901,1440]){
+    await member.setViewportSize({width,height:width>900?920:844})
+    for(let theme=0;theme<2;theme++){
+      await check(member)
+      const detail=member.getByRole('button',{name:/详\s*情/})
+      await detail.focus()
+      await member.keyboard.press('Enter')
+      await expect(member.getByRole('dialog').getByText('连接信息')).toBeVisible()
+      await expect(member.getByRole('dialog').getByText(/^ses_/)).toBeVisible()
+      await check(member)
+      await member.keyboard.press('Escape')
+      await expect(member.getByRole('dialog')).toHaveCount(0)
+      await expect(detail).toBeFocused()
+      await member.getByRole('button',{name:'切换主题'}).click()
+    }
+  }
+  await member.setViewportSize({width:320,height:800})
+  await member.getByLabel('搜索会话 ID 或密钥名称').fill('not-found')
+  await expect(member.getByText('没有匹配的会话')).toBeVisible()
+  await member.getByRole('button',{name:/重\s*置/}).click()
+  await expect(member.getByText('共 1 条')).toBeVisible()
   await member.getByText('API 密钥',{exact:true}).click()
   await member.getByText('创建密钥').click()
   await modal.locator('input').first().fill('移动端')

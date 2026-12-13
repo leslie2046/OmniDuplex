@@ -16,8 +16,10 @@ from sqlalchemy.orm import Session
 from .access import digest, identity, lock_access, now, record, revoke, snapshot
 from .apps import router, revoke_owner_keys
 from .config import Settings
+from .gateway import gateway_router
 from .models import Audit, LoginFlow, LoginSession, User
 from .oidc import IdentityProvider
+from .realtime import ticket_router
 
 Role = Literal["admin", "user"]
 Status = Literal["pending", "active", "disabled"]
@@ -247,4 +249,6 @@ def create_app(settings: Settings | None = None, *, transport=None):
         return db.scalars(query.order_by(Audit.id.desc()).limit(50)).all()
 
     app.include_router(router(database, current))
+    app.include_router(ticket_router(cfg, database, current))
+    app.include_router(gateway_router(cfg, engine))
     return app

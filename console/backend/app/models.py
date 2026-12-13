@@ -80,3 +80,31 @@ class ApiKey(Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     expires_at: Mapped[datetime | None]
     revoked_at: Mapped[datetime | None]
+
+
+class RealtimeTicket(Base):
+    __tablename__ = "realtime_tickets"
+    digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    session_digest: Mapped[str] = mapped_column(
+        ForeignKey("login_sessions.digest", ondelete="CASCADE"), unique=True)
+    app_id: Mapped[str] = mapped_column(ForeignKey("apps.id", ondelete="CASCADE"), index=True)
+    app_version: Mapped[int]
+    expires: Mapped[datetime] = mapped_column(index=True)
+
+
+class RealtimeSession(Base):
+    __tablename__ = "realtime_sessions"
+    __table_args__ = (
+        CheckConstraint("(source = 'browser' AND key_id IS NULL) OR "
+                        "(source = 'sdk' AND key_id IS NOT NULL)"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    # Preserve historical identifiers after an app and its keys are deleted.
+    app_id: Mapped[str] = mapped_column(String(36), index=True)
+    app_version: Mapped[int]
+    source: Mapped[str] = mapped_column(String(8))
+    key_id: Mapped[str | None] = mapped_column(String(36))
+    started_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    ended_at: Mapped[datetime | None]
+    end_reason: Mapped[str | None] = mapped_column(String(32))
