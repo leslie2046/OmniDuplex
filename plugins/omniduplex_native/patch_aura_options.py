@@ -36,6 +36,10 @@ EDITS = {
         ('        if audio is not None and not state.silent:', '        if audio is not None and not state.silent and state.audio_output:'),
         ('        if finished and is_final_audio_stage and not state.terminal:', '        if finished and (is_final_audio_stage or (stage_id == self._stages.aura and not state.audio_output)) and not state.terminal:'),
     ],
+    "engine/duplex/session/runner.py": [
+        ('            and session.capabilities.allows_video_without_audio()\n            and not session.capabilities.supports_concurrent_turn_requests\n            and self._defer_commit_behind_active_response(',
+         '            and session.capabilities.allows_video_without_audio()\n            and (not session.capabilities.supports_concurrent_turn_requests\n                 or session.config.overlap_policy == DuplexOverlapPolicy.LISTEN_ONLY.value)\n            and self._defer_commit_behind_active_response('),
+    ],
     "engine/duplex/session/helpers.py": [
         ('    return session.capabilities.supports_concurrent_turn_requests and concurrent_turn_requests_released',
          '    if session.config.overlap_policy == "listen_only" and session.capabilities.supports_turn_commit_only:\n        return False\n    return session.capabilities.supports_concurrent_turn_requests and concurrent_turn_requests_released'),
