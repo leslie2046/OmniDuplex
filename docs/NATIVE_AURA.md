@@ -45,24 +45,30 @@ The same native WebUI reads `deploy/native/aura.json` via Nginx.
   are not claimed. No fake camera frames are injected.
 * The WebUI sends native semantic/server VAD, barge-in, playback ACK,
   instructions and TTS parameters, not old fork-specific interruption fields.
-  Initial scope is combined audio/text output. Client tool declarations and
+  The shared output selector supports combined audio/text or text-only (no Talker/Code2Wav request). Client tool declarations and
   result continuation use the upstream capability contract; actual tool
   execution must be validated. The WebUI shares the native Cascade ASR,
   Smart Turn, prompt, temperature/max-token fields, TTS and adaptive PCM
   playback settings, plus the native performance panel. AURA's four-stage
   topology is labeled ASR / AURA LLM / Talker / Code2Wav. Missing server
   observations remain unavailable; no inferred stage timing is fabricated.
-  Temperature and max-token changes are requests to the native session;
-  actual effect requires validation. Additional sampling knobs, history
-  limits, output modality selection and listen_only remain disabled for
-  AURA until their runtime semantics are verified. Cascade-specific MCP,
+  The image patches the pinned upstream AURA Plugin to apply temperature,
+  max_tokens, top_p, top_k and min_p to the AURA stage only; two-token
+  streaming requires presence_penalty=0 and repetition_penalty=1. The shared
+  history control sends aura_history_turns (blank uses upstream default;
+  zero retains no prior user rounds; current tool exchanges stay together).
+  Both overlap policies use the shared runtime and ACK gate. Text-only
+  bypasses downstream synthesis; validate that no codec requests are launched.
+  All new runtime behavior needs real GPU acceptance. Cascade-specific MCP,
   ReAct, OTEL and independent headless restart remain outside this profile's
   acceptance.
 * Check all four stages are ready, then use two distinct real audio/video
   turns; confirm input transcript, respond/silent behavior, assistant text
   and PCM, interruption, playback acknowledgement and cleanup on close.
   Measure actual memory and TTFT/TTFA. Test a function result follow-up
-  separately. Do not mark completed solely from a successful image build.
+  separately, including text-only tool continuation, zero/two history rounds,
+  configured sampling and two turns committed during listen_only playback.
+  Do not mark completed solely from a successful image build.
 * AURA's model license is CC BY-NC 4.0; commercial use requires appropriate
   authorization. Review the model card before deployment.
 
