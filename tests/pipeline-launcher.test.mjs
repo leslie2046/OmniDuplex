@@ -20,7 +20,7 @@ test("four native profiles dispatch to the existing shared-image lifecycle",()=>
    assert.equal(run(profile,"config").stdout.trim(),"scripts/unified.sh|config|minicpmo|openbmb/MiniCPM-o-4_5");
    assert.notEqual(run(profile,"restart","head").status,0);
   }
-  for(const profile of ["aura","aura_stages"]){
+  for(const profile of ["aura"]){
    for(const args of [["start"],["stop"],["ps"],["config"],["verify"],["pull"],["logs"],["pull","talker"],["logs","aura"],["restart","code2wav"]]){
     const out=run(profile,...args);
     assert.equal(out.status,0,out.stderr);
@@ -32,6 +32,7 @@ test("four native profiles dispatch to the existing shared-image lifecycle",()=>
   }
   assert.equal(run("build").stdout.trim(),"scripts/unified.sh|build||");
   assert.notEqual(run("unknown","start").status,0);
+  assert.notEqual(run("aura_stages","start").status,0);
  }finally{rmSync(root,{recursive:true,force:true});}
 });
 
