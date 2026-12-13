@@ -40,17 +40,22 @@ The same native WebUI reads `deploy/native/aura.json` via Nginx.
 
 ## Scope and acceptance
 
-* The pinned upstream AURA Plugin advertises required video input; turn on a
-  real camera in WebUI for speech/video turns. Independent typed-text input
-  uses conversation.item.create + response.create and submits directly to the
-  AURA LLM stage, bypassing ASR and microphone/camera permissions. Choose
-  text-only input to disable microphone capture. Pure audio-only speech
-  operation remains unsupported. No fake camera frames are injected.
+* The unified image makes AURA video input optional. Audio-only, video-only
+  and mixed input are accepted; empty appends are rejected. WebUI attaches
+  real camera frames only when available. Typed input bypasses ASR using
+  conversation.item.create + response.create. Choose text-only input to
+  disable microphone capture. No fake camera frames are injected.
 * The WebUI sends native semantic/server VAD, barge-in, playback ACK,
   instructions and TTS parameters, not old fork-specific interruption fields.
-  The shared output selector supports combined audio/text or text-only (no Talker/Code2Wav request). Client tool declarations and
-  result continuation use the upstream capability contract; actual tool
-  execution must be validated. The WebUI shares the native Cascade ASR,
+  The shared output selector supports combined audio/text, audio-only, and
+  text-only (no Talker/Code2Wav request). Audio-only suppresses assistant
+  text at the Realtime projection boundary, preserving internal history,
+  ASR transcription, function events and empty audio-transcript markers.
+  Client Function Calling and server-side Streamable HTTP MCP share the
+  native function-call protocol and tool coordinator. FC/ReAct use shared
+  WebUI prompt policies and native tool continuation (not a separate parser).
+  The client and server enforce 1–5 tool rounds; the last continuation
+  removes tool declarations and cannot publish more function calls. The WebUI shares the native Cascade ASR,
   Smart Turn, prompt, temperature/max-token fields, TTS and adaptive PCM
   playback settings, plus the native performance panel. AURA's four-stage
   topology is labeled ASR / AURA LLM / Talker / Code2Wav. Missing server
@@ -62,9 +67,12 @@ The same native WebUI reads `deploy/native/aura.json` via Nginx.
   zero retains no prior user rounds; current tool exchanges stay together).
   Both overlap policies use the shared runtime and ACK gate. Text-only
   bypasses downstream synthesis; validate that no codec requests are launched.
-  All new runtime behavior needs real GPU acceptance. Cascade-specific MCP,
-  ReAct, OTEL and independent headless restart remain outside this profile's
-  acceptance.
+  Stage observations share Cascade's monotonic request-local metrics and
+  codec observations; the OTLP HTTP exporter is opt-in with
+  OMNI_OTEL_ENABLED=1 and OTEL_EXPORTER_OTLP_ENDPOINT. Root/stage spans and
+  metrics carry the AURA pipeline label; MCP RPC spans use the shared
+  exporter. Missing timings remain missing. Independent headless restart
+  is outside this profile's acceptance. All new behavior needs GPU acceptance.
 * Check all four stages are ready, then use two distinct real audio/video
   turns; confirm input transcript, respond/silent behavior, assistant text
   and PCM, interruption, playback acknowledgement and cleanup on close.
@@ -73,7 +81,10 @@ The same native WebUI reads `deploy/native/aura.json` via Nginx.
   configured sampling and two turns committed during listen_only playback.
   Verify typed input with both output modes and mixed speech/text history,
   including a tool-result follow-up. Confirm no ASR request for typed input.
-  Do not mark completed solely from a successful image build.
+  Verify camera-off and camera hot switch, audio-only wire events, mixed
+  client/server tool batches in FC and ReAct, tool limit 1/5, cancellation,
+  and stage metrics/OTLP collector receipt. Do not mark completed solely
+  from a successful image build.
 * AURA's model license is CC BY-NC 4.0; commercial use requires appropriate
   authorization. Review the model card before deployment.
 
