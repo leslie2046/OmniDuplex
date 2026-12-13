@@ -19,7 +19,7 @@ EDITS = {
         ('    def plan_partial_stage_output(\n',
          '    def prewarms_downstream_stages(self, request_id: str) -> bool:\n        state = self.data_plane._requests.get(request_id)\n        return state is None or state.audio_output\n\n    def plan_partial_stage_output(\n'),
         ('        return plan_partial_stage_output(\n            orchestrator, stage_id, replica_id, output, req_state, aura_stage_id=self.stages.aura\n        )',
-         '        if not self.prewarms_downstream_stages(str(getattr(output, "request_id", ""))):\n            return None\n        return plan_partial_stage_output(\n            orchestrator, stage_id, replica_id, output, req_state, aura_stage_id=self.stages.aura\n        )'),
+         '        if not self.prewarms_downstream_stages(req_state.request_id):\n            return None\n        return plan_partial_stage_output(\n            orchestrator, stage_id, replica_id, output, req_state, aura_stage_id=self.stages.aura\n        )'),
         ('        if spoken is not None:\n            return None',
          '        if spoken is not None:\n            return None if self.prewarms_downstream_stages(str(getattr(output, "request_id", ""))) else DuplexOutputDecision(action=DuplexOutputAction.DIRECT_RESPONSE)'),
         ('        if token_ids and respond_id is not None and token_ids[0] == respond_id:\n            return None',
