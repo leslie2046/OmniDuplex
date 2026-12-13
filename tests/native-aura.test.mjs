@@ -48,14 +48,11 @@ test("shared native UI exposes common controls and preserves model boundaries",(
  const api=nativeUiCapabilities("nativecascade",{llmBackend:"api"});
  const e2e=nativeUiCapabilities("minicpm",{});
  const legacy=nativeUiCapabilities("aura",{});
- for(const k of ["turnBased","sharedAsr","sharedPrompt","bufferedPlayback","stageMetrics","sampling","extraSampling","localSampling","overlapSelection","historyLimit","outputSelection","typedInput"]){
+ for(const k of ["turnBased","sharedAsr","sharedPrompt","bufferedPlayback","stageMetrics","sampling","extraSampling","localSampling","overlapSelection","historyLimit","outputSelection","typedInput","serverMcp","toolMode"]){
    assert.equal(aura[k],true,k);assert.equal(local[k],true,k);if(k!=="localSampling")assert.equal(api[k],true,k);
  }
- for(const k of ["serverMcp","toolMode"]){
-   assert.equal(aura[k],false,k);assert.equal(local[k],true,k);
- }
  assert.equal(api.localSampling,false);
- assert.equal(aura.requiresVideo,true);assert.equal(aura.fusedJudge,true);
+ assert.equal(aura.requiresVideo,false);assert.equal(aura.fusedJudge,true);
  assert.equal(local.requiresVideo,false);assert.equal(local.fusedJudge,false);
  assert.equal(e2e.sharedPrompt,true);assert.equal(e2e.sharedAsr,false);assert.equal(e2e.stageMetrics,false);
  assert.equal(legacy.stageMetrics,false);assert.equal(legacy.bufferedPlayback,false);
@@ -91,4 +88,21 @@ test("AURA text-only, listen-only, sampling and history match shared controls",(
  assert.equal(a.extra_body.repetition_penalty,1);
  for(const options of [{historyTurns:-1},{historyTurns:1.2},{topP:0},{topK:0},{minP:2},{presencePenalty:0.1},{repetitionPenalty:1.1}])assert.throws(()=>nativeAuraSession(options));
  assert.equal(nativeAuraSession().extra_body.aura_history_turns,null);
+});
+
+test("AURA supports audio-only and native FC/ReAct with server-owned MCP",()=>{
+ const tools=[{type:"function",name:"local_lookup",parameters:{type:"object"}},{type:"mcp",server_label:"knowledge",server_url:"https://example.invalid/mcp"}];
+ const fc=nativeAuraSession({outputMode:"audio-only",tools,maxToolRounds:2,toolMode:"fc"});
+ const react=nativeAuraSession({tools,maxToolRounds:2,toolMode:"react"});
+ assert.deepEqual(fc.modalities,["audio"]);
+ assert.deepEqual(fc.tools,tools);
+ assert.deepEqual(react.tools,tools);
+ assert.equal(fc.extra_body.aura_max_tool_rounds,2);
+ assert.equal(react.extra_body.aura_max_tool_rounds,2);
+ assert.equal(fc.instructions.includes("原生 function_call"),true);
+ assert.equal(react.instructions.includes("ReAct"),true);
+ assert.throws(()=>nativeAuraSession({maxToolRounds:6}));
+ assert.throws(()=>nativeAuraSession({maxToolRounds:0}));
+ assert.throws(()=>nativeAuraSession({toolMode:"invalid"}));
+ assert.equal(nativeAuraSession({toolMode:"react",tools:[]}).instructions,"");
 });
