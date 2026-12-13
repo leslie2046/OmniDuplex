@@ -147,6 +147,7 @@
       <section class="setting-group" data-shared-sampling hidden>
         <h3>LLM 生成参数</h3>
         <p class="setting-status">留空使用部署默认值。重新连接后生效。</p>
+        <p id="nativeJudgeInfo" class="setting-status" hidden></p>
         <p id="auraSamplingHelp" class="setting-status" hidden>AURA 的响应控制 Token 与惩罚参数由模型 Plugin 和部署配置控制；会话采样参数是否生效需实际验证。</p>
         <p id="nativeApiSamplingHelp" class="setting-status" hidden>这些参数会发送给远程 API，是否生效取决于模型和服务商。</p>
         <label title="temperature — 采样随机程度；越低越稳定。留空使用部署默认值。" class="setting-row"><span>Temperature<span class="setting-param-name">（temperature）</span></span><input id="nativeTemperature" type="number" min="0" max="2" step="0.05" value="0.7"></label>
