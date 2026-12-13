@@ -20,14 +20,12 @@ test("four native profiles dispatch to the existing shared-image lifecycle",()=>
    assert.equal(run(profile,"config").stdout.trim(),"scripts/unified.sh|config|minicpmo|openbmb/MiniCPM-o-4_5");
    assert.notEqual(run(profile,"restart","head").status,0);
   }
-  for(const action of ["start","config","pull","stop","ps","logs","verify"]){
-   const out=run("aura",action);
-   assert.equal(out.status,0);
-   assert.equal(out.stdout.trim(),"scripts/unified.sh|"+(action==="start"?"start aura":action)+"|aura|aurateam/AURA_2");
-  }
-  assert.notEqual(run("aura","restart","head").status,0);
-  for(const args of [["start"],["stop"],["ps"],["config"],["verify"],["pull","talker"],["logs","aura"],["restart","code2wav"]]){
-   assert.equal(run("aura_stages",...args).stdout.trim(),"scripts/stages.sh|aura "+args.join(" ")+"||");
+  for(const profile of ["aura","aura_stages"]){
+   for(const args of [["start"],["stop"],["ps"],["config"],["verify"],["pull"],["logs"],["pull","talker"],["logs","aura"],["restart","code2wav"]]){
+    const out=run(profile,...args);
+    assert.equal(out.status,0,out.stderr);
+    assert.equal(out.stdout.trim(),"scripts/stages.sh|aura "+args.join(" ")+"||");
+   }
   }
   for(const profile of ["cascade_judge_9b","cascade_judge_api"]){
    assert.equal(run(profile,"start").stdout.trim(),"scripts/stages.sh|"+profile+" start||");
