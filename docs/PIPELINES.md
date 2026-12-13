@@ -46,5 +46,5 @@
 ## 当前代码依据
 
 - [API LLM 部署](API_LLM.md)和[请求参数](../plugins/omniduplex_native/api_llm.py)说明现有远程调用方式。当前 WebUI 对接一个运行配置。
-- [端到端部署](../E2E.md)说明 MiniCPM-o 的独立服务边界。
+- [端到端部署](END_TO_END.md)说明 MiniCPM-o 的独立服务边界。
 - [分阶段部署](../docker-compose.stages.yml)和[生命周期脚本](../scripts/stages.sh)定义实际容器与重启范围。上述注册表、版本发布和多实例路由仍属规划。
