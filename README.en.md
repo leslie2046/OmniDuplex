@@ -269,7 +269,7 @@ To migrate a running headless deployment that uses `cascade` or `cascade_judge`,
 | `minicpmo` | Native MiniCPM-o 4.5 end-to-end |
 | `aura` | Native AURA 2 fused-response cascade with independently restartable model stages |
 
-Unified launcher: `sh scripts/pipeline.sh <cascade_judge_9b|cascade_judge_api|e2e|aura> start`. AURA uses headless stages only (`aura_stages` is a compatibility alias). AURA and Cascade share in-session TTS parameter updates. Disconnect active sessions before `sh scripts/pipeline.sh aura restart aura` (or `asr`, `talker`, `code2wav`). Head restart still requires coordinated stop/start; GPU validation pending. See [end-to-end deployment](docs/END_TO_END.md) and [AURA deployment](docs/NATIVE_AURA.md).
+Unified launcher: `sh scripts/pipeline.sh <cascade_judge_9b|cascade_judge_api|e2e|aura> start`. AURA uses headless stages only. AURA and Cascade share in-session TTS parameter updates. Disconnect active sessions before `sh scripts/pipeline.sh aura restart aura` (or `asr`, `talker`, `code2wav`). Head restart still requires coordinated stop/start; GPU validation pending. See [end-to-end deployment](docs/END_TO_END.md) and [AURA deployment](docs/NATIVE_AURA.md).
 
 ```sh
 sh scripts/unified.sh stop
@@ -317,25 +317,5 @@ sh scripts/unified.sh logs
 ```
 
 Before overwriting the fixed tag, preserve the running image under a local backup tag such as omniduplex:rollback, or record its digest and retain it in the registry. For rollback, temporarily point OMNI_IMAGE to the backup and restore compatible deployment configuration. WebUI and deployment YAML are bind-mounted; changes to those files alone generally do not require rebuilding the backend image.
-
-## Legacy AURA deployment (rollback only)
-
-Self-hosted AURA 2 full-duplex console with Qwen3-ASR and Qwen3-TTS served by vLLM-Omni.
-
-### Quick start
-
-Requires Linux, Docker Compose, NVIDIA Container Toolkit and a GPU. See the [L20 deployment guide](AURA2.md) for Docker and registry setup.
-
-```sh
-# For a fresh checkout without an existing .env
-cp .env.example .env
-sh scripts/aura-v2.sh prepare
-sh scripts/aura-v2.sh start
-sh scripts/aura-v2.sh logs
-```
-
-Open http://localhost:8080. For browser access from another machine, use SSH port forwarding, for example `ssh -L 8080:127.0.0.1:8080 user@server`, or use an authenticated HTTPS reverse proxy for microphone access.
-
-In the legacy AURA deployment, Smart Turn controls automatic speech commits. AURA's Silent/Respond decision controls whether the session answers. Proactive visual turns can be enabled in session settings. The browser measures TTFT and TTFA from received Realtime events.
 
 Production Compose deployments force `OMNI_STREAMING_ASR=0`, even if a stale environment requests 1. The standalone ASR experiment remains available; its Cascade adapter is frozen pending a better streaming model and integration validation.
