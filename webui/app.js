@@ -1322,7 +1322,7 @@ function syncBackendControls(){
  const active=Boolean(ws)||$("connect").disabled;
  for(const button of document.querySelectorAll("[data-reset-settings]"))button.disabled=active;
  const onlyAudio=Array.from($("outputMode").options).find(o=>o.value==="audio-only");if(onlyAudio){onlyAudio.disabled=!nativeCascade();if(!nativeCascade()&&$("outputMode").value==="audio-only")$("outputMode").value="audio";}
- $("backendSelect").disabled=active||Boolean(deployment);$("nativeLanguage").disabled=active&&!nativeCascade();$("nativePrompt").disabled=active&&!nativeCascade();$("cascadePrompt").disabled=active;$("nativeVoiceFile").disabled=active;$("nativeVoiceReset").disabled=active;
+ $("backendSelect").disabled=active||Boolean(deployment);$("nativeLanguage").disabled=active;$("nativePrompt").disabled=active;$("cascadePrompt").disabled=active;$("nativeVoiceFile").disabled=active;$("nativeVoiceReset").disabled=active;
  for(const el of document.querySelectorAll("[data-aura-only]"))el.hidden=native()&&!(nativeCascade()&&(el.dataset.settingsLink==="tools"||el.dataset.settingsPane==="tools"||el.closest('[data-settings-pane="tools"]')||el.hasAttribute("data-native-cascade-compatible")));
  for(const el of document.querySelectorAll("[data-native-only]"))el.hidden=!native();
  for(const el of document.querySelectorAll("[data-cascade-only]"))el.hidden=!cascade()&&!(nativeCascade()&&el.hasAttribute("data-native-cascade-compatible"));
@@ -1348,6 +1348,7 @@ function syncBackendControls(){
  for(const el of document.querySelectorAll(".model-tag,.chat-model"))el.textContent=backend().label;
  $("textInput").disabled=native()&&!nativeCascade();$("textMode").disabled=native()&&!nativeCascade();
  $("textInput").placeholder=native()&&!nativeCascade()?"MiniCPM 原生会话仅支持音频/视频输入":"输入消息，Enter 发送，Shift+Enter 换行";
+ $("nativeCapabilities").hidden=!native();
  $("nativeCapabilities").textContent=nativeCascade()?"实验性原生 Cascade · 官方 Smart Turn · Judge 按部署配置 · FC/ReAct（原生工具协议）":sessionCapabilities?`原生轮次：${sessionCapabilities.supports_model_native_turn_policy?"支持":"不支持"} · 音频周期 ${sessionCapabilities.chunk_period_ms??"?"} ms · 工具 ${sessionCapabilities.max_tools??0}`:"连接后读取服务端能力；默认原生聆听/回复，连续音频输入。";
 }
 function showPage(){
@@ -1400,10 +1401,10 @@ for(const id of ["nativeOverlap","nativeEagerness","nativeTurnDetection","native
  }
  el.onchange=()=>{if(el.validity.valid)preference(id,el.value);syncControls();};
 }
-$("nativeLanguage").value="auto";
-$("nativePrompt").value=preference("nativePrompt")||nativePromptDefault();
+$("nativeLanguage").value=["auto","zh","en"].includes(preference("nativeLanguage"))?preference("nativeLanguage"):"auto";
+$("nativePrompt").value=preference(backendKey==="minicpm"?"e2ePrompt":"nativePrompt")||nativePromptDefault();
 $("nativeLanguage").onchange=()=>preference("nativeLanguage",$("nativeLanguage").value);
-$("nativePrompt").onchange=()=>preference("nativePrompt",$("nativePrompt").value);
+$("nativePrompt").onchange=()=>preference(backendKey==="minicpm"?"e2ePrompt":"nativePrompt",$("nativePrompt").value);
 for(const id of Object.keys(nativeSamplingDefaults)){const e=$(id);e.value=preference(id)??nativeSamplingDefaults[id];e.onchange=()=>preference(id,e.value);}
 $("nativeVoiceFile").onchange=async()=>{
  const generation=++nativeVoiceLoad,file=$("nativeVoiceFile").files[0];
@@ -1419,7 +1420,7 @@ $("nativeVoiceFile").onchange=async()=>{
  }catch(err){if(generation!==nativeVoiceLoad)return;$("nativeVoiceFile").value="";$("nativeVoiceStatus").textContent=err.message;}
 };
 $("nativeVoiceReset").onclick=()=>{++nativeVoiceLoad;nativeRefAudio=null;$("nativeVoiceFile").value="";$("nativeVoicePreview").removeAttribute("src");$("nativeVoiceStatus").textContent="模型默认音色";};
-$("backendSelect").onchange=()=>{if(ws||$("connect").disabled){$("backendSelect").value=backendKey;return;}backendKey=$("backendSelect").value;preference("backend",backendKey);syncCamera();syncControls();showPage();};
+$("backendSelect").onchange=()=>{if(ws||$("connect").disabled){$("backendSelect").value=backendKey;return;}backendKey=$("backendSelect").value;$("nativePrompt").value=preference(backendKey==="minicpm"?"e2ePrompt":"nativePrompt")||nativePromptDefault();preference("backend",backendKey);syncCamera();syncControls();showPage();};
 for(const id of ["playbackInitial","playbackRebuffer","playbackMaxWait","playbackAdaptive"]){const e=$(id),v=preference(id);if(e.type==="checkbox"){if(v!==null)e.checked=v==="true";}else if([...e.options].some(o=>o.value===v))e.value=v;e.onchange=()=>preference(id,e.type==="checkbox"?String(e.checked):e.value);}
 for(const id of ["functionConfig","mcpConfig"])settingsDefaults.set(id,$(id).value);
 settingsDefaults.set("functionEnabled",true);
