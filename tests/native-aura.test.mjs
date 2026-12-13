@@ -48,10 +48,10 @@ test("shared native UI exposes common controls and preserves model boundaries",(
  const api=nativeUiCapabilities("nativecascade",{llmBackend:"api"});
  const e2e=nativeUiCapabilities("minicpm",{});
  const legacy=nativeUiCapabilities("aura",{});
- for(const k of ["turnBased","sharedAsr","sharedPrompt","bufferedPlayback","stageMetrics","sampling"]){
-   assert.equal(aura[k],true,k);assert.equal(local[k],true,k);assert.equal(api[k],true,k);
+ for(const k of ["turnBased","sharedAsr","sharedPrompt","bufferedPlayback","stageMetrics","sampling","extraSampling","localSampling","overlapSelection","historyLimit","outputSelection"]){
+   assert.equal(aura[k],true,k);assert.equal(local[k],true,k);if(k!=="localSampling")assert.equal(api[k],true,k);
  }
- for(const k of ["extraSampling","localSampling","overlapSelection","historyLimit","serverMcp","toolMode","typedInput","outputSelection"]){
+ for(const k of ["serverMcp","toolMode","typedInput"]){
    assert.equal(aura[k],false,k);assert.equal(local[k],true,k);
  }
  assert.equal(api.localSampling,false);
@@ -76,4 +76,19 @@ test("AURA performance rows follow the four-stage topology without an independen
  const chart=stageWaterfall(metrics,false,true);
  assert.deepEqual(chart.rows.map(row=>row.name),["ASR","AURA · LLM","TTS Talker","Code2Wav"]);
  assert.deepEqual(stageWaterfall(metrics,false).rows.map(row=>row.name),["ASR","LLM","TTS Talker","Code2Wav"]);
+});
+
+test("AURA text-only, listen-only, sampling and history match shared controls",()=>{
+ const a=nativeAuraSession({outputMode:"text",overlap:"listen_only",temperature:0.3,maxTokens:256,topP:0.9,topK:20,minP:0.05,historyTurns:0,turnMode:"custom",smartTurn:{candidate_silence_ms:400,max_silence_ms:2500,completion_threshold:0.6}});
+ assert.deepEqual(a.modalities,["text"]);
+ assert.equal(a.overlap_policy,"listen_only");
+ assert.equal(a.turn_detection.interrupt_response,false);
+ assert.equal(a.extra_body.aura_history_turns,0);
+ assert.equal(a.extra_body.top_p,0.9);
+ assert.equal(a.extra_body.top_k,20);
+ assert.equal(a.extra_body.min_p,0.05);
+ assert.equal(a.extra_body.presence_penalty,0);
+ assert.equal(a.extra_body.repetition_penalty,1);
+ for(const options of [{historyTurns:-1},{historyTurns:1.2},{topP:0},{topK:0},{minP:2},{presencePenalty:0.1},{repetitionPenalty:1.1}])assert.throws(()=>nativeAuraSession(options));
+ assert.equal(nativeAuraSession().extra_body.aura_history_turns,null);
 });
