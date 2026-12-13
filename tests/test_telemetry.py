@@ -80,7 +80,26 @@ class TelemetryTest(unittest.TestCase):
         # Talker submit predates the first observed LLM output in this fixture;
         # never fabricate a negative handoff duration.
         self.assertEqual(instruments["handoff"].records, [])
-        self.assertEqual(instruments["requests"].records[0][1], {"outcome": "closed"})
+        self.assertEqual(instruments["requests"].records[0][1], {"outcome": "closed", "pipeline": "cascade"})
+
+    def test_aura_pipeline_label_and_no_fake_asr(self):
+        tracer = FakeTracer()
+        instruments = {"requests": FakeInstrument(), "first": FakeInstrument(),
+                       "asr_to_text": FakeInstrument()}
+        rows = {"1": {"omni_observed_submit_ms": 0, "omni_observed_first_ms": 10,
+                      "omni_observed_finish_ms": 20}}
+        with patch.object(telemetry, "_tracer", tracer), patch.object(telemetry, "_instruments", instruments):
+            telemetry._emit_snapshot("private", rows, 10, 10, 1_000_000_000,
+                                     {"asr": 0, "llm": 1, "talker": 2, "code2wav": 3},
+                                     "completed", ("text",), pipeline="aura")
+        self.assertEqual(tracer.spans[0].attrs["omniduplex.pipeline"], "aura")
+        self.assertEqual(instruments["requests"].records[0][1],
+                         {"outcome": "completed", "pipeline": "aura"})
+        self.assertEqual([span.name for span in tracer.spans],
+                         ["omniduplex.request", "omniduplex.stage.llm"])
+        self.assertEqual(instruments["asr_to_text"].records, [])
+        self.assertEqual(instruments["first"].records[0][1],
+                         {"stage": "llm", "pipeline": "aura"})
 
     def test_incomplete_stage_is_not_fabricated(self):
         tracer = FakeTracer()
