@@ -49,7 +49,7 @@ export function nativeCascadeSession({model=backends.nativecascade.model,instruc
 }
 
 /** Upstream AURA_2 in the unified image: no legacy fork-only interruption fields. */
-export function nativeAuraSession({model=backends.aura.model,instructions="",speaker="Vivian",language="Chinese",instruct="",temperature=0.3,maxTokens=1025,tools=[],toolTimeout=null,turnMode="auto",serverVad={}}={}){
- const policy=nativeTurnPolicy("barge_in_on_speech",turnMode==="server_vad"?"auto":turnMode,turnMode==="server_vad"?"server_vad":"semantic_vad",serverVad);
+export function nativeAuraSession({model=backends.aura.model,instructions="",speaker="Vivian",language="Chinese",instruct="",temperature=0.3,maxTokens=1025,tools=[],toolTimeout=null,turnMode="auto",serverVad={},smartTurn={}}={}){
+ const policy=nativeTurnPolicy("barge_in_on_speech",turnMode==="server_vad"?"auto":turnMode,turnMode==="server_vad"?"server_vad":"semantic_vad",serverVad,smartTurn);
  return {model,instructions,modalities:["text","audio"],tools,temperature,max_response_output_tokens:maxTokens,input_audio_format:"pcm16",output_audio_format:"pcm16",sample_rate_hz:16000,audio:{input:{sample_rate_hz:16000},output:{sample_rate_hz:24000}},...policy,playback_commit_policy:"ack_only",extra_body:{auto_response:false,tts_task_type:"CustomVoice",tts_speaker:speaker,tts_language:language,tts_instruct:instruct,...(toolTimeout!==null?{tool_result_timeout_s:toolTimeout}:{})}};
 }
