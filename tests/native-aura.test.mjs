@@ -25,3 +25,18 @@ test("AURA uses native turn-commit session and excludes legacy interruption extr
  assert.equal(nativeSession().extra_body.auto_response,true);
  assert.equal(nativeCascadeSession().extra_body.auto_response,false);
 });
+
+test("AURA and Cascade share custom Smart Turn parameter validation and payload",()=>{
+ const smartTurn={candidate_silence_ms:400,max_silence_ms:2500,completion_threshold:0.65};
+ const a=nativeAuraSession({turnMode:"custom",smartTurn});
+ const c=nativeCascadeSession({eagerness:"custom",smartTurn});
+ assert.deepEqual(a.turn_detection,c.turn_detection);
+ assert.deepEqual(a.turn_detection,{type:"semantic_vad",create_response:true,interrupt_response:true,eagerness:"auto",...smartTurn});
+ for(const invalid of [
+  {...smartTurn,candidate_silence_ms:31},
+  {...smartTurn,max_silence_ms:399},
+  {...smartTurn,completion_threshold:0}
+ ])assert.throws(()=>nativeAuraSession({turnMode:"custom",smartTurn:invalid}));
+ assert.equal(Object.hasOwn(nativeAuraSession({turnMode:"high",smartTurn}).turn_detection,"candidate_silence_ms"),false);
+ assert.equal(Object.hasOwn(nativeAuraSession({turnMode:"server_vad",smartTurn}).turn_detection,"completion_threshold"),false);
+});
