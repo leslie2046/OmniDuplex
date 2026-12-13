@@ -5,6 +5,10 @@ from pathlib import Path
 
 BASE = "model_executor/models/aura_omni/duplex/"
 EDITS = {
+    "engine/duplex/session/engine_session.py": [
+        ('        extra_body = self.config.extra_body\n        realtime_tools = _copy_list(extra_body.get("realtime_tools"))',
+         '        extra_body = self.config.extra_body\n        # Publish only accepted, nonsecret TTS fields, not the complete runtime config.\n        tts_parameters = {key: self.runtime_config[key] for key in ("tts_speaker", "tts_language", "tts_instruct") if isinstance(self.runtime_config.get(key), str)}\n        if tts_parameters:\n            payload["tts_parameters"] = tts_parameters\n        realtime_tools = _copy_list(extra_body.get("realtime_tools"))'),
+    ],
     "engine/duplex/realtime_events.py": [
         ('    transcript_parts: list[str] = field(default_factory=list)\n',
          '    transcript_parts: list[str] = field(default_factory=list)\n    publish_text: bool = True\n'),

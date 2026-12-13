@@ -43,6 +43,33 @@ class AuraOptionsTest(unittest.TestCase):
         self.assertEqual(params[2].temperature, defaults[2].temperature)
         self.assertEqual(defaults[1].temperature, 0.2)
 
+    def test_tts_session_update_preserves_tools_sampling_and_prior_request(self):
+        plugin = AuraDuplexPlugin(Mock())
+        config = DuplexSessionConfig(modalities=["audio","text"], temperature=0.3,
+            extra_body={"tts_speaker":"Vivian","tts_language":"Chinese",
+                        "tts_instruct":"calm","top_p":0.9,
+                        "aura_max_tool_rounds":2,
+                        "realtime_tools":[{"type":"function","name":"lookup",
+                                            "parameters":{"type":"object"}}]})
+        before = asyncio.run(plugin.prepare_runtime_config(config, model_config=None))
+        import copy
+        candidate = copy.deepcopy(config)
+        candidate.apply_realtime_update({"extra_body":{"tts_speaker":"Ryan",
+            "tts_language":"Auto","tts_instruct":""}}, session_id="s", audio_started=True)
+        after = plugin.runtime_config_for_update(candidate, before)
+        self.assertEqual(after["tts_speaker"], "Ryan")
+        self.assertEqual(after["tts_language"], "Auto")
+        self.assertEqual(after["tts_instruct"], "")
+        self.assertEqual(before["tts_speaker"], "Vivian")
+        self.assertEqual(before["tts_instruct"], "calm")
+        for key in ("aura_tools","temperature","top_p","aura_max_tool_rounds"):
+            self.assertEqual(after[key], before[key])
+        for key,value in (("tts_speaker",""),("tts_language",42),("tts_instruct","x"*1001)):
+            invalid = copy.deepcopy(candidate)
+            invalid.extra_body[key] = value
+            with self.assertRaises(DuplexRuntimeConfigError):
+                plugin.runtime_config_for_update(invalid, before)
+
     def test_invalid_options(self):
         for extra in ({"presence_penalty": 0.1}, {"repetition_penalty": 1.1},
                       {"aura_history_turns": -1}, {"aura_history_turns": True},

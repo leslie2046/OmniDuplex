@@ -8,6 +8,11 @@ def validated_options(config):
     from vllm_omni.engine.duplex.plugin import DuplexRuntimeConfigError
     extra = config.extra_body or {}
     result = {}
+    for key in ("tts_speaker", "tts_language", "tts_instruct"):
+        if key in extra:
+            value = extra[key]
+            if not isinstance(value, str) or len(value) > (1000 if key == "tts_instruct" else 128) or (key != "tts_instruct" and not value.strip()):
+                raise DuplexRuntimeConfigError("Invalid " + key)
     limits = {"temperature": (0, 2), "max_tokens": (1, 1000000),
               "top_p": (0, 1), "top_k": (-1, 100000), "min_p": (0, 1),
               "presence_penalty": (0, 0), "repetition_penalty": (1, 1)}

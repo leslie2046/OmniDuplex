@@ -52,3 +52,17 @@ export function nativeHotPatch(session) {
     extra_body:Object.fromEntries(Object.entries(session.extra_body).filter(([k])=>
       ["tts_speaker","tts_language","tts_instruct","top_p","top_k","min_p","presence_penalty","repetition_penalty"].includes(k)))};
 }
+
+/** Send only TTS changes; never resend tools, VAD, model or instructions. */
+export function nativeTtsUpdate({speaker,language,instruct},eventId){
+ const extra_body={tts_speaker:speaker,tts_language:language,tts_instruct:instruct};
+ for(const [key,value] of Object.entries(extra_body)){
+  if(typeof value!=="string"||value.length>(key==="tts_instruct"?1000:128)||(key!=="tts_instruct"&&!value.trim()))throw Error("Invalid "+key);
+ }
+ return {type:"session.update",event_id:eventId,session:{extra_body}};
+}
+export function nativeTtsConfirmed(session,request){
+ const expected=request?.session?.extra_body;
+ const accepted=session?.tts_parameters;
+ return Boolean(expected&&accepted&&Object.entries(expected).every(([key,value])=>accepted[key]===value));
+}

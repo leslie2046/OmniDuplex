@@ -14,6 +14,8 @@ connectors:
   connector_of_shared_memory:
     name: SharedMemoryConnector
     extra:
+      # Common namespace for same-host independent headless replicas.
+      wakeup_scope: omniduplex-native-aura
       codec_streaming: true
       connector_get_sleep_s: 0.01
       connector_get_max_wait_first_chunk: 3000

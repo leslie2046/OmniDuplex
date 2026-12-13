@@ -26,10 +26,32 @@ test("four native profiles dispatch to the existing shared-image lifecycle",()=>
    assert.equal(out.stdout.trim(),"scripts/unified.sh|"+(action==="start"?"start aura":action)+"|aura|aurateam/AURA_2");
   }
   assert.notEqual(run("aura","restart","head").status,0);
+  for(const args of [["start"],["stop"],["ps"],["config"],["verify"],["pull","talker"],["logs","aura"],["restart","code2wav"]]){
+   assert.equal(run("aura_stages",...args).stdout.trim(),"scripts/stages.sh|aura "+args.join(" ")+"||");
+  }
   for(const profile of ["cascade_judge_9b","cascade_judge_api"]){
    assert.equal(run(profile,"start").stdout.trim(),"scripts/stages.sh|"+profile+" start||");
   }
   assert.equal(run("build").stdout.trim(),"scripts/unified.sh|build||");
   assert.notEqual(run("unknown","start").status,0);
+ }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+test("native stage profiles select the correct model, stage IDs and Compose profiles",()=>{
+ const root=mkdtempSync(join(tmpdir(),"omni-stages-"));
+ try{
+  mkdirSync(join(root,"scripts"));mkdirSync(join(root,"bin"));
+  copyFileSync(new URL("../scripts/stages.sh",import.meta.url),join(root,"scripts/stages.sh"));
+  writeFileSync(join(root,".env.unified"),"");
+  writeFileSync(join(root,"bin","docker"),'#!/bin/sh\nprintf "%s|%s|%s|%s|%s|%s\\n" "$OMNI_STAGE_PROFILE" "$OMNI_STAGE_MODEL" "$OMNI_LLM_STAGE_ID" "$OMNI_TALKER_STAGE_ID" "$OMNI_CODEC_STAGE_ID" "$*"\n',{mode:0o755});
+  const run=(...args)=>spawnSync("sh",["scripts/stages.sh",...args],{cwd:root,encoding:"utf8",env:{PATH:join(root,"bin")+":"+process.env.PATH}});
+  for(const [profile,model,ids,profiles] of [
+    ["aura","aurateam/AURA_2","1|2|3","--profile local-llm"],
+    ["cascade_judge_9b","Qwen/Qwen3-ASR-1.7B","2|3|4","--profile judged --profile local-llm"],
+    ["cascade_judge_api","Qwen/Qwen3-ASR-1.7B","2|3|4","--profile judged --profile api-llm"]]){
+    const out=run(profile,"config");
+    assert.equal(out.status,0,out.stderr);
+    assert.equal(out.stdout.trim(),profile+"|"+model+"|"+ids+"|compose --env-file .env.unified -p omniduplex-stages -f docker-compose.stages.yml "+profiles+" config");
+  }
  }finally{rmSync(root,{recursive:true,force:true});}
 });
