@@ -1,3 +1,4 @@
+import {nativeTtsUpdate,nativeTtsConfirmed} from "./native-session.js?v=ttsHot1";
 import {serverMcpDeclarations,redactMcpDeclarations} from "./server-mcp-config.js?v=1";
 import {completedPlaybackCursor} from "./playback-cursor.js?v=1";
 import {PcmJitterBuffer} from "./pcm-jitter-buffer.js?v=2";
@@ -39,6 +40,7 @@ let heartbeat=null,nativeRefAudio=null,nativeVoiceLoad=0;
 const nativeClock=new NativeLatencyClock();
 let pending=[];
 let sessionCapabilities=null, sessionUpdateId=null, activeToolTimeout=null;
+let pendingTtsUpdate=null, ttsUpdateTimer=null;
 const serverVadFields={
  serverVadSilence:"silence_duration_ms",
  serverVadThreshold:"threshold",
@@ -592,6 +594,9 @@ function receive(e){
    return;
  }
  if(t==="error"&&e.error?.code==="tool_result_timeout")return;
+ if(t==="error"&&pendingTtsUpdate&&e.error?.event_id===pendingTtsUpdate.event_id){
+   finishTtsUpdate("更新失败："+(e.error?.message||"服务端拒绝参数"));return;
+ }
  if(t==="error"&&sessionUpdateId&&e.error?.event_id===sessionUpdateId){
    say(e.error.message||"会话配置失败");
    void disconnect();
@@ -600,6 +605,7 @@ function receive(e){
  const completedCall=callCollector.take(e);
  if(completedCall&&currentEvent(completedCall)){toolLoop.call(completedCall);return;}
  if(t==="session.updated"){
+   if(pendingTtsUpdate&&nativeTtsConfirmed(e.session,pendingTtsUpdate))finishTtsUpdate("服务端已确认，新提交的推理请求生效。");
    const confirmedMode=e.session?.interruption_mode;
    if(["semantic","instant"].includes(confirmedMode))interruptionMode=confirmedMode;
    if(!native()&&!nativeAura()&&!sessionConfigured&&$("outputMode").value==="text"&&(
@@ -749,7 +755,7 @@ function stopLocal(ids){
  nextPlay=Math.max(now,...[...sources].map(m=>m.start+m.duration));
  if(ready&&!playbackBusy())setPhase(responsePending?"thinking":"listening");
 }
-async function disconnect(){clearInterval(heartbeat);heartbeat=null;callCollector.reset();nativeClock.reset();nativeEndpoints.clear();nativeCommitted.length=0;sessionCapabilities=null;sessionUpdateId=null;activeToolTimeout=null;sessionConfigured=false;if(textPending)failText("连接已断开");toolLoop.cancel();void registry.close();ready=false;visionAwait=null;visionResponses.clear();voicePending=false;sessionGeneration++;responseAudio.clear();duckPlayback();stopLocal();if(ws?.readyState===WebSocket.OPEN){send({type:"session.close"});ws.close();}else ws?.close();ws=null;mic?.getTracks().forEach(t=>t.stop());mic=null;closeCamera();node?.disconnect();if(ctx&&ctx.state!=="closed")await ctx.close();ctx=null;$("status").textContent="Disconnected";$("connect").disabled=false;setPhase("idle");syncCamera();syncControls();}
+async function disconnect(){finishTtsUpdate("连接后可热更新；已开始的合成不改变。");clearInterval(heartbeat);heartbeat=null;callCollector.reset();nativeClock.reset();nativeEndpoints.clear();nativeCommitted.length=0;sessionCapabilities=null;sessionUpdateId=null;activeToolTimeout=null;sessionConfigured=false;if(textPending)failText("连接已断开");toolLoop.cancel();void registry.close();ready=false;visionAwait=null;visionResponses.clear();voicePending=false;sessionGeneration++;responseAudio.clear();duckPlayback();stopLocal();if(ws?.readyState===WebSocket.OPEN){send({type:"session.close"});ws.close();}else ws?.close();ws=null;mic?.getTracks().forEach(t=>t.stop());mic=null;closeCamera();node?.disconnect();if(ctx&&ctx.state!=="closed")await ctx.close();ctx=null;$("status").textContent="Disconnected";$("connect").disabled=false;setPhase("idle");syncCamera();syncControls();}
 function readNativeTurnSettings(){
  const number=id=>$(id).value===""?null:$(id).valueAsNumber;
  return {eagerness:$("nativeEagerness").value,turnDetection:$("nativeTurnDetection").value,
@@ -929,7 +935,7 @@ function syncVoiceInputControls(){
  }else{$("interruptionMode").closest("label").hidden=false;}
  syncAudioProcessing();
 }
-function syncControls(){syncTextControls();syncToolControls();syncVisionControls();syncVoiceInputControls();const active=Boolean(ws);$("status").dataset.connected=String(ready);$("connect").hidden=ready;$("stop").disabled=!ready||(!native()&&$("outputMode").value==="text");$("disconnect").disabled=!active;for(const id of ["playbackInitial","playbackRebuffer","playbackMaxWait","playbackAdaptive","prompt","thinkerMaxTokens","thinkerTemperature","thinkerLength","thinkerReset"]){const control=$(id);if(control)control.disabled=active;}for(const id of ["speaker","language","ttsStyle","ttsInstruct","ttsReset"])$(id).disabled=active&&!nativeCascade();syncBackendControls();}
+function syncControls(){syncTextControls();syncToolControls();syncVisionControls();syncVoiceInputControls();const active=Boolean(ws);$("status").dataset.connected=String(ready);$("connect").hidden=ready;$("stop").disabled=!ready||(!native()&&$("outputMode").value==="text");$("disconnect").disabled=!active;for(const id of ["playbackInitial","playbackRebuffer","playbackMaxWait","playbackAdaptive","prompt","thinkerMaxTokens","thinkerTemperature","thinkerLength","thinkerReset"]){const control=$(id);if(control)control.disabled=active;}for(const id of ["speaker","language","ttsStyle","ttsInstruct","ttsReset"])$(id).disabled=active&&!(uiCapabilities().turnBased&&ready&&sessionConfigured);syncBackendControls();}
 function cameraReady(){
  const video=$("video");
  return Boolean(cam&&video.srcObject===cam&&video.readyState>=2&&video.videoWidth&&
@@ -1027,6 +1033,23 @@ $("theme").onclick=()=>{const t=document.documentElement.dataset.theme==="dark"?
 document.documentElement.dataset.theme=preference("theme")||(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");
 
 const ttsPresets={"default":"","calm":"用自然、平静、温和的语气说话，保持音高、音量和语速稳定，避免夸张的情绪表达。","service":"以专业客服的口吻说话，亲切而克制，吐字清晰，语速适中，保持平稳的语调。","neutral":"用冷静、理性、客观的语气说话，保持情绪中性，避免明显的音调变化和戏剧化表达。"};
+function finishTtsUpdate(message){
+ clearTimeout(ttsUpdateTimer);ttsUpdateTimer=null;pendingTtsUpdate=null;
+ $("nativeTtsStatus").textContent=message;
+ $("nativeTtsApply").disabled=!(uiCapabilities().turnBased&&ready&&sessionConfigured&&ws?.readyState===WebSocket.OPEN);
+}
+function applyTtsUpdate(){
+ if(!uiCapabilities().turnBased||!ready||!sessionConfigured||pendingTtsUpdate)return;
+ try{
+   const request=nativeTtsUpdate({speaker:$("speaker").value,language:$("language").value,instruct:$("ttsInstruct").value.trim()},"tts_"+crypto.randomUUID());
+   if(!send(request))throw Error("会话未连接");
+   pendingTtsUpdate=request;
+   $("nativeTtsApply").disabled=true;
+   $("nativeTtsStatus").textContent="等待服务端确认…";
+   ttsUpdateTimer=setTimeout(()=>finishTtsUpdate("未收到参数确认；实际状态未知，可重新应用或检查日志。"),10000);
+ }catch(err){finishTtsUpdate("更新失败："+err.message);}
+}
+$("nativeTtsApply").onclick=applyTtsUpdate;
 function matchingTtsStyle(value){return Object.keys(ttsPresets).find(key=>ttsPresets[key]===value)||"custom";}
 function updateTtsStyle(save=false){
  const value=$("ttsInstruct").value;
@@ -1353,6 +1376,8 @@ const settingsPanes=[...document.querySelectorAll("[data-settings-pane]")];
 function syncBackendControls(){
  const caps=uiCapabilities();
  const active=Boolean(ws)||$("connect").disabled;
+ $("nativeTtsApplyRow").hidden=!caps.turnBased;
+ $("nativeTtsApply").disabled=!caps.turnBased||!ready||!sessionConfigured||Boolean(pendingTtsUpdate)||ws?.readyState!==WebSocket.OPEN;
  for(const button of document.querySelectorAll("[data-reset-settings]"))button.disabled=active;
  const onlyAudio=Array.from($("outputMode").options).find(o=>o.value==="audio-only");if(onlyAudio){onlyAudio.disabled=!caps.outputSelection;if(!caps.outputSelection&&$("outputMode").value==="audio-only")$("outputMode").value="audio";}
  $("backendSelect").disabled=active||Boolean(deployment);$("nativeLanguage").disabled=active;$("nativePrompt").disabled=active;$("cascadePrompt").disabled=active;$("nativeVoiceFile").disabled=active;$("nativeVoiceReset").disabled=active;
@@ -1393,7 +1418,7 @@ function syncBackendControls(){
  for(const id of ["cascadeToolMode","cascadeContextBudget","cascadeHistoryTurns","cascadeOutputReserve","judgeModel","judgeUrl","judgeKey","judgeTemp","judgeTopP","judgeTokens","judgeTimeout","judgeContext","judgePolicy","judgeThinking","judgePrompt"])$(id).disabled=active;
  // Native incremental Qwen3-TTS currently supports explicit Chinese/English.
  for(const option of $("language").options)option.disabled=cascade()&&!["Chinese","English"].includes(option.value);
-  $("language").value=cascade()?"Chinese":"Auto";
+ if(cascade()&&$("language").selectedOptions[0]?.disabled)$("language").value="Chinese";
  $("camera").hidden=cascade()||nativeCascade();
  for(const el of document.querySelectorAll("[data-minicpm-only]"))el.hidden=backendKey!=="minicpm";
  for(const el of document.querySelectorAll(".model-tag,.chat-model"))el.textContent=backend().label;
