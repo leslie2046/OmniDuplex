@@ -30,7 +30,7 @@ const options=(arr,i=0)=>arr.map((t,j)=>`<option value="${j}" ${j===i?'selected'
 const choose=(id,arr,i=0,label='选择')=>`<select name="${id}" aria-label="${label}">${options(arr,i)}</select>`
 const check=(id,label,on=false,disabled=false)=>`<label class="row"><input name="${id}" type="checkbox" ${on?'checked':''} ${disabled?'disabled':''}>${label}</label>`
 const fieldSelect=(id,title,arr,i=0)=>field(title,choose(id,arr,i,title))
-const blank=(text='没有匹配的记录')=>`<div class="empty">${I('Inbox',28)}<p>${text}</p>${filter||modeFilter?act('reset','清除筛选','RotateCcw','small'):''}</div>`
+const blank=(text='没有匹配的记录')=>`<div class="empty">${I('Inbox',28)}<p>${text}</p>${filter||modeFilter||roleFilter||auditDates.range?act('reset','清除筛选','RotateCcw','small'):''}</div>`
 const ident=(ico,text,sub='',color='')=>`<div class="ident">${tile(ico,color)}<div><h4>${text}</h4>${sub?`<small>${sub}</small>`:''}</div></div>`
 const tabbar=(list,i)=>`<div class="tabs">${list.map((x,j)=>act('tab:'+j,x,'',j===i?'on':'')).join('')}</div>`
 const table=(columns,rows)=>rows.length?`<div class="scroll phoneTable"><table><thead><tr>${columns.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map((x,i)=>`<td data-col="${e(columns[i])}">${x}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:blank()
@@ -65,7 +65,7 @@ const apps=[
 ['售后回访','Phone','7312bc',1,0,['orders__tracking']],
 ['设备调试','Bot','538bc7',0,0,[]]
 ].map(([name,ic,id,mode,count,tools],i)=>({name,ic,id:'app_'+id,mode,count,tools,enabled:i!==5,model:i===4?2:0,keys:i===0?[key('生产环境','od_sk_a8f2'),key('开发测试','od_sk_b372')]:i<4?[key('默认密钥','od_sk_'+id.slice(0,4))]:[],prompt:i===0?'你是语音客服助手。请用简洁、自然的中文回答，优先解决用户当前的问题。':'',temp:'0.7',max:'512',voice:0,override:true}))
-const users=['周瑶','沈言','林舟','夏川','韩宁','陈琳','宋遥','徐青'].map((n,i)=>({name:n,email:['yao','yan','lin.zhou','chuan','ning','lin','song','qing'][i]+'@example.com',role:i===2?'管理员':'普通用户',state:i<2?0:i===5?2:1,quota:i===2?8:4}))
+const users=['周瑶','沈言','林舟','夏川','韩宁','陈琳','宋遥','徐青'].map((n,i)=>({name:n,email:['yao','yan','lin.zhou','chuan','ning','lin','song','qing'][i]+'@example.com',role:i===2?'管理员':'普通用户',state:i<2?0:i===5?2:1}))
 const userStates=['待审批','已启用','已禁用']
 const audit=[['14:25:12','林舟','更新工具授权','智能客服','成功'],['14:20:05','林舟','批准用户','夏川','成功'],['14:16:53','韩宁','创建应用','个人助理','成功'],['14:12:22','林舟','连接测试','推理网关 · 主站','成功'],['14:08:09','陈琳','访问控制台','已禁用账号','拒绝'],['13:56:42','林舟','轮换密钥','开发测试','成功'],['13:42:05','夏川','添加 MCP 服务','项目日历','成功'],['13:35:19','林舟','修改模型','售后回访','成功']]
 const sessions=Array.from({length:15},(_,i)=>{
@@ -74,7 +74,7 @@ return {id:'rt_72'+(9431-i*37),a,mode:a.mode,model:a.model,k:i%3===0?a.keys[0]:n
 })
 const app=()=>apps[active]
 const llm=a=>[ 'Qwen3.5-9B',modelIds[a.model],'MiniCPM-o 4.5'][a.mode]
-const ready=a=>a.enabled&&(a.mode!==1||providers.some(p=>p.enabled&&p.models.includes(a.model)))
+const ready=a=>a.enabled&&(a.mode!==1||providers.some(p=>availableLLMs(p).includes(a.model)))
 const activeTools=a=>a.tools.filter(t=>servers.some(s=>s.enabled&&s.allowed.some(n=>toolName(s,n)===t)))
 const counts=()=>sessions.filter(r=>r.status==='进行中')
 const activeKeys=a=>a.keys.filter(k=>k.live)
@@ -121,8 +121,8 @@ function modelForm(a){
 return `<div class="stack">${fieldSelect('mode','推理模式',modes,a.mode)}<div id="binding">${bindContent(a.mode,a.model)}</div></div>`
 }
 function bindContent(mode,index){
-if(mode===1&&!providers.some(p=>p.enabled&&p.models.length))return info('暂无可用的外部模型。'+(isAdmin?go('providers','前往登记模型'):'请联系管理员。'))+'<select aria-label="外部语言模型" name="model" required><option value="">暂无可用模型</option></select>'
-return mode===1?field('外部语言模型',`<select name="model" required>${providers.filter(p=>p.enabled).map(p=>p.models.length?`<optgroup label="${e(p.name)}">${p.models.map(n=>`<option value="${n}" ${n===index?'selected':''}>${e(modelIds[n])}</option>`).join('')}</optgroup>`:'').join('')}</select>`,'文本和相关工具上下文将发送至外部供应商。'):info(mode===0?'本地级联使用固定的 Qwen3.5-9B，无需选择外部模型。':'MiniCPM-o 4.5 由独立实例提供。切换为此模式会移除云端工具授权。')
+if(mode===1&&!providers.some(p=>availableLLMs(p).length))return info('暂无可用的外部模型。'+(isAdmin?go('providers','前往登记模型'):'请联系管理员。'))+'<select aria-label="外部语言模型" name="model" required><option value="">暂无可用模型</option></select>'
+return mode===1?field('外部语言模型',`<select name="model" required>${page==='model'&&app().mode===1&&!providers.some(p=>availableLLMs(p).includes(index))?'<option value="" selected disabled>当前模型不可用，请重新选择</option>':''}${providers.map(p=>availableLLMs(p).length?`<optgroup label="${e(p.name)}">${availableLLMs(p).map(n=>`<option value="${n}" ${n===index?'selected':''}>${e(modelInfo[n].alias)}</option>`).join('')}</optgroup>`:'').join('')}</select>`,'文本和相关工具上下文将发送至外部供应商。'):info(mode===0?'本地级联使用固定的 Qwen3.5-9B，无需选择外部模型。':'MiniCPM-o 4.5 由独立实例提供。切换为此模式会移除云端工具授权。')
 }
 function createApp(){
 return title('创建应用',go('apps','返回列表','ArrowLeft','small'))+`<div class="split">${section('基本信息',form('create',input('name','应用名称','','例如，智能客服','required maxlength="24"')+input('desc','用途说明','','选填','maxlength="80"')+modelForm({mode:0,model:0}),'创建应用'))}${section('接入步骤',`<div>${line('01　绑定一种推理模式')}${line('02　配置会话和工具')}${line('03　在应用内创建密钥')}${line('04　通过 WebSocket 接入')}</div>`+info('创建应用不会启动新的推理实例。浏览器在线调试无需创建长期密钥。'))}</div>`
@@ -194,8 +194,7 @@ function usageControls(visible){
  const f=usageFilter
  return `<div class="usageFilters"><select aria-label="筛选应用" name="usageApp"><option value="">全部应用</option>${visible.map(a=>`<option value="${e(a.id)}" ${f.appId===a.id?'selected':''}>${e(a.name)}${a.owner?' · '+e(a.owner):''}</option>`).join('')}</select>${choose('period',[...ago,'自定义时间'],f.range,'时间范围')}${f.range===3?act('editUsageDates','修改日期','CalendarDays','text'):''}${f.appId||f.range?act('clearUsage','重置','RotateCcw','text'):''}</div>`
 }
-function customDates(){
- const f=usageFilter
+function customDates(f=usageFilter){
  modal('自定义时间范围',input('start','开始日期',f.start,'',`type="date" max="${demoDate}" required`)+input('end','结束日期',f.end,'',`type="date" max="${demoDate}" required`)+info('包含开始和结束当天。演示数据覆盖 2026-11-14 至 2026-12-13。'),v=>{
  if(v.start>v.end)return '结束日期不能早于开始日期'
  Object.assign(f,{start:v.start,end:v.end,range:3});offset=0;dialog.close();render()
@@ -293,16 +292,12 @@ function usage(){
 }
 
 const refs=s=>apps.filter(a=>a.tools.some(n=>n.startsWith(s.id+'__')))
-const bindings=p=>apps.filter(a=>a.mode===1&&p.models.includes(a.model))
+const bindings=p=>everyone().filter(a=>a.mode===1&&p.models.includes(a.model))
 function mcp(){
 const list=servers.filter(s=>matches([s.name,s.id,...s.tools,...s.labels].join(' '),Number(!s.enabled)))
 return title('MCP',act('addServer','注册 MCP 服务','Plus','primary'),'统一注册服务并开放工具。应用所有者在「我的应用 → 工具」中按需勾选。')+search('搜索服务或工具',['全部状态','已启用','已停用'])+
 (list.length?`<div class="grid tiles">${list.map(s=>{const i=servers.indexOf(s)
 return `<div class="card"><div class="between">${ident(s.icon,e(s.name),e(s.id),colors[i%5])}${s.enabled?dot('已启用'):dot('已停用','off')}</div><small>${e(s.host)}</small><div class="row">${s.allowed.map(n=>tag(n)).join('')||'未开放工具'}</div><div class="between rule"><small>${s.allowed.length} 个工具 · ${refs(s).length} 个应用</small>${act('server:'+i,'管理服务','ChevronRight','text')}</div></div>`}).join('')}</div>`:blank())+info('服务凭证仅在服务端使用。客户端 Function 由客户端按会话注册，无需在这里创建。')
-}
-function providerPage(){
-return title('模型供应商',act('addProvider','添加供应商','Plus','primary'),'为 API 级联应用提供可选语言模型。上游凭证只在服务端使用。')+
-`<div class="grid two tiles">${providers.map((p,i)=>`<div class="card"><div class="between">${ident('Cloud',e(p.name),'OpenAI 兼容接口',i?'blue':'')}${p.enabled?dot('已启用'):dot('已停用','off')}</div><code class="sample">${e(p.host)}</code><div class="row">${p.models.map(n=>tag(modelIds[n],true)).join('')||tag('待添加模型')}</div><div class="between rule"><small>${bindings(p).length} 个应用引用</small><div class="row">${act('probe:'+i,'测试连接','Plug','small')}${act('provider:'+i,'管理','Settings2','small')}</div></div></div>`).join('')}</div>`+section('模型清单',table(['模型 ID','供应商','流式输出','工具调用','应用引用','操作'],providers.flatMap((p,i)=>p.models.map(n=>[`<code>${e(modelIds[n])}</code>`,e(p.name),n<3||verified.has(n)?dot('支持'):'待验证',verified.has(n)?dot('已验证'):'待验证',bindings(p).filter(a=>a.model===n).length,act('probe:'+i+':'+n,'测试模型','','text')]))))+info('能力和测试结果为设计示例。实际可用模型取决于推理服务与供应商的适配情况。')
 }
 const stageRows=i=>i===2?[['端到端','MiniCPM-o 4.5',279,'GPU 2']]:[['ASR','Qwen3-ASR-1.7B',54,'GPU '+i],['Judge','Qwen3.5-4B',27,'GPU '+i],['LLM',i?'llm-api':'Qwen3.5-9B',i?261:129,i?'CPU':'GPU 0'],['Talker','Qwen3-TTS',66,'GPU '+i],['Code2Wav','音频解码',24,'GPU '+i]]
 const servicePicker=()=>choose('svc',modes,svc,'推理服务')
@@ -330,18 +325,100 @@ function instancePage(){
 
 function everyone(){return [...apps,...foreign]}
 function userPage(){
-return title('用户管理',tag(users.filter(u=>!u.state).length+' 人等待审批',true),+config.approval?'通过 OIDC 登录的新用户自动启用为普通用户。':'通过 OIDC 登录的新用户需要管理员批准。')+section('平台用户',search('搜索姓名或邮箱',['全部状态',...userStates])+paged(['用户','角色','账号状态','并发上限','应用数','操作'],users.filter(u=>matches(u.name+u.email,u.state)).map(u=>{const i=users.indexOf(u);return [ident('UserRound',u.name,u.email,colors[i%5]),u.role,dot(userStates[u.state],['wait','','off'][u.state]),u.quota+' 路',everyone().filter(a=>(a.owner||'林舟')===u.name).length,`<div class="row">${u.state===0?act('approve:'+i,'批准','Check','primary small'):''}${act('user:'+i,'管理','ChevronRight','text')}</div>`]})))+info('角色变更后需要重新登录。平台至少保留一位启用的管理员。')
+return title('用户管理',tag(users.filter(u=>!u.state).length+' 人等待审批',true),+config.approval?'通过 OIDC 登录的新用户自动启用为普通用户。':'通过 OIDC 登录的新用户需要管理员批准。')+section('平台用户',search('搜索姓名或邮箱',['全部状态',...userStates],adminFilters())+paged(['用户','角色','账号状态','应用数','操作'],users.filter(u=>matches(u.name+u.email,u.state)&&(!roleFilter||u.role===roleLabels[roleFilter])).map(u=>{const i=users.indexOf(u);return [ident('UserRound',u.name,u.email,colors[i%5]),u.role,dot(userStates[u.state],['wait','','off'][u.state]),everyone().filter(a=>(a.owner||'林舟')===u.name).length,`<div class="row">${u.state===0?act('approve:'+i,'批准','Check','primary small'):''}${act('user:'+i,'管理','ChevronRight','text')}</div>`]})))+info('角色变更后需要重新登录。平台至少保留一位启用的管理员。')
+}
+
+const roleLabels=['全部角色','管理员','普通用户']
+const auditDefaults=()=>({start:demoDate,end:demoDate,range:0})
+let roleFilter=0,auditDates=auditDefaults()
+const auditChanges=[
+ ['1 项工具','2 项工具'],['待审批','已启用'],['未创建','已创建'],null,null,
+ ['旧密钥有效','旧密钥已吊销，新密钥已生效'],['未注册','已注册'],['Qwen3.5 · 4B','Qwen3.5 · 9B']
+]
+audit.forEach((record,i)=>{
+ record.date=demoDate
+ record.change=auditChanges[i]
+})
+for(const [days,event,target,before,after] of [
+ [1,'调整角色','夏川','管理员','普通用户'],
+ [4,'停用应用','开发测试','已启用','已停用'],
+ [12,'修改日志保留','会话记录','14 天','30 天'],
+ [29,'更新全局并发','平台','16 路','32 路']
+]){
+ const row=['10:15:00','林舟',event,target,'成功']
+ row.date=dayAt(days)
+ row.change=[before,after]
+ audit.push(row)
+}
+const auditStamp=r=>(r.date||demoDate)+' '+r[0]
+function adminFilters(){
+ const isUsers=page==='users'
+ const f=auditDates
+ const periodLabel='自定义日期'
+ const selection=isUsers?choose('roleFilter',roleLabels,roleFilter,'平台角色'):
+   choose('auditPeriod',['今天','近 7 天','近 30 天',periodLabel],f.range,'审计时间范围')
+ return `<div class="bar adminFilters">${selection}${!isUsers&&f.range===3?act('editAuditDates','修改日期','CalendarDays','text'):''}${filter||modeFilter||roleFilter||f.range?act('reset','重置','RotateCcw','text'):''}</div>`
 }
 function auditPage(){
-return title('审计日志','','记录账号、应用、接入凭证和平台配置变更。')+section('操作记录',search('操作者、操作、目标或时间',['全部结果','成功','拒绝'])+paged(['时间','操作者','操作','目标','结果',''],audit.filter(r=>matches(r.join(' '),Number(r[4]==='拒绝'))).map(r=>[r[0],r[1],r[2],e(r[3]),dot(r[4],r[4]==='成功'?'':'bad'),act('audit:'+audit.indexOf(r),'详情','ChevronRight','text')])),tag('2026-12-13'))
+ const f=auditDates
+ const rows=audit.filter(r=>(r.date||demoDate)>=f.start&&(r.date||demoDate)<=f.end&&matches(r.slice(1,4).join(' '),Number(r[4]==='拒绝')))
+ return title('审计日志','','记录账号、应用、接入凭证和平台配置变更。')+
+ section('操作记录',search('操作者、操作或目标',['全部结果','成功','拒绝'],adminFilters())+
+ paged(['时间','操作者','操作','目标','结果',''],rows.map(r=>[
+ auditStamp(r),e(r[1]),e(r[2]),e(r[3]),dot(r[4],r[4]==='成功'?'':'bad'),act('audit:'+audit.indexOf(r),'详情','ChevronRight','text')
+ ])),tag(f.start===f.end?f.start:`${f.start} 至 ${f.end}`))
 }
+function auditDetail(i){
+ const r=audit[i]
+ const [,name,event,target,result,note]=r
+ const changes=r.change?kv([['变更前',e(r.change[0])],['变更后',e(r.change[1])]]):
+   info(result==='拒绝'?'操作被拒绝，未变更数据。':'此记录没有可展示的字段差异。')
+ return drawer('审计详情',kv([['时间',auditStamp(r)],['操作者',e(name)],['操作',e(event)],['对象',e(target)],['结果',result],['请求 ID','req_7a'+(5000+audit.length-i)],['说明',e(note||'—')]])+head('变更摘要')+changes+info('仅显示可公开的字段，密钥与凭据原文已隐藏。'))
+}
+
+const issues={
+ sessions:['统计加载失败','本次查询超时。重试后将使用当前的应用和时间范围。','重新查询','ChartNoAxesCombined'],
+ debug:['麦克风不可用','浏览器没有麦克风权限。允许访问后重试，或使用文字测试。','重新检测','MicOff'],
+ providers:['供应商验证失败','vLLM 未通过连接验证。已保存的模型目录保持不变。请检查地址和凭据。','重试验证','Plug'],
+ global:['MCP 服务连接超时','暂时无法同步工具列表。已保存的授权保持不变。','重新连接','CloudOff'],
+ services:['推理服务状态未知','无法读取实例心跳，暂时无法判断服务是否可用。','刷新状态','ServerCrash'],
+ keys:['密钥创建失败','请求未提交，没有生成新密钥。请返回密钥列表后重新创建。','返回密钥列表','KeyRound'],
+ usage:['日志读取失败','当前应用的日志请求超时，已保留应用选择。','重新加载','History'],
+ users:['审批状态已更新','另一位管理员刚刚处理了审批请求。请刷新列表后确认账号状态。','刷新列表','Users'],
+ audit:['审计日志读取失败','查询超时，重试会保留当前筛选条件。','重新查询','ScrollText']
+}
+let previewIssue=url.searchParams.get('issue')
+function issuePage(){
+ const [label,detail,retry,icon]=issues[page]
+ const extra=page==='debug'?act('recoverText','文字测试','Terminal','small'):page==='providers'?act('recoverConfig','检查连接配置','Settings2','small'):''
+ const controls=page==='sessions'?usageControls(isAdmin?everyone():apps):page==='audit'?search('操作者、操作或目标',['全部结果','成功','拒绝'],adminFilters()):''
+ return title(pages[page][0],tag('异常演示'))+`<section class="stack">${controls}<div class="issueState" role="alert">
+ ${I(icon,32)}<h2>${label}</h2><p>${detail}</p><div class="row">${act('recover',retry,'RotateCcw','primary')}${extra}</div>
+ </div></section>`
+}
+function recoverIssue(cmd){
+ previewIssue=null
+ const next=new URL(location.href)
+ next.searchParams.delete('issue')
+ history.replaceState(null,'',next.href)
+ render()
+ if(cmd==='recoverConfig')return onAction('pvConfig:0')
+ if(cmd==='recoverText'&&ready(app())){
+   toggleMic()
+   lab.muted=true
+   render()
+   return $('main [name=msg]')?.focus()
+ }
+ toast('已恢复演示页面')
+}
+
 function account(){
 return title('个人账户')+`<div class="split">${section('身份信息',ident('UserRound','林舟','lin.zhou@example.com')+kv([['登录方式','OIDC'],['当前角色',isAdmin?'管理员':'普通用户'],['状态',dot('已启用')],['最近登录','2026-12-13 13:21']])+info('姓名和邮箱由统一身份服务维护。')+act('logout','退出登录','LogOut','danger'))}<div class="stack">${section('外观',`<div class="between"><span>控制台主题</span>${act('theme',themes.theme==='dark'?'切换浅色':'切换深色',themes.theme==='dark'?'Sun':'Moon')}</div>`)}${section('设计预览','<p>角色切换只用于查看不同导航，不改变真实权限。</p>'+act('role','预览'+(isAdmin?'普通用户':'管理员')+'视角','Users'))}</div></div>`
 }
 function guide(){
 return title('开发文档',appChooser())+`<div class="split"><div class="stack">${section('01　选择应用','<p>在「我的应用」绑定推理服务和模型。使用 SDK 时，请在应用详情创建密钥。浏览器调试使用短期票据。</p>'+go('keys','管理当前应用密钥','KeyRound','small'))}${section('02　连接 Realtime',codeBlock(sdkSample)+info('这是目标接口示例。凭证只随认证请求发送。显式提供 model 时须匹配应用的 '+ids[app().mode]+'。'))}${section('03　注册客户端 Function',codeBlock(functionSample)+'<p>按 call_id 回传 function_call_output。云端 MCP 由服务端统一处理。</p>')}</div>${section('当前应用',kv([['名称',e(app().name)],['模式',modes[app().mode]],['可用密钥',activeKeys(app()).length+' 把']])+go('debug','在线调试','Mic','primary'))}</div>`
 }
-const screens={apps:appList,create:createApp,global:mcp,services:servicePage,providers:providerPage,sessions:()=>usage(),debug:()=>playground(),trace:()=>trace(),instance:instancePage,users:userPage,audit:auditPage,account,guide,notices:()=>title('通知')+section('最近通知',line(ident('Mic','语音会话已建立','14:26　智能客服'),go('sessions','会话记录'))+line(ident('ShieldCheck','通过 OIDC 登录','13:21　当前设备'),go('account','个人账户')))}
+const screens={apps:appList,create:createApp,global:mcp,services:servicePage,providers:()=>providerPage(),sessions:()=>usage(),debug:()=>playground(),trace:()=>trace(),instance:instancePage,users:userPage,audit:auditPage,account,guide,notices:()=>title('通知')+section('最近通知',line(ident('Mic','语音会话已建立','14:26　智能客服'),go('sessions','会话记录'))+line(ident('ShieldCheck','通过 OIDC 登录','13:21　当前设备'),go('account','个人账户')))}
 const dialog=$('dialog')
 function toast(msg){clearTimeout(toastId);$('#toast').textContent=msg;$('#toast').hidden=false;toastId=setTimeout(()=>$('#toast').hidden=true,2700)}
 function nav(hash){
@@ -369,7 +446,8 @@ else if(num!==undefined&&(appTabs.includes(page)||page==='debug'))page='missing'
 if(!apps[active])active=0
 if(page==='debug'&&num===undefined&&apps.length&&!ready(app()))active=Math.max(0,apps.findIndex(ready))
 if((appTabs.includes(page)||page==='guide')&&!apps.length)page='apps'
-dialog.close();document.body.classList.remove('fold')
+roleFilter=0;auditDates=auditDefaults()
+resetCatalog();dialog.close();document.body.classList.remove('fold')
 filter='';modeFilter=offset=tab=period=0;mic=false;clearInterval(timer);resetExtra()
 render();window.scrollTo(0,0)
 }
@@ -380,16 +458,15 @@ $('aside').innerHTML=`<a href="#sessions" class="brand"><i>${I(marks[config.logo
 const label=pages[page][0]
 document.title=label+' · '+config.site
 $('header').innerHTML=`<div class="row crumb">${act('menu','','PanelLeft','ghost')}<span class="sep"></span><small>${admin.includes(group)?'系统管理':inference.includes(group)?'推理管理':'个人'}　›</small>${group===page?'':`<a href="#${group}">${pages[group][0]}　›</a>`}${label}</div><div class="row">${act('theme','',themes.theme==='dark'?'Sun':'Moon','ghost')}${go('notices','通知','Bell','ghost topBell')}<span class="sep"></span>${act('account','<span class="avatar">林</span><span class="userInfo">林舟　<small>'+(isAdmin?'管理员':'普通用户')+'</small></span>'+I('ChevronDown',14),'','ghost')}</div>`
-$('main').innerHTML=(appTabs.includes(page)?appContent():screens[page]())+foot()
+$('main').innerHTML=(previewIssue===page&&Object.hasOwn(issues,page)?issuePage():appTabs.includes(page)?appContent():screens[page]())+foot()
+const chosen=$('.pvRail button[aria-pressed=true]')
+if(chosen){const rail=chosen.parentNode;rail.scrollLeft=chosen.offsetLeft-rail.offsetLeft;rail.scrollTop=Math.max(0,chosen.offsetTop-rail.offsetTop-rail.clientHeight+chosen.offsetHeight)}
 const selected=$('.tabs .on')
 if(selected)selected.parentNode.scrollLeft=selected.offsetLeft-selected.parentNode.offsetLeft-10
 }
 function modal(t,body,action=null,caption='确定',danger=false,drawer=false){
 dialogAction=action
-dialog.className=drawer?'drawer':''
-dialog.innerHTML=`<div class="between"><h2 id="dialogTitle">${t}</h2>${act('close','','X','ghost')}</div><form data-form="dialog" class="stack topspace">${body}<small class="danger" role="alert" id="err" hidden></small>${action?`<div class="actions">${act('close','取消')}<button class="${danger?'negative':'primary'}">${caption}</button></div>`:''}</form>`
-if(!dialog.open)dialog.showModal()
-dialog.scrollTop=0
+odDialog(dialog,{title:t,content:body,submit:action?caption:'',danger,drawer})
 }
 const drawer=(t,content)=>modal(t,content,null,'',false,true)
 function commit(what,target,note=''){
@@ -439,28 +516,13 @@ else servers.unshift({name:f.name,icon:'Cable',id:f.id,tools:['search'],allowed:
 filter='';modeFilter=0;commit(s?'编辑 MCP 服务':'模拟发现 1 个工具',f.name)
 },s?'保存修改':'模拟发现并添加')
 }
-function provider(i){
-const p=providers[i]
-drawer('供应商详情',ident('Cloud',e(p.name),p.enabled?'已启用':'已停用')+`<code class="sample">${e(p.host)}</code>`+'<h3>已登记模型</h3><div>'+p.models.map(n=>line(`<code>${e(modelIds[n])}</code>`,act('probe:'+i+':'+n,'测试','','text'))).join('')+'</div>'+act('xdiscover:'+i,'发现模型','ScanSearch')+act('addModel:'+i,'手动添加模型','Plus')+
-info('引用应用：'+(bindings(p).map(a=>e(a.name)).join('、')||'无'))+
-`<div class="bar">${act('editProvider:'+i,'编辑连接','Pencil','small')}${act('stopProvider:'+i,p.enabled?'停用':'启用','Power','small')}${act('deleteProvider:'+i,'删除','','text danger')}</div>`)
-}
-function editProvider(i){
-const p=providers[i]
-modal(p?'编辑供应商':'添加模型供应商',connectionFields(p,true)+(p?info('变更地址或凭证需在运行环境中另行应用。'):input('model','初始模型 ID','','输入上游模型 ID','required maxlength="60"')),f=>{
-if(!safeHost(f.host))return '请使用不含凭证和查询参数的 HTTPS 地址'
-if(p){p.name=f.name;p.host=f.host}
-else {if(providers.some(x=>x.models.some(n=>modelIds[n]===f.model)))return '该演示模型 ID 已登记';providers.push({name:f.name,host:f.host,models:[modelIds.push(f.model)-1],enabled:true})}
-commit(p?'更新连接':'添加供应商',f.name)
-},'保存连接')
-}
 function userPanel(i){
 const u=users[i]
 modal('用户详情',ident('UserRound',u.name,u.email)+kv([['登录方式','OIDC'],['账号状态',userStates[u.state]]])+
-(u.state===1?fieldSelect('role','平台角色',['普通用户','管理员'],Number(u.role==='管理员'))+input('quota','并发会话上限',u.quota,'','type="number" min="1" max="64" required')+info('角色变更后需重新登录。至少保留一位已启用的管理员。'):'')+
+(u.state===1?fieldSelect('role','平台角色',['普通用户','管理员'],Number(u.role==='管理员'))+info('角色变更后需重新登录。至少保留一位已启用的管理员。'):'')+
 act('userState:'+i,['批准账号','禁用账号','恢复账号'][u.state],'Power',u.state===1?'danger':''),
 u.state===1?f=>{if(i===2&&+f.role===0)return '本次预览不允许移除自己的管理权限'
-u.role=+f.role?'管理员':'普通用户';u.quota=+f.quota;commit('更新用户',u.name)}:null,'保存修改',false,true)
+u.role=+f.role?'管理员':'普通用户';commit('更新用户',u.name)}:null,'保存修改',false,true)
 }
 function userState(i){
 const u=users[i]
@@ -477,12 +539,14 @@ else modal(name,'<p>确认允许 '+u.name+' 登录控制台？</p>',apply,name)
 function onAction(id,el){
 const [cmd,f,g]=id.split(':'),i=Number(f),j=Number(g),a=apps[i],s=servers[i],p=providers[i]
 if(!isAdmin&&['server','addServer','editServer','probeMcp','stopServer','deleteServer','xschema'].includes(cmd))return nav('forbidden')
+if(cmd.startsWith('pv'))return isAdmin?providerAction(cmd,i,j,el):nav('forbidden')
 if(cmd.startsWith('x'))return extraAction(cmd,i,j,el)
 switch(cmd){
 case 'testApp':return chooseTestApp()
 case 'menu':document.body.classList.toggle('fold');return
 case 'close':dialog.close();return
 case 'account':return modal('林舟',kv([['登录方式','OIDC'],['当前角色',isAdmin?'管理员':'普通用户']])+go('account','个人账户','UserRound','')+go('notices','通知','Bell','')+act('role','预览'+(isAdmin?'普通用户':'管理员')+'视角','Users')+act('logout','退出登录','LogOut','danger'))
+case 'editAuditDates':return customDates(auditDates)
 case 'editUsageDates':return customDates()
 case 'clearUsage':usageFilter=usageDefaults();filter='';modeFilter=offset=0;break
 case 'role':usageFilter=usageDefaults();session=0;source='sessions';isAdmin=!isAdmin;dialog.close();nav('sessions');return
@@ -491,7 +555,8 @@ case 'theme':themes.theme=themes.theme==='dark'?'light':'dark';if(page==='accoun
 case 'copy':{const pre=el.parentNode.querySelector('pre');const fallback=()=>{const r=document.createRange();r.selectNodeContents(pre);getSelection().removeAllRanges();getSelection().addRange(r);el.textContent='请手动复制'};if(navigator.clipboard)navigator.clipboard.writeText(pre.textContent).then(()=>{el.textContent='已复制'}).catch(fallback);else fallback();return}
 case 'prev':offset=Math.max(0,offset-6);break
 case 'next':offset+=6;break
-case 'reset':filter='';offset=modeFilter=0;break
+case 'recover':case 'recoverConfig':case 'recoverText':return recoverIssue(cmd)
+case 'reset':roleFilter=0;auditDates=auditDefaults();filter='';offset=modeFilter=0;break
 case 'tab':if(page==='debug')lab.view=i;tab=i;filter='';offset=modeFilter=0;break
 case 'turn':return showTurn(i)
 case 'trace':session=i;source=page;nav('trace');return
@@ -513,17 +578,11 @@ case 'addServer':case 'editServer':return editServer(i)
 case 'probeMcp':return modal('模拟测试成功',kv([['服务',e(s.name)],['传输方式','Streamable HTTP'],['发现工具',s.tools.length+' 项'],['示例耗时','86 ms']])+act('server:'+i,'返回服务详情','ArrowLeft'))
 case 'stopServer':return confirmAction(s.enabled?'停用服务':'启用服务','影响 '+refs(s).length+' 个应用。停用后立即阻止新调用。',()=>{s.enabled=!s.enabled;commit(s.enabled?'启用服务':'停用服务',s.name)})
 case 'deleteServer':return refs(s).length?modal('仍有应用引用',info('请先移除应用中的工具授权。')):confirmAction('删除服务',e(s.name),()=>{servers.splice(i,1);commit('删除服务',s.name)})
-case 'addProvider':case 'editProvider':return editProvider(i)
-case 'provider':return provider(i)
-case 'probe':return extraAction('xprobe',i,j,el)
-case 'addModel':return modal('登记模型',input('name','模型 ID','','填写模型 ID','required maxlength="60"'),v=>{if(providers.some(x=>x.models.some(n=>modelIds[n]===v.name)))return '此演示模型 ID 已存在';p.models.push(modelIds.push(v.name)-1);commit('登记模型',v.name)})
-case 'stopProvider':return confirmAction(p.enabled?'停用供应商':'启用供应商','影响 '+bindings(p).length+' 个应用。停用后相关应用无法建立新会话。',()=>{p.enabled=!p.enabled;commit(p.enabled?'启用供应商':'停用供应商',p.name)})
-case 'deleteProvider':return bindings(p).length?modal('无法删除',info('仍有应用引用该供应商，请先调整绑定。')):confirmAction('删除供应商',e(p.name),()=>{providers.splice(i,1);commit('删除供应商',p.name)})
 case 'models':return modal('GET /v1/models',info('管理员预览。应用密钥只返回该应用绑定的服务。')+codeBlock(JSON.stringify({object:'list',data:ids.map(id=>({id,object:'model'}))},null,2)))
 case 'stage':{const [n,m,t,g]=stageRows(svc)[i];return drawer(n+' · 阶段详情',kv([['模型或进程',m],['推理服务',modes[svc]],['资源',g],['服务状态',dot('健康')],['平均耗时',t+' ms']])+chart('耗时趋势 · ms',2)+act('xlogs:'+i,'实时日志','Terminal'))}
 case 'approve':case 'userState':return userState(i)
 case 'user':return userPanel(i)
-case 'audit':{const [time,name,event,target,result,note]=audit[i];return drawer('审计详情',kv([['时间',time],['操作者',name],['操作',event],['对象',e(target)],['结果',result],['请求 ID','req_7a'+(5000-i)],['原因',e(note||'—')]])+info('演示记录只展示操作元数据。'))}
+case 'audit':return auditDetail(i)
 }
 render()
 }
@@ -531,6 +590,7 @@ render()
 
 function onSubmit(id,v,fd){
 const a=app()
+if(id==='pvBatch')return saveCatalog(v)
 if(id.startsWith('x'))return extraSubmit(id,v,fd)
 if(id==='dialog')return dialogAction?.(v,fd)
 if(id==='create'){
@@ -567,6 +627,11 @@ else if(name==='period'){
  Object.assign(usageFilter,{range:+value,start:dayAt([0,6,29][+value]),end:demoDate});offset=0
 }
 else if(name==='svc'){svc=+value;if(page==='instance')history.replaceState(null,'','#instance/'+svc);stageIndex=0;logLines=[];if(page==='logs')history.replaceState(null,'','#logs/'+svc+'-0')}
+else if(name==='roleFilter'){roleFilter=+value;offset=0}
+else if(name==='auditPeriod'){
+ if(+value===3){ev.target.value=auditDates.range;return customDates(auditDates)}
+ auditDates={range:+value,start:dayAt([0,6,29][+value]),end:demoDate};offset=0
+}
 else if(name==='modeFilter'){modeFilter=+value;offset=0}
 else return
 render()

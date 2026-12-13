@@ -1,5 +1,5 @@
 .problem{min-height:440px;align-content:center;justify-items:center;text-align:center;padding:32px}.problem .ic{width:66px;height:66px;border-radius:20px}.problem svg{width:28px;height:28px}.problem .btn svg{width:16px;height:16px}.problem p{max-width:430px;color:var(--muted)}.problem .row{justify-content:center}
-.skeleton i{display:block;background:var(--bg);height:15px;border-radius:6px;margin:16px 0}.skeleton i:first-child{height:42px;width:42px}.skeleton i:last-child{width:60%}
+
 .voice.mini{padding:0}.voice.mini .od-wave{display:block;height:112px;margin:0 auto 14px}.mini time{margin:0;font-size:30px}.composer{display:flex;gap:10px}.composer input{min-width:0;flex:1}.conversation{max-height:260px;overflow:auto}.conversation p{padding:9px 14px;background:var(--bg);border-radius:12px;margin:5px 0 12px;overflow-wrap:anywhere}.conversation p:first-of-type{background:var(--soft)}#stream{min-height:330px;max-height:490px}.brand{overflow-wrap:anywhere}.brand i{flex-shrink:0}.voice.mini .row{flex-wrap:wrap}.stack>.tabs{min-width:0}
 @media(max-width:700px){.voice.mini .od-wave{height:86px}.problem{min-height:350px}.stack>.tabs{gap:17px}#stream{min-height:220px}}
 @media(min-width:375px) and (max-width:460px){.apphead .tabs{gap:8px;justify-content:space-between;margin-inline:-6px}.apphead .tabs a{padding-inline:0}}
@@ -21,7 +21,7 @@
 .human .bubble{background:var(--soft);border-radius:15px 3px 15px 15px}
 .callLine{margin-left:41px;color:var(--muted);font-size:12px}
 .turnSummary{border-radius:12px;background:var(--bg);padding:14px}.turnSummary p{margin:4px 0 10px;color:var(--text)}.turnSummary p:last-child{margin:4px 0 0}
-dialog.turnDrawer{width:min(560px,100vw)}.turnDrawer .meter{grid-template-columns:88px minmax(0,1fr) 68px}.turnDrawer .line code{flex:1;min-width:0}.turnDrawer #dialogTitle:focus{outline:none}
+.turnDrawer .meter{grid-template-columns:88px minmax(0,1fr) 68px}.turnDrawer .line code{flex:1;min-width:0}.turnDrawer #dialogTitle:focus{outline:none}
 @media(min-width:1001px) and (max-width:1250px){.traceLayout{grid-template-columns:minmax(0,1.65fr) minmax(273px,1fr)}}
 @media(max-width:700px){.turnCard .row{gap:6px}.turnCard .between{gap:6px}.turnCard strong,.traceLink{font-size:12px}.utterance{gap:7px}.bubble{max-width:85%;padding:9px 12px}.turnDrawer .meter{grid-template-columns:76px minmax(0,1fr) 62px;font-size:12px}.callLine{margin-left:38px}}
 

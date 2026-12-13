@@ -7,8 +7,8 @@
   --od-text: #252420;
   --od-muted: #6b6860;
   --od-line: #e5e2da;
-  --od-action: #d54118;
-  --od-on-action: #fff;
+  --od-action: #c83d15;
+  --od-on-action: #ffffff;
   --od-link: #ad3514;
   --od-selected: #fcebe2;
   --od-success: #11795c;
@@ -21,10 +21,26 @@
   --od-header: 74px;
   --od-panel-radius: 14px;
   --od-control-radius: 9px;
+  --od-mono: Consolas, "SFMono-Regular", monospace;
+  --od-title: 26px;
+  --od-heading: 18px;
+  --od-body: 14px;
+  --od-caption: 13px;
+  --od-warning: #965509;
+  --od-blue: #4767a8;
+  --od-violet: #7856ae;
+  --od-space-1: 4px;
+  --od-space-2: 8px;
+  --od-space-3: 12px;
+  --od-space-4: 16px;
+  --od-space-6: 24px;
   --od-gap: 20px;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
+  --od-warning: #f8bf71;
+  --od-blue: #91b4ff;
+  --od-violet: #bfabff;
   --od-bg: #0e1214;
   --od-surface: #151b1e;
   --od-text: #e7edeb;
@@ -43,4 +59,9 @@
 .od-wave {
   color: var(--od-wave);
   pointer-events: none;
+}
+
+:focus-visible { outline: 2px solid var(--od-link); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }

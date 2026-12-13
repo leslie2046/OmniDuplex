@@ -1,7 +1,7 @@
 'use strict'
-const config={site:'OmniDuplex',logo:0,origin:'https://console.example.com',issuer:'https://id.example.com',client:'omni-console',approval:0,total:32,limit:4,days:30,auditDays:180}
+const config={site:'OmniDuplex',logo:0,approval:0,total:32,days:30,auditDays:180}
 const marks=['AudioLines','Radio','Waves']
-const settingsTabs=['settings','oidc','limits','retention']
+const settingsTabs=['settings','limits','retention']
 const problems={
  forbidden:['403','无权访问','当前账号没有此页面的访问权限。可向管理员申请授权。','个人账户','account','ShieldAlert'],
  missing:['404','找不到此页面','链接可能已失效，或对应的资源已被删除。','我的应用','apps','FileQuestion'],
@@ -9,9 +9,9 @@ const problems={
  expired:['登录过期','请重新登录','登录凭据已失效。重新通过 OIDC 验证身份后继续。','重新登录','','LockKeyhole'],
  maintenance:['维护中','控制台正在维护','预计 15:30 恢复访问。已建立的语音会话可继续使用。','检查恢复状态','sessions','Wrench']
 }
-Object.assign(pages,{settings:['系统设置','Settings2'],oidc:['OIDC 登录','Fingerprint'],limits:['准入与并发','Gauge'],retention:['日志保留','Archive'],logs:['Stage 日志','Terminal'],discovery:['模型发现','ScanSearch'],schema:['工具测试','Braces'],empty:['首次使用','Inbox'],loading:['加载中','Loader'],retry:['加载失败','CloudOff']})
+Object.assign(pages,{settings:['系统设置','Settings2'],limits:['准入与并发','Gauge'],retention:['日志保留','Archive'],logs:['Stage 日志','Terminal'],discovery:['批量导入模型','ScanSearch'],schema:['工具测试','Braces'],empty:['首次使用','Inbox'],loading:['加载中','Loader'],retry:['加载失败','CloudOff']})
 admin.push('settings')
-const parents={oidc:'settings',limits:'settings',retention:'settings',logs:'services',instance:'services',discovery:'providers',schema:'global',empty:'apps',loading:'apps',retry:'apps'}
+const parents={limits:'settings',retention:'settings',logs:'services',instance:'services',discovery:'providers',schema:'global',empty:'apps',loading:'apps',retry:'apps'}
 for(const [k,v] of Object.entries(problems)){
  pages[k]=[v[0]+' · '+v[1],v[5]]
  screens[k]=()=>`<section class="problem stack">${tile(v[5])}<small>${v[0]}</small><h1>${v[1]}</h1><p>${v[2]}</p><div class="row">${v[4]?go(v[4],v[3],'ArrowRight','primary'):'<a class="btn primary" href="01-login.html">重新登录</a>'}${v[4]&&v[4]!=='sessions'?go('sessions','返回仪表盘'):''}</div></section>`
@@ -21,41 +21,34 @@ const tabsFor=arr=>`<div class="tabs">${arr.map(k=>`<a href="#${k}" class="${pag
 function settingsPage(){
  const c=config
  const fields={
- settings:input('site','站点名称',c.site,'','required maxlength="16"')+fieldSelect('logo','品牌图标',['声纹','广播','波形'],+c.logo)+input('origin','控制台地址',c.origin,'','required type="url"')+info('站点名称与图标显示在左侧导航。地址决定 OIDC 登录回调地址。'),
- oidc:input('issuer','Issuer',c.issuer,'','required type="url"')+input('client','Client ID',c.client,'','required')+field('Client Secret','<code class="sample">由部署环境注入 · 已配置</code>')+act('xoidc','测试当前配置','Plug'),
- limits:fieldSelect('approval','新用户首次登录',['等待管理员审批','自动启用为普通用户'],+c.approval)+numberField('total','全局并发会话上限',c.total)+numberField('limit','新用户默认并发上限',c.limit)+info('新用户默认值不会覆盖已有配额。达到全局上限后，仅拒绝新连接。'),
+ settings:input('site','站点名称',c.site,'','required maxlength="16"')+fieldSelect('logo','品牌图标',['声纹','广播','波形'],+c.logo)+info('站点名称与图标显示在左侧导航。'),
+ limits:fieldSelect('approval','新用户首次登录',['等待管理员审批','自动启用为普通用户'],+c.approval)+numberField('total','全局并发会话上限',c.total)+info('全局并发由所有用户共享。达到全局上限后，仅拒绝新连接。'),
  retention:numberField('days','会话元数据保留天数',c.days,1,3650)+numberField('auditDays','审计日志保留天数',c.auditDays,1,3650)+info('每日 03:00 清理过期记录。缩短期限可能导致历史记录被永久删除。')
  }
  const side={
  settings:ident(marks[c.logo],e(c.site),'管理员 · 控制台')+`<div class="voice mini">${wave}</div>`,
- oidc:kv([['登录方式','OIDC · PKCE'],['身份标识','iss + sub'],['回调地址',`<code>${e(c.origin)}/auth/callback</code>`]])+info('请将完整回调地址加入身份提供方的允许列表。'),
- limits:kv([['角色','管理员 / 普通用户'],['用户并发','共享至名下所有应用'],['密钥','继承账号并发上限']])+go('users','调整已有用户配额','Users'),
- retention:kv([['原始音频','不保存'],['完整对话','不保存'],['凭证','隐藏原文']])+go('audit','查看审计日志','ScrollText')
  }
- return title('系统设置')+tabsFor(settingsTabs)+`<div class="split">${section(['站点与品牌','身份提供方','默认访问策略','数据生命周期'][settingsTabs.indexOf(page)],form('xsettings',fields[page],'保存设置'))}${section(['当前外观','接入信息','适用范围','隐私保护'][settingsTabs.indexOf(page)],side[page])}</div>`
+ const main=section({settings:'站点与品牌',limits:'默认访问策略',retention:'数据生命周期'}[page],form('xsettings',fields[page],'保存设置'))
+ return title('系统设置')+tabsFor(settingsTabs)+(side[page]?`<div class="split">${main}${section('当前外观',side[page])}</div>`:main)
 }
-function validUrl(str){try{const u=new URL(str);return u.protocol==='https:'&&!u.username&&!u.password&&!u.search&&!u.hash}catch{return false}}
 function extraSubmit(id,v,fd){
  if(id==='xsettings'){
- if(v.origin&&!validUrl(v.origin)||v.issuer&&!validUrl(v.issuer))return '请使用不含凭据或查询参数的 HTTPS 地址'
- if(+v.limit>+v.total)return '用户上限不能超过全局并发'
- if(v.origin)v.origin=v.origin.replace(/\/+$/,'')
  const save=()=>{Object.assign(config,v);commit('保存系统设置',pages[page][0])}
- if(+v.days<+config.days||+v.auditDays<+config.auditDays||v.approval==='1'&&+config.approval===0||v.issuer&&v.issuer!==config.issuer||v.origin&&v.origin!==config.origin||v.client&&v.client!==config.client){
- confirmAction('确认变更',page==='retention'?'下次清理时将移除超过新期限的记录。':page==='limits'?'后续首次登录将自动获得普通用户权限。':'登录配置将改变，请确认身份提供方已同步配置。',save);return}
+ if(+v.days<+config.days||+v.auditDays<+config.auditDays||v.approval==='1'&&+config.approval===0){
+ confirmAction('确认变更',page==='retention'?'下次清理时将移除超过新期限的记录。':'后续首次登录将自动获得普通用户权限。',save);return}
  save();return
  }
  if(id==='xsend'){if(!v.msg)return '请输入消息';lab.view=0;turn(v.msg);return}
  if(id==='xjson'){testSchema(v);return}
 }
-Object.assign(screens,{settings:settingsPage,oidc:settingsPage,limits:settingsPage,retention:settingsPage,
+Object.assign(screens,{settings:settingsPage,limits:settingsPage,retention:settingsPage,
  empty:()=>title('我的应用')+`<section class="problem stack">${tile('Blocks')}<h2>创建第一个应用</h2><p>选择推理服务后，就可以调试对话并创建应用密钥。</p>${go('create','创建应用','Plus','primary')}</section>`,
  loading:()=>title('我的应用',go('apps','完成加载','ArrowRight'))+`<div class="grid" aria-busy="true">${'<section class="skeleton"><i></i><i></i><i></i></section>'.repeat(6)}</div>`,
  retry:()=>title('我的应用')+`<section class="problem stack">${tile('CloudOff')}<h2>未能加载应用列表</h2><p>读取应用时连接超时。请检查网络后重试。</p>${go('apps','重新加载','RotateCcw','primary')}</section>`
 })
 
 
-let lab,stream,logLines=[],paused=false,stageIndex=0,providerIndex=0,serverIndex=0,toolIndex=0
+let lab,stream,logLines=[],paused=false,stageIndex=0,serverIndex=0,toolIndex=0
 function resetExtra(){
  clearInterval(stream);paused=false;logLines=[]
  lab={turns:[],events:[],calls:[],muted:false,fn:false,temp:app()?.temp,max:app()?.max,voice:app()?.voice,prompt:app()?.prompt,collapsed:false,view:0}
@@ -119,19 +112,6 @@ function playground(){
 }
 
 
-const verified=new Set([0])
-const candidates=()=>['chat-pro','chat-fast','reason-mini'].map(n=>n+'-'+(providerIndex+1))
-function discovery(){
- const p=providers[providerIndex]||providers[providerIndex=0]
- if(!p)return title('模型发现')+go('providers','添加供应商')
- const rows=[...p.models.map(n=>modelIds[n]),...candidates().filter(n=>!providers.some(x=>x.models.some(id=>modelIds[id]===n)))]
- return title('模型发现',go('providers','返回供应商','ArrowLeft','small'),'模拟读取兼容接口的模型清单。登记后可在应用的 API 级联配置中选择。')+
- section('上游连接',fieldSelect('xp','供应商',providers.map(p=>p.name),providerIndex)+`<code>${e(p.host)}/models</code>`,act('provider:'+providerIndex,'管理连接','Settings2','small'))+
- section('可用模型',p.enabled?table(['模型 ID','登记状态','流式输出','工具调用','操作'],rows.map(n=>{
- const id=modelIds.lastIndexOf(n)
- return [e(n),id<0?tag('新发现',true):dot('已登记'),id>=0&&(id<3||verified.has(id))?'支持':'待验证',verified.has(id)?'支持':'待验证',id<0?act('xadd:'+candidates().indexOf(n),'登记','Plus','text'):`<div class="row">${act('probe:'+providerIndex+':'+id,'能力测试','','text')}${act('xremove:'+id,'移除','','text danger')}</div>`]
- })):info('连接已停用，请在供应商详情中启用。'),act('addModel:'+providerIndex,'手动添加','Plus','small'))
-}
 function schemaData(){
  const s=servers[serverIndex],n=s.allowed[toolIndex]
  const [key,value]=({lookup:['order_id','OD-1024'],tracking:['order_id','OD-1024'],forecast:['city','上海'],current:['city','上海'],now:['timezone','Asia/Shanghai'],create_event:['title','项目例会'],list_events:['date','2026-12-13'],list_docs:['folder','售后']})[n]||['query','退货政策']
@@ -173,8 +153,7 @@ function logs(){
 Object.assign(screens,{discovery,schema:schemaPage,logs})
 document.addEventListener('change',ev=>{
  const {name,value}=ev.target
- if(name==='xp')providerIndex=+value
- else if(name==='xs'){serverIndex=+value;toolIndex=0}
+ if(name==='xs'){serverIndex=+value;toolIndex=0}
  else if(name==='xt')toolIndex=+value
  else if(name==='xstage'){stageIndex=+value;logLines=[];history.replaceState(null,'','#logs/'+svc+'-'+stageIndex)}
  else return
@@ -183,12 +162,8 @@ document.addEventListener('change',ev=>{
 
 
 function extraAction(cmd,i,j,el){
- const a=app(),p=providers[providerIndex]
+ const a=app()
  switch(cmd){
- case 'xoidc':{
- const data=new FormData(el.form)
- if(!validUrl(data.get('issuer'))||!data.get('client').trim())return toast('请检查 Issuer 与 Client ID')
- return modal('OIDC 配置检查',kv([['Issuer',e(data.get('issuer'))],['地址格式',dot('通过')],['发现文档','模拟可用'],['签名密钥','模拟可用']])+info('仅检查本地输入。未访问身份服务，未保存修改。'))}
  case 'xpanel':lab.collapsed=!lab.collapsed;$('#labControls').hidden=lab.collapsed;$('.labGrid').classList.toggle('full',lab.collapsed);el.setAttribute('aria-expanded',String(!lab.collapsed));el.lastChild.textContent=lab.collapsed?'展开配置':'收起配置';return
  case 'xparams':return modal('调整会话参数',(a.mode===2?'':numberField('temp','Temperature',lab.temp||0.7,0,2,.1)+numberField('max','最大输出 Token',lab.max||512,1,65536)+fieldSelect('voice','音色',['Vivian','使用服务默认音色'],+lab.voice))+field('系统提示词',`<textarea name="prompt" rows="4" placeholder="使用服务默认提示词">${e(lab.prompt)}</textarea>`)+info('仅影响当前调试，不修改应用默认值。'),v=>{Object.assign(lab,v);if(mic)lab.events.push(elapsed()+'  session.updated');dialog.close();render()},'应用')
  case 'xfn':return modal('注册客户端 Function',codeBlock(functionSample)+info('仅注册到本次模拟连接。'),()=>{
@@ -205,21 +180,10 @@ function extraAction(cmd,i,j,el){
  case 'xclear':return confirmAction('清空记录','仅清空当前调试的转写、事件与性能记录。',()=>{lab.turns=[];lab.calls=[];lab.events=[];dialog.close();render()})
  case 'xpause':paused=!paused;break
  case 'xlogs':stageIndex=i;return nav('logs/'+svc+'-'+i)
- case 'xdiscover':providerIndex=i;return nav('discovery')
  case 'xschema':serverIndex=i;toolIndex=0;return nav('schema')
- case 'xadd':{const name=candidates()[i];return modal('登记模型',info(e(name)+' 将出现在应用模型选择列表中。'),()=>{p.models.push(modelIds.push(name)-1);commit('登记模型',name)},'确认登记')}
- case 'xremove':{
- if(bindings(p).some(a=>a.model===i))return modal('无法移除',info('请先修改引用该模型的应用配置。'))
- return confirmAction('移除模型','仅移除本地登记，供应商的模型不受影响。',()=>{const name=modelIds[i];p.models.splice(p.models.indexOf(i),1);verified.delete(i);commit('移除模型',name)})}
- case 'xprobe':{
- const target=providers[i],id=Number.isInteger(j)?j:target.models[0]
- if(!target.enabled)return modal('测试失败',info('供应商已停用，请先启用连接。'))
- if(id!==undefined)verified.add(id)
- render()
- return modal('能力测试 · 模拟结果',kv([['供应商',e(target.name)],['接口连接',dot('可用')],['模型',e(modelIds[id]||'尚未登记')],['流式首段',id===undefined?'—':'182 ms'],['工具调用',id===undefined?'—':dot('通过')],['网络请求','未发出']])+act('xdiscover:'+i,'发现模型','ScanSearch'))}
  case 'xkey':{
  const k=a.keys[i]
- return drawer('密钥权限与配额',ident('KeyRound',e(k.name),e(k.prefix)+'…')+kv([['状态',k.live?dot('有效'):dot('已吊销','off')],['应用',e(a.name)],['模型',e(llm(a))],['权限','仅建立本应用会话'],['到期日',k.expires],['用户共享并发',users[2].quota],['全局并发',config.total]])+head('继承的云端工具')+(a.mode!==2&&activeTools(a).length?activeTools(a).map(t=>`<code>${e(t)}</code>`).join(''):info('没有可调用的云端工具'))+go('tools','查看应用授权','ArrowRight')+info('密钥不授予管理权限。客户端 Function 仅对注册它的会话生效。'))}
+ return drawer('密钥权限与工具',ident('KeyRound',e(k.name),e(k.prefix)+'…')+kv([['状态',k.live?dot('有效'):dot('已吊销','off')],['应用',e(a.name)],['模型',e(llm(a))],['权限','仅建立本应用会话'],['到期日',k.expires],['全局并发',config.total]])+head('继承的云端工具')+(a.mode!==2&&activeTools(a).length?activeTools(a).map(t=>`<code>${e(t)}</code>`).join(''):info('没有可调用的云端工具'))+go('tools','查看应用授权','ArrowRight')+info('密钥不授予管理权限。客户端 Function 仅对注册它的会话生效。'))}
  }
  render()
 }

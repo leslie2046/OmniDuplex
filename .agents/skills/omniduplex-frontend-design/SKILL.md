@@ -9,6 +9,10 @@ description: 设计、实现或评审 OmniDuplex 管理控制台的页面和组�
 
 ## 视觉基准
 
+按 [UI 1.2 浮层示例](../../../docs/design/console/design-system.html#layers)检查对话框、抽屉、提示和异常状态。原型引入 ui/controls.css、ui/components.css 和 ui/components.js，复用 odDialog。登录、准入保留原生帮助窗口并共用主题和浮层样式。交付时核对键盘焦点、窄屏滚动、触控目标和减少动态效果，导出已完成进入动画的静态快照。
+
+先打开[声纹 · 界面规范](../../../docs/design/console/design-system.html)。页面与原型共用 [SVG 图标库](../../../docs/design/console/ui/icons.js) 和 [主题变量](../../../docs/design/console/ui/tokens.css)。修改变量时同步 assets/tokens.css。新增图标沿用 24 × 24 画布、1.8 描边、圆端点和 currentColor，并补齐规范页中文检索名。
+
 新页面先看[浅色仪表盘](references/light.png)与[深色仪表盘](references/dark.png)，小屏适配参考[手机仪表盘](references/mobile.png)。两版共用信息架构、焦点顺序与组件。截图中的账号、时间和指标是演示数据。
 
 截图用于比对布局。实现时按 CSS 变量取色，浅色主按钮和链接已针对白字与浅底的对比度做了调整。
