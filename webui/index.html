@@ -148,7 +148,7 @@
         <h3>LLM 生成参数</h3>
         <p class="setting-status">留空使用部署默认值。重新连接后生效。</p>
         <p id="nativeJudgeInfo" class="setting-status" hidden></p>
-        <p id="auraSamplingHelp" class="setting-status" hidden>AURA 的响应控制 Token 与惩罚参数由模型 Plugin 和部署配置控制；会话采样参数是否生效需实际验证。</p>
+        <p id="auraSamplingHelp" class="setting-status" hidden>AURA Two-Token 模式要求 Presence Penalty = 0、Repetition Penalty = 1；其余采样参数和历史轮数重新连接生效，需实际验证。</p>
         <p id="nativeApiSamplingHelp" class="setting-status" hidden>这些参数会发送给远程 API，是否生效取决于模型和服务商。</p>
         <label title="temperature — 采样随机程度；越低越稳定。留空使用部署默认值。" class="setting-row"><span>Temperature<span class="setting-param-name">（temperature）</span></span><input id="nativeTemperature" type="number" min="0" max="2" step="0.05" value="0.7"></label>
         <label title="max_tokens — 每次生成的最大输出 Token 数。" class="setting-row"><span>Max Tokens<span class="setting-param-name">（max_tokens）</span></span><input id="nativeMaxTokens" type="number" min="1" step="1" value="1024"></label>
@@ -158,7 +158,7 @@
         <label data-extra-sampling title="presence_penalty — 对已经出现的 Token 施加惩罚，减少内容重复。" class="setting-row"><span>Presence Penalty<span class="setting-param-name">（presence_penalty）</span></span><input id="nativePresencePenalty" type="number" min="-2" max="2" step="0.1" value="1.5"></label>
         <label data-extra-sampling data-native-local-llm title="repetition_penalty — 重复 Token 惩罚系数；1 表示不惩罚。" class="setting-row"><span>Repetition Penalty<span class="setting-param-name">（repetition_penalty）</span></span><input id="nativeRepetitionPenalty" type="number" min="0.01" max="2" step="0.05" value="1"></label>
       </section>
-      <section class="setting-group" data-native-cascade-only hidden>
+      <section class="setting-group" data-shared-history hidden>
         <h3>LLM 上下文</h3>
         <label class="setting-row"><span class="setting-label"><strong>最大历史轮数</strong><small>填 0 时只使用当前轮。留空时按上下文预算自动裁剪。</small></span><input id="nativeHistoryTurns" type="number" min="0" max="1000" step="1" placeholder="自动"></label>
       </section>
@@ -253,4 +253,4 @@
 </section>
 <section id="logsPage" data-page="logs" hidden><section class="panel diagnostics" id="diagnostics"><div class="section-head"><div><span class="eyebrow">DEVELOPER / REALTIME EVENTS</span><h2>协议事件与调试日志</h2></div><span id="logCount" class="subtle">0 条</span></div><div class="log-toolbar"><input id="logSearch" type="search" placeholder="搜索事件、内容、ID…" aria-label="搜索日志"><select id="logDirection" aria-label="事件方向"><option value="">全部方向</option><option value="in">接收 IN</option><option value="out">发送 OUT</option><option value="local">本地 LOCAL</option></select><label class="log-follow"><input id="logFollow" type="checkbox" checked>自动滚动</label><button id="export" class="action">导出 JSONL</button><button id="clearLogs" class="action">清空日志</button></div><pre id="events" tabindex="0" aria-label="实时协议事件"></pre></section></section>
 <footer><span>OMNIDUPLEX / LOCAL AI</span><span>浏览器观测延迟 · 本地停止播放不等于服务端取消</span></footer>
-</main><script type="module" src="app.js?v=sharedNative1"></script></body></html>
+</main><script type="module" src="app.js?v=auraParity1"></script></body></html>
