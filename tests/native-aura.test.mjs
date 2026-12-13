@@ -1,4 +1,5 @@
 import test from "node:test";
+import {nativeTtsUpdate,nativeTtsConfirmed} from "../webui/native-session.js";
 import assert from "node:assert/strict";
 import {stageWaterfall} from "../webui/performance-metrics.js";
 import {backendSocketUrl,nativeAuraSession,nativeCascadeSession,nativeSession,nativeUiCapabilities} from "../webui/backend-adapter.js";
