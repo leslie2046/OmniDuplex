@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+action=${1:-}
+[ "$#" -gt 0 ] || { echo 'Usage: sh scripts/console.sh {init|build|push|pull|check|start|deploy|ps|logs|stop} [options]'; exit 2; }
+shift
+case "$action" in
+  start) action=deploy ;;
+  ps) action=status ;;
+esac
+exec python3 scripts/console.py "$action" "$@"

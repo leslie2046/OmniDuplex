@@ -319,3 +319,19 @@ sh scripts/unified.sh logs
 Before overwriting the fixed tag, preserve the running image under a local backup tag such as omniduplex:rollback, or record its digest and retain it in the registry. For rollback, temporarily point OMNI_IMAGE to the backup and restore compatible deployment configuration. WebUI and deployment YAML are bind-mounted; changes to those files alone generally do not require rebuilding the backend image.
 
 Production Compose deployments force `OMNI_STREAMING_ASR=0`, even if a stale environment requests 1. The standalone ASR experiment remains available; its Cascade adapter is frozen pending a better streaming model and integration validation.
+
+## Console Docker deployment (pending validation)
+
+See the [full deployment guide](README.md#console-docker) for OIDC settings, first administrator, inference networking and HTTPS. The console is independent of GPU services.
+
+```sh
+sh scripts/console.sh init
+# Edit .env.console before deployment.
+sh scripts/console.sh build --tag v1
+sh scripts/console.sh start --tag v1 --skip-build
+sh scripts/console.sh ps --tag v1
+sh scripts/console.sh logs --tag v1
+sh scripts/console.sh stop --tag v1
+```
+
+For a private registry, set CONSOLE_REGISTRY to its registry/namespace prefix on both hosts, use PUSH=1 with build, and run pull --tag v1 before starting on the deployment host. Keep the same tag, registry and optional --network for subsequent operations. The PostgreSQL volume is retained.

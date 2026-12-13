@@ -45,8 +45,9 @@ def initialize():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["init", "build", "check", "deploy", "status", "logs", "stop"])
+    parser.add_argument("action", choices=["init", "build", "push", "pull", "check", "deploy", "status", "logs", "stop"])
     parser.add_argument("--tag", default="local", help="Image tag for both build and deployment")
+    parser.add_argument("--registry", default=os.environ.get("CONSOLE_REGISTRY", ""), help="Registry/namespace prefix for both images")
     parser.add_argument("--network", help="Existing Docker network containing the Native Cascade Head")
     parser.add_argument("--admin-subject", help="Initialize the first admin during deployment (OIDC sub)")
     parser.add_argument("--skip-build", action="store_true", help="Deploy already built local images")
@@ -65,6 +66,13 @@ def main():
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("OD_", "CONSOLE_", "COMPOSE_")) and k != "POSTGRES_PASSWORD"}
     env["CONSOLE_TAG"] = args.tag
+    prefix = args.registry.rstrip("/")
+    if prefix and not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9./:_-]*", prefix):
+        parser.error("Invalid registry prefix")
+    env["CONSOLE_IMAGE_PREFIX"] = prefix + "/" if prefix else ""
+
+    def image(target):
+        return f"{env['CONSOLE_IMAGE_PREFIX']}omniduplex-console-{target}:{args.tag}"
 
     def run(*command):
         subprocess.run(["docker", *command], cwd=ROOT, env=env, check=True)
@@ -72,10 +80,17 @@ def main():
     def build():
         for target in ("api", "web"):
             run("build", "-f", "Dockerfile.console", "--target", target,
-                "-t", f"omniduplex-console-{target}:{args.tag}", ".")
+                "-t", image(target), ".")
 
     if args.action == "build":
         build()
+        if os.environ.get("PUSH") == "1":
+            for target in ("api", "web"):
+                run("push", image(target))
+        return
+    if args.action in ("push", "pull"):
+        for target in ("api", "web"):
+            run(args.action, image(target))
         return
     if not ENV.is_file():
         parser.error("Missing .env.console. Run init first.")
@@ -103,7 +118,7 @@ def main():
         if not args.skip_build:
             build()
         for target in ("api", "web"):
-            run("image", "inspect", "--format", "{{.Id}}", f"omniduplex-console-{target}:{args.tag}")
+            run("image", "inspect", "--format", "{{.Id}}", image(target))
         compose("up", "-d", "--wait", "--wait-timeout", "150", "db")
         job = ("run", "--rm", "--no-deps", "-T", "api", "python", "-m")
         compose(*job, "alembic", "upgrade", "head")

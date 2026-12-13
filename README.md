@@ -152,6 +152,26 @@ python3 scripts/console.py deploy --tag v1 --skip-build
 
 跨主机时用 `docker save -o console-v1.tar omniduplex-console-api:v1 omniduplex-console-web:v1` 导出，目标主机用 `docker load -i console-v1.tar` 导入。目标端还需本仓库的脚本、Compose 配置、独立初始化的环境文件和 `postgres:17-alpine` 镜像。离线部署时也要预先导入数据库镜像。
 
+### 私有镜像仓库与 Shell 快捷入口（待验证）
+
+Linux 下也可使用 `sh scripts/console.sh`，其中 `start` 等价于 `deploy`，`ps` 等价于 `status`。原 Python 入口保持兼容。
+
+```bash
+# 构建机：先按需 docker login
+export CONSOLE_REGISTRY=60.171.108.62:6000/leslie2046
+PUSH=1 sh scripts/console.sh build --tag v1
+
+# 部署机：先 init 并填写 OIDC 配置
+export CONSOLE_REGISTRY=60.171.108.62:6000/leslie2046
+sh scripts/console.sh pull --tag v1
+sh scripts/console.sh start --tag v1 --skip-build
+sh scripts/console.sh ps --tag v1
+sh scripts/console.sh logs --tag v1
+sh scripts/console.sh stop --tag v1
+```
+
+也可用 `--registry` 显式指定仓库前缀；不指定则沿用本地镜像名。首次部署按需追加 `--admin-subject`，接入推理网络时追加 `--network`。后续维护保留相同仓库、标签和网络参数。私有 HTTP 仓库需要在 Docker daemon 中事先配置可信的 insecure registry；脚本不会修改 Docker 配置。数据库镜像仍使用 PostgreSQL 官方镜像，数据卷不会随控制台停止而删除。
+
 ### 接入已运行的 Native Cascade
 
 若使用 [统一推理部署](docker-compose.unified.yml) 的本地级联配置 `cascade_judge_9b`，在 `.env.console` 中启用 `OD_CASCADE_UPSTREAM=ws://omni:8090/v1/realtime`。用 `docker network ls` 查看推理项目的网络名，将下面的 `omniduplex_default` 替换为实际名称。
@@ -177,7 +197,7 @@ python3 scripts/console.py deploy --skip-build
 
 ## Platform Roadmap — 管理控制台与服务化平台（规划中）
 
-> **状态：规划，尚未实现。** 本章节为未来的 Control Plane / API Gateway 方案，不代表当前 `main` 已具备用户登录、API Key 鉴权、MCP Registry 或持久化数据库。与上面的原生 Realtime/Cascade Roadmap 并行推进；不替换现有 vLLM-Omni 引擎。
+> **状态：部分实现，待验证。** 当前已有 OIDC 登录、用户/应用管理、API Key、PostgreSQL 和基础 Realtime 网关；其余平台能力仍按下列规划推进。与上面的原生 Realtime/Cascade Roadmap 并行推进；不替换现有 vLLM-Omni 引擎。
 
 ### 目标与服务边界
 

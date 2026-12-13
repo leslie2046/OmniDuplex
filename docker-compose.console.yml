@@ -16,7 +16,7 @@ services:
       retries: 24
 
   api:
-    image: omniduplex-console-api:${CONSOLE_TAG:-local}
+    image: ${CONSOLE_IMAGE_PREFIX:-}omniduplex-console-api:${CONSOLE_TAG:-local}
     restart: unless-stopped
     depends_on:
       db:
@@ -38,7 +38,7 @@ services:
       retries: 12
 
   web:
-    image: omniduplex-console-web:${CONSOLE_TAG:-local}
+    image: ${CONSOLE_IMAGE_PREFIX:-}omniduplex-console-web:${CONSOLE_TAG:-local}
     restart: unless-stopped
     depends_on:
       api:
