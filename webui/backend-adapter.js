@@ -6,7 +6,7 @@ export const backends={
  pipecat:{model:"pipecat-cascade",label:"Pipecat · Cascade",name:"Pipecat",path:"/cascade/v1/realtime"},
  minicpm:{model:"openbmb/MiniCPM-o-4_5",label:"MiniCPM-o 4.5 · Native Duplex",name:"MiniCPM",path:"/e2e/v1/realtime"},
 };
-export function backendSocketUrl(key,origin){
+export function backendSocketUrl(key,origin,{nativeAura=false}={}){
  const profile=backends[key];
  const url=new URL(profile.path,origin);
  url.protocol=url.protocol==="https:"?"wss:":"ws:";
@@ -14,7 +14,7 @@ export function backendSocketUrl(key,origin){
  url.searchParams.set("model",profile.model);
  // Suppress server-side default session creation. Instructions and reference
  // audio are immutable once the native session is opened.
- if(key==="minicpm"||key==="nativecascade")url.searchParams.set("autostart","0");
+ if(key==="minicpm"||key==="nativecascade"||nativeAura)url.searchParams.set("autostart","0");
  return url.href;
 }
 export function nativeSession({language="auto",instructions="",refAudio=null}={}){
@@ -46,4 +46,10 @@ export function nativeCascadeSession({model=backends.nativecascade.model,instruc
    ...(llmBackend==="api"?{}:{top_k:topK,min_p:minP,repetition_penalty:repetitionPenalty})};
  for(const [key,value] of Object.entries({...numeric,...extras}))if(value!==null&&(!Number.isFinite(value)|| (key==="temperature"&&(value<0||value>2))||(key==="max_tokens"&&(!Number.isInteger(value)||value<1))||(key==="top_p"&&(value<=0||value>1))||(key==="top_k"&&(!Number.isInteger(value)||value< -1||value===0||value>100000))||(key==="min_p"&&(value<0||value>1))||(key==="presence_penalty"&&(value< -2||value>2))||(key==="repetition_penalty"&&(value<0.01||value>2))))throw Error("Invalid "+key);
  return {model,tools,instructions:prompt,modalities:nativeModalities(outputMode),...Object.fromEntries(Object.entries(numeric).filter(([,v])=>v!==null)),input_audio_format:"pcm16",output_audio_format:"pcm16",sample_rate_hz:16000,audio:{input:{sample_rate_hz:16000},output:{sample_rate_hz:24000}},...nativeTurnPolicy(overlap,eagerness,turnDetection,serverVad,smartTurn),playback_commit_policy:"ack_only",extra_body:{auto_response:false,cascade_max_tool_rounds:maxToolRounds,...(historyTurns!==null?{cascade_history_turns:historyTurns}:{}),...Object.fromEntries(Object.entries(extras).filter(([,v])=>v!==null)),...(toolTimeout!==null?{tool_result_timeout_s:toolTimeout}:{}),tts_task_type:"CustomVoice",tts_speaker:speaker,tts_language:language,tts_instruct:instruct}};
+}
+
+/** Upstream AURA_2 in the unified image: no legacy fork-only interruption fields. */
+export function nativeAuraSession({model=backends.aura.model,instructions="",speaker="Vivian",language="Chinese",instruct="",temperature=0.3,maxTokens=1025,tools=[],toolTimeout=null,turnMode="auto",serverVad={}}={}){
+ const policy=nativeTurnPolicy("barge_in_on_speech",turnMode==="server_vad"?"auto":turnMode,turnMode==="server_vad"?"server_vad":"semantic_vad",serverVad);
+ return {model,instructions,modalities:["text","audio"],tools,temperature,max_response_output_tokens:maxTokens,input_audio_format:"pcm16",output_audio_format:"pcm16",sample_rate_hz:16000,audio:{input:{sample_rate_hz:16000},output:{sample_rate_hz:24000}},...policy,playback_commit_policy:"ack_only",extra_body:{auto_response:false,tts_task_type:"CustomVoice",tts_speaker:speaker,tts_language:language,tts_instruct:instruct,...(toolTimeout!==null?{tool_result_timeout_s:toolTimeout}:{})}};
 }

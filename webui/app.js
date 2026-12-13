@@ -12,11 +12,12 @@ import {ClientRegistry} from "./client-tools.js?v=direct1";
 import {mergeStageObservations,pcmDurationMs,combinedWaterfall,llmPerformance,codecHandoffMs,audioReceiveRtf} from "./performance-metrics.js?v=9";
 const $=id=>document.getElementById(id);
 let ws,ctx,mic,cam,node,ready=false,endMs=0,nextPlay=0,lastFrame=0,events=[],sources=new Set(),responseId=null,playback=new Map(), playbackAck=new Map();
-import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession} from "./backend-adapter.js?v=native32";
+import {backends,nativeSession,nativeFrameBoundary,backendSocketUrl,NativeLatencyClock,nativeCascadeSession,nativeAuraSession} from "./backend-adapter.js?v=nativeAura1";
 let deployment=null;
-try{const r=await fetch("/native-profile.json",{cache:"no-store"});if(r.ok&&(r.headers.get("content-type")||"").includes("application/json")){const p=await r.json();if(["minicpm","nativecascade"].includes(p.backend)&&p.model)deployment=p;}}catch{}
+try{const r=await fetch("/native-profile.json",{cache:"no-store"});if(r.ok&&(r.headers.get("content-type")||"").includes("application/json")){const p=await r.json();if(["minicpm","nativecascade","aura"].includes(p.backend)&&p.model)deployment=p;}}catch{}
 let backendKey=deployment?.backend||(["minicpm","pipecat"].includes(preference("backend"))?preference("backend"):"aura");
 const nativeCascade=()=>backendKey==="nativecascade";
+const nativeAura=()=>backendKey==="aura"&&deployment?.nativeRuntime===true;
 const nativeApiLlm=()=>nativeCascade()&&deployment?.llmBackend==="api";
 const nativeSamplingDefaults={nativeTemperature:"0.7",nativeMaxTokens:"1024",nativeTopP:"0.8",nativeTopK:"20",nativeMinP:"0",nativePresencePenalty:"1.5",nativeRepetitionPenalty:"1",nativeHistoryTurns:""};
 const nativePromptDefault=()=>backendKey==="minicpm"?"Streaming Omni Conversation.":"你是一个自然、简洁的中文语音助手。";
@@ -620,11 +621,11 @@ function receive(e){
    finishVision(id,e.response.status);
    return;
  }
- if(t==="session.created"){if(serverMcpTools.length){$("toolStatus").textContent="服务端 MCP 已连接";}if(native()){sessionConfigured=true;sessionUpdateId=null;clearInterval(heartbeat);heartbeat=setInterval(()=>send({type:"session.heartbeat"},false),30000);}if(nativeCascade()&&toolCatalog.length&&sessionCapabilities&&(sessionCapabilities.tool_mode==="none"||(Number.isInteger(sessionCapabilities.max_tools)&&toolCatalog.length>sessionCapabilities.max_tools))){say("当前 Native Cascade 后端不支持已注册工具数量或协议，请更新官方镜像。");void disconnect();return;}ready=true;renderToolCatalog();$("status").textContent="Connected";syncControls();setPhase("listening");return;}
+ if(t==="session.created"){if(serverMcpTools.length){$("toolStatus").textContent="服务端 MCP 已连接";}if(native()||nativeAura()){sessionConfigured=true;sessionUpdateId=null;clearInterval(heartbeat);heartbeat=setInterval(()=>send({type:"session.heartbeat"},false),30000);}if((nativeCascade()||nativeAura())&&toolCatalog.length&&sessionCapabilities&&(sessionCapabilities.tool_mode==="none"||(Number.isInteger(sessionCapabilities.max_tools)&&toolCatalog.length>sessionCapabilities.max_tools))){say("当前原生后端不支持已注册工具数量或协议，请更新官方镜像。");void disconnect();return;}ready=true;renderToolCatalog();$("status").textContent="Connected";syncControls();setPhase("listening");return;}
  if(t==="input_audio_buffer.speech_started"){
    voicePending=true;lastVoiceAt=performance.now();
    if(visionAwait?.phase==="sent")visionAwait.contested=true;
-   if(!native()&&!cascade())startSoftInterruption();
+   if(!native()&&!cascade()&&!nativeAura())startSoftInterruption();
    if(!playbackBusy())setPhase("listening");
    return;
  }
@@ -804,7 +805,7 @@ async function connect(){
    responseId=null;
    interruptionMode=native()?"native":mode;
    sessionGeneration++;
-   const socket=new WebSocket(backendSocketUrl(backendKey,location.origin));
+   const socket=new WebSocket(backendSocketUrl(backendKey,location.origin,{nativeAura:nativeAura()}));
    ws=socket;
    $("status").textContent="Connecting";
    setPhase("connecting");
@@ -815,6 +816,7 @@ async function connect(){
      if(nativeCascade()){try{send({type:"session.update",event_id:sessionUpdateId,session:readNativeCascadeSession()});}catch(err){say(err.message);void disconnect();}return;}
      if(native()){send({type:"session.update",event_id:sessionUpdateId,session:nativeSession({language:$("nativeLanguage").value,instructions:$("nativePrompt").value,refAudio:nativeRefAudio})});return;}
      const instructions=sessionPrompt();
+     if(nativeAura()){try{send({type:"session.update",event_id:sessionUpdateId,session:nativeAuraSession({model:backend().model,instructions,speaker:$("speaker").value,language:$("language").value,instruct:$("ttsInstruct").value.trim(),temperature:Number($("thinkerTemperature").value),maxTokens:Number($("thinkerMaxTokens").value),tools:toolCatalog,toolTimeout:activeToolTimeout,turnMode,serverVad})});}catch(err){say(err.message);void disconnect();}return;}
      if(cascade()){let sampling;try{sampling={...cascadeSamplingSettings(),cascade_judge_config:judgeSettings(),...contextSettings(),...(activeToolTimeout!==null?{cascade_tool_timeout_s:activeToolTimeout}:{})};}catch(err){say(err.message);disconnect();return;}send({type:"session.update",event_id:sessionUpdateId,session:{model:backend().model,instructions,modalities:$("outputMode").value==="text"?["text"]:["audio","text"],tools:toolCatalog,extra_body:{...sampling,cascade_llm_model:$("cascadeLlm").value.trim(),cascade_llm_base_url:$("cascadeLlmBaseUrl").value.trim(),cascade_llm_api_key:$("cascadeLlmApiKey").value.trim(),smart_turn_enabled:$("cascadeSmart").checked,response_judge_enabled:$("cascadeJudge").checked,interruption_mode:$("cascadeInterruption").value,tts_speaker:$("speaker").value,tts_language:$("language").value,tts_instruct:$("ttsInstruct").value.trim()}}});return;}
      send({type:"session.update",event_id:sessionUpdateId,session:{
        model:backend().model,
@@ -891,10 +893,16 @@ function openInvalidSetting(pane,id,message){
 function syncVoiceInputControls(){
  const active=Boolean(ws)||$("connect").disabled;
  const semantic=$("interruptionMode").value==="semantic";
- $("semanticInterruptionSettings").hidden=!semantic;
+ $("semanticInterruptionSettings").hidden=!semantic||nativeAura();
  $("serverVadSettings").hidden=$("turnMode").value!=="server_vad";
  $("interruptionDurationRow").hidden=!semantic||!$("earlyBargeIn").checked;
  for(const id of ["turnMode","interruptionMode","earlyBargeIn","interruptionDuration","softInterruptionVolume","outputMode",...Object.keys(serverVadFields),...microphoneOptions])$(id).disabled=active;
+ if(nativeAura()){
+   $("interruptionMode").disabled=true;
+   $("interruptionMode").closest("label").hidden=true;
+   $("outputMode").value="audio";
+   $("outputMode").disabled=true;
+ }else{$("interruptionMode").closest("label").hidden=false;}
  syncAudioProcessing();
 }
 function syncControls(){syncTextControls();syncToolControls();syncVisionControls();syncVoiceInputControls();const active=Boolean(ws);$("status").dataset.connected=String(ready);$("connect").hidden=ready;$("stop").disabled=!ready||(!native()&&$("outputMode").value==="text");$("disconnect").disabled=!active;for(const id of ["playbackInitial","playbackRebuffer","playbackMaxWait","playbackAdaptive","prompt","thinkerMaxTokens","thinkerTemperature","thinkerLength","thinkerReset"]){const control=$(id);if(control)control.disabled=active;}for(const id of ["speaker","language","ttsStyle","ttsInstruct","ttsReset"])$(id).disabled=active&&!nativeCascade();syncBackendControls();}
@@ -1179,7 +1187,7 @@ const toolLoop=new ToolLoop({
  timeoutMs:()=>Number($("toolExecutionTimeout").value)*1000,
  continuation:()=>serverMcpTools.length?"automatic":sessionCapabilities?.function_call_output_continuation||"client_response_create",
  serverOwned:isServerMcpName,
- nativeProtocol:()=>nativeCascade(),
+ nativeProtocol:()=>nativeCascade()||nativeAura(),
  execute:(name,args,signal)=>registry.run(name,args,signal)
 });
 async function loadToolCatalog(){
@@ -1275,6 +1283,7 @@ $("exportChat").onclick=()=>{
 };
 renderToolCatalog();
 function textBlockReason(){
+ if(nativeAura())return "AURA 原生模式暂不支持独立文字轮次";
  if(native()&&!nativeCascade())return "原生 MiniCPM 会话不支持独立文字轮次";
  if(nativeCascade()&&sessionCapabilities?.supports_text_only_turn===false)return "当前服务端不支持文字轮次";
  if(!ready||!sessionConfigured||ws?.readyState!==WebSocket.OPEN)return "连接后可发送";
@@ -1346,10 +1355,10 @@ function syncBackendControls(){
  $("camera").hidden=cascade()||nativeCascade();
  for(const el of document.querySelectorAll("[data-minicpm-only]"))el.hidden=backendKey!=="minicpm";
  for(const el of document.querySelectorAll(".model-tag,.chat-model"))el.textContent=backend().label;
- $("textInput").disabled=native()&&!nativeCascade();$("textMode").disabled=native()&&!nativeCascade();
- $("textInput").placeholder=native()&&!nativeCascade()?"MiniCPM 原生会话仅支持音频/视频输入":"输入消息，Enter 发送，Shift+Enter 换行";
- $("nativeCapabilities").hidden=!native();
- $("nativeCapabilities").textContent=nativeCascade()?"实验性原生 Cascade · 官方 Smart Turn · Judge 按部署配置 · FC/ReAct（原生工具协议）":sessionCapabilities?`原生轮次：${sessionCapabilities.supports_model_native_turn_policy?"支持":"不支持"} · 音频周期 ${sessionCapabilities.chunk_period_ms??"?"} ms · 工具 ${sessionCapabilities.max_tools??0}`:"连接后读取服务端能力；默认原生聆听/回复，连续音频输入。";
+ $("textInput").disabled=nativeAura()||(native()&&!nativeCascade());$("textMode").disabled=nativeAura()||(native()&&!nativeCascade());
+ $("textInput").placeholder=nativeAura()?"AURA 原生模式暂不支持独立文字轮次":native()&&!nativeCascade()?"MiniCPM 原生会话仅支持音频/视频输入":"输入消息，Enter 发送，Shift+Enter 换行";
+ $("nativeCapabilities").hidden=!native()&&!nativeAura();
+ $("nativeCapabilities").textContent=nativeAura()?"AURA 2 原生融合判定级联 · 官方轮次检测 · 需要真实摄像头画面 · 语音和文本输出 · 工具待验证":nativeCascade()?"实验性原生 Cascade · 官方 Smart Turn · Judge 按部署配置 · FC/ReAct（原生工具协议）":sessionCapabilities?`原生轮次：${sessionCapabilities.supports_model_native_turn_policy?"支持":"不支持"} · 音频周期 ${sessionCapabilities.chunk_period_ms??"?"} ms · 工具 ${sessionCapabilities.max_tools??0}`:"连接后读取服务端能力；默认原生聆听/回复，连续音频输入。";
 }
 function showPage(){
  const [route,section]=location.hash.slice(1).split("/");

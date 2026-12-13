@@ -22,7 +22,7 @@ def main():
         verify_startup()
         from omniduplex_native.cascade import register
         register()
-    elif pipeline != "minicpmo_4_5":
+    elif pipeline not in ("minicpmo_4_5", "aura_omni"):
         raise SystemExit("Unsupported unified profile: " + str(pipeline))
     if "--headless" in sys.argv and os.environ.get("OMNI_HEADLESS_PHASE_LOCK") == "1":
         from omniduplex_native.patch_headless_init import verify as verify_headless_init

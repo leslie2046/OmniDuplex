@@ -1,9 +1,9 @@
 #!/bin/sh
-# One image, three native deployment profiles. No automatic GPU takeover.
+# One image, four native deployment profiles. No automatic GPU takeover.
 set -eu
 cd "$(dirname "$0")/.."
 usage() {
-  echo 'Usage: sh scripts/pipeline.sh build | {cascade_judge_9b|cascade_judge_api|minicpmo|e2e} {config|start|stop|ps|logs|pull|verify}' >&2
+  echo 'Usage: sh scripts/pipeline.sh build | {cascade_judge_9b|cascade_judge_api|minicpmo|e2e|aura} {config|start|stop|ps|logs|pull|verify}' >&2
   exit 2
 }
 if [ "${1:-}" = build ]; then
@@ -17,11 +17,14 @@ case "$profile" in
   cascade_judge_9b|cascade_judge_api)
     exec sh scripts/stages.sh "$profile" "$@"
     ;;
-  minicpmo|e2e)
-    export OMNI_PROFILE=minicpmo OMNI_MODEL=openbmb/MiniCPM-o-4_5
+  minicpmo|e2e|aura)
+    case "$profile" in
+      aura) export OMNI_PROFILE=aura OMNI_MODEL=aurateam/AURA_2 ;;
+      *) export OMNI_PROFILE=minicpmo OMNI_MODEL=openbmb/MiniCPM-o-4_5 ;;
+    esac
     [ "$#" -eq 1 ] || usage
     case "$1" in
-      start) exec sh scripts/unified.sh start minicpmo ;;
+      start) exec sh scripts/unified.sh start "$OMNI_PROFILE" ;;
       config|stop|ps|logs|pull|verify) exec sh scripts/unified.sh "$1" ;;
       *) usage ;;
     esac

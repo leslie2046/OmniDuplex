@@ -16,11 +16,17 @@ def main():
     assert stages[2].model_arch == "Qwen3ForCausalLM"
     assert all("aura" not in str(s).lower() for s in stages)
     register()
-    for key in ("minicpmo_4_5", "omniduplex_cascade_judged"):
+    for key in ("minicpmo_4_5", "aura_omni", "omniduplex_cascade_judged"):
         p = resolve_pipeline_config(key)
         assert p is not None and p.duplex_plugin, key
         assert not p.get_validation_errors(), key
         print(key, [(s.stage_id, s.model_stage, s.model_arch) for s in p.stages])
+    from vllm_omni.model_executor.models.aura_omni.duplex.plugin import AuraDuplexPlugin
+    from vllm_omni.model_executor.models.aura_omni.two_token_logits import AuraTwoTokenLogitsProcessor
+    aura = resolve_pipeline_config("aura_omni")
+    assert [s.model_stage for s in aura.stages] == ["asr", "aura", "qwen3_tts", "code2wav"]
+    assert not AuraDuplexPlugin.__abstractmethods__
+    assert callable(AuraTwoTokenLogitsProcessor)
     from omniduplex_native.cascade import CascadeDuplexPlugin
     assert not CascadeDuplexPlugin.__abstractmethods__, CascadeDuplexPlugin.__abstractmethods__
     from vllm.tool_parsers import ToolParserManager
