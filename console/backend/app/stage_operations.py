@@ -11,10 +11,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .gpu_history import digest, monitor_ref
+from .gpu_history import digest
 from .inference_runtime import probe, PROFILES
 from .models import Audit, StageOperation, User
-from .service_maintenance import paused, lease_count, unresolved_operations
+from .service_maintenance import (paused, lease_count, unresolved_operations, maintenance_ready,
+                                  maintenance_started, operation_target_ref, target_matches)
 
 ROOT="/api/admin/inference/stage-operations"
 Stage = Literal["asr","judge","llm","talker","code2wav"]
@@ -80,8 +81,7 @@ def now():
 
 
 def target_ref(cfg,name):
-    return digest(json.dumps([monitor_ref(name,cfg.inference_monitors[name]),
-                              cfg.stage_controls[name].endpoint],separators=(",",":")))
+    return operation_target_ref(cfg,name)
 
 
 def view(row):
@@ -173,9 +173,9 @@ def stage_router(cfg,database,admin):
         # Same transaction lock as admission and maintenance changes. Check
         # before sending any command; the paused gate remains closed while
         # a durable operation is unresolved.
-        if not paused(db,cfg,monitor.service):
+        if not maintenance_started(db,cfg,monitor):
             raise HTTPException(409,"maintenance_required")
-        if lease_count(db,cfg,monitor.service):
+        if not maintenance_ready(db,cfg,monitor):
             raise HTTPException(409,"maintenance_draining")
         if unresolved_operations(db,cfg,monitor.service):
             raise HTTPException(409,"maintenance_operation_unresolved")
@@ -229,13 +229,13 @@ def stage_router(cfg,database,admin):
         if row.updated_at>now()-timedelta(minutes=25):
             raise HTTPException(409,"recovery_cooldown")
         monitor=cfg.inference_monitors.get(row.monitor_id)
-        if monitor is None:
-            # Removed targets may affect any service: all gates must be closed.
+        if monitor is None or not target_matches(cfg,row):
+            # Removed/repointed targets may affect any service.
             from .protocol import NATIVE_MODELS
-            services=tuple(NATIVE_MODELS)
+            ready=all(paused(db,cfg,s) and lease_count(db,cfg,s)==0 for s in NATIVE_MODELS)
         else:
-            services=(monitor.service,)
-        if any(not paused(db,cfg,s) or lease_count(db,cfg,s) for s in services):
+            ready=maintenance_ready(db,cfg,monitor)
+        if not ready:
             raise HTTPException(409,"maintenance_required")
         previous=row.state
         row.state="manually_resolved"
