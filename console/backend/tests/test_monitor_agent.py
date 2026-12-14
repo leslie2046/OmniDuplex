@@ -128,3 +128,30 @@ def test_native_readiness_optional_and_strict():
     from pydantic import ValidationError
     with pytest.raises(ValidationError):
         Snapshot.model_validate_json(json.dumps(data))
+
+
+def test_stage_memory_stable_membership_and_unknown_values():
+    data = sample()
+    uuid = "GPU-11111111-1111-1111-1111-111111111111"
+    def runner(args):
+        if args[0] == "nvidia-smi":
+            return f"{uuid}, 101, 500\n{uuid}, 102, N/A\n{uuid}, 103, 700\n{uuid}, 999, 50\n"
+        assert args[:len(agent.DOCKER)+1]==[*agent.DOCKER,"top"]
+        return "PID\n101\n102\n" if args[len(agent.DOCKER)+1]=="a"*12 else "PID\n103\n"
+    calls = {}
+    def identity(pid):
+        calls[pid]=calls.get(pid,0)+1
+        return calls[pid] if pid==103 else 1
+    memory = agent.sample_stage_memory(data["stages"],data["gpus"],runner,identity)
+    assert memory["stages"]==[{"service":"head","gpu_index":0,"processes":2,
+        "known_memory_mib":500,"unknown_processes":1}]
+    assert memory["unattributed"]==[{"gpu_index":0,"processes":2,
+        "known_memory_mib":750,"unknown_processes":0}]
+    data["stage_memory"]=memory
+    assert Snapshot.model_validate_json(json.dumps(data)).stage_memory.stages[0].known_memory_mib==500
+    import pytest
+    from pydantic import ValidationError
+    memory["stages"][0]["service"]="talker"
+    with pytest.raises(ValidationError):
+        Snapshot.model_validate_json(json.dumps(data))
+    assert agent.sample_stage_memory(data["stages"],data["gpus"],lambda _: "invalid",identity) is None

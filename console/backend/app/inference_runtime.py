@@ -81,6 +81,30 @@ class NativeReadiness(StrictModel):
     stages: list[NativeStageReadiness] = Field(max_length=6)
 
 
+class ComputeMemory(StrictModel):
+    gpu_index: int = Field(ge=0, le=255)
+    processes: int = Field(ge=1, le=4096)
+    known_memory_mib: int = Field(ge=0, le=68719476736)
+    unknown_processes: int = Field(ge=0, le=4096)
+
+    @model_validator(mode="after")
+    def counts(self):
+        if self.unknown_processes > self.processes or (
+                self.unknown_processes == self.processes and self.known_memory_mib != 0):
+            raise ValueError("Invalid process memory counts")
+        return self
+
+
+class StageComputeMemory(ComputeMemory):
+    service: Literal["head", "asr", "judge", "llm", "llm-api", "talker", "code2wav"]
+
+
+class StageMemory(StrictModel):
+    sampled_at: float
+    stages: list[StageComputeMemory] = Field(max_length=256)
+    unattributed: list[ComputeMemory] = Field(max_length=64)
+
+
 class Snapshot(StrictModel):
     version: Literal[1]
     profile: Profile
@@ -90,6 +114,7 @@ class Snapshot(StrictModel):
     stages: list[Stage] = Field(max_length=7)
     gpus: list[GPU] = Field(max_length=64)
     native_readiness: NativeReadiness | None = None
+    stage_memory: StageMemory | None = None
 
     @model_validator(mode="after")
     def coherent(self):
@@ -114,6 +139,19 @@ class Snapshot(StrictModel):
         if (len({g.index for g in self.gpus}) != len(self.gpus) or len(set(refs)) != len(refs)
                 or (self.gpu_status != "ok" and self.gpus)):
             raise ValueError("Invalid GPU inventory")
+        if self.stage_memory is not None:
+            mem = self.stage_memory
+            indices = {g.index for g in self.gpus if g.device_ref}
+            running = {s.service for s in self.stages if any(r.state == "running" for r in s.replicas)}
+            keys = {(s.service,s.gpu_index) for s in mem.stages}
+            unmatched = {s.gpu_index for s in mem.unattributed}
+            if (self.docker_status != "ok" or self.gpu_status != "ok" or not indices
+                    or len(keys) != len(mem.stages) or len(unmatched) != len(mem.unattributed)
+                    or any(s.service not in running or s.gpu_index not in indices for s in mem.stages)
+                    or not unmatched <= indices
+                    or not -5 <= mem.sampled_at - self.sampled_at.timestamp() <= 30
+                    or sum(s.processes for s in [*mem.stages,*mem.unattributed]) > 4096):
+                raise ValueError("Invalid Stage memory inventory")
         return self
 
 
@@ -158,6 +196,8 @@ async def probe(name, monitor: InferenceMonitor, client):
                     return MonitorView(**fields, status="stale")
                 if snap.native_readiness is not None and not -5 <= datetime.now(timezone.utc).timestamp() - snap.native_readiness.sampled_at <= 45:
                     snap.native_readiness = None
+                if snap.stage_memory is not None and not -5 <= datetime.now(timezone.utc).timestamp() - snap.stage_memory.sampled_at <= 60:
+                    snap.stage_memory = None
                 return MonitorView(**fields, status="ok", snapshot=snap)
     except (httpx.RequestError, TimeoutError):
         return MonitorView(**fields, status="unreachable")
