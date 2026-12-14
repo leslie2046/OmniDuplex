@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Pagination, Select, Table, Tag } from './ui'
+import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Notice, PageHeading, Pagination, Select, Spin, Table } from './ui'
 import { actionNames, formatTime, queries, request, roleNames, statusNames,
   type Account, type Action, type Event, type Session, type Users } from './client'
 
@@ -15,8 +15,10 @@ const options=(all:string,values:Record<string,string>)=>[
   {value:'',label:all},...Object.entries(values).map(([value,label])=>({value,label}))
 ]
 const badge=(user:Account)=><span className={'state '+user.status}>{statusNames[user.status]}</span>
-const renderIdentity=(user:Account)=><div className="identity"><i><Icon name="UserRound" size={24}/></i>
-  <div><b>{user.name}</b><small>{user.email||'未提供邮箱'} · #{user.id}</small></div></div>
+const avatarTones=['brand','teal','blue','violet','amber']
+const renderIdentity=(user:Account)=><div className="identity">
+  <i data-tone={avatarTones[user.id%avatarTones.length]}><Icon name="UserRound" size={24}/></i>
+  <div><b>{user.name}</b><small>{user.email||'未提供邮箱'}</small></div></div>
 
 function History({id}:{id:number}){
   const log=useQuery({queryKey:['history',id],queryFn:()=>request<Event[]>('/api/admin/audit-events?user_id='+id)})
@@ -39,6 +41,7 @@ export default function UsersPanel({session}:{session:Session}){
   const [status,setStatus]=useState('')
   const [page,setPage]=useState(1)
   const [detail,setDetail]=useState<Account>()
+  const detailTrigger=useRef<HTMLElement|null>(null)
   const [edit,setEdit]=useState<{user:Account,action:Action}>()
   const params=new URLSearchParams({page:String(page),q:query})
   if(role)params.set('role',role)
@@ -58,50 +61,62 @@ export default function UsersPanel({session}:{session:Session}){
     },
     onError:()=>{void list.refetch()}
   })
-  const act=(user:Account,action:Action)=><Button key={action}
+  const act=(user:Account,action:Action,compact=false)=><Button key={action} size={compact?'small':'middle'}
+    icon={action==='approve'?<Icon name="Check" size={16}/>:undefined}
     type={action==='approve'?'primary':'default'} danger={action==='disable'||action==='demote'}
     onClick={()=>{change.reset();setEdit({user,action})}}>{actionNames[action]}</Button>
   const actions=(user:Account)=><div className="tools">
-    {user.status==='pending'&&act(user,'approve')}
-    <Button type="link" onClick={()=>setDetail(user)}>管理</Button>
+    {user.status==='pending'&&act(user,'approve',true)}
+    <Button type="link" size="small" icon={<Icon name="ChevronRight" size={16}/>}
+      onClick={e=>{detailTrigger.current=e.currentTarget;setDetail(user)}}>管理</Button>
   </div>
   const clear=()=>{setQuery('');setRole('');setStatus('');setPage(1)}
   const rows=list.data?.items||[]
+  const filtered=Boolean(query||role||status)
+  const empty=<Empty description={filtered?'没有匹配的用户':'暂无平台用户'}>
+    {filtered&&<Button onClick={clear}>清除筛选</Button>}
+  </Empty>
   return <>
-    <div className="title"><h1>用户管理</h1>
-      {list.data&&<Tag>{list.data.pending} 人等待审批</Tag>}</div>
-    <p>{session.auto_approve?'新用户首次登录时自动启用为普通用户。':'通过 OIDC 首次登录的用户需要管理员批准。'}</p>
-    <section className="panel directory">
-      <div className="title"><h2>平台用户</h2>
-        <Button aria-label="刷新用户" icon={<Icon name="RotateCcw"/>} loading={list.isFetching}
-          onClick={()=>list.refetch()}>刷新</Button></div>
-      <div className="filters">
+    <PageHeading title="用户管理" badge={list.data&&`${list.data.pending} 人等待审批`}
+      description={session.auto_approve?'通过 OIDC 登录的新用户自动启用为普通用户。':'通过 OIDC 登录的新用户需要管理员批准。'}/>
+    <section className="panel directory" aria-labelledby="directory-title">
+      <div className="title"><h2 id="directory-title">平台用户</h2>
+        <Button type="text" size="small" title="刷新用户" aria-label="刷新用户" icon={<Icon name="RotateCcw"/>}
+          loading={list.isFetching} onClick={()=>list.refetch()}/></div>
+      <div className="filters directory-filters">
         <Input prefix={<Icon name="Search"/>} placeholder="搜索姓名或邮箱" aria-label="搜索姓名或邮箱"
           value={query} allowClear maxLength={100} onChange={e=>{setQuery(e.target.value);setPage(1)}}/>
         <Select aria-label="账号状态" options={options('全部状态',statusNames)} value={status}
           onChange={value=>{setStatus(value);setPage(1)}}/>
-        <Select aria-label="平台角色" options={options('全部角色',roleNames)} value={role}
+        <Select className="directory-role" aria-label="平台角色" options={options('全部角色',roleNames)} value={role}
           onChange={value=>{setRole(value);setPage(1)}}/>
-        {(query||role||status)&&<Button type="link" onClick={clear}>重置</Button>}
+        {filtered&&<Button type="link" onClick={clear}>重置</Button>}
       </div>
-      {list.error?<Alert type="error" message="无法加载用户，请刷新重试。"/>:<>
-        <div className="wide"><Table<Account> rowKey="id" loading={list.isPending} dataSource={rows}
-          pagination={false} columns={[
-            {title:'用户', render:(_,u)=>renderIdentity(u)},
+      {list.error?<Alert type="error" message="无法加载用户，请刷新重试。"
+        action={<Button size="small" autoInsertSpace={false} onClick={()=>list.refetch()}>重试</Button>}/>:list.isPending?
+        <div className="directory-loading" role="status"><Spin/>正在读取用户…</div>:!rows.length?empty:<>
+        <div className="wide"><Table<Account> flat rowKey="id" dataSource={rows}
+          pagination={false} scroll={{}} columns={[
+            {title:'用户', width:'35%', render:(_,u)=>renderIdentity(u)},
             {title:'角色', render:(_,u)=>roleNames[u.role]},
             {title:'账号状态', render:(_,u)=>badge(u)},
             {title:'最近登录',render:(_,u)=>formatTime(u.last_login)},
             {title:'操作',align:'right',render:(_,u)=>actions(u)}
           ]}/></div>
-        <div className="narrow">{list.isPending?'加载中…':rows.length?rows.map(user=>
-          <article key={user.id}>{renderIdentity(user)}<div className="title">
-          {roleNames[user.role]}{badge(user)}</div>{actions(user)}</article>):<Empty description="没有匹配的用户"/>}</div>
-        <div className="title"><small>共 {list.data?.total??'—'} 条</small>
+        <div className="narrow">{rows.map(user=>
+          <article key={user.id}>{renderIdentity(user)}
+            <dl><dt>角色</dt><dd>{roleNames[user.role]}</dd>
+              <dt>账号状态</dt><dd>{badge(user)}</dd>
+              <dt>最近登录</dt><dd>{formatTime(user.last_login)}</dd></dl>
+            <div className="title"><small>操作</small>{actions(user)}</div>
+          </article>)}</div>
+        <div className="title"><small>共 {list.data?.total} 条</small>
           <Pagination current={page} pageSize={10} total={list.data?.total} hideOnSinglePage
             showSizeChanger={false} simple onChange={setPage}/></div>
       </>}
     </section>
-    <Drawer title="用户详情" open={!!detail} onClose={()=>setDetail(undefined)}>
+    <Notice>角色变更后需要重新登录。平台至少保留一位启用的管理员。</Notice>
+    <Drawer title="用户详情" open={!!detail} returnFocus={detailTrigger} onClose={()=>setDetail(undefined)}>
       {detail&&<div className="userDetail">{renderIdentity(detail)}
         <dl><dt>登录方式</dt><dd>OIDC</dd><dt>角色</dt><dd>{roleNames[detail.role]}</dd>
         <dt>账号状态</dt><dd>{badge(detail)}</dd><dt>最近登录</dt><dd>{formatTime(detail.last_login)}</dd></dl>

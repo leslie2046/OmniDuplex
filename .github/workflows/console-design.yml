@@ -17,13 +17,42 @@ permissions:
   contents: read
 
 jobs:
+  users-visual:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: console
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: console/package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium --only-shell
+      - run: npm run test:users-visual
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: console-users-visual-diffs
+          path: console/test-results/users-visual/
+          retention-days: 7
+          if-no-files-found: ignore
+
   verify:
+    needs: users-visual
+    if: ${{ always() }}
     runs-on: windows-latest
     timeout-minutes: 15
     defaults:
       run:
         working-directory: console
     steps:
+      - name: Require user management visual regression to pass
+        if: ${{ needs.users-visual.result != 'success' }}
+        run: exit 1
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:

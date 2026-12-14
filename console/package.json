@@ -30,6 +30,7 @@
     "preview": "vite preview --outDir test-dist --host 127.0.0.1 --port 4173 --strictPort",
     "lint:design": "node scripts/styles.mjs",
     "test": "playwright test",
+    "test:users-visual": "npm run build && playwright test --config playwright.visual.config.ts",
     "verify": "npm run lint:design && npm run build && npm test",
     "pretest": "node scripts/prepare.mjs && vite build --mode acceptance",
     "api:types": "openapi-typescript http://127.0.0.1:8145/openapi.json -o src/api.d.ts"

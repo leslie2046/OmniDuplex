@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { QueryClientProvider, useMutation, useQuery } from '@tanstack/react-query'
-import { Alert, Button, ConsoleTheme, Dialog, Icon, Spin, type Mode } from './ui'
+import { Alert, Button, ConsoleTheme, Dialog, Icon, Spin, Workspace, type Mode, type NavigationGroup } from './ui'
 import { loadSession, queries, request, roleNames, type Session } from './client'
 import Apps from './apps'
 import Playground from './playground'
@@ -17,11 +17,20 @@ const errors: Record<string,string> = {
 }
 if (outcome) history.replaceState(null,'','/')
 
+const personal: NavigationGroup = {label:'个人',links:[
+  {id:'playground',label:'Playground',href:'#playground',icon:'Mic'},
+  {id:'apps',label:'我的应用',href:'#apps',icon:'Blocks'}
+]}
+const system: NavigationGroup = {label:'系统管理',links:[
+  {id:'users',label:'用户管理',href:'#users',icon:'Users'}
+]}
+const accountRoute = '#me'
+
 function App() {
   const [theme,setTheme] = useState<Mode>(()=>localStorage.getItem('od-theme')==='dark'?'dark':'light')
   const [route,setRoute]=useState(location.hash)
-  const apps=route.startsWith('#apps')
   const [page,appId]=route.split('/')
+  const apps=page==='#apps'
   const play=page==='#playground'
   useEffect(()=>{
     const sync=()=>setRoute(location.hash)
@@ -47,37 +56,40 @@ function App() {
   const active=user?.status==='active'
   const pending=user?.status==='pending'
   const disabled=!session&&outcome==='disabled'
+  const isAdmin=user?.role==='admin'
+  const groups=isAdmin?[personal,system]:[personal]
+  const currentLink=play?personal.links[0]:apps?personal.links[1]:
+    isAdmin&&route!==accountRoute?system.links[0]:undefined
+  const current={id:currentLink?.id||'account',label:currentLink?.label||'我的账户',
+    section:currentLink?.id==='users'?system.label:personal.label}
+  const toggleTheme=()=>{
+    const next=theme==='dark'?'light':'dark'
+    localStorage.setItem('od-theme',next)
+    setTheme(next)
+  }
   const brand=<strong className="brand"><i><Icon name="AudioLines" size={24}/></i>OmniDuplex</strong>
   const tools=<div className="tools">
     <Button shape="circle" aria-label="切换主题" icon={<Icon name={theme==='dark'?'Sun':'Moon'}/>}
-      onClick={()=>{
-        const next=theme==='dark'?'light':'dark'
-        localStorage.setItem('od-theme',next)
-        setTheme(next)
-      }}/>
+      onClick={toggleTheme}/>
     {session&&<Button onClick={()=>logout.mutate(session)} loading={logout.isPending}
       icon={<Icon name="LogOut"/>}>退出登录</Button>}
   </div>
   const error=logout.error||me.error
   return <ConsoleTheme mode={theme}>
-    {active&&session&&!me.error?<div className="workspace">
-      <header>{brand}<div className="tools"><span>{user.name} · {roleNames[user.role]}</span>{tools}</div></header>
-      <main>
-        {error&&<Alert type="error" message={error.message}/>}
-        <nav className="appNav" aria-label="控制台">
-          <Button type={play?'primary':'text'} icon={<Icon name="Mic"/>} href="#playground">Playground</Button>
-          <Button type={apps?'primary':'text'} icon={<Icon name="Blocks"/>} href="#apps">我的应用</Button>
-          <Button type={apps||play?'text':'primary'} href="#profile" icon={<Icon name="UserRound"/>}>{user.role==='admin'?'用户管理':'我的账户'}</Button>
-        </nav>
-        {play?<Playground key={user.id} session={session} appId={appId}/>:apps?<Apps key={user.id} session={session}/>:user.role==='admin'?<UsersPanel key={user.id} session={session}/>:
-          <section className="profile panel">
-            <Icon name="ShieldCheck" size={32}/><h1>我的账户</h1>
-            <p>你已获准使用 OmniDuplex。</p>
-            <dl><dt>姓名</dt><dd>{user.name}</dd><dt>邮箱</dt><dd>{user.email||'未提供'}</dd>
-            <dt>平台角色</dt><dd>{roleNames[user.role]}</dd><dt>账号状态</dt><dd>已启用</dd></dl>
-          </section>}
-      </main>
-    </div>:<div className="access">
+    {active&&session&&!me.error?<Workspace groups={groups} current={current} mode={theme} onTheme={toggleTheme}
+      account={{name:user.name,role:roleNames[user.role],href:accountRoute}}
+      loggingOut={logout.isPending} onLogout={()=>logout.mutate(session)}
+      footer={<a href="https://github.com/leslie2046/OmniDuplex#console-docker"><Icon name="BookOpen"/>开发文档</a>}>
+      {error&&<Alert type="error" message={error.message}/>}
+      {play?<Playground key={user.id} session={session} appId={appId}/>:apps?<Apps key={user.id} session={session}/>:
+        current.id==='users'?<UsersPanel key={user.id} session={session}/>:
+        <section className="profile panel">
+          <Icon name="ShieldCheck" size={32}/><h1>我的账户</h1>
+          <p>你已获准使用 OmniDuplex。</p>
+          <dl><dt>姓名</dt><dd>{user.name}</dd><dt>邮箱</dt><dd>{user.email||'未提供'}</dd>
+          <dt>平台角色</dt><dd>{roleNames[user.role]}</dd><dt>账号状态</dt><dd>已启用</dd></dl>
+        </section>}
+    </Workspace>:<div className="access">
       <header>{brand}{tools}</header>
       <aside aria-hidden="true">
         <div className="signal"><div><span>FULL DUPLEX</span><span>＋</span></div>

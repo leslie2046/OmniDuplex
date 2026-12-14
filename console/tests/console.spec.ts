@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
-import { readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { screenshotFont } from './screenshot-font'
 
 const archive = (file:string) => pathToFileURL(resolve('../docs/design/console', file)).href
 const viewports = [1440, 1001, 390, 320]
@@ -11,17 +11,6 @@ declare function route(): void
 async function sample(page:Page) {
   await page.goto('/samples.html')
   await expect(page.getByRole('heading',{name:/OmniDuplex/})).toBeVisible()
-}
-
-// Use a deterministic local font for pixels only. Other tests run with the real CSS stack.
-async function screenshotFont(page: Page) {
-  const dir = resolve('node_modules/@fontsource-variable/noto-sans-sc')
-  await page.route('**/files/*.woff2', route => route.fulfill({
-    path: join(dir, new URL(route.request().url()).pathname.slice(1)), contentType:'font/woff2'
-  }))
-  await page.addStyleTag({content: readFileSync(join(dir,'index.css'),'utf8') +
-    '* {font-family:"Noto Sans SC Variable" !important}'})
-  await page.evaluate(async () => { await document.fonts.ready })
 }
 
 for(const width of [1440,390]) {

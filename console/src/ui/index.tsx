@@ -1,10 +1,11 @@
-import { useId, useLayoutEffect, type ReactNode } from 'react'
-import { Button as AntButton, ConfigProvider, Drawer as AntDrawer, Modal, Table as AntTable, theme } from 'antd'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Button as AntButton, ConfigProvider, Drawer as AntDrawer, Dropdown, Modal, Table as AntTable, theme } from 'antd'
 import type { ButtonProps, DrawerProps, ModalProps, TableProps, ThemeConfig } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
 import { palette, paths } from '../../.generated/design'
 import '../../.generated/tokens.css'
 import './ui.css'
+import './workspace.css'
 
 export type Mode = keyof typeof palette
 const px = (value: string) => Number.parseFloat(value)
@@ -62,10 +63,10 @@ export function Dialog({danger=false, ...props}: ModalProps & {danger?: boolean}
 }
 
 export function Drawer({variant='detail', returnFocus, ...props}: DrawerProps & {
-  variant?: 'detail'|'trace'|'performance'
+  variant?: 'detail'|'trace'|'performance'|'navigation'
   returnFocus?: React.RefObject<HTMLElement|null>
 }) {
-  const token = {detail: 'drawer-width', trace: 'trace-width', performance: 'performance-width'} as const
+  const token = {detail: 'drawer-width', trace: 'trace-width', performance: 'performance-width', navigation:'sidebar'} as const
   // Escape during the opening animation can unmount the drawer before afterOpenChange.
   useLayoutEffect(()=>{
     if(!props.open && returnFocus?.current){
@@ -77,9 +78,9 @@ export function Drawer({variant='detail', returnFocus, ...props}: DrawerProps & 
     closeIcon={<Icon name="X"/>} {...props}/>
 }
 
-export function Table<T extends object>(props: TableProps<T>) {
+export function Table<T extends object>({flat, className, ...props}: TableProps<T> & {flat?: boolean}) {
   return <AntTable<T> size="middle" pagination={{pageSize: 10, hideOnSinglePage: true}}
-    scroll={{x: 'max-content'}} {...props}/>
+    scroll={{x: 'max-content'}} className={flat?['od-table-flat',className].filter(Boolean).join(' '):className} {...props}/>
 }
 
 type Point = {label: string; value: number}
@@ -108,3 +109,103 @@ export function Trend({title, points, series='sessions'}: {
 }
 
 export { Input, Select, Alert, Spin, Pagination, Empty, Tag } from 'antd'
+
+export type NavigationGroup = {
+  label: string
+  links: {id: string; label: string; href: string; icon: keyof typeof paths}[]
+}
+
+const narrowWorkspace = '(max-width: 1000px)'
+
+export function Workspace({groups, current, account, mode, onTheme, onLogout, loggingOut, footer, children}: {
+  groups: NavigationGroup[]
+  current: {id: string; section: string; label: string}
+  account: {name: string; role: string; href: string}
+  mode: Mode
+  onTheme: () => void
+  onLogout: () => void
+  loggingOut?: boolean
+  footer?: ReactNode
+  children: ReactNode
+}) {
+  const navigationId = useId()
+  const trigger = useRef<HTMLElement|null>(null)
+  const [collapsed, setCollapsed] = useState(false)
+  const [drawer, setDrawer] = useState(false)
+  const [narrow, setNarrow] = useState(() => matchMedia(narrowWorkspace).matches)
+  useEffect(() => {
+    const media = matchMedia(narrowWorkspace)
+    const resize = () => {
+      setNarrow(media.matches)
+      setDrawer(false)
+    }
+    media.addEventListener('change', resize)
+    return () => media.removeEventListener('change', resize)
+  }, [])
+
+  const navigation = <nav id={navigationId} className="od-nav" aria-label="控制台">
+    {groups.map(group => <div key={group.label} className="od-nav-group">
+      <small>{group.label}</small>
+      {group.links.map(link => <a key={link.id} href={link.href}
+        aria-current={link.id === current.id ? 'page' : undefined} onClick={() => setDrawer(false)}>
+        <Icon name={link.icon}/>{link.label}
+      </a>)}
+    </div>)}
+  </nav>
+  const brand = <strong className="od-workspace-brand">
+    <span><Icon name="AudioLines" size={24}/></span>OmniDuplex
+  </strong>
+  return <div className="od-workspace" data-collapsed={collapsed}>
+    {!narrow && !collapsed && <aside className="od-sidebar">{brand}{navigation}
+      {footer && <footer className="od-sidebar-footer">{footer}</footer>}
+    </aside>}
+    {narrow && <Drawer open={drawer} title={brand} variant="navigation" placement="left"
+      rootClassName="od-nav-drawer" returnFocus={trigger} onClose={() => setDrawer(false)}>
+      {navigation}
+      {footer && <footer className="od-sidebar-footer">{footer}</footer>}
+    </Drawer>}
+    <div className="od-workspace-body">
+      <header className="od-topbar">
+        <div className="od-location">
+          <Button type="text" icon={<Icon name="PanelLeft"/>} aria-label="切换侧栏"
+            aria-expanded={narrow ? drawer : !collapsed} aria-controls={narrow ? (drawer ? navigationId : undefined) : (!collapsed ? navigationId : undefined)}
+            onClick={event => {
+              if (narrow) {
+                trigger.current = event.currentTarget
+                setDrawer(true)
+              } else {
+                setCollapsed(!collapsed)
+              }
+            }}/>
+          <span className="od-location-section"><span>{current.section}</span><Icon name="ChevronRight" size={16}/></span>
+          <span>{current.label}</span>
+        </div>
+        <div className="od-topbar-actions">
+          <Button type="text" aria-label="切换主题" icon={<Icon name={mode === 'dark' ? 'Sun' : 'Moon'}/>} onClick={onTheme}/>
+          <Dropdown trigger={['click']} menu={{items:[
+            {key:'account', label:<a href={account.href}>我的账户</a>, icon:<Icon name="UserRound"/>},
+            {key:'logout', label:'退出登录', icon:<Icon name="LogOut"/>, disabled:loggingOut, onClick:onLogout}
+          ]}}>
+            <Button className="od-account-trigger" type="text" aria-label={'账号菜单，' + account.name}>
+              <span className="od-account-avatar" aria-hidden="true">{Array.from(account.name)[0] || <Icon name="UserRound"/>}</span>
+              <span className="od-account-name">{account.name}</span><span className="od-account-role">{account.role}</span>
+              <Icon name="ChevronDown" size={16}/>
+            </Button>
+          </Dropdown>
+        </div>
+      </header>
+      <main className="od-workspace-content" id="console-content">{children}</main>
+    </div>
+  </div>
+}
+
+export function PageHeading({title, description, badge}: {title: string; description?: string; badge?: ReactNode}) {
+  return <div className="od-page-heading">
+    <div><h1>{title}</h1>{description && <p>{description}</p>}</div>
+    {badge != null && <span className="od-heading-badge">{badge}</span>}
+  </div>
+}
+
+export function Notice({children}: {children: ReactNode}) {
+  return <div className="od-notice"><Icon name="Info" size={16}/><span>{children}</span></div>
+}
