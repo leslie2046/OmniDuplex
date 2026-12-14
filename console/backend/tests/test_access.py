@@ -245,3 +245,53 @@ def test_app_key_lifecycle(setup):
     assert user.delete(url + "?version=3").status_code == 204
     assert user.get(keys).status_code == 404
     assert user.get(root).json() == []
+
+
+def test_shared_mcp_grants(setup, monkeypatch):
+    from app import mcp_catalog
+    from app.config import McpConnection
+
+    setup.mcp_connections = {"test": McpConnection(
+        endpoint="https://mcp.test/mcp?token=private-test-token", authorization="Bearer private-test-secret")}
+
+    async def discovery(connection, label):
+        assert label == "test"
+        return ["lookup", "search"]
+
+    monkeypatch.setattr(mcp_catalog, "discover_tools", discovery)
+    admin = signin(setup, "owner")
+    user = signin(setup, "member")
+    assert change(admin, profile(user), "approve").status_code == 200
+    root = "/api/admin/mcp"
+    assert user.get(root).status_code == 403
+    spec = {"name": "Tools", "label": "test", "connection_ref": "test", "enabled": True}
+    created = admin.post(root, json=spec)
+    assert created.status_code == 201
+    server = created.json()
+    url = root + "/" + server["id"]
+    assert "private-test" not in admin.get(root).text
+    found = admin.post(url + "/discover")
+    assert found.status_code == 200
+    server = found.json()
+    assert len(server["tools"]) == 2
+    assert not any(t["enabled"] for t in server["tools"])
+    tid = server["tools"][0]["id"]
+    server = admin.patch(url + "/tools", json={"version": server["version"], "tool_ids": [tid]}).json()
+    app = user.post("/api/me/apps", json={"name": "voice", "model": "cascade-local"}).json()
+    grants = "/api/me/apps/" + app["id"] + "/mcp"
+    assert admin.get(grants).status_code == 404
+    assert not user.get(grants).json()["tools"][0]["selected"]
+    assert user.patch(grants, json={"version": app["version"], "tool_ids": ["bad"]}).status_code == 422
+    saved = user.patch(grants, json={"version": app["version"], "tool_ids": [tid]})
+    assert saved.status_code == 200
+    assert saved.json()["tools"][0]["selected"]
+    assert user.patch(grants, json={"version": app["version"], "tool_ids": []}).status_code == 409
+    server = admin.patch(url, json={**spec, "enabled": False, "version": server["version"]}).json()
+    assert user.get(grants).json()["tools"][0]["selected"]
+    assert not user.get(grants).json()["tools"][0]["available"]
+    server = admin.patch(url, json={**spec, "version": server["version"]}).json()
+    assert user.get(grants).json()["tools"][0]["available"]
+    cleared = admin.patch(url + "/tools", json={"version": server["version"], "tool_ids": []})
+    assert cleared.status_code == 200
+    assert user.get(grants).json()["tools"] == []
+    assert "private-test" not in admin.get("/api/admin/audit-events").text
