@@ -1,0 +1,90 @@
+import asyncio
+import json
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+
+from sqlalchemy import create_engine
+
+from app import mcp_catalog, mcp_executor
+from app.access import digest
+from app.config import McpConnection
+from tests.test_access import change, profile, setup, signin
+
+
+def test_executor_rechecks_live_permissions(setup, monkeypatch):
+    setup.mcp_connections = {"internal": McpConnection(
+        endpoint="https://mcp.test/mcp?token=private", authorization="Bearer private")}
+    async def discover(connection, label):
+        return ["lookup", "hidden"]
+    monkeypatch.setattr(mcp_catalog, "discover_tools", discover)
+    admin = signin(setup, "owner")
+    member = signin(setup, "member")
+    assert change(admin, profile(member), "approve").is_success
+    root = "/api/admin/mcp"
+    spec = {"name": "Tools", "label": "test", "connection_ref": "internal", "enabled": True}
+    server = admin.post(root, json=spec).json()
+    url = root + "/" + server["id"]
+    server = admin.post(url + "/discover").json()
+    tool = next(t for t in server["tools"] if t["name"] == "lookup")
+    server = admin.patch(url + "/tools", json={"version": server["version"], "tool_ids": [tool["id"]]}).json()
+    app = member.post("/api/me/apps", json={"name": "Voice", "model": "cascade-local"}).json()
+    app_url = "/api/me/apps/" + app["id"]
+    saved = member.patch(app_url + "/mcp", json={"version": app["version"], "tool_ids": [tool["id"]]}).json()
+    issued = member.post(app_url + "/keys", json={"name": "SDK"}).json()
+    grant = SimpleNamespace(app_id=app["id"], version=saved["version"], model="cascade-local",
+                            user_id=profile(member)["id"], key_id=issued["key"]["id"], session_digest=None)
+    browser = SimpleNamespace(**{**vars(grant), "key_id": None,
+        "session_digest": digest(member.cookies[setup.cookie("session")])})
+    calls = []
+
+    @asynccontextmanager
+    async def session(connection):
+        assert connection is setup.mcp_connections["internal"]
+        async def rpc(method, params, rid):
+            if method == "tools/list":
+                return {"tools": [{"name": name, "description": "Lookup",
+                                   "inputSchema": {"type": "object"}} for name in ("lookup", "hidden")]}
+            assert method == "tools/call"
+            calls.append(params)
+            return {"content": [{"type": "text", "text": "ok"}]}
+        yield rpc
+
+    monkeypatch.setattr(mcp_executor, "mcp_session", session)
+    engine = create_engine(setup.database_url.get_secret_value())
+    try:
+        routes = mcp_executor.routes(engine, setup, grant)
+        assert set(routes) == {"test__lookup"}
+        assert mcp_executor.routes(engine, setup, browser) == routes
+        assert mcp_executor.routes(engine, setup, SimpleNamespace(**{**vars(grant), "version": 1})) == {}
+        specs, advertised = asyncio.run(mcp_executor.definitions(engine, setup, grant))
+        assert [s["name"] for s in specs] == ["test__lookup"]
+        assert advertised == routes
+        route = advertised["test__lookup"]
+
+        def execute(name="test__lookup", args='{"q":"hello"}', actor=grant, expected=route):
+            return asyncio.run(mcp_executor.execute(engine, setup, actor, name, args, expected))
+
+        assert execute("test__hidden").status == "tool_not_authorized"
+        assert execute(args="[]").status == "invalid_tool_arguments"
+        assert not calls
+        done = execute()
+        assert done.status == "completed"
+        assert json.loads(done.output)["content"][0]["text"] == "ok"
+        assert calls == [{"name": "lookup", "arguments": {"q": "hello"}}]
+        assert done.request_id and done.elapsed_ms >= 0
+        assert "private" not in done.output
+
+        server = admin.patch(url, json={**spec, "enabled": False, "version": server["version"]}).json()
+        assert execute().status == "tool_not_authorized"
+        server = admin.patch(url, json={**spec, "version": server["version"]}).json()
+        assert execute().status == "tool_not_authorized"  # Old route is stale even after re-enable.
+        fresh = mcp_executor.routes(engine, setup, grant)["test__lookup"]
+        assert execute(expected=fresh).status == "completed"
+        assert member.post(app_url + "/keys/" + issued["key"]["id"] + "/revoke").is_success
+        assert execute(expected=fresh).status == "tool_not_authorized"
+        assert execute(actor=browser, expected=fresh).status == "completed"
+        assert member.post("/auth/logout").is_success
+        assert execute(actor=browser, expected=fresh).status == "tool_not_authorized"
+        assert len(calls) == 3
+    finally:
+        engine.dispose()
