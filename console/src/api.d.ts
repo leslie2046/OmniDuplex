@@ -55,6 +55,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/inference/performance-history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** History */
+        get: operations["history_api_admin_inference_performance_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/inference/runtime": {
         parameters: {
             query?: never;
@@ -1431,6 +1448,47 @@ export interface components {
             /** Stage Id */
             stage_id: number;
         };
+        /** PerformanceBucket */
+        PerformanceBucket: {
+            /** Failed */
+            failed: number;
+            /** Measured */
+            measured: number;
+            /**
+             * Start
+             * Format: date-time
+             */
+            start: string;
+            /** Ttfa Avg Ms */
+            ttfa_avg_ms: number | null;
+            /** Ttfa P95 Ms */
+            ttfa_p95_ms: number | null;
+            /** Ttfa Samples */
+            ttfa_samples: number;
+            /** Ttft Avg Ms */
+            ttft_avg_ms: number | null;
+            /** Ttft P95 Ms */
+            ttft_p95_ms: number | null;
+            /** Ttft Samples */
+            ttft_samples: number;
+        };
+        /** PerformanceHistory */
+        PerformanceHistory: {
+            /** Buckets */
+            buckets: components["schemas"]["PerformanceBucket"][];
+            /**
+             * End
+             * Format: date-time
+             */
+            end: string;
+            /**
+             * Start
+             * Format: date-time
+             */
+            start: string;
+            /** Step Minutes */
+            step_minutes: number;
+        };
         /** Profile */
         Profile: {
             /**
@@ -1964,6 +2022,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GpuHistory"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    history_api_admin_inference_performance_history_get: {
+        parameters: {
+            query: {
+                hours?: number;
+                service: "cascade-local" | "cascade-api" | "minicpm-o" | "aura";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PerformanceHistory"];
                 };
             };
             /** @description Validation Error */
