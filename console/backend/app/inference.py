@@ -1,13 +1,13 @@
 """Read-only inference inventory. Never accept a network target from a client."""
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import func, select, literal_column
 from sqlalchemy.orm import Session
 
 from .access import now
@@ -41,6 +41,65 @@ class InferenceInventory(BaseModel):
     services: list[InferenceService]
 
 
+class PerformanceBucket(BaseModel):
+    start: datetime
+    ttft_avg_ms: int | None
+    ttft_p95_ms: int | None
+    ttft_samples: int
+    ttfa_avg_ms: int | None
+    ttfa_p95_ms: int | None
+    ttfa_samples: int
+    failed: int
+    measured: int
+
+
+class PerformanceHistory(BaseModel):
+    start: datetime
+    end: datetime
+    step_minutes: int
+    buckets: list[PerformanceBucket]
+
+
+def performance_history(db, issuer, model, hours):
+    # Fixed UTC buckets, final bucket may be partial; never invent latency.
+    step = {1: 5, 6: 15, 24: 60, 168: 360}[hours]
+    end = now()
+    seconds = step * 60
+    start = end - timedelta(hours=hours)
+    first = datetime.fromtimestamp(int(start.timestamp()) // seconds * seconds, timezone.utc)
+    trace, log = RealtimeResponse, RealtimeSession
+    interval = literal_column(f"INTERVAL '{step} minutes'")
+    bucket = func.date_bin(interval, trace.ended_at,
+                           literal_column("TIMESTAMPTZ '1970-01-01 00:00:00+00'"))
+    metrics = []
+    for field in (trace.ttft_ms, trace.ttfa_ms):
+        valid = (trace.status == "completed") & field.is_not(None)
+        metrics.extend((func.avg(field).filter(valid),
+                        func.percentile_cont(0.95).within_group(field).filter(valid),
+                        func.count(trace.id).filter(valid)))
+    rows = db.execute(select(bucket, *metrics,
+                func.count(trace.id).filter(trace.status == "failed"),
+                func.count(trace.id))
+        .join(log, log.id == trace.session_id).join(User, User.id == log.user_id)
+        .where(User.issuer == issuer, log.model == model,
+               trace.ended_at >= start, trace.ended_at < end,
+               trace.status.in_(("completed", "failed")))
+        .group_by(bucket).order_by(bucket)).all()
+    values = {row[0]: row[1:] for row in rows}
+    result = []
+    stamp = first
+    while stamp < end:
+        ft, fp, fn, fa, ap, an, failed, measured = values.get(stamp, (None,None,0,None,None,0,0,0))
+        result.append(PerformanceBucket(start=stamp,
+            ttft_avg_ms=round(ft) if ft is not None else None,
+            ttft_p95_ms=round(fp) if fp is not None else None, ttft_samples=fn,
+            ttfa_avg_ms=round(fa) if fa is not None else None,
+            ttfa_p95_ms=round(ap) if ap is not None else None, ttfa_samples=an,
+            failed=failed, measured=measured))
+        stamp += timedelta(minutes=step)
+    return PerformanceHistory(start=start,end=end,step_minutes=step,buckets=result)
+
+
 def probe_health(upstream: str) -> Health:
     # The host is exclusively from validated deployment settings.
     # Never follow redirects, use proxy settings, send credentials or read a body.
@@ -57,6 +116,13 @@ def probe_health(upstream: str) -> Health:
 
 def inference_router(cfg: Settings, database, admin):
     api = APIRouter()
+
+    @api.get("/api/admin/inference/performance-history")
+    def history(service: ServiceId, hours: int = Query(24, ge=1, le=168),
+                actor: User = Depends(admin), db: Session = Depends(database)) -> PerformanceHistory:
+        if hours not in (1, 6, 24, 168):
+            raise HTTPException(422, "invalid_history_range")
+        return performance_history(db, actor.issuer, service, hours)
 
     @api.get("/api/admin/inference/services")
     def services(actor: User = Depends(admin), db: Session = Depends(database)) -> InferenceInventory:

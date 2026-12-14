@@ -20,6 +20,7 @@ test('实际 Stage 和 GPU 快照、失效与移动端展示',async({page})=>{
       {id:'gpu-node-a',service:'cascade-api',profile:'cascade_judge_api',status:sampledStatus,snapshot:sampledStatus==='ok'?{...snapshot,sampled_at:new Date().toISOString()}:null}
     ]}})
   })
+  await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:new Date(Date.now()-86400000).toISOString(),end:new Date().toISOString(),step_minutes:60,buckets:[]}}))
   await page.goto('/#services/cascade-api')
   await expect(page.getByRole('heading',{name:'实际运行监控'})).toBeVisible()
   await expect(page.getByRole('heading',{name:'gpu-node-a'})).toBeVisible()
@@ -60,6 +61,7 @@ test('未配置采集器不推断 Stage 或 GPU 状态',async({page})=>{
   await page.route('**/api/me',route=>route.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
   await page.route('**/api/admin/inference/services',route=>route.fulfill({json:inventory}))
   await page.route('**/api/admin/inference/runtime',route=>route.fulfill({json:{sampled_at:new Date().toISOString(),monitors:[]}}))
+  await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:new Date(Date.now()-86400000).toISOString(),end:new Date().toISOString(),step_minutes:60,buckets:[]}}))
   await page.goto('/#services/cascade-api')
   await expect(page.getByText('尚未配置此推理服务的主机采集器',{exact:false})).toBeVisible()
   await expect(page.getByRole('heading',{name:'GPU 资源 · 主机级'})).toHaveCount(0)

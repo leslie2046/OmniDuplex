@@ -24,6 +24,7 @@ test('离线主机仍可查看数据库历史，缺失区间与 N/A 不补零',a
       step_minutes:1,devices:[{device_ref:ref,index:0,name:'NVIDIA L20'},{device_ref:other,index:1,name:'NVIDIA L20'}],
       selected_device_ref:device||ref,points}})
   })
+  await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:new Date(Date.now()-86400000).toISOString(),end:new Date().toISOString(),step_minutes:60,buckets:[]}}))
   await page.goto('/#services/cascade-api')
   await expect(page.getByText('采集器不可达',{exact:true}).first()).toBeVisible()
   expect(requests).toEqual([])
