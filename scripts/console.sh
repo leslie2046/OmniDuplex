@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 action=${1:-}
-[ "$#" -gt 0 ] || { echo 'Usage: sh scripts/console.sh {init|build|push|pull|check|start|deploy|ps|logs|stop|reset-admin|backup|backup-list|backup-check|restore} [options]'; exit 2; }
+[ "$#" -gt 0 ] || { echo 'Usage: sh scripts/console.sh {init|build|push|pull|check|start|deploy|ps|logs|stop|reset-admin|backup|backup-list|backup-check|restore|backup-start|backup-stop|backup-status|backup-now|backup-logs} [options]'; exit 2; }
 shift
 case "$action" in
   start) action=deploy ;;
