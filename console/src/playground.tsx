@@ -18,7 +18,7 @@ export default function Playground({session,appId}:{session:Session,appId?:strin
   return <>
     {list.isPending?<Spin/>:list.error?<Alert type="error" message="无法读取应用"
       action={<Button onClick={()=>list.refetch()}>重试</Button>}/>:
-      !apps.length?<><h1>Playground</h1><section className="panel appOnboarding"><div><h1>开始第一次通话</h1><p>请先创建或启用一个本地级联或 AURA 2 应用。</p><Button type="primary" icon={<Icon name="Plus"/>} href="#apps">管理应用</Button></div><div className="appOnboardingWave" aria-hidden="true" dangerouslySetInnerHTML={{__html:wave}}/></section></>:
+      !apps.length?<><h1>Playground</h1><section className="panel appOnboarding"><div><h2>开始第一次通话</h2><p>请先创建或启用一个本地级联或 AURA 2 应用。</p><Button type="primary" icon={<Icon name="Plus"/>} href="#apps">管理应用</Button></div><div className="appOnboardingWave" aria-hidden="true" dangerouslySetInnerHTML={{__html:wave}}/></section></>:
       <Studio key={current?current.id+':'+current.model:appId} apps={apps} app={current} csrf={session.csrf}/>}
   </>
 }
@@ -96,14 +96,14 @@ function Studio({apps,app,csrf}:{apps:RealtimeApp[],app?:RealtimeApp,csrf:string
     void call.start(app.id,app.model,csrf,instructions)
   }
 
-  return <><div className="title"><h1>Playground</h1><Button icon={<Icon name="SlidersHorizontal" size={16}/>} aria-expanded={config} aria-controls="labControls" onClick={()=>setConfig(!config)}>{config?'收起配置':'展开配置'}</Button></div><div className={config?'studio expanded':'studio'}>
+  return <><div className="title"><h1>Playground</h1><Button icon={<Icon name="SlidersHorizontal" size={16}/>} aria-expanded={config} aria-controls={config?'labControls':undefined} onClick={()=>setConfig(!config)}>{config?'收起配置':'展开配置'}</Button></div><div className={config?'studio expanded':'studio'}>
     <div className="studioMain">
       <section className="panel">
         <div className="title">
           <div className="identity labPicker"><i><Icon name="Blocks" size={24}/></i><Select aria-label="调试应用" disabled={busy} value={app?.id} placeholder="选择应用"
             options={apps.map(a=>({value:a.id,label:a.name}))}
             onChange={id=>{location.hash='#playground/'+id}}/></div>
-          <span className={'state '+(phase==='通话中'?'active':'')}>{textOnly&&phase==='通话中'?'已连接':phase}</span>
+          <span className={'state '+(phase==='通话中'?'active':'')}>{textOnly&&phase==='通话中'?'已连接':muted&&phase==='通话中'?'已静音':phase}</span>
         </div>
         {!app&&<Alert type="warning" message="应用不可用或无权访问，请重新选择。"/>}
         {error&&<Alert type="error" message={error}/>}
