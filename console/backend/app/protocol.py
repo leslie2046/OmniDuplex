@@ -2,6 +2,8 @@
 
 import json
 
+from .api_route_proof import ROUTE_FIELD
+
 PUBLIC_MODEL = "cascade-local"
 NATIVE_MODEL = "Qwen/Qwen3-ASR-1.7B"
 AURA_MODEL = "aura"
@@ -76,7 +78,11 @@ def to_public(raw: str, model: str = PUBLIC_MODEL, observer=None) -> str:
         observer(event)
     if event["type"].startswith("session."):
         for obj in (event, event.get("session")):
-            if isinstance(obj, dict) and "model" in obj:
-                obj["model"] = model
+            if isinstance(obj, dict):
+                if "model" in obj:
+                    obj["model"] = model
+                if isinstance(obj.get("extra_body"), dict):
+                    obj["extra_body"].pop(ROUTE_FIELD, None)
+                obj.pop(ROUTE_FIELD, None)
         return json.dumps(event, allow_nan=False, separators=(",", ":"))
     return raw

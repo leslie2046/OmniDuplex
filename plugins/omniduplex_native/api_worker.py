@@ -12,6 +12,7 @@ from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 
 from omniduplex_native.api_llm import ApiLLMError, ApiLLMOutput, stream_chat
+from omniduplex_native.api_routes import RouteCatalog, catalog_from_env
 
 SOCKET_PATH = "/run/omniduplex-api/worker/stage.sock"
 INTERNAL_URL = "http://llm-api"
@@ -37,7 +38,13 @@ def create_app(config, provider_stream=stream_chat):
         async def events():
             previous_text = ""
             try:
-                async with aclosing(provider_stream(config, messages, tools=tools, sampling=sampling)) as stream:
+                if isinstance(config, RouteCatalog):
+                    selected = config.select(data.get("route"))
+                elif "route" in data:
+                    raise ApiLLMError("Shared API route unavailable on fixed worker")
+                else:
+                    selected = config
+                async with aclosing(provider_stream(selected, messages, tools=tools, sampling=sampling)) as stream:
                     async for output in stream:
                         event = asdict(output)
                         event["text"] = output.text[len(previous_text):]
@@ -53,8 +60,10 @@ def create_app(config, provider_stream=stream_chat):
     return Starlette(routes=[Route("/health", health), Route("/generate", generate, methods=["POST"])])
 
 
-async def stream_worker(endpoint, messages, *, tools=(), sampling=None):
+async def stream_worker(endpoint, messages, *, tools=(), sampling=None, route=None):
     payload = {"messages": messages, "tools": list(tools), "sampling": sampling}
+    if route is not None:
+        payload["route"] = route
     text = ""
     # Allow the worker to report its own provider timeout before the socket read expires.
     timeout = httpx.Timeout(endpoint.timeout + 5, connect=3)
@@ -102,7 +111,7 @@ def main():
     from omniduplex_native.api_profile import api_stage, config_from_env
     try:
         _, spec = api_stage(yaml.safe_load(args.deploy_config.read_text()))
-        config = config_from_env(spec)
+        config = catalog_from_env(spec) or config_from_env(spec)
     except (ValueError, KeyError, TypeError):
         raise SystemExit("Invalid API LLM worker profile or credentials") from None
     directory = Path(SOCKET_PATH).parent

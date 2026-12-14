@@ -14,6 +14,7 @@ from websockets.exceptions import ConnectionClosedOK, WebSocketException
 
 from .access import digest, lock_access, now
 from .api_binding import Binding, resolve
+from .api_route_proof import attach
 from .config import Settings
 from .mcp_relay import McpRelay
 from .lifecycle import reserve, renew, RENEW_SECONDS
@@ -140,6 +141,9 @@ async def relay(socket, upstream, engine, cfg, grant):
                 return "invalid_frame", 1008
             try:
                 payload = to_native(raw, grant.model, policy, trace.upload)
+                if grant.binding and grant.binding.worker_route:
+                    # After public validation, only the authenticated binding may select a route.
+                    payload = attach(payload, grant.binding, cfg.cascade_api_route_secret.get_secret_value())
             except (ValueError, RecursionError):
                 return "invalid_frame", 1008
             if not mcp:

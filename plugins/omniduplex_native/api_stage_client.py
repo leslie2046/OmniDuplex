@@ -26,18 +26,21 @@ class ApiStageClient:
         self.outputs_queue = asyncio.Queue(maxsize=128)
         self._closed = False
 
-    async def add_request_async(self, request_id, messages, *, tools=(), sampling=None):
+    async def add_request_async(self, request_id, messages, *, tools=(), sampling=None, route=None):
         self.check_health()
         if request_id in self._active:
             raise ValueError("Duplicate API stage request")
         fence = object()
         self._active[request_id] = fence
-        task = asyncio.create_task(self._run(request_id, fence, messages, tools, sampling))
+        task = asyncio.create_task(self._run(request_id, fence, messages, tools, sampling, route))
         self._tasks[request_id] = task
 
-    async def _run(self, request_id, fence, messages, tools, sampling):
+    async def _run(self, request_id, fence, messages, tools, sampling, route):
         try:
-            async with aclosing(self._stream(self.config, messages, tools=tools, sampling=sampling)) as stream:
+            options = {'tools': tools, 'sampling': sampling}
+            if route is not None:
+                options['route'] = route
+            async with aclosing(self._stream(self.config, messages, **options)) as stream:
                 async for output in stream:
                     if self._active.get(request_id) is not fence:
                         return
