@@ -33,7 +33,7 @@ class Observation:
 
 
 def observe(scope, service, subject, rule, severity, bad, stamp):
-    return Observation(digest(scope + ":" + rule + ":" + (subject if rule != "gpu_memory_high" else "gpu")), service, subject, rule, severity, bad, stamp)
+    return Observation(digest(service + ":" + scope + ":" + rule + ":" + (subject if rule != "gpu_memory_high" else "gpu")), service, subject, rule, severity, bad, stamp)
 
 
 def monitor_observations(name, scope, view, stamp):
@@ -99,7 +99,7 @@ def apply(db, issuer, observations, stamp):
                 last_observation=o.stamp-timedelta(seconds=1),last_evaluation=stamp)
             db.add(row)
             states[o.key]=row
-        if o.stamp<=row.last_observation or stamp-row.last_evaluation<timedelta(seconds=45) and row.streak!=0:
+        if o.stamp<=row.last_observation or (stamp-row.last_evaluation<timedelta(seconds=45) and row.streak!=0):
             continue
         if stamp-row.last_evaluation>timedelta(seconds=180):
             row.streak=0
