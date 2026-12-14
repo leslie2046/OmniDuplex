@@ -13,6 +13,8 @@ test('实际 Stage 和 GPU 快照、失效与移动端展示',async({page})=>{
   const refreshGate=new Promise<void>(resolve=>{finishRefresh=resolve})
   await page.route('**/api/me',route=>route.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
   await page.route('**/api/admin/inference/services',route=>route.fulfill({json:inventory}))
+  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade-local','cascade-api','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
+  await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{active:[],events:[]}}))
   await page.route('**/api/admin/inference/runtime',async route=>{
     const sampledStatus=status
     if(sampledStatus==='stale')await refreshGate
@@ -60,6 +62,8 @@ test('实际 Stage 和 GPU 快照、失效与移动端展示',async({page})=>{
 test('未配置采集器不推断 Stage 或 GPU 状态',async({page})=>{
   await page.route('**/api/me',route=>route.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
   await page.route('**/api/admin/inference/services',route=>route.fulfill({json:inventory}))
+  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade-local','cascade-api','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
+  await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{active:[],events:[]}}))
   await page.route('**/api/admin/inference/runtime',route=>route.fulfill({json:{sampled_at:new Date().toISOString(),monitors:[]}}))
   await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:new Date(Date.now()-86400000).toISOString(),end:new Date().toISOString(),step_minutes:60,buckets:[]}}))
   await page.goto('/#services/cascade-api')
