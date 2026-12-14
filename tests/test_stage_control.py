@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from datetime import datetime, timezone
 import sys
 import tempfile
 import threading
@@ -16,23 +17,32 @@ STAMP="2026-12-14T00:00:00+00:00"
 
 
 def row(cid,service,**extra):
-    return dict(id=cid,project="omniduplex-stages",profile="aura",service=service,
-                external="",running=True,started=STAMP,**extra)
+    return dict(dict(id=cid,project="omniduplex-stages",profile="aura",service=service,
+                external="",running=True,started=STAMP),**extra)
 
 
 class ControlTests(unittest.TestCase):
     def test_exact_target_only(self):
         calls=[]
+        restarted=False
         def runner(args,timeout=5):
+            nonlocal restarted
             calls.append(args)
             if args[0]=="ps":
                 return HEAD+"\n"+WORKER
             if args[0]=="inspect":
-                return "\n".join(map(json.dumps,[row(HEAD,"head"),row(WORKER,"asr")]))
+                return "\n".join(map(json.dumps,[row(HEAD,"head"),row(WORKER,"asr",started="2026-12-14T00:01:00+00:00" if restarted else STAMP)]))
+            if args[0]=="exec":
+                return json.dumps(dict(version=1,sampled_at=datetime.now(timezone.utc).timestamp(),warmup_pending=False,stages=[dict(stage_id=i,mode="coordinator",attached=1,routable=1) for i in range(4)]))
+            if args[0]=="logs":
+                return "[MembershipController] attached remote replica stage=0 replica=1 addr=private"
+            if args[0]=="restart":
+                restarted=True
             return WORKER
         result=control.restart("omniduplex-stages","aura","asr",WORKER[:12],STAMP,runner)
-        self.assertEqual(calls[-1],["restart","--time","30",WORKER])
-        self.assertFalse(result["readiness_verified"])
+        self.assertIn(["restart","--time","30",WORKER],calls)
+        self.assertTrue(result["readiness_verified"])
+        self.assertEqual(result["state"],"service_routable")
         count=len(calls)
         with self.assertRaises(control.Rejected):
             control.restart("omniduplex-stages","aura","head",HEAD[:12],STAMP,runner)
@@ -48,6 +58,7 @@ class ControlTests(unittest.TestCase):
             def execute(*args):
                 calls.append(args)
                 release.wait(3)
+                return {"state":"service_routable","code":None}
             journal=agent.Journal(Path(tmp),"omniduplex-stages","aura",execute)
             body=dict(id="1"*32,service="asr",replica=WORKER[:12],started_at=STAMP,confirm=True)
             try:
@@ -63,7 +74,7 @@ class ControlTests(unittest.TestCase):
                 if journal.get(body["id"])["state"]!="running":
                     break
                 time.sleep(.02)
-            self.assertEqual(journal.get(body["id"])["state"],"restart_returned")
+            self.assertEqual(journal.get(body["id"])["state"],"service_routable")
             journal.submit(body)
             self.assertEqual(len(calls),1)
             with journal.connect() as db:
