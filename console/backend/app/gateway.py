@@ -24,6 +24,7 @@ from .performance import PLAYBACK_EVENT, TraceWriter
 from .realtime import consume_ticket
 from .session_defaults import SessionPolicy
 from .service_maintenance import paused
+from .route_identity import route_ref
 
 CHECK_INTERVAL = 1.0
 AUTH_TIMEOUT = 5.0
@@ -106,7 +107,7 @@ def authorize(engine, cfg, socket):
         grant = Grant("ses_" + uuid4().hex, app.owner_id, app.id, app.version, app.model, upstream, key_id, sid, app.session_defaults, binding)
         db.add(RealtimeSession(id=grant.id, user_id=app.owner_id, app_id=app.id,
                                app_version=app.version, source="sdk" if key_id else "browser",
-                               key_id=key_id, model=app.model, llm_model=binding.model_id if binding else None, trace_enabled=True, mcp_trace_enabled=cfg.mcp_executor_enabled, lease_until=deadline))
+                               key_id=key_id, model=app.model, llm_model=binding.model_id if binding else None, trace_enabled=True, mcp_trace_enabled=cfg.mcp_executor_enabled, lease_until=deadline, route_ref=route_ref(upstream)))
         return grant
 
 
