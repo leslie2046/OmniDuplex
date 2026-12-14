@@ -260,3 +260,58 @@ test('Native 实际生成探测需要排空、确认并展示脱敏指标',async
   await page.setViewportSize({width:390,height:844})
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
 })
+
+
+test('自动滚动任务展示固定实例顺序、确认及停止后续任务',async({page})=>{
+  const root='**/api/admin/inference/rolling-jobs'
+  let job:Record<string,unknown>|null=null
+  let submitted=0
+  let stopped=0
+  await page.route('**/api/me',r=>r.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
+  await page.route('**/api/admin/inference/services',r=>r.fulfill({json:{...inventory,services:[{...inventory.services[0],id:'aura'}]}}))
+  await page.route('**/api/admin/inference/maintenance',r=>r.fulfill({json:[{service:'aura',paused:false,version:0,active_sessions:0,updated_at:null,state:'accepting'}]}))
+  await page.route('**/api/admin/inference/maintenance/instances/list',r=>r.fulfill({json:[]}))
+  await page.route('**/api/admin/inference/stage-operations/targets',r=>r.fulfill({json:[]}))
+  await page.route('**/api/admin/inference/stage-logs/targets',r=>r.fulfill({json:[]}))
+  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade-local','cascade-api','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
+  await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{active:[],events:[]}}))
+  await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:new Date(Date.now()-86400000).toISOString(),end:new Date().toISOString(),step_minutes:60,buckets:[]}}))
+  await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:new Date().toISOString(),monitors:[]}}))
+  await page.route(root+'/targets',r=>r.fulfill({json:[{service:'aura',monitors:['node-a','node-b'],stages:['asr','llm','talker','code2wav']}]}))
+  await page.route(root,r=>{
+    if(r.request().method()==='POST'){
+      submitted++
+      const body=r.request().postDataJSON()
+      expect(body).toEqual({id:expect.stringMatching(/^[a-f0-9]{32}$/),service:'aura',stage:'asr',confirm:true})
+      expect(r.request().headers()['x-csrf-token']).toBe('test')
+      const stamp=new Date().toISOString()
+      job={...body,actor_id:1,monitors:['node-a','node-b'],state:'draining',cursor:0,code:null,stop_requested:false,operation_id:null,probe_id:null,created_at:stamp,updated_at:stamp,deadline:stamp}
+      return r.fulfill({status:202,json:job})
+    }
+    return r.fulfill({json:job?[job]:[]})
+  })
+  await page.route(root+'/*/stop',r=>{
+    stopped++
+    expect(r.request().postDataJSON()).toEqual({confirm:true})
+    job={...job,state:'stopped',stop_requested:true}
+    return r.fulfill({json:job})
+  })
+  await page.goto('/#services/aura')
+  const start=page.getByRole('button',{name:'启动滚动重启',exact:true})
+  await expect(start).toBeEnabled()
+  await start.click()
+  const confirm=page.getByRole('dialog',{name:'确认启动自动滚动重启'})
+  await expect(confirm).toBeVisible()
+  await expect(confirm.getByText('node-a',{exact:true})).toBeVisible()
+  expect(submitted).toBe(0)
+  await confirm.getByRole('button',{name:'启动任务',exact:true}).click()
+  await expect(page.getByText('正在排空',{exact:true})).toBeVisible()
+  await expect(start).toBeDisabled()
+  await page.getByRole('button',{name:'停止后续任务',exact:true}).click()
+  await page.getByRole('dialog',{name:'确认停止后续滚动任务'}).getByRole('button',{name:'停止后续任务',exact:true}).click()
+  await expect(page.getByText('滚动任务已停止',{exact:true})).toBeVisible()
+  expect(submitted).toBe(1)
+  expect(stopped).toBe(1)
+  await page.setViewportSize({width:390,height:844})
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
+})
