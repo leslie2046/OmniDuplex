@@ -126,7 +126,11 @@ for(const [width,height] of [[1440,920],[390,844]]){
           expect(a&&b).toBeTruthy()
           if(width===1440)expect(b!.x).toBeGreaterThanOrEqual(a!.x+a!.width)
           else expect(b!.y).toBeGreaterThanOrEqual(a!.y+a!.height)
-          await expect(editor.getByLabel('品牌图标')).toBeVisible()
+          // Ant Design applies aria-label to both the outer wrapper and the combobox.
+          const logo=editor.locator('.ant-select[aria-label="品牌图标"]')
+          await expect(logo).toBeVisible()
+          await expect(logo.getByRole('combobox',{name:'品牌图标',exact:true})).toBeDisabled()
+          await expect(logo).toContainText('声纹')
         }else{
           await expect(appearance).toHaveCount(0)
           const content=await page.locator('.od-workspace-content').boundingBox()
