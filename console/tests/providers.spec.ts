@@ -85,7 +85,8 @@ test('供应商显示网关实际可绑定模型，而不是所有登记的 LLM'
     {id:'m_ready',alias:'Ready model',model_id:'ready',provider_name:'vLLM'}
   ]}))
   await page.goto('/providers')
-  await expect(page.getByRole('row').filter({hasText:'Ready model'})).toContainText('可绑定')
-  await expect(page.getByRole('row').filter({hasText:'Pending model'})).toContainText('不可绑定')
+  await page.locator('.providerRail').getByRole('button',{name:/vLLM/i}).click()
+  await expect(page.getByRole('row').filter({hasText:'Ready model'}).getByText('可绑定',{exact:true})).toBeVisible()
+  await expect(page.getByRole('row').filter({hasText:'Pending model'}).getByText('不可绑定',{exact:true})).toBeVisible()
   await expect(page.locator('.providerFacts').getByText('1',{exact:true})).toBeVisible()
 })

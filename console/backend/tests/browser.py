@@ -2,6 +2,7 @@
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from threading import Thread
@@ -18,7 +19,8 @@ db = make_url(os.environ['OD_TEST_DATABASE_URL'])
 engine = create_engine(db)
 schema = 'browser_' + uuid4().hex
 servers = []
-env = dict(os.environ, NO_PROXY="127.0.0.1,localhost", OD_ORIGIN='http://127.0.0.1:5173', OD_ALLOW_LOCAL_HTTP='true',
+provider_keys = tempfile.TemporaryDirectory(prefix='omniduplex-browser-keys-')
+env = dict(os.environ, OD_PROVIDER_KEY_DIR=provider_keys.name, NO_PROXY="127.0.0.1,localhost", OD_ORIGIN='http://127.0.0.1:5173', OD_ALLOW_LOCAL_HTTP='true',
            OD_OIDC_CLIENT_ID='test', OD_OIDC_CLIENT_SECRET='test-only', OD_AUTO_APPROVE='false',
            OD_OIDC_ISSUER='http://127.0.0.1:8146',
            OD_DATABASE_URL=db.update_query_dict({'options': '-csearch_path='+schema}).render_as_string(hide_password=False))
@@ -70,3 +72,4 @@ finally:
     with engine.begin() as conn:
         conn.execute(text('DROP SCHEMA '+schema+' CASCADE'))
     engine.dispose()
+    provider_keys.cleanup()
