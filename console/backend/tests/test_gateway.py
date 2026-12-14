@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from websockets.sync.server import serve
 
 from app.main import create_app
+from app.config import InferenceMonitor
 from app.models import RealtimeSession
 from app.protocol import NATIVE_MODELS, to_native
 from tests.test_access import change, profile, setup, signin
@@ -278,9 +279,15 @@ def test_capacity_rejects_browser_without_consuming_ticket(setup, gateway):
         assert_closed(second)
 
 
+@pytest.mark.parametrize("scope", ["service","instance"])
 @pytest.mark.parametrize("gateway", ["cascade-local","aura"], indirect=True)
-def test_maintenance_drains_without_disconnecting_and_blocks_new_admission(setup,gateway):
+def test_maintenance_drains_without_disconnecting_and_blocks_new_admission(setup,gateway,scope):
     proxy,model=gateway
+    if scope=="instance":
+        setup.inference_monitors={"node-a":InferenceMonitor(service=model,
+            profile="aura" if model=="aura" else "cascade_judge_9b",
+            endpoint="https://monitor.internal/v1/monitor/snapshot",token="m"*48,
+            gateway_upstream=setup.upstream_for(model))}
     admin=signin(setup,"owner")
     member=signin(setup,"member")
     app=admin.post("/api/me/apps",json={"name":"maintenance","model":model}).json()
@@ -289,11 +296,12 @@ def test_maintenance_drains_without_disconnecting_and_blocks_new_admission(setup
     assert admin.post("/v1/realtime/tickets",json={"app_id":app["id"]}).status_code==204
     browser={"origin":setup.origin,"cookie":"; ".join(f"{k}={v}" for k,v in admin.cookies.items())}
     root="/api/admin/inference/maintenance"
-    target=root+"/"+model
+    target=root+"/"+model if scope=="service" else root+"/instances/node-a"
+    inventory=root if scope=="service" else root+"/instances/list"
     def state():
-        return next(row for row in admin.get(root).json() if row["service"]==model)
+        return next(row for row in admin.get(inventory).json() if row["service"]==model)
     assert state()["state"]=="accepting"
-    assert member.get(root).status_code==403
+    assert member.get(inventory).status_code==403
     assert member.patch(target,json={"paused":True,"version":0,"confirm":True}).status_code==403
     assert admin.patch(target,json={"paused":True,"version":0,"confirm":True},
         headers={"x-csrf-token":"wrong"}).status_code==403
@@ -326,5 +334,8 @@ def test_maintenance_drains_without_disconnecting_and_blocks_new_admission(setup
     # The denied pre-existing ticket was not consumed by a rejected admission.
     with proxy.websocket_connect("/v1/realtime",headers=browser.copy()) as ws:
         verify_stream(ws,model)
-    assert admin.get("/api/admin/audit",params={"action":"inference.maintenance.pause"}).json()["total"]==1
-    assert admin.get("/api/admin/audit",params={"action":"inference.maintenance.resume"}).json()["total"]==1
+    prefix="inference.maintenance" if scope=="service" else "inference.instance"
+    assert admin.get("/api/admin/audit",params={"action":prefix+".pause"}).json()["total"]==1
+    assert admin.get("/api/admin/audit",params={"action":prefix+".resume"}).json()["total"]==1
+    if scope=="instance":
+        assert next(r for r in admin.get(root).json() if r["service"]==model)["state"]=="accepting"
