@@ -7,11 +7,11 @@ import './performance.css'
 
 type History=ApiResponse<'/api/admin/inference/gpu-history'>
 type Point=History['points'][number]
-type Metric={key:string;name:string;unit:string;value:(p:Point)=>number|null;ceiling?:number;floor?:number}
+type Metric={key:string;name:string;unit:string;value:(p:Point)=>number|null;ceiling?:number}
 const metrics:Metric[]=[
   {key:'memory',name:'显存占用',unit:'MiB',value:p=>p.memory_used_mib},
   {key:'utilization',name:'GPU 利用率',unit:'%',ceiling:100,value:p=>p.utilization_percent},
-  {key:'temperature',name:'温度',unit:'°C',floor:-40,value:p=>p.temperature_c},
+  {key:'temperature',name:'温度',unit:'°C',value:p=>p.temperature_c},
   {key:'power',name:'功耗',unit:'W',value:p=>p.power_w}
 ]
 const valueLabel=(v:number|null,unit:string)=>v===null?'—':v.toLocaleString('en-US',{maximumFractionDigits:1})+' '+unit
