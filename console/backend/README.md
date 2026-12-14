@@ -134,3 +134,9 @@ GET/PATCH /api/admin/settings 管理站点名称和默认准入，版本冲突�
 迁移 0011 新增 max_sessions、retention_days、lease_until。两项设置默认 0（不限并发 / 不自动删除），在系统设置中版本化保存，旧客户端省略字段保持原值。开启或缩短保留期限需要 confirm_retention=true；变更写入审计。并发限制作用于同一个 OIDC issuer、同一 PostgreSQL 库内所有升级后的 Console API Worker 及 Cascade/AURA 的浏览器和 SDK 连接，不包含绕过网关的直连推理请求。连接授权事务借助原有 PostgreSQL advisory transaction lock 原子检查并发与占位，满载不连接上游、不消费浏览器票据，返回 error.code=capacity_exhausted 和 WebSocket close 1013。降低上限仅阻止新连接，不主动断开现有连接。默认 30 秒租约，每 5 秒续约；仍每秒复核授权，数据库复核失败/超时关闭连接，过期租约禁止恢复。正常断线释放占位，崩溃后有效租约到期即不计入并发，后台标记 lease_expired。过期连接的结束时间是租约截止而非实际断线时间。不是严格 GPU 执行槽位或网络分区下的分布式强 fencing；模型服务仍须设置自身容量。升级时统一停掉旧版本 API Worker，不混跑旧网关。系统设置展示读取时的有效租约数。
 
 API lifespan 后台维护每 Worker 每 60 秒尝试一次（启动时也尝试），同一时刻通过事务锁避免重复处理；单批最多回收 200 条过期租约和删除 200 条到期已结束会话，多个 Worker 可在一分钟内先后处理多个批次。按 ended_at 与 UTC 滚动天数清理，响应性能记录由外键级联删除，历史仪表盘统计会随保留范围减少。旧版未结束且没有租约的记录不自动关闭或删除；当前有效连接、其他 issuer、账号、密钥、审计日志均不删除。启用前备份数据库；修改保留期限无法恢复已删除记录。当前无自动删除审计日志。真实多 Worker 压力、断网及模型并发测试仍需实机验证。
+
+## 初始本地超级管理员（待验证）
+
+迁移 0012 增加用户 auth_source 和每 issuer 单个 local_admins 凭据。新部署的 `sh scripts/console.sh init` 生成用户名 admin 和 48 字符随机密码，写入权限 0600 的私有 .env.console，不向终端打印密码；已有 .env.console 不会覆盖，部署者可自行追加 OD_ADMIN_USERNAME 与 OD_ADMIN_PASSWORD（16–256 UTF-8 字节）。两者都空时不创建；只配置一个或格式不符时拒绝初始化。部署脚本在 Alembic upgrade head 后执行 app.local_admin，API startup 同样幂等初始化。数据库仅保存随机盐 scrypt 哈希，不保存密码原文。首次创建后修改环境变量不会自动覆盖密码；清空环境变量也不会删除已创建的本地账号。用户名变更须先显式重置。OIDC 仍需原有部署配置，但本地登录不访问 OIDC 服务，独立登录入口仅在已创建账号时显示。与 OIDC subject 完全隔离，不按姓名或邮箱合并；角色仍为 admin，用户管理显示超级管理员，不允许通过控制台禁用或降级。已有 OIDC 管理员不受影响。
+
+修改私有 .env.console 中两项变量后，用 `sh scripts/console.sh reset-admin --tag v1` 显式重置（tag 应与实际镜像一致），随后按原部署参数重新 start --skip-build 更新容器环境。命令只在已有本地账号时生效；撤销全部该账号登录会话，原应用 API Key 仍有效，必要时另行吊销。保留部署文件访问权限，不提交、分享或记录密码。失败尝试由数据库统一限频（每 issuer 每分钟最多 8 次有效格式的尝试），未知用户名也计数；可能暂时影响合法应急登录，生产反代建议额外配置可信 IP 限速。登录成功、初始化、重置写脱敏审计，不记录密码或哈希。保护降级：存在本地账号时禁止直接 downgrade 0012，避免身份被误转换为 OIDC；需明确迁移计划。新增真实数据库及浏览器测试，生产 OIDC 故障演练仍待验证。

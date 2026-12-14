@@ -47,7 +47,7 @@ def initialize():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["init", "build", "push", "pull", "check", "deploy", "status", "logs", "stop"])
+    parser.add_argument("action", choices=["init", "build", "push", "pull", "check", "deploy", "status", "logs", "stop", "reset-admin"])
     parser.add_argument("--tag", default="local", help="Image tag for both build and deployment")
     parser.add_argument(
         "--registry", default=os.environ.get("CONSOLE_REGISTRY", "testdify.njueai.cn:6000/leslie2046"),
@@ -116,6 +116,9 @@ def main():
         compose("logs", "--tail", "100", "-f")
     elif args.action == "stop":
         compose("stop")
+    elif args.action == "reset-admin":
+        compose("up", "-d", "--wait", "--wait-timeout", "150", "db")
+        compose("run", "--rm", "--no-deps", "-T", "api", "python", "-m", "app.local_admin", "--rotate")
     else:
         compose("config", "--quiet")
         if args.action == "check":
