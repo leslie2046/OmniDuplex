@@ -10,7 +10,7 @@ export type Event = Schema['Event']
 
 export const queries = new QueryClient({defaultOptions:{queries:{retry:false}}})
 
-export async function request<T>(url: string, csrf?: string, change?: Schema['Change']|Schema['AppInput']|Schema['AppEdit']|Schema['KeyInput']|Schema['TicketRequest'], method?: 'POST'|'DELETE'|'PATCH', signal?: AbortSignal): Promise<T> {
+export async function request<T>(url: string, csrf?: string, change?: object, method?: 'POST'|'DELETE'|'PATCH', signal?: AbortSignal): Promise<T> {
   const response = await fetch(url, {
     signal,
     method: method ?? (change ? 'PATCH' : csrf ? 'POST' : 'GET'),
@@ -28,6 +28,12 @@ export async function request<T>(url: string, csrf?: string, change?: Schema['Ch
     const data = await response.json().catch(()=>({}))
     if (response.status === 403 && url !== '/api/me') void queries.invalidateQueries({queryKey:['me']})
     const messages: Record<string,string> = {
+      provider_duplicate:'供应商名称、模型别名或模型标识重复。',
+      provider_stale:'配置已变更，请刷新后重试。',
+      provider_unconfigured:'请先配置并启用供应商。',
+      provider_connection_mismatch:'连接引用与服务端地址不匹配。',
+      provider_discovery_failed:'无法读取供应商模型目录，请检查服务端连接。',
+      provider_model_limit:'每个供应商最多登记 500 个模型。',
       duplicate_app:'应用名称已被占用，请换一个名称。',
       app_stale:'应用已变更，请关闭并刷新后重试。',
       app_disabled:'应用已停用，请先启用。',
