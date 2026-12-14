@@ -6,6 +6,9 @@ workers are deliberately excluded until their lifecycle is supported.
 import json
 import re
 import subprocess
+import time
+import math
+from datetime import datetime, timezone
 
 PROFILES = {
     "aura": ("asr", "llm", "talker", "code2wav"),
@@ -27,7 +30,7 @@ class Rejected(Exception):
 
 def run(args, timeout=5):
     result = subprocess.run([*DOCKER, *args], stdin=subprocess.DEVNULL,
-                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT if args[0]=="logs" else subprocess.DEVNULL,
                             timeout=timeout, check=True, text=True)
     if len(result.stdout) > 65536:
         raise Rejected("inventory_too_large")
@@ -47,7 +50,7 @@ def inventory(project, profile, runner):
     return rows
 
 
-def restart(project, profile, service, replica, started_at, runner=run):
+def restart(project, profile, service, replica, started_at, runner=run, *, wait_seconds=1200, clock=time.monotonic, sleep=time.sleep):
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", project):
         raise Rejected("invalid_project")
     if service not in PROFILES.get(profile, ()):
@@ -64,7 +67,6 @@ def restart(project, profile, service, replica, started_at, runner=run):
     target = targets[0]
     if target["external"] == "1" or not target["running"]:
         raise Rejected("unsupported_runtime")
-    from datetime import datetime
     try:
         observed = datetime.fromisoformat(target["started"].replace("Z", "+00:00"))
         expected = datetime.fromisoformat(started_at.replace("Z", "+00:00"))
@@ -72,8 +74,85 @@ def restart(project, profile, service, replica, started_at, runner=run):
         raise Rejected("invalid_generation") from None
     if expected.tzinfo is None or not target["id"].startswith(replica) or expected != observed:
         raise Rejected("stale_target")
+    head = heads[0]
+    before = readiness(head["id"], profile, service, runner)
+    if before is None or before["routable"] != 1 or before["attached"] != 1:
+        raise Rejected("baseline_readiness_unavailable")
     # Full immutable ID, not a service name or a mutable container alias.
     # Docker restart does not recreate dependencies or apply new config.
     runner(["restart", "--time", "30", target["id"]], timeout=120)
-    return {"state": "restart_returned", "service": service, "replica": replica,
-            "readiness_verified": False}
+    return verify_restart(project, profile, service, head, target, runner,
+                          wait_seconds, clock, sleep)
+
+
+READINESS_CODE = """import http.client, os
+c=http.client.HTTPConnection("127.0.0.1",int(os.environ.get("OMNI_PORT","8090")),timeout=2)
+try:
+    c.request("GET","/internal/omniduplex/stage-readiness")
+    r=c.getresponse()
+    if r.status!=200: raise SystemExit(1)
+    raw=r.read(8193)
+    if len(raw)>8192: raise SystemExit(1)
+    print(raw.decode("utf-8"))
+finally:
+    c.close()
+"""
+
+STAGES = {
+    "aura": ("asr","llm","talker","code2wav"),
+    "cascade_judge_9b": ("asr","judge","llm","talker","code2wav"),
+    "cascade_judge_api": ("asr","judge","llm-api","talker","code2wav"),
+}
+
+
+def readiness(head, profile, service, runner):
+    try:
+        data=json.loads(runner(["exec",head,"python","-c",READINESS_CODE]))
+        age=datetime.now(timezone.utc).timestamp()-data["sampled_at"]
+        if (data["version"]!=1 or not math.isfinite(age) or not -5<=age<=15
+                or data["warmup_pending"] is not False):
+            return None
+        stages=data["stages"]
+        if len(stages)!=len(STAGES[profile]):
+            return None
+        for i,row in enumerate(stages):
+            if (row["stage_id"]!=i or row["mode"]!=("local" if STAGES[profile][i]=="llm-api" else "coordinator")
+                    or type(row["attached"]) is not int or type(row["routable"]) is not int
+                    or not 0<=row["routable"]<=row["attached"]<=64):
+                return None
+        return stages[STAGES[profile].index(service)]
+    except (OSError,subprocess.SubprocessError,ValueError,TypeError,KeyError,IndexError,Rejected):
+        return None
+
+
+def verify_restart(project, profile, service, head, target, runner, wait_seconds, clock, sleep):
+    deadline=clock()+wait_seconds
+    generation=None
+    sid=STAGES[profile].index(service)
+    event=re.compile(r"\[MembershipController\] attached remote replica stage="+str(sid)+r" replica=[0-9]+ addr=")
+    # Service-level observation, not an identity proof of a native replica.
+    while clock()<deadline:
+        try:
+            rows=inventory(project,profile,runner)
+            current_heads=[r for r in rows if r["service"]=="head"]
+            targets=[r for r in rows if r["service"]==service]
+            if (len(current_heads)!=1 or current_heads[0]["id"]!=head["id"]
+                    or current_heads[0]["started"]!=head["started"] or not current_heads[0]["running"]):
+                return {"state":"unknown","code":"head_generation_changed"}
+            if len(targets)!=1 or targets[0]["id"]!=target["id"]:
+                return {"state":"unknown","code":"target_generation_changed"}
+            current=targets[0]
+            if not current["running"]:
+                return {"state":"unknown","code":"worker_not_running"}
+            if current["started"]!=target["started"]:
+                if generation is not None and generation!=current["started"]:
+                    return {"state":"unknown","code":"target_generation_changed"}
+                generation=current["started"]
+                logs=runner(["logs","--since",generation,"--tail","2000",head["id"]])
+                observed=readiness(head["id"],profile,service,runner)
+                if event.search(logs) and observed and observed["attached"]==observed["routable"]==1:
+                    return {"state":"service_routable","code":None,"readiness_verified":True}
+        except (OSError,subprocess.SubprocessError,ValueError,TypeError,KeyError,Rejected):
+            pass
+        sleep(2)
+    return {"state":"unknown","code":"readiness_timeout","readiness_verified":False}
