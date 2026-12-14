@@ -327,3 +327,20 @@ class InferenceWebhookPreference(Base):
     enabled: Mapped[bool]
     services: Mapped[list] = mapped_column(JSONB)
     critical_only: Mapped[bool]
+
+
+class StageOperation(Base):
+    __tablename__ = "stage_operations"
+    __table_args__ = (Index("ix_stage_operations_issuer_time","issuer_ref","created_at"),)
+    issuer_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    monitor_id: Mapped[str] = mapped_column(String(64))
+    target_ref: Mapped[str] = mapped_column(String(64))
+    service: Mapped[str] = mapped_column(String(32))
+    replica: Mapped[str] = mapped_column(String(12))
+    started_at: Mapped[datetime]
+    state: Mapped[str] = mapped_column(String(24))
+    code: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]
