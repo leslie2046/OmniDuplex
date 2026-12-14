@@ -3,6 +3,8 @@
 !deploy/console/nginx.conf
 !docs/design/console/ui/tokens.css
 !docs/design/console/ui/icons.js
+!docs/design/console/ui/provider-logos/
+!docs/design/console/ui/provider-logos/**
 !.agents/skills/omniduplex-frontend-design/assets/wave.svg
 !console/package.json
 !console/package-lock.json

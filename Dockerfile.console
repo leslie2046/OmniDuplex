@@ -15,6 +15,7 @@ WORKDIR /src/console
 COPY console/package.json console/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY docs/design/console/ui/tokens.css docs/design/console/ui/icons.js /src/docs/design/console/ui/
+COPY docs/design/console/ui/provider-logos /src/docs/design/console/ui/provider-logos
 COPY .agents/skills/omniduplex-frontend-design/assets/wave.svg /src/.agents/skills/omniduplex-frontend-design/assets/
 COPY console/scripts/prepare.mjs scripts/
 COPY console/index.html console/vite.config.ts console/tsconfig.json ./

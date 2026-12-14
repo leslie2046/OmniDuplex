@@ -11,6 +11,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from omniduplex_native.api_providers import CLOUD_PROVIDERS, chat_payload, provider_url
+
 
 class ApiLLMError(RuntimeError):
     """Safe error message: never include endpoint credentials or response bodies."""
@@ -23,18 +25,31 @@ class ApiLLMConfig:
     api_key: str = field(default="", repr=False)
     timeout: float = 60.0
     include_usage: bool = True
+    provider: str = "openai"
+    enable_thinking: bool | None = None
 
     def __post_init__(self):
-        url = urlsplit(self.base_url)
+        root = provider_url(self.provider, self.base_url)
+        object.__setattr__(self, "base_url", root)
+        url = urlsplit(root)
         if (url.scheme not in ("http", "https") or not url.hostname or
                 url.username or url.password or url.query or url.fragment):
             raise ValueError("LLM base URL must be an HTTP(S) API root without credentials or query")
+        if self.provider in CLOUD_PROVIDERS and (url.scheme != "https" or not self.api_key.strip()):
+            raise ValueError("Cloud API provider requires HTTPS and a server-owned API key")
+        if self.provider == "minimax" and not url.path.rstrip("/").endswith("/anthropic"):
+            raise ValueError("MiniMax requires an Anthropic API root")
+        if self.enable_thinking is not None and type(self.enable_thinking) is not bool:
+            raise ValueError("Invalid API LLM thinking override")
+        if self.provider == "openai" and self.enable_thinking is not None:
+            raise ValueError("Generic OpenAI route does not accept a thinking override")
         if not self.model.strip() or not math.isfinite(self.timeout) or self.timeout <= 0:
             raise ValueError("LLM model and positive finite timeout are required")
 
     @property
     def endpoint(self):
-        return self.base_url.rstrip("/") + "/chat/completions"
+        suffix = "/v1/messages" if self.provider == "minimax" else "/chat/completions"
+        return self.base_url.rstrip("/") + suffix
 
 
 def chat_messages(system, history, exchanges=()):
@@ -72,6 +87,7 @@ class ApiLLMOutput:
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     reasoning_content: str | None = field(default=None, repr=False)
+    provider_blocks: list | None = field(default=None, repr=False)
 
 
 async def sse_data(lines):
@@ -112,16 +128,18 @@ async def stream_chat(config, messages, *, tools=(), sampling=None, client=None)
     Cancellation closes the HTTP response; no implicit retries or local fallback.
     Tool context is kept on the terminal output for the provider continuation.
     """
-    payload = {"model": config.model, "messages": messages, "stream": True}
-    if config.include_usage:
-        payload["stream_options"] = {"include_usage": True}
-    if tools:
-        payload["tools"] = list(tools)
-    for key in ("temperature", "top_p", "max_tokens", "presence_penalty",
-                "frequency_penalty"):
-        value = (sampling or {}).get(key)
-        if value is not None:
-            payload[key] = value
+    if config.provider == "minimax":
+        from contextlib import aclosing
+        from omniduplex_native.api_minimax import stream_minimax
+        async with aclosing(stream_minimax(config, messages, tools=tools, sampling=sampling,
+                                          client=client)) as stream:
+            async for output in stream:
+                yield output
+        return
+    try:
+        payload = chat_payload(config, messages, tools, sampling)
+    except ValueError:
+        raise ApiLLMError("Unsupported API LLM provider configuration") from None
     headers = {"Accept": "text/event-stream"}
     if config.api_key:
         headers["Authorization"] = "Bearer " + config.api_key
@@ -144,9 +162,16 @@ async def stream_chat(config, messages, *, tools=(), sampling=None, client=None)
                     if isinstance(event.get("usage"), dict):
                         usage = event["usage"]
                     for choice in event.get("choices") or []:
-                        if choice.get("index", 0) != 0 or finish is not None:
+                        if choice.get("index", 0) != 0:
                             raise ApiLLMError("Unexpected remote LLM choice")
                         delta = choice.get("delta") or {}
+                        if finish is not None:
+                            # DeepSeek may attach usage to a repeated terminal
+                            # choice rather than a separate choices=[] chunk.
+                            if (config.provider == "deepseek" and isinstance(event.get("usage"), dict)
+                                    and not any(delta.values()) and choice.get("finish_reason") == finish):
+                                continue
+                            raise ApiLLMError("Unexpected remote LLM choice")
                         fragment = delta.get("reasoning_content")
                         if isinstance(fragment, str):
                             reasoning = (reasoning or "") + fragment
@@ -169,6 +194,8 @@ async def stream_chat(config, messages, *, tools=(), sampling=None, client=None)
                             if isinstance(extra, dict):
                                 call.setdefault("extra_content", {}).update(extra)
                         finish = choice.get("finish_reason")
+                        if config.provider == "qwen" and finish == "null":
+                            finish = None
         if finish not in ("stop", "length", "tool_calls"):
             raise ApiLLMError("Remote LLM stream ended without a supported terminal reason")
         allowed = {t["function"]["name"] for t in tools}

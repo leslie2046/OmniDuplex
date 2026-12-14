@@ -52,6 +52,18 @@ class ApiRouteTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"authorization required"):
                 api_prompt({k:v for k,v in info.items() if k!=ROUTE_INFO},history)
 
+    def test_named_provider_route_selects_official_endpoint(self):
+        raw = json.dumps({"a":{"connection_ref":"one","model":"qwen-a","provider":"qwen",
+                                "api_key":"private-key","enable_thinking":False}})
+        with patch.dict(os.environ, {CATALOG_ENV: raw}):
+            config = catalog_from_env({}).select(A)
+            self.assertEqual(config.provider, "qwen")
+            self.assertEqual(config.endpoint, "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions")
+            self.assertFalse(config.enable_thinking)
+        with patch.dict(os.environ, {CATALOG_ENV: raw.replace("false", '"false"')}):
+            with self.assertRaisesRegex(ValueError, "Invalid API worker route catalog"):
+                catalog_from_env({})
+
     def test_catalog_secret_and_mismatch(self):
         raw = json.dumps({"a":{"connection_ref":"one","model":"qwen-a","base_url":"http://router/v1","api_key":"private-key"}})
         with patch.dict(os.environ,{CATALOG_ENV:raw}):

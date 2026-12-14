@@ -5,7 +5,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from omniduplex_native.request_trace import request_trace_snapshot
-from omniduplex_native.patch_request_trace import apply, RELATIVE, OLD
+from omniduplex_native.patch_request_trace import apply, apply_tool_trace, RELATIVE, OLD
 
 
 class RequestTraceTests(TestCase):
@@ -53,3 +53,90 @@ class RequestTraceTests(TestCase):
             path.write_text("unrecognized upstream source")
             with self.assertRaisesRegex(RuntimeError,"Unexpected native runtime"):
                 apply(root)
+
+
+    def test_tool_trace_patch_links_exact_model_result_and_keeps_wire_type(self):
+        import asyncio
+        from types import SimpleNamespace
+
+        # Small CPU-only seams matching the guarded upstream call sites.
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            channel = root / RELATIVE
+            channel.parent.mkdir(parents=True)
+            channel.write_text("""from collections.abc import Mapping
+class Channel:
+    async def standalone(self, model_result, function_call, response_id, model_turn_id):
+        await self._expose_function_call(function_call, response_id=response_id, model_turn_id=model_turn_id)
+    async def _expose_function_call(
+        self,
+        function_call: Mapping[str, object],
+        *,
+        response_id: str | None = None,
+        model_turn_id: int | None = None,
+    ) -> None:
+        session = self.session
+        event = {"response_id": response_id, "call_id": function_call["call_id"]}
+        if session.capabilities.supports_input_processing_ack and model_turn_id is not None:
+            event["model_turn_id"] = model_turn_id
+        self._out.emit(event)
+    async def spoken(self, model_result, function_call, speech_response_id):
+        if True:
+            if True:
+                await self._expose_function_call(
+                    function_call,
+                    response_id=speech_response_id if isinstance(speech_response_id, str) else None,
+                    model_turn_id=coerce_int(model_result.get("model_turn_id")),
+                )
+""")
+            projection = root / "engine/duplex/realtime_events.py"
+            projection.write_text("""from __future__ import annotations
+from collections.abc import Mapping
+from dataclasses import dataclass
+@dataclass(frozen=True, slots=True, kw_only=True)
+class FunctionCallArgumentsDone:
+    response_id: str
+    item_id: str
+    call_id: str
+    arguments: str
+    wire_type = "response.function_call_arguments.done"
+def _function_call_done_events(state: RealtimeProjectionState, event: dict[str, object]) -> list[DuplexEvent]:
+    response_id, item_id, call_id, arguments = (event["response_id"], "item", event["call_id"], "{}")
+    return [
+        FunctionCallArgumentsDone(response_id=response_id, item_id=item_id, call_id=call_id, arguments=arguments),
+    ]
+""")
+            apply_tool_trace(root)
+            first = (channel.read_text(), projection.read_text())
+            apply_tool_trace(root)
+            self.assertEqual(first, (channel.read_text(), projection.read_text()))
+            ns = {"coerce_int": int}
+            exec(compile(first[0], str(channel), "exec"), ns)
+            pn = {"__name__": __name__}
+            exec(compile(first[1], str(projection), "exec"), pn)
+            instance = ns["Channel"]()
+            emitted = []
+            instance.session = SimpleNamespace(capabilities=SimpleNamespace(supports_input_processing_ack=True))
+            instance._out = SimpleNamespace(emit=emitted.append)
+            a = {"data_plane_request_id": "private-a", "model_turn_id": 1,
+                 "stage_metrics": {"1": {"omni_observed_first_ms": 12}}}
+            b = {"data_plane_request_id": "private-b", "model_turn_id": 2,
+                 "stage_metrics": {"1": {"omni_observed_first_ms": 40}}}
+            asyncio.run(instance.standalone(a, {"call_id": "a"}, "response-a", 1))
+            asyncio.run(instance.spoken(b, {"call_id": "b"}, "response-b"))
+            asyncio.run(instance.standalone({}, {"call_id": "c"}, "response-c", None))
+            for source, event in zip((a, b), emitted[:2]):
+                projected, = pn["_function_call_done_events"](None, event)
+                self.assertEqual(projected.wire_type, "response.function_call_arguments.done")
+                self.assertEqual(projected.metadata, {"vllm_omni": {
+                    "omniduplex_request_trace": request_trace_snapshot(source)}})
+                self.assertNotIn(source["data_plane_request_id"], repr(projected.metadata))
+            self.assertNotEqual(emitted[0]["vllm_omni"], emitted[1]["vllm_omni"])
+            self.assertNotIn("vllm_omni", emitted[2])
+            legacy, = pn["_function_call_done_events"](None, emitted[2])
+            self.assertIs(type(legacy), pn["FunctionCallArgumentsDone"])
+
+            projection.write_text("unexpected upstream")
+            with self.assertRaisesRegex(RuntimeError, "Unexpected native tool trace source"):
+                apply_tool_trace(root)
+            self.assertEqual(channel.read_text(), first[0])
