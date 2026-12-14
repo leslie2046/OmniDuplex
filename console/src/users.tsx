@@ -1,3 +1,4 @@
+import type { ApiBody } from './api-contract'
 import { useRef, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Notice, PageHeading, Pagination, Select, Spin, Table } from './ui'
@@ -51,7 +52,7 @@ export default function UsersPanel({session}:{session:Session}){
     queryFn:()=>request<Users>('/api/admin/users?'+params)})
   const change=useMutation({
     mutationFn:({user,action}:NonNullable<typeof edit>)=>
-      request<Account>('/api/admin/users/'+user.id,session.csrf,{version:user.version,action}),
+      request<Account>('/api/admin/users/'+user.id,session.csrf,{version:user.version,action} satisfies ApiBody<'/api/admin/users/{user_id}','patch'>),
     onSuccess:async user=>{
       if(user.id===session.user.id){queries.clear();location.replace('/?auth=expired');return}
       setEdit(undefined)

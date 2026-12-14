@@ -1,3 +1,4 @@
+import type { ApiBody } from './api-contract'
 import captureUrl from './capture.js?url&no-inline'
 import { request } from './client'
 import type { RealtimeModel } from './app-modes'
@@ -82,7 +83,7 @@ export class Call {
       this.timeout=window.setTimeout(()=>this.stop('连接超时，请稍后重试。'),20000)
       error='无法获取通话票据，请检查应用权限后重试。'
       try {
-        await request('/v1/realtime/tickets',csrf,{app_id:appId},'POST',this.abort.signal)
+        await request('/v1/realtime/tickets',csrf,{app_id:appId} satisfies ApiBody<'/v1/realtime/tickets','post'>,'POST',this.abort.signal)
       } catch (cause) {
         if (model==='aura'&&cause instanceof Error) error=cause.message
         throw cause
