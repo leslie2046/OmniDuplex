@@ -11,6 +11,7 @@ from .api_binding import resolve
 from .config import Settings
 from .models import Application, LoginSession, RealtimeTicket, User
 from .protocol import AURA_MODEL, NATIVE_MODELS
+from .service_maintenance import paused
 
 TTL_SECONDS = 30
 
@@ -39,6 +40,9 @@ def ticket_router(cfg: Settings, database, current):
             raise HTTPException(409, 'api_model_unavailable')
         if app.model == AURA_MODEL and not cfg.upstream_for(app.model):
             raise HTTPException(503, "aura_unavailable")
+
+        if paused(db,cfg,app.model):
+            raise HTTPException(503,"service_maintenance")
 
         # current holds the access lock. One outstanding ticket per browser session.
         sid = digest(request.cookies[cfg.cookie("session")])

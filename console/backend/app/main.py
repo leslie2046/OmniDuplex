@@ -29,6 +29,7 @@ from .alert_webhooks import webhook_router, maintain_webhooks
 from .alert_policies import policy_router
 from .inference_runtime import runtime_router
 from .stage_operations import stage_router
+from .service_maintenance import maintenance_router
 from .stage_logs import log_router
 from .gpu_history import gpu_history_router, maintain_gpu_history
 from .models import Audit, LoginFlow, LoginSession, User
@@ -300,6 +301,7 @@ def create_app(settings: Settings | None = None, *, transport=None):
     app.include_router(policy_router(database, admin))
     app.include_router(runtime_router(cfg, admin))
     app.include_router(stage_router(cfg, database, admin))
+    app.include_router(maintenance_router(cfg, database, admin))
     app.include_router(log_router(cfg, database, admin))
     app.include_router(gpu_history_router(cfg, database, admin))
     app.include_router(dashboard_router(database, current))

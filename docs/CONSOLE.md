@@ -314,3 +314,10 @@ OD_STAGE_CONTROLS='{"host-a":{"endpoint":"https://control.internal/v1/control","
 先升级独立 Agent 再重建 Console API/Web；不需要重启模型，不新增数据库迁移。管理员通过 GET /api/admin/inference/stage-logs/targets 获得启用的实例 ID；POST /api/admin/inference/stage-logs 使用 CSRF 保护，提交 monitor_id、service、replica、lines（50/100/200）。Console 重新检查当前监控清单，使用固定部署端点和 Bearer 代理请求，不跟随重定向、不使用环境代理，限制响应字节数并验证目标身份、时间、行数和格式。每次获准的读取尝试先写 PostgreSQL 审计 inference.stage_logs.request，随后记录观察结果 inference.stage_logs.observe；关联请求 ID，不保存日志正文、凭据、URL 或上游错误原文。关闭浏览器弹窗清除内存中的显示内容并取消未完成请求；服务端已发出的读取可能继续完成。仅手动读取/刷新，不自动轮询，不下载归档，不通过 React Query 缓存日志正文。
 
 管理员在推理服务详情的 Head 与 Stage 容器列表中逐容器查看日志（移动端在相应卡片）。未启用实例不显示入口；无容器或快照过期时不允许读取。截断、空内容、读取失败均有明确反馈。日志仅供可信管理员受控诊断，关键词过滤不能保证彻底脱敏；真实部署应在日志源禁止记录敏感数据。允许同一容器的历史日志（不限定当前启动代际），不是实时流。Agent 接口、Console 后端权限/审计/边界校验及桌面、窄屏交互均增加回归用例，实际 Docker/GPU 与完整视觉验收待验证。
+
+
+#### 推理服务维护与会话排空（第一阶段，待验证）
+
+迁移 0024 增加 PostgreSQL 持久化 service_maintenance，默认允许连接。管理员 GET /api/admin/inference/maintenance 查看 cascade-local、cascade-api、aura 的维护状态、有效网关租约数、版本和更新时间；PATCH /api/admin/inference/maintenance/{service} 提交 {"paused":true,"version":0,"confirm":true} 暂停新连接，paused=false 恢复，须管理员与 CSRF 校验、版本匹配；修改写入审计。状态 accepting、draining、gateway_drained 分别表示允许接入、暂停且尚有有效租约、暂停且无有效租约。通过原有 PostgreSQL access advisory lock 串行化浏览器票据、SDK/Bearer WebSocket 与维护状态变更；已签发票据在暂停期间也不能建立连接，拒绝不消耗票据。新票据返回 503 service_maintenance，已认证 WebSocket 返回同名错误事件后 1013 关闭，不连接上游。已有会话继续续租，不强制踢出。维护状态持久化，重启 Console 不自动恢复，管理员明确恢复。
+
+当前会话记录只关联推理服务模式，不记录实际 GPU 主机，因此维护作用域是当前 Console 身份域的整个服务模式（包括 cascade-api 的多个路由），不是某个 Monitor 实例。gateway_drained 只表示无有效 Console 网关租约，不证明 Native 无活跃请求、直连 WebUI/其他网关已排空或 GPU 空闲。实际运维仍须阻断绕过 Console 的入口并确认 Native 状态。本阶段不改变现有 Stage 重启 API、不自动执行或解除维护；后续接入管理员界面、重启前置检查及异常恢复策略。升级须先迁移再同时升级所有 Console Gateway 实例，旧进程不会执行新准入检查。新增真实 WebSocket 模拟上游测试覆盖已连接会话保留、新 SDK/浏览器拒绝、票据回滚、恢复及权限审计，CI 和实机待验证。
