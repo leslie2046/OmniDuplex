@@ -110,6 +110,27 @@ class RealtimeSession(Base):
     started_at: Mapped[datetime] = mapped_column(server_default=func.now())
     ended_at: Mapped[datetime | None]
     end_reason: Mapped[str | None] = mapped_column(String(32))
+    model: Mapped[str | None] = mapped_column(String(32))
+    ready_at: Mapped[datetime | None]
+    trace_enabled: Mapped[bool] = mapped_column(default=False, server_default='false')
+
+
+class RealtimeResponse(Base):
+    __tablename__ = "realtime_responses"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("realtime_sessions.id", ondelete="CASCADE"), index=True)
+    input_ref: Mapped[str | None] = mapped_column(String(64))
+    origin: Mapped[str | None] = mapped_column(String(8))
+    started_at: Mapped[datetime]
+    ended_at: Mapped[datetime]
+    status: Mapped[str] = mapped_column(String(16))
+    ttft_ms: Mapped[int | None]
+    ttfa_ms: Mapped[int | None]
+    endpoint_to_audio_ms: Mapped[int | None]
+    input_tokens: Mapped[int | None]
+    output_tokens: Mapped[int | None]
+    token_source: Mapped[str | None] = mapped_column(String(16))
+    stages: Mapped[dict] = mapped_column(JSONB, default=dict, server_default='{}')
 
 
 class ModelProvider(Base):

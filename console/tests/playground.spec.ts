@@ -325,3 +325,32 @@ test('应用会话默认值保存并由 Playground 继承锁定字段',async({pa
   await expect(page.getByLabel('文本消息')).toBeVisible()
   await page.getByRole('button',{name:'结束对话'}).click()
 })
+
+
+test('Playground 展示真实响应性能并保留未上报字段',async({page})=>{
+  await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:204}))
+  await page.routeWebSocket('**/v1/realtime?model=cascade-local',ws=>{
+    ws.onMessage(raw=>{
+      const event=JSON.parse(String(raw))
+      const send=(e:object)=>ws.send(JSON.stringify(e))
+      if(event.type==='session.update') send({type:'session.updated'})
+      if(event.type==='response.create'){
+        send({type:'response.done',response:{id:'r',status:'completed'}})
+        send({type:'console.performance.response',trace:{id:'trace-1',input_ref:'opaque',origin:'text',
+          started_at:'2026-12-14T00:00:00Z',ended_at:'2026-12-14T00:00:01Z',status:'completed',
+          ttft_ms:120,ttfa_ms:null,endpoint_to_audio_ms:null,input_tokens:10,output_tokens:5,
+          token_source:'native_stage',stages:{'1':{omni_observed_submit_ms:5,omni_observed_first_ms:100,omni_observed_finish_ms:250,omni_llm_output_tokens:5}}}})
+      }
+    })
+  })
+  await page.goto('/#playground')
+  await page.getByRole('button',{name:'文本对话',exact:true}).click()
+  await page.getByLabel('文本消息').fill('查询性能')
+  await page.getByLabel('文本消息').press('Enter')
+  await page.getByRole('button',{name:'性能',exact:true}).click()
+  await expect(page.getByText('TTFT 120 ms · TTFA —')).toBeVisible()
+  await page.getByText('TTFT 120 ms · TTFA —').click()
+  await expect(page.getByText('Stage 瀑布图 · 原生请求零点（ms）')).toBeVisible()
+  await expect(page.getByText('原生 Stage 计数')).toBeVisible()
+  await page.getByRole('button',{name:'结束对话'}).click()
+})

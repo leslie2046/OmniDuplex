@@ -17,6 +17,7 @@ from .config import Settings
 from .mcp_relay import McpRelay
 from .models import ApiKey, Application, LoginSession, RealtimeSession, User
 from .protocol import NATIVE_MODELS, to_native, to_public
+from .performance import TraceWriter
 from .realtime import consume_ticket
 from .session_defaults import SessionPolicy
 
@@ -85,7 +86,7 @@ def authorize(engine, cfg, socket):
         grant = Grant("ses_" + uuid4().hex, app.owner_id, app.id, app.version, app.model, upstream, key_id, sid, app.session_defaults)
         db.add(RealtimeSession(id=grant.id, user_id=app.owner_id, app_id=app.id,
                                app_version=app.version, source="sdk" if key_id else "browser",
-                               key_id=key_id))
+                               key_id=key_id, model=app.model, trace_enabled=True))
         return grant
 
 
@@ -109,6 +110,7 @@ def finish(engine, grant, reason):
 
 
 async def relay(socket, upstream, engine, cfg, grant):
+    trace = TraceWriter(engine, grant.id)
     policy = SessionPolicy(grant.model, grant.defaults)
     mcp = McpRelay(engine, cfg, grant, upstream, socket) if cfg.mcp_executor_enabled else None
     async def upload():
@@ -120,7 +122,7 @@ async def relay(socket, upstream, engine, cfg, grant):
             if raw is None or len(raw) > 2**22:
                 return "invalid_frame", 1008
             try:
-                payload = to_native(raw, grant.model, policy)
+                payload = to_native(raw, grant.model, policy, trace.upload)
             except (ValueError, RecursionError):
                 return "invalid_frame", 1008
             if not mcp:
@@ -140,11 +142,16 @@ async def relay(socket, upstream, engine, cfg, grant):
             if not isinstance(raw, str):
                 return "upstream_error", 1011
             if not mcp:
-                await socket.send_text(to_public(raw, grant.model))
+                await socket.send_text(to_public(raw, grant.model, trace.observe))
+                for row in trace.drain():
+                    await socket.send_json({"type": "console.performance.response", "trace": row})
                 continue
             async with mcp.lock:
                 event = await mcp.observe(raw)
+                trace.observe(event)
                 await socket.send_text(to_public(json.dumps(event, allow_nan=False), grant.model))
+                for row in trace.drain():
+                    await socket.send_json({"type": "console.performance.response", "trace": row})
         return "upstream_closed", 1000
 
     async def monitor():
@@ -169,6 +176,7 @@ async def relay(socket, upstream, engine, cfg, grant):
         await asyncio.gather(*tasks, return_exceptions=True)
         if mcp:
             await mcp.close()
+        await trace.close()
 
 
 def gateway_router(cfg: Settings, engine: Engine):

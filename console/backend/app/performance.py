@@ -1,0 +1,291 @@
+"""Bounded, metadata-only gateway observations. No audio, messages or credentials stored."""
+import asyncio
+import hashlib
+import logging
+import math
+import re
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from time import monotonic
+
+from sqlalchemy import update
+from sqlalchemy.dialects.postgresql import insert
+
+from .access import now
+from .models import RealtimeResponse, RealtimeSession
+
+log = logging.getLogger(__name__)
+MAX_MS = 86_400_000
+MAX_TOKENS = 10_000_000
+STAGE_FIELDS = {
+    "omni_observed_submit_ms", "omni_observed_first_ms", "omni_observed_last_ms",
+    "omni_observed_finish_ms", "omni_codec_first_ms", "omni_codec_last_ms",
+    "omni_codec_recv_ms", "serving_time_to_first_output_ms", "stage_gen_time_ms",
+    "omni_llm_decode_ms", "omni_llm_tps", "omni_llm_tpot_ms",
+    "omni_llm_input_tokens", "omni_llm_output_tokens",
+}
+TOKEN_FIELDS = {"omni_llm_input_tokens", "omni_llm_output_tokens"}
+FIRST_FIELDS = {"omni_observed_submit_ms", "omni_observed_first_ms", "omni_codec_first_ms",
+                "omni_codec_recv_ms", "serving_time_to_first_output_ms"}
+TEXT_EVENTS = {"response.output_text.delta", "response.text.delta",
+               "response.output_audio_transcript.delta", "response.audio_transcript.delta"}
+AUDIO_EVENTS = {"response.output_audio.delta", "response.audio.delta"}
+ASR_EVENTS = {"conversation.item.input_audio_transcription.completed",
+              "conversation.item.input_audio_transcription.done",
+              "input_audio_transcript.done", "asr.transcript"}
+
+
+def identifier(value):
+    return value if isinstance(value, str) and 0 < len(value) <= 256 else None
+
+
+def obj(value):
+    return value if isinstance(value, dict) else {}
+
+
+def metric(value, maximum=MAX_MS):
+    return value if type(value) in (int, float) and 0 <= value <= maximum and math.isfinite(value) else None
+
+
+def tokens(value):
+    return value if type(value) is int and 0 <= value <= MAX_TOKENS else None
+
+
+def span(a, b):
+    return round((b - a) * 1000) if a is not None and b is not None and 0 <= b - a <= MAX_MS / 1000 else None
+
+
+def bounded_put(mapping, key, value, limit):
+    mapping[key] = value
+    mapping.move_to_end(key)
+    while len(mapping) > limit:
+        mapping.popitem(last=False)
+
+
+def stage_snapshot(event):
+    response = obj(event.get("response"))
+    for container in (obj(response.get("metadata")), obj(event.get("metadata"))):
+        found = obj(obj(container.get("vllm_omni")).get("stage_metrics"))
+        if found:
+            return found
+    return obj(obj(event.get("vllm_omni")).get("stage_metrics"))
+
+
+@dataclass
+class InputObservation:
+    origin: str
+    at: float | None = None
+    endpoint: float | None = None
+
+
+@dataclass
+class ResponseObservation:
+    rid: str
+    input_id: str | None
+    created: object
+    first_text: float | None = None
+    first_audio: float | None = None
+    stages: dict = field(default_factory=dict)
+    usage: tuple | None = None
+
+
+class Collector:
+    def __init__(self, session_id, emit, *, clock=monotonic):
+        self.session_id, self.emit, self.clock = session_id, emit, clock
+        self.inputs = OrderedDict()
+        self.active = OrderedDict()
+        self.seen = OrderedDict()
+        self.ready = False
+
+    def ref(self, kind, value):
+        return hashlib.sha256((self.session_id + "\0" + kind + "\0" + value).encode()).hexdigest()
+
+    def upload(self, event):
+        # Text anchor is the forwarded user item, not response.create or a tool result.
+        item = obj(event.get("item"))
+        if event["type"] == "conversation.item.create" and item.get("type") == "message" and item.get("role") == "user":
+            key = identifier(item.get("id"))
+            content = item.get("content")
+            if key and isinstance(content, list) and any(
+                    obj(x).get("type") == "input_text" and isinstance(obj(x).get("text"), str)
+                    and obj(x)["text"].strip() for x in content):
+                if key not in self.inputs:
+                    bounded_put(self.inputs, key, InputObservation("text", self.clock()), 128)
+
+    def observe(self, event):
+        t = event.get("type")
+        stamp = self.clock()
+        response = obj(event.get("response"))
+        rid = identifier(event.get("response_id")) or identifier(response.get("id"))
+        if t in {"session.created", "session.updated"} and not self.ready:
+            self.ready = True
+            self.emit(("ready", now()))
+        if t in ASR_EVENTS or t == "input_audio_buffer.speech_stopped":
+            key = identifier(event.get("item_id")) or identifier(event.get("input_item_id"))
+            if key:
+                previous = self.inputs.get(key) or InputObservation("asr")
+                if previous.origin == "asr":
+                    if t == "input_audio_buffer.speech_stopped" and previous.endpoint is None:
+                        previous.endpoint = stamp
+                    elif t in ASR_EVENTS and previous.at is None:
+                        transcript = event.get("transcript", event.get("text", ""))
+                        if isinstance(transcript, str) and transcript.strip():
+                            previous.at = stamp
+                    bounded_put(self.inputs, key, previous, 128)
+        if t == "response.created" and rid and rid not in self.seen and rid not in self.active:
+            meta = obj(obj(response.get("metadata")).get("duplex_event"))
+            key = (identifier(event.get("input_item_id")) or identifier(meta.get("input_item_id"))
+                   or identifier(meta.get("realtime_item_id")))
+            if len(self.active) >= 32:
+                oldest = next(iter(self.active))
+                self.finish(oldest, "incomplete")
+            self.active[rid] = ResponseObservation(rid, key, now())
+        row = self.active.get(rid)
+        if not row:
+            return
+        if row.input_id is None:
+            meta = obj(obj(response.get("metadata")).get("duplex_event"))
+            row.input_id = (identifier(event.get("input_item_id")) or identifier(meta.get("input_item_id"))
+                            or identifier(meta.get("realtime_item_id")))
+        if t in TEXT_EVENTS and row.first_text is None:
+            delta = event.get("delta")
+            if isinstance(delta, str) and delta.strip():
+                row.first_text = stamp
+        if t in AUDIO_EVENTS and row.first_audio is None:
+            data = event.get("delta") or event.get("audio")
+            if (isinstance(data, str) and data and len(data) % 4 == 0
+                    and re.fullmatch(r'[A-Za-z0-9+/]+={0,2}', data)):
+                size = len(data) // 4 * 3 - (2 if data.endswith('==') else 1 if data.endswith('=') else 0)
+                if size > 0 and size % 2 == 0:
+                    row.first_audio = stamp
+        # Only known numeric observations, no raw metadata or arbitrary strings.
+        for stage_id, values in stage_snapshot(event).items():
+            if not isinstance(stage_id, str) or not re.fullmatch(r"(?:[0-9]|[12][0-9]|3[01])", stage_id):
+                continue
+            values = obj(values)
+            stage = row.stages.setdefault(stage_id, {})
+            for field in STAGE_FIELDS:
+                value = tokens(values.get(field)) if field in TOKEN_FIELDS else metric(values.get(field))
+                if value is not None and (field not in FIRST_FIELDS or field not in stage):
+                    stage[field] = value
+            if values.get("omni_llm_token_count_invalid") is True:
+                stage["omni_llm_token_count_invalid"] = True
+        usage = obj(response.get("usage"))
+        pair = (tokens(usage.get("input_tokens")), tokens(usage.get("output_tokens")))
+        if all(v is not None for v in pair):
+            row.usage = pair
+        if t == "response.done":
+            status = response.get("status")
+            self.finish(rid, status if status in ("completed", "cancelled", "failed", "incomplete") else "incomplete")
+
+    def finish(self, rid, status):
+        row = self.active.pop(rid)
+        bounded_put(self.seen, rid, True, 4096)
+        source = self.inputs.get(row.input_id)
+        origin = source.origin if source else None
+        at = source.at if source else None
+        endpoint = source.endpoint if source else None
+        pair, token_source = row.usage, "response_usage" if row.usage else None
+        if pair is None and status == "completed":
+            candidates = [(s.get("omni_llm_input_tokens"), s.get("omni_llm_output_tokens"))
+                          for s in row.stages.values()
+                          if not s.get("omni_llm_token_count_invalid")
+                          and "omni_observed_finish_ms" in s
+                          and tokens(s.get("omni_llm_input_tokens")) is not None
+                          and tokens(s.get("omni_llm_output_tokens")) is not None]
+            if len(candidates) == 1:
+                pair, token_source = candidates[0], "native_stage"
+        self.emit(("response", {
+            "id": self.ref("response", rid), "session_id": self.session_id,
+            "input_ref": self.ref("input", row.input_id) if source and row.input_id else None,
+            "origin": origin, "started_at": row.created, "ended_at": now(), "status": status,
+            "ttft_ms": span(at, row.first_text), "ttfa_ms": span(at, row.first_audio),
+            "endpoint_to_audio_ms": span(endpoint, row.first_audio),
+            "input_tokens": pair[0] if pair else None, "output_tokens": pair[1] if pair else None,
+            "token_source": token_source, "stages": row.stages,
+        }))
+
+    def close(self):
+        for rid in list(self.active):
+            self.finish(rid, "incomplete")
+
+
+def persist(engine, session_id, batch):
+    rows = [value for kind, value in batch if kind == "response"]
+    ready = next((value for kind, value in batch if kind == "ready"), None)
+    with engine.begin() as conn:
+        if ready is not None:
+            conn.execute(update(RealtimeSession).where(RealtimeSession.id == session_id,
+                         RealtimeSession.ready_at.is_(None)).values(ready_at=ready))
+        if rows:
+            conn.execute(insert(RealtimeResponse).values(rows).on_conflict_do_nothing(index_elements=["id"]))
+
+
+class TraceWriter:
+    """Bounded queue, one worker per connection. No database calls in audio relay."""
+    def __init__(self, engine, session_id):
+        self.engine, self.session_id = engine, session_id
+        self.queue = asyncio.Queue(maxsize=256)
+        self.dropped = 0
+        self.live = []
+        self.collector = Collector(session_id, self.enqueue)
+        self.task = asyncio.create_task(self.run())
+
+    def enqueue(self, value):
+        if value[0] == 'response':
+            row = value[1]
+            self.live.append({**row, 'started_at': row['started_at'].isoformat(),
+                              'ended_at': row['ended_at'].isoformat()})
+        try:
+            self.queue.put_nowait(value)
+        except asyncio.QueueFull:
+            self.dropped += 1
+
+    def drain(self):
+        rows, self.live = self.live, []
+        return rows
+
+    def upload(self, event):
+        try:
+            self.collector.upload(event)
+        except Exception:
+            self.dropped += 1
+
+    def observe(self, event):
+        try:
+            self.collector.observe(event)
+        except Exception:
+            self.dropped += 1
+
+    async def run(self):
+        while True:
+            first = await self.queue.get()
+            if first is None:
+                return
+            batch = [first]
+            stop = False
+            while len(batch) < 32 and not self.queue.empty():
+                item = self.queue.get_nowait()
+                if item is None:
+                    stop = True
+                    break
+                batch.append(item)
+            try:
+                await asyncio.to_thread(persist, self.engine, self.session_id, batch)
+            except Exception:
+                self.dropped += len(batch)
+            if stop:
+                return
+
+    async def close(self):
+        self.collector.close()
+        try:
+            async with asyncio.timeout(5):
+                await self.queue.put(None)
+                await self.task
+        except TimeoutError:
+            self.task.cancel()
+            await asyncio.gather(self.task, return_exceptions=True)
+            self.dropped += self.queue.qsize() + 1
+        if self.dropped:
+            log.warning("Realtime performance observations dropped: %d", self.dropped)

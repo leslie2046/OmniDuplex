@@ -1,0 +1,115 @@
+import asyncio
+import json
+from datetime import timedelta
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+from app.access import now
+from app.models import RealtimeSession
+from app.performance import Collector, TraceWriter
+from tests.test_access import change, profile, setup, signin
+
+
+def test_observed_metrics_and_privacy():
+    events = []
+    tick = [0.0]
+    c = Collector("session", events.append, clock=lambda: tick[0])
+    def send(kind, t, **fields):
+        tick[0] = t
+        c.observe({"type": kind, **fields})
+    send("session.updated", 0)
+    send("session.created", 0)
+    send("input_audio_buffer.speech_stopped", 1, item_id="secret-input")
+    send("conversation.item.input_audio_transcription.completed", 1.5,
+         item_id="secret-input", transcript="secret-transcript")
+    send("response.created", 1.6, response={"id": "secret-response",
+         "metadata": {"duplex_event": {"input_item_id": "secret-input"}}})
+    send("response.output_text.delta", 1.7, response_id="secret-response", delta="secret-text")
+    send("response.output_audio.delta", 1.8, response_id="secret-response", delta="invalid")
+    send("response.output_audio.delta", 2, response_id="secret-response", delta="AAAAAA==")
+    send("response.output_text.delta", 2.1, response_id="secret-response", delta="second")
+    send("response.done", 2.5, response={"id": "secret-response", "status": "completed",
+         "metadata": {"vllm_omni": {"stage_metrics": {"0": {
+             "omni_observed_submit_ms": 0, "omni_observed_finish_ms": 30,
+             "private": "secret-private"}, "1": {"omni_llm_input_tokens": 10,
+             "omni_llm_output_tokens": 5, "omni_observed_finish_ms": 100},
+             "2": {"omni_observed_first_ms": -1}}}}})
+    send("response.done", 2.6, response={"id": "secret-response", "status": "completed"})
+    assert [kind for kind, _ in events] == ["ready", "response"]
+    row = events[1][1]
+    assert (row["ttft_ms"], row["ttfa_ms"], row["endpoint_to_audio_ms"]) == (200, 500, 1000)
+    assert (row["input_tokens"], row["output_tokens"], row["token_source"]) == (10, 5, "native_stage")
+    assert row["origin"] == "asr"
+    assert "secret-" not in str(row)
+    assert row["stages"]["2"] == {}
+
+    send("response.created", 3, response={"id": "unlinked"})
+    send("response.output_text.delta", 3.1, response_id="unlinked", delta="secret")
+    send("response.done", 3.2, response={"id": "unlinked", "status": "cancelled"})
+    assert events[-1][1]["ttft_ms"] is None
+    assert events[-1][1]["input_ref"] is None
+
+
+def test_trace_persistence_scope_and_dashboard(setup):
+    admin = signin(setup, "owner")
+    member = signin(setup, "member")
+    assert change(admin, profile(member), "approve").is_success
+    app = member.post("/api/me/apps", json={"name": "voice", "model": "cascade-local"}).json()
+    own = admin.post("/api/me/apps", json={"name": "admin", "model": "aura"}).json()
+    uid = profile(member)["id"]
+    stamp = now()
+    engine = create_engine(setup.database_url.get_secret_value())
+    try:
+        with Session(engine) as db, db.begin():
+            db.add_all([
+                RealtimeSession(id="ses_observed", user_id=uid, app_id=app["id"],
+                                app_version=1, source="browser", model="cascade-local",
+                                trace_enabled=True, started_at=stamp, ended_at=stamp + timedelta(seconds=5)),
+                RealtimeSession(id="ses_legacy", user_id=uid, app_id=app["id"], app_version=1, source="browser"),
+                RealtimeSession(id="ses_other", user_id=profile(admin)["id"], app_id=own["id"],
+                                app_version=1, source="browser"),
+            ])
+
+        async def record():
+            writer = TraceWriter(engine, "ses_observed")
+            tick = [0.0]
+            writer.collector.clock = lambda: tick[0]
+            writer.observe({"type": "session.updated"})
+            writer.upload({"type": "conversation.item.create", "item": {
+                "id": "user-input", "type": "message", "role": "user",
+                "content": [{"type": "input_text", "text": "private query"}]}})
+            for i in range(2):
+                rid = "response-" + str(i)
+                writer.observe({"type": "response.created", "input_item_id": "user-input",
+                                "response": {"id": rid}})
+                tick[0] = .1 + i
+                writer.observe({"type": "response.output_audio.delta", "response_id": rid, "delta": "AAAAAA=="})
+                writer.observe({"type": "response.done", "response": {
+                    "id": rid, "status": "completed", "usage": {"input_tokens": 10, "output_tokens": 5}}})
+            assert len(writer.drain()) == 2
+            await writer.close()
+            assert not writer.dropped
+
+        asyncio.run(record())
+        url = "/api/me/sessions/ses_observed/responses"
+        page = member.get(url)
+        assert page.status_code == 200
+        data = page.json()
+        assert data["total"] == 2 and data["ready_at"] and data["model"] == "cascade-local"
+        assert data["items"][0]["input_ref"] == data["items"][1]["input_ref"]
+        assert "private query" not in page.text and "user-input" not in page.text
+        assert admin.get(url).status_code == 200
+        assert member.get("/api/me/sessions/ses_other/responses").status_code == 404
+        assert member.get("/api/me/sessions/ses_legacy/responses").json()["trace_enabled"] is False
+        stats = member.get("/api/me/dashboard", params={"app_id": app["id"]})
+        assert stats.status_code == 200, stats.text
+        data = stats.json()
+        assert data["sessions"] == 2
+        assert data["responses"] == 2 and data["linked_inputs"] == 1
+        assert data["input_tokens"] == 20 and data["output_tokens"] == 10
+        assert data["token_samples"] == 2 and data["ttfa_samples"] == 2
+        assert data["avg_ttfa_ms"] == 600
+        assert data["ready_sessions"] == data["measured_attempts"] == 1
+    finally:
+        engine.dispose()
