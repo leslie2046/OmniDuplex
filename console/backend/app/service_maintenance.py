@@ -3,6 +3,7 @@
 The access transaction lock serializes admission and maintenance changes.
 Existing leases continue renewing; no forced disconnection.
 """
+import json
 import secrets
 from datetime import datetime, timezone
 from typing import Literal
@@ -14,8 +15,9 @@ from sqlalchemy.orm import Session
 
 from .access import digest
 from .models import Audit, RealtimeSession, ServiceMaintenance, StageOperation, User
+from .gpu_history import monitor_ref
 from .protocol import NATIVE_MODELS
-from .route_identity import route_ref, monitor_leases, unknown_leases
+from .route_identity import route_ref, monitor_leases, unknown_leases, route_paused, monitor_drained
 
 ROOT = "/api/admin/inference/maintenance"
 Service = Literal["cascade-local","cascade-api","aura"]
@@ -33,14 +35,38 @@ def lease_count(db,cfg,service):
                RealtimeSession.lease_until>func.clock_timestamp()))
 
 
+def operation_target_ref(cfg,name):
+    # Preserve the previous identity for unmapped monitors. Include a mapped
+    # endpoint so moving a control slot cannot silently reopen the old route.
+    monitor=cfg.inference_monitors[name]
+    parts=[monitor_ref(name,monitor),cfg.stage_controls[name].endpoint]
+    if monitor.gateway_upstream is not None:
+        parts.append(route_ref(monitor.gateway_upstream))
+    return digest(json.dumps(parts,separators=(",",":")))
+
+
+def target_matches(cfg,row):
+    return (row.monitor_id in cfg.inference_monitors and row.monitor_id in cfg.stage_controls
+            and row.target_ref==operation_target_ref(cfg,row.monitor_id))
+
+
+def maintenance_ready(db,cfg,monitor):
+    return ((paused(db,cfg,monitor.service) and lease_count(db,cfg,monitor.service)==0)
+            or monitor_drained(db,cfg,monitor))
+
+
+def maintenance_started(db,cfg,monitor):
+    return paused(db,cfg,monitor.service) or route_paused(db,cfg,monitor.gateway_upstream)
+
+
 def unresolved_operations(db,cfg,service):
     # Include deleted/reconfigured monitor IDs conservatively: an old unknown
     # operation must not be silently ignored just because config changed.
     monitors=cfg.inference_monitors
-    ids=db.scalars(select(StageOperation.monitor_id).where(
+    rows=db.scalars(select(StageOperation).where(
         StageOperation.issuer_ref==digest(cfg.oidc_issuer),
         StageOperation.state.in_(("submitting","running","unknown","restart_returned"))))
-    return any(name not in monitors or monitors[name].service==service for name in ids)
+    return any(not target_matches(cfg,row) or monitors[row.monitor_id].service==service for row in rows)
 
 
 class MaintenanceEdit(BaseModel):
@@ -56,6 +82,17 @@ class MaintenanceView(BaseModel):
     version: int
     active_sessions: int
     updated_at: datetime | None
+    state: Literal["accepting","draining","gateway_drained"]
+
+
+class InstanceMaintenanceView(BaseModel):
+    monitor_id: str
+    service: Service
+    paused: bool
+    version: int
+    active_sessions: int
+    unknown_sessions: int
+    service_paused: bool
     state: Literal["accepting","draining","gateway_drained"]
 
 
@@ -100,13 +137,13 @@ def maintenance_router(cfg,database,admin):
         return view(db,cfg,service)
 
     @api.get(ROOT+"/instances/list")
-    def instances(actor: User=Depends(admin),db: Session=Depends(database)) -> list[dict]:
+    def instances(actor: User=Depends(admin),db: Session=Depends(database)) -> list[InstanceMaintenanceView]:
         return [instance_view(db,cfg,name,monitor) for name,monitor in sorted(cfg.inference_monitors.items())
                 if monitor.gateway_upstream is not None]
 
     @api.patch(ROOT+"/instances/{monitor_id}")
     def change_instance(monitor_id: str,value: MaintenanceEdit,actor: User=Depends(admin),
-                        db: Session=Depends(database)) -> dict:
+                        db: Session=Depends(database)) -> InstanceMaintenanceView:
         monitor=cfg.inference_monitors.get(monitor_id)
         if not monitor or monitor.gateway_upstream is None:
             raise HTTPException(404,"instance_route_unconfigured")
@@ -138,7 +175,7 @@ def instance_view(db,cfg,name,monitor):
     count=monitor_leases(db,cfg,monitor)
     unknown=unknown_leases(db,cfg,monitor.service)
     is_paused=bool(row and row.paused)
-    return dict(monitor_id=name,service=monitor.service,paused=is_paused,version=row.version if row else 0,
+    return InstanceMaintenanceView(monitor_id=name,service=monitor.service,paused=is_paused,version=row.version if row else 0,
                 active_sessions=count,unknown_sessions=unknown,service_paused=paused(db,cfg,monitor.service),
                 state=("draining" if count or unknown else "gateway_drained") if is_paused else "accepting")
 
