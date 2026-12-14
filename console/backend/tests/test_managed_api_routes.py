@@ -1,0 +1,138 @@
+import base64
+import json
+from contextlib import ExitStack
+from threading import Thread
+
+import pytest
+from fastapi.testclient import TestClient
+from fastapi import WebSocketDisconnect
+from pydantic import ValidationError
+from websockets.sync.server import serve
+
+from app.config import Settings
+from app.main import create_app
+from app.api_llm_resolver import PATH
+from app.api_route_proof import ROUTE_FIELD
+from app.protocol import NATIVE_MODEL
+from tests.test_access import setup, signin, change, profile
+from tests.test_gateway import assert_closed
+
+SIGNING = "fixture-route-signing-key-of-at-least-32-bytes"
+TOKEN = "fixture_private_resolver_token_of_32_bytes"
+SECRET = "fixture-upstream-key"
+AUTH = {"Authorization": "Bearer " + TOKEN}
+
+
+def settings(setup, upstream):
+    data = setup.model_dump()
+    data.update(cascade_api_dynamic_upstream=upstream, cascade_api_route_secret=SIGNING,
+                api_llm_resolve_token=TOKEN, provider_connections={
+                    "deepseek": {"base_url": "https://api.deepseek.com", "api_key": SECRET},
+                    "vllm": {"base_url": "http://router:8099/v1", "provider": "vllm", "enable_thinking": False}
+                })
+    return Settings(_env_file=None, **data)
+
+
+def descriptor(token):
+    encoded = token.removeprefix("odr1_").split(".")[0]
+    value = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+    return {k: value[k] for k in ("route", "connection_ref", "model_id")}
+
+
+def create_model(admin, slot, url, model, kind="llm"):
+    root = "/api/admin/providers"
+    p = admin.post(root, json={"name": slot, "base_url": url, "connection_ref": slot}).json()
+    path = root + "/" + p["id"] + "/models"
+    response = admin.post(path, json={"model_id": model, "kind": kind})
+    assert response.is_success
+    return path, response.json()
+
+
+def test_dynamic_route_requires_dedicated_head_and_separate_token(setup):
+    cfg = settings(setup, "ws://api-head:8090/v1/realtime")
+    for patch in ({"api_llm_resolve_token": ""}, {"api_llm_resolve_token": SIGNING},
+                  {"cascade_api_route_secret": "short"}, {"cascade_upstream": cfg.cascade_api_dynamic_upstream},
+                  {"cascade_api_routes": {"fixed": {"connection_ref": "deepseek", "model_id": "first",
+                       "upstream": cfg.cascade_api_dynamic_upstream}}}):
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, **{**cfg.model_dump(), **patch})
+
+
+def test_managed_application_keys_route_and_pin_versions(setup, monkeypatch):
+    monkeypatch.setattr("app.gateway.CHECK_INTERVAL", .1)
+    observed = []
+
+    def head(ws):
+        for raw in ws:
+            event = json.loads(raw)
+            assert event["session"]["model"] == NATIVE_MODEL
+            d = descriptor(event["session"]["extra_body"][ROUTE_FIELD])
+            assert SECRET not in raw and TOKEN not in raw
+            observed.append((d, event["session"]))
+            ws.send(json.dumps({"type":"session.updated","session":event["session"]}))
+
+    with ExitStack() as stack:
+        server = stack.enter_context(serve(head, "127.0.0.1", 0))
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        stack.callback(thread.join, 3)
+        stack.callback(server.shutdown)
+        cfg = settings(setup, f"ws://127.0.0.1:{server.socket.getsockname()[1]}/v1/realtime")
+        admin = signin(cfg, "owner")
+        member = signin(cfg, "member")
+        assert change(admin, profile(member), "approve").is_success
+        path, first = create_model(admin, "deepseek", "https://api.deepseek.com", "first")
+        _, second = create_model(admin, "vllm", "http://router:8099/v1", "second")
+        assert not cfg.cascade_api_routes
+        choices = member.get("/api/me/apps/available-api-models")
+        assert {m["id"] for m in choices.json()} == {first["id"], second["id"]}
+        assert SECRET not in choices.text and TOKEN not in choices.text
+        assert SECRET not in admin.get("/api/admin/providers").text
+        root = "/api/me/apps"
+        apps = [member.post(root, json={"name": m["model_id"], "model": "cascade-api",
+                 "provider_model_id": m["id"]}).json() for m in (first, second)]
+        response = member.patch(root+"/"+apps[0]["id"]+"/defaults", json={"version": apps[0]["version"],
+            "defaults": {"temperature": .25, "top_p": .8, "max_tokens": 64, "allow_override": False}})
+        assert response.is_success
+        keys = [member.post(root+"/"+a["id"]+"/keys", json={"name":"sdk"}).json()["secret"] for a in apps]
+        proxy = stack.enter_context(TestClient(create_app(cfg)))
+        assert PATH not in proxy.get("/openapi.json").json()["paths"]
+        assert proxy.post(PATH, json={}, headers={"Authorization":"Bearer "+keys[0]}).status_code == 401
+
+        def check(ws, expected):
+            # Neither connection nor session supplies a model.
+            ws.send_json({"type":"session.update","session":{"temperature":1.0}})
+            event = ws.receive_json()
+            assert event["session"]["model"] == "cascade-api"
+            assert ROUTE_FIELD not in json.dumps(event) and "odr1_" not in json.dumps(event)
+            d, forwarded = observed[-1]
+            assert d["model_id"] == expected and d["route"].startswith("odm_")
+            return d, forwarded
+
+        with proxy.websocket_connect("/v1/realtime", headers={"Authorization":"Bearer "+keys[0]}) as ws1:
+            d1, forwarded = check(ws1, "first")
+            assert forwarded["temperature"] == .25 and forwarded["max_tokens"] == 64
+            assert forwarded["extra_body"]["top_p"] == .8
+            assert proxy.post(PATH, json=d1).status_code == 401
+            assert proxy.post(PATH, json=d1, headers={**AUTH, "Origin":"https://console.test"}).status_code == 401
+            resolved = proxy.post(PATH, json=d1, headers=AUTH)
+            assert resolved.is_success and resolved.headers["cache-control"] == "no-store"
+            assert resolved.json()["config"] == {"provider":"deepseek", "model":"first",
+                  "base_url":"https://api.deepseek.com","api_key":SECRET,"enable_thinking":None}
+            assert proxy.post(PATH, json={**d1,"model_id":"second"}, headers=AUTH).status_code == 409
+            assert proxy.post(PATH, json={**d1,"base_url":"http://arbitrary"}, headers=AUTH).status_code == 409
+            assert proxy.post(PATH, content="x"*4097, headers=AUTH).status_code == 413
+            with proxy.websocket_connect("/v1/realtime", headers={"Authorization":"Bearer "+keys[1]}) as ws2:
+                d2, _ = check(ws2, "second")
+                resolved = proxy.post(PATH, json=d2, headers=AUTH).json()["config"]
+                assert resolved["provider"] == "vllm" and resolved["enable_thinking"] is False
+                assert resolved["api_key"] == ""
+                updated = admin.patch(path+"/"+first["id"], json={"version":first["version"],
+                    "model_id":"first","alias":"First","kind":"llm","enabled":False})
+                assert updated.is_success
+                assert_closed(ws1)
+                assert proxy.post(PATH, json=d1, headers=AUTH).status_code == 409
+                check(ws2, "second")
+        with pytest.raises(WebSocketDisconnect):
+            with proxy.websocket_connect("/v1/realtime", headers={"Authorization":"Bearer "+keys[0]}):
+                pytest.fail("Disabled model accepted")
