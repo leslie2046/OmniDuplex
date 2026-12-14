@@ -23,9 +23,14 @@ from .protocol import NATIVE_MODELS, native_event, parse_event, to_public
 from .performance import PLAYBACK_EVENT, TraceWriter
 from .realtime import consume_ticket
 from .session_defaults import SessionPolicy
+from .service_maintenance import paused
 
 CHECK_INTERVAL = 1.0
 AUTH_TIMEOUT = 5.0
+
+
+class ServiceUnderMaintenance(Exception):
+    pass
 
 
 class CapacityExhausted(Exception):
@@ -93,6 +98,8 @@ def authorize(engine, cfg, socket):
         if not upstream or (models and models[0] != app.model):
             db.rollback()  # Leave a browser ticket available for the correct model.
             return None
+        if paused(db,cfg,app.model):
+            raise ServiceUnderMaintenance()  # Roll back ticket consumption.
         deadline = reserve(db, cfg)
         if deadline is None:
             raise CapacityExhausted()  # Roll back ticket consumption; no upstream connected.
@@ -223,6 +230,11 @@ def gateway_router(cfg: Settings, engine: Engine):
     async def realtime(socket: WebSocket):
         try:
             grant = await asyncio.to_thread(authorize, engine, cfg, socket)
+        except ServiceUnderMaintenance:
+            await socket.accept()
+            await socket.send_json({"type":"error","error":{"code":"service_maintenance","message":"Inference service is under maintenance"}})
+            await socket.close(code=1013,reason="service_maintenance")
+            return
         except CapacityExhausted:
             await socket.accept()
             await socket.send_json({"type": "error", "error": {"code": "capacity_exhausted", "message": "Platform connection limit reached"}})
