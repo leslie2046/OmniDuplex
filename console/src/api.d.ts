@@ -157,6 +157,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/inference/webhook-channels/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Edit */
+        patch: operations["edit_api_admin_inference_webhook_channels__name__patch"];
+        trace?: never;
+    };
     "/api/admin/inference/webhook-deliveries": {
         parameters: {
             query?: never;
@@ -1010,14 +1027,34 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** ChannelEdit */
+        ChannelEdit: {
+            /** Critical Only */
+            critical_only: boolean;
+            /** Enabled */
+            enabled: boolean;
+            /** Services */
+            services: ("cascade-local" | "cascade-api" | "minicpm-o" | "aura")[];
+            /** Version */
+            version: number;
+        };
         /** ChannelView */
         ChannelView: {
             /** Critical Only */
             critical_only: boolean;
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Format
+             * @enum {string}
+             */
+            format: "generic" | "wecom" | "dingtalk" | "feishu";
             /** Name */
             name: string;
             /** Services */
-            services: string[];
+            services: ("cascade-local" | "cascade-api" | "minicpm-o" | "aura")[];
+            /** Version */
+            version: number;
         };
         /** ComputeMemory */
         ComputeMemory: {
@@ -2430,6 +2467,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InferenceInventory"];
+                };
+            };
+        };
+    };
+    edit_api_admin_inference_webhook_channels__name__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChannelEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
