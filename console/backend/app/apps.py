@@ -42,6 +42,13 @@ class AppInput(BaseModel):
     provider_model_id: str | None = Field(default=None, min_length=1, max_length=36)
 
 
+class ApiModelChoice(BaseModel):
+    id: str
+    model_id: str
+    alias: str
+    provider_name: str
+
+
 class AppEdit(AppInput):
     enabled: bool
     version: int = Field(ge=1)
@@ -156,7 +163,7 @@ def router(database, current, cfg):
         return app_view(item, count)
 
     @api.get("/available-api-models")
-    def api_models(user: User = Depends(active), db: Session = Depends(database)):
+    def api_models(user: User = Depends(active), db: Session = Depends(database)) -> list[ApiModelChoice]:
         return [{"id": b.id, "model_id": b.model_id, "alias": b.alias,
                  "provider_name": b.provider_name} for b in available(db, cfg)]
 

@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import create_engine, delete, func, select
 from sqlalchemy.orm import Session
 
@@ -130,15 +131,37 @@ def authenticate(engine, cfg, name, password, previous_cookie):
         return token
 
 
+class LocalLoginStatus(BaseModel):
+    enabled: bool
+
+
+class LocalLoginInput(BaseModel):
+    # Keep the existing bounded streaming parser and generic failure response.
+    model_config = ConfigDict(extra="forbid", strict=True)
+    username: str = Field(max_length=256, description="At most 256 UTF-8 bytes.")
+    password: str = Field(min_length=1, max_length=256,
+                          description="1–256 UTF-8 bytes.", json_schema_extra={"format": "password", "writeOnly": True})
+
+    @field_validator("username", "password")
+    @classmethod
+    def byte_limit(cls, value):
+        if len(value.encode("utf-8")) > 256:
+            raise ValueError("Invalid credential length")
+        return value
+
+
 def local_router(cfg, engine):
     api = APIRouter()
 
     @api.get("/auth/local/status")
-    def status():
+    def status() -> LocalLoginStatus:
         with Session(engine) as db:
             return {"enabled": db.get(LocalAdmin, cfg.oidc_issuer) is not None}
 
-    @api.post("/auth/local/login", status_code=204)
+    @api.post("/auth/local/login", status_code=204, openapi_extra={
+        "requestBody": {"required": True, "content": {"application/json": {
+            "schema": LocalLoginInput.model_json_schema()}}}
+    })
     async def login(request: Request):
         if request.headers.get("origin") != cfg.origin:
             raise HTTPException(403, "csrf")
@@ -150,13 +173,8 @@ def local_router(cfg, engine):
                 raise HTTPException(400, "local_login_invalid")
             raw.extend(chunk)
         try:
-            value = json.loads(raw)
-            if not isinstance(value, dict) or set(value) != {"username", "password"}:
-                raise ValueError
-            name, password = value["username"], value["password"]
-            if (not isinstance(name, str) or not isinstance(password, str)
-                    or len(name.encode()) > 256 or not 1 <= len(password.encode()) <= 256):
-                raise ValueError
+            value = LocalLoginInput.model_validate(json.loads(raw))
+            name, password = value.username, value.password
         except (ValueError, UnicodeError, RecursionError):
             raise HTTPException(400, "local_login_invalid") from None
         sid = cfg.cookie("session")
