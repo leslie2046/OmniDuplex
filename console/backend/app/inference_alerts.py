@@ -12,6 +12,7 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 
 from .gpu_history import digest, monitor_ref
+from .inference import probe_health
 from .inference_runtime import probe
 from .models import InferenceAlertState, InferenceAlertEvent, RealtimeSession, RealtimeResponse, User
 
@@ -122,13 +123,13 @@ def apply(db, issuer, observations, stamp):
             db.delete(row)
 
 
-def persist(engine,cfg,targets,stamp):
+def persist(engine,cfg,targets,stamp,health=()):
     issuer=digest(cfg.oidc_issuer)
     with Session(engine) as db,db.begin():
         if not db.scalar(text("SELECT pg_try_advisory_xact_lock(704332111)")):
             return
         db.execute(text("SET LOCAL statement_timeout = '5s'"))
-        observations=[]
+        observations=list(health)
         for name,scope,view in targets:
             config=cfg.inference_monitors.get(name)
             if config and monitor_ref(name,config)==scope:
@@ -144,8 +145,21 @@ async def collect_alerts(engine,cfg):
     targets=list(sorted(cfg.inference_monitors.items()))
     async with httpx.AsyncClient(timeout=2,follow_redirects=False,trust_env=False) as client:
         views=await asyncio.gather(*(probe(name,entry,client) for name,entry in targets))
+    upstreams=[]
+    for service in ("cascade-local","aura"):
+        target=cfg.upstream_for(service)
+        if target:
+            upstreams.append((service,target))
+    api_targets=sorted({route.upstream for route in cfg.cascade_api_routes.values()})
+    if len(api_targets)==1:
+        upstreams.append(("cascade-api",api_targets[0]))
+    statuses=await asyncio.gather(*(asyncio.to_thread(probe_health,target) for _,target in upstreams))
+    stamp=datetime.now(timezone.utc)
+    health=[observe(digest(target),service,service,"upstream_unreachable","critical",
+        True if status=="unreachable" else False if status=="healthy" else None,stamp)
+        for (service,target),status in zip(upstreams,statuses)]
     await asyncio.to_thread(persist,engine,cfg,
-        [(name,monitor_ref(name,entry),view) for (name,entry),view in zip(targets,views)],datetime.now(timezone.utc))
+        [(name,monitor_ref(name,entry),view) for (name,entry),view in zip(targets,views)],stamp,health)
 
 
 async def maintain_alerts(engine,cfg):
