@@ -316,3 +316,14 @@ class InferenceAlertDelivery(Base):
     lease_token: Mapped[str | None] = mapped_column(String(32))
     finished_at: Mapped[datetime | None]
     error_code: Mapped[str | None] = mapped_column(String(32))
+
+
+class InferenceWebhookPreference(Base):
+    __tablename__ = "inference_webhook_preferences"
+    issuer_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    channel: Mapped[str] = mapped_column(String(64), primary_key=True)
+    target_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    version: Mapped[int]
+    enabled: Mapped[bool]
+    services: Mapped[list] = mapped_column(JSONB)
+    critical_only: Mapped[bool]

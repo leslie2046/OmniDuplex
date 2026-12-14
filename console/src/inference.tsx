@@ -67,7 +67,7 @@ export default function InferencePanel({session,serviceId}:{session:Session;serv
     <InferenceAlerts services={services} monitors={monitors} sampledAt={query.data?.sampled_at??''} runtimeError={!!runtime.error} runtimePending={runtime.isPending} policies={policies}/>
     <AlertPolicies session={session} policies={policies} pending={policyQuery.isPending} error={policyQuery.isError}/>
     <AlertHistory/>
-    <WebhookHistory userId={session.user.id}/>
+    <WebhookHistory session={session}/>
     <section className="panel"><div className="title"><h2>统一接入地址</h2><Tag>{location.protocol==='https:'?'WSS':'WS'} / {location.port||(location.protocol==='https:'?'443':'80')}</Tag></div><Endpoint value={endpoint()}/><Notice>应用密钥或短期票据决定推理服务。显式传入 model 时，须与应用绑定一致。</Notice></section>
     <section className="panel"><div className="title"><h2>运行性能</h2><Button icon={<Icon name="RotateCcw"/>} loading={query.isFetching} onClick={()=>{void query.refetch();void runtime.refetch()}}>刷新</Button></div>
       <div className="wide"><Table<Service> flat rowKey="id" dataSource={services} pagination={false} columns={[

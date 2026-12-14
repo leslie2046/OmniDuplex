@@ -89,3 +89,74 @@ def test_webhook_configuration():
         AlertWebhook(endpoint="https://user:password@example.test",signing_secret="a"*40)
     with pytest.raises(ValueError):
         AlertWebhook(endpoint="https://example.test",signing_secret="short")
+
+
+def test_robot_formats():
+    import base64
+    import json
+    from app.alert_webhooks import prepare_request
+    payload={"version":1,"event_id":"42","service":"aura","subject":"node:talker","rule":"no_routable_replica","severity":"critical","transition":"resolved","created_at":"2026-12-14T00:00:00+00:00"}
+    secret="robot-secret"
+    endpoints={"wecom":"https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=test",
+               "dingtalk":"https://oapi.dingtalk.com/robot/send?access_token=test",
+               "feishu":"https://open.feishu.cn/open-apis/bot/v2/hook/test"}
+    for fmt,endpoint in endpoints.items():
+        channel=AlertWebhook(format=fmt,endpoint=endpoint,signing_secret=secret if fmt!="wecom" else "")
+        url,body,headers=prepare_request(10,payload,channel,1700000000)
+        data=json.loads(body)
+        if fmt=="feishu":
+            assert data["msg_type"]=="text"
+            expected=base64.b64encode(hmac.new(("1700000000\\n"+secret).replace("\\n","\n").encode(),b"",hashlib.sha256).digest()).decode()
+            assert data["sign"]==expected and data["timestamp"]=="1700000000"
+            message=data["content"]["text"]
+        else:
+            assert data["msgtype"]=="text"
+            message=data["text"]["content"]
+            if fmt=="dingtalk":
+                expected=base64.b64encode(hmac.new(secret.encode(),("1700000000000\n"+secret).encode(),hashlib.sha256).digest()).decode()
+                assert url.params["timestamp"]=="1700000000000" and url.params["sign"]==expected
+                assert url.params["access_token"]=="test"
+        assert "恢复" in message and "42" in message and secret not in message
+        async def send(response):
+            async with httpx.AsyncClient(transport=httpx.MockTransport(lambda req:response)) as client:
+                return await deliver(client,10,payload,channel)
+        key="code" if fmt=="feishu" else "errcode"
+        assert asyncio.run(send(httpx.Response(200,json={key:0})))==(None,False)
+        assert asyncio.run(send(httpx.Response(200,json={key:9999})))==("robot_rejected",False)
+        assert asyncio.run(send(httpx.Response(200,content=b"x"*20000)))==("robot_response_invalid",True)
+        assert asyncio.run(send(httpx.Response(200,json={key:"0"})))==("robot_response_invalid",True)
+    with pytest.raises(ValueError):
+        AlertWebhook(format="wecom",endpoint="https://example.test/send")
+
+
+def test_channel_controls(setup):
+    admin, member=signin(setup,"owner"),signin(setup,"member")
+    setup.alert_webhooks={"ops":AlertWebhook(endpoint="https://example.test/alerts",signing_secret="a"*40)}
+    engine=create_engine(setup.database_url.get_secret_value())
+    start=now()-timedelta(minutes=20)
+    path="/api/admin/inference/webhook-channels/ops"
+    body={"version":0,"enabled":False,"services":["aura"],"critical_only":True}
+    try:
+        for i in range(2):
+            at=start+timedelta(minutes=i)
+            persist(engine,setup,[],at,[observe("fixture","aura","node","container_abnormal","warning",True,at)])
+        assert member.patch(path,json=body).status_code==403
+        assert admin.patch(path,json={**body,"endpoint":"https://other.test"}).status_code==422
+        assert admin.patch(path,json=body,headers={"x-csrf-token":"bad"}).status_code==403
+        response=admin.patch(path,json=body)
+        assert response.is_success,response.text
+        assert response.json()["version"]==1 and not response.json()["enabled"]
+        assert admin.patch(path,json=body).status_code==409
+        assert claim(engine,setup) is None
+        with Session(engine) as db:
+            assert db.scalar(select(InferenceAlertDelivery)).error_code=="channel_disabled"
+        for i in range(2,4):
+            at=start+timedelta(minutes=i)
+            persist(engine,setup,[],at,[observe("fixture","aura","node","container_abnormal","warning",False,at)])
+        with Session(engine) as db:
+            assert len(db.scalars(select(InferenceAlertDelivery)).all())==1
+        setup.alert_webhooks={"ops":AlertWebhook(endpoint="https://other.test/alerts",signing_secret="a"*40)}
+        channels=admin.get("/api/admin/inference/webhook-deliveries").json()["channels"]
+        assert channels[0]["version"]==0 and channels[0]["enabled"]
+    finally:
+        engine.dispose()

@@ -85,7 +85,8 @@ class InferenceMonitor(BaseModel):
 
 class AlertWebhook(BaseModel):
     endpoint: SecretStr
-    signing_secret: SecretStr
+    format: Literal['generic','wecom','dingtalk','feishu'] = 'generic'
+    signing_secret: SecretStr = SecretStr('')
     services: list[Literal["cascade-local", "cascade-api", "minicpm-o", "aura"]] = Field(default_factory=list, max_length=4)
     critical_only: bool = False
 
@@ -96,8 +97,16 @@ class AlertWebhook(BaseModel):
         if (len(raw) > 2048 or target.scheme != "https" or not target.hostname
                 or target.username is not None or target.fragment or target.port == 0):
             raise ValueError("Invalid alert webhook HTTPS endpoint")
-        if not 32 <= len(self.signing_secret.get_secret_value().encode()) <= 1024:
-            raise ValueError("Alert webhook signing secret must contain 32-1024 bytes")
+        size = len(self.signing_secret.get_secret_value().encode())
+        if size > 1024 or (self.format == 'generic' and size < 32) or (self.format in ('dingtalk','feishu') and not size):
+            raise ValueError('Invalid alert webhook signing secret')
+        hosts = {'wecom': 'qyapi.weixin.qq.com', 'dingtalk': 'oapi.dingtalk.com', 'feishu': 'open.feishu.cn'}
+        if self.format != 'generic' and (target.hostname != hosts[self.format] or target.port not in (None,443)):
+            raise ValueError('Unexpected robot endpoint host')
+        if self.format == 'dingtalk':
+            from urllib.parse import parse_qs
+            if {'timestamp','sign'} & parse_qs(target.query, keep_blank_values=True).keys():
+                raise ValueError('Do not configure precomputed robot signatures')
         return self
 
 
