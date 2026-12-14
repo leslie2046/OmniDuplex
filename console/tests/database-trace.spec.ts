@@ -1,0 +1,51 @@
+import {expect,test} from '@playwright/test'
+
+test('数据库内部 Trace 分离网关和多个原生请求，按响应读取 MCP',async({page})=>{
+  const stamp=new Date().toISOString(),day=stamp.slice(0,10),rid='a'.repeat(64)
+  const ref1='b'.repeat(64),ref2='c'.repeat(64)
+  const user={id:1,name:'管理员',role:'admin',status:'active',email:null,version:1,last_login:null,auth_source:'oidc'}
+  await page.route('**/api/me',r=>r.fulfill({json:{user,csrf:'test',auto_approve:false,site_name:'OmniDuplex'}}))
+  await page.route('**/api/me/dashboard?*',r=>r.fulfill({json:{apps:[{id:'voice',name:'语音应用',owner:'管理员',owned:true}],
+    start:day,end:day,sessions:1,closed_duration_seconds:10,browser_sessions:1,sdk_sessions:0,hours:[],total:1,rows:[
+      {id:'ses_observed',app_id:'voice',app_name:'语音应用',owner:'管理员',owned:true,source:'browser',status:'ended',
+       started_at:stamp,ended_at:stamp,duration_seconds:10}]}}))
+  await page.route('**/api/me/sessions/ses_observed/responses?*',r=>r.fulfill({json:{
+    model:'cascade-local',trace_enabled:true,mcp_trace_enabled:true,ready_at:stamp,total:1,items:[
+      {id:rid,input_ref:null,origin:'asr',started_at:stamp,ended_at:stamp,status:'completed',ttft_ms:200,ttfa_ms:400,
+       endpoint_to_audio_ms:600,input_tokens:null,output_tokens:null,token_source:null,stages:{},trace_detail:{
+         gateway:{input_ms:200,endpoint_ms:0,response_created_ms:300,first_text_ms:400,first_audio_ms:600,response_end_ms:1000},
+         native_requests:[{request_ref:ref1,stages:{'0':{omni_observed_submit_ms:0,omni_observed_first_ms:12,omni_observed_finish_ms:100}}},
+          {request_ref:ref2,stages:{'0':{omni_observed_submit_ms:0,omni_observed_first_ms:40,omni_observed_finish_ms:80}}}],
+         native_requests_truncated:false}}]}}))
+  const filtered:string[]=[]
+  await page.route('**/api/me/sessions/ses_observed/mcp-calls?*',r=>{
+    const ref=new URL(r.request().url()).searchParams.get('response_ref')
+    if(ref)filtered.push(ref)
+    return r.fulfill({json:{trace_enabled:true,total:1,items:[{id:'d'.repeat(32),response_ref:rid,
+      tool_name:'test__lookup',server_id:'server_1',tool_id:'tool_1',started_at:stamp,ended_at:stamp,
+      status:'completed',queue_ms:25,execution_ms:100,total_ms:125}]}})
+  })
+  await page.goto('/#dashboard')
+  await page.getByRole('button',{name:'详情',exact:true}).click()
+  const drawer=page.getByRole('dialog',{name:'会话详情'})
+  await drawer.getByText('TTFT 200 ms · TTFA 400 ms',{exact:true}).click()
+  const gateway=drawer.getByRole('region',{name:'网关响应时间轴'})
+  await expect(gateway.getByRole('img',{name:'网关事件时间轴'})).toBeVisible()
+  await expect(gateway.getByText('1000 ms',{exact:true})).toBeVisible()
+  const native=drawer.getByRole('region',{name:'原生请求 Trace'})
+  await expect(native.getByText('已关联 2 个独立原生请求。',{exact:false})).toBeVisible()
+  const first=native.locator('details').filter({has:page.locator('code[title="'+ref1+'"]')})
+  const second=native.locator('details').filter({has:page.locator('code[title="'+ref2+'"]')})
+  await first.locator('summary').click()
+  await second.locator('summary').click()
+  await expect(first.getByText('首输出 12 ms',{exact:false})).toBeVisible()
+  await expect(second.getByText('首输出 40 ms',{exact:false})).toBeVisible()
+  expect(filtered).toEqual([])
+  await drawer.getByRole('button',{name:'查看关联 MCP',exact:true}).click()
+  const tools=drawer.getByRole('region',{name:'响应关联 MCP 调用'})
+  await expect(tools.getByText('test__lookup · 调用成功',{exact:true})).toBeVisible()
+  expect(filtered).toEqual([rid])
+  await page.setViewportSize({width:390,height:844})
+  await expect(first.getByRole('img',{name:'各阶段提交、首输出、完成时间'})).toBeVisible()
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
+})

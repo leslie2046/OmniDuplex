@@ -42,6 +42,9 @@ def test_offline_http_contract(monkeypatch):
     assert "auth_source" in models["Profile"]["properties"]
     assert "mcp_trace_enabled" in models["TracePage"]["properties"]
     assert "browser_packet_to_playback_ms" in models["ResponseTrace"]["properties"]
+    assert "trace_detail" in models["ResponseTrace"]["properties"]
+    assert "LocalTraceDetail" in models
+    assert any(p["name"] == "response_ref" for p in paths["/api/me/sessions/{session_id}/mcp-calls"]["get"]["parameters"])
     assert "/api/admin/inference/runtime" in paths
     assert "/api/me/sessions/{session_id}/mcp-calls" in paths
     assert "/v1/realtime" not in paths  # WebSocket events are a separate contract.

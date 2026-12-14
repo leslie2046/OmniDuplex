@@ -7,6 +7,9 @@ on:
       - 'plugins/omniduplex_native/bridge.py'
       - 'plugins/omniduplex_native/prompt.py'
       - 'tests/test_api_*.py'
+      - 'plugins/omniduplex_native/request_trace.py'
+      - 'plugins/omniduplex_native/patch_request_trace.py'
+      - 'tests/test_request_trace.py'
       - 'console/backend/app/api_route_proof.py'
       - 'docker-compose.stages.yml'
       - 'Dockerfile.unified'
@@ -30,6 +33,10 @@ jobs:
       - run: python -m unittest discover -s tests -p 'test_api_*.py' -v
         env:
           PYTHONPATH: plugins
+      - run: python -m unittest discover -s tests -p test_request_trace.py -v
+        env:
+          PYTHONPATH: plugins
+          OMNI_OTEL_ENABLED: '0'
       - name: Verify actual Console signer against Native verifier
         env:
           PYTHONPATH: 'plugins:console/backend'

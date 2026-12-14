@@ -111,8 +111,9 @@ export function ResponseDetails({row,model,sessionId,mcpEnabled=false}:{row:Resp
 export function SessionPerformance({sessionId}:{sessionId:string}){
   const [page,setPage]=useState(1)
   const query=useQuery({queryKey:['session-performance',sessionId,page],queryFn:()=>request<TracePage>('/api/me/sessions/'+sessionId+'/responses?page='+page),refetchInterval:15000})
-  return <section className="perfSection"><div className="title"><h3>响应性能与内部 Trace</h3><Button type="link" onClick={()=>query.refetch()}>刷新</Button></div>
+  return <section className="perfSection"><div className="title"><h3>响应性能</h3><Button type="link" onClick={()=>query.refetch()}>刷新</Button></div>
     {query.isPending?<Spin/>:query.error?<Alert type="error" message="无法读取性能记录"/>:query.data&&<>
+      <small>内部 Trace · 数据来源：Console PostgreSQL</small>
       <small>{query.data.model||'历史模式未记录'}{query.data.llm_model?' · 绑定模型 '+query.data.llm_model:''} · {query.data.ready_at?'已收到会话就绪事件':'未记录就绪事件'}</small>
       {!query.data.items.length?<Empty description={query.data.trace_enabled?'暂无已结束响应记录':'此历史连接未启用性能采集'}/>:query.data.items.map(r=><ResponseDetails key={r.id} row={r} model={query.data.model} sessionId={sessionId} mcpEnabled={query.data.mcp_trace_enabled}/>)}
       <Pagination simple current={page} total={query.data.total} pageSize={10} hideOnSinglePage showSizeChanger={false} onChange={setPage}/>

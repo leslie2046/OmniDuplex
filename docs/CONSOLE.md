@@ -184,3 +184,15 @@ npm run verify
 ```
 
 离线导出模块 `console/backend/app/export_openapi.py` 只构造应用及 OpenAPI schema，不执行 FastAPI lifespan、不连接数据库、不访问 OIDC、不读取部署环境变量与 .env。生成器使用锁定的 openapi-typescript 版本及后端 Pydantic 版本，按固定顺序输出 `src/api.d.ts`；勿手改生成文件。Windows/Unix 换行归一后精确比对。修改 HTTP 接口后重新生成并与接口修改一起提交；CI access 先执行 `npm run api:check`，若文件缺失、过期或生成失败则失败，且不自动改源码。生成不需要 PostgreSQL，但后端完整验收仍需要测试数据库。保留原有 TypeScript 构建、Playwright、视觉回归、迁移及权限检查。没有数据库迁移，也没有 Native 镜像变更。完整运行时协议和真实部署仍需按原有验收流程测试。
+
+## Console 自有数据库 Trace（待验证）
+
+架构约定：Console 的会话、响应性能、Token、MCP 调用、客户端首播和内部 Trace 由自身 PostgreSQL 保存和查询，不依赖 Collector、Tempo、Jaeger、Grafana 或其采样率。Native Head 的 OTEL 导出保持可选（OMNI_OTEL_ENABLED 默认 0；启用时使用标准 OTLP 向用户配置的 Collector 导出）。外部遥测与 Console 数据生命周期相互独立，不从外部 Trace 存储回读或导入，不新增 OD_TRACE_QUERY。主机 GPU/容器即时状态仍由私有只读采集器读取，历史 GPU 时序数据尚待持久化。
+
+迁移 0016 在 realtime_responses 新增可空 trace_detail JSONB，沿用现有异步有界队列、响应关联 ID、租户权限和会话保留策略。每条已结束/停止观测的响应保存网关单调时钟事件（最早明确关联事件为零点：输入提交或 ASR 完成、轮次结束、响应创建、首文本、首音频、响应观测结束），缺失不补零。浏览器首播和网关原有 TTFT/TTFA 保持独立口径。
+
+新 Native 镜像通过 guarded patch 在现有 vllm_omni 元数据中增加 omniduplex_request_trace，仅包含 SHA-256 原生请求引用和该 model_result 自身的数值 Stage 快照（不是上游 response 聚合快照）。不需要初始化 OTEL，不引用真实 Trace ID，不发送原始请求 ID 或文本、音频、凭据。Console 将引用再次按会话哈希，按响应内明确请求关联分组，最多 8 个请求、每请求最多 32 个 Stage；保留首值及后续观测，超过上限显式标记。每个请求时间轴独立，未收到终态/完成边界不补齐。Native 旧镜像没有独立请求引用时仍展示兼容响应汇总，明确不能保证同一请求零点。旧数据库记录 trace_detail=NULL，仍显示原有指标，不回填时间轴。多原生请求且无完整 response.usage 时不将单请求 Token 当整条响应 Token 数。
+
+历史响应接口返回 trace_detail；GET /api/me/sessions/{session_id}/mcp-calls 可选 response_ref 过滤且先核对会话与响应归属，原分页不变。会话详情展示网关时间轴、独立原生请求瀑布图、已有浏览器首播，并按需展开响应关联 MCP（各调用独立计时，不强行对齐多个时钟）；Playground 同时使用网关实时观测。所有历史读取均来自 PostgreSQL，不需要外部遥测后端。原生请求没有对外响应或没有元数据的 Stage 不在此响应 Trace 中，不能将本功能视为全量 OTLP Span 采集器。采集失败/进程崩溃可能缺失观测，继续沿用现有尽力而为写入与保留清理。
+
+Console API/UI 升级后即支持网关时间轴与关联工具历史；要使用新的原生独立请求轴，还需构建新 Native 镜像并按原生阶段协调流程升级。测试覆盖 OTEL 关闭时原生元数据、guarded patch、多个独立请求、数据库权限/历史兼容、响应关联工具查询和移动端。实际 pinned Native 构建与真实语音链路仍需实机验证。
