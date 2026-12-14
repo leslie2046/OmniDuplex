@@ -54,9 +54,6 @@ jobs:
       run:
         working-directory: console
     steps:
-      - name: Require user management visual regression to pass
-        if: ${{ needs.users-visual.result != 'success' }}
-        run: exit 1
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -66,6 +63,9 @@ jobs:
       - run: npm ci
       - run: npx playwright install chromium --only-shell
       - run: npm run verify
+      - name: Require user management visual regression to pass
+        if: ${{ needs.users-visual.result != 'success' }}
+        run: exit 1
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
