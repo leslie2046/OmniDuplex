@@ -29,6 +29,8 @@ def native_output(rid, event, *, aborted=False):
     assistant = {"content": data.text}
     if data.reasoning_content is not None:
         assistant["reasoning_content"] = data.reasoning_content
+    if data.provider_blocks is not None:
+        assistant["provider_blocks"] = data.provider_blocks
     completion.api_tool_calls = [] if aborted else [
         {"call_id": "call_" + hashlib.sha256(f"{rid}:{i}".encode()).hexdigest()[:24],
          "name": call["name"], "arguments": call["arguments"],

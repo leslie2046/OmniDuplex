@@ -17,11 +17,16 @@ def enabled(stage_id=None):
 
 
 def config_from_env(spec):
+    raw = os.environ.get("OMNI_LLM_API_ENABLE_THINKING", "").strip().lower()
+    if raw not in ("", "true", "false"):
+        raise ValueError("Invalid API LLM thinking override")
     return ApiLLMConfig(os.environ.get(spec["base_url_env"], ""),
                         os.environ.get(spec["model_env"], ""),
                         os.environ.get(spec["api_key_env"], ""),
                         timeout=float(spec.get("timeout", 60)),
-                        include_usage=bool(spec.get("include_usage", True)))
+                        include_usage=bool(spec.get("include_usage", True)),
+                        provider=os.environ.get("OMNI_LLM_API_PROVIDER", "") or "openai",
+                        enable_thinking=None if not raw else raw == "true")
 
 
 def api_stage(config):
