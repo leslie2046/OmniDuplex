@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, aliased
 
 from .access import now
 from .models import Audit, PlatformSettings, User
+from .lifecycle import active_count, limits
 
 
 def effective(db, cfg):
@@ -22,6 +23,9 @@ class SettingsEdit(BaseModel):
     version: int = Field(ge=0, strict=True)
     site_name: str = Field(min_length=1, max_length=48)
     auto_approve: bool = Field(strict=True)
+    max_sessions: int | None = Field(default=None, ge=0, le=10000, strict=True)
+    retention_days: int | None = Field(default=None, ge=0, le=3650, strict=True)
+    confirm_retention: bool = Field(default=False, strict=True)
 
     @field_validator("site_name")
     @classmethod
@@ -33,6 +37,9 @@ class SettingsEdit(BaseModel):
 
 
 class SettingsView(SettingsEdit):
+    max_sessions: int
+    retention_days: int
+    active_sessions: int
     session_hours: int
     secure: bool
     cascade_configured: bool
@@ -66,7 +73,9 @@ def platform_router(cfg, database, admin):
 
     def settings_view(db):
         name, approval, version = effective(db, cfg)
+        maximum, retention = limits(db, cfg)
         return SettingsView(site_name=name, auto_approve=approval, version=version,
+            max_sessions=maximum, retention_days=retention, active_sessions=active_count(db, cfg),
             session_hours=cfg.session_hours, secure=cfg.secure,
             cascade_configured=bool(cfg.cascade_upstream), aura_configured=bool(cfg.aura_upstream),
             mcp_executor_enabled=cfg.mcp_executor_enabled,
@@ -86,16 +95,25 @@ def platform_router(cfg, database, admin):
         old_name, old_approval, version = effective(db, cfg)
         if version != value.version:
             raise HTTPException(409, "settings_stale")
-        if (old_name, old_approval) != (value.site_name, value.auto_approve):
+        old_max, old_days = limits(db, cfg)
+        maximum = old_max if value.max_sessions is None else value.max_sessions
+        days = old_days if value.retention_days is None else value.retention_days
+        if days and (not old_days or days < old_days) and not value.confirm_retention:
+            raise HTTPException(422, "retention_confirmation_required")
+        if (old_name, old_approval, old_max, old_days) != (value.site_name, value.auto_approve, maximum, days):
             row = db.get(PlatformSettings, cfg.oidc_issuer)
             if not row:
                 row = PlatformSettings(issuer=cfg.oidc_issuer, version=0)
                 db.add(row)
             row.site_name, row.auto_approve = value.site_name, value.auto_approve
+            row.max_sessions, row.retention_days = maximum, days
             row.version = version + 1
             # No arbitrary administrator-entered strings in audit.
             before = "auto_approve=" + str(old_approval).lower()
             after = "auto_approve=" + str(value.auto_approve).lower()
+            if (old_max, old_days) != (maximum, days):
+                before += f"; max_sessions={old_max}; retention_days={old_days}"
+                after += f"; max_sessions={maximum}; retention_days={days}"
             if old_name != value.site_name:
                 after += "; site_name_changed"
             db.add(Audit(actor_id=actor.id, user_id=actor.id, action="settings.update",

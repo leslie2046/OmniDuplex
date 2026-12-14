@@ -1,4 +1,5 @@
 import secrets
+import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from typing import Literal
@@ -19,6 +20,7 @@ from .config import Settings
 from .dashboard import dashboard_router
 from .performance_api import performance_router
 from .platform import effective, platform_router
+from .lifecycle import maintain
 from .gateway import gateway_router
 from .inference import inference_router
 from .models import Audit, LoginFlow, LoginSession, User
@@ -81,8 +83,13 @@ def create_app(settings: Settings | None = None, *, transport=None):
 
     @asynccontextmanager
     async def lifespan(_):
-        yield
-        engine.dispose()
+        task = asyncio.create_task(maintain(engine, cfg))
+        try:
+            yield
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            engine.dispose()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
 

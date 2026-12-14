@@ -15,6 +15,7 @@ from websockets.exceptions import ConnectionClosedOK, WebSocketException
 from .access import digest, lock_access, now
 from .config import Settings
 from .mcp_relay import McpRelay
+from .lifecycle import reserve, renew, RENEW_SECONDS
 from .models import ApiKey, Application, LoginSession, RealtimeSession, User
 from .protocol import NATIVE_MODELS, to_native, to_public
 from .performance import TraceWriter
@@ -22,6 +23,11 @@ from .realtime import consume_ticket
 from .session_defaults import SessionPolicy
 
 CHECK_INTERVAL = 1.0
+AUTH_TIMEOUT = 5.0
+
+
+class CapacityExhausted(Exception):
+    pass
 
 
 class FixedUpstream(connect):
@@ -83,10 +89,13 @@ def authorize(engine, cfg, socket):
         if not upstream or (models and models[0] != app.model):
             db.rollback()  # Leave a browser ticket available for the correct model.
             return None
+        deadline = reserve(db, cfg)
+        if deadline is None:
+            raise CapacityExhausted()  # Roll back ticket consumption; no upstream connected.
         grant = Grant("ses_" + uuid4().hex, app.owner_id, app.id, app.version, app.model, upstream, key_id, sid, app.session_defaults)
         db.add(RealtimeSession(id=grant.id, user_id=app.owner_id, app_id=app.id,
                                app_version=app.version, source="sdk" if key_id else "browser",
-                               key_id=key_id, model=app.model, trace_enabled=True))
+                               key_id=key_id, model=app.model, trace_enabled=True, lease_until=deadline))
         return grant
 
 
@@ -105,8 +114,8 @@ def still_authorized(engine, cfg, grant):
 
 def finish(engine, grant, reason):
     with engine.begin() as conn:
-        conn.execute(update(RealtimeSession).where(RealtimeSession.id == grant.id)
-                     .values(ended_at=now(), end_reason=reason))
+        conn.execute(update(RealtimeSession).where(RealtimeSession.id == grant.id, RealtimeSession.ended_at.is_(None))
+                     .values(ended_at=now(), end_reason=reason, lease_until=None))
 
 
 async def relay(socket, upstream, engine, cfg, grant):
@@ -155,10 +164,19 @@ async def relay(socket, upstream, engine, cfg, grant):
         return "upstream_closed", 1000
 
     async def monitor():
+        loop = asyncio.get_running_loop()
+        next_renewal = loop.time() + RENEW_SECONDS
         while True:
             await asyncio.sleep(CHECK_INTERVAL)
-            if not await asyncio.to_thread(still_authorized, engine, cfg, grant):
-                return "revoked", 1008
+            try:
+                if not await asyncio.wait_for(asyncio.to_thread(still_authorized, engine, cfg, grant), AUTH_TIMEOUT):
+                    return "revoked", 1008
+                if loop.time() >= next_renewal:
+                    if not await asyncio.wait_for(asyncio.to_thread(renew, engine, grant), AUTH_TIMEOUT):
+                        return "lease_expired", 1013
+                    next_renewal = loop.time() + RENEW_SECONDS
+            except (TimeoutError, SQLAlchemyError):
+                return "authorization_error", 1011
 
     async def tool_failure():
         await mcp.failed.wait()
@@ -184,7 +202,16 @@ def gateway_router(cfg: Settings, engine: Engine):
 
     @api.websocket("/v1/realtime")
     async def realtime(socket: WebSocket):
-        grant = await asyncio.to_thread(authorize, engine, cfg, socket)
+        try:
+            grant = await asyncio.to_thread(authorize, engine, cfg, socket)
+        except CapacityExhausted:
+            await socket.accept()
+            await socket.send_json({"type": "error", "error": {"code": "capacity_exhausted", "message": "Platform connection limit reached"}})
+            await socket.close(code=1013, reason="capacity_exhausted")
+            return
+        except SQLAlchemyError:
+            await socket.close(code=1011)
+            return
         if not grant:
             await socket.close(code=1008)
             return
@@ -194,7 +221,8 @@ def gateway_router(cfg: Settings, engine: Engine):
             await socket.accept()
             async with FixedUpstream(grant.upstream + "?" + query, proxy=None,
                                      open_timeout=5, close_timeout=1, max_size=2**22) as upstream:
-                if await asyncio.to_thread(still_authorized, engine, cfg, grant):
+                if (await asyncio.wait_for(asyncio.to_thread(still_authorized, engine, cfg, grant), AUTH_TIMEOUT)
+                        and await asyncio.wait_for(asyncio.to_thread(renew, engine, grant), AUTH_TIMEOUT)):
                     reason, code = await relay(socket, upstream, engine, cfg, grant)
                 else:
                     reason, code = "revoked", 1008
@@ -202,12 +230,14 @@ def gateway_router(cfg: Settings, engine: Engine):
             reason, code = "client_closed", 1000
         except ConnectionClosedOK:
             reason, code = "upstream_closed", 1000
-        except SQLAlchemyError:
+        except (SQLAlchemyError, TimeoutError):
             reason, code = "authorization_error", 1011
         except (OSError, WebSocketException, ValueError, RecursionError):
             pass
         finally:
-            await asyncio.to_thread(finish, engine, grant, reason)
+            # A database outage must not keep the client socket open.
+            with suppress(SQLAlchemyError, TimeoutError):
+                await asyncio.wait_for(asyncio.to_thread(finish, engine, grant, reason), AUTH_TIMEOUT)
             with suppress(WebSocketDisconnect, RuntimeError):
                 await socket.close(code=code)
 
