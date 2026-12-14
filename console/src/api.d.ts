@@ -113,6 +113,31 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** InstanceMaintenanceView */
+        InstanceMaintenanceView: {
+            /** Active Sessions */
+            active_sessions: number;
+            /** Monitor Id */
+            monitor_id: string;
+            /** Paused */
+            paused: boolean;
+            /**
+             * Service
+             * @enum {string}
+             */
+            service: "cascade-local" | "cascade-api" | "aura";
+            /** Service Paused */
+            service_paused: boolean;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "accepting" | "draining" | "gateway_drained";
+            /** Unknown Sessions */
+            unknown_sessions: number;
+            /** Version */
+            version: number;
+        };
         /** Inventory */
         get: operations["inventory_api_admin_inference_maintenance_get"];
         put?: never;
@@ -121,6 +146,40 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/admin/inference/maintenance/instances/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Instances */
+        get: operations["instances_api_admin_inference_maintenance_instances_list_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/inference/maintenance/instances/{monitor_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change Instance */
+        patch: operations["change_instance_api_admin_inference_maintenance_instances__monitor_id__patch"];
         trace?: never;
     };
     "/api/admin/inference/maintenance/{service}": {
@@ -2706,6 +2765,61 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MaintenanceView"][];
+                };
+            };
+        };
+    };
+    instances_api_admin_inference_maintenance_instances_list_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceMaintenanceView"][];
+                };
+            };
+        };
+    };
+    change_instance_api_admin_inference_maintenance_instances__monitor_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                monitor_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaintenanceEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceMaintenanceView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
