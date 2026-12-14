@@ -4,3 +4,10 @@
 .inferenceChain span { display:inline-flex;align-items:center;gap:var(--od-space-2) }
 @media(max-width:1250px){.inferenceGrid {grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:700px){.inferenceGrid {grid-template-columns:minmax(0,1fr)}}
+
+.gpuHistoryFilters,.gpuHistoryGrid { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--od-space-3);min-width:0 }
+.gpuHistoryFilters label { display:grid;gap:var(--od-space-2);min-width:0 }
+.gpuTrend { display:grid;gap:var(--od-space-2);min-width:0 }
+.gpuLine { fill:none;stroke:var(--od-link);stroke-width:1.5 }
+.gpuPoint { fill:var(--od-link) }
+@media(max-width:700px){.gpuHistoryFilters,.gpuHistoryGrid {grid-template-columns:minmax(0,1fr)}}

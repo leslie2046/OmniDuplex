@@ -1,4 +1,6 @@
+import { useState } from 'react'
 import { Alert, Button, Empty, Spin, Table, Tag, Notice } from './ui'
+import GpuHistory from './gpu-history'
 import { formatTime } from './client'
 
 import type { ApiResponse } from './api-contract'
@@ -32,6 +34,7 @@ function stageLabel(name:string,profile:string){
 }
 
 function RuntimeMonitor({monitor}:{monitor:Monitor}){
+  const [showHistory,setShowHistory]=useState(false)
   const snapshot=fresh(monitor)
   const status=monitor.status==='ok'&&!snapshot?'stale':monitor.status
   const rows=(snapshot?.stages||[]).flatMap(s=>s.replicas.length?s.replicas.map(r=>({key:s.service+':'+r.id,stage:s.service,replica:r as Replica|undefined})):
@@ -69,6 +72,8 @@ function RuntimeMonitor({monitor}:{monitor:Monitor}){
         </dl></article>)}</div></>}
       <small>GPU 指标为该主机物理设备采样，包括其他进程；不是每个 Stage 独占的显存或算力。不跨主机累计同名 GPU。</small>
     </>}
+    <Button aria-expanded={showHistory} onClick={()=>setShowHistory(v=>!v)}>{showHistory?'收起 GPU 历史趋势':'查看 GPU 历史趋势'}</Button>
+    {showHistory&&<GpuHistory monitorId={monitor.id}/>}
   </section>
 }
 

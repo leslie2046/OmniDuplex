@@ -4,7 +4,6 @@ import hashlib
 import json
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Literal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -171,9 +170,11 @@ def gpu_history_router(cfg, database, admin):
 
     @api.get("/api/admin/inference/gpu-history")
     def gpu_history(monitor_id: str = Query(pattern=r"^[A-Za-z0-9_-]{1,64}$"),
-                    hours: Literal[1,6,24,168] = 6,
+                    hours: int = Query(6,ge=1,le=168),
                     device_ref: str | None = Query(None,pattern=r"^[0-9a-f]{64}$"),
                     actor: User = Depends(admin),db: Session = Depends(database)) -> GpuHistory:
+        if hours not in (1,6,24,168):
+            raise HTTPException(422, 'invalid_history_range')
         return history(db,cfg,actor.issuer,monitor_id,hours,device_ref)
 
     return api
