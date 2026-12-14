@@ -120,10 +120,7 @@ async def relay(socket, upstream, engine, cfg, grant):
             if raw is None or len(raw) > 2**22:
                 return "invalid_frame", 1008
             try:
-                payload = to_native(raw, grant.model)
-                event = json.loads(payload)
-                policy.apply(event)
-                payload = json.dumps(event, allow_nan=False, separators=(",", ":"))
+                payload = to_native(raw, grant.model, policy)
             except (ValueError, RecursionError):
                 return "invalid_frame", 1008
             if not mcp:
@@ -131,6 +128,7 @@ async def relay(socket, upstream, engine, cfg, grant):
                 continue
             try:
                 async with mcp.lock:
+                    event = json.loads(payload)
                     if await mcp.input(event):
                         await mcp.send(event)
                     await mcp.maybe_follow()
