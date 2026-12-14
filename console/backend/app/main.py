@@ -286,7 +286,7 @@ def create_app(settings: Settings | None = None, *, transport=None):
     app.include_router(inference_router(cfg, database, admin))
     app.include_router(dashboard_router(database, current))
     app.include_router(performance_router(database, current))
-    app.include_router(router(database, current))
+    app.include_router(router(database, current, cfg))
     app.include_router(ticket_router(cfg, database, current))
     app.include_router(gateway_router(cfg, engine))
     return app

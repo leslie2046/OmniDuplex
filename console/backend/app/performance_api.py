@@ -27,6 +27,7 @@ class ResponseTrace(BaseModel):
 
 class TracePage(BaseModel):
     model: str | None
+    llm_model: str | None
     trace_enabled: bool
     ready_at: datetime | None
     total: int
@@ -51,7 +52,7 @@ def performance_router(database, current):
         total = db.scalar(select(func.count()).select_from(query.subquery()))
         items = db.scalars(query.order_by(RealtimeResponse.started_at, RealtimeResponse.id)
                            .offset((page - 1) * 10).limit(10)).all()
-        return TracePage(model=record.model, trace_enabled=record.trace_enabled,
+        return TracePage(model=record.model, llm_model=record.llm_model, trace_enabled=record.trace_enabled,
                          ready_at=record.ready_at, total=total, items=items)
 
     return api

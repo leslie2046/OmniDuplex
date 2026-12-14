@@ -5,7 +5,7 @@ import json
 PUBLIC_MODEL = "cascade-local"
 NATIVE_MODEL = "Qwen/Qwen3-ASR-1.7B"
 AURA_MODEL = "aura"
-NATIVE_MODELS = {PUBLIC_MODEL: NATIVE_MODEL, AURA_MODEL: "aurateam/AURA_2"}
+NATIVE_MODELS = {PUBLIC_MODEL: NATIVE_MODEL, 'cascade-api': NATIVE_MODEL, AURA_MODEL: "aurateam/AURA_2"}
 CLIENT_EVENTS = {
     "input_audio_buffer.append", "input_audio_buffer.commit", "input_audio_buffer.clear",
     "output_audio_buffer.clear", "conversation.item.create", "conversation.item.truncate",
@@ -45,6 +45,8 @@ def to_native(raw: str, model: str = PUBLIC_MODEL, policy=None, observer=None) -
                 or session.keys() - fields or session.get("model", model) != model):
             raise ValueError("invalid_session")
         extra = session.get("extra_body", {})
+        if model == "cascade-api":
+            extra_fields = extra_fields - {"top_k", "min_p", "repetition_penalty"}
         if not isinstance(extra, dict) or extra.keys() - extra_fields:
             raise ValueError("unsupported_options")
         tools = session.get("tools", [])

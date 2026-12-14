@@ -13,6 +13,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosedOK, WebSocketException
 
 from .access import digest, lock_access, now
+from .api_binding import Binding, resolve
 from .config import Settings
 from .mcp_relay import McpRelay
 from .lifecycle import reserve, renew, RENEW_SECONDS
@@ -47,6 +48,7 @@ class Grant:
     key_id: str | None
     session_digest: str | None = field(repr=False)
     defaults: dict = field(default_factory=dict, repr=False)
+    binding: Binding | None = field(default=None, repr=False)
 
 
 def active_apps(cfg):
@@ -85,17 +87,18 @@ def authorize(engine, cfg, socket):
             if not app:
                 return None
             sid = digest(socket.cookies[cfg.cookie("session")])
-        upstream = cfg.upstream_for(app.model)
+        binding = resolve(db, cfg, app) if app.model == 'cascade-api' else None
+        upstream = binding.upstream if binding else cfg.upstream_for(app.model)
         if not upstream or (models and models[0] != app.model):
             db.rollback()  # Leave a browser ticket available for the correct model.
             return None
         deadline = reserve(db, cfg)
         if deadline is None:
             raise CapacityExhausted()  # Roll back ticket consumption; no upstream connected.
-        grant = Grant("ses_" + uuid4().hex, app.owner_id, app.id, app.version, app.model, upstream, key_id, sid, app.session_defaults)
+        grant = Grant("ses_" + uuid4().hex, app.owner_id, app.id, app.version, app.model, upstream, key_id, sid, app.session_defaults, binding)
         db.add(RealtimeSession(id=grant.id, user_id=app.owner_id, app_id=app.id,
                                app_version=app.version, source="sdk" if key_id else "browser",
-                               key_id=key_id, model=app.model, trace_enabled=True, lease_until=deadline))
+                               key_id=key_id, model=app.model, llm_model=binding.model_id if binding else None, trace_enabled=True, lease_until=deadline))
         return grant
 
 
@@ -109,7 +112,12 @@ def still_authorized(engine, cfg, grant):
         query = query.join(LoginSession, LoginSession.user_id == User.id).where(
             LoginSession.digest == grant.session_digest, LoginSession.expires > now())
     with Session(engine) as db:
-        return db.scalar(query.exists().select())
+        if not db.scalar(query.exists().select()):
+            return False
+        if grant.model == 'cascade-api':
+            app = db.get(Application, grant.app_id)
+            return app is not None and grant.binding is not None and resolve(db, cfg, app) == grant.binding
+        return True
 
 
 def finish(engine, grant, reason):

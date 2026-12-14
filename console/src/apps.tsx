@@ -6,13 +6,18 @@ import type { components } from './api'
 import SessionLogs from './session-logs'
 import { AppMcpPanel } from './mcp'
 import SessionDefaultsPanel from './session-defaults'
-import { appModes, isRealtimeModel } from './app-modes'
+import { appModes, canConnectApp } from './app-modes'
 import quickstart from './quickstart.py?raw'
 import './apps.css'
 import wave from '../.generated/wave.svg?raw'
 
 type Schema = components['schemas']
-type App = Schema['AppView']
+type App = Schema['AppView'] & {provider_model_id?:string|null}
+type ApiModel={id:string;model_id:string;alias:string;provider_name:string}
+function useApiModels(session:Session,enabled:boolean){
+  return useQuery({queryKey:['available-api-models',session.user.id],queryFn:()=>request<ApiModel[]>(root+'/available-api-models'),enabled})
+}
+const apiOptions=(rows:ApiModel[]|undefined)=>(rows||[]).map(m=>({value:m.id,label:m.provider_name+' / '+m.alias+' ('+m.model_id+')'}))
 type Key = Schema['KeyListItem']
 type Issued = Schema['Issued']
 type Operation = 'create'|'edit'|'toggle'|'delete'|'issue'|'rotate'|'revoke'
@@ -28,14 +33,19 @@ const titles = {create:'创建应用',edit:'编辑应用',toggle:'停用应用',
 
 function ModelConfiguration({app,session}:{app:App;session:Session}){
   const [model,setModel]=useState(app.model)
+  const [bound,setBound]=useState(app.provider_model_id||'')
+  const models=useApiModels(session,model==='cascade-api'||app.model==='cascade-api')
+  const selected=models.data?.find(m=>m.id===bound)
+  const dirty=model!==app.model||(model==='cascade-api'&&bound!==(app.provider_model_id||''))
+  const canSave=dirty&&(model!=='cascade-api'||!!selected)
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   const [saved,setSaved]=useState(false)
   async function save(){
-    if(busy||model===app.model||model==='cascade-api')return
+    if(busy||!canSave)return
     setBusy(true);setError('');setSaved(false)
     try{
-      await request<App>(root+'/'+app.id,session.csrf,{name:app.name,description:app.description||'',model,enabled:app.enabled,version:app.version},'PATCH')
+      await request<App>(root+'/'+app.id,session.csrf,{name:app.name,description:app.description||'',model,enabled:app.enabled,version:app.version,...(model==='cascade-api'?{provider_model_id:bound}:{})},'PATCH')
       setSaved(true)
       await queries.invalidateQueries({queryKey:['apps',session.user.id]})
     }catch(e){setError(e instanceof Error?e.message:'操作失败，请重试。')}
@@ -43,12 +53,13 @@ function ModelConfiguration({app,session}:{app:App;session:Session}){
   }
   return <div className="appSplit"><section className="panel"><h2>推理服务</h2><form className="appForm" onSubmit={e=>{e.preventDefault();void save()}}>
     <label>推理模式<Select aria-label="推理模式" value={model} onChange={setModel} options={Object.entries(appModes).map(([value,label])=>({value,label}))}/></label>
-    <Notice>{model==='cascade-api'?'外部模型供应商尚未接入，暂不可绑定。':model==='cascade-local'?'本地级联使用服务端配置的模型。':model==='aura'?'AURA 2 支持语音与文本。':'端到端实时网关暂未开放。'}</Notice>
+    {model==='cascade-api'&&<><label>外部语言模型<Select aria-label="外部语言模型" value={selected?bound:undefined} loading={models.isFetching} options={apiOptions(models.data)} onChange={setBound} placeholder="选择已启用且配置路由的模型"/></label>{models.error?<Alert type="error" message="模型目录读取失败" action={<Button onClick={()=>models.refetch()}>重试</Button>}/>:!models.isPending&&!models.data?.length?<Notice>暂无可用模型，请管理员配置供应商、模型和对应 API 级联实例。</Notice>:null}</>}
+    <Notice>{model==='cascade-api'?'连接将路由至所选模型对应的服务端固定 API 级联实例。':model==='cascade-local'?'本地级联使用服务端配置的模型。':model==='aura'?'AURA 2 支持语音与文本。':'端到端实时网关暂未开放。'}</Notice>
     <Notice>保存修改会断开当前应用的连接。切换模式前请确认客户端支持目标服务的会话参数。</Notice>
     {error&&<Alert type="error" message={error}/>}
     {saved&&<Alert type="success" message="模型配置已保存"/>}
-    <div className="appFormActions"><Button type="primary" htmlType="submit" icon={<Icon name="Check" size={16}/>} loading={busy} disabled={model===app.model||model==='cascade-api'}>保存模型配置</Button></div>
-  </form></section><section className="panel"><h2>当前生效配置</h2><dl><dt>推理模式</dt><dd>{appModes[app.model]}</dd><dt>服务标识</dt><dd>{app.model}</dd><dt>模型</dt><dd>由推理服务配置</dd><dt>活动会话</dt><dd>尚未接入</dd></dl></section></div>
+    <div className="appFormActions"><Button type="primary" htmlType="submit" icon={<Icon name="Check" size={16}/>} loading={busy} disabled={!canSave}>保存模型配置</Button></div>
+  </form></section><section className="panel"><h2>当前生效配置</h2><dl><dt>推理模式</dt><dd>{appModes[app.model]}</dd><dt>服务标识</dt><dd>{app.model}</dd><dt>模型</dt><dd>{app.model==='cascade-api'?(models.data?.find(m=>m.id===app.provider_model_id)?.model_id||(app.provider_model_id?'绑定不可用或尚未读取':'尚未绑定')):'由推理服务配置'}</dd><dt>活动会话</dt><dd>尚未接入</dd></dl></section></div>
 }
 
 function Copy({value,label}:{value:string;label:string}){
@@ -134,6 +145,9 @@ export default function Apps({session}:{session:Session}){
   const [issued,setIssued]=useState<Issued>()
   const [name,setName]=useState('')
   const [model,setModel]=useState<App['model']>('cascade-local')
+  const [bound,setBound]=useState('')
+  const models=useApiModels(session,model==='cascade-api')
+  const validBinding=model!=='cascade-api'||!!models.data?.some(m=>m.id===bound)
   const [description,setDescription]=useState('')
   const [expiry,setExpiry]=useState('')
   const [error,setError]=useState('')
@@ -150,7 +164,7 @@ export default function Apps({session}:{session:Session}){
   const keys=useQuery({queryKey:['keys',session.user.id,id],enabled:!!current&&showKeys,
     queryFn:()=>request<Key[]>(root+'/'+id+'/keys'),refetchInterval:60000})
   useEffect(()=>{
-    const sync=()=>{setHash(location.hash);setIssued(undefined);setOperation(undefined);setManagedId(undefined);setError('');setName('');setDescription('');setModel('cascade-local')}
+    const sync=()=>{setHash(location.hash);setIssued(undefined);setOperation(undefined);setManagedId(undefined);setError('');setName('');setDescription('');setModel('cascade-local');setBound('')}
     window.addEventListener('hashchange',sync)
     return ()=>window.removeEventListener('hashchange',sync)
   },[])
@@ -166,10 +180,10 @@ export default function Apps({session}:{session:Session}){
     void queries.invalidateQueries({queryKey:['keys',session.user.id]})
   }
   async function submit(){
-    if(busy||(!operation&&!creating)||(creating&&(!name.trim()||model==='cascade-api')))return
+    if(busy||(!operation&&!creating)||(creating&&(!name.trim()||!validBinding)))return
     const csrf=session.csrf
     const url=root+'/'+target?.id
-    const spec={name:name.trim(),description:description.trim(),model}
+    const spec={name:name.trim(),description:description.trim(),model,...(creating&&model==='cascade-api'?{provider_model_id:bound}:{})}
     setError('')
     setBusy(true)
     try{
@@ -207,7 +221,7 @@ export default function Apps({session}:{session:Session}){
   const sample='Authorization: Bearer ${OMNIDUPLEX_API_KEY}'
   const endpoint=new URL(location.origin)
   endpoint.protocol=location.protocol==='https:'?'wss:':'ws:'
-  const canConnect=current!==undefined&&isRealtimeModel(current.model)
+  const canConnect=current!==undefined&&canConnectApp(current)
   const example=quickstart.replace('ws://localhost:8145',endpoint.origin)
     .replaceAll('cascade-local',current?.model??'cascade-local')
   return <>
@@ -217,9 +231,9 @@ export default function Apps({session}:{session:Session}){
         <label>应用名称<Input autoFocus required value={name} maxLength={24} placeholder="例如，智能客服" onChange={e=>setName(e.target.value)}/></label>
         <label>用途说明<Input value={description} maxLength={80} placeholder="选填" onChange={e=>setDescription(e.target.value)}/></label>
         <label>推理模式<Select aria-label="推理模式" value={model} onChange={setModel} options={Object.entries(appModes).map(([value,label])=>({value,label}))}/></label>
-        {model==='cascade-api'?<><Notice>外部模型供应商尚未接入，暂不可绑定。</Notice><label>外部语言模型<Select disabled placeholder="暂无可用模型" options={[]}/></label></>:<Notice>{model==='cascade-local'?'本地级联使用服务端配置的模型，无需选择外部模型。':model==='aura'?'AURA 2 连接已运行的 AURA Stage 服务，支持语音与文本。':'端到端模式由独立实例提供，实时网关暂未开放。'}</Notice>}
+        {model==='cascade-api'?<><Notice>仅显示已启用且具有固定实例路由的外部语言模型。</Notice><label>外部语言模型<Select aria-label="外部语言模型" value={bound||undefined} loading={models.isFetching} placeholder="选择外部语言模型" options={apiOptions(models.data)} onChange={setBound}/></label>{models.error?<Alert type="error" message="模型目录读取失败"/>:!models.isPending&&!models.data?.length?<Notice>暂无可用模型，请联系管理员。</Notice>:null}</>:<Notice>{model==='cascade-local'?'本地级联使用服务端配置的模型，无需选择外部模型。':model==='aura'?'AURA 2 连接已运行的 AURA Stage 服务，支持语音与文本。':'端到端模式由独立实例提供，实时网关暂未开放。'}</Notice>}
         {error&&<Alert type="error" message={error}/>}
-        <div className="appFormActions"><Button type="primary" htmlType="submit" loading={busy} disabled={!name.trim()||model==='cascade-api'} icon={<Icon name="Check" size={16}/>}>创建应用</Button></div>
+        <div className="appFormActions"><Button type="primary" htmlType="submit" loading={busy} disabled={!name.trim()||!validBinding} icon={<Icon name="Check" size={16}/>}>创建应用</Button></div>
       </form></section><section className="panel"><h2>接入步骤</h2><div className="appSteps">{['绑定一种推理模式','配置会话和工具','在应用内创建密钥','通过 WebSocket 接入'].map((step,i)=><div key={step}>{'0'+(i+1)}　{step}</div>)}</div><Notice>创建应用不会启动新的推理实例。浏览器在线调试无需创建长期密钥。</Notice></section></div></>:
     !id?<>{!list.data?.length?<><h1>我的应用</h1><section className="panel appOnboarding">
       <div><h1>开始第一次通话</h1><p>创建应用并选择推理模式，就能在 Playground 测试语音对话。浏览器调试无需 API 密钥。</p>
@@ -236,7 +250,7 @@ export default function Apps({session}:{session:Session}){
           <div className="title"><Tag>{appModes[a.model]}</Tag>{state(a)}</div>
           <div className="appModel"><Icon name="BrainCircuit" size={16}/>{a.model}</div>
           <div className="appFacts"><div><small>今日会话</small><b title="尚未接入统计">—</b></div><div><small>云端工具</small><b title="尚未接入工具授权">—</b></div><div><small>有效密钥</small><b>{a.active_keys}</b></div></div>
-          <div className="title appCardActions"><Button type="link" href={address(a.id)} icon={<Icon name="ArrowUpRight" size={16}/>}>应用详情</Button><div className="tools">{toggle(a)}{a.enabled&&isRealtimeModel(a.model)&&<Button href={'#playground/'+a.id} icon={<Icon name="Mic"/>}>调试</Button>}</div></div>
+          <div className="title appCardActions"><Button type="link" href={address(a.id)} icon={<Icon name="ArrowUpRight" size={16}/>}>应用详情</Button><div className="tools">{toggle(a)}{a.enabled&&canConnectApp(a)&&<Button href={'#playground/'+a.id} icon={<Icon name="Mic"/>}>调试</Button>}</div></div>
         </article>)}</div>:<section className="panel"><Empty description="没有匹配的应用"/><Button onClick={()=>{setQuery('');setModeFilter('')}}>清除筛选</Button></section>}
       </>}</>:!current?<section className="panel"><Empty description={list.isFetching?'正在读取应用':'应用不存在或无权访问'}/><Button href="#apps">返回我的应用</Button></section>:
     <>
@@ -254,21 +268,21 @@ export default function Apps({session}:{session:Session}){
         <div className="title"><h2>应用密钥</h2>
           <Button type="primary" icon={<Icon name="Plus"/>} disabled={!current.enabled||busy} onClick={()=>open('issue',current)}>创建密钥</Button></div>
         <Notice>仅能调用当前应用。原文只在创建时展示一次，列表只显示前缀。请保存在服务端，勿写入浏览器代码。</Notice>
-        {!canConnect&&<Alert type="warning" message="实时网关暂未开放此推理模式。"/>}
+        {!canConnect&&<Alert type="warning" message={current.model==='cascade-api'?'请先在模型配置中绑定可用的外部语言模型。':'实时网关暂未开放此推理模式。'}/>}
         {keys.isPending?<Spin/>:keys.error?<Alert type="error" message="读取密钥失败" action={<Button onClick={()=>keys.refetch()}>重试</Button>}/>:
           <KeyList key={id} rows={keys.data} app={current} busy={busy} open={open}/>}
       </section>:tab!==''?<section className="panel"><Empty description="找不到此页面"/><Button href={address(current.id)}>返回快速接入</Button></section>:<div className="appSplit">
         <section className="panel"><h2>快速接入</h2>
           {canConnect?<>
             <p>在服务端运行 <code>python -m pip install websockets==16.0</code>，将本应用的密钥存入环境变量 <code>OMNIDUPLEX_API_KEY</code>。把示例保存为 <code>demo.py</code>，运行 <code>python demo.py</code> 查看一轮文本回复。</p>
-          </>:<p>实时网关暂未开放此推理模式。</p>}
+          </>:<p>{current.model==='cascade-api'?'请先在模型配置中绑定可用的外部语言模型。':'实时网关暂未开放此推理模式。'}</p>}
           <div className="tools">{canConnect&&<>
             <Copy value={example} label="复制示例"/></>}
           <Button href={address(id)+'/keys'} icon={<Icon name="KeyRound"/>}>管理密钥</Button></div>
           {canConnect&&<pre className="snippet" tabIndex={0} aria-label="Python 接入示例">{example}</pre>}
         </section>
         <section className="panel"><h2>应用信息</h2><dl><dt>App ID</dt><dd>{id}</dd>
-          <dt>推理模式</dt><dd>{appModes[current.model]}</dd><dt>调用标识</dt><dd>{current.model}</dd>
+          <dt>推理模式</dt><dd>{appModes[current.model]}</dd><dt>调用标识</dt><dd>{current.model}</dd>{current.model==='cascade-api'&&<><dt>模型绑定</dt><dd>{current.provider_model_id||'未绑定'}</dd></>}
           <dt>云端工具</dt><dd>尚未接入</dd><dt>有效密钥</dt><dd>{current.active_keys} 把</dd><dt>用途</dt><dd>{current.description||'未填写'}</dd></dl></section>
       </div>}
     </>}

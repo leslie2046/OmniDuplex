@@ -6,21 +6,21 @@ import type { components } from './api'
 import { Call, type Line, type ToolRecord } from './call'
 import { useAppDefaults } from './session-defaults'
 import { ResponseDetails, type ResponseTrace } from './performance'
-import { appModes, isRealtimeModel, type RealtimeModel } from './app-modes'
+import { appModes, isRealtimeModel, canConnectApp, type RealtimeModel } from './app-modes'
 import wave from '../.generated/wave.svg?raw'
 import './playground.css'
 
-type App=components['schemas']['AppView']
+type App=components['schemas']['AppView'] & {provider_model_id?:string|null}
 type RealtimeApp=App&{model:RealtimeModel}
 
 export default function Playground({session,appId}:{session:Session,appId?:string}) {
   const list=useQuery({queryKey:['apps',session.user.id],queryFn:()=>request<App[]>('/api/me/apps')})
-  const apps=list.data?.filter((a):a is RealtimeApp=>a.enabled&&isRealtimeModel(a.model))??[]
+  const apps=list.data?.filter((a):a is RealtimeApp=>a.enabled&&isRealtimeModel(a.model)&&canConnectApp(a))??[]
   const current=appId?apps.find(a=>a.id===appId):apps[0]
   return <>
     {list.isPending?<Spin/>:list.error?<Alert type="error" message="无法读取应用"
       action={<Button onClick={()=>list.refetch()}>重试</Button>}/>:
-      !apps.length?<><h1>Playground</h1><section className="panel appOnboarding"><div><h2>开始第一次通话</h2><p>请先创建或启用一个本地级联或 AURA 2 应用。</p><Button type="primary" icon={<Icon name="Plus"/>} href="#apps">管理应用</Button></div><div className="appOnboardingWave" aria-hidden="true" dangerouslySetInnerHTML={{__html:wave}}/></section></>:
+      !apps.length?<><h1>Playground</h1><section className="panel appOnboarding"><div><h2>开始第一次通话</h2><p>请先创建或启用一个本地级联、已绑定模型的 API 级联或 AURA 2 应用。</p><Button type="primary" icon={<Icon name="Plus"/>} href="#apps">管理应用</Button></div><div className="appOnboardingWave" aria-hidden="true" dangerouslySetInnerHTML={{__html:wave}}/></section></>:
       <Studio key={current?current.id+':'+current.model:appId} apps={apps} app={current} csrf={session.csrf} userId={session.user.id}/>}
   </>
 }

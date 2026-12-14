@@ -9,6 +9,7 @@ from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from .access import digest, now
+from .api_binding import available, resolve
 from .models import ApiKey, Application, Audit, RealtimeSession, User
 from .session_defaults import DefaultsEdit, DefaultsView, SessionDefaults
 
@@ -38,6 +39,7 @@ class AppInput(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     description: str = Field(default="", max_length=256)
     model: Literal["cascade-local", "cascade-api", "minicpm-o", "aura"]
+    provider_model_id: str | None = Field(default=None, min_length=1, max_length=36)
 
 
 class AppEdit(AppInput):
@@ -94,7 +96,7 @@ def revoke_owner_keys(db, owner_id):
 def app_view(item, count):
     return AppView(id=item.id, name=item.name, description=item.description, model=item.model,
                    enabled=item.enabled, version=item.version, created_at=item.created_at,
-                   active_keys=count)
+                   active_keys=count, provider_model_id=item.provider_model_id)
 
 
 def active_count():
@@ -108,12 +110,14 @@ def event(db, item, action, before=None, key=None):
     state = {
         "app.delete": "deleted", "key.create": "issued", "key.rotate": "issued", "key.revoke": "revoked"
     }.get(action, item.model + (" enabled" if item.enabled else " disabled"))
+    if action in {"app.create", "app.update"} and item.provider_model_id:
+        state += " binding=" + item.provider_model_id
     db.add(Audit(actor_id=item.owner_id, user_id=item.owner_id, action=action,
                  request_id=secrets.token_hex(16), before=before,
                  after=ref + " " + state))
 
 
-def router(database, current):
+def router(database, current, cfg):
     api = APIRouter(prefix="/api/me/apps")
 
     def active(user: User = Depends(current)):
@@ -151,6 +155,15 @@ def router(database, current):
         db.commit()
         return app_view(item, count)
 
+    @api.get("/available-api-models")
+    def api_models(user: User = Depends(active), db: Session = Depends(database)):
+        return [{"id": b.id, "model_id": b.model_id, "alias": b.alias,
+                 "provider_name": b.provider_name} for b in available(db, cfg)]
+
+    def validate_binding(db, item):
+        if item.provider_model_id and (item.model != "cascade-api" or not resolve(db, cfg, item)):
+            raise HTTPException(422, "api_model_unavailable")
+
     @api.get("")
     def apps(user: User = Depends(active), db: Session = Depends(database)) -> list[AppView]:
         rows = db.execute(select(Application, active_count()).outerjoin(ApiKey)
@@ -161,6 +174,7 @@ def router(database, current):
     @api.post("", status_code=201)
     def create(value: AppInput, user: User = Depends(active), db: Session = Depends(database)) -> AppView:
         item = Application(id="app_" + uuid4().hex, owner_id=user.id, enabled=True, **value.model_dump())
+        validate_binding(db, item)
         return save(db, item, "app.create")
 
     @api.patch("/{app_id}")
@@ -168,12 +182,23 @@ def router(database, current):
         if item.version != value.version:
             raise HTTPException(409, "app_stale")
         before = item.model + (" enabled" if item.enabled else " disabled")
+        if item.provider_model_id:
+            before += " binding=" + item.provider_model_id
         if item.model != value.model:
             # AURA fixes these two penalties; do not carry incompatible preferences across modes.
             if value.model == "aura":
                 item.session_defaults = {k: v for k, v in item.session_defaults.items()
                                          if k not in {"presence_penalty", "repetition_penalty"}}
+        old_model = item.model
         item.name, item.description, item.model = value.name, value.description, value.model
+        if "provider_model_id" in value.model_fields_set:
+            item.provider_model_id = value.provider_model_id
+            validate_binding(db, item)
+        elif old_model != item.model:
+            item.provider_model_id = None
+        if item.model == "cascade-api" and old_model != item.model:
+            item.session_defaults = {k: v for k, v in item.session_defaults.items()
+                                     if k not in {"top_k", "min_p", "repetition_penalty"}}
         item.enabled = value.enabled
         item.version += 1
         return save(db, item, "app.update", before)

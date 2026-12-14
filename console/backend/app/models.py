@@ -70,6 +70,7 @@ class Application(Base):
     model: Mapped[str] = mapped_column(String(32))
     enabled: Mapped[bool] = mapped_column(default=True)
     version: Mapped[int] = mapped_column(default=1)
+    provider_model_id: Mapped[str | None] = mapped_column(String(36))
     session_defaults: Mapped[dict] = mapped_column(JSONB, default=dict, server_default='{}')
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
@@ -114,6 +115,7 @@ class RealtimeSession(Base):
     end_reason: Mapped[str | None] = mapped_column(String(32))
     model: Mapped[str | None] = mapped_column(String(32))
     ready_at: Mapped[datetime | None]
+    llm_model: Mapped[str | None] = mapped_column(String(120))
     trace_enabled: Mapped[bool] = mapped_column(default=False, server_default='false')
     lease_until: Mapped[datetime | None] = mapped_column(index=True)
 

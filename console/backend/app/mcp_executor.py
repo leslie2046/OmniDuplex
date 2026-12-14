@@ -14,6 +14,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from .access import now
+from .api_binding import resolve
 from .mcp_catalog import mcp_session, list_remote_tools
 from .models import ApiKey, AppMcpGrant, Application, LoginSession, McpServer, McpTool, User
 
@@ -65,6 +66,10 @@ def routes(engine, cfg, grant):
     result = {}
     collisions = set()
     with Session(engine) as db:
+        if grant.model == 'cascade-api':
+            app = db.get(Application, grant.app_id)
+            if app is None or grant.binding is None or resolve(db, cfg, app) != grant.binding:
+                return {}
         for tool, server in db.execute(query):
             name = server.label + "__" + tool.name
             if (server.connection_ref not in cfg.mcp_connections or not NAME.fullmatch(name)
