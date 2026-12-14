@@ -54,7 +54,7 @@ export function StageLogButton({target,label,session}:{target:Target;label:strin
   }
   return <>
     <Button type="link" aria-label={'查看 '+label+' 日志'} onClick={()=>setOpen(true)}>查看日志</Button>
-    <Dialog open={open} title={label+' · Stage 日志'} footer={null} onCancel={close}>
+    <Dialog open={open} title={label+' · Stage 日志'} footer={<Button onClick={close}>关闭日志</Button>} onCancel={close}>
       <div className="appForm">
         <dl><dt>实例</dt><dd>{target.monitor_id}</dd><dt>容器</dt><dd><code>{target.replica}</code></dd></dl>
         <Notice>日志仅供授权管理员诊断。敏感信息过滤不能保证完全脱敏；每次读取均记录访问审计，不保存日志内容。</Notice>
