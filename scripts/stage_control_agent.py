@@ -15,11 +15,35 @@ import secrets
 import sqlite3
 import stat
 import threading
-import uuid
+from contextlib import contextmanager
 
 import stage_control as control
 
 ROOT = Path("/state")
+MAINTENANCE_LOCK = Path("/run/stage-maintenance.lock")
+
+
+@contextmanager
+def maintenance_lock(path):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        raise control.Rejected("maintenance_lock_unavailable") from None
+    with os.fdopen(fd, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise control.Rejected("maintenance_lock_unavailable")
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise control.Rejected("maintenance_in_progress") from None
+        except OSError:
+            raise control.Rejected("maintenance_lock_unavailable") from None
+        yield
+
+
+def guarded_restart(*args):
+    with maintenance_lock(MAINTENANCE_LOCK):
+        return control.restart(*args)
 TERMINAL = ("rejected", "unknown", "restart_returned", "service_routable")
 TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{32,128}")
 OP_RE = re.compile(r"[0-9a-f]{32}")
@@ -205,7 +229,7 @@ def main():
     # another running instance's journal.
     with (ROOT / "agent.lock").open("a") as guard:
         fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        journal = Journal(ROOT, project, profile)
+        journal = Journal(ROOT, project, profile, execute=guarded_restart)
         with HTTPServer(("0.0.0.0", 8188), handler(journal, credential)) as server:
             server.serve_forever()
 

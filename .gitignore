@@ -19,3 +19,5 @@ __pycache__/
 /backups/
 
 .env.stage-control
+
+/.omniduplex-stage.lock

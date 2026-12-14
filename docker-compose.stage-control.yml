@@ -17,6 +17,12 @@ services:
       # High authority even with :ro; never mount in Console.
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - control-state:/state
+      - type: bind
+        source: ${CONTROL_MAINTENANCE_LOCK:?Run scripts/stage-control.sh}
+        target: /run/stage-maintenance.lock
+        read_only: true
+        bind:
+          create_host_path: false
     ports:
       - "${CONTROL_BIND:-127.0.0.1}:${CONTROL_PORT:-8188}:8188"
     stop_grace_period: 150s

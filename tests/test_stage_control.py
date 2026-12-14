@@ -1,4 +1,5 @@
 import json
+import subprocess
 from pathlib import Path
 from datetime import datetime, timezone
 import sys
@@ -22,6 +23,28 @@ def row(cid,service,**extra):
 
 
 class ControlTests(unittest.TestCase):
+    def test_shared_lock_blocks_local_and_remote(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"stage.lock"
+            path.touch(mode=0o600)
+            # The shell lock and Python lock must contend on the same inode.
+            with agent.maintenance_lock(path):
+                result=subprocess.run(["flock","-n",str(path),"true"],check=False)
+                self.assertEqual(result.returncode,1)
+                with self.assertRaisesRegex(control.Rejected,"maintenance_in_progress"):
+                    with agent.maintenance_lock(path):
+                        self.fail("Duplicate acquisition")
+            result=subprocess.run(["flock","-n",str(path),"true"],check=False)
+            self.assertEqual(result.returncode,0)
+            with self.assertRaisesRegex(control.Rejected,"maintenance_lock_unavailable"):
+                with agent.maintenance_lock(path.with_name("missing")):
+                    self.fail("Missing lock must fail closed")
+            link=path.with_name("link")
+            link.symlink_to(path)
+            with self.assertRaisesRegex(control.Rejected,"maintenance_lock_unavailable"):
+                with agent.maintenance_lock(link):
+                    self.fail("Symlink must fail closed")
+
     def test_exact_target_only(self):
         calls=[]
         restarted=False

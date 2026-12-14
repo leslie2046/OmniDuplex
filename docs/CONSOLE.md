@@ -286,3 +286,8 @@ sh scripts/stage-control.sh token
 #### Stage 重启后可路由验证（待验证）
 
 新 Agent 在发送 restart 前必须取得 Head 内部 stage-readiness 的新鲜快照，目标 Stage 必须恰有一个已挂载且可路由副本，warmup 已结束。要求 Native Head 已启用 OMNI_STAGE_READINESS_ENABLED=1。重启后最多等待约 1200 秒，核对 Head 容器 ID 与启动时间不变、目标容器 ID 不变且启动时间更新、该 Stage 出现新代际之后的 MembershipController attachment 日志、当前快照再次显示恰好一个 attached/routable 副本。满足时记 service_routable / readiness_verified=true；超时、代际变化等记 unknown，绝不自动重放。旧 restart_returned 记录仍保留且未验证。不将可路由观测等同于端到端推理成功或精确 native replica 与 Docker PID 身份证明。尚未共享宿主机维护锁，禁止与 stages.sh 并发操作；仍须先断开会话，实际 GPU 验证前不开放生产 Console 重启入口。
+
+
+#### 本地与远程 Stage 维护互斥（待验证）
+
+从同一个推理主机仓库路径执行 stages.sh 和 stage-control.sh。两者默认共用仓库根目录 .omniduplex-stage.lock；如需跨工作目录使用，必须在两侧设置同一个绝对路径 OMNI_STAGE_LOCK_FILE。Agent 启动脚本预先创建该普通文件，Compose 以只读单文件 bind mount 传入 /run/stage-maintenance.lock。Agent 在调用 Docker 前申请非阻塞排他 flock，持有到就绪验证结束；已有本地维护操作则 rejected / maintenance_in_progress，缺失锁则拒绝操作。不要删除、替换、移动锁文件或在 Agent 运行中改用另一锁路径，否则 inode 不同会使互斥失效。升级 Agent 镜像并重新执行 stage-control.sh start（不是仅 restart），确保挂载生效。Linux 本地文件系统部署；手工 docker 命令不受此锁保护。Agent 被强制终止时内核释放锁，但已发出的 Docker 操作可能仍在执行，须先人工确认状态再继续维护。共享锁不是会话排空机制，实际 GPU 环境验证仍需完成。
