@@ -85,3 +85,7 @@ PYTHONPATH=plugins python3 -m unittest discover -s tests -p test_telemetry.py -v
 ~~~
 
 测试使用真实 SDK 内存 Span Exporter 和 Metric Reader，验证父子 Span、采样关闭仍有 Metrics、部分 Stage 数据及 MCP 错误/取消。真实 Collector 的 OTLP HTTP 导出仍需部署验收。
+
+## 与 Console 的关系
+
+OTEL 是可选的外部遥测出口，默认关闭。Console 的会话、响应指标、工具跨度和内部 Trace 由其 PostgreSQL 独立保存及查询；不需要部署 Collector 或 Tempo，且不受 OMNI_OTEL_SAMPLE_RATIO 影响。启用 OTEL 时按上文配置标准 OTLP Collector。主机即时资源状态仍来自私有只读采集器。参见 [Console 实现说明](CONSOLE_IMPLEMENTATION.md)。

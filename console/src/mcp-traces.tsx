@@ -13,10 +13,10 @@ const labels:Record<string,string>={
 }
 const ms=(n:number|null)=>n==null?'—':n+' ms'
 
-export default function McpTraces({sessionId}:{sessionId:string}){
+export default function McpTraces({sessionId,responseRef}:{sessionId:string;responseRef?:string}){
   const [page,setPage]=useState(1)
-  const query=useQuery({queryKey:['session-mcp-calls',sessionId,page],queryFn:()=>request<Page>('/api/me/sessions/'+sessionId+'/mcp-calls?page='+page),refetchInterval:15000})
-  return <section className="perfSection" aria-label="平台 MCP 调用记录"><div className="title"><h3>平台 MCP 调用记录</h3><Button type="link" onClick={()=>query.refetch()}>刷新调用</Button></div>
+  const query=useQuery({queryKey:['session-mcp-calls',sessionId,responseRef,page],queryFn:()=>request<Page>('/api/me/sessions/'+encodeURIComponent(sessionId)+'/mcp-calls?page='+page+(responseRef?'&response_ref='+encodeURIComponent(responseRef):'')),refetchInterval:15000})
+  return <section className="perfSection" aria-label={responseRef?"响应关联 MCP 调用":"平台 MCP 调用记录"}><div className="title"><h3>{responseRef?"响应关联 MCP 调用":"平台 MCP 调用记录"}</h3><Button type="link" onClick={()=>query.refetch()}>刷新调用</Button></div>
     {query.isPending?<Spin/>:query.error?<Alert type="error" message="无法读取 MCP 调用记录"/>:query.data&&<>
       {!query.data.items.length?<Empty description={query.data.trace_enabled?'暂无平台 MCP 调用记录':'此连接未启用平台 MCP 调用采集'}/>:query.data.items.map(row=>
         <details className="perfResponse" key={row.id}><summary><span>{row.tool_name} · {labels[row.status]||'未知状态'}</span><small>{formatTime(row.started_at)} · 总耗时 {ms(row.total_ms)}</small></summary>

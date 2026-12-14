@@ -75,6 +75,48 @@ def stage_snapshot(event):
     return obj(obj(event.get("vllm_omni")).get("stage_metrics"))
 
 
+def request_snapshot(event):
+    response = obj(event.get("response"))
+    for container in (obj(response.get("metadata")), obj(event.get("metadata")), event):
+        trace = obj(obj(container.get("vllm_omni")).get("omniduplex_request_trace"))
+        ref = trace.get("request_ref")
+        if isinstance(ref, str) and re.fullmatch(r"[0-9a-f]{64}", ref) and obj(trace.get("stages")):
+            return ref, trace["stages"]
+    return None, {}
+
+
+def merge_stages(target, snapshot):
+    for stage_id, values in snapshot.items():
+        if not isinstance(stage_id, str) or not re.fullmatch(r"(?:[0-9]|[12][0-9]|3[01])", stage_id):
+            continue
+        values = obj(values)
+        stage = target.setdefault(stage_id, {})
+        for name in STAGE_FIELDS:
+            value = tokens(values.get(name)) if name in TOKEN_FIELDS else metric(values.get(name))
+            if value is not None and (name not in FIRST_FIELDS or name not in stage):
+                stage[name] = value
+        if values.get("omni_llm_token_count_invalid") is True:
+            stage["omni_llm_token_count_invalid"] = True
+
+
+def gateway_timeline(row, source, ended):
+    # Relative to earliest explicitly associated gateway observation. Use only
+    # the same local monotonic clock; do not align native/device clocks.
+    observations = {
+        "input_ms": source.at if source else None,
+        "endpoint_ms": source.endpoint if source else None,
+        "response_created_ms": row.created_tick,
+        "first_text_ms": row.first_text,
+        "first_audio_ms": row.first_audio,
+        "response_end_ms": ended,
+    }
+    observations = {key: value if value is not None and
+                    0 <= ended - value <= MAX_MS / 1000 else None
+                    for key, value in observations.items()}
+    zero = min(v for v in observations.values() if v is not None)
+    return {key: span(zero, value) for key, value in observations.items()}
+
+
 @dataclass
 class InputObservation:
     origin: str
@@ -87,9 +129,12 @@ class ResponseObservation:
     rid: str
     input_id: str | None
     created: object
+    created_tick: float
     first_text: float | None = None
     first_audio: float | None = None
     stages: dict = field(default_factory=dict)
+    native_requests: dict = field(default_factory=dict)
+    native_requests_truncated: bool = False
     usage: tuple | None = None
 
 
@@ -145,7 +190,7 @@ class Collector:
             if len(self.active) >= 32:
                 oldest = next(iter(self.active))
                 self.finish(oldest, "incomplete")
-            self.active[rid] = ResponseObservation(rid, key, now())
+            self.active[rid] = ResponseObservation(rid, key, now(), stamp)
         row = self.active.get(rid)
         if not row:
             return
@@ -164,18 +209,17 @@ class Collector:
                 size = len(data) // 4 * 3 - (2 if data.endswith('==') else 1 if data.endswith('=') else 0)
                 if size > 0 and size % 2 == 0:
                     row.first_audio = stamp
-        # Only known numeric observations, no raw metadata or arbitrary strings.
-        for stage_id, values in stage_snapshot(event).items():
-            if not isinstance(stage_id, str) or not re.fullmatch(r"(?:[0-9]|[12][0-9]|3[01])", stage_id):
-                continue
-            values = obj(values)
-            stage = row.stages.setdefault(stage_id, {})
-            for field in STAGE_FIELDS:
-                value = tokens(values.get(field)) if field in TOKEN_FIELDS else metric(values.get(field))
-                if value is not None and (field not in FIRST_FIELDS or field not in stage):
-                    stage[field] = value
-            if values.get("omni_llm_token_count_invalid") is True:
-                stage["omni_llm_token_count_invalid"] = True
+        # Legacy upstream response aggregate is kept for compatibility only.
+        merge_stages(row.stages, stage_snapshot(event))
+        # Group request-local snapshots only when the native service explicitly
+        # identifies the originating request. No "last request" inference.
+        ref, snapshot = request_snapshot(event)
+        if ref is not None:
+            key = self.ref("native_request", ref)
+            if key in row.native_requests or len(row.native_requests) < 8:
+                merge_stages(row.native_requests.setdefault(key, {}), snapshot)
+            else:
+                row.native_requests_truncated = True
         usage = obj(response.get("usage"))
         pair = (tokens(usage.get("input_tokens")), tokens(usage.get("output_tokens")))
         if all(v is not None for v in pair):
@@ -193,8 +237,11 @@ class Collector:
         endpoint = source.endpoint if source else None
         pair, token_source = row.usage, "response_usage" if row.usage else None
         if pair is None and status == "completed":
+            # Do not treat a merged multi-request snapshot as a full usage count.
+            stage_source = (next(iter(row.native_requests.values())) if len(row.native_requests) == 1
+                            else row.stages if not row.native_requests else {})
             candidates = [(s.get("omni_llm_input_tokens"), s.get("omni_llm_output_tokens"))
-                          for s in row.stages.values()
+                          for s in stage_source.values()
                           if not s.get("omni_llm_token_count_invalid")
                           and "omni_observed_finish_ms" in s
                           and tokens(s.get("omni_llm_input_tokens")) is not None
@@ -214,6 +261,9 @@ class Collector:
             "endpoint_to_audio_ms": span(endpoint, row.first_audio),
             "input_tokens": pair[0] if pair else None, "output_tokens": pair[1] if pair else None,
             "token_source": token_source, "stages": row.stages,
+            "trace_detail": {"gateway": gateway_timeline(row, source, self.clock()),
+                "native_requests": [{"request_ref": ref, "stages": values} for ref, values in row.native_requests.items()],
+                "native_requests_truncated": row.native_requests_truncated},
         }))
 
     def report_playback(self, event):

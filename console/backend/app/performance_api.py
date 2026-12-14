@@ -8,6 +8,26 @@ from sqlalchemy.orm import Session
 from .models import RealtimeMcpCall, RealtimeResponse, RealtimeSession, User
 
 
+class GatewayTimeline(BaseModel):
+    input_ms: int | None
+    endpoint_ms: int | None
+    response_created_ms: int | None
+    first_text_ms: int | None
+    first_audio_ms: int | None
+    response_end_ms: int | None
+
+
+class NativeRequestTrace(BaseModel):
+    request_ref: str
+    stages: dict[str, dict[str, float | int | bool]]
+
+
+class LocalTraceDetail(BaseModel):
+    gateway: GatewayTimeline
+    native_requests: list[NativeRequestTrace]
+    native_requests_truncated: bool
+
+
 class ResponseTrace(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str
@@ -26,6 +46,7 @@ class ResponseTrace(BaseModel):
     output_tokens: int | None
     token_source: str | None
     stages: dict[str, dict[str, float | int | bool]]
+    trace_detail: LocalTraceDetail | None
 
 
 class TracePage(BaseModel):
@@ -87,9 +108,15 @@ def performance_router(database, current):
 
     @api.get("/api/me/sessions/{session_id}/mcp-calls")
     def mcp_calls(session_id: str, actor: User = Depends(current), db: Session = Depends(database),
-                  page: int = Query(1, ge=1, le=1000000)) -> McpCallPage:
+                  page: int = Query(1, ge=1, le=1000000),
+                  response_ref: str | None = Query(None, pattern=r'^[0-9a-f]{64}$')) -> McpCallPage:
         record = visible_session(db, actor, session_id)
         query = select(RealtimeMcpCall).where(RealtimeMcpCall.session_id == record.id)
+        if response_ref is not None:
+            if not db.scalar(select(RealtimeResponse.id).where(RealtimeResponse.session_id == record.id,
+                                                                 RealtimeResponse.id == response_ref)):
+                raise HTTPException(404, 'response_missing')
+            query = query.where(RealtimeMcpCall.response_ref == response_ref)
         total = db.scalar(select(func.count()).select_from(query.subquery()))
         items = db.scalars(query.order_by(RealtimeMcpCall.started_at, RealtimeMcpCall.id)
                           .offset((page - 1) * 10).limit(10)).all()

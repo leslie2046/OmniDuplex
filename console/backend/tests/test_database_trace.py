@@ -1,0 +1,124 @@
+import asyncio
+from datetime import timedelta
+
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
+
+from app.access import now
+from app.mcp_executor import ToolRoute
+from app.mcp_trace import CallObservation
+from app.models import RealtimeResponse, RealtimeSession
+from app.performance import Collector, TraceWriter
+from tests.test_access import change, profile, setup, signin
+
+A="a"*64
+B="b"*64
+
+
+def sample(ref, first, finish=None):
+    values={"omni_observed_submit_ms":0,"omni_observed_first_ms":first,
+            "omni_llm_input_tokens":10,"omni_llm_output_tokens":5,
+            "secret":"private"}
+    if finish is not None:
+        values["omni_observed_finish_ms"]=finish
+    return {"vllm_omni":{"stage_metrics":{"1":{"omni_observed_submit_ms":999}},
+        "omniduplex_request_trace":{"request_ref":ref,"stages":{"1":values}}}}
+
+
+def test_independent_request_clocks_and_gateway_anchors():
+    output=[]
+    tick=[0.0]
+    c=Collector("session",output.append,clock=lambda:tick[0])
+    def send(kind,at,**fields):
+        tick[0]=at
+        c.observe({"type":kind,**fields})
+    send("input_audio_buffer.speech_stopped",1,item_id="private-input")
+    send("conversation.item.input_audio_transcription.completed",1.2,item_id="private-input",
+         transcript="private-text")
+    send("response.created",1.3,input_item_id="private-input",response={"id":"private-rid"})
+    send("response.text.delta",1.4,response_id="private-rid",delta="private-output",metadata=sample(A,12))
+    send("response.output_audio.delta",1.6,response_id="private-rid",delta="AAAAAA==",metadata=sample(B,40))
+    send("response.output_audio.delta",1.7,response_id="private-rid",delta="AAAAAA==",metadata=sample(A,90,100))
+    send("response.done",2,response={"id":"private-rid","status":"completed","metadata":sample(B,70,80)})
+    row=output[-1][1]
+    detail=row["trace_detail"]
+    assert detail["gateway"]=={"input_ms":200,"endpoint_ms":0,"response_created_ms":300,
+        "first_text_ms":400,"first_audio_ms":600,"response_end_ms":1000}
+    assert (row["ttft_ms"],row["ttfa_ms"],row["endpoint_to_audio_ms"])==(200,400,600)
+    assert row["input_tokens"] is None  # No full response usage for multiple native requests.
+    assert row["stages"]["1"]["omni_observed_submit_ms"]==999
+    a,b=detail["native_requests"]
+    assert a["request_ref"]==c.ref("native_request",A)
+    assert b["request_ref"]==c.ref("native_request",B)
+    assert a["stages"]["1"]["omni_observed_first_ms"]==12
+    assert a["stages"]["1"]["omni_observed_finish_ms"]==100
+    assert b["stages"]["1"]["omni_observed_first_ms"]==40
+    assert b["stages"]["1"]["omni_observed_finish_ms"]==80
+    assert "private" not in str(row) and A not in str(row)
+
+    send("response.created",3,response={"id":"unlinked"})
+    for i in range(1,11):
+        send("response.speak",3+i*.01,response_id="unlinked",metadata=sample(f"{i:064x}",i))
+    c.close()
+    row=output[-1][1]
+    assert row["status"]=="incomplete"
+    assert row["trace_detail"]["native_requests_truncated"]
+    assert len(row["trace_detail"]["native_requests"])==8
+    assert row["trace_detail"]["gateway"]["input_ms"] is None
+    assert row["trace_detail"]["gateway"]["first_audio_ms"] is None
+
+
+def test_local_trace_database_history_and_response_mcp_filter(setup,monkeypatch):
+    monkeypatch.setenv("OMNI_OTEL_ENABLED","0")
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT",raising=False)
+    admin,member=signin(setup,"owner"),signin(setup,"member")
+    assert change(admin,profile(member),"approve").is_success
+    pending=signin(setup,"pending")
+    engine=create_engine(setup.database_url.get_secret_value())
+    stamp=now()
+    try:
+        with Session(engine) as db,db.begin():
+            for sid,uid in (("own",profile(member)["id"]),("other",profile(admin)["id"])):
+                db.add(RealtimeSession(id=sid,user_id=uid,app_id="historical",app_version=1,source="browser",
+                    model="cascade-local",trace_enabled=True,mcp_trace_enabled=True,started_at=stamp))
+            db.flush()
+            db.add(RealtimeResponse(id="f"*64,session_id="own",status="completed",
+                started_at=stamp-timedelta(seconds=1),ended_at=stamp,stages={}))
+        async def record():
+            writer=TraceWriter(engine,"own")
+            for i,ref in enumerate((A,B)):
+                rid=f"private-{i}"
+                writer.observe({"type":"response.created","response":{"id":rid}})
+                writer.observe({"type":"response.speak","response_id":rid,"metadata":sample(ref,10,20)})
+                obs=CallObservation(writer.enqueue,"own",f"{i+1:032x}",
+                    ToolRoute("test__lookup","lookup","test","internal","tool_1","server_1",1),rid)
+                obs.enter()
+                obs.finish("completed")
+                writer.observe({"type":"response.done","response":{"id":rid,"status":"completed"}})
+            await writer.close()
+            assert not writer.dropped
+        asyncio.run(record())
+        root="/api/me/sessions/own"
+        history=member.get(root+"/responses")
+        assert history.is_success,history.text
+        items=history.json()["items"]
+        assert len(items)==3
+        assert next(r for r in items if r["id"]=="f"*64)["trace_detail"] is None
+        for row in (r for r in items if r["id"]!="f"*64):
+            assert len(row["trace_detail"]["native_requests"])==1
+            result=member.get(root+"/mcp-calls",params={"response_ref":row["id"]})
+            assert result.is_success,result.text
+            assert result.json()["total"]==1
+            assert result.json()["items"][0]["response_ref"]==row["id"]
+            assert admin.get(root+"/mcp-calls",params={"response_ref":row["id"]}).is_success
+        assert member.get(root+"/mcp-calls").json()["total"]==2
+        assert member.get(root+"/mcp-calls",params={"response_ref":"f"*64}).json()["total"]==0
+        assert member.get(root+"/mcp-calls",params={"response_ref":"e"*64}).status_code==404
+        assert member.get(root+"/mcp-calls",params={"response_ref":"bad"}).status_code==422
+        assert member.get("/api/me/sessions/other/responses").status_code==404
+        assert pending.get(root+"/mcp-calls").status_code==403
+        assert "private-" not in history.text and "secret" not in history.text
+        with Session(engine) as db:
+            assert len(db.scalars(select(RealtimeResponse).where(RealtimeResponse.session_id=="own")).all())==3
+    finally:
+        engine.dispose()

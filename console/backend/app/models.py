@@ -156,6 +156,7 @@ class RealtimeResponse(Base):
     output_tokens: Mapped[int | None]
     token_source: Mapped[str | None] = mapped_column(String(16))
     stages: Mapped[dict] = mapped_column(JSONB, default=dict, server_default='{}')
+    trace_detail: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
 
 
 class ModelProvider(Base):
