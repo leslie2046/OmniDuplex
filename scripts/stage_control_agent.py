@@ -20,7 +20,7 @@ import uuid
 import stage_control as control
 
 ROOT = Path("/state")
-TERMINAL = ("rejected", "unknown", "restart_returned")
+TERMINAL = ("rejected", "unknown", "restart_returned", "service_routable")
 TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{32,128}")
 OP_RE = re.compile(r"[0-9a-f]{32}")
 
@@ -74,7 +74,7 @@ class Journal:
         body = json.loads(row["request"])
         return {"id": op, "service": body["service"], "replica": body["replica"],
                 "state": row["state"], "created_at": row["created"], "updated_at": row["updated"],
-                "code": row["code"], "readiness_verified": False}
+                "code": row["code"], "readiness_verified": row["state"] == "service_routable"}
 
     def submit(self, body):
         validate(body, self.profile)
@@ -100,8 +100,9 @@ class Journal:
     def work(self, body):
         state, code = "unknown", "execution_uncertain"
         try:
-            self.execute(self.project, self.profile, body["service"], body["replica"], body["started_at"])
-            state, code = "restart_returned", None
+            result = self.execute(self.project, self.profile, body["service"], body["replica"], body["started_at"])
+            if result["state"] in ("service_routable", "unknown"):
+                state, code = result["state"], result.get("code")
         except control.Rejected as exc:
             state, code = "rejected", str(exc)
         except Exception:
