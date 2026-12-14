@@ -27,7 +27,7 @@ test('实际 Stage 和 GPU 快照、失效与移动端展示',async({page})=>{
     ]}})
   })
   await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:new Date(Date.now()-86400000).toISOString(),end:new Date().toISOString(),step_minutes:60,buckets:[]}}))
-  await page.goto('/#services/cascade-api')
+  await page.goto('/services/cascade-api')
   await expect(page.getByRole('heading',{name:'实际运行监控'})).toBeVisible()
   await expect(page.getByRole('heading',{name:'gpu-node-a'})).toBeVisible()
   const panel=page.locator('section.panel').filter({has:page.getByRole('heading',{name:'gpu-node-a',exact:true})})
@@ -74,7 +74,7 @@ test('未配置采集器不推断 Stage 或 GPU 状态',async({page})=>{
   await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{active:[],events:[]}}))
   await page.route('**/api/admin/inference/runtime',route=>route.fulfill({json:{sampled_at:new Date().toISOString(),monitors:[]}}))
   await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:new Date(Date.now()-86400000).toISOString(),end:new Date().toISOString(),step_minutes:60,buckets:[]}}))
-  await page.goto('/#services/cascade-api')
+  await page.goto('/services/cascade-api')
   await expect(page.getByText('尚未配置此推理服务的主机采集器',{exact:false})).toBeVisible()
   await expect(page.getByRole('heading',{name:'GPU 资源 · 主机级'})).toHaveCount(0)
 })
@@ -129,7 +129,7 @@ for(const scope of ['service','instance'] as const)test('管理员 Stage 重启�
     operation={...operation,state:'service_routable',readiness_verified:true}
     return r.fulfill({json:operation})
   })
-  await page.goto('/#services/cascade-api')
+  await page.goto('/services/cascade-api')
   const restart=page.getByRole('button',{name:'重启 judge',exact:true})
   await expect(restart).toBeDisabled()
   if(scope==='service'){
@@ -182,7 +182,7 @@ test('按需查看退出 Stage 日志并清除弹窗内容',async({page})=>{
     expect(r.request().postDataJSON()).toEqual({monitor_id:'gpu-node-a',service:'asr',replica:replica.id,lines:100})
     return r.fulfill({json:{version:1,service:'asr',replica:replica.id,lines:['fixture startup failure'],truncated:true,sampled_at:new Date().toISOString()}})
   })
-  await page.goto('/#services/cascade-api')
+  await page.goto('/services/cascade-api')
   const button=page.getByRole('button',{name:'查看 ASR 日志',exact:true})
   await expect(button).toBeVisible()
   await button.click()
@@ -240,7 +240,7 @@ test('Native 实际生成探测需要排空、确认并展示脱敏指标',async
     result={...body,monitor_id:'gpu-node-a',state:'passed',code:'ok',started_at:new Date().toISOString(),finished_at:new Date().toISOString(),ttft_ms:123,ttfa_ms:456,total_ms:789}
     return r.fulfill({json:result})
   })
-  await page.goto('/#services/aura')
+  await page.goto('/services/aura')
   const button=page.getByRole('button',{name:'文本与音频探测',exact:true})
   await expect(button).toBeDisabled()
   await page.getByRole('button',{name:'进入实例维护',exact:true}).click()
@@ -298,7 +298,7 @@ for(const release of [false,true])test('自动滚动任务展示固定实例顺�
     job={...job,state:'stopped',stop_requested:true}
     return r.fulfill({json:job})
   })
-  await page.goto('/#services/aura')
+  await page.goto('/services/aura')
   if(release){
     // Ant Design overlays the readonly combobox with its visible selected value.
     const stageSelect=page.locator('.ant-select[aria-label="滚动重启 Stage"]')

@@ -31,7 +31,7 @@ test('当前异常检测区分严重、低样本和陈旧观测',async({page})=>
   let channel={name:'ops',format:'wecom',version:0,enabled:true,services:[] as string[],critical_only:true}
   await page.route('**/api/admin/inference/webhook-channels/ops',r=>{expect(r.request().method()).toBe('PATCH');expect(r.request().headers()['x-csrf-token']).toBe('test');expect(r.request().postDataJSON()).toEqual({version:0,enabled:false,services:[],critical_only:true});channel={...channel,enabled:false,version:1};return r.fulfill({json:channel})})
   await page.route('**/api/admin/inference/webhook-deliveries',r=>r.fulfill({json:{channels:[channel],deliveries:[{id:1,event_id:2,channel:'ops',status:'sent',attempts:1,created_at:stamp,next_attempt:stamp,finished_at:stamp,error_code:null}]}}))
-  await page.goto('/#services')
+  await page.goto('/services')
   const webhook=page.getByRole('region',{name:'Webhook 通知'})
   await expect(webhook.getByText('ops · 企业微信')).toBeVisible()
   await expect(webhook.getByRole('checkbox',{name:'仅严重告警'})).toBeChecked()

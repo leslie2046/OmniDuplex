@@ -6,6 +6,7 @@ import { palette, paths } from '../../.generated/design'
 import '../../.generated/tokens.css'
 import './ui.css'
 import './workspace.css'
+import { followLink } from '../router'
 
 export type Mode = keyof typeof palette
 const px = (value: string) => Number.parseFloat(value)
@@ -47,7 +48,10 @@ export function Icon({name, size = 18}: {name: keyof typeof paths; size?: 16|18|
 }
 
 export function Button(props: ButtonProps) {
-  return <AntButton {...props} />
+  return <AntButton {...props} onClick={event=>{
+    props.onClick?.(event)
+    if (!props.disabled && !props.loading) followLink(event)
+  }}/>
 }
 
 export function Dialog({danger=false, ...props}: ModalProps & {danger?: boolean}) {
@@ -148,7 +152,7 @@ export function Workspace({groups, current, account, mode, onTheme, onLogout, lo
     {groups.map(group => <div key={group.label} className="od-nav-group">
       <small>{group.label}</small>
       {group.links.map(link => <a key={link.id} href={link.href}
-        aria-current={link.id === current.id ? 'page' : undefined} onClick={() => setDrawer(false)}>
+        aria-current={link.id === current.id ? 'page' : undefined} onClick={event => { setDrawer(false); followLink(event) }}>
         <Icon name={link.icon}/>{link.label}
       </a>)}
     </div>)}
@@ -184,7 +188,7 @@ export function Workspace({groups, current, account, mode, onTheme, onLogout, lo
         <div className="od-topbar-actions">
           <Button type="text" aria-label="切换主题" icon={<Icon name={mode === 'dark' ? 'Sun' : 'Moon'}/>} onClick={onTheme}/>
           <Dropdown trigger={['click']} menu={{items:[
-            {key:'account', label:<a href={account.href}>我的账户</a>, icon:<Icon name="UserRound"/>},
+            {key:'account', label:<a href={account.href} onClick={followLink}>我的账户</a>, icon:<Icon name="UserRound"/>},
             {key:'logout', label:'退出登录', icon:<Icon name="LogOut"/>, disabled:loggingOut, onClick:onLogout}
           ]}}>
             <Button className="od-account-trigger" type="text" aria-label={'账号菜单，' + account.name}>

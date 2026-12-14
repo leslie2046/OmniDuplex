@@ -19,7 +19,7 @@ test('内置供应商无需数据库初始化，配置时才创建并复用服�
     }
     return route.fulfill({json:catalog})
   })
-  await page.goto('/#providers')
+  await page.goto('/providers')
   const rail=page.locator('.providerRail')
   for(const name of names)await expect(rail.getByRole('button',{name:new RegExp(name,'i')})).toBeVisible()
   await expect(rail.getByRole('button')).toHaveCount(6)
@@ -48,7 +48,7 @@ test('已存在供应商和自定义供应商不被预置覆盖，支持别名�
   ]}
   await page.route('**/api/me',route=>route.fulfill({json:{csrf:'test',user:admin}}))
   await page.route('**/api/admin/providers',route=>route.fulfill({json:catalog}))
-  await page.goto('/#providers')
+  await page.goto('/providers')
   const rail=page.locator('.providerRail')
   await expect(rail.getByRole('button')).toHaveCount(7)
   await rail.getByRole('button',{name:/Qwen/i}).click()

@@ -10,7 +10,7 @@ for(const role of ['user','admin']){
     await page.route('**/api/me/apps',r=>r.fulfill({json:[app]}))
     await page.route('**/api/me/apps/local/keys',r=>r.fulfill({json:[key,
       {...key,id:'second',prefix:'od_sk_demoB',status:'revoked',revoked_at:date,last_used_at:date}]}))
-    await page.goto('/#apps/local/keys')
+    await page.goto('/apps/local/keys')
     const search=page.getByLabel('搜索用途或密钥前缀')
     const rows=page.locator('.wide:visible tbody tr[data-row-key], .keyCards:visible article')
     await search.fill('生产')

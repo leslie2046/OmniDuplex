@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { QueryClientProvider, useMutation, useQuery } from '@tanstack/react-query'
 import { Alert, Button, ConsoleTheme, Dialog, Icon, Spin, Workspace, type Mode, type NavigationGroup } from './ui'
 import { loadSession, queries, request, roleNames, type Session } from './client'
+import { normalizeLegacyRoute, useRoute } from './router'
 import Apps from './apps'
 import DashboardPanel from './dashboard'
 import InferencePanel from './inference'
@@ -24,41 +25,37 @@ const errors: Record<string,string> = {
   failed:'登录未完成，请重新尝试或联系管理员。'
 }
 if (outcome) history.replaceState(null,'','/')
+normalizeLegacyRoute()
 
 const personal: NavigationGroup = {label:'个人',links:[
-  {id:'dashboard',label:'仪表盘',href:'#dashboard',icon:'ChartNoAxesCombined'},
-  {id:'playground',label:'Playground',href:'#playground',icon:'Mic'},
-  {id:'apps',label:'我的应用',href:'#apps',icon:'Blocks'}
+  {id:'dashboard',label:'仪表盘',href:'/dashboard',icon:'ChartNoAxesCombined'},
+  {id:'playground',label:'Playground',href:'/playground',icon:'Mic'},
+  {id:'apps',label:'我的应用',href:'/apps',icon:'Blocks'}
 ]}
 const inference: NavigationGroup = {label:'推理管理',links:[
-  {id:'services',label:'推理服务',href:'#services',icon:'Workflow'},
-  {id:'providers',label:'模型供应商',href:'#providers',icon:'Cloud'}
+  {id:'services',label:'推理服务',href:'/services',icon:'Workflow'},
+  {id:'providers',label:'模型供应商',href:'/providers',icon:'Cloud'}
 ]}
 const system: NavigationGroup = {label:'系统管理',links:[
-  {id:'users',label:'用户管理',href:'#users',icon:'Users'},
-  {id:'mcp',label:'MCP',href:'#mcp',icon:'Workflow'},
-  {id:'audit',label:'审计日志',href:'#audit',icon:'ScrollText'},
-  {id:'settings',label:'系统设置',href:'#settings',icon:'Settings2'}
+  {id:'users',label:'用户管理',href:'/users',icon:'Users'},
+  {id:'mcp',label:'MCP',href:'/mcp',icon:'Workflow'},
+  {id:'audit',label:'审计日志',href:'/audit',icon:'ScrollText'},
+  {id:'settings',label:'系统设置',href:'/settings',icon:'Settings2'}
 ]}
-const accountRoute = '#me'
+const accountRoute = '/me'
 
 function App() {
   const [theme,setTheme] = useState<Mode>(()=>localStorage.getItem('od-theme')==='dark'?'dark':'light')
-  const [route,setRoute]=useState(location.hash)
-  const [page,appId]=route.split('/')
-  const apps=page==='#apps'
-  const play=page==='#playground'
-  const dashboard=page==='#dashboard'
-  const services=page==='#services'
-  const providers=page==='#providers'
-  const mcp=page==='#mcp'
-  const audit=page==='#audit'
-  const settings=page==='#settings'
-  useEffect(()=>{
-    const sync=()=>setRoute(location.hash)
-    window.addEventListener('hashchange',sync)
-    return ()=>window.removeEventListener('hashchange',sync)
-  },[])
+  const route=useRoute()
+  const [,page,appId]=route.split('/')
+  const apps=page==='apps'
+  const play=page==='playground'
+  const dashboard=page==='dashboard'
+  const services=page==='services'
+  const providers=page==='providers'
+  const mcp=page==='mcp'
+  const audit=page==='audit'
+  const settings=page==='settings'
   const [help,setHelp] = useState(false)
   const [local,setLocal]=useState(false)
   const me = useQuery({
@@ -87,7 +84,7 @@ function App() {
   const currentLink=dashboard?personal.links[0]:play?personal.links[1]:apps?personal.links[2]:
     providers&&isAdmin?inference.links[1]:services&&isAdmin?inference.links[0]:
     settings&&isAdmin?system.links[3]:audit&&isAdmin?system.links[2]:mcp&&isAdmin?system.links[1]:isAdmin&&route!==accountRoute?system.links[0]:undefined
-  const current={id:currentLink?.id||'account',label:route==='#apps/create'?'创建应用':currentLink?.label||'我的账户',
+  const current={id:currentLink?.id||'account',label:route==='/apps/create'?'创建应用':currentLink?.label||'我的账户',
     section:currentLink?.id==='services'||currentLink?.id==='providers'?inference.label:system.links.some(l=>l.id===currentLink?.id)?system.label:personal.label}
   const toggleTheme=()=>{
     const next=theme==='dark'?'light':'dark'
@@ -108,7 +105,7 @@ function App() {
       loggingOut={logout.isPending} onLogout={()=>logout.mutate(session)}
       footer={<a href="https://github.com/leslie2046/OmniDuplex#console-docker"><Icon name="BookOpen"/>开发文档</a>}>
       {error&&<Alert type="error" message={error.message}/>}
-      {audit&&isAdmin?<AuditPanel key={user.id} session={session}/>:settings&&isAdmin?<PlatformSettingsPanel key={user.id} session={session}/>:mcp?<McpPanel key={user.id} session={session}/>:providers?<ProvidersPanel key={user.id} session={session}/>:services?<InferencePanel key={user.id} session={session} serviceId={appId}/>:dashboard?<DashboardPanel key={user.id} session={session}/>:play?<Playground key={user.id} session={session} appId={appId}/>:apps?<Apps key={user.id} session={session}/>:
+      {audit&&isAdmin?<AuditPanel key={user.id} session={session}/>:settings&&isAdmin?<PlatformSettingsPanel key={user.id} session={session}/>:mcp?<McpPanel key={user.id} session={session}/>:providers?<ProvidersPanel key={user.id} session={session}/>:services?<InferencePanel key={user.id} session={session} serviceId={appId}/>:dashboard?<DashboardPanel key={user.id} session={session}/>:play?<Playground key={user.id} session={session} appId={appId}/>:apps?<Apps key={user.id} session={session} route={route}/>:
         current.id==='users'?<UsersPanel key={user.id} session={session}/>:
         <section className="profile panel">
           <Icon name="ShieldCheck" size={32}/><h1>我的账户</h1>

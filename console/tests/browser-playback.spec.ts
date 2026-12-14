@@ -66,7 +66,7 @@ test('输出设备时钟首播、首播前打断与明确输入关联',async({pa
       if(e.type==='console.performance.playback')reports.push(e)
     })
   })
-  await page.goto('/#playground')
+  await page.goto('/playground')
   await page.getByRole('button',{name:'开始通话',exact:true}).click()
   await page.getByRole('button',{name:'性能',exact:true}).click()
   const good=page.getByText('TTFT 120 ms · TTFA 300 ms',{exact:true})
@@ -109,7 +109,7 @@ test('没有输出时间戳时不以计划时间或播放 ACK 冒充首播',asyn
       if(e.type==='console.performance.playback')reports++
     })
   })
-  await page.goto('/#playground')
+  await page.goto('/playground')
   await page.getByRole('button',{name:'开始通话',exact:true}).click()
   await expect.poll(()=>ack).toBe(1)
   await page.getByRole('button',{name:'性能',exact:true}).click()

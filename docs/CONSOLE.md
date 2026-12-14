@@ -67,7 +67,7 @@ SDK 用户在「我的应用 → API 密钥」填写用途和到期时间，密�
 
 ## 技术选型与接口边界
 
-**前端选 React + TypeScript + Vite + Ant Design。** 主要页面是筛选表格、详情抽屉、授权表单与确认弹窗，适合共用组件。React Router 管理路由，TanStack Query 管理查询和失效刷新，基于 FastAPI OpenAPI 生成请求类型。P3 再引入 ECharts。登录后使用的单页应用可以静态部署，无需额外的服务端渲染进程。
+**前端选 React + TypeScript + Vite + Ant Design。** 主要页面是筛选表格、详情抽屉、授权表单与确认弹窗，适合共用组件。使用浏览器 History API 管理同源页面路由（无额外路由依赖），TanStack Query 管理查询和失效刷新，基于 FastAPI OpenAPI 生成请求类型。P3 再引入 ECharts。登录后使用的单页应用可以静态部署，无需额外的服务端渲染进程。
 
 **后端选 FastAPI + SQLAlchemy + Alembic + PostgreSQL。** 同一域名下分别路由到控制台静态资源、Admin API 和 Gateway。初期用 PostgreSQL 存储会话和授权，按实际并发需求再引入 Redis。控制台发布独立于推理容器。
 
@@ -381,3 +381,8 @@ Stage Control 与本地主机维护使用同一个空锁文件，保留 inode；
 ### 纯工具调用的原生请求 Trace（待验证）
 
 在 Native Cascade / AURA 的 function call 发布路径上，将产生该 call 的 model_result 自身的 Stage 快照附加到现有 `response.function_call_arguments.done` 的可选 metadata。纯工具调用响应及带播报前缀的工具调用都使用明确的请求引用，不借用最近的文本或音频请求。旧版上游、没有有效 Stage 快照时保持原有事件；不在工具参数、历史消息中写入 Trace，不导出原始请求 ID、工具参数或结果。Console 继续通过 response ID 将工具记录与对应响应关联，数据库按请求引用分别保存 Stage 快照；多请求响应不合并 Token 计数。本批不新增数据库迁移、不依赖 OTEL 或外部监控，也不宣称建立了 MCP 与原生 Request 的 OTEL 父子 Span 或精确工具续接关系。固定上游两处发布路径的守卫检查和数据库采集回归覆盖本批；真实模型工具调用与镜像构建待验证。
+
+
+## Console History 路由（待验证）
+
+生产控制台采用无 Hash 的真实路径，例如 `/providers`、`/services/aura`、`/apps/{id}/keys`、`/playground/{id}`。侧栏、应用详情、下拉切换等使用同源 History API，支持前进、后退、直接访问和刷新；链接保留真实 href，浏览器可正常在新标签打开。已知旧书签（`/#providers`、`/#apps/{id}/keys` 等）在入口使用 replaceState 转换，不新增历史记录，不把任意 Hash 转成请求路径。根路径的登录、准入与默认页面保持原行为，OIDC 回调及退出不变。Nginx 现有 `try_files $uri /index.html` 支持深链接；外部反代需将这些页面路径原样转发到 Console Web，不能只转发根路径。API、认证、Realtime WebSocket 和静态资源路径保持原状，无数据库或 Native 镜像变更。离线设计原型和组件示例保留原有 Hash 锚点。CI 与实际反向代理部署待验证。

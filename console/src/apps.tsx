@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Select, Spin, Tag, Notice, Table, Pagination } from './ui'
 import { formatTime, queries, request, type Session } from './client'
+import { followLink, getPath, navigate } from './router'
 import type { Schema, ApiBody, ApiResponse } from './api-contract'
 import SessionLogs from './session-logs'
 import { AppMcpPanel } from './mcp'
@@ -22,7 +23,7 @@ type Issued = Schema['Issued']
 type Operation = 'create'|'edit'|'toggle'|'delete'|'issue'|'rotate'|'revoke'
 const states = {active:'有效',revoked:'已吊销',expired:'已到期'}
 const root = '/api/me/apps'
-const address = (id:string)=>'#apps/'+id
+const address = (id:string)=>'/apps/'+id
 const appTabs = [
   ['','快速接入'],['model','模型配置'],['defaults','会话配置'],['tools','工具'],['keys','API 密钥'],['logs','日志']
 ] as const
@@ -134,8 +135,7 @@ function KeyList({rows,app,busy,open}:{rows:Key[],app:App,busy:boolean,
   </>
 }
 
-export default function Apps({session}:{session:Session}){
-  const [hash,setHash]=useState(location.hash)
+export default function Apps({session,route}:{session:Session;route:string}){
   const [query,setQuery]=useState('')
   const [modeFilter,setModeFilter]=useState('')
   const [operation,setOperation]=useState<Operation>()
@@ -151,10 +151,10 @@ export default function Apps({session}:{session:Session}){
   const [expiry,setExpiry]=useState('')
   const [error,setError]=useState('')
   const [busy,setBusy]=useState(false)
-  const creating=hash==='#apps/create'
-  const id=creating?'':hash.split('/')[1]||''
+  const creating=route==='/apps/create'
+  const id=creating?'':route.split('/')[2]||''
   const [managedId,setManagedId]=useState<string>()
-  const tab=hash.split('/')[2]||''
+  const tab=route.split('/')[3]||''
   const showKeys=tab==='keys'
   const showLogs=tab==='logs'
   const list=useQuery({queryKey:['apps',session.user.id],queryFn:()=>request<App[]>(root)})
@@ -163,10 +163,8 @@ export default function Apps({session}:{session:Session}){
   const keys=useQuery({queryKey:['keys',session.user.id,id],enabled:!!current&&showKeys,
     queryFn:()=>request<Key[]>(root+'/'+id+'/keys'),refetchInterval:60000})
   useEffect(()=>{
-    const sync=()=>{setHash(location.hash);setIssued(undefined);setOperation(undefined);setManagedId(undefined);setError('');setName('');setDescription('');setModel('cascade-local');setBound('')}
-    window.addEventListener('hashchange',sync)
-    return ()=>window.removeEventListener('hashchange',sync)
-  },[])
+    setIssued(undefined);setOperation(undefined);setManagedId(undefined);setError('');setName('');setDescription('');setModel('cascade-local');setBound('')
+  },[route])
   function open(op:Operation,a?:App,k?:Key){
     setOperation(op);setTarget(a);setKey(k);setError('')
     setName(k?.name ?? (a && op!=='issue' ? a.name : ''))
@@ -190,14 +188,14 @@ export default function Apps({session}:{session:Session}){
         const app=await request<App>(root,csrf,spec,'POST')
         setQuery('');setModeFilter('')
         queries.setQueryData<App[]>(['apps',session.user.id],old=>[...(old||[]),app])
-        if(location.hash==='#apps/create')location.hash=address(app.id)
+        if(getPath()==='/apps/create')navigate(address(app.id))
       }else if(target){
         if(operation==='edit'||operation==='toggle'){
           await request<App>(url,csrf,{...spec,version:target.version,
             enabled:operation==='toggle'?!target.enabled:target.enabled},'PATCH')
         }else if(operation==='delete'){
           await request(url+'?version='+target.version,csrf,undefined,'DELETE')
-          location.hash='#apps'
+          navigate('/apps')
         }else if(operation==='revoke'){
           await request(url+'/keys/'+key?.id+'/revoke',csrf)
         }else{
@@ -225,7 +223,7 @@ export default function Apps({session}:{session:Session}){
     .replaceAll('cascade-local',current?.model??'cascade-local')
   return <>
     {list.isPending?<Spin/>:list.error?<Alert type="error" message="读取应用失败" action={<Button onClick={()=>list.refetch()}>重试</Button>}/>:
-    creating?<><div className="title"><h1>创建应用</h1><Button href="#apps" icon={<Icon name="ArrowLeft"/>}>返回列表</Button></div>
+    creating?<><div className="title"><h1>创建应用</h1><Button href="/apps" icon={<Icon name="ArrowLeft"/>}>返回列表</Button></div>
       <div className="appSplit"><section className="panel"><h2>基本信息</h2><form className="appForm" onSubmit={e=>{e.preventDefault();if(name.trim())void submit()}}>
         <label>应用名称<Input autoFocus required value={name} maxLength={24} placeholder="例如，智能客服" onChange={e=>setName(e.target.value)}/></label>
         <label>用途说明<Input value={description} maxLength={80} placeholder="选填" onChange={e=>setDescription(e.target.value)}/></label>
@@ -236,31 +234,31 @@ export default function Apps({session}:{session:Session}){
       </form></section><section className="panel"><h2>接入步骤</h2><div className="appSteps">{['绑定一种推理模式','配置会话和工具','在应用内创建密钥','通过 WebSocket 接入'].map((step,i)=><div key={step}>{'0'+(i+1)}　{step}</div>)}</div><Notice>创建应用不会启动新的推理实例。浏览器在线调试无需创建长期密钥。</Notice></section></div></>:
     !id?<>{!list.data?.length?<><h1>我的应用</h1><section className="panel appOnboarding">
       <div><h1>开始第一次通话</h1><p>创建应用并选择推理模式，就能在 Playground 测试语音对话。浏览器调试无需 API 密钥。</p>
-      <Button type="primary" icon={<Icon name="Plus"/>} href="#apps/create">创建应用</Button></div>
+      <Button type="primary" icon={<Icon name="Plus"/>} href="/apps/create">创建应用</Button></div>
       <div className="appOnboardingWave" aria-hidden="true" dangerouslySetInnerHTML={{__html:wave}}/>
     </section></>:<>
-      <div className="title"><div><h1>我的应用</h1><p>选择推理模式、授权工具和管理密钥。停用应用会断开当前会话。</p></div><Button type="primary" icon={<Icon name="Plus"/>} href="#apps/create">创建应用</Button></div>
+      <div className="title"><div><h1>我的应用</h1><p>选择推理模式、授权工具和管理密钥。停用应用会断开当前会话。</p></div><Button type="primary" icon={<Icon name="Plus"/>} href="/apps/create">创建应用</Button></div>
       <div className="title"><div className="filters appFilters"><Input allowClear prefix={<Icon name="Search"/>} placeholder="搜索应用名称或 App ID" aria-label="搜索应用" value={query} onChange={e=>setQuery(e.target.value)}/>
         <Select aria-label="推理模式筛选" value={modeFilter} onChange={setModeFilter} options={[{value:'',label:'全部模式'},...Object.entries(appModes).map(([value,label])=>({value,label}))]}/></div><small>共 {visible?.length||0} 个应用</small></div>
       {visible?.length?<div className="appGrid appTiles">{visible.map(a=>
         <article className="panel appCard" key={a.id}>
-          <div className="title"><div className="identity"><i><Icon name="Blocks" size={24}/></i><div><h2><a href={address(a.id)}>{a.name}</a></h2><small>{a.id}</small></div></div>
+          <div className="title"><div className="identity"><i><Icon name="Blocks" size={24}/></i><div><h2><a href={address(a.id)} onClick={followLink}>{a.name}</a></h2><small>{a.id}</small></div></div>
             <Button type="text" aria-label={'管理应用 '+a.name} icon={<Icon name="Ellipsis"/>} onClick={()=>setManagedId(a.id)}/></div>
           <div className="title"><Tag>{appModes[a.model]}</Tag>{state(a)}</div>
           <div className="appModel"><Icon name="BrainCircuit" size={16}/>{a.model}</div>
           <div className="appFacts"><div><small>今日会话</small><b title="尚未接入统计">—</b></div><div><small>云端工具</small><b title="尚未接入工具授权">—</b></div><div><small>有效密钥</small><b>{a.active_keys}</b></div></div>
-          <div className="title appCardActions"><Button type="link" href={address(a.id)} icon={<Icon name="ArrowUpRight" size={16}/>}>应用详情</Button><div className="tools">{toggle(a)}{a.enabled&&canConnectApp(a)&&<Button href={'#playground/'+a.id} icon={<Icon name="Mic"/>}>调试</Button>}</div></div>
+          <div className="title appCardActions"><Button type="link" href={address(a.id)} icon={<Icon name="ArrowUpRight" size={16}/>}>应用详情</Button><div className="tools">{toggle(a)}{a.enabled&&canConnectApp(a)&&<Button href={'/playground/'+a.id} icon={<Icon name="Mic"/>}>调试</Button>}</div></div>
         </article>)}</div>:<section className="panel"><Empty description="没有匹配的应用"/><Button onClick={()=>{setQuery('');setModeFilter('')}}>清除筛选</Button></section>}
-      </>}</>:!current?<section className="panel"><Empty description={list.isFetching?'正在读取应用':'应用不存在或无权访问'}/><Button href="#apps">返回我的应用</Button></section>:
+      </>}</>:!current?<section className="panel"><Empty description={list.isFetching?'正在读取应用':'应用不存在或无权访问'}/><Button href="/apps">返回我的应用</Button></section>:
     <>
       <section className="panel appHead">
         <div className="title"><div className="identity appHeadIdentity"><i><Icon name="Blocks" size={24}/></i><div>
-          <div className="tools"><Select aria-label="切换应用" variant="borderless" value={current.id} options={(list.data||[]).map(a=>({value:a.id,label:a.name}))} onChange={(value:string)=>{location.hash=tabAddress(value,tab)}}/>{state(current)}</div>
+          <div className="tools"><Select aria-label="切换应用" variant="borderless" value={current.id} options={(list.data||[]).map(a=>({value:a.id,label:a.name}))} onChange={(value:string)=>{navigate(tabAddress(value,tab))}}/>{state(current)}</div>
           <small>{current.id}　·　{appModes[current.model]}</small></div></div>
           <div className="tools"><Button icon={<Icon name="Settings2"/>} onClick={()=>setManagedId(current.id)}>管理</Button>
-          {canConnect&&current.enabled&&<Button type="primary" href={'#playground/'+current.id} icon={<Icon name="Mic"/>}>在线调试</Button>}</div>
+          {canConnect&&current.enabled&&<Button type="primary" href={'/playground/'+current.id} icon={<Icon name="Mic"/>}>在线调试</Button>}</div>
         </div>
-        <nav className="appNav" aria-label="应用详情">{appTabs.map(([value,label])=><a key={value} href={tabAddress(current.id,value)} aria-current={tab===value?'page':undefined}>{label}</a>)}</nav>
+        <nav className="appNav" aria-label="应用详情">{appTabs.map(([value,label])=><a key={value} href={tabAddress(current.id,value)} onClick={followLink} aria-current={tab===value?'page':undefined}>{label}</a>)}</nav>
       </section>
       {!current.enabled&&<Alert type="warning" message="应用已停用，无法创建或轮换密钥。已有密钥仍可吊销。"/>}
       {tab==='model'?<ModelConfiguration key={current.id+':'+current.version} app={current} session={session}/>:tab==='defaults'?<SessionDefaultsPanel key={current.id+':'+current.model} session={session} appId={current.id} model={current.model}/>:tab==='tools'?<AppMcpPanel key={current.id} session={session} appId={current.id} model={current.model}/>:showLogs?<SessionLogs key={id} appId={id} userId={session.user.id}/>:showKeys?<section className="panel">

@@ -25,7 +25,7 @@ test('数据库内部 Trace 分离网关和多个原生请求，按响应读取 
       tool_name:'test__lookup',server_id:'server_1',tool_id:'tool_1',started_at:stamp,ended_at:stamp,
       status:'completed',queue_ms:25,execution_ms:100,total_ms:125}]}})
   })
-  await page.goto('/#dashboard')
+  await page.goto('/dashboard')
   await page.getByRole('button',{name:'详情',exact:true}).click()
   const drawer=page.getByRole('dialog',{name:'会话详情'})
   await drawer.getByText('TTFT 200 ms · TTFA 400 ms',{exact:true}).click()

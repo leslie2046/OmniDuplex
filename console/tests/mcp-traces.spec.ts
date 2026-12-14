@@ -23,7 +23,7 @@ test('会话详情展示平台 MCP 历史跨度与响应关联',async({page})=>{
     return r.fulfill({json:{trace_enabled:true,total:2,items:[call,{...call,id:'c'.repeat(32),
       tool_name:'test__other',status:'pending',ended_at:null,queue_ms:null,execution_ms:null,total_ms:null}]}})
   })
-  await page.goto('/#dashboard')
+  await page.goto('/dashboard')
   await page.getByRole('button',{name:'详情',exact:true}).click()
   const drawer=page.getByRole('dialog',{name:'会话详情'})
   await drawer.getByText('TTFT — · TTFA —',{exact:true}).click()
@@ -56,7 +56,7 @@ test('历史未启用平台 MCP 采集的会话不请求或展示调用记录',a
     calls++
     return r.fulfill({json:{trace_enabled:false,total:0,items:[]}})
   })
-  await page.goto('/#dashboard')
+  await page.goto('/dashboard')
   await page.getByRole('button',{name:'详情',exact:true}).click()
   const drawer=page.getByRole('dialog',{name:'会话详情'})
   await expect(drawer.getByText('此历史连接未启用性能采集',{exact:true})).toBeVisible()

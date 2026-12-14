@@ -31,7 +31,7 @@ for (const {name, width, height} of views) {
         json:{items:accounts,total:accounts.length,pending:2}
       }))
 
-      await page.goto('/#users')
+      await page.goto('/users')
       await expect(page.getByRole('heading',{name:'用户管理'})).toBeVisible()
       await expect(page.getByText('2 人等待审批')).toBeVisible()
       await expect(page.getByText(`共 ${accounts.length} 条`)).toBeVisible()

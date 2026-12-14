@@ -37,7 +37,7 @@ npm run dev
 
 - npm run lint:design 检查 src 下的 CSS 颜色和间距字面量、未定义主题变量、JSX 内联样式及公共层之外直接导入 Ant Design。对历史原型的独立 CSS 只检查主题变量引用和重复定义。动态生成的样式、业务含义、文案和资源授权还需人工评审。
 - npm run build 后可运行 npm test。组件示例和深色危险确认以 Windows 的 Playwright Chromium 为基准。完整原型逐页检查两套主题、四个宽度下的横向溢出及移动端按钮尺寸，另测角色限制和逐轮性能入口。
-- 在 Ubuntu 24.04 运行 `npm run test:users-visual`。它构建生产入口，用固定的演示数据打开 `/#users`，比对 1440 × 920 和 390 × 844 下的明暗全页截图，包含共享导航、用户列表以及手机端首屏以下的内容。[设计稿与基线核对记录](../docs/design/console/REVIEW.md)记录了设计来源和当前接入范围。两套像素测试均使用锁定版本的 Playwright Chromium 和本地 Noto Sans SC。
+- 在 Ubuntu 24.04 运行 `npm run test:users-visual`。它构建生产入口，用固定的演示数据打开 `/users`，比对 1440 × 920 和 390 × 844 下的明暗全页截图，包含共享导航、用户列表以及手机端首屏以下的内容。[设计稿与基线核对记录](../docs/design/console/REVIEW.md)记录了设计来源和当前接入范围。两套像素测试均使用锁定版本的 Playwright Chromium 和本地 Noto Sans SC。
 - 检查失败时查看 test-results 内的实际图、差异图和追踪文件。用户管理的 CI 差异包含在 console-users-visual-diffs。确认差异符合当前设计稿后，限定受影响的测试更新基线，审阅 Git 差异，再重新执行相应测试。
 
 ```sh
@@ -64,3 +64,6 @@ npm run verify
 ```
 
 离线导出模块 `console/backend/app/export_openapi.py` 只构造应用及 OpenAPI schema，不执行 FastAPI lifespan、不连接数据库、不访问 OIDC、不读取部署环境变量与 .env。生成器使用锁定的 openapi-typescript 版本及后端 Pydantic 版本，按固定顺序输出 `src/api.d.ts`；勿手改生成文件。Windows/Unix 换行归一后精确比对。修改 HTTP 接口后重新生成并与接口修改一起提交；CI access 先执行 `npm run api:check`，若文件缺失、过期或生成失败则失败，且不自动改源码。生成不需要 PostgreSQL，但后端完整验收仍需要测试数据库。保留原有 TypeScript 构建、Playwright、视觉回归、迁移及权限检查。没有数据库迁移，也没有 Native 镜像变更。完整运行时协议和真实部署仍需按原有验收流程测试。
+
+
+生产 Console 页面使用 History 路由，支持直接访问 `/providers`、`/apps/{id}/keys` 等路径。已知旧 `/#...` 书签会自动转换；Nginx 现有 SPA fallback 不需要修改。外部代理须允许这些路径访问 Console Web。认证和 API 路径保持不变，离线设计原型仍可使用 Hash。

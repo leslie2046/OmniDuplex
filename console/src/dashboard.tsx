@@ -41,7 +41,7 @@ export default function DashboardPanel({session}:{session:Session}){
   const clear=()=>{setApp('');setPeriod('1');setStart(today);setEnd(today);setPage(1);setQuery('')}
   const action=(row:Row)=><Button type="link" icon={<Icon name="ChevronRight" size={16}/>} onClick={e=>{trigger.current=e.currentTarget;setDetail(row)}}>详情</Button>
   return <>
-    <div className="title"><div><h1>仪表盘</h1><small>{admin?'平台视图 · 当前身份域':'个人视图 · 本人应用'}</small></div><div className="tools"><Button href="#apps/create" icon={<Icon name="Plus"/>}>创建应用</Button><Button type="primary" href="#playground" icon={<Icon name="Mic"/>}>在线调试</Button></div></div>
+    <div className="title"><div><h1>仪表盘</h1><small>{admin?'平台视图 · 当前身份域':'个人视图 · 本人应用'}</small></div><div className="tools"><Button href="/apps/create" icon={<Icon name="Plus"/>}>创建应用</Button><Button type="primary" href="/playground" icon={<Icon name="Mic"/>}>在线调试</Button></div></div>
     <div className="title dashboardFilters"><h2>会话与用量</h2><div className="filters">
       <Select aria-label="筛选应用" value={app} options={[{value:'',label:'全部应用'},...(data?.apps||[]).map(a=>({value:a.id,label:a.name+(admin?' · '+a.owner:'')})),...(app&&!data?.apps.some(a=>a.id===app)?[{value:app,label:app}]:[])]} onChange={v=>{setApp(v);setPage(1)}}/>
       <Select aria-label="时间范围" value={period} options={[{value:'1',label:'今天'},{value:'7',label:'近 7 天'},{value:'30',label:'近 30 天'},{value:'custom',label:'自定义日期'}]} onChange={v=>{setPeriod(v);setPage(1)}}/>
@@ -50,7 +50,7 @@ export default function DashboardPanel({session}:{session:Session}){
     {period==='custom'&&<div className="filters dashboardDates"><label>开始日期<Input type="date" value={start} max={today} onChange={e=>{setStart(e.target.value);setPage(1)}}/></label><label>结束日期<Input type="date" value={end} max={today} onChange={e=>{setEnd(e.target.value);setPage(1)}}/></label></div>}
     <small>统计日期及小时使用 UTC；最多 31 个自然日，按连接开始时间归属。</small>
     {!valid?<Alert type="warning" message="请选择有效日期，范围不超过 31 天且不得晚于今天。"/>:query.isPending?<Spin/>:query.error?<Alert type="error" message="无法读取仪表盘数据" action={<Button onClick={()=>query.refetch()}>重试</Button>}/>:data&&<>
-      {!admin&&!data.apps.length&&!data.sessions?<section className="panel appOnboarding"><div><h2>开始第一次通话</h2><p>创建应用后即可在 Playground 测试语音和文本对话。</p><Button type="primary" href="#apps/create" icon={<Icon name="Plus"/>}>创建应用</Button></div><div className="appOnboardingWave" aria-hidden="true" dangerouslySetInnerHTML={{__html:wave}}/></section>:null}
+      {!admin&&!data.apps.length&&!data.sessions?<section className="panel appOnboarding"><div><h2>开始第一次通话</h2><p>创建应用后即可在 Playground 测试语音和文本对话。</p><Button type="primary" href="/apps/create" icon={<Icon name="Plus"/>}>创建应用</Button></div><div className="appOnboardingWave" aria-hidden="true" dangerouslySetInnerHTML={{__html:wave}}/></section>:null}
       <div className="dashboardStats">{[
         ['会话数',number(data.sessions),'次','已授权连接尝试'],
         ['已关联输入',number(data.linked_inputs??0),'轮','仅有明确输入关联的响应；不重复计续轮'],
@@ -76,6 +76,6 @@ export default function DashboardPanel({session}:{session:Session}){
         <div className="title"><small>共 {data.total} 条</small><Pagination simple current={page} total={data.total} pageSize={10} hideOnSinglePage showSizeChanger={false} onChange={setPage}/></div>
       </section>
     </>}
-    <Drawer title="会话详情" open={!!detail} returnFocus={trigger} onClose={()=>setDetail(undefined)}>{detail&&<div className="userDetail"><code>{detail.id}</code><dl><dt>应用</dt><dd>{appName(detail)}</dd><dt>状态</dt><dd>{badge(detail)}</dd><dt>接入方式</dt><dd>{channels[detail.source]}</dd><dt>开始时间</dt><dd>{formatTime(detail.started_at)}</dd><dt>结束时间</dt><dd>{detail.ended_at?formatTime(detail.ended_at):'未记录'}</dd><dt>时长</dt><dd>{duration(detail.duration_seconds)}</dd></dl><Notice>未结束仅表示没有结束记录，不能据此确认连接仍在线。</Notice><SessionPerformance key={detail.id} sessionId={detail.id}/>{detail.owned&&detail.app_name&&<Button href={'#apps/'+detail.app_id+'/logs'}>查看应用日志</Button>}</div>}</Drawer>
+    <Drawer title="会话详情" open={!!detail} returnFocus={trigger} onClose={()=>setDetail(undefined)}>{detail&&<div className="userDetail"><code>{detail.id}</code><dl><dt>应用</dt><dd>{appName(detail)}</dd><dt>状态</dt><dd>{badge(detail)}</dd><dt>接入方式</dt><dd>{channels[detail.source]}</dd><dt>开始时间</dt><dd>{formatTime(detail.started_at)}</dd><dt>结束时间</dt><dd>{detail.ended_at?formatTime(detail.ended_at):'未记录'}</dd><dt>时长</dt><dd>{duration(detail.duration_seconds)}</dd></dl><Notice>未结束仅表示没有结束记录，不能据此确认连接仍在线。</Notice><SessionPerformance key={detail.id} sessionId={detail.id}/>{detail.owned&&detail.app_name&&<Button href={'/apps/'+detail.app_id+'/logs'}>查看应用日志</Button>}</div>}</Drawer>
   </>
 }

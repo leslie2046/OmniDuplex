@@ -9,7 +9,7 @@ test('审计日志筛选与详情',async({page})=>{
     const result=new URL(route.request().url()).searchParams.get('result')
     return route.fulfill({json:{total:result==='denied'?0:1,items:result==='denied'?[]:[{request_id:'audit-1',actor_id:1,actor_name:'林舟',user_id:2,user_name:'周瑶',action:'approve',target:'周瑶',result:'success',before:'pending/user',after:'active/user',created_at:new Date().toISOString()}]}})
   })
-  await page.goto('/#audit')
+  await page.goto('/audit')
   await expect(page.getByRole('heading',{name:'审计日志'})).toBeVisible()
   await expect(page.getByRole('table')).toContainText('批准')
   const detail=page.getByRole('button',{name:'详情',exact:true})
@@ -33,7 +33,7 @@ test('系统设置实际保存并确认自动准入',async({page})=>{
     }
     return route.fulfill({json:state})
   })
-  await page.goto('/#settings')
+  await page.goto('/settings')
   await page.getByRole('textbox',{name:'站点名称'}).fill('Voice Lab')
   await page.getByRole('radio',{name:'自动启用新用户'}).check()
   await page.getByRole('button',{name:'保存设置'}).click()
@@ -47,9 +47,9 @@ test('普通用户无法进入全局管理',async({page})=>{
   await page.route('**/api/me',route=>route.fulfill({json:{user:{...admin,role:'user'},csrf:'test',auto_approve:false}}))
   const calls:string[]=[]
   page.on('request',r=>{if(r.url().includes('/api/admin/'))calls.push(r.url())})
-  await page.goto('/#audit')
+  await page.goto('/audit')
   await expect(page.getByRole('heading',{name:'我的账户'})).toBeVisible()
-  await page.goto('/#settings')
+  await page.goto('/settings')
   await expect(page.getByRole('heading',{name:'我的账户'})).toBeVisible()
   expect(calls).toEqual([])
 })
@@ -65,7 +65,7 @@ test('全局并发和日志保留保存，删除策略须确认',async({page})=>
     }
     return route.fulfill({json:state})
   })
-  await page.goto('/#settings')
+  await page.goto('/settings')
   await page.getByRole('spinbutton',{name:'全局并发上限'}).fill('1')
   await page.getByRole('spinbutton',{name:'会话日志保留天数'}).fill('30')
   await page.getByRole('button',{name:'保存设置'}).click()
