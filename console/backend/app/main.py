@@ -9,7 +9,9 @@ import jwt
 from authlib.integrations.base_client.errors import OAuthError
 from authlib.oauth2 import OAuth2Error
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import RedirectResponse, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import case, create_engine, delete, func, or_, select
 from sqlalchemy.orm import Session
@@ -112,6 +114,13 @@ def create_app(settings: Settings | None = None, *, transport=None):
             engine.dispose()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
+
+    @app.exception_handler(RequestValidationError)
+    async def protect_mcp_credentials(request: Request, exc: RequestValidationError):
+        # Pydantic/FastAPI normally echo invalid input; MCP URLs may contain tokens.
+        if request.url.path == "/api/admin/mcp" or request.url.path.startswith("/api/admin/mcp/"):
+            return JSONResponse(status_code=422, content={"detail": "mcp_invalid_input"})
+        return await request_validation_exception_handler(request, exc)
 
     @app.middleware("http")
     async def protect(request: Request, call_next):

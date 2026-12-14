@@ -16,7 +16,7 @@ from app.performance import TraceWriter, persist
 from tests.test_access import change, profile, setup, signin
 from tests.test_lifecycle import settings
 
-ROUTE = ToolRoute("test__lookup", "lookup", "test", "internal", "tool_1", "server_1", 1)
+ROUTE = ToolRoute("test__lookup", "lookup", "test", "tool_1", "server_1", 1)
 
 
 def test_observation_monotonic_and_terminal_once():

@@ -9,7 +9,7 @@ from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from .access import now
-from .models import Audit, PlatformSettings, User
+from .models import Audit, McpServer, PlatformSettings, User
 from .lifecycle import active_count, limits
 
 
@@ -83,7 +83,8 @@ def platform_router(cfg, database, admin):
             session_hours=cfg.session_hours, secure=cfg.secure,
             cascade_configured=bool(cfg.upstreams_for('cascade-local')), aura_configured=bool(cfg.upstreams_for('aura')),
             mcp_executor_enabled=cfg.mcp_executor_enabled,
-            provider_connections=len(cfg.provider_connections), mcp_connections=len(cfg.mcp_connections))
+            provider_connections=len(cfg.provider_connections), mcp_connections=db.scalar(select(func.count()).select_from(McpServer).where(
+                McpServer.issuer == cfg.oidc_issuer, McpServer.endpoint != "")))
 
     @api.get("/api/branding")
     def branding(db: Session = Depends(database)) -> BrandingView:

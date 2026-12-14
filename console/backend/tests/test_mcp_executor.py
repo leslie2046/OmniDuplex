@@ -7,13 +7,10 @@ from sqlalchemy import create_engine
 
 from app import mcp_catalog, mcp_executor
 from app.access import digest
-from app.config import McpConnection
 from tests.test_access import change, profile, setup, signin
 
 
 def test_executor_rechecks_live_permissions(setup, monkeypatch):
-    setup.mcp_connections = {"internal": McpConnection(
-        endpoint="https://mcp.test/mcp?token=private", authorization="Bearer private")}
     async def discover(connection, label):
         return ["lookup", "hidden"]
     monkeypatch.setattr(mcp_catalog, "discover_tools", discover)
@@ -21,7 +18,7 @@ def test_executor_rechecks_live_permissions(setup, monkeypatch):
     member = signin(setup, "member")
     assert change(admin, profile(member), "approve").is_success
     root = "/api/admin/mcp"
-    spec = {"name": "Tools", "label": "test", "connection_ref": "internal", "enabled": True}
+    spec = {"name": "Tools", "label": "test", "endpoint": "https://mcp.test/mcp?token=private", "authorization": "Bearer private", "enabled": True}
     server = admin.post(root, json=spec).json()
     url = root + "/" + server["id"]
     server = admin.post(url + "/discover").json()
@@ -39,7 +36,8 @@ def test_executor_rechecks_live_permissions(setup, monkeypatch):
 
     @asynccontextmanager
     async def session(connection):
-        assert connection is setup.mcp_connections["internal"]
+        assert connection.endpoint.get_secret_value() == spec["endpoint"]
+        assert connection.authorization.get_secret_value() == spec["authorization"]
         async def rpc(method, params, rid):
             if method == "tools/list":
                 return {"tools": [{"name": name, "description": "Lookup",

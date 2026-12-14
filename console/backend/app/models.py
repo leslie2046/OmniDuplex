@@ -207,7 +207,8 @@ class McpServer(Base):
     issuer: Mapped[str] = mapped_column(String(1024), index=True)
     name: Mapped[str] = mapped_column(String(64))
     label: Mapped[str] = mapped_column(String(32))
-    connection_ref: Mapped[str] = mapped_column(String(64))
+    endpoint: Mapped[str] = mapped_column(String(4096), default="", server_default="")
+    authorization: Mapped[str] = mapped_column(String(8192), default="", server_default="")
     enabled: Mapped[bool] = mapped_column(default=True)
     version: Mapped[int] = mapped_column(default=1)
 

@@ -1130,8 +1130,6 @@ export interface components {
         };
         /** Catalog */
         app__mcp_catalog__Catalog: {
-            /** Connections */
-            connections: string[];
             /** Executor Enabled */
             executor_enabled: boolean;
             /** Servers */
@@ -2484,13 +2482,15 @@ export interface components {
         };
         /** ServerEdit */
         ServerEdit: {
-            /** Connection Ref */
-            connection_ref: string;
+            /** Authorization */
+            authorization?: string | null;
             /**
              * Enabled
              * @default true
              */
             enabled: boolean;
+            /** Endpoint */
+            endpoint?: string | null;
             /** Label */
             label: string;
             /** Name */
@@ -2500,13 +2500,15 @@ export interface components {
         };
         /** ServerInput */
         ServerInput: {
-            /** Connection Ref */
-            connection_ref: string;
+            /** Authorization */
+            authorization?: string | null;
             /**
              * Enabled
              * @default true
              */
             enabled: boolean;
+            /** Endpoint */
+            endpoint: string;
             /** Label */
             label: string;
             /** Name */
@@ -2518,13 +2520,15 @@ export interface components {
             app_count: number;
             /** Configured */
             configured: boolean;
-            /** Connection Ref */
-            connection_ref: string;
             /**
              * Enabled
              * @default true
              */
             enabled: boolean;
+            /** Endpoint Host */
+            endpoint_host: string;
+            /** Has Authorization */
+            has_authorization: boolean;
             /** Id */
             id: string;
             /** Label */

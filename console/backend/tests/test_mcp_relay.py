@@ -14,7 +14,6 @@ from app.models import RealtimeSession
 from websockets.sync.server import serve
 
 from app import mcp_catalog, mcp_executor
-from app.config import McpConnection
 from app.main import create_app
 from app.mcp_relay import McpRelay
 from tests.test_access import setup, signin
@@ -23,8 +22,6 @@ from tests.test_access import setup, signin
 @pytest.mark.parametrize("model", ["cascade-local", "aura"])
 def test_gateway_mcp_and_client_function(setup, monkeypatch, model):
     setup.mcp_executor_enabled = True
-    setup.mcp_connections = {"internal": McpConnection(
-        endpoint="https://mcp.test/mcp", authorization="Bearer private-test")}
     async def discovery(connection, label):
         return ["lookup"]
     monkeypatch.setattr(mcp_catalog, "discover_tools", discovery)
@@ -32,7 +29,8 @@ def test_gateway_mcp_and_client_function(setup, monkeypatch, model):
 
     @asynccontextmanager
     async def session(connection):
-        assert connection is setup.mcp_connections["internal"]
+        assert connection.endpoint.get_secret_value() == "https://mcp.test/mcp"
+        assert connection.authorization.get_secret_value() == "Bearer private-test"
         async def rpc(method, params, rid):
             if method == "tools/list":
                 return {"tools": [{"name": "lookup", "inputSchema": {"type": "object"}}]}
@@ -44,7 +42,7 @@ def test_gateway_mcp_and_client_function(setup, monkeypatch, model):
     monkeypatch.setattr(mcp_executor, "mcp_session", session)
     admin = signin(setup, "owner")
     server = admin.post("/api/admin/mcp", json={"name": "Tools", "label": "test",
-                        "connection_ref": "internal", "enabled": True}).json()
+                        "endpoint": "https://mcp.test/mcp", "authorization": "Bearer private-test", "enabled": True}).json()
     url = "/api/admin/mcp/" + server["id"]
     server = admin.post(url + "/discover").json()
     tid = server["tools"][0]["id"]

@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 import json
 import re
 import secrets
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
@@ -13,21 +14,29 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from .config import McpConnection
 from .models import AppMcpGrant, Application, Audit, McpServer, McpTool, User
 
 NAME = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
-class ServerInput(BaseModel):
+class ServerMetadata(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=64)
     label: str = Field(min_length=1, max_length=32, pattern=r"^[A-Za-z0-9_-]+$")
-    connection_ref: str = Field(min_length=1, max_length=64)
     enabled: bool = True
 
 
-class ServerEdit(ServerInput):
+class ServerInput(ServerMetadata):
+    endpoint: str = Field(min_length=1, max_length=4096)
+    authorization: str | None = Field(default=None, max_length=8192)
+
+
+class ServerEdit(ServerMetadata):
     version: int = Field(ge=1)
+    # Omission preserves the current value; an empty authorization clears it.
+    endpoint: str | None = Field(default=None, min_length=1, max_length=4096)
+    authorization: str | None = Field(default=None, max_length=8192)
 
 
 class ToolView(BaseModel):
@@ -36,9 +45,12 @@ class ToolView(BaseModel):
     enabled: bool
 
 
-class ServerView(ServerEdit):
+class ServerView(ServerMetadata):
     id: str
+    version: int
     configured: bool
+    endpoint_host: str
+    has_authorization: bool
     tools: list[ToolView]
     app_count: int
 
@@ -46,7 +58,6 @@ class ServerView(ServerEdit):
 class Catalog(BaseModel):
     executor_enabled: bool
     servers: list[ServerView]
-    connections: list[str]
 
 
 class Selection(BaseModel):
@@ -75,9 +86,20 @@ class AppTools(BaseModel):
     tools: list[AppTool]
 
 
+def validated_connection(endpoint, authorization):
+    try:
+        return McpConnection(endpoint=endpoint, authorization=authorization)
+    except ValueError:
+        raise HTTPException(422, "mcp_invalid_connection") from None
+
+
+def stored_connection(row):
+    return McpConnection(endpoint=row.endpoint, authorization=row.authorization)
+
+
 @asynccontextmanager
 async def mcp_session(connection):
-    """One bounded Streamable HTTP session to a deployment-owned endpoint."""
+    """One bounded Streamable HTTP session to an administrator-registered endpoint."""
     headers = {"Accept": "application/json, text/event-stream"}
     if auth := connection.authorization.get_secret_value():
         headers["Authorization"] = auth
@@ -197,20 +219,24 @@ def mcp_router(cfg, database, current, admin):
         tools = db.scalars(select(McpTool).where(McpTool.server_id == row.id).order_by(McpTool.name)).all()
         count = db.scalar(select(func.count(func.distinct(AppMcpGrant.app_id))).select_from(AppMcpGrant).join(
             McpTool, McpTool.id == AppMcpGrant.tool_id).where(McpTool.server_id == row.id))
-        return ServerView(id=row.id, name=row.name, label=row.label, connection_ref=row.connection_ref,
-            enabled=row.enabled, version=row.version, configured=row.connection_ref in cfg.mcp_connections,
+        return ServerView(id=row.id, name=row.name, label=row.label,
+            enabled=row.enabled, version=row.version, configured=bool(row.endpoint),
+            endpoint_host=urlsplit(row.endpoint).netloc if row.endpoint else "",
+            has_authorization=bool(row.authorization),
             tools=[ToolView(id=t.id, name=t.name, enabled=t.enabled) for t in tools], app_count=count)
 
     @api.get("/api/admin/mcp")
     def catalog(actor: User = Depends(admin), db: Session = Depends(database)) -> Catalog:
         rows = db.scalars(select(McpServer).where(McpServer.issuer == actor.issuer).order_by(McpServer.name)).all()
-        return Catalog(executor_enabled=cfg.mcp_executor_enabled, servers=[view(db, r) for r in rows], connections=sorted(cfg.mcp_connections))
+        return Catalog(executor_enabled=cfg.mcp_executor_enabled, servers=[view(db, r) for r in rows])
 
     @api.post("/api/admin/mcp", status_code=201)
     def create(value: ServerInput, actor: User = Depends(admin), db: Session = Depends(database)) -> ServerView:
-        if value.connection_ref not in cfg.mcp_connections:
-            raise HTTPException(422, "mcp_connection_missing")
-        row = McpServer(id="mc_" + uuid4().hex, issuer=actor.issuer, **value.model_dump())
+        connection = validated_connection(value.endpoint, value.authorization or "")
+        row = McpServer(id="mc_" + uuid4().hex, issuer=actor.issuer,
+            name=value.name, label=value.label, enabled=value.enabled,
+            endpoint=connection.endpoint.get_secret_value(),
+            authorization=connection.authorization.get_secret_value())
         db.add(row)
         record(db, actor, "mcp.create", row.id)
         return view(db, row)
@@ -219,12 +245,17 @@ def mcp_router(cfg, database, current, admin):
     def edit(sid: str, value: ServerEdit, actor: User = Depends(admin), db: Session = Depends(database)) -> ServerView:
         row = server(db, actor, sid)
         check(row, value.version)
-        if value.connection_ref not in cfg.mcp_connections and value.enabled:
+        endpoint = row.endpoint if value.endpoint is None else value.endpoint
+        authorization = row.authorization if value.authorization is None else value.authorization
+        if endpoint:
+            validated_connection(endpoint, authorization)
+        elif value.enabled or value.authorization is not None:
             raise HTTPException(422, "mcp_connection_missing")
-        if value.connection_ref != row.connection_ref or value.label != row.label:
+        if (endpoint, authorization, value.label) != (row.endpoint, row.authorization, row.label):
+            # A different endpoint or identity may expose different tools. Never carry over grants.
             db.execute(delete(McpTool).where(McpTool.server_id == row.id))
-        for k, v in value.model_dump(exclude={"version"}).items():
-            setattr(row, k, v)
+        row.name, row.label, row.enabled = value.name, value.label, value.enabled
+        row.endpoint, row.authorization = endpoint, authorization
         row.version += 1
         record(db, actor, "mcp.update", row.id)
         return view(db, row)
@@ -239,9 +270,9 @@ def mcp_router(cfg, database, current, admin):
     @api.post("/api/admin/mcp/{sid}/discover")
     def discover(sid: str, actor: User = Depends(admin), db: Session = Depends(database)) -> ServerView:
         row = server(db, actor, sid)
-        connection = cfg.mcp_connections.get(row.connection_ref)
-        if not connection or not row.enabled:
+        if not row.endpoint or not row.enabled:
             raise HTTPException(409, "mcp_connection_missing")
+        connection = stored_connection(row)
         version, label = row.version, row.label
         db.rollback()
         try:
@@ -293,9 +324,9 @@ def mcp_router(cfg, database, current, admin):
                            .order_by(McpServer.name, McpTool.name))
         return AppTools(executor_enabled=cfg.mcp_executor_enabled and row.model in ('cascade-local', 'cascade-api', 'aura'), version=row.version, tools=[
             AppTool(id=t.id, name=s.label + "__" + t.name, server=s.name,
-                    available=s.enabled and s.connection_ref in cfg.mcp_connections,
+                    available=s.enabled and bool(s.endpoint),
                     selected=t.id in granted)
-            for t, s in tools if t.id in granted or (s.enabled and s.connection_ref in cfg.mcp_connections)])
+            for t, s in tools if t.id in granted or (s.enabled and bool(s.endpoint))])
 
     @api.get("/api/me/apps/{aid}/mcp")
     def application_tools(aid: str, actor: User = Depends(current), db: Session = Depends(database)) -> AppTools:

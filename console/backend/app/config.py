@@ -38,10 +38,15 @@ class McpConnection(BaseModel):
 
     @model_validator(mode="after")
     def check_endpoint(self):
-        target = urlsplit(self.endpoint.get_secret_value())
-        if (target.scheme not in {"http", "https"} or not target.hostname or
-                target.username is not None or target.fragment or target.port == 0):
+        endpoint = self.endpoint.get_secret_value()
+        auth = self.authorization.get_secret_value()
+        target = urlsplit(endpoint)
+        if (not endpoint or len(endpoint) > 4096 or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in endpoint)
+                or target.scheme not in {"http", "https"} or not target.hostname
+                or target.username is not None or target.fragment or target.port == 0):
             raise ValueError("Invalid MCP endpoint")
+        if len(auth) > 8192 or any(not 32 <= ord(c) <= 126 for c in auth):
+            raise ValueError("Invalid MCP authorization")
         return self
 
 
@@ -151,8 +156,7 @@ class Settings(BaseSettings):
     cascade_api_routes: dict[str, CascadeApiRoute] = Field(default_factory=dict, max_length=16)
     cascade_api_route_secret: SecretStr = SecretStr('')
     aura_upstream: str | None = None
-    mcp_executor_enabled: bool = False
-    mcp_connections: dict[str, McpConnection] = Field(default_factory=dict)
+    mcp_executor_enabled: bool = True
     provider_connections: dict[str, ProviderConnection] = Field(default_factory=dict)
     inference_monitors: dict[str, InferenceMonitor] = Field(default_factory=dict, max_length=8)
     stage_controls: dict[str, StageControlConnection] = Field(default_factory=dict, max_length=8)

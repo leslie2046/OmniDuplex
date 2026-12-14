@@ -20,13 +20,15 @@ export default function McpPanel({session}:{session:Session}){
   const [selected,setSelected]=useState<Server>()
   const [name,setName]=useState('')
   const [label,setLabel]=useState('')
-  const [ref,setRef]=useState('')
+  const [endpoint,setEndpoint]=useState('')
+  const [authorization,setAuthorization]=useState('')
+  const [clearAuth,setClearAuth]=useState(false)
   const [allowed,setAllowed]=useState<string[]>([])
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   const open=(mode:'new'|'edit'|'tools'|'delete',server?:Server)=>{
     setEditor(mode);setSelected(server);setName(server?.name||'');setLabel(server?.label||'')
-    setRef(server?.connection_ref||'');setAllowed(server?.tools.filter(t=>t.enabled).map(t=>t.id)||[]);setError('')
+    setEndpoint('');setAuthorization('');setClearAuth(false);setAllowed(server?.tools.filter(t=>t.enabled).map(t=>t.id)||[]);setError('')
   }
   async function run(work:()=>Promise<unknown>,close=true){
     if(busy)return
@@ -37,8 +39,15 @@ export default function McpPanel({session}:{session:Session}){
   }
   function save(){
     if(editor==='new'||editor==='edit'){
-      const spec={name:name.trim(),label:label.trim(),connection_ref:ref,enabled:selected?.enabled??true} satisfies ApiBody<'/api/admin/mcp','post'>
-      void run(()=>request(selected?root+'/'+selected.id:root,session.csrf,selected?{...spec,version:selected.version}:spec,selected?'PATCH':'POST'))
+      const common={name:name.trim(),label:label.trim(),enabled:selected?.enabled??true}
+      if(selected){
+        const spec={...common,version:selected.version,...(endpoint.trim()?{endpoint:endpoint.trim()}:{}),
+          ...(clearAuth?{authorization:''}:authorization?{authorization}: {})} satisfies ApiBody<'/api/admin/mcp/{sid}','patch'>
+        void run(()=>request(root+'/'+selected.id,session.csrf,spec,'PATCH'))
+      }else{
+        const spec={...common,endpoint:endpoint.trim(),authorization} satisfies ApiBody<'/api/admin/mcp','post'>
+        void run(()=>request(root,session.csrf,spec,'POST'))
+      }
     }else if(selected&&editor==='tools'){
       void run(()=>request(root+'/'+selected.id+'/tools',session.csrf,{version:selected.version,tool_ids:allowed} satisfies ApiBody<'/api/admin/mcp/{sid}/tools','patch'>,'PATCH'))
     }else if(selected&&editor==='delete'){
@@ -52,10 +61,10 @@ export default function McpPanel({session}:{session:Session}){
     <div className="title"><div><h1>MCP</h1><p>统一注册服务并开放工具。应用所有者在应用详情中按需授权。</p></div><Button type="primary" icon={<Icon name="Plus"/>} onClick={()=>open('new')}>注册 MCP 服务</Button></div>
     <div className="filters"><Input allowClear prefix={<Icon name="Search"/>} value={q} aria-label="搜索服务或工具" placeholder="搜索服务或工具" onChange={e=>setQ(e.target.value)}/><Select aria-label="服务状态" value={filter} options={[{value:'',label:'全部状态'},{value:'enabled',label:'已启用'},{value:'disabled',label:'已停用'}]} onChange={setFilter}/></div>
     {!editor&&error&&<Alert type="error" message={error}/>}
-    {list.isPending?<Spin/>:list.error?<Alert type="error" message="无法读取 MCP 目录" action={<Button onClick={()=>list.refetch()}>重试</Button>}/>:!servers.length?<section className="panel"><Empty description="暂无匹配的 MCP 服务"/></section>:<div className="inferenceGrid">{servers.map(s=><section className="panel" key={s.id}><div className="title"><div className="identity"><i><Icon name="Workflow" size={24}/></i><div><h2>{s.name}</h2><small>{s.label}</small></div></div><span className={'state '+(s.enabled&&s.configured?'active':'')}>{!s.configured?'连接缺失':s.enabled?'已启用':'已停用'}</span></div><small>服务端连接：{s.connection_ref}</small><div className="tools">{s.tools.some(t=>t.enabled)?s.tools.filter(t=>t.enabled).map(t=><Tag key={t.id}>{t.name}</Tag>):<small>未开放工具</small>}</div><div className="title appCardActions"><small>{s.tools.filter(t=>t.enabled).length} 个工具 · {s.app_count} 个应用</small><Button type="link" onClick={()=>open('edit',s)}>管理服务</Button></div><div className="tools"><Button disabled={busy||!s.enabled||!s.configured} onClick={()=>void run(()=>request(root+'/'+s.id+'/discover',session.csrf,undefined,'POST'))}>发现工具</Button><Button onClick={()=>open('tools',s)} disabled={busy}>工具白名单</Button><Button disabled={busy} onClick={()=>void run(()=>request(root+'/'+s.id,session.csrf,{name:s.name,label:s.label,connection_ref:s.connection_ref,enabled:!s.enabled,version:s.version},'PATCH'))}>{s.enabled?'停用':'启用'}</Button></div></section>)}</div>}
-    <Notice>服务凭据仅在服务端配置；新发现工具默认不开放。{list.data?.executor_enabled?'网关执行器已启用，实际可用性取决于应用授权及推理服务。':'网关执行器未启用，当前仅管理目录和授权。'}</Notice>
-    <Dialog open={!!editor} title={editor==='new'?'注册 MCP 服务':editor==='edit'?'管理服务':editor==='tools'?'工具白名单':'删除服务'} confirmLoading={busy} danger={editor==='delete'} okText={editor==='delete'?'删除':'保存'} okButtonProps={{disabled:(editor==='new'||editor==='edit')&&(!name.trim()||!label.trim()||!ref)}} onOk={save} onCancel={()=>{if(!busy)setEditor(undefined)}}>
-      <div className="appForm">{(editor==='new'||editor==='edit')&&<><label>服务名称<Input autoFocus value={name} maxLength={64} onChange={e=>setName(e.target.value)}/></label><label>工具命名前缀<Input value={label} maxLength={32} onChange={e=>setLabel(e.target.value)} placeholder="例如 juhe"/></label><label>服务端连接<Select aria-label="服务端连接" value={ref||undefined} placeholder="选择部署配置" options={(list.data?.connections||[]).map(v=>({value:v,label:v}))} onChange={setRef}/></label><Notice>URL 和凭据由 OD_MCP_CONNECTIONS 配置，不向浏览器返回。更换连接或前缀会清除原工具目录和授权。</Notice>{editor==='edit'&&selected&&<Button danger onClick={()=>open('delete',selected)}>删除服务</Button>}</>}
+    {list.isPending?<Spin/>:list.error?<Alert type="error" message="无法读取 MCP 目录" action={<Button onClick={()=>list.refetch()}>重试</Button>}/>:!servers.length?<section className="panel"><Empty description="暂无匹配的 MCP 服务"/></section>:<div className="inferenceGrid">{servers.map(s=><section className="panel" key={s.id}><div className="title"><div className="identity"><i><Icon name="Workflow" size={24}/></i><div><h2>{s.name}</h2><small>{s.label}</small></div></div><span className={'state '+(s.enabled&&s.configured?'active':'')}>{!s.configured?'连接缺失':s.enabled?'已启用':'已停用'}</span></div><small>服务端连接：{s.endpoint_host||'未配置'} · {s.has_authorization?'已配置 Authorization':'未配置 Authorization'}</small><div className="tools">{s.tools.some(t=>t.enabled)?s.tools.filter(t=>t.enabled).map(t=><Tag key={t.id}>{t.name}</Tag>):<small>未开放工具</small>}</div><div className="title appCardActions"><small>{s.tools.filter(t=>t.enabled).length} 个工具 · {s.app_count} 个应用</small><Button type="link" onClick={()=>open('edit',s)}>管理服务</Button></div><div className="tools"><Button disabled={busy||!s.enabled||!s.configured} onClick={()=>void run(()=>request(root+'/'+s.id+'/discover',session.csrf,undefined,'POST'))}>发现工具</Button><Button onClick={()=>open('tools',s)} disabled={busy}>工具白名单</Button><Button disabled={busy||(!s.enabled&&!s.configured)} onClick={()=>void run(()=>request(root+'/'+s.id,session.csrf,{name:s.name,label:s.label,enabled:!s.enabled,version:s.version},'PATCH'))}>{s.enabled?'停用':'启用'}</Button></div></section>)}</div>}
+    <Notice>服务连接及凭据保存在数据库，凭据不会回显；新发现工具默认不开放。{list.data?.executor_enabled?'网关执行器已启用，实际可用性取决于应用授权及推理服务。':'网关执行器未启用，当前仅管理目录和授权。'}</Notice>
+    <Dialog open={!!editor} title={editor==='new'?'注册 MCP 服务':editor==='edit'?'管理服务':editor==='tools'?'工具白名单':'删除服务'} confirmLoading={busy} danger={editor==='delete'} okText={editor==='delete'?'删除':'保存'} okButtonProps={{disabled:(editor==='new'||editor==='edit')&&(!name.trim()||!label.trim()||(!endpoint.trim()&&!selected?.configured))}} onOk={save} onCancel={()=>{if(!busy)setEditor(undefined)}}>
+      <div className="appForm">{(editor==='new'||editor==='edit')&&<><label>服务名称<Input autoFocus value={name} maxLength={64} onChange={e=>setName(e.target.value)}/></label><label>工具命名前缀<Input value={label} maxLength={32} onChange={e=>setLabel(e.target.value)} placeholder="例如 juhe"/></label><label>Endpoint<Input type="password" autoComplete="off" value={endpoint} maxLength={4096} onChange={e=>setEndpoint(e.target.value)} placeholder={selected?.configured?'已配置：'+selected.endpoint_host+'（留空保留）':'https://mcp.example.com/mcp'}/></label><label>Authorization（可选）<Input type="password" autoComplete="new-password" value={authorization} disabled={clearAuth} maxLength={8192} onChange={e=>setAuthorization(e.target.value)} placeholder={selected?.has_authorization?'已配置（留空保留）':'Bearer token'}/></label>{selected?.has_authorization&&<label className="mcpCheck"><input type="checkbox" checked={clearAuth} onChange={e=>setClearAuth(e.target.checked)}/>清除原 Authorization</label>}<Notice>支持 Streamable HTTP，URL 可包含 query token。连接及凭据保存在数据库，不会回显完整 URL 或凭据。更换 Endpoint、Authorization 或前缀会清除原工具目录和授权。</Notice>{editor==='edit'&&selected&&<Button danger onClick={()=>open('delete',selected)}>删除服务</Button>}</>}
       {editor==='tools'&&<><p>选择允许应用使用的工具。取消开放会清除关联应用的授权。</p>{selected?.tools.length?selected.tools.map(t=><label className="mcpCheck" key={t.id}><input type="checkbox" checked={allowed.includes(t.id)} onChange={()=>setAllowed(v=>toggle(v,t.id))}/>{t.name}</label>):<Empty description="请先发现工具"/>}</>}
       {editor==='delete'&&<p>确认删除「{selected?.name}」及其工具目录和所有应用授权？不会删除上游服务。</p>}
       {error&&<Alert type="error" message={error}/>}</div>
