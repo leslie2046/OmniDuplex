@@ -72,3 +72,17 @@ Copy-Item .env.example .env
 ## 推理服务只读管理（待验证）
 
 新增管理员接口 `GET /api/admin/inference/services` 和推理管理侧栏，按当前 OIDC issuer 统计四种模式的应用绑定。仅本地级联与 AURA 2 已有网关路由，API 级联和 MiniCPM-o 标记待接入。对已配置固定上游的 HTTP(S) `/health` 发起两秒超时探测，不跟随重定向、不使用代理、不读取响应正文或返回内部地址。HTTP 200 仅表示健康端点正常，不等同于实际模型就绪；其他 HTTP 状态标记未知，连接失败标记探测失败。无新增数据库迁移。实际 Stage、GPU、活动会话、历史模式、首音及日志仍待运行时观测接口；参考架构明确标注，不提供虚假运行值。公开标识对话框不是 `/v1/models` 接口。新增权限和探测单元测试，待 CI 与实际视觉验收。OpenAPI 类型生成待同步。
+
+## 模型供应商目录（待验证）
+
+迁移 0005 新增 `model_providers` 和 `provider_models`，升级前备份 PostgreSQL。降级至 0004 会删除目录，不影响原有应用、密钥、会话。管理员按当前 OIDC issuer 管理供应商与 LLM/ASR 模型，支持增删改查、启停、版本检查、搜索、分页、目录发现与批量导入。写操作使用现有 CSRF 与审计机制。
+
+凭据由部署者配置在 API 容器环境中，数据库只保存连接引用及 URL，不保存密钥。例如在私有 Compose 环境文件中配置：
+
+```dotenv
+OD_PROVIDER_CONNECTIONS='{"internal":{"base_url":"http://router:8099/v1","api_key":""}}'
+```
+
+实际外部凭据使用私有环境文件并限制其权限，不提交仓库。Console 选择服务端连接；地址必须与该连接完全匹配。未绑定的供应商允许登记元数据，但禁止发起网络请求。目录发现只对已启用且已绑定的供应商执行固定服务端地址的 GET /models，不跟随重定向、不使用代理、限制响应大小与模型数量，不返回上游错误正文或凭据。模型类型由管理员确认，发现成功不代表推理能力测试通过。
+
+接口前缀 `/api/admin/providers`，支持供应商 CRUD、`/{provider_id}/models` 模型 CRUD、`/{provider_id}/discover` 和 `/{provider_id}/import`。API LLM Worker 当前仍按启动环境读取单一模型配置，应用绑定与按会话路由尚未接入；目录启停不会改变现有 Worker 运行状态。独立模型凭据、推理能力验证、余额及引用统计待实现。OpenAPI TypeScript 类型生成及真实视觉验收仍待完成。
