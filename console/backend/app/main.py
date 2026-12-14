@@ -23,6 +23,7 @@ from .models import Audit, LoginFlow, LoginSession, User
 from .oidc import IdentityProvider
 from .realtime import ticket_router
 from .providers import provider_router
+from .mcp_catalog import mcp_router
 
 Role = Literal["admin", "user"]
 Status = Literal["pending", "active", "disabled"]
@@ -251,6 +252,7 @@ def create_app(settings: Settings | None = None, *, transport=None):
             query = query.where(Audit.user_id == user_id)
         return db.scalars(query.order_by(Audit.id.desc()).limit(50)).all()
 
+    app.include_router(mcp_router(cfg, database, current, admin))
     app.include_router(provider_router(cfg, database, admin))
     app.include_router(inference_router(cfg, database, admin))
     app.include_router(dashboard_router(database, current))
