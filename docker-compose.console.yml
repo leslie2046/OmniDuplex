@@ -41,6 +41,7 @@ services:
       OD_PROVIDER_CONNECTIONS:
       OD_INFERENCE_MONITORS:
       OD_GPU_HISTORY_ENABLED: "${OD_GPU_HISTORY_ENABLED:-true}"
+      OD_INFERENCE_ALERTS_ENABLED: "${OD_INFERENCE_ALERTS_ENABLED:-false}"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8145/openapi.json', timeout=3).close()"]
       interval: 5s
