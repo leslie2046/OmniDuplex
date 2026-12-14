@@ -27,12 +27,14 @@ from .probe_guard import probe_running,generation_passed_after
 from .rolling_guard import TERMINAL,active_job
 from .route_identity import route_ref,route_paused,monitor_drained
 from .service_maintenance import paused,operation_target_ref,unresolved_operations,require_pool_recovery
-from .stage_operations import RestartRequest,Stage,submit_stage,remote,apply
+from .stage_operations import RestartRequest,OperationStage,submit_stage,remote,apply
+from .release_control import release_ref,release_status,matches,submit_release
 
 ROOT="/api/admin/inference/rolling-jobs"
 INTERVAL=5
 DRAIN_SECONDS=600
 RESTART_SECONDS=1500
+RELEASE_SECONDS=2400
 HEALTH_SECONDS=120
 PROBE_SECONDS=210
 WORKER_LOCK=704332115
@@ -45,8 +47,9 @@ class RollingRequest(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
     id:str=Field(pattern=r"^[0-9a-f]{32}$")
     service:Service
-    stage:Stage
+    stage:OperationStage
     confirm:Literal[True]
+    expected_release_ref:str|None=Field(default=None,pattern=r"^[a-f0-9]{64}$")
 
 
 class StopRequest(BaseModel):
@@ -57,8 +60,9 @@ class StopRequest(BaseModel):
 class RollingView(BaseModel):
     id:str
     service:Service
-    stage:Stage
+    stage:OperationStage
     monitors:list[str]
+    release_ref:str|None=None
     cursor:int
     state:State
     code:str|None
@@ -74,7 +78,9 @@ class RollingView(BaseModel):
 class RollingTarget(BaseModel):
     service:Service
     monitors:list[str]
-    stages:list[Stage]
+    stages:list[OperationStage]
+    release_image:str|None=None
+    release_ref:str|None=None
 
 
 def targets(cfg):
@@ -84,18 +90,30 @@ def targets(cfg):
             continue
         stages=[stage for stage in PROFILES[cfg.inference_monitors[names[0]].profile]
                 if stage in ("asr","judge","llm","talker","code2wav")]
-        result.append(RollingTarget(service=service,monitors=names,stages=stages))
+        image=cfg.rolling_releases.get(service)
+        if image and all(cfg.stage_controls[name].allow_release for name in names):
+            stages.append("release")
+        else:
+            image=None
+        result.append(RollingTarget(service=service,monitors=names,stages=stages,
+            release_image=image,release_ref=release_ref(image) if image else None))
     return result
 
 
-def plan_for(cfg,service):
-    return [{"monitor_id":name,"target_ref":operation_target_ref(cfg,name)}
-            for name in cfg.gateway_route_pools[service]]
+def plan_for(cfg,service,stage=None):
+    plan=[{"monitor_id":name,"target_ref":operation_target_ref(cfg,name)}
+          for name in cfg.gateway_route_pools[service]]
+    if stage=="release":
+        ref=release_ref(cfg.rolling_releases[service])
+        for entry in plan:
+            entry["release_ref"]=ref
+    return plan
 
 
 def view(job):
     return RollingView(id=job.id,service=job.service,stage=job.stage,
         monitors=[entry["monitor_id"] for entry in job.plan],cursor=job.cursor,
+        release_ref=job.plan[0].get("release_ref"),
         state=job.state,code=job.code,stop_requested=job.stop_requested,
         actor_id=job.actor_id,operation_id=job.operation_id,probe_id=job.probe_id,
         created_at=job.created_at,updated_at=job.updated_at,deadline=job.deadline)
@@ -122,7 +140,7 @@ def gate(db,cfg,monitor):
 
 def check_plan(cfg,job):
     supported=next((target for target in targets(cfg) if target.service==job.service),None)
-    return bool(supported and job.stage in supported.stages and plan_for(cfg,job.service)==job.plan)
+    return bool(supported and job.stage in supported.stages and plan_for(cfg,job.service,job.stage)==job.plan)
 
 
 def initial_ready(db,cfg,target):
@@ -148,11 +166,11 @@ def rolling_router(cfg,database,admin):
         return [view(job) for job in rows]
 
     @api.post(ROOT,status_code=202)
-    def submit(value:RollingRequest,actor:User=Depends(admin),db:Session=Depends(database))->RollingView:
+    async def submit(value:RollingRequest,actor:User=Depends(admin),db:Session=Depends(database))->RollingView:
         key=(digest(actor.issuer),value.id)
         job=db.get(RollingJob,key)
         if job:
-            if (job.actor_id,job.service,job.stage)!=(actor.id,value.service,value.stage):
+            if (job.actor_id,job.service,job.stage,job.plan[0].get("release_ref"))!=(actor.id,value.service,value.stage,value.expected_release_ref):
                 raise HTTPException(409,"idempotency_conflict")
             return view(job)
         if active_job(db,cfg):
@@ -161,12 +179,21 @@ def rolling_router(cfg,database,admin):
         if not target or value.stage not in target.stages:
             raise HTTPException(409,"rolling_not_configured")
         initial_ready(db,cfg,target)
+        if value.stage=="release":
+            if value.expected_release_ref!=target.release_ref:
+                raise HTTPException(409,"release_identity_changed")
+            statuses=await asyncio.gather(*(release_status(cfg.stage_controls[name]) for name in target.monitors))
+            if not all(matches(cfg,name,status,target.release_ref) for name,status in zip(target.monitors,statuses)):
+                raise HTTPException(409,"release_not_prepared")
+            initial_ready(db,cfg,target)
+        elif value.expected_release_ref is not None:
+            raise HTTPException(422,"invalid_release")
         stamp=database_now(db)
         job=RollingJob(issuer_ref=key[0],id=key[1],actor_id=actor.id,service=value.service,
-            stage=value.stage,plan=plan_for(cfg,value.service),cursor=0,state="queued",
+            stage=value.stage,plan=plan_for(cfg,value.service,value.stage),cursor=0,state="queued",
             stop_requested=False,created_at=stamp,updated_at=stamp,deadline=stamp+timedelta(seconds=HEALTH_SECONDS))
         db.add(job)
-        audit(db,job,"request",monitors=target.monitors)
+        audit(db,job,"request",monitors=target.monitors,release_ref=value.expected_release_ref)
         db.commit()
         return view(job)
 
@@ -253,19 +280,24 @@ async def step(engine,cfg):
             async with httpx.AsyncClient(timeout=2,follow_redirects=False,trust_env=False) as client:
                 observed=await probe(name,monitor,client)
             snap=observed.snapshot
-            stage=next((s for s in snap.stages if s.service==job.stage),None) if snap else None
+            target_stage="head" if job.stage=="release" else job.stage
+            stage=next((s for s in snap.stages if s.service==target_stage),None) if snap else None
             if (observed.status!="ok" or not stage or len(stage.replicas)!=1
                     or stage.replicas[0].state!="running" or stage.replicas[0].started_at is None):
                 finish("failed","stale_target")
                 return
             replica=stage.replicas[0]
             job.operation_id=secrets.token_hex(16)
-            transition(db,job,"restarting",database_now(db),RESTART_SECONDS)
-            value=RestartRequest(id=job.operation_id,monitor_id=name,service=job.stage,
-                replica=replica.id,started_at=replica.started_at.isoformat(),confirm=True)
-            # submit_stage commits both intents in the same transaction.
+            transition(db,job,"restarting",database_now(db),RELEASE_SECONDS if job.stage=="release" else RESTART_SECONDS)
+            # The child helper commits both intents in the same transaction.
             try:
-                await submit_stage(cfg,db,actor,value,rolling=True,observed=observed)
+                if job.stage=="release":
+                    status=await release_status(cfg.stage_controls[name])
+                    await submit_release(cfg,db,actor,job,name,replica,status,remote)
+                else:
+                    value=RestartRequest(id=job.operation_id,monitor_id=name,service=job.stage,
+                        replica=replica.id,started_at=replica.started_at.isoformat(),confirm=True)
+                    await submit_stage(cfg,db,actor,value,rolling=True,observed=observed)
             except HTTPException as exc:
                 db.rollback()
                 lock_access(db)
@@ -300,6 +332,11 @@ async def step(engine,cfg):
         if job.state=="checking":
             if not healthy_after(db,cfg,endpoint,operation.updated_at):
                 return
+            if job.stage=="release":
+                status=await release_status(cfg.stage_controls[name])
+                if not matches(cfg,name,status,job.plan[job.cursor]["release_ref"]) or not status.installed or status.replica==operation.replica or status.started_at<=operation.started_at:
+                    finish("failed","release_verification_failed")
+                    return
             previous=db.get(NativeProbe,(job.issuer_ref,name))
             if previous and stamp<previous.started_at+timedelta(seconds=COOLDOWN_SECONDS):
                 return
@@ -341,6 +378,15 @@ async def step(engine,cfg):
             if not generation_passed_after(db,cfg,name,monitor,operation.updated_at):
                 finish("failed","rolling_probe_required")
                 return
+            if job.stage=="release":
+                status=await release_status(cfg.stage_controls[name])
+                sample=db.get(NativeProbe,(job.issuer_ref,name))
+                if (not matches(cfg,name,status,job.plan[job.cursor]["release_ref"])
+                        or not status.installed or status.replica==operation.replica
+                        or status.started_at<=operation.started_at or status.started_at>sample.started_at
+                        or not healthy_after(db,cfg,endpoint,operation.updated_at)):
+                    finish("failed","release_verification_failed")
+                    return
             row.paused=False
             row.version+=1
             row.updated_at=stamp

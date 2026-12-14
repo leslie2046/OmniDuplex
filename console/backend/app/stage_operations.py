@@ -22,6 +22,7 @@ from .service_maintenance import (paused, lease_count, unresolved_operations, ma
 
 ROOT="/api/admin/inference/stage-operations"
 Stage = Literal["asr","judge","llm","talker","code2wav"]
+OperationStage = Literal["asr","judge","llm","talker","code2wav","release"]
 State = Literal["submitting","running","rejected","unknown","restart_returned","service_routable","manually_resolved"]
 TERMINAL={"rejected","restart_returned","service_routable","manually_resolved"}
 
@@ -57,7 +58,7 @@ class OperationView(BaseModel):
     id: str
     monitor_id: str
     actor_id: int
-    service: Stage
+    service: OperationStage
     replica: str
     started_at: datetime
     state: State
@@ -243,7 +244,7 @@ def stage_router(cfg,database,admin):
             raise HTTPException(409,"operation_not_recoverable")
         # A live remote operation may still be running through its 20-minute
         # registration deadline. Never let a newly submitted intent be cleared.
-        if row.updated_at>now()-timedelta(minutes=25):
+        if row.updated_at>now()-timedelta(minutes=40 if row.service=='release' else 25):
             raise HTTPException(409,"recovery_cooldown")
         monitor=cfg.inference_monitors.get(row.monitor_id)
         if monitor is None or not target_matches(cfg,row):

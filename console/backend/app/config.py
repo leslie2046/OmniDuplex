@@ -94,6 +94,7 @@ class StageControlConnection(BaseModel):
     token: SecretStr
     allow_http: bool = False
     allow_logs: bool = False
+    allow_release: bool = False
 
     @model_validator(mode="after")
     def validate_control(self):
@@ -156,6 +157,7 @@ class Settings(BaseSettings):
     inference_monitors: dict[str, InferenceMonitor] = Field(default_factory=dict, max_length=8)
     stage_controls: dict[str, StageControlConnection] = Field(default_factory=dict, max_length=8)
     gateway_route_pools: dict[Literal['cascade-local','aura'],list[str]] = Field(default_factory=dict,max_length=2)
+    rolling_releases: dict[Literal['cascade-local','aura'],str] = Field(default_factory=dict,max_length=2)
     gpu_history_enabled: bool = True
     alert_webhooks: dict[str, AlertWebhook] = Field(default_factory=dict, max_length=8)
 
@@ -189,6 +191,11 @@ class Settings(BaseSettings):
             legacy=self.upstream_for(service)
             if legacy and legacy not in self.upstreams_for(service):
                 raise ValueError("Legacy upstream must be absent or belong to its route pool")
+        for service,image in self.rolling_releases.items():
+            names=self.gateway_route_pools.get(service,[])
+            if (len(image)>512 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[0-9a-f]{64}",image)
+                    or len(names)<2 or any(not self.stage_controls.get(name) or not self.stage_controls[name].allow_release for name in names)):
+                raise ValueError("Rolling release requires a pinned digest and release-enabled controls for every pool member")
         local=set(self.upstreams_for(PUBLIC_MODEL))
         aura=set(self.upstreams_for(AURA_MODEL))
         if local & aura and self.gateway_route_pools:

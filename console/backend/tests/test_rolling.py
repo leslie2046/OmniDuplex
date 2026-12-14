@@ -80,7 +80,7 @@ def test_rolling_job(setup,monkeypatch,case):
         assert admin.post(root,json=body,headers={"x-csrf-token":"bad"}).status_code==403
         assert admin.post(root,json=body).json()["detail"]=="rolling_all_healthy_required"
         healthy_samples(engine,setup,endpoints.values())
-        assert admin.get(root+"/targets").json()==[dict(service="aura",monitors=["a","b"],stages=["asr","llm","talker","code2wav"])]
+        assert admin.get(root+"/targets").json()==[dict(service="aura",monitors=["a","b"],stages=["asr","llm","talker","code2wav"],release_image=None,release_ref=None)]
         created=admin.post(root,json=body)
         assert created.status_code==202,created.text
         assert created.json()["state"]=="queued"
