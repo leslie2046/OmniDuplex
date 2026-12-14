@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from omniduplex_native.api_llm import ApiLLMConfig, chat_messages
+from omniduplex_native.api_routes import ROUTE_INFO, signing_key
 
 STAGE_ENV = "OMNIDUPLEX_INTERNAL_API_STAGE"
 TIMEOUT_ENV = "OMNIDUPLEX_INTERNAL_API_TIMEOUT"
@@ -59,6 +60,7 @@ def prepare_profile(config, argv):
     else:
         if "--stage-id" not in argv or argv[argv.index("--stage-id") + 1] != "none":
             raise ValueError("API LLM profile requires the distributed Head deployment")
+        signing_key()  # Fail early for an invalid configured signing key.
         os.environ[STAGE_ENV] = "2"
         os.environ[TIMEOUT_ENV] = str(float(spec.get("timeout", 60)))
     import yaml
@@ -82,7 +84,12 @@ def api_prompt(info, history, exchanges=()):
     tools = info.get("cascade_tools", [])
     while True:
         messages = chat_messages(info["instructions"], [m for turn in turns for m in turn], exchanges)
-        raw = json.dumps({"messages": messages, "tools": tools}, ensure_ascii=False)
+        payload = {"messages": messages, "tools": tools}
+        if ROUTE_INFO in info:
+            payload["route"] = json.loads(info[ROUTE_INFO])
+        elif signing_key():
+            raise ValueError("API route authorization required")
+        raw = json.dumps(payload, ensure_ascii=False)
         if len(raw.encode("utf-8")) <= int(info["cascade_prompt_budget"]) * 3:
             break
         if len(turns) == 1:

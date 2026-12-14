@@ -62,3 +62,29 @@ OD_CASCADE_API_ROUTES='{"qwen":{"connection_ref":"internal","model_id":"qwen3.5-
 ```
 
 API Head 需事先按 cascade_judge_api 启动，Worker 使用匹配的 OMNI_LLM_API_*。Console API 与 Head 之间保持私网连通；不得直接暴露未认证 Head。Console 重建 API 容器使环境生效。管理员在供应商目录绑定 internal 连接并启用对应 LLM，普通已启用用户从 GET /api/me/apps/available-api-models 获得不含 URL/凭据的模型选项。应用创建/更新可传 provider_model_id，缺省兼容原有未绑定草稿；实际连接必须绑定有效 LLM。浏览器/SDK 通过 model=cascade-api 或省略 model 接入，网关只转发原生 Qwen/Qwen3-ASR-1.7B 及公开会话参数。禁止客户端覆盖外部模型、URL、凭据或 Top K/Min P/Repetition Penalty（通用远端协议不支持）。模型/供应商停用、删除、版本修改或应用绑定更新使已有连接在鉴权复核时关闭；不自动回退本地或其他模型。供应商管理员修改已绑定记录后新连接使用修改后的有效绑定。历史记录保存配置声明的模型 ID，不代表独立测量出的模型身份。支持会话默认值、全局并发、MCP 原有权限检查及 Playground；实际多模型、远端 SSE、工具续轮和语音压测仍需实机验收。服务页无路由显示未配置，多实例聚合健康暂显示未知，避免以单个 Head 健康代表全体。OpenAPI 类型生成与单 Worker 按会话选模型仍待开发。
+
+## 共享 API LLM Worker：按应用/会话路由（待验证）
+
+在上一阶段固定实例路由基础上，新增兼容模式，不需要数据库迁移。多个 API 级联模型可以共享同一 Native Head、ASR、Judge、llm-api、Talker 和 Code2Wav。每条会话绑定一个模型，不在正在运行的会话中切换；修改应用绑定后重新连接。Worker 仍通过同一个 Unix Socket 接收请求，每个请求从服务端白名单选定独立的 OpenAI-compatible 配置；不创建新的 GPU stage，不把 API key 或外部 URL 放入用户消息、工具上下文或 Realtime 事件。
+
+部署前生成随机签名密钥（例如 openssl rand -hex 32，保存在私有配置文件中，勿提交或分享）。Console 和 Native Head 使用同一个密钥，Head 不持有 Worker 的供应商密钥。下面的占位值必须替换为真正随机密钥。
+
+Native 私有 .env.unified：
+```dotenv
+OMNI_EXPERIMENTAL_CASCADE=1
+OMNI_LLM_API_ROUTE_SECRET=<same-random-secret>
+OMNI_LLM_API_ROUTES='{"qwen9b":{"connection_ref":"internal","base_url":"http://127.0.0.1:8099/v1","model":"qwen3.5-9b","api_key":""},"qwen4b":{"connection_ref":"internal","base_url":"http://127.0.0.1:8099/v1","model":"qwen3.5-4b","api_key":""}}'
+```
+
+Console 私有 .env.console：
+```dotenv
+OD_CASCADE_API_ROUTE_SECRET=<same-random-secret>
+OD_PROVIDER_CONNECTIONS='{"internal":{"base_url":"http://router.internal:8099/v1","api_key":""}}'
+OD_CASCADE_API_ROUTES='{"qwen9b":{"connection_ref":"internal","model_id":"qwen3.5-9b","upstream":"ws://api-head.internal:8090/v1/realtime","worker_route":"qwen9b"},"qwen4b":{"connection_ref":"internal","model_id":"qwen3.5-4b","upstream":"ws://api-head.internal:8090/v1/realtime","worker_route":"qwen4b"}}'
+```
+
+示例地址需替换为实际各容器可达的地址；Console 与 Worker 对同一供应商的地址和凭据由部署者分别配置，当前不能自动证明两边实际指向同一服务。Head 默认 loopback 监听，必须经受控私网入口或反代连接，禁止公开 Head；跨主机必须使用受信任的加密通道（wss 或私有加密网络）。双方时钟需同步。配置中最多 16 条路由。相同 Head 的多条路由必须均声明 worker_route，且不能重复别名；原有不含 worker_route 的固定实例方式保留。共享模式的 Head 和 Worker 都需要新镜像，统一升级 Console 后端、Head 和 Worker；不能混跑旧版本。修改白名单需重建/重启 Worker，修改签名密钥需同步更新 Console 和 Head。共享模式下直接 WebUI 无签名凭证，不能生成回复，请使用 Console Playground 或应用 SDK；旧固定模式直连保持原样。
+
+管理员启用目录模型后，用户在应用模型配置中选择；Gateway 鉴权后签发短期 HMAC 凭证（60 秒初始验证窗口，私有传输，不是一次性或通道绑定凭证），客户端不能指定内部路由字段，Head 验证并锁定路由描述，原生请求在文本、ASR/Judge 转接及工具续轮中传递同一描述。Worker 校验别名、供应商 slot 和模型 ID 一致才选择配置；缺失、不匹配或无效时失败，不回退到其他模型。签名密钥不是 API key，凭证的常见原生回显由网关过滤。现有应用版本、模型/供应商权限复核和全局并发租约仍生效。已有会话不因目录配置自动切换到新模型；更新运行环境应结束现有连接。真正的 GPU 阶段容量仍由 Native 控制。
+
+新增 Native API transport CPU CI（真实 Unix Socket、并行路由、取消、签名与 Console/Native 互操作、工具续轮）。完整原生 vLLM-Omni runtime、ASR/Judge/Talker 的实机转接、音频并发及工具续轮需要新镜像及实际部署验证，不能仅凭 CPU CI 标为已完成。

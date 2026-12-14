@@ -1,4 +1,8 @@
 import json
+import base64
+import hashlib
+import hmac
+from pydantic import SecretStr
 from contextlib import ExitStack
 from threading import Thread
 from urllib.parse import parse_qs, urlsplit
@@ -14,20 +18,26 @@ from websockets.sync.server import serve
 from app.config import CascadeApiRoute, ProviderConnection, Settings
 from app.main import create_app
 from app.models import RealtimeSession
-from app.protocol import NATIVE_MODEL
+from app.protocol import NATIVE_MODEL, to_native, to_public
+from app.api_route_proof import ROUTE_FIELD, DOMAIN
+
+SIGNING_KEY = 'test-only-shared-worker-key-32-bytes-minimum'
 from tests.test_access import change, profile, setup, signin
 from tests.test_gateway import assert_closed
 
 
-def test_api_cascade_model_binding_routes_and_revocation(setup, monkeypatch):
+@pytest.mark.parametrize('shared', [False, True])
+def test_api_cascade_model_binding_routes_and_revocation(setup, monkeypatch, shared):
     monkeypatch.setattr("app.gateway.CHECK_INTERVAL", .1)
     setup.provider_connections = {"internal": ProviderConnection(
         base_url="http://provider.internal/v1", api_key="fixture-secret")}
     seen = []
 
+    setup.cascade_api_route_secret = SecretStr(SIGNING_KEY if shared else "")
+
     def worker(name):
         def handle(ws):
-            seen.append(name)
+            selected = None
             assert parse_qs(urlsplit(ws.request.path).query) == {
                 "model":[NATIVE_MODEL],"duplex":["1"],"autostart":["0"]}
             assert "authorization" not in ws.request.headers and "cookie" not in ws.request.headers
@@ -35,19 +45,38 @@ def test_api_cascade_model_binding_routes_and_revocation(setup, monkeypatch):
                 event = json.loads(raw)
                 assert event["session"]["model"] == NATIVE_MODEL
                 assert "provider_model_id" not in event["session"]
-                ws.send(json.dumps({"type":"session.updated","session":{"model":NATIVE_MODEL},
-                                    "deployment":name}))
+                if shared:
+                    token = event["session"]["extra_body"][ROUTE_FIELD]
+                    encoded, signature = token.removeprefix("odr1_").split(".")
+                    assert hmac.compare_digest(signature, hmac.new(SIGNING_KEY.encode(),
+                        DOMAIN+encoded.encode(), hashlib.sha256).hexdigest())
+                    route = json.loads(base64.urlsafe_b64decode(encoded+"="*(-len(encoded)%4)))
+                    chosen = route["model_id"]
+                    assert route["route"] == chosen and route["connection_ref"] == "internal"
+                else:
+                    chosen = name
+                if selected is None:
+                    selected = chosen
+                    seen.append(chosen)
+                assert selected == chosen
+                # Simulate native echo, including the internal proof, which must be removed.
+                ws.send(json.dumps({"type":"session.updated","session":event["session"],
+                                    "deployment":selected}))
         return handle
 
     with ExitStack() as stack:
         for name in ("first","second"):
-            server = stack.enter_context(serve(worker(name),"127.0.0.1",0))
-            thread = Thread(target=server.serve_forever,daemon=True)
-            thread.start()
-            stack.callback(thread.join,3)
-            stack.callback(server.shutdown)
+            if not shared or name == "first":
+                server = stack.enter_context(serve(worker(name),"127.0.0.1",0))
+                thread = Thread(target=server.serve_forever,daemon=True)
+                thread.start()
+                stack.callback(thread.join,3)
+                stack.callback(server.shutdown)
             setup.cascade_api_routes[name] = CascadeApiRoute(connection_ref="internal",model_id=name,
-                upstream=f"ws://127.0.0.1:{server.socket.getsockname()[1]}/v1/realtime")
+                upstream=f"ws://127.0.0.1:{server.socket.getsockname()[1]}/v1/realtime",
+                worker_route=name if shared else None)
+        # Validate the same settings object as production startup, not only mutated fixtures.
+        setup = Settings(_env_file=None,**setup.model_dump())
         admin = signin(setup,"owner")
         member = signin(setup,"member")
         assert change(admin,profile(member),"approve").is_success
@@ -82,6 +111,7 @@ def test_api_cascade_model_binding_routes_and_revocation(setup, monkeypatch):
             ws.send_json({"type":"session.update","session":{"model":"cascade-api"}})
             event = ws.receive_json()
             assert event["session"]["model"] == "cascade-api" and event["deployment"] == name
+            assert ROUTE_FIELD not in json.dumps(event) and "odr1_" not in json.dumps(event)
         with proxy.websocket_connect(url,headers=headers[0]) as first:
             check(first,"first")
             with proxy.websocket_connect(url,headers=headers[1]) as second:
@@ -112,3 +142,29 @@ def test_api_routes_require_server_slots(setup):
         Settings(_env_file=None,**data)
     with pytest.raises(ValidationError):
         CascadeApiRoute(connection_ref="internal",model_id="x",upstream="ws://u:p@localhost/v1/realtime")
+
+
+def test_shared_route_config_validation_and_public_proof_rejection(setup):
+    data = setup.model_dump()
+    data["provider_connections"] = {"internal":{"base_url":"http://router/v1"}}
+    target = "ws://localhost:9000/v1/realtime"
+    data["cascade_api_routes"] = {
+        "a":{"connection_ref":"internal","model_id":"a","upstream":target,"worker_route":"a"},
+        "b":{"connection_ref":"internal","model_id":"b","upstream":target,"worker_route":"b"},
+    }
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None,**data)
+    data["cascade_api_route_secret"] = SIGNING_KEY
+    assert len(Settings(_env_file=None,**data).cascade_api_routes) == 2
+    data["cascade_api_routes"]["b"]["worker_route"] = "a"
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None,**data)
+    data["cascade_api_routes"]["b"]["worker_route"] = None
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None,**data)
+    with pytest.raises(ValueError,match="unsupported_options"):
+        to_native(json.dumps({"type":"session.update","session":{"model":"cascade-api",
+            "extra_body":{ROUTE_FIELD:"fake-proof"}}}),"cascade-api")
+    token = "odr1_abc." + "a"*64
+    result = to_public(json.dumps({"type":"error","error":{"message":"invalid "+token}}),"cascade-api")
+    assert token not in result

@@ -2,6 +2,8 @@
 
 import json
 
+from .api_route_proof import ROUTE_FIELD, redact
+
 PUBLIC_MODEL = "cascade-local"
 NATIVE_MODEL = "Qwen/Qwen3-ASR-1.7B"
 AURA_MODEL = "aura"
@@ -32,7 +34,7 @@ def parse_event(raw: str) -> dict:
     return event
 
 
-def to_native(raw: str, model: str = PUBLIC_MODEL, policy=None, observer=None) -> str:
+def to_native(raw: str, model: str = PUBLIC_MODEL, policy=None, observer=None, *, internal_route=None) -> str:
     event = parse_event(raw)
     kind = event["type"]
     if kind not in CLIENT_EVENTS:
@@ -64,6 +66,8 @@ def to_native(raw: str, model: str = PUBLIC_MODEL, policy=None, observer=None) -
         raise ValueError("unexpected_options")
     if policy is not None:
         policy.apply(event)
+    if internal_route is not None and kind == 'session.update':
+        internal_route(event)
     if observer is not None and kind == "conversation.item.create":
         observer(event)
     # Reserialize the validated object so duplicate keys cannot be reinterpreted upstream.
@@ -71,12 +75,18 @@ def to_native(raw: str, model: str = PUBLIC_MODEL, policy=None, observer=None) -
 
 
 def to_public(raw: str, model: str = PUBLIC_MODEL, observer=None) -> str:
+    if model == 'cascade-api' and 'odr1_' in raw:
+        raw = redact(raw)
     event = parse_event(raw)
     if observer is not None:
         observer(event)
     if event["type"].startswith("session."):
         for obj in (event, event.get("session")):
-            if isinstance(obj, dict) and "model" in obj:
-                obj["model"] = model
+            if isinstance(obj, dict):
+                if "model" in obj:
+                    obj["model"] = model
+                if isinstance(obj.get("extra_body"), dict):
+                    obj["extra_body"].pop(ROUTE_FIELD, None)
+                obj.pop(ROUTE_FIELD, None)
         return json.dumps(event, allow_nan=False, separators=(",", ":"))
     return raw

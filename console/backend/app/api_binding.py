@@ -1,8 +1,4 @@
-"""Route an app to a deployment-owned, fixed API LLM Head.
-
-The API worker still owns its provider credentials and startup model.
-No external URL, API key, or arbitrary model ID comes from a client.
-"""
+"""Resolve deployment-owned fixed or shared API LLM routes."""
 from dataclasses import dataclass, field
 
 from sqlalchemy import select
@@ -20,6 +16,8 @@ class Binding:
     alias: str
     provider_name: str
     upstream: str = field(repr=False)
+    connection_ref: str = ''
+    worker_route: str | None = None
 
 
 def available(db, cfg, model_id=None):
@@ -39,7 +37,7 @@ def available(db, cfg, model_id=None):
         route = routes.get((p.connection_ref, m.model_id))
         if slot and slot.base_url == p.base_url and route:
             yield Binding(m.id, p.id, p.version, m.version, m.model_id,
-                          m.alias, p.name, route.upstream)
+                          m.alias, p.name, route.upstream, p.connection_ref, route.worker_route)
 
 
 def resolve(db, cfg, app):

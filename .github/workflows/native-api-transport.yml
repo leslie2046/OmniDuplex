@@ -1,0 +1,44 @@
+name: Native API transport
+on:
+  push:
+    paths: &paths
+      - 'plugins/omniduplex_native/api_*.py'
+      - 'plugins/omniduplex_native/cascade.py'
+      - 'plugins/omniduplex_native/bridge.py'
+      - 'plugins/omniduplex_native/prompt.py'
+      - 'tests/test_api_*.py'
+      - 'console/backend/app/api_route_proof.py'
+      - 'docker-compose.stages.yml'
+      - 'Dockerfile.unified'
+      - '.github/workflows/native-api-transport.yml'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cpu-transport:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install 'httpx==0.28.1' 'starlette==0.52.1' 'uvicorn==0.40.0'
+      - run: python -m compileall -q plugins/omniduplex_native console/backend/app
+      - run: python -m unittest discover -s tests -p 'test_api_*.py' -v
+        env:
+          PYTHONPATH: plugins
+      - name: Verify actual Console signer against Native verifier
+        env:
+          PYTHONPATH: 'plugins:console/backend'
+        run: |
+          python - <<'PY'
+          from types import SimpleNamespace
+          from app.api_route_proof import proof
+          from omniduplex_native.api_routes import verify
+          key = 'ci-only-signing-key-for-cross-package-verification'
+          binding = SimpleNamespace(worker_route='qwen', connection_ref='router', model_id='qwen-demo')
+          assert verify(proof(binding,key),key)==dict(route='qwen',connection_ref='router',model_id='qwen-demo')
+          PY

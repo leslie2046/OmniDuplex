@@ -70,7 +70,7 @@ class NativeApiStageClient:
         sampling = {k: getattr(params, k, None) for k in (
             "temperature", "top_p", "max_tokens", "presence_penalty", "frequency_penalty")}
         await self._transport.add_request_async(request.request_id, data["messages"],
-                                                tools=data["tools"], sampling=sampling)
+                                                tools=data["tools"], sampling=sampling, route=data.get("route"))
 
     async def get_output_async(self):
         event = await self._transport.get_output_async()

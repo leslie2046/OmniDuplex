@@ -5,6 +5,7 @@ import unittest
 
 import uvicorn
 from omniduplex_native.api_llm import ApiLLMConfig, ApiLLMOutput, ApiLLMError
+from omniduplex_native.api_routes import Route, RouteCatalog
 from omniduplex_native.api_stage_client import ApiStageClient
 from omniduplex_native.api_worker import WorkerEndpoint, check_worker, create_app, stream_worker
 
@@ -59,10 +60,10 @@ class ApiStageClientTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ApiWorkerTests(unittest.IsolatedAsyncioTestCase):
-    async def start_worker(self, provider):
+    async def start_worker(self, provider, config=None):
         directory = self.enterContext(TemporaryDirectory())
         socket = str(Path(directory) / "stage.sock")
-        config = ApiLLMConfig("http://router/v1", "model")
+        config = config or ApiLLMConfig("http://router/v1", "model")
         server = uvicorn.Server(uvicorn.Config(create_app(config, provider), uds=socket, log_level="error"))
         task = asyncio.create_task(server.serve())
 
@@ -126,3 +127,28 @@ class ApiWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(event.error, "Remote LLM HTTP 400")
         self.assertIn("last_role=tool", logs.output[0])
         self.assertNotIn("result", logs.output[0])
+
+
+    async def test_shared_worker_interleaves_routes_and_rejects_mismatch(self):
+        catalog = RouteCatalog({
+            "a": Route("one", ApiLLMConfig("http://router-a/v1", "model-a", "a-secret")),
+            "b": Route("two", ApiLLMConfig("http://router-b/v1", "model-b", "b-secret")),
+        })
+        calls = []
+        async def provider(config, messages, **kwargs):
+            calls.append((config.model, config.api_key, config.base_url))
+            yield ApiLLMOutput(config.model)
+            await asyncio.sleep(0)
+            yield ApiLLMOutput(config.model, finish_reason="stop")
+        client = await self.start_worker(provider, catalog)
+        a = {"route":"a","connection_ref":"one","model_id":"model-a"}
+        b = {"route":"b","connection_ref":"two","model_id":"model-b"}
+        for rid, route in (("first",a),("second",b)):
+            await client.add_request_async(rid,[{"role":"user","content":"hello"}],route=route)
+        outputs = [await asyncio.wait_for(client.get_output_async(),2) for _ in range(4)]
+        for output in outputs:
+            self.assertEqual(output.output.text, "model-a" if output.request_id=="first" else "model-b")
+        for rid,route in (("missing",None),("forged",{**a,"model_id":"model-b"}),("unknown",{**a,"route":"unknown"})):
+            await client.add_request_async(rid,[{"role":"user","content":"hello"}],route=route)
+            self.assertEqual((await asyncio.wait_for(client.get_output_async(),2)).error,"API route unavailable or mismatched")
+        self.assertCountEqual(calls,[("model-a","a-secret","http://router-a/v1"),("model-b","b-secret","http://router-b/v1")])
