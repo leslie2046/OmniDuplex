@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from .access import digest, identity, lock_access, now, record, revoke, snapshot
 from .apps import router, revoke_owner_keys
 from .config import Settings
+from .dashboard import dashboard_router
 from .gateway import gateway_router
 from .models import Audit, LoginFlow, LoginSession, User
 from .oidc import IdentityProvider
@@ -248,6 +249,7 @@ def create_app(settings: Settings | None = None, *, transport=None):
             query = query.where(Audit.user_id == user_id)
         return db.scalars(query.order_by(Audit.id.desc()).limit(50)).all()
 
+    app.include_router(dashboard_router(database, current))
     app.include_router(router(database, current))
     app.include_router(ticket_router(cfg, database, current))
     app.include_router(gateway_router(cfg, engine))
