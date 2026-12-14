@@ -59,6 +59,18 @@ function RuntimeMonitor({monitor}:{monitor:Monitor}){
         </dl></article>)}</div>
         <Notice>容器运行状态来自 Docker；没有独立健康检查的 Stage 不等同于模型已加载或已注册到 Head。重启次数仅为当前容器计数。</Notice>
       </>}
+      <h3>Native Stage 就绪状态</h3>
+      {snapshot.native_readiness && Date.now()-snapshot.native_readiness.sampled_at*1000<=45000?
+        <section aria-label="Native Stage 就绪状态">
+          {snapshot.native_readiness.warmup_pending&&<Notice>Head 正在等待启动预热。</Notice>}
+          <small>引擎采样：{formatTime(new Date(snapshot.native_readiness.sampled_at*1000).toISOString())}</small>
+          {snapshot.native_readiness.stages.map(s=><article key={s.stage_id}>
+            <div className="title"><b>{stageLabel(snapshot.stages[s.stage_id+1]?.service||String(s.stage_id),monitor.profile)}</b>
+              <Tag>{s.routable===0?'无可路由副本':s.mode==='local'?'本地适配器可路由':'存在可路由副本'}</Tag></div>
+            <small>已附着 {s.attached} · 可路由 {s.routable}</small>
+          </article>)}
+          <Notice>引擎副本数不等于容器数；本地 API 适配器状态不代表远端模型健康。可路由不保证实际推理成功或有剩余容量。</Notice>
+        </section>:<Notice>引擎注册状态未知（旧版 Head、未启用采集、接口不可达或数据过期）。</Notice>}
       <h3>GPU 资源 · 主机级</h3>
       {snapshot.gpu_status!=='ok'?<Alert type="warning" message="NVIDIA GPU 采集不可用"/>:!snapshot.gpus.length?<Empty description="未发现 NVIDIA GPU"/>:
         <><div className="wide"><Table<GPU> flat rowKey="index" dataSource={snapshot.gpus} pagination={false} columns={[

@@ -107,3 +107,24 @@ def test_private_http_and_admin_endpoint(setup):
         server.shutdown()
         server.server_close()
         thread.join(timeout=3)
+
+
+def test_native_readiness_optional_and_strict():
+    data = sample()
+    assert Snapshot.model_validate_json(json.dumps(data)).native_readiness is None
+    native = {"version":1,"sampled_at":now().timestamp(),"warmup_pending":False,"stages":[
+        {"stage_id":sid,"mode":"local" if name=="llm-api" else "coordinator","attached":1,"routable":0}
+        for sid,name in enumerate(agent.PROFILES[PROFILE][1:])]}
+    def runner(args):
+        assert args[:len(agent.DOCKER)+2]==[*agent.DOCKER,"exec","a"*12]
+        assert args[-2]=="-c"
+        return json.dumps(native)
+    assert agent.sample_readiness(PROFILE,data["stages"],runner)==native
+    data["native_readiness"]=native
+    assert Snapshot.model_validate_json(json.dumps(data)).native_readiness.stages[2].mode=="local"
+    native["stages"][0]["routable"]=2
+    assert agent.sample_readiness(PROFILE,data["stages"],runner) is None
+    import pytest
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        Snapshot.model_validate_json(json.dumps(data))

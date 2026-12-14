@@ -111,23 +111,83 @@ def sample_gpus(runner=run):
         return "unavailable", []
 
 
-def collect(project, profile, runner=run):
+HEAD_READINESS_CODE = """import http.client, os
+port = int(os.environ.get("OMNI_PORT", "8090"))
+conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+try:
+    conn.request("GET", "/internal/omniduplex/stage-readiness")
+    response = conn.getresponse()
+    if response.status != 200:
+        raise SystemExit(1)
+    data = response.read(8193)
+    if len(data) > 8192:
+        raise SystemExit(1)
+    print(data.decode("utf-8"))
+finally:
+    conn.close()
+"""
+
+
+def sample_readiness(profile, stages, runner=run):
+    # Use the actual selected Head container (not an arbitrary host port).
+    # No shell, user-supplied command or Docker environment is returned.
+    heads = next((s["replicas"] for s in stages if s["service"] == "head"), [])
+    if len(heads) != 1 or heads[0]["state"] != "running":
+        return None
+    head = heads[0]["id"]
+    if not re.fullmatch(r"[0-9a-f]{12}", head):
+        return None
+    try:
+        raw = runner([*DOCKER, "exec", head, "python", "-c", HEAD_READINESS_CODE])
+        if len(raw) > 8192:
+            return None
+        data = json.loads(raw)
+        if set(data) != {"version", "sampled_at", "warmup_pending", "stages"}:
+            return None
+        stamp = data["sampled_at"]
+        if (type(data["version"]) is not int or data["version"] != 1
+                or type(stamp) not in (int, float) or not math.isfinite(stamp)
+                or not -5 <= datetime.now(timezone.utc).timestamp() - stamp <= 15
+                or type(data["warmup_pending"]) is not bool):
+            return None
+        expected = PROFILES[profile][1:]
+        if not isinstance(data["stages"], list) or len(data["stages"]) != len(expected):
+            return None
+        for sid, (service, row) in enumerate(zip(expected, data["stages"])):
+            if (set(row) != {"stage_id", "mode", "attached", "routable"}
+                    or type(row["stage_id"]) is not int or row["stage_id"] != sid
+                    or row["mode"] != ("local" if service == "llm-api" else "coordinator")
+                    or type(row["attached"]) is not int or type(row["routable"]) is not int
+                    or not 0 <= row["routable"] <= row["attached"] <= 64):
+                return None
+        return data
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, OverflowError):
+        return None
+
+
+def collect(project, profile, runner=run, *, readiness=False):
     sampled_at = datetime.now(timezone.utc).isoformat()
     docker_status, stages = sample_stages(project, profile, runner)
     gpu_status, gpus = sample_gpus(runner)
-    return {"version":1, "profile":profile, "sampled_at":sampled_at,
-            "docker_status":docker_status, "gpu_status":gpu_status, "stages":stages, "gpus":gpus}
+    result = {"version":1, "profile":profile, "sampled_at":sampled_at,
+              "docker_status":docker_status, "gpu_status":gpu_status, "stages":stages, "gpus":gpus}
+    if readiness and docker_status == "ok":
+        observed = sample_readiness(profile, stages, runner)
+        if observed is not None:
+            result["native_readiness"] = observed
+    return result
 
 
 class Sampler:
-    def __init__(self, project, profile, interval):
+    def __init__(self, project, profile, interval, readiness=False):
         self.project, self.profile, self.interval = project, profile, interval
+        self.readiness = readiness
         self.payload = None
         self.stop = threading.Event()
 
     def loop(self):
         while not self.stop.is_set():
-            self.payload = json.dumps(collect(self.project, self.profile),
+            self.payload = json.dumps(collect(self.project, self.profile, readiness=self.readiness),
                                       allow_nan=False, separators=(",", ":")).encode()
             self.stop.wait(self.interval)
 
@@ -174,6 +234,7 @@ def main():
     parser.add_argument("--port", type=int, default=8187)
     parser.add_argument("--interval", type=int, default=15)
     parser.add_argument("--token-file", type=Path)
+    parser.add_argument("--native-readiness", action="store_true", help="Read the selected Head internal membership endpoint")
     parser.add_argument("--once", action="store_true", help="Print a local snapshot and exit")
     args = parser.parse_args()
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", args.project):
@@ -181,14 +242,14 @@ def main():
     if not 5 <= args.interval <= 60 or not 1 <= args.port <= 65535:
         parser.error("Invalid interval or port")
     if args.once:
-        print(json.dumps(collect(args.project, args.profile), indent=2, ensure_ascii=False))
+        print(json.dumps(collect(args.project, args.profile, readiness=args.native_readiness), indent=2, ensure_ascii=False))
         return
     if not args.token_file or args.token_file.stat().st_mode & 0o077:
         parser.error("A private --token-file (mode 0600 or 0400) is required")
     token = args.token_file.read_text().strip()
     if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", token):
         parser.error("Use a random ASCII token of 32-128 characters")
-    sampler = Sampler(args.project, args.profile, args.interval)
+    sampler = Sampler(args.project, args.profile, args.interval, args.native_readiness)
     with HTTPServer((args.bind, args.port), handler_for(sampler, token)) as server:
         thread = threading.Thread(target=sampler.loop, daemon=True)
         thread.start()
@@ -198,7 +259,7 @@ def main():
             pass
         finally:
             sampler.stop.set()
-            thread.join(timeout=13)
+            thread.join(timeout=17)
 
 
 if __name__ == "__main__":

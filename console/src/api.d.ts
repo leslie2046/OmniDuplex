@@ -1392,6 +1392,20 @@ export interface components {
              */
             status: "ok" | "unreachable" | "unauthorized" | "invalid" | "stale";
         };
+        /** NativeReadiness */
+        NativeReadiness: {
+            /** Sampled At */
+            sampled_at: number;
+            /** Stages */
+            stages: components["schemas"]["NativeStageReadiness"][];
+            /**
+             * Version
+             * @constant
+             */
+            version: 1;
+            /** Warmup Pending */
+            warmup_pending: boolean;
+        };
         /** NativeRequestTrace */
         NativeRequestTrace: {
             /** Request Ref */
@@ -1402,6 +1416,20 @@ export interface components {
                     [key: string]: number | boolean;
                 };
             };
+        };
+        /** NativeStageReadiness */
+        NativeStageReadiness: {
+            /** Attached */
+            attached: number;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "coordinator" | "local";
+            /** Routable */
+            routable: number;
+            /** Stage Id */
+            stage_id: number;
         };
         /** Profile */
         Profile: {
@@ -1758,6 +1786,7 @@ export interface components {
             gpu_status: "ok" | "unavailable";
             /** Gpus */
             gpus: components["schemas"]["GPU"][];
+            native_readiness?: components["schemas"]["NativeReadiness"] | null;
             /**
              * Profile
              * @enum {string}
