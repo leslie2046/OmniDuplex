@@ -38,13 +38,13 @@ Copy-Item .env.example .env
 
 迁移 0003 新增 realtime_tickets，降级到 0002 会丢弃所有未消费票据。应用或登录会话删除时级联删除对应票据，签发时清理过期记录。
 
-同源 POST /v1/realtime/tickets 携带登录 Cookie、Origin、X-CSRF-Token 和 JSON 请求体 `{"app_id":"app_…"}`。仅已批准用户可为本人启用的 cascade-local 应用申请。成功返回 204，通过 HttpOnly、SameSite=Strict Cookie 下发 30 秒票据，HTTPS 下启用 Secure。每个登录会话仅保留最后一次签发的票据，多标签页共享此限制。禁止记录 Cookie 和 Set-Cookie。
+同源 POST /v1/realtime/tickets 携带登录 Cookie、Origin、X-CSRF-Token 和 JSON 请求体 `{"app_id":"app_…"}`。仅已批准用户可为本人启用的 `cascade-local` 或 `aura` 应用申请。成功返回 204，通过 HttpOnly、SameSite=Strict Cookie 下发 30 秒票据，HTTPS 下启用 Secure。每个登录会话仅保留最后一次签发的票据，多标签页共享此限制。禁止记录 Cookie 和 Set-Cookie。
 
-## Native Cascade 实时网关
+## Native Cascade 与 AURA 2 实时网关
 
-安装更新后的 requirements.txt 并执行 Alembic upgrade head。将 `OD_CASCADE_UPSTREAM` 设为受信任的内部 Native Cascade 实例，例如 `ws://127.0.0.1:8000/v1/realtime`，不带查询参数。跨非可信网络使用 wss。未配置时拒绝 WebSocket 握手。禁止将上游直接暴露到公网或指向网关自身。Vite 已转发 /v1/realtime 和票据接口。生产反向代理需保留 Origin、Cookie、Authorization 和 WebSocket 升级头，并关闭敏感头和消息体日志。
+安装更新后的 requirements.txt 并执行 Alembic upgrade head。用 `OD_CASCADE_UPSTREAM` 配置内部 Native Cascade 实例，用 `OD_AURA_UPSTREAM` 配置内部 AURA 2 实例。两者都使用 `/v1/realtime`，地址不带查询参数。跨非可信网络使用 wss。未配置时拒绝 WebSocket 握手。禁止将上游直接暴露到公网或指向网关自身。Vite 已转发 /v1/realtime 和票据接口。生产反向代理需保留 Origin、Cookie、Authorization 和 WebSocket 升级头，并关闭敏感头和消息体日志。
 
-连接同源 `/v1/realtime`，可选唯一参数 `model=cascade-local`。浏览器握手需要精确匹配的 Origin、登录 Cookie 和一次性票据，重连需重新申请。服务端 SDK 仅发送 `Authorization: Bearer <应用密钥>`，不发送 Origin。Python 示例见应用详情的「快速接入」。网关只向固定上游传递原生模型、duplex=1 和 autostart=0，客户端需发送 session.update。支持 JSON 文本事件和客户端 function 工具，暂不接受 MCP、外部模型配置、带自定义参数的 response.create 或二进制帧。
+连接同源 `/v1/realtime`，可以省略 `model`。显式传入时须与应用绑定的 `cascade-local` 或 `aura` 一致。浏览器握手需要精确匹配的 Origin、登录 Cookie 和一次性票据，重连需重新申请。服务端 SDK 仅发送 `Authorization: Bearer <应用密钥>`，不发送 Origin。Python 示例见应用详情的「快速接入」。网关只向固定上游传递原生模型、duplex=1 和 autostart=0，客户端需发送 session.update。支持 JSON 文本事件和客户端 function 工具，暂不接受 MCP、外部模型配置、带自定义参数的 response.create 或二进制帧。
 
 迁移 0004 新增 realtime_sessions，记录授权成功的连接尝试、归属、应用版本、凭证类型、起止时间和结束原因。删除应用后保留历史标识。降级到 0003 会删除连接记录。进程异常退出时可能缺少结束时间。网关在开始转发前以及连接期间每秒查询数据库复核权限。退出登录会断开对应浏览器连接，密钥轮换、过期或吊销会断开相关 SDK 连接，保存应用修改、停用或删除应用会断开该应用全部连接。权限失效或消息不合规关闭码为 1008，上游连接失败为 1011。
 

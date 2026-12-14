@@ -52,6 +52,7 @@ def main():
         help="Registry/namespace prefix for both images (empty for local tags)",
     )
     parser.add_argument("--network", help="Existing Docker network containing the Native Cascade Head")
+    parser.add_argument("--aura-host", action="store_true", help="Connect to a same-host AURA Stage deployment")
     parser.add_argument("--admin-subject", help="Initialize the first admin during deployment (OIDC sub)")
     parser.add_argument("--skip-build", action="store_true", help="Deploy already built local images")
     args = parser.parse_args()
@@ -101,6 +102,8 @@ def main():
     if args.network:
         env["CONSOLE_OMNI_NETWORK"] = args.network
         base.extend(["-f", "deploy/console/omni-network.yml"])
+    if args.aura_host:
+        base.extend(["-f", "deploy/console/aura-host.yml"])
 
     def compose(*command):
         run(*base, *command)

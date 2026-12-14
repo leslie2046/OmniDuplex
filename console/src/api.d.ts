@@ -262,7 +262,7 @@ export interface components {
              * Model
              * @enum {string}
              */
-            model: "cascade-local" | "cascade-api" | "minicpm-o";
+            model: "cascade-local" | "cascade-api" | "minicpm-o" | "aura";
             /** Enabled */
             enabled: boolean;
             /** Version */
@@ -281,7 +281,7 @@ export interface components {
              * Model
              * @enum {string}
              */
-            model: "cascade-local" | "cascade-api" | "minicpm-o";
+            model: "cascade-local" | "cascade-api" | "minicpm-o" | "aura";
         };
         /** AppView */
         AppView: {
@@ -296,7 +296,7 @@ export interface components {
              * Model
              * @enum {string}
              */
-            model: "cascade-local" | "cascade-api" | "minicpm-o";
+            model: "cascade-local" | "cascade-api" | "minicpm-o" | "aura";
             /** Enabled */
             enabled: boolean;
             /** Version */

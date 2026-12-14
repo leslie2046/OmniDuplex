@@ -24,13 +24,13 @@ h1{font-size:34px;letter-spacing:-1.4px;margin:14px 0 22px;line-height:1.23}h1 s
 <div class="tabs"><button data-tab="0">应用概览</button><button data-tab="1">模型配置</button><button data-tab="2">会话配置</button><button data-tab="3">工具</button><button data-tab="4">API 密钥</button><button data-tab="5">用量与日志</button></div></section>
 <div class="workspace"></div><div class="foot">设计预览 · 使用模拟数据，刷新页面后重置</div></main>
 <dialog aria-labelledby="title"><div class="between"><h3 id="title"></h3><button class="plain close" aria-label="关闭"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></div><div id="detail"></div></dialog><script>(function run(ic){
-const $=s=>document.querySelector(s),d=$('dialog'),work=$('.workspace'),pick=$('#appPick'),modes=['本地级联','API 级联','端到端'],models=['qwen3.5-9b','chat-small'],defs=[['知识库检索','kb__search'],['查询订单','orders__lookup'],['查询物流','orders__tracking']]
+const $=s=>document.querySelector(s),d=$('dialog'),work=$('.workspace'),pick=$('#appPick'),modes=['本地级联','API 级联','端到端','AURA 2'],models=['qwen3.5-9b','chat-small'],defs=[['知识库检索','kb__search'],['查询订单','orders__lookup'],['查询物流','orders__tracking']]
 const apps=[['智能客服','app_8f3a2b',1,[0,1],['生产环境','开发测试']],['桌面助手','app_2e4b19',0,[],['桌面端']],['多模态助手','app_3b03af',2,[],[]]].map(([name,id,mode,tools,keys])=>({name,id,mode,tools,keys,llm:models[0],prompt:''}))
 let a=apps[0],tab=3,changed=false
 const escape=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const show=(title,content)=>{$('#title').textContent=title;$('#detail').innerHTML=content;d.showModal()}
 const ok=()=>!changed||confirm('放弃未保存的修改？')
-const route=()=>[ 'Qwen3.5-9B',a.llm,'MiniCPM-o 4.5'][a.mode]
+const route=()=>[ 'Qwen3.5-9B',a.llm,'MiniCPM-o 4.5','aurateam/AURA_2'][a.mode]
 const field=(t,body)=>`<div class="field"><span>${t}</span>${body}</div>`
 const select=(name,id,arr,value)=>field(name,`<select aria-label="${name}" id="${id}">${arr.map((n,i)=>`<option value="${i}" ${value===i?'selected':''}>${n}</option>`).join('')}</select>`)
 const menu=(mode,model)=>select('推理模式','mode',modes,mode)+`<div id="api" ${mode===1?'':'hidden'}>${select('外部 LLM','llm',models,models.indexOf(model))}</div>`

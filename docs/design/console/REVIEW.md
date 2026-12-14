@@ -22,7 +22,7 @@
 | 场景 | 操作与预期 |
 | --- | --- |
 | 登录与权限 | [登录](01-login.html) → 模拟认证 → 进入仪表盘。[首次使用](console.html?role=user&new#sessions)引导创建应用。登录帮助可选超时和取消。头像可切换普通用户与管理员。[普通用户直达系统设置](console.html?role=user#settings)显示 403。 |
-| 创建与接入 | [创建应用](console.html#create) → 选择本地级联、API 级联或端到端。只有 API 级联选择外部 LLM。[快速接入](console.html#overview)提供连接示例和应用信息。从[日志](console.html#usage)按状态筛选当前应用的会话并查看详情。在「我的应用」卡片上停用或启用应用。 |
+| 创建与接入 | [创建应用](console.html#create) → 选择本地级联、API 级联、端到端或 AURA 2。只有 API 级联选择外部 LLM。[快速接入](console.html#overview)提供连接示例和应用信息。从[日志](console.html#usage)按状态筛选当前应用的会话并查看详情。在「我的应用」卡片上停用或启用应用。 |
 | 逐轮性能 | 在 [Playground](console.html#debug) 的实时转写或性能页点击「性能指标」。按轮次切换首包与完整瀑布图。TTFT / TTFA 从 ASR 完成、端到端模型的轮次检测结束或文字提交起算。E2E 从估算发声结束起算。TPS 和 TPOT 按首个 Token 之后的输出及解码耗时计算。模拟打断保留已观测下限。挂断可回看，重新开始、切换应用或清空记录后重置。 |
 | 调试与异常 | [仪表盘](console.html#sessions) → 在线调试 → 选择应用 → [Playground](console.html#debug) → 开始模拟通话 → 注册 Function → 分别调用 MCP 与 Function → 查看转写、调用详情、事件与性能。异常演示可打断或让连接超时。重连或切换应用会清除已注册的 Function。 |
 | 模型供应商 | [供应商](console.html#providers) → 连接配置或批量导入 → 获取模型列表 → 筛选 LLM 或 ASR 并选择 → 保存。也可手动添加模型、设置独立凭据、测试、启停、查看余额。已绑定模型不能移除。验证、余额和导入均为本地模拟，请勿输入真实密钥。 |

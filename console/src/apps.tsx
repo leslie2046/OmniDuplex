@@ -4,6 +4,7 @@ import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Select, Spin, Tag } 
 import { formatTime, queries, request, type Session } from './client'
 import type { components } from './api'
 import SessionLogs from './session-logs'
+import { appModes, isRealtimeModel } from './app-modes'
 import quickstart from './quickstart.py?raw'
 import './apps.css'
 
@@ -12,7 +13,6 @@ type App = Schema['AppView']
 type Key = Schema['KeyListItem']
 type Issued = Schema['Issued']
 type Operation = 'create'|'edit'|'toggle'|'delete'|'issue'|'rotate'|'revoke'
-const modes = {'cascade-local':'本地级联','cascade-api':'API 级联','minicpm-o':'端到端'}
 const states = {active:'有效',revoked:'已吊销',expired:'已到期'}
 const root = '/api/me/apps'
 const address = (id:string)=>'#apps/'+id
@@ -154,7 +154,9 @@ export default function Apps({session}:{session:Session}){
   const sample='Authorization: Bearer ${OMNIDUPLEX_API_KEY}'
   const endpoint=new URL(location.origin)
   endpoint.protocol=location.protocol==='https:'?'wss:':'ws:'
+  const canConnect=current!==undefined&&isRealtimeModel(current.model)
   const example=quickstart.replace('ws://localhost:8145',endpoint.origin)
+    .replaceAll('cascade-local',current?.model??'cascade-local')
   return <>
     {list.isPending?<Spin/>:list.error?<Alert type="error" message="读取应用失败" action={<Button onClick={()=>list.refetch()}>重试</Button>}/>:
     !id?<><div className="title"><h1>我的应用</h1><Button type="primary" icon={<Icon name="Plus"/>} onClick={()=>open('create')}>创建应用</Button></div>
@@ -163,7 +165,7 @@ export default function Apps({session}:{session:Session}){
         <article className="panel appCard" key={a.id}>
           <div className="title"><h2><a href={address(a.id)}>{a.name}</a></h2>{state(a)}</div>
           <small>{a.description||'未填写用途'}</small>
-          <div className="tools"><Tag>{modes[a.model]}</Tag><span>{a.active_keys} 把有效密钥</span></div>
+          <div className="tools"><Tag>{appModes[a.model]}</Tag><span>{a.active_keys} 把有效密钥</span></div>
           <div className="title">{toggle(a)}<Button type="link" href={address(a.id)}>进入应用 →</Button></div>
         </article>)}</div>:<section className="panel"><Empty description={query?'没有匹配的应用':'创建第一个应用，选择推理模式并管理接入密钥。'}/></section>}
     </>:!current?<section className="panel"><Empty description={list.isFetching?'正在读取应用':'应用不存在或无权访问'}/><Button href="#apps">返回我的应用</Button></section>:
@@ -182,22 +184,22 @@ export default function Apps({session}:{session:Session}){
         <div className="title"><h2>API 密钥</h2>
           <Button type="primary" disabled={!current.enabled||busy} onClick={()=>open('issue',current)}>创建密钥</Button></div>
         <p>密钥只属于当前应用，原文仅在生成后显示一次。请保存在服务端，勿写入浏览器代码。</p>
-        {current.model!=='cascade-local'&&<Alert type="warning" message="实时网关暂未开放此推理模式。"/>}
+        {!canConnect&&<Alert type="warning" message="实时网关暂未开放此推理模式。"/>}
         {keys.isPending?<Spin/>:keys.error?<Alert type="error" message="读取密钥失败" action={<Button onClick={()=>keys.refetch()}>重试</Button>}/>:
           <KeyList key={id} rows={keys.data} app={current} busy={busy} open={open}/>}
       </section>:<div className="appGrid">
         <section className="panel"><h2>快速接入</h2>
-          {current.model==='cascade-local'?<>
+          {canConnect?<>
             <p>在服务端运行 <code>python -m pip install websockets==16.0</code>，将本应用的密钥存入环境变量 <code>OMNIDUPLEX_API_KEY</code>。把示例保存为 <code>demo.py</code>，运行 <code>python demo.py</code> 查看一轮文本回复。</p>
           </>:<p>实时网关暂未开放此推理模式。</p>}
-          <div className="tools">{current.model==='cascade-local'&&<>
+          <div className="tools">{canConnect&&<>
             {current.enabled&&<Button type="primary" href={'#playground/'+id} icon={<Icon name="Mic"/>}>在线调试</Button>}
             <Copy value={example} label="复制示例"/></>}
           <Button href={address(id)+'/keys'} icon={<Icon name="KeyRound"/>}>管理密钥</Button></div>
-          {current.model==='cascade-local'&&<pre className="snippet" tabIndex={0} aria-label="Python 接入示例">{example}</pre>}
+          {canConnect&&<pre className="snippet" tabIndex={0} aria-label="Python 接入示例">{example}</pre>}
         </section>
         <section className="panel"><h2>应用信息</h2><dl><dt>App ID</dt><dd>{id}</dd>
-          <dt>推理模式</dt><dd>{modes[current.model]}</dd><dt>调用标识</dt><dd>{current.model}</dd>
+          <dt>推理模式</dt><dd>{appModes[current.model]}</dd><dt>调用标识</dt><dd>{current.model}</dd>
           <dt>用途</dt><dd>{current.description||'未填写'}</dd></dl></section>
       </div>}
     </>}
@@ -207,8 +209,8 @@ export default function Apps({session}:{session:Session}){
       <div className="appForm">
         {(editing||issuing)&&<label>{editing?'应用名称':'密钥用途'}<Input autoFocus value={name} maxLength={64} onChange={e=>setName(e.target.value)}/></label>}
         {editing&&<><label>应用用途<Input value={description} maxLength={256} onChange={e=>setDescription(e.target.value)}/></label>
-          <label>推理模式<Select value={model} onChange={setModel} options={Object.entries(modes).map(([value,label])=>({label,value}))}/></label>
-          <small>实时网关目前仅支持本地级联。{operation==='edit'&&'保存修改将断开当前应用的连接。'}</small></>}
+          <label>推理模式<Select aria-label="推理模式" value={model} onChange={setModel} options={Object.entries(appModes).map(([value,label])=>({label,value}))}/></label>
+          <small>实时网关支持本地级联和 AURA 2。{operation==='edit'&&'保存修改将断开当前应用的连接。'}</small></>}
         {issuing&&<label>到期时间（本地时间，留空长期有效）<Input type="datetime-local" value={expiry} onChange={e=>setExpiry(e.target.value)}/></label>}
         {operation==='rotate'&&<p>创建成功后立即吊销旧密钥 {key?.prefix}…，使用旧密钥的连接将断开。请及时更新客户端。</p>}
         {operation==='delete'&&<p>永久删除「{target?.name}」及其全部密钥？此操作无法撤销。</p>}

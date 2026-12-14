@@ -51,7 +51,7 @@ UI 1.2 设计稿已归档。[验收记录](design/console/REVIEW.md)列出交互
 
 ### 2. 试通话与 SDK 接入
 
-试通话由控制台内置 Playground 承载。`webui/` 仅作为独立测试前端，不依赖它部署或运行控制台。用户在 Playground 选择自己的应用，获得麦克风许可后向 Gateway 申请一次性短期票据，通过同源 HttpOnly Cookie 完成原生 `/v1/realtime` 握手，校验 Origin 并消费票据。断线重连重新申请。用户无需手动生成密钥。首版先验收 Native Cascade。
+试通话由控制台内置 Playground 承载。`webui/` 仅作为独立测试前端，不依赖它部署或运行控制台。用户在 Playground 选择自己的应用，获得麦克风许可后向 Gateway 申请一次性短期票据，通过同源 HttpOnly Cookie 完成原生 `/v1/realtime` 握手，校验 Origin 并消费票据。断线重连重新申请。用户无需手动生成密钥。当前已接入 Native Cascade 本地级联和 AURA 2 的语音与文本 Playground。
 
 SDK 用户在「我的应用 → API 密钥」填写用途和到期时间，密钥继承应用授权。创建成功后一次性展示原文及使用环境变量的连接示例。关闭弹窗后仅能查看前缀。轮换时立即吊销旧密钥，仅显示其前缀和吊销时间，新密钥原文仅展示一次。泄露时直接吊销并断开关联连接。
 

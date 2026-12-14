@@ -3,6 +3,8 @@ from urllib.parse import urlsplit
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from .protocol import AURA_MODEL, PUBLIC_MODEL
+
 
 def trusted_url(value: str, local: bool = False) -> str:
     parsed = urlsplit(value)
@@ -25,15 +27,22 @@ class Settings(BaseSettings):
     auto_approve: bool = False
     session_hours: int = Field(default=8, ge=1, le=168)
     cascade_upstream: str | None = None
+    aura_upstream: str | None = None
+
+    def upstream_for(self, model: str) -> str | None:
+        return {PUBLIC_MODEL: self.cascade_upstream, AURA_MODEL: self.aura_upstream}.get(model)
 
     @model_validator(mode="after")
     def validate_urls(self):
-        if self.cascade_upstream is not None:
-            target = urlsplit(self.cascade_upstream)
+        for field in ("cascade_upstream", "aura_upstream"):
+            value = getattr(self, field)
+            if value is None:
+                continue
+            target = urlsplit(value)
             if (target.scheme not in {"ws", "wss"} or not target.hostname or
                     target.username is not None or target.query or target.fragment or
                     target.path != "/v1/realtime" or target.port == 0):
-                raise ValueError("Invalid OD_CASCADE_UPSTREAM")
+                raise ValueError(f"Invalid OD_{field.upper()}")
         for value in (self.origin, self.oidc_issuer):
             trusted_url(value, self.allow_local_http)
             if urlsplit(value).query:

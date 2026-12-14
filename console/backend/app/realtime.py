@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from .access import digest, lock_access, now
 from .config import Settings
 from .models import Application, LoginSession, RealtimeTicket, User
+from .protocol import AURA_MODEL, NATIVE_MODELS
 
 TTL_SECONDS = 30
 
@@ -31,8 +32,10 @@ def ticket_router(cfg: Settings, database, current):
             raise HTTPException(404, "app_missing")
         if not app.enabled:
             raise HTTPException(409, "app_disabled")
-        if app.model != "cascade-local":
+        if app.model not in NATIVE_MODELS:
             raise HTTPException(409, "unsupported_model")
+        if app.model == AURA_MODEL and not cfg.upstream_for(app.model):
+            raise HTTPException(503, "aura_unavailable")
 
         # current holds the access lock. One outstanding ticket per browser session.
         sid = digest(request.cookies[cfg.cookie("session")])
@@ -70,6 +73,6 @@ def consume_ticket(db: Session, cfg: Settings, socket: WebSocket) -> Application
     return db.scalar(select(Application).join(User, User.id == Application.owner_id)
                      .join(LoginSession, LoginSession.user_id == User.id).where(
                          Application.id == ticket.app_id, Application.version == ticket.app_version,
-                         Application.enabled, Application.model == "cascade-local",
+                         Application.enabled, Application.model.in_(NATIVE_MODELS),
                          LoginSession.digest == sid, LoginSession.expires > stamp,
                          User.status == "active", User.issuer == cfg.oidc_issuer))

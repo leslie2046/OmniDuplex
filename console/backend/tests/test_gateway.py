@@ -11,47 +11,59 @@ from websockets.sync.server import serve
 
 from app.main import create_app
 from app.models import RealtimeSession
-from app.protocol import NATIVE_MODEL, to_native
+from app.protocol import NATIVE_MODELS, to_native
 from tests.test_access import change, profile, setup, signin
 
 
 @pytest.fixture
-def gateway(setup, monkeypatch):
+def gateway(setup, monkeypatch, request):
     monkeypatch.setattr("app.gateway.CHECK_INTERVAL", 0.1)
+    model = request.param
+    native = NATIVE_MODELS[model]
 
     def upstream(ws):
         assert "authorization" not in ws.request.headers
         assert "cookie" not in ws.request.headers
         assert parse_qs(urlsplit(ws.request.path).query) == {
-            "model": [NATIVE_MODEL], "duplex": ["1"], "autostart": ["0"]}
+            "model": [native], "duplex": ["1"], "autostart": ["0"]}
         for raw in ws:
             event = json.loads(raw)
             if event["type"] == "session.update":
-                assert event["session"]["model"] == NATIVE_MODEL
+                assert event["session"]["model"] == native
                 event["type"] = "session.updated"
             ws.send(json.dumps(event))
 
     with serve(upstream, "127.0.0.1", 0) as server:
         port = server.socket.getsockname()[1]
-        setup.cascade_upstream = f"ws://127.0.0.1:{port}/v1/realtime"
+        target = f"ws://127.0.0.1:{port}/v1/realtime"
+        if model == "aura":
+            setup.aura_upstream = target
+        else:
+            setup.cascade_upstream = target
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
             with TestClient(create_app(setup)) as client:
-                yield client
+                yield client, model
         finally:
             server.shutdown()
             thread.join(timeout=3)
 
 
-def verify_stream(ws):
-    session = {"model": "cascade-local", "instructions": NATIVE_MODEL,
+def verify_stream(ws, model):
+    session = {"model": model, "instructions": NATIVE_MODELS[model],
                "tools": [{"type": "function", "name": "clock", "parameters": {"type": "object"}}]}
     ws.send_json({"type": "session.update", "session": session})
     assert ws.receive_json() == {"type": "session.updated", "session": session}
     audio = {"type": "input_audio_buffer.append", "audio": "AAAA"}
     ws.send_json(audio)
     assert ws.receive_json() == audio
+    item = {"type": "conversation.item.create", "item": {"type": "message", "role": "user",
+            "content": [{"type": "input_text", "text": "你好"}]}}
+    ws.send_json(item)
+    assert ws.receive_json() == item
+    ws.send_json({"type": "response.create"})
+    assert ws.receive_json() == {"type": "response.create"}
 
 
 def assert_closed(ws):
@@ -72,42 +84,51 @@ def assert_record(cfg, app_id, source, key_id=None):
         engine.dispose()
 
 
+@pytest.mark.parametrize("gateway", ["cascade-local", "aura"], indirect=True)
 def test_browser_stream(setup, gateway):
+    proxy, model = gateway
     client = signin(setup, "owner")
-    app = client.post("/api/me/apps", json={"name": "voice", "model": "cascade-local"}).json()
+    app = client.post("/api/me/apps", json={"name": "voice", "model": model}).json()
     assert client.post("/v1/realtime/tickets", json={"app_id": app["id"]}).status_code == 204
     headers = {"origin": setup.origin, "cookie": "; ".join(
         f"{name}={value}" for name, value in client.cookies.items())}
     url = "/v1/realtime"
-    with pytest.raises(WebSocketDisconnect), gateway.websocket_connect(
+    with pytest.raises(WebSocketDisconnect), proxy.websocket_connect(
             url, headers=dict(headers, origin="https://other.test")):
         pytest.fail("foreign origin accepted")
-    with gateway.websocket_connect(url, headers=headers.copy()) as ws:
-        verify_stream(ws)
-        with pytest.raises(WebSocketDisconnect), gateway.websocket_connect(url, headers=headers.copy()):
+    other = "aura" if model == "cascade-local" else "cascade-local"
+    with pytest.raises(WebSocketDisconnect), proxy.websocket_connect(
+            url + "?model=" + other, headers=headers.copy()):
+        pytest.fail("ticket accepted for a model other than its owner's application")
+    with proxy.websocket_connect(url, headers=headers.copy()) as ws:
+        verify_stream(ws, model)
+        with pytest.raises(WebSocketDisconnect), proxy.websocket_connect(url, headers=headers.copy()):
             pytest.fail("ticket replay accepted")
         assert client.post("/auth/logout").status_code == 204
         assert_closed(ws)
     assert_record(setup, app["id"], "browser")
 
 
+@pytest.mark.parametrize("gateway", ["cascade-local", "aura"], indirect=True)
 def test_sdk_stream(setup, gateway):
+    proxy, model = gateway
     client = signin(setup, "owner")
-    app = client.post("/api/me/apps", json={"name": "voice", "model": "cascade-local"}).json()
+    app = client.post("/api/me/apps", json={"name": "voice", "model": model}).json()
     keys = "/api/me/apps/" + app["id"] + "/keys"
     issued = client.post(keys, json={"name": "sdk"}).json()
     key_id = issued["key"]["id"]
     assert client.get(keys).json()[0]["last_used_at"] is None
     headers = {"authorization": "Bearer " + issued["secret"]}
     url = "/v1/realtime"
-    for query in ("?model=cascade-api", "?model=cascade-local&model=cascade-local", "?url=other"):
-        with pytest.raises(WebSocketDisconnect), gateway.websocket_connect(url + query, headers=headers.copy()):
+    other = "aura" if model == "cascade-local" else "cascade-local"
+    for query in ("?model=cascade-api", f"?model={other}", f"?model={model}&model={model}", "?url=other"):
+        with pytest.raises(WebSocketDisconnect), proxy.websocket_connect(url + query, headers=headers.copy()):
             pytest.fail("invalid query accepted")
-    with gateway.websocket_connect(url + "?model=cascade-local", headers=headers.copy()) as ws:
-        verify_stream(ws)
+    with proxy.websocket_connect(url + "?model=" + model, headers=headers.copy()) as ws:
+        verify_stream(ws, model)
         assert client.post(keys + "/" + key_id + "/revoke").status_code == 200
         assert_closed(ws)
-    with pytest.raises(WebSocketDisconnect), gateway.websocket_connect(url, headers=headers.copy()):
+    with pytest.raises(WebSocketDisconnect), proxy.websocket_connect(url, headers=headers.copy()):
         pytest.fail("revoked key accepted")
     assert_record(setup, app["id"], "sdk", key_id)
     assert client.post(keys, json={"name": "sdk"}).status_code == 201
@@ -117,12 +138,21 @@ def test_sdk_stream(setup, gateway):
 
 
 @pytest.mark.parametrize("session", [
-    {"model": "cascade-api"}, {"tools": [{"type": "mcp", "server_url": "https://other.test"}]},
+    {"model": "cascade-api"}, {"model": "aura"}, {"tools": [{"type": "mcp", "server_url": "https://other.test"}]},
     {"extra_body": {"cascade_llm_base_url": "https://other.test"}}, {"tools": None},
 ])
 def test_session_restrictions(session):
     with pytest.raises(ValueError):
         to_native(json.dumps({"type": "session.update", "session": session}))
+
+
+def test_aura_ticket_requires_its_own_upstream(setup):
+    setup.cascade_upstream = "ws://127.0.0.1:8090/v1/realtime"
+    client = signin(setup, "owner")
+    app = client.post("/api/me/apps", json={"name": "AURA", "model": "aura"}).json()
+    result = client.post("/v1/realtime/tickets", json={"app_id": app["id"]})
+    assert result.status_code == 503
+    assert result.json() == {"detail": "aura_unavailable"}
 
 
 def test_session_log_scope_and_filters(setup):

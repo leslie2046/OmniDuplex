@@ -31,6 +31,7 @@ export async function request<T>(url: string, csrf?: string, change?: Schema['Ch
       duplicate_app:'应用名称已被占用，请换一个名称。',
       app_stale:'应用已变更，请关闭并刷新后重试。',
       app_disabled:'应用已停用，请先启用。',
+      aura_unavailable:'AURA 2 上游尚未配置，请联系管理员。',
       key_inactive:'密钥已失效，请刷新列表。',
       invalid_expiry:'到期时间必须晚于当前时间。',
       last_admin:'至少保留一位已启用的管理员。',

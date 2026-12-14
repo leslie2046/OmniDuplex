@@ -1,0 +1,29 @@
+services:
+  api:
+    environment:
+      OD_AURA_UPSTREAM: ws://aura-bridge:8080/v1/realtime
+  aura-bridge:
+    image: nginx:1.28-alpine
+    restart: unless-stopped
+    depends_on: [aura-host]
+    volumes:
+      - aura-relay:/relay:ro
+      - ./deploy/console/aura-bridge.conf:/etc/nginx/conf.d/default.conf:ro
+  aura-host:
+    image: nginx:1.28-alpine
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      AURA_STAGE_PORT: "${OD_AURA_STAGE_PORT:-8090}"
+      NGINX_ENVSUBST_FILTER: "^AURA_STAGE_PORT$$"
+    command:
+      - sh
+      - -ec
+      - |
+        if [ -S /relay/aura.sock ]; then unlink /relay/aura.sock; fi
+        exec /docker-entrypoint.sh nginx -g 'daemon off;'
+    volumes:
+      - aura-relay:/relay
+      - ./deploy/console/aura-host.conf.template:/etc/nginx/templates/default.conf.template:ro
+volumes:
+  aura-relay:

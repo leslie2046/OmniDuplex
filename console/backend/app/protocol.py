@@ -1,9 +1,11 @@
-"""Public Native Cascade JSON protocol. Never derive a network target from a frame."""
+"""Public realtime JSON protocol. Never derive a network target from a frame."""
 
 import json
 
 PUBLIC_MODEL = "cascade-local"
 NATIVE_MODEL = "Qwen/Qwen3-ASR-1.7B"
+AURA_MODEL = "aura"
+NATIVE_MODELS = {PUBLIC_MODEL: NATIVE_MODEL, AURA_MODEL: "aurateam/AURA_2"}
 CLIENT_EVENTS = {
     "input_audio_buffer.append", "input_audio_buffer.commit", "input_audio_buffer.clear",
     "output_audio_buffer.clear", "conversation.item.create", "conversation.item.truncate",
@@ -30,7 +32,7 @@ def parse_event(raw: str) -> dict:
     return event
 
 
-def to_native(raw: str) -> str:
+def to_native(raw: str, model: str = PUBLIC_MODEL) -> str:
     event = parse_event(raw)
     kind = event["type"]
     if kind not in CLIENT_EVENTS:
@@ -38,7 +40,7 @@ def to_native(raw: str) -> str:
     if kind == "session.update":
         session = event.get("session")
         if (event.keys() - {"type", "event_id", "session"} or not isinstance(session, dict)
-                or session.keys() - SESSION_FIELDS or session.get("model", PUBLIC_MODEL) != PUBLIC_MODEL):
+                or session.keys() - SESSION_FIELDS or session.get("model", model) != model):
             raise ValueError("invalid_session")
         extra = session.get("extra_body", {})
         if not isinstance(extra, dict) or extra.keys() - EXTRA_FIELDS:
@@ -50,7 +52,7 @@ def to_native(raw: str) -> str:
             for tool in tools
         ):
             raise ValueError("unsupported_tools")
-        session["model"] = NATIVE_MODEL
+        session["model"] = NATIVE_MODELS[model]
     elif kind == "response.create":
         if event.keys() - {"type", "event_id", "response"} or event.get("response", {}) != {}:
             raise ValueError("unsupported_response_options")
@@ -60,11 +62,11 @@ def to_native(raw: str) -> str:
     return json.dumps(event, allow_nan=False, separators=(",", ":"))
 
 
-def to_public(raw: str) -> str:
+def to_public(raw: str, model: str = PUBLIC_MODEL) -> str:
     event = parse_event(raw)
     if event["type"].startswith("session."):
         for obj in (event, event.get("session")):
             if isinstance(obj, dict) and "model" in obj:
-                obj["model"] = PUBLIC_MODEL
+                obj["model"] = model
         return json.dumps(event, allow_nan=False, separators=(",", ":"))
     return raw

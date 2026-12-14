@@ -14,7 +14,7 @@ from websockets.exceptions import ConnectionClosedOK, WebSocketException
 from .access import digest, lock_access, now
 from .config import Settings
 from .models import ApiKey, Application, LoginSession, RealtimeSession, User
-from .protocol import NATIVE_MODEL, PUBLIC_MODEL, to_native, to_public
+from .protocol import NATIVE_MODELS, to_native, to_public
 from .realtime import consume_ticket
 
 CHECK_INTERVAL = 1.0
@@ -32,13 +32,15 @@ class Grant:
     user_id: int
     app_id: str
     version: int
+    model: str
+    upstream: str = field(repr=False)
     key_id: str | None
     session_digest: str | None = field(repr=False)
 
 
 def active_apps(cfg):
     return select(Application).join(User, Application.owner_id == User.id).where(
-        Application.enabled, Application.model == PUBLIC_MODEL,
+        Application.enabled, Application.model.in_(NATIVE_MODELS),
         User.issuer == cfg.oidc_issuer, User.status == "active")
 
 
@@ -49,7 +51,8 @@ def with_key(query):
 
 def authorize(engine, cfg, socket):
     params = socket.query_params
-    if set(params) - {"model"} or params.getlist("model") not in ([], [PUBLIC_MODEL]):
+    models = params.getlist("model")
+    if set(params) - {"model"} or len(models) > 1 or (models and models[0] not in NATIVE_MODELS):
         return None
     headers = socket.headers.getlist("authorization")
     sid = key_id = None
@@ -71,7 +74,11 @@ def authorize(engine, cfg, socket):
             if not app:
                 return None
             sid = digest(socket.cookies[cfg.cookie("session")])
-        grant = Grant("ses_" + uuid4().hex, app.owner_id, app.id, app.version, key_id, sid)
+        upstream = cfg.upstream_for(app.model)
+        if not upstream or (models and models[0] != app.model):
+            db.rollback()  # Leave a browser ticket available for the correct model.
+            return None
+        grant = Grant("ses_" + uuid4().hex, app.owner_id, app.id, app.version, app.model, upstream, key_id, sid)
         db.add(RealtimeSession(id=grant.id, user_id=app.owner_id, app_id=app.id,
                                app_version=app.version, source="sdk" if key_id else "browser",
                                key_id=key_id))
@@ -80,7 +87,8 @@ def authorize(engine, cfg, socket):
 
 def still_authorized(engine, cfg, grant):
     query = active_apps(cfg).where(Application.id == grant.app_id,
-                                   Application.version == grant.version, User.id == grant.user_id)
+                                   Application.version == grant.version, Application.model == grant.model,
+                                   User.id == grant.user_id)
     if grant.key_id:
         query = with_key(query).where(ApiKey.id == grant.key_id)
     else:
@@ -106,7 +114,7 @@ async def relay(socket, upstream, engine, cfg, grant):
             if raw is None or len(raw) > 2**22:
                 return "invalid_frame", 1008
             try:
-                payload = to_native(raw)
+                payload = to_native(raw, grant.model)
             except (ValueError, RecursionError):
                 return "invalid_frame", 1008
             await upstream.send(payload)
@@ -115,7 +123,7 @@ async def relay(socket, upstream, engine, cfg, grant):
         async for raw in upstream:
             if not isinstance(raw, str):
                 return "upstream_error", 1011
-            await socket.send_text(to_public(raw))
+            await socket.send_text(to_public(raw, grant.model))
         return "upstream_closed", 1000
 
     async def monitor():
@@ -139,18 +147,15 @@ def gateway_router(cfg: Settings, engine: Engine):
 
     @api.websocket("/v1/realtime")
     async def realtime(socket: WebSocket):
-        if not cfg.cascade_upstream:
-            await socket.close(code=1008)
-            return
         grant = await asyncio.to_thread(authorize, engine, cfg, socket)
         if not grant:
             await socket.close(code=1008)
             return
-        query = urlencode({"model": NATIVE_MODEL, "duplex": 1, "autostart": 0})
+        query = urlencode({"model": NATIVE_MODELS[grant.model], "duplex": 1, "autostart": 0})
         reason, code = "upstream_error", 1011
         try:
             await socket.accept()
-            async with FixedUpstream(cfg.cascade_upstream + "?" + query, proxy=None,
+            async with FixedUpstream(grant.upstream + "?" + query, proxy=None,
                                      open_timeout=5, close_timeout=1, max_size=2**22) as upstream:
                 if await asyncio.to_thread(still_authorized, engine, cfg, grant):
                     reason, code = await relay(socket, upstream, engine, cfg, grant)

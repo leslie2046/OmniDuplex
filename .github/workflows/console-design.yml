@@ -3,6 +3,10 @@ on:
   push:
     paths: &console_paths
       - 'console/**'
+      - 'deploy/console/**'
+      - 'docker-compose.console.yml'
+      - '.env.console.example'
+      - 'scripts/console.py'
       - 'docs/design/console/**'
       - 'docs/CONSOLE.md'
       - 'docs/CONSOLE_IMPLEMENTATION.md'

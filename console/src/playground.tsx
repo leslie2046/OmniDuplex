@@ -4,25 +4,27 @@ import { Alert, Button, Empty, Icon, Input, Select, Spin } from './ui'
 import { request, type Session } from './client'
 import type { components } from './api'
 import { Call, type Line } from './call'
+import { appModes, isRealtimeModel, type RealtimeModel } from './app-modes'
 import wave from '../.generated/wave.svg?raw'
 import './playground.css'
 
 type App=components['schemas']['AppView']
+type RealtimeApp=App&{model:RealtimeModel}
 
 export default function Playground({session,appId}:{session:Session,appId?:string}) {
   const list=useQuery({queryKey:['apps',session.user.id],queryFn:()=>request<App[]>('/api/me/apps')})
-  const apps=list.data?.filter(a=>a.enabled&&a.model==='cascade-local')??[]
+  const apps=list.data?.filter((a):a is RealtimeApp=>a.enabled&&isRealtimeModel(a.model))??[]
   const current=appId?apps.find(a=>a.id===appId):apps[0]
   return <>
     <div className="title"><h1>Playground</h1><Button href="#apps">管理应用</Button></div>
     {list.isPending?<Spin/>:list.error?<Alert type="error" message="无法读取应用"
       action={<Button onClick={()=>list.refetch()}>重试</Button>}/>:
-      !apps.length?<section className="panel"><Empty description="请先创建或启用一个本地级联应用。"/></section>:
-      <Studio key={current?.id??appId} apps={apps} app={current} csrf={session.csrf}/>}
+      !apps.length?<section className="panel"><Empty description="请先创建或启用一个本地级联或 AURA 2 应用。"/></section>:
+      <Studio key={current?current.id+':'+current.model:appId} apps={apps} app={current} csrf={session.csrf}/>}
   </>
 }
 
-function Studio({apps,app,csrf}:{apps:App[],app?:App,csrf:string}) {
+function Studio({apps,app,csrf}:{apps:RealtimeApp[],app?:RealtimeApp,csrf:string}) {
   const active=useRef<Call|null>(null)
   const [phase,setPhase]=useState<'未连接'|'连接中'|'通话中'|'已结束'>('未连接')
   const [error,setError]=useState<string>()
@@ -79,7 +81,7 @@ function Studio({apps,app,csrf}:{apps:App[],app?:App,csrf:string}) {
       })
     },text)
     active.current=call
-    void call.start(app.id,csrf,instructions)
+    void call.start(app.id,app.model,csrf,instructions)
   }
 
   return <div className={config?'studio expanded':'studio'}>
@@ -127,7 +129,7 @@ function Studio({apps,app,csrf}:{apps:App[],app?:App,csrf:string}) {
     </div>
     {config&&<section className="panel appForm">
       <h2>会话参数</h2>
-      <p>本地级联 · cascade-local</p>
+      {app&&<p>{appModes[app.model]} · {app.model}</p>}
       <label>系统提示词<Input.TextArea rows={5} maxLength={2000} disabled={busy} value={instructions}
         onChange={e=>setInstructions(e.target.value)} placeholder="可选，例如请用中文简短回答"/></label>
       <small>仅在本页发起的会话中生效，不更改应用默认配置。</small>

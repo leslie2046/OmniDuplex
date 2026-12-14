@@ -31,6 +31,7 @@ services:
       OD_AUTO_APPROVE: "${OD_AUTO_APPROVE:-false}"
       OD_SESSION_HOURS: "${OD_SESSION_HOURS:-8}"
       OD_CASCADE_UPSTREAM:
+      OD_AURA_UPSTREAM:
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8145/openapi.json', timeout=3).close()"]
       interval: 5s

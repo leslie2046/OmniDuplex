@@ -1,5 +1,6 @@
 import captureUrl from './capture.js?url&no-inline'
 import { request } from './client'
+import type { RealtimeModel } from './app-modes'
 
 export type Line = {id:string, speaker:string, text:string, channel:string}
 type Events = {
@@ -10,7 +11,7 @@ type Events = {
 }
 
 const settings = {
-  model:'cascade-local', modalities:['text','audio'],
+  modalities:['text','audio'],
   input_audio_format:'pcm16', output_audio_format:'pcm16', sample_rate_hz:16000,
   audio:{input:{sample_rate_hz:16000},output:{sample_rate_hz:24000}},
   overlap_policy:'barge_in_on_speech', playback_commit_policy:'ack_only',
@@ -61,22 +62,30 @@ export class Call {
     }
   }
 
-  async start(appId:string,csrf:string,instructions:string) {
+  async start(appId:string,model:RealtimeModel,csrf:string,instructions:string) {
     let error='无法使用麦克风，请检查浏览器权限、音频设备和 HTTPS 连接。'
     try {
       if(!this.textOnly) await this.openMicrophone()
       if(this.abort.signal.aborted) return
       this.timeout=window.setTimeout(()=>this.stop('连接超时，请稍后重试。'),20000)
       error='无法获取通话票据，请检查应用权限后重试。'
-      await request('/v1/realtime/tickets',csrf,{app_id:appId},'POST',this.abort.signal)
+      try {
+        await request('/v1/realtime/tickets',csrf,{app_id:appId},'POST',this.abort.signal)
+      } catch (cause) {
+        if (model==='aura'&&cause instanceof Error) error=cause.message
+        throw cause
+      }
       if(this.abort.signal.aborted) return
       error='无法连接实时网关，请检查服务配置。'
-      const url=new URL('/v1/realtime?model=cascade-local',location.origin)
+      const url=new URL('/v1/realtime',location.origin)
+      url.searchParams.set('model',model)
       url.protocol=location.protocol==='https:'?'wss:':'ws:'
       const socket=this.socket=new WebSocket(url)
-      const session=this.textOnly?{
-        model:settings.model,modalities:['text'],turn_detection:null,extra_body:settings.extra_body,instructions
-      }:{...settings,instructions}
+      const extra_body=model==='aura'?
+        {...settings.extra_body,presence_penalty:0,repetition_penalty:1}:settings.extra_body
+      const session=this.textOnly?
+        {model,modalities:['text'],turn_detection:null,extra_body,instructions}:
+        {...settings,model,extra_body,instructions}
       socket.onopen=()=>this.send({type:'session.update',session})
       socket.onclose=()=>this.stop(this.ready?'连接已断开，请重新连接。':error)
       socket.onmessage=({data})=>{

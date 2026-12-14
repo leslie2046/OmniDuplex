@@ -180,6 +180,17 @@ python3 scripts/console.py deploy --network omniduplex_default
 
 只有 API 会额外加入该网络。以后每次部署都要保留 `--network`。容器内的 `127.0.0.1` 指向容器自身，不能用它连接宿主机的 Head。其他部署方式请使用 API 容器可访问的内网地址，跨不可信网络使用 `wss://`。上游路径固定为 `/v1/realtime`，不带查询参数。验证时创建本地级联应用，在 Playground 完成一轮对话并检查应用日志。
 
+### 接入同机 AURA 2
+
+如果 AURA 2 已通过 `sh scripts/pipeline.sh aura start` 运行，部署新版控制台时加上 `--aura-host`。脚本会迁移数据库并启用私有 Unix 套接字转发，访问仍监听宿主机回环地址的 AURA Head。若 AURA Head 的 `OMNI_PORT` 与默认的 8090 不同，在 `.env.console` 设置相同的 `OD_AURA_STAGE_PORT`。
+
+```sh
+sh scripts/console.sh pull --tag "$CONSOLE_RELEASE_TAG"
+sh scripts/console.sh start --tag "$CONSOLE_RELEASE_TAG" --skip-build --aura-host
+```
+
+将 `CONSOLE_RELEASE_TAG` 设为新版控制台镜像标签。日常启停保留 `--aura-host`。AURA 运行在其他服务器时，在 `.env.console` 设置 `OD_AURA_UPSTREAM=ws://aura.internal:8090/v1/realtime`，使用控制台 API 可达的内部地址。打开「我的应用」并创建「AURA 2」应用，再从「快速接入」进入 Playground，选择「开始通话」或「文本对话」。文本需要 AURA runtime 支持独立文本轮次。
+
 ### 生产入口与日常维护
 
 默认仅发布宿主机回环端口，数据库与 API 不发布端口。公网入口由同机 HTTPS 反向代理转发到 `http://127.0.0.1:18082`，将 `OD_ORIGIN` 改成外部 HTTPS 地址，设置 `OD_ALLOW_LOCAL_HTTP=false` 并同步修改回调。转发所有路径，保留 Host、Origin、Cookie、Authorization 和 WebSocket Upgrade 头，避免记录回调查询串、凭据和消息体。不要公开推理端口。

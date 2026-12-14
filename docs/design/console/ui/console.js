@@ -44,7 +44,8 @@ if(offset>=rows.length)offset=0
 return table(cols,rows.slice(offset,offset+6).map(format))+`<div class="between"><small>共 ${rows.length} 条</small>${rows.length>6?`<div class="row"><button data-do="prev" aria-label="上一页" ${offset?'':'disabled'}>${I('ChevronLeft',15)}</button>${1+offset/6} / ${Math.ceil(rows.length/6)}<button data-do="next" aria-label="下一页" ${offset+6<rows.length?'':'disabled'}>${I('ChevronRight',15)}</button></div>`:''}</div>`
 }
 const colors=['','teal','blue','purple','gold']
-const modes=['本地级联','API 级联','端到端'], ids=['cascade-local','cascade-api','minicpm-o']
+const modes=['本地级联','API 级联','端到端','AURA 2'], ids=['cascade-local','cascade-api','minicpm-o','aura']
+const serviceModes=modes.slice(0,3)
 const modelIds=['qwen3.5-9b','qwen3.5-4b','chat-small']
 const providers=[{name:'推理网关 · 主站',host:'https://llm.example.com/v1',models:[0,1],enabled:true},{name:'推理网关 · 备用',host:'https://backup.example.com/v1',models:[2],enabled:true}]
 const servers=[
@@ -73,7 +74,7 @@ const a=apps[[0,1,2,0,1,0,2][i%7]]
 return {id:'rt_72'+(9431-i*37),a,mode:a.mode,model:a.model,k:i%3===0?a.keys[0]:null,when:['14:26:08','14:15:21','14:08:36','13:52:16','13:39:40','13:35:11','13:21:08','13:08:36','12:58:08','12:39:16','12:31:50','12:19:21','12:06:36','11:52:16','11:39:40'][i],duration:['02:14','08:42','03:51','06:23','05:10'][i%5],lat:[324,348,296,331,319][i%5],status:i<4?'进行中':i===5?'失败':'已结束'}
 })
 const app=()=>apps[active]
-const llm=a=>[ 'Qwen3.5-9B',modelIds[a.model],'MiniCPM-o 4.5'][a.mode]
+const llm=a=>[ 'Qwen3.5-9B',modelIds[a.model],'MiniCPM-o 4.5','aurateam/AURA_2'][a.mode]
 const ready=a=>a.enabled&&(a.mode!==1||providers.some(p=>availableLLMs(p).includes(a.model)))
 const activeTools=a=>a.tools.filter(t=>servers.some(s=>s.enabled&&s.allowed.some(n=>toolName(s,n)===t)))
 const counts=()=>sessions.filter(r=>r.status==='进行中')
@@ -122,7 +123,7 @@ return `<div class="stack">${fieldSelect('mode','推理模式',modes,a.mode)}<di
 }
 function bindContent(mode,index){
 if(mode===1&&!providers.some(p=>availableLLMs(p).length))return info('暂无可用的外部模型。'+(isAdmin?go('providers','前往登记模型'):'请联系管理员。'))+'<select aria-label="外部语言模型" name="model" required><option value="">暂无可用模型</option></select>'
-return mode===1?field('外部语言模型',`<select name="model" required>${page==='model'&&app().mode===1&&!providers.some(p=>availableLLMs(p).includes(index))?'<option value="" selected disabled>当前模型不可用，请重新选择</option>':''}${providers.map(p=>availableLLMs(p).length?`<optgroup label="${e(p.name)}">${availableLLMs(p).map(n=>`<option value="${n}" ${n===index?'selected':''}>${e(modelInfo[n].alias)}</option>`).join('')}</optgroup>`:'').join('')}</select>`,'文本和相关工具上下文将发送至外部供应商。'):info(mode===0?'本地级联使用固定的 Qwen3.5-9B，无需选择外部模型。':'MiniCPM-o 4.5 由独立实例提供。切换为此模式会移除云端工具授权。')
+return mode===1?field('外部语言模型',`<select name="model" required>${page==='model'&&app().mode===1&&!providers.some(p=>availableLLMs(p).includes(index))?'<option value="" selected disabled>当前模型不可用，请重新选择</option>':''}${providers.map(p=>availableLLMs(p).length?`<optgroup label="${e(p.name)}">${availableLLMs(p).map(n=>`<option value="${n}" ${n===index?'selected':''}>${e(modelInfo[n].alias)}</option>`).join('')}</optgroup>`:'').join('')}</select>`,'文本和相关工具上下文将发送至外部供应商。'):info(mode===0?'本地级联使用固定的 Qwen3.5-9B，无需选择外部模型。':mode===3?'AURA 2 连接已运行的 AURA Stage 服务，支持语音与文本。':'MiniCPM-o 4.5 由独立实例提供。切换为此模式会移除云端工具授权。')
 }
 function createApp(){
 return title('创建应用',go('apps','返回列表','ArrowLeft','small'))+`<div class="split">${section('基本信息',form('create',input('name','应用名称','','例如，智能客服','required maxlength="24"')+input('desc','用途说明','','选填','maxlength="80"')+modelForm({mode:0,model:0}),'创建应用'))}${section('接入步骤',`<div>${line('01　绑定一种推理模式')}${line('02　配置会话和工具')}${line('03　在应用内创建密钥')}${line('04　通过 WebSocket 接入')}</div>`+info('创建应用不会启动新的推理实例。浏览器在线调试无需创建长期密钥。'))}</div>`
@@ -300,17 +301,17 @@ return title('MCP',act('addServer','注册 MCP 服务','Plus','primary'),'统一
 return `<div class="card"><div class="between">${ident(s.icon,e(s.name),e(s.id),colors[i%5])}${s.enabled?dot('已启用'):dot('已停用','off')}</div><small>${e(s.host)}</small><div class="row">${s.allowed.map(n=>tag(n)).join('')||'未开放工具'}</div><div class="between rule"><small>${s.allowed.length} 个工具 · ${refs(s).length} 个应用</small>${act('server:'+i,'管理服务','ChevronRight','text')}</div></div>`}).join('')}</div>`:blank())+info('服务凭证仅在服务端使用。客户端 Function 由客户端按会话注册，无需在这里创建。')
 }
 const stageRows=i=>i===2?[['端到端','MiniCPM-o 4.5',279,'GPU 2']]:[['ASR','Qwen3-ASR-1.7B',54,'GPU '+i],['Judge','Qwen3.5-4B',27,'GPU '+i],['LLM',i?'llm-api':'Qwen3.5-9B',i?261:129,i?'CPU':'GPU 0'],['Talker','Qwen3-TTS',66,'GPU '+i],['Code2Wav','音频解码',24,'GPU '+i]]
-const servicePicker=()=>choose('svc',modes,svc,'推理服务')
+const servicePicker=()=>choose('svc',serviceModes,svc,'推理服务')
 
 const byService=i=>allConnections().filter(s=>s.mode===i).length
 function servicePage(){
- const cards=modes.map((m,i)=>`<section class="stack">
+ const cards=serviceModes.map((m,i)=>`<section class="stack">
  <div class="between">${ident(['Cpu','Cloud','AudioLines'][i],m,ids[i])}${dot('在线')}</div>
  <div class="tileFacts">${pair('活动会话',byService(i)+' 路')}${pair('平均首音',firstAudio[i]+' ms')}${pair('Stage',stageRows(i).length)}</div>
  <div class="between rule"><small>${everyone().filter(a=>a.mode===i).length} 个应用绑定</small>${go('instance/'+i,'服务详情','ChevronRight')}</div></section>`).join('')
  return title('推理服务',act('models','查看 /v1/models','CodeXml','small'),'每种模式部署一个实例。打开服务详情查看加载模型、阶段性能和日志。')+
  `<div class="grid">${cards}</div>`+section('统一接入地址',codeBlock(pathName)+info('应用密钥或短期票据决定推理服务。显式传入 model 时，须与应用绑定一致。'),tag('WSS / 443'))+
- section('运行性能',table(['推理服务','平均首音','首音 P95','请求错误率','运行阶段',''],modes.map((m,i)=>[m,firstAudio[i]+' ms',[542,675,489][i]+' ms',[0.6,1.2,0.5][i]+'%',dot(stageRows(i).length+' / '+stageRows(i).length+' 正常'),go('instance/'+i,'模型与 Stage','Cpu')])),tag('今天'))
+ section('运行性能',table(['推理服务','平均首音','首音 P95','请求错误率','运行阶段',''],serviceModes.map((m,i)=>[m,firstAudio[i]+' ms',[542,675,489][i]+' ms',[0.6,1.2,0.5][i]+'%',dot(stageRows(i).length+' / '+stageRows(i).length+' 正常'),go('instance/'+i,'模型与 Stage','Cpu')])),tag('今天'))
 }
 function instancePage(){
  const list=stageRows(svc)
@@ -436,10 +437,10 @@ page=Object.hasOwn(pages,id)?id:id?'missing':'sessions'
 if(!isAdmin&&((page==='trace'&&sessionData[session]?.a.owner)||[...admin,...inference].includes(parents[page]||page)))page='forbidden'
 if(page==='logs'&&num!==undefined){
  const [service,stage]=num.split('-').map(Number)
- if(ids[service]&&stageRows(service)[stage]){svc=service;stageIndex=stage}
+ if(serviceModes[service]&&stageRows(service)[stage]){svc=service;stageIndex=stage}
  else page='missing'
 }else if(page==='instance'&&num!==undefined){
- if(ids[+num])svc=+num
+ if(serviceModes[+num])svc=+num
  else page='missing'
 }else if(num!==undefined&&apps[Number(num)])active=Number(num)
 else if(num!==undefined&&(appTabs.includes(page)||page==='debug'))page='missing'

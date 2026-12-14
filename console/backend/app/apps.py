@@ -36,7 +36,7 @@ class AppInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=64)
     description: str = Field(default="", max_length=256)
-    model: Literal["cascade-local", "cascade-api", "minicpm-o"]
+    model: Literal["cascade-local", "cascade-api", "minicpm-o", "aura"]
 
 
 class AppEdit(AppInput):

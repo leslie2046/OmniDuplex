@@ -162,3 +162,78 @@ test('双主题和窄屏布局',async({page})=>{
     }
   }
 })
+
+test('创建 AURA 应用并在线使用文本和语音',async({page})=>{
+  const aura={...app,id:'aura-demo',name:'AURA 调试',model:'aura'}
+  let created=false
+  let sessions=0
+  await page.route('**/api/me/apps',route=>{
+    if(route.request().method()==='POST'){
+      expect(route.request().postDataJSON()).toMatchObject({model:'aura',name:aura.name})
+      created=true
+      return route.fulfill({status:201,json:aura})
+    }
+    return route.fulfill({json:created?[aura,app]:[app]})
+  })
+  await page.route('**/v1/realtime/tickets',route=>{
+    expect(route.request().postDataJSON()).toEqual({app_id:aura.id})
+    return route.fulfill({status:204})
+  })
+  await page.routeWebSocket('**/v1/realtime?model=aura',ws=>{
+    let audioReceived=false
+    let textReceived=false
+    ws.onMessage(raw=>{
+      const event=JSON.parse(String(raw))
+      const send=(event:object)=>ws.send(JSON.stringify(event))
+      switch(event.type){
+        case 'session.update':
+          expect(event.session).toMatchObject({
+            model:'aura',modalities:++sessions===1?['text']:['text','audio'],
+            extra_body:{auto_response:false,presence_penalty:0,repetition_penalty:1}
+          })
+          send({type:'session.updated'})
+          break
+        case 'conversation.item.create':
+          expect(event.item.content).toEqual([{type:'input_text',text:'你好 AURA'}])
+          textReceived=true
+          break
+        case 'response.create':
+          expect(textReceived).toBe(true)
+          send({type:'response.output_text.delta',response_id:'text',delta:'AURA 文本回复'})
+          send({type:'response.done',response:{status:'completed'}})
+          break
+        case 'input_audio_buffer.append':
+          if(audioReceived) break
+          audioReceived=true
+          expect(Buffer.from(event.audio,'base64')).toHaveLength(640)
+          send({type:'conversation.item.input_audio_transcription.completed',item_id:'speech',transcript:'语音输入'})
+          send({type:'response.output_audio.delta',response_id:'speech-reply',audio:Buffer.alloc(960).toString('base64')})
+          break
+        case 'playback.ack':
+          send({type:'response.output_text.delta',response_id:'speech-reply',delta:'AURA 语音回复'})
+      }
+    })
+  })
+  await page.setViewportSize({width:390,height:844})
+  await page.goto('/#apps')
+  await page.getByRole('button',{name:'创建应用'}).click()
+  const dialog=page.getByRole('dialog',{name:'创建应用'})
+  await dialog.getByRole('textbox',{name:'应用名称'}).fill(aura.name)
+  await dialog.getByText('本地级联',{exact:true}).click()
+  await page.getByText('AURA 2',{exact:true}).filter({visible:true}).click()
+  await dialog.getByRole('button',{name:'创建应用'}).click()
+  await expect(page.getByLabel('Python 接入示例')).toContainText('model=aura')
+  await page.getByRole('link',{name:'在线调试'}).click()
+  await expect(page.getByText('AURA 2 · aura')).toBeVisible()
+  await page.getByRole('button',{name:'文本对话',exact:true}).click()
+  const input=page.getByLabel('文本消息')
+  await input.fill('你好 AURA')
+  await input.press('Enter')
+  await expect(page.getByRole('log')).toContainText('AURA 文本回复')
+  await page.getByRole('button',{name:'结束对话'}).click()
+  await page.getByRole('button',{name:'开始通话'}).click()
+  await expect(page.getByRole('log')).toContainText('语音输入')
+  await expect(page.getByRole('log')).toContainText('AURA 语音回复')
+  await page.getByRole('button',{name:'结束通话'}).click()
+  expect(sessions).toBe(2)
+})
