@@ -16,3 +16,10 @@ def route_leases(db,cfg,upstream):
     return db.scalar(select(func.count(RealtimeSession.id)).join(User,User.id==RealtimeSession.user_id)
         .where(User.issuer==cfg.oidc_issuer,RealtimeSession.route_ref==route_ref(upstream),
                RealtimeSession.ended_at.is_(None),RealtimeSession.lease_until>func.clock_timestamp()))
+
+
+def monitor_leases(db,cfg,monitor):
+    """Return attributed active leases only for an explicitly mapped endpoint."""
+    if monitor.gateway_upstream is None:
+        return None
+    return route_leases(db,cfg,monitor.gateway_upstream)
