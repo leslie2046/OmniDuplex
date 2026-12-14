@@ -1,6 +1,6 @@
 """Deployment-owned HTTPS webhook outbox. No network inside DB transactions."""
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta
 import hashlib
 import hmac
 import json
@@ -15,7 +15,7 @@ from sqlalchemy import delete, func, or_, select, and_
 from sqlalchemy.orm import Session
 
 from .gpu_history import digest
-from .models import InferenceAlertDelivery as Delivery, InferenceAlertEvent, User
+from .models import InferenceAlertDelivery as Delivery, User
 
 log = logging.getLogger(__name__)
 MAX_ATTEMPTS = 5
@@ -156,9 +156,9 @@ class DeliveryView(BaseModel):
     channel: str
     status: Literal["pending","sending","sent","failed"]
     attempts: int
-    created_at: __import__("datetime").datetime
-    next_attempt: __import__("datetime").datetime
-    finished_at: __import__("datetime").datetime | None
+    created_at: datetime
+    next_attempt: datetime
+    finished_at: datetime | None
     error_code: str | None
 
 
