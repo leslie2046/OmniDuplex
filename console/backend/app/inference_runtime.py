@@ -111,7 +111,7 @@ async def probe(name, monitor: InferenceMonitor, client):
                 if response.headers.get("Content-Encoding", "identity").lower() != "identity":
                     return MonitorView(**fields, status="invalid")
                 data = bytearray()
-                async for chunk in response.aiter_raw():
+                async for chunk in response.aiter_bytes():
                     if len(data) + len(chunk) > MAX_BYTES:
                         return MonitorView(**fields, status="invalid")
                     data.extend(chunk)
