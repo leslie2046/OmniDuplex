@@ -32,7 +32,7 @@ def parse_event(raw: str) -> dict:
     return event
 
 
-def to_native(raw: str, model: str = PUBLIC_MODEL) -> str:
+def to_native(raw: str, model: str = PUBLIC_MODEL, policy=None) -> str:
     event = parse_event(raw)
     kind = event["type"]
     if kind not in CLIENT_EVENTS:
@@ -60,6 +60,8 @@ def to_native(raw: str, model: str = PUBLIC_MODEL) -> str:
             raise ValueError("unsupported_response_options")
     elif event.keys() & {"session", "model", "tools", "extra_body", "response"}:
         raise ValueError("unexpected_options")
+    if policy is not None:
+        policy.apply(event)
     # Reserialize the validated object so duplicate keys cannot be reinterpreted upstream.
     return json.dumps(event, allow_nan=False, separators=(",", ":"))
 
