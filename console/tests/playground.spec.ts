@@ -33,7 +33,7 @@ test('应用直达、音频收发、转写、挂断与重新签票',async({page}
       }
     })
   })
-  await page.goto('/#apps/'+app.id)
+  await page.goto('/apps/'+app.id)
   await page.getByText('在线调试').click()
   await page.getByRole('button',{name:'开始通话'}).press('Enter')
   await expect(page.getByRole('log')).toContainText('测试回复')
@@ -88,7 +88,7 @@ test('文本调试不申请麦克风，支持多轮、流式回复和断线重�
     })
   })
   await page.setViewportSize({width:390,height:844})
-  await page.goto('/#playground')
+  await page.goto('/playground')
   await page.getByLabel('系统提示词').fill('简短回复')
   await page.getByRole('button',{name:'文本对话'}).click()
   const input=page.getByLabel('文本消息')
@@ -122,10 +122,10 @@ test('文本调试不申请麦克风，支持多轮、流式回复和断线重�
 })
 
 test('不可用应用和票据拒绝',async({page})=>{
-  await page.goto('/#playground/other')
+  await page.goto('/playground/other')
   await expect(page.getByRole('button',{name:'开始通话',exact:true})).toBeDisabled()
   await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:403,json:{}}))
-  await page.goto('/#playground')
+  await page.goto('/playground')
   await page.getByRole('button',{name:'开始通话',exact:true}).click()
   await expect(page.getByRole('alert')).toContainText('无法获取通话票据')
 })
@@ -144,7 +144,7 @@ test('取消等待授权的通话会释放迟到的麦克风',async({page})=>{
       return stream
     }
   })
-  await page.goto('/#playground')
+  await page.goto('/playground')
   await page.getByRole('button',{name:'开始通话',exact:true}).click()
   await expect(page).toHaveTitle('permission')
   await page.getByText('取消连接').click()
@@ -153,7 +153,7 @@ test('取消等待授权的通话会释放迟到的麦克风',async({page})=>{
 })
 
 test('双主题和窄屏布局',async({page})=>{
-  await page.goto('/#playground')
+  await page.goto('/playground')
   await expect(page.getByRole('button',{name:'开始通话',exact:true})).toBeEnabled()
   for(const width of [1440,900,899,390]) {
     await page.setViewportSize({width,height:width===390?844:920})
@@ -216,7 +216,7 @@ test('创建 AURA 应用并在线使用文本和语音',async({page})=>{
     })
   })
   await page.setViewportSize({width:390,height:844})
-  await page.goto('/#apps')
+  await page.goto('/apps')
   await page.getByRole('link',{name:'创建应用',exact:true}).click()
   await page.getByLabel('应用名称').fill(aura.name)
   const mode=page.getByRole('combobox',{name:'推理模式',exact:true})
@@ -263,7 +263,7 @@ test('云端工具中间轮保持等待状态并记录执行元数据',async({pa
       }
     })
   })
-  await page.goto('/#playground')
+  await page.goto('/playground')
   await page.getByRole('button',{name:'文本对话',exact:true}).click()
   const input=page.getByLabel('文本消息')
   await input.fill('查询')
@@ -309,7 +309,7 @@ test('应用会话默认值保存并由 Playground 继承锁定字段',async({pa
       }
     })
   })
-  await page.goto('/#apps/'+app.id+'/defaults')
+  await page.goto('/apps/'+app.id+'/defaults')
   await expect(page.getByRole('heading',{name:'会话默认值'})).toBeVisible()
   await page.getByLabel('系统提示词').fill('应用默认提示词')
   await page.getByRole('spinbutton',{name:'Temperature',exact:true}).fill('0')
@@ -343,7 +343,7 @@ test('Playground 展示真实响应性能并保留未上报字段',async({page})
       }
     })
   })
-  await page.goto('/#playground')
+  await page.goto('/playground')
   await page.getByRole('button',{name:'文本对话',exact:true}).click()
   await page.getByLabel('文本消息').fill('查询性能')
   await page.getByLabel('文本消息').press('Enter')

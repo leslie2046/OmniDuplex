@@ -18,7 +18,7 @@ test('服务历史性能独立查询、缺失延迟不补零与时间切换',asy
       ttfa_avg_ms:null,ttfa_p95_ms:null,ttfa_samples:0,failed:i===0?1:0,measured:i===0?4:i===2?2:0}))
     return r.fulfill({json:{start:new Date(start).toISOString(),end:new Date(end).toISOString(),step_minutes:step,buckets}})
   })
-  await page.goto('/#services/cascade-api')
+  await page.goto('/services/cascade-api')
   const panel=page.getByRole('region',{name:'历史响应性能'})
   const ttft=panel.getByRole('img',{name:'TTFT趋势'})
   await expect(ttft).toBeVisible()

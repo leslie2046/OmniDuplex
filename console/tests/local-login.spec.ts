@@ -32,7 +32,7 @@ test('超级管理员详情不可禁用或降级',async({page})=>{
   await page.route('**/api/me',route=>route.fulfill({json:{csrf:'test',auto_approve:false,user}}))
   await page.route('**/api/admin/users?*',route=>route.fulfill({json:{items:[user],total:1,pending:0}}))
   await page.route('**/api/admin/audit-events?*',route=>route.fulfill({json:[]}))
-  await page.goto('/#users')
+  await page.goto('/users')
   await page.getByRole('button',{name:'管理',exact:true}).click()
   const drawer=page.getByRole('dialog',{name:'用户详情'})
   await expect(drawer).toContainText('本地密码')
