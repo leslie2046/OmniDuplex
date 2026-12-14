@@ -6,7 +6,7 @@ import './platform.css'
 
 type Row={request_id:string;actor_id:number|null;actor_name:string|null;user_id:number;user_name:string;action:string;target:string;result:string;before:string|null;after:string;created_at:string}
 type Page={items:Row[];total:number}
-const names:Record<string,string>={...actionNames,bootstrap:'初始化管理员',register:'首次登录',
+const names:Record<string,string>={...actionNames,bootstrap:'初始化管理员',register:'首次登录','local_admin.bootstrap':'初始化超级管理员','local_admin.rotate':'重置超级管理员凭据','local_admin.login':'超级管理员登录',
   'admin.access':'访问管理接口','settings.update':'更新系统设置',
   'app.create':'创建应用','app.update':'修改应用','app.delete':'删除应用','app.defaults.update':'更新会话默认值','app.mcp.update':'更新工具授权',
   'key.create':'创建密钥','key.rotate':'轮换密钥','key.revoke':'吊销密钥',

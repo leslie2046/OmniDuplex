@@ -14,6 +14,7 @@ const effects: Record<Action,string> = {
 const options=(all:string,values:Record<string,string>)=>[
   {value:'',label:all},...Object.entries(values).map(([value,label])=>({value,label}))
 ]
+const roleLabel=(user:Account)=>user.auth_source==='local'?'超级管理员':roleNames[user.role]
 const badge=(user:Account)=><span className={'state '+user.status}>{statusNames[user.status]}</span>
 const avatarTones=['brand','teal','blue','violet','amber']
 const renderIdentity=(user:Account)=><div className="identity">
@@ -22,7 +23,7 @@ const renderIdentity=(user:Account)=><div className="identity">
 
 function History({id}:{id:number}){
   const log=useQuery({queryKey:['history',id],queryFn:()=>request<Event[]>('/api/admin/audit-events?user_id='+id)})
-  const names:Record<string,string>={...actionNames,bootstrap:'初始化管理员',register:'首次登录',
+  const names:Record<string,string>={...actionNames,bootstrap:'初始化管理员',register:'首次登录','local_admin.bootstrap':'初始化超级管理员','local_admin.rotate':'重置超级管理员凭据','local_admin.login':'超级管理员登录',
     'app.create':'创建应用','app.update':'更新应用','app.delete':'删除应用',
     'key.create':'创建密钥','key.rotate':'轮换密钥','key.revoke':'吊销密钥'}
   return <div className="history"><h2>账号操作记录</h2>
@@ -98,14 +99,14 @@ export default function UsersPanel({session}:{session:Session}){
         <div className="wide"><Table<Account> flat rowKey="id" dataSource={rows}
           pagination={false} scroll={{}} columns={[
             {title:'用户', width:'35%', render:(_,u)=>renderIdentity(u)},
-            {title:'角色', render:(_,u)=>roleNames[u.role]},
+            {title:'角色', render:(_,u)=>roleLabel(u)},
             {title:'账号状态', render:(_,u)=>badge(u)},
             {title:'最近登录',render:(_,u)=>formatTime(u.last_login)},
             {title:'操作',align:'right',render:(_,u)=>actions(u)}
           ]}/></div>
         <div className="narrow">{rows.map(user=>
           <article key={user.id}>{renderIdentity(user)}
-            <dl><dt>角色</dt><dd>{roleNames[user.role]}</dd>
+            <dl><dt>角色</dt><dd>{roleLabel(user)}</dd>
               <dt>账号状态</dt><dd>{badge(user)}</dd>
               <dt>最近登录</dt><dd>{formatTime(user.last_login)}</dd></dl>
             <div className="title"><small>操作</small>{actions(user)}</div>
@@ -118,12 +119,12 @@ export default function UsersPanel({session}:{session:Session}){
     <Notice>角色变更后需要重新登录。平台至少保留一位启用的管理员。</Notice>
     <Drawer title="用户详情" open={!!detail} returnFocus={detailTrigger} onClose={()=>setDetail(undefined)}>
       {detail&&<div className="userDetail">{renderIdentity(detail)}
-        <dl><dt>登录方式</dt><dd>OIDC</dd><dt>角色</dt><dd>{roleNames[detail.role]}</dd>
+        <dl><dt>登录方式</dt><dd>{detail.auth_source==='local'?'本地密码':'OIDC'}</dd><dt>角色</dt><dd>{roleLabel(detail)}</dd>
         <dt>账号状态</dt><dd>{badge(detail)}</dd><dt>最近登录</dt><dd>{formatTime(detail.last_login)}</dd></dl>
-        <div className="tools">
+        {detail.auth_source==='local'?<Notice>受保护的本地超级管理员，仅部署者可重置凭据。</Notice>:<div className="tools">
           {detail.status==='active'&&act(detail,detail.role==='admin'?'demote':'promote')}
           {detail.status==='pending'?act(detail,'approve'):act(detail,detail.status==='active'?'disable':'restore')}
-        </div>
+        </div>}
         <History id={detail.id}/>
       </div>}
     </Drawer>

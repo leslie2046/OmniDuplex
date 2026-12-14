@@ -2,8 +2,8 @@ import { QueryClient } from '@tanstack/react-query'
 import type { components } from './api'
 
 type Schema = components['schemas']
-export type Account = Schema['Profile']
-export type Session = Schema['Me']
+export type Account = Schema['Profile'] & {auth_source?:'oidc'|'local'}
+export type Session = Omit<Schema['Me'],'user'> & {user:Account;site_name?:string}
 export type Action = Schema['Change']['action']
 export type Users = Schema['UserList']
 export type Event = Schema['Event']
@@ -49,6 +49,7 @@ export async function request<T>(url: string, csrf?: string, change?: object, me
       aura_unavailable:'AURA 2 上游尚未配置，请联系管理员。',
       key_inactive:'密钥已失效，请刷新列表。',
       invalid_expiry:'到期时间必须晚于当前时间。',
+      protected_super_admin:'本地超级管理员只能由部署者管理。',
       last_admin:'至少保留一位已启用的管理员。',
       stale:'此用户已被其他管理员修改。请关闭窗口并刷新列表后重试。',
       invalid_transition:'账号状态已变更，请刷新列表。',

@@ -34,13 +34,15 @@ print('Console proxy, API and database ready.')
 def initialize():
     template = (ROOT / ".env.console.example").read_text(encoding="utf-8")
     content = template.replace("POSTGRES_PASSWORD=", "POSTGRES_PASSWORD=" + secrets.token_hex(32), 1)
+    content = content.replace("OD_ADMIN_USERNAME=", "OD_ADMIN_USERNAME=admin", 1)
+    content = content.replace("OD_ADMIN_PASSWORD=", "OD_ADMIN_PASSWORD=" + secrets.token_hex(24), 1)
     try:
         fd = os.open(ENV, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
         raise SystemExit(".env.console already exists. Existing configuration unchanged.")
     with os.fdopen(fd, "w", encoding="utf-8") as stream:
         stream.write(content)
-    print("Created .env.console. Configure OD_ORIGIN and OD_OIDC_* before deployment.")
+    print("Created private .env.console with generated local administrator credentials. Configure OD_ORIGIN and OD_OIDC_* before deployment.")
 
 
 def main():
