@@ -46,5 +46,8 @@ def test_offline_http_contract(monkeypatch):
     assert "LocalTraceDetail" in models
     assert any(p["name"] == "response_ref" for p in paths["/api/me/sessions/{session_id}/mcp-calls"]["get"]["parameters"])
     assert "/api/admin/inference/runtime" in paths
+    assert "/api/admin/inference/gpu-history" in paths
+    assert "device_ref" in models["GPU"]["properties"]
+    assert "GpuHistory" in models
     assert "/api/me/sessions/{session_id}/mcp-calls" in paths
     assert "/v1/realtime" not in paths  # WebSocket events are a separate contract.

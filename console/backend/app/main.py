@@ -25,6 +25,7 @@ from .local_admin import initialize, local_router
 from .gateway import gateway_router
 from .inference import inference_router
 from .inference_runtime import runtime_router
+from .gpu_history import gpu_history_router, maintain_gpu_history
 from .models import Audit, LoginFlow, LoginSession, User
 from .oidc import IdentityProvider
 from .realtime import ticket_router
@@ -87,12 +88,14 @@ def create_app(settings: Settings | None = None, *, transport=None):
     @asynccontextmanager
     async def lifespan(_):
         await asyncio.to_thread(initialize, engine, cfg)
-        task = asyncio.create_task(maintain(engine, cfg))
+        tasks = [asyncio.create_task(maintain(engine, cfg)),
+                 asyncio.create_task(maintain_gpu_history(engine, cfg))]
         try:
             yield
         finally:
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
             engine.dispose()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
@@ -286,6 +289,7 @@ def create_app(settings: Settings | None = None, *, transport=None):
     app.include_router(provider_router(cfg, database, admin))
     app.include_router(inference_router(cfg, database, admin))
     app.include_router(runtime_router(cfg, admin))
+    app.include_router(gpu_history_router(cfg, database, admin))
     app.include_router(dashboard_router(database, current))
     app.include_router(performance_router(database, current))
     app.include_router(router(database, current, cfg))

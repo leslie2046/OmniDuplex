@@ -38,6 +38,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/inference/gpu-history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Gpu History */
+        get: operations["gpu_history_api_admin_inference_gpu_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/inference/runtime": {
         parameters: {
             query?: never;
@@ -1000,6 +1017,8 @@ export interface components {
         };
         /** GPU */
         GPU: {
+            /** Device Ref */
+            device_ref?: string | null;
             /** Index */
             index: number;
             /** Memory Total Mib */
@@ -1014,6 +1033,65 @@ export interface components {
             temperature_c: number | null;
             /** Utilization Percent */
             utilization_percent: number | null;
+        };
+        /** GpuHistory */
+        GpuHistory: {
+            /** Devices */
+            devices: components["schemas"]["HistoryDevice"][];
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * End
+             * Format: date-time
+             */
+            end: string;
+            /** Points */
+            points: components["schemas"]["GpuPoint"][];
+            /** Retention Days */
+            retention_days: number;
+            /** Selected Device Ref */
+            selected_device_ref: string | null;
+            /**
+             * Start
+             * Format: date-time
+             */
+            start: string;
+            /** Step Minutes */
+            step_minutes: number;
+        };
+        /** GpuPoint */
+        GpuPoint: {
+            /**
+             * Bucket
+             * Format: date-time
+             */
+            bucket: string;
+            /** Index */
+            index: number;
+            /** Memory Total Mib */
+            memory_total_mib: number | null;
+            /** Memory Used Mib */
+            memory_used_mib: number | null;
+            /** Power W */
+            power_w: number | null;
+            /**
+             * Sampled At
+             * Format: date-time
+             */
+            sampled_at: string;
+            /** Temperature C */
+            temperature_c: number | null;
+            /** Utilization Percent */
+            utilization_percent: number | null;
+        };
+        /** HistoryDevice */
+        HistoryDevice: {
+            /** Device Ref */
+            device_ref: string;
+            /** Index */
+            index: number;
+            /** Name */
+            name: string;
         };
         /** HourBucket */
         HourBucket: {
@@ -1824,6 +1902,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Event"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    gpu_history_api_admin_inference_gpu_history_get: {
+        parameters: {
+            query: {
+                device_ref?: string | null;
+                hours?: number;
+                monitor_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GpuHistory"];
                 };
             };
             /** @description Validation Error */

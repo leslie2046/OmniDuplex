@@ -39,7 +39,7 @@ def sample(profile=PROFILE):
                 for i,service,state,health in zip(ids,["head","llm-api","talker"],
                                                  ["running","running","exited"],["healthy","healthy",None]))
         assert args[0] == "nvidia-smi"
-        return "0, NVIDIA L20, 46068, 25000, 72, 51, 103.5\n1, NVIDIA L20, 46068, 3000, 0, N/A, [N/A]\n"
+        return "0, GPU-11111111-1111-1111-1111-111111111111, NVIDIA L20, 46068, 25000, 72, 51, 103.5\n1, GPU-22222222-2222-2222-2222-222222222222, NVIDIA L20, 46068, 3000, 0, N/A, [N/A]\n"
     data = agent.collect(PROJECT, PROFILE, runner)
     assert len(calls) == 3
     return data
@@ -53,6 +53,9 @@ def test_sampler_real_values_missing_stages_and_unknown_sensor():
     assert by_service["talker"][0].state == "exited"
     assert by_service["asr"] == []
     assert snap.gpus[0].memory_used_mib == 25000
+    assert len(snap.gpus[0].device_ref) == 64 and snap.gpus[0].device_ref != snap.gpus[1].device_ref
+    assert "GPU-11111111" not in snap.model_dump_json()
+    assert agent.sample_gpus(lambda _: "0, N/A, GPU, 100, 50, 20, 40, 2")[1][0]["device_ref"] is None
     assert snap.gpus[1].temperature_c is None and snap.gpus[1].power_w is None
     assert sample("aura")["docker_status"] == "profile_mismatch"
     def failing(args):
@@ -60,7 +63,7 @@ def test_sampler_real_values_missing_stages_and_unknown_sensor():
     result = agent.collect(PROJECT, PROFILE, failing)
     assert result["docker_status"] == result["gpu_status"] == "unavailable"
     assert result["stages"] == result["gpus"] == []
-    assert agent.sample_gpus(lambda _: "0, GPU, 100, 50, 200, 40, 2")[0] == "unavailable"
+    assert agent.sample_gpus(lambda _: "0, GPU-11111111-1111-1111-1111-111111111111, GPU, 100, 50, 200, 40, 2")[0] == "unavailable"
 
 
 def test_private_http_and_admin_endpoint(setup):

@@ -121,6 +121,16 @@ class RealtimeSession(Base):
     lease_until: Mapped[datetime | None] = mapped_column(index=True)
 
 
+class GpuHistorySample(Base):
+    __tablename__ = "gpu_history_samples"
+    # Compact fixed-width keys avoid indexing long endpoint/issuer strings.
+    issuer_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    monitor_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    bucket: Mapped[datetime] = mapped_column(primary_key=True, index=True)
+    sampled_at: Mapped[datetime]
+    gpus: Mapped[dict] = mapped_column(JSONB)
+
+
 class RealtimeMcpCall(Base):
     __tablename__ = "realtime_mcp_calls"
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
