@@ -51,7 +51,7 @@ function Waterfall({stages,model}:{stages:Record<string,Stage>;model?:string|nul
   </div>
 }
 
-export function BrowserPlaybackDetails({row}:{row:Partial<BrowserPlaybackMetrics>}){
+export function BrowserPlaybackDetails({row}:{row:Partial<Pick<PersistedTrace,keyof BrowserPlaybackMetrics>>}){
   return <div className="perfSection"><h3>浏览器首播（客户端观测）</h3><dl>
     <dt>首音频包 → 首播</dt><dd>{ms(row.browser_packet_to_playback_ms)}</dd>
     <dt>ASR 完成事件 → 首播</dt><dd>{ms(row.browser_asr_to_playback_ms)}</dd>
