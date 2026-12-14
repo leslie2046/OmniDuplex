@@ -1,0 +1,39 @@
+name: omniduplex-monitor
+services:
+  monitor:
+    image: ${MONITOR_IMAGE_PREFIX-testdify.njueai.cn:6000/leslie2046/}omniduplex-monitor:${MONITOR_TAG:-local}
+    build:
+      context: .
+      dockerfile: Dockerfile.monitor
+    restart: unless-stopped
+    init: true
+    # Required to match NVIDIA process IDs and Docker top with host /proc.
+    pid: host
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: utility
+      MONITOR_PROFILE: ${MONITOR_PROFILE:-aura}
+      MONITOR_PROJECT: ${MONITOR_PROJECT:-omniduplex-stages}
+      MONITOR_INTERVAL: ${MONITOR_INTERVAL:-15}
+      MONITOR_NATIVE_READINESS: ${MONITOR_NATIVE_READINESS:-1}
+      MONITOR_STAGE_MEMORY: ${MONITOR_STAGE_MEMORY:-1}
+    gpus: all
+    volumes:
+      # Docker socket gives host-equivalent authority even when mounted :ro.
+      # Never attach this socket to the Console API or public HTTP endpoints.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - monitor-token:/run/monitor-token
+    ports:
+      - "${MONITOR_BIND:-127.0.0.1}:${MONITOR_PORT:-8187}:8187"
+    healthcheck:
+      test: ["CMD", "python", "/srv/monitor/monitor-entrypoint.py", "health"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    stop_grace_period: 45s
+volumes:
+  monitor-token:
