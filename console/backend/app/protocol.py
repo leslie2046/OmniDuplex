@@ -39,11 +39,13 @@ def to_native(raw: str, model: str = PUBLIC_MODEL) -> str:
         raise ValueError("unsupported_event")
     if kind == "session.update":
         session = event.get("session")
+        fields = SESSION_FIELDS | ({"max_response_output_tokens"} if model == AURA_MODEL else set())
+        extra_fields = EXTRA_FIELDS | ({"aura_history_turns", "aura_max_tool_rounds"} if model == AURA_MODEL else set())
         if (event.keys() - {"type", "event_id", "session"} or not isinstance(session, dict)
-                or session.keys() - SESSION_FIELDS or session.get("model", model) != model):
+                or session.keys() - fields or session.get("model", model) != model):
             raise ValueError("invalid_session")
         extra = session.get("extra_body", {})
-        if not isinstance(extra, dict) or extra.keys() - EXTRA_FIELDS:
+        if not isinstance(extra, dict) or extra.keys() - extra_fields:
             raise ValueError("unsupported_options")
         tools = session.get("tools", [])
         if not isinstance(tools, list) or any(
