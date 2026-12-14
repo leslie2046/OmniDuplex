@@ -65,8 +65,8 @@ def performance_history(db, issuer, model, hours):
     step = {1: 5, 6: 15, 24: 60, 168: 360}[hours]
     end = now()
     seconds = step * 60
-    start = datetime.fromtimestamp(int(end.timestamp()) // seconds * seconds,
-                                   timezone.utc) - timedelta(hours=hours) + timedelta(minutes=step)
+    start = end - timedelta(hours=hours)
+    first = datetime.fromtimestamp(int(start.timestamp()) // seconds * seconds, timezone.utc)
     trace, log = RealtimeResponse, RealtimeSession
     interval = literal_column(f"INTERVAL '{step} minutes'")
     bucket = func.date_bin(interval, trace.ended_at,
@@ -87,8 +87,8 @@ def performance_history(db, issuer, model, hours):
         .group_by(bucket).order_by(bucket)).all()
     values = {row[0]: row[1:] for row in rows}
     result = []
-    for i in range(hours * 60 // step):
-        stamp = start + timedelta(minutes=step * i)
+    stamp = first
+    while stamp < end:
         ft, fp, fn, fa, ap, an, failed, measured = values.get(stamp, (None,None,0,None,None,0,0,0))
         result.append(PerformanceBucket(start=stamp,
             ttft_avg_ms=round(ft) if ft is not None else None,
@@ -96,6 +96,7 @@ def performance_history(db, issuer, model, hours):
             ttfa_avg_ms=round(fa) if fa is not None else None,
             ttfa_p95_ms=round(ap) if ap is not None else None, ttfa_samples=an,
             failed=failed, measured=measured))
+        stamp += timedelta(minutes=step)
     return PerformanceHistory(start=start,end=end,step_minutes=step,buckets=result)
 
 
