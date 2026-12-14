@@ -2,7 +2,7 @@
 import asyncio
 import json
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Literal
 
 import httpx
@@ -18,8 +18,8 @@ from .service_maintenance import paused, lease_count, unresolved_operations
 
 ROOT="/api/admin/inference/stage-operations"
 Stage = Literal["asr","judge","llm","talker","code2wav"]
-State = Literal["submitting","running","rejected","unknown","restart_returned","service_routable"]
-TERMINAL={"rejected","restart_returned","service_routable"}
+State = Literal["submitting","running","rejected","unknown","restart_returned","service_routable","manually_resolved"]
+TERMINAL={"rejected","restart_returned","service_routable","manually_resolved"}
 
 
 class RestartRequest(BaseModel):
@@ -30,6 +30,13 @@ class RestartRequest(BaseModel):
     replica: str=Field(pattern=r"^[0-9a-f]{12}$")
     started_at: str=Field(min_length=1,max_length=64)
     confirm: Literal[True]
+
+
+class RecoveryRequest(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    confirm: Literal[True]
+    expected_updated_at: datetime
+    reason: Literal["agent_stopped_and_host_verified","operation_finished_and_host_verified"]
 
 
 class OperationView(BaseModel):
@@ -191,6 +198,45 @@ def stage_router(cfg,database,admin):
         result=await remote(connection,"POST","/restart",value.model_dump(exclude={"monitor_id"}))
         return apply(db,row,result)
 
+    @api.post(ROOT+"/{operation_id}/resolve")
+    def resolve_operation(operation_id: str,value: RecoveryRequest,actor: User=Depends(admin),
+                          db: Session=Depends(database)) -> OperationView:
+        # Emergency manual recovery is explicitly not proof of model readiness.
+        # Require the operator to establish that the Agent cannot still execute
+        # the command, and to inspect the host outside this API.
+        row=db.scalar(select(StageOperation).where(StageOperation.issuer_ref==digest(actor.issuer),
+            StageOperation.id==operation_id).with_for_update().execution_options(populate_existing=True))
+        if not row:
+            raise HTTPException(404,"operation_not_found")
+        if row.state=="manually_resolved":
+            return view(row)
+        if row.updated_at!=value.expected_updated_at:
+            raise HTTPException(409,"operation_stale")
+        if row.state not in ("unknown","restart_returned","running","submitting"):
+            raise HTTPException(409,"operation_not_recoverable")
+        # A live remote operation may still be running through its 20-minute
+        # registration deadline. Never let a newly submitted intent be cleared.
+        if row.updated_at>now()-timedelta(minutes=25):
+            raise HTTPException(409,"recovery_cooldown")
+        monitor=cfg.inference_monitors.get(row.monitor_id)
+        if monitor is None:
+            # Removed targets may affect any service: all gates must be closed.
+            from .protocol import NATIVE_MODELS
+            services=tuple(NATIVE_MODELS)
+        else:
+            services=(monitor.service,)
+        if any(not paused(db,cfg,s) or lease_count(db,cfg,s) for s in services):
+            raise HTTPException(409,"maintenance_required")
+        previous=row.state
+        row.state="manually_resolved"
+        row.code=value.reason
+        row.updated_at=now()
+        db.add(Audit(actor_id=actor.id,user_id=actor.id,action="inference.stage_restart.resolve",
+            before=previous,after=json.dumps({"id":row.id,"monitor_id":row.monitor_id,"reason":value.reason}),
+            request_id=secrets.token_hex(16)))
+        db.commit()
+        return view(row)
+
     @api.get(ROOT+"/{operation_id}")
     async def status(operation_id: str,actor: User=Depends(admin),db: Session=Depends(database)) -> OperationView:
         row=db.get(StageOperation,(digest(actor.issuer),operation_id))
@@ -199,7 +245,7 @@ def stage_router(cfg,database,admin):
         if row.state in TERMINAL:
             return view(row)
         connection=cfg.stage_controls.get(row.monitor_id)
-        if not connection or target_ref(cfg,row.monitor_id)!=row.target_ref:
+        if not connection or row.monitor_id not in cfg.inference_monitors or target_ref(cfg,row.monitor_id)!=row.target_ref:
             return apply(db,row,None)
         result=await remote(connection,"GET","/operations/"+row.id)
         return apply(db,row,result)
