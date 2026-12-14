@@ -30,5 +30,7 @@ test('服务历史性能独立查询、缺失延迟不补零与时间切换',asy
   await expect.poll(()=>requests.at(-1)).toBe('1')
   await expect(ttft).toBeVisible()
   await page.setViewportSize({width:390,height:844})
-  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
+  await expect(panel.getByRole('combobox',{name:'性能时间范围'})).toBeVisible()
+  await expect(panel.getByRole('button',{name:'刷新性能'})).toBeVisible()
 })
