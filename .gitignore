@@ -15,3 +15,5 @@ __pycache__/
 /wheels/*.whl
 
 .env.monitor
+
+/backups/

@@ -7,6 +7,8 @@ import secrets
 import subprocess
 import sys
 
+from console_backup import operate as database_operation
+
 
 ROOT = Path(__file__).resolve().parents[1]
 ENV = ROOT / ".env.console"
@@ -47,7 +49,7 @@ def initialize():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["init", "build", "push", "pull", "check", "deploy", "status", "logs", "stop", "reset-admin"])
+    parser.add_argument("action", choices=["init", "build", "push", "pull", "check", "deploy", "status", "logs", "stop", "reset-admin", "backup", "backup-list", "backup-check", "restore"])
     parser.add_argument("--tag", default="local", help="Image tag for both build and deployment")
     parser.add_argument(
         "--registry", default=os.environ.get("CONSOLE_REGISTRY", "testdify.njueai.cn:6000/leslie2046"),
@@ -57,7 +59,20 @@ def main():
     parser.add_argument("--aura-host", action="store_true", help="Connect to a same-host AURA Stage deployment")
     parser.add_argument("--admin-subject", help="Initialize the first admin during deployment (OIDC sub)")
     parser.add_argument("--skip-build", action="store_true", help="Deploy already built local images")
+    parser.add_argument("--backup-dir", type=Path, default=ROOT / "backups" / "console")
+    parser.add_argument("--file", type=Path, help="Trusted PostgreSQL custom archive for check or restore")
+    parser.add_argument("--confirm", action="store_true", help="Explicitly authorize database replacement")
     args = parser.parse_args()
+    backup_actions = ("backup", "backup-list", "backup-check", "restore")
+    if (args.action in ("backup-check", "restore")) != (args.file is not None):
+        parser.error("--file is required only for backup-check and restore")
+    if args.confirm and args.action != "restore":
+        parser.error("--confirm requires restore")
+    if args.action == "restore" and not args.confirm:
+        parser.error("restore requires --confirm")
+    if args.action == "backup-list":
+        database_operation(args.action, None, args.backup_dir.absolute())
+        return
     if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}", args.tag):
         parser.error("Invalid Docker image tag")
     if args.action != "deploy" and (args.admin_subject is not None or args.skip_build):
@@ -80,8 +95,8 @@ def main():
     def image(target):
         return f"{env['CONSOLE_IMAGE_PREFIX']}omniduplex-console-{target}:{args.tag}"
 
-    def run(*command):
-        subprocess.run(["docker", *command], cwd=ROOT, env=env, check=True)
+    def run(*command, **kwargs):
+        return subprocess.run(["docker", *command], cwd=ROOT, env=env, check=True, **kwargs)
 
     def build():
         for target in ("api", "web"):
@@ -107,8 +122,12 @@ def main():
     if args.aura_host:
         base.extend(["-f", "deploy/console/aura-host.yml"])
 
-    def compose(*command):
-        run(*base, *command)
+    def compose(*command, **kwargs):
+        return run(*base, *command, **kwargs)
+
+    if args.action in backup_actions:
+        database_operation(args.action, compose, args.backup_dir.absolute(), args.file, args.confirm)
+        return
 
     if args.action == "status":
         compose("ps", "-a")
@@ -148,3 +167,5 @@ if __name__ == "__main__":
         sys.exit(f"Command or file not found: {exc.filename}")
     except subprocess.CalledProcessError as exc:
         sys.exit(exc.returncode)
+    except (OSError, ValueError) as exc:
+        sys.exit(str(exc))

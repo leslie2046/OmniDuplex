@@ -223,3 +223,21 @@ sh scripts/monitor.sh token
 支持 aura、cascade_judge_9b、cascade_judge_api。长期配置写入 .env.monitor（MONITOR_PROFILE、MONITOR_PROJECT、MONITOR_BIND、MONITOR_PORT、MONITOR_INTERVAL）；start 的 profile 参数仅覆盖当次 Compose 调用，升级时保留一致的 profile。镜像可通过 build/push/pull 分发，默认 omniduplex-monitor:local（与 Console 相同默认私有仓库前缀，可调整 MONITOR_IMAGE_PREFIX 和 MONITOR_TAG）。需要 Docker Compose 支持 gpus 字段（2.30+）及 NVIDIA Container Toolkit。容器使用 host PID namespace 使 GPU PID 与 Docker top 对齐，仅请求 NVIDIA utility 能力、不加载模型。启用只读根文件系统、禁用提权、删除 capabilities、独立 token volume。token 命令仅用于管理员私下复制到 OD_INFERENCE_MONITORS，不写日志，不共享到 Console 容器。
 
 默认只发布宿主机 127.0.0.1:8187，跨服务器/容器访问经受控 HTTPS 反代；不要直接公开明文 HTTP。Docker socket 即使 :ro 也有宿主机等价权限，现有固定采样命令需要 ps/inspect/top/exec；此版本未部署 Docker API 授权代理，不能把采集器视为宿主机权限隔离边界。只允许可信运维者构建/部署镜像，HTTP API 不暴露控制接口。可通过 MONITOR_NATIVE_READINESS=0 或 MONITOR_STAGE_MEMORY=0 关闭对应采样；如宿主 /proc 权限不允许读取，Stage 显存归属缺失而非推断。restart: unless-stopped；healthcheck 检查真实快照新鲜度（不代表全部指标可用）。Docker 不会仅因 unhealthy 自动重启。stop/restart/down 只操作 Monitor 项目，down 保留 token volume，升级无需重启模型。没有 systemd 或宿主机 Python 依赖。
+
+
+### PostgreSQL 备份与恢复（待验证）
+
+在 Console 部署主机执行，数据库容器必须已运行。使用容器内 PostgreSQL 17 的 pg_dump/pg_restore，不安装宿主机数据库客户端，不影响 Native/Monitor 容器。
+
+```sh
+sh scripts/console.sh backup
+sh scripts/console.sh backup-list
+sh scripts/console.sh backup-check --file backups/console/<archive>.dump
+sh scripts/console.sh restore --file backups/console/<archive>.dump --confirm
+# 检查恢复结果、环境配置和镜像兼容性后，执行原来的部署命令，例如：
+sh scripts/console.sh start --tag v1 --skip-build
+```
+
+默认目录 backups/console（相对仓库根目录），可用 --backup-dir 指定私有目录，目录必须归运行用户所有且权限 0700。备份为一致性快照、自定义归档格式、文件权限 0600；先写临时文件并验证可解码，再原子发布。backup-check 检查格式和完整解码，不等于真实试恢复。恢复仅接受可信运维者自己生成的 Console 归档：归档含可执行 SQL，严禁恢复来自不可信来源的文件。恢复停止 web/API 并生成 pre-restore 安全备份；在数据库容器临时目录生成 SQL，在单事务内重建 public schema 并导入，执行失败回滚。恢复期间 Console Gateway 不可用，恢复成功或失败都不自动启动 Console。恢复时需要额外容器磁盘空间容纳归档及解码 SQL。当前只覆盖 Console 使用的 public schema，不支持自定义扩展/外部 schema 的通用数据库迁移。备份、恢复使用目录锁；不得与其他部署、迁移或手工数据库操作并发执行。
+
+归档包含数据库中的敏感记录及凭据散列，默认没有加密，不通过 HTTP 提供下载，不上传到外部服务。请另行加密后异地存储，并妥善保存与备份匹配的 .env.console、服务端连接密钥和镜像版本（这些不在数据库备份中）。恢复可能重新引入历史账号权限、会话及待发送通知，恢复后须审查权限及凭据，必要时撤销并轮换。定时备份、异地复制和自动保留策略暂未实现。
