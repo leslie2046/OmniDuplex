@@ -105,13 +105,16 @@ def catalog_from_env(spec):
         entries = {}
         for alias, value in data.items():
             if (not ALIAS.fullmatch(alias) or not isinstance(value, dict)
-                    or set(value) - {"connection_ref", "base_url", "model", "api_key"}
-                    or not all(isinstance(v, str) for v in value.values())):
+                    or set(value) - {"connection_ref", "base_url", "model", "api_key", "provider", "enable_thinking"}
+                    or not all(isinstance(v, str) for k, v in value.items() if k != "enable_thinking")
+                    or ("enable_thinking" in value and type(value["enable_thinking"]) is not bool)):
                 raise ValueError
             ref, model = value["connection_ref"], value["model"]
             route_descriptor({"route": alias, "connection_ref": ref, "model_id": model})
-            entries[alias] = Route(ref, ApiLLMConfig(value["base_url"], model, value.get("api_key", ""),
-                                    timeout=float(spec.get("timeout", 60)), include_usage=bool(spec.get("include_usage", True))))
+            entries[alias] = Route(ref, ApiLLMConfig(value.get("base_url", ""), model, value.get("api_key", ""),
+                                    timeout=float(spec.get("timeout", 60)), include_usage=bool(spec.get("include_usage", True)),
+                                    provider=value.get("provider", "openai"),
+                                    enable_thinking=value.get("enable_thinking")))
         return RouteCatalog(entries)
     except (ValueError, KeyError, TypeError):
         raise ValueError("Invalid API worker route catalog") from None

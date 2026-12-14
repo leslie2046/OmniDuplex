@@ -154,6 +154,31 @@ OD_CASCADE_API_ROUTES='{"qwen":{"connection_ref":"internal","model_id":"qwen3.5-
 
 API Head 需事先按 cascade_judge_api 启动，Worker 使用匹配的 OMNI_LLM_API_*。Console API 与 Head 之间保持私网连通；不得直接暴露未认证 Head。Console 重建 API 容器使环境生效。管理员在供应商目录绑定 internal 连接并启用对应 LLM，普通已启用用户从 GET /api/me/apps/available-api-models 获得不含 URL/凭据的模型选项。应用创建/更新可传 provider_model_id，缺省兼容原有未绑定草稿；实际连接必须绑定有效 LLM。浏览器/SDK 通过 model=cascade-api 或省略 model 接入，网关只转发原生 Qwen/Qwen3-ASR-1.7B 及公开会话参数。禁止客户端覆盖外部模型、URL、凭据或 Top K/Min P/Repetition Penalty（通用远端协议不支持）。模型/供应商停用、删除、版本修改或应用绑定更新使已有连接在鉴权复核时关闭；不自动回退本地或其他模型。供应商管理员修改已绑定记录后新连接使用修改后的有效绑定。历史记录保存配置声明的模型 ID，不代表独立测量出的模型身份。支持会话默认值、全局并发、MCP 原有权限检查及 Playground；实际多模型、远端 SSE、工具续轮和语音压测仍需实机验收。服务页无路由显示未配置，多实例聚合健康暂显示未知，避免以单个 Head 健康代表全体。OpenAPI 类型生成与单 Worker 按会话选模型仍待开发。
 
+## API LLM Stage 官方供应商适配（待验证）
+
+真实推理在 CPU-only `llm-api` 容器中完成，不是 Console 模拟或通用代理的品牌别名。Worker 通过服务端 `provider` 选定协议；每个共享路由可以选择不同供应商。原有不声明 provider 的路由保持 openai 行为。
+
+| provider | 默认 Worker API 根 | 官方协议 |
+| --- | --- | --- |
+| siliconflow | https://api.siliconflow.cn/v1 | [Chat Completions](https://docs.siliconflow.cn/cn/api-reference/chat-completions/chat-completions) |
+| deepseek | https://api.deepseek.com | [Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/) |
+| xinference | http://127.0.0.1:9997/v1 | [Chat API](https://inference.readthedocs.io/en/stable/user_guide/client_api.html) |
+| vllm | http://127.0.0.1:8000/v1 | [Chat API](https://docs.vllm.ai/en/stable/serving/online_serving/openai_compatible_server/) |
+| qwen | https://dashscope.aliyuncs.com/compatible-mode/v1 | [百炼 Chat API](https://www.alibabacloud.com/help/zh/model-studio/qwen-api-via-openai-chat-completions) |
+| minimax | https://api.minimaxi.com/anthropic | [Messages API](https://platform.minimaxi.com/docs/api-reference/text-anthropic-api) |
+
+固定模式：在私有 .env.unified 配置 OMNI_LLM_API_PROVIDER、OMNI_LLM_API_MODEL、OMNI_LLM_API_KEY；BASE_URL 可为空以使用默认值。自托管务必改为 Worker 可达的实际地址。云供应商要求 HTTPS 和非空密钥。地域/业务空间 URL 可显式覆盖（千问也支持新的 workspace 专属兼容域名）。MiniMax 使用官方推荐的 Anthropic 协议；若填入国内或国际官方 OpenAI 根 /v1，Worker 将映射到同一域名的 /anthropic，非官方自定义地址则必须明确填写 /anthropic。Console 仍可使用 OpenAI 根做目录发现（若供应商提供 /models），并不负责推理。
+
+共享模式示例（私有文件、占位值须替换；实际模型 ID 需在账号侧可用）：
+
+```dotenv
+OMNI_LLM_API_ROUTES='{"ds":{"provider":"deepseek","connection_ref":"deepseek","model":"deepseek-flash","api_key":"<private-key>"},"mm":{"provider":"minimax","connection_ref":"minimax","model":"MiniMax-M3","api_key":"<private-key>"},"local":{"provider":"vllm","connection_ref":"vllm","base_url":"http://router:8099/v1","model":"qwen3.5-9b","api_key":"","enable_thinking":false}}'
+```
+
+Console 的 OD_PROVIDER_CONNECTIONS / OD_CASCADE_API_ROUTES 必须仍与实际 route alias、connection_ref 和 model 匹配。Provider 类型和凭据只由 Worker 部署配置决定，不接受浏览器或 Realtime 客户端修改。显式配置的 enable_thinking 可映射到各自支持的参数；模型本身必须支持对应开关。DeepSeek 默认关闭 thinking，明确开启 thinking 时暂不允许工具调用（[官方要求](https://api-docs.deepseek.com/guides/thinking_mode/)跨普通历史轮完整回放 reasoning，而 Native 目前只持久化可见会话内容及当前工具续轮上下文）。MiniMax-M3 默认按官方 Messages 协议关闭 thinking，M2.x 无法关闭；当前工具续轮保存原始有序 thinking/text/tool_use 块和签名，普通跨轮历史仍为可见文本，未承诺跨普通轮完整思考块重放。各家实际工具与流式能力取决于模型及服务端版本。SiliconFlow 不发官方 schema 未列出的 stream_options 或 presence_penalty，仍解析服务端实际 usage。MiniMax 使用 input_tokens/output_tokens，其他使用 prompt_tokens/completion_tokens。未返回的用量不造数。保留原生取消、请求隔离、工具白名单、路由签名和不自动回退的策略。
+
+测试新增官方端点、参数和 SSE 协议 fixture，包括 MiniMax thinking/tool_use/tool_result 续轮；真实账号、GPU 流水线及弱网场景需要部署验收。无新增数据库迁移或客户端配置权限。
+
 ## 共享 API LLM Worker：按应用/会话路由（待验证）
 
 在上一阶段固定实例路由基础上，新增兼容模式，不需要数据库迁移。多个 API 级联模型可以共享同一 Native Head、ASR、Judge、llm-api、Talker 和 Code2Wav。每条会话绑定一个模型，不在正在运行的会话中切换；修改应用绑定后重新连接。Worker 仍通过同一个 Unix Socket 接收请求，每个请求从服务端白名单选定独立的 OpenAI-compatible 配置；不创建新的 GPU stage，不把 API key 或外部 URL 放入用户消息、工具上下文或 Realtime 事件。
