@@ -24,6 +24,7 @@ from .lifecycle import maintain
 from .local_admin import initialize, local_router
 from .gateway import gateway_router
 from .inference import inference_router
+from .inference_alerts import alerts_router, maintain_alerts
 from .inference_runtime import runtime_router
 from .gpu_history import gpu_history_router, maintain_gpu_history
 from .models import Audit, LoginFlow, LoginSession, User
@@ -89,7 +90,8 @@ def create_app(settings: Settings | None = None, *, transport=None):
     async def lifespan(_):
         await asyncio.to_thread(initialize, engine, cfg)
         tasks = [asyncio.create_task(maintain(engine, cfg)),
-                 asyncio.create_task(maintain_gpu_history(engine, cfg))]
+                 asyncio.create_task(maintain_gpu_history(engine, cfg)),
+                 asyncio.create_task(maintain_alerts(engine, cfg))]
         try:
             yield
         finally:
@@ -288,6 +290,7 @@ def create_app(settings: Settings | None = None, *, transport=None):
     app.include_router(mcp_router(cfg, database, current, admin))
     app.include_router(provider_router(cfg, database, admin))
     app.include_router(inference_router(cfg, database, admin))
+    app.include_router(alerts_router(cfg, database, admin))
     app.include_router(runtime_router(cfg, admin))
     app.include_router(gpu_history_router(cfg, database, admin))
     app.include_router(dashboard_router(database, current))
