@@ -1,4 +1,4 @@
-"""Optional server-side alert evaluator; unknown is not recovery."""
+"""Server-side alert evaluator; unknown is not recovery."""
 import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from .gpu_history import digest, monitor_ref
 from .inference import probe_health
+from .alert_policies import default_policy, load_policies
 from .inference_runtime import probe
 from .models import InferenceAlertState, InferenceAlertEvent, RealtimeSession, RealtimeResponse, User
 
@@ -36,8 +37,9 @@ def observe(scope, service, subject, rule, severity, bad, stamp):
     return Observation(digest(service + ":" + scope + ":" + rule + ":" + (subject if rule != "gpu_memory_high" else "gpu")), service, subject, rule, severity, bad, stamp)
 
 
-def monitor_observations(name, scope, view, stamp):
+def monitor_observations(name, scope, view, stamp, policy=None):
     service = view.service
+    policy = policy or default_policy(service)
     def item(subject, rule, severity, bad, at=stamp):
         return observe(scope, service, subject, rule, severity, bad, at)
     snap = view.snapshot
@@ -62,10 +64,10 @@ def monitor_observations(name, scope, view, stamp):
                 # Hardware identity is part of the key; index changes do not
                 # transfer state to a different device.
                 yield observe(scope + ":" + g.device_ref, service, name + ":GPU " + str(g.index),
-                    "gpu_memory_high", "warning", g.memory_used_mib/g.memory_total_mib >= .95, snap.sampled_at)
+                    "gpu_memory_high", "warning", g.memory_used_mib*100 >= g.memory_total_mib*policy.gpu_percent, snap.sampled_at)
 
 
-def performance_observations(db, issuer, stamp):
+def performance_observations(db, issuer, stamp, policies=None):
     r, s = RealtimeResponse, RealtimeSession
     valid = (r.status == "completed") & r.ttfa_ms.is_not(None)
     rows = db.execute(select(s.model,
@@ -76,12 +78,13 @@ def performance_observations(db, issuer, stamp):
                r.status.in_(("completed","failed")),s.model.in_(("cascade-local","cascade-api","aura","minicpm-o")))
         .group_by(s.model)).all()
     for service,p95,n,failed,total in rows:
-        yield observe(service,service,service,"ttfa_high","warning",p95>=2000 if n>=20 and p95 is not None else None,stamp)
-        yield observe(service,service,service,"failure_rate_high","warning",failed/total>=.05 if total>=20 else None,stamp)
+        policy = (policies or {}).get(service) or default_policy(service)
+        yield observe(service,service,service,"ttfa_high","warning",p95>=policy.ttfa_ms if n>=policy.min_samples and p95 is not None else None,stamp)
+        yield observe(service,service,service,"failure_rate_high","warning",failed*100>=total*policy.failure_percent if total>=policy.min_samples else None,stamp)
 
 
-def apply(db, issuer, observations, stamp):
-    """Two distinct consecutive observations, serialized by caller."""
+def apply(db, issuer, observations, stamp, policies=None):
+    """Distinct consecutive observations, serialized by caller."""
     states = {s.alert_key:s for s in db.scalars(select(InferenceAlertState).where(InferenceAlertState.issuer_ref==issuer))}
     seen = set()
     for o in observations:
@@ -110,7 +113,8 @@ def apply(db, issuer, observations, stamp):
             row.streak=0
             continue
         row.streak+=1
-        if row.streak>=2:
+        policy = (policies or {}).get(o.service) or default_policy(o.service)
+        if row.streak>=policy.consecutive:
             row.active=o.bad
             row.streak=0
             db.add(InferenceAlertEvent(issuer_ref=issuer,alert_key=o.key,service=o.service,subject=o.subject,
@@ -129,13 +133,14 @@ def persist(engine,cfg,targets,stamp,health=()):
         if not db.scalar(text("SELECT pg_try_advisory_xact_lock(704332111)")):
             return
         db.execute(text("SET LOCAL statement_timeout = '5s'"))
+        policies=load_policies(db,issuer)
         observations=list(health)
         for name,scope,view in targets:
             config=cfg.inference_monitors.get(name)
             if config and monitor_ref(name,config)==scope:
-                observations.extend(monitor_observations(name,scope,view,stamp))
-        observations.extend(performance_observations(db,cfg.oidc_issuer,stamp))
-        apply(db,issuer,observations,stamp)
+                observations.extend(monitor_observations(name,scope,view,stamp,policies[view.service]))
+        observations.extend(performance_observations(db,cfg.oidc_issuer,stamp,policies))
+        apply(db,issuer,observations,stamp,policies)
         old=select(InferenceAlertEvent.id).where(InferenceAlertEvent.issuer_ref==issuer,
             InferenceAlertEvent.created_at<stamp-timedelta(days=RETENTION)).limit(1000)
         db.execute(delete(InferenceAlertEvent).where(InferenceAlertEvent.id.in_(old)))
