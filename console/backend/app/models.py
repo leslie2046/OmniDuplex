@@ -119,6 +119,7 @@ class RealtimeSession(Base):
     trace_enabled: Mapped[bool] = mapped_column(default=False, server_default='false')
     mcp_trace_enabled: Mapped[bool] = mapped_column(default=False, server_default='false')
     lease_until: Mapped[datetime | None] = mapped_column(index=True)
+    route_ref: Mapped[str | None] = mapped_column(String(64),index=True)
 
 
 class GpuHistorySample(Base):
