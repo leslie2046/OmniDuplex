@@ -12,6 +12,7 @@ test('实际 Stage 和 GPU 快照、失效与移动端展示',async({page})=>{
   let finishRefresh!:()=>void
   const refreshGate=new Promise<void>(resolve=>{finishRefresh=resolve})
   await page.route('**/api/me',route=>route.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
+  await page.route('**/api/admin/inference/stage-operations/targets',r=>r.fulfill({json:[]}))
   await page.route('**/api/admin/inference/services',route=>route.fulfill({json:inventory}))
   await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade-local','cascade-api','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
   await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{active:[],events:[]}}))
@@ -61,6 +62,7 @@ test('实际 Stage 和 GPU 快照、失效与移动端展示',async({page})=>{
 
 test('未配置采集器不推断 Stage 或 GPU 状态',async({page})=>{
   await page.route('**/api/me',route=>route.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
+  await page.route('**/api/admin/inference/stage-operations/targets',r=>r.fulfill({json:[]}))
   await page.route('**/api/admin/inference/services',route=>route.fulfill({json:inventory}))
   await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade-local','cascade-api','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
   await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{active:[],events:[]}}))
@@ -69,4 +71,52 @@ test('未配置采集器不推断 Stage 或 GPU 状态',async({page})=>{
   await page.goto('/#services/cascade-api')
   await expect(page.getByText('尚未配置此推理服务的主机采集器',{exact:false})).toBeVisible()
   await expect(page.getByRole('heading',{name:'GPU 资源 · 主机级'})).toHaveCount(0)
+})
+
+
+test('管理员 Stage 重启确认及任务历史',async({page})=>{
+  const root='**/api/admin/inference/stage-operations'
+  let operation:Record<string,unknown>|null=null
+  let posts=0
+  await page.route('**/api/me',r=>r.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
+  await page.route('**/api/admin/inference/services',r=>r.fulfill({json:inventory}))
+  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade-local','cascade-api','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
+  await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{active:[],events:[]}}))
+  await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:new Date(Date.now()-86400000).toISOString(),end:new Date().toISOString(),step_minutes:60,buckets:[]}}))
+  await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:new Date().toISOString(),monitors:[{id:'gpu-node-a',service:'cascade-api',profile:'cascade_judge_api',status:'ok',snapshot:{...snapshot,sampled_at:new Date().toISOString()}}]}}))
+  await page.route(root+'/targets',r=>r.fulfill({json:['gpu-node-a']}))
+  await page.route(root,async r=>{
+    if(r.request().method()==='POST'){
+      posts++
+      const body=r.request().postDataJSON()
+      expect(body.service).toBe('judge')
+      expect(body.confirm).toBe(true)
+      expect(r.request().headers()['x-csrf-token']).toBe('test')
+      operation={...body,actor_id:1,state:'running',code:null,created_at:new Date().toISOString(),updated_at:new Date().toISOString(),readiness_verified:false}
+      return r.fulfill({status:202,json:operation})
+    }
+    return r.fulfill({json:operation?[operation]:[]})
+  })
+  await page.route(/\/api\/admin\/inference\/stage-operations\/[0-9a-f]{32}$/,r=>{
+    operation={...operation,state:'service_routable',readiness_verified:true}
+    return r.fulfill({json:operation})
+  })
+  await page.goto('/#services/cascade-api')
+  const restart=page.getByRole('button',{name:'重启 judge',exact:true})
+  await expect(restart).toBeEnabled()
+  await expect(page.getByRole('button',{name:'重启 head',exact:true})).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'重启 llm-api',exact:true})).toHaveCount(0)
+  await restart.click()
+  const dialog=page.getByRole('dialog',{name:'确认重启 Stage'})
+  await expect(dialog).toBeVisible()
+  // Ant Design inserts a space between two Chinese characters in buttons.
+  await dialog.getByRole('button',{name:/^取\s*消$/}).click()
+  await expect(dialog).not.toBeVisible()
+  expect(posts).toBe(0)
+  await restart.click()
+  await dialog.getByRole('button',{name:'确认重启',exact:true}).click()
+  await expect(page.getByText('Stage 已恢复可路由',{exact:true})).toBeVisible()
+  expect(posts).toBe(1)
+  await page.setViewportSize({width:390,height:844})
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
 })

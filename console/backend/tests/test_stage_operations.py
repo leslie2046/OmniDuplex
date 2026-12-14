@@ -1,0 +1,76 @@
+import json
+from datetime import datetime, timezone, timedelta
+
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
+
+from app import stage_operations as operations
+from app.config import InferenceMonitor, StageControlConnection
+from app.inference_runtime import MonitorView, Snapshot
+from app.models import Audit, StageOperation
+from tests.test_access import setup, signin
+
+
+def test_stage_operations(setup, monkeypatch):
+    setup.inference_monitors={"host-a":InferenceMonitor(service="aura",profile="aura",
+        endpoint="https://monitor.internal/v1/monitor/snapshot",token="m"*48)}
+    setup.stage_controls={"host-a":StageControlConnection(
+        endpoint="https://control.internal/v1/control",token="c"*48)}
+    started=datetime.now(timezone.utc)-timedelta(minutes=2)
+    raw=dict(version=1,profile="aura",sampled_at=datetime.now(timezone.utc).isoformat(),
+        docker_status="ok",gpu_status="unavailable",gpus=[],
+        stages=[dict(service=name,replicas=[dict(id="a"*12,state="running",health=None,
+            restarts=0,started_at=started.isoformat())] if name=="asr" else [])
+            for name in ("head","asr","llm","talker","code2wav")])
+    async def probe(*args):
+        return MonitorView(id="host-a",service="aura",profile="aura",status="ok",
+            snapshot=Snapshot.model_validate_json(json.dumps(raw)))
+    monkeypatch.setattr(operations,"probe",probe)
+    engine=create_engine(setup.database_url.get_secret_value())
+    calls=[]
+    phase=["running"]
+    async def remote(connection,method,path,body=None):
+        calls.append(method)
+        with Session(engine) as db:
+            row=db.scalar(select(StageOperation))
+            assert row is not None
+            assert db.scalar(select(Audit).where(Audit.action=="inference.stage_restart.request"))
+            if phase[0]=="offline":
+                return None
+            return operations.AgentResult(id=row.id,service=row.service,replica=row.replica,
+                state=phase[0],code=None,created_at=row.created_at,updated_at=datetime.now(timezone.utc),
+                readiness_verified=phase[0]=="service_routable")
+    monkeypatch.setattr(operations,"remote",remote)
+    admin,member=signin(setup,"owner"),signin(setup,"member")
+    root=operations.ROOT
+    body=dict(id="1"*32,monitor_id="host-a",service="asr",replica="a"*12,
+              started_at=started.isoformat(),confirm=True)
+    try:
+        assert member.get(root).status_code==403
+        assert member.post(root,json=body).status_code==403
+        assert admin.post(root,json=body,headers={"x-csrf-token":"bad"}).status_code==403
+        assert admin.get(root+"/targets").json()==["host-a"]
+        assert admin.post(root,json={**body,"confirm":False}).status_code==422
+        assert admin.post(root,json={**body,"service":"head"}).status_code==422
+        assert admin.post(root,json={**body,"replica":"b"*12}).status_code==409
+        assert calls==[]
+        result=admin.post(root,json=body)
+        assert result.status_code==202,result.text
+        assert result.json()["state"]=="running"
+        assert admin.post(root,json=body).status_code==202
+        assert admin.post(root,json={**body,"id":"2"*32}).status_code==409
+        assert admin.post(root,json={**body,"replica":"b"*12}).status_code==409
+        assert calls==["POST"]
+        phase[0]="offline"
+        assert admin.get(root+"/"+body["id"]).json()["state"]=="running"
+        phase[0]="service_routable"
+        assert admin.get(root+"/"+body["id"]).json()["readiness_verified"]
+        assert admin.get(root+"/"+body["id"]).json()["state"]=="service_routable"
+        assert calls==["POST","GET","GET"]
+        data=admin.get(root)
+        assert len(data.json())==1
+        assert "control.internal" not in data.text and "c"*48 not in data.text
+        with Session(engine) as db:
+            assert db.scalar(select(Audit).where(Audit.action=="inference.stage_restart.observe").limit(1))
+    finally:
+        engine.dispose()

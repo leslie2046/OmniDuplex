@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { Alert, Button, Empty, Spin, Table, Tag, Notice } from './ui'
 import GpuHistory from './gpu-history'
-import { formatTime } from './client'
+import { formatTime, type Session } from './client'
+import StageOperations,{useStageTargets} from './stage-operations'
 
 import type { ApiResponse } from './api-contract'
 
@@ -33,7 +34,7 @@ function stageLabel(name:string,profile:string){
   return name==='llm'&&profile==='aura'?'AURA':stageNames[name]||name
 }
 
-function RuntimeMonitor({monitor}:{monitor:Monitor}){
+function RuntimeMonitor({monitor,session,controlEnabled}:{monitor:Monitor;session:Session;controlEnabled:boolean}){
   const [showHistory,setShowHistory]=useState(false)
   const snapshot=fresh(monitor)
   const status=monitor.status==='ok'&&!snapshot?'stale':monitor.status
@@ -95,13 +96,15 @@ function RuntimeMonitor({monitor}:{monitor:Monitor}){
         </section>:<Notice>Stage 显存未知（未启用采集、采集失败或数据过期）。</Notice>}
       <small>GPU 指标为该主机物理设备采样，包括其他进程；不是每个 Stage 独占的显存或算力。不跨主机累计同名 GPU。</small>
     </>}
+    {controlEnabled&&<StageOperations monitor={monitor} session={session}/>}
     <Button aria-expanded={showHistory} onClick={()=>setShowHistory(v=>!v)}>{showHistory?'收起 GPU 历史趋势':'查看 GPU 历史趋势'}</Button>
     {showHistory&&<GpuHistory monitorId={monitor.id}/>}
   </section>
 }
 
-export default function RuntimeDetails({monitors,pending,error,refresh}:{monitors:Monitor[];pending:boolean;error:boolean;refresh:()=>void}){
+export default function RuntimeDetails({monitors,pending,error,refresh,session}:{monitors:Monitor[];pending:boolean;error:boolean;refresh:()=>void;session:Session}){
+  const controls=useStageTargets(session)
   return <><section className="panel"><div className="title"><h2>实际运行监控</h2><Button aria-label="刷新监控" aria-busy={pending} disabled={pending} loading={pending} onClick={refresh}>刷新监控</Button></div>
     {error?<Alert type="error" message="运行监控读取失败"/>:pending&&!monitors.length?<Spin/>:!monitors.length?<Notice>尚未配置此推理服务的主机采集器（OD_INFERENCE_MONITORS）。健康探测仍可使用，实际 Stage 和 GPU 状态未知。</Notice>:<small>共配置 {monitors.length} 个采集器，每 30 秒刷新；采样超过 120 秒时隐藏过期指标。</small>}
-  </section>{!error&&monitors.map(m=><RuntimeMonitor key={m.id} monitor={m}/>)}</>
+  </section>{!error&&monitors.map(m=><RuntimeMonitor key={m.id} monitor={m} session={session} controlEnabled={!controls.isError&&!!controls.data?.includes(m.id)}/>)}</>
 }

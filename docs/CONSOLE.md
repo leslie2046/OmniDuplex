@@ -291,3 +291,8 @@ sh scripts/stage-control.sh token
 #### 本地与远程 Stage 维护互斥（待验证）
 
 从同一个推理主机仓库路径执行 stages.sh 和 stage-control.sh。两者默认共用仓库根目录 .omniduplex-stage.lock；如需跨工作目录使用，必须在两侧设置同一个绝对路径 OMNI_STAGE_LOCK_FILE。Agent 启动脚本预先创建该普通文件，Compose 以只读单文件 bind mount 传入 /run/stage-maintenance.lock。Agent 在调用 Docker 前申请非阻塞排他 flock，持有到就绪验证结束；已有本地维护操作则 rejected / maintenance_in_progress，缺失锁则拒绝操作。不要删除、替换、移动锁文件或在 Agent 运行中改用另一锁路径，否则 inode 不同会使互斥失效。升级 Agent 镜像并重新执行 stage-control.sh start（不是仅 restart），确保挂载生效。Linux 本地文件系统部署；手工 docker 命令不受此锁保护。Agent 被强制终止时内核释放锁，但已发出的 Docker 操作可能仍在执行，须先人工确认状态再继续维护。共享锁不是会话排空机制，实际 GPU 环境验证仍需完成。
+
+
+#### Console Stage 运维 API（待验证）
+
+可选配置 OD_STAGE_CONTROLS='{"host-a":{"endpoint":"https://control.internal/v1/control","token":"<independent-control-token>"}}'，键必须对应 OD_INFERENCE_MONITORS 中同一推理实例，凭据不得相同。默认未配置，不开放目标；仅受信任加密私网可明确设置 allow_http=true。重建 Console API 使配置生效；数据库迁移 0023。仅管理员可读取/提交，写入受 CSRF 保护。POST /api/admin/inference/stage-operations 接收操作 ID、monitor_id、service、replica、started_at、confirm；先重新检查监控快照与目标代际，持久化提交意图和审计，再发送固定 Agent 请求。相同 ID 不自动重发；同一目标有提交中或运行中任务则拒绝新任务。GET 同路径返回最近100条；GET /targets 返回可运维监控 ID；GET /{id} 查询并保存远端状态，失败时保留已知 running 或标记 unknown。已知终态不重新查询，目标配置变更不向新端点查询旧任务。操作与状态变更记录写入 PostgreSQL 审计，凭据与端点不出现在 API 返回。没有自动恢复/重试或会话排空，尚未接入前端；实际 GPU 验证之前仅供受控测试。

@@ -57,7 +57,7 @@ export default function InferencePanel({session,serviceId}:{session:Session;serv
     <AlertPolicies session={session} policies={policies} pending={policyQuery.isPending} error={policyQuery.isError} service={selected.id}/>
     <AlertHistory service={selected.id}/>
     <InferencePerformance key={selected.id} service={selected.id}/>
-    <RuntimeDetails monitors={forService(selected.id)} pending={runtime.isFetching} error={!!runtime.error} refresh={()=>{void runtime.refetch()}}/>
+    <RuntimeDetails session={session} monitors={forService(selected.id)} pending={runtime.isFetching} error={!!runtime.error} refresh={()=>{void runtime.refetch()}}/>
     <section className="panel"><h2>接入示例</h2>{selected.configured&&selected.gateway_supported?<Endpoint value={endpoint()+'?model='+selected.id}/>:<Notice>当前服务未配置或网关尚未支持，不能通过此入口建立连接。</Notice>}<small>各阶段可能并行执行，耗时之和不等于客户端首音延迟。</small></section>
   </>
   return <><div className="title"><div><h1>推理服务</h1><p>同一推理模式可配置多个实例。打开服务详情查看实际主机与运行状态。</p></div><Button icon={<Icon name="CodeXml"/>} onClick={()=>setShowModels(true)}>查看接入标识</Button></div>
