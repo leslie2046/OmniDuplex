@@ -1,10 +1,8 @@
-// Presentation-only presets: no credential, model or outbound request is created
-// until an administrator explicitly saves a provider using the existing API.
+// Fixed catalog mirrored by the backend allowlist; missing rows are unsaved presets.
 import type { ApiResponse } from './api-contract'
 
 type Catalog=ApiResponse<'/api/admin/providers'>
 type Provider=Catalog['providers'][number]
-type Connection=Catalog['connections'][number]
 type Preset={id:string;name:string;baseUrl:string;aliases:readonly string[];logo:string;local:boolean}
 
 export const providerPresets:readonly Preset[]=[
@@ -25,9 +23,9 @@ export function presetFor(name:string){
 // never database IDs, and cannot be used by model or inference operations.
 export function withProviderPresets(providers:Provider[]):Provider[]{
   const missing=providerPresets.filter(p=>!providers.some(row=>presetFor(row.name)?.id===p.id))
-  return [...providers,...missing.map(p=>({
+  return [...providers.filter(p=>presetFor(p.name)),...missing.map(p=>({
     id:'preset:'+p.id,name:p.name,base_url:p.baseUrl,connection_ref:null,
-    enabled:false,configured:false,version:0,models:[]
+    enabled:false,configured:false,has_api_key:false,version:0,models:[]
   }))]
 }
 
@@ -35,11 +33,3 @@ export function pendingPreset(provider?:Provider){
   return providerPresets.find(p=>provider?.id==='preset:'+p.id)
 }
 
-// The selected slot is only a suggested form value. Never infer a credential
-// from a provider name or auto-bind when several slots share an address.
-export function suggestedConnection(p:Preset,connections:Connection[]){
-  const named=connections.find(c=>normalize(c.ref)===p.id)
-  if(named)return named
-  const matches=connections.filter(c=>c.base_url.replace(/\/+$/,'')===p.baseUrl)
-  return matches.length===1?matches[0]:undefined
-}

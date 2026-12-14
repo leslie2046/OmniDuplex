@@ -2225,6 +2225,8 @@ export interface components {
         };
         /** ProviderEdit */
         ProviderEdit: {
+            /** Api Key */
+            api_key?: string | null;
             /** Base Url */
             base_url: string;
             /** Connection Ref */
@@ -2241,6 +2243,8 @@ export interface components {
         };
         /** ProviderInput */
         ProviderInput: {
+            /** Api Key */
+            api_key?: string | null;
             /** Base Url */
             base_url: string;
             /** Connection Ref */
@@ -2266,6 +2270,11 @@ export interface components {
              * @default true
              */
             enabled: boolean;
+            /**
+             * Has Api Key
+             * @default false
+             */
+            has_api_key: boolean;
             /** Id */
             id: string;
             /** Models */

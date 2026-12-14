@@ -6,6 +6,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY console/backend/alembic.ini .
 COPY console/backend/migrations migrations
 COPY console/backend/app app
+RUN mkdir -p /srv/console/keys && chown 10001:10001 /srv/console/keys && chmod 0700 /srv/console/keys
 USER 10001:10001
 EXPOSE 8145
 CMD ["python", "-m", "uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8145", "--no-access-log", "--no-proxy-headers"]

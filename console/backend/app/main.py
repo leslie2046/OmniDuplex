@@ -9,7 +9,9 @@ import jwt
 from authlib.integrations.base_client.errors import OAuthError
 from authlib.oauth2 import OAuth2Error
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import RedirectResponse, Response
+from fastapi.responses import RedirectResponse, Response, JSONResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.exception_handlers import request_validation_exception_handler
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import case, create_engine, delete, func, or_, select
 from sqlalchemy.orm import Session
@@ -112,6 +114,13 @@ def create_app(settings: Settings | None = None, *, transport=None):
             engine.dispose()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None)
+
+    @app.exception_handler(RequestValidationError)
+    async def safe_validation_error(request, exc):
+        if request.url.path.startswith("/api/admin/providers"):
+            # Pydantic validation errors can contain the raw request input.
+            return JSONResponse({"detail": "invalid_provider_request"}, status_code=422)
+        return await request_validation_exception_handler(request, exc)
 
     @app.middleware("http")
     async def protect(request: Request, call_next):

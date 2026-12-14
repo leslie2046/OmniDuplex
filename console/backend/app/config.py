@@ -157,7 +157,9 @@ class Settings(BaseSettings):
     aura_upstream: str | None = None
     mcp_executor_enabled: bool = False
     mcp_connections: dict[str, McpConnection] = Field(default_factory=dict)
+    # Legacy fixed/static routes only; managed credentials live in PostgreSQL.
     provider_connections: dict[str, ProviderConnection] = Field(default_factory=dict)
+    provider_key_dir: str = "keys"
     inference_monitors: dict[str, InferenceMonitor] = Field(default_factory=dict, max_length=8)
     stage_controls: dict[str, StageControlConnection] = Field(default_factory=dict, max_length=8)
     gateway_route_pools: dict[Literal['cascade-local','aura'],list[str]] = Field(default_factory=dict,max_length=2)

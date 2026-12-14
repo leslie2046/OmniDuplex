@@ -11,19 +11,8 @@ from .models import ModelProvider, ProviderModel
 
 MANAGED_ROUTE = re.compile(r"odm_[0-9a-f]{60}")
 MANAGED_REF = "model:"
-OFFICIAL_ROOTS = {
-    "https://api.siliconflow.cn/v1": "siliconflow",
-    "https://api.siliconflow.com/v1": "siliconflow",
-    "https://api.deepseek.com": "deepseek",
-    "https://api.deepseek.com/v1": "deepseek",
-    "https://dashscope.aliyuncs.com/compatible-mode/v1": "qwen",
-    "https://dashscope-intl.aliyuncs.com/compatible-mode/v1": "qwen",
-    "https://api.minimaxi.com/v1": "minimax",
-    "https://api.minimaxi.com/anthropic": "minimax",
-    "https://api.minimax.io/v1": "minimax",
-    "https://api.minimax.io/anthropic": "minimax",
-}
-CLOUD = frozenset(("siliconflow", "deepseek", "qwen", "minimax"))
+from .provider_presets import configured
+from .provider_credentials import CredentialError, decrypt
 
 
 @dataclass(frozen=True)
@@ -40,33 +29,21 @@ class Binding:
     worker_route: str | None = None
 
 
-def managed_config(slot, model_id):
-    """Only deployment-approved connections; eligibility is not a live probe."""
-    provider = slot.provider or OFFICIAL_ROOTS.get(slot.base_url, "openai")
-    key = slot.api_key.get_secret_value()
-    if len(key) > 8192 or (key and not re.fullmatch(r"[!-~]+", key)):
+def managed_config(p, model_id, key=""):
+    if not configured(p):
         return None
-    if provider in CLOUD and (not slot.base_url.startswith("https://") or not key):
-        return None
-    if provider == "minimax" and not (slot.base_url.endswith("/anthropic")
-            or slot.base_url in ("https://api.minimaxi.com/v1", "https://api.minimax.io/v1")):
-        return None
-    if provider == "openai" and slot.enable_thinking is not None:
-        return None
-    return {"provider": provider, "base_url": slot.base_url, "api_key": key,
-            "model": model_id, "enable_thinking": slot.enable_thinking}
+    return {"provider": p.preset_id, "base_url": p.base_url, "api_key": key,
+            "model": model_id, "enable_thinking": None}
 
 
-def managed_binding(cfg, m, p, slot):
-    if not cfg.cascade_api_dynamic_upstream:
+def managed_binding(cfg, m, p):
+    if not cfg.cascade_api_dynamic_upstream or not configured(p):
         return None
-    config = managed_config(slot, m.model_id)
-    if config is None:
-        return None
-    # Pin database versions and deployment configuration. Never expose a raw
-    # password or API-key hash to the Head or clients.
+    # Pin the row versions and non-secret identity. The authenticated ciphertext
+    # is included in the HMAC snapshot; plaintext is only decrypted by resolver.
     snapshot = json.dumps([cfg.oidc_issuer, p.id, p.version, m.id, m.version,
-                           p.connection_ref, cfg.cascade_api_dynamic_upstream, config],
+                           p.preset_id, p.base_url, p.credential_ciphertext,
+                           cfg.cascade_api_dynamic_upstream],
                           ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode()
     key = cfg.cascade_api_route_secret.get_secret_value().encode()
     identity = "odm_" + hmac.new(key, b"omniduplex-managed-route-v1\0" + snapshot,
@@ -80,27 +57,24 @@ def available(db, cfg, model_id=None):
     managed = bool(cfg.cascade_api_dynamic_upstream)
     if not routes and not managed:
         return
-    refs = set(cfg.provider_connections) if managed else {r[0] for r in routes}
     query = (select(ProviderModel, ModelProvider)
              .join(ModelProvider, ModelProvider.id == ProviderModel.provider_id)
              .where(ModelProvider.issuer == cfg.oidc_issuer, ModelProvider.enabled,
-                    ProviderModel.enabled, ProviderModel.kind == "llm",
-                    ModelProvider.connection_ref.in_(refs)))
+                    ProviderModel.enabled, ProviderModel.kind == "llm"))
     if not managed:
-        query = query.where(ProviderModel.model_id.in_({r[1] for r in routes}))
+        query = query.where(ModelProvider.connection_ref.in_({r[0] for r in routes}),
+                            ProviderModel.model_id.in_({r[1] for r in routes}))
     if model_id is not None:
         query = query.where(ProviderModel.id == model_id)
     for m, p in db.execute(query.order_by(ModelProvider.name, ProviderModel.alias, ProviderModel.id)):
         slot = cfg.provider_connections.get(p.connection_ref or "")
-        if not slot or slot.base_url != p.base_url:
-            continue
         route = routes.get((p.connection_ref, m.model_id))
-        if route:
+        if route and slot and slot.base_url == p.base_url:
             # Existing explicitly configured routes retain priority.
             yield Binding(m.id, p.id, p.version, m.version, m.model_id,
                           m.alias, p.name, route.upstream, p.connection_ref, route.worker_route)
         elif managed:
-            binding = managed_binding(cfg, m, p, slot)
+            binding = managed_binding(cfg, m, p)
             if binding is not None:
                 yield binding
 
@@ -131,7 +105,8 @@ def managed_route_config(db, cfg, descriptor):
     if (provider is None or provider.issuer != cfg.oidc_issuer
             or not provider.enabled or provider.version != binding.provider_version):
         return None
-    slot = cfg.provider_connections.get(provider.connection_ref or "")
-    if not slot or slot.base_url != provider.base_url:
+    try:
+        key = decrypt(cfg.provider_key_dir, provider.issuer, provider.id, provider.credential_ciphertext)
+    except CredentialError:
         return None
-    return managed_config(slot, binding.model_id)
+    return managed_config(provider, binding.model_id, key)
