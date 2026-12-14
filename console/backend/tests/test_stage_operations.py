@@ -1,4 +1,5 @@
 import json
+import pytest
 from datetime import datetime, timezone, timedelta
 
 from sqlalchemy import create_engine, select
@@ -11,9 +12,14 @@ from app.models import Audit, StageOperation, RealtimeSession
 from tests.test_access import setup, signin
 
 
-def test_stage_operations(setup, monkeypatch):
+@pytest.mark.parametrize('scope',['service','instance'])
+def test_stage_operations(setup, monkeypatch,scope):
+    endpoint='ws://head.internal:8090/v1/realtime'
+    if scope=='instance':
+        setup.aura_upstream=endpoint
     setup.inference_monitors={"host-a":InferenceMonitor(service="aura",profile="aura",
-        endpoint="https://monitor.internal/v1/monitor/snapshot",token="m"*48)}
+        endpoint="https://monitor.internal/v1/monitor/snapshot",token="m"*48,
+        gateway_upstream=endpoint if scope=="instance" else None)}
     setup.stage_controls={"host-a":StageControlConnection(
         endpoint="https://control.internal/v1/control",token="c"*48)}
     started=datetime.now(timezone.utc)-timedelta(minutes=2)
@@ -52,7 +58,7 @@ def test_stage_operations(setup, monkeypatch):
         assert admin.get(root+"/targets").json()==["host-a"]
         assert admin.post(root,json={**body,"confirm":False}).status_code==422
         assert admin.post(root,json={**body,"service":"head"}).status_code==422
-        maintenance="/api/admin/inference/maintenance/aura"
+        maintenance="/api/admin/inference/maintenance/"+("aura" if scope=="service" else "instances/host-a")
         assert admin.post(root,json=body).json()["detail"]=="maintenance_required"
         assert admin.patch(maintenance,json={"paused":True,"version":0,"confirm":True}).status_code==200
         uid=admin.get("/api/me").json()["user"]["id"]
@@ -60,6 +66,9 @@ def test_stage_operations(setup, monkeypatch):
             db.add(RealtimeSession(id="ses_drain",user_id=uid,
                 app_id="test",app_version=1,source="browser",model="aura",
                 lease_until=datetime.now(timezone.utc)+timedelta(minutes=5)))
+        if scope=="instance":
+            row=admin.get("/api/admin/inference/maintenance/instances/list").json()[0]
+            assert row["unknown_sessions"]==1 and row["active_sessions"]==0 and row["state"]=="draining"
         assert admin.post(root,json=body).json()["detail"]=="maintenance_draining"
         with Session(engine) as db, db.begin():
             row=db.get(RealtimeSession,"ses_drain")
