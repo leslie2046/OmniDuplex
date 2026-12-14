@@ -34,7 +34,7 @@ function Endpoint({value}:{value:string}){
 
 export default function InferencePanel({session,serviceId}:{session:Session;serviceId?:string}){
   const [showModels,setShowModels]=useState(false)
-  const policyQuery=useAlertPolicies(session.user.id)
+  const policyQuery=useAlertPolicies(session.user.id,session.user.role==='admin')
   const policies=policyQuery.isError?[]:policyQuery.data??[]
   const query=useQuery({queryKey:['inference-services',session.user.id],queryFn:()=>request<Inventory>('/api/admin/inference/services'),refetchInterval:30000,enabled:session.user.role==='admin'})
   const runtime=useQuery({queryKey:['inference-runtime',session.user.id],queryFn:()=>request<RuntimeInventory>('/api/admin/inference/runtime'),refetchInterval:30000,enabled:session.user.role==='admin'})
