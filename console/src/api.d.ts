@@ -174,6 +174,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/inference/native-probes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inventory */
+        get: operations["inventory_api_admin_inference_native_probes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/inference/native-probes/{monitor_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run */
+        post: operations["run_api_admin_inference_native_probes__monitor_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/inference/performance-history": {
         parameters: {
             query?: never;
@@ -2061,6 +2095,53 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** ProbeRequest */
+        ProbeRequest: {
+            /**
+             * Confirm
+             * @constant
+             */
+            confirm: true;
+            /** Id */
+            id: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "text" | "text_audio";
+        };
+        /** ProbeView */
+        ProbeView: {
+            /** Code */
+            code: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "text" | "text_audio";
+            /** Monitor Id */
+            monitor_id: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "running" | "passed" | "failed" | "unknown";
+            /** Total Ms */
+            total_ms: number | null;
+            /** Ttfa Ms */
+            ttfa_ms: number | null;
+            /** Ttft Ms */
+            ttft_ms: number | null;
+        };
         /** Profile */
         Profile: {
             /**
@@ -2860,6 +2941,61 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InstanceMaintenanceView"][];
+                };
+            };
+        };
+    };
+    inventory_api_admin_inference_native_probes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProbeView"][];
+                };
+            };
+        };
+    };
+    run_api_admin_inference_native_probes__monitor_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                monitor_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProbeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProbeView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
