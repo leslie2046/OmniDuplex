@@ -1,0 +1,8 @@
+FROM docker:28-cli AS dockercli
+FROM python:3.14-slim
+COPY --from=dockercli /usr/local/bin/docker /usr/local/bin/docker
+WORKDIR /srv/monitor
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+COPY scripts/inference-monitor.py scripts/monitor-entrypoint.py ./
+EXPOSE 8187
+ENTRYPOINT ["python","/srv/monitor/monitor-entrypoint.py"]

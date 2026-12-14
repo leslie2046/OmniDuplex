@@ -13,3 +13,5 @@ __pycache__/
 
 # Local upstream installation artifacts
 /wheels/*.whl
+
+.env.monitor

@@ -1,0 +1,45 @@
+name: Monitor container
+on:
+  push:
+    paths: &paths
+      - 'Dockerfile.monitor*'
+      - 'docker-compose.monitor.yml'
+      - '.env.monitor.example'
+      - 'scripts/monitor*.py'
+      - 'scripts/monitor.sh'
+      - 'scripts/inference-monitor.py'
+      - '.github/workflows/monitor-container.yml'
+  pull_request:
+    paths: *paths
+permissions:
+  contents: read
+jobs:
+  container:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sh -n scripts/monitor.sh
+          sh scripts/monitor.sh init
+          docker compose --env-file .env.monitor -f docker-compose.monitor.yml config --quiet
+          docker build -f Dockerfile.monitor -t monitor-ci .
+      - name: CPU-only container smoke test
+        run: |
+          docker volume create monitor-ci-token
+          docker run -d --name monitor-ci --read-only --cap-drop ALL --security-opt no-new-privileges --mount source=monitor-ci-token,target=/run/monitor-token monitor-ci
+          for i in $(seq 1 20); do
+            if docker exec monitor-ci python /srv/monitor/monitor-entrypoint.py health; then break; fi
+            sleep 2
+          done
+          docker exec monitor-ci python /srv/monitor/monitor-entrypoint.py health
+          token=$(docker exec monitor-ci python /srv/monitor/monitor-entrypoint.py token)
+          test "${#token}" -ge 32
+          docker rm -f monitor-ci
+          docker run --rm --mount source=monitor-ci-token,target=/run/monitor-token monitor-ci token > /tmp/monitor-token-ci
+          test "$(cat /tmp/monitor-token-ci)" = "$token"
+          rm -f /tmp/monitor-token-ci
+      - if: always()
+        run: |
+          docker rm -f monitor-ci || true
+          docker volume rm monitor-ci-token || true
