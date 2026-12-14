@@ -333,3 +333,8 @@ OD_STAGE_CONTROLS='{"host-a":{"endpoint":"https://control.internal/v1/control","
 新增 POST /api/admin/inference/stage-operations/{operation_id}/resolve，管理员和 CSRF 校验，提交 confirm=true、expected_updated_at（当前任务更新时间）、reason（agent_stopped_and_host_verified 或 operation_finished_and_host_verified）。仅允许未确认结果的任务、至少25分钟无状态变化、服务暂停且网关有效租约归零。操作前必须确认远端 Agent 已停止执行且无残留 Docker 命令，人工检查宿主机和实际推理；时间限制不是远端任务结束的证明。解除状态 manually_resolved 不代表 readiness_verified，不发送新命令、不自动恢复接入；审计保存操作者、原状态、任务与固定原因。原任务的晚到状态不能覆盖人工终态。配置移除的实例要求所有服务暂停且排空。Console 历史提供人工解除确认入口，移除实例的历史可通过管理员 API 查询并解除。恢复接入仍由管理员明确执行。
 
 迁移 0025 增加 realtime_sessions.route_ref，实际授权时记录选中 WebSocket 上游地址的 SHA256 标识，不记录地址明文，不回填旧会话。OD_INFERENCE_MONITORS 可选 gateway_upstream，必须与当前服务部署配置的实际上游地址精确匹配且唯一；不根据主机名、IP 或 GPU 推断。该关联仅代表网关路由端点，反向代理后的物理主机不一定唯一。历史旧版本租约无归属，仍依赖服务级排空。当前仅提供内部归属统计基础，未改变实际路由选择或服务级重启约束，未实现实例级独立准入、负载均衡、故障摘除或实际推理探测。升级需迁移数据库并更新所有 Console API 实例，原生模型无需重启。实际 Docker/GPU 与视觉验收待验证。
+
+
+#### 实例级维护与 Stage 运维联动（待验证）
+
+迁移 0026 扩展 service_maintenance.service 字段以容纳 r: 加 64 位路由哈希；暂停状态持久化且与服务级门控独立。数据库降级前必须解除所有实例暂停，否则拒绝降级。Console 管理员 GET /api/admin/inference/maintenance/instances/list 读取显式绑定 gateway_upstream 的 Monitor；PATCH /api/admin/inference/maintenance/instances/{monitor_id} 采用与服务级一致的 paused/version/confirm，并写 inference.instance.pause/resume 审计。实例面板每5秒刷新当前端点有效租约和本服务未归属租约数。只有端点暂停且两项均归零时显示实例网关排空。未配置绑定不提供实例控制；必须配置直接、独占的实际 Head 端点，不能把负载均衡器地址当成物理主机。服务暂停仍优先，恢复某实例不会恢复整个服务。SDK 与浏览器票据/连接均执行端点门控，已有连接保持续租，拒绝不消耗已有票据。Stage 新重启或人工解除允许服务整体排空或实例独立排空；同服务未解决任务继续阻止新重启及恢复，配置身份发生变化时保守阻止所有服务恢复。真实模型运行、直连客户端及其他网关需管理员独立核实。修改绑定前先结束维护任务和解除旧实例暂停；否则旧路由暂停记录会保留，需恢复原绑定处理。当前仍使用固定路由，暂未实现同模式多实例负载均衡或自动摘除，暂停唯一可用路由会拒绝其新连接。前后端及真实 WebSocket 模拟上游回归用例已添加，生产 GPU 和完整 CI 待验证。
