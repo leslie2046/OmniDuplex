@@ -733,6 +733,25 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AlertEngineHealth */
+        AlertEngineHealth: {
+            /**
+             * Checked At
+             * Format: date-time
+             */
+            checked_at: string;
+            /** Last Success */
+            last_success: string | null;
+            /** Observations */
+            observations: number | null;
+            /** Stale After Seconds */
+            stale_after_seconds: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "stale" | "unknown";
+        };
         /** AlertEventView */
         AlertEventView: {
             /**
@@ -760,6 +779,7 @@ export interface components {
         AlertHistory: {
             /** Active */
             active: components["schemas"]["AlertStateView"][];
+            engine: components["schemas"]["AlertEngineHealth"];
             /** Events */
             events: components["schemas"]["AlertEventView"][];
         };

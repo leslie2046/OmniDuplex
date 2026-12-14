@@ -15,7 +15,7 @@ from .gpu_history import digest, monitor_ref
 from .inference import probe_health
 from .alert_policies import default_policy, load_policies
 from .inference_runtime import probe
-from .models import InferenceAlertState, InferenceAlertEvent, RealtimeSession, RealtimeResponse, User
+from .models import InferenceAlertState, InferenceAlertEvent, InferenceAlertHeartbeat, RealtimeSession, RealtimeResponse, User
 
 log = logging.getLogger(__name__)
 INTERVAL = 60
@@ -133,6 +133,9 @@ def persist(engine,cfg,targets,stamp,health=()):
         if not db.scalar(text("SELECT pg_try_advisory_xact_lock(704332111)")):
             return
         db.execute(text("SET LOCAL statement_timeout = '5s'"))
+        heartbeat=db.get(InferenceAlertHeartbeat,issuer)
+        if heartbeat and stamp<=heartbeat.last_success:
+            return
         policies=load_policies(db,issuer)
         observations=list(health)
         for name,scope,view in targets:
@@ -144,6 +147,12 @@ def persist(engine,cfg,targets,stamp,health=()):
         old=select(InferenceAlertEvent.id).where(InferenceAlertEvent.issuer_ref==issuer,
             InferenceAlertEvent.created_at<stamp-timedelta(days=RETENTION)).limit(1000)
         db.execute(delete(InferenceAlertEvent).where(InferenceAlertEvent.id.in_(old)))
+        # Commit alongside the events; failed or skipped evaluations never renew the heartbeat.
+        if heartbeat is None:
+            heartbeat=InferenceAlertHeartbeat(issuer_ref=issuer)
+            db.add(heartbeat)
+        heartbeat.last_success=stamp
+        heartbeat.observations=len(observations)
 
 
 async def collect_alerts(engine,cfg):
@@ -196,7 +205,25 @@ class AlertEventView(BaseModel):
     created_at: datetime
 
 
+class AlertEngineHealth(BaseModel):
+    status: Literal["running", "stale", "unknown"]
+    last_success: datetime | None
+    observations: int | None
+    checked_at: datetime
+    stale_after_seconds: int
+
+
+def engine_health(db,issuer):
+    stamp=db.scalar(select(func.clock_timestamp()))
+    row=db.get(InferenceAlertHeartbeat,issuer)
+    age=(stamp-row.last_success).total_seconds() if row else None
+    status="unknown" if age is None or age < -10 else "stale" if age > 180 else "running"
+    return AlertEngineHealth(status=status,last_success=row.last_success if row else None,
+        observations=row.observations if row else None,checked_at=stamp,stale_after_seconds=180)
+
+
 class AlertHistory(BaseModel):
+    engine: AlertEngineHealth
     active: list[AlertStateView]
     events: list[AlertEventView]
 
@@ -211,7 +238,7 @@ def alerts_router(cfg,database,admin):
             InferenceAlertState.active.is_(True)).order_by(InferenceAlertState.last_evaluation.desc()).limit(500)).all()
         events=db.scalars(select(InferenceAlertEvent).where(InferenceAlertEvent.issuer_ref==issuer)
             .order_by(InferenceAlertEvent.id.desc()).limit(100)).all()
-        return AlertHistory(
+        return AlertHistory(engine=engine_health(db,issuer),
             active=[AlertStateView.model_validate(s) for s in states],
             events=[AlertEventView.model_validate(e) for e in events])
     return api

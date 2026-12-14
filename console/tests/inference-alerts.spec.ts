@@ -26,7 +26,8 @@ test('当前异常检测区分严重、低样本和陈旧观测',async({page})=>
     policies=policies.map(p=>p.service===updated.service?updated:p)
     return r.fulfill({json:updated})
   })
-  await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{active:[],events:[]}}))
+  let engineStatus='running'
+  await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{engine:{status:engineStatus,last_success:stamp,observations:5,checked_at:stamp,stale_after_seconds:180},active:[],events:[]}}))
   await page.goto('/#services')
   const panel=page.getByRole('region',{name:'当前异常检测'})
   await expect(panel.getByText('5 条异常',{exact:true})).toBeVisible()
@@ -43,6 +44,11 @@ test('当前异常检测区分严重、低样本和陈旧观测',async({page})=>
   await expect(editor.getByText('规则已保存')).toBeVisible()
   await expect(panel.getByText('4 条异常',{exact:true})).toBeVisible()
   await expect(panel.getByText(/显存水位 96/)).toHaveCount(0)
+  const history=page.getByRole('region',{name:'后台告警记录'})
+  await expect(history.getByText(/后台告警引擎正常/)).toBeVisible()
+  engineStatus='stale'
+  await history.getByRole('button',{name:'刷新告警'}).click()
+  await expect(history.getByText('后台告警引擎心跳过期')).toBeVisible()
   await page.setViewportSize({width:390,height:844})
   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
 })

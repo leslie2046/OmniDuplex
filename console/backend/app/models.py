@@ -286,3 +286,10 @@ class InferenceAlertPolicy(Base):
     failure_percent: Mapped[int]
     min_samples: Mapped[int]
     consecutive: Mapped[int]
+
+
+class InferenceAlertHeartbeat(Base):
+    __tablename__ = "inference_alert_heartbeats"
+    issuer_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    last_success: Mapped[datetime]
+    observations: Mapped[int]
