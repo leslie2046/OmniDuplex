@@ -7,6 +7,7 @@ from sqlalchemy import create_engine,select,text
 from sqlalchemy.orm import Session
 
 from app import native_probes,rolling,stage_operations
+from app.release_control import ReleaseStatus,release_ref
 from app.config import StageControlConnection
 from app.gateway_routing import persist_samples,sample_time
 from app.inference_runtime import MonitorView,Snapshot
@@ -16,23 +17,42 @@ from tests.test_access import setup,signin
 from tests.test_gateway_routing import configure,healthy_samples
 
 
-@pytest.mark.parametrize("case",["success","failed_probe","stop","config_changed","drain_timeout"])
+@pytest.mark.parametrize("case",["success","failed_probe","stop","config_changed","drain_timeout","release_success","release_unprepared","release_drift","release_wrong_image"])
 def test_rolling_job(setup,monkeypatch,case):
     endpoints={"a":"ws://a.internal:8090/v1/realtime","b":"ws://b.internal:8090/v1/realtime"}
     configure(setup,endpoints)
     setup.stage_controls={name:StageControlConnection(
         endpoint=f"https://control-{name}.internal/v1/control",token="c"*48)
         for name in endpoints}
+    is_release=case.startswith("release_")
+    release_image="registry.internal/omniduplex@sha256:"+"1"*64
+    approved=release_ref(release_image)
+    if is_release:
+        setup.stage_controls={name:connection.model_copy(update={"allow_release":True}) for name,connection in setup.stage_controls.items()}
+        setup.rolling_releases={"aura":release_image}
     setup.validate_urls()
     engine=create_engine(setup.database_url.get_secret_value())
     calls=[]
     probes=[]
+    started=datetime.now(timezone.utc)-timedelta(minutes=2)
+    installed={name:False for name in endpoints}
+    upgraded_at={}
+    async def status(connection):
+        name=next(n for n,c in setup.stage_controls.items() if c.endpoint==connection.endpoint)
+        if case=='release_unprepared' and name=='b':
+            return None
+        ref=approved
+        if case=='release_drift' and name=='b' and installed['a']:
+            ref='2'*64
+        return ReleaseStatus(version=1,profile='aura',release_ref=ref,image_id='sha256:'+'3'*64,
+            replica='b'*12 if installed[name] else 'a'*12,
+            started_at=upgraded_at.get(name,started),installed=installed[name] and case!='release_wrong_image')
     async def observe(name,monitor,client):
         stamp=datetime.now(timezone.utc)
         snapshot=Snapshot.model_validate_json(json.dumps(dict(version=1,profile="aura",
             sampled_at=stamp.isoformat(),docker_status="ok",gpu_status="unavailable",gpus=[],
             stages=[dict(service=stage,replicas=[dict(id="a"*12,state="running",health=None,
-                restarts=0,started_at=(stamp-timedelta(minutes=2)).isoformat())] if stage=="asr" else [])
+                restarts=0,started_at=started.isoformat())] if stage==("head" if is_release else "asr") else [])
                 for stage in ("head","asr","llm","talker","code2wav")])))
         return MonitorView(id=name,service="aura",profile="aura",status="ok",snapshot=snapshot)
     async def remote(connection,method,path,body=None):
@@ -43,6 +63,12 @@ def test_rolling_job(setup,monkeypatch,case):
             assert op is not None and job.state=="restarting"
             assert route_paused(db,setup,endpoints[op.monitor_id])
             if method=="POST":
+                if is_release:
+                    assert path=="/upgrade" and body["service"]=="release" and body["release_ref"]==approved
+                    installed[op.monitor_id]=True
+                    upgraded_at[op.monitor_id]=datetime.now(timezone.utc)
+                else:
+                    assert path=="/restart"
                 # Simulate lost response; only GET reconciliation is permitted.
                 return None
             return stage_operations.AgentResult(id=op.id,service=op.service,replica=op.replica,
@@ -56,12 +82,15 @@ def test_rolling_job(setup,monkeypatch,case):
             assert route_paused(db,setup,endpoint)
         return native_probes.Result("missing_audio" if case=="failed_probe" else "ok",10,20,30)
     monkeypatch.setattr(rolling,"probe",observe)
+    monkeypatch.setattr(rolling,"release_status",status)
     monkeypatch.setattr(stage_operations,"remote",remote)
     monkeypatch.setattr(rolling,"remote",remote)
     monkeypatch.setattr(native_probes,"generate",generate)
     admin=signin(setup,"owner")
     member=signin(setup,"member")
-    body=dict(id="1"*32,service="aura",stage="asr",confirm=True)
+    body=dict(id="1"*32,service="aura",stage="release" if is_release else "asr",confirm=True)
+    if is_release:
+        body["expected_release_ref"]=approved
     root=rolling.ROOT
     maintenance="/api/admin/inference/maintenance/instances/a"
     def current():
@@ -80,7 +109,13 @@ def test_rolling_job(setup,monkeypatch,case):
         assert admin.post(root,json=body,headers={"x-csrf-token":"bad"}).status_code==403
         assert admin.post(root,json=body).json()["detail"]=="rolling_all_healthy_required"
         healthy_samples(engine,setup,endpoints.values())
-        assert admin.get(root+"/targets").json()==[dict(service="aura",monitors=["a","b"],stages=["asr","llm","talker","code2wav"],release_image=None,release_ref=None)]
+        assert admin.get(root+"/targets").json()==[dict(service="aura",monitors=["a","b"],stages=["asr","llm","talker","code2wav"]+(["release"] if is_release else []),release_image=release_image if is_release else None,release_ref=approved if is_release else None)]
+        if is_release:
+            assert admin.post(root,json={**body,"expected_release_ref":"0"*64}).json()["detail"]=="release_identity_changed"
+        if case=="release_unprepared":
+            assert admin.post(root,json=body).json()["detail"]=="release_not_prepared"
+            assert gates()==[False,False] and calls==[]
+            return
         created=admin.post(root,json=body)
         assert created.status_code==202,created.text
         assert created.json()["state"]=="queued"
@@ -134,7 +169,14 @@ def test_rolling_job(setup,monkeypatch,case):
             if job["state"] in ("failed","completed","stopped"):
                 break
             assert sum(gates())<=1
-        if case=="failed_probe":
+        if case=="release_wrong_image":
+            assert current()["state"]=="failed" and current()["code"]=="release_verification_failed"
+            assert gates()==[True,False] and probes==[]
+        elif case=="release_drift":
+            assert current()["state"]=="failed" and current()["code"]=="release_not_prepared"
+            assert gates()==[False,True] and probes==[endpoints["a"]]
+            assert [method for method,_ in calls]==["POST","GET"]
+        elif case=="failed_probe":
             assert current()["state"]=="failed"
             assert current()["code"]=="generation_probe_failed"
             assert gates()==[True,False]

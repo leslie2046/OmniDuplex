@@ -15,7 +15,7 @@ const labels:Record<Operation['state'],string>={submitting:'正在提交',runnin
 const active=(op:Operation)=>op.state==='submitting'||op.state==='running'
 const follow=(op:Operation)=>active(op)||op.state==='unknown'
 type Recovery=ApiBody<'/api/admin/inference/stage-operations/{operation_id}/resolve','post'>
-const recoverable=(op:Operation)=> (follow(op)||op.state==='restart_returned')&&Date.now()-Date.parse(op.updated_at)>=25*60000
+const recoverable=(op:Operation)=> (follow(op)||op.state==='restart_returned')&&Date.now()-Date.parse(op.updated_at)>=(op.service==='release'?40:25)*60000
 const supported=(name:string):name is Body['service']=>['asr','judge','llm','talker','code2wav'].includes(name)
 
 export function useStageTargets(session:Session){
@@ -45,7 +45,7 @@ function OperationItem({op,session}:{op:Operation;session:Session}){
     finally{recoveryGuard.current=false;setRecovering(false);void client.invalidateQueries({queryKey:['stage-operations',session.user.id]});void client.invalidateQueries({queryKey:['service-maintenance',session.user.id]})}
   }
   return <article>
-    <div className="title"><b>{result.service} · <code>{result.replica}</code></b><Tag>{labels[result.state]}</Tag></div>
+    <div className="title"><b>{result.service==='release'?'整实例版本发布':result.service} · <code>{result.replica}</code></b><Tag>{labels[result.state]}</Tag></div>
     <small>操作者 #{result.actor_id} · {formatTime(result.created_at)}</small>
     {result.code&&<p><code>{result.code}</code></p>}
     {status.isError&&<Notice>状态暂时无法读取，不代表操作结束。</Notice>}
@@ -53,7 +53,7 @@ function OperationItem({op,session}:{op:Operation;session:Session}){
     {follow(result)&&<Button onClick={()=>{void status.refetch();void client.invalidateQueries({queryKey:['stage-operations',session.user.id]})}}>刷新任务状态</Button>}
     {recoverable(result)&&<Button danger onClick={()=>{setRecoveryError('');setRecovery({confirm:true,expected_updated_at:result.updated_at,reason:'agent_stopped_and_host_verified'})}}>人工核查解除</Button>}
     <Dialog open={!!recovery} danger title="确认人工解除运维任务" okText="确认人工解除" confirmLoading={recovering} closable={!recovering} keyboard={!recovering} cancelButtonProps={{disabled:recovering}} onCancel={()=>{if(!recovering)setRecovery(null)}} onOk={()=>{void resolve()}}>
-      <Alert type="warning" message="仅在停止 Control Agent 并确认宿主机上没有残留重启命令、实际容器及推理状态均已人工核查后使用。此操作不重发命令，不验证模型，不自动恢复接入。"/>
+      <Alert type="warning" message="仅在停止 Control Agent 并确认宿主机上没有残留重启或发布命令、实际容器及推理状态均已人工核查后使用。此操作不重发命令，不验证模型，不自动恢复接入。"/>
       {recoveryError&&<Alert type="error" message={recoveryError}/>}
     </Dialog>
   </article>
