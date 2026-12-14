@@ -19,7 +19,9 @@ test('快速接入可复制同源 Python 示例，仅本地级联开放',async({
   }
   await page.getByRole('button',{name:'复制示例'}).press('Enter')
   await expect(page.getByText('已复制')).toBeVisible()
-  expect((await page.evaluate(()=>navigator.clipboard.readText())).replaceAll('\r\n','\n')).toBe(await snippet.textContent())
+  const copied=await page.evaluate(()=>navigator.clipboard.readText())
+  const displayed=(await snippet.textContent())??''
+  expect(copied.replaceAll('\r\n','\n')).toBe(displayed.replaceAll('\r\n','\n'))
   await page.goto('/#apps/api')
   await expect(page.getByText('实时网关暂未开放此推理模式。')).toBeVisible()
   await expect(snippet).toHaveCount(0)
