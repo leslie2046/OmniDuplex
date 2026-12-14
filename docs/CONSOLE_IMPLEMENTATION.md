@@ -103,6 +103,6 @@ OD_MCP_CONNECTIONS='{"internal":{"endpoint":"http://mcp:8080/mcp","authorization
 
 ## Realtime MCP 执行链路（待验证）
 
-默认关闭，通过私有 Console 部署环境设置 `OD_MCP_EXECUTOR_ENABLED=true` 后重建或重启 API 容器启用。对 cascade-local 与 aura 使用现有 Realtime Function Calling 协议；不改变推理服务内部的 MCP 配置，不接受客户端提供的 MCP URL 或凭据。首次 session.update 从应用授权动态加载云端工具 Schema，与客户端 Function 合并（总计最多 32 个，名称重复拒绝连接）；后续修改工具需重连。网关只执行上游产生的已登记云端 call_id，客户端不能伪造其结果。云端与客户端工具混合时由网关负责续轮：等待所有工具结果被上游确认、response.done completed，以及已输出音频的 playback.ack 后自动发出 response.create。中间 response.done 带 `console_mcp_pending: true`；SDK 此时不要自行开启新轮次，Playground 保持等待状态。每个用户轮次最多四次自动续轮；取消、确认的新输入、输出清除与断线取消在途任务。已发出的外部调用无法撤销其副作用。
+默认关闭，通过私有 Console 部署环境设置 `OD_MCP_EXECUTOR_ENABLED=true` 后重新创建 API 容器（仅 restart 不会更新容器环境变量）启用。对 cascade-local 与 aura 使用现有 Realtime Function Calling 协议；不改变推理服务内部的 MCP 配置，不接受客户端提供的 MCP URL 或凭据。首次 session.update 从应用授权动态加载云端工具 Schema，与客户端 Function 合并（总计最多 32 个，名称重复拒绝连接）；后续修改工具需重连。网关只执行上游产生的已登记云端 call_id，客户端不能伪造其结果。云端与客户端工具混合时由网关负责续轮：等待所有工具结果被上游确认、response.done completed，以及已输出音频的 playback.ack 后自动发出 response.create。中间 response.done 带 `console_mcp_pending: true`；SDK 此时不要自行开启新轮次，Playground 保持等待状态。每个用户轮次最多四次自动续轮；取消、确认的新输入、输出清除与断线取消在途任务。已发出的外部调用无法撤销其副作用。
 
 新增 `console.mcp.completed` 事件，包含 call_id、name、request_id、status、elapsed_ms，仅用于当前连接诊断，不含工具参数/结果；Playground 工具记录最多 200 条，不持久化。执行授权由 Executor 实时复核，变更后的旧工具路由需重连刷新。启用前需在真实 Native Cascade 与 AURA 上验证 Function 事件、混合调用、播放确认及打断。当前测试使用模拟上游和真实 PostgreSQL 授权，不代表实机通过；没有新增数据库迁移。
