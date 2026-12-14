@@ -103,6 +103,12 @@ Only unfinished scope is listed. Stable IDs match the feature table; priority is
 
 P0 = architecture and protocol foundation; P1 = real-time interaction; P2 = client configuration and extensibility.
 
+## Inference operations and high availability (pending deployment validation)
+
+Console supports explicit instance attribution, independent drain, optional Cascade/AURA route pools, least-leased admission, combined HTTP and Native readiness checks, failure ejection/recovery, synthetic generation probes, and durable automatic rolling restart of a single Stage across instances. Database migration 0029 adds rolling jobs. See the [operations guide](docs/CONSOLE.md). Real multi-GPU deployment remains to be validated.
+
+For a coordinated release upgrade, first pause and drain an instance, block direct clients, and pin a trusted image digest in its persisted .env.unified. On the host run `OMNI_CONFIRM_DRAINED=1 sh scripts/stages.sh aura upgrade` (or cascade_judge_9b). It pulls before stopping, recreates Head and native stages together without deleting volumes, checks actual image IDs and new Head readiness, and leaves admission paused. Run a text-and-audio generation probe and manually resume before proceeding to the next instance. Remote automated release rollout is not yet implemented.
+
 ## Platform Roadmap — Admin Console and Control Plane (planned)
 
 > **Status: planned, not implemented.** This roadmap does not imply that `main` currently has OIDC login, API Key authentication, an MCP Registry, or a persistent platform database. It runs alongside the existing native Realtime/Cascade roadmap without replacing the vLLM-Omni engine.

@@ -360,3 +360,8 @@ OD_STAGE_CONTROLS='{"host-a":{"endpoint":"https://control.internal/v1/control","
 
 
 Stage Control 与本地主机维护使用同一个空锁文件，保留 inode；修复旧部署的 0600 锁文件为其他用户可读，避免已移除 CAP_DAC_OVERRIDE 的容器无法以只读方式打开它。仅锁文件放宽读取权限，不改变 token、环境文件或目录的凭据权限。部署目录及锁文件应由可信部署者控制。
+
+
+#### 宿主机受控镜像升级原语（待验证）
+
+固定命令 `OMNI_CONFIRM_DRAINED=1 sh scripts/stages.sh aura upgrade`（也支持 cascade_judge_9b）。管理员须先在 Console 暂停并排空实例、阻断直连入口、确认备用实例仍可承接流量；宿主机命令不会自行访问 Console 或解除门控。部署者先将 .env.unified 中唯一 OMNI_IMAGE= 设置为可信的 `registry/repo@sha256:<64位摘要>`（拒绝可变 tag 和冲突环境覆盖），保存旧部署配置和 release digest 用于人工回退。命令持有宿主机维护锁，校验当前 profile、单副本运行基线；先拉取固定镜像并取得实际 image ID，再停止 Head 与全部 Native Stage，确认旧进程全部停止，保留数据卷，使用 Compose 固定版本整组重建（不构建、不再次 pull），验证新 Head 代际、所有 Native 容器实际 image ID、运行状态及新的 Native 路由就绪状态。任何不确定结果都返回失败，不自动降级或恢复网关接入。运维人员仍须在 Console 执行实际文本+音频探测后手动恢复，再升级下一台。本命令不是远程自动镜像发布。API 级联、跨版本配置兼容及真实 GPU 待验证。若在停止前失败，应恢复原持久部署配置再做其他运维；停止后失败须人工核查，不应混用不同版本 Head/Stage。
