@@ -157,6 +157,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/inference/webhook-deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** History */
+        get: operations["history_api_admin_inference_webhook_deliveries_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/mcp": {
         parameters: {
             query?: never;
@@ -993,6 +1010,15 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** ChannelView */
+        ChannelView: {
+            /** Critical Only */
+            critical_only: boolean;
+            /** Name */
+            name: string;
+            /** Services */
+            services: string[];
+        };
         /** ComputeMemory */
         ComputeMemory: {
             /** Gpu Index */
@@ -1139,6 +1165,36 @@ export interface components {
             model: "cascade-local" | "cascade-api" | "minicpm-o" | "aura";
             /** Version */
             version: number;
+        };
+        /** DeliveryView */
+        DeliveryView: {
+            /** Attempts */
+            attempts: number;
+            /** Channel */
+            channel: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error Code */
+            error_code: string | null;
+            /** Event Id */
+            event_id: number;
+            /** Finished At */
+            finished_at: string | null;
+            /** Id */
+            id: number;
+            /**
+             * Next Attempt
+             * Format: date-time
+             */
+            next_attempt: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "sending" | "sent" | "failed";
         };
         /** Discovery */
         Discovery: {
@@ -2115,6 +2171,13 @@ export interface components {
             /** Error Type */
             type: string;
         };
+        /** WebhookHistory */
+        WebhookHistory: {
+            /** Channels */
+            channels: components["schemas"]["ChannelView"][];
+            /** Deliveries */
+            deliveries: components["schemas"]["DeliveryView"][];
+        };
     };
     responses: never;
     parameters: never;
@@ -2367,6 +2430,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InferenceInventory"];
+                };
+            };
+        };
+    };
+    history_api_admin_inference_webhook_deliveries_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookHistory"];
                 };
             };
         };
