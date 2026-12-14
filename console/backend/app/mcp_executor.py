@@ -118,8 +118,9 @@ async def definitions(engine, cfg, grant):
             result.extend(page)
     # Recheck the entire grant after IO; never advertise a changed mapping.
     current = await asyncio.to_thread(routes, engine, cfg, grant)
-    return sorted([d for d in result if current.get(d["name"]) == allowed[d["name"]]],
-                  key=lambda d: d["name"])
+    specs = sorted([d for d in result if current.get(d["name"]) == allowed[d["name"]]],
+                   key=lambda d: d["name"])
+    return specs, {d["name"]: allowed[d["name"]] for d in specs}
 
 
 def error_output(code):
