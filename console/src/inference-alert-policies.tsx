@@ -7,8 +7,8 @@ import type {Schema} from './api-contract'
 
 export type Policy=Schema['AlertPolicy']
 const endpoint='/api/admin/inference/alert-policies'
-export function useAlertPolicies(userId:number){
-  return useQuery({queryKey:['alert-policies',userId],queryFn:()=>request<Policy[]>(endpoint),refetchInterval:30000})
+export function useAlertPolicies(userId:number,enabled:boolean){
+  return useQuery({queryKey:['alert-policies',userId],queryFn:()=>request<Policy[]>(endpoint),refetchInterval:30000,enabled})
 }
 const fields=[
   {key:'gpu_percent',label:'GPU 显存水位（%）',min:1,max:100,value:95},
