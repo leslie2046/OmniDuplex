@@ -177,7 +177,7 @@ try {
   expect(local.configured).toBe(true)
   expect(local.gateway_supported).toBe(true)
   expect(local.bound_apps).toBe(2)
-  expect(inventory.services.find(s=>s.id==='cascade-api').health).toBe('unsupported')
+  expect(inventory.services.find(s=>s.id==='cascade-api').health).toBe('unconfigured')
   expect(JSON.stringify(inventory)).not.toContain('ws://')
   await admin.goto(origin+'/#services')
   await expect(admin.getByRole('heading',{name:'推理服务',exact:true})).toBeVisible()

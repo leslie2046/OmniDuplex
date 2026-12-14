@@ -6,16 +6,16 @@ import type { components } from './api'
 import { Call, type Line, type ToolRecord } from './call'
 import { useAppDefaults } from './session-defaults'
 import { ResponseDetails, type ResponseTrace } from './performance'
-import { appModes, isRealtimeModel, type RealtimeModel } from './app-modes'
+import { appModes, isRealtimeModel, canConnectApp, type RealtimeModel } from './app-modes'
 import wave from '../.generated/wave.svg?raw'
 import './playground.css'
 
-type App=components['schemas']['AppView']
+type App=components['schemas']['AppView'] & {provider_model_id?:string|null}
 type RealtimeApp=App&{model:RealtimeModel}
 
 export default function Playground({session,appId}:{session:Session,appId?:string}) {
   const list=useQuery({queryKey:['apps',session.user.id],queryFn:()=>request<App[]>('/api/me/apps')})
-  const apps=list.data?.filter((a):a is RealtimeApp=>a.enabled&&isRealtimeModel(a.model))??[]
+  const apps=list.data?.filter((a):a is RealtimeApp=>a.enabled&&isRealtimeModel(a.model)&&canConnectApp(a))??[]
   const current=appId?apps.find(a=>a.id===appId):apps[0]
   return <>
     {list.isPending?<Spin/>:list.error?<Alert type="error" message="无法读取应用"

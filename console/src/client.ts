@@ -46,6 +46,7 @@ export async function request<T>(url: string, csrf?: string, change?: object, me
       settings_stale:'系统设置已被其他管理员修改，请刷新后重试。',
       app_stale:'应用已变更，请关闭并刷新后重试。',
       app_disabled:'应用已停用，请先启用。',
+      api_model_unavailable:'API 级联模型未绑定、已停用或无可用实例，请检查模型配置。',
       aura_unavailable:'AURA 2 上游尚未配置，请联系管理员。',
       key_inactive:'密钥已失效，请刷新列表。',
       invalid_expiry:'到期时间必须晚于当前时间。',

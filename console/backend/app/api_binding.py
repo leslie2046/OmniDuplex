@@ -23,13 +23,17 @@ class Binding:
 
 
 def available(db, cfg, model_id=None):
+    routes = {(r.connection_ref, r.model_id): r for r in cfg.cascade_api_routes.values()}
+    if not routes:
+        return
     query = (select(ProviderModel, ModelProvider)
              .join(ModelProvider, ModelProvider.id == ProviderModel.provider_id)
              .where(ModelProvider.issuer == cfg.oidc_issuer, ModelProvider.enabled,
-                    ProviderModel.enabled, ProviderModel.kind == "llm"))
+                    ProviderModel.enabled, ProviderModel.kind == "llm",
+                    ModelProvider.connection_ref.in_({r[0] for r in routes}),
+                    ProviderModel.model_id.in_({r[1] for r in routes})))
     if model_id is not None:
         query = query.where(ProviderModel.id == model_id)
-    routes = {(r.connection_ref, r.model_id): r for r in cfg.cascade_api_routes.values()}
     for m, p in db.execute(query.order_by(ModelProvider.name, ProviderModel.alias, ProviderModel.id)):
         slot = cfg.provider_connections.get(p.connection_ref or "")
         route = routes.get((p.connection_ref, m.model_id))

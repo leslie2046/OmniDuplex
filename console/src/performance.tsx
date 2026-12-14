@@ -7,7 +7,7 @@ import './performance.css'
 type Stage=Record<string,number|boolean>
 export type ResponseTrace={id:string;input_ref:string|null;origin:string|null;started_at:string;ended_at:string;status:string;
   ttft_ms:number|null;ttfa_ms:number|null;endpoint_to_audio_ms:number|null;input_tokens:number|null;output_tokens:number|null;token_source:string|null;stages:Record<string,Stage>}
-type TracePage={model:string|null;trace_enabled:boolean;ready_at:string|null;total:number;items:ResponseTrace[]}
+type TracePage={model:string|null;llm_model?:string|null;trace_enabled:boolean;ready_at:string|null;total:number;items:ResponseTrace[]}
 const status:Record<string,string>={completed:'已完成',cancelled:'已取消',failed:'失败',incomplete:'未完整记录'}
 export const ms=(n:number|null|undefined)=>n==null?'—':Math.round(n)+' ms'
 const valid=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v)&&v>=0
@@ -63,7 +63,7 @@ export function SessionPerformance({sessionId}:{sessionId:string}){
   const query=useQuery({queryKey:['session-performance',sessionId,page],queryFn:()=>request<TracePage>('/api/me/sessions/'+sessionId+'/responses?page='+page),refetchInterval:15000})
   return <section className="perfSection"><div className="title"><h3>响应性能</h3><Button type="link" onClick={()=>query.refetch()}>刷新</Button></div>
     {query.isPending?<Spin/>:query.error?<Alert type="error" message="无法读取性能记录"/>:query.data&&<>
-      <small>{query.data.model||'历史模式未记录'} · {query.data.ready_at?'已收到会话就绪事件':'未记录就绪事件'}</small>
+      <small>{query.data.model||'历史模式未记录'}{query.data.llm_model?' · 绑定模型 '+query.data.llm_model:''} · {query.data.ready_at?'已收到会话就绪事件':'未记录就绪事件'}</small>
       {!query.data.items.length?<Empty description={query.data.trace_enabled?'暂无已结束响应记录':'此历史连接未启用性能采集'}/>:query.data.items.map(r=><ResponseDetails key={r.id} row={r} model={query.data.model}/>)}
       <Pagination simple current={page} total={query.data.total} pageSize={10} hideOnSinglePage showSizeChanger={false} onChange={setPage}/>
       <small>仅保存实际观测的数值与不可逆关联标识。不含对话正文、音频、凭证或工具参数。</small>

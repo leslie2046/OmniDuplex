@@ -48,7 +48,7 @@ function DefaultsEditor({value,session,appId,saved,setSaved,reload}:{value:Defau
   const [allow,setAllow]=useState(value.defaults.allow_override)
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
-  const applicable=numeric.filter(n=>value.model!=='aura'||!['presence_penalty','repetition_penalty'].includes(n.key))
+  const applicable=numeric.filter(n=>(value.model!=='aura'||!['presence_penalty','repetition_penalty'].includes(n.key))&&(value.model!=='cascade-api'||!['top_k','min_p','repetition_penalty'].includes(n.key)))
   const dirty=allow!==value.defaults.allow_override||allKeys.some(k=>draft[k]!==initial()[k])
   function change(key:string,v:string){setDraft(d=>({...d,[key]:v}));setSaved(false);setError('')}
   function restore(){setDraft(initial());setAllow(value.defaults.allow_override);setSaved(false);setError('')}
@@ -91,6 +91,7 @@ function DefaultsEditor({value,session,appId,saved,setSaved,reload}:{value:Defau
         <label>合成语言<Input value={draft.tts_language} maxLength={128} disabled={busy} placeholder="使用服务默认语言" onChange={e=>change('tts_language',e.target.value)}/></label>
       </div><label>语音合成提示词<Input.TextArea rows={3} maxLength={1000} value={draft.tts_instruct} disabled={busy}
         placeholder="使用服务默认值" onChange={e=>change('tts_instruct',e.target.value)}/></label>
+      {value.model==='cascade-api'&&<small>API 级联的 Top K、Min P、Repetition Penalty 不由通用远端协议转发。</small>}
       {value.model==='aura'&&<small>AURA 的 Presence Penalty 与 Repetition Penalty 由原生服务固定。</small>}
       </details>
       <label className="defaultsCheck"><input type="checkbox" checked={allow} disabled={busy} onChange={e=>{setAllow(e.target.checked);setSaved(false)}}/>允许客户端覆盖这些默认值</label>

@@ -39,7 +39,7 @@ class AppInput(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     description: str = Field(default="", max_length=256)
     model: Literal["cascade-local", "cascade-api", "minicpm-o", "aura"]
-    provider_model_id: str | None = Field(default=None, max_length=36)
+    provider_model_id: str | None = Field(default=None, min_length=1, max_length=36)
 
 
 class AppEdit(AppInput):
