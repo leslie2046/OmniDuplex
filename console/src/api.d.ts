@@ -856,6 +856,17 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** ComputeMemory */
+        ComputeMemory: {
+            /** Gpu Index */
+            gpu_index: number;
+            /** Known Memory Mib */
+            known_memory_mib: number;
+            /** Processes */
+            processes: number;
+            /** Unknown Processes */
+            unknown_processes: number;
+        };
         /** ConnectionSlot */
         ConnectionSlot: {
             /** Base Url */
@@ -1855,6 +1866,7 @@ export interface components {
              * Format: date-time
              */
             sampled_at: string;
+            stage_memory?: components["schemas"]["StageMemory"] | null;
             /** Stages */
             stages: components["schemas"]["Stage"][];
             /**
@@ -1872,6 +1884,31 @@ export interface components {
              * @enum {string}
              */
             service: "head" | "asr" | "judge" | "llm" | "llm-api" | "talker" | "code2wav";
+        };
+        /** StageComputeMemory */
+        StageComputeMemory: {
+            /** Gpu Index */
+            gpu_index: number;
+            /** Known Memory Mib */
+            known_memory_mib: number;
+            /** Processes */
+            processes: number;
+            /**
+             * Service
+             * @enum {string}
+             */
+            service: "head" | "asr" | "judge" | "llm" | "llm-api" | "talker" | "code2wav";
+            /** Unknown Processes */
+            unknown_processes: number;
+        };
+        /** StageMemory */
+        StageMemory: {
+            /** Sampled At */
+            sampled_at: number;
+            /** Stages */
+            stages: components["schemas"]["StageComputeMemory"][];
+            /** Unattributed */
+            unattributed: components["schemas"]["ComputeMemory"][];
         };
         /** TicketRequest */
         TicketRequest: {

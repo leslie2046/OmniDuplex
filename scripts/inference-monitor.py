@@ -16,6 +16,7 @@ import re
 import secrets
 import subprocess
 import threading
+import time
 
 PROFILES = {
     "cascade_judge_9b": ("head", "asr", "judge", "llm", "talker", "code2wav"),
@@ -165,7 +166,93 @@ def sample_readiness(profile, stages, runner=run):
         return None
 
 
-def collect(project, profile, runner=run, *, readiness=False):
+def process_identity(pid):
+    # /proc starttime (kernel ticks) protects against PID reuse between samples.
+    raw = Path(f"/proc/{pid}/stat").read_text()
+    return int(raw[raw.rindex(")") + 2:].split()[19])
+
+
+def sample_stage_memory(stages, gpus, runner=run, identity=process_identity):
+    """Attribute only observed NVIDIA compute allocations, never infer residuals.
+
+    Double-check process identity and Docker membership across the GPU query.
+    Any ambiguous or inaccessible membership invalidates the optional sample.
+    """
+    started = time.monotonic()
+    stamp = datetime.now(timezone.utc).timestamp()
+    devices = {g["device_ref"]: g["index"] for g in gpus if g.get("device_ref")}
+    if not devices or len(devices) != len(gpus):
+        return None
+    containers = [(s["service"], r["id"]) for s in stages for r in s["replicas"]
+                  if r["state"] == "running"]
+    if len(containers) > 16:
+        return None
+
+    def inventory():
+        owners = {}
+        for service, cid in containers:
+            if time.monotonic() - started > 10 or not re.fullmatch(r"[0-9a-f]{12}", cid):
+                raise ValueError("Invalid or slow container inventory")
+            lines = runner([*DOCKER, "top", cid, "-eo", "pid"]).splitlines()
+            if not lines or lines[0].strip() != "PID" or len(lines) > 4097:
+                raise ValueError("Invalid PID inventory")
+            for line in lines[1:]:
+                pid = int(line.strip())
+                if pid <= 0 or pid in owners:
+                    raise ValueError("Ambiguous process membership")
+                owners[pid] = (service, cid, identity(pid))
+        return owners
+
+    try:
+        before = inventory()
+        raw = runner(["nvidia-smi", "--query-compute-apps=gpu_uuid,pid,used_gpu_memory",
+                      "--format=csv,noheader,nounits"])
+        observed = {}
+        for fields in csv.reader(raw.splitlines(), skipinitialspace=True):
+            if len(fields) != 3 or len(observed) >= 4096:
+                raise ValueError("Invalid compute inventory")
+            uuid, pid, used = fields
+            uuid = uuid.strip().lower()
+            ref = hashlib.sha256(("omniduplex-gpu-v1:" + uuid).encode()).hexdigest()
+            pid = int(pid)
+            if ref not in devices or pid <= 0 or (ref, pid) in observed:
+                raise ValueError("Unknown GPU or duplicate process")
+            observed[ref, pid] = number(used, 0, 16777216)
+        after = inventory()
+        if time.monotonic() - started > 15:
+            return None
+        totals = {}
+        unattributed = {}
+        for (ref, pid), used in observed.items():
+            owner = before.get(pid)
+            # A changed process or membership must not be assigned to a Stage.
+            if owner is None or owner != after.get(pid):
+                key = ref
+                group = unattributed
+            else:
+                key = (owner[0], ref)
+                group = totals
+            item = group.setdefault(key, [0, 0, 0])
+            item[0] += 1
+            if used is None:
+                item[2] += 1
+            else:
+                item[1] += used
+        def row(ref, values):
+            count, known, unknown = values
+            return {"gpu_index": devices[ref], "processes": count,
+                    "known_memory_mib": known, "unknown_processes": unknown}
+        if len(totals) > 256:
+            return None
+        return {"sampled_at": stamp,
+                "stages": [{"service": service, **row(ref, values)}
+                           for (service, ref), values in sorted(totals.items())],
+                "unattributed": [row(ref, values) for ref, values in sorted(unattributed.items())]}
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, IndexError, OverflowError):
+        return None
+
+
+def collect(project, profile, runner=run, *, readiness=False, stage_memory=False):
     sampled_at = datetime.now(timezone.utc).isoformat()
     docker_status, stages = sample_stages(project, profile, runner)
     gpu_status, gpus = sample_gpus(runner)
@@ -175,19 +262,24 @@ def collect(project, profile, runner=run, *, readiness=False):
         observed = sample_readiness(profile, stages, runner)
         if observed is not None:
             result["native_readiness"] = observed
+    if stage_memory and docker_status == "ok" and gpu_status == "ok":
+        memory = sample_stage_memory(stages, gpus, runner)
+        if memory is not None:
+            result["stage_memory"] = memory
     return result
 
 
 class Sampler:
-    def __init__(self, project, profile, interval, readiness=False):
+    def __init__(self, project, profile, interval, readiness=False, stage_memory=False):
         self.project, self.profile, self.interval = project, profile, interval
         self.readiness = readiness
+        self.stage_memory = stage_memory
         self.payload = None
         self.stop = threading.Event()
 
     def loop(self):
         while not self.stop.is_set():
-            self.payload = json.dumps(collect(self.project, self.profile, readiness=self.readiness),
+            self.payload = json.dumps(collect(self.project, self.profile, readiness=self.readiness, stage_memory=self.stage_memory),
                                       allow_nan=False, separators=(",", ":")).encode()
             self.stop.wait(self.interval)
 
@@ -235,6 +327,7 @@ def main():
     parser.add_argument("--interval", type=int, default=15)
     parser.add_argument("--token-file", type=Path)
     parser.add_argument("--native-readiness", action="store_true", help="Read the selected Head internal membership endpoint")
+    parser.add_argument("--stage-memory", action="store_true", help="Attribute NVIDIA compute memory to selected Stage containers")
     parser.add_argument("--once", action="store_true", help="Print a local snapshot and exit")
     args = parser.parse_args()
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", args.project):
@@ -242,14 +335,14 @@ def main():
     if not 5 <= args.interval <= 60 or not 1 <= args.port <= 65535:
         parser.error("Invalid interval or port")
     if args.once:
-        print(json.dumps(collect(args.project, args.profile, readiness=args.native_readiness), indent=2, ensure_ascii=False))
+        print(json.dumps(collect(args.project, args.profile, readiness=args.native_readiness, stage_memory=args.stage_memory), indent=2, ensure_ascii=False))
         return
     if not args.token_file or args.token_file.stat().st_mode & 0o077:
         parser.error("A private --token-file (mode 0600 or 0400) is required")
     token = args.token_file.read_text().strip()
     if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", token):
         parser.error("Use a random ASCII token of 32-128 characters")
-    sampler = Sampler(args.project, args.profile, args.interval, args.native_readiness)
+    sampler = Sampler(args.project, args.profile, args.interval, args.native_readiness, args.stage_memory)
     with HTTPServer((args.bind, args.port), handler_for(sampler, token)) as server:
         thread = threading.Thread(target=sampler.loop, daemon=True)
         thread.start()
@@ -259,7 +352,7 @@ def main():
             pass
         finally:
             sampler.stop.set()
-            thread.join(timeout=17)
+            thread.join(timeout=35)
 
 
 if __name__ == "__main__":
