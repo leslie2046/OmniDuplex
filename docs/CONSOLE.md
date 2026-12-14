@@ -134,7 +134,7 @@ python3 scripts/inference-monitor.py --profile cascade_judge_api \
   --token-file "$HOME/.config/omniduplex/monitor.token"
 ```
 
-默认 127.0.0.1:8187。实际部署使用 systemd 等进程管理器（ExecStart 使用 Python 及脚本绝对路径、固定 profile 和私有 token 文件绝对路径）。跨主机通过受控 HTTPS 反代暴露唯一 GET /v1/monitor/snapshot，限制来源为 Console API 主机并转发 Authorization。默认不监听公网；不要将 Docker socket、采集器或明文 token 暴露给公网。仅受信任加密私网内才可显式设置 allow_http=true。不同主机需时钟同步。
+默认 127.0.0.1:8187。推荐使用独立容器化部署（见下文），直接运行 Python 仅用于本地诊断。跨主机通过受控 HTTPS 反代暴露唯一 GET /v1/monitor/snapshot，限制来源为 Console API 主机并转发 Authorization。默认不监听公网；不要将 Docker socket、采集器或明文 token 暴露给公网。仅受信任加密私网内才可显式设置 allow_http=true。不同主机需时钟同步。
 
 Console 私有 .env.console 中加入与采集器一致的 token：
 
@@ -206,3 +206,20 @@ Console API 在 lifespan 启动后台采集，每约 60 秒读取已有 OD_INFER
 默认启用（只有配置采集器才有采样）；可在 .env.console 设置 OD_GPU_HISTORY_ENABLED=false 并重建 API 容器，关闭新采集、保留已有历史到七天自然过期。清理仍运行。未配置、采集不可用、旧脚本、无有效观测均不会产生虚假数据。历史查询不访问采集器。
 
 管理员可在推理服务详情的每个监控实例展开 GPU 历史趋势，即使该实例当前不可达仍可读取 PostgreSQL。支持最近 1/6/24 小时（分钟原始快照）及 7 天（每五分钟最后一条真实样本，不是均值/峰值）；返回设备选项、四类指标、实际采样时间与最新值/样本范围。查询接口 GET /api/admin/inference/gpu-history?monitor_id=host-a&hours=6&device_ref=...，仅当前身份域管理员及部署中已配置的监控实例，选项优先显示范围内最近存储的 GPU 快照，并补充近期历史设备（最多查询 128 个不同设备引用）；同名同 index 设备显示引用前缀，显式选择更早的设备仍可查询其历史。图表横轴显示浏览器本地时间；没有配置的实例不对外暴露旧数据。图表不跨缺失采样桶或 N/A 连线。即时监控与历史值明确区分。这里是主机级物理 GPU 数据，不代表单 Stage 显存归属或模型就绪状态。实际 L20/A100/H100 与长时间负载/容量需部署验证。
+
+
+### 独立 Monitor 容器部署（待验证）
+
+在推理主机执行：
+
+```sh
+sh scripts/monitor.sh init
+sh scripts/monitor.sh build
+sh scripts/monitor.sh start aura
+sh scripts/monitor.sh ps
+sh scripts/monitor.sh token
+```
+
+支持 aura、cascade_judge_9b、cascade_judge_api。长期配置写入 .env.monitor（MONITOR_PROFILE、MONITOR_PROJECT、MONITOR_BIND、MONITOR_PORT、MONITOR_INTERVAL）；start 的 profile 参数仅覆盖当次 Compose 调用，升级时保留一致的 profile。镜像可通过 build/push/pull 分发，默认 omniduplex-monitor:local（与 Console 相同默认私有仓库前缀，可调整 MONITOR_IMAGE_PREFIX 和 MONITOR_TAG）。需要 Docker Compose 支持 gpus 字段（2.30+）及 NVIDIA Container Toolkit。容器使用 host PID namespace 使 GPU PID 与 Docker top 对齐，仅请求 NVIDIA utility 能力、不加载模型。启用只读根文件系统、禁用提权、删除 capabilities、独立 token volume。token 命令仅用于管理员私下复制到 OD_INFERENCE_MONITORS，不写日志，不共享到 Console 容器。
+
+默认只发布宿主机 127.0.0.1:8187，跨服务器/容器访问经受控 HTTPS 反代；不要直接公开明文 HTTP。Docker socket 即使 :ro 也有宿主机等价权限，现有固定采样命令需要 ps/inspect/top/exec；此版本未部署 Docker API 授权代理，不能把采集器视为宿主机权限隔离边界。只允许可信运维者构建/部署镜像，HTTP API 不暴露控制接口。可通过 MONITOR_NATIVE_READINESS=0 或 MONITOR_STAGE_MEMORY=0 关闭对应采样；如宿主 /proc 权限不允许读取，Stage 显存归属缺失而非推断。restart: unless-stopped；healthcheck 检查真实快照新鲜度（不代表全部指标可用）。Docker 不会仅因 unhealthy 自动重启。stop/restart/down 只操作 Monitor 项目，down 保留 token volume，升级无需重启模型。没有 systemd 或宿主机 Python 依赖。
