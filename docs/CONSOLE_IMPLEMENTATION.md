@@ -69,7 +69,7 @@ Playground 也支持独立的文本对话。文本模式复用同一票据接口
 
 ## 模型供应商目录（待验证）
 
-迁移 0005 新增 `model_providers` 和 `provider_models`，升级前备份 PostgreSQL。降级至 0004 会删除目录，不影响原有应用、密钥、会话。管理员按当前 OIDC issuer 管理供应商与 LLM/ASR 模型，支持增删改查、启停、版本检查、搜索、分页、目录发现与批量导入。写操作使用现有 CSRF 与审计机制。
+迁移 0006 新增 `model_providers` 和 `provider_models`，升级前备份 PostgreSQL。降级至 0005 会删除目录，不影响原有应用、密钥、会话。管理员按当前 OIDC issuer 管理供应商与 LLM/ASR 模型，支持增删改查、启停、版本检查、搜索、分页、目录发现与批量导入。写操作使用现有 CSRF 与审计机制。
 
 凭据由部署者配置在 API 容器环境中，数据库只保存连接引用及 URL，不保存密钥。例如在私有 Compose 环境文件中配置：
 
@@ -80,3 +80,17 @@ OD_PROVIDER_CONNECTIONS='{"internal":{"base_url":"http://router:8099/v1","api_ke
 实际外部凭据使用私有环境文件并限制其权限，不提交仓库。Console 选择服务端连接；地址必须与该连接完全匹配。未绑定的供应商允许登记元数据，但禁止发起网络请求。目录发现只对已启用且已绑定的供应商执行固定服务端地址的 GET /models，不跟随重定向、不使用代理、限制响应大小与模型数量，不返回上游错误正文或凭据。模型类型由管理员确认，发现成功不代表推理能力测试通过。
 
 接口前缀 `/api/admin/providers`，支持供应商 CRUD、`/{provider_id}/models` 模型 CRUD、`/{provider_id}/discover` 和 `/{provider_id}/import`。API LLM Worker 当前仍按启动环境读取单一模型配置，应用绑定与按会话路由尚未接入；目录启停不会改变现有 Worker 运行状态。独立模型凭据、推理能力验证、余额及引用统计待实现。OpenAPI TypeScript 类型生成及真实视觉验收仍待完成。
+
+## MCP 共享目录与应用授权（待验证）
+
+迁移顺序修正为 AURA 0005 → 供应商 0006 → MCP 0007，消除上一批重复 revision 0005。升级前备份 PostgreSQL；若已手工处理过重复迁移，应先核对实际表结构与版本，不要盲目 stamp。
+
+管理员注册 MCP 服务、发现 Streamable HTTP 工具、维护白名单及启停；普通用户只能为本人应用保存工具选择。新工具默认不开放，新应用默认未授权。停用服务保留选择，取消白名单或删除工具清除关联授权。每个应用最多选择 32 个工具。应用授权更新增加配置版本，沿用当前网关的旧连接断开机制。
+
+服务端配置示例（私有环境文件）：
+
+```dotenv
+OD_MCP_CONNECTIONS='{"internal":{"endpoint":"http://mcp:8080/mcp","authorization":""}}'
+```
+
+仅管理员可看到连接引用，不返回 endpoint 或 authorization。发现请求只访问部署配置的固定地址，支持 JSON/SSE 响应，限制总时长、响应体与页数。未绑定运行时 MCP Executor，不向网关注入工具、不开放 tools/call，不宣称实际 API Key 执行权限已生效。已有原生推理服务的直接 MCP 能力不受此目录控制。后续需要实现运行时权限复核、工具执行与记录、密钥详情继承展示。新增授权生命周期、隔离和协议模拟测试，待 CI 和真实截图验证。

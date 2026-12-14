@@ -122,10 +122,10 @@ test('文本调试不申请麦克风，支持多轮、流式回复和断线重�
 
 test('不可用应用和票据拒绝',async({page})=>{
   await page.goto('/#playground/other')
-  await expect(page.getByText('开始通话')).toBeDisabled()
+  await expect(page.getByRole('button',{name:'开始通话',exact:true})).toBeDisabled()
   await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:403,json:{}}))
   await page.goto('/#playground')
-  await page.getByText('开始通话').click()
+  await page.getByRole('button',{name:'开始通话',exact:true}).click()
   await expect(page.getByRole('alert')).toContainText('无法获取通话票据')
 })
 
@@ -144,7 +144,7 @@ test('取消等待授权的通话会释放迟到的麦克风',async({page})=>{
     }
   })
   await page.goto('/#playground')
-  await page.getByText('开始通话').click()
+  await page.getByRole('button',{name:'开始通话',exact:true}).click()
   await expect(page).toHaveTitle('permission')
   await page.getByText('取消连接').click()
   await page.evaluate(()=>window.dispatchEvent(new Event('grant')))
@@ -153,7 +153,7 @@ test('取消等待授权的通话会释放迟到的麦克风',async({page})=>{
 
 test('双主题和窄屏布局',async({page})=>{
   await page.goto('/#playground')
-  await expect(page.getByText('开始通话')).toBeEnabled()
+  await expect(page.getByRole('button',{name:'开始通话',exact:true})).toBeEnabled()
   for(const width of [1440,900,899,390]) {
     await page.setViewportSize({width,height:width===390?844:920})
     for(let i=0;i<2;i++) {
@@ -216,15 +216,14 @@ test('创建 AURA 应用并在线使用文本和语音',async({page})=>{
   })
   await page.setViewportSize({width:390,height:844})
   await page.goto('/#apps')
-  await page.getByRole('button',{name:'创建应用'}).click()
-  const dialog=page.getByRole('dialog',{name:'创建应用'})
-  await dialog.getByRole('textbox',{name:'应用名称'}).fill(aura.name)
-  await dialog.getByText('本地级联',{exact:true}).click()
+  await page.getByRole('link',{name:'创建应用',exact:true}).click()
+  await page.getByLabel('应用名称').fill(aura.name)
+  await page.getByLabel('推理模式').click()
   await page.getByText('AURA 2',{exact:true}).filter({visible:true}).click()
-  await dialog.getByRole('button',{name:'创建应用'}).click()
+  await page.getByRole('button',{name:/创\s*建\s*应\s*用/}).click()
   await expect(page.getByLabel('Python 接入示例')).toContainText('model=aura')
   await page.getByRole('link',{name:'在线调试'}).click()
-  await expect(page.getByText('AURA 2 · aura')).toBeVisible()
+  await expect(page.getByText(/AURA 2\s*·\s*aura/)).toBeVisible()
   await page.getByRole('button',{name:'文本对话',exact:true}).click()
   const input=page.getByLabel('文本消息')
   await input.fill('你好 AURA')
