@@ -326,3 +326,10 @@ OD_STAGE_CONTROLS='{"host-a":{"endpoint":"https://control.internal/v1/control","
 #### 维护与 Stage 重启联动（待验证）
 
 推理服务详情新增服务维护面板，显示正常接入、会话排空中、网关已排空，5秒刷新有效租约；管理员确认进入维护或恢复接入。Stage 重启在未排空时禁用，后端在共享 access 锁内再次校验服务暂停且有效租约归零，写入任务后保持准入关闭。同一服务未解决任务（submitting、running、unknown、restart_returned）阻止新重启及恢复接入；配置中已消失的实例的未解决任务保守阻止恢复。Agent service_routable 仅代表服务级注册观测，管理员仍需验证实际推理后手动恢复；rejected 表示未执行，允许恢复。旧任务不自动重发；未解决任务无自动强制解除，本阶段需继续查询并人工核查，后续增加受审计的恢复机制。无新增迁移或 HTTP schema 变更。直连 Native、其他网关及本地维护命令不受 Console 准入约束。部署需同步升级 Console API/Web，真实 GPU 和完整 CI 待验证。
+
+
+#### 运维异常恢复与路由归属（待验证）
+
+新增 POST /api/admin/inference/stage-operations/{operation_id}/resolve，管理员和 CSRF 校验，提交 confirm=true、expected_updated_at（当前任务更新时间）、reason（agent_stopped_and_host_verified 或 operation_finished_and_host_verified）。仅允许未确认结果的任务、至少25分钟无状态变化、服务暂停且网关有效租约归零。操作前必须确认远端 Agent 已停止执行且无残留 Docker 命令，人工检查宿主机和实际推理；时间限制不是远端任务结束的证明。解除状态 manually_resolved 不代表 readiness_verified，不发送新命令、不自动恢复接入；审计保存操作者、原状态、任务与固定原因。原任务的晚到状态不能覆盖人工终态。配置移除的实例要求所有服务暂停且排空。Console 历史提供人工解除确认入口，移除实例的历史可通过管理员 API 查询并解除。恢复接入仍由管理员明确执行。
+
+迁移 0025 增加 realtime_sessions.route_ref，实际授权时记录选中 WebSocket 上游地址的 SHA256 标识，不记录地址明文，不回填旧会话。OD_INFERENCE_MONITORS 可选 gateway_upstream，必须与当前服务部署配置的实际上游地址精确匹配且唯一；不根据主机名、IP 或 GPU 推断。该关联仅代表网关路由端点，反向代理后的物理主机不一定唯一。历史旧版本租约无归属，仍依赖服务级排空。当前仅提供内部归属统计基础，未改变实际路由选择或服务级重启约束，未实现实例级独立准入、负载均衡、故障摘除或实际推理探测。升级需迁移数据库并更新所有 Console API 实例，原生模型无需重启。实际 Docker/GPU 与视觉验收待验证。
