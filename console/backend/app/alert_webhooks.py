@@ -1,5 +1,7 @@
 """Deployment-owned HTTPS webhook outbox. No network inside DB transactions."""
 import asyncio
+import base64
+import time
 from datetime import datetime, timedelta
 import hashlib
 import hmac
@@ -24,7 +26,8 @@ LEASE_SECONDS = 60
 
 
 def target_ref(channel):
-    return digest(channel.endpoint.get_secret_value())
+    endpoint=channel.endpoint.get_secret_value()
+    return digest(endpoint if channel.format=='generic' else channel.format+'\n'+endpoint)
 
 
 def enqueue(db, cfg, issuer, events, stamp):
@@ -82,21 +85,72 @@ def claim(engine,cfg):
         return row.id,row.lease_token,row.payload,channel
 
 
-async def deliver(client,delivery_id,payload,channel):
-    body=json.dumps(payload,ensure_ascii=False,sort_keys=True,separators=(",",":")).encode()
-    import time
-    timestamp=str(int(time.time()))
-    key=channel.signing_secret.get_secret_value().encode()
-    signature=hmac.new(key,timestamp.encode()+b"."+body,hashlib.sha256).hexdigest()
+def prepare_request(delivery_id,payload,channel,seconds):
+    url=httpx.URL(channel.endpoint.get_secret_value())
+    secret=channel.signing_secret.get_secret_value()
+    timestamp=str(int(seconds))
+    headers={"Content-Type":"application/json","Idempotency-Key":"omniduplex-alert-"+str(delivery_id)}
+    if channel.format=="generic":
+        data=payload
+    else:
+        state={"firing":"触发","resolved":"恢复"}.get(payload["transition"],"状态变更")
+        message="\n".join([
+            "OmniDuplex 告警 · "+state,
+            "服务: "+payload["service"],
+            "对象: "+payload["subject"],
+            "规则: "+payload["rule"],
+            "级别: "+payload["severity"],
+            "时间: "+payload["created_at"],
+            "事件: "+payload["event_id"],
+        ])
+        if channel.format=="feishu":
+            signature=base64.b64encode(hmac.new((timestamp+"\n"+secret).encode(),b"",hashlib.sha256).digest()).decode()
+            data={"msg_type":"text","content":{"text":message},"timestamp":timestamp,"sign":signature}
+        else:
+            data={"msgtype":"text","text":{"content":message}}
+            if channel.format=="dingtalk":
+                millis=str(int(seconds*1000))
+                signature=base64.b64encode(hmac.new(secret.encode(),(millis+"\n"+secret).encode(),hashlib.sha256).digest()).decode()
+                url=url.copy_merge_params({"timestamp":millis,"sign":signature})
+    body=json.dumps(data,ensure_ascii=False,sort_keys=True,separators=(",",":")).encode()
+    if channel.format=="generic":
+        signature=hmac.new(secret.encode(),timestamp.encode()+b"."+body,hashlib.sha256).hexdigest()
+        headers.update({"X-OmniDuplex-Timestamp":timestamp,"X-OmniDuplex-Signature":"sha256="+signature})
+    return url,body,headers
+
+
+async def robot_result(response,format):
+    # Never log, persist or return response text or credentials. Bound decoded body.
+    raw=bytearray()
+    async for chunk in response.aiter_bytes(chunk_size=4096):
+        raw.extend(chunk)
+        if len(raw)>16384:
+            return "robot_response_invalid",True
     try:
+        data=json.loads(raw)
+        if not isinstance(data,dict):
+            raise ValueError("Unexpected robot response")
+        code=data.get("code",data.get("StatusCode")) if format=="feishu" else data.get("errcode")
+        if type(code) is not int:
+            raise ValueError("Missing robot result")
+    except (ValueError,UnicodeError):
+        return "robot_response_invalid",True
+    if code==0:
+        return None,False
+    retryable=code in ({"wecom":{-1,45009},"dingtalk":{130101,130102,130103},"feishu":{11232}}[format])
+    return "robot_rate_or_busy" if retryable else "robot_rejected",retryable
+
+
+async def deliver(client,delivery_id,payload,channel):
+    try:
+        url,body,headers=prepare_request(delivery_id,payload,channel,time.time())
         async with asyncio.timeout(10):
-            async with client.stream("POST",channel.endpoint.get_secret_value(),content=body,headers={
-                "Content-Type":"application/json","X-OmniDuplex-Timestamp":timestamp,
-                "X-OmniDuplex-Signature":"sha256="+signature,
-                "Idempotency-Key":"omniduplex-alert-"+str(delivery_id)}) as response:
+            async with client.stream("POST",url,content=body,headers=headers) as response:
                 status=response.status_code
                 if 200<=status<300:
-                    return None,False
+                    if channel.format=="generic":
+                        return None,False
+                    return await robot_result(response,channel.format)
                 return "http_"+str(status),status in (408,425,429) or status>=500
     except (httpx.HTTPError,TimeoutError,ValueError):
         return "transport_error",True
@@ -148,6 +202,7 @@ class ChannelView(BaseModel):
     name: str
     services: list[str]
     critical_only: bool
+    format: Literal['generic','wecom','dingtalk','feishu']
 
 
 class DeliveryView(BaseModel):
@@ -176,6 +231,6 @@ def webhook_router(cfg,database,admin):
         rows=db.scalars(select(Delivery).where(Delivery.issuer_ref==digest(actor.issuer))
             .order_by(Delivery.id.desc()).limit(100)).all()
         return WebhookHistory(channels=[ChannelView(name=name,services=channel.services,
-            critical_only=channel.critical_only) for name,channel in sorted(cfg.alert_webhooks.items())],
+            critical_only=channel.critical_only,format=channel.format) for name,channel in sorted(cfg.alert_webhooks.items())],
             deliveries=[DeliveryView.model_validate(row) for row in rows])
     return api
