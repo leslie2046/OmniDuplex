@@ -34,18 +34,20 @@ print('Console proxy, API and database ready.')
 def initialize():
     template = (ROOT / ".env.console.example").read_text(encoding="utf-8")
     content = template.replace("POSTGRES_PASSWORD=", "POSTGRES_PASSWORD=" + secrets.token_hex(32), 1)
+    content = content.replace("OD_ADMIN_USERNAME=", "OD_ADMIN_USERNAME=admin", 1)
+    content = content.replace("OD_ADMIN_PASSWORD=", "OD_ADMIN_PASSWORD=" + secrets.token_hex(24), 1)
     try:
         fd = os.open(ENV, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
         raise SystemExit(".env.console already exists. Existing configuration unchanged.")
     with os.fdopen(fd, "w", encoding="utf-8") as stream:
         stream.write(content)
-    print("Created .env.console. Configure OD_ORIGIN and OD_OIDC_* before deployment.")
+    print("Created private .env.console with generated local administrator credentials. Configure OD_ORIGIN and OD_OIDC_* before deployment.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["init", "build", "push", "pull", "check", "deploy", "status", "logs", "stop"])
+    parser.add_argument("action", choices=["init", "build", "push", "pull", "check", "deploy", "status", "logs", "stop", "reset-admin"])
     parser.add_argument("--tag", default="local", help="Image tag for both build and deployment")
     parser.add_argument(
         "--registry", default=os.environ.get("CONSOLE_REGISTRY", "testdify.njueai.cn:6000/leslie2046"),
@@ -114,6 +116,9 @@ def main():
         compose("logs", "--tail", "100", "-f")
     elif args.action == "stop":
         compose("stop")
+    elif args.action == "reset-admin":
+        compose("up", "-d", "--wait", "--wait-timeout", "150", "db")
+        compose("run", "--rm", "--no-deps", "-T", "api", "python", "-m", "app.local_admin", "--rotate")
     else:
         compose("config", "--quiet")
         if args.action == "check":
@@ -128,6 +133,7 @@ def main():
         compose("up", "-d", "--wait", "--wait-timeout", "150", "db")
         job = ("run", "--rm", "--no-deps", "-T", "api", "python", "-m")
         compose(*job, "alembic", "upgrade", "head")
+        compose(*job, "app.local_admin")
         if args.admin_subject:
             compose(*job, "app.access", "--subject=" + args.admin_subject)
         compose("up", "-d", "--wait", "--wait-timeout", "150")

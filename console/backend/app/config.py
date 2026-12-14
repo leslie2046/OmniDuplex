@@ -52,6 +52,8 @@ class Settings(BaseSettings):
     oidc_client_secret: SecretStr = Field(min_length=1)
     allow_local_http: bool = False
     auto_approve: bool = False
+    admin_username: str = ''
+    admin_password: SecretStr = SecretStr('')
     session_hours: int = Field(default=8, ge=1, le=168)
     cascade_upstream: str | None = None
     aura_upstream: str | None = None

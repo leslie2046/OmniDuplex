@@ -12,6 +12,7 @@ import AuditPanel from './audit'
 import PlatformSettingsPanel from './platform-settings'
 import Playground from './playground'
 import UsersPanel from './users'
+import LocalLogin from './local-login'
 import wave from '../.generated/wave.svg?raw'
 import './console.css'
 
@@ -58,6 +59,7 @@ function App() {
     return ()=>window.removeEventListener('hashchange',sync)
   },[])
   const [help,setHelp] = useState(false)
+  const [local,setLocal]=useState(false)
   const me = useQuery({
     queryKey:['me'],queryFn:loadSession,refetchOnWindowFocus:'always',
     refetchInterval:q=>q.state.data?.user.status==='pending'?15000:q.state.data?60000:false
@@ -72,6 +74,7 @@ function App() {
     return ()=>window.removeEventListener('pageshow',refresh)
   },[])
   const branding=useQuery({queryKey:['branding'],queryFn:()=>request<{site_name:string}>('/api/branding'),enabled:me.isSuccess&&!me.data,staleTime:60000})
+  const localStatus=useQuery({queryKey:['local-login-status'],queryFn:()=>request<{enabled:boolean}>('/auth/local/status'),enabled:me.isSuccess&&!me.data,staleTime:60000})
   const session=me.data
   const siteName=(session as (Session&{site_name?:string})|null|undefined)?.site_name||branding.data?.site_name||'OmniDuplex'
   const user=session?.user
@@ -100,7 +103,7 @@ function App() {
   const error=logout.error||me.error
   return <ConsoleTheme mode={theme}>
     {active&&session&&!me.error?<Workspace groups={groups} current={current} siteName={siteName} mode={theme} onTheme={toggleTheme}
-      account={{name:user.name,role:roleNames[user.role],href:accountRoute}}
+      account={{name:user.name,role:user.auth_source==='local'?'超级管理员':roleNames[user.role],href:accountRoute}}
       loggingOut={logout.isPending} onLogout={()=>logout.mutate(session)}
       footer={<a href="https://github.com/leslie2046/OmniDuplex#console-docker"><Icon name="BookOpen"/>开发文档</a>}>
       {error&&<Alert type="error" message={error.message}/>}
@@ -110,7 +113,7 @@ function App() {
           <Icon name="ShieldCheck" size={32}/><h1>我的账户</h1>
           <p>你已获准使用 OmniDuplex。</p>
           <dl><dt>姓名</dt><dd>{user.name}</dd><dt>邮箱</dt><dd>{user.email||'未提供'}</dd>
-          <dt>平台角色</dt><dd>{roleNames[user.role]}</dd><dt>账号状态</dt><dd>已启用</dd></dl>
+          <dt>平台角色</dt><dd>{user.auth_source==='local'?'超级管理员':roleNames[user.role]}</dd><dt>账号状态</dt><dd>已启用</dd></dl>
         </section>}
     </Workspace>:<div className="access">
       <header>{brand}{tools}</header>
@@ -123,18 +126,19 @@ function App() {
       <main><section>
         {me.isPending?<Spin/>:<>
           <i className="symbol"><Icon name={pending?'Clock3':disabled?'ShieldAlert':'ShieldCheck'} size={32}/></i>
-          <h1>{me.error?'服务暂不可用':pending?'等待管理员审批':disabled?'账号已禁用':'登录控制台'}</h1>
+          <h1>{me.error?'服务暂不可用':pending?'等待管理员审批':disabled?'账号已禁用':local?'超级管理员登录':'登录控制台'}</h1>
           {error&&<Alert type="error" message={error.message}/>}
           {me.error?<Button type="primary" onClick={()=>me.refetch()}>重试</Button>:pending?
             <><p>{user.name} · {user.email||'OIDC 账号'}</p>
               <p>登录已验证，管理员批准后即可进入控制台。页面每 15 秒自动检查一次。</p>
               <Button type="primary" loading={me.isFetching} onClick={()=>me.refetch()}
                 icon={<Icon name="RotateCcw"/>}>刷新审批状态</Button></>:
-            <><p>{disabled?'此账号已被停用。如需恢复访问，请联系平台管理员。':'使用你的统一身份账号登录 OmniDuplex。'}</p>
+            local&&localStatus.data?.enabled&&!disabled?<><p>使用部署时配置的本地超级管理员凭据。</p><LocalLogin onCancel={()=>setLocal(false)}/></>:<><p>{disabled?'此账号已被停用。如需恢复访问，请联系平台管理员。':'使用你的统一身份账号登录 OmniDuplex。'}</p>
               {outcome&&errors[outcome]&&<Alert type="error" message={errors[outcome]}/>}
               {disabled?<Button onClick={()=>location.replace('/')}>返回登录</Button>:
                 <Button type="primary" href="/auth/login" icon={<Icon name="ArrowRight"/>}
                   iconPosition="end">通过 OIDC 登录</Button>}
+              {!disabled&&localStatus.data?.enabled&&<Button type="link" onClick={()=>setLocal(true)}>超级管理员登录</Button>}
               {!disabled&&<small>首次登录时，平台会根据准入设置判断是否需要审批。</small>}</>}
         </>}
       </section></main>

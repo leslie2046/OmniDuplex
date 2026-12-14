@@ -21,6 +21,7 @@ class User(Base):
     subject: Mapped[str] = mapped_column(String(255))
     name: Mapped[str] = mapped_column(String(255))
     email: Mapped[str | None] = mapped_column(String(320))
+    auth_source: Mapped[str] = mapped_column(String(8), default='oidc', server_default='oidc')
     role: Mapped[str] = mapped_column(default="user")
     status: Mapped[str] = mapped_column(default="pending")
     version: Mapped[int] = mapped_column(default=1)
@@ -200,3 +201,13 @@ class PlatformSettings(Base):
     version: Mapped[int]
     max_sessions: Mapped[int] = mapped_column(default=0, server_default='0')
     retention_days: Mapped[int] = mapped_column(default=0, server_default='0')
+
+
+class LocalAdmin(Base):
+    __tablename__ = 'local_admins'
+    issuer: Mapped[str] = mapped_column(String(1024), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey('users.id'), unique=True)
+    username: Mapped[str] = mapped_column(String(64))
+    password_hash: Mapped[str] = mapped_column(String(256))
+    attempts: Mapped[int] = mapped_column(default=0, server_default='0')
+    window_started: Mapped[datetime | None]
