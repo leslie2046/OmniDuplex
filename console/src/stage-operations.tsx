@@ -10,9 +10,11 @@ const root='/api/admin/inference/stage-operations' as const
 type Body=ApiBody<typeof root,'post'>
 type Operation=ApiResponse<typeof root,'post',202>
 type History=ApiResponse<typeof root>
-const labels:Record<Operation['state'],string>={submitting:'正在提交',running:'重启或等待注册',rejected:'已拒绝',unknown:'结果不确定',restart_returned:'容器已重启（未验证）',service_routable:'Stage 已恢复可路由'}
+const labels:Record<Operation['state'],string>={submitting:'正在提交',running:'重启或等待注册',rejected:'已拒绝',unknown:'结果不确定',restart_returned:'容器已重启（未验证）',service_routable:'Stage 已恢复可路由',manually_resolved:'人工核查解除（未验证推理）'}
 const active=(op:Operation)=>op.state==='submitting'||op.state==='running'
 const follow=(op:Operation)=>active(op)||op.state==='unknown'
+type Recovery=ApiBody<'/api/admin/inference/stage-operations/{operation_id}/resolve','post'>
+const recoverable=(op:Operation)=> (follow(op)||op.state==='restart_returned')&&Date.now()-Date.parse(op.updated_at)>=25*60000
 const supported=(name:string):name is Body['service']=>['asr','judge','llm','talker','code2wav'].includes(name)
 
 export function useStageTargets(session:Session){
@@ -25,6 +27,22 @@ function OperationItem({op,session}:{op:Operation;session:Session}){
     queryFn:()=>request<Operation>(root+'/'+op.id),
     enabled:follow(op),refetchInterval:q=>follow(q.state.data??op)?5000:false})
   const result=follow(op)?status.data??op:op
+  const [recovery,setRecovery]=useState<Recovery|null>(null)
+  const [recovering,setRecovering]=useState(false)
+  const [recoveryError,setRecoveryError]=useState('')
+  const recoveryGuard=useRef(false)
+  async function resolve(){
+    if(!recovery||recoveryGuard.current)return
+    recoveryGuard.current=true
+    setRecovering(true)
+    setRecoveryError('')
+    try{
+      const updated=await request<Operation>(root+'/'+op.id+'/resolve',session.csrf,recovery,'POST')
+      client.setQueryData(['stage-operation',session.user.id,op.id],updated)
+      setRecovery(null)
+    }catch(e){setRecoveryError(e instanceof Error?e.message:'人工解除失败')}
+    finally{recoveryGuard.current=false;setRecovering(false);void client.invalidateQueries({queryKey:['stage-operations',session.user.id]});void client.invalidateQueries({queryKey:['service-maintenance',session.user.id]})}
+  }
   return <article>
     <div className="title"><b>{result.service} · <code>{result.replica}</code></b><Tag>{labels[result.state]}</Tag></div>
     <small>操作者 #{result.actor_id} · {formatTime(result.created_at)}</small>
@@ -32,6 +50,11 @@ function OperationItem({op,session}:{op:Operation;session:Session}){
     {status.isError&&<Notice>状态暂时无法读取，不代表操作结束。</Notice>}
     {result.state==='unknown'&&<Notice>请检查实际容器和 Native 状态，不要盲目重复重启。</Notice>}
     {follow(result)&&<Button onClick={()=>{void status.refetch();void client.invalidateQueries({queryKey:['stage-operations',session.user.id]})}}>刷新任务状态</Button>}
+    {recoverable(result)&&<Button danger onClick={()=>{setRecoveryError('');setRecovery({confirm:true,expected_updated_at:result.updated_at,reason:'agent_stopped_and_host_verified'})}}>人工核查解除</Button>}
+    <Dialog open={!!recovery} danger title="确认人工解除运维任务" okText="确认人工解除" confirmLoading={recovering} closable={!recovering} keyboard={!recovering} cancelButtonProps={{disabled:recovering}} onCancel={()=>{if(!recovering)setRecovery(null)}} onOk={()=>{void resolve()}}>
+      <Alert type="warning" message="仅在停止 Control Agent 并确认宿主机上没有残留重启命令、实际容器及推理状态均已人工核查后使用。此操作不重发命令，不验证模型，不自动恢复接入。"/>
+      {recoveryError&&<Alert type="error" message={recoveryError}/>}
+    </Dialog>
   </article>
 }
 
@@ -46,7 +69,7 @@ export default function StageOperations({monitor,session}:{monitor:Monitor;sessi
   const rows=(history.data??[]).filter(op=>op.monitor_id===monitor.id)
   const maintenance=useMaintenance(session)
   const drained=!maintenance.isError&&maintenance.data?.find(r=>r.service===monitor.service)?.state==='gateway_drained'
-  const blocked=!drained||history.isPending||history.isError||rows.some(follow)
+  const blocked=!drained||history.isPending||history.isError||rows.some(op=>follow(op)||op.state==='restart_returned')
   const snap=monitor.snapshot
   const fresh=monitor.status==='ok'&&snap?.docker_status==='ok'&&Date.now()-Date.parse(snap.sampled_at)<=120000
   const candidates=fresh&&snap?snap.stages.flatMap(stage=>{
