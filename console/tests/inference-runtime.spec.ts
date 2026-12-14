@@ -11,6 +11,7 @@ test('实际 Stage 和 GPU 快照、失效与移动端展示',async({page})=>{
   let status='ok'
   let finishRefresh!:()=>void
   const refreshGate=new Promise<void>(resolve=>{finishRefresh=resolve})
+  await page.route('**/api/admin/inference/stage-logs/targets',r=>r.fulfill({json:[]}))
   await page.route('**/api/me',route=>route.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
   await page.route('**/api/admin/inference/stage-operations/targets',r=>r.fulfill({json:[]}))
   await page.route('**/api/admin/inference/services',route=>route.fulfill({json:inventory}))
@@ -61,6 +62,7 @@ test('实际 Stage 和 GPU 快照、失效与移动端展示',async({page})=>{
 })
 
 test('未配置采集器不推断 Stage 或 GPU 状态',async({page})=>{
+  await page.route('**/api/admin/inference/stage-logs/targets',r=>r.fulfill({json:[]}))
   await page.route('**/api/me',route=>route.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
   await page.route('**/api/admin/inference/stage-operations/targets',r=>r.fulfill({json:[]}))
   await page.route('**/api/admin/inference/services',route=>route.fulfill({json:inventory}))
@@ -78,6 +80,7 @@ test('管理员 Stage 重启确认及任务历史',async({page})=>{
   const root='**/api/admin/inference/stage-operations'
   let operation:Record<string,unknown>|null=null
   let posts=0
+  await page.route('**/api/admin/inference/stage-logs/targets',r=>r.fulfill({json:[]}))
   await page.route('**/api/me',r=>r.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
   await page.route('**/api/admin/inference/services',r=>r.fulfill({json:inventory}))
   await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade-local','cascade-api','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
@@ -118,5 +121,47 @@ test('管理员 Stage 重启确认及任务历史',async({page})=>{
   await expect(page.getByText('Stage 已恢复可路由',{exact:true})).toBeVisible()
   expect(posts).toBe(1)
   await page.setViewportSize({width:390,height:844})
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
+})
+
+
+test('按需查看退出 Stage 日志并清除弹窗内容',async({page})=>{
+  const root='**/api/admin/inference/stage-logs'
+  let reads=0
+  await page.route('**/api/me',r=>r.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
+  await page.route('**/api/admin/inference/services',r=>r.fulfill({json:inventory}))
+  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade-local','cascade-api','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
+  await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{active:[],events:[]}}))
+  await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:new Date(Date.now()-86400000).toISOString(),end:new Date().toISOString(),step_minutes:60,buckets:[]}}))
+  await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:new Date().toISOString(),monitors:[{id:'gpu-node-a',service:'cascade-api',profile:'cascade_judge_api',status:'ok',snapshot:{...snapshot,sampled_at:new Date().toISOString()}}]}}))
+  await page.route('**/api/admin/inference/stage-operations/targets',r=>r.fulfill({json:[]}))
+  await page.route(root+'/targets',r=>r.fulfill({json:['gpu-node-a']}))
+  await page.route(root,r=>{
+    reads++
+    expect(r.request().method()).toBe('POST')
+    expect(r.request().headers()['x-csrf-token']).toBe('test')
+    expect(r.request().postDataJSON()).toEqual({monitor_id:'gpu-node-a',service:'asr',replica:replica.id,lines:100})
+    return r.fulfill({json:{version:1,service:'asr',replica:replica.id,lines:['fixture startup failure'],truncated:true,sampled_at:new Date().toISOString()}})
+  })
+  await page.goto('/#services/cascade-api')
+  const button=page.getByRole('button',{name:'查看 ASR 日志',exact:true})
+  await expect(button).toBeVisible()
+  await button.click()
+  const dialog=page.getByRole('dialog',{name:'ASR · Stage 日志'})
+  await expect(dialog).toBeVisible()
+  expect(reads).toBe(0)
+  await dialog.getByRole('button',{name:'读取日志',exact:true}).click()
+  await expect(dialog.getByLabel('Stage 日志内容')).toContainText('fixture startup failure')
+  await expect(dialog.getByText('日志达到大小限制，部分内容已截断。')).toBeVisible()
+  expect(reads).toBe(1)
+  await page.keyboard.press('Escape')
+  await expect(dialog).not.toBeVisible()
+  await button.click()
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByText('fixture startup failure')).toHaveCount(0)
+  expect(reads).toBe(1)
+  await page.keyboard.press('Escape')
+  await page.setViewportSize({width:390,height:844})
+  await expect(page.getByRole('button',{name:'查看 ASR 日志',exact:true})).toBeVisible()
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
 })
