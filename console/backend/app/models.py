@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, CheckConstraint, Index, DateTime, ForeignKey, String, UniqueConstraint, func
+from sqlalchemy import BigInteger, CheckConstraint, Index, DateTime, ForeignKey, String, Text, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -172,12 +172,15 @@ class RealtimeResponse(Base):
 
 class ModelProvider(Base):
     __tablename__ = "model_providers"
-    __table_args__ = (UniqueConstraint("issuer", "name"),)
+    __table_args__ = (UniqueConstraint("issuer", "name"),
+                      UniqueConstraint("issuer", "preset_id", name="uq_model_providers_issuer_preset"))
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     issuer: Mapped[str] = mapped_column(String(1024), index=True)
     name: Mapped[str] = mapped_column(String(64))
     base_url: Mapped[str] = mapped_column(String(1024))
-    connection_ref: Mapped[str | None] = mapped_column(String(64))
+    connection_ref: Mapped[str | None] = mapped_column(String(64))  # legacy static route only
+    preset_id: Mapped[str | None] = mapped_column(String(32))
+    credential_ciphertext: Mapped[str | None] = mapped_column(Text)
     enabled: Mapped[bool] = mapped_column(default=True)
     version: Mapped[int] = mapped_column(default=1)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())

@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Dialog, Empty, Icon, Input, Notice, Pagination, Select, Spin, Table, Tag } from './ui'
 import { queries, request, type Session } from './client'
 import './providers.css'
-import { pendingPreset, presetFor, suggestedConnection, withProviderPresets } from './provider-presets'
+import { pendingPreset, presetFor, withProviderPresets } from './provider-presets'
 
 import type { ApiBody, ApiResponse } from './api-contract'
 
@@ -25,6 +25,9 @@ function ProviderLogo({name}:{name:string}){
 
 export default function ProvidersPanel({session}:{session:Session}){
   const list=useQuery({queryKey:['providers',session.user.id],queryFn:()=>request<Catalog>(root),enabled:session.user.role==='admin'})
+  const choices=useQuery({queryKey:['available-api-models',session.user.id],queryFn:()=>request<ApiResponse<'/api/me/apps/available-api-models'>>('/api/me/apps/available-api-models'),enabled:session.user.role==='admin'})
+  const selectable=new Set(choices.data?.map(m=>m.id))
+  const routeState=(m:Model)=>m.kind!=='llm'?'—':!choices.data||choices.error?'未知':selectable.has(m.id)?'可绑定':'不可绑定'
   const [selected,setSelected]=useState('')
   const [q,setQ]=useState('')
   const [kind,setKind]=useState('')
@@ -33,7 +36,8 @@ export default function ProvidersPanel({session}:{session:Session}){
   const [editor,setEditor]=useState<Editor>()
   const [name,setName]=useState('')
   const [url,setUrl]=useState('')
-  const [ref,setRef]=useState('')
+  const [apiKey,setApiKey]=useState('')
+  const [clearKey,setClearKey]=useState(false)
   const [enabled,setEnabled]=useState(true)
   const [modelId,setModelId]=useState('')
   const [modelKind,setModelKind]=useState<Kind>('llm')
@@ -57,29 +61,28 @@ export default function ProvidersPanel({session}:{session:Session}){
     const p=next.provider
     const m='model' in next?next.model:undefined
     const template=next.type==='provider'?next.preset:undefined
-    const connection=template?suggestedConnection(template,data?.connections||[]):undefined
     setName(next.type==='provider'?p?.name||template?.name||'':m?.alias||'')
-    setUrl(p?.base_url||connection?.base_url||template?.baseUrl||'');setRef(p?.connection_ref||connection?.ref||'')
+    setUrl(p?.base_url||template?.baseUrl||'');setApiKey('');setClearKey(false)
     setEnabled(next.type==='provider'?p?.enabled??true:m?.enabled??true)
     setModelId(m?.model_id||'');setModelKind(m?.kind||'llm')
   }
   async function run(work:()=>Promise<void>,close=true){
     if(busy)return
     setBusy(true);setError('');setNotice('')
-    try{await work();if(close){setEditor(undefined);await queries.invalidateQueries({queryKey:['providers',session.user.id]})}}
+    try{await work();if(close){setEditor(undefined);await Promise.all([queries.invalidateQueries({queryKey:['providers',session.user.id]}),queries.invalidateQueries({queryKey:['available-api-models']})])}}
     catch(e){setError(e instanceof Error?e.message:'操作失败')}
     finally{setBusy(false)}
   }
-  const providerSpec=(p:Provider,enabled:boolean):ApiBody<'/api/admin/providers/{provider_id}','patch'>=>({name:p.name,base_url:p.base_url,connection_ref:p.connection_ref,enabled,version:p.version})
+  const providerSpec=(p:Provider,enabled:boolean):ApiBody<'/api/admin/providers/{provider_id}','patch'>=>({name:p.name,base_url:p.base_url,enabled,version:p.version})
   const modelSpec=(m:Model,enabled:boolean):ApiBody<'/api/admin/providers/{provider_id}/models/{model_id}','patch'>=>({model_id:m.model_id,alias:m.alias,kind:m.kind,enabled,version:m.version})
   function save(){
     if(!editor)return
     void run(async()=>{
       const p=editor.provider
       if(editor.type==='provider'){
-        const spec={name:name.trim(),base_url:url.trim(),connection_ref:ref||null,enabled} satisfies ApiBody<'/api/admin/providers','post'>
+        const spec={name:name.trim(),base_url:url.trim(),enabled,...(clearKey?{api_key:''}:apiKey?{api_key:apiKey}:{})} satisfies ApiBody<'/api/admin/providers','post'>
         const result=await request<Provider>(p?root+'/'+p.id:root,session.csrf,p?{...spec,version:p.version}:spec,p?'PATCH':'POST')
-        setSelected(result.id);reset()
+        setApiKey('');setClearKey(false);setSelected(result.id);reset()
       }else if(editor.type==='model'){
         const m=editor.model
         const spec={model_id:modelId.trim(),alias:name.trim(),kind:modelKind,enabled} satisfies ApiBody<'/api/admin/providers/{provider_id}/models','post'>
@@ -104,22 +107,22 @@ export default function ProvidersPanel({session}:{session:Session}){
   const actions=(m:Model)=><div className="tools"><Button type="link" onClick={()=>current&&open({type:'model',provider:current,model:m})}>编辑</Button><Button type="link" disabled={busy} onClick={()=>current&&void run(async()=>{await request(root+'/'+current.id+'/models/'+m.id,session.csrf,modelSpec(m,!m.enabled),'PATCH')})}>{m.enabled?'停用':'启用'}</Button></div>
   if(session.user.role!=='admin')return <Alert type="error" message="无权查看模型供应商"/>
   return <>
-    <div className="title"><div><h1>模型供应商</h1><p>管理语言模型（LLM）和语音识别模型（ASR）。</p></div><Button type="primary" icon={<Icon name="Plus"/>} onClick={()=>open({type:'provider'})}>添加供应商</Button></div>
+    <div className="title"><div><h1>模型供应商</h1><p>管理语言模型（LLM）和语音识别模型（ASR）。</p></div></div>
     {list.isPending?<Spin/>:list.error?<Alert type="error" message="无法读取供应商" action={<Button onClick={()=>list.refetch()}>重试</Button>}/>:<>
       <div className="title"><div className="tools">{[['','全部'],['llm','LLM'],['asr','ASR']].map(([v,label])=><Button key={label} type={kind===v?'primary':'default'} aria-pressed={kind===v} onClick={()=>{setKind(v);setPage(1)}}>{label}</Button>)}</div><div className="filters"><Input allowClear prefix={<Icon name="Search"/>} aria-label="搜索供应商、模型或别名" placeholder="搜索供应商、模型或别名" value={q} onChange={e=>{setQ(e.target.value);setPage(1)}}/><Select aria-label="供应商状态" value={filter} options={['','已启用','未配置','已停用'].map(v=>({value:v,label:v||'全部状态'}))} onChange={v=>{setFilter(v);setPage(1)}}/></div></div>
       {!editor&&error&&<Alert type="error" message={error}/>}
       {!current?<section className="panel"><h2>供应商</h2><Empty description="没有匹配的供应商或模型"><Button onClick={reset}>重置筛选</Button></Empty></section>:<div className="providerLayout">
         <section className="panel providerRail"><div className="title"><h2>供应商</h2><Tag>{visible.length}</Tag></div>{visible.map(p=><Button key={p.id} className="providerPick" type={current.id===p.id?'primary':'text'} aria-pressed={current.id===p.id} icon={<ProviderLogo name={p.name}/>} onClick={()=>{setSelected(p.id);setPage(1)}}><span>{p.name}<small>{p.models.length} 个模型 · {status(p)}</small></span></Button>)}</section>
-        <div className="providerMain"><section className="panel"><div className="title"><div className="identity"><i><ProviderLogo name={current.name}/></i><div><h2>{current.name}</h2><span className={'state '+(current.enabled&&current.configured?'active':'')}>{status(current)}</span></div></div><div className="tools"><Button icon={<Icon name="Settings2"/>} onClick={()=>open(preset?{type:'provider',preset}:{type:'provider',provider:current})}>连接配置</Button>{!preset&&<Button disabled={busy} onClick={()=>void run(async()=>{await request(root+'/'+current.id,session.csrf,providerSpec(current,!current.enabled),'PATCH')})}>{current.enabled?'停用':'启用'}</Button>}</div></div>
-          <div className="providerFacts"><div><small>连接地址</small><code>{current.base_url}</code></div><div><small>可选 LLM</small><b>{current.configured&&current.enabled?current.models.filter(m=>m.kind==='llm'&&m.enabled).length:0}</b></div><div><small>引用应用</small><b>—</b></div></div></section>
+        <div className="providerMain"><section className="panel"><div className="title"><div className="identity"><i><ProviderLogo name={current.name}/></i><div><h2>{current.name}</h2><span className={'state '+(current.enabled&&current.configured?'active':'')}>{status(current)}</span></div></div><div className="tools"><Button icon={<Icon name="Settings2"/>} onClick={()=>open(preset?{type:'provider',preset}:{type:'provider',provider:current})}>连接配置</Button>{!preset&&!current.connection_ref&&<Button disabled={busy} onClick={()=>void run(async()=>{await request(root+'/'+current.id,session.csrf,providerSpec(current,!current.enabled),'PATCH')})}>{current.enabled?'停用':'启用'}</Button>}</div></div>
+          <div className="providerFacts"><div><small>连接地址</small><code>{current.base_url}</code></div><div><small>可选 LLM</small><b>{choices.data&&!choices.error?current.models.filter(m=>selectable.has(m.id)).length:'—'}</b></div><div><small>引用应用</small><b>—</b></div></div></section>
           <section className="panel"><div className="title"><h2>模型目录</h2><div className="tools"><Button disabled={!current.configured||!current.enabled} onClick={()=>open({type:'import',provider:current})}>批量导入</Button><Button type="primary" disabled={!!preset} icon={<Icon name="Plus"/>} onClick={()=>open({type:'model',provider:current})}>添加模型</Button></div></div>
-            {!models.length?<Empty description={preset?"内置供应商，保存连接配置后可添加或导入模型。":"尚无匹配模型，可手动添加或批量导入。"}/>:<><div className="wide"><Table<Model> flat rowKey="id" dataSource={models.slice((currentPage-1)*6,currentPage*6)} pagination={false} columns={[{title:'别名 / 模型 ID',render:(_,m)=><div><Button type="link" onClick={()=>open({type:'model',provider:current,model:m})}>{m.alias}</Button><small><code>{m.model_id}</code></small></div>},{title:'类型',render:(_,m)=><Tag>{kinds[m.kind]}</Tag>},{title:'引用',render:()=> '—'},{title:'状态',render:(_,m)=>state(m.enabled)},{title:'操作',render:(_,m)=>actions(m)}]}/></div><div className="narrow">{models.slice((currentPage-1)*6,currentPage*6).map(m=><article key={m.id}><div className="title"><b>{m.alias}</b>{state(m.enabled)}</div><code>{m.model_id}</code><Tag>{kinds[m.kind]}</Tag>{actions(m)}</article>)}</div><div className="title"><small>共 {models.length} 个模型</small><Pagination simple current={currentPage} total={models.length} pageSize={6} hideOnSinglePage showSizeChanger={false} onChange={setPage}/></div></>}
-          </section><Notice>供应商与模型目录仅登记配置。API 级联应用绑定、独立模型凭据、实际推理能力测试及余额接口尚未接入。</Notice>
+            {!models.length?<Empty description={preset?"内置供应商，保存连接配置后可添加或导入模型。":"尚无匹配模型，可手动添加或批量导入。"}/>:<><div className="wide"><Table<Model> flat rowKey="id" dataSource={models.slice((currentPage-1)*6,currentPage*6)} pagination={false} columns={[{title:'别名 / 模型 ID',render:(_,m)=><div><Button type="link" onClick={()=>open({type:'model',provider:current,model:m})}>{m.alias}</Button><small><code>{m.model_id}</code></small></div>},{title:'类型',render:(_,m)=><Tag>{kinds[m.kind]}</Tag>},{title:'应用绑定',render:(_,m)=>routeState(m)},{title:'状态',render:(_,m)=>state(m.enabled)},{title:'操作',render:(_,m)=>actions(m)}]}/></div><div className="narrow">{models.slice((currentPage-1)*6,currentPage*6).map(m=><article key={m.id}><div className="title"><b>{m.alias}</b>{state(m.enabled)}</div><code>{m.model_id}</code><Tag>{kinds[m.kind]}</Tag><small>{routeState(m)}</small>{actions(m)}</article>)}</div><div className="title"><small>共 {models.length} 个模型</small><Pagination simple current={currentPage} total={models.length} pageSize={6} hideOnSinglePage showSizeChanger={false} onChange={setPage}/></div></>}
+          </section><Notice>已启用的 LLM 须有服务端路由才可绑定应用。启用托管 API 级联后，登记模型即可供应用选择，无需逐模型修改 Worker 环境变量。可绑定不代表实际推理测试通过；凭据由 Console 加密保存，Worker 通过私有解析接口读取。</Notice>
         </div></div>}
     </>}
-    <Dialog open={!!editor} title={editor?.type==='provider'?(editor.provider||editor.preset?'连接配置':'添加供应商'):editor?.type==='model'?(editor.model?'编辑模型':'添加模型'):editor?.type==='import'?'批量导入':'确认删除'} confirmLoading={busy} danger={editor?.type==='delete'} okText={editor?.type==='import'?'导入所选模型':editor?.type==='delete'?'删除':'保存'} okButtonProps={{disabled:editor?.type==='provider'?(!name.trim()||!url.trim()):editor?.type==='model'?!modelId.trim():editor?.type==='import'?!picked.length:false}} onOk={save} onCancel={()=>{if(!busy)setEditor(undefined)}}>
+    <Dialog open={!!editor} title={editor?.type==='provider'?('连接配置'):editor?.type==='model'?(editor.model?'编辑模型':'添加模型'):editor?.type==='import'?'批量导入':'确认删除'} confirmLoading={busy} danger={editor?.type==='delete'} okText={editor?.type==='import'?'导入所选模型':editor?.type==='delete'?'删除':'保存'} okButtonProps={{disabled:editor?.type==='provider'?(!name.trim()||!url.trim()):editor?.type==='model'?!modelId.trim():editor?.type==='import'?!picked.length:false}} onOk={save} onCancel={()=>{if(!busy){setApiKey('');setClearKey(false);setEditor(undefined)}}}>
       {editor&&<div className="appForm">
-        {editor.type==='provider'&&<><label>供应商名称<Input autoFocus readOnly={!!editor.preset} maxLength={64} value={name} onChange={e=>setName(e.target.value)}/></label><label>服务器 URL<Input maxLength={1024} value={url} onChange={e=>{setUrl(e.target.value);setRef('')}} placeholder="https://gateway.example.com/v1"/></label><label>服务端连接<Select aria-label="服务端连接" value={ref} options={[{value:'',label:'暂不绑定'},...(data?.connections||[]).map(c=>({value:c.ref,label:c.ref+(c.has_key?' · 已配置凭据':' · 无密钥')}))]} onChange={v=>{setRef(v);const c=data?.connections.find(c=>c.ref===v);if(c)setUrl(c.base_url)}}/></label><Notice>API Key 仅由服务器环境变量管理；不从浏览器录入或返回。绑定服务端连接后可发现模型目录。{editor.preset?.local&&'自托管地址必须从 Console API 容器可达，请按实际部署修改示例地址。'}</Notice>{editor.provider&&<Button danger onClick={()=>editor.provider&&open({type:'delete',provider:editor.provider})}>删除供应商</Button>}</>}
+        {editor.type==='provider'&&<><label>供应商名称<Input readOnly maxLength={64} value={name}/></label><label>服务器 URL<Input autoFocus maxLength={1024} value={url} onChange={e=>setUrl(e.target.value)} placeholder="https://gateway.example.com/v1"/></label><label>API Key<Input.Password aria-label="API Key" autoComplete="new-password" maxLength={8192} value={apiKey} disabled={clearKey} onChange={e=>setApiKey(e.target.value)} placeholder={editor.provider?.has_api_key?'已保存 · 留空保留原密钥':(editor.preset||presetFor(name))?.local?'选填':'填写供应商 API Key'}/></label>{editor.provider?.has_api_key&&<label><input type="checkbox" checked={clearKey} onChange={e=>{setClearKey(e.target.checked);setApiKey('')}}/> 清除已保存的 API Key</label>}<Notice>API Key 加密保存在数据库中，保存后不会返回明文；留空保留原密钥。{(editor.preset||presetFor(name))?.local?'自托管地址须从 Console API 和 API LLM Worker 可达。':'云供应商仅允许官方 API 地址。'}</Notice>{editor.provider?.connection_ref&&<Notice>此配置原来使用静态路由。保存后改用数据库凭据和托管 API 路由，请确认托管 Head 已配置。</Notice>}</>}
         {editor.type==='model'&&<><label>模型类型<Select aria-label="模型类型" value={modelKind} options={[{value:'llm',label:'LLM'},{value:'asr',label:'ASR'}]} onChange={setModelKind}/></label><label>上游模型 ID<Input autoFocus maxLength={120} value={modelId} onChange={e=>setModelId(e.target.value)}/></label><label>模型别名<Input maxLength={120} value={name} onChange={e=>setName(e.target.value)} placeholder="默认与模型 ID 相同"/></label><Notice>使用供应商的服务端连接。</Notice>{editor.model&&<Button danger onClick={()=>open({type:'delete',provider:editor.provider,model:editor.model})}>移除模型</Button>}</>}
         {editor.type==='import'&&<><Button loading={busy} onClick={()=>discover(editor.provider)}>获取模型目录 / 验证连接</Button>{notice&&<Alert type="success" message={notice}/>}<label>导入类型<Select aria-label="导入类型" value={modelKind} options={[{value:'llm',label:'LLM'},{value:'asr',label:'ASR'}]} onChange={setModelKind}/></label><label>选择模型（最多 100 个）<Select mode="multiple" aria-label="选择模型" value={picked} maxCount={100} options={discovered.map(id=>({value:id,label:id}))} onChange={setPicked}/></label><Notice>目录不保证模型能力，类型由管理员确认。已登记的模型标识或别名会跳过。</Notice></>}
         {editor.type==='delete'&&<p>确认移除「{editor.model?.alias||editor.provider.name}」？{!editor.model&&'同时删除本地模型目录。'}不会删除上游模型或服务端凭据。</p>}

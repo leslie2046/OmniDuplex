@@ -1,0 +1,62 @@
+"""Fixed provider identities and official API roots.
+
+Only the two self-hosted adapters accept administrator-configured custom URLs.
+Provider identities, unlike display labels, select the native protocol adapter.
+"""
+from urllib.parse import urlsplit
+import ipaddress
+
+PRESETS = {
+    "siliconflow": ("硅基流动", ("siliconflow", "siliconcloud", "硅基流动"),
+                    ("https://api.siliconflow.cn/v1", "https://api.siliconflow.com/v1")),
+    "deepseek": ("DeepSeek", ("deepseek",),
+                 ("https://api.deepseek.com", "https://api.deepseek.com/v1")),
+    "xinference": ("Xinference", ("xinference",), ()),
+    "vllm": ("vLLM", ("vllm",), ()),
+    "qwen": ("千问", ("qwen", "千问", "通义千问", "dashscope", "阿里云百炼"),
+             ("https://dashscope.aliyuncs.com/compatible-mode/v1",
+              "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+              "https://maas.qianwenaiapi.com/compatible-mode/v1")),
+    "minimax": ("MiniMax", ("minimax",),
+                ("https://api.minimaxi.com/v1", "https://api.minimax.io/v1",
+                 "https://api.minimaxi.com/anthropic", "https://api.minimax.io/anthropic")),
+}
+
+
+def preset_id(name):
+    value = name.strip().lower()
+    return next((key for key, (_, aliases, _) in PRESETS.items() if value in aliases), None)
+
+
+def valid_root(preset, root):
+    if preset not in PRESETS:
+        return False
+    roots = PRESETS[preset][2]
+    if roots:
+        return root in roots
+    try:
+        target = urlsplit(root)
+        if (target.scheme not in {"http", "https"} or not target.hostname
+                or target.username is not None or target.query or target.fragment
+                or target.port == 0 or target.hostname.endswith(".localhost")
+                or any(ord(ch) < 33 or ord(ch) == 127 for ch in root)
+                or "\\" in root):
+            return False
+        host = target.hostname.rstrip(".").lower()
+        if host in {"metadata", "metadata.google.internal", "instance-data"}:
+            return False
+        try:
+            ip = ipaddress.ip_address(host)
+            if ip.is_link_local or ip.is_multicast or ip.is_unspecified or ip.is_reserved:
+                return False
+        except ValueError:
+            pass
+        return True
+    except ValueError:
+        return False
+
+
+def configured(provider):
+    return (provider.preset_id in PRESETS and provider.connection_ref is None
+            and valid_root(provider.preset_id, provider.base_url)
+            and (not PRESETS[provider.preset_id][2] or bool(provider.credential_ciphertext)))

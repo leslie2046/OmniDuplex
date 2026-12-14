@@ -57,6 +57,7 @@ def main():
     )
     parser.add_argument("--network", help="Existing Docker network containing the Native Cascade Head")
     parser.add_argument("--aura-host", action="store_true", help="Connect to a same-host AURA Stage deployment")
+    parser.add_argument("--provider-resolver-host", action="store_true", help="Expose the API resolver to a same-host llm-api worker on loopback only")
     parser.add_argument("--admin-subject", help="Initialize the first admin during deployment (OIDC sub)")
     parser.add_argument("--skip-build", action="store_true", help="Deploy already built local images")
     parser.add_argument("--backup-dir", type=Path, default=ROOT / "backups" / "console")
@@ -121,6 +122,8 @@ def main():
         base.extend(["-f", "deploy/console/omni-network.yml"])
     if args.aura_host:
         base.extend(["-f", "deploy/console/aura-host.yml"])
+    if args.provider_resolver_host:
+        base.extend(["-f", "deploy/console/provider-resolver-host.yml"])
 
     def compose(*command, **kwargs):
         return run(*base, *command, **kwargs)

@@ -1,0 +1,5 @@
+# Optional same-host private API worker access.
+services:
+  api:
+    ports:
+      - "127.0.0.1:${CONSOLE_PROVIDER_RESOLVER_PORT:-18145}:8145"
