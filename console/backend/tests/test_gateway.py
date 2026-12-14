@@ -78,6 +78,8 @@ def assert_record(cfg, app_id, source, key_id=None):
         with Session(engine) as db:
             record = db.scalars(select(RealtimeSession)).one()
             assert (record.app_id, record.app_version) == (app_id, 1)
+            from app.route_identity import route_ref
+            assert record.route_ref == route_ref(cfg.upstream_for(record.model))
             assert (record.source, record.key_id) == (source, key_id)
             assert record.end_reason == "revoked" and record.ended_at >= record.started_at
     finally:
