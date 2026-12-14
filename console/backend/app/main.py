@@ -17,6 +17,7 @@ from .access import digest, identity, lock_access, now, record, revoke, snapshot
 from .apps import router, revoke_owner_keys
 from .config import Settings
 from .dashboard import dashboard_router
+from .performance_api import performance_router
 from .gateway import gateway_router
 from .inference import inference_router
 from .models import Audit, LoginFlow, LoginSession, User
@@ -256,6 +257,7 @@ def create_app(settings: Settings | None = None, *, transport=None):
     app.include_router(provider_router(cfg, database, admin))
     app.include_router(inference_router(cfg, database, admin))
     app.include_router(dashboard_router(database, current))
+    app.include_router(performance_router(database, current))
     app.include_router(router(database, current))
     app.include_router(ticket_router(cfg, database, current))
     app.include_router(gateway_router(cfg, engine))

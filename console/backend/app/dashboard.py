@@ -3,11 +3,11 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import case, func, or_, select, distinct, tuple_
 from sqlalchemy.orm import Session
 
 from .access import now
-from .models import Application, RealtimeSession, User
+from .models import Application, RealtimeResponse, RealtimeSession, User
 
 
 class DashboardApp(BaseModel):
@@ -20,6 +20,7 @@ class DashboardApp(BaseModel):
 class HourBucket(BaseModel):
     hour: datetime
     sessions: int
+    responses: int = 0
 
 
 class DashboardRow(BaseModel):
@@ -33,6 +34,7 @@ class DashboardRow(BaseModel):
     started_at: datetime
     ended_at: datetime | None
     duration_seconds: int | None
+    avg_ttfa_ms: int | None = None
 
 
 class DashboardView(BaseModel):
@@ -46,6 +48,15 @@ class DashboardView(BaseModel):
     hours: list[HourBucket]
     rows: list[DashboardRow]
     total: int
+    responses: int = 0
+    linked_inputs: int = 0
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    token_samples: int = 0
+    avg_ttfa_ms: int | None = None
+    ttfa_samples: int = 0
+    ready_sessions: int = 0
+    measured_attempts: int = 0
 
 
 def dashboard_router(database, current):
@@ -91,6 +102,29 @@ def dashboard_router(database, current):
             func.count(log.id).filter(log.source == "sdk")
         ).join(User, User.id == log.user_id).where(*base)).one()
 
+        trace = RealtimeResponse
+        scoped = select(log.id).join(User, User.id == log.user_id).where(*base).subquery()
+        complete = trace.status == "completed"
+        samples = db.execute(select(
+            func.count(trace.id),
+            func.count(distinct(tuple_(trace.session_id, trace.input_ref))).filter(trace.input_ref.is_not(None)),
+            func.sum(trace.input_tokens), func.sum(trace.output_tokens),
+            func.count(trace.input_tokens),
+            func.avg(trace.ttfa_ms).filter(complete),
+            func.count(trace.ttfa_ms).filter(complete)
+        ).join(scoped, scoped.c.id == trace.session_id)).one()
+        ready = db.execute(select(
+            func.count(log.id).filter(log.ready_at.is_not(None)),
+            func.count(log.id).filter(or_(log.ready_at.is_not(None), log.ended_at.is_not(None)))
+        ).join(User, User.id == log.user_id).where(*base, log.trace_enabled)).one()
+        response_hour = func.date_trunc("hour", func.timezone("UTC", log.started_at))
+        response_counts = dict(db.execute(select(response_hour, func.count(trace.id))
+            .join(log, log.id == trace.session_id).join(User, User.id == log.user_id)
+            .where(*base).group_by(response_hour)).all())
+        per_session = (select(trace.session_id, func.avg(trace.ttfa_ms).label("avg_ttfa"))
+                       .join(scoped, scoped.c.id == trace.session_id)
+                       .where(complete).group_by(trace.session_id).subquery())
+
         hour = func.date_trunc("hour", func.timezone("UTC", log.started_at))
         counts = dict(db.execute(select(hour, func.count(log.id))
                                  .join(User, User.id == log.user_id)
@@ -100,13 +134,14 @@ def dashboard_router(database, current):
         # Include empty hours, but no future hours.
         limit = min(upper, now())
         while point < limit:
-            hours.append(HourBucket(hour=point, sessions=counts.get(point.replace(tzinfo=None), 0)))
+            hours.append(HourBucket(hour=point, sessions=counts.get(point.replace(tzinfo=None), 0),
+                                    responses=response_counts.get(point.replace(tzinfo=None), 0)))
             point += timedelta(hours=1)
 
-        query = (select(log, Application.name, User.name, state)
+        query = (select(log, Application.name, User.name, state, per_session.c.avg_ttfa)
                  .join(User, User.id == log.user_id)
                  .outerjoin(Application, (Application.id == log.app_id) &
-                            (Application.owner_id == log.user_id)).where(*base))
+                            (Application.owner_id == log.user_id)).outerjoin(per_session, per_session.c.session_id == log.id).where(*base))
         if term := q.strip():
             query = query.where(or_(log.id.icontains(term, autoescape=True),
                                     log.app_id.icontains(term, autoescape=True),
@@ -117,13 +152,19 @@ def dashboard_router(database, current):
                           .offset((page - 1) * 10).limit(10))
         return DashboardView(apps=apps, start=start, end=end, sessions=metrics[0],
                              closed_duration_seconds=int(metrics[1]), browser_sessions=metrics[2],
-                             sdk_sessions=metrics[3], hours=hours, total=total, rows=[
+                             sdk_sessions=metrics[3], hours=hours, total=total,
+                             responses=samples[0], linked_inputs=samples[1],
+                             input_tokens=int(samples[2]) if samples[2] is not None else None,
+                             output_tokens=int(samples[3]) if samples[3] is not None else None,
+                             token_samples=samples[4], avg_ttfa_ms=round(samples[5]) if samples[5] is not None else None,
+                             ttfa_samples=samples[6], ready_sessions=ready[0], measured_attempts=ready[1], rows=[
             DashboardRow(id=row.id, app_id=row.app_id, app_name=name, owner=owner,
                          owned=row.user_id == actor.id, source=row.source, status=label,
                          started_at=row.started_at, ended_at=row.ended_at,
                          duration_seconds=max(0, int((row.ended_at - row.started_at).total_seconds()))
-                         if row.ended_at is not None else None)
-            for row, name, owner, label in rows
+                         if row.ended_at is not None else None,
+                         avg_ttfa_ms=round(avg_ttfa) if avg_ttfa is not None else None)
+            for row, name, owner, label, avg_ttfa in rows
         ])
 
     return api
