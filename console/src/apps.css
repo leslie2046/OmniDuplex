@@ -15,3 +15,24 @@
 }
 pre.snippet { white-space:pre-wrap;max-height:45vh;overflow:auto }
 .logSource { max-width:180px;white-space:normal;overflow-wrap:anywhere }
+
+/* Application cards follow the UI 1.2 tiles and onboarding layouts. */
+.appTiles { grid-template-columns:repeat(3,minmax(0,1fr)) }
+.appTiles .appCard { display:flex;flex-direction:column;gap:var(--od-space-4);padding:var(--od-gap) }
+.appCard .identity { flex:1;min-width:0 }
+.appCard .identity h2 { overflow-wrap:anywhere }
+.appCard .identity small { overflow-wrap:anywhere }
+.appCard .identity a { color:var(--od-text) }
+.appModel { display:flex;align-items:center;gap:var(--od-space-2);color:var(--od-muted);font-size:var(--od-caption) }
+.appFacts { display:flex;gap:var(--od-space-2);background:var(--od-bg);padding:var(--od-space-3);border-radius:var(--od-control-radius) }
+.appFacts>div { flex:1;min-width:0 }
+.appFacts b { display:block;font-size:var(--od-heading);margin-top:var(--od-space-1) }
+.appCardActions { border-top:1px solid var(--od-line);padding-top:var(--od-space-4);margin-top:auto }
+.appCardActions>.ant-btn { padding-inline:0 }
+.appOnboarding { position:relative;overflow:hidden;background:var(--od-hero);padding:var(--od-space-8) }
+.appOnboarding>div:first-child { position:relative;z-index:1;max-width:55%;display:grid;justify-items:start;gap:var(--od-space-4) }
+.appOnboarding h1 { font-size:var(--od-display) }
+.appOnboardingWave { position:absolute;inset:0 0 0 45%;display:grid;align-items:center;pointer-events:none;color:var(--od-wave) }
+.appOnboardingWave svg { width:100%;height:100% }
+@media(max-width:1250px){ .appTiles { grid-template-columns:repeat(2,minmax(0,1fr)) } .appTiles .appCard { padding:var(--od-space-4) } }
+@media(max-width:700px){ .appTiles { grid-template-columns:minmax(0,1fr) } .appFilters { width:100% } .appOnboarding { padding:var(--od-gap) } .appOnboarding>div:first-child { max-width:100% } .appOnboardingWave { opacity:.15 } .appOnboarding h1 { font-size:var(--od-title) } }
