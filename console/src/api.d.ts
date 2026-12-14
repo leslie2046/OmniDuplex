@@ -260,6 +260,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/inference/stage-operations/{operation_id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve Operation */
+        post: operations["resolve_operation_api_admin_inference_stage_operations__operation_id__resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/inference/stage-operations/targets": {
         parameters: {
             query?: never;
@@ -1917,7 +1934,7 @@ export interface components {
              * State
              * @enum {string}
              */
-            state: "submitting" | "running" | "rejected" | "unknown" | "restart_returned" | "service_routable";
+            state: "submitting" | "running" | "rejected" | "unknown" | "restart_returned" | "service_routable" | "manually_resolved";
             /**
              * Updated At
              * Format: date-time
@@ -2060,6 +2077,24 @@ export interface components {
             name: string;
             /** Version */
             version: number;
+        };
+        /** RecoveryRequest */
+        RecoveryRequest: {
+            /**
+             * Confirm
+             * @constant
+             */
+            confirm: true;
+            /**
+             * Expected Updated At
+             * Format: date-time
+             */
+            expected_updated_at: string;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "agent_stopped_and_host_verified" | "operation_finished_and_host_verified";
         };
         /** Replica */
         Replica: {
@@ -2898,6 +2933,41 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_operation_api_admin_inference_stage_operations__operation_id__resolve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecoveryRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
