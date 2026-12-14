@@ -343,3 +343,8 @@ OD_STAGE_CONTROLS='{"host-a":{"endpoint":"https://control.internal/v1/control","
 #### 多实例路由池及自动摘除（待验证）
 
 可选 OD_GATEWAY_ROUTE_POOLS='{"aura":["aura-a","aura-b"],"cascade-local":["cascade-a","cascade-b"]}'。每个 ID 须对应 OD_INFERENCE_MONITORS 中相同服务及 profile 的专属直连 Head WebSocket gateway_upstream；全局最多 8 个 monitor。未配置池保持原固定路由（不增加强制健康门控），已有 OD_AURA_UPSTREAM/OD_CASCADE_UPSTREAM 若仍设置则必须为对应池成员；cascade-api 继续按应用绑定的模型及签名 Worker 路由，不跨模型负载均衡。实例地址仅服务端配置，不由客户端传入。迁移 0027 创建 gateway_route_health，全部 Gateway 副本共享 PostgreSQL 样本，使用数据库时间、拒绝旧结果覆盖新结果，监控身份变更不复用健康记录。后台约每5秒（另加请求耗时）并发采集固定 /health 和已校验 Monitor Native readiness；无可路由 Stage、预热未完成、任一必需容器不可用、监控不可达或无 Native 就绪快照均不可分配。单次失败立即摘除，至少间隔5秒的连续成功观察恢复；样本超过20秒视作未知并拒绝分配。每次选路在 access advisory lock 内排除服务/实例维护及不可用端点，以有效网关租约最少者优先，平局按路由哈希稳定排序；票据不预留实例，连接时重新选择并写入租约。无可用健康实例返回 no_healthy_instance，关闭码1013。既有会话不会自动迁移、重放或被健康采样强制关闭。实例面板展示健康/摘除/恢复观察/未知/固定路由。HTTP + Native 注册观测不是实际模型推理；生产升级仍需管理员确认真实生成。所有 Gateway 副本须同步升级并使用相同配置。实际 GPU 流量分配、故障切换与性能待验证。
+
+
+#### Native 实际生成探测（待验证）
+
+管理员可在已明确绑定独占 gateway_upstream 的 cascade-local / aura 实例进入维护并排空后，从实例面板发起文本或文本与音频探测。服务端固定使用部署 Native model、随机合成测试标识和无工具会话，不接受用户自定义 prompt、目标 URL、模型或凭证，不跟随重定向，不使用环境代理。POST /api/admin/inference/native-probes/{monitor_id} 使用 CSRF、confirm=true、32位随机 id 和 mode（text / text_audio）；GET /api/admin/inference/native-probes 返回每个当前配置实例最近一次探测。迁移 0028 持久化最新结果、探测状态、TTFT、TTFA、总耗时及有限错误码，不保存生成文本、音频、提示词或原始上游报错。会话最多约30秒，限制事件、文本、音频及帧大小；必须完成回复且包含随机标识，音频模式还须收到有效 PCM16 音频。请求提交与观察分别写入审计。全平台身份域同一时刻最多一个手动探测，同实例30秒冷却；先在 access 锁内确认排空并提交持久 guard 再访问 Native，探测执行时阻止恢复接入及新的 Stage 重启。异常中断最多保守阻塞180秒后显示 unknown，不能视为成功；必须人工确认残留请求已结束。探测结果不自动改变路由池健康状态、不自动恢复接入、不等同 ASR/全双工/语义正确率验证。API 级联暂不开放该探测，避免绕开模型和 Worker 签名绑定。正常生产会话不触发周期性生成探测。实际模型及音频播放验收待验证。

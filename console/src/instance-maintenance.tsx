@@ -3,6 +3,8 @@ import {useQuery,useQueryClient} from '@tanstack/react-query'
 import {Alert,Button,Dialog,Notice,Spin,Tag} from './ui'
 import {request,type Session} from './client'
 import type {ApiBody,ApiResponse} from './api-contract'
+import NativeProbe from './native-probe'
+import {useMaintenance} from './service-maintenance'
 
 const root='/api/admin/inference/maintenance/instances' as const
 type Inventory=ApiResponse<'/api/admin/inference/maintenance/instances/list'>
@@ -19,6 +21,7 @@ export function useInstanceMaintenance(session:Session){
 
 export default function InstanceMaintenance({monitorId,session}:{monitorId:string;session:Session}){
   const query=useInstanceMaintenance(session)
+  const services=useMaintenance(session)
   const client=useQueryClient()
   const row=query.data?.find(r=>r.monitor_id===monitorId)
   const [draft,setDraft]=useState<Edit|null>(null)
@@ -53,6 +56,7 @@ export default function InstanceMaintenance({monitorId,session}:{monitorId:strin
       {row.service_paused&&<Notice>服务级维护仍生效，单独恢复实例不会解除服务级暂停。</Notice>}
       <div className="tools"><Button danger={!row.paused} disabled={busy} onClick={()=>{setError('');setDraft({paused:!row.paused,version:row.version,confirm:true})}}>{row.paused?'恢复实例接入':'进入实例维护'}</Button>
         <Button onClick={()=>{void query.refetch()}}>刷新实例状态</Button></div>
+      {row.service!=='cascade-api'&&<NativeProbe session={session} monitorId={monitorId} drained={row.state==='gateway_drained'||(!services.isError&&services.data?.find(s=>s.service===row.service)?.state==='gateway_drained')}/> }
     </>}
     <Dialog open={!!draft} danger title={draft?.paused?'确认进入实例维护':'确认恢复实例接入'}
       okText={draft?.paused?'暂停实例新连接':'恢复实例接入'} confirmLoading={busy} closable={!busy} keyboard={!busy}
