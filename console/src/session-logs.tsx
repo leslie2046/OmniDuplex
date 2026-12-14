@@ -10,7 +10,7 @@ type Page = components['schemas']['SessionPage']
 const statuses = {open:'未结束', ended:'已结束', failed:'失败'}
 const sources = {browser:'浏览器', sdk:'SDK'}
 const reasons:Record<string,string> = {
-  client_closed:'客户端关闭', upstream_closed:'推理服务关闭', revoked:'访问权限失效',
+  client_closed:'客户端关闭', upstream_closed:'推理服务关闭', revoked:'访问权限失效', lease_expired:'连接租约过期（异常回收）',
   invalid_frame:'消息格式或参数不受支持', upstream_error:'推理服务异常', authorization_error:'权限复核异常'
 }
 const options=(all:string, values:Record<string,string>)=>[

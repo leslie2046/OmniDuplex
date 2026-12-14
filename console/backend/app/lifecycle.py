@@ -61,11 +61,13 @@ def maintenance(engine, cfg):
         # Do not queue behind another worker or administrative transaction.
         if not db.scalar(text("SELECT pg_try_advisory_xact_lock(704332109)")):
             return 0, 0
+        db.execute(text("SET LOCAL statement_timeout = '5s'"))
         stamp = db.scalar(select(func.clock_timestamp()))
         expired = select(RealtimeSession.id).where(
             scope(cfg), RealtimeSession.ended_at.is_(None),
             RealtimeSession.lease_until <= stamp).order_by(RealtimeSession.lease_until).limit(BATCH)
-        reaped = db.execute(update(RealtimeSession).where(RealtimeSession.id.in_(expired))
+        reaped = db.execute(update(RealtimeSession).where(RealtimeSession.id.in_(expired),
+            RealtimeSession.ended_at.is_(None), RealtimeSession.lease_until <= stamp)
             .values(ended_at=RealtimeSession.lease_until, end_reason="lease_expired", lease_until=None)).rowcount
         _, days = limits(db, cfg)
         removed = 0

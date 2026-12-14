@@ -94,7 +94,7 @@ export class Call {
         {model,modalities:['text'],turn_detection:null,extra_body,...prompt}:
         {...audioSettings,model,extra_body,...prompt}
       socket.onopen=()=>this.send({type:'session.update',session})
-      socket.onclose=()=>this.stop(this.ready?'连接已断开，请重新连接。':error)
+      socket.onclose=event=>this.stop(event.code===1013&&event.reason==='capacity_exhausted'?'平台并发已满，请稍后重新连接。':this.ready?'连接已断开，请重新连接。':error)
       socket.onmessage=({data})=>{
         try { this.receive(JSON.parse(data)) }
         catch { this.stop('无法处理实时服务返回的数据。') }

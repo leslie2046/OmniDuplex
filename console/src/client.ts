@@ -42,6 +42,7 @@ export async function request<T>(url: string, csrf?: string, change?: object, me
       mcp_unsupported:'该推理模式暂不支持 MCP。',
       duplicate_app:'应用名称已被占用，请换一个名称。',
       unsupported_session_defaults:'该模式不支持当前会话参数。',
+      retention_confirmation_required:'开启或缩短日志保留期限需要确认删除风险。',
       settings_stale:'系统设置已被其他管理员修改，请刷新后重试。',
       app_stale:'应用已变更，请关闭并刷新后重试。',
       app_disabled:'应用已停用，请先启用。',
