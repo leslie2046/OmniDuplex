@@ -139,3 +139,5 @@
   .od-page-heading { flex-direction: column; align-items: flex-start; gap: var(--od-space-2); }
   .od-page-heading h1 { font-size: calc(var(--od-title) - var(--od-space-1)); }
 }
+
+.od-brand-name { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:inherit }

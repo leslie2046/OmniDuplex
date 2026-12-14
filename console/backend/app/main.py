@@ -18,6 +18,7 @@ from .apps import router, revoke_owner_keys
 from .config import Settings
 from .dashboard import dashboard_router
 from .performance_api import performance_router
+from .platform import effective, platform_router
 from .gateway import gateway_router
 from .inference import inference_router
 from .models import Audit, LoginFlow, LoginSession, User
@@ -45,6 +46,7 @@ class Me(BaseModel):
     user: Profile
     csrf: str
     auto_approve: bool
+    site_name: str = 'OmniDuplex'
 
 
 class UserList(BaseModel):
@@ -111,8 +113,17 @@ def create_app(settings: Settings | None = None, *, transport=None):
             raise HTTPException(401, "session_expired")
         return user
 
-    def admin(user: User = Depends(current)):
+    def admin(user: User = Depends(current), db: Session = Depends(database)):
         if user.status != "active" or user.role != "admin":
+            # Record authenticated role denials, at most once per actor per minute.
+            # Never store raw paths, headers, parameters or unauthenticated claims.
+            lock_access(db)
+            recent = db.scalar(select(Audit.id).where(Audit.user_id == user.id,
+                Audit.action == 'admin.access', Audit.created_at >= now() - timedelta(minutes=1)).limit(1))
+            if not recent:
+                db.add(Audit(actor_id=user.id, user_id=user.id, action='admin.access',
+                    after='admin_required', result='denied', request_id=secrets.token_hex(16)))
+                db.commit()
             raise HTTPException(403, "admin_required")
         return user
 
@@ -159,7 +170,7 @@ def create_app(settings: Settings | None = None, *, transport=None):
         fresh = user is None
         if fresh:
             user = User(issuer=cfg.oidc_issuer, subject=claims["sub"], role="user",
-                        status="active" if cfg.auto_approve else "pending")
+                        status="active" if effective(db, cfg)[1] else "pending")
             db.add(user)
         if user.status == "disabled":
             result.headers["location"] = cfg.origin + "/?auth=disabled"
@@ -181,9 +192,10 @@ def create_app(settings: Settings | None = None, *, transport=None):
         return result
 
     @app.get("/api/me")
-    def me(request: Request, user: User = Depends(current)) -> Me:
+    def me(request: Request, user: User = Depends(current), db: Session = Depends(database)) -> Me:
+        name, approval, _ = effective(db, cfg)
         return Me(user=Profile.model_validate(user), csrf=digest("csrf:" + request.cookies[sid]),
-                  auto_approve=cfg.auto_approve)
+                  auto_approve=approval, site_name=name)
 
     @app.post("/auth/logout", status_code=204)
     def logout(request: Request, user: User = Depends(current), db: Session = Depends(database)):
@@ -253,6 +265,7 @@ def create_app(settings: Settings | None = None, *, transport=None):
             query = query.where(Audit.user_id == user_id)
         return db.scalars(query.order_by(Audit.id.desc()).limit(50)).all()
 
+    app.include_router(platform_router(cfg, database, admin))
     app.include_router(mcp_router(cfg, database, current, admin))
     app.include_router(provider_router(cfg, database, admin))
     app.include_router(inference_router(cfg, database, admin))

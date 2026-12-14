@@ -1,0 +1,150 @@
+"""Administrative settings and metadata-only audit queries."""
+from datetime import date, datetime, time, timedelta, timezone
+from typing import Literal
+import secrets
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import String, cast, func, or_, select
+from sqlalchemy.orm import Session, aliased
+
+from .access import now
+from .models import Audit, PlatformSettings, User
+
+
+def effective(db, cfg):
+    row = db.get(PlatformSettings, cfg.oidc_issuer)
+    return (row.site_name, row.auto_approve, row.version) if row else ("OmniDuplex", cfg.auto_approve, 0)
+
+
+class SettingsEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int = Field(ge=0, strict=True)
+    site_name: str = Field(min_length=1, max_length=48)
+    auto_approve: bool = Field(strict=True)
+
+    @field_validator("site_name")
+    @classmethod
+    def clean_name(cls, value):
+        value = value.strip()
+        if not value or not value.isprintable():
+            raise ValueError("invalid site name")
+        return value
+
+
+class SettingsView(SettingsEdit):
+    session_hours: int
+    secure: bool
+    cascade_configured: bool
+    aura_configured: bool
+    mcp_executor_enabled: bool
+    provider_connections: int
+    mcp_connections: int
+
+
+class AuditRow(BaseModel):
+    request_id: str
+    actor_id: int | None
+    actor_name: str | None
+    user_id: int
+    user_name: str
+    action: str
+    target: str
+    result: str
+    before: str | None
+    after: str
+    created_at: datetime
+
+
+class AuditPage(BaseModel):
+    items: list[AuditRow]
+    total: int
+
+
+def platform_router(cfg, database, admin):
+    api = APIRouter()
+
+    def settings_view(db):
+        name, approval, version = effective(db, cfg)
+        return SettingsView(site_name=name, auto_approve=approval, version=version,
+            session_hours=cfg.session_hours, secure=cfg.secure,
+            cascade_configured=bool(cfg.cascade_upstream), aura_configured=bool(cfg.aura_upstream),
+            mcp_executor_enabled=cfg.mcp_executor_enabled,
+            provider_connections=len(cfg.provider_connections), mcp_connections=len(cfg.mcp_connections))
+
+    @api.get("/api/branding")
+    def branding(db: Session = Depends(database)):
+        return {"site_name": effective(db, cfg)[0]}
+
+    @api.get("/api/admin/settings")
+    def settings(actor: User = Depends(admin), db: Session = Depends(database)) -> SettingsView:
+        return settings_view(db)
+
+    @api.patch("/api/admin/settings")
+    def save_settings(value: SettingsEdit, actor: User = Depends(admin), db: Session = Depends(database)) -> SettingsView:
+        # current() already holds the transaction-wide access lock, shared with OIDC registration.
+        old_name, old_approval, version = effective(db, cfg)
+        if version != value.version:
+            raise HTTPException(409, "settings_stale")
+        if (old_name, old_approval) != (value.site_name, value.auto_approve):
+            row = db.get(PlatformSettings, cfg.oidc_issuer)
+            if not row:
+                row = PlatformSettings(issuer=cfg.oidc_issuer, version=0)
+                db.add(row)
+            row.site_name, row.auto_approve = value.site_name, value.auto_approve
+            row.version = version + 1
+            # No arbitrary administrator-entered strings in audit.
+            before = "auto_approve=" + str(old_approval).lower()
+            after = "auto_approve=" + str(value.auto_approve).lower()
+            if old_name != value.site_name:
+                after += "; site_name_changed"
+            db.add(Audit(actor_id=actor.id, user_id=actor.id, action="settings.update",
+                         before=before, after=after, request_id=secrets.token_hex(16)))
+            db.commit()
+        return settings_view(db)
+
+    @api.get("/api/admin/audit")
+    def audit(actor: User = Depends(admin), db: Session = Depends(database),
+              q: str = Query("", max_length=100), action: str | None = Query(None, max_length=80),
+              result: Literal["success", "denied"] | None = None,
+              start: date | None = None, end: date | None = None,
+              page: int = Query(1, ge=1, le=1000000)) -> AuditPage:
+        today = now().date()
+        start, end = start or today, end or today
+        if start > end or end > today or (end - start).days > 30:
+            raise HTTPException(422, "invalid_date_range")
+        lower = datetime.combine(start, time.min, timezone.utc)
+        upper = datetime.combine(end + timedelta(days=1), time.min, timezone.utc)
+        operator = aliased(User)
+        query = (select(Audit, User.name, operator.name)
+                 .join(User, User.id == Audit.user_id)
+                 .outerjoin(operator, (operator.id == Audit.actor_id) & (operator.issuer == actor.issuer))
+                 .where(User.issuer == actor.issuer, Audit.created_at >= lower, Audit.created_at < upper))
+        if result:
+            query = query.where(Audit.result == result)
+        if action:
+            query = query.where(Audit.action == action)
+        if term := q.strip():
+            query = query.where(or_(User.name.icontains(term, autoescape=True),
+                operator.name.icontains(term, autoescape=True), Audit.action.icontains(term, autoescape=True),
+                Audit.after.icontains(term, autoescape=True), Audit.request_id.icontains(term, autoescape=True),
+                cast(Audit.user_id, String).icontains(term, autoescape=True),
+                cast(Audit.actor_id, String).icontains(term, autoescape=True)))
+        total = db.scalar(select(func.count()).select_from(query.subquery()))
+        rows = db.execute(query.order_by(Audit.id.desc()).offset((page - 1) * 10).limit(10))
+        items = []
+        for row, user_name, actor_name in rows:
+            if row.action.startswith(("app.", "key.", "mcp.", "provider.")):
+                target = row.after.split(" ", 1)[0]
+            elif row.action == "settings.update":
+                target = "平台设置"
+            elif row.result == "denied":
+                target = "管理接口"
+            else:
+                target = user_name
+            items.append(AuditRow(request_id=row.request_id, actor_id=row.actor_id, actor_name=actor_name,
+                user_id=row.user_id, user_name=user_name, action=row.action, target=target, result=row.result,
+                before=row.before, after=row.after, created_at=row.created_at))
+        return AuditPage(items=items, total=total)
+
+    return api
