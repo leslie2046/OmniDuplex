@@ -260,3 +260,24 @@ sh scripts/console.sh backup-stop --tag v1
 ```
 
 本地构建可直接 backup-start --tag v1。先启动 db，使用同一 Linux 运维用户执行上述命令及备份/恢复；默认目录 backups/console，可指定 --backup-dir，所有操作须使用同一目录。Worker 以当前运维 UID/GID 运行，要求目录 0700 且归该用户所有。修改 .env.console 中 CONSOLE_BACKUP_INTERVAL_HOURS（1–168）、CONSOLE_BACKUP_RETENTION_DAYS（1–365）、CONSOLE_BACKUP_MIN_KEEP（1–100）后重新 backup-start 生效。backup-status 可查看容器健康，判断依据为最近成功归档时间，不代表真实试恢复。普通 Console 启停命令不管理独立 Worker；完整维护或恢复前先 backup-stop，确认恢复后再启动。备份镜像需独立构建/发布，正常 API/Web 镜像不变。备份仍是本地未加密敏感文件，需自行加密异地复制，监控磁盘余量。
+
+
+### 独立 Stage Control Agent（待验证）
+
+与只读 Monitor 独立部署，默认不启动、不由 Console 自动启用。当前仅用于受信任运维者验证控制协议，不包含 Console 管理员接口或界面。
+
+```sh
+sh scripts/stage-control.sh init
+sh scripts/stage-control.sh build
+sh scripts/stage-control.sh start aura
+sh scripts/stage-control.sh ps
+sh scripts/stage-control.sh token
+```
+
+支持 aura、cascade_judge_9b、cascade_judge_api。持久配置写入 .env.stage-control；start 的 profile 参数仅覆盖当次启动。独立镜像支持 build/push/pull；stop、restart、down 只管理 Agent 容器。down 保留 control-state volume（凭据及任务记录）。
+
+默认回环监听 8188，独立随机 Bearer Token，不复用 Monitor Token。跨主机只允许受控 HTTPS 反代，限制来源，严禁公网暴露。Docker socket 即使 :ro 也有宿主机等价权限；只允许可信管理员部署镜像，不给 Console 容器挂载 socket。当前没有 Docker API 授权代理。
+
+协议：GET /v1/control/health，POST /v1/control/restart（JSON: id 为32位小写十六进制随机操作 ID，service 为当前 profile 的固定 worker 名，replica 为 Monitor 返回的12位 ID，started_at 为该副本启动时间，confirm 必须为 true），GET /v1/control/operations/{id}。所有接口要求独立 Bearer 认证。不允许 head、webui、llm-api 或 external-runtime，不支持多副本重启。只操作完整容器 ID，拒绝过期启动时间及 profile 不匹配。
+
+异步任务持久化状态 running/rejected/unknown/restart_returned；重复同 ID 同内容查询已有记录，不重放；同 ID 不同内容拒绝；同时最多一个运行任务，达到10000条记录后拒绝新任务而不是删除幂等历史。Agent 重启后将运行中任务标记 unknown，不自动重试。restart_returned 只表示 Docker restart 命令成功返回，readiness_verified 永远为 false，不代表 Native membership 或模型就绪。当前采用原容器 restart，不重建容器，与 stages.sh force-recreate 语义不同，尚未验证 Native 动态重新注册。此阶段禁止用于生产会话；测试前断开会话，不与本机 stages.sh 或其他运维命令并发操作。下一阶段需要共享维护锁、原生重新注册确认、Console 管理员授权/审计和 UI；Agent 日志及记录不是完整用户身份审计。
