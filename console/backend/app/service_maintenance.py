@@ -13,7 +13,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .access import digest
-from .models import Audit, RealtimeSession, ServiceMaintenance, User
+from .models import Audit, RealtimeSession, ServiceMaintenance, StageOperation, User
 from .protocol import NATIVE_MODELS
 
 ROOT = "/api/admin/inference/maintenance"
@@ -30,6 +30,16 @@ def lease_count(db,cfg,service):
         .where(User.issuer==cfg.oidc_issuer,RealtimeSession.model==service,
                RealtimeSession.ended_at.is_(None),
                RealtimeSession.lease_until>func.clock_timestamp()))
+
+
+def unresolved_operations(db,cfg,service):
+    # Include deleted/reconfigured monitor IDs conservatively: an old unknown
+    # operation must not be silently ignored just because config changed.
+    monitors=cfg.inference_monitors
+    ids=db.scalars(select(StageOperation.monitor_id).where(
+        StageOperation.issuer_ref==digest(cfg.oidc_issuer),
+        StageOperation.state.in_(("submitting","running","unknown","restart_returned"))))
+    return any(name not in monitors or monitors[name].service==service for name in ids)
 
 
 class MaintenanceEdit(BaseModel):
@@ -73,6 +83,8 @@ def maintenance_router(cfg,database,admin):
         version=row.version if row else 0
         if version!=value.version:
             raise HTTPException(409,"maintenance_stale")
+        if not value.paused and unresolved_operations(db,cfg,service):
+            raise HTTPException(409,"maintenance_operation_unresolved")
         if bool(row and row.paused)!=value.paused:
             if row is None:
                 row=ServiceMaintenance(issuer_ref=key[0],service=service,version=0)
