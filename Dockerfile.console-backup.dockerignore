@@ -1,0 +1,4 @@
+**
+!scripts/
+!scripts/console_backup.py
+!scripts/console_backup_worker.py
