@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Drawer, Empty, Icon, Input, Pagination, Select, Spin, Table } from './ui'
 import { formatTime, request } from './client'
 import type { components } from './api'
+import { SessionPerformance } from './performance'
 
 type Log = components['schemas']['SessionLog']
 type Page = components['schemas']['SessionPage']
@@ -88,6 +89,7 @@ export default function SessionLogs({appId,userId}:{appId:string;userId:number})
           <dt>结束时间</dt><dd>{detail.ended_at?formatTime(detail.ended_at):'尚未记录'}</dd>
           <dt>结束原因</dt><dd>{detail.end_reason?reasons[detail.end_reason]||'未知':'尚未记录'}</dd></dl>
         {!detail.ended_at&&<small>时长计算至列表刷新时。网关异常退出时可能缺少结束记录。</small>}
+        <SessionPerformance key={detail.id} sessionId={detail.id}/>
       </div>}
     </Drawer>
   </section>

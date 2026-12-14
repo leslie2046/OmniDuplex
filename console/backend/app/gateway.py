@@ -143,11 +143,15 @@ async def relay(socket, upstream, engine, cfg, grant):
                 return "upstream_error", 1011
             if not mcp:
                 await socket.send_text(to_public(raw, grant.model, trace.observe))
+                for row in trace.drain():
+                    await socket.send_json({"type": "console.performance.response", "trace": row})
                 continue
             async with mcp.lock:
                 event = await mcp.observe(raw)
                 trace.observe(event)
                 await socket.send_text(to_public(json.dumps(event, allow_nan=False), grant.model))
+                for row in trace.drain():
+                    await socket.send_json({"type": "console.performance.response", "trace": row})
         return "upstream_closed", 1000
 
     async def monitor():

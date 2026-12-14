@@ -149,8 +149,11 @@ class Collector:
                 row.first_text = stamp
         if t in AUDIO_EVENTS and row.first_audio is None:
             data = event.get("delta") or event.get("audio")
-            if isinstance(data, str) and data:
-                row.first_audio = stamp
+            if (isinstance(data, str) and data and len(data) % 4 == 0
+                    and re.fullmatch(r'[A-Za-z0-9+/]+={0,2}', data)):
+                size = len(data) // 4 * 3 - (2 if data.endswith('==') else 1 if data.endswith('=') else 0)
+                if size > 0 and size % 2 == 0:
+                    row.first_audio = stamp
         # Only known numeric observations, no raw metadata or arbitrary strings.
         for stage_id, values in stage_snapshot(event).items():
             if not isinstance(stage_id, str) or not re.fullmatch(r"(?:[0-9]|[12][0-9]|3[01])", stage_id):
@@ -220,14 +223,23 @@ class TraceWriter:
         self.engine, self.session_id = engine, session_id
         self.queue = asyncio.Queue(maxsize=256)
         self.dropped = 0
+        self.live = []
         self.collector = Collector(session_id, self.enqueue)
         self.task = asyncio.create_task(self.run())
 
     def enqueue(self, value):
+        if value[0] == 'response':
+            row = value[1]
+            self.live.append({**row, 'started_at': row['started_at'].isoformat(),
+                              'ended_at': row['ended_at'].isoformat()})
         try:
             self.queue.put_nowait(value)
         except asyncio.QueueFull:
             self.dropped += 1
+
+    def drain(self):
+        rows, self.live = self.live, []
+        return rows
 
     def upload(self, event):
         try:
