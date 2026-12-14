@@ -1,6 +1,7 @@
 """Console control plane. Never send a restart twice or expose Agent credentials."""
 import asyncio
 import json
+import secrets
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -107,11 +108,15 @@ def apply(db,row,result):
         state,code="unknown","agent_result_unavailable"
     else:
         state,code=result.state,result.code
+    if row.state=="running" and state=="unknown" and result is None:
+        # A failed read is not evidence that a previously running task stopped.
+        db.commit()
+        return view(row)
     if (row.state,row.code)!=(state,code):
         row.state,row.code,row.updated_at=state,code,now()
         db.add(Audit(actor_id=row.actor_id,user_id=row.actor_id,
             action="inference.stage_restart.observe",after=json.dumps({"id":row.id,"state":state,"code":code}),
-            request_id=__import__("secrets").token_hex(16)))
+            request_id=secrets.token_hex(16)))
     db.commit()
     return view(row)
 
@@ -147,6 +152,14 @@ def stage_router(cfg,database,admin):
         monitor=cfg.inference_monitors.get(value.monitor_id)
         if not connection or not monitor or value.service not in PROFILES[monitor.profile]:
             raise HTTPException(409,"control_not_configured")
+        # Admin mutations are serialized by current() until the intent commits.
+        # Unknown outcomes are deliberately not replayed; the Agent also
+        # serializes execution and checks the target generation.
+        pending=db.scalar(select(StageOperation.id).where(StageOperation.issuer_ref==issuer,
+            StageOperation.monitor_id==value.monitor_id,
+            StageOperation.state.in_(("submitting","running"))).limit(1))
+        if pending:
+            raise HTTPException(409,"operation_in_progress")
         # Fresh inventory, never trust the browser's claimed container generation.
         async with httpx.AsyncClient(timeout=2,follow_redirects=False,trust_env=False) as client:
             observed=await probe(value.monitor_id,monitor,client)
@@ -163,7 +176,7 @@ def stage_router(cfg,database,admin):
         db.add(row)
         db.add(Audit(actor_id=actor.id,user_id=actor.id,action="inference.stage_restart.request",
             after=json.dumps({"id":value.id,"monitor_id":value.monitor_id,"service":value.service,"replica":value.replica}),
-            request_id=__import__("secrets").token_hex(16)))
+            request_id=secrets.token_hex(16)))
         db.commit()
         result=await remote(connection,"POST","/restart",value.model_dump(exclude={"monitor_id"}))
         return apply(db,row,result)
@@ -177,7 +190,7 @@ def stage_router(cfg,database,admin):
             return view(row)
         connection=cfg.stage_controls.get(row.monitor_id)
         if not connection or target_ref(cfg,row.monitor_id)!=row.target_ref:
-            return view(row)
+            return apply(db,row,None)
         result=await remote(connection,"GET","/operations/"+row.id)
         return apply(db,row,result)
 
