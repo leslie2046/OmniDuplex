@@ -5,21 +5,28 @@ from datetime import datetime, timezone, timedelta
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from app import stage_operations as operations
+from app import stage_operations as operations, native_probes as probes
+from app.gateway_routing import persist_samples,sample_time
 from app.config import InferenceMonitor, StageControlConnection
 from app.inference_runtime import MonitorView, Snapshot
 from app.models import Audit, StageOperation, RealtimeSession
 from tests.test_access import setup, signin
 
 
-@pytest.mark.parametrize('scope',['service','instance'])
+@pytest.mark.parametrize('scope',['service','instance','pool'])
 def test_stage_operations(setup, monkeypatch,scope):
     endpoint='ws://head.internal:8090/v1/realtime'
-    if scope=='instance':
+    if scope in ('instance','pool'):
         setup.aura_upstream=endpoint
     setup.inference_monitors={"host-a":InferenceMonitor(service="aura",profile="aura",
         endpoint="https://monitor.internal/v1/monitor/snapshot",token="m"*48,
-        gateway_upstream=endpoint if scope=="instance" else None)}
+        gateway_upstream=endpoint if scope in ("instance","pool") else None)}
+    peer="ws://peer.internal:8090/v1/realtime"
+    if scope=="pool":
+        setup.inference_monitors["host-b"]=InferenceMonitor(service="aura",profile="aura",
+            endpoint="https://peer-monitor.internal/v1/monitor/snapshot",token="m"*48,gateway_upstream=peer)
+        setup.gateway_route_pools={"aura":["host-a","host-b"]}
+        setup.validate_urls()
     setup.stage_controls={"host-a":StageControlConnection(
         endpoint="https://control.internal/v1/control",token="c"*48)}
     started=datetime.now(timezone.utc)-timedelta(minutes=2)
@@ -66,7 +73,7 @@ def test_stage_operations(setup, monkeypatch,scope):
             db.add(RealtimeSession(id="ses_drain",user_id=uid,
                 app_id="test",app_version=1,source="browser",model="aura",
                 lease_until=datetime.now(timezone.utc)+timedelta(minutes=5)))
-        if scope=="instance":
+        if scope in ("instance","pool"):
             row=admin.get("/api/admin/inference/maintenance/instances/list").json()[0]
             assert row["unknown_sessions"]==1 and row["active_sessions"]==0 and row["state"]=="draining"
         assert admin.post(root,json=body).json()["detail"]=="maintenance_draining"
@@ -74,6 +81,11 @@ def test_stage_operations(setup, monkeypatch,scope):
             row=db.get(RealtimeSession,"ses_drain")
             row.ended_at=datetime.now(timezone.utc)
             row.lease_until=None
+        if scope=="pool":
+            assert admin.post(root,json=body).json()["detail"]=="rolling_peer_required"
+            stamp=sample_time(engine)
+            persist_samples(engine,setup,stamp-timedelta(seconds=6),{peer:True})
+            persist_samples(engine,setup,stamp,{peer:True})
         assert admin.post(root,json={**body,"replica":"b"*12}).status_code==409
         assert calls==[]
         result=admin.post(root,json=body)
@@ -90,6 +102,19 @@ def test_stage_operations(setup, monkeypatch,scope):
         assert admin.get(root+"/"+body["id"]).json()["readiness_verified"]
         assert admin.get(root+"/"+body["id"]).json()["state"]=="service_routable"
         assert calls==["POST","GET","GET"]
+        if scope=="pool":
+            resume={"paused":False,"version":1,"confirm":True}
+            assert admin.patch(maintenance,json=resume).json()["detail"]=="rolling_health_required"
+            stamp=sample_time(engine)
+            persist_samples(engine,setup,stamp-timedelta(seconds=6),{endpoint:True})
+            persist_samples(engine,setup,stamp,{endpoint:True})
+            assert admin.patch(maintenance,json=resume).json()["detail"]=="rolling_probe_required"
+            async def generate(*args):
+                return probes.Result("ok",12,34,56)
+            monkeypatch.setattr(probes,"generate",generate)
+            result=admin.post(probes.ROOT+"/host-a",json={"id":"8"*32,"mode":"text_audio","confirm":True})
+            assert result.status_code==200,result.text
+            assert result.json()["state"]=="passed"
         assert admin.patch(maintenance,json={"paused":False,"version":1,"confirm":True}).json()["state"]=="accepting"
         data=admin.get(root)
         assert len(data.json())==1
