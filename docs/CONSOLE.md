@@ -296,3 +296,8 @@ sh scripts/stage-control.sh token
 #### Console Stage 运维 API（待验证）
 
 可选配置 OD_STAGE_CONTROLS='{"host-a":{"endpoint":"https://control.internal/v1/control","token":"<independent-control-token>"}}'，键必须对应 OD_INFERENCE_MONITORS 中同一推理实例，凭据不得相同。默认未配置，不开放目标；仅受信任加密私网可明确设置 allow_http=true。重建 Console API 使配置生效；数据库迁移 0023。仅管理员可读取/提交，写入受 CSRF 保护。POST /api/admin/inference/stage-operations 接收操作 ID、monitor_id、service、replica、started_at、confirm；先重新检查监控快照与目标代际，持久化提交意图和审计，再发送固定 Agent 请求。相同 ID 不自动重发；同一目标有提交中或运行中任务则拒绝新任务。GET 同路径返回最近100条；GET /targets 返回可运维监控 ID；GET /{id} 查询并保存远端状态，失败时保留已知 running 或标记 unknown。已知终态不重新查询，目标配置变更不向新端点查询旧任务。操作与状态变更记录写入 PostgreSQL 审计，凭据与端点不出现在 API 返回。没有自动恢复/重试或会话排空，尚未接入前端；实际 GPU 验证之前仅供受控测试。
+
+
+#### Stage 日志预览 Agent 协议（待验证）
+
+独立 Control Agent 增加 GET /v1/control/logs/{service}/{replica}/{lines}，独立 Bearer 认证。允许当前 profile 的 Head 和模型 Stage（包括 LLM API），仅接受12位容器 ID 前缀、50/100/200 行三个固定档位，重新检查 Compose project、profile、service 及完整容器身份，支持已退出容器。不接受任意命令、follow 或自定义 Docker flags。Docker 日志读取限制约4秒、32KiB原始输出，单行最多2048字符，超限明确 truncated；匹配常见凭据、URL、对话、工具调用等关键词的整行抑制，清除 ANSI 控制字符。此为尽力脱敏，无法保证日志不含隐私、患者信息或未识别凭据；仅可信运维者在受控私网访问，生产日志源本身必须禁止记录敏感内容。日志不写入 Agent SQLite 或 Console PostgreSQL；不提供下载、流式追踪及历史归档。Console 管理员代理、查询审计和界面下一阶段接入。升级 Agent 镜像无需重启模型。
