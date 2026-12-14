@@ -76,18 +76,20 @@ class SessionPolicy:
         self.model = model
         self.defaults = SessionDefaults.model_validate(defaults or {})
         self.initialized = False
+        self.values = self.defaults.model_dump(exclude_none=True)
+        self.has_defaults = bool(self.values.keys() - {"allow_override"})
         self.top, self.extra = native_fields(model)
 
     def apply(self, event):
         if event["type"] != "session.update":
-            if not self.initialized and self.defaults.model_dump(exclude_none=True).keys() - {"allow_override"}:
+            if not self.initialized and self.has_defaults:
                 if event["type"] not in {"session.close", "session.heartbeat"}:
                     raise ValueError("session_update_required")
             return
         session = event["session"]
         first = not self.initialized
         self.initialized = True
-        values = self.defaults.model_dump(exclude_none=True)
+        values = self.values
         locked = not self.defaults.allow_override
 
         # Normalize AURA public aliases before merging. Conflicting aliases are rejected.
