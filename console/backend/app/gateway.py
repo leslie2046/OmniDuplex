@@ -19,8 +19,8 @@ from .config import Settings
 from .mcp_relay import McpRelay
 from .lifecycle import reserve, renew, RENEW_SECONDS
 from .models import ApiKey, Application, LoginSession, RealtimeSession, User
-from .protocol import NATIVE_MODELS, to_native, to_public
-from .performance import TraceWriter
+from .protocol import NATIVE_MODELS, native_event, parse_event, to_public
+from .performance import PLAYBACK_EVENT, TraceWriter
 from .realtime import consume_ticket
 from .session_defaults import SessionPolicy
 
@@ -128,7 +128,7 @@ def finish(engine, grant, reason):
 
 
 async def relay(socket, upstream, engine, cfg, grant):
-    trace = TraceWriter(engine, grant.id)
+    trace = TraceWriter(engine, grant.id, browser=grant.key_id is None)
     policy = SessionPolicy(grant.model, grant.defaults)
     internal_route = None
     if grant.binding and grant.binding.worker_route:
@@ -144,7 +144,13 @@ async def relay(socket, upstream, engine, cfg, grant):
             if raw is None or len(raw) > 2**22:
                 return "invalid_frame", 1008
             try:
-                payload = to_native(raw, grant.model, policy, trace.upload, internal_route=internal_route)
+                event = parse_event(raw)
+                if event['type'] == PLAYBACK_EVENT:
+                    if grant.key_id is not None:
+                        return 'invalid_frame', 1008
+                    trace.report_playback(event)
+                    continue  # Console-local telemetry never reaches the inference service.
+                payload = native_event(event, grant.model, policy, trace.upload, internal_route=internal_route)
             except (ValueError, RecursionError):
                 return "invalid_frame", 1008
             if not mcp:
@@ -166,14 +172,14 @@ async def relay(socket, upstream, engine, cfg, grant):
             if not mcp:
                 await socket.send_text(to_public(raw, grant.model, trace.observe))
                 for row in trace.drain():
-                    await socket.send_json({"type": "console.performance.response", "trace": row})
+                    await socket.send_json(trace.live_event(row))
                 continue
             async with mcp.lock:
                 event = await mcp.observe(raw)
                 trace.observe(event)
                 await socket.send_text(to_public(json.dumps(event, allow_nan=False), grant.model))
                 for row in trace.drain():
-                    await socket.send_json({"type": "console.performance.response", "trace": row})
+                    await socket.send_json(trace.live_event(row))
         return "upstream_closed", 1000
 
     async def monitor():

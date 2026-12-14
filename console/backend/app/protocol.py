@@ -35,7 +35,10 @@ def parse_event(raw: str) -> dict:
 
 
 def to_native(raw: str, model: str = PUBLIC_MODEL, policy=None, observer=None, *, internal_route=None) -> str:
-    event = parse_event(raw)
+    return native_event(parse_event(raw), model, policy, observer, internal_route=internal_route)
+
+
+def native_event(event: dict, model: str = PUBLIC_MODEL, policy=None, observer=None, *, internal_route=None) -> str:
     kind = event["type"]
     if kind not in CLIENT_EVENTS:
         raise ValueError("unsupported_event")

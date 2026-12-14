@@ -2,11 +2,13 @@ import captureUrl from './capture.js?url&no-inline'
 import { request } from './client'
 import type { RealtimeModel } from './app-modes'
 import type { ResponseTrace } from './performance'
+import { BrowserPlayback, type BrowserPlaybackRecord } from './browser-playback'
 
 export type Line = {id:string, speaker:string, text:string, channel:string}
 export type ToolRecord = {call_id:string;name:string;request_id:string;status:string;elapsed_ms:number}
 type Events = {
   performance?:(record:ResponseTrace)=>void
+  playback?:(record:BrowserPlaybackRecord)=>void
   tool?:(record:ToolRecord)=>void
   waiting:(value:boolean)=>void
   connected:()=>void
@@ -41,10 +43,15 @@ export class Call {
   private replyTimeout?:number
   private turn=0
 
-  constructor(private events:Events,private textOnly:boolean) {}
+  private timing:BrowserPlayback
+
+  constructor(private events:Events,private textOnly:boolean) {
+    this.timing=new BrowserPlayback(record=>this.events.playback?.(record),event=>this.send(event))
+  }
 
   private async openMicrophone() {
     const ctx=this.context=new AudioContext()
+    ctx.onstatechange=()=>{if(ctx.state!=='running')this.timing.cancel()}
     await ctx.resume()
     if(this.abort.signal.aborted) return
     const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true}})
@@ -96,7 +103,8 @@ export class Call {
       socket.onopen=()=>this.send({type:'session.update',session})
       socket.onclose=event=>this.stop(event.code===1013&&event.reason==='capacity_exhausted'?'平台并发已满，请稍后重新连接。':this.ready?'连接已断开，请重新连接。':error)
       socket.onmessage=({data})=>{
-        try { this.receive(JSON.parse(data)) }
+        const received=performance.now()
+        try { this.receive(JSON.parse(data),received) }
         catch { this.stop('无法处理实时服务返回的数据。') }
       }
     } catch { this.stop(error) }
@@ -128,6 +136,7 @@ export class Call {
     clearTimeout(this.timeout)
     clearInterval(this.heartbeat)
     clearTimeout(this.replyTimeout)
+    this.timing.cancel()
     this.stream?.getTracks().forEach(track=>track.stop())
     this.capture?.port.close()
     if(this.socket) {
@@ -145,16 +154,20 @@ export class Call {
     }
   }
 
-  private receive(e:{type:string,response_id?:string,response?:{id:string,status:string},item_id?:string,
-    input_item_id?:string,console_mcp_pending?:boolean,trace?:ResponseTrace,error?:{code?:string},call_id?:string,name?:string,request_id?:string,status?:string,elapsed_ms?:number,delta?:string,text?:string,transcript?:string,audio?:string,sample_rate_hz?:number}) {
+  private receive(e:{type:string,response_id?:string,response?:{id:string,status:string,metadata?:{duplex_event?:{input_item_id?:string;realtime_item_id?:string}}},item_id?:string,
+    input_item_id?:string,console_mcp_pending?:boolean,trace?:ResponseTrace,playback_response_id?:string,error?:{code?:string},call_id?:string,name?:string,request_id?:string,status?:string,elapsed_ms?:number,delta?:string,text?:string,transcript?:string,audio?:string,sample_rate_hz?:number},received:number) {
     const type=e.type
+    if(!this.textOnly)this.timing.observe(e,received)
     if(typeof type==='string'&&!/\.delta$/.test(type)) this.events.event?.('接收',type)
     const id=e.response_id||e.response?.id||''
     if(type==='error'&&e.error?.code==='capacity_exhausted') return this.stop('平台并发已满，请稍后重新连接。')
     if(type==='error'||(type==='response.done'&&e.response?.status==='failed'))
       return this.stop('实时服务处理失败，请重试。')
     if(type==='console.performance.response') {
-      if(e.trace&&typeof e.trace.id==='string'&&e.trace.stages&&typeof e.trace.stages==='object') this.events.performance?.(e.trace)
+      if(e.trace&&typeof e.trace.id==='string'&&e.trace.stages&&typeof e.trace.stages==='object') {
+        this.events.performance?.(e.trace)
+        if(!this.textOnly)this.timing.offer(e.playback_response_id,e.trace.id)
+      }
       return
     }
     if(type==='console.mcp.completed') {
@@ -175,6 +188,7 @@ export class Call {
       this.heartbeat=window.setInterval(()=>this.send({type:'session.heartbeat'}),30000)
       this.events.connected()
     } else if(type==='output_audio_buffer.cleared'||(type==='response.done'&&e.response?.status==='cancelled')) {
+      this.timing.cancel(id||undefined)
       for(const [source,response] of this.playback) {
         if(id&&response!==id) continue
         this.playback.delete(source)
@@ -182,7 +196,7 @@ export class Call {
       }
       if(!this.playback.size) this.nextStart=0
     } else if(type==='response.output_audio.delta'||type==='response.audio.delta') {
-      if(!this.textOnly) this.play(e.delta||e.audio||'',e.sample_rate_hz??24000,id,e.item_id)
+      if(!this.textOnly) this.play(e.delta||e.audio||'',e.sample_rate_hz??24000,id,received,e.item_id)
     } else if(/input_audio_transcription|input_audio_transcript|asr\.transcript/.test(type)) {
       const text=e.transcript??e.text??e.delta
       if(text) this.events.transcript({speaker:'我',channel:'asr',id:'in-'+(e.item_id||e.input_item_id||''),text},
@@ -194,7 +208,7 @@ export class Call {
     }
   }
 
-  private play(data:string,rate:number,id:string,item?:string) {
+  private play(data:string,rate:number,id:string,received:number,item?:string) {
     const ctx=this.context!
     const pcm=new Int16Array(Uint8Array.from(atob(data),c=>c.charCodeAt(0)).buffer)
     const buffer=ctx.createBuffer(1,pcm.length,rate)
@@ -212,6 +226,7 @@ export class Call {
     }
     this.nextStart=Math.max(ctx.currentTime,this.nextStart)
     source.start(this.nextStart)
+    this.timing.track(ctx,id,this.nextStart,received)
     this.nextStart+=buffer.duration
   }
 }

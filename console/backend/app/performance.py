@@ -17,6 +17,10 @@ from .models import RealtimeMcpCall, RealtimeResponse, RealtimeSession
 log = logging.getLogger(__name__)
 MAX_MS = 86_400_000
 MAX_TOKENS = 10_000_000
+MAX_BROWSER_MS = 120_000
+BROWSER_FIELDS = ('browser_packet_to_playback_ms', 'browser_asr_to_playback_ms',
+                  'browser_endpoint_to_playback_ms')
+PLAYBACK_EVENT = 'console.performance.playback'
 STAGE_FIELDS = {
     "omni_observed_submit_ms", "omni_observed_first_ms", "omni_observed_last_ms",
     "omni_observed_finish_ms", "omni_codec_first_ms", "omni_codec_last_ms",
@@ -90,12 +94,14 @@ class ResponseObservation:
 
 
 class Collector:
-    def __init__(self, session_id, emit, *, clock=monotonic):
+    def __init__(self, session_id, emit, *, clock=monotonic, browser=False):
         self.session_id, self.emit, self.clock = session_id, emit, clock
         self.inputs = OrderedDict()
         self.active = OrderedDict()
         self.seen = OrderedDict()
         self.ready = False
+        self.browser = browser
+        self.playback_offers = OrderedDict()
 
     def ref(self, kind, value):
         return hashlib.sha256((self.session_id + "\0" + kind + "\0" + value).encode()).hexdigest()
@@ -195,8 +201,13 @@ class Collector:
                           and tokens(s.get("omni_llm_output_tokens")) is not None]
             if len(candidates) == 1:
                 pair, token_source = candidates[0], "native_stage"
+        ref = self.ref("response", rid)
+        if self.browser and row.first_audio is not None:
+            bounded_put(self.playback_offers, ref, (rid,
+                source is not None and source.origin == "asr" and at is not None and at <= row.first_audio,
+                source is not None and source.origin == "asr" and endpoint is not None and endpoint <= row.first_audio), 512)
         self.emit(("response", {
-            "id": self.ref("response", rid), "session_id": self.session_id,
+            "id": ref, "session_id": self.session_id,
             "input_ref": self.ref("input", row.input_id) if source and row.input_id else None,
             "origin": origin, "started_at": row.created, "ended_at": now(), "status": status,
             "ttft_ms": span(at, row.first_text), "ttfa_ms": span(at, row.first_audio),
@@ -204,6 +215,29 @@ class Collector:
             "input_tokens": pair[0] if pair else None, "output_tokens": pair[1] if pair else None,
             "token_source": token_source, "stages": row.stages,
         }))
+
+    def report_playback(self, event):
+        """Accept at most one bounded report for a finished, audio-bearing browser response.
+
+        Values are client observations, not independently verified server timings.
+        A bad optional sample must not terminate a call.
+        """
+        if not self.browser or set(event) != {"type", "response_ref", *BROWSER_FIELDS}:
+            return False
+        ref = event.get("response_ref")
+        if not isinstance(ref, str) or ref not in self.playback_offers:
+            return False
+        packet, asr, endpoint = (event[field] for field in BROWSER_FIELDS)
+        if type(packet) is not int or not 0 <= packet <= MAX_BROWSER_MS:
+            return False
+        if any(v is not None and (type(v) is not int or not packet <= v <= MAX_BROWSER_MS)
+               for v in (asr, endpoint)):
+            return False
+        _, asr_allowed, endpoint_allowed = self.playback_offers.pop(ref)
+        self.emit(("playback", {"id": ref, "session_id": self.session_id,
+            BROWSER_FIELDS[0]: packet, BROWSER_FIELDS[1]: asr if asr_allowed else None,
+            BROWSER_FIELDS[2]: endpoint if endpoint_allowed else None}))
+        return True
 
     def close(self):
         for rid in list(self.active):
@@ -224,6 +258,12 @@ def persist(engine, session_id, batch):
                          RealtimeSession.ready_at.is_(None)).values(ready_at=ready))
         if rows:
             conn.execute(insert(RealtimeResponse).values(rows).on_conflict_do_nothing(index_elements=["id"]))
+        for kind, sample in batch:
+            if kind == 'playback':
+                conn.execute(update(RealtimeResponse).where(
+                    RealtimeResponse.id == sample['id'], RealtimeResponse.session_id == session_id,
+                    RealtimeResponse.browser_packet_to_playback_ms.is_(None)
+                ).values(**{name: sample[name] for name in BROWSER_FIELDS}))
         if calls:
             stmt = insert(RealtimeMcpCall).values(list(calls.values()))
             # A retry or late initial snapshot must never replace a terminal record.
@@ -236,12 +276,12 @@ def persist(engine, session_id, batch):
 
 class TraceWriter:
     """Bounded queue, one worker per connection. No database calls in audio relay."""
-    def __init__(self, engine, session_id):
+    def __init__(self, engine, session_id, *, browser=False):
         self.engine, self.session_id = engine, session_id
         self.queue = asyncio.Queue(maxsize=256)
         self.dropped = 0
         self.live = []
-        self.collector = Collector(session_id, self.enqueue)
+        self.collector = Collector(session_id, self.enqueue, browser=browser)
         self.task = asyncio.create_task(self.run())
 
     def enqueue(self, value):
@@ -257,6 +297,22 @@ class TraceWriter:
     def drain(self):
         rows, self.live = self.live, []
         return rows
+
+    def live_event(self, row):
+        event = {"type": "console.performance.response", "trace": row}
+        offer = self.collector.playback_offers.get(row["id"])
+        if offer:
+            # The raw response ID is already visible on the realtime connection;
+            # only the salted reference is persisted. This is also feature negotiation.
+            event["playback_response_id"] = offer[0]
+        return event
+
+    def report_playback(self, event):
+        try:
+            return self.collector.report_playback(event)
+        except Exception:
+            self.dropped += 1
+            return False
 
     def upload(self, event):
         try:

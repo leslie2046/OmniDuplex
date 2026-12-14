@@ -149,6 +149,9 @@ class RealtimeResponse(Base):
     ttft_ms: Mapped[int | None]
     ttfa_ms: Mapped[int | None]
     endpoint_to_audio_ms: Mapped[int | None]
+    browser_packet_to_playback_ms: Mapped[int | None]
+    browser_asr_to_playback_ms: Mapped[int | None]
+    browser_endpoint_to_playback_ms: Mapped[int | None]
     input_tokens: Mapped[int | None]
     output_tokens: Mapped[int | None]
     token_source: Mapped[str | None] = mapped_column(String(16))
