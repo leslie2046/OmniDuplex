@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app import stage_operations as operations
 from app.config import InferenceMonitor, StageControlConnection
 from app.inference_runtime import MonitorView, Snapshot
-from app.models import Audit, StageOperation
+from app.models import Audit, StageOperation, RealtimeSession
 from tests.test_access import setup, signin
 
 
@@ -52,11 +52,25 @@ def test_stage_operations(setup, monkeypatch):
         assert admin.get(root+"/targets").json()==["host-a"]
         assert admin.post(root,json={**body,"confirm":False}).status_code==422
         assert admin.post(root,json={**body,"service":"head"}).status_code==422
+        maintenance="/api/admin/inference/maintenance/aura"
+        assert admin.post(root,json=body).json()["detail"]=="maintenance_required"
+        assert admin.patch(maintenance,json={"paused":True,"version":0,"confirm":True}).status_code==200
+        uid=admin.get("/api/me").json()["user"]["id"]
+        with Session(engine) as db, db.begin():
+            db.add(RealtimeSession(id="ses_drain",user_id=uid,
+                app_id="test",app_version=1,source="browser",model="aura",
+                lease_until=datetime.now(timezone.utc)+timedelta(minutes=5)))
+        assert admin.post(root,json=body).json()["detail"]=="maintenance_draining"
+        with Session(engine) as db, db.begin():
+            row=db.get(RealtimeSession,"ses_drain")
+            row.ended_at=datetime.now(timezone.utc)
+            row.lease_until=None
         assert admin.post(root,json={**body,"replica":"b"*12}).status_code==409
         assert calls==[]
         result=admin.post(root,json=body)
         assert result.status_code==202,result.text
         assert result.json()["state"]=="running"
+        assert admin.patch(maintenance,json={"paused":False,"version":1,"confirm":True}).json()["detail"]=="maintenance_operation_unresolved"
         assert admin.post(root,json=body).status_code==202
         assert admin.post(root,json={**body,"id":"2"*32}).status_code==409
         assert admin.post(root,json={**body,"replica":"b"*12}).status_code==409
@@ -67,6 +81,7 @@ def test_stage_operations(setup, monkeypatch):
         assert admin.get(root+"/"+body["id"]).json()["readiness_verified"]
         assert admin.get(root+"/"+body["id"]).json()["state"]=="service_routable"
         assert calls==["POST","GET","GET"]
+        assert admin.patch(maintenance,json={"paused":False,"version":1,"confirm":True}).json()["state"]=="accepting"
         data=admin.get(root)
         assert len(data.json())==1
         assert "control.internal" not in data.text and "c"*48 not in data.text
