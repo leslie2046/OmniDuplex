@@ -4,6 +4,7 @@ on:
     paths: &paths
       - 'scripts/stage_control*.py'
       - 'scripts/stage-control.sh'
+      - 'scripts/stages.sh'
       - 'Dockerfile.stage-control*'
       - 'docker-compose.stage-control.yml'
       - '.env.stage-control.example'
@@ -26,7 +27,8 @@ jobs:
       - run: |
           sh -n scripts/stage-control.sh
           sh scripts/stage-control.sh init
-          docker compose --env-file .env.stage-control -f docker-compose.stage-control.yml config --quiet
+          touch .omniduplex-stage.lock
+          CONTROL_MAINTENANCE_LOCK="$PWD/.omniduplex-stage.lock" docker compose --env-file .env.stage-control -f docker-compose.stage-control.yml config --quiet
           docker build -f Dockerfile.stage-control -t stage-control-ci .
       - name: Smoke test without Docker socket
         run: |
