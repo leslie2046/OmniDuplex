@@ -19,3 +19,5 @@
   .inferencePerformance .title,.inferencePerformanceFilters { display:grid;grid-template-columns:minmax(0,1fr);width:100% }
   .inferencePerformanceFilters .ant-select,.inferencePerformanceFilters .ant-btn { width:100%;min-width:0;max-width:100% }
 }
+
+.stageLogPreview { max-height:50dvh;max-width:100%;min-width:0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere }
