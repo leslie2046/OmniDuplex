@@ -113,31 +113,6 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** InstanceMaintenanceView */
-        InstanceMaintenanceView: {
-            /** Active Sessions */
-            active_sessions: number;
-            /** Monitor Id */
-            monitor_id: string;
-            /** Paused */
-            paused: boolean;
-            /**
-             * Service
-             * @enum {string}
-             */
-            service: "cascade-local" | "cascade-api" | "aura";
-            /** Service Paused */
-            service_paused: boolean;
-            /**
-             * State
-             * @enum {string}
-             */
-            state: "accepting" | "draining" | "gateway_drained";
-            /** Unknown Sessions */
-            unknown_sessions: number;
-            /** Version */
-            version: number;
-        };
         /** Inventory */
         get: operations["inventory_api_admin_inference_maintenance_get"];
         put?: never;
@@ -1633,6 +1608,31 @@ export interface components {
              * @default 0
              */
             ttfa_samples: number;
+        };
+        /** InstanceMaintenanceView */
+        InstanceMaintenanceView: {
+            /** Active Sessions */
+            active_sessions: number;
+            /** Monitor Id */
+            monitor_id: string;
+            /** Paused */
+            paused: boolean;
+            /**
+             * Service
+             * @enum {string}
+             */
+            service: "cascade-local" | "cascade-api" | "aura";
+            /** Service Paused */
+            service_paused: boolean;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "accepting" | "draining" | "gateway_drained";
+            /** Unknown Sessions */
+            unknown_sessions: number;
+            /** Version */
+            version: number;
         };
         /** Issued */
         Issued: {
