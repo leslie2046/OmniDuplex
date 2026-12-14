@@ -1,4 +1,4 @@
-// Compile-time regression assertions included by tsc (no emitted JS).
+// Compile-time assertions in a .ts file so skipLibCheck cannot skip them.
 import type { ApiBody, ApiResponse } from './api-contract'
 
 type Assert<T extends true>=T
