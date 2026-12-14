@@ -11,13 +11,14 @@ import secrets
 from typing import Literal
 
 import httpx
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel, ConfigDict
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import delete, func, or_, select, and_, text
 from sqlalchemy.orm import Session
 
 from .gpu_history import digest
-from .models import InferenceAlertDelivery as Delivery, User
+from .models import InferenceAlertDelivery as Delivery, InferenceWebhookPreference, Audit, User
+from .inference import ServiceId
 
 log = logging.getLogger(__name__)
 MAX_ATTEMPTS = 5
@@ -30,16 +31,46 @@ def target_ref(channel):
     return digest(endpoint if channel.format=='generic' else channel.format+'\n'+endpoint)
 
 
+class ChannelEdit(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    version: int = Field(ge=0,le=2147483646)
+    enabled: bool
+    services: list[ServiceId] = Field(max_length=4)
+    critical_only: bool
+
+    @field_validator("services")
+    @classmethod
+    def unique_services(cls,value):
+        if len(set(value))!=len(value):
+            raise ValueError("Duplicate services")
+        return sorted(value)
+
+
+class ChannelView(ChannelEdit):
+    name: str
+    format: Literal["generic","wecom","dingtalk","feishu"]
+
+
+def channel_view(db,issuer,name,channel):
+    row=db.get(InferenceWebhookPreference,(issuer,name,target_ref(channel)))
+    if row:
+        return ChannelView(name=name,format=channel.format,version=row.version,
+            enabled=row.enabled,services=row.services,critical_only=row.critical_only)
+    return ChannelView(name=name,format=channel.format,version=0,enabled=True,
+        services=sorted(set(channel.services)),critical_only=channel.critical_only)
+
+
 def enqueue(db, cfg, issuer, events, stamp):
     """Enqueue new transitions in the same transaction, never backfill."""
     if not cfg.alert_webhooks or not events:
         return
     db.flush()
+    channels=[(name,channel,channel_view(db,issuer,name,channel)) for name,channel in sorted(cfg.alert_webhooks.items())]
     for event in events:
-        for name, channel in sorted(cfg.alert_webhooks.items()):
-            if channel.services and event.service not in channel.services:
+        for name, channel, prefs in channels:
+            if not prefs.enabled or (prefs.services and event.service not in prefs.services):
                 continue
-            if channel.critical_only and event.severity != "critical":
+            if prefs.critical_only and event.severity != "critical":
                 continue
             payload = {"version":1,"event_id":str(event.id),"service":event.service,
                 "subject":event.subject,"rule":event.rule,"severity":event.severity,
@@ -68,6 +99,8 @@ def claim(engine,cfg):
         error=None
         if not channel or target_ref(channel)!=row.target_ref:
             error="channel_changed"
+        elif not channel_view(db,issuer,row.channel,channel).enabled:
+            error="channel_disabled"
         elif stamp-row.created_at>timedelta(days=1):
             error="expired"
         elif row.attempts>=MAX_ATTEMPTS:
@@ -198,13 +231,6 @@ async def maintain_webhooks(engine,cfg):
             await asyncio.sleep(5)
 
 
-class ChannelView(BaseModel):
-    name: str
-    services: list[str]
-    critical_only: bool
-    format: Literal['generic','wecom','dingtalk','feishu']
-
-
 class DeliveryView(BaseModel):
     model_config=ConfigDict(from_attributes=True)
     id: int
@@ -230,7 +256,34 @@ def webhook_router(cfg,database,admin):
     def history(actor: User=Depends(admin),db: Session=Depends(database)) -> WebhookHistory:
         rows=db.scalars(select(Delivery).where(Delivery.issuer_ref==digest(actor.issuer))
             .order_by(Delivery.id.desc()).limit(100)).all()
-        return WebhookHistory(channels=[ChannelView(name=name,services=channel.services,
-            critical_only=channel.critical_only,format=channel.format) for name,channel in sorted(cfg.alert_webhooks.items())],
+        return WebhookHistory(channels=[channel_view(db,digest(actor.issuer),name,channel) for name,channel in sorted(cfg.alert_webhooks.items())],
             deliveries=[DeliveryView.model_validate(row) for row in rows])
+    @api.patch("/api/admin/inference/webhook-channels/{name}")
+    def edit(name: str,value: ChannelEdit,actor: User=Depends(admin),
+             db: Session=Depends(database)) -> ChannelView:
+        channel=cfg.alert_webhooks.get(name)
+        if channel is None:
+            raise HTTPException(404,"unknown_channel")
+        issuer=digest(actor.issuer)
+        db.execute(text("SET LOCAL statement_timeout = '5s'"))
+        db.execute(text("SELECT pg_advisory_xact_lock(704332111)"))
+        old=channel_view(db,issuer,name,channel)
+        if old.version!=value.version:
+            raise HTTPException(409,"settings_stale")
+        fields=value.model_dump(exclude={"version"})
+        if fields==old.model_dump(exclude={"version","name","format"}):
+            return old
+        key=(issuer,name,target_ref(channel))
+        row=db.get(InferenceWebhookPreference,key)
+        if row is None:
+            row=InferenceWebhookPreference(issuer_ref=issuer,channel=name,target_ref=key[2])
+            db.add(row)
+        row.version=old.version+1
+        for field,val in fields.items():
+            setattr(row,field,val)
+        new=ChannelView(name=name,format=channel.format,version=row.version,**fields)
+        db.add(Audit(actor_id=actor.id,user_id=actor.id,action="inference.webhook_channel.update",
+            before=old.model_dump_json(),after=new.model_dump_json(),request_id=secrets.token_hex(16)))
+        db.commit()
+        return new
     return api
