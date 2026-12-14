@@ -83,6 +83,24 @@ class InferenceMonitor(BaseModel):
         return self
 
 
+class AlertWebhook(BaseModel):
+    endpoint: SecretStr
+    signing_secret: SecretStr
+    services: list[Literal["cascade-local", "cascade-api", "minicpm-o", "aura"]] = Field(default_factory=list, max_length=4)
+    critical_only: bool = False
+
+    @model_validator(mode="after")
+    def check_webhook(self):
+        raw = self.endpoint.get_secret_value()
+        target = urlsplit(raw)
+        if (len(raw) > 2048 or target.scheme != "https" or not target.hostname
+                or target.username is not None or target.fragment or target.port == 0):
+            raise ValueError("Invalid alert webhook HTTPS endpoint")
+        if not 32 <= len(self.signing_secret.get_secret_value().encode()) <= 1024:
+            raise ValueError("Alert webhook signing secret must contain 32-1024 bytes")
+        return self
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="OD_", env_file=".env", extra="ignore")
     database_url: SecretStr
@@ -104,6 +122,7 @@ class Settings(BaseSettings):
     provider_connections: dict[str, ProviderConnection] = Field(default_factory=dict)
     inference_monitors: dict[str, InferenceMonitor] = Field(default_factory=dict, max_length=8)
     gpu_history_enabled: bool = True
+    alert_webhooks: dict[str, AlertWebhook] = Field(default_factory=dict, max_length=8)
 
     def upstream_for(self, model: str) -> str | None:
         return {PUBLIC_MODEL: self.cascade_upstream, AURA_MODEL: self.aura_upstream}.get(model)
@@ -138,6 +157,9 @@ class Settings(BaseSettings):
                 fixed_targets.add(route.upstream)
             pairs.add(pair)
             selectors.add(selector)
+        for name in self.alert_webhooks:
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name):
+                raise ValueError("Invalid alert webhook name")
         monitor_endpoints = set()
         for name, monitor in self.inference_monitors.items():
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name) or monitor.endpoint in monitor_endpoints:
