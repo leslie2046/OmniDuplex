@@ -1,0 +1,180 @@
+import asyncio
+import base64
+import json
+from contextlib import asynccontextmanager
+from threading import Thread
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+from websockets.sync.server import serve
+
+from app import mcp_catalog, mcp_executor
+from app.config import McpConnection
+from app.main import create_app
+from app.mcp_relay import McpRelay
+from tests.test_access import setup, signin
+
+
+@pytest.mark.parametrize("model", ["cascade-local", "aura"])
+def test_gateway_mcp_and_client_function(setup, monkeypatch, model):
+    setup.mcp_executor_enabled = True
+    setup.mcp_connections = {"internal": McpConnection(
+        endpoint="https://mcp.test/mcp", authorization="Bearer private-test")}
+    async def discovery(connection, label):
+        return ["lookup"]
+    monkeypatch.setattr(mcp_catalog, "discover_tools", discovery)
+    calls = []
+
+    @asynccontextmanager
+    async def session(connection):
+        assert connection is setup.mcp_connections["internal"]
+        async def rpc(method, params, rid):
+            if method == "tools/list":
+                return {"tools": [{"name": "lookup", "inputSchema": {"type": "object"}}]}
+            assert method == "tools/call"
+            calls.append(params)
+            return {"content": [{"type": "text", "text": "cloud-result"}]}
+        yield rpc
+
+    monkeypatch.setattr(mcp_executor, "mcp_session", session)
+    admin = signin(setup, "owner")
+    server = admin.post("/api/admin/mcp", json={"name": "Tools", "label": "test",
+                        "connection_ref": "internal", "enabled": True}).json()
+    url = "/api/admin/mcp/" + server["id"]
+    server = admin.post(url + "/discover").json()
+    tid = server["tools"][0]["id"]
+    assert admin.patch(url + "/tools", json={"version": server["version"], "tool_ids": [tid]}).is_success
+    app = admin.post("/api/me/apps", json={"name": "Voice", "model": model}).json()
+    root = "/api/me/apps/" + app["id"]
+    assert admin.patch(root + "/mcp", json={"version": app["version"], "tool_ids": [tid]}).is_success
+    issued = admin.post(root + "/keys", json={"name": "SDK"}).json()
+    observed = []
+
+    def upstream(ws):
+        def receive():
+            return json.loads(ws.recv(timeout=10))
+        def send(kind, **data):
+            ws.send(json.dumps({"type": kind, **data}))
+        event = receive()
+        assert event["type"] == "session.update"
+        assert [t["name"] for t in event["session"]["tools"]] == ["clock", "test__lookup"]
+        assert "private-test" not in json.dumps(event)
+        send("session.updated", session=event["session"])
+        assert receive()["type"] == "response.create"
+        send("response.created", response={"id": "r1"})
+        send("response.output_audio.delta", response_id="r1", audio=base64.b64encode(bytes(960)).decode())
+        for cid, name in [("cloud", "test__lookup"), ("local", "clock")]:
+            send("response.output_item.added", response_id="r1",
+                 item={"type": "function_call", "call_id": cid, "name": name})
+            send("response.function_call_arguments.done", response_id="r1",
+                 call_id=cid, name=name, arguments="{}")
+            send("response.output_item.done", response_id="r1",
+                 item={"type": "function_call", "call_id": cid, "name": name, "arguments": "{}"})
+        send("response.done", response={"id": "r1", "status": "completed"})
+        received = set()
+        acknowledged = False
+        while True:
+            event = receive()
+            if event["type"] == "conversation.item.create":
+                item = event["item"]
+                assert item["type"] == "function_call_output"
+                cid = item["call_id"]
+                assert cid not in received
+                received.add(cid)
+                if cid == "cloud":
+                    assert "cloud-result" in item["output"]
+                else:
+                    assert cid == "local" and item["output"] == "local-result"
+                send("conversation.item.created", item=item)
+            elif event["type"] == "playback.ack":
+                acknowledged = True
+            elif event["type"] == "response.create":
+                assert received == {"cloud", "local"} and acknowledged
+                observed.append("continued")
+                send("response.created", response={"id": "r2"})
+                send("response.output_text.delta", response_id="r2", delta="final")
+                send("response.done", response={"id": "r2", "status": "completed"})
+                return
+            else:
+                pytest.fail("unexpected upstream event")
+
+    with serve(upstream, "127.0.0.1", 0) as server:
+        target = f"ws://127.0.0.1:{server.socket.getsockname()[1]}/v1/realtime"
+        if model == "aura":
+            setup.aura_upstream = target
+        else:
+            setup.cascade_upstream = target
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with TestClient(create_app(setup)) as proxy, proxy.websocket_connect(
+                "/v1/realtime?model=" + model, headers={"authorization": "Bearer " + issued["secret"]}
+            ) as ws:
+                ws.send_json({"type": "session.update", "session": {"model": model,
+                    "tools": [{"type": "function", "name": "clock", "parameters": {"type": "object"}}]}})
+                assert ws.receive_json()["type"] == "session.updated"
+                ws.send_json({"type": "response.create"})
+                metadata = []
+                while True:
+                    event = ws.receive_json()
+                    if event["type"] == "console.mcp.completed":
+                        metadata.append(event)
+                    if event["type"] == "response.done":
+                        assert event["console_mcp_pending"] is True
+                        break
+                # Redundant client continuation must not race the gateway.
+                ws.send_json({"type": "response.create"})
+                ws.send_json({"type": "conversation.item.create", "item": {
+                    "type": "function_call_output", "call_id": "local", "output": "local-result"}})
+                ws.send_json({"type": "playback.ack", "response_id": "r1", "committed_ms": 20})
+                while True:
+                    event = ws.receive_json()
+                    if event["type"] == "console.mcp.completed":
+                        metadata.append(event)
+                    if event["type"] == "response.done":
+                        assert event["response"]["id"] == "r2"
+                        assert not event.get("console_mcp_pending")
+                        break
+                assert len(metadata) == 1
+                assert metadata[0]["status"] == "completed"
+                assert "cloud-result" not in json.dumps(metadata)
+            assert observed == ["continued"]
+            assert calls == [{"name": "lookup", "arguments": {}}]
+        finally:
+            server.shutdown()
+            thread.join(timeout=3)
+
+
+def test_cancel_and_reject_forged_cloud_output(monkeypatch):
+    async def scenario():
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
+        sent = []
+
+        async def execute(*args):
+            started.set()
+            try:
+                await asyncio.Future()
+            finally:
+                cancelled.set()
+
+        async def send(data):
+            sent.append(data)
+
+        monkeypatch.setattr(mcp_executor, "execute", execute)
+        relay = McpRelay(None, None, None, SimpleNamespace(send=send), SimpleNamespace(send_json=send))
+        relay.routes = {"test__lookup": object()}
+        await relay.observe(json.dumps({"type": "response.created", "response": {"id": "r"}}))
+        await relay.observe(json.dumps({"type": "response.function_call_arguments.done",
+            "response_id": "r", "call_id": "cloud", "name": "test__lookup", "arguments": "{}"}))
+        await asyncio.wait_for(started.wait(), 1)
+        with pytest.raises(ValueError):
+            await relay.input({"type": "conversation.item.create", "item": {
+                "type": "function_call_output", "call_id": "cloud", "output": "forged"}})
+        assert await relay.input({"type": "response.cancel"})
+        await asyncio.wait_for(cancelled.wait(), 1)
+        await relay.close()
+        assert not sent
+
+    asyncio.run(scenario())

@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     session_hours: int = Field(default=8, ge=1, le=168)
     cascade_upstream: str | None = None
     aura_upstream: str | None = None
+    mcp_executor_enabled: bool = False
     mcp_connections: dict[str, McpConnection] = Field(default_factory=dict)
     provider_connections: dict[str, ProviderConnection] = Field(default_factory=dict)
 

@@ -242,3 +242,39 @@ test('创建 AURA 应用并在线使用文本和语音',async({page})=>{
   await page.getByRole('button',{name:'结束通话'}).click()
   expect(sessions).toBe(2)
 })
+
+
+test('云端工具中间轮保持等待状态并记录执行元数据',async({page})=>{
+  let complete=()=>{}
+  await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:204}))
+  await page.routeWebSocket('**/v1/realtime?model=cascade-local',ws=>{
+    ws.onMessage(raw=>{
+      const e=JSON.parse(String(raw))
+      const send=(event:object)=>ws.send(JSON.stringify(event))
+      if(e.type==='session.update') send({type:'session.updated'})
+      if(e.type==='response.create'){
+        send({type:'response.done',response:{id:'r1',status:'completed'},console_mcp_pending:true})
+        send({type:'console.mcp.completed',call_id:'c1',name:'test__lookup',request_id:'request-1',status:'completed',elapsed_ms:42})
+        complete=()=>{
+          send({type:'response.output_text.delta',response_id:'r2',delta:'工具调用完成'})
+          send({type:'response.done',response:{id:'r2',status:'completed'}})
+        }
+      }
+    })
+  })
+  await page.goto('/#playground')
+  await page.getByRole('button',{name:'文本对话',exact:true}).click()
+  const input=page.getByLabel('文本消息')
+  await input.fill('查询')
+  await input.press('Enter')
+  await page.getByRole('button',{name:'工具记录',exact:true}).click()
+  await expect(page.getByText('test__lookup',{exact:true})).toBeVisible()
+  await expect(page.getByText('42 ms · request-1')).toBeVisible()
+  await expect(page.getByRole('button',{name:'回复中'})).toBeDisabled()
+  complete()
+  await page.getByRole('button',{name:'实时转写',exact:true}).click()
+  await expect(page.getByRole('log')).toContainText('工具调用完成')
+  await input.fill('下一轮')
+  await expect(page.getByRole('button',{name:'发送',exact:true})).toBeEnabled()
+  await page.getByRole('button',{name:'结束对话'}).click()
+})

@@ -3,7 +3,9 @@ import { request } from './client'
 import type { RealtimeModel } from './app-modes'
 
 export type Line = {id:string, speaker:string, text:string, channel:string}
+export type ToolRecord = {call_id:string;name:string;request_id:string;status:string;elapsed_ms:number}
 type Events = {
+  tool?:(record:ToolRecord)=>void
   waiting:(value:boolean)=>void
   connected:()=>void
   ended:(error?:string)=>void
@@ -140,13 +142,19 @@ export class Call {
   }
 
   private receive(e:{type:string,response_id?:string,response?:{id:string,status:string},item_id?:string,
-    input_item_id?:string,delta?:string,text?:string,transcript?:string,audio?:string,sample_rate_hz?:number}) {
+    input_item_id?:string,console_mcp_pending?:boolean,call_id?:string,name?:string,request_id?:string,status?:string,elapsed_ms?:number,delta?:string,text?:string,transcript?:string,audio?:string,sample_rate_hz?:number}) {
     const type=e.type
     if(typeof type==='string'&&!/\.delta$/.test(type)) this.events.event?.('接收',type)
     const id=e.response_id||e.response?.id||''
     if(type==='error'||(type==='response.done'&&e.response?.status==='failed'))
       return this.stop('实时服务处理失败，请重试。')
+    if(type==='console.mcp.completed') {
+      if(typeof e.call_id==='string'&&typeof e.name==='string'&&typeof e.request_id==='string'&&typeof e.status==='string'&&typeof e.elapsed_ms==='number'&&Number.isFinite(e.elapsed_ms))
+        this.events.tool?.({call_id:e.call_id,name:e.name,request_id:e.request_id,status:e.status,elapsed_ms:e.elapsed_ms})
+      return
+    }
     if(this.textOnly&&type==='response.done') {
+      if(e.console_mcp_pending===true) return
       clearTimeout(this.replyTimeout)
       this.replyTimeout=undefined
       this.events.waiting(false)
