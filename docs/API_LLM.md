@@ -97,3 +97,33 @@ OD_CASCADE_API_ROUTES='{"qwen9b":{"connection_ref":"internal","model_id":"qwen3.
 管理员启用目录模型后，用户在应用模型配置中选择；Gateway 鉴权后签发短期 HMAC 凭证（60 秒初始验证窗口，私有传输，不是一次性或通道绑定凭证），客户端不能指定内部路由字段，Head 验证并锁定路由描述，原生请求在文本、ASR/Judge 转接及工具续轮中传递同一描述。Worker 校验别名、供应商 slot 和模型 ID 一致才选择配置；缺失、不匹配或无效时失败，不回退到其他模型。签名密钥不是 API key，凭证的常见原生回显由网关过滤。现有应用版本、模型/供应商权限复核和全局并发租约仍生效。已有会话不因目录配置自动切换到新模型；更新运行环境应结束现有连接。真正的 GPU 阶段容量仍由 Native 控制。
 
 新增 Native API transport CPU CI（真实 Unix Socket、并行路由、取消、签名与 Console/Native 互操作、工具续轮）。完整原生 vLLM-Omni runtime、ASR/Judge/Talker 的实机转接、音频并发及工具续轮需要新镜像及实际部署验证，不能仅凭 CPU CI 标为已完成。
+
+## Console 托管 API LLM 模型（待验证）
+
+客户端仅使用应用 API Key 连接统一 `/v1/realtime`，可以省略 model 查询参数和 session.model。Gateway 从应用解析 Pipeline、LLM 和会话默认参数；API LLM Worker 按请求向私有 Console 解析接口读取版本固定的配置，调用对应 Provider Adapter。
+
+一次性配置 Console 私有 .env.console（分别生成两个至少 32 字节的独立随机值）：
+
+```dotenv
+OD_CASCADE_API_DYNAMIC_UPSTREAM=ws://api-head.internal:8090/v1/realtime
+OD_CASCADE_API_ROUTE_SECRET=<route-signing-secret>
+OD_API_LLM_RESOLVE_TOKEN=<separate-resolver-token>
+OD_PROVIDER_CONNECTIONS='{"deepseek":{"provider":"deepseek","base_url":"https://api.deepseek.com","api_key":"<private-key>","enable_thinking":false},"vllm":{"provider":"vllm","base_url":"http://router.internal:8099/v1","api_key":""}}'
+```
+
+Native 私有 .env.unified：
+
+```dotenv
+OMNI_EXPERIMENTAL_CASCADE=1
+OMNI_LLM_API_ROUTE_SECRET=<route-signing-secret>
+OMNI_LLM_API_RESOLVE_URL=http://127.0.0.1:18145/internal/omniduplex/api-llm/resolve
+OMNI_LLM_API_RESOLVE_TOKEN=<separate-resolver-token>
+```
+
+同宿主机运行 `sh scripts/console.sh start --provider-resolver-host --tag v1 --skip-build`，API 端口仅绑定 127.0.0.1:18145（可用 CONSOLE_PROVIDER_RESOLVER_PORT 修改；后续运维保持同一 flag）。Head 地址须替换为实际受控私网入口。跨主机仅通过受信任的私有 HTTPS 反代暴露精确 POST 解析路径，限制来源为授权 Worker。默认公开 Console Nginx 拒绝 /internal/。Worker 拒绝非 loopback HTTP、重定向和环境代理；resolver token 与 route signing secret 分开，只交给 API Worker。
+
+初次启用需要协调升级 Console API/UI、Native Head 和 llm-api 镜像。此后管理员绑定已批准的连接、添加/导入并启用 LLM，应用模型下拉即可选择；增改模型及应用参数无须逐模型修改 OD_CASCADE_API_ROUTES 或 OMNI_LLM_API_ROUTES，也无须重启 GPU stages 或 Worker。已有静态模型路由优先，不会自动迁移。托管 Head 不可与固定模式 Head 共用端点。
+
+凭据仍由部署者通过 OD_PROVIDER_CONNECTIONS 管理，增加连接或轮换其环境凭据仍需重建 Console API 容器。可显式设置 provider（openai/siliconflow/deepseek/xinference/vllm/qwen/minimax）和可选 enable_thinking；已知官方云 API 根自动选择适配器，其他地址默认 openai。不从展示名称猜测协议。云服务需要 HTTPS 及非空密钥，私有连接地址须与批准 slot 完全匹配。ASR 模型不参与 LLM 路由。
+
+版本身份使用服务端 HMAC 绑定身份域、供应商/模型版本及实际配置。签名描述不含供应商密钥。Worker 每次重新解析，不缓存凭据；停用、删除、变更或解析失败时拒绝，不回退到其他模型。已发生的上游副作用无法撤销；Gateway 原有持续鉴权会关闭失效会话。解析增加一次私网 HTTP 往返（3 秒上限），真实云 API / GPU 联调、连接池及延迟优化待验证。公开 OpenAPI 和数据库迁移无变化。

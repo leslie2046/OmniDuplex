@@ -8,6 +8,7 @@ const names=['硅基流动','DeepSeek','Xinference','vLLM','千问','MiniMax']
 test('内置供应商无需数据库初始化，配置时才创建并复用服务端连接',async({page})=>{
   let catalog:Catalog={providers:[],connections:[{ref:'vllm',base_url:'http://router:8099/v1',has_key:false}]}
   let writes=0
+  await page.route('**/api/me/apps/available-api-models',route=>route.fulfill({json:[]}))
   await page.route('**/api/me',route=>route.fulfill({json:{csrf:'test',user:admin}}))
   await page.route('**/api/admin/providers',route=>{
     if(route.request().method()==='POST'){
@@ -48,6 +49,7 @@ test('已存在供应商和自定义供应商不被预置覆盖，支持别名�
   ]}
   await page.route('**/api/me',route=>route.fulfill({json:{csrf:'test',user:admin}}))
   await page.route('**/api/admin/providers',route=>route.fulfill({json:catalog}))
+  await page.route('**/api/me/apps/available-api-models',route=>route.fulfill({json:[]}))
   await page.goto('/providers')
   const rail=page.locator('.providerRail')
   await expect(rail.getByRole('button')).toHaveCount(7)
@@ -58,4 +60,22 @@ test('已存在供应商和自定义供应商不被预置覆盖，支持别名�
   await expect(rail.getByRole('button',{name:/硅基流动/})).toBeVisible()
   await page.getByRole('button',{name:'连接配置',exact:true}).click()
   await expect(page.getByRole('dialog').getByRole('textbox',{name:'服务器 URL'})).toHaveValue('https://api.siliconflow.cn/v1')
+})
+
+test('供应商显示网关实际可绑定模型，而不是所有登记的 LLM',async({page})=>{
+  const catalog:Catalog={connections:[{ref:'vllm',base_url:'http://router/v1',has_key:false}],providers:[
+    {id:'pv_local',name:'vLLM',base_url:'http://router/v1',connection_ref:'vllm',enabled:true,configured:true,version:1,models:[
+      {id:'m_ready',alias:'Ready model',model_id:'ready',kind:'llm',enabled:true,version:1},
+      {id:'m_pending',alias:'Pending model',model_id:'pending',kind:'llm',enabled:true,version:1}
+    ]}
+  ]}
+  await page.route('**/api/me',route=>route.fulfill({json:{csrf:'test',user:admin}}))
+  await page.route('**/api/admin/providers',route=>route.fulfill({json:catalog}))
+  await page.route('**/api/me/apps/available-api-models',route=>route.fulfill({json:[
+    {id:'m_ready',alias:'Ready model',model_id:'ready',provider_name:'vLLM'}
+  ]}))
+  await page.goto('/providers')
+  await expect(page.getByRole('row').filter({hasText:'Ready model'})).toContainText('可绑定')
+  await expect(page.getByRole('row').filter({hasText:'Pending model'})).toContainText('不可绑定')
+  await expect(page.locator('.providerFacts').getByText('1',{exact:true})).toBeVisible()
 })
