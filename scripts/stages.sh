@@ -291,79 +291,7 @@ upgrade_instance() {
   [ "${OMNI_CONFIRM_DRAINED:-0}" = 1 ] || { echo 'Pause and drain this instance in Console first; confirm direct clients are disconnected' >&2; return 2; }
   [ "$(grep -c '^OMNI_IMAGE=' .env.unified || true)" = 1 ] || { echo 'Set exactly one OMNI_IMAGE=repository@sha256:digest line in .env.unified' >&2; return 2; }
   release=$(sed -n 's/^OMNI_IMAGE=//p' .env.unified)
-  printf '%s\n' "$release" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[0-9a-f]{64}if [ "$OMNI_STAGE_PROFILE" = aura ] && [ "$service" = aura ]; then service=llm; fi
-if [ "$API_LLM" = 1 ] && [ "$service" = llm ]; then service=llm-api; fi
-case "${2:-}" in
-  config) compose config ;;
-  start)
-    maintenance_lock
-    check_profile
-    check_native_mode
-    check_head_generation
-    if [ "${OMNI_ALLOW_CONCURRENT:-0}" != 1 ]; then
-      for p in omniduplex-unified omniduplex-v2 omniduplex-e2e omniduplex-pipecat; do
-        if [ -n "$(docker ps -q --filter "label=com.docker.compose.project=$p")" ]; then
-          echo "Stop $p before starting the separate stage deployment on the same GPU/ports." >&2
-          exit 1
-        fi
-      done
-    fi
-    case "${OMNI_PARALLEL_STAGE_INIT:-1}" in 0|1) ;; *) echo 'OMNI_PARALLEL_STAGE_INIT must be 0 or 1' >&2; exit 2 ;; esac
-    compose config --quiet
-    if ! head_running; then gpu_preflight; fi
-    if [ "${OMNI_PARALLEL_STAGE_INIT:-1}" = 1 ]; then
-      start_parallel
-    else
-      # Do not wait for head HTTP health: the head waits for stage registration.
-      compose up -d --no-build --no-recreate head
-      start_stage asr 0
-      if [ "$OMNI_STAGE_PROFILE" != aura ]; then start_stage judge 1; fi
-      if [ "$API_LLM" = 1 ]; then start_stage llm-api "$OMNI_LLM_STAGE_ID"; else start_stage llm "$OMNI_LLM_STAGE_ID"; fi
-      start_stage talker "$OMNI_TALKER_STAGE_ID"
-      start_stage code2wav "$OMNI_CODEC_STAGE_ID"
-    fi
-    compose up -d --no-build --no-recreate --no-deps webui
-    ;;
-  restart)
-    maintenance_lock
-    check_profile
-    check_native_mode
-    validate_service "$service"
-    if [ "$service" = head ]; then
-      echo 'Native master owns deployment generation and stage sockets. Restarting head requires a coordinated stop/start; model retention across head restarts is not supported.' >&2
-      exit 2
-    fi
-    if [ "$service" != webui ] && ! head_running; then
-      echo 'Head must be running before restarting a stage.' >&2; exit 2
-    fi
-    if [ "$service" = webui ]; then
-      compose up -d --no-build --no-deps --force-recreate webui
-    elif [ "$service" = llm-api ]; then
-      compose up -d --no-build --no-deps --force-recreate llm-api
-      wait_stage llm-api "$OMNI_LLM_STAGE_ID"
-    else
-      restart_worker "$service"
-    fi
-    ;;
-  upgrade)
-    [ "$#" -eq 2 ] || usage
-    upgrade_instance ;;
-  pull)
-    check_profile
-    if [ -n "$service" ]; then validate_service "$service"; compose pull "$service"; else compose pull --ignore-buildable; fi
-    ;;
-  stop) maintenance_lock; check_profile; check_native_mode; compose down ;;
-  ps) check_profile; compose ps -a ;;
-  logs) check_profile; if [ -n "$service" ]; then validate_service "$service"; compose logs -f "$service"; else compose logs -f head; fi ;;
-  verify)
-    check_profile
-    if [ "$API_LLM" = 1 ]; then compose exec -T head python -m omniduplex_native.api_worker --check; fi
-    compose exec -T head python - < plugins/omniduplex_native/verify_listen_only.py
-    compose exec -T head python -c 'import os, urllib.request; print(urllib.request.urlopen("http://127.0.0.1:"+os.environ["OMNI_PORT"]+"/health",timeout=10).status)'
-    ;;
-  *) usage ;;
-esac
- || { echo 'Upgrade requires an immutable image digest in .env.unified' >&2; return 2; }
+  printf '%s\n' "$release" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[0-9a-f]{64}$' || { echo 'Upgrade requires an immutable image digest in .env.unified' >&2; return 2; }
   [ "${OMNI_IMAGE:-$release}" = "$release" ] || { echo 'OMNI_IMAGE override differs from the persisted release; unset it' >&2; return 2; }
   export OMNI_IMAGE="$release"
   maintenance_lock
@@ -383,76 +311,7 @@ esac
   # Native services share OMNI_IMAGE. Pull by digest before stopping anything.
   compose pull head
   image_id=$(docker image inspect --format '{{.Id}}' "$release")
-  printf '%s\n' "$image_id" | grep -Eq '^sha256:[0-9a-f]{64}if [ "$OMNI_STAGE_PROFILE" = aura ] && [ "$service" = aura ]; then service=llm; fi
-if [ "$API_LLM" = 1 ] && [ "$service" = llm ]; then service=llm-api; fi
-case "${2:-}" in
-  config) compose config ;;
-  start)
-    maintenance_lock
-    check_profile
-    check_native_mode
-    check_head_generation
-    if [ "${OMNI_ALLOW_CONCURRENT:-0}" != 1 ]; then
-      for p in omniduplex-unified omniduplex-v2 omniduplex-e2e omniduplex-pipecat; do
-        if [ -n "$(docker ps -q --filter "label=com.docker.compose.project=$p")" ]; then
-          echo "Stop $p before starting the separate stage deployment on the same GPU/ports." >&2
-          exit 1
-        fi
-      done
-    fi
-    case "${OMNI_PARALLEL_STAGE_INIT:-1}" in 0|1) ;; *) echo 'OMNI_PARALLEL_STAGE_INIT must be 0 or 1' >&2; exit 2 ;; esac
-    compose config --quiet
-    if ! head_running; then gpu_preflight; fi
-    if [ "${OMNI_PARALLEL_STAGE_INIT:-1}" = 1 ]; then
-      start_parallel
-    else
-      # Do not wait for head HTTP health: the head waits for stage registration.
-      compose up -d --no-build --no-recreate head
-      start_stage asr 0
-      if [ "$OMNI_STAGE_PROFILE" != aura ]; then start_stage judge 1; fi
-      if [ "$API_LLM" = 1 ]; then start_stage llm-api "$OMNI_LLM_STAGE_ID"; else start_stage llm "$OMNI_LLM_STAGE_ID"; fi
-      start_stage talker "$OMNI_TALKER_STAGE_ID"
-      start_stage code2wav "$OMNI_CODEC_STAGE_ID"
-    fi
-    compose up -d --no-build --no-recreate --no-deps webui
-    ;;
-  restart)
-    maintenance_lock
-    check_profile
-    check_native_mode
-    validate_service "$service"
-    if [ "$service" = head ]; then
-      echo 'Native master owns deployment generation and stage sockets. Restarting head requires a coordinated stop/start; model retention across head restarts is not supported.' >&2
-      exit 2
-    fi
-    if [ "$service" != webui ] && ! head_running; then
-      echo 'Head must be running before restarting a stage.' >&2; exit 2
-    fi
-    if [ "$service" = webui ]; then
-      compose up -d --no-build --no-deps --force-recreate webui
-    elif [ "$service" = llm-api ]; then
-      compose up -d --no-build --no-deps --force-recreate llm-api
-      wait_stage llm-api "$OMNI_LLM_STAGE_ID"
-    else
-      restart_worker "$service"
-    fi
-    ;;
-  pull)
-    check_profile
-    if [ -n "$service" ]; then validate_service "$service"; compose pull "$service"; else compose pull --ignore-buildable; fi
-    ;;
-  stop) maintenance_lock; check_profile; check_native_mode; compose down ;;
-  ps) check_profile; compose ps -a ;;
-  logs) check_profile; if [ -n "$service" ]; then validate_service "$service"; compose logs -f "$service"; else compose logs -f head; fi ;;
-  verify)
-    check_profile
-    if [ "$API_LLM" = 1 ]; then compose exec -T head python -m omniduplex_native.api_worker --check; fi
-    compose exec -T head python - < plugins/omniduplex_native/verify_listen_only.py
-    compose exec -T head python -c 'import os, urllib.request; print(urllib.request.urlopen("http://127.0.0.1:"+os.environ["OMNI_PORT"]+"/health",timeout=10).status)'
-    ;;
-  *) usage ;;
-esac
- || { echo 'Release image identity unavailable' >&2; return 1; }
+  printf '%s\n' "$image_id" | grep -Eq '^sha256:[0-9a-f]{64}$' || { echo 'Release image identity unavailable' >&2; return 1; }
   echo 'Release pre-pulled. Stopping the drained native instance; volumes are retained.'
   compose stop $native_services
   for stage in $native_services; do
@@ -549,6 +408,9 @@ case "${2:-}" in
       restart_worker "$service"
     fi
     ;;
+  upgrade)
+    [ "$#" -eq 2 ] || usage
+    upgrade_instance ;;
   pull)
     check_profile
     if [ -n "$service" ]; then validate_service "$service"; compose pull "$service"; else compose pull --ignore-buildable; fi
