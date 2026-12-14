@@ -47,3 +47,39 @@ def test_alert_transitions(setup):
         assert "foreign" not in response.text
     finally:
         engine.dispose()
+
+
+def test_engine_heartbeat_commits_only_on_success(setup,monkeypatch):
+    import pytest
+    from app import inference_alerts as alerts
+    from app.models import InferenceAlertHeartbeat
+    admin, member=signin(setup,"owner"),signin(setup,"member")
+    engine=create_engine(setup.database_url.get_secret_value())
+    issuer=digest(setup.oidc_issuer)
+    path="/api/admin/inference/alerts"
+    try:
+        assert admin.get(path).json()["engine"]["status"]=="unknown"
+        assert member.get(path).status_code==403
+        stamp=now()-timedelta(seconds=10)
+        alerts.persist(engine,setup,[],stamp)
+        result=admin.get(path).json()["engine"]
+        assert result["status"]=="running" and result["observations"]==0
+        alerts.persist(engine,setup,[],stamp-timedelta(seconds=1))
+        assert admin.get(path).json()["engine"]["last_success"]==result["last_success"]
+        def fail(*args,**kwargs):
+            raise RuntimeError("fixture evaluation failure")
+        monkeypatch.setattr(alerts,"apply",fail)
+        with pytest.raises(RuntimeError):
+            alerts.persist(engine,setup,[],now())
+        assert admin.get(path).json()["engine"]["last_success"]==result["last_success"]
+        with Session(engine) as db,db.begin():
+            row=db.get(InferenceAlertHeartbeat,issuer)
+            row.last_success=now()-timedelta(minutes=4)
+            db.add(InferenceAlertHeartbeat(issuer_ref=digest("other"),last_success=now(),observations=999))
+        stale=admin.get(path).json()["engine"]
+        assert stale["status"]=="stale" and stale["observations"]==0
+        with Session(engine) as db,db.begin():
+            db.get(InferenceAlertHeartbeat,issuer).last_success=now()+timedelta(minutes=1)
+        assert admin.get(path).json()["engine"]["status"]=="unknown"
+    finally:
+        engine.dispose()
