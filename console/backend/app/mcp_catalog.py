@@ -44,6 +44,7 @@ class ServerView(ServerEdit):
 
 
 class Catalog(BaseModel):
+    executor_enabled: bool
     servers: list[ServerView]
     connections: list[str]
 
@@ -69,6 +70,7 @@ class AppTool(BaseModel):
 
 
 class AppTools(BaseModel):
+    executor_enabled: bool
     version: int
     tools: list[AppTool]
 
@@ -202,7 +204,7 @@ def mcp_router(cfg, database, current, admin):
     @api.get("/api/admin/mcp")
     def catalog(actor: User = Depends(admin), db: Session = Depends(database)) -> Catalog:
         rows = db.scalars(select(McpServer).where(McpServer.issuer == actor.issuer).order_by(McpServer.name)).all()
-        return Catalog(servers=[view(db, r) for r in rows], connections=sorted(cfg.mcp_connections))
+        return Catalog(executor_enabled=cfg.mcp_executor_enabled, servers=[view(db, r) for r in rows], connections=sorted(cfg.mcp_connections))
 
     @api.post("/api/admin/mcp", status_code=201)
     def create(value: ServerInput, actor: User = Depends(admin), db: Session = Depends(database)) -> ServerView:
@@ -289,7 +291,7 @@ def mcp_router(cfg, database, current, admin):
         tools = db.execute(select(McpTool, McpServer).join(McpServer, McpServer.id == McpTool.server_id)
                            .where(McpServer.issuer == actor.issuer, McpTool.enabled)
                            .order_by(McpServer.name, McpTool.name))
-        return AppTools(version=row.version, tools=[
+        return AppTools(executor_enabled=cfg.mcp_executor_enabled and row.model in ('cascade-local', 'aura'), version=row.version, tools=[
             AppTool(id=t.id, name=s.label + "__" + t.name, server=s.name,
                     available=s.enabled and s.connection_ref in cfg.mcp_connections,
                     selected=t.id in granted)
