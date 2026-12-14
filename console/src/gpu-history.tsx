@@ -65,7 +65,7 @@ export default function GpuHistory({monitorId}:{monitorId:string}){
     <div className="title"><h3>GPU 历史趋势</h3><Button aria-label="刷新历史指标" aria-busy={query.isFetching} loading={query.isFetching} disabled={query.isFetching} onClick={()=>query.refetch()}>刷新历史指标</Button></div>
     <div className="gpuHistoryFilters"><label>时间范围<Select aria-label="历史时间范围" value={hours} onChange={v=>{setHours(v);setDevice(undefined)}}
       options={[{value:1,label:'最近 1 小时'},{value:6,label:'最近 6 小时'},{value:24,label:'最近 24 小时'},{value:168,label:'最近 7 天'}]}/></label>
-      {data?.devices.length?<label>GPU 设备<Select aria-label="历史 GPU 设备" value={device??data.selected_device_ref??undefined} onChange={setDevice}
+      {data?.devices.length?<label>GPU 设备<Select aria-label="历史 GPU 设备" virtual={false} value={device??data.selected_device_ref??undefined} onChange={setDevice}
         options={data.devices.map(g=>({value:g.device_ref,label:'GPU '+g.index+' · '+g.name}))}/></label>:null}</div>
     {query.isPending?<Spin/>:query.error?<><Alert type="error" message="无法读取该设备的历史指标"/>{device&&<Button onClick={()=>setDevice(undefined)}>返回最近设备</Button>}</>:data&&<>
       {!data.enabled&&<Notice>历史采集已关闭，仍可查看保留期限内已有记录。</Notice>}
