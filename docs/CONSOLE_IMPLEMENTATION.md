@@ -284,6 +284,11 @@ Console API 在 lifespan 启动后台采集，每约 60 秒读取已有 OD_INFER
 升级顺序：Console API/UI → 新 Native 镜像（协调重启）→ 主机采集器。采集器增加可选 --native-readiness，默认关闭；启用后通过当前 Compose 项目唯一 running Head 容器执行固定 Python loopback GET，不使用用户输入构造命令，不读取环境或日志内容（容器内仅使用 OMNI_PORT），不跟随重定向。旧 Head、不匹配、超时、无唯一 Head、无效计数均省略 native_readiness，不影响 Docker/GPU 采集。Console 仅当前管理员可见，过期观测隐藏。页面分别显示附着与可路由 Engine 数、预热屏障和本地适配器状态，不把容器数当 Engine 数，也不保证实际请求成功。无需数据库迁移、OTEL 或外部组件。当前实际 GPU 验证待完成。
 
 
+## 推理服务历史响应性能（待验证）
+
+服务详情新增历史响应性能面板。管理员接口 GET /api/admin/inference/performance-history 按 service、hours (1/6/24/168) 查询当前身份域历史推理模式对应的 PostgreSQL 响应数据；不访问上游或 OTEL，不新增迁移。按 ended_at 的 UTC 固定桶聚合（5/15/60/360 分钟），窗口精确为最近指定小时，首尾桶可能不完整。TTFT/TTFA 分别仅统计 completed 且有测量值的响应，返回平均、P95、样本数；失败率为 failed/(completed+failed)，无分母时空缺；响应量仅为已留存完成或失败响应计数，0 不代表服务在线或无实际流量。取消、未完成、其他模式、其他 issuer、窗口外记录排除。保留策略删除的数据不会恢复或估算。图表缺失延迟与失败率不连线，时间刻度为浏览器本地时间。新增权限、窗口、聚合及浏览器回归测试。实际生产大数据量查询性能待验证。
+
+
 ## Stage 级 NVIDIA 计算进程显存（待验证）
 
 采集器新增可选 --stage-memory（默认关闭）。在已校验 Compose 项目及 profile 内，使用 docker top 的宿主机 PID 与 /proc/PID/stat starttime 在 NVIDIA compute-apps 查询前后复核容器归属，按服务及物理 GPU 汇总已知 MiB、进程数及未知显存进程数。变化或外部 PID 归入未归属，不把主机剩余显存按比例分摊；未知传感器不补零。原始 PID、UUID、进程名称和命令不对外返回。仅支持宿主机 PID 视图与 NVIDIA 物理 GPU，MIG/不支持的设备、权限不足、超过 16 个运行容器、超时或歧义时省略该可选观测，不影响原有 Docker/GPU 监控。双次 Docker 进程采样不是原子快照，仍存在极短竞争窗口；不支持精确共享分配/MPS 或图形进程归属。Console 分开显示 Stage 已知计算进程显存及未归属进程，60 秒过期隐藏，不宣称等于模型权重、独占显存或实际 GPU 总量。不新增数据库迁移或 Native 镜像改动；先升级 Console API/UI，再更新采集器并启用参数。真实 GPU/PID 命名空间和性能待验证。

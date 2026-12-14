@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Dialog, Empty, Icon, Notice, Select, Spin, Table, Tag } from './ui'
 import { request, formatTime, type Session } from './client'
 import { appModes } from './app-modes'
+import InferencePerformance from './inference-performance'
 import RuntimeDetails, { stageSummary, type RuntimeInventory } from './inference-runtime'
 import type { ApiResponse } from './api-contract'
 import './inference.css'
@@ -45,7 +46,8 @@ export default function InferencePanel({session,serviceId}:{session:Session;serv
     <div className="appSplit"><section className="panel"><h2>近 24 小时响应性能</h2><dl><dt>平均首音</dt><dd>{ms(selected.avg_ttfa_ms)}</dd><dt>首音 P95</dt><dd>{ms(selected.p95_ttfa_ms)}</dd><dt>首音样本</dt><dd>{selected.ttfa_samples??0}</dd><dt>响应失败率</dt><dd>{failureRate(selected)}</dd><dt>已测响应</dt><dd>{selected.measured_responses??0}</dd></dl><Notice>仅统计当前身份域网关已留存的响应。首音基于已完成且测得 TTFA 的响应；失败率分母为已完成或失败的响应，不含取消及未完成。未测得首音不填估算值。</Notice></section><section className="panel"><h2>实例状态</h2><dl><dt>健康探测</dt><dd>{badge(selected)}</dd><dt>上游配置</dt><dd>{selected.configured?'已配置':'未配置'}</dd><dt>应用绑定</dt><dd>{selected.bound_apps}</dd><dt>已启用应用</dt><dd>{selected.enabled_apps}</dd><dt>有效网关连接</dt><dd>{selected.active_sessions??'—'}</dd><dt>平均首音</dt><dd>{ms(selected.avg_ttfa_ms)}</dd><dt>运行容器阶段</dt><dd>{running(selected.id)}</dd><dt>采样时间</dt><dd>{formatTime(query.data?.sampled_at??null)}</dd></dl><Notice>健康端点返回 200 仅表示该探测正常，不代表所有模型和 Stage 已就绪。</Notice></section></div>
     <section className="panel"><div className="title"><h2>模型与 Stage</h2><Tag>只读</Tag></div><dl><dt>公开服务标识</dt><dd>{selected.id}</dd><dt>网关原生模型映射</dt><dd>{selected.native_model||'待接入'}</dd></dl>
       {!!stageReference[selected.id].length&&<><small>目标架构参考（不是运行时探测）</small><div className="tools inferenceChain">{stageReference[selected.id].map((name,i)=><span key={name}>{i>0&&<Icon name="ArrowRight" size={16}/>}<Tag>{name}</Tag></span>)}</div></>}
-      <Notice>参考架构不代表实际加载模型。下方监控显示 Docker 与主机 GPU 实际采样，暂未接入原生 Stage 成员注册状态及每 Stage 模型加载验证。</Notice></section>
+      <Notice>参考架构不代表实际加载模型。下方监控显示 Docker 与主机 GPU 实际采样，支持可选原生 Stage 成员注册观测；每 Stage 实际推理验证仍待完成。</Notice></section>
+    <InferencePerformance key={selected.id} service={selected.id}/>
     <RuntimeDetails monitors={forService(selected.id)} pending={runtime.isFetching} error={!!runtime.error} refresh={()=>{void runtime.refetch()}}/>
     <section className="panel"><h2>接入示例</h2>{selected.configured&&selected.gateway_supported?<Endpoint value={endpoint()+'?model='+selected.id}/>:<Notice>当前服务未配置或网关尚未支持，不能通过此入口建立连接。</Notice>}<small>各阶段可能并行执行，耗时之和不等于客户端首音延迟。</small></section>
   </>
