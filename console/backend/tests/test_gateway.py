@@ -312,12 +312,13 @@ def test_maintenance_drains_without_disconnecting_and_blocks_new_admission(setup
         # Existing connection continues to work while new admission is closed.
         ws.send_json({"type":"response.create"})
         assert ws.receive_json()["type"]=="response.create"
-    # Closing the WebSocket must release its gateway lease.
-    import time
-    for _ in range(100):
-        if state()["state"]=="gateway_drained":
-            break
-        time.sleep(.02)
+        # Deliver the disconnect while the TestClient context is still alive.
+        # Exiting the context cancels its ASGI task and may interrupt cleanup.
+        ws.close(code=1000)
+        with pytest.raises(WebSocketDisconnect) as closed:
+            ws.receive_text()
+        assert closed.value.code==1000
+        assert state()["state"]=="gateway_drained"
     assert state()["state"]=="gateway_drained"
     assert admin.patch(target,json={"paused":False,"version":1,"confirm":True}).json()["state"]=="accepting"
     # The denied pre-existing ticket was not consumed by a rejected admission.
