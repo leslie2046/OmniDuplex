@@ -2,3 +2,6 @@
 !scripts/
 !scripts/stage_control.py
 !scripts/stage_control_agent.py
+
+!scripts/stage_release.py
+!scripts/stages.sh

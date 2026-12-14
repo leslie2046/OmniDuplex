@@ -1,10 +1,10 @@
 #!/bin/sh
 # Native headless stages, with explicit service-level lifecycle operations.
 set -eu
-cd "$(dirname "$0")/.."
+cd "${OMNI_STAGE_DEPLOY_DIR:-$(dirname "$0")/..}"
 [ -f .env.unified ] || { echo 'cp .env.unified.example .env.unified first' >&2; exit 2; }
 usage() {
-  echo 'Usage: sh scripts/stages.sh {cascade_judge_9b|cascade_judge_api|aura} {config|start|stop|ps|logs [service]|pull [service]|restart service|verify}' >&2
+  echo 'Usage: sh scripts/stages.sh {cascade_judge_9b|cascade_judge_api|aura} {config|start|stop|ps|logs [service]|pull [service]|restart service|upgrade|verify}' >&2
   exit 2
 }
 OMNI_STAGE_PROFILE=${1:-}
@@ -130,7 +130,11 @@ start_parallel() {
   # Intentional word splitting: workers contains only fixed service names.
   echo "Starting model stages in parallel: $workers"
   started_at=$(date +%s)
-  compose up -d --no-build --no-recreate head $workers
+  if [ "${1:-}" = upgrade ]; then
+    compose up -d --no-build --pull never --force-recreate head $workers
+  else
+    compose up -d --no-build --no-recreate head $workers
+  fi
   head_id=$(compose ps -q head)
   # Start and maintenance operations hold the same lock; collect stable worker IDs once.
   worker_containers=$(docker ps -a --filter "label=com.docker.compose.project=$PROJECT" \
@@ -223,9 +227,15 @@ maintenance_lock() {
   command -v flock >/dev/null 2>&1 || { echo 'flock (util-linux) is required' >&2; exit 2; }
   lock_file=${OMNI_STAGE_LOCK_FILE:-"$PWD/.omniduplex-stage.lock"}
   [ ! -L "$lock_file" ] || { echo "Refusing symlinked maintenance lock" >&2; exit 2; }
-  (umask 077; touch "$lock_file")
-  [ -f "$lock_file" ] || { echo "Invalid maintenance lock file" >&2; exit 2; }
-  exec 9>> "$lock_file"
+  if [ "${OMNI_STAGE_LOCK_READONLY:-0}" = 1 ]; then
+    [ -f "$lock_file" ] && [ ! -L "$lock_file" ] || { echo "Invalid maintenance lock file" >&2; exit 2; }
+    exec 9< "$lock_file"
+  else
+    (umask 022; touch "$lock_file")
+    [ -f "$lock_file" ] && [ ! -L "$lock_file" ] || { echo "Invalid maintenance lock file" >&2; exit 2; }
+    chmod a+r "$lock_file"
+    exec 9>> "$lock_file"
+  fi
   flock -n 9 || { echo 'Another stage maintenance operation is running' >&2; exit 2; }
 }
 stage_id_for() {
@@ -274,6 +284,86 @@ restart_worker() {
   done
   echo "Timed out waiting for a fresh native membership attachment for $target" >&2
   compose logs --tail 100 "$target" >&2
+  return 1
+}
+# Whole-instance release upgrade for a drained native route. Persist the
+# deployment image in .env.unified; mutable tags and conflicting overrides
+# are intentionally rejected.
+upgrade_instance() {
+  [ "$API_LLM" = 0 ] || { echo 'API cascade upgrade is not supported by this command' >&2; return 2; }
+  [ "${OMNI_CONFIRM_DRAINED:-0}" = 1 ] || { echo 'Pause and drain this instance in Console first; confirm direct clients are disconnected' >&2; return 2; }
+  [ "$(grep -c '^OMNI_IMAGE=' .env.unified || true)" = 1 ] || { echo 'Set exactly one OMNI_IMAGE=repository@sha256:digest line in .env.unified' >&2; return 2; }
+  release=$(sed -n 's/^OMNI_IMAGE=//p' .env.unified)
+  printf '%s\n' "$release" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[0-9a-f]{64}$' || { echo 'Upgrade requires an immutable image digest in .env.unified' >&2; return 2; }
+  [ "${OMNI_IMAGE:-$release}" = "$release" ] || { echo 'OMNI_IMAGE override differs from the persisted release; unset it' >&2; return 2; }
+  export OMNI_IMAGE="$release"
+  maintenance_lock
+  # Bind the approved release and old Head generation under the same host
+  # lock used by ordinary maintenance. These are internal Agent arguments.
+  if [ -n "${OMNI_EXPECTED_RELEASE_REF:-}" ]; then
+    [ "$(printf 'release:%s' "$release" | sha256sum | cut -d' ' -f1)" = "$OMNI_EXPECTED_RELEASE_REF" ] || { echo 'Release changed' >&2; return 2; }
+    [ "$(sed -n 's/^OMNI_IMAGE=//p' .env.unified)" = "$release" ] || { echo 'Persisted release changed' >&2; return 2; }
+  fi
+  check_profile
+  check_native_mode
+  check_head_generation
+  head_running || { echo 'Upgrade requires a running baseline; recover stopped deployment manually' >&2; return 2; }
+  compose config --quiet
+  native_services="head asr judge llm talker code2wav"
+  if [ "$OMNI_STAGE_PROFILE" = aura ]; then native_services="head asr llm talker code2wav"; fi
+  old_head=$(compose ps -q head)
+  if [ -n "${OMNI_EXPECTED_HEAD_ID:-}" ]; then
+    [ "$(docker inspect --format '{{.Id}}' "$old_head")" = "$OMNI_EXPECTED_HEAD_ID" ] || { echo 'Head identity changed' >&2; return 2; }
+    [ "$(docker inspect --format '{{.State.StartedAt}}' "$old_head")" = "$OMNI_EXPECTED_HEAD_STARTED_AT" ] || { echo 'Head generation changed' >&2; return 2; }
+  fi
+  for stage in $native_services; do
+    cid=$(compose ps -a -q "$stage")
+    [ -n "$cid" ] && [ "$(printf '%s\n' "$cid" | wc -l)" -eq 1 ] || { echo "Missing or ambiguous container for $stage" >&2; return 1; }
+    [ "$(docker inspect --format '{{.State.Status}}' "$cid")" = running ] || { echo "Baseline $stage is not running" >&2; return 1; }
+  done
+  # Native services share OMNI_IMAGE. Pull by digest before stopping anything.
+  if [ "${OMNI_RELEASE_PREPULLED:-0}" != 1 ]; then compose pull head; fi
+  image_id=$(docker image inspect --format '{{.Id}}' "$release")
+  printf '%s\n' "$image_id" | grep -Eq '^sha256:[0-9a-f]{64}$' || { echo 'Release image identity unavailable' >&2; return 1; }
+  echo 'Release pre-pulled. Stopping the drained native instance; volumes are retained.'
+  compose stop $native_services
+  for stage in $native_services; do
+    cid=$(compose ps -a -q "$stage")
+    [ -n "$cid" ] && [ "$(docker inspect --format '{{.State.Running}}' "$cid")" = false ] || { echo "Unable to verify stopped $stage" >&2; return 1; }
+  done
+  gpu_preflight
+  start_parallel upgrade
+  new_head=$(compose ps -q head)
+  [ -n "$new_head" ] && [ "$new_head" != "$old_head" ] || { echo 'Head generation did not change' >&2; return 1; }
+  for stage in $native_services; do
+    cid=$(compose ps -a -q "$stage")
+    [ -n "$cid" ] && [ "$(printf '%s\n' "$cid" | wc -l)" -eq 1 ] || { echo "Ambiguous recreated $stage" >&2; return 1; }
+    [ "$(docker inspect --format '{{.Image}}' "$cid")" = "$image_id" ] || { echo "Release image mismatch for $stage" >&2; return 1; }
+    [ "$(docker inspect --format '{{.State.Status}}' "$cid")" = running ] || { echo "$stage not running after upgrade" >&2; return 1; }
+  done
+  expected=5
+  if [ "$OMNI_STAGE_PROFILE" = aura ]; then expected=4; fi
+  elapsed=0
+  while [ "$elapsed" -lt 120 ]; do
+    [ "$(compose ps -q head)" = "$new_head" ] || { echo 'Head generation changed during release verification' >&2; return 1; }
+    if compose exec -T head python -c 'import json, os, sys, time, urllib.request
+with urllib.request.urlopen("http://127.0.0.1:"+os.environ["OMNI_PORT"]+"/internal/omniduplex/stage-readiness",timeout=3) as r:
+    raw=r.read(8193)
+assert len(raw)<=8192
+d=json.loads(raw)
+assert d["version"]==1 and d["warmup_pending"] is False
+assert -5<=time.time()-d["sampled_at"]<=15
+stages=d["stages"]
+assert len(stages)==int(sys.argv[1])
+assert all(s["stage_id"]==i and s["mode"]=="coordinator" and 0<s["routable"]<=s["attached"] for i,s in enumerate(stages))' "$expected"; then
+      echo 'All native containers use the pinned release and the new Head reports routable stages.'
+      echo 'Keep the instance paused; run Console text+audio generation probe before restoring traffic.'
+      return 0
+    fi
+    sleep 2
+    elapsed=$((elapsed + 2))
+  done
+  echo 'Release readiness unverified. Keep maintenance closed and inspect the host; no automatic rollback.' >&2
   return 1
 }
 service=${3:-}
@@ -331,6 +421,9 @@ case "${2:-}" in
       restart_worker "$service"
     fi
     ;;
+  upgrade)
+    [ "$#" -eq 2 ] || usage
+    upgrade_instance ;;
   pull)
     check_profile
     if [ -n "$service" ]; then validate_service "$service"; compose pull "$service"; else compose pull --ignore-buildable; fi

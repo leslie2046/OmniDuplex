@@ -19,6 +19,7 @@ import threading
 from contextlib import contextmanager
 
 import stage_control as control
+from stage_release import Release
 
 ROOT = Path("/state")
 MAINTENANCE_LOCK = Path("/run/stage-maintenance.lock")
@@ -75,9 +76,10 @@ def stamp():
 
 
 class Journal:
-    def __init__(self, root, project, profile, execute=control.restart):
+    def __init__(self, root, project, profile, execute=control.restart, release=None):
         self.path = root / "operations.sqlite3"
         self.project, self.profile, self.execute = project, profile, execute
+        self.release=release
         self.mutex = threading.Lock()
         with self.connect() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS operations (
@@ -102,7 +104,7 @@ class Journal:
                 "code": row["code"], "readiness_verified": row["state"] == "service_routable"}
 
     def submit(self, body):
-        validate(body, self.profile)
+        validate(body, self.profile, release_enabled=self.release is not None)
         op = body["id"]
         encoded = json.dumps(body, sort_keys=True, separators=(",", ":"))
         with self.mutex:
@@ -125,7 +127,8 @@ class Journal:
     def work(self, body):
         state, code = "unknown", "execution_uncertain"
         try:
-            result = self.execute(self.project, self.profile, body["service"], body["replica"], body["started_at"])
+            result = (self.release.run(body) if body["service"]=="release" else
+                self.execute(self.project, self.profile, body["service"], body["replica"], body["started_at"]))
             if result["state"] in ("service_routable", "unknown"):
                 state, code = result["state"], result.get("code")
         except control.Rejected as exc:
@@ -138,14 +141,22 @@ class Journal:
             db.execute("UPDATE operations SET state=?,code=?,updated=? WHERE id=?", (state, code, stamp(), body["id"]))
 
 
-def validate(body, profile):
-    if not isinstance(body, dict) or set(body) != {"id", "service", "replica", "started_at", "confirm"}:
+def validate(body, profile, release_enabled=False):
+    fields={"id", "service", "replica", "started_at", "confirm"}
+    release=isinstance(body,dict) and body.get("service")=="release"
+    if release:
+        if not release_enabled or profile not in ("aura","cascade_judge_9b"):
+            raise control.Rejected("release_disabled")
+        fields.add("release_ref")
+    if not isinstance(body, dict) or set(body) != fields:
         raise control.Rejected("invalid_request")
     if body["confirm"] is not True or any(not isinstance(body[k], str) for k in ("id","service","replica","started_at")):
         raise control.Rejected("confirmation_required")
     if not OP_RE.fullmatch(body["id"]) or not re.fullmatch(r"[0-9a-f]{12}", body["replica"]):
         raise control.Rejected("invalid_target")
-    if body["service"] not in control.PROFILES[profile] or not 1 <= len(body["started_at"]) <= 64:
+    if release and (not isinstance(body["release_ref"],str) or not re.fullmatch(r"[0-9a-f]{64}",body["release_ref"])):
+        raise control.Rejected("invalid_release")
+    if (not release and body["service"] not in control.PROFILES[profile]) or not 1 <= len(body["started_at"]) <= 64:
         raise control.Rejected("unsupported_stage")
     try:
         value = datetime.fromisoformat(body["started_at"].replace("Z", "+00:00"))
@@ -187,6 +198,15 @@ def handler(journal, credential):
             if self.path == "/v1/control/health":
                 self.reply(200, {"version":1,"profile":journal.profile})
                 return
+            if self.path == "/v1/control/release":
+                if journal.release is None:
+                    self.reply(404, {"code":"release_disabled"})
+                else:
+                    try:
+                        self.reply(200,journal.release.status())
+                    except control.Rejected:
+                        self.reply(409,{"code":"release_not_prepared"})
+                return
             logs = re.fullmatch(r"/v1/control/logs/([a-z0-9-]{1,16})/([0-9a-f]{12})/(50|100|200)", self.path)
             if logs:
                 try:
@@ -202,7 +222,7 @@ def handler(journal, credential):
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path != "/v1/control/restart":
+            if self.path not in ("/v1/control/restart","/v1/control/upgrade"):
                 self.reply(404, {"code":"not_found"})
                 return
             try:
@@ -213,6 +233,8 @@ def handler(journal, credential):
                 if not 1 <= length <= 2048 or self.headers.get_content_type() != "application/json":
                     raise ValueError()
                 body = json.loads(self.rfile.read(length))
+                if not isinstance(body,dict) or (body.get("service")=="release")!=(self.path=="/v1/control/upgrade"):
+                    raise control.Rejected("invalid_operation")
                 self.reply(202, journal.submit(body))
             except control.Rejected as exc:
                 self.reply(409, {"code":str(exc)})
@@ -238,7 +260,9 @@ def main():
     # another running instance's journal.
     with (ROOT / "agent.lock").open("a") as guard:
         fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        journal = Journal(ROOT, project, profile, execute=guarded_restart)
+        release_dir=os.environ.get("CONTROL_RELEASE_DIR","")
+        release=Release(release_dir,project,profile) if release_dir else None
+        journal = Journal(ROOT, project, profile, execute=guarded_restart, release=release)
         with HTTPServer(("0.0.0.0", 8188), handler(journal, credential)) as server:
             server.serve_forever()
 

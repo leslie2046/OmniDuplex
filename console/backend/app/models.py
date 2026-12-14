@@ -119,6 +119,7 @@ class RealtimeSession(Base):
     trace_enabled: Mapped[bool] = mapped_column(default=False, server_default='false')
     mcp_trace_enabled: Mapped[bool] = mapped_column(default=False, server_default='false')
     lease_until: Mapped[datetime | None] = mapped_column(index=True)
+    route_ref: Mapped[str | None] = mapped_column(String(64),index=True)
 
 
 class GpuHistorySample(Base):
@@ -349,7 +350,55 @@ class StageOperation(Base):
 class ServiceMaintenance(Base):
     __tablename__ = "service_maintenance"
     issuer_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
-    service: Mapped[str] = mapped_column(String(32), primary_key=True)
+    service: Mapped[str] = mapped_column(String(66), primary_key=True)
     paused: Mapped[bool]
     version: Mapped[int]
     updated_at: Mapped[datetime]
+
+
+class GatewayRouteHealth(Base):
+    __tablename__ = "gateway_route_health"
+    issuer_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    route_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    healthy: Mapped[bool]
+    sampled_at: Mapped[datetime]
+    healthy_since: Mapped[datetime | None]
+
+
+class NativeProbe(Base):
+    __tablename__ = "native_probes"
+    issuer_ref: Mapped[str] = mapped_column(String(64),primary_key=True)
+    monitor_id: Mapped[str] = mapped_column(String(64),primary_key=True)
+    target_ref: Mapped[str] = mapped_column(String(64))
+    id: Mapped[str] = mapped_column(String(32))
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    mode: Mapped[str] = mapped_column(String(16))
+    state: Mapped[str] = mapped_column(String(16))
+    code: Mapped[str | None] = mapped_column(String(40))
+    started_at: Mapped[datetime]
+    deadline: Mapped[datetime]
+    finished_at: Mapped[datetime | None]
+    ttft_ms: Mapped[int | None]
+    ttfa_ms: Mapped[int | None]
+    total_ms: Mapped[int | None]
+
+
+class RollingJob(Base):
+    __tablename__ = "rolling_jobs"
+    __table_args__ = (Index("ix_rolling_jobs_issuer_time","issuer_ref","created_at"),)
+    issuer_ref: Mapped[str] = mapped_column(String(64),primary_key=True)
+    id: Mapped[str] = mapped_column(String(32),primary_key=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    service: Mapped[str] = mapped_column(String(32))
+    stage: Mapped[str] = mapped_column(String(16))
+    plan: Mapped[list] = mapped_column(JSONB)
+    cursor: Mapped[int]
+    state: Mapped[str] = mapped_column(String(16))
+    code: Mapped[str | None] = mapped_column(String(64))
+    stop_requested: Mapped[bool]
+    gate_version: Mapped[int | None]
+    operation_id: Mapped[str | None] = mapped_column(String(32))
+    probe_id: Mapped[str | None] = mapped_column(String(32))
+    created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]
+    deadline: Mapped[datetime]

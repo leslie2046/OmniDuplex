@@ -12,6 +12,7 @@ test('实际 Stage 和 GPU 快照、失效与移动端展示',async({page})=>{
   let finishRefresh!:()=>void
   const refreshGate=new Promise<void>(resolve=>{finishRefresh=resolve})
   await page.route('**/api/admin/inference/stage-logs/targets',r=>r.fulfill({json:[]}))
+  await page.route('**/api/admin/inference/maintenance/instances/list',r=>r.fulfill({json:[]}))
   await page.route('**/api/admin/inference/maintenance',r=>r.fulfill({json:[{service:'cascade-api',paused:false,version:0,active_sessions:2,updated_at:null,state:'accepting'}]}))
   await page.route('**/api/me',route=>route.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
   await page.route('**/api/admin/inference/stage-operations/targets',r=>r.fulfill({json:[]}))
@@ -64,6 +65,7 @@ test('实际 Stage 和 GPU 快照、失效与移动端展示',async({page})=>{
 
 test('未配置采集器不推断 Stage 或 GPU 状态',async({page})=>{
   await page.route('**/api/admin/inference/stage-logs/targets',r=>r.fulfill({json:[]}))
+  await page.route('**/api/admin/inference/maintenance/instances/list',r=>r.fulfill({json:[]}))
   await page.route('**/api/admin/inference/maintenance',r=>r.fulfill({json:[{service:'cascade-api',paused:false,version:0,active_sessions:2,updated_at:null,state:'accepting'}]}))
   await page.route('**/api/me',route=>route.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
   await page.route('**/api/admin/inference/stage-operations/targets',r=>r.fulfill({json:[]}))
@@ -78,11 +80,12 @@ test('未配置采集器不推断 Stage 或 GPU 状态',async({page})=>{
 })
 
 
-test('管理员 Stage 重启确认及任务历史',async({page})=>{
+for(const scope of ['service','instance'] as const)test('管理员 Stage 重启确认及任务历史 · '+scope,async({page})=>{
   const root='**/api/admin/inference/stage-operations'
   let operation:Record<string,unknown>|null=null
   let posts=0
   await page.route('**/api/admin/inference/stage-logs/targets',r=>r.fulfill({json:[]}))
+  await page.route('**/api/admin/inference/maintenance/instances/list',r=>r.fulfill({json:[]}))
   await page.route('**/api/admin/inference/maintenance',r=>r.fulfill({json:[{service:'cascade-api',paused:false,version:0,active_sessions:2,updated_at:null,state:'accepting'}]}))
   await page.route('**/api/me',r=>r.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
   await page.route('**/api/admin/inference/services',r=>r.fulfill({json:inventory}))
@@ -98,6 +101,17 @@ test('管理员 Stage 重启确认及任务历史',async({page})=>{
     maintenance={...maintenance,paused:true,version:1,active_sessions:0,updated_at:new Date().toISOString(),state:'gateway_drained'}
     return r.fulfill({json:maintenance})
   })
+  let instance={monitor_id:'gpu-node-a',service:'cascade-api',paused:false,version:0,active_sessions:1,unknown_sessions:0,service_paused:false,route_health:'healthy',state:'accepting'}
+  if(scope==='instance'){
+    await page.route('**/api/admin/inference/maintenance/instances/list',r=>r.fulfill({json:[instance]}))
+    await page.route('**/api/admin/inference/maintenance/instances/gpu-node-a',r=>{
+      expect(r.request().method()).toBe('PATCH')
+      expect(r.request().headers()['x-csrf-token']).toBe('test')
+      expect(r.request().postDataJSON()).toEqual({paused:true,version:0,confirm:true})
+      instance={...instance,paused:true,version:1,active_sessions:0,state:'gateway_drained'}
+      return r.fulfill({json:instance})
+    })
+  }
   await page.route(root+'/targets',r=>r.fulfill({json:['gpu-node-a']}))
   await page.route(root,async r=>{
     if(r.request().method()==='POST'){
@@ -118,9 +132,17 @@ test('管理员 Stage 重启确认及任务历史',async({page})=>{
   await page.goto('/#services/cascade-api')
   const restart=page.getByRole('button',{name:'重启 judge',exact:true})
   await expect(restart).toBeDisabled()
-  await page.getByRole('button',{name:'进入维护',exact:true}).click()
-  await page.getByRole('dialog',{name:'确认进入维护'}).getByRole('button',{name:'暂停新连接',exact:true}).click()
-  await expect(page.getByText('网关已排空',{exact:true})).toBeVisible()
+  if(scope==='service'){
+    await page.getByRole('button',{name:'进入维护',exact:true}).click()
+    await page.getByRole('dialog',{name:'确认进入维护'}).getByRole('button',{name:'暂停新连接',exact:true}).click()
+    await expect(page.getByText('网关已排空',{exact:true})).toBeVisible()
+  }else{
+    await page.getByRole('button',{name:'进入实例维护',exact:true}).click()
+    await page.getByRole('dialog',{name:'确认进入实例维护'}).getByRole('button',{name:'暂停实例新连接',exact:true}).click()
+    await expect(page.getByText('实例网关已排空',{exact:true})).toBeVisible()
+    await expect(page.getByText('健康 · 可参与路由',{exact:true})).toBeVisible()
+    await expect(page.getByText('正常接入',{exact:true})).toBeVisible()
+  }
   await expect(restart).toBeEnabled()
   await expect(page.getByRole('button',{name:'重启 head',exact:true})).toHaveCount(0)
   await expect(page.getByRole('button',{name:'重启 llm-api',exact:true})).toHaveCount(0)
@@ -143,6 +165,7 @@ test('管理员 Stage 重启确认及任务历史',async({page})=>{
 test('按需查看退出 Stage 日志并清除弹窗内容',async({page})=>{
   const root='**/api/admin/inference/stage-logs'
   let reads=0
+  await page.route('**/api/admin/inference/maintenance/instances/list',r=>r.fulfill({json:[]}))
   await page.route('**/api/admin/inference/maintenance',r=>r.fulfill({json:[{service:'cascade-api',paused:false,version:0,active_sessions:2,updated_at:null,state:'accepting'}]}))
   await page.route('**/api/me',r=>r.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
   await page.route('**/api/admin/inference/services',r=>r.fulfill({json:inventory}))
@@ -183,5 +206,122 @@ test('按需查看退出 Stage 日志并清除弹窗内容',async({page})=>{
   await expect(dialog).not.toBeVisible()
   await page.setViewportSize({width:390,height:844})
   await expect(page.getByRole('button',{name:'查看 ASR 日志',exact:true})).toBeVisible()
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
+})
+
+
+test('Native 实际生成探测需要排空、确认并展示脱敏指标',async({page})=>{
+  const root='**/api/admin/inference/native-probes'
+  let result:Record<string,unknown>|null=null
+  let requests=0
+  let instance={monitor_id:'gpu-node-a',service:'aura',paused:false,version:0,active_sessions:0,unknown_sessions:0,service_paused:false,route_health:'healthy',state:'accepting'}
+  await page.route('**/api/me',r=>r.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
+  await page.route('**/api/admin/inference/services',r=>r.fulfill({json:{...inventory,services:[{...inventory.services[0],id:'aura'}]}}))
+  await page.route('**/api/admin/inference/maintenance',r=>r.fulfill({json:[{service:'aura',paused:false,version:0,active_sessions:0,updated_at:null,state:'accepting'}]}))
+  await page.route('**/api/admin/inference/maintenance/instances/list',r=>r.fulfill({json:[instance]}))
+  await page.route('**/api/admin/inference/maintenance/instances/gpu-node-a',r=>{
+    expect(r.request().postDataJSON()).toEqual({paused:true,version:0,confirm:true})
+    instance={...instance,paused:true,version:1,state:'gateway_drained'}
+    return r.fulfill({json:instance})
+  })
+  await page.route('**/api/admin/inference/stage-operations/targets',r=>r.fulfill({json:[]}))
+  await page.route('**/api/admin/inference/stage-logs/targets',r=>r.fulfill({json:[]}))
+  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade-local','cascade-api','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
+  await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{active:[],events:[]}}))
+  await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:new Date(Date.now()-86400000).toISOString(),end:new Date().toISOString(),step_minutes:60,buckets:[]}}))
+  await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:new Date().toISOString(),monitors:[{id:'gpu-node-a',service:'aura',profile:'aura',status:'ok',snapshot:{...snapshot,profile:'aura',sampled_at:new Date().toISOString()}}]}}))
+  await page.route(root,r=>r.fulfill({json:result?[result]:[]}))
+  await page.route(root+'/gpu-node-a',r=>{
+    requests++
+    expect(r.request().method()).toBe('POST')
+    expect(r.request().headers()['x-csrf-token']).toBe('test')
+    const body=r.request().postDataJSON()
+    expect(body).toEqual({id:expect.stringMatching(/^[a-f0-9]{32}$/),mode:'text_audio',confirm:true})
+    result={...body,monitor_id:'gpu-node-a',state:'passed',code:'ok',started_at:new Date().toISOString(),finished_at:new Date().toISOString(),ttft_ms:123,ttfa_ms:456,total_ms:789}
+    return r.fulfill({json:result})
+  })
+  await page.goto('/#services/aura')
+  const button=page.getByRole('button',{name:'文本与音频探测',exact:true})
+  await expect(button).toBeDisabled()
+  await page.getByRole('button',{name:'进入实例维护',exact:true}).click()
+  await page.getByRole('dialog',{name:'确认进入实例维护'}).getByRole('button',{name:'暂停实例新连接',exact:true}).click()
+  await expect(button).toBeEnabled()
+  await button.click()
+  const dialog=page.getByRole('dialog',{name:'确认实际生成探测'})
+  await expect(dialog).toBeVisible()
+  expect(requests).toBe(0)
+  await dialog.getByRole('button',{name:'执行探测',exact:true}).click()
+  await expect(page.getByText('实际生成通过',{exact:true})).toBeVisible()
+  await expect(page.getByText('123 ms',{exact:true})).toBeVisible()
+  await expect(page.getByText('456 ms',{exact:true})).toBeVisible()
+  await expect(button).toBeDisabled()
+  await expect(page.getByText('实例网关已排空',{exact:true})).toBeVisible()
+  expect(requests).toBe(1)
+  await page.setViewportSize({width:390,height:844})
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
+})
+
+
+for(const release of [false,true])test('自动滚动任务展示固定实例顺序、确认及停止后续任务 · '+(release?'版本':'Stage'),async({page})=>{
+  const releaseRef='a'.repeat(64)
+  const releaseImage='registry.internal/omniduplex@sha256:'+'b'.repeat(64)
+  const root='**/api/admin/inference/rolling-jobs'
+  let job:Record<string,unknown>|null=null
+  let submitted=0
+  let stopped=0
+  await page.route('**/api/me',r=>r.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
+  await page.route('**/api/admin/inference/services',r=>r.fulfill({json:{...inventory,services:[{...inventory.services[0],id:'aura'}]}}))
+  await page.route('**/api/admin/inference/maintenance',r=>r.fulfill({json:[{service:'aura',paused:false,version:0,active_sessions:0,updated_at:null,state:'accepting'}]}))
+  await page.route('**/api/admin/inference/maintenance/instances/list',r=>r.fulfill({json:[]}))
+  await page.route('**/api/admin/inference/stage-operations/targets',r=>r.fulfill({json:[]}))
+  await page.route('**/api/admin/inference/stage-logs/targets',r=>r.fulfill({json:[]}))
+  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade-local','cascade-api','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
+  await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{active:[],events:[]}}))
+  await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:new Date(Date.now()-86400000).toISOString(),end:new Date().toISOString(),step_minutes:60,buckets:[]}}))
+  await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:new Date().toISOString(),monitors:[]}}))
+  await page.route(root+'/targets',r=>r.fulfill({json:[{service:'aura',monitors:['node-a','node-b'],stages:release?['asr','llm','talker','code2wav','release']:['asr','llm','talker','code2wav'],release_ref:release?releaseRef:null,release_image:release?releaseImage:null}]}))
+  await page.route(root,r=>{
+    if(r.request().method()==='POST'){
+      submitted++
+      const body=r.request().postDataJSON()
+      expect(body).toEqual({id:expect.stringMatching(/^[a-f0-9]{32}$/),service:'aura',stage:release?'release':'asr',confirm:true,...(release?{expected_release_ref:releaseRef}:{})})
+      expect(r.request().headers()['x-csrf-token']).toBe('test')
+      const stamp=new Date().toISOString()
+      job={...body,actor_id:1,monitors:['node-a','node-b'],state:'draining',cursor:0,code:null,stop_requested:false,operation_id:null,probe_id:null,created_at:stamp,updated_at:stamp,deadline:stamp}
+      return r.fulfill({status:202,json:job})
+    }
+    return r.fulfill({json:job?[job]:[]})
+  })
+  await page.route(root+'/*/stop',r=>{
+    stopped++
+    expect(r.request().postDataJSON()).toEqual({confirm:true})
+    job={...job,state:'stopped',stop_requested:true}
+    return r.fulfill({json:job})
+  })
+  await page.goto('/#services/aura')
+  if(release){
+    // Ant Design overlays the readonly combobox with its visible selected value.
+    const stageSelect=page.locator('.ant-select[aria-label="滚动重启 Stage"]')
+    await stageSelect.getByText('asr',{exact:true}).click({timeout:5000})
+    await page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText('整实例版本发布',{exact:true}).click({timeout:5000})
+    await expect(stageSelect).toContainText('整实例版本发布')
+    await expect(page.getByText(releaseImage,{exact:true})).toBeVisible()
+  }
+  const start=page.getByRole('button',{name:release?'启动滚动版本发布':'启动滚动重启',exact:true})
+  await expect(start).toBeEnabled()
+  await start.click()
+  const confirm=page.getByRole('dialog',{name:release?'确认启动滚动版本发布':'确认启动自动滚动重启'})
+  await expect(confirm).toBeVisible()
+  await expect(confirm.getByText('node-a',{exact:true})).toBeVisible()
+  expect(submitted).toBe(0)
+  await confirm.getByRole('button',{name:'启动任务',exact:true}).click()
+  await expect(page.getByText('正在排空',{exact:true})).toBeVisible()
+  await expect(start).toBeDisabled()
+  await page.getByRole('button',{name:'停止后续任务',exact:true}).click()
+  await page.getByRole('dialog',{name:'确认停止后续滚动任务'}).getByRole('button',{name:'停止后续任务',exact:true}).click()
+  await expect(page.getByText('滚动任务已停止',{exact:true})).toBeVisible()
+  expect(submitted).toBe(1)
+  expect(stopped).toBe(1)
+  await page.setViewportSize({width:390,height:844})
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
 })

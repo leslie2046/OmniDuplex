@@ -11,6 +11,7 @@ import unittest
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
 import stage_control as control
 import stage_control_agent as agent
+import stage_release as release
 
 HEAD="a"*64
 WORKER="b"*64
@@ -151,6 +152,103 @@ class ControlTests(unittest.TestCase):
             with journal.connect() as db:
                 db.execute("UPDATE operations SET state='running'")
             recovered=agent.Journal(Path(tmp),"omniduplex-stages","aura",execute)
+            self.assertEqual(recovered.get(body["id"])["state"],"unknown")
+            recovered.submit(body)
+            self.assertEqual(len(calls),1)
+
+
+class ReleaseTests(unittest.TestCase):
+    def test_approved_release_and_old_generation_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory=Path(tmp).resolve()
+            image="registry.internal/omniduplex@sha256:"+"1"*64
+            image_id="sha256:"+"2"*64
+            old_id="sha256:"+"3"*64
+            env_file=directory/".env.unified"
+            env_file.write_text("OMNI_IMAGE="+image+"\nPRIVATE_KEY=not-for-output\n")
+            calls=[]
+            executed=[]
+            upgraded=False
+            def runner(args,timeout=5):
+                calls.append(args)
+                services=("head","asr","llm","talker","code2wav")
+                rows=[row((str(i+1)*64 if i else HEAD if not upgraded else "f"*64),name,
+                    started="2026-12-14T00:01:00+00:00" if upgraded else STAMP)
+                    for i,name in enumerate(services)]
+                if args[0]=="image":
+                    self.assertEqual(args[-1],image)
+                    return image_id
+                if args[0]=="ps":
+                    return "\n".join(r["id"] for r in rows)
+                if args[0]=="inspect" and args[2]==control.FORMAT:
+                    return "\n".join(map(json.dumps,rows))
+                if args[0]=="inspect" and args[2]=="{{.Image}}":
+                    return image_id if upgraded else old_id
+                raise AssertionError(args)
+            def execute(args,**kwargs):
+                nonlocal upgraded
+                executed.append(args)
+                self.assertEqual(args,["/bin/sh","/srv/control/stages.sh","aura","upgrade"])
+                env=kwargs["env"]
+                self.assertEqual(env["OMNI_IMAGE"],image)
+                self.assertEqual(env["OMNI_EXPECTED_HEAD_ID"],HEAD)
+                self.assertEqual(env["OMNI_EXPECTED_HEAD_STARTED_AT"],STAMP)
+                self.assertEqual(env["OMNI_EXPECTED_RELEASE_REF"],release.fingerprint(image))
+                self.assertEqual(env["OMNI_STAGE_LOCK_READONLY"],"1")
+                self.assertEqual(env["OMNI_RELEASE_PREPULLED"],"1")
+                self.assertNotIn("PRIVATE_KEY",env)
+                self.assertEqual(kwargs["timeout"],release.TIMEOUT)
+                upgraded=True
+            executor=release.Release(directory,"omniduplex-stages","aura",runner,execute)
+            status=executor.status()
+            self.assertFalse(status["installed"])
+            self.assertNotIn(image,json.dumps(status))
+            self.assertNotIn("PRIVATE_KEY",json.dumps(status))
+            body=dict(id="1"*32,service="release",replica=HEAD[:12],started_at=STAMP,
+                      confirm=True,release_ref=release.fingerprint(image))
+            with self.assertRaisesRegex(control.Rejected,"release_disabled"):
+                agent.validate(body,"aura")
+            agent.validate(body,"aura",release_enabled=True)
+            for bad in (dict(body,image=image),dict(body,release_ref="not-a-digest")):
+                with self.assertRaises(control.Rejected):
+                    agent.validate(bad,"aura",release_enabled=True)
+            with self.assertRaisesRegex(control.Rejected,"release_identity_changed"):
+                executor.run(dict(body,release_ref="9"*64))
+            with self.assertRaisesRegex(control.Rejected,"stale_target"):
+                executor.run(dict(body,replica="e"*12))
+            self.assertEqual(executed,[])
+            result=executor.run(body)
+            self.assertEqual(result["state"],"service_routable")
+            self.assertTrue(executor.status()["installed"])
+            self.assertEqual(len(executed),1)
+            env_file.write_text("OMNI_IMAGE=mutable:tag\n")
+            with self.assertRaisesRegex(control.Rejected,"release_not_prepared"):
+                executor.status()
+
+    def test_release_journal_does_not_replay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            calls=[]
+            class Executor:
+                def run(self,body):
+                    calls.append(body)
+                    return {"state":"service_routable","code":None}
+            executor=Executor()
+            journal=agent.Journal(Path(tmp),"omniduplex-stages","aura",release=executor)
+            body=dict(id="1"*32,service="release",replica=HEAD[:12],started_at=STAMP,
+                confirm=True,release_ref="1"*64)
+            journal.submit(body)
+            for _ in range(100):
+                if journal.get(body["id"])["state"]!="running":
+                    break
+                time.sleep(.02)
+            self.assertEqual(journal.get(body["id"])["state"],"service_routable")
+            journal.submit(body)
+            self.assertEqual(len(calls),1)
+            with self.assertRaisesRegex(control.Rejected,"idempotency_conflict"):
+                journal.submit(dict(body,release_ref="2"*64))
+            with journal.connect() as db:
+                db.execute("UPDATE operations SET state='running'")
+            recovered=agent.Journal(Path(tmp),"omniduplex-stages","aura",release=executor)
             self.assertEqual(recovered.get(body["id"])["state"],"unknown")
             recovered.submit(body)
             self.assertEqual(len(calls),1)

@@ -3,12 +3,15 @@ on:
   push:
     paths: &paths
       - 'scripts/stage_control*.py'
+      - 'scripts/stage_release.py'
       - 'scripts/stage-control.sh'
       - 'scripts/stages.sh'
       - 'Dockerfile.stage-control*'
       - 'docker-compose.stage-control.yml'
+      - 'docker-compose.stage-control-release.yml'
       - '.env.stage-control.example'
       - 'tests/test_stage_control.py'
+      - 'tests/test-stages.sh'
       - '.github/workflows/stage-control.yml'
   pull_request:
     paths: *paths
@@ -24,12 +27,15 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m unittest discover -s tests -p test_stage_control.py -v
+      - run: sh -n scripts/stages.sh && sh tests/test-stages.sh
       - run: |
           sh -n scripts/stage-control.sh
           sh scripts/stage-control.sh init
           touch .omniduplex-stage.lock
           CONTROL_MAINTENANCE_LOCK="$PWD/.omniduplex-stage.lock" docker compose --env-file .env.stage-control -f docker-compose.stage-control.yml config --quiet
+          CONTROL_RELEASE_DIR="$PWD" CONTROL_MAINTENANCE_LOCK="$PWD/.omniduplex-stage.lock" docker compose --env-file .env.stage-control -f docker-compose.stage-control.yml -f docker-compose.stage-control-release.yml config --quiet
           docker build -f Dockerfile.stage-control -t stage-control-ci .
+          docker run --rm --entrypoint docker stage-control-ci compose version
       - name: Smoke test without Docker socket
         run: |
           docker run -d --name stage-control-ci -v stage-control-ci:/state stage-control-ci

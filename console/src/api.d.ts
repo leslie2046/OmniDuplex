@@ -140,6 +140,74 @@ export interface paths {
         patch: operations["change_api_admin_inference_maintenance__service__patch"];
         trace?: never;
     };
+    "/api/admin/inference/maintenance/instances/{monitor_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change Instance */
+        patch: operations["change_instance_api_admin_inference_maintenance_instances__monitor_id__patch"];
+        trace?: never;
+    };
+    "/api/admin/inference/maintenance/instances/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Instances */
+        get: operations["instances_api_admin_inference_maintenance_instances_list_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/inference/native-probes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inventory */
+        get: operations["inventory_api_admin_inference_native_probes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/inference/native-probes/{monitor_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run */
+        post: operations["run_api_admin_inference_native_probes__monitor_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/inference/performance-history": {
         parameters: {
             query?: never;
@@ -149,6 +217,58 @@ export interface paths {
         };
         /** History */
         get: operations["history_api_admin_inference_performance_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/inference/rolling-jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** History */
+        get: operations["history_api_admin_inference_rolling_jobs_get"];
+        put?: never;
+        /** Submit */
+        post: operations["submit_api_admin_inference_rolling_jobs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/inference/rolling-jobs/{job_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop */
+        post: operations["stop_api_admin_inference_rolling_jobs__job_id__stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/inference/rolling-jobs/targets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inventory */
+        get: operations["inventory_api_admin_inference_rolling_jobs_targets_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -254,6 +374,23 @@ export interface paths {
         get: operations["status_api_admin_inference_stage_operations__operation_id__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/inference/stage-operations/{operation_id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve Operation */
+        post: operations["resolve_operation_api_admin_inference_stage_operations__operation_id__resolve_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1558,6 +1695,36 @@ export interface components {
              */
             ttfa_samples: number;
         };
+        /** InstanceMaintenanceView */
+        InstanceMaintenanceView: {
+            /** Active Sessions */
+            active_sessions: number;
+            /** Monitor Id */
+            monitor_id: string;
+            /** Paused */
+            paused: boolean;
+            /**
+             * Route Health
+             * @enum {string}
+             */
+            route_health: "not_pooled" | "unknown" | "unavailable" | "warming" | "healthy";
+            /**
+             * Service
+             * @enum {string}
+             */
+            service: "cascade-local" | "cascade-api" | "aura";
+            /** Service Paused */
+            service_paused: boolean;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "accepting" | "draining" | "gateway_drained";
+            /** Unknown Sessions */
+            unknown_sessions: number;
+            /** Version */
+            version: number;
+        };
         /** Issued */
         Issued: {
             key: components["schemas"]["KeyView"];
@@ -1907,7 +2074,7 @@ export interface components {
              * Service
              * @enum {string}
              */
-            service: "asr" | "judge" | "llm" | "talker" | "code2wav";
+            service: "asr" | "judge" | "llm" | "talker" | "code2wav" | "release";
             /**
              * Started At
              * Format: date-time
@@ -1917,7 +2084,7 @@ export interface components {
              * State
              * @enum {string}
              */
-            state: "submitting" | "running" | "rejected" | "unknown" | "restart_returned" | "service_routable";
+            state: "submitting" | "running" | "rejected" | "unknown" | "restart_returned" | "service_routable" | "manually_resolved";
             /**
              * Updated At
              * Format: date-time
@@ -1979,6 +2146,53 @@ export interface components {
             ttfa_ms: number;
             /** Version */
             version: number;
+        };
+        /** ProbeRequest */
+        ProbeRequest: {
+            /**
+             * Confirm
+             * @constant
+             */
+            confirm: true;
+            /** Id */
+            id: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "text" | "text_audio";
+        };
+        /** ProbeView */
+        ProbeView: {
+            /** Code */
+            code: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "text" | "text_audio";
+            /** Monitor Id */
+            monitor_id: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "running" | "passed" | "failed" | "unknown";
+            /** Total Ms */
+            total_ms: number | null;
+            /** Ttfa Ms */
+            ttfa_ms: number | null;
+            /** Ttft Ms */
+            ttft_ms: number | null;
         };
         /** Profile */
         Profile: {
@@ -2060,6 +2274,24 @@ export interface components {
             name: string;
             /** Version */
             version: number;
+        };
+        /** RecoveryRequest */
+        RecoveryRequest: {
+            /**
+             * Confirm
+             * @constant
+             */
+            confirm: true;
+            /**
+             * Expected Updated At
+             * Format: date-time
+             */
+            expected_updated_at: string;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "agent_stopped_and_host_verified" | "operation_finished_and_host_verified";
         };
         /** Replica */
         Replica: {
@@ -2143,6 +2375,95 @@ export interface components {
             service: "asr" | "judge" | "llm" | "talker" | "code2wav";
             /** Started At */
             started_at: string;
+        };
+        /** RollingRequest */
+        RollingRequest: {
+            /**
+             * Confirm
+             * @constant
+             */
+            confirm: true;
+            /** Expected Release Ref */
+            expected_release_ref?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Service
+             * @enum {string}
+             */
+            service: "cascade-local" | "aura";
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "asr" | "judge" | "llm" | "talker" | "code2wav" | "release";
+        };
+        /** RollingTarget */
+        RollingTarget: {
+            /** Monitors */
+            monitors: string[];
+            /** Release Image */
+            release_image?: string | null;
+            /** Release Ref */
+            release_ref?: string | null;
+            /**
+             * Service
+             * @enum {string}
+             */
+            service: "cascade-local" | "aura";
+            /** Stages */
+            stages: ("asr" | "judge" | "llm" | "talker" | "code2wav" | "release")[];
+        };
+        /** RollingView */
+        RollingView: {
+            /** Actor Id */
+            actor_id: number;
+            /** Code */
+            code: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Cursor */
+            cursor: number;
+            /**
+             * Deadline
+             * Format: date-time
+             */
+            deadline: string;
+            /** Id */
+            id: string;
+            /** Monitors */
+            monitors: string[];
+            /** Operation Id */
+            operation_id: string | null;
+            /** Probe Id */
+            probe_id: string | null;
+            /** Release Ref */
+            release_ref?: string | null;
+            /**
+             * Service
+             * @enum {string}
+             */
+            service: "cascade-local" | "aura";
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "asr" | "judge" | "llm" | "talker" | "code2wav" | "release";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "queued" | "draining" | "restarting" | "checking" | "probing" | "restoring" | "completed" | "failed" | "stopped";
+            /** Stop Requested */
+            stop_requested: boolean;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /** RuntimeInventory */
         RuntimeInventory: {
@@ -2410,6 +2731,14 @@ export interface components {
             stages: components["schemas"]["StageComputeMemory"][];
             /** Unattributed */
             unattributed: components["schemas"]["ComputeMemory"][];
+        };
+        /** StopRequest */
+        StopRequest: {
+            /**
+             * Confirm
+             * @constant
+             */
+            confirm: true;
         };
         /** TicketRequest */
         TicketRequest: {
@@ -2710,6 +3039,116 @@ export interface operations {
             };
         };
     };
+    change_instance_api_admin_inference_maintenance_instances__monitor_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                monitor_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaintenanceEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceMaintenanceView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    instances_api_admin_inference_maintenance_instances_list_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstanceMaintenanceView"][];
+                };
+            };
+        };
+    };
+    inventory_api_admin_inference_native_probes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProbeView"][];
+                };
+            };
+        };
+    };
+    run_api_admin_inference_native_probes__monitor_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                monitor_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProbeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProbeView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     history_api_admin_inference_performance_history_get: {
         parameters: {
             query: {
@@ -2738,6 +3177,114 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    history_api_admin_inference_rolling_jobs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RollingView"][];
+                };
+            };
+        };
+    };
+    submit_api_admin_inference_rolling_jobs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RollingRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RollingView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_api_admin_inference_rolling_jobs__job_id__stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StopRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RollingView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    inventory_api_admin_inference_rolling_jobs_targets_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RollingTarget"][];
                 };
             };
         };
@@ -2898,6 +3445,41 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_operation_api_admin_inference_stage_operations__operation_id__resolve_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                operation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecoveryRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

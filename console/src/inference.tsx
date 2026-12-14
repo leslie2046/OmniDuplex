@@ -11,6 +11,7 @@ import InferencePerformance from './inference-performance'
 import RuntimeDetails, { stageSummary, type RuntimeInventory } from './inference-runtime'
 import type { ApiResponse } from './api-contract'
 import ServiceMaintenance from './service-maintenance'
+import RollingJobs from './rolling-jobs'
 import './inference.css'
 
 type Mode=keyof typeof appModes
@@ -55,6 +56,7 @@ export default function InferencePanel({session,serviceId}:{session:Session;serv
       {!!stageReference[selected.id].length&&<><small>目标架构参考（不是运行时探测）</small><div className="tools inferenceChain">{stageReference[selected.id].map((name,i)=><span key={name}>{i>0&&<Icon name="ArrowRight" size={16}/>}<Tag>{name}</Tag></span>)}</div></>}
       <Notice>参考架构不代表实际加载模型。下方监控显示 Docker 与主机 GPU 实际采样，支持可选原生 Stage 成员注册观测；每 Stage 实际推理验证仍待完成。</Notice></section>
     <ServiceMaintenance key={selected.id} session={session} service={selected.id}/>
+    <RollingJobs key={'rolling-'+selected.id} session={session} service={selected.id}/>
     <InferenceAlerts services={[selected]} monitors={forService(selected.id)} sampledAt={query.data?.sampled_at??''} runtimeError={!!runtime.error} runtimePending={runtime.isPending} policies={policies}/>
     <AlertPolicies session={session} policies={policies} pending={policyQuery.isPending} error={policyQuery.isError} service={selected.id}/>
     <AlertHistory service={selected.id}/>

@@ -4,6 +4,7 @@ import GpuHistory from './gpu-history'
 import { formatTime, type Session } from './client'
 import StageOperations,{useStageTargets} from './stage-operations'
 import {StageLogButton,useStageLogTargets} from './stage-logs'
+import InstanceMaintenance from './instance-maintenance'
 
 import type { ApiResponse } from './api-contract'
 
@@ -99,6 +100,7 @@ function RuntimeMonitor({monitor,session,controlEnabled,logsEnabled}:{monitor:Mo
         </section>:<Notice>Stage 显存未知（未启用采集、采集失败或数据过期）。</Notice>}
       <small>GPU 指标为该主机物理设备采样，包括其他进程；不是每个 Stage 独占的显存或算力。不跨主机累计同名 GPU。</small>
     </>}
+    <InstanceMaintenance monitorId={monitor.id} session={session}/>
     {controlEnabled&&<StageOperations monitor={monitor} session={session}/>}
     <Button aria-expanded={showHistory} onClick={()=>setShowHistory(v=>!v)}>{showHistory?'收起 GPU 历史趋势':'查看 GPU 历史趋势'}</Button>
     {showHistory&&<GpuHistory monitorId={monitor.id}/>}

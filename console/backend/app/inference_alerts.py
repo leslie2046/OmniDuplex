@@ -167,9 +167,9 @@ async def collect_alerts(engine,cfg):
         views=await asyncio.gather(*(probe(name,entry,client) for name,entry in targets))
     upstreams=[]
     for service in ("cascade-local","aura"):
-        target=cfg.upstream_for(service)
-        if target:
-            upstreams.append((service,target))
+        service_targets=cfg.upstreams_for(service)
+        if len(service_targets)==1:
+            upstreams.append((service,service_targets[0]))
     api_targets=sorted({route.upstream for route in cfg.cascade_api_routes.values()})
     if len(api_targets)==1:
         upstreams.append(("cascade-api",api_targets[0]))

@@ -62,6 +62,7 @@ class CascadeApiRoute(BaseModel):
 
 
 class InferenceMonitor(BaseModel):
+    gateway_upstream: str | None = Field(default=None,max_length=1024)
     service: Literal["cascade-local", "cascade-api", "aura"]
     profile: Literal["cascade_judge_9b", "cascade_judge_api", "aura"]
     endpoint: str = Field(max_length=1024)
@@ -77,6 +78,11 @@ class InferenceMonitor(BaseModel):
             raise ValueError("Invalid inference monitor endpoint")
         if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", self.token.get_secret_value()):
             raise ValueError("Invalid inference monitor token")
+        if self.gateway_upstream is not None:
+            gateway=urlsplit(self.gateway_upstream)
+            if (gateway.scheme not in {"ws","wss"} or not gateway.hostname or gateway.username is not None
+                    or gateway.query or gateway.fragment or gateway.port==0 or gateway.path!="/v1/realtime"):
+                raise ValueError("Invalid dedicated gateway upstream")
         if self.profile != {"cascade-local":"cascade_judge_9b", "cascade-api":"cascade_judge_api",
                             "aura":"aura"}[self.service]:
             raise ValueError("Inference monitor service/profile mismatch")
@@ -88,6 +94,7 @@ class StageControlConnection(BaseModel):
     token: SecretStr
     allow_http: bool = False
     allow_logs: bool = False
+    allow_release: bool = False
 
     @model_validator(mode="after")
     def validate_control(self):
@@ -149,11 +156,19 @@ class Settings(BaseSettings):
     provider_connections: dict[str, ProviderConnection] = Field(default_factory=dict)
     inference_monitors: dict[str, InferenceMonitor] = Field(default_factory=dict, max_length=8)
     stage_controls: dict[str, StageControlConnection] = Field(default_factory=dict, max_length=8)
+    gateway_route_pools: dict[Literal['cascade-local','aura'],list[str]] = Field(default_factory=dict,max_length=2)
+    rolling_releases: dict[Literal['cascade-local','aura'],str] = Field(default_factory=dict,max_length=2)
     gpu_history_enabled: bool = True
     alert_webhooks: dict[str, AlertWebhook] = Field(default_factory=dict, max_length=8)
 
     def upstream_for(self, model: str) -> str | None:
         return {PUBLIC_MODEL: self.cascade_upstream, AURA_MODEL: self.aura_upstream}.get(model)
+
+    def upstreams_for(self,model: str) -> tuple[str,...]:
+        if model in self.gateway_route_pools:
+            return tuple(self.inference_monitors[name].gateway_upstream for name in self.gateway_route_pools[model])
+        endpoint=self.upstream_for(model)
+        return (endpoint,) if endpoint else ()
 
     @model_validator(mode="after")
     def validate_urls(self):
@@ -166,8 +181,27 @@ class Settings(BaseSettings):
                     target.username is not None or target.query or target.fragment or
                     target.path != "/v1/realtime" or target.port == 0):
                 raise ValueError(f"Invalid OD_{field.upper()}")
+        for service,names in self.gateway_route_pools.items():
+            if not 1<=len(names)<=8 or len(set(names))!=len(names):
+                raise ValueError("Route pool requires unique monitor IDs (1-8)")
+            for name in names:
+                monitor=self.inference_monitors.get(name)
+                if not monitor or monitor.service!=service or not monitor.gateway_upstream:
+                    raise ValueError("Route pool requires explicit matching dedicated monitor endpoints")
+            legacy=self.upstream_for(service)
+            if legacy and legacy not in self.upstreams_for(service):
+                raise ValueError("Legacy upstream must be absent or belong to its route pool")
+        for service,image in self.rolling_releases.items():
+            names=self.gateway_route_pools.get(service,[])
+            if (len(image)>512 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[0-9a-f]{64}",image)
+                    or len(names)<2 or any(not self.stage_controls.get(name) or not self.stage_controls[name].allow_release for name in names)):
+                raise ValueError("Rolling release requires a pinned digest and release-enabled controls for every pool member")
+        local=set(self.upstreams_for(PUBLIC_MODEL))
+        aura=set(self.upstreams_for(AURA_MODEL))
+        if local & aura and self.gateway_route_pools:
+            raise ValueError("Pooled gateway endpoints must be exclusive to one service")
         pairs = set()
-        fixed_targets = {v for v in (self.cascade_upstream, self.aura_upstream) if v}
+        fixed_targets = local | aura
         dynamic_targets = set()
         selectors = set()
         for route in self.cascade_api_routes.values():
@@ -189,10 +223,18 @@ class Settings(BaseSettings):
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name):
                 raise ValueError("Invalid alert webhook name")
         monitor_endpoints = set()
+        mapped_upstreams = set()
         for name, monitor in self.inference_monitors.items():
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name) or monitor.endpoint in monitor_endpoints:
                 raise ValueError("Invalid or duplicate inference monitor")
             monitor_endpoints.add(monitor.endpoint)
+            if monitor.gateway_upstream is not None:
+                allowed = ({route.upstream for route in self.cascade_api_routes.values()}
+                           if monitor.service == "cascade-api" else set(self.upstreams_for(monitor.service)))
+                if (monitor.gateway_upstream not in allowed or monitor.gateway_upstream in mapped_upstreams
+                        or monitor.gateway_upstream in local & aura):
+                    raise ValueError("Invalid or duplicate monitor gateway upstream association")
+                mapped_upstreams.add(monitor.gateway_upstream)
         control_endpoints = set()
         for name, control in self.stage_controls.items():
             monitor = self.inference_monitors.get(name)

@@ -4,15 +4,18 @@ import {Alert,Button,Dialog,Empty,Notice,Spin,Tag} from './ui'
 import {formatTime,request,type Session} from './client'
 import type {ApiBody,ApiResponse} from './api-contract'
 import {useMaintenance} from './service-maintenance'
+import {useInstanceMaintenance} from './instance-maintenance'
 import type {Monitor} from './inference-runtime'
 
 const root='/api/admin/inference/stage-operations' as const
 type Body=ApiBody<typeof root,'post'>
 type Operation=ApiResponse<typeof root,'post',202>
 type History=ApiResponse<typeof root>
-const labels:Record<Operation['state'],string>={submitting:'正在提交',running:'重启或等待注册',rejected:'已拒绝',unknown:'结果不确定',restart_returned:'容器已重启（未验证）',service_routable:'Stage 已恢复可路由'}
+const labels:Record<Operation['state'],string>={submitting:'正在提交',running:'重启或等待注册',rejected:'已拒绝',unknown:'结果不确定',restart_returned:'容器已重启（未验证）',service_routable:'Stage 已恢复可路由',manually_resolved:'人工核查解除（未验证推理）'}
 const active=(op:Operation)=>op.state==='submitting'||op.state==='running'
 const follow=(op:Operation)=>active(op)||op.state==='unknown'
+type Recovery=ApiBody<'/api/admin/inference/stage-operations/{operation_id}/resolve','post'>
+const recoverable=(op:Operation)=> (follow(op)||op.state==='restart_returned')&&Date.now()-Date.parse(op.updated_at)>=(op.service==='release'?40:25)*60000
 const supported=(name:string):name is Body['service']=>['asr','judge','llm','talker','code2wav'].includes(name)
 
 export function useStageTargets(session:Session){
@@ -25,13 +28,34 @@ function OperationItem({op,session}:{op:Operation;session:Session}){
     queryFn:()=>request<Operation>(root+'/'+op.id),
     enabled:follow(op),refetchInterval:q=>follow(q.state.data??op)?5000:false})
   const result=follow(op)?status.data??op:op
+  const [recovery,setRecovery]=useState<Recovery|null>(null)
+  const [recovering,setRecovering]=useState(false)
+  const [recoveryError,setRecoveryError]=useState('')
+  const recoveryGuard=useRef(false)
+  async function resolve(){
+    if(!recovery||recoveryGuard.current)return
+    recoveryGuard.current=true
+    setRecovering(true)
+    setRecoveryError('')
+    try{
+      const updated=await request<Operation>(root+'/'+op.id+'/resolve',session.csrf,recovery,'POST')
+      client.setQueryData(['stage-operation',session.user.id,op.id],updated)
+      setRecovery(null)
+    }catch(e){setRecoveryError(e instanceof Error?e.message:'人工解除失败')}
+    finally{recoveryGuard.current=false;setRecovering(false);void client.invalidateQueries({queryKey:['stage-operations',session.user.id]});void client.invalidateQueries({queryKey:['service-maintenance',session.user.id]})}
+  }
   return <article>
-    <div className="title"><b>{result.service} · <code>{result.replica}</code></b><Tag>{labels[result.state]}</Tag></div>
+    <div className="title"><b>{result.service==='release'?'整实例版本发布':result.service} · <code>{result.replica}</code></b><Tag>{labels[result.state]}</Tag></div>
     <small>操作者 #{result.actor_id} · {formatTime(result.created_at)}</small>
     {result.code&&<p><code>{result.code}</code></p>}
     {status.isError&&<Notice>状态暂时无法读取，不代表操作结束。</Notice>}
     {result.state==='unknown'&&<Notice>请检查实际容器和 Native 状态，不要盲目重复重启。</Notice>}
     {follow(result)&&<Button onClick={()=>{void status.refetch();void client.invalidateQueries({queryKey:['stage-operations',session.user.id]})}}>刷新任务状态</Button>}
+    {recoverable(result)&&<Button danger onClick={()=>{setRecoveryError('');setRecovery({confirm:true,expected_updated_at:result.updated_at,reason:'agent_stopped_and_host_verified'})}}>人工核查解除</Button>}
+    <Dialog open={!!recovery} danger title="确认人工解除运维任务" okText="确认人工解除" confirmLoading={recovering} closable={!recovering} keyboard={!recovering} cancelButtonProps={{disabled:recovering}} onCancel={()=>{if(!recovering)setRecovery(null)}} onOk={()=>{void resolve()}}>
+      <Alert type="warning" message="仅在停止 Control Agent 并确认宿主机上没有残留重启或发布命令、实际容器及推理状态均已人工核查后使用。此操作不重发命令，不验证模型，不自动恢复接入。"/>
+      {recoveryError&&<Alert type="error" message={recoveryError}/>}
+    </Dialog>
   </article>
 }
 
@@ -45,8 +69,11 @@ export default function StageOperations({monitor,session}:{monitor:Monitor;sessi
   const guard=useRef(false)
   const rows=(history.data??[]).filter(op=>op.monitor_id===monitor.id)
   const maintenance=useMaintenance(session)
-  const drained=!maintenance.isError&&maintenance.data?.find(r=>r.service===monitor.service)?.state==='gateway_drained'
-  const blocked=!drained||history.isPending||history.isError||rows.some(follow)
+  const instances=useInstanceMaintenance(session)
+  const serviceDrained=!maintenance.isError&&maintenance.data?.find(r=>r.service===monitor.service)?.state==='gateway_drained'
+  const instanceDrained=!instances.isError&&instances.data?.find(r=>r.monitor_id===monitor.id)?.state==='gateway_drained'
+  const drained=serviceDrained||instanceDrained
+  const blocked=!drained||history.isPending||history.isError||rows.some(op=>follow(op)||op.state==='restart_returned')
   const snap=monitor.snapshot
   const fresh=monitor.status==='ok'&&snap?.docker_status==='ok'&&Date.now()-Date.parse(snap.sampled_at)<=120000
   const candidates=fresh&&snap?snap.stages.flatMap(stage=>{
@@ -66,8 +93,8 @@ export default function StageOperations({monitor,session}:{monitor:Monitor;sessi
     try{
       await request<Operation>(root,session.csrf,draft,'POST')
       setDraft(null)
-    }catch{
-      setError('提交结果可能不确定，请先查询操作记录。再次确认只会使用同一个操作 ID。')
+    }catch(e){
+      setError((e instanceof Error?e.message+' ':'')+'请先查询操作记录；再次确认只会使用同一个操作 ID。')
     }finally{
       guard.current=false
       setBusy(false)
@@ -77,9 +104,9 @@ export default function StageOperations({monitor,session}:{monitor:Monitor;sessi
   }
   return <section aria-label="Stage 远程运维">
     <h3>Stage 远程运维</h3>
-    <Notice>实验功能，仅供已断开会话的受控测试。重启可能中断会话；Head 和 LLM API 不支持此操作。可路由不代表实际推理成功。</Notice>
+    <Notice>实验功能，仅供已断开会话的受控测试。重启可能中断会话；Head 和 LLM API 不支持此操作。可路由不代表实际推理成功。路由池在线滚动重启需保留健康的其他实例；重启后需通过实际生成探测再恢复。</Notice>
     {history.isPending?<Spin/>:history.isError?<Alert type="error" message="无法读取运维记录" action={<Button onClick={()=>history.refetch()}>重试</Button>}/>:<>
-      {!drained&&<Notice>请先进入服务维护并等待有效网关会话归零。</Notice>}
+      {!drained&&<Notice>请先进入服务或实例维护并等待相关有效网关会话归零。</Notice>}
       <div className="tools">{candidates.map(target=><Button key={target.service} danger disabled={blocked||busy} onClick={()=>select(target)}>重启 {target.service}</Button>)}</div>
       {!candidates.length&&<Notice>当前没有符合重启条件的单副本 Stage。</Notice>}
       <h3>操作记录</h3>
