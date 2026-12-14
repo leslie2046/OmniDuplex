@@ -1,0 +1,184 @@
+"""Console control plane. Never send a restart twice or expose Agent credentials."""
+import asyncio
+import json
+from datetime import datetime, timezone
+from typing import Literal
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from .gpu_history import digest, monitor_ref
+from .inference_runtime import probe, PROFILES
+from .models import Audit, StageOperation, User
+
+ROOT="/api/admin/inference/stage-operations"
+Stage = Literal["asr","judge","llm","talker","code2wav"]
+State = Literal["submitting","running","rejected","unknown","restart_returned","service_routable"]
+TERMINAL={"rejected","restart_returned","service_routable"}
+
+
+class RestartRequest(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    id: str=Field(pattern=r"^[0-9a-f]{32}$")
+    monitor_id: str=Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    service: Stage
+    replica: str=Field(pattern=r"^[0-9a-f]{12}$")
+    started_at: str=Field(min_length=1,max_length=64)
+    confirm: Literal[True]
+
+
+class OperationView(BaseModel):
+    id: str
+    monitor_id: str
+    actor_id: int
+    service: Stage
+    replica: str
+    started_at: datetime
+    state: State
+    code: str | None
+    created_at: datetime
+    updated_at: datetime
+    readiness_verified: bool
+
+
+class AgentResult(BaseModel):
+    model_config=ConfigDict(extra="forbid",strict=True)
+    id: str
+    service: Stage
+    replica: str
+    state: Literal["running","rejected","unknown","restart_returned","service_routable"]
+    code: str | None=Field(max_length=64,pattern=r"^[a-z0-9_]+$")
+    created_at: datetime
+    updated_at: datetime
+    readiness_verified: bool
+
+
+def now():
+    return datetime.now(timezone.utc)
+
+
+def target_ref(cfg,name):
+    return digest(json.dumps([monitor_ref(name,cfg.inference_monitors[name]),
+                              cfg.stage_controls[name].endpoint],separators=(",",":")))
+
+
+def view(row):
+    return OperationView(id=row.id,monitor_id=row.monitor_id,actor_id=row.actor_id,
+        service=row.service,replica=row.replica,started_at=row.started_at,state=row.state,
+        code=row.code,created_at=row.created_at,updated_at=row.updated_at,
+        readiness_verified=row.state=="service_routable")
+
+
+async def remote(connection,method,path,body=None):
+    try:
+        async with asyncio.timeout(5):
+            async with httpx.AsyncClient(timeout=4,follow_redirects=False,trust_env=False) as client:
+                async with client.stream(method,connection.endpoint+path,json=body,
+                    headers={"Authorization":"Bearer "+connection.token.get_secret_value(),
+                             "Accept-Encoding":"identity","Accept":"application/json"}) as response:
+                    if response.status_code not in (200,202):
+                        # Even a gateway error cannot establish nonexecution.
+                        return None
+                    if response.headers.get("Content-Encoding","identity").lower()!="identity":
+                        return None
+                    raw=bytearray()
+                    async for chunk in response.aiter_bytes():
+                        raw.extend(chunk)
+                        if len(raw)>8192:
+                            return None
+                    return AgentResult.model_validate_json(raw)
+    except (httpx.HTTPError,TimeoutError,ValidationError,ValueError,RecursionError):
+        return None
+
+
+def apply(db,row,result):
+    # Reload under lock: concurrent polling cannot overwrite a terminal state.
+    row=db.scalar(select(StageOperation).where(StageOperation.issuer_ref==row.issuer_ref,
+        StageOperation.id==row.id).with_for_update().execution_options(populate_existing=True))
+    if row.state in TERMINAL:
+        db.commit()
+        return view(row)
+    if (result is None or result.id!=row.id or result.service!=row.service
+            or result.replica!=row.replica
+            or result.readiness_verified!=(result.state=="service_routable")):
+        state,code="unknown","agent_result_unavailable"
+    else:
+        state,code=result.state,result.code
+    if (row.state,row.code)!=(state,code):
+        row.state,row.code,row.updated_at=state,code,now()
+        db.add(Audit(actor_id=row.actor_id,user_id=row.actor_id,
+            action="inference.stage_restart.observe",after=json.dumps({"id":row.id,"state":state,"code":code}),
+            request_id=__import__("secrets").token_hex(16)))
+    db.commit()
+    return view(row)
+
+
+def stage_router(cfg,database,admin):
+    api=APIRouter()
+
+    @api.get(ROOT+"/targets")
+    def targets(actor: User=Depends(admin)) -> list[str]:
+        return sorted(cfg.stage_controls)
+
+    @api.get(ROOT)
+    def history(actor: User=Depends(admin),db: Session=Depends(database)) -> list[OperationView]:
+        rows=db.scalars(select(StageOperation).where(StageOperation.issuer_ref==digest(actor.issuer))
+            .order_by(StageOperation.created_at.desc()).limit(100))
+        return [view(row) for row in rows]
+
+    @api.post(ROOT,status_code=202)
+    async def submit(value: RestartRequest,actor: User=Depends(admin),db: Session=Depends(database)) -> OperationView:
+        issuer=digest(actor.issuer)
+        try:
+            started=datetime.fromisoformat(value.started_at.replace("Z","+00:00"))
+            if started.utcoffset() is None:
+                raise ValueError()
+        except ValueError:
+            raise HTTPException(422,"invalid_generation") from None
+        old=db.get(StageOperation,(issuer,value.id))
+        if old:
+            if (old.actor_id,old.monitor_id,old.service,old.replica,old.started_at)!=(actor.id,value.monitor_id,value.service,value.replica,started):
+                raise HTTPException(409,"idempotency_conflict")
+            return view(old)
+        connection=cfg.stage_controls.get(value.monitor_id)
+        monitor=cfg.inference_monitors.get(value.monitor_id)
+        if not connection or not monitor or value.service not in PROFILES[monitor.profile]:
+            raise HTTPException(409,"control_not_configured")
+        # Fresh inventory, never trust the browser's claimed container generation.
+        async with httpx.AsyncClient(timeout=2,follow_redirects=False,trust_env=False) as client:
+            observed=await probe(value.monitor_id,monitor,client)
+        snap=observed.snapshot
+        stage=next((s for s in snap.stages if s.service==value.service),None) if snap else None
+        if (observed.status!="ok" or not stage or len(stage.replicas)!=1
+                or stage.replicas[0].id!=value.replica or stage.replicas[0].started_at!=started
+                or stage.replicas[0].state!="running"):
+            raise HTTPException(409,"stale_target")
+        # current() holds the access advisory lock until this commit.
+        row=StageOperation(issuer_ref=issuer,id=value.id,actor_id=actor.id,monitor_id=value.monitor_id,
+            target_ref=target_ref(cfg,value.monitor_id),service=value.service,replica=value.replica,
+            started_at=started,state="submitting",code=None,created_at=now(),updated_at=now())
+        db.add(row)
+        db.add(Audit(actor_id=actor.id,user_id=actor.id,action="inference.stage_restart.request",
+            after=json.dumps({"id":value.id,"monitor_id":value.monitor_id,"service":value.service,"replica":value.replica}),
+            request_id=__import__("secrets").token_hex(16)))
+        db.commit()
+        result=await remote(connection,"POST","/restart",value.model_dump(exclude={"monitor_id"}))
+        return apply(db,row,result)
+
+    @api.get(ROOT+"/{operation_id}")
+    async def status(operation_id: str,actor: User=Depends(admin),db: Session=Depends(database)) -> OperationView:
+        row=db.get(StageOperation,(digest(actor.issuer),operation_id))
+        if not row:
+            raise HTTPException(404,"operation_not_found")
+        if row.state in TERMINAL:
+            return view(row)
+        connection=cfg.stage_controls.get(row.monitor_id)
+        if not connection or target_ref(cfg,row.monitor_id)!=row.target_ref:
+            return view(row)
+        result=await remote(connection,"GET","/operations/"+row.id)
+        return apply(db,row,result)
+
+    return api
