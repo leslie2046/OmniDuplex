@@ -7,6 +7,7 @@ import SessionLogs from './session-logs'
 import { appModes, isRealtimeModel } from './app-modes'
 import quickstart from './quickstart.py?raw'
 import './apps.css'
+import wave from '../.generated/wave.svg?raw'
 
 type Schema = components['schemas']
 type App = Schema['AppView']
@@ -80,6 +81,7 @@ function KeyList({rows,app,busy,open}:{rows:Key[],app:App,busy:boolean,
 export default function Apps({session}:{session:Session}){
   const [hash,setHash]=useState(location.hash)
   const [query,setQuery]=useState('')
+  const [modeFilter,setModeFilter]=useState('')
   const [operation,setOperation]=useState<Operation>()
   const [target,setTarget]=useState<App>()
   const [key,setKey]=useState<Key>()
@@ -145,7 +147,7 @@ export default function Apps({session}:{session:Session}){
     }catch(e){setError(e instanceof Error?e.message:'操作失败，请重试。')}
     finally{setBusy(false);refresh()}
   }
-  const visible=list.data?.filter(a=>(a.name+' '+a.id+' '+a.description).toLowerCase().includes(query.trim().toLowerCase()))
+  const visible=list.data?.filter(a=>(!modeFilter||a.model===modeFilter)&&(a.name+' '+a.id).toLowerCase().includes(query.trim().toLowerCase()))
   const editing=operation==='create'||operation==='edit'
   const issuing=operation==='issue'||operation==='rotate'
   const title=operation==='toggle'&&!target?.enabled?'启用应用':operation?titles[operation]:''
@@ -159,16 +161,24 @@ export default function Apps({session}:{session:Session}){
     .replaceAll('cascade-local',current?.model??'cascade-local')
   return <>
     {list.isPending?<Spin/>:list.error?<Alert type="error" message="读取应用失败" action={<Button onClick={()=>list.refetch()}>重试</Button>}/>:
-    !id?<><div className="title"><h1>我的应用</h1><Button type="primary" icon={<Icon name="Plus"/>} onClick={()=>open('create')}>创建应用</Button></div>
-      <div className="appSearch"><Input allowClear prefix={<Icon name="Search"/>} placeholder="搜索应用名称、用途或 ID" aria-label="搜索应用" value={query} onChange={e=>setQuery(e.target.value)}/></div>
-      {visible?.length?<div className="appGrid">{visible.map(a=>
+    !id?<>{!list.data?.length?<><h1>我的应用</h1><section className="panel appOnboarding">
+      <div><h1>开始第一次通话</h1><p>创建应用并选择推理模式，就能在 Playground 测试语音对话。浏览器调试无需 API 密钥。</p>
+      <Button type="primary" icon={<Icon name="Plus"/>} onClick={()=>open('create')}>创建应用</Button></div>
+      <div className="appOnboardingWave" aria-hidden="true" dangerouslySetInnerHTML={{__html:wave}}/>
+    </section></>:<>
+      <div className="title"><div><h1>我的应用</h1><p>选择推理模式、授权工具和管理密钥。停用应用会断开当前会话。</p></div><Button type="primary" icon={<Icon name="Plus"/>} onClick={()=>open('create')}>创建应用</Button></div>
+      <div className="title"><div className="filters appFilters"><Input allowClear prefix={<Icon name="Search"/>} placeholder="搜索应用名称或 App ID" aria-label="搜索应用" value={query} onChange={e=>setQuery(e.target.value)}/>
+        <Select aria-label="推理模式筛选" value={modeFilter} onChange={setModeFilter} options={[{value:'',label:'全部模式'},...Object.entries(appModes).map(([value,label])=>({value,label}))]}/></div><small>共 {visible?.length||0} 个应用</small></div>
+      {visible?.length?<div className="appGrid appTiles">{visible.map(a=>
         <article className="panel appCard" key={a.id}>
-          <div className="title"><h2><a href={address(a.id)}>{a.name}</a></h2>{state(a)}</div>
-          <small>{a.description||'未填写用途'}</small>
-          <div className="tools"><Tag>{appModes[a.model]}</Tag><span>{a.active_keys} 把有效密钥</span></div>
-          <div className="title">{toggle(a)}<Button type="link" href={address(a.id)}>进入应用 →</Button></div>
-        </article>)}</div>:<section className="panel"><Empty description={query?'没有匹配的应用':'创建第一个应用，选择推理模式并管理接入密钥。'}/></section>}
-    </>:!current?<section className="panel"><Empty description={list.isFetching?'正在读取应用':'应用不存在或无权访问'}/><Button href="#apps">返回我的应用</Button></section>:
+          <div className="title"><div className="identity"><i><Icon name="Blocks" size={24}/></i><div><h2><a href={address(a.id)}>{a.name}</a></h2><small>{a.id}</small></div></div>
+            <Button type="text" aria-label={'管理应用 '+a.name} icon={<Icon name="Ellipsis"/>} href={address(a.id)}/></div>
+          <div className="title"><Tag>{appModes[a.model]}</Tag>{state(a)}</div>
+          <div className="appModel"><Icon name="BrainCircuit" size={16}/>{a.model}</div>
+          <div className="appFacts"><div><small>今日会话</small><b title="尚未接入统计">—</b></div><div><small>云端工具</small><b title="尚未接入工具授权">—</b></div><div><small>有效密钥</small><b>{a.active_keys}</b></div></div>
+          <div className="title appCardActions"><Button type="link" href={address(a.id)} icon={<Icon name="ArrowUpRight" size={16}/>}>应用详情</Button><div className="tools">{toggle(a)}{a.enabled&&isRealtimeModel(a.model)&&<Button href={'#playground/'+a.id} icon={<Icon name="Mic"/>}>调试</Button>}</div></div>
+        </article>)}</div>:<section className="panel"><Empty description="没有匹配的应用"/><Button onClick={()=>{setQuery('');setModeFilter('')}}>清除筛选</Button></section>}
+      </>}</>:!current?<section className="panel"><Empty description={list.isFetching?'正在读取应用':'应用不存在或无权访问'}/><Button href="#apps">返回我的应用</Button></section>:
     <>
       <div className="title"><Button type="link" href="#apps" icon={<Icon name="ArrowLeft"/>}>我的应用</Button>
         <div className="tools"><Button onClick={()=>open('edit',current)}>编辑应用</Button>{toggle(current)}
