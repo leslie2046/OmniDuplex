@@ -12,11 +12,12 @@ for(const role of ['user','admin']){
       {...key,id:'second',prefix:'od_sk_demoB',status:'revoked',revoked_at:date,last_used_at:date}]}))
     await page.goto('/#apps/local/keys')
     const search=page.getByLabel('搜索用途或密钥前缀')
-    const rows=page.locator('.keyRow')
+    const rows=page.locator('.wide:visible tbody tr[data-row-key], .keyCards:visible article')
     await search.fill('生产')
     await expect(rows).toHaveCount(2)
     await search.fill('DEMOA')
-    await expect(rows).toContainText('最近使用 暂无记录')
+    await expect(rows).toHaveCount(1)
+    await expect(rows).toContainText('尚未使用')
     const status=page.getByRole('combobox',{name:'密钥状态'})
     await page.getByText('全部状态',{exact:true}).click()
     await expect(status).toHaveAttribute('aria-expanded','true')
@@ -25,7 +26,7 @@ for(const role of ['user','admin']){
     await search.clear()
     await expect(rows).toContainText('od_sk_demoB')
     await expect(rows.getByRole('button',{name:/轮\s*换/})).toHaveCount(0)
-    const button=rows.getByRole('button',{name:/详\s*情/})
+    const button=rows.getByRole('button',{name:'生产环境',exact:true})
     for(const width of [1440,1000,390]){
       await page.setViewportSize({width,height:width===390?844:920})
       for(let i=0;i<2;i++){
@@ -34,13 +35,13 @@ for(const role of ['user','admin']){
         const drawer=page.getByRole('dialog')
         await expect(drawer).toContainText('无控制台管理权限')
         await expect(drawer).toContainText('吊销时间')
-        await expect(drawer.locator('dd').last()).toContainText('2026')
+        await expect(drawer.getByText('吊销时间',{exact:true}).locator('xpath=following-sibling::dd[1]')).toContainText('2026')
         expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
         await page.keyboard.press('Escape')
         await expect(button).toBeFocused()
       }
     }
-    await page.getByRole('button',{name:/重\s*置/}).click()
+    await page.getByRole('button',{name:'清除筛选'}).click()
     await expect(rows).toHaveCount(2)
   })
 }
