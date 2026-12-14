@@ -19,6 +19,7 @@ from .gpu_history import monitor_ref
 from .protocol import NATIVE_MODELS
 from .route_identity import route_ref, monitor_leases, unknown_leases, route_paused, monitor_drained
 from .gateway_routing import health_status
+from .probe_guard import probe_running
 
 ROOT = "/api/admin/inference/maintenance"
 Service = Literal["cascade-local","cascade-api","aura"]
@@ -123,6 +124,8 @@ def maintenance_router(cfg,database,admin):
         version=row.version if row else 0
         if version!=value.version:
             raise HTTPException(409,"maintenance_stale")
+        if not value.paused and probe_running(db,cfg):
+            raise HTTPException(409,"probe_in_progress")
         if not value.paused and unresolved_operations(db,cfg,service):
             raise HTTPException(409,"maintenance_operation_unresolved")
         if bool(row and row.paused)!=value.paused:
@@ -154,6 +157,8 @@ def maintenance_router(cfg,database,admin):
         version=row.version if row else 0
         if version!=value.version:
             raise HTTPException(409,"maintenance_stale")
+        if not value.paused and probe_running(db,cfg):
+            raise HTTPException(409,"probe_in_progress")
         if not value.paused and unresolved_operations(db,cfg,monitor.service):
             raise HTTPException(409,"maintenance_operation_unresolved")
         if bool(row and row.paused)!=value.paused:

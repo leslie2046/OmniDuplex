@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from .gpu_history import digest
 from .inference_runtime import probe, PROFILES
 from .models import Audit, StageOperation, User
+from .probe_guard import probe_running
 from .service_maintenance import (paused, lease_count, unresolved_operations, maintenance_ready,
                                   maintenance_started, operation_target_ref, target_matches)
 
@@ -177,6 +178,8 @@ def stage_router(cfg,database,admin):
             raise HTTPException(409,"maintenance_required")
         if not maintenance_ready(db,cfg,monitor):
             raise HTTPException(409,"maintenance_draining")
+        if probe_running(db,cfg):
+            raise HTTPException(409,"probe_in_progress")
         if unresolved_operations(db,cfg,monitor.service):
             raise HTTPException(409,"maintenance_operation_unresolved")
         # Admin mutations are serialized by current() until the intent commits.

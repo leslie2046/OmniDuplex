@@ -363,3 +363,21 @@ class GatewayRouteHealth(Base):
     healthy: Mapped[bool]
     sampled_at: Mapped[datetime]
     healthy_since: Mapped[datetime | None]
+
+
+class NativeProbe(Base):
+    __tablename__ = "native_probes"
+    issuer_ref: Mapped[str] = mapped_column(String(64),primary_key=True)
+    monitor_id: Mapped[str] = mapped_column(String(64),primary_key=True)
+    target_ref: Mapped[str] = mapped_column(String(64))
+    id: Mapped[str] = mapped_column(String(32))
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    mode: Mapped[str] = mapped_column(String(16))
+    state: Mapped[str] = mapped_column(String(16))
+    code: Mapped[str | None] = mapped_column(String(40))
+    started_at: Mapped[datetime]
+    deadline: Mapped[datetime]
+    finished_at: Mapped[datetime | None]
+    ttft_ms: Mapped[int | None]
+    ttfa_ms: Mapped[int | None]
+    total_ms: Mapped[int | None]
