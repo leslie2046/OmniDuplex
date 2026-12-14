@@ -164,11 +164,10 @@ async def collect_alerts(engine,cfg):
 
 async def maintain_alerts(engine,cfg):
     while True:
-        if cfg.inference_alerts_enabled:
-            try:
-                await collect_alerts(engine,cfg)
-            except Exception:
-                log.warning("Console inference alert evaluation failed")
+        try:
+            await collect_alerts(engine,cfg)
+        except Exception:
+            log.warning("Console inference alert evaluation failed")
         await asyncio.sleep(INTERVAL)
 
 
@@ -193,7 +192,6 @@ class AlertEventView(BaseModel):
 
 
 class AlertHistory(BaseModel):
-    enabled: bool
     active: list[AlertStateView]
     events: list[AlertEventView]
 
@@ -208,7 +206,7 @@ def alerts_router(cfg,database,admin):
             InferenceAlertState.active.is_(True)).order_by(InferenceAlertState.last_evaluation.desc()).limit(500)).all()
         events=db.scalars(select(InferenceAlertEvent).where(InferenceAlertEvent.issuer_ref==issuer)
             .order_by(InferenceAlertEvent.id.desc()).limit(100)).all()
-        return AlertHistory(enabled=cfg.inference_alerts_enabled,
+        return AlertHistory(
             active=[AlertStateView.model_validate(s) for s in states],
             events=[AlertEventView.model_validate(e) for e in events])
     return api
