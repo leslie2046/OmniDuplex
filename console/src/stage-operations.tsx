@@ -15,7 +15,7 @@ const follow=(op:Operation)=>active(op)||op.state==='unknown'
 const supported=(name:string):name is Body['service']=>['asr','judge','llm','talker','code2wav'].includes(name)
 
 export function useStageTargets(session:Session){
-  return useQuery({queryKey:['stage-targets',session.user.id],queryFn:()=>request<string[]>(root+'/targets'),enabled:session.user.role==='admin'})
+  return useQuery({queryKey:['stage-targets',session.user.id],queryFn:()=>request<ApiResponse<'/api/admin/inference/stage-operations/targets'>>(root+'/targets'),enabled:session.user.role==='admin'})
 }
 
 function OperationItem({op,session}:{op:Operation;session:Session}){
@@ -23,7 +23,7 @@ function OperationItem({op,session}:{op:Operation;session:Session}){
   const status=useQuery({queryKey:['stage-operation',session.user.id,op.id],
     queryFn:()=>request<Operation>(root+'/'+op.id),
     enabled:follow(op),refetchInterval:q=>follow(q.state.data??op)?5000:false})
-  const result=status.data??op
+  const result=follow(op)?status.data??op:op
   return <article>
     <div className="title"><b>{result.service} · <code>{result.replica}</code></b><Tag>{labels[result.state]}</Tag></div>
     <small>操作者 #{result.actor_id} · {formatTime(result.created_at)}</small>
@@ -43,12 +43,12 @@ export default function StageOperations({monitor,session}:{monitor:Monitor;sessi
   const [error,setError]=useState('')
   const guard=useRef(false)
   const rows=(history.data??[]).filter(op=>op.monitor_id===monitor.id)
-  const blocked=history.isPending||history.isError||rows.some(active)
+  const blocked=history.isPending||history.isError||rows.some(follow)
   const snap=monitor.snapshot
   const fresh=monitor.status==='ok'&&snap?.docker_status==='ok'&&Date.now()-Date.parse(snap.sampled_at)<=120000
-  const candidates=fresh?snap.stages.flatMap(stage=>{
+  const candidates=fresh&&snap?snap.stages.flatMap(stage=>{
     const replica=stage.replicas[0]
-    if(!supported(stage.service)||stage.replicas.length!==1||replica.state!=='running'||!replica.started_at)return []
+    if(!supported(stage.service)||stage.replicas.length!==1||!replica||replica.state!=='running'||!replica.started_at)return []
     return [{service:stage.service,replica:replica.id,started_at:replica.started_at}]
   }):[]
   function select(target:typeof candidates[number]){
