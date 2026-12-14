@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Select, Spin, Tag, Dialog as ManagementDialog, Notice } from './ui'
+import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Select, Spin, Tag, Notice } from './ui'
 import { formatTime, queries, request, type Session } from './client'
 import type { components } from './api'
 import SessionLogs from './session-logs'
@@ -119,7 +119,7 @@ export default function Apps({session}:{session:Session}){
     void queries.invalidateQueries({queryKey:['keys',session.user.id]})
   }
   async function submit(){
-    if(busy||(!operation&&!creating))return
+    if(busy||(!operation&&!creating)||(creating&&(!name.trim()||model==='cascade-api')))return
     const csrf=session.csrf
     const url=root+'/'+target?.id
     const spec={name:name.trim(),description:description.trim(),model}
@@ -226,9 +226,9 @@ export default function Apps({session}:{session:Session}){
           <dt>用途</dt><dd>{current.description||'未填写'}</dd></dl></section>
       </div>}
     </>}
-    <ManagementDialog open={!!managed} title={managed?'管理应用 · '+managed.name:'管理应用'} footer={null} onCancel={()=>setManagedId(undefined)}>
+    <Dialog open={!!managed} title={managed?'管理应用 · '+managed.name:'管理应用'} footer={null} onCancel={()=>setManagedId(undefined)}>
       {managed&&<div className="appForm"><Button icon={<Icon name="ArrowUpRight"/>} href={address(managed.id)}>应用详情</Button><Button onClick={()=>{setManagedId(undefined);open('edit',managed)}}>编辑应用</Button><Button icon={<Icon name="Power"/>} onClick={()=>{setManagedId(undefined);open('toggle',managed)}}>{managed.enabled?'停用应用':'启用应用'}</Button><Button danger onClick={()=>{setManagedId(undefined);open('delete',managed)}}>删除应用</Button></div>}
-    </ManagementDialog>
+    </Dialog>
     <Dialog open={!!operation} title={title} danger={operation==='delete'||operation==='revoke'||operation==='rotate'||operation==='toggle'&&target?.enabled}
       okText={title} confirmLoading={busy} okButtonProps={{disabled:(editing||issuing)&&!name.trim()}}
       onOk={submit} onCancel={()=>{if(!busy)setOperation(undefined)}}>
