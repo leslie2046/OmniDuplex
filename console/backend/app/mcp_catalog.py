@@ -291,7 +291,7 @@ def mcp_router(cfg, database, current, admin):
         tools = db.execute(select(McpTool, McpServer).join(McpServer, McpServer.id == McpTool.server_id)
                            .where(McpServer.issuer == actor.issuer, McpTool.enabled)
                            .order_by(McpServer.name, McpTool.name))
-        return AppTools(executor_enabled=cfg.mcp_executor_enabled and row.model in ('cascade-local', 'aura'), version=row.version, tools=[
+        return AppTools(executor_enabled=cfg.mcp_executor_enabled and row.model in ('cascade-local', 'cascade-api', 'aura'), version=row.version, tools=[
             AppTool(id=t.id, name=s.label + "__" + t.name, server=s.name,
                     available=s.enabled and s.connection_ref in cfg.mcp_connections,
                     selected=t.id in granted)

@@ -7,6 +7,7 @@ from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session
 
 from .access import digest, lock_access, now
+from .api_binding import resolve
 from .config import Settings
 from .models import Application, LoginSession, RealtimeTicket, User
 from .protocol import AURA_MODEL, NATIVE_MODELS
@@ -34,6 +35,8 @@ def ticket_router(cfg: Settings, database, current):
             raise HTTPException(409, "app_disabled")
         if app.model not in NATIVE_MODELS:
             raise HTTPException(409, "unsupported_model")
+        if app.model == 'cascade-api' and not resolve(db, cfg, app):
+            raise HTTPException(409, 'api_model_unavailable')
         if app.model == AURA_MODEL and not cfg.upstream_for(app.model):
             raise HTTPException(503, "aura_unavailable")
 

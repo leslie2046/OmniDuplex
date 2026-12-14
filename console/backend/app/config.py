@@ -43,6 +43,21 @@ class McpConnection(BaseModel):
         return self
 
 
+class CascadeApiRoute(BaseModel):
+    connection_ref: str = Field(min_length=1, max_length=64)
+    model_id: str = Field(min_length=1, max_length=120)
+    upstream: str
+
+    @model_validator(mode="after")
+    def validate_upstream(self):
+        target = urlsplit(self.upstream)
+        if (target.scheme not in {"ws", "wss"} or not target.hostname
+                or target.username is not None or target.query or target.fragment
+                or target.path != "/v1/realtime" or target.port == 0):
+            raise ValueError("Invalid API cascade upstream")
+        return self
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="OD_", env_file=".env", extra="ignore")
     database_url: SecretStr
@@ -56,6 +71,7 @@ class Settings(BaseSettings):
     admin_password: SecretStr = SecretStr('')
     session_hours: int = Field(default=8, ge=1, le=168)
     cascade_upstream: str | None = None
+    cascade_api_routes: dict[str, CascadeApiRoute] = Field(default_factory=dict, max_length=16)
     aura_upstream: str | None = None
     mcp_executor_enabled: bool = False
     mcp_connections: dict[str, McpConnection] = Field(default_factory=dict)
@@ -75,6 +91,13 @@ class Settings(BaseSettings):
                     target.username is not None or target.query or target.fragment or
                     target.path != "/v1/realtime" or target.port == 0):
                 raise ValueError(f"Invalid OD_{field.upper()}")
+        pairs, targets = set(), {v for v in (self.cascade_upstream, self.aura_upstream) if v}
+        for route in self.cascade_api_routes.values():
+            pair = (route.connection_ref, route.model_id)
+            if route.connection_ref not in self.provider_connections or pair in pairs or route.upstream in targets:
+                raise ValueError('Invalid or duplicate API cascade route')
+            pairs.add(pair)
+            targets.add(route.upstream)
         for value in (self.origin, self.oidc_issuer):
             trusted_url(value, self.allow_local_http)
             if urlsplit(value).query:

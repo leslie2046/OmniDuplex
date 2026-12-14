@@ -5,7 +5,7 @@ import json
 PUBLIC_MODEL = "cascade-local"
 NATIVE_MODEL = "Qwen/Qwen3-ASR-1.7B"
 AURA_MODEL = "aura"
-NATIVE_MODELS = {PUBLIC_MODEL: NATIVE_MODEL, AURA_MODEL: "aurateam/AURA_2"}
+NATIVE_MODELS = {PUBLIC_MODEL: NATIVE_MODEL, 'cascade-api': NATIVE_MODEL, AURA_MODEL: "aurateam/AURA_2"}
 CLIENT_EVENTS = {
     "input_audio_buffer.append", "input_audio_buffer.commit", "input_audio_buffer.clear",
     "output_audio_buffer.clear", "conversation.item.create", "conversation.item.truncate",
