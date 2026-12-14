@@ -7,6 +7,7 @@ import Apps from './apps'
 import DashboardPanel from './dashboard'
 import InferencePanel from './inference'
 import ProvidersPanel from './providers'
+import McpPanel from './mcp'
 import Playground from './playground'
 import UsersPanel from './users'
 import wave from '../.generated/wave.svg?raw'
@@ -30,7 +31,8 @@ const inference: NavigationGroup = {label:'推理管理',links:[
   {id:'providers',label:'模型供应商',href:'#providers',icon:'Cloud'}
 ]}
 const system: NavigationGroup = {label:'系统管理',links:[
-  {id:'users',label:'用户管理',href:'#users',icon:'Users'}
+  {id:'users',label:'用户管理',href:'#users',icon:'Users'},
+  {id:'mcp',label:'MCP',href:'#mcp',icon:'Workflow'}
 ]}
 const accountRoute = '#me'
 
@@ -43,6 +45,7 @@ function App() {
   const dashboard=page==='#dashboard'
   const services=page==='#services'
   const providers=page==='#providers'
+  const mcp=page==='#mcp'
   useEffect(()=>{
     const sync=()=>setRoute(location.hash)
     window.addEventListener('hashchange',sync)
@@ -71,9 +74,9 @@ function App() {
   const groups=isAdmin?[personal,inference,system]:[personal]
   const currentLink=dashboard?personal.links[0]:play?personal.links[1]:apps?personal.links[2]:
     providers&&isAdmin?inference.links[1]:services&&isAdmin?inference.links[0]:
-    isAdmin&&route!==accountRoute?system.links[0]:undefined
+    mcp&&isAdmin?system.links[1]:isAdmin&&route!==accountRoute?system.links[0]:undefined
   const current={id:currentLink?.id||'account',label:route==='#apps/create'?'创建应用':currentLink?.label||'我的账户',
-    section:currentLink?.id==='services'||currentLink?.id==='providers'?inference.label:currentLink?.id==='users'?system.label:personal.label}
+    section:currentLink?.id==='services'||currentLink?.id==='providers'?inference.label:currentLink?.id==='users'||currentLink?.id==='mcp'?system.label:personal.label}
   const toggleTheme=()=>{
     const next=theme==='dark'?'light':'dark'
     localStorage.setItem('od-theme',next)
@@ -93,7 +96,7 @@ function App() {
       loggingOut={logout.isPending} onLogout={()=>logout.mutate(session)}
       footer={<a href="https://github.com/leslie2046/OmniDuplex#console-docker"><Icon name="BookOpen"/>开发文档</a>}>
       {error&&<Alert type="error" message={error.message}/>}
-      {providers?<ProvidersPanel key={user.id} session={session}/>:services?<InferencePanel key={user.id} session={session} serviceId={appId}/>:dashboard?<DashboardPanel key={user.id} session={session}/>:play?<Playground key={user.id} session={session} appId={appId}/>:apps?<Apps key={user.id} session={session}/>:
+      {mcp?<McpPanel key={user.id} session={session}/>:providers?<ProvidersPanel key={user.id} session={session}/>:services?<InferencePanel key={user.id} session={session} serviceId={appId}/>:dashboard?<DashboardPanel key={user.id} session={session}/>:play?<Playground key={user.id} session={session} appId={appId}/>:apps?<Apps key={user.id} session={session}/>:
         current.id==='users'?<UsersPanel key={user.id} session={session}/>:
         <section className="profile panel">
           <Icon name="ShieldCheck" size={32}/><h1>我的账户</h1>
