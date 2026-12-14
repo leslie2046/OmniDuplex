@@ -1,0 +1,78 @@
+import json
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"scripts"))
+import stage_control as control
+import stage_control_agent as agent
+
+HEAD="a"*64
+WORKER="b"*64
+STAMP="2026-12-14T00:00:00+00:00"
+
+
+def row(cid,service,**extra):
+    return dict(id=cid,project="omniduplex-stages",profile="aura",service=service,
+                external="",running=True,started=STAMP,**extra)
+
+
+class ControlTests(unittest.TestCase):
+    def test_exact_target_only(self):
+        calls=[]
+        def runner(args,timeout=5):
+            calls.append(args)
+            if args[0]=="ps":
+                return HEAD+"\n"+WORKER
+            if args[0]=="inspect":
+                return "\n".join(map(json.dumps,[row(HEAD,"head"),row(WORKER,"asr")]))
+            return WORKER
+        result=control.restart("omniduplex-stages","aura","asr",WORKER[:12],STAMP,runner)
+        self.assertEqual(calls[-1],["restart","--time","30",WORKER])
+        self.assertFalse(result["readiness_verified"])
+        count=len(calls)
+        with self.assertRaises(control.Rejected):
+            control.restart("omniduplex-stages","aura","head",HEAD[:12],STAMP,runner)
+        self.assertEqual(len(calls),count)
+        with self.assertRaises(control.Rejected):
+            control.restart("omniduplex-stages","aura","asr",WORKER[:12],"2026-12-13T00:00:00Z",runner)
+        self.assertEqual(sum(c[0]=="restart" for c in calls),1)
+
+    def test_idempotency_and_serialization(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            release=threading.Event()
+            calls=[]
+            def execute(*args):
+                calls.append(args)
+                release.wait(3)
+            journal=agent.Journal(Path(tmp),"omniduplex-stages","aura",execute)
+            body=dict(id="1"*32,service="asr",replica=WORKER[:12],started_at=STAMP,confirm=True)
+            try:
+                journal.submit(body)
+                journal.submit(body)
+                with self.assertRaises(control.Rejected):
+                    journal.submit(dict(body,service="llm"))
+                with self.assertRaises(control.Rejected):
+                    journal.submit(dict(body,id="2"*32))
+            finally:
+                release.set()
+            for _ in range(100):
+                if journal.get(body["id"])["state"]!="running":
+                    break
+                time.sleep(.02)
+            self.assertEqual(journal.get(body["id"])["state"],"restart_returned")
+            journal.submit(body)
+            self.assertEqual(len(calls),1)
+            with journal.connect() as db:
+                db.execute("UPDATE operations SET state='running'")
+            recovered=agent.Journal(Path(tmp),"omniduplex-stages","aura",execute)
+            self.assertEqual(recovered.get(body["id"])["state"],"unknown")
+            recovered.submit(body)
+            self.assertEqual(len(calls),1)
+
+
+if __name__=="__main__":
+    unittest.main()
