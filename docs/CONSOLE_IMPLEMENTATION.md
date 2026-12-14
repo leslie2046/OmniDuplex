@@ -81,6 +81,21 @@ OD_PROVIDER_CONNECTIONS='{"internal":{"base_url":"http://router:8099/v1","api_ke
 
 接口前缀 `/api/admin/providers`，支持供应商 CRUD、`/{provider_id}/models` 模型 CRUD、`/{provider_id}/discover` 和 `/{provider_id}/import`。API LLM Worker 当前仍按启动环境读取单一模型配置，应用绑定与按会话路由尚未接入；目录启停不会改变现有 Worker 运行状态。独立模型凭据、推理能力验证、余额及引用统计待实现。OpenAPI TypeScript 类型生成及真实视觉验收仍待完成。
 
+### 内置供应商（待验证）
+
+Console 默认显示硅基流动、DeepSeek、Xinference、vLLM、千问和 MiniMax 六个供应商，复用设计档案的本地品牌图标。它们是未配置的预设入口，并非已创建的数据库记录；管理员保存连接配置时才创建真实供应商。已有同名或常见别名的记录优先，升级不覆盖其地址、模型、启停状态或连接引用。未保存的预设不能导入或绑定模型；删除真实供应商后恢复未配置入口。自定义供应商功能保留。
+
+| 供应商 | 默认 OpenAI 兼容 Base URL |
+| --- | --- |
+| 硅基流动 | `https://api.siliconflow.cn/v1` |
+| DeepSeek | `https://api.deepseek.com` |
+| Xinference | `http://127.0.0.1:9997/v1` |
+| vLLM | `http://127.0.0.1:8000/v1` |
+| 千问（国内百炼） | `https://dashscope.aliyuncs.com/compatible-mode/v1` |
+| MiniMax（国内） | `https://api.minimaxi.com/v1` |
+
+本地端点为示例，应替换为 Console API 容器可达的实际地址；其他地域、专属域名和私有代理也可以在配置时选择。凭据仍仅由 `OD_PROVIDER_CONNECTIONS` 管理，配置页优先建议同名 slot（siliconflow、deepseek、xinference、vllm、qwen、minimax），否则仅在默认 URL 唯一匹配时建议该 slot，保存前由管理员确认。无新增迁移、OpenAPI 或外部网络权限。模型仍支持 LLM/ASR，目录由真实上游发现或手动登记；不预造模型数量，不假定所有提供商都实现 GET /models。
+
 ## MCP 共享目录与应用授权（待验证）
 
 迁移顺序修正为 AURA 0005 → 供应商 0006 → MCP 0007，消除上一批重复 revision 0005。升级前备份 PostgreSQL；若已手工处理过重复迁移，应先核对实际表结构与版本，不要盲目 stamp。
