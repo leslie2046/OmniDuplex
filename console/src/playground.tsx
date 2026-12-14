@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Empty, Icon, Input, Select, Spin, Notice } from './ui'
 import { request, type Session } from './client'
 import type { components } from './api'
-import { Call, type Line } from './call'
+import { Call, type Line, type ToolRecord } from './call'
 import { appModes, isRealtimeModel, type RealtimeModel } from './app-modes'
 import wave from '../.generated/wave.svg?raw'
 import './playground.css'
@@ -36,6 +36,7 @@ function Studio({apps,app,csrf}:{apps:RealtimeApp[],app?:RealtimeApp,csrf:string
   const [instructions,setInstructions]=useState('')
   const [config,setConfig]=useState(true)
   const [view,setView]=useState<'transcript'|'tools'|'events'|'performance'>('transcript')
+  const [toolRecords,setToolRecords]=useState<ToolRecord[]>([])
   const [events,setEvents]=useState<{at:string;direction:string;type:string}[]>([])
   const [connectMs,setConnectMs]=useState<number>()
   const [started,setStarted]=useState(false)
@@ -69,12 +70,14 @@ function Studio({apps,app,csrf}:{apps:RealtimeApp[],app?:RealtimeApp,csrf:string
     setMuted(false)
     setLines([])
     setEvents([])
+    setToolRecords([])
     setView('transcript')
     setConnectMs(undefined)
     setStarted(true)
     const connectionStart=performance.now()
     const call=new Call({
       waiting:setWaiting,
+      tool:record=>setToolRecords(previous=>[...previous.slice(-199),record]),
       connected:()=>{setConnectMs(Math.round(performance.now()-connectionStart));setPhase('通话中')},
       event:(direction,type)=>setEvents(previous=>[...previous.slice(-199),{at:new Date().toLocaleTimeString('zh-CN',{hour12:false}),direction,type}]),
       ended:message=>{
@@ -126,7 +129,7 @@ function Studio({apps,app,csrf}:{apps:RealtimeApp[],app?:RealtimeApp,csrf:string
         <nav className="labTabs" aria-label="调试记录">{tabs.map(([key,label])=><button key={key} type="button" aria-pressed={view===key} onClick={()=>setView(key)}>{label}</button>)}</nav>
         {view==='transcript'?(!lines.length?<Empty description="开始通话后，用户和助手的消息会显示在这里。"/>:<div ref={logRef} role="log" className="transcript">
           {lines.map(line=><div key={line.id} data-speaker={line.speaker==='我'?'user':'assistant'}><small>{line.speaker}</small>{line.text}</div>)}
-        </div>):view==='tools'?<Empty description="工具调用记录尚未接入。"/>:view==='events'?(!events.length?<Empty description="暂无连接事件"/>:<><pre className="snippet eventLog" tabIndex={0} aria-label="Realtime 事件记录">{events.map(e=>e.at+'  '+e.direction+'  '+e.type).join('\n')}</pre><small>仅保留最近 200 条非增量事件的时间、方向和类型，不记录消息正文、音频或凭证。</small></>):!started?<Empty description="开始连接后显示本次调试的实际统计。"/>:<><div className="labMetrics"><div><small>连接耗时</small><b>{connectMs===undefined?'—':connectMs+' ms'}</b></div><div><small>通话时长</small><b>{seconds} s</b></div><div><small>转写记录</small><b>{lines.length}</b></div></div><Notice>连接耗时为浏览器启动连接至会话确认的总时间，包含语音模式的麦克风初始化。TTFT、TTFA 和逐轮 Stage 耗时尚未接入。</Notice></>}
+        </div>):view==='tools'?(!toolRecords.length?<Empty description="暂无云端工具执行记录"/>:<div className="transcript">{toolRecords.map((r,i)=><div key={r.request_id+':'+i}><div className="title"><b>{r.name}</b><span className={'state '+(r.status==='completed'?'active':'pending')}>{r.status==='completed'?'已完成':r.status}</span></div><small>{r.elapsed_ms} ms · {r.request_id}</small></div>)}<small>仅展示当前连接的工具状态和耗时，不记录参数或结果正文。</small></div>):view==='events'?(!events.length?<Empty description="暂无连接事件"/>:<><pre className="snippet eventLog" tabIndex={0} aria-label="Realtime 事件记录">{events.map(e=>e.at+'  '+e.direction+'  '+e.type).join('\n')}</pre><small>仅保留最近 200 条非增量事件的时间、方向和类型，不记录消息正文、音频或凭证。</small></>):!started?<Empty description="开始连接后显示本次调试的实际统计。"/>:<><div className="labMetrics"><div><small>连接耗时</small><b>{connectMs===undefined?'—':connectMs+' ms'}</b></div><div><small>通话时长</small><b>{seconds} s</b></div><div><small>转写记录</small><b>{lines.length}</b></div></div><Notice>连接耗时为浏览器启动连接至会话确认的总时间，包含语音模式的麦克风初始化。TTFT、TTFA 和逐轮 Stage 耗时尚未接入。</Notice></>}
         {textOnly&&phase==='通话中'&&<form className="composer" onSubmit={event=>{
           event.preventDefault()
           if(active.current?.sendText(draft)) setDraft('')
@@ -144,6 +147,6 @@ function Studio({apps,app,csrf}:{apps:RealtimeApp[],app?:RealtimeApp,csrf:string
       <label>系统提示词<Input.TextArea rows={5} maxLength={2000} disabled={busy} value={instructions}
         onChange={e=>setInstructions(e.target.value)} placeholder="可选，例如请用中文简短回答"/></label>
       <small>仅在本页发起的会话中生效，不更改应用默认配置。</small>
-    </section><section className="panel"><div className="title"><h2>会话工具</h2>{app&&<Button type="link" href={'#apps/'+app.id+'/tools'}>授权</Button>}</div><Notice>应用级 MCP 授权和客户端 Function 尚未接入此调试界面。</Notice></section>{app&&<Button href={'#apps/'+app.id} icon={<Icon name="ArrowUpRight"/>}>查看应用配置</Button>}</div>}
+    </section><section className="panel"><div className="title"><h2>会话工具</h2>{app&&<Button type="link" href={'#apps/'+app.id+'/tools'}>授权</Button>}</div><Notice>已授权云端工具在网关执行器启用时自动加载。客户端 Function 仍需 SDK 注册。</Notice></section>{app&&<Button href={'#apps/'+app.id} icon={<Icon name="ArrowUpRight"/>}>查看应用配置</Button>}</div>}
   </div></>
 }
