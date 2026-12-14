@@ -94,7 +94,7 @@ export class Call {
         {model,modalities:['text'],turn_detection:null,extra_body,...prompt}:
         {...audioSettings,model,extra_body,...prompt}
       socket.onopen=()=>this.send({type:'session.update',session})
-      socket.onclose=()=>this.stop(this.ready?'连接已断开，请重新连接。':error)
+      socket.onclose=event=>this.stop(event.code===1013&&event.reason==='capacity_exhausted'?'平台并发已满，请稍后重新连接。':this.ready?'连接已断开，请重新连接。':error)
       socket.onmessage=({data})=>{
         try { this.receive(JSON.parse(data)) }
         catch { this.stop('无法处理实时服务返回的数据。') }
@@ -146,10 +146,11 @@ export class Call {
   }
 
   private receive(e:{type:string,response_id?:string,response?:{id:string,status:string},item_id?:string,
-    input_item_id?:string,console_mcp_pending?:boolean,trace?:ResponseTrace,call_id?:string,name?:string,request_id?:string,status?:string,elapsed_ms?:number,delta?:string,text?:string,transcript?:string,audio?:string,sample_rate_hz?:number}) {
+    input_item_id?:string,console_mcp_pending?:boolean,trace?:ResponseTrace,error?:{code?:string},call_id?:string,name?:string,request_id?:string,status?:string,elapsed_ms?:number,delta?:string,text?:string,transcript?:string,audio?:string,sample_rate_hz?:number}) {
     const type=e.type
     if(typeof type==='string'&&!/\.delta$/.test(type)) this.events.event?.('接收',type)
     const id=e.response_id||e.response?.id||''
+    if(type==='error'&&e.error?.code==='capacity_exhausted') return this.stop('平台并发已满，请稍后重新连接。')
     if(type==='error'||(type==='response.done'&&e.response?.status==='failed'))
       return this.stop('实时服务处理失败，请重试。')
     if(type==='console.performance.response') {

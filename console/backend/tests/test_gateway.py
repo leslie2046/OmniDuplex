@@ -246,3 +246,31 @@ def test_application_defaults_relay_and_revocation(setup, gateway):
     with proxy.websocket_connect("/v1/realtime", headers=headers) as ws:
         ws.send_json({"type": "response.create"})
         assert_closed(ws)
+
+
+@pytest.mark.parametrize("gateway", ["cascade-local", "aura"], indirect=True)
+def test_capacity_rejects_browser_without_consuming_ticket(setup, gateway):
+    proxy, model = gateway
+    client = signin(setup, "owner")
+    assert client.patch("/api/admin/settings", json={"version":0,"site_name":"OmniDuplex",
+        "auto_approve":False,"max_sessions":1}).is_success
+    app = client.post("/api/me/apps",json={"name":"capacity","model":model}).json()
+    key = client.post("/api/me/apps/"+app["id"]+"/keys",json={"name":"sdk"}).json()
+    assert client.post("/v1/realtime/tickets",json={"app_id":app["id"]}).is_success
+    browser_headers = {"origin":setup.origin, "cookie":"; ".join(
+        f"{name}={value}" for name,value in client.cookies.items())}
+    sdk_headers = {"authorization":"Bearer "+key["secret"]}
+    with proxy.websocket_connect("/v1/realtime",headers=sdk_headers) as first:
+        verify_stream(first,model)
+        with proxy.websocket_connect("/v1/realtime",headers=browser_headers) as blocked:
+            assert blocked.receive_json()["error"]["code"] == "capacity_exhausted"
+            with pytest.raises(WebSocketDisconnect) as closed:
+                blocked.receive_text()
+            assert closed.value.code == 1013
+        assert client.get("/api/admin/settings").json()["active_sessions"] == 1
+        assert client.post("/api/me/apps/"+app["id"]+"/keys/"+key["key"]["id"]+"/revoke").is_success
+        assert_closed(first)
+    with proxy.websocket_connect("/v1/realtime",headers=browser_headers) as second:
+        verify_stream(second,model)
+        assert client.post("/auth/logout").is_success
+        assert_closed(second)

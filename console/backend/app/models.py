@@ -114,6 +114,7 @@ class RealtimeSession(Base):
     model: Mapped[str | None] = mapped_column(String(32))
     ready_at: Mapped[datetime | None]
     trace_enabled: Mapped[bool] = mapped_column(default=False, server_default='false')
+    lease_until: Mapped[datetime | None] = mapped_column(index=True)
 
 
 class RealtimeResponse(Base):
@@ -197,3 +198,5 @@ class PlatformSettings(Base):
     site_name: Mapped[str] = mapped_column(String(48))
     auto_approve: Mapped[bool]
     version: Mapped[int]
+    max_sessions: Mapped[int] = mapped_column(default=0, server_default='0')
+    retention_days: Mapped[int] = mapped_column(default=0, server_default='0')
