@@ -51,6 +51,32 @@ class ControlTests(unittest.TestCase):
             control.restart("omniduplex-stages","aura","asr",WORKER[:12],"2026-12-13T00:00:00Z",runner)
         self.assertEqual(sum(c[0]=="restart" for c in calls),1)
 
+    def test_no_fresh_event_never_reports_ready(self):
+        ticks=[0]
+        def runner(args,timeout=5):
+            if args[0]=="ps":
+                return HEAD+"\n"+WORKER
+            if args[0]=="inspect":
+                return "\n".join(map(json.dumps,[row(HEAD,"head"),row(WORKER,"asr",started="2026-12-14T00:01:00Z")]))
+            if args[0]=="logs":
+                return ""
+            if args[0]=="exec":
+                return json.dumps(dict(version=1,sampled_at=datetime.now(timezone.utc).timestamp(),warmup_pending=False,stages=[dict(stage_id=i,mode="coordinator",attached=1,routable=1) for i in range(4)]))
+            raise AssertionError(args)
+        result=control.verify_restart("omniduplex-stages","aura","asr",row(HEAD,"head"),row(WORKER,"asr"),runner,4,lambda:ticks[0],lambda seconds:ticks.__setitem__(0,ticks[0]+seconds))
+        self.assertEqual(result["state"],"unknown")
+        self.assertEqual(result["code"],"readiness_timeout")
+
+    def test_head_generation_change(self):
+        def runner(args,timeout=5):
+            if args[0]=="ps":
+                return HEAD+"\n"+WORKER
+            if args[0]=="inspect":
+                return "\n".join(map(json.dumps,[row(HEAD,"head",started="2026-12-14T00:02:00Z"),row(WORKER,"asr")]))
+            raise AssertionError(args)
+        result=control.verify_restart("omniduplex-stages","aura","asr",row(HEAD,"head"),row(WORKER,"asr"),runner,4,time.monotonic,time.sleep)
+        self.assertEqual(result["code"],"head_generation_changed")
+
     def test_idempotency_and_serialization(self):
         with tempfile.TemporaryDirectory() as tmp:
             release=threading.Event()
