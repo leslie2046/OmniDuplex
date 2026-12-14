@@ -3,6 +3,7 @@ import {useQuery,useQueryClient} from '@tanstack/react-query'
 import {Alert,Button,Dialog,Empty,Notice,Spin,Tag} from './ui'
 import {formatTime,request,type Session} from './client'
 import type {ApiBody,ApiResponse} from './api-contract'
+import {useMaintenance} from './service-maintenance'
 import type {Monitor} from './inference-runtime'
 
 const root='/api/admin/inference/stage-operations' as const
@@ -43,7 +44,9 @@ export default function StageOperations({monitor,session}:{monitor:Monitor;sessi
   const [error,setError]=useState('')
   const guard=useRef(false)
   const rows=(history.data??[]).filter(op=>op.monitor_id===monitor.id)
-  const blocked=history.isPending||history.isError||rows.some(follow)
+  const maintenance=useMaintenance(session)
+  const drained=!maintenance.isError&&maintenance.data?.find(r=>r.service===monitor.service)?.state==='gateway_drained'
+  const blocked=!drained||history.isPending||history.isError||rows.some(follow)
   const snap=monitor.snapshot
   const fresh=monitor.status==='ok'&&snap?.docker_status==='ok'&&Date.now()-Date.parse(snap.sampled_at)<=120000
   const candidates=fresh&&snap?snap.stages.flatMap(stage=>{
@@ -56,7 +59,7 @@ export default function StageOperations({monitor,session}:{monitor:Monitor;sessi
     setDraft({id:crypto.randomUUID().replaceAll('-',''),monitor_id:monitor.id,...target,confirm:true})
   }
   async function submit(){
-    if(!draft||guard.current)return
+    if(!draft||guard.current||!drained)return
     guard.current=true
     setBusy(true)
     setError('')
@@ -76,12 +79,13 @@ export default function StageOperations({monitor,session}:{monitor:Monitor;sessi
     <h3>Stage 远程运维</h3>
     <Notice>实验功能，仅供已断开会话的受控测试。重启可能中断会话；Head 和 LLM API 不支持此操作。可路由不代表实际推理成功。</Notice>
     {history.isPending?<Spin/>:history.isError?<Alert type="error" message="无法读取运维记录" action={<Button onClick={()=>history.refetch()}>重试</Button>}/>:<>
+      {!drained&&<Notice>请先进入服务维护并等待有效网关会话归零。</Notice>}
       <div className="tools">{candidates.map(target=><Button key={target.service} danger disabled={blocked||busy} onClick={()=>select(target)}>重启 {target.service}</Button>)}</div>
       {!candidates.length&&<Notice>当前没有符合重启条件的单副本 Stage。</Notice>}
       <h3>操作记录</h3>
       {rows.length?rows.map(op=><OperationItem key={op.id} op={op} session={session}/>):<Empty description="暂无运维操作"/>}
     </>}
-    <Dialog open={!!draft} danger title="确认重启 Stage" okText="确认重启" confirmLoading={busy} closable={!busy} keyboard={!busy}
+    <Dialog open={!!draft} danger title="确认重启 Stage" okText="确认重启" confirmLoading={busy} okButtonProps={{disabled:!drained}} closable={!busy} keyboard={!busy}
       cancelButtonProps={{disabled:busy}} onCancel={()=>{if(!busy)setDraft(null)}} onOk={()=>{void submit()}}>
       {draft&&<><dl><dt>实例</dt><dd>{monitor.id}</dd><dt>Stage</dt><dd>{draft.service}</dd><dt>容器</dt><dd><code>{draft.replica}</code></dd></dl>
       <Alert type="warning" message="请确认已经断开活动会话，并且没有其他维护操作。重启仅限目标容器，模型重新注册可能需要数分钟。"/>
