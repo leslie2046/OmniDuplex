@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, UniqueConstraint, func
+from sqlalchemy import BigInteger, CheckConstraint, Index, DateTime, ForeignKey, String, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -244,3 +244,32 @@ class LocalAdmin(Base):
     password_hash: Mapped[str] = mapped_column(String(256))
     attempts: Mapped[int] = mapped_column(default=0, server_default='0')
     window_started: Mapped[datetime | None]
+
+
+
+class InferenceAlertState(Base):
+    __tablename__ = "inference_alert_states"
+    issuer_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    alert_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    service: Mapped[str] = mapped_column(String(32))
+    subject: Mapped[str] = mapped_column(String(120))
+    rule: Mapped[str] = mapped_column(String(32))
+    severity: Mapped[str] = mapped_column(String(8))
+    active: Mapped[bool]
+    streak: Mapped[int]
+    last_observation: Mapped[datetime]
+    last_evaluation: Mapped[datetime]
+
+
+class InferenceAlertEvent(Base):
+    __tablename__ = "inference_alert_events"
+    __table_args__ = (Index("ix_inference_alert_events_issuer_time", "issuer_ref", "created_at"),)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    issuer_ref: Mapped[str] = mapped_column(String(64))
+    alert_key: Mapped[str] = mapped_column(String(64))
+    service: Mapped[str] = mapped_column(String(32))
+    subject: Mapped[str] = mapped_column(String(120))
+    rule: Mapped[str] = mapped_column(String(32))
+    severity: Mapped[str] = mapped_column(String(8))
+    transition: Mapped[str] = mapped_column(String(12))
+    created_at: Mapped[datetime]
