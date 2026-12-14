@@ -312,3 +312,8 @@ Console 服务列表和详情使用现有管理员只读接口的当前快照，
 ## 告警引擎健康心跳（待验证）
 
 迁移 0020 保存每身份域最后成功检测时间及本轮观测数量，心跳与告警状态、事件在同一个 PostgreSQL 事务提交。检测异常回滚、并行锁未取得或旧时间戳不更新心跳。管理员告警历史接口同时返回引擎状态：180 秒内成功为 running，超过为 stale，未检测或时间异常为 unknown。UI 明确提示历史告警可能过期；成功心跳只表示规则事务完成，不代表 GPU、Stage 或推理服务健康。无需新增环境变量。不提供 Console 自身完全离线时的外部通知。
+
+
+## Webhook 告警通知（待验证）
+
+迁移 0021 新增持久化 outbox，与告警触发/恢复事件在同一事务写入，每事件每渠道唯一；不补发历史。部署者通过 OD_ALERT_WEBHOOKS 配置最多 8 个 HTTPS 连接（endpoint、signing_secret 至少 32 字节、services 空数组表示所有服务、critical_only）。不提供客户端 URL 输入；连接及凭据不回传或写入数据库，部署者须限制网络出站访问并信任配置目标。独立 Worker 使用 PostgreSQL SKIP LOCKED 与 60 秒租约，网络调用不持有数据库事务；请求总超时 10 秒、不跟随重定向、不读取响应内容。发送失败最多 5 次（30/120/600/1800 秒退避），408/425/429/5xx 与传输异常重试，其余 HTTP 状态终止；超过 24 小时未发送或目标变更的任务失败，记录保留 30 天。每 Worker 至少间隔 5 秒，不保证多副本全局限流或严格消息顺序。JSON 包含 version、event_id（字符串）、service、subject、rule、severity、transition、created_at；X-OmniDuplex-Timestamp 为 Unix 秒，X-OmniDuplex-Signature 为 sha256=HMAC-SHA256(secret, timestamp + '.' + 原始请求体)，接收端应验证签名、时间窗口及 Idempotency-Key。网络成功但数据库确认失败可能重发，语义为至少一次尝试而非恰好一次送达。管理员只读发送历史与渠道名，不展示地址、密钥或响应正文。暂不提供第三方专用格式、SMTP、UI 渠道编辑或人工重发。无需启用告警引擎环境变量，不依赖 OTEL。
