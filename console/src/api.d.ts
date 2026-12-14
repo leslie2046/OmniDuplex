@@ -106,6 +106,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/inference/maintenance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inventory */
+        get: operations["inventory_api_admin_inference_maintenance_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/inference/maintenance/{service}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Change */
+        patch: operations["change_api_admin_inference_maintenance__service__patch"];
+        trace?: never;
+    };
     "/api/admin/inference/performance-history": {
         parameters: {
             query?: never;
@@ -1641,6 +1675,39 @@ export interface components {
              */
             service: "head" | "asr" | "judge" | "llm" | "llm-api" | "talker" | "code2wav";
         };
+        /** MaintenanceEdit */
+        MaintenanceEdit: {
+            /**
+             * Confirm
+             * @constant
+             */
+            confirm: true;
+            /** Paused */
+            paused: boolean;
+            /** Version */
+            version: number;
+        };
+        /** MaintenanceView */
+        MaintenanceView: {
+            /** Active Sessions */
+            active_sessions: number;
+            /** Paused */
+            paused: boolean;
+            /**
+             * Service
+             * @enum {string}
+             */
+            service: "cascade-local" | "cascade-api" | "aura";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "accepting" | "draining" | "gateway_drained";
+            /** Updated At */
+            updated_at: string | null;
+            /** Version */
+            version: number;
+        };
         /** McpCallPage */
         McpCallPage: {
             /** Items */
@@ -2575,6 +2642,61 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GpuHistory"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    inventory_api_admin_inference_maintenance_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceView"][];
+                };
+            };
+        };
+    };
+    change_api_admin_inference_maintenance__service__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                service: "cascade-local" | "cascade-api" | "aura";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaintenanceEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceView"];
                 };
             };
             /** @description Validation Error */
