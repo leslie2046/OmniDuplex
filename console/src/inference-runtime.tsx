@@ -82,6 +82,17 @@ function RuntimeMonitor({monitor}:{monitor:Monitor}){
         ]}/></div><div className="narrow">{snapshot.gpus.map(g=><article key={g.index}><b>GPU {g.index} · {g.name}</b><dl>
           <dt>显存占用</dt><dd>{val(g.memory_used_mib,'MiB')} / {val(g.memory_total_mib,'MiB')}</dd><dt>计算利用率</dt><dd>{val(g.utilization_percent,'%')}</dd><dt>温度</dt><dd>{val(g.temperature_c,'°C')}</dd><dt>功耗</dt><dd>{val(g.power_w,'W')}</dd>
         </dl></article>)}</div></>}
+      <h3>Stage 显存 · NVIDIA 计算进程</h3>
+      {snapshot.stage_memory && Date.now()-snapshot.stage_memory.sampled_at*1000<=60000?
+        <section aria-label="Stage 显存占用">
+          <small>进程采样：{formatTime(new Date(snapshot.stage_memory.sampled_at*1000).toISOString())}</small>
+          {snapshot.stage_memory.stages.length+snapshot.stage_memory.unattributed.length===0?<Empty description="未发现 NVIDIA 计算进程"/>:
+            [...snapshot.stage_memory.stages,...snapshot.stage_memory.unattributed.map(s=>({...s,service:'unattributed'}))].map(s=><article key={s.service+':'+s.gpu_index}>
+              <div className="title"><b>{s.service==='unattributed'?'未归属进程':stageLabel(s.service,monitor.profile)} · GPU {s.gpu_index}</b><Tag>{s.unknown_processes?'部分显存未知':'已观测'}</Tag></div>
+              <small>{s.processes} 个计算进程 · {s.unknown_processes===s.processes?'显存未知':val(s.known_memory_mib,'MiB')+(s.unknown_processes?'（已知部分）':'')} · 未知 {s.unknown_processes} 个</small>
+            </article>)}
+          <Notice>仅匹配 NVIDIA 计算进程与稳定容器 PID 归属；未归属包含其他进程及采样期间变化的进程。未列出的 Stage 不推断为零显存。驱动、图形进程、共享内存等可能使进程合计与主机显存不同。</Notice>
+        </section>:<Notice>Stage 显存未知（未启用采集、采集失败或数据过期）。</Notice>}
       <small>GPU 指标为该主机物理设备采样，包括其他进程；不是每个 Stage 独占的显存或算力。不跨主机累计同名 GPU。</small>
     </>}
     <Button aria-expanded={showHistory} onClick={()=>setShowHistory(v=>!v)}>{showHistory?'收起 GPU 历史趋势':'查看 GPU 历史趋势'}</Button>
