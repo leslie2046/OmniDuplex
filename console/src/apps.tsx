@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Select, Spin, Tag, Notice } from './ui'
+import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Select, Spin, Tag, Notice, Table, Pagination } from './ui'
 import { formatTime, queries, request, type Session } from './client'
 import type { components } from './api'
 import SessionLogs from './session-logs'
@@ -61,36 +61,51 @@ function KeyList({rows,app,busy,open}:{rows:Key[],app:App,busy:boolean,
   open:(op:'rotate'|'revoke',app:App,key:Key)=>void}){
   const [query,setQuery]=useState('')
   const [status,setStatus]=useState('')
+  const [page,setPage]=useState(1)
   const [selected,setSelected]=useState<string>()
   const trigger=useRef<HTMLElement|null>(null)
   const detail=rows.find(k=>k.id===selected)
   const term=query.trim().toLowerCase()
   const visible=rows.filter(k=>(!status||status===k.status)&&
     (k.name.toLowerCase().includes(term)||k.prefix.toLowerCase().includes(term)))
-  const lastUsed=(k:Key)=>k.last_used_at?formatTime(k.last_used_at):'暂无记录'
-  if(!rows.length)return <Empty description="尚未创建密钥"/>
+  const lastUsed=(k:Key)=>k.last_used_at?formatTime(k.last_used_at):'尚未使用'
+  const expiry=(k:Key)=>k.expires_at?formatTime(k.expires_at):'长期有效'
+  const pageSize=6
+  const currentPage=Math.min(page,Math.max(1,Math.ceil(visible.length/pageSize)))
+  const items=visible.slice((currentPage-1)*pageSize,currentPage*pageSize)
+  const reset=()=>{setQuery('');setStatus('');setPage(1)}
+  const badge=(k:Key)=><span className={'state '+(k.status==='active'?'active':k.status==='expired'?'pending':'')}>{states[k.status]}</span>
+  const name=(k:Key)=><Button type="link" className="keyName" onClick={e=>{trigger.current=e.currentTarget;setSelected(k.id)}}>{k.name}</Button>
+  const actions=(k:Key)=>k.status==='active'?<div className="tools keyActions">
+    <Button type="link" disabled={!app.enabled||busy} onClick={()=>open('rotate',app,k)}>轮换</Button>
+    <Button type="link" danger disabled={busy} onClick={()=>open('revoke',app,k)}>吊销</Button>
+  </div>:<span aria-label="无可用操作">—</span>
   return <>
-    <div className="filters">
-      <Input allowClear prefix={<Icon name="Search"/>} placeholder="搜索用途或密钥前缀"
-        aria-label="搜索用途或密钥前缀" value={query} onChange={e=>setQuery(e.target.value)}/>
-      <Select aria-label="密钥状态" value={status} onChange={setStatus}
+    <div className="filters directory-filters">
+      <Input allowClear prefix={<Icon name="Search"/>} placeholder="搜索名称或前缀"
+        aria-label="搜索用途或密钥前缀" value={query} onChange={e=>{setQuery(e.target.value);setPage(1)}}/>
+      <Select aria-label="密钥状态" value={status} onChange={value=>{setStatus(value);setPage(1)}}
         options={Object.entries({'':'全部状态',...states}).map(([value,label])=>({value,label}))}/>
-      {(query||status)&&<Button type="link" onClick={()=>{setQuery('');setStatus('')}}>重置</Button>}
+      {(query||status)&&<Button type="link" onClick={reset}>清除筛选</Button>}
     </div>
-    {!visible.length?<Empty description="没有匹配的密钥"/>:visible.map(k=>
-      <article key={k.id} className="keyRow">
-        <div><b>{k.name}</b><small><code>{k.prefix}…</code></small></div>
-        <div><span className={'state '+k.status}>{states[k.status]}</span>
-          <small>{k.revoked_at?'吊销于 '+formatTime(k.revoked_at):k.expires_at?'到期于 '+formatTime(k.expires_at):'长期有效'}</small>
-          <small>最近使用 {lastUsed(k)}</small></div>
-        <div className="tools">
-          <Button type="link" onClick={e=>{trigger.current=e.currentTarget;setSelected(k.id)}}>详情</Button>
-          {k.status==='active'&&<>
-            <Button disabled={!app.enabled||busy} onClick={()=>open('rotate',app,k)}>轮换</Button>
-            <Button danger disabled={busy} onClick={()=>open('revoke',app,k)}>吊销</Button></>}
-        </div>
-      </article>)}
-    <Drawer title="密钥详情" returnFocus={trigger} open={!!detail} onClose={()=>setSelected(undefined)}>
+    {!items.length?<Empty description={query||status?'没有匹配的密钥':'尚未创建密钥'}/>:<>
+      <div className="wide"><Table<Key> flat rowKey="id" dataSource={items} pagination={false} columns={[
+        {title:'用途',render:(_,k)=>name(k)},
+        {title:'密钥前缀',render:(_,k)=><code>{k.prefix}…</code>},
+        {title:'状态',render:(_,k)=>badge(k)},
+        {title:'到期日期',render:(_,k)=>expiry(k)},
+        {title:'最近使用',render:(_,k)=>lastUsed(k)},
+        {title:'操作',align:'right',render:(_,k)=>actions(k)}
+      ]}/></div>
+      <div className="narrow keyCards">{items.map(k=><article key={k.id}>
+        <div className="title">{name(k)}{badge(k)}</div>
+        <dl><dt>密钥前缀</dt><dd><code>{k.prefix}…</code></dd>
+          <dt>到期日期</dt><dd>{expiry(k)}</dd><dt>最近使用</dt><dd>{lastUsed(k)}</dd></dl>
+        <div className="title"><small>操作</small>{actions(k)}</div>
+      </article>)}</div>
+      <div className="title"><small>共 {visible.length} 条</small><Pagination simple current={currentPage} total={visible.length} pageSize={pageSize} hideOnSinglePage showSizeChanger={false} onChange={setPage}/></div>
+    </>}
+    <Drawer title="密钥权限与工具" returnFocus={trigger} open={!!detail} onClose={()=>setSelected(undefined)}>
       {detail&&<div className="appForm">
         <dl><dt>用途</dt><dd>{detail.name}</dd>
           <dt>密钥前缀</dt><dd><code>{detail.prefix}…</code></dd>
@@ -99,7 +114,7 @@ function KeyList({rows,app,busy,open}:{rows:Key[],app:App,busy:boolean,
           <dt>创建时间</dt><dd>{formatTime(detail.created_at)}</dd>
           <dt>到期时间</dt><dd>{detail.expires_at?formatTime(detail.expires_at):'无到期时间'}</dd>
           {detail.revoked_at&&<><dt>吊销时间</dt><dd>{formatTime(detail.revoked_at)}</dd></>}
-          <dt>最近使用</dt><dd>{lastUsed(detail)}</dd>
+          <dt>最近使用</dt><dd>{lastUsed(detail)}</dd><dt>权限范围</dt><dd>当前应用</dd><dt>云端工具</dt><dd>尚未接入</dd>
         </dl>
         <p>仅可调用所属应用，无控制台管理权限。最近使用按该密钥通过网关鉴权的最后一次 SDK 会话开始时间计算。</p>
       </div>}
@@ -234,9 +249,9 @@ export default function Apps({session}:{session:Session}){
       </section>
       {!current.enabled&&<Alert type="warning" message="应用已停用，无法创建或轮换密钥。已有密钥仍可吊销。"/>}
       {tab==='model'?<ModelConfiguration key={current.id+':'+current.version} app={current} session={session}/>:tab==='defaults'?<div className="appSplit"><section className="panel"><h2>会话默认值</h2><Notice>应用级会话默认值尚未接入。可以在 Playground 临时配置已支持的参数。</Notice>{canConnect&&current.enabled&&<Button href={'#playground/'+current.id}>前往 Playground</Button>}</section><section className="panel"><h2>参数优先级</h2><div className="appSteps">{['客户端会话参数','应用默认值（待接入）','推理服务默认值'].map((v,i)=><div key={v}>{'0'+(i+1)}　{v}</div>)}</div><Notice>服务端限制始终生效。</Notice></section></div>:tab==='tools'?<section className="panel"><h2>工具能力</h2><Notice>应用级 MCP 工具授权尚未接入，暂不能在此配置。</Notice></section>:showLogs?<SessionLogs key={id} appId={id} userId={session.user.id}/>:showKeys?<section className="panel">
-        <div className="title"><h2>API 密钥</h2>
-          <Button type="primary" disabled={!current.enabled||busy} onClick={()=>open('issue',current)}>创建密钥</Button></div>
-        <p>密钥只属于当前应用，原文仅在生成后显示一次。请保存在服务端，勿写入浏览器代码。</p>
+        <div className="title"><h2>应用密钥</h2>
+          <Button type="primary" icon={<Icon name="Plus"/>} disabled={!current.enabled||busy} onClick={()=>open('issue',current)}>创建密钥</Button></div>
+        <Notice>仅能调用当前应用。原文只在创建时展示一次，列表只显示前缀。请保存在服务端，勿写入浏览器代码。</Notice>
         {!canConnect&&<Alert type="warning" message="实时网关暂未开放此推理模式。"/>}
         {keys.isPending?<Spin/>:keys.error?<Alert type="error" message="读取密钥失败" action={<Button onClick={()=>keys.refetch()}>重试</Button>}/>:
           <KeyList key={id} rows={keys.data} app={current} busy={busy} open={open}/>}
