@@ -89,6 +89,7 @@ services:
       OMNI_SERVER_MCP_SERVERS: "${OMNI_SERVER_MCP_SERVERS:-{}}"
       OMNI_MCP_JUHE_TOKEN: "${OMNI_MCP_JUHE_TOKEN:-}"
       OMNI_AUDIO_IDLE_TIMEOUT_S: "${OMNI_AUDIO_IDLE_TIMEOUT_S:-60}"
+      OMNI_STAGE_READINESS_ENABLED: "1"
       OMNI_PORT: "${OMNI_PORT:-8090}"
     healthcheck:
       test: ["CMD", "python", "-c", "import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:'+os.environ['OMNI_PORT']+'/health',timeout=10)"]

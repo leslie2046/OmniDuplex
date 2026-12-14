@@ -272,3 +272,8 @@ Console API 在 lifespan 启动后台采集，每约 60 秒读取已有 OD_INFER
 默认启用（只有配置采集器才有采样）；可在 .env.console 设置 OD_GPU_HISTORY_ENABLED=false 并重建 API 容器，关闭新采集、保留已有历史到七天自然过期。清理仍运行。未配置、采集不可用、旧脚本、无有效观测均不会产生虚假数据。历史查询不访问采集器。
 
 管理员可在推理服务详情的每个监控实例展开 GPU 历史趋势，即使该实例当前不可达仍可读取 PostgreSQL。支持最近 1/6/24 小时（分钟原始快照）及 7 天（每五分钟最后一条真实样本，不是均值/峰值）；返回设备选项、四类指标、实际采样时间与最新值/样本范围。查询接口 GET /api/admin/inference/gpu-history?monitor_id=host-a&hours=6&device_ref=...，仅当前身份域管理员及部署中已配置的监控实例，选项优先显示范围内最近存储的 GPU 快照，并补充近期历史设备（最多查询 128 个不同设备引用）；同名同 index 设备显示引用前缀，显式选择更早的设备仍可查询其历史。图表横轴显示浏览器本地时间；没有配置的实例不对外暴露旧数据。图表不跨缺失采样桶或 N/A 连线。即时监控与历史值明确区分。这里是主机级物理 GPU 数据，不代表单 Stage 显存归属或模型就绪状态。实际 L20/A100/H100 与长时间负载/容量需部署验证。
+
+
+## Native Stage 就绪观测第一阶段（待验证）
+
+在固定上游版本的 Native Head API Server 增加内部只读 GET /internal/omniduplex/stage-readiness，分阶段部署启用 OMNI_STAGE_READINESS_ENABLED=1。仅允许直接 loopback 客户端，禁止通过公网反代暴露该路径；不读取日志、不发推理请求、不返回地址、模型凭据、请求 ID 或用户数据。每 Stage 返回已附着客户端数与当前路由候选数，分布式候选须满足上游 UP+attached、未标记不可用、心跳不超过 35 秒；本地 API LLM 仅表示适配器可路由，不证明远端模型可用。warmup_pending 表示启动预热屏障尚未释放，不代表释放后通过实际推理验证。状态为瞬时观测，非容量或全链路 SLA 保证。需重新构建 Native 镜像并协调升级 Head/Stage；旧镜像没有接口。当前仅 Native 接口及 CPU 测试，采集器、Console 页面接入和真实 GPU 多副本恢复验证仍待后续。无需 OTEL 或数据库迁移。
