@@ -32,6 +32,7 @@ export async function request<T>(url: string, csrf?: string, change?: object, me
       operation_stale:'任务状态已变化，请刷新后重新核查。',
       operation_not_recoverable:'当前任务状态不允许人工解除。',
       instance_route_unconfigured:'实例未绑定专属网关端点，请检查服务器配置。',
+      no_healthy_instance:'暂时没有健康的推理实例，请稍后重试。',
       maintenance_required:'请先进入服务维护。',
       maintenance_draining:'仍有有效网关会话，请等待排空。',
       maintenance_stale:'维护状态已变更，请关闭弹窗并刷新。',

@@ -23,6 +23,7 @@ from .platform import effective, platform_router
 from .lifecycle import maintain
 from .local_admin import initialize, local_router
 from .gateway import gateway_router
+from .gateway_routing import maintain_route_health
 from .inference import inference_router
 from .inference_alerts import alerts_router, maintain_alerts
 from .alert_webhooks import webhook_router, maintain_webhooks
@@ -97,7 +98,8 @@ def create_app(settings: Settings | None = None, *, transport=None):
         tasks = [asyncio.create_task(maintain(engine, cfg)),
                  asyncio.create_task(maintain_gpu_history(engine, cfg)),
                  asyncio.create_task(maintain_alerts(engine, cfg)),
-                 asyncio.create_task(maintain_webhooks(engine, cfg))]
+                 asyncio.create_task(maintain_webhooks(engine, cfg)),
+                 asyncio.create_task(maintain_route_health(engine, cfg))]
         try:
             yield
         finally:

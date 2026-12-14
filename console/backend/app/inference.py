@@ -157,7 +157,7 @@ def inference_router(cfg: Settings, database, admin):
         for model in SERVICES:
             observed = dict(active_sessions=active.get(model, 0), **metrics.get(model, {}))
             supported = model in NATIVE_MODELS
-            upstream = cfg.upstream_for(model) if supported else None
+            targets = cfg.upstreams_for(model) if supported else ()
             if model == 'cascade-api':
                 targets = sorted({route.upstream for route in cfg.cascade_api_routes.values()})
                 # More than one deployment: do not imply health of all from a single probe.
@@ -166,11 +166,11 @@ def inference_router(cfg: Settings, database, admin):
                     native_model=NATIVE_MODELS[model], health=health,
                     bound_apps=bindings.get(model, (0, 0))[0], enabled_apps=bindings.get(model, (0, 0))[1], **observed))
                 continue
-            health = probe_health(upstream) if upstream else (
-                "unconfigured" if supported else "unsupported")
+            health = probe_health(targets[0]) if len(targets)==1 else (
+                "unknown" if targets else "unconfigured" if supported else "unsupported")
             total, enabled = bindings.get(model, (0, 0))
             result.append(InferenceService(
-                id=model, configured=bool(upstream), gateway_supported=supported,
+                id=model, configured=bool(targets), gateway_supported=supported,
                 native_model=NATIVE_MODELS.get(model), health=health,
                 bound_apps=total, enabled_apps=enabled, **observed))
         return InferenceInventory(sampled_at=now(), services=result)

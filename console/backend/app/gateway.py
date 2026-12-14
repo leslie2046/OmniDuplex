@@ -24,13 +24,18 @@ from .performance import PLAYBACK_EVENT, TraceWriter
 from .realtime import consume_ticket
 from .session_defaults import SessionPolicy
 from .service_maintenance import paused
-from .route_identity import route_ref, route_paused
+from .route_identity import route_ref
+from .gateway_routing import choose
 
 CHECK_INTERVAL = 1.0
 AUTH_TIMEOUT = 5.0
 
 
 class ServiceUnderMaintenance(Exception):
+    pass
+
+
+class NoHealthyInstance(Exception):
     pass
 
 
@@ -95,12 +100,19 @@ def authorize(engine, cfg, socket):
                 return None
             sid = digest(socket.cookies[cfg.cookie("session")])
         binding = resolve(db, cfg, app) if app.model == 'cascade-api' else None
-        upstream = binding.upstream if binding else cfg.upstream_for(app.model)
-        if not upstream or (models and models[0] != app.model):
-            db.rollback()  # Leave a browser ticket available for the correct model.
+        if (models and models[0] != app.model) or (app.model=="cascade-api" and binding is None):
+            db.rollback()
             return None
-        if paused(db,cfg,app.model) or route_paused(db,cfg,upstream):
-            raise ServiceUnderMaintenance()  # Roll back ticket consumption.
+        if paused(db,cfg,app.model):
+            raise ServiceUnderMaintenance()
+        upstream,error=choose(db,cfg,app.model,binding)
+        if error=="service_maintenance":
+            raise ServiceUnderMaintenance()
+        if error=="no_healthy_instance":
+            raise NoHealthyInstance()
+        if not upstream:
+            db.rollback()
+            return None
         deadline = reserve(db, cfg)
         if deadline is None:
             raise CapacityExhausted()  # Roll back ticket consumption; no upstream connected.
@@ -235,6 +247,11 @@ def gateway_router(cfg: Settings, engine: Engine):
             await socket.accept()
             await socket.send_json({"type":"error","error":{"code":"service_maintenance","message":"Inference service is under maintenance"}})
             await socket.close(code=1013,reason="service_maintenance")
+            return
+        except NoHealthyInstance:
+            await socket.accept()
+            await socket.send_json({'type':'error','error':{'code':'no_healthy_instance','message':'No healthy inference instance available'}})
+            await socket.close(code=1013,reason='no_healthy_instance')
             return
         except CapacityExhausted:
             await socket.accept()

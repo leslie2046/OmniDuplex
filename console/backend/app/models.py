@@ -354,3 +354,12 @@ class ServiceMaintenance(Base):
     paused: Mapped[bool]
     version: Mapped[int]
     updated_at: Mapped[datetime]
+
+
+class GatewayRouteHealth(Base):
+    __tablename__ = "gateway_route_health"
+    issuer_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    route_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    healthy: Mapped[bool]
+    sampled_at: Mapped[datetime]
+    healthy_since: Mapped[datetime | None]
