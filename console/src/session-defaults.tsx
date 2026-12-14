@@ -15,7 +15,7 @@ type Spec={key:NumericKey;label:string;min:number;max:number;step:number}
 const numeric:Spec[]=[
   {key:'temperature',label:'Temperature',min:0,max:2,step:.1},
   {key:'max_tokens',label:'最大输出 Token',min:1,max:32768,step:1},
-  {key:'top_p',label:'Top P',min:.01,max:1,step:.01},
+  {key:'top_p',label:'Top P',min:0,max:1,step:.01},
   {key:'top_k',label:'Top K',min:-1,max:100000,step:1},
   {key:'min_p',label:'Min P',min:0,max:1,step:.01},
   {key:'presence_penalty',label:'Presence Penalty',min:-2,max:2,step:.1},
@@ -61,7 +61,7 @@ function DefaultsEditor({value,session,appId,saved,setSaved,reload}:{value:Defau
       const raw=draft[spec.key]
       if(!raw.trim())continue
       const n=Number(raw)
-      if(!Number.isFinite(n)||n<spec.min||n>spec.max||(spec.step===1&&!Number.isInteger(n))||(spec.key==='top_k'&&n===0)){
+      if(!Number.isFinite(n)||n<spec.min||n>spec.max||(spec.step===1&&!Number.isInteger(n))||(['top_p','top_k'].includes(spec.key)&&n===0)){
         setError(spec.label+' 超出允许范围');return
       }
       data[spec.key]=n
@@ -76,7 +76,7 @@ function DefaultsEditor({value,session,appId,saved,setSaved,reload}:{value:Defau
     finally{setBusy(false)}
   }
   const field=(spec:Spec)=><label key={spec.key}>{spec.label}<Input type="number" aria-label={spec.label} placeholder="使用服务默认值"
-    value={draft[spec.key]} min={spec.min} max={spec.max} step={spec.step} disabled={busy} onChange={e=>change(spec.key,e.target.value)}/></label>
+    value={draft[spec.key]} min={spec.min} max={spec.max} step={spec.step===1?1:'any'} disabled={busy} onChange={e=>change(spec.key,e.target.value)}/></label>
   return <div className="appSplit"><section className="panel"><h2>会话默认值</h2>
     <form className="appForm" onSubmit={e=>{e.preventDefault();void save()}}>
       <label>系统提示词<Input.TextArea rows={5} maxLength={8000} value={draft.instructions} disabled={busy}
