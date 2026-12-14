@@ -156,3 +156,66 @@ def verify_restart(project, profile, service, head, target, runner, wait_seconds
             pass
         sleep(2)
     return {"state":"unknown","code":"readiness_timeout","readiness_verified":False}
+
+
+# No follow, no arbitrary flags, no shell, no environment inspection.
+# Logs may contain user data or secrets. Suppress entire matching lines rather
+# than promising comprehensive redaction. Only trusted admins may read them.
+LOG_BYTES = 32768
+SENSITIVE = re.compile(r"(?i)(authorization|bearer\\s|api[_-]?key|password|passwd|secret|token|credential|cookie|https?://|wss?://|transcript|prompt|conversation|session[._ ]update|tool[._ ]call|input[._ ]audio|output[._ ]audio)")
+ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+
+
+def read_log_bytes(cid, lines):
+    import selectors
+    # Bound memory before decoding. A single Docker log line can be huge.
+    with subprocess.Popen([*DOCKER,"logs","--timestamps","--tail",str(lines),cid],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
+        data=bytearray()
+        deadline=time.monotonic()+4
+        try:
+            with selectors.DefaultSelector() as sel:
+                sel.register(proc.stdout,selectors.EVENT_READ)
+                while len(data)<=LOG_BYTES:
+                    remaining=deadline-time.monotonic()
+                    if remaining<=0 or not sel.select(remaining):
+                        raise Rejected("logs_unavailable")
+                    chunk=__import__("os").read(proc.stdout.fileno(),min(4096,LOG_BYTES+1-len(data)))
+                    if not chunk:
+                        break
+                    data.extend(chunk)
+            truncated=len(data)>LOG_BYTES
+            if truncated:
+                proc.kill()
+                proc.wait(timeout=1)
+                # Do not expose an incomplete line that bypasses redaction.
+                data=data[:LOG_BYTES].rsplit(b"\n",1)[0] if b"\n" in data[:LOG_BYTES] else b""
+            elif proc.wait(timeout=max(.1,deadline-time.monotonic()))!=0:
+                raise Rejected("logs_unavailable")
+            return data.decode("utf-8",errors="replace"),truncated
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+
+
+def log_preview(project,profile,service,replica,lines=100,runner=run,reader=read_log_bytes):
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}",project):
+        raise Rejected("invalid_project")
+    if service not in ("head",*STAGES.get(profile,())):
+        raise Rejected("unsupported_stage")
+    if not re.fullmatch(r"[0-9a-f]{12}",replica) or type(lines) is not int or lines not in (50,100,200):
+        raise Rejected("invalid_target")
+    rows=inventory(project,profile,runner)
+    matches=[r for r in rows if r["service"]==service and r["id"].startswith(replica) and r["external"]!="1"]
+    if len(matches)!=1:
+        raise Rejected("stale_target")
+    raw,truncated=reader(matches[0]["id"],lines)
+    cleaned=[]
+    for line in raw.splitlines():
+        line=ANSI.sub("",line)
+        line="".join(ch for ch in line if ch.isprintable() or ch=="\t")
+        cleaned.append("[redacted sensitive line]" if SENSITIVE.search(line) else line[:2048])
+        truncated=truncated or len(line)>2048
+    return {"version":1,"service":service,"replica":replica,"lines":cleaned[-lines:],
+            "truncated":truncated,"sampled_at":datetime.now(timezone.utc).isoformat()}

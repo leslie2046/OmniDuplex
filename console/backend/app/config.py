@@ -87,6 +87,7 @@ class StageControlConnection(BaseModel):
     endpoint: str = Field(max_length=1024)
     token: SecretStr
     allow_http: bool = False
+    allow_logs: bool = False
 
     @model_validator(mode="after")
     def validate_control(self):

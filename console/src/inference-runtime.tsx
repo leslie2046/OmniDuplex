@@ -3,6 +3,7 @@ import { Alert, Button, Empty, Spin, Table, Tag, Notice } from './ui'
 import GpuHistory from './gpu-history'
 import { formatTime, type Session } from './client'
 import StageOperations,{useStageTargets} from './stage-operations'
+import {StageLogButton,useStageLogTargets} from './stage-logs'
 
 import type { ApiResponse } from './api-contract'
 
@@ -34,13 +35,14 @@ function stageLabel(name:string,profile:string){
   return name==='llm'&&profile==='aura'?'AURA':stageNames[name]||name
 }
 
-function RuntimeMonitor({monitor,session,controlEnabled}:{monitor:Monitor;session:Session;controlEnabled:boolean}){
+function RuntimeMonitor({monitor,session,controlEnabled,logsEnabled}:{monitor:Monitor;session:Session;controlEnabled:boolean;logsEnabled:boolean}){
   const [showHistory,setShowHistory]=useState(false)
   const snapshot=fresh(monitor)
   const status=monitor.status==='ok'&&!snapshot?'stale':monitor.status
   const rows=(snapshot?.stages||[]).flatMap(s=>s.replicas.length?s.replicas.map(r=>({key:s.service+':'+r.id,stage:s.service,replica:r as Replica|undefined})):
     [{key:s.service,stage:s.service,replica:undefined}])
   type Row=typeof rows[number]
+  const logButton=(r:Row)=>logsEnabled&&r.replica?<StageLogButton target={{monitor_id:monitor.id,service:r.stage,replica:r.replica.id}} label={stageLabel(r.stage,monitor.profile)} session={session}/>:null
   return <section className="panel">
     <div className="title"><div><h2>{monitor.id}</h2><small>{monitor.profile}</small></div><Tag>{statusNames[status]}</Tag></div>
     {!snapshot?<Alert type="warning" message={statusNames[status]} description="不使用旧数据推断当前容器或 GPU 状态。"/>:<>
@@ -53,11 +55,12 @@ function RuntimeMonitor({monitor,session,controlEnabled}:{monitor:Monitor;sessio
           {title:'运行状态',render:(_,r)=>stateBadge(r.replica)},
           {title:'健康检查',render:(_,r)=>r.replica?healthLabel(r.replica):'—'},
           {title:'重启次数',render:(_,r)=>r.replica?.restarts??'—'},
-          {title:'启动时间',render:(_,r)=>formatTime(r.replica?.started_at??null)}
+          {title:'启动时间',render:(_,r)=>formatTime(r.replica?.started_at??null)},
+          ...(logsEnabled?[{title:'日志',render:(_:unknown,r:Row)=>logButton(r)}]:[])
         ]}/></div>
         <div className="narrow">{rows.map(r=><article key={r.key}><div className="title"><b>{stageLabel(r.stage,monitor.profile)}</b>{stateBadge(r.replica)}</div><dl>
           <dt>容器</dt><dd>{r.replica?.id||'—'}</dd><dt>健康检查</dt><dd>{r.replica?healthLabel(r.replica):'—'}</dd><dt>重启次数</dt><dd>{r.replica?.restarts??'—'}</dd><dt>启动时间</dt><dd>{formatTime(r.replica?.started_at??null)}</dd>
-        </dl></article>)}</div>
+        </dl>{logButton(r)}</article>)}</div>
         <Notice>容器运行状态来自 Docker；没有独立健康检查的 Stage 不等同于模型已加载或已注册到 Head。重启次数仅为当前容器计数。</Notice>
       </>}
       <h3>Native Stage 就绪状态</h3>
@@ -104,7 +107,8 @@ function RuntimeMonitor({monitor,session,controlEnabled}:{monitor:Monitor;sessio
 
 export default function RuntimeDetails({monitors,pending,error,refresh,session}:{monitors:Monitor[];pending:boolean;error:boolean;refresh:()=>void;session:Session}){
   const controls=useStageTargets(session)
+  const logs=useStageLogTargets(session)
   return <><section className="panel"><div className="title"><h2>实际运行监控</h2><Button aria-label="刷新监控" aria-busy={pending} disabled={pending} loading={pending} onClick={refresh}>刷新监控</Button></div>
     {error?<Alert type="error" message="运行监控读取失败"/>:pending&&!monitors.length?<Spin/>:!monitors.length?<Notice>尚未配置此推理服务的主机采集器（OD_INFERENCE_MONITORS）。健康探测仍可使用，实际 Stage 和 GPU 状态未知。</Notice>:<small>共配置 {monitors.length} 个采集器，每 30 秒刷新；采样超过 120 秒时隐藏过期指标。</small>}
-  </section>{!error&&monitors.map(m=><RuntimeMonitor key={m.id} monitor={m} session={session} controlEnabled={!controls.isError&&!!controls.data?.includes(m.id)}/>)}</>
+  </section>{!error&&monitors.map(m=><RuntimeMonitor key={m.id} monitor={m} session={session} controlEnabled={!controls.isError&&!!controls.data?.includes(m.id)} logsEnabled={!logs.isError&&!!logs.data?.includes(m.id)}/>)}</>
 }

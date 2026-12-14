@@ -157,6 +157,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/inference/stage-logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Logs */
+        post: operations["logs_api_admin_inference_stage_logs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/inference/stage-logs/targets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Targets */
+        get: operations["targets_api_admin_inference_stage_logs_targets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/inference/stage-operations": {
         parameters: {
             query?: never;
@@ -1565,6 +1599,48 @@ export interface components {
             /** Native Requests Truncated */
             native_requests_truncated: boolean;
         };
+        /** LogPreview */
+        LogPreview: {
+            /** Lines */
+            lines: string[];
+            /** Replica */
+            replica: string;
+            /**
+             * Sampled At
+             * Format: date-time
+             */
+            sampled_at: string;
+            /**
+             * Service
+             * @enum {string}
+             */
+            service: "head" | "asr" | "judge" | "llm" | "llm-api" | "talker" | "code2wav";
+            /** Truncated */
+            truncated: boolean;
+            /**
+             * Version
+             * @constant
+             */
+            version: 1;
+        };
+        /** LogRequest */
+        LogRequest: {
+            /**
+             * Lines
+             * @default 100
+             * @enum {integer}
+             */
+            lines: 50 | 100 | 200;
+            /** Monitor Id */
+            monitor_id: string;
+            /** Replica */
+            replica: string;
+            /**
+             * Service
+             * @enum {string}
+             */
+            service: "head" | "asr" | "judge" | "llm" | "llm-api" | "talker" | "code2wav";
+        };
         /** McpCallPage */
         McpCallPage: {
             /** Items */
@@ -2580,6 +2656,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InferenceInventory"];
+                };
+            };
+        };
+    };
+    logs_api_admin_inference_stage_logs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LogRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogPreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    targets_api_admin_inference_stage_logs_targets_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": string[];
                 };
             };
         };

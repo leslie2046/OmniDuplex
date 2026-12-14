@@ -45,6 +45,28 @@ class ControlTests(unittest.TestCase):
                 with agent.maintenance_lock(link):
                     self.fail("Symlink must fail closed")
 
+    def test_log_preview_fixed_target_and_redaction(self):
+        calls=[]
+        def runner(args,timeout=5):
+            if args[0]=="ps":
+                return HEAD+"\n"+WORKER
+            if args[0]=="inspect":
+                return "\n".join(map(json.dumps,[row(HEAD,"head"),row(WORKER,"asr",running=False)]))
+            raise AssertionError(args)
+        def reader(cid,lines):
+            calls.append((cid,lines))
+            return "startup complete\nAuthorization: Bearer private\ntranscript: private speech\n"+("x"*3000),False
+        result=control.log_preview("omniduplex-stages","aura","asr",WORKER[:12],50,runner,reader)
+        self.assertEqual(calls,[(WORKER,50)])
+        self.assertEqual(result["lines"][:3],["startup complete","[redacted sensitive line]","[redacted sensitive line]"])
+        self.assertTrue(result["truncated"])
+        self.assertEqual(len(result["lines"][-1]),2048)
+        for service,replica,lines in (("webui",WORKER[:12],50),("head",WORKER[:12],50),
+                                     ("asr",WORKER[:12],10000),("asr","--follow",50)):
+            with self.assertRaises(control.Rejected):
+                control.log_preview("omniduplex-stages","aura",service,replica,lines,runner,reader)
+        self.assertEqual(len(calls),1)
+
     def test_exact_target_only(self):
         calls=[]
         restarted=False

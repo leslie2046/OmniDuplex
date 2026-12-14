@@ -14,6 +14,7 @@ import re
 import secrets
 import sqlite3
 import stat
+import subprocess
 import threading
 from contextlib import contextmanager
 
@@ -185,6 +186,14 @@ def handler(journal, credential):
                 return
             if self.path == "/v1/control/health":
                 self.reply(200, {"version":1,"profile":journal.profile})
+                return
+            logs = re.fullmatch(r"/v1/control/logs/([a-z0-9-]{1,16})/([0-9a-f]{12})/(50|100|200)", self.path)
+            if logs:
+                try:
+                    result=control.log_preview(journal.project,journal.profile,logs[1],logs[2],int(logs[3]))
+                    self.reply(200,result)
+                except (control.Rejected,OSError,subprocess.SubprocessError,ValueError,TypeError,KeyError):
+                    self.reply(409,{"code":"logs_unavailable"})
                 return
             match = re.fullmatch(r"/v1/control/operations/([0-9a-f]{32})", self.path)
             result = journal.get(match[1]) if match else None

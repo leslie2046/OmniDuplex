@@ -296,3 +296,21 @@ sh scripts/stage-control.sh token
 #### Console Stage 运维 API（待验证）
 
 可选配置 OD_STAGE_CONTROLS='{"host-a":{"endpoint":"https://control.internal/v1/control","token":"<independent-control-token>"}}'，键必须对应 OD_INFERENCE_MONITORS 中同一推理实例，凭据不得相同。默认未配置，不开放目标；仅受信任加密私网可明确设置 allow_http=true。重建 Console API 使配置生效；数据库迁移 0023。仅管理员可读取/提交，写入受 CSRF 保护。POST /api/admin/inference/stage-operations 接收操作 ID、monitor_id、service、replica、started_at、confirm；先重新检查监控快照与目标代际，持久化提交意图和审计，再发送固定 Agent 请求。相同 ID 不自动重发；同一目标有提交中或运行中任务则拒绝新任务。GET 同路径返回最近100条；GET /targets 返回可运维监控 ID；GET /{id} 查询并保存远端状态，失败时保留已知 running 或标记 unknown。已知终态不重新查询，目标配置变更不向新端点查询旧任务。操作与状态变更记录写入 PostgreSQL 审计，凭据与端点不出现在 API 返回。没有自动恢复/重试或会话排空，尚未接入前端；实际 GPU 验证之前仅供受控测试。
+
+
+#### Stage 日志预览 Agent 协议（待验证）
+
+独立 Control Agent 增加 GET /v1/control/logs/{service}/{replica}/{lines}，独立 Bearer 认证。允许当前 profile 的 Head 和模型 Stage（包括 LLM API），仅接受12位容器 ID 前缀、50/100/200 行三个固定档位，重新检查 Compose project、profile、service 及完整容器身份，支持已退出容器。不接受任意命令、follow 或自定义 Docker flags。Docker 日志读取限制约4秒、32KiB原始输出，单行最多2048字符，超限明确 truncated；匹配常见凭据、URL、对话、工具调用等关键词的整行抑制，清除 ANSI 控制字符。此为尽力脱敏，无法保证日志不含隐私、患者信息或未识别凭据；仅可信运维者在受控私网访问，生产日志源本身必须禁止记录敏感内容。日志不写入 Agent SQLite 或 Console PostgreSQL；不提供下载、流式追踪及历史归档。Console 管理员代理、查询审计和界面下一阶段接入。升级 Agent 镜像无需重启模型。
+
+
+#### Console Stage 日志预览（待验证）
+
+在现有 OD_STAGE_CONTROLS 的相应实例中显式设置 "allow_logs":true，默认关闭；沿用独立 Control Token 和匹配的 OD_INFERENCE_MONITORS。示例（使用实际私网地址和真实独立凭据替换占位符）：
+
+```dotenv
+OD_STAGE_CONTROLS='{"host-a":{"endpoint":"https://control.internal/v1/control","token":"<independent-control-token>","allow_logs":true}}'
+```
+
+先升级独立 Agent 再重建 Console API/Web；不需要重启模型，不新增数据库迁移。管理员通过 GET /api/admin/inference/stage-logs/targets 获得启用的实例 ID；POST /api/admin/inference/stage-logs 使用 CSRF 保护，提交 monitor_id、service、replica、lines（50/100/200）。Console 重新检查当前监控清单，使用固定部署端点和 Bearer 代理请求，不跟随重定向、不使用环境代理，限制响应字节数并验证目标身份、时间、行数和格式。每次获准的读取尝试先写 PostgreSQL 审计 inference.stage_logs.request，随后记录观察结果 inference.stage_logs.observe；关联请求 ID，不保存日志正文、凭据、URL 或上游错误原文。关闭浏览器弹窗清除内存中的显示内容并取消未完成请求；服务端已发出的读取可能继续完成。仅手动读取/刷新，不自动轮询，不下载归档，不通过 React Query 缓存日志正文。
+
+管理员在推理服务详情的 Head 与 Stage 容器列表中逐容器查看日志（移动端在相应卡片）。未启用实例不显示入口；无容器或快照过期时不允许读取。截断、空内容、读取失败均有明确反馈。日志仅供可信管理员受控诊断，关键词过滤不能保证彻底脱敏；真实部署应在日志源禁止记录敏感数据。允许同一容器的历史日志（不限定当前启动代际），不是实时流。Agent 接口、Console 后端权限/审计/边界校验及桌面、窄屏交互均增加回归用例，实际 Docker/GPU 与完整视觉验收待验证。
