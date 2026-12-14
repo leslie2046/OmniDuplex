@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from .access import digest
 from .models import Audit, RealtimeSession, ServiceMaintenance, StageOperation, User
 from .protocol import NATIVE_MODELS
+from .route_identity import route_ref, monitor_leases, unknown_leases
 
 ROOT = "/api/admin/inference/maintenance"
 Service = Literal["cascade-local","cascade-api","aura"]
@@ -98,4 +99,46 @@ def maintenance_router(cfg,database,admin):
             db.commit()
         return view(db,cfg,service)
 
+    @api.get(ROOT+"/instances/list")
+    def instances(actor: User=Depends(admin),db: Session=Depends(database)) -> list[dict]:
+        return [instance_view(db,cfg,name,monitor) for name,monitor in sorted(cfg.inference_monitors.items())
+                if monitor.gateway_upstream is not None]
+
+    @api.patch(ROOT+"/instances/{monitor_id}")
+    def change_instance(monitor_id: str,value: MaintenanceEdit,actor: User=Depends(admin),
+                        db: Session=Depends(database)) -> dict:
+        monitor=cfg.inference_monitors.get(monitor_id)
+        if not monitor or monitor.gateway_upstream is None:
+            raise HTTPException(404,"instance_route_unconfigured")
+        key=(digest(cfg.oidc_issuer),"r:"+route_ref(monitor.gateway_upstream))
+        row=db.get(ServiceMaintenance,key)
+        version=row.version if row else 0
+        if version!=value.version:
+            raise HTTPException(409,"maintenance_stale")
+        if not value.paused and unresolved_operations(db,cfg,monitor.service):
+            raise HTTPException(409,"maintenance_operation_unresolved")
+        if bool(row and row.paused)!=value.paused:
+            if row is None:
+                row=ServiceMaintenance(issuer_ref=key[0],service=key[1],version=0)
+                db.add(row)
+            row.paused=value.paused
+            row.version=version+1
+            row.updated_at=datetime.now(timezone.utc)
+            db.add(Audit(actor_id=actor.id,user_id=actor.id,
+                action="inference.instance.pause" if value.paused else "inference.instance.resume",
+                after="monitor="+monitor_id,request_id=secrets.token_hex(16)))
+            db.commit()
+        return instance_view(db,cfg,monitor_id,monitor)
+
     return api
+
+
+def instance_view(db,cfg,name,monitor):
+    row=db.get(ServiceMaintenance,(digest(cfg.oidc_issuer),"r:"+route_ref(monitor.gateway_upstream)))
+    count=monitor_leases(db,cfg,monitor)
+    unknown=unknown_leases(db,cfg,monitor.service)
+    is_paused=bool(row and row.paused)
+    return dict(monitor_id=name,service=monitor.service,paused=is_paused,version=row.version if row else 0,
+                active_sessions=count,unknown_sessions=unknown,service_paused=paused(db,cfg,monitor.service),
+                state=("draining" if count or unknown else "gateway_drained") if is_paused else "accepting")
+
