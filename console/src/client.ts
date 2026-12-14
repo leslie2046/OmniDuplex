@@ -1,9 +1,8 @@
 import { QueryClient } from '@tanstack/react-query'
-import type { components } from './api'
+import type { Schema } from './api-contract'
 
-type Schema = components['schemas']
-export type Account = Schema['Profile'] & {auth_source?:'oidc'|'local'}
-export type Session = Omit<Schema['Me'],'user'> & {user:Account;site_name?:string}
+export type Account = Schema['Profile']
+export type Session = Schema['Me']
 export type Action = Schema['Change']['action']
 export type Users = Schema['UserList']
 export type Event = Schema['Event']

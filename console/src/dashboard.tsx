@@ -7,9 +7,10 @@ import wave from '../.generated/wave.svg?raw'
 import './dashboard.css'
 import { SessionPerformance, ms } from './performance'
 
-type DashboardApp={id:string;name:string;owner:string;owned:boolean}
-type Row={id:string;app_id:string;app_name:string|null;owner:string;owned:boolean;source:'browser'|'sdk';status:'open'|'ended'|'failed';started_at:string;ended_at:string|null;duration_seconds:number|null;avg_ttfa_ms?:number|null}
-type Dashboard={apps:DashboardApp[];start:string;end:string;sessions:number;closed_duration_seconds:number;browser_sessions:number;sdk_sessions:number;hours:{hour:string;sessions:number;responses?:number}[];rows:Row[];total:number;responses?:number;linked_inputs?:number;input_tokens?:number|null;output_tokens?:number|null;token_samples?:number;avg_ttfa_ms?:number|null;ttfa_samples?:number;ready_sessions?:number;measured_attempts?:number}
+import type { ApiResponse } from './api-contract'
+
+type Dashboard=ApiResponse<'/api/me/dashboard'>
+type Row=Dashboard['rows'][number]
 const utcDate=(offset=0)=>new Date(Date.now()-offset*86400000).toISOString().slice(0,10)
 const statuses={open:'未结束',ended:'已结束',failed:'失败'}
 const channels={browser:'浏览器',sdk:'SDK'}

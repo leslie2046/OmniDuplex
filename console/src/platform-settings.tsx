@@ -4,7 +4,9 @@ import { Alert, Button, Dialog, Input, Notice, PageHeading, Spin } from './ui'
 import { queries, request, type Session } from './client'
 import './platform.css'
 
-type View={version:number;site_name:string;auto_approve:boolean;session_hours:number;secure:boolean;cascade_configured:boolean;aura_configured:boolean;mcp_executor_enabled:boolean;provider_connections:number;mcp_connections:number;max_sessions:number;retention_days:number;active_sessions:number}
+import type { ApiBody, ApiResponse } from './api-contract'
+
+type View=ApiResponse<'/api/admin/settings'>
 const endpoint='/api/admin/settings'
 export default function PlatformSettingsPanel({session}:{session:Session}){
   const key=['platform-settings',session.user.id]
@@ -33,7 +35,7 @@ function Editor({session,value,saved,setSaved,reload}:{session:Session;value:Vie
     if(!valid||!dirty||busy)return
     setBusy(true);setError('');setSaved(false)
     try{
-      const next=await request<View>(endpoint,session.csrf,{version:value.version,site_name:name.trim(),auto_approve:approval,max_sessions:max,retention_days:days,confirm_retention:retentionRisk},'PATCH')
+      const next=await request<View>(endpoint,session.csrf,{version:value.version,site_name:name.trim(),auto_approve:approval,max_sessions:max,retention_days:days,confirm_retention:retentionRisk} satisfies ApiBody<'/api/admin/settings','patch'>,'PATCH')
       queries.setQueryData(['platform-settings',session.user.id],next)
       queries.setQueryData(['branding'],{site_name:next.site_name})
       await queries.invalidateQueries({queryKey:['me']})

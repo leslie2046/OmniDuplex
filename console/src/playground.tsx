@@ -11,7 +11,7 @@ import { appModes, isRealtimeModel, canConnectApp, type RealtimeModel } from './
 import wave from '../.generated/wave.svg?raw'
 import './playground.css'
 
-type App=components['schemas']['AppView'] & {provider_model_id?:string|null}
+type App=components['schemas']['AppView']
 type RealtimeApp=App&{model:RealtimeModel}
 
 export default function Playground({session,appId}:{session:Session,appId?:string}) {

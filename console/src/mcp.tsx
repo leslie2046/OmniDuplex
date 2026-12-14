@@ -4,11 +4,11 @@ import { Alert, Button, Dialog, Empty, Icon, Input, Notice, Select, Spin, Tag } 
 import { queries, request, type Session } from './client'
 import './mcp.css'
 
-type Tool={id:string;name:string;enabled:boolean}
-type Server={id:string;name:string;label:string;connection_ref:string;enabled:boolean;configured:boolean;version:number;tools:Tool[];app_count:number}
-type Catalog={executor_enabled:boolean;servers:Server[];connections:string[]}
-type AppTool={id:string;name:string;server:string;available:boolean;selected:boolean}
-type Grants={executor_enabled:boolean;version:number;tools:AppTool[]}
+import type { ApiBody, ApiResponse } from './api-contract'
+
+type Catalog=ApiResponse<'/api/admin/mcp'>
+type Server=Catalog['servers'][number]
+type Grants=ApiResponse<'/api/me/apps/{aid}/mcp'>
 const root='/api/admin/mcp'
 const toggle=(values:string[],id:string)=>values.includes(id)?values.filter(v=>v!==id):[...values,id]
 
@@ -37,10 +37,10 @@ export default function McpPanel({session}:{session:Session}){
   }
   function save(){
     if(editor==='new'||editor==='edit'){
-      const spec={name:name.trim(),label:label.trim(),connection_ref:ref,enabled:selected?.enabled??true}
+      const spec={name:name.trim(),label:label.trim(),connection_ref:ref,enabled:selected?.enabled??true} satisfies ApiBody<'/api/admin/mcp','post'>
       void run(()=>request(selected?root+'/'+selected.id:root,session.csrf,selected?{...spec,version:selected.version}:spec,selected?'PATCH':'POST'))
     }else if(selected&&editor==='tools'){
-      void run(()=>request(root+'/'+selected.id+'/tools',session.csrf,{version:selected.version,tool_ids:allowed},'PATCH'))
+      void run(()=>request(root+'/'+selected.id+'/tools',session.csrf,{version:selected.version,tool_ids:allowed} satisfies ApiBody<'/api/admin/mcp/{sid}/tools','patch'>,'PATCH'))
     }else if(selected&&editor==='delete'){
       void run(()=>request(root+'/'+selected.id+'?version='+selected.version,session.csrf,undefined,'DELETE'))
     }
@@ -75,7 +75,7 @@ export function AppMcpPanel({session,appId,model}:{session:Session;appId:string;
   async function save(){
     if(!list.data||busy||!draft)return
     setBusy(true);setError('');setSaved(false)
-    try{await request(url,session.csrf,{version:version??list.data.version,tool_ids:picked},'PATCH')
+    try{await request(url,session.csrf,{version:version??list.data.version,tool_ids:picked} satisfies ApiBody<'/api/me/apps/{aid}/mcp','patch'>,'PATCH')
       await list.refetch();await queries.invalidateQueries({queryKey:['apps',session.user.id]});setDraft(undefined);setVersion(undefined);setSaved(true)
     }catch(e){setError(e instanceof Error?e.message:'保存失败')}
     finally{setBusy(false)}
