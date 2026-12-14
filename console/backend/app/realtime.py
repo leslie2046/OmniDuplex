@@ -12,6 +12,7 @@ from .config import Settings
 from .models import Application, LoginSession, RealtimeTicket, User
 from .protocol import AURA_MODEL, NATIVE_MODELS
 from .service_maintenance import paused
+from .route_identity import route_paused
 
 TTL_SECONDS = 30
 
@@ -41,7 +42,9 @@ def ticket_router(cfg: Settings, database, current):
         if app.model == AURA_MODEL and not cfg.upstream_for(app.model):
             raise HTTPException(503, "aura_unavailable")
 
-        if paused(db,cfg,app.model):
+        binding = resolve(db,cfg,app) if app.model == 'cascade-api' else None
+        upstream = binding.upstream if binding else cfg.upstream_for(app.model)
+        if paused(db,cfg,app.model) or route_paused(db,cfg,upstream):
             raise HTTPException(503,"service_maintenance")
 
         # current holds the access lock. One outstanding ticket per browser session.
