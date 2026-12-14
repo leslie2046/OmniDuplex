@@ -43,9 +43,11 @@ def bootstrap(db: Session, issuer: str, subject: str):
     if not subject or not subject.isascii() or len(subject) > 255:
         raise ValueError("Expected the exact OIDC subject")
     lock_access(db)
-    if db.scalar(select(User.id).filter_by(issuer=issuer, role="admin", status="active").limit(1)):
+    if db.scalar(select(User.id).filter_by(issuer=issuer, role="admin", status="active", auth_source="oidc").limit(1)):
         return False
     user = identity(db, issuer, subject)
+    if user is not None and user.auth_source != 'oidc':
+        raise ValueError('Subject belongs to a protected local administrator')
     before = snapshot(user) if user else None
     if user is None:
         user = User(issuer=issuer, subject=subject, name="管理员")

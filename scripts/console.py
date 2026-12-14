@@ -128,6 +128,7 @@ def main():
         compose("up", "-d", "--wait", "--wait-timeout", "150", "db")
         job = ("run", "--rm", "--no-deps", "-T", "api", "python", "-m")
         compose(*job, "alembic", "upgrade", "head")
+        compose(*job, "app.local_admin")
         if args.admin_subject:
             compose(*job, "app.access", "--subject=" + args.admin_subject)
         compose("up", "-d", "--wait", "--wait-timeout", "150")

@@ -21,6 +21,7 @@ from .dashboard import dashboard_router
 from .performance_api import performance_router
 from .platform import effective, platform_router
 from .lifecycle import maintain
+from .local_admin import initialize, local_router
 from .gateway import gateway_router
 from .inference import inference_router
 from .models import Audit, LoginFlow, LoginSession, User
@@ -42,6 +43,7 @@ class Profile(BaseModel):
     role: Role
     version: int
     last_login: datetime | None
+    auth_source: Literal['oidc', 'local'] = 'oidc'
 
 
 class Me(BaseModel):
@@ -83,6 +85,7 @@ def create_app(settings: Settings | None = None, *, transport=None):
 
     @asynccontextmanager
     async def lifespan(_):
+        await asyncio.to_thread(initialize, engine, cfg)
         task = asyncio.create_task(maintain(engine, cfg))
         try:
             yield
@@ -174,6 +177,8 @@ def create_app(settings: Settings | None = None, *, transport=None):
             return result
         lock_access(db)
         user = identity(db, cfg.oidc_issuer, claims["sub"])
+        if user is not None and user.auth_source != 'oidc':
+            return result
         fresh = user is None
         if fresh:
             user = User(issuer=cfg.oidc_issuer, subject=claims["sub"], role="user",
@@ -237,6 +242,8 @@ def create_app(settings: Settings | None = None, *, transport=None):
         user = db.scalar(select(User).filter_by(id=user_id, issuer=cfg.oidc_issuer).with_for_update())
         if not user:
             raise HTTPException(404, "unknown_user")
+        if user.auth_source == 'local':
+            raise HTTPException(409, 'protected_super_admin')
         if user.version != update.version:
             raise HTTPException(409, "stale")
         before = snapshot(user)
@@ -272,6 +279,7 @@ def create_app(settings: Settings | None = None, *, transport=None):
             query = query.where(Audit.user_id == user_id)
         return db.scalars(query.order_by(Audit.id.desc()).limit(50)).all()
 
+    app.include_router(local_router(cfg, engine))
     app.include_router(platform_router(cfg, database, admin))
     app.include_router(mcp_router(cfg, database, current, admin))
     app.include_router(provider_router(cfg, database, admin))
