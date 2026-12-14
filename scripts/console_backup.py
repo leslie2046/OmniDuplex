@@ -70,14 +70,8 @@ def check(compose,source):
     source.seek(0)
 
 
-def running_services(compose):
-    result=compose("ps","--status","running","--services",capture_output=True,text=True)
-    return set(result.stdout.splitlines()) & {"api","web"}
-
-
 def restore(compose,folder,source):
     check(compose,source)
-    running=running_services(compose)
     print("Stopping Console API and web; Native model containers are unaffected.",flush=True)
     compose("stop","web","api")
     try:
