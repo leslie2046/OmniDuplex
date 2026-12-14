@@ -11,7 +11,6 @@ export default function AlertHistory({service}:{service?:string}){
   const events=query.data?.events.filter(a=>!service||a.service===service)??[]
   return <section className="panel" aria-label="后台告警记录"><div className="title"><h2>后台告警记录</h2><Button loading={query.isFetching} onClick={()=>query.refetch()}>刷新告警</Button></div>
     {query.isPending?<Spin/>:query.error?<Alert type="error" message="无法读取后台告警"/>:<>
-      {!query.data?.enabled&&<Notice>后台检测未启用；以下为已有记录。</Notice>}
       <h3>活动告警</h3>
       {!active.length?<Empty description="暂无活动告警记录"/>:active.map((a,i)=><article key={a.service+':'+a.subject+':'+a.rule+':'+i}><div className="title"><b>{rules[a.rule]||a.rule} · {a.subject}</b><Tag>{a.severity==='critical'?'严重':'警告'}</Tag></div><small>{a.service} · 最后有效观测 {formatTime(a.last_evaluation)}</small></article>)}
       <h3>最近告警事件</h3>
