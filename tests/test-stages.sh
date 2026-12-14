@@ -36,10 +36,14 @@ chmod +x "$tmp/bin/docker"
 export PATH="$tmp/bin:$PATH" DOCKER_LOG="$tmp/log"
 run() { sh "$tmp/scripts/stages.sh" "$@"; }
 run cascade_judge_9b start
+# Non-root host deployers and the capability-dropped Agent share this inode.
+test "$(stat -c %a "$tmp/.omniduplex-stage.lock")" = 644
+chmod 600 "$tmp/.omniduplex-stage.lock"
 grep -F 'up -d --no-build --no-recreate head asr judge llm talker code2wav' "$DOCKER_LOG"
 grep -F 'up -d --no-build --no-recreate --no-deps webui' "$DOCKER_LOG"
 : > "$DOCKER_LOG"
 OMNI_PARALLEL_STAGE_INIT=0 run cascade_judge_9b start
+test "$(stat -c %a "$tmp/.omniduplex-stage.lock")" = 644
 for service in asr judge llm talker code2wav webui; do
   grep -F "up -d --no-build --no-recreate --no-deps $service" "$DOCKER_LOG"
 done

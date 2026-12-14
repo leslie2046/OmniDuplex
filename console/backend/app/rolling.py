@@ -103,7 +103,8 @@ def view(job):
 
 def audit(db,job,action,*,actor_id=None,**fields):
     db.add(Audit(actor_id=actor_id if actor_id is not None else job.actor_id,user_id=job.actor_id,action="inference.rolling."+action,
-        after=json.dumps(dict(id=job.id,service=job.service,stage=job.stage,cursor=job.cursor,**fields)),
+        after=json.dumps(dict(id=job.id,service=job.service,stage=job.stage,cursor=job.cursor,
+            operation_id=job.operation_id,probe_id=job.probe_id,**fields)),
         request_id=secrets.token_hex(16)))
 
 
@@ -358,18 +359,20 @@ def tick(engine,cfg):
     # Session lock spans a bounded tick, not a whole multi-minute rollout.
     # It is explicitly released even on cancellation/error.
     with engine.connect() as conn:
-        acquired=conn.scalar(text("SELECT pg_try_advisory_lock(:key)"),{"key":WORKER_LOCK})
-        conn.commit()
-        if not acquired:
-            return
+        acquired=False
         try:
-            asyncio.run(step(engine,cfg))
+            acquired=bool(conn.scalar(text("SELECT pg_try_advisory_lock(:key)"),{"key":WORKER_LOCK}))
+            conn.commit()
+            if acquired:
+                asyncio.run(step(engine,cfg))
         finally:
-            try:
-                conn.execute(text("SELECT pg_advisory_unlock(:key)"),{"key":WORKER_LOCK})
-                conn.commit()
-            except Exception:
-                conn.invalidate()
+            if acquired:
+                try:
+                    conn.rollback()
+                    conn.execute(text("SELECT pg_advisory_unlock(:key)"),{"key":WORKER_LOCK})
+                    conn.commit()
+                except Exception:
+                    conn.invalidate()
 
 
 async def maintain_rolling(engine,cfg):

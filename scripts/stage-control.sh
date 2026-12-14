@@ -19,8 +19,11 @@ fi
 export CONTROL_MAINTENANCE_LOCK="${OMNI_STAGE_LOCK_FILE:-$PWD/.omniduplex-stage.lock}"
 case "$CONTROL_MAINTENANCE_LOCK" in /*) ;; *) CONTROL_MAINTENANCE_LOCK="$PWD/$CONTROL_MAINTENANCE_LOCK"; export CONTROL_MAINTENANCE_LOCK ;; esac
 [ ! -L "$CONTROL_MAINTENANCE_LOCK" ] || { echo "Refusing symlinked maintenance lock" >&2; exit 2; }
-(umask 077; touch "$CONTROL_MAINTENANCE_LOCK")
-[ -f "$CONTROL_MAINTENANCE_LOCK" ] || { echo "Invalid maintenance lock file" >&2; exit 2; }
+(umask 022; touch "$CONTROL_MAINTENANCE_LOCK")
+[ -f "$CONTROL_MAINTENANCE_LOCK" ] && [ ! -L "$CONTROL_MAINTENANCE_LOCK" ] || { echo "Invalid maintenance lock file" >&2; exit 2; }
+# Preserve the shared inode and repair older 0600 lock files. Only this empty
+# lock file is made readable; deployment credentials remain private.
+chmod a+r "$CONTROL_MAINTENANCE_LOCK"
 compose() { docker compose --env-file .env.stage-control -f docker-compose.stage-control.yml -p omniduplex-stage-control "$@"; }
 case "$action" in
   build|push|pull|ps) [ "$#" -eq 0 ] || usage; compose "$action" ;;

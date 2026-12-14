@@ -223,8 +223,11 @@ maintenance_lock() {
   command -v flock >/dev/null 2>&1 || { echo 'flock (util-linux) is required' >&2; exit 2; }
   lock_file=${OMNI_STAGE_LOCK_FILE:-"$PWD/.omniduplex-stage.lock"}
   [ ! -L "$lock_file" ] || { echo "Refusing symlinked maintenance lock" >&2; exit 2; }
-  (umask 077; touch "$lock_file")
-  [ -f "$lock_file" ] || { echo "Invalid maintenance lock file" >&2; exit 2; }
+  (umask 022; touch "$lock_file")
+  [ -f "$lock_file" ] && [ ! -L "$lock_file" ] || { echo "Invalid maintenance lock file" >&2; exit 2; }
+  # This file carries no data. The capability-dropped control container must
+  # be able to open the same inode read-only even when the deployer is nonroot.
+  chmod a+r "$lock_file"
   exec 9>> "$lock_file"
   flock -n 9 || { echo 'Another stage maintenance operation is running' >&2; exit 2; }
 }
