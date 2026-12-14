@@ -225,3 +225,11 @@ service/profile 对应关系：cascade-local/cascade_judge_9b、cascade-api/casc
 GET /api/me/sessions/{session_id}/mcp-calls?page=1 每页 10 条，当前 issuer 的管理员可查该域会话，普通已启用用户只可查本人会话；未知/越权会话返回 404，未批准用户 403。原有 responses 接口新增 mcp_trace_enabled；应用会话日志和仪表盘详情通过同一响应组件按此标志展示平台 MCP 调用、状态及排队/执行/总耗时。通过请求 ID 可关联 Playground 实时记录，通过响应关联 ID 可关联响应性能。不记录真实工具输入/输出，不跨续轮强行对齐时间轴。原有无采集标志的历史会话不请求 MCP 记录。
 
 测试覆盖 Cascade/AURA 混合客户端 Function 与平台 MCP 的真实网关模拟、请求 ID 和响应关联、排队与执行中取消、终态幂等、权限与跨 issuer 隔离、分页、旧会话和保留清理；桌面/移动端浏览器断言。真实远端 MCP 服务、多轮音频打断、持久化负载及 Native Stage 成员就绪接口仍待实机验证；本次没有根据 Docker 容器状态推断模型就绪。
+
+## 浏览器首播性能观测（待验证）
+
+迁移 0015 为 realtime_responses 增加三个可空整数列。Console Playground 语音模式使用 Web Audio 的 AudioContext.getOutputTimestamp()，对输出设备时钟越过首段 AudioBufferSourceNode 计划开始点的样本，在同一 performance.now() 单调时钟域内推算首播时刻。指标为首音频包（浏览器收到 WebSocket 消息）→ 首播、ASR 完成事件（浏览器收到）→ 首播、轮次结束事件（浏览器收到）→ 首播。后两项必须通过明确 input_item_id / realtime_item_id 与响应关联，不使用“最近一轮”等推测；不使用播放段结束 ACK、网关 TTFA 或仅计划播放时间充当实际测量。输出设备时间戳本身是浏览器估计的播放位置，不等于扬声器麦克风回采或听觉感知；设备、系统缓冲、静音等仍影响真实可听延迟。时钟不支持、样本过期/不一致、挂起、首播确认前打断或连接结束时缺失，不填 0 或估计值。
+
+实时性能保留本次本地观测，即使旧网关不支持上报。新版网关仅在浏览器连接上、观测到该响应有效音频包及终态后，通过 console.performance.response 的 playback_response_id 字段告知浏览器关联机会。浏览器以 salted response_ref 提交 console.performance.playback，三个数值字段按 0–120000 ms 整数校验、未关联锚点保持 null。每个有资格响应最多接受一条，拒绝未知、重复或无效记录，不转发 Native / MCP，也不开放给 Bearer SDK；非法可选浏览器样本忽略，不影响语音交互。已有响应异步写库队列按 session_id + response_ref 更新，终态先插入再更新，无新同步数据库调用；断线、队列溢出或旧网关可能只保留本地测量，历史缺失不代表无声。仅持久化数值与原有响应引用，保留策略沿用响应记录级联清理，不存音频、原始输入/响应 ID 或额外设备信息。浏览器上报可由客户端伪造，明确作为客户端观测，不用于服务端 TTFA/P95、计费或可信 SLO。会话详情与 Playground 分别展示客户端指标，网关 TTFA 与 Stage 瀑布图保持原有口径和独立时间轴。
+
+新增 Cascade/AURA 模拟上游网关测试，覆盖绑定响应、未知及重复上报、未关联锚点、SDK 拒绝和数据库读取；浏览器自动化用确定性输出时钟测试首播、首播前打断、不支持时间戳和会话详情。无需重新构建 Native 推理镜像，Console 后端与前端应同时升级。真实物理扬声器延迟、不同浏览器/操作系统的输出时间戳准确度以及真实语音并发仍需实机验证。原生 Stage 成员注册和模型就绪状态仍待开发，不以容器状态替代。

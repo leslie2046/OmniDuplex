@@ -19,6 +19,9 @@ class ResponseTrace(BaseModel):
     ttft_ms: int | None
     ttfa_ms: int | None
     endpoint_to_audio_ms: int | None
+    browser_packet_to_playback_ms: int | None
+    browser_asr_to_playback_ms: int | None
+    browser_endpoint_to_playback_ms: int | None
     input_tokens: int | None
     output_tokens: int | None
     token_source: str | None

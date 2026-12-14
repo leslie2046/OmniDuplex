@@ -8,7 +8,7 @@ const session={id:'ses_observed',app_id:'voice',app_name:'语音应用',owner:'�
 const dashboard={apps:[{id:'voice',name:'语音应用',owner:'管理员',owned:true}],start:day,end:day,
   sessions:1,closed_duration_seconds:10,browser_sessions:0,sdk_sessions:1,hours:[],rows:[session],total:1}
 const response={id:'a'.repeat(64),input_ref:null,origin:null,started_at:stamp,ended_at:stamp,status:'completed',
-  ttft_ms:null,ttfa_ms:null,endpoint_to_audio_ms:null,input_tokens:null,output_tokens:null,token_source:null,stages:{}}
+  ttft_ms:null,ttfa_ms:null,endpoint_to_audio_ms:null,browser_packet_to_playback_ms:37,browser_asr_to_playback_ms:537,browser_endpoint_to_playback_ms:737,input_tokens:null,output_tokens:null,token_source:null,stages:{}}
 const call={id:'b'.repeat(32),response_ref:response.id,tool_name:'test__lookup',server_id:'server_1',tool_id:'tool_1',
   started_at:stamp,ended_at:stamp,status:'completed',queue_ms:25,execution_ms:100,total_ms:125}
 
@@ -26,6 +26,9 @@ test('会话详情展示平台 MCP 历史跨度与响应关联',async({page})=>{
   await page.goto('/#dashboard')
   await page.getByRole('button',{name:'详情',exact:true}).click()
   const drawer=page.getByRole('dialog',{name:'会话详情'})
+  await drawer.getByText('TTFT — · TTFA —',{exact:true}).click()
+  await expect(drawer.getByRole('heading',{name:'浏览器首播（客户端观测）'})).toBeVisible()
+  await expect(drawer.getByText('537 ms',{exact:true})).toBeVisible()
   const region=drawer.getByRole('region',{name:'平台 MCP 调用记录'})
   await expect(region.getByText('test__lookup · 调用成功',{exact:true})).toBeVisible()
   await expect(region.getByText('test__other · 未记录结束',{exact:true})).toBeVisible()
