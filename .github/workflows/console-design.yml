@@ -7,6 +7,7 @@ on:
       - 'docker-compose.console.yml'
       - '.env.console.example'
       - 'scripts/console.py'
+      - 'scripts/inference-monitor.py'
       - 'docs/design/console/**'
       - 'docs/CONSOLE.md'
       - 'docs/CONSOLE_IMPLEMENTATION.md'
