@@ -1,0 +1,26 @@
+name: Console database backup
+on:
+  push:
+    paths: &paths
+      - 'scripts/console.py'
+      - 'scripts/console.sh'
+      - 'scripts/console_backup.py'
+      - 'tests/test_console_backup.py'
+      - '.github/workflows/console-backup.yml'
+  pull_request:
+    paths: *paths
+permissions:
+  contents: read
+jobs:
+  backup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sh -n scripts/console.sh
+      - run: python -m unittest discover -s tests -p test_console_backup.py -v
+        env:
+          OD_BACKUP_INTEGRATION: '1'
