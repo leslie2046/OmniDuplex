@@ -60,7 +60,7 @@ function App() {
   const groups=isAdmin?[personal,system]:[personal]
   const currentLink=play?personal.links[0]:apps?personal.links[1]:
     isAdmin&&route!==accountRoute?system.links[0]:undefined
-  const current={id:currentLink?.id||'account',label:currentLink?.label||'我的账户',
+  const current={id:currentLink?.id||'account',label:route==='#apps/create'?'创建应用':currentLink?.label||'我的账户',
     section:currentLink?.id==='users'?system.label:personal.label}
   const toggleTheme=()=>{
     const next=theme==='dark'?'light':'dark'
