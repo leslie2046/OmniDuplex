@@ -1,4 +1,5 @@
 import asyncio
+import json
 from contextlib import suppress
 from dataclasses import dataclass, field
 from urllib.parse import urlencode
@@ -13,6 +14,7 @@ from websockets.exceptions import ConnectionClosedOK, WebSocketException
 
 from .access import digest, lock_access, now
 from .config import Settings
+from .mcp_relay import McpRelay
 from .models import ApiKey, Application, LoginSession, RealtimeSession, User
 from .protocol import NATIVE_MODELS, to_native, to_public
 from .realtime import consume_ticket
@@ -105,6 +107,7 @@ def finish(engine, grant, reason):
 
 
 async def relay(socket, upstream, engine, cfg, grant):
+    mcp = McpRelay(engine, cfg, grant, upstream, socket) if cfg.mcp_executor_enabled else None
     async def upload():
         while True:
             message = await socket.receive()
@@ -117,13 +120,28 @@ async def relay(socket, upstream, engine, cfg, grant):
                 payload = to_native(raw, grant.model)
             except (ValueError, RecursionError):
                 return "invalid_frame", 1008
-            await upstream.send(payload)
+            if not mcp:
+                await upstream.send(payload)
+                continue
+            try:
+                async with mcp.lock:
+                    event = json.loads(payload)
+                    if await mcp.input(event):
+                        await mcp.send(event)
+                    await mcp.maybe_follow()
+            except (ValueError, RecursionError, TimeoutError):
+                return "invalid_frame", 1008
 
     async def download():
         async for raw in upstream:
             if not isinstance(raw, str):
                 return "upstream_error", 1011
-            await socket.send_text(to_public(raw, grant.model))
+            if not mcp:
+                await socket.send_text(to_public(raw, grant.model))
+                continue
+            async with mcp.lock:
+                event = await mcp.observe(raw)
+                await socket.send_text(to_public(json.dumps(event, allow_nan=False), grant.model))
         return "upstream_closed", 1000
 
     async def monitor():
@@ -132,7 +150,13 @@ async def relay(socket, upstream, engine, cfg, grant):
             if not await asyncio.to_thread(still_authorized, engine, cfg, grant):
                 return "revoked", 1008
 
+    async def tool_failure():
+        await mcp.failed.wait()
+        return "upstream_error", 1011
+
     tasks = [asyncio.create_task(fn()) for fn in (upload, download, monitor)]
+    if mcp:
+        tasks.append(asyncio.create_task(tool_failure()))
     try:
         done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         return next(iter(done)).result()
@@ -140,6 +164,8 @@ async def relay(socket, upstream, engine, cfg, grant):
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        if mcp:
+            await mcp.close()
 
 
 def gateway_router(cfg: Settings, engine: Engine):
