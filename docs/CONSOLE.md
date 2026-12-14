@@ -113,3 +113,37 @@ API lifespan 后台维护每 Worker 每 60 秒尝试一次（启动时也尝试�
 迁移 0012 增加用户 auth_source 和每 issuer 单个 local_admins 凭据。新部署的 `sh scripts/console.sh init` 生成用户名 admin 和 48 字符随机密码，写入权限 0600 的私有 .env.console，不向终端打印密码；已有 .env.console 不会覆盖，部署者可自行追加 OD_ADMIN_USERNAME 与 OD_ADMIN_PASSWORD（16–256 UTF-8 字节）。两者都空时不创建；只配置一个或格式不符时拒绝初始化。部署脚本在 Alembic upgrade head 后执行 app.local_admin，API startup 同样幂等初始化。数据库仅保存随机盐 scrypt 哈希，不保存密码原文。首次创建后修改环境变量不会自动覆盖密码；清空环境变量也不会删除已创建的本地账号。用户名变更须先显式重置。OIDC 仍需原有部署配置，但本地登录不访问 OIDC 服务，独立登录入口仅在已创建账号时显示。与 OIDC subject 完全隔离，不按姓名或邮箱合并；角色仍为 admin，用户管理显示超级管理员，不允许通过控制台禁用或降级。已有 OIDC 管理员不受影响。
 
 修改私有 .env.console 中两项变量后，用 `sh scripts/console.sh reset-admin --tag v1` 显式重置（tag 应与实际镜像一致），随后按原部署参数重新 start --skip-build 更新容器环境。命令只在已有本地账号时生效；撤销全部该账号登录会话，原应用 API Key 仍有效，必要时另行吊销。保留部署文件访问权限，不提交、分享或记录密码。失败尝试由数据库统一限频（每 issuer 每分钟最多 8 次有效格式的尝试），未知用户名也计数；可能暂时影响合法应急登录，生产反代建议额外配置可信 IP 限速。登录成功、初始化、重置写脱敏审计，不记录密码或哈希。保护降级：存在本地账号时禁止直接 downgrade 0012，避免身份被误转换为 OIDC；需明确迁移计划。新增真实数据库及浏览器测试，生产 OIDC 故障演练仍待验证。
+
+## 推理主机实时监控（待验证）
+
+新增独立只读采集器 `scripts/inference-monitor.py`（Python 3.10+ 标准库），不要求重建 Native 模型镜像或修改推理协议，也无需数据库迁移。支持现有分阶段部署 profile：cascade_judge_9b、cascade_judge_api、aura。MiniCPM-o 暂不支持采集。采集器必须部署在推理主机而不是 Console 容器中，读取本机 Docker Unix socket（需要既有 Docker 读取权限，docker 组等同高权限，不能将 socket 交给 Console）与宿主机 nvidia-smi。默认每 15 秒采样，HTTP 请求只读取最新内存快照，不执行命令、不读取日志/容器环境、不提供重启或控制入口。
+
+先本地检查（以 API 级联为例）：
+
+```sh
+python3 scripts/inference-monitor.py --profile cascade_judge_api --once
+```
+
+准备独立监控密钥，保存在权限 0600 的文件，不打印或提交：
+
+```sh
+umask 077
+mkdir -p "$HOME/.config/omniduplex"
+openssl rand -hex 32 > "$HOME/.config/omniduplex/monitor.token"
+python3 scripts/inference-monitor.py --profile cascade_judge_api \
+  --token-file "$HOME/.config/omniduplex/monitor.token"
+```
+
+默认 127.0.0.1:8187。实际部署使用 systemd 等进程管理器（ExecStart 使用 Python 及脚本绝对路径、固定 profile 和私有 token 文件绝对路径）。跨主机通过受控 HTTPS 反代暴露唯一 GET /v1/monitor/snapshot，限制来源为 Console API 主机并转发 Authorization。默认不监听公网；不要将 Docker socket、采集器或明文 token 暴露给公网。仅受信任加密私网内才可显式设置 allow_http=true。不同主机需时钟同步。
+
+Console 私有 .env.console 中加入与采集器一致的 token：
+
+```dotenv
+OD_INFERENCE_MONITORS='{"gpu-node-a":{"service":"cascade-api","profile":"cascade_judge_api","endpoint":"https://monitor.internal/v1/monitor/snapshot","token":"<random-token>"}}'
+```
+
+service/profile 对应关系：cascade-local/cascade_judge_9b、cascade-api/cascade_judge_api、aura/aura。可配置最多 8 个独立采集器，不接受重复 endpoint。重建 Console API 容器使配置生效；无配置时保持原有健康检查。采集器必须匹配真实部署（默认项目 omniduplex-stages，可用 --project 指定合法 Compose 项目）。若运行了其他 profile，明确显示不匹配；不把该部署当作目标实例。
+
+仅管理员可 GET /api/admin/inference/runtime，固定部署端点并行读取（3 秒总超时/端点，64 KiB 响应上限，禁用代理与重定向，严格响应校验；不会返回 URL、token、容器环境或命令）。页面每 30 秒刷新，超过 120 秒的采样不显示为实时值。Docker 状态与 GPU 采集状态独立，缺失、退出、无健康检查、认证失败、过期、不匹配均明确区分。容器运行不等于模型加载/原生 membership 就绪，Head 与 Stage 按实际容器及副本显示；阶段计数包含 Head，所有副本 running 才计入，不代表健康。GPU 为主机级物理设备采样（MiB、利用率、温度、功耗），包含其他进程，N/A 显示空，不跨实例累加，也不推断每 Stage 显存。支持多个采集器按实例分别查看。
+
+推理服务列表新增当前 issuer 的有效网关租约数量、过去滚动 24 小时已完成响应的 TTFA 均值/P95（仅有样本时）、已完成或失败响应的失败率（不含取消和未完成，非全量 HTTP/连接失败率）。旧未采集记录不推算，历史清理会影响统计。暂无逐时趋势、GPU 历史、每 Stage 实际加载模型/成员注册、进程级 GPU 归属、日志和远程维护动作。GPU 厂商扩展（昇腾等）待后续。测试使用模拟 Docker/nvidia-smi 数据和真实本地 HTTP 采集端点、PostgreSQL 指标、桌面/移动端回归；真实 GPU、跨主机部署与原生就绪语义仍需实机验证。

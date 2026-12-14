@@ -1,0 +1,106 @@
+"""Real HTTP sampler boundary and deterministic command fixtures (no GPU needed)."""
+from datetime import timedelta
+from importlib.util import module_from_spec, spec_from_file_location
+import json
+from http.server import HTTPServer
+from pathlib import Path
+from threading import Thread
+from types import SimpleNamespace
+import subprocess
+
+import httpx
+
+from app.access import now
+from app.config import InferenceMonitor
+from app.inference_runtime import Snapshot
+from tests.test_access import setup, signin
+
+spec = spec_from_file_location("monitor_agent", Path(__file__).resolve().parents[3] / "scripts/inference-monitor.py")
+agent = module_from_spec(spec)
+spec.loader.exec_module(agent)
+TOKEN = "fixture-monitor-token-" + "a" * 32
+PROJECT = "omniduplex-stages"
+PROFILE = "cascade_judge_api"
+
+
+def sample(profile=PROFILE):
+    ids = ["a"*64, "b"*64, "c"*64]
+    calls = []
+    def runner(args):
+        calls.append(args)
+        if args[:len(agent.DOCKER)] == agent.DOCKER and args[len(agent.DOCKER)] == "ps":
+            assert args[-1] == "label=com.docker.compose.project=" + PROJECT
+            return "\n".join(ids)
+        if args[:len(agent.DOCKER)] == agent.DOCKER and args[len(agent.DOCKER)] == "inspect":
+            assert args[-3:] == ids
+            assert ".Config.Env" not in args[5] and ".Config.Cmd" not in args[5]
+            return "\n".join(json.dumps({"id":i,"project":PROJECT,"profile":profile,
+                "service":service,"state":state,"health":health,"restarts":1,"started_at":"2026-01-01T00:00:00.000000000Z"})
+                for i,service,state,health in zip(ids,["head","llm-api","talker"],
+                                                 ["running","running","exited"],["healthy","healthy",None]))
+        assert args[0] == "nvidia-smi"
+        return "0, NVIDIA L20, 46068, 25000, 72, 51, 103.5\n1, NVIDIA L20, 46068, 3000, 0, N/A, [N/A]\n"
+    data = agent.collect(PROJECT, PROFILE, runner)
+    assert len(calls) == 3
+    return data
+
+
+def test_sampler_real_values_missing_stages_and_unknown_sensor():
+    snap = Snapshot.model_validate_json(json.dumps(sample()))
+    assert snap.docker_status == "ok" and snap.gpu_status == "ok"
+    by_service = {s.service:s.replicas for s in snap.stages}
+    assert by_service["head"][0].health == "healthy"
+    assert by_service["talker"][0].state == "exited"
+    assert by_service["asr"] == []
+    assert snap.gpus[0].memory_used_mib == 25000
+    assert snap.gpus[1].temperature_c is None and snap.gpus[1].power_w is None
+    assert sample("aura")["docker_status"] == "profile_mismatch"
+    def failing(args):
+        raise subprocess.TimeoutExpired(args, 4)
+    result = agent.collect(PROJECT, PROFILE, failing)
+    assert result["docker_status"] == result["gpu_status"] == "unavailable"
+    assert result["stages"] == result["gpus"] == []
+    assert agent.sample_gpus(lambda _: "0, GPU, 100, 50, 200, 40, 2")[0] == "unavailable"
+
+
+def test_private_http_and_admin_endpoint(setup):
+    sampler = SimpleNamespace(payload=json.dumps(sample()).encode())
+    server = HTTPServer(("127.0.0.1",0), agent.handler_for(sampler,TOKEN))
+    thread = Thread(target=server.serve_forever,daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}" + agent.ENDPOINT
+    auth = {"Authorization":"Bearer " + TOKEN}
+    try:
+        with httpx.Client(trust_env=False, timeout=3) as client:
+            assert client.get(url).status_code == 401
+            assert client.get(url+"?command=anything",headers=auth).status_code == 404
+            assert client.post(url,headers=auth).status_code == 501
+            assert client.get(url,headers=auth).status_code == 200
+        setup.inference_monitors = {"host-a":InferenceMonitor(service="cascade-api",profile=PROFILE,
+                endpoint=url,token=TOKEN,allow_http=True)}
+        admin, member = signin(setup,"owner"), signin(setup,"member")
+        path = "/api/admin/inference/runtime"
+        assert member.get(path).status_code == 403
+        response = admin.get(path)
+        assert response.is_success, response.text
+        view = response.json()["monitors"][0]
+        assert view["id"] == "host-a" and view["status"] == "ok"
+        assert view["snapshot"]["gpus"][0]["memory_used_mib"] == 25000
+        assert TOKEN not in response.text and url not in response.text
+        stale = sample()
+        stale["sampled_at"] = (now()-timedelta(minutes=3)).isoformat()
+        sampler.payload = json.dumps(stale).encode()
+        view = admin.get(path).json()["monitors"][0]
+        assert view["status"] == "stale" and view["snapshot"] is None
+        sampler.payload = b"{}"
+        assert admin.get(path).json()["monitors"][0]["status"] == "invalid"
+        sampler.payload = b"x"*65537
+        assert admin.get(path).json()["monitors"][0]["status"] == "invalid"
+        sampler.payload = json.dumps(sample()).encode()
+        setup.inference_monitors["host-a"].token = type(setup.inference_monitors["host-a"].token)("wrong-"+"a"*32)
+        # Existing app holds the same Settings object.
+        assert admin.get(path).json()["monitors"][0]["status"] == "unauthorized"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)

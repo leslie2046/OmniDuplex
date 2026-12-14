@@ -35,3 +35,32 @@ def test_probe_network_failure(monkeypatch):
     monkeypatch.setattr(inference.httpx, "Client",
                         lambda **kwargs: original(transport=httpx.MockTransport(handler), **kwargs))
     assert inference.probe_health("ws://inference.internal/v1/realtime") == "unreachable"
+
+
+def test_runtime_probe_does_not_follow_redirects_or_expose_credentials():
+    import asyncio
+    from pydantic import ValidationError
+    from app.config import InferenceMonitor
+    from app.inference_runtime import probe
+    token = "test-only-"+"x"*32
+    settings = dict(service="cascade-local",profile="cascade_judge_9b",
+                    endpoint="https://monitor.internal/v1/monitor/snapshot",token=token)
+    monitor = InferenceMonitor(**settings)
+    for changes in ({"endpoint":"http://monitor.internal/v1/monitor/snapshot"},
+                    {"endpoint":"https://user:password@monitor.internal/v1/monitor/snapshot"},
+                    {"endpoint":"https://monitor.internal/other"},
+                    {"profile":"aura"},{"token":"short"}):
+        with pytest.raises(ValidationError):
+            InferenceMonitor(**{**settings,**changes})
+    seen = []
+    async def handler(request):
+        seen.append(str(request.url))
+        assert request.headers["authorization"] == "Bearer "+token
+        return httpx.Response(302,headers={"Location":"https://other.invalid/"})
+    async def check():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler),follow_redirects=False,trust_env=False) as client:
+            result = await probe("host-a",monitor,client)
+            assert result.status == "unreachable"
+            assert result.snapshot is None and token not in result.model_dump_json()
+    asyncio.run(check())
+    assert seen == [settings["endpoint"]]
