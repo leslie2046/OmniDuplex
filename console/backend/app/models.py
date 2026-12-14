@@ -293,3 +293,26 @@ class InferenceAlertHeartbeat(Base):
     issuer_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
     last_success: Mapped[datetime]
     observations: Mapped[int]
+
+
+class InferenceAlertDelivery(Base):
+    __tablename__ = "inference_alert_deliveries"
+    __table_args__ = (
+        UniqueConstraint("issuer_ref", "event_id", "channel", name="alert_delivery_unique"),
+        Index("ix_alert_delivery_due", "issuer_ref", "status", "next_attempt"),
+        Index("ix_alert_delivery_created", "issuer_ref", "created_at"),
+    )
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    issuer_ref: Mapped[str] = mapped_column(String(64))
+    event_id: Mapped[int] = mapped_column(BigInteger)
+    channel: Mapped[str] = mapped_column(String(64))
+    target_ref: Mapped[str] = mapped_column(String(64))
+    payload: Mapped[dict] = mapped_column(JSONB)
+    status: Mapped[str] = mapped_column(String(16))
+    attempts: Mapped[int]
+    created_at: Mapped[datetime]
+    next_attempt: Mapped[datetime]
+    lease_until: Mapped[datetime | None]
+    lease_token: Mapped[str | None] = mapped_column(String(32))
+    finished_at: Mapped[datetime | None]
+    error_code: Mapped[str | None] = mapped_column(String(32))
