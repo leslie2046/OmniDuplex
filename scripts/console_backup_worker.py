@@ -1,7 +1,6 @@
 """Periodic PostgreSQL backups. No Docker socket and no restore capability."""
 import argparse
 from datetime import datetime, timezone, timedelta
-import json
 import os
 from pathlib import Path
 import re
@@ -13,7 +12,6 @@ from console_backup import directory, lock, dump
 
 NAME = re.compile(r"scheduled-(\d{8}T\d{6}Z)-[a-f0-9]{8}\.dump")
 FOLDER = Path("/backups")
-MARKER = ".last-success"
 
 
 def setting(name,default,low,high):
@@ -83,7 +81,7 @@ def main():
             with lock(folder):
                 stamp=datetime.now(timezone.utc)
                 last=latest(folder)
-                if action=="once" or last is None or last<=stamp-timedelta(hours=hours):
+                if action=="once" or last is None or last>stamp+timedelta(minutes=5) or last<=stamp-timedelta(hours=hours):
                     run_once(folder,days,minimum)
             if action=="once":
                 return
