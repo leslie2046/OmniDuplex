@@ -1,6 +1,6 @@
 from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from .protocol import AURA_MODEL, PUBLIC_MODEL
@@ -16,6 +16,20 @@ def trusted_url(value: str, local: bool = False) -> str:
     return value
 
 
+class ProviderConnection(BaseModel):
+    base_url: str = Field(max_length=1024)
+    api_key: SecretStr = SecretStr("")
+
+    @model_validator(mode="after")
+    def check_url(self):
+        target = urlsplit(self.base_url)
+        if (target.scheme not in {"http", "https"} or not target.hostname or
+                target.username is not None or target.query or target.fragment or target.port == 0):
+            raise ValueError("Invalid provider connection URL")
+        self.base_url = self.base_url.rstrip("/")
+        return self
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="OD_", env_file=".env", extra="ignore")
     database_url: SecretStr
@@ -28,6 +42,7 @@ class Settings(BaseSettings):
     session_hours: int = Field(default=8, ge=1, le=168)
     cascade_upstream: str | None = None
     aura_upstream: str | None = None
+    provider_connections: dict[str, ProviderConnection] = Field(default_factory=dict)
 
     def upstream_for(self, model: str) -> str | None:
         return {PUBLIC_MODEL: self.cascade_upstream, AURA_MODEL: self.aura_upstream}.get(model)

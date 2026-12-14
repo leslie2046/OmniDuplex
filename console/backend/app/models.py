@@ -108,3 +108,33 @@ class RealtimeSession(Base):
     started_at: Mapped[datetime] = mapped_column(server_default=func.now())
     ended_at: Mapped[datetime | None]
     end_reason: Mapped[str | None] = mapped_column(String(32))
+
+
+class ModelProvider(Base):
+    __tablename__ = "model_providers"
+    __table_args__ = (UniqueConstraint("issuer", "name"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    issuer: Mapped[str] = mapped_column(String(1024), index=True)
+    name: Mapped[str] = mapped_column(String(64))
+    base_url: Mapped[str] = mapped_column(String(1024))
+    connection_ref: Mapped[str | None] = mapped_column(String(64))
+    enabled: Mapped[bool] = mapped_column(default=True)
+    version: Mapped[int] = mapped_column(default=1)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class ProviderModel(Base):
+    __tablename__ = "provider_models"
+    __table_args__ = (
+        UniqueConstraint("provider_id", "alias"),
+        UniqueConstraint("provider_id", "kind", "model_id"),
+        CheckConstraint("kind IN ('llm','asr')"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    provider_id: Mapped[str] = mapped_column(
+        ForeignKey("model_providers.id", ondelete="CASCADE"), index=True)
+    model_id: Mapped[str] = mapped_column(String(120))
+    alias: Mapped[str] = mapped_column(String(120))
+    kind: Mapped[str] = mapped_column(String(8))
+    enabled: Mapped[bool] = mapped_column(default=True)
+    version: Mapped[int] = mapped_column(default=1)
