@@ -22,7 +22,7 @@ from .access import digest,lock_access
 from .gateway_routing import database_now,health_status,healthy_after,healthy_peer
 from .inference_runtime import PROFILES,probe
 from .models import Audit,NativeProbe,RollingJob,ServiceMaintenance,StageOperation,User
-from .native_probes import ProbeRequest,run_probe
+from .native_probes import ProbeRequest,run_probe,COOLDOWN_SECONDS
 from .probe_guard import probe_running,generation_passed_after
 from .rolling_guard import TERMINAL,active_job
 from .route_identity import route_ref,route_paused,monitor_drained
@@ -101,8 +101,8 @@ def view(job):
         created_at=job.created_at,updated_at=job.updated_at,deadline=job.deadline)
 
 
-def audit(db,job,action,**fields):
-    db.add(Audit(actor_id=job.actor_id,user_id=job.actor_id,action="inference.rolling."+action,
+def audit(db,job,action,*,actor_id=None,**fields):
+    db.add(Audit(actor_id=actor_id if actor_id is not None else job.actor_id,user_id=job.actor_id,action="inference.rolling."+action,
         after=json.dumps(dict(id=job.id,service=job.service,stage=job.stage,cursor=job.cursor,**fields)),
         request_id=secrets.token_hex(16)))
 
@@ -176,7 +176,7 @@ def rolling_router(cfg,database,admin):
             raise HTTPException(404,"rolling_not_found")
         if job.state not in TERMINAL and not job.stop_requested:
             job.stop_requested=True
-            audit(db,job,"stop_requested",operator_id=actor.id)
+            audit(db,job,"stop_requested",actor_id=actor.id)
             db.commit()
         return view(job)
 
@@ -299,6 +299,9 @@ async def step(engine,cfg):
         if job.state=="checking":
             if not healthy_after(db,cfg,endpoint,operation.updated_at):
                 return
+            previous=db.get(NativeProbe,(job.issuer_ref,name))
+            if previous and stamp<previous.started_at+timedelta(seconds=COOLDOWN_SECONDS):
+                return
             job.probe_id=secrets.token_hex(16)
             transition(db,job,"probing",stamp,PROBE_SECONDS)
             try:
@@ -343,7 +346,8 @@ async def step(engine,cfg):
             audit(db,job,"instance_restored",monitor_id=name)
             job.cursor+=1
             job.gate_version=None
-            job.operation_id=job.probe_id=None
+            if job.cursor<len(job.plan):
+                job.operation_id=job.probe_id=None
             transition(db,job,"completed" if job.cursor==len(job.plan) else "queued",stamp,HEALTH_SECONDS)
             db.commit()
             return
