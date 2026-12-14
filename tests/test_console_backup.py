@@ -26,6 +26,18 @@ class BackupTest(unittest.TestCase):
                 with backup.archive(link):
                     pass
 
+    def test_archive_rewinds_underlying_descriptor(self):
+        with tempfile.TemporaryDirectory() as root:
+            path=Path(root)/"sample.dump"
+            expected=b"PGDMP"+b"x"*100
+            path.write_bytes(expected)
+            with backup.archive(path) as source:
+                for _ in range(3):
+                    source.seek(0)
+                    result=subprocess.run([sys.executable,"-c","import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())"],
+                                          stdin=source,capture_output=True,check=True)
+                    self.assertEqual(result.stdout,expected)
+
     @unittest.skipUnless(os.getenv("OD_BACKUP_INTEGRATION")=="1","requires disposable Docker PostgreSQL")
     def test_roundtrip_and_rollback(self):
         name="od-backup-ci-"+uuid.uuid4().hex[:12]
