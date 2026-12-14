@@ -4,6 +4,7 @@ import {Alert,Button,Dialog,Empty,Notice,Spin,Tag} from './ui'
 import {formatTime,request,type Session} from './client'
 import type {ApiBody,ApiResponse} from './api-contract'
 import {useMaintenance} from './service-maintenance'
+import {useInstanceMaintenance} from './instance-maintenance'
 import type {Monitor} from './inference-runtime'
 
 const root='/api/admin/inference/stage-operations' as const
@@ -68,7 +69,10 @@ export default function StageOperations({monitor,session}:{monitor:Monitor;sessi
   const guard=useRef(false)
   const rows=(history.data??[]).filter(op=>op.monitor_id===monitor.id)
   const maintenance=useMaintenance(session)
-  const drained=!maintenance.isError&&maintenance.data?.find(r=>r.service===monitor.service)?.state==='gateway_drained'
+  const instances=useInstanceMaintenance(session)
+  const serviceDrained=!maintenance.isError&&maintenance.data?.find(r=>r.service===monitor.service)?.state==='gateway_drained'
+  const instanceDrained=!instances.isError&&instances.data?.find(r=>r.monitor_id===monitor.id)?.state==='gateway_drained'
+  const drained=serviceDrained||instanceDrained
   const blocked=!drained||history.isPending||history.isError||rows.some(op=>follow(op)||op.state==='restart_returned')
   const snap=monitor.snapshot
   const fresh=monitor.status==='ok'&&snap?.docker_status==='ok'&&Date.now()-Date.parse(snap.sampled_at)<=120000
@@ -102,7 +106,7 @@ export default function StageOperations({monitor,session}:{monitor:Monitor;sessi
     <h3>Stage 远程运维</h3>
     <Notice>实验功能，仅供已断开会话的受控测试。重启可能中断会话；Head 和 LLM API 不支持此操作。可路由不代表实际推理成功。</Notice>
     {history.isPending?<Spin/>:history.isError?<Alert type="error" message="无法读取运维记录" action={<Button onClick={()=>history.refetch()}>重试</Button>}/>:<>
-      {!drained&&<Notice>请先进入服务维护并等待有效网关会话归零。</Notice>}
+      {!drained&&<Notice>请先进入服务或实例维护并等待相关有效网关会话归零。</Notice>}
       <div className="tools">{candidates.map(target=><Button key={target.service} danger disabled={blocked||busy} onClick={()=>select(target)}>重启 {target.service}</Button>)}</div>
       {!candidates.length&&<Notice>当前没有符合重启条件的单副本 Stage。</Notice>}
       <h3>操作记录</h3>
