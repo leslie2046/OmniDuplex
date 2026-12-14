@@ -1,0 +1,228 @@
+"""Connection-local orchestration for gateway-owned cloud Function calls."""
+import asyncio
+import base64
+import json
+import math
+from uuid import uuid4
+
+from . import mcp_executor
+from .protocol import parse_event
+
+MAX_CALLS = 4096
+MAX_ROUNDS = 4
+RESET_INPUT = {"response.cancel", "output_audio_buffer.clear", "input_audio_buffer.commit",
+               "session.close", "playback.interrupted"}
+RESET_OUTPUT = {"input_audio_buffer.committed", "output_audio_buffer.cleared"}
+
+
+class McpRelay:
+    def __init__(self, engine, cfg, grant, upstream, socket):
+        self.engine, self.cfg, self.grant = engine, cfg, grant
+        self.upstream, self.socket = upstream, socket
+        self.lock = asyncio.Lock()
+        self.failed = asyncio.Event()
+        self.initialized = False
+        self.routes = {}
+        self.client_names = set()
+        self.response = None
+        self.calls = {}
+        self.seen = set()
+        self.tasks = set()
+        self.generation = 0
+        self.rounds = 0
+        self.done = self.followed = False
+        self.audio_ms = self.played_ms = 0
+        self.semaphore = asyncio.Semaphore(4)
+
+    def reset(self, new_turn=False):
+        self.generation += 1
+        for task in self.tasks:
+            task.cancel()
+        self.calls.clear()
+        self.response = None
+        self.done = self.followed = False
+        self.audio_ms = self.played_ms = 0
+        if new_turn:
+            self.rounds = 0
+
+    async def close(self):
+        self.reset()
+        await asyncio.gather(*list(self.tasks), return_exceptions=True)
+
+    def cloud_turn(self):
+        return any(c["name"] in self.routes for c in self.calls.values())
+
+    async def send(self, event):
+        await self.upstream.send(json.dumps(event, allow_nan=False, separators=(",", ":")))
+
+    async def input(self, event):
+        """Return False only for redundant client continuation on a managed turn."""
+        kind = event["type"]
+        if kind == "session.update":
+            session = event["session"]
+            if not self.initialized:
+                self.initialized = True
+                specs, routes = await mcp_executor.definitions(self.engine, self.cfg, self.grant)
+                if routes:
+                    local = session.get("tools", [])
+                    names = [t.get("name") for t in local]
+                    if (any(not isinstance(n, str) or not mcp_executor.NAME.fullmatch(n) for n in names)
+                            or len(set(names)) != len(names) or set(names) & routes.keys()
+                            or len(names) + len(specs) > 32):
+                        raise ValueError("tool_name_conflict_or_limit")
+                    self.routes = routes
+                    self.client_names = set(names)
+                    session["tools"] = local + specs
+            elif self.routes and "tools" in session:
+                raise ValueError("reconnect_to_change_tools")
+        if not self.routes:
+            return True
+        item = event.get("item")
+        if kind == "conversation.item.create" and isinstance(item, dict):
+            if item.get("type") == "function_call":
+                raise ValueError("function_call_owned_by_upstream")
+            if item.get("type") == "function_call_output":
+                cid = item.get("call_id")
+                call = self.calls.get(cid) if isinstance(cid, str) else None
+                if (not call or call["name"] not in self.client_names
+                        or not call["complete"] or call["submitted"]):
+                    raise ValueError("invalid_client_function_output")
+                call["submitted"] = True
+            if item.get("role") == "user":
+                self.reset(new_turn=True)
+        if kind in RESET_INPUT:
+            self.reset(new_turn=True)
+        if kind == "playback.ack" and event.get("response_id") == self.response:
+            played = event.get("committed_ms", event.get("played_ms"))
+            if type(played) in (int, float) and math.isfinite(played):
+                self.played_ms = max(self.played_ms, played)
+        if kind == "response.create" and self.cloud_turn():
+            return False
+        return True
+
+    def start_call(self, cid, call):
+        if call["submitted"] or call["started"]:
+            return
+        call["started"] = True
+        task = asyncio.create_task(self.execute(cid, call, self.generation))
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+
+    async def execute(self, cid, call, generation):
+        name = call["name"]
+        try:
+            async with self.semaphore:
+                result = await mcp_executor.execute(self.engine, self.cfg, self.grant,
+                    name, call["arguments"], self.routes[name])
+            async with self.lock:
+                if generation != self.generation or self.calls.get(cid) is not call:
+                    return
+                call["submitted"] = True
+                await self.send({"type": "conversation.item.create", "event_id": uuid4().hex,
+                    "item": {"type": "function_call_output", "call_id": cid, "output": result.output}})
+                await self.socket.send_json({"type": "console.mcp.completed", "call_id": cid,
+                    "name": name, "request_id": result.request_id, "status": result.status,
+                    "elapsed_ms": result.elapsed_ms})
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            self.failed.set()
+
+    async def maybe_follow(self):
+        if (self.followed or not self.done or not self.cloud_turn()
+                or not all(c["complete"] and c["accepted"] for c in self.calls.values())
+                or self.played_ms + 1 < self.audio_ms):
+            return
+        self.followed = True
+        if self.rounds >= MAX_ROUNDS:
+            # Terminate rather than leave the client indefinitely waiting for a final answer.
+            self.failed.set()
+            return
+        self.rounds += 1
+        await self.send({"type": "response.create", "event_id": uuid4().hex})
+
+    def observe_call(self, event, item):
+        kind = event["type"]
+        if kind.startswith("response.output_item") and item.get("type") != "function_call":
+            return
+        cid = event.get("call_id") or item.get("call_id")
+        if not isinstance(cid, str) or not cid or len(cid) > 256:
+            return
+        if cid not in self.calls:
+            if cid in self.seen or len(self.seen) >= MAX_CALLS or len(self.calls) >= 32:
+                raise ValueError("invalid_function_call_id")
+            self.seen.add(cid)
+            self.calls[cid] = {"name": "", "arguments": "", "parts": "", "complete": False,
+                               "started": False, "submitted": False, "accepted": False}
+        call = self.calls[cid]
+        name = event.get("name") or item.get("name")
+        if isinstance(name, str):
+            if call["name"] and call["name"] != name:
+                raise ValueError("function_name_changed")
+            call["name"] = name
+        if call["complete"]:
+            return
+        args = event.get("arguments", item.get("arguments"))
+        if isinstance(args, str) and args:
+            call["arguments"] = args
+        if kind.endswith(".delta") and isinstance(event.get("delta"), str):
+            call["parts"] += event["delta"]
+        if max(len(call["parts"]), len(call["arguments"])) > mcp_executor.MAX_ARGUMENTS:
+            raise ValueError("tool_arguments_too_large")
+        if kind in {"response.output_item.done", "response.function_call_arguments.done"}:
+            if call["name"] not in self.routes and call["name"] not in self.client_names:
+                raise ValueError("unknown_function")
+            call["complete"] = True
+            call["arguments"] = call["arguments"] or call["parts"] or "{}"
+            if call["name"] in self.routes:
+                if self.rounds >= MAX_ROUNDS:
+                    raise ValueError("tool_round_limit")
+                self.start_call(cid, call)
+
+    async def observe(self, raw):
+        """Return the public event payload; annotate intermediate managed responses."""
+        event = parse_event(raw)
+        if not self.routes:
+            return event
+        kind = event["type"]
+        item = event.get("item")
+        item = item if isinstance(item, dict) else {}
+        response = event.get("response")
+        response = response if isinstance(response, dict) else {}
+        rid = event.get("response_id") or response.get("id")
+        if kind == "response.created":
+            self.reset()
+            self.response = rid
+        elif kind in RESET_OUTPUT:
+            self.reset(new_turn=True)
+        elif kind in {"response.output_audio.delta", "response.audio.delta"} and rid == self.response and rid:
+            data = event.get("delta") or event.get("audio")
+            rate = event.get("sample_rate_hz", 24000)
+            if isinstance(data, str) and type(rate) is int and 8000 <= rate <= 96000:
+                self.audio_ms += len(base64.b64decode(data, validate=True)) * 500 / rate
+        elif kind in {"response.output_item.added", "response.output_item.done",
+                      "response.function_call_arguments.done", "response.function_call_arguments.delta"} and rid == self.response and rid:
+            self.observe_call(event, item)
+        elif kind in {"conversation.item.created", "conversation.item.added", "conversation.item.done"} and item.get("type") == "function_call_output":
+            cid = item.get("call_id")
+            call = self.calls.get(cid) if isinstance(cid, str) else None
+            if call and call["submitted"]:
+                call["accepted"] = True
+        elif kind == "duplex.function_call.settled":
+            status = event.get("event")
+            if isinstance(status, dict):
+                cid = status.get("call_id")
+                call = self.calls.get(cid) if isinstance(cid, str) else None
+                if call and status.get("state") in {"cancelled", "timed_out"}:
+                    self.reset(new_turn=True)
+                elif call and call["submitted"] and status.get("state") == "accepted":
+                    call["accepted"] = True
+        elif kind == "response.done" and rid == self.response and rid:
+            if response.get("status") != "completed":
+                self.reset(new_turn=True)
+            else:
+                self.done = True
+                if self.cloud_turn():
+                    event["console_mcp_pending"] = True
+        await self.maybe_follow()
+        return event
