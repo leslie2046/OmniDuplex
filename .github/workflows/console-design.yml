@@ -106,9 +106,10 @@ jobs:
           cache: npm
           cache-dependency-path: console/package-lock.json
       - run: python -m pip install -r backend/requirements-test.txt
+      - run: npm ci
+      - run: npm run api:check
       - run: python -m pytest -q
         working-directory: console/backend
-      - run: npm ci
       - run: npx playwright install --with-deps chromium --only-shell
       - run: python -m tests.browser
         working-directory: console/backend

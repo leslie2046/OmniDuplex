@@ -49,6 +49,10 @@ class SettingsView(SettingsEdit):
     mcp_connections: int
 
 
+class BrandingView(BaseModel):
+    site_name: str
+
+
 class AuditRow(BaseModel):
     request_id: str
     actor_id: int | None
@@ -82,7 +86,7 @@ def platform_router(cfg, database, admin):
             provider_connections=len(cfg.provider_connections), mcp_connections=len(cfg.mcp_connections))
 
     @api.get("/api/branding")
-    def branding(db: Session = Depends(database)):
+    def branding(db: Session = Depends(database)) -> BrandingView:
         return {"site_name": effective(db, cfg)[0]}
 
     @api.get("/api/admin/settings")

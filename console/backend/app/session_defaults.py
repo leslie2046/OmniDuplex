@@ -58,7 +58,7 @@ class DefaultsEdit(BaseModel):
 
 
 class DefaultsView(DefaultsEdit):
-    model: str
+    model: Literal['cascade-local', 'cascade-api', 'minicpm-o', 'aura']
 
 
 def native_fields(model):

@@ -3,9 +3,9 @@ import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Empty, Notice, Pagination, Spin } from './ui'
 import { formatTime, request } from './client'
 
-type Call={id:string;response_ref:string|null;tool_name:string;server_id:string;tool_id:string;
-  started_at:string;ended_at:string|null;status:string;queue_ms:number|null;execution_ms:number|null;total_ms:number|null}
-type Page={trace_enabled:boolean;total:number;items:Call[]}
+import type { ApiResponse } from './api-contract'
+
+type Page=ApiResponse<'/api/me/sessions/{session_id}/mcp-calls'>
 const labels:Record<string,string>={
   pending:'未记录结束',completed:'调用成功',cancelled:'已取消',invalid_tool_call:'调用格式无效',
   invalid_tool_arguments:'工具参数无效',tool_not_authorized:'工具未授权',tool_invalid_result:'结果无效',

@@ -1,12 +1,13 @@
 import { Alert, Button, Empty, Spin, Table, Tag, Notice } from './ui'
 import { formatTime } from './client'
 
-export type Replica={id:string;state:'created'|'running'|'paused'|'restarting'|'removing'|'exited'|'dead';health:'healthy'|'unhealthy'|'starting'|null;restarts:number;started_at:string|null}
-type Stage={service:string;replicas:Replica[]}
-type GPU={index:number;name:string;memory_total_mib:number|null;memory_used_mib:number|null;utilization_percent:number|null;temperature_c:number|null;power_w:number|null}
-type Snapshot={version:1;profile:string;sampled_at:string;docker_status:'ok'|'unavailable'|'profile_mismatch';gpu_status:'ok'|'unavailable';stages:Stage[];gpus:GPU[]}
-export type Monitor={id:string;service:string;profile:string;status:'ok'|'unreachable'|'unauthorized'|'invalid'|'stale';snapshot:Snapshot|null}
-export type RuntimeInventory={sampled_at:string;monitors:Monitor[]}
+import type { ApiResponse } from './api-contract'
+
+export type RuntimeInventory=ApiResponse<'/api/admin/inference/runtime'>
+export type Monitor=RuntimeInventory['monitors'][number]
+type Snapshot=NonNullable<Monitor['snapshot']>
+export type Replica=Snapshot['stages'][number]['replicas'][number]
+type GPU=Snapshot['gpus'][number]
 const statusNames={ok:'已采样',unreachable:'采集器不可达',unauthorized:'采集器认证失败',invalid:'快照格式或实例不匹配',stale:'采集数据已过期'}
 const states={created:'已创建',running:'运行中',paused:'已暂停',restarting:'重启中',removing:'移除中',exited:'已退出',dead:'异常停止'}
 const health={healthy:'健康',unhealthy:'不健康',starting:'初始化中'}

@@ -4,12 +4,14 @@ import { Alert, Button, Empty, Notice, Pagination, Spin } from './ui'
 import { formatTime, request } from './client'
 import McpTraces from './mcp-traces'
 import type { BrowserPlaybackMetrics } from './browser-playback'
+import type { ApiResponse } from './api-contract'
 import './performance.css'
 
-type Stage=Record<string,number|boolean>
-export type ResponseTrace=Partial<BrowserPlaybackMetrics>&{id:string;input_ref:string|null;origin:string|null;started_at:string;ended_at:string;status:string;
-  ttft_ms:number|null;ttfa_ms:number|null;endpoint_to_audio_ms:number|null;input_tokens:number|null;output_tokens:number|null;token_source:string|null;stages:Record<string,Stage>}
-type TracePage={model:string|null;llm_model?:string|null;trace_enabled:boolean;mcp_trace_enabled?:boolean;ready_at:string|null;total:number;items:ResponseTrace[]}
+type TracePage=ApiResponse<'/api/me/sessions/{session_id}/responses'>
+type PersistedTrace=TracePage['items'][number]
+type Stage=PersistedTrace['stages'][string]
+// Live socket traces arrive before optional client playback samples are persisted.
+export type ResponseTrace=Omit<PersistedTrace,keyof BrowserPlaybackMetrics>&Partial<Pick<PersistedTrace,keyof BrowserPlaybackMetrics>>
 const status:Record<string,string>={completed:'已完成',cancelled:'已取消',failed:'失败',incomplete:'未完整记录'}
 export const ms=(n:number|null|undefined)=>n==null?'—':Math.round(n)+' ms'
 const valid=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v)&&v>=0
@@ -49,7 +51,7 @@ function Waterfall({stages,model}:{stages:Record<string,Stage>;model?:string|nul
   </div>
 }
 
-export function BrowserPlaybackDetails({row}:{row:Partial<BrowserPlaybackMetrics>}){
+export function BrowserPlaybackDetails({row}:{row:Partial<Pick<PersistedTrace,keyof BrowserPlaybackMetrics>>}){
   return <div className="perfSection"><h3>浏览器首播（客户端观测）</h3><dl>
     <dt>首音频包 → 首播</dt><dd>{ms(row.browser_packet_to_playback_ms)}</dd>
     <dt>ASR 完成事件 → 首播</dt><dd>{ms(row.browser_asr_to_playback_ms)}</dd>

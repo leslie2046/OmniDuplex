@@ -167,3 +167,20 @@ GET /api/me/sessions/{session_id}/mcp-calls?page=1 每页 10 条，当前 issuer
 实时性能保留本次本地观测，即使旧网关不支持上报。新版网关仅在浏览器连接上、观测到该响应有效音频包及终态后，通过 console.performance.response 的 playback_response_id 字段告知浏览器关联机会。浏览器以 salted response_ref 提交 console.performance.playback，三个数值字段按 0–120000 ms 整数校验、未关联锚点保持 null。每个有资格响应最多接受一条，拒绝未知、重复或无效记录，不转发 Native / MCP，也不开放给 Bearer SDK；非法可选浏览器样本忽略，不影响语音交互。已有响应异步写库队列按 session_id + response_ref 更新，终态先插入再更新，无新同步数据库调用；断线、队列溢出或旧网关可能只保留本地测量，历史缺失不代表无声。仅持久化数值与原有响应引用，保留策略沿用响应记录级联清理，不存音频、原始输入/响应 ID 或额外设备信息。浏览器上报可由客户端伪造，明确作为客户端观测，不用于服务端 TTFA/P95、计费或可信 SLO。会话详情与 Playground 分别展示客户端指标，网关 TTFA 与 Stage 瀑布图保持原有口径和独立时间轴。
 
 新增 Cascade/AURA 模拟上游网关测试，覆盖绑定响应、未知及重复上报、未关联锚点、SDK 拒绝和数据库读取；浏览器自动化用确定性输出时钟测试首播、首播前打断、不支持时间戳和会话详情。无需重新构建 Native 推理镜像，Console 后端与前端应同时升级。真实物理扬声器延迟、不同浏览器/操作系统的输出时间戳准确度以及真实语音并发仍需实机验证。原生 Stage 成员注册和模型就绪状态仍待开发，不以容器状态替代。
+
+## OpenAPI HTTP 接口契约同步（待验证）
+
+Console 的 HTTP DTO 以 FastAPI 实际路由与 Pydantic 模型为源，不再手工维护供应商、MCP、仪表盘、推理监控、平台设置、审计、响应历史和会话默认值的重复结构。补齐品牌、本地登录状态、可选 API 模型的响应声明；本地登录请求沿用 4 KiB 有界读取与通用错误响应，通过同一个严格模型约束实际输入并描述 OpenAPI 请求体；OIDC 跳转契约明确 303。前端由 `src/api-contract.ts` 按接口路径/方法推导 JSON 响应和请求体类型（避免同名 Catalog 歧义），关键表单 payload 编译期检查。WebSocket 事件仍单独维护；实时响应允许晚到的浏览器测量字段缺失。不是运行时 JSON 校验或完整客户端 SDK，也不承诺 OpenAPI 表达全部动态授权、业务规则和错误分支。
+
+从项目根目录运行（Python 3.14、Node 24 与 CI 一致，使用已有虚拟环境）：
+
+```sh
+python -m pip install -r console/backend/requirements.txt
+cd console
+npm ci
+npm run api:types
+npm run api:check
+npm run verify
+```
+
+离线导出模块 `console/backend/app/export_openapi.py` 只构造应用及 OpenAPI schema，不执行 FastAPI lifespan、不连接数据库、不访问 OIDC、不读取部署环境变量与 .env。生成器使用锁定的 openapi-typescript 版本及后端 Pydantic 版本，按固定顺序输出 `src/api.d.ts`；勿手改生成文件。Windows/Unix 换行归一后精确比对。修改 HTTP 接口后重新生成并与接口修改一起提交；CI access 先执行 `npm run api:check`，若文件缺失、过期或生成失败则失败，且不自动改源码。生成不需要 PostgreSQL，但后端完整验收仍需要测试数据库。保留原有 TypeScript 构建、Playwright、视觉回归、迁移及权限检查。没有数据库迁移，也没有 Native 镜像变更。完整运行时协议和真实部署仍需按原有验收流程测试。

@@ -1,3 +1,4 @@
+import type { ApiResponse } from './api-contract'
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { QueryClientProvider, useMutation, useQuery } from '@tanstack/react-query'
@@ -73,8 +74,8 @@ function App() {
     window.addEventListener('pageshow',refresh)
     return ()=>window.removeEventListener('pageshow',refresh)
   },[])
-  const branding=useQuery({queryKey:['branding'],queryFn:()=>request<{site_name:string}>('/api/branding'),enabled:me.isSuccess&&!me.data,staleTime:60000})
-  const localStatus=useQuery({queryKey:['local-login-status'],queryFn:()=>request<{enabled:boolean}>('/auth/local/status'),enabled:me.isSuccess&&!me.data,staleTime:60000})
+  const branding=useQuery({queryKey:['branding'],queryFn:()=>request<ApiResponse<'/api/branding'>>('/api/branding'),enabled:me.isSuccess&&!me.data,staleTime:60000})
+  const localStatus=useQuery({queryKey:['local-login-status'],queryFn:()=>request<ApiResponse<'/auth/local/status'>>('/auth/local/status'),enabled:me.isSuccess&&!me.data,staleTime:60000})
   const session=me.data
   const siteName=(session as (Session&{site_name?:string})|null|undefined)?.site_name||branding.data?.site_name||'OmniDuplex'
   const user=session?.user

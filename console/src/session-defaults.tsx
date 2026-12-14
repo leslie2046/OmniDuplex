@@ -3,14 +3,14 @@ import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Icon, Input, Notice, Select, Spin } from './ui'
 import { queries, request, type Session } from './client'
 import { appModes, isRealtimeModel } from './app-modes'
-import type { components } from './api'
+import type { Schema, ApiBody, ApiResponse } from './api-contract'
 import './session-defaults.css'
 
-type AppModel=components['schemas']['AppView']['model']
+type AppModel=Schema['AppView']['model']
 type NumericKey='temperature'|'max_tokens'|'top_p'|'top_k'|'min_p'|'presence_penalty'|'repetition_penalty'|'history_turns'|'max_tool_rounds'|'tool_result_timeout_s'
-type TextKey='instructions'|'tts_speaker'|'tts_language'|'tts_instruct'|'overlap_policy'
-export type Defaults={allow_override:boolean}&Partial<Record<NumericKey,number|null>>&Partial<Record<TextKey,string|null>>
-export type DefaultsView={version:number;model:AppModel;defaults:Defaults}
+type TextKey='instructions'|'tts_speaker'|'tts_language'|'tts_instruct'
+export type Defaults=Schema['SessionDefaults']
+export type DefaultsView=ApiResponse<'/api/me/apps/{app_id}/defaults'>
 type Spec={key:NumericKey;label:string;min:number;max:number;step:number}
 const numeric:Spec[]=[
   {key:'temperature',label:'Temperature',min:0,max:2,step:.1},
@@ -24,7 +24,7 @@ const numeric:Spec[]=[
   {key:'max_tool_rounds',label:'最大工具调用轮数',min:1,max:5,step:1},
   {key:'tool_result_timeout_s',label:'工具结果等待（秒）',min:1,max:120,step:.1}
 ]
-const textKeys:TextKey[]=['instructions','tts_speaker','tts_language','tts_instruct','overlap_policy']
+const textKeys:TextKey[]=['instructions','tts_speaker','tts_language','tts_instruct']
 const url=(id:string)=>'/api/me/apps/'+id+'/defaults'
 export const defaultsKey=(userId:number|string,id:string)=>['app-defaults',userId,id]
 export function useAppDefaults(userId:number|string,id?:string){
@@ -42,7 +42,7 @@ export default function SessionDefaultsPanel({session,appId,model}:{session:Sess
 }
 
 function DefaultsEditor({value,session,appId,saved,setSaved,reload}:{value:DefaultsView;session:Session;appId:string;saved:boolean;setSaved:(v:boolean)=>void;reload:()=>void}){
-  const allKeys=[...textKeys,...numeric.map(n=>n.key)]
+  const allKeys=[...textKeys,'overlap_policy' as const,...numeric.map(n=>n.key)]
   const initial=()=>Object.fromEntries(allKeys.map(k=>[k,String(value.defaults[k]??'')]))
   const [draft,setDraft]=useState<Record<string,string>>(initial)
   const [allow,setAllow]=useState(value.defaults.allow_override)
@@ -57,6 +57,8 @@ function DefaultsEditor({value,session,appId,saved,setSaved,reload}:{value:Defau
     if(busy||!dirty)return
     const data:Defaults={allow_override:allow}
     for(const key of textKeys)if(draft[key].trim())data[key]=draft[key]
+    const overlap=draft.overlap_policy
+    if(overlap==='barge_in_on_speech'||overlap==='listen_only')data.overlap_policy=overlap
     for(const spec of applicable){
       const raw=draft[spec.key]
       if(!raw.trim())continue
@@ -68,7 +70,7 @@ function DefaultsEditor({value,session,appId,saved,setSaved,reload}:{value:Defau
     }
     setBusy(true);setError('');setSaved(false)
     try{
-      const result=await request<DefaultsView>(url(appId),session.csrf,{version:value.version,defaults:data},'PATCH')
+      const result=await request<DefaultsView>(url(appId),session.csrf,{version:value.version,defaults:data} satisfies ApiBody<'/api/me/apps/{app_id}/defaults','patch'>,'PATCH')
       queries.setQueryData(defaultsKey(session.user.id,appId),result)
       await queries.invalidateQueries({queryKey:['apps',session.user.id]})
       setSaved(true)

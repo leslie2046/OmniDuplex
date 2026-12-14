@@ -1,0 +1,47 @@
+"""The generated HTTP contract must be concrete and independent of deployment."""
+import json
+
+from sqlalchemy.engine import Engine
+
+from app.export_openapi import schema
+
+
+def test_offline_http_contract(monkeypatch):
+    monkeypatch.setenv("OD_DATABASE_URL", "not-a-valid-database")
+    monkeypatch.setenv("OD_ORIGIN", "not-a-valid-origin")
+    monkeypatch.setenv("OD_OIDC_CLIENT_SECRET", "never-include-this-in-openapi")
+    def no_connection(*args, **kwargs):
+        raise AssertionError("OpenAPI export must not connect to a database")
+    monkeypatch.setattr(Engine, "connect", no_connection)
+    document = schema()
+    assert document == schema()
+    serialized = json.dumps(document)
+    assert "never-include-this-in-openapi" not in serialized
+    assert "schema-export" not in serialized
+    assert "issuer.invalid" not in serialized
+    paths = document["paths"]
+    for path, operations in paths.items():
+        for method, operation in operations.items():
+            if method not in {"get", "post", "patch", "delete", "put"}:
+                continue
+            for code, response in operation["responses"].items():
+                if code in {"200", "201"} and path.startswith(("/api/", "/auth/local/")):
+                    assert response["content"]["application/json"]["schema"], (path, method, code)
+                if code in {"204", "303"}:
+                    assert not response.get("content"), (path, method, code)
+    for path in ("/auth/login", "/auth/callback"):
+        assert "303" in paths[path]["get"]["responses"]
+    login = paths["/auth/local/login"]["post"]["requestBody"]
+    assert login["required"]
+    body = login["content"]["application/json"]["schema"]
+    assert set(body["required"]) == {"username", "password"}
+    assert body["additionalProperties"] is False
+    assert body["properties"]["password"]["writeOnly"] is True
+    models = document["components"]["schemas"]
+    assert "provider_model_id" in models["AppView"]["properties"]
+    assert "auth_source" in models["Profile"]["properties"]
+    assert "mcp_trace_enabled" in models["TracePage"]["properties"]
+    assert "browser_packet_to_playback_ms" in models["ResponseTrace"]["properties"]
+    assert "/api/admin/inference/runtime" in paths
+    assert "/api/me/sessions/{session_id}/mcp-calls" in paths
+    assert "/v1/realtime" not in paths  # WebSocket events are a separate contract.

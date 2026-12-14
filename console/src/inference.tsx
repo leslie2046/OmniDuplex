@@ -4,11 +4,12 @@ import { Alert, Button, Dialog, Empty, Icon, Notice, Select, Spin, Table, Tag } 
 import { request, formatTime, type Session } from './client'
 import { appModes } from './app-modes'
 import RuntimeDetails, { stageSummary, type RuntimeInventory } from './inference-runtime'
+import type { ApiResponse } from './api-contract'
 import './inference.css'
 
 type Mode=keyof typeof appModes
-type Service={id:Mode;configured:boolean;gateway_supported:boolean;native_model:string|null;health:'healthy'|'unreachable'|'unknown'|'unconfigured'|'unsupported';bound_apps:number;enabled_apps:number;active_sessions?:number;avg_ttfa_ms?:number|null;p95_ttfa_ms?:number|null;ttfa_samples?:number;failed_responses?:number;measured_responses?:number}
-type Inventory={sampled_at:string;services:Service[]}
+type Inventory=ApiResponse<'/api/admin/inference/services'>
+type Service=Inventory['services'][number]
 const healthNames={healthy:'健康端点正常',unreachable:'健康探测失败',unknown:'健康状态未知',unconfigured:'未配置',unsupported:'网关待接入'}
 const icons={ 'cascade-local':'Cpu','cascade-api':'Cloud','minicpm-o':'AudioLines',aura:'AudioLines'} as const
 const route=(id:Mode)=>'#services/'+id

@@ -4,10 +4,12 @@ import { Alert, Button, Dialog, Empty, Icon, Input, Notice, Pagination, Select, 
 import { queries, request, type Session } from './client'
 import './providers.css'
 
-type Kind='llm'|'asr'
-type Model={id:string;model_id:string;alias:string;kind:Kind;enabled:boolean;version:number}
-type Provider={id:string;name:string;base_url:string;connection_ref:string|null;enabled:boolean;configured:boolean;version:number;models:Model[]}
-type Catalog={providers:Provider[];connections:{ref:string;base_url:string;has_key:boolean}[]}
+import type { ApiBody, ApiResponse } from './api-contract'
+
+type Catalog=ApiResponse<'/api/admin/providers'>
+type Provider=Catalog['providers'][number]
+type Model=Provider['models'][number]
+type Kind=Model['kind']
 type Editor={type:'provider';provider?:Provider}|{type:'model';provider:Provider;model?:Model}|{type:'delete';provider:Provider;model?:Model}|{type:'import';provider:Provider}
 const root='/api/admin/providers'
 const kinds={llm:'LLM',asr:'ASR'}
@@ -58,33 +60,33 @@ export default function ProvidersPanel({session}:{session:Session}){
     catch(e){setError(e instanceof Error?e.message:'操作失败')}
     finally{setBusy(false)}
   }
-  const providerSpec=(p:Provider,enabled:boolean)=>({name:p.name,base_url:p.base_url,connection_ref:p.connection_ref,enabled,version:p.version})
-  const modelSpec=(m:Model,enabled:boolean)=>({model_id:m.model_id,alias:m.alias,kind:m.kind,enabled,version:m.version})
+  const providerSpec=(p:Provider,enabled:boolean):ApiBody<'/api/admin/providers/{provider_id}','patch'>=>({name:p.name,base_url:p.base_url,connection_ref:p.connection_ref,enabled,version:p.version})
+  const modelSpec=(m:Model,enabled:boolean):ApiBody<'/api/admin/providers/{provider_id}/models/{model_id}','patch'>=>({model_id:m.model_id,alias:m.alias,kind:m.kind,enabled,version:m.version})
   function save(){
     if(!editor)return
     void run(async()=>{
       const p=editor.provider
       if(editor.type==='provider'){
-        const spec={name:name.trim(),base_url:url.trim(),connection_ref:ref||null,enabled}
+        const spec={name:name.trim(),base_url:url.trim(),connection_ref:ref||null,enabled} satisfies ApiBody<'/api/admin/providers','post'>
         const result=await request<Provider>(p?root+'/'+p.id:root,session.csrf,p?{...spec,version:p.version}:spec,p?'PATCH':'POST')
         setSelected(result.id);reset()
       }else if(editor.type==='model'){
         const m=editor.model
-        const spec={model_id:modelId.trim(),alias:name.trim(),kind:modelKind,enabled}
+        const spec={model_id:modelId.trim(),alias:name.trim(),kind:modelKind,enabled} satisfies ApiBody<'/api/admin/providers/{provider_id}/models','post'>
         await request(root+'/'+editor.provider.id+'/models'+(m?'/'+m.id:''),session.csrf,m?{...spec,version:m.version}:spec,m?'PATCH':'POST')
         reset()
       }else if(editor.type==='delete'){
         const m=editor.model
         await request(root+'/'+editor.provider.id+(m?'/models/'+m.id:'')+'?version='+(m?.version??editor.provider.version),session.csrf,undefined,'DELETE')
       }else if(editor.type==='import'){
-        await request(root+'/'+editor.provider.id+'/import',session.csrf,{model_ids:picked,kind:modelKind},'POST')
+        await request(root+'/'+editor.provider.id+'/import',session.csrf,{model_ids:picked,kind:modelKind} satisfies ApiBody<'/api/admin/providers/{provider_id}/import','post'>,'POST')
         reset()
       }
     })
   }
   function discover(p:Provider){
     void run(async()=>{
-      const result=await request<{model_ids:string[]}>(root+'/'+p.id+'/discover',session.csrf,undefined,'POST')
+      const result=await request<ApiResponse<'/api/admin/providers/{provider_id}/discover','post'>>(root+'/'+p.id+'/discover',session.csrf,undefined,'POST')
       setDiscovered(result.model_ids)
       setNotice('目录连接成功，返回 '+result.model_ids.length+' 个模型标识。未验证实际推理能力。')
     },false)

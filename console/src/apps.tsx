@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Select, Spin, Tag, Notice, Table, Pagination } from './ui'
 import { formatTime, queries, request, type Session } from './client'
-import type { components } from './api'
+import type { Schema, ApiBody, ApiResponse } from './api-contract'
 import SessionLogs from './session-logs'
 import { AppMcpPanel } from './mcp'
 import SessionDefaultsPanel from './session-defaults'
@@ -11,9 +11,8 @@ import quickstart from './quickstart.py?raw'
 import './apps.css'
 import wave from '../.generated/wave.svg?raw'
 
-type Schema = components['schemas']
-type App = Schema['AppView'] & {provider_model_id?:string|null}
-type ApiModel={id:string;model_id:string;alias:string;provider_name:string}
+type App = Schema['AppView']
+type ApiModel=ApiResponse<'/api/me/apps/available-api-models'>[number]
 function useApiModels(session:Session,enabled:boolean){
   return useQuery({queryKey:['available-api-models',session.user.id],queryFn:()=>request<ApiModel[]>(root+'/available-api-models'),enabled})
 }
@@ -45,7 +44,7 @@ function ModelConfiguration({app,session}:{app:App;session:Session}){
     if(busy||!canSave)return
     setBusy(true);setError('');setSaved(false)
     try{
-      await request<App>(root+'/'+app.id,session.csrf,{name:app.name,description:app.description||'',model,enabled:app.enabled,version:app.version,...(model==='cascade-api'?{provider_model_id:bound}:{})},'PATCH')
+      await request<App>(root+'/'+app.id,session.csrf,{name:app.name,description:app.description||'',model,enabled:app.enabled,version:app.version,...(model==='cascade-api'?{provider_model_id:bound}:{})} satisfies ApiBody<'/api/me/apps/{app_id}','patch'>,'PATCH')
       setSaved(true)
       await queries.invalidateQueries({queryKey:['apps',session.user.id]})
     }catch(e){setError(e instanceof Error?e.message:'操作失败，请重试。')}
@@ -183,7 +182,7 @@ export default function Apps({session}:{session:Session}){
     if(busy||(!operation&&!creating)||(creating&&(!name.trim()||!validBinding)))return
     const csrf=session.csrf
     const url=root+'/'+target?.id
-    const spec={name:name.trim(),description:description.trim(),model,...(creating&&model==='cascade-api'?{provider_model_id:bound}:{})}
+    const spec={name:name.trim(),description:description.trim(),model,...(creating&&model==='cascade-api'?{provider_model_id:bound}:{})} satisfies ApiBody<'/api/me/apps','post'>
     setError('')
     setBusy(true)
     try{
@@ -204,7 +203,7 @@ export default function Apps({session}:{session:Session}){
         }else{
           const path=url+'/keys'+(key?'/'+key.id+'/rotate':'')
           const result=await request<Issued>(path,csrf,{name:name.trim(),
-            expires_at:expiry?new Date(expiry).toISOString():null},'POST')
+            expires_at:expiry?new Date(expiry).toISOString():null} satisfies ApiBody<'/api/me/apps/{app_id}/keys','post'>,'POST')
           setIssued(result)
         }
       }

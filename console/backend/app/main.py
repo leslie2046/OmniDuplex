@@ -141,7 +141,7 @@ def create_app(settings: Settings | None = None, *, transport=None):
     def redirect(path):
         return RedirectResponse(cfg.origin + path, status_code=303)
 
-    @app.get("/auth/login")
+    @app.get("/auth/login", status_code=303, response_class=RedirectResponse)
     def login(db: Session = Depends(database)):
         state, browser, nonce, verifier = [secrets.token_urlsafe(48) for _ in range(4)]
         try:
@@ -157,7 +157,7 @@ def create_app(settings: Settings | None = None, *, transport=None):
         response.set_cookie(flow, browser, max_age=300, **cookie_args)
         return response
 
-    @app.get("/auth/callback")
+    @app.get("/auth/callback", status_code=303, response_class=RedirectResponse)
     def callback(request: Request, db: Session = Depends(database)):
         params = request.query_params
         key = digest(request.cookies.get(flow, "") + ":" + params.get("state", ""))

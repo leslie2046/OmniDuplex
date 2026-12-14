@@ -3,7 +3,7 @@ import type { Account } from '../src/client'
 
 const admin: Account = {
   id:1, name:'林舟', email:'lin@example.com', role:'admin', status:'active',
-  last_login:'2026-12-13T02:30:00Z', version:1
+  last_login:'2026-12-13T02:30:00Z', version:1, auth_source:'oidc'
 }
 const pending: Account = {
   ...admin, id:2, name:'周瑶', email:'yao@example.com', role:'user', status:'pending'

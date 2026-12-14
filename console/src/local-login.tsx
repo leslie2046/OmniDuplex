@@ -1,3 +1,4 @@
+import type { ApiBody } from './api-contract'
 import { useState } from 'react'
 import { Alert, Button, Input } from './ui'
 import { queries } from './client'
@@ -12,7 +13,7 @@ export default function LocalLogin({onCancel}:{onCancel:()=>void}){
     setBusy(true);setError('')
     try{
       const response=await fetch('/auth/local/login',{method:'POST',credentials:'same-origin',cache:'no-store',
-        headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password})})
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password} satisfies ApiBody<'/auth/local/login','post'>)})
       setPassword('')
       if(!response.ok){
         setError(response.status===429?'登录尝试过多，请至少一分钟后重试。':response.status===401?'用户名或密码错误。':'无法完成本地登录，请稍后重试。')
