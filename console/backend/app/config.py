@@ -104,7 +104,6 @@ class Settings(BaseSettings):
     provider_connections: dict[str, ProviderConnection] = Field(default_factory=dict)
     inference_monitors: dict[str, InferenceMonitor] = Field(default_factory=dict, max_length=8)
     gpu_history_enabled: bool = True
-    inference_alerts_enabled: bool = False
 
     def upstream_for(self, model: str) -> str | None:
         return {PUBLIC_MODEL: self.cascade_upstream, AURA_MODEL: self.aura_upstream}.get(model)
