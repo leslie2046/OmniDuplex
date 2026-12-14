@@ -39,10 +39,10 @@ def route_descriptor(value):
 
 
 def verify(token, key, *, clock=time.time):
-    if not key or not isinstance(token, str) or len(token) > 4096:
+    if not key or not isinstance(token, str) or len(token) > 4096 or not token.startswith("odr1_"):
         raise ValueError("API route authorization required")
     try:
-        encoded, signature = token.split(".")
+        encoded, signature = token.removeprefix("odr1_").split(".")
         expected = hmac.new(key.encode(), DOMAIN + encoded.encode("ascii"), hashlib.sha256).hexdigest()
         if not hmac.compare_digest(signature, expected):
             raise ValueError
@@ -53,7 +53,7 @@ def verify(token, key, *, clock=time.time):
                 or not isinstance(nonce, str) or not re.fullmatch(r"[0-9a-f]{32}", nonce)):
             raise ValueError
         return route_descriptor(payload)
-    except (ValueError, TypeError, KeyError, AttributeError, UnicodeError) as exc:
+    except (ValueError, TypeError, KeyError, AttributeError, UnicodeError, RecursionError):
         raise ValueError("Invalid or expired API route authorization") from None
 
 

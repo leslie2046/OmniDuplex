@@ -2,7 +2,7 @@
 
 import json
 
-from .api_route_proof import ROUTE_FIELD
+from .api_route_proof import ROUTE_FIELD, redact
 
 PUBLIC_MODEL = "cascade-local"
 NATIVE_MODEL = "Qwen/Qwen3-ASR-1.7B"
@@ -73,6 +73,8 @@ def to_native(raw: str, model: str = PUBLIC_MODEL, policy=None, observer=None) -
 
 
 def to_public(raw: str, model: str = PUBLIC_MODEL, observer=None) -> str:
+    if model == 'cascade-api' and 'odr1_' in raw:
+        raw = redact(raw)
     event = parse_event(raw)
     if observer is not None:
         observer(event)

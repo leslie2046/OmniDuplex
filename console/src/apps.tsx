@@ -54,7 +54,7 @@ function ModelConfiguration({app,session}:{app:App;session:Session}){
   return <div className="appSplit"><section className="panel"><h2>推理服务</h2><form className="appForm" onSubmit={e=>{e.preventDefault();void save()}}>
     <label>推理模式<Select aria-label="推理模式" value={model} onChange={setModel} options={Object.entries(appModes).map(([value,label])=>({value,label}))}/></label>
     {model==='cascade-api'&&<><label>外部语言模型<Select aria-label="外部语言模型" value={selected?bound:undefined} loading={models.isFetching} options={apiOptions(models.data)} onChange={setBound} placeholder="选择已启用且配置路由的模型"/></label>{models.error?<Alert type="error" message="模型目录读取失败" action={<Button onClick={()=>models.refetch()}>重试</Button>}/>:!models.isPending&&!models.data?.length?<Notice>暂无可用模型，请管理员配置供应商、模型和对应 API 级联实例。</Notice>:null}</>}
-    <Notice>{model==='cascade-api'?'连接将路由至所选模型对应的服务端固定 API 级联实例。':model==='cascade-local'?'本地级联使用服务端配置的模型。':model==='aura'?'AURA 2 支持语音与文本。':'端到端实时网关暂未开放。'}</Notice>
+    <Notice>{model==='cascade-api'?'连接将使用应用绑定的外部模型，支持固定实例或共享 API Worker。':model==='cascade-local'?'本地级联使用服务端配置的模型。':model==='aura'?'AURA 2 支持语音与文本。':'端到端实时网关暂未开放。'}</Notice>
     <Notice>保存修改会断开当前应用的连接。切换模式前请确认客户端支持目标服务的会话参数。</Notice>
     {error&&<Alert type="error" message={error}/>}
     {saved&&<Alert type="success" message="模型配置已保存"/>}
@@ -231,7 +231,7 @@ export default function Apps({session}:{session:Session}){
         <label>应用名称<Input autoFocus required value={name} maxLength={24} placeholder="例如，智能客服" onChange={e=>setName(e.target.value)}/></label>
         <label>用途说明<Input value={description} maxLength={80} placeholder="选填" onChange={e=>setDescription(e.target.value)}/></label>
         <label>推理模式<Select aria-label="推理模式" value={model} onChange={setModel} options={Object.entries(appModes).map(([value,label])=>({value,label}))}/></label>
-        {model==='cascade-api'?<><Notice>仅显示已启用且具有固定实例路由的外部语言模型。</Notice><label>外部语言模型<Select aria-label="外部语言模型" value={bound||undefined} loading={models.isFetching} placeholder="选择外部语言模型" options={apiOptions(models.data)} onChange={setBound}/></label>{models.error?<Alert type="error" message="模型目录读取失败"/>:!models.isPending&&!models.data?.length?<Notice>暂无可用模型，请联系管理员。</Notice>:null}</>:<Notice>{model==='cascade-local'?'本地级联使用服务端配置的模型，无需选择外部模型。':model==='aura'?'AURA 2 连接已运行的 AURA Stage 服务，支持语音与文本。':'端到端模式由独立实例提供，实时网关暂未开放。'}</Notice>}
+        {model==='cascade-api'?<><Notice>仅显示已启用且具有服务端路由的外部语言模型。</Notice><label>外部语言模型<Select aria-label="外部语言模型" value={bound||undefined} loading={models.isFetching} placeholder="选择外部语言模型" options={apiOptions(models.data)} onChange={setBound}/></label>{models.error?<Alert type="error" message="模型目录读取失败"/>:!models.isPending&&!models.data?.length?<Notice>暂无可用模型，请联系管理员。</Notice>:null}</>:<Notice>{model==='cascade-local'?'本地级联使用服务端配置的模型，无需选择外部模型。':model==='aura'?'AURA 2 连接已运行的 AURA Stage 服务，支持语音与文本。':'端到端模式由独立实例提供，实时网关暂未开放。'}</Notice>}
         {error&&<Alert type="error" message={error}/>}
         <div className="appFormActions"><Button type="primary" htmlType="submit" loading={busy} disabled={!name.trim()||!validBinding} icon={<Icon name="Check" size={16}/>}>创建应用</Button></div>
       </form></section><section className="panel"><h2>接入步骤</h2><div className="appSteps">{['绑定一种推理模式','配置会话和工具','在应用内创建密钥','通过 WebSocket 接入'].map((step,i)=><div key={step}>{'0'+(i+1)}　{step}</div>)}</div><Notice>创建应用不会启动新的推理实例。浏览器在线调试无需创建长期密钥。</Notice></section></div></>:
