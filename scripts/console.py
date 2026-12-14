@@ -49,7 +49,7 @@ def initialize():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["init", "build", "push", "pull", "check", "deploy", "status", "logs", "stop", "reset-admin", "backup", "backup-list", "backup-check", "restore", "backup-start", "backup-stop", "backup-status", "backup-now", "backup-logs"])
+    parser.add_argument("action", choices=["init", "build", "push", "pull", "check", "deploy", "status", "logs", "stop", "reset-admin", "backup", "backup-list", "backup-check", "restore", "backup-start", "backup-stop", "backup-status", "backup-now", "backup-logs", "backup-build", "backup-push", "backup-pull"])
     parser.add_argument("--tag", default="local", help="Image tag for both build and deployment")
     parser.add_argument(
         "--registry", default=os.environ.get("CONSOLE_REGISTRY", "testdify.njueai.cn:6000/leslie2046"),
@@ -75,8 +75,8 @@ def main():
         return
     if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}", args.tag):
         parser.error("Invalid Docker image tag")
-    if args.action != "deploy" and (args.admin_subject is not None or args.skip_build):
-        parser.error("--admin-subject and --skip-build require deploy")
+    if (args.action != "deploy" and args.admin_subject is not None) or (args.action not in ("deploy", "backup-start") and args.skip_build):
+        parser.error("--admin-subject requires deploy; --skip-build requires deploy or backup-start")
     if args.admin_subject is not None and not (args.admin_subject.isascii() and 0 < len(args.admin_subject) <= 255):
         parser.error("Expected the exact OIDC subject (1-255 ASCII characters)")
     if args.action == "init":
@@ -129,14 +129,16 @@ def main():
         database_operation(args.action, compose, args.backup_dir.absolute(), args.file, args.confirm)
         return
 
-    worker_actions = ("backup-start", "backup-stop", "backup-status", "backup-now", "backup-logs")
+    worker_actions = ("backup-start", "backup-stop", "backup-status", "backup-now", "backup-logs", "backup-build", "backup-push", "backup-pull")
     if args.action in worker_actions:
         env["CONSOLE_BACKUP_UID"] = str(os.getuid())
         env["CONSOLE_BACKUP_GID"] = str(os.getgid())
         env["CONSOLE_BACKUP_DIR"] = str(private_directory(args.backup_dir.absolute()))
         base.extend(["-f", "deploy/console/backup.yml"])
         if args.action == "backup-start":
-            compose("up", "-d", "--build", "--no-deps", "backup")
+            compose("up", "-d", "--no-build" if args.skip_build else "--build", "--no-deps", "backup")
+        elif args.action in ("backup-build", "backup-push", "backup-pull"):
+            compose(args.action.removeprefix("backup-"), "backup")
         elif args.action == "backup-stop":
             compose("stop", "backup")
         elif args.action == "backup-status":
