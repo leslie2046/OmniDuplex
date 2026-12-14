@@ -219,9 +219,13 @@ test('创建 AURA 应用并在线使用文本和语音',async({page})=>{
   await page.getByRole('link',{name:'创建应用',exact:true}).click()
   await page.getByLabel('应用名称').fill(aura.name)
   const mode=page.getByRole('combobox',{name:'推理模式',exact:true})
-  await mode.click()
+  // Ant Design overlays the readonly combobox input with its visible selected value.
+  // Click the visible value, as a user would, rather than the obscured input.
+  await page.locator('.ant-select[aria-label="推理模式"]').getByText('本地级联',{exact:true}).click({timeout:5000})
   await expect(mode).toHaveAttribute('aria-expanded','true')
-  await page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText('AURA 2',{exact:true}).click()
+  await page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText('AURA 2',{exact:true}).click({timeout:5000})
+  await expect(mode).toHaveAttribute('aria-expanded','false')
+  await expect(page.locator('.ant-select[aria-label="推理模式"]')).toContainText('AURA 2')
   await page.getByRole('button',{name:/创\s*建\s*应\s*用/}).click()
   await expect(page.getByLabel('Python 接入示例')).toContainText('model=aura')
   await page.getByRole('link',{name:'在线调试'}).click()
