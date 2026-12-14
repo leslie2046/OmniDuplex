@@ -89,3 +89,50 @@ def test_stage_operations(setup, monkeypatch):
             assert db.scalar(select(Audit).where(Audit.action=="inference.stage_restart.observe").limit(1))
     finally:
         engine.dispose()
+
+
+def test_manual_recovery(setup):
+    setup.inference_monitors={"host-a":InferenceMonitor(service="aura",profile="aura",
+        endpoint="https://monitor.internal/v1/monitor/snapshot",token="m"*48)}
+    setup.stage_controls={"host-a":StageControlConnection(
+        endpoint="https://control.internal/v1/control",token="c"*48)}
+    admin,member=signin(setup,"owner"),signin(setup,"member")
+    uid=admin.get("/api/me").json()["user"]["id"]
+    engine=create_engine(setup.database_url.get_secret_value())
+    stamp=datetime.now(timezone.utc)-timedelta(minutes=30)
+    op_id="9"*32
+    root=operations.ROOT+"/"+op_id+"/resolve"
+    maintenance="/api/admin/inference/maintenance/aura"
+    body=dict(confirm=True,expected_updated_at=stamp.isoformat(),reason="agent_stopped_and_host_verified")
+    try:
+        with Session(engine) as db,db.begin():
+            db.add(StageOperation(issuer_ref=operations.digest(setup.oidc_issuer),id=op_id,
+                actor_id=uid,monitor_id="host-a",target_ref=operations.target_ref(setup,"host-a"),
+                service="asr",replica="a"*12,started_at=stamp,state="unknown",
+                code="agent_interrupted",created_at=stamp,updated_at=stamp))
+        assert member.post(root,json=body).status_code==403
+        assert admin.post(root,json=body,headers={"x-csrf-token":"bad"}).status_code==403
+        assert admin.post(root,json=body).json()["detail"]=="maintenance_required"
+        assert admin.patch(maintenance,json={"paused":True,"version":0,"confirm":True}).is_success
+        assert admin.post(root,json={**body,"confirm":False}).status_code==422
+        assert admin.post(root,json={**body,"expected_updated_at":datetime.now(timezone.utc).isoformat()}).json()["detail"]=="operation_stale"
+        with Session(engine) as db,db.begin():
+            row=db.get(StageOperation,(operations.digest(setup.oidc_issuer),op_id))
+            recent=datetime.now(timezone.utc)
+            row.updated_at=recent
+        assert admin.post(root,json={**body,"expected_updated_at":recent.isoformat()}).json()["detail"]=="recovery_cooldown"
+        with Session(engine) as db,db.begin():
+            db.get(StageOperation,(operations.digest(setup.oidc_issuer),op_id)).updated_at=stamp
+        response=admin.post(root,json=body)
+        assert response.status_code==200,response.text
+        assert response.json()["state"]=="manually_resolved"
+        assert response.json()["readiness_verified"] is False
+        assert admin.post(root,json=body).status_code==200
+        assert admin.patch(maintenance,json={"paused":False,"version":1,"confirm":True}).is_success
+        assert admin.get(operations.ROOT+"/"+op_id).json()["state"]=="manually_resolved"
+        with Session(engine) as db:
+            records=list(db.scalars(select(Audit).where(Audit.action=="inference.stage_restart.resolve")))
+            assert len(records)==1 and records[0].actor_id==uid
+            assert records[0].before=="unknown"
+    finally:
+        engine.dispose()
