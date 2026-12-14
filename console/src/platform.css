@@ -1,0 +1,9 @@
+.auditTarget { overflow-wrap:anywhere;word-break:break-word }
+.auditFilters { flex-wrap:wrap }
+.auditFilters .ant-input-affix-wrapper { max-width:360px;min-width:0 }
+.platformStack { display:grid;gap:var(--od-gap);min-width:0 }
+.platformChoice { display:grid;gap:var(--od-space-3);padding:var(--od-space-3);border:1px solid var(--od-line);border-radius:var(--od-control-radius);min-width:0 }
+.appForm .platformChoice label { display:flex;align-items:center;gap:var(--od-space-2);min-height:var(--od-control) }
+.platformChoice input { accent-color:var(--od-action);flex:none }
+.platformPreview { display:grid;gap:var(--od-space-2);padding:var(--od-space-4);background:var(--od-bg);border-radius:var(--od-control-radius);overflow-wrap:anywhere }
+@media(max-width:700px){.auditFilters>* {max-width:100%}.appForm .platformChoice label {min-height:var(--od-hit)}}

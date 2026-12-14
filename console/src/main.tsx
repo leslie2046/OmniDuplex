@@ -8,6 +8,8 @@ import DashboardPanel from './dashboard'
 import InferencePanel from './inference'
 import ProvidersPanel from './providers'
 import McpPanel from './mcp'
+import AuditPanel from './audit'
+import PlatformSettingsPanel from './platform-settings'
 import Playground from './playground'
 import UsersPanel from './users'
 import wave from '../.generated/wave.svg?raw'
@@ -32,7 +34,9 @@ const inference: NavigationGroup = {label:'推理管理',links:[
 ]}
 const system: NavigationGroup = {label:'系统管理',links:[
   {id:'users',label:'用户管理',href:'#users',icon:'Users'},
-  {id:'mcp',label:'MCP',href:'#mcp',icon:'Workflow'}
+  {id:'mcp',label:'MCP',href:'#mcp',icon:'Workflow'},
+  {id:'audit',label:'审计日志',href:'#audit',icon:'ScrollText'},
+  {id:'settings',label:'系统设置',href:'#settings',icon:'Settings2'}
 ]}
 const accountRoute = '#me'
 
@@ -46,6 +50,8 @@ function App() {
   const services=page==='#services'
   const providers=page==='#providers'
   const mcp=page==='#mcp'
+  const audit=page==='#audit'
+  const settings=page==='#settings'
   useEffect(()=>{
     const sync=()=>setRoute(location.hash)
     window.addEventListener('hashchange',sync)
@@ -65,7 +71,9 @@ function App() {
     window.addEventListener('pageshow',refresh)
     return ()=>window.removeEventListener('pageshow',refresh)
   },[])
+  const branding=useQuery({queryKey:['branding'],queryFn:()=>request<{site_name:string}>('/api/branding'),enabled:me.isSuccess&&!me.data,staleTime:60000})
   const session=me.data
+  const siteName=(session as (Session&{site_name?:string})|null|undefined)?.site_name||branding.data?.site_name||'OmniDuplex'
   const user=session?.user
   const active=user?.status==='active'
   const pending=user?.status==='pending'
@@ -74,15 +82,15 @@ function App() {
   const groups=isAdmin?[personal,inference,system]:[personal]
   const currentLink=dashboard?personal.links[0]:play?personal.links[1]:apps?personal.links[2]:
     providers&&isAdmin?inference.links[1]:services&&isAdmin?inference.links[0]:
-    mcp&&isAdmin?system.links[1]:isAdmin&&route!==accountRoute?system.links[0]:undefined
+    settings&&isAdmin?system.links[3]:audit&&isAdmin?system.links[2]:mcp&&isAdmin?system.links[1]:isAdmin&&route!==accountRoute?system.links[0]:undefined
   const current={id:currentLink?.id||'account',label:route==='#apps/create'?'创建应用':currentLink?.label||'我的账户',
-    section:currentLink?.id==='services'||currentLink?.id==='providers'?inference.label:currentLink?.id==='users'||currentLink?.id==='mcp'?system.label:personal.label}
+    section:currentLink?.id==='services'||currentLink?.id==='providers'?inference.label:system.links.some(l=>l.id===currentLink?.id)?system.label:personal.label}
   const toggleTheme=()=>{
     const next=theme==='dark'?'light':'dark'
     localStorage.setItem('od-theme',next)
     setTheme(next)
   }
-  const brand=<strong className="brand"><i><Icon name="AudioLines" size={24}/></i>OmniDuplex</strong>
+  const brand=<strong className="brand"><i><Icon name="AudioLines" size={24}/></i>{siteName}</strong>
   const tools=<div className="tools">
     <Button shape="circle" aria-label="切换主题" icon={<Icon name={theme==='dark'?'Sun':'Moon'}/>}
       onClick={toggleTheme}/>
@@ -91,12 +99,12 @@ function App() {
   </div>
   const error=logout.error||me.error
   return <ConsoleTheme mode={theme}>
-    {active&&session&&!me.error?<Workspace groups={groups} current={current} mode={theme} onTheme={toggleTheme}
+    {active&&session&&!me.error?<Workspace groups={groups} current={current} siteName={siteName} mode={theme} onTheme={toggleTheme}
       account={{name:user.name,role:roleNames[user.role],href:accountRoute}}
       loggingOut={logout.isPending} onLogout={()=>logout.mutate(session)}
       footer={<a href="https://github.com/leslie2046/OmniDuplex#console-docker"><Icon name="BookOpen"/>开发文档</a>}>
       {error&&<Alert type="error" message={error.message}/>}
-      {mcp?<McpPanel key={user.id} session={session}/>:providers?<ProvidersPanel key={user.id} session={session}/>:services?<InferencePanel key={user.id} session={session} serviceId={appId}/>:dashboard?<DashboardPanel key={user.id} session={session}/>:play?<Playground key={user.id} session={session} appId={appId}/>:apps?<Apps key={user.id} session={session}/>:
+      {audit&&isAdmin?<AuditPanel key={user.id} session={session}/>:settings&&isAdmin?<PlatformSettingsPanel key={user.id} session={session}/>:mcp?<McpPanel key={user.id} session={session}/>:providers?<ProvidersPanel key={user.id} session={session}/>:services?<InferencePanel key={user.id} session={session} serviceId={appId}/>:dashboard?<DashboardPanel key={user.id} session={session}/>:play?<Playground key={user.id} session={session} appId={appId}/>:apps?<Apps key={user.id} session={session}/>:
         current.id==='users'?<UsersPanel key={user.id} session={session}/>:
         <section className="profile panel">
           <Icon name="ShieldCheck" size={32}/><h1>我的账户</h1>
@@ -130,7 +138,7 @@ function App() {
               {!disabled&&<small>首次登录时，平台会根据准入设置判断是否需要审批。</small>}</>}
         </>}
       </section></main>
-      <footer><span>OmniDuplex · 实时语音平台</span>
+      <footer><span>{siteName} · 实时语音平台</span>
         <Button type="text" icon={<Icon name="Help"/>} onClick={()=>setHelp(true)}>登录帮助</Button>
       </footer>
       <Dialog open={help} title="登录帮助" footer={null} onCancel={()=>setHelp(false)}>

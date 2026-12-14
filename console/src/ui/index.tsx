@@ -117,7 +117,8 @@ export type NavigationGroup = {
 
 const narrowWorkspace = '(max-width: 1000px)'
 
-export function Workspace({groups, current, account, mode, onTheme, onLogout, loggingOut, footer, children}: {
+export function Workspace({groups, current, account, mode, onTheme, onLogout, loggingOut, footer, children, siteName='OmniDuplex'}: {
+  siteName?: string
   groups: NavigationGroup[]
   current: {id: string; section: string; label: string}
   account: {name: string; role: string; href: string}
@@ -153,7 +154,7 @@ export function Workspace({groups, current, account, mode, onTheme, onLogout, lo
     </div>)}
   </nav>
   const brand = <strong className="od-workspace-brand">
-    <span><Icon name="AudioLines" size={24}/></span>OmniDuplex
+    <span><Icon name="AudioLines" size={24}/></span><b className="od-brand-name" title={siteName}>{siteName}</b>
   </strong>
   return <div className="od-workspace" data-collapsed={collapsed}>
     {!narrow && !collapsed && <aside className="od-sidebar">{brand}{navigation}
