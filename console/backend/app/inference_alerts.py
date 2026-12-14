@@ -32,7 +32,7 @@ class Observation:
 
 
 def observe(scope, service, subject, rule, severity, bad, stamp):
-    return Observation(digest(scope + ":" + rule + ":" + subject), service, subject, rule, severity, bad, stamp)
+    return Observation(digest(scope + ":" + rule + ":" + (subject if rule != "gpu_memory_high" else "gpu")), service, subject, rule, severity, bad, stamp)
 
 
 def monitor_observations(name, scope, view, stamp):
@@ -104,6 +104,7 @@ def apply(db, issuer, observations, stamp):
             row.streak=0
         row.last_observation=o.stamp
         row.last_evaluation=stamp
+        row.subject=o.subject
         if o.bad==row.active:
             row.streak=0
             continue
