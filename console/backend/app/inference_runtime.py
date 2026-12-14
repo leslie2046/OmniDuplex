@@ -61,6 +61,26 @@ class GPU(StrictModel):
         return self
 
 
+class NativeStageReadiness(StrictModel):
+    stage_id: int = Field(ge=0, le=6)
+    mode: Literal["coordinator", "local"]
+    attached: int = Field(ge=0, le=64)
+    routable: int = Field(ge=0, le=64)
+
+    @model_validator(mode="after")
+    def counts(self):
+        if self.routable > self.attached:
+            raise ValueError("Invalid routing count")
+        return self
+
+
+class NativeReadiness(StrictModel):
+    version: Literal[1]
+    sampled_at: float
+    warmup_pending: bool
+    stages: list[NativeStageReadiness] = Field(max_length=6)
+
+
 class Snapshot(StrictModel):
     version: Literal[1]
     profile: Profile
@@ -69,6 +89,7 @@ class Snapshot(StrictModel):
     gpu_status: Literal["ok", "unavailable"]
     stages: list[Stage] = Field(max_length=7)
     gpus: list[GPU] = Field(max_length=64)
+    native_readiness: NativeReadiness | None = None
 
     @model_validator(mode="after")
     def coherent(self):
@@ -77,6 +98,15 @@ class Snapshot(StrictModel):
         expected = list(PROFILES[self.profile]) if self.docker_status == "ok" else []
         if [stage.service for stage in self.stages] != expected:
             raise ValueError("Invalid stage inventory")
+        if self.native_readiness is not None:
+            native = self.native_readiness
+            services = PROFILES[self.profile][1:]
+            if (self.docker_status != "ok"
+                    or [s.stage_id for s in native.stages] != list(range(len(services)))
+                    or any(s.mode != ("local" if name == "llm-api" else "coordinator")
+                           for name, s in zip(services, native.stages))
+                    or not -5 <= native.sampled_at - self.sampled_at.timestamp() <= 30):
+                raise ValueError("Invalid native readiness inventory")
         replicas = [r.id for s in self.stages for r in s.replicas]
         if len(replicas) > 64 or len(set(replicas)) != len(replicas):
             raise ValueError("Invalid replica inventory")
@@ -126,6 +156,8 @@ async def probe(name, monitor: InferenceMonitor, client):
                     return MonitorView(**fields, status="invalid")
                 if age > MAX_AGE:
                     return MonitorView(**fields, status="stale")
+                if snap.native_readiness is not None and not -5 <= datetime.now(timezone.utc).timestamp() - snap.native_readiness.sampled_at <= 45:
+                    snap.native_readiness = None
                 return MonitorView(**fields, status="ok", snapshot=snap)
     except (httpx.RequestError, TimeoutError):
         return MonitorView(**fields, status="unreachable")
