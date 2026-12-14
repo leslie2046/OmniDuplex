@@ -24,6 +24,7 @@ from .lifecycle import maintain
 from .local_admin import initialize, local_router
 from .gateway import gateway_router
 from .inference import inference_router
+from .inference_runtime import runtime_router
 from .models import Audit, LoginFlow, LoginSession, User
 from .oidc import IdentityProvider
 from .realtime import ticket_router
@@ -284,6 +285,7 @@ def create_app(settings: Settings | None = None, *, transport=None):
     app.include_router(mcp_router(cfg, database, current, admin))
     app.include_router(provider_router(cfg, database, admin))
     app.include_router(inference_router(cfg, database, admin))
+    app.include_router(runtime_router(cfg, admin))
     app.include_router(dashboard_router(database, current))
     app.include_router(performance_router(database, current))
     app.include_router(router(database, current, cfg))

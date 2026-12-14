@@ -1,4 +1,6 @@
 from urllib.parse import urlsplit
+from typing import Literal
+import re
 
 from pydantic import BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -59,6 +61,28 @@ class CascadeApiRoute(BaseModel):
         return self
 
 
+class InferenceMonitor(BaseModel):
+    service: Literal["cascade-local", "cascade-api", "aura"]
+    profile: Literal["cascade_judge_9b", "cascade_judge_api", "aura"]
+    endpoint: str = Field(max_length=1024)
+    token: SecretStr
+    allow_http: bool = False
+
+    @model_validator(mode="after")
+    def validate_monitor(self):
+        target = urlsplit(self.endpoint)
+        if (target.scheme not in ({"http", "https"} if self.allow_http else {"https"})
+                or not target.hostname or target.username is not None or target.query
+                or target.fragment or target.port == 0 or target.path != "/v1/monitor/snapshot"):
+            raise ValueError("Invalid inference monitor endpoint")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", self.token.get_secret_value()):
+            raise ValueError("Invalid inference monitor token")
+        if self.profile != {"cascade-local":"cascade_judge_9b", "cascade-api":"cascade_judge_api",
+                            "aura":"aura"}[self.service]:
+            raise ValueError("Inference monitor service/profile mismatch")
+        return self
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="OD_", env_file=".env", extra="ignore")
     database_url: SecretStr
@@ -78,6 +102,7 @@ class Settings(BaseSettings):
     mcp_executor_enabled: bool = False
     mcp_connections: dict[str, McpConnection] = Field(default_factory=dict)
     provider_connections: dict[str, ProviderConnection] = Field(default_factory=dict)
+    inference_monitors: dict[str, InferenceMonitor] = Field(default_factory=dict, max_length=8)
 
     def upstream_for(self, model: str) -> str | None:
         return {PUBLIC_MODEL: self.cascade_upstream, AURA_MODEL: self.aura_upstream}.get(model)
@@ -112,6 +137,11 @@ class Settings(BaseSettings):
                 fixed_targets.add(route.upstream)
             pairs.add(pair)
             selectors.add(selector)
+        monitor_endpoints = set()
+        for name, monitor in self.inference_monitors.items():
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name) or monitor.endpoint in monitor_endpoints:
+                raise ValueError("Invalid or duplicate inference monitor")
+            monitor_endpoints.add(monitor.endpoint)
         for value in (self.origin, self.oidc_issuer):
             trusted_url(value, self.allow_local_http)
             if urlsplit(value).query:

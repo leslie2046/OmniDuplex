@@ -1,0 +1,145 @@
+"""Validated, read-only snapshots from deployment-owned inference monitors."""
+import asyncio
+from datetime import datetime, timezone
+from typing import Literal
+
+import httpx
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from .config import Settings, InferenceMonitor
+from .models import User
+
+PROFILES = {
+    "cascade_judge_9b": ("head", "asr", "judge", "llm", "talker", "code2wav"),
+    "cascade_judge_api": ("head", "asr", "judge", "llm-api", "talker", "code2wav"),
+    "aura": ("head", "asr", "llm", "talker", "code2wav"),
+}
+Profile = Literal["cascade_judge_9b", "cascade_judge_api", "aura"]
+Service = Literal["cascade-local", "cascade-api", "aura"]
+MAX_BYTES = 65536
+MAX_AGE = 120
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+
+
+class Replica(StrictModel):
+    id: str = Field(pattern=r"^[0-9a-f]{12}$")
+    state: Literal["created", "running", "paused", "restarting", "removing", "exited", "dead"]
+    health: Literal["healthy", "unhealthy", "starting"] | None
+    restarts: int = Field(ge=0, le=2147483647)
+    started_at: datetime | None
+
+    @model_validator(mode="after")
+    def timezone_required(self):
+        if self.started_at is not None and self.started_at.utcoffset() is None:
+            raise ValueError("Missing start timestamp timezone")
+        return self
+
+
+class Stage(StrictModel):
+    service: Literal["head", "asr", "judge", "llm", "llm-api", "talker", "code2wav"]
+    replicas: list[Replica] = Field(max_length=64)
+
+
+class GPU(StrictModel):
+    index: int = Field(ge=0, le=255)
+    name: str = Field(min_length=1, max_length=120)
+    memory_total_mib: int | None = Field(ge=1, le=16777216)
+    memory_used_mib: int | None = Field(ge=0, le=16777216)
+    utilization_percent: int | None = Field(ge=0, le=100)
+    temperature_c: int | None = Field(ge=-40, le=200)
+    power_w: float | None = Field(ge=0, le=10000)
+
+    @model_validator(mode="after")
+    def printable(self):
+        if not self.name.isprintable():
+            raise ValueError("Invalid GPU name")
+        return self
+
+
+class Snapshot(StrictModel):
+    version: Literal[1]
+    profile: Profile
+    sampled_at: datetime
+    docker_status: Literal["ok", "unavailable", "profile_mismatch"]
+    gpu_status: Literal["ok", "unavailable"]
+    stages: list[Stage] = Field(max_length=7)
+    gpus: list[GPU] = Field(max_length=64)
+
+    @model_validator(mode="after")
+    def coherent(self):
+        if self.sampled_at.utcoffset() is None:
+            raise ValueError("Missing sampling timestamp timezone")
+        expected = list(PROFILES[self.profile]) if self.docker_status == "ok" else []
+        if [stage.service for stage in self.stages] != expected:
+            raise ValueError("Invalid stage inventory")
+        replicas = [r.id for s in self.stages for r in s.replicas]
+        if len(replicas) > 64 or len(set(replicas)) != len(replicas):
+            raise ValueError("Invalid replica inventory")
+        if len({g.index for g in self.gpus}) != len(self.gpus) or (self.gpu_status != "ok" and self.gpus):
+            raise ValueError("Invalid GPU inventory")
+        return self
+
+
+class MonitorView(BaseModel):
+    id: str
+    service: Service
+    profile: Profile
+    status: Literal["ok", "unreachable", "unauthorized", "invalid", "stale"]
+    snapshot: Snapshot | None = None
+
+
+class RuntimeInventory(BaseModel):
+    sampled_at: datetime
+    monitors: list[MonitorView]
+
+
+async def probe(name, monitor: InferenceMonitor, client):
+    fields = dict(id=name, service=monitor.service, profile=monitor.profile)
+    try:
+        async with asyncio.timeout(3):
+            async with client.stream("GET", monitor.endpoint,
+                    headers={"Authorization":"Bearer " + monitor.token.get_secret_value(),
+                             "Accept":"application/json", "Accept-Encoding":"identity"}) as response:
+                if response.status_code in (401, 403):
+                    return MonitorView(**fields, status="unauthorized")
+                if response.status_code != 200:
+                    return MonitorView(**fields, status="unreachable")
+                if response.headers.get("Content-Encoding", "identity").lower() != "identity":
+                    return MonitorView(**fields, status="invalid")
+                data = bytearray()
+                async for chunk in response.aiter_bytes():
+                    if len(data) + len(chunk) > MAX_BYTES:
+                        return MonitorView(**fields, status="invalid")
+                    data.extend(chunk)
+                snap = Snapshot.model_validate_json(data)
+                if snap.profile != monitor.profile:
+                    return MonitorView(**fields, status="invalid")
+                age = (datetime.now(timezone.utc) - snap.sampled_at).total_seconds()
+                if age < -10:
+                    return MonitorView(**fields, status="invalid")
+                if age > MAX_AGE:
+                    return MonitorView(**fields, status="stale")
+                return MonitorView(**fields, status="ok", snapshot=snap)
+    except (httpx.RequestError, TimeoutError):
+        return MonitorView(**fields, status="unreachable")
+    except (ValidationError, ValueError, TypeError, RecursionError):
+        return MonitorView(**fields, status="invalid")
+
+
+def runtime_router(cfg: Settings, admin):
+    api = APIRouter()
+
+    @api.get("/api/admin/inference/runtime")
+    async def runtime(actor: User = Depends(admin)) -> RuntimeInventory:
+        # All endpoints are fixed by deployment; no redirects, proxies, raw
+        # responses, credentials or client-selected network targets.
+        async with httpx.AsyncClient(timeout=2, follow_redirects=False, trust_env=False) as client:
+            results = await asyncio.gather(*(probe(name, entry, client)
+                for name, entry in sorted(cfg.inference_monitors.items())))
+        return RuntimeInventory(sampled_at=datetime.now(timezone.utc), monitors=results)
+
+    return api
