@@ -5,6 +5,10 @@ on:
       - 'scripts/console.py'
       - 'scripts/console.sh'
       - 'scripts/console_backup.py'
+      - 'scripts/console_backup_worker.py'
+      - 'tests/test_console_backup_worker.py'
+      - 'Dockerfile.console-backup*'
+      - 'deploy/console/backup.yml'
       - 'tests/test_console_backup.py'
       - '.github/workflows/console-backup.yml'
   pull_request:
@@ -21,6 +25,25 @@ jobs:
         with:
           python-version: '3.12'
       - run: sh -n scripts/console.sh
+      - run: python -m unittest discover -s tests -p test_console_backup_worker.py -v
       - run: python -m unittest discover -s tests -p test_console_backup.py -v
         env:
           OD_BACKUP_INTEGRATION: '1'
+      - name: Verify backup worker image and database network
+        run: |
+          docker build -f Dockerfile.console-backup -t console-backup-ci .
+          docker network create od-backup-ci
+          docker run -d --name od-backup-ci-db --network od-backup-ci --network-alias db -e POSTGRES_USER=console -e POSTGRES_DB=omniduplex -e POSTGRES_PASSWORD=ci-only postgres:17-alpine
+          for i in $(seq 1 30); do
+            docker exec od-backup-ci-db pg_isready -h 127.0.0.1 -U console -d omniduplex && break
+            sleep 1
+          done
+          docker exec od-backup-ci-db psql -U console -d omniduplex -c 'CREATE TABLE sample(id int); INSERT INTO sample VALUES (42);'
+          mkdir -m 700 /tmp/od-backup-ci
+          docker run --rm --read-only --cap-drop ALL --user "$(id -u):$(id -g)" --network od-backup-ci -e PGHOST=db -e PGUSER=console -e PGDATABASE=omniduplex -e PGPASSWORD=ci-only -v /tmp/od-backup-ci:/backups console-backup-ci once
+          docker run --rm --read-only --cap-drop ALL --user "$(id -u):$(id -g)" -v /tmp/od-backup-ci:/backups console-backup-ci health
+          test "$(find /tmp/od-backup-ci -name 'scheduled-*.dump' | wc -l)" -eq 1
+      - if: always()
+        run: |
+          docker rm -f -v od-backup-ci-db || true
+          docker network rm od-backup-ci || true
