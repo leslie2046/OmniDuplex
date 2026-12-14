@@ -221,7 +221,11 @@ gpu_preflight() {
 # initialization lock across its whole lifetime.
 maintenance_lock() {
   command -v flock >/dev/null 2>&1 || { echo 'flock (util-linux) is required' >&2; exit 2; }
-  exec 9> "${OMNI_STAGE_LOCK_FILE:-.omniduplex-stage.lock}"
+  lock_file=${OMNI_STAGE_LOCK_FILE:-"$PWD/.omniduplex-stage.lock"}
+  [ ! -L "$lock_file" ] || { echo "Refusing symlinked maintenance lock" >&2; exit 2; }
+  (umask 077; touch "$lock_file")
+  [ -f "$lock_file" ] || { echo "Invalid maintenance lock file" >&2; exit 2; }
+  exec 9>> "$lock_file"
   flock -n 9 || { echo 'Another stage maintenance operation is running' >&2; exit 2; }
 }
 stage_id_for() {
