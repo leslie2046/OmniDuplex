@@ -117,7 +117,24 @@ class RealtimeSession(Base):
     ready_at: Mapped[datetime | None]
     llm_model: Mapped[str | None] = mapped_column(String(120))
     trace_enabled: Mapped[bool] = mapped_column(default=False, server_default='false')
+    mcp_trace_enabled: Mapped[bool] = mapped_column(default=False, server_default='false')
     lease_until: Mapped[datetime | None] = mapped_column(index=True)
+
+
+class RealtimeMcpCall(Base):
+    __tablename__ = "realtime_mcp_calls"
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("realtime_sessions.id", ondelete="CASCADE"), index=True)
+    response_ref: Mapped[str | None] = mapped_column(String(64))
+    tool_name: Mapped[str] = mapped_column(String(64))
+    server_id: Mapped[str] = mapped_column(String(36))
+    tool_id: Mapped[str] = mapped_column(String(36))
+    started_at: Mapped[datetime]
+    ended_at: Mapped[datetime | None]
+    status: Mapped[str] = mapped_column(String(32))
+    queue_ms: Mapped[int | None]
+    execution_ms: Mapped[int | None]
+    total_ms: Mapped[int | None]
 
 
 class RealtimeResponse(Base):

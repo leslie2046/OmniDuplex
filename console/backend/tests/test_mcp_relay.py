@@ -7,6 +7,9 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
+from app.models import RealtimeSession
 from websockets.sync.server import serve
 
 from app import mcp_catalog, mcp_executor
@@ -141,6 +144,25 @@ def test_gateway_mcp_and_client_function(setup, monkeypatch, model):
                 assert "cloud-result" not in json.dumps(metadata)
             assert observed == ["continued"]
             assert calls == [{"name": "lookup", "arguments": {}}]
+            engine = create_engine(setup.database_url.get_secret_value())
+            try:
+                with Session(engine) as db:
+                    session_id = db.scalar(select(RealtimeSession.id).where(RealtimeSession.app_id == app["id"]))
+                url = "/api/me/sessions/" + session_id + "/mcp-calls"
+                history = admin.get(url)
+                assert history.is_success, history.text
+                data = history.json()
+                assert data["trace_enabled"] and data["total"] == 1
+                row = data["items"][0]
+                assert row["id"] == metadata[0]["request_id"]
+                assert row["tool_name"] == "test__lookup" and row["status"] == "completed"
+                assert row["ended_at"] and row["total_ms"] >= row["execution_ms"] >= 0
+                traces = admin.get("/api/me/sessions/" + session_id + "/responses").json()["items"]
+                assert row["response_ref"] in {t["id"] for t in traces}
+                assert "cloud-result" not in history.text and "private-test" not in history.text
+                assert "arguments" not in row and "output" not in row
+            finally:
+                engine.dispose()
         finally:
             server.shutdown()
             thread.join(timeout=3)

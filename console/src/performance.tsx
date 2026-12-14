@@ -2,12 +2,13 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Empty, Notice, Pagination, Spin } from './ui'
 import { formatTime, request } from './client'
+import McpTraces from './mcp-traces'
 import './performance.css'
 
 type Stage=Record<string,number|boolean>
 export type ResponseTrace={id:string;input_ref:string|null;origin:string|null;started_at:string;ended_at:string;status:string;
   ttft_ms:number|null;ttfa_ms:number|null;endpoint_to_audio_ms:number|null;input_tokens:number|null;output_tokens:number|null;token_source:string|null;stages:Record<string,Stage>}
-type TracePage={model:string|null;llm_model?:string|null;trace_enabled:boolean;ready_at:string|null;total:number;items:ResponseTrace[]}
+type TracePage={model:string|null;llm_model?:string|null;trace_enabled:boolean;mcp_trace_enabled?:boolean;ready_at:string|null;total:number;items:ResponseTrace[]}
 const status:Record<string,string>={completed:'已完成',cancelled:'已取消',failed:'失败',incomplete:'未完整记录'}
 export const ms=(n:number|null|undefined)=>n==null?'—':Math.round(n)+' ms'
 const valid=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v)&&v>=0
@@ -49,7 +50,7 @@ function Waterfall({stages,model}:{stages:Record<string,Stage>;model?:string|nul
 
 export function ResponseDetails({row,model}:{row:ResponseTrace;model?:string|null}){
   return <details className="perfResponse"><summary><span>{formatTime(row.started_at)} · {status[row.status]||'未知'}</span><small>TTFT {ms(row.ttft_ms)} · TTFA {ms(row.ttfa_ms)}</small></summary>
-    <dl><dt>输入锚点</dt><dd>{row.origin==='text'?'文字提交':row.origin==='asr'?'ASR 完成':'未关联'}</dd>
+    <dl><dt>响应关联 ID</dt><dd><code title={row.id}>{row.id.slice(0,12)}…</code></dd><dt>输入锚点</dt><dd>{row.origin==='text'?'文字提交':row.origin==='asr'?'ASR 完成':'未关联'}</dd>
       <dt>TTFT（网关）</dt><dd>{ms(row.ttft_ms)}</dd><dt>TTFA（网关）</dt><dd>{ms(row.ttfa_ms)}</dd>
       <dt>轮次结束事件 → 首音频</dt><dd>{ms(row.endpoint_to_audio_ms)}</dd>
       <dt>输入 / 输出 Token</dt><dd>{row.input_tokens??'—'} / {row.output_tokens??'—'}</dd>
@@ -67,6 +68,7 @@ export function SessionPerformance({sessionId}:{sessionId:string}){
       {!query.data.items.length?<Empty description={query.data.trace_enabled?'暂无已结束响应记录':'此历史连接未启用性能采集'}/>:query.data.items.map(r=><ResponseDetails key={r.id} row={r} model={query.data.model}/>)}
       <Pagination simple current={page} total={query.data.total} pageSize={10} hideOnSinglePage showSizeChanger={false} onChange={setPage}/>
       <small>仅保存实际观测的数值与不可逆关联标识。不含对话正文、音频、凭证或工具参数。</small>
+      {query.data.mcp_trace_enabled&&<McpTraces key={sessionId} sessionId={sessionId}/>}
     </>}
   </section>
 }

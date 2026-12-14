@@ -7,6 +7,7 @@ from uuid import uuid4
 
 from . import mcp_executor
 from .protocol import parse_event
+from .mcp_trace import CallObservation
 
 MAX_CALLS = 4096
 MAX_ROUNDS = 4
@@ -16,9 +17,10 @@ RESET_OUTPUT = {"input_audio_buffer.committed", "output_audio_buffer.cleared"}
 
 
 class McpRelay:
-    def __init__(self, engine, cfg, grant, upstream, socket):
+    def __init__(self, engine, cfg, grant, upstream, socket, trace=None):
         self.engine, self.cfg, self.grant = engine, cfg, grant
         self.upstream, self.socket = upstream, socket
+        self.trace = trace
         self.lock = asyncio.Lock()
         self.failed = asyncio.Event()
         self.initialized = False
@@ -36,6 +38,9 @@ class McpRelay:
 
     def reset(self, new_turn=False):
         self.generation += 1
+        for call in self.calls.values():
+            if call.get('observation') is not None:
+                call['observation'].finish('cancelled')
         for task in self.tasks:
             task.cancel()
         self.calls.clear()
@@ -104,16 +109,33 @@ class McpRelay:
         if call["submitted"] or call["started"]:
             return
         call["started"] = True
-        task = asyncio.create_task(self.execute(cid, call, self.generation))
+        request_id = uuid4().hex
+        observation = None
+        if self.trace is not None:
+            observation = CallObservation(self.trace, self.grant.id, request_id,
+                                          self.routes[call["name"]], self.response)
+            call["observation"] = observation
+        task = asyncio.create_task(self.execute(cid, call, self.generation, request_id, observation))
         self.tasks.add(task)
-        task.add_done_callback(self.tasks.discard)
 
-    async def execute(self, cid, call, generation):
+        def finished(task):
+            self.tasks.discard(task)
+            if observation is not None:
+                observation.finish("cancelled" if task.cancelled() else "tool_execution_failed")
+
+        task.add_done_callback(finished)
+
+    async def execute(self, cid, call, generation, request_id, observation):
         name = call["name"]
         try:
             async with self.semaphore:
+                if observation is not None:
+                    observation.enter()
                 result = await mcp_executor.execute(self.engine, self.cfg, self.grant,
-                    name, call["arguments"], self.routes[name])
+                    name, call["arguments"], self.routes[name], request_id)
+            if observation is not None:
+                # Record the actual executor result, even if an interruption prevents forwarding.
+                observation.finish(result.status)
             async with self.lock:
                 if generation != self.generation or self.calls.get(cid) is not call:
                     return
@@ -124,8 +146,12 @@ class McpRelay:
                     "name": name, "request_id": result.request_id, "status": result.status,
                     "elapsed_ms": result.elapsed_ms})
         except asyncio.CancelledError:
+            if observation is not None:
+                observation.finish("cancelled")
             raise
         except Exception:
+            if observation is not None:
+                observation.finish("tool_execution_failed")
             self.failed.set()
 
     async def maybe_follow(self):
