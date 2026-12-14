@@ -68,6 +68,37 @@ def test_independent_request_clocks_and_gateway_anchors():
     assert row["trace_detail"]["gateway"]["first_audio_ms"] is None
 
 
+
+def test_tool_only_response_retains_originating_native_snapshot():
+    output = []
+    c = Collector("session", output.append)
+    c.observe({"type": "response.created", "response": {"id": "tool-response"}})
+    c.observe({"type": "response.function_call_arguments.done", "response_id": "tool-response",
+               "call_id": "private-call", "arguments": '{"secret":"private"}',
+               "metadata": sample(A, 12, 20)})
+    c.observe({"type": "response.done", "response": {"id": "tool-response", "status": "completed"}})
+    row = output[-1][1]
+    assert row["ttft_ms"] is None and row["ttfa_ms"] is None
+    assert row["trace_detail"]["native_requests"] == [
+        {"request_ref": c.ref("native_request", A), "stages": {"1": {
+            "omni_observed_submit_ms": 0, "omni_observed_first_ms": 12,
+            "omni_observed_finish_ms": 20, "omni_llm_input_tokens": 10,
+            "omni_llm_output_tokens": 5}}}]
+    assert row["id"] == c.ref("response", "tool-response")
+    assert "private" not in str(row) and A not in str(row)
+
+    c.observe({"type": "response.created", "response": {"id": "mixed-response"}})
+    c.observe({"type": "response.output_text.delta", "response_id": "mixed-response",
+               "delta": "spoken prefix", "metadata": sample(B, 30, 50)})
+    c.observe({"type": "response.function_call_arguments.done", "response_id": "mixed-response",
+               "metadata": sample(A, 10, 15)})
+    c.observe({"type": "response.done", "response": {"id": "mixed-response", "status": "completed"}})
+    row = output[-1][1]
+    assert {x["request_ref"] for x in row["trace_detail"]["native_requests"]} == {
+        c.ref("native_request", A), c.ref("native_request", B)}
+    assert row["input_tokens"] is None
+
+
 def test_local_trace_database_history_and_response_mcp_filter(setup,monkeypatch):
     monkeypatch.setenv("OMNI_OTEL_ENABLED","0")
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT",raising=False)

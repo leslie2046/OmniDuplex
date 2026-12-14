@@ -376,3 +376,8 @@ Stage Control 与本地主机维护使用同一个空锁文件，保留 inode；
 3. Console 设置 OD_ROLLING_RELEASES（如 {"aura":"registry.internal/omniduplex@sha256:<64位小写十六进制摘要>"}），并在每个池成员 OD_STAGE_CONTROLS 条目设置 allow_release=true。至少两个成员、专属 Head 端点、可用 Monitor 和 Control Agent。重启 Console API 载入配置；同一身份域所有 API 副本必须使用一致配置和代码。默认无 release 入口。
 4. 推理服务详情的自动滚动任务选择「整实例版本发布」，界面显示部署者批准的固定引用及执行顺序。请求只含 service、stage=release、expected_release_ref（发布引用指纹）、id、confirm，不允许任意镜像地址、命令或参数。任务入队后、暂停任何实例前，后台验证每个 Agent 的 profile、已批准指纹、预拉取镜像及单实例基线；每轮切换前重复全池预检。预检失败在任务记录显示 failed，不关闭未开始实例。慢速远程观测在接入事务锁外执行，进入事务后重新核对任务、租约、门控、健康及身份；配置身份改变使任务停止。每个实例排空后再核对旧 Head 代际，先持久化命令意图，再 POST /v1/control/upgrade。Agent 固定脚本在宿主机维护锁下使用已有预拉取镜像、重建整组 Head/Native Stage、检查实际 image ID 及新 Head 就绪，读取 POST 同 ID 不重复执行。Console 只 GET 原任务 ID 观察结果；升级最长40分钟状态等待，不确定结果人工核查解除至少40分钟。实际生成探测前后均交叉核对 Agent 与 Monitor 的新 Head 代际、批准镜像和健康状态，确认探测后没有更换 Head，才恢复流量并进入下一实例。失败、停止、超时或身份变化时保留目标暂停；不自动回滚、重发、删除数据卷或切换镜像。重新启动发布任务可能重建已经处于批准版本的实例，需管理员确认。
 5. 失败后先停发后续任务、核查宿主机，依据旧 digest 与备份配置手动回退，确认所有 Native 容器一致且生成探测通过后再恢复。真实多机 GPU、私有仓库访问、跨版本兼容、只读挂载/文件权限及故障恢复须部署验收。该发布只更新 Native Head/Stage 容器，不负责 Console、WebUI 或其他外部服务的版本升级。
+
+
+### 纯工具调用的原生请求 Trace（待验证）
+
+在 Native Cascade / AURA 的 function call 发布路径上，将产生该 call 的 model_result 自身的 Stage 快照附加到现有 `response.function_call_arguments.done` 的可选 metadata。纯工具调用响应及带播报前缀的工具调用都使用明确的请求引用，不借用最近的文本或音频请求。旧版上游、没有有效 Stage 快照时保持原有事件；不在工具参数、历史消息中写入 Trace，不导出原始请求 ID、工具参数或结果。Console 继续通过 response ID 将工具记录与对应响应关联，数据库按请求引用分别保存 Stage 快照；多请求响应不合并 Token 计数。本批不新增数据库迁移、不依赖 OTEL 或外部监控，也不宣称建立了 MCP 与原生 Request 的 OTEL 父子 Span 或精确工具续接关系。固定上游两处发布路径的守卫检查和数据库采集回归覆盖本批；真实模型工具调用与镜像构建待验证。
