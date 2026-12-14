@@ -47,7 +47,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["init", "build", "push", "pull", "check", "deploy", "status", "logs", "stop"])
     parser.add_argument("--tag", default="local", help="Image tag for both build and deployment")
-    parser.add_argument("--registry", default=os.environ.get("CONSOLE_REGISTRY", ""), help="Registry/namespace prefix for both images")
+    parser.add_argument(
+        "--registry", default=os.environ.get("CONSOLE_REGISTRY", "testdify.njueai.cn:6000/leslie2046"),
+        help="Registry/namespace prefix for both images (empty for local tags)",
+    )
     parser.add_argument("--network", help="Existing Docker network containing the Native Cascade Head")
     parser.add_argument("--admin-subject", help="Initialize the first admin during deployment (OIDC sub)")
     parser.add_argument("--skip-build", action="store_true", help="Deploy already built local images")

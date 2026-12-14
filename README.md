@@ -143,11 +143,11 @@ python3 scripts/console.py deploy --admin-subject "YOUR_OIDC_SUB"
 
 ### 单独构建镜像与版本部署
 
-构建不需要 OIDC 密钥或数据库。两个镜像分别为 `omniduplex-console-api:v1` 和 `omniduplex-console-web:v1`。不传 `--tag` 时使用 `local`。
+构建不需要 OIDC 密钥或数据库。以下命令使用本地镜像名，两个镜像分别为 `omniduplex-console-api:v1` 和 `omniduplex-console-web:v1`。不传 `--tag` 时使用 `local`。
 
 ```bash
-python3 scripts/console.py build --tag v1
-python3 scripts/console.py deploy --tag v1 --skip-build
+CONSOLE_REGISTRY= python3 scripts/console.py build --tag v1
+CONSOLE_REGISTRY= python3 scripts/console.py deploy --tag v1 --skip-build
 ```
 
 跨主机时用 `docker save -o console-v1.tar omniduplex-console-api:v1 omniduplex-console-web:v1` 导出，目标主机用 `docker load -i console-v1.tar` 导入。目标端还需本仓库的脚本、Compose 配置、独立初始化的环境文件和 `postgres:17-alpine` 镜像。离线部署时也要预先导入数据库镜像。
@@ -157,12 +157,10 @@ python3 scripts/console.py deploy --tag v1 --skip-build
 Linux 下也可使用 `sh scripts/console.sh`，其中 `start` 等价于 `deploy`，`ps` 等价于 `status`。原 Python 入口保持兼容。
 
 ```bash
-# 构建机：先按需 docker login
-export CONSOLE_REGISTRY=60.171.108.62:6000/leslie2046
+# 构建机：如需认证，先运行 docker login testdify.njueai.cn:6000
 PUSH=1 sh scripts/console.sh build --tag v1
 
 # 部署机：先 init 并填写 OIDC 配置
-export CONSOLE_REGISTRY=60.171.108.62:6000/leslie2046
 sh scripts/console.sh pull --tag v1
 sh scripts/console.sh start --tag v1 --skip-build
 sh scripts/console.sh ps --tag v1
@@ -170,7 +168,7 @@ sh scripts/console.sh logs --tag v1
 sh scripts/console.sh stop --tag v1
 ```
 
-也可用 `--registry` 显式指定仓库前缀；不指定则沿用本地镜像名。首次部署按需追加 `--admin-subject`，接入推理网络时追加 `--network`。后续维护保留相同仓库、标签和网络参数。私有 HTTP 仓库需要在 Docker daemon 中事先配置可信的 insecure registry；脚本不会修改 Docker 配置。数据库镜像仍使用 PostgreSQL 官方镜像，数据卷不会随控制台停止而删除。
+默认仓库为 [testdify.njueai.cn:6000](https://testdify.njueai.cn:6000)，镜像位于 `leslie2046` 命名空间。可通过 `--registry` 或 `CONSOLE_REGISTRY` 覆盖仓库前缀，设置为空时使用本地镜像名。首次部署按需追加 `--admin-subject`，接入推理网络时追加 `--network`。后续维护保留相同仓库、标签和网络参数。私有 HTTP 仓库需要在 Docker daemon 中事先配置可信的 insecure registry；脚本不会修改 Docker 配置。数据库镜像仍使用 PostgreSQL 官方镜像，数据卷不会随控制台停止而删除。
 
 ### 接入已运行的 Native Cascade
 
@@ -265,7 +263,7 @@ sh scripts/test-native.sh --frontend-only
 使用已构建镜像执行后端单元测试（无 GPU）：
 
 ```sh
-OMNI_TEST_IMAGE=omniduplex:0.34.0-native sh scripts/test-native.sh
+OMNI_TEST_IMAGE=testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native sh scripts/test-native.sh
 ```
 
 真实 GPU 服务启动后，用独立 Realtime 客户端验证文本轮次和会话更新（需安装 Python websockets）：
@@ -292,7 +290,7 @@ python3 scripts/native-smoke.py --wav sample-16k.wav --require-streaming-asr
 ![独立 Stage 容器架构](docs/architecture-stages.svg)
 
 - 原生 Cascade 运行 head、asr、judge、llm、talker、code2wav、webui 七个容器。API 配置使用 llm-api 作为 LLM 容器。
-- 所有服务复用固定镜像 `omniduplex:0.34.0-native`，共享同一份 Pipeline YAML。head 不启动本地模型 Stage，但需要 GPU 可见以完成原生平台/配置发现。
+- 所有服务复用固定镜像 `testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native`，共享同一份 Pipeline YAML。head 不启动本地模型 Stage，但需要 GPU 可见以完成原生平台/配置发现。
 - 同一主机使用 host network、host IPC、SharedMemoryConnector 和共享初始化锁目录。Master 与 API 绑定 127.0.0.1；WebUI 通过 WEB_BIND/WEB_PORT 决定监听地址。仅适用于可信单机部署，不能直接跨主机使用。
 - **边界：** 原生 Headless 支持独立 Stage 注册和重启，但具体 Duplex 动态重注册、单卡显存及音频流需 GPU 验证。重启 Stage 前结束当前会话；重启后建立新会话。Master 拥有 deployment ID 与 ZMQ 地址，重启 Master 仍须协调重启全部 Stage；不能把容器拆分等同于 Master 无损热重启。修改模型架构、Tokenizer、Stage 数目或 Head 侧配置也须重新初始化整个 Pipeline。WebUI 修改无需重启模型。
 
@@ -373,6 +371,7 @@ test -f .env.unified || cp .env.unified.example .env.unified
 ```sh
 IMAGE_REPOSITORY=omniduplex \
 IMAGE_TAG=0.34.0-native \
+PUSH=0 \
 sh scripts/unified.sh build
 ```
 
@@ -381,22 +380,22 @@ sh scripts/unified.sh build
 推送至私有仓库（按实际仓库地址调整）：
 
 ```sh
-IMAGE_REPOSITORY=60.171.108.62:6000/leslie2046/omniduplex \
+IMAGE_REPOSITORY=testdify.njueai.cn:6000/leslie2046/omniduplex \
 IMAGE_TAG=0.34.0-native \
 PUSH=1 \
 sh scripts/unified.sh build
 ```
 
-如需认证先 docker login。优先使用 HTTPS；可信私有 HTTP 仓库需在构建及部署机器配置 Docker insecure-registries。
+私有仓库使用 HTTPS。如需认证，先运行 `docker login testdify.njueai.cn:6000`。
 
 **快速构建：** 若已有兼容的 0.34.0-native 镜像，且其包含固定上游版本，可复用已安装的 vLLM-Omni：
 
 ```sh
-docker tag 60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native omniduplex-base:native
+docker tag testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native omniduplex-base:native
 
 OMNI_BASE_IMAGE=omniduplex-base:native \
 OMNI_SOURCE_COMMIT="" \
-IMAGE_REPOSITORY=60.171.108.62:6000/leslie2046/omniduplex \
+IMAGE_REPOSITORY=testdify.njueai.cn:6000/leslie2046/omniduplex \
 IMAGE_TAG=0.34.0-native \
 PUSH=1 \
 sh scripts/unified.sh build
@@ -414,7 +413,7 @@ OMNI_EXPERIMENTAL_CASCADE=1
 OMNI_INCREMENTAL_TTS=1
 ```
 
-私有仓库部署改为 OMNI_IMAGE=60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native，然后执行：
+私有仓库部署使用默认值 `OMNI_IMAGE=testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native`，然后执行：
 
 ```sh
 sh scripts/unified.sh pull
@@ -487,7 +486,7 @@ sh scripts/unified.sh logs
 
 ### 日常快速构建（本地 Runtime Base）
 
-构建机已准备 `omniduplex-base:native` 时，直接运行 `git pull` 和 `sh scripts/unified.sh build`。默认复用本地基础镜像、跳过源码重装，并推送 `localhost:6000/leslie2046/omniduplex:0.34.0-native`。缺少本地基础镜像时直接报错，不自动回退到联网安装。可用环境变量覆盖所有默认值（例如 `PUSH=0` 禁止推送）。需要从官方镜像重新安装固定上游版本时，显式指定 `OMNI_BASE_IMAGE=vllm/vllm-omni:v0.34.0 OMNI_SOURCE_COMMIT=01f5a2e29a4b5ee3717a152122e33ae645950a97`。
+构建机已准备 `omniduplex-base:native` 时，直接运行 `git pull` 和 `sh scripts/unified.sh build`。默认复用本地基础镜像、跳过源码重装，并推送 `testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native`。缺少本地基础镜像时直接报错，不自动回退到联网安装。可用环境变量覆盖所有默认值（例如 `PUSH=0` 禁止推送）。需要从官方镜像重新安装固定上游版本时，显式指定 `OMNI_BASE_IMAGE=vllm/vllm-omni:v0.34.0 OMNI_SOURCE_COMMIT=01f5a2e29a4b5ee3717a152122e33ae645950a97`。
 
 ### Server input idle timeout
 Native WebSocket sessions close with reason `audio_idle_timeout` after 60 seconds without a nonempty audio append or user text input. Silence PCM counts as input; control traffic does not. Active responses may finish, with at most 120 additional seconds of grace. Configure `OMNI_AUDIO_IDLE_TIMEOUT_S` in `.env.unified` (0 disables the extra guard; upstream timeouts remain). The normal upstream close path owns cancellation and resource release. This is a transport read-loop guard, not a replacement for engine lease reaping.

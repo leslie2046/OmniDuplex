@@ -6,7 +6,7 @@ compose() { docker compose --env-file .env.unified -p omniduplex-unified -f dock
 case "${1:-}" in
   build)
     # Daily builds reuse the locally prepared, pinned runtime.
-    IMAGE_REPOSITORY=${IMAGE_REPOSITORY:-localhost:6000/leslie2046/omniduplex}
+    IMAGE_REPOSITORY=${IMAGE_REPOSITORY:-testdify.njueai.cn:6000/leslie2046/omniduplex}
     IMAGE_TAG=${IMAGE_TAG:-0.34.0-native}
     OMNI_BASE_IMAGE=${OMNI_BASE_IMAGE:-omniduplex-base:native}
     OMNI_SOURCE_COMMIT=${OMNI_SOURCE_COMMIT-}

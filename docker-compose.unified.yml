@@ -1,6 +1,6 @@
 services:
   omni:
-    image: ${OMNI_IMAGE:-omniduplex:0.34.0-native}
+    image: ${OMNI_IMAGE:-testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native}
     init: true
     ipc: host
     restart: "no"

@@ -156,7 +156,7 @@ Gateway / Head / MCP Executor --> OpenTelemetry --> monitoring backends
 
 ### Automated checks
 
-Run `sh scripts/test-native.sh --frontend-only` for syntax/frontend checks and `OMNI_TEST_IMAGE=omniduplex:0.34.0-native sh scripts/test-native.sh` for image-backed Python tests. With the GPU server running, `python3 scripts/native-smoke.py` checks text turns and session updates; use `--wav sample-16k.wav --require-streaming-asr` for the strict pre-commit transcript test (requires websockets). The pinned turn-commit Cascade has no verified live incremental ASR path, so this strict criterion remains pending.
+Run `sh scripts/test-native.sh --frontend-only` for syntax/frontend checks and `OMNI_TEST_IMAGE=testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native sh scripts/test-native.sh` for image-backed Python tests. With the GPU server running, `python3 scripts/native-smoke.py` checks text turns and session updates; use `--wav sample-16k.wav --require-streaming-asr` for the strict pre-commit transcript test (requires websockets). The pinned turn-commit Cascade has no verified live incremental ASR path, so this strict criterion remains pending.
 
 ### Current baseline and verification
 
@@ -206,6 +206,7 @@ Build locally using the official base image and the script's pinned vLLM-Omni co
 ```sh
 IMAGE_REPOSITORY=omniduplex \
 IMAGE_TAG=0.34.0-native \
+PUSH=0 \
 sh scripts/unified.sh build
 ```
 
@@ -214,22 +215,22 @@ The build script also runs the native compatibility/import checks. These checks 
 **Alternative: build and push to a private registry** (replace the registry address with your own if necessary):
 
 ```sh
-IMAGE_REPOSITORY=60.171.108.62:6000/leslie2046/omniduplex \
+IMAGE_REPOSITORY=testdify.njueai.cn:6000/leslie2046/omniduplex \
 IMAGE_TAG=0.34.0-native \
 PUSH=1 \
 sh scripts/unified.sh build
 ```
 
-Authenticate first if the registry requires it. Prefer HTTPS; a trusted private HTTP-only registry requires Docker daemon insecure-registry configuration on both build and deployment hosts.
+The private registry uses HTTPS. If authentication is required, run `docker login testdify.njueai.cn:6000` first.
 
 **Faster rebuild from an existing compatible native image:** if the local 0.34.0-native image already contains the pinned upstream vLLM-Omni commit, reuse it without reinstalling the upstream package:
 
 ```sh
-docker tag 60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native omniduplex-base:native
+docker tag testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native omniduplex-base:native
 
 OMNI_BASE_IMAGE=omniduplex-base:native \
 OMNI_SOURCE_COMMIT="" \
-IMAGE_REPOSITORY=60.171.108.62:6000/leslie2046/omniduplex \
+IMAGE_REPOSITORY=testdify.njueai.cn:6000/leslie2046/omniduplex \
 IMAGE_TAG=0.34.0-native \
 PUSH=1 \
 sh scripts/unified.sh build
@@ -247,7 +248,7 @@ OMNI_EXPERIMENTAL_CASCADE=1
 OMNI_INCREMENTAL_TTS=1
 ```
 
-For the private-registry image, use `OMNI_IMAGE=60.171.108.62:6000/leslie2046/omniduplex:0.34.0-native` instead and run:
+For the private-registry image, use the default `OMNI_IMAGE=testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native` and run:
 
 ```sh
 sh scripts/unified.sh pull
@@ -334,4 +335,4 @@ sh scripts/console.sh logs --tag v1
 sh scripts/console.sh stop --tag v1
 ```
 
-For a private registry, set CONSOLE_REGISTRY to its registry/namespace prefix on both hosts, use PUSH=1 with build, and run pull --tag v1 before starting on the deployment host. Keep the same tag, registry and optional --network for subsequent operations. The PostgreSQL volume is retained.
+The console images default to `testdify.njueai.cn:6000/leslie2046`. Use `PUSH=1` with build to publish and run `sh scripts/console.sh pull --tag v1` before starting on the deployment host. Set `CONSOLE_REGISTRY` to override the registry prefix or set it to an empty value to use local image names. Keep the same tag, registry and optional network for subsequent operations. The PostgreSQL volume is retained.

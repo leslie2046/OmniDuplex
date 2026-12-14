@@ -2,7 +2,7 @@
 # Host IPC is required by the existing SharedMemoryConnector (Talker -> Code2Wav).
 # Master, coordinator and API sockets bind to loopback; only WebUI can be exposed.
 x-runtime: &runtime
-  image: ${OMNI_IMAGE:-omniduplex:0.34.0-native}
+  image: ${OMNI_IMAGE:-testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native}
   init: true
   network_mode: host
   ipc: host
@@ -138,7 +138,7 @@ services:
     command: ["serve", "${OMNI_STAGE_MODEL:-Qwen/Qwen3-ASR-1.7B}", "--omni", "--deploy-config", "/config/${OMNI_STAGE_PROFILE}.yaml", "--trust-remote-code", "--headless", "--stage-id", "${OMNI_LLM_STAGE_ID}", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--omni-replica-address", "127.0.0.1", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}"]
   llm-api:
     profiles: ["api-llm"]
-    image: ${OMNI_IMAGE:-omniduplex:0.34.0-native}
+    image: ${OMNI_IMAGE:-testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native}
     init: true
     network_mode: host
     restart: "no"

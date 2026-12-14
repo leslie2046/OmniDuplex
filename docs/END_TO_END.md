@@ -2,7 +2,7 @@
 
 状态：待验证 / Pending GPU acceptance.
 
-四种流水线使用相同的 `OMNI_IMAGE`（默认 `omniduplex:0.34.0-native`），无需新增镜像。端到端复用上游 MiniCPM-o 4.5 原生 Duplex Plugin、三个内部 Stage 和 SharedMemoryConnector，不经过级联 ASR、Judge、LLM API 或 Qwen3-TTS。当前部署为单容器、单 GPU、单会话；不是四种流水线同时运行。
+四种流水线使用相同的 `OMNI_IMAGE`（默认 `testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native`），无需新增镜像。端到端复用上游 MiniCPM-o 4.5 原生 Duplex Plugin、三个内部 Stage 和 SharedMemoryConnector，不经过级联 ASR、Judge、LLM API 或 Qwen3-TTS。当前部署为单容器、单 GPU、单会话；不是四种流水线同时运行。
 
 ## 启动 / Start
 

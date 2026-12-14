@@ -1,7 +1,7 @@
 # Native AURA 2 (experimental)
 
 AURA uses the pinned upstream vLLM-Omni `aura_omni` pipeline and the same
-`omniduplex:0.34.0-native` image as the other native profiles. No old AURA
+`testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native` image as the other native profiles. No old AURA
 fork or separate gateway image is needed. The four stages are:
 
 `Qwen3-ASR-1.7B -> AURA_2 (Silent/Respond + LLM) -> Qwen3-TTS Talker -> Code2Wav`

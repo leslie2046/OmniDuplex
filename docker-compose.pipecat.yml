@@ -1,6 +1,6 @@
 services:
   gateway:
-    image: ${PIPECAT_IMAGE:-60.171.108.62:6000/leslie2046/pipecat-gateway:pipecat-v1.18.0-16}
+    image: ${PIPECAT_IMAGE:-testdify.njueai.cn:6000/leslie2046/pipecat-gateway:pipecat-v1.18.0-16}
     init: true
     restart: unless-stopped
     environment:
@@ -19,7 +19,7 @@ services:
     ports:
       - "127.0.0.1:${PIPECAT_PORT:-8094}:8094"
   asr:
-    image: ${PIPECAT_OMNI_IMAGE:-60.171.108.62:6000/leslie2046/vllm-omni:e2e-v0.34.0}
+    image: ${PIPECAT_OMNI_IMAGE:-testdify.njueai.cn:6000/leslie2046/vllm-omni:e2e-v0.34.0}
     init: true
     ipc: host
     restart: unless-stopped
@@ -42,7 +42,7 @@ services:
               device_ids: ["${PIPECAT_GPU_ID:-0}"]
               capabilities: [gpu]
   tts:
-    image: ${PIPECAT_TTS_IMAGE:-60.171.108.62:6000/leslie2046/vllm-omni:tts-incremental-081d2b5}
+    image: ${PIPECAT_TTS_IMAGE:-testdify.njueai.cn:6000/leslie2046/vllm-omni:tts-incremental-081d2b5}
     init: true
     ipc: host
     restart: unless-stopped
