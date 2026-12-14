@@ -72,7 +72,7 @@ function RuntimeMonitor({monitor}:{monitor:Monitor}){
 }
 
 export default function RuntimeDetails({monitors,pending,error,refresh}:{monitors:Monitor[];pending:boolean;error:boolean;refresh:()=>void}){
-  return <><section className="panel"><div className="title"><h2>实际运行监控</h2><Button loading={pending} onClick={refresh}>刷新监控</Button></div>
+  return <><section className="panel"><div className="title"><h2>实际运行监控</h2><Button aria-label="刷新监控" aria-busy={pending} disabled={pending} loading={pending} onClick={refresh}>刷新监控</Button></div>
     {error?<Alert type="error" message="运行监控读取失败"/>:pending&&!monitors.length?<Spin/>:!monitors.length?<Notice>尚未配置此推理服务的主机采集器（OD_INFERENCE_MONITORS）。健康探测仍可使用，实际 Stage 和 GPU 状态未知。</Notice>:<small>共配置 {monitors.length} 个采集器，每 30 秒刷新；采样超过 120 秒时隐藏过期指标。</small>}
   </section>{!error&&monitors.map(m=><RuntimeMonitor key={m.id} monitor={m}/>)}</>
 }

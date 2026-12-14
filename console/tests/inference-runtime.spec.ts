@@ -9,11 +9,17 @@ const snapshot={version:1,profile:'cascade_judge_api',sampled_at:new Date().toIS
 
 test('实际 Stage 和 GPU 快照、失效与移动端展示',async({page})=>{
   let status='ok'
+  let finishRefresh!:()=>void
+  const refreshGate=new Promise<void>(resolve=>{finishRefresh=resolve})
   await page.route('**/api/me',route=>route.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
   await page.route('**/api/admin/inference/services',route=>route.fulfill({json:inventory}))
-  await page.route('**/api/admin/inference/runtime',route=>route.fulfill({json:{sampled_at:new Date().toISOString(),monitors:[
-    {id:'gpu-node-a',service:'cascade-api',profile:'cascade_judge_api',status,snapshot:status==='ok'?{...snapshot,sampled_at:new Date().toISOString()}:null}
-  ]}}))
+  await page.route('**/api/admin/inference/runtime',async route=>{
+    const sampledStatus=status
+    if(sampledStatus==='stale')await refreshGate
+    return route.fulfill({json:{sampled_at:new Date().toISOString(),monitors:[
+      {id:'gpu-node-a',service:'cascade-api',profile:'cascade_judge_api',status:sampledStatus,snapshot:sampledStatus==='ok'?{...snapshot,sampled_at:new Date().toISOString()}:null}
+    ]}})
+  })
   await page.goto('/#services/cascade-api')
   await expect(page.getByRole('heading',{name:'实际运行监控'})).toBeVisible()
   await expect(page.getByRole('heading',{name:'gpu-node-a'})).toBeVisible()
@@ -32,8 +38,20 @@ test('实际 Stage 和 GPU 快照、失效与移动端展示',async({page})=>{
   await expect(gpuCard).toContainText('25,000 MiB / 46,068 MiB')
   await expect(gpuCard).toContainText('72 %')
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
+  // The Ant Design loading icon may remain during its exit animation.
+  // The accessible name must stay stable both during and after loading.
+  const refresh=page.getByRole('button',{name:'刷新监控',exact:true})
+  await expect(refresh).toBeEnabled()
+  await expect(refresh).toHaveAttribute('aria-busy','false')
   status='stale'
-  await page.getByRole('button',{name:'刷新监控',exact:true}).click()
+  try{
+    await refresh.click({timeout:5000})
+    await expect(refresh).toHaveAttribute('aria-busy','true')
+    await expect(refresh).toBeDisabled()
+  }finally{
+    finishRefresh()
+  }
+  await expect(refresh).toBeEnabled()
   await expect(panel.getByRole('alert')).toContainText('采集数据已过期')
   await expect(panel.getByText('NVIDIA L20',{exact:false})).toHaveCount(0)
 })

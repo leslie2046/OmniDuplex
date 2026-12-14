@@ -133,13 +133,13 @@ def error_output(code):
                       separators=(",", ":"))
 
 
-async def execute(engine, cfg, grant, name, arguments, expected_route):
+async def execute(engine, cfg, grant, name, arguments, expected_route, request_id=None):
     """Execute an upstream-owned call against a previously advertised tool route.
 
     Recheck authorization immediately before dispatch and before releasing the result.
     An already dispatched external side effect cannot be undone by revocation.
     """
-    request_id = uuid4().hex
+    request_id = request_id or uuid4().hex
     started = monotonic()
 
     def result(status, output=None):

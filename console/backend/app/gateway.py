@@ -99,7 +99,7 @@ def authorize(engine, cfg, socket):
         grant = Grant("ses_" + uuid4().hex, app.owner_id, app.id, app.version, app.model, upstream, key_id, sid, app.session_defaults, binding)
         db.add(RealtimeSession(id=grant.id, user_id=app.owner_id, app_id=app.id,
                                app_version=app.version, source="sdk" if key_id else "browser",
-                               key_id=key_id, model=app.model, llm_model=binding.model_id if binding else None, trace_enabled=True, lease_until=deadline))
+                               key_id=key_id, model=app.model, llm_model=binding.model_id if binding else None, trace_enabled=True, mcp_trace_enabled=cfg.mcp_executor_enabled, lease_until=deadline))
         return grant
 
 
@@ -134,7 +134,7 @@ async def relay(socket, upstream, engine, cfg, grant):
     if grant.binding and grant.binding.worker_route:
         def internal_route(event):
             attach(event, grant.binding, cfg.cascade_api_route_secret.get_secret_value())
-    mcp = McpRelay(engine, cfg, grant, upstream, socket) if cfg.mcp_executor_enabled else None
+    mcp = McpRelay(engine, cfg, grant, upstream, socket, trace.enqueue) if cfg.mcp_executor_enabled else None
     async def upload():
         while True:
             message = await socket.receive()

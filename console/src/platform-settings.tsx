@@ -55,12 +55,12 @@ function Editor({session,value,saved,setSaved,reload}:{session:Session;value:Vie
       <label>全局并发上限（路）<Input type="number" aria-label="全局并发上限" min={0} max={10000} step={1} value={maximum} disabled={busy} onChange={e=>{setMaximum(e.target.value);setSaved(false)}}/></label>
       <small>0 表示不限；当前有效网关连接 {value.active_sessions??0} 路（配置读取时）。两种模式、浏览器及 SDK 共享，降低上限不主动断开旧连接。</small>
       <label>会话日志保留（天）<Input type="number" aria-label="会话日志保留天数" min={0} max={3650} step={1} value={retention} disabled={busy} onChange={e=>{setRetention(e.target.value);setSaved(false)}}/></label>
-      <Notice>0 表示不自动删除。启用后定期分批清理超过期限的已结束会话及性能记录，删除不可恢复；审计日志、未知状态旧会话及正在通话的连接不删除。</Notice>
+      <Notice>0 表示不自动删除。启用后定期分批清理超过期限的已结束会话及性能、MCP 调用记录，删除不可恢复；审计日志、未知状态旧会话及正在通话的连接不删除。</Notice>
       {error&&<Alert type="error" message={error} action={<Button onClick={reload}>刷新配置</Button>}/>}
       {saved&&<Alert type="success" message="系统设置已保存"/>}
       <div className="appFormActions tools"><Button disabled={!dirty||busy} onClick={()=>{setName(value.site_name);setApproval(value.auto_approve);setMaximum(String(oldMax));setRetention(String(oldDays));setError('');setSaved(false)}}>撤销修改</Button><Button type="primary" htmlType="submit" loading={busy} disabled={!dirty||!valid}>保存设置</Button></div>
     </form>
-    <Dialog open={confirm} title={retentionRisk?'确认日志保留策略？':'开启自动准入？'} okText={retentionRisk?'确认保存':'确认开启'} confirmLoading={busy} onCancel={()=>{if(!busy)setConfirm(false)}} onOk={()=>void save()}>{approvalRisk&&<p>所有首次通过当前 OIDC 身份域认证的新用户将直接启用为普通用户，无需管理员审批。</p>}{retentionRisk&&<p>超过 {days} 天的已结束会话及响应性能记录将被自动永久删除。延长保留时间也无法恢复已删除数据，请先确认备份。</p>}</Dialog>
+    <Dialog open={confirm} title={retentionRisk?'确认日志保留策略？':'开启自动准入？'} okText={retentionRisk?'确认保存':'确认开启'} confirmLoading={busy} onCancel={()=>{if(!busy)setConfirm(false)}} onOk={()=>void save()}>{approvalRisk&&<p>所有首次通过当前 OIDC 身份域认证的新用户将直接启用为普通用户，无需管理员审批。</p>}{retentionRisk&&<p>超过 {days} 天的已结束会话及响应性能、MCP 调用记录将被自动永久删除。延长保留时间也无法恢复已删除数据，请先确认备份。</p>}</Dialog>
     </section><div className="platformStack"><section className="panel"><h2>部署配置（只读）</h2>
       <dl><dt>会话有效期</dt><dd>{value.session_hours} 小时</dd><dt>HTTPS 安全 Cookie</dt><dd>{value.secure?'已启用':'未启用'}</dd>
       <dt>本地级联上游</dt><dd>{value.cascade_configured?'已配置':'未配置'}</dd><dt>AURA 上游</dt><dd>{value.aura_configured?'已配置':'未配置'}</dd>

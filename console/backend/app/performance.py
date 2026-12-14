@@ -12,7 +12,7 @@ from sqlalchemy import update
 from sqlalchemy.dialects.postgresql import insert
 
 from .access import now
-from .models import RealtimeResponse, RealtimeSession
+from .models import RealtimeMcpCall, RealtimeResponse, RealtimeSession
 
 log = logging.getLogger(__name__)
 MAX_MS = 86_400_000
@@ -213,12 +213,25 @@ class Collector:
 def persist(engine, session_id, batch):
     rows = [value for kind, value in batch if kind == "response"]
     ready = next((value for kind, value in batch if kind == "ready"), None)
+    # Coalesce start and terminal snapshots before PostgreSQL UPSERT.
+    calls = {}
+    for kind, value in batch:
+        if kind == "mcp" and (value["id"] not in calls or calls[value["id"]]["ended_at"] is None):
+            calls[value["id"]] = value
     with engine.begin() as conn:
         if ready is not None:
             conn.execute(update(RealtimeSession).where(RealtimeSession.id == session_id,
                          RealtimeSession.ready_at.is_(None)).values(ready_at=ready))
         if rows:
             conn.execute(insert(RealtimeResponse).values(rows).on_conflict_do_nothing(index_elements=["id"]))
+        if calls:
+            stmt = insert(RealtimeMcpCall).values(list(calls.values()))
+            # A retry or late initial snapshot must never replace a terminal record.
+            conn.execute(stmt.on_conflict_do_update(index_elements=["id"],
+                set_={key: getattr(stmt.excluded, key) for key in
+                      ("ended_at", "status", "queue_ms", "execution_ms", "total_ms")},
+                where=(RealtimeMcpCall.ended_at.is_(None) & stmt.excluded.ended_at.is_not(None)
+                       & (RealtimeMcpCall.session_id == stmt.excluded.session_id))))
 
 
 class TraceWriter:
