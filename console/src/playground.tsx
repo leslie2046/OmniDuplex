@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Empty, Icon, Input, Select, Spin, Notice } from './ui'
 import { request, type Session } from './client'
+import { navigate } from './router'
 import type { components } from './api'
 import { Call, type Line, type ToolRecord } from './call'
 import { useAppDefaults } from './session-defaults'
@@ -21,7 +22,7 @@ export default function Playground({session,appId}:{session:Session,appId?:strin
   return <>
     {list.isPending?<Spin/>:list.error?<Alert type="error" message="无法读取应用"
       action={<Button onClick={()=>list.refetch()}>重试</Button>}/>:
-      !apps.length?<><h1>Playground</h1><section className="panel appOnboarding"><div><h2>开始第一次通话</h2><p>请先创建或启用一个本地级联、已绑定模型的 API 级联或 AURA 2 应用。</p><Button type="primary" icon={<Icon name="Plus"/>} href="#apps">管理应用</Button></div><div className="appOnboardingWave" aria-hidden="true" dangerouslySetInnerHTML={{__html:wave}}/></section></>:
+      !apps.length?<><h1>Playground</h1><section className="panel appOnboarding"><div><h2>开始第一次通话</h2><p>请先创建或启用一个本地级联、已绑定模型的 API 级联或 AURA 2 应用。</p><Button type="primary" icon={<Icon name="Plus"/>} href="/apps">管理应用</Button></div><div className="appOnboardingWave" aria-hidden="true" dangerouslySetInnerHTML={{__html:wave}}/></section></>:
       <Studio key={current?current.id+':'+current.model:appId} apps={apps} app={current} csrf={session.csrf} userId={session.user.id}/>}
   </>
 }
@@ -117,7 +118,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[],app?:RealtimeApp,csrf
         <div className="title">
           <div className="identity labPicker"><i><Icon name="Blocks" size={24}/></i><Select aria-label="调试应用" disabled={busy} value={app?.id} placeholder="选择应用"
             options={apps.map(a=>({value:a.id,label:a.name}))}
-            onChange={id=>{location.hash='#playground/'+id}}/></div>
+            onChange={id=>{navigate('/playground/'+id)}}/></div>
           <span className={'state '+(phase==='通话中'?'active':'')}>{textOnly&&phase==='通话中'?'已连接':muted&&phase==='通话中'?'已静音':phase}</span>
         </div>
         {!app&&<Alert type="warning" message="应用不可用或无权访问，请重新选择。"/>}
@@ -159,6 +160,6 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[],app?:RealtimeApp,csrf
       <label>系统提示词<Input.TextArea rows={5} maxLength={8000} disabled={busy||promptLocked} value={promptLocked?defaults?.instructions||'':instructions}
         onChange={e=>setInstructions(e.target.value)} placeholder={defaults?.instructions||'留空继承应用或服务默认提示词'}/></label>
       <small>{promptLocked?'应用提示词已锁定。':'留空继承应用默认值；临时提示词不更改应用配置。'}</small>{preferences.error&&<Notice>暂时无法读取配置预览，实际参数以网关为准。</Notice>}
-    </section><section className="panel"><div className="title"><h2>会话工具</h2>{app&&<Button type="link" href={'#apps/'+app.id+'/tools'}>授权</Button>}</div><Notice>已授权云端工具在网关执行器启用时自动加载。客户端 Function 仍需 SDK 注册。</Notice></section>{app&&<Button href={'#apps/'+app.id} icon={<Icon name="ArrowUpRight"/>}>查看应用配置</Button>}</div>}
+    </section><section className="panel"><div className="title"><h2>会话工具</h2>{app&&<Button type="link" href={'/apps/'+app.id+'/tools'}>授权</Button>}</div><Notice>已授权云端工具在网关执行器启用时自动加载。客户端 Function 仍需 SDK 注册。</Notice></section>{app&&<Button href={'/apps/'+app.id} icon={<Icon name="ArrowUpRight"/>}>查看应用配置</Button>}</div>}
   </div></>
 }

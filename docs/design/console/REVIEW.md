@@ -43,6 +43,6 @@
 
 ## 用户管理实现的视觉验收
 
-生产路由 `/#users` 的像素基线覆盖 [1440 浅色](previews/users-1440-light.png)、[1440 深色](previews/users-1440-dark.png)、[390 浅色](previews/users-390-light.png)和 [390 深色](previews/users-390-dark.png)四份设计稿。核对桌面左侧分组导航、顶部面包屑、账号入口、审批人数、筛选、列表和审批提示。手机端核对折叠导航入口、纵向筛选和卡片顺序。通知和其他未接入的模块入口按当前交付范围隐藏，表格显示接口提供的最近登录时间。
+生产路由 `/users` 的像素基线覆盖 [1440 浅色](previews/users-1440-light.png)、[1440 深色](previews/users-1440-dark.png)、[390 浅色](previews/users-390-light.png)和 [390 深色](previews/users-390-dark.png)四份设计稿。核对桌面左侧分组导航、顶部面包屑、账号入口、审批人数、筛选、列表和审批提示。手机端核对折叠导航入口、纵向筛选和卡片顺序。通知和其他未接入的模块入口按当前交付范围隐藏，表格显示接口提供的最近登录时间。
 
 [生产页面截图基线](../../../console/tests/baselines/users)使用固定的管理员和用户列表数据，由 [CI 工作流](../../../.github/workflows/console-design.yml)校验。视觉差异需要与对应设计稿复核后再更新基线。

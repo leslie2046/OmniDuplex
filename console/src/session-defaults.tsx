@@ -104,6 +104,6 @@ function DefaultsEditor({value,session,appId,saved,setSaved,reload}:{value:Defau
     </form></section><section className="panel"><h2>参数优先级</h2>
       <div className="appSteps">{(allow?['客户端会话参数','应用默认值','推理服务默认值']:['已设置的应用默认值（锁定）','客户端未被锁定的参数','推理服务默认值']).map((v,i)=><div key={v}>{'0'+(i+1)}　{v}</div>)}</div>
       <Notice>服务端限制始终生效。默认值在首次 session.update 注入；锁定字段不能通过后续 session.update 覆盖。模型实际支持的热更新范围由运行时决定。</Notice>
-      <small>配置版本：{value.version}</small><Button href={'#playground/'+appId} icon={<Icon name="Mic"/>}>前往 Playground</Button>
+      <small>配置版本：{value.version}</small><Button href={'/playground/'+appId} icon={<Icon name="Mic"/>}>前往 Playground</Button>
     </section></div>
 }

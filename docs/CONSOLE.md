@@ -67,7 +67,7 @@ SDK 用户在「我的应用 → API 密钥」填写用途和到期时间，密�
 
 ## 技术选型与接口边界
 
-**前端选 React + TypeScript + Vite + Ant Design。** 主要页面是筛选表格、详情抽屉、授权表单与确认弹窗，适合共用组件。React Router 管理路由，TanStack Query 管理查询和失效刷新，基于 FastAPI OpenAPI 生成请求类型。P3 再引入 ECharts。登录后使用的单页应用可以静态部署，无需额外的服务端渲染进程。
+**前端选 React + TypeScript + Vite + Ant Design。** 主要页面是筛选表格、详情抽屉、授权表单与确认弹窗，适合共用组件。使用浏览器 History API 管理同源页面路由（无额外路由依赖），TanStack Query 管理查询和失效刷新，基于 FastAPI OpenAPI 生成请求类型。P3 再引入 ECharts。登录后使用的单页应用可以静态部署，无需额外的服务端渲染进程。
 
 **后端选 FastAPI + SQLAlchemy + Alembic + PostgreSQL。** 同一域名下分别路由到控制台静态资源、Admin API 和 Gateway。初期用 PostgreSQL 存储会话和授权，按实际并发需求再引入 Redis。控制台发布独立于推理容器。
 
@@ -376,3 +376,8 @@ Stage Control 与本地主机维护使用同一个空锁文件，保留 inode；
 3. Console 设置 OD_ROLLING_RELEASES（如 {"aura":"registry.internal/omniduplex@sha256:<64位小写十六进制摘要>"}），并在每个池成员 OD_STAGE_CONTROLS 条目设置 allow_release=true。至少两个成员、专属 Head 端点、可用 Monitor 和 Control Agent。重启 Console API 载入配置；同一身份域所有 API 副本必须使用一致配置和代码。默认无 release 入口。
 4. 推理服务详情的自动滚动任务选择「整实例版本发布」，界面显示部署者批准的固定引用及执行顺序。请求只含 service、stage=release、expected_release_ref（发布引用指纹）、id、confirm，不允许任意镜像地址、命令或参数。任务入队后、暂停任何实例前，后台验证每个 Agent 的 profile、已批准指纹、预拉取镜像及单实例基线；每轮切换前重复全池预检。预检失败在任务记录显示 failed，不关闭未开始实例。慢速远程观测在接入事务锁外执行，进入事务后重新核对任务、租约、门控、健康及身份；配置身份改变使任务停止。每个实例排空后再核对旧 Head 代际，先持久化命令意图，再 POST /v1/control/upgrade。Agent 固定脚本在宿主机维护锁下使用已有预拉取镜像、重建整组 Head/Native Stage、检查实际 image ID 及新 Head 就绪，读取 POST 同 ID 不重复执行。Console 只 GET 原任务 ID 观察结果；升级最长40分钟状态等待，不确定结果人工核查解除至少40分钟。实际生成探测前后均交叉核对 Agent 与 Monitor 的新 Head 代际、批准镜像和健康状态，确认探测后没有更换 Head，才恢复流量并进入下一实例。失败、停止、超时或身份变化时保留目标暂停；不自动回滚、重发、删除数据卷或切换镜像。重新启动发布任务可能重建已经处于批准版本的实例，需管理员确认。
 5. 失败后先停发后续任务、核查宿主机，依据旧 digest 与备份配置手动回退，确认所有 Native 容器一致且生成探测通过后再恢复。真实多机 GPU、私有仓库访问、跨版本兼容、只读挂载/文件权限及故障恢复须部署验收。该发布只更新 Native Head/Stage 容器，不负责 Console、WebUI 或其他外部服务的版本升级。
+
+
+## Console History 路由（待验证）
+
+生产控制台采用无 Hash 的真实路径，例如 `/providers`、`/services/aura`、`/apps/{id}/keys`、`/playground/{id}`。侧栏、应用详情、下拉切换等使用同源 History API，支持前进、后退、直接访问和刷新；链接保留真实 href，浏览器可正常在新标签打开。已知旧书签（`/#providers`、`/#apps/{id}/keys` 等）在入口使用 replaceState 转换，不新增历史记录，不把任意 Hash 转成请求路径。根路径的登录、准入与默认页面保持原行为，OIDC 回调及退出不变。Nginx 现有 `try_files $uri /index.html` 支持深链接；外部反代需将这些页面路径原样转发到 Console Web，不能只转发根路径。API、认证、Realtime WebSocket 和静态资源路径保持原状，无数据库或 Native 镜像变更。离线设计原型和组件示例保留原有 Hash 锚点。CI 与实际反向代理部署待验证。

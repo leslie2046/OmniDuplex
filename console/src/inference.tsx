@@ -1,3 +1,4 @@
+import { navigate } from './router'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Dialog, Empty, Icon, Notice, Select, Spin, Table, Tag } from './ui'
@@ -19,7 +20,7 @@ type Inventory=ApiResponse<'/api/admin/inference/services'>
 type Service=Inventory['services'][number]
 const healthNames={healthy:'健康端点正常',unreachable:'健康探测失败',unknown:'健康状态未知',unconfigured:'未配置',unsupported:'网关待接入'}
 const icons={ 'cascade-local':'Cpu','cascade-api':'Cloud','minicpm-o':'AudioLines',aura:'AudioLines'} as const
-const route=(id:Mode)=>'#services/'+id
+const route=(id:Mode)=>'/services/'+id
 const badge=(s:Service)=><span className={'state '+(s.health==='healthy'?'active':s.health==='unreachable'?'pending':'')}>{healthNames[s.health]}</span>
 const endpoint=()=>{const url=new URL('/v1/realtime',location.origin);url.protocol=url.protocol==='https:'?'wss:':'ws:';return url.toString()}
 const stageReference:Record<Mode,string[]>={
@@ -49,8 +50,8 @@ export default function InferencePanel({session,serviceId}:{session:Session;serv
   const selected=services.find(s=>s.id===serviceId)
   if(query.isPending)return <Spin/>
   if(query.error)return <Alert type="error" message="无法读取推理服务" action={<Button onClick={()=>query.refetch()}>重试</Button>}/>
-  if(serviceId&&!selected)return <section className="panel"><Empty description="未找到推理服务"/><Button href="#services">返回列表</Button></section>
-  if(selected)return <><div className="title"><div><h1>{appModes[selected.id]}</h1><p>{selected.id}　·　{forService(selected.id).length?forService(selected.id).length+' 个已配置采集器':'实例数量未知'}</p></div><div className="tools"><Select aria-label="切换推理服务" value={selected.id} options={services.map(s=>({value:s.id,label:appModes[s.id]}))} onChange={(id:Mode)=>{location.hash=route(id)}}/><Button href="#services" icon={<Icon name="ArrowLeft"/>}>全部服务</Button></div></div>
+  if(serviceId&&!selected)return <section className="panel"><Empty description="未找到推理服务"/><Button href="/services">返回列表</Button></section>
+  if(selected)return <><div className="title"><div><h1>{appModes[selected.id]}</h1><p>{selected.id}　·　{forService(selected.id).length?forService(selected.id).length+' 个已配置采集器':'实例数量未知'}</p></div><div className="tools"><Select aria-label="切换推理服务" value={selected.id} options={services.map(s=>({value:s.id,label:appModes[s.id]}))} onChange={(id:Mode)=>{navigate(route(id))}}/><Button href="/services" icon={<Icon name="ArrowLeft"/>}>全部服务</Button></div></div>
     <div className="appSplit"><section className="panel"><h2>近 24 小时响应性能</h2><dl><dt>平均首音</dt><dd>{ms(selected.avg_ttfa_ms)}</dd><dt>首音 P95</dt><dd>{ms(selected.p95_ttfa_ms)}</dd><dt>首音样本</dt><dd>{selected.ttfa_samples??0}</dd><dt>响应失败率</dt><dd>{failureRate(selected)}</dd><dt>已测响应</dt><dd>{selected.measured_responses??0}</dd></dl><Notice>仅统计当前身份域网关已留存的响应。首音基于已完成且测得 TTFA 的响应；失败率分母为已完成或失败的响应，不含取消及未完成。未测得首音不填估算值。</Notice></section><section className="panel"><h2>实例状态</h2><dl><dt>健康探测</dt><dd>{badge(selected)}</dd><dt>上游配置</dt><dd>{selected.configured?'已配置':'未配置'}</dd><dt>应用绑定</dt><dd>{selected.bound_apps}</dd><dt>已启用应用</dt><dd>{selected.enabled_apps}</dd><dt>有效网关连接</dt><dd>{selected.active_sessions??'—'}</dd><dt>平均首音</dt><dd>{ms(selected.avg_ttfa_ms)}</dd><dt>运行容器阶段</dt><dd>{running(selected.id)}</dd><dt>采样时间</dt><dd>{formatTime(query.data?.sampled_at??null)}</dd></dl><Notice>健康端点返回 200 仅表示该探测正常，不代表所有模型和 Stage 已就绪。</Notice></section></div>
     <section className="panel"><div className="title"><h2>模型与 Stage</h2><Tag>只读</Tag></div><dl><dt>公开服务标识</dt><dd>{selected.id}</dd><dt>网关原生模型映射</dt><dd>{selected.native_model||'待接入'}</dd></dl>
       {!!stageReference[selected.id].length&&<><small>目标架构参考（不是运行时探测）</small><div className="tools inferenceChain">{stageReference[selected.id].map((name,i)=><span key={name}>{i>0&&<Icon name="ArrowRight" size={16}/>}<Tag>{name}</Tag></span>)}</div></>}
