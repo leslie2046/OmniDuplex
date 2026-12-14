@@ -1618,6 +1618,11 @@ export interface components {
             /** Paused */
             paused: boolean;
             /**
+             * Route Health
+             * @enum {string}
+             */
+            route_health: "not_pooled" | "unknown" | "unavailable" | "warming" | "healthy";
+            /**
              * Service
              * @enum {string}
              */

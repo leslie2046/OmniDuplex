@@ -338,3 +338,8 @@ OD_STAGE_CONTROLS='{"host-a":{"endpoint":"https://control.internal/v1/control","
 #### 实例级维护与 Stage 运维联动（待验证）
 
 迁移 0026 扩展 service_maintenance.service 字段以容纳 r: 加 64 位路由哈希；暂停状态持久化且与服务级门控独立。数据库降级前必须解除所有实例暂停，否则拒绝降级。Console 管理员 GET /api/admin/inference/maintenance/instances/list 读取显式绑定 gateway_upstream 的 Monitor；PATCH /api/admin/inference/maintenance/instances/{monitor_id} 采用与服务级一致的 paused/version/confirm，并写 inference.instance.pause/resume 审计。实例面板每5秒刷新当前端点有效租约和本服务未归属租约数。只有端点暂停且两项均归零时显示实例网关排空。未配置绑定不提供实例控制；必须配置直接、独占的实际 Head 端点，不能把负载均衡器地址当成物理主机。服务暂停仍优先，恢复某实例不会恢复整个服务。SDK 与浏览器票据/连接均执行端点门控，已有连接保持续租，拒绝不消耗已有票据。Stage 新重启或人工解除允许服务整体排空或实例独立排空；同服务未解决任务继续阻止新重启及恢复，配置身份发生变化时保守阻止所有服务恢复。真实模型运行、直连客户端及其他网关需管理员独立核实。修改绑定前先结束维护任务和解除旧实例暂停；否则旧路由暂停记录会保留，需恢复原绑定处理。当前仍使用固定路由，暂未实现同模式多实例负载均衡或自动摘除，暂停唯一可用路由会拒绝其新连接。前后端及真实 WebSocket 模拟上游回归用例已添加，生产 GPU 和完整 CI 待验证。
+
+
+#### 多实例路由池及自动摘除（待验证）
+
+可选 OD_GATEWAY_ROUTE_POOLS='{"aura":["aura-a","aura-b"],"cascade-local":["cascade-a","cascade-b"]}'。每个 ID 须对应 OD_INFERENCE_MONITORS 中相同服务及 profile 的专属直连 Head WebSocket gateway_upstream；全局最多 8 个 monitor。未配置池保持原固定路由（不增加强制健康门控），已有 OD_AURA_UPSTREAM/OD_CASCADE_UPSTREAM 若仍设置则必须为对应池成员；cascade-api 继续按应用绑定的模型及签名 Worker 路由，不跨模型负载均衡。实例地址仅服务端配置，不由客户端传入。迁移 0027 创建 gateway_route_health，全部 Gateway 副本共享 PostgreSQL 样本，使用数据库时间、拒绝旧结果覆盖新结果，监控身份变更不复用健康记录。后台约每5秒（另加请求耗时）并发采集固定 /health 和已校验 Monitor Native readiness；无可路由 Stage、预热未完成、任一必需容器不可用、监控不可达或无 Native 就绪快照均不可分配。单次失败立即摘除，至少间隔5秒的连续成功观察恢复；样本超过20秒视作未知并拒绝分配。每次选路在 access advisory lock 内排除服务/实例维护及不可用端点，以有效网关租约最少者优先，平局按路由哈希稳定排序；票据不预留实例，连接时重新选择并写入租约。无可用健康实例返回 no_healthy_instance，关闭码1013。既有会话不会自动迁移、重放或被健康采样强制关闭。实例面板展示健康/摘除/恢复观察/未知/固定路由。HTTP + Native 注册观测不是实际模型推理；生产升级仍需管理员确认真实生成。所有 Gateway 副本须同步升级并使用相同配置。实际 GPU 流量分配、故障切换与性能待验证。

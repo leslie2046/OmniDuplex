@@ -14,7 +14,9 @@ from sqlalchemy.orm import Session
 
 from .access import digest,lock_access
 from .models import GatewayRouteHealth
+from .inference_runtime import probe, PROFILES
 from .route_identity import route_ref,route_paused,route_leases
+from .gpu_history import monitor_ref
 
 INTERVAL=5
 FRESH=20
@@ -26,10 +28,23 @@ def database_now(db):
     return db.scalar(select(func.clock_timestamp()))
 
 
+def pool_targets(cfg):
+    return {cfg.inference_monitors[name].gateway_upstream:(name,cfg.inference_monitors[name])
+            for names in cfg.gateway_route_pools.values() for name in names}
+
+
+def health_ref(cfg,upstream):
+    name,monitor=pool_targets(cfg)[upstream]
+    # Never reuse a previous health observation after a monitor is repointed.
+    return digest("route-health:"+route_ref(upstream)+":"+monitor_ref(name,monitor))
+
+
 def health_status(db,cfg,upstream,stamp=None):
     if stamp is None:
         stamp=database_now(db)
-    row=db.get(GatewayRouteHealth,(digest(cfg.oidc_issuer),route_ref(upstream)))
+    if upstream not in pool_targets(cfg):
+        return "not_pooled"
+    row=db.get(GatewayRouteHealth,(digest(cfg.oidc_issuer),health_ref(cfg,upstream)))
     if not row or not 0<=(stamp-row.sampled_at).total_seconds()<=FRESH:
         return "unknown"
     if not row.healthy or row.healthy_since is None:
@@ -38,7 +53,7 @@ def health_status(db,cfg,upstream,stamp=None):
 
 
 def pool_members(cfg):
-    return {endpoint for service in cfg.gateway_route_pools for endpoint in cfg.upstreams_for(service)}
+    return set(pool_targets(cfg))
 
 
 def choose(db,cfg,model,binding=None):
@@ -70,6 +85,28 @@ async def probe_endpoint(client,endpoint):
         return False
 
 
+def native_ready(view):
+    # Probe already validates profile, inventory and native timestamps.
+    snapshot=view.snapshot
+    if view.status!="ok" or not snapshot or snapshot.docker_status!="ok":
+        return False
+    expected=PROFILES[view.profile]
+    if [stage.service for stage in snapshot.stages]!=list(expected):
+        return False
+    if any(not any(r.state=="running" and r.health not in ("unhealthy","starting")
+                   for r in stage.replicas) for stage in snapshot.stages):
+        return False
+    readiness=snapshot.native_readiness
+    return (readiness is not None and not readiness.warmup_pending
+            and len(readiness.stages)==len(expected)-1
+            and all(stage.attached>0 and stage.routable>0 for stage in readiness.stages))
+
+
+async def probe_member(client,endpoint,name,monitor):
+    healthy,view=await asyncio.gather(probe_endpoint(client,endpoint),probe(name,monitor,client))
+    return healthy and native_ready(view)
+
+
 def sample_time(engine):
     with Session(engine) as db:
         return database_now(db)
@@ -80,7 +117,9 @@ def persist_samples(engine,cfg,stamp,observations):
     with Session(engine) as db,db.begin():
         lock_access(db)
         for endpoint,healthy in sorted(observations.items()):
-            key=(issuer,route_ref(endpoint))
+            if endpoint not in pool_targets(cfg):
+                continue
+            key=(issuer,health_ref(cfg,endpoint))
             row=db.get(GatewayRouteHealth,key)
             if row and row.sampled_at>=stamp:
                 continue
@@ -99,11 +138,12 @@ def persist_samples(engine,cfg,stamp,observations):
 async def maintain_route_health(engine,cfg):
     while True:
         try:
-            endpoints=sorted(pool_members(cfg))
+            targets=pool_targets(cfg)
+            endpoints=sorted(targets)
             if endpoints:
                 stamp=await asyncio.to_thread(sample_time,engine)
                 async with httpx.AsyncClient(timeout=2,trust_env=False,follow_redirects=False) as client:
-                    results=await asyncio.gather(*(probe_endpoint(client,e) for e in endpoints))
+                    results=await asyncio.gather(*(probe_member(client,e,*targets[e]) for e in endpoints))
                 await asyncio.to_thread(persist_samples,engine,cfg,stamp,dict(zip(endpoints,results)))
         except Exception:
             # Old observations expire automatically. Never make a route eligible

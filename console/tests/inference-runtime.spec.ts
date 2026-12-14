@@ -101,7 +101,7 @@ for(const scope of ['service','instance'] as const)test('管理员 Stage 重启�
     maintenance={...maintenance,paused:true,version:1,active_sessions:0,updated_at:new Date().toISOString(),state:'gateway_drained'}
     return r.fulfill({json:maintenance})
   })
-  let instance={monitor_id:'gpu-node-a',service:'cascade-api',paused:false,version:0,active_sessions:1,unknown_sessions:0,service_paused:false,state:'accepting'}
+  let instance={monitor_id:'gpu-node-a',service:'cascade-api',paused:false,version:0,active_sessions:1,unknown_sessions:0,service_paused:false,route_health:'healthy',state:'accepting'}
   if(scope==='instance'){
     await page.route('**/api/admin/inference/maintenance/instances/list',r=>r.fulfill({json:[instance]}))
     await page.route('**/api/admin/inference/maintenance/instances/gpu-node-a',r=>{
@@ -140,6 +140,7 @@ for(const scope of ['service','instance'] as const)test('管理员 Stage 重启�
     await page.getByRole('button',{name:'进入实例维护',exact:true}).click()
     await page.getByRole('dialog',{name:'确认进入实例维护'}).getByRole('button',{name:'暂停实例新连接',exact:true}).click()
     await expect(page.getByText('实例网关已排空',{exact:true})).toBeVisible()
+    await expect(page.getByText('健康 · 可参与路由',{exact:true})).toBeVisible()
     await expect(page.getByText('正常接入',{exact:true})).toBeVisible()
   }
   await expect(restart).toBeEnabled()

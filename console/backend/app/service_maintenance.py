@@ -18,6 +18,7 @@ from .models import Audit, RealtimeSession, ServiceMaintenance, StageOperation, 
 from .gpu_history import monitor_ref
 from .protocol import NATIVE_MODELS
 from .route_identity import route_ref, monitor_leases, unknown_leases, route_paused, monitor_drained
+from .gateway_routing import health_status
 
 ROOT = "/api/admin/inference/maintenance"
 Service = Literal["cascade-local","cascade-api","aura"]
@@ -93,6 +94,7 @@ class InstanceMaintenanceView(BaseModel):
     active_sessions: int
     unknown_sessions: int
     service_paused: bool
+    route_health: Literal['not_pooled','unknown','unavailable','warming','healthy']
     state: Literal["accepting","draining","gateway_drained"]
 
 
@@ -177,5 +179,6 @@ def instance_view(db,cfg,name,monitor):
     is_paused=bool(row and row.paused)
     return InstanceMaintenanceView(monitor_id=name,service=monitor.service,paused=is_paused,version=row.version if row else 0,
                 active_sessions=count,unknown_sessions=unknown,service_paused=paused(db,cfg,monitor.service),
+                route_health=health_status(db,cfg,monitor.gateway_upstream),
                 state=("draining" if count or unknown else "gateway_drained") if is_paused else "accepting")
 
