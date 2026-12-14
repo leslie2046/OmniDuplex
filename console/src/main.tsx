@@ -4,6 +4,7 @@ import { QueryClientProvider, useMutation, useQuery } from '@tanstack/react-quer
 import { Alert, Button, ConsoleTheme, Dialog, Icon, Spin, Workspace, type Mode, type NavigationGroup } from './ui'
 import { loadSession, queries, request, roleNames, type Session } from './client'
 import Apps from './apps'
+import DashboardPanel from './dashboard'
 import Playground from './playground'
 import UsersPanel from './users'
 import wave from '../.generated/wave.svg?raw'
@@ -18,6 +19,7 @@ const errors: Record<string,string> = {
 if (outcome) history.replaceState(null,'','/')
 
 const personal: NavigationGroup = {label:'个人',links:[
+  {id:'dashboard',label:'仪表盘',href:'#dashboard',icon:'ChartNoAxesCombined'},
   {id:'playground',label:'Playground',href:'#playground',icon:'Mic'},
   {id:'apps',label:'我的应用',href:'#apps',icon:'Blocks'}
 ]}
@@ -32,6 +34,7 @@ function App() {
   const [page,appId]=route.split('/')
   const apps=page==='#apps'
   const play=page==='#playground'
+  const dashboard=page==='#dashboard'
   useEffect(()=>{
     const sync=()=>setRoute(location.hash)
     window.addEventListener('hashchange',sync)
@@ -58,7 +61,7 @@ function App() {
   const disabled=!session&&outcome==='disabled'
   const isAdmin=user?.role==='admin'
   const groups=isAdmin?[personal,system]:[personal]
-  const currentLink=play?personal.links[0]:apps?personal.links[1]:
+  const currentLink=dashboard?personal.links[0]:play?personal.links[1]:apps?personal.links[2]:
     isAdmin&&route!==accountRoute?system.links[0]:undefined
   const current={id:currentLink?.id||'account',label:route==='#apps/create'?'创建应用':currentLink?.label||'我的账户',
     section:currentLink?.id==='users'?system.label:personal.label}
@@ -81,7 +84,7 @@ function App() {
       loggingOut={logout.isPending} onLogout={()=>logout.mutate(session)}
       footer={<a href="https://github.com/leslie2046/OmniDuplex#console-docker"><Icon name="BookOpen"/>开发文档</a>}>
       {error&&<Alert type="error" message={error.message}/>}
-      {play?<Playground key={user.id} session={session} appId={appId}/>:apps?<Apps key={user.id} session={session}/>:
+      {dashboard?<DashboardPanel key={user.id} session={session}/>:play?<Playground key={user.id} session={session} appId={appId}/>:apps?<Apps key={user.id} session={session}/>:
         current.id==='users'?<UsersPanel key={user.id} session={session}/>:
         <section className="profile panel">
           <Icon name="ShieldCheck" size={32}/><h1>我的账户</h1>
