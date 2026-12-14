@@ -24,7 +24,18 @@ case "$CONTROL_MAINTENANCE_LOCK" in /*) ;; *) CONTROL_MAINTENANCE_LOCK="$PWD/$CO
 # Preserve the shared inode and repair older 0600 lock files. Only this empty
 # lock file is made readable; deployment credentials remain private.
 chmod a+r "$CONTROL_MAINTENANCE_LOCK"
-compose() { docker compose --env-file .env.stage-control -f docker-compose.stage-control.yml -p omniduplex-stage-control "$@"; }
+case "${CONTROL_RELEASE_ENABLED:-0}" in
+  0) ;;
+  1)
+    [ -f .env.unified ] && [ -f docker-compose.stages.yml ] || { echo 'Release deployment files missing' >&2; exit 2; }
+    CONTROL_RELEASE_DIR=$(pwd -P)
+    export CONTROL_RELEASE_DIR ;;
+  *) echo 'CONTROL_RELEASE_ENABLED must be 0 or 1' >&2; exit 2 ;;
+esac
+compose() {
+  if [ "${CONTROL_RELEASE_ENABLED:-0}" = 1 ]; then set -- -f docker-compose.stage-control-release.yml "$@"; fi
+  docker compose --env-file .env.stage-control -f docker-compose.stage-control.yml -p omniduplex-stage-control "$@"
+}
 case "$action" in
   build|push|pull|ps) [ "$#" -eq 0 ] || usage; compose "$action" ;;
   start)

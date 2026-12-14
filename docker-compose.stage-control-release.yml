@@ -1,0 +1,15 @@
+# Explicit host-deployer opt-in, never part of a normal Stage Control deploy.
+services:
+  control:
+    # The deployment env may be 0600 and owned by the host deployer.
+    # Do not chmod credentials. Docker socket already grants host-root authority.
+    cap_add: [DAC_READ_SEARCH]
+    environment:
+      CONTROL_RELEASE_DIR: ${CONTROL_RELEASE_DIR:?Run stage-control.sh with CONTROL_RELEASE_ENABLED=1}
+    volumes:
+      - type: bind
+        source: ${CONTROL_RELEASE_DIR:?Missing deployment directory}
+        target: ${CONTROL_RELEASE_DIR:?Missing deployment directory}
+        read_only: true
+        bind:
+          create_host_path: false
