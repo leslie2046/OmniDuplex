@@ -7,7 +7,7 @@ import secrets
 import subprocess
 import sys
 
-from console_backup import operate as database_operation
+from console_backup import operate as database_operation, directory as private_directory
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,7 +49,7 @@ def initialize():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["init", "build", "push", "pull", "check", "deploy", "status", "logs", "stop", "reset-admin", "backup", "backup-list", "backup-check", "restore"])
+    parser.add_argument("action", choices=["init", "build", "push", "pull", "check", "deploy", "status", "logs", "stop", "reset-admin", "backup", "backup-list", "backup-check", "restore", "backup-start", "backup-stop", "backup-status", "backup-now", "backup-logs"])
     parser.add_argument("--tag", default="local", help="Image tag for both build and deployment")
     parser.add_argument(
         "--registry", default=os.environ.get("CONSOLE_REGISTRY", "testdify.njueai.cn:6000/leslie2046"),
@@ -129,6 +129,23 @@ def main():
         database_operation(args.action, compose, args.backup_dir.absolute(), args.file, args.confirm)
         return
 
+    worker_actions = ("backup-start", "backup-stop", "backup-status", "backup-now", "backup-logs")
+    if args.action in worker_actions:
+        env["CONSOLE_BACKUP_UID"] = str(os.getuid())
+        env["CONSOLE_BACKUP_GID"] = str(os.getgid())
+        env["CONSOLE_BACKUP_DIR"] = str(private_directory(args.backup_dir.absolute()))
+        base.extend(["-f", "deploy/console/backup.yml"])
+        if args.action == "backup-start":
+            compose("up", "-d", "--build", "--no-deps", "backup")
+        elif args.action == "backup-stop":
+            compose("stop", "backup")
+        elif args.action == "backup-status":
+            compose("ps", "-a", "backup")
+        elif args.action == "backup-logs":
+            compose("logs", "--tail", "100", "backup")
+        else:
+            compose("run", "--rm", "--no-deps", "-T", "backup", "once")
+        return
     if args.action == "status":
         compose("ps", "-a")
     elif args.action == "logs":
