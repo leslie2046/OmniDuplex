@@ -1,5 +1,6 @@
 """Shared MCP metadata and grants. Catalog discovery never executes tools."""
 import asyncio
+from contextlib import asynccontextmanager
 import json
 import re
 import secrets
@@ -72,13 +73,13 @@ class AppTools(BaseModel):
     tools: list[AppTool]
 
 
-async def discover_tools(connection, label):
-    """Bounded Streamable HTTP discovery, JSON or SSE responses."""
+@asynccontextmanager
+async def mcp_session(connection):
+    """One bounded Streamable HTTP session to a deployment-owned endpoint."""
     headers = {"Accept": "application/json, text/event-stream"}
     if auth := connection.authorization.get_secret_value():
         headers["Authorization"] = auth
     endpoint = connection.endpoint.get_secret_value()
-    names = set()
     async with asyncio.timeout(12):
         async with httpx.AsyncClient(timeout=3, follow_redirects=False, trust_env=False) as client:
             async def rpc(method, params=None, rid=None):
@@ -115,7 +116,7 @@ async def discover_tools(connection, label):
                         if len(body) > 1048576:
                             raise ValueError("response too large")
                     event = json.loads(body)
-                    if event.get("id") != rid:
+                    if not isinstance(event, dict) or event.get("id") != rid:
                         raise ValueError("unexpected response")
                     return event["result"]
 
@@ -127,20 +128,7 @@ async def discover_tools(connection, label):
                     raise ValueError("unsupported protocol")
                 headers["MCP-Protocol-Version"] = version
                 await rpc("notifications/initialized")
-                cursor = None
-                for i in range(8):
-                    page = await rpc("tools/list", {"cursor": cursor} if cursor else {}, i + 2)
-                    for item in page["tools"]:
-                        name = item["name"]
-                        if (isinstance(name, str) and NAME.fullmatch(name)
-                                and len(label) + 2 + len(name) <= 64):
-                            names.add(name)
-                        if len(names) > 500:
-                            raise ValueError("too many tools")
-                    cursor = page.get("nextCursor")
-                    if not cursor:
-                        return sorted(names)
-                raise ValueError("too many pages")
+                yield rpc
             finally:
                 if "Mcp-Session-Id" in headers:
                     try:
@@ -148,6 +136,36 @@ async def discover_tools(connection, label):
                             pass
                     except httpx.HTTPError:
                         pass
+
+
+async def list_remote_tools(rpc, label):
+    tools = {}
+    cursor = None
+    for i in range(8):
+        page = await rpc("tools/list", {"cursor": cursor} if cursor else {}, i + 2)
+        if not isinstance(page, dict) or not isinstance(page.get("tools"), list):
+            raise ValueError("invalid tool catalog")
+        for item in page["tools"]:
+            if not isinstance(item, dict):
+                raise ValueError("invalid tool")
+            name = item.get("name")
+            if isinstance(name, str) and NAME.fullmatch(name) and len(label) + 2 + len(name) <= 64:
+                if name in tools:
+                    raise ValueError("duplicate tool name")
+                tools[name] = item
+            if len(tools) > 500:
+                raise ValueError("too many tools")
+        cursor = page.get("nextCursor")
+        if not cursor:
+            return tools
+        if not isinstance(cursor, str) or len(cursor) > 4096:
+            raise ValueError("invalid cursor")
+    raise ValueError("too many pages")
+
+
+async def discover_tools(connection, label):
+    async with mcp_session(connection) as rpc:
+        return sorted(await list_remote_tools(rpc, label))
 
 
 def mcp_router(cfg, database, current, admin):
