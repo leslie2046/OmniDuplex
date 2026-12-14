@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import delete, func, select, text, tuple_
+from sqlalchemy import delete, func, select, text, tuple_, true
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -136,11 +136,21 @@ def history(db, cfg, issuer, name, hours, device_ref=None):
     scope = (row.issuer_ref == digest(issuer), row.monitor_ref == monitor_ref(name,monitor),
              row.bucket >= start, row.bucket < end)
     latest = db.scalar(select(row.gpus).where(*scope).order_by(row.bucket.desc()).limit(1))
-    # Selection is deliberately based on latest stored inventory in this range;
-    # an explicitly selected older device remains queryable if present in history.
+    # Keep latest inventory first, then expose recently seen historical devices.
+    # Expand JSONB on the database side rather than transferring all snapshots.
     devices = [HistoryDevice(device_ref=ref,index=g["index"],name=g["name"])
                for ref,g in sorted((latest or {}).items(),key=lambda item:(item[1]["index"],item[0]))]
     chosen = device_ref or (devices[0].device_ref if devices else None)
+    entries = func.jsonb_each(row.gpus).table_valued("key", "value").lateral()
+    seen = select(entries.c.key, entries.c.value, row.bucket).select_from(row).join(
+        entries, true()).where(*scope).distinct(entries.c.key).order_by(
+        entries.c.key, row.bucket.desc()).subquery()
+    known = {d.device_ref for d in devices}
+    # Bound the response even if hardware is repeatedly replaced.
+    recent = db.execute(select(seen.c.key, seen.c.value).order_by(
+        seen.c.bucket.desc(), seen.c.key).limit(128)).all()
+    devices.extend(HistoryDevice(device_ref=ref,index=g["index"],name=g["name"])
+                   for ref,g in recent if ref not in known)
     points = []
     if chosen:
         value = row.gpus[chosen]

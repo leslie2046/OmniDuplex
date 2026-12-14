@@ -33,6 +33,7 @@ test('离线主机仍可查看数据库历史，缺失区间与 N/A 不补零',a
   const util=panel.getByRole('img',{name:'GPU 利用率历史趋势'})
   await expect(memory).toBeVisible()
   await expect(memory.locator('path.gpuLine')).toHaveCount(2)
+  await expect(memory.locator('[data-time-tick]')).toHaveCount(3)
   await expect(util.locator('path.gpuLine')).toHaveCount(1)
   await expect(util.locator('circle.gpuPoint')).toHaveCount(1)
   await expect(panel.getByText('该指标暂无有效历史采样',{exact:true})).toBeVisible()
