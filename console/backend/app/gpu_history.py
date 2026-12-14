@@ -66,15 +66,15 @@ def persist(engine, cfg, results):
         saved = 0
         if rows:
             stmt = insert(row).values(rows)
-            saved = db.execute(stmt.on_conflict_do_update(
+            saved = len(db.execute(stmt.on_conflict_do_update(
                 index_elements=[row.issuer_ref,row.monitor_ref,row.bucket],
                 set_={"sampled_at":stmt.excluded.sampled_at, "gpus":stmt.excluded.gpus},
-                where=row.sampled_at < stmt.excluded.sampled_at)).rowcount
+                where=row.sampled_at < stmt.excluded.sampled_at).returning(row.bucket)).all())
         old = select(row.issuer_ref,row.monitor_ref,row.bucket).where(
             row.issuer_ref == issuer, row.bucket < latest - timedelta(days=RETENTION_DAYS)
         ).order_by(row.bucket,row.monitor_ref).limit(DELETE_BATCH)
-        removed = db.execute(delete(row).where(
-            tuple_(row.issuer_ref,row.monitor_ref,row.bucket).in_(old))).rowcount
+        removed = len(db.execute(delete(row).where(
+            tuple_(row.issuer_ref,row.monitor_ref,row.bucket).in_(old)).returning(row.bucket)).all())
         return saved, removed
 
 
