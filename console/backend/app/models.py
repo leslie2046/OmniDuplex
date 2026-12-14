@@ -52,6 +52,7 @@ class Audit(Base):
     action: Mapped[str]
     before: Mapped[str | None]
     after: Mapped[str]
+    result: Mapped[str] = mapped_column(String(8), default='success', server_default='success')
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
@@ -188,3 +189,11 @@ class AppMcpGrant(Base):
     __tablename__ = "app_mcp_grants"
     app_id: Mapped[str] = mapped_column(ForeignKey("apps.id", ondelete="CASCADE"), primary_key=True)
     tool_id: Mapped[str] = mapped_column(ForeignKey("mcp_tools.id", ondelete="CASCADE"), primary_key=True, index=True)
+
+
+class PlatformSettings(Base):
+    __tablename__ = 'platform_settings'
+    issuer: Mapped[str] = mapped_column(String(1024), primary_key=True)
+    site_name: Mapped[str] = mapped_column(String(48))
+    auto_approve: Mapped[bool]
+    version: Mapped[int]
