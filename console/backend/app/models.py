@@ -273,3 +273,16 @@ class InferenceAlertEvent(Base):
     severity: Mapped[str] = mapped_column(String(8))
     transition: Mapped[str] = mapped_column(String(12))
     created_at: Mapped[datetime]
+
+
+class InferenceAlertPolicy(Base):
+    __tablename__ = "inference_alert_policies"
+    __table_args__ = (CheckConstraint("version >= 1 AND gpu_percent BETWEEN 1 AND 100 AND ttfa_ms BETWEEN 1 AND 600000 AND failure_percent BETWEEN 1 AND 100 AND min_samples BETWEEN 1 AND 10000 AND consecutive BETWEEN 2 AND 10", name="alert_policy_bounds"),)
+    issuer_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    service: Mapped[str] = mapped_column(String(32), primary_key=True)
+    version: Mapped[int]
+    gpu_percent: Mapped[int]
+    ttfa_ms: Mapped[int]
+    failure_percent: Mapped[int]
+    min_samples: Mapped[int]
+    consecutive: Mapped[int]
