@@ -166,7 +166,7 @@ def rolling_router(cfg,database,admin):
         return [view(job) for job in rows]
 
     @api.post(ROOT,status_code=202)
-    async def submit(value:RollingRequest,actor:User=Depends(admin),db:Session=Depends(database))->RollingView:
+    def submit(value:RollingRequest,actor:User=Depends(admin),db:Session=Depends(database))->RollingView:
         key=(digest(actor.issuer),value.id)
         job=db.get(RollingJob,key)
         if job:
@@ -182,10 +182,8 @@ def rolling_router(cfg,database,admin):
         if value.stage=="release":
             if value.expected_release_ref!=target.release_ref:
                 raise HTTPException(409,"release_identity_changed")
-            statuses=await asyncio.gather(*(release_status(cfg.stage_controls[name]) for name in target.monitors))
-            if not all(matches(cfg,name,status,target.release_ref) for name,status in zip(target.monitors,statuses)):
-                raise HTTPException(409,"release_not_prepared")
-            initial_ready(db,cfg,target)
+            # Remote preflight belongs to the worker; never hold the gateway
+            # access lock across network calls in the submission transaction.
         elif value.expected_release_ref is not None:
             raise HTTPException(422,"invalid_release")
         stamp=database_now(db)
@@ -211,13 +209,73 @@ def rolling_router(cfg,database,admin):
     return api
 
 
+def job_key(job):
+    return (job.id,job.state,job.cursor,job.updated_at)
+
+
+async def collect_inputs(engine,cfg):
+    """Collect bounded remote observations without holding the access lock.
+
+    The per-worker advisory lock serializes ticks. All gate, identity, actor,
+    stop and lease checks are repeated after acquiring the transaction lock.
+    """
+    names=[]
+    target=None
+    with Session(engine) as db:
+        job=active_job(db,cfg)
+        if not job:
+            return None,{}
+        key=job_key(job)
+        if job.stop_requested or not check_plan(cfg,job) or database_now(db)>=job.deadline:
+            return key,{}
+        name=job.plan[job.cursor]["monitor_id"]
+        monitor=cfg.inference_monitors[name]
+        endpoint=monitor.gateway_upstream
+        if job.state=="queued" and job.stage=="release":
+            names=list(cfg.gateway_route_pools[job.service])
+        elif job.state=="draining":
+            if (monitor_drained(db,cfg,monitor) and healthy_peer(db,cfg,job.service,endpoint)
+                    and health_status(db,cfg,endpoint)=="healthy"):
+                target=(name,monitor,job.stage=="release")
+        elif job.stage=="release" and job.state in ("checking","restoring"):
+            operation=db.get(StageOperation,(job.issuer_ref,job.operation_id))
+            if operation and operation.state=="service_routable" and healthy_after(db,cfg,endpoint,operation.updated_at):
+                target=(name,monitor,True)
+    if names:
+        statuses=await asyncio.gather(*(release_status(cfg.stage_controls[n]) for n in names))
+        return key,{"preflight":list(zip(names,statuses))}
+    if target:
+        name,monitor,is_release=target
+        async with httpx.AsyncClient(timeout=2,follow_redirects=False,trust_env=False) as client:
+            if is_release:
+                observed,status=await asyncio.gather(probe(name,monitor,client),release_status(cfg.stage_controls[name]))
+                return key,{"observed":observed,"status":status}
+            return key,{"observed":await probe(name,monitor,client)}
+    return key,{}
+
+
+def release_verified(cfg,job,name,operation,observations):
+    status=observations.get("status")
+    observed=observations.get("observed")
+    if not matches(cfg,name,status,job.plan[job.cursor]["release_ref"]) or not status.installed:
+        return False
+    snap=observed.snapshot if observed and observed.status=="ok" else None
+    head=next((stage for stage in snap.stages if stage.service=="head"),None) if snap else None
+    return bool(head and len(head.replicas)==1 and head.replicas[0].state=="running"
+        and head.replicas[0].id==status.replica and head.replicas[0].started_at==status.started_at
+        and status.replica!=operation.replica and status.started_at>operation.started_at)
+
+
 async def step(engine,cfg):
     # All writes to gates/intent are serialized with normal gateway admission.
     # The worker lock also excludes other job ticks while network I/O is pending.
+    key,observations=await collect_inputs(engine,cfg)
+    if key is None:
+        return
     with Session(engine,expire_on_commit=False) as db:
         lock_access(db)
         job=active_job(db,cfg)
-        if not job:
+        if not job or job_key(job)!=key:
             return
         stamp=database_now(db)
         def finish(state,code=None):
@@ -255,6 +313,14 @@ async def step(engine,cfg):
                    or health_status(db,cfg,cfg.inference_monitors[n].gateway_upstream)!="healthy"
                    for n in cfg.gateway_route_pools[job.service]):
                 return
+            if job.stage=="release":
+                preflight=observations.get("preflight")
+                if preflight is None:
+                    return
+                expected=job.plan[job.cursor]["release_ref"]
+                if not all(matches(cfg,n,status,expected) for n,status in preflight):
+                    finish("failed","release_not_prepared")
+                    return
             if row is None:
                 row=ServiceMaintenance(issuer_ref=job.issuer_ref,service="r:"+route_ref(endpoint),version=0)
                 db.add(row)
@@ -276,9 +342,10 @@ async def step(engine,cfg):
                 return
             if health_status(db,cfg,endpoint)!="healthy":
                 return
-            # Fresh target generation from the deployment-owned monitor.
-            async with httpx.AsyncClient(timeout=2,follow_redirects=False,trust_env=False) as client:
-                observed=await probe(name,monitor,client)
+            # Fresh target generation collected before taking the access lock.
+            if "observed" not in observations:
+                return
+            observed=observations["observed"]
             snap=observed.snapshot
             target_stage="head" if job.stage=="release" else job.stage
             stage=next((s for s in snap.stages if s.service==target_stage),None) if snap else None
@@ -292,8 +359,7 @@ async def step(engine,cfg):
             # The child helper commits both intents in the same transaction.
             try:
                 if job.stage=="release":
-                    status=await release_status(cfg.stage_controls[name])
-                    await submit_release(cfg,db,actor,job,name,replica,status,remote)
+                    await submit_release(cfg,db,actor,job,name,replica,observations.get("status"),remote)
                 else:
                     value=RestartRequest(id=job.operation_id,monitor_id=name,service=job.stage,
                         replica=replica.id,started_at=replica.started_at.isoformat(),confirm=True)
@@ -333,8 +399,9 @@ async def step(engine,cfg):
             if not healthy_after(db,cfg,endpoint,operation.updated_at):
                 return
             if job.stage=="release":
-                status=await release_status(cfg.stage_controls[name])
-                if not matches(cfg,name,status,job.plan[job.cursor]["release_ref"]) or not status.installed or status.replica==operation.replica or status.started_at<=operation.started_at:
+                if "observed" not in observations:
+                    return
+                if not release_verified(cfg,job,name,operation,observations):
                     finish("failed","release_verification_failed")
                     return
             previous=db.get(NativeProbe,(job.issuer_ref,name))
@@ -379,11 +446,11 @@ async def step(engine,cfg):
                 finish("failed","rolling_probe_required")
                 return
             if job.stage=="release":
-                status=await release_status(cfg.stage_controls[name])
+                if "observed" not in observations:
+                    return
                 sample=db.get(NativeProbe,(job.issuer_ref,name))
-                if (not matches(cfg,name,status,job.plan[job.cursor]["release_ref"])
-                        or not status.installed or status.replica==operation.replica
-                        or status.started_at<=operation.started_at or status.started_at>sample.started_at
+                if (not release_verified(cfg,job,name,operation,observations)
+                        or observations["status"].started_at>sample.started_at
                         or not healthy_after(db,cfg,endpoint,operation.updated_at)):
                     finish("failed","release_verification_failed")
                     return

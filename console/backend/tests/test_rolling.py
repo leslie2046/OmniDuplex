@@ -17,7 +17,7 @@ from tests.test_access import setup,signin
 from tests.test_gateway_routing import configure,healthy_samples
 
 
-@pytest.mark.parametrize("case",["success","failed_probe","stop","config_changed","drain_timeout","release_success","release_unprepared","release_drift","release_wrong_image"])
+@pytest.mark.parametrize("case",["success","failed_probe","stop","config_changed","drain_timeout","release_success","release_unprepared","release_drift","release_wrong_image","release_head_mismatch"])
 def test_rolling_job(setup,monkeypatch,case):
     endpoints={"a":"ws://a.internal:8090/v1/realtime","b":"ws://b.internal:8090/v1/realtime"}
     configure(setup,endpoints)
@@ -38,6 +38,9 @@ def test_rolling_job(setup,monkeypatch,case):
     installed={name:False for name in endpoints}
     upgraded_at={}
     async def status(connection):
+        # Remote read must not block another transaction's gateway admission.
+        with Session(engine) as db:
+            assert db.scalar(text("SELECT pg_try_advisory_xact_lock(704332109)"))
         name=next(n for n,c in setup.stage_controls.items() if c.endpoint==connection.endpoint)
         if case=='release_unprepared' and name=='b':
             return None
@@ -51,8 +54,8 @@ def test_rolling_job(setup,monkeypatch,case):
         stamp=datetime.now(timezone.utc)
         snapshot=Snapshot.model_validate_json(json.dumps(dict(version=1,profile="aura",
             sampled_at=stamp.isoformat(),docker_status="ok",gpu_status="unavailable",gpus=[],
-            stages=[dict(service=stage,replicas=[dict(id="a"*12,state="running",health=None,
-                restarts=0,started_at=started.isoformat())] if stage==("head" if is_release else "asr") else [])
+            stages=[dict(service=stage,replicas=[dict(id=("c"*12 if case=="release_head_mismatch" else "b"*12) if installed[name] else "a"*12,
+                state="running",health=None,restarts=0,started_at=upgraded_at.get(name,started).isoformat())] if stage==("head" if is_release else "asr") else [])
                 for stage in ("head","asr","llm","talker","code2wav")])))
         return MonitorView(id=name,service="aura",profile="aura",status="ok",snapshot=snapshot)
     async def remote(connection,method,path,body=None):
@@ -112,10 +115,6 @@ def test_rolling_job(setup,monkeypatch,case):
         assert admin.get(root+"/targets").json()==[dict(service="aura",monitors=["a","b"],stages=["asr","llm","talker","code2wav"]+(["release"] if is_release else []),release_image=release_image if is_release else None,release_ref=approved if is_release else None)]
         if is_release:
             assert admin.post(root,json={**body,"expected_release_ref":"0"*64}).json()["detail"]=="release_identity_changed"
-        if case=="release_unprepared":
-            assert admin.post(root,json=body).json()["detail"]=="release_not_prepared"
-            assert gates()==[False,False] and calls==[]
-            return
         created=admin.post(root,json=body)
         assert created.status_code==202,created.text
         assert created.json()["state"]=="queued"
@@ -131,6 +130,10 @@ def test_rolling_job(setup,monkeypatch,case):
             conn.execute(text("SELECT pg_advisory_unlock(:key)"),{"key":rolling.WORKER_LOCK})
             conn.commit()
         tick()
+        if case=="release_unprepared":
+            assert current()["state"]=="failed" and current()["code"]=="release_not_prepared"
+            assert gates()==[False,False] and calls==[]
+            return
         assert current()["state"]=="draining" and gates()==[True,False]
         if case=="drain_timeout":
             with Session(engine) as db,db.begin():
@@ -169,12 +172,12 @@ def test_rolling_job(setup,monkeypatch,case):
             if job["state"] in ("failed","completed","stopped"):
                 break
             assert sum(gates())<=1
-        if case=="release_wrong_image":
+        if case in ("release_wrong_image","release_head_mismatch"):
             assert current()["state"]=="failed" and current()["code"]=="release_verification_failed"
             assert gates()==[True,False] and probes==[]
         elif case=="release_drift":
             assert current()["state"]=="failed" and current()["code"]=="release_not_prepared"
-            assert gates()==[False,True] and probes==[endpoints["a"]]
+            assert gates()==[False,False] and probes==[endpoints["a"]]
             assert [method for method,_ in calls]==["POST","GET"]
         elif case=="failed_probe":
             assert current()["state"]=="failed"
