@@ -4,8 +4,8 @@ An identity represents the configured websocket endpoint, not physical GPU
 ownership. Never infer monitor association from DNS or a hostname.
 """
 from .access import digest
-from .models import RealtimeSession, User
-from sqlalchemy import func, select
+from .models import RealtimeSession, ServiceMaintenance, User
+from sqlalchemy import func, select, or_
 
 
 def route_ref(upstream):
@@ -29,8 +29,21 @@ def unknown_leases(db,cfg,service):
     """Legacy or unmapped sessions cannot safely be assigned to a host."""
     mapped=[route_ref(m.gateway_upstream) for m in cfg.inference_monitors.values()
             if m.service==service and m.gateway_upstream is not None]
-    from sqlalchemy import or_
     return db.scalar(select(func.count(RealtimeSession.id)).join(User,User.id==RealtimeSession.user_id)
         .where(User.issuer==cfg.oidc_issuer,RealtimeSession.model==service,
                RealtimeSession.ended_at.is_(None),RealtimeSession.lease_until>func.clock_timestamp(),
                or_(RealtimeSession.route_ref.is_(None),RealtimeSession.route_ref.not_in(mapped))))
+
+
+def route_paused(db,cfg,upstream):
+    if not upstream:
+        return False
+    row=db.get(ServiceMaintenance,(digest(cfg.oidc_issuer),"r:"+route_ref(upstream)))
+    return bool(row and row.paused)
+
+
+def monitor_drained(db,cfg,monitor):
+    return (monitor.gateway_upstream is not None
+            and route_paused(db,cfg,monitor.gateway_upstream)
+            and monitor_leases(db,cfg,monitor)==0
+            and unknown_leases(db,cfg,monitor.service)==0)
