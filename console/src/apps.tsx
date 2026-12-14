@@ -17,8 +17,37 @@ type Operation = 'create'|'edit'|'toggle'|'delete'|'issue'|'rotate'|'revoke'
 const states = {active:'有效',revoked:'已吊销',expired:'已到期'}
 const root = '/api/me/apps'
 const address = (id:string)=>'#apps/'+id
+const appTabs = [
+  ['','快速接入'],['model','模型配置'],['defaults','会话配置'],['tools','工具'],['keys','API 密钥'],['logs','日志']
+] as const
+const tabAddress = (id:string,tab:string)=>address(id)+(tab?'/'+tab:'')
 const titles = {create:'创建应用',edit:'编辑应用',toggle:'停用应用',delete:'删除应用',
   issue:'创建 API 密钥',rotate:'轮换密钥',revoke:'吊销密钥'}
+
+function ModelConfiguration({app,session}:{app:App;session:Session}){
+  const [model,setModel]=useState(app.model)
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState('')
+  const [saved,setSaved]=useState(false)
+  async function save(){
+    if(busy||model===app.model||model==='cascade-api')return
+    setBusy(true);setError('');setSaved(false)
+    try{
+      await request<App>(root+'/'+app.id,session.csrf,{name:app.name,description:app.description||'',model,enabled:app.enabled,version:app.version},'PATCH')
+      setSaved(true)
+      await queries.invalidateQueries({queryKey:['apps',session.user.id]})
+    }catch(e){setError(e instanceof Error?e.message:'操作失败，请重试。')}
+    finally{setBusy(false)}
+  }
+  return <div className="appSplit"><section className="panel"><h2>推理服务</h2><form className="appForm" onSubmit={e=>{e.preventDefault();void save()}}>
+    <label>推理模式<Select aria-label="推理模式" value={model} onChange={setModel} options={Object.entries(appModes).map(([value,label])=>({value,label}))}/></label>
+    <Notice>{model==='cascade-api'?'外部模型供应商尚未接入，暂不可绑定。':model==='cascade-local'?'本地级联使用服务端配置的模型。':model==='aura'?'AURA 2 支持语音与文本。':'端到端实时网关暂未开放。'}</Notice>
+    <Notice>保存修改会断开当前应用的连接。切换模式前请确认客户端支持目标服务的会话参数。</Notice>
+    {error&&<Alert type="error" message={error}/>}
+    {saved&&<Alert type="success" message="模型配置已保存"/>}
+    <div className="appFormActions"><Button type="primary" htmlType="submit" icon={<Icon name="Check" size={16}/>} loading={busy} disabled={model===app.model||model==='cascade-api'}>保存模型配置</Button></div>
+  </form></section><section className="panel"><h2>当前生效配置</h2><dl><dt>推理模式</dt><dd>{appModes[app.model]}</dd><dt>服务标识</dt><dd>{app.model}</dd><dt>模型</dt><dd>由推理服务配置</dd><dt>活动会话</dt><dd>尚未接入</dd></dl></section></div>
+}
 
 function Copy({value,label}:{value:string;label:string}){
   const [status,setStatus]=useState('')
@@ -93,10 +122,11 @@ export default function Apps({session}:{session:Session}){
   const [error,setError]=useState('')
   const [busy,setBusy]=useState(false)
   const creating=hash==='#apps/create'
-  const id=creating?undefined:hash.split('/')[1]
+  const id=creating?undefined:hash.split('/')[1]||undefined
   const [managedId,setManagedId]=useState<string>()
-  const showKeys=hash.split('/')[2]==='keys'
-  const showLogs=hash.split('/')[2]==='logs'
+  const tab=hash.split('/')[2]||''
+  const showKeys=tab==='keys'
+  const showLogs=tab==='logs'
   const list=useQuery({queryKey:['apps',session.user.id],queryFn:()=>request<App[]>(root)})
   const current=list.data?.find(a=>a.id===id)
   const managed=list.data?.find(a=>a.id===managedId)
@@ -193,37 +223,36 @@ export default function Apps({session}:{session:Session}){
         </article>)}</div>:<section className="panel"><Empty description="没有匹配的应用"/><Button onClick={()=>{setQuery('');setModeFilter('')}}>清除筛选</Button></section>}
       </>}</>:!current?<section className="panel"><Empty description={list.isFetching?'正在读取应用':'应用不存在或无权访问'}/><Button href="#apps">返回我的应用</Button></section>:
     <>
-      <div className="title"><Button type="link" href="#apps" icon={<Icon name="ArrowLeft"/>}>我的应用</Button>
-        <div className="tools"><Button onClick={()=>open('edit',current)}>编辑应用</Button>{toggle(current)}
-          <Button danger onClick={()=>open('delete',current)}>删除应用</Button></div>
-      </div>
-      <section className="panel"><div className="title"><h1>{current.name}</h1>{state(current)}</div>
-        <nav className="appNav"><Button type={!showKeys&&!showLogs?'primary':'text'} href={address(id)}>快速接入</Button>
-          <Button type={showKeys?'primary':'text'} href={address(id)+'/keys'}>API 密钥</Button>
-          <Button type={showLogs?'primary':'text'} href={address(id)+'/logs'}>日志</Button></nav>
+      <section className="panel appHead">
+        <div className="title"><div className="identity appHeadIdentity"><i><Icon name="Blocks" size={24}/></i><div>
+          <div className="tools"><Select aria-label="切换应用" variant="borderless" value={current.id} options={(list.data||[]).map(a=>({value:a.id,label:a.name}))} onChange={(value:string)=>{location.hash=tabAddress(value,tab)}}/>{state(current)}</div>
+          <small>{current.id}　·　{appModes[current.model]}</small></div></div>
+          <div className="tools"><Button icon={<Icon name="Settings2"/>} onClick={()=>setManagedId(current.id)}>管理</Button>
+          {canConnect&&current.enabled&&<Button type="primary" href={'#playground/'+current.id} icon={<Icon name="Mic"/>}>在线调试</Button>}</div>
+        </div>
+        <nav className="appNav" aria-label="应用详情">{appTabs.map(([value,label])=><a key={value} href={tabAddress(current.id,value)} aria-current={tab===value?'page':undefined}>{label}</a>)}</nav>
       </section>
       {!current.enabled&&<Alert type="warning" message="应用已停用，无法创建或轮换密钥。已有密钥仍可吊销。"/>}
-      {showLogs?<SessionLogs key={id} appId={id} userId={session.user.id}/>:showKeys?<section className="panel">
+      {tab==='model'?<ModelConfiguration key={current.id+':'+current.version} app={current} session={session}/>:tab==='defaults'?<div className="appSplit"><section className="panel"><h2>会话默认值</h2><Notice>应用级会话默认值尚未接入。可以在 Playground 临时配置已支持的参数。</Notice>{canConnect&&current.enabled&&<Button href={'#playground/'+current.id}>前往 Playground</Button>}</section><section className="panel"><h2>参数优先级</h2><div className="appSteps">{['客户端会话参数','应用默认值（待接入）','推理服务默认值'].map((v,i)=><div key={v}>{'0'+(i+1)}　{v}</div>)}</div><Notice>服务端限制始终生效。</Notice></section></div>:tab==='tools'?<section className="panel"><h2>工具能力</h2><Notice>应用级 MCP 工具授权尚未接入，暂不能在此配置。</Notice></section>:showLogs?<SessionLogs key={id} appId={id} userId={session.user.id}/>:showKeys?<section className="panel">
         <div className="title"><h2>API 密钥</h2>
           <Button type="primary" disabled={!current.enabled||busy} onClick={()=>open('issue',current)}>创建密钥</Button></div>
         <p>密钥只属于当前应用，原文仅在生成后显示一次。请保存在服务端，勿写入浏览器代码。</p>
         {!canConnect&&<Alert type="warning" message="实时网关暂未开放此推理模式。"/>}
         {keys.isPending?<Spin/>:keys.error?<Alert type="error" message="读取密钥失败" action={<Button onClick={()=>keys.refetch()}>重试</Button>}/>:
           <KeyList key={id} rows={keys.data} app={current} busy={busy} open={open}/>}
-      </section>:<div className="appGrid">
+      </section>:tab!==''?<section className="panel"><Empty description="找不到此页面"/><Button href={address(current.id)}>返回快速接入</Button></section>:<div className="appSplit">
         <section className="panel"><h2>快速接入</h2>
           {canConnect?<>
             <p>在服务端运行 <code>python -m pip install websockets==16.0</code>，将本应用的密钥存入环境变量 <code>OMNIDUPLEX_API_KEY</code>。把示例保存为 <code>demo.py</code>，运行 <code>python demo.py</code> 查看一轮文本回复。</p>
           </>:<p>实时网关暂未开放此推理模式。</p>}
           <div className="tools">{canConnect&&<>
-            {current.enabled&&<Button type="primary" href={'#playground/'+id} icon={<Icon name="Mic"/>}>在线调试</Button>}
             <Copy value={example} label="复制示例"/></>}
           <Button href={address(id)+'/keys'} icon={<Icon name="KeyRound"/>}>管理密钥</Button></div>
           {canConnect&&<pre className="snippet" tabIndex={0} aria-label="Python 接入示例">{example}</pre>}
         </section>
         <section className="panel"><h2>应用信息</h2><dl><dt>App ID</dt><dd>{id}</dd>
           <dt>推理模式</dt><dd>{appModes[current.model]}</dd><dt>调用标识</dt><dd>{current.model}</dd>
-          <dt>用途</dt><dd>{current.description||'未填写'}</dd></dl></section>
+          <dt>云端工具</dt><dd>尚未接入</dd><dt>有效密钥</dt><dd>{current.active_keys} 把</dd><dt>用途</dt><dd>{current.description||'未填写'}</dd></dl></section>
       </div>}
     </>}
     <Dialog open={!!managed} title={managed?'管理应用 · '+managed.name:'管理应用'} footer={null} onCancel={()=>setManagedId(undefined)}>
@@ -235,8 +264,7 @@ export default function Apps({session}:{session:Session}){
       <div className="appForm">
         {(editing||issuing)&&<label>{editing?'应用名称':'密钥用途'}<Input autoFocus value={name} maxLength={64} onChange={e=>setName(e.target.value)}/></label>}
         {editing&&<><label>应用用途<Input value={description} maxLength={256} onChange={e=>setDescription(e.target.value)}/></label>
-          <label>推理模式<Select aria-label="推理模式" value={model} onChange={setModel} options={Object.entries(appModes).map(([value,label])=>({label,value}))}/></label>
-          <small>实时网关支持本地级联和 AURA 2。{operation==='edit'&&'保存修改将断开当前应用的连接。'}</small></>}
+          <small>保存修改将断开当前应用的连接。推理模式请在模型配置中修改。</small></>}
         {issuing&&<label>到期时间（本地时间，留空长期有效）<Input type="datetime-local" value={expiry} onChange={e=>setExpiry(e.target.value)}/></label>}
         {operation==='rotate'&&<p>创建成功后立即吊销旧密钥 {key?.prefix}…，使用旧密钥的连接将断开。请及时更新客户端。</p>}
         {operation==='delete'&&<p>永久删除「{target?.name}」及其全部密钥？此操作无法撤销。</p>}
