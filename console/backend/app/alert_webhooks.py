@@ -11,7 +11,7 @@ from typing import Literal
 import httpx
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import delete, func, or_, select, and_
+from sqlalchemy import delete, func, or_, select, and_, text
 from sqlalchemy.orm import Session
 
 from .gpu_history import digest
@@ -48,6 +48,7 @@ def enqueue(db, cfg, issuer, events, stamp):
 def claim(engine,cfg):
     issuer=digest(cfg.oidc_issuer)
     with Session(engine) as db,db.begin():
+        db.execute(text("SET LOCAL statement_timeout = '5s'"))
         stamp=db.scalar(select(func.clock_timestamp()))
         # Expire completed history in bounded batches. Expired pending messages
         # are terminal rather than sending stale alerts weeks later.
