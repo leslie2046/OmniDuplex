@@ -262,7 +262,9 @@ test('Native 实际生成探测需要排空、确认并展示脱敏指标',async
 })
 
 
-test('自动滚动任务展示固定实例顺序、确认及停止后续任务',async({page})=>{
+for(const release of [false,true])test('自动滚动任务展示固定实例顺序、确认及停止后续任务 · '+(release?'版本':'Stage'),async({page})=>{
+  const releaseRef='a'.repeat(64)
+  const releaseImage='registry.internal/omniduplex@sha256:'+'b'.repeat(64)
   const root='**/api/admin/inference/rolling-jobs'
   let job:Record<string,unknown>|null=null
   let submitted=0
@@ -277,12 +279,12 @@ test('自动滚动任务展示固定实例顺序、确认及停止后续任务',
   await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{active:[],events:[]}}))
   await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:new Date(Date.now()-86400000).toISOString(),end:new Date().toISOString(),step_minutes:60,buckets:[]}}))
   await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:new Date().toISOString(),monitors:[]}}))
-  await page.route(root+'/targets',r=>r.fulfill({json:[{service:'aura',monitors:['node-a','node-b'],stages:['asr','llm','talker','code2wav']}]}))
+  await page.route(root+'/targets',r=>r.fulfill({json:[{service:'aura',monitors:['node-a','node-b'],stages:release?['asr','llm','talker','code2wav','release']:['asr','llm','talker','code2wav'],release_ref:release?releaseRef:null,release_image:release?releaseImage:null}]}))
   await page.route(root,r=>{
     if(r.request().method()==='POST'){
       submitted++
       const body=r.request().postDataJSON()
-      expect(body).toEqual({id:expect.stringMatching(/^[a-f0-9]{32}$/),service:'aura',stage:'asr',confirm:true})
+      expect(body).toEqual({id:expect.stringMatching(/^[a-f0-9]{32}$/),service:'aura',stage:release?'release':'asr',confirm:true,...(release?{expected_release_ref:releaseRef}:{})})
       expect(r.request().headers()['x-csrf-token']).toBe('test')
       const stamp=new Date().toISOString()
       job={...body,actor_id:1,monitors:['node-a','node-b'],state:'draining',cursor:0,code:null,stop_requested:false,operation_id:null,probe_id:null,created_at:stamp,updated_at:stamp,deadline:stamp}
@@ -297,10 +299,15 @@ test('自动滚动任务展示固定实例顺序、确认及停止后续任务',
     return r.fulfill({json:job})
   })
   await page.goto('/#services/aura')
-  const start=page.getByRole('button',{name:'启动滚动重启',exact:true})
+  if(release){
+    await page.getByRole('combobox',{name:'滚动重启 Stage'}).click()
+    await page.getByRole('option',{name:'整实例版本发布',exact:true}).click()
+    await expect(page.getByText(releaseImage,{exact:true})).toBeVisible()
+  }
+  const start=page.getByRole('button',{name:release?'启动滚动版本发布':'启动滚动重启',exact:true})
   await expect(start).toBeEnabled()
   await start.click()
-  const confirm=page.getByRole('dialog',{name:'确认启动自动滚动重启'})
+  const confirm=page.getByRole('dialog',{name:release?'确认启动滚动版本发布':'确认启动自动滚动重启'})
   await expect(confirm).toBeVisible()
   await expect(confirm.getByText('node-a',{exact:true})).toBeVisible()
   expect(submitted).toBe(0)

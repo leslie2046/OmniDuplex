@@ -365,3 +365,14 @@ Stage Control 与本地主机维护使用同一个空锁文件，保留 inode；
 #### 宿主机受控镜像升级原语（待验证）
 
 固定命令 `OMNI_CONFIRM_DRAINED=1 sh scripts/stages.sh aura upgrade`（也支持 cascade_judge_9b）。管理员须先在 Console 暂停并排空实例、阻断直连入口、确认备用实例仍可承接流量；宿主机命令不会自行访问 Console 或解除门控。部署者先将 .env.unified 中唯一 OMNI_IMAGE= 设置为可信的 `registry/repo@sha256:<64位摘要>`（拒绝可变 tag 和冲突环境覆盖），保存旧部署配置和 release digest 用于人工回退。命令持有宿主机维护锁，校验当前 profile、单副本运行基线；先拉取固定镜像并取得实际 image ID，再停止 Head 与全部 Native Stage，确认旧进程全部停止，保留数据卷，使用 Compose 固定版本整组重建（不构建、不再次 pull），验证新 Head 代际、所有 Native 容器实际 image ID、运行状态及新的 Native 路由就绪状态。任何不确定结果都返回失败，不自动降级或恢复网关接入。运维人员仍须在 Console 执行实际文本+音频探测后手动恢复，再升级下一台。本命令不是远程自动镜像发布。API 级联、跨版本配置兼容及真实 GPU 待验证。若在停止前失败，应恢复原持久部署配置再做其他运维；停止后失败须人工核查，不应混用不同版本 Head/Stage。
+
+
+#### Console 自动滚动版本发布（待验证）
+
+在原滚动任务状态机增加整实例 release 操作；普通单 Stage 重启保持兼容，无需新增数据库迁移（0029 的计划 JSONB 保存已批准发布指纹，Stage 操作复用原有持久化日志）。默认禁用。配置流程：
+
+1. 部署者在每台目标宿主机备份原 .env.unified 和部署配置，明确批准新镜像的不可变 digest，将每台 .env.unified 唯一 OMNI_IMAGE= 设置为同一镜像引用，并先在宿主机 docker pull 该固定引用。模型、部署 YAML、GPU、缓存、网络、协议兼容由部署者提前验证；不由 Console 修改。不要在发布期间编辑配置或执行其他本地维护。
+2. 构建/拉取新版 Stage Control 镜像，确认没有未结束操作，再在各部署目录执行 CONTROL_RELEASE_ENABLED=1 sh scripts/stage-control.sh start aura（或 cascade_judge_9b）。这是显式主机 opt-in；使用只读部署目录 bind mount、相同绝对宿主机路径和 DAC_READ_SEARCH（仅为读取非 root 所有的 0600 部署配置，不修改凭据权限）。Agent 已持有 Docker socket 等价宿主机 root 权限，必须仅部署在可信专用网络；不提供通用 shell 或 Docker API 代理。镜像预拉取避免挂载宿主机 Registry 凭据。正常 Stage Control 不挂载部署目录。关闭该能力前确保没有未完成发布，再以原命令（不带 opt-in）重新创建 Agent。
+3. Console 设置 OD_ROLLING_RELEASES（如 {"aura":"registry.internal/omniduplex@sha256:<64位小写十六进制摘要>"}），并在每个池成员 OD_STAGE_CONTROLS 条目设置 allow_release=true。至少两个成员、专属 Head 端点、可用 Monitor 和 Control Agent。重启 Console API 载入配置；同一身份域所有 API 副本必须使用一致配置和代码。默认无 release 入口。
+4. 推理服务详情的自动滚动任务选择「整实例版本发布」，界面显示部署者批准的固定引用及执行顺序。请求只含 service、stage=release、expected_release_ref（发布引用指纹）、id、confirm，不允许任意镜像地址、命令或参数。提交前验证每个 Agent 的 profile、已批准指纹、预拉取镜像及单实例基线；配置身份改变使任务停止。每个实例排空后再核对旧 Head 代际，先持久化命令意图，再 POST /v1/control/upgrade。Agent 固定脚本在宿主机维护锁下使用已有预拉取镜像、重建整组 Head/Native Stage、检查实际 image ID 及新 Head 就绪，读取 POST 同 ID 不重复执行。Console 只 GET 原任务 ID 观察结果；升级最长40分钟状态等待，不确定结果人工核查解除至少40分钟。实际生成探测与健康状态通过，重新确认批准镜像已安装及新 Head 代际后，才恢复流量并进入下一实例。失败、停止、超时或身份变化时保留目标暂停；不自动回滚、重发、删除数据卷或切换镜像。重新启动发布任务可能重建已经处于批准版本的实例，需管理员确认。
+5. 失败后先停发后续任务、核查宿主机，依据旧 digest 与备份配置手动回退，确认所有 Native 容器一致且生成探测通过后再恢复。真实多机 GPU、私有仓库访问、跨版本兼容、只读挂载/文件权限及故障恢复须部署验收。该发布只更新 Native Head/Stage 容器，不负责 Console、WebUI 或其他外部服务的版本升级。
