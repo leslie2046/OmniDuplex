@@ -344,3 +344,12 @@ class StageOperation(Base):
     code: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime]
     updated_at: Mapped[datetime]
+
+
+class ServiceMaintenance(Base):
+    __tablename__ = "service_maintenance"
+    issuer_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    service: Mapped[str] = mapped_column(String(32), primary_key=True)
+    paused: Mapped[bool]
+    version: Mapped[int]
+    updated_at: Mapped[datetime]
