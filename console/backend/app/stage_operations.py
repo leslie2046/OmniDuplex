@@ -71,7 +71,7 @@ class OperationView(BaseModel):
 class AgentResult(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
     id: str
-    service: Stage
+    service: OperationStage
     replica: str
     state: Literal["running","rejected","unknown","restart_returned","service_routable"]
     code: str | None=Field(max_length=64,pattern=r"^[a-z0-9_]+$")
