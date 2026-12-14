@@ -11,7 +11,7 @@ import InferencePanel from './inference'
 import ProvidersPanel from './providers'
 import McpPanel from './mcp'
 import AuditPanel from './audit'
-import PlatformSettingsPanel from './platform-settings'
+import PlatformSettingsPanel, { settingsTab } from './platform-settings'
 import Playground from './playground'
 import UsersPanel from './users'
 import LocalLogin from './local-login'
@@ -84,7 +84,9 @@ function App() {
   const currentLink=dashboard?personal.links[0]:play?personal.links[1]:apps?personal.links[2]:
     providers&&isAdmin?inference.links[1]:services&&isAdmin?inference.links[0]:
     settings&&isAdmin?system.links[3]:audit&&isAdmin?system.links[2]:mcp&&isAdmin?system.links[1]:isAdmin&&route!==accountRoute?system.links[0]:undefined
-  const current={id:currentLink?.id||'account',label:route==='/apps/create'?'创建应用':currentLink?.label||'我的账户',
+  const settingsDetail=settings&&isAdmin?settingsTab(route):null
+  const current={id:currentLink?.id||'account',label:settingsDetail?.label||(route==='/apps/create'?'创建应用':currentLink?.label||'我的账户'),
+    parent:settingsDetail&&settingsDetail.id!=='brand'?{label:'系统设置',href:'/settings'}:undefined,
     section:currentLink?.id==='services'||currentLink?.id==='providers'?inference.label:system.links.some(l=>l.id===currentLink?.id)?system.label:personal.label}
   const toggleTheme=()=>{
     const next=theme==='dark'?'light':'dark'
@@ -105,7 +107,7 @@ function App() {
       loggingOut={logout.isPending} onLogout={()=>logout.mutate(session)}
       footer={<a href="https://github.com/leslie2046/OmniDuplex#console-docker"><Icon name="BookOpen"/>开发文档</a>}>
       {error&&<Alert type="error" message={error.message}/>}
-      {audit&&isAdmin?<AuditPanel key={user.id} session={session}/>:settings&&isAdmin?<PlatformSettingsPanel key={user.id} session={session}/>:mcp?<McpPanel key={user.id} session={session}/>:providers?<ProvidersPanel key={user.id} session={session}/>:services?<InferencePanel key={user.id} session={session} serviceId={appId}/>:dashboard?<DashboardPanel key={user.id} session={session}/>:play?<Playground key={user.id} session={session} appId={appId}/>:apps?<Apps key={user.id} session={session} route={route}/>:
+      {audit&&isAdmin?<AuditPanel key={user.id} session={session}/>:settings&&isAdmin?<PlatformSettingsPanel key={user.id} session={session} route={route}/>:mcp?<McpPanel key={user.id} session={session}/>:providers?<ProvidersPanel key={user.id} session={session}/>:services?<InferencePanel key={user.id} session={session} serviceId={appId}/>:dashboard?<DashboardPanel key={user.id} session={session}/>:play?<Playground key={user.id} session={session} appId={appId}/>:apps?<Apps key={user.id} session={session} route={route}/>:
         current.id==='users'?<UsersPanel key={user.id} session={session}/>:
         <section className="profile panel">
           <Icon name="ShieldCheck" size={32}/><h1>我的账户</h1>
