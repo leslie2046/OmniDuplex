@@ -23,19 +23,31 @@ test('审计日志筛选与详情',async({page})=>{
   await expect(page.getByText('没有匹配的审计记录')).toBeVisible()
 })
 
-test('系统设置实际保存并确认自动准入',async({page})=>{
+test('系统设置品牌保存及独立准入确认',async({page})=>{
   let state={...setting}
   await page.route('**/api/me',route=>route.fulfill({json:{user:admin,csrf:'test',auto_approve:state.auto_approve,site_name:state.site_name}}))
   await page.route('**/api/admin/settings',route=>{
     if(route.request().method()==='PATCH'){
-      expect(route.request().postDataJSON()).toEqual({version:0,site_name:'Voice Lab',auto_approve:true,max_sessions:0,retention_days:0,confirm_retention:false})
-      state={...state,version:1,site_name:'Voice Lab',auto_approve:true}
+      const payload=route.request().postDataJSON()
+      if(state.version===0){
+        expect(payload).toEqual({version:0,site_name:'Voice Lab',auto_approve:false,max_sessions:0,retention_days:0,confirm_retention:false})
+        state={...state,version:1,site_name:'Voice Lab'}
+      }else{
+        expect(payload).toEqual({version:1,site_name:'Voice Lab',auto_approve:true,max_sessions:0,retention_days:0,confirm_retention:false})
+        state={...state,version:2,auto_approve:true}
+      }
     }
     return route.fulfill({json:state})
   })
   await page.goto('/settings')
   await page.getByRole('textbox',{name:'站点名称'}).fill('Voice Lab')
-  await page.getByRole('radio',{name:'自动启用新用户'}).check()
+  await page.getByRole('button',{name:'保存设置'}).click()
+  await expect(page.locator('.od-brand-name')).toHaveText('Voice Lab')
+  await expect(page.getByRole('heading',{name:'当前外观'})).toBeVisible()
+  await page.getByRole('navigation',{name:'系统设置'}).getByRole('link',{name:'准入与并发'}).click()
+  await expect(page).toHaveURL(/\/settings\/limits$/)
+  await page.locator('.ant-select[aria-label="新用户首次登录"]').click()
+  await page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText('自动启用为普通用户',{exact:true}).click()
   await page.getByRole('button',{name:'保存设置'}).click()
   await expect(page.getByRole('dialog',{name:'开启自动准入？'})).toBeVisible()
   await page.getByRole('button',{name:'确认开启'}).click()
@@ -49,8 +61,10 @@ test('普通用户无法进入全局管理',async({page})=>{
   page.on('request',r=>{if(r.url().includes('/api/admin/'))calls.push(r.url())})
   await page.goto('/audit')
   await expect(page.getByRole('heading',{name:'我的账户'})).toBeVisible()
-  await page.goto('/settings')
-  await expect(page.getByRole('heading',{name:'我的账户'})).toBeVisible()
+  for(const path of ['/settings','/settings/limits','/settings/retention']){
+    await page.goto(path)
+    await expect(page.getByRole('heading',{name:'我的账户'})).toBeVisible()
+  }
   expect(calls).toEqual([])
 })
 
@@ -60,18 +74,68 @@ test('全局并发和日志保留保存，删除策略须确认',async({page})=>
   await page.route('**/api/me',route=>route.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
   await page.route('**/api/admin/settings',route=>{
     if(route.request().method()==='PATCH'){
-      expect(route.request().postDataJSON()).toEqual({version:0,site_name:'OmniDuplex',auto_approve:false,max_sessions:1,retention_days:30,confirm_retention:true})
-      state={...state,version:1,max_sessions:1,retention_days:30}
+      const payload=route.request().postDataJSON()
+      if(state.version===0){
+        expect(payload).toEqual({version:0,site_name:'OmniDuplex',auto_approve:false,max_sessions:1,retention_days:0,confirm_retention:false})
+        state={...state,version:1,max_sessions:1}
+      }else{
+        expect(payload).toEqual({version:1,site_name:'OmniDuplex',auto_approve:false,max_sessions:1,retention_days:30,confirm_retention:true})
+        state={...state,version:2,retention_days:30}
+      }
     }
     return route.fulfill({json:state})
   })
-  await page.goto('/settings')
-  await page.getByRole('spinbutton',{name:'全局并发上限'}).fill('1')
-  await page.getByRole('spinbutton',{name:'会话日志保留天数'}).fill('30')
+  await page.goto('/settings/limits')
+  await page.getByRole('spinbutton',{name:'全局并发会话上限'}).fill('1')
+  await page.getByRole('button',{name:'保存设置'}).click()
+  await expect(page.getByText('系统设置已保存')).toBeVisible()
+  await page.getByRole('navigation',{name:'系统设置'}).getByRole('link',{name:'日志保留'}).click()
+  await expect(page).toHaveURL(/\/settings\/retention$/)
+  await page.getByRole('spinbutton',{name:'会话元数据保留天数'}).fill('30')
   await page.getByRole('button',{name:'保存设置'}).click()
   await expect(page.getByRole('dialog',{name:'确认日志保留策略？'})).toContainText('永久删除')
   await page.getByRole('button',{name:'确认保存'}).click()
   await expect(page.getByText('系统设置已保存')).toBeVisible()
-  await expect(page.getByRole('spinbutton',{name:'全局并发上限'})).toHaveValue('1')
-  await expect(page.getByRole('spinbutton',{name:'会话日志保留天数'})).toHaveValue('30')
+  await expect(page.getByRole('spinbutton',{name:'会话元数据保留天数'})).toHaveValue('30')
+  await expect(page.getByRole('textbox',{name:'审计日志保留天数'})).toBeDisabled()
+  await page.goBack()
+  await expect(page.getByRole('spinbutton',{name:'全局并发会话上限'})).toHaveValue('1')
 })
+
+for(const [width,height] of [[1440,920],[390,844]]){
+  for(const mode of ['light','dark']){
+    test(`系统设置原型布局 · ${width} · ${mode}`,async({page},testInfo)=>{
+      await page.setViewportSize({width,height})
+      await page.addInitScript(mode=>localStorage.setItem('od-theme',mode),mode)
+      await page.route('**/api/me',route=>route.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
+      await page.route('**/api/admin/settings',route=>route.fulfill({json:{...setting,max_sessions:32,retention_days:30}}))
+      await page.goto('/settings')
+      const nav=page.getByRole('navigation',{name:'系统设置'})
+      const editor=page.locator('.platformPanel').first()
+      const appearance=page.locator('.platformAppearance')
+      for(const [label,heading] of [['系统设置','站点与品牌'],['准入与并发','默认访问策略'],['日志保留','数据生命周期']]){
+        await nav.getByRole('link',{name:label,exact:true}).click()
+        await expect(nav.getByRole('link',{name:label,exact:true})).toHaveAttribute('aria-current','page')
+        await expect(editor.getByRole('heading',{name:heading})).toBeVisible()
+        await expect(page.getByRole('heading',{name:'系统设置',exact:true})).toBeVisible()
+        await expect(page.getByRole('button',{name:'保存设置'})).toBeVisible()
+        await expect(page.getByRole('heading',{name:'部署配置（只读）'})).toHaveCount(0)
+        if(label==='系统设置'){
+          await expect(appearance).toBeVisible()
+          const a=await editor.boundingBox(),b=await appearance.boundingBox()
+          expect(a&&b).toBeTruthy()
+          if(width===1440)expect(b!.x).toBeGreaterThanOrEqual(a!.x+a!.width)
+          else expect(b!.y).toBeGreaterThanOrEqual(a!.y+a!.height)
+          await expect(editor.getByLabel('品牌图标')).toBeVisible()
+        }else{
+          await expect(appearance).toHaveCount(0)
+          const content=await page.locator('.od-workspace-content').boundingBox()
+          const panel=await editor.boundingBox()
+          expect(Math.abs(content!.width-panel!.width)).toBeLessThan(2)
+        }
+        expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+        await testInfo.attach(`settings-${label}-${width}-${mode}`,{body:await page.screenshot({fullPage:true,animations:'disabled'}),contentType:'image/png'})
+      }
+    })
+  }
+}
