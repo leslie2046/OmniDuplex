@@ -155,6 +155,8 @@ services:
       OMNI_LLM_API_MODEL: "${OMNI_LLM_API_MODEL:-}"
       OMNI_LLM_API_PROVIDER: "${OMNI_LLM_API_PROVIDER:-openai}"
       OMNI_LLM_API_ENABLE_THINKING: "${OMNI_LLM_API_ENABLE_THINKING:-}"
+      OMNI_LLM_API_RESOLVE_URL: "${OMNI_LLM_API_RESOLVE_URL:-}"
+      OMNI_LLM_API_RESOLVE_TOKEN: "${OMNI_LLM_API_RESOLVE_TOKEN:-}"
     volumes:
       - ./deploy/native:/config:ro
       - api-stage-socket:/run/omniduplex-api

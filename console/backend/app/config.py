@@ -21,6 +21,8 @@ def trusted_url(value: str, local: bool = False) -> str:
 class ProviderConnection(BaseModel):
     base_url: str = Field(max_length=1024)
     api_key: SecretStr = SecretStr("")
+    provider: Literal["openai", "siliconflow", "deepseek", "xinference", "vllm", "qwen", "minimax"] | None = None
+    enable_thinking: bool | None = None
 
     @model_validator(mode="after")
     def check_url(self):
@@ -150,6 +152,8 @@ class Settings(BaseSettings):
     cascade_upstream: str | None = None
     cascade_api_routes: dict[str, CascadeApiRoute] = Field(default_factory=dict, max_length=16)
     cascade_api_route_secret: SecretStr = SecretStr('')
+    cascade_api_dynamic_upstream: str | None = None
+    api_llm_resolve_token: SecretStr = SecretStr('')
     aura_upstream: str | None = None
     mcp_executor_enabled: bool = False
     mcp_connections: dict[str, McpConnection] = Field(default_factory=dict)
@@ -170,9 +174,15 @@ class Settings(BaseSettings):
         endpoint=self.upstream_for(model)
         return (endpoint,) if endpoint else ()
 
+    def api_upstreams(self) -> tuple[str, ...]:
+        targets = {route.upstream for route in self.cascade_api_routes.values()}
+        if self.cascade_api_dynamic_upstream:
+            targets.add(self.cascade_api_dynamic_upstream)
+        return tuple(sorted(targets))
+
     @model_validator(mode="after")
     def validate_urls(self):
-        for field in ("cascade_upstream", "aura_upstream"):
+        for field in ("cascade_upstream", "aura_upstream", "cascade_api_dynamic_upstream"):
             value = getattr(self, field)
             if value is None:
                 continue
@@ -203,6 +213,15 @@ class Settings(BaseSettings):
         pairs = set()
         fixed_targets = local | aura
         dynamic_targets = set()
+        token = self.api_llm_resolve_token.get_secret_value()
+        key = self.cascade_api_route_secret.get_secret_value()
+        if self.cascade_api_dynamic_upstream:
+            if (self.cascade_api_dynamic_upstream in fixed_targets or len(key.encode()) < 32
+                    or token == key or not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", token)):
+                raise ValueError("Managed API cascade requires a dedicated shared Head and a separate resolver token")
+            dynamic_targets.add(self.cascade_api_dynamic_upstream)
+        elif token:
+            raise ValueError("Resolver token requires OD_CASCADE_API_DYNAMIC_UPSTREAM")
         selectors = set()
         for route in self.cascade_api_routes.values():
             pair = (route.connection_ref, route.model_id)
@@ -212,6 +231,8 @@ class Settings(BaseSettings):
                     or (route.worker_route is None and route.upstream in dynamic_targets)):
                 raise ValueError('Invalid or duplicate API cascade route')
             if route.worker_route is not None:
+                if self.cascade_api_dynamic_upstream and re.fullmatch(r"odm_[0-9a-f]{60}", route.worker_route):
+                    raise ValueError("Static API route uses reserved managed route identity")
                 if len(self.cascade_api_route_secret.get_secret_value().encode()) < 32:
                     raise ValueError('Shared API routes require OD_CASCADE_API_ROUTE_SECRET of at least 32 bytes')
                 dynamic_targets.add(route.upstream)
@@ -229,7 +250,7 @@ class Settings(BaseSettings):
                 raise ValueError("Invalid or duplicate inference monitor")
             monitor_endpoints.add(monitor.endpoint)
             if monitor.gateway_upstream is not None:
-                allowed = ({route.upstream for route in self.cascade_api_routes.values()}
+                allowed = (set(self.api_upstreams())
                            if monitor.service == "cascade-api" else set(self.upstreams_for(monitor.service)))
                 if (monitor.gateway_upstream not in allowed or monitor.gateway_upstream in mapped_upstreams
                         or monitor.gateway_upstream in local & aura):

@@ -170,7 +170,7 @@ async def collect_alerts(engine,cfg):
         service_targets=cfg.upstreams_for(service)
         if len(service_targets)==1:
             upstreams.append((service,service_targets[0]))
-    api_targets=sorted({route.upstream for route in cfg.cascade_api_routes.values()})
+    api_targets=cfg.api_upstreams()
     if len(api_targets)==1:
         upstreams.append(("cascade-api",api_targets[0]))
     statuses=await asyncio.gather(*(asyncio.to_thread(probe_health,target) for _,target in upstreams))
