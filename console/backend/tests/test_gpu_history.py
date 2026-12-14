@@ -131,3 +131,26 @@ def test_background_collection_real_private_http_without_browser_or_otel(setup,m
         server.server_close()
         thread.join(timeout=3)
         engine.dispose()
+
+
+def test_history_exposes_replaced_devices_without_changing_default(setup):
+    setup.inference_monitors={"host-a":config()}
+    engine=create_engine(setup.database_url.get_secret_value())
+    try:
+        ref=monitor_ref("host-a",setup.inference_monitors["host-a"])
+        base=minute(now())-timedelta(minutes=10)
+        with Session(engine) as db,db.begin():
+            for offset,device in [(0,B),(1,A)]:
+                stamp=base+timedelta(minutes=offset)
+                gpu=view(stamp,ref=device).snapshot.gpus[0]
+                db.add(GpuHistorySample(issuer_ref=digest(setup.oidc_issuer),monitor_ref=ref,
+                    bucket=stamp,sampled_at=stamp,gpus={device:gpu.model_dump(mode="json")}))
+        with Session(engine) as db:
+            data=history(db,setup,setup.oidc_issuer,"host-a",1)
+            assert data.selected_device_ref==A
+            assert [d.device_ref for d in data.devices]==[A,B]
+            old=history(db,setup,setup.oidc_issuer,"host-a",1,B)
+            assert old.selected_device_ref==B and len(old.points)==1
+            assert old.points[0].bucket==base
+    finally:
+        engine.dispose()
