@@ -93,8 +93,8 @@ export default function StageOperations({monitor,session}:{monitor:Monitor;sessi
     try{
       await request<Operation>(root,session.csrf,draft,'POST')
       setDraft(null)
-    }catch{
-      setError('提交结果可能不确定，请先查询操作记录。再次确认只会使用同一个操作 ID。')
+    }catch(e){
+      setError((e instanceof Error?e.message+' ':'')+'请先查询操作记录；再次确认只会使用同一个操作 ID。')
     }finally{
       guard.current=false
       setBusy(false)
@@ -104,7 +104,7 @@ export default function StageOperations({monitor,session}:{monitor:Monitor;sessi
   }
   return <section aria-label="Stage 远程运维">
     <h3>Stage 远程运维</h3>
-    <Notice>实验功能，仅供已断开会话的受控测试。重启可能中断会话；Head 和 LLM API 不支持此操作。可路由不代表实际推理成功。</Notice>
+    <Notice>实验功能，仅供已断开会话的受控测试。重启可能中断会话；Head 和 LLM API 不支持此操作。可路由不代表实际推理成功。路由池在线滚动重启需保留健康的其他实例；重启后需通过实际生成探测再恢复。</Notice>
     {history.isPending?<Spin/>:history.isError?<Alert type="error" message="无法读取运维记录" action={<Button onClick={()=>history.refetch()}>重试</Button>}/>:<>
       {!drained&&<Notice>请先进入服务或实例维护并等待相关有效网关会话归零。</Notice>}
       <div className="tools">{candidates.map(target=><Button key={target.service} danger disabled={blocked||busy} onClick={()=>select(target)}>重启 {target.service}</Button>)}</div>

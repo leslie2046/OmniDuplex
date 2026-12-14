@@ -24,11 +24,9 @@ from websockets.exceptions import WebSocketException
 
 from .access import digest
 from .gateway_routing import database_now
-from .gpu_history import monitor_ref
 from .models import Audit,NativeProbe,User
-from .probe_guard import probe_running
+from .probe_guard import probe_running,probe_identity
 from .protocol import NATIVE_MODELS
-from .route_identity import route_ref
 from .service_maintenance import maintenance_ready,unresolved_operations
 
 ROOT="/api/admin/inference/native-probes"
@@ -73,7 +71,7 @@ class Result:
 
 
 def identity(name,monitor):
-    return digest(monitor_ref(name,monitor)+":"+route_ref(monitor.gateway_upstream))
+    return probe_identity(name,monitor)
 
 
 def supported(monitor):

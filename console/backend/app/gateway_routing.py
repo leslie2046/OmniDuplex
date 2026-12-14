@@ -52,6 +52,20 @@ def health_status(db,cfg,upstream,stamp=None):
     return "healthy" if (row.sampled_at-row.healthy_since).total_seconds()>=RECOVERY else "warming"
 
 
+def healthy_peer(db,cfg,service,excluded):
+    stamp=database_now(db)
+    return any(endpoint!=excluded and not route_paused(db,cfg,endpoint)
+               and health_status(db,cfg,endpoint,stamp)=="healthy"
+               for endpoint in cfg.upstreams_for(service))
+
+
+def healthy_after(db,cfg,endpoint,after):
+    if health_status(db,cfg,endpoint)!="healthy":
+        return False
+    row=db.get(GatewayRouteHealth,(digest(cfg.oidc_issuer),health_ref(cfg,endpoint)))
+    return row is not None and row.sampled_at>=after
+
+
 def pool_members(cfg):
     return set(pool_targets(cfg))
 

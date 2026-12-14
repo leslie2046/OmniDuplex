@@ -18,8 +18,8 @@ from .models import Audit, RealtimeSession, ServiceMaintenance, StageOperation, 
 from .gpu_history import monitor_ref
 from .protocol import NATIVE_MODELS
 from .route_identity import route_ref, monitor_leases, unknown_leases, route_paused, monitor_drained
-from .gateway_routing import health_status
-from .probe_guard import probe_running
+from .gateway_routing import health_status,healthy_after
+from .probe_guard import probe_running,generation_passed_after
 
 ROOT = "/api/admin/inference/maintenance"
 Service = Literal["cascade-local","cascade-api","aura"]
@@ -69,6 +69,26 @@ def unresolved_operations(db,cfg,service):
         StageOperation.issuer_ref==digest(cfg.oidc_issuer),
         StageOperation.state.in_(("submitting","running","unknown","restart_returned"))))
     return any(not target_matches(cfg,row) or monitors[row.monitor_id].service==service for row in rows)
+
+
+def require_pool_recovery(db,cfg,name,monitor,paused_at):
+    # Restrict this automatic requirement to explicitly enabled route pools.
+    # A normal pause/resume without a restart does not require generation.
+    if (monitor.service not in cfg.gateway_route_pools
+            or monitor.gateway_upstream not in cfg.upstreams_for(monitor.service)
+            or name not in cfg.stage_controls):
+        return
+    changed=db.scalar(select(func.max(StageOperation.updated_at)).where(
+        StageOperation.issuer_ref==digest(cfg.oidc_issuer),StageOperation.monitor_id==name,
+        StageOperation.target_ref==operation_target_ref(cfg,name),
+        StageOperation.state.in_(("service_routable","manually_resolved")),
+        StageOperation.updated_at>=paused_at))
+    if changed is None:
+        return
+    if not healthy_after(db,cfg,monitor.gateway_upstream,changed):
+        raise HTTPException(409,"rolling_health_required")
+    if not generation_passed_after(db,cfg,name,monitor,changed):
+        raise HTTPException(409,"rolling_probe_required")
 
 
 class MaintenanceEdit(BaseModel):
@@ -128,6 +148,10 @@ def maintenance_router(cfg,database,admin):
             raise HTTPException(409,"probe_in_progress")
         if not value.paused and unresolved_operations(db,cfg,service):
             raise HTTPException(409,"maintenance_operation_unresolved")
+        if row and row.paused and not value.paused:
+            for name,monitor in cfg.inference_monitors.items():
+                if monitor.service==service and monitor.gateway_upstream and not route_paused(db,cfg,monitor.gateway_upstream):
+                    require_pool_recovery(db,cfg,name,monitor,row.updated_at)
         if bool(row and row.paused)!=value.paused:
             if row is None:
                 row=ServiceMaintenance(issuer_ref=key[0],service=service,version=0)
@@ -161,6 +185,10 @@ def maintenance_router(cfg,database,admin):
             raise HTTPException(409,"probe_in_progress")
         if not value.paused and unresolved_operations(db,cfg,monitor.service):
             raise HTTPException(409,"maintenance_operation_unresolved")
+        if row and row.paused and not value.paused:
+            # The global gate may remain closed; in that case the global
+            # resume also checks the restart history within its own window.
+            require_pool_recovery(db,cfg,monitor_id,monitor,row.updated_at)
         if bool(row and row.paused)!=value.paused:
             if row is None:
                 row=ServiceMaintenance(issuer_ref=key[0],service=key[1],version=0)
