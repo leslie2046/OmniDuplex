@@ -225,6 +225,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/inference/rolling-jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** History */
+        get: operations["history_api_admin_inference_rolling_jobs_get"];
+        put?: never;
+        /** Submit */
+        post: operations["submit_api_admin_inference_rolling_jobs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/inference/rolling-jobs/{job_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop */
+        post: operations["stop_api_admin_inference_rolling_jobs__job_id__stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/inference/rolling-jobs/targets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Inventory */
+        get: operations["inventory_api_admin_inference_rolling_jobs_targets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/inference/runtime": {
         parameters: {
             query?: never;
@@ -2324,6 +2376,87 @@ export interface components {
             /** Started At */
             started_at: string;
         };
+        /** RollingRequest */
+        RollingRequest: {
+            /**
+             * Confirm
+             * @constant
+             */
+            confirm: true;
+            /** Id */
+            id: string;
+            /**
+             * Service
+             * @enum {string}
+             */
+            service: "cascade-local" | "aura";
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "asr" | "judge" | "llm" | "talker" | "code2wav";
+        };
+        /** RollingTarget */
+        RollingTarget: {
+            /** Monitors */
+            monitors: string[];
+            /**
+             * Service
+             * @enum {string}
+             */
+            service: "cascade-local" | "aura";
+            /** Stages */
+            stages: ("asr" | "judge" | "llm" | "talker" | "code2wav")[];
+        };
+        /** RollingView */
+        RollingView: {
+            /** Actor Id */
+            actor_id: number;
+            /** Code */
+            code: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Cursor */
+            cursor: number;
+            /**
+             * Deadline
+             * Format: date-time
+             */
+            deadline: string;
+            /** Id */
+            id: string;
+            /** Monitors */
+            monitors: string[];
+            /** Operation Id */
+            operation_id: string | null;
+            /** Probe Id */
+            probe_id: string | null;
+            /**
+             * Service
+             * @enum {string}
+             */
+            service: "cascade-local" | "aura";
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "asr" | "judge" | "llm" | "talker" | "code2wav";
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "queued" | "draining" | "restarting" | "checking" | "probing" | "restoring" | "completed" | "failed" | "stopped";
+            /** Stop Requested */
+            stop_requested: boolean;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
         /** RuntimeInventory */
         RuntimeInventory: {
             /** Monitors */
@@ -2590,6 +2723,14 @@ export interface components {
             stages: components["schemas"]["StageComputeMemory"][];
             /** Unattributed */
             unattributed: components["schemas"]["ComputeMemory"][];
+        };
+        /** StopRequest */
+        StopRequest: {
+            /**
+             * Confirm
+             * @constant
+             */
+            confirm: true;
         };
         /** TicketRequest */
         TicketRequest: {
@@ -3028,6 +3169,114 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    history_api_admin_inference_rolling_jobs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RollingView"][];
+                };
+            };
+        };
+    };
+    submit_api_admin_inference_rolling_jobs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RollingRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RollingView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_api_admin_inference_rolling_jobs__job_id__stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StopRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RollingView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    inventory_api_admin_inference_rolling_jobs_targets_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RollingTarget"][];
                 };
             };
         };
