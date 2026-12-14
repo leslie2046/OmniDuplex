@@ -15,7 +15,7 @@ export default function AlertHistory({service}:{service?:string}){
       {!active.length?<Empty description="暂无活动告警记录"/>:active.map((a,i)=><article key={a.service+':'+a.subject+':'+a.rule+':'+i}><div className="title"><b>{rules[a.rule]||a.rule} · {a.subject}</b><Tag>{a.severity==='critical'?'严重':'警告'}</Tag></div><small>{a.service} · 最后有效观测 {formatTime(a.last_evaluation)}</small></article>)}
       <h3>最近告警事件</h3>
       {!events.length?<Empty description="暂无告警事件"/>:events.map(e=><article key={e.id}><div className="title"><b>{rules[e.rule]||e.rule} · {e.subject}</b><Tag>{e.transition==='firing'?'触发':'恢复'}</Tag></div><small>{e.service} · {formatTime(e.created_at)}</small></article>)}
-      <Notice>连续两次有效观测确认触发或恢复。缺失观测不会自动恢复；记录可能反映上一次有效观测。最多展示最近 100 条事件，保留 30 天。</Notice>
+      <Notice>按服务配置的连续有效观测次数确认触发或恢复。缺失观测不会自动恢复；记录可能反映上一次有效观测。最多展示最近 100 条事件，保留 30 天。</Notice>
     </>}
   </section>
 }
