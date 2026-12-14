@@ -18,6 +18,7 @@ from .apps import router, revoke_owner_keys
 from .config import Settings
 from .dashboard import dashboard_router
 from .gateway import gateway_router
+from .inference import inference_router
 from .models import Audit, LoginFlow, LoginSession, User
 from .oidc import IdentityProvider
 from .realtime import ticket_router
@@ -249,6 +250,7 @@ def create_app(settings: Settings | None = None, *, transport=None):
             query = query.where(Audit.user_id == user_id)
         return db.scalars(query.order_by(Audit.id.desc()).limit(50)).all()
 
+    app.include_router(inference_router(cfg, database, admin))
     app.include_router(dashboard_router(database, current))
     app.include_router(router(database, current))
     app.include_router(ticket_router(cfg, database, current))

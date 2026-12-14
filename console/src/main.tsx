@@ -5,6 +5,7 @@ import { Alert, Button, ConsoleTheme, Dialog, Icon, Spin, Workspace, type Mode, 
 import { loadSession, queries, request, roleNames, type Session } from './client'
 import Apps from './apps'
 import DashboardPanel from './dashboard'
+import InferencePanel from './inference'
 import Playground from './playground'
 import UsersPanel from './users'
 import wave from '../.generated/wave.svg?raw'
@@ -23,6 +24,9 @@ const personal: NavigationGroup = {label:'个人',links:[
   {id:'playground',label:'Playground',href:'#playground',icon:'Mic'},
   {id:'apps',label:'我的应用',href:'#apps',icon:'Blocks'}
 ]}
+const inference: NavigationGroup = {label:'推理管理',links:[
+  {id:'services',label:'推理服务',href:'#services',icon:'Workflow'}
+]}
 const system: NavigationGroup = {label:'系统管理',links:[
   {id:'users',label:'用户管理',href:'#users',icon:'Users'}
 ]}
@@ -35,6 +39,7 @@ function App() {
   const apps=page==='#apps'
   const play=page==='#playground'
   const dashboard=page==='#dashboard'
+  const services=page==='#services'
   useEffect(()=>{
     const sync=()=>setRoute(location.hash)
     window.addEventListener('hashchange',sync)
@@ -60,11 +65,12 @@ function App() {
   const pending=user?.status==='pending'
   const disabled=!session&&outcome==='disabled'
   const isAdmin=user?.role==='admin'
-  const groups=isAdmin?[personal,system]:[personal]
+  const groups=isAdmin?[personal,inference,system]:[personal]
   const currentLink=dashboard?personal.links[0]:play?personal.links[1]:apps?personal.links[2]:
+    services&&isAdmin?inference.links[0]:
     isAdmin&&route!==accountRoute?system.links[0]:undefined
   const current={id:currentLink?.id||'account',label:route==='#apps/create'?'创建应用':currentLink?.label||'我的账户',
-    section:currentLink?.id==='users'?system.label:personal.label}
+    section:currentLink?.id==='services'?inference.label:currentLink?.id==='users'?system.label:personal.label}
   const toggleTheme=()=>{
     const next=theme==='dark'?'light':'dark'
     localStorage.setItem('od-theme',next)
@@ -84,7 +90,7 @@ function App() {
       loggingOut={logout.isPending} onLogout={()=>logout.mutate(session)}
       footer={<a href="https://github.com/leslie2046/OmniDuplex#console-docker"><Icon name="BookOpen"/>开发文档</a>}>
       {error&&<Alert type="error" message={error.message}/>}
-      {dashboard?<DashboardPanel key={user.id} session={session}/>:play?<Playground key={user.id} session={session} appId={appId}/>:apps?<Apps key={user.id} session={session}/>:
+      {services?<InferencePanel key={user.id} session={session} serviceId={appId}/>:dashboard?<DashboardPanel key={user.id} session={session}/>:play?<Playground key={user.id} session={session} appId={appId}/>:apps?<Apps key={user.id} session={session}/>:
         current.id==='users'?<UsersPanel key={user.id} session={session}/>:
         <section className="profile panel">
           <Icon name="ShieldCheck" size={32}/><h1>我的账户</h1>
