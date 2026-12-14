@@ -7,7 +7,7 @@ from typing import Literal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -37,6 +37,16 @@ class RecoveryRequest(BaseModel):
     confirm: Literal[True]
     expected_updated_at: datetime
     reason: Literal["agent_stopped_and_host_verified","operation_finished_and_host_verified"]
+
+    @field_validator("expected_updated_at",mode="before")
+    @classmethod
+    def parse_timestamp(cls,value):
+        if not isinstance(value,str) or not 1<=len(value)<=64:
+            raise ValueError("Expected ISO datetime string")
+        stamp=datetime.fromisoformat(value.replace("Z","+00:00"))
+        if stamp.utcoffset() is None:
+            raise ValueError("Expected timezone-aware datetime")
+        return stamp
 
 
 class OperationView(BaseModel):
