@@ -2,7 +2,7 @@ services:
   backup:
     image: ${CONSOLE_IMAGE_PREFIX-testdify.njueai.cn:6000/leslie2046/}omniduplex-console-backup:${CONSOLE_TAG:-local}
     build:
-      context: ../..
+      context: .
       dockerfile: Dockerfile.console-backup
     restart: unless-stopped
     init: true
