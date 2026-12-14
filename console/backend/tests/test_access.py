@@ -295,3 +295,39 @@ def test_shared_mcp_grants(setup, monkeypatch):
     assert cleared.status_code == 200
     assert user.get(grants).json()["tools"] == []
     assert "private-test" not in admin.get("/api/admin/audit-events").text
+
+
+def test_session_defaults_access_and_validation(setup):
+    owner = signin(setup, "owner")
+    member = signin(setup, "member")
+    assert change(owner, profile(member), "approve").is_success
+    app = member.post("/api/me/apps", json={"name": "Configured", "model": "cascade-local"}).json()
+    root = "/api/me/apps/" + app["id"]
+    url = root + "/defaults"
+    initial = member.get(url).json()
+    assert initial["defaults"]["allow_override"] is True
+    assert initial["defaults"]["instructions"] is None
+    assert owner.get(url).status_code == 404
+    assert owner.patch(url, json={"version": app["version"], "defaults": {}}).status_code == 404
+    for invalid in [{"temperature": 2.1}, {"top_k": 0}, {"max_tokens": 0},
+                    {"history_turns": -1}, {"allow_override": "false"},
+                    {"max_tool_rounds": 6}, {"extra_body": {"url": "https://invalid.test"}}]:
+        assert member.patch(url, json={"version": app["version"], "defaults": invalid}).status_code == 422
+    saved = member.patch(url, json={"version": app["version"], "defaults": {
+        "instructions": "private-prompt-marker", "presence_penalty": 0.3, "temperature": 0}}).json()
+    assert saved["version"] == app["version"] + 1
+    assert saved["defaults"]["temperature"] == 0
+    assert member.patch(url, json={"version": app["version"], "defaults": {}}).status_code == 409
+    assert "private-prompt-marker" not in owner.get("/api/admin/audit-events").text
+    changed = member.patch(root, json={"name": app["name"], "description": "", "enabled": True,
+                                      "model": "aura", "version": saved["version"]})
+    assert changed.status_code == 200
+    current = member.get(url).json()
+    assert current["defaults"]["presence_penalty"] is None
+    assert current["defaults"]["instructions"] == "private-prompt-marker"
+    assert member.patch(url, json={"version": current["version"], "defaults": {
+        "presence_penalty": 1}}).status_code == 422
+    reset = member.patch(url, json={"version": current["version"], "defaults": {}})
+    assert reset.status_code == 200
+    assert reset.json()["defaults"]["instructions"] is None
+    assert reset.json()["defaults"]["allow_override"] is True
