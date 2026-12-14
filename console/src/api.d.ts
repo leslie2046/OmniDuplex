@@ -983,6 +983,21 @@ export interface components {
             /** User Id */
             user_id: number;
         };
+        /** GatewayTimeline */
+        GatewayTimeline: {
+            /** Endpoint Ms */
+            endpoint_ms: number | null;
+            /** First Audio Ms */
+            first_audio_ms: number | null;
+            /** First Text Ms */
+            first_text_ms: number | null;
+            /** Input Ms */
+            input_ms: number | null;
+            /** Response Created Ms */
+            response_created_ms: number | null;
+            /** Response End Ms */
+            response_end_ms: number | null;
+        };
         /** GPU */
         GPU: {
             /** Index */
@@ -1154,6 +1169,14 @@ export interface components {
             /** Enabled */
             enabled: boolean;
         };
+        /** LocalTraceDetail */
+        LocalTraceDetail: {
+            gateway: components["schemas"]["GatewayTimeline"];
+            /** Native Requests */
+            native_requests: components["schemas"]["NativeRequestTrace"][];
+            /** Native Requests Truncated */
+            native_requests_truncated: boolean;
+        };
         /** McpCallPage */
         McpCallPage: {
             /** Items */
@@ -1290,6 +1313,17 @@ export interface components {
              * @enum {string}
              */
             status: "ok" | "unreachable" | "unauthorized" | "invalid" | "stale";
+        };
+        /** NativeRequestTrace */
+        NativeRequestTrace: {
+            /** Request Ref */
+            request_ref: string;
+            /** Stages */
+            stages: {
+                [key: string]: {
+                    [key: string]: number | boolean;
+                };
+            };
         };
         /** Profile */
         Profile: {
@@ -1428,6 +1462,7 @@ export interface components {
             status: string;
             /** Token Source */
             token_source: string | null;
+            trace_detail: components["schemas"]["LocalTraceDetail"] | null;
             /** Ttfa Ms */
             ttfa_ms: number | null;
             /** Ttft Ms */
@@ -2957,6 +2992,7 @@ export interface operations {
         parameters: {
             query?: {
                 page?: number;
+                response_ref?: string | null;
             };
             header?: never;
             path: {
