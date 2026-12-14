@@ -175,7 +175,7 @@ def mcp_router(cfg, database, current, admin):
 
     def view(db, row):
         tools = db.scalars(select(McpTool).where(McpTool.server_id == row.id).order_by(McpTool.name)).all()
-        count = db.scalar(select(func.count(func.distinct(AppMcpGrant.app_id))).join(
+        count = db.scalar(select(func.count(func.distinct(AppMcpGrant.app_id))).select_from(AppMcpGrant).join(
             McpTool, McpTool.id == AppMcpGrant.tool_id).where(McpTool.server_id == row.id))
         return ServerView(id=row.id, name=row.name, label=row.label, connection_ref=row.connection_ref,
             enabled=row.enabled, version=row.version, configured=row.connection_ref in cfg.mcp_connections,
