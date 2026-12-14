@@ -277,3 +277,8 @@ Console API 在 lifespan 启动后台采集，每约 60 秒读取已有 OD_INFER
 ## Native Stage 就绪观测第一阶段（待验证）
 
 在固定上游版本的 Native Head API Server 增加内部只读 GET /internal/omniduplex/stage-readiness，分阶段部署启用 OMNI_STAGE_READINESS_ENABLED=1。仅允许直接 loopback 客户端，禁止通过公网反代暴露该路径；不读取日志、不发推理请求、不返回地址、模型凭据、请求 ID 或用户数据。每 Stage 返回已附着客户端数与当前路由候选数，分布式候选须满足上游 UP+attached、未标记不可用、心跳不超过 35 秒；本地 API LLM 仅表示适配器可路由，不证明远端模型可用。warmup_pending 表示启动预热屏障尚未释放，不代表释放后通过实际推理验证。状态为瞬时观测，非容量或全链路 SLA 保证。需重新构建 Native 镜像并协调升级 Head/Stage；旧镜像没有接口。当前仅 Native 接口及 CPU 测试，采集器、Console 页面接入和真实 GPU 多副本恢复验证仍待后续。无需 OTEL 或数据库迁移。
+
+
+## Native Stage 就绪监控接入 Console（待验证）
+
+升级顺序：Console API/UI → 新 Native 镜像（协调重启）→ 主机采集器。采集器增加可选 --native-readiness，默认关闭；启用后通过当前 Compose 项目唯一 running Head 容器执行固定 Python loopback GET，不使用用户输入构造命令，不读取环境或日志内容（容器内仅使用 OMNI_PORT），不跟随重定向。旧 Head、不匹配、超时、无唯一 Head、无效计数均省略 native_readiness，不影响 Docker/GPU 采集。Console 仅当前管理员可见，过期观测隐藏。页面分别显示附着与可路由 Engine 数、预热屏障和本地适配器状态，不把容器数当 Engine 数，也不保证实际请求成功。无需数据库迁移、OTEL 或外部组件。当前实际 GPU 验证待完成。
