@@ -1,0 +1,178 @@
+"""Internal MCP execution primitives; not a public HTTP endpoint.
+
+Only gateway-authenticated grants may be passed here. Callers must bind a tool
+call to an upstream function-call event, never directly to a client frame.
+"""
+import asyncio
+import json
+import re
+from dataclasses import dataclass
+from time import monotonic
+from uuid import uuid4
+
+from sqlalchemy import or_, select
+from sqlalchemy.orm import Session
+
+from .access import now
+from .mcp_catalog import mcp_session, list_remote_tools
+from .models import ApiKey, AppMcpGrant, Application, LoginSession, McpServer, McpTool, User
+
+MAX_ARGUMENTS = 16384
+MAX_RESULT = 65536
+NAME = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+@dataclass(frozen=True)
+class ToolRoute:
+    name: str
+    remote_name: str
+    label: str
+    connection_ref: str
+    tool_id: str
+    server_id: str
+    server_version: int
+
+
+@dataclass(frozen=True)
+class Execution:
+    request_id: str
+    status: str
+    elapsed_ms: int
+    output: str
+
+
+def routes(engine, cfg, grant):
+    """Resolve only currently authorized tools, including the live caller credential."""
+    query = (select(McpTool, McpServer)
+             .join(McpServer, McpServer.id == McpTool.server_id)
+             .join(AppMcpGrant, AppMcpGrant.tool_id == McpTool.id)
+             .join(Application, Application.id == AppMcpGrant.app_id)
+             .join(User, User.id == Application.owner_id)
+             .where(Application.id == grant.app_id, Application.version == grant.version,
+                    Application.model == grant.model, Application.enabled,
+                    User.id == grant.user_id, User.issuer == cfg.oidc_issuer,
+                    User.status == "active", McpServer.issuer == User.issuer,
+                    McpServer.enabled, McpTool.enabled))
+    if grant.key_id:
+        query = query.join(ApiKey, ApiKey.app_id == Application.id).where(
+            ApiKey.id == grant.key_id, ApiKey.revoked_at.is_(None),
+            or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > now()))
+    elif grant.session_digest:
+        query = query.join(LoginSession, LoginSession.user_id == User.id).where(
+            LoginSession.digest == grant.session_digest, LoginSession.expires > now())
+    else:
+        return {}
+    result = {}
+    collisions = set()
+    with Session(engine) as db:
+        for tool, server in db.execute(query):
+            name = server.label + "__" + tool.name
+            if (server.connection_ref not in cfg.mcp_connections or not NAME.fullmatch(name)
+                    or name in collisions):
+                continue
+            if name in result:
+                result.pop(name)
+                collisions.add(name)
+                continue
+            result[name] = ToolRoute(name, tool.name, server.label, server.connection_ref,
+                                     tool.id, server.id, server.version)
+    # A corrupt catalog must not bypass the session tool limit.
+    return result if len(result) <= 32 else {}
+
+
+async def definitions(engine, cfg, grant):
+    """Discover live schemas only for the granted names, with no secrets in output."""
+    allowed = await asyncio.to_thread(routes, engine, cfg, grant)
+    groups = {}
+    for route in allowed.values():
+        groups.setdefault((route.connection_ref, route.label), []).append(route)
+    result = []
+    # Bound discovery concurrency across servers for one gateway connection.
+    semaphore = asyncio.Semaphore(4)
+
+    async def group(ref, label, items):
+        async with semaphore:
+            async with mcp_session(cfg.mcp_connections[ref]) as rpc:
+                remote = await list_remote_tools(rpc, label)
+            definitions = []
+            for route in items:
+                tool = remote.get(route.remote_name, {})
+                schema = tool.get("inputSchema")
+                description = tool.get("description") or ""
+                if not isinstance(schema, dict) or schema.get("type") != "object":
+                    continue
+                if not isinstance(description, str):
+                    continue
+                spec = {"type": "function", "name": route.name,
+                        "description": description[:4000], "parameters": schema}
+                if len(json.dumps(spec, allow_nan=False).encode()) <= MAX_ARGUMENTS:
+                    definitions.append(spec)
+            return definitions
+
+    async with asyncio.timeout(15):
+        pages = await asyncio.gather(*(group(ref, label, items)
+                                      for (ref, label), items in groups.items()),
+                                     return_exceptions=True)
+    for page in pages:
+        if isinstance(page, list):
+            result.extend(page)
+    # Recheck the entire grant after IO; never advertise a changed mapping.
+    current = await asyncio.to_thread(routes, engine, cfg, grant)
+    specs = sorted([d for d in result if current.get(d["name"]) == allowed[d["name"]]],
+                   key=lambda d: d["name"])
+    return specs, {d["name"]: allowed[d["name"]] for d in specs}
+
+
+def error_output(code):
+    return json.dumps({"isError": True, "content": [{"type": "text", "text": code}]},
+                      separators=(",", ":"))
+
+
+async def execute(engine, cfg, grant, name, arguments, expected_route):
+    """Execute an upstream-owned call against a previously advertised tool route.
+
+    Recheck authorization immediately before dispatch and before releasing the result.
+    An already dispatched external side effect cannot be undone by revocation.
+    """
+    request_id = uuid4().hex
+    started = monotonic()
+
+    def result(status, output=None):
+        return Execution(request_id, status, round((monotonic() - started) * 1000),
+                         output if output is not None else error_output(status))
+
+    try:
+        if not isinstance(name, str) or not isinstance(arguments, str) or not expected_route:
+            return result("invalid_tool_call")
+        if len(arguments.encode()) > MAX_ARGUMENTS:
+            return result("invalid_tool_arguments")
+        args = json.loads(arguments)
+        if not isinstance(args, dict):
+            return result("invalid_tool_arguments")
+        json.dumps(args, allow_nan=False)
+    except (ValueError, RecursionError, UnicodeError):
+        return result("invalid_tool_arguments")
+    try:
+        allowed = await asyncio.to_thread(routes, engine, cfg, grant)
+        route = allowed.get(name)
+        if not route or route != expected_route:
+            return result("tool_not_authorized")
+        async with mcp_session(cfg.mcp_connections[route.connection_ref]) as rpc:
+            current = await asyncio.to_thread(routes, engine, cfg, grant)
+            if current.get(name) != route:
+                return result("tool_not_authorized")
+            remote = await rpc("tools/call", {"name": route.remote_name, "arguments": args}, 2)
+        current = await asyncio.to_thread(routes, engine, cfg, grant)
+        if current.get(name) != route:
+            return result("tool_not_authorized")
+        if not isinstance(remote, dict):
+            return result("tool_invalid_result")
+        output = json.dumps(remote, ensure_ascii=True, allow_nan=False, separators=(",", ":"))
+        if len(output.encode()) > MAX_RESULT:
+            return result("tool_result_too_large")
+        return result("tool_error" if remote.get("isError") else "completed", output)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        # Never forward exception messages, request URLs, credentials or arguments.
+        return result("tool_execution_failed")

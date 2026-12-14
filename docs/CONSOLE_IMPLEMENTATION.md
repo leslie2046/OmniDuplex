@@ -94,3 +94,9 @@ OD_MCP_CONNECTIONS='{"internal":{"endpoint":"http://mcp:8080/mcp","authorization
 ```
 
 仅管理员可看到连接引用，不返回 endpoint 或 authorization。发现请求只访问部署配置的固定地址，支持 JSON/SSE 响应，限制总时长、响应体与页数。未绑定运行时 MCP Executor，不向网关注入工具、不开放 tools/call，不宣称实际 API Key 执行权限已生效。已有原生推理服务的直接 MCP 能力不受此目录控制。后续需要实现运行时权限复核、工具执行与记录、密钥详情继承展示。新增授权生命周期、隔离和协议模拟测试，待 CI 和真实截图验证。
+
+## MCP Executor 核心（待验证）
+
+新增内部执行模块 `app/mcp_executor.py`，复用 Streamable HTTP 会话传输。只接受网关认证后生成的 Grant，不提供对外工具调用 HTTP 接口。实时读取账号、应用版本、API Key 或浏览器登录会话、应用授权、服务启停与工具白名单。仅为可用授权生成 Function 定义，并返回与实际公布定义相对应的不可变路由快照。执行前、MCP 初始化后发出 tools/call 之前、返回结果之前再次复核路由；过期或变更时拒绝。已发出的外部调用无法通过撤销权限回滚其副作用。限制参数、结果、目录页数与请求时长，错误仅返回原因码和内部请求 ID，不返回原始网络错误。执行结果包含耗时与状态，尚未写入会话追踪数据库。
+
+本批未连接 Realtime relay，不能通过 Console 实际执行云端工具；后续需将上游 function_call 事件与 call_id 绑定，处理客户端 Function 共存、服务端结果所有权、打断、播放确认及续轮。新增模拟 MCP 会话的数据库授权生命周期回归测试；待 CI 验证。
