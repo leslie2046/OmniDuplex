@@ -1,0 +1,4 @@
+**
+!scripts/
+!scripts/inference-monitor.py
+!scripts/monitor-entrypoint.py
