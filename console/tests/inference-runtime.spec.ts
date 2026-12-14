@@ -300,8 +300,11 @@ for(const release of [false,true])test('自动滚动任务展示固定实例顺�
   })
   await page.goto('/#services/aura')
   if(release){
-    await page.getByRole('combobox',{name:'滚动重启 Stage'}).click()
-    await page.getByRole('option',{name:'整实例版本发布',exact:true}).click()
+    // Ant Design overlays the readonly combobox with its visible selected value.
+    const stageSelect=page.locator('.ant-select[aria-label="滚动重启 Stage"]')
+    await stageSelect.getByText('asr',{exact:true}).click({timeout:5000})
+    await page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText('整实例版本发布',{exact:true}).click({timeout:5000})
+    await expect(stageSelect).toContainText('整实例版本发布')
     await expect(page.getByText(releaseImage,{exact:true})).toBeVisible()
   }
   const start=page.getByRole('button',{name:release?'启动滚动版本发布':'启动滚动重启',exact:true})
