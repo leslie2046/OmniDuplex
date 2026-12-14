@@ -65,7 +65,7 @@ export class Call {
     }
   }
 
-  async start(appId:string,model:RealtimeModel,csrf:string,instructions:string) {
+  async start(appId:string,model:RealtimeModel,csrf:string,instructions:string,inheritOverlap=false) {
     let error='无法使用麦克风，请检查浏览器权限、音频设备和 HTTPS 连接。'
     try {
       if(!this.textOnly) await this.openMicrophone()
@@ -86,9 +86,11 @@ export class Call {
       const socket=this.socket=new WebSocket(url)
       const extra_body=model==='aura'?
         {...settings.extra_body,presence_penalty:0,repetition_penalty:1}:settings.extra_body
+      const prompt=instructions.trim()?{instructions}:{}
+      const audioSettings=inheritOverlap?{...settings,overlap_policy:undefined,turn_detection:{...settings.turn_detection,interrupt_response:undefined}}:settings
       const session=this.textOnly?
-        {model,modalities:['text'],turn_detection:null,extra_body,instructions}:
-        {...settings,model,extra_body,instructions}
+        {model,modalities:['text'],turn_detection:null,extra_body,...prompt}:
+        {...audioSettings,model,extra_body,...prompt}
       socket.onopen=()=>this.send({type:'session.update',session})
       socket.onclose=()=>this.stop(this.ready?'连接已断开，请重新连接。':error)
       socket.onmessage=({data})=>{

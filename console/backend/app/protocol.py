@@ -32,18 +32,20 @@ def parse_event(raw: str) -> dict:
     return event
 
 
-def to_native(raw: str, model: str = PUBLIC_MODEL) -> str:
+def to_native(raw: str, model: str = PUBLIC_MODEL, policy=None) -> str:
     event = parse_event(raw)
     kind = event["type"]
     if kind not in CLIENT_EVENTS:
         raise ValueError("unsupported_event")
     if kind == "session.update":
         session = event.get("session")
+        fields = SESSION_FIELDS | ({"max_response_output_tokens"} if model == AURA_MODEL else set())
+        extra_fields = EXTRA_FIELDS | ({"aura_history_turns", "aura_max_tool_rounds"} if model == AURA_MODEL else set())
         if (event.keys() - {"type", "event_id", "session"} or not isinstance(session, dict)
-                or session.keys() - SESSION_FIELDS or session.get("model", model) != model):
+                or session.keys() - fields or session.get("model", model) != model):
             raise ValueError("invalid_session")
         extra = session.get("extra_body", {})
-        if not isinstance(extra, dict) or extra.keys() - EXTRA_FIELDS:
+        if not isinstance(extra, dict) or extra.keys() - extra_fields:
             raise ValueError("unsupported_options")
         tools = session.get("tools", [])
         if not isinstance(tools, list) or any(
@@ -58,6 +60,8 @@ def to_native(raw: str, model: str = PUBLIC_MODEL) -> str:
             raise ValueError("unsupported_response_options")
     elif event.keys() & {"session", "model", "tools", "extra_body", "response"}:
         raise ValueError("unexpected_options")
+    if policy is not None:
+        policy.apply(event)
     # Reserialize the validated object so duplicate keys cannot be reinterpreted upstream.
     return json.dumps(event, allow_nan=False, separators=(",", ":"))
 

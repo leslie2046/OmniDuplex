@@ -5,6 +5,7 @@ import { formatTime, queries, request, type Session } from './client'
 import type { components } from './api'
 import SessionLogs from './session-logs'
 import { AppMcpPanel } from './mcp'
+import SessionDefaultsPanel from './session-defaults'
 import { appModes, isRealtimeModel } from './app-modes'
 import quickstart from './quickstart.py?raw'
 import './apps.css'
@@ -249,7 +250,7 @@ export default function Apps({session}:{session:Session}){
         <nav className="appNav" aria-label="应用详情">{appTabs.map(([value,label])=><a key={value} href={tabAddress(current.id,value)} aria-current={tab===value?'page':undefined}>{label}</a>)}</nav>
       </section>
       {!current.enabled&&<Alert type="warning" message="应用已停用，无法创建或轮换密钥。已有密钥仍可吊销。"/>}
-      {tab==='model'?<ModelConfiguration key={current.id+':'+current.version} app={current} session={session}/>:tab==='defaults'?<div className="appSplit"><section className="panel"><h2>会话默认值</h2><Notice>应用级会话默认值尚未接入。可以在 Playground 临时配置已支持的参数。</Notice>{canConnect&&current.enabled&&<Button href={'#playground/'+current.id}>前往 Playground</Button>}</section><section className="panel"><h2>参数优先级</h2><div className="appSteps">{['客户端会话参数','应用默认值（待接入）','推理服务默认值'].map((v,i)=><div key={v}>{'0'+(i+1)}　{v}</div>)}</div><Notice>服务端限制始终生效。</Notice></section></div>:tab==='tools'?<AppMcpPanel key={current.id} session={session} appId={current.id} model={current.model}/>:showLogs?<SessionLogs key={id} appId={id} userId={session.user.id}/>:showKeys?<section className="panel">
+      {tab==='model'?<ModelConfiguration key={current.id+':'+current.version} app={current} session={session}/>:tab==='defaults'?<SessionDefaultsPanel key={current.id+':'+current.model} session={session} appId={current.id} model={current.model}/>:tab==='tools'?<AppMcpPanel key={current.id} session={session} appId={current.id} model={current.model}/>:showLogs?<SessionLogs key={id} appId={id} userId={session.user.id}/>:showKeys?<section className="panel">
         <div className="title"><h2>应用密钥</h2>
           <Button type="primary" icon={<Icon name="Plus"/>} disabled={!current.enabled||busy} onClick={()=>open('issue',current)}>创建密钥</Button></div>
         <Notice>仅能调用当前应用。原文只在创建时展示一次，列表只显示前缀。请保存在服务端，勿写入浏览器代码。</Notice>

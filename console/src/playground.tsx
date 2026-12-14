@@ -4,6 +4,7 @@ import { Alert, Button, Empty, Icon, Input, Select, Spin, Notice } from './ui'
 import { request, type Session } from './client'
 import type { components } from './api'
 import { Call, type Line, type ToolRecord } from './call'
+import { useAppDefaults } from './session-defaults'
 import { appModes, isRealtimeModel, type RealtimeModel } from './app-modes'
 import wave from '../.generated/wave.svg?raw'
 import './playground.css'
@@ -19,11 +20,14 @@ export default function Playground({session,appId}:{session:Session,appId?:strin
     {list.isPending?<Spin/>:list.error?<Alert type="error" message="无法读取应用"
       action={<Button onClick={()=>list.refetch()}>重试</Button>}/>:
       !apps.length?<><h1>Playground</h1><section className="panel appOnboarding"><div><h2>开始第一次通话</h2><p>请先创建或启用一个本地级联或 AURA 2 应用。</p><Button type="primary" icon={<Icon name="Plus"/>} href="#apps">管理应用</Button></div><div className="appOnboardingWave" aria-hidden="true" dangerouslySetInnerHTML={{__html:wave}}/></section></>:
-      <Studio key={current?current.id+':'+current.model:appId} apps={apps} app={current} csrf={session.csrf}/>}
+      <Studio key={current?current.id+':'+current.model:appId} apps={apps} app={current} csrf={session.csrf} userId={session.user.id}/>}
   </>
 }
 
-function Studio({apps,app,csrf}:{apps:RealtimeApp[],app?:RealtimeApp,csrf:string}) {
+function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[],app?:RealtimeApp,csrf:string,userId:number|string}) {
+  const preferences=useAppDefaults(userId,app?.id)
+  const defaults=preferences.data?.defaults
+  const promptLocked=Boolean(defaults?.instructions&&!defaults.allow_override)
   const active=useRef<Call|null>(null)
   const [phase,setPhase]=useState<'未连接'|'连接中'|'通话中'|'已结束'>('未连接')
   const [error,setError]=useState<string>()
@@ -96,7 +100,7 @@ function Studio({apps,app,csrf}:{apps:RealtimeApp[],app?:RealtimeApp,csrf:string
       })
     },text)
     active.current=call
-    void call.start(app.id,app.model,csrf,instructions)
+    void call.start(app.id,app.model,csrf,promptLocked?'':instructions,!defaults||Boolean(defaults.overlap_policy))
   }
 
   return <><div className="title"><h1>Playground</h1><Button icon={<Icon name="SlidersHorizontal" size={16}/>} aria-expanded={config} aria-controls={config?'labControls':undefined} onClick={()=>setConfig(!config)}>{config?'收起配置':'展开配置'}</Button></div><div className={config?'studio expanded':'studio'}>
@@ -143,10 +147,10 @@ function Studio({apps,app,csrf}:{apps:RealtimeApp[],app?:RealtimeApp,csrf:string
     </div>
     {config&&<div className="labConfig" id="labControls"><section className="panel appForm">
       <h2>会话参数</h2>
-      <dl><dt>Temperature</dt><dd>服务默认</dd><dt>最大输出</dt><dd>服务默认</dd><dt>音色</dt><dd>服务默认</dd></dl>
-      <label>系统提示词<Input.TextArea rows={5} maxLength={2000} disabled={busy} value={instructions}
-        onChange={e=>setInstructions(e.target.value)} placeholder="可选，例如请用中文简短回答"/></label>
-      <small>仅在本页发起的会话中生效，不更改应用默认配置。</small>
+      <dl><dt>Temperature</dt><dd>{defaults?.temperature??'服务默认'}</dd><dt>最大输出</dt><dd>{defaults?.max_tokens??'服务默认'}</dd><dt>音色</dt><dd>{defaults?.tts_speaker??'服务默认'}</dd><dt>打断策略</dt><dd>{defaults?.overlap_policy==='listen_only'?'只听不打断':defaults?.overlap_policy==='barge_in_on_speech'?'允许打断':'服务默认'}</dd></dl>
+      <label>系统提示词<Input.TextArea rows={5} maxLength={8000} disabled={busy||promptLocked} value={promptLocked?defaults?.instructions||'':instructions}
+        onChange={e=>setInstructions(e.target.value)} placeholder={defaults?.instructions||'留空继承应用或服务默认提示词'}/></label>
+      <small>{promptLocked?'应用提示词已锁定。':'留空继承应用默认值；临时提示词不更改应用配置。'}</small>{preferences.error&&<Notice>暂时无法读取配置预览，实际参数以网关为准。</Notice>}
     </section><section className="panel"><div className="title"><h2>会话工具</h2>{app&&<Button type="link" href={'#apps/'+app.id+'/tools'}>授权</Button>}</div><Notice>已授权云端工具在网关执行器启用时自动加载。客户端 Function 仍需 SDK 注册。</Notice></section>{app&&<Button href={'#apps/'+app.id} icon={<Icon name="ArrowUpRight"/>}>查看应用配置</Button>}</div>}
   </div></>
 }

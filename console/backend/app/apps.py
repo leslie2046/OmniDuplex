@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from .access import digest, now
 from .models import ApiKey, Application, Audit, RealtimeSession, User
+from .session_defaults import DefaultsEdit, DefaultsView, SessionDefaults
 
 
 LogStatus = Literal["open", "ended", "failed"]
@@ -126,6 +127,12 @@ def router(database, current):
             raise HTTPException(404, "app_missing")
         return item
 
+    def owned_write(app_id: str, user: User = Depends(active), db: Session = Depends(database)):
+        item = db.scalar(select(Application).filter_by(id=app_id, owner_id=user.id).with_for_update())
+        if not item:
+            raise HTTPException(404, "app_missing")
+        return item
+
     def owned_key(key_id: str, item: Application = Depends(owned), db: Session = Depends(database)):
         key = db.scalar(select(ApiKey).filter_by(id=key_id, app_id=item.id))
         if not key:
@@ -157,22 +164,45 @@ def router(database, current):
         return save(db, item, "app.create")
 
     @api.patch("/{app_id}")
-    def edit(value: AppEdit, item: Application = Depends(owned), db: Session = Depends(database)) -> AppView:
+    def edit(value: AppEdit, item: Application = Depends(owned_write), db: Session = Depends(database)) -> AppView:
         if item.version != value.version:
             raise HTTPException(409, "app_stale")
         before = item.model + (" enabled" if item.enabled else " disabled")
+        if item.model != value.model:
+            # AURA fixes these two penalties; do not carry incompatible preferences across modes.
+            if value.model == "aura":
+                item.session_defaults = {k: v for k, v in item.session_defaults.items()
+                                         if k not in {"presence_penalty", "repetition_penalty"}}
         item.name, item.description, item.model = value.name, value.description, value.model
         item.enabled = value.enabled
         item.version += 1
         return save(db, item, "app.update", before)
 
     @api.delete("/{app_id}", status_code=204)
-    def remove(version: int = Query(ge=1), item: Application = Depends(owned), db: Session = Depends(database)):
+    def remove(version: int = Query(ge=1), item: Application = Depends(owned_write), db: Session = Depends(database)):
         if version != item.version:
             raise HTTPException(409, "app_stale")
         event(db, item, "app.delete")
         db.delete(item)
         db.commit()
+
+    @api.get("/{app_id}/defaults")
+    def defaults(item: Application = Depends(owned)) -> DefaultsView:
+        return DefaultsView(version=item.version, model=item.model,
+                            defaults=SessionDefaults.model_validate(item.session_defaults))
+
+    @api.patch("/{app_id}/defaults")
+    def save_defaults(value: DefaultsEdit, item: Application = Depends(owned_write),
+                      db: Session = Depends(database)) -> DefaultsView:
+        if item.version != value.version:
+            raise HTTPException(409, "app_stale")
+        if not value.defaults.supported_for(item.model):
+            raise HTTPException(422, "unsupported_session_defaults")
+        item.session_defaults = value.defaults.model_dump(exclude_none=True)
+        item.version += 1
+        event(db, item, "app.defaults.update")
+        db.commit()
+        return DefaultsView(version=item.version, model=item.model, defaults=value.defaults)
 
     @api.get("/{app_id}/sessions")
     def sessions(item: Application = Depends(owned), db: Session = Depends(database),

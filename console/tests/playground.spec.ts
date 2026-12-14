@@ -6,6 +6,7 @@ const app={id:'app_demo',name:'语音测试',enabled:true,model:'cascade-local',
 test.beforeEach(async({page})=>{
   await page.route('**/api/me',route=>route.fulfill({json:{csrf:'test',user:{id:'user',name:'演示',role:'user',status:'active'}}}))
   await page.route('**/api/me/apps',route=>route.fulfill({json:[app,{...app,id:'other',enabled:false}]}))
+  await page.route('**/api/me/apps/*/defaults',route=>route.fulfill({json:{version:1,model:route.request().url().includes('aura-demo')?'aura':'cascade-local',defaults:{allow_override:true}}}))
 })
 
 test('应用直达、音频收发、转写、挂断与重新签票',async({page})=>{
@@ -276,5 +277,51 @@ test('云端工具中间轮保持等待状态并记录执行元数据',async({pa
   await expect(page.getByRole('log')).toContainText('工具调用完成')
   await input.fill('下一轮')
   await expect(page.getByRole('button',{name:'发送',exact:true})).toBeEnabled()
+  await page.getByRole('button',{name:'结束对话'}).click()
+})
+
+
+test('应用会话默认值保存并由 Playground 继承锁定字段',async({page})=>{
+  let version=1
+  let defaults:Record<string,unknown>={allow_override:true}
+  await page.route('**/api/me/apps/'+app.id+'/defaults',async route=>{
+    if(route.request().method()==='PATCH'){
+      const update=route.request().postDataJSON()
+      expect(update.version).toBe(version)
+      expect(update.defaults).toMatchObject({allow_override:false,instructions:'应用默认提示词',temperature:0,max_tokens:512})
+      defaults=update.defaults
+      version++
+    }
+    await route.fulfill({json:{version,model:app.model,defaults}})
+  })
+  await page.route('**/api/me/apps',route=>route.fulfill({json:[{...app,version}]}))
+  await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:204}))
+  let initialized=false
+  await page.routeWebSocket('**/v1/realtime?model=cascade-local',ws=>{
+    ws.onMessage(raw=>{
+      const event=JSON.parse(String(raw))
+      if(event.type==='session.update'){
+        expect(event.session).not.toHaveProperty('instructions')
+        expect(event.session).not.toHaveProperty('temperature')
+        expect(event.session).not.toHaveProperty('max_tokens')
+        initialized=true
+        ws.send(JSON.stringify({type:'session.updated'}))
+      }
+    })
+  })
+  await page.goto('/#apps/'+app.id+'/defaults')
+  await expect(page.getByRole('heading',{name:'会话默认值'})).toBeVisible()
+  await page.getByLabel('系统提示词').fill('应用默认提示词')
+  await page.getByRole('spinbutton',{name:'Temperature',exact:true}).fill('0')
+  await page.getByRole('spinbutton',{name:'最大输出 Token',exact:true}).fill('512')
+  await page.getByRole('checkbox',{name:'允许客户端覆盖这些默认值'}).uncheck()
+  await page.getByRole('button',{name:'保存默认值',exact:true}).click()
+  await expect(page.getByText('会话默认值已保存')).toBeVisible()
+  await page.getByRole('link',{name:'前往 Playground'}).click()
+  await expect(page.getByLabel('系统提示词')).toHaveValue('应用默认提示词')
+  await expect(page.getByLabel('系统提示词')).toBeDisabled()
+  await page.getByRole('button',{name:'文本对话',exact:true}).click()
+  await expect.poll(()=>initialized).toBe(true)
+  await expect(page.getByLabel('文本消息')).toBeVisible()
   await page.getByRole('button',{name:'结束对话'}).click()
 })

@@ -18,6 +18,7 @@ from .mcp_relay import McpRelay
 from .models import ApiKey, Application, LoginSession, RealtimeSession, User
 from .protocol import NATIVE_MODELS, to_native, to_public
 from .realtime import consume_ticket
+from .session_defaults import SessionPolicy
 
 CHECK_INTERVAL = 1.0
 
@@ -38,6 +39,7 @@ class Grant:
     upstream: str = field(repr=False)
     key_id: str | None
     session_digest: str | None = field(repr=False)
+    defaults: dict = field(default_factory=dict, repr=False)
 
 
 def active_apps(cfg):
@@ -80,7 +82,7 @@ def authorize(engine, cfg, socket):
         if not upstream or (models and models[0] != app.model):
             db.rollback()  # Leave a browser ticket available for the correct model.
             return None
-        grant = Grant("ses_" + uuid4().hex, app.owner_id, app.id, app.version, app.model, upstream, key_id, sid)
+        grant = Grant("ses_" + uuid4().hex, app.owner_id, app.id, app.version, app.model, upstream, key_id, sid, app.session_defaults)
         db.add(RealtimeSession(id=grant.id, user_id=app.owner_id, app_id=app.id,
                                app_version=app.version, source="sdk" if key_id else "browser",
                                key_id=key_id))
@@ -107,6 +109,7 @@ def finish(engine, grant, reason):
 
 
 async def relay(socket, upstream, engine, cfg, grant):
+    policy = SessionPolicy(grant.model, grant.defaults)
     mcp = McpRelay(engine, cfg, grant, upstream, socket) if cfg.mcp_executor_enabled else None
     async def upload():
         while True:
@@ -117,7 +120,7 @@ async def relay(socket, upstream, engine, cfg, grant):
             if raw is None or len(raw) > 2**22:
                 return "invalid_frame", 1008
             try:
-                payload = to_native(raw, grant.model)
+                payload = to_native(raw, grant.model, policy)
             except (ValueError, RecursionError):
                 return "invalid_frame", 1008
             if not mcp:

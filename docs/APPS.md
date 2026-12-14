@@ -45,3 +45,13 @@
 4. 同一应用同时连接两个客户端，验证共享 MCP 授权、各自独立的 Function 列表和重连清理。另测超时、打断、撤权和同名冲突。日志按应用、会话、工具来源和结果关联，避免记录敏感参数。
 
 现有 [WebUI](../webui/app.js) 在 Native Cascade 下合并两类声明，[原生服务端](../plugins/omniduplex_native/server_mcp.py) 发现并执行 MCP。平台模式需要将云端声明来源改为应用授权，保留客户端 Function 的原生调用路径，并统一协调混合调用的续接。
+
+## 应用会话默认值（待验证）
+
+迁移 0008 为 apps 增加 JSONB 配置字段，已有应用使用空配置，升级前备份 PostgreSQL。新增本人应用 `GET /api/me/apps/{app_id}/defaults` 与 `PATCH /api/me/apps/{app_id}/defaults`，后者接收 `{"version":1,"defaults":{"allow_override":true,"temperature":0.3}}`，完整替换配置（空对象重置）；版本冲突拒绝保存。审计只记应用 ID 和状态，不记提示词内容。UI 按原型呈现系统提示词、采样、音色、打断策略、是否允许客户端覆盖、参数优先级，并增加高级采样、合成语言/提示词、历史轮数、工具轮数及结果等待时间。留空表示不设应用值；0 是有效的 Temperature / history_turns / min_p 等数值。
+
+本地级联与 AURA 使用相同配置表单；AURA 原生字段 max_response_output_tokens、aura_history_turns、aura_max_tool_rounds 在网关做模型相关映射，兼容原有 max_tokens 和 cascade_* 公共别名（同时提供冲突别名则拒绝）。AURA 两个固定惩罚参数不允许在应用默认值中配置，切换至 AURA 时清除不兼容的两项。未接入网关的模式保留兼容配置但不允许编辑或应用。
+
+网关在认证时固定应用版本及默认值，在首次 session.update 注入缺省字段；allow_override=false 时仅锁定已设置字段，对后续热更新同样生效，未设置字段仍由客户端与 Runtime 决定。打断策略与已有 VAD interrupt_response 同步，文本模式 turn_detection=null 保持原样。Playground 读取配置供预览，空提示词继承服务端，不会将 UI 占位值覆盖应用默认值。原有固定连接地址、凭据与工具白名单限制不变；MCP 网关的独立自动续轮上限仍为 4，模型工具轮数配置不会放宽该限制。
+
+当前应用版本变更会关闭旧连接（包括保存默认值），不同于原型的仅影响新会话；本批保留原有鉴权版本机制以避免改变撤权行为。未修改实际模型热更新能力；需要验证真实 Cascade/AURA 的采样和音色。新增 API、模拟上游 WebSocket 和浏览器回归测试，CI 通过后再合并，实际视觉验收和 OpenAPI TypeScript 声明同步仍待完成。

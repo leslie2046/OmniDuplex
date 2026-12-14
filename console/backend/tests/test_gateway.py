@@ -189,3 +189,60 @@ def test_session_log_scope_and_filters(setup):
         assert owner.get(f"{root}/{other}/sessions").json()["total"] == 0
     finally:
         engine.dispose()
+
+
+@pytest.mark.parametrize("gateway", ["cascade-local", "aura"], indirect=True)
+def test_application_defaults_relay_and_revocation(setup, gateway):
+    proxy, model = gateway
+    client = signin(setup, "owner")
+    app = client.post("/api/me/apps", json={"name": "configured", "model": model}).json()
+    root = "/api/me/apps/" + app["id"]
+    defaults = {"allow_override": False, "instructions": "private app prompt",
+                "temperature": 0.2, "max_tokens": 512, "top_p": 0.8,
+                "history_turns": 0, "max_tool_rounds": 3, "tts_speaker": "Vivian",
+                "overlap_policy": "listen_only"}
+    saved = client.patch(root + "/defaults", json={"version": app["version"], "defaults": defaults})
+    assert saved.status_code == 200
+    version = saved.json()["version"]
+    assert version == app["version"] + 1
+    issued = client.post(root + "/keys", json={"name": "sdk"}).json()
+    headers = {"authorization": "Bearer " + issued["secret"]}
+    top_key = "max_response_output_tokens" if model == "aura" else "max_tokens"
+    prefix = "aura" if model == "aura" else "cascade"
+
+    with proxy.websocket_connect("/v1/realtime", headers=headers) as ws:
+        ws.send_json({"type": "session.update", "session": {
+            "model": model, "instructions": "client prompt", "temperature": 1,
+            "max_tokens": 1000, "overlap_policy": "barge_in_on_speech",
+            "turn_detection": {"type": "semantic_vad", "interrupt_response": True},
+            "extra_body": {"cascade_history_turns": 99, "top_p": 0.9, "auto_response": False}}})
+        echoed = ws.receive_json()["session"]
+        assert echoed["model"] == model
+        assert echoed["instructions"] == defaults["instructions"]
+        assert echoed["temperature"] == 0.2 and echoed[top_key] == 512
+        assert echoed["overlap_policy"] == "listen_only"
+        assert echoed["turn_detection"]["interrupt_response"] is False
+        assert echoed["extra_body"] == {"auto_response": False, "top_p": 0.8,
+            prefix + "_history_turns": 0, prefix + "_max_tool_rounds": 3, "tts_speaker": "Vivian"}
+
+        ws.send_json({"type": "session.update", "session": {
+            "model": model, "max_tokens": 9999, "extra_body": {"tts_speaker": "other"}}})
+        echoed = ws.receive_json()["session"]
+        assert echoed[top_key] == 512 and echoed["extra_body"]["tts_speaker"] == "Vivian"
+        assert "instructions" not in echoed  # Do not reapply all defaults to hot updates.
+
+        updated = client.patch(root + "/defaults", json={"version": version,
+            "defaults": {"allow_override": True, "temperature": 0.4, "max_tokens": 256}})
+        assert updated.status_code == 200
+        assert_closed(ws)
+
+    with proxy.websocket_connect("/v1/realtime", headers=headers) as ws:
+        ws.send_json({"type": "session.update", "session": {
+            "model": model, "temperature": 1.5, "modalities": ["text"], "turn_detection": None}})
+        echoed = ws.receive_json()["session"]
+        assert echoed["temperature"] == 1.5 and echoed[top_key] == 256
+        assert echoed["turn_detection"] is None
+
+    with proxy.websocket_connect("/v1/realtime", headers=headers) as ws:
+        ws.send_json({"type": "response.create"})
+        assert_closed(ws)
