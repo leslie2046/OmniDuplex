@@ -41,6 +41,7 @@ export async function request<T>(url: string, csrf?: string, change?: object, me
       mcp_invalid_tools:'工具已变更或不可用，请刷新后重试。',
       mcp_unsupported:'该推理模式暂不支持 MCP。',
       duplicate_app:'应用名称已被占用，请换一个名称。',
+      unsupported_session_defaults:'该模式不支持当前会话参数。',
       app_stale:'应用已变更，请关闭并刷新后重试。',
       app_disabled:'应用已停用，请先启用。',
       aura_unavailable:'AURA 2 上游尚未配置，请联系管理员。',
