@@ -62,6 +62,7 @@ class CascadeApiRoute(BaseModel):
 
 
 class InferenceMonitor(BaseModel):
+    gateway_upstream: str | None = Field(default=None,max_length=1024)
     service: Literal["cascade-local", "cascade-api", "aura"]
     profile: Literal["cascade_judge_9b", "cascade_judge_api", "aura"]
     endpoint: str = Field(max_length=1024)
@@ -189,10 +190,17 @@ class Settings(BaseSettings):
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name):
                 raise ValueError("Invalid alert webhook name")
         monitor_endpoints = set()
+        mapped_upstreams = set()
         for name, monitor in self.inference_monitors.items():
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name) or monitor.endpoint in monitor_endpoints:
                 raise ValueError("Invalid or duplicate inference monitor")
             monitor_endpoints.add(monitor.endpoint)
+            if monitor.gateway_upstream is not None:
+                allowed = ({route.upstream for route in self.cascade_api_routes.values()}
+                           if monitor.service == "cascade-api" else {self.upstream_for(monitor.service)})
+                if monitor.gateway_upstream not in allowed or monitor.gateway_upstream in mapped_upstreams:
+                    raise ValueError("Invalid or duplicate monitor gateway upstream association")
+                mapped_upstreams.add(monitor.gateway_upstream)
         control_endpoints = set()
         for name, control in self.stage_controls.items():
             monitor = self.inference_monitors.get(name)
