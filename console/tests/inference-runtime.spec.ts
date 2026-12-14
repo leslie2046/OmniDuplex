@@ -12,7 +12,7 @@ test('实际 Stage 和 GPU 快照、失效与移动端展示',async({page})=>{
   await page.route('**/api/me',route=>route.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
   await page.route('**/api/admin/inference/services',route=>route.fulfill({json:inventory}))
   await page.route('**/api/admin/inference/runtime',route=>route.fulfill({json:{sampled_at:new Date().toISOString(),monitors:[
-    {id:'gpu-node-a',service:'cascade-api',profile:'cascade_judge_api',status,snapshot:status==='ok'?snapshot:null}
+    {id:'gpu-node-a',service:'cascade-api',profile:'cascade_judge_api',status,snapshot:status==='ok'?{...snapshot,sampled_at:new Date().toISOString()}:null}
   ]}}))
   await page.goto('/#services/cascade-api')
   await expect(page.getByRole('heading',{name:'实际运行监控'})).toBeVisible()
@@ -20,10 +20,17 @@ test('实际 Stage 和 GPU 快照、失效与移动端展示',async({page})=>{
   const panel=page.locator('section.panel').filter({has:page.getByRole('heading',{name:'gpu-node-a',exact:true})})
   await expect(panel.locator('.wide').getByText('未发现容器',{exact:true})).toBeVisible()
   await expect(panel.locator('.wide').getByText('已退出',{exact:true})).toBeVisible()
-  await expect(panel.locator('.wide')).toContainText('25,000 MiB / 46,068 MiB')
-  await expect(panel.locator('.wide')).toContainText('72 %')
+  // Both the Stage table and GPU table use the same responsive layout classes.
+  // Scope to the GPU row/card by its actual device identity, not DOM order.
+  const gpuRow=panel.locator('.wide').getByRole('row').filter({has:page.getByRole('cell',{name:'GPU 0 · NVIDIA L20',exact:true})})
+  await expect(gpuRow).toBeVisible()
+  await expect(gpuRow.getByRole('cell',{name:'25,000 MiB / 46,068 MiB',exact:true})).toBeVisible()
+  await expect(gpuRow.getByRole('cell',{name:'72 %',exact:true})).toBeVisible()
   await page.setViewportSize({width:390,height:844})
-  await expect(panel.locator('.narrow')).toContainText('NVIDIA L20')
+  const gpuCard=panel.locator('.narrow article').filter({has:page.getByText('GPU 0 · NVIDIA L20',{exact:true})})
+  await expect(gpuCard).toBeVisible()
+  await expect(gpuCard).toContainText('25,000 MiB / 46,068 MiB')
+  await expect(gpuCard).toContainText('72 %')
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
   status='stale'
   await page.getByRole('button',{name:'刷新监控',exact:true}).click()
