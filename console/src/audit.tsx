@@ -34,7 +34,7 @@ export default function AuditPanel({session}:{session:Session}){
   if(q.trim())params.set('q',q.trim())
   if(result)params.set('result',result)
   if(action)params.set('action',action)
-  const list=useQuery({queryKey:['global-audit',session.user.id,params.toString()],queryFn:()=>request<Page>('/api/admin/audit?'+params),enabled:valid})
+  const list=useQuery({queryKey:['global-audit',session.user.id,params.toString()],queryFn:()=>request<Page>('/api/admin/audit?'+params),enabled:valid&&session.user.role==='admin'})
   const reset=()=>{setQ('');setResult('');setAction('');setPeriod('1');setStart(day());setEnd(day());setPage(1)}
   const open=(r:Row)=><Button type="link" icon={<Icon name="ChevronRight" size={16}/>} onClick={e=>{trigger.current=e.currentTarget;setDetail(r)}}>详情</Button>
   if(session.user.role!=='admin')return <Alert type="warning" message="需要管理员权限"/>

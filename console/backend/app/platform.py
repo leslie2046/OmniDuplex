@@ -128,7 +128,8 @@ def platform_router(cfg, database, admin):
             query = query.where(or_(User.name.icontains(term, autoescape=True),
                 operator.name.icontains(term, autoescape=True), Audit.action.icontains(term, autoescape=True),
                 Audit.after.icontains(term, autoescape=True), Audit.request_id.icontains(term, autoescape=True),
-                cast(Audit.user_id, String).icontains(term, autoescape=True)))
+                cast(Audit.user_id, String).icontains(term, autoescape=True),
+                cast(Audit.actor_id, String).icontains(term, autoescape=True)))
         total = db.scalar(select(func.count()).select_from(query.subquery()))
         rows = db.execute(query.order_by(Audit.id.desc()).offset((page - 1) * 10).limit(10))
         items = []
