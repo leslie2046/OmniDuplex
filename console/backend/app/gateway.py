@@ -130,6 +130,10 @@ def finish(engine, grant, reason):
 async def relay(socket, upstream, engine, cfg, grant):
     trace = TraceWriter(engine, grant.id)
     policy = SessionPolicy(grant.model, grant.defaults)
+    internal_route = None
+    if grant.binding and grant.binding.worker_route:
+        def internal_route(event):
+            attach(event, grant.binding, cfg.cascade_api_route_secret.get_secret_value())
     mcp = McpRelay(engine, cfg, grant, upstream, socket) if cfg.mcp_executor_enabled else None
     async def upload():
         while True:
@@ -140,10 +144,7 @@ async def relay(socket, upstream, engine, cfg, grant):
             if raw is None or len(raw) > 2**22:
                 return "invalid_frame", 1008
             try:
-                payload = to_native(raw, grant.model, policy, trace.upload)
-                if grant.binding and grant.binding.worker_route:
-                    # After public validation, only the authenticated binding may select a route.
-                    payload = attach(payload, grant.binding, cfg.cascade_api_route_secret.get_secret_value())
+                payload = to_native(raw, grant.model, policy, trace.upload, internal_route=internal_route)
             except (ValueError, RecursionError):
                 return "invalid_frame", 1008
             if not mcp:

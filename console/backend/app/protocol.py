@@ -34,7 +34,7 @@ def parse_event(raw: str) -> dict:
     return event
 
 
-def to_native(raw: str, model: str = PUBLIC_MODEL, policy=None, observer=None) -> str:
+def to_native(raw: str, model: str = PUBLIC_MODEL, policy=None, observer=None, *, internal_route=None) -> str:
     event = parse_event(raw)
     kind = event["type"]
     if kind not in CLIENT_EVENTS:
@@ -66,6 +66,8 @@ def to_native(raw: str, model: str = PUBLIC_MODEL, policy=None, observer=None) -
         raise ValueError("unexpected_options")
     if policy is not None:
         policy.apply(event)
+    if internal_route is not None and kind == 'session.update':
+        internal_route(event)
     if observer is not None and kind == "conversation.item.create":
         observer(event)
     # Reserialize the validated object so duplicate keys cannot be reinterpreted upstream.

@@ -22,12 +22,8 @@ def proof(binding, key, *, clock=time.time):
     return PROOF_PREFIX + encoded + "." + signature
 
 
-def attach(raw, binding, key):
-    event = json.loads(raw)
-    if event["type"] == "session.update":
-        event["session"].setdefault("extra_body", {})[ROUTE_FIELD] = proof(binding, key)
-        return json.dumps(event, allow_nan=False, separators=(",", ":"))
-    return raw
+def attach(event, binding, key):
+    event["session"].setdefault("extra_body", {})[ROUTE_FIELD] = proof(binding, key)
 
 
 def redact(raw):
