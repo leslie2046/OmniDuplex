@@ -726,8 +726,6 @@ export interface components {
         AlertHistory: {
             /** Active */
             active: components["schemas"]["AlertStateView"][];
-            /** Enabled */
-            enabled: boolean;
             /** Events */
             events: components["schemas"]["AlertEventView"][];
         };
