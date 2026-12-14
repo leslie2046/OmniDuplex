@@ -2074,7 +2074,7 @@ export interface components {
              * Service
              * @enum {string}
              */
-            service: "asr" | "judge" | "llm" | "talker" | "code2wav";
+            service: "asr" | "judge" | "llm" | "talker" | "code2wav" | "release";
             /**
              * Started At
              * Format: date-time
@@ -2383,6 +2383,8 @@ export interface components {
              * @constant
              */
             confirm: true;
+            /** Expected Release Ref */
+            expected_release_ref?: string | null;
             /** Id */
             id: string;
             /**
@@ -2394,19 +2396,23 @@ export interface components {
              * Stage
              * @enum {string}
              */
-            stage: "asr" | "judge" | "llm" | "talker" | "code2wav";
+            stage: "asr" | "judge" | "llm" | "talker" | "code2wav" | "release";
         };
         /** RollingTarget */
         RollingTarget: {
             /** Monitors */
             monitors: string[];
+            /** Release Image */
+            release_image?: string | null;
+            /** Release Ref */
+            release_ref?: string | null;
             /**
              * Service
              * @enum {string}
              */
             service: "cascade-local" | "aura";
             /** Stages */
-            stages: ("asr" | "judge" | "llm" | "talker" | "code2wav")[];
+            stages: ("asr" | "judge" | "llm" | "talker" | "code2wav" | "release")[];
         };
         /** RollingView */
         RollingView: {
@@ -2434,6 +2440,8 @@ export interface components {
             operation_id: string | null;
             /** Probe Id */
             probe_id: string | null;
+            /** Release Ref */
+            release_ref?: string | null;
             /**
              * Service
              * @enum {string}
@@ -2443,7 +2451,7 @@ export interface components {
              * Stage
              * @enum {string}
              */
-            stage: "asr" | "judge" | "llm" | "talker" | "code2wav";
+            stage: "asr" | "judge" | "llm" | "talker" | "code2wav" | "release";
             /**
              * State
              * @enum {string}
