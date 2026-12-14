@@ -47,6 +47,7 @@ class Stage(StrictModel):
 class GPU(StrictModel):
     index: int = Field(ge=0, le=255)
     name: str = Field(min_length=1, max_length=120)
+    device_ref: str | None = Field(default=None, pattern=r'^[0-9a-f]{64}$')
     memory_total_mib: int | None = Field(ge=1, le=16777216)
     memory_used_mib: int | None = Field(ge=0, le=16777216)
     utilization_percent: int | None = Field(ge=0, le=100)
@@ -79,7 +80,9 @@ class Snapshot(StrictModel):
         replicas = [r.id for s in self.stages for r in s.replicas]
         if len(replicas) > 64 or len(set(replicas)) != len(replicas):
             raise ValueError("Invalid replica inventory")
-        if len({g.index for g in self.gpus}) != len(self.gpus) or (self.gpu_status != "ok" and self.gpus):
+        refs = [g.device_ref for g in self.gpus if g.device_ref is not None]
+        if (len({g.index for g in self.gpus}) != len(self.gpus) or len(set(refs)) != len(refs)
+                or (self.gpu_status != "ok" and self.gpus)):
             raise ValueError("Invalid GPU inventory")
         return self
 

@@ -9,6 +9,7 @@ import csv
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+import hashlib
 import math
 from pathlib import Path
 import re
@@ -30,7 +31,7 @@ INSPECT = ('{"id":{{json .Id}},"project":{{json (index .Config.Labels "com.docke
            '"profile":{{json (index .Config.Labels "io.omniduplex.stage-profile")}},'
            '"state":{{json .State.Status}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}null{{end}},'
            '"restarts":{{json .RestartCount}},"started_at":{{json .State.StartedAt}}}')
-GPU_QUERY = "index,name,memory.total,memory.used,utilization.gpu,temperature.gpu,power.draw"
+GPU_QUERY = "index,uuid,name,memory.total,memory.used,utilization.gpu,temperature.gpu,power.draw"
 
 
 def run(args):
@@ -89,17 +90,21 @@ def sample_gpus(runner=run):
         raw = runner(["nvidia-smi", "--query-gpu=" + GPU_QUERY, "--format=csv,noheader,nounits"])
         rows = []
         for fields in csv.reader(raw.splitlines(), skipinitialspace=True):
-            if len(fields) != 7:
+            if len(fields) != 8:
                 raise ValueError("Invalid GPU row")
-            index, name, total, used, util, temp, power = fields
+            index, uuid, name, total, used, util, temp, power = fields
+            uuid = uuid.strip().lower()
+            device_ref = (hashlib.sha256(('omniduplex-gpu-v1:' + uuid).encode()).hexdigest()
+                          if re.fullmatch(r'gpu-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', uuid) else None)
             index = number(index, 0, 255)
             if index is None or not name.strip().isprintable() or not 1 <= len(name.strip()) <= 120:
                 raise ValueError("Invalid GPU identity")
-            rows.append({"index":index, "name":name.strip(),
+            rows.append({"index":index, "name":name.strip(), "device_ref":device_ref,
                 "memory_total_mib":number(total, 1, 16777216), "memory_used_mib":number(used, 0, 16777216),
                 "utilization_percent":number(util, 0, 100), "temperature_c":number(temp, -40, 200),
                 "power_w":number(power, 0, 10000, integer=False)})
-        if len(rows) > 64 or len({row["index"] for row in rows}) != len(rows):
+        refs = [row["device_ref"] for row in rows if row["device_ref"] is not None]
+        if len(rows) > 64 or len({row["index"] for row in rows}) != len(rows) or len(set(refs)) != len(refs):
             raise ValueError("Invalid GPU inventory")
         return "ok", sorted(rows, key=lambda row:row["index"])
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, OverflowError):
