@@ -274,3 +274,54 @@ def test_capacity_rejects_browser_without_consuming_ticket(setup, gateway):
         verify_stream(second,model)
         assert client.post("/auth/logout").is_success
         assert_closed(second)
+
+
+@pytest.mark.parametrize("gateway", ["cascade-local","aura"], indirect=True)
+def test_maintenance_drains_without_disconnecting_and_blocks_new_admission(setup,gateway):
+    proxy,model=gateway
+    admin=signin(setup,"owner")
+    member=signin(setup,"member")
+    app=admin.post("/api/me/apps",json={"name":"maintenance","model":model}).json()
+    key=admin.post("/api/me/apps/"+app["id"]+"/keys",json={"name":"sdk"}).json()
+    sdk={"authorization":"Bearer "+key["secret"]}
+    assert admin.post("/v1/realtime/tickets",json={"app_id":app["id"]}).status_code==204
+    browser={"origin":setup.origin,"cookie":"; ".join(f"{k}={v}" for k,v in admin.cookies.items())}
+    root="/api/admin/inference/maintenance"
+    target=root+"/"+model
+    def state():
+        return next(row for row in admin.get(root).json() if row["service"]==model)
+    assert state()["state"]=="accepting"
+    assert member.get(root).status_code==403
+    assert member.patch(target,json={"paused":True,"version":0,"confirm":True}).status_code==403
+    assert admin.patch(target,json={"paused":True,"version":0,"confirm":True},
+        headers={"x-csrf-token":"wrong"}).status_code==403
+    with proxy.websocket_connect("/v1/realtime",headers=sdk.copy()) as ws:
+        verify_stream(ws,model)
+        response=admin.patch(target,json={"paused":True,"version":0,"confirm":True})
+        assert response.status_code==200,response.text
+        assert response.json()["state"]=="draining"
+        assert response.json()["active_sessions"]==1
+        assert admin.patch(target,json={"paused":False,"version":0,"confirm":True}).status_code==409
+        for headers in (sdk,browser):
+            with proxy.websocket_connect("/v1/realtime",headers=headers.copy()) as blocked:
+                assert blocked.receive_json()["error"]["code"]=="service_maintenance"
+                with pytest.raises(WebSocketDisconnect) as closed:
+                    blocked.receive_text()
+                assert closed.value.code==1013
+        assert admin.post("/v1/realtime/tickets",json={"app_id":app["id"]}).status_code==503
+        # Existing connection continues to work while new admission is closed.
+        ws.send_json({"type":"response.create"})
+        assert ws.receive_json()["type"]=="response.create"
+    # Closing the WebSocket must release its gateway lease.
+    import time
+    for _ in range(100):
+        if state()["state"]=="gateway_drained":
+            break
+        time.sleep(.02)
+    assert state()["state"]=="gateway_drained"
+    assert admin.patch(target,json={"paused":False,"version":1,"confirm":True}).json()["state"]=="accepting"
+    # The denied pre-existing ticket was not consumed by a rejected admission.
+    with proxy.websocket_connect("/v1/realtime",headers=browser.copy()) as ws:
+        verify_stream(ws,model)
+    assert admin.get("/api/admin/audit",params={"action":"inference.maintenance.pause"}).json()["total"]==1
+    assert admin.get("/api/admin/audit",params={"action":"inference.maintenance.resume"}).json()["total"]==1
