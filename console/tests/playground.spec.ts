@@ -6,6 +6,7 @@ const app={id:'app_demo',name:'语音测试',enabled:true,model:'cascade-local',
 test.beforeEach(async({page})=>{
   await page.route('**/api/me',route=>route.fulfill({json:{csrf:'test',user:{id:'user',name:'演示',role:'user',status:'active'}}}))
   await page.route('**/api/me/apps',route=>route.fulfill({json:[app,{...app,id:'other',enabled:false}]}))
+  await page.route('**/api/me/apps/*/defaults',route=>route.fulfill({json:{version:1,model:route.request().url().includes('aura-demo')?'aura':'cascade-local',defaults:{allow_override:true}}}))
 })
 
 test('应用直达、音频收发、转写、挂断与重新签票',async({page})=>{
