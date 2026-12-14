@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Empty, Icon, Input, Select, Spin } from './ui'
+import { Alert, Button, Empty, Icon, Input, Select, Spin, Notice } from './ui'
 import { request, type Session } from './client'
 import type { components } from './api'
 import { Call, type Line } from './call'
@@ -16,10 +16,9 @@ export default function Playground({session,appId}:{session:Session,appId?:strin
   const apps=list.data?.filter((a):a is RealtimeApp=>a.enabled&&isRealtimeModel(a.model))??[]
   const current=appId?apps.find(a=>a.id===appId):apps[0]
   return <>
-    <div className="title"><h1>Playground</h1><Button href="#apps">管理应用</Button></div>
     {list.isPending?<Spin/>:list.error?<Alert type="error" message="无法读取应用"
       action={<Button onClick={()=>list.refetch()}>重试</Button>}/>:
-      !apps.length?<section className="panel"><Empty description="请先创建或启用一个本地级联或 AURA 2 应用。"/></section>:
+      !apps.length?<><h1>Playground</h1><section className="panel appOnboarding"><div><h2>开始第一次通话</h2><p>请先创建或启用一个本地级联或 AURA 2 应用。</p><Button type="primary" icon={<Icon name="Plus"/>} href="#apps">管理应用</Button></div><div className="appOnboardingWave" aria-hidden="true" dangerouslySetInnerHTML={{__html:wave}}/></section></>:
       <Studio key={current?current.id+':'+current.model:appId} apps={apps} app={current} csrf={session.csrf}/>}
   </>
 }
@@ -36,6 +35,13 @@ function Studio({apps,app,csrf}:{apps:RealtimeApp[],app?:RealtimeApp,csrf:string
   const [lines,setLines]=useState<Line[]>([])
   const [instructions,setInstructions]=useState('')
   const [config,setConfig]=useState(true)
+  const [view,setView]=useState<'transcript'|'tools'|'events'|'performance'>('transcript')
+  const [events,setEvents]=useState<{at:string;direction:string;type:string}[]>([])
+  const [connectMs,setConnectMs]=useState<number>()
+  const [started,setStarted]=useState(false)
+  const tabs=[['transcript','实时转写'],['tools','工具记录'],['events','Realtime 事件'],['performance','性能']] as const
+  const logRef=useRef<HTMLDivElement>(null)
+  useEffect(()=>{if(logRef.current)logRef.current.scrollTop=logRef.current.scrollHeight},[lines,view])
   const busy=phase==='连接中'||phase==='通话中'
   useEffect(()=>{
     const leave=()=>active.current?.stop()
@@ -62,9 +68,15 @@ function Studio({apps,app,csrf}:{apps:RealtimeApp[],app?:RealtimeApp,csrf:string
     setSeconds(0)
     setMuted(false)
     setLines([])
+    setEvents([])
+    setView('transcript')
+    setConnectMs(undefined)
+    setStarted(true)
+    const connectionStart=performance.now()
     const call=new Call({
       waiting:setWaiting,
-      connected:()=>setPhase('通话中'),
+      connected:()=>{setConnectMs(Math.round(performance.now()-connectionStart));setPhase('通话中')},
+      event:(direction,type)=>setEvents(previous=>[...previous.slice(-199),{at:new Date().toLocaleTimeString('zh-CN',{hour12:false}),direction,type}]),
       ended:message=>{
         active.current=null
         setPhase('已结束')
@@ -84,19 +96,19 @@ function Studio({apps,app,csrf}:{apps:RealtimeApp[],app?:RealtimeApp,csrf:string
     void call.start(app.id,app.model,csrf,instructions)
   }
 
-  return <div className={config?'studio expanded':'studio'}>
+  return <><div className="title"><h1>Playground</h1><Button icon={<Icon name="SlidersHorizontal" size={16}/>} aria-expanded={config} aria-controls={config?'labControls':undefined} onClick={()=>setConfig(!config)}>{config?'收起配置':'展开配置'}</Button></div><div className={config?'studio expanded':'studio'}>
     <div className="studioMain">
       <section className="panel">
         <div className="title">
-          <Select aria-label="调试应用" disabled={busy} value={app?.id} placeholder="选择应用"
+          <div className="identity labPicker"><i><Icon name="Blocks" size={24}/></i><Select aria-label="调试应用" disabled={busy} value={app?.id} placeholder="选择应用"
             options={apps.map(a=>({value:a.id,label:a.name}))}
-            onChange={id=>{location.hash='#playground/'+id}}/>
-          <span className={'state '+(phase==='通话中'?'active':'')}>{textOnly&&phase==='通话中'?'已连接':phase}</span>
+            onChange={id=>{location.hash='#playground/'+id}}/></div>
+          <span className={'state '+(phase==='通话中'?'active':'')}>{textOnly&&phase==='通话中'?'已连接':muted&&phase==='通话中'?'已静音':phase}</span>
         </div>
         {!app&&<Alert type="warning" message="应用不可用或无权访问，请重新选择。"/>}
         {error&&<Alert type="error" message={error}/>}
-        <div className="callClock">{[Math.floor(seconds/60),seconds%60].map(v=>String(v).padStart(2,'0')).join(':')}</div>
-        {(!textOnly||!busy)&&<div className="callWave" aria-hidden="true" dangerouslySetInnerHTML={{__html:wave}}/>}
+        <div className="callRoom"><small>{app?appModes[app.model]+'　·　'+app.model:'请选择调试应用'}</small><time className="callClock">{[Math.floor(seconds/60),seconds%60].map(v=>String(v).padStart(2,'0')).join(':')}</time>
+        {(!textOnly||!busy)&&<div className={'callWave '+(phase==='通话中'&&!muted?'live':'')} aria-hidden="true" dangerouslySetInnerHTML={{__html:wave}}/>}
         <div className="tools callControls">
           {!textOnly&&phase==='通话中'&&<Button shape="round" icon={<Icon name={muted?'MicOff':'Mic'} size={24}/>}
             onClick={()=>{active.current?.mute(!muted);setMuted(!muted)}}>{muted?'取消静音':'静音'}</Button>}
@@ -107,15 +119,14 @@ function Studio({apps,app,csrf}:{apps:RealtimeApp[],app?:RealtimeApp,csrf:string
             <Button type={textOnly?'primary':'default'} shape="round" disabled={!app} icon={<Icon name="Send"/>}
               onClick={()=>start(true)}>{textOnly?'重新连接文本对话':'文本对话'}</Button>
           </>}
-          <Button type="text" aria-expanded={config} onClick={()=>setConfig(!config)}>{config?'收起配置':'展开配置'}</Button>
-        </div>
-        <small>仅语音通话需要麦克风权限。重新连接或切换应用会清空当前对话。</small>
+        </div></div>
+        <small className="labNote">使用短期票据连接真实推理服务。仅语音通话需要麦克风权限；重新连接会清空记录。</small>
       </section>
-      <section className="panel">
-        <h2>{textOnly?'文本对话':'实时转写'}</h2>
-        {!lines.length?<p>{textOnly?'发送消息后，助手的回复会显示在这里。':'通话中的对话会显示在这里。'}</p>:<div role="log" className="transcript">
-          {lines.map(line=><div key={line.id}><small>{line.speaker}</small>{line.text}</div>)}
-        </div>}
+      <section className="panel studioTranscript">
+        <nav className="labTabs" aria-label="调试记录">{tabs.map(([key,label])=><button key={key} type="button" aria-pressed={view===key} onClick={()=>setView(key)}>{label}</button>)}</nav>
+        {view==='transcript'?(!lines.length?<Empty description="开始通话后，用户和助手的消息会显示在这里。"/>:<div ref={logRef} role="log" className="transcript">
+          {lines.map(line=><div key={line.id} data-speaker={line.speaker==='我'?'user':'assistant'}><small>{line.speaker}</small>{line.text}</div>)}
+        </div>):view==='tools'?<Empty description="工具调用记录尚未接入。"/>:view==='events'?(!events.length?<Empty description="暂无连接事件"/>:<><pre className="snippet eventLog" tabIndex={0} aria-label="Realtime 事件记录">{events.map(e=>e.at+'  '+e.direction+'  '+e.type).join('\n')}</pre><small>仅保留最近 200 条非增量事件的时间、方向和类型，不记录消息正文、音频或凭证。</small></>):!started?<Empty description="开始连接后显示本次调试的实际统计。"/>:<><div className="labMetrics"><div><small>连接耗时</small><b>{connectMs===undefined?'—':connectMs+' ms'}</b></div><div><small>通话时长</small><b>{seconds} s</b></div><div><small>转写记录</small><b>{lines.length}</b></div></div><Notice>连接耗时为浏览器启动连接至会话确认的总时间，包含语音模式的麦克风初始化。TTFT、TTFA 和逐轮 Stage 耗时尚未接入。</Notice></>}
         {textOnly&&phase==='通话中'&&<form className="composer" onSubmit={event=>{
           event.preventDefault()
           if(active.current?.sendText(draft)) setDraft('')
@@ -127,12 +138,12 @@ function Studio({apps,app,csrf}:{apps:RealtimeApp[],app?:RealtimeApp,csrf:string
         </form>}
       </section>
     </div>
-    {config&&<section className="panel appForm">
+    {config&&<div className="labConfig" id="labControls"><section className="panel appForm">
       <h2>会话参数</h2>
-      {app&&<p>{appModes[app.model]} · {app.model}</p>}
+      <dl><dt>Temperature</dt><dd>服务默认</dd><dt>最大输出</dt><dd>服务默认</dd><dt>音色</dt><dd>服务默认</dd></dl>
       <label>系统提示词<Input.TextArea rows={5} maxLength={2000} disabled={busy} value={instructions}
         onChange={e=>setInstructions(e.target.value)} placeholder="可选，例如请用中文简短回答"/></label>
       <small>仅在本页发起的会话中生效，不更改应用默认配置。</small>
-    </section>}
-  </div>
+    </section><section className="panel"><div className="title"><h2>会话工具</h2>{app&&<Button type="link" href={'#apps/'+app.id+'/tools'}>授权</Button>}</div><Notice>应用级 MCP 授权和客户端 Function 尚未接入此调试界面。</Notice></section>{app&&<Button href={'#apps/'+app.id} icon={<Icon name="ArrowUpRight"/>}>查看应用配置</Button>}</div>}
+  </div></>
 }

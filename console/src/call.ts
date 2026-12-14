@@ -8,6 +8,7 @@ type Events = {
   connected:()=>void
   ended:(error?:string)=>void
   transcript:(line:Line,append:boolean)=>void
+  event?:(direction:'发送'|'接收',type:string)=>void
 }
 
 const settings = {
@@ -131,13 +132,17 @@ export class Call {
     this.events.ended(error)
   }
 
-  private send(event:object) {
-    if(this.socket?.readyState===WebSocket.OPEN) this.socket.send(JSON.stringify(event))
+  private send(event:{type:string;[key:string]:unknown}) {
+    if(this.socket?.readyState===WebSocket.OPEN) {
+      this.socket.send(JSON.stringify(event))
+      if(event.type!=='input_audio_buffer.append') this.events.event?.('发送',event.type)
+    }
   }
 
   private receive(e:{type:string,response_id?:string,response?:{id:string,status:string},item_id?:string,
     input_item_id?:string,delta?:string,text?:string,transcript?:string,audio?:string,sample_rate_hz?:number}) {
     const type=e.type
+    if(typeof type==='string'&&!/\.delta$/.test(type)) this.events.event?.('接收',type)
     const id=e.response_id||e.response?.id||''
     if(type==='error'||(type==='response.done'&&e.response?.status==='failed'))
       return this.stop('实时服务处理失败，请重试。')
