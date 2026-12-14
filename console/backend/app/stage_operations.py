@@ -15,6 +15,7 @@ from .gpu_history import digest
 from .inference_runtime import probe, PROFILES
 from .models import Audit, StageOperation, User
 from .probe_guard import probe_running
+from .rolling_guard import require_no_rolling
 from .gateway_routing import healthy_peer
 from .service_maintenance import (paused, lease_count, unresolved_operations, maintenance_ready,
                                   maintenance_started, operation_target_ref, target_matches)
@@ -141,6 +142,71 @@ def apply(db,row,result):
     return view(row)
 
 
+async def submit_stage(cfg,db,actor,value,*,rolling=False,observed=None):
+    issuer=digest(actor.issuer)
+    try:
+        started=datetime.fromisoformat(value.started_at.replace("Z","+00:00"))
+        if started.utcoffset() is None:
+            raise ValueError()
+    except ValueError:
+        raise HTTPException(422,"invalid_generation") from None
+    old=db.get(StageOperation,(issuer,value.id))
+    if old:
+        if (old.actor_id,old.monitor_id,old.service,old.replica,old.started_at)!=(actor.id,value.monitor_id,value.service,value.replica,started):
+            raise HTTPException(409,"idempotency_conflict")
+        return view(old)
+    if not rolling:
+        require_no_rolling(db,cfg)
+    connection=cfg.stage_controls.get(value.monitor_id)
+    monitor=cfg.inference_monitors.get(value.monitor_id)
+    if not connection or not monitor or value.service not in PROFILES[monitor.profile]:
+        raise HTTPException(409,"control_not_configured")
+    # Same transaction lock as admission and maintenance changes. Check
+    # before sending any command; the paused gate remains closed while
+    # a durable operation is unresolved.
+    if not maintenance_started(db,cfg,monitor):
+        raise HTTPException(409,"maintenance_required")
+    if not maintenance_ready(db,cfg,monitor):
+        raise HTTPException(409,"maintenance_draining")
+    if probe_running(db,cfg):
+        raise HTTPException(409,"probe_in_progress")
+    if (monitor.service in cfg.gateway_route_pools and not paused(db,cfg,monitor.service)
+            and not healthy_peer(db,cfg,monitor.service,monitor.gateway_upstream)):
+        raise HTTPException(409,"rolling_peer_required")
+    if unresolved_operations(db,cfg,monitor.service):
+        raise HTTPException(409,"maintenance_operation_unresolved")
+    # Admin mutations are serialized by current() until the intent commits.
+    # Unknown outcomes are deliberately not replayed; the Agent also
+    # serializes execution and checks the target generation.
+    pending=db.scalar(select(StageOperation.id).where(StageOperation.issuer_ref==issuer,
+        StageOperation.monitor_id==value.monitor_id,
+        StageOperation.state.in_(("submitting","running"))).limit(1))
+    if pending:
+        raise HTTPException(409,"operation_in_progress")
+    # Fresh inventory, never trust the browser's claimed container generation.
+    if observed is None:
+        async with httpx.AsyncClient(timeout=2,follow_redirects=False,trust_env=False) as client:
+            observed=await probe(value.monitor_id,monitor,client)
+    snap=observed.snapshot
+    stage=next((s for s in snap.stages if s.service==value.service),None) if snap else None
+    if (observed.status!="ok" or not stage or len(stage.replicas)!=1
+            or stage.replicas[0].id!=value.replica or stage.replicas[0].started_at!=started
+            or stage.replicas[0].state!="running"):
+        raise HTTPException(409,"stale_target")
+    # current() holds the access advisory lock until this commit.
+    row=StageOperation(issuer_ref=issuer,id=value.id,actor_id=actor.id,monitor_id=value.monitor_id,
+        target_ref=target_ref(cfg,value.monitor_id),service=value.service,replica=value.replica,
+        started_at=started,state="submitting",code=None,created_at=now(),updated_at=now())
+    db.add(row)
+    db.add(Audit(actor_id=actor.id,user_id=actor.id,action="inference.stage_restart.request",
+        after=json.dumps({"id":value.id,"monitor_id":value.monitor_id,"service":value.service,"replica":value.replica}),
+        request_id=secrets.token_hex(16)))
+    db.commit()
+    result=await remote(connection,"POST","/restart",value.model_dump(exclude={"monitor_id"}))
+    return apply(db,row,result)
+
+
+
 def stage_router(cfg,database,admin):
     api=APIRouter()
 
@@ -156,68 +222,12 @@ def stage_router(cfg,database,admin):
 
     @api.post(ROOT,status_code=202)
     async def submit(value: RestartRequest,actor: User=Depends(admin),db: Session=Depends(database)) -> OperationView:
-        issuer=digest(actor.issuer)
-        try:
-            started=datetime.fromisoformat(value.started_at.replace("Z","+00:00"))
-            if started.utcoffset() is None:
-                raise ValueError()
-        except ValueError:
-            raise HTTPException(422,"invalid_generation") from None
-        old=db.get(StageOperation,(issuer,value.id))
-        if old:
-            if (old.actor_id,old.monitor_id,old.service,old.replica,old.started_at)!=(actor.id,value.monitor_id,value.service,value.replica,started):
-                raise HTTPException(409,"idempotency_conflict")
-            return view(old)
-        connection=cfg.stage_controls.get(value.monitor_id)
-        monitor=cfg.inference_monitors.get(value.monitor_id)
-        if not connection or not monitor or value.service not in PROFILES[monitor.profile]:
-            raise HTTPException(409,"control_not_configured")
-        # Same transaction lock as admission and maintenance changes. Check
-        # before sending any command; the paused gate remains closed while
-        # a durable operation is unresolved.
-        if not maintenance_started(db,cfg,monitor):
-            raise HTTPException(409,"maintenance_required")
-        if not maintenance_ready(db,cfg,monitor):
-            raise HTTPException(409,"maintenance_draining")
-        if probe_running(db,cfg):
-            raise HTTPException(409,"probe_in_progress")
-        if (monitor.service in cfg.gateway_route_pools and not paused(db,cfg,monitor.service)
-                and not healthy_peer(db,cfg,monitor.service,monitor.gateway_upstream)):
-            raise HTTPException(409,"rolling_peer_required")
-        if unresolved_operations(db,cfg,monitor.service):
-            raise HTTPException(409,"maintenance_operation_unresolved")
-        # Admin mutations are serialized by current() until the intent commits.
-        # Unknown outcomes are deliberately not replayed; the Agent also
-        # serializes execution and checks the target generation.
-        pending=db.scalar(select(StageOperation.id).where(StageOperation.issuer_ref==issuer,
-            StageOperation.monitor_id==value.monitor_id,
-            StageOperation.state.in_(("submitting","running"))).limit(1))
-        if pending:
-            raise HTTPException(409,"operation_in_progress")
-        # Fresh inventory, never trust the browser's claimed container generation.
-        async with httpx.AsyncClient(timeout=2,follow_redirects=False,trust_env=False) as client:
-            observed=await probe(value.monitor_id,monitor,client)
-        snap=observed.snapshot
-        stage=next((s for s in snap.stages if s.service==value.service),None) if snap else None
-        if (observed.status!="ok" or not stage or len(stage.replicas)!=1
-                or stage.replicas[0].id!=value.replica or stage.replicas[0].started_at!=started
-                or stage.replicas[0].state!="running"):
-            raise HTTPException(409,"stale_target")
-        # current() holds the access advisory lock until this commit.
-        row=StageOperation(issuer_ref=issuer,id=value.id,actor_id=actor.id,monitor_id=value.monitor_id,
-            target_ref=target_ref(cfg,value.monitor_id),service=value.service,replica=value.replica,
-            started_at=started,state="submitting",code=None,created_at=now(),updated_at=now())
-        db.add(row)
-        db.add(Audit(actor_id=actor.id,user_id=actor.id,action="inference.stage_restart.request",
-            after=json.dumps({"id":value.id,"monitor_id":value.monitor_id,"service":value.service,"replica":value.replica}),
-            request_id=secrets.token_hex(16)))
-        db.commit()
-        result=await remote(connection,"POST","/restart",value.model_dump(exclude={"monitor_id"}))
-        return apply(db,row,result)
+        return await submit_stage(cfg,db,actor,value)
 
     @api.post(ROOT+"/{operation_id}/resolve")
     def resolve_operation(operation_id: str,value: RecoveryRequest,actor: User=Depends(admin),
                           db: Session=Depends(database)) -> OperationView:
+        require_no_rolling(db,cfg)
         # Emergency manual recovery is explicitly not proof of model readiness.
         # Require the operator to establish that the Agent cannot still execute
         # the command, and to inspect the host outside this API.

@@ -26,6 +26,7 @@ from .access import digest
 from .gateway_routing import database_now
 from .models import Audit,NativeProbe,User
 from .probe_guard import probe_running,probe_identity
+from .rolling_guard import require_no_rolling
 from .protocol import NATIVE_MODELS
 from .service_maintenance import maintenance_ready,unresolved_operations
 
@@ -171,6 +172,63 @@ async def generate(endpoint,model,mode):
         return result("invalid_event")
 
 
+async def run_probe(cfg,db,actor,monitor_id,value,*,rolling=False):
+    monitor=cfg.inference_monitors.get(monitor_id)
+    if not monitor or not supported(monitor):
+        raise HTTPException(404,"probe_unconfigured")
+    key=(digest(cfg.oidc_issuer),monitor_id)
+    target=identity(monitor_id,monitor)
+    stamp=database_now(db)
+    row=db.get(NativeProbe,key)
+    if row and row.id==value.id:
+        if (row.actor_id,row.target_ref,row.mode)!=(actor.id,target,value.mode):
+            raise HTTPException(409,"idempotency_conflict")
+        return view(row,stamp)
+    if not rolling:
+        require_no_rolling(db,cfg)
+    if not maintenance_ready(db,cfg,monitor):
+        raise HTTPException(409,"maintenance_draining")
+    if unresolved_operations(db,cfg,monitor.service):
+        raise HTTPException(409,"maintenance_operation_unresolved")
+    if probe_running(db,cfg):
+        raise HTTPException(409,"probe_in_progress")
+    if row and stamp<row.started_at+timedelta(seconds=COOLDOWN_SECONDS):
+        raise HTTPException(409,"probe_cooldown")
+    if row is None:
+        row=NativeProbe(issuer_ref=key[0],monitor_id=monitor_id)
+        db.add(row)
+    row.id=value.id
+    row.target_ref=target
+    row.actor_id=actor.id
+    row.mode=value.mode
+    row.state="running"
+    row.code=None
+    row.started_at=stamp
+    row.deadline=stamp+timedelta(seconds=GUARD_SECONDS)
+    row.finished_at=row.ttft_ms=row.ttfa_ms=row.total_ms=None
+    db.add(Audit(actor_id=actor.id,user_id=actor.id,action="inference.probe.request",
+        after=json.dumps(dict(id=value.id,monitor_id=monitor_id,mode=value.mode)),request_id=secrets.token_hex(16)))
+    # Commit the guard before contacting Native, release the global access lock.
+    db.commit()
+    outcome=await generate(monitor.gateway_upstream,NATIVE_MODELS[monitor.service],value.mode)
+    row=db.scalar(select(NativeProbe).where(NativeProbe.issuer_ref==key[0],
+        NativeProbe.monitor_id==monitor_id).with_for_update().execution_options(populate_existing=True))
+    stamp=database_now(db)
+    if row.id==value.id and row.state=="running" and stamp<row.deadline:
+        row.state="passed" if outcome.code=="ok" else "failed"
+        row.code=outcome.code
+        row.finished_at=stamp
+        row.ttft_ms=outcome.ttft_ms
+        row.ttfa_ms=outcome.ttfa_ms
+        row.total_ms=outcome.total_ms
+        db.add(Audit(actor_id=actor.id,user_id=actor.id,action="inference.probe.observe",
+            after=json.dumps(dict(id=value.id,monitor_id=monitor_id,state=row.state,code=row.code)),
+            request_id=secrets.token_hex(16)))
+        db.commit()
+    return view(row,stamp)
+
+
+
 def native_probe_router(cfg,database,admin):
     api=APIRouter()
 
@@ -185,56 +243,6 @@ def native_probe_router(cfg,database,admin):
     @api.post(ROOT+"/{monitor_id}")
     async def run(monitor_id:str,value:ProbeRequest,actor:User=Depends(admin),
                   db:Session=Depends(database))->ProbeView:
-        monitor=cfg.inference_monitors.get(monitor_id)
-        if not monitor or not supported(monitor):
-            raise HTTPException(404,"probe_unconfigured")
-        key=(digest(cfg.oidc_issuer),monitor_id)
-        target=identity(monitor_id,monitor)
-        stamp=database_now(db)
-        row=db.get(NativeProbe,key)
-        if row and row.id==value.id:
-            if (row.actor_id,row.target_ref,row.mode)!=(actor.id,target,value.mode):
-                raise HTTPException(409,"idempotency_conflict")
-            return view(row,stamp)
-        if not maintenance_ready(db,cfg,monitor):
-            raise HTTPException(409,"maintenance_draining")
-        if unresolved_operations(db,cfg,monitor.service):
-            raise HTTPException(409,"maintenance_operation_unresolved")
-        if probe_running(db,cfg):
-            raise HTTPException(409,"probe_in_progress")
-        if row and stamp<row.started_at+timedelta(seconds=COOLDOWN_SECONDS):
-            raise HTTPException(409,"probe_cooldown")
-        if row is None:
-            row=NativeProbe(issuer_ref=key[0],monitor_id=monitor_id)
-            db.add(row)
-        row.id=value.id
-        row.target_ref=target
-        row.actor_id=actor.id
-        row.mode=value.mode
-        row.state="running"
-        row.code=None
-        row.started_at=stamp
-        row.deadline=stamp+timedelta(seconds=GUARD_SECONDS)
-        row.finished_at=row.ttft_ms=row.ttfa_ms=row.total_ms=None
-        db.add(Audit(actor_id=actor.id,user_id=actor.id,action="inference.probe.request",
-            after=json.dumps(dict(id=value.id,monitor_id=monitor_id,mode=value.mode)),request_id=secrets.token_hex(16)))
-        # Commit the guard before contacting Native, release the global access lock.
-        db.commit()
-        outcome=await generate(monitor.gateway_upstream,NATIVE_MODELS[monitor.service],value.mode)
-        row=db.scalar(select(NativeProbe).where(NativeProbe.issuer_ref==key[0],
-            NativeProbe.monitor_id==monitor_id).with_for_update().execution_options(populate_existing=True))
-        stamp=database_now(db)
-        if row.id==value.id and row.state=="running" and stamp<row.deadline:
-            row.state="passed" if outcome.code=="ok" else "failed"
-            row.code=outcome.code
-            row.finished_at=stamp
-            row.ttft_ms=outcome.ttft_ms
-            row.ttfa_ms=outcome.ttfa_ms
-            row.total_ms=outcome.total_ms
-            db.add(Audit(actor_id=actor.id,user_id=actor.id,action="inference.probe.observe",
-                after=json.dumps(dict(id=value.id,monitor_id=monitor_id,state=row.state,code=row.code)),
-                request_id=secrets.token_hex(16)))
-            db.commit()
-        return view(row,stamp)
+        return await run_probe(cfg,db,actor,monitor_id,value)
 
     return api

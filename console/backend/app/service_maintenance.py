@@ -20,6 +20,7 @@ from .protocol import NATIVE_MODELS
 from .route_identity import route_ref, monitor_leases, unknown_leases, route_paused, monitor_drained
 from .gateway_routing import health_status,healthy_after
 from .probe_guard import probe_running,generation_passed_after
+from .rolling_guard import require_no_rolling
 
 ROOT = "/api/admin/inference/maintenance"
 Service = Literal["cascade-local","cascade-api","aura"]
@@ -138,6 +139,7 @@ def maintenance_router(cfg,database,admin):
     @api.patch(ROOT+"/{service}")
     def change(service: Service,value: MaintenanceEdit,actor: User=Depends(admin),
                db: Session=Depends(database)) -> MaintenanceView:
+        require_no_rolling(db,cfg)
         # current() holds lock_access for authenticated mutations.
         key=(digest(cfg.oidc_issuer),service)
         row=db.get(ServiceMaintenance,key)
@@ -173,6 +175,7 @@ def maintenance_router(cfg,database,admin):
     @api.patch(ROOT+"/instances/{monitor_id}")
     def change_instance(monitor_id: str,value: MaintenanceEdit,actor: User=Depends(admin),
                         db: Session=Depends(database)) -> InstanceMaintenanceView:
+        require_no_rolling(db,cfg)
         monitor=cfg.inference_monitors.get(monitor_id)
         if not monitor or monitor.gateway_upstream is None:
             raise HTTPException(404,"instance_route_unconfigured")

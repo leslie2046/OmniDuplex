@@ -381,3 +381,24 @@ class NativeProbe(Base):
     ttft_ms: Mapped[int | None]
     ttfa_ms: Mapped[int | None]
     total_ms: Mapped[int | None]
+
+
+class RollingJob(Base):
+    __tablename__ = "rolling_jobs"
+    __table_args__ = (Index("ix_rolling_jobs_issuer_time","issuer_ref","created_at"),)
+    issuer_ref: Mapped[str] = mapped_column(String(64),primary_key=True)
+    id: Mapped[str] = mapped_column(String(32),primary_key=True)
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    service: Mapped[str] = mapped_column(String(32))
+    stage: Mapped[str] = mapped_column(String(16))
+    plan: Mapped[list] = mapped_column(JSONB)
+    cursor: Mapped[int]
+    state: Mapped[str] = mapped_column(String(16))
+    code: Mapped[str | None] = mapped_column(String(64))
+    stop_requested: Mapped[bool]
+    gate_version: Mapped[int | None]
+    operation_id: Mapped[str | None] = mapped_column(String(32))
+    probe_id: Mapped[str | None] = mapped_column(String(32))
+    created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]
+    deadline: Mapped[datetime]
