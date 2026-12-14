@@ -6,7 +6,7 @@
 .perfResponse dd { margin:0;overflow-wrap:anywhere }
 .perfWaterfall { margin:0;min-width:0 }
 .perfWaterfall svg { width:100%;display:block;color:var(--od-muted) }
-.perfWaterfall text { fill:currentColor;font-size:10px }
+.perfWaterfall text { fill:currentColor;font-size:var(--od-caption) }
 .perfGridLine { stroke:var(--od-line);fill:none }
 .perfComplete,.perfPartial { fill:var(--od-link);opacity:.7 }
 .perfPartial { opacity:.35 }

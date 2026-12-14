@@ -143,6 +143,10 @@ class Collector:
         row = self.active.get(rid)
         if not row:
             return
+        if row.input_id is None:
+            meta = obj(obj(response.get("metadata")).get("duplex_event"))
+            row.input_id = (identifier(event.get("input_item_id")) or identifier(meta.get("input_item_id"))
+                            or identifier(meta.get("realtime_item_id")))
         if t in TEXT_EVENTS and row.first_text is None:
             delta = event.get("delta")
             if isinstance(delta, str) and delta.strip():

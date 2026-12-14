@@ -116,3 +116,9 @@ OD_MCP_CONNECTIONS='{"internal":{"endpoint":"http://mcp:8080/mcp","authorization
 网关在认证时固定应用版本及默认值，在首次 session.update 注入缺省字段；allow_override=false 时仅锁定已设置字段，对后续热更新同样生效，未设置字段仍由客户端与 Runtime 决定。打断策略与已有 VAD interrupt_response 同步，文本模式 turn_detection=null 保持原样。Playground 读取配置供预览，空提示词继承服务端，不会将 UI 占位值覆盖应用默认值。原有固定连接地址、凭据与工具白名单限制不变；MCP 网关的独立自动续轮上限仍为 4，模型工具轮数配置不会放宽该限制。
 
 当前应用版本变更会关闭旧连接（包括保存默认值），不同于原型的仅影响新会话；本批保留原有鉴权版本机制以避免改变撤权行为。未修改实际模型热更新能力；需要验证真实 Cascade/AURA 的采样和音色。新增 API、模拟上游 WebSocket 和浏览器回归测试，CI 通过后再合并，实际视觉验收和 OpenAPI TypeScript 声明同步仍待完成。
+
+## 响应性能追踪（待验证）
+
+迁移 0009 新增 realtime_responses 表与历史会话的 model、ready_at、trace_enabled 字段。已有记录保留未知值。网关对原生 response.created / response.done 按响应 ID 关联，使用单调时钟，从明确关联的文字提交或 ASR 完成事件至首文本增量/有效 PCM 首包计算 TTFT/TTFA，另记收到轮次结束事件至首音频，不是客户端 E2E 或实际首播。仅明确关联的输入去重统计，不将 MCP 续轮等响应数当作用户轮次数。没有可靠关联、缺失或逆序的时间点返回 null；取消/断线响应标注状态，不纳入已完成响应首音均值。接收上游 metadata.vllm_omni.stage_metrics 的数值白名单，保留请求独立零点，未知 Stage 名称显示编号，禁止把服务端轴和客户端轴强行拼接。真实 Token 来自 response.usage 或已完成且唯一有效的原生 LLM Stage 计数，缺失不估算，累计不等于计费 Token。
+
+每连接有界异步队列（256 条，批次最多 32 条）写数据库，断线尝试最多 5 秒收尾；异常/过载可能丢失观测，日志仅记录丢失数量。采集不逐包写库，不保存音频、转写、提示词、工具参数、原始上游 ID 或凭据。GET /api/me/sessions/{session_id}/responses 分页返回响应性能，管理员仅当前 issuer、普通用户仅本人连接。网关新增 console.performance.response 事件供 Playground 实时展示已结束响应；SDK 应忽略未知扩展事件。仪表盘按连接开始日期/小时聚合，连接成功率仅基于已收到就绪事件或已结束的采集连接；Token 与 TTFA 展示样本数。历史数据不回填。当前未持久化 MCP 独立调用跨度、浏览器首播/播放确认耗时，未引入 OTEL 查询或跨主机时钟对齐；真实模型及长连接压力测试仍待验证。
