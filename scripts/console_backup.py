@@ -30,7 +30,9 @@ def lock(path):
 @contextmanager
 def archive(path):
     fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
-    with os.fdopen(fd,"rb") as stream:
+    # Subprocess stdin uses the underlying fd offset, not BufferedReader
+    # logical position. Avoid read-ahead across header checks and rewinds.
+    with os.fdopen(fd,"rb",buffering=0) as stream:
         info=os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_size<5:
             raise ValueError("Expected a nonempty regular PostgreSQL archive")
