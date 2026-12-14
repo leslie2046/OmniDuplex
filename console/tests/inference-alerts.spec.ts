@@ -28,7 +28,11 @@ test('当前异常检测区分严重、低样本和陈旧观测',async({page})=>
   })
   let engineStatus='running'
   await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{engine:{status:engineStatus,last_success:stamp,observations:5,checked_at:stamp,stale_after_seconds:180},active:[],events:[]}}))
+  await page.route('**/api/admin/inference/webhook-deliveries',r=>r.fulfill({json:{channels:[{name:'ops',services:[],critical_only:true}],deliveries:[{id:1,event_id:2,channel:'ops',status:'sent',attempts:1,created_at:stamp,next_attempt:stamp,finished_at:stamp,error_code:null}]}}))
   await page.goto('/#services')
+  const webhook=page.getByRole('region',{name:'Webhook 通知'})
+  await expect(webhook.getByText('仅严重告警')).toBeVisible()
+  await expect(webhook.getByText('已送达')).toBeVisible()
   const panel=page.getByRole('region',{name:'当前异常检测'})
   await expect(panel.getByText('5 条异常',{exact:true})).toBeVisible()
   await expect(panel.getByText('node-a · talker 无可路由副本',{exact:true})).toBeVisible()

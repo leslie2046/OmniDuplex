@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from .gpu_history import digest, monitor_ref
 from .inference import probe_health
 from .alert_policies import default_policy, load_policies
+from .alert_webhooks import enqueue
 from .inference_runtime import probe
 from .models import InferenceAlertState, InferenceAlertEvent, InferenceAlertHeartbeat, RealtimeSession, RealtimeResponse, User
 
@@ -87,6 +88,7 @@ def apply(db, issuer, observations, stamp, policies=None):
     """Distinct consecutive observations, serialized by caller."""
     states = {s.alert_key:s for s in db.scalars(select(InferenceAlertState).where(InferenceAlertState.issuer_ref==issuer))}
     seen = set()
+    events = []
     for o in observations:
         seen.add(o.key)
         row = states.get(o.key)
@@ -117,14 +119,17 @@ def apply(db, issuer, observations, stamp, policies=None):
         if row.streak>=policy.consecutive:
             row.active=o.bad
             row.streak=0
-            db.add(InferenceAlertEvent(issuer_ref=issuer,alert_key=o.key,service=o.service,subject=o.subject,
-                rule=o.rule,severity=o.severity,transition="firing" if o.bad else "resolved",created_at=stamp))
+            event=InferenceAlertEvent(issuer_ref=issuer,alert_key=o.key,service=o.service,subject=o.subject,
+                rule=o.rule,severity=o.severity,transition="firing" if o.bad else "resolved",created_at=stamp)
+            db.add(event)
+            events.append(event)
     for key,row in states.items():
         if key not in seen:
             row.streak=0
         # Unknown or removed observations never emit a false recovery.
         if row.last_evaluation<stamp-timedelta(days=RETENTION):
             db.delete(row)
+    return events
 
 
 def persist(engine,cfg,targets,stamp,health=()):
@@ -143,7 +148,8 @@ def persist(engine,cfg,targets,stamp,health=()):
             if config and monitor_ref(name,config)==scope:
                 observations.extend(monitor_observations(name,scope,view,stamp,policies[view.service]))
         observations.extend(performance_observations(db,cfg.oidc_issuer,stamp,policies))
-        apply(db,issuer,observations,stamp,policies)
+        events=apply(db,issuer,observations,stamp,policies)
+        enqueue(db,cfg,issuer,events,stamp)
         old=select(InferenceAlertEvent.id).where(InferenceAlertEvent.issuer_ref==issuer,
             InferenceAlertEvent.created_at<stamp-timedelta(days=RETENTION)).limit(1000)
         db.execute(delete(InferenceAlertEvent).where(InferenceAlertEvent.id.in_(old)))

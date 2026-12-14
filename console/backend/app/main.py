@@ -25,6 +25,7 @@ from .local_admin import initialize, local_router
 from .gateway import gateway_router
 from .inference import inference_router
 from .inference_alerts import alerts_router, maintain_alerts
+from .alert_webhooks import webhook_router, maintain_webhooks
 from .alert_policies import policy_router
 from .inference_runtime import runtime_router
 from .gpu_history import gpu_history_router, maintain_gpu_history
@@ -92,7 +93,8 @@ def create_app(settings: Settings | None = None, *, transport=None):
         await asyncio.to_thread(initialize, engine, cfg)
         tasks = [asyncio.create_task(maintain(engine, cfg)),
                  asyncio.create_task(maintain_gpu_history(engine, cfg)),
-                 asyncio.create_task(maintain_alerts(engine, cfg))]
+                 asyncio.create_task(maintain_alerts(engine, cfg)),
+                 asyncio.create_task(maintain_webhooks(engine, cfg))]
         try:
             yield
         finally:
@@ -292,6 +294,7 @@ def create_app(settings: Settings | None = None, *, transport=None):
     app.include_router(provider_router(cfg, database, admin))
     app.include_router(inference_router(cfg, database, admin))
     app.include_router(alerts_router(cfg, database, admin))
+    app.include_router(webhook_router(cfg, database, admin))
     app.include_router(policy_router(database, admin))
     app.include_router(runtime_router(cfg, admin))
     app.include_router(gpu_history_router(cfg, database, admin))
