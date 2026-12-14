@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from .gpu_history import digest, monitor_ref
 from .inference_runtime import probe, PROFILES
 from .models import Audit, StageOperation, User
+from .service_maintenance import paused, lease_count, unresolved_operations
 
 ROOT="/api/admin/inference/stage-operations"
 Stage = Literal["asr","judge","llm","talker","code2wav"]
@@ -152,6 +153,15 @@ def stage_router(cfg,database,admin):
         monitor=cfg.inference_monitors.get(value.monitor_id)
         if not connection or not monitor or value.service not in PROFILES[monitor.profile]:
             raise HTTPException(409,"control_not_configured")
+        # Same transaction lock as admission and maintenance changes. Check
+        # before sending any command; the paused gate remains closed while
+        # a durable operation is unresolved.
+        if not paused(db,cfg,monitor.service):
+            raise HTTPException(409,"maintenance_required")
+        if lease_count(db,cfg,monitor.service):
+            raise HTTPException(409,"maintenance_draining")
+        if unresolved_operations(db,cfg,monitor.service):
+            raise HTTPException(409,"maintenance_operation_unresolved")
         # Admin mutations are serialized by current() until the intent commits.
         # Unknown outcomes are deliberately not replayed; the Agent also
         # serializes execution and checks the target generation.

@@ -321,3 +321,8 @@ OD_STAGE_CONTROLS='{"host-a":{"endpoint":"https://control.internal/v1/control","
 迁移 0024 增加 PostgreSQL 持久化 service_maintenance，默认允许连接。管理员 GET /api/admin/inference/maintenance 查看 cascade-local、cascade-api、aura 的维护状态、有效网关租约数、版本和更新时间；PATCH /api/admin/inference/maintenance/{service} 提交 {"paused":true,"version":0,"confirm":true} 暂停新连接，paused=false 恢复，须管理员与 CSRF 校验、版本匹配；修改写入审计。状态 accepting、draining、gateway_drained 分别表示允许接入、暂停且尚有有效租约、暂停且无有效租约。通过原有 PostgreSQL access advisory lock 串行化浏览器票据、SDK/Bearer WebSocket 与维护状态变更；已签发票据在暂停期间也不能建立连接，拒绝不消耗票据。新票据返回 503 service_maintenance，已认证 WebSocket 返回同名错误事件后 1013 关闭，不连接上游。已有会话继续续租，不强制踢出。维护状态持久化，重启 Console 不自动恢复，管理员明确恢复。
 
 当前会话记录只关联推理服务模式，不记录实际 GPU 主机，因此维护作用域是当前 Console 身份域的整个服务模式（包括 cascade-api 的多个路由），不是某个 Monitor 实例。gateway_drained 只表示无有效 Console 网关租约，不证明 Native 无活跃请求、直连 WebUI/其他网关已排空或 GPU 空闲。实际运维仍须阻断绕过 Console 的入口并确认 Native 状态。本阶段不改变现有 Stage 重启 API、不自动执行或解除维护；后续接入管理员界面、重启前置检查及异常恢复策略。升级须先迁移再同时升级所有 Console Gateway 实例，旧进程不会执行新准入检查。新增真实 WebSocket 模拟上游测试覆盖已连接会话保留、新 SDK/浏览器拒绝、票据回滚、恢复及权限审计，CI 和实机待验证。
+
+
+#### 维护与 Stage 重启联动（待验证）
+
+推理服务详情新增服务维护面板，显示正常接入、会话排空中、网关已排空，5秒刷新有效租约；管理员确认进入维护或恢复接入。Stage 重启在未排空时禁用，后端在共享 access 锁内再次校验服务暂停且有效租约归零，写入任务后保持准入关闭。同一服务未解决任务（submitting、running、unknown、restart_returned）阻止新重启及恢复接入；配置中已消失的实例的未解决任务保守阻止恢复。Agent service_routable 仅代表服务级注册观测，管理员仍需验证实际推理后手动恢复；rejected 表示未执行，允许恢复。旧任务不自动重发；未解决任务无自动强制解除，本阶段需继续查询并人工核查，后续增加受审计的恢复机制。无新增迁移或 HTTP schema 变更。直连 Native、其他网关及本地维护命令不受 Console 准入约束。部署需同步升级 Console API/Web，真实 GPU 和完整 CI 待验证。

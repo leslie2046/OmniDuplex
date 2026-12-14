@@ -12,6 +12,7 @@ test('实际 Stage 和 GPU 快照、失效与移动端展示',async({page})=>{
   let finishRefresh!:()=>void
   const refreshGate=new Promise<void>(resolve=>{finishRefresh=resolve})
   await page.route('**/api/admin/inference/stage-logs/targets',r=>r.fulfill({json:[]}))
+  await page.route('**/api/admin/inference/maintenance',r=>r.fulfill({json:[{service:'cascade-api',paused:false,version:0,active_sessions:2,updated_at:null,state:'accepting'}]}))
   await page.route('**/api/me',route=>route.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
   await page.route('**/api/admin/inference/stage-operations/targets',r=>r.fulfill({json:[]}))
   await page.route('**/api/admin/inference/services',route=>route.fulfill({json:inventory}))
@@ -63,6 +64,7 @@ test('实际 Stage 和 GPU 快照、失效与移动端展示',async({page})=>{
 
 test('未配置采集器不推断 Stage 或 GPU 状态',async({page})=>{
   await page.route('**/api/admin/inference/stage-logs/targets',r=>r.fulfill({json:[]}))
+  await page.route('**/api/admin/inference/maintenance',r=>r.fulfill({json:[{service:'cascade-api',paused:false,version:0,active_sessions:2,updated_at:null,state:'accepting'}]}))
   await page.route('**/api/me',route=>route.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
   await page.route('**/api/admin/inference/stage-operations/targets',r=>r.fulfill({json:[]}))
   await page.route('**/api/admin/inference/services',route=>route.fulfill({json:inventory}))
@@ -81,12 +83,21 @@ test('管理员 Stage 重启确认及任务历史',async({page})=>{
   let operation:Record<string,unknown>|null=null
   let posts=0
   await page.route('**/api/admin/inference/stage-logs/targets',r=>r.fulfill({json:[]}))
+  await page.route('**/api/admin/inference/maintenance',r=>r.fulfill({json:[{service:'cascade-api',paused:false,version:0,active_sessions:2,updated_at:null,state:'accepting'}]}))
   await page.route('**/api/me',r=>r.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
   await page.route('**/api/admin/inference/services',r=>r.fulfill({json:inventory}))
   await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade-local','cascade-api','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
   await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{active:[],events:[]}}))
   await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:new Date(Date.now()-86400000).toISOString(),end:new Date().toISOString(),step_minutes:60,buckets:[]}}))
   await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:new Date().toISOString(),monitors:[{id:'gpu-node-a',service:'cascade-api',profile:'cascade_judge_api',status:'ok',snapshot:{...snapshot,sampled_at:new Date().toISOString()}}]}}))
+  let maintenance={service:'cascade-api',paused:false,version:0,active_sessions:2,updated_at:null as string|null,state:'accepting'}
+  await page.route('**/api/admin/inference/maintenance',r=>r.fulfill({json:[maintenance]}))
+  await page.route('**/api/admin/inference/maintenance/cascade-api',r=>{
+    expect(r.request().method()).toBe('PATCH')
+    expect(r.request().postDataJSON()).toEqual({paused:true,version:0,confirm:true})
+    maintenance={...maintenance,paused:true,version:1,active_sessions:0,updated_at:new Date().toISOString(),state:'gateway_drained'}
+    return r.fulfill({json:maintenance})
+  })
   await page.route(root+'/targets',r=>r.fulfill({json:['gpu-node-a']}))
   await page.route(root,async r=>{
     if(r.request().method()==='POST'){
@@ -106,6 +117,10 @@ test('管理员 Stage 重启确认及任务历史',async({page})=>{
   })
   await page.goto('/#services/cascade-api')
   const restart=page.getByRole('button',{name:'重启 judge',exact:true})
+  await expect(restart).toBeDisabled()
+  await page.getByRole('button',{name:'进入维护',exact:true}).click()
+  await page.getByRole('dialog',{name:'确认进入维护'}).getByRole('button',{name:'暂停新连接',exact:true}).click()
+  await expect(page.getByText('网关已排空',{exact:true})).toBeVisible()
   await expect(restart).toBeEnabled()
   await expect(page.getByRole('button',{name:'重启 head',exact:true})).toHaveCount(0)
   await expect(page.getByRole('button',{name:'重启 llm-api',exact:true})).toHaveCount(0)
@@ -128,6 +143,7 @@ test('管理员 Stage 重启确认及任务历史',async({page})=>{
 test('按需查看退出 Stage 日志并清除弹窗内容',async({page})=>{
   const root='**/api/admin/inference/stage-logs'
   let reads=0
+  await page.route('**/api/admin/inference/maintenance',r=>r.fulfill({json:[{service:'cascade-api',paused:false,version:0,active_sessions:2,updated_at:null,state:'accepting'}]}))
   await page.route('**/api/me',r=>r.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
   await page.route('**/api/admin/inference/services',r=>r.fulfill({json:inventory}))
   await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade-local','cascade-api','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))

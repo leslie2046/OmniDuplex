@@ -27,6 +27,11 @@ export async function request<T>(url: string, csrf?: string, change?: object, me
     const data = await response.json().catch(()=>({}))
     if (response.status === 403 && url !== '/api/me') void queries.invalidateQueries({queryKey:['me']})
     const messages: Record<string,string> = {
+      service_maintenance:'推理服务正在维护，请稍后连接。',
+      maintenance_required:'请先进入服务维护。',
+      maintenance_draining:'仍有有效网关会话，请等待排空。',
+      maintenance_stale:'维护状态已变更，请关闭弹窗并刷新。',
+      maintenance_operation_unresolved:'仍有未解决的 Stage 运维任务，暂不能恢复接入或再次重启。',
       provider_duplicate:'供应商名称、模型别名或模型标识重复。',
       provider_stale:'配置已变更，请刷新后重试。',
       provider_unconfigured:'请先配置并启用供应商。',
