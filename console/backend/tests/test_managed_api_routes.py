@@ -26,10 +26,7 @@ AUTH = {"Authorization": "Bearer " + TOKEN}
 def settings(setup, upstream):
     data = setup.model_dump()
     data.update(cascade_api_dynamic_upstream=upstream, cascade_api_route_secret=SIGNING,
-                api_llm_resolve_token=TOKEN, provider_connections={
-                    "deepseek": {"base_url": "https://api.deepseek.com", "api_key": SECRET},
-                    "vllm": {"base_url": "http://router:8099/v1", "provider": "vllm", "enable_thinking": False}
-                })
+                api_llm_resolve_token=TOKEN, provider_connections={})
     return Settings(_env_file=None, **data)
 
 
@@ -41,7 +38,12 @@ def descriptor(token):
 
 def create_model(admin, slot, url, model, kind="llm"):
     root = "/api/admin/providers"
-    p = admin.post(root, json={"name": slot, "base_url": url, "connection_ref": slot}).json()
+    response = admin.post(root, json={"name": slot, "base_url": url,
+                                     "api_key": SECRET if slot == "deepseek" else ""})
+    assert response.status_code == 201, response.text
+    assert SECRET not in response.text
+    p = response.json()
+    assert p["configured"] and p["has_api_key"] == (slot == "deepseek")
     path = root + "/" + p["id"] + "/models"
     response = admin.post(path, json={"model_id": model, "kind": kind})
     assert response.is_success
@@ -58,7 +60,8 @@ def test_dynamic_route_requires_dedicated_head_and_separate_token(setup):
             Settings(_env_file=None, **{**cfg.model_dump(), **patch})
 
 
-def test_managed_application_keys_route_and_pin_versions(setup, monkeypatch):
+def test_managed_application_keys_route_and_pin_versions(setup, monkeypatch, tmp_path):
+    setup.provider_key_dir = str(tmp_path / "keys")
     monkeypatch.setattr("app.gateway.CHECK_INTERVAL", .1)
     observed = []
 
@@ -83,7 +86,7 @@ def test_managed_application_keys_route_and_pin_versions(setup, monkeypatch):
         assert change(admin, profile(member), "approve").is_success
         path, first = create_model(admin, "deepseek", "https://api.deepseek.com", "first")
         _, second = create_model(admin, "vllm", "http://router:8099/v1", "second")
-        assert not cfg.cascade_api_routes
+        assert not cfg.cascade_api_routes and not cfg.provider_connections
         choices = member.get("/api/me/apps/available-api-models")
         assert {m["id"] for m in choices.json()} == {first["id"], second["id"]}
         assert SECRET not in choices.text and TOKEN not in choices.text
@@ -125,7 +128,7 @@ def test_managed_application_keys_route_and_pin_versions(setup, monkeypatch):
             with proxy.websocket_connect("/v1/realtime", headers={"Authorization":"Bearer "+keys[1]}) as ws2:
                 d2, _ = check(ws2, "second")
                 resolved = proxy.post(PATH, json=d2, headers=AUTH).json()["config"]
-                assert resolved["provider"] == "vllm" and resolved["enable_thinking"] is False
+                assert resolved["provider"] == "vllm" and resolved["enable_thinking"] is None
                 assert resolved["api_key"] == ""
                 updated = admin.patch(path+"/"+first["id"], json={"version":first["version"],
                     "model_id":"first","alias":"First","kind":"llm","enabled":False})

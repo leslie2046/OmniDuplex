@@ -8,11 +8,11 @@ import re
 from sqlalchemy import select
 
 from .models import ModelProvider, ProviderModel
+from .provider_presets import configured
+from .provider_credentials import CredentialError, decrypt
 
 MANAGED_ROUTE = re.compile(r"odm_[0-9a-f]{60}")
 MANAGED_REF = "model:"
-from .provider_presets import configured
-from .provider_credentials import CredentialError, decrypt
 
 
 @dataclass(frozen=True)

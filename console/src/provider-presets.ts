@@ -22,11 +22,10 @@ export function presetFor(name:string){
 // Keep real provider records authoritative. Missing presets are placeholders,
 // never database IDs, and cannot be used by model or inference operations.
 export function withProviderPresets(providers:Provider[]):Provider[]{
-  const missing=providerPresets.filter(p=>!providers.some(row=>presetFor(row.name)?.id===p.id))
-  return [...providers.filter(p=>presetFor(p.name)),...missing.map(p=>({
+  return providerPresets.map(p=>providers.find(row=>presetFor(row.name)?.id===p.id)||{
     id:'preset:'+p.id,name:p.name,base_url:p.baseUrl,connection_ref:null,
     enabled:false,configured:false,has_api_key:false,version:0,models:[]
-  }))]
+  })
 }
 
 export function pendingPreset(provider?:Provider){
