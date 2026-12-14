@@ -45,6 +45,8 @@ def to_native(raw: str, model: str = PUBLIC_MODEL, policy=None, observer=None) -
                 or session.keys() - fields or session.get("model", model) != model):
             raise ValueError("invalid_session")
         extra = session.get("extra_body", {})
+        if model == "cascade-api":
+            extra_fields = extra_fields - {"top_k", "min_p", "repetition_penalty"}
         if not isinstance(extra, dict) or extra.keys() - extra_fields:
             raise ValueError("unsupported_options")
         tools = session.get("tools", [])

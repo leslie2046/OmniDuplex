@@ -110,6 +110,8 @@ def event(db, item, action, before=None, key=None):
     state = {
         "app.delete": "deleted", "key.create": "issued", "key.rotate": "issued", "key.revoke": "revoked"
     }.get(action, item.model + (" enabled" if item.enabled else " disabled"))
+    if action in {"app.create", "app.update"} and item.provider_model_id:
+        state += " binding=" + item.provider_model_id
     db.add(Audit(actor_id=item.owner_id, user_id=item.owner_id, action=action,
                  request_id=secrets.token_hex(16), before=before,
                  after=ref + " " + state))
@@ -180,6 +182,8 @@ def router(database, current, cfg):
         if item.version != value.version:
             raise HTTPException(409, "app_stale")
         before = item.model + (" enabled" if item.enabled else " disabled")
+        if item.provider_model_id:
+            before += " binding=" + item.provider_model_id
         if item.model != value.model:
             # AURA fixes these two penalties; do not carry incompatible preferences across modes.
             if value.model == "aura":
