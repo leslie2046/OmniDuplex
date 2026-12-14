@@ -241,3 +241,22 @@ sh scripts/console.sh start --tag v1 --skip-build
 默认目录 backups/console（相对仓库根目录），可用 --backup-dir 指定私有目录，目录必须归运行用户所有且权限 0700。备份为一致性快照、自定义归档格式、文件权限 0600；先写临时文件并验证可解码，再原子发布。backup-check 检查格式和完整解码，不等于真实试恢复。恢复仅接受可信运维者自己生成的 Console 归档：归档含可执行 SQL，严禁恢复来自不可信来源的文件。恢复停止 web/API 并生成 pre-restore 安全备份；在数据库容器临时目录生成 SQL，在单事务内重建 public schema 并导入，执行失败回滚。恢复期间 Console Gateway 不可用，恢复成功或失败都不自动启动 Console。恢复时需要额外容器磁盘空间容纳归档及解码 SQL。当前只覆盖 Console 使用的 public schema，不支持自定义扩展/外部 schema 的通用数据库迁移。备份、恢复使用目录锁；不得与其他部署、迁移或手工数据库操作并发执行。
 
 归档包含数据库中的敏感记录及凭据散列，默认没有加密，不通过 HTTP 提供下载，不上传到外部服务。请另行加密后异地存储，并妥善保存与备份匹配的 .env.console、服务端连接密钥和镜像版本（这些不在数据库备份中）。恢复可能重新引入历史账号权限、会话及待发送通知，恢复后须审查权限及凭据，必要时撤销并轮换。定时备份、异地复制和自动保留策略暂未实现。
+
+
+### 容器化定时备份（待验证）
+
+独立 Backup Worker 使用 PostgreSQL 客户端经 Compose 内网连接 db，不挂载 Docker Socket、不使用宿主机 systemd 或 crontab。按需独立启动，不影响正常 Console 部署。默认每 24 小时成功备份一次，首次无备份时立即执行，失败 5 分钟后重试，正常每分钟检查是否到期。备份名称 scheduled-*.dump，使用与手动备份相同的目录锁、私有文件权限、归档校验及原子发布。默认保留 7 天且至少保留最近 3 份定时备份，只有成功完成新备份才清理；不自动删除手动或恢复前备份。保留策略按文件名时间判断，不等于异地灾备或加密。
+
+```sh
+sh scripts/console.sh backup-build --tag v1
+sh scripts/console.sh backup-push --tag v1
+# 部署端
+sh scripts/console.sh backup-pull --tag v1
+sh scripts/console.sh backup-start --tag v1 --skip-build
+sh scripts/console.sh backup-status --tag v1
+sh scripts/console.sh backup-logs --tag v1
+sh scripts/console.sh backup-now --tag v1
+sh scripts/console.sh backup-stop --tag v1
+```
+
+本地构建可直接 backup-start --tag v1。先启动 db，使用同一 Linux 运维用户执行上述命令及备份/恢复；默认目录 backups/console，可指定 --backup-dir，所有操作须使用同一目录。Worker 以当前运维 UID/GID 运行，要求目录 0700 且归该用户所有。修改 .env.console 中 CONSOLE_BACKUP_INTERVAL_HOURS（1–168）、CONSOLE_BACKUP_RETENTION_DAYS（1–365）、CONSOLE_BACKUP_MIN_KEEP（1–100）后重新 backup-start 生效。backup-status 可查看容器健康，判断依据为最近成功归档时间，不代表真实试恢复。普通 Console 启停命令不管理独立 Worker；完整维护或恢复前先 backup-stop，确认恢复后再启动。备份镜像需独立构建/发布，正常 API/Web 镜像不变。备份仍是本地未加密敏感文件，需自行加密异地复制，监控磁盘余量。
