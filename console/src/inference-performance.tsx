@@ -35,7 +35,7 @@ export default function InferencePerformance({service}:{service:string}){
   const [hours,setHours]=useState(24)
   const query=useQuery({queryKey:['inference-performance-history',service,hours],queryFn:()=>request<History>('/api/admin/inference/performance-history?'+new URLSearchParams({service,hours:String(hours)})),refetchInterval:60000})
   const data=query.data
-  return <section className="panel" aria-label="历史响应性能"><div className="title"><h2>历史响应性能</h2><div className="tools"><Select aria-label="性能时间范围" virtual={false} value={hours} onChange={setHours} options={[{value:1,label:'最近 1 小时'},{value:6,label:'最近 6 小时'},{value:24,label:'最近 24 小时'},{value:168,label:'最近 7 天'}]}/><Button disabled={query.isFetching} loading={query.isFetching} onClick={()=>query.refetch()}>刷新性能</Button></div></div>
+  return <section className="panel inferencePerformance" aria-label="历史响应性能"><div className="title"><h2>历史响应性能</h2><div className="tools inferencePerformanceFilters"><Select aria-label="性能时间范围" virtual={false} value={hours} onChange={setHours} options={[{value:1,label:'最近 1 小时'},{value:6,label:'最近 6 小时'},{value:24,label:'最近 24 小时'},{value:168,label:'最近 7 天'}]}/><Button disabled={query.isFetching} loading={query.isFetching} onClick={()=>query.refetch()}>刷新性能</Button></div></div>
     {query.isPending?<Spin/>:query.error?<Alert type="error" message="无法读取历史响应性能"/>:data&&<>
       <small>{formatTime(data.start)} — {formatTime(data.end)} · UTC 每 {data.step_minutes} 分钟聚合，横轴为浏览器本地时间</small>
       {data.buckets.every(b=>b.measured===0)?<Empty description="所选范围内暂无已测响应"/>:<>
