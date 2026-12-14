@@ -30,7 +30,10 @@ test('内置供应商无需数据库初始化，配置时才创建并复用服�
   const dialog=page.getByRole('dialog',{name:'连接配置'})
   await expect(dialog.getByRole('textbox',{name:'服务器 URL'})).toHaveValue('http://router:8099/v1')
   expect(writes).toBe(0)
-  await dialog.getByRole('button',{name:'保存',exact:true}).click()
+  // Ant Design can insert whitespace between two Chinese characters.
+  const save=dialog.getByRole('button',{name:/^保\s*存$/})
+  await expect(save).toBeEnabled()
+  await save.click()
   await expect(page.getByRole('button',{name:'添加模型',exact:true})).toBeEnabled()
   await expect(page.getByRole('button',{name:'批量导入',exact:true})).toBeEnabled()
   await expect(rail.getByRole('button')).toHaveCount(6)
