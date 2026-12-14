@@ -281,3 +281,8 @@ sh scripts/stage-control.sh token
 协议：GET /v1/control/health，POST /v1/control/restart（JSON: id 为32位小写十六进制随机操作 ID，service 为当前 profile 的固定 worker 名，replica 为 Monitor 返回的12位 ID，started_at 为该副本启动时间，confirm 必须为 true），GET /v1/control/operations/{id}。所有接口要求独立 Bearer 认证。不允许 head、webui、llm-api 或 external-runtime，不支持多副本重启。只操作完整容器 ID，拒绝过期启动时间及 profile 不匹配。
 
 异步任务持久化状态 running/rejected/unknown/restart_returned；重复同 ID 同内容查询已有记录，不重放；同 ID 不同内容拒绝；同时最多一个运行任务，达到10000条记录后拒绝新任务而不是删除幂等历史。Agent 重启后将运行中任务标记 unknown，不自动重试。restart_returned 只表示 Docker restart 命令成功返回，readiness_verified 永远为 false，不代表 Native membership 或模型就绪。当前采用原容器 restart，不重建容器，与 stages.sh force-recreate 语义不同，尚未验证 Native 动态重新注册。此阶段禁止用于生产会话；测试前断开会话，不与本机 stages.sh 或其他运维命令并发操作。下一阶段需要共享维护锁、原生重新注册确认、Console 管理员授权/审计和 UI；Agent 日志及记录不是完整用户身份审计。
+
+
+#### Stage 重启后可路由验证（待验证）
+
+新 Agent 在发送 restart 前必须取得 Head 内部 stage-readiness 的新鲜快照，目标 Stage 必须恰有一个已挂载且可路由副本，warmup 已结束。要求 Native Head 已启用 OMNI_STAGE_READINESS_ENABLED=1。重启后最多等待约 1200 秒，核对 Head 容器 ID 与启动时间不变、目标容器 ID 不变且启动时间更新、该 Stage 出现新代际之后的 MembershipController attachment 日志、当前快照再次显示恰好一个 attached/routable 副本。满足时记 service_routable / readiness_verified=true；超时、代际变化等记 unknown，绝不自动重放。旧 restart_returned 记录仍保留且未验证。不将可路由观测等同于端到端推理成功或精确 native replica 与 Docker PID 身份证明。尚未共享宿主机维护锁，禁止与 stages.sh 并发操作；仍须先断开会话，实际 GPU 验证前不开放生产 Console 重启入口。
