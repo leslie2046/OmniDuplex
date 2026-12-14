@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Select, Spin, Tag } from './ui'
+import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Select, Spin, Tag, Notice } from './ui'
 import { formatTime, queries, request, type Session } from './client'
 import type { components } from './api'
 import SessionLogs from './session-logs'
@@ -92,15 +92,18 @@ export default function Apps({session}:{session:Session}){
   const [expiry,setExpiry]=useState('')
   const [error,setError]=useState('')
   const [busy,setBusy]=useState(false)
-  const id=hash.split('/')[1]
+  const creating=hash==='#apps/create'
+  const id=creating?undefined:hash.split('/')[1]
+  const [managedId,setManagedId]=useState<string>()
   const showKeys=hash.split('/')[2]==='keys'
   const showLogs=hash.split('/')[2]==='logs'
   const list=useQuery({queryKey:['apps',session.user.id],queryFn:()=>request<App[]>(root)})
   const current=list.data?.find(a=>a.id===id)
+  const managed=list.data?.find(a=>a.id===managedId)
   const keys=useQuery({queryKey:['keys',session.user.id,id],enabled:!!current&&showKeys,
     queryFn:()=>request<Key[]>(root+'/'+id+'/keys'),refetchInterval:60000})
   useEffect(()=>{
-    const sync=()=>{setHash(location.hash);setIssued(undefined);setOperation(undefined)}
+    const sync=()=>{setHash(location.hash);setIssued(undefined);setOperation(undefined);setManagedId(undefined);setError('');setName('');setDescription('');setModel('cascade-local')}
     window.addEventListener('hashchange',sync)
     return ()=>window.removeEventListener('hashchange',sync)
   },[])
@@ -116,17 +119,18 @@ export default function Apps({session}:{session:Session}){
     void queries.invalidateQueries({queryKey:['keys',session.user.id]})
   }
   async function submit(){
-    if(busy||!operation)return
+    if(busy||(!operation&&!creating)||(creating&&(!name.trim()||model==='cascade-api')))return
     const csrf=session.csrf
     const url=root+'/'+target?.id
     const spec={name:name.trim(),description:description.trim(),model}
     setError('')
     setBusy(true)
     try{
-      if(operation==='create'){
+      if(creating||operation==='create'){
         const app=await request<App>(root,csrf,spec,'POST')
-        setQuery('')
-        location.hash=address(app.id)
+        setQuery('');setModeFilter('')
+        queries.setQueryData<App[]>(['apps',session.user.id],old=>[...(old||[]),app])
+        if(location.hash==='#apps/create')location.hash=address(app.id)
       }else if(target){
         if(operation==='edit'||operation==='toggle'){
           await request<App>(url,csrf,{...spec,version:target.version,
@@ -161,18 +165,27 @@ export default function Apps({session}:{session:Session}){
     .replaceAll('cascade-local',current?.model??'cascade-local')
   return <>
     {list.isPending?<Spin/>:list.error?<Alert type="error" message="读取应用失败" action={<Button onClick={()=>list.refetch()}>重试</Button>}/>:
+    creating?<><div className="title"><h1>创建应用</h1><Button href="#apps" icon={<Icon name="ArrowLeft"/>}>返回列表</Button></div>
+      <div className="appSplit"><section className="panel"><h2>基本信息</h2><form className="appForm" onSubmit={e=>{e.preventDefault();if(name.trim())void submit()}}>
+        <label>应用名称<Input autoFocus required value={name} maxLength={24} placeholder="例如，智能客服" onChange={e=>setName(e.target.value)}/></label>
+        <label>用途说明<Input value={description} maxLength={80} placeholder="选填" onChange={e=>setDescription(e.target.value)}/></label>
+        <label>推理模式<Select aria-label="推理模式" value={model} onChange={setModel} options={Object.entries(appModes).map(([value,label])=>({value,label}))}/></label>
+        {model==='cascade-api'?<><Notice>外部模型供应商尚未接入，暂不可绑定。</Notice><label>外部语言模型<Select disabled placeholder="暂无可用模型" options={[]}/></label></>:<Notice>{model==='cascade-local'?'本地级联使用服务端配置的模型，无需选择外部模型。':model==='aura'?'AURA 2 连接已运行的 AURA Stage 服务，支持语音与文本。':'端到端模式由独立实例提供，实时网关暂未开放。'}</Notice>}
+        {error&&<Alert type="error" message={error}/>}
+        <div className="appFormActions"><Button type="primary" htmlType="submit" loading={busy} disabled={!name.trim()||model==='cascade-api'} icon={<Icon name="Check" size={16}/>}>创建应用</Button></div>
+      </form></section><section className="panel"><h2>接入步骤</h2><div className="appSteps">{['绑定一种推理模式','配置会话和工具','在应用内创建密钥','通过 WebSocket 接入'].map((step,i)=><div key={step}>{'0'+(i+1)}　{step}</div>)}</div><Notice>创建应用不会启动新的推理实例。浏览器在线调试无需创建长期密钥。</Notice></section></div></>:
     !id?<>{!list.data?.length?<><h1>我的应用</h1><section className="panel appOnboarding">
       <div><h1>开始第一次通话</h1><p>创建应用并选择推理模式，就能在 Playground 测试语音对话。浏览器调试无需 API 密钥。</p>
-      <Button type="primary" icon={<Icon name="Plus"/>} onClick={()=>open('create')}>创建应用</Button></div>
+      <Button type="primary" icon={<Icon name="Plus"/>} href="#apps/create">创建应用</Button></div>
       <div className="appOnboardingWave" aria-hidden="true" dangerouslySetInnerHTML={{__html:wave}}/>
     </section></>:<>
-      <div className="title"><div><h1>我的应用</h1><p>选择推理模式、授权工具和管理密钥。停用应用会断开当前会话。</p></div><Button type="primary" icon={<Icon name="Plus"/>} onClick={()=>open('create')}>创建应用</Button></div>
+      <div className="title"><div><h1>我的应用</h1><p>选择推理模式、授权工具和管理密钥。停用应用会断开当前会话。</p></div><Button type="primary" icon={<Icon name="Plus"/>} href="#apps/create">创建应用</Button></div>
       <div className="title"><div className="filters appFilters"><Input allowClear prefix={<Icon name="Search"/>} placeholder="搜索应用名称或 App ID" aria-label="搜索应用" value={query} onChange={e=>setQuery(e.target.value)}/>
         <Select aria-label="推理模式筛选" value={modeFilter} onChange={setModeFilter} options={[{value:'',label:'全部模式'},...Object.entries(appModes).map(([value,label])=>({value,label}))]}/></div><small>共 {visible?.length||0} 个应用</small></div>
       {visible?.length?<div className="appGrid appTiles">{visible.map(a=>
         <article className="panel appCard" key={a.id}>
           <div className="title"><div className="identity"><i><Icon name="Blocks" size={24}/></i><div><h2><a href={address(a.id)}>{a.name}</a></h2><small>{a.id}</small></div></div>
-            <Button type="text" aria-label={'管理应用 '+a.name} icon={<Icon name="Ellipsis"/>} href={address(a.id)}/></div>
+            <Button type="text" aria-label={'管理应用 '+a.name} icon={<Icon name="Ellipsis"/>} onClick={()=>setManagedId(a.id)}/></div>
           <div className="title"><Tag>{appModes[a.model]}</Tag>{state(a)}</div>
           <div className="appModel"><Icon name="BrainCircuit" size={16}/>{a.model}</div>
           <div className="appFacts"><div><small>今日会话</small><b title="尚未接入统计">—</b></div><div><small>云端工具</small><b title="尚未接入工具授权">—</b></div><div><small>有效密钥</small><b>{a.active_keys}</b></div></div>
@@ -213,6 +226,9 @@ export default function Apps({session}:{session:Session}){
           <dt>用途</dt><dd>{current.description||'未填写'}</dd></dl></section>
       </div>}
     </>}
+    <Dialog open={!!managed} title={managed?'管理应用 · '+managed.name:'管理应用'} footer={null} onCancel={()=>setManagedId(undefined)}>
+      {managed&&<div className="appForm"><Button icon={<Icon name="ArrowUpRight"/>} href={address(managed.id)}>应用详情</Button><Button onClick={()=>{setManagedId(undefined);open('edit',managed)}}>编辑应用</Button><Button icon={<Icon name="Power"/>} onClick={()=>{setManagedId(undefined);open('toggle',managed)}}>{managed.enabled?'停用应用':'启用应用'}</Button><Button danger onClick={()=>{setManagedId(undefined);open('delete',managed)}}>删除应用</Button></div>}
+    </Dialog>
     <Dialog open={!!operation} title={title} danger={operation==='delete'||operation==='revoke'||operation==='rotate'||operation==='toggle'&&target?.enabled}
       okText={title} confirmLoading={busy} okButtonProps={{disabled:(editing||issuing)&&!name.trim()}}
       onOk={submit} onCancel={()=>{if(!busy)setOperation(undefined)}}>

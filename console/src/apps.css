@@ -36,3 +36,9 @@ pre.snippet { white-space:pre-wrap;max-height:45vh;overflow:auto }
 .appOnboardingWave svg { width:100%;height:100% }
 @media(max-width:1250px){ .appTiles { grid-template-columns:repeat(2,minmax(0,1fr)) } .appTiles .appCard { padding:var(--od-space-4) } }
 @media(max-width:700px){ .appTiles { grid-template-columns:minmax(0,1fr) } .appFilters { width:100% } .appOnboarding { padding:var(--od-gap) } .appOnboarding>div:first-child { max-width:100% } .appOnboardingWave { opacity:.15 } .appOnboarding h1 { font-size:var(--od-title) } }
+
+.appSplit { display:grid;grid-template-columns:minmax(0,1.8fr) minmax(300px,1fr);align-items:start;gap:var(--od-gap) }
+.appFormActions { display:flex;justify-content:flex-end;margin-top:var(--od-space-2) }
+.appSteps>div { padding-block:var(--od-space-4);border-bottom:1px solid var(--od-line) }
+.appSteps>div:last-child { border-bottom:0 }
+@media(max-width:1250px){ .appSplit { grid-template-columns:minmax(0,1fr) } }
