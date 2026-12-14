@@ -38,6 +38,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/inference/alert-policies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Policies */
+        get: operations["policies_api_admin_inference_alert_policies_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/inference/alert-policies/{service}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Save */
+        patch: operations["save_api_admin_inference_alert_policies__service__patch"];
+        trace?: never;
+    };
     "/api/admin/inference/alerts": {
         parameters: {
             query?: never;
@@ -728,6 +762,26 @@ export interface components {
             active: components["schemas"]["AlertStateView"][];
             /** Events */
             events: components["schemas"]["AlertEventView"][];
+        };
+        /** AlertPolicy */
+        AlertPolicy: {
+            /** Consecutive */
+            consecutive: number;
+            /** Failure Percent */
+            failure_percent: number;
+            /** Gpu Percent */
+            gpu_percent: number;
+            /** Min Samples */
+            min_samples: number;
+            /**
+             * Service
+             * @enum {string}
+             */
+            service: "cascade-local" | "cascade-api" | "minicpm-o" | "aura";
+            /** Ttfa Ms */
+            ttfa_ms: number;
+            /** Version */
+            version: number;
         };
         /** AlertStateView */
         AlertStateView: {
@@ -1563,6 +1617,21 @@ export interface components {
             /** Step Minutes */
             step_minutes: number;
         };
+        /** PolicyEdit */
+        PolicyEdit: {
+            /** Consecutive */
+            consecutive: number;
+            /** Failure Percent */
+            failure_percent: number;
+            /** Gpu Percent */
+            gpu_percent: number;
+            /** Min Samples */
+            min_samples: number;
+            /** Ttfa Ms */
+            ttfa_ms: number;
+            /** Version */
+            version: number;
+        };
         /** Profile */
         Profile: {
             /**
@@ -2089,6 +2158,61 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Event"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    policies_api_admin_inference_alert_policies_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertPolicy"][];
+                };
+            };
+        };
+    };
+    save_api_admin_inference_alert_policies__service__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                service: "cascade-local" | "cascade-api" | "minicpm-o" | "aura";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PolicyEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertPolicy"];
                 };
             };
             /** @description Validation Error */

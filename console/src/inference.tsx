@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Dialog, Empty, Icon, Notice, Select, Spin, Table, Tag } from './ui'
 import { request, formatTime, type Session } from './client'
 import { appModes } from './app-modes'
+import AlertPolicies, {useAlertPolicies} from './inference-alert-policies'
 import AlertHistory from './inference-alert-history'
 import InferenceAlerts from './inference-alerts'
 import InferencePerformance from './inference-performance'
@@ -33,6 +34,8 @@ function Endpoint({value}:{value:string}){
 
 export default function InferencePanel({session,serviceId}:{session:Session;serviceId?:string}){
   const [showModels,setShowModels]=useState(false)
+  const policyQuery=useAlertPolicies(session.user.id,session.user.role==='admin')
+  const policies=policyQuery.isError?[]:policyQuery.data??[]
   const query=useQuery({queryKey:['inference-services',session.user.id],queryFn:()=>request<Inventory>('/api/admin/inference/services'),refetchInterval:30000,enabled:session.user.role==='admin'})
   const runtime=useQuery({queryKey:['inference-runtime',session.user.id],queryFn:()=>request<RuntimeInventory>('/api/admin/inference/runtime'),refetchInterval:30000,enabled:session.user.role==='admin'})
   const monitors=runtime.error?[]:runtime.data?.monitors||[]
@@ -49,7 +52,8 @@ export default function InferencePanel({session,serviceId}:{session:Session;serv
     <section className="panel"><div className="title"><h2>模型与 Stage</h2><Tag>只读</Tag></div><dl><dt>公开服务标识</dt><dd>{selected.id}</dd><dt>网关原生模型映射</dt><dd>{selected.native_model||'待接入'}</dd></dl>
       {!!stageReference[selected.id].length&&<><small>目标架构参考（不是运行时探测）</small><div className="tools inferenceChain">{stageReference[selected.id].map((name,i)=><span key={name}>{i>0&&<Icon name="ArrowRight" size={16}/>}<Tag>{name}</Tag></span>)}</div></>}
       <Notice>参考架构不代表实际加载模型。下方监控显示 Docker 与主机 GPU 实际采样，支持可选原生 Stage 成员注册观测；每 Stage 实际推理验证仍待完成。</Notice></section>
-    <InferenceAlerts services={[selected]} monitors={forService(selected.id)} sampledAt={query.data?.sampled_at??''} runtimeError={!!runtime.error} runtimePending={runtime.isPending}/>
+    <InferenceAlerts services={[selected]} monitors={forService(selected.id)} sampledAt={query.data?.sampled_at??''} runtimeError={!!runtime.error} runtimePending={runtime.isPending} policies={policies}/>
+    <AlertPolicies session={session} policies={policies} pending={policyQuery.isPending} error={policyQuery.isError} service={selected.id}/>
     <AlertHistory service={selected.id}/>
     <InferencePerformance key={selected.id} service={selected.id}/>
     <RuntimeDetails monitors={forService(selected.id)} pending={runtime.isFetching} error={!!runtime.error} refresh={()=>{void runtime.refetch()}}/>
@@ -59,7 +63,8 @@ export default function InferencePanel({session,serviceId}:{session:Session;serv
     <div className="inferenceGrid">{services.map(s=><section className="panel" key={s.id}><div className="title"><div className="identity"><i><Icon name={icons[s.id]} size={24}/></i><div><h2>{appModes[s.id]}</h2><small>{s.id}</small></div></div>{badge(s)}</div>
       <div className="appFacts"><div><small>有效网关连接</small><b>{s.active_sessions??'—'}</b></div><div><small>平均首音</small><b>{ms(s.avg_ttfa_ms)}</b></div><div><small>运行容器阶段</small><b>{running(s.id)}</b></div></div>
       <div className="title appCardActions"><small>{s.bound_apps} 个应用绑定</small><Button type="link" href={route(s.id)} icon={<Icon name="ChevronRight" size={16}/>}>服务详情</Button></div></section>)}</div>
-    <InferenceAlerts services={services} monitors={monitors} sampledAt={query.data?.sampled_at??''} runtimeError={!!runtime.error} runtimePending={runtime.isPending}/>
+    <InferenceAlerts services={services} monitors={monitors} sampledAt={query.data?.sampled_at??''} runtimeError={!!runtime.error} runtimePending={runtime.isPending} policies={policies}/>
+    <AlertPolicies session={session} policies={policies} pending={policyQuery.isPending} error={policyQuery.isError}/>
     <AlertHistory/>
     <section className="panel"><div className="title"><h2>统一接入地址</h2><Tag>{location.protocol==='https:'?'WSS':'WS'} / {location.port||(location.protocol==='https:'?'443':'80')}</Tag></div><Endpoint value={endpoint()}/><Notice>应用密钥或短期票据决定推理服务。显式传入 model 时，须与应用绑定一致。</Notice></section>
     <section className="panel"><div className="title"><h2>运行性能</h2><Button icon={<Icon name="RotateCcw"/>} loading={query.isFetching} onClick={()=>{void query.refetch();void runtime.refetch()}}>刷新</Button></div>

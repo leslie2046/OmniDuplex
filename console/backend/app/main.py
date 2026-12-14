@@ -25,6 +25,7 @@ from .local_admin import initialize, local_router
 from .gateway import gateway_router
 from .inference import inference_router
 from .inference_alerts import alerts_router, maintain_alerts
+from .alert_policies import policy_router
 from .inference_runtime import runtime_router
 from .gpu_history import gpu_history_router, maintain_gpu_history
 from .models import Audit, LoginFlow, LoginSession, User
@@ -291,6 +292,7 @@ def create_app(settings: Settings | None = None, *, transport=None):
     app.include_router(provider_router(cfg, database, admin))
     app.include_router(inference_router(cfg, database, admin))
     app.include_router(alerts_router(cfg, database, admin))
+    app.include_router(policy_router(database, admin))
     app.include_router(runtime_router(cfg, admin))
     app.include_router(gpu_history_router(cfg, database, admin))
     app.include_router(dashboard_router(database, current))
