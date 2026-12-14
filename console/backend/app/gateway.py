@@ -24,7 +24,7 @@ from .performance import PLAYBACK_EVENT, TraceWriter
 from .realtime import consume_ticket
 from .session_defaults import SessionPolicy
 from .service_maintenance import paused
-from .route_identity import route_ref
+from .route_identity import route_ref, route_paused
 
 CHECK_INTERVAL = 1.0
 AUTH_TIMEOUT = 5.0
@@ -99,7 +99,7 @@ def authorize(engine, cfg, socket):
         if not upstream or (models and models[0] != app.model):
             db.rollback()  # Leave a browser ticket available for the correct model.
             return None
-        if paused(db,cfg,app.model):
+        if paused(db,cfg,app.model) or route_paused(db,cfg,upstream):
             raise ServiceUnderMaintenance()  # Roll back ticket consumption.
         deadline = reserve(db, cfg)
         if deadline is None:
