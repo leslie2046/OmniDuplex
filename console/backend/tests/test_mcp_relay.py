@@ -6,6 +6,7 @@ from threading import Thread
 from types import SimpleNamespace
 
 import pytest
+from fastapi import WebSocketDisconnect
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
@@ -142,6 +143,15 @@ def test_gateway_mcp_and_client_function(setup, monkeypatch, model):
                 assert len(metadata) == 1
                 assert metadata[0]["status"] == "completed"
                 assert "cloud-result" not in json.dumps(metadata)
+                # The simulated upstream returns after r2. Wait for the gateway
+                # to send its final observation and close after draining the
+                # async persistence queue; TestClient context teardown can
+                # otherwise cancel the server while its terminal row is pending.
+                final = ws.receive_json()
+                assert final["type"] == "console.performance.response"
+                with pytest.raises(WebSocketDisconnect) as closed:
+                    ws.receive_text()
+                assert closed.value.code == 1000
             assert observed == ["continued"]
             assert calls == [{"name": "lookup", "arguments": {}}]
             engine = create_engine(setup.database_url.get_secret_value())

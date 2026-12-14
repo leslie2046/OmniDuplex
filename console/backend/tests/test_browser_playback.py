@@ -72,6 +72,7 @@ def test_browser_gateway_report_is_private_persistent_and_idempotent(setup,model
                     ws.send(json.dumps(event))
             else:
                 ws.send(raw)
+                return  # Let the gateway flush and close before history assertions.
     with serve(worker,"127.0.0.1",0) as server:
         upstream=f"ws://127.0.0.1:{server.socket.getsockname()[1]}/v1/realtime"
         if model=="aura":
@@ -108,6 +109,9 @@ def test_browser_gateway_report_is_private_persistent_and_idempotent(setup,model
                     ws.send_json({**report,BROWSER_FIELDS[0]:41})
                     ws.send_json({"type":"session.heartbeat"})
                     assert ws.receive_json()["type"]=="session.heartbeat"
+                    with pytest.raises(WebSocketDisconnect) as closed:
+                        ws.receive_text()
+                    assert closed.value.code==1000
                 with proxy.websocket_connect("/v1/realtime",headers=sdk) as ws:
                     event=reply(ws)
                     assert "playback_response_id" not in event
