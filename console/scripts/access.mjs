@@ -249,8 +249,16 @@ try {
   await mcpDialog.getByLabel('工具命名前缀').fill('dbtest')
   await mcpDialog.getByLabel('Endpoint').fill('https://mcp.invalid/mcp?token=private-mcp-test')
   await mcpDialog.getByLabel('Authorization（可选）').fill('Bearer private-mcp-test')
-  await mcpDialog.getByRole('button',{name:'保存'}).click()
-  await expect(admin.getByText('数据库 MCP 测试')).toBeVisible()
+  // Ant Design may insert a space between the two Chinese characters.
+  const saveMcp=mcpDialog.getByRole('button',{name:/^保\s*存$/})
+  await expect(saveMcp).toBeEnabled()
+  const [registeredMcp]=await Promise.all([
+    admin.waitForResponse(response=>response.url()===origin+'/api/admin/mcp'&&response.request().method()==='POST'),
+    saveMcp.click()
+  ])
+  expect(registeredMcp.status()).toBe(201)
+  await expect(mcpDialog).toHaveCount(0)
+  await expect(admin.getByText('数据库 MCP 测试',{exact:true})).toBeVisible()
   const dbMcp=(await (await admin.request.get(origin+'/api/admin/mcp')).json()).servers.find(s=>s.label==='dbtest')
   expect(dbMcp.endpoint_host).toBe('mcp.invalid')
   expect(JSON.stringify(dbMcp)).not.toContain('private-mcp-test')
