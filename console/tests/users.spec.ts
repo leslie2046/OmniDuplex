@@ -40,7 +40,10 @@ for (const viewport of [{width:1440,height:920},{width:390,height:844}]) {
 
     const detail = page.getByRole('button',{name:'管理',exact:true}).first()
     await detail.press('Enter')
+    await expect(page.getByRole('dialog',{name:'用户详情'}).locator('.identity b')).toHaveText(pending.username!)
     await expect(page.getByRole('dialog',{name:'用户详情'})).toContainText(pending.name)
+    await expect(page.getByRole('dialog',{name:'用户详情'}).getByText('姓名',{exact:true})).toBeVisible()
+    await expect(page.getByRole('dialog',{name:'用户详情'}).getByText('用户名',{exact:true})).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(detail).toBeFocused()
 
@@ -72,11 +75,11 @@ test('用户列表加载失败可重试，空筛选可清除', async ({page}) =>
   await page.goto('/users')
   await expect(page.getByRole('alert')).toContainText('无法加载用户')
   await page.getByRole('button',{name:'重试'}).click()
-  await expect(page.getByRole('table')).toContainText(admin.name)
-  await page.getByRole('textbox',{name:'搜索姓名或邮箱'}).fill('无匹配用户')
+  await expect(page.getByRole('table')).toContainText(admin.username!)
+  await page.getByRole('textbox',{name:'搜索用户名、姓名或邮箱'}).fill('无匹配用户')
   await expect(page.getByText('没有匹配的用户')).toBeVisible()
   await page.getByRole('button',{name:'清除筛选'}).click()
-  await expect(page.getByRole('table')).toContainText(admin.name)
+  await expect(page.getByRole('table')).toContainText(admin.username!)
 })
 
 test('普通用户直接访问用户管理地址时只看到自己的账户', async ({page}) => {
@@ -89,4 +92,36 @@ test('普通用户直接访问用户管理地址时只看到自己的账户', as
   await expect(page.getByRole('heading',{name:'我的账户'})).toBeVisible()
   await expect(page.getByRole('navigation',{name:'控制台'}).getByText('用户管理')).toHaveCount(0)
   expect(adminRequests).toEqual([])
+})
+
+
+test('用户管理 · 未同步账号、用户名确认与搜索',async({page})=>{
+  const unsynced={...pending,id:3,name:'未同步姓名',username:null,email:'pending@example.com'}
+  const accounts=[pending,unsynced,admin]
+  await page.route('**/api/me',r=>r.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
+  await page.route('**/api/admin/users?*',r=>{
+    const q=new URL(r.request().url()).searchParams.get('q')?.toLowerCase()||''
+    const items=accounts.filter(u=>[u.name,u.username,u.email].some(x=>x?.toLowerCase().includes(q)))
+    return r.fulfill({json:{items,total:items.length,pending:2}})
+  })
+  await page.route('**/api/admin/audit-events?*',r=>r.fulfill({json:[{
+    request_id:'fixture',actor_id:admin.id,actor_username:admin.username,user_id:pending.id,
+    action:'register',before:null,after:'pending/user',created_at:admin.last_login
+  }]}))
+  await page.goto('/users')
+  const table=page.getByRole('table')
+  await expect(table.getByText('未同步',{exact:true})).toBeVisible()
+  await expect(table.getByText(unsynced.name,{exact:true})).toHaveCount(0)
+  const search=page.getByRole('textbox',{name:'搜索用户名、姓名或邮箱'})
+  for(const term of [pending.username!,pending.name,pending.email!]){
+    await search.fill(term)
+    await expect(table.locator('.identity b')).toHaveText([pending.username!])
+  }
+  await table.getByRole('button',{name:/批\s*准/}).click()
+  await expect(page.getByRole('dialog')).toContainText(pending.username!)
+  await expect(page.getByRole('dialog')).toContainText(pending.email!)
+  await page.keyboard.press('Escape')
+  await table.getByRole('button',{name:'管理',exact:true}).click()
+  await page.getByRole('dialog').locator('summary').click()
+  await expect(page.getByRole('dialog')).toContainText('操作人 linzhou')
 })
