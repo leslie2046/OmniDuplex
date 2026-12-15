@@ -21,12 +21,28 @@ header,footer,.title,.signal>div { justify-content:space-between }
 .wave { position:relative }
 .wave svg { position:absolute;width:145%;left:-24%;height:92%;color:var(--od-wave) }
 .scale { padding-top:var(--od-space-4);background:repeating-linear-gradient(to right,currentColor 0 1px,transparent 1px 2%) top/100% 6px no-repeat }
-.access main { display:grid;place-items:center;padding:var(--od-access-inset) var(--od-space-8) }
+.access main { display:grid;place-items:center;min-width:0;padding:var(--od-access-inset) var(--od-space-8) }
 .access section { display:grid;gap:var(--od-space-4);width:min(100%,390px);min-width:0 }
 .symbol { width:var(--od-large-control);height:var(--od-large-control);border-radius:var(--od-panel-radius) }
 .access h1 { font-size:var(--od-display);line-height:1.35 }
 .access section>.ant-btn { height:var(--od-large-control);margin-top:var(--od-space-4);font-weight:600 }
 .access section>small { text-align:center }
+.access header .ant-btn-circle { width:var(--od-hit);height:var(--od-hit) }
+.access footer .ant-btn { min-height:var(--od-hit);color:var(--od-muted) }
+.loginHeading,.loginField { display:grid;gap:var(--od-space-2);min-width:0 }
+.localLogin { display:grid;gap:var(--od-space-4);margin-top:var(--od-space-1);min-width:0 }
+.loginField label { font-weight:500 }
+.localLogin .ant-input { height:var(--od-hit);width:100%;min-width:0;padding-inline:var(--od-space-3) }
+.localLogin .ant-input::placeholder { color:var(--od-muted) }
+.loginPassword { position:relative;min-width:0 }
+.loginPassword .ant-input { padding-inline-end:var(--od-large-control) }
+.loginPassword .passwordToggle { position:absolute;inset-inline-end:0;top:0;width:var(--od-hit);height:var(--od-hit);padding:0;color:var(--od-muted) }
+.localLogin>.ant-btn { height:var(--od-large-control);font-weight:600 }
+.access section>.ssoLogin { margin-top:0 }
+.loginDivider { display:flex;align-items:center;gap:var(--od-space-3);color:var(--od-muted);font-size:var(--od-caption);margin-block:var(--od-space-1) }
+.loginDivider::before,.loginDivider::after { content:"";flex:1;height:1px;background:var(--od-line) }
+.ssoNote { line-height:1.65 }
+.loginHelp { display:grid;gap:var(--od-space-3) }
 .panel { border:1px solid var(--od-line);border-radius:var(--od-panel-radius);padding:var(--od-space-6);background:var(--od-surface) }
 .profile { max-width:640px;width:100%;margin:auto }
 .profile dd { min-width:0;overflow-wrap:anywhere }

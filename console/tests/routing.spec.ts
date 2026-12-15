@@ -65,7 +65,7 @@ test('直接访问仍需登录，认证失败回调保持原有行为',async({pa
   await page.route('**/auth/local/status',r=>r.fulfill({json:{enabled:false}}))
   await page.goto('/providers')
   await expect(page.getByRole('heading',{name:'登录控制台'})).toBeVisible()
-  await expect(page.getByRole('link',{name:'通过 OIDC 登录'})).toHaveAttribute('href','/auth/login')
+  await expect(page.getByRole('link',{name:'通过 SSO 登录'})).toHaveAttribute('href','/auth/login')
   await page.goto('/?auth=expired')
   await expect(page.getByText('登录已过期，请重新登录。')).toBeVisible()
   await expect(page).toHaveURL(/127\.0\.0\.1:4173\/$/)

@@ -8,7 +8,7 @@ async function visit(subject,width){
   page.on('pageerror',err=>{errors.push(err.message);console.error(err.message)})
   await page.context().addCookies([{name:'fixture',value:subject,url:origin}])
   await page.goto(origin,{waitUntil:'domcontentloaded'})
-  await page.getByText('通过 OIDC 登录').click()
+  await page.getByText('通过 SSO 登录').click()
   return page
 }
 async function check(page){
@@ -275,7 +275,7 @@ try {
   await admin.locator('.ant-modal-footer').getByRole('button',{name:/禁\s*用/}).click()
   await expect(admin.getByRole('dialog')).toHaveCount(0)
   await member.reload()
-  await member.getByText('通过 OIDC 登录').click()
+  await member.getByText('通过 SSO 登录').click()
   await expect(member.getByText('账号已禁用')).toBeVisible()
   await admin.getByRole('button',{name:/账号菜单/}).click()
   await admin.getByRole('menuitem',{name:'退出登录'}).click()

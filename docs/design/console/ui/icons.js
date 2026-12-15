@@ -77,7 +77,10 @@ MicOff:"M3 3L21 21M9 4Q16 0 16 7V11M5 11Q6 19 15 18M19 11V13M12 18V22",
 Send:"M3 9L21 3L15 21L11 13ZM11 13L21 3",
 Play:"M6 4Q6 2 8 3L21 12L8 21Q6 22 6 20Z",
 Pause:"M8 5V19M16 5V19",
-Help:"M12 21A9 9 0 1 1 12.01 21Z|M9 9C9 5 16 6 15 10Q15 11 12 13M12 16V16.1"
+Help:"M12 21A9 9 0 1 1 12.01 21Z|M9 9C9 5 16 6 15 10Q15 11 12 13M12 16V16.1",
+LogIn:"M10 17L15 12L10 7M15 12H3|M14 3H18Q20 3 20 5V19Q20 21 18 21H14",
+Eye:"M2 12S5.5 5 12 5S22 12 22 12S18.5 19 12 19S2 12 2 12Z|M15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12Z",
+EyeOff:"M2 2L22 22M10 10A2.8 2.8 0 0 0 14 14|M3 12S6.5 5 12 5Q14 5 16 6M21 12S17.5 19 12 19Q7 19 3 12"
 }
 const icons = Object.fromEntries(Object.entries(odPaths).map(([key,d])=>[key,
   '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+

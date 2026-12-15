@@ -58,7 +58,6 @@ function App() {
   const audit=page==='audit'
   const settings=page==='settings'
   const [help,setHelp] = useState(false)
-  const [local,setLocal]=useState(false)
   const me = useQuery({
     queryKey:['me'],queryFn:loadSession,refetchOnWindowFocus:'always',
     refetchInterval:q=>q.state.data?.user.status==='pending'?15000:q.state.data?60000:false
@@ -74,6 +73,7 @@ function App() {
   },[])
   const branding=useQuery({queryKey:['branding'],queryFn:()=>request<ApiResponse<'/api/branding'>>('/api/branding'),enabled:me.isSuccess&&!me.data,staleTime:60000})
   const localStatus=useQuery({queryKey:['local-login-status'],queryFn:()=>request<ApiResponse<'/auth/local/status'>>('/auth/local/status'),enabled:me.isSuccess&&!me.data,staleTime:60000})
+  const localEnabled=localStatus.data?.enabled===true
   const session=me.data
   const siteName=(session as (Session&{site_name?:string})|null|undefined)?.site_name||branding.data?.site_name||'OmniDuplex'
   const user=session?.user
@@ -127,27 +127,31 @@ function App() {
       <main><section>
         {me.isPending?<Spin/>:<>
           <i className="symbol"><Icon name={pending?'Clock3':disabled?'ShieldAlert':'ShieldCheck'} size={32}/></i>
-          <h1>{me.error?'服务暂不可用':pending?'等待管理员审批':disabled?'账号已禁用':local?'超级管理员登录':'登录控制台'}</h1>
+          {!me.error&&!pending&&!disabled?<div className="loginHeading">
+            <h1>登录控制台</h1>
+            <p>{localEnabled?'使用本地账号或统一身份账号登录':'使用你的 SSO 账号登录'} {siteName}。</p>
+          </div>:<h1>{me.error?'服务暂不可用':pending?'等待管理员审批':'账号已禁用'}</h1>}
           {error&&<Alert type="error" message={error.message}/>}
           {me.error?<Button type="primary" onClick={()=>me.refetch()}>重试</Button>:pending?
-            <><p>{user.name} · {user.email||'OIDC 账号'}</p>
+            <><p>{user.name} · {user.email||'SSO 账号'}</p>
               <p>登录已验证，管理员批准后即可进入控制台。页面每 15 秒自动检查一次。</p>
               <Button type="primary" loading={me.isFetching} onClick={()=>me.refetch()}
                 icon={<Icon name="RotateCcw"/>}>刷新审批状态</Button></>:
-            local&&localStatus.data?.enabled&&!disabled?<><p>使用部署时配置的本地超级管理员凭据。</p><LocalLogin onCancel={()=>setLocal(false)}/></>:<><p>{disabled?'此账号已被停用。如需恢复访问，请联系平台管理员。':'使用你的统一身份账号登录 OmniDuplex。'}</p>
-              {outcome&&errors[outcome]&&<Alert type="error" message={errors[outcome]}/>}
-              {disabled?<Button onClick={()=>location.replace('/')}>返回登录</Button>:
-                <Button type="primary" href="/auth/login" icon={<Icon name="ArrowRight"/>}
-                  iconPosition="end">通过 OIDC 登录</Button>}
-              {!disabled&&localStatus.data?.enabled&&<Button type="link" onClick={()=>setLocal(true)}>超级管理员登录</Button>}
-              {!disabled&&<small>首次登录时，平台会根据准入设置判断是否需要审批。</small>}</>}
+            disabled?<><p>此账号已被停用。如需恢复访问，请联系平台管理员。</p>
+              <Button onClick={()=>location.replace('/')}>返回登录</Button></>:
+            <>{outcome&&errors[outcome]&&<Alert type="error" message={errors[outcome]}/>}
+              <LocalLogin enabled={localEnabled}/></>}
         </>}
       </section></main>
       <footer><span>{siteName} · 实时语音平台</span>
         <Button type="text" icon={<Icon name="Help"/>} onClick={()=>setHelp(true)}>登录帮助</Button>
       </footer>
       <Dialog open={help} title="登录帮助" footer={null} onCancel={()=>setHelp(false)}>
-        使用平台配置的统一身份账号登录。若等待审批或账号被禁用，请联系管理员。退出控制台仅结束本地会话。
+        <div className="loginHelp">
+          <p>本地用户名和密码适用于部署时创建的超级管理员账号。忘记本地密码时，请联系部署管理员重置。</p>
+          <p>普通用户通过 SSO（统一身份认证）登录。首次登录后可能需要管理员审批。若账号被禁用，请联系管理员。</p>
+          <p>退出控制台仅结束本地会话。</p>
+        </div>
       </Dialog>
     </div>}
   </ConsoleTheme>
