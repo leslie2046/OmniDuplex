@@ -13,7 +13,7 @@ from starlette.requests import ClientDisconnect
 from omniduplex_native.api_capacity import Admission, DEFAULT_CAPACITY, capacity_from_env
 from omniduplex_native.api_worker_metrics import worker_lifespan
 from omniduplex_native.api_request_metrics import RequestMetrics
-from omniduplex_native.api_asr import (ApiASRError, MAX_AUDIO_B64, MAX_RESPONSE, TIMEOUT,
+from omniduplex_native.api_asr import (ApiASRError, ApiASRTimeout, MAX_AUDIO_B64, MAX_RESPONSE, TIMEOUT,
                                         pcm_to_wav, transcribe, transcript)
 from omniduplex_native.api_asr_routes import asr_descriptor, resolver_from_env
 
@@ -88,7 +88,7 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None)
             except (ValueError, TypeError, KeyError, RecursionError, UnicodeError):
                 outcome = "invalid"
                 return Response(status_code=400)
-            except TimeoutError:
+            except (TimeoutError, ApiASRTimeout):
                 outcome = "timeout"
                 return Response(status_code=504)
             except ApiASRError:
