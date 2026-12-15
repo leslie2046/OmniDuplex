@@ -21,7 +21,7 @@ from .mcp_relay import McpRelay
 from .lifecycle import reserve, renew, RENEW_SECONDS
 from .models import ApiKey, Application, LoginSession, RealtimeSession, User
 from .protocol import NATIVE_MODELS, native_event, parse_event, to_public
-from .performance import PLAYBACK_EVENT, TraceWriter
+from .performance import ASR_OBSERVATION_EVENT, PLAYBACK_EVENT, TraceWriter
 from .realtime import consume_ticket
 from .session_defaults import SessionPolicy
 from .service_maintenance import paused
@@ -127,7 +127,10 @@ def authorize(engine, cfg, socket):
                                app_version=app.version, source="sdk" if key_id else "browser",
                                key_id=key_id, model=app.model, llm_model=binding.model_id if binding else None,
                                provider_id=binding.provider_id if binding else None,
-                               provider_model_id=binding.id if binding else None, trace_enabled=True, mcp_trace_enabled=cfg.mcp_executor_enabled, lease_until=deadline, route_ref=route_ref(upstream)))
+                               provider_model_id=binding.id if binding else None,
+                               asr_provider_id=asr.provider_id if asr else None,
+                               asr_provider_model_id=asr.id if asr else None,
+                               asr_upstream_model=asr.model_id if asr else None, trace_enabled=True, mcp_trace_enabled=cfg.mcp_executor_enabled, lease_until=deadline, route_ref=route_ref(upstream)))
         return grant
 
 
@@ -158,7 +161,8 @@ def finish(engine, grant, reason):
 
 
 async def relay(socket, upstream, engine, cfg, grant):
-    trace = TraceWriter(engine, grant.id, browser=grant.key_id is None, provider_usage=grant.binding is not None)
+    trace = TraceWriter(engine, grant.id, browser=grant.key_id is None,
+                        provider_usage=grant.binding is not None, provider_asr=grant.asr_binding is not None)
     policy = SessionPolicy(grant.model, grant.defaults)
     internal_route = None
     if grant.binding and grant.binding.worker_route:
@@ -219,8 +223,13 @@ async def relay(socket, upstream, engine, cfg, grant):
         async for raw in upstream:
             if not isinstance(raw, str):
                 return "upstream_error", 1011
+            event = parse_event(raw)
+            if event["type"] == ASR_OBSERVATION_EVENT:
+                # Private Native telemetry, never forwarded to SDK/browser/MCP.
+                if grant.asr_binding and asr_ready.is_set():
+                    trace.observe(event)
+                continue
             if grant.asr_binding:
-                event = parse_event(raw)
                 if event["type"] in ("session.created", "session.updated") and asr_update_sent:
                     session = event.get("session")
                     if not isinstance(session, dict) or session.get(ASR_ACK_FIELD) != grant.asr_binding.worker_route:

@@ -370,3 +370,7 @@ Migration 0036 adds optional per-app ASR bindings for managed API cascades and a
 ### API ASR timing and worker operations (pending validation)
 
 Remote ASR seeds the same request-local timing origin as subsequent Native stages, and its committed transcription round-trip is retained in Console traces. Monitor reports the auxiliary CPU worker separately; Stage Control supports drained independent restarts verified through the Head-side Unix socket and bounded log preview. No new DB migration or UI changes. Actual ASR model probes and real speech acceptance remain pending.
+
+### Independent API ASR probes and recognition observations (pending validation)
+
+Migration 0037 adds signed ASR-only probes through the production Worker with a short test recording and known reference text, and a separate recognition-attempt ledger for successes, empty results, failures, cancellations and unknown outcomes independent of assistant responses. Historical attribution, per-provider filters and per-session traces are retained without storing audio or transcripts. UI requires prototype approval; real-provider speech and streaming ASR validation remain pending. See [implementation notes](docs/CONSOLE_IMPLEMENTATION.md).

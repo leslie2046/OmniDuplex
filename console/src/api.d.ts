@@ -571,6 +571,23 @@ export interface paths {
         patch: operations["edit_api_admin_providers__provider_id__patch"];
         trace?: never;
     };
+    "/api/admin/providers/{provider_id}/asr-usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Provider Asr Usage */
+        get: operations["provider_asr_usage_api_admin_providers__provider_id__asr_usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/providers/{provider_id}/balance": {
         parameters: {
             query?: never;
@@ -970,6 +987,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/sessions/{session_id}/asr-calls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Asr Calls */
+        get: operations["asr_calls_api_me_sessions__session_id__asr_calls_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/sessions/{session_id}/mcp-calls": {
         parameters: {
             query?: never;
@@ -1325,6 +1359,36 @@ export interface components {
             provider_model_id?: string | null;
             /** Version */
             version: number;
+        };
+        /** AsrCallPage */
+        AsrCallPage: {
+            /** Asr Model */
+            asr_model: string | null;
+            /** Items */
+            items: components["schemas"]["AsrCallTrace"][];
+            /** Total */
+            total: number;
+        };
+        /** AsrCallTrace */
+        AsrCallTrace: {
+            /** Id */
+            id: string;
+            /** Input Ref */
+            input_ref: string | null;
+            /**
+             * Observed At
+             * Format: date-time
+             */
+            observed_at: string;
+            /** Response Trace Observed */
+            response_trace_observed: boolean | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "unknown" | "succeeded" | "empty" | "failed" | "cancelled";
+            /** Total Ms */
+            total_ms: number | null;
         };
         /** AuditPage */
         AuditPage: {
@@ -2356,6 +2420,66 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** ProviderAsrModel */
+        ProviderAsrModel: {
+            /** Average Success Ms */
+            average_success_ms: number | null;
+            /** Cancelled Requests */
+            cancelled_requests: number;
+            /** Empty Requests */
+            empty_requests: number;
+            /** Ended Without Response Trace */
+            ended_without_response_trace: number;
+            /** Failed Requests */
+            failed_requests: number;
+            /** Measured Successes */
+            measured_successes: number;
+            /** Model Id */
+            model_id: string;
+            /** Observed Requests */
+            observed_requests: number;
+            /** Succeeded Requests */
+            succeeded_requests: number;
+            /** Unknown Requests */
+            unknown_requests: number;
+            /** Upstream Model */
+            upstream_model: string;
+        };
+        /** ProviderAsrUsageView */
+        ProviderAsrUsageView: {
+            /** Average Success Ms */
+            average_success_ms: number | null;
+            /** Cancelled Requests */
+            cancelled_requests: number;
+            /** Empty Requests */
+            empty_requests: number;
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            /** Ended Without Response Trace */
+            ended_without_response_trace: number;
+            /** Failed Requests */
+            failed_requests: number;
+            /** Measured Successes */
+            measured_successes: number;
+            /** Models */
+            models: components["schemas"]["ProviderAsrModel"][];
+            /** Observed Requests */
+            observed_requests: number;
+            /** Provider Id */
+            provider_id: string;
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+            /** Succeeded Requests */
+            succeeded_requests: number;
+            /** Unknown Requests */
+            unknown_requests: number;
+        };
         /** ProviderBalanceAmount */
         ProviderBalanceAmount: {
             /**
@@ -2427,18 +2551,22 @@ export interface components {
         };
         /** ProviderProbeRequest */
         ProviderProbeRequest: {
+            /** Audio Pcm16 */
+            audio_pcm16?: string | null;
             /**
              * Confirm
              * @constant
              */
             confirm: true;
+            /** Expected Text */
+            expected_text?: string | null;
             /** Id */
             id: string;
             /**
              * Mode
              * @enum {string}
              */
-            mode: "text" | "function" | "tool_loop" | "thinking";
+            mode: "text" | "function" | "tool_loop" | "thinking" | "asr";
         };
         /** ProviderProbeView */
         ProviderProbeView: {
@@ -2454,7 +2582,7 @@ export interface components {
              * Mode
              * @enum {string}
              */
-            mode: "text" | "function" | "tool_loop" | "thinking";
+            mode: "text" | "function" | "tool_loop" | "thinking" | "asr";
             /** Model Id */
             model_id: string;
             /** Model Version */
@@ -4208,6 +4336,43 @@ export interface operations {
             };
         };
     };
+    provider_asr_usage_api_admin_providers__provider_id__asr_usage_get: {
+        parameters: {
+            query?: {
+                app_id?: string | null;
+                end?: string | null;
+                key_id?: string | null;
+                model_id?: string | null;
+                start?: string | null;
+            };
+            header?: never;
+            path: {
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderAsrUsageView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     provider_balance_api_admin_providers__provider_id__balance_get: {
         parameters: {
             query?: {
@@ -5160,6 +5325,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DashboardView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    asr_calls_api_me_sessions__session_id__asr_calls_get: {
+        parameters: {
+            query?: {
+                page?: number;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AsrCallPage"];
                 };
             };
             /** @description Validation Error */

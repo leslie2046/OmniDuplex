@@ -120,6 +120,9 @@ class RealtimeSession(Base):
     # Historical routing identity: never join the current application binding.
     provider_id: Mapped[str | None] = mapped_column(String(36), index=True)
     provider_model_id: Mapped[str | None] = mapped_column(String(36))
+    asr_provider_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    asr_provider_model_id: Mapped[str | None] = mapped_column(String(36))
+    asr_upstream_model: Mapped[str | None] = mapped_column(String(120))
     trace_enabled: Mapped[bool] = mapped_column(default=False, server_default='false')
     mcp_trace_enabled: Mapped[bool] = mapped_column(default=False, server_default='false')
     lease_until: Mapped[datetime | None] = mapped_column(index=True)
@@ -139,6 +142,22 @@ class ProviderUsageSample(Base):
     observed_at: Mapped[datetime] = mapped_column(index=True)
     input_tokens: Mapped[int | None]
     output_tokens: Mapped[int | None]
+
+
+class ProviderAsrSample(Base):
+    __tablename__ = "provider_asr_samples"
+    __table_args__ = (
+        Index("ix_provider_asr_session_observed", "session_id", "observed_at"),
+        CheckConstraint("status IN ('unknown','succeeded','empty','failed','cancelled')"),
+        CheckConstraint("total_ms >= 0 AND total_ms <= 60000"),
+        CheckConstraint("status <> 'unknown' OR total_ms IS NULL"),
+    )
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("realtime_sessions.id", ondelete="CASCADE"))
+    input_ref: Mapped[str | None] = mapped_column(String(64))
+    observed_at: Mapped[datetime] = mapped_column(index=True)
+    status: Mapped[str] = mapped_column(String(16))
+    total_ms: Mapped[int | None]
 
 
 class GpuHistorySample(Base):

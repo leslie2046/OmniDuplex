@@ -64,6 +64,7 @@ class IndependentCascadeTests(unittest.TestCase):
                                  model_state=plugin.create_session_state(),
                                  run=SimpleNamespace(closing=False)),
             _append_via_data_plane=AsyncMock(return_value=None),
+            _out=SimpleNamespace(emit=Mock()),
             send_runtime_error=Mock(),
         )
         audio = {"audio": "AAAAAA==", "format": "pcm_f32le", "sample_rate_hz": 16000,

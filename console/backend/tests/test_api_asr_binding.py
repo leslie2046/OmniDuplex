@@ -50,17 +50,24 @@ def test_managed_asr_binding_ack_rotation_and_scope(setup, monkeypatch):
     ack_mode = ["correct"]
 
     def head(ws):
+        remote_bound = False
         for raw in ws:
             event = json.loads(raw)
             received.append(event)
             if event["type"] == "session.update":
                 session = event["session"]
                 extra = session["extra_body"]
+                remote_bound = ASR_ROUTE_FIELD in extra
                 if ASR_ROUTE_FIELD in extra and ack_mode[0] != "missing":
                     session[ASR_ACK_FIELD] = (descriptor(extra[ASR_ROUTE_FIELD])["route"]
                                                if ack_mode[0] == "correct" else "oda_" + "0"*60)
                 ws.send(json.dumps({"type": "session.updated", "session": session}))
             else:
+                if remote_bound:
+                    for status, duration in (("unknown",None),("failed",50)):
+                        ws.send(json.dumps({"type":"duplex.omniduplex.api_asr.observed","event":{
+                            "type":"omniduplex.api_asr.observed","attempt_id":"a"*32,
+                            "input_item_id":"item_private","status":status,"total_ms":duration}}))
                 ws.send(json.dumps({"type": "input_audio_buffer.committed"}))
 
     with ExitStack() as stack:
@@ -183,6 +190,10 @@ def test_managed_asr_binding_ack_rotation_and_scope(setup, monkeypatch):
                     asr = response.json()
                     assert_closed(fresh)
                 check(local_ws,False)
+        usage = admin.get(PROVIDERS+"/"+p["id"]+"/asr-usage")
+        assert usage.is_success, usage.text
+        assert usage.json()["failed_requests"] == 1
+        assert usage.json()["observed_requests"] == 1
         assert member.post("/v1/realtime/tickets",json={"app_id":app["id"]}).status_code == 409
         with pytest.raises(WebSocketDisconnect):
             with proxy.websocket_connect("/v1/realtime",headers=sdk):

@@ -318,3 +318,15 @@ Native 在提交已归一化的 16kHz 单声道 float32 PCM 时执行整段识�
 Monitor 的 Snapshot 新增可空 api_asr_worker（Replica 列表），仅在 cascade_judge_api 存在该独立 CPU 容器时上报；与原 GPU stage 顺序/编号和 GPU 显存归属分离，保留旧 Monitor 兼容。管理员可通过现有 Stage Operations 和 Stage Logs API 选择 service=asr-api，不新增 UI。仍要求部署配置的 Agent、维护暂停与 Gateway 排空、明确确认、当前容器 ID/启动代次和操作幂等；日志仍限长且审计，不持久化日志内容。Agent 独立重启前确认 Head 标签启用 API ASR、唯一运行中的 Worker 健康且 Head 实际能访问其 UDS；重启后须确认同一容器的新启动代次、Head 未变化且 UDS 健康。不依赖 GPU StagePool 注册日志，不重启 Head 或 GPU 模型。service_routable 在此仅代表 CPU Worker transport 就绪，不代表供应商凭据或实际识别已通过。基线不健康或容器退出仍需管理员使用主机脚本人工恢复，不盲目自动重启；不开放 API cascade 滚动重启。需同步升级 Native、Console、Monitor 和 Stage Control Agent。
 
 新增 CPU 时钟/metadata、Gateway trace、Monitor inventory、Stage Control Agent 及维护保护测试；旧 GPU 阶段不受影响。真实 ASR 模型转录-only 探测、失败/无响应轮次独立 ASR 统计、实时流式识别及实机验收仍待完成。新增 ASR 页面、控制按钮和指标显示仍必须先提交原型获批，本次未改 UI 组件、页面、样式及视觉基线。
+
+## API ASR 独立识别探测与响应无关统计（待验证，迁移 0037）
+
+管理员沿用 POST /api/admin/providers/{provider_id}/models/{model_id}/probes，mode=asr、confirm=true、唯一 id、audio_pcm16（base64 的 16kHz 单声道 little-endian PCM16，0.25–10 秒、非全零）、expected_text（已知测试参考文本，1–256 字符）。只允许启用的托管 ASR 目录模型；不得把 LLM 目录项当 ASR。管理员明确确认音频会发送给所选供应商，请使用无个人隐私的已知测试短句，不上传真实生产通话。复用原 Provider probe 维护暂停/排空、共享互斥、冷却、幂等、审计及模型版本失效机制。诊断不创建 Gateway 生产会话、不产生 LLM/Judge/TTS 请求，也不计入生产用量。
+
+Console 从固定的 managed API Head 地址派生私有 POST /internal/omniduplex/api-asr/probe，使用短期签名 ASR route proof 及独立 HMAC 域绑定精确请求正文；Head 验签、限长、单并发、短期一次性 proof、防重放、断开取消，无重定向或自动重试，再调用真实 asr-api UDS /transcribe（每次重新解析精确版本、沿用数据库加密凭据）。只接受内部配置的 Head，不能由浏览器选择任意网络地址；禁止公网反代此内部路径，跨主机使用受保护网络及 TLS。输出只含固定 code 与 total_ms，不保存或返回录音、参考文本、转录正文或原始错误。NFKC+casefold 后只保留字母/数字/组合标记做严格等值判断；ok 是单条测试成功，不是 ASR 准确率认证。asr_mismatch、asr_empty、asr_failed、timeout 明确区分，first_output_ms 为空（非流式）。结果持久化到原 provider_model_probes（每模型/能力最新记录）；凭据/版本变化旧结果 stale。Console 需可达已启用 OMNI_ASR_API_ENABLED=1 的匹配 Head 私有 HTTP 路径。
+
+0037 在 realtime_sessions 固定 asr_provider_id / asr_provider_model_id / asr_upstream_model，新增 provider_asr_samples（会话级盐化 attempt ID，状态、可选盐化 input_ref、首次观测时间、有限毫秒耗时）。Native 在提交的远程识别边界发送无正文的内部 lifecycle observation（开始 unknown，结束 succeeded/empty/failed/cancelled）；Gateway 仅对已确认 ASR 路由的连接采信，拦截内部事件不返回客户端或 MCP，独立队列持久化，唯一键和条件 UPSERT 防重复及迟到开始覆盖终态。没有观测到结束保留 unknown，不能当成成功或失败；晚到/因 epoch 变化不再用于生成的识别成功仍属于 ASR 成功，不代表助手已回复。只统计观察到的尝试，不保证捕获所有断开、进程异常或写入失败请求。时延为真实 Head-to-Worker 识别往返，包含凭据解析/转换/供应商通信，不是供应商 GPU compute 时间。会话保留策略级联清理这些记录。
+
+管理员 GET /api/admin/providers/{provider_id}/asr-usage 支持 UTC start/end（含首尾最多 31 天）、历史 model_id、app_id、key_id；返回各状态请求数、有效成功耗时样本数、平均成功识别时延、按历史 ASR 模型分组，以及 ended_without_response_trace（已结束会话中已知 input_ref 但没有匹配的持久化 response trace）。后者只是观测到的关联缺失，不能直接认定 Judge 拒绝、无语音回复或用户输入未识别。普通用户/管理员按原会话可见性规则 GET /api/me/sessions/{session_id}/asr-calls（分页，每页10条）查看自己的识别尝试及是否有已关联 response trace；无法关联输入的返回 null。旧数据不反推归属，缺测耗时不填 0；ASR 与 LLM Token 账本独立。升级迁移 0037 及 Native/Console 匹配版本。旧 Native 不会发此观测，旧 Console 不应接入新 Native 的内部观测；先升级 Console 再重启匹配 Head。
+
+新增签名防重放/篡改、输入/结果限长、转录-only、权限、维护保护、幂等、凭据变化、Gateway 内部事件过滤、失败/取消/未知状态、历史模型归属、去重、跨租户及保留清理回归测试。真实录音与供应商实机探测、流式 ASR、其余供应商账务集成仍待完成。本轮未改变 UI 页面、布局、组件、样式或视觉基线，UI 必须先提交原型获批。

@@ -551,3 +551,7 @@ Endpoint 与 Authorization 加密入 PostgreSQL，控制台直接注册、发现
 ### API ASR 指标与运维（待验证）
 
 远程 ASR 与后续 Native stage 共用请求级时钟，记录实际识别往返耗时并持久化到 Console Trace；Monitor 独立上报 CPU Worker，Stage Control 支持维护排空后的独立重启、UDS 就绪验证和日志查询。无新增数据库迁移，无 UI 修改。实际 ASR 模型探测及语音联调仍待完成。
+
+### API ASR 独立探测与识别尝试统计（待验证）
+
+迁移 0037：ASR 模型通过生产 Worker 做短测试音频与参考文本比对，不触发 LLM/TTS、不保存内容。独立识别尝试账本统计成功、空结果、失败、取消及未知终态，并支持历史模型、应用、Key 筛选和会话识别 Trace。不依赖是否生成助手回复。新增 UI 待原型审核，真实语音联调待验证。见 [实施说明](docs/CONSOLE_IMPLEMENTATION.md)。

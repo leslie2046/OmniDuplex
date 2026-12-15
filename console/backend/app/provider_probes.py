@@ -14,13 +14,15 @@ from typing import Literal
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from websockets.exceptions import WebSocketException
 
 from .access import digest, lock_access
 from .api_binding import MANAGED_REF, available
+from .asr_binding import available_asr
+from .asr_probe_client import MAX_AUDIO, run_asr_probe, validate_input
 from .api_route_proof import attach
 from .gateway_routing import database_now
 from .models import Audit, ModelProvider, ProviderModel, ProviderModelProbe, User
@@ -31,7 +33,7 @@ from .rolling_guard import require_no_rolling
 from .service_maintenance import lease_count, paused, unresolved_operations
 
 ROOT = "/api/admin/providers/{provider_id}/models/{model_id}/probes"
-Mode = Literal["text", "function", "tool_loop", "thinking"]
+Mode = Literal["text", "function", "tool_loop", "thinking", "asr"]
 TOOL = "od_probe_echo"
 
 
@@ -40,6 +42,16 @@ class ProviderProbeRequest(BaseModel):
     id: str = Field(pattern=r"^[0-9a-f]{32}$")
     mode: Mode
     confirm: Literal[True]
+    audio_pcm16: str | None = Field(default=None, max_length=MAX_AUDIO, repr=False)
+    expected_text: str | None = Field(default=None, max_length=256, repr=False)
+
+    @model_validator(mode="after")
+    def asr_input(self):
+        if self.mode == "asr":
+            validate_input(self.audio_pcm16, self.expected_text)
+        elif self.audio_pcm16 is not None or self.expected_text is not None:
+            raise ValueError("unexpected_asr_probe_input")
+        return self
 
 
 class ProviderProbeView(BaseModel):
@@ -69,6 +81,12 @@ def model_binding(db, cfg, model_id):
             and binding.upstream == cfg.cascade_api_dynamic_upstream):
         return binding
     return None
+
+
+def probe_binding(db, cfg, model_id, mode):
+    if mode == "asr":
+        return next(available_asr(db, cfg, model_id), None)
+    return model_binding(db, cfg, model_id)
 
 
 def target(binding):
@@ -323,12 +341,11 @@ def provider_probe_router(cfg, database, admin):
     def model_probes(provider_id: str, model_id: str, actor: User = Depends(admin),
                      db: Session = Depends(database)) -> list[ProviderProbeView]:
         owned(db, actor, provider_id, model_id)
-        binding = model_binding(db, cfg, model_id)
         stamp = database_now(db)
         rows = db.scalars(select(ProviderModelProbe).where(
             ProviderModelProbe.issuer_ref == digest(actor.issuer),
             ProviderModelProbe.model_id == model_id).order_by(ProviderModelProbe.mode))
-        return [view(row, stamp, binding) for row in rows]
+        return [view(row, stamp, probe_binding(db, cfg, model_id, row.mode)) for row in rows]
 
     @api.post(ROOT)
     async def run_model_probe(provider_id: str, model_id: str, value: ProviderProbeRequest,
@@ -337,7 +354,7 @@ def provider_probe_router(cfg, database, admin):
         model, provider = owned(db, actor, provider_id, model_id)
         actor_id = actor.id
         issuer_ref = digest(actor.issuer)
-        binding = model_binding(db, cfg, model_id)
+        binding = probe_binding(db, cfg, model_id, value.mode)
         key = (issuer_ref, model_id, value.mode)
         stamp = database_now(db)
         previous = db.scalar(select(ProviderModelProbe).where(ProviderModelProbe.issuer_ref == issuer_ref,
@@ -381,7 +398,12 @@ def provider_probe_router(cfg, database, admin):
         # resume/restart the service, change this route, or delete the model.
         db.commit()
         try:
-            outcome = await generate(binding, cfg.cascade_api_route_secret.get_secret_value(), value.mode)
+            if value.mode == "asr":
+                code, elapsed = await run_asr_probe(binding, cfg.cascade_api_route_secret.get_secret_value(),
+                                                    value.audio_pcm16, value.expected_text)
+                outcome = Result(code, None, elapsed)
+            else:
+                outcome = await generate(binding, cfg.cascade_api_route_secret.get_secret_value(), value.mode)
         except Exception:
             outcome = Result("probe_failed")
         lock_access(db)
@@ -389,7 +411,7 @@ def provider_probe_router(cfg, database, admin):
         stamp = database_now(db)
         if row is None:
             raise HTTPException(409, "provider_probe_unavailable")
-        live = model_binding(db, cfg, model_id)
+        live = probe_binding(db, cfg, model_id, value.mode)
         if row.id == value.id and row.state == "running" and stamp < row.deadline:
             row.state = ("passed" if outcome.code == "ok" else
                          "unknown" if outcome.code == "reasoning_unavailable" else "failed")

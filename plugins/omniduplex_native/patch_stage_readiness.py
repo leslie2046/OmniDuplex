@@ -8,7 +8,10 @@ def patch():
          "        await omni_init_app_state(engine_client, app.state, args)\n"
          "        if os.getenv(\"OMNI_STAGE_READINESS_ENABLED\") == \"1\":\n"
          "            from omniduplex_native.stage_readiness import install\n"
-         "            install(app)\n"),
+         "            install(app)\n"
+         "        if os.getenv(\"OMNI_ASR_API_ENABLED\") == \"1\":\n"
+         "            from omniduplex_native.api_asr_probe import install as install_asr_probe\n"
+         "            install_asr_probe(app)\n"),
     ])
 
 

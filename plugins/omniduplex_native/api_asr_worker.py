@@ -101,6 +101,10 @@ async def recognize(route, audio, *, socket_path=SOCKET_PATH, transport=None):
         raise ApiASRError("API ASR worker unavailable or invalid response") from None
 
 
+class EmptyASRTranscript(ApiASRError):
+    """A successful upstream request yielded no usable text."""
+
+
 async def committed_transcript(route_json, payload):
     if (not isinstance(payload, dict) or payload.get("format") != "pcm_f32le"
             or payload.get("sample_rate_hz") != 16000):
@@ -112,7 +116,7 @@ async def committed_transcript(route_json, payload):
     text = await recognize(route, payload.get("audio"))
     if not text:
         # Do not manufacture an utterance or silently reroute empty results.
-        raise ApiASRError("API ASR returned no transcript")
+        raise EmptyASRTranscript("API ASR returned no transcript")
     return text
 
 

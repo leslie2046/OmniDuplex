@@ -28,10 +28,12 @@ EDITS = [
                 if self._ctx.run.closing:
                     return True, False
                 from omniduplex_native.api_asr_worker import committed_transcript
+                from omniduplex_native.api_asr_observation import observe_committed
                 from time import perf_counter
                 epoch = session.epoch
                 asr_started = perf_counter()
-                streaming_text = await committed_transcript(asr_route, payload)
+                streaming_text = await observe_committed(committed_transcript, asr_route, payload,
+                                                        self._out.emit, epoch=epoch)
                 asr_finished = perf_counter()
                 if (self._ctx.run.closing or session.epoch != epoch
                         or session.runtime_config.get(ASR_INFO) != asr_route):

@@ -64,6 +64,12 @@ def test_offline_http_contract(monkeypatch):
     assert "api_key" not in models["ProviderProbeView"]["properties"]
     assert "app_count" in models["ProviderView"]["properties"]
     assert "/api/admin/providers/{provider_id}/usage" in paths
+    assert "/api/admin/providers/{provider_id}/asr-usage" in paths
+    assert "/api/me/sessions/{session_id}/asr-calls" in paths
+    assert "asr" in models["ProviderProbeRequest"]["properties"]["mode"]["enum"]
+    assert "audio_pcm16" in models["ProviderProbeRequest"]["properties"]
+    assert "audio_pcm16" not in models["ProviderProbeView"]["properties"]
+    assert "response_trace_observed" in models["AsrCallTrace"]["properties"]
     assert "/api/admin/providers/{provider_id}/balance" in paths
     assert "missing_usage_requests" in models["ProviderUsageView"]["properties"]
     assert "api_key" not in models["ProviderBalanceView"]["properties"]

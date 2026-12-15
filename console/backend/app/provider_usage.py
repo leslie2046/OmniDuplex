@@ -12,11 +12,11 @@ from typing import Literal
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from .access import now
-from .models import ModelProvider, ProviderModel, ProviderUsageSample, RealtimeSession, User
+from .models import ModelProvider, ProviderAsrSample, ProviderModel, ProviderUsageSample, RealtimeResponse, RealtimeSession, User
 from .provider_credentials import CredentialError, decrypt, model_identity
 from .provider_presets import valid_root
 
@@ -44,6 +44,30 @@ class ProviderUsageView(ProviderUsageTotals):
     start: date
     end: date
     models: list[ProviderUsageModel]
+
+
+class ProviderAsrTotals(BaseModel):
+    observed_requests: int
+    succeeded_requests: int
+    empty_requests: int
+    failed_requests: int
+    cancelled_requests: int
+    unknown_requests: int
+    measured_successes: int
+    average_success_ms: int | None
+    ended_without_response_trace: int
+
+
+class ProviderAsrModel(ProviderAsrTotals):
+    model_id: str
+    upstream_model: str
+
+
+class ProviderAsrUsageView(ProviderAsrTotals):
+    provider_id: str
+    start: date
+    end: date
+    models: list[ProviderAsrModel]
 
 
 class ProviderBalanceAmount(BaseModel):
@@ -181,6 +205,56 @@ def provider_usage_router(cfg, database, admin):
                           sum(row.input_tokens or 0 for row in groups) if measured else None,
                           sum(row.output_tokens or 0 for row in groups) if measured else None))
         return ProviderUsageView(provider_id=provider_id, start=start, end=end, models=groups, **summary)
+
+    @api.get(ROOT + "/asr-usage")
+    def provider_asr_usage(provider_id: str, actor: User = Depends(admin),
+                           db: Session = Depends(database), start: date | None = None, end: date | None = None,
+                           model_id: str | None = Query(None, max_length=36),
+                           app_id: str | None = Query(None, max_length=36),
+                           key_id: str | None = Query(None, max_length=36)) -> ProviderAsrUsageView:
+        owned(db, actor, provider_id)
+        today = now().date()
+        start, end = start or today, end or today
+        if start > end or end > today or (end-start).days > 30:
+            raise HTTPException(422, "invalid_date_range")
+        lower = datetime.combine(start, time.min, timezone.utc)
+        upper = datetime.combine(end + timedelta(days=1), time.min, timezone.utc)
+        sample, session = ProviderAsrSample, RealtimeSession
+        scope = [User.issuer == actor.issuer, session.asr_provider_id == provider_id,
+                 session.model == "cascade-api", session.asr_provider_model_id.is_not(None),
+                 session.asr_upstream_model.is_not(None), sample.observed_at >= lower, sample.observed_at < upper]
+        for name, value in (("asr_provider_model_id", model_id), ("app_id", app_id), ("key_id", key_id)):
+            if value is not None:
+                scope.append(getattr(session, name) == value)
+        # Count only ended sessions with a known input association and no
+        # corresponding stored response trace. This is not a Judge decision.
+        linked = select(RealtimeResponse.id).where(
+            RealtimeResponse.session_id == sample.session_id,
+            RealtimeResponse.input_ref == sample.input_ref).correlate(sample).exists()
+        succeeded = sample.status == "succeeded"
+        statuses = ("succeeded", "empty", "failed", "cancelled", "unknown")
+        counts = [func.count(sample.id).filter(sample.status == status) for status in statuses]
+        measured = and_(succeeded, sample.total_ms.is_not(None))
+        rows = db.execute(select(session.asr_provider_model_id, session.asr_upstream_model,
+            *counts, func.count(sample.id).filter(measured),
+            func.coalesce(func.sum(sample.total_ms).filter(measured), 0),
+            func.count(sample.id).filter(and_(session.ended_at.is_not(None),
+                sample.input_ref.is_not(None), ~linked)))
+            .select_from(sample).join(session, session.id == sample.session_id)
+            .join(User, User.id == session.user_id).where(*scope)
+            .group_by(session.asr_provider_model_id, session.asr_upstream_model)
+            .order_by(session.asr_provider_model_id, session.asr_upstream_model)).all()
+
+        def totals(values):
+            return dict(observed_requests=sum(values[:5]),
+                        **{status + "_requests": values[i] for i, status in enumerate(statuses)},
+                        measured_successes=values[5],
+                        average_success_ms=round(values[6]/values[5]) if values[5] else None,
+                        ended_without_response_trace=values[7])
+
+        groups = [ProviderAsrModel(model_id=row[0], upstream_model=row[1], **totals(row[2:])) for row in rows]
+        combined = [sum(row[i+2] for row in rows) for i in range(8)]
+        return ProviderAsrUsageView(provider_id=provider_id, start=start, end=end, models=groups, **totals(combined))
 
     @api.get(ROOT + "/balance")
     async def provider_balance(provider_id: str, response: Response, actor: User = Depends(admin),
