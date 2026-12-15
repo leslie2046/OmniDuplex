@@ -90,6 +90,21 @@ test('原型 · 双主题、页面溢出与移动端按钮',async ({page})=>{
   expect(errors).toEqual([])
 })
 
+test('原型 · 管理员与普通用户的用户名一致展示',async ({page})=>{
+  const errors:string[]=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  for(const [role,username] of [['admin','demo_admin'],['user','demo_user']]){
+    await page.goto(archive('console.html')+'?role='+role+'#account')
+    await expect(page.locator('header .accountId')).toHaveText(username)
+    await expect(page.locator('main .accountProfile dt')).toHaveText(['用户名','邮箱','平台角色'])
+    await expect(page.locator('main .accountProfile dd').first()).toHaveText(username)
+    await page.locator('header [data-do=account]').click()
+    await expect(page.getByRole('dialog')).toContainText(username)
+    await page.keyboard.press('Escape')
+  }
+  expect(errors).toEqual([])
+})
+
 test('原型 · 访问限制、浮层复用与逐轮性能', async ({page})=>{
   await page.goto(archive('console.html')+'?role=user#users')
   await expect(page.locator('main')).toContainText('无权访问')
