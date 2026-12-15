@@ -9,11 +9,11 @@ from pathlib import Path
 
 import httpx
 from starlette.applications import Starlette
-from starlette.responses import Response, StreamingResponse
+from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 from starlette.requests import ClientDisconnect
 
-from omniduplex_native.api_capacity import DEFAULT_CAPACITY, capacity_from_env, validate_capacity
+from omniduplex_native.api_capacity import Admission, DEFAULT_CAPACITY, capacity_from_env
 from omniduplex_native.api_llm import ApiLLMError, ApiLLMOutput, stream_chat
 from omniduplex_native.api_routes import RouteCatalog, catalog_from_env
 from omniduplex_native.api_managed_routes import managed_route, resolver_from_env
@@ -32,15 +32,16 @@ class WorkerEndpoint:
 
 
 def create_app(config, provider_stream=stream_chat, *, resolver=None, max_concurrent=None):
-    capacity = asyncio.Semaphore(validate_capacity(
-        MAX_CONCURRENT if max_concurrent is None else max_concurrent))
+    capacity = Admission(MAX_CONCURRENT if max_concurrent is None else max_concurrent)
     async def health(request):
         return Response(status_code=204)
 
+    async def status(request):
+        return JSONResponse(capacity.snapshot(), headers={"Cache-Control": "no-store"})
+
     async def generate(request):
-        if capacity.locked():
+        if not capacity.try_acquire():
             return Response(status_code=503)
-        await capacity.acquire()
         try:
             async with asyncio.timeout(5):
                 raw = bytearray()
@@ -108,7 +109,7 @@ def create_app(config, provider_stream=stream_chat, *, resolver=None, max_concur
 
         return OwnedResponse(events(), media_type="application/x-ndjson")
 
-    return Starlette(routes=[Route("/health", health), Route("/generate", generate, methods=["POST"])])
+    return Starlette(routes=[Route("/health", health), Route("/status", status), Route("/generate", generate, methods=["POST"])])
 
 
 async def stream_worker(endpoint, messages, *, tools=(), sampling=None, route=None):
