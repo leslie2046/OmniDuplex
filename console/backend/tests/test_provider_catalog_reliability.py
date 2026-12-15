@@ -1,0 +1,75 @@
+"""Provider catalog discovery and atomic bulk import regression tests."""
+import httpx
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+
+from app import providers
+from app.models import ModelProvider
+from tests.test_access import setup, signin, change, profile
+
+
+def make_provider(admin):
+    response = admin.post("/api/admin/providers", json={
+        "name": "vLLM", "base_url": "http://router:8099/v1"})
+    assert response.status_code == 201, response.text
+    return "/api/admin/providers/" + response.json()["id"], response.json()
+
+
+def test_discover_rejects_stale_configuration(setup, monkeypatch):
+    admin = signin(setup, "owner")
+    path, p = make_provider(admin)
+    engine = create_engine(setup.database_url.get_secret_value())
+    original = httpx.AsyncClient
+    rotate = False
+
+    def handler(request):
+        assert str(request.url) == "http://router:8099/v1/models"
+        assert request.method == "GET"
+        if rotate:
+            with Session(engine) as db, db.begin():
+                row = db.get(ModelProvider, p["id"])
+                row.version += 1
+        return httpx.Response(200, json={"data": [
+            {"id": "beta"}, {"id": "alpha"}, {"id": "alpha"},
+            {"id": " invalid"}, {"id": "bad\\nname"}, {"id": ""}, {"id": 123}]})
+
+    def client(**kwargs):
+        assert kwargs["follow_redirects"] is False and kwargs["trust_env"] is False
+        return original(transport=httpx.MockTransport(handler), **kwargs)
+
+    monkeypatch.setattr(providers.httpx, "AsyncClient", client)
+    try:
+        response = admin.post(path + "/discover")
+        assert response.is_success, response.text
+        assert response.json() == {"model_ids": ["alpha", "beta"]}
+        rotate = True
+        response = admin.post(path + "/discover")
+        assert response.status_code == 409, response.text
+    finally:
+        engine.dispose()
+
+
+def test_bulk_import_atomic_and_idempotent(setup):
+    admin = signin(setup, "owner")
+    member = signin(setup, "member")
+    assert change(admin, profile(member), "approve").is_success
+    path, p = make_provider(admin)
+    spec = {"kind": "llm", "model_ids": ["alpha", " alpha ", "beta"]}
+    assert member.post(path + "/import", json=spec).status_code == 403
+    first = admin.post(path + "/import", json=spec)
+    assert first.is_success, first.text
+    models = first.json()["models"]
+    assert len(models) == 2
+    assert {m["model_id"] for m in models} == {"alpha", "beta"}
+    again = admin.post(path + "/import", json=spec)
+    assert again.is_success and again.json()["models"] == models
+    invalid = admin.post(path + "/import", json={
+        "kind": "llm", "model_ids": ["gamma", " "]})
+    assert invalid.status_code == 422
+    catalog = admin.get("/api/admin/providers").json()
+    assert catalog["providers"][0]["models"] == models
+    disabled = admin.patch(path, json={"name": p["name"], "base_url": p["base_url"],
+        "enabled": False, "version": p["version"]})
+    assert disabled.is_success, disabled.text
+    assert admin.post(path + "/import", json=spec).status_code == 409
+    assert admin.post(path + "/discover").status_code == 409
