@@ -1,6 +1,7 @@
 """Server-owned admission limits for independent CPU API workers."""
 import os
 import re
+from threading import Lock
 
 DEFAULT_CAPACITY = 4
 MAX_CAPACITY = 128
@@ -22,6 +23,7 @@ def capacity_from_env(name):
 class Admission:
     """Non-queuing capacity accounting, owned by one worker event loop."""
     def __init__(self, limit):
+        self._lock = Lock()
         self.limit = validate_capacity(limit)
         self.active = 0
         self.accepted = 0
@@ -29,24 +31,27 @@ class Admission:
         self.released = 0
 
     def try_acquire(self):
-        if self.active >= self.limit:
-            self.rejected += 1
-            return False
-        self.active += 1
-        self.accepted += 1
-        return True
+        with self._lock:
+            if self.active >= self.limit:
+                self.rejected += 1
+                return False
+            self.active += 1
+            self.accepted += 1
+            return True
 
     def release(self):
-        if self.active <= 0:
-            raise RuntimeError("Unbalanced worker admission")
-        self.active -= 1
-        self.released += 1
+        with self._lock:
+            if self.active <= 0:
+                raise RuntimeError("Unbalanced worker admission")
+            self.active -= 1
+            self.released += 1
 
     def snapshot(self):
-        return {
-            "limit": self.limit, "active": self.active,
-            "available": self.limit - self.active,
-            "accepted": self.accepted, "rejected": self.rejected,
-            "released": self.released,
-            "saturated": self.active == self.limit,
-        }
+        with self._lock:
+            return {
+                "limit": self.limit, "active": self.active,
+                "available": self.limit - self.active,
+                "accepted": self.accepted, "rejected": self.rejected,
+                "released": self.released,
+                "saturated": self.active == self.limit,
+            }
