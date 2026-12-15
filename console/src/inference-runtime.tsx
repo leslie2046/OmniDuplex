@@ -167,7 +167,7 @@ export function RuntimeOverview({monitor,profile,session,refresh,deployment,hist
       <section className="panel inferenceGpuPanel" aria-label="GPU 资源">
         <div className="title"><h2>GPU 资源 <Tag>主机级</Tag></h2><Popover content={<div className="inferenceHelp">主机级物理 GPU 包括所有进程；各 Stage 仅统计可归属的 NVIDIA 计算进程。进程合计可能与主机显存不同，不跨主机累计。</div>}><Button type="text" size="small" aria-label="显存统计说明" icon={<Icon name="Info" size={16}/>}/></Popover></div>
         {!snap?<Empty description="暂无实时 GPU 数据"/>:snap.gpu_status!=='ok'?<Alert type="warning" message="NVIDIA GPU 采集不可用"/>:!snap.gpus.length?<Empty description="未发现 NVIDIA GPU"/>:snap.gpus.map(g=><GpuCard key={g.index} g={g} memory={monitor?memorySnapshot(monitor):null}/>)}
-        <div className="title inferenceGpuFooter"><small>GPU 历史趋势</small><Button type="link" disabled={!monitor} onClick={history}>查看 →</Button></div>
+        <div className="title inferenceGpuFooter"><small>GPU 历史趋势</small><Button type="link" aria-label="查看 GPU 历史趋势" disabled={!monitor} onClick={history}>查看 →</Button></div>
       </section>
     </div></>
 }
