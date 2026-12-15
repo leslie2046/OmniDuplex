@@ -59,16 +59,15 @@ def test_offline_http_contract(monkeypatch):
     assert "enable_thinking" in models["ModelView"]["properties"]
     probe = paths["/api/admin/providers/{provider_id}/models/{model_id}/probes"]
     assert {"get", "post"} <= probe.keys()
-    assert set(models["ProviderProbeRequest"]["properties"]) == {"id", "mode", "confirm"}
-    assert set(models["ProviderProbeRequest"]["properties"]["mode"]["enum"]) == {"text", "function", "tool_loop", "thinking"}
+    assert set(models["ProviderProbeRequest"]["properties"]) == {"id", "mode", "confirm", "audio_pcm16", "expected_text"}
+    assert set(models["ProviderProbeRequest"]["properties"]["mode"]["enum"]) == {"text", "function", "tool_loop", "thinking", "asr"}
     assert "api_key" not in models["ProviderProbeView"]["properties"]
     assert "app_count" in models["ProviderView"]["properties"]
     assert "/api/admin/providers/{provider_id}/usage" in paths
     assert "/api/admin/providers/{provider_id}/asr-usage" in paths
     assert "/api/me/sessions/{session_id}/asr-calls" in paths
-    assert "asr" in models["ProviderProbeRequest"]["properties"]["mode"]["enum"]
-    assert "audio_pcm16" in models["ProviderProbeRequest"]["properties"]
-    assert "audio_pcm16" not in models["ProviderProbeView"]["properties"]
+    assert {"audio_pcm16", "expected_text"}.isdisjoint(models["ProviderProbeView"]["properties"])
+    assert set(models["ProviderProbeRequest"]["required"]) == {"id", "mode", "confirm"}
     assert "response_trace_observed" in models["AsrCallTrace"]["properties"]
     assert "/api/admin/providers/{provider_id}/balance" in paths
     assert "missing_usage_requests" in models["ProviderUsageView"]["properties"]
