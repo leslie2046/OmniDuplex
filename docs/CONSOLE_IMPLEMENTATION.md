@@ -428,3 +428,11 @@ Native 在提交已归一化的 16kHz 单声道 float32 PCM 时执行整段识�
 部署须先迁移 Console、升级匹配的 Native 镜像并排空服务。Console 配置 OD_API_ASR_ENABLED=true、OD_API_ASR_RESOLVE_TOKEN（随机 32-256 字符，与 LLM resolver token / route secret 不同），保留原 dynamic API Head 设置。同主机使用 --provider-resolver-host，私有 resolver 路径为 /internal/omniduplex/api-asr/resolve。Native .env.unified 中配置 OMNI_ASR_API_RESOLVE_URL 和 OMNI_ASR_API_RESOLVE_TOKEN（后者与 Console ASR token 相同）；执行 stages.sh 前显式 export OMNI_ASR_API_ENABLED=1，启停/重启/verify 时使用相同值。开关变更需要协调 stop/start，不得混用旧 Head。供应商 API Key 仍只在数据库管理，不进入环境变量。支持独立 restart asr-api，不重启 GPU 模型。现有 Console 的 Stage Control 未扩展 asr-api 监控/操作，暂用脚本维护。
 
 本轮新增后端 HTTP 契约、模拟官方 multipart/私有 resolver、请求取消、路由确认、密钥轮换及生命周期回归测试。Native pinned patch/容器、真实供应商识别和语音整链路待部署验证。未调整任何 UI 页面/布局/组件/视觉基线，新增模型选择须先原型设计并审核。
+
+## API ASR 性能与 CPU Worker 运维（待验证）
+
+远程 ASR 识别在 Native 提交边界以 perf_counter 记录开始和完成，清除客户端可能传入的私有计时字段；只有已验证的远程语音轮次才能进入 Judge。每个请求的 StageTiming 以 ASR 开始为统一原点，Stage 0 记录 omni_api_asr_completed 与 omni_api_asr_total_ms，后续 Judge/LLM/Talker/Code2Wav 延续同一时钟基准。该耗时包括 Head→UDS Worker、私有 resolver、音频转换、供应商请求及返回，不是纯供应商推理时间；整段转录的首输出与末输出同为转录完成，不是流式首字。请求级 trace whitelist 与 Gateway 合并保留有类型且有限的观测，不保存音频或转录正文。现有 PostgreSQL JSON trace 字段直接兼容，无新迁移。失败/空识别、未形成响应的轮次可能没有响应 trace，不能据此推算成功率或完整用量。TTFT/TTFA 仍使用 Gateway 原有输入关联口径。
+
+Monitor 的 Snapshot 新增可空 api_asr_worker（Replica 列表），仅在 cascade_judge_api 存在该独立 CPU 容器时上报；与原 GPU stage 顺序/编号和 GPU 显存归属分离，保留旧 Monitor 兼容。管理员可通过现有 Stage Operations 和 Stage Logs API 选择 service=asr-api，不新增 UI。仍要求部署配置的 Agent、维护暂停与 Gateway 排空、明确确认、当前容器 ID/启动代次和操作幂等；日志仍限长且审计，不持久化日志内容。Agent 独立重启前确认 Head 标签启用 API ASR、唯一运行中的 Worker 健康且 Head 实际能访问其 UDS；重启后须确认同一容器的新启动代次、Head 未变化且 UDS 健康。不依赖 GPU StagePool 注册日志，不重启 Head 或 GPU 模型。service_routable 在此仅代表 CPU Worker transport 就绪，不代表供应商凭据或实际识别已通过。基线不健康或容器退出仍需管理员使用主机脚本人工恢复，不盲目自动重启；不开放 API cascade 滚动重启。需同步升级 Native、Console、Monitor 和 Stage Control Agent。
+
+新增 CPU 时钟/metadata、Gateway trace、Monitor inventory、Stage Control Agent 及维护保护测试；旧 GPU 阶段不受影响。真实 ASR 模型转录-only 探测、失败/无响应轮次独立 ASR 统计、实时流式识别及实机验收仍待完成。新增 ASR 页面、控制按钮和指标显示仍必须先提交原型获批，本次未改 UI 组件、页面、样式及视觉基线。

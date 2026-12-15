@@ -170,3 +170,41 @@ def test_manual_recovery(setup):
             assert records[0].before=="unknown"
     finally:
         engine.dispose()
+
+
+def test_api_asr_worker_restart_requires_maintenance_and_current_healthy_inventory(setup, monkeypatch):
+    from app.inference_runtime import PROFILES
+    setup.inference_monitors={"api":InferenceMonitor(service="cascade-api",profile="cascade_judge_api",
+        endpoint="https://monitor.internal/v1/monitor/snapshot",token="m"*48)}
+    setup.stage_controls={"api":StageControlConnection(endpoint="https://control.internal/v1/control",token="c"*48)}
+    started=datetime.now(timezone.utc)-timedelta(minutes=1)
+    raw=dict(version=1,profile="cascade_judge_api",sampled_at=datetime.now(timezone.utc).isoformat(),
+        docker_status="ok",gpu_status="unavailable",gpus=[],
+        stages=[dict(service=name,replicas=[]) for name in PROFILES["cascade_judge_api"]],
+        api_asr_worker=[dict(id="b"*12,state="running",health="healthy",restarts=0,started_at=started.isoformat())])
+    async def probe(*args):
+        return MonitorView(id="api",service="cascade-api",profile="cascade_judge_api",status="ok",
+                           snapshot=Snapshot.model_validate_json(json.dumps(raw)))
+    calls=[]
+    async def remote(connection,method,path,body=None):
+        calls.append((method,path,body))
+        return operations.AgentResult(id=body["id"],service=body["service"],replica=body["replica"],
+            state="service_routable",code=None,created_at=started,updated_at=datetime.now(timezone.utc),
+            readiness_verified=True)
+    monkeypatch.setattr(operations,"probe",probe)
+    monkeypatch.setattr(operations,"remote",remote)
+    admin=signin(setup,"owner")
+    body=dict(id="e"*32,monitor_id="api",service="asr-api",replica="b"*12,started_at=started.isoformat(),confirm=True)
+    assert admin.post(operations.ROOT,json=body).json()["detail"]=="maintenance_required"
+    assert admin.patch("/api/admin/inference/maintenance/cascade-api",
+                       json={"paused":True,"version":0,"confirm":True}).is_success
+    raw["api_asr_worker"][0]["health"]="unhealthy"
+    assert admin.post(operations.ROOT,json=body).json()["detail"]=="stale_target"
+    raw["api_asr_worker"][0]["health"]="healthy"
+    assert admin.post(operations.ROOT,json={**body,"replica":"a"*12}).json()["detail"]=="stale_target"
+    assert not calls
+    result=admin.post(operations.ROOT,json=body)
+    assert result.status_code==202,result.text
+    assert result.json()["service"]=="asr-api" and result.json()["readiness_verified"]
+    assert admin.post(operations.ROOT,json=body).json()==result.json()
+    assert len(calls)==1 and calls[0][2]["service"]=="asr-api"

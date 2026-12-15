@@ -27,7 +27,7 @@ from .probe_guard import probe_running,generation_passed_after
 from .rolling_guard import TERMINAL,active_job
 from .route_identity import route_ref,route_paused,monitor_drained
 from .service_maintenance import paused,operation_target_ref,unresolved_operations,require_pool_recovery
-from .stage_operations import RestartRequest,OperationStage,submit_stage,remote,apply
+from .stage_operations import RestartRequest,submit_stage,remote,apply
 from .release_control import release_ref,release_status,matches,submit_release
 
 ROOT="/api/admin/inference/rolling-jobs"
@@ -40,6 +40,7 @@ PROBE_SECONDS=210
 WORKER_LOCK=704332115
 log=logging.getLogger(__name__)
 Service=Literal["cascade-local","aura"]
+RollingStage=Literal["asr","judge","llm","talker","code2wav","release"]
 State=Literal["queued","draining","restarting","checking","probing","restoring","completed","failed","stopped"]
 
 
@@ -47,7 +48,7 @@ class RollingRequest(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
     id:str=Field(pattern=r"^[0-9a-f]{32}$")
     service:Service
-    stage:OperationStage
+    stage:RollingStage
     confirm:Literal[True]
     expected_release_ref:str|None=Field(default=None,pattern=r"^[a-f0-9]{64}$")
 
@@ -60,7 +61,7 @@ class StopRequest(BaseModel):
 class RollingView(BaseModel):
     id:str
     service:Service
-    stage:OperationStage
+    stage:RollingStage
     monitors:list[str]
     release_ref:str|None=None
     cursor:int
@@ -78,7 +79,7 @@ class RollingView(BaseModel):
 class RollingTarget(BaseModel):
     service:Service
     monitors:list[str]
-    stages:list[OperationStage]
+    stages:list[RollingStage]
     release_image:str|None=None
     release_ref:str|None=None
 

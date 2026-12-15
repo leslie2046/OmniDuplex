@@ -295,6 +295,8 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         if not final or not isinstance(payload, Mapping) or payload.get("video_frames"):
             raise DuplexRuntimeConfigError("Cascade requires a committed audio or text turn")
         audio = payload.get("audio")
+        if audio and runtime_config.get(ASR_INFO) and not payload.get("_streaming_asr_text"):
+            raise DuplexRuntimeConfigError("Verified remote ASR transcript required")
         history = [{"role": role, "content": text} for role, text in
                    duplex_text_history(session_config.get("conversation", []))
                    if role in ("user", "assistant") and text.strip()]
@@ -338,7 +340,10 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         if streaming_text:
             info['streaming_asr_text'] = streaming_text
             info['streaming_asr_reject_label'] = str(self.streaming_judge_spec.options.get('reject_label', 'NO'))
-            self.data_plane.requests[request_id].streaming_asr = True
+            state = self.data_plane.requests[request_id]
+            state.streaming_asr = True
+            if runtime_config.get(ASR_INFO):
+                state.timing.seed_api_asr(payload.get("_api_asr_timing"))
             prompt = _chat_prompt(self.streaming_judge_spec, contextual_transcript(streaming_text, history), self.streaming_judge_config)
             prompt['additional_information'] = info
         elif audio:

@@ -547,3 +547,7 @@ Endpoint 与 Authorization 加密入 PostgreSQL，控制台直接注册、发现
 ### Provider API ASR（待验证）
 
 迁移 0036：托管 API 级联应用可绑定独立远程 ASR 模型，新增 CPU `asr-api` Worker，支持硅基流动/vLLM/Xinference 官方整段转录接口。Gateway 验证 Native 路由确认，远程识别错误不回退本地；密钥仍由数据库加密管理。需升级匹配版本并显式启用，非流式；保留本地 ASR。UI 待原型审核。见 [实施说明](docs/CONSOLE_IMPLEMENTATION.md)。
+
+### API ASR 指标与运维（待验证）
+
+远程 ASR 与后续 Native stage 共用请求级时钟，记录实际识别往返耗时并持久化到 Console Trace；Monitor 独立上报 CPU Worker，Stage Control 支持维护排空后的独立重启、UDS 就绪验证和日志查询。无新增数据库迁移，无 UI 修改。实际 ASR 模型探测及语音联调仍待完成。

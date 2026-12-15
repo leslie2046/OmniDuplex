@@ -46,6 +46,8 @@ def run(args):
 def sample_stages(project, profile, runner=run):
     expected = PROFILES[profile]
     grouped = {stage: [] for stage in expected}
+    if profile == "cascade_judge_api":
+        grouped["asr-api"] = []
     try:
         ids = runner([*DOCKER, "ps", "-aq", "--no-trunc", "--filter",
                       "label=com.docker.compose.project=" + project]).split()
@@ -71,7 +73,8 @@ def sample_stages(project, profile, runner=run):
                     started = started.astimezone(timezone.utc).isoformat()
                 grouped[row["service"]].append({"id":row["id"][:12], "state":row["state"],
                     "health":row["health"], "restarts":row["restarts"], "started_at":started})
-        return "ok", [{"service":name, "replicas":sorted(grouped[name], key=lambda r:r["id"])} for name in expected]
+        names = (*expected, "asr-api") if grouped.get("asr-api") else expected
+        return "ok", [{"service":name, "replicas":sorted(grouped[name], key=lambda r:r["id"])} for name in names]
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError):
         return "unavailable", []
 
@@ -255,9 +258,14 @@ def sample_stage_memory(stages, gpus, runner=run, identity=process_identity):
 def collect(project, profile, runner=run, *, readiness=False, stage_memory=False):
     sampled_at = datetime.now(timezone.utc).isoformat()
     docker_status, stages = sample_stages(project, profile, runner)
+    # The auxiliary CPU worker is not a native stage and has no GPU index.
+    api_asr = next((s["replicas"] for s in stages if s["service"] == "asr-api"), None)
+    stages = [s for s in stages if s["service"] != "asr-api"]
     gpu_status, gpus = sample_gpus(runner)
     result = {"version":1, "profile":profile, "sampled_at":sampled_at,
               "docker_status":docker_status, "gpu_status":gpu_status, "stages":stages, "gpus":gpus}
+    if api_asr is not None:
+        result["api_asr_worker"] = api_asr
     if readiness and docker_status == "ok":
         observed = sample_readiness(profile, stages, runner)
         if observed is not None:

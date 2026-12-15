@@ -33,6 +33,11 @@ def request_trace_snapshot(result):
             value = values.get(field)
             if type(value) in (int, float) and 0 <= value <= 86400000 and math.isfinite(value):
                 row[field] = value
+        if key == "0" and values.get("omni_api_asr_completed") is True:
+            elapsed = values.get("omni_api_asr_total_ms")
+            if type(elapsed) in (int, float) and 0 <= elapsed <= 60000 and math.isfinite(elapsed):
+                row["omni_api_asr_completed"] = True
+                row["omni_api_asr_total_ms"] = elapsed
         if values.get("omni_api_request_completed") is True:
             row["omni_api_request_completed"] = True
             pair = (values.get("omni_api_input_tokens"), values.get("omni_api_output_tokens"))

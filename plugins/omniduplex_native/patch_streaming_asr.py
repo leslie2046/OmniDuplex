@@ -9,6 +9,7 @@ EDITS = [
             if isinstance(payload, dict):
                 payload = dict(payload)
                 payload.pop("_streaming_asr_text", None)
+                payload.pop("_api_asr_timing", None)
             streaming_text = None
             from omniduplex_native.streaming_asr import StreamingCommitBuffer
             buffer = self._ctx.model_state.audio_buffer
@@ -27,12 +28,16 @@ EDITS = [
                 if self._ctx.run.closing:
                     return True, False
                 from omniduplex_native.api_asr_worker import committed_transcript
+                from time import perf_counter
                 epoch = session.epoch
+                asr_started = perf_counter()
                 streaming_text = await committed_transcript(asr_route, payload)
+                asr_finished = perf_counter()
                 if (self._ctx.run.closing or session.epoch != epoch
                         or session.runtime_config.get(ASR_INFO) != asr_route):
                     return True, False
                 payload["_streaming_asr_text"] = streaming_text
+                payload["_api_asr_timing"] = (asr_started, asr_finished)
 """
     ),
     (

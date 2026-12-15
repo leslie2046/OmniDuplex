@@ -7,9 +7,28 @@ from sqlalchemy.orm import Session
 
 from app.access import now
 from app.models import RealtimeSession
-from app.performance import Collector, TraceWriter
+from app.performance import Collector, TraceWriter, merge_stages
 from tests.test_access import change, profile, setup, signin
 
+
+def test_remote_asr_observation_is_typed_and_request_local():
+    output = []
+    c = Collector("session", output.append)
+    c.observe({"type":"response.created","response":{"id":"r"}})
+    snapshot = {"0":{"omni_api_asr_completed":True,"omni_api_asr_total_ms":250,
+                      "omni_observed_submit_ms":0,"omni_observed_finish_ms":250,
+                      "transcript":"private"},"1":{"omni_observed_submit_ms":300,
+                      "omni_api_asr_completed":True,"omni_api_asr_total_ms":300}}
+    c.observe({"type":"response.done","response":{"id":"r","status":"completed",
+        "metadata":{"vllm_omni":{"omniduplex_request_trace":{"request_ref":"a"*64,"stages":snapshot}}}}})
+    row = output[-1][1]["trace_detail"]["native_requests"][0]["stages"]
+    assert row["0"]["omni_api_asr_total_ms"] == 250 and row["0"]["omni_api_asr_completed"] is True
+    assert row["1"] == {"omni_observed_submit_ms":300}
+    assert "private" not in str(row)
+    for invalid in (True, -1, 60001, float("inf")):
+        result = {}
+        merge_stages(result, {"0":{"omni_api_asr_completed":True,"omni_api_asr_total_ms":invalid}})
+        assert result == {"0":{}}
 
 def test_observed_metrics_and_privacy():
     events = []

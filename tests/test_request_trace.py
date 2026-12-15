@@ -29,6 +29,17 @@ class RequestTraceTests(TestCase):
                         {**result,"data_plane_request_id":"x"*257}):
                 self.assertIsNone(request_trace_snapshot(bad))
 
+    def test_remote_asr_timing_only_valid_stage_zero(self):
+        result = {"data_plane_request_id":"req","stage_metrics":{
+            "0":{"omni_api_asr_completed":True,"omni_api_asr_total_ms":123.5,
+                 "audio":"private","transcript":"private"},
+            "1":{"omni_api_asr_completed":True,"omni_api_asr_total_ms":100}}}
+        self.assertEqual(request_trace_snapshot(result)["stages"],
+                         {"0":{"omni_api_asr_completed":True,"omni_api_asr_total_ms":123.5}})
+        for invalid in (True, -1, 60001, float("nan")):
+            result["stage_metrics"]["0"]["omni_api_asr_total_ms"] = invalid
+            self.assertIsNone(request_trace_snapshot(result))
+
     def test_remote_usage_does_not_reuse_native_token_estimates(self):
         result = {"data_plane_request_id": "req", "stage_metrics": {
             "2": {"omni_api_request_completed": True, "omni_api_input_tokens": 100,

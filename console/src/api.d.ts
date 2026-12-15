@@ -1907,7 +1907,7 @@ export interface components {
              * Service
              * @enum {string}
              */
-            service: "head" | "asr" | "judge" | "llm" | "llm-api" | "talker" | "code2wav";
+            service: "head" | "asr" | "judge" | "llm" | "llm-api" | "talker" | "code2wav" | "asr-api";
             /** Truncated */
             truncated: boolean;
             /**
@@ -1932,7 +1932,7 @@ export interface components {
              * Service
              * @enum {string}
              */
-            service: "head" | "asr" | "judge" | "llm" | "llm-api" | "talker" | "code2wav";
+            service: "head" | "asr" | "judge" | "llm" | "llm-api" | "talker" | "code2wav" | "asr-api";
         };
         /** MaintenanceEdit */
         MaintenanceEdit: {
@@ -2207,7 +2207,7 @@ export interface components {
              * Service
              * @enum {string}
              */
-            service: "asr" | "judge" | "llm" | "talker" | "code2wav" | "release";
+            service: "asr" | "judge" | "llm" | "talker" | "code2wav" | "asr-api" | "release";
             /**
              * Started At
              * Format: date-time
@@ -2648,7 +2648,7 @@ export interface components {
              * Service
              * @enum {string}
              */
-            service: "asr" | "judge" | "llm" | "talker" | "code2wav";
+            service: "asr" | "judge" | "llm" | "talker" | "code2wav" | "asr-api";
             /** Started At */
             started_at: string;
         };
@@ -2953,6 +2953,8 @@ export interface components {
         };
         /** Snapshot */
         Snapshot: {
+            /** Api Asr Worker */
+            api_asr_worker?: components["schemas"]["Replica"][] | null;
             /**
              * Docker Status
              * @enum {string}

@@ -1,7 +1,8 @@
 """Stage restart primitive: fixed operation, explicit target, no shell.
 
 A restart is not a model readiness guarantee. Head and external-runtime
-workers are deliberately excluded until their lifecycle is supported.
+workers without a supported lifecycle are deliberately excluded. The optional
+API ASR CPU worker is verified through its actual Head-side Unix socket.
 """
 import json
 import re
@@ -13,7 +14,7 @@ from datetime import datetime, timezone
 PROFILES = {
     "aura": ("asr", "llm", "talker", "code2wav"),
     "cascade_judge_9b": ("asr", "judge", "llm", "talker", "code2wav"),
-    "cascade_judge_api": ("asr", "judge", "talker", "code2wav"),
+    "cascade_judge_api": ("asr", "judge", "talker", "code2wav", "asr-api"),
 }
 DOCKER = ["docker", "--host", "unix:///var/run/docker.sock"]
 ID = re.compile(r"[0-9a-f]{64}")
@@ -75,9 +76,13 @@ def restart(project, profile, service, replica, started_at, runner=run, *, wait_
     if expected.tzinfo is None or not target["id"].startswith(replica) or expected != observed:
         raise Rejected("stale_target")
     head = heads[0]
-    before = readiness(head["id"], profile, service, runner)
-    if before is None or before["routable"] != 1 or before["attached"] != 1:
-        raise Rejected("baseline_readiness_unavailable")
+    if service == "asr-api":
+        if not api_asr_ready(head["id"], target["id"], runner):
+            raise Rejected("baseline_readiness_unavailable")
+    else:
+        before = readiness(head["id"], profile, service, runner)
+        if before is None or before["routable"] != 1 or before["attached"] != 1:
+            raise Rejected("baseline_readiness_unavailable")
     # Full immutable ID, not a service name or a mutable container alias.
     # Docker restart does not recreate dependencies or apply new config.
     runner(["restart", "--time", "30", target["id"]], timeout=120)
@@ -125,11 +130,25 @@ def readiness(head, profile, service, runner):
         return None
 
 
+def api_asr_ready(head, worker, runner):
+    # Do not inspect environment variables or print the resolver credential.
+    # An optional CPU service has no native coordinator stage id.
+    try:
+        enabled = runner(["inspect", "--format",
+            '{{index .Config.Labels "io.omniduplex.api-asr"}}', head]).strip()
+        health = runner(["inspect", "--format", "{{.State.Health.Status}}", worker]).strip()
+        if enabled != "1" or health != "healthy":
+            return False
+        runner(["exec", head, "python", "-m", "omniduplex_native.api_asr_worker", "--check"])
+        return True
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, Rejected):
+        return False
+
+
 def verify_restart(project, profile, service, head, target, runner, wait_seconds, clock, sleep):
     deadline=clock()+wait_seconds
     generation=None
-    sid=STAGES[profile].index(service)
-    event=re.compile(r"\[MembershipController\] attached remote replica stage="+str(sid)+r" replica=[0-9]+ addr=")
+    event = None if service == "asr-api" else re.compile(r"\[MembershipController\] attached remote replica stage="+str(STAGES[profile].index(service))+r" replica=[0-9]+ addr=")
     # Service-level observation, not an identity proof of a native replica.
     while clock()<deadline:
         try:
@@ -148,10 +167,14 @@ def verify_restart(project, profile, service, head, target, runner, wait_seconds
                 if generation is not None and generation!=current["started"]:
                     return {"state":"unknown","code":"target_generation_changed"}
                 generation=current["started"]
-                logs=runner(["logs","--since",generation,"--tail","2000",head["id"]])
-                observed=readiness(head["id"],profile,service,runner)
-                if event.search(logs) and observed and observed["attached"]==observed["routable"]==1:
-                    return {"state":"service_routable","code":None,"readiness_verified":True}
+                if service == "asr-api":
+                    if api_asr_ready(head["id"], current["id"], runner):
+                        return {"state":"service_routable","code":None,"readiness_verified":True}
+                else:
+                    logs=runner(["logs","--since",generation,"--tail","2000",head["id"]])
+                    observed=readiness(head["id"],profile,service,runner)
+                    if event.search(logs) and observed and observed["attached"]==observed["routable"]==1:
+                        return {"state":"service_routable","code":None,"readiness_verified":True}
         except (OSError,subprocess.SubprocessError,ValueError,TypeError,KeyError,Rejected):
             pass
         sleep(2)
@@ -202,7 +225,7 @@ def read_log_bytes(cid, lines):
 def log_preview(project,profile,service,replica,lines=100,runner=run,reader=read_log_bytes):
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}",project):
         raise Rejected("invalid_project")
-    if service not in ("head",*STAGES.get(profile,())):
+    if service not in ("head",*STAGES.get(profile,())) and not (profile == "cascade_judge_api" and service == "asr-api"):
         raise Rejected("unsupported_stage")
     if not re.fullmatch(r"[0-9a-f]{12}",replica) or type(lines) is not int or lines not in (50,100,200):
         raise Rejected("invalid_target")

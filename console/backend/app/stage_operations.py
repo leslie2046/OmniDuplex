@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from .gpu_history import digest
-from .inference_runtime import probe, PROFILES
+from .inference_runtime import probe, known_service, service_replicas
 from .models import Audit, StageOperation, User
 from .probe_guard import probe_running
 from .rolling_guard import require_no_rolling
@@ -21,8 +21,8 @@ from .service_maintenance import (paused, lease_count, unresolved_operations, ma
                                   maintenance_started, operation_target_ref, target_matches)
 
 ROOT="/api/admin/inference/stage-operations"
-Stage = Literal["asr","judge","llm","talker","code2wav"]
-OperationStage = Literal["asr","judge","llm","talker","code2wav","release"]
+Stage = Literal["asr","judge","llm","talker","code2wav","asr-api"]
+OperationStage = Literal["asr","judge","llm","talker","code2wav","asr-api","release"]
 State = Literal["submitting","running","rejected","unknown","restart_returned","service_routable","manually_resolved"]
 TERMINAL={"rejected","restart_returned","service_routable","manually_resolved"}
 
@@ -160,7 +160,7 @@ async def submit_stage(cfg,db,actor,value,*,rolling=False,observed=None):
         require_no_rolling(db,cfg)
     connection=cfg.stage_controls.get(value.monitor_id)
     monitor=cfg.inference_monitors.get(value.monitor_id)
-    if not connection or not monitor or value.service not in PROFILES[monitor.profile]:
+    if not connection or not monitor or not known_service(monitor.profile, value.service):
         raise HTTPException(409,"control_not_configured")
     # Same transaction lock as admission and maintenance changes. Check
     # before sending any command; the paused gate remains closed while
@@ -189,10 +189,11 @@ async def submit_stage(cfg,db,actor,value,*,rolling=False,observed=None):
         async with httpx.AsyncClient(timeout=2,follow_redirects=False,trust_env=False) as client:
             observed=await probe(value.monitor_id,monitor,client)
     snap=observed.snapshot
-    stage=next((s for s in snap.stages if s.service==value.service),None) if snap else None
-    if (observed.status!="ok" or not stage or len(stage.replicas)!=1
-            or stage.replicas[0].id!=value.replica or stage.replicas[0].started_at!=started
-            or stage.replicas[0].state!="running"):
+    replicas = service_replicas(snap, value.service)
+    if (observed.status!="ok" or len(replicas)!=1
+            or replicas[0].id!=value.replica or replicas[0].started_at!=started
+            or replicas[0].state!="running"
+            or (value.service == "asr-api" and replicas[0].health != "healthy")):
         raise HTTPException(409,"stale_target")
     # current() holds the access advisory lock until this commit.
     row=StageOperation(issuer_ref=issuer,id=value.id,actor_id=actor.id,monitor_id=value.monitor_id,

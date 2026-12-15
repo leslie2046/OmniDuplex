@@ -70,6 +70,10 @@ def test_offline_http_contract(monkeypatch):
     assert "mcp_tool_count" in models["AppView"]["properties"]
     assert "app_count" in models["ToolView"]["properties"]
     assert "/api/admin/inference/runtime" in paths
+    assert "api_asr_worker" in models["Snapshot"]["properties"]
+    assert "asr-api" in models["RestartRequest"]["properties"]["service"]["enum"]
+    assert "asr-api" in models["LogRequest"]["properties"]["service"]["enum"]
+    assert "asr-api" not in models["RollingRequest"]["properties"]["stage"]["enum"]
     assert "/api/admin/inference/gpu-history" in paths
     assert "device_ref" in models["GPU"]["properties"]
     assert "GpuHistory" in models

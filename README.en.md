@@ -366,3 +366,7 @@ Migration 0035 adds request-level observed token usage, pinned historical model 
 ### Managed API ASR (pending validation)
 
 Migration 0036 adds optional per-app ASR bindings for managed API cascades and an independent CPU `asr-api` worker for SiliconFlow, vLLM and Xinference official committed-audio transcription APIs. Gateway requires an acknowledged native route before forwarding input, with encrypted DB credentials and no silent local fallback. This is not streaming ASR; local ASR stays loaded. Deploy matched versions, opt in explicitly, and validate on real audio/providers. UI requires prototype approval. See [implementation notes](docs/CONSOLE_IMPLEMENTATION.md).
+
+### API ASR timing and worker operations (pending validation)
+
+Remote ASR seeds the same request-local timing origin as subsequent Native stages, and its committed transcription round-trip is retained in Console traces. Monitor reports the auxiliary CPU worker separately; Stage Control supports drained independent restarts verified through the Head-side Unix socket and bounded log preview. No new DB migration or UI changes. Actual ASR model probes and real speech acceptance remain pending.

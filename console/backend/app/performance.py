@@ -107,6 +107,11 @@ def merge_stages(target, snapshot):
             value = tokens(values.get(name)) if name in TOKEN_FIELDS else metric(values.get(name))
             if value is not None and (name not in FIRST_FIELDS or name not in stage):
                 stage[name] = value
+        if stage_id == "0" and values.get("omni_api_asr_completed") is True:
+            elapsed = metric(values.get("omni_api_asr_total_ms"), 60000)
+            if elapsed is not None:
+                stage["omni_api_asr_completed"] = True
+                stage["omni_api_asr_total_ms"] = elapsed
         if values.get("omni_llm_token_count_invalid") is True:
             stage["omni_llm_token_count_invalid"] = True
 

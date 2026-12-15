@@ -4,6 +4,24 @@ from omniduplex_native.stage_timing import (StageTiming, llm_token_counts, llm_r
                                              talker_output_visible, talker_terminal_success)
 
 class StageTimingTest(unittest.TestCase):
+    def test_remote_asr_and_native_judge_share_origin(self):
+        t = StageTiming()
+        t.seed_api_asr((10, 10.25))
+        self.assertEqual(t.snapshot()["0"]["omni_api_asr_total_ms"], 250)
+        self.assertIs(t.snapshot()["0"]["omni_api_asr_completed"], True)
+        t.observe(1, {1:10.3}, 10.4, nonempty=True, finished=True)
+        self.assertAlmostEqual(t.snapshot()["1"]["omni_observed_submit_ms"], 300)
+        self.assertAlmostEqual(t.snapshot()["1"]["omni_observed_first_ms"], 400)
+        before = t.snapshot()["0"]
+        t.seed_api_asr((20,21))
+        t.observe(0, {0:10.5}, 11, nonempty=True, finished=True)
+        self.assertEqual(t.snapshot()["0"], before)
+        for invalid in (None, (0,1), (True,2), (2,1), (1,float("nan")), (1,100)):
+            other = StageTiming()
+            other.seed_api_asr(invalid)
+            self.assertIsNone(other.origin)
+            self.assertEqual(other.snapshot(), {})
+
     def test_first_output_and_prewarms(self):
         t = StageTiming()
         t.observe(0, {0:10, 3:10.1}, 10.2, nonempty=True, finished=True)
