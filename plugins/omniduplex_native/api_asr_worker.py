@@ -135,10 +135,26 @@ def check_worker():
         client.get(INTERNAL_URL + "/health").raise_for_status()
 
 
+def worker_status(socket_path=SOCKET_PATH):
+    with httpx.Client(transport=httpx.HTTPTransport(uds=socket_path), timeout=2,
+                      trust_env=False, follow_redirects=False) as client:
+        response = client.get(INTERNAL_URL + "/status")
+        response.raise_for_status()
+        return response.json()
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--check", action="store_true")
+    commands = parser.add_mutually_exclusive_group()
+    commands.add_argument("--check", action="store_true")
+    commands.add_argument("--status", action="store_true")
     args = parser.parse_args()
+    if args.status:
+        try:
+            print(json.dumps(worker_status(), sort_keys=True))
+        except (httpx.HTTPError, ValueError):
+            raise SystemExit("API worker status unavailable") from None
+        return
     if args.check:
         try:
             check_worker()
