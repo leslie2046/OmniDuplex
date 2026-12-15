@@ -15,11 +15,16 @@ type Inspection=ApiResponse<'/api/admin/mcp/{sid}/tools/{tid}/inspect','post'>
 const root='/api/admin/mcp'
 const toggle=(values:string[],id:string)=>values.includes(id)?values.filter(v=>v!==id):[...values,id]
 
+// Trusted, bundled brand fallback for the known public endpoint. No credential
+// or upstream URL is sent to a browser-side favicon service.
+const juheLogo=new URL('../../docs/design/console/ui/mcp-logos/juhe.svg',import.meta.url).href
 function ServiceLogo({server}:{server?:Server}){
-  const source=server?.icon_data||''
-  const [failed,setFailed]=useState<string>()
-  const valid=source&&/^data:image\/(?:png|jpeg|gif|webp|x-icon);base64,[A-Za-z0-9+/=]+$/.test(source)
-  return <span className="mcpLogo" aria-hidden="true">{valid&&failed!==source?<img alt="" src={source} onError={()=>setFailed(source)}/>:<Icon name="Workflow" size={24}/>}</span>
+  const remote=server?.icon_data||''
+  const [failed,setFailed]=useState<string[]>([])
+  const valid=/^data:image\/(?:png|jpeg|gif|webp|x-icon);base64,[A-Za-z0-9+/=]+$/.test(remote)
+  const fallback=server?.endpoint_host.toLowerCase()==='mcp.juhe.cn'?juheLogo:''
+  const source=[valid?remote:'',fallback].find(value=>value&&!failed.includes(value))
+  return <span className="mcpLogo" aria-hidden="true">{source?<img alt="" src={source} onError={()=>setFailed(previous=>[...previous,source])}/>:<Icon name="Workflow" size={24}/>}</span>
 }
 function Status({server}:{server:Server}){
   return <span className={'state '+(server.enabled&&server.configured?'active':'')}>{!server.configured?'连接缺失':server.enabled?'已启用':'已停用'}</span>
@@ -50,7 +55,7 @@ function SchemaDetails({json}:{json:string}){
       return <div className="mcpParameter" key={name}><div className="tools"><b className="mcpMono">{name}</b><Tag>{type}</Tag>{required.has(name)?<span className="mcpRequired">必填</span>:<small>可选</small>}</div>
         {typeof p.description==='string'&&<p>{p.description}</p>}</div>
     }):<p>未声明具名参数。</p>}
-    <details className="mcpSchema"><summary>查看原始 Schema</summary><pre className="snippet">{json}</pre></details>
+    <details className="mcpSchema"><summary>查看原始 Schema</summary><pre className="snippet">{JSON.stringify(schema,null,2)}</pre></details>
   </>
 }
 function ToolDetails({server,tool,session}:{server:Server;tool:Tool;session:Session}){
@@ -65,7 +70,6 @@ function ToolDetails({server,tool,session}:{server:Server;tool:Tool;session:Sess
     <div className="tools"><h2 className="mcpMono">{tool.name}</h2><Tag>{server.name}</Tag></div>
     <p>{tool.description||inspection.data?.description||'暂无工具说明'}</p>
     {schema?<SchemaDetails json={schema}/>:inspection.isFetching?<Spin/>:inspection.isError?<Alert type="error" message="读取工具声明失败" action={<Button onClick={()=>void inspection.refetch()}>重试</Button>}/>:<Notice>尚未保存工具声明，请启用服务后更新目录。</Notice>}
-    <Notice>仅展示工具声明，不会实际执行 MCP 调用。</Notice>
   </div>
 }
 

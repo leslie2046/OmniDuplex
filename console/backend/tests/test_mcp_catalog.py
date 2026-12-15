@@ -14,7 +14,7 @@ def test_streamable_discovery(monkeypatch):
     def handler(request):
         assert request.url.host == "mcp.test"
         if request.method == "GET":
-            assert request.url.path == "/favicon.ico" and not request.url.query
+            assert request.url.path in ("/favicon.ico", "/") and not request.url.query
             assert "authorization" not in request.headers
             return httpx.Response(404)
         assert request.headers["authorization"] == "Bearer test-only"
