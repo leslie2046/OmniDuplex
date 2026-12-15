@@ -1,7 +1,9 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-[ -f .env.unified ] || { echo 'cp .env.unified.example .env.unified first'; exit 2; }
+if [ "${1:-}" != build ]; then
+  [ -f .env.unified ] || { echo 'cp .env.unified.example .env.unified first'; exit 2; }
+fi
 compose() { docker compose --env-file .env.unified -p omniduplex-unified -f docker-compose.unified.yml "$@"; }
 case "${1:-}" in
   build)
