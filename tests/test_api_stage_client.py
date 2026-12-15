@@ -3,7 +3,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+import httpx
 import uvicorn
+from unittest.mock import patch
 from omniduplex_native.api_llm import ApiLLMConfig, ApiLLMOutput, ApiLLMError
 from omniduplex_native.api_routes import Route, RouteCatalog
 from omniduplex_native.api_stage_client import ApiStageClient
@@ -93,6 +95,37 @@ class ApiStageClientTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ApiWorkerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_worker_capacity_and_invalid_body_release(self):
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def provider(config, messages, **kwargs):
+            started.set()
+            await release.wait()
+            yield ApiLLMOutput("done", finish_reason="stop")
+
+        config = ApiLLMConfig("http://router/v1", "model")
+        with patch("omniduplex_native.api_worker.MAX_CONCURRENT", 1), \
+                patch("omniduplex_native.api_worker.MAX_REQUEST_BYTES", 1024):
+            app = create_app(config, provider)
+        spec = {"messages": [{"role": "user", "content": "hello"}],
+                "tools": [], "sampling": None}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                     base_url="http://worker") as client:
+            self.assertEqual((await client.post("/generate", json={})).status_code, 400)
+            with patch("omniduplex_native.api_worker.MAX_REQUEST_BYTES", 64):
+                self.assertEqual((await client.post("/generate", json=spec)).status_code, 413)
+            first = asyncio.create_task(client.post("/generate", json=spec))
+            try:
+                await asyncio.wait_for(started.wait(), 2)
+                self.assertEqual((await client.post("/generate", json=spec)).status_code, 503)
+                self.assertEqual((await client.get("/health")).status_code, 204)
+            finally:
+                release.set()
+                response = await asyncio.wait_for(first, 2)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual((await client.post("/generate", json=spec)).status_code, 200)
+
+
     async def start_worker(self, provider, config=None):
         directory = self.enterContext(TemporaryDirectory())
         socket = str(Path(directory) / "stage.sock")
