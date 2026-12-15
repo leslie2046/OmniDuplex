@@ -108,7 +108,17 @@ export default function StageOperations({monitor,session}:{monitor:Monitor;sessi
     <Notice>实验功能，仅供已断开会话的受控测试。重启可能中断会话；Head 和 LLM API 不支持此操作。API ASR Worker 要求整服务维护排空，重启后验证 Head 到 Worker 的 socket 通信。可路由不代表实际推理成功。路由池在线滚动重启需保留健康的其他实例；重启后需通过实际生成探测再恢复。</Notice>
     {history.isPending?<Spin/>:history.isError?<Alert type="error" message="无法读取运维记录" action={<Button onClick={()=>history.refetch()}>重试</Button>}/>:<>
       {!drained&&<Notice>请先进入服务或实例维护并等待相关有效网关会话归零。</Notice>}
-      <div className="tools">{candidates.map(target=><Button key={target.service} danger disabled={blocked||busy||(target.service==='asr-api'&&!serviceDrained)} onClick={()=>select(target)}>重启 {target.service}</Button>)}</div>
+      <div className="inferenceOperationRows" aria-label="Stage 独立运维">
+        {inventory.map(stage=>{
+          const target=candidates.find(t=>t.service===stage.service)
+          const reason=!supported(stage.service)?'不支持远程重启':!fresh?'运行状态未知':!target?'目标副本不符合条件':!drained||target.service==='asr-api'&&!serviceDrained?'等待维护排空':blocked?'存在未结束的任务':'可提交维护操作'
+          return <div className="title inferenceOperationRow" key={stage.service}>
+            <b>{stage.service==='judge'?'Response Judge':stage.service==='llm-api'?'LLM API':stage.service==='asr-api'?'API ASR Worker':stage.service}</b>
+            <small>{reason}</small>
+            {target?<Button danger size="small" disabled={blocked||busy||(target.service==='asr-api'&&!serviceDrained)} onClick={()=>select(target)}>重启 {target.service}</Button>:<span>—</span>}
+          </div>
+        })}
+      </div>
       {!candidates.length&&<Notice>当前没有符合重启条件的单副本 Stage。</Notice>}
       <h3>操作记录</h3>
       {rows.length?rows.map(op=><OperationItem key={op.id} op={op} session={session}/>):<Empty description="暂无运维操作"/>}

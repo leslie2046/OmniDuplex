@@ -47,10 +47,10 @@ function Editor({policy,session}:{policy:Policy;session:Session}){
     <div className="tools"><Button type="primary" loading={busy} disabled={!valid||stale} onClick={()=>void save()}>保存规则</Button><Button disabled={busy||stale} onClick={()=>{setDraft(Object.fromEntries(fields.map(f=>[f.key,String(f.value)])) as Values);setSaved(false)}}>恢复默认值</Button><Button disabled={busy} onClick={()=>{setDraft(values(policy));setVersion(policy.version);setSaved(false);setError('')}}>重新载入</Button></div>
   </>
 }
-export default function AlertPolicies({session,policies,pending,error,service}:{session:Session;policies:Policy[];pending:boolean;error:boolean;service?:string}){
+export default function AlertPolicies({session,policies,pending,error,service,embedded=false}:{session:Session;policies:Policy[];pending:boolean;error:boolean;service?:string;embedded?:boolean}){
   const [chosen,setChosen]=useState<Policy['service']>('cascade-local')
   const selected=policies.find(p=>p.service===(service??chosen))
-  return <section className="panel" aria-label="告警规则配置"><h2>告警规则配置</h2>
+  return <section className={embedded?"appForm":"panel"} aria-label="告警规则配置">{!embedded&&<h2>告警规则配置</h2>}
     {pending?<Spin/>:error?<Alert type="error" message="无法读取告警规则"/>:<>
       {!service&&<Select aria-label="规则推理服务" virtual={false} value={chosen} onChange={setChosen} options={policies.map(p=>({value:p.service,label:appModes[p.service]}))}/>}
       {selected&&<Editor key={selected.service} policy={selected} session={session}/>}

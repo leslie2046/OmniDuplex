@@ -1,29 +1,48 @@
-import { useState } from 'react'
-import { Alert, Button, Empty, Spin, Table, Tag, Notice } from './ui'
-import GpuHistory from './gpu-history'
-import { formatTime, type Session } from './client'
+import {useRef,useState} from 'react'
+import {Alert,Button,Drawer,Empty,Icon,Notice,Popover,Spin,Table,Tag} from './ui'
+import {formatTime,type Session} from './client'
 import StageOperations,{useStageTargets} from './stage-operations'
 import {StageLogButton,useStageLogTargets} from './stage-logs'
 import InstanceMaintenance from './instance-maintenance'
-
-import type { ApiResponse } from './api-contract'
+import type {ApiResponse} from './api-contract'
 
 export type RuntimeInventory=ApiResponse<'/api/admin/inference/runtime'>
 export type Monitor=RuntimeInventory['monitors'][number]
 type Snapshot=NonNullable<Monitor['snapshot']>
 export type Replica=Snapshot['stages'][number]['replicas'][number]
 type GPU=Snapshot['gpus'][number]
+type NativeStage=NonNullable<Snapshot['native_readiness']>['stages'][number]
+type StageMemory=NonNullable<Snapshot['stage_memory']>
+type MemoryRow=StageMemory['stages'][number]
 const statusNames={ok:'已采样',unreachable:'采集器不可达',unauthorized:'采集器认证失败',invalid:'快照格式或实例不匹配',stale:'采集数据已过期'}
 const states={created:'已创建',running:'运行中',paused:'已暂停',restarting:'重启中',removing:'移除中',exited:'已退出',dead:'异常停止'}
 const health={healthy:'健康',unhealthy:'不健康',starting:'初始化中'}
 const stageNames:Record<string,string>={head:'Head',asr:'ASR',judge:'Response Judge',llm:'LLM','llm-api':'LLM API','asr-api':'API ASR Worker',talker:'Talker',code2wav:'Code2Wav'}
+const profiles:Record<string,string[]>={cascade_judge_9b:['asr','judge','llm','talker','code2wav'],cascade_judge_api:['asr','judge','llm-api','talker','code2wav'],aura:['asr','llm','talker','code2wav'],'minicpm-o':['端到端']}
 const stateBadge=(r:Replica|undefined)=>r?<span className={'state '+(r.state==='running'?'active':r.state==='exited'||r.state==='dead'?'pending':'')}>{states[r.state]}</span>:<span className="state pending">未发现容器</span>
-const val=(n:number|null|undefined,unit:string)=>n==null?'—':n.toLocaleString('en-US',{maximumFractionDigits:1})+' '+unit
+const val=(n:number|null|undefined,unit:string)=>n==null?'—':n.toLocaleString('en-US',{maximumFractionDigits:1})+unit
+const gib=(n:number|null|undefined)=>n==null?'—':(n/1024).toFixed(2)+' GiB'
 const healthLabel=(r?:Replica)=>r?.health?health[r.health]:'无健康检查'
-function fresh(m:Monitor){
-  return m.status==='ok'&&m.snapshot&&Date.now()-Date.parse(m.snapshot.sampled_at)<=120000?m.snapshot:null
-}
+const within=(stamp:number,age:number,now=Date.now())=>Number.isFinite(stamp)&&now-stamp>=-10000&&now-stamp<=age
 
+export function fresh(m:Monitor|undefined){
+  return m?.status==='ok'&&m.snapshot&&within(Date.parse(m.snapshot.sampled_at),120000)?m.snapshot:null
+}
+export function readySnapshot(m:Monitor|undefined){
+  const snap=fresh(m)
+  const data=snap?.native_readiness
+  return snap?.docker_status==='ok'&&data&&within(data.sampled_at*1000,45000)?data:null
+}
+function memorySnapshot(m:Monitor){
+  const snap=fresh(m)
+  const memory=snap?.stage_memory
+  return snap?.docker_status==='ok'&&memory&&within(memory.sampled_at*1000,60000)?memory:null
+}
+export function monitorStatus(m:Monitor){
+  if(m.status!=='ok')return statusNames[m.status]
+  const snap=fresh(m)
+  return !snap?'采集数据已过期':snap.docker_status!=='ok'||snap.gpu_status!=='ok'?'部分采集失败':'采集正常'
+}
 export function stageSummary(monitors:Monitor[]){
   if(!monitors.length)return '—'
   const samples=monitors.map(fresh)
@@ -31,94 +50,132 @@ export function stageSummary(monitors:Monitor[]){
   const stages=samples.flatMap(s=>s?.stages||[])
   return stages.filter(s=>s.replicas.length>0&&s.replicas.every(r=>r.state==='running')).length+' / '+stages.length
 }
-
-function stageLabel(name:string,profile:string){
+export function nativeSummary(m:Monitor|undefined){
+  const data=readySnapshot(m)
+  if(!data||data.warmup_pending)return '—'
+  return data.stages.filter(s=>s.routable>0).length+' / '+data.stages.length
+}
+export function stageLabel(name:string,profile:string){
   return name==='llm'&&profile==='aura'?'AURA':stageNames[name]||name
 }
-
-function RuntimeMonitor({monitor,session,controlEnabled,logsEnabled}:{monitor:Monitor;session:Session;controlEnabled:boolean;logsEnabled:boolean}){
-  const [showHistory,setShowHistory]=useState(false)
-  const snapshot=fresh(monitor)
-  const status=monitor.status==='ok'&&!snapshot?'stale':monitor.status
-  const rows=(snapshot?.stages||[]).flatMap(s=>s.replicas.length?s.replicas.map(r=>({key:s.service+':'+r.id,stage:s.service,replica:r as Replica|undefined})):
-    [{key:s.service,stage:s.service,replica:undefined}])
-  type Row=typeof rows[number]
-  const logButton=(r:Row)=>logsEnabled&&r.replica?<StageLogButton target={{monitor_id:monitor.id,service:r.stage,replica:r.replica.id}} label={stageLabel(r.stage,monitor.profile)} session={session}/>:null
-  return <section className="panel">
-    <div className="title"><div><h2>{monitor.id}</h2><small>{monitor.profile}</small></div><Tag>{statusNames[status]}</Tag></div>
-    {!snapshot?<Alert type="warning" message={statusNames[status]} description="不使用旧数据推断当前容器或 GPU 状态。"/>:<>
-      <small>主机采样：{formatTime(snapshot.sampled_at)}</small>
-      <h3>Head 与 Stage 容器</h3>
-      {snapshot.docker_status!=='ok'?<Alert type="warning" message={snapshot.docker_status==='profile_mismatch'?'当前 Compose 部署与监控配置的 profile 不一致':'Docker 状态采集不可用'}/>:<>
-        <div className="wide"><Table<Row> flat rowKey="key" dataSource={rows} pagination={false} columns={[
-          {title:'阶段',render:(_,r)=>stageLabel(r.stage,monitor.profile)},
-          {title:'容器',render:(_,r)=>r.replica?<code>{r.replica.id}</code>:'—'},
-          {title:'运行状态',render:(_,r)=>stateBadge(r.replica)},
-          {title:'健康检查',render:(_,r)=>r.replica?healthLabel(r.replica):'—'},
-          {title:'重启次数',render:(_,r)=>r.replica?.restarts??'—'},
-          {title:'启动时间',render:(_,r)=>formatTime(r.replica?.started_at??null)},
-          ...(logsEnabled?[{title:'日志',render:(_:unknown,r:Row)=>logButton(r)}]:[])
-        ]}/></div>
-        <div className="narrow">{rows.map(r=><article key={r.key}><div className="title"><b>{stageLabel(r.stage,monitor.profile)}</b>{stateBadge(r.replica)}</div><dl>
-          <dt>容器</dt><dd>{r.replica?.id||'—'}</dd><dt>健康检查</dt><dd>{r.replica?healthLabel(r.replica):'—'}</dd><dt>重启次数</dt><dd>{r.replica?.restarts??'—'}</dd><dt>启动时间</dt><dd>{formatTime(r.replica?.started_at??null)}</dd>
-        </dl>{logButton(r)}</article>)}</div>
-        <Notice>容器运行状态来自 Docker；没有独立健康检查的 Stage 不等同于模型已加载或已注册到 Head。重启次数仅为当前容器计数。</Notice>
-      </>}
-      {snapshot.docker_status==='ok'&&!!snapshot.api_asr_worker?.length&&<section aria-label="辅助 CPU Worker">
-        <h3>辅助 CPU Worker</h3>
-        {snapshot.api_asr_worker.map(r=><article key={r.id}><div className="title"><div><b>API ASR Worker</b><small>CPU · asr-api</small></div>{stateBadge(r)}</div>
-          <dl><dt>容器</dt><dd><code>{r.id}</code></dd><dt>健康检查</dt><dd>{healthLabel(r)}</dd><dt>启动时间</dt><dd>{formatTime(r.started_at??null)}</dd></dl>
-          {logsEnabled&&<StageLogButton target={{monitor_id:monitor.id,service:'asr-api',replica:r.id}} label="API ASR Worker" session={session}/>}
-        </article>)}
-        <Notice>此 Worker 不属于 GPU StagePool。健康仅表示通信就绪，不代表供应商识别通过。</Notice>
-      </section>}
-      <h3>Native Stage 就绪状态</h3>
-      {snapshot.native_readiness && Date.now()-snapshot.native_readiness.sampled_at*1000<=45000?
-        <section aria-label="Native Stage 就绪状态">
-          {snapshot.native_readiness.warmup_pending&&<Notice>Head 正在等待启动预热。</Notice>}
-          <small>引擎采样：{formatTime(new Date(snapshot.native_readiness.sampled_at*1000).toISOString())}</small>
-          {snapshot.native_readiness.stages.map(s=><article key={s.stage_id}>
-            <div className="title"><b>{stageLabel(snapshot.stages[s.stage_id+1]?.service||String(s.stage_id),monitor.profile)}</b>
-              <Tag>{s.routable===0?'无可路由副本':s.mode==='local'?'本地适配器可路由':'存在可路由副本'}</Tag></div>
-            <small>已附着 {s.attached} · 可路由 {s.routable}</small>
-          </article>)}
-          <Notice>引擎副本数不等于容器数；本地 API 适配器状态不代表远端模型健康。可路由不保证实际推理成功或有剩余容量。</Notice>
-        </section>:<Notice>引擎注册状态未知（旧版 Head、未启用采集、接口不可达或数据过期）。</Notice>}
-      <h3>GPU 资源 · 主机级</h3>
-      {snapshot.gpu_status!=='ok'?<Alert type="warning" message="NVIDIA GPU 采集不可用"/>:!snapshot.gpus.length?<Empty description="未发现 NVIDIA GPU"/>:
-        <><div className="wide"><Table<GPU> flat rowKey="index" dataSource={snapshot.gpus} pagination={false} columns={[
-          {title:'GPU',render:(_,g)=>'GPU '+g.index+' · '+g.name},
-          {title:'显存占用',render:(_,g)=>val(g.memory_used_mib,'MiB')+' / '+val(g.memory_total_mib,'MiB')},
-          {title:'计算利用率',render:(_,g)=>val(g.utilization_percent,'%')},
-          {title:'温度',render:(_,g)=>val(g.temperature_c,'°C')},
-          {title:'功耗',render:(_,g)=>val(g.power_w,'W')}
-        ]}/></div><div className="narrow">{snapshot.gpus.map(g=><article key={g.index}><b>GPU {g.index} · {g.name}</b><dl>
-          <dt>显存占用</dt><dd>{val(g.memory_used_mib,'MiB')} / {val(g.memory_total_mib,'MiB')}</dd><dt>计算利用率</dt><dd>{val(g.utilization_percent,'%')}</dd><dt>温度</dt><dd>{val(g.temperature_c,'°C')}</dd><dt>功耗</dt><dd>{val(g.power_w,'W')}</dd>
-        </dl></article>)}</div></>}
-      <h3>Stage 显存 · NVIDIA 计算进程</h3>
-      {snapshot.stage_memory && Date.now()-snapshot.stage_memory.sampled_at*1000<=60000?
-        <section aria-label="Stage 显存占用">
-          <small>进程采样：{formatTime(new Date(snapshot.stage_memory.sampled_at*1000).toISOString())}</small>
-          {snapshot.stage_memory.stages.length+snapshot.stage_memory.unattributed.length===0?<Empty description="未发现 NVIDIA 计算进程"/>:
-            [...snapshot.stage_memory.stages,...snapshot.stage_memory.unattributed.map(s=>({...s,service:'unattributed'}))].map(s=><article key={s.service+':'+s.gpu_index}>
-              <div className="title"><b>{s.service==='unattributed'?'未归属进程':stageLabel(s.service,monitor.profile)} · GPU {s.gpu_index}</b><Tag>{s.unknown_processes?'部分显存未知':'已观测'}</Tag></div>
-              <small>{s.processes} 个计算进程 · {s.unknown_processes===s.processes?'显存未知':val(s.known_memory_mib,'MiB')+(s.unknown_processes?'（已知部分）':'')} · 未知 {s.unknown_processes} 个</small>
-            </article>)}
-          <Notice>仅匹配 NVIDIA 计算进程与稳定容器 PID 归属；未归属包含其他进程及采样期间变化的进程。未列出的 Stage 不推断为零显存。驱动、图形进程、共享内存等可能使进程合计与主机显存不同。</Notice>
-        </section>:<Notice>Stage 显存未知（未启用采集、采集失败或数据过期）。</Notice>}
-      <small>GPU 指标为该主机物理设备采样，包括其他进程；不是每个 Stage 独占的显存或算力。不跨主机累计同名 GPU。</small>
+function readyLabel(r?:NativeStage){
+  return r?<span className={r.routable>0?'active':'pending'}>{r.routable}/{r.attached}{r.mode==='local'&&<small> 本地</small>}</span>:'—'
+}
+type StageRow={service:string;replicas:Replica[];ready?:NativeStage;memory:MemoryRow[]}
+function rowsFor(m:Monitor):StageRow[]{
+  const snap=fresh(m)
+  if(!snap||snap.docker_status!=='ok')return []
+  const native=readySnapshot(m)
+  const memory=memorySnapshot(m)
+  const stages=[...snap.stages,...(snap.api_asr_worker?.length?[{service:'asr-api',replicas:snap.api_asr_worker}]:[])]
+  return stages.map(s=>({service:s.service,replicas:s.replicas,
+    ready:!native?.warmup_pending?native?.stages.find(n=>profiles[m.profile]?.[n.stage_id]===s.service):undefined,
+    memory:memory?.stages.filter(x=>x.service===s.service)??[]}))
+}
+function memoryLabel(rows:MemoryRow[]){
+  if(!rows.length||rows.every(r=>r.unknown_processes===r.processes))return '—'
+  return gib(rows.reduce((n,r)=>n+r.known_memory_mib,0))+(rows.some(r=>r.unknown_processes>0)?'（部分）':'')
+}
+function dockerLabel(row:StageRow){
+  if(row.replicas.length<=1)return stateBadge(row.replicas[0])
+  const running=row.replicas.filter(r=>r.state==='running').length
+  return <span className={'state '+(running===row.replicas.length?'active':'pending')}>{running}/{row.replicas.length} 运行中</span>
+}
+function healthSummary(row:StageRow){
+  if(!row.replicas.length)return '—'
+  const values=row.replicas.map(r=>r.health)
+  if(values.includes('unhealthy'))return <span className="state pending">不健康</span>
+  if(values.includes('starting'))return '初始化中'
+  if(values.every(v=>v==='healthy'))return <span className="state active">健康</span>
+  if(values.every(v=>!v))return '无健康检查'
+  return '部分无健康检查'
+}
+function StagePanel({monitor,profile,session,deployment,refresh}:{monitor?:Monitor;profile:string;session:Session;deployment:()=>void;refresh:()=>void}){
+  const logs=useStageLogTargets(session)
+  const [detail,setDetail]=useState<string|null>(null)
+  const trigger=useRef<HTMLElement|null>(null)
+  const snap=fresh(monitor)
+  const rows=monitor?rowsFor(monitor):[]
+  const selected=rows.find(s=>s.service===detail)
+  const logsEnabled=!!monitor&&!logs.isError&&!!logs.data?.includes(monitor.id)
+  const ref=profiles[profile]??[]
+  const show=(service:string,element:HTMLElement)=>{trigger.current=element;setDetail(service)}
+  const log=(row:StageRow,replica:Replica)=>monitor&&logsEnabled?
+    <StageLogButton target={{monitor_id:monitor.id,service:row.service as Parameters<typeof StageLogButton>[0]['target']['service'],replica:replica.id}} label={stageLabel(row.service,profile)} session={session} compact/>:null
+  const actions=(row:StageRow)=><div className="tools inferenceRowActions"><Button size="small" type="link" onClick={e=>show(row.service,e.currentTarget)}>详情</Button>{row.replicas.length===1&&log(row,row.replicas[0])}</div>
+  const native=readySnapshot(monitor)
+  return <section className="panel inferenceStagePanel" aria-label="流水线与 Stage">
+    <div className="title"><h2>流水线与 Stage</h2><Button type="link" size="small" onClick={deployment}>部署信息</Button></div>
+    <div className="inferenceTopology" aria-label="参考流水线与实际路由状态">{ref.map((service,i)=>{
+      const row=rows.find(r=>r.service===service)
+      return <div className="inferenceNodeWrap" key={service}>
+        {i>0&&<Icon name="ArrowRight" size={16}/>}
+        <button type="button" className="inferenceNode" disabled={!row} onClick={e=>show(service,e.currentTarget)}><b>{service==='judge'?'Judge':stageLabel(service,profile)}</b><small>{row?.ready?readyLabel(row.ready):'未知'}</small></button>
+      </div>
+    })}</div>
+    {!monitor?<Empty description="尚未配置此推理服务的主机采集器"/>:!snap?<><Alert type="warning" message={monitorStatus(monitor)} description="不使用旧数据推断当前 Stage 状态。"/><Button onClick={refresh}>重新采集</Button></>:snap.docker_status!=='ok'?<Alert type="warning" message={snap.docker_status==='profile_mismatch'?'当前 Compose 部署与监控配置的 profile 不一致':'Docker 状态采集不可用'}/>:<>
+      {native?.warmup_pending&&<Notice>Head 正在等待启动预热。</Notice>}
+      <div className="inferenceStageWide"><Table<StageRow> flat size="small" rowKey="service" dataSource={rows} pagination={false} columns={[
+        {title:'阶段',render:(_,r)=><b>{stageLabel(r.service,profile)}{r.service==='asr-api'&&<small> · CPU</small>}</b>},
+        {title:'Docker',render:(_,r)=>dockerLabel(r)},
+        {title:'可路由',render:(_,r)=>readyLabel(r.ready)},
+        {title:'显存',align:'right',render:(_,r)=>memoryLabel(r.memory)},
+        {title:'健康检查',render:(_,r)=>healthSummary(r)},
+        {title:'操作',align:'right',render:(_,r)=>actions(r)}
+      ]}/></div>
+      <div className="inferenceStageNarrow">{rows.map(r=><article key={r.service}><div className="title"><b>{stageLabel(r.service,profile)}</b>{dockerLabel(r)}</div><div className="title"><small>可路由 {readyLabel(r.ready)} · 显存 {memoryLabel(r.memory)}</small>{actions(r)}</div></article>)}</div>
     </>}
-    <InstanceMaintenance monitorId={monitor.id} session={session}/>
-    {controlEnabled&&<StageOperations monitor={monitor} session={session}/>}
-    <Button aria-expanded={showHistory} onClick={()=>setShowHistory(v=>!v)}>{showHistory?'收起 GPU 历史趋势':'查看 GPU 历史趋势'}</Button>
-    {showHistory&&<GpuHistory monitorId={monitor.id}/>}
+    <small className="inferenceNote">Docker、引擎路由与显存为独立观测；{profile==='cascade_judge_api'?'LLM API 的路由状态仅代表本地适配器。':'架构参考不代表实际模型加载。'} <Popover content={<div className="inferenceHelp">可路由不保证推理成功或有剩余容量。未配置健康检查不代表故障；缺测不推断为零。API ASR Worker 为独立 CPU 服务，不计入 Native Stage。显存为稳定容器 PID 关联的计算进程采样。</div>}><Button size="small" type="text" icon={<Icon name="Info" size={16}/>} aria-label="运行状态口径"/></Popover></small>
+    <Drawer open={detail!==null} title={detail?stageLabel(detail,profile)+' · Stage 详情':''} returnFocus={trigger} onClose={()=>setDetail(null)}>
+      {!selected?<Notice>当前采样已不可用，不能推断该 Stage 状态。</Notice>:<div className="appForm">
+        <dl><dt>阶段</dt><dd>{stageLabel(selected.service,profile)}</dd><dt>Docker</dt><dd>{dockerLabel(selected)}</dd><dt>Native 可路由</dt><dd>{readyLabel(selected.ready)}</dd><dt>进程显存</dt><dd>{memoryLabel(selected.memory)}</dd></dl>
+        {selected.ready&&<small>已附着 {selected.ready.attached} · 可路由 {selected.ready.routable} · {selected.ready.mode==='local'?'本地适配器':'远端注册'}</small>}
+        <h3>容器副本</h3>{!selected.replicas.length?<Empty description="未发现容器"/>:selected.replicas.map(replica=><article key={replica.id} className="inferenceReplica"><div className="title"><code>{replica.id}</code>{stateBadge(replica)}</div><dl><dt>健康检查</dt><dd>{healthLabel(replica)}</dd><dt>重启次数</dt><dd>{replica.restarts}</dd><dt>启动时间</dt><dd>{formatTime(replica.started_at)}</dd></dl>{log(selected,replica)}</article>)}
+        <h3>GPU 计算进程</h3>{selected.memory.length?selected.memory.map(m=><article key={m.gpu_index}><b>GPU {m.gpu_index}</b><p>{m.processes} 个进程 · {memoryLabel([m])} · 未知 {m.unknown_processes} 个</p></article>):<small>暂无可归属的显存观测。</small>}
+        <Notice>健康检查和可路由仅表示当前观测状态；不等于实际推理验证。重启次数为当前容器计数。</Notice>
+      </div>}
+    </Drawer>
   </section>
 }
-
-export default function RuntimeDetails({monitors,pending,error,refresh,session}:{monitors:Monitor[];pending:boolean;error:boolean;refresh:()=>void;session:Session}){
+function GpuCard({g,memory}:{g:GPU;memory:StageMemory|null}){
+  const used=g.memory_used_mib,total=g.memory_total_mib
+  const percent=used!=null&&total!=null&&total>0?used/total*100:null
+  const stage=memory?.stages.filter(s=>s.gpu_index===g.index)??[]
+  const other=memory?.unattributed.filter(s=>s.gpu_index===g.index)??[]
+  const attributed=stage.reduce((n,s)=>n+s.known_memory_mib,0),unattributed=other.reduce((n,s)=>n+s.known_memory_mib,0)
+  const unknown=[...stage,...other].reduce((n,s)=>n+s.unknown_processes,0)
+  const residual=used==null?null:used-attributed-unattributed
+  const split=memory&&total!=null&&total>0&&residual!=null&&residual>=0&&unknown===0&&percent!=null&&percent<=100
+  const width=(n:number)=>total&&total>0?Math.max(0,Math.min(100,n/total*100)):0
+  return <div className="inferenceGpuCard">
+    <b>{g.name} <small>· GPU {g.index}</small></b>
+    <div className="inferenceGpuValue">{gib(used)} <small>/ {gib(total)}</small></div>
+    {percent!=null&&<><svg className="inferenceMemoryBar" viewBox="0 0 100 4" preserveAspectRatio="none" role="img" aria-label={'显存占用 '+percent.toFixed(1)+'%'}>
+      <rect className="memoryFree" width="100" height="4"/>
+      {split?<><rect className="memoryStage" width={width(attributed)} height="4"/><rect className="memoryUnknown" x={width(attributed)} width={width(unattributed)} height="4"/><rect className="memoryOther" x={width(attributed+unattributed)} width={width(residual!)} height="4"/></>:<rect className="memoryStage" width={Math.max(0,Math.min(100,percent))} height="4"/>}
+    </svg><div className="title"><small>已用 {percent.toFixed(1)}%</small><small>剩余 {gib(Math.max(0,total!-used!))}</small></div></>}
+    <div className="inferenceGpuMini"><div><small>利用率</small><b>{val(g.utilization_percent,'%')}</b></div><div><small>温度</small><b>{val(g.temperature_c,'°C')}</b></div><div><small>功耗</small><b>{val(g.power_w,' W')}</b></div></div>
+    {memory?<div className="inferenceGpuLegend"><div><i className="memoryStage"/>已归属 Stage <span>{gib(attributed)}{unknown?'（已知）':''}</span></div><div><i className="memoryUnknown"/>未归属进程 <span>{gib(unattributed)}{unknown?'（已知）':''}</span></div>
+      {split?<div><i className="memoryOther"/>其他差额 <span>{gib(residual)}</span></div>:<small>进程与主机采样口径不同{unknown?'，部分进程显存未知':''}。</small>}</div>:<small>Stage 显存归属暂不可用。</small>}
+  </div>
+}
+export function RuntimeOverview({monitor,profile,session,refresh,deployment,history,pending,error}:{monitor?:Monitor;profile:string;session:Session;refresh:()=>void;deployment:()=>void;history:()=>void;pending:boolean;error:boolean}){
+  const snap=fresh(monitor)
+  return <>{error?<Alert type="error" message="运行监控读取失败" action={<Button onClick={refresh}>重试</Button>}/>:pending&&!monitor?<Spin/>:null}
+    <div className="inferenceRuntimeGrid">
+      <StagePanel key={monitor?.id??profile} monitor={monitor} profile={profile} session={session} deployment={deployment} refresh={refresh}/>
+      <section className="panel inferenceGpuPanel" aria-label="GPU 资源">
+        <div className="title"><h2>GPU 资源 <Tag>主机级</Tag></h2><Popover content={<div className="inferenceHelp">主机级物理 GPU 包括所有进程；各 Stage 仅统计可归属的 NVIDIA 计算进程。进程合计可能与主机显存不同，不跨主机累计。</div>}><Button type="text" size="small" aria-label="显存统计说明" icon={<Icon name="Info" size={16}/>}/></Popover></div>
+        {!snap?<Empty description="暂无实时 GPU 数据"/>:snap.gpu_status!=='ok'?<Alert type="warning" message="NVIDIA GPU 采集不可用"/>:!snap.gpus.length?<Empty description="未发现 NVIDIA GPU"/>:snap.gpus.map(g=><GpuCard key={g.index} g={g} memory={monitor?memorySnapshot(monitor):null}/>)}
+        <div className="title inferenceGpuFooter"><small>GPU 历史趋势</small><Button type="link" aria-label="查看 GPU 历史趋势" disabled={!monitor} onClick={history}>查看 →</Button></div>
+      </section>
+    </div></>
+}
+export function RuntimeOperations({monitor,session}:{monitor?:Monitor;session:Session}){
   const controls=useStageTargets(session)
-  const logs=useStageLogTargets(session)
-  return <><section className="panel"><div className="title"><h2>实际运行监控</h2><Button aria-label="刷新监控" aria-busy={pending} disabled={pending} loading={pending} onClick={refresh}>刷新监控</Button></div>
-    {error?<Alert type="error" message="运行监控读取失败"/>:pending&&!monitors.length?<Spin/>:!monitors.length?<Notice>尚未配置此推理服务的主机采集器（OD_INFERENCE_MONITORS）。健康探测仍可使用，实际 Stage 和 GPU 状态未知。</Notice>:<small>共配置 {monitors.length} 个采集器，每 30 秒刷新；采样超过 120 秒时隐藏过期指标。</small>}
-  </section>{!error&&monitors.map(m=><RuntimeMonitor key={m.id} monitor={m} session={session} controlEnabled={!controls.isError&&!!controls.data?.includes(m.id)} logsEnabled={!logs.isError&&!!logs.data?.includes(m.id)}/>)}</>
+  if(!monitor)return <section className="panel"><Empty description="尚未配置运维实例"/></section>
+  return <section className="panel">
+    <InstanceMaintenance key={monitor.id} monitorId={monitor.id} session={session}/>
+    {controls.isError?<Alert type="error" message="无法读取 Stage 运维权限"/>:controls.isPending?<Spin/>:controls.data?.includes(monitor.id)?<StageOperations key={monitor.id} monitor={monitor} session={session}/>:<Notice>此实例未配置 Stage Control 运维入口。</Notice>}
+  </section>
 }

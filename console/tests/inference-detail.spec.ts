@@ -1,0 +1,109 @@
+import {expect,test,type Page} from '@playwright/test'
+
+const admin={id:1,name:'管理员',role:'admin',status:'active',email:null,version:1,last_login:null,auth_source:'oidc'}
+const service={id:'cascade-api',configured:true,gateway_supported:true,native_model:'Qwen/Qwen3-ASR-1.7B',health:'healthy',bound_apps:2,enabled_apps:1,active_sessions:0,avg_ttfa_ms:null,p95_ttfa_ms:null,ttfa_samples:0,failed_responses:0,measured_responses:0}
+const stageIds=['head','asr','judge','llm-api','talker','code2wav']
+const timestamp=()=>new Date().toISOString()
+const policy={service:service.id,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}
+function snapshot(partial=false){
+  const sampled_at=timestamp(),now=Date.now()/1000
+  return {version:1,profile:'cascade_judge_api',sampled_at,docker_status:partial?'unavailable':'ok',gpu_status:'ok',
+    stages:partial?[]:stageIds.map((name,i)=>({service:name,replicas:[{id:String(i).repeat(12),state:'running',health:i===0||i===3?'healthy':null,restarts:0,started_at:sampled_at}]})),
+    native_readiness:partial?null:{version:1,sampled_at:now,warmup_pending:false,stages:stageIds.slice(1).map((name,i)=>({stage_id:i,mode:name==='llm-api'?'local':'coordinator',attached:1,routable:1}))},
+    stage_memory:partial?null:{sampled_at:now,stages:[{service:'judge',gpu_index:0,known_memory_mib:9096,processes:1,unknown_processes:0}],unattributed:[{gpu_index:0,known_memory_mib:3848,processes:2,unknown_processes:0}]},
+    gpus:[{index:0,name:'NVIDIA L20',memory_total_mib:46068,memory_used_mib:25103,utilization_percent:0,temperature_c:33,power_w:76.1}]}
+}
+async function mock(page:Page,role='admin'){
+  let saved=0
+  let currentPolicy=policy
+  await page.route('**/api/me',r=>r.fulfill({json:{user:{...admin,role},csrf:'test',auto_approve:false}}))
+  await page.route('**/api/admin/inference/services',r=>r.fulfill({json:{sampled_at:timestamp(),services:[service]}}))
+  await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:timestamp(),monitors:[
+    {id:'gpu-node-a',profile:'cascade_judge_api',service:service.id,status:'ok',snapshot:snapshot()},
+    {id:'gpu-node-b',profile:'cascade_judge_api',service:service.id,status:'ok',snapshot:snapshot(true)}
+  ]}}))
+  await page.route('**/api/admin/inference/maintenance',r=>r.fulfill({json:[{service:service.id,paused:false,version:0,state:'accepting',active_sessions:0,updated_at:null}]}))
+  await page.route('**/api/admin/inference/maintenance/instances/list',r=>r.fulfill({json:[]}))
+  await page.route('**/api/admin/inference/stage-logs/targets',r=>r.fulfill({json:['gpu-node-a']}))
+  await page.route('**/api/admin/inference/stage-operations/targets',r=>r.fulfill({json:[]}))
+  await page.route('**/api/admin/inference/rolling-jobs/targets',r=>r.fulfill({json:[]}))
+  await page.route('**/api/admin/inference/rolling-jobs',r=>r.fulfill({json:[]}))
+  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:[currentPolicy]}))
+  await page.route('**/api/admin/inference/alert-policies/cascade-api',r=>{
+    expect(r.request().method()).toBe('PATCH')
+    expect(r.request().headers()['x-csrf-token']).toBe('test')
+    expect(r.request().postDataJSON()).toMatchObject({version:0,gpu_percent:96})
+    saved++
+    currentPolicy={...policy,version:1,gpu_percent:96}
+    return r.fulfill({json:currentPolicy})
+  })
+  await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{engine:{status:'running',last_success:timestamp(),observations:15,checked_at:timestamp(),stale_after_seconds:180},active:[{service:service.id,subject:service.id,rule:'upstream_unreachable',severity:'critical',last_evaluation:timestamp()}],events:[]}}))
+  await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:new Date(Date.now()-86400000).toISOString(),end:timestamp(),step_minutes:60,buckets:[]}}))
+  await page.route('**/api/admin/inference/gpu-history?*',r=>r.fulfill({json:{enabled:true,retention_days:7,start:new Date(Date.now()-3600000).toISOString(),end:timestamp(),step_minutes:1,devices:[],selected_device_ref:null,points:[]}}))
+  return ()=>saved
+}
+
+test('审核稿四个独立页签、实例观测、详情抽屉和告警编辑',async({page},testInfo)=>{
+  const saved=await mock(page)
+  await page.goto('/services/cascade-api')
+  const nav=page.getByRole('navigation',{name:'服务详情'})
+  const metrics=page.getByRole('region',{name:'服务核心指标'})
+  const stage=page.getByRole('region',{name:'流水线与 Stage'})
+  const gpu=page.getByRole('region',{name:'GPU 资源'})
+  await expect(metrics).toContainText('6 / 6')
+  await expect(metrics).toContainText('5 / 5')
+  await expect(stage).toContainText('8.88 GiB')
+  await expect(gpu).toContainText('24.51 GiB')
+  await expect(gpu).toContainText('54.5%')
+  await expect(page.getByText('1 条活动告警待确认')).toBeVisible()
+  await expect(page.getByRole('region',{name:'告警规则配置'})).toHaveCount(0)
+  await expect(page.getByRole('region',{name:'历史响应性能'})).toHaveCount(0)
+  const detail=stage.getByRole('row').filter({hasText:'Response Judge'}).getByRole('button',{name:/详\s*情/})
+  await detail.click()
+  await expect(page.getByRole('dialog',{name:'Response Judge · Stage 详情'})).toContainText('重启次数')
+  await page.keyboard.press('Escape')
+  await expect(detail).toBeFocused()
+  await testInfo.attach('overview-light',{body:await page.screenshot({fullPage:true}),contentType:'image/png'})
+  await page.getByRole('button',{name:'切换主题'}).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme','dark')
+  await testInfo.attach('overview-dark',{body:await page.screenshot({fullPage:true}),contentType:'image/png'})
+  await page.setViewportSize({width:390,height:844})
+  await expect(stage.locator('.inferenceStageNarrow')).toBeVisible()
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+  await testInfo.attach('overview-mobile-dark',{body:await page.screenshot({fullPage:true}),contentType:'image/png'})
+  await page.getByRole('button',{name:'切换主题'}).click()
+  await testInfo.attach('overview-mobile-light',{body:await page.screenshot({fullPage:true}),contentType:'image/png'})
+  await page.getByRole('combobox',{name:'选择监控实例'}).press('ArrowDown')
+  await expect(page.getByRole('combobox',{name:'选择监控实例'})).toHaveAttribute('aria-expanded','true')
+  await page.getByRole('option',{name:'gpu-node-b',exact:true}).click()
+  await expect(stage.getByRole('alert')).toContainText('Docker 状态采集不可用')
+  await expect(gpu).toContainText('24.51 GiB')
+  await expect(metrics).not.toContainText('6 / 6')
+  await nav.getByRole('link',{name:'性能与资源'}).click()
+  await expect(page).toHaveURL(/\/performance$/)
+  await expect(page.getByRole('region',{name:'历史响应性能'})).toBeVisible()
+  await expect(page.getByRole('region',{name:'GPU 历史趋势'})).toBeVisible()
+  await expect(page.getByRole('region',{name:'流水线与 Stage'})).toHaveCount(0)
+  await nav.getByRole('link',{name:/告警/}).click()
+  await page.getByRole('button',{name:'告警规则',exact:true}).click()
+  const rules=page.getByRole('dialog',{name:'告警规则'})
+  await expect(rules).toBeVisible()
+  await rules.getByRole('spinbutton',{name:'GPU 显存水位（%）'}).fill('96')
+  await rules.getByRole('button',{name:'保存规则'}).click()
+  await expect(rules.getByText('规则已保存')).toBeVisible()
+  expect(saved()).toBe(1)
+  await page.keyboard.press('Escape')
+  await nav.getByRole('link',{name:'运维',exact:true}).click()
+  await expect(page.getByRole('region',{name:'服务维护'})).toBeVisible()
+  await expect(page.getByText('此实例未配置 Stage Control 运维入口。')).toBeVisible()
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+  await page.goBack()
+  await expect(page).toHaveURL(/\/alerts$/)
+})
+
+test('普通用户不能通过新版深链接查看推理管理',async({page})=>{
+  await mock(page,'user')
+  await page.goto('/services/cascade-api/operations')
+  await expect(page.getByText('无权查看推理服务')).toBeVisible()
+  await expect(page.getByRole('region',{name:'服务维护'})).toHaveCount(0)
+})

@@ -28,22 +28,23 @@ test('实际 Stage 和 GPU 快照、失效与移动端展示',async({page})=>{
   })
   await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:new Date(Date.now()-86400000).toISOString(),end:new Date().toISOString(),step_minutes:60,buckets:[]}}))
   await page.goto('/services/cascade-api')
-  await expect(page.getByRole('heading',{name:'实际运行监控'})).toBeVisible()
-  await expect(page.getByRole('heading',{name:'gpu-node-a'})).toBeVisible()
-  const panel=page.locator('section.panel').filter({has:page.getByRole('heading',{name:'gpu-node-a',exact:true})})
-  await expect(panel.locator('.wide').getByText('未发现容器',{exact:true})).toBeVisible()
-  await expect(panel.locator('.wide').getByText('已退出',{exact:true})).toBeVisible()
-  // Both the Stage table and GPU table use the same responsive layout classes.
-  // Scope to the GPU row/card by its actual device identity, not DOM order.
-  const gpuRow=panel.locator('.wide').getByRole('row').filter({has:page.getByRole('cell',{name:'GPU 0 · NVIDIA L20',exact:true})})
-  await expect(gpuRow).toBeVisible()
-  await expect(gpuRow.getByRole('cell',{name:'25,000 MiB / 46,068 MiB',exact:true})).toBeVisible()
-  await expect(gpuRow.getByRole('cell',{name:'72 %',exact:true})).toBeVisible()
+  const panel=page.getByRole('region',{name:'流水线与 Stage'})
+  await expect(panel).toBeVisible()
+  await expect(page.getByRole('combobox',{name:'选择监控实例'})).toBeVisible()
+  await expect(panel.locator('.inferenceStageWide').getByText('未发现容器',{exact:true})).toBeVisible()
+  await expect(panel.locator('.inferenceStageWide').getByText('已退出',{exact:true})).toBeVisible()
+  const gpu=page.getByRole('region',{name:'GPU 资源'})
+  await expect(gpu.getByText(/NVIDIA L20/)).toBeVisible()
+  await expect(gpu).toContainText('24.41 GiB')
+  await expect(gpu).toContainText('44.99 GiB')
+  await expect(gpu).toContainText('72%')
+  await expect(page.getByRole('region',{name:'服务核心指标'})).toContainText('4 / 6')
+  await expect(page.getByRole('region',{name:'历史响应性能'})).toHaveCount(0)
+  await expect(page.getByRole('region',{name:'告警规则配置'})).toHaveCount(0)
+  await expect(page.getByRole('region',{name:'Stage 远程运维'})).toHaveCount(0)
   await page.setViewportSize({width:390,height:844})
-  const gpuCard=panel.locator('.narrow article').filter({has:page.getByText('GPU 0 · NVIDIA L20',{exact:true})})
-  await expect(gpuCard).toBeVisible()
-  await expect(gpuCard).toContainText('25,000 MiB / 46,068 MiB')
-  await expect(gpuCard).toContainText('72 %')
+  await expect(panel.locator('.inferenceStageNarrow').getByText('未发现容器',{exact:true})).toBeVisible()
+  await expect(gpu.getByText(/NVIDIA L20/)).toBeVisible()
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
   // The Ant Design loading icon may remain during its exit animation.
   // The accessible name must stay stable both during and after loading.
@@ -60,7 +61,8 @@ test('实际 Stage 和 GPU 快照、失效与移动端展示',async({page})=>{
   }
   await expect(refresh).toBeEnabled()
   await expect(panel.getByRole('alert')).toContainText('采集数据已过期')
-  await expect(panel.getByText('NVIDIA L20',{exact:false})).toHaveCount(0)
+  await expect(gpu.getByText('NVIDIA L20',{exact:false})).toHaveCount(0)
+  await expect(gpu.getByText('暂无实时 GPU 数据')).toBeVisible()
 })
 
 test('未配置采集器不推断 Stage 或 GPU 状态',async({page})=>{
@@ -76,7 +78,7 @@ test('未配置采集器不推断 Stage 或 GPU 状态',async({page})=>{
   await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:new Date(Date.now()-86400000).toISOString(),end:new Date().toISOString(),step_minutes:60,buckets:[]}}))
   await page.goto('/services/cascade-api')
   await expect(page.getByText('尚未配置此推理服务的主机采集器',{exact:false})).toBeVisible()
-  await expect(page.getByRole('heading',{name:'GPU 资源 · 主机级'})).toHaveCount(0)
+  await expect(page.getByText('暂无实时 GPU 数据',{exact:true})).toBeVisible()
 })
 
 
@@ -129,7 +131,7 @@ for(const scope of ['service','instance'] as const)test('管理员 Stage 重启�
     operation={...operation,state:'service_routable',readiness_verified:true}
     return r.fulfill({json:operation})
   })
-  await page.goto('/services/cascade-api')
+  await page.goto('/services/cascade-api/operations')
   const restart=page.getByRole('button',{name:'重启 judge',exact:true})
   await expect(restart).toBeDisabled()
   if(scope==='service'){
@@ -240,7 +242,7 @@ test('Native 实际生成探测需要排空、确认并展示脱敏指标',async
     result={...body,monitor_id:'gpu-node-a',state:'passed',code:'ok',started_at:new Date().toISOString(),finished_at:new Date().toISOString(),ttft_ms:123,ttfa_ms:456,total_ms:789}
     return r.fulfill({json:result})
   })
-  await page.goto('/services/aura')
+  await page.goto('/services/aura/operations')
   const button=page.getByRole('button',{name:'文本与音频探测',exact:true})
   await expect(button).toBeDisabled()
   await page.getByRole('button',{name:'进入实例维护',exact:true}).click()
@@ -298,7 +300,7 @@ for(const release of [false,true])test('自动滚动任务展示固定实例顺�
     job={...job,state:'stopped',stop_requested:true}
     return r.fulfill({json:job})
   })
-  await page.goto('/services/aura')
+  await page.goto('/services/aura/operations')
   if(release){
     // Ant Design overlays the readonly combobox with its visible selected value.
     const stageSelect=page.locator('.ant-select[aria-label="滚动重启 Stage"]')
