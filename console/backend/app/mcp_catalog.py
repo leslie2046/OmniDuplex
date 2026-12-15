@@ -16,8 +16,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .config import McpConnection
-from .models import AppMcpGrant, Application, Audit, McpServer, McpTool, ModelProvider, User
-from .provider_credentials import CredentialError, decrypt, encrypt
+from .models import AppMcpGrant, Application, Audit, McpServer, McpTool, User
+from .provider_credentials import CredentialError, decrypt, encrypt, existing_credentials
+from .access import lock_access
 
 NAME = re.compile(r"^[A-Za-z0-9_-]+$")
 
@@ -125,10 +126,7 @@ def stored_connection(cfg, row):
 
 def save_connection(db, cfg, row, connection):
     # Reuse the issuer key volume but bind ciphertext to a distinct MCP identity.
-    existing = db.scalar(select(func.count()).select_from(McpServer).where(
-        McpServer.issuer == row.issuer, McpServer.connection_ciphertext.is_not(None)))
-    existing += db.scalar(select(func.count()).select_from(ModelProvider).where(
-        ModelProvider.issuer == row.issuer, ModelProvider.credential_ciphertext.is_not(None)))
+    existing = existing_credentials(db, row.issuer)
     endpoint = connection.endpoint.get_secret_value()
     authorization = connection.authorization.get_secret_value()
     host = urlsplit(endpoint).netloc
@@ -291,6 +289,7 @@ def mcp_router(cfg, database, current, admin):
 
     @api.post("/api/admin/mcp", status_code=201)
     def create(value: ServerInput, actor: User = Depends(admin), db: Session = Depends(database)) -> ServerView:
+        lock_access(db)
         connection = validated_connection(value.endpoint, value.authorization or "")
         validate_owner(db, actor, value.owner_id)
         row = McpServer(id="mc_" + uuid4().hex, issuer=actor.issuer,
@@ -302,6 +301,7 @@ def mcp_router(cfg, database, current, admin):
 
     @api.patch("/api/admin/mcp/{sid}")
     def edit(sid: str, value: ServerEdit, actor: User = Depends(admin), db: Session = Depends(database)) -> ServerView:
+        lock_access(db)
         row = server(db, actor, sid)
         check(row, value.version)
         owner_id = value.owner_id if "owner_id" in value.model_fields_set else row.owner_id

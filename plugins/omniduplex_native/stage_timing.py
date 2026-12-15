@@ -13,6 +13,31 @@ class StageTiming:
     origin: float | None = None
     stages: dict = field(default_factory=dict)
 
+    def seed_api_asr(self, interval):
+        """Seed the same request clock with a completed remote recognition.
+
+        Includes the Head-to-worker round trip, private lookup, PCM conversion
+        and provider call. It is not provider compute time or streaming TTFT.
+        A malformed or missing observation never fabricates a GPU stage.
+        """
+        if (self.origin is not None or not isinstance(interval, (list, tuple))
+                or len(interval) != 2):
+            return
+        start, end = interval
+        if (any(type(v) not in (int, float) or not math.isfinite(v) for v in interval)
+                or not 0 < start <= end or end - start > 60):
+            return
+        elapsed = (end - start) * 1000
+        self.origin = start
+        self.stages["0"] = {
+            "omni_api_asr_completed": True,
+            "omni_api_asr_total_ms": elapsed,
+            "omni_observed_submit_ms": 0.0,
+            "omni_observed_first_ms": elapsed,
+            "omni_observed_last_ms": elapsed,
+            "omni_observed_finish_ms": elapsed,
+        }
+
     def observe(self, stage, submits, now, *, nonempty=False, finished=False, output_kind=None, raw_terminal=False):
         valid = {i: t for i, t in submits.items()
                  if isinstance(t, (int, float)) and math.isfinite(t) and 0 < t <= now}
@@ -21,10 +46,12 @@ class StageTiming:
         if self.origin is None:
             self.origin = min(valid.values())
         for i, t in valid.items():
-            if t >= self.origin:
+            if t >= self.origin and not (str(i) == "0" and self.stages.get("0", {}).get("omni_api_asr_completed")):
                 self.stages.setdefault(str(i), {}).setdefault(
                     "omni_observed_submit_ms", (t - self.origin) * 1000)
         row = self.stages.setdefault(str(stage), {})
+        if row.get("omni_api_asr_completed") is True:
+            return
         elapsed = (now - self.origin) * 1000
         if nonempty:
             row.setdefault("omni_observed_first_ms", elapsed)
@@ -171,6 +198,32 @@ def llm_token_counts(output):
         tokens = getattr(item, "token_ids", None)
     return (len(prompt) if prompt is not None else None,
             len(tokens) if tokens is not None else None)
+
+
+def llm_api_usage(output):
+    """Distinguish a completed remote LLM request from native token IDs."""
+    inner = getattr(output, "request_output", None)
+    request = inner if inner is not None else output
+    completions = getattr(request, "outputs", None)
+    item = completions[0] if completions else request
+    if getattr(item, "api_request_completed", None) is not True:
+        return None
+    usage = getattr(item, "api_usage", None)
+    if (isinstance(usage, (list, tuple)) and len(usage) == 2
+            and all(type(v) is int and 0 <= v <= 10_000_000 for v in usage)):
+        return tuple(usage)
+    # Completed request observed; provider usage missing or invalid.
+    return (None, None)
+
+
+def llm_reasoning_observed(output):
+    """A provider adapter's typed terminal observation, never raw thinking."""
+    inner = getattr(output, "request_output", None)
+    request = inner if inner is not None else output
+    completions = getattr(request, "outputs", None)
+    item = completions[0] if completions else request
+    value = getattr(item, "api_reasoning_observed", None)
+    return value if type(value) is bool else None
 
 
 def talker_output_visible(pool, output):

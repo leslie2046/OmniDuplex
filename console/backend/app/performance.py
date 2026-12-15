@@ -8,11 +8,11 @@ from collections import OrderedDict
 from dataclasses import dataclass, field
 from time import monotonic
 
-from sqlalchemy import update
+from sqlalchemy import func, update
 from sqlalchemy.dialects.postgresql import insert
 
 from .access import now
-from .models import RealtimeMcpCall, RealtimeResponse, RealtimeSession
+from .models import ProviderAsrSample, ProviderUsageSample, RealtimeMcpCall, RealtimeResponse, RealtimeSession
 
 log = logging.getLogger(__name__)
 MAX_MS = 86_400_000
@@ -21,6 +21,8 @@ MAX_BROWSER_MS = 120_000
 BROWSER_FIELDS = ('browser_packet_to_playback_ms', 'browser_asr_to_playback_ms',
                   'browser_endpoint_to_playback_ms')
 PLAYBACK_EVENT = 'console.performance.playback'
+ASR_OBSERVATION_EVENT = 'duplex.omniduplex.api_asr.observed'
+ASR_OBSERVATION_STATUSES = frozenset({'unknown','succeeded','empty','failed','cancelled'})
 STAGE_FIELDS = {
     "omni_observed_submit_ms", "omni_observed_first_ms", "omni_observed_last_ms",
     "omni_observed_finish_ms", "omni_codec_first_ms", "omni_codec_last_ms",
@@ -85,6 +87,18 @@ def request_snapshot(event):
     return None, {}
 
 
+def api_usage_snapshot(snapshot):
+    # Only an explicit terminal remote request is eligible. Never use response
+    # aggregates, locally tokenized text, or thinking evidence as a usage proxy.
+    rows = [row for key, row in snapshot.items()
+            if isinstance(key, str) and re.fullmatch(r"(?:[0-9]|[12][0-9]|3[01])", key)
+            and isinstance(row, dict) and row.get("omni_api_request_completed") is True]
+    if len(rows) != 1:
+        return None
+    pair = (tokens(rows[0].get("omni_api_input_tokens")), tokens(rows[0].get("omni_api_output_tokens")))
+    return pair if all(v is not None for v in pair) else (None, None)
+
+
 def merge_stages(target, snapshot):
     for stage_id, values in snapshot.items():
         if not isinstance(stage_id, str) or not re.fullmatch(r"(?:[0-9]|[12][0-9]|3[01])", stage_id):
@@ -95,6 +109,11 @@ def merge_stages(target, snapshot):
             value = tokens(values.get(name)) if name in TOKEN_FIELDS else metric(values.get(name))
             if value is not None and (name not in FIRST_FIELDS or name not in stage):
                 stage[name] = value
+        if stage_id == "0" and values.get("omni_api_asr_completed") is True:
+            elapsed = metric(values.get("omni_api_asr_total_ms"), 60000)
+            if elapsed is not None:
+                stage["omni_api_asr_completed"] = True
+                stage["omni_api_asr_total_ms"] = elapsed
         if values.get("omni_llm_token_count_invalid") is True:
             stage["omni_llm_token_count_invalid"] = True
 
@@ -139,7 +158,7 @@ class ResponseObservation:
 
 
 class Collector:
-    def __init__(self, session_id, emit, *, clock=monotonic, browser=False):
+    def __init__(self, session_id, emit, *, clock=monotonic, browser=False, provider_usage=False, provider_asr=False):
         self.session_id, self.emit, self.clock = session_id, emit, clock
         self.inputs = OrderedDict()
         self.active = OrderedDict()
@@ -147,6 +166,9 @@ class Collector:
         self.ready = False
         self.browser = browser
         self.playback_offers = OrderedDict()
+        self.provider_usage = provider_usage
+        self.provider_asr = provider_asr
+        self.usage_seen = OrderedDict()
 
     def ref(self, kind, value):
         return hashlib.sha256((self.session_id + "\0" + kind + "\0" + value).encode()).hexdigest()
@@ -163,8 +185,27 @@ class Collector:
                 if key not in self.inputs:
                     bounded_put(self.inputs, key, InputObservation("text", self.clock()), 128)
 
+    def observe_asr(self, event):
+        if not self.provider_asr:
+            return
+        value = obj(event.get("event"))
+        attempt, status, duration = value.get("attempt_id"), value.get("status"), value.get("total_ms")
+        if (value.get("type") != "omniduplex.api_asr.observed"
+                or not isinstance(attempt, str) or not re.fullmatch(r"[0-9a-f]{32}", attempt)
+                or not isinstance(status, str) or status not in ASR_OBSERVATION_STATUSES
+                or (duration is not None and (type(duration) is not int or not 0 <= duration <= 60000))
+                or (status == "unknown" and duration is not None)):
+            return
+        item = identifier(value.get("input_item_id"))
+        self.emit(("provider_asr", {"id": self.ref("provider_asr", attempt),
+            "session_id": self.session_id, "input_ref": self.ref("input", item) if item else None,
+            "observed_at": now(), "status": status, "total_ms": duration}))
+
     def observe(self, event):
         t = event.get("type")
+        if t == ASR_OBSERVATION_EVENT:
+            self.observe_asr(event)
+            return
         stamp = self.clock()
         response = obj(event.get("response"))
         rid = identifier(event.get("response_id")) or identifier(response.get("id"))
@@ -191,6 +232,14 @@ class Collector:
                 oldest = next(iter(self.active))
                 self.finish(oldest, "incomplete")
             self.active[rid] = ResponseObservation(rid, key, now(), stamp)
+        ref, snapshot = request_snapshot(event)
+        if self.provider_usage and ref is not None and ref not in self.usage_seen:
+            pair = api_usage_snapshot(snapshot)
+            if pair is not None:
+                bounded_put(self.usage_seen, ref, True, 4096)
+                self.emit(("provider_usage", {"id": self.ref("provider_usage", ref),
+                    "session_id": self.session_id, "observed_at": now(),
+                    "input_tokens": pair[0], "output_tokens": pair[1]}))
         row = self.active.get(rid)
         if not row:
             return
@@ -213,7 +262,6 @@ class Collector:
         merge_stages(row.stages, stage_snapshot(event))
         # Group request-local snapshots only when the native service explicitly
         # identifies the originating request. No "last request" inference.
-        ref, snapshot = request_snapshot(event)
         if ref is not None:
             key = self.ref("native_request", ref)
             if key in row.native_requests or len(row.native_requests) < 8:
@@ -297,6 +345,18 @@ class Collector:
 def persist(engine, session_id, batch):
     rows = [value for kind, value in batch if kind == "response"]
     ready = next((value for kind, value in batch if kind == "ready"), None)
+    usage = [value for kind, value in batch if kind == "provider_usage" and value["session_id"] == session_id]
+    # Coalesce each attempt's start and terminal before a single UPSERT.
+    asr = {}
+    for kind, value in batch:
+        if kind != "provider_asr" or value["session_id"] != session_id:
+            continue
+        old = asr.get(value["id"])
+        if old is None:
+            asr[value["id"]] = value
+        elif old["status"] == "unknown" and value["status"] != "unknown":
+            asr[value["id"]] = {**value, "observed_at":old["observed_at"],
+                                "input_ref":old["input_ref"] or value["input_ref"]}
     # Coalesce start and terminal snapshots before PostgreSQL UPSERT.
     calls = {}
     for kind, value in batch:
@@ -308,6 +368,15 @@ def persist(engine, session_id, batch):
                          RealtimeSession.ready_at.is_(None)).values(ready_at=ready))
         if rows:
             conn.execute(insert(RealtimeResponse).values(rows).on_conflict_do_nothing(index_elements=["id"]))
+        if usage:
+            conn.execute(insert(ProviderUsageSample).values(usage).on_conflict_do_nothing(index_elements=["id"]))
+        if asr:
+            stmt = insert(ProviderAsrSample).values(list(asr.values()))
+            conn.execute(stmt.on_conflict_do_update(index_elements=["id"],
+                set_={"status":stmt.excluded.status, "total_ms":stmt.excluded.total_ms,
+                      "input_ref":func.coalesce(ProviderAsrSample.input_ref, stmt.excluded.input_ref)},
+                where=((ProviderAsrSample.status == "unknown") & (stmt.excluded.status != "unknown")
+                       & (ProviderAsrSample.session_id == stmt.excluded.session_id))))
         for kind, sample in batch:
             if kind == 'playback':
                 conn.execute(update(RealtimeResponse).where(
@@ -326,12 +395,13 @@ def persist(engine, session_id, batch):
 
 class TraceWriter:
     """Bounded queue, one worker per connection. No database calls in audio relay."""
-    def __init__(self, engine, session_id, *, browser=False):
+    def __init__(self, engine, session_id, *, browser=False, provider_usage=False, provider_asr=False):
         self.engine, self.session_id = engine, session_id
         self.queue = asyncio.Queue(maxsize=256)
         self.dropped = 0
         self.live = []
-        self.collector = Collector(session_id, self.enqueue, browser=browser)
+        self.collector = Collector(session_id, self.enqueue, browser=browser, provider_usage=provider_usage,
+                                   provider_asr=provider_asr)
         self.task = asyncio.create_task(self.run())
 
     def enqueue(self, value):

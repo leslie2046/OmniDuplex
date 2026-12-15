@@ -1,11 +1,12 @@
 from datetime import datetime
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .models import RealtimeMcpCall, RealtimeResponse, RealtimeSession, User
+from .models import ProviderAsrSample, RealtimeMcpCall, RealtimeResponse, RealtimeSession, User
 
 
 class GatewayTimeline(BaseModel):
@@ -59,6 +60,21 @@ class TracePage(BaseModel):
     items: list[ResponseTrace]
 
 
+class AsrCallTrace(BaseModel):
+    id: str
+    input_ref: str | None
+    observed_at: datetime
+    status: Literal["unknown", "succeeded", "empty", "failed", "cancelled"]
+    total_ms: int | None
+    response_trace_observed: bool | None
+
+
+class AsrCallPage(BaseModel):
+    asr_model: str | None
+    total: int
+    items: list[AsrCallTrace]
+
+
 class McpCallTrace(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str
@@ -105,6 +121,24 @@ def performance_router(database, current):
                            .offset((page - 1) * 10).limit(10)).all()
         return TracePage(model=record.model, llm_model=record.llm_model, trace_enabled=record.trace_enabled,
                          mcp_trace_enabled=record.mcp_trace_enabled, ready_at=record.ready_at, total=total, items=items)
+
+    @api.get("/api/me/sessions/{session_id}/asr-calls")
+    def asr_calls(session_id: str, actor: User = Depends(current), db: Session = Depends(database),
+                  page: int = Query(1, ge=1, le=1000000)) -> AsrCallPage:
+        record = visible_session(db, actor, session_id)
+        sample = ProviderAsrSample
+        scope = sample.session_id == record.id
+        linked = select(RealtimeResponse.id).where(
+            RealtimeResponse.session_id == sample.session_id,
+            RealtimeResponse.input_ref == sample.input_ref).correlate(sample).exists()
+        total = db.scalar(select(func.count()).select_from(sample).where(scope))
+        rows = db.execute(select(sample, linked.label("linked")).where(scope)
+            .order_by(sample.observed_at, sample.id).offset((page-1)*10).limit(10)).all()
+        items = [AsrCallTrace(id=row.id, input_ref=row.input_ref, observed_at=row.observed_at,
+            status=row.status, total_ms=row.total_ms,
+            response_trace_observed=bool(observed) if row.input_ref is not None else None)
+            for row, observed in rows]
+        return AsrCallPage(asr_model=record.asr_upstream_model, total=total, items=items)
 
     @api.get("/api/me/sessions/{session_id}/mcp-calls")
     def mcp_calls(session_id: str, actor: User = Depends(current), db: Session = Depends(database),

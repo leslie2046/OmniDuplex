@@ -9,6 +9,7 @@ EDITS = [
             if isinstance(payload, dict):
                 payload = dict(payload)
                 payload.pop("_streaming_asr_text", None)
+                payload.pop("_api_asr_timing", None)
             streaming_text = None
             from omniduplex_native.streaming_asr import StreamingCommitBuffer
             buffer = self._ctx.model_state.audio_buffer
@@ -19,6 +20,26 @@ EDITS = [
             if expected_epoch is not None and session.epoch != expected_epoch:
                 return True, False
             payload, remaining_input = self._ctx.plugin.split_transcription_input(payload)
+            # Resolve only the actual committed unit after native splitting.
+            # ASR routing comes from the verified session, never input payload.
+            from omniduplex_native.api_asr_routes import ASR_INFO
+            asr_route = session.runtime_config.get(ASR_INFO)
+            if final and asr_route and isinstance(payload, dict) and payload.get("audio"):
+                if self._ctx.run.closing:
+                    return True, False
+                from omniduplex_native.api_asr_worker import committed_transcript
+                from omniduplex_native.api_asr_observation import observe_committed
+                from time import perf_counter
+                epoch = session.epoch
+                asr_started = perf_counter()
+                streaming_text = await observe_committed(committed_transcript, asr_route, payload,
+                                                        self._out.emit, epoch=epoch)
+                asr_finished = perf_counter()
+                if (self._ctx.run.closing or session.epoch != epoch
+                        or session.runtime_config.get(ASR_INFO) != asr_route):
+                    return True, False
+                payload["_streaming_asr_text"] = streaming_text
+                payload["_api_asr_timing"] = (asr_started, asr_finished)
 """
     ),
     (
@@ -35,13 +56,13 @@ EDITS = [
     ),
 ]
 
-def patch():
-    spec = importlib.util.find_spec("vllm_omni.engine.duplex.session.model_channel")
+def edit(module, edits):
+    spec = importlib.util.find_spec(module)
     if spec is None or not spec.origin:
         raise RuntimeError("Cannot locate native model channel")
     path = Path(spec.origin)
     source = path.read_text()
-    for before, after in EDITS:
+    for before, after in edits:
         if after in source:
             continue
         if source.count(before) != 1:
@@ -49,6 +70,22 @@ def patch():
         source = source.replace(before, after)
     compile(source, str(path), "exec")
     path.write_text(source)
+
+
+def patch():
+    edit("vllm_omni.engine.duplex.session.model_channel", EDITS)
+    edit("vllm_omni.engine.duplex.session.engine_session", [(
+        "        extra_body = self.config.extra_body\n        realtime_tools = _copy_list(extra_body.get(\"realtime_tools\"))\n",
+        """        # Ack the actual verified runtime route, never the client config.
+        from omniduplex_native.api_asr_routes import ASR_ACK_FIELD, bound_route
+        asr_bound_route = bound_route(self.runtime_config)
+        if asr_bound_route is not None:
+            payload[ASR_ACK_FIELD] = asr_bound_route
+        extra_body = self.config.extra_body
+        realtime_tools = _copy_list(extra_body.get("realtime_tools"))
+""",
+    )])
+
 
 if __name__ == "__main__":
     patch()

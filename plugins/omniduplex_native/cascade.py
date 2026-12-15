@@ -22,17 +22,18 @@ from vllm_omni.engine.duplex.response_judge import JudgeSpec, _chat_prompt, _cha
 from omniduplex_native.judge_context import contextual_transcript
 from omniduplex_native.text import DEFAULT_PROMPT, clean_asr, output_text, render_prompt, speech_prefix
 from omniduplex_native.projection import CascadeDataPlane
-from omniduplex_native.stage_timing import (has_pcm, llm_token_counts,
+from omniduplex_native.stage_timing import (has_pcm, llm_token_counts, llm_reasoning_observed, llm_api_usage,
     talker_output_visible, talker_terminal_success)
 from omniduplex_native.sentence_stream import plan_sentence_forward
 from omniduplex_native.tool_parser import parser_name_for_model
 from omniduplex_native.api_profile import enabled as api_stage_enabled, api_prompt
 from omniduplex_native.api_routes import ROUTE_FIELD, ROUTE_INFO, route_for_update, signing_key
+from omniduplex_native.api_asr_routes import ASR_FIELD, ASR_INFO, ASR_HASH, ASR_ACK_FIELD, enabled as api_asr_enabled, asr_route_for_update
 
 logger = logging.getLogger(__name__)
 
 TTS_KEYS = ("tts_speaker", "tts_language", "tts_instruct")
-PRIVATE = frozenset({"cascade_batch", "cascade_results", "cascade_exchanges", "cascade_api_calls"})
+PRIVATE = frozenset({"cascade_batch", "cascade_results", "cascade_exchanges", "cascade_api_calls", ASR_INFO, ASR_HASH, ASR_ACK_FIELD})
 
 
 def register():
@@ -58,6 +59,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         self.codec = 4
         self.incremental_tts = False
         self.streaming_asr = enabled()
+        self.api_asr = api_asr_enabled()
         self.streaming_judge_config = None
         self.streaming_judge_spec = None
         self.data_plane = CascadeDataPlane(encode_audio)
@@ -72,7 +74,9 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
 
     def configure_resolved_stages(self, stages, *, local_full_pipeline):
         super().configure_resolved_stages(stages, local_full_pipeline=local_full_pipeline)
-        if self.streaming_asr:
+        if self.api_asr and (not api_stage_enabled(self.llm) or not signing_key() or self.streaming_asr):
+            raise DuplexRuntimeConfigError("API ASR requires the signed API cascade Head without experimental streaming ASR")
+        if self.streaming_asr or self.api_asr:
             self.streaming_judge_config = next(s.model_config for s in stages if s.stage_id == self.judge)
             self.streaming_judge_spec = JudgeSpec.for_model_config(self.streaming_judge_config)
             if self.streaming_judge_spec.format != 'chat_yes_no':
@@ -137,6 +141,14 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
                 state.timing.observe_llm_tokens(stage_id, now, input_tokens=prompt_count,
                                                 output_tokens=output_count)
                 row = state.timing.stages.get(str(stage_id), {})
+                api_usage = llm_api_usage(output) if finished else None
+                if api_usage is not None:
+                    row["omni_api_request_completed"] = True
+                    if api_usage[0] is not None:
+                        row["omni_api_input_tokens"], row["omni_api_output_tokens"] = api_usage
+                observed = llm_reasoning_observed(output) if finished else None
+                if observed is not None:
+                    row["omni_api_reasoning_observed"] = observed
                 if finished and not row.get("omni_llm_metrics_logged"):
                     row["omni_llm_metrics_logged"] = True
                     logger.info("LLM performance request=%s input_tokens=%s output_tokens=%s decode_ms=%s TPS=%s TPOT_ms=%s",
@@ -227,6 +239,14 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             except ValueError as exc:
                 raise DuplexRuntimeConfigError(str(exc)) from None
             extra.pop(ROUTE_FIELD)
+        if ASR_FIELD in extra:
+            if not self.api_asr or not api_stage_enabled(self.llm):
+                raise DuplexRuntimeConfigError("API ASR route selection is unavailable")
+            try:
+                updated.update(asr_route_for_update(extra, current, signing_key()))
+            except ValueError as exc:
+                raise DuplexRuntimeConfigError(str(exc)) from None
+            extra.pop(ASR_FIELD)
         self.validate_client_extra_body(extra)
         if api_stage_enabled(self.llm) and any(k in extra for k in ("api", "api_key", "base_url", "api_base_url", "llm_api_key", "llm_api_base_url", "llm_api_model", "llm_backend", "model")):
             raise DuplexRuntimeConfigError("LLM connection settings are server-owned")
@@ -267,7 +287,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         return updated
 
     def input_stage_id(self, payload):
-        if self.streaming_asr and isinstance(payload, Mapping) and payload.get('_streaming_asr_text'):
+        if (self.streaming_asr or self.api_asr) and isinstance(payload, Mapping) and payload.get('_streaming_asr_text'):
             return self.judge
         return 0 if isinstance(payload, Mapping) and payload.get("audio") else self.llm
 
@@ -275,6 +295,8 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         if not final or not isinstance(payload, Mapping) or payload.get("video_frames"):
             raise DuplexRuntimeConfigError("Cascade requires a committed audio or text turn")
         audio = payload.get("audio")
+        if audio and runtime_config.get(ASR_INFO) and not payload.get("_streaming_asr_text"):
+            raise DuplexRuntimeConfigError("Verified remote ASR transcript required")
         history = [{"role": role, "content": text} for role, text in
                    duplex_text_history(session_config.get("conversation", []))
                    if role in ("user", "assistant") and text.strip()]
@@ -310,15 +332,18 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             elif signing_key():
                 raise DuplexRuntimeConfigError("API route authorization required")
         input_source_id = None
-        if audio or (self.streaming_asr and payload.get("_streaming_asr_text")):
+        if audio or ((self.streaming_asr or self.api_asr) and payload.get("_streaming_asr_text")):
             input_source_id = session_config.get("conversation_user_source_ids", {}).get(payload.get("realtime_item_id"))
         self.data_plane.set_request(request_id, session_config.get("modalities", ["text", "audio"]),
                                     tools, input_source_id=input_source_id)
-        streaming_text = payload.get('_streaming_asr_text') if self.streaming_asr else None
+        streaming_text = payload.get('_streaming_asr_text') if (self.streaming_asr or self.api_asr) else None
         if streaming_text:
             info['streaming_asr_text'] = streaming_text
             info['streaming_asr_reject_label'] = str(self.streaming_judge_spec.options.get('reject_label', 'NO'))
-            self.data_plane.requests[request_id].streaming_asr = True
+            state = self.data_plane.requests[request_id]
+            state.streaming_asr = True
+            if runtime_config.get(ASR_INFO):
+                state.timing.seed_api_asr(payload.get("_api_asr_timing"))
             prompt = _chat_prompt(self.streaming_judge_spec, contextual_transcript(streaming_text, history), self.streaming_judge_config)
             prompt['additional_information'] = info
         elif audio:

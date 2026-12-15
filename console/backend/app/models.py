@@ -70,7 +70,8 @@ class Application(Base):
     model: Mapped[str] = mapped_column(String(32))
     enabled: Mapped[bool] = mapped_column(default=True)
     version: Mapped[int] = mapped_column(default=1)
-    provider_model_id: Mapped[str | None] = mapped_column(String(36))
+    provider_model_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    asr_model_id: Mapped[str | None] = mapped_column(String(36), index=True)
     session_defaults: Mapped[dict] = mapped_column(JSONB, default=dict, server_default='{}')
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
@@ -116,10 +117,47 @@ class RealtimeSession(Base):
     model: Mapped[str | None] = mapped_column(String(32))
     ready_at: Mapped[datetime | None]
     llm_model: Mapped[str | None] = mapped_column(String(120))
+    # Historical routing identity: never join the current application binding.
+    provider_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    provider_model_id: Mapped[str | None] = mapped_column(String(36))
+    asr_provider_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    asr_provider_model_id: Mapped[str | None] = mapped_column(String(36))
+    asr_upstream_model: Mapped[str | None] = mapped_column(String(120))
     trace_enabled: Mapped[bool] = mapped_column(default=False, server_default='false')
     mcp_trace_enabled: Mapped[bool] = mapped_column(default=False, server_default='false')
     lease_until: Mapped[datetime | None] = mapped_column(index=True)
     route_ref: Mapped[str | None] = mapped_column(String(64),index=True)
+
+
+class ProviderUsageSample(Base):
+    __tablename__ = "provider_usage_samples"
+    __table_args__ = (
+        Index("ix_provider_usage_session_observed", "session_id", "observed_at"),
+        CheckConstraint("(input_tokens IS NULL) = (output_tokens IS NULL)"),
+        CheckConstraint("input_tokens >= 0 AND output_tokens >= 0"),
+    )
+    # Session-salted native request reference, not a response identifier.
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("realtime_sessions.id", ondelete="CASCADE"))
+    observed_at: Mapped[datetime] = mapped_column(index=True)
+    input_tokens: Mapped[int | None]
+    output_tokens: Mapped[int | None]
+
+
+class ProviderAsrSample(Base):
+    __tablename__ = "provider_asr_samples"
+    __table_args__ = (
+        Index("ix_provider_asr_session_observed", "session_id", "observed_at"),
+        CheckConstraint("status IN ('unknown','succeeded','empty','failed','cancelled')"),
+        CheckConstraint("total_ms >= 0 AND total_ms <= 60000"),
+        CheckConstraint("status <> 'unknown' OR total_ms IS NULL"),
+    )
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("realtime_sessions.id", ondelete="CASCADE"))
+    input_ref: Mapped[str | None] = mapped_column(String(64))
+    observed_at: Mapped[datetime] = mapped_column(index=True)
+    status: Mapped[str] = mapped_column(String(16))
+    total_ms: Mapped[int | None]
 
 
 class GpuHistorySample(Base):
@@ -199,6 +237,8 @@ class ProviderModel(Base):
     model_id: Mapped[str] = mapped_column(String(120))
     alias: Mapped[str] = mapped_column(String(120))
     kind: Mapped[str] = mapped_column(String(8))
+    credential_ciphertext: Mapped[str | None] = mapped_column(Text)
+    enable_thinking: Mapped[bool | None] = mapped_column()
     enabled: Mapped[bool] = mapped_column(default=True)
     version: Mapped[int] = mapped_column(default=1)
 
@@ -386,6 +426,25 @@ class NativeProbe(Base):
     finished_at: Mapped[datetime | None]
     ttft_ms: Mapped[int | None]
     ttfa_ms: Mapped[int | None]
+    total_ms: Mapped[int | None]
+
+
+class ProviderModelProbe(Base):
+    __tablename__ = "provider_model_probes"
+    issuer_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    model_id: Mapped[str] = mapped_column(ForeignKey("provider_models.id", ondelete="CASCADE"), primary_key=True)
+    mode: Mapped[str] = mapped_column(String(16), primary_key=True)
+    target_ref: Mapped[str] = mapped_column(String(64))
+    id: Mapped[str] = mapped_column(String(32))
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    provider_version: Mapped[int]
+    model_version: Mapped[int]
+    state: Mapped[str] = mapped_column(String(16))
+    code: Mapped[str | None] = mapped_column(String(40))
+    started_at: Mapped[datetime]
+    deadline: Mapped[datetime]
+    finished_at: Mapped[datetime | None]
+    first_output_ms: Mapped[int | None]
     total_ms: Mapped[int | None]
 
 

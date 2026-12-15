@@ -6,12 +6,12 @@ type Provider=Catalog['providers'][number]
 type Preset={id:string;name:string;baseUrl:string;aliases:readonly string[];logo:string;local:boolean}
 
 export const providerPresets:readonly Preset[]=[
-  {id:'siliconflow',name:'硅基流动',baseUrl:'https://api.siliconflow.cn/v1',aliases:['siliconflow','siliconcloud','硅基流动'],logo:new URL('../../docs/design/console/ui/provider-logos/siliconflow.ico',import.meta.url).href,local:false},
-  {id:'deepseek',name:'DeepSeek',baseUrl:'https://api.deepseek.com',aliases:['deepseek'],logo:new URL('../../docs/design/console/ui/provider-logos/deepseek.ico',import.meta.url).href,local:false},
-  {id:'xinference',name:'Xinference',baseUrl:'http://127.0.0.1:9997/v1',aliases:['xinference'],logo:new URL('../../docs/design/console/ui/provider-logos/xinference.png',import.meta.url).href,local:true},
   {id:'vllm',name:'vLLM',baseUrl:'http://127.0.0.1:8000/v1',aliases:['vllm'],logo:new URL('../../docs/design/console/ui/provider-logos/vllm.ico',import.meta.url).href,local:true},
   {id:'qwen',name:'千问',baseUrl:'https://dashscope.aliyuncs.com/compatible-mode/v1',aliases:['qwen','千问','通义千问','dashscope','阿里云百炼'],logo:new URL('../../docs/design/console/ui/provider-logos/qianwen.svg',import.meta.url).href,local:false},
+  {id:'deepseek',name:'DeepSeek',baseUrl:'https://api.deepseek.com',aliases:['deepseek'],logo:new URL('../../docs/design/console/ui/provider-logos/deepseek.ico',import.meta.url).href,local:false},
+  {id:'siliconflow',name:'硅基流动',baseUrl:'https://api.siliconflow.cn/v1',aliases:['siliconflow','siliconcloud','硅基流动'],logo:new URL('../../docs/design/console/ui/provider-logos/siliconflow.ico',import.meta.url).href,local:false},
   {id:'minimax',name:'MiniMax',baseUrl:'https://api.minimaxi.com/v1',aliases:['minimax'],logo:new URL('../../docs/design/console/ui/provider-logos/minimax.svg',import.meta.url).href,local:false},
+  {id:'xinference',name:'Xinference',baseUrl:'http://127.0.0.1:9997/v1',aliases:['xinference'],logo:new URL('../../docs/design/console/ui/provider-logos/xinference.png',import.meta.url).href,local:true},
 ]
 
 const normalize=(s:string)=>s.trim().toLowerCase()

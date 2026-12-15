@@ -113,6 +113,7 @@ class Snapshot(StrictModel):
     gpu_status: Literal["ok", "unavailable"]
     stages: list[Stage] = Field(max_length=7)
     gpus: list[GPU] = Field(max_length=64)
+    api_asr_worker: list[Replica] | None = Field(default=None, max_length=64)
     native_readiness: NativeReadiness | None = None
     stage_memory: StageMemory | None = None
 
@@ -132,7 +133,10 @@ class Snapshot(StrictModel):
                            for name, s in zip(services, native.stages))
                     or not -5 <= native.sampled_at - self.sampled_at.timestamp() <= 30):
                 raise ValueError("Invalid native readiness inventory")
-        replicas = [r.id for s in self.stages for r in s.replicas]
+        if self.api_asr_worker is not None and (self.profile != "cascade_judge_api" or self.docker_status != "ok"
+                                                 or not self.api_asr_worker):
+            raise ValueError("Invalid auxiliary ASR inventory")
+        replicas = [r.id for s in self.stages for r in s.replicas] + [r.id for r in self.api_asr_worker or []]
         if len(replicas) > 64 or len(set(replicas)) != len(replicas):
             raise ValueError("Invalid replica inventory")
         refs = [g.device_ref for g in self.gpus if g.device_ref is not None]
@@ -153,6 +157,18 @@ class Snapshot(StrictModel):
                     or sum(s.processes for s in [*mem.stages,*mem.unattributed]) > 4096):
                 raise ValueError("Invalid Stage memory inventory")
         return self
+
+
+def service_replicas(snapshot, service):
+    if snapshot is None or snapshot.docker_status != "ok":
+        return []
+    if service == "asr-api":
+        return snapshot.api_asr_worker or []
+    return next((s.replicas for s in snapshot.stages if s.service == service), [])
+
+
+def known_service(profile, service):
+    return service in PROFILES[profile] or (profile == "cascade_judge_api" and service == "asr-api")
 
 
 class MonitorView(BaseModel):

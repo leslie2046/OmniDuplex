@@ -10,15 +10,23 @@ touch "$tmp/.env.unified"
 cat > "$tmp/bin/docker" <<'MOCK'
 #!/bin/sh
 printf '%s\n' "$*" >> "$DOCKER_LOG"
+services="asr judge llm talker code2wav"
+if [ "${MOCK_API:-0}" = 1 ]; then services="asr judge llm-api talker code2wav"; fi
+if [ "${OMNI_ASR_API_ENABLED:-0}" = 1 ]; then services="$services asr-api"; fi
 case "$*" in
   *"ps -a -q "*) echo "worker-${*##* }" ;;
   *"ps -q head")
     if grep -q "up -d --no-build --pull never --force-recreate" "$DOCKER_LOG"; then echo head-new; else echo head-id; fi ;;
   "ps -a --filter label=com.docker.compose.project=omniduplex-stages --format "*)
-    for service in asr judge llm talker code2wav; do echo "worker-$service $service"; done ;;
+    for service in $services; do echo "worker-$service $service"; done ;;
+  "inspect --format {{.State.Health.Status}} worker-"*) echo healthy ;;
+  "inspect --format "*io.omniduplex.api-worker*) echo 1 ;;
+  "inspect --format "*io.omniduplex.api-asr*) echo "${MOCK_HEAD_ASR:-${OMNI_ASR_API_ENABLED:-0}}" ;;
   "inspect --format "*'{{.State.Health.Status}}'*)
-    for service in asr judge llm talker code2wav; do
-      if [ "${MOCK_EXIT:-}" = "$service" ]; then echo "$service exited"; else echo "$service running"; fi
+    for service in $services; do
+      if [ "${MOCK_EXIT:-}" = "$service" ]; then echo "$service exited"
+      elif [ "$service" = llm-api ] || [ "$service" = asr-api ]; then echo "$service running healthy"
+      else echo "$service running"; fi
     done ;;
   "logs --since "*head-id)
     if [ "${MOCK_FAIL:-0}" != 1 ]; then
@@ -94,4 +102,22 @@ if grep -F ' down' "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
 if MOCK_HEAD=1 MOCK_IMAGE_MISMATCH=1 OMNI_CONFIRM_DRAINED=1 run cascade_judge_9b upgrade; then exit 1; fi
 grep -F 'up -d --no-build --pull never --force-recreate' "$DOCKER_LOG"
+# API ASR is opt-in, shares no GPU stage restart, and never auto-replaces Head.
+: > "$DOCKER_LOG"
+MOCK_API=1 run cascade_judge_api start
+grep -F 'up -d --no-build --no-recreate head asr judge llm-api talker code2wav' "$DOCKER_LOG"
+if grep -F 'up -d --no-build --no-recreate head asr judge llm-api talker code2wav asr-api' "$DOCKER_LOG"; then exit 1; fi
+: > "$DOCKER_LOG"
+OMNI_ASR_API_ENABLED=1 MOCK_API=1 run cascade_judge_api start
+grep -F 'up -d --no-build --no-recreate head asr judge llm-api talker code2wav asr-api' "$DOCKER_LOG"
+: > "$DOCKER_LOG"
+OMNI_ASR_API_ENABLED=1 MOCK_API=1 MOCK_HEAD=1 run cascade_judge_api restart asr-api
+grep -F 'up -d --no-build --no-deps --force-recreate asr-api' "$DOCKER_LOG"
+test "$(grep -c 'up -d' "$DOCKER_LOG")" -eq 1
+: > "$DOCKER_LOG"
+if OMNI_ASR_API_ENABLED=1 MOCK_API=1 MOCK_HEAD=1 MOCK_HEAD_ASR=0 run cascade_judge_api restart asr-api; then exit 1; fi
+if grep -F 'up -d' "$DOCKER_LOG"; then exit 1; fi
+: > "$DOCKER_LOG"
+if OMNI_ASR_API_ENABLED=1 run cascade_judge_9b start; then exit 1; fi
+test ! -s "$DOCKER_LOG"
 echo 'Native stage lifecycle command tests passed'

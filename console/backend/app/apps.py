@@ -8,8 +8,9 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.orm import Session
 
-from .access import digest, now
+from .access import digest, now, lock_access
 from .api_binding import available, resolve
+from .asr_binding import available_asr, resolve_asr
 from .models import ApiKey, AppMcpGrant, Application, Audit, McpServer, McpTool, RealtimeSession, User
 from .session_defaults import DefaultsEdit, DefaultsView, SessionDefaults
 
@@ -40,6 +41,7 @@ class AppInput(BaseModel):
     description: str = Field(default="", max_length=256)
     model: Literal["cascade-local", "cascade-api", "minicpm-o", "aura"]
     provider_model_id: str | None = Field(default=None, min_length=1, max_length=36)
+    asr_model_id: str | None = Field(default=None, min_length=1, max_length=36)
 
 
 class ApiModelChoice(BaseModel):
@@ -104,7 +106,8 @@ def revoke_owner_keys(db, owner_id):
 def app_view(item, count, mcp_count):
     return AppView(id=item.id, name=item.name, description=item.description, model=item.model,
                    enabled=item.enabled, version=item.version, created_at=item.created_at,
-                   active_keys=count, mcp_tool_count=mcp_count, provider_model_id=item.provider_model_id)
+                   active_keys=count, mcp_tool_count=mcp_count, provider_model_id=item.provider_model_id,
+                   asr_model_id=item.asr_model_id)
 
 
 def mcp_count_query():
@@ -131,6 +134,8 @@ def event(db, item, action, before=None, key=None):
     }.get(action, item.model + (" enabled" if item.enabled else " disabled"))
     if action in {"app.create", "app.update"} and item.provider_model_id:
         state += " binding=" + item.provider_model_id
+    if action in {"app.create", "app.update"} and item.asr_model_id:
+        state += " asr=" + item.asr_model_id
     db.add(Audit(actor_id=item.owner_id, user_id=item.owner_id, action=action,
                  request_id=secrets.token_hex(16), before=before,
                  after=ref + " " + state))
@@ -180,9 +185,21 @@ def router(database, current, cfg):
         return [{"id": b.id, "model_id": b.model_id, "alias": b.alias,
                  "provider_name": b.provider_name} for b in available(db, cfg)]
 
+    @api.get("/available-api-asr-models")
+    def api_asr_models(user: User = Depends(active), db: Session = Depends(database)) -> list[ApiModelChoice]:
+        return [{"id": b.id, "model_id": b.model_id, "alias": b.alias,
+                 "provider_name": b.provider_name} for b in available_asr(db, cfg)]
+
     def validate_binding(db, item):
-        if item.provider_model_id and (item.model != "cascade-api" or not resolve(db, cfg, item)):
-            raise HTTPException(422, "api_model_unavailable")
+        if item.provider_model_id:
+            # Serialize new bindings with model deletion/identity changes.
+            lock_access(db)
+            if item.model != "cascade-api" or not resolve(db, cfg, item):
+                raise HTTPException(422, "api_model_unavailable")
+        if item.asr_model_id:
+            lock_access(db)
+            if not resolve_asr(db, cfg, item, resolve(db, cfg, item)):
+                raise HTTPException(422, "api_asr_model_unavailable")
 
     @api.get("")
     def apps(user: User = Depends(active), db: Session = Depends(database)) -> list[AppView]:
@@ -213,9 +230,14 @@ def router(database, current, cfg):
         item.name, item.description, item.model = value.name, value.description, value.model
         if "provider_model_id" in value.model_fields_set:
             item.provider_model_id = value.provider_model_id
-            validate_binding(db, item)
         elif old_model != item.model:
             item.provider_model_id = None
+        if "asr_model_id" in value.model_fields_set:
+            item.asr_model_id = value.asr_model_id
+        elif old_model != item.model:
+            item.asr_model_id = None
+        if item.asr_model_id or {"provider_model_id", "asr_model_id"} & value.model_fields_set:
+            validate_binding(db, item)
         if item.model == "cascade-api" and old_model != item.model:
             item.session_defaults = {k: v for k, v in item.session_defaults.items()
                                      if k not in {"top_k", "min_p", "repetition_penalty"}}

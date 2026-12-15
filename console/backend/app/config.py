@@ -159,6 +159,8 @@ class Settings(BaseSettings):
     cascade_api_route_secret: SecretStr = SecretStr('')
     cascade_api_dynamic_upstream: str | None = None
     api_llm_resolve_token: SecretStr = SecretStr('')
+    api_asr_enabled: bool = False
+    api_asr_resolve_token: SecretStr = SecretStr('')
     aura_upstream: str | None = None
     mcp_executor_enabled: bool = True
     # Legacy fixed/static routes only; managed credentials live in PostgreSQL.
@@ -228,6 +230,13 @@ class Settings(BaseSettings):
             dynamic_targets.add(self.cascade_api_dynamic_upstream)
         elif token:
             raise ValueError("Resolver token requires OD_CASCADE_API_DYNAMIC_UPSTREAM")
+        asr_token = self.api_asr_resolve_token.get_secret_value()
+        if self.api_asr_enabled:
+            if (not self.cascade_api_dynamic_upstream or asr_token in (token, key)
+                    or not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", asr_token)):
+                raise ValueError("Managed API ASR requires the dynamic API Head and a separate ASR resolver token")
+        elif asr_token:
+            raise ValueError("ASR resolver token requires OD_API_ASR_ENABLED")
         selectors = set()
         for route in self.cascade_api_routes.values():
             pair = (route.connection_ref, route.model_id)

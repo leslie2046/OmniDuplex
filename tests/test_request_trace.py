@@ -29,6 +29,40 @@ class RequestTraceTests(TestCase):
                         {**result,"data_plane_request_id":"x"*257}):
                 self.assertIsNone(request_trace_snapshot(bad))
 
+    def test_remote_asr_timing_only_valid_stage_zero(self):
+        result = {"data_plane_request_id":"req","stage_metrics":{
+            "0":{"omni_api_asr_completed":True,"omni_api_asr_total_ms":123.5,
+                 "audio":"private","transcript":"private"},
+            "1":{"omni_api_asr_completed":True,"omni_api_asr_total_ms":100}}}
+        self.assertEqual(request_trace_snapshot(result)["stages"],
+                         {"0":{"omni_api_asr_completed":True,"omni_api_asr_total_ms":123.5}})
+        for invalid in (True, -1, 60001, float("nan")):
+            result["stage_metrics"]["0"]["omni_api_asr_total_ms"] = invalid
+            self.assertIsNone(request_trace_snapshot(result))
+
+    def test_remote_usage_does_not_reuse_native_token_estimates(self):
+        result = {"data_plane_request_id": "req", "stage_metrics": {
+            "2": {"omni_api_request_completed": True, "omni_api_input_tokens": 100,
+                  "omni_api_output_tokens": 5, "private": "secret"},
+            "3": {"omni_api_request_completed": True, "omni_api_input_tokens": 9,
+                  "omni_api_output_tokens": True},
+            "4": {"omni_api_input_tokens": 30, "omni_api_output_tokens": 10}}}
+        rows = request_trace_snapshot(result)["stages"]
+        self.assertEqual(rows, {
+            "2": {"omni_api_request_completed": True, "omni_api_input_tokens": 100,
+                  "omni_api_output_tokens": 5},
+            "3": {"omni_api_request_completed": True}})
+        self.assertNotIn("secret", repr(rows))
+
+    def test_only_typed_reasoning_evidence_is_copied(self):
+        for observed in (True, False):
+            result = {"data_plane_request_id": "req", "stage_metrics": {
+                "2": {"omni_api_reasoning_observed": observed, "reasoning_content": "private"},
+                "3": {"omni_api_reasoning_observed": 1}}}
+            trace = request_trace_snapshot(result)
+            self.assertEqual(trace["stages"], {"2": {"omni_api_reasoning_observed": observed}})
+            self.assertNotIn("private", repr(trace))
+
     def test_patch_preserves_aggregate_and_adds_request_snapshot(self):
         with TemporaryDirectory() as tmp:
             root=Path(tmp)

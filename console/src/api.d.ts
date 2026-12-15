@@ -571,6 +571,40 @@ export interface paths {
         patch: operations["edit_api_admin_providers__provider_id__patch"];
         trace?: never;
     };
+    "/api/admin/providers/{provider_id}/asr-usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Provider Asr Usage */
+        get: operations["provider_asr_usage_api_admin_providers__provider_id__asr_usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/providers/{provider_id}/balance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Provider Balance */
+        get: operations["provider_balance_api_admin_providers__provider_id__balance_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/providers/{provider_id}/discover": {
         parameters: {
             query?: never;
@@ -638,6 +672,75 @@ export interface paths {
         head?: never;
         /** Edit Model */
         patch: operations["edit_model_api_admin_providers__provider_id__models__model_id__patch"];
+        trace?: never;
+    };
+    "/api/admin/providers/{provider_id}/models/{model_id}/apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Model App References */
+        get: operations["model_app_references_api_admin_providers__provider_id__models__model_id__apps_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/providers/{provider_id}/models/{model_id}/probes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Model Probes */
+        get: operations["model_probes_api_admin_providers__provider_id__models__model_id__probes_get"];
+        put?: never;
+        /** Run Model Probe */
+        post: operations["run_model_probe_api_admin_providers__provider_id__models__model_id__probes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/providers/{provider_id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Provider Usage */
+        get: operations["provider_usage_api_admin_providers__provider_id__usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/providers/referenced-apps/{app_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Referenced App */
+        get: operations["referenced_app_api_admin_providers_referenced_apps__app_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/admin/settings": {
@@ -867,6 +970,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/apps/available-api-asr-models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Api Asr Models */
+        get: operations["api_asr_models_api_me_apps_available_api_asr_models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/apps/available-api-models": {
         parameters: {
             query?: never;
@@ -893,6 +1013,23 @@ export interface paths {
         };
         /** Dashboard */
         get: operations["dashboard_api_me_dashboard_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/sessions/{session_id}/asr-calls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Asr Calls */
+        get: operations["asr_calls_api_me_sessions__session_id__asr_calls_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1161,6 +1298,8 @@ export interface components {
         };
         /** AppEdit */
         AppEdit: {
+            /** Asr Model Id */
+            asr_model_id?: string | null;
             /**
              * Description
              * @default
@@ -1182,6 +1321,8 @@ export interface components {
         };
         /** AppInput */
         AppInput: {
+            /** Asr Model Id */
+            asr_model_id?: string | null;
             /**
              * Description
              * @default
@@ -1223,6 +1364,8 @@ export interface components {
         AppView: {
             /** Active Keys */
             active_keys: number;
+            /** Asr Model Id */
+            asr_model_id?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -1250,6 +1393,36 @@ export interface components {
             provider_model_id?: string | null;
             /** Version */
             version: number;
+        };
+        /** AsrCallPage */
+        AsrCallPage: {
+            /** Asr Model */
+            asr_model: string | null;
+            /** Items */
+            items: components["schemas"]["AsrCallTrace"][];
+            /** Total */
+            total: number;
+        };
+        /** AsrCallTrace */
+        AsrCallTrace: {
+            /** Id */
+            id: string;
+            /** Input Ref */
+            input_ref: string | null;
+            /**
+             * Observed At
+             * Format: date-time
+             */
+            observed_at: string;
+            /** Response Trace Observed */
+            response_trace_observed: boolean | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "unknown" | "succeeded" | "empty" | "failed" | "cancelled";
+            /** Total Ms */
+            total_ms: number | null;
         };
         /** AuditPage */
         AuditPage: {
@@ -1832,7 +2005,7 @@ export interface components {
              * Service
              * @enum {string}
              */
-            service: "head" | "asr" | "judge" | "llm" | "llm-api" | "talker" | "code2wav";
+            service: "head" | "asr" | "judge" | "llm" | "llm-api" | "talker" | "code2wav" | "asr-api";
             /** Truncated */
             truncated: boolean;
             /**
@@ -1857,7 +2030,7 @@ export interface components {
              * Service
              * @enum {string}
              */
-            service: "head" | "asr" | "judge" | "llm" | "llm-api" | "talker" | "code2wav";
+            service: "head" | "asr" | "judge" | "llm" | "llm-api" | "talker" | "code2wav" | "asr-api";
         };
         /** MaintenanceEdit */
         MaintenanceEdit: {
@@ -1976,6 +2149,10 @@ export interface components {
              * @default
              */
             alias: string;
+            /** Api Key */
+            api_key?: string | null;
+            /** Enable Thinking */
+            enable_thinking?: boolean | null;
             /**
              * Enabled
              * @default true
@@ -1998,6 +2175,10 @@ export interface components {
              * @default
              */
             alias: string;
+            /** Api Key */
+            api_key?: string | null;
+            /** Enable Thinking */
+            enable_thinking?: boolean | null;
             /**
              * Enabled
              * @default true
@@ -2018,6 +2199,12 @@ export interface components {
              * @default
              */
             alias: string;
+            /** App Count */
+            app_count?: number | null;
+            /** Credential Source */
+            credential_source?: ("model" | "provider" | "deployment" | "none") | null;
+            /** Enable Thinking */
+            enable_thinking?: boolean | null;
             /**
              * Enabled
              * @default true
@@ -2118,7 +2305,7 @@ export interface components {
              * Service
              * @enum {string}
              */
-            service: "asr" | "judge" | "llm" | "talker" | "code2wav" | "release";
+            service: "asr" | "judge" | "llm" | "talker" | "code2wav" | "asr-api" | "release";
             /**
              * Started At
              * Format: date-time
@@ -2267,6 +2454,122 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** ProviderAppReference */
+        ProviderAppReference: {
+            /** Enabled */
+            enabled: boolean;
+            /** Id */
+            id: string;
+            /**
+             * Model
+             * @constant
+             */
+            model: "cascade-api";
+            /** Name */
+            name: string;
+        };
+        /** ProviderAppReferences */
+        ProviderAppReferences: {
+            /** Items */
+            items: components["schemas"]["ProviderAppReference"][];
+            /** Total */
+            total: number;
+        };
+        /** ProviderAsrModel */
+        ProviderAsrModel: {
+            /** Average Success Ms */
+            average_success_ms: number | null;
+            /** Cancelled Requests */
+            cancelled_requests: number;
+            /** Empty Requests */
+            empty_requests: number;
+            /** Ended Without Response Trace */
+            ended_without_response_trace: number;
+            /** Failed Requests */
+            failed_requests: number;
+            /** Measured Successes */
+            measured_successes: number;
+            /** Model Id */
+            model_id: string;
+            /** Observed Requests */
+            observed_requests: number;
+            /** Succeeded Requests */
+            succeeded_requests: number;
+            /** Unknown Requests */
+            unknown_requests: number;
+            /** Upstream Model */
+            upstream_model: string;
+        };
+        /** ProviderAsrUsageView */
+        ProviderAsrUsageView: {
+            /** Average Success Ms */
+            average_success_ms: number | null;
+            /** Cancelled Requests */
+            cancelled_requests: number;
+            /** Empty Requests */
+            empty_requests: number;
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            /** Ended Without Response Trace */
+            ended_without_response_trace: number;
+            /** Failed Requests */
+            failed_requests: number;
+            /** Measured Successes */
+            measured_successes: number;
+            /** Models */
+            models: components["schemas"]["ProviderAsrModel"][];
+            /** Observed Requests */
+            observed_requests: number;
+            /** Provider Id */
+            provider_id: string;
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+            /** Succeeded Requests */
+            succeeded_requests: number;
+            /** Unknown Requests */
+            unknown_requests: number;
+        };
+        /** ProviderBalanceAmount */
+        ProviderBalanceAmount: {
+            /**
+             * Currency
+             * @enum {string}
+             */
+            currency: "CNY" | "USD";
+            /** Granted Balance */
+            granted_balance: string;
+            /** Topped Up Balance */
+            topped_up_balance: string;
+            /** Total Balance */
+            total_balance: string;
+        };
+        /** ProviderBalanceView */
+        ProviderBalanceView: {
+            /** Available For Calls */
+            available_for_calls: boolean | null;
+            /** Balances */
+            balances: components["schemas"]["ProviderBalanceAmount"][];
+            /** Code */
+            code: string | null;
+            /**
+             * Credential Source
+             * @enum {string}
+             */
+            credential_source: "provider" | "model" | "none";
+            /** Queried At */
+            queried_at: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "available" | "unsupported" | "unconfigured" | "error" | "stale";
+        };
         /** ProviderEdit */
         ProviderEdit: {
             /** Api Key */
@@ -2301,8 +2604,111 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** ProviderProbeRequest */
+        ProviderProbeRequest: {
+            /** Audio Pcm16 */
+            audio_pcm16?: string | null;
+            /**
+             * Confirm
+             * @constant
+             */
+            confirm: true;
+            /** Expected Text */
+            expected_text?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "text" | "function" | "tool_loop" | "thinking" | "asr";
+        };
+        /** ProviderProbeView */
+        ProviderProbeView: {
+            /** Code */
+            code: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** First Output Ms */
+            first_output_ms: number | null;
+            /** Id */
+            id: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "text" | "function" | "tool_loop" | "thinking" | "asr";
+            /** Model Id */
+            model_id: string;
+            /** Model Version */
+            model_version: number;
+            /** Provider Version */
+            provider_version: number;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "running" | "passed" | "failed" | "unknown" | "stale";
+            /** Total Ms */
+            total_ms: number | null;
+        };
+        /** ProviderUsageModel */
+        ProviderUsageModel: {
+            /** Input Tokens */
+            input_tokens: number | null;
+            /** Measured Requests */
+            measured_requests: number;
+            /** Missing Usage Requests */
+            missing_usage_requests: number;
+            /** Model Id */
+            model_id: string;
+            /** Observed Requests */
+            observed_requests: number;
+            /** Output Tokens */
+            output_tokens: number | null;
+            /** Sessions */
+            sessions: number;
+            /** Upstream Model */
+            upstream_model: string;
+        };
+        /** ProviderUsageView */
+        ProviderUsageView: {
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            /** Input Tokens */
+            input_tokens: number | null;
+            /** Measured Requests */
+            measured_requests: number;
+            /** Missing Usage Requests */
+            missing_usage_requests: number;
+            /** Models */
+            models: components["schemas"]["ProviderUsageModel"][];
+            /** Observed Requests */
+            observed_requests: number;
+            /** Output Tokens */
+            output_tokens: number | null;
+            /** Provider Id */
+            provider_id: string;
+            /** Sessions */
+            sessions: number;
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+        };
         /** ProviderView */
         ProviderView: {
+            /** App Count */
+            app_count?: number | null;
             /** Base Url */
             base_url: string;
             /** Configured */
@@ -2345,6 +2751,26 @@ export interface components {
              * @enum {string}
              */
             reason: "agent_stopped_and_host_verified" | "operation_finished_and_host_verified";
+        };
+        /** ReferencedAppDetail */
+        ReferencedAppDetail: {
+            /** Asr Model */
+            asr_model: string | null;
+            /** Enabled */
+            enabled: boolean;
+            /** Id */
+            id: string;
+            /** Llm Model */
+            llm_model: string | null;
+            /**
+             * Model
+             * @constant
+             */
+            model: "cascade-api";
+            /** Name */
+            name: string;
+            /** Version */
+            version: number;
         };
         /** Replica */
         Replica: {
@@ -2425,7 +2851,7 @@ export interface components {
              * Service
              * @enum {string}
              */
-            service: "asr" | "judge" | "llm" | "talker" | "code2wav";
+            service: "asr" | "judge" | "llm" | "talker" | "code2wav" | "asr-api";
             /** Started At */
             started_at: string;
         };
@@ -2730,6 +3156,8 @@ export interface components {
         };
         /** Snapshot */
         Snapshot: {
+            /** Api Asr Worker */
+            api_asr_worker?: components["schemas"]["Replica"][] | null;
             /**
              * Docker Status
              * @enum {string}
@@ -3983,6 +4411,76 @@ export interface operations {
             };
         };
     };
+    provider_asr_usage_api_admin_providers__provider_id__asr_usage_get: {
+        parameters: {
+            query?: {
+                app_id?: string | null;
+                end?: string | null;
+                key_id?: string | null;
+                model_id?: string | null;
+                start?: string | null;
+            };
+            header?: never;
+            path: {
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderAsrUsageView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    provider_balance_api_admin_providers__provider_id__balance_get: {
+        parameters: {
+            query?: {
+                model_id?: string | null;
+            };
+            header?: never;
+            path: {
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderBalanceView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     discover_api_admin_providers__provider_id__discover_post: {
         parameters: {
             query?: never;
@@ -4139,6 +4637,176 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModelView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    model_app_references_api_admin_providers__provider_id__models__model_id__apps_get: {
+        parameters: {
+            query?: {
+                page?: number;
+            };
+            header?: never;
+            path: {
+                model_id: string;
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderAppReferences"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    model_probes_api_admin_providers__provider_id__models__model_id__probes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model_id: string;
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderProbeView"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_model_probe_api_admin_providers__provider_id__models__model_id__probes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model_id: string;
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderProbeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderProbeView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    provider_usage_api_admin_providers__provider_id__usage_get: {
+        parameters: {
+            query?: {
+                app_id?: string | null;
+                end?: string | null;
+                key_id?: string | null;
+                model_id?: string | null;
+                start?: string | null;
+            };
+            header?: never;
+            path: {
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderUsageView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    referenced_app_api_admin_providers_referenced_apps__app_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReferencedAppDetail"];
                 };
             };
             /** @description Validation Error */
@@ -4735,6 +5403,26 @@ export interface operations {
             };
         };
     };
+    api_asr_models_api_me_apps_available_api_asr_models_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiModelChoice"][];
+                };
+            };
+        };
+    };
     api_models_api_me_apps_available_api_models_get: {
         parameters: {
             query?: never;
@@ -4777,6 +5465,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DashboardView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    asr_calls_api_me_sessions__session_id__asr_calls_get: {
+        parameters: {
+            query?: {
+                page?: number;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AsrCallPage"];
                 };
             };
             /** @description Validation Error */

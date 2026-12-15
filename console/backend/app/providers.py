@@ -9,14 +9,15 @@ from uuid import uuid4
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
-from sqlalchemy import select, func
+from sqlalchemy import select, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .models import Audit, McpServer, ModelProvider, ProviderModel, User
+from .models import Application, Audit, ModelProvider, ProviderModel, User
 from .access import lock_access
-from .provider_credentials import CredentialError, decrypt, encrypt
+from .provider_credentials import CredentialError, decrypt, encrypt, existing_credentials, model_identity
 from .provider_presets import PRESETS, configured, preset_id, valid_root
+from .probe_guard import provider_probe_running
 
 
 class ProviderInput(BaseModel):
@@ -54,7 +55,7 @@ class ProviderEdit(ProviderInput):
     version: int = Field(ge=1)
 
 
-class ModelInput(BaseModel):
+class ModelMetadata(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     model_id: str = Field(min_length=1, max_length=120)
     alias: str = Field(max_length=120, default="")
@@ -62,12 +63,28 @@ class ModelInput(BaseModel):
     enabled: bool = True
 
 
+class ModelInput(ModelMetadata):
+    # Omitted/null preserves the override; empty string returns to inheritance.
+    api_key: SecretStr | None = None
+    # Omitted preserves an existing override, null returns to adapter default.
+    enable_thinking: bool | None = Field(default=None, strict=True)
+
+    @field_validator("api_key")
+    @classmethod
+    def valid_key(cls, value):
+        return ProviderInput.valid_key(value)
+
+
 class ModelEdit(ModelInput):
     version: int = Field(ge=1)
 
 
-class ModelView(ModelEdit):
+class ModelView(ModelMetadata):
     id: str
+    version: int = Field(ge=1)
+    app_count: int | None = None
+    credential_source: Literal["model", "provider", "deployment", "none"] | None = None
+    enable_thinking: bool | None = None
 
 
 class ProviderView(BaseModel):
@@ -79,6 +96,7 @@ class ProviderView(BaseModel):
     version: int
     configured: bool
     has_api_key: bool = False
+    app_count: int | None = None
     models: list[ModelView]
 
 
@@ -91,6 +109,24 @@ class ConnectionSlot(BaseModel):
 class Catalog(BaseModel):
     providers: list[ProviderView]
     connections: list[ConnectionSlot]
+
+
+class ProviderAppReference(BaseModel):
+    id: str
+    name: str
+    model: Literal["cascade-api"]
+    enabled: bool
+
+
+class ProviderAppReferences(BaseModel):
+    total: int
+    items: list[ProviderAppReference]
+
+
+class ReferencedAppDetail(ProviderAppReference):
+    version: int
+    llm_model: str | None
+    asr_model: str | None
 
 
 class Discovery(BaseModel):
@@ -106,16 +142,41 @@ class ImportModels(BaseModel):
 def provider_router(cfg, database, admin):
     api = APIRouter(prefix="/api/admin/providers")
 
-    def model_view(m):
+    def app_references(db, p):
+        # Deduplicate apps which use both an ASR and an LLM in one provider.
+        queries = []
+        for field in (Application.provider_model_id, Application.asr_model_id):
+            queries.append(select(Application.id.label("app_id"), field.label("model_id"))
+                .join(User, User.id == Application.owner_id)
+                .join(ProviderModel, ProviderModel.id == field)
+                .where(User.issuer == p.issuer, Application.model == "cascade-api",
+                       ProviderModel.provider_id == p.id))
+        return queries[0].union(queries[1]).subquery()
+
+    def app_counts(db, p):
+        refs = app_references(db, p)
+        return dict(db.execute(select(refs.c.model_id, func.count(refs.c.app_id))
+                               .group_by(refs.c.model_id)).all())
+
+    def model_view(db, p, m, counts=None):
+        if counts is None:
+            counts = app_counts(db, p)
+        slot = cfg.provider_connections.get(p.connection_ref or "")
+        source = ("model" if m.credential_ciphertext else
+                  "deployment" if slot and slot.base_url == p.base_url else
+                  "provider" if p.credential_ciphertext else "none")
         return ModelView(id=m.id, model_id=m.model_id, alias=m.alias, kind=m.kind,
-                         enabled=m.enabled, version=m.version)
+                         enabled=m.enabled, version=m.version, app_count=counts.get(m.id, 0),
+                         credential_source=source, enable_thinking=m.enable_thinking)
 
     def view(db, p):
         rows = db.scalars(select(ProviderModel).where(ProviderModel.provider_id == p.id)
-                          .order_by(ProviderModel.alias, ProviderModel.id))
+                          .order_by(ProviderModel.alias, ProviderModel.id)).all()
+        counts = app_counts(db, p)
         return ProviderView(id=p.id, name=p.name, base_url=p.base_url, connection_ref=p.connection_ref,
                             enabled=p.enabled, version=p.version, configured=configured(p),
-                            has_api_key=bool(p.credential_ciphertext), models=[model_view(m) for m in rows])
+                            has_api_key=bool(p.credential_ciphertext), app_count=db.scalar(select(func.count(func.distinct(app_references(db, p).c.app_id)))),
+                            models=[model_view(db, p, m, counts) for m in rows])
 
     def owned(db, actor, provider_id):
         p = db.scalar(select(ModelProvider).where(ModelProvider.id == provider_id,
@@ -144,12 +205,27 @@ def provider_router(cfg, database, admin):
         if not raw:
             p.credential_ciphertext = None
             return
-        existing = db.scalar(select(func.count()).select_from(ModelProvider).where(
-            ModelProvider.issuer == p.issuer, ModelProvider.credential_ciphertext.is_not(None)))
-        existing += db.scalar(select(func.count()).select_from(McpServer).where(
-            McpServer.issuer == p.issuer, McpServer.connection_ciphertext.is_not(None)))
+        existing = existing_credentials(db, p.issuer)
         try:
             p.credential_ciphertext = encrypt(cfg.provider_key_dir, p.issuer, p.id, raw, create=not existing)
+        except CredentialError:
+            raise HTTPException(503, "provider_credential_unavailable") from None
+
+    def save_model_key(db, p, m, value):
+        if value.api_key is None:
+            if m.credential_ciphertext and (m.model_id, m.kind) != (value.model_id, value.kind):
+                raise HTTPException(422, "model_key_required_for_identity_change")
+            return
+        raw = value.api_key.get_secret_value()
+        if not raw:
+            m.credential_ciphertext = None
+            return
+        if p.connection_ref is not None:
+            # Legacy fixed routes cannot carry a per-model override.
+            raise HTTPException(409, "model_key_requires_managed_provider")
+        try:
+            m.credential_ciphertext = encrypt(cfg.provider_key_dir, p.issuer, model_identity(p.id, m.id),
+                raw, create=not existing_credentials(db, p.issuer))
         except CredentialError:
             raise HTTPException(503, "provider_credential_unavailable") from None
 
@@ -167,9 +243,18 @@ def provider_router(cfg, database, admin):
             raise HTTPException(409, "provider_stale")
 
     def model_values(value):
-        data = value.model_dump(exclude={"version"})
+        data = value.model_dump(exclude={"version", "api_key"})
+        if "enable_thinking" not in value.model_fields_set:
+            data.pop("enable_thinking", None)
         data["alias"] = data["alias"] or data["model_id"]
         return data
+
+    def validate_thinking(p, value, model=None):
+        effective = (value.enable_thinking if "enable_thinking" in value.model_fields_set
+                     else model.enable_thinking if model is not None else None)
+        if effective is not None and (value.kind != "llm" or p.connection_ref is not None
+                                      or p.preset_id not in PRESETS):
+            raise HTTPException(422, "thinking_requires_managed_llm")
 
     @api.get("")
     def catalog(actor: User = Depends(admin), db: Session = Depends(database)) -> Catalog:
@@ -202,9 +287,15 @@ def provider_router(cfg, database, admin):
         lock_access(db)
         p = owned(db, actor, provider_id)
         check_version(p, value.version)
+        if provider_probe_running(db, cfg, provider_id=p.id):
+            raise HTTPException(409, "probe_in_progress")
         if preset_id(value.name) != p.preset_id:
             raise HTTPException(422, "provider_identity_immutable")
         validate_connection(value, p.preset_id)
+        if p.base_url != value.base_url and db.scalar(select(func.count()).select_from(ProviderModel).where(
+                ProviderModel.provider_id == p.id, ProviderModel.credential_ciphertext.is_not(None))):
+            # Do not forward an old model-specific key to a different server.
+            raise HTTPException(422, "provider_model_keys_must_be_cleared")
         save_key(db, p, value)
         p.base_url = value.base_url
         p.name = PRESETS[p.preset_id][0]
@@ -222,36 +313,103 @@ def provider_router(cfg, database, admin):
         check_version(p, version)
         raise HTTPException(409, "provider_preset_cannot_delete")
 
+    @api.get("/{provider_id}/models/{model_id}/apps")
+    def model_app_references(provider_id: str, model_id: str, actor: User = Depends(admin),
+                             db: Session = Depends(database),
+                             page: int = Query(1, ge=1, le=1000000)) -> ProviderAppReferences:
+        # Read-only and issuer-scoped. The same reference set drives counts and
+        # list results, including disabled applications.
+        p = db.scalar(select(ModelProvider).where(ModelProvider.id == provider_id,
+            ModelProvider.issuer == actor.issuer, ModelProvider.preset_id.is_not(None)))
+        if p is None:
+            raise HTTPException(404, "unknown_provider")
+        m = db.scalar(select(ProviderModel.id).where(ProviderModel.provider_id == p.id,
+                                                    ProviderModel.id == model_id))
+        if m is None:
+            raise HTTPException(404, "unknown_model")
+        refs = app_references(db, p)
+        query = (select(Application).join(refs, refs.c.app_id == Application.id)
+                 .where(refs.c.model_id == m))
+        total = db.scalar(select(func.count()).select_from(query.subquery()))
+        rows = db.scalars(query.order_by(Application.name, Application.id)
+                          .offset((page - 1) * 20).limit(20)).all()
+        return ProviderAppReferences(total=total, items=[
+            ProviderAppReference(id=a.id, name=a.name, model=a.model, enabled=a.enabled)
+            for a in rows])
+
+    @api.get("/referenced-apps/{app_id}")
+    def referenced_app(app_id: str, actor: User = Depends(admin),
+                       db: Session = Depends(database)) -> ReferencedAppDetail:
+        # A provider administrator may inspect the binding of a referenced app,
+        # not act as its owner. Never expose API keys, tools or session contents.
+        model_scope = (select(ProviderModel.id).join(ModelProvider,
+                ModelProvider.id == ProviderModel.provider_id)
+            .where(ModelProvider.issuer == actor.issuer, ModelProvider.preset_id.is_not(None)))
+        a = db.scalar(select(Application).join(User, User.id == Application.owner_id)
+            .where(Application.id == app_id, User.issuer == actor.issuer,
+                   Application.model == "cascade-api",
+                   or_(Application.provider_model_id.in_(model_scope),
+                       Application.asr_model_id.in_(model_scope))))
+        if a is None:
+            raise HTTPException(404, "app_missing")
+
+        def binding(mid):
+            if mid is None:
+                return None
+            row = db.execute(select(ModelProvider.name, ProviderModel.model_id)
+                .join(ProviderModel, ProviderModel.provider_id == ModelProvider.id)
+                .where(ProviderModel.id == mid, ModelProvider.issuer == actor.issuer,
+                       ModelProvider.preset_id.is_not(None))).one_or_none()
+            return " / ".join(row) if row else "绑定不可用"
+
+        return ReferencedAppDetail(id=a.id, name=a.name, model=a.model, enabled=a.enabled,
+            version=a.version, llm_model=binding(a.provider_model_id), asr_model=binding(a.asr_model_id))
+
     @api.post("/{provider_id}/models", status_code=201)
     def create_model(provider_id: str, value: ModelInput, actor: User = Depends(admin),
                      db: Session = Depends(database)) -> ModelView:
+        lock_access(db)
         p = owned(db, actor, provider_id)
         if db.scalar(select(func.count()).select_from(ProviderModel).where(
                 ProviderModel.provider_id == p.id)) >= 500:
             raise HTTPException(409, "provider_model_limit")
+        validate_thinking(p, value)
         m = ProviderModel(id="pm_" + uuid4().hex, provider_id=p.id, **model_values(value))
+        save_model_key(db, p, m, value)
         db.add(m)
         commit(db, actor, "provider.model.create", m.id)
-        return model_view(m)
+        return model_view(db, p, m)
 
     @api.patch("/{provider_id}/models/{model_id}")
     def edit_model(provider_id: str, model_id: str, value: ModelEdit, actor: User = Depends(admin),
                    db: Session = Depends(database)) -> ModelView:
+        lock_access(db)
         p = owned(db, actor, provider_id)
         m = owned_model(db, p, model_id)
         check_version(m, value.version)
+        if provider_probe_running(db, cfg, model_id=m.id):
+            raise HTTPException(409, "probe_in_progress")
+        if m.kind != value.kind and app_counts(db, p).get(m.id, 0):
+            raise HTTPException(409, "provider_model_in_use")
+        validate_thinking(p, value, m)
+        save_model_key(db, p, m, value)
         for k, v in model_values(value).items():
             setattr(m, k, v)
         m.version += 1
         commit(db, actor, "provider.model.update", m.id)
-        return model_view(m)
+        return model_view(db, p, m)
 
     @api.delete("/{provider_id}/models/{model_id}", status_code=204)
     def remove_model(provider_id: str, model_id: str, version: int = Query(ge=1),
                      actor: User = Depends(admin), db: Session = Depends(database)):
+        lock_access(db)
         p = owned(db, actor, provider_id)
         m = owned_model(db, p, model_id)
         check_version(m, version)
+        if provider_probe_running(db, cfg, model_id=m.id):
+            raise HTTPException(409, "probe_in_progress")
+        if app_counts(db, p).get(m.id, 0):
+            raise HTTPException(409, "provider_model_in_use")
         db.delete(m)
         commit(db, actor, "provider.model.delete", model_id)
 

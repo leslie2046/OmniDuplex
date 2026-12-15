@@ -14,13 +14,14 @@ from websockets.exceptions import ConnectionClosedOK, WebSocketException
 
 from .access import digest, lock_access, now
 from .api_binding import Binding, resolve
-from .api_route_proof import attach
+from .api_route_proof import attach, ASR_ROUTE_FIELD, ASR_ACK_FIELD
+from .asr_binding import resolve_asr
 from .config import Settings
 from .mcp_relay import McpRelay
 from .lifecycle import reserve, renew, RENEW_SECONDS
 from .models import ApiKey, Application, LoginSession, RealtimeSession, User
 from .protocol import NATIVE_MODELS, native_event, parse_event, to_public
-from .performance import PLAYBACK_EVENT, TraceWriter
+from .performance import ASR_OBSERVATION_EVENT, PLAYBACK_EVENT, TraceWriter
 from .realtime import consume_ticket
 from .session_defaults import SessionPolicy
 from .service_maintenance import paused
@@ -61,6 +62,7 @@ class Grant:
     session_digest: str | None = field(repr=False)
     defaults: dict = field(default_factory=dict, repr=False)
     binding: Binding | None = field(default=None, repr=False)
+    asr_binding: Binding | None = field(default=None, repr=False)
 
 
 def active_apps(cfg):
@@ -103,6 +105,10 @@ def authorize(engine, cfg, socket):
         if (models and models[0] != app.model) or (app.model=="cascade-api" and binding is None):
             db.rollback()
             return None
+        asr = resolve_asr(db, cfg, app, binding) if app.asr_model_id else None
+        if app.asr_model_id and asr is None:
+            db.rollback()
+            return None
         if paused(db,cfg,app.model):
             raise ServiceUnderMaintenance()
         upstream,error=choose(db,cfg,app.model,binding)
@@ -116,10 +122,15 @@ def authorize(engine, cfg, socket):
         deadline = reserve(db, cfg)
         if deadline is None:
             raise CapacityExhausted()  # Roll back ticket consumption; no upstream connected.
-        grant = Grant("ses_" + uuid4().hex, app.owner_id, app.id, app.version, app.model, upstream, key_id, sid, app.session_defaults, binding)
+        grant = Grant("ses_" + uuid4().hex, app.owner_id, app.id, app.version, app.model, upstream, key_id, sid, app.session_defaults, binding, asr)
         db.add(RealtimeSession(id=grant.id, user_id=app.owner_id, app_id=app.id,
                                app_version=app.version, source="sdk" if key_id else "browser",
-                               key_id=key_id, model=app.model, llm_model=binding.model_id if binding else None, trace_enabled=True, mcp_trace_enabled=cfg.mcp_executor_enabled, lease_until=deadline, route_ref=route_ref(upstream)))
+                               key_id=key_id, model=app.model, llm_model=binding.model_id if binding else None,
+                               provider_id=binding.provider_id if binding else None,
+                               provider_model_id=binding.id if binding else None,
+                               asr_provider_id=asr.provider_id if asr else None,
+                               asr_provider_model_id=asr.id if asr else None,
+                               asr_upstream_model=asr.model_id if asr else None, trace_enabled=True, mcp_trace_enabled=cfg.mcp_executor_enabled, lease_until=deadline, route_ref=route_ref(upstream)))
         return grant
 
 
@@ -137,7 +148,9 @@ def still_authorized(engine, cfg, grant):
             return False
         if grant.model == 'cascade-api':
             app = db.get(Application, grant.app_id)
-            return app is not None and grant.binding is not None and resolve(db, cfg, app) == grant.binding
+            return (app is not None and grant.binding is not None and resolve(db, cfg, app) == grant.binding
+                    and (not app.asr_model_id or grant.asr_binding is not None)
+                    and resolve_asr(db, cfg, app, grant.binding) == grant.asr_binding)
         return True
 
 
@@ -148,14 +161,24 @@ def finish(engine, grant, reason):
 
 
 async def relay(socket, upstream, engine, cfg, grant):
-    trace = TraceWriter(engine, grant.id, browser=grant.key_id is None)
+    trace = TraceWriter(engine, grant.id, browser=grant.key_id is None,
+                        provider_usage=grant.binding is not None, provider_asr=grant.asr_binding is not None)
     policy = SessionPolicy(grant.model, grant.defaults)
     internal_route = None
     if grant.binding and grant.binding.worker_route:
         def internal_route(event):
-            attach(event, grant.binding, cfg.cascade_api_route_secret.get_secret_value())
+            key = cfg.cascade_api_route_secret.get_secret_value()
+            attach(event, grant.binding, key)
+            if grant.asr_binding:
+                attach(event, grant.asr_binding, key, field=ASR_ROUTE_FIELD)
     mcp = McpRelay(engine, cfg, grant, upstream, socket, trace.enqueue) if cfg.mcp_executor_enabled else None
+    asr_ready = asyncio.Event()
+    asr_update_sent = False
+    if grant.asr_binding is None:
+        asr_ready.set()
+
     async def upload():
+        nonlocal asr_update_sent
         while True:
             message = await socket.receive()
             if message["type"] == "websocket.disconnect":
@@ -170,7 +193,18 @@ async def relay(socket, upstream, engine, cfg, grant):
                         return 'invalid_frame', 1008
                     trace.report_playback(event)
                     continue  # Console-local telemetry never reaches the inference service.
+                if grant.asr_binding and event["type"] != "session.update":
+                    if not asr_update_sent:
+                        return "invalid_frame", 1008
+                    # Old or incorrectly configured Heads must never silently
+                    # recognize remote-bound application audio locally.
+                    try:
+                        await asyncio.wait_for(asr_ready.wait(), AUTH_TIMEOUT)
+                    except TimeoutError:
+                        return "asr_route_unconfirmed", 1011
                 payload = native_event(event, grant.model, policy, trace.upload, internal_route=internal_route)
+                if event["type"] == "session.update":
+                    asr_update_sent = True
             except (ValueError, RecursionError):
                 return "invalid_frame", 1008
             if not mcp:
@@ -189,6 +223,18 @@ async def relay(socket, upstream, engine, cfg, grant):
         async for raw in upstream:
             if not isinstance(raw, str):
                 return "upstream_error", 1011
+            event = parse_event(raw)
+            if event["type"] == ASR_OBSERVATION_EVENT:
+                # Private Native telemetry, never forwarded to SDK/browser/MCP.
+                if grant.asr_binding and asr_ready.is_set():
+                    trace.observe(event)
+                continue
+            if grant.asr_binding:
+                if event["type"] in ("session.created", "session.updated") and asr_update_sent:
+                    session = event.get("session")
+                    if not isinstance(session, dict) or session.get(ASR_ACK_FIELD) != grant.asr_binding.worker_route:
+                        return "asr_route_unconfirmed", 1011
+                    asr_ready.set()
             if not mcp:
                 await socket.send_text(to_public(raw, grant.model, trace.observe))
                 for row in trace.drain():

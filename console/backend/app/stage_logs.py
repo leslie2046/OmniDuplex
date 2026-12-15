@@ -10,12 +10,12 @@ from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from sqlalchemy.orm import Session
 
-from .inference_runtime import PROFILES, probe
+from .inference_runtime import known_service, probe, service_replicas
 from .models import Audit, User
 
 ROOT = "/api/admin/inference/stage-logs"
 MAX_RESPONSE_BYTES = 262144
-Service = Literal["head","asr","judge","llm","llm-api","talker","code2wav"]
+Service = Literal["head","asr","judge","llm","llm-api","talker","code2wav","asr-api"]
 
 
 class LogRequest(BaseModel):
@@ -86,7 +86,7 @@ def log_router(cfg,database,admin):
         connection=cfg.stage_controls.get(value.monitor_id)
         monitor=cfg.inference_monitors.get(value.monitor_id)
         if (not connection or not connection.allow_logs or not monitor
-                or value.service not in PROFILES[monitor.profile]):
+                or not known_service(monitor.profile, value.service)):
             raise HTTPException(409,"logs_not_configured")
         # Record the authorized access attempt before any remote call. No
         # contents, endpoints, credentials, or upstream error text in audit.
@@ -102,8 +102,7 @@ def log_router(cfg,database,admin):
             observed=await probe(value.monitor_id,monitor,client)
         snap=observed.snapshot
         if (observed.status=="ok" and snap is not None and snap.docker_status=="ok"
-                and any(stage.service==value.service and any(r.id==value.replica for r in stage.replicas)
-                        for stage in snap.stages)):
+                and any(r.id == value.replica for r in service_replicas(snap, value.service))):
             code="logs_unavailable"
             async with httpx.AsyncClient(timeout=15,follow_redirects=False,trust_env=False) as client:
                 result=await fetch_logs(connection,value,client)

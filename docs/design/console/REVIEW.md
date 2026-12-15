@@ -46,3 +46,11 @@
 生产路由 `/users` 的像素基线覆盖 [1440 浅色](previews/users-1440-light.png)、[1440 深色](previews/users-1440-dark.png)、[390 浅色](previews/users-390-light.png)和 [390 深色](previews/users-390-dark.png)四份设计稿。核对桌面左侧分组导航、顶部面包屑、账号入口、审批人数、筛选、列表和审批提示。手机端核对折叠导航入口、纵向筛选和卡片顺序。通知和其他未接入的模块入口按当前交付范围隐藏，表格显示接口提供的最近登录时间。
 
 [生产页面截图基线](../../../console/tests/baselines/users)使用固定的管理员和用户列表数据，由 [CI 工作流](../../../.github/workflows/console-design.yml)校验。视觉差异需要与对应设计稿复核后再更新基线。
+
+## Provider UI v1.8（用户审核通过，已实现待验证）
+
+本版以 2026-12-15 用户批准的交互稿 OmniDuplex-Provider-Review-v1.8.html 为准，保留 UI 1.2 共享导航、品牌、明暗主题及组件。供应商排序 vLLM、千问、DeepSeek、硅基流动、MiniMax、Xinference。模型目录仅模型 ID、类型、启用小开关、引用应用；无别名、独立凭据、绑定状态、能力测试、模型详情操作列。启停请求保持隐藏的历史 alias、Thinking 与独立凭据，不能因界面精简覆盖。停用有引用的模型先确认。批量添加复用 discover/import；连接配置仅 URL 和 API Key，留空保留原值；不提供清除密钥复选框。无 Provider 用量统计界面，后端接口及数据保留。仅显示已接入官方余额 API 的供应商（DeepSeek）；小图标原位刷新，不弹窗不跳转，不把缺测当零余额。
+
+新增管理员 GET /api/admin/providers/{provider_id}/models/{model_id}/apps?page=1（每页20条，同 issuer、包括停用应用、计数和列表共用引用规则）；非零引用数字弹出带应用名称、图标和类型的列表，点击进入 /apps/{app_id}/model。自己的应用进入原有可编辑模型配置；非本人引用应用通过 GET /api/admin/providers/referenced-apps/{app_id} 读取同 issuer 且仍有 Provider 引用的最小模型配置，只读、不暴露密钥、工具或会话内容，不放宽既有应用写权限。应用绑定变动刷新 Provider 引用数据。应用创建和模型配置支持独立 LLM、ASR（默认本地；远程失败不自动回退），有流水线预览。会话详情呈现独立 ASR 识别尝试及关联响应观测状态，推理运行监控独立显示辅助 CPU Worker，支持原有维护排空后的日志与重启；不混入 GPU Stage 编号。
+
+新增权限、引用列表和只读详情后端测试；浏览器测试覆盖模型开关、确认、引用弹层、导航、余额刷新、ASR 绑定，以及 1440×920 / 390×844 双主题截图。没有新增数据库迁移，不改变既有 Provider API 的隐藏功能。原型文件及截图此前在对话中审核，仓库此次记录批准范围；原历史 UI 1.2 交互稿和其他视觉基线未重写。CI 和生产供应商联调结果待确认。

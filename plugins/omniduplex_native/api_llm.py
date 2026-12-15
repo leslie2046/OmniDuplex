@@ -88,6 +88,8 @@ class ApiLLMOutput:
     completion_tokens: int | None = None
     reasoning_content: str | None = field(default=None, repr=False)
     provider_blocks: list | None = field(default=None, repr=False)
+    # Terminal evidence only; never expose reasoning content as diagnostic data.
+    reasoning_observed: bool | None = None
 
 
 async def sse_data(lines):
@@ -211,7 +213,8 @@ async def stream_chat(config, messages, *, tools=(), sampling=None, client=None)
             value = usage.get(key)
             return value if type(value) is int and value >= 0 else None
         yield ApiLLMOutput(text, tuple(calls[i] for i in sorted(calls)), finish,
-                           count("prompt_tokens"), count("completion_tokens"), reasoning if calls else None)
+                           count("prompt_tokens"), count("completion_tokens"), reasoning if calls else None,
+                           reasoning_observed=bool(reasoning and reasoning.strip()))
     except (httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError):
         raise ApiLLMError("Remote LLM transport or protocol failure") from None
     finally:

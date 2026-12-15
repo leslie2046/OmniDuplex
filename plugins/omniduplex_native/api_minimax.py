@@ -192,7 +192,12 @@ async def stream_minimax(config, messages, *, tools=(), sampling=None, client=No
 
         yield ApiLLMOutput(text=text, tool_calls=tuple(calls), finish_reason=finish,
                            prompt_tokens=count("input_tokens"), completion_tokens=count("output_tokens"),
-                           provider_blocks=ordered if calls else None)
+                           provider_blocks=ordered if calls else None,
+                           reasoning_observed=any(
+                               (block["type"] == "thinking" and isinstance(block.get("thinking"), str)
+                                and bool(block["thinking"].strip())) or
+                               (block["type"] == "redacted_thinking" and isinstance(block.get("data"), str)
+                                and bool(block["data"])) for block in ordered))
     except (httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         raise ApiLLMError("Remote LLM transport or protocol failure") from None
     finally:

@@ -6,10 +6,13 @@ test('API 级联创建应用绑定模型并显示接入示例',async({page})=>{
   await page.route('**/api/me/apps/available-api-models',route=>route.fulfill({json:[
     {id:'pm_first',model_id:'qwen-demo',alias:'Qwen Demo',provider_name:'Internal'}
   ]}))
+  await page.route('**/api/me/apps/available-api-asr-models',route=>route.fulfill({json:[
+    {id:'pm_asr',model_id:'asr-demo',alias:'ASR Demo',provider_name:'Internal'}
+  ]}))
   await page.route('**/api/me/apps',route=>{
     if(route.request().method()==='POST'){
       const data=route.request().postDataJSON()
-      expect(data).toMatchObject({name:'API Demo',model:'cascade-api',provider_model_id:'pm_first'})
+      expect(data).toMatchObject({name:'API Demo',model:'cascade-api',provider_model_id:'pm_first',asr_model_id:'pm_asr'})
       const app={...data,id:'app_demo',version:1,enabled:true,active_keys:0}
       apps.push(app)
       return route.fulfill({status:201,json:app})
@@ -27,14 +30,19 @@ test('API 级联创建应用绑定模型并显示接入示例',async({page})=>{
   await expect(external).toBeEnabled()
   await external.press('ArrowDown',{timeout:5000})
   await expect(external).toHaveAttribute('aria-expanded','true')
-  await page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText('Internal / Qwen Demo (qwen-demo)',{exact:true}).click()
+  await page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText('Internal / qwen-demo',{exact:true}).click()
   await expect(external).toHaveAttribute('aria-expanded','false')
+  const asr=page.getByRole('combobox',{name:'语音识别（ASR）',exact:true})
+  await asr.press('ArrowDown')
+  await page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText('Internal / asr-demo',{exact:true}).click()
+  await expect(asr).toHaveAttribute('aria-expanded','false')
   await expect(page.getByRole('button',{name:'创建应用',exact:true})).toBeEnabled()
   await page.getByRole('button',{name:'创建应用',exact:true}).click()
   await expect(page).toHaveURL(/\/apps\/app_demo$/)
   await expect(page.getByLabel('Python 接入示例')).toContainText('/v1/realtime?model=cascade-api')
   await page.getByRole('link',{name:'模型配置',exact:true}).click()
   await expect(page).toHaveURL(/\/apps\/app_demo\/model$/)
-  await expect(page.getByText('qwen-demo',{exact:true})).toBeVisible()
+  await expect(page.getByText('Internal / qwen-demo',{exact:true}).first()).toBeVisible()
+  await expect(page.getByText('Internal / asr-demo',{exact:true}).first()).toBeVisible()
   await expect(page.getByRole('button',{name:'保存模型配置'})).toBeDisabled()
 })

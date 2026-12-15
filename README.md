@@ -527,3 +527,35 @@ WebUI 工具设置已拆分为 Function Calling 与 MCP 独立开关（Function 
 ### 控制台 MCP 管理闭环（待验证）
 
 Endpoint 与 Authorization 加密入 PostgreSQL，控制台直接注册、发现、读取 Schema、确认后真实测试，支持全局/指定用户私有范围、应用授权、API Key 继承和引用统计。迁移 0031 停用旧槽并清除旧目录/授权，需重新配置；不重启推理模型。详见 [控制台实施计划](docs/CONSOLE_IMPLEMENTATION.md)。
+
+### Provider 模型级凭据与应用引用（待验证）
+
+后端迁移 0032：模型独立加密 API Key、供应商密钥继承、单模型路由失效及应用引用计数，禁止删除被引用模型。复用 issuer 私钥卷，动态路由仍由 API LLM Stage 调用官方 API。新增 UI 待设计审核，真实模型推理探测及生产联调尚未完成。详见 [控制台实施计划](docs/CONSOLE_IMPLEMENTATION.md)。
+
+### Provider 模型实际推理探测（待验证）
+
+迁移 0033 持久化文本/结构化 Function Calling 探测结果。通过已有 Native API LLM Stage 和官方协议适配器执行，须先暂停并排空 API 级联服务；不执行外部工具。版本或凭据变化后旧结果标记 stale。新增 UI 待原型审核，实际供应商联调尚未完成。见 [实施说明](docs/CONSOLE_IMPLEMENTATION.md)。
+
+### Provider 工具续轮与 Thinking（待验证）
+
+迁移 0034：模型级 Thinking 三态配置；新增 `tool_loop` 与 `thinking` 探测模式，验证工具结果续轮及真实供应商协议中的请求级 Thinking 布尔证据，不记录思考正文。需同步更新 Native Head/API LLM Worker，真实供应商联调待验证，UI 待原型审核。详见 [实施说明](docs/CONSOLE_IMPLEMENTATION.md)。
+
+### Provider 实际用量与余额（待验证）
+
+迁移 0035：按已观测到的 API LLM 完成请求去重计量，保留历史模型、应用及密钥归属，缺失 token 不填零；支持查询 DeepSeek 官方账户余额，其他供应商未确认接口时明确标记不支持。统计不是供应商账单。需升级 Console 数据库与 Native Head，UI 待原型审核。详见 [实施说明](docs/CONSOLE_IMPLEMENTATION.md)。
+
+### Provider API ASR（待验证）
+
+迁移 0036：托管 API 级联应用可绑定独立远程 ASR 模型，新增 CPU `asr-api` Worker，支持硅基流动/vLLM/Xinference 官方整段转录接口。Gateway 验证 Native 路由确认，远程识别错误不回退本地；密钥仍由数据库加密管理。需升级匹配版本并显式启用，非流式；保留本地 ASR。UI 待原型审核。见 [实施说明](docs/CONSOLE_IMPLEMENTATION.md)。
+
+### API ASR 指标与运维（待验证）
+
+远程 ASR 与后续 Native stage 共用请求级时钟，记录实际识别往返耗时并持久化到 Console Trace；Monitor 独立上报 CPU Worker，Stage Control 支持维护排空后的独立重启、UDS 就绪验证和日志查询。无新增数据库迁移，无 UI 修改。实际 ASR 模型探测及语音联调仍待完成。
+
+### API ASR 独立探测与识别尝试统计（待验证）
+
+迁移 0037：ASR 模型通过生产 Worker 做短测试音频与参考文本比对，不触发 LLM/TTS、不保存内容。独立识别尝试账本统计成功、空结果、失败、取消及未知终态，并支持历史模型、应用、Key 筛选和会话识别 Trace。不依赖是否生成助手回复。新增 UI 待原型审核，真实语音联调待验证。见 [实施说明](docs/CONSOLE_IMPLEMENTATION.md)。
+
+### Provider UI v1.8（已实现，待验证）
+
+按审核通过的 v1.8 精简供应商页面、余额原位刷新、四列模型目录、启用开关、批量添加及引用应用弹层跳转；支持独立 ASR/LLM 应用配置、ASR 识别记录和 CPU Worker 运维。其他用户引用应用仅提供管理员只读详情。保留隐藏的后端能力，无新增数据库迁移。见 [实施说明](docs/CONSOLE_IMPLEMENTATION.md)。

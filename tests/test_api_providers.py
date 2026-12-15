@@ -60,6 +60,8 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([o.text for o in outputs], ["Hi", "Hi"])
                 self.assertEqual(outputs[-1].completion_tokens, 2)
                 self.assertIsNone(outputs[-1].reasoning_content)
+                self.assertIsNone(outputs[0].reasoning_observed)
+                self.assertIs(outputs[-1].reasoning_observed, True)
 
     async def test_deepseek_tool_safe_default_and_usage_terminal(self):
         config = ApiLLMConfig("", "deepseek-flash", "test-key", provider="deepseek")
@@ -72,6 +74,7 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
             ]))
         result = await self.collect(config, handler, tools=TOOLS)
         self.assertEqual(result[-1].prompt_tokens, 9)
+        self.assertIs(result[-1].reasoning_observed, False)
         enabled = ApiLLMConfig("", "deepseek-flash", "test-key", provider="deepseek", enable_thinking=True)
         with self.assertRaisesRegex(ApiLLMError, "Unsupported API LLM provider configuration"):
             await self.collect(enabled, handler, tools=TOOLS)
@@ -123,6 +126,7 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([o.text for o in result], ["Checking.", "Checking."])
         final = result[-1]
         self.assertEqual(final.provider_blocks, [thinking, text, tool])
+        self.assertIs(final.reasoning_observed, True)
         self.assertIsNone(result[0].provider_blocks)
         self.assertEqual(final.prompt_tokens, 12)
         self.assertEqual(final.completion_tokens, 5)
@@ -135,6 +139,23 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
                                        messages=chat_messages("system", history, [batch]))
         self.assertEqual(continued[-1].text, "Sunny.")
         self.assertEqual(continued[-1].finish_reason, "stop")
+        self.assertIs(continued[-1].reasoning_observed, False)
+
+    async def test_thinking_observed_without_retaining_private_content(self):
+        config = ApiLLMConfig("", "test-model", "test-key", provider="deepseek", enable_thinking=True)
+        def handler(request):
+            payload = json.loads(request.content)
+            self.assertEqual(payload["thinking"], {"type": "enabled"})
+            self.assertNotIn("temperature", payload)
+            return httpx.Response(200, text=sse([
+                {"choices": [{"delta": {"reasoning_content": "private-reasoning"}}]},
+                {"choices": [{"delta": {"content": "42"}, "finish_reason": "stop"}]},
+            ]))
+        outputs = await self.collect(config, handler)
+        self.assertEqual(outputs[-1].text, "42")
+        self.assertIs(outputs[-1].reasoning_observed, True)
+        self.assertIsNone(outputs[-1].reasoning_content)
+        self.assertNotIn("private-reasoning", repr(outputs))
 
     async def test_minimax_truncated_or_error_stream(self):
         config = ApiLLMConfig("", "MiniMax-M3", "test-key", provider="minimax")

@@ -49,6 +49,7 @@ services:
     labels:
       io.omniduplex.stage-profile: "${OMNI_STAGE_PROFILE:?select a native stage profile}"
       io.omniduplex.api-worker: "${OMNI_SPLIT_API_WORKER:-0}"
+      io.omniduplex.api-asr: "${OMNI_ASR_API_ENABLED:-0}"
     volumes:
       - ${HF_CACHE:-./cache/huggingface}:/root/.cache/huggingface
       - vllm-cache:/root/.cache/vllm
@@ -86,6 +87,7 @@ services:
       OMNI_STREAMING_ASR_TIMEOUT_S: "${OMNI_STREAMING_ASR_TIMEOUT_S:-30}"
       OMNI_EXPERIMENTAL_CASCADE: "${OMNI_EXPERIMENTAL_CASCADE:-0}"
       OMNI_LLM_API_ROUTE_SECRET: "${OMNI_LLM_API_ROUTE_SECRET:-}"
+      OMNI_ASR_API_ENABLED: "${OMNI_ASR_API_ENABLED:-0}"
       OMNI_SERVER_MCP_SERVERS: "${OMNI_SERVER_MCP_SERVERS:-{}}"
       OMNI_MCP_JUHE_TOKEN: "${OMNI_MCP_JUHE_TOKEN:-}"
       OMNI_AUDIO_IDLE_TIMEOUT_S: "${OMNI_AUDIO_IDLE_TIMEOUT_S:-60}"
@@ -138,6 +140,25 @@ services:
               device_ids: ["${LLM_GPU_ID:-${GPU_ID:-0}}"]
               capabilities: [gpu]
     command: ["serve", "${OMNI_STAGE_MODEL:-Qwen/Qwen3-ASR-1.7B}", "--omni", "--deploy-config", "/config/${OMNI_STAGE_PROFILE}.yaml", "--trust-remote-code", "--headless", "--stage-id", "${OMNI_LLM_STAGE_ID}", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--omni-replica-address", "127.0.0.1", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}"]
+  asr-api:
+    profiles: ["api-asr"]
+    image: ${OMNI_IMAGE:-testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native}
+    init: true
+    network_mode: host
+    restart: "no"
+    labels:
+      io.omniduplex.stage-profile: "${OMNI_STAGE_PROFILE:?select a native stage profile}"
+    entrypoint: ["python", "-m", "omniduplex_native.api_asr_worker"]
+    environment:
+      OMNI_ASR_API_RESOLVE_URL: "${OMNI_ASR_API_RESOLVE_URL:-}"
+      OMNI_ASR_API_RESOLVE_TOKEN: "${OMNI_ASR_API_RESOLVE_TOKEN:-}"
+    volumes:
+      - api-stage-socket:/run/omniduplex-api
+    healthcheck:
+      test: ["CMD", "python", "-m", "omniduplex_native.api_asr_worker", "--check"]
+      interval: 3s
+      timeout: 3s
+      retries: 5
   llm-api:
     profiles: ["api-llm"]
     image: ${OMNI_IMAGE:-testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native}

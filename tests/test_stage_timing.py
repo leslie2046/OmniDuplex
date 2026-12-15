@@ -1,8 +1,27 @@
 import unittest
 from types import SimpleNamespace
-from omniduplex_native.stage_timing import StageTiming, llm_token_counts, talker_output_visible, talker_terminal_success
+from omniduplex_native.stage_timing import (StageTiming, llm_token_counts, llm_reasoning_observed, llm_api_usage,
+                                             talker_output_visible, talker_terminal_success)
 
 class StageTimingTest(unittest.TestCase):
+    def test_remote_asr_and_native_judge_share_origin(self):
+        t = StageTiming()
+        t.seed_api_asr((10, 10.25))
+        self.assertEqual(t.snapshot()["0"]["omni_api_asr_total_ms"], 250)
+        self.assertIs(t.snapshot()["0"]["omni_api_asr_completed"], True)
+        t.observe(1, {1:10.3}, 10.4, nonempty=True, finished=True)
+        self.assertAlmostEqual(t.snapshot()["1"]["omni_observed_submit_ms"], 300)
+        self.assertAlmostEqual(t.snapshot()["1"]["omni_observed_first_ms"], 400)
+        before = t.snapshot()["0"]
+        t.seed_api_asr((20,21))
+        t.observe(0, {0:10.5}, 11, nonempty=True, finished=True)
+        self.assertEqual(t.snapshot()["0"], before)
+        for invalid in (None, (0,1), (True,2), (2,1), (1,float("nan")), (1,100)):
+            other = StageTiming()
+            other.seed_api_asr(invalid)
+            self.assertIsNone(other.origin)
+            self.assertEqual(other.snapshot(), {})
+
     def test_first_output_and_prewarms(self):
         t = StageTiming()
         t.observe(0, {0:10, 3:10.1}, 10.2, nonempty=True, finished=True)
@@ -49,6 +68,30 @@ class StageTimingTest(unittest.TestCase):
         inner=SimpleNamespace(prompt_token_ids=[4,5],outputs=[item])
         self.assertEqual(llm_token_counts(SimpleNamespace(request_output=inner)),(2,3))
         self.assertEqual(llm_token_counts(SimpleNamespace()),(None,None))
+
+    def test_remote_usage_requires_explicit_terminal_request(self):
+        item = SimpleNamespace(api_usage=(13, 7))
+        output = SimpleNamespace(request_output=SimpleNamespace(outputs=[item]))
+        self.assertIsNone(llm_api_usage(output))
+        item.api_request_completed = True
+        self.assertEqual(llm_api_usage(output), (13, 7))
+        for pair in ((None, 7), (True, 7), (3.5, 8), (-1, 9), (10_000_001, 9), None):
+            item.api_usage = pair
+            self.assertEqual(llm_api_usage(output), (None, None))
+        item.api_usage = (0, 0)
+        self.assertEqual(llm_api_usage(output), (0, 0))
+        item.api_request_completed = False
+        self.assertIsNone(llm_api_usage(output))
+
+    def test_reasoning_evidence_is_strict_and_request_local(self):
+        item = SimpleNamespace(api_reasoning_observed=True)
+        output = SimpleNamespace(request_output=SimpleNamespace(outputs=[item]))
+        self.assertIs(llm_reasoning_observed(output), True)
+        item.api_reasoning_observed = False
+        self.assertIs(llm_reasoning_observed(output), False)
+        item.api_reasoning_observed = 1
+        self.assertIsNone(llm_reasoning_observed(output))
+        self.assertIsNone(llm_reasoning_observed(SimpleNamespace()))
 
     def test_talker_uses_native_nonempty_and_true_terminal(self):
         pool=SimpleNamespace(has_non_empty_output=lambda out: bool(out.token_ids))

@@ -372,3 +372,87 @@ OD_ALERT_WEBHOOKS 支持 format: generic（默认）、wecom、dingtalk、feishu
 在 MCP 卡片选择「Schema / 测试」，先读取真实 Schema，再提供 JSON 对象参数并明确确认，实际调用远程工具。测试可能产生外部副作用，不会自动重试；请求、结果状态及目标 ID 写入审计，参数/结果正文不入审计，诊断结果有大小与时间上限，对已配置凭据执行尽力脱敏。管理员必须使用无敏感信息的测试数据。服务和单工具展示引用应用数，应用卡片展示已授权且目录可用的工具数，密钥详情显示继承的工具；这些计数不等同于在线健康检查或实际调用成功数。
 
 连接不跟随重定向、不使用环境代理；支持内网是可信管理员的部署边界，而非 SSRF 沙箱，生产网络应限制 Console 出口到已批准 MCP 服务，禁止访问云元数据和敏感管理端点。OD_MCP_EXECUTOR_ENABLED 仅保留为可选全局紧急停用开关，新部署默认开启；已有显式 false 的环境需删除或更新并重建 Console API。独立 Native/WebUI MCP 配置不受 Console 管理。更新需升级 Console API/Web 与数据库，不需要重启推理模型。CI、视觉验收与真实远程 MCP/Native 联调待验证。
+
+## Provider 模型级凭据与应用引用（后端已实现，待验证）
+
+迁移 0032 增加 provider_models.credential_ciphertext 和 apps.provider_model_id 索引。现有供应商级 API Key 保持兼容；模型可选独立密钥，优先级为模型密钥 > 供应商密钥，未设置独立密钥时继承供应商。自托管无密钥仍可用。云供应商无全局密钥时，仅有模型独立密钥的 LLM 可走动态 API Head；供应商级发现仍要求供应商级凭据。模型配置接口 POST /api/admin/providers/{provider_id}/models 和 PATCH /api/admin/providers/{provider_id}/models/{model_id} 支持仅写 api_key（省略/null 保留，空串清除并恢复继承），不返回明文；旧部署连接槽不接受模型密钥。供应商 URL 改变前必须清除所有独立模型密钥，避免旧凭据被转发到新地址；变更模型 ID/类型时显式替换或清除原独立密钥。
+
+密文绑定 issuer、provider ID 与 model 目录 ID；沿用既有 RSA-OAEP + AES-GCM 及私钥卷，Provider、模型与 MCP 统一检查已有密文并串行化初始化，已有密文而私钥缺失时不再生成替代私钥。Gateway 路由证明绑定供应商及模型版本、上游标识与密文，单模型轮换使旧描述符和会话失效，不回退到供应商密钥；兄弟模型不受单模型轮换影响。Native API LLM Stage 仍使用各官方 API，客户端不持有上游凭据。
+
+供应商目录返回 app_count，单模型返回 app_count 与 credential_source；计数为当前身份域所有引用该模型的 API 级联应用（含停用），不代表实时健康或在线会话。被引用的模型不能删除，须先解绑/删除引用应用。降级 0032 会停用使用独立凭据的模型，不会默默切换为供应商密钥。ASR 目录可保存凭据，但不因此宣称已接通实时 ASR。
+
+本次只实现后端、API 类型与回归测试，不修改 UI 布局、组件、交互和视觉基线。模型密钥编辑、引用展示、实际推理测试等新增 UI 需先按 AGENTS.md 提交原型稿并获得明确批准。独立的模型真实推理探测与生产联调仍待开发/验证。
+
+## Provider 真实模型探测（后端已实现，待验证）
+
+迁移 0033 持久化每个模型、每种探测模式的最新结果，记录模型/供应商版本、时间、状态和耗时，不保存测试 prompt、生成正文、工具参数、原始错误或凭据。管理员通过 GET/POST /api/admin/providers/{provider_id}/models/{model_id}/probes 查询或发起探测。POST 仅接受 {id: 32位小写十六进制请求标识, mode: "text" 或 "function", confirm: true}。不接受用户自定义 URL、模型、工具或 prompt。
+
+实际调用路径为 Console → 已部署的动态 API Head → Native API LLM Stage → 官方供应商 API，沿用生产路由签名、私有凭据解析及官方协议适配器，不在 Console 复制推理客户端。仅支持已启用且具备动态路由的 LLM；旧固定路由、ASR 和未配置模型不在本次探测范围。
+
+text 模式验证实际文本生成是否返回随机标识；function 模式验证实际生成一个名称及 JSON 参数正确的结构化工具调用，不执行外部工具、不继续下一轮。它是观测到的单次能力证据，不是永久兼容性认证；Thinking、工具结果续轮和 ASR 仍需单独验证。first_output_ms 为文本首输出或已验证函数参数完成的耗时，包含 Native 路径开销，不是纯供应商 TTFT。结果不可用、超时、错误和路由变更分别记录，不伪造成功。
+
+为避免管理探测抢占生产会话，发起前须显式暂停 cascade-api 接入（现有维护接口），等待该服务的 Gateway 活跃租约归零；部署者还需阻止绕过 Gateway 的直连流量。与 Native 探测、Stage 操作、滚动任务共用数据库排他保护，探测期间禁止恢复接入、相关模型/供应商配置变更或删除。请求限时 30 秒，同身份域 30 秒冷却，进程中断保留限时保护并显示 unknown。最新相同请求 ID 不重复发起；路由/密钥/版本变化后旧结果显示 stale。探测完成不自动恢复接入，也不自动改变模型可用状态。
+
+本次只实现后端、迁移、HTTP 契约及模拟 Native WebSocket/数据库回归测试。未修改任何 UI，后续先提供设计稿并取得明确批准。待 CI、部署迁移及真实供应商/Native Stage 联调；模拟测试不能代替实机生成验收。
+
+## Provider 工具续轮与 Thinking 探测（待验证，迁移 0034）
+
+模型目录新增可空布尔 enable_thinking，管理员通过现有模型创建/编辑 API 设置；省略保留原值，显式 null 恢复官方适配器默认行为，true/false 请求启用/禁用。字段仅适用于托管 LLM，不允许 ASR 或旧固定连接槽设置。运行时使用原有 API LLM Stage 官方协议字段转换，路由签名绑定模型版本及开关，客户端应用 API Key 不持有上游配置。模型开关变化使旧路由及测试结果失效。DeepSeek 的 thinking + tools 仍受现有历史重放约束，不支持时明确拒绝，不暗中关闭 Thinking；其他模型是否实际支持需探测。
+
+原有 text 和 function 模式保留。新增 tool_loop：验证一个预置 Function Call 及参数，返回本地生成的不可预知随机结果，仅在相同 call_id 的工具结果被 Native 确认后发起第二轮，验证模型消费结果并输出正确标识。限制为一个工具、一轮续调，不执行外部工具/MCP，不写入参数或正文。保留原有维护排空、请求确认、超时、冷却、幂等和版本绑定规则。
+
+新增 thinking 模式：必须先在模型目录明确启用 Thinking。使用合成算术问题，检查最终答案及当前请求的实际 Provider 协议证据。现有 OpenAI-compatible SSE 的非空 reasoning_content 或 MiniMax 的 thinking/redacted_thinking block 被转换为终态布尔 reasoning_observed，通过 API Worker、Native API Stage、请求级 trace metadata 传递，诊断不暴露思考正文或原始供应商响应；现有工具续轮所需的内部协议上下文不改变。只有答案正确且收到该请求的 true 证据才标记通过；false 为本次未观测，缺少证据为 unknown（含尚未升级的 Native）。这不是对所有模型或任务的永久能力承诺，也不验证隐藏推理过程本身。模型探测结果仍只持久化状态、版本及耗时。
+
+此次需要 Console 迁移 0034，并使用一致版本的 Native Head 和 API LLM Worker 以识别新增的终态证据字段；建议在维护窗口更新，不混用新旧内部 Worker 协议。无任何 UI 页面、布局、交互或视觉基线修改；后续 UI 须先提交原型并获批准。CPU 协议、请求 trace、版本隔离和模拟 Realtime 续轮测试已编写，真实 Provider / Native 环境端到端验收仍待完成。
+
+## Provider 实际用量与账户余额（待验证，迁移 0035）
+
+迁移 0035 为 RealtimeSession 增加历史 provider_id / provider_model_id，创建 provider_usage_samples 请求级用量表；模型名称使用会话固定的 llm_model，不按当前应用配置反推历史，也不对旧记录猜测归属。Native API LLM Stage 在成功收到终止原因时标记远程请求完成，只传递供应商实际返回的 input/output token 数值（两项有效才计量）；缺失保留 null。Gateway 按会话及 Native request_ref 去重，PostgreSQL 唯一键防止重复写入。一次用户回复中的工具续轮等多个远程请求分别计数，同一请求的重复事件不重复计数。仅使用上游请求级快照，不采信客户端、聚合 response usage、重分词或 Native 本地估算。中断、失败、未收到终态、直连、管理员独立探测、旧版本未上报及写入失败的调用可能未计入；统计是本系统观察到的用量，不是完整供应商账单。无测量返回 null，不能按 0 token 或零费用解释。用量记录随原会话保留策略清理。此处未计算价格、缓存折扣或实际费用。
+
+管理员 GET /api/admin/providers/{provider_id}/usage 支持 UTC 日期 start/end（含首尾，最长 31 天，默认当天）、历史 model_id（目录 ID）、app_id、key_id 筛选，返回会话数、观察到的完成请求数、有效用量请求数、缺失用量数、输入/输出 token 及按模型目录 ID 和历史上游模型名分组的明细。仅同一 issuer 可查，普通用户不可读取跨应用 Provider 用量。
+
+GET /api/admin/providers/{provider_id}/balance 可选 model_id 查询独立模型密钥所对应的账户，否则查询 Provider 默认密钥；模型无独立密钥时继承 Provider 密钥。DeepSeek 使用官方只读 GET https://api.deepseek.com/user/balance（https://api-docs.deepseek.com/api/get-user-balance/），保留币种、总余额、赠金、充值余额及是否可调用，不聚合不同账户余额。固定官方地址，不跟随重定向，超时及限长，不持久化余额或原始响应，凭据轮换后旧查询结果标为 stale；只有管理员可发起。其他供应商返回 unsupported，不猜测私有接口：硅基流动于 2026-08-14 停止旧 /user/info（https://docs.siliconflow.cn/docs/release-notes/overview?release=api-service-adjustment-userinfo-endpoint-deprecation）；千问相关云账务需要独立的 RAM 授权（https://www.alibabacloud.com/help/en/user-center/developer-reference/api-bssopenapi-2017-12-14-queryaccountbalance）；未确认 MiniMax 的标准推理 Key 账户余额 API；vLLM/Xinference 自托管无统一云余额。余额不是模型可用性探测。
+
+需先升级数据库及 Console，再同步升级 Native Head 以采集新增请求级标记；现有 API LLM Worker 保持官方推理适配器。未改 UI 页面、组件、布局、交互或视觉基线。新增界面仍需原型审核。回归测试覆盖请求去重、缺失用量、历史模型归属、租户隔离、会话清理、官方余额请求契约、模型凭据继承/隔离和轮换；真实供应商及部署验收待完成。
+
+## Managed API ASR：应用级远程识别（待验证，迁移 0036）
+
+新增 apps.asr_model_id（可空）及索引。仅托管的 cascade-api 应用可绑定启用的 ASR 目录模型；GET /api/me/apps/available-api-asr-models 返回可选择的模型，AppInput/AppEdit/AppView 返回/接受 asr_model_id。旧客户端省略字段保留绑定；显式 null 恢复本地 ASR，切换流水线清除不兼容绑定。模型引用统计含 ASR，Provider 计数按应用去重；禁止删除或改变已引用模型的 kind。降级 0036 停用远程 ASR 应用，防止无意切换本地识别。
+
+运行时：客户端只持有 Application API Key。Gateway 固定 LLM 与 ASR 两个独立目录绑定和版本；每次 session.update 附加独立的短期签名 ASR proof，Native Head 验签并将绑定固定在该会话内。Gateway 等待 Native 从真实 runtime_config 返回匹配的内部 ASR 路由确认后才放行其他输入；旧版 Head 或错误配置拒绝会话，不会偷偷走本地 ASR。Proof 和确认字段不返回给客户端。密钥轮换、停用和版本变化使旧绑定/会话失效。
+
+ASR Worker 独立 CPU 容器 asr-api，使用内部 Unix socket，独立私有解析接口 /internal/omniduplex/api-asr/resolve（不进入公开 OpenAPI、公开 nginx 不转发）及独立 resolver token；复用 Provider/Model 数据库加密凭据，模型密钥优先，无明文客户端配置。每个语音轮次重新解析精确版本。首版适配 SiliconFlow、vLLM、Xinference 的官方 multipart /audio/transcriptions；千问实时协议、MiniMax 未接入，DeepSeek 不在 ASR 支持范围。目录类型 asr 不是模型真实能力认证。
+
+Native 在提交已归一化的 16kHz 单声道 float32 PCM 时执行整段识别，Worker 转换为 PCM16 WAV（最多 30 秒），调用供应商官方 ASR API（15 秒请求上限、最大 4 个并发、限长、无重定向/自动重试、不读取环境代理）；结果接既有 Response Judge → API LLM → TTS。文本轮次不调用 ASR。远程失败或空结果不回退本地 ASR；会话 epoch 改变、关闭或配置失效不得提交迟到结果；Worker 取消断开的内部请求。远程识别不是流式识别，本地 ASR 仍需运行以服务未绑定的应用，不承诺减少显存。现有 Stage0 GPU ASR 耗时统计不代表远程识别耗时，远程阶段端到端计时/ASR 探测及实机语音测试仍待完成。选择远程 ASR 意味着应用提交的语音发送给所配置的服务，供应商数据政策另行适用。
+
+部署须先迁移 Console、升级匹配的 Native 镜像并排空服务。Console 配置 OD_API_ASR_ENABLED=true、OD_API_ASR_RESOLVE_TOKEN（随机 32-256 字符，与 LLM resolver token / route secret 不同），保留原 dynamic API Head 设置。同主机使用 --provider-resolver-host，私有 resolver 路径为 /internal/omniduplex/api-asr/resolve。Native .env.unified 中配置 OMNI_ASR_API_RESOLVE_URL 和 OMNI_ASR_API_RESOLVE_TOKEN（后者与 Console ASR token 相同）；执行 stages.sh 前显式 export OMNI_ASR_API_ENABLED=1，启停/重启/verify 时使用相同值。开关变更需要协调 stop/start，不得混用旧 Head。供应商 API Key 仍只在数据库管理，不进入环境变量。支持独立 restart asr-api，不重启 GPU 模型。现有 Console 的 Stage Control 未扩展 asr-api 监控/操作，暂用脚本维护。
+
+本轮新增后端 HTTP 契约、模拟官方 multipart/私有 resolver、请求取消、路由确认、密钥轮换及生命周期回归测试。Native pinned patch/容器、真实供应商识别和语音整链路待部署验证。未调整任何 UI 页面/布局/组件/视觉基线，新增模型选择须先原型设计并审核。
+
+## API ASR 性能与 CPU Worker 运维（待验证）
+
+远程 ASR 识别在 Native 提交边界以 perf_counter 记录开始和完成，清除客户端可能传入的私有计时字段；只有已验证的远程语音轮次才能进入 Judge。每个请求的 StageTiming 以 ASR 开始为统一原点，Stage 0 记录 omni_api_asr_completed 与 omni_api_asr_total_ms，后续 Judge/LLM/Talker/Code2Wav 延续同一时钟基准。该耗时包括 Head→UDS Worker、私有 resolver、音频转换、供应商请求及返回，不是纯供应商推理时间；整段转录的首输出与末输出同为转录完成，不是流式首字。请求级 trace whitelist 与 Gateway 合并保留有类型且有限的观测，不保存音频或转录正文。现有 PostgreSQL JSON trace 字段直接兼容，无新迁移。失败/空识别、未形成响应的轮次可能没有响应 trace，不能据此推算成功率或完整用量。TTFT/TTFA 仍使用 Gateway 原有输入关联口径。
+
+Monitor 的 Snapshot 新增可空 api_asr_worker（Replica 列表），仅在 cascade_judge_api 存在该独立 CPU 容器时上报；与原 GPU stage 顺序/编号和 GPU 显存归属分离，保留旧 Monitor 兼容。管理员可通过现有 Stage Operations 和 Stage Logs API 选择 service=asr-api，不新增 UI。仍要求部署配置的 Agent、维护暂停与 Gateway 排空、明确确认、当前容器 ID/启动代次和操作幂等；日志仍限长且审计，不持久化日志内容。Agent 独立重启前确认 Head 标签启用 API ASR、唯一运行中的 Worker 健康且 Head 实际能访问其 UDS；重启后须确认同一容器的新启动代次、Head 未变化且 UDS 健康。不依赖 GPU StagePool 注册日志，不重启 Head 或 GPU 模型。service_routable 在此仅代表 CPU Worker transport 就绪，不代表供应商凭据或实际识别已通过。基线不健康或容器退出仍需管理员使用主机脚本人工恢复，不盲目自动重启；不开放 API cascade 滚动重启。需同步升级 Native、Console、Monitor 和 Stage Control Agent。
+
+新增 CPU 时钟/metadata、Gateway trace、Monitor inventory、Stage Control Agent 及维护保护测试；旧 GPU 阶段不受影响。真实 ASR 模型转录-only 探测、失败/无响应轮次独立 ASR 统计、实时流式识别及实机验收仍待完成。新增 ASR 页面、控制按钮和指标显示仍必须先提交原型获批，本次未改 UI 组件、页面、样式及视觉基线。
+
+## API ASR 独立识别探测与响应无关统计（待验证，迁移 0037）
+
+管理员沿用 POST /api/admin/providers/{provider_id}/models/{model_id}/probes，mode=asr、confirm=true、唯一 id、audio_pcm16（base64 的 16kHz 单声道 little-endian PCM16，0.25–10 秒、非全零）、expected_text（已知测试参考文本，1–256 字符）。只允许启用的托管 ASR 目录模型；不得把 LLM 目录项当 ASR。管理员明确确认音频会发送给所选供应商，请使用无个人隐私的已知测试短句，不上传真实生产通话。复用原 Provider probe 维护暂停/排空、共享互斥、冷却、幂等、审计及模型版本失效机制。诊断不创建 Gateway 生产会话、不产生 LLM/Judge/TTS 请求，也不计入生产用量。
+
+Console 从固定的 managed API Head 地址派生私有 POST /internal/omniduplex/api-asr/probe，使用短期签名 ASR route proof 及独立 HMAC 域绑定精确请求正文；Head 验签、限长、单并发、短期一次性 proof、防重放、断开取消，无重定向或自动重试，再调用真实 asr-api UDS /transcribe（每次重新解析精确版本、沿用数据库加密凭据）。只接受内部配置的 Head，不能由浏览器选择任意网络地址；禁止公网反代此内部路径，跨主机使用受保护网络及 TLS。输出只含固定 code 与 total_ms，不保存或返回录音、参考文本、转录正文或原始错误。NFKC+casefold 后只保留字母/数字/组合标记做严格等值判断；ok 是单条测试成功，不是 ASR 准确率认证。asr_mismatch、asr_empty、asr_failed、timeout 明确区分，first_output_ms 为空（非流式）。结果持久化到原 provider_model_probes（每模型/能力最新记录）；凭据/版本变化旧结果 stale。Console 需可达已启用 OMNI_ASR_API_ENABLED=1 的匹配 Head 私有 HTTP 路径。
+
+0037 在 realtime_sessions 固定 asr_provider_id / asr_provider_model_id / asr_upstream_model，新增 provider_asr_samples（会话级盐化 attempt ID，状态、可选盐化 input_ref、首次观测时间、有限毫秒耗时）。Native 在提交的远程识别边界发送无正文的内部 lifecycle observation（开始 unknown，结束 succeeded/empty/failed/cancelled）；Gateway 仅对已确认 ASR 路由的连接采信，拦截内部事件不返回客户端或 MCP，独立队列持久化，唯一键和条件 UPSERT 防重复及迟到开始覆盖终态。没有观测到结束保留 unknown，不能当成成功或失败；晚到/因 epoch 变化不再用于生成的识别成功仍属于 ASR 成功，不代表助手已回复。只统计观察到的尝试，不保证捕获所有断开、进程异常或写入失败请求。时延为真实 Head-to-Worker 识别往返，包含凭据解析/转换/供应商通信，不是供应商 GPU compute 时间。会话保留策略级联清理这些记录。
+
+管理员 GET /api/admin/providers/{provider_id}/asr-usage 支持 UTC start/end（含首尾最多 31 天）、历史 model_id、app_id、key_id；返回各状态请求数、有效成功耗时样本数、平均成功识别时延、按历史 ASR 模型分组，以及 ended_without_response_trace（已结束会话中已知 input_ref 但没有匹配的持久化 response trace）。后者只是观测到的关联缺失，不能直接认定 Judge 拒绝、无语音回复或用户输入未识别。普通用户/管理员按原会话可见性规则 GET /api/me/sessions/{session_id}/asr-calls（分页，每页10条）查看自己的识别尝试及是否有已关联 response trace；无法关联输入的返回 null。旧数据不反推归属，缺测耗时不填 0；ASR 与 LLM Token 账本独立。升级迁移 0037 及 Native/Console 匹配版本。旧 Native 不会发此观测，旧 Console 不应接入新 Native 的内部观测；先升级 Console 再重启匹配 Head。
+
+新增签名防重放/篡改、输入/结果限长、转录-only、权限、维护保护、幂等、凭据变化、Gateway 内部事件过滤、失败/取消/未知状态、历史模型归属、去重、跨租户及保留清理回归测试。真实录音与供应商实机探测、流式 ASR、其余供应商账务集成仍待完成。本轮未改变 UI 页面、布局、组件、样式或视觉基线，UI 必须先提交原型获批。
+
+## Provider UI v1.8（用户审核通过，已实现待验证）
+
+本版以 2026-12-15 用户批准的交互稿 OmniDuplex-Provider-Review-v1.8.html 为准，保留 UI 1.2 共享导航、品牌、明暗主题及组件。供应商排序 vLLM、千问、DeepSeek、硅基流动、MiniMax、Xinference。模型目录仅模型 ID、类型、启用小开关、引用应用；无别名、独立凭据、绑定状态、能力测试、模型详情操作列。启停请求保持隐藏的历史 alias、Thinking 与独立凭据，不能因界面精简覆盖。停用有引用的模型先确认。批量添加复用 discover/import；连接配置仅 URL 和 API Key，留空保留原值；不提供清除密钥复选框。无 Provider 用量统计界面，后端接口及数据保留。仅显示已接入官方余额 API 的供应商（DeepSeek）；小图标原位刷新，不弹窗不跳转，不把缺测当零余额。
+
+新增管理员 GET /api/admin/providers/{provider_id}/models/{model_id}/apps?page=1（每页20条，同 issuer、包括停用应用、计数和列表共用引用规则）；非零引用数字弹出带应用名称、图标和类型的列表，点击进入 /apps/{app_id}/model。自己的应用进入原有可编辑模型配置；非本人引用应用通过 GET /api/admin/providers/referenced-apps/{app_id} 读取同 issuer 且仍有 Provider 引用的最小模型配置，只读、不暴露密钥、工具或会话内容，不放宽既有应用写权限。应用绑定变动刷新 Provider 引用数据。应用创建和模型配置支持独立 LLM、ASR（默认本地；远程失败不自动回退），有流水线预览。会话详情呈现独立 ASR 识别尝试及关联响应观测状态，推理运行监控独立显示辅助 CPU Worker，支持原有维护排空后的日志与重启；不混入 GPU Stage 编号。
+
+新增权限、引用列表和只读详情后端测试；浏览器测试覆盖模型开关、确认、引用弹层、导航、余额刷新、ASR 绑定，以及 1440×920 / 390×844 双主题截图。没有新增数据库迁移，不改变既有 Provider API 的隐藏功能。原型文件及截图此前在对话中审核，仓库此次记录批准范围；原历史 UI 1.2 交互稿和其他视觉基线未重写。CI 和生产供应商联调结果待确认。

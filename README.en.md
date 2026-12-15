@@ -346,3 +346,35 @@ The console images default to `testdify.njueai.cn:6000/leslie2046`. Use `PUSH=1`
 ### Console MCP lifecycle (pending deployment validation)
 
 Migration 0031 stores the complete Endpoint and Authorization as encrypted database values using the existing issuer key volume. Admins register servers, inspect schemas, explicitly test tools, choose global or user-private scope, and review app references. Application API keys inherit app grants. Legacy environment slots are disabled and grants cleared, requiring re-registration. Back up issuer private keys separately from PostgreSQL; update Console API/Web without restarting Native models. See [implementation notes](docs/CONSOLE_IMPLEMENTATION.md).
+
+### Provider per-model credentials and app references (pending validation)
+
+Backend migration 0032 adds encrypted per-model API key overrides, provider-key inheritance, model-scoped route invalidation, application reference counts and deletion protection for referenced models. Existing issuer key volume is shared with MCP. Native API LLM Stage remains responsible for official API calls. New UI requires prototype approval; actual model inference probes and production acceptance remain pending. See [implementation notes](docs/CONSOLE_IMPLEMENTATION.md).
+
+### Provider model generation probes (pending validation)
+
+Migration 0033 persists text and structured function-call probe results through the existing Native API LLM Stage and official provider adapters. The API cascade must be paused and drained; no external tools are executed. Route/credential version changes mark prior observations stale. UI changes require prototype approval; real-provider deployment validation remains pending. See [implementation notes](docs/CONSOLE_IMPLEMENTATION.md).
+
+### Provider tool continuation and thinking evidence (pending validation)
+
+Migration 0034 adds a nullable model-owned thinking override. The `tool_loop` and `thinking` probes verify a bounded synthetic tool-result continuation and actual request-scoped reasoning evidence, respectively. No diagnostic reasoning content is stored. Deploy matching Native Head/API LLM Worker versions; real-provider acceptance and approved UI implementation remain pending. See [implementation notes](docs/CONSOLE_IMPLEMENTATION.md).
+
+### Provider observed usage and account balance (pending validation)
+
+Migration 0035 adds request-level observed token usage, pinned historical model attribution, deduplication, missing-usage counts, date/app/key/model filters, and the official read-only DeepSeek balance API. Other presets explicitly return unsupported until an appropriate verified account API is available. Observed usage is not a complete billing statement. Upgrade Console DB and Native Head; UI requires prototype approval. See [implementation notes](docs/CONSOLE_IMPLEMENTATION.md).
+
+### Managed API ASR (pending validation)
+
+Migration 0036 adds optional per-app ASR bindings for managed API cascades and an independent CPU `asr-api` worker for SiliconFlow, vLLM and Xinference official committed-audio transcription APIs. Gateway requires an acknowledged native route before forwarding input, with encrypted DB credentials and no silent local fallback. This is not streaming ASR; local ASR stays loaded. Deploy matched versions, opt in explicitly, and validate on real audio/providers. UI requires prototype approval. See [implementation notes](docs/CONSOLE_IMPLEMENTATION.md).
+
+### API ASR timing and worker operations (pending validation)
+
+Remote ASR seeds the same request-local timing origin as subsequent Native stages, and its committed transcription round-trip is retained in Console traces. Monitor reports the auxiliary CPU worker separately; Stage Control supports drained independent restarts verified through the Head-side Unix socket and bounded log preview. No new DB migration or UI changes. Actual ASR model probes and real speech acceptance remain pending.
+
+### Independent API ASR probes and recognition observations (pending validation)
+
+Migration 0037 adds signed ASR-only probes through the production Worker with a short test recording and known reference text, and a separate recognition-attempt ledger for successes, empty results, failures, cancellations and unknown outcomes independent of assistant responses. Historical attribution, per-provider filters and per-session traces are retained without storing audio or transcripts. UI requires prototype approval; real-provider speech and streaming ASR validation remain pending. See [implementation notes](docs/CONSOLE_IMPLEMENTATION.md).
+
+### Approved Provider UI v1.8 (pending validation)
+
+Implement the approved compact provider catalog, inline supported-account balance refresh, model switches, batch add and clickable referenced-app popovers. Existing owner permissions remain intact; other referenced apps expose only read-only binding metadata to issuer admins. Add independent ASR/LLM configuration, ASR attempt records and auxiliary CPU worker operations. No new migration. Hidden backend capabilities remain available. See [implementation notes](docs/CONSOLE_IMPLEMENTATION.md).

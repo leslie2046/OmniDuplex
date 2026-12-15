@@ -1,0 +1,149 @@
+"""Separate CPU ASR worker. Audio and transcripts are transient, not logged."""
+import argparse
+import asyncio
+import json
+from pathlib import Path
+
+import httpx
+from starlette.applications import Starlette
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
+from starlette.requests import ClientDisconnect
+
+from omniduplex_native.api_asr import (ApiASRError, MAX_AUDIO_B64, MAX_RESPONSE, TIMEOUT,
+                                        pcm_to_wav, transcribe, transcript)
+from omniduplex_native.api_asr_routes import asr_descriptor, resolver_from_env
+
+SOCKET_PATH = "/run/omniduplex-api/asr-worker/stage.sock"
+INTERNAL_URL = "http://asr-api"
+MAX_BODY = MAX_AUDIO_B64 + 4096
+MAX_CONCURRENT = 4
+
+
+async def recognize_until_disconnect(request, resolver, route, wav, provider_transcribe):
+    async def work():
+        config = await resolver.select(route)
+        return transcript(await provider_transcribe(config, wav))
+
+    async def disconnected():
+        while True:
+            if (await request.receive())["type"] == "http.disconnect":
+                return
+
+    tasks = (asyncio.create_task(work()), asyncio.create_task(disconnected()))
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        if tasks[1] in done:
+            raise ClientDisconnect()
+        return tasks[0].result()
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+def create_app(resolver, provider_transcribe=transcribe):
+    capacity = asyncio.Semaphore(MAX_CONCURRENT)
+
+    async def health(request):
+        return Response(status_code=204)
+
+    async def recognize(request):
+        # Bound concurrent accepted bodies and upstream calls.
+        if capacity.locked():
+            return Response(status_code=503)
+        async with capacity:
+            try:
+                async with asyncio.timeout(TIMEOUT + 4):
+                    raw = bytearray()
+                    async for chunk in request.stream():
+                        if len(raw) + len(chunk) > MAX_BODY:
+                            return Response(status_code=413)
+                        raw.extend(chunk)
+                    body = json.loads(raw)
+                    if not isinstance(body, dict) or set(body) != {"route", "audio"}:
+                        raise ValueError
+                    route = asr_descriptor(body["route"])
+                    wav = pcm_to_wav(body["audio"])
+                    text = await recognize_until_disconnect(request, resolver, route, wav, provider_transcribe)
+                    return JSONResponse({"text": text}, headers={"Cache-Control": "no-store"})
+            except (ClientDisconnect, ValueError, TypeError, KeyError, RecursionError, UnicodeError):
+                return Response(status_code=400)
+            except (ApiASRError, TimeoutError):
+                return Response(status_code=502)
+
+    return Starlette(routes=[Route("/health", health), Route("/transcribe", recognize, methods=["POST"])])
+
+
+async def recognize(route, audio, *, socket_path=SOCKET_PATH, transport=None):
+    """Head client; only opaque route and one normalized PCM payload cross UDS."""
+    try:
+        route = asr_descriptor(route)
+        if not isinstance(audio, str) or not audio or len(audio) > MAX_AUDIO_B64:
+            raise ValueError
+        async with asyncio.timeout(TIMEOUT + 6):
+            async with httpx.AsyncClient(transport=transport or httpx.AsyncHTTPTransport(uds=socket_path),
+                    base_url=INTERNAL_URL, timeout=httpx.Timeout(TIMEOUT + 5, connect=2),
+                    trust_env=False, follow_redirects=False) as client:
+                async with client.stream("POST", "/transcribe", json={"route": route, "audio": audio}) as response:
+                    if response.status_code != 200:
+                        raise ApiASRError("API ASR worker request failed")
+                    raw = bytearray()
+                    async for chunk in response.aiter_bytes(chunk_size=8192):
+                        if len(raw) + len(chunk) > MAX_RESPONSE:
+                            raise ValueError
+                        raw.extend(chunk)
+        data = json.loads(raw)
+        if not isinstance(data, dict) or set(data) != {"text"}:
+            raise ValueError
+        return transcript(data["text"])
+    except (httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError, RecursionError, UnicodeError):
+        raise ApiASRError("API ASR worker unavailable or invalid response") from None
+
+
+class EmptyASRTranscript(ApiASRError):
+    """A successful upstream request yielded no usable text."""
+
+
+async def committed_transcript(route_json, payload):
+    if (not isinstance(payload, dict) or payload.get("format") != "pcm_f32le"
+            or payload.get("sample_rate_hz") != 16000):
+        raise ApiASRError("Invalid committed ASR audio")
+    try:
+        route = asr_descriptor(json.loads(route_json))
+    except (ValueError, TypeError, RecursionError):
+        raise ApiASRError("Invalid ASR route") from None
+    text = await recognize(route, payload.get("audio"))
+    if not text:
+        # Do not manufacture an utterance or silently reroute empty results.
+        raise EmptyASRTranscript("API ASR returned no transcript")
+    return text
+
+
+def check_worker():
+    with httpx.Client(transport=httpx.HTTPTransport(uds=SOCKET_PATH), timeout=2,
+                      trust_env=False) as client:
+        client.get(INTERNAL_URL + "/health").raise_for_status()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args()
+    if args.check:
+        try:
+            check_worker()
+        except httpx.HTTPError:
+            raise SystemExit("API ASR worker is not ready") from None
+        return
+    try:
+        resolver = resolver_from_env()
+    except ValueError:
+        raise SystemExit("Invalid API ASR worker resolver") from None
+    import uvicorn
+    Path(SOCKET_PATH).parent.mkdir(mode=0o700, exist_ok=True)
+    uvicorn.run(create_app(resolver), uds=SOCKET_PATH, access_log=False, timeout_graceful_shutdown=5)
+
+
+if __name__ == "__main__":
+    main()

@@ -20,6 +20,7 @@ from tests.test_gateway import assert_closed
 SIGNING = "fixture-route-signing-key-of-at-least-32-bytes"
 TOKEN = "fixture_private_resolver_token_of_32_bytes"
 SECRET = "fixture-upstream-key"
+MODEL_SECRET = "fixture-model-specific-key"
 AUTH = {"Authorization": "Bearer " + TOKEN}
 
 
@@ -70,7 +71,7 @@ def test_managed_application_keys_route_and_pin_versions(setup, monkeypatch, tmp
             event = json.loads(raw)
             assert event["session"]["model"] == NATIVE_MODEL
             d = descriptor(event["session"]["extra_body"][ROUTE_FIELD])
-            assert SECRET not in raw and TOKEN not in raw
+            assert SECRET not in raw and TOKEN not in raw and MODEL_SECRET not in raw
             observed.append((d, event["session"]))
             ws.send(json.dumps({"type":"session.updated","session":event["session"]}))
 
@@ -131,10 +132,21 @@ def test_managed_application_keys_route_and_pin_versions(setup, monkeypatch, tmp
                 assert resolved["provider"] == "vllm" and resolved["enable_thinking"] is None
                 assert resolved["api_key"] == ""
                 updated = admin.patch(path+"/"+first["id"], json={"version":first["version"],
-                    "model_id":"first","alias":"First","kind":"llm","enabled":False})
-                assert updated.is_success
+                    "model_id":"first","alias":"First","kind":"llm","enabled":True,"api_key":MODEL_SECRET})
+                assert updated.is_success and MODEL_SECRET not in updated.text
                 assert_closed(ws1)
                 assert proxy.post(PATH, json=d1, headers=AUTH).status_code == 409
+                check(ws2, "second")
+                with proxy.websocket_connect("/v1/realtime", headers={"Authorization":"Bearer "+keys[0]}) as rotated:
+                    d3, _ = check(rotated, "first")
+                    assert d3 != d1
+                    resolved = proxy.post(PATH, json=d3, headers=AUTH)
+                    assert resolved.is_success and resolved.json()["config"]["api_key"] == MODEL_SECRET
+                    disabled = admin.patch(path+"/"+first["id"], json={"version":updated.json()["version"],
+                        "model_id":"first","alias":"First","kind":"llm","enabled":False})
+                    assert disabled.is_success
+                    assert_closed(rotated)
+                    assert proxy.post(PATH, json=d3, headers=AUTH).status_code == 409
                 check(ws2, "second")
         with pytest.raises(WebSocketDisconnect):
             with proxy.websocket_connect("/v1/realtime", headers={"Authorization":"Bearer "+keys[0]}):

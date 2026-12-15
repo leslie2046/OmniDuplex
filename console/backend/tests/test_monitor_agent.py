@@ -23,8 +23,8 @@ PROJECT = "omniduplex-stages"
 PROFILE = "cascade_judge_api"
 
 
-def sample(profile=PROFILE):
-    ids = ["a"*64, "b"*64, "c"*64]
+def sample(profile=PROFILE, *, auxiliary=False):
+    ids = ["a"*64, "b"*64, "c"*64] + (["d"*64] if auxiliary else [])
     calls = []
     def runner(args):
         calls.append(args)
@@ -32,12 +32,12 @@ def sample(profile=PROFILE):
             assert args[-1] == "label=com.docker.compose.project=" + PROJECT
             return "\n".join(ids)
         if args[:len(agent.DOCKER)] == agent.DOCKER and args[len(agent.DOCKER)] == "inspect":
-            assert args[-3:] == ids
+            assert args[-len(ids):] == ids
             assert ".Config.Env" not in args[5] and ".Config.Cmd" not in args[5]
             return "\n".join(json.dumps({"id":i,"project":PROJECT,"profile":profile,
                 "service":service,"state":state,"health":health,"restarts":1,"started_at":"2026-01-01T00:00:00.000000000Z"})
-                for i,service,state,health in zip(ids,["head","llm-api","talker"],
-                                                 ["running","running","exited"],["healthy","healthy",None]))
+                for i,service,state,health in zip(ids,["head","llm-api","talker","asr-api"],
+                                                 ["running","running","exited","running"],["healthy","healthy",None,"healthy"]))
         assert args[0] == "nvidia-smi"
         return "0, GPU-11111111-1111-1111-1111-111111111111, NVIDIA L20, 46068, 25000, 72, 51, 103.5\n1, GPU-22222222-2222-2222-2222-222222222222, NVIDIA L20, 46068, 3000, 0, N/A, [N/A]\n"
     data = agent.collect(PROJECT, PROFILE, runner)
@@ -65,6 +65,22 @@ def test_sampler_real_values_missing_stages_and_unknown_sensor():
     assert result["stages"] == result["gpus"] == []
     assert agent.sample_gpus(lambda _: "0, GPU-11111111-1111-1111-1111-111111111111, GPU, 100, 50, 200, 40, 2")[0] == "unavailable"
 
+
+def test_auxiliary_asr_worker_separate_from_native_stages():
+    from pydantic import ValidationError
+    import pytest
+    from app.inference_runtime import service_replicas
+    data = sample(auxiliary=True)
+    snap = Snapshot.model_validate_json(json.dumps(data))
+    assert [s.service for s in snap.stages] == list(agent.PROFILES[PROFILE])
+    assert service_replicas(snap,"asr-api")[0].id == "d"*12
+    assert snap.api_asr_worker[0].health == "healthy"
+    assert Snapshot.model_validate_json(json.dumps(sample())).api_asr_worker is None
+    for bad in ({**data,"api_asr_worker":[]},
+                {**data,"api_asr_worker":[data["stages"][0]["replicas"][0]]},
+                {**data,"docker_status":"unavailable","stages":[]}):
+        with pytest.raises(ValidationError):
+            Snapshot.model_validate_json(json.dumps(bad))
 
 def test_private_http_and_admin_endpoint(setup):
     sampler = SimpleNamespace(payload=json.dumps(sample()).encode())

@@ -25,7 +25,12 @@ if [ "$OMNI_STAGE_PROFILE" = aura ]; then
 fi
 if [ "$OMNI_STAGE_PROFILE" = cascade_judge_api ]; then API_LLM=1; fi
 OMNI_SPLIT_API_WORKER=$API_LLM
-export OMNI_SPLIT_API_WORKER
+OMNI_ASR_API_ENABLED=${OMNI_ASR_API_ENABLED:-0}
+case "$OMNI_ASR_API_ENABLED" in 0|1) ;; *) echo "OMNI_ASR_API_ENABLED must be 0 or 1" >&2; exit 2 ;; esac
+if [ "$OMNI_ASR_API_ENABLED" = 1 ] && [ "$API_LLM" != 1 ]; then
+  echo "API ASR requires cascade_judge_api" >&2; exit 2
+fi
+export OMNI_SPLIT_API_WORKER OMNI_ASR_API_ENABLED
 export OMNI_STAGE_PROFILE OMNI_STAGE_MODEL OMNI_LLM_STAGE_ID OMNI_TALKER_STAGE_ID OMNI_CODEC_STAGE_ID
 PROJECT=omniduplex-stages
 if [ "${OMNI_EXTERNAL_RUNTIME:-0}" != 0 ]; then
@@ -37,6 +42,9 @@ compose() {
   else set -- --profile local-llm "$@"
   fi
   if [ "$OMNI_STAGE_PROFILE" != aura ]; then set -- --profile judged "$@"; fi
+  # Include the optional worker in lifecycle operations such as stop even
+  # when the shell flag was not re-exported. Start still selects explicit services.
+  if [ "$API_LLM" = 1 ]; then set -- --profile api-asr "$@"; fi
   docker compose --env-file .env.unified -p "$PROJECT" -f docker-compose.stages.yml "$@"
 }
 validate_service() {
@@ -44,6 +52,7 @@ validate_service() {
     head|asr|llm|talker|code2wav|webui) ;;
     judge) [ "$OMNI_STAGE_PROFILE" != aura ] || { echo "AURA has no separate Judge stage." >&2; exit 2; } ;;
     llm-api) [ "$API_LLM" = 1 ] || { echo 'The llm-api worker requires cascade_judge_api.' >&2; exit 2; } ;;
+    asr-api) [ "$API_LLM" = 1 ] && [ "$OMNI_ASR_API_ENABLED" = 1 ] || { echo 'Export OMNI_ASR_API_ENABLED=1 for cascade_judge_api.' >&2; exit 2; } ;;
     *) usage ;;
   esac
 }
@@ -76,6 +85,12 @@ check_head_generation() {
       echo 'Head still uses the previous in-process API stage. Run stop then start with the updated image.' >&2
       exit 2
     fi
+    actual_asr=$(docker inspect --format '{{ index .Config.Labels "io.omniduplex.api-asr" }}' "$current_head")
+    [ -n "$actual_asr" ] && [ "$actual_asr" != "<no value>" ] || actual_asr=0
+    if [ "$actual_asr" != "$OMNI_ASR_API_ENABLED" ]; then
+      echo 'API ASR enablement changed. Drain and stop/start the API cascade before changing it.' >&2
+      exit 2
+    fi
   fi
 }
 api_worker_ready() {
@@ -98,7 +113,7 @@ wait_stage() {
           compose logs --tail 100 "$service" >&2
           return 1 ;;
         running)
-          if [ "$service" = llm-api ]; then
+          if [ "$service" = llm-api ] || [ "$service" = asr-api ]; then
             if api_worker_ready "$id"; then return 0; fi
           elif compose logs --no-color head 2>&1 | grep -Eq "Remote LLM replica attached stage=$stage_id replica=0([^0-9]|$)"; then
             return 0
@@ -126,6 +141,7 @@ start_stage() {
 start_parallel() {
   workers="asr judge llm talker code2wav"
   if [ "$API_LLM" = 1 ]; then workers="asr judge llm-api talker code2wav"; fi
+  if [ "$OMNI_ASR_API_ENABLED" = 1 ]; then workers="$workers asr-api"; fi
   if [ "$OMNI_STAGE_PROFILE" = aura ]; then workers="asr llm talker code2wav"; fi
   # Intentional word splitting: workers contains only fixed service names.
   echo "Starting model stages in parallel: $workers"
@@ -168,7 +184,7 @@ start_parallel() {
           compose logs --tail 100 "$worker" >&2
           return 1 ;;
         running)
-          if [ "$worker" = llm-api ]; then
+          if [ "$worker" = llm-api ] || [ "$worker" = asr-api ]; then
             if [ "${row#* }" = healthy ]; then ready=1; fi
           else
             sid=$(stage_id_for "$worker")
@@ -240,7 +256,7 @@ maintenance_lock() {
 }
 stage_id_for() {
   case "$1" in
-    asr) echo 0 ;;
+    asr|asr-api) echo 0 ;;
     judge) echo 1 ;;
     llm|llm-api) echo "$OMNI_LLM_STAGE_ID" ;;
     talker) echo "$OMNI_TALKER_STAGE_ID" ;;
@@ -393,6 +409,7 @@ case "${2:-}" in
       # Do not wait for head HTTP health: the head waits for stage registration.
       compose up -d --no-build --no-recreate head
       start_stage asr 0
+      if [ "$OMNI_ASR_API_ENABLED" = 1 ]; then start_stage asr-api 0; fi
       if [ "$OMNI_STAGE_PROFILE" != aura ]; then start_stage judge 1; fi
       if [ "$API_LLM" = 1 ]; then start_stage llm-api "$OMNI_LLM_STAGE_ID"; else start_stage llm "$OMNI_LLM_STAGE_ID"; fi
       start_stage talker "$OMNI_TALKER_STAGE_ID"
@@ -417,6 +434,10 @@ case "${2:-}" in
     elif [ "$service" = llm-api ]; then
       compose up -d --no-build --no-deps --force-recreate llm-api
       wait_stage llm-api "$OMNI_LLM_STAGE_ID"
+    elif [ "$service" = asr-api ]; then
+      check_head_generation
+      compose up -d --no-build --no-deps --force-recreate asr-api
+      wait_stage asr-api 0
     else
       restart_worker "$service"
     fi
@@ -434,6 +455,7 @@ case "${2:-}" in
   verify)
     check_profile
     if [ "$API_LLM" = 1 ]; then compose exec -T head python -m omniduplex_native.api_worker --check; fi
+    if [ "$OMNI_ASR_API_ENABLED" = 1 ]; then compose exec -T head python -m omniduplex_native.api_asr_worker --check; fi
     compose exec -T head python - < plugins/omniduplex_native/verify_listen_only.py
     compose exec -T head python -c 'import os, urllib.request; print(urllib.request.urlopen("http://127.0.0.1:"+os.environ["OMNI_PORT"]+"/health",timeout=10).status)'
     ;;

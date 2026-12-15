@@ -39,6 +39,10 @@ def test_offline_http_contract(monkeypatch):
     assert body["properties"]["password"]["writeOnly"] is True
     models = document["components"]["schemas"]
     assert "provider_model_id" in models["AppView"]["properties"]
+    assert "asr_model_id" in models["AppInput"]["properties"]
+    assert "asr_model_id" in models["AppView"]["properties"]
+    assert "/api/me/apps/available-api-asr-models" in paths
+    assert "/internal/omniduplex/api-asr/resolve" not in paths
     assert "auth_source" in models["Profile"]["properties"]
     assert "mcp_trace_enabled" in models["TracePage"]["properties"]
     assert "browser_packet_to_playback_ms" in models["ResponseTrace"]["properties"]
@@ -48,9 +52,37 @@ def test_offline_http_contract(monkeypatch):
     assert "/api/admin/mcp/{sid}/tools/{tid}/inspect" in paths
     assert "connection_ref" not in models["ServerInput"]["properties"]
     assert "owner_id" in models["ServerInput"]["properties"]
+    assert "api_key" in models["ModelInput"]["properties"]
+    assert "api_key" not in models["ModelView"]["properties"]
+    assert "credential_source" in models["ModelView"]["properties"]
+    assert "enable_thinking" in models["ModelInput"]["properties"]
+    assert "enable_thinking" in models["ModelView"]["properties"]
+    probe = paths["/api/admin/providers/{provider_id}/models/{model_id}/probes"]
+    assert {"get", "post"} <= probe.keys()
+    assert set(models["ProviderProbeRequest"]["properties"]) == {"id", "mode", "confirm", "audio_pcm16", "expected_text"}
+    assert set(models["ProviderProbeRequest"]["properties"]["mode"]["enum"]) == {"text", "function", "tool_loop", "thinking", "asr"}
+    assert "api_key" not in models["ProviderProbeView"]["properties"]
+    assert "app_count" in models["ProviderView"]["properties"]
+    assert "/api/admin/providers/{provider_id}/usage" in paths
+    assert "/api/admin/providers/{provider_id}/models/{model_id}/apps" in paths
+    assert "/api/admin/providers/referenced-apps/{app_id}" in paths
+    assert set(models["ProviderAppReference"]["properties"]) == {"id", "name", "model", "enabled"}
+    assert set(models["ReferencedAppDetail"]["properties"]) == {"id", "name", "model", "enabled", "version", "llm_model", "asr_model"}
+    assert "/api/admin/providers/{provider_id}/asr-usage" in paths
+    assert "/api/me/sessions/{session_id}/asr-calls" in paths
+    assert {"audio_pcm16", "expected_text"}.isdisjoint(models["ProviderProbeView"]["properties"])
+    assert set(models["ProviderProbeRequest"]["required"]) == {"id", "mode", "confirm"}
+    assert "response_trace_observed" in models["AsrCallTrace"]["properties"]
+    assert "/api/admin/providers/{provider_id}/balance" in paths
+    assert "missing_usage_requests" in models["ProviderUsageView"]["properties"]
+    assert "api_key" not in models["ProviderBalanceView"]["properties"]
     assert "mcp_tool_count" in models["AppView"]["properties"]
     assert "app_count" in models["ToolView"]["properties"]
     assert "/api/admin/inference/runtime" in paths
+    assert "api_asr_worker" in models["Snapshot"]["properties"]
+    assert "asr-api" in models["RestartRequest"]["properties"]["service"]["enum"]
+    assert "asr-api" in models["LogRequest"]["properties"]["service"]["enum"]
+    assert "asr-api" not in models["RollingRequest"]["properties"]["stage"]["enum"]
     assert "/api/admin/inference/gpu-history" in paths
     assert "device_ref" in models["GPU"]["properties"]
     assert "GpuHistory" in models

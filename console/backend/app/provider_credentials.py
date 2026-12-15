@@ -93,3 +93,29 @@ def decrypt(directory, issuer, provider_id, ciphertext):
                                      _aad(issuer, provider_id)).decode()
     except Exception:
         raise CredentialError("Provider credential unavailable") from None
+
+
+
+def model_identity(provider_id, model_id):
+    """A model ciphertext cannot be replayed as a provider or sibling key."""
+    return "model:" + provider_id + ":" + model_id
+
+
+def existing_credentials(db, issuer):
+    """All encrypted credential families share the issuer private key.
+
+    Call under the access transaction lock before initializing a key. Never
+    replace a missing private key while any ciphertext still references it.
+    """
+    from sqlalchemy import select, func
+    from .models import McpServer, ModelProvider, ProviderModel
+
+    return (
+        db.scalar(select(func.count()).select_from(ModelProvider).where(
+            ModelProvider.issuer == issuer, ModelProvider.credential_ciphertext.is_not(None)))
+        + db.scalar(select(func.count()).select_from(ProviderModel).join(
+            ModelProvider, ModelProvider.id == ProviderModel.provider_id).where(
+            ModelProvider.issuer == issuer, ProviderModel.credential_ciphertext.is_not(None)))
+        + db.scalar(select(func.count()).select_from(McpServer).where(
+            McpServer.issuer == issuer, McpServer.connection_ciphertext.is_not(None)))
+    )

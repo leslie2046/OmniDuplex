@@ -1,0 +1,99 @@
+"""ASR authorization uses an ASR-only descriptor and private resolver token."""
+import asyncio
+from dataclasses import dataclass, field
+import hashlib
+import json
+import os
+import re
+from urllib.parse import urlsplit
+
+import httpx
+from omniduplex_native.api_asr import ASRConfig, ApiASRError
+from omniduplex_native.api_routes import verify, route_descriptor
+
+ASR_FIELD = "omniduplex_asr_route_proof"
+ASR_INFO = "omniduplex_api_asr_route"
+ASR_HASH = "_api_asr_route_proof_hash"
+ASR_ACK_FIELD = "omniduplex_asr_bound_route"
+PATH = "/internal/omniduplex/api-asr/resolve"
+MAX_RESPONSE = 16384
+
+
+def enabled():
+    value = os.environ.get("OMNI_ASR_API_ENABLED", "0")
+    if value not in ("0", "1"):
+        raise ValueError("Invalid API ASR enablement")
+    return value == "1"
+
+
+def asr_descriptor(value):
+    route = route_descriptor(value)
+    if not re.fullmatch(r"oda_[0-9a-f]{60}", route["route"]) or not route["connection_ref"].startswith("asr:"):
+        raise ValueError("Invalid API ASR route")
+    return route
+
+
+def bound_route(runtime):
+    raw = runtime.get(ASR_INFO)
+    return asr_descriptor(json.loads(raw))["route"] if raw is not None else None
+
+
+def asr_route_for_update(extra, current, key):
+    if ASR_FIELD not in extra:
+        return {}
+    token = extra[ASR_FIELD]
+    fingerprint = hashlib.sha256(token.encode()).hexdigest() if isinstance(token, str) else None
+    existing = current.get(ASR_INFO)
+    if existing is not None and fingerprint and fingerprint == current.get(ASR_HASH):
+        return {}
+    route = asr_descriptor(verify(token, key))
+    if existing is not None and route != json.loads(existing):
+        raise ValueError("API ASR route cannot change within a session")
+    return {ASR_INFO: json.dumps(route, separators=(",", ":")), ASR_HASH: fingerprint}
+
+
+@dataclass(frozen=True)
+class ASRResolver:
+    endpoint: str = field(repr=False)
+    token: str = field(repr=False)
+    transport: object = field(default=None, repr=False, compare=False)
+
+    def __post_init__(self):
+        u = urlsplit(self.endpoint)
+        if (not u.hostname or u.username is not None or u.query or u.fragment or u.path != PATH
+                or u.port == 0 or not (u.scheme == "https" or
+                (u.scheme == "http" and u.hostname in ("127.0.0.1", "::1", "localhost")))
+                or not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", self.token)):
+            raise ValueError("Invalid ASR resolver configuration")
+
+    async def select(self, descriptor):
+        try:
+            descriptor = asr_descriptor(descriptor)
+            async with asyncio.timeout(3):
+                async with httpx.AsyncClient(timeout=3, trust_env=False,
+                        follow_redirects=False, transport=self.transport) as client:
+                    async with client.stream("POST", self.endpoint, json=descriptor,
+                            headers={"Authorization": "Bearer " + self.token,
+                                     "Accept": "application/json"}) as response:
+                        if response.status_code != 200:
+                            raise ApiASRError("ASR model unavailable or stale")
+                        raw = bytearray()
+                        async for chunk in response.aiter_bytes(chunk_size=4096):
+                            if len(raw) + len(chunk) > MAX_RESPONSE:
+                                raise ValueError
+                            raw.extend(chunk)
+            value = json.loads(raw)
+            if not isinstance(value, dict) or set(value) != {"descriptor", "config"} or value["descriptor"] != descriptor:
+                raise ValueError
+            config = value["config"]
+            if (not isinstance(config, dict) or set(config) != {"provider", "base_url", "model", "api_key"}
+                    or config["model"] != descriptor["model_id"]):
+                raise ValueError
+            return ASRConfig(**config)
+        except (httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError, RecursionError):
+            raise ApiASRError("ASR resolver unavailable or invalid response") from None
+
+
+def resolver_from_env():
+    return ASRResolver(os.environ.get("OMNI_ASR_API_RESOLVE_URL", ""),
+                       os.environ.get("OMNI_ASR_API_RESOLVE_TOKEN", ""))

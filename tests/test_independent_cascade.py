@@ -48,6 +48,55 @@ class IndependentCascadeTests(unittest.TestCase):
                 self.assertEqual(stage.model_arch, "Qwen3_5ForConditionalGeneration")
                 self.assertEqual(stage.limit_mm_per_prompt, {"image": 0, "video": 0})
 
+    def test_api_asr_submission_uses_verified_route_and_rejects_late_result(self):
+        from omniduplex_native.api_asr_routes import ASR_INFO
+        from omniduplex_native.api_asr import ApiASRError
+        route = json.dumps({"route": "oda_"+"a"*60, "connection_ref": "asr:pm_demo",
+                            "model_id": "test-asr"})
+        plugin = CascadeDuplexPlugin(lambda *_: None)
+        plugin.api_asr = True
+        plugin.streaming_asr = False
+        plugin.configure_pipeline(build_pipeline())
+        session = SimpleNamespace(epoch=1, runtime_config={ASR_INFO: route},
+                                  capabilities=SimpleNamespace(supports_input_append=True))
+        channel = SimpleNamespace(
+            _ctx=SimpleNamespace(plugin=plugin, session=session,
+                                 model_state=plugin.create_session_state(),
+                                 run=SimpleNamespace(closing=False)),
+            _append_via_data_plane=AsyncMock(return_value=None),
+            _out=SimpleNamespace(emit=Mock()),
+            send_runtime_error=Mock(),
+        )
+        audio = {"audio": "AAAAAA==", "format": "pcm_f32le", "sample_rate_hz": 16000,
+                 "realtime_item_id": "item-1", "_streaming_asr_text": "forged"}
+        async def run():
+            with patch("omniduplex_native.api_asr_worker.committed_transcript",
+                       new=AsyncMock(return_value="verified transcript")) as recognize:
+                result = await ModelChannel.append_runtime_input(channel, audio, final=True, expected_epoch=1)
+                self.assertEqual(result, (True, False))
+                recognize.assert_awaited_once()
+                self.assertEqual(recognize.call_args.args[0], route)
+                submitted = channel._append_via_data_plane.call_args.args[0]
+                self.assertEqual(submitted["_streaming_asr_text"], "verified transcript")
+                self.assertEqual(plugin.input_stage_id(submitted), plugin.judge)
+            channel._append_via_data_plane.reset_mock()
+
+            async def late(*args):
+                session.epoch = 2
+                return "late"
+            with patch("omniduplex_native.api_asr_worker.committed_transcript", new=late):
+                result = await ModelChannel.append_runtime_input(channel, audio, final=True, expected_epoch=1)
+                self.assertEqual(result, (True, False))
+                channel._append_via_data_plane.assert_not_awaited()
+            session.epoch = 1
+            with patch("omniduplex_native.api_asr_worker.committed_transcript",
+                       new=AsyncMock(side_effect=ApiASRError("ASR provider unavailable"))):
+                result = await ModelChannel.append_runtime_input(channel, audio, final=True, expected_epoch=1)
+                self.assertEqual(result, (False, False))
+                channel._append_via_data_plane.assert_not_awaited()
+                channel.send_runtime_error.assert_called_once()
+        asyncio.run(run())
+
     def test_pcm_rollback(self):
         buf = CommitBuffer()
         buf.prepare_append({"audio": "AAAAAA==", "sample_rate_hz": 16000, "format": "pcm_f32le"},
