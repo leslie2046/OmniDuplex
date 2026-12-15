@@ -39,7 +39,7 @@ const inference: NavigationGroup = {label:'推理管理',links:[
 ]}
 const system: NavigationGroup = {label:'系统管理',links:[
   {id:'users',label:'用户管理',href:'/users',icon:'Users'},
-  {id:'mcp',label:'MCP',href:'/mcp',icon:'Workflow'},
+  {id:'mcp',label:'MCP',href:'/mcp',icon:'Mcp'},
   {id:'audit',label:'审计日志',href:'/audit',icon:'ScrollText'},
   {id:'settings',label:'系统设置',href:'/settings',icon:'Settings2'}
 ]}

@@ -15,16 +15,11 @@ type Inspection=ApiResponse<'/api/admin/mcp/{sid}/tools/{tid}/inspect','post'>
 const root='/api/admin/mcp'
 const toggle=(values:string[],id:string)=>values.includes(id)?values.filter(v=>v!==id):[...values,id]
 
-// Trusted, bundled brand fallback for the known public endpoint. No credential
-// or upstream URL is sent to a browser-side favicon service.
-const juheLogo=new URL('../../docs/design/console/ui/mcp-logos/juhe.svg',import.meta.url).href
 function ServiceLogo({server}:{server?:Server}){
-  const remote=server?.icon_data||''
-  const [failed,setFailed]=useState<string[]>([])
-  const valid=/^data:image\/(?:png|jpeg|gif|webp|x-icon);base64,[A-Za-z0-9+/=]+$/.test(remote)
-  const fallback=server?.endpoint_host.toLowerCase()==='mcp.juhe.cn'?juheLogo:''
-  const source=[valid?remote:'',fallback].find(value=>value&&!failed.includes(value))
-  return <span className="mcpLogo" aria-hidden="true">{source?<img alt="" src={source} onError={()=>setFailed(previous=>[...previous,source])}/>:<Icon name="Workflow" size={24}/>}</span>
+  const source=server?.icon_data||''
+  const [failed,setFailed]=useState<string>()
+  const valid=/^data:image\/(?:png|jpeg|gif|webp|x-icon);base64,[A-Za-z0-9+/=]+$/.test(source)
+  return <span className="mcpLogo" aria-hidden="true">{valid&&failed!==source?<img alt="" src={source} onError={()=>setFailed(source)}/>:<Icon name="Mcp" size={24}/>}</span>
 }
 function Status({server}:{server:Server}){
   return <span className={'state '+(server.enabled&&server.configured?'active':'')}>{!server.configured?'连接缺失':server.enabled?'已启用':'已停用'}</span>

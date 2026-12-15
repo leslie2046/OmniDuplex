@@ -3,15 +3,21 @@ import asyncio
 import base64
 import binascii
 import json
+import ipaddress
+import re
 from html.parser import HTMLParser
-from urllib.parse import parse_qsl, unquote, urljoin, urlsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlsplit
 
 import httpx
+import tldextract
 
 MAX_ICON_BYTES = 64 * 1024
 MAX_HTML_BYTES = 128 * 1024
 MAX_SCHEMA_BYTES = 16 * 1024
 MAX_DESCRIPTION = 4000
+# Use a bundled PSL snapshot rather than downloading suffix data at runtime.
+_SUFFIX = tldextract.TLDExtract(suffix_list_urls=(), cache_dir=None, include_psl_private_domains=True)
+_INDEX_HOSTS = {'www.google.com', 't0.gstatic.com', 't1.gstatic.com', 't2.gstatic.com', 't3.gstatic.com', 'www.gstatic.com'}
 
 
 def _raster_icon(data):
@@ -66,15 +72,40 @@ class _IconLinks(HTMLParser):
             self.sources.append(source)
 
 
-async def discover_icon(connection, server_info):
-    """Try initialize.serverInfo.icons, /favicon.ico, then root HTML icon links.
+def _public_domain(host):
+    """Only derive an ICANN registrable domain, never send an internal host or tenant."""
+    if not host:
+        return None
+    try:
+        ipaddress.ip_address(host)
+        return None
+    except ValueError:
+        pass
+    try:
+        name = host.rstrip(".").encode("idna").decode("ascii").lower()
+        if len(name) > 253 or not re.fullmatch(r"[a-z0-9.-]+", name):
+            return None
+        parts = _SUFFIX(name)
+        if not parts.domain or not parts.suffix or parts.is_private or parts.suffix == "onion":
+            return None
+        return parts.top_domain_under_public_suffix
+    except (UnicodeError, ValueError):
+        return None
 
-    All network requests stay on the registered origin, with no endpoint query,
-    Authorization, redirects or proxy. Remote SVG/HTML is never served as an image.
-    """
-    endpoint = connection.endpoint.get_secret_value()
-    target = urlsplit(endpoint)
-    root = f"{target.scheme}://{target.netloc}/"
+
+async def _image_response(response):
+    if response.status_code != 200:
+        return None
+    data = bytearray()
+    async for chunk in response.aiter_bytes(chunk_size=8192):
+        data.extend(chunk)
+        if len(data) > MAX_ICON_BYTES:
+            return None
+    return _raster_icon(bytes(data))
+
+
+async def _site_icon(root, blocked_path, server_info, redact, budget=3):
+    """Read icons from one origin, without following arbitrary redirects."""
     icons = server_info.get("icons", []) if isinstance(server_info, dict) else []
 
     def candidate(source):
@@ -85,7 +116,7 @@ async def discover_icon(connection, server_info):
             parsed = urlsplit(url)
             if (_origin(url) == _origin(root) and not parsed.query and not parsed.fragment
                     and parsed.username is None and parsed.password is None
-                    and (parsed.path or "/") != (target.path or "/")):
+                    and (parsed.path or "/") != blocked_path and redact(url) == url):
                 return url
         except ValueError:
             pass
@@ -109,25 +140,16 @@ async def discover_icon(connection, server_info):
     async def fetch_icon(client, url):
         try:
             async with client.stream("GET", url, headers={"Accept": "image/*"}) as response:
-                if response.status_code != 200:
-                    return None
-                data = bytearray()
-                async for chunk in response.aiter_bytes(chunk_size=8192):
-                    data.extend(chunk)
-                    if len(data) > MAX_ICON_BYTES:
-                        return None
-                return _raster_icon(bytes(data))
+                return await _image_response(response)
         except (httpx.HTTPError, ValueError):
             return None
 
     try:
-        async with asyncio.timeout(4):
+        async with asyncio.timeout(budget):
             async with httpx.AsyncClient(timeout=1.5, follow_redirects=False, trust_env=False) as client:
                 for url in candidates:
                     if icon := await fetch_icon(client, url):
                         return icon
-                # API hosts sometimes publish an icon only in their public HTML.
-                # Skip when the registered MCP endpoint itself is the root.
                 if not candidate(root):
                     return None
                 links = _IconLinks()
@@ -152,6 +174,58 @@ async def discover_icon(connection, server_info):
     except (TimeoutError, httpx.HTTPError, ValueError, UnicodeError, LookupError):
         pass
     return None
+
+
+async def _indexed_icon(domain):
+    """Dify-style domain-only favicon lookup with fixed HTTPS redirect destinations."""
+    url = "https://www.google.com/s2/favicons?" + urlencode({"domain": domain, "sz": 128})
+    try:
+        async with asyncio.timeout(3):
+            async with httpx.AsyncClient(timeout=1.5, follow_redirects=False, trust_env=False) as client:
+                for _ in range(4):
+                    target = urlsplit(url)
+                    if (target.scheme != "https" or target.hostname not in _INDEX_HOSTS
+                            or target.port not in (None, 443) or target.username is not None
+                            or target.password is not None or target.fragment):
+                        return None
+                    async with client.stream("GET", url, headers={"Accept": "image/*"}) as response:
+                        if response.status_code in (301, 302, 303, 307, 308):
+                            location = response.headers.get("location")
+                            if not location:
+                                return None
+                            url = urljoin(url, location)
+                            continue
+                        return await _image_response(response)
+    except (TimeoutError, httpx.HTTPError, ValueError):
+        pass
+    return None
+
+
+async def discover_icon(connection, server_info):
+    """Discover MCP metadata, endpoint website, public parent website, favicon index.
+
+    No provider mapping. Only the public registrable domain may be sent to the
+    index; no full endpoint, subdomain, path, query or credentials. Internal/IP
+    and private-suffix endpoints use their own origin only.
+    """
+    target = urlsplit(connection.endpoint.get_secret_value())
+    root = f"{target.scheme}://{target.netloc}/"
+    redact = connection_redactor(connection)
+    if icon := await _site_icon(root, target.path or "/", server_info, redact):
+        return icon
+    domain = _public_domain(target.hostname)
+    if not domain:
+        return None
+    # The parent website is also useful on networks where Google is unavailable.
+    roots = [f"https://{host}/" for host in (domain, "www." + domain)
+             if _origin(f"https://{host}/") != _origin(root)]
+    if roots:
+        icons = await asyncio.gather(*(_site_icon(site, None, {}, redact, budget=2) for site in roots))
+        for icon in icons:
+            if icon:
+                return icon
+    return await _indexed_icon(domain)
+
 
 def connection_redactor(connection):
     endpoint = connection.endpoint.get_secret_value()

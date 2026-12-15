@@ -2,7 +2,7 @@
 const $=s=>document.querySelector(s), $$=s=>Array.from(document.querySelectorAll(s))
 const pages={
 apps:['我的应用','Blocks'],sessions:['仪表盘','ChartNoAxesCombined'],
-providers:['模型供应商','Boxes'],services:['推理服务','Workflow'],instance:['服务详情','Cpu'],users:['用户管理','Users'],global:['MCP','Network'],audit:['审计日志','ScrollText'],
+providers:['模型供应商','Boxes'],services:['推理服务','Workflow'],instance:['服务详情','Cpu'],users:['用户管理','Users'],global:['MCP','Mcp'],audit:['审计日志','ScrollText'],
 overview:['快速接入','CodeXml'],model:['模型配置','BrainCircuit'],defaults:['会话配置','SlidersHorizontal'],tools:['工具','Wrench'],keys:['API 密钥','KeyRound'],usage:['日志','ScrollText'],debug:['Playground','Mic'],trace:['会话详情','Route'],account:['我的账户','UserRound'],guide:['开发文档','BookOpen'],notices:['通知','Bell'],create:['创建应用','Plus']
 }
 const appTabs=['overview','model','defaults','tools','keys','usage'],personal=['sessions','debug','apps'],inference=['services','providers'],admin=['users','global','audit']

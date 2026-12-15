@@ -96,24 +96,32 @@ test('MCP V3 窄屏深色目录',async({page},info)=>{
 })
 
 
-test('聚合数据无远程图标或远程图标无效时使用本地品牌资源',async({page})=>{
-  const juhe={...fixture,endpoint_host:'mcp.juhe.cn',endpoint_preview:'https://mcp.juhe.cn/******?token=********',icon_data:null}
-  const broken={...juhe,id:'mc_broken_icon',name:'聚合备用',label:'juhe_backup',icon_data:'data:image/png;base64,AAAA'}
+test('任意 MCP 服务展示发现图标，缺失或损坏时与导航共享默认 MCP 标志',async({page})=>{
+  const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAFElEQVR4nGNkmHCBAQaYGJAAbg4ARPQBaPYqO4QAAAAASUVORK5CYII='
+  const discovered={...fixture,icon_data:png}
+  const missing={...fixture,id:'mc_missing_icon',name:'未知服务',label:'unknown',icon_data:null}
+  const broken={...fixture,id:'mc_broken_icon',name:'损坏图标服务',label:'broken',icon_data:'data:image/png;base64,AAAA'}
   await page.route('**/api/me',r=>r.fulfill({json:{csrf:'test',user:admin}}))
-  await page.route('**/api/admin/mcp',r=>r.fulfill({json:{executor_enabled:true,servers:[juhe,broken]}}))
+  await page.route('**/api/admin/mcp',r=>r.fulfill({json:{executor_enabled:true,servers:[discovered,missing,broken]}}))
   await page.goto('/mcp')
   const card=page.getByRole('button',{name:/聚合数据.*引用 1 个应用/})
   const image=card.locator('.mcpLogo img')
-  await expect(image).toBeVisible()
+  await expect(image).toHaveAttribute('src',png)
   await expect.poll(()=>image.evaluate(node=>(node as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
-  const brokenImage=page.getByRole('button',{name:/聚合备用/}).locator('.mcpLogo img')
-  await expect(brokenImage).not.toHaveAttribute('src',broken.icon_data)
-  await expect.poll(()=>brokenImage.evaluate(node=>(node as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+  const nav=page.locator('a[href="/mcp"] svg').first()
+  await expect(nav).toBeVisible()
+  await expect(nav.locator('path')).toHaveCount(3)
+  const mark=await nav.locator('path').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('d')))
+  for(const name of ['未知服务','损坏图标服务']){
+    const fallback=page.getByRole('button',{name:new RegExp(name)}).locator('.mcpLogo')
+    await expect(fallback.locator('img')).toHaveCount(0)
+    await expect(fallback.locator('svg path')).toHaveCount(3)
+    expect(await fallback.locator('path').evaluateAll(nodes=>nodes.map(node=>node.getAttribute('d')))).toEqual(mark)
+  }
   await card.click()
   const drawer=page.getByRole('dialog',{name:/聚合数据/})
-  await expect(drawer.locator('.mcpLogo img')).toBeVisible()
+  await expect(drawer.locator('.mcpLogo img')).toHaveAttribute('src',png)
   await drawer.getByRole('button',{name:'管理服务'}).click()
   const editor=page.getByRole('dialog',{name:'管理服务'})
-  await expect(editor.locator('.mcpNameField .mcpLogo img')).toBeVisible()
-  await expect.poll(()=>editor.locator('.mcpNameField .mcpLogo img').evaluate(node=>(node as HTMLImageElement).naturalWidth)).toBeGreaterThan(0)
+  await expect(editor.locator('.mcpNameField .mcpLogo img')).toHaveAttribute('src',png)
 })
