@@ -124,6 +124,12 @@ async def stream_worker(endpoint, messages, *, tools=(), sampling=None, route=No
                                      base_url=INTERNAL_URL, timeout=timeout,
                                      trust_env=False, follow_redirects=False) as client:
             async with client.stream("POST", "/generate", json=payload) as response:
+                if response.status_code == 503:
+                    raise ApiLLMError("API LLM worker capacity exhausted")
+                if response.status_code == 413:
+                    raise ApiLLMError("API LLM worker request too large")
+                if response.status_code == 400:
+                    raise ApiLLMError("API LLM worker rejected invalid request")
                 response.raise_for_status()
                 async for line in response.aiter_lines():
                     event = json.loads(line)
@@ -136,7 +142,9 @@ async def stream_worker(endpoint, messages, *, tools=(), sampling=None, route=No
                     yield output
                     if output.finish_reason is not None:
                         return
-    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+    except httpx.TimeoutException:
+        raise ApiLLMError("API LLM worker timeout") from None
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, RecursionError):
         raise ApiLLMError("API LLM worker unavailable or stream interrupted") from None
     raise ApiLLMError("API LLM worker stream ended without completion")
 
