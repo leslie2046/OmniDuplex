@@ -595,3 +595,7 @@ Head 侧区分私有 Worker 的容量耗尽（503）、请求过大（413）、�
 ### API Worker 独立 OTEL 指标及部署诊断（待验证）
 
 启用 `OMNI_OTEL_ENABLED=1` 时，ASR 与 LLM CPU Worker 使用独立 OTLP HTTP/protobuf metrics provider，每 15 秒导出进程准入指标 `omniduplex.api_worker.{limit,active,available,accepted,rejected,released}`；服务名分别为 `omniduplex-asr-api`、`omniduplex-llm-api`，标签仅包含固定 stage。默认关闭；Exporter 初始化故障不阻断推理，退出时尝试有界关闭。指标不包含请求内容、凭据或用户标识，计数重启清零；不等同于端到端推理成功率。通过 `sh scripts/stages.sh cascade_judge_api api-status` 查询 LLM 及已启用的 ASR Worker，也可指定 `llm-api` 或 `asr-api`。查询不重启容器；失败返回非零。CPU 回归包含真实 SDK 内存采集、禁用/启用/异常生命周期、容量同步快照；实际 OTLP Collector 联调及 GPU 部署待验证。无 UI、数据库迁移，需重建 Native 镜像。
+
+### API Worker 请求结果与延迟指标（待验证）
+
+独立于容量准入统计，已准入的请求在结束时记录一次 `omniduplex.api_worker.requests`（Counter）和 `omniduplex.api_worker.request_duration`（Histogram，ms），LLM 有可见文本时额外记录 `omniduplex.api_worker.first_text`（Histogram，ms）。固定标签为 stage、outcome；结果分类 success、empty、failed、cancelled、timeout、invalid、too_large。容量拒绝继续使用 rejected 指标，不计入已准入请求分母。耗时从 Worker 准入开始，包含请求体、路由解析及上游调用，LLM 总耗时还包含本地流式响应释放；first_text 是首个可见文本 delta，并非模型首 token、Head TTFT 或 TTFA。工具调用正常终态属于 success，即使无可见文本；ASR 空转录独立分类。上游与路由解析超时使用专门异常类型，保留脱敏错误。默认沿用 OMNI_OTEL_ENABLED，不新增 UI、数据库迁移或公开协议字段。跨进程 Trace、供应商 HTTP 限流细分、真实 Collector 和并发压测仍待验证或开发。
