@@ -293,7 +293,7 @@ def mcp_router(cfg, database, current, admin):
         connection = validated_connection(value.endpoint, value.authorization or "")
         require_global(value)
         row = McpServer(id="mc_" + uuid4().hex, issuer=actor.issuer,
-            name=value.name, label=value.label, enabled=value.enabled, None=None)
+            name=value.name, label=value.label, enabled=value.enabled, owner_id=None)
         save_connection(db, cfg, row, connection)
         db.add(row)
         record(db, actor, "mcp.create", row.id)
