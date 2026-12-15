@@ -2,11 +2,11 @@ import { expect, test } from '@playwright/test'
 import type { Account } from '../src/client'
 
 const admin: Account = {
-  id:1, name:'林舟', email:'lin@example.com', role:'admin', status:'active',
+  id:1, name:'林舟', username:'linzhou', email:'lin@example.com', role:'admin', status:'active',
   last_login:'2026-12-13T02:30:00Z', version:1, auth_source:'oidc'
 }
 const pending: Account = {
-  ...admin, id:2, name:'周瑶', email:'yao@example.com', role:'user', status:'pending'
+  ...admin, id:2, name:'周瑶', username:'zhouyao', email:'yao@example.com', role:'user', status:'pending'
 }
 
 for (const viewport of [{width:1440,height:920},{width:390,height:844}]) {
@@ -49,12 +49,12 @@ for (const viewport of [{width:1440,height:920},{width:390,height:844}]) {
     await expect(page.getByRole('heading',{name:'用户管理'})).toBeVisible()
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(viewport.width)
 
-    const account = page.getByRole('button',{name:`账号菜单，用户 ID ${admin.id}`})
-    await expect(account.locator('.od-account-name')).toHaveText(`ID ${admin.id}`)
+    const account = page.getByRole('button',{name:`账号菜单，用户名 ${admin.username}`})
+    await expect(account.locator('.od-account-name')).toHaveText(admin.username!)
     await account.click()
     await page.getByRole('link',{name:'我的账户'}).click()
     await expect(page.getByRole('heading',{name:'我的账户'})).toBeVisible()
-    await expect(page.locator('.profile dd').first()).toHaveText(String(admin.id))
+    await expect(page.locator('.profile dd').first()).toHaveText(admin.username!)
   })
 }
 

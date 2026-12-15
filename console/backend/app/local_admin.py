@@ -77,6 +77,7 @@ def initialize(engine, cfg, *, rotate=False):
             existing.username, existing.password_hash = name, hash_password(password)
             existing.attempts, existing.window_started = 0, None
             user.name = name
+            user.username = name
             user.version += 1
             revoke(db, user)
             record(db, user, "local_admin.rotate")
@@ -84,7 +85,7 @@ def initialize(engine, cfg, *, rotate=False):
         if rotate:
             raise RuntimeError("No local administrator exists; initialize first")
         user = User(issuer=cfg.oidc_issuer, subject="local:" + uuid4().hex,
-                    name=name, auth_source="local", role="admin", status="active")
+                    name=name, username=name, auth_source="local", role="admin", status="active")
         db.add(user)
         db.flush()
         db.add(LocalAdmin(issuer=cfg.oidc_issuer, user_id=user.id, username=name,
@@ -122,6 +123,7 @@ def authenticate(engine, cfg, name, password, previous_cookie):
         token = secrets.token_urlsafe(48)
         stamp = now()
         user.last_login = stamp
+        user.username = saved_name
         db.execute(delete(LoginSession).where(LoginSession.expires <= stamp))
         if previous_cookie:
             db.execute(delete(LoginSession).where(LoginSession.digest == digest(previous_cookie)))

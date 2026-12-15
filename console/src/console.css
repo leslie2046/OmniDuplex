@@ -29,6 +29,7 @@ header,footer,.title,.signal>div { justify-content:space-between }
 .access section>small { text-align:center }
 .panel { border:1px solid var(--od-line);border-radius:var(--od-panel-radius);padding:var(--od-space-6);background:var(--od-surface) }
 .profile { max-width:640px;width:100%;margin:auto }
+.profile dd { min-width:0;overflow-wrap:anywhere }
 .panel,.userDetail,.narrow article { display:grid;gap:var(--od-gap);grid-template-columns:minmax(0,1fr) }
 .filters:not(.directory-filters) .ant-input-affix-wrapper { width:min(100%,320px) }
 .filters:not(.directory-filters) .ant-select { min-width:120px }

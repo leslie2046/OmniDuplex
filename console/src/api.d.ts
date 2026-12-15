@@ -2451,6 +2451,8 @@ export interface components {
              * @enum {string}
              */
             status: "pending" | "active" | "disabled";
+            /** Username */
+            username?: string | null;
             /** Version */
             version: number;
         };

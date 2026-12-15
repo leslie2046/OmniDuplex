@@ -10,6 +10,15 @@ from authlib.integrations.httpx_client import OAuth2Client
 from .config import Settings, trusted_url
 
 
+def preferred_username(value):
+    """Display-only verified OIDC login name; never use it as an identity key."""
+    if not isinstance(value, str) or not value or len(value) > 255:
+        return None
+    if value != value.strip() or not value.isprintable():
+        return None
+    return value
+
+
 class IdentityProvider:
     def __init__(self, config: Settings, transport=None):
         self.config = config
@@ -49,6 +58,35 @@ class IdentityProvider:
                 metadata["authorization_endpoint"], state=state, nonce=nonce, code_verifier=verifier
             )[0]
 
+    def userinfo_username(self, metadata, tokens, subject):
+        """Optional profile enrichment; a failed lookup cannot change authentication.
+
+        Only send the bearer token to the configured issuer's origin, never
+        follow redirects, and accept profile claims only for the verified sub.
+        """
+        endpoint = metadata.get("userinfo_endpoint")
+        token = tokens.get("access_token")
+        if not isinstance(endpoint, str) or not isinstance(token, str) or not token:
+            return None
+        if len(token) > 16384 or not token.isascii() or not token.isprintable() or any(c.isspace() for c in token):
+            return None
+        try:
+            trusted_url(endpoint, self.config.allow_local_http)
+            def origin(url):
+                parsed = urlsplit(url)
+                return parsed.scheme, parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80)
+            if origin(endpoint) != origin(self.config.oidc_issuer):
+                return None
+            with httpx.Client(timeout=8, transport=self.transport, follow_redirects=False) as http:
+                response = http.get(endpoint, headers={"Authorization": "Bearer " + token, "Accept": "application/json"})
+                response.raise_for_status()
+                data = response.json()
+            if isinstance(data, dict) and data.get("sub") == subject:
+                return preferred_username(data.get("preferred_username"))
+        except (httpx.HTTPError, TypeError, ValueError):
+            pass
+        return None
+
     def exchange(self, code, nonce, verifier):
         metadata = self.metadata()
         with self.client(metadata) as client:
@@ -79,4 +117,8 @@ class IdentityProvider:
             raise ValueError("Expired or unrelated response")
         if not claims["sub"] or len(claims["sub"]) > 255 or not claims["sub"].isascii():
             raise ValueError("Invalid subject")
+        username = preferred_username(claims.get("preferred_username"))
+        if username is None:
+            username = self.userinfo_username(metadata, tokens, claims["sub"])
+        claims["preferred_username"] = username
         return claims

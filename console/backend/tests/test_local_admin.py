@@ -44,6 +44,7 @@ def test_startup_local_admin_and_protection(setup, monkeypatch):
             assert "HttpOnly" in cookie and "Secure" in cookie
             me = client.get("/api/me").json()
             user = me["user"]
+            assert user["username"] == "admin"
             assert (user["name"],user["role"],user["status"],user["auth_source"]) == ("admin","admin","active","local")
             assert client.get("/api/admin/users").is_success
             assert client.get("/api/admin/settings").is_success
@@ -79,6 +80,7 @@ def test_startup_local_admin_and_protection(setup, monkeypatch):
             assert login(client,setup).status_code == 401
             assert login(client,setup,ROTATED).status_code == 204
             assert client.get("/api/me").json()["user"]["id"] == user["id"]
+            assert client.get("/api/me").json()["user"]["username"] == "admin"
             assert client.get("/api/admin/audit",params={"action":"local_admin.rotate"}).json()["total"] == 1
             audit = client.get("/api/admin/audit-events").text
             assert PASSWORD not in audit and ROTATED not in audit and original not in audit

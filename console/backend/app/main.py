@@ -38,7 +38,7 @@ from .rolling import rolling_router,maintain_rolling
 from .stage_logs import log_router
 from .gpu_history import gpu_history_router, maintain_gpu_history
 from .models import Audit, LoginFlow, LoginSession, User
-from .oidc import IdentityProvider
+from .oidc import IdentityProvider, preferred_username
 from .realtime import ticket_router
 from .providers import provider_router
 from .provider_probes import provider_probe_router
@@ -59,6 +59,7 @@ class Profile(BaseModel):
     version: int
     last_login: datetime | None
     auth_source: Literal['oidc', 'local'] = 'oidc'
+    username: str | None = None
 
 
 class Me(BaseModel):
@@ -217,7 +218,8 @@ def create_app(settings: Settings | None = None, *, transport=None):
         if user.status == "disabled":
             result.headers["location"] = cfg.origin + "/?auth=disabled"
             return result
-        name = claims.get("name") or claims.get("preferred_username")
+        user.username = preferred_username(claims.get("preferred_username"))
+        name = claims.get("name") or user.username
         user.name = name[:255] if isinstance(name, str) and name.strip() else user.name or "用户"
         email = claims.get("email")
         user.email = email[:320] if isinstance(email, str) else None

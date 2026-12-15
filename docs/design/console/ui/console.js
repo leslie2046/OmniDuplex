@@ -413,9 +413,9 @@ function recoverIssue(cmd){
  toast('已恢复演示页面')
 }
 
-const demoAccountId=()=>isAdmin?1001:1002
+const demoUsername=()=>isAdmin?'demo_admin':'demo_user'
 function account(){
-return `<section class="stack accountProfile">${I('ShieldCheck',32)}<h1>我的账户</h1>${kv([['用户 ID',demoAccountId()],['邮箱','user@example.com'],['平台角色',isAdmin?'管理员':'普通用户']])}</section>`
+return `<section class="stack accountProfile">${I('ShieldCheck',32)}<h1>我的账户</h1>${kv([['用户名',demoUsername()],['邮箱','user@example.com'],['平台角色',isAdmin?'管理员':'普通用户']])}</section>`
 }
 function guide(){
 return title('开发文档',appChooser())+`<div class="split"><div class="stack">${section('01　选择应用','<p>在「我的应用」绑定推理服务和模型。使用 SDK 时，请在应用详情创建密钥。浏览器调试使用短期票据。</p>'+go('keys','管理当前应用密钥','KeyRound','small'))}${section('02　连接 Realtime',codeBlock(sdkSample)+info('这是目标接口示例。凭证只随认证请求发送。显式提供 model 时须匹配应用的 '+ids[app().mode]+'。'))}${section('03　注册客户端 Function',codeBlock(functionSample)+'<p>按 call_id 回传 function_call_output。云端 MCP 由服务端统一处理。</p>')}</div>${section('当前应用',kv([['名称',e(app().name)],['模式',modes[app().mode]],['可用密钥',activeKeys(app()).length+' 把']])+go('debug','在线调试','Mic','primary'))}</div>`
@@ -459,7 +459,7 @@ const links=arr=>arr.map(k=>`<a class="navlink ${group===k?'on':''}" href="#${k}
 $('aside').innerHTML=`<a href="#sessions" class="brand"><i>${I(marks[config.logo],26)}</i>${e(config.site)}</a><small>个人</small>${links(personal)}${isAdmin?`<small>推理管理</small>${links(inference)}<small>系统管理</small>${links(admin)}`:''}<footer>${links(['guide'])}</footer>`
 const label=pages[page][0]
 document.title=label+' · '+config.site
-$('header').innerHTML=`<div class="row crumb">${act('menu','','PanelLeft','ghost')}<span class="sep"></span><small>${admin.includes(group)?'系统管理':inference.includes(group)?'推理管理':'个人'}　›</small>${group===page?'':`<a href="#${group}">${pages[group][0]}　›</a>`}${label}</div><div class="row">${act('theme','',themes.theme==='dark'?'Sun':'Moon','ghost')}${go('notices','通知','Bell','ghost topBell')}<span class="sep"></span>${act('account','<span class="avatar">'+I('UserRound',18)+'</span><span class="userInfo"><span class="accountId">ID '+demoAccountId()+'</span>　<small>'+(isAdmin?'管理员':'普通用户')+'</small></span>'+I('ChevronDown',14),'','ghost')}</div>`
+$('header').innerHTML=`<div class="row crumb">${act('menu','','PanelLeft','ghost')}<span class="sep"></span><small>${admin.includes(group)?'系统管理':inference.includes(group)?'推理管理':'个人'}　›</small>${group===page?'':`<a href="#${group}">${pages[group][0]}　›</a>`}${label}</div><div class="row">${act('theme','',themes.theme==='dark'?'Sun':'Moon','ghost')}${go('notices','通知','Bell','ghost topBell')}<span class="sep"></span>${act('account','<span class="avatar">'+I('UserRound',18)+'</span><span class="userInfo"><span class="accountId">'+demoUsername()+'</span>　<small>'+(isAdmin?'管理员':'普通用户')+'</small></span>'+I('ChevronDown',14),'','ghost')}</div>`
 $('main').innerHTML=(previewIssue===page&&Object.hasOwn(issues,page)?issuePage():appTabs.includes(page)?appContent():screens[page]())+foot()
 const chosen=$('.pvRail button[aria-pressed=true]')
 if(chosen){const rail=chosen.parentNode;rail.scrollLeft=chosen.offsetLeft-rail.offsetLeft;rail.scrollTop=Math.max(0,chosen.offsetTop-rail.offsetTop-rail.clientHeight+chosen.offsetHeight)}
@@ -547,7 +547,7 @@ switch(cmd){
 case 'testApp':return chooseTestApp()
 case 'menu':document.body.classList.toggle('fold');return
 case 'close':dialog.close();return
-case 'account':return modal('ID '+demoAccountId(),kv([['平台角色',isAdmin?'管理员':'普通用户']])+go('account','我的账户','UserRound','')+go('notices','通知','Bell','')+act('role','预览'+(isAdmin?'普通用户':'管理员')+'视角','Users')+act('logout','退出登录','LogOut','danger'))
+case 'account':return modal(demoUsername(),kv([['平台角色',isAdmin?'管理员':'普通用户']])+go('account','我的账户','UserRound','')+go('notices','通知','Bell','')+act('role','预览'+(isAdmin?'普通用户':'管理员')+'视角','Users')+act('logout','退出登录','LogOut','danger'))
 case 'editAuditDates':return customDates(auditDates)
 case 'editUsageDates':return customDates()
 case 'clearUsage':usageFilter=usageDefaults();filter='';modeFilter=offset=0;break

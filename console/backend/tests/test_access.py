@@ -45,15 +45,18 @@ def setup(tmp_path):
         engine.dispose()
 
 
-def signin(cfg, sub, invalid=None):
+def signin(cfg, sub, invalid=None, *, claims=None, userinfo=None):
     params = {}
 
     def endpoint(req):
+        if req.url.path == "/userinfo":
+            assert req.headers['authorization'] == 'Bearer test-only'
+            return httpx.Response(200, json=userinfo)
         if req.url.path == "/keys":
             return httpx.Response(200, json=provider.keys())
         if req.url.path == "/token":
             provider.verify(params["code_challenge"][0], parse_qs(req.content.decode()))
-            token = provider.signed(sub, params["nonce"][0])
+            token = provider.signed(sub, params["nonce"][0], **(claims or {}))
             if invalid == "signature":
                 token = ".".join(token.split(".")[:2]) + ".AAAA"
             elif invalid == "nonce":
@@ -61,7 +64,10 @@ def signin(cfg, sub, invalid=None):
             elif invalid:
                 token = provider.signed(sub, params["nonce"][0], **{invalid: 0 if invalid == "exp" else "wrong"})
             return httpx.Response(200, json=provider.tokens(token))
-        return httpx.Response(200, json=provider.discovery())
+        metadata = provider.discovery()
+        if userinfo is not None:
+            metadata['userinfo_endpoint'] = provider.issuer + '/userinfo'
+        return httpx.Response(200, json=metadata)
 
     app = create_app(cfg, transport=httpx.MockTransport(endpoint))
     client = TestClient(app, base_url=cfg.origin, follow_redirects=False)
@@ -86,6 +92,30 @@ def signin(cfg, sub, invalid=None):
 
 def profile(client):
     return client.get("/api/me").json()["user"]
+
+
+def test_verified_username_roundtrip_and_relogin(setup):
+    old = profile(signin(setup, "owner"))
+    assert old["username"] is None
+    signed = profile(signin(setup, "owner", claims={
+        "name": "Display Name", "preferred_username": "gitlab_demo"
+    }, userinfo={"sub": "owner", "preferred_username": "ignored_when_signed"}))
+    assert signed["id"] == old["id"]
+    assert signed["name"] == "Display Name"
+    assert signed["username"] == "gitlab_demo"
+    assert signed["role"] == "admin"
+    updated = profile(signin(setup, "owner", userinfo={
+        "sub": "owner", "preferred_username": "renamed_demo"
+    }))
+    assert updated["id"] == old["id"]
+    assert updated["username"] == "renamed_demo"
+    assert updated["role"] == "admin"
+    wrong_subject = profile(signin(setup, "owner", userinfo={
+        "sub": "member", "preferred_username": "other_user"
+    }))
+    assert wrong_subject["id"] == old["id"]
+    assert wrong_subject["username"] is None
+    assert wrong_subject["email"] == old["email"]
 
 
 def test_realtime_tickets(setup):
