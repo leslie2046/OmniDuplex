@@ -42,6 +42,7 @@ from .oidc import IdentityProvider
 from .realtime import ticket_router
 from .providers import provider_router
 from .provider_probes import provider_probe_router
+from .provider_usage import provider_usage_router
 from .mcp_catalog import mcp_router
 
 Role = Literal["admin", "user"]
@@ -313,6 +314,7 @@ def create_app(settings: Settings | None = None, *, transport=None):
     app.include_router(mcp_router(cfg, database, current, admin))
     app.include_router(provider_router(cfg, database, admin))
     app.include_router(provider_probe_router(cfg, database, admin))
+    app.include_router(provider_usage_router(cfg, database, admin))
     from .api_llm_resolver import resolver_router
     app.include_router(resolver_router(cfg, engine))
     app.include_router(inference_router(cfg, database, admin))

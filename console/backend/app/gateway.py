@@ -119,7 +119,9 @@ def authorize(engine, cfg, socket):
         grant = Grant("ses_" + uuid4().hex, app.owner_id, app.id, app.version, app.model, upstream, key_id, sid, app.session_defaults, binding)
         db.add(RealtimeSession(id=grant.id, user_id=app.owner_id, app_id=app.id,
                                app_version=app.version, source="sdk" if key_id else "browser",
-                               key_id=key_id, model=app.model, llm_model=binding.model_id if binding else None, trace_enabled=True, mcp_trace_enabled=cfg.mcp_executor_enabled, lease_until=deadline, route_ref=route_ref(upstream)))
+                               key_id=key_id, model=app.model, llm_model=binding.model_id if binding else None,
+                               provider_id=binding.provider_id if binding else None,
+                               provider_model_id=binding.id if binding else None, trace_enabled=True, mcp_trace_enabled=cfg.mcp_executor_enabled, lease_until=deadline, route_ref=route_ref(upstream)))
         return grant
 
 
@@ -148,7 +150,7 @@ def finish(engine, grant, reason):
 
 
 async def relay(socket, upstream, engine, cfg, grant):
-    trace = TraceWriter(engine, grant.id, browser=grant.key_id is None)
+    trace = TraceWriter(engine, grant.id, browser=grant.key_id is None, provider_usage=grant.binding is not None)
     policy = SessionPolicy(grant.model, grant.defaults)
     internal_route = None
     if grant.binding and grant.binding.worker_route:

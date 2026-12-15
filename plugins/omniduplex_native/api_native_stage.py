@@ -27,6 +27,7 @@ def native_output(rid, event, *, aborted=False):
     completion.cumulative_text = data.text
     completion.api_usage = (data.prompt_tokens, data.completion_tokens)
     completion.api_reasoning_observed = data.reasoning_observed if final and not aborted else None
+    completion.api_request_completed = not aborted and data.finish_reason in ("stop", "length", "tool_calls")
     assistant = {"content": data.text}
     if data.reasoning_content is not None:
         assistant["reasoning_content"] = data.reasoning_content

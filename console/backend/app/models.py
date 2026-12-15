@@ -116,10 +116,28 @@ class RealtimeSession(Base):
     model: Mapped[str | None] = mapped_column(String(32))
     ready_at: Mapped[datetime | None]
     llm_model: Mapped[str | None] = mapped_column(String(120))
+    # Historical routing identity: never join the current application binding.
+    provider_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    provider_model_id: Mapped[str | None] = mapped_column(String(36))
     trace_enabled: Mapped[bool] = mapped_column(default=False, server_default='false')
     mcp_trace_enabled: Mapped[bool] = mapped_column(default=False, server_default='false')
     lease_until: Mapped[datetime | None] = mapped_column(index=True)
     route_ref: Mapped[str | None] = mapped_column(String(64),index=True)
+
+
+class ProviderUsageSample(Base):
+    __tablename__ = "provider_usage_samples"
+    __table_args__ = (
+        Index("ix_provider_usage_session_observed", "session_id", "observed_at"),
+        CheckConstraint("(input_tokens IS NULL) = (output_tokens IS NULL)"),
+        CheckConstraint("input_tokens >= 0 AND output_tokens >= 0"),
+    )
+    # Session-salted native request reference, not a response identifier.
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("realtime_sessions.id", ondelete="CASCADE"))
+    observed_at: Mapped[datetime] = mapped_column(index=True)
+    input_tokens: Mapped[int | None]
+    output_tokens: Mapped[int | None]
 
 
 class GpuHistorySample(Base):

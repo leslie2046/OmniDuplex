@@ -539,3 +539,7 @@ Endpoint 与 Authorization 加密入 PostgreSQL，控制台直接注册、发现
 ### Provider 工具续轮与 Thinking（待验证）
 
 迁移 0034：模型级 Thinking 三态配置；新增 `tool_loop` 与 `thinking` 探测模式，验证工具结果续轮及真实供应商协议中的请求级 Thinking 布尔证据，不记录思考正文。需同步更新 Native Head/API LLM Worker，真实供应商联调待验证，UI 待原型审核。详见 [实施说明](docs/CONSOLE_IMPLEMENTATION.md)。
+
+### Provider 实际用量与余额（待验证）
+
+迁移 0035：按已观测到的 API LLM 完成请求去重计量，保留历史模型、应用及密钥归属，缺失 token 不填零；支持查询 DeepSeek 官方账户余额，其他供应商未确认接口时明确标记不支持。统计不是供应商账单。需升级 Console 数据库与 Native Head，UI 待原型审核。详见 [实施说明](docs/CONSOLE_IMPLEMENTATION.md)。

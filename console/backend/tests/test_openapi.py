@@ -59,6 +59,10 @@ def test_offline_http_contract(monkeypatch):
     assert set(models["ProviderProbeRequest"]["properties"]["mode"]["enum"]) == {"text", "function", "tool_loop", "thinking"}
     assert "api_key" not in models["ProviderProbeView"]["properties"]
     assert "app_count" in models["ProviderView"]["properties"]
+    assert "/api/admin/providers/{provider_id}/usage" in paths
+    assert "/api/admin/providers/{provider_id}/balance" in paths
+    assert "missing_usage_requests" in models["ProviderUsageView"]["properties"]
+    assert "api_key" not in models["ProviderBalanceView"]["properties"]
     assert "mcp_tool_count" in models["AppView"]["properties"]
     assert "app_count" in models["ToolView"]["properties"]
     assert "/api/admin/inference/runtime" in paths

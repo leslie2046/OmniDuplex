@@ -12,7 +12,7 @@ from sqlalchemy import update
 from sqlalchemy.dialects.postgresql import insert
 
 from .access import now
-from .models import RealtimeMcpCall, RealtimeResponse, RealtimeSession
+from .models import ProviderUsageSample, RealtimeMcpCall, RealtimeResponse, RealtimeSession
 
 log = logging.getLogger(__name__)
 MAX_MS = 86_400_000
@@ -85,6 +85,18 @@ def request_snapshot(event):
     return None, {}
 
 
+def api_usage_snapshot(snapshot):
+    # Only an explicit terminal remote request is eligible. Never use response
+    # aggregates, locally tokenized text, or thinking evidence as a usage proxy.
+    rows = [row for key, row in snapshot.items()
+            if isinstance(key, str) and re.fullmatch(r"(?:[0-9]|[12][0-9]|3[01])", key)
+            and isinstance(row, dict) and row.get("omni_api_request_completed") is True]
+    if len(rows) != 1:
+        return None
+    pair = (tokens(rows[0].get("omni_api_input_tokens")), tokens(rows[0].get("omni_api_output_tokens")))
+    return pair if all(v is not None for v in pair) else (None, None)
+
+
 def merge_stages(target, snapshot):
     for stage_id, values in snapshot.items():
         if not isinstance(stage_id, str) or not re.fullmatch(r"(?:[0-9]|[12][0-9]|3[01])", stage_id):
@@ -139,7 +151,7 @@ class ResponseObservation:
 
 
 class Collector:
-    def __init__(self, session_id, emit, *, clock=monotonic, browser=False):
+    def __init__(self, session_id, emit, *, clock=monotonic, browser=False, provider_usage=False):
         self.session_id, self.emit, self.clock = session_id, emit, clock
         self.inputs = OrderedDict()
         self.active = OrderedDict()
@@ -147,6 +159,8 @@ class Collector:
         self.ready = False
         self.browser = browser
         self.playback_offers = OrderedDict()
+        self.provider_usage = provider_usage
+        self.usage_seen = OrderedDict()
 
     def ref(self, kind, value):
         return hashlib.sha256((self.session_id + "\0" + kind + "\0" + value).encode()).hexdigest()
@@ -191,6 +205,14 @@ class Collector:
                 oldest = next(iter(self.active))
                 self.finish(oldest, "incomplete")
             self.active[rid] = ResponseObservation(rid, key, now(), stamp)
+        ref, snapshot = request_snapshot(event)
+        if self.provider_usage and ref is not None and ref not in self.usage_seen:
+            pair = api_usage_snapshot(snapshot)
+            if pair is not None:
+                bounded_put(self.usage_seen, ref, True, 4096)
+                self.emit(("provider_usage", {"id": self.ref("provider_usage", ref),
+                    "session_id": self.session_id, "observed_at": now(),
+                    "input_tokens": pair[0], "output_tokens": pair[1]}))
         row = self.active.get(rid)
         if not row:
             return
@@ -213,7 +235,6 @@ class Collector:
         merge_stages(row.stages, stage_snapshot(event))
         # Group request-local snapshots only when the native service explicitly
         # identifies the originating request. No "last request" inference.
-        ref, snapshot = request_snapshot(event)
         if ref is not None:
             key = self.ref("native_request", ref)
             if key in row.native_requests or len(row.native_requests) < 8:
@@ -297,6 +318,7 @@ class Collector:
 def persist(engine, session_id, batch):
     rows = [value for kind, value in batch if kind == "response"]
     ready = next((value for kind, value in batch if kind == "ready"), None)
+    usage = [value for kind, value in batch if kind == "provider_usage" and value["session_id"] == session_id]
     # Coalesce start and terminal snapshots before PostgreSQL UPSERT.
     calls = {}
     for kind, value in batch:
@@ -308,6 +330,8 @@ def persist(engine, session_id, batch):
                          RealtimeSession.ready_at.is_(None)).values(ready_at=ready))
         if rows:
             conn.execute(insert(RealtimeResponse).values(rows).on_conflict_do_nothing(index_elements=["id"]))
+        if usage:
+            conn.execute(insert(ProviderUsageSample).values(usage).on_conflict_do_nothing(index_elements=["id"]))
         for kind, sample in batch:
             if kind == 'playback':
                 conn.execute(update(RealtimeResponse).where(
@@ -326,12 +350,12 @@ def persist(engine, session_id, batch):
 
 class TraceWriter:
     """Bounded queue, one worker per connection. No database calls in audio relay."""
-    def __init__(self, engine, session_id, *, browser=False):
+    def __init__(self, engine, session_id, *, browser=False, provider_usage=False):
         self.engine, self.session_id = engine, session_id
         self.queue = asyncio.Queue(maxsize=256)
         self.dropped = 0
         self.live = []
-        self.collector = Collector(session_id, self.enqueue, browser=browser)
+        self.collector = Collector(session_id, self.enqueue, browser=browser, provider_usage=provider_usage)
         self.task = asyncio.create_task(self.run())
 
     def enqueue(self, value):

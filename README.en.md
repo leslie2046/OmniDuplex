@@ -358,3 +358,7 @@ Migration 0033 persists text and structured function-call probe results through 
 ### Provider tool continuation and thinking evidence (pending validation)
 
 Migration 0034 adds a nullable model-owned thinking override. The `tool_loop` and `thinking` probes verify a bounded synthetic tool-result continuation and actual request-scoped reasoning evidence, respectively. No diagnostic reasoning content is stored. Deploy matching Native Head/API LLM Worker versions; real-provider acceptance and approved UI implementation remain pending. See [implementation notes](docs/CONSOLE_IMPLEMENTATION.md).
+
+### Provider observed usage and account balance (pending validation)
+
+Migration 0035 adds request-level observed token usage, pinned historical model attribution, deduplication, missing-usage counts, date/app/key/model filters, and the official read-only DeepSeek balance API. Other presets explicitly return unsupported until an appropriate verified account API is available. Observed usage is not a complete billing statement. Upgrade Console DB and Native Head; UI requires prototype approval. See [implementation notes](docs/CONSOLE_IMPLEMENTATION.md).

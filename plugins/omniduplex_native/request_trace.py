@@ -33,6 +33,11 @@ def request_trace_snapshot(result):
             value = values.get(field)
             if type(value) in (int, float) and 0 <= value <= 86400000 and math.isfinite(value):
                 row[field] = value
+        if values.get("omni_api_request_completed") is True:
+            row["omni_api_request_completed"] = True
+            pair = (values.get("omni_api_input_tokens"), values.get("omni_api_output_tokens"))
+            if all(type(v) is int and 0 <= v <= 10_000_000 for v in pair):
+                row["omni_api_input_tokens"], row["omni_api_output_tokens"] = pair
         if type(values.get("omni_api_reasoning_observed")) is bool:
             row["omni_api_reasoning_observed"] = values["omni_api_reasoning_observed"]
         if values.get("omni_llm_token_count_invalid") is True:

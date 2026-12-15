@@ -571,6 +571,23 @@ export interface paths {
         patch: operations["edit_api_admin_providers__provider_id__patch"];
         trace?: never;
     };
+    "/api/admin/providers/{provider_id}/balance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Provider Balance */
+        get: operations["provider_balance_api_admin_providers__provider_id__balance_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/providers/{provider_id}/discover": {
         parameters: {
             query?: never;
@@ -652,6 +669,23 @@ export interface paths {
         put?: never;
         /** Run Model Probe */
         post: operations["run_model_probe_api_admin_providers__provider_id__models__model_id__probes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/providers/{provider_id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Provider Usage */
+        get: operations["provider_usage_api_admin_providers__provider_id__usage_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2299,6 +2333,41 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** ProviderBalanceAmount */
+        ProviderBalanceAmount: {
+            /**
+             * Currency
+             * @enum {string}
+             */
+            currency: "CNY" | "USD";
+            /** Granted Balance */
+            granted_balance: string;
+            /** Topped Up Balance */
+            topped_up_balance: string;
+            /** Total Balance */
+            total_balance: string;
+        };
+        /** ProviderBalanceView */
+        ProviderBalanceView: {
+            /** Available For Calls */
+            available_for_calls: boolean | null;
+            /** Balances */
+            balances: components["schemas"]["ProviderBalanceAmount"][];
+            /** Code */
+            code: string | null;
+            /**
+             * Credential Source
+             * @enum {string}
+             */
+            credential_source: "provider" | "model" | "none";
+            /** Queried At */
+            queried_at: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "available" | "unsupported" | "unconfigured" | "error" | "stale";
+        };
         /** ProviderEdit */
         ProviderEdit: {
             /** Api Key */
@@ -2381,6 +2450,54 @@ export interface components {
             state: "running" | "passed" | "failed" | "unknown" | "stale";
             /** Total Ms */
             total_ms: number | null;
+        };
+        /** ProviderUsageModel */
+        ProviderUsageModel: {
+            /** Input Tokens */
+            input_tokens: number | null;
+            /** Measured Requests */
+            measured_requests: number;
+            /** Missing Usage Requests */
+            missing_usage_requests: number;
+            /** Model Id */
+            model_id: string;
+            /** Observed Requests */
+            observed_requests: number;
+            /** Output Tokens */
+            output_tokens: number | null;
+            /** Sessions */
+            sessions: number;
+            /** Upstream Model */
+            upstream_model: string;
+        };
+        /** ProviderUsageView */
+        ProviderUsageView: {
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            /** Input Tokens */
+            input_tokens: number | null;
+            /** Measured Requests */
+            measured_requests: number;
+            /** Missing Usage Requests */
+            missing_usage_requests: number;
+            /** Models */
+            models: components["schemas"]["ProviderUsageModel"][];
+            /** Observed Requests */
+            observed_requests: number;
+            /** Output Tokens */
+            output_tokens: number | null;
+            /** Provider Id */
+            provider_id: string;
+            /** Sessions */
+            sessions: number;
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
         };
         /** ProviderView */
         ProviderView: {
@@ -4066,6 +4183,39 @@ export interface operations {
             };
         };
     };
+    provider_balance_api_admin_providers__provider_id__balance_get: {
+        parameters: {
+            query?: {
+                model_id?: string | null;
+            };
+            header?: never;
+            path: {
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderBalanceView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     discover_api_admin_providers__provider_id__discover_post: {
         parameters: {
             query?: never;
@@ -4290,6 +4440,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProviderProbeView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    provider_usage_api_admin_providers__provider_id__usage_get: {
+        parameters: {
+            query?: {
+                app_id?: string | null;
+                end?: string | null;
+                key_id?: string | null;
+                model_id?: string | null;
+                start?: string | null;
+            };
+            header?: never;
+            path: {
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderUsageView"];
                 };
             };
             /** @description Validation Error */

@@ -29,6 +29,20 @@ class RequestTraceTests(TestCase):
                         {**result,"data_plane_request_id":"x"*257}):
                 self.assertIsNone(request_trace_snapshot(bad))
 
+    def test_remote_usage_does_not_reuse_native_token_estimates(self):
+        result = {"data_plane_request_id": "req", "stage_metrics": {
+            "2": {"omni_api_request_completed": True, "omni_api_input_tokens": 100,
+                  "omni_api_output_tokens": 5, "private": "secret"},
+            "3": {"omni_api_request_completed": True, "omni_api_input_tokens": 9,
+                  "omni_api_output_tokens": True},
+            "4": {"omni_api_input_tokens": 30, "omni_api_output_tokens": 10}}}
+        rows = request_trace_snapshot(result)["stages"]
+        self.assertEqual(rows, {
+            "2": {"omni_api_request_completed": True, "omni_api_input_tokens": 100,
+                  "omni_api_output_tokens": 5},
+            "3": {"omni_api_request_completed": True}})
+        self.assertNotIn("secret", repr(rows))
+
     def test_only_typed_reasoning_evidence_is_copied(self):
         for observed in (True, False):
             result = {"data_plane_request_id": "req", "stage_metrics": {

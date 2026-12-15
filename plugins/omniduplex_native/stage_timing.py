@@ -173,6 +173,22 @@ def llm_token_counts(output):
             len(tokens) if tokens is not None else None)
 
 
+def llm_api_usage(output):
+    """Distinguish a completed remote LLM request from native token IDs."""
+    inner = getattr(output, "request_output", None)
+    request = inner if inner is not None else output
+    completions = getattr(request, "outputs", None)
+    item = completions[0] if completions else request
+    if getattr(item, "api_request_completed", None) is not True:
+        return None
+    usage = getattr(item, "api_usage", None)
+    if (isinstance(usage, (list, tuple)) and len(usage) == 2
+            and all(type(v) is int and 0 <= v <= 10_000_000 for v in usage)):
+        return tuple(usage)
+    # Completed request observed; provider usage missing or invalid.
+    return (None, None)
+
+
 def llm_reasoning_observed(output):
     """A provider adapter's typed terminal observation, never raw thinking."""
     inner = getattr(output, "request_output", None)

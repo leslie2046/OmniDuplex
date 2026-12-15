@@ -1,6 +1,6 @@
 import unittest
 from types import SimpleNamespace
-from omniduplex_native.stage_timing import (StageTiming, llm_token_counts, llm_reasoning_observed,
+from omniduplex_native.stage_timing import (StageTiming, llm_token_counts, llm_reasoning_observed, llm_api_usage,
                                              talker_output_visible, talker_terminal_success)
 
 class StageTimingTest(unittest.TestCase):
@@ -50,6 +50,20 @@ class StageTimingTest(unittest.TestCase):
         inner=SimpleNamespace(prompt_token_ids=[4,5],outputs=[item])
         self.assertEqual(llm_token_counts(SimpleNamespace(request_output=inner)),(2,3))
         self.assertEqual(llm_token_counts(SimpleNamespace()),(None,None))
+
+    def test_remote_usage_requires_explicit_terminal_request(self):
+        item = SimpleNamespace(api_usage=(13, 7))
+        output = SimpleNamespace(request_output=SimpleNamespace(outputs=[item]))
+        self.assertIsNone(llm_api_usage(output))
+        item.api_request_completed = True
+        self.assertEqual(llm_api_usage(output), (13, 7))
+        for pair in ((None, 7), (True, 7), (3.5, 8), (-1, 9), (10_000_001, 9), None):
+            item.api_usage = pair
+            self.assertEqual(llm_api_usage(output), (None, None))
+        item.api_usage = (0, 0)
+        self.assertEqual(llm_api_usage(output), (0, 0))
+        item.api_request_completed = False
+        self.assertIsNone(llm_api_usage(output))
 
     def test_reasoning_evidence_is_strict_and_request_local(self):
         item = SimpleNamespace(api_reasoning_observed=True)

@@ -286,3 +286,13 @@ text 模式验证实际文本生成是否返回随机标识；function 模式验
 新增 thinking 模式：必须先在模型目录明确启用 Thinking。使用合成算术问题，检查最终答案及当前请求的实际 Provider 协议证据。现有 OpenAI-compatible SSE 的非空 reasoning_content 或 MiniMax 的 thinking/redacted_thinking block 被转换为终态布尔 reasoning_observed，通过 API Worker、Native API Stage、请求级 trace metadata 传递，诊断不暴露思考正文或原始供应商响应；现有工具续轮所需的内部协议上下文不改变。只有答案正确且收到该请求的 true 证据才标记通过；false 为本次未观测，缺少证据为 unknown（含尚未升级的 Native）。这不是对所有模型或任务的永久能力承诺，也不验证隐藏推理过程本身。模型探测结果仍只持久化状态、版本及耗时。
 
 此次需要 Console 迁移 0034，并使用一致版本的 Native Head 和 API LLM Worker 以识别新增的终态证据字段；建议在维护窗口更新，不混用新旧内部 Worker 协议。无任何 UI 页面、布局、交互或视觉基线修改；后续 UI 须先提交原型并获批准。CPU 协议、请求 trace、版本隔离和模拟 Realtime 续轮测试已编写，真实 Provider / Native 环境端到端验收仍待完成。
+
+## Provider 实际用量与账户余额（待验证，迁移 0035）
+
+迁移 0035 为 RealtimeSession 增加历史 provider_id / provider_model_id，创建 provider_usage_samples 请求级用量表；模型名称使用会话固定的 llm_model，不按当前应用配置反推历史，也不对旧记录猜测归属。Native API LLM Stage 在成功收到终止原因时标记远程请求完成，只传递供应商实际返回的 input/output token 数值（两项有效才计量）；缺失保留 null。Gateway 按会话及 Native request_ref 去重，PostgreSQL 唯一键防止重复写入。一次用户回复中的工具续轮等多个远程请求分别计数，同一请求的重复事件不重复计数。仅使用上游请求级快照，不采信客户端、聚合 response usage、重分词或 Native 本地估算。中断、失败、未收到终态、直连、管理员独立探测、旧版本未上报及写入失败的调用可能未计入；统计是本系统观察到的用量，不是完整供应商账单。无测量返回 null，不能按 0 token 或零费用解释。用量记录随原会话保留策略清理。此处未计算价格、缓存折扣或实际费用。
+
+管理员 GET /api/admin/providers/{provider_id}/usage 支持 UTC 日期 start/end（含首尾，最长 31 天，默认当天）、历史 model_id（目录 ID）、app_id、key_id 筛选，返回会话数、观察到的完成请求数、有效用量请求数、缺失用量数、输入/输出 token 及按模型目录 ID 和历史上游模型名分组的明细。仅同一 issuer 可查，普通用户不可读取跨应用 Provider 用量。
+
+GET /api/admin/providers/{provider_id}/balance 可选 model_id 查询独立模型密钥所对应的账户，否则查询 Provider 默认密钥；模型无独立密钥时继承 Provider 密钥。DeepSeek 使用官方只读 GET https://api.deepseek.com/user/balance（https://api-docs.deepseek.com/api/get-user-balance/），保留币种、总余额、赠金、充值余额及是否可调用，不聚合不同账户余额。固定官方地址，不跟随重定向，超时及限长，不持久化余额或原始响应，凭据轮换后旧查询结果标为 stale；只有管理员可发起。其他供应商返回 unsupported，不猜测私有接口：硅基流动于 2026-08-14 停止旧 /user/info（https://docs.siliconflow.cn/docs/release-notes/overview?release=api-service-adjustment-userinfo-endpoint-deprecation）；千问相关云账务需要独立的 RAM 授权（https://www.alibabacloud.com/help/en/user-center/developer-reference/api-bssopenapi-2017-12-14-queryaccountbalance）；未确认 MiniMax 的标准推理 Key 账户余额 API；vLLM/Xinference 自托管无统一云余额。余额不是模型可用性探测。
+
+需先升级数据库及 Console，再同步升级 Native Head 以采集新增请求级标记；现有 API LLM Worker 保持官方推理适配器。未改 UI 页面、组件、布局、交互或视觉基线。新增界面仍需原型审核。回归测试覆盖请求去重、缺失用量、历史模型归属、租户隔离、会话清理、官方余额请求契约、模型凭据继承/隔离和轮换；真实供应商及部署验收待完成。
