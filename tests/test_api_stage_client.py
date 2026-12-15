@@ -59,6 +59,39 @@ class ApiStageClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await asyncio.wait_for(client.get_output_async(), 1)).error, "Remote LLM HTTP 503")
 
 
+    async def test_missing_terminal_releases_request_id(self):
+        async def stream(config, messages, **kwargs):
+            if messages:
+                yield ApiLLMOutput(messages[0])
+        client = self.make_client(stream)
+        for messages in (["partial"], []):
+            await client.add_request_async("a", messages)
+            if messages:
+                event = await asyncio.wait_for(client.get_output_async(), 1)
+                self.assertEqual(event.output.text, "partial")
+            event = await asyncio.wait_for(client.get_output_async(), 1)
+            self.assertEqual(event.error, "Remote LLM stream ended without completion")
+            self.assertNotIn("a", client._active)
+
+    async def test_terminal_closes_stream_without_waiting_for_more_output(self):
+        closed = asyncio.Event()
+
+        async def stream(config, messages, **kwargs):
+            try:
+                yield ApiLLMOutput("done", finish_reason="stop")
+                await asyncio.Event().wait()
+            finally:
+                closed.set()
+
+        client = self.make_client(stream)
+        await client.add_request_async("a", [])
+        final = await asyncio.wait_for(client.get_output_async(), 1)
+        self.assertEqual(final.output.finish_reason, "stop")
+        await asyncio.wait_for(closed.wait(), 1)
+        self.assertNotIn("a", client._tasks)
+        self.assertNotIn("a", client._active)
+
+
 class ApiWorkerTests(unittest.IsolatedAsyncioTestCase):
     async def start_worker(self, provider, config=None):
         directory = self.enterContext(TemporaryDirectory())
