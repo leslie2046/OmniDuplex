@@ -64,7 +64,7 @@ export default function InferenceDetail({service,session,monitors,detailTab,poli
   return <div className="inferenceDetail">
     <div className="title inferenceDetailHeading"><div><div className="tools"><h1>{appModes[service.id]}</h1><span className={'state '+(service.health==='healthy'?'active':service.health==='unreachable'?'pending':'')}>{healthNames[service.health]}</span></div>
       <p><code>{service.id}</code> · {maintenanceRow?maintenanceNames[maintenanceRow.state]:service.id==='minicpm-o'?'维护未接入':'维护状态未知'} · {runtimeError?'监控读取失败':monitors.length?monitors.length+' 个监控实例':runtimePending?'监控读取中':'未配置监控实例'}</p></div>
-      <div className="tools"><Button href="/services" type="text" icon={<Icon name="ArrowLeft"/>}>全部服务</Button><Button onClick={()=>{setCopied(false);setShowModels(true)}}>公开标识</Button><Button icon={<Icon name="RotateCcw"/>} loading={refreshing} onClick={refreshAll}>刷新</Button></div>
+      <div className="tools"><Button href="/services" type="text" icon={<Icon name="ArrowLeft"/>}>全部服务</Button><Button onClick={()=>{setCopied(false);setShowModels(true)}}>公开标识</Button><Button icon={<Icon name="RotateCcw"/>} aria-label="刷新监控" aria-busy={refreshing} disabled={refreshing} loading={refreshing} onClick={refreshAll}>刷新</Button></div>
     </div>
     <Metrics service={service} monitor={monitor}/>
     <PageTabs label="服务详情" current={tab} items={items}/>
