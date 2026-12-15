@@ -11,6 +11,7 @@ from starlette.routing import Route
 from starlette.requests import ClientDisconnect
 
 from omniduplex_native.api_capacity import Admission, DEFAULT_CAPACITY, capacity_from_env
+from omniduplex_native.api_worker_metrics import worker_lifespan
 from omniduplex_native.api_asr import (ApiASRError, MAX_AUDIO_B64, MAX_RESPONSE, TIMEOUT,
                                         pcm_to_wav, transcribe, transcript)
 from omniduplex_native.api_asr_routes import asr_descriptor, resolver_from_env
@@ -83,7 +84,8 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None)
         finally:
             capacity.release()
 
-    return Starlette(routes=[Route("/health", health), Route("/status", status), Route("/transcribe", recognize, methods=["POST"])])
+    return Starlette(routes=[Route("/health", health), Route("/status", status), Route("/transcribe", recognize, methods=["POST"])],
+                     lifespan=worker_lifespan("asr", capacity))
 
 
 async def recognize(route, audio, *, socket_path=SOCKET_PATH, transport=None):
