@@ -1,4 +1,5 @@
 """OIDC code flow. Network calls only use discovery from the configured issuer."""
+import logging
 import secrets
 import time
 from urllib.parse import urlsplit
@@ -9,6 +10,8 @@ from authlib.integrations.httpx_client import OAuth2Client
 
 from .config import Settings, trusted_url
 
+logger = logging.getLogger(__name__)
+
 
 def preferred_username(value):
     """Display-only verified OIDC login name; never use it as an identity key."""
@@ -17,6 +20,12 @@ def preferred_username(value):
     if value != value.strip() or not value.isprintable():
         return None
     return value
+
+
+def username_from_claims(claims):
+    # GitLab Self-Managed releases may advertise nickname instead of
+    # preferred_username. Both are display-only, never authorization keys.
+    return preferred_username(claims.get("preferred_username")) or preferred_username(claims.get("nickname"))
 
 
 class IdentityProvider:
@@ -58,34 +67,54 @@ class IdentityProvider:
                 metadata["authorization_endpoint"], state=state, nonce=nonce, code_verifier=verifier
             )[0]
 
-    def userinfo_username(self, metadata, tokens, subject):
-        """Optional profile enrichment; a failed lookup cannot change authentication.
+    def userinfo_profile(self, metadata, tokens, subject):
+        """Read optional profile claims only for the already verified OIDC subject.
 
-        Only send the bearer token to the configured issuer's origin, never
-        follow redirects, and accept profile claims only for the verified sub.
+        Never send the bearer token across origins or redirects. Diagnostic
+        messages contain only fixed reason codes / HTTP status, not PII,
+        tokens, response bodies, or endpoint URLs.
         """
         endpoint = metadata.get("userinfo_endpoint")
         token = tokens.get("access_token")
         if not isinstance(endpoint, str) or not isinstance(token, str) or not token:
-            return None
+            logger.warning("OIDC UserInfo unavailable: missing_endpoint_or_token")
+            return {}
         if len(token) > 16384 or not token.isascii() or not token.isprintable() or any(c.isspace() for c in token):
-            return None
+            logger.warning("OIDC UserInfo unavailable: invalid_token_format")
+            return {}
         try:
             trusted_url(endpoint, self.config.allow_local_http)
             def origin(url):
                 parsed = urlsplit(url)
                 return parsed.scheme, parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80)
             if origin(endpoint) != origin(self.config.oidc_issuer):
-                return None
+                logger.warning("OIDC UserInfo unavailable: issuer_origin_mismatch")
+                return {}
             with httpx.Client(timeout=8, transport=self.transport, follow_redirects=False) as http:
                 response = http.get(endpoint, headers={"Authorization": "Bearer " + token, "Accept": "application/json"})
                 response.raise_for_status()
                 data = response.json()
-            if isinstance(data, dict) and data.get("sub") == subject:
-                return preferred_username(data.get("preferred_username"))
-        except (httpx.HTTPError, TypeError, ValueError):
-            pass
-        return None
+            if not isinstance(data, dict):
+                logger.warning("OIDC UserInfo unavailable: invalid_response")
+                return {}
+            if data.get("sub") != subject:
+                logger.warning("OIDC UserInfo unavailable: subject_mismatch")
+                return {}
+            result = {}
+            username = username_from_claims(data)
+            if username is not None:
+                result["preferred_username"] = username
+            name = data.get("name")
+            if isinstance(name, str) and name.strip() and name.isprintable():
+                result["name"] = name[:255]
+            return result
+        except httpx.HTTPStatusError as exc:
+            logger.warning("OIDC UserInfo unavailable: http_status=%s", exc.response.status_code)
+        except httpx.HTTPError:
+            logger.warning("OIDC UserInfo unavailable: transport_error")
+        except (TypeError, ValueError):
+            logger.warning("OIDC UserInfo unavailable: invalid_endpoint_or_response")
+        return {}
 
     def exchange(self, code, nonce, verifier):
         metadata = self.metadata()
@@ -117,8 +146,15 @@ class IdentityProvider:
             raise ValueError("Expired or unrelated response")
         if not claims["sub"] or len(claims["sub"]) > 255 or not claims["sub"].isascii():
             raise ValueError("Invalid subject")
-        username = preferred_username(claims.get("preferred_username"))
+        username = username_from_claims(claims)
+        name = claims.get("name")
+        missing_name = not isinstance(name, str) or not name.strip()
+        if username is None or missing_name:
+            profile = self.userinfo_profile(metadata, tokens, claims["sub"])
+            username = username or profile.get("preferred_username")
+            if missing_name and "name" in profile:
+                claims["name"] = profile["name"]
         if username is None:
-            username = self.userinfo_username(metadata, tokens, claims["sub"])
+            logger.warning("OIDC username unavailable: no_valid_preferred_username_or_nickname")
         claims["preferred_username"] = username
         return claims
