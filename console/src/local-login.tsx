@@ -45,7 +45,7 @@ export default function LocalLogin({enabled}:{enabled:boolean}){
           </div>
         </div>
         {error&&<Alert type="error" message={error}/>}
-        <Button type="primary" htmlType="submit" block loading={busy} disabled={busy}>登录</Button>
+        <Button type="primary" htmlType="submit" block aria-label="登录" aria-busy={busy} loading={busy} disabled={busy}>登录</Button>
       </form>
       <div className="loginDivider">或</div>
     </>}

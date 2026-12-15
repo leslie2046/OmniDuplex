@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 
-const submit=(page:Page)=>page.getByRole('button',{name:/^登\s*录$/})
+const submit=(page:Page)=>page.getByRole('button',{name:'登录',exact:true})
 const sso=(page:Page)=>page.getByRole('link',{name:'通过 SSO 登录'})
 async function anonymous(page:Page, enabled:boolean){
   await page.route('**/api/me',route=>route.fulfill({status:401}))
@@ -96,11 +96,17 @@ test('本地登录限频和请求失败不会遗留密码',async({page})=>{
   await submit(page).click()
   await expect(page.getByText('登录尝试过多，请至少一分钟后重试。')).toBeVisible()
   await expect(password).toHaveValue('')
+  await expect(submit(page)).toBeEnabled()
+  await expect(submit(page)).toHaveAttribute('aria-busy','false')
+  expect(count).toBe(1)
   await password.fill('fixture-password')
   await submit(page).click()
   await expect(page.getByText('本地登录服务不可用。')).toBeVisible()
   await expect(password).toHaveValue('')
+  await expect(submit(page)).toBeEnabled()
+  await expect(submit(page)).toHaveAttribute('aria-busy','false')
   await expect(sso(page)).toBeEnabled()
+  expect(count).toBe(2)
 })
 
 test('禁用与待审批账号不显示任何登录表单',async({page})=>{
