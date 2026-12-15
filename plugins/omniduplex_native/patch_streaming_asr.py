@@ -59,35 +59,64 @@ EDITS = [
     ),
 ]
 
-def edit(module, edits):
-    spec = importlib.util.find_spec(module)
+# AURA parity runs before this hook in Dockerfile.unified and inserts TTS
+# fields between the original two statements. Keep both exact source shapes
+# and insert before the whole block, so neither patch invalidates the other.
+SESSION_FILE = "engine/duplex/session/engine_session.py"
+SESSION_MODULE = "vllm_omni.engine.duplex.session.engine_session"
+SESSION_ACK = """        # Ack the actual verified runtime route, never the client config.
+        from omniduplex_native.api_asr_routes import ASR_ACK_FIELD, bound_route
+        asr_bound_route = bound_route(self.runtime_config)
+        if asr_bound_route is not None:
+            payload[ASR_ACK_FIELD] = asr_bound_route
+"""
+
+
+def session_ack_source(source):
+    from omniduplex_native.patch_aura_parity import EDITS as parity_edits
+
+    # Use the actual AURA patch contract, not a duplicated approximation.
+    original, with_tts = parity_edits[SESSION_FILE][0]
+    anchors = (original + "\n", with_tts + "\n")
+    matches = [anchor for anchor in anchors if source.count(anchor) == 1]
+    if len(matches) != 1 or sum(source.count(anchor) for anchor in anchors) != 1:
+        raise RuntimeError("Unsupported native streaming ASR session ACK hook: " + SESSION_MODULE)
+    anchor = matches[0]
+    if source.count(SESSION_ACK) == 1 and source.count(SESSION_ACK + anchor) == 1:
+        return source
+    if SESSION_ACK in source or "payload[ASR_ACK_FIELD]" in source:
+        raise RuntimeError("Unexpected existing native ASR session ACK hook: " + SESSION_MODULE)
+    return source.replace(anchor, SESSION_ACK + anchor, 1)
+
+
+def module_path(module):
+    # Locate the package without importing its GPU-heavy nested modules.
+    package, *relative = module.split(".")
+    spec = importlib.util.find_spec(package)
     if spec is None or not spec.origin:
-        raise RuntimeError("Cannot locate native model channel")
-    path = Path(spec.origin)
+        raise RuntimeError("Cannot locate native module: " + module)
+    return Path(spec.origin).parent.joinpath(*relative).with_suffix(".py")
+
+
+def edit(module, edits):
+    path = module_path(module)
     source = path.read_text()
     for before, after in edits:
         if after in source:
             continue
         if source.count(before) != 1:
-            raise RuntimeError("Unsupported native streaming ASR hook")
-        source = source.replace(before, after)
+            raise RuntimeError("Unsupported native streaming ASR hook: " + module + ": " + before.strip()[:100])
+        source = source.replace(before, after, 1)
     compile(source, str(path), "exec")
     path.write_text(source)
 
 
 def patch():
     edit("vllm_omni.engine.duplex.session.model_channel", EDITS)
-    edit("vllm_omni.engine.duplex.session.engine_session", [(
-        "        extra_body = self.config.extra_body\n        realtime_tools = _copy_list(extra_body.get(\"realtime_tools\"))\n",
-        """        # Ack the actual verified runtime route, never the client config.
-        from omniduplex_native.api_asr_routes import ASR_ACK_FIELD, bound_route
-        asr_bound_route = bound_route(self.runtime_config)
-        if asr_bound_route is not None:
-            payload[ASR_ACK_FIELD] = asr_bound_route
-        extra_body = self.config.extra_body
-        realtime_tools = _copy_list(extra_body.get("realtime_tools"))
-""",
-    )])
+    path = module_path(SESSION_MODULE)
+    source = session_ack_source(path.read_text())
+    compile(source, str(path), "exec")
+    path.write_text(source)
 
 
 if __name__ == "__main__":
