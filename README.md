@@ -583,3 +583,7 @@ API Stage 收到终态即关闭生成器，未收到终态的 EOF 转为明确�
 ### API Worker 独立并发配置（待验证）
 
 `OMNI_ASR_API_MAX_CONCURRENT` 与 `OMNI_LLM_API_MAX_CONCURRENT` 分别控制 CPU ASR、LLM Worker 的请求准入，默认均为 4，允许整数 1–128。参数由服务端启动配置提供，不允许客户端覆盖；无效值拒绝启动。修改后需要重建对应 Worker 容器以读取新环境变量，不必重启 GPU 模型 Stage。实际可支持的端到端并发还受 Head、Judge、TTS、上游限流与 Console 配额约束。新增 CPU 配置验证测试，实际部署和容量压测待验证。
+
+### API Worker 容量诊断（待验证）
+
+ASR 与 LLM Worker 在私有 Unix Socket 提供 `/status`，输出进程内准入上限、在途数、剩余名额、累计接收、容量拒绝、释放次数及饱和标志；不返回音频、提示词、转录、路由或凭据。`/health` 保持独立存活检查，即使满载也不将健康容器判为故障。容器内可执行 `python -m omniduplex_native.api_asr_worker --status` 或 `python -m omniduplex_native.api_worker --status`。计数随 Worker 重启清零，accepted 包含后续校验失败的已准入请求，released 不代表推理成功。新增 CPU 测试覆盖满载、恢复及隐私边界，实际部署和压测待验证。无 UI 或数据库迁移，需重建 Native 镜像。
