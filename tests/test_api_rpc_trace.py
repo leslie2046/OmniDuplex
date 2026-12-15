@@ -125,6 +125,26 @@ class RpcTraceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len([o async for o in stream()]), 1)
         self.assertEqual(self.head_exporter.get_finished_spans(), ())
 
+    def test_trace_flags_are_not_a_boolean(self):
+        prefix = "00-" + "a" * 32 + "-" + "b" * 16 + "-"
+        # Both legacy sampled/unsampled flags and the random-trace-id bit
+        # used by newer SDKs must preserve the remote parent.
+        tracing = WorkerTracing()
+        tracing.attach(self.worker.get_tracer("test"))
+        for flags, sampled in (("00", False), ("01", True),
+                               ("02", False), ("03", True)):
+            with self.subTest(flags=flags):
+                value = prefix + flags
+                self.assertEqual(valid_traceparent([value]), value)
+                span = tracing.start("asr", [value])
+                self.assertEqual(span.get_span_context().trace_id, int("a" * 32, 16))
+                self.assertEqual(span.is_recording(), sampled)
+                span.end()
+        for flags in ("", "0", "gg", "001", "0A"):
+            self.assertIsNone(valid_traceparent([prefix + flags]))
+        # Reserved bits are permitted by the wire format.
+        self.assertEqual(valid_traceparent([prefix + "80"]), prefix + "80")
+
     def test_parent_validation_and_sampling(self):
         valid = "00-" + "a" * 32 + "-" + "b" * 16 + "-00"
         self.assertEqual(valid_traceparent([valid]), valid)
