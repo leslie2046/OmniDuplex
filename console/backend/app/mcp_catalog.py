@@ -322,7 +322,7 @@ def mcp_router(cfg, database, current, admin):
             raise HTTPException(422, "mcp_connection_missing")
         if connection_changed or value.label != row.label:
             db.execute(delete(McpTool).where(McpTool.server_id == row.id))
-        row.name, row.label, row.enabled, row.owner_id = value.name, value.label, value.enabled, owner_id
+        row.name, row.label, row.enabled, row.owner_id = value.name, value.label, value.enabled, None
         row.version += 1
         record(db, actor, "mcp.update", row.id)
         return view(db, row)
