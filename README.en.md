@@ -354,3 +354,7 @@ Backend migration 0032 adds encrypted per-model API key overrides, provider-key 
 ### Provider model generation probes (pending validation)
 
 Migration 0033 persists text and structured function-call probe results through the existing Native API LLM Stage and official provider adapters. The API cascade must be paused and drained; no external tools are executed. Route/credential version changes mark prior observations stale. UI changes require prototype approval; real-provider deployment validation remains pending. See [implementation notes](docs/CONSOLE_IMPLEMENTATION.md).
+
+### Provider tool continuation and thinking evidence (pending validation)
+
+Migration 0034 adds a nullable model-owned thinking override. The `tool_loop` and `thinking` probes verify a bounded synthetic tool-result continuation and actual request-scoped reasoning evidence, respectively. No diagnostic reasoning content is stored. Deploy matching Native Head/API LLM Worker versions; real-provider acceptance and approved UI implementation remain pending. See [implementation notes](docs/CONSOLE_IMPLEMENTATION.md).

@@ -10,6 +10,8 @@ on:
       - 'plugins/omniduplex_native/request_trace.py'
       - 'plugins/omniduplex_native/patch_request_trace.py'
       - 'tests/test_request_trace.py'
+      - 'plugins/omniduplex_native/stage_timing.py'
+      - 'tests/test_stage_timing.py'
       - 'plugins/omniduplex_native/stage_readiness.py'
       - 'plugins/omniduplex_native/patch_stage_readiness.py'
       - 'tests/test_stage_readiness.py'
@@ -40,6 +42,9 @@ jobs:
         env:
           PYTHONPATH: plugins
           OMNI_OTEL_ENABLED: '0'
+      - run: python -m unittest discover -s tests -p test_stage_timing.py -v
+        env:
+          PYTHONPATH: plugins
       - run: python -m unittest discover -s tests -p test_stage_readiness.py -v
         env:
           PYTHONPATH: plugins

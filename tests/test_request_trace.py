@@ -29,6 +29,15 @@ class RequestTraceTests(TestCase):
                         {**result,"data_plane_request_id":"x"*257}):
                 self.assertIsNone(request_trace_snapshot(bad))
 
+    def test_only_typed_reasoning_evidence_is_copied(self):
+        for observed in (True, False):
+            result = {"data_plane_request_id": "req", "stage_metrics": {
+                "2": {"omni_api_reasoning_observed": observed, "reasoning_content": "private"},
+                "3": {"omni_api_reasoning_observed": 1}}}
+            trace = request_trace_snapshot(result)
+            self.assertEqual(trace["stages"], {"2": {"omni_api_reasoning_observed": observed}})
+            self.assertNotIn("private", repr(trace))
+
     def test_patch_preserves_aggregate_and_adds_request_snapshot(self):
         with TemporaryDirectory() as tmp:
             root=Path(tmp)

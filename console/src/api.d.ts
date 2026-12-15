@@ -1996,6 +1996,8 @@ export interface components {
             alias: string;
             /** Api Key */
             api_key?: string | null;
+            /** Enable Thinking */
+            enable_thinking?: boolean | null;
             /**
              * Enabled
              * @default true
@@ -2020,6 +2022,8 @@ export interface components {
             alias: string;
             /** Api Key */
             api_key?: string | null;
+            /** Enable Thinking */
+            enable_thinking?: boolean | null;
             /**
              * Enabled
              * @default true
@@ -2044,6 +2048,8 @@ export interface components {
             app_count?: number | null;
             /** Credential Source */
             credential_source?: ("model" | "provider" | "deployment" | "none") | null;
+            /** Enable Thinking */
+            enable_thinking?: boolean | null;
             /**
              * Enabled
              * @default true
@@ -2340,7 +2346,7 @@ export interface components {
              * Mode
              * @enum {string}
              */
-            mode: "text" | "function";
+            mode: "text" | "function" | "tool_loop" | "thinking";
         };
         /** ProviderProbeView */
         ProviderProbeView: {
@@ -2356,7 +2362,7 @@ export interface components {
              * Mode
              * @enum {string}
              */
-            mode: "text" | "function";
+            mode: "text" | "function" | "tool_loop" | "thinking";
             /** Model Id */
             model_id: string;
             /** Model Version */

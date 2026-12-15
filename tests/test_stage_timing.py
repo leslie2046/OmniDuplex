@@ -1,6 +1,7 @@
 import unittest
 from types import SimpleNamespace
-from omniduplex_native.stage_timing import StageTiming, llm_token_counts, talker_output_visible, talker_terminal_success
+from omniduplex_native.stage_timing import (StageTiming, llm_token_counts, llm_reasoning_observed,
+                                             talker_output_visible, talker_terminal_success)
 
 class StageTimingTest(unittest.TestCase):
     def test_first_output_and_prewarms(self):
@@ -49,6 +50,16 @@ class StageTimingTest(unittest.TestCase):
         inner=SimpleNamespace(prompt_token_ids=[4,5],outputs=[item])
         self.assertEqual(llm_token_counts(SimpleNamespace(request_output=inner)),(2,3))
         self.assertEqual(llm_token_counts(SimpleNamespace()),(None,None))
+
+    def test_reasoning_evidence_is_strict_and_request_local(self):
+        item = SimpleNamespace(api_reasoning_observed=True)
+        output = SimpleNamespace(request_output=SimpleNamespace(outputs=[item]))
+        self.assertIs(llm_reasoning_observed(output), True)
+        item.api_reasoning_observed = False
+        self.assertIs(llm_reasoning_observed(output), False)
+        item.api_reasoning_observed = 1
+        self.assertIsNone(llm_reasoning_observed(output))
+        self.assertIsNone(llm_reasoning_observed(SimpleNamespace()))
 
     def test_talker_uses_native_nonempty_and_true_terminal(self):
         pool=SimpleNamespace(has_non_empty_output=lambda out: bool(out.token_ids))

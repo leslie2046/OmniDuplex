@@ -535,3 +535,7 @@ Endpoint 与 Authorization 加密入 PostgreSQL，控制台直接注册、发现
 ### Provider 模型实际推理探测（待验证）
 
 迁移 0033 持久化文本/结构化 Function Calling 探测结果。通过已有 Native API LLM Stage 和官方协议适配器执行，须先暂停并排空 API 级联服务；不执行外部工具。版本或凭据变化后旧结果标记 stale。新增 UI 待原型审核，实际供应商联调尚未完成。见 [实施说明](docs/CONSOLE_IMPLEMENTATION.md)。
+
+### Provider 工具续轮与 Thinking（待验证）
+
+迁移 0034：模型级 Thinking 三态配置；新增 `tool_loop` 与 `thinking` 探测模式，验证工具结果续轮及真实供应商协议中的请求级 Thinking 布尔证据，不记录思考正文。需同步更新 Native Head/API LLM Worker，真实供应商联调待验证，UI 待原型审核。详见 [实施说明](docs/CONSOLE_IMPLEMENTATION.md)。

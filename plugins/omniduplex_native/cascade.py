@@ -22,7 +22,7 @@ from vllm_omni.engine.duplex.response_judge import JudgeSpec, _chat_prompt, _cha
 from omniduplex_native.judge_context import contextual_transcript
 from omniduplex_native.text import DEFAULT_PROMPT, clean_asr, output_text, render_prompt, speech_prefix
 from omniduplex_native.projection import CascadeDataPlane
-from omniduplex_native.stage_timing import (has_pcm, llm_token_counts,
+from omniduplex_native.stage_timing import (has_pcm, llm_token_counts, llm_reasoning_observed,
     talker_output_visible, talker_terminal_success)
 from omniduplex_native.sentence_stream import plan_sentence_forward
 from omniduplex_native.tool_parser import parser_name_for_model
@@ -137,6 +137,9 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
                 state.timing.observe_llm_tokens(stage_id, now, input_tokens=prompt_count,
                                                 output_tokens=output_count)
                 row = state.timing.stages.get(str(stage_id), {})
+                observed = llm_reasoning_observed(output) if finished else None
+                if observed is not None:
+                    row["omni_api_reasoning_observed"] = observed
                 if finished and not row.get("omni_llm_metrics_logged"):
                     row["omni_llm_metrics_logged"] = True
                     logger.info("LLM performance request=%s input_tokens=%s output_tokens=%s decode_ms=%s TPS=%s TPOT_ms=%s",

@@ -173,6 +173,16 @@ def llm_token_counts(output):
             len(tokens) if tokens is not None else None)
 
 
+def llm_reasoning_observed(output):
+    """A provider adapter's typed terminal observation, never raw thinking."""
+    inner = getattr(output, "request_output", None)
+    request = inner if inner is not None else output
+    completions = getattr(request, "outputs", None)
+    item = completions[0] if completions else request
+    value = getattr(item, "api_reasoning_observed", None)
+    return value if type(value) is bool else None
+
+
 def talker_output_visible(pool, output):
     """Use the upstream StagePool predicate even when codec payloads travel directly.
 

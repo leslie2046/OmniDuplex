@@ -93,6 +93,7 @@ def test_api_cascade_model_binding_routes_and_revocation(setup, monkeypatch, sha
             engine.dispose()
         models = providers+"/pv_legacy_vllm/models"
         assert admin.post(models, json={"model_id":"first","kind":"llm","api_key":"fixture-override"}).status_code == 409
+        assert admin.post(models, json={"model_id":"first","kind":"llm","enable_thinking":True}).status_code == 422
         a = admin.post(models,json={"model_id":"first","alias":"First","kind":"llm"}).json()
         b = admin.post(models,json={"model_id":"second","alias":"Second","kind":"llm"}).json()
         missing = admin.post(models,json={"model_id":"missing","kind":"llm"}).json()

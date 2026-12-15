@@ -33,7 +33,7 @@ def managed_config(p, m, key=""):
     if not configured(p, m):
         return None
     return {"provider": p.preset_id, "base_url": p.base_url, "api_key": key,
-            "model": m.model_id, "enable_thinking": None}
+            "model": m.model_id, "enable_thinking": m.enable_thinking}
 
 
 def managed_binding(cfg, m, p):
@@ -43,7 +43,7 @@ def managed_binding(cfg, m, p):
     # is included in the HMAC snapshot; plaintext is only decrypted by resolver.
     snapshot = json.dumps([cfg.oidc_issuer, p.id, p.version, m.id, m.version,
                            p.preset_id, p.base_url, p.credential_ciphertext,
-                           m.model_id, m.credential_ciphertext, cfg.cascade_api_dynamic_upstream],
+                           m.model_id, m.credential_ciphertext, m.enable_thinking, cfg.cascade_api_dynamic_upstream],
                           ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode()
     key = cfg.cascade_api_route_secret.get_secret_value().encode()
     identity = "odm_" + hmac.new(key, b"omniduplex-managed-route-v1\0" + snapshot,

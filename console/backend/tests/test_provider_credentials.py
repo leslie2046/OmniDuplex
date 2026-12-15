@@ -258,3 +258,61 @@ def test_model_credentials_override_inheritance_references_and_key_loss(setup):
         assert all(secret not in public for secret in (SECRET, override, ROTATED))
     finally:
         engine.dispose()
+
+
+def test_thinking_policy_is_model_owned_and_version_pinned(setup):
+    from pydantic import SecretStr
+
+    setup.cascade_api_dynamic_upstream = "ws://api-head:8090/v1/realtime"
+    setup.cascade_api_route_secret = SecretStr("fixture-route-signing-key-at-least-32-bytes")
+    setup.api_llm_resolve_token = SecretStr("fixture_private_resolver_token_32bytes")
+    admin = signin(setup, "owner")
+    member = signin(setup, "member")
+    assert change(admin, profile(member), "approve").is_success
+    p = admin.post(ROOT, json={"name": "DeepSeek", "base_url": "https://api.deepseek.com",
+                              "api_key": SECRET}).json()
+    models = ROOT + "/" + p["id"] + "/models"
+    spec = {"model_id": "thinking-model", "kind": "llm", "alias": "Thinking", "enabled": True}
+    assert admin.post(models, json={**spec, "kind": "asr", "enable_thinking": True}).status_code == 422
+    assert admin.post(models, json={**spec, "enable_thinking": "true"}).status_code == 422
+    response = admin.post(models, json=spec)
+    assert response.status_code == 201, response.text
+    m = response.json()
+    assert m["enable_thinking"] is None
+    path = models + "/" + m["id"]
+    engine = create_engine(setup.database_url.get_secret_value())
+
+    def descriptor():
+        with Session(engine) as db:
+            b = next(available(db, setup, m["id"]))
+            return {"route": b.worker_route, "connection_ref": b.connection_ref, "model_id": b.model_id}
+
+    def resolve(d):
+        with Session(engine) as db:
+            return managed_route_config(db, setup, d)
+
+    try:
+        old = descriptor()
+        assert resolve(old)["enable_thinking"] is None
+        assert member.patch(path, json={**spec, "version": m["version"], "enable_thinking": True}).status_code == 403
+        response = admin.patch(path, json={**spec, "version": m["version"], "enable_thinking": True})
+        assert response.is_success and response.json()["enable_thinking"] is True
+        m = response.json()
+        assert resolve(old) is None
+        assert resolve(descriptor())["enable_thinking"] is True
+        assert admin.patch(path, json={**spec, "version": m["version"], "kind": "asr"}).status_code == 422
+        # Existing frontend clients omit this field, so their edits must preserve it.
+        response = admin.patch(path, json={**spec, "version": m["version"]})
+        assert response.is_success and response.json()["enable_thinking"] is True
+        m = response.json()
+        assert resolve(descriptor())["enable_thinking"] is True
+        response = admin.patch(path, json={**spec, "version": m["version"], "enable_thinking": False})
+        assert response.is_success and response.json()["enable_thinking"] is False
+        m = response.json()
+        assert resolve(descriptor())["enable_thinking"] is False
+        response = admin.patch(path, json={**spec, "version": m["version"], "enable_thinking": None})
+        assert response.is_success and response.json()["enable_thinking"] is None
+        assert resolve(descriptor())["enable_thinking"] is None
+        assert "enable_thinking" not in member.get("/api/me/apps/available-api-models").json()[0]
+    finally:
+        engine.dispose()

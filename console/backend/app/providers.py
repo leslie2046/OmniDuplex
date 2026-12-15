@@ -66,6 +66,8 @@ class ModelMetadata(BaseModel):
 class ModelInput(ModelMetadata):
     # Omitted/null preserves the override; empty string returns to inheritance.
     api_key: SecretStr | None = None
+    # Omitted preserves an existing override, null returns to adapter default.
+    enable_thinking: bool | None = Field(default=None, strict=True)
 
     @field_validator("api_key")
     @classmethod
@@ -82,6 +84,7 @@ class ModelView(ModelMetadata):
     version: int = Field(ge=1)
     app_count: int | None = None
     credential_source: Literal["model", "provider", "deployment", "none"] | None = None
+    enable_thinking: bool | None = None
 
 
 class ProviderView(BaseModel):
@@ -139,7 +142,7 @@ def provider_router(cfg, database, admin):
                   "provider" if p.credential_ciphertext else "none")
         return ModelView(id=m.id, model_id=m.model_id, alias=m.alias, kind=m.kind,
                          enabled=m.enabled, version=m.version, app_count=counts.get(m.id, 0),
-                         credential_source=source)
+                         credential_source=source, enable_thinking=m.enable_thinking)
 
     def view(db, p):
         rows = db.scalars(select(ProviderModel).where(ProviderModel.provider_id == p.id)
@@ -216,8 +219,17 @@ def provider_router(cfg, database, admin):
 
     def model_values(value):
         data = value.model_dump(exclude={"version", "api_key"})
+        if "enable_thinking" not in value.model_fields_set:
+            data.pop("enable_thinking", None)
         data["alias"] = data["alias"] or data["model_id"]
         return data
+
+    def validate_thinking(p, value, model=None):
+        effective = (value.enable_thinking if "enable_thinking" in value.model_fields_set
+                     else model.enable_thinking if model is not None else None)
+        if effective is not None and (value.kind != "llm" or p.connection_ref is not None
+                                      or p.preset_id not in PRESETS):
+            raise HTTPException(422, "thinking_requires_managed_llm")
 
     @api.get("")
     def catalog(actor: User = Depends(admin), db: Session = Depends(database)) -> Catalog:
@@ -284,6 +296,7 @@ def provider_router(cfg, database, admin):
         if db.scalar(select(func.count()).select_from(ProviderModel).where(
                 ProviderModel.provider_id == p.id)) >= 500:
             raise HTTPException(409, "provider_model_limit")
+        validate_thinking(p, value)
         m = ProviderModel(id="pm_" + uuid4().hex, provider_id=p.id, **model_values(value))
         save_model_key(db, p, m, value)
         db.add(m)
@@ -299,6 +312,7 @@ def provider_router(cfg, database, admin):
         check_version(m, value.version)
         if provider_probe_running(db, cfg, model_id=m.id):
             raise HTTPException(409, "probe_in_progress")
+        validate_thinking(p, value, m)
         save_model_key(db, p, m, value)
         for k, v in model_values(value).items():
             setattr(m, k, v)

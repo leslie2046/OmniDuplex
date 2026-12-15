@@ -155,6 +155,7 @@ def test_model_probe_permissions_drain_idempotency_and_staleness(setup, monkeypa
         assert member.post(path, json=body).status_code == 403
         assert admin.post(path, json={**body, "confirm": False}).status_code == 422
         assert admin.post(path, json={**body, "prompt": "custom"}).status_code == 422
+        assert admin.post(path, json={**body, "mode": "thinking"}).json()["detail"] == "provider_thinking_not_enabled"
         assert admin.post(path, json=body).json()["detail"] == "maintenance_draining"
         assert admin.patch(MAINTENANCE, json={"paused": True, "version": 0, "confirm": True}).is_success
         # Even after pausing, wait for already-admitted production sessions.
@@ -180,12 +181,14 @@ def test_model_probe_permissions_drain_idempotency_and_staleness(setup, monkeypa
             assert len(list(db.scalars(select(Audit).where(
                 Audit.action.in_(("provider.model.probe.request", "provider.model.probe.observe")))))) == 2
         response = admin.patch(model_path, json={**model_spec, "version": model["version"],
-                                                "api_key": "fixture-rotated-model-key"})
+                                                "api_key": "fixture-rotated-model-key", "enable_thinking": True})
         assert response.is_success, response.text
         model = response.json()
         stale = admin.get(path).json()[0]
         assert stale["state"] == "stale" and stale["code"] == "route_changed"
         assert admin.post(path, json=body).json() == stale
+        for mode in ("function", "tool_loop"):
+            assert admin.post(path, json={"id": "4"*32, "mode": mode, "confirm": True}).json()["detail"] == "provider_thinking_tools_unsupported"
         # Expired workers cannot be reported as a successful capability probe.
         with Session(engine) as db, db.begin():
             row = db.scalar(select(ProviderModelProbe))
@@ -197,3 +200,95 @@ def test_model_probe_permissions_drain_idempotency_and_staleness(setup, monkeypa
         assert "fixture-rotated-model-key" not in admin.get("/api/admin/audit-events").text
     finally:
         engine.dispose()
+
+
+@pytest.mark.parametrize("mode,case,expected", [
+    ("tool_loop", "accepted", "ok"),
+    ("tool_loop", "item_ack", "ok"),
+    ("tool_loop", "rejected", "tool_result_rejected"),
+    ("tool_loop", "premature", "unexpected_continuation"),
+    ("tool_loop", "wrong_answer", "unexpected_continuation"),
+    ("tool_loop", "repeat_tool", "unexpected_tool"),
+    ("tool_loop", "wrong_response", "invalid_event"),
+    ("thinking", "observed", "ok"),
+    ("thinking", "not_observed", "reasoning_not_observed"),
+    ("thinking", "missing_observation", "reasoning_unavailable"),
+    ("thinking", "bad_answer", "unexpected_text"),
+    ("thinking", "nonboolean", "reasoning_unavailable"),
+])
+def test_model_probe_tool_continuation_and_thinking_evidence(mode, case, expected):
+    import re
+    from websockets.exceptions import ConnectionClosed
+
+    def upstream(ws):
+        def send(kind, **fields):
+            ws.send(json.dumps({"type": kind, **fields}))
+        session = json.loads(ws.recv())["session"]
+        assert session["modalities"] == ["text"]
+        assert bool(session["tools"]) == (mode == "tool_loop")
+        assert session["max_tokens"] == (1024 if mode == "thinking" else 256)
+        send("session.created")
+        text = json.loads(ws.recv())["item"]["content"][0]["text"]
+        assert json.loads(ws.recv())["type"] == "response.create"
+        send("response.created", response={"id": "first"})
+        if mode == "thinking":
+            a, b, c = map(int, re.findall(r"\d+", text))
+            answer = str(a*b-c) if case != "bad_answer" else "wrong"
+            send("response.output_text.delta", response_id="first", delta=answer)
+            response = {"id": "first", "status": "completed"}
+            if case != "missing_observation":
+                value = 1 if case == "nonboolean" else case != "not_observed"
+                response["metadata"] = {"vllm_omni": {"omniduplex_request_trace": {
+                    "request_ref": "a"*64, "stages": {"2": {"omni_api_reasoning_observed": value}}}}}
+            send("response.done", response=response)
+        else:
+            marker = text.split()[-1]
+            send("response.output_item.added", response_id="first",
+                 item={"type": "function_call", "call_id": "c1", "name": probes.TOOL})
+            send("response.function_call_arguments.done", response_id="first", call_id="c1",
+                 arguments=json.dumps({"marker": marker}))
+            send("response.done", response={"id": "first", "status": "completed"})
+            tool_event = json.loads(ws.recv())
+            assert tool_event["type"] == "conversation.item.create"
+            assert tool_event["item"]["type"] == "function_call_output" and tool_event["item"]["call_id"] == "c1"
+            output = json.loads(tool_event["item"]["output"])["result"]
+            assert output.startswith("RESULT-") and output not in text
+            if case == "rejected":
+                send("duplex.function_call.settled", event={"call_id": "c1", "state": "cancelled"})
+            elif case == "premature":
+                send("response.created", response={"id": "second"})
+            else:
+                # An unrelated tool acknowledgement cannot start a continuation.
+                send("duplex.function_call.settled", event={"call_id": "foreign", "state": "accepted"})
+                if case == "item_ack":
+                    send("conversation.item.created", item={"type": "function_call_output", "call_id": "c1"})
+                else:
+                    send("duplex.function_call.settled", event={"call_id": "c1", "state": "accepted"})
+                assert json.loads(ws.recv())["type"] == "response.create"
+                send("response.created", response={"id": "second"})
+                if case == "repeat_tool":
+                    send("response.output_item.added", response_id="second",
+                         item={"type": "function_call", "call_id": "c2", "name": probes.TOOL})
+                else:
+                    send("response.output_text.delta",
+                         response_id="first" if case == "wrong_response" else "second",
+                         delta=output if case != "wrong_answer" else marker)
+                    if case != "wrong_response":
+                        send("response.done", response={"id": "second", "status": "completed"})
+        with pytest.raises(ConnectionClosed):
+            ws.recv(timeout=3)
+
+    with serve(upstream, "127.0.0.1", 0) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        binding = Binding("pm_test", "pv_test", 1, 2, "test-model", "Test", "Qwen",
+            f"ws://127.0.0.1:{server.socket.getsockname()[1]}/v1/realtime", "model:pm_test", "odm_" + "a"*60)
+        thread.start()
+        try:
+            result = asyncio.run(probes.generate(binding, SIGNING, mode))
+            assert result.code == expected
+            if expected == "ok":
+                assert result.first_output_ms is not None and result.total_ms >= result.first_output_ms
+            assert "RESULT-" not in repr(result)
+        finally:
+            server.shutdown()
+            thread.join(3)

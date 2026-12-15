@@ -276,3 +276,13 @@ text 模式验证实际文本生成是否返回随机标识；function 模式验
 为避免管理探测抢占生产会话，发起前须显式暂停 cascade-api 接入（现有维护接口），等待该服务的 Gateway 活跃租约归零；部署者还需阻止绕过 Gateway 的直连流量。与 Native 探测、Stage 操作、滚动任务共用数据库排他保护，探测期间禁止恢复接入、相关模型/供应商配置变更或删除。请求限时 30 秒，同身份域 30 秒冷却，进程中断保留限时保护并显示 unknown。最新相同请求 ID 不重复发起；路由/密钥/版本变化后旧结果显示 stale。探测完成不自动恢复接入，也不自动改变模型可用状态。
 
 本次只实现后端、迁移、HTTP 契约及模拟 Native WebSocket/数据库回归测试。未修改任何 UI，后续先提供设计稿并取得明确批准。待 CI、部署迁移及真实供应商/Native Stage 联调；模拟测试不能代替实机生成验收。
+
+## Provider 工具续轮与 Thinking 探测（待验证，迁移 0034）
+
+模型目录新增可空布尔 enable_thinking，管理员通过现有模型创建/编辑 API 设置；省略保留原值，显式 null 恢复官方适配器默认行为，true/false 请求启用/禁用。字段仅适用于托管 LLM，不允许 ASR 或旧固定连接槽设置。运行时使用原有 API LLM Stage 官方协议字段转换，路由签名绑定模型版本及开关，客户端应用 API Key 不持有上游配置。模型开关变化使旧路由及测试结果失效。DeepSeek 的 thinking + tools 仍受现有历史重放约束，不支持时明确拒绝，不暗中关闭 Thinking；其他模型是否实际支持需探测。
+
+原有 text 和 function 模式保留。新增 tool_loop：验证一个预置 Function Call 及参数，返回本地生成的不可预知随机结果，仅在相同 call_id 的工具结果被 Native 确认后发起第二轮，验证模型消费结果并输出正确标识。限制为一个工具、一轮续调，不执行外部工具/MCP，不写入参数或正文。保留原有维护排空、请求确认、超时、冷却、幂等和版本绑定规则。
+
+新增 thinking 模式：必须先在模型目录明确启用 Thinking。使用合成算术问题，检查最终答案及当前请求的实际 Provider 协议证据。现有 OpenAI-compatible SSE 的非空 reasoning_content 或 MiniMax 的 thinking/redacted_thinking block 被转换为终态布尔 reasoning_observed，通过 API Worker、Native API Stage、请求级 trace metadata 传递，诊断不暴露思考正文或原始供应商响应；现有工具续轮所需的内部协议上下文不改变。只有答案正确且收到该请求的 true 证据才标记通过；false 为本次未观测，缺少证据为 unknown（含尚未升级的 Native）。这不是对所有模型或任务的永久能力承诺，也不验证隐藏推理过程本身。模型探测结果仍只持久化状态、版本及耗时。
+
+此次需要 Console 迁移 0034，并使用一致版本的 Native Head 和 API LLM Worker 以识别新增的终态证据字段；建议在维护窗口更新，不混用新旧内部 Worker 协议。无任何 UI 页面、布局、交互或视觉基线修改；后续 UI 须先提交原型并获批准。CPU 协议、请求 trace、版本隔离和模拟 Realtime 续轮测试已编写，真实 Provider / Native 环境端到端验收仍待完成。

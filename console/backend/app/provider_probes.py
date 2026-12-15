@@ -31,7 +31,7 @@ from .rolling_guard import require_no_rolling
 from .service_maintenance import lease_count, paused, unresolved_operations
 
 ROOT = "/api/admin/providers/{provider_id}/models/{model_id}/probes"
-Mode = Literal["text", "function"]
+Mode = Literal["text", "function", "tool_loop", "thinking"]
 TOOL = "od_probe_echo"
 
 
@@ -90,14 +90,37 @@ def view(row, stamp, binding):
         first_output_ms=row.first_output_ms, total_ms=row.total_ms)
 
 
+def reasoning_observation(event):
+    """Use only typed, request-local native observation; never inspect model text."""
+    response = event.get("response")
+    response = response if isinstance(response, dict) else {}
+    for container in (response.get("metadata"), event.get("metadata"), event):
+        if not isinstance(container, dict):
+            continue
+        omni = container.get("vllm_omni")
+        trace = omni.get("omniduplex_request_trace") if isinstance(omni, dict) else None
+        stages = trace.get("stages") if isinstance(trace, dict) else None
+        if not isinstance(stages, dict):
+            continue
+        values = [row["omni_api_reasoning_observed"] for row in stages.values()
+                  if isinstance(row, dict) and type(row.get("omni_api_reasoning_observed")) is bool]
+        if len(values) == 1:
+            return values[0]
+    return None
+
+
 async def generate(binding, signing_key, mode):
     marker = "OD" + secrets.token_hex(3).upper()
     start = first_output = None
     text = ""
     calls = {}
     response_id = None
+    prior_response = None
+    phase = "first"
+    tool_result = None
+    use_tool = mode in ("function", "tool_loop")
     model = NATIVE_MODELS["cascade-api"]
-    tool = {"type": "function", "name": TOOL, "description": "Return the supplied marker.",
+    tool = {"type": "function", "name": TOOL, "description": "Retrieve the result for the supplied marker.",
             "parameters": {"type": "object", "properties": {"marker": {"type": "string"}},
                            "required": ["marker"], "additionalProperties": False}}
 
@@ -121,11 +144,14 @@ async def generate(binding, signing_key, mode):
             query = urlencode(dict(model=model, duplex=1, autostart=0))
             async with ProbeSocket(binding.upstream + "?" + query, proxy=None, open_timeout=5,
                                    close_timeout=1, max_size=262144, max_queue=8) as ws:
-                instructions = ("Call od_probe_echo exactly once with the identifier as marker; do not answer in text."
-                                if mode == "function" else "Return only the exact identifier the user requests. No tools.")
+                instructions = ("Call od_probe_echo exactly once with the identifier as marker. "
+                                "When the tool returns a JSON object, answer with its result field only."
+                                if mode == "tool_loop" else
+                                "Call od_probe_echo exactly once with the identifier as marker; do not answer in text."
+                                if mode == "function" else "Return only the requested answer. No tools.")
                 initial = {"type": "session.update", "event_id": secrets.token_hex(16),
                            "session": {"model": model, "modalities": ["text"], "instructions": instructions,
-                           "tools": [tool] if mode == "function" else [], "max_tokens": 256,
+                           "tools": [tool] if use_tool else [], "max_tokens": 1024 if mode == "thinking" else 256,
                            "input_audio_format": "pcm16", "output_audio_format": "pcm16",
                            "sample_rate_hz": 16000, "turn_detection": None,
                            "extra_body": {"auto_response": False}}}
@@ -141,8 +167,15 @@ async def generate(binding, signing_key, mode):
                     return result("handshake_missing")
 
                 start = time.monotonic()
-                prompt = ("Call od_probe_echo with marker " if mode == "function"
-                          else "Return this identifier exactly: ") + marker
+                if mode == "thinking":
+                    # A deterministic arithmetic question, not a request for reasoning text.
+                    a, b, c = (secrets.randbelow(40) + 11 for _ in range(3))
+                    prompt = f"Calculate ({a} * {b}) - {c}. Return only the integer."
+                    expected_text = str(a * b - c)
+                else:
+                    prompt = ("Call od_probe_echo with marker " if use_tool
+                              else "Return this identifier exactly: ") + marker
+                    expected_text = marker
                 await send(ws, "conversation.item.create", item={"id": "item_" + secrets.token_hex(16),
                     "type": "message", "role": "user", "content": [{"type": "input_text", "text": prompt}]})
                 await send(ws, "response.create")
@@ -156,8 +189,26 @@ async def generate(binding, signing_key, mode):
                         return result("native_error")
                     if kind == "response.listen":
                         return result("no_response")
+                    if phase == "awaiting_tool_ack":
+                        # Match the tool result acknowledgement before starting a second request.
+                        item = event.get("item")
+                        status = event.get("event")
+                        cid = next(iter(calls))
+                        accepted = (kind in ("conversation.item.created", "conversation.item.added", "conversation.item.done")
+                                    and isinstance(item, dict) and item.get("type") == "function_call_output"
+                                    and item.get("call_id") == cid)
+                        if kind == "duplex.function_call.settled" and isinstance(status, dict) and status.get("call_id") == cid:
+                            if status.get("state") in ("cancelled", "timed_out"):
+                                return result("tool_result_rejected")
+                            accepted = status.get("state") == "accepted"
+                        if accepted:
+                            phase, response_id, text = "second", None, ""
+                            await send(ws, "response.create")
+                        elif kind == "response.created":
+                            return result("unexpected_continuation")
+                        continue
                     if kind == "response.created":
-                        if response_id is not None or not isinstance(rid, str) or not rid:
+                        if response_id is not None or not isinstance(rid, str) or not rid or rid == prior_response:
                             return result("invalid_event")
                         response_id = rid
                     if rid is not None and response_id is not None and rid != response_id:
@@ -166,7 +217,9 @@ async def generate(binding, signing_key, mode):
                                 "response.output_audio_transcript.delta", "response.audio_transcript.delta"):
                         delta = event.get("delta")
                         if isinstance(delta, str) and delta:
-                            if mode == "text" and first_output is None:
+                            if phase == "second" and (response_id is None or rid != response_id):
+                                return result("invalid_event")
+                            if mode in ("text", "thinking") and first_output is None:
                                 first_output = elapsed()
                             text += delta
                             if len(text) > 4096:
@@ -177,7 +230,7 @@ async def generate(binding, signing_key, mode):
                         item = item if isinstance(item, dict) else {}
                         if kind.startswith("response.output_item") and item.get("type") != "function_call":
                             continue
-                        if mode != "function":
+                        if not use_tool or phase != "first":
                             return result("unexpected_tool")
                         if response_id is None or rid != response_id:
                             return result("invalid_event")
@@ -215,13 +268,36 @@ async def generate(binding, signing_key, mode):
                     elif kind == "response.done":
                         if response.get("status") != "completed":
                             return result("incomplete")
-                        if mode == "text":
-                            return result("ok" if text.strip() == marker and first_output is not None else "unexpected_text")
+                        if mode in ("text", "thinking"):
+                            if text.strip() != expected_text or first_output is None:
+                                return result("unexpected_text")
+                            if mode == "thinking":
+                                if response_id is None or rid != response_id:
+                                    return result("invalid_event")
+                                observed = reasoning_observation(event)
+                                if observed is None:
+                                    return result("reasoning_unavailable")
+                                if not observed:
+                                    return result("reasoning_not_observed")
+                            return result("ok")
+                        if phase == "second":
+                            if response_id is None or rid != response_id:
+                                return result("invalid_event")
+                            return result("ok" if text.strip() == tool_result else "unexpected_continuation")
                         if (response_id is None or rid != response_id or len(calls) != 1
                                 or not next(iter(calls.values()))["complete"]):
                             return result("missing_tool")
-                        # This is observed Function Calling, not an actual tool execution.
-                        return result("ok")
+                        if mode == "function":
+                            return result("ok")
+                        # Only this local synthetic result is returned. Its random
+                        # value is not in the first prompt or tool arguments.
+                        cid = next(iter(calls))
+                        tool_result = "RESULT-" + secrets.token_hex(8).upper()
+                        prior_response = response_id
+                        phase = "awaiting_tool_ack"
+                        await send(ws, "conversation.item.create", item={
+                            "type": "function_call_output", "call_id": cid,
+                            "output": json.dumps({"result": tool_result})})
                 return result("event_limit")
     except TimeoutError:
         return result("timeout")
@@ -258,7 +334,7 @@ def provider_probe_router(cfg, database, admin):
     async def run_model_probe(provider_id: str, model_id: str, value: ProviderProbeRequest,
                               actor: User = Depends(admin), db: Session = Depends(database)) -> ProviderProbeView:
         lock_access(db)
-        owned(db, actor, provider_id, model_id)
+        model, provider = owned(db, actor, provider_id, model_id)
         actor_id = actor.id
         issuer_ref = digest(actor.issuer)
         binding = model_binding(db, cfg, model_id)
@@ -272,6 +348,10 @@ def provider_probe_router(cfg, database, admin):
             return view(previous, stamp, binding)
         if binding is None:
             raise HTTPException(409, "provider_probe_unavailable")
+        if value.mode == "thinking" and model.enable_thinking is not True:
+            raise HTTPException(409, "provider_thinking_not_enabled")
+        if value.mode in ("function", "tool_loop") and provider.preset_id == "deepseek" and model.enable_thinking is True:
+            raise HTTPException(409, "provider_thinking_tools_unsupported")
         require_no_rolling(db, cfg)
         if not paused(db, cfg, "cascade-api") or lease_count(db, cfg, "cascade-api"):
             raise HTTPException(409, "maintenance_draining")
@@ -311,7 +391,8 @@ def provider_probe_router(cfg, database, admin):
             raise HTTPException(409, "provider_probe_unavailable")
         live = model_binding(db, cfg, model_id)
         if row.id == value.id and row.state == "running" and stamp < row.deadline:
-            row.state = "passed" if outcome.code == "ok" else "failed"
+            row.state = ("passed" if outcome.code == "ok" else
+                         "unknown" if outcome.code == "reasoning_unavailable" else "failed")
             row.code = outcome.code
             row.finished_at = stamp
             row.first_output_ms, row.total_ms = outcome.first_output_ms, outcome.total_ms
