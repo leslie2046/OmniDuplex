@@ -21,3 +21,92 @@
 }
 
 .stageLogPreview { max-height:50dvh;max-width:100%;min-width:0;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere }
+
+/* Approved inference detail: one compact overview, other tasks in separate tabs. */
+.inferenceDetail { display:grid;grid-template-columns:minmax(0,1fr);gap:var(--od-space-3);min-width:0 }
+.inferenceDetailHeading { align-items:flex-start }
+.inferenceDetailHeading h1 { margin:0 }
+.inferenceDetailHeading p { margin-top:var(--od-space-1) }
+.inferenceDetailHeading .state { font-size:var(--od-caption);border:1px solid var(--od-line);border-radius:var(--od-control-radius);padding:var(--od-space-1) var(--od-space-2) }
+.inferenceMetrics.panel { grid-template-columns:repeat(4,minmax(0,1fr));padding:var(--od-space-3) var(--od-space-4);gap:0 }
+.inferenceMetrics>div { display:grid;gap:var(--od-space-1);padding:0 var(--od-space-4);min-width:0 }
+.inferenceMetrics>div+div { border-inline-start:1px solid var(--od-line) }
+.inferenceMetrics strong { font-family:var(--od-metric);font-size:var(--od-display);font-weight:400;line-height:1.15;overflow-wrap:anywhere }
+.inferenceMetrics small { line-height:1.4;overflow-wrap:anywhere }
+.inferenceInstanceBar { gap:var(--od-space-2);min-width:0 }
+.inferenceInstanceBar .ant-select { min-width:calc(var(--od-control)*3.5);max-width:100% }
+.inferenceRuntimeGrid { display:grid;grid-template-columns:minmax(0,2.6fr) minmax(260px,1fr);align-items:start;gap:var(--od-space-4) }
+.inferenceRuntimeGrid>.panel { min-width:0;padding:var(--od-space-4);gap:var(--od-space-3) }
+.inferenceTopology { display:flex;gap:var(--od-space-1);min-width:0 }
+.inferenceNodeWrap { flex:1;display:flex;align-items:center;gap:var(--od-space-1);min-width:0 }
+.inferenceNodeWrap>svg { flex:none;color:var(--od-muted) }
+.inferenceNode { display:grid;gap:var(--od-space-1);text-align:start;padding:var(--od-space-2);min-height:var(--od-row);flex:1;min-width:0;border:1px solid var(--od-line);border-radius:var(--od-control-radius);background:var(--od-bg);color:var(--od-text);font:inherit;cursor:pointer;overflow-wrap:anywhere }
+.inferenceNode:hover:not(:disabled) { border-color:var(--od-link);background:var(--od-selected) }
+.inferenceNode:disabled { cursor:default;color:var(--od-muted) }
+.inferenceStageWide { min-width:0 }
+.inferenceStageWide .ant-table-thead>tr>th,.inferenceStageWide .ant-table-tbody>tr>td { padding:var(--od-space-2);white-space:nowrap;font-size:var(--od-caption) }
+.inferenceStageWide .ant-table-tbody>tr.ant-table-row { height:calc(var(--od-row) - var(--od-space-2)) }
+.inferenceRowActions { gap:0;flex-wrap:nowrap;justify-content:flex-end }
+.inferenceRowActions .ant-btn { padding-inline:var(--od-space-1) }
+.inferenceStageNarrow { display:none }
+.inferenceStageNarrow article,.inferenceReplica { border-block-end:1px solid var(--od-line);padding-block:var(--od-space-3);display:grid;gap:var(--od-space-2);min-width:0 }
+.inferenceStageNarrow article:last-child,.inferenceReplica:last-child { border-block-end:0 }
+.inferenceNote { display:block;line-height:1.55 }
+.inferenceHelp { max-width:min(320px,calc(100vw - 48px));white-space:normal }
+.inferenceGpuPanel h2 { display:flex;align-items:center;gap:var(--od-space-2);flex-wrap:wrap }
+.inferenceGpuPanel .ant-tag { margin:0 }
+.inferenceGpuCard { display:grid;gap:var(--od-space-2);min-width:0 }
+.inferenceGpuCard+.inferenceGpuCard { border-block-start:1px solid var(--od-line);padding-block-start:var(--od-space-3) }
+.inferenceGpuValue { font-family:var(--od-metric);font-size:var(--od-title);font-weight:400;line-height:1.2;overflow-wrap:anywhere }
+.inferenceGpuValue small { font:var(--od-caption) var(--od-font);color:var(--od-muted) }
+.inferenceMemoryBar { width:100%;height:var(--od-space-3);border-radius:var(--od-space-1);display:block;overflow:hidden }
+.inferenceMemoryBar .memoryFree { fill:var(--od-line) }
+.inferenceMemoryBar .memoryStage { fill:var(--od-success) }
+.inferenceMemoryBar .memoryUnknown { fill:var(--od-muted) }
+.inferenceMemoryBar .memoryOther { fill:var(--od-warning) }
+.inferenceGpuMini { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--od-space-2);border-block:1px solid var(--od-line);padding-block:var(--od-space-3) }
+.inferenceGpuMini>div { display:grid;gap:var(--od-space-1);min-width:0 }
+.inferenceGpuMini b { overflow-wrap:anywhere }
+.inferenceGpuLegend { display:grid;gap:var(--od-space-2) }
+.inferenceGpuLegend>div { display:flex;align-items:center;gap:var(--od-space-2);font-size:var(--od-caption);flex-wrap:wrap }
+.inferenceGpuLegend>div>span { margin-inline-start:auto;color:var(--od-muted);font-variant-numeric:tabular-nums }
+.inferenceGpuLegend i { width:var(--od-space-2);height:var(--od-space-2);border-radius:var(--od-focus);flex:none }
+.inferenceGpuLegend .memoryStage { background:var(--od-success) }
+.inferenceGpuLegend .memoryUnknown { background:var(--od-muted) }
+.inferenceGpuLegend .memoryOther { background:var(--od-warning) }
+.inferenceGpuFooter { border-block-start:1px solid var(--od-line);padding-block-start:var(--od-space-2) }
+.inferenceAlertStrip { display:flex;align-items:center;flex-wrap:wrap;gap:var(--od-space-2);padding:var(--od-space-2) var(--od-space-3);background:var(--od-hero);border:1px solid var(--od-line);border-radius:var(--od-control-radius);color:var(--od-warning) }
+.inferenceAlertStrip>div { display:flex;align-items:baseline;gap:var(--od-space-2);flex:1;flex-wrap:wrap;min-width:0 }
+.inferenceAlertStrip>.ant-btn { margin-inline-start:auto }
+.inferencePerformanceGrid { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:var(--od-space-4) }
+.inferencePerformanceColumn { display:grid;gap:var(--od-space-3);min-width:0 }
+.inferenceResponseMetrics { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--od-space-2) }
+.inferenceResponseMetrics>div { display:grid;gap:var(--od-space-1) }
+.inferenceResponseMetrics strong { font-family:var(--od-metric);font-size:var(--od-title);font-weight:400;overflow-wrap:anywhere }
+.inferenceHistoryPanel .perfSection { margin:0;border:0;padding:0;min-width:0 }
+.inferenceHistoryPanel .gpuHistoryGrid,.inferencePerformanceColumn .gpuHistoryGrid { grid-template-columns:minmax(0,1fr) }
+@media(max-width:1300px) {
+  .inferenceRuntimeGrid { grid-template-columns:minmax(0,1fr) }
+  .inferenceGpuPanel { align-self:start }
+}
+@media(max-width:1000px) {
+  .inferenceMetrics.panel { grid-template-columns:repeat(2,minmax(0,1fr));row-gap:var(--od-space-3) }
+  .inferenceMetrics>div:nth-child(3) { border-inline-start:0 }
+  .inferenceMetrics strong { font-size:var(--od-title) }
+  .inferencePerformanceGrid { grid-template-columns:minmax(0,1fr) }
+}
+@media(max-width:700px) {
+  .inferenceDetailHeading,.inferenceInstanceBar { align-items:flex-start }
+  .inferenceDetailHeading .tools { flex-wrap:wrap }
+  .inferenceMetrics.panel { padding:var(--od-space-3) }
+  .inferenceMetrics>div { padding:0 var(--od-space-2) }
+  .inferenceTopology { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--od-space-2) }
+  .inferenceNodeWrap>svg { display:none }
+  .inferenceNode { min-height:var(--od-hit) }
+  .inferenceStageWide { display:none }
+  .inferenceStageNarrow { display:block }
+  .inferenceStageNarrow .title { gap:var(--od-space-1) }
+  .inferenceStageNarrow .inferenceRowActions { justify-content:flex-start }
+  .inferenceResponseMetrics strong { font-size:var(--od-heading) }
+  .inferenceGpuPanel .title { align-items:flex-start }
+}
