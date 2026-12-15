@@ -5,6 +5,7 @@ on:
       - 'plugins/omniduplex_native/api_*.py'
       - 'plugins/omniduplex_native/cascade.py'
       - 'plugins/omniduplex_native/patch_streaming_asr.py'
+      - 'plugins/omniduplex_native/patch_aura_parity.py'
       - 'scripts/stages.sh'
       - 'scripts/build-all.sh'
       - 'scripts/unified.sh'
