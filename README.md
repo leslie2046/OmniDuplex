@@ -599,3 +599,9 @@ Head 侧区分私有 Worker 的容量耗尽（503）、请求过大（413）、�
 ### API Worker 请求结果与延迟指标（待验证）
 
 独立于容量准入统计，已准入的请求在结束时记录一次 `omniduplex.api_worker.requests`（Counter）和 `omniduplex.api_worker.request_duration`（Histogram，ms），LLM 有可见文本时额外记录 `omniduplex.api_worker.first_text`（Histogram，ms）。固定标签为 stage、outcome；结果分类 success、empty、failed、cancelled、timeout、invalid、too_large。容量拒绝继续使用 rejected 指标，不计入已准入请求分母。耗时从 Worker 准入开始，包含请求体、路由解析及上游调用，LLM 总耗时还包含本地流式响应释放；first_text 是首个可见文本 delta，并非模型首 token、Head TTFT 或 TTFA。工具调用正常终态属于 success，即使无可见文本；ASR 空转录独立分类。上游与路由解析超时使用专门异常类型，保留脱敏错误。默认沿用 OMNI_OTEL_ENABLED，不新增 UI、数据库迁移或公开协议字段。跨进程 Trace、供应商 HTTP 限流细分、真实 Collector 和并发压测仍待验证或开发。
+
+### API Worker 分阶段延迟与上游故障分类（待验证）
+
+在请求结果指标中补充固定 outcome：rate_limited（上游 HTTP 429）、network_error（HTTP 连接或读写网络故障）、protocol_error（畸形响应、协议错误或不完整生成）。OpenAI-compatible、MiniMax、ASR 共享分类口径；路由解析错误仍沿用原有分类。ASR 上游错误继续通过内部 502 传递，不把供应商响应正文暴露给 Head；不自动重试或回退。
+
+新增 Histogram `omniduplex.api_worker.phase_duration`（ms），固定标签 stage、outcome、phase。ASR 采集 request_parse、audio_encode、route_resolve、provider_total；LLM 采集 request_parse、route_resolve、provider_total，并在确有可见文本时补充 provider_first_text 与 provider_after_first_text。失败和取消时记录已进入阶段的实际持续时间；未进入阶段不产生样本。provider_total 包含本地流迭代与响应背压，不等于供应商 GPU 执行耗时，两个 first_text 指标也分别以 Worker 准入和 Provider 调用为起点。分阶段和总耗时属于不同统计口径，不直接将所有 Histogram 相加。新增确定性时钟、真实 SDK 内存采集、HTTP 模拟及 Worker 回归覆盖。CI 和真实 Collector/GPU 环境待验证，无 UI 或数据库迁移。
