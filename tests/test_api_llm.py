@@ -1,6 +1,9 @@
+import asyncio
+from contextlib import aclosing
 import json
 import unittest
 import httpx
+from unittest.mock import patch
 from omniduplex_native.api_llm import ApiLLMConfig, ApiLLMError, chat_messages, stream_chat
 
 
@@ -92,6 +95,57 @@ class ApiLLMTests(unittest.IsolatedAsyncioTestCase):
             resumed = chat_messages("system", spoken_history, [batch])
             answer = [o async for o in stream_chat(config, resumed, tools=tools, client=client)]
             self.assertEqual(answer[-1].text, "It is 12:34.")
+
+    async def test_stream_limits_and_malformed_events(self):
+        for body in (b"data: " + b"x" * 2048,
+                     (b"data: " + b"x" * 700 + b"\n") * 2 + b"\n",
+                     b"data: []\n\n", b"data: \xff\n\n"):
+            config = ApiLLMConfig("http://router/v1", "model")
+            async with httpx.AsyncClient(transport=httpx.MockTransport(
+                    lambda _: httpx.Response(200, content=body))) as client:
+                with patch("omniduplex_native.api_llm.MAX_SSE_EVENT_BYTES", 1024):
+                    with self.assertRaises(ApiLLMError):
+                        _ = [o async for o in stream_chat(config, [
+                            {"role": "user", "content": "hello"}], client=client)]
+
+    async def test_small_delta_immediate_and_stream_close_on_cancel(self):
+        released = asyncio.Event()
+        waiting = asyncio.Event()
+
+        class SlowStream(httpx.AsyncByteStream):
+            async def __aiter__(self):
+                event = {"choices": [{"delta": {"content": "first"}}]}
+                yield ("data: " + json.dumps(event) + "\n\n").encode()
+                waiting.set()
+                await asyncio.Event().wait()
+
+            async def aclose(self):
+                released.set()
+
+        config = ApiLLMConfig("http://router/v1", "model")
+        async with httpx.AsyncClient(transport=httpx.MockTransport(
+                lambda _: httpx.Response(200, stream=SlowStream()))) as client:
+            first_seen = asyncio.Event()
+
+            async def consume():
+                async with aclosing(stream_chat(config, [
+                        {"role": "user", "content": "hello"}], client=client)) as stream:
+                    first = await anext(stream)
+                    self.assertEqual(first.text, "first")
+                    self.assertIsNone(first.finish_reason)
+                    first_seen.set()
+                    await anext(stream)
+
+            task = asyncio.create_task(consume())
+            try:
+                await asyncio.wait_for(first_seen.wait(), 1)
+                await asyncio.wait_for(waiting.wait(), 1)
+            finally:
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+            self.assertTrue(released.is_set())
+            self.assertFalse(client.is_closed)
 
     def test_config(self):
         with self.assertRaises(ValueError):

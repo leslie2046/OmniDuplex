@@ -20,7 +20,7 @@ class ApiLLMError(RuntimeError):
 
 @dataclass(frozen=True)
 class ApiLLMConfig:
-    base_url: str
+    base_url: str = field(repr=False)
     model: str
     api_key: str = field(default="", repr=False)
     timeout: float = 60.0
@@ -92,16 +92,48 @@ class ApiLLMOutput:
     reasoning_observed: bool | None = None
 
 
+MAX_STREAM_BYTES = 8 * 1024 * 1024
+MAX_SSE_EVENT_BYTES = 1024 * 1024
+
+
+async def bounded_sse_lines(response):
+    """Bound decoded stream bytes before buffering a complete SSE line."""
+    pending = bytearray()
+    total = 0
+    # No fixed chunk size: HTTPX must not accumulate small token deltas.
+    async for chunk in response.aiter_bytes():
+        total += len(chunk)
+        if total > MAX_STREAM_BYTES:
+            raise ApiLLMError("Remote LLM stream exceeds size limit")
+        pending.extend(chunk)
+        while (end := pending.find(b"\n")) >= 0:
+            if end > MAX_SSE_EVENT_BYTES:
+                raise ApiLLMError("Remote LLM SSE line exceeds size limit")
+            line = bytes(pending[:end]).removesuffix(b"\r")
+            del pending[:end + 1]
+            yield line.decode("utf-8")
+        if len(pending) > MAX_SSE_EVENT_BYTES:
+            raise ApiLLMError("Remote LLM SSE line exceeds size limit")
+    if pending:
+        yield bytes(pending).removesuffix(b"\r").decode("utf-8")
+
+
 async def sse_data(lines):
     """Decode SSE event boundaries, including multi-line data and comments."""
     data = []
+    size = 0
     async for line in lines:
         if not line:
             if data:
                 yield "\n".join(data)
                 data.clear()
+                size = 0
         elif line.startswith("data:"):
-            data.append(line[5:].removeprefix(" "))
+            fragment = line[5:].removeprefix(" ")
+            size += len(fragment.encode("utf-8")) + 1
+            if size > MAX_SSE_EVENT_BYTES:
+                raise ApiLLMError("Remote LLM SSE event exceeds size limit")
+            data.append(fragment)
     if data:
         yield "\n".join(data)
 
@@ -146,7 +178,7 @@ async def stream_chat(config, messages, *, tools=(), sampling=None, client=None)
     if config.api_key:
         headers["Authorization"] = "Bearer " + config.api_key
     owned = client is None
-    client = client or httpx.AsyncClient(timeout=config.timeout, follow_redirects=False)
+    client = client or httpx.AsyncClient(timeout=config.timeout, follow_redirects=False, trust_env=False)
     text, calls, finish, usage = "", {}, None, {}
     reasoning = None
     try:
@@ -155,7 +187,7 @@ async def stream_chat(config, messages, *, tools=(), sampling=None, client=None)
                                      timeout=config.timeout) as response:
                 if response.status_code != 200:
                     raise await http_error(response)
-                async for data in sse_data(response.aiter_lines()):
+                async for data in sse_data(bounded_sse_lines(response)):
                     if data == "[DONE]":
                         break
                     event = json.loads(data)
@@ -215,7 +247,7 @@ async def stream_chat(config, messages, *, tools=(), sampling=None, client=None)
         yield ApiLLMOutput(text, tuple(calls[i] for i in sorted(calls)), finish,
                            count("prompt_tokens"), count("completion_tokens"), reasoning if calls else None,
                            reasoning_observed=bool(reasoning and reasoning.strip()))
-    except (httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError):
+    except (httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         raise ApiLLMError("Remote LLM transport or protocol failure") from None
     finally:
         if owned:

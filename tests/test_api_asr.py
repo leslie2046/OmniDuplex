@@ -128,7 +128,7 @@ class ASRTests(unittest.IsolatedAsyncioTestCase):
         async with httpx.AsyncClient(transport=transport,base_url="http://worker") as client:
             for bad in ({"route":ROUTE,"audio":AUDIO,"api_key":SECRET},
                         {"route":{**ROUTE,"route":"odm_"+"a"*60},"audio":AUDIO},
-                        {"route":ROUTE}):
+                        {"route":ROUTE}, {"route":ROUTE,"audio":"invalid!"}):
                 response = await client.post("/transcribe",json=bad)
                 self.assertEqual(response.status_code, 400)
                 self.assertNotIn(SECRET,response.text)
@@ -178,3 +178,25 @@ class ASRTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ClientDisconnect):
             await asyncio.wait_for(recognize_until_disconnect(request,resolver,ROUTE,b"wav",provider),2)
         self.assertTrue(cancelled.is_set())
+
+    async def test_cancelled_worker_request_releases_provider_task(self):
+        started, released = asyncio.Event(), asyncio.Event()
+
+        async def provider(config, wav):
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                released.set()
+
+        async def receive():
+            await asyncio.Event().wait()
+
+        resolver = SimpleNamespace(select=AsyncMock(return_value=object()))
+        request = SimpleNamespace(receive=receive)
+        task = asyncio.create_task(recognize_until_disconnect(request, resolver, ROUTE, b"wav", provider))
+        await asyncio.wait_for(started.wait(), 1)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertTrue(released.is_set())
