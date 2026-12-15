@@ -13,6 +13,7 @@ from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
 from starlette.requests import ClientDisconnect
 
+from omniduplex_native.api_capacity import DEFAULT_CAPACITY, capacity_from_env, validate_capacity
 from omniduplex_native.api_llm import ApiLLMError, ApiLLMOutput, stream_chat
 from omniduplex_native.api_routes import RouteCatalog, catalog_from_env
 from omniduplex_native.api_managed_routes import managed_route, resolver_from_env
@@ -20,7 +21,7 @@ from omniduplex_native.api_managed_routes import managed_route, resolver_from_en
 SOCKET_PATH = "/run/omniduplex-api/worker/stage.sock"
 INTERNAL_URL = "http://llm-api"
 MAX_REQUEST_BYTES = 8 * 1024 * 1024
-MAX_CONCURRENT = 4
+MAX_CONCURRENT = DEFAULT_CAPACITY
 logger = logging.getLogger("uvicorn.error")
 
 
@@ -30,8 +31,9 @@ class WorkerEndpoint:
     timeout: float
 
 
-def create_app(config, provider_stream=stream_chat, *, resolver=None):
-    capacity = asyncio.Semaphore(MAX_CONCURRENT)
+def create_app(config, provider_stream=stream_chat, *, resolver=None, max_concurrent=None):
+    capacity = asyncio.Semaphore(validate_capacity(
+        MAX_CONCURRENT if max_concurrent is None else max_concurrent))
     async def health(request):
         return Response(status_code=204)
 
@@ -170,7 +172,11 @@ def main():
         raise SystemExit("Invalid API LLM worker profile or credentials") from None
     directory = Path(SOCKET_PATH).parent
     directory.mkdir(mode=0o700, exist_ok=True)
-    uvicorn.run(create_app(config, resolver=resolver), uds=SOCKET_PATH, access_log=False, timeout_graceful_shutdown=5)
+    try:
+        max_concurrent = capacity_from_env("OMNI_LLM_API_MAX_CONCURRENT")
+    except ValueError:
+        raise SystemExit("Invalid OMNI_LLM_API_MAX_CONCURRENT") from None
+    uvicorn.run(create_app(config, resolver=resolver, max_concurrent=max_concurrent), uds=SOCKET_PATH, access_log=False, timeout_graceful_shutdown=5)
 
 
 if __name__ == "__main__":

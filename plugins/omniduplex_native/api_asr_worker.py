@@ -10,6 +10,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from starlette.requests import ClientDisconnect
 
+from omniduplex_native.api_capacity import DEFAULT_CAPACITY, capacity_from_env, validate_capacity
 from omniduplex_native.api_asr import (ApiASRError, MAX_AUDIO_B64, MAX_RESPONSE, TIMEOUT,
                                         pcm_to_wav, transcribe, transcript)
 from omniduplex_native.api_asr_routes import asr_descriptor, resolver_from_env
@@ -17,7 +18,7 @@ from omniduplex_native.api_asr_routes import asr_descriptor, resolver_from_env
 SOCKET_PATH = "/run/omniduplex-api/asr-worker/stage.sock"
 INTERNAL_URL = "http://asr-api"
 MAX_BODY = MAX_AUDIO_B64 + 4096
-MAX_CONCURRENT = 4
+MAX_CONCURRENT = DEFAULT_CAPACITY
 
 
 async def recognize_until_disconnect(request, resolver, route, wav, provider_transcribe):
@@ -42,8 +43,9 @@ async def recognize_until_disconnect(request, resolver, route, wav, provider_tra
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-def create_app(resolver, provider_transcribe=transcribe):
-    capacity = asyncio.Semaphore(MAX_CONCURRENT)
+def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None):
+    capacity = asyncio.Semaphore(validate_capacity(
+        MAX_CONCURRENT if max_concurrent is None else max_concurrent))
 
     async def health(request):
         return Response(status_code=204)
@@ -145,7 +147,11 @@ def main():
         raise SystemExit("Invalid API ASR worker resolver") from None
     import uvicorn
     Path(SOCKET_PATH).parent.mkdir(mode=0o700, exist_ok=True)
-    uvicorn.run(create_app(resolver), uds=SOCKET_PATH, access_log=False, timeout_graceful_shutdown=5)
+    try:
+        max_concurrent = capacity_from_env("OMNI_ASR_API_MAX_CONCURRENT")
+    except ValueError:
+        raise SystemExit("Invalid OMNI_ASR_API_MAX_CONCURRENT") from None
+    uvicorn.run(create_app(resolver, max_concurrent=max_concurrent), uds=SOCKET_PATH, access_log=False, timeout_graceful_shutdown=5)
 
 
 if __name__ == "__main__":
