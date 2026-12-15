@@ -1,6 +1,7 @@
 """Separate CPU ASR worker. Audio and transcripts are transient, not logged."""
 import argparse
 import asyncio
+from contextlib import nullcontext
 import json
 from pathlib import Path
 
@@ -23,10 +24,15 @@ MAX_BODY = MAX_AUDIO_B64 + 4096
 MAX_CONCURRENT = DEFAULT_CAPACITY
 
 
-async def recognize_until_disconnect(request, resolver, route, wav, provider_transcribe):
+async def recognize_until_disconnect(request, resolver, route, wav, provider_transcribe, *, observation=None):
+    def phase(name):
+        return observation.phase(name) if observation is not None else nullcontext()
+
     async def work():
-        config = await resolver.select(route)
-        return transcript(await provider_transcribe(config, wav))
+        with phase("route_resolve"):
+            config = await resolver.select(route)
+        with phase("provider_total"):
+            return transcript(await provider_transcribe(config, wav))
 
     async def disconnected():
         while True:
@@ -64,22 +70,25 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None)
         try:
             try:
                 async with asyncio.timeout(TIMEOUT + 4):
-                    raw = bytearray()
-                    async for chunk in request.stream():
-                        if len(raw) + len(chunk) > MAX_BODY:
-                            outcome = "too_large"
-                            return Response(status_code=413)
-                        raw.extend(chunk)
-                    body = json.loads(raw)
-                    if not isinstance(body, dict) or set(body) != {"route", "audio"}:
-                        raise ValueError
-                    route = asr_descriptor(body["route"])
+                    with observation.phase("request_parse"):
+                        raw = bytearray()
+                        async for chunk in request.stream():
+                            if len(raw) + len(chunk) > MAX_BODY:
+                                outcome = "too_large"
+                                return Response(status_code=413)
+                            raw.extend(chunk)
+                        body = json.loads(raw)
+                        if not isinstance(body, dict) or set(body) != {"route", "audio"}:
+                            raise ValueError
+                        route = asr_descriptor(body["route"])
                     try:
-                        wav = pcm_to_wav(body["audio"])
+                        with observation.phase("audio_encode"):
+                            wav = pcm_to_wav(body["audio"])
                     except ApiASRError:
                         outcome = "invalid"
                         return Response(status_code=400)
-                    text = await recognize_until_disconnect(request, resolver, route, wav, provider_transcribe)
+                    text = await recognize_until_disconnect(request, resolver, route, wav, provider_transcribe,
+                                                            observation=observation)
                     outcome = "success" if text else "empty"
                     return JSONResponse({"text": text}, headers={"Cache-Control": "no-store"})
             except ClientDisconnect:
@@ -91,7 +100,8 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None)
             except (TimeoutError, ApiASRTimeout):
                 outcome = "timeout"
                 return Response(status_code=504)
-            except ApiASRError:
+            except ApiASRError as exc:
+                outcome = getattr(exc, "outcome", "failed")
                 return Response(status_code=502)
         except asyncio.CancelledError:
             outcome = "cancelled"
