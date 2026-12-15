@@ -2,6 +2,7 @@
 import argparse
 from contextlib import aclosing
 from dataclasses import asdict, dataclass
+import asyncio
 import json
 import logging
 from pathlib import Path
@@ -10,6 +11,7 @@ import httpx
 from starlette.applications import Starlette
 from starlette.responses import Response, StreamingResponse
 from starlette.routing import Route
+from starlette.requests import ClientDisconnect
 
 from omniduplex_native.api_llm import ApiLLMError, ApiLLMOutput, stream_chat
 from omniduplex_native.api_routes import RouteCatalog, catalog_from_env
@@ -17,6 +19,8 @@ from omniduplex_native.api_managed_routes import managed_route, resolver_from_en
 
 SOCKET_PATH = "/run/omniduplex-api/worker/stage.sock"
 INTERNAL_URL = "http://llm-api"
+MAX_REQUEST_BYTES = 8 * 1024 * 1024
+MAX_CONCURRENT = 4
 logger = logging.getLogger("uvicorn.error")
 
 
@@ -27,14 +31,38 @@ class WorkerEndpoint:
 
 
 def create_app(config, provider_stream=stream_chat, *, resolver=None):
+    capacity = asyncio.Semaphore(MAX_CONCURRENT)
     async def health(request):
         return Response(status_code=204)
 
     async def generate(request):
-        data = await request.json()
-        messages = data["messages"]
-        tools = data["tools"]
-        sampling = data["sampling"]
+        if capacity.locked():
+            return Response(status_code=503)
+        await capacity.acquire()
+        try:
+            async with asyncio.timeout(5):
+                raw = bytearray()
+                async for chunk in request.stream():
+                    if len(raw) + len(chunk) > MAX_REQUEST_BYTES:
+                        capacity.release()
+                        return Response(status_code=413)
+                    raw.extend(chunk)
+                data = json.loads(raw)
+                if (not isinstance(data, dict) or set(data) - {"messages", "tools", "sampling", "route"}
+                        or not isinstance(data.get("messages"), list) or not data["messages"]
+                        or not all(isinstance(m, dict) and m.get("role") in
+                                   ("system", "user", "assistant", "tool") for m in data["messages"])
+                        or not isinstance(data.get("tools"), list) or len(data["tools"]) > 32
+                        or not all(isinstance(t, dict) for t in data["tools"])
+                        or (data.get("sampling") is not None and not isinstance(data["sampling"], dict))):
+                    raise ValueError
+                messages, tools, sampling = data["messages"], data["tools"], data.get("sampling")
+        except (ClientDisconnect, TimeoutError, ValueError, TypeError, KeyError, RecursionError):
+            capacity.release()
+            return Response(status_code=400)
+        except BaseException:
+            capacity.release()
+            raise
 
         async def events():
             previous_text = ""
@@ -56,12 +84,27 @@ def create_app(config, provider_stream=stream_chat, *, resolver=None):
                         event["text"] = output.text[len(previous_text):]
                         previous_text = output.text
                         yield json.dumps(event, ensure_ascii=False) + "\n"
+                        if output.finish_reason is not None:
+                            return
+                raise ApiLLMError("Remote LLM stream ended without completion")
             except ApiLLMError as exc:
                 logger.warning("Stage 2 provider request failed (tools=%d, last_role=%s): %s",
                                len(tools), messages[-1]["role"], exc)
                 yield json.dumps({"error": str(exc)}) + "\n"
+            except Exception:
+                yield json.dumps({"error": "Remote LLM request failed"}) + "\n"
 
-        return StreamingResponse(events(), media_type="application/x-ndjson")
+        class OwnedResponse(StreamingResponse):
+            async def __call__(self, scope, receive, send):
+                try:
+                    await super().__call__(scope, receive, send)
+                finally:
+                    try:
+                        await self.body_iterator.aclose()
+                    finally:
+                        capacity.release()
+
+        return OwnedResponse(events(), media_type="application/x-ndjson")
 
     return Starlette(routes=[Route("/health", health), Route("/generate", generate, methods=["POST"])])
 
@@ -75,7 +118,8 @@ async def stream_worker(endpoint, messages, *, tools=(), sampling=None, route=No
     timeout = httpx.Timeout(endpoint.timeout + 5, connect=3)
     try:
         async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=endpoint.socket_path),
-                                     base_url=INTERNAL_URL, timeout=timeout) as client:
+                                     base_url=INTERNAL_URL, timeout=timeout,
+                                     trust_env=False, follow_redirects=False) as client:
             async with client.stream("POST", "/generate", json=payload) as response:
                 response.raise_for_status()
                 async for line in response.aiter_lines():
