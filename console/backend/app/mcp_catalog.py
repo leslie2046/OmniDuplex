@@ -11,7 +11,7 @@ from uuid import uuid4
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -266,15 +266,15 @@ def mcp_router(cfg, database, current, admin):
         counts = dict(db.execute(select(AppMcpGrant.tool_id, func.count(AppMcpGrant.app_id))
             .join(McpTool, McpTool.id == AppMcpGrant.tool_id)
             .where(McpTool.server_id == row.id).group_by(AppMcpGrant.tool_id)).all())
-        return ServerView(id=row.id, name=row.name, label=row.label, owner_id=row.owner_id,
+        return ServerView(id=row.id, name=row.name, label=row.label, owner_id=None,
             enabled=row.enabled, version=row.version, configured=bool(row.connection_ciphertext),
             endpoint_host=row.endpoint_host, has_authorization=row.has_authorization,
             tools=[ToolView(id=t.id, name=t.name, enabled=t.enabled, app_count=counts.get(t.id, 0)) for t in tools], app_count=count)
 
-    def validate_owner(db, actor, owner_id):
-        if owner_id is not None and not db.scalar(select(User.id).where(
-                User.id == owner_id, User.issuer == actor.issuer, User.status == "active")):
-            raise HTTPException(422, "mcp_invalid_owner")
+    def require_global(value):
+        # Keep the optional wire field for old clients, but no private registrations.
+        if value.owner_id is not None:
+            raise HTTPException(422, "mcp_global_only")
 
     def load_connection(row):
         try:
@@ -291,9 +291,9 @@ def mcp_router(cfg, database, current, admin):
     def create(value: ServerInput, actor: User = Depends(admin), db: Session = Depends(database)) -> ServerView:
         lock_access(db)
         connection = validated_connection(value.endpoint, value.authorization or "")
-        validate_owner(db, actor, value.owner_id)
+        require_global(value)
         row = McpServer(id="mc_" + uuid4().hex, issuer=actor.issuer,
-            name=value.name, label=value.label, enabled=value.enabled, owner_id=value.owner_id)
+            name=value.name, label=value.label, enabled=value.enabled, None=None)
         save_connection(db, cfg, row, connection)
         db.add(row)
         record(db, actor, "mcp.create", row.id)
@@ -304,12 +304,7 @@ def mcp_router(cfg, database, current, admin):
         lock_access(db)
         row = server(db, actor, sid)
         check(row, value.version)
-        owner_id = value.owner_id if "owner_id" in value.model_fields_set else row.owner_id
-        if owner_id != row.owner_id:
-            validate_owner(db, actor, owner_id)
-            # Scope changes require explicit fresh authorization.
-            db.execute(delete(AppMcpGrant).where(AppMcpGrant.tool_id.in_(
-                select(McpTool.id).where(McpTool.server_id == row.id))))
+        require_global(value)
         connection_changed = False
         if value.endpoint is not None or value.authorization is not None:
             old = load_connection(row) if row.connection_ciphertext else None
@@ -487,8 +482,7 @@ def mcp_router(cfg, database, current, admin):
     def app_view(db, actor, row, lock_servers=False):
         granted = set(db.scalars(select(AppMcpGrant.tool_id).where(AppMcpGrant.app_id == row.id)))
         query = (select(McpTool, McpServer).join(McpServer, McpServer.id == McpTool.server_id)
-                 .where(McpServer.issuer == actor.issuer, McpTool.enabled,
-                        or_(McpServer.owner_id.is_(None), McpServer.owner_id == actor.id))
+                 .where(McpServer.issuer == actor.issuer, McpTool.enabled)
                  .order_by(McpServer.name, McpTool.name))
         if lock_servers:
             query = query.with_for_update(of=McpServer)
