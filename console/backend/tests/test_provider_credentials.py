@@ -60,6 +60,9 @@ def test_provider_catalog_database_credentials_and_rotation(setup, tmp_path):
     assert SECRET not in response.text and "api_key" not in response.json()
     row = response.json()
     assert row["has_api_key"] and row["configured"]
+    assert row["api_key_preview"] == "********" + SECRET[-4:]
+    assert admin.patch(ROOT + "/" + row["id"], json={**spec, "version": row["version"],
+        "api_key": row["api_key_preview"]}).status_code == 422
     path = ROOT + "/" + row["id"]
     assert admin.post(ROOT, json={**spec, "name": "deepseek"}).status_code == 409
     assert admin.delete(path, params={"version": row["version"]}).status_code == 409

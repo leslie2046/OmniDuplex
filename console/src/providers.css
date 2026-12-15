@@ -32,3 +32,7 @@
 .appForm .providerCheck {display:flex;align-items:center;gap:var(--od-space-2)}
 @media(max-width:1000px){.providerLayout {grid-template-columns:minmax(0,1fr)}.providerRail {grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--od-space-2)}.providerRail>.title{grid-column:1/-1}.providerRail .providerPick{min-height:var(--od-hit)}.providerRefTrigger,.providerBalanceRefresh{min-height:var(--od-hit);min-width:var(--od-hit)}}
 @media(max-width:700px){.providerActions{justify-content:flex-start}.providerToolbar .filters{width:100%}.providerSummary .title{align-items:flex-start}.providerCatalog .title{flex-wrap:wrap}.providerPickText small{font-size:var(--od-caption)}}
+
+.providerConnectionFacts {display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:var(--od-space-4);padding-top:var(--od-space-3);border-top:1px solid var(--od-line)}
+.providerConnectionFacts code {display:block;margin-top:var(--od-space-1);font-family:var(--od-mono);font-size:var(--od-caption);overflow-wrap:anywhere}
+@media(max-width:700px){.providerConnectionFacts{grid-template-columns:minmax(0,1fr)}}

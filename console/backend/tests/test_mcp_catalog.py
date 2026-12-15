@@ -13,6 +13,10 @@ def test_streamable_discovery(monkeypatch):
 
     def handler(request):
         assert request.url.host == "mcp.test"
+        if request.method == "GET":
+            assert request.url.path == "/favicon.ico" and not request.url.query
+            assert "authorization" not in request.headers
+            return httpx.Response(404)
         assert request.headers["authorization"] == "Bearer test-only"
         if request.method == "DELETE":
             assert request.headers["mcp-session-id"] == "session-test"
@@ -40,5 +44,5 @@ def test_streamable_discovery(monkeypatch):
 
     monkeypatch.setattr(mcp_catalog.httpx, "AsyncClient", client)
     connection = McpConnection(endpoint="https://mcp.test/mcp", authorization="Bearer test-only")
-    assert asyncio.run(mcp_catalog.discover_tools(connection, "test")) == ["lookup"]
+    assert asyncio.run(mcp_catalog.discover_tools(connection, "test")) == ({"lookup": (None, None)}, None)
     assert methods == ["initialize", "notifications/initialized", "tools/list"]

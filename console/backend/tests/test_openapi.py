@@ -80,6 +80,9 @@ def test_offline_http_contract(monkeypatch):
     assert "api_key" not in models["ProviderBalanceView"]["properties"]
     assert "mcp_tool_count" in models["AppView"]["properties"]
     assert "app_count" in models["ToolView"]["properties"]
+    assert {"description", "schema_json"} <= models["ToolView"]["properties"].keys()
+    assert {"icon_data", "discovered_at", "endpoint_preview", "authorization_preview"} <= models["ServerView"]["properties"].keys()
+    assert "api_key_preview" in models["ProviderView"]["properties"]
     assert "/api/admin/inference/runtime" in paths
     assert "api_asr_worker" in models["Snapshot"]["properties"]
     assert "asr-api" in models["RestartRequest"]["properties"]["service"]["enum"]

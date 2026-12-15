@@ -254,6 +254,8 @@ class McpServer(Base):
     connection_ciphertext: Mapped[str | None] = mapped_column(Text)
     endpoint_host: Mapped[str] = mapped_column(String(1024), default="", server_default="")
     has_authorization: Mapped[bool] = mapped_column(default=False, server_default="false")
+    icon_data: Mapped[str | None] = mapped_column(Text)
+    discovered_at: Mapped[datetime | None]
     owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     enabled: Mapped[bool] = mapped_column(default=True)
     version: Mapped[int] = mapped_column(default=1)
@@ -266,6 +268,8 @@ class McpTool(Base):
     server_id: Mapped[str] = mapped_column(ForeignKey("mcp_servers.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(64))
     enabled: Mapped[bool] = mapped_column(default=False)
+    description: Mapped[str | None] = mapped_column(Text)
+    schema_json: Mapped[str | None] = mapped_column(Text)
 
 
 class AppMcpGrant(Base):

@@ -19,6 +19,7 @@ from .access import lock_access
 from .provider_credentials import CredentialError, decrypt, encrypt, existing_credentials, model_identity
 from .provider_presets import PRESETS, configured, preset_id, valid_root
 from .probe_guard import provider_probe_running
+from .credential_preview import contains_mask, key_preview
 
 
 class ProviderInput(BaseModel):
@@ -35,7 +36,7 @@ class ProviderInput(BaseModel):
     def valid_key(cls, value):
         if value is not None:
             raw = value.get_secret_value()
-            if len(raw) > 8192 or (raw and not re.fullmatch(r"[!-~]+", raw)):
+            if len(raw) > 8192 or contains_mask(raw) or (raw and not re.fullmatch(r"[!-~]+", raw)):
                 raise ValueError("Invalid provider API key")
         return value
 
@@ -97,6 +98,7 @@ class ProviderView(BaseModel):
     version: int
     configured: bool
     has_api_key: bool = False
+    api_key_preview: str | None = None
     app_count: int | None = None
     models: list[ModelView]
 
@@ -174,9 +176,15 @@ def provider_router(cfg, database, admin):
         rows = db.scalars(select(ProviderModel).where(ProviderModel.provider_id == p.id)
                           .order_by(ProviderModel.alias, ProviderModel.id)).all()
         counts = app_counts(db, p)
+        preview = None
+        if p.credential_ciphertext:
+            try:
+                preview = key_preview(decrypt(cfg.provider_key_dir, p.issuer, p.id, p.credential_ciphertext))
+            except CredentialError:
+                preview = "********"
         return ProviderView(id=p.id, name=p.name, base_url=p.base_url, connection_ref=p.connection_ref,
                             enabled=p.enabled, version=p.version, configured=configured(p),
-                            has_api_key=bool(p.credential_ciphertext), app_count=db.scalar(select(func.count(func.distinct(app_references(db, p).c.app_id)))),
+                            has_api_key=bool(p.credential_ciphertext), api_key_preview=preview, app_count=db.scalar(select(func.count(func.distinct(app_references(db, p).c.app_id)))),
                             models=[model_view(db, p, m, counts) for m in rows])
 
     def owned(db, actor, provider_id):

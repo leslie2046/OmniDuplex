@@ -253,6 +253,7 @@ try {
   // Ant Design may insert a space between the two Chinese characters.
   const saveMcp=mcpDialog.getByRole('button',{name:/^保\s*存$/})
   await expect(saveMcp).toBeEnabled()
+  const discoveryResponse=admin.waitForResponse(response=>response.url().startsWith(origin+'/api/admin/mcp/')&&response.url().endsWith('/discover')&&response.request().method()==='POST')
   const [registeredMcp]=await Promise.all([
     admin.waitForResponse(response=>response.url()===origin+'/api/admin/mcp'&&response.request().method()==='POST'),
     saveMcp.click()
@@ -260,8 +261,13 @@ try {
   expect(registeredMcp.status()).toBe(201)
   await expect(mcpDialog).toHaveCount(0)
   await expect(admin.getByText('数据库 MCP 测试',{exact:true})).toBeVisible()
+  // Registration commits independently of the automatic discovery request.
+  await discoveryResponse
+  await expect(admin.getByRole('button',{name:'注册 MCP 服务'})).toBeEnabled()
   const dbMcp=(await (await admin.request.get(origin+'/api/admin/mcp')).json()).servers.find(s=>s.label==='dbtest')
   expect(dbMcp.endpoint_host).toBe('mcp.invalid')
+  expect(dbMcp.endpoint_preview).toBe('https://mcp.invalid/******?token=********')
+  expect(dbMcp.authorization_preview).toBe('Bearer ********')
   expect(JSON.stringify(dbMcp)).not.toContain('private-mcp-test')
   expect((await admin.request.delete(origin+'/api/admin/mcp/'+dbMcp.id+'?version='+dbMcp.version,{headers:providerHeaders})).status()).toBe(204)
   await check(admin)

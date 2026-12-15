@@ -2715,6 +2715,8 @@ export interface components {
         };
         /** ProviderView */
         ProviderView: {
+            /** Api Key Preview */
+            api_key_preview?: string | null;
             /** App Count */
             app_count?: number | null;
             /** Base Url */
@@ -3011,8 +3013,12 @@ export interface components {
         ServerView: {
             /** App Count */
             app_count: number;
+            /** Authorization Preview */
+            authorization_preview?: string | null;
             /** Configured */
             configured: boolean;
+            /** Discovered At */
+            discovered_at?: string | null;
             /**
              * Enabled
              * @default true
@@ -3020,8 +3026,12 @@ export interface components {
             enabled: boolean;
             /** Endpoint Host */
             endpoint_host: string;
+            /** Endpoint Preview */
+            endpoint_preview?: string | null;
             /** Has Authorization */
             has_authorization: boolean;
+            /** Icon Data */
+            icon_data?: string | null;
             /** Id */
             id: string;
             /** Label */
@@ -3250,12 +3260,16 @@ export interface components {
         ToolView: {
             /** App Count */
             app_count?: number | null;
+            /** Description */
+            description?: string | null;
             /** Enabled */
             enabled: boolean;
             /** Id */
             id: string;
             /** Name */
             name: string;
+            /** Schema Json */
+            schema_json?: string | null;
         };
         /** TracePage */
         TracePage: {

@@ -1,11 +1,12 @@
 """Encrypted MCP connections, scoped grants and administrator diagnostics."""
 import asyncio
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 import json
 import re
 import secrets
 from time import monotonic
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
@@ -19,6 +20,8 @@ from .config import McpConnection
 from .models import AppMcpGrant, Application, Audit, McpServer, McpTool, User
 from .provider_credentials import CredentialError, decrypt, encrypt, existing_credentials
 from .access import lock_access
+from .credential_preview import authorization_preview, contains_mask, endpoint_preview
+from .mcp_metadata import connection_redactor, discover_icon, tool_metadata
 
 NAME = re.compile(r"^[A-Za-z0-9_-]+$")
 
@@ -48,6 +51,8 @@ class ToolView(BaseModel):
     name: str
     enabled: bool
     app_count: int | None = None
+    description: str | None = None
+    schema_json: str | None = None
 
 
 class ServerView(ServerMetadata):
@@ -56,6 +61,10 @@ class ServerView(ServerMetadata):
     configured: bool
     endpoint_host: str
     has_authorization: bool
+    endpoint_preview: str | None = None
+    authorization_preview: str | None = None
+    icon_data: str | None = None
+    discovered_at: datetime | None = None
     tools: list[ToolView]
     app_count: int
 
@@ -109,6 +118,8 @@ class AppTools(BaseModel):
 
 def validated_connection(endpoint, authorization):
     try:
+        if contains_mask(endpoint) or contains_mask(authorization or ""):
+            raise ValueError("Masked preview is not a credential")
         return McpConnection(endpoint=endpoint, authorization=authorization)
     except ValueError:
         raise HTTPException(422, "mcp_invalid_connection") from None
@@ -196,6 +207,7 @@ async def mcp_session(connection):
                     raise ValueError("unsupported protocol")
                 headers["MCP-Protocol-Version"] = version
                 await rpc("notifications/initialized")
+                rpc.server_info = init.get("serverInfo", {})
                 yield rpc
             finally:
                 if "Mcp-Session-Id" in headers:
@@ -233,7 +245,13 @@ async def list_remote_tools(rpc, label):
 
 async def discover_tools(connection, label):
     async with mcp_session(connection) as rpc:
-        return sorted(await list_remote_tools(rpc, label))
+        remote = await list_remote_tools(rpc, label)
+        info = getattr(rpc, "server_info", {})
+    redact = connection_redactor(connection)
+    tools = {name: tool_metadata(item, redact) for name, item in remote.items() if redact(name) == name}
+    # Icon lookup is best-effort and must not invalidate a successful tool listing.
+    icon = await discover_icon(connection, info)
+    return tools, icon
 
 
 def mcp_router(cfg, database, current, admin):
@@ -266,10 +284,23 @@ def mcp_router(cfg, database, current, admin):
         counts = dict(db.execute(select(AppMcpGrant.tool_id, func.count(AppMcpGrant.app_id))
             .join(McpTool, McpTool.id == AppMcpGrant.tool_id)
             .where(McpTool.server_id == row.id).group_by(AppMcpGrant.tool_id)).all())
+        endpoint_mask, authorization_mask = None, None
+        if row.connection_ciphertext:
+            try:
+                connection = stored_connection(cfg, row)
+                endpoint_mask = endpoint_preview(connection.endpoint.get_secret_value())
+                authorization_mask = authorization_preview(connection.authorization.get_secret_value())
+            except CredentialError:
+                # Catalog remains usable even when the issuer key volume is unavailable.
+                endpoint_mask = (row.endpoint_host + "/******") if row.endpoint_host else None
+                authorization_mask = "********" if row.has_authorization else None
         return ServerView(id=row.id, name=row.name, label=row.label, owner_id=None,
             enabled=row.enabled, version=row.version, configured=bool(row.connection_ciphertext),
             endpoint_host=row.endpoint_host, has_authorization=row.has_authorization,
-            tools=[ToolView(id=t.id, name=t.name, enabled=t.enabled, app_count=counts.get(t.id, 0)) for t in tools], app_count=count)
+            endpoint_preview=endpoint_mask, authorization_preview=authorization_mask,
+            icon_data=row.icon_data, discovered_at=row.discovered_at,
+            tools=[ToolView(id=t.id, name=t.name, enabled=t.enabled, app_count=counts.get(t.id, 0),
+                description=t.description, schema_json=t.schema_json) for t in tools], app_count=count)
 
     def require_global(value):
         # Keep the optional wire field for old clients, but no private registrations.
@@ -322,6 +353,9 @@ def mcp_router(cfg, database, current, admin):
             raise HTTPException(422, "mcp_connection_missing")
         if connection_changed or value.label != row.label:
             db.execute(delete(McpTool).where(McpTool.server_id == row.id))
+            row.discovered_at = None
+        if connection_changed:
+            row.icon_data = None
         row.name, row.label, row.enabled, row.owner_id = value.name, value.label, value.enabled, None
         row.version += 1
         record(db, actor, "mcp.update", row.id)
@@ -343,18 +377,28 @@ def mcp_router(cfg, database, current, admin):
         version, label = row.version, row.label
         db.rollback()
         try:
-            names = asyncio.run(discover_tools(connection, label))
+            metadata, icon = asyncio.run(discover_tools(connection, label))
         except Exception:
             raise HTTPException(502, "mcp_discovery_failed") from None
+        live_actor = db.scalar(select(User).where(User.id == actor.id, User.issuer == actor.issuer,
+            User.status == 'active', User.role == 'admin'))
+        if live_actor is None:
+            raise HTTPException(403, 'admin_required')
         row = server(db, actor, sid)
         check(row, version)
         existing = {t.name: t for t in db.scalars(select(McpTool).where(McpTool.server_id == sid))}
         for name, tool in existing.items():
-            if name not in names:
+            if name not in metadata:
                 db.delete(tool)
-        for name in names:
-            if name not in existing:
-                db.add(McpTool(id="mt_" + uuid4().hex, server_id=sid, name=name, enabled=False))
+        for name, (description, schema_json) in metadata.items():
+            tool = existing.get(name)
+            if tool is None:
+                tool = McpTool(id="mt_" + uuid4().hex, server_id=sid, name=name, enabled=True)
+                db.add(tool)
+            tool.description, tool.schema_json = description, schema_json
+        row.discovered_at = datetime.now(timezone.utc)
+        if icon is not None:
+            row.icon_data = icon
         row.version += 1
         record(db, actor, "mcp.discover", sid)
         return view(db, row)
@@ -397,16 +441,7 @@ def mcp_router(cfg, database, current, admin):
                 raise HTTPException(422, "mcp_invalid_arguments") from None
         connection = load_connection(row)
         label, name, version = row.label, tool.name, row.version
-        endpoint = connection.endpoint.get_secret_value()
-        auth = connection.authorization.get_secret_value()
-        confidential = {endpoint, auth, auth.split(" ", 1)[-1] if auth else ""}
-        confidential.update(v for _, v in parse_qsl(urlsplit(endpoint).query, keep_blank_values=False))
-
-        def redact(text):
-            for secret in sorted(confidential - {""}, key=len, reverse=True):
-                text = text.replace(secret, "[redacted]")
-                text = text.replace(json.dumps(secret, ensure_ascii=True)[1:-1], "[redacted]")
-            return text
+        redact = connection_redactor(connection)
 
         def recheck():
             # Verify both role and route again after network IO.
