@@ -66,7 +66,8 @@ const apps=[
 ['售后回访','Phone','7312bc',1,0,['orders__tracking']],
 ['设备调试','Bot','538bc7',0,0,[]]
 ].map(([name,ic,id,mode,count,tools],i)=>({name,ic,id:'app_'+id,mode,count,tools,enabled:i!==5,model:i===4?2:0,keys:i===0?[key('生产环境','od_sk_a8f2'),key('开发测试','od_sk_b372')]:i<4?[key('默认密钥','od_sk_'+id.slice(0,4))]:[],prompt:i===0?'你是语音客服助手。请用简洁、自然的中文回答，优先解决用户当前的问题。':'',temp:'0.7',max:'512',voice:0,override:true}))
-const users=['周瑶','沈言','林舟','夏川','韩宁','陈琳','宋遥','徐青'].map((n,i)=>({name:n,email:['yao','yan','lin.zhou','chuan','ning','lin','song','qing'][i]+'@example.com',role:i===2?'管理员':'普通用户',state:i<2?0:i===5?2:1}))
+const users=['周瑶','沈言','林舟','夏川','韩宁','陈琳','宋遥','徐青'].map((n,i)=>({name:n,username:['zhouyao','shenyan','demo_admin','xiachuan','hanning','chenlin','songyao','xuqing'][i],email:['yao','yan','lin.zhou','chuan','ning','lin','song','qing'][i]+'@example.com',role:i===2?'管理员':'普通用户',state:i<2?0:i===5?2:1}))
+const demoUserLabel=name=>users.find(u=>u.name===name)?.username||name
 const userStates=['待审批','已启用','已禁用']
 const audit=[['14:25:12','林舟','更新工具授权','智能客服','成功'],['14:20:05','林舟','批准用户','夏川','成功'],['14:16:53','韩宁','创建应用','个人助理','成功'],['14:12:22','林舟','连接测试','推理网关 · 主站','成功'],['14:08:09','陈琳','访问控制台','已禁用账号','拒绝'],['13:56:42','林舟','轮换密钥','开发测试','成功'],['13:42:05','夏川','添加 MCP 服务','项目日历','成功'],['13:35:19','林舟','修改模型','售后回访','成功']]
 const sessions=Array.from({length:15},(_,i)=>{
@@ -154,7 +155,7 @@ const extraSessions=foreign.map((a,i)=>({a,id:'rt_73'+(2086-i*71),when:i?'14:19:
 const allConnections=()=>[...counts(),...extraSessions.filter(s=>s.status==='进行中')]
 function sessionTable(list,globalView=false){
  return paged(['会话 ID',globalView?'应用 / 所有人':'应用','接入方式','状态','时长','首音延迟','开始时间',''],list,s=>[
- `<code>${s.id}</code>`,e(s.a.name)+(globalView?'<br><small>'+e(s.a.owner||'林舟')+'</small>':''),
+ `<code>${s.id}</code>`,e(s.a.name)+(globalView?'<br><small>'+e(demoUserLabel(s.a.owner||'林舟'))+'</small>':''),
  globalView?(s.k?'SDK':'WebUI'):e(s.k?.name||'WebUI'),dot(s.status,s.status==='失败'?'bad':s.status==='进行中'?'':'off'),s.duration,s.status==='失败'?'—':s.lat+' ms',globalView||page==='usage'?s.date.slice(5)+' '+s.when:s.when,
  act('trace:'+s.row,'详情','ChevronRight','text')])
 }
@@ -288,7 +289,7 @@ function usage(){
  return [m,percent,percent+'%']
  })
  const charts=rows.length||total('turns')?trends+`<div class="grid two">${section('用量分布',meters(mix)+'<p>按推理模式统计会话占比。</p>')}${section('Token 明细',`<div class="tokens">${meters(distribution)}</div><p>输入与输出合计 ${formatted(tokens)} Token。</p>`)}</div>`:blank('所选应用和时间范围内暂无会话')
- const records=rows.filter(s=>matches([s.id,s.a.name,s.a.owner||'林舟',s.a.owner?'':s.k?.name,llm(s),s.when,s.date].join(' '),s.mode))
+ const records=rows.filter(s=>matches([s.id,s.a.name,demoUserLabel(s.a.owner||'林舟'),s.a.owner?'':s.k?.name,llm(s),s.when,s.date].join(' '),s.mode))
  return title('仪表盘',`<div class="row dashActions">${go('create','创建应用','Plus','')}${act('testApp','在线调试','Mic','primary')}</div>`)+`<div class="between dashFilter"><h2>会话与用量</h2>${usageControls(visible)}</div>`+cards+charts+section('会话记录',search('会话 ID、应用、模型或时间',['全部模式',...modes])+sessionTable(records,true))
 }
 
@@ -326,7 +327,7 @@ function instancePage(){
 
 function everyone(){return [...apps,...foreign]}
 function userPage(){
-return title('用户管理',tag(users.filter(u=>!u.state).length+' 人等待审批',true),+config.approval?'通过 OIDC 登录的新用户自动启用为普通用户。':'通过 OIDC 登录的新用户需要管理员批准。')+section('平台用户',search('搜索姓名或邮箱',['全部状态',...userStates],adminFilters())+paged(['用户','角色','账号状态','应用数','操作'],users.filter(u=>matches(u.name+u.email,u.state)&&(!roleFilter||u.role===roleLabels[roleFilter])).map(u=>{const i=users.indexOf(u);return [ident('UserRound',u.name,u.email,colors[i%5]),u.role,dot(userStates[u.state],['wait','','off'][u.state]),everyone().filter(a=>(a.owner||'林舟')===u.name).length,`<div class="row">${u.state===0?act('approve:'+i,'批准','Check','primary small'):''}${act('user:'+i,'管理','ChevronRight','text')}</div>`]})))+info('角色变更后需要重新登录。平台至少保留一位启用的管理员。')
+return title('用户管理',tag(users.filter(u=>!u.state).length+' 人等待审批',true),+config.approval?'通过 OIDC 登录的新用户自动启用为普通用户。':'通过 OIDC 登录的新用户需要管理员批准。')+section('平台用户',search('搜索用户名、姓名或邮箱',['全部状态',...userStates],adminFilters())+paged(['用户','角色','账号状态','应用数','操作'],users.filter(u=>matches(u.username+' '+u.name+' '+u.email,u.state)&&(!roleFilter||u.role===roleLabels[roleFilter])).map(u=>{const i=users.indexOf(u);return [ident('UserRound',u.username,u.email,colors[i%5]),u.role,dot(userStates[u.state],['wait','','off'][u.state]),everyone().filter(a=>(a.owner||'林舟')===u.name).length,`<div class="row">${u.state===0?act('approve:'+i,'批准','Check','primary small'):''}${act('user:'+i,'管理','ChevronRight','text')}</div>`]})))+info('角色变更后需要重新登录。平台至少保留一位启用的管理员。')
 }
 
 const roleLabels=['全部角色','管理员','普通用户']
@@ -362,11 +363,11 @@ function adminFilters(){
 }
 function auditPage(){
  const f=auditDates
- const rows=audit.filter(r=>(r.date||demoDate)>=f.start&&(r.date||demoDate)<=f.end&&matches(r.slice(1,4).join(' '),Number(r[4]==='拒绝')))
+ const rows=audit.filter(r=>(r.date||demoDate)>=f.start&&(r.date||demoDate)<=f.end&&matches(r.slice(1,4).join(' ')+' '+demoUserLabel(r[1])+' '+demoUserLabel(r[3]),Number(r[4]==='拒绝')))
  return title('审计日志','','记录账号、应用、接入凭证和平台配置变更。')+
  section('操作记录',search('操作者、操作或目标',['全部结果','成功','拒绝'],adminFilters())+
  paged(['时间','操作者','操作','目标','结果',''],rows.map(r=>[
- auditStamp(r),e(r[1]),e(r[2]),e(r[3]),dot(r[4],r[4]==='成功'?'':'bad'),act('audit:'+audit.indexOf(r),'详情','ChevronRight','text')
+ auditStamp(r),e(demoUserLabel(r[1])),e(r[2]),e(demoUserLabel(r[3])),dot(r[4],r[4]==='成功'?'':'bad'),act('audit:'+audit.indexOf(r),'详情','ChevronRight','text')
  ])),tag(f.start===f.end?f.start:`${f.start} 至 ${f.end}`))
 }
 function auditDetail(i){
@@ -374,7 +375,7 @@ function auditDetail(i){
  const [,name,event,target,result,note]=r
  const changes=r.change?kv([['变更前',e(r.change[0])],['变更后',e(r.change[1])]]):
    info(result==='拒绝'?'操作被拒绝，未变更数据。':'此记录没有可展示的字段差异。')
- return drawer('审计详情',kv([['时间',auditStamp(r)],['操作者',e(name)],['操作',e(event)],['对象',e(target)],['结果',result],['请求 ID','req_7a'+(5000+audit.length-i)],['说明',e(note||'—')]])+head('变更摘要')+changes+info('仅显示可公开的字段，密钥与凭据原文已隐藏。'))
+ return drawer('审计详情',kv([['时间',auditStamp(r)],['操作者',e(demoUserLabel(name))],['操作',e(event)],['对象',e(demoUserLabel(target))],['结果',result],['请求 ID','req_7a'+(5000+audit.length-i)],['说明',e(note||'—')]])+head('变更摘要')+changes+info('仅显示可公开的字段，密钥与凭据原文已隐藏。'))
 }
 
 const issues={
@@ -520,11 +521,11 @@ filter='';modeFilter=0;commit(s?'编辑 MCP 服务':'模拟发现 1 个工具',f
 }
 function userPanel(i){
 const u=users[i]
-modal('用户详情',ident('UserRound',u.name,u.email)+kv([['登录方式','OIDC'],['账号状态',userStates[u.state]]])+
+modal('用户详情',ident('UserRound',u.username,u.email)+kv([['用户名',u.username],['姓名',u.name],['登录方式','OIDC'],['账号状态',userStates[u.state]]])+
 (u.state===1?fieldSelect('role','平台角色',['普通用户','管理员'],Number(u.role==='管理员'))+info('角色变更后需重新登录。至少保留一位已启用的管理员。'):'')+
 act('userState:'+i,['批准账号','禁用账号','恢复账号'][u.state],'Power',u.state===1?'danger':''),
 u.state===1?f=>{if(i===2&&+f.role===0)return '本次预览不允许移除自己的管理权限'
-u.role=+f.role?'管理员':'普通用户';commit('更新用户',u.name)}:null,'保存修改',false,true)
+u.role=+f.role?'管理员':'普通用户';commit('更新用户',u.username)}:null,'保存修改',false,true)
 }
 function userState(i){
 const u=users[i]
@@ -534,9 +535,9 @@ const apply=()=>{
 u.state=u.state===1?2:1
 if(u.state===2)extraSessions.filter(s=>s.a.owner===u.name).forEach(s=>{s.status='已结束';s.reason='账号禁用'})
 if(u.state===2)foreign.filter(a=>a.owner===u.name).forEach(a=>{a.enabled=false;a.keys.forEach(k=>k.live=false)})
-commit(name,u.name)}
-if(u.state===1)confirmAction(name,'将禁用 '+u.name+'，撤销其密钥和登录会话。恢复后需重新创建密钥。',apply)
-else modal(name,'<p>确认允许 '+u.name+' 登录控制台？</p>',apply,name)
+commit(name,u.username)}
+if(u.state===1)confirmAction(name,'将禁用 '+u.username+'，撤销其密钥和登录会话。恢复后需重新创建密钥。',apply)
+else modal(name,'<p>确认允许 '+u.username+' 登录控制台？</p>',apply,name)
 }
 function onAction(id,el){
 const [cmd,f,g]=id.split(':'),i=Number(f),j=Number(g),a=apps[i],s=servers[i],p=providers[i]
