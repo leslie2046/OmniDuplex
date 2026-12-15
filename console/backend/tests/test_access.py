@@ -118,6 +118,38 @@ def test_verified_username_roundtrip_and_relogin(setup):
     assert wrong_subject["email"] == old["email"]
 
 
+def test_legacy_gitlab_nickname_sync(setup):
+    original = profile(signin(setup, "owner"))
+    # Legacy GitLab can advertise nickname without preferred_username.
+    signed = profile(signin(setup, "owner", claims={"nickname": "legacy_gitlab"}))
+    assert signed["username"] == "legacy_gitlab"
+    assert signed["id"] == original["id"]
+    assert signed["role"] == original["role"]
+    # Some GitLab versions expose profile information only via UserInfo.
+    updated = profile(signin(setup, "owner", claims={"name": None}, userinfo={
+        "sub": "owner", "nickname": "renamed_gitlab", "name": "GitLab Display Name",
+    }))
+    assert updated["username"] == "renamed_gitlab"
+    assert updated["name"] == "GitLab Display Name"
+    assert updated["id"] == original["id"]
+    assert updated["role"] == original["role"]
+    assert updated["email"] == original["email"]
+    # A valid signed nickname is not overridden by optional UserInfo.
+    signed_again = profile(signin(setup, "owner", claims={"nickname": "signed_gitlab", "name": None},
+        userinfo={"sub": "owner", "nickname": "different", "name": "Supplemental Name"}))
+    assert signed_again["username"] == "signed_gitlab"
+    assert signed_again["name"] == "Supplemental Name"
+
+
+def test_legacy_gitlab_userinfo_rejects_wrong_subject(setup):
+    current = profile(signin(setup, "owner", claims={"name": None}, userinfo={
+        "sub": "different", "nickname": "wrong", "name": "Wrong Name",
+    }))
+    assert current["username"] is None
+    assert current["name"] != "Wrong Name"
+    assert current["role"] == "admin"
+
+
 def test_realtime_tickets(setup):
     endpoint = "/v1/realtime/tickets"
     admin = signin(setup, "owner")
