@@ -76,7 +76,9 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None)
                     return JSONResponse({"text": text}, headers={"Cache-Control": "no-store"})
             except (ClientDisconnect, ValueError, TypeError, KeyError, RecursionError, UnicodeError):
                 return Response(status_code=400)
-            except (ApiASRError, TimeoutError):
+            except TimeoutError:
+                return Response(status_code=504)
+            except ApiASRError:
                 return Response(status_code=502)
         finally:
             capacity.release()
@@ -95,8 +97,16 @@ async def recognize(route, audio, *, socket_path=SOCKET_PATH, transport=None):
                     base_url=INTERNAL_URL, timeout=httpx.Timeout(TIMEOUT + 5, connect=2),
                     trust_env=False, follow_redirects=False) as client:
                 async with client.stream("POST", "/transcribe", json={"route": route, "audio": audio}) as response:
+                    failures = {
+                        400: "API ASR worker rejected invalid request",
+                        413: "API ASR worker request too large",
+                        502: "API ASR upstream recognition failed",
+                        503: "API ASR worker capacity exhausted",
+                        504: "API ASR worker timeout",
+                    }
                     if response.status_code != 200:
-                        raise ApiASRError("API ASR worker request failed")
+                        raise ApiASRError(failures.get(response.status_code,
+                            "API ASR worker request failed"))
                     raw = bytearray()
                     async for chunk in response.aiter_bytes(chunk_size=8192):
                         if len(raw) + len(chunk) > MAX_RESPONSE:
@@ -106,7 +116,9 @@ async def recognize(route, audio, *, socket_path=SOCKET_PATH, transport=None):
         if not isinstance(data, dict) or set(data) != {"text"}:
             raise ValueError
         return transcript(data["text"])
-    except (httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError, RecursionError, UnicodeError):
+    except (httpx.TimeoutException, TimeoutError):
+        raise ApiASRError("API ASR worker timeout") from None
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, RecursionError, UnicodeError):
         raise ApiASRError("API ASR worker unavailable or invalid response") from None
 
 
