@@ -17,3 +17,36 @@ def capacity_from_env(name):
     if not re.fullmatch(r"[0-9]{1,3}", value):
         raise ValueError("Invalid API worker capacity")
     return validate_capacity(int(value))
+
+
+class Admission:
+    """Non-queuing capacity accounting, owned by one worker event loop."""
+    def __init__(self, limit):
+        self.limit = validate_capacity(limit)
+        self.active = 0
+        self.accepted = 0
+        self.rejected = 0
+        self.released = 0
+
+    def try_acquire(self):
+        if self.active >= self.limit:
+            self.rejected += 1
+            return False
+        self.active += 1
+        self.accepted += 1
+        return True
+
+    def release(self):
+        if self.active <= 0:
+            raise RuntimeError("Unbalanced worker admission")
+        self.active -= 1
+        self.released += 1
+
+    def snapshot(self):
+        return {
+            "limit": self.limit, "active": self.active,
+            "available": self.limit - self.active,
+            "accepted": self.accepted, "rejected": self.rejected,
+            "released": self.released,
+            "saturated": self.active == self.limit,
+        }
