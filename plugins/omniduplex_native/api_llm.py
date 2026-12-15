@@ -18,6 +18,24 @@ class ApiLLMError(RuntimeError):
     """Safe error message: never include endpoint credentials or response bodies."""
 
 
+class ApiLLMTimeout(ApiLLMError):
+    """Bounded upstream deadline or HTTP timeout."""
+    outcome = "timeout"
+
+
+class ApiLLMRateLimited(ApiLLMError):
+    """Explicit upstream HTTP 429; no automatic retry."""
+    outcome = "rate_limited"
+
+
+class ApiLLMNetworkError(ApiLLMError):
+    outcome = "network_error"
+
+
+class ApiLLMProtocolError(ApiLLMError):
+    outcome = "protocol_error"
+
+
 @dataclass(frozen=True)
 class ApiLLMConfig:
     base_url: str = field(repr=False)
@@ -104,16 +122,16 @@ async def bounded_sse_lines(response):
     async for chunk in response.aiter_bytes():
         total += len(chunk)
         if total > MAX_STREAM_BYTES:
-            raise ApiLLMError("Remote LLM stream exceeds size limit")
+            raise ApiLLMProtocolError("Remote LLM stream exceeds size limit")
         pending.extend(chunk)
         while (end := pending.find(b"\n")) >= 0:
             if end > MAX_SSE_EVENT_BYTES:
-                raise ApiLLMError("Remote LLM SSE line exceeds size limit")
+                raise ApiLLMProtocolError("Remote LLM SSE line exceeds size limit")
             line = bytes(pending[:end]).removesuffix(b"\r")
             del pending[:end + 1]
             yield line.decode("utf-8")
         if len(pending) > MAX_SSE_EVENT_BYTES:
-            raise ApiLLMError("Remote LLM SSE line exceeds size limit")
+            raise ApiLLMProtocolError("Remote LLM SSE line exceeds size limit")
     if pending:
         yield bytes(pending).removesuffix(b"\r").decode("utf-8")
 
@@ -132,7 +150,7 @@ async def sse_data(lines):
             fragment = line[5:].removeprefix(" ")
             size += len(fragment.encode("utf-8")) + 1
             if size > MAX_SSE_EVENT_BYTES:
-                raise ApiLLMError("Remote LLM SSE event exceeds size limit")
+                raise ApiLLMProtocolError("Remote LLM SSE event exceeds size limit")
             data.append(fragment)
     if data:
         yield "\n".join(data)
@@ -140,6 +158,8 @@ async def sse_data(lines):
 
 async def http_error(response):
     message = f"Remote LLM HTTP {response.status_code}"
+    if response.status_code == 429:
+        return ApiLLMRateLimited(message)
     if response.status_code == 400:
         try:
             async with asyncio.timeout(1):
@@ -197,7 +217,7 @@ async def stream_chat(config, messages, *, tools=(), sampling=None, client=None)
                         usage = event["usage"]
                     for choice in event.get("choices") or []:
                         if choice.get("index", 0) != 0:
-                            raise ApiLLMError("Unexpected remote LLM choice")
+                            raise ApiLLMProtocolError("Unexpected remote LLM choice")
                         delta = choice.get("delta") or {}
                         if finish is not None:
                             # DeepSeek may attach usage to a repeated terminal
@@ -205,20 +225,20 @@ async def stream_chat(config, messages, *, tools=(), sampling=None, client=None)
                             if (config.provider == "deepseek" and isinstance(event.get("usage"), dict)
                                     and not any(delta.values()) and choice.get("finish_reason") == finish):
                                 continue
-                            raise ApiLLMError("Unexpected remote LLM choice")
+                            raise ApiLLMProtocolError("Unexpected remote LLM choice")
                         fragment = delta.get("reasoning_content")
                         if isinstance(fragment, str):
                             reasoning = (reasoning or "") + fragment
                         content = delta.get("content")
                         if content:
                             if not isinstance(content, str):
-                                raise ApiLLMError("Unsupported remote LLM content")
+                                raise ApiLLMProtocolError("Unsupported remote LLM content")
                             text += content
                             yield ApiLLMOutput(text=text)
                         for part in delta.get("tool_calls") or []:
                             index = part["index"]
                             if type(index) is not int or not 0 <= index < 32:
-                                raise ApiLLMError("Invalid remote tool index")
+                                raise ApiLLMProtocolError("Invalid remote tool index")
                             call = calls.setdefault(index, {"id": "", "name": "", "arguments": ""})
                             call["id"] += part.get("id") or ""
                             function = part.get("function") or {}
@@ -231,15 +251,15 @@ async def stream_chat(config, messages, *, tools=(), sampling=None, client=None)
                         if config.provider == "qwen" and finish == "null":
                             finish = None
         if finish not in ("stop", "length", "tool_calls"):
-            raise ApiLLMError("Remote LLM stream ended without a supported terminal reason")
+            raise ApiLLMProtocolError("Remote LLM stream ended without a supported terminal reason")
         allowed = {t["function"]["name"] for t in tools}
         ids = set()
         if bool(calls) != (finish == "tool_calls"):
-            raise ApiLLMError("Incomplete remote tool call stream")
+            raise ApiLLMProtocolError("Incomplete remote tool call stream")
         for call in calls.values():
             if (not call["id"] or call["id"] in ids or call["name"] not in allowed or
                     not isinstance(json.loads(call["arguments"]), dict)):
-                raise ApiLLMError("Invalid or undeclared remote tool call")
+                raise ApiLLMProtocolError("Invalid or undeclared remote tool call")
             ids.add(call["id"])
         def count(key):
             value = usage.get(key)
@@ -247,7 +267,13 @@ async def stream_chat(config, messages, *, tools=(), sampling=None, client=None)
         yield ApiLLMOutput(text, tuple(calls[i] for i in sorted(calls)), finish,
                            count("prompt_tokens"), count("completion_tokens"), reasoning if calls else None,
                            reasoning_observed=bool(reasoning and reasoning.strip()))
-    except (httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+    except (TimeoutError, httpx.TimeoutException):
+        raise ApiLLMTimeout("Remote LLM timeout") from None
+    except (httpx.NetworkError, httpx.ProxyError):
+        raise ApiLLMNetworkError("Remote LLM network failure") from None
+    except (httpx.ProtocolError, httpx.DecodingError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        raise ApiLLMProtocolError("Remote LLM transport or protocol failure") from None
+    except httpx.HTTPError:
         raise ApiLLMError("Remote LLM transport or protocol failure") from None
     finally:
         if owned:

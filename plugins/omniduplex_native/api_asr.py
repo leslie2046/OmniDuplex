@@ -33,6 +33,24 @@ class ApiASRError(RuntimeError):
     """Only bounded, constant errors cross the worker boundary."""
 
 
+class ApiASRTimeout(ApiASRError):
+    """Bounded upstream deadline or HTTP timeout."""
+    outcome = "timeout"
+
+
+class ApiASRRateLimited(ApiASRError):
+    """Explicit upstream HTTP 429; no automatic retry."""
+    outcome = "rate_limited"
+
+
+class ApiASRNetworkError(ApiASRError):
+    outcome = "network_error"
+
+
+class ApiASRProtocolError(ApiASRError):
+    outcome = "protocol_error"
+
+
 @dataclass(frozen=True)
 class ASRConfig:
     provider: str
@@ -119,6 +137,8 @@ async def transcribe(config, wav, *, transport=None):
                                          follow_redirects=False) as client:
                 async with client.stream("POST", config.endpoint, headers=headers,
                         data={"model": config.model}, files={"file": ("turn.wav", wav, "audio/wav")}) as response:
+                    if response.status_code == 429:
+                        raise ApiASRRateLimited("ASR provider HTTP 429")
                     if response.status_code != 200:
                         raise ApiASRError("ASR provider request failed")
                     raw = bytearray()
@@ -128,7 +148,11 @@ async def transcribe(config, wav, *, transport=None):
                         raw.extend(chunk)
         result = json.loads(raw)
         return transcript(result["text"])
-    except TimeoutError:
-        raise ApiASRError("ASR provider timeout") from None
-    except (httpx.HTTPError, ValueError, TypeError, KeyError, RecursionError, UnicodeError):
+    except (TimeoutError, httpx.TimeoutException):
+        raise ApiASRTimeout("ASR provider timeout") from None
+    except (httpx.NetworkError, httpx.ProxyError):
+        raise ApiASRNetworkError("ASR provider network failure") from None
+    except (httpx.ProtocolError, httpx.DecodingError, ValueError, TypeError, KeyError, RecursionError, UnicodeError):
+        raise ApiASRProtocolError("ASR provider unavailable or invalid response") from None
+    except httpx.HTTPError:
         raise ApiASRError("ASR provider unavailable or invalid response") from None

@@ -8,7 +8,7 @@ import json
 
 import httpx
 
-from omniduplex_native.api_llm import ApiLLMError, ApiLLMOutput, http_error, sse_data, bounded_sse_lines
+from omniduplex_native.api_llm import ApiLLMError, ApiLLMTimeout, ApiLLMNetworkError, ApiLLMProtocolError, ApiLLMOutput, http_error, sse_data, bounded_sse_lines
 
 
 def messages_payload(config, messages, tools, sampling):
@@ -169,7 +169,7 @@ async def stream_minimax(config, messages, *, tools=(), sampling=None, client=No
         finish = {"end_turn": "stop", "stop_sequence": "stop", "max_tokens": "length",
                   "tool_use": "tool_calls"}.get(stop_reason)
         if not stopped or finish is None:
-            raise ApiLLMError("Remote LLM stream ended without a supported terminal reason")
+            raise ApiLLMProtocolError("Remote LLM stream ended without a supported terminal reason")
         allowed = {t["function"]["name"] for t in tools}
         calls, ids = [], set()
         ordered = [blocks[i] for i in sorted(blocks)]
@@ -184,7 +184,7 @@ async def stream_minimax(config, messages, *, tools=(), sampling=None, client=No
             calls.append({"id": identifier, "name": name,
                           "arguments": json.dumps(arguments, ensure_ascii=False, separators=(",", ":"))})
         if bool(calls) != (finish == "tool_calls"):
-            raise ApiLLMError("Incomplete remote tool call stream")
+            raise ApiLLMProtocolError("Incomplete remote tool call stream")
 
         def count(key):
             value = usage.get(key)
@@ -198,7 +198,13 @@ async def stream_minimax(config, messages, *, tools=(), sampling=None, client=No
                                 and bool(block["thinking"].strip())) or
                                (block["type"] == "redacted_thinking" and isinstance(block.get("data"), str)
                                 and bool(block["data"])) for block in ordered))
-    except (httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+    except (TimeoutError, httpx.TimeoutException):
+        raise ApiLLMTimeout("Remote LLM timeout") from None
+    except (httpx.NetworkError, httpx.ProxyError):
+        raise ApiLLMNetworkError("Remote LLM network failure") from None
+    except (httpx.ProtocolError, httpx.DecodingError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        raise ApiLLMProtocolError("Remote LLM transport or protocol failure") from None
+    except httpx.HTTPError:
         raise ApiLLMError("Remote LLM transport or protocol failure") from None
     finally:
         if owned:

@@ -6,18 +6,20 @@ import os
 logger = logging.getLogger(__name__)
 
 
-def worker_lifespan(kind, admission):
+def worker_lifespan(kind, admission, requests=None):
     @asynccontextmanager
     async def lifespan(app):
         provider = None
         if os.getenv("OMNI_OTEL_ENABLED", "0").lower() in {"1", "true", "yes"}:
             try:
-                provider = configure(kind, admission)
+                provider = configure(kind, admission) if requests is None else configure(kind, admission, requests)
             except Exception:
                 logger.warning("API worker metric export initialization failed")
         try:
             yield
         finally:
+            if requests is not None:
+                requests.detach()
             if provider is not None:
                 # Exporter shutdown must not block the worker event loop.
                 import asyncio
@@ -28,7 +30,7 @@ def worker_lifespan(kind, admission):
     return lifespan
 
 
-def configure(kind, admission):
+def configure(kind, admission, requests=None):
     if kind not in ("asr", "llm"):
         raise ValueError("Invalid API worker kind")
     if os.getenv("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf") != "http/protobuf":
@@ -50,6 +52,8 @@ def configure(kind, admission):
     try:
         meter = provider.get_meter("omniduplex.api_worker", "1")
         register(meter, admission, kind, Observation)
+        if requests is not None:
+            requests.attach(meter, kind)
     except Exception:
         provider.shutdown(timeout_millis=3000)
         raise

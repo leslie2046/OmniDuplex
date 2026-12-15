@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from omniduplex_native.api_llm import ApiLLMConfig, ApiLLMError
+from omniduplex_native.api_llm import ApiLLMConfig, ApiLLMError, ApiLLMTimeout
 from omniduplex_native.api_routes import route_descriptor
 
 PATH = "/internal/omniduplex/api-llm/resolve"
@@ -70,7 +70,9 @@ class ManagedResolver:
                     or len(config["api_key"]) > 8192):
                 raise ValueError
             return ApiLLMConfig(**config, timeout=self.timeout, include_usage=self.include_usage)
-        except (httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError, RecursionError):
+        except (TimeoutError, httpx.TimeoutException):
+            raise ApiLLMTimeout("Managed API resolver timeout") from None
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, RecursionError):
             raise ApiLLMError("Managed API resolver unavailable or invalid response") from None
 
 

@@ -8,7 +8,7 @@ import re
 from urllib.parse import urlsplit
 
 import httpx
-from omniduplex_native.api_asr import ASRConfig, ApiASRError
+from omniduplex_native.api_asr import ASRConfig, ApiASRError, ApiASRTimeout
 from omniduplex_native.api_routes import verify, route_descriptor
 
 ASR_FIELD = "omniduplex_asr_route_proof"
@@ -90,7 +90,9 @@ class ASRResolver:
                     or config["model"] != descriptor["model_id"]):
                 raise ValueError
             return ASRConfig(**config)
-        except (httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError, RecursionError):
+        except (TimeoutError, httpx.TimeoutException):
+            raise ApiASRTimeout("ASR resolver timeout") from None
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, RecursionError):
             raise ApiASRError("ASR resolver unavailable or invalid response") from None
 
 
