@@ -91,7 +91,7 @@
   background: var(--od-selected);
   font-weight: 600;
 }
-.od-account-name { max-width: 14ch; overflow: hidden; text-overflow: ellipsis; }
+.od-account-name { min-width: 0; max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .od-account-role { color: var(--od-text); }
 .od-workspace-content {
   display: grid;
@@ -133,7 +133,11 @@
 }
 @media (max-width: 700px) {
   .od-topbar { min-height: calc(var(--od-hit) + var(--od-space-4)); }
-  .od-location-section, .od-account-name, .od-account-role { display: none; }
+  .od-location-section, .od-account-role { display: none; }
+  .od-account-name { max-width: 9ch; }
+  .od-location { min-width: 0; }
+  .od-location > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .od-topbar-actions { flex: none; }
   .od-topbar-actions, .od-location { gap: 0; }
   .od-workspace-content { gap: var(--od-space-4); }
   .od-page-heading { flex-direction: column; align-items: flex-start; gap: var(--od-space-2); }

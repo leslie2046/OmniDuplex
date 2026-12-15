@@ -125,7 +125,7 @@ export function Workspace({groups, current, account, mode, onTheme, onLogout, lo
   siteName?: string
   groups: NavigationGroup[]
   current: {id: string; section: string; label: string; parent?: {label: string; href: string}}
-  account: {name: string; role: string; href: string}
+  account: {id: number; role: string; href: string}
   mode: Mode
   onTheme: () => void
   onLogout: () => void
@@ -192,9 +192,9 @@ export function Workspace({groups, current, account, mode, onTheme, onLogout, lo
             {key:'account', label:<a href={account.href} onClick={followLink}>我的账户</a>, icon:<Icon name="UserRound"/>},
             {key:'logout', label:'退出登录', icon:<Icon name="LogOut"/>, disabled:loggingOut, onClick:onLogout}
           ]}}>
-            <Button className="od-account-trigger" type="text" aria-label={'账号菜单，' + account.name}>
-              <span className="od-account-avatar" aria-hidden="true">{Array.from(account.name)[0] || <Icon name="UserRound"/>}</span>
-              <span className="od-account-name">{account.name}</span><span className="od-account-role">{account.role}</span>
+            <Button className="od-account-trigger" type="text" aria-label={`账号菜单，用户 ID ${account.id}`}>
+              <span className="od-account-avatar" aria-hidden="true"><Icon name="UserRound" size={18}/></span>
+              <span className="od-account-name" title={`ID ${account.id}`}>ID {account.id}</span><span className="od-account-role">{account.role}</span>
               <Icon name="ChevronDown" size={16}/>
             </Button>
           </Dropdown>

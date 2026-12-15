@@ -17,7 +17,7 @@ function Samples() {
     return <ConsoleTheme mode={mode}>
       <Workspace groups={[{label:'个人',links:[{id:'sample',href:'#sample',label:'工作区示例',icon:'Blocks'}]}]}
         current={{id:'sample',section:'个人',label:'工作区示例'}} mode={mode} onTheme={toggleTheme}
-        account={{name:'演示用户',role:'普通用户',href:'#sample'}} onLogout={()=>setConfirm(true)}>
+        account={{id:1001,role:'普通用户',href:'#sample'}} onLogout={()=>setConfirm(true)}>
         <PageHeading title="工作区示例" badge="共 2 条"/>
         <Table flat rowKey="key" dataSource={rows} columns={[
           {title:'应用',dataIndex:'name'},{title:'会话数',dataIndex:'count',align:'right'}

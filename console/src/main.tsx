@@ -103,7 +103,7 @@ function App() {
   const error=logout.error||me.error
   return <ConsoleTheme mode={theme}>
     {active&&session&&!me.error?<Workspace groups={groups} current={current} siteName={siteName} mode={theme} onTheme={toggleTheme}
-      account={{name:user.name,role:user.auth_source==='local'?'超级管理员':roleNames[user.role],href:accountRoute}}
+      account={{id:user.id,role:user.auth_source==='local'?'超级管理员':roleNames[user.role],href:accountRoute}}
       loggingOut={logout.isPending} onLogout={()=>logout.mutate(session)}
       footer={<a href="https://github.com/leslie2046/OmniDuplex#console-docker"><Icon name="BookOpen"/>开发文档</a>}>
       {error&&<Alert type="error" message={error.message}/>}
@@ -111,9 +111,8 @@ function App() {
         current.id==='users'?<UsersPanel key={user.id} session={session}/>:
         <section className="profile panel">
           <Icon name="ShieldCheck" size={32}/><h1>我的账户</h1>
-          <p>你已获准使用 OmniDuplex。</p>
-          <dl><dt>姓名</dt><dd>{user.name}</dd><dt>邮箱</dt><dd>{user.email||'未提供'}</dd>
-          <dt>平台角色</dt><dd>{user.auth_source==='local'?'超级管理员':roleNames[user.role]}</dd><dt>账号状态</dt><dd>已启用</dd></dl>
+          <dl><dt>用户 ID</dt><dd>{user.id}</dd><dt>邮箱</dt><dd>{user.email||'未提供'}</dd>
+          <dt>平台角色</dt><dd>{user.auth_source==='local'?'超级管理员':roleNames[user.role]}</dd></dl>
         </section>}
     </Workspace>:<div className="access">
       <header>{brand}{tools}</header>

@@ -49,9 +49,12 @@ for (const viewport of [{width:1440,height:920},{width:390,height:844}]) {
     await expect(page.getByRole('heading',{name:'用户管理'})).toBeVisible()
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(viewport.width)
 
-    await page.getByRole('button',{name:'账号菜单，林舟'}).click()
+    const account = page.getByRole('button',{name:`账号菜单，用户 ID ${admin.id}`})
+    await expect(account.locator('.od-account-name')).toHaveText(`ID ${admin.id}`)
+    await account.click()
     await page.getByRole('link',{name:'我的账户'}).click()
     await expect(page.getByRole('heading',{name:'我的账户'})).toBeVisible()
+    await expect(page.locator('.profile dd').first()).toHaveText(String(admin.id))
   })
 }
 
