@@ -12,6 +12,7 @@ on:
       - 'scripts/console.sh'
       - 'scripts/console.py'
       - 'tests/test_build_all.py'
+      - 'tests/test_console_stop.py'
       - 'Dockerfile.console*'
       - 'Dockerfile.monitor'
       - 'Dockerfile.stage-control'
@@ -62,6 +63,7 @@ jobs:
       - run: sh -n scripts/stages.sh
       - run: sh -n scripts/build-all.sh && sh -n scripts/unified.sh
       - run: python -m unittest discover -s tests -p test_build_all.py -v
+      - run: python -m unittest discover -s tests -p test_console_stop.py -v
       - name: Verify actual Console signer against Native verifier
         env:
           PYTHONPATH: 'plugins:console/backend'
