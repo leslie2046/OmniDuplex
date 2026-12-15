@@ -16,7 +16,7 @@ from starlette.requests import ClientDisconnect
 from omniduplex_native.api_capacity import Admission, DEFAULT_CAPACITY, capacity_from_env
 from omniduplex_native.api_worker_metrics import worker_lifespan
 from omniduplex_native.api_request_metrics import RequestMetrics
-from omniduplex_native.api_llm import ApiLLMError, ApiLLMOutput, stream_chat
+from omniduplex_native.api_llm import ApiLLMError, ApiLLMTimeout, ApiLLMOutput, stream_chat
 from omniduplex_native.api_routes import RouteCatalog, catalog_from_env
 from omniduplex_native.api_managed_routes import managed_route, resolver_from_env
 
@@ -105,7 +105,7 @@ def create_app(config, provider_stream=stream_chat, *, resolver=None, max_concur
                             return
                 raise ApiLLMError("Remote LLM stream ended without completion")
             except ApiLLMError as exc:
-                outcome = "failed"
+                outcome = "timeout" if isinstance(exc, ApiLLMTimeout) else "failed"
                 logger.warning("Stage 2 provider request failed (tools=%d, last_role=%s): %s",
                                len(tools), messages[-1]["role"], exc)
                 yield json.dumps({"error": str(exc)}) + "\n"
