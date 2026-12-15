@@ -64,7 +64,10 @@ def create_app(resolver, provider_transcribe=transcribe):
                     if not isinstance(body, dict) or set(body) != {"route", "audio"}:
                         raise ValueError
                     route = asr_descriptor(body["route"])
-                    wav = pcm_to_wav(body["audio"])
+                    try:
+                        wav = pcm_to_wav(body["audio"])
+                    except ApiASRError:
+                        return Response(status_code=400)
                     text = await recognize_until_disconnect(request, resolver, route, wav, provider_transcribe)
                     return JSONResponse({"text": text}, headers={"Cache-Control": "no-store"})
             except (ClientDisconnect, ValueError, TypeError, KeyError, RecursionError, UnicodeError):
