@@ -100,7 +100,8 @@ async def bounded_sse_lines(response):
     """Bound decoded stream bytes before buffering a complete SSE line."""
     pending = bytearray()
     total = 0
-    async for chunk in response.aiter_bytes(chunk_size=8192):
+    # No fixed chunk size: HTTPX must not accumulate small token deltas.
+    async for chunk in response.aiter_bytes():
         total += len(chunk)
         if total > MAX_STREAM_BYTES:
             raise ApiLLMError("Remote LLM stream exceeds size limit")
