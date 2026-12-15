@@ -76,7 +76,6 @@ function Editor({tab,session,value,onSaved,clearSaved,reload}:{tab:SettingsTab;s
       {tab==='brand'?<>
         <label>站点名称<Input aria-label="站点名称" maxLength={48} required value={name} disabled={busy} onChange={e=>{setName(e.target.value);clearSaved()}}/></label>
         <label>品牌图标<Select aria-label="品牌图标" value="voice" disabled options={[{value:'voice',label:'声纹'}]}/></label>
-        <Notice>站点名称与图标显示在左侧导航。当前版本品牌图标固定为声纹。</Notice>
       </>:tab==='limits'?<>
         <label>新用户首次登录<Select aria-label="新用户首次登录" value={approval?'auto':'manual'} disabled={busy} virtual={false}
           options={[{value:'manual',label:'等待管理员审批'},{value:'auto',label:'自动启用为普通用户'}]} onChange={(v:string)=>{setApproval(v==='auto');clearSaved()}}/></label>
