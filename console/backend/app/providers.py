@@ -17,6 +17,7 @@ from .models import Application, Audit, ModelProvider, ProviderModel, User
 from .access import lock_access
 from .provider_credentials import CredentialError, decrypt, encrypt, existing_credentials, model_identity
 from .provider_presets import PRESETS, configured, preset_id, valid_root
+from .probe_guard import provider_probe_running
 
 
 class ProviderInput(BaseModel):
@@ -249,6 +250,8 @@ def provider_router(cfg, database, admin):
         lock_access(db)
         p = owned(db, actor, provider_id)
         check_version(p, value.version)
+        if provider_probe_running(db, cfg, provider_id=p.id):
+            raise HTTPException(409, "probe_in_progress")
         if preset_id(value.name) != p.preset_id:
             raise HTTPException(422, "provider_identity_immutable")
         validate_connection(value, p.preset_id)
@@ -294,6 +297,8 @@ def provider_router(cfg, database, admin):
         p = owned(db, actor, provider_id)
         m = owned_model(db, p, model_id)
         check_version(m, value.version)
+        if provider_probe_running(db, cfg, model_id=m.id):
+            raise HTTPException(409, "probe_in_progress")
         save_model_key(db, p, m, value)
         for k, v in model_values(value).items():
             setattr(m, k, v)
@@ -308,6 +313,8 @@ def provider_router(cfg, database, admin):
         p = owned(db, actor, provider_id)
         m = owned_model(db, p, model_id)
         check_version(m, version)
+        if provider_probe_running(db, cfg, model_id=m.id):
+            raise HTTPException(409, "probe_in_progress")
         if app_counts(db, p).get(m.id, 0):
             raise HTTPException(409, "provider_model_in_use")
         db.delete(m)

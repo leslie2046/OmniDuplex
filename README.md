@@ -531,3 +531,7 @@ Endpoint 与 Authorization 加密入 PostgreSQL，控制台直接注册、发现
 ### Provider 模型级凭据与应用引用（待验证）
 
 后端迁移 0032：模型独立加密 API Key、供应商密钥继承、单模型路由失效及应用引用计数，禁止删除被引用模型。复用 issuer 私钥卷，动态路由仍由 API LLM Stage 调用官方 API。新增 UI 待设计审核，真实模型推理探测及生产联调尚未完成。详见 [控制台实施计划](docs/CONSOLE_IMPLEMENTATION.md)。
+
+### Provider 模型实际推理探测（待验证）
+
+迁移 0033 持久化文本/结构化 Function Calling 探测结果。通过已有 Native API LLM Stage 和官方协议适配器执行，须先暂停并排空 API 级联服务；不执行外部工具。版本或凭据变化后旧结果标记 stale。新增 UI 待原型审核，实际供应商联调尚未完成。见 [实施说明](docs/CONSOLE_IMPLEMENTATION.md)。

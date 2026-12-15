@@ -350,3 +350,7 @@ Migration 0031 stores the complete Endpoint and Authorization as encrypted datab
 ### Provider per-model credentials and app references (pending validation)
 
 Backend migration 0032 adds encrypted per-model API key overrides, provider-key inheritance, model-scoped route invalidation, application reference counts and deletion protection for referenced models. Existing issuer key volume is shared with MCP. Native API LLM Stage remains responsible for official API calls. New UI requires prototype approval; actual model inference probes and production acceptance remain pending. See [implementation notes](docs/CONSOLE_IMPLEMENTATION.md).
+
+### Provider model generation probes (pending validation)
+
+Migration 0033 persists text and structured function-call probe results through the existing Native API LLM Stage and official provider adapters. The API cascade must be paused and drained; no external tools are executed. Route/credential version changes mark prior observations stale. UI changes require prototype approval; real-provider deployment validation remains pending. See [implementation notes](docs/CONSOLE_IMPLEMENTATION.md).

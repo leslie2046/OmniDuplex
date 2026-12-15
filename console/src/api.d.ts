@@ -640,6 +640,24 @@ export interface paths {
         patch: operations["edit_model_api_admin_providers__provider_id__models__model_id__patch"];
         trace?: never;
     };
+    "/api/admin/providers/{provider_id}/models/{model_id}/probes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Model Probes */
+        get: operations["model_probes_api_admin_providers__provider_id__models__model_id__probes_get"];
+        put?: never;
+        /** Run Model Probe */
+        post: operations["run_model_probe_api_admin_providers__provider_id__models__model_id__probes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/settings": {
         parameters: {
             query?: never;
@@ -2308,6 +2326,55 @@ export interface components {
             enabled: boolean;
             /** Name */
             name: string;
+        };
+        /** ProviderProbeRequest */
+        ProviderProbeRequest: {
+            /**
+             * Confirm
+             * @constant
+             */
+            confirm: true;
+            /** Id */
+            id: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "text" | "function";
+        };
+        /** ProviderProbeView */
+        ProviderProbeView: {
+            /** Code */
+            code: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** First Output Ms */
+            first_output_ms: number | null;
+            /** Id */
+            id: string;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "text" | "function";
+            /** Model Id */
+            model_id: string;
+            /** Model Version */
+            model_version: number;
+            /** Provider Version */
+            provider_version: number;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "running" | "passed" | "failed" | "unknown" | "stale";
+            /** Total Ms */
+            total_ms: number | null;
         };
         /** ProviderView */
         ProviderView: {
@@ -4149,6 +4216,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModelView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    model_probes_api_admin_providers__provider_id__models__model_id__probes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model_id: string;
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderProbeView"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_model_probe_api_admin_providers__provider_id__models__model_id__probes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model_id: string;
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderProbeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderProbeView"];
                 };
             };
             /** @description Validation Error */

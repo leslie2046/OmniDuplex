@@ -390,6 +390,25 @@ class NativeProbe(Base):
     total_ms: Mapped[int | None]
 
 
+class ProviderModelProbe(Base):
+    __tablename__ = "provider_model_probes"
+    issuer_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    model_id: Mapped[str] = mapped_column(ForeignKey("provider_models.id", ondelete="CASCADE"), primary_key=True)
+    mode: Mapped[str] = mapped_column(String(16), primary_key=True)
+    target_ref: Mapped[str] = mapped_column(String(64))
+    id: Mapped[str] = mapped_column(String(32))
+    actor_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    provider_version: Mapped[int]
+    model_version: Mapped[int]
+    state: Mapped[str] = mapped_column(String(16))
+    code: Mapped[str | None] = mapped_column(String(40))
+    started_at: Mapped[datetime]
+    deadline: Mapped[datetime]
+    finished_at: Mapped[datetime | None]
+    first_output_ms: Mapped[int | None]
+    total_ms: Mapped[int | None]
+
+
 class RollingJob(Base):
     __tablename__ = "rolling_jobs"
     __table_args__ = (Index("ix_rolling_jobs_issuer_time","issuer_ref","created_at"),)
