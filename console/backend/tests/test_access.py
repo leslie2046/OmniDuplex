@@ -363,7 +363,7 @@ def test_session_defaults_access_and_validation(setup):
     assert reset.json()["defaults"]["allow_override"] is True
 
 
-def test_private_mcp_inspection_and_inherited_counts(setup, monkeypatch):
+def test_global_mcp_inspection_and_inherited_counts(setup, monkeypatch):
     from contextlib import asynccontextmanager
     from pathlib import Path
     from types import SimpleNamespace
