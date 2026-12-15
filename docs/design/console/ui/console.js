@@ -194,7 +194,7 @@ if(url.searchParams.has('new'))apps.length=0
 const orderedData=sessionData.slice().sort((a,b)=>b.date.localeCompare(a.date)||b.when.localeCompare(a.when))
 function usageControls(visible){
  const f=usageFilter
- return `<div class="usageFilters"><select aria-label="筛选应用" name="usageApp"><option value="">全部应用</option>${visible.map(a=>`<option value="${e(a.id)}" ${f.appId===a.id?'selected':''}>${e(a.name)}${a.owner?' · '+e(a.owner):''}</option>`).join('')}</select>${choose('period',[...ago,'自定义时间'],f.range,'时间范围')}${f.range===3?act('editUsageDates','修改日期','CalendarDays','text'):''}${f.appId||f.range?act('clearUsage','重置','RotateCcw','text'):''}</div>`
+ return `<div class="usageFilters"><select aria-label="筛选应用" name="usageApp"><option value="">全部应用</option>${visible.map(a=>`<option value="${e(a.id)}" ${f.appId===a.id?'selected':''}>${e(a.name)}${a.owner?' · '+e(demoUserLabel(a.owner)):''}</option>`).join('')}</select>${choose('period',[...ago,'自定义时间'],f.range,'时间范围')}${f.range===3?act('editUsageDates','修改日期','CalendarDays','text'):''}${f.appId||f.range?act('clearUsage','重置','RotateCcw','text'):''}</div>`
 }
 function customDates(f=usageFilter){
  modal('自定义时间范围',input('start','开始日期',f.start,'',`type="date" max="${demoDate}" required`)+input('end','结束日期',f.end,'',`type="date" max="${demoDate}" required`)+info('包含开始和结束当天。演示数据覆盖 2026-11-14 至 2026-12-13。'),v=>{
@@ -289,7 +289,7 @@ function usage(){
  return [m,percent,percent+'%']
  })
  const charts=rows.length||total('turns')?trends+`<div class="grid two">${section('用量分布',meters(mix)+'<p>按推理模式统计会话占比。</p>')}${section('Token 明细',`<div class="tokens">${meters(distribution)}</div><p>输入与输出合计 ${formatted(tokens)} Token。</p>`)}</div>`:blank('所选应用和时间范围内暂无会话')
- const records=rows.filter(s=>matches([s.id,s.a.name,demoUserLabel(s.a.owner||'林舟'),s.a.owner?'':s.k?.name,llm(s),s.when,s.date].join(' '),s.mode))
+ const records=rows.filter(s=>matches([s.id,s.a.name,demoUserLabel(s.a.owner||'林舟'),s.a.owner||'林舟',s.a.owner?'':s.k?.name,llm(s),s.when,s.date].join(' '),s.mode))
  return title('仪表盘',`<div class="row dashActions">${go('create','创建应用','Plus','')}${act('testApp','在线调试','Mic','primary')}</div>`)+`<div class="between dashFilter"><h2>会话与用量</h2>${usageControls(visible)}</div>`+cards+charts+section('会话记录',search('会话 ID、应用、模型或时间',['全部模式',...modes])+sessionTable(records,true))
 }
 
