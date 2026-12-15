@@ -67,7 +67,9 @@ test('仅显示固定供应商，保留已存在预置配置并支持供应商�
   await expect(page.locator('.providerFacts')).toHaveCount(0)
   await page.getByRole('button',{name:'连接配置',exact:true}).click()
   await expect(page.getByRole('dialog').getByRole('textbox',{name:'服务器 URL'})).toHaveValue('https://private.example/v1')
-  await page.keyboard.press('Escape')
+  // Close via the dialog action and wait for the modal to release focus before searching.
+  await page.getByRole('dialog').getByRole('button',{name:/取\s*消/}).click()
+  await expect(page.getByRole('dialog')).not.toBeVisible()
   await page.getByRole('textbox',{name:'搜索供应商、模型 ID'}).fill('siliconflow')
   await expect(rail.getByRole('button')).toHaveCount(1)
   await expect(rail.getByRole('button',{name:/硅基流动/})).toBeVisible()
