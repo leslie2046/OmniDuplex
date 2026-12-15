@@ -150,6 +150,7 @@ services:
       io.omniduplex.stage-profile: "${OMNI_STAGE_PROFILE:?select a native stage profile}"
     entrypoint: ["python", "-m", "omniduplex_native.api_asr_worker"]
     environment:
+      OMNI_ASR_API_MAX_CONCURRENT: "${OMNI_ASR_API_MAX_CONCURRENT:-4}"
       OMNI_ASR_API_RESOLVE_URL: "${OMNI_ASR_API_RESOLVE_URL:-}"
       OMNI_ASR_API_RESOLVE_TOKEN: "${OMNI_ASR_API_RESOLVE_TOKEN:-}"
     volumes:
@@ -170,6 +171,7 @@ services:
     entrypoint: ["python", "-m", "omniduplex_native.api_worker"]
     command: ["--deploy-config", "/config/cascade_judge_api.yaml"]
     environment:
+      OMNI_LLM_API_MAX_CONCURRENT: "${OMNI_LLM_API_MAX_CONCURRENT:-4}"
       OMNI_LLM_API_ROUTES: "${OMNI_LLM_API_ROUTES:-}"
       OMNI_LLM_API_BASE_URL: "${OMNI_LLM_API_BASE_URL:-}"
       OMNI_LLM_API_KEY: "${OMNI_LLM_API_KEY:-}"
