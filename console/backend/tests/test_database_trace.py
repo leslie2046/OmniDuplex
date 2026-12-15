@@ -122,7 +122,8 @@ def test_local_trace_database_history_and_response_mcp_filter(setup,monkeypatch)
                 writer.observe({"type":"response.created","response":{"id":rid}})
                 writer.observe({"type":"response.speak","response_id":rid,"metadata":sample(ref,10,20)})
                 obs=CallObservation(writer.enqueue,"own",f"{i+1:032x}",
-                    ToolRoute("test__lookup","lookup","test","internal","tool_1","server_1",1),rid)
+                    ToolRoute(name="test__lookup", remote_name="lookup", label="test",
+                              tool_id="tool_1", server_id="server_1", server_version=1),rid)
                 obs.enter()
                 obs.finish("completed")
                 writer.observe({"type":"response.done","response":{"id":rid,"status":"completed"}})

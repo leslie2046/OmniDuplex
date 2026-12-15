@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from .access import now
 from .api_binding import resolve
-from .mcp_catalog import mcp_session, list_remote_tools
+from .mcp_catalog import mcp_session, list_remote_tools, stored_connection
 from .models import ApiKey, AppMcpGrant, Application, LoginSession, McpServer, McpTool, User
 
 MAX_ARGUMENTS = 16384
@@ -28,7 +28,6 @@ class ToolRoute:
     name: str
     remote_name: str
     label: str
-    connection_ref: str
     tool_id: str
     server_id: str
     server_version: int
@@ -53,7 +52,8 @@ def routes(engine, cfg, grant):
                     Application.model == grant.model, Application.enabled,
                     User.id == grant.user_id, User.issuer == cfg.oidc_issuer,
                     User.status == "active", McpServer.issuer == User.issuer,
-                    McpServer.enabled, McpTool.enabled))
+                    McpServer.enabled, McpTool.enabled,
+                    or_(McpServer.owner_id.is_(None), McpServer.owner_id == User.id)))
     if grant.key_id:
         query = query.join(ApiKey, ApiKey.app_id == Application.id).where(
             ApiKey.id == grant.key_id, ApiKey.revoked_at.is_(None),
@@ -72,17 +72,28 @@ def routes(engine, cfg, grant):
                 return {}
         for tool, server in db.execute(query):
             name = server.label + "__" + tool.name
-            if (server.connection_ref not in cfg.mcp_connections or not NAME.fullmatch(name)
+            if (not server.connection_ciphertext or not NAME.fullmatch(name)
                     or name in collisions):
                 continue
             if name in result:
                 result.pop(name)
                 collisions.add(name)
                 continue
-            result[name] = ToolRoute(name, tool.name, server.label, server.connection_ref,
+            result[name] = ToolRoute(name, tool.name, server.label,
                                      tool.id, server.id, server.version)
     # A corrupt catalog must not bypass the session tool limit.
     return result if len(result) <= 32 else {}
+
+
+def connection_for_route(engine, cfg, route):
+    # No credential is stored on ToolRoute or returned to a client.
+    # Version matching also invalidates a route after a credential rotation.
+    with Session(engine) as db:
+        server = db.scalar(select(McpServer).where(McpServer.id == route.server_id,
+            McpServer.version == route.server_version, McpServer.enabled))
+        if not server or not server.connection_ciphertext:
+            raise ValueError("MCP route changed")
+        return stored_connection(cfg, server)
 
 
 async def definitions(engine, cfg, grant):
@@ -90,14 +101,15 @@ async def definitions(engine, cfg, grant):
     allowed = await asyncio.to_thread(routes, engine, cfg, grant)
     groups = {}
     for route in allowed.values():
-        groups.setdefault((route.connection_ref, route.label), []).append(route)
+        groups.setdefault((route.server_id, route.label), []).append(route)
     result = []
     # Bound discovery concurrency across servers for one gateway connection.
     semaphore = asyncio.Semaphore(4)
 
-    async def group(ref, label, items):
+    async def group(label, items):
         async with semaphore:
-            async with mcp_session(cfg.mcp_connections[ref]) as rpc:
+            connection = await asyncio.to_thread(connection_for_route, engine, cfg, items[0])
+            async with mcp_session(connection) as rpc:
                 remote = await list_remote_tools(rpc, label)
             definitions = []
             for route in items:
@@ -115,8 +127,8 @@ async def definitions(engine, cfg, grant):
             return definitions
 
     async with asyncio.timeout(15):
-        pages = await asyncio.gather(*(group(ref, label, items)
-                                      for (ref, label), items in groups.items()),
+        pages = await asyncio.gather(*(group(label, items)
+                                      for (_, label), items in groups.items()),
                                      return_exceptions=True)
     for page in pages:
         if isinstance(page, list):
@@ -162,7 +174,8 @@ async def execute(engine, cfg, grant, name, arguments, expected_route, request_i
         route = allowed.get(name)
         if not route or route != expected_route:
             return result("tool_not_authorized")
-        async with mcp_session(cfg.mcp_connections[route.connection_ref]) as rpc:
+        connection = await asyncio.to_thread(connection_for_route, engine, cfg, route)
+        async with mcp_session(connection) as rpc:
             current = await asyncio.to_thread(routes, engine, cfg, grant)
             if current.get(name) != route:
                 return result("tool_not_authorized")

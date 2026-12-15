@@ -13,7 +13,7 @@ from sqlalchemy import select, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .models import Audit, ModelProvider, ProviderModel, User
+from .models import Audit, McpServer, ModelProvider, ProviderModel, User
 from .access import lock_access
 from .provider_credentials import CredentialError, decrypt, encrypt
 from .provider_presets import PRESETS, configured, preset_id, valid_root
@@ -146,6 +146,8 @@ def provider_router(cfg, database, admin):
             return
         existing = db.scalar(select(func.count()).select_from(ModelProvider).where(
             ModelProvider.issuer == p.issuer, ModelProvider.credential_ciphertext.is_not(None)))
+        existing += db.scalar(select(func.count()).select_from(McpServer).where(
+            McpServer.issuer == p.issuer, McpServer.connection_ciphertext.is_not(None)))
         try:
             p.credential_ciphertext = encrypt(cfg.provider_key_dir, p.issuer, p.id, raw, create=not existing)
         except CredentialError:

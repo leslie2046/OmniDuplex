@@ -210,7 +210,10 @@ class McpServer(Base):
     issuer: Mapped[str] = mapped_column(String(1024), index=True)
     name: Mapped[str] = mapped_column(String(64))
     label: Mapped[str] = mapped_column(String(32))
-    connection_ref: Mapped[str] = mapped_column(String(64))
+    connection_ciphertext: Mapped[str | None] = mapped_column(Text)
+    endpoint_host: Mapped[str] = mapped_column(String(1024), default="", server_default="")
+    has_authorization: Mapped[bool] = mapped_column(default=False, server_default="false")
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     enabled: Mapped[bool] = mapped_column(default=True)
     version: Mapped[int] = mapped_column(default=1)
 

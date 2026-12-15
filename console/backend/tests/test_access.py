@@ -20,7 +20,7 @@ from tests import provider
 
 
 @pytest.fixture
-def setup():
+def setup(tmp_path):
     url = os.environ["OD_TEST_DATABASE_URL"]
     schema = "test_" + uuid4().hex
     engine = create_engine(url)
@@ -29,7 +29,8 @@ def setup():
     scoped = make_url(url).update_query_dict({"options": "-csearch_path=" + schema})
     cfg = Settings(_env_file=None, database_url=scoped.render_as_string(hide_password=False),
                    origin="https://console.test", oidc_issuer=provider.issuer, allow_local_http=True,
-                   oidc_client_id="test", oidc_client_secret="test-only", auto_approve=False)
+                   oidc_client_id="test", oidc_client_secret="test-only", auto_approve=False,
+                   provider_key_dir=str(tmp_path / "keys"))
     db = create_engine(scoped)
     try:
         Base.metadata.create_all(db)
@@ -249,13 +250,11 @@ def test_app_key_lifecycle(setup):
 
 def test_shared_mcp_grants(setup, monkeypatch):
     from app import mcp_catalog
-    from app.config import McpConnection
-
-    setup.mcp_connections = {"test": McpConnection(
-        endpoint="https://mcp.test/mcp?token=private-test-token", authorization="Bearer private-test-secret")}
 
     async def discovery(connection, label):
         assert label == "test"
+        assert connection.endpoint.get_secret_value() == "https://mcp.test/mcp?token=private-test-token"
+        assert connection.authorization.get_secret_value() == "Bearer private-test-secret"
         return ["lookup", "search"]
 
     monkeypatch.setattr(mcp_catalog, "discover_tools", discovery)
@@ -264,12 +263,30 @@ def test_shared_mcp_grants(setup, monkeypatch):
     assert change(admin, profile(user), "approve").status_code == 200
     root = "/api/admin/mcp"
     assert user.get(root).status_code == 403
-    spec = {"name": "Tools", "label": "test", "connection_ref": "test", "enabled": True}
+    spec = {"name": "Tools", "label": "test", "endpoint": "https://mcp.test/mcp?token=private-test-token",
+            "authorization": "Bearer private-test-secret", "enabled": True}
+    invalid = admin.post(root, json={**spec, "endpoint": "ftp://mcp.test/private-test-token"})
+    assert invalid.status_code == 422 and "private-test" not in invalid.text
+    invalid = admin.post(root, json={**spec, "authorization": ["private-test-secret"]})
+    assert invalid.status_code == 422 and "private-test" not in invalid.text
     created = admin.post(root, json=spec)
     assert created.status_code == 201
     server = created.json()
     url = root + "/" + server["id"]
-    assert "private-test" not in admin.get(root).text
+    assert "private-test" not in created.text and "private-test" not in admin.get(root).text
+    assert server["endpoint_host"] == "mcp.test" and server["has_authorization"]
+    assert "connections" not in admin.get(root).json()
+    from app.models import McpServer
+    engine = create_engine(setup.database_url.get_secret_value())
+    try:
+        with Session(engine) as db:
+            stored = db.get(McpServer, server["id"])
+            assert stored.connection_ciphertext.startswith("v1:")
+            assert "private-test" not in stored.connection_ciphertext
+            assert mcp_catalog.stored_connection(setup, stored).endpoint.get_secret_value() == spec["endpoint"]
+            assert mcp_catalog.stored_connection(setup, stored).authorization.get_secret_value() == spec["authorization"]
+    finally:
+        engine.dispose()
     found = admin.post(url + "/discover")
     assert found.status_code == 200
     server = found.json()
@@ -286,13 +303,26 @@ def test_shared_mcp_grants(setup, monkeypatch):
     assert saved.status_code == 200
     assert saved.json()["tools"][0]["selected"]
     assert user.patch(grants, json={"version": app["version"], "tool_ids": []}).status_code == 409
-    server = admin.patch(url, json={**spec, "enabled": False, "version": server["version"]}).json()
+    metadata = {"name": "Tools", "label": "test", "enabled": True}
+    server = admin.patch(url, json={**metadata, "enabled": False, "version": server["version"]}).json()
+    assert server["has_authorization"]
     assert user.get(grants).json()["tools"][0]["selected"]
     assert not user.get(grants).json()["tools"][0]["available"]
-    server = admin.patch(url, json={**spec, "version": server["version"]}).json()
+    server = admin.patch(url, json={**metadata, "version": server["version"]}).json()
+    assert server["has_authorization"]
     assert user.get(grants).json()["tools"][0]["available"]
     cleared = admin.patch(url + "/tools", json={"version": server["version"], "tool_ids": []})
     assert cleared.status_code == 200
+    assert user.get(grants).json()["tools"] == []
+    # Re-authorize then rotate the connection: old tools and grants must disappear.
+    server = admin.patch(url + "/tools", json={"version": cleared.json()["version"], "tool_ids": [tid]}).json()
+    assert user.patch(grants, json={"version": user.get(grants).json()["version"], "tool_ids": [tid]}).is_success
+    assert admin.patch(url, json={**metadata, "version": server["version"],
+                                  "endpoint": "https://replacement.test/mcp"}).status_code == 422
+    changed = admin.patch(url, json={**metadata, "version": server["version"],
+                                    "endpoint": "https://replacement.test/mcp", "authorization": ""})
+    assert changed.is_success and changed.json()["tools"] == []
+    assert changed.json()["endpoint_host"] == "replacement.test" and not changed.json()["has_authorization"]
     assert user.get(grants).json()["tools"] == []
     assert "private-test" not in admin.get("/api/admin/audit-events").text
 
@@ -331,3 +361,79 @@ def test_session_defaults_access_and_validation(setup):
     assert reset.status_code == 200
     assert reset.json()["defaults"]["instructions"] is None
     assert reset.json()["defaults"]["allow_override"] is True
+
+
+def test_private_mcp_inspection_and_inherited_counts(setup, monkeypatch):
+    from contextlib import asynccontextmanager
+    from pathlib import Path
+    from types import SimpleNamespace
+    from app import mcp_catalog, mcp_executor
+    calls = []
+
+    async def discovery(connection, label):
+        return ["lookup"]
+
+    @asynccontextmanager
+    async def session(connection):
+        assert connection.authorization.get_secret_value() == "Bearer fixture-secret"
+        async def rpc(method, params, rid):
+            if method == "tools/list":
+                return {"tools": [{"name": "lookup", "description": "Lookup", "inputSchema": {"type": "object"}}]}
+            assert method == "tools/call"
+            calls.append(params)
+            return {"content": [{"type": "text", "text": "fixture-secret"}]}
+        yield rpc
+
+    monkeypatch.setattr(mcp_catalog, "discover_tools", discovery)
+    monkeypatch.setattr(mcp_catalog, "mcp_session", session)
+    admin = signin(setup, "owner")
+    one, two = signin(setup, "one"), signin(setup, "two")
+    for user in (one, two):
+        assert change(admin, profile(user), "approve").is_success
+    root = "/api/admin/mcp"
+    spec = {"name": "Private tools", "label": "private", "endpoint": "https://mcp.test/mcp?token=fixture-secret",
+            "authorization": "Bearer fixture-secret", "owner_id": profile(one)["id"]}
+    assert one.post(root, json=spec).status_code == 403
+    assert admin.post(root, json={**spec, "owner_id": 9999999}).status_code == 422
+    created = admin.post(root, json=spec)
+    assert created.status_code == 201
+    url = root + "/" + created.json()["id"]
+    server = admin.post(url + "/discover").json()
+    tid = server["tools"][0]["id"]
+    inspect_url = url + "/tools/" + tid + "/inspect"
+    assert two.post(inspect_url, json={"version": server["version"]}).status_code == 403
+    inspected = admin.post(inspect_url, json={"version": server["version"]})
+    assert inspected.is_success and inspected.json()["status"] == "schema" and not calls
+    assert admin.post(inspect_url, json={"version": server["version"], "arguments_json": "{}"}).status_code == 422
+    assert admin.post(inspect_url, json={"version": server["version"], "arguments_json": "[]", "confirm": True}).status_code == 422
+    tested = admin.post(inspect_url, json={"version": server["version"], "arguments_json": "{}", "confirm": True})
+    assert tested.is_success and tested.json()["status"] == "completed" and len(calls) == 1
+    assert "fixture-secret" not in tested.text
+    server = admin.patch(url + "/tools", json={"version": server["version"], "tool_ids": [tid]}).json()
+    a, b = [user.post("/api/me/apps", json={"name": "App", "model": "cascade-local"}).json() for user in (one, two)]
+    grants = lambda item: "/api/me/apps/" + item["id"] + "/mcp"
+    assert two.get(grants(b)).json()["tools"] == []
+    assert two.patch(grants(b), json={"version": b["version"], "tool_ids": [tid]}).status_code == 422
+    saved = one.patch(grants(a), json={"version": a["version"], "tool_ids": [tid]})
+    assert saved.is_success
+    assert one.get("/api/me/apps").json()[0]["mcp_tool_count"] == 1
+    assert admin.get(root).json()["servers"][0]["app_count"] == 1
+    assert admin.get(root).json()["servers"][0]["tools"][0]["app_count"] == 1
+    issued = one.post("/api/me/apps/" + a["id"] + "/keys", json={"name": "SDK"}).json()
+    grant = SimpleNamespace(app_id=a["id"], version=saved.json()["version"], model="cascade-local",
+                            user_id=profile(one)["id"], key_id=issued["key"]["id"], session_digest=None)
+    engine = create_engine(setup.database_url.get_secret_value())
+    try:
+        assert set(mcp_executor.routes(engine, setup, grant)) == {"private__lookup"}
+        assert admin.patch(url, json={"name": spec["name"], "label": spec["label"], "enabled": True,
+                                      "owner_id": None, "version": server["version"]}).is_success
+        assert mcp_executor.routes(engine, setup, grant) == {}
+    finally:
+        engine.dispose()
+    assert one.get("/api/me/apps").json()[0]["mcp_tool_count"] == 0
+    assert two.get(grants(b)).json()["tools"][0]["available"]
+    assert "fixture-secret" not in admin.get("/api/admin/audit-events").text
+    next(Path(setup.provider_key_dir).glob("*.pem")).unlink()
+    assert admin.post(url + "/discover").status_code == 503
+    assert admin.post(root, json={**spec, "name": "Another", "label": "another"}).status_code == 503
+    assert not list(Path(setup.provider_key_dir).glob("*.pem"))

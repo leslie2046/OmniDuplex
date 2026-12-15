@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from .access import digest, now
 from .api_binding import available, resolve
-from .models import ApiKey, Application, Audit, RealtimeSession, User
+from .models import ApiKey, AppMcpGrant, Application, Audit, McpServer, McpTool, RealtimeSession, User
 from .session_defaults import DefaultsEdit, DefaultsView, SessionDefaults
 
 
@@ -58,6 +58,7 @@ class AppView(AppEdit):
     id: str
     created_at: datetime
     active_keys: int
+    mcp_tool_count: int | None = None
 
 
 class KeyInput(BaseModel):
@@ -100,10 +101,21 @@ def revoke_owner_keys(db, owner_id):
                .values(revoked_at=now()))
 
 
-def app_view(item, count):
+def app_view(item, count, mcp_count):
     return AppView(id=item.id, name=item.name, description=item.description, model=item.model,
                    enabled=item.enabled, version=item.version, created_at=item.created_at,
-                   active_keys=count, provider_model_id=item.provider_model_id)
+                   active_keys=count, mcp_tool_count=mcp_count, provider_model_id=item.provider_model_id)
+
+
+def mcp_count_query():
+    return (select(func.count(AppMcpGrant.tool_id))
+        .join(McpTool, McpTool.id == AppMcpGrant.tool_id)
+        .join(McpServer, McpServer.id == McpTool.server_id)
+        .where(AppMcpGrant.app_id == Application.id, McpTool.enabled, McpServer.enabled,
+               McpServer.connection_ciphertext.is_not(None),
+               Application.model.in_(("cascade-local", "cascade-api", "aura")),
+               or_(McpServer.owner_id.is_(None), McpServer.owner_id == Application.owner_id))
+        .correlate(Application).scalar_subquery())
 
 
 def active_count():
@@ -159,8 +171,9 @@ def router(database, current, cfg):
         event(db, item, action, before)
         db.flush()
         count = db.scalar(select(active_count()).where(ApiKey.app_id == item.id))
+        tools = db.scalar(select(mcp_count_query()).select_from(Application).where(Application.id == item.id))
         db.commit()
-        return app_view(item, count)
+        return app_view(item, count, tools)
 
     @api.get("/available-api-models")
     def api_models(user: User = Depends(active), db: Session = Depends(database)) -> list[ApiModelChoice]:
@@ -173,10 +186,10 @@ def router(database, current, cfg):
 
     @api.get("")
     def apps(user: User = Depends(active), db: Session = Depends(database)) -> list[AppView]:
-        rows = db.execute(select(Application, active_count()).outerjoin(ApiKey)
+        rows = db.execute(select(Application, active_count(), mcp_count_query()).outerjoin(ApiKey)
                           .where(Application.owner_id == user.id).group_by(Application.id)
                           .order_by(Application.created_at.desc()))
-        return [app_view(item, count) for item, count in rows]
+        return [app_view(item, count, tools) for item, count, tools in rows]
 
     @api.post("", status_code=201)
     def create(value: AppInput, user: User = Depends(active), db: Session = Depends(database)) -> AppView:

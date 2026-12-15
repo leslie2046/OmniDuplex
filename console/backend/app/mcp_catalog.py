@@ -1,44 +1,60 @@
-"""Shared MCP metadata and grants. Catalog discovery never executes tools."""
+"""Encrypted MCP connections, scoped grants and administrator diagnostics."""
 import asyncio
 from contextlib import asynccontextmanager
 import json
 import re
 import secrets
+from time import monotonic
+from urllib.parse import parse_qsl, urlsplit
 from uuid import uuid4
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .models import AppMcpGrant, Application, Audit, McpServer, McpTool, User
+from .config import McpConnection
+from .models import AppMcpGrant, Application, Audit, McpServer, McpTool, ModelProvider, User
+from .provider_credentials import CredentialError, decrypt, encrypt
 
 NAME = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
-class ServerInput(BaseModel):
+class ServerMetadata(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=64)
     label: str = Field(min_length=1, max_length=32, pattern=r"^[A-Za-z0-9_-]+$")
-    connection_ref: str = Field(min_length=1, max_length=64)
     enabled: bool = True
+    owner_id: int | None = Field(default=None, ge=1, le=2147483647, strict=True)
 
 
-class ServerEdit(ServerInput):
+class ServerInput(ServerMetadata):
+    endpoint: str = Field(min_length=1, max_length=4096)
+    authorization: str | None = Field(default=None, max_length=8192)
+
+
+class ServerEdit(ServerMetadata):
     version: int = Field(ge=1)
+    # Omission preserves the current value; an empty authorization clears it.
+    endpoint: str | None = Field(default=None, min_length=1, max_length=4096)
+    authorization: str | None = Field(default=None, max_length=8192)
 
 
 class ToolView(BaseModel):
     id: str
     name: str
     enabled: bool
+    app_count: int | None = None
 
 
-class ServerView(ServerEdit):
+class ServerView(ServerMetadata):
     id: str
+    version: int
     configured: bool
+    endpoint_host: str
+    has_authorization: bool
     tools: list[ToolView]
     app_count: int
 
@@ -46,7 +62,22 @@ class ServerView(ServerEdit):
 class Catalog(BaseModel):
     executor_enabled: bool
     servers: list[ServerView]
-    connections: list[str]
+
+
+class McpInspectInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int = Field(ge=1)
+    arguments_json: str | None = Field(default=None, max_length=16384)
+    confirm: bool = False
+
+
+class McpInspection(BaseModel):
+    name: str
+    description: str
+    schema_json: str
+    status: str
+    elapsed_ms: int
+    result_json: str | None = None
 
 
 class Selection(BaseModel):
@@ -75,9 +106,46 @@ class AppTools(BaseModel):
     tools: list[AppTool]
 
 
+def validated_connection(endpoint, authorization):
+    try:
+        return McpConnection(endpoint=endpoint, authorization=authorization)
+    except ValueError:
+        raise HTTPException(422, "mcp_invalid_connection") from None
+
+
+def stored_connection(cfg, row):
+    if not row.connection_ciphertext:
+        raise CredentialError("MCP connection missing")
+    try:
+        raw = decrypt(cfg.provider_key_dir, row.issuer, "mcp:" + row.id, row.connection_ciphertext)
+        return McpConnection.model_validate(json.loads(raw))
+    except (ValueError, CredentialError):
+        raise CredentialError("MCP credential unavailable") from None
+
+
+def save_connection(db, cfg, row, connection):
+    # Reuse the issuer key volume but bind ciphertext to a distinct MCP identity.
+    existing = db.scalar(select(func.count()).select_from(McpServer).where(
+        McpServer.issuer == row.issuer, McpServer.connection_ciphertext.is_not(None)))
+    existing += db.scalar(select(func.count()).select_from(ModelProvider).where(
+        ModelProvider.issuer == row.issuer, ModelProvider.credential_ciphertext.is_not(None)))
+    endpoint = connection.endpoint.get_secret_value()
+    authorization = connection.authorization.get_secret_value()
+    host = urlsplit(endpoint).netloc
+    if len(host) > 1024:
+        raise HTTPException(422, "mcp_invalid_connection")
+    try:
+        row.connection_ciphertext = encrypt(cfg.provider_key_dir, row.issuer, "mcp:" + row.id,
+            json.dumps({"endpoint": endpoint, "authorization": authorization}), create=not existing)
+    except CredentialError:
+        raise HTTPException(503, "mcp_credential_unavailable") from None
+    row.endpoint_host, row.has_authorization = host, bool(authorization)
+
+
+
 @asynccontextmanager
 async def mcp_session(connection):
-    """One bounded Streamable HTTP session to a deployment-owned endpoint."""
+    """One bounded Streamable HTTP session to an administrator-registered endpoint."""
     headers = {"Accept": "application/json, text/event-stream"}
     if auth := connection.authorization.get_secret_value():
         headers["Authorization"] = auth
@@ -197,20 +265,37 @@ def mcp_router(cfg, database, current, admin):
         tools = db.scalars(select(McpTool).where(McpTool.server_id == row.id).order_by(McpTool.name)).all()
         count = db.scalar(select(func.count(func.distinct(AppMcpGrant.app_id))).select_from(AppMcpGrant).join(
             McpTool, McpTool.id == AppMcpGrant.tool_id).where(McpTool.server_id == row.id))
-        return ServerView(id=row.id, name=row.name, label=row.label, connection_ref=row.connection_ref,
-            enabled=row.enabled, version=row.version, configured=row.connection_ref in cfg.mcp_connections,
-            tools=[ToolView(id=t.id, name=t.name, enabled=t.enabled) for t in tools], app_count=count)
+        counts = dict(db.execute(select(AppMcpGrant.tool_id, func.count(AppMcpGrant.app_id))
+            .join(McpTool, McpTool.id == AppMcpGrant.tool_id)
+            .where(McpTool.server_id == row.id).group_by(AppMcpGrant.tool_id)).all())
+        return ServerView(id=row.id, name=row.name, label=row.label, owner_id=row.owner_id,
+            enabled=row.enabled, version=row.version, configured=bool(row.connection_ciphertext),
+            endpoint_host=row.endpoint_host, has_authorization=row.has_authorization,
+            tools=[ToolView(id=t.id, name=t.name, enabled=t.enabled, app_count=counts.get(t.id, 0)) for t in tools], app_count=count)
+
+    def validate_owner(db, actor, owner_id):
+        if owner_id is not None and not db.scalar(select(User.id).where(
+                User.id == owner_id, User.issuer == actor.issuer, User.status == "active")):
+            raise HTTPException(422, "mcp_invalid_owner")
+
+    def load_connection(row):
+        try:
+            return stored_connection(cfg, row)
+        except CredentialError:
+            raise HTTPException(503, "mcp_credential_unavailable") from None
 
     @api.get("/api/admin/mcp")
     def catalog(actor: User = Depends(admin), db: Session = Depends(database)) -> Catalog:
         rows = db.scalars(select(McpServer).where(McpServer.issuer == actor.issuer).order_by(McpServer.name)).all()
-        return Catalog(executor_enabled=cfg.mcp_executor_enabled, servers=[view(db, r) for r in rows], connections=sorted(cfg.mcp_connections))
+        return Catalog(executor_enabled=cfg.mcp_executor_enabled, servers=[view(db, r) for r in rows])
 
     @api.post("/api/admin/mcp", status_code=201)
     def create(value: ServerInput, actor: User = Depends(admin), db: Session = Depends(database)) -> ServerView:
-        if value.connection_ref not in cfg.mcp_connections:
-            raise HTTPException(422, "mcp_connection_missing")
-        row = McpServer(id="mc_" + uuid4().hex, issuer=actor.issuer, **value.model_dump())
+        connection = validated_connection(value.endpoint, value.authorization or "")
+        validate_owner(db, actor, value.owner_id)
+        row = McpServer(id="mc_" + uuid4().hex, issuer=actor.issuer,
+            name=value.name, label=value.label, enabled=value.enabled, owner_id=value.owner_id)
+        save_connection(db, cfg, row, connection)
         db.add(row)
         record(db, actor, "mcp.create", row.id)
         return view(db, row)
@@ -219,12 +304,30 @@ def mcp_router(cfg, database, current, admin):
     def edit(sid: str, value: ServerEdit, actor: User = Depends(admin), db: Session = Depends(database)) -> ServerView:
         row = server(db, actor, sid)
         check(row, value.version)
-        if value.connection_ref not in cfg.mcp_connections and value.enabled:
+        owner_id = value.owner_id if "owner_id" in value.model_fields_set else row.owner_id
+        if owner_id != row.owner_id:
+            validate_owner(db, actor, owner_id)
+            # Scope changes require explicit fresh authorization.
+            db.execute(delete(AppMcpGrant).where(AppMcpGrant.tool_id.in_(
+                select(McpTool.id).where(McpTool.server_id == row.id))))
+        connection_changed = False
+        if value.endpoint is not None or value.authorization is not None:
+            old = load_connection(row) if row.connection_ciphertext else None
+            old_endpoint = old.endpoint.get_secret_value() if old else ""
+            old_auth = old.authorization.get_secret_value() if old else ""
+            endpoint = old_endpoint if value.endpoint is None else value.endpoint
+            authorization = old_auth if value.authorization is None else value.authorization
+            if endpoint != old_endpoint and old_auth and value.authorization is None:
+                raise HTTPException(422, "mcp_authorization_required_for_endpoint_change")
+            connection = validated_connection(endpoint, authorization)
+            connection_changed = (endpoint, authorization) != (old_endpoint, old_auth)
+            if connection_changed:
+                save_connection(db, cfg, row, connection)
+        elif not row.connection_ciphertext and value.enabled:
             raise HTTPException(422, "mcp_connection_missing")
-        if value.connection_ref != row.connection_ref or value.label != row.label:
+        if connection_changed or value.label != row.label:
             db.execute(delete(McpTool).where(McpTool.server_id == row.id))
-        for k, v in value.model_dump(exclude={"version"}).items():
-            setattr(row, k, v)
+        row.name, row.label, row.enabled, row.owner_id = value.name, value.label, value.enabled, owner_id
         row.version += 1
         record(db, actor, "mcp.update", row.id)
         return view(db, row)
@@ -239,9 +342,9 @@ def mcp_router(cfg, database, current, admin):
     @api.post("/api/admin/mcp/{sid}/discover")
     def discover(sid: str, actor: User = Depends(admin), db: Session = Depends(database)) -> ServerView:
         row = server(db, actor, sid)
-        connection = cfg.mcp_connections.get(row.connection_ref)
-        if not connection or not row.enabled:
+        if not row.connection_ciphertext or not row.enabled:
             raise HTTPException(409, "mcp_connection_missing")
+        connection = load_connection(row)
         version, label = row.version, row.label
         db.rollback()
         try:
@@ -277,6 +380,101 @@ def mcp_router(cfg, database, current, admin):
         record(db, actor, "mcp.allowlist", sid)
         return view(db, row)
 
+    @api.post("/api/admin/mcp/{sid}/tools/{tid}/inspect")
+    def inspect(sid: str, tid: str, value: McpInspectInput, actor: User = Depends(admin),
+                db: Session = Depends(database)) -> McpInspection:
+        row = server(db, actor, sid)
+        check(row, value.version)
+        if not row.connection_ciphertext or not row.enabled:
+            raise HTTPException(409, "mcp_connection_missing")
+        tool = db.scalar(select(McpTool).where(McpTool.id == tid, McpTool.server_id == sid))
+        if not tool:
+            raise HTTPException(404, "mcp_tool_missing")
+        args = None
+        if value.arguments_json is not None:
+            if not value.confirm:
+                raise HTTPException(422, "mcp_test_confirmation_required")
+            try:
+                args = json.loads(value.arguments_json)
+                if not isinstance(args, dict) or len(json.dumps(args, allow_nan=False).encode()) > 16384:
+                    raise ValueError
+            except (ValueError, RecursionError, UnicodeError):
+                raise HTTPException(422, "mcp_invalid_arguments") from None
+        connection = load_connection(row)
+        label, name, version = row.label, tool.name, row.version
+        endpoint = connection.endpoint.get_secret_value()
+        auth = connection.authorization.get_secret_value()
+        confidential = {endpoint, auth, auth.split(" ", 1)[-1] if auth else ""}
+        confidential.update(v for _, v in parse_qsl(urlsplit(endpoint).query, keep_blank_values=False))
+
+        def redact(text):
+            for secret in sorted(confidential - {""}, key=len, reverse=True):
+                text = text.replace(secret, "[redacted]")
+                text = text.replace(json.dumps(secret, ensure_ascii=True)[1:-1], "[redacted]")
+            return text
+
+        def recheck():
+            # Verify both role and route again after network IO.
+            live_actor = db.scalar(select(User).where(User.id == actor.id, User.issuer == actor.issuer,
+                User.status == "active", User.role == "admin"))
+            current_row = server(db, actor, sid)
+            check(current_row, version)
+            if live_actor is None or not current_row.enabled or not db.scalar(select(McpTool.id).where(
+                    McpTool.id == tid, McpTool.server_id == sid, McpTool.name == name)):
+                raise HTTPException(409, "mcp_stale")
+            db.rollback()
+
+        db.rollback()
+        started = monotonic()
+
+        async def run():
+            async with mcp_session(connection) as rpc:
+                remote = (await list_remote_tools(rpc, label)).get(name)
+                if not remote:
+                    raise HTTPException(409, "mcp_tool_missing")
+                schema = remote.get("inputSchema")
+                if not isinstance(schema, dict) or schema.get("type") != "object":
+                    raise ValueError("invalid schema")
+                schema_json = json.dumps(schema, ensure_ascii=True, allow_nan=False, indent=2)
+                if len(schema_json.encode()) > 16384:
+                    raise ValueError("schema too large")
+                description = remote.get("description")
+                description = description[:4000] if isinstance(description, str) else ""
+                result = None
+                status = "schema"
+                if args is not None:
+                    recheck()
+                    # Intent is committed before dispatch; never retry a side-effecting test.
+                    record(db, actor, "mcp.test.request", sid + "/" + tid)
+                    recheck()
+                    response = await rpc("tools/call", {"name": name, "arguments": args}, 100)
+                    if not isinstance(response, dict):
+                        raise ValueError("invalid tool result")
+                    result = json.dumps(response, ensure_ascii=True, allow_nan=False, indent=2)
+                    if len(result.encode()) > 65536:
+                        raise ValueError("result too large")
+                    status = "tool_error" if response.get("isError") else "completed"
+                return McpInspection(name=name, description=redact(description),
+                    schema_json=redact(schema_json), result_json=redact(result) if result is not None else None,
+                    status=status, elapsed_ms=round((monotonic() - started) * 1000))
+
+        try:
+            output = asyncio.run(run())
+            recheck()
+        except HTTPException:
+            db.rollback()
+            if args is not None:
+                record(db, actor, "mcp.test.failed", sid + "/" + tid)
+            raise
+        except Exception:
+            db.rollback()
+            if args is not None:
+                record(db, actor, "mcp.test.failed", sid + "/" + tid)
+            raise HTTPException(502, "mcp_inspection_failed") from None
+        if args is not None:
+            record(db, actor, "mcp.test." + output.status, sid + "/" + tid)
+        return output
+
     def app(db, actor, aid):
         if actor.status != "active":
             raise HTTPException(403, "approval_required")
@@ -286,16 +484,20 @@ def mcp_router(cfg, database, current, admin):
             raise HTTPException(404, "app_missing")
         return row
 
-    def app_view(db, actor, row):
+    def app_view(db, actor, row, lock_servers=False):
         granted = set(db.scalars(select(AppMcpGrant.tool_id).where(AppMcpGrant.app_id == row.id)))
-        tools = db.execute(select(McpTool, McpServer).join(McpServer, McpServer.id == McpTool.server_id)
-                           .where(McpServer.issuer == actor.issuer, McpTool.enabled)
-                           .order_by(McpServer.name, McpTool.name))
+        query = (select(McpTool, McpServer).join(McpServer, McpServer.id == McpTool.server_id)
+                 .where(McpServer.issuer == actor.issuer, McpTool.enabled,
+                        or_(McpServer.owner_id.is_(None), McpServer.owner_id == actor.id))
+                 .order_by(McpServer.name, McpTool.name))
+        if lock_servers:
+            query = query.with_for_update(of=McpServer)
+        tools = db.execute(query)
         return AppTools(executor_enabled=cfg.mcp_executor_enabled and row.model in ('cascade-local', 'cascade-api', 'aura'), version=row.version, tools=[
             AppTool(id=t.id, name=s.label + "__" + t.name, server=s.name,
-                    available=s.enabled and s.connection_ref in cfg.mcp_connections,
+                    available=s.enabled and bool(s.connection_ciphertext),
                     selected=t.id in granted)
-            for t, s in tools if t.id in granted or (s.enabled and s.connection_ref in cfg.mcp_connections)])
+            for t, s in tools if t.id in granted or (s.enabled and bool(s.connection_ciphertext))])
 
     @api.get("/api/me/apps/{aid}/mcp")
     def application_tools(aid: str, actor: User = Depends(current), db: Session = Depends(database)) -> AppTools:
@@ -307,7 +509,7 @@ def mcp_router(cfg, database, current, admin):
         check(row, value.version)
         if row.model == "minicpm-o":
             raise HTTPException(409, "mcp_unsupported")
-        available = app_view(db, actor, row)
+        available = app_view(db, actor, row, lock_servers=True)
         selected = set(value.tool_ids)
         if not selected <= {t.id for t in available.tools if t.available or t.selected}:
             raise HTTPException(422, "mcp_invalid_tools")
