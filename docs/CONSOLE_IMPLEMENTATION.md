@@ -448,3 +448,11 @@ Console 从固定的 managed API Head 地址派生私有 POST /internal/omnidupl
 管理员 GET /api/admin/providers/{provider_id}/asr-usage 支持 UTC start/end（含首尾最多 31 天）、历史 model_id、app_id、key_id；返回各状态请求数、有效成功耗时样本数、平均成功识别时延、按历史 ASR 模型分组，以及 ended_without_response_trace（已结束会话中已知 input_ref 但没有匹配的持久化 response trace）。后者只是观测到的关联缺失，不能直接认定 Judge 拒绝、无语音回复或用户输入未识别。普通用户/管理员按原会话可见性规则 GET /api/me/sessions/{session_id}/asr-calls（分页，每页10条）查看自己的识别尝试及是否有已关联 response trace；无法关联输入的返回 null。旧数据不反推归属，缺测耗时不填 0；ASR 与 LLM Token 账本独立。升级迁移 0037 及 Native/Console 匹配版本。旧 Native 不会发此观测，旧 Console 不应接入新 Native 的内部观测；先升级 Console 再重启匹配 Head。
 
 新增签名防重放/篡改、输入/结果限长、转录-only、权限、维护保护、幂等、凭据变化、Gateway 内部事件过滤、失败/取消/未知状态、历史模型归属、去重、跨租户及保留清理回归测试。真实录音与供应商实机探测、流式 ASR、其余供应商账务集成仍待完成。本轮未改变 UI 页面、布局、组件、样式或视觉基线，UI 必须先提交原型获批。
+
+## Provider UI v1.8（用户审核通过，已实现待验证）
+
+本版以 2026-12-15 用户批准的交互稿 OmniDuplex-Provider-Review-v1.8.html 为准，保留 UI 1.2 共享导航、品牌、明暗主题及组件。供应商排序 vLLM、千问、DeepSeek、硅基流动、MiniMax、Xinference。模型目录仅模型 ID、类型、启用小开关、引用应用；无别名、独立凭据、绑定状态、能力测试、模型详情操作列。启停请求保持隐藏的历史 alias、Thinking 与独立凭据，不能因界面精简覆盖。停用有引用的模型先确认。批量添加复用 discover/import；连接配置仅 URL 和 API Key，留空保留原值；不提供清除密钥复选框。无 Provider 用量统计界面，后端接口及数据保留。仅显示已接入官方余额 API 的供应商（DeepSeek）；小图标原位刷新，不弹窗不跳转，不把缺测当零余额。
+
+新增管理员 GET /api/admin/providers/{provider_id}/models/{model_id}/apps?page=1（每页20条，同 issuer、包括停用应用、计数和列表共用引用规则）；非零引用数字弹出带应用名称、图标和类型的列表，点击进入 /apps/{app_id}/model。自己的应用进入原有可编辑模型配置；非本人引用应用通过 GET /api/admin/providers/referenced-apps/{app_id} 读取同 issuer 且仍有 Provider 引用的最小模型配置，只读、不暴露密钥、工具或会话内容，不放宽既有应用写权限。应用绑定变动刷新 Provider 引用数据。应用创建和模型配置支持独立 LLM、ASR（默认本地；远程失败不自动回退），有流水线预览。会话详情呈现独立 ASR 识别尝试及关联响应观测状态，推理运行监控独立显示辅助 CPU Worker，支持原有维护排空后的日志与重启；不混入 GPU Stage 编号。
+
+新增权限、引用列表和只读详情后端测试；浏览器测试覆盖模型开关、确认、引用弹层、导航、余额刷新、ASR 绑定，以及 1440×920 / 390×844 双主题截图。没有新增数据库迁移，不改变既有 Provider API 的隐藏功能。原型文件及截图此前在对话中审核，仓库此次记录批准范围；原历史 UI 1.2 交互稿和其他视觉基线未重写。CI 和生产供应商联调结果待确认。

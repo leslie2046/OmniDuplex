@@ -9,7 +9,7 @@ from uuid import uuid4
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
-from sqlalchemy import select, func
+from sqlalchemy import select, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -109,6 +109,24 @@ class ConnectionSlot(BaseModel):
 class Catalog(BaseModel):
     providers: list[ProviderView]
     connections: list[ConnectionSlot]
+
+
+class ProviderAppReference(BaseModel):
+    id: str
+    name: str
+    model: Literal["cascade-api"]
+    enabled: bool
+
+
+class ProviderAppReferences(BaseModel):
+    total: int
+    items: list[ProviderAppReference]
+
+
+class ReferencedAppDetail(ProviderAppReference):
+    version: int
+    llm_model: str | None
+    asr_model: str | None
 
 
 class Discovery(BaseModel):
@@ -294,6 +312,58 @@ def provider_router(cfg, database, admin):
         p = owned(db, actor, provider_id)
         check_version(p, version)
         raise HTTPException(409, "provider_preset_cannot_delete")
+
+    @api.get("/{provider_id}/models/{model_id}/apps")
+    def model_app_references(provider_id: str, model_id: str, actor: User = Depends(admin),
+                             db: Session = Depends(database),
+                             page: int = Query(1, ge=1, le=1000000)) -> ProviderAppReferences:
+        # Read-only and issuer-scoped. The same reference set drives counts and
+        # list results, including disabled applications.
+        p = db.scalar(select(ModelProvider).where(ModelProvider.id == provider_id,
+            ModelProvider.issuer == actor.issuer, ModelProvider.preset_id.is_not(None)))
+        if p is None:
+            raise HTTPException(404, "unknown_provider")
+        m = db.scalar(select(ProviderModel.id).where(ProviderModel.provider_id == p.id,
+                                                    ProviderModel.id == model_id))
+        if m is None:
+            raise HTTPException(404, "unknown_model")
+        refs = app_references(db, p)
+        query = (select(Application).join(refs, refs.c.app_id == Application.id)
+                 .where(refs.c.model_id == m))
+        total = db.scalar(select(func.count()).select_from(query.subquery()))
+        rows = db.scalars(query.order_by(Application.name, Application.id)
+                          .offset((page - 1) * 20).limit(20)).all()
+        return ProviderAppReferences(total=total, items=[
+            ProviderAppReference(id=a.id, name=a.name, model=a.model, enabled=a.enabled)
+            for a in rows])
+
+    @api.get("/referenced-apps/{app_id}")
+    def referenced_app(app_id: str, actor: User = Depends(admin),
+                       db: Session = Depends(database)) -> ReferencedAppDetail:
+        # A provider administrator may inspect the binding of a referenced app,
+        # not act as its owner. Never expose API keys, tools or session contents.
+        model_scope = (select(ProviderModel.id).join(ModelProvider,
+                ModelProvider.id == ProviderModel.provider_id)
+            .where(ModelProvider.issuer == actor.issuer, ModelProvider.preset_id.is_not(None)))
+        a = db.scalar(select(Application).join(User, User.id == Application.owner_id)
+            .where(Application.id == app_id, User.issuer == actor.issuer,
+                   Application.model == "cascade-api",
+                   or_(Application.provider_model_id.in_(model_scope),
+                       Application.asr_model_id.in_(model_scope))))
+        if a is None:
+            raise HTTPException(404, "app_missing")
+
+        def binding(mid):
+            if mid is None:
+                return None
+            row = db.execute(select(ModelProvider.name, ProviderModel.model_id)
+                .join(ProviderModel, ProviderModel.provider_id == ModelProvider.id)
+                .where(ProviderModel.id == mid, ModelProvider.issuer == actor.issuer,
+                       ModelProvider.preset_id.is_not(None))).one_or_none()
+            return " / ".join(row) if row else "绑定不可用"
+
+        return ReferencedAppDetail(id=a.id, name=a.name, model=a.model, enabled=a.enabled,
+            version=a.version, llm_model=binding(a.provider_model_id), asr_model=binding(a.asr_model_id))
 
     @api.post("/{provider_id}/models", status_code=201)
     def create_model(provider_id: str, value: ModelInput, actor: User = Depends(admin),

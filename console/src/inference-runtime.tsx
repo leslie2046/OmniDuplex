@@ -16,7 +16,7 @@ type GPU=Snapshot['gpus'][number]
 const statusNames={ok:'已采样',unreachable:'采集器不可达',unauthorized:'采集器认证失败',invalid:'快照格式或实例不匹配',stale:'采集数据已过期'}
 const states={created:'已创建',running:'运行中',paused:'已暂停',restarting:'重启中',removing:'移除中',exited:'已退出',dead:'异常停止'}
 const health={healthy:'健康',unhealthy:'不健康',starting:'初始化中'}
-const stageNames:Record<string,string>={head:'Head',asr:'ASR',judge:'Response Judge',llm:'LLM','llm-api':'LLM API',talker:'Talker',code2wav:'Code2Wav'}
+const stageNames:Record<string,string>={head:'Head',asr:'ASR',judge:'Response Judge',llm:'LLM','llm-api':'LLM API','asr-api':'API ASR Worker',talker:'Talker',code2wav:'Code2Wav'}
 const stateBadge=(r:Replica|undefined)=>r?<span className={'state '+(r.state==='running'?'active':r.state==='exited'||r.state==='dead'?'pending':'')}>{states[r.state]}</span>:<span className="state pending">未发现容器</span>
 const val=(n:number|null|undefined,unit:string)=>n==null?'—':n.toLocaleString('en-US',{maximumFractionDigits:1})+' '+unit
 const healthLabel=(r?:Replica)=>r?.health?health[r.health]:'无健康检查'
@@ -64,6 +64,14 @@ function RuntimeMonitor({monitor,session,controlEnabled,logsEnabled}:{monitor:Mo
         </dl>{logButton(r)}</article>)}</div>
         <Notice>容器运行状态来自 Docker；没有独立健康检查的 Stage 不等同于模型已加载或已注册到 Head。重启次数仅为当前容器计数。</Notice>
       </>}
+      {snapshot.docker_status==='ok'&&!!snapshot.api_asr_worker?.length&&<section aria-label="辅助 CPU Worker">
+        <h3>辅助 CPU Worker</h3>
+        {snapshot.api_asr_worker.map(r=><article key={r.id}><div className="title"><div><b>API ASR Worker</b><small>CPU · asr-api</small></div>{stateBadge(r)}</div>
+          <dl><dt>容器</dt><dd><code>{r.id}</code></dd><dt>健康检查</dt><dd>{healthLabel(r)}</dd><dt>启动时间</dt><dd>{formatTime(r.started_at??null)}</dd></dl>
+          {logsEnabled&&<StageLogButton target={{monitor_id:monitor.id,service:'asr-api',replica:r.id}} label="API ASR Worker" session={session}/>}
+        </article>)}
+        <Notice>此 Worker 不属于 GPU StagePool。健康仅表示通信就绪，不代表供应商识别通过。</Notice>
+      </section>}
       <h3>Native Stage 就绪状态</h3>
       {snapshot.native_readiness && Date.now()-snapshot.native_readiness.sampled_at*1000<=45000?
         <section aria-label="Native Stage 就绪状态">

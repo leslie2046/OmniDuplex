@@ -674,6 +674,23 @@ export interface paths {
         patch: operations["edit_model_api_admin_providers__provider_id__models__model_id__patch"];
         trace?: never;
     };
+    "/api/admin/providers/{provider_id}/models/{model_id}/apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Model App References */
+        get: operations["model_app_references_api_admin_providers__provider_id__models__model_id__apps_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/providers/{provider_id}/models/{model_id}/probes": {
         parameters: {
             query?: never;
@@ -701,6 +718,23 @@ export interface paths {
         };
         /** Provider Usage */
         get: operations["provider_usage_api_admin_providers__provider_id__usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/providers/referenced-apps/{app_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Referenced App */
+        get: operations["referenced_app_api_admin_providers_referenced_apps__app_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1960,7 +1994,27 @@ export interface components {
         LogPreview: {
             /** Lines */
             lines: string[];
-            /** Replica */
+            /** ReferencedAppDetail */
+        ReferencedAppDetail: {
+            /** Asr Model */
+            asr_model: string | null;
+            /** Enabled */
+            enabled: boolean;
+            /** Id */
+            id: string;
+            /** Llm Model */
+            llm_model: string | null;
+            /**
+             * Model
+             * @constant
+             */
+            model: "cascade-api";
+            /** Name */
+            name: string;
+            /** Version */
+            version: number;
+        };
+        /** Replica */
             replica: string;
             /**
              * Sampled At
@@ -2419,6 +2473,27 @@ export interface components {
             status: "pending" | "active" | "disabled";
             /** Version */
             version: number;
+        };
+        /** ProviderAppReference */
+        ProviderAppReference: {
+            /** Enabled */
+            enabled: boolean;
+            /** Id */
+            id: string;
+            /**
+             * Model
+             * @constant
+             */
+            model: "cascade-api";
+            /** Name */
+            name: string;
+        };
+        /** ProviderAppReferences */
+        ProviderAppReferences: {
+            /** Items */
+            items: components["schemas"]["ProviderAppReference"][];
+            /** Total */
+            total: number;
         };
         /** ProviderAsrModel */
         ProviderAsrModel: {
@@ -4575,6 +4650,40 @@ export interface operations {
             };
         };
     };
+    model_app_references_api_admin_providers__provider_id__models__model_id__apps_get: {
+        parameters: {
+            query?: {
+                page?: number;
+            };
+            header?: never;
+            path: {
+                model_id: string;
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderAppReferences"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     model_probes_api_admin_providers__provider_id__models__model_id__probes_get: {
         parameters: {
             query?: never;
@@ -4667,6 +4776,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProviderUsageView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    referenced_app_api_admin_providers_referenced_apps__app_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReferencedAppDetail"];
                 };
             };
             /** @description Validation Error */

@@ -555,3 +555,7 @@ Endpoint 与 Authorization 加密入 PostgreSQL，控制台直接注册、发现
 ### API ASR 独立探测与识别尝试统计（待验证）
 
 迁移 0037：ASR 模型通过生产 Worker 做短测试音频与参考文本比对，不触发 LLM/TTS、不保存内容。独立识别尝试账本统计成功、空结果、失败、取消及未知终态，并支持历史模型、应用、Key 筛选和会话识别 Trace。不依赖是否生成助手回复。新增 UI 待原型审核，真实语音联调待验证。见 [实施说明](docs/CONSOLE_IMPLEMENTATION.md)。
+
+### Provider UI v1.8（已实现，待验证）
+
+按审核通过的 v1.8 精简供应商页面、余额原位刷新、四列模型目录、启用开关、批量添加及引用应用弹层跳转；支持独立 ASR/LLM 应用配置、ASR 识别记录和 CPU Worker 运维。其他用户引用应用仅提供管理员只读详情。保留隐藏的后端能力，无新增数据库迁移。见 [实施说明](docs/CONSOLE_IMPLEMENTATION.md)。

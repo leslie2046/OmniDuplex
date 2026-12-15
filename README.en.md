@@ -374,3 +374,7 @@ Remote ASR seeds the same request-local timing origin as subsequent Native stage
 ### Independent API ASR probes and recognition observations (pending validation)
 
 Migration 0037 adds signed ASR-only probes through the production Worker with a short test recording and known reference text, and a separate recognition-attempt ledger for successes, empty results, failures, cancellations and unknown outcomes independent of assistant responses. Historical attribution, per-provider filters and per-session traces are retained without storing audio or transcripts. UI requires prototype approval; real-provider speech and streaming ASR validation remain pending. See [implementation notes](docs/CONSOLE_IMPLEMENTATION.md).
+
+### Approved Provider UI v1.8 (pending validation)
+
+Implement the approved compact provider catalog, inline supported-account balance refresh, model switches, batch add and clickable referenced-app popovers. Existing owner permissions remain intact; other referenced apps expose only read-only binding metadata to issuer admins. Add independent ASR/LLM configuration, ASR attempt records and auxiliary CPU worker operations. No new migration. Hidden backend capabilities remain available. See [implementation notes](docs/CONSOLE_IMPLEMENTATION.md).

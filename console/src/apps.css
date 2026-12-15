@@ -62,3 +62,9 @@ pre.snippet { white-space:pre-wrap;max-height:45vh;overflow:auto }
 .keyCards dl { gap:var(--od-space-2) var(--od-space-4) }
 .keyCards article:last-child { border-bottom:0 }
 @media(max-width:1000px){ .keyName,.keyActions .ant-btn { min-height:var(--od-hit) } }
+
+.appFormActions {gap:var(--od-space-2)}
+.appPipeline {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:var(--od-space-2)}
+.appPipeline>div {display:grid;gap:var(--od-space-2);padding:var(--od-space-3);border:1px solid var(--od-line);border-radius:var(--od-control-radius);overflow-wrap:anywhere;background:var(--od-bg)}
+.appPipeline>div.selected {background:var(--od-selected);border-color:var(--od-link)}
+@media(max-width:1000px){.appPipeline{grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr))}}

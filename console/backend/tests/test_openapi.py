@@ -64,6 +64,10 @@ def test_offline_http_contract(monkeypatch):
     assert "api_key" not in models["ProviderProbeView"]["properties"]
     assert "app_count" in models["ProviderView"]["properties"]
     assert "/api/admin/providers/{provider_id}/usage" in paths
+    assert "/api/admin/providers/{provider_id}/models/{model_id}/apps" in paths
+    assert "/api/admin/providers/referenced-apps/{app_id}" in paths
+    assert set(models["ProviderAppReference"]["properties"]) == {"id", "name", "model", "enabled"}
+    assert set(models["ReferencedAppDetail"]["properties"]) == {"id", "name", "model", "enabled", "version", "llm_model", "asr_model"}
     assert "/api/admin/providers/{provider_id}/asr-usage" in paths
     assert "/api/me/sessions/{session_id}/asr-calls" in paths
     assert {"audio_pcm16", "expected_text"}.isdisjoint(models["ProviderProbeView"]["properties"])

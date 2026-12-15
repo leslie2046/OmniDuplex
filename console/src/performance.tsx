@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Empty, Notice, Pagination, Spin } from './ui'
+import { Alert, Button, Empty, Notice, Pagination, Spin, Table } from './ui'
 import { formatTime, request } from './client'
 import McpTraces from './mcp-traces'
 import type { BrowserPlaybackMetrics } from './browser-playback'
@@ -22,7 +22,7 @@ const valid=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v)&&v>
 function Waterfall({stages,model,requestScoped=false}:{stages:Record<string,Stage>;model?:string|null;requestScoped?:boolean}){
   const rows=Object.entries(stages).sort(([a],[b])=>Number(a)-Number(b)).map(([id,s])=>{
     const label=model==='aura'?(['ASR','AURA · LLM','Talker','Code2Wav'][Number(id)]||'Stage '+id):
-      id==='0'?'ASR':valid(s.omni_codec_recv_ms)?'Code2Wav':valid(s.omni_codec_first_ms)?'Talker':
+      id==='0'?(s.omni_api_asr_completed===true?'API ASR':'ASR'):valid(s.omni_codec_recv_ms)?'Code2Wav':valid(s.omni_codec_first_ms)?'Talker':
       valid(s.omni_llm_output_tokens)?'LLM':'Stage '+id
     const codec=label==='Code2Wav',talker=label==='Talker'
     const submit=codec?s.omni_codec_recv_ms:s.omni_observed_submit_ms
@@ -108,10 +108,37 @@ export function ResponseDetails({row,model,sessionId,mcpEnabled=false}:{row:Resp
   </details>
 }
 
+type AsrPage=ApiResponse<'/api/me/sessions/{session_id}/asr-calls'>
+type AsrCall=AsrPage['items'][number]
+const asrStatus:Record<AsrCall['status'],string>={unknown:'未知终态',succeeded:'成功',empty:'空结果',failed:'失败',cancelled:'取消'}
+function AsrAttempts({sessionId}:{sessionId:string}){
+  const [page,setPage]=useState(1)
+  const query=useQuery({queryKey:['session-asr-calls',sessionId,page],
+    queryFn:()=>request<AsrPage>('/api/me/sessions/'+sessionId+'/asr-calls?page='+page),refetchInterval:15000})
+  const rows=query.data?.items||[]
+  if(query.data&&!query.data.asr_model&&!query.data.total)return null
+  return <section className="perfSection" aria-label="ASR 识别请求"><div className="title"><h3>ASR 识别请求</h3><Button type="link" onClick={()=>void query.refetch()}>刷新</Button></div>
+    {query.isPending?<Spin/>:query.isError?<Alert type="error" message="无法读取 ASR 识别记录"/>:query.data&&<>
+      <small>历史 ASR 模型：{query.data.asr_model||'未记录'} · 共 {query.data.total} 次识别尝试</small>
+      {!rows.length?<Empty description="暂无已观测的远程识别请求"/>:<>
+      <div className="wide"><Table<AsrCall> flat rowKey="id" dataSource={rows} pagination={false} columns={[
+        {title:'识别请求 / 时间',render:(_,r)=><><code title={r.id}>{r.id.slice(0,12)}…</code><small>{formatTime(r.observed_at)}</small></>},
+        {title:'终态',render:(_,r)=><span className={'state '+(r.status==='succeeded'?'active':r.status==='failed'||r.status==='empty'?'pending':'')}>{asrStatus[r.status]}</span>},
+        {title:'识别耗时',render:(_,r)=>ms(r.total_ms)},
+        {title:'关联响应 Trace',render:(_,r)=>r.response_trace_observed===null?'无法关联':r.response_trace_observed?'已观测到':'未观测到'}
+      ]}/></div>
+      <div className="narrow">{rows.map(r=><article key={r.id}><div className="title"><code>{r.id.slice(0,12)}…</code><span className={'state '+(r.status==='succeeded'?'active':r.status==='failed'?'pending':'')}>{asrStatus[r.status]}</span></div>
+      <dl><dt>时间</dt><dd>{formatTime(r.observed_at)}</dd><dt>识别耗时</dt><dd>{ms(r.total_ms)}</dd><dt>关联响应 Trace</dt><dd>{r.response_trace_observed===null?'无法关联':r.response_trace_observed?'已观测到':'未观测到'}</dd></dl></article>)}</div>
+      <Pagination simple current={page} total={query.data.total} pageSize={10} hideOnSinglePage showSizeChanger={false} onChange={setPage}/>
+      </>}
+      <Notice>记录不含音频或转录正文。没有关联响应 Trace 不代表 Judge 拒绝；未知终态和缺失耗时不按失败或 0 处理。</Notice>
+    </>}
+  </section>
+}
 export function SessionPerformance({sessionId}:{sessionId:string}){
   const [page,setPage]=useState(1)
   const query=useQuery({queryKey:['session-performance',sessionId,page],queryFn:()=>request<TracePage>('/api/me/sessions/'+sessionId+'/responses?page='+page),refetchInterval:15000})
-  return <section className="perfSection"><div className="title"><h3>响应性能</h3><Button type="link" onClick={()=>query.refetch()}>刷新</Button></div>
+  return <>{query.data?.model==='cascade-api'&&<AsrAttempts key={sessionId} sessionId={sessionId}/>}<section className="perfSection"><div className="title"><h3>响应性能</h3><Button type="link" onClick={()=>query.refetch()}>刷新</Button></div>
     {query.isPending?<Spin/>:query.error?<Alert type="error" message="无法读取性能记录"/>:query.data&&<>
       <small>内部 Trace · 数据来源：Console PostgreSQL</small>
       <small>{query.data.model||'历史模式未记录'}{query.data.llm_model?' · 绑定模型 '+query.data.llm_model:''} · {query.data.ready_at?'已收到会话就绪事件':'未记录就绪事件'}</small>
@@ -120,5 +147,5 @@ export function SessionPerformance({sessionId}:{sessionId:string}){
       <small>仅保存实际观测的数值与不可逆关联标识。不含对话正文、音频、凭证或工具参数。浏览器首播为客户端上报，缺失表示未测得或未上报。</small>
       {query.data.mcp_trace_enabled&&<McpTraces key={sessionId} sessionId={sessionId}/>}
     </>}
-  </section>
+  </section></>
 }
