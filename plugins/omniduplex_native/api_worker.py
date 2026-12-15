@@ -15,6 +15,7 @@ from starlette.requests import ClientDisconnect
 
 from omniduplex_native.api_capacity import Admission, DEFAULT_CAPACITY, capacity_from_env
 from omniduplex_native.api_worker_metrics import worker_lifespan
+from omniduplex_native.api_request_metrics import RequestMetrics
 from omniduplex_native.api_llm import ApiLLMError, ApiLLMOutput, stream_chat
 from omniduplex_native.api_routes import RouteCatalog, catalog_from_env
 from omniduplex_native.api_managed_routes import managed_route, resolver_from_env
@@ -34,6 +35,7 @@ class WorkerEndpoint:
 
 def create_app(config, provider_stream=stream_chat, *, resolver=None, max_concurrent=None):
     capacity = Admission(MAX_CONCURRENT if max_concurrent is None else max_concurrent)
+    metrics = RequestMetrics()
     async def health(request):
         return Response(status_code=204)
 
@@ -43,12 +45,15 @@ def create_app(config, provider_stream=stream_chat, *, resolver=None, max_concur
     async def generate(request):
         if not capacity.try_acquire():
             return Response(status_code=503)
+        observation = metrics.begin()
+        outcome = "cancelled"
         try:
             async with asyncio.timeout(5):
                 raw = bytearray()
                 async for chunk in request.stream():
                     if len(raw) + len(chunk) > MAX_REQUEST_BYTES:
                         capacity.release()
+                        observation.finish("too_large")
                         return Response(status_code=413)
                     raw.extend(chunk)
                 data = json.loads(raw)
@@ -61,14 +66,18 @@ def create_app(config, provider_stream=stream_chat, *, resolver=None, max_concur
                         or (data.get("sampling") is not None and not isinstance(data["sampling"], dict))):
                     raise ValueError
                 messages, tools, sampling = data["messages"], data["tools"], data.get("sampling")
-        except (ClientDisconnect, TimeoutError, ValueError, TypeError, KeyError, RecursionError):
+        except (ClientDisconnect, TimeoutError, ValueError, TypeError, KeyError, RecursionError) as exc:
             capacity.release()
+            observation.finish("cancelled" if isinstance(exc, ClientDisconnect) else
+                               "timeout" if isinstance(exc, TimeoutError) else "invalid")
             return Response(status_code=400)
-        except BaseException:
+        except BaseException as exc:
             capacity.release()
+            observation.finish("cancelled" if isinstance(exc, asyncio.CancelledError) else "failed")
             raise
 
         async def events():
+            nonlocal outcome
             previous_text = ""
             try:
                 route = data.get("route")
@@ -87,15 +96,21 @@ def create_app(config, provider_stream=stream_chat, *, resolver=None, max_concur
                         event = asdict(output)
                         event["text"] = output.text[len(previous_text):]
                         previous_text = output.text
+                        if event["text"]:
+                            observation.visible_text()
+                        if output.finish_reason is not None:
+                            outcome = "success"
                         yield json.dumps(event, ensure_ascii=False) + "\n"
                         if output.finish_reason is not None:
                             return
                 raise ApiLLMError("Remote LLM stream ended without completion")
             except ApiLLMError as exc:
+                outcome = "failed"
                 logger.warning("Stage 2 provider request failed (tools=%d, last_role=%s): %s",
                                len(tools), messages[-1]["role"], exc)
                 yield json.dumps({"error": str(exc)}) + "\n"
             except Exception:
+                outcome = "failed"
                 yield json.dumps({"error": "Remote LLM request failed"}) + "\n"
 
         class OwnedResponse(StreamingResponse):
@@ -107,11 +122,12 @@ def create_app(config, provider_stream=stream_chat, *, resolver=None, max_concur
                         await self.body_iterator.aclose()
                     finally:
                         capacity.release()
+                        observation.finish(outcome)
 
         return OwnedResponse(events(), media_type="application/x-ndjson")
 
     return Starlette(routes=[Route("/health", health), Route("/status", status), Route("/generate", generate, methods=["POST"])],
-                     lifespan=worker_lifespan("llm", capacity))
+                     lifespan=worker_lifespan("llm", capacity, metrics))
 
 
 async def stream_worker(endpoint, messages, *, tools=(), sampling=None, route=None):
