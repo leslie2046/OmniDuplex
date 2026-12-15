@@ -20,6 +20,7 @@ class User(Base):
     issuer: Mapped[str] = mapped_column(String(1024))
     subject: Mapped[str] = mapped_column(String(255))
     name: Mapped[str] = mapped_column(String(255))
+    username: Mapped[str | None] = mapped_column(String(255))
     email: Mapped[str | None] = mapped_column(String(320))
     auth_source: Mapped[str] = mapped_column(String(8), default='oidc', server_default='oidc')
     role: Mapped[str] = mapped_column(default="user")
