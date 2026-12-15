@@ -66,7 +66,7 @@ $('bars').innerHTML=['本地级联','API 级联','端到端'].map((name,i)=>{
   const n=[55,35,10][i]
   return `<div class="bar"><span>${name}</span><b class="track"><i style="width:${n}%;background:var(--od-${['success','blue','violet'][i]})"></i></b><code>${n}%</code></div>`
 }).join('')
-const labels='仪表盘 麦克风通话 应用 推理服务 模型供应商 用户管理 MCP网络 审计日志 系统设置 品牌声纹 工作台 侧栏 网格 线缆 历史 心跳 芯片 验证 安全告警 思考 工具 密钥 路由 用户 文档 通知 新建 信息 收件箱 刷新 搜索 上一页 下一页 展开 数据库 多云 日历 时间 耳机 桌面 电话 助手 代码 外链 更多 确认 返回 前进 参数 复制 云端 连接 退出 浅色 深色 关闭 编辑 电源 删除 函数 扫描 终端 广播 波形 未知文件 服务异常 锁定 指纹 速度 归档 加载 离线 挂断 静音 发送 播放 暂停 帮助'.split(' ')
+const labels='仪表盘 麦克风通话 应用 推理服务 模型供应商 用户管理 MCP网络 审计日志 系统设置 品牌声纹 工作台 侧栏 网格 线缆 历史 心跳 芯片 验证 安全告警 思考 工具 密钥 路由 用户 文档 通知 新建 信息 收件箱 刷新 搜索 上一页 下一页 展开 数据库 多云 日历 时间 耳机 桌面 电话 助手 代码 外链 更多 确认 返回 前进 参数 复制 云端 连接 退出 浅色 深色 关闭 编辑 电源 删除 函数 扫描 终端 广播 波形 未知文件 服务异常 锁定 指纹 速度 归档 加载 离线 挂断 静音 发送 播放 暂停 帮助 登录 显示密码 隐藏密码'.split(' ')
 function library(){
   const q=$('query').value.toLowerCase().trim()
   $('library').innerHTML=Object.keys(icons).map((key,i)=>
