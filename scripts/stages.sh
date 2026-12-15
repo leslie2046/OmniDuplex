@@ -4,7 +4,7 @@ set -eu
 cd "${OMNI_STAGE_DEPLOY_DIR:-$(dirname "$0")/..}"
 [ -f .env.unified ] || { echo 'cp .env.unified.example .env.unified first' >&2; exit 2; }
 usage() {
-  echo 'Usage: sh scripts/stages.sh {cascade_judge_9b|cascade_judge_api|aura} {config|start|stop|ps|logs [service]|pull [service]|restart service|upgrade|verify}' >&2
+  echo 'Usage: sh scripts/stages.sh {cascade_judge_9b|cascade_judge_api|aura} {config|start|stop|ps|logs [service]|pull [service]|restart service|upgrade|verify|api-status [llm-api|asr-api]}' >&2
   exit 2
 }
 OMNI_STAGE_PROFILE=${1:-}
@@ -452,6 +452,24 @@ case "${2:-}" in
   stop) maintenance_lock; check_profile; check_native_mode; compose down ;;
   ps) check_profile; compose ps -a ;;
   logs) check_profile; if [ -n "$service" ]; then validate_service "$service"; compose logs -f "$service"; else compose logs -f head; fi ;;
+  api-status)
+    [ "$API_LLM" = 1 ] || { echo 'API status requires cascade_judge_api.' >&2; exit 2; }
+    check_profile
+    case "$service" in
+      ""|llm-api|asr-api) ;;
+      *) usage ;;
+    esac
+    failed=0
+    if [ -z "$service" ] || [ "$service" = llm-api ]; then
+      echo 'LLM API Worker:'
+      compose exec -T llm-api python -m omniduplex_native.api_worker --status || failed=1
+    fi
+    if [ "$service" = asr-api ] || { [ -z "$service" ] && [ "$OMNI_ASR_API_ENABLED" = 1 ]; }; then
+      echo 'ASR API Worker:'
+      compose exec -T asr-api python -m omniduplex_native.api_asr_worker --status || failed=1
+    fi
+    exit "$failed"
+    ;;
   verify)
     check_profile
     if [ "$API_LLM" = 1 ]; then compose exec -T head python -m omniduplex_native.api_worker --check; fi
