@@ -59,7 +59,10 @@ class CapacityTests(unittest.TestCase):
 
 class WorkerStatusTests(unittest.IsolatedAsyncioTestCase):
     async def test_asr_capacity_status_and_recovery(self):
-        from tests.test_api_asr import ROUTE, AUDIO
+        import base64
+        import struct
+        ROUTE = {"route": "oda_" + "a" * 60, "connection_ref": "asr:pm_one", "model_id": "test-asr"}
+        AUDIO = base64.b64encode(struct.pack("<f", 0.0)).decode()
         started, release = asyncio.Event(), asyncio.Event()
 
         async def transcribe(config, wav):
