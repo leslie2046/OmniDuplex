@@ -8,7 +8,7 @@ import json
 
 import httpx
 
-from omniduplex_native.api_llm import ApiLLMError, ApiLLMOutput, http_error, sse_data
+from omniduplex_native.api_llm import ApiLLMError, ApiLLMOutput, http_error, sse_data, bounded_sse_lines
 
 
 def messages_payload(config, messages, tools, sampling):
@@ -73,7 +73,7 @@ def messages_payload(config, messages, tools, sampling):
 
 async def stream_minimax(config, messages, *, tools=(), sampling=None, client=None):
     owned = client is None
-    client = client or httpx.AsyncClient(timeout=config.timeout, follow_redirects=False)
+    client = client or httpx.AsyncClient(timeout=config.timeout, follow_redirects=False, trust_env=False)
     headers = {"Accept": "text/event-stream", "x-api-key": config.api_key,
                "anthropic-version": "2023-06-01"}
     text = ""
@@ -88,7 +88,7 @@ async def stream_minimax(config, messages, *, tools=(), sampling=None, client=No
                                      timeout=config.timeout) as response:
                 if response.status_code != 200:
                     raise await http_error(response)
-                async for data in sse_data(response.aiter_lines()):
+                async for data in sse_data(bounded_sse_lines(response)):
                     event = json.loads(data)
                     kind = event["type"]
                     if kind == "ping":
