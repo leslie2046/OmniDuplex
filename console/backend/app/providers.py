@@ -1,4 +1,5 @@
 """Admin-only fixed provider catalog and encrypted database credentials."""
+import asyncio
 import json
 import secrets
 import re
@@ -414,7 +415,7 @@ def provider_router(cfg, database, admin):
         commit(db, actor, "provider.model.delete", model_id)
 
     @api.post("/{provider_id}/discover")
-    def discover(provider_id: str, actor: User = Depends(admin), db: Session = Depends(database)) -> Discovery:
+    async def discover(provider_id: str, actor: User = Depends(admin), db: Session = Depends(database)) -> Discovery:
         p = owned(db, actor, provider_id)
         if not configured(p) or not p.enabled:
             raise HTTPException(409, "provider_unconfigured")
@@ -423,40 +424,58 @@ def provider_router(cfg, database, admin):
         except CredentialError:
             raise HTTPException(503, "provider_credential_unavailable") from None
         base_url = p.base_url
-        # The authorized administrator chooses a fixed cloud root or self-hosted URL.
+        issuer, actor_id, version = actor.issuer, actor.id, p.version
+        # Release the row lock before network IO. Never return an old catalog
+        # after credentials, configuration or administrator privileges change.
         db.rollback()
         headers = {"Authorization": "Bearer " + key} if key else {}
         try:
-            with httpx.Client(timeout=3, follow_redirects=False, trust_env=False) as client:
-                with client.stream("GET", base_url + "/models", headers=headers) as response:
-                    if response.status_code != 200:
-                        raise HTTPException(502, "provider_discovery_failed")
-                    body = bytearray()
-                    import time
-                    deadline = time.monotonic() + 5
-                    for chunk in response.iter_bytes(chunk_size=8192):
-                        body.extend(chunk)
-                        if len(body) > 1048576 or time.monotonic() > deadline:
+            async with asyncio.timeout(5):
+                async with httpx.AsyncClient(timeout=3, follow_redirects=False, trust_env=False) as client:
+                    async with client.stream("GET", base_url + "/models", headers=headers) as response:
+                        if response.status_code != 200:
                             raise HTTPException(502, "provider_discovery_failed")
+                        body = bytearray()
+                        async for chunk in response.aiter_bytes(chunk_size=8192):
+                            body.extend(chunk)
+                            if len(body) > 1048576:
+                                raise HTTPException(502, "provider_discovery_failed")
             rows = json.loads(body)["data"]
             if not isinstance(rows, list):
                 raise ValueError()
             ids = sorted({r["id"] for r in rows if isinstance(r, dict) and
-                          isinstance(r.get("id"), str) and 0 < len(r["id"]) <= 120})
-            return Discovery(model_ids=ids[:500])
-        except (httpx.HTTPError, ValueError, KeyError, TypeError, RecursionError):
+                          isinstance(r.get("id"), str) and 0 < len(r["id"]) <= 120
+                          and r["id"] == r["id"].strip()
+                          and not any(ord(c) < 32 or ord(c) == 127 for c in r["id"])})
+        except (httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError, RecursionError):
             raise HTTPException(502, "provider_discovery_failed") from None
+        finally:
+            headers.clear()
+            key = ""
+        if db.scalar(select(User.id).where(User.id == actor_id, User.issuer == issuer,
+                User.status == "active", User.role == "admin")) is None:
+            raise HTTPException(403, "admin_required")
+        p = db.scalar(select(ModelProvider).where(ModelProvider.id == provider_id,
+            ModelProvider.issuer == issuer, ModelProvider.preset_id.is_not(None)))
+        if p is None or p.version != version or not p.enabled or not configured(p):
+            raise HTTPException(409, "provider_stale")
+        return Discovery(model_ids=ids[:500])
 
     @api.post("/{provider_id}/import")
     def import_models(provider_id: str, value: ImportModels, actor: User = Depends(admin),
                       db: Session = Depends(database)) -> ProviderView:
+        lock_access(db)
         p = owned(db, actor, provider_id)
+        if not configured(p) or not p.enabled:
+            raise HTTPException(409, "provider_unconfigured")
+        if provider_probe_running(db, cfg, provider_id=p.id):
+            raise HTTPException(409, "probe_in_progress")
         rows = db.scalars(select(ProviderModel).where(ProviderModel.provider_id == p.id)).all()
         ids = {(m.kind, m.model_id) for m in rows}
         aliases = {m.alias for m in rows}
         for raw in dict.fromkeys(value.model_ids):
             name = raw.strip()
-            if not name or len(name) > 120:
+            if not name or len(name) > 120 or any(ord(c) < 32 or ord(c) == 127 for c in name):
                 raise HTTPException(422, "invalid_model_id")
             if (value.kind, name) in ids or name in aliases:
                 continue
