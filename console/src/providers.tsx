@@ -152,7 +152,7 @@ export default function ProvidersPanel({session}:{session:Session}){
         const result=await request<Provider>(p?root+'/'+p.id:root,session.csrf,p?{...spec,version:p.version}:spec,p?'PATCH':'POST')
         setApiKey('');setSelected(result.id);reset()
       }else if(editor.type==='model'){
-        const spec={model_id:modelId.trim(),kind:modelKind,enabled} satisfies ApiBody<'/api/admin/providers/{provider_id}/models','post'>
+        const spec={model_id:modelId.trim(),alias:modelId.trim(),kind:modelKind,enabled} satisfies ApiBody<'/api/admin/providers/{provider_id}/models','post'>
         await request(root+'/'+editor.provider.id+'/models',session.csrf,spec,'POST')
         reset()
       }else if(editor.type==='disable'){

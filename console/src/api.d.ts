@@ -1994,27 +1994,7 @@ export interface components {
         LogPreview: {
             /** Lines */
             lines: string[];
-            /** ReferencedAppDetail */
-        ReferencedAppDetail: {
-            /** Asr Model */
-            asr_model: string | null;
-            /** Enabled */
-            enabled: boolean;
-            /** Id */
-            id: string;
-            /** Llm Model */
-            llm_model: string | null;
-            /**
-             * Model
-             * @constant
-             */
-            model: "cascade-api";
-            /** Name */
-            name: string;
-            /** Version */
-            version: number;
-        };
-        /** Replica */
+            /** Replica */
             replica: string;
             /**
              * Sampled At
@@ -2771,6 +2751,26 @@ export interface components {
              * @enum {string}
              */
             reason: "agent_stopped_and_host_verified" | "operation_finished_and_host_verified";
+        };
+        /** ReferencedAppDetail */
+        ReferencedAppDetail: {
+            /** Asr Model */
+            asr_model: string | null;
+            /** Enabled */
+            enabled: boolean;
+            /** Id */
+            id: string;
+            /** Llm Model */
+            llm_model: string | null;
+            /**
+             * Model
+             * @constant
+             */
+            model: "cascade-api";
+            /** Name */
+            name: string;
+            /** Version */
+            version: number;
         };
         /** Replica */
         Replica: {
