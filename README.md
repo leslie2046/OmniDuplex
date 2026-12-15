@@ -141,6 +141,26 @@ python3 scripts/console.py deploy --admin-subject "YOUR_OIDC_SUB"
 
 打开 [本机控制台](http://127.0.0.1:18082) 验证登录。未配置首位管理员时，新用户默认等待审批，可补跑 `deploy --skip-build --admin-subject "YOUR_OIDC_SUB"`。登录、回调及真实推理需单独验收。
 
+### 一键构建全部项目镜像（待验证）
+
+在仓库根目录执行：
+
+```sh
+# 仅构建全部 6 个项目镜像
+sh scripts/build-all.sh
+
+# 全部构建与本地检查成功后，再依次推送至私有镜像仓库
+PUSH=1 sh scripts/build-all.sh
+```
+
+包括 Native Runtime（所有流水线和 Stage 共用）、Console API、Console Web、Console Backup、Monitor、Stage Control。Native 默认标签仍为 `0.34.0-native`，其余默认 `local`。默认仓库为 `testdify.njueai.cn:6000/leslie2046`，可用 `BUILD_REGISTRY` 覆盖（空字符串表示不加仓库前缀）。Console API/Web/Backup 共用 `CONSOLE_TAG`，Monitor 和 Stage Control 分别用 `MONITOR_TAG`、`CONTROL_TAG`；沿用已有 Native 构建参数、`IMAGE_REPOSITORY`、`IMAGE_TAG`、`CONSOLE_REGISTRY`、`MONITOR_IMAGE_PREFIX`、`CONTROL_IMAGE_PREFIX` 等覆盖项。标签和仓库应与目标部署配置一致；脚本不读取或改写部署环境文件。
+
+```sh
+PUSH=1 CONSOLE_TAG=v1 sh scripts/build-all.sh
+```
+
+构建机需 Docker、Python 3、已有 `omniduplex-base:native`（或显式设置上游基础镜像和源码参数），推送时须有目标仓库权限。构建阶段任一步失败即停止，不开始推送；推送不是跨镜像原子事务，中途失败时可能已有部分镜像上传。不会启动部署服务、迁移数据库、重新创建运行容器或重启模型。PostgreSQL、Nginx 等第三方基础镜像由 Docker 按需获取，不作为项目自建镜像重复构建或推送。新增无 Docker daemon 的编排回归测试，实际完整镜像构建及推送待验证。
+
 ### 单独构建镜像与版本部署
 
 构建不需要 OIDC 密钥或数据库。以下命令使用本地镜像名，两个镜像分别为 `omniduplex-console-api:v1` 和 `omniduplex-console-web:v1`。不传 `--tag` 时使用 `local`。
