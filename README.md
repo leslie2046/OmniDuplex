@@ -222,7 +222,7 @@ python3 scripts/console.py stop
 python3 scripts/console.py deploy --skip-build
 ```
 
-`stop` 保留数据库卷。升级前备份 PostgreSQL 和环境文件，使用新标签部署。只有数据库结构向后兼容时才能直接用旧标签加 `--skip-build` 回退应用。不要删除数据库卷或用重新生成的密码覆盖旧配置。更多配置见[后端手册](console/backend/README.md)。
+`stop` 根据实际运行容器的 `com.docker.compose.project=omniduplex-console` 标签停止 Console 服务，包括可选 AURA 代理，不需要重复传入启动参数或读取 `.env.console`。兼容精确名称 `omniduplex-console-stage-relay` 的无项目标签旧代理，不操作其他 Compose 项目。定时备份 Worker 和一次性维护任务仍独立管理，完整维护前先执行 `backup-stop` 并确认没有正在执行的维护任务。`stop` 保留容器和数据库卷。升级前备份 PostgreSQL 和环境文件，使用新标签部署。只有数据库结构向后兼容时才能直接用旧标签加 `--skip-build` 回退应用。不要删除数据库卷或用重新生成的密码覆盖旧配置。更多配置见[后端手册](console/backend/README.md)。
 
 ## 推理运维与高可用（待验证）
 

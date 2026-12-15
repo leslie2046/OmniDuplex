@@ -33,6 +33,55 @@ print('Console proxy, API and database ready.')
 """
 
 
+
+CONSOLE_PROJECT = "omniduplex-console"
+LEGACY_RELAY = "omniduplex-console-stage-relay"
+STOP_FORMAT = ('{{.ID}}\t{{.Names}}\t{{.Label "com.docker.compose.project"}}'
+               '\t{{.Label "com.docker.compose.service"}}'
+               '\t{{.Label "com.docker.compose.oneoff"}}')
+
+
+def stop_console(run):
+    """Stop the actual Console project, including optional Compose overlays.
+
+    The exact legacy standalone relay name is also supported, but never
+    take over a relay owned by a different Compose project. Keep scheduled
+    backup and one-off maintenance jobs under their independent lifecycle.
+    """
+    selected = {}
+    for selector in ("label=com.docker.compose.project=" + CONSOLE_PROJECT,
+                     "name=^/" + LEGACY_RELAY + "$"):
+        result = run("ps", "--no-trunc", "--filter", selector,
+                     "--format", STOP_FORMAT, capture_output=True, text=True)
+        for line in result.stdout.splitlines():
+            fields = line.split("\t")
+            if len(fields) != 5:
+                raise ValueError("Unexpected Docker container listing")
+            container, name, project, service, oneoff = fields
+            if project != CONSOLE_PROJECT and not (
+                    name == LEGACY_RELAY and not project):
+                continue
+            if service == "backup" or oneoff.lower() == "true":
+                continue
+            if not re.fullmatch(r"[0-9a-f]{64}", container):
+                raise ValueError("Invalid Docker container ID")
+            selected[container] = (name, service)
+
+    if not selected:
+        print("No running Console services or relays.")
+        return
+    # Stop the web/API/relay tier before PostgreSQL. Use full immutable
+    # container IDs so a replacement with the same name is not stopped.
+    for database in (False, True):
+        ids = [container for container, (name, service) in selected.items()
+               if (service == "db") == database]
+        if ids:
+            print("Stopping " + ", ".join(selected[container][0] for container in ids),
+                  flush=True)
+            run("stop", *ids)
+    print("Console services stopped; containers and volumes retained.")
+
+
 def initialize():
     template = (ROOT / ".env.console.example").read_text(encoding="utf-8")
     content = template.replace("POSTGRES_PASSWORD=", "POSTGRES_PASSWORD=" + secrets.token_hex(32), 1)
@@ -114,6 +163,9 @@ def main():
         for target in ("api", "web"):
             run(args.action, image(target))
         return
+    if args.action == "stop":
+        stop_console(run)
+        return
     if not ENV.is_file():
         parser.error("Missing .env.console. Run init first.")
     base = ["compose", "-p", "omniduplex-console", "--env-file", ENV.name, "-f", "docker-compose.console.yml"]
@@ -155,8 +207,6 @@ def main():
         compose("ps", "-a")
     elif args.action == "logs":
         compose("logs", "--tail", "100", "-f")
-    elif args.action == "stop":
-        compose("stop")
     elif args.action == "reset-admin":
         compose("up", "-d", "--wait", "--wait-timeout", "150", "db")
         compose("run", "--rm", "--no-deps", "-T", "api", "python", "-m", "app.local_admin", "--rotate")

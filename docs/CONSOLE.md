@@ -259,7 +259,7 @@ sh scripts/console.sh backup-now --tag v1
 sh scripts/console.sh backup-stop --tag v1
 ```
 
-本地构建可直接 backup-start --tag v1。先启动 db，使用同一 Linux 运维用户执行上述命令及备份/恢复；默认目录 backups/console，可指定 --backup-dir，所有操作须使用同一目录。Worker 以当前运维 UID/GID 运行，要求目录 0700 且归该用户所有。修改 .env.console 中 CONSOLE_BACKUP_INTERVAL_HOURS（1–168）、CONSOLE_BACKUP_RETENTION_DAYS（1–365）、CONSOLE_BACKUP_MIN_KEEP（1–100）后重新 backup-start 生效。backup-status 可查看容器健康，判断依据为最近成功归档时间，不代表真实试恢复。普通 Console 启停命令不管理独立 Worker；完整维护或恢复前先 backup-stop，确认恢复后再启动。备份镜像需独立构建/发布，正常 API/Web 镜像不变。备份仍是本地未加密敏感文件，需自行加密异地复制，监控磁盘余量。
+本地构建可直接 backup-start --tag v1。先启动 db，使用同一 Linux 运维用户执行上述命令及备份/恢复；默认目录 backups/console，可指定 --backup-dir，所有操作须使用同一目录。Worker 以当前运维 UID/GID 运行，要求目录 0700 且归该用户所有。修改 .env.console 中 CONSOLE_BACKUP_INTERVAL_HOURS（1–168）、CONSOLE_BACKUP_RETENTION_DAYS（1–365）、CONSOLE_BACKUP_MIN_KEEP（1–100）后重新 backup-start 生效。backup-status 可查看容器健康，判断依据为最近成功归档时间，不代表真实试恢复。普通 Console 启停命令不管理独立 Worker；完整维护或恢复前先 backup-stop，确认恢复后再启动。Console stop 直接按实际容器的 Compose project 标签发现所有普通服务（含可选 AURA 代理），兼容无项目标签且名称精确为 omniduplex-console-stage-relay 的旧代理，不依赖启动时的 overlay 参数，不停止其他项目、备份 Worker 或一次性维护任务；先停止非数据库服务再停止 db，保留容器、镜像和数据卷。真实宿主机验收待完成。备份镜像需独立构建/发布，正常 API/Web 镜像不变。备份仍是本地未加密敏感文件，需自行加密异地复制，监控磁盘余量。
 
 
 ### 独立 Stage Control Agent（待验证）
