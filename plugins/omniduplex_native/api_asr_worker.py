@@ -12,6 +12,7 @@ from starlette.requests import ClientDisconnect
 
 from omniduplex_native.api_capacity import Admission, DEFAULT_CAPACITY, capacity_from_env
 from omniduplex_native.api_worker_metrics import worker_lifespan
+from omniduplex_native.api_request_metrics import RequestMetrics
 from omniduplex_native.api_asr import (ApiASRError, MAX_AUDIO_B64, MAX_RESPONSE, TIMEOUT,
                                         pcm_to_wav, transcribe, transcript)
 from omniduplex_native.api_asr_routes import asr_descriptor, resolver_from_env
@@ -46,6 +47,7 @@ async def recognize_until_disconnect(request, resolver, route, wav, provider_tra
 
 def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None):
     capacity = Admission(MAX_CONCURRENT if max_concurrent is None else max_concurrent)
+    metrics = RequestMetrics()
 
     async def health(request):
         return Response(status_code=204)
@@ -57,12 +59,15 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None)
         # Bound concurrent accepted bodies and upstream calls.
         if not capacity.try_acquire():
             return Response(status_code=503)
+        observation = metrics.begin()
+        outcome = "failed"
         try:
             try:
                 async with asyncio.timeout(TIMEOUT + 4):
                     raw = bytearray()
                     async for chunk in request.stream():
                         if len(raw) + len(chunk) > MAX_BODY:
+                            outcome = "too_large"
                             return Response(status_code=413)
                         raw.extend(chunk)
                     body = json.loads(raw)
@@ -72,20 +77,31 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None)
                     try:
                         wav = pcm_to_wav(body["audio"])
                     except ApiASRError:
+                        outcome = "invalid"
                         return Response(status_code=400)
                     text = await recognize_until_disconnect(request, resolver, route, wav, provider_transcribe)
+                    outcome = "success" if text else "empty"
                     return JSONResponse({"text": text}, headers={"Cache-Control": "no-store"})
-            except (ClientDisconnect, ValueError, TypeError, KeyError, RecursionError, UnicodeError):
+            except ClientDisconnect:
+                outcome = "cancelled"
+                return Response(status_code=400)
+            except (ValueError, TypeError, KeyError, RecursionError, UnicodeError):
+                outcome = "invalid"
                 return Response(status_code=400)
             except TimeoutError:
+                outcome = "timeout"
                 return Response(status_code=504)
             except ApiASRError:
                 return Response(status_code=502)
+        except asyncio.CancelledError:
+            outcome = "cancelled"
+            raise
         finally:
             capacity.release()
+            observation.finish(outcome)
 
     return Starlette(routes=[Route("/health", health), Route("/status", status), Route("/transcribe", recognize, methods=["POST"])],
-                     lifespan=worker_lifespan("asr", capacity))
+                     lifespan=worker_lifespan("asr", capacity, metrics))
 
 
 async def recognize(route, audio, *, socket_path=SOCKET_PATH, transport=None):
