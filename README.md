@@ -571,3 +571,7 @@ Endpoint 与 Authorization 加密入 PostgreSQL，控制台直接注册、发现
 ### Native API 传输边界与取消回归（待验证）
 
 OpenAI-compatible 与 MiniMax SSE 共用解码后 8 MiB 总流量、1 MiB 单行及事件限制，不按固定大小累积 token delta；默认禁用环境代理，非法协议统一返回脱敏错误。ASR Worker 将非法 PCM 输入与上游故障区分，保持独立取消和资源清理。新增 CPU 测试覆盖畸形及超限 SSE、首段即时输出、LLM/ASR 取消清理。需要构建新版 Native 镜像并升级相关服务；真实供应商、GPU 与语音首包验收仍待验证。
+
+### Native API ASR 过期轮次取消（待验证）
+
+远程整段 ASR 提交后，Head 在识别等待期间每 50ms 检查可见的会话关闭、epoch 及固定路由变化；过期轮次取消子任务并等待清理，不提交迟到转录，不触发后续 Judge/LLM/TTS。正常完成不等待轮询周期，实际识别失败及外部任务取消沿用原语义。已经完成但随后过期的识别仍属于成功识别观测，不代表生成回复。取消 UDS 请求后 Worker 原有断开监测负责取消供应商请求；不能保证供应商已停止计费或远程运算。该机制只能感知已由 Native Runtime 更新的状态，不替代上游事件调度或语义打断。新增 CPU 回归测试，真实 Head 调度、GPU 及供应商取消验收待完成。需重建 Native 镜像，无 UI 或数据库迁移。

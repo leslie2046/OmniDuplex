@@ -28,15 +28,18 @@ EDITS = [
                 if self._ctx.run.closing:
                     return True, False
                 from omniduplex_native.api_asr_worker import committed_transcript
-                from omniduplex_native.api_asr_observation import observe_committed
+                from omniduplex_native.api_asr_observation import recognize_current_turn
                 from time import perf_counter
                 epoch = session.epoch
+                def asr_is_current():
+                    return (not self._ctx.run.closing and session.epoch == epoch
+                            and session.runtime_config.get(ASR_INFO) == asr_route)
                 asr_started = perf_counter()
-                streaming_text = await observe_committed(committed_transcript, asr_route, payload,
-                                                        self._out.emit, epoch=epoch)
+                streaming_text = await recognize_current_turn(
+                    committed_transcript, asr_route, payload, self._out.emit,
+                    epoch=epoch, is_current=asr_is_current)
                 asr_finished = perf_counter()
-                if (self._ctx.run.closing or session.epoch != epoch
-                        or session.runtime_config.get(ASR_INFO) != asr_route):
+                if streaming_text is None or not asr_is_current():
                     return True, False
                 payload["_streaming_asr_text"] = streaming_text
                 payload["_api_asr_timing"] = (asr_started, asr_finished)
