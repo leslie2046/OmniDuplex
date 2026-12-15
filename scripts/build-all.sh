@@ -39,7 +39,8 @@ backup="${console_prefix}omniduplex-console-backup:$console_tag"
 monitor="${monitor_prefix}omniduplex-monitor:$monitor_tag"
 control="${control_prefix}omniduplex-stage-control:$control_tag"
 
-printf 'Images to build:\n  %s\n' "$native" "$api" "$web" "$backup" "$monitor" "$control"
+printf 'Images to build:\n'
+printf '  %s\n' "$native" "$api" "$web" "$backup" "$monitor" "$control"
 export DOCKER_BUILDKIT=1
 
 # Reuse the native runtime's existing pinned-base checks and smoke test.
