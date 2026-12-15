@@ -12,7 +12,7 @@ const users = [
 ] satisfies Pick<Account,'id'|'name'|'email'|'role'|'status'>[]
 
 const accounts = users.map(user => ({
-  ...user, version:1, last_login:'2026-12-13T02:30:00Z'
+  ...user, username:user.id===4?'demo_admin':'demo_user_'+user.id, version:1, last_login:'2026-12-13T02:30:00Z'
 }))
 const views = [
   {name:'desktop', width:1440, height:920},
