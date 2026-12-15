@@ -52,8 +52,7 @@ def routes(engine, cfg, grant):
                     Application.model == grant.model, Application.enabled,
                     User.id == grant.user_id, User.issuer == cfg.oidc_issuer,
                     User.status == "active", McpServer.issuer == User.issuer,
-                    McpServer.enabled, McpTool.enabled,
-                    or_(McpServer.owner_id.is_(None), McpServer.owner_id == User.id)))
+                    McpServer.enabled, McpTool.enabled))
     if grant.key_id:
         query = query.join(ApiKey, ApiKey.app_id == Application.id).where(
             ApiKey.id == grant.key_id, ApiKey.revoked_at.is_(None),
