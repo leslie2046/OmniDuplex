@@ -1,7 +1,11 @@
 """Request-level worker measurements, independent of admission accounting."""
+from contextlib import contextmanager
 from time import perf_counter
 
-OUTCOMES = ("success", "empty", "failed", "cancelled", "timeout", "invalid", "too_large")
+OUTCOMES = ("success", "empty", "failed", "cancelled", "timeout", "invalid", "too_large",
+            "rate_limited", "network_error", "protocol_error")
+PHASES = ("request_parse", "audio_encode", "route_resolve", "provider_total",
+          "provider_first_text", "provider_after_first_text")
 
 
 class RequestMetrics:
@@ -14,6 +18,7 @@ class RequestMetrics:
             meter.create_histogram("omniduplex.api_worker.request_duration", unit="ms"),
             meter.create_histogram("omniduplex.api_worker.first_text", unit="ms"),
             kind,
+            meter.create_histogram("omniduplex.api_worker.phase_duration", unit="ms"),
         )
 
     def detach(self):
@@ -27,7 +32,7 @@ class RequestMetrics:
         if instruments is None:
             return
         try:
-            counter, latency, first_text, kind = instruments
+            counter, latency, first_text, kind, _ = instruments
             attrs = {"stage": kind, "outcome": outcome}
             counter.add(1, attrs)
             latency.record(duration, attrs)
@@ -38,20 +43,48 @@ class RequestMetrics:
             pass
 
 
+    def record_phase(self, phase, outcome, duration):
+        if self.instruments is None or phase not in PHASES:
+            return
+        try:
+            _, _, _, kind, histogram = self.instruments
+            histogram.record(duration, {"stage": kind, "outcome": outcome, "phase": phase})
+        except Exception:
+            pass
+
+
 class RequestObservation:
     def __init__(self, metrics):
         self.metrics = metrics
         self.started = perf_counter()
         self.first = None
         self.finished = False
+        self.phases = {}
 
     def visible_text(self):
         if self.first is None:
             self.first = (perf_counter() - self.started) * 1000
 
+    @contextmanager
+    def phase(self, name):
+        start = perf_counter()
+        try:
+            yield
+        finally:
+            end = perf_counter()
+            if name in PHASES:
+                self.phases[name] = max(0, (end - start) * 1000)
+            if name == "provider_total" and self.first is not None:
+                first = self.started + self.first / 1000
+                if start <= first <= end:
+                    self.phases["provider_first_text"] = (first - start) * 1000
+                    self.phases["provider_after_first_text"] = (end - first) * 1000
+
     def finish(self, outcome):
         if self.finished:
             return
         self.finished = True
-        self.metrics.record(outcome if outcome in OUTCOMES else "failed",
-                            (perf_counter() - self.started) * 1000, self.first)
+        outcome = outcome if outcome in OUTCOMES else "failed"
+        self.metrics.record(outcome, (perf_counter() - self.started) * 1000, self.first)
+        for phase, duration in self.phases.items():
+            self.metrics.record_phase(phase, outcome, duration)
