@@ -6,6 +6,14 @@ on:
       - 'plugins/omniduplex_native/cascade.py'
       - 'plugins/omniduplex_native/patch_streaming_asr.py'
       - 'scripts/stages.sh'
+      - 'scripts/build-all.sh'
+      - 'scripts/unified.sh'
+      - 'scripts/console.sh'
+      - 'scripts/console.py'
+      - 'tests/test_build_all.py'
+      - 'Dockerfile.console*'
+      - 'Dockerfile.monitor'
+      - 'Dockerfile.stage-control'
       - 'plugins/omniduplex_native/bridge.py'
       - 'plugins/omniduplex_native/prompt.py'
       - 'tests/test_api_*.py'
@@ -51,6 +59,8 @@ jobs:
         env:
           PYTHONPATH: plugins
       - run: sh -n scripts/stages.sh
+      - run: sh -n scripts/build-all.sh && sh -n scripts/unified.sh
+      - run: python -m unittest discover -s tests -p test_build_all.py -v
       - name: Verify actual Console signer against Native verifier
         env:
           PYTHONPATH: 'plugins:console/backend'
