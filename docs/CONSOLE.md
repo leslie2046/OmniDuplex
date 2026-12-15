@@ -44,7 +44,7 @@ UI 1.2 设计稿已归档。[验收记录](design/console/REVIEW.md)列出交互
 
 ### 1. 登录与准入
 
-1. 登录页只提供 OIDC 登录。控制台地址和身份提供方由部署环境配置。FastAPI 通过 Discovery 和授权码流程配合 PKCE 处理回调，验证签名、issuer、audience、过期时间、state 和 nonce。用 `(issuer, sub)` 唯一识别账号，邮箱仅用于展示。参见 [OIDC Core §5.7](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability)。
+1. 登录页提供用户名密码（仅已初始化的本地超级管理员）和 SSO 登录；未配置本地账号时只提供 SSO。SSO 底层使用 OIDC。控制台地址和身份提供方由部署环境配置。FastAPI 通过 Discovery 和授权码流程配合 PKCE 处理回调，验证签名、issuer、audience、过期时间、state 和 nonce。用 `(issuer, sub)` 唯一识别账号，邮箱仅用于展示。参见 [OIDC Core §5.7](https://openid.net/specs/openid-connect-core-1_0.html#ClaimStability)。
 2. 建议部署时用一次性初始化命令指定首位管理员的 issuer 和 sub。重复执行不得覆盖已有管理员。其他新身份建立 `pending` 用户，仅可查看审批状态和退出。管理员批准后成为 `active` 普通用户。禁止自动提升首位访客。
 3. 管理员可禁用账号或修改角色。事务内检查至少保留一位启用的管理员，并写入审计。禁用时撤销登录会话、票据和密钥，通知网关断开连接。恢复账号后需重新登录并创建新密钥。角色变化后使旧登录会话失效。
 4. 浏览器使用同源、服务端可撤销的会话，Cookie 设置 Secure、HttpOnly 和 SameSite=Lax，写操作校验 CSRF。退出使本地会话失效。FastAPI 对每次请求校验状态、角色和资源归属。参见 [OWASP 会话管理](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)及[授权指南](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)。
@@ -110,7 +110,7 @@ API lifespan 后台维护每 Worker 每 60 秒尝试一次（启动时也尝试�
 
 ## 初始本地超级管理员（待验证）
 
-迁移 0012 增加用户 auth_source 和每 issuer 单个 local_admins 凭据。新部署的 `sh scripts/console.sh init` 生成用户名 admin 和 48 字符随机密码，写入权限 0600 的私有 .env.console，不向终端打印密码；已有 .env.console 不会覆盖，部署者可自行追加 OD_ADMIN_USERNAME 与 OD_ADMIN_PASSWORD（16–256 UTF-8 字节）。两者都空时不创建；只配置一个或格式不符时拒绝初始化。部署脚本在 Alembic upgrade head 后执行 app.local_admin，API startup 同样幂等初始化。数据库仅保存随机盐 scrypt 哈希，不保存密码原文。首次创建后修改环境变量不会自动覆盖密码；清空环境变量也不会删除已创建的本地账号。用户名变更须先显式重置。OIDC 仍需原有部署配置，但本地登录不访问 OIDC 服务，独立登录入口仅在已创建账号时显示。与 OIDC subject 完全隔离，不按姓名或邮箱合并；角色仍为 admin，用户管理显示超级管理员，不允许通过控制台禁用或降级。已有 OIDC 管理员不受影响。
+迁移 0012 增加用户 auth_source 和每 issuer 单个 local_admins 凭据。新部署的 `sh scripts/console.sh init` 生成用户名 admin 和 48 字符随机密码，写入权限 0600 的私有 .env.console，不向终端打印密码；已有 .env.console 不会覆盖，部署者可自行追加 OD_ADMIN_USERNAME 与 OD_ADMIN_PASSWORD（16–256 UTF-8 字节）。两者都空时不创建；只配置一个或格式不符时拒绝初始化。部署脚本在 Alembic upgrade head 后执行 app.local_admin，API startup 同样幂等初始化。数据库仅保存随机盐 scrypt 哈希，不保存密码原文。首次创建后修改环境变量不会自动覆盖密码；清空环境变量也不会删除已创建的本地账号。用户名变更须先显式重置。OIDC 仍需原有部署配置，但本地登录不访问 OIDC 服务，本地用户名密码表单仅在已创建账号时直接显示。与 OIDC subject 完全隔离，不按姓名或邮箱合并；角色仍为 admin，用户管理显示超级管理员，不允许通过控制台禁用或降级。已有 OIDC 管理员不受影响。
 
 修改私有 .env.console 中两项变量后，用 `sh scripts/console.sh reset-admin --tag v1` 显式重置（tag 应与实际镜像一致），随后按原部署参数重新 start --skip-build 更新容器环境。命令只在已有本地账号时生效；撤销全部该账号登录会话，原应用 API Key 仍有效，必要时另行吊销。保留部署文件访问权限，不提交、分享或记录密码。失败尝试由数据库统一限频（每 issuer 每分钟最多 8 次有效格式的尝试），未知用户名也计数；可能暂时影响合法应急登录，生产反代建议额外配置可信 IP 限速。登录成功、初始化、重置写脱敏审计，不记录密码或哈希。保护降级：存在本地账号时禁止直接 downgrade 0012，避免身份被误转换为 OIDC；需明确迁移计划。新增真实数据库及浏览器测试，生产 OIDC 故障演练仍待验证。
 
@@ -399,7 +399,6 @@ Stage Control 与本地主机维护使用同一个空锁文件，保留 inode；
 
 
 迁移 0038 增加可空 `users.username`，本地管理员从已有凭据表安全回填，OIDC 账号保留原身份和姓名，重新登录后更新。UserInfo 可选读取限制为 issuer 同源且不跟随重定向，校验 `sub` 与已验证的 ID Token 一致；异常不阻断已有 OIDC 认证流程，也不持久化访问令牌。诊断日志仅输出固定原因码或 HTTP 状态，不输出身份资料、访问令牌或响应正文。此字段不用于鉴权或用户合并。升级需同步 Console API、Web 和数据库迁移，Native 镜像不变。
-
 
 ## 统一账号展示（待验证）
 
