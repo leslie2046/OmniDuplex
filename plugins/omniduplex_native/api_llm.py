@@ -18,6 +18,10 @@ class ApiLLMError(RuntimeError):
     """Safe error message: never include endpoint credentials or response bodies."""
 
 
+class ApiLLMTimeout(ApiLLMError):
+    """Bounded upstream deadline or HTTP timeout."""
+
+
 @dataclass(frozen=True)
 class ApiLLMConfig:
     base_url: str = field(repr=False)
@@ -247,7 +251,9 @@ async def stream_chat(config, messages, *, tools=(), sampling=None, client=None)
         yield ApiLLMOutput(text, tuple(calls[i] for i in sorted(calls)), finish,
                            count("prompt_tokens"), count("completion_tokens"), reasoning if calls else None,
                            reasoning_observed=bool(reasoning and reasoning.strip()))
-    except (httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+    except (TimeoutError, httpx.TimeoutException):
+        raise ApiLLMTimeout("Remote LLM timeout") from None
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         raise ApiLLMError("Remote LLM transport or protocol failure") from None
     finally:
         if owned:
