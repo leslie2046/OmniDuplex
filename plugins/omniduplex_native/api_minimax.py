@@ -8,7 +8,7 @@ import json
 
 import httpx
 
-from omniduplex_native.api_llm import ApiLLMError, ApiLLMOutput, http_error, sse_data, bounded_sse_lines
+from omniduplex_native.api_llm import ApiLLMError, ApiLLMTimeout, ApiLLMOutput, http_error, sse_data, bounded_sse_lines
 
 
 def messages_payload(config, messages, tools, sampling):
@@ -198,7 +198,9 @@ async def stream_minimax(config, messages, *, tools=(), sampling=None, client=No
                                 and bool(block["thinking"].strip())) or
                                (block["type"] == "redacted_thinking" and isinstance(block.get("data"), str)
                                 and bool(block["data"])) for block in ordered))
-    except (httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+    except (TimeoutError, httpx.TimeoutException):
+        raise ApiLLMTimeout("Remote LLM timeout") from None
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         raise ApiLLMError("Remote LLM transport or protocol failure") from None
     finally:
         if owned:
