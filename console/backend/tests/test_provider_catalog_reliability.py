@@ -31,7 +31,7 @@ def test_discover_rejects_stale_configuration(setup, monkeypatch):
                 row.version += 1
         return httpx.Response(200, json={"data": [
             {"id": "beta"}, {"id": "alpha"}, {"id": "alpha"},
-            {"id": " invalid"}, {"id": "bad\\nname"}, {"id": ""}, {"id": 123}]})
+            {"id": " invalid"}, {"id": "bad" + chr(10) + "name"}, {"id": ""}, {"id": 123}]})
 
     def client(**kwargs):
         assert kwargs["follow_redirects"] is False and kwargs["trust_env"] is False
