@@ -579,3 +579,7 @@ OpenAI-compatible 与 MiniMax SSE 共用解码后 8 MiB 总流量、1 MiB 单行
 ### Native API LLM 请求生命周期与 Worker 准入（待验证）
 
 API Stage 收到终态即关闭生成器，未收到终态的 EOF 转为明确错误，避免请求 ID 悬挂。CPU LLM Worker 最多同时接收 4 个请求（含读取请求体、解析路由与流式生成），请求体上限 8 MiB、读取限时 5 秒；超限返回 413，容量不足返回 503，非法输入返回 400，不自动重试或回退。响应完成或断开后释放准入名额，保留 /health 传输就绪语义。新增 CPU/UDS 回归测试，实际 GPU、并发及供应商验收待完成。无 UI 或数据库迁移，需重建 Native 镜像。
+
+### API Worker 独立并发配置（待验证）
+
+`OMNI_ASR_API_MAX_CONCURRENT` 与 `OMNI_LLM_API_MAX_CONCURRENT` 分别控制 CPU ASR、LLM Worker 的请求准入，默认均为 4，允许整数 1–128。参数由服务端启动配置提供，不允许客户端覆盖；无效值拒绝启动。修改后需要重建对应 Worker 容器以读取新环境变量，不必重启 GPU 模型 Stage。实际可支持的端到端并发还受 Head、Judge、TTS、上游限流与 Console 配额约束。新增 CPU 配置验证测试，实际部署和容量压测待验证。
