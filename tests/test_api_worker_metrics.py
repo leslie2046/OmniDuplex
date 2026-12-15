@@ -27,6 +27,35 @@ class MetricTests(unittest.TestCase):
             self.assertEqual(instruments[name](None), [(value, {"stage": "asr"})])
 
 
+    def test_actual_sdk_collects_worker_metrics_without_network(self):
+        from opentelemetry.metrics import Observation
+        from opentelemetry.sdk.metrics import MeterProvider
+        from opentelemetry.sdk.metrics.export import InMemoryMetricReader
+
+        admission = Admission(2)
+        reader = InMemoryMetricReader()
+        provider = MeterProvider(metric_readers=[reader])
+        try:
+            register(provider.get_meter("worker-test"), admission, "llm", Observation)
+            admission.try_acquire()
+            admission.try_acquire()
+            admission.try_acquire()
+            admission.release()
+            metrics = reader.get_metrics_data()
+            values = {}
+            for resource in metrics.resource_metrics:
+                for scope in resource.scope_metrics:
+                    for metric in scope.metrics:
+                        points = metric.data.data_points
+                        self.assertEqual(len(points), 1)
+                        self.assertEqual(dict(points[0].attributes), {"stage": "llm"})
+                        values[metric.name.split(".")[-1]] = points[0].value
+            self.assertEqual(values, {"limit": 2, "active": 1, "available": 1,
+                                      "accepted": 2, "rejected": 1, "released": 1})
+        finally:
+            provider.shutdown()
+
+
 class MetricLifecycleTests(unittest.IsolatedAsyncioTestCase):
     async def test_disabled_never_initializes_exporter(self):
         with patch.dict(os.environ, {"OMNI_OTEL_ENABLED": "0"}), patch(
