@@ -33,6 +33,10 @@ class ApiASRError(RuntimeError):
     """Only bounded, constant errors cross the worker boundary."""
 
 
+class ApiASRTimeout(ApiASRError):
+    """Bounded upstream deadline or HTTP timeout."""
+
+
 @dataclass(frozen=True)
 class ASRConfig:
     provider: str
@@ -128,7 +132,7 @@ async def transcribe(config, wav, *, transport=None):
                         raw.extend(chunk)
         result = json.loads(raw)
         return transcript(result["text"])
-    except TimeoutError:
-        raise ApiASRError("ASR provider timeout") from None
+    except (TimeoutError, httpx.TimeoutException):
+        raise ApiASRTimeout("ASR provider timeout") from None
     except (httpx.HTTPError, ValueError, TypeError, KeyError, RecursionError, UnicodeError):
         raise ApiASRError("ASR provider unavailable or invalid response") from None
