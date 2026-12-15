@@ -7,7 +7,10 @@ import os
 import re
 
 # Accept only one W3C v00 traceparent; never relay baggage or tracestate.
-_TRACEPARENT = re.compile(r"00-[0-9a-f]{32}-[0-9a-f]{16}-0[01]")
+# Trace flags are a full byte, not a boolean. Newer SDKs also set the
+# random-trace-id bit (0x02); preserve valid flags and let OTel interpret
+# the sampled bit rather than discarding the entire parent context.
+_TRACEPARENT = re.compile(r"00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}")
 _OUTCOMES = frozenset(("success", "empty", "failed", "cancelled", "timeout",
                        "invalid", "too_large", "rate_limited", "network_error",
                        "protocol_error", "capacity_exhausted"))
