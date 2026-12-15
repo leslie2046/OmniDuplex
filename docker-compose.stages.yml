@@ -151,6 +151,10 @@ services:
     entrypoint: ["python", "-m", "omniduplex_native.api_asr_worker"]
     environment:
       OMNI_ASR_API_MAX_CONCURRENT: "${OMNI_ASR_API_MAX_CONCURRENT:-4}"
+      OMNI_OTEL_ENABLED: "${OMNI_OTEL_ENABLED:-0}"
+      OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-http://127.0.0.1:4318}"
+      OTEL_EXPORTER_OTLP_HEADERS: "${OTEL_EXPORTER_OTLP_HEADERS:-}"
       OMNI_ASR_API_RESOLVE_URL: "${OMNI_ASR_API_RESOLVE_URL:-}"
       OMNI_ASR_API_RESOLVE_TOKEN: "${OMNI_ASR_API_RESOLVE_TOKEN:-}"
     volumes:
@@ -172,6 +176,10 @@ services:
     command: ["--deploy-config", "/config/cascade_judge_api.yaml"]
     environment:
       OMNI_LLM_API_MAX_CONCURRENT: "${OMNI_LLM_API_MAX_CONCURRENT:-4}"
+      OMNI_OTEL_ENABLED: "${OMNI_OTEL_ENABLED:-0}"
+      OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-http://127.0.0.1:4318}"
+      OTEL_EXPORTER_OTLP_HEADERS: "${OTEL_EXPORTER_OTLP_HEADERS:-}"
       OMNI_LLM_API_ROUTES: "${OMNI_LLM_API_ROUTES:-}"
       OMNI_LLM_API_BASE_URL: "${OMNI_LLM_API_BASE_URL:-}"
       OMNI_LLM_API_KEY: "${OMNI_LLM_API_KEY:-}"

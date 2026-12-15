@@ -14,6 +14,7 @@ from starlette.routing import Route
 from starlette.requests import ClientDisconnect
 
 from omniduplex_native.api_capacity import Admission, DEFAULT_CAPACITY, capacity_from_env
+from omniduplex_native.api_worker_metrics import worker_lifespan
 from omniduplex_native.api_llm import ApiLLMError, ApiLLMOutput, stream_chat
 from omniduplex_native.api_routes import RouteCatalog, catalog_from_env
 from omniduplex_native.api_managed_routes import managed_route, resolver_from_env
@@ -109,7 +110,8 @@ def create_app(config, provider_stream=stream_chat, *, resolver=None, max_concur
 
         return OwnedResponse(events(), media_type="application/x-ndjson")
 
-    return Starlette(routes=[Route("/health", health), Route("/status", status), Route("/generate", generate, methods=["POST"])])
+    return Starlette(routes=[Route("/health", health), Route("/status", status), Route("/generate", generate, methods=["POST"])],
+                     lifespan=worker_lifespan("llm", capacity))
 
 
 async def stream_worker(endpoint, messages, *, tools=(), sampling=None, route=None):
