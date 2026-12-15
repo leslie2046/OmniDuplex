@@ -4,9 +4,12 @@ import {formatTime,request} from './client'
 import type {ApiResponse} from './api-contract'
 
 type History=ApiResponse<'/api/admin/inference/alerts'>
-const rules:Record<string,string>={monitor_unavailable:'采集器异常',docker_unavailable:'Docker 采集异常',container_abnormal:'容器异常',no_routable_replica:'无可路由副本',gpu_memory_high:'GPU 显存水位过高',ttfa_high:'TTFA 超阈值',failure_rate_high:'响应失败率超阈值',upstream_unreachable:'上游不可达'}
+export const rules:Record<string,string>={monitor_unavailable:'采集器异常',docker_unavailable:'Docker 采集异常',container_abnormal:'容器异常',no_routable_replica:'无可路由副本',gpu_memory_high:'GPU 显存水位过高',ttfa_high:'TTFA 超阈值',failure_rate_high:'响应失败率超阈值',upstream_unreachable:'上游不可达'}
+export function useAlertHistory(){
+  return useQuery({queryKey:['inference-alert-history'],queryFn:()=>request<History>('/api/admin/inference/alerts'),refetchInterval:60000})
+}
 export default function AlertHistory({service}:{service?:string}){
-  const query=useQuery({queryKey:['inference-alert-history'],queryFn:()=>request<History>('/api/admin/inference/alerts'),refetchInterval:60000})
+  const query=useAlertHistory()
   const engine=query.data?.engine
   const active=query.data?.active.filter(a=>!service||a.service===service)??[]
   const events=query.data?.events.filter(a=>!service||a.service===service)??[]
