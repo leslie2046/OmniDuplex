@@ -23,7 +23,7 @@ from tests.test_access import setup, signin
 def test_gateway_mcp_and_client_function(setup, monkeypatch, model):
     setup.mcp_executor_enabled = True
     async def discovery(connection, label):
-        return ["lookup"]
+        return {"lookup": (None, None)}, None
     monkeypatch.setattr(mcp_catalog, "discover_tools", discovery)
     calls = []
 

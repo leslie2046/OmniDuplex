@@ -12,7 +12,7 @@ from tests.test_access import change, profile, setup, signin
 
 def test_executor_rechecks_live_permissions(setup, monkeypatch):
     async def discover(connection, label):
-        return ["lookup", "hidden"]
+        return {"lookup": (None, None), "hidden": (None, None)}, None
     monkeypatch.setattr(mcp_catalog, "discover_tools", discover)
     admin = signin(setup, "owner")
     member = signin(setup, "member")

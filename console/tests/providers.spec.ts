@@ -14,7 +14,7 @@ test('仅允许配置预置供应商，通过数据库保存连接和 API Key',a
     if(route.request().method()==='POST'){
       writes++
       expect(route.request().postDataJSON()).toEqual({name:'vLLM',base_url:'http://router:8099/v1',api_key:'test-provider-secret',enabled:true})
-      const provider:Catalog['providers'][number]={name:'vLLM',base_url:'http://router:8099/v1',enabled:true,id:'pv_saved',version:1,configured:true,has_api_key:true,models:[]}
+      const provider:Catalog['providers'][number]={name:'vLLM',base_url:'http://router:8099/v1',enabled:true,id:'pv_saved',version:1,configured:true,has_api_key:true,api_key_preview:'********cret',models:[]}
       catalog={...catalog,providers:[provider]}
       return route.fulfill({status:201,json:provider})
     }
@@ -46,8 +46,7 @@ test('仅允许配置预置供应商，通过数据库保存连接和 API Key',a
   await expect(rail.getByRole('button',{name:/vLLM/i})).toContainText('已启用')
   expect(writes).toBe(1)
   await page.getByRole('button',{name:'连接配置',exact:true}).click()
-  await expect(dialog.getByLabel('API Key',{exact:true})).toHaveValue('')
-  await expect(dialog.getByLabel('API Key',{exact:true})).toHaveAttribute('placeholder','已保存 · 留空保留')
+  await expect(dialog.getByLabel('API Key',{exact:true})).toHaveValue('********cret')
   await expect(dialog.getByRole('button',{name:'删除供应商',exact:true})).toHaveCount(0)
 })
 

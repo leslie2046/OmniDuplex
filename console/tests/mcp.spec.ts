@@ -1,0 +1,88 @@
+import { expect,test } from '@playwright/test'
+import type { ApiResponse } from '../src/api-contract'
+
+type Catalog=ApiResponse<'/api/admin/mcp'>
+type Server=Catalog['servers'][number]
+const admin={id:1,name:'管理员',role:'admin',status:'active',version:1}
+const root='/api/admin/mcp'
+const fixture:Server={id:'mc_example',name:'聚合数据',label:'juhe',enabled:true,version:1,configured:true,
+  endpoint_host:'mcp.example.test',endpoint_preview:'https://mcp.example.test/******?token=********',
+  has_authorization:true,authorization_preview:'Bearer ********',discovered_at:'2026-12-15T12:00:00Z',
+  app_count:1,tools:[{id:'mt_weather',name:'get_weather',enabled:true,app_count:1,description:'查询实时天气',
+    schema_json:JSON.stringify({type:'object',properties:{city:{type:'string',description:'城市名称'}},required:['city']})}]}
+
+test('MCP V3 卡片、目录、参数弹窗与安全脱敏编辑',async({page},info)=>{
+  let server={...fixture},writes=0,discoveries=0,inspections=0
+  await page.route('**/api/me',r=>r.fulfill({json:{csrf:'test',user:admin}}))
+  await page.route('**/api/admin/mcp',r=>r.fulfill({json:{executor_enabled:true,servers:[server]}}))
+  await page.route('**/api/admin/mcp/mc_example',r=>{
+    writes++
+    const body=r.request().postDataJSON()
+    expect(body.endpoint).toBeUndefined()
+    expect(body.authorization).toBeUndefined()
+    server={...server,name:body.name,version:server.version+1}
+    return r.fulfill({json:server})
+  })
+  await page.route('**/api/admin/mcp/mc_example/discover',r=>{
+    discoveries++;server={...server,version:server.version+1}
+    return r.fulfill({json:server})
+  })
+  await page.route('**/api/admin/mcp/mc_example/tools/**',r=>{inspections++;return r.fulfill({status:500})})
+  await page.goto('/mcp')
+  const card=page.getByRole('button',{name:/聚合数据.*引用 1 个应用/})
+  await expect(card).toBeVisible()
+  await expect(card).not.toContainText('mcp.example.test')
+  await expect(card).not.toContainText('get_weather')
+  await info.attach('mcp-v3-cards',{body:await page.screenshot(),contentType:'image/png'})
+  await card.click()
+  const drawer=page.getByRole('dialog',{name:/聚合数据/})
+  await expect(drawer).toBeVisible()
+  await expect(drawer.getByText(fixture.endpoint_preview!)).toBeVisible()
+  await expect(drawer.getByRole('switch')).toHaveCount(0)
+  await expect(drawer.getByRole('button',{name:/工具白名单|Schema \/ 测试/})).toHaveCount(0)
+  await info.attach('mcp-v3-directory',{body:await page.screenshot(),contentType:'image/png'})
+  await drawer.getByRole('button',{name:/get_weather/}).click()
+  const details=page.getByRole('dialog',{name:'工具详情'})
+  await expect(details.getByText('查询实时天气')).toBeVisible()
+  await expect(details.getByText('city',{exact:true})).toBeVisible()
+  await expect(details.getByText('必填')).toBeVisible()
+  expect(inspections).toBe(0)
+  await details.getByText('查看原始 Schema').click()
+  await expect(details.locator('pre')).toContainText('properties')
+  await page.keyboard.press('Escape')
+  await expect(details).toHaveCount(0)
+  await drawer.getByRole('button',{name:'管理服务'}).click()
+  const editor=page.getByRole('dialog',{name:'管理服务'})
+  await expect(editor.getByLabel('Endpoint')).toHaveValue(fixture.endpoint_preview!)
+  await expect(editor.getByLabel('Authorization（可选）')).toHaveValue('Bearer ********')
+  await expect(editor.getByRole('button',{name:'更换'})).toHaveCount(0)
+  await info.attach('mcp-v3-connection',{body:await page.screenshot(),contentType:'image/png'})
+  await editor.getByLabel('Endpoint').fill(fixture.endpoint_preview!+'x')
+  await editor.getByRole('button',{name:/^保\s*存$/}).click()
+  await expect(editor.getByText(/不要保留脱敏占位符/)).toBeVisible()
+  expect(writes).toBe(0)
+  await editor.getByLabel('Endpoint').fill(fixture.endpoint_preview!)
+  await editor.getByLabel('服务名称').fill('聚合数据 MCP')
+  await editor.getByRole('button',{name:/^保\s*存$/}).click()
+  await expect(editor).toHaveCount(0)
+  await expect(drawer.getByText('聚合数据 MCP',{exact:true})).toBeVisible()
+  expect(writes).toBe(1)
+  await drawer.getByRole('button',{name:/更\s*新/}).click()
+  await expect.poll(()=>discoveries).toBe(1)
+  await expect(drawer.getByRole('button',{name:/更\s*新/})).toBeEnabled()
+  await page.keyboard.press('Escape')
+  await expect(drawer).toHaveCount(0)
+  await expect(page.getByRole('button',{name:/聚合数据 MCP.*引用 1 个应用/})).toBeVisible()
+})
+
+test('MCP V3 窄屏深色目录',async({page},info)=>{
+  await page.setViewportSize({width:390,height:844})
+  await page.addInitScript(()=>localStorage.setItem('od-theme','dark'))
+  await page.route('**/api/me',r=>r.fulfill({json:{csrf:'test',user:admin}}))
+  await page.route('**/api/admin/mcp',r=>r.fulfill({json:{executor_enabled:true,servers:[fixture]}}))
+  await page.goto('/mcp')
+  await page.getByRole('button',{name:/聚合数据.*引用 1 个应用/}).click()
+  await expect(page.getByRole('dialog',{name:/聚合数据/})).toBeVisible()
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
+  await info.attach('mcp-v3-mobile-dark',{body:await page.screenshot(),contentType:'image/png'})
+})

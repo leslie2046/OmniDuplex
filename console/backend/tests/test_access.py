@@ -317,7 +317,7 @@ def test_shared_mcp_grants(setup, monkeypatch):
         assert label == "test"
         assert connection.endpoint.get_secret_value() == "https://mcp.test/mcp?token=private-test-token"
         assert connection.authorization.get_secret_value() == "Bearer private-test-secret"
-        return ["lookup", "search"]
+        return {"lookup": ("Lookup", '{"type":"object"}'), "search": ("Search", None)}, None
 
     monkeypatch.setattr(mcp_catalog, "discover_tools", discovery)
     admin = signin(setup, "owner")
@@ -337,6 +337,10 @@ def test_shared_mcp_grants(setup, monkeypatch):
     url = root + "/" + server["id"]
     assert "private-test" not in created.text and "private-test" not in admin.get(root).text
     assert server["endpoint_host"] == "mcp.test" and server["has_authorization"]
+    assert server["endpoint_preview"] == "https://mcp.test/******?token=********"
+    assert server["authorization_preview"] == "Bearer ********"
+    assert admin.patch(url, json={"name": "Tools", "label": "test", "version": server["version"],
+                                  "endpoint": server["endpoint_preview"]}).status_code == 422
     assert "connections" not in admin.get(root).json()
     from app.models import McpServer
     engine = create_engine(setup.database_url.get_secret_value())
@@ -353,7 +357,9 @@ def test_shared_mcp_grants(setup, monkeypatch):
     assert found.status_code == 200
     server = found.json()
     assert len(server["tools"]) == 2
-    assert not any(t["enabled"] for t in server["tools"])
+    assert all(t["enabled"] for t in server["tools"])
+    assert server["discovered_at"] and server["tools"][0]["description"] == "Lookup"
+    assert server["tools"][0]["schema_json"] == '{"type":"object"}'
     tid = server["tools"][0]["id"]
     server = admin.patch(url + "/tools", json={"version": server["version"], "tool_ids": [tid]}).json()
     app = user.post("/api/me/apps", json={"name": "voice", "model": "cascade-local"}).json()
@@ -433,7 +439,7 @@ def test_global_mcp_inspection_and_inherited_counts(setup, monkeypatch):
     calls = []
 
     async def discovery(connection, label):
-        return ["lookup"]
+        return {"lookup": ("Lookup", '{"type":"object"}')}, None
 
     @asynccontextmanager
     async def session(connection):
