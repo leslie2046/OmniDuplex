@@ -346,3 +346,7 @@ The console images default to `testdify.njueai.cn:6000/leslie2046`. Use `PUSH=1`
 ### Console MCP lifecycle (pending deployment validation)
 
 Migration 0031 stores the complete Endpoint and Authorization as encrypted database values using the existing issuer key volume. Admins register servers, inspect schemas, explicitly test tools, choose global or user-private scope, and review app references. Application API keys inherit app grants. Legacy environment slots are disabled and grants cleared, requiring re-registration. Back up issuer private keys separately from PostgreSQL; update Console API/Web without restarting Native models. See [implementation notes](docs/CONSOLE_IMPLEMENTATION.md).
+
+### Provider per-model credentials and app references (pending validation)
+
+Backend migration 0032 adds encrypted per-model API key overrides, provider-key inheritance, model-scoped route invalidation, application reference counts and deletion protection for referenced models. Existing issuer key volume is shared with MCP. Native API LLM Stage remains responsible for official API calls. New UI requires prototype approval; actual model inference probes and production acceptance remain pending. See [implementation notes](docs/CONSOLE_IMPLEMENTATION.md).

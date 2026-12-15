@@ -527,3 +527,7 @@ WebUI 工具设置已拆分为 Function Calling 与 MCP 独立开关（Function 
 ### 控制台 MCP 管理闭环（待验证）
 
 Endpoint 与 Authorization 加密入 PostgreSQL，控制台直接注册、发现、读取 Schema、确认后真实测试，支持全局/指定用户私有范围、应用授权、API Key 继承和引用统计。迁移 0031 停用旧槽并清除旧目录/授权，需重新配置；不重启推理模型。详见 [控制台实施计划](docs/CONSOLE_IMPLEMENTATION.md)。
+
+### Provider 模型级凭据与应用引用（待验证）
+
+后端迁移 0032：模型独立加密 API Key、供应商密钥继承、单模型路由失效及应用引用计数，禁止删除被引用模型。复用 issuer 私钥卷，动态路由仍由 API LLM Stage 调用官方 API。新增 UI 待设计审核，真实模型推理探测及生产联调尚未完成。详见 [控制台实施计划](docs/CONSOLE_IMPLEMENTATION.md)。

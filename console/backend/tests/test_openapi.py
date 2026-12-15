@@ -48,6 +48,10 @@ def test_offline_http_contract(monkeypatch):
     assert "/api/admin/mcp/{sid}/tools/{tid}/inspect" in paths
     assert "connection_ref" not in models["ServerInput"]["properties"]
     assert "owner_id" in models["ServerInput"]["properties"]
+    assert "api_key" in models["ModelInput"]["properties"]
+    assert "api_key" not in models["ModelView"]["properties"]
+    assert "credential_source" in models["ModelView"]["properties"]
+    assert "app_count" in models["ProviderView"]["properties"]
     assert "mcp_tool_count" in models["AppView"]["properties"]
     assert "app_count" in models["ToolView"]["properties"]
     assert "/api/admin/inference/runtime" in paths

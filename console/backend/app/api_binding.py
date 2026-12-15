@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from .models import ModelProvider, ProviderModel
 from .provider_presets import configured
-from .provider_credentials import CredentialError, decrypt
+from .provider_credentials import CredentialError, decrypt, model_identity
 
 MANAGED_ROUTE = re.compile(r"odm_[0-9a-f]{60}")
 MANAGED_REF = "model:"
@@ -29,21 +29,21 @@ class Binding:
     worker_route: str | None = None
 
 
-def managed_config(p, model_id, key=""):
-    if not configured(p):
+def managed_config(p, m, key=""):
+    if not configured(p, m):
         return None
     return {"provider": p.preset_id, "base_url": p.base_url, "api_key": key,
-            "model": model_id, "enable_thinking": None}
+            "model": m.model_id, "enable_thinking": None}
 
 
 def managed_binding(cfg, m, p):
-    if not cfg.cascade_api_dynamic_upstream or not configured(p):
+    if not cfg.cascade_api_dynamic_upstream or not configured(p, m):
         return None
     # Pin the row versions and non-secret identity. The authenticated ciphertext
     # is included in the HMAC snapshot; plaintext is only decrypted by resolver.
     snapshot = json.dumps([cfg.oidc_issuer, p.id, p.version, m.id, m.version,
                            p.preset_id, p.base_url, p.credential_ciphertext,
-                           cfg.cascade_api_dynamic_upstream],
+                           m.model_id, m.credential_ciphertext, cfg.cascade_api_dynamic_upstream],
                           ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode()
     key = cfg.cascade_api_route_secret.get_secret_value().encode()
     identity = "odm_" + hmac.new(key, b"omniduplex-managed-route-v1\0" + snapshot,
@@ -69,7 +69,7 @@ def available(db, cfg, model_id=None):
     for m, p in db.execute(query.order_by(ModelProvider.name, ProviderModel.alias, ProviderModel.id)):
         slot = cfg.provider_connections.get(p.connection_ref or "")
         route = routes.get((p.connection_ref, m.model_id))
-        if route and slot and slot.base_url == p.base_url:
+        if route and slot and slot.base_url == p.base_url and not m.credential_ciphertext:
             # Existing explicitly configured routes retain priority.
             yield Binding(m.id, p.id, p.version, m.version, m.model_id,
                           m.alias, p.name, route.upstream, p.connection_ref, route.worker_route)
@@ -105,8 +105,18 @@ def managed_route_config(db, cfg, descriptor):
     if (provider is None or provider.issuer != cfg.oidc_issuer
             or not provider.enabled or provider.version != binding.provider_version):
         return None
-    try:
-        key = decrypt(cfg.provider_key_dir, provider.issuer, provider.id, provider.credential_ciphertext)
-    except CredentialError:
+    model = db.get(ProviderModel, binding.id)
+    if (model is None or model.provider_id != provider.id or not model.enabled
+            or model.version != binding.model_version or model.kind != "llm"
+            or model.model_id != binding.model_id):
         return None
-    return managed_config(provider, binding.model_id, key)
+    try:
+        if model.credential_ciphertext:
+            key = decrypt(cfg.provider_key_dir, provider.issuer, model_identity(provider.id, model.id),
+                          model.credential_ciphertext)
+        else:
+            key = decrypt(cfg.provider_key_dir, provider.issuer, provider.id, provider.credential_ciphertext)
+    except CredentialError:
+        # Never fall back to the provider when an explicit override cannot be decrypted.
+        return None
+    return managed_config(provider, model, key)

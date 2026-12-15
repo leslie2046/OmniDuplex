@@ -70,7 +70,7 @@ class Application(Base):
     model: Mapped[str] = mapped_column(String(32))
     enabled: Mapped[bool] = mapped_column(default=True)
     version: Mapped[int] = mapped_column(default=1)
-    provider_model_id: Mapped[str | None] = mapped_column(String(36))
+    provider_model_id: Mapped[str | None] = mapped_column(String(36), index=True)
     session_defaults: Mapped[dict] = mapped_column(JSONB, default=dict, server_default='{}')
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
@@ -199,6 +199,7 @@ class ProviderModel(Base):
     model_id: Mapped[str] = mapped_column(String(120))
     alias: Mapped[str] = mapped_column(String(120))
     kind: Mapped[str] = mapped_column(String(8))
+    credential_ciphertext: Mapped[str | None] = mapped_column(Text)
     enabled: Mapped[bool] = mapped_column(default=True)
     version: Mapped[int] = mapped_column(default=1)
 

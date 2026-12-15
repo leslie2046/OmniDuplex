@@ -115,3 +115,146 @@ def test_provider_catalog_database_credentials_and_rotation(setup, tmp_path):
         assert not response.json()["configured"] and snapshot() == (None, None)
     finally:
         engine.dispose()
+
+
+def test_model_credentials_override_inheritance_references_and_key_loss(setup):
+    from pathlib import Path
+    from pydantic import SecretStr
+    from app.models import ProviderModel
+    from app.provider_credentials import model_identity
+
+    setup.cascade_api_dynamic_upstream = "ws://api-head:8090/v1/realtime"
+    setup.cascade_api_route_secret = SecretStr("fixture-route-signing-key-at-least-32-bytes")
+    setup.api_llm_resolve_token = SecretStr("fixture_private_resolver_token_32bytes")
+    admin = signin(setup, "owner")
+    member = signin(setup, "member")
+    assert change(admin, profile(member), "approve").is_success
+    spec = {"name": "DeepSeek", "base_url": "https://api.deepseek.com", "enabled": True}
+    response = admin.post(ROOT, json=spec)
+    assert response.status_code == 201, response.text
+    provider = response.json()
+    assert not provider["configured"]
+    path = ROOT + "/" + provider["id"]
+    models = path + "/models"
+    first_spec = {"model_id": "first", "kind": "llm", "alias": "First", "enabled": True}
+    second_spec = {"model_id": "second", "kind": "llm", "alias": "Second", "enabled": True}
+    override = "fixture-model-only-credential"
+    assert member.post(models, json={**first_spec, "api_key": override}).status_code == 403
+    invalid = admin.post(models, json={**first_spec, "api_key": {"raw": override}})
+    assert invalid.status_code == 422 and override not in invalid.text
+    response = admin.post(models, json={**first_spec, "api_key": override})
+    assert response.status_code == 201, response.text
+    first = response.json()
+    assert "api_key" not in first and override not in response.text
+    assert first["credential_source"] == "model" and first["app_count"] == 0
+    response = admin.post(models, json=second_spec)
+    assert response.status_code == 201, response.text
+    second = response.json()
+    assert second["credential_source"] == "none"
+    first_path = models + "/" + first["id"]
+    second_path = models + "/" + second["id"]
+    assert {m["id"] for m in member.get("/api/me/apps/available-api-models").json()} == {first["id"]}
+    assert admin.post(path + "/discover").status_code == 409  # no provider-wide key
+
+    engine = create_engine(setup.database_url.get_secret_value())
+
+    def snapshot(mid):
+        with Session(engine) as db:
+            m = db.get(ProviderModel, mid)
+            b = next(available(db, setup, mid), None)
+            descriptor = {"route": b.worker_route, "connection_ref": b.connection_ref,
+                          "model_id": b.model_id} if b else None
+            return m.credential_ciphertext, descriptor
+
+    def resolve(descriptor):
+        with Session(engine) as db:
+            return managed_route_config(db, setup, descriptor)
+
+    try:
+        ciphertext, first_descriptor = snapshot(first["id"])
+        assert ciphertext.startswith("v1:") and override not in ciphertext
+        assert resolve(first_descriptor)["api_key"] == override
+        with pytest.raises(CredentialError):
+            decrypt(setup.provider_key_dir, setup.oidc_issuer,
+                    model_identity(provider["id"], second["id"]), ciphertext)
+        # Provider-wide credentials are optional for model-specific routing.
+        assert snapshot(second["id"]) == (None, None)
+        response = admin.patch(path, json={**spec, "version": provider["version"], "api_key": SECRET})
+        assert response.is_success, response.text
+        provider = response.json()
+        assert provider["configured"]
+        assert {m["credential_source"] for m in provider["models"]} == {"provider", "model"}
+        assert resolve(first_descriptor) is None
+        _, first_descriptor = snapshot(first["id"])
+        _, second_descriptor = snapshot(second["id"])
+        assert resolve(first_descriptor)["api_key"] == override
+        assert resolve(second_descriptor)["api_key"] == SECRET
+        assert admin.patch(path, json={**spec, "base_url": "https://api.deepseek.com/v1",
+                                      "version": provider["version"], "api_key": SECRET}).status_code == 422
+        assert admin.patch(first_path, json={**first_spec, "model_id": "different",
+                                           "version": first["version"]}).status_code == 422
+        response = admin.patch(first_path, json={**first_spec, "version": first["version"]})
+        assert response.is_success
+        first = response.json()
+        assert snapshot(first["id"])[0] == ciphertext
+        _, old = snapshot(first["id"])
+        response = admin.patch(first_path, json={**first_spec, "version": first["version"], "api_key": ROTATED})
+        assert response.is_success and ROTATED not in response.text
+        first = response.json()
+        rotated_cipher, new_descriptor = snapshot(first["id"])
+        assert rotated_cipher != ciphertext and resolve(old) is None
+        assert resolve(new_descriptor)["api_key"] == ROTATED
+        assert snapshot(second["id"])[1] == second_descriptor
+        assert resolve(second_descriptor)["api_key"] == SECRET
+        # An authenticated internal worker lookup must fail closed, not fall back
+        # to the provider credential if an override is corrupt or from a sibling.
+        with Session(engine) as db, db.begin():
+            db.get(ProviderModel, first["id"]).credential_ciphertext = "v1:invalid"
+        _, invalid_descriptor = snapshot(first["id"])
+        assert resolve(invalid_descriptor) is None
+        with Session(engine) as db, db.begin():
+            db.get(ProviderModel, first["id"]).credential_ciphertext = rotated_cipher
+        response = admin.patch(first_path, json={**first_spec, "version": first["version"], "api_key": ""})
+        assert response.is_success and response.json()["credential_source"] == "provider"
+        first = response.json()
+        assert snapshot(first["id"])[0] is None
+        assert resolve(new_descriptor) is None
+        assert resolve(snapshot(first["id"])[1])["api_key"] == SECRET
+
+        # App references are scoped to the issuer and prevent orphan bindings.
+        app_root = "/api/me/apps"
+        response = member.post(app_root, json={"name": "Consumer", "model": "cascade-api",
+                                              "provider_model_id": first["id"]})
+        assert response.status_code == 201, response.text
+        app = response.json()
+        catalog = admin.get(ROOT).json()["providers"][0]
+        assert catalog["app_count"] == 1
+        assert next(m for m in catalog["models"] if m["id"] == first["id"])["app_count"] == 1
+        assert admin.delete(first_path, params={"version": first["version"]}).status_code == 409
+        assert member.delete(app_root + "/" + app["id"], params={"version": app["version"]}).status_code == 204
+        assert admin.delete(first_path, params={"version": first["version"]}).status_code == 204
+        assert admin.get(ROOT).json()["providers"][0]["app_count"] == 0
+
+        # Leave only a model ciphertext, then lose the shared issuer key.
+        response = admin.patch(second_path, json={**second_spec, "version": second["version"],
+                                                "api_key": override})
+        assert response.is_success, response.text
+        second = response.json()
+        response = admin.patch(path, json={**spec, "version": provider["version"], "api_key": ""})
+        assert response.is_success
+        provider = response.json()
+        assert not provider["has_api_key"] and not provider["configured"]
+        _, second_descriptor = snapshot(second["id"])
+        assert resolve(second_descriptor)["api_key"] == override
+        next(Path(setup.provider_key_dir).glob("*.pem")).unlink()
+        assert resolve(second_descriptor) is None
+        assert admin.patch(path, json={**spec, "version": provider["version"], "api_key": SECRET}).status_code == 503
+        assert admin.post("/api/admin/mcp", json={"name": "Test", "label": "test",
+            "endpoint": "https://mcp.test/mcp"}).status_code == 503
+        assert admin.patch(second_path, json={**second_spec, "version": second["version"],
+                                            "api_key": ROTATED}).status_code == 503
+        assert not list(Path(setup.provider_key_dir).glob("*.pem"))
+        public = admin.get(ROOT).text + admin.get("/api/admin/audit-events").text
+        assert all(secret not in public for secret in (SECRET, override, ROTATED))
+    finally:
+        engine.dispose()

@@ -1976,6 +1976,8 @@ export interface components {
              * @default
              */
             alias: string;
+            /** Api Key */
+            api_key?: string | null;
             /**
              * Enabled
              * @default true
@@ -1998,6 +2000,8 @@ export interface components {
              * @default
              */
             alias: string;
+            /** Api Key */
+            api_key?: string | null;
             /**
              * Enabled
              * @default true
@@ -2018,6 +2022,10 @@ export interface components {
              * @default
              */
             alias: string;
+            /** App Count */
+            app_count?: number | null;
+            /** Credential Source */
+            credential_source?: ("model" | "provider" | "deployment" | "none") | null;
             /**
              * Enabled
              * @default true
@@ -2303,6 +2311,8 @@ export interface components {
         };
         /** ProviderView */
         ProviderView: {
+            /** App Count */
+            app_count?: number | null;
             /** Base Url */
             base_url: string;
             /** Configured */

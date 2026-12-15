@@ -372,3 +372,13 @@ OD_ALERT_WEBHOOKS 支持 format: generic（默认）、wecom、dingtalk、feishu
 在 MCP 卡片选择「Schema / 测试」，先读取真实 Schema，再提供 JSON 对象参数并明确确认，实际调用远程工具。测试可能产生外部副作用，不会自动重试；请求、结果状态及目标 ID 写入审计，参数/结果正文不入审计，诊断结果有大小与时间上限，对已配置凭据执行尽力脱敏。管理员必须使用无敏感信息的测试数据。服务和单工具展示引用应用数，应用卡片展示已授权且目录可用的工具数，密钥详情显示继承的工具；这些计数不等同于在线健康检查或实际调用成功数。
 
 连接不跟随重定向、不使用环境代理；支持内网是可信管理员的部署边界，而非 SSRF 沙箱，生产网络应限制 Console 出口到已批准 MCP 服务，禁止访问云元数据和敏感管理端点。OD_MCP_EXECUTOR_ENABLED 仅保留为可选全局紧急停用开关，新部署默认开启；已有显式 false 的环境需删除或更新并重建 Console API。独立 Native/WebUI MCP 配置不受 Console 管理。更新需升级 Console API/Web 与数据库，不需要重启推理模型。CI、视觉验收与真实远程 MCP/Native 联调待验证。
+
+## Provider 模型级凭据与应用引用（后端已实现，待验证）
+
+迁移 0032 增加 provider_models.credential_ciphertext 和 apps.provider_model_id 索引。现有供应商级 API Key 保持兼容；模型可选独立密钥，优先级为模型密钥 > 供应商密钥，未设置独立密钥时继承供应商。自托管无密钥仍可用。云供应商无全局密钥时，仅有模型独立密钥的 LLM 可走动态 API Head；供应商级发现仍要求供应商级凭据。模型配置接口 POST /api/admin/providers/{provider_id}/models 和 PATCH /api/admin/providers/{provider_id}/models/{model_id} 支持仅写 api_key（省略/null 保留，空串清除并恢复继承），不返回明文；旧部署连接槽不接受模型密钥。供应商 URL 改变前必须清除所有独立模型密钥，避免旧凭据被转发到新地址；变更模型 ID/类型时显式替换或清除原独立密钥。
+
+密文绑定 issuer、provider ID 与 model 目录 ID；沿用既有 RSA-OAEP + AES-GCM 及私钥卷，Provider、模型与 MCP 统一检查已有密文并串行化初始化，已有密文而私钥缺失时不再生成替代私钥。Gateway 路由证明绑定供应商及模型版本、上游标识与密文，单模型轮换使旧描述符和会话失效，不回退到供应商密钥；兄弟模型不受单模型轮换影响。Native API LLM Stage 仍使用各官方 API，客户端不持有上游凭据。
+
+供应商目录返回 app_count，单模型返回 app_count 与 credential_source；计数为当前身份域所有引用该模型的 API 级联应用（含停用），不代表实时健康或在线会话。被引用的模型不能删除，须先解绑/删除引用应用。降级 0032 会停用使用独立凭据的模型，不会默默切换为供应商密钥。ASR 目录可保存凭据，但不因此宣称已接通实时 ASR。
+
+本次只实现后端、API 类型与回归测试，不修改 UI 布局、组件、交互和视觉基线。模型密钥编辑、引用展示、实际推理测试等新增 UI 需先按 AGENTS.md 提交原型稿并获得明确批准。独立的模型真实推理探测与生产联调仍待开发/验证。

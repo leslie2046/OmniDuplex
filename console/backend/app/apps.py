@@ -8,7 +8,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.orm import Session
 
-from .access import digest, now
+from .access import digest, now, lock_access
 from .api_binding import available, resolve
 from .models import ApiKey, AppMcpGrant, Application, Audit, McpServer, McpTool, RealtimeSession, User
 from .session_defaults import DefaultsEdit, DefaultsView, SessionDefaults
@@ -181,8 +181,11 @@ def router(database, current, cfg):
                  "provider_name": b.provider_name} for b in available(db, cfg)]
 
     def validate_binding(db, item):
-        if item.provider_model_id and (item.model != "cascade-api" or not resolve(db, cfg, item)):
-            raise HTTPException(422, "api_model_unavailable")
+        if item.provider_model_id:
+            # Serialize new bindings with model deletion/identity changes.
+            lock_access(db)
+            if item.model != "cascade-api" or not resolve(db, cfg, item):
+                raise HTTPException(422, "api_model_unavailable")
 
     @api.get("")
     def apps(user: User = Depends(active), db: Session = Depends(database)) -> list[AppView]:

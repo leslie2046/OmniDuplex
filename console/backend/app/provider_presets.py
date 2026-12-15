@@ -56,7 +56,9 @@ def valid_root(preset, root):
         return False
 
 
-def configured(provider):
+def configured(provider, model=None):
+    # A model override is sufficient for that model, not provider-wide discovery.
     return (provider.preset_id in PRESETS and provider.connection_ref is None
             and valid_root(provider.preset_id, provider.base_url)
-            and (not PRESETS[provider.preset_id][2] or bool(provider.credential_ciphertext)))
+            and (not PRESETS[provider.preset_id][2] or bool(provider.credential_ciphertext)
+                 or (model is not None and bool(model.credential_ciphertext))))
