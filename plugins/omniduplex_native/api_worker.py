@@ -16,7 +16,8 @@ from starlette.requests import ClientDisconnect
 from omniduplex_native.api_capacity import Admission, DEFAULT_CAPACITY, capacity_from_env
 from omniduplex_native.api_worker_metrics import worker_lifespan
 from omniduplex_native.api_request_metrics import RequestMetrics
-from omniduplex_native.api_llm import ApiLLMError, ApiLLMOutput, stream_chat
+from omniduplex_native.api_rpc_trace import trace_head_stream, finish_span
+from omniduplex_native.api_llm import ApiLLMError, ApiLLMTimeout, ApiLLMOutput, stream_chat
 from omniduplex_native.api_routes import RouteCatalog, catalog_from_env
 from omniduplex_native.api_managed_routes import managed_route, resolver_from_env
 
@@ -43,9 +44,11 @@ def create_app(config, provider_stream=stream_chat, *, resolver=None, max_concur
         return JSONResponse(capacity.snapshot(), headers={"Cache-Control": "no-store"})
 
     async def generate(request):
+        span = metrics.tracing.start("llm", request.headers.getlist("traceparent"))
         if not capacity.try_acquire():
+            finish_span(span, "capacity_exhausted")
             return Response(status_code=503)
-        observation = metrics.begin()
+        observation = metrics.begin(span=span)
         outcome = "cancelled"
         try:
             with observation.phase("request_parse"):
@@ -135,7 +138,8 @@ def create_app(config, provider_stream=stream_chat, *, resolver=None, max_concur
                      lifespan=worker_lifespan("llm", capacity, metrics))
 
 
-async def stream_worker(endpoint, messages, *, tools=(), sampling=None, route=None):
+@trace_head_stream("llm")
+async def stream_worker(endpoint, messages, *, tools=(), sampling=None, route=None, _trace_headers=None):
     payload = {"messages": messages, "tools": list(tools), "sampling": sampling}
     if route is not None:
         payload["route"] = route
@@ -146,7 +150,7 @@ async def stream_worker(endpoint, messages, *, tools=(), sampling=None, route=No
         async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=endpoint.socket_path),
                                      base_url=INTERNAL_URL, timeout=timeout,
                                      trust_env=False, follow_redirects=False) as client:
-            async with client.stream("POST", "/generate", json=payload) as response:
+            async with client.stream("POST", "/generate", json=payload, headers=_trace_headers) as response:
                 if response.status_code == 503:
                     raise ApiLLMError("API LLM worker capacity exhausted")
                 if response.status_code == 413:
@@ -166,7 +170,7 @@ async def stream_worker(endpoint, messages, *, tools=(), sampling=None, route=No
                     if output.finish_reason is not None:
                         return
     except httpx.TimeoutException:
-        raise ApiLLMError("API LLM worker timeout") from None
+        raise ApiLLMTimeout("API LLM worker timeout") from None
     except (httpx.HTTPError, ValueError, KeyError, TypeError, RecursionError):
         raise ApiLLMError("API LLM worker unavailable or stream interrupted") from None
     raise ApiLLMError("API LLM worker stream ended without completion")
