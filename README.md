@@ -206,7 +206,7 @@ python3 scripts/console.py deploy --skip-build
 
 ## 推理运维与高可用（待验证）
 
-控制台已实现实例归属、独立排空、可选 Cascade/AURA 多实例路由池、最少连接数分配、联合健康检查、故障摘除与恢复、Native 实际生成探测、单 Stage 逐实例自动滚动重启及停止后续任务。数据库迁移至 0029。详见[控制台部署与运维](docs/CONSOLE.md)。真实多 GPU 环境待验证。
+控制台已实现实例归属、独立排空、可选 Cascade/AURA 多实例路由池、最少连接数分配、联合健康检查、故障摘除与恢复、Native 实际生成探测、单 Stage 逐实例自动滚动重启及停止后续任务。数据库迁移至 0031（MCP 连接加密入库）。详见[控制台部署与运维](docs/CONSOLE.md)。真实多 GPU 环境待验证。
 
 镜像升级使用部署者固定的 digest，暂停并排空目标实例后，在该宿主机执行 `OMNI_CONFIRM_DRAINED=1 sh scripts/stages.sh aura upgrade`（或 cascade_judge_9b）。先拉取镜像，再整组重建 Head/Stage，保留数据卷，核验 image ID 和新 Head 路由就绪。完成实际文本+音频探测后手动恢复接入，再处理下一台。也支持可选 Console 自动滚动版本发布：部署者预拉取同一固定 digest、启用各 Agent 的受限发布能力并设置 OD_ROLLING_RELEASES 后，在服务详情发起整实例发布；失败保持暂停，不自动回滚。详见 [发布配置与安全边界](docs/CONSOLE.md)。
 
@@ -245,7 +245,7 @@ Gateway / Head / MCP Executor --> OpenTelemetry --> Observability backends
 - **通用 OIDC，不绑定 GitHub 登录**：以 `OIDC_ISSUER_URL`、`OIDC_CLIENT_ID`、`OIDC_CLIENT_SECRET`、`OIDC_REDIRECT_URI`、Scopes/Claims 等环境变量配置符合标准的 IdP；优先支持 GitLab、Keycloak、Authentik 等。通过 OIDC Discovery + Authorization Code Flow + PKCE 登录，严格校验 issuer/audience/签名/state/nonce；Admin Web 使用安全 Cookie Session，不自建密码认证。外部身份以 **(issuer, sub)** 唯一绑定用户，不以邮箱或用户名作为唯一身份。
 - **账号与权限**：单实例，仅管理员（`admin`）和普通用户（`user`）两种角色。OIDC 验证身份，管理员审批新用户，平台按角色和资源归属授权。
 - **API Keys**：在[应用](docs/APPS.md)内创建、继承应用授权、设置有效期/额度、轮换、吊销和查看调用统计；原文仅显示一次，数据库只持久化可检索前缀和安全哈希；一把密钥只属于一个应用。Key 不继承管理员权限；浏览器不长期保存生产 Key，使用 Gateway 签发的短期凭证。
-- **MCP Registry**：用户注册、管理 MCP Server（连接测试、Streamable HTTP、工具发现/Schema、健康检查、启停、工具白名单）；MCP 默认为 **Private**，另由管理员维护全局共享服务（Global）。注册不意味着用户所有 Key 自动获得全部工具权限。
+- **MCP Registry**：可信管理员注册 Streamable HTTP MCP Server，设置全局共享或指定用户私有范围，管理工具发现、Schema、测试、启停和白名单；普通用户仅为本人应用授权可见工具。应用 Key 继承应用授权。
 - **授权规则**：账号、应用、凭证和工具授权均有效时才可调用。支持 **App → MCP Server → Tool** 授权与撤销，服务端 MCP Executor 在每次执行时重新校验。敏感凭证服务端加密存储，禁止将不可信 MCP URL 直接透传给 Head；必须进行 SSRF/出站网络隔离。
 - **协议**：客户端继续使用标准 Realtime WebSocket 接口；工具发现和服务端执行对客户端透明，不再要求客户端自己维护 MCP Server 地址或执行 MCP 请求。客户端本地 Function Tools 可以作为独立、明确授权的兼容机制保留。
 
@@ -255,7 +255,7 @@ Gateway / Head / MCP Executor --> OpenTelemetry --> Observability backends
 | --- | --- | --- | --- | --- |
 | Platform P0 · 控制台底座 | 待开发 | P0 | 独立 Admin Web + Admin API、PostgreSQL/Alembic、通用环境变量 OIDC、用户会话、RBAC、用户列表/启停、审计日志 | 可使用替换的标准 OIDC IdP 登录；未授权账号不可访问；配置修改不重启模型 |
 | Platform P1 · API Gateway | 待开发 | P0 | 应用与应用密钥创建/吊销/轮换、Gateway WSS 代理、权限缓存与限流、短期客户端凭证 | Realtime 客户端仅连 Gateway；无效/越权 Key 被拒绝，已建立的音频会话行为可回归验证 |
-| Platform P2 · MCP Registry | 待开发 | P0 | MCP Server CRUD、工具发现/测试、凭证加密、Private/Global、App→Server→Tool ACL、独立 Executor | 不同用户/Key 隔离；未授权工具即使由 LLM 生成也不能执行；吊销立即生效 |
+| Platform P2 · MCP Registry | 待验证 | P0 | MCP Server CRUD、工具发现/测试、凭证加密、Private/Global、App→Server→Tool ACL、独立 Executor | 不同用户/Key 隔离；未授权工具即使由 LLM 生成也不能执行；吊销立即生效 |
 | Platform P3 · Observability | 待开发 | P1 | OTLP Metrics + Traces、会话与 Key 维度统计、请求/延迟分位、Trace 瀑布图、MCP 调用/错误可视化 | 指标与 Trace 可关联；区分服务端观测时间和客户端 TTFT/TTFA，敏感内容不进入遥测 |
 | Platform P4 · 运营与可靠性 | 待开发 | P2 | 模型/Stage 状态、配额、告警、审计检索、备份恢复、权限缓存失效、发布/回滚 | 管理端单独发布不影响 GPU 模型；故障、撤销权限及回滚有集成测试 |
 
@@ -523,3 +523,7 @@ WebUI 工具设置已拆分为 Function Calling 与 MCP 独立开关（Function 
 迁移 0012 增加用户 auth_source 和每 issuer 单个 local_admins 凭据。新部署的 `sh scripts/console.sh init` 生成用户名 admin 和 48 字符随机密码，写入权限 0600 的私有 .env.console，不向终端打印密码；已有 .env.console 不会覆盖，部署者可自行追加 OD_ADMIN_USERNAME 与 OD_ADMIN_PASSWORD（16–256 UTF-8 字节）。两者都空时不创建；只配置一个或格式不符时拒绝初始化。部署脚本在 Alembic upgrade head 后执行 app.local_admin，API startup 同样幂等初始化。数据库仅保存随机盐 scrypt 哈希，不保存密码原文。首次创建后修改环境变量不会自动覆盖密码；清空环境变量也不会删除已创建的本地账号。用户名变更须先显式重置。OIDC 仍需原有部署配置，但本地登录不访问 OIDC 服务，独立登录入口仅在已创建账号时显示。与 OIDC subject 完全隔离，不按姓名或邮箱合并；角色仍为 admin，用户管理显示超级管理员，不允许通过控制台禁用或降级。已有 OIDC 管理员不受影响。
 
 修改私有 .env.console 中两项变量后，用 `sh scripts/console.sh reset-admin --tag v1` 显式重置（tag 应与实际镜像一致），随后按原部署参数重新 start --skip-build 更新容器环境。命令只在已有本地账号时生效；撤销全部该账号登录会话，原应用 API Key 仍有效，必要时另行吊销。保留部署文件访问权限，不提交、分享或记录密码。失败尝试由数据库统一限频（每 issuer 每分钟最多 8 次有效格式的尝试），未知用户名也计数；可能暂时影响合法应急登录，生产反代建议额外配置可信 IP 限速。登录成功、初始化、重置写脱敏审计，不记录密码或哈希。保护降级：存在本地账号时禁止直接 downgrade 0012，避免身份被误转换为 OIDC；需明确迁移计划。新增真实数据库及浏览器测试，生产 OIDC 故障演练仍待验证。
+
+### 控制台 MCP 管理闭环（待验证）
+
+Endpoint 与 Authorization 加密入 PostgreSQL，控制台直接注册、发现、读取 Schema、确认后真实测试，支持全局/指定用户私有范围、应用授权、API Key 继承和引用统计。迁移 0031 停用旧槽并清除旧目录/授权，需重新配置；不重启推理模型。详见 [控制台实施计划](docs/CONSOLE_IMPLEMENTATION.md)。

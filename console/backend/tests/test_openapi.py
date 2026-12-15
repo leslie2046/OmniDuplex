@@ -45,6 +45,11 @@ def test_offline_http_contract(monkeypatch):
     assert "trace_detail" in models["ResponseTrace"]["properties"]
     assert "LocalTraceDetail" in models
     assert any(p["name"] == "response_ref" for p in paths["/api/me/sessions/{session_id}/mcp-calls"]["get"]["parameters"])
+    assert "/api/admin/mcp/{sid}/tools/{tid}/inspect" in paths
+    assert "connection_ref" not in models["ServerInput"]["properties"]
+    assert "owner_id" in models["ServerInput"]["properties"]
+    assert "mcp_tool_count" in models["AppView"]["properties"]
+    assert "app_count" in models["ToolView"]["properties"]
     assert "/api/admin/inference/runtime" in paths
     assert "/api/admin/inference/gpu-history" in paths
     assert "device_ref" in models["GPU"]["properties"]

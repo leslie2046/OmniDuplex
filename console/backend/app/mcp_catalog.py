@@ -27,7 +27,7 @@ class ServerMetadata(BaseModel):
     name: str = Field(min_length=1, max_length=64)
     label: str = Field(min_length=1, max_length=32, pattern=r"^[A-Za-z0-9_-]+$")
     enabled: bool = True
-    owner_id: int | None = Field(default=None, ge=1, strict=True)
+    owner_id: int | None = Field(default=None, ge=1, le=2147483647, strict=True)
 
 
 class ServerInput(ServerMetadata):
@@ -46,6 +46,7 @@ class ToolView(BaseModel):
     id: str
     name: str
     enabled: bool
+    app_count: int | None = None
 
 
 class ServerView(ServerMetadata):
@@ -264,10 +265,13 @@ def mcp_router(cfg, database, current, admin):
         tools = db.scalars(select(McpTool).where(McpTool.server_id == row.id).order_by(McpTool.name)).all()
         count = db.scalar(select(func.count(func.distinct(AppMcpGrant.app_id))).select_from(AppMcpGrant).join(
             McpTool, McpTool.id == AppMcpGrant.tool_id).where(McpTool.server_id == row.id))
+        counts = dict(db.execute(select(AppMcpGrant.tool_id, func.count(AppMcpGrant.app_id))
+            .join(McpTool, McpTool.id == AppMcpGrant.tool_id)
+            .where(McpTool.server_id == row.id).group_by(AppMcpGrant.tool_id)).all())
         return ServerView(id=row.id, name=row.name, label=row.label, owner_id=row.owner_id,
             enabled=row.enabled, version=row.version, configured=bool(row.connection_ciphertext),
             endpoint_host=row.endpoint_host, has_authorization=row.has_authorization,
-            tools=[ToolView(id=t.id, name=t.name, enabled=t.enabled) for t in tools], app_count=count)
+            tools=[ToolView(id=t.id, name=t.name, enabled=t.enabled, app_count=counts.get(t.id, 0)) for t in tools], app_count=count)
 
     def validate_owner(db, actor, owner_id):
         if owner_id is not None and not db.scalar(select(User.id).where(

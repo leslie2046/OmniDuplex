@@ -93,17 +93,11 @@ OD_PROVIDER_CONNECTIONS='{"internal":{"base_url":"http://router:8099/v1","api_ke
 
 管理员注册 MCP 服务、发现 Streamable HTTP 工具、维护白名单及启停；普通用户只能为本人应用保存工具选择。新工具默认不开放，新应用默认未授权。停用服务保留选择，取消白名单或删除工具清除关联授权。每个应用最多选择 32 个工具。应用授权更新增加配置版本，沿用当前网关的旧连接断开机制。
 
-服务端配置示例（私有环境文件）：
-
-```dotenv
-OD_MCP_CONNECTIONS='{"internal":{"endpoint":"http://mcp:8080/mcp","authorization":""}}'
-```
-
-仅管理员可看到连接引用，不返回 endpoint 或 authorization。发现请求只访问部署配置的固定地址，支持 JSON/SSE 响应，限制总时长、响应体与页数。未绑定运行时 MCP Executor，不向网关注入工具、不开放 tools/call，不宣称实际 API Key 执行权限已生效。已有原生推理服务的直接 MCP 能力不受此目录控制。后续需要实现运行时权限复核、工具执行与记录、密钥详情继承展示。新增授权生命周期、隔离和协议模拟测试，待 CI 和真实截图验证。
+MCP 连接由管理员在控制台登记并加密存储，不再使用部署环境连接槽；详见本文「MCP 管理闭环」。
 
 ## Realtime MCP 执行链路（待验证）
 
-默认关闭，通过私有 Console 部署环境设置 `OD_MCP_EXECUTOR_ENABLED=true` 后重新创建 API 容器（仅 restart 不会更新容器环境变量）启用。对 cascade-local 与 aura 使用现有 Realtime Function Calling 协议；不改变推理服务内部的 MCP 配置，不接受客户端提供的 MCP URL 或凭据。首次 session.update 从应用授权动态加载云端工具 Schema，与客户端 Function 合并（总计最多 32 个，名称重复拒绝连接）；后续修改工具需重连。网关只执行上游产生的已登记云端 call_id，客户端不能伪造其结果。云端与客户端工具混合时由网关负责续轮：等待所有工具结果被上游确认、response.done completed，以及已输出音频的 playback.ack 后自动发出 response.create。中间 response.done 带 `console_mcp_pending: true`；SDK 此时不要自行开启新轮次，Playground 保持等待状态。每个用户轮次最多四次自动续轮；取消、确认的新输入、输出清除与断线取消在途任务。已发出的外部调用无法撤销其副作用。
+新部署默认启用，已有显式 false 的部署须更新并重新创建 API 容器。对 cascade-local、cascade-api 与 aura 使用现有 Realtime Function Calling 协议；不改变推理服务内部的 MCP 配置，不接受客户端提供的 MCP URL 或凭据。首次 session.update 从应用授权动态加载云端工具 Schema，与客户端 Function 合并（总计最多 32 个，名称重复拒绝连接）；后续修改工具需重连。网关只执行上游产生的已登记云端 call_id，客户端不能伪造其结果。云端与客户端工具混合时由网关负责续轮：等待所有工具结果被上游确认、response.done completed，以及已输出音频的 playback.ack 后自动发出 response.create。中间 response.done 带 `console_mcp_pending: true`；SDK 此时不要自行开启新轮次，Playground 保持等待状态。每个用户轮次最多四次自动续轮；取消、确认的新输入、输出清除与断线取消在途任务。已发出的外部调用无法撤销其副作用。
 
 新增 `console.mcp.completed` 事件，包含 call_id、name、request_id、status、elapsed_ms，仅用于当前连接诊断，不含工具参数/结果；Playground 工具记录最多 200 条，不持久化。执行授权由 Executor 实时复核，变更后的旧工具路由需重连刷新。启用前需在真实 Native Cascade 与 AURA 上验证 Function 事件、混合调用、播放确认及打断。当前测试使用模拟上游和真实 PostgreSQL 授权，不代表实机通过；没有新增数据库迁移。
 
@@ -250,3 +244,13 @@ npm run verify
 ```
 
 离线导出模块 `console/backend/app/export_openapi.py` 只构造应用及 OpenAPI schema，不执行 FastAPI lifespan、不连接数据库、不访问 OIDC、不读取部署环境变量与 .env。生成器使用锁定的 openapi-typescript 版本及后端 Pydantic 版本，按固定顺序输出 `src/api.d.ts`；勿手改生成文件。Windows/Unix 换行归一后精确比对。修改 HTTP 接口后重新生成并与接口修改一起提交；CI access 先执行 `npm run api:check`，若文件缺失、过期或生成失败则失败，且不自动改源码。生成不需要 PostgreSQL，但后端完整验收仍需要测试数据库。保留原有 TypeScript 构建、Playwright、视觉回归、迁移及权限检查。没有数据库迁移，也没有 Native 镜像变更。完整运行时协议和真实部署仍需按原有验收流程测试。
+
+## MCP 管理闭环（待验证，迁移 0031）
+
+迁移 0031 继承 Provider 凭据迁移 0030。控制台 PostgreSQL 为 MCP 配置的唯一数据源：完整 Endpoint（包括 query token）与 Authorization 作为一个连接对象，使用现有 issuer 私钥卷、RSA-OAEP 和 AES-GCM 加密存储，密文绑定独立 MCP 服务 ID。数据库另存主机及是否配置 Authorization 等摘要，管理接口不回显完整 URL 或凭据。私钥不可随意删除，需与数据库分别备份并匹配恢复。已有密文而私钥丢失时拒绝解密或生成替代私钥。环境变量 OD_MCP_CONNECTIONS 不再读取。旧连接槽在数据库中没有原 URL，迁移会停用旧服务并清理工具目录、授权；升级后在页面重新填写、启用、发现、开放并授权。降级不会恢复旧槽或把私有服务变成全局服务。
+
+管理员可在「MCP → 注册 MCP 服务」登记 HTTP(S) Streamable HTTP 连接，填写可选 Authorization；支持 query token。共享范围可选全局或同一身份域内指定的已启用用户。仅可信管理员可注册或修改连接，普通用户只能为自己的应用授权全局及本人私有工具，不向普通用户开放任意网络地址。更换地址时须明确替换或清除原 Authorization；修改地址、凭据、前缀清除旧目录和授权，改变共享范围清除旧应用授权。工具默认不开放，新应用默认无授权，应用最多 32 个工具。运行时按服务版本、用户、应用、API Key/登录会话和工具授权复核后解密执行，客户端不提供服务地址和凭据。
+
+在 MCP 卡片选择「Schema / 测试」，先读取真实 Schema，再提供 JSON 对象参数并明确确认，实际调用远程工具。测试可能产生外部副作用，不会自动重试；请求、结果状态及目标 ID 写入审计，参数/结果正文不入审计，诊断结果有大小与时间上限，对已配置凭据执行尽力脱敏。管理员必须使用无敏感信息的测试数据。服务和单工具展示引用应用数，应用卡片展示已授权且目录可用的工具数，密钥详情显示继承的工具；这些计数不等同于在线健康检查或实际调用成功数。
+
+连接不跟随重定向、不使用环境代理；支持内网是可信管理员的部署边界，而非 SSRF 沙箱，生产网络应限制 Console 出口到已批准 MCP 服务，禁止访问云元数据和敏感管理端点。OD_MCP_EXECUTOR_ENABLED 仅保留为可选全局紧急停用开关，新部署默认开启；已有显式 false 的环境需删除或更新并重建 Console API。独立 Native/WebUI MCP 配置不受 Console 管理。更新需升级 Console API/Web 与数据库，不需要重启推理模型。CI、视觉验收与真实远程 MCP/Native 联调待验证。

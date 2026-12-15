@@ -2812,6 +2812,8 @@ export interface components {
         };
         /** ToolView */
         ToolView: {
+            /** App Count */
+            app_count?: number | null;
             /** Enabled */
             enabled: boolean;
             /** Id */
