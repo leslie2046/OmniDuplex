@@ -3,7 +3,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+import httpx
 import uvicorn
+from unittest.mock import patch
 from omniduplex_native.api_llm import ApiLLMConfig, ApiLLMOutput, ApiLLMError
 from omniduplex_native.api_routes import Route, RouteCatalog
 from omniduplex_native.api_stage_client import ApiStageClient
@@ -59,7 +61,71 @@ class ApiStageClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await asyncio.wait_for(client.get_output_async(), 1)).error, "Remote LLM HTTP 503")
 
 
+    async def test_missing_terminal_releases_request_id(self):
+        async def stream(config, messages, **kwargs):
+            if messages:
+                yield ApiLLMOutput(messages[0])
+        client = self.make_client(stream)
+        for messages in (["partial"], []):
+            await client.add_request_async("a", messages)
+            if messages:
+                event = await asyncio.wait_for(client.get_output_async(), 1)
+                self.assertEqual(event.output.text, "partial")
+            event = await asyncio.wait_for(client.get_output_async(), 1)
+            self.assertEqual(event.error, "Remote LLM stream ended without completion")
+            self.assertNotIn("a", client._active)
+
+    async def test_terminal_closes_stream_without_waiting_for_more_output(self):
+        closed = asyncio.Event()
+
+        async def stream(config, messages, **kwargs):
+            try:
+                yield ApiLLMOutput("done", finish_reason="stop")
+                await asyncio.Event().wait()
+            finally:
+                closed.set()
+
+        client = self.make_client(stream)
+        await client.add_request_async("a", [])
+        final = await asyncio.wait_for(client.get_output_async(), 1)
+        self.assertEqual(final.output.finish_reason, "stop")
+        await asyncio.wait_for(closed.wait(), 1)
+        self.assertNotIn("a", client._tasks)
+        self.assertNotIn("a", client._active)
+
+
 class ApiWorkerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_worker_capacity_and_invalid_body_release(self):
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def provider(config, messages, **kwargs):
+            started.set()
+            await release.wait()
+            yield ApiLLMOutput("done", finish_reason="stop")
+
+        config = ApiLLMConfig("http://router/v1", "model")
+        with patch("omniduplex_native.api_worker.MAX_CONCURRENT", 1), \
+                patch("omniduplex_native.api_worker.MAX_REQUEST_BYTES", 1024):
+            app = create_app(config, provider)
+        spec = {"messages": [{"role": "user", "content": "hello"}],
+                "tools": [], "sampling": None}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                     base_url="http://worker") as client:
+            self.assertEqual((await client.post("/generate", json={})).status_code, 400)
+            with patch("omniduplex_native.api_worker.MAX_REQUEST_BYTES", 64):
+                self.assertEqual((await client.post("/generate", json=spec)).status_code, 413)
+            first = asyncio.create_task(client.post("/generate", json=spec))
+            try:
+                await asyncio.wait_for(started.wait(), 2)
+                self.assertEqual((await client.post("/generate", json=spec)).status_code, 503)
+                self.assertEqual((await client.get("/health")).status_code, 204)
+            finally:
+                release.set()
+                response = await asyncio.wait_for(first, 2)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual((await client.post("/generate", json=spec)).status_code, 200)
+
+
     async def start_worker(self, provider, config=None):
         directory = self.enterContext(TemporaryDirectory())
         socket = str(Path(directory) / "stage.sock")

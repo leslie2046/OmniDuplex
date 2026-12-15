@@ -45,6 +45,12 @@ class ApiStageClient:
                     if self._active.get(request_id) is not fence:
                         return
                     await self.outputs_queue.put((fence, StageEvent(request_id, output)))
+                    if getattr(output, "finish_reason", None) is not None:
+                        return
+            # A transport that silently ends must not leave a native request active.
+            if self._active.get(request_id) is fence:
+                await self.outputs_queue.put((fence, StageEvent(request_id,
+                    error="Remote LLM stream ended without completion")))
         except asyncio.CancelledError:
             raise
         except Exception as exc:
