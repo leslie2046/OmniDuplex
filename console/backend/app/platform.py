@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
-from .access import now
+from .access import account_label, now
 from .models import Audit, McpServer, PlatformSettings, User
 from .lifecycle import active_count, limits
 
@@ -57,8 +57,10 @@ class AuditRow(BaseModel):
     request_id: str
     actor_id: int | None
     actor_name: str | None
+    actor_username: str | None = None
     user_id: int
     user_name: str
+    user_username: str | None = None
     action: str
     target: str
     result: str
@@ -139,7 +141,7 @@ def platform_router(cfg, database, admin):
         lower = datetime.combine(start, time.min, timezone.utc)
         upper = datetime.combine(end + timedelta(days=1), time.min, timezone.utc)
         operator = aliased(User)
-        query = (select(Audit, User.name, operator.name)
+        query = (select(Audit, User.name, operator.name, User.username, operator.username)
                  .join(User, User.id == Audit.user_id)
                  .outerjoin(operator, (operator.id == Audit.actor_id) & (operator.issuer == actor.issuer))
                  .where(User.issuer == actor.issuer, Audit.created_at >= lower, Audit.created_at < upper))
@@ -149,14 +151,15 @@ def platform_router(cfg, database, admin):
             query = query.where(Audit.action == action)
         if term := q.strip():
             query = query.where(or_(User.name.icontains(term, autoescape=True),
-                operator.name.icontains(term, autoescape=True), Audit.action.icontains(term, autoescape=True),
+                operator.name.icontains(term, autoescape=True), User.username.icontains(term, autoescape=True),
+                operator.username.icontains(term, autoescape=True), Audit.action.icontains(term, autoescape=True),
                 Audit.after.icontains(term, autoescape=True), Audit.request_id.icontains(term, autoescape=True),
                 cast(Audit.user_id, String).icontains(term, autoescape=True),
                 cast(Audit.actor_id, String).icontains(term, autoescape=True)))
         total = db.scalar(select(func.count()).select_from(query.subquery()))
         rows = db.execute(query.order_by(Audit.id.desc()).offset((page - 1) * 10).limit(10))
         items = []
-        for row, user_name, actor_name in rows:
+        for row, user_name, actor_name, username, actor_username in rows:
             if row.action.startswith(("app.", "key.", "mcp.", "provider.")):
                 target = row.after.split(" ", 1)[0]
             elif row.action == "settings.update":
@@ -164,9 +167,9 @@ def platform_router(cfg, database, admin):
             elif row.result == "denied":
                 target = "管理接口"
             else:
-                target = user_name
-            items.append(AuditRow(request_id=row.request_id, actor_id=row.actor_id, actor_name=actor_name,
-                user_id=row.user_id, user_name=user_name, action=row.action, target=target, result=row.result,
+                target = account_label(username, row.user_id)
+            items.append(AuditRow(request_id=row.request_id, actor_id=row.actor_id, actor_name=actor_name, actor_username=actor_username,
+                user_id=row.user_id, user_name=user_name, user_username=username, action=row.action, target=target, result=row.result,
                 before=row.before, after=row.after, created_at=row.created_at))
         return AuditPage(items=items, total=total)
 
