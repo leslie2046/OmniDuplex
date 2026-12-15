@@ -125,17 +125,26 @@ class ApiLLMTests(unittest.IsolatedAsyncioTestCase):
         config = ApiLLMConfig("http://router/v1", "model")
         async with httpx.AsyncClient(transport=httpx.MockTransport(
                 lambda _: httpx.Response(200, stream=SlowStream()))) as client:
-            async with aclosing(stream_chat(config, [
-                    {"role": "user", "content": "hello"}], client=client)) as stream:
-                first = await asyncio.wait_for(anext(stream), 1)
-                self.assertEqual(first.text, "first")
-                self.assertIsNone(first.finish_reason)
-                task = asyncio.create_task(anext(stream))
+            first_seen = asyncio.Event()
+
+            async def consume():
+                async with aclosing(stream_chat(config, [
+                        {"role": "user", "content": "hello"}], client=client)) as stream:
+                    first = await anext(stream)
+                    self.assertEqual(first.text, "first")
+                    self.assertIsNone(first.finish_reason)
+                    first_seen.set()
+                    await anext(stream)
+
+            task = asyncio.create_task(consume())
+            try:
+                await asyncio.wait_for(first_seen.wait(), 1)
                 await asyncio.wait_for(waiting.wait(), 1)
+            finally:
                 task.cancel()
                 with self.assertRaises(asyncio.CancelledError):
                     await task
-                self.assertTrue(released.is_set())
+            self.assertTrue(released.is_set())
             self.assertFalse(client.is_closed)
 
     def test_config(self):
