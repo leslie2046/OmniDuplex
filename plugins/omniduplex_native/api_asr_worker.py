@@ -10,7 +10,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from starlette.requests import ClientDisconnect
 
-from omniduplex_native.api_capacity import DEFAULT_CAPACITY, capacity_from_env, validate_capacity
+from omniduplex_native.api_capacity import Admission, DEFAULT_CAPACITY, capacity_from_env
 from omniduplex_native.api_asr import (ApiASRError, MAX_AUDIO_B64, MAX_RESPONSE, TIMEOUT,
                                         pcm_to_wav, transcribe, transcript)
 from omniduplex_native.api_asr_routes import asr_descriptor, resolver_from_env
@@ -44,17 +44,19 @@ async def recognize_until_disconnect(request, resolver, route, wav, provider_tra
 
 
 def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None):
-    capacity = asyncio.Semaphore(validate_capacity(
-        MAX_CONCURRENT if max_concurrent is None else max_concurrent))
+    capacity = Admission(MAX_CONCURRENT if max_concurrent is None else max_concurrent)
 
     async def health(request):
         return Response(status_code=204)
 
+    async def status(request):
+        return JSONResponse(capacity.snapshot(), headers={"Cache-Control": "no-store"})
+
     async def recognize(request):
         # Bound concurrent accepted bodies and upstream calls.
-        if capacity.locked():
+        if not capacity.try_acquire():
             return Response(status_code=503)
-        async with capacity:
+        try:
             try:
                 async with asyncio.timeout(TIMEOUT + 4):
                     raw = bytearray()
@@ -76,8 +78,10 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None)
                 return Response(status_code=400)
             except (ApiASRError, TimeoutError):
                 return Response(status_code=502)
+        finally:
+            capacity.release()
 
-    return Starlette(routes=[Route("/health", health), Route("/transcribe", recognize, methods=["POST"])])
+    return Starlette(routes=[Route("/health", health), Route("/status", status), Route("/transcribe", recognize, methods=["POST"])])
 
 
 async def recognize(route, audio, *, socket_path=SOCKET_PATH, transport=None):
@@ -131,10 +135,26 @@ def check_worker():
         client.get(INTERNAL_URL + "/health").raise_for_status()
 
 
+def worker_status(socket_path=SOCKET_PATH):
+    with httpx.Client(transport=httpx.HTTPTransport(uds=socket_path), timeout=2,
+                      trust_env=False, follow_redirects=False) as client:
+        response = client.get(INTERNAL_URL + "/status")
+        response.raise_for_status()
+        return response.json()
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--check", action="store_true")
+    commands = parser.add_mutually_exclusive_group()
+    commands.add_argument("--check", action="store_true")
+    commands.add_argument("--status", action="store_true")
     args = parser.parse_args()
+    if args.status:
+        try:
+            print(json.dumps(worker_status(), sort_keys=True))
+        except (httpx.HTTPError, ValueError):
+            raise SystemExit("API worker status unavailable") from None
+        return
     if args.check:
         try:
             check_worker()
