@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Notice, Select, Spin, Tag } from './ui'
 import { queries, request, type Session } from './client'
@@ -84,12 +84,28 @@ export default function McpPanel({session}:{session:Session}){
   const [busy,setBusy]=useState(false)
   const guard=useRef(false)
   const returnFocus=useRef<HTMLElement|null>(null)
+  const drawerBody=useRef<HTMLDivElement|null>(null)
+  const pendingDrawerFocus=useRef<HTMLElement|null>(null)
   const [error,setError]=useState('')
   const [notice,setNotice]=useState('')
   const selected=list.data?.servers.find(s=>s.id===selectedId)
   const detailTool=selected?.tools.find(t=>t.id===toolId)
   const oldEndpoint=maskedEndpoint(editing)
   const oldAuth=maskedAuthorization(editing)
+  // A native button loses focus when disabled during an async operation.
+  // Restore focus after React has re-enabled the action, so the Drawer
+  // receives keyboard events (including Escape) instead of the page body.
+  useLayoutEffect(()=>{
+    if(busy||editor||!selectedId)return
+    const target=pendingDrawerFocus.current
+    if(!target)return
+    pendingDrawerFocus.current=null
+    if(drawerBody.current?.contains(target)&&!target.matches(':disabled,[aria-disabled="true"]')){
+      target.focus({preventScroll:true})
+    }else{
+      drawerBody.current?.focus({preventScroll:true})
+    }
+  },[busy,editor,selectedId])
   function open(mode:'new'|'edit'|'delete'|'tool',server?:Server,tool?:Tool){
     setEditor(mode);setEditing(server);setToolId(tool?.id)
     setName(server?.name||'');setLabel(server?.label||'')
@@ -100,11 +116,11 @@ export default function McpPanel({session}:{session:Session}){
     setEditor(undefined);setEditing(undefined);setEndpoint('');setAuthorization('');setError('')
   }
   function openDrawer(server:Server,trigger:HTMLElement){
-    returnFocus.current=trigger;setSelectedId(server.id);setError('');setNotice('')
+    returnFocus.current=trigger;pendingDrawerFocus.current=null;setSelectedId(server.id);setError('');setNotice('')
   }
   function closeDrawer(){
     if(guard.current||editor)return
-    setSelectedId(undefined);setError('');setNotice('')
+    pendingDrawerFocus.current=null;setSelectedId(undefined);setError('');setNotice('')
   }
   async function refresh(){
     await Promise.all([queries.invalidateQueries({queryKey:['mcp',session.user.id]}),
@@ -180,12 +196,12 @@ export default function McpPanel({session}:{session:Session}){
       </button>)}</div>}
     <Drawer open={!!selected} returnFocus={returnFocus} title={selected&&<span className="mcpIdentity"><ServiceLogo server={selected}/><span><strong>{selected.name}</strong><small>{selected.label}</small></span></span>}
       onClose={closeDrawer} maskClosable={!busy&&!editor} keyboard={!busy&&!editor} closable={!busy&&!editor}>
-      {selected&&<div className="mcpDrawer">
+      {selected&&<div className="mcpDrawer" ref={drawerBody} tabIndex={-1}>
         <div className="mcpConnection"><div className="title"><small>Endpoint</small><Status server={selected}/></div><code>{maskedEndpoint(selected)||'未配置'}</code>
           {selected.has_authorization&&<div><small>Authorization</small><code>{maskedAuthorization(selected)}</code></div>}</div>
-        <div className="title"><small>引用 {selected.app_count} 个应用</small><div className="tools"><Button icon={<Icon name="Settings2"/>} disabled={busy} onClick={()=>open('edit',selected)}>管理服务</Button><Button disabled={busy||(!selected.enabled&&!selected.configured)} onClick={()=>setEnabled(selected)}>{selected.enabled?'停用':'启用'}</Button></div></div>
+        <div className="title"><small>引用 {selected.app_count} 个应用</small><div className="tools"><Button icon={<Icon name="Settings2"/>} disabled={busy} onClick={()=>open('edit',selected)}>管理服务</Button><Button disabled={busy||(!selected.enabled&&!selected.configured)} onClick={e=>{pendingDrawerFocus.current=e.currentTarget;setEnabled(selected)}}>{selected.enabled?'停用':'启用'}</Button></div></div>
         {!editor&&feedback}
-        <div className="title mcpCatalogHeading"><div className="tools"><h2>工具目录</h2><small>{selected.tools.length} 个工具</small></div><Button size="small" icon={<Icon name="RotateCcw" size={16}/>} disabled={busy||!selected.enabled||!selected.configured} loading={busy&&!editor} onClick={()=>void run(async()=>{await discover(selected)})}>更新</Button></div>
+        <div className="title mcpCatalogHeading"><div className="tools"><h2>工具目录</h2><small>{selected.tools.length} 个工具</small></div><Button size="small" icon={<Icon name="RotateCcw" size={16}/>} disabled={busy||!selected.enabled||!selected.configured} loading={busy&&!editor} onClick={e=>{pendingDrawerFocus.current=e.currentTarget;void run(async()=>{await discover(selected)})}}>更新</Button></div>
         {selected.tools.length?<div className="mcpToolList">{selected.tools.map(t=><button className="mcpTool" type="button" key={t.id} aria-haspopup="dialog" disabled={busy} onClick={()=>open('tool',selected,t)}>
           <span><b className="mcpMono">{t.name}</b><small>{t.description||'点击查看工具说明和参数'}</small></span><Icon name="ChevronRight" size={16}/></button>)}</div>:<Empty description="尚未发现工具"><p>更新目录以获取工具说明和参数。</p></Empty>}
       </div>}

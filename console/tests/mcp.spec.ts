@@ -67,12 +67,17 @@ test('MCP V3 卡片、目录、参数弹窗与安全脱敏编辑',async({page},i
   await expect(editor).toHaveCount(0)
   await expect(drawer.getByText('聚合数据 MCP',{exact:true})).toBeVisible()
   expect(writes).toBe(1)
-  await drawer.getByRole('button',{name:/更\s*新/}).click()
+  const update=drawer.getByRole('button',{name:/更\s*新/})
+  await update.click()
   await expect.poll(()=>discoveries).toBe(1)
-  await expect(drawer.getByRole('button',{name:/更\s*新/})).toBeEnabled()
+  await expect(update).toBeEnabled()
+  // Do not focus the button from the test: the actual UI must restore focus.
+  await expect(update).toBeFocused()
   await page.keyboard.press('Escape')
   await expect(drawer).toHaveCount(0)
-  await expect(page.getByRole('button',{name:/聚合数据 MCP.*引用 1 个应用/})).toBeVisible()
+  const updatedCard=page.getByRole('button',{name:/聚合数据 MCP.*引用 1 个应用/})
+  await expect(updatedCard).toBeVisible()
+  await expect(updatedCard).toBeFocused()
 })
 
 test('MCP V3 窄屏深色目录',async({page},info)=>{
