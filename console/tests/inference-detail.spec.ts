@@ -15,6 +15,7 @@ function snapshot(partial=false){
 }
 async function mock(page:Page,role='admin'){
   let saved=0
+  let currentPolicy=policy
   await page.route('**/api/me',r=>r.fulfill({json:{user:{...admin,role},csrf:'test',auto_approve:false}}))
   await page.route('**/api/admin/inference/services',r=>r.fulfill({json:{sampled_at:timestamp(),services:[service]}}))
   await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:timestamp(),monitors:[
@@ -27,13 +28,14 @@ async function mock(page:Page,role='admin'){
   await page.route('**/api/admin/inference/stage-operations/targets',r=>r.fulfill({json:[]}))
   await page.route('**/api/admin/inference/rolling-jobs/targets',r=>r.fulfill({json:[]}))
   await page.route('**/api/admin/inference/rolling-jobs',r=>r.fulfill({json:[]}))
-  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:[policy]}))
+  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:[currentPolicy]}))
   await page.route('**/api/admin/inference/alert-policies/cascade-api',r=>{
     expect(r.request().method()).toBe('PATCH')
     expect(r.request().headers()['x-csrf-token']).toBe('test')
     expect(r.request().postDataJSON()).toMatchObject({version:0,gpu_percent:96})
     saved++
-    return r.fulfill({json:{...policy,version:1,gpu_percent:96}})
+    currentPolicy={...policy,version:1,gpu_percent:96}
+    return r.fulfill({json:currentPolicy})
   })
   await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{engine:{status:'running',last_success:timestamp(),observations:15,checked_at:timestamp(),stale_after_seconds:180},active:[{service:service.id,subject:service.id,rule:'upstream_unreachable',severity:'critical',last_evaluation:timestamp()}],events:[]}}))
   await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:new Date(Date.now()-86400000).toISOString(),end:timestamp(),step_minutes:60,buckets:[]}}))
