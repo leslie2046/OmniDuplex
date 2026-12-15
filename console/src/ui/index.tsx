@@ -125,7 +125,7 @@ export function Workspace({groups, current, account, mode, onTheme, onLogout, lo
   siteName?: string
   groups: NavigationGroup[]
   current: {id: string; section: string; label: string; parent?: {label: string; href: string}}
-  account: {id: number; role: string; href: string}
+  account: {username: string | null; role: string; href: string}
   mode: Mode
   onTheme: () => void
   onLogout: () => void
@@ -133,6 +133,7 @@ export function Workspace({groups, current, account, mode, onTheme, onLogout, lo
   footer?: ReactNode
   children: ReactNode
 }) {
+  const accountName=account.username || '未同步'
   const navigationId = useId()
   const trigger = useRef<HTMLElement|null>(null)
   const [collapsed, setCollapsed] = useState(false)
@@ -192,9 +193,9 @@ export function Workspace({groups, current, account, mode, onTheme, onLogout, lo
             {key:'account', label:<a href={account.href} onClick={followLink}>我的账户</a>, icon:<Icon name="UserRound"/>},
             {key:'logout', label:'退出登录', icon:<Icon name="LogOut"/>, disabled:loggingOut, onClick:onLogout}
           ]}}>
-            <Button className="od-account-trigger" type="text" aria-label={`账号菜单，用户 ID ${account.id}`}>
+            <Button className="od-account-trigger" type="text" aria-label={`账号菜单，用户名 ${accountName}`}>
               <span className="od-account-avatar" aria-hidden="true"><Icon name="UserRound" size={18}/></span>
-              <span className="od-account-name" title={`ID ${account.id}`}>ID {account.id}</span><span className="od-account-role">{account.role}</span>
+              <span className="od-account-name" title={accountName}>{accountName}</span><span className="od-account-role">{account.role}</span>
               <Icon name="ChevronDown" size={16}/>
             </Button>
           </Dropdown>
