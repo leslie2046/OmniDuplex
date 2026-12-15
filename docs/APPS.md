@@ -55,3 +55,7 @@
 网关在认证时固定应用版本及默认值，在首次 session.update 注入缺省字段；allow_override=false 时仅锁定已设置字段，对后续热更新同样生效，未设置字段仍由客户端与 Runtime 决定。打断策略与已有 VAD interrupt_response 同步，文本模式 turn_detection=null 保持原样。Playground 读取配置供预览，空提示词继承服务端，不会将 UI 占位值覆盖应用默认值。原有固定连接地址、凭据与工具白名单限制不变；MCP 网关的独立自动续轮上限仍为 4，模型工具轮数配置不会放宽该限制。
 
 当前应用版本变更会关闭旧连接（包括保存默认值），不同于原型的仅影响新会话；本批保留原有鉴权版本机制以避免改变撤权行为。未修改实际模型热更新能力；需要验证真实 Cascade/AURA 的采样和音色。新增 API、模拟上游 WebSocket 和浏览器回归测试，CI 通过后再合并，实际视觉验收和 OpenAPI TypeScript 声明同步仍待完成。
+
+## 应用驱动托管 API 级联（待验证）
+
+客户端仅使用应用 API Key，可省略连接及 session.update 的 model。Gateway 解析应用绑定的 Pipeline、LLM 和默认会话参数。多个应用可共享一个 API LLM Stage；启用绑定了批准连接的 LLM 即可供应用选择。部署和版本撤销详见 [API LLM](API_LLM.md)。

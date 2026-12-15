@@ -17,7 +17,7 @@ from websockets.sync.server import serve
 
 from app.config import CascadeApiRoute, ProviderConnection, Settings
 from app.main import create_app
-from app.models import RealtimeSession
+from app.models import ModelProvider, RealtimeSession
 from app.protocol import NATIVE_MODEL, to_native, to_public
 from app.api_route_proof import ROUTE_FIELD, DOMAIN
 
@@ -81,9 +81,17 @@ def test_api_cascade_model_binding_routes_and_revocation(setup, monkeypatch, sha
         member = signin(setup,"member")
         assert change(admin,profile(member),"approve").is_success
         providers = "/api/admin/providers"
-        p = admin.post(providers,json={"name":"Internal","base_url":"http://provider.internal/v1",
-                                        "connection_ref":"internal"}).json()
-        models = providers+"/"+p["id"]+"/models"
+        # Existing static routes are a legacy deployment path, not a public
+        # provider-creation API. Seed the row that survives migration 0030.
+        engine = create_engine(setup.database_url.get_secret_value())
+        try:
+            with Session(engine) as db, db.begin():
+                db.add(ModelProvider(id="pv_legacy_vllm", issuer=setup.oidc_issuer,
+                    name="vLLM", preset_id="vllm", base_url="http://provider.internal/v1",
+                    connection_ref="internal", enabled=True))
+        finally:
+            engine.dispose()
+        models = providers+"/pv_legacy_vllm/models"
         a = admin.post(models,json={"model_id":"first","alias":"First","kind":"llm"}).json()
         b = admin.post(models,json={"model_id":"second","alias":"Second","kind":"llm"}).json()
         missing = admin.post(models,json={"model_id":"missing","kind":"llm"}).json()

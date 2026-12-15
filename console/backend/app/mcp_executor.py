@@ -52,7 +52,8 @@ def routes(engine, cfg, grant):
                     Application.model == grant.model, Application.enabled,
                     User.id == grant.user_id, User.issuer == cfg.oidc_issuer,
                     User.status == "active", McpServer.issuer == User.issuer,
-                    McpServer.enabled, McpTool.enabled))
+                    McpServer.enabled, McpTool.enabled,
+                    or_(McpServer.owner_id.is_(None), McpServer.owner_id == User.id)))
     if grant.key_id:
         query = query.join(ApiKey, ApiKey.app_id == Application.id).where(
             ApiKey.id == grant.key_id, ApiKey.revoked_at.is_(None),
@@ -71,7 +72,7 @@ def routes(engine, cfg, grant):
                 return {}
         for tool, server in db.execute(query):
             name = server.label + "__" + tool.name
-            if (not server.endpoint or not NAME.fullmatch(name)
+            if (not server.connection_ciphertext or not NAME.fullmatch(name)
                     or name in collisions):
                 continue
             if name in result:
@@ -84,15 +85,15 @@ def routes(engine, cfg, grant):
     return result if len(result) <= 32 else {}
 
 
-def connection_for_route(engine, route):
+def connection_for_route(engine, cfg, route):
     # No credential is stored on ToolRoute or returned to a client.
     # Version matching also invalidates a route after a credential rotation.
     with Session(engine) as db:
         server = db.scalar(select(McpServer).where(McpServer.id == route.server_id,
             McpServer.version == route.server_version, McpServer.enabled))
-        if not server or not server.endpoint:
+        if not server or not server.connection_ciphertext:
             raise ValueError("MCP route changed")
-        return stored_connection(server)
+        return stored_connection(cfg, server)
 
 
 async def definitions(engine, cfg, grant):
@@ -107,7 +108,7 @@ async def definitions(engine, cfg, grant):
 
     async def group(label, items):
         async with semaphore:
-            connection = await asyncio.to_thread(connection_for_route, engine, items[0])
+            connection = await asyncio.to_thread(connection_for_route, engine, cfg, items[0])
             async with mcp_session(connection) as rpc:
                 remote = await list_remote_tools(rpc, label)
             definitions = []
@@ -173,7 +174,7 @@ async def execute(engine, cfg, grant, name, arguments, expected_route, request_i
         route = allowed.get(name)
         if not route or route != expected_route:
             return result("tool_not_authorized")
-        connection = await asyncio.to_thread(connection_for_route, engine, route)
+        connection = await asyncio.to_thread(connection_for_route, engine, cfg, route)
         async with mcp_session(connection) as rpc:
             current = await asyncio.to_thread(routes, engine, cfg, grant)
             if current.get(name) != route:

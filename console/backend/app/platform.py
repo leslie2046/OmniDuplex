@@ -84,7 +84,7 @@ def platform_router(cfg, database, admin):
             cascade_configured=bool(cfg.upstreams_for('cascade-local')), aura_configured=bool(cfg.upstreams_for('aura')),
             mcp_executor_enabled=cfg.mcp_executor_enabled,
             provider_connections=len(cfg.provider_connections), mcp_connections=db.scalar(select(func.count()).select_from(McpServer).where(
-                McpServer.issuer == cfg.oidc_issuer, McpServer.endpoint != "")))
+                McpServer.issuer == cfg.oidc_issuer, McpServer.connection_ciphertext.is_not(None))))
 
     @api.get("/api/branding")
     def branding(db: Session = Depends(database)) -> BrandingView:

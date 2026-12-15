@@ -1,18 +1,22 @@
-"""Admin-only provider metadata; outbound access is restricted to server-owned slots."""
+"""Admin-only fixed provider catalog and encrypted database credentials."""
 import json
 import secrets
+import re
 from typing import Literal
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from sqlalchemy import select, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .models import Audit, ModelProvider, ProviderModel, User
+from .models import Audit, McpServer, ModelProvider, ProviderModel, User
+from .access import lock_access
+from .provider_credentials import CredentialError, decrypt, encrypt
+from .provider_presets import PRESETS, configured, preset_id, valid_root
 
 
 class ProviderInput(BaseModel):
@@ -21,6 +25,17 @@ class ProviderInput(BaseModel):
     base_url: str = Field(min_length=1, max_length=1024)
     connection_ref: str | None = Field(default=None, max_length=64)
     enabled: bool = True
+    # Omitted/null preserves a saved credential; explicit empty string clears it.
+    api_key: SecretStr | None = None
+
+    @field_validator("api_key")
+    @classmethod
+    def valid_key(cls, value):
+        if value is not None:
+            raw = value.get_secret_value()
+            if len(raw) > 8192 or (raw and not re.fullmatch(r"[!-~]+", raw)):
+                raise ValueError("Invalid provider API key")
+        return value
 
     @field_validator("base_url")
     @classmethod
@@ -55,9 +70,15 @@ class ModelView(ModelEdit):
     id: str
 
 
-class ProviderView(ProviderEdit):
+class ProviderView(BaseModel):
     id: str
+    name: str
+    base_url: str
+    connection_ref: str | None = None  # retained wire compatibility; never a credential
+    enabled: bool = True
+    version: int
     configured: bool
+    has_api_key: bool = False
     models: list[ModelView]
 
 
@@ -85,10 +106,6 @@ class ImportModels(BaseModel):
 def provider_router(cfg, database, admin):
     api = APIRouter(prefix="/api/admin/providers")
 
-    def slot(p):
-        value = cfg.provider_connections.get(p.connection_ref or "")
-        return value if value and value.base_url == p.base_url else None
-
     def model_view(m):
         return ModelView(id=m.id, model_id=m.model_id, alias=m.alias, kind=m.kind,
                          enabled=m.enabled, version=m.version)
@@ -97,12 +114,12 @@ def provider_router(cfg, database, admin):
         rows = db.scalars(select(ProviderModel).where(ProviderModel.provider_id == p.id)
                           .order_by(ProviderModel.alias, ProviderModel.id))
         return ProviderView(id=p.id, name=p.name, base_url=p.base_url, connection_ref=p.connection_ref,
-                            enabled=p.enabled, version=p.version, configured=slot(p) is not None,
-                            models=[model_view(m) for m in rows])
+                            enabled=p.enabled, version=p.version, configured=configured(p),
+                            has_api_key=bool(p.credential_ciphertext), models=[model_view(m) for m in rows])
 
     def owned(db, actor, provider_id):
         p = db.scalar(select(ModelProvider).where(ModelProvider.id == provider_id,
-                      ModelProvider.issuer == actor.issuer).with_for_update())
+                      ModelProvider.issuer == actor.issuer, ModelProvider.preset_id.is_not(None)).with_for_update())
         if not p:
             raise HTTPException(404, "unknown_provider")
         return p
@@ -114,9 +131,27 @@ def provider_router(cfg, database, admin):
             raise HTTPException(404, "unknown_model")
         return m
 
-    def validate_slot(value):
-        if value.connection_ref is not None and not slot(value):
-            raise HTTPException(422, "provider_connection_mismatch")
+    def validate_connection(value, preset):
+        if value.connection_ref is not None or not valid_root(preset, value.base_url):
+            raise HTTPException(422, "invalid_provider_connection")
+
+    def save_key(db, p, value):
+        if value.api_key is None:
+            if p.credential_ciphertext and p.base_url != value.base_url:
+                raise HTTPException(422, "provider_key_required_for_url_change")
+            return
+        raw = value.api_key.get_secret_value()
+        if not raw:
+            p.credential_ciphertext = None
+            return
+        existing = db.scalar(select(func.count()).select_from(ModelProvider).where(
+            ModelProvider.issuer == p.issuer, ModelProvider.credential_ciphertext.is_not(None)))
+        existing += db.scalar(select(func.count()).select_from(McpServer).where(
+            McpServer.issuer == p.issuer, McpServer.connection_ciphertext.is_not(None)))
+        try:
+            p.credential_ciphertext = encrypt(cfg.provider_key_dir, p.issuer, p.id, raw, create=not existing)
+        except CredentialError:
+            raise HTTPException(503, "provider_credential_unavailable") from None
 
     def commit(db, actor, action, identifier):
         db.add(Audit(actor_id=actor.id, user_id=actor.id, action=action,
@@ -138,29 +173,44 @@ def provider_router(cfg, database, admin):
 
     @api.get("")
     def catalog(actor: User = Depends(admin), db: Session = Depends(database)) -> Catalog:
-        rows = db.scalars(select(ModelProvider).where(ModelProvider.issuer == actor.issuer)
+        rows = db.scalars(select(ModelProvider).where(ModelProvider.issuer == actor.issuer,
+                          ModelProvider.preset_id.is_not(None))
                           .order_by(ModelProvider.name, ModelProvider.id)).all()
-        return Catalog(providers=[view(db, p) for p in rows], connections=[
-            ConnectionSlot(ref=k, base_url=v.base_url, has_key=bool(v.api_key.get_secret_value()))
-            for k, v in sorted(cfg.provider_connections.items())
-        ])
+        return Catalog(providers=[view(db, p) for p in rows], connections=[])
 
     @api.post("", status_code=201)
     def create(value: ProviderInput, actor: User = Depends(admin), db: Session = Depends(database)) -> ProviderView:
-        validate_slot(value)
-        p = ModelProvider(id="pv_" + uuid4().hex, issuer=actor.issuer, **value.model_dump())
+        # This configures a built-in preset, never registers a new provider type.
+        preset = preset_id(value.name)
+        if not preset:
+            raise HTTPException(422, "unknown_provider_preset")
+        validate_connection(value, preset)
+        lock_access(db)
+        if db.scalar(select(ModelProvider.id).where(ModelProvider.issuer == actor.issuer,
+                                                    ModelProvider.preset_id == preset)):
+            raise HTTPException(409, "provider_duplicate")
+        p = ModelProvider(id="pv_" + uuid4().hex, issuer=actor.issuer, preset_id=preset,
+                          name=PRESETS[preset][0], base_url=value.base_url, enabled=value.enabled)
+        save_key(db, p, value)
         db.add(p)
-        commit(db, actor, "provider.create", p.id)
+        commit(db, actor, "provider.configure", p.id)
         return view(db, p)
 
     @api.patch("/{provider_id}")
     def edit(provider_id: str, value: ProviderEdit, actor: User = Depends(admin),
              db: Session = Depends(database)) -> ProviderView:
+        lock_access(db)
         p = owned(db, actor, provider_id)
         check_version(p, value.version)
-        validate_slot(value)
-        for k, v in value.model_dump(exclude={"version"}).items():
-            setattr(p, k, v)
+        if preset_id(value.name) != p.preset_id:
+            raise HTTPException(422, "provider_identity_immutable")
+        validate_connection(value, p.preset_id)
+        save_key(db, p, value)
+        p.base_url = value.base_url
+        p.name = PRESETS[p.preset_id][0]
+        p.enabled = value.enabled
+        # Explicitly saving a preset migrates it away from an environment slot.
+        p.connection_ref = None
         p.version += 1
         commit(db, actor, "provider.update", p.id)
         return view(db, p)
@@ -170,8 +220,7 @@ def provider_router(cfg, database, admin):
                db: Session = Depends(database)):
         p = owned(db, actor, provider_id)
         check_version(p, version)
-        db.delete(p)
-        commit(db, actor, "provider.delete", provider_id)
+        raise HTTPException(409, "provider_preset_cannot_delete")
 
     @api.post("/{provider_id}/models", status_code=201)
     def create_model(provider_id: str, value: ModelInput, actor: User = Depends(admin),
@@ -209,16 +258,19 @@ def provider_router(cfg, database, admin):
     @api.post("/{provider_id}/discover")
     def discover(provider_id: str, actor: User = Depends(admin), db: Session = Depends(database)) -> Discovery:
         p = owned(db, actor, provider_id)
-        connection = slot(p)
-        if not connection or not p.enabled:
+        if not configured(p) or not p.enabled:
             raise HTTPException(409, "provider_unconfigured")
-        # Release the row lock before external IO; the target is fixed by server settings.
+        try:
+            key = decrypt(cfg.provider_key_dir, p.issuer, p.id, p.credential_ciphertext)
+        except CredentialError:
+            raise HTTPException(503, "provider_credential_unavailable") from None
+        base_url = p.base_url
+        # The authorized administrator chooses a fixed cloud root or self-hosted URL.
         db.rollback()
-        key = connection.api_key.get_secret_value()
         headers = {"Authorization": "Bearer " + key} if key else {}
         try:
             with httpx.Client(timeout=3, follow_redirects=False, trust_env=False) as client:
-                with client.stream("GET", connection.base_url + "/models", headers=headers) as response:
+                with client.stream("GET", base_url + "/models", headers=headers) as response:
                     if response.status_code != 200:
                         raise HTTPException(502, "provider_discovery_failed")
                     body = bytearray()

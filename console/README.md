@@ -67,3 +67,7 @@ npm run verify
 
 
 生产 Console 页面使用 History 路由，支持直接访问 `/providers`、`/apps/{id}/keys` 等路径。已知旧 `/#...` 书签会自动转换；Nginx 现有 SPA fallback 不需要修改。外部代理须允许这些路径访问 Console Web。认证和 API 路径保持不变，离线设计原型仍可使用 Hash。
+
+## 系统设置设计稿对齐（待验证）
+
+以 `docs/design/console/console.html#settings`、`#limits`、`#retention` 及对应 previews 为页面验收依据。生产路由分别为 `/settings`、`/settings/limits`、`/settings/retention`。站点与品牌采用双栏（窄屏纵向堆叠），准入与并发、日志保留为单栏，页签独立保存且继续使用数据库版本校验。禁止增加原型未定义的运行边界及部署卡片。未实现的品牌图标切换、审计日志清理明确为只读，不伪造可保存功能；会话保留策略沿用后台周期清理与 0 表示不限的真实语义。新增测试覆盖三个页签、独立保存、权限、1440/390 明暗主题的布局并附截图，待 CI 与人工视觉对照验证。

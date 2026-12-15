@@ -13,6 +13,7 @@ from starlette.routing import Route
 
 from omniduplex_native.api_llm import ApiLLMError, ApiLLMOutput, stream_chat
 from omniduplex_native.api_routes import RouteCatalog, catalog_from_env
+from omniduplex_native.api_managed_routes import managed_route, resolver_from_env
 
 SOCKET_PATH = "/run/omniduplex-api/worker/stage.sock"
 INTERNAL_URL = "http://llm-api"
@@ -25,7 +26,7 @@ class WorkerEndpoint:
     timeout: float
 
 
-def create_app(config, provider_stream=stream_chat):
+def create_app(config, provider_stream=stream_chat, *, resolver=None):
     async def health(request):
         return Response(status_code=204)
 
@@ -38,8 +39,13 @@ def create_app(config, provider_stream=stream_chat):
         async def events():
             previous_text = ""
             try:
-                if isinstance(config, RouteCatalog):
-                    selected = config.select(data.get("route"))
+                route = data.get("route")
+                if resolver is not None and managed_route(route):
+                    selected = await resolver.select(route)
+                elif isinstance(config, RouteCatalog):
+                    selected = config.select(route)
+                elif config is None:
+                    raise ApiLLMError("Managed API route required")
                 elif "route" in data:
                     raise ApiLLMError("Shared API route unavailable on fixed worker")
                 else:
@@ -111,12 +117,16 @@ def main():
     from omniduplex_native.api_profile import api_stage, config_from_env
     try:
         _, spec = api_stage(yaml.safe_load(args.deploy_config.read_text()))
-        config = catalog_from_env(spec) or config_from_env(spec)
+        resolver = resolver_from_env(spec)
+        config = catalog_from_env(spec) or (None if resolver is not None else config_from_env(spec))
+        if resolver is not None and isinstance(config, RouteCatalog):
+            if any(managed_route({"route": alias}) for alias in config.entries):
+                raise ValueError("Static catalog uses reserved managed route identity")
     except (ValueError, KeyError, TypeError):
         raise SystemExit("Invalid API LLM worker profile or credentials") from None
     directory = Path(SOCKET_PATH).parent
     directory.mkdir(mode=0o700, exist_ok=True)
-    uvicorn.run(create_app(config), uds=SOCKET_PATH, access_log=False, timeout_graceful_shutdown=5)
+    uvicorn.run(create_app(config, resolver=resolver), uds=SOCKET_PATH, access_log=False, timeout_graceful_shutdown=5)
 
 
 if __name__ == "__main__":

@@ -20,7 +20,7 @@ from tests import provider
 
 
 @pytest.fixture
-def setup():
+def setup(tmp_path):
     url = os.environ["OD_TEST_DATABASE_URL"]
     schema = "test_" + uuid4().hex
     engine = create_engine(url)
@@ -29,7 +29,8 @@ def setup():
     scoped = make_url(url).update_query_dict({"options": "-csearch_path=" + schema})
     cfg = Settings(_env_file=None, database_url=scoped.render_as_string(hide_password=False),
                    origin="https://console.test", oidc_issuer=provider.issuer, allow_local_http=True,
-                   oidc_client_id="test", oidc_client_secret="test-only", auto_approve=False)
+                   oidc_client_id="test", oidc_client_secret="test-only", auto_approve=False,
+                   provider_key_dir=str(tmp_path / "keys"))
     db = create_engine(scoped)
     try:
         Base.metadata.create_all(db)
@@ -280,7 +281,10 @@ def test_shared_mcp_grants(setup, monkeypatch):
     try:
         with Session(engine) as db:
             stored = db.get(McpServer, server["id"])
-            assert stored.endpoint == spec["endpoint"] and stored.authorization == spec["authorization"]
+            assert stored.connection_ciphertext.startswith("v1:")
+            assert "private-test" not in stored.connection_ciphertext
+            assert mcp_catalog.stored_connection(setup, stored).endpoint.get_secret_value() == spec["endpoint"]
+            assert mcp_catalog.stored_connection(setup, stored).authorization.get_secret_value() == spec["authorization"]
     finally:
         engine.dispose()
     found = admin.post(url + "/discover")
@@ -313,6 +317,8 @@ def test_shared_mcp_grants(setup, monkeypatch):
     # Re-authorize then rotate the connection: old tools and grants must disappear.
     server = admin.patch(url + "/tools", json={"version": cleared.json()["version"], "tool_ids": [tid]}).json()
     assert user.patch(grants, json={"version": user.get(grants).json()["version"], "tool_ids": [tid]}).is_success
+    assert admin.patch(url, json={**metadata, "version": server["version"],
+                                  "endpoint": "https://replacement.test/mcp"}).status_code == 422
     changed = admin.patch(url, json={**metadata, "version": server["version"],
                                     "endpoint": "https://replacement.test/mcp", "authorization": ""})
     assert changed.is_success and changed.json()["tools"] == []

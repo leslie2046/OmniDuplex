@@ -518,6 +518,23 @@ export interface paths {
         patch: operations["allow_api_admin_mcp__sid__tools_patch"];
         trace?: never;
     };
+    "/api/admin/mcp/{sid}/tools/{tid}/inspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Inspect */
+        post: operations["inspect_api_admin_mcp__sid__tools__tid__inspect_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/providers": {
         parameters: {
             query?: never;
@@ -1220,6 +1237,8 @@ export interface components {
             enabled: boolean;
             /** Id */
             id: string;
+            /** Mcp Tool Count */
+            mcp_tool_count?: number | null;
             /**
              * Model
              * @enum {string}
@@ -1910,6 +1929,33 @@ export interface components {
             /** Total Ms */
             total_ms: number | null;
         };
+        /** McpInspectInput */
+        McpInspectInput: {
+            /** Arguments Json */
+            arguments_json?: string | null;
+            /**
+             * Confirm
+             * @default false
+             */
+            confirm: boolean;
+            /** Version */
+            version: number;
+        };
+        /** McpInspection */
+        McpInspection: {
+            /** Description */
+            description: string;
+            /** Elapsed Ms */
+            elapsed_ms: number;
+            /** Name */
+            name: string;
+            /** Result Json */
+            result_json?: string | null;
+            /** Schema Json */
+            schema_json: string;
+            /** Status */
+            status: string;
+        };
         /** Me */
         Me: {
             /** Auto Approve */
@@ -2223,6 +2269,8 @@ export interface components {
         };
         /** ProviderEdit */
         ProviderEdit: {
+            /** Api Key */
+            api_key?: string | null;
             /** Base Url */
             base_url: string;
             /** Connection Ref */
@@ -2239,6 +2287,8 @@ export interface components {
         };
         /** ProviderInput */
         ProviderInput: {
+            /** Api Key */
+            api_key?: string | null;
             /** Base Url */
             base_url: string;
             /** Connection Ref */
@@ -2264,6 +2314,11 @@ export interface components {
              * @default true
              */
             enabled: boolean;
+            /**
+             * Has Api Key
+             * @default false
+             */
+            has_api_key: boolean;
             /** Id */
             id: string;
             /** Models */
@@ -2495,6 +2550,8 @@ export interface components {
             label: string;
             /** Name */
             name: string;
+            /** Owner Id */
+            owner_id?: number | null;
             /** Version */
             version: number;
         };
@@ -2513,6 +2570,8 @@ export interface components {
             label: string;
             /** Name */
             name: string;
+            /** Owner Id */
+            owner_id?: number | null;
         };
         /** ServerView */
         ServerView: {
@@ -2535,6 +2594,8 @@ export interface components {
             label: string;
             /** Name */
             name: string;
+            /** Owner Id */
+            owner_id?: number | null;
             /** Tools */
             tools: components["schemas"]["ToolView"][];
             /** Version */
@@ -3752,6 +3813,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ServerView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    inspect_api_admin_mcp__sid__tools__tid__inspect_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sid: string;
+                tid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpInspectInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpInspection"];
                 };
             };
             /** @description Validation Error */

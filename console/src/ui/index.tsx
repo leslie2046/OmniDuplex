@@ -124,7 +124,7 @@ const narrowWorkspace = '(max-width: 1000px)'
 export function Workspace({groups, current, account, mode, onTheme, onLogout, loggingOut, footer, children, siteName='OmniDuplex'}: {
   siteName?: string
   groups: NavigationGroup[]
-  current: {id: string; section: string; label: string}
+  current: {id: string; section: string; label: string; parent?: {label: string; href: string}}
   account: {name: string; role: string; href: string}
   mode: Mode
   onTheme: () => void
@@ -183,6 +183,7 @@ export function Workspace({groups, current, account, mode, onTheme, onLogout, lo
               }
             }}/>
           <span className="od-location-section"><span>{current.section}</span><Icon name="ChevronRight" size={16}/></span>
+          {current.parent&&<span className="od-location-parent"><a href={current.parent.href} onClick={followLink}>{current.parent.label}</a><Icon name="ChevronRight" size={16}/></span>}
           <span>{current.label}</span>
         </div>
         <div className="od-topbar-actions">
@@ -213,4 +214,10 @@ export function PageHeading({title, description, badge}: {title: string; descrip
 
 export function Notice({children}: {children: ReactNode}) {
   return <div className="od-notice"><Icon name="Info" size={16}/><span>{children}</span></div>
+}
+
+export function PageTabs({label,items,current}: {label:string;items:readonly {id:string;label:string;href:string}[];current:string}) {
+  return <nav className="od-page-tabs" aria-label={label}>
+    {items.map(item=><a key={item.id} href={item.href} onClick={followLink} aria-current={item.id===current?'page':undefined}>{item.label}</a>)}
+  </nav>
 }

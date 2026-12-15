@@ -1,0 +1,95 @@
+"""Dify-style hybrid encryption, with issuer private keys outside PostgreSQL.
+
+Database values are authenticated ciphertext, never a reversible base64-only
+encoding. A missing private key cannot be silently replaced for existing data.
+"""
+import base64
+import hashlib
+import os
+from pathlib import Path
+import tempfile
+
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+PREFIX = "v1:"
+NONCE_BYTES = 12
+
+
+class CredentialError(Exception):
+    """Do not attach secret data to errors."""
+
+
+def _path(directory, issuer):
+    return Path(directory) / (hashlib.sha256(issuer.encode()).hexdigest() + ".pem")
+
+
+def _key(directory, issuer, *, create=False):
+    path = _path(directory, issuer)
+    try:
+        if create and not path.exists():
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+            raw = private.private_bytes(serialization.Encoding.PEM,
+                                        serialization.PrivateFormat.PKCS8,
+                                        serialization.NoEncryption())
+            # Publish a fully written private key without overwriting a winner
+            # if another API process has already initialized this issuer.
+            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+                temporary = Path(tmp.name)
+                try:
+                    os.fchmod(tmp.fileno(), 0o600)
+                    tmp.write(raw)
+                    tmp.flush()
+                    os.fsync(tmp.fileno())
+                    try:
+                        os.link(temporary, path)
+                    except FileExistsError:
+                        pass
+                finally:
+                    temporary.unlink(missing_ok=True)
+        if path.stat().st_mode & 0o077:
+            raise ValueError("Unsafe key file permissions")
+        private = serialization.load_pem_private_key(path.read_bytes(), password=None)
+        if not isinstance(private, rsa.RSAPrivateKey) or private.key_size != 2048:
+            raise ValueError("Invalid private key")
+        return private
+    except (OSError, ValueError, TypeError):
+        raise CredentialError("Provider credential key unavailable") from None
+
+
+def _padding():
+    return padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None)
+
+
+def _aad(issuer, provider_id):
+    return ("omniduplex-provider-v1\0" + issuer + "\0" + provider_id).encode()
+
+
+def encrypt(directory, issuer, provider_id, secret, *, create=False):
+    private = _key(directory, issuer, create=create)
+    aes_key = AESGCM.generate_key(bit_length=256)
+    nonce = os.urandom(NONCE_BYTES)
+    wrapped = private.public_key().encrypt(aes_key, _padding())
+    payload = AESGCM(aes_key).encrypt(nonce, secret.encode(), _aad(issuer, provider_id))
+    return PREFIX + base64.b64encode(wrapped + nonce + payload).decode("ascii")
+
+
+def decrypt(directory, issuer, provider_id, ciphertext):
+    if not ciphertext:
+        return ""
+    try:
+        if not ciphertext.startswith(PREFIX):
+            raise ValueError
+        private = _key(directory, issuer)
+        data = base64.b64decode(ciphertext[len(PREFIX):], validate=True)
+        offset = private.key_size // 8
+        if len(data) < offset + NONCE_BYTES + 16:
+            raise ValueError
+        aes_key = private.decrypt(data[:offset], _padding())
+        nonce = data[offset:offset + NONCE_BYTES]
+        return AESGCM(aes_key).decrypt(nonce, data[offset + NONCE_BYTES:],
+                                     _aad(issuer, provider_id)).decode()
+    except Exception:
+        raise CredentialError("Provider credential unavailable") from None

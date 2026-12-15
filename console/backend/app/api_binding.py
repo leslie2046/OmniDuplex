@@ -1,9 +1,18 @@
-"""Resolve deployment-owned fixed or shared API LLM routes."""
+"""Resolve server-owned fixed, shared and Console-managed API LLM routes."""
 from dataclasses import dataclass, field
+import hashlib
+import hmac
+import json
+import re
 
 from sqlalchemy import select
 
 from .models import ModelProvider, ProviderModel
+from .provider_presets import configured
+from .provider_credentials import CredentialError, decrypt
+
+MANAGED_ROUTE = re.compile(r"odm_[0-9a-f]{60}")
+MANAGED_REF = "model:"
 
 
 @dataclass(frozen=True)
@@ -20,27 +29,84 @@ class Binding:
     worker_route: str | None = None
 
 
+def managed_config(p, model_id, key=""):
+    if not configured(p):
+        return None
+    return {"provider": p.preset_id, "base_url": p.base_url, "api_key": key,
+            "model": model_id, "enable_thinking": None}
+
+
+def managed_binding(cfg, m, p):
+    if not cfg.cascade_api_dynamic_upstream or not configured(p):
+        return None
+    # Pin the row versions and non-secret identity. The authenticated ciphertext
+    # is included in the HMAC snapshot; plaintext is only decrypted by resolver.
+    snapshot = json.dumps([cfg.oidc_issuer, p.id, p.version, m.id, m.version,
+                           p.preset_id, p.base_url, p.credential_ciphertext,
+                           cfg.cascade_api_dynamic_upstream],
+                          ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode()
+    key = cfg.cascade_api_route_secret.get_secret_value().encode()
+    identity = "odm_" + hmac.new(key, b"omniduplex-managed-route-v1\0" + snapshot,
+                                 hashlib.sha256).hexdigest()[:60]
+    return Binding(m.id, p.id, p.version, m.version, m.model_id, m.alias, p.name,
+                   cfg.cascade_api_dynamic_upstream, MANAGED_REF + m.id, identity)
+
+
 def available(db, cfg, model_id=None):
     routes = {(r.connection_ref, r.model_id): r for r in cfg.cascade_api_routes.values()}
-    if not routes:
+    managed = bool(cfg.cascade_api_dynamic_upstream)
+    if not routes and not managed:
         return
     query = (select(ProviderModel, ModelProvider)
              .join(ModelProvider, ModelProvider.id == ProviderModel.provider_id)
              .where(ModelProvider.issuer == cfg.oidc_issuer, ModelProvider.enabled,
-                    ProviderModel.enabled, ProviderModel.kind == "llm",
-                    ModelProvider.connection_ref.in_({r[0] for r in routes}),
-                    ProviderModel.model_id.in_({r[1] for r in routes})))
+                    ProviderModel.enabled, ProviderModel.kind == "llm"))
+    if not managed:
+        query = query.where(ModelProvider.connection_ref.in_({r[0] for r in routes}),
+                            ProviderModel.model_id.in_({r[1] for r in routes}))
     if model_id is not None:
         query = query.where(ProviderModel.id == model_id)
     for m, p in db.execute(query.order_by(ModelProvider.name, ProviderModel.alias, ProviderModel.id)):
         slot = cfg.provider_connections.get(p.connection_ref or "")
         route = routes.get((p.connection_ref, m.model_id))
-        if slot and slot.base_url == p.base_url and route:
+        if route and slot and slot.base_url == p.base_url:
+            # Existing explicitly configured routes retain priority.
             yield Binding(m.id, p.id, p.version, m.version, m.model_id,
                           m.alias, p.name, route.upstream, p.connection_ref, route.worker_route)
+        elif managed:
+            binding = managed_binding(cfg, m, p)
+            if binding is not None:
+                yield binding
 
 
 def resolve(db, cfg, app):
     if app.model != "cascade-api" or not app.provider_model_id:
         return None
     return next(available(db, cfg, app.provider_model_id), None)
+
+
+def managed_route_config(db, cfg, descriptor):
+    """Re-resolve an exact managed version; never downgrade to a static route."""
+    if (not isinstance(descriptor, dict) or set(descriptor) != {"route", "connection_ref", "model_id"}
+            or not all(isinstance(v, str) for v in descriptor.values())
+            or not MANAGED_ROUTE.fullmatch(descriptor["route"])
+            or not descriptor["connection_ref"].startswith(MANAGED_REF)
+            or not 1 <= len(descriptor["model_id"]) <= 120):
+        return None
+    model_id = descriptor["connection_ref"][len(MANAGED_REF):]
+    if not 1 <= len(model_id) <= 36:
+        return None
+    binding = next(available(db, cfg, model_id), None)
+    if (binding is None or binding.worker_route != descriptor["route"]
+            or binding.connection_ref != descriptor["connection_ref"]
+            or binding.model_id != descriptor["model_id"]):
+        return None
+    provider = db.get(ModelProvider, binding.provider_id)
+    if (provider is None or provider.issuer != cfg.oidc_issuer
+            or not provider.enabled or provider.version != binding.provider_version):
+        return None
+    try:
+        key = decrypt(cfg.provider_key_dir, provider.issuer, provider.id, provider.credential_ciphertext)
+    except CredentialError:
+        return None
+    return managed_config(provider, binding.model_id, key)

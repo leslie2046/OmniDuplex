@@ -34,6 +34,8 @@ services:
       OD_SESSION_HOURS: "${OD_SESSION_HOURS:-8}"
       OD_CASCADE_API_ROUTES:
       OD_CASCADE_API_ROUTE_SECRET:
+      OD_CASCADE_API_DYNAMIC_UPSTREAM:
+      OD_API_LLM_RESOLVE_TOKEN:
       OD_CASCADE_UPSTREAM:
       OD_AURA_UPSTREAM:
       OD_MCP_EXECUTOR_ENABLED: "${OD_MCP_EXECUTOR_ENABLED:-true}"
@@ -44,6 +46,8 @@ services:
       OD_ROLLING_RELEASES:
       OD_ALERT_WEBHOOKS:
       OD_GPU_HISTORY_ENABLED: "${OD_GPU_HISTORY_ENABLED:-true}"
+    volumes:
+      - providerkeys:/srv/console/keys
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8145/openapi.json', timeout=3).close()"]
       interval: 5s
@@ -66,3 +70,4 @@ services:
 
 volumes:
   pgdata:
+  providerkeys:
