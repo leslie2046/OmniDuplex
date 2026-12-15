@@ -35,7 +35,7 @@ def test_model_app_references_and_read_only_detail(setup):
             foreign = User(issuer="https://foreign.example/",subject="outside",name="Foreign",status="active")
             db.add(foreign)
             db.flush()
-            db.add(Application(id="app_foreign",owner_id=foreign.id,name="foreign",
+            db.add(Application(id="app_foreign",owner_id=foreign.id,name="foreign",description="",
                 model="cascade-api",provider_model_id=llm["id"],asr_model_id=asr["id"],enabled=True))
         for m, ids in ((llm,{app["id"],own["id"]}), (asr,{app["id"]})):
             path = models+"/"+m["id"]+"/apps"
