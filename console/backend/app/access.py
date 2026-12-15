@@ -21,6 +21,11 @@ def lock_access(db: Session):
     db.execute(text("SELECT pg_advisory_xact_lock(704332109)"))
 
 
+def account_label(username, user_id):
+    """Current display identifier; not an authentication or authorization key."""
+    return username or f"未同步 (#{user_id})"
+
+
 def snapshot(user):
     return f"{user.status}/{user.role}"
 

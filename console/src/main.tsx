@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { QueryClientProvider, useMutation, useQuery } from '@tanstack/react-query'
 import { Alert, Button, ConsoleTheme, Dialog, Icon, Spin, Workspace, type Mode, type NavigationGroup } from './ui'
-import { loadSession, queries, request, roleNames, type Session } from './client'
+import { accountLabel, loadSession, queries, request, roleNames, type Session } from './client'
 import { normalizeLegacyRoute, useRoute } from './router'
 import Apps from './apps'
 import DashboardPanel from './dashboard'
@@ -133,7 +133,7 @@ function App() {
           </div>:<h1>{me.error?'服务暂不可用':pending?'等待管理员审批':'账号已禁用'}</h1>}
           {error&&<Alert type="error" message={error.message}/>}
           {me.error?<Button type="primary" onClick={()=>me.refetch()}>重试</Button>:pending?
-            <><p>{user.name} · {user.email||'SSO 账号'}</p>
+            <><p>{accountLabel(user)} · {user.email||'SSO 账号'}</p>
               <p>登录已验证，管理员批准后即可进入控制台。页面每 15 秒自动检查一次。</p>
               <Button type="primary" loading={me.isFetching} onClick={()=>me.refetch()}
                 icon={<Icon name="RotateCcw"/>}>刷新审批状态</Button></>:

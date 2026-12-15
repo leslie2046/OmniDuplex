@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Drawer, Empty, Icon, Input, Notice, PageHeading, Pagination, Select, Spin, Table } from './ui'
-import { actionNames, formatTime, request, type Session } from './client'
+import { actionNames, auditActorLabel, formatTime, request, type Session } from './client'
 import './platform.css'
 
 import type { ApiResponse } from './api-contract'
@@ -16,7 +16,7 @@ const names:Record<string,string>={...actionNames,bootstrap:'初始化管理员'
   'provider.create':'注册供应商','provider.update':'更新供应商','provider.delete':'删除供应商',
   'provider.model.create':'添加模型','provider.model.update':'更新模型','provider.model.delete':'删除模型','provider.model.import':'导入模型'}
 const day=(offset=0)=>new Date(Date.now()-offset*86400000).toISOString().slice(0,10)
-const operator=(r:Row)=>r.actor_name||(r.actor_id?'账号 #'+r.actor_id:'系统')
+const operator=(r:Row)=>auditActorLabel(r.actor_id,r.actor_username)
 const outcome=(r:Row)=><span className={'state '+(r.result==='denied'?'pending':'active')}>{r.result==='denied'?'拒绝':'成功'}</span>
 const label=(r:Row)=>names[r.action]||r.action
 

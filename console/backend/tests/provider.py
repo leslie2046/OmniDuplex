@@ -51,7 +51,7 @@ async def token(request: Request):
     fields = parse_qs((await request.body()).decode())
     sub, nonce, challenge = codes.pop(fields["code"][0])
     verify(challenge, fields)
-    return tokens(signed(sub, nonce))
+    return tokens(signed(sub, nonce, nickname={"owner": "linzhou", "member": "zhouyao"}.get(sub, "fixture_user")))
 
 
 def verify(challenge, fields):

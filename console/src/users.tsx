@@ -2,7 +2,7 @@ import type { ApiBody } from './api-contract'
 import { useRef, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Notice, PageHeading, Pagination, Select, Spin, Table } from './ui'
-import { actionNames, formatTime, queries, request, roleNames, statusNames,
+import { accountLabel, auditActorLabel, actionNames, formatTime, queries, request, roleNames, statusNames,
   type Account, type Action, type Event, type Session, type Users } from './client'
 
 const effects: Record<Action,string> = {
@@ -20,7 +20,7 @@ const badge=(user:Account)=><span className={'state '+user.status}>{statusNames[
 const avatarTones=['brand','teal','blue','violet','amber']
 const renderIdentity=(user:Account)=><div className="identity">
   <i data-tone={avatarTones[user.id%avatarTones.length]}><Icon name="UserRound" size={24}/></i>
-  <div><b>{user.name}</b><small>{user.email||'未提供邮箱'}</small></div></div>
+  <div><b>{accountLabel(user)}</b><small>{user.email||'未提供邮箱'}</small></div></div>
 
 function History({id}:{id:number}){
   const log=useQuery({queryKey:['history',id],queryFn:()=>request<Event[]>('/api/admin/audit-events?user_id='+id)})
@@ -31,7 +31,7 @@ function History({id}:{id:number}){
     {log.isPending?'正在读取…':log.error?<Alert type="error" message="暂时无法读取账号操作记录"/>:
       log.data.map(e=><details key={e.request_id}>
         <summary>{names[e.action]||e.action} · {formatTime(e.created_at)}</summary>
-        <small>{e.actor_id?'操作人 #'+e.actor_id:'系统'} · {e.before||'—'} → {e.after}</small>
+        <small>{'操作人 '+auditActorLabel(e.actor_id,e.actor_username)} · {e.before||'—'} → {e.after}</small>
         <small>请求 ID　{e.request_id}</small>
       </details>)}
   </div>
@@ -86,7 +86,7 @@ export default function UsersPanel({session}:{session:Session}){
         <Button type="text" size="small" title="刷新用户" aria-label="刷新用户" icon={<Icon name="RotateCcw"/>}
           loading={list.isFetching} onClick={()=>list.refetch()}/></div>
       <div className="filters directory-filters">
-        <Input prefix={<Icon name="Search"/>} placeholder="搜索姓名或邮箱" aria-label="搜索姓名或邮箱"
+        <Input prefix={<Icon name="Search"/>} placeholder="搜索用户名、姓名或邮箱" aria-label="搜索用户名、姓名或邮箱"
           value={query} allowClear maxLength={100} onChange={e=>{setQuery(e.target.value);setPage(1)}}/>
         <Select aria-label="账号状态" options={options('全部状态',statusNames)} value={status}
           onChange={value=>{setStatus(value);setPage(1)}}/>
@@ -120,7 +120,7 @@ export default function UsersPanel({session}:{session:Session}){
     <Notice>角色变更后需要重新登录。平台至少保留一位启用的管理员。</Notice>
     <Drawer title="用户详情" open={!!detail} returnFocus={detailTrigger} onClose={()=>setDetail(undefined)}>
       {detail&&<div className="userDetail">{renderIdentity(detail)}
-        <dl><dt>登录方式</dt><dd>{detail.auth_source==='local'?'本地密码':'OIDC'}</dd><dt>角色</dt><dd>{roleLabel(detail)}</dd>
+        <dl><dt>用户名</dt><dd>{accountLabel(detail)}</dd><dt>姓名</dt><dd>{detail.name||'未提供'}</dd><dt>登录方式</dt><dd>{detail.auth_source==='local'?'本地密码':'OIDC'}</dd><dt>角色</dt><dd>{roleLabel(detail)}</dd>
         <dt>账号状态</dt><dd>{badge(detail)}</dd><dt>最近登录</dt><dd>{formatTime(detail.last_login)}</dd></dl>
         {detail.auth_source==='local'?<Notice>受保护的本地超级管理员，仅部署者可重置凭据。</Notice>:<div className="tools">
           {detail.status==='active'&&act(detail,detail.role==='admin'?'demote':'promote')}
@@ -129,11 +129,11 @@ export default function UsersPanel({session}:{session:Session}){
         <History id={detail.id}/>
       </div>}
     </Drawer>
-    <Dialog title={edit?actionNames[edit.action]+' · '+edit.user.name:''} open={!!edit}
+    <Dialog title={edit?actionNames[edit.action]+' · '+accountLabel(edit.user):''} open={!!edit}
       danger={edit?.action!=='approve'&&edit?.action!=='restore'} confirmLoading={change.isPending}
       okText={edit&&actionNames[edit.action]} onOk={()=>edit&&change.mutate(edit)}
       onCancel={()=>{if(!change.isPending){setEdit(undefined);if(change.isError)setDetail(undefined)}}}>
-      {edit&&<p>{effects[edit.action]}{edit.user.id===session.user.id?'此操作会退出当前账号。':''}</p>}
+      {edit&&<p>{edit.user.email||'账号 #'+edit.user.id} · {effects[edit.action]}{edit.user.id===session.user.id?'此操作会退出当前账号。':''}</p>}
       {change.error&&<Alert type="error" message={change.error.message}/>}
     </Dialog>
   </>

@@ -7,6 +7,10 @@ export type Action = Schema['Change']['action']
 export type Users = Schema['UserList']
 export type Event = Schema['Event']
 
+// A missing login name is not a personal name or an internal ID.
+export const accountLabel=(user:Pick<Account,'username'>)=>user.username||'未同步'
+export const auditActorLabel=(id:number|null,username?:string|null)=>id==null?'系统':username||'未同步 (#'+id+')'
+
 export const queries = new QueryClient({defaultOptions:{queries:{retry:false}}})
 
 export async function request<T>(url: string, csrf?: string, change?: object, method?: 'POST'|'DELETE'|'PATCH', signal?: AbortSignal): Promise<T> {

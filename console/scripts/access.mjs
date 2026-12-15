@@ -276,7 +276,7 @@ try {
   await admin.setViewportSize({width:320,height:800})
   await admin.getByRole('button',{name:'切换主题'}).click()
   await check(admin)
-  await admin.locator('article').filter({hasText:'周瑶'}).getByRole('button',{name:/管\s*理/}).click()
+  await admin.locator('article').filter({hasText:'zhouyao'}).getByRole('button',{name:/管\s*理/}).click()
   await admin.getByRole('button',{name:/禁\s*用/}).click()
   await admin.locator('.ant-modal-footer').getByRole('button',{name:/禁\s*用/}).click()
   await expect(admin.getByRole('dialog')).toHaveCount(0)

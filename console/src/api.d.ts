@@ -1439,6 +1439,8 @@ export interface components {
             actor_id: number | null;
             /** Actor Name */
             actor_name: string | null;
+            /** Actor Username */
+            actor_username?: string | null;
             /** After */
             after: string;
             /** Before */
@@ -1458,6 +1460,8 @@ export interface components {
             user_id: number;
             /** User Name */
             user_name: string;
+            /** User Username */
+            user_username?: string | null;
         };
         /** BrandingView */
         BrandingView: {
@@ -1691,6 +1695,8 @@ export interface components {
             action: string;
             /** Actor Id */
             actor_id: number | null;
+            /** Actor Username */
+            actor_username?: string | null;
             /** After */
             after: string;
             /** Before */

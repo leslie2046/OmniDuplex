@@ -14,7 +14,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import case, create_engine, delete, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from .access import digest, identity, lock_access, now, record, revoke, snapshot
 from .apps import router, revoke_owner_keys
@@ -85,6 +85,7 @@ class Event(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     request_id: str
     actor_id: int | None
+    actor_username: str | None = None
     user_id: int
     action: str
     before: str | None
@@ -258,7 +259,8 @@ def create_app(settings: Settings | None = None, *, transport=None):
         pending = db.scalar(select(func.count()).select_from(base.filter_by(status="pending").subquery()))
         query = base
         if q.strip():
-            query = query.where(or_(User.name.icontains(q.strip(), autoescape=True),
+            query = query.where(or_(User.username.icontains(q.strip(), autoescape=True),
+                                    User.name.icontains(q.strip(), autoescape=True),
                                     User.email.icontains(q.strip(), autoescape=True)))
         if status:
             query = query.filter_by(status=status)
@@ -306,10 +308,14 @@ def create_app(settings: Settings | None = None, *, transport=None):
 
     @app.get("/api/admin/audit-events", response_model=list[Event])
     def events(user_id: int | None = None, actor: User = Depends(admin), db: Session = Depends(database)):
-        query = select(Audit).join(User, Audit.user_id == User.id).where(User.issuer == cfg.oidc_issuer)
+        operator = aliased(User)
+        query = (select(Audit, operator.username).join(User, Audit.user_id == User.id)
+                 .outerjoin(operator, (operator.id == Audit.actor_id) & (operator.issuer == cfg.oidc_issuer))
+                 .where(User.issuer == cfg.oidc_issuer))
         if user_id is not None:
             query = query.where(Audit.user_id == user_id)
-        return db.scalars(query.order_by(Audit.id.desc()).limit(50)).all()
+        return [Event.model_validate(row).model_copy(update={"actor_username": username})
+                for row, username in db.execute(query.order_by(Audit.id.desc()).limit(50))]
 
     app.include_router(local_router(cfg, engine))
     app.include_router(platform_router(cfg, database, admin))

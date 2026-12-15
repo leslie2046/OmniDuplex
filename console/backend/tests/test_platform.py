@@ -67,3 +67,30 @@ def test_audit_issuer_scope(setup):
         assert page.json()["total"] == 0
     finally:
         engine.dispose()
+
+
+def test_username_search_and_audit_identity(setup):
+    admin = signin(setup, "owner", claims={"nickname": "gitlab_admin", "name": "Owner Display"})
+    member = signin(setup, "member", claims={"nickname": "gitlab_member", "name": "Member Display",
+                                            "email": "member@example.org"})
+    uid = profile(member)["id"]
+    for q in ("GITLAB_MEMBER", "Member Display", "member@example.org"):
+        rows = admin.get("/api/admin/users", params={"q": q}).json()["items"]
+        assert [r["id"] for r in rows] == [uid]
+        assert rows[0]["username"] == "gitlab_member"
+    assert admin.get("/api/admin/users", params={"q": "%"}).json()["total"] == 0
+    assert change(admin, profile(member), "approve").is_success
+    for q in ("gitlab_admin", "gitlab_member", "Owner Display", "Member Display"):
+        row = admin.get("/api/admin/audit", params={"q": q, "action": "approve"}).json()["items"][0]
+        assert row["actor_name"] == "Owner Display"
+        assert row["actor_username"] == "gitlab_admin"
+        assert row["user_name"] == "Member Display"
+        assert row["user_username"] == row["target"] == "gitlab_member"
+    history = admin.get("/api/admin/audit-events", params={"user_id": uid}).json()
+    assert history[0]["actor_username"] == "gitlab_admin"
+    assert history[0]["actor_id"] == profile(admin)["id"]
+    # Resource ownership and permissions still use stable database IDs.
+    app = member.post("/api/me/apps", json={"name": "Username test", "model": "cascade-local"})
+    assert app.is_success, app.text
+    dashboard = admin.get("/api/me/dashboard").json()
+    assert next(a for a in dashboard["apps"] if a["id"] == app.json()["id"])["owner"] == "gitlab_member"
