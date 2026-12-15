@@ -51,6 +51,7 @@ if os.environ.get("BUILD_TEST_FAIL") in args:
     def test_default_builds_six_without_deployment_configuration(self):
         result, calls = self.invoke()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.count("Images to build:"), 1)
         builds = [c for c in calls if c[0] == "build"]
         self.assertEqual(len(builds), 6)
         self.assertEqual([c[c.index("-t") + 1] for c in builds], [REGISTRY + name for name in (
