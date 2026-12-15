@@ -8,6 +8,8 @@ import re
 import time
 
 ROUTE_FIELD = "omniduplex_route_proof"
+ASR_ROUTE_FIELD = "omniduplex_asr_route_proof"
+ASR_ACK_FIELD = "omniduplex_asr_bound_route"
 PROOF_PREFIX = 'odr1_'
 PROOF_PATTERN = re.compile(r'odr1_[A-Za-z0-9_-]{1,4096}\.[0-9a-f]{64}')
 DOMAIN = b"omniduplex-api-route-v1\0"
@@ -22,8 +24,8 @@ def proof(binding, key, *, clock=time.time):
     return PROOF_PREFIX + encoded + "." + signature
 
 
-def attach(event, binding, key):
-    event["session"].setdefault("extra_body", {})[ROUTE_FIELD] = proof(binding, key)
+def attach(event, binding, key, *, field=ROUTE_FIELD):
+    event["session"].setdefault("extra_body", {})[field] = proof(binding, key)
 
 
 def redact(raw):

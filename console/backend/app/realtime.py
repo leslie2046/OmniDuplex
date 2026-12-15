@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from .access import digest, lock_access, now
 from .api_binding import resolve
+from .asr_binding import resolve_asr
 from .config import Settings
 from .models import Application, LoginSession, RealtimeTicket, User
 from .protocol import AURA_MODEL, NATIVE_MODELS
@@ -40,6 +41,8 @@ def ticket_router(cfg: Settings, database, current):
         binding = resolve(db,cfg,app) if app.model == 'cascade-api' else None
         if app.model == 'cascade-api' and not binding:
             raise HTTPException(409, 'api_model_unavailable')
+        if app.asr_model_id and resolve_asr(db, cfg, app, binding) is None:
+            raise HTTPException(409, 'api_asr_model_unavailable')
         if app.model == AURA_MODEL and not cfg.upstreams_for(app.model):
             raise HTTPException(503, "aura_unavailable")
 

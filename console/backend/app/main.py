@@ -317,6 +317,8 @@ def create_app(settings: Settings | None = None, *, transport=None):
     app.include_router(provider_usage_router(cfg, database, admin))
     from .api_llm_resolver import resolver_router
     app.include_router(resolver_router(cfg, engine))
+    from .api_asr_resolver import asr_resolver_router
+    app.include_router(asr_resolver_router(cfg, engine))
     app.include_router(inference_router(cfg, database, admin))
     app.include_router(alerts_router(cfg, database, admin))
     app.include_router(webhook_router(cfg, database, admin))

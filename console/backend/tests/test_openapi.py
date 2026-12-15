@@ -39,6 +39,10 @@ def test_offline_http_contract(monkeypatch):
     assert body["properties"]["password"]["writeOnly"] is True
     models = document["components"]["schemas"]
     assert "provider_model_id" in models["AppView"]["properties"]
+    assert "asr_model_id" in models["AppInput"]["properties"]
+    assert "asr_model_id" in models["AppView"]["properties"]
+    assert "/api/me/apps/available-api-asr-models" in paths
+    assert "/internal/omniduplex/api-asr/resolve" not in paths
     assert "auth_source" in models["Profile"]["properties"]
     assert "mcp_trace_enabled" in models["TracePage"]["properties"]
     assert "browser_packet_to_playback_ms" in models["ResponseTrace"]["properties"]

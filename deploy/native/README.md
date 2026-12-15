@@ -69,3 +69,17 @@ populates the cache. Later starts can reuse compatible artifacts. A Compose
 `down --volumes` removes the volume.
 
 The original distributed deployment already uses native CLI flags; pulling these cleanup changes does not itself require restarting running containers. Rebuild the image when changing installed Python code.
+
+## Managed API ASR：应用级远程识别（待验证，迁移 0036）
+
+新增 apps.asr_model_id（可空）及索引。仅托管的 cascade-api 应用可绑定启用的 ASR 目录模型；GET /api/me/apps/available-api-asr-models 返回可选择的模型，AppInput/AppEdit/AppView 返回/接受 asr_model_id。旧客户端省略字段保留绑定；显式 null 恢复本地 ASR，切换流水线清除不兼容绑定。模型引用统计含 ASR，Provider 计数按应用去重；禁止删除或改变已引用模型的 kind。降级 0036 停用远程 ASR 应用，防止无意切换本地识别。
+
+运行时：客户端只持有 Application API Key。Gateway 固定 LLM 与 ASR 两个独立目录绑定和版本；每次 session.update 附加独立的短期签名 ASR proof，Native Head 验签并将绑定固定在该会话内。Gateway 等待 Native 从真实 runtime_config 返回匹配的内部 ASR 路由确认后才放行其他输入；旧版 Head 或错误配置拒绝会话，不会偷偷走本地 ASR。Proof 和确认字段不返回给客户端。密钥轮换、停用和版本变化使旧绑定/会话失效。
+
+ASR Worker 独立 CPU 容器 asr-api，使用内部 Unix socket，独立私有解析接口 /internal/omniduplex/api-asr/resolve（不进入公开 OpenAPI、公开 nginx 不转发）及独立 resolver token；复用 Provider/Model 数据库加密凭据，模型密钥优先，无明文客户端配置。每个语音轮次重新解析精确版本。首版适配 SiliconFlow、vLLM、Xinference 的官方 multipart /audio/transcriptions；千问实时协议、MiniMax 未接入，DeepSeek 不在 ASR 支持范围。目录类型 asr 不是模型真实能力认证。
+
+Native 在提交已归一化的 16kHz 单声道 float32 PCM 时执行整段识别，Worker 转换为 PCM16 WAV（最多 30 秒），调用供应商官方 ASR API（15 秒请求上限、最大 4 个并发、限长、无重定向/自动重试、不读取环境代理）；结果接既有 Response Judge → API LLM → TTS。文本轮次不调用 ASR。远程失败或空结果不回退本地 ASR；会话 epoch 改变、关闭或配置失效不得提交迟到结果；Worker 取消断开的内部请求。远程识别不是流式识别，本地 ASR 仍需运行以服务未绑定的应用，不承诺减少显存。现有 Stage0 GPU ASR 耗时统计不代表远程识别耗时，远程阶段端到端计时/ASR 探测及实机语音测试仍待完成。选择远程 ASR 意味着应用提交的语音发送给所配置的服务，供应商数据政策另行适用。
+
+部署须先迁移 Console、升级匹配的 Native 镜像并排空服务。Console 配置 OD_API_ASR_ENABLED=true、OD_API_ASR_RESOLVE_TOKEN（随机 32-256 字符，与 LLM resolver token / route secret 不同），保留原 dynamic API Head 设置。同主机使用 --provider-resolver-host，私有 resolver 路径为 /internal/omniduplex/api-asr/resolve。Native .env.unified 中配置 OMNI_ASR_API_RESOLVE_URL 和 OMNI_ASR_API_RESOLVE_TOKEN（后者与 Console ASR token 相同）；执行 stages.sh 前显式 export OMNI_ASR_API_ENABLED=1，启停/重启/verify 时使用相同值。开关变更需要协调 stop/start，不得混用旧 Head。供应商 API Key 仍只在数据库管理，不进入环境变量。支持独立 restart asr-api，不重启 GPU 模型。现有 Console 的 Stage Control 未扩展 asr-api 监控/操作，暂用脚本维护。
+
+本轮新增后端 HTTP 契约、模拟官方 multipart/私有 resolver、请求取消、路由确认、密钥轮换及生命周期回归测试。Native pinned patch/容器、真实供应商识别和语音整链路待部署验证。未调整任何 UI 页面/布局/组件/视觉基线，新增模型选择须先原型设计并审核。

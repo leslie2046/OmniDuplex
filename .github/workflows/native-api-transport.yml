@@ -4,6 +4,8 @@ on:
     paths: &paths
       - 'plugins/omniduplex_native/api_*.py'
       - 'plugins/omniduplex_native/cascade.py'
+      - 'plugins/omniduplex_native/patch_streaming_asr.py'
+      - 'scripts/stages.sh'
       - 'plugins/omniduplex_native/bridge.py'
       - 'plugins/omniduplex_native/prompt.py'
       - 'tests/test_api_*.py'
@@ -48,6 +50,7 @@ jobs:
       - run: python -m unittest discover -s tests -p test_stage_readiness.py -v
         env:
           PYTHONPATH: plugins
+      - run: sh -n scripts/stages.sh
       - name: Verify actual Console signer against Native verifier
         env:
           PYTHONPATH: 'plugins:console/backend'
@@ -59,4 +62,12 @@ jobs:
           key = 'ci-only-signing-key-for-cross-package-verification'
           binding = SimpleNamespace(worker_route='qwen', connection_ref='router', model_id='qwen-demo')
           assert verify(proof(binding,key),key)==dict(route='qwen',connection_ref='router',model_id='qwen-demo')
+          from app.api_route_proof import attach, ASR_ROUTE_FIELD, ASR_ACK_FIELD
+          from omniduplex_native.api_asr_routes import asr_route_for_update, ASR_FIELD, ASR_ACK_FIELD as NATIVE_ACK, bound_route
+          assert ASR_FIELD == ASR_ROUTE_FIELD and NATIVE_ACK == ASR_ACK_FIELD
+          binding = SimpleNamespace(worker_route="oda_"+"a"*60, connection_ref="asr:pm_demo", model_id="asr-demo")
+          event = {"session": {}}
+          attach(event, binding, key, field=ASR_ROUTE_FIELD)
+          runtime = asr_route_for_update(event["session"]["extra_body"], {}, key)
+          assert bound_route(runtime) == binding.worker_route
           PY

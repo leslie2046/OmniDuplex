@@ -362,3 +362,7 @@ Migration 0034 adds a nullable model-owned thinking override. The `tool_loop` an
 ### Provider observed usage and account balance (pending validation)
 
 Migration 0035 adds request-level observed token usage, pinned historical model attribution, deduplication, missing-usage counts, date/app/key/model filters, and the official read-only DeepSeek balance API. Other presets explicitly return unsupported until an appropriate verified account API is available. Observed usage is not a complete billing statement. Upgrade Console DB and Native Head; UI requires prototype approval. See [implementation notes](docs/CONSOLE_IMPLEMENTATION.md).
+
+### Managed API ASR (pending validation)
+
+Migration 0036 adds optional per-app ASR bindings for managed API cascades and an independent CPU `asr-api` worker for SiliconFlow, vLLM and Xinference official committed-audio transcription APIs. Gateway requires an acknowledged native route before forwarding input, with encrypted DB credentials and no silent local fallback. This is not streaming ASR; local ASR stays loaded. Deploy matched versions, opt in explicitly, and validate on real audio/providers. UI requires prototype approval. See [implementation notes](docs/CONSOLE_IMPLEMENTATION.md).

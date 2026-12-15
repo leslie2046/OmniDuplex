@@ -919,6 +919,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/apps/available-api-asr-models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Api Asr Models */
+        get: operations["api_asr_models_api_me_apps_available_api_asr_models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/apps/available-api-models": {
         parameters: {
             query?: never;
@@ -1213,6 +1230,8 @@ export interface components {
         };
         /** AppEdit */
         AppEdit: {
+            /** Asr Model Id */
+            asr_model_id?: string | null;
             /**
              * Description
              * @default
@@ -1234,6 +1253,8 @@ export interface components {
         };
         /** AppInput */
         AppInput: {
+            /** Asr Model Id */
+            asr_model_id?: string | null;
             /**
              * Description
              * @default
@@ -1275,6 +1296,8 @@ export interface components {
         AppView: {
             /** Active Keys */
             active_keys: number;
+            /** Asr Model Id */
+            asr_model_id?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -5069,6 +5092,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    api_asr_models_api_me_apps_available_api_asr_models_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiModelChoice"][];
                 };
             };
         };

@@ -124,14 +124,21 @@ class ImportModels(BaseModel):
 def provider_router(cfg, database, admin):
     api = APIRouter(prefix="/api/admin/providers")
 
+    def app_references(db, p):
+        # Deduplicate apps which use both an ASR and an LLM in one provider.
+        queries = []
+        for field in (Application.provider_model_id, Application.asr_model_id):
+            queries.append(select(Application.id.label("app_id"), field.label("model_id"))
+                .join(User, User.id == Application.owner_id)
+                .join(ProviderModel, ProviderModel.id == field)
+                .where(User.issuer == p.issuer, Application.model == "cascade-api",
+                       ProviderModel.provider_id == p.id))
+        return queries[0].union(queries[1]).subquery()
+
     def app_counts(db, p):
-        # Count all configured references in this issuer, including disabled apps.
-        return dict(db.execute(select(Application.provider_model_id, func.count(Application.id))
-            .join(User, User.id == Application.owner_id)
-            .join(ProviderModel, ProviderModel.id == Application.provider_model_id)
-            .where(User.issuer == p.issuer, Application.model == "cascade-api",
-                   ProviderModel.provider_id == p.id)
-            .group_by(Application.provider_model_id)).all())
+        refs = app_references(db, p)
+        return dict(db.execute(select(refs.c.model_id, func.count(refs.c.app_id))
+                               .group_by(refs.c.model_id)).all())
 
     def model_view(db, p, m, counts=None):
         if counts is None:
@@ -150,7 +157,7 @@ def provider_router(cfg, database, admin):
         counts = app_counts(db, p)
         return ProviderView(id=p.id, name=p.name, base_url=p.base_url, connection_ref=p.connection_ref,
                             enabled=p.enabled, version=p.version, configured=configured(p),
-                            has_api_key=bool(p.credential_ciphertext), app_count=sum(counts.values()),
+                            has_api_key=bool(p.credential_ciphertext), app_count=db.scalar(select(func.count(func.distinct(app_references(db, p).c.app_id)))),
                             models=[model_view(db, p, m, counts) for m in rows])
 
     def owned(db, actor, provider_id):
@@ -312,6 +319,8 @@ def provider_router(cfg, database, admin):
         check_version(m, value.version)
         if provider_probe_running(db, cfg, model_id=m.id):
             raise HTTPException(409, "probe_in_progress")
+        if m.kind != value.kind and app_counts(db, p).get(m.id, 0):
+            raise HTTPException(409, "provider_model_in_use")
         validate_thinking(p, value, m)
         save_model_key(db, p, m, value)
         for k, v in model_values(value).items():

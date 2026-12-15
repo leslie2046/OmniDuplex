@@ -71,6 +71,7 @@ class Application(Base):
     enabled: Mapped[bool] = mapped_column(default=True)
     version: Mapped[int] = mapped_column(default=1)
     provider_model_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    asr_model_id: Mapped[str | None] = mapped_column(String(36), index=True)
     session_defaults: Mapped[dict] = mapped_column(JSONB, default=dict, server_default='{}')
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 

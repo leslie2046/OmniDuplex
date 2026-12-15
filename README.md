@@ -543,3 +543,7 @@ Endpoint 与 Authorization 加密入 PostgreSQL，控制台直接注册、发现
 ### Provider 实际用量与余额（待验证）
 
 迁移 0035：按已观测到的 API LLM 完成请求去重计量，保留历史模型、应用及密钥归属，缺失 token 不填零；支持查询 DeepSeek 官方账户余额，其他供应商未确认接口时明确标记不支持。统计不是供应商账单。需升级 Console 数据库与 Native Head，UI 待原型审核。详见 [实施说明](docs/CONSOLE_IMPLEMENTATION.md)。
+
+### Provider API ASR（待验证）
+
+迁移 0036：托管 API 级联应用可绑定独立远程 ASR 模型，新增 CPU `asr-api` Worker，支持硅基流动/vLLM/Xinference 官方整段转录接口。Gateway 验证 Native 路由确认，远程识别错误不回退本地；密钥仍由数据库加密管理。需升级匹配版本并显式启用，非流式；保留本地 ASR。UI 待原型审核。见 [实施说明](docs/CONSOLE_IMPLEMENTATION.md)。
