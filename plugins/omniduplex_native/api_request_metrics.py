@@ -2,6 +2,8 @@
 from contextlib import contextmanager
 from time import perf_counter
 
+from omniduplex_native.api_rpc_trace import WorkerTracing, finish_span
+
 OUTCOMES = ("success", "empty", "failed", "cancelled", "timeout", "invalid", "too_large",
             "rate_limited", "network_error", "protocol_error")
 PHASES = ("request_parse", "audio_encode", "route_resolve", "provider_total",
@@ -11,6 +13,7 @@ PHASES = ("request_parse", "audio_encode", "route_resolve", "provider_total",
 class RequestMetrics:
     def __init__(self):
         self.instruments = None
+        self.tracing = WorkerTracing()
 
     def attach(self, meter, kind):
         self.instruments = (
@@ -24,8 +27,8 @@ class RequestMetrics:
     def detach(self):
         self.instruments = None
 
-    def begin(self):
-        return RequestObservation(self)
+    def begin(self, *, span=None):
+        return RequestObservation(self, span=span)
 
     def record(self, outcome, duration, first):
         instruments = self.instruments
@@ -54,8 +57,9 @@ class RequestMetrics:
 
 
 class RequestObservation:
-    def __init__(self, metrics):
+    def __init__(self, metrics, *, span=None):
         self.metrics = metrics
+        self.span = span
         self.started = perf_counter()
         self.first = None
         self.finished = False
@@ -85,6 +89,9 @@ class RequestObservation:
             return
         self.finished = True
         outcome = outcome if outcome in OUTCOMES else "failed"
-        self.metrics.record(outcome, (perf_counter() - self.started) * 1000, self.first)
-        for phase, duration in self.phases.items():
-            self.metrics.record_phase(phase, outcome, duration)
+        try:
+            self.metrics.record(outcome, (perf_counter() - self.started) * 1000, self.first)
+            for phase, duration in self.phases.items():
+                self.metrics.record_phase(phase, outcome, duration)
+        finally:
+            finish_span(self.span, outcome, phases=self.phases, first=self.first)

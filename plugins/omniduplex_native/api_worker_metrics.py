@@ -3,6 +3,8 @@ from contextlib import asynccontextmanager
 import logging
 import os
 
+from omniduplex_native.api_rpc_trace import configure_worker_tracing
+
 logger = logging.getLogger(__name__)
 
 
@@ -10,16 +12,23 @@ def worker_lifespan(kind, admission, requests=None):
     @asynccontextmanager
     async def lifespan(app):
         provider = None
+        trace_provider = None
         if os.getenv("OMNI_OTEL_ENABLED", "0").lower() in {"1", "true", "yes"}:
             try:
                 provider = configure(kind, admission) if requests is None else configure(kind, admission, requests)
             except Exception:
                 logger.warning("API worker metric export initialization failed")
+            if requests is not None:
+                try:
+                    trace_provider = configure_worker_tracing(kind, requests.tracing)
+                except Exception:
+                    logger.warning("API worker trace export initialization failed")
         try:
             yield
         finally:
             if requests is not None:
                 requests.detach()
+                requests.tracing.detach()
             if provider is not None:
                 # Exporter shutdown must not block the worker event loop.
                 import asyncio
@@ -27,6 +36,12 @@ def worker_lifespan(kind, admission, requests=None):
                     await asyncio.to_thread(provider.shutdown, timeout_millis=3000)
                 except Exception:
                     logger.warning("API worker metric export shutdown failed")
+            if trace_provider is not None:
+                import asyncio
+                try:
+                    await asyncio.to_thread(trace_provider.shutdown)
+                except Exception:
+                    logger.warning("API worker trace export shutdown failed")
     return lifespan
 
 

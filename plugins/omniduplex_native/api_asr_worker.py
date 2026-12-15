@@ -14,6 +14,7 @@ from starlette.requests import ClientDisconnect
 from omniduplex_native.api_capacity import Admission, DEFAULT_CAPACITY, capacity_from_env
 from omniduplex_native.api_worker_metrics import worker_lifespan
 from omniduplex_native.api_request_metrics import RequestMetrics
+from omniduplex_native.api_rpc_trace import trace_head_call, finish_span
 from omniduplex_native.api_asr import (ApiASRError, ApiASRTimeout, MAX_AUDIO_B64, MAX_RESPONSE, TIMEOUT,
                                         pcm_to_wav, transcribe, transcript)
 from omniduplex_native.api_asr_routes import asr_descriptor, resolver_from_env
@@ -63,9 +64,11 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None)
 
     async def recognize(request):
         # Bound concurrent accepted bodies and upstream calls.
+        span = metrics.tracing.start("asr", request.headers.getlist("traceparent"))
         if not capacity.try_acquire():
+            finish_span(span, "capacity_exhausted")
             return Response(status_code=503)
-        observation = metrics.begin()
+        observation = metrics.begin(span=span)
         outcome = "failed"
         try:
             try:
@@ -114,7 +117,8 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None)
                      lifespan=worker_lifespan("asr", capacity, metrics))
 
 
-async def recognize(route, audio, *, socket_path=SOCKET_PATH, transport=None):
+@trace_head_call("asr")
+async def recognize(route, audio, *, socket_path=SOCKET_PATH, transport=None, _trace_headers=None):
     """Head client; only opaque route and one normalized PCM payload cross UDS."""
     try:
         route = asr_descriptor(route)
@@ -124,7 +128,8 @@ async def recognize(route, audio, *, socket_path=SOCKET_PATH, transport=None):
             async with httpx.AsyncClient(transport=transport or httpx.AsyncHTTPTransport(uds=socket_path),
                     base_url=INTERNAL_URL, timeout=httpx.Timeout(TIMEOUT + 5, connect=2),
                     trust_env=False, follow_redirects=False) as client:
-                async with client.stream("POST", "/transcribe", json={"route": route, "audio": audio}) as response:
+                async with client.stream("POST", "/transcribe", json={"route": route, "audio": audio},
+                                         headers=_trace_headers) as response:
                     failures = {
                         400: "API ASR worker rejected invalid request",
                         413: "API ASR worker request too large",
@@ -145,7 +150,7 @@ async def recognize(route, audio, *, socket_path=SOCKET_PATH, transport=None):
             raise ValueError
         return transcript(data["text"])
     except (httpx.TimeoutException, TimeoutError):
-        raise ApiASRError("API ASR worker timeout") from None
+        raise ApiASRTimeout("API ASR worker timeout") from None
     except (httpx.HTTPError, ValueError, KeyError, TypeError, RecursionError, UnicodeError):
         raise ApiASRError("API ASR worker unavailable or invalid response") from None
 
