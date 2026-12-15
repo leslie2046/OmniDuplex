@@ -116,8 +116,7 @@ def mcp_count_query():
         .join(McpServer, McpServer.id == McpTool.server_id)
         .where(AppMcpGrant.app_id == Application.id, McpTool.enabled, McpServer.enabled,
                McpServer.connection_ciphertext.is_not(None),
-               Application.model.in_(("cascade-local", "cascade-api", "aura")),
-               or_(McpServer.owner_id.is_(None), McpServer.owner_id == Application.owner_id))
+               Application.model.in_(("cascade-local", "cascade-api", "aura")))
         .correlate(Application).scalar_subquery())
 
 
