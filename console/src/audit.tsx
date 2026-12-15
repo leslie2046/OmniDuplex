@@ -51,7 +51,6 @@ export default function AuditPanel({session}:{session:Session}){
         <Button type="link" icon={<Icon name="RotateCcw" size={16}/>} onClick={reset}>重置</Button>
       </div>
       {period==='custom'&&<div className="filters dashboardDates"><label>开始日期<Input type="date" value={start} max={day()} onChange={e=>{setStart(e.target.value);setPage(1)}}/></label><label>结束日期<Input type="date" value={end} max={day()} onChange={e=>{setEnd(e.target.value);setPage(1)}}/></label></div>}
-      <small>日期筛选按 UTC；操作人显示当前账号名称，资源目标保留原始标识。搜索操作支持操作代码，中文操作可用类型筛选。</small>
       {!valid?<Alert type="warning" message="请选择不超过 31 天、且不晚于今天的日期范围。"/>:list.isPending?<Spin/>:list.error?<Alert type="error" message="审计日志读取失败" action={<Button onClick={()=>list.refetch()}>重新查询</Button>}/>:!list.data.items.length?<Empty description="没有匹配的审计记录"><Button onClick={reset}>清除筛选</Button></Empty>:<>
         <div className="wide"><Table<Row> rowKey="request_id" dataSource={list.data.items} pagination={false} columns={[
           {title:'时间',render:(_,r)=>formatTime(r.created_at)},{title:'操作者',render:(_,r)=>operator(r)},
@@ -62,7 +61,6 @@ export default function AuditPanel({session}:{session:Session}){
           <dl><dt>时间</dt><dd>{formatTime(r.created_at)}</dd><dt>操作者</dt><dd>{operator(r)}</dd><dt>目标</dt><dd className="auditTarget">{r.target}</dd></dl><div className="title">{open(r)}</div></article>)}</div>
         <div className="title"><small>{lower===upper?lower:lower+' 至 '+upper} · 共 {list.data.total} 条</small><Pagination simple current={page} total={list.data.total} pageSize={10} hideOnSinglePage showSizeChanger={false} onChange={setPage}/></div>
       </>}
-      <Notice>现有成功变更及已认证账号的管理权限拒绝会留存。拒绝记录按账号每分钟限频；不是全量安全访问日志。</Notice>
     </section>
     <Drawer title="审计详情" open={!!detail} returnFocus={trigger} onClose={()=>setDetail(undefined)}>{detail&&<div className="userDetail">
       <div className="title"><b>{label(detail)}</b>{outcome(detail)}</div>

@@ -202,7 +202,7 @@ export default function ProvidersPanel({session}:{session:Session}){
                 <span><small>类型</small><Tag>{kinds[m.kind]}</Tag></span><span><small>启用</small>{switchFor(current,m)}</span><span><small>引用应用</small>{refsFor(current,m)}</span>
               </div></article>)}</div>
               <div className="title"><small>共 {models.length} 个模型</small><Pagination simple current={currentPage} total={models.length} pageSize={6} hideOnSinglePage showSizeChanger={false} onChange={setPage}/></div></>}
-          </section><Notice>启用的模型可供符合条件的应用绑定。停用已被引用的模型可能影响关联会话。客户端仅使用 Application API Key。</Notice>
+          </section>
         </div></div>}
     </>}
     <Dialog open={!!editor} title={title} confirmLoading={busy} danger={editor?.type==='disable'} okText={editor?.type==='import'?'添加所选模型':editor?.type==='model'?'添加模型':editor?.type==='disable'?'确认停用':'保存配置'}

@@ -363,7 +363,7 @@ def test_session_defaults_access_and_validation(setup):
     assert reset.json()["defaults"]["allow_override"] is True
 
 
-def test_private_mcp_inspection_and_inherited_counts(setup, monkeypatch):
+def test_global_mcp_inspection_and_inherited_counts(setup, monkeypatch):
     from contextlib import asynccontextmanager
     from pathlib import Path
     from types import SimpleNamespace
@@ -391,10 +391,10 @@ def test_private_mcp_inspection_and_inherited_counts(setup, monkeypatch):
     for user in (one, two):
         assert change(admin, profile(user), "approve").is_success
     root = "/api/admin/mcp"
-    spec = {"name": "Private tools", "label": "private", "endpoint": "https://mcp.test/mcp?token=fixture-secret",
-            "authorization": "Bearer fixture-secret", "owner_id": profile(one)["id"]}
+    spec = {"name": "Global tools", "label": "global", "endpoint": "https://mcp.test/mcp?token=fixture-secret",
+            "authorization": "Bearer fixture-secret"}
     assert one.post(root, json=spec).status_code == 403
-    assert admin.post(root, json={**spec, "owner_id": 9999999}).status_code == 422
+    assert admin.post(root, json={**spec, "owner_id": profile(one)["id"]}).status_code == 422
     created = admin.post(root, json=spec)
     assert created.status_code == 201
     url = root + "/" + created.json()["id"]
@@ -412,8 +412,10 @@ def test_private_mcp_inspection_and_inherited_counts(setup, monkeypatch):
     server = admin.patch(url + "/tools", json={"version": server["version"], "tool_ids": [tid]}).json()
     a, b = [user.post("/api/me/apps", json={"name": "App", "model": "cascade-local"}).json() for user in (one, two)]
     grants = lambda item: "/api/me/apps/" + item["id"] + "/mcp"
-    assert two.get(grants(b)).json()["tools"] == []
-    assert two.patch(grants(b), json={"version": b["version"], "tool_ids": [tid]}).status_code == 422
+    for user, item in ((one, a), (two, b)):
+        tools = user.get(grants(item)).json()["tools"]
+        assert len(tools) == 1 and tools[0]["available"] and not tools[0]["selected"]
+    assert two.patch(grants(a), json={"version": a["version"], "tool_ids": [tid]}).status_code == 404
     saved = one.patch(grants(a), json={"version": a["version"], "tool_ids": [tid]})
     assert saved.is_success
     assert one.get("/api/me/apps").json()[0]["mcp_tool_count"] == 1
@@ -424,14 +426,25 @@ def test_private_mcp_inspection_and_inherited_counts(setup, monkeypatch):
                             user_id=profile(one)["id"], key_id=issued["key"]["id"], session_digest=None)
     engine = create_engine(setup.database_url.get_secret_value())
     try:
-        assert set(mcp_executor.routes(engine, setup, grant)) == {"private__lookup"}
+        assert set(mcp_executor.routes(engine, setup, grant)) == {"global__lookup"}
         assert admin.patch(url, json={"name": spec["name"], "label": spec["label"], "enabled": True,
-                                      "owner_id": None, "version": server["version"]}).is_success
+                                      "owner_id": profile(two)["id"], "version": server["version"]}).status_code == 422
+        issued_b = two.post("/api/me/apps/" + b["id"] + "/keys", json={"name": "SDK"}).json()
+        grant_b = SimpleNamespace(app_id=b["id"], version=b["version"], model="cascade-local",
+                                 user_id=profile(two)["id"], key_id=issued_b["key"]["id"], session_digest=None)
+        assert mcp_executor.routes(engine, setup, grant_b) == {}
+        saved_b = two.patch(grants(b), json={"version": b["version"], "tool_ids": [tid]})
+        assert saved_b.is_success
+        grant_b.version = saved_b.json()["version"]
+        assert set(mcp_executor.routes(engine, setup, grant_b)) == {"global__lookup"}
+        assert admin.get(root).json()["servers"][0]["app_count"] == 2
+        server = admin.patch(url + "/tools", json={"version": server["version"], "tool_ids": []}).json()
         assert mcp_executor.routes(engine, setup, grant) == {}
+        assert mcp_executor.routes(engine, setup, grant_b) == {}
     finally:
         engine.dispose()
     assert one.get("/api/me/apps").json()[0]["mcp_tool_count"] == 0
-    assert two.get(grants(b)).json()["tools"][0]["available"]
+    assert two.get(grants(b)).json()["tools"] == []
     assert "fixture-secret" not in admin.get("/api/admin/audit-events").text
     next(Path(setup.provider_key_dir).glob("*.pem")).unlink()
     assert admin.post(url + "/discover").status_code == 503
