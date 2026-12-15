@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from sqlalchemy import case, func, or_, select, distinct, tuple_
 from sqlalchemy.orm import Session
 
-from .access import now
+from .access import account_label, now
 from .models import Application, RealtimeResponse, RealtimeSession, User
 
 
@@ -81,10 +81,10 @@ def dashboard_router(database, current):
         scope = [User.issuer == actor.issuer]
         if actor.role != "admin":
             scope.append(User.id == actor.id)
-        app_rows = db.execute(select(Application.id, Application.name, User.name, User.id)
+        app_rows = db.execute(select(Application.id, Application.name, User.username, User.id)
                               .join(User, User.id == Application.owner_id)
                               .where(*scope).order_by(Application.name, Application.id))
-        apps = [DashboardApp(id=aid, name=name, owner=owner, owned=uid == actor.id)
+        apps = [DashboardApp(id=aid, name=name, owner=account_label(owner, uid), owned=uid == actor.id)
                 for aid, name, owner, uid in app_rows]
         log = RealtimeSession
         base = [*scope, log.started_at >= lower, log.started_at < upper]
@@ -138,7 +138,7 @@ def dashboard_router(database, current):
                                     responses=response_counts.get(point.replace(tzinfo=None), 0)))
             point += timedelta(hours=1)
 
-        query = (select(log, Application.name, User.name, state, per_session.c.avg_ttfa)
+        query = (select(log, Application.name, User.username, state, per_session.c.avg_ttfa)
                  .join(User, User.id == log.user_id)
                  .outerjoin(Application, (Application.id == log.app_id) &
                             (Application.owner_id == log.user_id)).outerjoin(per_session, per_session.c.session_id == log.id).where(*base))
@@ -146,7 +146,8 @@ def dashboard_router(database, current):
             query = query.where(or_(log.id.icontains(term, autoescape=True),
                                     log.app_id.icontains(term, autoescape=True),
                                     Application.name.icontains(term, autoescape=True),
-                                    User.name.icontains(term, autoescape=True)))
+                                    User.name.icontains(term, autoescape=True),
+                                    User.username.icontains(term, autoescape=True)))
         total = db.scalar(select(func.count()).select_from(query.subquery()))
         rows = db.execute(query.order_by(log.started_at.desc(), log.id.desc())
                           .offset((page - 1) * 10).limit(10))
@@ -158,7 +159,7 @@ def dashboard_router(database, current):
                              output_tokens=int(samples[3]) if samples[3] is not None else None,
                              token_samples=samples[4], avg_ttfa_ms=round(samples[5]) if samples[5] is not None else None,
                              ttfa_samples=samples[6], ready_sessions=ready[0], measured_attempts=ready[1], rows=[
-            DashboardRow(id=row.id, app_id=row.app_id, app_name=name, owner=owner,
+            DashboardRow(id=row.id, app_id=row.app_id, app_name=name, owner=account_label(owner, row.user_id),
                          owned=row.user_id == actor.id, source=row.source, status=label,
                          started_at=row.started_at, ended_at=row.ended_at,
                          duration_seconds=max(0, int((row.ended_at - row.started_at).total_seconds()))
