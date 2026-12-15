@@ -27,10 +27,12 @@ STATES = {"created", "running", "paused", "restarting", "removing", "exited", "d
 HEALTH = {"healthy", "unhealthy", "starting"}
 ENDPOINT = "/v1/monitor/snapshot"
 DOCKER = ["docker", "--host", "unix:///var/run/docker.sock"]
+# Docker's inspect formatter uses strict map lookup: containers without a
+# healthcheck omit State.Health entirely. Use index for optional fields.
 INSPECT = ('{"id":{{json .Id}},"project":{{json (index .Config.Labels "com.docker.compose.project")}},'
            '"service":{{json (index .Config.Labels "com.docker.compose.service")}},'
            '"profile":{{json (index .Config.Labels "io.omniduplex.stage-profile")}},'
-           '"state":{{json .State.Status}},"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}null{{end}},'
+           '"state":{{json .State.Status}},"health":{{with index .State "Health"}}{{json (index . "Status")}}{{else}}null{{end}},'
            '"restarts":{{json .RestartCount}},"started_at":{{json .State.StartedAt}}}')
 GPU_QUERY = "index,uuid,name,memory.total,memory.used,utilization.gpu,temperature.gpu,power.draw"
 
