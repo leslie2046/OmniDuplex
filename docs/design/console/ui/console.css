@@ -55,3 +55,15 @@ dl{display:grid;gap:15px 22px;grid-template-columns:minmax(95px,auto) minmax(0,1
 .hero .row{gap:7px}.hero select{padding:4px 6px;font-size:12px;min-height:32px}.hero .btn{padding:7px 10px}
 .recent tr{display:grid!important;grid-template-columns:1fr auto;gap:3px 8px}.recent tr td:nth-child(1),.recent tr td:nth-child(3),.recent tr td:nth-child(5),.recent tr td:nth-child(6),.recent td:before{display:none!important}.recent tr td:nth-child(2){font-weight:600}.recent tr td:nth-child(4){justify-content:flex-end}.recent tr td:nth-child(7){color:var(--muted);font-size:12px}.recent tr td:last-child{justify-content:flex-end}
 }
+
+/* Approved account ID display: same profile fields and compact header in both themes. */
+.accountProfile{width:100%;max-width:640px;margin-inline:auto}
+.accountProfile h1{margin:0}
+.accountProfile dd{overflow-wrap:anywhere}
+header .avatar{background:var(--od-selected);color:var(--od-link)}
+.accountId{font-variant-numeric:tabular-nums;white-space:nowrap}
+@media(max-width:700px){
+  header .userInfo{display:inline;min-width:0;max-width:9ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  header .userInfo small{display:none}
+  header .crumb{min-width:0;overflow:hidden;white-space:nowrap}
+}
