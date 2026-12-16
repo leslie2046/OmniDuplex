@@ -1,0 +1,345 @@
+# 构建、部署与运维
+
+## 管理控制台 Docker 构建与部署
+
+[控制台脚本](../scripts/console.py)使用独立的 Compose 项目 `omniduplex-console`，启动 Nginx 静态站点、FastAPI 实时网关和 PostgreSQL 17。控制台本身无需 GPU。部署和停服都不会操作推理容器。仅部署控制台即可管理用户、应用和密钥，Playground 和 SDK 还需要接入 Native Cascade。
+
+### 首次部署
+
+在仓库根目录执行。主机需要 Python 3.10+、运行中的 Docker Engine（Linux 容器）、BuildKit 和 Docker Compose v2.24+。脚本只使用 Python 标准库。Windows 可以将 `python3` 换成 `python`。
+
+```bash
+python3 scripts/console.py init
+```
+
+该命令从[模板](../.env.console.example)创建已被 Git 忽略的 `.env.console`，生成随机数据库密码，不覆盖已有文件。编辑并妥善保管此文件。含有 `$` 或 `#` 的字面值用单引号包住。
+
+| 配置项 | 填写方式 |
+| --- | --- |
+| `OD_OIDC_ISSUER` | 身份提供方的 HTTPS issuer，必须与 Discovery 返回值完全一致 |
+| `OD_OIDC_CLIENT_ID`、`OD_OIDC_CLIENT_SECRET` | OIDC 机密客户端凭据，启用授权码、S256 PKCE 和 `openid profile email` |
+| `CONSOLE_PORT`、`OD_ORIGIN` | 本机默认端口为 `18082`，访问地址为 `http://127.0.0.1:18082`。Origin 不带路径或尾斜杠 |
+| `POSTGRES_PASSWORD` | 保留自动生成的十六进制值。数据库卷初始化后只改文件不会更新库内密码 |
+| `OD_CASCADE_UPSTREAM` | 可选。暂不接入推理时保持整行注释，接入方法见下文 |
+
+在身份提供方登记回调 `http://127.0.0.1:18082/auth/callback`，生产环境使用实际 `OD_ORIGIN` 加 `/auth/callback`。取得首位管理员在该客户端下的 **OIDC sub**，不要用邮箱或显示名称代替。替换下面的示例值后执行。
+
+```bash
+python3 scripts/console.py check
+python3 scripts/console.py deploy --admin-subject "YOUR_OIDC_SUB"
+```
+
+`check` 只校验 Compose 配置和必填项。默认 `deploy` 先构建两个镜像，等待数据库就绪，执行 Alembic 迁移，再按需初始化首位管理员、启动服务并通过 Nginx 请求匿名 `/api/me`。该请求应返回 401，表示网关已连接数据库并拒绝匿名访问。迁移失败时脚本会停止。已有活跃管理员时初始化命令不会替换管理员。
+
+打开 [本机控制台](http://127.0.0.1:18082) 验证登录。未配置首位管理员时，新用户默认等待审批，可补跑 `deploy --skip-build --admin-subject "YOUR_OIDC_SUB"`。登录、回调及真实推理需单独验收。
+
+### 一键构建全部项目镜像（待验证）
+
+在仓库根目录执行：
+
+```sh
+# 仅构建全部 6 个项目镜像
+sh scripts/build-all.sh
+
+# 全部构建与本地检查成功后，再依次推送至私有镜像仓库
+PUSH=1 sh scripts/build-all.sh
+```
+
+包括 Native Runtime（所有流水线和 Stage 共用）、Console API、Console Web、Console Backup、Monitor、Stage Control。Native 默认标签仍为 `0.34.0-native`，其余默认 `local`。默认仓库为 `testdify.njueai.cn:6000/leslie2046`，可用 `BUILD_REGISTRY` 覆盖（空字符串表示不加仓库前缀）。Console API/Web/Backup 共用 `CONSOLE_TAG`，Monitor 和 Stage Control 分别用 `MONITOR_TAG`、`CONTROL_TAG`；沿用已有 Native 构建参数、`IMAGE_REPOSITORY`、`IMAGE_TAG`、`CONSOLE_REGISTRY`、`MONITOR_IMAGE_PREFIX`、`CONTROL_IMAGE_PREFIX` 等覆盖项。标签和仓库应与目标部署配置一致；脚本不读取或改写部署环境文件。
+
+```sh
+PUSH=1 CONSOLE_TAG=v1 sh scripts/build-all.sh
+```
+
+构建机需 Docker、Python 3、已有 `omniduplex-base:native`（或显式设置上游基础镜像和源码参数），推送时须有目标仓库权限。构建阶段任一步失败即停止，不开始推送；推送不是跨镜像原子事务，中途失败时可能已有部分镜像上传。不会启动部署服务、迁移数据库、重新创建运行容器或重启模型。PostgreSQL、Nginx 等第三方基础镜像由 Docker 按需获取，不作为项目自建镜像重复构建或推送。新增无 Docker daemon 的编排回归测试，实际完整镜像构建及推送待验证。
+
+### 单独构建镜像与版本部署
+
+构建不需要 OIDC 密钥或数据库。以下命令使用本地镜像名，两个镜像分别为 `omniduplex-console-api:v1` 和 `omniduplex-console-web:v1`。不传 `--tag` 时使用 `local`。
+
+```bash
+CONSOLE_REGISTRY= python3 scripts/console.py build --tag v1
+CONSOLE_REGISTRY= python3 scripts/console.py deploy --tag v1 --skip-build
+```
+
+跨主机时用 `docker save -o console-v1.tar omniduplex-console-api:v1 omniduplex-console-web:v1` 导出，目标主机用 `docker load -i console-v1.tar` 导入。目标端还需本仓库的脚本、Compose 配置、独立初始化的环境文件和 `postgres:17-alpine` 镜像。离线部署时也要预先导入数据库镜像。
+
+### 私有镜像仓库与 Shell 快捷入口（待验证）
+
+Linux 下也可使用 `sh scripts/console.sh`，其中 `start` 等价于 `deploy`，`ps` 等价于 `status`。原 Python 入口保持兼容。
+
+```bash
+# 构建机：如需认证，先运行 docker login testdify.njueai.cn:6000
+PUSH=1 sh scripts/console.sh build --tag v1
+
+# 部署机：先 init 并填写 OIDC 配置
+sh scripts/console.sh pull --tag v1
+sh scripts/console.sh start --tag v1 --skip-build
+sh scripts/console.sh ps --tag v1
+sh scripts/console.sh logs --tag v1
+sh scripts/console.sh stop --tag v1
+```
+
+默认仓库为 [testdify.njueai.cn:6000](https://testdify.njueai.cn:6000)，镜像位于 `leslie2046` 命名空间。可通过 `--registry` 或 `CONSOLE_REGISTRY` 覆盖仓库前缀，设置为空时使用本地镜像名。首次部署按需追加 `--admin-subject`，接入推理网络时追加 `--network`。后续维护保留相同仓库、标签和网络参数。私有 HTTP 仓库需要在 Docker daemon 中事先配置可信的 insecure registry；脚本不会修改 Docker 配置。数据库镜像仍使用 PostgreSQL 官方镜像，数据卷不会随控制台停止而删除。
+
+### 接入已运行的 Native Cascade
+
+若使用 [统一推理部署](../docker-compose.unified.yml) 的本地级联配置 `cascade_judge_9b`，在 `.env.console` 中启用 `OD_CASCADE_UPSTREAM=ws://omni:8090/v1/realtime`。用 `docker network ls` 查看推理项目的网络名，将下面的 `omniduplex_default` 替换为实际名称。
+
+```bash
+python3 scripts/console.py deploy --network omniduplex_default
+```
+
+只有 API 会额外加入该网络。以后每次部署都要保留 `--network`。容器内的 `127.0.0.1` 指向容器自身，不能用它连接宿主机的 Head。其他部署方式请使用 API 容器可访问的内网地址，跨不可信网络使用 `wss://`。上游路径固定为 `/v1/realtime`，不带查询参数。验证时创建本地级联应用，在 Playground 完成一轮对话并检查应用日志。
+
+### 接入同机 AURA 2
+
+如果 AURA 2 已通过 `sh scripts/pipeline.sh aura start` 运行，部署新版控制台时加上 `--aura-host`。脚本会迁移数据库并启用私有 Unix 套接字转发，访问仍监听宿主机回环地址的 AURA Head。若 AURA Head 的 `OMNI_PORT` 与默认的 8090 不同，在 `.env.console` 设置相同的 `OD_AURA_STAGE_PORT`。
+
+```sh
+sh scripts/console.sh pull --tag "$CONSOLE_RELEASE_TAG"
+sh scripts/console.sh start --tag "$CONSOLE_RELEASE_TAG" --skip-build --aura-host
+```
+
+将 `CONSOLE_RELEASE_TAG` 设为新版控制台镜像标签。日常启停保留 `--aura-host`。AURA 运行在其他服务器时，在 `.env.console` 设置 `OD_AURA_UPSTREAM=ws://aura.internal:8090/v1/realtime`，使用控制台 API 可达的内部地址。打开「我的应用」并创建「AURA 2」应用，再从「快速接入」进入 Playground，选择「开始通话」或「文本对话」。文本需要 AURA runtime 支持独立文本轮次。
+
+### 生产入口与日常维护
+
+默认仅发布宿主机回环端口，数据库与 API 不发布端口。公网入口由同机 HTTPS 反向代理转发到 `http://127.0.0.1:18082`，将 `OD_ORIGIN` 改成外部 HTTPS 地址，设置 `OD_ALLOW_LOCAL_HTTP=false` 并同步修改回调。转发所有路径，保留 Host、Origin、Cookie、Authorization 和 WebSocket Upgrade 头，避免记录回调查询串、凭据和消息体。不要公开推理端口。
+
+```bash
+python3 scripts/console.py status
+python3 scripts/console.py logs
+python3 scripts/console.py stop
+python3 scripts/console.py deploy --skip-build
+```
+
+`stop` 根据实际运行容器的 `com.docker.compose.project=omniduplex-console` 标签停止 Console 服务，包括可选 AURA 代理，不需要重复传入启动参数或读取 `.env.console`。兼容精确名称 `omniduplex-console-stage-relay` 的无项目标签旧代理，不操作其他 Compose 项目。定时备份 Worker 和一次性维护任务仍独立管理，完整维护前先执行 `backup-stop` 并确认没有正在执行的维护任务。`stop` 保留容器和数据库卷。升级前备份 PostgreSQL 和环境文件，使用新标签部署。只有数据库结构向后兼容时才能直接用旧标签加 `--skip-build` 回退应用。不要删除数据库卷或用重新生成的密码覆盖旧配置。更多配置见[后端手册](../console/backend/README.md)。
+
+## 推理运维与高可用（待验证）
+
+控制台已实现实例归属、独立排空、可选 Cascade/AURA 多实例路由池、最少连接数分配、联合健康检查、故障摘除与恢复、Native 实际生成探测、单 Stage 逐实例自动滚动重启及停止后续任务。数据库迁移至 0031（MCP 连接加密入库）。详见[控制台部署与运维](CONSOLE.md)。真实多 GPU 环境待验证。
+
+镜像升级使用部署者固定的 digest，暂停并排空目标实例后，在该宿主机执行 `OMNI_CONFIRM_DRAINED=1 sh scripts/stages.sh aura upgrade`（或 cascade_judge_9b）。先拉取镜像，再整组重建 Head/Stage，保留数据卷，核验 image ID 和新 Head 路由就绪。完成实际文本+音频探测后手动恢复接入，再处理下一台。也支持可选 Console 自动滚动版本发布：部署者预拉取同一固定 digest、启用各 Agent 的受限发布能力并设置 OD_ROLLING_RELEASES 后，在服务详情发起整实例发布；失败保持暂停，不自动回滚。详见 [发布配置与安全边界](CONSOLE.md)。
+
+## 原生 Stage 解耦部署（实验性）
+
+与单容器部署并存。采用 vLLM-Omni 原生 `--stage-id none`（API + Orchestrator + OmniMaster）和 `--headless --stage-id N`，不使用自定义 HTTP Stage 协议。
+
+![独立 Stage 容器架构](architecture-stages.svg)
+
+- 原生 Cascade 运行 head、asr、judge、llm、talker、code2wav、webui 七个容器。API 配置使用 llm-api 作为 LLM 容器。
+- 所有服务复用固定镜像 `testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native`，共享同一份 Pipeline YAML。head 不启动本地模型 Stage，但需要 GPU 可见以完成原生平台/配置发现。
+- 同一主机使用 host network、host IPC、SharedMemoryConnector 和共享初始化锁目录。Master 与 API 绑定 127.0.0.1；WebUI 通过 WEB_BIND/WEB_PORT 决定监听地址。仅适用于可信单机部署，不能直接跨主机使用。
+- **边界：** 原生 Headless 支持独立 Stage 注册和重启，但具体 Duplex 动态重注册、单卡显存及音频流需 GPU 验证。重启 Stage 前结束当前会话；重启后建立新会话。Master 拥有 deployment ID 与 ZMQ 地址，重启 Master 仍须协调重启全部 Stage；不能把容器拆分等同于 Master 无损热重启。修改模型架构、Tokenizer、Stage 数目或 Head 侧配置也须重新初始化整个 Pipeline。WebUI 修改无需重启模型。
+
+本地主 LLM 使用 `cascade_judge_9b`，远程主 LLM 使用 `cascade_judge_api`。两者的 Judge 均使用 `Qwen/Qwen3.5-4B`，每次判定生成一个 `YES` 或 `NO` token。升级 Judge 时完整重启 Pipeline，让 Head 和 Judge 一起加载新配置。若共享 Hugging Face 缓存里还没有新模型，首次启动命令前加 `HF_HUB_OFFLINE=0` 允许下载。
+
+如果仍在运行旧的 `cascade` 或 `cascade_judge` 分容器部署，先用旧版脚本停止原 Profile，再升级并启动 `cascade_judge_9b`。
+
+### 首次切换
+
+首次使用解耦部署必须先重新构建/推送镜像（沿用下方原生统一后端命令，不改变标签）。新增 headless 初始化补丁仅打开上游已有的 SH/EX 阶段锁，共享 /tmp 防止同卡模型初始化期间互相干扰。先停止原单容器部署，在 .env.unified 中确保 OMNI_EXPERIMENTAL_CASCADE=1，OMNI_IMAGE 指向所需镜像：
+
+```sh
+git pull origin main
+sh scripts/unified.sh stop
+sh scripts/stages.sh cascade_judge_9b config
+sh scripts/stages.sh cascade_judge_9b pull
+sh scripts/stages.sh cascade_judge_9b start
+sh scripts/stages.sh cascade_judge_9b ps
+sh scripts/stages.sh cascade_judge_9b logs head
+```
+
+等待 head 的 HTTP 健康检查通过：
+
+```sh
+sh scripts/stages.sh cascade_judge_9b verify
+```
+
+使用原 WebUI 端口；无需改变 Realtime 客户端地址。首次启动时 head 等待远程 Stage 注册，不能等待 head 健康后才启动 Stage。
+
+### 单独更新 Stage
+
+结束当前对话后，构建/推送镜像（如果修改了后端代码），只更新指定 Stage。例如：
+
+```sh
+git pull origin main
+sh scripts/stages.sh cascade_judge_9b pull llm
+sh scripts/stages.sh cascade_judge_9b restart llm
+sh scripts/stages.sh cascade_judge_9b logs llm
+```
+
+命令只重建 llm 容器，不重建其他容器；如果涉及 Head 侧 Prompt、Bridge、调度、协议或模型配置，不能仅靠重启 LLM 更新 Head 中的代码。单 Stage 的重新注册与恢复目前尚未实测；如无法恢复，可完整 stop/start 回退。
+
+服务名：head、asr、judge、llm、talker、code2wav、webui。WebUI 文件更新直接拉代码即可；如果需要重建 Nginx，执行 restart webui。
+
+```sh
+# 整体关闭
+sh scripts/stages.sh cascade_judge_9b stop
+```
+
+可在 .env.unified 中设置 OMNI_MASTER_PORT（默认 29580）、OMNI_STAGE_INIT_TIMEOUT（默认 1200 秒）、OMNI_INIT_TIMEOUT（默认 1800 秒）以及 ASR_GPU_ID、JUDGE_GPU_ID、LLM_GPU_ID、TALKER_GPU_ID、CODEC_GPU_ID（缺省沿用 GPU_ID）。当前 YAML 的 devices: "0" 指每个容器中可见的单张 GPU。分容器会增加 CUDA context 等开销，单 L20 上需重新检查显存余量；不能认为单容器配置一定可原样运行。
+
+### 验收标准
+
+1. head 不启动本地模型进程，五个 headless Stage 正常注册。
+2. 完成语音、文本、多轮、listen_only、工具调用及流式 TTS 基础验证。
+3. 记录其他 Stage 容器 ID 和 GPU 进程，重启一个 Stage；其他容器和模型进程保持，重新连接后对话恢复。
+4. 验证 Stage 崩溃与重注册；Master 重启保留已加载权重属于后续独立能力。
+
+## 原生统一后端部署
+
+需要 Linux、Docker Compose v2、NVIDIA Container Toolkit 和对应模型权重。详见[原生部署指南](../deploy/native/README.md)。
+
+### 1. 准备代码
+
+```sh
+git clone https://github.com/leslie2046/OmniDuplex.git
+cd OmniDuplex
+# 已有仓库执行 git pull origin main
+test -f .env.unified || cp .env.unified.example .env.unified
+```
+
+在 .env.unified 中设置 HF_CACHE 为本机模型缓存目录。默认 HF_HUB_OFFLINE=1，启动前需要缓存所有模型。
+
+### 2. 构建镜像
+
+从官方基础镜像完整构建，脚本固定 vLLM-Omni 上游版本：
+
+```sh
+IMAGE_REPOSITORY=omniduplex \
+IMAGE_TAG=0.34.0-native \
+PUSH=0 \
+sh scripts/unified.sh build
+```
+
+构建时执行原生接口导入检查，不代表 GPU 集成测试通过。
+
+推送至私有仓库（按实际仓库地址调整）：
+
+```sh
+IMAGE_REPOSITORY=testdify.njueai.cn:6000/leslie2046/omniduplex \
+IMAGE_TAG=0.34.0-native \
+PUSH=1 \
+sh scripts/unified.sh build
+```
+
+私有仓库使用 HTTPS。如需认证，先运行 `docker login testdify.njueai.cn:6000`。
+
+**快速构建：** 若已有兼容的 0.34.0-native 镜像，且其包含固定上游版本，可复用已安装的 vLLM-Omni：
+
+```sh
+docker tag testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native omniduplex-base:native
+
+OMNI_BASE_IMAGE=omniduplex-base:native \
+OMNI_SOURCE_COMMIT="" \
+IMAGE_REPOSITORY=testdify.njueai.cn:6000/leslie2046/omniduplex \
+IMAGE_TAG=0.34.0-native \
+PUSH=1 \
+sh scripts/unified.sh build
+```
+
+基础镜像须在本地存在，否则先拉取；不确定版本时完整构建。
+
+### 3. 配置部署
+
+本地构建时在 GPU 服务器 .env.unified 中设置：
+
+```dotenv
+OMNI_IMAGE=omniduplex:0.34.0-native
+OMNI_EXPERIMENTAL_CASCADE=1
+OMNI_INCREMENTAL_TTS=1
+```
+
+私有仓库部署使用默认值 `OMNI_IMAGE=testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native`，然后执行：
+
+```sh
+sh scripts/unified.sh pull
+```
+
+保留已有 HF_CACHE、端口和 GPU 配置。9B BF16 可能需要调整显存预算或停止其他 GPU 服务。
+
+### 4. 启动 Pipeline
+
+同一 GPU 切换前先停止已有服务。
+
+| Profile | 架构 |
+| --- | --- |
+| `cascade_judge_9b` | 本地 ASR + Qwen3.5-4B Judge + Qwen3.5-9B BF16 + TTS |
+| `minicpmo` | MiniCPM-o 4.5 原生端到端 |
+| `aura` | AURA 2 融合响应判定级联（独立 Stage 容器） |
+
+四种流水线统一入口：`sh scripts/pipeline.sh <cascade_judge_9b|cascade_judge_api|e2e|aura> start`。AURA 2 仅支持 Head + 四个独立模型 Stage。重启单个模型可用 `sh scripts/pipeline.sh aura restart aura`（或 asr/talker/code2wav）；详见 [AURA 部署](NATIVE_AURA.md)。端到端模式不启动独立 ASR/Judge/LLM/TTS 容器，详见 [端到端部署](END_TO_END.md)。
+
+```sh
+sh scripts/unified.sh stop
+sh scripts/unified.sh start cascade_judge_9b
+sh scripts/unified.sh logs
+```
+
+默认 API：http://127.0.0.1:8090；WebUI：http://127.0.0.1:18081，以 .env.unified 为准。远程麦克风访问使用 SSH 转发或经过认证的 HTTPS 反向代理。
+
+```sh
+sh scripts/unified.sh ps
+curl http://127.0.0.1:8090/health
+nvidia-smi
+```
+
+### 5. 增量 TTS（默认开启）
+
+本地级联、API 级联和 AURA 共用 `OMNI_INCREMENTAL_TTS`。在 `.env.unified` 设置，更新后端镜像并重建所选流水线容器后生效。
+
+- `1`（默认）让 Qwen3-TTS CustomVoice 在收到可朗读文本时启动一次 Talker，后续追加文本，标点不重置提示词。最后一次追加携带结束标记。
+- `0` 等完整回复后一次合成。两种模式都可流式返回音频。
+
+仅收到最终文本、未知工具解析器或不支持增量的音色任务使用整段合成。工具参数不朗读。原生增量输入要求 Talker 使用单卡、关闭前缀缓存和投机解码。验收时用多句长回答核对首音、末句和打断后下一轮，确认每轮只提交一次 Talker 提示词。
+
+
+### 工具解析器配置
+
+默认根据 Qwen3 / Qwen3.5 模型选择官方解析器；可在 .env.unified 通过 OMNI_TOOL_PARSER 指定上游注册名称（例如 qwen3_json、qwen3_xml）。其他模型需显式配置兼容解析器。Function Calling / ReAct 已经实际部署确认可用。当前完整工具调用在 LLM 结束时解析，尚未实现工具参数增量输出；支持的 Qwen 工具格式可使用增量 TTS。
+
+### 6. 更新与回退
+
+固定标签不代表镜像内容相同。构建并推送后，部署端确认 `.env.unified` 的 `OMNI_IMAGE` 指向正确仓库，拉取并重建容器，然后执行 `sh scripts/unified.sh verify`。此命令从当前仓库向运行中的容器注入检查脚本，直接验证实际安装的 `listen_only` 协议及播放 ACK 补丁，即使容器镜像较旧也能检查。启动时亦会验证补丁，构建镜像记录 Git SHA 标签。
+
+使用固定镜像标签；部署端先拉取新镜像（私有仓库部署），停止后重新创建容器，避免沿用旧镜像。
+
+```sh
+git pull origin main
+# 按第 2 步构建/推送，同一个镜像标签保持不变
+# 私有仓库部署在 GPU 主机执行 pull
+sh scripts/unified.sh stop
+sh scripts/unified.sh start cascade_judge_9b
+sh scripts/unified.sh logs
+```
+
+固定使用 0.34.0-native 标签，不再逐次增加后缀数字。覆盖标签前，如需回退，请将当前运行镜像额外保存为本地 omniduplex:rollback（或记录镜像 digest 并确保仓库保留该镜像）。回退时临时设置 OMNI_IMAGE 指向备份，恢复部署配置、关闭实验开关并重启。WebUI 和 YAML 通过挂载加载，仅修改这些文件通常无需重新构建镜像。
+
+### Stage 性能指标（实验性）
+
+原生 Cascade 新增请求级单调时钟观测，复用原有 `vllm_omni.stage_metrics` 元数据。Stage 提交、首次/最后有效输出及真实终止由 Orchestrator 可见事件记录；Talker Codec 可能直接经 Connector 传输而不可见，缺失显示 —。原始上游指标仍保留，不将累计生成耗时称为纯推理时间。需要重建后端镜像并 GPU 验收；不引入 OTEL。
+
+### 日常快速构建（本地 Runtime Base）
+
+构建机已准备 `omniduplex-base:native` 时，直接运行 `git pull` 和 `sh scripts/unified.sh build`。默认复用本地基础镜像、跳过源码重装，并推送 `testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native`。缺少本地基础镜像时直接报错，不自动回退到联网安装。可用环境变量覆盖所有默认值（例如 `PUSH=0` 禁止推送）。需要从官方镜像重新安装固定上游版本时，显式指定 `OMNI_BASE_IMAGE=vllm/vllm-omni:v0.34.0 OMNI_SOURCE_COMMIT=01f5a2e29a4b5ee3717a152122e33ae645950a97`。
+
+### Server input idle timeout
+Native WebSocket sessions close with reason `audio_idle_timeout` after 60 seconds without a nonempty audio append or user text input. Silence PCM counts as input; control traffic does not. Active responses may finish, with at most 120 additional seconds of grace. Configure `OMNI_AUDIO_IDLE_TIMEOUT_S` in `.env.unified` (0 disables the extra guard; upstream timeouts remain). The normal upstream close path owns cancellation and resource release. This is a transport read-loop guard, not a replacement for engine lease reaping.
+
+### 多会话并发验收（第一阶段）
+
+三个 Cascade profile 默认 `duplex_session.max_sessions: 4`，所有 Stage 的 `max_num_seqs: 1` 保持不变。修改会话容量须协调重启整个 Pipeline；不需要重新构建镜像。先停止独立实验 ASR sidecar（如正在运行）。使用 `python3 scripts/native-bench.py --concurrency 4 --rounds 3 --output bench-text.json` 验证并发准入和独立文本轮次（随机编号探针），再使用 `python3 scripts/native-bench.py --concurrency 4 --rounds 3 --wav test.wav --output bench-audio.json` 验证音频链路。脚本采用原生 Realtime 显式 commit，不测 Smart Turn；TTFA 为首音频包到达，不是实际播放。编号匹配失败可能由模型指令遵循造成，不能单独证明串扰；相同 WAV 的测试也不能证明音频隔离。当前尚未验证并发 GPU 实测、打断、播放 ACK、Stage 排队及显存峰值。不要将 4 路准入配置等同于 4 路实时生成能力。
+
+### Native Server-side MCP（第一版，待集成验收）
+
+默认 Cascade WebUI 使用服务端 MCP：Head 内官方 MCP Python SDK 执行 Streamable HTTP。客户端可直接指定任意 HTTP(S) MCP URL、query token、headers 或 authorization（Bearer token），无需配置服务端环境变量。旧管理员别名仍可作为兼容回退。客户端首次 session.update 的 tools 可混合 `{type:"mcp",server_label:"juhe",server_url:"https://mcp.juhe.cn/mcp?token=YOUR_TOKEN",allowed_tools:[],require_approval:"never",timeout_ms:3000}` 和标准 function；服务端展开 MCP 工具定义，使用原生 function_call_output 准入及 response.create 续接，客户端继续执行自己的 Function。客户端指定地址由 Head 直接访问，包括内网地址；此模式仅适用于可信客户端和受控网络，不能直接暴露给不可信用户。凭据不进入模型工具定义。暂不支持审批和 SSE。MCP 注册必须在首次连接，修改需要重连。每次调用独立 SDK 会话，支持超时与取消，不保证外部副作用回滚。构建需要基础镜像已有 MCP SDK。需重建后端镜像并重启 Pipeline，尚未验证真实 GPU、混合批次与 ACK 续答。
+
+WebUI 工具设置已拆分为 Function Calling 与 MCP 独立开关（Function 默认开启，MCP 默认关闭）。MCP 仅在 Native Cascade 模式可用，WebUI 不再执行 MCP ；连接前的检查按钮只验证 JSON 和客户端 Function，MCP 实际发现发生于首次 session.update。旧版后端的 MCP 浏览器注册入口不再提供。
+
+## 初始本地超级管理员（待验证）
+
+迁移 0012 增加用户 auth_source 和每 issuer 单个 local_admins 凭据。新部署的 `sh scripts/console.sh init` 生成用户名 admin 和 48 字符随机密码，写入权限 0600 的私有 .env.console，不向终端打印密码；已有 .env.console 不会覆盖，部署者可自行追加 OD_ADMIN_USERNAME 与 OD_ADMIN_PASSWORD（16–256 UTF-8 字节）。两者都空时不创建；只配置一个或格式不符时拒绝初始化。部署脚本在 Alembic upgrade head 后执行 app.local_admin，API startup 同样幂等初始化。数据库仅保存随机盐 scrypt 哈希，不保存密码原文。首次创建后修改环境变量不会自动覆盖密码；清空环境变量也不会删除已创建的本地账号。用户名变更须先显式重置。OIDC 仍需原有部署配置，但本地登录不访问 OIDC 服务，独立登录入口仅在已创建账号时显示。与 OIDC subject 完全隔离，不按姓名或邮箱合并；角色仍为 admin，用户管理显示超级管理员，不允许通过控制台禁用或降级。已有 OIDC 管理员不受影响。
+
+修改私有 .env.console 中两项变量后，用 `sh scripts/console.sh reset-admin --tag v1` 显式重置（tag 应与实际镜像一致），随后按原部署参数重新 start --skip-build 更新容器环境。命令只在已有本地账号时生效；撤销全部该账号登录会话，原应用 API Key 仍有效，必要时另行吊销。保留部署文件访问权限，不提交、分享或记录密码。失败尝试由数据库统一限频（每 issuer 每分钟最多 8 次有效格式的尝试），未知用户名也计数；可能暂时影响合法应急登录，生产反代建议额外配置可信 IP 限速。登录成功、初始化、重置写脱敏审计，不记录密码或哈希。保护降级：存在本地账号时禁止直接 downgrade 0012，避免身份被误转换为 OIDC；需明确迁移计划。新增真实数据库及浏览器测试，生产 OIDC 故障演练仍待验证。

@@ -61,7 +61,7 @@ server profile.
 
 ## Console API 级联应用绑定（待验证）
 
-迁移 0013 增加 apps.provider_model_id 和 realtime_sessions.llm_model。当前阶段沿用每个 API LLM Worker 的启动时固定配置，采用部署者声明的独立 API 级联 Head 路由，不修改 Native Worker 传输或注入运行时外部凭据。一个固定实例对应一个 provider slot + 模型 ID；需要多个模型时使用隔离的独立 API 级联部署（端口、Compose 项目、通信地址、GPU 等隔离）。这不是单个 Worker 按会话动态切换模型。部署者必须核实每个 Head 的实际 Worker 模型及凭据与声明一致，当前未实现远程身份/模型版本认证。
+详见 [console/backend/README.md](../console/backend/README.md)。
 
 在私有 .env.console 中配置，例如：
 
@@ -70,33 +70,23 @@ OD_PROVIDER_CONNECTIONS='{"internal":{"base_url":"http://router:8099/v1","api_ke
 OD_CASCADE_API_ROUTES='{"qwen":{"connection_ref":"internal","model_id":"qwen3.5-9b","upstream":"ws://api-head.internal:8090/v1/realtime"}}'
 ```
 
-API Head 需事先按 cascade_judge_api 启动，Worker 使用匹配的 OMNI_LLM_API_*。Console API 与 Head 之间保持私网连通；不得直接暴露未认证 Head。Console 重建 API 容器使环境生效。管理员在供应商目录绑定 internal 连接并启用对应 LLM，普通已启用用户从 GET /api/me/apps/available-api-models 获得不含 URL/凭据的模型选项。应用创建/更新可传 provider_model_id，缺省兼容原有未绑定草稿；实际连接必须绑定有效 LLM。浏览器/SDK 通过 model=cascade-api 或省略 model 接入，网关只转发原生 Qwen/Qwen3-ASR-1.7B 及公开会话参数。禁止客户端覆盖外部模型、URL、凭据或 Top K/Min P/Repetition Penalty（通用远端协议不支持）。模型/供应商停用、删除、版本修改或应用绑定更新使已有连接在鉴权复核时关闭；不自动回退本地或其他模型。供应商管理员修改已绑定记录后新连接使用修改后的有效绑定。历史记录保存配置声明的模型 ID，不代表独立测量出的模型身份。支持会话默认值、全局并发、MCP 原有权限检查及 Playground；实际多模型、远端 SSE、工具续轮和语音压测仍需实机验收。服务页无路由显示未配置，多实例聚合健康暂显示未知，避免以单个 Head 健康代表全体。OpenAPI 类型生成与单 Worker 按会话选模型仍待开发。
+详见 [console/backend/README.md](../console/backend/README.md)。
 
 ## 共享 API LLM Worker：按应用/会话路由（待验证）
 
-在上一阶段固定实例路由基础上，新增兼容模式，不需要数据库迁移。多个 API 级联模型可以共享同一 Native Head、ASR、Judge、llm-api、Talker 和 Code2Wav。每条会话绑定一个模型，不在正在运行的会话中切换；修改应用绑定后重新连接。Worker 仍通过同一个 Unix Socket 接收请求，每个请求从服务端白名单选定独立的 OpenAI-compatible 配置；不创建新的 GPU stage，不把 API key 或外部 URL 放入用户消息、工具上下文或 Realtime 事件。
+详见 [console/backend/README.md](../console/backend/README.md)。
 
-部署前生成随机签名密钥（例如 openssl rand -hex 32，保存在私有配置文件中，勿提交或分享）。Console 和 Native Head 使用同一个密钥，Head 不持有 Worker 的供应商密钥。下面的占位值必须替换为真正随机密钥。
+详见 [console/backend/README.md](../console/backend/README.md)。
 
-Native 私有 .env.unified：
-```dotenv
-OMNI_EXPERIMENTAL_CASCADE=1
-OMNI_LLM_API_ROUTE_SECRET=<same-random-secret>
-OMNI_LLM_API_ROUTES='{"qwen9b":{"connection_ref":"internal","base_url":"http://127.0.0.1:8099/v1","model":"qwen3.5-9b","api_key":""},"qwen4b":{"connection_ref":"internal","base_url":"http://127.0.0.1:8099/v1","model":"qwen3.5-4b","api_key":""}}'
-```
+详见 [console/backend/README.md](../console/backend/README.md)。
 
-Console 私有 .env.console：
-```dotenv
-OD_CASCADE_API_ROUTE_SECRET=<same-random-secret>
-OD_PROVIDER_CONNECTIONS='{"internal":{"base_url":"http://router.internal:8099/v1","api_key":""}}'
-OD_CASCADE_API_ROUTES='{"qwen9b":{"connection_ref":"internal","model_id":"qwen3.5-9b","upstream":"ws://api-head.internal:8090/v1/realtime","worker_route":"qwen9b"},"qwen4b":{"connection_ref":"internal","model_id":"qwen3.5-4b","upstream":"ws://api-head.internal:8090/v1/realtime","worker_route":"qwen4b"}}'
-```
+详见 [console/backend/README.md](../console/backend/README.md)。
 
-示例地址需替换为实际各容器可达的地址；Console 与 Worker 对同一供应商的地址和凭据由部署者分别配置，当前不能自动证明两边实际指向同一服务。Head 默认 loopback 监听，必须经受控私网入口或反代连接，禁止公开 Head；跨主机必须使用受信任的加密通道（wss 或私有加密网络）。双方时钟需同步。配置中最多 16 条路由。相同 Head 的多条路由必须均声明 worker_route，且不能重复别名；原有不含 worker_route 的固定实例方式保留。共享模式的 Head 和 Worker 都需要新镜像，统一升级 Console 后端、Head 和 Worker；不能混跑旧版本。修改白名单需重建/重启 Worker，修改签名密钥需同步更新 Console 和 Head。共享模式下直接 WebUI 无签名凭证，不能生成回复，请使用 Console Playground 或应用 SDK；旧固定模式直连保持原样。
+详见 [console/backend/README.md](../console/backend/README.md)。
 
-管理员启用目录模型后，用户在应用模型配置中选择；Gateway 鉴权后签发短期 HMAC 凭证（60 秒初始验证窗口，私有传输，不是一次性或通道绑定凭证），客户端不能指定内部路由字段，Head 验证并锁定路由描述，原生请求在文本、ASR/Judge 转接及工具续轮中传递同一描述。Worker 校验别名、供应商 slot 和模型 ID 一致才选择配置；缺失、不匹配或无效时失败，不回退到其他模型。签名密钥不是 API key，凭证的常见原生回显由网关过滤。现有应用版本、模型/供应商权限复核和全局并发租约仍生效。已有会话不因目录配置自动切换到新模型；更新运行环境应结束现有连接。真正的 GPU 阶段容量仍由 Native 控制。
+详见 [console/backend/README.md](../console/backend/README.md)。
 
-新增 Native API transport CPU CI（真实 Unix Socket、并行路由、取消、签名与 Console/Native 互操作、工具续轮）。完整原生 vLLM-Omni runtime、ASR/Judge/Talker 的实机转接、音频并发及工具续轮需要新镜像及实际部署验证，不能仅凭 CPU CI 标为已完成。
+详见 [console/backend/README.md](../console/backend/README.md)。
 
 ## Console 托管 API LLM 模型（待验证）
 
@@ -126,3 +116,47 @@ OMNI_LLM_API_RESOLVE_TOKEN=<separate-resolver-token>
 托管供应商固定为 siliconflow/deepseek/xinference/vllm/qwen/minimax，按稳定预置身份选择适配器。云服务只接受官方 HTTPS API 根和非空密钥；自托管地址由管理员配置。API Key 使用 RSA-OAEP + AES-GCM 加密存入 PostgreSQL，私钥存于独立 providerkeys Volume（/srv/console/keys），必须与数据库分别安全备份并配套恢复，勿执行删除该 Volume 的 down -v。密钥轮换不需要重启 Worker；留空保留原密钥，显式清除会使云供应商不可绑定。旧 OD_PROVIDER_CONNECTIONS 仅用于已部署静态路由；已有预置记录重新保存后切换为托管配置，须先配置托管 Head。ASR 模型不参与 LLM 路由。
 
 版本身份使用服务端 HMAC 绑定身份域、供应商/模型版本及实际配置。签名描述不含供应商密钥。Worker 每次重新解析，不缓存凭据；停用、删除、变更或解析失败时拒绝，不回退到其他模型。已发生的上游副作用无法撤销；Gateway 原有持续鉴权会关闭失效会话。解析增加一次私网 HTTP 往返（3 秒上限），真实云 API / GPU 联调、连接池及延迟优化待验证。数据库迁移 0030 保留已有主键并增加固定预置身份和密文字段，公开管理接口仅返回 has_api_key 而非凭据。
+
+## API Worker 运行约束
+
+### Native API 传输边界与取消回归（待验证）
+
+OpenAI-compatible 与 MiniMax SSE 共用解码后 8 MiB 总流量、1 MiB 单行及事件限制，不按固定大小累积 token delta；默认禁用环境代理，非法协议统一返回脱敏错误。ASR Worker 将非法 PCM 输入与上游故障区分，保持独立取消和资源清理。新增 CPU 测试覆盖畸形及超限 SSE、首段即时输出、LLM/ASR 取消清理。需要构建新版 Native 镜像并升级相关服务；真实供应商、GPU 与语音首包验收仍待验证。
+
+### Native API ASR 过期轮次取消（待验证）
+
+远程整段 ASR 提交后，Head 在识别等待期间每 50ms 检查可见的会话关闭、epoch 及固定路由变化；过期轮次取消子任务并等待清理，不提交迟到转录，不触发后续 Judge/LLM/TTS。正常完成不等待轮询周期，实际识别失败及外部任务取消沿用原语义。已经完成但随后过期的识别仍属于成功识别观测，不代表生成回复。取消 UDS 请求后 Worker 原有断开监测负责取消供应商请求；不能保证供应商已停止计费或远程运算。该机制只能感知已由 Native Runtime 更新的状态，不替代上游事件调度或语义打断。新增 CPU 回归测试，真实 Head 调度、GPU 及供应商取消验收待完成。需重建 Native 镜像，无 UI 或数据库迁移。
+
+### Native API LLM 请求生命周期与 Worker 准入（待验证）
+
+API Stage 收到终态即关闭生成器，未收到终态的 EOF 转为明确错误，避免请求 ID 悬挂。CPU LLM Worker 最多同时接收 4 个请求（含读取请求体、解析路由与流式生成），请求体上限 8 MiB、读取限时 5 秒；超限返回 413，容量不足返回 503，非法输入返回 400，不自动重试或回退。响应完成或断开后释放准入名额，保留 /health 传输就绪语义。新增 CPU/UDS 回归测试，实际 GPU、并发及供应商验收待完成。无 UI 或数据库迁移，需重建 Native 镜像。
+
+### API Worker 独立并发配置（待验证）
+
+`OMNI_ASR_API_MAX_CONCURRENT` 与 `OMNI_LLM_API_MAX_CONCURRENT` 分别控制 CPU ASR、LLM Worker 的请求准入，默认均为 4，允许整数 1–128。参数由服务端启动配置提供，不允许客户端覆盖；无效值拒绝启动。修改后需要重建对应 Worker 容器以读取新环境变量，不必重启 GPU 模型 Stage。实际可支持的端到端并发还受 Head、Judge、TTS、上游限流与 Console 配额约束。新增 CPU 配置验证测试，实际部署和容量压测待验证。
+
+### API Worker 容量诊断（待验证）
+
+ASR 与 LLM Worker 在私有 Unix Socket 提供 `/status`，输出进程内准入上限、在途数、剩余名额、累计接收、容量拒绝、释放次数及饱和标志；不返回音频、提示词、转录、路由或凭据。`/health` 保持独立存活检查，即使满载也不将健康容器判为故障。容器内可执行 `python -m omniduplex_native.api_asr_worker --status` 或 `python -m omniduplex_native.api_worker --status`。计数随 Worker 重启清零，accepted 包含后续校验失败的已准入请求，released 不代表推理成功。新增 CPU 测试覆盖满载、恢复及隐私边界，实际部署和压测待验证。无 UI 或数据库迁移，需重建 Native 镜像。
+
+### API Worker 错误分类（待验证）
+
+Head 侧区分私有 Worker 的容量耗尽（503）、请求过大（413）、非法输入（400）、远程 ASR 失败（502）和 Worker 超时；ASR Worker 外层执行期限超时返回 504，连接及读取超时单独分类。保留固定脱敏错误文本，不读取上游错误响应正文，不自动重试或回退。新增 CPU 测试覆盖状态码和 socket 超时。当前分类只保证 Native 内部错误边界，不新增 Console UI、数据库字段或公开协议错误码；实际部署与 CI 待验证。需重建 Native 镜像。
+
+### API Worker 独立 OTEL 指标及部署诊断（待验证）
+
+启用 `OMNI_OTEL_ENABLED=1` 时，ASR 与 LLM CPU Worker 使用独立 OTLP HTTP/protobuf metrics provider，每 15 秒导出进程准入指标 `omniduplex.api_worker.{limit,active,available,accepted,rejected,released}`；服务名分别为 `omniduplex-asr-api`、`omniduplex-llm-api`，标签仅包含固定 stage。默认关闭；Exporter 初始化故障不阻断推理，退出时尝试有界关闭。指标不包含请求内容、凭据或用户标识，计数重启清零；不等同于端到端推理成功率。通过 `sh scripts/stages.sh cascade_judge_api api-status` 查询 LLM 及已启用的 ASR Worker，也可指定 `llm-api` 或 `asr-api`。查询不重启容器；失败返回非零。CPU 回归包含真实 SDK 内存采集、禁用/启用/异常生命周期、容量同步快照；实际 OTLP Collector 联调及 GPU 部署待验证。无 UI、数据库迁移，需重建 Native 镜像。
+
+### API Worker 请求结果与延迟指标（待验证）
+
+独立于容量准入统计，已准入的请求在结束时记录一次 `omniduplex.api_worker.requests`（Counter）和 `omniduplex.api_worker.request_duration`（Histogram，ms），LLM 有可见文本时额外记录 `omniduplex.api_worker.first_text`（Histogram，ms）。固定标签为 stage、outcome；结果分类 success、empty、failed、cancelled、timeout、invalid、too_large。容量拒绝继续使用 rejected 指标，不计入已准入请求分母。耗时从 Worker 准入开始，包含请求体、路由解析及上游调用，LLM 总耗时还包含本地流式响应释放；first_text 是首个可见文本 delta，并非模型首 token、Head TTFT 或 TTFA。工具调用正常终态属于 success，即使无可见文本；ASR 空转录独立分类。上游与路由解析超时使用专门异常类型，保留脱敏错误。默认沿用 OMNI_OTEL_ENABLED，不新增 UI、数据库迁移或公开协议字段。跨进程 Trace、供应商 HTTP 限流细分、真实 Collector 和并发压测仍待验证或开发。
+
+### API Worker 分阶段延迟与上游故障分类（待验证）
+
+在请求结果指标中补充固定 outcome：rate_limited（上游 HTTP 429）、network_error（HTTP 连接或读写网络故障）、protocol_error（畸形响应、协议错误或不完整生成）。OpenAI-compatible、MiniMax、ASR 共享分类口径；路由解析错误仍沿用原有分类。ASR 上游错误继续通过内部 502 传递，不把供应商响应正文暴露给 Head；不自动重试或回退。
+
+新增 Histogram `omniduplex.api_worker.phase_duration`（ms），固定标签 stage、outcome、phase。ASR 采集 request_parse、audio_encode、route_resolve、provider_total；LLM 采集 request_parse、route_resolve、provider_total，并在确有可见文本时补充 provider_first_text 与 provider_after_first_text。失败和取消时记录已进入阶段的实际持续时间；未进入阶段不产生样本。provider_total 包含本地流迭代与响应背压，不等于供应商 GPU 执行耗时，两个 first_text 指标也分别以 Worker 准入和 Provider 调用为起点。分阶段和总耗时属于不同统计口径，不直接将所有 Histogram 相加。新增确定性时钟、真实 SDK 内存采集、HTTP 模拟及 Worker 回归覆盖。CI 和真实 Collector/GPU 环境待验证，无 UI 或数据库迁移。
+
+### Native API Head / Worker RPC 跨进程 Trace（待验证）
+
+沿用 `OMNI_OTEL_ENABLED=1`、`OMNI_OTEL_SAMPLE_RATIO` 和 OTLP HTTP/protobuf 配置。Head 复用既有 tracer，在 ASR / LLM 私有 RPC 建立 CLIENT Span `omniduplex.api_rpc.asr` / `omniduplex.api_rpc.llm`，仅通过 Unix Socket HTTP header 传递合法的 W3C v00 traceparent。Worker 独立批量导出 SERVER Span `omniduplex.api_worker.asr` / `omniduplex.api_worker.llm`，服务名保持 omniduplex-asr-api、omniduplex-llm-api；合法父上下文继承采样，缺失或非法/重复 header 作为独立根 Span，不转发 baggage、tracestate 或供应商请求内容。请求结果、首可见文本及已测量阶段耗时作为固定属性，满载请求保留独立 capacity_exhausted Worker Span，不改变已准入请求指标分母。追踪初始化故障不影响推理或独立指标采集，默认关闭，队列有界。Head 的 RPC Span 与对应 Worker Span 共享 trace ID；现有 Head 请求结束时重建的 omniduplex.request Trace 仍独立，不宣称已贯通整条语音轮次、GPU Stage 或供应商内部 Trace。Head 侧仍采用现有错误传递口径，细分上游结果以 Worker Span 为准。新增真实 SDK 内存采集、ASGI 传输、取消清理及采样验证；实际 UDS/Collector/GPU 环境验收待完成。无 UI 或数据库迁移，需重建 Native 镜像。
