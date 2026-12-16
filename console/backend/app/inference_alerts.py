@@ -193,6 +193,7 @@ async def maintain_alerts(engine,cfg):
 
 class AlertStateView(BaseModel):
     model_config=ConfigDict(from_attributes=True)
+    alert_key: str
     service: str
     subject: str
     rule: str
@@ -203,6 +204,7 @@ class AlertStateView(BaseModel):
 class AlertEventView(BaseModel):
     model_config=ConfigDict(from_attributes=True)
     id: int
+    alert_key: str
     service: str
     subject: str
     rule: str
@@ -248,3 +250,4 @@ def alerts_router(cfg,database,admin):
             active=[AlertStateView.model_validate(s) for s in states],
             events=[AlertEventView.model_validate(e) for e in events])
     return api
+

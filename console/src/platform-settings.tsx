@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Dialog, Icon, Input, Notice, PageHeading, PageTabs, Select, Spin } from './ui'
 import { queries, request, type Session } from './client'
+import AlertPolicies,{useAlertPolicies} from './inference-alert-policies'
+import WebhookSettings from './inference-webhooks'
 import wave from '../.generated/wave.svg?raw'
 import './platform.css'
 
@@ -11,7 +13,8 @@ const endpoint='/api/admin/settings'
 export const settingsTabs=[
   {id:'brand',label:'系统设置',href:'/settings'},
   {id:'limits',label:'准入与并发',href:'/settings/limits'},
-  {id:'retention',label:'日志保留',href:'/settings/retention'}
+  {id:'retention',label:'日志保留',href:'/settings/retention'},
+  {id:'alerts',label:'告警通知',href:'/settings/alerts'}
 ] as const
 type SettingsTab=typeof settingsTabs[number]['id']
 export function settingsTab(route:string){
@@ -21,7 +24,7 @@ export function settingsTab(route:string){
 export default function PlatformSettingsPanel({session,route}:{session:Session;route:string}){
   const tab=settingsTab(route).id
   const key=['platform-settings',session.user.id]
-  const query=useQuery({queryKey:key,queryFn:()=>request<View>(endpoint),enabled:session.user.role==='admin'})
+  const query=useQuery({queryKey:key,queryFn:()=>request<View>(endpoint),enabled:session.user.role==='admin'&&tab!=='alerts'})
   const [saved,setSaved]=useState<SettingsTab|null>(null)
   useEffect(()=>{
     if(saved===null)return
@@ -32,12 +35,16 @@ export default function PlatformSettingsPanel({session,route}:{session:Session;r
   return <>
     <PageHeading title="系统设置"/>
     <PageTabs label="系统设置" items={settingsTabs} current={tab}/>
-    {query.isPending?<section className="panel"><Spin/></section>:query.error||!query.data?<section className="panel"><Alert type="error" message="无法读取系统设置" action={<Button onClick={()=>query.refetch()}>重试</Button>}/></section>:
+    {tab==='alerts'?<AlertSettings session={session}/>:query.isPending?<section className="panel"><Spin/></section>:query.error||!query.data?<section className="panel"><Alert type="error" message="无法读取系统设置" action={<Button onClick={()=>query.refetch()}>重试</Button>}/></section>:
       <Editor key={tab+':'+query.data.version} tab={tab} session={session} value={query.data} onSaved={()=>setSaved(tab)} clearSaved={()=>setSaved(null)} reload={()=>{setSaved(null);void query.refetch()}}/>}
     {saved===tab&&<div className="platformToast" role="status"><Icon name="Check" size={16}/>系统设置已保存</div>}
   </>
 }
 
+function AlertSettings({session}:{session:Session}){
+  const policies=useAlertPolicies(session.user.id,session.user.role==='admin')
+  return <><div className="title"><div><h2>告警通知</h2><small>统一配置告警规则和通知渠道，运行记录在告警中心查看。</small></div><Button type="link" href="/alerts">前往告警中心</Button></div><AlertPolicies session={session} policies={policies.data??[]} pending={policies.isPending} error={policies.isError}/><WebhookSettings session={session}/></>
+}
 function Editor({tab,session,value,onSaved,clearSaved,reload}:{tab:SettingsTab;session:Session;value:View;onSaved:()=>void;clearSaved:()=>void;reload:()=>void}){
   const [name,setName]=useState(value.site_name)
   const [approval,setApproval]=useState(value.auto_approve)
@@ -100,3 +107,4 @@ function Editor({tab,session,value,onSaved,clearSaved,reload}:{tab:SettingsTab;s
     <div className="platformWave" aria-hidden="true" dangerouslySetInnerHTML={{__html:wave}}/>
   </section></div>:editor
 }
+

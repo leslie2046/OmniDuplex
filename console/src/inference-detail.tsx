@@ -4,7 +4,7 @@ import {formatTime,type Session} from './client'
 import {navigate} from './router'
 import {appModes} from './app-modes'
 import type {ApiResponse} from './api-contract'
-import AlertPolicies,{type Policy} from './inference-alert-policies'
+import {type Policy} from './inference-alert-policies'
 import AlertHistory,{rules,useAlertHistory} from './inference-alert-history'
 import InferenceAlerts from './inference-alerts'
 import InferencePerformance from './inference-performance'
@@ -12,6 +12,7 @@ import GpuHistory from './gpu-history'
 import {fresh,monitorStatus,nativeSummary,RuntimeOperations,RuntimeOverview,stageSummary,type Monitor} from './inference-runtime'
 import ServiceMaintenance,{useMaintenance} from './service-maintenance'
 import RollingJobs from './rolling-jobs'
+import InstanceMaintenance from './instance-maintenance'
 
 type Inventory=ApiResponse<'/api/admin/inference/services'>
 type Service=Inventory['services'][number]
@@ -33,14 +34,13 @@ function Metrics({service,monitor}:{service:Service;monitor?:Monitor}){
   return <section className="panel inferenceMetrics" aria-label="服务核心指标">{data.map(([name,value,note])=><div key={name}><small>{name}</small><strong>{value}</strong><small>{note}</small></div>)}</section>
 }
 
-export default function InferenceDetail({service,session,monitors,detailTab,policies,policiesPending,policiesError,runtimePending,runtimeError,sampledAt,refresh,refreshing}:{service:Service;session:Session;monitors:Monitor[];detailTab?:string;policies:Policy[];policiesPending:boolean;policiesError:boolean;runtimePending:boolean;runtimeError:boolean;sampledAt:string;refresh:()=>void;refreshing:boolean}){
+export default function InferenceDetail({service,session,monitors,detailTab,policies,runtimePending,runtimeError,sampledAt,refresh,refreshing}:{service:Service;session:Session;monitors:Monitor[];detailTab?:string;policies:Policy[];runtimePending:boolean;runtimeError:boolean;sampledAt:string;refresh:()=>void;refreshing:boolean}){
   const tab:Tab=detailTab==='performance'||detailTab==='alerts'||detailTab==='operations'?detailTab:'overview'
   const [chosen,setChosen]=useState<string|undefined>(undefined)
   const [showDeployment,setShowDeployment]=useState(false)
   const [showModels,setShowModels]=useState(false)
-  const [showRules,setShowRules]=useState(false)
   const [copied,setCopied]=useState(false)
-  const history=useAlertHistory()
+  const history=useAlertHistory(session.user.id)
   const maintenance=useMaintenance(session)
   const maintenanceRow=maintenance.isError?undefined:maintenance.data?.find(m=>m.service===service.id)
   const monitor=monitors.find(m=>m.id===chosen)??monitors[0]
@@ -87,14 +87,12 @@ export default function InferenceDetail({service,session,monitors,detailTab,poli
     </div>}
     {tab==='alerts'&&<>
       <div className="title"><div className="tools"><b>告警中心</b>{engine&&<span className={'state '+(engine.status==='running'?'active':'pending')}>{engine.status==='running'?'后台检测正常':'后台检测状态未知'}</span>}</div>
-        <div className="tools"><Button onClick={()=>setShowRules(true)}>告警规则</Button><Button loading={history.isFetching} onClick={()=>history.refetch()}>刷新</Button></div></div>
-      <AlertHistory service={service.id}/>
+        <div className="tools"><Button href="/settings/alerts">告警规则</Button><Button loading={history.isFetching} onClick={()=>history.refetch()}>刷新</Button></div></div>
+      <AlertHistory service={service.id} userId={session.user.id}/>
       <InferenceAlerts services={[service]} monitors={monitors} sampledAt={sampledAt} runtimeError={runtimeError} runtimePending={runtimePending} policies={policies}/>
-      <Dialog open={showRules} title="告警规则" footer={<Button onClick={()=>setShowRules(false)}>关闭</Button>} onCancel={()=>setShowRules(false)}>
-        <AlertPolicies embedded session={session} policies={policies} pending={policiesPending} error={policiesError} service={service.id}/>
-      </Dialog>
+
     </>}
-    {tab==='operations'&&<><ServiceMaintenance key={service.id} session={session} service={service.id}/>
+    {tab==='operations'&&<><div className="inferenceMaintenanceGrid"><ServiceMaintenance key={service.id} session={session} service={service.id}/><section className="panel">{monitor?<InstanceMaintenance key={monitor.id} monitorId={monitor.id} session={session}/>:<><h2>实例维护</h2><Notice>尚未配置运维实例。</Notice></>}</section></div>
       <RuntimeOperations key={monitor?.id??profile} monitor={monitor} session={session}/>
       <RollingJobs key={'rolling-'+service.id} session={session} service={service.id}/></>}
     <Drawer open={showDeployment} title="部署信息" onClose={()=>setShowDeployment(false)}><div className="appForm">
@@ -108,3 +106,4 @@ export default function InferenceDetail({service,session,monitors,detailTab,poli
     </div></Dialog>
   </div>
 }
+

@@ -28,6 +28,9 @@ def test_alert_transitions(setup):
         assert step(0,True)==[]
         assert step(1,True,0)==[]
         assert step(2,True)==["firing"]
+        active=admin.get("/api/admin/inference/alerts").json()
+        assert len(active["active"])==1
+        assert active["active"][0]["alert_key"]==active["events"][0]["alert_key"]
         assert step(3,True)==["firing"]
         assert step(4,False)==["firing"]
         assert step(5,None)==["firing"]
@@ -44,6 +47,7 @@ def test_alert_transitions(setup):
         assert response.is_success,response.text
         assert response.json()["active"]==[]
         assert [e["transition"] for e in response.json()["events"]]==["resolved","firing"]
+        assert response.json()["events"][0]["alert_key"]==response.json()["events"][1]["alert_key"]
         assert "foreign" not in response.text
     finally:
         engine.dispose()
@@ -83,3 +87,4 @@ def test_engine_heartbeat_commits_only_on_success(setup,monkeypatch):
         assert admin.get(path).json()["engine"]["status"]=="unknown"
     finally:
         engine.dispose()
+
