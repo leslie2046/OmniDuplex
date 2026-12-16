@@ -1,4 +1,4 @@
-"""Loopback-only identity fixture for the browser smoke test. Never deploy this app."""
+"""Loopback-only identity and model catalog fixtures. Never deploy this app."""
 import base64
 import hashlib
 import secrets
@@ -61,3 +61,17 @@ def verify(challenge, fields):
 
 def tokens(id_token):
     return dict(access_token="test-only", token_type="Bearer", id_token=id_token)
+
+
+@app.get("/v1/models")
+def model_catalog(request: Request):
+    # Real HTTP metadata, not an external vendor account or a patched Console.
+    if request.headers.get("authorization") != "Bearer fixture-browser-provider-key":
+        raise HTTPException(401)
+    return {"data": [
+        {"id": "fixture-language", "model_type": "LLM", "model_ability": ["chat"]},
+        {"id": "fixture-recognition", "model_type": "audio", "model_ability": ["audio2text"]},
+        {"id": "fixture-synthesis", "model_type": "audio", "model_ability": ["text2audio"]},
+        {"id": "fixture-embedding", "model_type": "embedding"},
+        {"id": "fixture-unknown"},
+    ]}
