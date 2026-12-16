@@ -45,7 +45,7 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 | --- | --- | --- | --- |
 | 0 | 原生全级联架构 | 开发中 | 普通/带 Judge 的 Cascade；9B 单容器及 Headless 分容器已运行，故障恢复待验证。 |
 | 1 | 标准 Realtime 协议 | 待验证 | 原生 WebSocket 会话、音频、对话、响应及工具事件基础接入。 |
-| 2 | Streaming TTS | 已完成 | 增量分句、PartialStageForward、Talker 队列更新；默认开启，实际部署已确认可用。 |
+| 2 | Streaming TTS | 待验证 | 单轮 Talker 增量输入，待 GPU 验证跨句语气、首音延迟和打断。 |
 | 4 | 打断与回复策略 | 待验证 | 原生 Response Judge、有限历史上下文、Overlap 和取消基础实现。 |
 | 5 | 原生 Smart Turn | 待验证 | 原生 Semantic VAD 灵敏度、语音打断与 listen_only 播放期间聆听；通过最小兼容补丁解耦自动轮次检测与打断，GPU 验收待完成。 |
 | 6 | TTS 音色与提示词 | 待验证 | WebUI 和会话字段支持 CustomVoice 发音人、语言、风格指令，重新连接后应用，真实模型验收待完成。 |
@@ -486,15 +486,13 @@ nvidia-smi
 
 ### 5. 增量 TTS（默认开启）
 
-使用更新后的镜像，在 .env.unified 设置 OMNI_INCREMENTAL_TTS=1，重新启动：
+本地级联、API 级联和 AURA 共用 `OMNI_INCREMENTAL_TTS`。在 `.env.unified` 设置，更新后端镜像并重建所选流水线容器后生效。
 
-```sh
-sh scripts/unified.sh stop
-sh scripts/unified.sh start cascade_judge_9b
-sh scripts/unified.sh logs
-```
+- `1`（默认）让 Qwen3-TTS CustomVoice 在收到可朗读文本时启动一次 Talker，后续追加文本，标点不重置提示词。最后一次追加携带结束标记。
+- `0` 等完整回复后一次合成。两种模式都可流式返回音频。
 
-默认开启；设置为 0 后重启即可回退整段文本合成。Qwen3 JSON / Qwen3.5 XML 工具轮次可播报工具标记之前的自然语言，工具结果续答继续增量合成；其他解析器仍回退整段合成。复用上游 Qwen3-TTS 历史命名的终止标记，不引入 JoyAI/AURA Plugin。Streaming TTS 已经实际部署确认可用。
+仅收到最终文本、未知工具解析器或不支持增量的音色任务使用整段合成。工具参数不朗读。原生增量输入要求 Talker 使用单卡、关闭前缀缓存和投机解码。验收时用多句长回答核对首音、末句和打断后下一轮，确认每轮只提交一次 Talker 提示词。
+
 
 ### 工具解析器配置
 

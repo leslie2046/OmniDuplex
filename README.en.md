@@ -43,7 +43,7 @@ Commits, merged PRs, successful builds and unit tests alone do not establish com
 | --- | --- | --- | --- |
 | 0 | Native full-cascade architecture | In development | Native Cascade with Response Judge runs in unified and headless deployments; recovery and warm reconnect remain incomplete. |
 | 1 | Standard Realtime protocol | Pending validation | Native WebSocket session, audio, response and tool events; independent-client acceptance pending. |
-| 2 | Streaming TTS | Completed | Default-on incremental sentence forwarding and Talker queue updates; verified in actual deployment. |
+| 2 | Streaming TTS | Pending validation | One Talker input stream per reply. GPU checks for prosody, latency and interruptions are pending. |
 | 3 | Streaming ASR | Frozen | Standalone incremental ASR tested; production Cascade integration frozen. |
 | 4 | Interruption and response policy | Pending validation | Native Judge, overlap and cancellation implemented; behavioral acceptance pending. |
 | 5 | Native Smart Turn | Pending validation | Semantic VAD and listen_only compatibility patch implemented; GPU acceptance pending. |
@@ -294,19 +294,17 @@ nvidia-smi
 
 ### 5. Incremental TTS (enabled by default)
 
-Set `OMNI_INCREMENTAL_TTS=1` in `.env.unified` using the updated backend image, then restart the selected profile:
+Local cascade, API cascade and AURA share `OMNI_INCREMENTAL_TTS` in `.env.unified`. Update the backend image and recreate the selected pipeline containers.
 
-```sh
-sh scripts/unified.sh stop
-sh scripts/unified.sh start cascade_judge_9b
-sh scripts/unified.sh logs
-```
+- `1` (default) starts one Qwen3-TTS CustomVoice Talker prompt on speakable text, appends text across punctuation and closes input on the last update.
+- `0` submits the complete reply once. Both modes can stream audio.
 
-Set the flag back to `0` and restart to return to whole-text synthesis. The default is on. Qwen3 JSON and Qwen3.5 XML tool turns may stream natural-language prefixes before the tool envelope, and tool-result continuations use the same sentence queue. Unknown parser formats retain whole-text synthesis. The pinned Qwen3-TTS codec uses an upstream historically named terminal flag; no JoyAI or AURA plugin is imported. Incremental TTS has been verified in the current deployment; retain GPU regression tests for changes and new profiles.
+Final-only responses, unknown tool parsers and unsupported voice tasks use whole-text synthesis. Tool arguments are excluded. Native incremental input requires single-GPU Talker with prefix caching and speculation disabled. Verify first audio, the last words, interruption recovery and one Talker prompt per reply on GPU.
+
 
 ### Tool parser configuration
 
-The official parser is selected for Qwen3 JSON and Qwen3.5 XML. Set OMNI_TOOL_PARSER in .env.unified to an upstream registered name for an explicit override. Other model families require a compatible parser configuration. Completed calls are parsed at LLM completion; incremental tool arguments remain pending; sentence TTS is enabled for supported Qwen tool formats.
+The official parser is selected for Qwen3 JSON and Qwen3.5 XML. Set OMNI_TOOL_PARSER in .env.unified to an upstream registered name for an explicit override. Other model families require a compatible parser configuration. Completed calls are parsed at LLM completion; incremental tool arguments remain pending; incremental TTS is enabled for supported Qwen tool formats.
 
 ### 6. Update and roll back
 
