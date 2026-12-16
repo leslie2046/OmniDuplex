@@ -72,6 +72,14 @@ export default function StageOperations({monitor,session}:{monitor:Monitor;sessi
   const instances=useInstanceMaintenance(session)
   const serviceDrained=!maintenance.isError&&maintenance.data?.find(r=>r.service===monitor.service)?.state==='gateway_drained'
   const instanceDrained=!instances.isError&&instances.data?.find(r=>r.monitor_id===monitor.id)?.state==='gateway_drained'
+  const serviceState=maintenance.isError?undefined:maintenance.data?.find(r=>r.service===monitor.service)
+  const instanceState=instances.isError?undefined:instances.data?.find(r=>r.monitor_id===monitor.id)
+  const drainReason=(serviceOnly:boolean)=>{
+    if(serviceState?.state==='draining')return '会话排空中 · 剩余 '+serviceState.active_sessions+' 路'
+    if(!serviceOnly&&instanceState?.state==='draining')return '实例排空中 · 剩余 '+instanceState.active_sessions+' 路（未归属 '+instanceState.unknown_sessions+'）'
+    if(!serviceState||(!serviceOnly&&instances.isError))return '维护状态未知'
+    return serviceOnly?'未进入整服务维护':'未进入维护'
+  }
   const drained=serviceDrained||instanceDrained
   const blocked=!drained||history.isPending||history.isError||rows.some(op=>follow(op)||op.state==='restart_returned')
   const snap=monitor.snapshot
@@ -104,14 +112,15 @@ export default function StageOperations({monitor,session}:{monitor:Monitor;sessi
     }
   }
   return <section aria-label="Stage 远程运维">
-    <h3>Stage 远程运维</h3>
+    <h2>Stage 远程运维</h2>
     <Notice>实验功能，仅供已断开会话的受控测试。重启可能中断会话；Head 和 LLM API 不支持此操作。API ASR Worker 要求整服务维护排空，重启后验证 Head 到 Worker 的 socket 通信。可路由不代表实际推理成功。路由池在线滚动重启需保留健康的其他实例；重启后需通过实际生成探测再恢复。</Notice>
     {history.isPending?<Spin/>:history.isError?<Alert type="error" message="无法读取运维记录" action={<Button onClick={()=>history.refetch()}>重试</Button>}/>:<>
-      {!drained&&<Notice>请先进入服务或实例维护并等待相关有效网关会话归零。</Notice>}
+      <Notice>{drained?'网关已排空。请确认不存在直连或 Native 在途请求，再提交维护操作。':drainReason(false)+'。暂停新连接后，已有网关会话自然结束，不强制断开。'}</Notice>
       <div className="inferenceOperationRows" aria-label="Stage 独立运维">
+        <div className="inferenceOperationRow inferenceOperationHeader"><b>Stage</b><b>操作条件</b><b>操作</b></div>
         {inventory.map(stage=>{
           const target=candidates.find(t=>t.service===stage.service)
-          const reason=!supported(stage.service)?'不支持远程重启':!fresh?'运行状态未知':!target?'目标副本不符合条件':!drained||target.service==='asr-api'&&!serviceDrained?'等待维护排空':blocked?'存在未结束的任务':'可提交维护操作'
+          const reason=!supported(stage.service)?'不支持远程重启':!fresh?'运行状态未知':!target?'目标副本不符合条件':!drained||target.service==='asr-api'&&!serviceDrained?drainReason(target.service==='asr-api'):blocked?'存在未结束的任务':'网关已排空 · 可提交维护操作'
           return <div className="title inferenceOperationRow" key={stage.service}>
             <b>{stage.service==='judge'?'Response Judge':stage.service==='llm-api'?'LLM API':stage.service==='asr-api'?'API ASR Worker':stage.service}</b>
             <small>{reason}</small>
@@ -131,3 +140,4 @@ export default function StageOperations({monitor,session}:{monitor:Monitor;sessi
     </Dialog>
   </section>
 }
+

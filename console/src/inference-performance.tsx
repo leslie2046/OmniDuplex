@@ -10,22 +10,26 @@ type Bucket=History['buckets'][number]
 type Series={label:string;value:(b:Bucket)=>number|null}
 function Trend({data,title,unit,series,ceiling=0}:{data:History;title:string;unit:string;series:Series[];ceiling?:number}){
   const start=Date.parse(data.start),end=Date.parse(data.end),step=data.step_minutes*60000
-  const x=(b:Bucket)=>Math.max(0,Math.min(360,((Math.max(start,Date.parse(b.start))+Math.min(end,Date.parse(b.start)+step))/2-start)/(end-start)*360))
+  const x=(b:Bucket)=>48+Math.max(0,Math.min(360,((Math.max(start,Date.parse(b.start))+Math.min(end,Date.parse(b.start)+step))/2-start)/(end-start)*360))
   const values=series.flatMap(s=>data.buckets.map(s.value)).filter((v):v is number=>v!==null)
   const max=Math.max(1,ceiling,...values)
-  const y=(v:number)=>12+96*(1-v/max)
+  const y=(v:number)=>14+112*(1-v/max)
   const time=new Intl.DateTimeFormat(undefined,{...(end-start>86400000?{month:'2-digit',day:'2-digit'} as const:{}),hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
   return <figure className="perfWaterfall gpuTrend"><figcaption>{title} · {unit}</figcaption>
-    {values.length===0?<Empty description="该指标暂无有效样本"/>:<svg viewBox="0 0 360 132" role="img" aria-label={title+'趋势'}>
-      {[0,1,2,3,4].map(i=><g key={i}><path d={'M0 '+(12+i*24)+' H360'} className="perfGridLine"/><text x="0" y={10+i*24}>{Math.round(max*(1-i/4))}</text></g>)}
-      {series.map((s,i)=><g key={s.label} strokeDasharray={i?'4 3':undefined}>
+    {values.length>0&&<div className="chartLatest">{series.map((s,i)=>{
+      const latest=[...data.buckets].reverse().find(b=>s.value(b)!==null)
+      return <div key={s.label} className={i?'chartP95':''}><small>{s.label} · 最近有效桶</small><strong>{latest?s.value(latest)?.toLocaleString('en-US',{maximumFractionDigits:1}):'—'} <small>{unit}</small></strong>{latest&&<small>{formatTime(latest.start)}</small>}</div>
+    })}</div>}
+    {values.length===0?<div className="chartEmpty">该指标暂无有效样本</div>:<svg viewBox="0 0 430 154" role="img" aria-label={title+'趋势'}>
+      {[0,1,2,3,4].map(i=><g key={i}><path d={'M48 '+(14+i*28)+' H408'} className="perfGridLine"/><text x="40" y={18+i*28} textAnchor="end">{(max*(1-i/4)).toLocaleString('en-US',{notation:'compact',maximumFractionDigits:1})}</text></g>)}
+      {series.map((s,i)=><g key={s.label} className={i?'gpuSecondary':undefined} strokeDasharray={i?'4 3':undefined}>
         {data.buckets.map((b,j)=>{const v=s.value(b),prev=j?s.value(data.buckets[j-1]):null
           if(v===null)return null
           return <g key={b.start}>{prev!==null&&<path className="gpuLine" d={'M'+x(data.buckets[j-1])+' '+y(prev)+' L'+x(b)+' '+y(v)}/>}
             <circle className="gpuPoint" cx={x(b)} cy={y(v)} r="2"><title>{formatTime(b.start)} · {s.label}: {v.toFixed(1)} {unit}</title></circle></g>
         })}
       </g>)}
-      {[0,.5,1].map(f=><text key={f} x={f*360} y="125" textAnchor={f===0?'start':f===1?'end':'middle'}>{time.format(new Date(start+(end-start)*f))}</text>)}
+      {[0,.5,1].map(f=><text key={f} x={48+f*360} y="148" textAnchor={f===0?'start':f===1?'end':'middle'}>{time.format(new Date(start+(end-start)*f))}</text>)}
     </svg>}
     <small>{series.map((s,i)=>s.label+(series.length>1?(i?'（虚线）':'（实线）'):'')).join(' · ')}</small>
   </figure>
@@ -51,3 +55,4 @@ export default function InferencePerformance({service}:{service:string}){
     </>}
   </section>
 }
+

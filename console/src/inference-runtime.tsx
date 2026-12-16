@@ -3,7 +3,6 @@ import {Alert,Button,Drawer,Empty,Icon,Notice,Popover,Spin,Table,Tag} from './ui
 import {formatTime,type Session} from './client'
 import StageOperations,{useStageTargets} from './stage-operations'
 import {StageLogButton,useStageLogTargets} from './stage-logs'
-import InstanceMaintenance from './instance-maintenance'
 import type {ApiResponse} from './api-contract'
 
 export type RuntimeInventory=ApiResponse<'/api/admin/inference/runtime'>
@@ -22,7 +21,7 @@ const profiles:Record<string,string[]>={cascade_judge_9b:['asr','judge','llm','t
 const stateBadge=(r:Replica|undefined)=>r?<span className={'state '+(r.state==='running'?'active':r.state==='exited'||r.state==='dead'?'pending':'')}>{states[r.state]}</span>:<span className="state pending">未发现容器</span>
 const val=(n:number|null|undefined,unit:string)=>n==null?'—':n.toLocaleString('en-US',{maximumFractionDigits:1})+unit
 const gib=(n:number|null|undefined)=>n==null?'—':(n/1024).toFixed(2)+' GiB'
-const healthLabel=(r?:Replica)=>r?.health?health[r.health]:'无健康检查'
+const healthLabel=(r?:Replica)=>r?.health?health[r.health]:'未配置 Docker 探针'
 const within=(stamp:number,age:number,now=Date.now())=>Number.isFinite(stamp)&&now-stamp>=-10000&&now-stamp<=age
 
 export function fresh(m:Monitor|undefined){
@@ -59,9 +58,9 @@ export function stageLabel(name:string,profile:string){
   return name==='llm'&&profile==='aura'?'AURA':stageNames[name]||name
 }
 function readyLabel(r?:NativeStage){
-  return r?<span className={r.routable>0?'active':'pending'}>{r.routable}/{r.attached}{r.mode==='local'&&<small> 本地</small>}</span>:'—'
+  return r?<span className={r.routable>0?'active':'pending'}>{r.routable}/{r.attached}</span>:'—'
 }
-type StageRow={service:string;replicas:Replica[];ready?:NativeStage;memory:MemoryRow[]}
+type StageRow={service:string;replicas:Replica[];ready?:NativeStage;nativeExpected:boolean;warming:boolean;memory:MemoryRow[]}
 function rowsFor(m:Monitor):StageRow[]{
   const snap=fresh(m)
   if(!snap||snap.docker_status!=='ok')return []
@@ -69,6 +68,7 @@ function rowsFor(m:Monitor):StageRow[]{
   const memory=memorySnapshot(m)
   const stages=[...snap.stages,...(snap.api_asr_worker?.length?[{service:'asr-api',replicas:snap.api_asr_worker}]:[])]
   return stages.map(s=>({service:s.service,replicas:s.replicas,
+    nativeExpected:profiles[m.profile]?.includes(s.service)??false,warming:!!native?.warmup_pending,
     ready:!native?.warmup_pending?native?.stages.find(n=>profiles[m.profile]?.[n.stage_id]===s.service):undefined,
     memory:memory?.stages.filter(x=>x.service===s.service)??[]}))
 }
@@ -86,9 +86,16 @@ function healthSummary(row:StageRow){
   const values=row.replicas.map(r=>r.health)
   if(values.includes('unhealthy'))return <span className="state pending">不健康</span>
   if(values.includes('starting'))return '初始化中'
+  if(row.replicas.some(r=>r.state!=='running'))return <span className="state pending">容器未就绪</span>
+  if(row.ready){
+    if(row.ready.routable===0)return <span className="state pending">无可路由副本</span>
+    if(row.ready.routable<Math.max(row.ready.attached,row.replicas.length))return <span className="state pending">部分可路由</span>
+    return <span className="state active">Native 就绪</span>
+  }
+  if(row.nativeExpected)return row.warming?'启动预热中':'Native 状态未知'
   if(values.every(v=>v==='healthy'))return <span className="state active">健康</span>
-  if(values.every(v=>!v))return '无健康检查'
-  return '部分无健康检查'
+  if(values.every(v=>!v))return '未配置 Docker 探针'
+  return '部分未配置探针'
 }
 function StagePanel({monitor,profile,session,deployment,refresh}:{monitor?:Monitor;profile:string;session:Session;deployment:()=>void;refresh:()=>void}){
   const logs=useStageLogTargets(session)
@@ -120,17 +127,17 @@ function StagePanel({monitor,profile,session,deployment,refresh}:{monitor?:Monit
         {title:'Docker',render:(_,r)=>dockerLabel(r)},
         {title:'可路由',render:(_,r)=>readyLabel(r.ready)},
         {title:'显存',align:'right',render:(_,r)=>memoryLabel(r.memory)},
-        {title:'健康检查',render:(_,r)=>healthSummary(r)},
+        {title:'健康状态',render:(_,r)=>healthSummary(r)},
         {title:'操作',align:'right',render:(_,r)=>actions(r)}
       ]}/></div>
-      <div className="inferenceStageNarrow">{rows.map(r=><article key={r.service}><div className="title"><b>{stageLabel(r.service,profile)}</b>{dockerLabel(r)}</div><div className="title"><small>可路由 {readyLabel(r.ready)} · 显存 {memoryLabel(r.memory)}</small>{actions(r)}</div></article>)}</div>
+      <div className="inferenceStageNarrow">{rows.map(r=><article key={r.service}><div className="title"><b>{stageLabel(r.service,profile)}</b>{dockerLabel(r)}</div><div className="title"><small>可路由 {readyLabel(r.ready)} · 显存 {memoryLabel(r.memory)} · {healthSummary(r)}</small>{actions(r)}</div></article>)}</div>
     </>}
     <small className="inferenceNote">Docker、引擎路由与显存为独立观测；{profile==='cascade_judge_api'?'LLM API 的路由状态仅代表本地适配器。':'架构参考不代表实际模型加载。'} <Popover content={<div className="inferenceHelp">可路由不保证推理成功或有剩余容量。未配置健康检查不代表故障；缺测不推断为零。API ASR Worker 为独立 CPU 服务，不计入 Native Stage。显存为稳定容器 PID 关联的计算进程采样。</div>}><Button size="small" type="text" icon={<Icon name="Info" size={16}/>} aria-label="运行状态口径"/></Popover></small>
     <Drawer open={detail!==null} title={detail?stageLabel(detail,profile)+' · Stage 详情':''} returnFocus={trigger} onClose={()=>setDetail(null)}>
       {!selected?<Notice>当前采样已不可用，不能推断该 Stage 状态。</Notice>:<div className="appForm">
-        <dl><dt>阶段</dt><dd>{stageLabel(selected.service,profile)}</dd><dt>Docker</dt><dd>{dockerLabel(selected)}</dd><dt>Native 可路由</dt><dd>{readyLabel(selected.ready)}</dd><dt>进程显存</dt><dd>{memoryLabel(selected.memory)}</dd></dl>
-        {selected.ready&&<small>已附着 {selected.ready.attached} · 可路由 {selected.ready.routable} · {selected.ready.mode==='local'?'本地适配器':'远端注册'}</small>}
-        <h3>容器副本</h3>{!selected.replicas.length?<Empty description="未发现容器"/>:selected.replicas.map(replica=><article key={replica.id} className="inferenceReplica"><div className="title"><code>{replica.id}</code>{stateBadge(replica)}</div><dl><dt>健康检查</dt><dd>{healthLabel(replica)}</dd><dt>重启次数</dt><dd>{replica.restarts}</dd><dt>启动时间</dt><dd>{formatTime(replica.started_at)}</dd></dl>{log(selected,replica)}</article>)}
+        <dl><dt>阶段</dt><dd>{stageLabel(selected.service,profile)}</dd><dt>Docker</dt><dd>{dockerLabel(selected)}</dd><dt>Native 可路由</dt><dd>{readyLabel(selected.ready)}</dd><dt>健康状态</dt><dd>{healthSummary(selected)}</dd><dt>健康来源</dt><dd>{selected.ready?'Native readiness（阶段级）':selected.nativeExpected?'Native readiness 未就绪或缺测':'Docker 探针'}</dd><dt>进程显存</dt><dd>{memoryLabel(selected.memory)}</dd></dl>
+        {selected.ready&&<small>已附着 {selected.ready.attached} · 可路由 {selected.ready.routable} · {selected.ready.mode==='local'?'本地适配器（不代表远端推理健康）':'协调器注册'}</small>}
+        <h3>容器副本</h3>{!selected.replicas.length?<Empty description="未发现容器"/>:selected.replicas.map(replica=><article key={replica.id} className="inferenceReplica"><div className="title"><code>{replica.id}</code>{stateBadge(replica)}</div><dl><dt>Docker 探针</dt><dd>{healthLabel(replica)}</dd><dt>重启次数</dt><dd>{replica.restarts}</dd><dt>启动时间</dt><dd>{formatTime(replica.started_at)}</dd></dl>{log(selected,replica)}</article>)}
         <h3>GPU 计算进程</h3>{selected.memory.length?selected.memory.map(m=><article key={m.gpu_index}><b>GPU {m.gpu_index}</b><p>{m.processes} 个进程 · {memoryLabel([m])} · 未知 {m.unknown_processes} 个</p></article>):<small>暂无可归属的显存观测。</small>}
         <Notice>健康检查和可路由仅表示当前观测状态；不等于实际推理验证。重启次数为当前容器计数。</Notice>
       </div>}
@@ -175,7 +182,7 @@ export function RuntimeOperations({monitor,session}:{monitor?:Monitor;session:Se
   const controls=useStageTargets(session)
   if(!monitor)return <section className="panel"><Empty description="尚未配置运维实例"/></section>
   return <section className="panel">
-    <InstanceMaintenance key={monitor.id} monitorId={monitor.id} session={session}/>
     {controls.isError?<Alert type="error" message="无法读取 Stage 运维权限"/>:controls.isPending?<Spin/>:controls.data?.includes(monitor.id)?<StageOperations key={monitor.id} monitor={monitor} session={session}/>:<Notice>此实例未配置 Stage Control 运维入口。</Notice>}
   </section>
 }
+

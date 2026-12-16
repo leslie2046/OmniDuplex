@@ -5,7 +5,7 @@
 .perfResponse dl { display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--od-space-2) }
 .perfResponse dd { margin:0;overflow-wrap:anywhere }
 .perfWaterfall { margin:0;min-width:0 }
-.perfWaterfall svg { width:100%;display:block;color:var(--od-muted) }
+.perfWaterfall>svg { width:100%;display:block;color:var(--od-muted) }
 .perfWaterfall text { fill:currentColor;font-size:var(--od-caption) }
 .perfGridLine { stroke:var(--od-line);fill:none }
 .perfComplete,.perfPartial { fill:var(--od-link);opacity:.7 }
@@ -13,3 +13,4 @@
 .perfWait { fill:var(--od-bg);opacity:.8 }
 .perfFirst { stroke:var(--od-text);stroke-width:1.5 }
 .perfLegend>div { display:grid;gap:var(--od-space-1) }
+

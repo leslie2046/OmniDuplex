@@ -8,6 +8,7 @@ import { normalizeLegacyRoute, useRoute } from './router'
 import Apps from './apps'
 import DashboardPanel from './dashboard'
 import InferencePanel from './inference'
+import AlertCenter from './alert-center'
 import {appModes} from './app-modes'
 import ProvidersPanel from './providers'
 import McpPanel from './mcp'
@@ -35,11 +36,11 @@ const personal: NavigationGroup = {label:'个人',links:[
 ]}
 const inference: NavigationGroup = {label:'推理管理',links:[
   {id:'services',label:'推理服务',href:'/services',icon:'Workflow'},
-  {id:'providers',label:'模型供应商',href:'/providers',icon:'Cloud'}
+  {id:'providers',label:'模型供应商',href:'/providers',icon:'Cloud'},
+  {id:'alerts',label:'告警中心',href:'/alerts',icon:'ShieldAlert'}
 ]}
 const system: NavigationGroup = {label:'系统管理',links:[
   {id:'users',label:'用户管理',href:'/users',icon:'Users'},
-  {id:'mcp',label:'MCP',href:'/mcp',icon:'Mcp'},
   {id:'audit',label:'审计日志',href:'/audit',icon:'ScrollText'},
   {id:'settings',label:'系统设置',href:'/settings',icon:'Settings2'}
 ]}
@@ -81,15 +82,16 @@ function App() {
   const pending=user?.status==='pending'
   const disabled=!session&&outcome==='disabled'
   const isAdmin=user?.role==='admin'
-  const groups=isAdmin?[personal,inference,system]:[personal]
+  const adminPersonal:NavigationGroup={...personal,links:[...personal.links,{id:'mcp',label:'MCP',href:'/mcp',icon:'Mcp'}]}
+  const groups=isAdmin?[adminPersonal,inference,system]:[personal]
   const currentLink=dashboard?personal.links[0]:play?personal.links[1]:apps?personal.links[2]:
     providers&&isAdmin?inference.links[1]:services&&isAdmin?inference.links[0]:
-    settings&&isAdmin?system.links[3]:audit&&isAdmin?system.links[2]:mcp&&isAdmin?system.links[1]:isAdmin&&route!==accountRoute?system.links[0]:undefined
+    page==='alerts'&&isAdmin?inference.links[2]:settings&&isAdmin?system.links[2]:audit&&isAdmin?system.links[1]:mcp&&isAdmin?adminPersonal.links[3]:isAdmin&&route!==accountRoute?system.links[0]:undefined
   const settingsDetail=settings&&isAdmin?settingsTab(route):null
   const inferenceDetail=services&&isAdmin&&appId&&Object.hasOwn(appModes,appId)?appModes[appId as keyof typeof appModes]:undefined
   const current={id:currentLink?.id||'account',label:inferenceDetail||settingsDetail?.label||(route==='/apps/create'?'创建应用':currentLink?.label||'我的账户'),
     parent:inferenceDetail?{label:'推理服务',href:'/services'}:settingsDetail&&settingsDetail.id!=='brand'?{label:'系统设置',href:'/settings'}:undefined,
-    section:currentLink?.id==='services'||currentLink?.id==='providers'?inference.label:system.links.some(l=>l.id===currentLink?.id)?system.label:personal.label}
+    section:currentLink?.id==='services'||currentLink?.id==='providers'||currentLink?.id==='alerts'?inference.label:system.links.some(l=>l.id===currentLink?.id)?system.label:personal.label}
   const toggleTheme=()=>{
     const next=theme==='dark'?'light':'dark'
     localStorage.setItem('od-theme',next)
@@ -109,7 +111,7 @@ function App() {
       loggingOut={logout.isPending} onLogout={()=>logout.mutate(session)}
       footer={<a href="https://github.com/leslie2046/OmniDuplex#console-docker"><Icon name="BookOpen"/>开发文档</a>}>
       {error&&<Alert type="error" message={error.message}/>}
-      {audit&&isAdmin?<AuditPanel key={user.id} session={session}/>:settings&&isAdmin?<PlatformSettingsPanel key={user.id} session={session} route={route}/>:mcp?<McpPanel key={user.id} session={session}/>:providers?<ProvidersPanel key={user.id} session={session}/>:services?<InferencePanel key={user.id} session={session} serviceId={appId} detailTab={detailTab}/>:dashboard?<DashboardPanel key={user.id} session={session}/>:play?<Playground key={user.id} session={session} appId={appId}/>:apps?<Apps key={user.id} session={session} route={route}/>:
+      {page==='alerts'?<AlertCenter key={user.id} session={session} route={route}/>:audit&&isAdmin?<AuditPanel key={user.id} session={session}/>:settings&&isAdmin?<PlatformSettingsPanel key={user.id} session={session} route={route}/>:mcp?<McpPanel key={user.id} session={session}/>:providers?<ProvidersPanel key={user.id} session={session}/>:services?<InferencePanel key={user.id} session={session} serviceId={appId} detailTab={detailTab}/>:dashboard?<DashboardPanel key={user.id} session={session}/>:play?<Playground key={user.id} session={session} appId={appId}/>:apps?<Apps key={user.id} session={session} route={route}/>:
         current.id==='users'?<UsersPanel key={user.id} session={session}/>:
         <section className="profile panel">
           <Icon name="ShieldCheck" size={32}/><h1>我的账户</h1>
@@ -157,3 +159,4 @@ function App() {
   </ConsoleTheme>
 }
 createRoot(document.getElementById('root')!).render(<QueryClientProvider client={queries}><App/></QueryClientProvider>)
+

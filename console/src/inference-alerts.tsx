@@ -1,4 +1,4 @@
-import {Notice,Tag} from './ui'
+import {Button,Notice,Tag} from './ui'
 import {appModes} from './app-modes'
 import type {ApiResponse} from './api-contract'
 import type {Policy} from './inference-alert-policies'
@@ -53,10 +53,10 @@ export function detectFindings(services:Service[],monitors:Monitor[],sampledAt:s
   return result.sort((a,b)=>Number(b.severity==='critical')-Number(a.severity==='critical')||a.id.localeCompare(b.id))
 }
 
-export default function InferenceAlerts({services,monitors,sampledAt,runtimeError=false,runtimePending=false,policies=[]}:{services:Service[];monitors:Monitor[];sampledAt:string;runtimeError?:boolean;runtimePending?:boolean;policies?:Policy[]}){
+export default function InferenceAlerts({services,monitors,sampledAt,runtimeError=false,runtimePending=false,policies=[],showCenter=false}:{services:Service[];monitors:Monitor[];sampledAt:string;runtimeError?:boolean;runtimePending?:boolean;policies?:Policy[];showCenter?:boolean}){
   const findings=detectFindings(services,monitors,sampledAt,Date.now(),policies)
   return <section className="panel" aria-label="当前异常检测">
-    <div className="title"><h2>当前异常检测</h2><Tag>{findings.length} 条异常</Tag></div>
+    <div className="title"><h2>当前异常检测</h2><div className="tools"><Tag>{findings.length} 条异常</Tag>{showCenter&&<Button type="link" href="/alerts">告警中心</Button>}</div></div>
     {runtimeError?<Notice>运行监控读取失败，主机检测结果未知。</Notice>:runtimePending?<Notice>正在读取运行监控。</Notice>:!monitors.length?<Notice>未配置主机采集器，主机及 Stage 检测不可用。</Notice>:null}
     {!fresh(Date.parse(sampledAt),Date.now(),120000)&&<Notice>服务性能采样过期，性能检测结果未知。</Notice>}
     {!policies.length&&<Notice>告警规则暂不可用，数值阈值检测未知。</Notice>}

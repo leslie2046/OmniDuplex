@@ -134,6 +134,7 @@ for(const scope of ['service','instance'] as const)test('管理员 Stage 重启�
   await page.goto('/services/cascade-api/operations')
   const restart=page.getByRole('button',{name:'重启 judge',exact:true})
   await expect(restart).toBeDisabled()
+  await expect(page.getByRole('region',{name:'Stage 远程运维'}).getByText('未进入维护',{exact:true}).first()).toBeVisible()
   if(scope==='service'){
     await page.getByRole('button',{name:'进入维护',exact:true}).click()
     await page.getByRole('dialog',{name:'确认进入维护'}).getByRole('button',{name:'暂停新连接',exact:true}).click()
@@ -146,6 +147,7 @@ for(const scope of ['service','instance'] as const)test('管理员 Stage 重启�
     await expect(page.getByText('正常接入',{exact:true})).toBeVisible()
   }
   await expect(restart).toBeEnabled()
+  await expect(page.getByText('网关已排空 · 可提交维护操作',{exact:true}).first()).toBeVisible()
   await expect(page.getByRole('button',{name:'重启 head',exact:true})).toHaveCount(0)
   await expect(page.getByRole('button',{name:'重启 llm-api',exact:true})).toHaveCount(0)
   await restart.click()

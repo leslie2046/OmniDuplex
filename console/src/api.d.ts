@@ -1199,6 +1199,8 @@ export interface components {
         };
         /** AlertEventView */
         AlertEventView: {
+            /** Alert Key */
+            alert_key: string;
             /**
              * Created At
              * Format: date-time
@@ -1250,6 +1252,8 @@ export interface components {
         };
         /** AlertStateView */
         AlertStateView: {
+            /** Alert Key */
+            alert_key: string;
             /**
              * Last Evaluation
              * Format: date-time

@@ -9,7 +9,7 @@ type History=ApiResponse<'/api/admin/inference/gpu-history'>
 type Point=History['points'][number]
 type Metric={key:string;name:string;unit:string;value:(p:Point)=>number|null;ceiling?:number}
 const metrics:Metric[]=[
-  {key:'memory',name:'显存占用',unit:'MiB',value:p=>p.memory_used_mib},
+  {key:'memory',name:'显存占用',unit:'GiB',value:p=>p.memory_used_mib==null?null:p.memory_used_mib/1024},
   {key:'utilization',name:'GPU 利用率',unit:'%',ceiling:100,value:p=>p.utilization_percent},
   {key:'temperature',name:'温度',unit:'°C',value:p=>p.temperature_c},
   {key:'power',name:'功耗',unit:'W',value:p=>p.power_w}
@@ -22,8 +22,8 @@ function Trend({history,metric}:{history:History;metric:Metric}){
   const min=Math.min(0,...valid.map(s=>s.v))
   const max=Math.max(1,metric.ceiling??0,...valid.map(s=>s.v))
   const start=Date.parse(history.start),end=Date.parse(history.end)
-  const x=(s:Point)=>Math.max(0,Math.min(360,(Date.parse(s.sampled_at)-start)/Math.max(1,end-start)*360))
-  const y=(v:number)=>12+(max-v)/(max-min)*96
+  const x=(s:Point)=>48+Math.max(0,Math.min(360,(Date.parse(s.sampled_at)-start)/Math.max(1,end-start)*360))
+  const y=(v:number)=>14+(max-v)/(max-min)*112
   const tickFormat=new Intl.DateTimeFormat(undefined,{...(end-start>86400000?{month:'2-digit',day:'2-digit'} as const:{}),hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
   const slot=(p:Point)=>Math.floor(Date.parse(p.bucket)/(history.step_minutes*60000))
   // Only join adjacent observed buckets. A missing sample or N/A is a gap,
@@ -41,13 +41,14 @@ function Trend({history,metric}:{history:History;metric:Metric}){
   const latest=valid.at(-1)
   return <figure className="perfWaterfall gpuTrend">
     <figcaption>{metric.name} · {metric.unit}</figcaption>
-    {!valid.length?<Empty description="该指标暂无有效历史采样"/>:<>
-      <svg viewBox="0 0 360 132" role="img" aria-label={metric.name+'历史趋势'}>
-        {[0,1,2,3,4].map(i=><g key={i}><path d={'M0 '+(12+i*24)+' H360'} className="perfGridLine"/>
-          <text x="0" y={10+i*24}>{Math.round(max-(max-min)*i/4)}</text></g>)}
+    {!valid.length?<div className="chartEmpty">该指标暂无有效历史采样</div>:<>
+      <strong className="gpuLatest">{valueLabel(latest?.v??null,metric.unit)}</strong>
+      <svg viewBox="0 0 430 154" role="img" aria-label={metric.name+'历史趋势'}>
+        {[0,1,2,3,4].map(i=><g key={i}><path d={'M48 '+(14+i*28)+' H408'} className="perfGridLine"/>
+          <text x="40" y={18+i*28} textAnchor="end">{Number((max-(max-min)*i/4).toFixed(1))}</text></g>)}
         {paths.map((p,i)=>p.count===1?<circle key={i} cx={p.first.x} cy={p.first.y} r="2" className="gpuPoint"/>:
           <path key={i} d={p.d} className="gpuLine"/>)}
-        {[0,0.5,1].map(f=><text key={f} data-time-tick="true" x={f*360} y="125" textAnchor={f===0?'start':f===1?'end':'middle'}>{tickFormat.format(new Date(start+(end-start)*f))}</text>)}
+        {[0,0.5,1].map(f=><text key={f} data-time-tick="true" x={48+f*360} y="148" textAnchor={f===0?'start':f===1?'end':'middle'}>{tickFormat.format(new Date(start+(end-start)*f))}</text>)}
       </svg>
       <small>最近有效采样：{valueLabel(latest?.v??null,metric.unit)} · {formatTime(latest?.p.sampled_at??null)}</small>
       <small>有效样本 {valid.length} · 范围 {valueLabel(Math.min(...valid.map(s=>s.v)),metric.unit)} – {valueLabel(Math.max(...valid.map(s=>s.v)),metric.unit)}</small>
@@ -79,3 +80,4 @@ export default function GpuHistory({monitorId}:{monitorId:string}){
     </>}
   </section>
 }
+
