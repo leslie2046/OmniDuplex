@@ -33,27 +33,25 @@ done
 native="$native_repo:$native_tag"
 api="${console_prefix}omniduplex-console-api:$console_tag"
 web="${console_prefix}omniduplex-console-web:$console_tag"
-backup="${console_prefix}omniduplex-console-backup:$console_tag"
 agent="${prefix}omniduplex-node-agent:$agent_tag"
 
 printf 'Images to build:\n'
-printf '  %s\n' "$native" "$api" "$web" "$backup" "$agent"
+printf '  %s\n' "$native" "$api" "$web" "$agent"
 export DOCKER_BUILDKIT=1
 
 # Reuse the native runtime's existing pinned-base checks and smoke test.
 PUSH=0 IMAGE_REPOSITORY="$native_repo" IMAGE_TAG="$native_tag" sh scripts/_unified.sh build
 PUSH=0 sh scripts/console.sh build --registry "$console_registry" --tag "$console_tag"
-docker build -f Dockerfile.console-backup -t "$backup" .
 docker build -f Dockerfile.node-agent -t "$agent" .
 
 # Build failure above stops the script before any image is published.
-for image in "$native" "$api" "$web" "$backup" "$agent"; do
+for image in "$native" "$api" "$web" "$agent"; do
   docker image inspect --format '{{.Id}} {{index .RepoTags 0}}' "$image"
 done
 if [ "$PUSH" = 1 ]; then
-  for image in "$native" "$api" "$web" "$backup" "$agent"; do
+  for image in "$native" "$api" "$web" "$agent"; do
     docker push "$image"
   done
 fi
 
-printf 'All five project images built (push=%s). No services were started or restarted.\n' "$PUSH"
+printf 'All four project images built (push=%s). No services were started or restarted.\n' "$PUSH"

@@ -7,7 +7,10 @@ on:
       - 'scripts/console_backup.py'
       - 'scripts/console_backup_worker.py'
       - 'tests/test_console_backup_worker.py'
-      - 'Dockerfile.console-backup*'
+      - 'Dockerfile.console*'
+      - 'console/backend/**'
+      - 'docker-compose.console.yml'
+      - 'tests/test_console_backup_commands.py'
       - 'deploy/console/backup.yml'
       - 'tests/test_console_backup.py'
       - '.github/workflows/console-backup.yml'
@@ -18,7 +21,7 @@ permissions:
 jobs:
   backup:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -26,12 +29,20 @@ jobs:
           python-version: '3.12'
       - run: sh -n scripts/console.sh
       - run: python -m unittest discover -s tests -p test_console_backup_worker.py -v
+      - run: python -m unittest discover -s tests -p test_console_backup_commands.py -v
       - run: python -m unittest discover -s tests -p test_console_backup.py -v
         env:
           OD_BACKUP_INTEGRATION: '1'
-      - name: Verify backup worker image and database network
+      - name: Verify shared API image and backup database network
         run: |
-          docker build -f Dockerfile.console-backup -t console-backup-ci .
+          docker build -f Dockerfile.console --target api -t console-api-ci .
+          docker run --rm --entrypoint pg_dump console-api-ci --version | grep -E ' 17\.'
+          docker run --rm --entrypoint pg_restore console-api-ci --version | grep -E ' 17\.'
+          docker image inspect console-api-ci --format '{{json .Config.Cmd}}' | grep -F '"uvicorn"'
+          docker image inspect console-api-ci --format '{{.Config.User}}' | grep -Fx '10001:10001'
+          export POSTGRES_PASSWORD=ci-only OD_ORIGIN=http://localhost OD_OIDC_ISSUER=https://oidc.example OD_OIDC_CLIENT_ID=ci OD_OIDC_CLIENT_SECRET=ci-only
+          export CONSOLE_BACKUP_UID="$(id -u)" CONSOLE_BACKUP_GID="$(id -g)" CONSOLE_BACKUP_DIR=/tmp/od-backup-ci
+          docker compose -f docker-compose.console.yml -f deploy/console/backup.yml config --format json | python -c 'import json,sys; s=json.load(sys.stdin)["services"]; assert s["api"]["image"]==s["backup"]["image"]; assert s["backup"]["build"]["target"]=="api"; assert s["backup"]["entrypoint"]==["python","/srv/backup/console_backup_worker.py"]; assert s["backup"]["command"]==["loop"]'
           docker network create od-backup-ci
           docker run -d --name od-backup-ci-db --network od-backup-ci --network-alias db -e POSTGRES_USER=console -e POSTGRES_DB=omniduplex -e POSTGRES_PASSWORD=ci-only postgres:17-alpine
           for i in $(seq 1 30); do
@@ -40,8 +51,8 @@ jobs:
           done
           docker exec od-backup-ci-db psql -U console -d omniduplex -c 'CREATE TABLE sample(id int); INSERT INTO sample VALUES (42);'
           mkdir -m 700 /tmp/od-backup-ci
-          docker run --rm --read-only --cap-drop ALL --user "$(id -u):$(id -g)" --network od-backup-ci -e PGHOST=db -e PGUSER=console -e PGDATABASE=omniduplex -e PGPASSWORD=ci-only -v /tmp/od-backup-ci:/backups console-backup-ci once
-          docker run --rm --read-only --cap-drop ALL --user "$(id -u):$(id -g)" -v /tmp/od-backup-ci:/backups console-backup-ci health
+          docker run --rm --read-only --cap-drop ALL --user "$(id -u):$(id -g)" --network od-backup-ci -e PGHOST=db -e PGUSER=console -e PGDATABASE=omniduplex -e PGPASSWORD=ci-only -v /tmp/od-backup-ci:/backups --entrypoint python console-api-ci /srv/backup/console_backup_worker.py once
+          docker run --rm --read-only --cap-drop ALL --user "$(id -u):$(id -g)" -v /tmp/od-backup-ci:/backups --entrypoint python console-api-ci /srv/backup/console_backup_worker.py health
           test "$(find /tmp/od-backup-ci -name 'scheduled-*.dump' | wc -l)" -eq 1
       - if: always()
         run: |

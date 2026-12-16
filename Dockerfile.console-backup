@@ -1,5 +1,0 @@
-FROM postgres:17-alpine
-RUN apk add --no-cache python3
-COPY scripts/console_backup.py scripts/console_backup_worker.py /srv/backup/
-ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
-ENTRYPOINT ["python3","/srv/backup/console_backup_worker.py"]

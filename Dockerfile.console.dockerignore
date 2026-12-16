@@ -1,5 +1,7 @@
 **
 !Dockerfile.console
+!scripts/console_backup.py
+!scripts/console_backup_worker.py
 !deploy/console/nginx.conf
 !docs/design/console/ui/tokens.css
 !docs/design/console/ui/icons.js

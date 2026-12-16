@@ -38,14 +38,14 @@ python3 scripts/console.py deploy --admin-subject "YOUR_OIDC_SUB"
 在仓库根目录执行：
 
 ```sh
-# 仅构建全部 5 个项目镜像
+# 仅构建全部 4 个项目镜像
 sh scripts/build-all.sh
 
 # 全部构建与本地检查成功后，再依次推送至私有镜像仓库
 PUSH=1 sh scripts/build-all.sh
 ```
 
-包括 Native Runtime（所有流水线和 Stage 共用）、Console API、Console Web、Console Backup、Node Agent（Monitor + Stage Control）。Native 默认标签仍为 `0.34.0-native`，其余默认 `local`。默认仓库为 `testdify.njueai.cn:6000/leslie2046`，可用 `BUILD_REGISTRY` 覆盖（空字符串表示不加仓库前缀）。Console API/Web/Backup 共用 `CONSOLE_TAG`，Node Agent 使用 `NODE_AGENT_TAG`；沿用已有 Native 构建参数、`IMAGE_REPOSITORY`、`IMAGE_TAG`、`CONSOLE_REGISTRY` 等覆盖项。标签和仓库应与目标部署配置一致；脚本不读取或改写部署环境文件。
+包括 Native Runtime（所有流水线和 Stage 共用）、Console API（与 Backup Worker 共用）、Console Web、Node Agent（Monitor + Stage Control）。Native 默认标签仍为 `0.34.0-native`，其余默认 `local`。默认仓库为 `testdify.njueai.cn:6000/leslie2046`，可用 `BUILD_REGISTRY` 覆盖（空字符串表示不加仓库前缀）。Console API/Web 共用 `CONSOLE_TAG`，Node Agent 使用 `NODE_AGENT_TAG`；沿用已有 Native 构建参数、`IMAGE_REPOSITORY`、`IMAGE_TAG`、`CONSOLE_REGISTRY` 等覆盖项。标签和仓库应与目标部署配置一致；脚本不读取或改写部署环境文件。
 
 ```sh
 PUSH=1 CONSOLE_TAG=v1 sh scripts/build-all.sh

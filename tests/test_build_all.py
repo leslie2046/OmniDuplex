@@ -48,15 +48,15 @@ if os.environ.get("BUILD_TEST_FAIL") in args:
         calls = [json.loads(line) for line in self.log.read_text().splitlines()] if self.log.exists() else []
         return result, calls
 
-    def test_default_builds_five_without_deployment_configuration(self):
+    def test_default_builds_four_without_deployment_configuration(self):
         result, calls = self.invoke()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stdout.count("Images to build:"), 1)
         builds = [c for c in calls if c[0] == "build"]
-        self.assertEqual(len(builds), 5)
+        self.assertEqual(len(builds), 4)
         self.assertEqual([c[c.index("-t") + 1] for c in builds], [REGISTRY + name for name in (
             "omniduplex:0.34.0-native", "omniduplex-console-api:local",
-            "omniduplex-console-web:local", "omniduplex-console-backup:local",
+            "omniduplex-console-web:local",
             "omniduplex-node-agent:local")])
         self.assertTrue(any(c[:2] == ["run", "--rm"] for c in calls))
         self.assertFalse(any(c[0] in ("push", "compose") for c in calls))
@@ -68,10 +68,10 @@ if os.environ.get("BUILD_TEST_FAIL") in args:
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         builds = [c for c in calls if c[0] == "build"]
         pushes = [c for c in calls if c[0] == "push"]
-        self.assertEqual(len(pushes), 5)
-        self.assertEqual(calls[-5:], pushes)
+        self.assertEqual(len(pushes), 4)
+        self.assertEqual(calls[-4:], pushes)
         self.assertEqual([c[1] for c in pushes], [c[c.index("-t") + 1] for c in builds])
-        self.assertIn(["push", "registry.example:5000/team/omniduplex-console-backup:v1"], pushes)
+        self.assertIn(["push", "registry.example:5000/team/omniduplex-console-api:v1"], pushes)
 
     def test_build_failure_never_pushes(self):
         result, calls = self.invoke(PUSH="1", BUILD_TEST_FAIL="Dockerfile.node-agent")
@@ -88,5 +88,5 @@ if os.environ.get("BUILD_TEST_FAIL") in args:
         result, calls = self.invoke(BUILD_REGISTRY="")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         builds = [c for c in calls if c[0] == "build"]
-        self.assertEqual(len(builds), 5)
+        self.assertEqual(len(builds), 4)
         self.assertTrue(all("/" not in c[c.index("-t") + 1] for c in builds))
