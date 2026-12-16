@@ -42,8 +42,15 @@ export default function PlatformSettingsPanel({session,route}:{session:Session;r
 }
 
 function AlertSettings({session}:{session:Session}){
+  const [toast,notify]=useState<{message:string}>()
+  useEffect(()=>{
+    if(!toast)return
+    const timer=window.setTimeout(()=>notify(undefined),2700)
+    return ()=>window.clearTimeout(timer)
+  },[toast])
+  const onSaved=(message:string)=>notify({message})
   const policies=useAlertPolicies(session.user.id,session.user.role==='admin')
-  return <><div className="title"><div><h2>告警通知</h2><small>统一配置告警规则和通知渠道，运行记录在告警中心查看。</small></div><Button type="link" href="/alerts">前往告警中心</Button></div><AlertPolicies session={session} policies={policies.data??[]} pending={policies.isPending} error={policies.isError}/><WebhookSettings session={session}/></>
+  return <><div className="title"><div><h2>告警通知</h2><small>统一配置告警规则和通知渠道，运行记录在告警中心查看。</small></div><Button type="link" href="/alerts">前往告警中心</Button></div><AlertPolicies onSaved={onSaved} session={session} policies={policies.data??[]} pending={policies.isPending} error={policies.isError}/><WebhookSettings session={session} onSaved={onSaved}/>{toast&&<div role="status" className="platformToast alertSettingsToast">{toast.message}</div>}</>
 }
 function Editor({tab,session,value,onSaved,clearSaved,reload}:{tab:SettingsTab;session:Session;value:View;onSaved:()=>void;clearSaved:()=>void;reload:()=>void}){
   const [name,setName]=useState(value.site_name)
