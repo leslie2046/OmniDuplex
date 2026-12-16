@@ -1,0 +1,39 @@
+name: omniduplex-node-agent
+services:
+  agent:
+    image: ${NODE_AGENT_IMAGE:-testdify.njueai.cn:6000/leslie2046/omniduplex-node-agent:local}
+    build:
+      context: .
+      dockerfile: Dockerfile.node-agent
+    restart: unless-stopped
+    init: true
+    pid: host
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: utility
+      NODE_AGENT_INTERVAL: ${NODE_AGENT_INTERVAL:-15}
+    gpus: all
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - agent-state:/state
+      - ${NODE_AGENT_CONFIG:-./deploy/native/node-agent.yaml}:/etc/omniduplex/node-agent.yaml:ro
+      - type: bind
+        source: ${CONTROL_MAINTENANCE_LOCK:?Use pipeline.sh agent}
+        target: /run/stage-maintenance.lock
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "${NODE_AGENT_BIND:-127.0.0.1}:${NODE_AGENT_PORT:-8187}:8187"
+    healthcheck:
+      test: ["CMD", "python", "/srv/control/node_agent.py", "health"]
+      interval: 30s
+      timeout: 20s
+      retries: 5
+      start_period: 60s
+    stop_grace_period: 150s
+volumes:
+  agent-state:

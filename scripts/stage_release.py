@@ -21,7 +21,7 @@ TIMEOUT=2100
 def configured_image(directory):
     # Never source the environment file as shell code.
     try:
-        env=directory/".env.unified"
+        env=directory/".env.pipeline"
         if env.stat().st_size>131072:
             raise ValueError()
         rows=[line[len("OMNI_IMAGE="):] for line in env.read_text().splitlines() if line.startswith("OMNI_IMAGE=")]
@@ -94,7 +94,7 @@ class Release:
              "OMNI_EXPECTED_RELEASE_REF":body["release_ref"],
              "OMNI_EXPECTED_HEAD_ID":head["id"],"OMNI_EXPECTED_HEAD_STARTED_AT":head["started"]}
         try:
-            self.execute(["/bin/sh","/srv/control/stages.sh",self.profile,"upgrade"],
+            self.execute(["/bin/sh","/srv/control/_stages.sh",self.profile,"upgrade"],
                 env=env,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
                 timeout=TIMEOUT,check=True)
             new_image,new_id,new_head,installed=self.prepared()

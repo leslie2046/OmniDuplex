@@ -7,19 +7,19 @@ ASR is turn-based; LLM and TTS stream, TTS segments by punctuation or length.
 No visual input. Tool execution reuses the existing WebUI Function/MCP registry.
 
 ```sh
-cp .env.pipecat.example .env.pipecat
+sh scripts/pipeline.sh init
 # edit cache, image, GPU and ROUTER URL as needed
-sh scripts/pipecat.sh prepare
+sh scripts/_pipecat.sh prepare
 # manually stop AURA/MiniCPM if sharing GPU
-sh scripts/pipecat.sh start
-sh scripts/pipecat.sh smoke
+sh scripts/_pipecat.sh start
+sh scripts/_pipecat.sh smoke
 ```
 
 Open the standalone experimental WebUI at http://127.0.0.1:8080 (override PIPECAT_WEB_BIND/PIPECAT_WEB_PORT) and choose Pipecat under WebUI Settings / Voice. Router must be reachable from the
 container (host gateway address, not loopback-only); use an internal reachable
 URL or configure host binding/firewall. It must list both configured model IDs
 and support streaming OpenAI tool_calls with the correct model parser. If using
-external ASR/TTS, set URLs and run prepare-gateway then gateway-only instead of prepare/start. Prepare pulls published images and caches model weights; no dependency installation or source bind mount at runtime. In existing `.env.pipecat` files, update the registry prefix of `PIPECAT_IMAGE`, `PIPECAT_OMNI_IMAGE` and `PIPECAT_TTS_IMAGE` to `testdify.njueai.cn:6000/leslie2046`. The gateway source under gateway/pipecat is retained as the development reference; sync changes to the packaging branch and publish a new image tag before deployment.
+external ASR/TTS, set URLs and run prepare-gateway then gateway-only instead of prepare/start. Prepare pulls published images and caches model weights; no dependency installation or source bind mount at runtime. In existing ` .env.pipeline` files, update the registry prefix of `PIPECAT_IMAGE`, `PIPECAT_OMNI_IMAGE` and `PIPECAT_TTS_IMAGE` to `testdify.njueai.cn:6000/leslie2046`. The gateway source under gateway/pipecat is retained as the development reference; sync changes to the packaging branch and publish a new image tag before deployment.
 Default LLM qwen3.5-9b; judge qwen3.5-4b. The configurable three-priority judge
 prompt is a new implementation, not a byte-for-byte copy of the benchmark v2
 prompt. NO or judge errors suppress replies by default. Semantic interruption

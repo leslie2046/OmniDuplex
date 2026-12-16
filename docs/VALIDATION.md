@@ -6,20 +6,20 @@ Native Cascade 设置页支持原生 Semantic VAD 灵敏度及语音打断策略
 
 ### 原生流式 ASR 独立验证（实验性）
 
-新增 [Qwen3ASRRealtimeGeneration 验证与实验性集成](../REALTIME_ASR.md)。正式 unified/stages Compose 强制 OMNI_STREAMING_ASR=0，避免旧 .env.unified 或 shell 中的 1 意外启动实验路径。此前实验集成访问 Headless OmniStageModelConfig.hf_config 导致 Head 初始化失败；该集成冻结，独立 ASR 测试脚本保留。
+新增 [Qwen3ASRRealtimeGeneration 验证与实验性集成](../REALTIME_ASR.md)。正式 unified/stages Compose 强制 OMNI_STREAMING_ASR=0，避免旧 .env.pipeline 或 shell 中的 1 意外启动实验路径。此前实验集成访问 Headless OmniStageModelConfig.hf_config 导致 Head 初始化失败；该集成冻结，独立 ASR 测试脚本保留。
 
 ### 自动化验收
 
 本地前端和 Python 语法检查：
 
 ```sh
-sh scripts/test-native.sh --frontend-only
+sh scripts/_test-native.sh --frontend-only
 ```
 
 使用已构建镜像执行后端单元测试（无 GPU）：
 
 ```sh
-OMNI_TEST_IMAGE=testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native sh scripts/test-native.sh
+OMNI_TEST_IMAGE=testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native sh scripts/_test-native.sh
 ```
 
 真实 GPU 服务启动后，用独立 Realtime 客户端验证文本轮次和会话更新（需安装 Python websockets）：

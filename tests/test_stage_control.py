@@ -210,7 +210,7 @@ class ReleaseTests(unittest.TestCase):
             image="registry.internal/omniduplex@sha256:"+"1"*64
             image_id="sha256:"+"2"*64
             old_id="sha256:"+"3"*64
-            env_file=directory/".env.unified"
+            env_file=directory/".env.pipeline"
             env_file.write_text("OMNI_IMAGE="+image+"\nPRIVATE_KEY=not-for-output\n")
             calls=[]
             executed=[]
@@ -234,7 +234,7 @@ class ReleaseTests(unittest.TestCase):
             def execute(args,**kwargs):
                 nonlocal upgraded
                 executed.append(args)
-                self.assertEqual(args,["/bin/sh","/srv/control/stages.sh","aura","upgrade"])
+                self.assertEqual(args,["/bin/sh","/srv/control/_stages.sh","aura","upgrade"])
                 env=kwargs["env"]
                 self.assertEqual(env["OMNI_IMAGE"],image)
                 self.assertEqual(env["OMNI_EXPECTED_HEAD_ID"],HEAD)

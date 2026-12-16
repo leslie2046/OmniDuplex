@@ -8,7 +8,7 @@ __pycache__/
 
 .env.pipecat
 
-.env.unified
+.env.pipeline
 .env.console
 
 # Local upstream installation artifacts
@@ -21,3 +21,5 @@ __pycache__/
 .env.stage-control
 
 /.omniduplex-stage.lock
+.env.build
+.env.pipeline

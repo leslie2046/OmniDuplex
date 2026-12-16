@@ -19,6 +19,7 @@ import threading
 import time
 
 PROFILES = {
+    "e2e": ("omni",),
     "cascade_judge_9b": ("head", "asr", "judge", "llm", "talker", "code2wav"),
     "cascade_judge_api": ("head", "asr", "judge", "llm-api", "talker", "code2wav"),
     "aura": ("head", "asr", "llm", "talker", "code2wav"),
@@ -268,7 +269,7 @@ def collect(project, profile, runner=run, *, readiness=False, stage_memory=False
               "docker_status":docker_status, "gpu_status":gpu_status, "stages":stages, "gpus":gpus}
     if api_asr is not None:
         result["api_asr_worker"] = api_asr
-    if readiness and docker_status == "ok":
+    if readiness and profile != "e2e" and docker_status == "ok":
         observed = sample_readiness(profile, stages, runner)
         if observed is not None:
             result["native_readiness"] = observed

@@ -153,6 +153,16 @@ def main():
             run("build", "-f", "Dockerfile.console", "--target", target,
                 "-t", image(target), ".")
 
+    # Legacy backup image commands remain API-only aliases. No deployment
+    # env, backup directory or running database is required for image operations.
+    if args.action in ("backup-build", "backup-push", "backup-pull"):
+        action = args.action.removeprefix("backup-")
+        if action == "build":
+            run("build", "-f", "Dockerfile.console", "--target", "api",
+                "-t", image("api"), ".")
+        else:
+            run(action, image("api"))
+        return
     if args.action == "build":
         build()
         if os.environ.get("PUSH") == "1":
@@ -184,7 +194,7 @@ def main():
         database_operation(args.action, compose, args.backup_dir.absolute(), args.file, args.confirm)
         return
 
-    worker_actions = ("backup-start", "backup-stop", "backup-status", "backup-now", "backup-logs", "backup-build", "backup-push", "backup-pull")
+    worker_actions = ("backup-start", "backup-stop", "backup-status", "backup-now", "backup-logs")
     if args.action in worker_actions:
         env["CONSOLE_BACKUP_UID"] = str(os.getuid())
         env["CONSOLE_BACKUP_GID"] = str(os.getgid())
@@ -192,8 +202,6 @@ def main():
         base.extend(["-f", "deploy/console/backup.yml"])
         if args.action == "backup-start":
             compose("up", "-d", "--no-build" if args.skip_build else "--build", "--no-deps", "backup")
-        elif args.action in ("backup-build", "backup-push", "backup-pull"):
-            compose(args.action.removeprefix("backup-"), "backup")
         elif args.action == "backup-stop":
             compose("stop", "backup")
         elif args.action == "backup-status":

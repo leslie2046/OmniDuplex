@@ -154,7 +154,7 @@ API Head 需事先按 cascade_judge_api 启动，Worker 使用匹配的 OMNI_LLM
 
 部署前生成随机签名密钥（例如 openssl rand -hex 32，保存在私有配置文件中，勿提交或分享）。Console 和 Native Head 使用同一个密钥，Head 不持有 Worker 的供应商密钥。下面的占位值必须替换为真正随机密钥。
 
-Native 私有 .env.unified：
+Native 私有 .env.pipeline：
 ```dotenv
 OMNI_EXPERIMENTAL_CASCADE=1
 OMNI_LLM_API_ROUTE_SECRET=<same-random-secret>
@@ -307,7 +307,7 @@ ASR Worker 独立 CPU 容器 asr-api，使用内部 Unix socket，独立私有�
 
 Native 在提交已归一化的 16kHz 单声道 float32 PCM 时执行整段识别，Worker 转换为 PCM16 WAV（最多 30 秒），调用供应商官方 ASR API（15 秒请求上限、最大 4 个并发、限长、无重定向/自动重试、不读取环境代理）；结果接既有 Response Judge → API LLM → TTS。文本轮次不调用 ASR。远程失败或空结果不回退本地 ASR；会话 epoch 改变、关闭或配置失效不得提交迟到结果；Worker 取消断开的内部请求。远程识别不是流式识别，本地 ASR 仍需运行以服务未绑定的应用，不承诺减少显存。现有 Stage0 GPU ASR 耗时统计不代表远程识别耗时，远程阶段端到端计时/ASR 探测及实机语音测试仍待完成。选择远程 ASR 意味着应用提交的语音发送给所配置的服务，供应商数据政策另行适用。
 
-部署须先迁移 Console、升级匹配的 Native 镜像并排空服务。Console 配置 OD_API_ASR_ENABLED=true、OD_API_ASR_RESOLVE_TOKEN（随机 32-256 字符，与 LLM resolver token / route secret 不同），保留原 dynamic API Head 设置。同主机使用 --provider-resolver-host，私有 resolver 路径为 /internal/omniduplex/api-asr/resolve。Native .env.unified 中配置 OMNI_ASR_API_RESOLVE_URL 和 OMNI_ASR_API_RESOLVE_TOKEN（后者与 Console ASR token 相同）；执行 stages.sh 前显式 export OMNI_ASR_API_ENABLED=1，启停/重启/verify 时使用相同值。开关变更需要协调 stop/start，不得混用旧 Head。供应商 API Key 仍只在数据库管理，不进入环境变量。支持独立 restart asr-api，不重启 GPU 模型。现有 Console 的 Stage Control 未扩展 asr-api 监控/操作，暂用脚本维护。
+部署须先迁移 Console、升级匹配的 Native 镜像并排空服务。Console 配置 OD_API_ASR_ENABLED=true、OD_API_ASR_RESOLVE_TOKEN（随机 32-256 字符，与 LLM resolver token / route secret 不同），保留原 dynamic API Head 设置。同主机使用 --provider-resolver-host，私有 resolver 路径为 /internal/omniduplex/api-asr/resolve。Native .env.pipeline 中配置 OMNI_ASR_API_RESOLVE_URL 和 OMNI_ASR_API_RESOLVE_TOKEN（后者与 Console ASR token 相同）；执行 stages.sh 前显式 export OMNI_ASR_API_ENABLED=1，启停/重启/verify 时使用相同值。开关变更需要协调 stop/start，不得混用旧 Head。供应商 API Key 仍只在数据库管理，不进入环境变量。支持独立 restart asr-api，不重启 GPU 模型。现有 Console 的 Stage Control 未扩展 asr-api 监控/操作，暂用脚本维护。
 
 本轮新增后端 HTTP 契约、模拟官方 multipart/私有 resolver、请求取消、路由确认、密钥轮换及生命周期回归测试。Native pinned patch/容器、真实供应商识别和语音整链路待部署验证。未调整任何 UI 页面/布局/组件/视觉基线，新增模型选择须先原型设计并审核。
 

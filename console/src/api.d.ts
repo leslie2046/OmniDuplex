@@ -2276,12 +2276,12 @@ export interface components {
              * Profile
              * @enum {string}
              */
-            profile: "cascade_judge_9b" | "cascade_judge_api" | "aura";
+            profile: "cascade_judge_9b" | "cascade_judge_api" | "aura" | "e2e";
             /**
              * Service
              * @enum {string}
              */
-            service: "cascade-local" | "cascade-api" | "aura";
+            service: "cascade-local" | "cascade-api" | "aura" | "minicpm-o";
             snapshot?: components["schemas"]["Snapshot"] | null;
             /**
              * Status
@@ -3245,7 +3245,7 @@ export interface components {
              * Profile
              * @enum {string}
              */
-            profile: "cascade_judge_9b" | "cascade_judge_api" | "aura";
+            profile: "cascade_judge_9b" | "cascade_judge_api" | "aura" | "e2e";
             /**
              * Sampled At
              * Format: date-time
@@ -3268,7 +3268,7 @@ export interface components {
              * Service
              * @enum {string}
              */
-            service: "head" | "asr" | "judge" | "llm" | "llm-api" | "talker" | "code2wav";
+            service: "head" | "asr" | "judge" | "llm" | "llm-api" | "talker" | "code2wav" | "omni";
         };
         /** StageComputeMemory */
         StageComputeMemory: {
@@ -3282,7 +3282,7 @@ export interface components {
              * Service
              * @enum {string}
              */
-            service: "head" | "asr" | "judge" | "llm" | "llm-api" | "talker" | "code2wav";
+            service: "head" | "asr" | "judge" | "llm" | "llm-api" | "talker" | "code2wav" | "omni";
             /** Unknown Processes */
             unknown_processes: number;
         };

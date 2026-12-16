@@ -1,6 +1,10 @@
-FROM python:3.14-slim AS api
+FROM python:3.14-slim-trixie AS api
 WORKDIR /srv/console
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+# Match the Console PostgreSQL 17 server; scheduled backups use these clients.
+RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client-17 \
+    && rm -rf /var/lib/apt/lists/*
+COPY scripts/console_backup.py scripts/console_backup_worker.py /srv/backup/
 COPY console/backend/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY console/backend/alembic.ini .

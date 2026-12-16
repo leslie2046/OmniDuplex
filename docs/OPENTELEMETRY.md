@@ -6,7 +6,7 @@ StageTiming 数据。请求结束或会话清理时批量生成 Trace；热路�
 
 ## 启用
 
-构建并部署含新 OpenTelemetry 依赖的镜像，在 .env.unified 中启用：
+构建并部署含新 OpenTelemetry 依赖的镜像，在 .env.pipeline 中启用：
 
 ~~~dotenv
 OMNI_OTEL_ENABLED=1
@@ -28,10 +28,10 @@ Trace 可交给 Tempo / Jaeger，metrics 可通过 Collector 输出到 Prometheu
 按照原有方式执行：
 
 ~~~bash
-sh scripts/unified.sh build
-sh scripts/stages.sh cascade_judge_9b start
+sh scripts/pipeline.sh build
+sh scripts/pipeline.sh cascade_judge_9b start
 # 或按当前 profile 使用 unified.sh start
-sh scripts/test-native.sh
+sh scripts/_test-native.sh
 ~~~
 
 首次启用需要重新构建镜像并重启 head。Stages 模式必须按照已有的

@@ -19,7 +19,7 @@ sh scripts/pipeline.sh e2e ps
 sh scripts/pipeline.sh e2e logs
 ```
 
-首次模型未缓存时使用 `HF_HUB_OFFLINE=0 sh scripts/pipeline.sh e2e start`。现有镜像如果已经包含当前 MiniCPM 原生支持，可直接用于部署；如需最新代码构建，请使用原有 `PUSH=1 sh scripts/pipeline.sh build`，部署端按 .env.unified 中的仓库配置执行 pull 后重新启动。
+首次模型未缓存时使用 `HF_HUB_OFFLINE=0 sh scripts/pipeline.sh e2e start`。现有镜像如果已经包含当前 MiniCPM 原生支持，可直接用于部署；如需最新代码构建，请使用原有 `PUSH=1 sh scripts/pipeline.sh build`，部署端按 .env.pipeline 中的仓库配置执行 pull 后重新启动。
 
 - WebUI: 默认 http://127.0.0.1:18081
 - API: 默认 http://127.0.0.1:8090

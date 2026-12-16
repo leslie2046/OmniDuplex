@@ -1,0 +1,9 @@
+**
+!scripts/
+!scripts/inference-monitor.py
+!scripts/node_agent.py
+!scripts/stage_control.py
+!scripts/stage_control_agent.py
+!scripts/stage_release.py
+!scripts/_stages.sh
+!scripts/pipeline_config.py

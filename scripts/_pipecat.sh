@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-[ -f .env.pipecat ] || { echo 'cp .env.pipecat.example .env.pipecat first'; exit 2; }
-pc() { docker compose --env-file .env.pipecat -p omniduplex-pipecat -f docker-compose.pipecat.yml "$@"; }
+[ -f .env.pipeline ] || { echo 'cp .env.pipeline.example .env.pipeline first'; exit 2; }
+pc() { docker compose --env-file .env.pipeline -p omniduplex-pipecat -f docker-compose.pipecat.yml "$@"; }
 guard() {
   [ "${PIPECAT_ALLOW_CONCURRENT:-0}" = 1 ] && return
   for p in omniduplex-stages:head omniduplex-unified:omni omniduplex-v2:aura omniduplex-e2e:minicpm; do
@@ -24,5 +24,5 @@ case "${1:-}" in
  ps) pc ps ;;
  logs) pc logs -f "${2:-gateway}" ;;
  smoke) pc exec -T gateway python -c 'import httpx; r=httpx.get("http://127.0.0.1:8094/ready",timeout=20); print(r.text); r.raise_for_status()' ;;
- *) echo 'Usage: sh scripts/pipecat.sh {prepare|prepare-gateway|prepare-tts|start|gateway-only|stop|ps|logs|smoke}'; exit 2 ;;
+ *) echo 'Usage: sh scripts/_pipecat.sh {prepare|prepare-gateway|prepare-tts|start|gateway-only|stop|ps|logs|smoke}'; exit 2 ;;
 esac

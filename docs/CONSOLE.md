@@ -208,21 +208,10 @@ Console API/UI 升级后即支持网关时间轴与关联工具历史；要使�
 
 管理员可在推理服务详情的每个监控实例展开 GPU 历史趋势，即使该实例当前不可达仍可读取 PostgreSQL。支持最近 1/6/24 小时（分钟原始快照）及 7 天（每五分钟最后一条真实样本，不是均值/峰值）；返回设备选项、四类指标、实际采样时间与最新值/样本范围。查询接口 GET /api/admin/inference/gpu-history?monitor_id=host-a&hours=6&device_ref=...，仅当前身份域管理员及部署中已配置的监控实例，选项优先显示范围内最近存储的 GPU 快照，并补充近期历史设备（最多查询 128 个不同设备引用）；同名同 index 设备显示引用前缀，显式选择更早的设备仍可查询其历史。图表横轴显示浏览器本地时间；没有配置的实例不对外暴露旧数据。图表不跨缺失采样桶或 N/A 连线。即时监控与历史值明确区分。这里是主机级物理 GPU 数据，不代表单 Stage 显存归属或模型就绪状态。实际 L20/A100/H100 与长时间负载/容量需部署验证。
 
-### 独立 Monitor 容器部署（待验证）
+### Node Agent 部署
 
-在推理主机执行：
+每台推理宿主机运行一个 `omniduplex-node-agent`，按已配置的 Compose project 提供独立 Monitor 和 Control 路径。安装、配置和迁移参见 [部署指南](DEPLOYMENT.md#node-agent)；Console 的每个实例保持自己的监控与控制连接及不同 token，旧 URL 仍可读写旧版 Agent。Monitor token 无权执行控制。GPU 指标属于宿主机，多条流水线的 GPU 数据不可直接相加。
 
-```sh
-sh scripts/monitor.sh init
-sh scripts/monitor.sh build
-sh scripts/monitor.sh start aura
-sh scripts/monitor.sh ps
-sh scripts/monitor.sh token
-```
-
-支持 aura、cascade_judge_9b、cascade_judge_api。长期配置写入 .env.monitor（MONITOR_PROFILE、MONITOR_PROJECT、MONITOR_BIND、MONITOR_PORT、MONITOR_INTERVAL）；start 的 profile 参数仅覆盖当次 Compose 调用，升级时保留一致的 profile。镜像可通过 build/push/pull 分发，默认 omniduplex-monitor:local（与 Console 相同默认私有仓库前缀，可调整 MONITOR_IMAGE_PREFIX 和 MONITOR_TAG）。需要 Docker Compose 支持 gpus 字段（2.30+）及 NVIDIA Container Toolkit。容器使用 host PID namespace 使 GPU PID 与 Docker top 对齐，仅请求 NVIDIA utility 能力、不加载模型。启用只读根文件系统、禁用提权、删除 capabilities、独立 token volume。token 命令仅用于管理员私下复制到 OD_INFERENCE_MONITORS，不写日志，不共享到 Console 容器。
-
-默认只发布宿主机 127.0.0.1:8187，跨服务器/容器访问经受控 HTTPS 反代；不要直接公开明文 HTTP。Docker socket 即使 :ro 也有宿主机等价权限，现有固定采样命令需要 ps/inspect/top/exec；此版本未部署 Docker API 授权代理，不能把采集器视为宿主机权限隔离边界。只允许可信运维者构建/部署镜像，HTTP API 不暴露控制接口。可通过 MONITOR_NATIVE_READINESS=0 或 MONITOR_STAGE_MEMORY=0 关闭对应采样；如宿主 /proc 权限不允许读取，Stage 显存归属缺失而非推断。restart: unless-stopped；healthcheck 检查真实快照新鲜度（不代表全部指标可用）。Docker 不会仅因 unhealthy 自动重启。stop/restart/down 只操作 Monitor 项目，down 保留 token volume，升级无需重启模型。没有 systemd 或宿主机 Python 依赖。
 
 ### PostgreSQL 备份与恢复（待验证）
 
@@ -239,17 +228,17 @@ sh scripts/console.sh start --tag v1 --skip-build
 
 默认目录 backups/console（相对仓库根目录），可用 --backup-dir 指定私有目录，目录必须归运行用户所有且权限 0700。备份为一致性快照、自定义归档格式、文件权限 0600；先写临时文件并验证可解码，再原子发布。backup-check 检查格式和完整解码，不等于真实试恢复。恢复仅接受可信运维者自己生成的 Console 归档：归档含可执行 SQL，严禁恢复来自不可信来源的文件。恢复停止 web/API 并生成 pre-restore 安全备份；在数据库容器临时目录生成 SQL，在单事务内重建 public schema 并导入，执行失败回滚。恢复期间 Console Gateway 不可用，恢复成功或失败都不自动启动 Console。恢复时需要额外容器磁盘空间容纳归档及解码 SQL。当前只覆盖 Console 使用的 public schema，不支持自定义扩展/外部 schema 的通用数据库迁移。备份、恢复使用目录锁；不得与其他部署、迁移或手工数据库操作并发执行。
 
-归档包含数据库中的敏感记录及凭据散列，默认没有加密，不通过 HTTP 提供下载，不上传到外部服务。请另行加密后异地存储，并妥善保存与备份匹配的 .env.console、服务端连接密钥和镜像版本（这些不在数据库备份中）。恢复可能重新引入历史账号权限、会话及待发送通知，恢复后须审查权限及凭据，必要时撤销并轮换。定时备份、异地复制和自动保留策略暂未实现。
+归档包含数据库中的敏感记录及凭据散列，默认没有加密，不通过 HTTP 提供下载，不上传到外部服务。请另行加密后异地存储，并妥善保存与备份匹配的 .env.console、服务端连接密钥和镜像版本（这些不在数据库备份中）。恢复可能重新引入历史账号权限、会话及待发送通知，恢复后须审查权限及凭据，必要时撤销并轮换。自动定时备份与保留策略见下节；异地复制暂未实现。
 
 ### 容器化定时备份（待验证）
 
-独立 Backup Worker 使用 PostgreSQL 客户端经 Compose 内网连接 db，不挂载 Docker Socket、不使用宿主机 systemd 或 crontab。按需独立启动，不影响正常 Console 部署。默认每 24 小时成功备份一次，首次无备份时立即执行，失败 5 分钟后重试，正常每分钟检查是否到期。备份名称 scheduled-*.dump，使用与手动备份相同的目录锁、私有文件权限、归档校验及原子发布。默认保留 7 天且至少保留最近 3 份定时备份，只有成功完成新备份才清理；不自动删除手动或恢复前备份。保留策略按文件名时间判断，不等于异地灾备或加密。
+独立 Backup Worker 与 API 共用 `omniduplex-console-api` 镜像，通过独立容器入口运行备份程序（不启动 API），使用 PostgreSQL 17 客户端经 Compose 内网连接 db，不挂载 Docker Socket、不使用宿主机 systemd 或 crontab。按需独立启动，不影响正常 Console 部署。默认每 24 小时成功备份一次，首次无备份时立即执行，失败 5 分钟后重试，正常每分钟检查是否到期。备份名称 scheduled-*.dump，使用与手动备份相同的目录锁、私有文件权限、归档校验及原子发布。默认保留 7 天且至少保留最近 3 份定时备份，只有成功完成新备份才清理；不自动删除手动或恢复前备份。保留策略按文件名时间判断，不等于异地灾备或加密。
 
 ```sh
-sh scripts/console.sh backup-build --tag v1
-sh scripts/console.sh backup-push --tag v1
+sh scripts/console.sh build --tag v1
+sh scripts/console.sh push --tag v1
 # 部署端
-sh scripts/console.sh backup-pull --tag v1
+sh scripts/console.sh pull --tag v1
 sh scripts/console.sh backup-start --tag v1 --skip-build
 sh scripts/console.sh backup-status --tag v1
 sh scripts/console.sh backup-logs --tag v1
@@ -257,35 +246,19 @@ sh scripts/console.sh backup-now --tag v1
 sh scripts/console.sh backup-stop --tag v1
 ```
 
-本地构建可直接 backup-start --tag v1。先启动 db，使用同一 Linux 运维用户执行上述命令及备份/恢复；默认目录 backups/console，可指定 --backup-dir，所有操作须使用同一目录。Worker 以当前运维 UID/GID 运行，要求目录 0700 且归该用户所有。修改 .env.console 中 CONSOLE_BACKUP_INTERVAL_HOURS（1–168）、CONSOLE_BACKUP_RETENTION_DAYS（1–365）、CONSOLE_BACKUP_MIN_KEEP（1–100）后重新 backup-start 生效。backup-status 可查看容器健康，判断依据为最近成功归档时间，不代表真实试恢复。普通 Console 启停命令不管理独立 Worker；完整维护或恢复前先 backup-stop，确认恢复后再启动。Console stop 直接按实际容器的 Compose project 标签发现所有普通服务（含可选 AURA 代理），兼容无项目标签且名称精确为 omniduplex-console-stage-relay 的旧代理，不依赖启动时的 overlay 参数，不停止其他项目、备份 Worker 或一次性维护任务；先停止非数据库服务再停止 db，保留容器、镜像和数据卷。真实宿主机验收待完成。备份镜像需独立构建/发布，正常 API/Web 镜像不变。备份仍是本地未加密敏感文件，需自行加密异地复制，监控磁盘余量。
+本地构建可直接 backup-start --tag v1。先启动 db，使用同一 Linux 运维用户执行上述命令及备份/恢复；默认目录 backups/console，可指定 --backup-dir，所有操作须使用同一目录。Worker 以当前运维 UID/GID 运行，要求目录 0700 且归该用户所有。修改 .env.console 中 CONSOLE_BACKUP_INTERVAL_HOURS（1–168）、CONSOLE_BACKUP_RETENTION_DAYS（1–365）、CONSOLE_BACKUP_MIN_KEEP（1–100）后重新 backup-start 生效。backup-status 可查看容器健康，判断依据为最近成功归档时间，不代表真实试恢复。普通 Console 启停命令不管理独立 Worker；完整维护或恢复前先 backup-stop，确认恢复后再启动。Console stop 直接按实际容器的 Compose project 标签发现所有普通服务（含可选 AURA 代理），兼容无项目标签且名称精确为 omniduplex-console-stage-relay 的旧代理，不依赖启动时的 overlay 参数，不停止其他项目、备份 Worker 或一次性维护任务；先停止非数据库服务再停止 db，保留容器、镜像和数据卷。真实宿主机验收待完成。旧版本迁移：先 `backup-stop`，拉取新 API 镜像后以相同标签、运维用户和备份目录执行 `backup-start --skip-build`，Compose 会重新创建备份容器，既有备份文件保留；无需单独构建/发布 backup 镜像。旧 backup-build/push/pull 命令兼容保留，均只操作 API 镜像。升级 API 镜像后须单独执行 backup-start 以更新备份容器；它不会重启 API 或 Web。备份仍是本地未加密敏感文件，需自行加密异地复制，监控磁盘余量。
 
-### 独立 Stage Control Agent（待验证）
+### Node Agent 的 Stage Control（待验证）
 
-与只读 Monitor 独立部署，默认不启动、不由 Console 自动启用。当前仅用于受信任运维者验证控制协议，不包含 Console 管理员接口或界面。
-
-```sh
-sh scripts/stage-control.sh init
-sh scripts/stage-control.sh build
-sh scripts/stage-control.sh start aura
-sh scripts/stage-control.sh ps
-sh scripts/stage-control.sh token
-```
-
-支持 aura、cascade_judge_9b、cascade_judge_api。持久配置写入 .env.stage-control；start 的 profile 参数仅覆盖当次启动。独立镜像支持 build/push/pull；stop、restart、down 只管理 Agent 容器。down 保留 control-state volume（凭据及任务记录）。
-
-默认回环监听 8188，独立随机 Bearer Token，不复用 Monitor Token。跨主机只允许受控 HTTPS 反代，限制来源，严禁公网暴露。Docker socket 即使 :ro 也有宿主机等价权限；只允许可信管理员部署镜像，不给 Console 容器挂载 socket。当前没有 Docker API 授权代理。
-
-协议：GET /v1/control/health，POST /v1/control/restart（JSON: id 为32位小写十六进制随机操作 ID，service 为当前 profile 的固定 worker 名，replica 为 Monitor 返回的12位 ID，started_at 为该副本启动时间，confirm 必须为 true），GET /v1/control/operations/{id}。所有接口要求独立 Bearer 认证。不允许 head、webui、llm-api 或 external-runtime，不支持多副本重启。只操作完整容器 ID，拒绝过期启动时间及 profile 不匹配。
-
-异步任务持久化状态 running/rejected/unknown/restart_returned；重复同 ID 同内容查询已有记录，不重放；同 ID 不同内容拒绝；同时最多一个运行任务，达到10000条记录后拒绝新任务而不是删除幂等历史。Agent 重启后将运行中任务标记 unknown，不自动重试。restart_returned 只表示 Docker restart 命令成功返回，readiness_verified 永远为 false，不代表 Native membership 或模型就绪。当前采用原容器 restart，不重建容器，与 stages.sh force-recreate 语义不同，尚未验证 Native 动态重新注册。此阶段禁止用于生产会话；测试前断开会话，不与本机 stages.sh 或其他运维命令并发操作。下一阶段需要共享维护锁、原生重新注册确认、Console 管理员授权/审计和 UI；Agent 日志及记录不是完整用户身份审计。
+控制协议仍为 `GET /v1/control/health`、`POST /v1/control/restart` 和 `GET /v1/control/operations/{id}`，新版 Agent 在这些路径前加 `/projects/<compose-project>`。独立随机 Control token 不复用 Monitor token。任务幂等、单阶段目标检查和重启后验证继续由原来的模块负责。完整部署与权限边界见 [部署指南](DEPLOYMENT.md#node-agent)。
 
 #### Stage 重启后可路由验证（待验证）
 
-新 Agent 在发送 restart 前必须取得 Head 内部 stage-readiness 的新鲜快照，目标 Stage 必须恰有一个已挂载且可路由副本，warmup 已结束。要求 Native Head 已启用 OMNI_STAGE_READINESS_ENABLED=1。重启后最多等待约 1200 秒，核对 Head 容器 ID 与启动时间不变、目标容器 ID 不变且启动时间更新、该 Stage 出现新代际之后的 MembershipController attachment 日志、当前快照再次显示恰好一个 attached/routable 副本。满足时记 service_routable / readiness_verified=true；超时、代际变化等记 unknown，绝不自动重放。旧 restart_returned 记录仍保留且未验证。不将可路由观测等同于端到端推理成功或精确 native replica 与 Docker PID 身份证明。尚未共享宿主机维护锁，禁止与 stages.sh 并发操作；仍须先断开会话，实际 GPU 验证前不开放生产 Console 重启入口。
+新 Agent 在发送 restart 前必须取得 Head 内部 stage-readiness 的新鲜快照，目标 Stage 必须恰有一个已挂载且可路由副本，warmup 已结束。要求 Native Head 已启用 OMNI_STAGE_READINESS_ENABLED=1。重启后最多等待约 1200 秒，核对 Head 容器 ID 与启动时间不变、目标容器 ID 不变且启动时间更新、该 Stage 出现新代际之后的 MembershipController attachment 日志、当前快照再次显示恰好一个 attached/routable 副本。满足时记 service_routable / readiness_verified=true；超时、代际变化等记 unknown，绝不自动重放。旧 restart_returned 记录仍保留且未验证。不将可路由观测等同于端到端推理成功或精确 native replica 与 Docker PID 身份证明。使用下述宿主机共享维护锁，仍禁止手工 Docker 并发操作；仍须先断开会话，实际 GPU 验证前不开放生产 Console 重启入口。
 
 #### 本地与远程 Stage 维护互斥（待验证）
 
-从同一个推理主机仓库路径执行 stages.sh 和 stage-control.sh。两者默认共用仓库根目录 .omniduplex-stage.lock；如需跨工作目录使用，必须在两侧设置同一个绝对路径 OMNI_STAGE_LOCK_FILE。Agent 启动脚本预先创建该普通文件，Compose 以只读单文件 bind mount 传入 /run/stage-maintenance.lock。Agent 在调用 Docker 前申请非阻塞排他 flock，持有到就绪验证结束；已有本地维护操作则 rejected / maintenance_in_progress，缺失锁则拒绝操作。不要删除、替换、移动锁文件或在 Agent 运行中改用另一锁路径，否则 inode 不同会使互斥失效。升级 Agent 镜像并重新执行 stage-control.sh start（不是仅 restart），确保挂载生效。Linux 本地文件系统部署；手工 docker 命令不受此锁保护。Agent 被强制终止时内核释放锁，但已发出的 Docker 操作可能仍在执行，须先人工确认状态再继续维护。共享锁不是会话排空机制，实际 GPU 环境验证仍需完成。
+从同一个推理主机仓库路径执行 pipeline.sh 和 pipeline.sh agent。两者默认共用仓库根目录 .omniduplex-stage.lock；如需跨工作目录使用，必须在两侧设置同一个绝对路径 OMNI_STAGE_LOCK_FILE。Agent 启动脚本预先创建该普通文件，Compose 以只读单文件 bind mount 传入 /run/stage-maintenance.lock。Agent 在调用 Docker 前申请非阻塞排他 flock，持有到就绪验证结束；已有本地维护操作则 rejected / maintenance_in_progress，缺失锁则拒绝操作。不要删除、替换、移动锁文件或在 Agent 运行中改用另一锁路径，否则 inode 不同会使互斥失效。升级 Agent 镜像并重新执行 pipeline.sh agent start（不是仅 restart），确保挂载生效。Linux 本地文件系统部署；手工 docker 命令不受此锁保护。Agent 被强制终止时内核释放锁，但已发出的 Docker 操作可能仍在执行，须先人工确认状态再继续维护。共享锁不是会话排空机制，实际 GPU 环境验证仍需完成。
 
 #### Console Stage 运维 API（待验证）
 
@@ -347,14 +320,14 @@ Stage Control 与本地主机维护使用同一个空锁文件，保留 inode；
 
 #### 宿主机受控镜像升级原语（待验证）
 
-固定命令 `OMNI_CONFIRM_DRAINED=1 sh scripts/stages.sh aura upgrade`（也支持 cascade_judge_9b）。管理员须先在 Console 暂停并排空实例、阻断直连入口、确认备用实例仍可承接流量；宿主机命令不会自行访问 Console 或解除门控。部署者先将 .env.unified 中唯一 OMNI_IMAGE= 设置为可信的 `registry/repo@sha256:<64位摘要>`（拒绝可变 tag 和冲突环境覆盖），保存旧部署配置和 release digest 用于人工回退。命令持有宿主机维护锁，校验当前 profile、单副本运行基线；先拉取固定镜像并取得实际 image ID，再停止 Head 与全部 Native Stage，确认旧进程全部停止，保留数据卷，使用 Compose 固定版本整组重建（不构建、不再次 pull），验证新 Head 代际、所有 Native 容器实际 image ID、运行状态及新的 Native 路由就绪状态。任何不确定结果都返回失败，不自动降级或恢复网关接入。运维人员仍须在 Console 执行实际文本+音频探测后手动恢复，再升级下一台。本命令不是远程自动镜像发布。API 级联、跨版本配置兼容及真实 GPU 待验证。若在停止前失败，应恢复原持久部署配置再做其他运维；停止后失败须人工核查，不应混用不同版本 Head/Stage。
+固定命令 `OMNI_CONFIRM_DRAINED=1 sh scripts/pipeline.sh aura upgrade`（也支持 cascade_judge_9b）。管理员须先在 Console 暂停并排空实例、阻断直连入口、确认备用实例仍可承接流量；宿主机命令不会自行访问 Console 或解除门控。部署者先将 .env.pipeline 中唯一 OMNI_IMAGE= 设置为可信的 `registry/repo@sha256:<64位摘要>`（拒绝可变 tag 和冲突环境覆盖），保存旧部署配置和 release digest 用于人工回退。命令持有宿主机维护锁，校验当前 profile、单副本运行基线；先拉取固定镜像并取得实际 image ID，再停止 Head 与全部 Native Stage，确认旧进程全部停止，保留数据卷，使用 Compose 固定版本整组重建（不构建、不再次 pull），验证新 Head 代际、所有 Native 容器实际 image ID、运行状态及新的 Native 路由就绪状态。任何不确定结果都返回失败，不自动降级或恢复网关接入。运维人员仍须在 Console 执行实际文本+音频探测后手动恢复，再升级下一台。本命令不是远程自动镜像发布。API 级联、跨版本配置兼容及真实 GPU 待验证。若在停止前失败，应恢复原持久部署配置再做其他运维；停止后失败须人工核查，不应混用不同版本 Head/Stage。
 
 #### Console 自动滚动版本发布（待验证）
 
 在原滚动任务状态机增加整实例 release 操作；普通单 Stage 重启保持兼容，无需新增数据库迁移（0029 的计划 JSONB 保存已批准发布指纹，Stage 操作复用原有持久化日志）。默认禁用。配置流程：
 
-1. 部署者在每台目标宿主机备份原 .env.unified 和部署配置，明确批准新镜像的不可变 digest，将每台 .env.unified 唯一 OMNI_IMAGE= 设置为同一镜像引用，并先在宿主机 docker pull 该固定引用。模型、部署 YAML、GPU、缓存、网络、协议兼容由部署者提前验证；不由 Console 修改。不要在发布期间编辑配置或执行其他本地维护。
-2. 构建/拉取新版 Stage Control 镜像，确认没有未结束操作，再在各部署目录执行 CONTROL_RELEASE_ENABLED=1 sh scripts/stage-control.sh start aura（或 cascade_judge_9b）。这是显式主机 opt-in；使用只读部署目录 bind mount、相同绝对宿主机路径和 DAC_READ_SEARCH（仅为读取非 root 所有的 0600 部署配置，不修改凭据权限）。Agent 已持有 Docker socket 等价宿主机 root 权限，必须仅部署在可信专用网络；不提供通用 shell 或 Docker API 代理。镜像预拉取避免挂载宿主机 Registry 凭据。正常 Stage Control 不挂载部署目录。关闭该能力前确保没有未完成发布，再以原命令（不带 opt-in）重新创建 Agent。
+1. 部署者在每台目标宿主机备份原 .env.pipeline 和部署配置，明确批准新镜像的不可变 digest，将每台 .env.pipeline 唯一 OMNI_IMAGE= 设置为同一镜像引用，并先在宿主机 docker pull 该固定引用。模型、部署 YAML、GPU、缓存、网络、协议兼容由部署者提前验证；不由 Console 修改。不要在发布期间编辑配置或执行其他本地维护。
+2. 构建/拉取新版 Stage Control 镜像，确认没有未结束操作，再在各部署目录执行 CONTROL_RELEASE_ENABLED=1 sh scripts/pipeline.sh agent start（项目映射须为 aura 或 cascade_judge_9b）。这是显式主机 opt-in；使用只读部署目录 bind mount、相同绝对宿主机路径和 DAC_READ_SEARCH（仅为读取非 root 所有的 0600 部署配置，不修改凭据权限）。Agent 已持有 Docker socket 等价宿主机 root 权限，必须仅部署在可信专用网络；不提供通用 shell 或 Docker API 代理。镜像预拉取避免挂载宿主机 Registry 凭据。正常 Stage Control 不挂载部署目录。关闭该能力前确保没有未完成发布，再以原命令（不带 opt-in）重新创建 Agent。
 3. Console 设置 OD_ROLLING_RELEASES（如 {"aura":"registry.internal/omniduplex@sha256:<64位小写十六进制摘要>"}），并在每个池成员 OD_STAGE_CONTROLS 条目设置 allow_release=true。至少两个成员、专属 Head 端点、可用 Monitor 和 Control Agent。重启 Console API 载入配置；同一身份域所有 API 副本必须使用一致配置和代码。默认无 release 入口。
 4. 推理服务详情的自动滚动任务选择「整实例版本发布」，界面显示部署者批准的固定引用及执行顺序。请求只含 service、stage=release、expected_release_ref（发布引用指纹）、id、confirm，不允许任意镜像地址、命令或参数。任务入队后、暂停任何实例前，后台验证每个 Agent 的 profile、已批准指纹、预拉取镜像及单实例基线；每轮切换前重复全池预检。预检失败在任务记录显示 failed，不关闭未开始实例。慢速远程观测在接入事务锁外执行，进入事务后重新核对任务、租约、门控、健康及身份；配置身份改变使任务停止。每个实例排空后再核对旧 Head 代际，先持久化命令意图，再 POST /v1/control/upgrade。Agent 固定脚本在宿主机维护锁下使用已有预拉取镜像、重建整组 Head/Native Stage、检查实际 image ID 及新 Head 就绪，读取 POST 同 ID 不重复执行。Console 只 GET 原任务 ID 观察结果；升级最长40分钟状态等待，不确定结果人工核查解除至少40分钟。实际生成探测前后均交叉核对 Agent 与 Monitor 的新 Head 代际、批准镜像和健康状态，确认探测后没有更换 Head，才恢复流量并进入下一实例。失败、停止、超时或身份变化时保留目标暂停；不自动回滚、重发、删除数据卷或切换镜像。重新启动发布任务可能重建已经处于批准版本的实例，需管理员确认。
 5. 失败后先停发后续任务、核查宿主机，依据旧 digest 与备份配置手动回退，确认所有 Native 容器一致且生成探测通过后再恢复。真实多机 GPU、私有仓库访问、跨版本兼容、只读挂载/文件权限及故障恢复须部署验收。该发布只更新 Native Head/Stage 容器，不负责 Console、WebUI 或其他外部服务的版本升级。

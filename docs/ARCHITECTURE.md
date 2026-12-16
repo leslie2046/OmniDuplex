@@ -24,3 +24,5 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 ## 控制平面
 
 控制台独立部署，通过应用绑定选择推理流水线。身份、应用、密钥及工具授权由 Console 管理；原生 Runtime 负责实时会话及模型 Stage。详见 [控制台设计](CONSOLE.md)、[流水线](PIPELINES.md)、[推理服务](INFERENCE_SERVICES.md)。
+
+推理主机各自运行一个 Node Agent（Monitor 与 Stage Control 模块），Console 通过独立 token 按项目集中访问；详见 [部署拓扑](DEPLOYMENT.md#node-agent)。
