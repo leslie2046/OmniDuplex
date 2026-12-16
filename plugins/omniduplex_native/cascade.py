@@ -24,7 +24,7 @@ from omniduplex_native.text import DEFAULT_PROMPT, clean_asr, output_text, rende
 from omniduplex_native.projection import CascadeDataPlane
 from omniduplex_native.stage_timing import (has_pcm, llm_token_counts, llm_reasoning_observed, llm_api_usage,
     talker_output_visible, talker_terminal_success)
-from omniduplex_native.sentence_stream import plan_sentence_forward
+from omniduplex_native.tts_stream import plan as plan_tts
 from omniduplex_native.tool_parser import parser_name_for_model
 from omniduplex_native.api_profile import enabled as api_stage_enabled, api_prompt
 from omniduplex_native.api_routes import ROUTE_FIELD, ROUTE_INFO, route_for_update, signing_key
@@ -97,9 +97,6 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
     def configure_async_chunk(self, *, enabled):
         self.incremental_tts = bool(enabled and os.environ.get("OMNI_INCREMENTAL_TTS", "1") == "1")
 
-    def resumable_downstream_stage_ids(self, *, stage_count):
-        return frozenset(i for i in (self.llm + 1, self.codec) if i < stage_count) if self.incremental_tts else frozenset()
-
     def plan_partial_stage_output(self, orchestrator, stage_id, replica_id, output, req_state):
         if not self.incremental_tts:
             return None
@@ -110,7 +107,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             return None
         if state.tools and self.data_plane.parser_name not in {"qwen3_json", "qwen3_xml", "openai_api"}:
             return None
-        return plan_sentence_forward(stage_id, output, req_state, llm=self.llm)
+        return plan_tts(orchestrator, stage_id, output, req_state, llm=self.llm)
 
     def observe_stage_timing(self, stage_id, output, req_state, pool):
         state = self.data_plane.requests.get(req_state.request_id)

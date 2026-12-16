@@ -1,0 +1,112 @@
+"""One native Qwen3-TTS text input per duplex response."""
+from dataclasses import dataclass
+import os
+
+from omniduplex_native.text import output_text, speech_prefix
+
+
+@dataclass
+class TextStream:
+    sent: str = ""
+    closed: bool = False
+
+    def advance(self, text, final):
+        if self.closed:
+            return None
+        # A byte-level decoder may end a partial UTF-8 character with U+FFFD.
+        text = text.strip()
+        if not final:
+            text = text.rstrip("\ufffd").rstrip()
+        if not text.startswith(self.sent):
+            raise ValueError("Cannot revise text already submitted to Talker")
+        delta = text[len(self.sent):]
+        self.sent = text
+        self.closed = final
+        return delta if delta or final else None
+
+
+@dataclass
+class Append:
+    token_ids: list[int]
+    final: bool
+
+
+async def submit_append(pool, request_id, update):
+    from vllm_omni.engine.messages import TextInputUpdate
+
+    if update.token_ids or update.final:
+        await pool.append_text(TextInputUpdate(
+            request_id=request_id, token_ids=update.token_ids, final=update.final))
+
+
+def condition(info, output):
+    ids = getattr(output, "omniduplex_input_ids", None)
+    if ids:
+        info["non_streaming_mode"] = [False]
+        info["input_stream"] = {"token_ids": ids, "final": False}
+
+
+def plan(orchestrator, stage_id, output, req, *, llm, aura=False):
+    if (stage_id != llm or not req.session_owned or req.final_stage_id <= llm
+            or orchestrator._stage_receives_async_chunks(llm + 1)):
+        return None
+    states = req.streaming.bridge_states
+    stream = states.setdefault("omniduplex_tts", TextStream())
+    if stream.closed:
+        return Append([], False) if stream.sent else None
+    final = bool(getattr(output, "finished", False) or getattr(output, "is_segment_finished", False))
+    if aura:
+        from vllm_omni.model_executor.models.aura_omni.duplex.sentence_tts import (
+            stage1_tts_text, _note_talker_handoff)
+        from vllm_omni.model_executor.stage_input_processors.aura_omni import (
+            _speech_text, is_control_text_prefix, is_effectively_silent)
+
+        raw = stage1_tts_text(orchestrator, output, cache=states.setdefault("aura_decode", {}),
+                              aura_stage_id=llm)
+        if "<" in raw.rsplit(">", 1)[-1]:
+            raw = raw[:raw.rfind("<")]
+        text = "" if is_control_text_prefix(raw) or is_effectively_silent(raw) else _speech_text(raw)
+    else:
+        text = speech_prefix(output_text(output))
+
+    # Some providers deliver EOF as an empty terminal event.
+    if final and not text and stream.sent:
+        text = stream.sent
+    started = bool(stream.sent)
+    # A terminal-only result can take the ordinary complete-prompt path.
+    if final and not started:
+        return None
+    delta = stream.advance(text, final)
+    if delta is None:
+        return None
+    from vllm.tokenizers import cached_tokenizer_from_config
+    config = orchestrator.stage_pools[llm + 1].stage_vllm_config.model_config
+    tokenizer = cached_tokenizer_from_config(config)
+    ids = tokenizer.encode(delta, add_special_tokens=False) if delta else []
+    if delta and not ids:
+        raise ValueError("Talker tokenizer returned an empty text update")
+    if started:
+        return Append(ids, final)
+
+    from vllm_omni.engine.duplex.plugin import PartialStageForward
+    from vllm_omni.engine.duplex.sentence_tts import SentenceTtsOutput
+
+    if aura:
+        _note_talker_handoff(orchestrator, req)
+    view = SentenceTtsOutput(req.request_id, delta)
+    view.omniduplex_input_ids = ids
+    # The scheduler rejects resumable prompts. Text EOF travels separately
+    # through append_text, even if the last chunk has no additional tokens.
+    return PartialStageForward(output=view, is_final_update=True, source_stage_id=llm)
+
+
+def aura_plan(plugin, orchestrator, stage_id, output, req):
+    if os.getenv("OMNI_INCREMENTAL_TTS", "1") != "1" or stage_id != plugin.stages.aura:
+        return None
+    state = plugin.data_plane._requests.get(req.request_id)
+    if state is None or not state.audio_output:
+        return None
+    info = req.prompt.get("additional_information") or {}
+    if info.get("tts_task_type", "CustomVoice") != "CustomVoice":
+        return None
+    return plan(orchestrator, stage_id, output, req, llm=stage_id, aura=True)
