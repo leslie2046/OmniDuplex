@@ -61,7 +61,7 @@ test('当前异常检测区分严重、低样本和陈旧观测',async({page})=>
   await drawer.getByRole('button',{name:'恢复默认值'}).click()
   await expect(gpu).toHaveValue('95')
   await gpu.fill('98')
-  await drawer.getByRole('button',{name:'取消'}).click()
+  await drawer.getByRole('button',{name:/^取\s*消$/}).click()
   await expect(drawer).toBeHidden()
   await edit.click()
   await expect(gpu).toHaveValue('95')
