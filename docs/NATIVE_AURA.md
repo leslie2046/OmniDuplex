@@ -27,7 +27,7 @@ sh scripts/pipeline.sh aura verify
 ```
 
 If starting with a fresh cache, download the three models first. The existing
-`.env.unified` supplies the image, GPU, cache and port settings. Use
+`.env.pipeline` supplies the image, GPU, cache and port settings. Use
 `HF_HUB_OFFLINE=0` only if an online model download is intended.
 
 The new `deploy/native/aura.yaml` is adapted from the pinned upstream
@@ -70,7 +70,7 @@ sh scripts/pipeline.sh aura logs aura
 sh scripts/pipeline.sh aura stop
 ```
 
-Equivalent lower-level command: `sh scripts/stages.sh aura restart talker`.
+Equivalent lower-level command: `sh scripts/pipeline.sh aura restart talker`.
 Other workers must retain their container IDs. Head restart requires a full
 coordinated stop/start, and live session continuity during worker restart
 is not guaranteed. The GPU budgets are unchanged; verify free VRAM and fresh

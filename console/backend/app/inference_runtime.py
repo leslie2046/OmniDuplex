@@ -11,12 +11,13 @@ from .config import Settings, InferenceMonitor
 from .models import User
 
 PROFILES = {
+    "e2e": ("omni",),
     "cascade_judge_9b": ("head", "asr", "judge", "llm", "talker", "code2wav"),
     "cascade_judge_api": ("head", "asr", "judge", "llm-api", "talker", "code2wav"),
     "aura": ("head", "asr", "llm", "talker", "code2wav"),
 }
-Profile = Literal["cascade_judge_9b", "cascade_judge_api", "aura"]
-Service = Literal["cascade-local", "cascade-api", "aura"]
+Profile = Literal["cascade_judge_9b", "cascade_judge_api", "aura", "e2e"]
+Service = Literal["cascade-local", "cascade-api", "aura", "minicpm-o"]
 MAX_BYTES = 65536
 MAX_AGE = 120
 
@@ -40,7 +41,7 @@ class Replica(StrictModel):
 
 
 class Stage(StrictModel):
-    service: Literal["head", "asr", "judge", "llm", "llm-api", "talker", "code2wav"]
+    service: Literal["head", "asr", "judge", "llm", "llm-api", "talker", "code2wav", "omni"]
     replicas: list[Replica] = Field(max_length=64)
 
 
@@ -96,7 +97,7 @@ class ComputeMemory(StrictModel):
 
 
 class StageComputeMemory(ComputeMemory):
-    service: Literal["head", "asr", "judge", "llm", "llm-api", "talker", "code2wav"]
+    service: Literal["head", "asr", "judge", "llm", "llm-api", "talker", "code2wav", "omni"]
 
 
 class StageMemory(StrictModel):

@@ -1,0 +1,49 @@
+name: Node Agent
+on:
+  push:
+    paths: &paths
+      - 'scripts/**'
+      - 'Dockerfile.node-agent*'
+      - 'docker-compose.node-agent*.yml'
+      - '.env.*.example'
+      - 'deploy/native/node-agent.yaml'
+      - 'tests/test_node_agent.py'
+      - 'tests/test_stage_control.py'
+      - 'tests/test-stages.sh'
+      - 'tests/test_build_all.py'
+      - '.github/workflows/node-agent.yml'
+  pull_request:
+    paths: *paths
+permissions:
+  contents: read
+jobs:
+  agent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m unittest discover -s tests -p test_node_agent.py -v
+          python -m unittest discover -s tests -p test_stage_control.py -v
+          python -m unittest discover -s tests -p test_build_all.py -v
+          sh tests/test-stages.sh
+          for s in scripts/*.sh; do sh -n "$s"; done
+      - run: |
+          sh scripts/pipeline.sh init
+          touch .omniduplex-stage.lock
+          CONTROL_MAINTENANCE_LOCK="$PWD/.omniduplex-stage.lock" docker compose --env-file .env.pipeline -f docker-compose.node-agent.yml config --quiet
+          CONTROL_RELEASE_DIR="$PWD" CONTROL_MAINTENANCE_LOCK="$PWD/.omniduplex-stage.lock" docker compose --env-file .env.pipeline -f docker-compose.node-agent.yml -f docker-compose.node-agent-release.yml config --quiet
+          docker build -f Dockerfile.node-agent -t node-agent-ci .
+          docker run --rm --entrypoint docker node-agent-ci compose version
+      - name: CPU-only container smoke test
+        run: |
+          docker run -d --name node-agent-ci --read-only --cap-drop ALL --security-opt no-new-privileges -v node-agent-ci:/state -v "$PWD/deploy/native/node-agent.yaml:/etc/omniduplex/node-agent.yaml:ro" node-agent-ci
+          docker exec node-agent-ci python -c 'import time; time.sleep(2)'
+          docker exec node-agent-ci python -c 'import urllib.request; from pathlib import Path; token=Path("/state/omniduplex-stages/control/token").read_text().strip(); req=urllib.request.Request("http://127.0.0.1:8187/projects/omniduplex-stages/v1/control/health",headers={"Authorization":"Bearer "+token}); assert urllib.request.urlopen(req,timeout=5).status==200'
+      - if: always()
+        run: |
+          docker rm -f node-agent-ci || true
+          docker volume rm node-agent-ci || true

@@ -176,7 +176,7 @@ OD_CASCADE_API_ROUTES='{"qwen":{"connection_ref":"internal","model_id":"qwen3.5-
 | qwen | https://dashscope.aliyuncs.com/compatible-mode/v1 | [百炼 Chat API](https://www.alibabacloud.com/help/zh/model-studio/qwen-api-via-openai-chat-completions) |
 | minimax | https://api.minimaxi.com/anthropic | [Messages API](https://platform.minimaxi.com/docs/api-reference/text-anthropic-api) |
 
-固定模式：在私有 .env.unified 配置 OMNI_LLM_API_PROVIDER、OMNI_LLM_API_MODEL、OMNI_LLM_API_KEY；BASE_URL 可为空以使用默认值。自托管务必改为 Worker 可达的实际地址。云供应商要求 HTTPS 和非空密钥。地域/业务空间 URL 可显式覆盖（千问也支持新的 workspace 专属兼容域名）。MiniMax 使用官方推荐的 Anthropic 协议；若填入国内或国际官方 OpenAI 根 /v1，Worker 将映射到同一域名的 /anthropic，非官方自定义地址则必须明确填写 /anthropic。Console 仍可使用 OpenAI 根做目录发现（若供应商提供 /models），并不负责推理。
+固定模式：在私有 .env.pipeline 配置 OMNI_LLM_API_PROVIDER、OMNI_LLM_API_MODEL、OMNI_LLM_API_KEY；BASE_URL 可为空以使用默认值。自托管务必改为 Worker 可达的实际地址。云供应商要求 HTTPS 和非空密钥。地域/业务空间 URL 可显式覆盖（千问也支持新的 workspace 专属兼容域名）。MiniMax 使用官方推荐的 Anthropic 协议；若填入国内或国际官方 OpenAI 根 /v1，Worker 将映射到同一域名的 /anthropic，非官方自定义地址则必须明确填写 /anthropic。Console 仍可使用 OpenAI 根做目录发现（若供应商提供 /models），并不负责推理。
 
 共享模式示例（私有文件、占位值须替换；实际模型 ID 需在账号侧可用）：
 

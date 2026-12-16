@@ -2,9 +2,9 @@
 # Native headless stages, with explicit service-level lifecycle operations.
 set -eu
 cd "${OMNI_STAGE_DEPLOY_DIR:-$(dirname "$0")/..}"
-[ -f .env.unified ] || { echo 'cp .env.unified.example .env.unified first' >&2; exit 2; }
+[ -f .env.pipeline ] || { echo 'cp .env.pipeline.example .env.pipeline first' >&2; exit 2; }
 usage() {
-  echo 'Usage: sh scripts/stages.sh {cascade_judge_9b|cascade_judge_api|aura} {config|start|stop|ps|logs [service]|pull [service]|restart service|upgrade|verify|api-status [llm-api|asr-api]}' >&2
+  echo 'Usage: sh scripts/_stages.sh {cascade_judge_9b|cascade_judge_api|aura} {config|start|stop|ps|logs [service]|pull [service]|restart service|upgrade|verify|api-status [llm-api|asr-api]}' >&2
   exit 2
 }
 OMNI_STAGE_PROFILE=${1:-}
@@ -32,7 +32,8 @@ if [ "$OMNI_ASR_API_ENABLED" = 1 ] && [ "$API_LLM" != 1 ]; then
 fi
 export OMNI_SPLIT_API_WORKER OMNI_ASR_API_ENABLED
 export OMNI_STAGE_PROFILE OMNI_STAGE_MODEL OMNI_LLM_STAGE_ID OMNI_TALKER_STAGE_ID OMNI_CODEC_STAGE_ID
-PROJECT=omniduplex-stages
+PROJECT=${OMNI_PROJECT:-omniduplex-stages}
+printf "%s\n" "$PROJECT" | grep -Eq "^[a-z0-9][a-z0-9_-]{0,63}$" || exit 2
 if [ "${OMNI_EXTERNAL_RUNTIME:-0}" != 0 ]; then
   echo 'Experimental external runtime was removed; use native headless deployment.' >&2
   exit 2
@@ -45,7 +46,7 @@ compose() {
   # Include the optional worker in lifecycle operations such as stop even
   # when the shell flag was not re-exported. Start still selects explicit services.
   if [ "$API_LLM" = 1 ]; then set -- --profile api-asr "$@"; fi
-  docker compose --env-file .env.unified -p "$PROJECT" -f docker-compose.stages.yml "$@"
+  docker compose --env-file .env.pipeline -p "$PROJECT" -f docker-compose.stages.yml "$@"
 }
 validate_service() {
   case "$1" in
@@ -303,14 +304,14 @@ restart_worker() {
   return 1
 }
 # Whole-instance release upgrade for a drained native route. Persist the
-# deployment image in .env.unified; mutable tags and conflicting overrides
+# deployment image in .env.pipeline; mutable tags and conflicting overrides
 # are intentionally rejected.
 upgrade_instance() {
   [ "$API_LLM" = 0 ] || { echo 'API cascade upgrade is not supported by this command' >&2; return 2; }
   [ "${OMNI_CONFIRM_DRAINED:-0}" = 1 ] || { echo 'Pause and drain this instance in Console first; confirm direct clients are disconnected' >&2; return 2; }
-  [ "$(grep -c '^OMNI_IMAGE=' .env.unified || true)" = 1 ] || { echo 'Set exactly one OMNI_IMAGE=repository@sha256:digest line in .env.unified' >&2; return 2; }
-  release=$(sed -n 's/^OMNI_IMAGE=//p' .env.unified)
-  printf '%s\n' "$release" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[0-9a-f]{64}$' || { echo 'Upgrade requires an immutable image digest in .env.unified' >&2; return 2; }
+  [ "$(grep -c '^OMNI_IMAGE=' .env.pipeline || true)" = 1 ] || { echo 'Set exactly one OMNI_IMAGE=repository@sha256:digest line in .env.pipeline' >&2; return 2; }
+  release=$(sed -n 's/^OMNI_IMAGE=//p' .env.pipeline)
+  printf '%s\n' "$release" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[0-9a-f]{64}$' || { echo 'Upgrade requires an immutable image digest in .env.pipeline' >&2; return 2; }
   [ "${OMNI_IMAGE:-$release}" = "$release" ] || { echo 'OMNI_IMAGE override differs from the persisted release; unset it' >&2; return 2; }
   export OMNI_IMAGE="$release"
   maintenance_lock
@@ -318,7 +319,7 @@ upgrade_instance() {
   # lock used by ordinary maintenance. These are internal Agent arguments.
   if [ -n "${OMNI_EXPECTED_RELEASE_REF:-}" ]; then
     [ "$(printf 'release:%s' "$release" | sha256sum | cut -d' ' -f1)" = "$OMNI_EXPECTED_RELEASE_REF" ] || { echo 'Release changed' >&2; return 2; }
-    [ "$(sed -n 's/^OMNI_IMAGE=//p' .env.unified)" = "$release" ] || { echo 'Persisted release changed' >&2; return 2; }
+    [ "$(sed -n 's/^OMNI_IMAGE=//p' .env.pipeline)" = "$release" ] || { echo 'Persisted release changed' >&2; return 2; }
   fi
   check_profile
   check_native_mode

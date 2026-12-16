@@ -3,8 +3,8 @@ on:
   push:
     paths: &paths
       - 'scripts/inference-monitor.py'
-      - 'scripts/monitor-entrypoint.py'
-      - 'Dockerfile.monitor'
+      - 'scripts/node_agent.py'
+      - 'Dockerfile.node-agent'
       - '.github/workflows/monitor-docker-health.yml'
   pull_request:
     paths: *paths
@@ -18,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build Monitor with its actual Docker CLI
-        run: docker build -f Dockerfile.monitor -t monitor-health-ci .
+        run: docker build -f Dockerfile.node-agent -t monitor-health-ci .
       - name: Sample mixed healthcheck inventory using the real Docker daemon
         run: |
           set -eu
@@ -31,7 +31,7 @@ jobs:
           import os
           import runpy
           import time
-          sample = runpy.run_path("/srv/monitor/inference-monitor.py")["sample_stages"]
+          sample = runpy.run_path("/srv/control/inference-monitor.py")["sample_stages"]
           for _ in range(30):
               status, stages = sample(os.environ["TEST_PROJECT"], "cascade_judge_api")
               assert status == "ok", status

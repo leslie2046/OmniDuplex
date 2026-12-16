@@ -20,11 +20,14 @@ PUSH=1 sh scripts/build-all.sh
 部署机：
 
 ```sh
-cp -n .env.unified.example .env.unified
+sh scripts/pipeline.sh init
 # 编辑模型缓存、镜像及 GPU 配置后，选择一种流水线
 sh scripts/pipeline.sh cascade_judge_9b pull
 sh scripts/pipeline.sh cascade_judge_9b start
 sh scripts/pipeline.sh cascade_judge_9b ps
+# 每台推理宿主机单独启动一个 Node Agent（先配置项目映射）
+sh scripts/pipeline.sh agent pull
+sh scripts/pipeline.sh agent start
 
 sh scripts/console.sh init
 # 编辑 .env.console，配置站点、数据库与身份认证

@@ -70,8 +70,8 @@ class CascadeApiRoute(BaseModel):
 
 class InferenceMonitor(BaseModel):
     gateway_upstream: str | None = Field(default=None,max_length=1024)
-    service: Literal["cascade-local", "cascade-api", "aura"]
-    profile: Literal["cascade_judge_9b", "cascade_judge_api", "aura"]
+    service: Literal["cascade-local", "cascade-api", "aura", "minicpm-o"]
+    profile: Literal["cascade_judge_9b", "cascade_judge_api", "aura", "e2e"]
     endpoint: str = Field(max_length=1024)
     token: SecretStr
     allow_http: bool = False
@@ -81,7 +81,7 @@ class InferenceMonitor(BaseModel):
         target = urlsplit(self.endpoint)
         if (target.scheme not in ({"http", "https"} if self.allow_http else {"https"})
                 or not target.hostname or target.username is not None or target.query
-                or target.fragment or target.port == 0 or target.path != "/v1/monitor/snapshot"):
+                or target.fragment or target.port == 0 or not re.fullmatch(r"(?:/projects/[a-z0-9][a-z0-9_-]{0,63})?/v1/monitor/snapshot", target.path)):
             raise ValueError("Invalid inference monitor endpoint")
         if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", self.token.get_secret_value()):
             raise ValueError("Invalid inference monitor token")
@@ -91,7 +91,7 @@ class InferenceMonitor(BaseModel):
                     or gateway.query or gateway.fragment or gateway.port==0 or gateway.path!="/v1/realtime"):
                 raise ValueError("Invalid dedicated gateway upstream")
         if self.profile != {"cascade-local":"cascade_judge_9b", "cascade-api":"cascade_judge_api",
-                            "aura":"aura"}[self.service]:
+                            "aura":"aura", "minicpm-o":"e2e"}[self.service]:
             raise ValueError("Inference monitor service/profile mismatch")
         return self
 
@@ -108,7 +108,7 @@ class StageControlConnection(BaseModel):
         target = urlsplit(self.endpoint)
         if (target.scheme not in ({"https", "http"} if self.allow_http else {"https"})
                 or not target.hostname or target.username is not None or target.query
-                or target.fragment or target.port == 0 or target.path != "/v1/control"):
+                or target.fragment or target.port == 0 or not re.fullmatch(r"(?:/projects/[a-z0-9][a-z0-9_-]{0,63})?/v1/control", target.path)):
             raise ValueError("Invalid Stage control endpoint")
         if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", self.token.get_secret_value()):
             raise ValueError("Invalid Stage control token")
@@ -274,7 +274,7 @@ class Settings(BaseSettings):
         control_endpoints = set()
         for name, control in self.stage_controls.items():
             monitor = self.inference_monitors.get(name)
-            if (monitor is None or control.endpoint in control_endpoints
+            if (monitor is None or monitor.profile == "e2e" or control.endpoint in control_endpoints
                     or control.token.get_secret_value() == monitor.token.get_secret_value()):
                 raise ValueError("Stage control requires a matching monitor and separate credentials")
             control_endpoints.add(control.endpoint)

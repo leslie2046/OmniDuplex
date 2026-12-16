@@ -10,13 +10,13 @@ The upstream native implementation has used five-second audio segments; check th
 version rather than assuming low-latency partial output for short turns.
 
 ```sh
-sh scripts/realtime-asr.sh check
+sh scripts/_realtime-asr.sh check
 # Use an idle GPU and the actual existing model cache and image.
-HF_CACHE=/path/to/cache ASR_GPU_ID=0 sh scripts/realtime-asr.sh start
-sh scripts/realtime-asr.sh logs
+HF_CACHE=/path/to/cache ASR_GPU_ID=0 sh scripts/_realtime-asr.sh start
+sh scripts/_realtime-asr.sh logs
 # After ready, use a speech WAV longer than 10 seconds; install websockets in the client environment.
 python3 scripts/realtime-asr-smoke.py speech-16k.wav
-sh scripts/realtime-asr.sh stop
+sh scripts/_realtime-asr.sh stop
 ```
 
 The start script and smoke test default to Qwen3-ASR-0.6B. For 1.7B, override ASR_MODEL at start, --model in the smoke test, and OMNI_STREAMING_ASR_MODEL in the Cascade environment.
@@ -34,13 +34,13 @@ and https://docs.vllm.ai/en/stable/models/supported_models/
 
 ## Experimental Cascade integration
 
-**Frozen integration:** official unified and stages Compose configurations now force `OMNI_STREAMING_ASR=0`. A stale `.env.unified` setting of 1 previously triggered `OmniStageModelConfig.hf_config` access during headless initialization and crashed Head. The experimental adapter is retained for future development, not supported for deployment. Standalone ASR experiments remain available through `scripts/realtime-asr.sh` and `scripts/realtime-asr-smoke.py`. The original batch ASR remains the production path.
+**Frozen integration:** official unified and stages Compose configurations now force `OMNI_STREAMING_ASR=0`. A stale `.env.pipeline` setting of 1 previously triggered `OmniStageModelConfig.hf_config` access during headless initialization and crashed Head. The experimental adapter is retained for future development, not supported for deployment. Standalone ASR experiments remain available through `scripts/_realtime-asr.sh` and `scripts/realtime-asr-smoke.py`. The original batch ASR remains the production path.
 
 Audio is sent to the official Realtime socket as accepted PCM arrives, while native Smart Turn retains commit authority. The final text is used only for an exact matching committed payload; merged, empty, timed-out or failed turns use existing batch ASR. The final text enters the configured chat_yes_no Judge or LLM, never partial text. Logs report whether a genuine delta preceded commit. Partial WebUI events and streaming-specific Stage timing are not implemented yet. GPU validation, cancellation, overlap, multi-session and tool regression are required. The official upstream segment duration may be five seconds; use long speech for the strict precommit test. Do not expose the ASR socket publicly.
 
 ### Configurable streaming segment
 
-The standalone ASR startup script defaults to `OMNI_STREAMING_ASR_SEGMENT_MS=1000`. It applies a guarded patch to the installed upstream model inside the container before launching vLLM (no image rebuild). Override with `OMNI_STREAMING_ASR_SEGMENT_MS=2000 sh scripts/realtime-asr.sh start` after removing the previous container. The original upstream setting is 5000 ms. Short segments may reduce recognition quality and split words; compare actual transcripts. The server logs the effective segment duration. If the installed upstream source differs, startup fails explicitly rather than silently using 5 seconds.
+The standalone ASR startup script defaults to `OMNI_STREAMING_ASR_SEGMENT_MS=1000`. It applies a guarded patch to the installed upstream model inside the container before launching vLLM (no image rebuild). Override with `OMNI_STREAMING_ASR_SEGMENT_MS=2000 sh scripts/_realtime-asr.sh start` after removing the previous container. The original upstream setting is 5000 ms. Short segments may reduce recognition quality and split words; compare actual transcripts. The server logs the effective segment duration. If the installed upstream source differs, startup fails explicitly rather than silently using 5 seconds.
 
 ### Repeated audio segment diagnostic
 

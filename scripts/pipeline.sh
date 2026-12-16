@@ -3,29 +3,42 @@
 set -eu
 cd "$(dirname "$0")/.."
 usage() {
-  echo 'Usage: sh scripts/pipeline.sh build | {cascade_judge_9b|cascade_judge_api|e2e|aura} {config|start|stop|ps|logs [service]|pull [service]|verify|restart service}' >&2
+  echo 'Usage: sh scripts/pipeline.sh init | build | instance PROJECT ACTION | agent {start|stop|ps|logs|pull|token PROJECT monitor|control} | {cascade_judge_9b|cascade_judge_api|e2e|aura} {config|start|stop|ps|logs [service]|pull [service]|verify|restart service}' >&2
   exit 2
 }
+if [ "${1:-}" = init ]; then
+  [ "$#" -eq 1 ] || usage
+  [ -e .env.pipeline ] || (umask 077; set -C; cat .env.pipeline.example > .env.pipeline)
+  exit 0
+fi
+if [ "${1:-}" = instance ]; then
+  shift
+  exec python3 scripts/pipeline_config.py "$@"
+fi
+if [ "${1:-}" = agent ]; then
+  shift
+  exec sh scripts/_node_agent.sh "$@"
+fi
 if [ "${1:-}" = build ]; then
   [ "$#" -eq 1 ] || usage
-  exec sh scripts/unified.sh build
+  exec python3 scripts/build_env.py scripts/_unified.sh build
 fi
 [ "$#" -ge 2 ] || usage
 profile=$1
 shift
 case "$profile" in
   cascade_judge_9b|cascade_judge_api)
-    exec sh scripts/stages.sh "$profile" "$@"
+    exec sh scripts/_stages.sh "$profile" "$@"
     ;;
   aura)
-    exec sh scripts/stages.sh aura "$@"
+    exec sh scripts/_stages.sh aura "$@"
     ;;
   e2e)
     export OMNI_PROFILE=minicpmo OMNI_MODEL=openbmb/MiniCPM-o-4_5
     [ "$#" -eq 1 ] || usage
     case "$1" in
-      start) exec sh scripts/unified.sh start "$OMNI_PROFILE" ;;
-      config|stop|ps|logs|pull|verify) exec sh scripts/unified.sh "$1" ;;
+      start) exec sh scripts/_unified.sh start "$OMNI_PROFILE" ;;
+      config|stop|ps|logs|pull|verify) exec sh scripts/_unified.sh "$1" ;;
       *) usage ;;
     esac
     ;;

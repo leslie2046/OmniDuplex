@@ -5,6 +5,6 @@ COPY --from=dockercli /usr/local/libexec/docker/cli-plugins/docker-compose /usr/
 RUN apt-get update && apt-get install -y --no-install-recommends util-linux && rm -rf /var/lib/apt/lists/*
 WORKDIR /srv/control
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
-COPY scripts/stage_control.py scripts/stage_control_agent.py scripts/stage_release.py scripts/stages.sh ./
-EXPOSE 8188
-ENTRYPOINT ["python","/srv/control/stage_control_agent.py"]
+COPY scripts/inference-monitor.py scripts/node_agent.py scripts/pipeline_config.py scripts/stage_control.py scripts/stage_control_agent.py scripts/stage_release.py scripts/_stages.sh ./
+EXPOSE 8187
+ENTRYPOINT ["python","/srv/control/node_agent.py"]

@@ -2,9 +2,9 @@
 set -eu
 cd "$(dirname "$0")/.."
 if [ "${1:-}" != build ]; then
-  [ -f .env.unified ] || { echo 'cp .env.unified.example .env.unified first'; exit 2; }
+  [ -f .env.pipeline ] || { echo 'cp .env.pipeline.example .env.pipeline first'; exit 2; }
 fi
-compose() { docker compose --env-file .env.unified -p omniduplex-unified -f docker-compose.unified.yml "$@"; }
+compose() { docker compose --env-file .env.pipeline -p "${OMNI_PROJECT:-omniduplex-unified}" -f docker-compose.unified.yml "$@"; }
 case "${1:-}" in
   build)
     # Daily builds reuse the locally prepared, pinned runtime.
@@ -71,5 +71,5 @@ case "${1:-}" in
   stop) compose down ;;
   ps) compose ps ;;
   logs) compose logs -f omni ;;
-  *) echo 'Usage: sh scripts/unified.sh {build|config|pull|start minicpmo|start cascade_judge_9b|stop|ps|logs|verify}'; exit 2 ;;
+  *) echo 'Usage: sh scripts/_unified.sh {build|config|pull|start minicpmo|start cascade_judge_9b|stop|ps|logs|verify}'; exit 2 ;;
 esac

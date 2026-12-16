@@ -19,7 +19,7 @@ PUSH=1 sh scripts/build-all.sh
 On the deployment host:
 
 ```sh
-cp -n .env.unified.example .env.unified
+cp -n .env.pipeline.example .env.pipeline
 # Configure image, model cache and GPU settings.
 sh scripts/pipeline.sh cascade_judge_9b pull
 sh scripts/pipeline.sh cascade_judge_9b start
@@ -42,3 +42,7 @@ Other pipelines: `cascade_judge_api`, `e2e`, `aura`. Stop existing GPU workloads
 - [Contributor instructions](AGENTS.md)
 
 Detailed technical documentation is maintained in Chinese as the canonical source. Implementation status does not imply production validation.
+
+### Deployment configuration
+
+Use `scripts/build-all.sh`, `scripts/console.sh` and `scripts/pipeline.sh` as the public entries. The optional build environment is `.env.build`; Console and inference use `.env.console` and `.env.pipeline`. One `omniduplex-node-agent` per inference host exposes project-scoped monitoring and restricted stage control with different tokens. See [deployment and migration](docs/DEPLOYMENT.md#node-agent). Never expose the agent directly to the public network.

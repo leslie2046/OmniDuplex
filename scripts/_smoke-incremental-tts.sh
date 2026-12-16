@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-docker compose --env-file .env.pipecat -p omniduplex-pipecat -f docker-compose.pipecat.yml exec -T gateway python - <<'PY'
+docker compose --env-file .env.pipeline -p omniduplex-pipecat -f docker-compose.pipecat.yml exec -T gateway python - <<'PY'
 import asyncio
 import json
 import os

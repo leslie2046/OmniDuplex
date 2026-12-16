@@ -5,8 +5,8 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 mkdir -p "$tmp/scripts" "$tmp/bin"
-cp scripts/stages.sh "$tmp/scripts/"
-touch "$tmp/.env.unified"
+cp scripts/_stages.sh "$tmp/scripts/"
+touch "$tmp/.env.pipeline"
 cat > "$tmp/bin/docker" <<'MOCK'
 #!/bin/sh
 printf '%s\n' "$*" >> "$DOCKER_LOG"
@@ -49,7 +49,7 @@ esac
 MOCK
 chmod +x "$tmp/bin/docker"
 export PATH="$tmp/bin:$PATH" DOCKER_LOG="$tmp/log"
-run() { sh "$tmp/scripts/stages.sh" "$@"; }
+run() { sh "$tmp/scripts/_stages.sh" "$@"; }
 run cascade_judge_9b start
 # Non-root host deployers and the capability-dropped Agent share this inode.
 test "$(stat -c %a "$tmp/.omniduplex-stage.lock")" = 644
@@ -86,11 +86,11 @@ if grep -F 'up -d --no-build --no-recreate --no-deps llm' "$DOCKER_LOG"; then ex
 : > "$DOCKER_LOG"
 if MOCK_HEAD=1 run cascade_judge_9b upgrade; then exit 1; fi
 test ! -s "$DOCKER_LOG"
-printf '%s\n' 'OMNI_IMAGE=registry.test/omniduplex:mutable' > "$tmp/.env.unified"
+printf '%s\n' 'OMNI_IMAGE=registry.test/omniduplex:mutable' > "$tmp/.env.pipeline"
 if MOCK_HEAD=1 OMNI_CONFIRM_DRAINED=1 run cascade_judge_9b upgrade; then exit 1; fi
 test ! -s "$DOCKER_LOG"
 digest=$(printf '%064d' 1)
-printf 'OMNI_IMAGE=registry.test/omniduplex@sha256:%s\n' "$digest" > "$tmp/.env.unified"
+printf 'OMNI_IMAGE=registry.test/omniduplex@sha256:%s\n' "$digest" > "$tmp/.env.pipeline"
 if MOCK_HEAD=1 MOCK_PULL_FAIL=1 OMNI_CONFIRM_DRAINED=1 run cascade_judge_9b upgrade; then exit 1; fi
 if grep -F 'stop head asr' "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"

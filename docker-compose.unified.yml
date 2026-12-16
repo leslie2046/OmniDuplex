@@ -1,5 +1,7 @@
 services:
   omni:
+    labels:
+      io.omniduplex.stage-profile: e2e
     image: ${OMNI_IMAGE:-testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native}
     init: true
     ipc: host
@@ -19,9 +21,6 @@ services:
       OMNI_TOOL_PARSER: "${OMNI_TOOL_PARSER:-}"
       OMNI_INCREMENTAL_TTS: "${OMNI_INCREMENTAL_TTS:-1}"
       OMNI_STREAMING_ASR: "0" # Frozen: standalone experiments only.
-      OMNI_STREAMING_ASR_URL: "${OMNI_STREAMING_ASR_URL:-ws://127.0.0.1:8093/v1/realtime}"
-      OMNI_STREAMING_ASR_MODEL: "${OMNI_STREAMING_ASR_MODEL:-Qwen/Qwen3-ASR-0.6B}"
-      OMNI_STREAMING_ASR_TIMEOUT_S: "${OMNI_STREAMING_ASR_TIMEOUT_S:-30}"
       OMNI_EXPERIMENTAL_CASCADE: "${OMNI_EXPERIMENTAL_CASCADE:-0}"
       OMNI_SERVER_MCP_SERVERS: "${OMNI_SERVER_MCP_SERVERS:-{}}"
       OMNI_MCP_JUHE_TOKEN: "${OMNI_MCP_JUHE_TOKEN:-}"
@@ -49,6 +48,8 @@ services:
       start_period: 1200s
     stop_grace_period: 120s
   webui:
+    labels:
+      io.omniduplex.stage-profile: e2e
     image: nginx:1.28-alpine
     restart: unless-stopped
     ports:
