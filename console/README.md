@@ -50,7 +50,7 @@ GitHub Actions 在相关推送或拉取请求中运行组件验收和用户管�
 
 ## OpenAPI HTTP 接口契约同步（待验证）
 
-Console 的 HTTP DTO 以 FastAPI 实际路由与 Pydantic 模型为源，不再手工维护供应商、MCP、仪表盘、推理监控、平台设置、审计、响应历史和会话默认值的重复结构。补齐品牌、本地登录状态、可选 API 模型的响应声明；本地登录请求沿用 4 KiB 有界读取与通用错误响应，通过同一个严格模型约束实际输入并描述 OpenAPI 请求体；OIDC 跳转契约明确 303。前端由 `src/api-contract.ts` 按接口路径/方法推导 JSON 响应和请求体类型（避免同名 Catalog 歧义），关键表单 payload 编译期检查。WebSocket 事件仍单独维护；实时响应允许晚到的浏览器测量字段缺失。不是运行时 JSON 校验或完整客户端 SDK，也不承诺 OpenAPI 表达全部动态授权、业务规则和错误分支。
+详见 [console/backend/README.md](../console/backend/README.md)。
 
 从项目根目录运行（Python 3.14、Node 24 与 CI 一致，使用已有虚拟环境）：
 
@@ -63,8 +63,7 @@ npm run api:check
 npm run verify
 ```
 
-离线导出模块 `console/backend/app/export_openapi.py` 只构造应用及 OpenAPI schema，不执行 FastAPI lifespan、不连接数据库、不访问 OIDC、不读取部署环境变量与 .env。生成器使用锁定的 openapi-typescript 版本及后端 Pydantic 版本，按固定顺序输出 `src/api.d.ts`；勿手改生成文件。Windows/Unix 换行归一后精确比对。修改 HTTP 接口后重新生成并与接口修改一起提交；CI access 先执行 `npm run api:check`，若文件缺失、过期或生成失败则失败，且不自动改源码。生成不需要 PostgreSQL，但后端完整验收仍需要测试数据库。保留原有 TypeScript 构建、Playwright、视觉回归、迁移及权限检查。没有数据库迁移，也没有 Native 镜像变更。完整运行时协议和真实部署仍需按原有验收流程测试。
-
+详见 [console/backend/README.md](../console/backend/README.md)。
 
 生产 Console 页面使用 History 路由，支持直接访问 `/providers`、`/apps/{id}/keys` 等路径。已知旧 `/#...` 书签会自动转换；Nginx 现有 SPA fallback 不需要修改。外部代理须允许这些路径访问 Console Web。认证和 API 路径保持不变，离线设计原型仍可使用 Hash。
 
