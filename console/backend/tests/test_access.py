@@ -20,7 +20,15 @@ from tests import provider
 
 
 @pytest.fixture
-def setup(tmp_path):
+def setup(tmp_path, monkeypatch):
+    # Existing routing/credential integration tests exercise the Console, not
+    # external vendors. Discovery-specific tests replace this fixture with the
+    # real adapter and a MockTransport.
+    async def fixture_catalog(preset, base_url, key):
+        result = {name: "llm" for name in ("first", "second", "test-model", "thinking-model", "chat", "chat-model", "alpha", "beta")}
+        result.update({name: "asr" for name in ("speech", "asr", "asr-renamed", "audio-model", "audio-inherited", "unsupported")})
+        return result
+    monkeypatch.setattr("app.providers.discover_models", fixture_catalog)
     url = os.environ["OD_TEST_DATABASE_URL"]
     schema = "test_" + uuid4().hex
     engine = create_engine(url)

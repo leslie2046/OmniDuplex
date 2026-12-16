@@ -1,13 +1,10 @@
 """Admin-only fixed provider catalog and encrypted database credentials."""
-import asyncio
-import json
 import secrets
 import re
 from typing import Literal
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from sqlalchemy import select, func, or_
@@ -18,6 +15,7 @@ from .models import Application, Audit, ModelProvider, ProviderModel, User
 from .access import lock_access
 from .provider_credentials import CredentialError, decrypt, encrypt, existing_credentials, model_identity
 from .provider_presets import PRESETS, configured, preset_id, valid_root
+from .provider_discovery import discover_models, supports_discovery
 from .probe_guard import provider_probe_running
 from .credential_preview import contains_mask, key_preview
 
@@ -398,14 +396,19 @@ def provider_router(cfg, database, admin):
             version=a.version, llm_model=binding(a.provider_model_id), asr_model=binding(a.asr_model_id))
 
     @api.post("/{provider_id}/models", status_code=201)
-    def create_model(provider_id: str, value: ModelInput, actor: User = Depends(admin),
+    async def create_model(provider_id: str, value: ModelInput, actor: User = Depends(admin),
                      db: Session = Depends(database)) -> ModelView:
         lock_access(db)
         p = owned(db, actor, provider_id)
+        validate_thinking(p, value)
+        if p.connection_ref is None and supports_discovery(p.preset_id, p.base_url):
+            override = value.api_key.get_secret_value() if value.api_key else None
+            p, kinds = await verified_catalog(db, actor, p, override=override)
+            if kinds.get(value.model_id) != value.kind:
+                raise HTTPException(422, "provider_model_category_mismatch")
         if db.scalar(select(func.count()).select_from(ProviderModel).where(
                 ProviderModel.provider_id == p.id)) >= 500:
             raise HTTPException(409, "provider_model_limit")
-        validate_thinking(p, value)
         m = ProviderModel(id="pm_" + uuid4().hex, provider_id=p.id, **model_values(value))
         save_model_key(db, p, m, value)
         db.add(m)
@@ -413,12 +416,23 @@ def provider_router(cfg, database, admin):
         return model_view(db, p, m)
 
     @api.patch("/{provider_id}/models/{model_id}")
-    def edit_model(provider_id: str, model_id: str, value: ModelEdit, actor: User = Depends(admin),
+    async def edit_model(provider_id: str, model_id: str, value: ModelEdit, actor: User = Depends(admin),
                    db: Session = Depends(database)) -> ModelView:
         lock_access(db)
         p = owned(db, actor, provider_id)
         m = owned_model(db, p, model_id)
         check_version(m, value.version)
+        if provider_probe_running(db, cfg, model_id=m.id):
+            raise HTTPException(409, "probe_in_progress")
+        if m.kind != value.kind and app_counts(db, p).get(m.id, 0):
+            raise HTTPException(409, "provider_model_in_use")
+        if ((m.model_id, m.kind) != (value.model_id, value.kind) and
+                p.connection_ref is None and supports_discovery(p.preset_id, p.base_url)):
+            p, kinds = await verified_catalog(db, actor, p)
+            m = owned_model(db, p, model_id)
+            check_version(m, value.version)
+            if kinds.get(value.model_id) != value.kind:
+                raise HTTPException(422, "provider_model_category_mismatch")
         if provider_probe_running(db, cfg, model_id=m.id):
             raise HTTPException(409, "probe_in_progress")
         if m.kind != value.kind and app_counts(db, p).get(m.id, 0):
@@ -462,79 +476,62 @@ def provider_router(cfg, database, admin):
             db.delete(model)
         commit(db, actor, "provider.model.delete_batch", p.id)
 
-    @api.post("/{provider_id}/discover")
-    async def discover(provider_id: str, actor: User = Depends(admin), db: Session = Depends(database)) -> Discovery:
-        p = owned(db, actor, provider_id)
-        if not configured(p) or not p.enabled:
+    async def verified_catalog(db, actor, p, override=None):
+        model_key = bool(override and not configured(p) and not p.connection_ref
+                         and valid_root(p.preset_id, p.base_url))
+        if not (configured(p) or model_key) or not p.enabled:
             raise HTTPException(409, "provider_unconfigured")
         try:
-            key = decrypt(cfg.provider_key_dir, p.issuer, p.id, p.credential_ciphertext)
+            key = override if model_key else decrypt(cfg.provider_key_dir, p.issuer, p.id, p.credential_ciphertext)
         except CredentialError:
             raise HTTPException(503, "provider_credential_unavailable") from None
-        base_url = p.base_url
+        provider_id, base_url, preset = p.id, p.base_url, p.preset_id
         issuer, actor_id, version = actor.issuer, actor.id, p.version
-        # Release the row lock before network IO. Never return an old catalog
-        # after credentials, configuration or administrator privileges change.
         db.rollback()
-        headers = {"Authorization": "Bearer " + key} if key else {}
         try:
-            async with asyncio.timeout(5):
-                async with httpx.AsyncClient(timeout=3, follow_redirects=False, trust_env=False) as client:
-                    async with client.stream("GET", base_url + "/models", headers=headers) as response:
-                        if response.status_code != 200:
-                            raise HTTPException(502, "provider_discovery_failed")
-                        body = bytearray()
-                        async for chunk in response.aiter_bytes(chunk_size=8192):
-                            body.extend(chunk)
-                            if len(body) > 1048576:
-                                raise HTTPException(502, "provider_discovery_failed")
-            rows = json.loads(body)["data"]
-            if not isinstance(rows, list):
-                raise ValueError()
-            ids = sorted({r["id"] for r in rows if isinstance(r, dict) and
-                          isinstance(r.get("id"), str) and 0 < len(r["id"]) <= 120
-                          and r["id"] == r["id"].strip()
-                          and not any(ord(c) < 32 or ord(c) == 127 for c in r["id"])})
-        except (httpx.HTTPError, TimeoutError, ValueError, KeyError, TypeError, RecursionError):
-            raise HTTPException(502, "provider_discovery_failed") from None
+            kinds = await discover_models(preset, base_url, key)
         finally:
-            headers.clear()
             key = ""
+        # Reacquire the access lock in the normal order before any writes.
+        lock_access(db)
         if db.scalar(select(User.id).where(User.id == actor_id, User.issuer == issuer,
                 User.status == "active", User.role == "admin")) is None:
             raise HTTPException(403, "admin_required")
         p = db.scalar(select(ModelProvider).where(ModelProvider.id == provider_id,
-            ModelProvider.issuer == issuer, ModelProvider.preset_id.is_not(None)))
-        if p is None or p.version != version or not p.enabled or not configured(p):
+            ModelProvider.issuer == issuer, ModelProvider.preset_id == preset).with_for_update())
+        if p is None or p.version != version or not p.enabled or not (configured(p) or model_key):
             raise HTTPException(409, "provider_stale")
-        allowed = set(ids[:500])
-        kinds = {}
-        for row in rows:
-            if not isinstance(row, dict) or not isinstance(row.get("id"), str) or row["id"] not in allowed:
-                continue
-            kind = row.get("kind") or row.get("model_type") or row.get("type")
-            if isinstance(kind, str) and kind.lower() in ("llm", "asr"):
-                kinds[row["id"]] = kind.lower()
-        return Discovery(model_ids=ids[:500], kinds=kinds)
+        return p, kinds
+
+    @api.post("/{provider_id}/discover")
+    async def discover(provider_id: str, actor: User = Depends(admin), db: Session = Depends(database)) -> Discovery:
+        _, kinds = await verified_catalog(db, actor, owned(db, actor, provider_id))
+        return Discovery(model_ids=list(kinds), kinds=kinds)
 
     @api.post("/{provider_id}/import")
-    def import_models(provider_id: str, value: ImportModels | MixedImport, actor: User = Depends(admin),
+    async def import_models(provider_id: str, value: ImportModels | MixedImport, actor: User = Depends(admin),
                       db: Session = Depends(database)) -> ProviderView:
         lock_access(db)
         p = owned(db, actor, provider_id)
         if not configured(p) or not p.enabled:
             raise HTTPException(409, "provider_unconfigured")
+        p, kinds = await verified_catalog(db, actor, p)
         if provider_probe_running(db, cfg, provider_id=p.id):
             raise HTTPException(409, "probe_in_progress")
         rows = db.scalars(select(ProviderModel).where(ProviderModel.provider_id == p.id)).all()
         ids = {(m.kind, m.model_id) for m in rows}
         aliases = {m.alias for m in rows}
+        existing_kinds = {m.model_id: m.kind for m in rows}
         items = (value.models if isinstance(value, MixedImport) else
                  [ImportItem(model_id=name, kind=value.kind) for name in value.model_ids])
         for item in items:
             name = item.model_id.strip()
             if not name or len(name) > 120 or any(ord(c) < 32 or ord(c) == 127 for c in name):
                 raise HTTPException(422, "invalid_model_id")
+            if kinds.get(name) != item.kind:
+                raise HTTPException(422, "provider_model_category_mismatch")
+            if name in existing_kinds and existing_kinds[name] != item.kind:
+                raise HTTPException(409, "provider_model_category_conflict")
             if (item.kind, name) in ids or name in aliases:
                 continue
             if len(aliases) >= 500:

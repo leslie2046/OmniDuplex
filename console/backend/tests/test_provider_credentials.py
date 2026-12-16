@@ -150,9 +150,14 @@ def test_model_credentials_override_inheritance_references_and_key_loss(setup):
     first = response.json()
     assert "api_key" not in first and override not in response.text
     assert first["credential_source"] == "model" and first["app_count"] == 0
-    response = admin.post(models, json=second_spec)
-    assert response.status_code == 201, response.text
-    second = response.json()
+    # A new credentialless model cannot be classified. Preserve coverage of
+    # existing credentialless registrations by seeding a pre-upgrade row.
+    assert admin.post(models, json=second_spec).status_code == 409
+    engine = create_engine(setup.database_url.get_secret_value())
+    with Session(engine) as db, db.begin():
+        db.add(ProviderModel(id="pm_legacy_second", provider_id=provider["id"], **second_spec))
+    engine.dispose()
+    second = next(m for m in admin.get(ROOT).json()["providers"][0]["models"] if m["model_id"] == "second")
     assert second["credential_source"] == "none"
     first_path = models + "/" + first["id"]
     second_path = models + "/" + second["id"]

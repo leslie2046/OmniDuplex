@@ -1,11 +1,10 @@
 import {useState} from 'react'
-import {Button, Empty, Icon, Input, Select, Spin} from './ui'
+import {Button, Empty, Icon, Input, Spin, Tag} from './ui'
 import type {Schema} from './api-contract'
 
-type Kind=Schema['ImportItem']['kind']|'unknown'
+type Kind=Schema['ImportItem']['kind']
 export type Candidate={id:string;kind:Kind;existing:boolean;selected:boolean}
-const labels={all:'全部',llm:'LLM',asr:'ASR',unknown:'未分类'} as const
-const choices=(['llm','asr','unknown'] as const).map(value=>({value,label:labels[value]}))
+const labels={all:'全部',llm:'LLM',asr:'ASR'} as const
 
 export function ProviderImport({rows,update,busy,reload}:{
   rows:Candidate[];update:(rows:Candidate[])=>void;busy:boolean;reload:()=>void
@@ -14,7 +13,6 @@ export function ProviderImport({rows,update,busy,reload}:{
   const [search,setSearch]=useState('')
   const [only,setOnly]=useState(false)
   const selected=rows.filter(x=>x.selected)
-  const unknown=selected.filter(x=>x.kind==='unknown').length
   const matches=rows.filter(x=>(!only||x.selected)&&x.id.toLowerCase().includes(search.trim().toLowerCase()))
   const group=(key:keyof typeof labels)=>matches.filter(x=>key==='all'||key===x.kind)
   const visible=group(tab)
@@ -31,7 +29,7 @@ export function ProviderImport({rows,update,busy,reload}:{
     }))
   }
   return <div className="catalogPicker">
-    <div className="catalogLine"><small>共 {rows.length} 个模型 · 推理能力需单独测试</small>
+    <div className="catalogLine"><small>共 {rows.length} 个可识别模型</small>
       <Button loading={busy} icon={<Icon name="ScanSearch"/>} onClick={reload}>{rows.length?'重新获取':'获取模型列表'}</Button>
     </div>
     <div className="catalogLine catalogFilters">
@@ -49,14 +47,13 @@ export function ProviderImport({rows,update,busy,reload}:{
             <label><input type="checkbox" checked={row.existing||row.selected}
               disabled={row.existing||(!row.selected&&selected.length>=100)} onChange={e=>toggle([row],e.target.checked)}/>
               <span>{row.id}</span>{row.existing&&<small>已添加</small>}</label>
-            <Select aria-label={row.id+' 类型'} disabled={row.existing} value={row.kind} options={choices}
-              onChange={kind=>update(rows.map(x=>x===row?{...x,kind}:x))}/>
+            <span><Tag>{labels[row.kind]}</Tag></span>
           </div>)}
       </div>
     </div>
     <div className="catalogLine">
       <label><input type="checkbox" checked={only} onChange={e=>{setOnly(e.target.checked);setSearch('');setTab('all')}}/>只看已选</label>
-      <small role="status">{unknown?unknown+' 个已选模型需指定类型':selected.length===100?'已达选择上限':''}</small>
+      <small role="status">{selected.length===100?'已达选择上限':''}</small>
       <div>已选 {selected.length} / 100 <Button type="link" disabled={!selected.length||busy} onClick={()=>{toggle(selected,false);setOnly(false)}}>清空</Button></div>
     </div>
   </div>

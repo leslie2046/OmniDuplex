@@ -6,7 +6,7 @@ import { queries, request, type Session } from './client'
 import { followLink } from './router'
 import './providers.css'
 import { containsMask, maskedApiKey } from './credential-preview'
-import { pendingPreset, presetFor, withProviderPresets } from './provider-presets'
+import { pendingPreset, presetFor, supportsDiscovery, withProviderPresets } from './provider-presets'
 import type { ApiBody, ApiResponse, Schema } from './api-contract'
 
 type Catalog=ApiResponse<'/api/admin/providers'>
@@ -97,6 +97,8 @@ export default function ProvidersPanel({session}:{session:Session}){
   const [editor,setEditor]=useState<Editor>()
   const [url,setUrl]=useState('')
   const [apiKey,setApiKey]=useState('')
+  const [keyVisible,setKeyVisible]=useState(false)
+  const [clearKey,setClearKey]=useState(false)
   const [enabled,setEnabled]=useState(true)
   const [modelId,setModelId]=useState('')
   const [modelKind,setModelKind]=useState<Kind>('llm')
@@ -126,7 +128,7 @@ export default function ProvidersPanel({session}:{session:Session}){
     setError('');setCandidates([]);setEditor(next)
     if(next.type==='import')discover(next.provider)
     const template=next.type==='provider'?next.preset:undefined
-    setUrl(next.provider?.base_url||template?.baseUrl||'');setApiKey(maskedApiKey(next.provider))
+    setUrl(next.provider?.base_url||template?.baseUrl||'');setApiKey(maskedApiKey(next.provider));setKeyVisible(false);setClearKey(false)
     setEnabled(true);setModelId('');setModelKind('llm')
   }
   async function refresh(){
@@ -157,9 +159,9 @@ export default function ProvidersPanel({session}:{session:Session}){
     void run(async()=>{
       if(editor.type==='provider'){
         const p=editor.provider
-        const changed=apiKey!==maskedApiKey(p)
+        const changed=clearKey||!!apiKey&&apiKey!==maskedApiKey(p)
         if(changed&&containsMask(apiKey))throw Error('请输入完整的新 API Key，不要保留脱敏占位符。')
-        const spec={name:p?.name||editor.preset?.name||'',base_url:url.trim(),enabled:p?.enabled??true,...(changed?{api_key:apiKey}:{})} satisfies ApiBody<'/api/admin/providers','post'>
+        const spec={name:p?.name||editor.preset?.name||'',base_url:url.trim(),enabled:p?.enabled??true,...(changed?{api_key:clearKey?'':apiKey}:{})} satisfies ApiBody<'/api/admin/providers','post'>
         const result=await request<Provider>(p?root+'/'+p.id:root,session.csrf,p?{...spec,version:p.version}:spec,p?'PATCH':'POST')
         setApiKey('');setSelected(result.id);reset()
       }else if(editor.type==='model'){
@@ -170,8 +172,8 @@ export default function ProvidersPanel({session}:{session:Session}){
         if(editor.model)await setModelEnabled(editor.provider,editor.model)
         else await request(root+'/'+editor.provider.id,session.csrf,providerSpec(editor.provider,false),'PATCH')
       }else if(editor.type==='import'){
-        const models=picked.flatMap(x=>x.kind==='unknown'?[]:[{model_id:x.id,kind:x.kind}])
-        if(!models.length||models.length!==picked.length)throw Error('请先指定模型类型')
+        const models=picked.map(x=>({model_id:x.id,kind:x.kind}))
+        if(!models.length)return
         await request(root+'/'+editor.provider.id+'/import',session.csrf,{models} satisfies ApiBody<'/api/admin/providers/{provider_id}/import','post'>,'POST')
         reset()
       }else if(editor.type==='remove'){
@@ -192,11 +194,12 @@ export default function ProvidersPanel({session}:{session:Session}){
       setCandidates(previous=>{
         const prior=new Map(previous.map(x=>[x.id,x]))
         const existing=new Map(p.models.map(m=>[m.model_id,m.kind]))
-        return result.model_ids.map(id=>{
+        return result.model_ids.flatMap(id=>{
           const old=prior.get(id)
-          const known=existing.get(id)
+          const known=existing.has(id)
           const detected=result.kinds&&Object.hasOwn(result.kinds,id)?result.kinds[id]:undefined
-          return {id,kind:known??old?.kind??detected??'unknown',existing:!!known,selected:!known&&!!old?.selected}
+          if(detected!=='llm'&&detected!=='asr')return []
+          return [{id,kind:detected,existing:known,selected:!known&&old?.kind===detected&&!!old.selected}]
         })
       })
     },false)
@@ -231,7 +234,7 @@ export default function ProvidersPanel({session}:{session:Session}){
           {!preset&&current.configured&&!current.connection_ref&&<Button size="small" disabled={busy} onClick={()=>current.enabled?open({type:'disable',provider:current}):void run(async()=>{await request(root+'/'+current.id,session.csrf,providerSpec(current,true),'PATCH')})}>{current.enabled?'停用供应商':'启用供应商'}</Button>}</div></div><div className="providerConnectionFacts"><div><small>服务器 URL</small><code>{current.base_url}</code></div><div><small>API Key</small><code>{maskedApiKey(current)||'未配置'}</code></div></div></section>
           <section className="panel providerCatalog"><div className="title"><h2>模型目录</h2><div className="tools">{removing?<><Button onClick={()=>setRemoval(undefined)}>取消</Button>
             <Button type="primary" danger disabled={!chosen.length||busy} onClick={()=>open({type:'remove',provider:current,items:chosen})}>移除所选（{chosen.length}）</Button></>:<>
-            <Button disabled={!models.length||busy} onClick={()=>setRemoval([])}>批量移除</Button><Button disabled={!current.configured||!current.enabled} icon={<Icon name="ScanSearch"/>} onClick={()=>open({type:'import',provider:current})}>批量添加</Button><Button type="primary" disabled={!!preset||!current.configured} icon={<Icon name="Plus"/>} onClick={()=>open({type:'model',provider:current})}>添加模型</Button></>}</div></div>
+            <Button disabled={!models.length||busy} onClick={()=>setRemoval([])}>批量移除</Button>{supportsDiscovery(current)?<Button type="primary" disabled={!current.configured||!current.enabled} icon={<Icon name="ScanSearch"/>} onClick={()=>open({type:'import',provider:current})}>批量添加</Button>:<Button type="primary" disabled={!!preset||!current.configured||!current.enabled} icon={<Icon name="Plus"/>} onClick={()=>open({type:'model',provider:current})}>添加模型</Button>}</>}</div></div>
             {removing&&<div className="catalogRemoval"><label className="catalogLabel"><input type="checkbox"
               ref={el=>{if(el)el.indeterminate=chosen.length>0&&chosen.length<eligible.length}}
               disabled={!eligible.length} checked={!!eligible.length&&chosen.length===eligible.length}
@@ -253,13 +256,16 @@ export default function ProvidersPanel({session}:{session:Session}){
         </div></div>}
     </>}
     <Dialog {...(editor?.type==='import'?{width:940}:{})} open={!!editor} title={title} confirmLoading={busy} danger={editor?.type==='disable'||editor?.type==='remove'} okText={editor?.type==='remove'?'确认移除':editor?.type==='import'?'添加所选模型':editor?.type==='model'?'添加模型':editor?.type==='disable'?'确认停用':'保存配置'}
-      okButtonProps={{disabled:editor?.type==='provider'?!url.trim():editor?.type==='model'?!modelId.trim():editor?.type==='import'?!picked.length||picked.some(x=>x.kind==='unknown'):false}} onOk={save}
+      okButtonProps={{disabled:busy|| (editor?.type==='provider'?!url.trim():editor?.type==='model'?!modelId.trim():editor?.type==='import'?!picked.length||!!error:false)}} onOk={save}
       onCancel={()=>{if(!busy){setApiKey('');setEditor(undefined)}}}>
       {editor&&<div className="appForm">
         {editor.type==='provider'&&<><label>服务器 URL<Input autoFocus maxLength={1024} value={url} onChange={e=>setUrl(e.target.value)} placeholder="https://gateway.example.com/v1"/></label>
           <small>{(editor.preset||presetFor(editor.provider?.name||''))?.local?'自托管地址须从生产 Worker 可达。':'仅允许官方 API 地址。'}</small>
-          <label>API Key<Input aria-label="API Key" autoComplete="off" spellCheck={false} maxLength={8192} value={apiKey} onChange={e=>setApiKey(e.target.value)} placeholder="填写 API Key"/></label>
-          <Notice>供应商凭据加密存储。保持脱敏值不变将保留原密钥，输入新密钥可替换，清空后保存将移除密钥。</Notice>
+          <label>API Key<Input aria-label="API Key" type={keyVisible?'text':'password'} autoComplete="new-password" spellCheck={false} maxLength={8192} value={apiKey}
+            onChange={e=>{setApiKey(e.target.value);setClearKey(false)}} placeholder={clearKey?'保存后清除':editor.provider?.has_api_key?'已保存，可输入新密钥':'填写 API Key'}
+            suffix={<Button type="text" aria-label={keyVisible?'隐藏 API Key':'显示 API Key'} icon={<Icon name={keyVisible?'EyeOff':'Eye'}/>} onClick={()=>setKeyVisible(v=>!v)}/>}/></label>
+          {editor.provider?.has_api_key&&<div className="catalogLine"><small>{clearKey?'保存后移除已存密钥':'已保存密钥'}</small>
+            <Button type="link" danger={!clearKey} onClick={()=>{setClearKey(v=>!v);setApiKey(clearKey?maskedApiKey(editor.provider):'');setKeyVisible(false)}}>{clearKey?'撤销清除':'清除 API Key'}</Button></div>}
           {editor.provider?.connection_ref&&<Notice>保存后将由静态连接迁移到数据库凭据，请确认托管 Head 已配置。</Notice>}</>}
         {editor.type==='model'&&<><label>模型类型<Select aria-label="模型类型" value={modelKind} options={[{value:'llm',label:'LLM'},{value:'asr',label:'ASR'}]} onChange={setModelKind}/></label>
           <label>上游模型 ID<Input autoFocus maxLength={120} value={modelId} placeholder="填写实际模型标识" onChange={e=>setModelId(e.target.value)}/></label>

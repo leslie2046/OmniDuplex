@@ -8,6 +8,7 @@ const names=['硅基流动','DeepSeek','Xinference','vLLM','千问','MiniMax']
 test('仅允许配置预置供应商，通过数据库保存连接和 API Key',async({page})=>{
   let catalog:Catalog={providers:[],connections:[]}
   let writes=0
+  const patches:unknown[]=[]
   await page.route('**/api/me/apps/available-api-models',route=>route.fulfill({json:[]}))
   await page.route('**/api/me',route=>route.fulfill({json:{csrf:'test',user:admin}}))
   await page.route('**/api/admin/providers',route=>{
@@ -20,13 +21,17 @@ test('仅允许配置预置供应商，通过数据库保存连接和 API Key',a
     }
     return route.fulfill({json:catalog})
   })
+  await page.route('**/api/admin/providers/pv_saved',route=>{
+    patches.push(route.request().postDataJSON())
+    return route.fulfill({json:catalog.providers[0]})
+  })
   await page.goto('/providers')
   const rail=page.locator('.providerRail')
   for(const name of names)await expect(rail.getByRole('button',{name:new RegExp(name,'i')})).toBeVisible()
   await expect(rail.getByRole('button')).toHaveCount(6)
   await expect(page.getByRole('button',{name:'添加供应商',exact:true})).toHaveCount(0)
   await rail.getByRole('button',{name:/vLLM/i}).click()
-  await expect(page.getByRole('button',{name:'添加模型',exact:true})).toBeDisabled()
+  await expect(page.getByRole('button',{name:'添加模型',exact:true})).toHaveCount(0)
   await expect(page.getByRole('button',{name:'批量添加',exact:true})).toBeDisabled()
   await page.getByRole('button',{name:'连接配置',exact:true}).click()
   const dialog=page.getByRole('dialog',{name:'连接配置 · vLLM'})
@@ -34,13 +39,17 @@ test('仅允许配置预置供应商，通过数据库保存连接和 API Key',a
   await expect(dialog.getByRole('textbox',{name:'供应商名称'})).toHaveCount(0)
   await expect(dialog.getByLabel('服务端连接')).toHaveCount(0)
   await dialog.getByRole('textbox',{name:'服务器 URL'}).fill('http://router:8099/v1')
+  await expect(dialog.getByLabel('API Key',{exact:true})).toHaveAttribute('type','password')
   await dialog.getByLabel('API Key',{exact:true}).fill('test-provider-secret')
+  await dialog.getByRole('button',{name:'显示 API Key'}).click()
+  await expect(dialog.getByLabel('API Key',{exact:true})).toHaveAttribute('type','text')
+  await dialog.getByRole('button',{name:'隐藏 API Key'}).click()
   expect(writes).toBe(0)
   // Ant Design can insert whitespace between two Chinese characters.
   const save=dialog.getByRole('button',{name:'保存配置'})
   await expect(save).toBeEnabled()
   await save.click()
-  await expect(page.getByRole('button',{name:'添加模型',exact:true})).toBeEnabled()
+  await expect(page.getByRole('button',{name:'添加模型',exact:true})).toHaveCount(0)
   await expect(page.getByRole('button',{name:'批量添加',exact:true})).toBeEnabled()
   await expect(rail.getByRole('button')).toHaveCount(6)
   await expect(rail.getByRole('button',{name:/vLLM/i})).toContainText('已启用')
@@ -48,6 +57,15 @@ test('仅允许配置预置供应商，通过数据库保存连接和 API Key',a
   await page.getByRole('button',{name:'连接配置',exact:true}).click()
   await expect(dialog.getByLabel('API Key',{exact:true})).toHaveValue('********cret')
   await expect(dialog.getByRole('button',{name:'删除供应商',exact:true})).toHaveCount(0)
+  await dialog.getByLabel('API Key',{exact:true}).fill('')
+  await save.click()
+  await expect(dialog).toBeHidden()
+  expect(patches).toEqual([{name:'vLLM',base_url:'http://router:8099/v1',enabled:true,version:1}])
+  await page.getByRole('button',{name:'连接配置',exact:true}).click()
+  await dialog.getByRole('button',{name:'清除 API Key'}).click()
+  await save.click()
+  await expect(dialog).toBeHidden()
+  expect(patches[1]).toEqual({name:'vLLM',base_url:'http://router:8099/v1',enabled:true,version:1,api_key:''})
 })
 
 test('仅显示固定供应商，保留已存在预置配置并支持供应商名称搜索',async({page})=>{
@@ -171,7 +189,7 @@ for(const width of [1440,390]){
     await page.route('**/api/me',route=>route.fulfill({json:{csrf:'test',user:admin}}))
     await page.route('**/api/admin/providers',route=>route.fulfill({json:catalog}))
     await page.route('**/pv_local/discover',route=>route.fulfill({json:{
-      model_ids:['bound','chat','speech','unknown',...Array.from({length:193},(_,i)=>'model-'+i)],kinds:{chat:'llm',speech:'asr'}
+      model_ids:['bound','chat','speech','unknown',...Array.from({length:193},(_,i)=>'model-'+i)],kinds:{bound:'llm',chat:'llm',speech:'asr',...Object.fromEntries(Array.from({length:193},(_,i)=>['model-'+i,'llm']))}
     }}))
     for(const path of ['import','models/remove-batch'])await page.route('**/pv_local/'+path,route=>{
       writes.push(route.request().postDataJSON())
@@ -186,15 +204,15 @@ for(const width of [1440,390]){
     await page.getByRole('button',{name:'批量添加'}).click()
     const modal=page.getByRole('dialog')
     await expect(modal.getByRole('checkbox',{name:/bound/})).toBeDisabled()
-    await expect(modal.getByText('全部 197')).toBeVisible()
+    await expect(modal.getByText('全部 196')).toBeVisible()
     expect(await modal.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy()
     const selectAll=modal.getByRole('checkbox',{name:/全选当前结果/})
     await selectAll.click()
     await expect(modal.getByText('已选 100 / 100',{exact:false})).toBeVisible()
     await modal.getByRole('button',{name:/清\s*空/}).click()
-    await modal.getByRole('checkbox',{name:'unknown'}).check()
-    await expect(modal.getByRole('button',{name:'添加所选模型'})).toBeDisabled()
-    await modal.getByRole('checkbox',{name:'unknown'}).uncheck()
+    await expect(modal.getByRole('checkbox',{name:'unknown'})).toHaveCount(0)
+    await expect(modal.getByRole('button',{name:/未分类/})).toHaveCount(0)
+    await expect(modal.getByRole('combobox')).toHaveCount(0)
     await modal.getByRole('checkbox',{name:'chat'}).check()
     await modal.getByRole('button',{name:/ASR/}).click()
     await modal.getByRole('checkbox',{name:/全选当前结果/}).check()

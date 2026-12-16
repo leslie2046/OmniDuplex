@@ -3,7 +3,7 @@ import httpx
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from app import providers
+from app import provider_discovery, providers
 from app.models import ModelProvider
 from tests.test_access import setup, signin, change, profile
 
@@ -37,11 +37,12 @@ def test_discover_rejects_stale_configuration(setup, monkeypatch):
         assert kwargs["follow_redirects"] is False and kwargs["trust_env"] is False
         return original(transport=httpx.MockTransport(handler), **kwargs)
 
-    monkeypatch.setattr(providers.httpx, "AsyncClient", client)
+    monkeypatch.setattr(provider_discovery.httpx, "AsyncClient", client)
+    monkeypatch.setattr(providers, "discover_models", provider_discovery.discover_models)
     try:
         response = admin.post(path + "/discover")
         assert response.is_success, response.text
-        assert response.json() == {"model_ids": ["alpha", "beta"], "kinds": {"beta": "asr"}}
+        assert response.json() == {"model_ids": ["beta"], "kinds": {"beta": "asr"}}
         rotate = True
         response = admin.post(path + "/discover")
         assert response.status_code == 409, response.text
@@ -61,6 +62,10 @@ def test_bulk_import_atomic_and_idempotent(setup):
     models = first.json()["models"]
     assert len(models) == 2
     assert {m["model_id"] for m in models} == {"alpha", "beta"}
+    for invalid_kind in ({"models": [{"model_id": "alpha", "kind": "asr"}]},
+                         {"models": [{"model_id": "unknown", "kind": "llm"}]}):
+        assert admin.post(path + "/import", json=invalid_kind).status_code == 422
+    assert admin.post(path + "/models", json={"model_id": "unknown", "kind": "llm"}).status_code == 422
     again = admin.post(path + "/import", json=spec)
     assert again.is_success and again.json()["models"] == models
     invalid = admin.post(path + "/import", json={
