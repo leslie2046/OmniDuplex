@@ -157,3 +157,74 @@ for(const width of [1440,390]){
     await expect(page).toHaveURL(/\/providers$/)
   })
 }
+
+for(const width of [1440,390]){
+  test('V2.1 跨类型选择、确认移除和引用保护 · '+width,async({page})=>{
+    await page.setViewportSize({width,height:width===1440?920:844})
+    const catalog:Catalog={connections:[],providers:[{id:'pv_local',name:'vLLM',base_url:'http://router/v1',
+      enabled:true,configured:true,has_api_key:false,version:1,models:[
+        {id:'a',alias:'',model_id:'bound',kind:'llm',enabled:true,version:1,app_count:1},
+        {id:'b',alias:'',model_id:'free',kind:'llm',enabled:true,version:2,app_count:0},
+        {id:'c',alias:'',model_id:'other',kind:'asr',enabled:true,version:3,app_count:0}
+      ]}]}
+    const writes:unknown[]=[]
+    await page.route('**/api/me',route=>route.fulfill({json:{csrf:'test',user:admin}}))
+    await page.route('**/api/admin/providers',route=>route.fulfill({json:catalog}))
+    await page.route('**/pv_local/discover',route=>route.fulfill({json:{
+      model_ids:['bound','chat','speech','unknown',...Array.from({length:193},(_,i)=>'model-'+i)],kinds:{chat:'llm',speech:'asr'}
+    }}))
+    for(const path of ['import','models/remove-batch'])await page.route('**/pv_local/'+path,route=>{
+      writes.push(route.request().postDataJSON())
+      return route.fulfill({status:204})
+    })
+    await page.route('**/pv_local/models/b?version=2',route=>{
+      writes.push(route.request().method())
+      return route.fulfill({status:204})
+    })
+    await page.goto('/providers')
+    await page.locator('.providerRail').getByRole('button',{name:/vLLM/i}).click()
+    await page.getByRole('button',{name:'批量添加'}).click()
+    const modal=page.getByRole('dialog')
+    await expect(modal.getByRole('checkbox',{name:/bound/})).toBeDisabled()
+    await expect(modal.getByText('全部 197')).toBeVisible()
+    expect(await modal.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy()
+    const selectAll=modal.getByRole('checkbox',{name:/全选当前结果/})
+    await selectAll.click()
+    await expect(modal.getByText('已选 100 / 100',{exact:false})).toBeVisible()
+    await modal.getByRole('button',{name:/清\s*空/}).click()
+    await modal.getByRole('checkbox',{name:'unknown'}).check()
+    await expect(modal.getByRole('button',{name:'添加所选模型'})).toBeDisabled()
+    await modal.getByRole('checkbox',{name:'unknown'}).uncheck()
+    await modal.getByRole('checkbox',{name:'chat'}).check()
+    await modal.getByRole('button',{name:/ASR/}).click()
+    await modal.getByRole('checkbox',{name:/全选当前结果/}).check()
+    await modal.getByRole('checkbox',{name:'只看已选'}).check()
+    await expect(modal.locator('.catalogScroll .catalogEntry')).toHaveCount(2)
+    await modal.getByRole('button',{name:'添加所选模型'}).click()
+    await expect(modal).toBeHidden()
+    expect(writes).toEqual([{models:[{model_id:'chat',kind:'llm'},{model_id:'speech',kind:'asr'}]}])
+    await page.getByRole('button',{name:'批量移除'}).click()
+    await expect(page.getByRole('checkbox',{name:'bound'})).toBeDisabled()
+    await page.getByRole('checkbox',{name:/全选可移除项/}).check()
+    if(width===1440){
+      const head=await page.getByRole('columnheader',{name:'状态'}).boundingBox()
+      for(const cell of await page.locator('.wide .catalogStatus small').all()){
+        const box=await cell.boundingBox()
+        expect(Math.abs(box!.x+box!.width/2-head!.x-head!.width/2)).toBeLessThan(2)
+      }
+    }
+    await page.getByRole('button',{name:/移除所选/}).click()
+    await expect(modal).not.toContainText('bound')
+    await modal.getByRole('button',{name:'确认移除'}).click()
+    await expect(modal).toBeHidden()
+    expect(writes[1]).toEqual({models:[{id:'b',version:2},{id:'c',version:3}]})
+    const remove=page.getByRole('button',{name:/^移\s*除$/}).first()
+    await remove.click()
+    await modal.getByRole('button',{name:/取\s*消/}).click()
+    expect(writes).toHaveLength(2)
+    await remove.click()
+    await modal.getByRole('button',{name:'确认移除'}).click()
+    await expect(modal).toBeHidden()
+    expect(writes[2]).toBe('DELETE')
+  })
+}

@@ -709,6 +709,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/providers/{provider_id}/models/remove-batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove Batch */
+        post: operations["remove_batch_api_admin_providers__provider_id__models_remove_batch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/providers/{provider_id}/usage": {
         parameters: {
             query?: never;
@@ -1690,6 +1707,10 @@ export interface components {
         };
         /** Discovery */
         Discovery: {
+            /** Kinds */
+            kinds?: {
+                [key: string]: "llm" | "asr";
+            };
             /** Model Ids */
             model_ids: string[];
         };
@@ -1827,6 +1848,16 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** ImportItem */
+        ImportItem: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "llm" | "asr";
+            /** Model Id */
+            model_id: string;
         };
         /** ImportModels */
         ImportModels: {
@@ -2151,6 +2182,11 @@ export interface components {
              */
             site_name: string;
             user: components["schemas"]["Profile"];
+        };
+        /** MixedImport */
+        MixedImport: {
+            /** Models */
+            models: components["schemas"]["ImportItem"][];
         };
         /** ModelEdit */
         ModelEdit: {
@@ -2785,6 +2821,18 @@ export interface components {
             name: string;
             /** Version */
             version: number;
+        };
+        /** RemovalItem */
+        RemovalItem: {
+            /** Id */
+            id: string;
+            /** Version */
+            version: number;
+        };
+        /** RemoveModels */
+        RemoveModels: {
+            /** Models */
+            models: components["schemas"]["RemovalItem"][];
         };
         /** Replica */
         Replica: {
@@ -4549,7 +4597,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ImportModels"];
+                "application/json": components["schemas"]["ImportModels"] | components["schemas"]["MixedImport"];
             };
         };
         responses: {
@@ -4766,6 +4814,39 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ProviderProbeView"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_batch_api_admin_providers__provider_id__models_remove_batch_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoveModels"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
