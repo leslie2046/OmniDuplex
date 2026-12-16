@@ -32,3 +32,8 @@ export function pendingPreset(provider?:Provider){
   return providerPresets.find(p=>provider?.id==='preset:'+p.id)
 }
 
+
+// Keep in sync with backend provider_discovery.supports_discovery.
+export function supportsDiscovery(provider:Provider){
+  return presetFor(provider.name)?.id!=='minimax'||!provider.base_url.endsWith('/anthropic')
+}

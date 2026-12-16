@@ -335,8 +335,8 @@ Console 从固定的 managed API Head 地址派生私有 POST /internal/omnidupl
 
 以下接口均要求管理员身份及 CSRF，路径相对于 `/api/admin/providers/{provider_id}`。
 
-- `POST /discover` 返回 `model_ids` 和按模型 ID 索引的 `kinds`。未知类型不写入映射。
-- `POST /import` 接受 `{"models":[{"model_id":"chat","kind":"llm"},{"model_id":"speech","kind":"asr"}]}`，兼容原有 `model_ids` 与 `kind` 组合。每批 1–100 项，重复项沿用跳过策略。
+- `POST /discover` 返回 `model_ids` 和按模型 ID 索引的 `kinds`。只返回自动识别为 LLM 或 ASR 的 ID，两个字段一一对应；无可靠能力证据的模型不返回。
+- `POST /import` 接受 `{"models":[{"model_id":"chat","kind":"llm"},{"model_id":"speech","kind":"asr"}]}`，兼容原有 `model_ids` 与 `kind` 组合。每批 1–100 项，重复项沿用跳过策略。提交时重新读取上游目录，ID 或类别不匹配返回 422，整批不写入；直接新增及改变模型身份同样校验。
 - `POST /models/remove-batch` 接受 `{"models":[{"id":"pm_example","version":1}]}`，使用本地记录 ID 和版本，每批 1–500 项。重复 ID 返回 422，记录不存在或不属于该供应商返回 404，版本冲突、应用引用、正在探测返回 409。全部通过后在同一事务中删除并记录审计，成功返回 204。单条移除继续使用 `DELETE /models/{model_id}?version=1`。
 
 ## 供应商与 MCP 补充契约
@@ -347,5 +347,7 @@ Console 从固定的 managed API Head 地址派生私有 POST /internal/omnidupl
 
 ### Provider 模型目录可靠性（待验证）
 
-模型发现使用 5 秒异步总超时、1 MiB 响应上限，并在网络请求后复核管理员权限与供应商配置版本；配置已变更时拒绝返回旧目录。批量导入沿用统一事务锁顺序，拒绝未配置、停用和探测中的供应商，保留去重、500 模型上限及原子提交。未新增数据库迁移或 UI 修改；CI 与实际供应商目录联调待验证。
+模型发现使用 5 秒异步总超时、1 MiB 响应上限，并在网络请求后复核管理员权限与供应商配置版本；配置已变更时拒绝返回旧目录。批量导入沿用统一事务锁顺序，拒绝未配置、停用和探测中的供应商，保留去重、500 模型上限及原子提交。未新增数据库迁移。CI 与实际供应商目录联调待验证。
+
+分类适配：硅基流动使用官方 [sub_type 筛选](https://api-docs.siliconflow.cn/docs/api/models-get)（chat / speech-to-text）；Xinference 使用 model_type、model_ability（audio2text），旧版 audio 描述尝试 [音频注册目录](https://inference.readthedocs.io/en/latest/models/index.html)；DeepSeek 使用[模型目录](https://api-docs.deepseek.com/api/list-models/)的类型、模态及其旧版仅 LLM 的目录契约。vLLM、千问、MiniMax 的兼容列表使用明确的任务/能力元数据；标准 OpenAI 形状只返回 ID 时不能可靠区分能力，不猜测名称、不导入。千问支持[官方区域模型目录](https://help.aliyun.com/zh/model-studio/list-models)：将服务器 URL 配置为所在 workspace 的官方 HTTPS compatible-mode/v1 地址（或美国区域地址），服务端在同源 /api/v1/models 按 TG / ASR 能力分页获取。旧的通用兼容地址仍使用兼容列表，缺少能力元数据时不导入。MiniMax Anthropic-only 连接没有已接入的模型列表接口，保留手动添加。
 

@@ -210,21 +210,38 @@ try {
   expect(provider.configured).toBe(true)
   expect(provider.has_api_key).toBe(true)
   expect(await (await admin.request.get(providerRoot)).text()).not.toContain(providerKey)
-  const modelResponse=await admin.request.post(providerRoot+'/'+provider.id+'/models',{headers:providerHeaders,data:{model_id:'qwen-test',kind:'llm',alias:'测试模型'}})
+  // Catalog-backed registration now performs a real discovery request.
+  // Keep the cloud credential checks above, but use a loopback provider with
+  // deterministic metadata for model creation; CI must never call a live vendor.
+  const localProviderResponse=await admin.request.post(providerRoot,{headers:providerHeaders,data:{
+    name:'Xinference',base_url:'http://127.0.0.1:8146/v1',enabled:true,api_key:providerKey}})
+  expect(localProviderResponse.status()).toBe(201)
+  const localProvider=await localProviderResponse.json()
+  const localPath=providerRoot+'/'+localProvider.id
+  const catalogDiscoveryResponse=await admin.request.post(localPath+'/discover',{headers:providerHeaders})
+  expect(catalogDiscoveryResponse.status()).toBe(200)
+  expect(await catalogDiscoveryResponse.json()).toEqual({
+    model_ids:['fixture-language','fixture-recognition'],
+    kinds:{'fixture-language':'llm','fixture-recognition':'asr'}})
+  const mismatchedModel=await admin.request.post(localPath+'/models',{headers:providerHeaders,data:{
+    model_id:'fixture-language',kind:'asr'}})
+  expect(mismatchedModel.status()).toBe(422)
+  const modelResponse=await admin.request.post(localPath+'/models',{headers:providerHeaders,data:{
+    model_id:'fixture-language',kind:'llm',alias:'测试模型'}})
   expect(modelResponse.status()).toBe(201)
   const model=await modelResponse.json()
-  const disabledModel=await admin.request.patch(providerRoot+'/'+provider.id+'/models/'+model.id,{headers:providerHeaders,data:{model_id:model.model_id,alias:model.alias,kind:model.kind,enabled:false,version:model.version}})
+  const disabledModel=await admin.request.patch(localPath+'/models/'+model.id,{headers:providerHeaders,data:{model_id:model.model_id,alias:model.alias,kind:model.kind,enabled:false,version:model.version}})
   expect(disabledModel.status()).toBe(200)
   const updatedModel=await disabledModel.json()
-  expect((await admin.request.patch(providerRoot+'/'+provider.id+'/models/'+model.id,{headers:providerHeaders,data:{model_id:model.model_id,alias:model.alias,kind:model.kind,enabled:true,version:model.version}})).status()).toBe(409)
+  expect((await admin.request.patch(localPath+'/models/'+model.id,{headers:providerHeaders,data:{model_id:model.model_id,alias:model.alias,kind:model.kind,enabled:true,version:model.version}})).status()).toBe(409)
   await admin.goto(origin+'/providers')
   await expect(admin.getByRole('heading',{name:'模型供应商'})).toBeVisible()
   await expect(admin.getByRole('heading',{name:'模型目录'})).toBeVisible()
-  await admin.locator('.providerRail').getByRole('button',{name:/硅基流动/}).click()
-  await expect(admin.getByText('qwen-test',{exact:true}).filter({visible:true})).toBeVisible()
+  await admin.locator('.providerRail').getByRole('button',{name:/Xinference/}).click()
+  await expect(admin.getByText('fixture-language',{exact:true}).filter({visible:true})).toBeVisible()
   await check(admin)
-  expect((await admin.request.delete(providerRoot+'/'+provider.id+'?version='+provider.version,{headers:providerHeaders})).status()).toBe(409)
-  expect((await admin.request.delete(providerRoot+'/'+provider.id+'/models/'+model.id+'?version='+updatedModel.version,{headers:providerHeaders})).status()).toBe(204)
+  expect((await admin.request.delete(localPath+'?version='+localProvider.version,{headers:providerHeaders})).status()).toBe(409)
+  expect((await admin.request.delete(localPath+'/models/'+model.id+'?version='+updatedModel.version,{headers:providerHeaders})).status()).toBe(204)
   const clearedProvider=await admin.request.patch(providerRoot+'/'+provider.id,{headers:providerHeaders,data:{...providerInput,version:provider.version,api_key:''}})
   expect(clearedProvider.status()).toBe(200)
   expect((await clearedProvider.json()).has_api_key).toBe(false)

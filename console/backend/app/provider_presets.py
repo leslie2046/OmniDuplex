@@ -5,6 +5,7 @@ Provider identities, unlike display labels, select the native protocol adapter.
 """
 from urllib.parse import urlsplit
 import ipaddress
+import re
 
 PRESETS = {
     "siliconflow": ("硅基流动", ("siliconflow", "siliconcloud", "硅基流动"),
@@ -28,12 +29,23 @@ def preset_id(name):
     return next((key for key, (_, aliases, _) in PRESETS.items() if value in aliases), None)
 
 
+def qwen_catalog_root(root):
+    # The official DashScope catalog uses the workspace-specific regional host
+    # (or the US regional host). Keep credentials on the configured origin.
+    if re.fullmatch(
+        r"https://ws-[a-z0-9-]{1,60}\.(?:cn-beijing|ap-southeast-1|cn-hongkong|ap-northeast-1|eu-central-1)"
+        r"\.maas\.aliyuncs\.com/compatible-mode/v1", root
+    ) or root == "https://dashscope-us.aliyuncs.com/compatible-mode/v1":
+        return root.removesuffix("/compatible-mode/v1")
+    return None
+
+
 def valid_root(preset, root):
     if preset not in PRESETS:
         return False
     roots = PRESETS[preset][2]
     if roots:
-        return root in roots
+        return root in roots or (preset == "qwen" and qwen_catalog_root(root) is not None)
     try:
         target = urlsplit(root)
         if (target.scheme not in {"http", "https"} or not target.hostname

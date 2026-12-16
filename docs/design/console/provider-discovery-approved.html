@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>OmniDuplex · Provider 模型自动分类</title>
+  <link rel="stylesheet" href="ui/tokens.css">
+  <link rel="stylesheet" href="ui/controls.css">
+  <link rel="stylesheet" href="ui/components.css">
+  <style>
+    *{box-sizing:border-box}
+    body{margin:0;padding:var(--od-space-6);background:var(--od-bg);color:var(--od-text);font:var(--od-body)/1.5 var(--od-font)}
+    h2,p{margin:0} h2{font-size:var(--od-heading)}
+    button,input{font:inherit;color:inherit} button{cursor:pointer}
+    input:not([type=checkbox]){min-height:var(--od-control);min-width:0;width:100%;border:1px solid var(--od-line);border-radius:var(--od-control-radius);background:var(--od-surface);padding:var(--od-space-2)}
+    .row,.between,.actions{display:flex;align-items:center;gap:var(--od-space-2);flex-wrap:wrap}
+    .between{justify-content:space-between}.actions{justify-content:flex-end}
+    .stack,.field{display:grid;gap:var(--od-space-3)}.topspace{margin-top:var(--od-space-4)}
+    .ghost{border:0;background:none}.ghost svg{width:18px;height:18px;stroke:currentColor;fill:none}
+    .catalog{border:1px solid var(--od-line);border-radius:var(--od-control-radius);overflow:hidden}
+    .entry{display:grid;grid-template-columns:minmax(0,1fr) 84px;gap:var(--od-space-2);padding:var(--od-space-3);border-bottom:1px solid var(--od-line);align-items:center}
+    .entry:last-child{border-bottom:0}.entry label{min-width:0;overflow-wrap:anywhere}
+    .tag{display:inline-block;border:1px solid var(--od-line);border-radius:var(--od-control-radius);padding:0 var(--od-space-2)}
+    .muted,small{color:var(--od-muted)}.danger{color:var(--od-danger)}
+    .selected{color:var(--od-link);background:var(--od-selected)}
+    .keyline{display:flex;gap:var(--od-space-2);align-items:center}
+    dialog.catalogDialog{width:min(940px,calc(100vw - 32px))}
+    @media(max-width:600px){body{padding:var(--od-space-3)}.entry{grid-template-columns:minmax(0,1fr) 68px}}
+  </style>
+</head>
+<body>
+  <h1>模型供应商</h1>
+  <p>审核方案交互存档 · 演示数据，不连接上游。</p>
+  <div class="row topspace">
+    <button onclick="catalog()">批量添加</button>
+    <button onclick="connection()">连接配置</button>
+    <button onclick="document.documentElement.dataset.theme=document.documentElement.dataset.theme==='light'?'dark':'light'">切换主题</button>
+  </div>
+  <dialog aria-labelledby="dialogTitle"></dialog>
+  <script src="ui/icons.js"></script><script src="ui/components.js"></script>
+  <script>
+    const dlg=document.querySelector('dialog')
+    const models=[['Qwen3-ASR-0.6B','ASR'],['SenseVoiceSmall','ASR'],['seaco-paraformer-zh','ASR']]
+    let filter='全部', term='', selected=new Set(), only=false, cleared=false
+    function catalog(){
+      odDialog(dlg,{title:'批量添加模型 · Xinference',submit:'添加所选模型',content:
+        '<div class="between"><small>共 3 个可识别模型</small><button type="button" id="reload">重新获取</button></div>'+
+        '<div class="row" id="tabs"></div><input id="search" aria-label="搜索模型 ID" placeholder="搜索模型 ID">'+
+        '<div class="catalog"><div class="entry"><label><input type="checkbox" id="all"> 全选当前结果</label><small>模型类型</small></div><div id="rows"></div></div>'+
+        '<div class="between"><label><input type="checkbox" id="only"> 只看已选</label><small id="count"></small></div>'})
+      dlg.classList.add('catalogDialog')
+      dlg.querySelector('#search').oninput=e=>{term=e.target.value;render()}
+      dlg.querySelector('#only').onchange=e=>{only=e.target.checked;render()}
+      dlg.querySelector('#reload').onclick=render
+      dlg.querySelector('#all').onchange=e=>{for(const [id] of visible())e.target.checked?selected.add(id):selected.delete(id);render()}
+      render()
+    }
+    const visible=()=>models.filter(([id,type])=>(filter==='全部'||type===filter)&&id.toLowerCase().includes(term.toLowerCase())&&(!only||selected.has(id)))
+    function render(){
+      dlg.querySelector('#tabs').innerHTML=['全部','LLM','ASR'].map(v=>'<button type="button" class="'+(filter===v?'selected':'')+'" data-filter="'+v+'">'+v+' '+(v==='LLM'?0:3)+'</button>').join('')
+      dlg.querySelectorAll('[data-filter]').forEach(b=>b.onclick=()=>{filter=b.dataset.filter;render()})
+      dlg.querySelector('#rows').innerHTML=visible().map(([id,type])=>'<div class="entry"><label><input type="checkbox" data-id="'+id+'" '+(selected.has(id)?'checked':'')+'> '+id+'</label><span class="tag">'+type+'</span></div>').join('')||'<div class="entry"><small>没有符合条件的模型</small></div>'
+      dlg.querySelectorAll('[data-id]').forEach(c=>c.onchange=()=>{c.checked?selected.add(c.dataset.id):selected.delete(c.dataset.id);render()})
+      dlg.querySelector('#count').textContent='已选 '+selected.size+' / 100'
+      dlg.querySelector('button.primary').disabled=!selected.size
+      const available=visible();dlg.querySelector('#all').checked=available.length>0&&available.every(([id])=>selected.has(id));dlg.querySelector('#all').disabled=!available.length
+    }
+    function connection(){
+      cleared=false
+      odDialog(dlg,{title:'连接配置 · Xinference',submit:'保存配置',content:
+        '<label class="field">服务器 URL<input value="http://router:9997/v1"></label>'+
+        '<label class="field">API Key<span class="keyline"><input id="key" type="password" value="********demo"><button type="button" id="eye">显示</button></span></label>'+
+        '<div class="between"><small id="saved">已保存密钥</small><button type="button" class="danger" id="clear">清除 API Key</button></div>'})
+      dlg.querySelector('#eye').onclick=e=>{const key=dlg.querySelector('#key');key.type=key.type==='password'?'text':'password';e.target.textContent=key.type==='password'?'显示':'隐藏'}
+      dlg.querySelector('#clear').onclick=e=>{cleared=!cleared;dlg.querySelector('#key').value=cleared?'':'********demo';dlg.querySelector('#saved').textContent=cleared?'保存后移除已存密钥':'已保存密钥';e.target.textContent=cleared?'撤销清除':'清除 API Key'}
+    }
+    dlg.onclick=e=>{if(e.target.closest('[data-do=close]'))dlg.close()}
+    dlg.onsubmit=e=>{e.preventDefault();dlg.close()}
+    if(location.hash==='#connection')connection();else catalog()
+  </script>
+</body>
+</html>
