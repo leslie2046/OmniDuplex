@@ -132,7 +132,19 @@ class ReferencedAppDetail(ProviderAppReference):
     asr_model: str | None
 
 
+class RemovalItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(min_length=1, max_length=128)
+    version: int = Field(ge=1)
+
+
+class RemoveModels(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    models: list[RemovalItem] = Field(min_length=1, max_length=500)
+
+
 class Discovery(BaseModel):
+    kinds: dict[str, Literal["llm", "asr"]] = Field(default_factory=dict)
     model_ids: list[str]
 
 
@@ -140,6 +152,17 @@ class ImportModels(BaseModel):
     model_config = ConfigDict(extra="forbid")
     model_ids: list[str] = Field(min_length=1, max_length=100)
     kind: Literal["llm", "asr"]
+
+
+class ImportItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    model_id: str
+    kind: Literal["llm", "asr"]
+
+
+class MixedImport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    models: list[ImportItem] = Field(min_length=1, max_length=100)
 
 
 def provider_router(cfg, database, admin):
@@ -413,14 +436,31 @@ def provider_router(cfg, database, admin):
                      actor: User = Depends(admin), db: Session = Depends(database)):
         lock_access(db)
         p = owned(db, actor, provider_id)
+        m = removable(db, p, model_id, version, app_counts(db, p))
+        db.delete(m)
+        commit(db, actor, "provider.model.delete", model_id)
+
+    def removable(db, p, model_id, version, counts):
         m = owned_model(db, p, model_id)
         check_version(m, version)
         if provider_probe_running(db, cfg, model_id=m.id):
             raise HTTPException(409, "probe_in_progress")
-        if app_counts(db, p).get(m.id, 0):
+        if counts.get(m.id, 0):
             raise HTTPException(409, "provider_model_in_use")
-        db.delete(m)
-        commit(db, actor, "provider.model.delete", model_id)
+        return m
+
+    @api.post("/{provider_id}/models/remove-batch", status_code=204)
+    def remove_batch(provider_id: str, value: RemoveModels, actor: User = Depends(admin),
+                     db: Session = Depends(database)):
+        lock_access(db)
+        p = owned(db, actor, provider_id)
+        if len({item.id for item in value.models}) != len(value.models):
+            raise HTTPException(422, "duplicate_model")
+        counts = app_counts(db, p)
+        models = [removable(db, p, item.id, item.version, counts) for item in value.models]
+        for model in models:
+            db.delete(model)
+        commit(db, actor, "provider.model.delete_batch", p.id)
 
     @api.post("/{provider_id}/discover")
     async def discover(provider_id: str, actor: User = Depends(admin), db: Session = Depends(database)) -> Discovery:
@@ -467,10 +507,18 @@ def provider_router(cfg, database, admin):
             ModelProvider.issuer == issuer, ModelProvider.preset_id.is_not(None)))
         if p is None or p.version != version or not p.enabled or not configured(p):
             raise HTTPException(409, "provider_stale")
-        return Discovery(model_ids=ids[:500])
+        allowed = set(ids[:500])
+        kinds = {}
+        for row in rows:
+            if not isinstance(row, dict) or not isinstance(row.get("id"), str) or row["id"] not in allowed:
+                continue
+            kind = row.get("kind") or row.get("model_type") or row.get("type")
+            if isinstance(kind, str) and kind.lower() in ("llm", "asr"):
+                kinds[row["id"]] = kind.lower()
+        return Discovery(model_ids=ids[:500], kinds=kinds)
 
     @api.post("/{provider_id}/import")
-    def import_models(provider_id: str, value: ImportModels, actor: User = Depends(admin),
+    def import_models(provider_id: str, value: ImportModels | MixedImport, actor: User = Depends(admin),
                       db: Session = Depends(database)) -> ProviderView:
         lock_access(db)
         p = owned(db, actor, provider_id)
@@ -481,18 +529,20 @@ def provider_router(cfg, database, admin):
         rows = db.scalars(select(ProviderModel).where(ProviderModel.provider_id == p.id)).all()
         ids = {(m.kind, m.model_id) for m in rows}
         aliases = {m.alias for m in rows}
-        for raw in dict.fromkeys(value.model_ids):
-            name = raw.strip()
+        items = (value.models if isinstance(value, MixedImport) else
+                 [ImportItem(model_id=name, kind=value.kind) for name in value.model_ids])
+        for item in items:
+            name = item.model_id.strip()
             if not name or len(name) > 120 or any(ord(c) < 32 or ord(c) == 127 for c in name):
                 raise HTTPException(422, "invalid_model_id")
-            if (value.kind, name) in ids or name in aliases:
+            if (item.kind, name) in ids or name in aliases:
                 continue
             if len(aliases) >= 500:
                 raise HTTPException(409, "provider_model_limit")
             db.add(ProviderModel(id="pm_" + uuid4().hex, provider_id=p.id,
-                                 model_id=name, alias=name, kind=value.kind, enabled=True))
+                                 model_id=name, alias=name, kind=item.kind, enabled=True))
             aliases.add(name)
-            ids.add((value.kind, name))
+            ids.add((item.kind, name))
         commit(db, actor, "provider.model.import", p.id)
         return view(db, p)
 

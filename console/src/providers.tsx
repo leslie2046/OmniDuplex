@@ -1,3 +1,4 @@
+import {ProviderImport,type Candidate} from './provider-import'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Dialog, Empty, Icon, Input, Notice, Pagination, Popover, Select, Spin, Switch, Table, Tag } from './ui'
@@ -13,7 +14,7 @@ type Provider=Catalog['providers'][number]
 type Model=Provider['models'][number]
 type Kind=Model['kind']
 type Editor={type:'provider';provider?:Provider;preset?:NonNullable<ReturnType<typeof pendingPreset>>}
-  |{type:'model';provider:Provider}|{type:'disable';provider:Provider;model?:Model}|{type:'import';provider:Provider}
+  |{type:'model';provider:Provider}|{type:'disable';provider:Provider;model?:Model}|{type:'import';provider:Provider}|{type:'remove';provider:Provider;items:Model[]}
 const root='/api/admin/providers'
 const kinds={llm:'LLM',asr:'ASR'}
 const status=(p:Provider)=>!p.configured?'未配置':p.enabled?'已启用':'已停用'
@@ -80,7 +81,7 @@ function AppReferences({provider,model,session}:{provider:Provider;model:Model;s
       </a>)}</div>}
     {list.data&&list.data.total>20&&<Pagination simple current={page} total={list.data.total} pageSize={20} showSizeChanger={false} onChange={setPage}/>}
   </div>
-  return <Popover content={popover} open={open} trigger="click" placement="bottomRight" destroyOnHidden
+  return <Popover content={popover} open={open} trigger="click" placement={window.matchMedia('(max-width: 700px)').matches?'bottom':'bottomRight'} destroyOnHidden
     onOpenChange={value=>{if(value){setPage(1);setOpen(true)}else close()}}>
     <span ref={trigger}><Button type="link" className="providerRefTrigger" aria-haspopup="dialog" aria-expanded={open} aria-label={'查看 '+model.model_id+' 引用的 '+count+' 个应用'}>{count}</Button></span>
   </Popover>
@@ -99,12 +100,14 @@ export default function ProvidersPanel({session}:{session:Session}){
   const [enabled,setEnabled]=useState(true)
   const [modelId,setModelId]=useState('')
   const [modelKind,setModelKind]=useState<Kind>('llm')
-  const [discovered,setDiscovered]=useState<string[]>([])
-  const [picked,setPicked]=useState<string[]>([])
+  const [candidates,setCandidates]=useState<Candidate[]>([])
+  const picked=candidates.filter(x=>x.selected)
+  const [removal,setRemoval]=useState<string[]>()
+
   const [busy,setBusy]=useState(false)
   const guard=useRef(false)
   const [error,setError]=useState('')
-  const [notice,setNotice]=useState('')
+
   const term=q.trim().toLowerCase()
   const matches=(p:Provider,m:Model)=>(!kind||kind===m.kind)&&(!term||[p.name,m.model_id].join(' ').toLowerCase().includes(term))
   const visible=withProviderPresets(list.data?.providers||[]).filter(p=>(!filter||status(p)===filter)&&
@@ -112,11 +115,16 @@ export default function ProvidersPanel({session}:{session:Session}){
   const current=visible.find(p=>p.id===selected)||visible[0]
   const preset=pendingPreset(current)
   const models=current?.models.filter(m=>matches(current,m))||[]
+  const removing=removal!==undefined
+  const eligible=models.filter(m=>m.app_count===0)
+  const chosen=eligible.filter(m=>removal?.includes(m.id))
+  useEffect(()=>setRemoval(undefined),[current?.id,q,kind,filter])
   const currentPage=Math.min(page,Math.max(1,Math.ceil(models.length/6)))
   const displayed=models.slice((currentPage-1)*6,currentPage*6)
   const reset=()=>{setQ('');setKind('');setFilter('');setPage(1)}
   function open(next:Editor){
-    setError('');setNotice('');setDiscovered([]);setPicked([]);setEditor(next)
+    setError('');setCandidates([]);setEditor(next)
+    if(next.type==='import')discover(next.provider)
     const template=next.type==='provider'?next.preset:undefined
     setUrl(next.provider?.base_url||template?.baseUrl||'');setApiKey(maskedApiKey(next.provider))
     setEnabled(true);setModelId('');setModelKind('llm')
@@ -130,7 +138,7 @@ export default function ProvidersPanel({session}:{session:Session}){
   }
   async function run(work:()=>Promise<void>,close=true){
     if(guard.current)return
-    guard.current=true;setBusy(true);setError('');setNotice('')
+    guard.current=true;setBusy(true);setError('')
     try{await work();if(close){setEditor(undefined);await refresh()}}
     catch(e){setError(e instanceof Error?e.message:'操作失败');if(close)await refresh()}
     finally{guard.current=false;setBusy(false)}
@@ -162,24 +170,52 @@ export default function ProvidersPanel({session}:{session:Session}){
         if(editor.model)await setModelEnabled(editor.provider,editor.model)
         else await request(root+'/'+editor.provider.id,session.csrf,providerSpec(editor.provider,false),'PATCH')
       }else if(editor.type==='import'){
-        await request(root+'/'+editor.provider.id+'/import',session.csrf,{model_ids:picked,kind:modelKind} satisfies ApiBody<'/api/admin/providers/{provider_id}/import','post'>,'POST')
+        const models=picked.flatMap(x=>x.kind==='unknown'?[]:[{model_id:x.id,kind:x.kind}])
+        if(!models.length||models.length!==picked.length)throw Error('请先指定模型类型')
+        await request(root+'/'+editor.provider.id+'/import',session.csrf,{models} satisfies ApiBody<'/api/admin/providers/{provider_id}/import','post'>,'POST')
         reset()
+      }else if(editor.type==='remove'){
+        const path=root+'/'+editor.provider.id+'/models/'
+        const models=editor.items.map(({id,version})=>({id,version}))
+        if(models.length===1){
+          await request(path+models[0].id+'?version='+models[0].version,session.csrf,undefined,'DELETE')
+        }else{
+          await request(path+'remove-batch',session.csrf,{models} satisfies ApiBody<'/api/admin/providers/{provider_id}/models/remove-batch','post'>,'POST')
+        }
+        setRemoval(undefined)
       }
     })
   }
   function discover(p:Provider){
     void run(async()=>{
       const result=await request<ApiResponse<'/api/admin/providers/{provider_id}/discover','post'>>(root+'/'+p.id+'/discover',session.csrf,undefined,'POST')
-      setDiscovered(result.model_ids);setPicked([])
-      setNotice('已获取 '+result.model_ids.length+' 个模型标识。')
+      setCandidates(previous=>{
+        const prior=new Map(previous.map(x=>[x.id,x]))
+        const existing=new Map(p.models.map(m=>[m.model_id,m.kind]))
+        return result.model_ids.map(id=>{
+          const old=prior.get(id)
+          const known=existing.get(id)
+          const detected=result.kinds&&Object.hasOwn(result.kinds,id)?result.kinds[id]:undefined
+          return {id,kind:known??old?.kind??detected??'unknown',existing:!!known,selected:!known&&!!old?.selected}
+        })
+      })
     },false)
   }
-  const switchFor=(p:Provider,m:Model)=><Switch size="small" className="providerModelSwitch" checked={m.enabled} disabled={busy}
+  const switchFor=(p:Provider,m:Model)=><Switch size="small" className="providerModelSwitch" checked={m.enabled} disabled={busy||removing}
     aria-label={m.model_id+' 启用'} title={m.enabled?'停用模型':'启用模型'} onChange={()=>toggle(p,m)}/>
   const refsFor=(p:Provider,m:Model)=><AppReferences key={p.id+':'+m.id} provider={p} model={m} session={session}/>
   if(session.user.role!=='admin')return <Alert type="error" message="无权查看模型供应商"/>
-  const title=editor?.type==='provider'?'连接配置 · '+(editor.provider?.name||editor.preset?.name):editor?.type==='model'?'添加模型':
-    editor?.type==='import'?'批量添加 · '+editor.provider.name:editor?.type==='disable'?(editor.model?'停用模型':'停用供应商'):''
+  const modelLabel=(m:Model)=><label className="catalogLabel">
+    {removing&&<input type="checkbox" disabled={m.app_count!==0} checked={!!removal?.includes(m.id)}
+      onChange={e=>setRemoval(e.target.checked?[...removal,m.id]:removal.filter(id=>id!==m.id))}/>}
+    <code className="providerModelId" title={m.model_id}>{m.model_id}</code>
+  </label>
+  const actionFor=(p:Provider,m:Model)=><div className="catalogStatus">
+    {m.app_count!==0?<small>{m.app_count?'引用中':'引用未知'}</small>:removing?<small>可移除</small>:
+      <Button danger type="text" size="small" disabled={busy} onClick={()=>open({type:'remove',provider:p,items:[m]})}>移除</Button>}
+  </div>
+  const title=editor?.type==='remove'?'移除 '+editor.items.length+' 个模型？':editor?.type==='provider'?'连接配置 · '+(editor.provider?.name||editor.preset?.name):editor?.type==='model'?'添加模型':
+    editor?.type==='import'?'批量添加模型 · '+editor.provider.name:editor?.type==='disable'?(editor.model?'停用模型':'停用供应商'):''
   return <>
     <div className="title"><div><h1>模型供应商</h1><p>管理供应商连接、账户余额及模型目录。</p></div></div>
     {list.isPending?<Spin/>:list.error?<Alert type="error" message="无法读取供应商" action={<Button onClick={()=>list.refetch()}>重试</Button>}/>:<>
@@ -193,23 +229,31 @@ export default function ProvidersPanel({session}:{session:Session}){
         <div className="providerMain"><section className="panel providerSummary"><div className="title"><div className="identity"><i><ProviderLogo name={current.name}/></i><div><h2>{current.name}</h2><span className={'state '+(current.enabled&&current.configured?'active':'')}>{status(current)}</span></div></div>
           <div className="tools providerActions"><Balance key={current.id} provider={current} session={session}/><Button icon={<Icon name="Settings2"/>} onClick={()=>open(preset?{type:'provider',preset}:{type:'provider',provider:current})}>连接配置</Button>
           {!preset&&current.configured&&!current.connection_ref&&<Button size="small" disabled={busy} onClick={()=>current.enabled?open({type:'disable',provider:current}):void run(async()=>{await request(root+'/'+current.id,session.csrf,providerSpec(current,true),'PATCH')})}>{current.enabled?'停用供应商':'启用供应商'}</Button>}</div></div><div className="providerConnectionFacts"><div><small>服务器 URL</small><code>{current.base_url}</code></div><div><small>API Key</small><code>{maskedApiKey(current)||'未配置'}</code></div></div></section>
-          <section className="panel providerCatalog"><div className="title"><h2>模型目录</h2><div className="tools"><Button disabled={!current.configured||!current.enabled} icon={<Icon name="ScanSearch"/>} onClick={()=>open({type:'import',provider:current})}>批量添加</Button><Button type="primary" disabled={!!preset||!current.configured} icon={<Icon name="Plus"/>} onClick={()=>open({type:'model',provider:current})}>添加模型</Button></div></div>
+          <section className="panel providerCatalog"><div className="title"><h2>模型目录</h2><div className="tools">{removing?<><Button onClick={()=>setRemoval(undefined)}>取消</Button>
+            <Button type="primary" danger disabled={!chosen.length||busy} onClick={()=>open({type:'remove',provider:current,items:chosen})}>移除所选（{chosen.length}）</Button></>:<>
+            <Button disabled={!models.length||busy} onClick={()=>setRemoval([])}>批量移除</Button><Button disabled={!current.configured||!current.enabled} icon={<Icon name="ScanSearch"/>} onClick={()=>open({type:'import',provider:current})}>批量添加</Button><Button type="primary" disabled={!!preset||!current.configured} icon={<Icon name="Plus"/>} onClick={()=>open({type:'model',provider:current})}>添加模型</Button></>}</div></div>
+            {removing&&<div className="catalogRemoval"><label className="catalogLabel"><input type="checkbox"
+              ref={el=>{if(el)el.indeterminate=chosen.length>0&&chosen.length<eligible.length}}
+              disabled={!eligible.length} checked={!!eligible.length&&chosen.length===eligible.length}
+              onChange={e=>setRemoval(e.target.checked?eligible.map(x=>x.id):[])}/>全选可移除项（{eligible.length}）</label>
+              <small>引用中的模型需先在应用里更换</small></div>}
             {!models.length?<Empty description={!current.configured?'保存供应商连接配置后可添加模型。':'没有匹配模型。'}/>:<>
               <div className="wide"><Table<Model> flat rowKey="id" className="providerModels" dataSource={displayed} pagination={false} columns={[
-                {title:'模型 ID',render:(_,m)=><code className="providerModelId" title={m.model_id}>{m.model_id}</code>},
+                {title:'模型 ID',render:(_,m)=>modelLabel(m)},
                 {title:'类型',width:84,render:(_,m)=><Tag>{kinds[m.kind]}</Tag>},
                 {title:'启用',width:80,align:'center',render:(_,m)=>switchFor(current,m)},
-                {title:'引用应用',width:96,align:'center',render:(_,m)=>refsFor(current,m)}
+                {title:'引用应用',width:96,align:'center',render:(_,m)=>refsFor(current,m)},
+                {title:removing?'状态':'操作',width:80,align:'center',render:(_,m)=>actionFor(current,m)}
               ]}/></div>
-              <div className="narrow providerMobileModels">{displayed.map(m=><article key={m.id}><code className="providerModelId">{m.model_id}</code><div className="title">
-                <span><small>类型</small><Tag>{kinds[m.kind]}</Tag></span><span><small>启用</small>{switchFor(current,m)}</span><span><small>引用应用</small>{refsFor(current,m)}</span>
+              <div className="narrow providerMobileModels">{displayed.map(m=><article key={m.id}>{modelLabel(m)}<div className="title">
+                <span><small>类型</small><Tag>{kinds[m.kind]}</Tag></span><span><small>启用</small>{switchFor(current,m)}</span><span><small>引用应用</small>{refsFor(current,m)}</span>{actionFor(current,m)}
               </div></article>)}</div>
               <div className="title"><small>共 {models.length} 个模型</small><Pagination simple current={currentPage} total={models.length} pageSize={6} hideOnSinglePage showSizeChanger={false} onChange={setPage}/></div></>}
           </section>
         </div></div>}
     </>}
-    <Dialog open={!!editor} title={title} confirmLoading={busy} danger={editor?.type==='disable'} okText={editor?.type==='import'?'添加所选模型':editor?.type==='model'?'添加模型':editor?.type==='disable'?'确认停用':'保存配置'}
-      okButtonProps={{disabled:editor?.type==='provider'?!url.trim():editor?.type==='model'?!modelId.trim():editor?.type==='import'?!picked.length:false}} onOk={save}
+    <Dialog {...(editor?.type==='import'?{width:940}:{})} open={!!editor} title={title} confirmLoading={busy} danger={editor?.type==='disable'||editor?.type==='remove'} okText={editor?.type==='remove'?'确认移除':editor?.type==='import'?'添加所选模型':editor?.type==='model'?'添加模型':editor?.type==='disable'?'确认停用':'保存配置'}
+      okButtonProps={{disabled:editor?.type==='provider'?!url.trim():editor?.type==='model'?!modelId.trim():editor?.type==='import'?!picked.length||picked.some(x=>x.kind==='unknown'):false}} onOk={save}
       onCancel={()=>{if(!busy){setApiKey('');setEditor(undefined)}}}>
       {editor&&<div className="appForm">
         {editor.type==='provider'&&<><label>服务器 URL<Input autoFocus maxLength={1024} value={url} onChange={e=>setUrl(e.target.value)} placeholder="https://gateway.example.com/v1"/></label>
@@ -220,10 +264,11 @@ export default function ProvidersPanel({session}:{session:Session}){
         {editor.type==='model'&&<><label>模型类型<Select aria-label="模型类型" value={modelKind} options={[{value:'llm',label:'LLM'},{value:'asr',label:'ASR'}]} onChange={setModelKind}/></label>
           <label>上游模型 ID<Input autoFocus maxLength={120} value={modelId} placeholder="填写实际模型标识" onChange={e=>setModelId(e.target.value)}/></label>
           <label className="providerCheck"><input type="checkbox" checked={enabled} onChange={e=>setEnabled(e.target.checked)}/> 启用模型</label></>}
-        {editor.type==='import'&&<><Notice>获取供应商模型目录，勾选需要添加的模型。目录读取成功不代表模型推理已通过。</Notice><Button loading={busy} icon={<Icon name="ScanSearch"/>} onClick={()=>discover(editor.provider)}>获取模型列表</Button>
-          {notice&&<Alert type="success" message={notice}/>}<label>模型类型<Select aria-label="模型类型" value={modelKind} options={[{value:'llm',label:'LLM'},{value:'asr',label:'ASR'}]} onChange={v=>{setModelKind(v);setPicked([])}}/></label>
-          {discovered.length?<label>选择模型（最多 100 个）<Select mode="multiple" aria-label="选择模型" value={picked} maxCount={100} options={discovered.filter(id=>!editor.provider.models.some(m=>m.model_id===id&&m.kind===modelKind)).map(id=>({value:id,label:id}))} onChange={setPicked}/></label>:<Empty description={notice?'没有可添加的模型':'尚未获取模型列表'}/>}
-          <small>已有模型 ID 将跳过。</small></>}
+        {editor.type==='import'&&<ProviderImport rows={candidates} update={setCandidates} busy={busy} reload={()=>discover(editor.provider)}/>}
+        {editor.type==='remove'&&<>
+          <p>以下模型将从「{editor.provider.name}」的本地目录移除。供应商连接和上游模型不受影响，可重新添加。</p>
+          <div className="catalogConfirm">{editor.items.map(m=><div className="catalogLine" key={m.id}><b>{m.model_id}</b><Tag>{kinds[m.kind]}</Tag></div>)}</div>
+        </>}
         {editor.type==='disable'&&<p>确认停用「{editor.model?.model_id||editor.provider.name}」？{editor.model?.app_count!=null?'当前有 '+editor.model.app_count+' 个引用应用。':''}停用后关联应用可能无法建立连接，已有会话也可能失效。</p>}
         {error&&<Alert type="error" message={error}/>}
       </div>}

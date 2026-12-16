@@ -330,3 +330,11 @@ Console 从固定的 managed API Head 地址派生私有 POST /internal/omnidupl
 管理员 GET /api/admin/providers/{provider_id}/asr-usage 支持 UTC start/end（含首尾最多 31 天）、历史 model_id、app_id、key_id；返回各状态请求数、有效成功耗时样本数、平均成功识别时延、按历史 ASR 模型分组，以及 ended_without_response_trace（已结束会话中已知 input_ref 但没有匹配的持久化 response trace）。后者只是观测到的关联缺失，不能直接认定 Judge 拒绝、无语音回复或用户输入未识别。普通用户/管理员按原会话可见性规则 GET /api/me/sessions/{session_id}/asr-calls（分页，每页10条）查看自己的识别尝试及是否有已关联 response trace；无法关联输入的返回 null。旧数据不反推归属，缺测耗时不填 0；ASR 与 LLM Token 账本独立。升级迁移 0037 及 Native/Console 匹配版本。旧 Native 不会发此观测，旧 Console 不应接入新 Native 的内部观测；先升级 Console 再重启匹配 Head。
 
 新增签名防重放/篡改、输入/结果限长、转录-only、权限、维护保护、幂等、凭据变化、Gateway 内部事件过滤、失败/取消/未知状态、历史模型归属、去重、跨租户及保留清理回归测试。真实录音与供应商实机探测、流式 ASR、其余供应商账务集成仍待完成。本轮未改变 UI 页面、布局、组件、样式或视觉基线，UI 必须先提交原型获批。
+
+### 模型目录批量操作
+
+以下接口均要求管理员身份及 CSRF，路径相对于 `/api/admin/providers/{provider_id}`。
+
+- `POST /discover` 返回 `model_ids` 和按模型 ID 索引的 `kinds`。未知类型不写入映射。
+- `POST /import` 接受 `{"models":[{"model_id":"chat","kind":"llm"},{"model_id":"speech","kind":"asr"}]}`，兼容原有 `model_ids` 与 `kind` 组合。每批 1–100 项，重复项沿用跳过策略。
+- `POST /models/remove-batch` 接受 `{"models":[{"id":"pm_example","version":1}]}`，使用本地记录 ID 和版本，每批 1–500 项。重复 ID 返回 422，记录不存在或不属于该供应商返回 404，版本冲突、应用引用、正在探测返回 409。全部通过后在同一事务中删除并记录审计，成功返回 204。单条移除继续使用 `DELETE /models/{model_id}?version=1`。

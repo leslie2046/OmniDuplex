@@ -22,6 +22,10 @@ def test_model_app_references_and_read_only_detail(setup):
     app = member.post("/api/me/apps", json={"name":"客服","model":"cascade-api",
         "provider_model_id":llm["id"],"asr_model_id":asr["id"]})
     assert app.is_success, app.text
+    for model in (llm, asr):
+        blocked = admin.post(models + "/remove-batch", json={"models": [
+            {"id": model["id"], "version": model["version"]}]})
+        assert blocked.status_code == 409 and blocked.json()["detail"] == "provider_model_in_use"
     app = app.json()
     own = admin.post("/api/me/apps", json={"name":"测试","model":"cascade-api",
         "provider_model_id":llm["id"]}).json()
