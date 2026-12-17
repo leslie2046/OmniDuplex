@@ -5,6 +5,7 @@ from dataclasses import asdict, dataclass
 import asyncio
 import json
 import logging
+import os
 from pathlib import Path
 
 import httpx
@@ -216,6 +217,8 @@ def main():
     try:
         _, spec = api_stage(yaml.safe_load(args.deploy_config.read_text()))
         resolver = resolver_from_env(spec)
+        if os.environ.get("OMNIDUPLEX_SHARED_LLM") == "1" and resolver is None:
+            raise ValueError("Shared cascade requires a managed LLM resolver")
         config = catalog_from_env(spec) or (None if resolver is not None else config_from_env(spec))
         if resolver is not None and isinstance(config, RouteCatalog):
             if any(managed_route({"route": alias}) for alias in config.entries):

@@ -46,6 +46,11 @@ class SessionPatchTests(unittest.TestCase):
         session.config = SimpleNamespace(extra_body={"realtime_tools": []})
         session.runtime_config = {}
         self.assertEqual(session.snapshot(), {})
+        with patch.dict("os.environ", {"OMNIDUPLEX_SHARED_LLM": "1"}):
+            field = "omniduplex_llm_bound_route"
+            self.assertEqual(session.snapshot(), {field: "local"})
+            session.runtime_config["omniduplex_api_route"] = json.dumps({"route": "managed"})
+            self.assertEqual(session.snapshot(), {field: "managed"})
         route = {"route": "oda_" + "a" * 60, "connection_ref": "asr:pm_one", "model_id": "asr"}
         session.runtime_config = {ASR_INFO: json.dumps(route), "tts_speaker": "demo",
                                   "private": "must not be copied"}

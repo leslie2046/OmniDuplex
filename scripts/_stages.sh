@@ -4,12 +4,12 @@ set -eu
 cd "${OMNI_STAGE_DEPLOY_DIR:-$(dirname "$0")/..}"
 [ -f .env.pipeline ] || { echo 'cp .env.pipeline.example .env.pipeline first' >&2; exit 2; }
 usage() {
-  echo 'Usage: sh scripts/_stages.sh {cascade_judge_9b|cascade_judge_api|aura} {config|start|stop|ps|logs [service]|pull [service]|restart service|upgrade|verify|api-status [llm-api|asr-api]}' >&2
+  echo 'Usage: sh scripts/_stages.sh {cascade_judge_9b|cascade_judge_api|cascade_shared|aura} {config|start|stop|ps|logs [service]|pull [service]|restart service|upgrade|verify|api-status [llm-api|asr-api]}' >&2
   exit 2
 }
 OMNI_STAGE_PROFILE=${1:-}
 case "$OMNI_STAGE_PROFILE" in
-  cascade_judge_9b|cascade_judge_api|aura) ;;
+  cascade_judge_9b|cascade_judge_api|cascade_shared|aura) ;;
   *) usage ;;
 esac
 OMNI_LLM_STAGE_ID=2
@@ -24,10 +24,19 @@ if [ "$OMNI_STAGE_PROFILE" = aura ]; then
   OMNI_CODEC_STAGE_ID=3
 fi
 if [ "$OMNI_STAGE_PROFILE" = cascade_judge_api ]; then API_LLM=1; fi
+# The GPU topology, inventory and native YAML stay identical to the local profile.
+OMNIDUPLEX_SHARED_LLM=0
+if [ "$OMNI_STAGE_PROFILE" = cascade_shared ]; then
+  OMNI_STAGE_PROFILE=cascade_judge_9b
+  OMNIDUPLEX_SHARED_LLM=1
+  API_LLM=1
+  export OMNI_EXPERIMENTAL_CASCADE=1
+fi
+export OMNIDUPLEX_SHARED_LLM
 OMNI_SPLIT_API_WORKER=$API_LLM
 OMNI_ASR_API_ENABLED=${OMNI_ASR_API_ENABLED:-0}
 case "$OMNI_ASR_API_ENABLED" in 0|1) ;; *) echo "OMNI_ASR_API_ENABLED must be 0 or 1" >&2; exit 2 ;; esac
-if [ "$OMNI_ASR_API_ENABLED" = 1 ] && [ "$API_LLM" != 1 ]; then
+if [ "$OMNI_ASR_API_ENABLED" = 1 ] && [ "$OMNI_STAGE_PROFILE" != cascade_judge_api ]; then
   echo "API ASR requires cascade_judge_api" >&2; exit 2
 fi
 export OMNI_SPLIT_API_WORKER OMNI_ASR_API_ENABLED
@@ -42,6 +51,7 @@ compose() {
   if [ "$API_LLM" = 1 ]; then set -- --profile api-llm "$@"
   else set -- --profile local-llm "$@"
   fi
+  if [ "$OMNIDUPLEX_SHARED_LLM" = 1 ]; then set -- --profile local-llm "$@"; fi
   if [ "$OMNI_STAGE_PROFILE" != aura ]; then set -- --profile judged "$@"; fi
   # Include the optional worker in lifecycle operations such as stop even
   # when the shell flag was not re-exported. Start still selects explicit services.
@@ -60,6 +70,14 @@ validate_service() {
 check_profile() {
   for id in $(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT"); do
     actual=$(docker inspect --format '{{ index .Config.Labels "io.omniduplex.stage-profile" }}' "$id")
+    if [ "$actual" = cascade_judge_9b ]; then
+      mode=$(docker inspect --format '{{ index .Config.Labels "io.omniduplex.shared-llm" }}' "$id")
+      case "$mode" in ""|"<no value>") mode=0 ;; esac
+      if [ "$mode" != "$OMNIDUPLEX_SHARED_LLM" ]; then
+        echo "Shared and local profiles cannot reuse a running generation. Stop the original profile first." >&2
+        exit 2
+      fi
+    fi
     if [ "$actual" != "$OMNI_STAGE_PROFILE" ]; then
       echo "Existing stage deployment uses $actual; stop that profile before switching." >&2
       exit 2
@@ -142,6 +160,7 @@ start_stage() {
 start_parallel() {
   workers="asr judge llm talker code2wav"
   if [ "$API_LLM" = 1 ]; then workers="asr judge llm-api talker code2wav"; fi
+  if [ "$OMNIDUPLEX_SHARED_LLM" = 1 ]; then workers="asr judge llm llm-api talker code2wav"; fi
   if [ "$OMNI_ASR_API_ENABLED" = 1 ]; then workers="$workers asr-api"; fi
   if [ "$OMNI_STAGE_PROFILE" = aura ]; then workers="asr llm talker code2wav"; fi
   # Intentional word splitting: workers contains only fixed service names.
@@ -264,11 +283,32 @@ stage_id_for() {
     code2wav) echo "$OMNI_CODEC_STAGE_ID" ;;
   esac
 }
+head_generation() {
+  docker inspect --format '{{.Id}} {{.State.StartedAt}} {{.State.Running}}' "$1"
+}
+check_generation() {
+  [ "$(compose ps -q head)" = "$head_id" ] &&
+    [ "$(head_generation "$head_id")" = "$generation" ] || {
+      echo 'Head generation changed during worker restart' >&2
+      return 1
+    }
+}
+worker_routable() {
+  compose exec -T head python -c 'import json, os, sys, time, urllib.request
+with urllib.request.urlopen("http://127.0.0.1:"+os.environ["OMNI_PORT"]+"/internal/omniduplex/stage-readiness",timeout=3) as r:
+    data=json.loads(r.read(8193))
+sid=int(sys.argv[1])
+s=data["stages"][sid]
+assert data["version"]==1 and data["warmup_pending"] is False and -5<=time.time()-data["sampled_at"]<=15
+assert s["stage_id"]==sid and s["mode"]=="coordinator" and 0<s["routable"]<=s["attached"]' "$1"
+}
 restart_worker() {
   target=$1
   sid=$(stage_id_for "$target")
   head_id=$(compose ps -q head)
   [ -n "$head_id" ] || { echo 'Head is not running' >&2; return 1; }
+  generation=$(head_generation "$head_id")
+  case "$generation" in *" true") ;; *) echo 'Head generation unavailable' >&2; return 1 ;; esac
   # Fresh log boundary: replica IDs are auto-assigned by the native master and
   # are NOT necessarily zero after a worker restart.
   since=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)
@@ -277,10 +317,7 @@ restart_worker() {
   elapsed=0
   timeout=${OMNI_STAGE_WAIT_SECONDS:-1200}
   while [ "$elapsed" -lt "$timeout" ]; do
-    if [ "$(compose ps -q head)" != "$head_id" ]; then
-      echo 'Head generation changed during worker restart' >&2
-      return 1
-    fi
+    check_generation || return 1
     worker_id=$(compose ps -a -q "$target")
     if [ -n "$worker_id" ]; then
       state=$(docker inspect --format '{{.State.Status}}' "$worker_id")
@@ -290,7 +327,8 @@ restart_worker() {
           compose logs --tail 100 "$target" >&2
           return 1 ;;
         running)
-          if docker logs --since "$since" "$head_id" 2>&1 | grep -Eq "\\[MembershipController\\] attached remote replica stage=$sid replica=[0-9]+ addr="; then
+          if docker logs --since "$since" "$head_id" 2>&1 | grep -Eq "\\[MembershipController\\] attached remote replica stage=$sid replica=[0-9]+ addr=" && worker_routable "$sid"; then
+            check_generation || return 1
             echo "Stage $target dynamically attached; other containers were not recreated."
             return 0
           fi ;;
@@ -385,7 +423,7 @@ assert all(s["stage_id"]==i and s["mode"]=="coordinator" and 0<s["routable"]<=s[
 }
 service=${3:-}
 if [ "$OMNI_STAGE_PROFILE" = aura ] && [ "$service" = aura ]; then service=llm; fi
-if [ "$API_LLM" = 1 ] && [ "$service" = llm ]; then service=llm-api; fi
+if [ "$OMNI_STAGE_PROFILE" = cascade_judge_api ] && [ "$service" = llm ]; then service=llm-api; fi
 case "${2:-}" in
   config) compose config ;;
   start)
@@ -412,7 +450,8 @@ case "${2:-}" in
       start_stage asr 0
       if [ "$OMNI_ASR_API_ENABLED" = 1 ]; then start_stage asr-api 0; fi
       if [ "$OMNI_STAGE_PROFILE" != aura ]; then start_stage judge 1; fi
-      if [ "$API_LLM" = 1 ]; then start_stage llm-api "$OMNI_LLM_STAGE_ID"; else start_stage llm "$OMNI_LLM_STAGE_ID"; fi
+      if [ "$OMNI_STAGE_PROFILE" != cascade_judge_api ]; then start_stage llm "$OMNI_LLM_STAGE_ID"; fi
+      if [ "$API_LLM" = 1 ]; then start_stage llm-api "$OMNI_LLM_STAGE_ID"; fi
       start_stage talker "$OMNI_TALKER_STAGE_ID"
       start_stage code2wav "$OMNI_CODEC_STAGE_ID"
     fi
@@ -433,8 +472,12 @@ case "${2:-}" in
     if [ "$service" = webui ]; then
       compose up -d --no-build --no-deps --force-recreate webui
     elif [ "$service" = llm-api ]; then
+      check_head_generation
+      head_id=$(compose ps -q head)
+      generation=$(head_generation "$head_id")
       compose up -d --no-build --no-deps --force-recreate llm-api
       wait_stage llm-api "$OMNI_LLM_STAGE_ID"
+      check_generation
     elif [ "$service" = asr-api ]; then
       check_head_generation
       compose up -d --no-build --no-deps --force-recreate asr-api
@@ -472,6 +515,9 @@ case "${2:-}" in
     exit "$failed"
     ;;
   verify)
+    if [ "$OMNIDUPLEX_SHARED_LLM" = 1 ]; then
+      for sid in 0 1 2 3 4; do worker_routable "$sid"; done
+    fi
     check_profile
     if [ "$API_LLM" = 1 ]; then compose exec -T head python -m omniduplex_native.api_worker --check; fi
     if [ "$OMNI_ASR_API_ENABLED" = 1 ]; then compose exec -T head python -m omniduplex_native.api_asr_worker --check; fi

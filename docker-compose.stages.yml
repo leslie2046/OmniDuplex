@@ -9,6 +9,7 @@ x-runtime: &runtime
   restart: "no"
   stop_grace_period: 120s
   labels:
+    io.omniduplex.shared-llm: "${OMNIDUPLEX_SHARED_LLM:-0}"
     io.omniduplex.stage-profile: "${OMNI_STAGE_PROFILE:?select a native stage profile}"
   environment: &runtime-env
     HF_HOME: /root/.cache/huggingface
@@ -44,6 +45,7 @@ services:
   head:
     <<: *runtime
     labels:
+      io.omniduplex.shared-llm: "${OMNIDUPLEX_SHARED_LLM:-0}"
       io.omniduplex.stage-profile: "${OMNI_STAGE_PROFILE:?select a native stage profile}"
       io.omniduplex.api-worker: "${OMNI_SPLIT_API_WORKER:-0}"
       io.omniduplex.api-asr: "${OMNI_ASR_API_ENABLED:-0}"
@@ -80,6 +82,7 @@ services:
       OMNI_INCREMENTAL_TTS: "${OMNI_INCREMENTAL_TTS:-1}"
       OMNI_STREAMING_ASR: "0" # Frozen: standalone experiments only.
       OMNI_EXPERIMENTAL_CASCADE: "${OMNI_EXPERIMENTAL_CASCADE:-0}"
+      OMNIDUPLEX_SHARED_LLM: "${OMNIDUPLEX_SHARED_LLM:-0}"
       OMNI_LLM_API_ROUTE_SECRET: "${OMNI_LLM_API_ROUTE_SECRET:-}"
       OMNI_ASR_API_ENABLED: "${OMNI_ASR_API_ENABLED:-0}"
       OMNI_SERVER_MCP_SERVERS: "${OMNI_SERVER_MCP_SERVERS:-{}}"
@@ -141,6 +144,7 @@ services:
     network_mode: host
     restart: "no"
     labels:
+      io.omniduplex.shared-llm: "${OMNIDUPLEX_SHARED_LLM:-0}"
       io.omniduplex.stage-profile: "${OMNI_STAGE_PROFILE:?select a native stage profile}"
     entrypoint: ["python", "-m", "omniduplex_native.api_asr_worker"]
     environment:
@@ -166,10 +170,12 @@ services:
     network_mode: host
     restart: "no"
     labels:
+      io.omniduplex.shared-llm: "${OMNIDUPLEX_SHARED_LLM:-0}"
       io.omniduplex.stage-profile: "${OMNI_STAGE_PROFILE:?select a native stage profile}"
     entrypoint: ["python", "-m", "omniduplex_native.api_worker"]
     command: ["--deploy-config", "/config/cascade_judge_api.yaml"]
     environment:
+      OMNIDUPLEX_SHARED_LLM: "${OMNIDUPLEX_SHARED_LLM:-0}"
       OMNI_LLM_API_MAX_CONCURRENT: "${OMNI_LLM_API_MAX_CONCURRENT:-4}"
       OMNI_OTEL_ENABLED: "${OMNI_OTEL_ENABLED:-0}"
       OMNI_OTEL_SAMPLE_RATIO: "${OMNI_OTEL_SAMPLE_RATIO:-1}"
@@ -223,6 +229,7 @@ services:
     network_mode: host
     restart: unless-stopped
     labels:
+      io.omniduplex.shared-llm: "${OMNIDUPLEX_SHARED_LLM:-0}"
       io.omniduplex.stage-profile: "${OMNI_STAGE_PROFILE}"
     environment:
       WEB_BIND: "${WEB_BIND:-127.0.0.1}"

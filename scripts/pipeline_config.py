@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import sys
 
-PROFILES = {"cascade_judge_9b", "cascade_judge_api", "aura", "e2e"}
+PROFILES = {"cascade_judge_9b", "cascade_shared", "cascade_judge_api", "aura", "e2e"}
 PROJECT = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 INSTANCE_KEYS = {
     "GPU_ID", "ASR_GPU_ID", "JUDGE_GPU_ID", "LLM_GPU_ID", "TALKER_GPU_ID",

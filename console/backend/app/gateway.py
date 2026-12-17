@@ -20,7 +20,7 @@ from .config import Settings
 from .mcp_relay import McpRelay
 from .lifecycle import reserve, renew, RENEW_SECONDS
 from .models import ApiKey, Application, LoginSession, RealtimeSession, User
-from .protocol import NATIVE_MODELS, native_event, parse_event, to_public
+from .protocol import LLM_ACK_FIELD, NATIVE_MODELS, native_event, parse_event, to_public
 from .performance import ASR_OBSERVATION_EVENT, PLAYBACK_EVENT, TraceWriter
 from .realtime import consume_ticket
 from .session_defaults import SessionPolicy
@@ -172,13 +172,19 @@ async def relay(socket, upstream, engine, cfg, grant):
             if grant.asr_binding:
                 attach(event, grant.asr_binding, key, field=ASR_ROUTE_FIELD)
     mcp = McpRelay(engine, cfg, grant, upstream, socket, trace.enqueue) if cfg.mcp_executor_enabled else None
-    asr_ready = asyncio.Event()
-    asr_update_sent = False
-    if grant.asr_binding is None:
-        asr_ready.set()
+    shared = cfg.shared_cascade and grant.model in ("cascade-local", "cascade-api")
+    llm_route = None
+    if shared:
+        llm_route = grant.binding.worker_route if grant.binding else "local"
+        if grant.model == "cascade-api" and (not grant.binding or not llm_route):
+            return "llm_route_unconfirmed", 1011
+    route_ready = asyncio.Event()
+    route_update_sent = False
+    if grant.asr_binding is None and not shared:
+        route_ready.set()
 
     async def upload():
-        nonlocal asr_update_sent
+        nonlocal route_update_sent
         while True:
             message = await socket.receive()
             if message["type"] == "websocket.disconnect":
@@ -193,18 +199,18 @@ async def relay(socket, upstream, engine, cfg, grant):
                         return 'invalid_frame', 1008
                     trace.report_playback(event)
                     continue  # Console-local telemetry never reaches the inference service.
-                if grant.asr_binding and event["type"] != "session.update":
-                    if not asr_update_sent:
+                if (grant.asr_binding or shared) and event["type"] != "session.update":
+                    if not route_update_sent:
                         return "invalid_frame", 1008
                     # Old or incorrectly configured Heads must never silently
                     # recognize remote-bound application audio locally.
                     try:
-                        await asyncio.wait_for(asr_ready.wait(), AUTH_TIMEOUT)
+                        await asyncio.wait_for(route_ready.wait(), AUTH_TIMEOUT)
                     except TimeoutError:
-                        return "asr_route_unconfirmed", 1011
+                        return ("llm_route_unconfirmed" if shared else "asr_route_unconfirmed"), 1011
                 payload = native_event(event, grant.model, policy, trace.upload, internal_route=internal_route)
                 if event["type"] == "session.update":
-                    asr_update_sent = True
+                    route_update_sent = True
             except (ValueError, RecursionError):
                 return "invalid_frame", 1008
             if not mcp:
@@ -226,15 +232,21 @@ async def relay(socket, upstream, engine, cfg, grant):
             event = parse_event(raw)
             if event["type"] == ASR_OBSERVATION_EVENT:
                 # Private Native telemetry, never forwarded to SDK/browser/MCP.
-                if grant.asr_binding and asr_ready.is_set():
+                if grant.asr_binding and route_ready.is_set():
                     trace.observe(event)
                 continue
             if grant.asr_binding:
-                if event["type"] in ("session.created", "session.updated") and asr_update_sent:
+                if event["type"] in ("session.created", "session.updated") and route_update_sent:
                     session = event.get("session")
                     if not isinstance(session, dict) or session.get(ASR_ACK_FIELD) != grant.asr_binding.worker_route:
                         return "asr_route_unconfirmed", 1011
-                    asr_ready.set()
+                    route_ready.set()
+            if shared and event["type"] in ("session.created", "session.updated") and route_update_sent:
+                session = event.get("session")
+                if isinstance(session, dict) and session.get(LLM_ACK_FIELD) == llm_route:
+                    route_ready.set()
+                elif event["type"] == "session.updated":
+                    return "llm_route_unconfirmed", 1011
             if not mcp:
                 await socket.send_text(to_public(raw, grant.model, trace.observe))
                 for row in trace.drain():

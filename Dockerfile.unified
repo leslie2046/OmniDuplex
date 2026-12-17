@@ -45,6 +45,7 @@ RUN python -m omniduplex_native.patch_aura_options && python -m omniduplex_nativ
 RUN --mount=type=bind,source=tests/test_server_mcp_diagnostics.py,target=/tmp/test_server_mcp_diagnostics.py,readonly \
     --mount=type=bind,source=tests/test_telemetry.py,target=/tmp/test_telemetry.py,readonly \
     --mount=type=bind,source=tests/test_api_llm.py,target=/tmp/test_api_llm.py,readonly \
+    --mount=type=bind,source=tests/test_api_shared_llm.py,target=/tmp/test_api_shared_llm.py,readonly \
     --mount=type=bind,source=tests/test_api_routes.py,target=/tmp/test_api_routes.py,readonly \
     --mount=type=bind,source=tests/test_api_asr_patch.py,target=/tmp/test_api_asr_patch.py,readonly \
     --mount=type=bind,source=tests/test_api_managed_routes.py,target=/tmp/test_api_managed_routes.py,readonly \

@@ -392,3 +392,37 @@ Docker socket 即使以 :ro 挂载也等价宿主机高权限。读写隔离为 
 ```
 
 执行 `sh scripts/pipeline.sh instance omni-a start` 等；项目参数在每次维护时一致加载。远程整组发布暂不支持实例级 environment 覆盖（避免与已准备的 release 配置冲突）。
+
+## cascade_shared
+
+同一台主机上的两类应用都经 Console Gateway 连接同一个 Native Head。音频经过同一套 ASR、Response Judge，回复经同一套 Talker、Code2Wav。文本输入直接进入逻辑 Stage 2。每个会话由应用选择本地 GPU LLM 或托管 API Worker。DeepSeek 和 Qwen 是后者的供应商选项。Gateway 在首个 session.update 后等待 Head 确认绑定，再放行输入。签名、绑定或供应商失败时禁止改走另一条路径。
+
+### 配置与切换
+
+重新构建并部署本次 Native、Node Agent 和 Console API 镜像。先暂停两个应用入口并排空会话，按原 Profile 执行 stop。保留原配置用于回滚。按[托管模型说明](API_LLM.md)配置 Console 凭据加密、供应商、模型和 Worker 的内部解析接口。以下地址为示例，Head 反向代理仅允许 Gateway 访问，不向客户端开放。确认 Console 容器可达该地址，Worker 能访问解析接口。
+
+```dotenv
+# .env.console
+OD_SHARED_CASCADE=true
+OD_CASCADE_UPSTREAM=ws://inference.internal:18081/v1/realtime
+OD_CASCADE_API_DYNAMIC_UPSTREAM=ws://inference.internal:18081/v1/realtime
+OD_API_ASR_ENABLED=false
+```
+
+两端设置相同的签名密钥 OD_CASCADE_API_ROUTE_SECRET 和 OMNI_LLM_API_ROUTE_SECRET。另生成独立随机令牌用作 OD_API_LLM_RESOLVE_TOKEN 和 OMNI_LLM_API_RESOLVE_TOKEN。分别使用至少 32 字节随机值的十六进制编码。Worker 在 .env.pipeline 中用 OMNI_LLM_API_RESOLVE_URL 指向解析接口。清除静态 API 路由、API ASR 令牌和本地路由池。保留原本地模型的显存预算。
+
+```sh
+sh scripts/pipeline.sh cascade_shared start
+sh scripts/pipeline.sh cascade_shared ps
+sh scripts/pipeline.sh cascade_shared verify
+sh scripts/pipeline.sh cascade_shared api-status llm-api
+```
+
+重建 Console 容器使变量生效。使用实例映射时在 node-agent.yaml 选择 cascade_shared，重建 Agent。监控按 cascade-local / cascade_judge_9b 上报原生五个 Stage。API Worker 单独查看 api-status，禁用整实例滚动发布。
+
+### 验收与回退
+
+1. 记录 Head 与各 Worker 的容器 ID、StartedAt 和 GPU 进程。确认每个共享 Stage 只有一个容器。verify 检查注册、预热和套接字，生成效果需用真实请求验证。
+2. 用不同应用密钥经 Gateway 依次跑本地、托管、本地，均先发送 session.update。分别用不同内容测试文本、语音、Judge 拒答、打断和下一轮。核对 API 用量仅出现在托管应用，助手音频及上下文无串线。保持原会话上限。该试验不提高并发容量。
+3. 排空后逐个执行 `sh scripts/pipeline.sh cascade_shared restart asr`，将 asr 依次替换为 judge、talker、code2wav、llm 和 llm-api。每次重新 verify 并复测两种应用。只允许目标容器改变。llm-api 故障时验证本地仍可响应，API 失败不得触发本地生成。
+4. Stage 2 共用本地注册槽位，本地 LLM 脱离期间两条路径都可能不可用。Head 仍持有 Master 和通信资源。禁止独立重启 Head。若 Head 代次改变、恢复超时或对话异常，保持排空，执行 `sh scripts/pipeline.sh cascade_shared stop`，恢复原配置、镜像和独立 Profile，关闭 OD_SHARED_CASCADE 并重建 Console，验证后恢复流量。

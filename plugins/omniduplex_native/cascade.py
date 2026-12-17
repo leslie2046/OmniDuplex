@@ -26,14 +26,14 @@ from omniduplex_native.stage_timing import (has_pcm, llm_token_counts, llm_reaso
     talker_output_visible, talker_terminal_success)
 from omniduplex_native.tts_stream import plan as plan_tts
 from omniduplex_native.tool_parser import parser_name_for_model
-from omniduplex_native.api_profile import enabled as api_stage_enabled, api_prompt
+from omniduplex_native.api_profile import enabled as api_stage_enabled, api_prompt, shared, use_api
 from omniduplex_native.api_routes import ROUTE_FIELD, ROUTE_INFO, route_for_update, signing_key
 from omniduplex_native.api_asr_routes import ASR_FIELD, ASR_INFO, ASR_HASH, ASR_ACK_FIELD, enabled as api_asr_enabled, asr_route_for_update
 
 logger = logging.getLogger(__name__)
 
 TTS_KEYS = ("tts_speaker", "tts_language", "tts_instruct")
-PRIVATE = frozenset({"cascade_batch", "cascade_results", "cascade_exchanges", "cascade_api_calls", ASR_INFO, ASR_HASH, ASR_ACK_FIELD})
+PRIVATE = frozenset({ROUTE_INFO, "_api_route_proof_hash", "_shared_local", "cascade_batch", "cascade_results", "cascade_exchanges", "cascade_api_calls", ASR_INFO, ASR_HASH, ASR_ACK_FIELD})
 
 
 def register():
@@ -229,7 +229,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         updated = dict(current)
         extra = dict(config.extra_body or {})
         if ROUTE_FIELD in extra:
-            if not api_stage_enabled(self.llm):
+            if not (api_stage_enabled(self.llm) or shared(self.llm)) or current.get("_shared_local"):
                 raise DuplexRuntimeConfigError('API route selection is unavailable')
             try:
                 updated.update(route_for_update(extra, current, signing_key()))
@@ -245,7 +245,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
                 raise DuplexRuntimeConfigError(str(exc)) from None
             extra.pop(ASR_FIELD)
         self.validate_client_extra_body(extra)
-        if api_stage_enabled(self.llm) and any(k in extra for k in ("api", "api_key", "base_url", "api_base_url", "llm_api_key", "llm_api_base_url", "llm_api_model", "llm_backend", "model")):
+        if (api_stage_enabled(self.llm) or shared(self.llm)) and any(k in extra for k in ("api", "api_key", "base_url", "api_base_url", "llm_api_key", "llm_api_base_url", "llm_api_model", "llm_backend", "model")):
             raise DuplexRuntimeConfigError("LLM connection settings are server-owned")
         for key in ('temperature', 'max_tokens'):
             updated[key] = getattr(config, key, None)
@@ -323,7 +323,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
                 "cascade_tools": tools, **{key: runtime_config[key] for key in TTS_KEYS}}
         if "cascade_history_turns" in runtime_config:
             info["cascade_history_turns"] = runtime_config["cascade_history_turns"]
-        if api_stage_enabled(self.llm):
+        if use_api(runtime_config):
             if ROUTE_INFO in runtime_config:
                 info[ROUTE_INFO] = runtime_config[ROUTE_INFO]
             elif signing_key():
@@ -357,7 +357,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         else:
             if not history:
                 raise DuplexRuntimeConfigError("No text conversation to answer")
-            if api_stage_enabled(self.llm):
+            if use_api(info):
                 prompt = api_prompt(info, history, exchanges)
             else:
                 prompt = {"prompt": native_prompt(self.llm_tokenizer, info["instructions"], history, tools, exchanges,
@@ -369,7 +369,8 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
     def runtime_patch_for_submitted_prompt(self, prompt):
         if "_cascade_exchanges" not in prompt:
             return None
-        return {"cascade_batch": [], "cascade_results": [], "cascade_api_calls": {},
+        local = shared() and ROUTE_INFO not in prompt.get("additional_information", {})
+        return {**({"_shared_local": True} if local else {}), "cascade_batch": [], "cascade_results": [], "cascade_api_calls": {},
                 "cascade_exchanges": prompt.pop("_cascade_exchanges")}
 
     def user_transcript(self, *, stage_id, output, prompt, finished):

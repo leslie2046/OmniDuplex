@@ -20,6 +20,24 @@ from omniduplex_native.topology import build_pipeline
 
 
 class IndependentCascadeTests(unittest.TestCase):
+    def test_shared_bridge_routes_per_prompt(self):
+        from omniduplex_native.api_routes import ROUTE_INFO
+        info = {"instructions": "system", "cascade_prompt_budget": 1024}
+        route = {"route": "managed", "model_id": "demo", "connection_ref": "model:one"}
+        prompts = [{"additional_information": info},
+                   {"additional_information": {**info, ROUTE_INFO: json.dumps(route)}}]
+        with patch.dict(os.environ, {"OMNIDUPLEX_SHARED_LLM": "1"}, clear=True), \
+                patch("omniduplex_native.bridge.cached_tokenizer_from_config"), \
+                patch("omniduplex_native.bridge.output_text", side_effect=["本地问题", "远端问题"]), \
+                patch("omniduplex_native.bridge.native_prompt", return_value="local") as render:
+            local, api = asr2llm([None, None], prompts, target_model_config=None)
+        render.assert_called_once()
+        self.assertEqual(local["prompt"], "local")
+        self.assertNotIn(REQUEST_KEY, local["additional_information"])
+        payload = json.loads(api["additional_information"][REQUEST_KEY])
+        self.assertEqual(payload["route"], route)
+        self.assertEqual(payload["messages"][-1]["content"], "远端问题")
+
     def test_topology(self):
         pipeline = build_pipeline()
         roles = [s.model_stage for s in pipeline.stages]
