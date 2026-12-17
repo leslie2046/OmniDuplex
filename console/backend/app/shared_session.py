@@ -15,8 +15,10 @@ class SharedSession:
         self.seen_calls = set()
         self.calls = {}
         self.submitted = set()
+        self.retired = True
 
     def _retire_tools(self):
+        self.retired = True
         self.calls.clear()
         self.submitted.clear()
 
@@ -38,6 +40,8 @@ class SharedSession:
             self.cancel_next = False
             self._retire_tools()
         if kind == "response.create":
+            if self.calls and self.pending_create:
+                return False
             self.pending_create = True
             self.cancel_next = False
         if kind in ("response.cancel", "playback.interrupted", "output_audio_buffer.clear"):
@@ -70,6 +74,7 @@ class SharedSession:
                 raise ValueError("ambiguous_response_id")
             self.responses.add(rid)
             self._retire_tools()
+            self.retired = False
             self.current = rid
             self.streaming = True
             self.cancelled = self.cancel_next
@@ -79,7 +84,7 @@ class SharedSession:
             if not self.streaming or rid != self.current:
                 return False
             self.streaming = False
-            if self.cancelled or response.get("status") != "completed":
+            if self.retired or self.cancelled or response.get("status") != "completed":
                 self._retire_tools()
             else:
                 for item in response.get("output") or []:
@@ -96,17 +101,24 @@ class SharedSession:
             item = item if isinstance(item, dict) else {}
             if (kind.startswith("response.function_call_arguments.") or
                     (kind.startswith("response.output_item.") and item.get("type") == "function_call")):
+                if self.retired:
+                    return False
                 cid = event.get("call_id") or item.get("call_id")
                 if cid or kind.endswith(".done") and item.get("type") == "function_call":
                     self._call(cid, kind.endswith(".done"))
-        elif kind == "output_audio_buffer.cleared" and (not rid or rid == self.current):
+        elif kind == "input_audio_buffer.committed":
+            self._retire_tools()
+        elif kind == "output_audio_buffer.cleared":
+            if rid and rid != self.current:
+                return False
             self.cancelled = True
             self._retire_tools()
         elif kind == "duplex.function_call.settled":
             status = event.get("event")
             if isinstance(status, dict) and status.get("state") in ("cancelled", "timed_out", "accepted"):
                 cid = status.get("call_id")
-                if isinstance(cid, str):
-                    self.calls.pop(cid, None)
+                if isinstance(cid, str) and cid in self.calls:
+                    # response.done may repeat the item. Keep it consumed.
+                    self.submitted.add(cid)
 
         return True
