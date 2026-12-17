@@ -98,11 +98,12 @@ class SharedClient:
         rid = request.request_id
         if rid in self._remote_ids:
             raise ValueError("Duplicate API request")
-        self._remote_ids[rid] = object()
+        fence = self._remote_ids[rid] = object()
         try:
             await self.api.add_request_async(request)
         except BaseException:
-            self._remote_ids.pop(rid, None)
+            if self._remote_ids.get(rid) is fence:
+                del self._remote_ids[rid]
             raise
 
     async def _read(self, client):
@@ -143,9 +144,19 @@ class SharedClient:
         local = [rid for rid in request_ids if rid not in api]
         for rid in api:
             del self._remote_ids[rid]
-        if api:
+        if api and local:
+            # Dispatch both before waiting for either transport to drain.
+            results = await asyncio.gather(
+                self.api.abort_requests_async(list(api)),
+                self.local.abort_requests_async(local),
+                return_exceptions=True,
+            )
+            for result in results:
+                if isinstance(result, BaseException):
+                    raise result
+        elif api:
             await self.api.abort_requests_async(list(api))
-        if local:
+        elif local:
             await self.local.abort_requests_async(local)
 
     def shutdown(self):
