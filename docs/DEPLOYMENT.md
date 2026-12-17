@@ -426,3 +426,17 @@ sh scripts/pipeline.sh cascade_shared api-status llm-api
 2. 用不同应用密钥经 Gateway 依次跑本地、托管、本地，均先发送 session.update。分别用不同内容测试文本、语音、Judge 拒答、打断和下一轮。核对 API 用量仅出现在托管应用，助手音频及上下文无串线。保持原会话上限。该试验不提高并发容量。
 3. 排空后逐个执行 `sh scripts/pipeline.sh cascade_shared restart asr`，将 asr 依次替换为 judge、talker、code2wav、llm 和 llm-api。每次重新 verify 并复测两种应用。只允许目标容器改变。llm-api 故障时验证本地仍可响应，API 失败不得触发本地生成。
 4. Stage 2 共用本地注册槽位，本地 LLM 脱离期间两条路径都可能不可用。Head 仍持有 Master 和通信资源。禁止独立重启 Head。若 Head 代次改变、恢复超时或对话异常，保持排空，执行 `sh scripts/pipeline.sh cascade_shared stop`，恢复原配置、镜像和独立 Profile，关闭 OD_SHARED_CASCADE 并重建 Console，验证后恢复流量。
+
+### 单命令交叉语音验收
+
+在同机部署的项目根目录运行。使用默认 Console 容器名和 Compose 单副本，宿主机需要 Python 3、Docker 和 nvidia-smi。准备两个无工具的测试应用，分别使用本地级联与托管 API 级联，允许手动提交语音和音频输出。测试期间暂停其他请求。托管应用会向所选供应商提交识别后的问题，可能计费，请使用非敏感测试语料。
+
+```sh
+sh scripts/pipeline.sh cascade_shared smoke
+# 或指定 30 秒以内的 16 kHz 单声道 PCM16 录音
+sh scripts/pipeline.sh cascade_shared smoke /tmp/question.wav
+```
+
+按提示隐藏输入两个应用 Key。默认先通过本地应用合成一句问题，再将相同音频按本地、API、本地顺序经 Console Gateway 发送。若本地应用没有按要求朗读或 Judge 选择聆听，请使用明确提问的录音。测试不重启服务，可能在 Console 留下测试会话。
+
+PASS 要求每轮有完成的音频回复和五个 Stage 的执行指标，API 完成标记与 Worker 计数增量 0、1、0 一致，前后每个原生 Stage 均唯一可路由且容器和 GPU PID 保持稳定。以上是交叉证据，无法直接追踪每条请求的进程 PID。指标不足、其他流量干扰或 PID 无法匹配时返回非零，请查看 CHECK 提示。每轮成功接收后更新临时私有目录中的 report.json 和回复 WAV，按需清理。自动合成轮不计入报告。

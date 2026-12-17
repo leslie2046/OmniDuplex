@@ -9,6 +9,9 @@ on:
       - 'plugins/omniduplex_native/patch_streaming_asr.py'
       - 'plugins/omniduplex_native/patch_aura_parity.py'
       - 'scripts/_stages.sh'
+      - 'scripts/shared_smoke.py'
+      - 'scripts/pipeline.sh'
+      - 'tests/test_shared_smoke.py'
       - 'scripts/build-all.sh'
       - 'scripts/build_env.py'
       - 'scripts/pipeline_config.py'
@@ -51,6 +54,7 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install 'httpx==0.28.1' 'starlette==0.52.1' 'uvicorn==0.40.0' 'opentelemetry-sdk>=1.35,<2' 'opentelemetry-exporter-otlp-proto-http>=1.35,<2'
       - run: python -m compileall -q plugins/omniduplex_native console/backend/app
+      - run: python -m unittest discover -s tests -p test_shared_smoke.py -v
       - run: python -m unittest discover -s tests -p 'test_api_*.py' -v
         env:
           PYTHONPATH: plugins
