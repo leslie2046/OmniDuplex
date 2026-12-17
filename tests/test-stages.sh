@@ -13,7 +13,10 @@ printf '%s\n' "$*" >> "$DOCKER_LOG"
 services="asr judge llm talker code2wav"
 if [ "${MOCK_API:-0}" = 1 ]; then services="asr judge llm-api talker code2wav"; fi
 if [ "${OMNI_ASR_API_ENABLED:-0}" = 1 ]; then services="$services asr-api"; fi
+if [ "${OMNIDUPLEX_SHARED_LLM:-0}" = 1 ]; then services="asr judge llm llm-api talker code2wav"; fi
 case "$*" in
+  "inspect --format "*State.StartedAt*)
+    if [ "${MOCK_CHANGED:-0}" = 1 ] && grep -q 'force-recreate llm' "$DOCKER_LOG"; then echo 'head-id new true'; else echo 'head-id old true'; fi ;;
   *"ps -a -q "*) echo "worker-${*##* }" ;;
   *"ps -q head")
     if grep -q "up -d --no-build --pull never --force-recreate" "$DOCKER_LOG"; then echo head-new; else echo head-id; fi ;;
@@ -37,7 +40,7 @@ case "$*" in
     if [ "${MOCK_IMAGE_MISMATCH:-0}" = 1 ]; then printf 'sha256:%064d\n' 2; else printf 'sha256:%064d\n' 1; fi ;;
   "inspect --format {{.State.Running}} "*) echo false ;;
   *"pull head") [ "${MOCK_PULL_FAIL:-0}" != 1 ] ;;
-  *"exec -T head python -c "*) exit 0 ;;
+  *"exec -T head python -c "*) exit "${MOCK_UNROUTABLE:-0}" ;;
   "inspect --format {{.State.Status}} worker-"*)
     if [ "${MOCK_EXIT:-}" = "${*##*worker-}" ]; then echo exited; else echo running; fi ;;
   "logs head-id"|"logs head-new"|*"logs --no-color head")
@@ -121,3 +124,18 @@ if grep -F 'up -d' "$DOCKER_LOG"; then exit 1; fi
 if OMNI_ASR_API_ENABLED=1 run cascade_judge_9b start; then exit 1; fi
 test ! -s "$DOCKER_LOG"
 echo 'Native stage lifecycle command tests passed'
+
+: > "$DOCKER_LOG"
+run cascade_shared start
+grep -F 'up -d --no-build --no-recreate head asr judge llm llm-api talker code2wav' "$DOCKER_LOG"
+: > "$DOCKER_LOG"
+OMNI_PARALLEL_STAGE_INIT=0 run cascade_shared start
+for worker in llm llm-api; do
+  grep -F "up -d --no-build --no-recreate --no-deps $worker" "$DOCKER_LOG"
+  MOCK_HEAD=1 run cascade_shared restart "$worker"
+  grep -E "force-recreate $worker$" "$DOCKER_LOG"
+done
+: > "$DOCKER_LOG"
+if MOCK_HEAD=1 MOCK_CHANGED=1 run cascade_shared restart llm; then exit 1; fi
+if MOCK_HEAD=1 MOCK_UNROUTABLE=1 OMNI_STAGE_WAIT_SECONDS=1 run cascade_shared restart llm; then exit 1; fi
+if OMNI_ASR_API_ENABLED=1 run cascade_shared start; then exit 1; fi

@@ -4,6 +4,8 @@ on:
     paths: &paths
       - 'plugins/omniduplex_native/api_*.py'
       - 'plugins/omniduplex_native/cascade.py'
+      - 'plugins/omniduplex_native/shared_llm.py'
+      - 'plugins/omniduplex_native/patch_api_stage.py'
       - 'plugins/omniduplex_native/patch_streaming_asr.py'
       - 'plugins/omniduplex_native/patch_aura_parity.py'
       - 'scripts/_stages.sh'

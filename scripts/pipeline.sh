@@ -1,9 +1,9 @@
 #!/bin/sh
-# One image, four native deployment profiles. No automatic GPU takeover.
+# One image, native deployment profiles. No automatic GPU takeover.
 set -eu
 cd "$(dirname "$0")/.."
 usage() {
-  echo 'Usage: sh scripts/pipeline.sh init | build | instance PROJECT ACTION | agent {start|stop|ps|logs|pull|token PROJECT monitor|control} | {cascade_judge_9b|cascade_judge_api|e2e|aura} {config|start|stop|ps|logs [service]|pull [service]|verify|restart service}' >&2
+  echo 'Usage: sh scripts/pipeline.sh init | build | instance PROJECT ACTION | agent {start|stop|ps|logs|pull|token PROJECT monitor|control} | {cascade_judge_9b|cascade_judge_api|cascade_shared|e2e|aura} {config|start|stop|ps|logs [service]|pull [service]|verify|restart service}' >&2
   exit 2
 }
 if [ "${1:-}" = init ]; then
@@ -27,7 +27,7 @@ fi
 profile=$1
 shift
 case "$profile" in
-  cascade_judge_9b|cascade_judge_api)
+  cascade_judge_9b|cascade_judge_api|cascade_shared)
     exec sh scripts/_stages.sh "$profile" "$@"
     ;;
   aura)

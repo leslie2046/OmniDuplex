@@ -6,7 +6,8 @@ from vllm.tokenizers import cached_tokenizer_from_config
 from omniduplex_native.text import clean_asr, output_text, render_prompt, speech_prefix, DEFAULT_PROMPT
 from omniduplex_native.judge_context import contextual_transcript
 from omniduplex_native.prompt import native_prompt
-from omniduplex_native.api_profile import enabled as api_stage_enabled, api_prompt
+from omniduplex_native.api_profile import enabled as api_stage_enabled, api_prompt, shared
+from omniduplex_native.api_routes import ROUTE_INFO
 from omniduplex_native.tts_stream import condition
 
 
@@ -30,7 +31,7 @@ def judge_transcript(output, prompt):
 
 
 def asr2llm(source_outputs, prompt=None, requires_multimodal_data=False, *, target_model_config):
-    tokenizer = None if api_stage_enabled() else cached_tokenizer_from_config(target_model_config)
+    tokenizer = None
     result = []
     for output, source in source_prompts(source_outputs, prompt):
         info = dict((source or {}).get("additional_information") or {})
@@ -39,9 +40,11 @@ def asr2llm(source_outputs, prompt=None, requires_multimodal_data=False, *, targ
         if not text:
             continue
         history.append({"role": "user", "content": text})
-        if api_stage_enabled():
+        if api_stage_enabled() or (shared() and ROUTE_INFO in info):
             result.append(api_prompt(info, history))
         else:
+            if tokenizer is None:
+                tokenizer = cached_tokenizer_from_config(target_model_config)
             result.append({"prompt": native_prompt(tokenizer, info.get("instructions", DEFAULT_PROMPT), history,
                                                   info.get("cascade_tools", []), budget=int(info["cascade_prompt_budget"]),
                                                   history_turns=info.get("cascade_history_turns")),

@@ -154,6 +154,7 @@ class Settings(BaseSettings):
     admin_username: str = ''
     admin_password: SecretStr = SecretStr('')
     session_hours: int = Field(default=8, ge=1, le=168)
+    shared_cascade: bool = False
     cascade_upstream: str | None = None
     cascade_api_routes: dict[str, CascadeApiRoute] = Field(default_factory=dict, max_length=16)
     cascade_api_route_secret: SecretStr = SecretStr('')
@@ -223,8 +224,14 @@ class Settings(BaseSettings):
         dynamic_targets = set()
         token = self.api_llm_resolve_token.get_secret_value()
         key = self.cascade_api_route_secret.get_secret_value()
+        if self.shared_cascade:
+            if (not self.cascade_upstream or self.cascade_api_dynamic_upstream != self.cascade_upstream
+                    or self.cascade_upstream in aura or PUBLIC_MODEL in self.gateway_route_pools
+                    or self.api_asr_enabled or self.cascade_api_routes):
+                raise ValueError("Shared cascade requires one local + managed API endpoint and native ASR")
         if self.cascade_api_dynamic_upstream:
-            if (self.cascade_api_dynamic_upstream in fixed_targets or len(key.encode()) < 32
+            if ((not self.shared_cascade and self.cascade_api_dynamic_upstream in fixed_targets)
+                    or len(key.encode()) < 32
                     or token == key or not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", token)):
                 raise ValueError("Managed API cascade requires a dedicated shared Head and a separate resolver token")
             dynamic_targets.add(self.cascade_api_dynamic_upstream)

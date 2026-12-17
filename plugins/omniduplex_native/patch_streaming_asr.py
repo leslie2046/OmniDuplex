@@ -69,6 +69,14 @@ SESSION_ACK = """        # Ack the actual verified runtime route, never the clie
         asr_bound_route = bound_route(self.runtime_config)
         if asr_bound_route is not None:
             payload[ASR_ACK_FIELD] = asr_bound_route
+        from omniduplex_native.api_profile import shared
+        if shared():
+            from omniduplex_native.api_routes import ROUTE_INFO
+            import json as route_json
+            route_value = self.runtime_config.get(ROUTE_INFO)
+            payload["omniduplex_llm_bound_route"] = (
+                route_json.loads(route_value)["route"] if route_value else "local"
+            )
 """
 
 

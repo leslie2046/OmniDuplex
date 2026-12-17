@@ -47,3 +47,8 @@
 ## 控制台实施计划
 
 见 [控制台实施计划](CONSOLE_IMPLEMENTATION.md)。
+
+## 单 Head 双级联试验
+
+- P1 同代 Worker 重注册待实机验证。已加入 Head 代次与可路由检查。入口与 Master 分离仍待试验。
+- P2 本地与托管 API 分流待实机验证。按[双级联部署](DEPLOYMENT.md#cascade_shared)检查共享模型数量、取消隔离和单 Worker 恢复。生产并发验收另列。

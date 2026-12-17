@@ -101,6 +101,10 @@ def main():
         guard = stack.enter_context((ROOT / "agent.lock").open("a"))
         fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
         for project, profile in projects.items():
+            shared = profile == "cascade_shared"
+            if shared:
+                # Shared mode keeps the native five-stage inventory and labels.
+                profile = "cascade_judge_9b"
             read = credential(ROOT, project, "monitor")
             sampler = monitor["Sampler"](project, profile, interval, readiness=True, stage_memory=True)
             samplers.append(sampler)
@@ -110,7 +114,7 @@ def main():
             write = credential(ROOT, project, "control")
             release_dir = os.environ.get("CONTROL_RELEASE_DIR", "")
             release = (Release(release_dir, project, profile)
-                       if release_dir and project == "omniduplex-stages" and profile in ("aura", "cascade_judge_9b")
+                       if not shared and release_dir and project == "omniduplex-stages" and profile in ("aura", "cascade_judge_9b")
                        and not instances[project]["environment"] else None)
             journal = control.Journal(ROOT / project / "control", project, profile,
                                       execute=control.guarded_restart, release=release)

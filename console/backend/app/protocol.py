@@ -4,6 +4,7 @@ import json
 
 from .api_route_proof import ROUTE_FIELD, ASR_ROUTE_FIELD, ASR_ACK_FIELD, redact
 
+LLM_ACK_FIELD = "omniduplex_llm_bound_route"
 PUBLIC_MODEL = "cascade-local"
 NATIVE_MODEL = "Qwen/Qwen3-ASR-1.7B"
 AURA_MODEL = "aura"
@@ -92,8 +93,10 @@ def to_public(raw: str, model: str = PUBLIC_MODEL, observer=None) -> str:
                     obj["extra_body"].pop(ROUTE_FIELD, None)
                     obj["extra_body"].pop(ASR_ROUTE_FIELD, None)
                     obj["extra_body"].pop(ASR_ACK_FIELD, None)
+                    obj["extra_body"].pop(LLM_ACK_FIELD, None)
                 obj.pop(ROUTE_FIELD, None)
                 obj.pop(ASR_ROUTE_FIELD, None)
                 obj.pop(ASR_ACK_FIELD, None)
+                obj.pop(LLM_ACK_FIELD, None)
         return json.dumps(event, allow_nan=False, separators=(",", ":"))
     return raw

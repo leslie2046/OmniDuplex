@@ -11,6 +11,14 @@ TIMEOUT_ENV = "OMNIDUPLEX_INTERNAL_API_TIMEOUT"
 REQUEST_KEY = "omniduplex_api_chat_json"
 
 
+def shared(stage_id=2):
+    return stage_id == 2 and os.environ.get("OMNIDUPLEX_SHARED_LLM") == "1"
+
+
+def use_api(info):
+    return enabled() or (shared() and ROUTE_INFO in info)
+
+
 def enabled(stage_id=None):
     active = os.environ.get(STAGE_ENV)
     return active is not None and (stage_id is None or active == str(stage_id))
@@ -52,6 +60,12 @@ def prepare_profile(config, argv):
     os.environ.pop(STAGE_ENV, None)
     os.environ.pop(TIMEOUT_ENV, None)
     api = api_stage(config)
+    if shared():
+        if (api or config.get("pipeline") != "omniduplex_cascade_judged"
+                or "--stage-id" not in argv or argv[argv.index("--stage-id") + 1] != "none"
+                or not signing_key()):
+            raise ValueError("Shared cascade requires a signed, distributed local Head")
+        os.environ[TIMEOUT_ENV] = "60"
     if api is None:
         return None
     stage, spec = api
