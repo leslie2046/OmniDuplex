@@ -76,7 +76,8 @@ async def turn(data):
                 if kind == "response.listen":
                     return {"status": "listening", "rows": rows,
                             "transcript": "".join(transcript),
-                            "judge_decision": e}                if kind in ("response.audio.delta", "response.output_audio.delta"):
+                            "judge_decision": e}
+                if kind in ("response.audio.delta", "response.output_audio.delta"):
                     hz = e.get("sample_rate_hz") or 24000
                     if rate and hz != rate:
                         raise RuntimeError("音频采样率改变")
