@@ -16,9 +16,11 @@ class SharedSession:
         self.calls = {}
         self.submitted = set()
         self.retired = True
+        self.abandoned = False
 
     def _retire_tools(self):
         self.retired = True
+        self.abandoned = False
         self.calls.clear()
         self.submitted.clear()
 
@@ -40,7 +42,10 @@ class SharedSession:
             self.cancel_next = False
             self._retire_tools()
         if kind == "response.create":
-            if self.calls and self.pending_create:
+            # Gateway-managed MCP continuations use McpRelay.maybe_follow.
+            # Client continuations need the entire live batch, exactly once.
+            if self.calls and (self.pending_create or self.abandoned
+                               or not self.calls.keys() <= self.submitted):
                 return False
             self.pending_create = True
             self.cancel_next = False
@@ -120,5 +125,6 @@ class SharedSession:
                 if isinstance(cid, str) and cid in self.calls:
                     # response.done may repeat the item. Keep it consumed.
                     self.submitted.add(cid)
-
+                    if status["state"] != "accepted":
+                        self.abandoned = True
         return True
