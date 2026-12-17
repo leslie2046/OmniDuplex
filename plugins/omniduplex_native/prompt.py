@@ -83,7 +83,7 @@ def native_prompt(tokenizer, system, history, tools, exchanges=(), *, budget, th
     )
 
 
-def llm_prompt_budget(session_config, llm_stage_id, context_limit):
+def llm_prompt_budget(session_config, llm_stage_id, context_limit, *, remote=False):
     """Use the full per-stage snapshot, not the entry-stage SamplingParams."""
     stages = session_config.get("stage_sampling_params")
     if not isinstance(stages, (list, tuple)) or not 0 <= llm_stage_id < len(stages):
@@ -91,6 +91,10 @@ def llm_prompt_budget(session_config, llm_stage_id, context_limit):
     max_tokens = getattr(stages[llm_stage_id], "max_tokens", None)
     if type(max_tokens) is not int or max_tokens <= 0:
         raise ValueError("LLM max_tokens must be a positive integer")
+    if remote:
+        # api_prompt bounds serialized input at 3 bytes per unit. The local
+        # scheduler only sees a placeholder. The provider enforces total tokens.
+        return 8192
     budget = context_limit - max_tokens
     if budget <= 0:
         raise ValueError("LLM max_tokens exceeds context budget")
