@@ -181,3 +181,60 @@ class SmokeTests(unittest.TestCase):
                 self.assertEqual(result[name]["sent_events"].count("response.cancel"), int(name == cancel))
                 timing = result[name]["client"]
                 self.assertGreaterEqual(timing["ttfa_ms"], timing["ttft_ms"])
+
+    def test_shared_text_tool_rounds(self):
+        client = MagicMock()
+        proofs = {"local": "L123", "api": "A456"}
+        submitted = {}
+
+        def connect(url, **kwargs):
+            name = url.split("-")[-1]
+            cm = MagicMock()
+            ws = cm.__aenter__.return_value
+            queue = asyncio.Queue()
+            count = 0
+
+            async def send(raw):
+                nonlocal count
+                event = json.loads(raw)
+                kind = event["type"]
+                if kind == "session.update":
+                    self.assertEqual(event["session"]["modalities"], ["text"])
+                    queue.put_nowait({"type": "session.updated"})
+                if kind == "conversation.item.create" and event["item"]["type"] == "function_call_output":
+                    submitted[name] = json.loads(event["item"]["output"])["code"]
+                if kind == "response.create":
+                    count += 1
+                    rid = str(count)
+                    queue.put_nowait({"type": "response.created", "response": {"id": rid}})
+                    if count == 1:
+                        queue.put_nowait({"type": "response.function_call_arguments.done",
+                                          "name": "isolation_probe", "call_id": "identical", "response_id": rid})
+                    else:
+                        queue.put_nowait({"type": "response.output_text.delta", "response_id": rid,
+                                          "delta": submitted[name]})
+                    queue.put_nowait({"type": "response.done", "response": {
+                        "id": rid, "status": "completed",
+                        "metadata": {"vllm_omni": {"stage_metrics": metrics(name == "api")}}}})
+
+            async def recv():
+                return json.dumps(await queue.get())
+
+            ws.send, ws.recv = send, recv
+            return cm
+
+        client.connect.side_effect = connect
+        pair = {n: dict(model="cascade-" + n, key="test", pcm="", proof=v) for n, v in proofs.items()}
+        with patch.dict(sys.modules, {"websockets.asyncio.client": client}):
+            results = asyncio.run(asyncio.wait_for(smoke.dispatch(dict(pair=pair, cancel="tools")), 2))
+        self.assertEqual(submitted, proofs)
+        self.assertFalse(smoke.tool_issues(results, state(), state(2)))
+        self.assertTrue(smoke.tool_issues(results, state(), state(1)))
+        results["local"]["rounds"][1] = metrics(True)
+        self.assertTrue(smoke.tool_issues(results, state(), state(2)))
+
+    def test_tail_observation(self):
+        recv = AsyncMock(side_effect=[{"type": "console.metrics"},
+                                      {"type": "response.audio.delta", "response_id": "old"}])
+        self.assertEqual(asyncio.run(smoke.observe_tail(recv))["response_id"], "old")
+        self.assertIsNone(asyncio.run(smoke.observe_tail(asyncio.Queue().get)))
