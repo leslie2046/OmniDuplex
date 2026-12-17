@@ -259,7 +259,45 @@ async def turn(data, barrier=None, cancel=False):
         return failure("client_exception", {"type": type(exc).__name__, "message": str(exc)})
 
 
+async def single_slot(keys):
+    """Exercise admission and release with an idle, one-slot shared Head."""
+    from websockets.asyncio.client import connect
+
+    def open_socket(name):
+        return connect("ws://127.0.0.1:8145/v1/realtime?model=cascade-" + name,
+                       additional_headers={"Authorization": "Bearer " + keys[name]},
+                       proxy=None, close_timeout=3, open_timeout=5)
+
+    evidence = []
+    async with asyncio.timeout(65):
+        for holder, challenger in (("local", "api"), ("api", "local")):
+            async with open_socket(holder) as ws:
+                await ws.send(json.dumps({"type": "session.update", "session": {
+                    "model": "cascade-" + holder, "modalities": ["text"], "turn_detection": None}}))
+                while True:
+                    event = json.loads(await ws.recv())
+                    if event.get("type") == "error":
+                        return {"status": "holder_failed", "holder": holder, "error": event}
+                    if event.get("type") in ("session.created", "session.updated"):
+                        break
+                async with open_socket(challenger) as other:
+                    rejected = json.loads(await other.recv())
+                    if (rejected.get("type") != "error" or
+                            (rejected.get("error") or {}).get("code") != "capacity_exhausted"):
+                        return {"status": "unexpected_admission", "holder": holder,
+                                "event_type": rejected.get("type")}
+                    await other.wait_closed()
+                    if other.close_code != 1013:
+                        return {"status": "unexpected_close", "code": other.close_code}
+                    evidence.append({"held": holder, "rejected": challenger, "code": other.close_code})
+            # Gateway closes the upstream before releasing the database lease.
+            await asyncio.sleep(1.5)
+    return {"status": "passed", "checks": evidence}
+
+
 async def dispatch(data):
+    if "single_slot" in data:
+        return await single_slot(data["single_slot"])
     if "pair" not in data:
         return await turn(data)
     barrier = asyncio.Barrier(2)
@@ -486,9 +524,13 @@ def run_pairs(directory, report, hidden, pcm, before, *, p3=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("wav", nargs="?", type=Path, help="可选，16 kHz 单声道 PCM16")
-    parser.add_argument("--isolation", action="store_true", help="双路并发并交换取消方，需两路容量，可能产生两次 API 费用")
-    parser.add_argument("--p3", action="store_true", help="增加纯文本工具续推、音色与迟到音频检查，预计四次 API 调用")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--isolation", action="store_true", help="双路并发并交换取消方，需两路容量，可能产生两次 API 费用")
+    mode.add_argument("--p3", action="store_true", help="增加纯文本工具续推、音色与迟到音频检查，预计四次 API 调用")
+    mode.add_argument("--single-slot", action="store_true", help="只验证单槽位双向拒绝和释放，不发送推理请求")
     args = parser.parse_args()
+    if args.single_slot and args.wav:
+        parser.error("--single-slot 不使用 WAV")
     if not sys.stdin.isatty():
         raise RuntimeError("请在交互终端输入应用 Key")
     local = getpass.getpass("本地应用 Key: ").strip()
@@ -497,6 +539,13 @@ def main():
         raise RuntimeError("需要两个不同的应用 Key")
 
     directory = Path(tempfile.mkdtemp(prefix="od-shared-"))
+    if args.single_slot:
+        result = run("docker", "exec", "-i", "omniduplex-console-api-1", "python",
+                     "-c", Path(__file__).read_text(), "--inside",
+                     stdin=json.dumps({"single_slot": {"local": local, "api": remote}}))
+        write_report(directory, redact(result, (local, remote)))
+        print("单槽位检查", result.get("status"), directory / "report.json")
+        return 0 if result.get("status") == "passed" else 1
     print("测试报告和诊断材料保存在", directory, flush=True)
     report = {"status": "running", "phase": "question_generation", "artifacts": []}
     write_report(directory, report)
