@@ -126,3 +126,58 @@ class SmokeTests(unittest.TestCase):
             result = smoke.run("docker", "exec")
         self.assertEqual(result["status"], "child_process_error")
         self.assertIn("gateway traceback", result["error"]["stderr"])
+
+    def test_pair_checks_both_directions_and_overlap(self):
+        for cancel, peer in (("api", "local"), ("local", "api")):
+            pair = {cancel: dict(status="cancelled", client=dict(first_audio=2, cancel=3, done=4)),
+                    peer: dict(status="completed", client=dict(create=1, last_audio=5),
+                               rows=metrics(peer == "api"))}
+            self.assertFalse(smoke.pair_issues(pair, cancel, state(), state(1)))
+            self.assertTrue(smoke.pair_issues(pair, cancel, state(), state(2)))
+            pair[peer]["client"]["last_audio"] = 2
+            self.assertTrue(smoke.pair_issues(pair, cancel, state(), state(1)))
+
+    def test_pair_protocol(self):
+        for cancel in ("local", "api"):
+            client = MagicMock()
+            sockets = {}
+            cancelled = asyncio.Event()
+
+            def connect(url, **kwargs):
+                name = url.split("-")[-1]
+                cm = MagicMock()
+                ws = sockets[name] = cm.__aenter__.return_value
+
+                async def send(raw):
+                    if json.loads(raw)["type"] == "response.cancel":
+                        cancelled.set()
+
+                events = iter([{"type": "session.updated"},
+                               {"type": "conversation.item.input_audio_transcription.completed"},
+                               {"type": "response.output_text.delta", "delta": "ok"},
+                               {"type": "response.output_audio.delta", "delta": "AQI="},
+                               {"type": "response.done", "response": {
+                                   "status": "cancelled" if name == cancel else "completed",
+                                   "metadata": {"vllm_omni": {"stage_metrics": metrics(name == "api")}}}}])
+
+                async def recv():
+                    event = next(events)
+                    if event["type"] == "response.output_audio.delta":
+                        if name != cancel:
+                            await cancelled.wait()
+                        else:
+                            await asyncio.sleep(.01)
+                    return json.dumps(event)
+
+                ws.send, ws.recv = AsyncMock(side_effect=send), AsyncMock(side_effect=recv)
+                return cm
+
+            client.connect.side_effect = connect
+            pair = {n: dict(model="cascade-" + n, key="test", pcm="AQI=") for n in ("local", "api")}
+            with patch.dict(sys.modules, {"websockets.asyncio.client": client}):
+                result = asyncio.run(asyncio.wait_for(smoke.dispatch(dict(pair=pair, cancel=cancel)), 2))
+            self.assertFalse(smoke.pair_issues(result, cancel, state(), state(1)))
+            for name in pair:
+                self.assertEqual(result[name]["sent_events"].count("response.cancel"), int(name == cancel))
+                timing = result[name]["client"]
+                self.assertGreaterEqual(timing["ttfa_ms"], timing["ttft_ms"])
