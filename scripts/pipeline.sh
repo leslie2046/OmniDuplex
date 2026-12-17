@@ -3,9 +3,13 @@
 set -eu
 cd "$(dirname "$0")/.."
 usage() {
-  echo 'Usage: sh scripts/pipeline.sh init | build | instance PROJECT ACTION | agent {start|stop|ps|logs|pull|token PROJECT monitor|control} | {cascade_judge_9b|cascade_judge_api|cascade_shared|e2e|aura} {config|start|stop|ps|logs [service]|pull [service]|verify|restart service}' >&2
+  echo 'Usage: sh scripts/pipeline.sh cascade_shared smoke [question.wav] | init | build | instance PROJECT ACTION | agent {start|stop|ps|logs|pull|token PROJECT monitor|control} | {cascade_judge_9b|cascade_judge_api|cascade_shared|e2e|aura} {config|start|stop|ps|logs [service]|pull [service]|verify|restart service}' >&2
   exit 2
 }
+if [ "${1:-}" = cascade_shared ] && [ "${2:-}" = smoke ]; then
+  shift 2
+  exec python3 scripts/shared_smoke.py "$@"
+fi
 if [ "${1:-}" = init ]; then
   [ "$#" -eq 1 ] || usage
   [ -e .env.pipeline ] || (umask 077; set -C; cat .env.pipeline.example > .env.pipeline)
