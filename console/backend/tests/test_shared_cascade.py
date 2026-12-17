@@ -73,3 +73,61 @@ class SharedGatewayTests(unittest.TestCase):
         else:
             self.assertEqual(reason, "llm_route_unconfirmed")
             self.assertEqual(len(sent), 1)
+
+
+class SharedOwnershipTests(unittest.TestCase):
+    def setUp(self):
+        from app.shared_session import SharedSession
+        self.a, self.b = SharedSession(), SharedSession()
+        for guard in (self.a, self.b):
+            guard.download({"type": "response.created", "response": {"id": "same"}})
+
+    def test_tool_batch_is_local_order_independent_and_single_use(self):
+        def output(cid):
+            return {"type": "conversation.item.create", "item": {
+                "type": "function_call_output", "call_id": cid, "output": "ok"}}
+        for cid in ("one", "two"):
+            self.a.download({"type": "response.function_call_arguments.done",
+                             "response_id": "same", "call_id": cid})
+        self.a.download({"type": "response.done", "response": {"id": "same", "status": "completed"}})
+        with self.assertRaises(ValueError):
+            self.b.upload(output("one"))
+        self.assertTrue(self.a.upload(output("two")))
+        with self.assertRaises(ValueError):
+            self.a.upload(output("two"))
+        self.assertTrue(self.a.upload(output("one")))
+        self.a.download({"type": "response.created", "response": {"id": "next"}})
+        with self.assertRaises(ValueError):
+            self.a.upload(output("one"))
+        self.assertFalse(self.a.download({"type": "response.function_call_arguments.done",
+                                          "response_id": "same", "call_id": "old"}))
+
+    def test_cancel_and_late_frames(self):
+        self.a.download({"type": "response.function_call_arguments.done",
+                         "response_id": "same", "call_id": "pending"})
+        self.a.upload({"type": "response.cancel"})
+        with self.assertRaises(ValueError):
+            self.a.upload({"type": "conversation.item.create", "item": {
+                "type": "function_call_output", "call_id": "pending", "output": "late"}})
+        for kind in ("response.audio.delta", "response.output_audio.delta", "response.output_text.delta"):
+            event = {"type": kind, "response_id": "same", "delta": "AA=="}
+            self.assertFalse(self.a.download(event))
+            self.assertTrue(self.b.download(event))
+        done = {"type": "response.done", "response": {"id": "same", "status": "cancelled"}}
+        self.assertTrue(self.a.download(done))
+        self.assertFalse(self.a.download(done))
+        self.assertFalse(self.a.download(event))
+        self.a.download({"type": "response.created", "response": {"id": "next"}})
+        self.assertFalse(self.a.upload({"type": "response.cancel", "response_id": "same"}))
+        self.assertFalse(self.a.download(event))
+        self.assertTrue(self.a.download(dict(event, response_id="next")))
+
+    def test_cancel_before_response_created(self):
+        self.a.upload({"type": "response.create"})
+        self.a.upload({"type": "response.cancel"})
+        self.a.download({"type": "response.created", "response": {"id": "later"}})
+        self.assertFalse(self.a.download({"type": "response.audio.delta", "response_id": "later"}))
+
+    def test_limit(self):
+        with self.assertRaises(ValueError):
+            settings(shared_cascade_max_sessions=0)
