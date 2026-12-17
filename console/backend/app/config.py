@@ -155,6 +155,7 @@ class Settings(BaseSettings):
     admin_password: SecretStr = SecretStr('')
     session_hours: int = Field(default=8, ge=1, le=168)
     shared_cascade: bool = False
+    shared_cascade_max_sessions: int = Field(default=4, ge=1, le=65535)
     cascade_upstream: str | None = None
     cascade_api_routes: dict[str, CascadeApiRoute] = Field(default_factory=dict, max_length=16)
     cascade_api_route_secret: SecretStr = SecretStr('')

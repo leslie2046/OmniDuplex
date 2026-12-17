@@ -25,7 +25,8 @@ from .performance import ASR_OBSERVATION_EVENT, PLAYBACK_EVENT, TraceWriter
 from .realtime import consume_ticket
 from .session_defaults import SessionPolicy
 from .service_maintenance import paused
-from .route_identity import route_ref
+from .route_identity import route_ref, route_leases
+from .shared_session import SharedSession
 from .gateway_routing import choose
 
 CHECK_INTERVAL = 1.0
@@ -119,6 +120,11 @@ def authorize(engine, cfg, socket):
         if not upstream:
             db.rollback()
             return None
+        # Both authentication paths already hold lock_access until the
+        # session insert commits. Reserve the shared slot in that transaction.
+        if (cfg.shared_cascade and app.model in ("cascade-local", "cascade-api")
+                and route_leases(db, cfg, upstream) >= cfg.shared_cascade_max_sessions):
+            raise CapacityExhausted()
         deadline = reserve(db, cfg)
         if deadline is None:
             raise CapacityExhausted()  # Roll back ticket consumption; no upstream connected.
@@ -173,6 +179,7 @@ async def relay(socket, upstream, engine, cfg, grant):
                 attach(event, grant.asr_binding, key, field=ASR_ROUTE_FIELD)
     mcp = McpRelay(engine, cfg, grant, upstream, socket, trace.enqueue) if cfg.mcp_executor_enabled else None
     shared = cfg.shared_cascade and grant.model in ("cascade-local", "cascade-api")
+    guard = SharedSession() if shared else None
     llm_route = None
     if shared:
         llm_route = grant.binding.worker_route if grant.binding else "local"
@@ -208,6 +215,8 @@ async def relay(socket, upstream, engine, cfg, grant):
                         await asyncio.wait_for(route_ready.wait(), AUTH_TIMEOUT)
                     except TimeoutError:
                         return ("llm_route_unconfirmed" if shared else "asr_route_unconfirmed"), 1011
+                if guard and not mcp and not guard.upload(event):
+                    continue
                 payload = native_event(event, grant.model, policy, trace.upload, internal_route=internal_route)
                 if event["type"] == "session.update":
                     route_update_sent = True
@@ -219,6 +228,8 @@ async def relay(socket, upstream, engine, cfg, grant):
             try:
                 async with mcp.lock:
                     event = json.loads(payload)
+                    if guard and not guard.upload(event):
+                        continue
                     if await mcp.input(event):
                         await mcp.send(event)
                     await mcp.maybe_follow()
@@ -230,6 +241,8 @@ async def relay(socket, upstream, engine, cfg, grant):
             if not isinstance(raw, str):
                 return "upstream_error", 1011
             event = parse_event(raw)
+            if guard and not mcp and not guard.download(event):
+                continue
             if event["type"] == ASR_OBSERVATION_EVENT:
                 # Private Native telemetry, never forwarded to SDK/browser/MCP.
                 if grant.asr_binding and route_ready.is_set():
@@ -253,6 +266,8 @@ async def relay(socket, upstream, engine, cfg, grant):
                     await socket.send_json(trace.live_event(row))
                 continue
             async with mcp.lock:
+                if guard and not guard.download(event):
+                    continue
                 event = await mcp.observe(raw)
                 trace.observe(event)
                 await socket.send_text(to_public(json.dumps(event, allow_nan=False), grant.model))

@@ -73,3 +73,126 @@ class SharedGatewayTests(unittest.TestCase):
         else:
             self.assertEqual(reason, "llm_route_unconfirmed")
             self.assertEqual(len(sent), 1)
+
+
+class SharedOwnershipTests(unittest.TestCase):
+    def setUp(self):
+        from app.shared_session import SharedSession
+        self.a, self.b = SharedSession(), SharedSession()
+        for guard in (self.a, self.b):
+            guard.download({"type": "response.created", "response": {"id": "same"}})
+
+    def test_tool_batch_is_local_order_independent_and_single_use(self):
+        def output(cid):
+            return {"type": "conversation.item.create", "item": {
+                "type": "function_call_output", "call_id": cid, "output": "ok"}}
+        for cid in ("one", "two"):
+            self.a.download({"type": "response.function_call_arguments.done",
+                             "response_id": "same", "call_id": cid})
+        self.a.download({"type": "response.done", "response": {"id": "same", "status": "completed"}})
+        with self.assertRaises(ValueError):
+            self.b.upload(output("one"))
+        self.assertTrue(self.a.upload(output("two")))
+        self.assertFalse(self.a.upload({"type": "response.create"}))
+        with self.assertRaises(ValueError):
+            self.a.upload(output("two"))
+        self.assertTrue(self.a.upload(output("one")))
+        self.assertTrue(self.a.upload({"type": "response.create"}))
+        self.assertFalse(self.a.upload({"type": "response.create"}))
+        self.a.download({"type": "response.created", "response": {"id": "next"}})
+        with self.assertRaises(ValueError):
+            self.a.upload(output("one"))
+        self.assertFalse(self.a.download({"type": "response.function_call_arguments.done",
+                                          "response_id": "same", "call_id": "old"}))
+
+    def test_cancel_and_late_frames(self):
+        self.a.download({"type": "response.function_call_arguments.done",
+                         "response_id": "same", "call_id": "pending"})
+        self.a.upload({"type": "response.cancel"})
+        with self.assertRaises(ValueError):
+            self.a.upload({"type": "conversation.item.create", "item": {
+                "type": "function_call_output", "call_id": "pending", "output": "late"}})
+        for kind in ("response.audio.delta", "response.output_audio.delta", "response.output_text.delta"):
+            event = {"type": kind, "response_id": "same", "delta": "AA=="}
+            self.assertFalse(self.a.download(event))
+            self.assertTrue(self.b.download(event))
+        done = {"type": "response.done", "response": {"id": "same", "status": "cancelled"}}
+        self.assertTrue(self.a.download(done))
+        self.assertFalse(self.a.download(done))
+        self.assertFalse(self.a.download(event))
+        self.a.download({"type": "response.created", "response": {"id": "next"}})
+        self.assertFalse(self.a.upload({"type": "response.cancel", "response_id": "same"}))
+        self.assertFalse(self.a.download(event))
+        self.assertTrue(self.a.download(dict(event, response_id="next")))
+
+    def test_cancel_before_response_created(self):
+        self.a.upload({"type": "response.create"})
+        self.a.upload({"type": "response.cancel"})
+        self.a.download({"type": "response.created", "response": {"id": "later"}})
+        self.assertFalse(self.a.download({"type": "response.audio.delta", "response_id": "later"}))
+
+    def test_limit(self):
+        with self.assertRaises(ValueError):
+            settings(shared_cascade_max_sessions=0)
+
+    def test_settlement_and_new_user_turn_cannot_revive_tools(self):
+        item = {"type": "function_call", "call_id": "one"}
+        event = {"type": "response.output_item.done", "response_id": "same", "item": item}
+        for guard in (self.a, self.b):
+            guard.download(event)
+        self.a.download({"type": "duplex.function_call.settled",
+                         "event": {"state": "timed_out", "call_id": "one"}})
+        self.b.upload({"type": "input_audio_buffer.commit"})
+        self.assertFalse(self.b.download(event))
+        for guard in (self.a, self.b):
+            guard.download({"type": "response.done", "response": {
+                "id": "same", "status": "completed", "output": [item]}})
+            with self.assertRaises(ValueError):
+                guard.upload({"type": "conversation.item.create", "item": {
+                    "type": "function_call_output", "call_id": "one", "output": "late"}})
+
+    def test_cancelled_frames_never_reach_trace_or_playback(self):
+        from app import gateway
+
+        async def exercise(mcp):
+            grant = NS(model="cascade-local", id="s", key_id="k", defaults={}, binding=None, asr_binding=None)
+            start, cancelled = asyncio.Event(), asyncio.Event()
+            queue = asyncio.Queue()
+            queue.put_nowait({"type": "session.update", "session": {}})
+            trace = Mock(close=AsyncMock(), drain=Mock(return_value=[]))
+
+            class Upstream:
+                async def send(self, raw):
+                    if json.loads(raw)["type"] == "response.cancel":
+                        cancelled.set()
+                    else:
+                        start.set()
+
+                async def __aiter__(self):
+                    await start.wait()
+                    yield json.dumps({"type": "session.updated", "session": {LLM_ACK_FIELD: "local"}})
+                    yield json.dumps({"type": "response.created", "response": {"id": "a"}})
+                    queue.put_nowait({"type": "response.cancel", "response_id": "a"})
+                    await cancelled.wait()
+                    late = json.dumps({"type": "response.output_audio.delta", "response_id": "a", "delta": "AA=="})
+                    yield late
+                    yield json.dumps({"type": "response.done", "response": {"id": "a", "status": "cancelled"}})
+                    yield late
+                    yield json.dumps({"type": "response.created", "response": {"id": "b"}})
+                    yield late
+                    yield json.dumps({"type": "response.output_audio.delta", "response_id": "b", "delta": "AQI="})
+
+            async def receive():
+                return {"type": "websocket.receive", "text": json.dumps(await queue.get())}
+
+            socket = NS(receive=receive, send_text=AsyncMock())
+            with patch.object(gateway, "TraceWriter", return_value=trace), patch(
+                    "app.mcp_executor.definitions", AsyncMock(return_value=([], {}))):
+                await gateway.relay(socket, Upstream(), None, settings(mcp_executor_enabled=mcp), grant)
+            for events in ([json.loads(c.args[0]) for c in socket.send_text.call_args_list],
+                           [c.args[0] for c in trace.observe.call_args_list]):
+                self.assertEqual([e["delta"] for e in events if "delta" in e], ["AQI="])
+                self.assertEqual(sum(e["type"] == "response.done" for e in events), 1)
+
+        for enabled in (False, True):
+            asyncio.run(asyncio.wait_for(exercise(enabled), 2))

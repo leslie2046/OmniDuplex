@@ -1,4 +1,4 @@
-"""Run one local/API/local voice sequence via the deployed Console Gateway."""
+"""Run sequential or mixed-session checks via the deployed Console Gateway."""
 import argparse
 import asyncio
 import base64
@@ -29,6 +29,83 @@ def observe(event, rows):
                         k: v for k, v in row.items()
                         if isinstance(v, (int, float)) and k.startswith(("omni_", "stage_gen_"))
                     })
+
+
+async def tool_turn(send, receive, barrier, proof, failure, rows):
+    """Only execute a local no-argument probe. Never dispatch external functions."""
+    await send("conversation.item.create", item={
+        "id": "item_" + secrets.token_hex(12), "type": "message", "role": "user",
+        "content": [{"type": "input_text", "text": "调用 isolation_probe 获取校验码，只回复工具返回的校验码。"}]})
+    rounds = []
+    response_ids = []
+    async with asyncio.timeout(140):
+        for index in range(2):
+            rows.clear()
+            await send("response.create")
+            calls, text = set(), []
+            current = None
+            while True:
+                event = await receive()
+                kind = event.get("type", "")
+                response = event.get("response") or {}
+                rid = event.get("response_id") or response.get("id")
+                if kind == "error":
+                    return failure("gateway_error", event)
+                if kind == "response.created":
+                    if not rid or rid in response_ids or current:
+                        return failure("ambiguous_response", event)
+                    current = rid
+                    response_ids.append(rid)
+                elif kind.startswith("response.") and rid and rid != current:
+                    return failure("foreign_response", event)
+                if kind in ("response.audio.delta", "response.output_audio.delta"):
+                    return failure("unexpected_audio", {"response_id": rid})
+                if kind in ("response.text.delta", "response.output_text.delta"):
+                    text.append(event.get("delta", ""))
+                item = event.get("item") or {}
+                if kind == "response.function_call_arguments.done" or (
+                        kind == "response.output_item.done" and item.get("type") == "function_call"):
+                    name = event.get("name") or item.get("name")
+                    cid = event.get("call_id") or item.get("call_id")
+                    if name and name != "isolation_probe":
+                        return failure("unexpected_tool", {"name": name})
+                    if cid and name:
+                        calls.add(cid)
+                if kind == "response.done":
+                    if not current or rid != current or response.get("status") != "completed":
+                        return failure("incomplete_response", event)
+                    for output in response.get("output") or []:
+                        if output.get("type") == "function_call":
+                            if output.get("name") != "isolation_probe" or not output.get("call_id"):
+                                return failure("unexpected_tool", output)
+                            calls.add(output["call_id"])
+                    break
+            rounds.append(dict(rows))
+            if index == 0:
+                if len(calls) != 1:
+                    return failure("expected_one_call", {"count": len(calls)})
+                # Both sessions must have a pending call before either gets a result.
+                await barrier.wait()
+                await send("conversation.item.create", item={
+                    "type": "function_call_output", "call_id": calls.pop(),
+                    "output": json.dumps({"code": proof})})
+            elif calls or "".join(text).strip() != proof:
+                return failure("wrong_continuation", {"text": "".join(text), "calls": len(calls)})
+    return {"status": "completed", "rounds": rounds, "response_ids": response_ids,
+            "proof_matched": True}
+
+
+async def observe_tail(receive):
+    # A short observation window is diagnostic only. The Gateway owns filtering.
+    try:
+        async with asyncio.timeout(.5):
+            while True:
+                event = await receive()
+                if event.get("type") in ("response.audio.delta", "response.output_audio.delta",
+                                         "response.function_call_arguments.done", "error"):
+                    return {"type": event["type"], "response_id": event.get("response_id")}
+    except TimeoutError:
+        return None
 
 
 async def turn(data, barrier=None, cancel=False):
@@ -74,10 +151,22 @@ async def turn(data, barrier=None, cancel=False):
                 return event
 
             phase = "session.update"
-            await send("session.update", session={
+            session = {
                 "model": model, "modalities": ["text", "audio"], "input_audio_format": "pcm16",
                 "output_audio_format": "pcm16", "sample_rate_hz": 16000,
-                "turn_detection": None, "extra_body": {"auto_response": False}})
+                "turn_detection": None, "extra_body": {"auto_response": False}}
+            if data.get("proof"):
+                session.update(modalities=["text"], tools=[{
+                    "name": "isolation_probe", "type": "function",
+                    "description": "读取当前会话的校验码，必须调用一次。",
+                    "parameters": {"type": "object", "properties": {}}}])
+            elif data.get("p3"):
+                local = model == "cascade-local"
+                session["extra_body"]["tts_speaker"] = "Vivian" if local else "Ryan"
+                session["instructions"] = ("用中文介绍本地景点，分三点回答。" if local else
+                                           "用中文介绍景点，分四点回答。")
+                session["overlap_policy"] = data["policy"]
+            await send("session.update", session=session)
             async with asyncio.timeout(25):
                 while True:
                     event = await receive()
@@ -89,6 +178,9 @@ async def turn(data, barrier=None, cancel=False):
                 phase = "pair_ready"
                 async with asyncio.timeout(30):
                     await barrier.wait()
+            if data.get("proof"):
+                phase = "tool_continuation"
+                return await tool_turn(send, receive, barrier, data["proof"], failure, rows)
             if data["pcm"]:
                 phase = "input_audio"
                 pcm = base64.b64decode(data["pcm"])
@@ -141,6 +233,10 @@ async def turn(data, barrier=None, cancel=False):
                             return failure("protocol_error", {"message": "回复过长"})
                     if kind == "response.done":
                         clock.setdefault("done", received_at)
+                        if data.get("p3"):
+                            late = await observe_tail(receive)
+                            if late:
+                                return failure("late_output", late)
                         if cancel and "cancel" in clock and event.get("response", {}).get("status") in ("cancelled", "canceled"):
                             return {"status": "cancelled", "client": timing(), "rows": rows,
                                     "hz": rate, "partial_audio": base64.b64encode(audio).decode(),
@@ -163,14 +259,52 @@ async def turn(data, barrier=None, cancel=False):
         return failure("client_exception", {"type": type(exc).__name__, "message": str(exc)})
 
 
+async def single_slot(keys):
+    """Exercise admission and release with an idle, one-slot shared Head."""
+    from websockets.asyncio.client import connect
+
+    def open_socket(name):
+        return connect("ws://127.0.0.1:8145/v1/realtime?model=cascade-" + name,
+                       additional_headers={"Authorization": "Bearer " + keys[name]},
+                       proxy=None, close_timeout=3, open_timeout=5)
+
+    evidence = []
+    async with asyncio.timeout(65):
+        for holder, challenger in (("local", "api"), ("api", "local")):
+            async with open_socket(holder) as ws:
+                await ws.send(json.dumps({"type": "session.update", "session": {
+                    "model": "cascade-" + holder, "modalities": ["text"], "turn_detection": None}}))
+                while True:
+                    event = json.loads(await ws.recv())
+                    if event.get("type") == "error":
+                        return {"status": "holder_failed", "holder": holder, "error": event}
+                    if event.get("type") in ("session.created", "session.updated"):
+                        break
+                async with open_socket(challenger) as other:
+                    rejected = json.loads(await other.recv())
+                    if (rejected.get("type") != "error" or
+                            (rejected.get("error") or {}).get("code") != "capacity_exhausted"):
+                        return {"status": "unexpected_admission", "holder": holder,
+                                "event_type": rejected.get("type")}
+                    await other.wait_closed()
+                    if other.close_code != 1013:
+                        return {"status": "unexpected_close", "code": other.close_code}
+                    evidence.append({"held": holder, "rejected": challenger, "code": other.close_code})
+            # Gateway closes the upstream before releasing the database lease.
+            await asyncio.sleep(1.5)
+    return {"status": "passed", "checks": evidence}
+
+
 async def dispatch(data):
+    if "single_slot" in data:
+        return await single_slot(data["single_slot"])
     if "pair" not in data:
         return await turn(data)
     barrier = asyncio.Barrier(2)
 
     async def member(name):
         result = await turn(data["pair"][name], barrier, data["cancel"] == name)
-        if result.get("phase") in ("connect", "session.update", "pair_ready"):
+        if result.get("status") not in ("completed", "cancelled"):
             await barrier.abort()
         return result
 
@@ -320,15 +454,40 @@ def pair_issues(results, cancel, before, after):
     return errors
 
 
-def run_pairs(directory, report, hidden, pcm, before):
-    for cancel in ("local", "api"):
-        phase = "cancel_" + cancel
-        print(phase, "并发发送本地与 API 语音…", flush=True)
+def tool_issues(results, before, after):
+    issues = []
+    if (not check_snapshot(after) or before["identity"] != after["identity"]
+            or before["models"] != after["models"] or not all(after["models"].values())):
+        issues.append("共享副本、预热或 Worker 状态异常")
+    if after["accepted"] - before["accepted"] != 2:
+        issues.append("工具初轮和续轮应合计两次 API 请求")
+    for name in ("local", "api"):
+        result = results[name]
+        rounds = result.get("rounds", [])
+        if (result.get("status") != "completed" or not result.get("proof_matched")
+                or len(rounds) != 2):
+            issues.append(name + " 工具结果未通过会话校验")
+        elif any(not r.get("2") or bool(r["2"].get("omni_api_request_completed")) != (name == "api")
+                 for r in rounds):
+            issues.append(name + " 工具续轮路由证据缺失或不匹配")
+    return issues
+
+
+def run_pairs(directory, report, hidden, pcm, before, *, p3=False):
+    for cancel in (("tools", "local", "api") if p3 else ("local", "api")):
+        phase = "tools" if cancel == "tools" else "cancel_" + cancel
+        print(phase, "并发检查本地与 API 会话…", flush=True)
         report["phase"] = phase
         write_report(directory, report)
         try:
             pair = {name: dict(model="cascade-" + name, key=key, pcm=base64.b64encode(pcm).decode())
                     for name, key in zip(("local", "api"), hidden)}
+            if cancel == "tools":
+                for data in pair.values():
+                    data.update(pcm="", proof=secrets.token_hex(8))
+            elif p3:
+                for name, data in pair.items():
+                    data.update(p3=True, policy="listen_only" if name == cancel else "barge_in_on_speech")
             results = run("docker", "exec", "-i", "omniduplex-console-api-1", "python",
                           "-c", Path(__file__).read_text(), "--inside",
                           stdin=json.dumps(dict(pair=pair, cancel=cancel)))
@@ -345,7 +504,8 @@ def run_pairs(directory, report, hidden, pcm, before):
                     report["artifacts"].append(filename)
             after = snapshot()
             detail["snapshot"] = after
-            detail["issues"] = pair_issues(results, cancel, before, after)
+            detail["issues"] = (tool_issues(results, before, after) if cancel == "tools"
+                                else pair_issues(results, cancel, before, after))
             before = after
         except Exception as exc:
             report.setdefault(phase, {})["issues"] = [type(exc).__name__]
@@ -364,8 +524,13 @@ def run_pairs(directory, report, hidden, pcm, before):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("wav", nargs="?", type=Path, help="可选，16 kHz 单声道 PCM16")
-    parser.add_argument("--isolation", action="store_true", help="双路并发并交换取消方，需两路容量，可能产生两次 API 费用")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--isolation", action="store_true", help="双路并发并交换取消方，需两路容量，可能产生两次 API 费用")
+    mode.add_argument("--p3", action="store_true", help="增加纯文本工具续推、音色与迟到音频检查，预计四次 API 调用")
+    mode.add_argument("--single-slot", action="store_true", help="只验证单槽位双向拒绝和释放，不发送推理请求")
     args = parser.parse_args()
+    if args.single_slot and args.wav:
+        parser.error("--single-slot 不使用 WAV")
     if not sys.stdin.isatty():
         raise RuntimeError("请在交互终端输入应用 Key")
     local = getpass.getpass("本地应用 Key: ").strip()
@@ -374,6 +539,13 @@ def main():
         raise RuntimeError("需要两个不同的应用 Key")
 
     directory = Path(tempfile.mkdtemp(prefix="od-shared-"))
+    if args.single_slot:
+        result = run("docker", "exec", "-i", "omniduplex-console-api-1", "python",
+                     "-c", Path(__file__).read_text(), "--inside",
+                     stdin=json.dumps({"single_slot": {"local": local, "api": remote}}))
+        write_report(directory, redact(result, (local, remote)))
+        print("单槽位检查", result.get("status"), directory / "report.json")
+        return 0 if result.get("status") == "passed" else 1
     print("测试报告和诊断材料保存在", directory, flush=True)
     report = {"status": "running", "phase": "question_generation", "artifacts": []}
     write_report(directory, report)
@@ -429,8 +601,8 @@ def main():
     report.update(status="running", baseline=before)
     write_report(directory, report)
     print("GPU PID", before["models"])
-    if args.isolation:
-        return run_pairs(directory, report, hidden, pcm, before)
+    if args.isolation or args.p3:
+        return run_pairs(directory, report, hidden, pcm, before, p3=args.p3)
     passed = True
     for name, api in (("local_1", False), ("api_1", True), ("local_2", False)):
         print(name, "发送相同语音…", flush=True)
