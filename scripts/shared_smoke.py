@@ -32,7 +32,6 @@ def observe(event, rows):
 
 async def turn(data):
     from websockets.asyncio.client import connect
-    from websockets.exceptions import ConnectionClosed
     model = data["model"]
     phase, sent, received = "connect", [], []
     rows, audio, rate, transcript = {}, bytearray(), None, []
@@ -115,11 +114,13 @@ async def turn(data):
                                 "transcript": "".join(transcript),
                                 "audio": base64.b64encode(audio).decode(),
                                 "sent_events": sent, "received_events": received}
-    except ConnectionClosed as exc:
-        return failure("websocket_closed", {"close_code": exc.code, "close_reason": exc.reason or ""})
     except TimeoutError:
         return failure("timeout", {"message": "WebSocket 阶段超时"})
     except Exception as exc:
+        if type(exc).__name__.startswith("ConnectionClosed"):
+            return failure("websocket_closed", {
+                "close_code": getattr(exc, "code", None),
+                "close_reason": getattr(exc, "reason", "") or ""})
         return failure("client_exception", {"type": type(exc).__name__, "message": str(exc)})
 
 
