@@ -12,6 +12,23 @@
 
 代码提交、PR 合并、镜像构建或单元测试通过均不能单独作为“已完成”的依据。实际验收通过后才更新状态；若仍有未实现的功能，维持“开发中”，或拆分为独立任务。
 
+## 2.0 实施顺序
+
+下表 P0–P9 表示阶段，原表 P0 等表示优先级。[设计](ARCHITECTURE.md) · [审计证据](P0-AUDIT.md) · [验证矩阵](VALIDATION.md)
+
+| 阶段 | 状态 | 交付与放行条件 |
+| --- | --- | --- |
+| P0 源码与基线 | 开发中 | 静态审计及补丁定位已做。补采镜像版本、单路基线和原生故障行为后才关闭。 |
+| P1 生命周期 | 待开发 | 先验证同代 Worker 重注册。单列入口与 Master 分离试验，失败保留整代恢复，不阻塞同代共享试验。 |
+| P2 双级联 | 待开发 | 在同一运行时验证本地与 API 分流，证明共享池只有一套。失败回退独立 Profile。 |
+| P3 并发隔离 | 待开发 | 通过混合双会话、取消、工具续推及容量竞争测试，未通过不开放共享流量。 |
+| P4 异构调度 | 待开发 | 拆分模型绑定与实例地址，验证按能力摘除、排空、预留与回收。 |
+| P5 协议迁移 | 待开发 | 逐项迁移 relay 行为，保留原网关对照，验证授权、事件及指标等价。 |
+| P6 Envoy | 待开发 | 验证握手选路与租约一致性，灰度新连接，回滚只切新连接。 |
+| P7 Console | 待开发 | 呈现实例、能力和共享资源引用。涉及 UI 先按 AGENTS.md 提交原型审核。 |
+| P8 部署 | 待开发 | 验证同机网络重建、跨机注册、滚动升级与旧配置回退。 |
+| P9 放量 | 待开发 | 实测负载、延迟及故障恢复达标后退役旧 Relay。 |
+
 ## 推理运行时
 
 | ID | 功能 | 状态 | 实现情况 | 剩余验收 | 优先级 |
@@ -34,15 +51,15 @@
 | 18 | 服务端空闲连接超时 | 待验证 | 60 秒无有效输入自动关闭，支持配置；资源释放与稳定性待验证。 | 验证资源释放及长时间稳定性。 | P1 |
 | 19 | 多会话并发 | 开发中 | Cascade 配置开放 4 路会话，各 Stage 仍为 1；新增独立并发测试脚本，待 GPU 验收。 | 验证会话隔离、并发吞吐、显存及延迟分位。 | P0 |
 | 3 | Streaming ASR | 已冻结 | 独立 Realtime ASR 已验证增量输出并修复重复识别；短窗口准确率不理想，正式 Cascade 集成冻结。 | 用户说话期间增量识别，通过原生事件输出 partial/final，处理修订，每轮只提交一次最终转写；不能以提交后整段识别冒充流式 ASR。 | — |
-| 20 | OpenTelemetry 基础采集与导出 | 待验证 | PR #3 已合并；Head 侧 OTLP/HTTP Metrics、Traces、Stage Span、MCP 耗时与结果分类、延迟分桶及 SDK 回归测试已实现，待 Docker 构建与真实 Collector 验收。详见 [部署指南](docs/OPENTELEMETRY.md)。 | Docker 构建回归测试通过，真实 Collector 收到 Metrics 和 Traces，验证 Stage 时间、采样及隐私。 | P1 |
+| 20 | OpenTelemetry 基础采集与导出 | 待验证 | PR #3 已合并；Head 侧 OTLP/HTTP Metrics、Traces、Stage Span、MCP 耗时与结果分类、延迟分桶及 SDK 回归测试已实现，待 Docker 构建与真实 Collector 验收。详见 [部署指南](OPENTELEMETRY.md)。 | Docker 构建回归测试通过，真实 Collector 收到 Metrics 和 Traces，验证 Stage 时间、采样及隐私。 | P1 |
 | 21 | MCP 与 Request Trace 关联 | 待开发 | MCP Span 当前独立，尚未贯通请求上下文。 | 同一请求下关联 MCP 调用与续接链路，验证并发隔离。 | P1 |
 | 22 | 客户端真实 TTFT / TTFA | 待开发 | Head 侧已有代理指标，尚未采集客户端接收时钟。 | 区分客户端接收首文本、首音频包与实际首播时间。 | P1 |
 | 23 | 会话与模型运行遥测 | 待开发 | 会话建立/关闭/取消/并发、TPS/TPOT 聚合、GPU 显存及 Stage 状态。 | 增加会话生命周期与并发指标、TPS/TPOT 聚合、GPU 显存及 Stage 状态监控。 | P1 |
 | 24 | Collector 独立部署 | 待开发 | 尚无独立监控 Compose。 | 提供独立 Compose 和 OTLP 接收/导出配置。 | P1 |
 | 25 | Grafana Dashboard | 待开发 | 尚无预置监控面板。 | 提供延迟、吞吐、错误、并发及 Trace 查询预置面板。 | P2 |
-| 27 | 原生端到端流水线 | 待验证 | MiniCPM-o 4.5 同镜像部署、原生连续音频/视频会话及双轮音频验收脚本；GPU 验收待完成。 | 验证连续双轮音频、播放 ACK、摄像头开关、取消、参考音频及真实首包延迟；详见 [端到端部署](docs/END_TO_END.md)。 | P0 |
-| 28 | 原生 AURA 2 流水线 | 待验证 | 同镜像四 Stage；融合 Silent/Respond 判定、官方 AURA Plugin；与 Native Cascade 共用 ASR、Smart Turn、提示词、采样（AURA 惩罚值固定）、历史轮数、独立文本输入、三种输出模态、可选摄像头、Overlap、TTS、播放缓冲、FC/ReAct、服务端 MCP、工具轮数上限、Stage 指标及 OTEL、TTS 会话热更新、独立 Stage 重启；GPU 验收待完成。 | 验证四 Stage 启动、纯语音/音视频双轮、三种输出模态、Silent/Respond、打断、FC/ReAct/MCP 混合工具及轮数上限、Stage 指标/OTEL、TTS 热更新、四 Stage 独立重启、L20 显存；详见 [AURA 部署](docs/NATIVE_AURA.md)。 | P1 |
-| 26 | LLM API 后端 | 待验证 | 实验性 [API 流水线](docs/API_LLM.md) 的 Stage 2 由独立 CPU 容器 `llm-api` 调用远程模型，Head 通过原生 StagePool 路由。 | 实验性 API Stage 接入原生 StagePool；Head 持有凭据，保留本地 ASR/Judge/TTS，需真实环境验证语音、取消及工具调用；多流水线选择尚未实现。 | P0 |
+| 27 | 原生端到端流水线 | 待验证 | MiniCPM-o 4.5 同镜像部署、原生连续音频/视频会话及双轮音频验收脚本；GPU 验收待完成。 | 验证连续双轮音频、播放 ACK、摄像头开关、取消、参考音频及真实首包延迟；详见 [端到端部署](END_TO_END.md)。 | P0 |
+| 28 | 原生 AURA 2 流水线 | 待验证 | 同镜像四 Stage；融合 Silent/Respond 判定、官方 AURA Plugin；与 Native Cascade 共用 ASR、Smart Turn、提示词、采样（AURA 惩罚值固定）、历史轮数、独立文本输入、三种输出模态、可选摄像头、Overlap、TTS、播放缓冲、FC/ReAct、服务端 MCP、工具轮数上限、Stage 指标及 OTEL、TTS 会话热更新、独立 Stage 重启；GPU 验收待完成。 | 验证四 Stage 启动、纯语音/音视频双轮、三种输出模态、Silent/Respond、打断、FC/ReAct/MCP 混合工具及轮数上限、Stage 指标/OTEL、TTS 热更新、四 Stage 独立重启、L20 显存；详见 [AURA 部署](NATIVE_AURA.md)。 | P1 |
+| 26 | LLM API 后端 | 待验证 | 实验性 [API 流水线](API_LLM.md) 的 Stage 2 由独立 CPU 容器 `llm-api` 调用远程模型，Head 通过原生 StagePool 路由。 | 实验性 API Stage 接入原生 StagePool；核验凭据边界，保留本地 ASR/Judge/TTS，需真实环境验证语音、取消及工具调用；多流水线选择尚未实现。 | P0 |
 
 ## 控制台实施计划
 

@@ -9,7 +9,7 @@
 | 端到端 | `minicpm-o` | MiniCPM-o 4.5 | `openbmb/MiniCPM-o-4_5` |
 | AURA 2 | `aura` | `aura` 独立 Stage | `aurateam/AURA_2` |
 
-每个服务对应一个独立部署，一个级联部署内部可以包含多个 Stage 容器。首版不提供流水线编排或副本调度。
+当前按 Profile 独立部署。2.0 的[实例与能力关系](ARCHITECTURE.md)允许一个 Head 为多个应用提供不同级联类型。应用选择 API 级联后，DeepSeek 和 Qwen 均由 API LLM Stage 调用。Provider 绑定只约束可用模型与授权范围，调度时还需匹配实例能力。
 
 ## 对外协议
 
