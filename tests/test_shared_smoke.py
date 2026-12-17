@@ -42,7 +42,7 @@ class SmokeTests(unittest.TestCase):
     def test_three_turns(self):
         audio = base64.b64encode(b"\x01\x00"*1600).decode()
         keys = ["od_sk_testlocal", "od_sk_testapi"]
-        replies = [dict(hz=16000, audio=audio, rows=metrics(api))
+        replies = [dict(status="completed", hz=16000, audio=audio, rows=metrics(api))
                    for api in (False, False, True, False)]
         with tempfile.TemporaryDirectory() as directory, patch.object(
                 smoke.tempfile, "mkdtemp", return_value=directory), patch.object(
@@ -80,3 +80,49 @@ class SmokeTests(unittest.TestCase):
         self.assertEqual([json.loads(c.args[0])["type"] for c in ws.send.call_args_list],
                          ["session.update", "input_audio_buffer.append", "input_audio_buffer.commit",
                           "response.create"])
+
+
+    def test_gateway_error_is_returned_with_original_event(self):
+        client = MagicMock()
+        ws = client.connect.return_value.__aenter__.return_value
+        ws.send = AsyncMock()
+        gateway_error = {"type": "error", "error": {
+            "code": "upstream_unavailable", "message": "head closed before response"}}
+        ws.recv = AsyncMock(side_effect=[
+            '{"type":"session.created"}', json.dumps(gateway_error)])
+        with patch.dict(sys.modules, {"websockets.asyncio.client": client}):
+            result = asyncio.run(smoke.turn(dict(model="cascade-local", key="test", pcm="")))
+        self.assertEqual(result["status"], "gateway_error")
+        self.assertEqual(result["phase"], "response")
+        self.assertEqual(result["error"], gateway_error)
+        self.assertIn("response.create", result["sent_events"])
+        self.assertIn("error", result["received_events"])
+
+    def test_question_generation_failure_writes_report(self):
+        keys = ["od_sk_testlocal", "od_sk_testapi"]
+        failure = {"status": "gateway_error", "phase": "response",
+                   "error": {"type": "error", "error": {
+                       "code": "upstream_unavailable", "message": "head transport closed"}},
+                   "sent_events": ["session.update", "response.create"],
+                   "received_events": ["session.created", "error"]}
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+                smoke.tempfile, "mkdtemp", return_value=directory), patch.object(
+                sys, "argv", ["smoke"]), patch.object(sys, "stdin") as stdin, patch.object(
+                smoke.getpass, "getpass", side_effect=keys), patch.object(
+                smoke, "request", return_value=failure):
+            stdin.isatty.return_value = True
+            self.assertEqual(smoke.main(), 1)
+            report = json.loads((Path(directory) / "report.json").read_text())
+            self.assertEqual(report["status"], "failed")
+            self.assertEqual(report["phase"], "question_generation")
+            self.assertEqual(report["detail"]["error"]["error"]["code"], "upstream_unavailable")
+            self.assertNotIn("od_sk_", (Path(directory) / "report.json").read_text())
+
+    def test_child_process_error_preserves_stderr(self):
+        import subprocess
+        completed = subprocess.CompletedProcess(args=["docker"], returncode=1,
+                                                stdout="", stderr="gateway traceback")
+        with patch.object(smoke.subprocess, "run", return_value=completed):
+            result = smoke.run("docker", "exec")
+        self.assertEqual(result["status"], "child_process_error")
+        self.assertIn("gateway traceback", result["error"]["stderr"])
