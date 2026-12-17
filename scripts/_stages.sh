@@ -34,8 +34,18 @@ if [ "$OMNI_STAGE_PROFILE" = cascade_shared ]; then
 fi
 export OMNIDUPLEX_SHARED_LLM
 OMNI_SPLIT_API_WORKER=$API_LLM
-OMNI_ASR_API_ENABLED=${OMNI_ASR_API_ENABLED:-0}
-case "$OMNI_ASR_API_ENABLED" in 0|1) ;; *) echo "OMNI_ASR_API_ENABLED must be 0 or 1" >&2; exit 2 ;; esac
+# Explicit instance/shell configuration wins. Never source a Compose env file.
+if [ "$OMNI_STAGE_PROFILE" = cascade_judge_api ] && [ -z "${OMNI_ASR_API_ENABLED:-}" ]; then
+  OMNI_ASR_API_ENABLED=$(sed -n 's/^[[:space:]]*OMNI_ASR_API_ENABLED[[:space:]]*=[[:space:]]*//p' .env.pipeline | sed 's/[[:space:]]*#.*//;s/[[:space:]]*$//')
+fi
+OMNIDUPLEX_ASR_ONLY=0
+case "${OMNI_ASR_API_ENABLED:-0}" in
+  local|0) OMNI_ASR_API_ENABLED=0 ;;
+  hybrid|1) OMNI_ASR_API_ENABLED=1 ;;
+  api) OMNI_ASR_API_ENABLED=1; OMNIDUPLEX_ASR_ONLY=1 ;;
+  *) echo "OMNI_ASR_API_ENABLED must be local, hybrid or api (legacy 0/1 supported)" >&2; exit 2 ;;
+esac
+export OMNIDUPLEX_ASR_ONLY
 if [ "$OMNI_ASR_API_ENABLED" = 1 ] && [ "$OMNI_STAGE_PROFILE" != cascade_judge_api ]; then
   echo "API ASR requires cascade_judge_api" >&2; exit 2
 fi
@@ -60,7 +70,8 @@ compose() {
 }
 validate_service() {
   case "$1" in
-    head|asr|llm|talker|code2wav|webui) ;;
+    asr) [ "$OMNIDUPLEX_ASR_ONLY" = 0 ] || { echo "Local ASR is disabled" >&2; exit 2; } ;;
+    head|llm|talker|code2wav|webui) ;;
     judge) [ "$OMNI_STAGE_PROFILE" != aura ] || { echo "AURA has no separate Judge stage." >&2; exit 2; } ;;
     llm-api) [ "$API_LLM" = 1 ] || { echo 'The llm-api worker requires cascade_judge_api.' >&2; exit 2; } ;;
     asr-api) [ "$API_LLM" = 1 ] && [ "$OMNI_ASR_API_ENABLED" = 1 ] || { echo 'Export OMNI_ASR_API_ENABLED=1 for cascade_judge_api.' >&2; exit 2; } ;;
@@ -106,7 +117,9 @@ check_head_generation() {
     fi
     actual_asr=$(docker inspect --format '{{ index .Config.Labels "io.omniduplex.api-asr" }}' "$current_head")
     [ -n "$actual_asr" ] && [ "$actual_asr" != "<no value>" ] || actual_asr=0
-    if [ "$actual_asr" != "$OMNI_ASR_API_ENABLED" ]; then
+    actual_only=$(docker inspect --format '{{ index .Config.Labels "io.omniduplex.remote-only" }}' "$current_head")
+    case "$actual_only" in ""|"<no value>") actual_only=0 ;; esac
+    if [ "$actual_asr" != "$OMNI_ASR_API_ENABLED" ] || [ "$actual_only" != "$OMNIDUPLEX_ASR_ONLY" ]; then
       echo 'API ASR enablement changed. Drain and stop/start the API cascade before changing it.' >&2
       exit 2
     fi
@@ -161,6 +174,7 @@ start_parallel() {
   workers="asr judge llm talker code2wav"
   if [ "$API_LLM" = 1 ]; then workers="asr judge llm-api talker code2wav"; fi
   if [ "$OMNIDUPLEX_SHARED_LLM" = 1 ]; then workers="asr judge llm llm-api talker code2wav"; fi
+  if [ "$OMNIDUPLEX_ASR_ONLY" = 1 ]; then workers="${workers#asr }"; fi
   if [ "$OMNI_ASR_API_ENABLED" = 1 ]; then workers="$workers asr-api"; fi
   if [ "$OMNI_STAGE_PROFILE" = aura ]; then workers="asr llm talker code2wav"; fi
   # Intentional word splitting: workers contains only fixed service names.
@@ -447,7 +461,7 @@ case "${2:-}" in
     else
       # Do not wait for head HTTP health: the head waits for stage registration.
       compose up -d --no-build --no-recreate head
-      start_stage asr 0
+      if [ "$OMNIDUPLEX_ASR_ONLY" = 0 ]; then start_stage asr 0; fi
       if [ "$OMNI_ASR_API_ENABLED" = 1 ]; then start_stage asr-api 0; fi
       if [ "$OMNI_STAGE_PROFILE" != aura ]; then start_stage judge 1; fi
       if [ "$OMNI_STAGE_PROFILE" != cascade_judge_api ]; then start_stage llm "$OMNI_LLM_STAGE_ID"; fi
@@ -480,8 +494,12 @@ case "${2:-}" in
       check_generation
     elif [ "$service" = asr-api ]; then
       check_head_generation
+      head_id=$(compose ps -q head)
+      generation=$(head_generation "$head_id")
       compose up -d --no-build --no-deps --force-recreate asr-api
       wait_stage asr-api 0
+      check_generation
+      compose exec -T head python -m omniduplex_native.api_asr_worker --check
     else
       restart_worker "$service"
     fi

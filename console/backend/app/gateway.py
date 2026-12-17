@@ -107,7 +107,8 @@ def authorize(engine, cfg, socket):
             db.rollback()
             return None
         asr = resolve_asr(db, cfg, app, binding) if app.asr_model_id else None
-        if app.asr_model_id and asr is None:
+        required = app.model == "cascade-api" and cfg.api_asr_enabled == "api"
+        if (required or app.asr_model_id) and asr is None:
             db.rollback()
             return None
         if paused(db,cfg,app.model):

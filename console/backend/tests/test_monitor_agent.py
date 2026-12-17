@@ -138,6 +138,10 @@ def test_native_readiness_optional_and_strict():
     assert agent.sample_readiness(PROFILE,data["stages"],runner)==native
     data["native_readiness"]=native
     assert Snapshot.model_validate_json(json.dumps(data)).native_readiness.stages[2].mode=="local"
+    native["stages"][0]["mode"] = "local"
+    data["stages"][1]["replicas"] = []
+    assert agent.sample_readiness(PROFILE, data["stages"], runner) == native
+    assert Snapshot.model_validate_json(json.dumps(data)).native_readiness.stages[0].mode == "local"
     native["stages"][0]["routable"]=2
     assert agent.sample_readiness(PROFILE,data["stages"],runner) is None
     import pytest

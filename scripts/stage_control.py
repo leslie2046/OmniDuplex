@@ -121,7 +121,8 @@ def readiness(head, profile, service, runner):
         if len(stages)!=len(STAGES[profile]):
             return None
         for i,row in enumerate(stages):
-            if (row["stage_id"]!=i or row["mode"]!=("local" if STAGES[profile][i]=="llm-api" else "coordinator")
+            if (row["stage_id"]!=i or row["mode"] not in (("local", "coordinator") if profile == "cascade_judge_api" and i == 0
+                                           else ("local",) if STAGES[profile][i]=="llm-api" else ("coordinator",))
                     or type(row["attached"]) is not int or type(row["routable"]) is not int
                     or not 0<=row["routable"]<=row["attached"]<=64):
                 return None

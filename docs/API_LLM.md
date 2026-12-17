@@ -160,3 +160,28 @@ Head 侧区分私有 Worker 的容量耗尽（503）、请求过大（413）、�
 ### Native API Head / Worker RPC 跨进程 Trace（待验证）
 
 沿用 `OMNI_OTEL_ENABLED=1`、`OMNI_OTEL_SAMPLE_RATIO` 和 OTLP HTTP/protobuf 配置。Head 复用既有 tracer，在 ASR / LLM 私有 RPC 建立 CLIENT Span `omniduplex.api_rpc.asr` / `omniduplex.api_rpc.llm`，仅通过 Unix Socket HTTP header 传递合法的 W3C v00 traceparent。Worker 独立批量导出 SERVER Span `omniduplex.api_worker.asr` / `omniduplex.api_worker.llm`，服务名保持 omniduplex-asr-api、omniduplex-llm-api；合法父上下文继承采样，缺失或非法/重复 header 作为独立根 Span，不转发 baggage、tracestate 或供应商请求内容。请求结果、首可见文本及已测量阶段耗时作为固定属性，满载请求保留独立 capacity_exhausted Worker Span，不改变已准入请求指标分母。追踪初始化故障不影响推理或独立指标采集，默认关闭，队列有界。Head 的 RPC Span 与对应 Worker Span 共享 trace ID；现有 Head 请求结束时重建的 omniduplex.request Trace 仍独立，不宣称已贯通整条语音轮次、GPU Stage 或供应商内部 Trace。Head 侧仍采用现有错误传递口径，细分上游结果以 Worker Span 为准。新增真实 SDK 内存采集、ASGI 传输、取消清理及采样验证；实际 UDS/Collector/GPU 环境验收待完成。无 UI 或数据库迁移，需重建 Native 镜像。
+
+### API 级联的整段语音识别
+
+仅适用于独立的 `cascade_judge_api`。使用现有托管 LLM 路由，先配置专用 Head、路由签名密钥与 LLM Resolver。当前版本两端分别读取部署配置，请按同一行配置。
+
+| .env.pipeline 中 OMNI_ASR_API_ENABLED | .env.console 中 OD_API_ASR_ENABLED | ASR 容器 | 应用选择 |
+|---|---|---|---|
+| local 或 0（默认） | false | asr | 本地 |
+| hybrid 或 1 | true | asr、asr-api | 本地或托管模型 |
+| api | api | asr-api | 必须绑定托管模型 |
+
+Pipeline 使用不加引号的单行值。实例或 shell 中的显式值优先。保留原有级联配置（包括 OMNI_EXPERIMENTAL_CASCADE=1）。远端模式需设置 OMNI_ASR_API_RESOLVE_URL 指向推理主机可访问的 Console 私有 /internal/omniduplex/api-asr/resolve，OMNI_ASR_API_RESOLVE_TOKEN 与 OD_API_ASR_RESOLVE_TOKEN 一致，使用独立的 32–256 位 URL 安全随机串。供应商地址、密钥、模型由 Console 管理。
+
+建议先用 hybrid，在「我的应用 → 模型配置」选择 API 级联、托管 LLM 和语音识别模型，保存会断开该应用现有连接。确认全部 API 级联应用已绑定 ASR 后再切到 api。旧界面仍显示本地选项，纯 API 下保存该选项会收到 422，未绑定的旧应用无法建立连接。切换部署模式前先排空会话，使用原配置 stop，再更新两端配置并重建相关容器。仅切换已绑定的远端模型无需重启流水线。
+
+```sh
+sh scripts/pipeline.sh cascade_judge_api start
+sh scripts/pipeline.sh cascade_judge_api ps
+sh scripts/pipeline.sh cascade_judge_api verify
+sh scripts/pipeline.sh cascade_judge_api api-status asr-api
+```
+
+纯 API 模式保留 Stage 0 的模型配置和处理器元数据，离线部署仍需缓存相关文件。Head 不等待本地 ASR GPU 副本。会话提交时通过 Unix Socket 将整段语音交给 asr-api，单段最多 30 秒，Worker 发送 WAV 到供应商的 /audio/transcriptions，成功后直接调度 Stage 1。失败不自动切换供应商。监控中 Stage 0 的 local 表示 Head 内部适配器，远端可用性应另查 Worker 和实际转录结果。
+
+上线验收时确认 ps 中没有 asr 容器，检查 GPU 进程和实际显存。分别用两个应用绑定不同模型，交替提交多轮录音，核对供应商请求、ASR 耗时、Judge 判定、listen_only 与打断后的过期结果。排空后单独 restart asr-api，确认 Head、Judge、Talker 和 Code2Wav 容器未重建，再次提交语音。

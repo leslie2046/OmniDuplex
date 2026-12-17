@@ -206,3 +206,13 @@ def test_managed_asr_binding_ack_rotation_and_scope(setup, monkeypatch):
         with proxy.websocket_connect("/v1/realtime",headers=sdk) as ws:
             check(ws,False)
         assert admin.delete(model_path,params={"version":asr["version"]}).status_code == 204
+
+
+def test_remote_only_requires_asr_binding(setup):
+    cfg = asr_settings(setup, "ws://api-head:8090/v1/realtime")
+    cfg = Settings(_env_file=None, **{**cfg.model_dump(), "api_asr_enabled": "api"})
+    admin = signin(cfg, "owner")
+    missing = admin.post(APPS, json={"model": "cascade-api", "name": "missing"})
+    assert missing.status_code == 422
+    assert "api_asr_model_required" in missing.text
+    assert admin.post(APPS, json={"model": "cascade-local", "name": "local"}).is_success

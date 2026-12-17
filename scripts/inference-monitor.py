@@ -163,7 +163,8 @@ def sample_readiness(profile, stages, runner=run):
         for sid, (service, row) in enumerate(zip(expected, data["stages"])):
             if (set(row) != {"stage_id", "mode", "attached", "routable"}
                     or type(row["stage_id"]) is not int or row["stage_id"] != sid
-                    or row["mode"] != ("local" if service == "llm-api" else "coordinator")
+                    or row["mode"] not in (("local", "coordinator") if profile == "cascade_judge_api" and sid == 0
+                                           else ("local",) if service == "llm-api" else ("coordinator",))
                     or type(row["attached"]) is not int or type(row["routable"]) is not int
                     or not 0 <= row["routable"] <= row["attached"] <= 64):
                 return None

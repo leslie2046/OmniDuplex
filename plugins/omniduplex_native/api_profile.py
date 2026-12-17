@@ -21,6 +21,8 @@ def use_api(info):
 
 def enabled(stage_id=None):
     active = os.environ.get(STAGE_ENV)
+    if stage_id == 0:
+        return active == "2" and os.environ.get("OMNIDUPLEX_ASR_ONLY") == "1"
     return active is not None and (stage_id is None or active == str(stage_id))
 
 
@@ -66,6 +68,10 @@ def prepare_profile(config, argv):
                 or not signing_key()):
             raise ValueError("Shared cascade requires a signed, distributed local Head")
         os.environ[TIMEOUT_ENV] = "60"
+    if os.environ.get("OMNIDUPLEX_ASR_ONLY") == "1":
+        if (not api or "--headless" in argv or not signing_key()
+                or os.environ.get("OMNI_ASR_API_ENABLED") != "1"):
+            raise ValueError("Remote-only ASR requires a signed API Head and ASR worker")
     if api is None:
         return None
     stage, spec = api

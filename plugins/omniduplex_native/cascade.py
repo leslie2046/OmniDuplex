@@ -292,6 +292,8 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         if not final or not isinstance(payload, Mapping) or payload.get("video_frames"):
             raise DuplexRuntimeConfigError("Cascade requires a committed audio or text turn")
         audio = payload.get("audio")
+        if audio and api_stage_enabled(0) and not runtime_config.get(ASR_INFO):
+            raise DuplexRuntimeConfigError("Remote-only ASR requires an application ASR binding")
         if audio and runtime_config.get(ASR_INFO) and not payload.get("_streaming_asr_text"):
             raise DuplexRuntimeConfigError("Verified remote ASR transcript required")
         history = [{"role": role, "content": text} for role, text in

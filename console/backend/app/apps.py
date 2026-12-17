@@ -190,6 +190,8 @@ def router(database, current, cfg):
                  "provider_name": b.provider_name} for b in available_asr(db, cfg)]
 
     def validate_binding(db, item):
+        if item.model == "cascade-api" and cfg.api_asr_enabled == "api" and not item.asr_model_id:
+            raise HTTPException(422, "api_asr_model_required")
         if item.provider_model_id:
             # Serialize new bindings with model deletion/identity changes.
             lock_access(db)

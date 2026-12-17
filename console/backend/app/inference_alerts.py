@@ -52,8 +52,12 @@ def monitor_observations(name, scope, view, stamp, policy=None):
     if snap.docker_status == "ok":
         for s in snap.stages:
             subject = name + ":" + s.service
+            replicas = s.replicas
+            if (s.service == "asr" and snap.profile == "cascade_judge_api"
+                    and snap.native_readiness and snap.native_readiness.stages[0].mode == "local"):
+                replicas = snap.api_asr_worker or []
             yield item(subject, "container_abnormal", "warning",
-                not s.replicas or any(r.state in ("exited", "dead") or r.health == "unhealthy" for r in s.replicas), snap.sampled_at)
+                not replicas or any(r.state in ("exited", "dead") or r.health == "unhealthy" for r in replicas), snap.sampled_at)
     native = snap.native_readiness
     if native and not native.warmup_pending and -5 <= stamp.timestamp()-native.sampled_at <= 45:
         at = datetime.fromtimestamp(native.sampled_at, timezone.utc)
@@ -250,4 +254,3 @@ def alerts_router(cfg,database,admin):
             active=[AlertStateView.model_validate(s) for s in states],
             events=[AlertEventView.model_validate(e) for e in events])
     return api
-

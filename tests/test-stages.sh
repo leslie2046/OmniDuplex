@@ -139,3 +139,19 @@ done
 if MOCK_HEAD=1 MOCK_CHANGED=1 run cascade_shared restart llm; then exit 1; fi
 if MOCK_HEAD=1 MOCK_UNROUTABLE=1 OMNI_STAGE_WAIT_SECONDS=1 run cascade_shared restart llm; then exit 1; fi
 if OMNI_ASR_API_ENABLED=1 run cascade_shared start; then exit 1; fi
+
+# File-only configuration must select the same topology for both start paths.
+echo 'OMNI_ASR_API_ENABLED=api' >> "$tmp/.env.pipeline"
+for parallel in 0 1; do
+  : > "$DOCKER_LOG"
+  OMNI_PARALLEL_STAGE_INIT=$parallel MOCK_API=1 run cascade_judge_api start
+  grep -E 'up -d .* asr-api( |$)' "$DOCKER_LOG"
+  if grep -E 'up -d .* asr( |$)' "$DOCKER_LOG"; then exit 1; fi
+done
+: > "$DOCKER_LOG"
+if MOCK_HEAD=1 MOCK_API=1 run cascade_judge_api restart asr; then exit 1; fi
+if MOCK_HEAD=1 MOCK_API=1 run cascade_judge_api restart asr-api; then exit 1; fi
+if grep -F 'up -d' "$DOCKER_LOG"; then exit 1; fi
+OMNI_ASR_API_ENABLED=local MOCK_API=1 run cascade_judge_api start
+grep -F 'head asr judge llm-api talker code2wav' "$DOCKER_LOG"
+if OMNI_ASR_API_ENABLED=typo run cascade_judge_api config; then exit 1; fi
