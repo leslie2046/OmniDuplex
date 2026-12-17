@@ -65,15 +65,18 @@ async def turn(data):
                 "content": [{"type": "input_text", "text":
                              "请原样朗读以下问题，无需回答，也不要添加其他内容。北京有哪些著名的旅游景点？请简短回答。"}]})
         await send("response.create")
-        rows, audio, rate = {}, bytearray(), None
+        rows, audio, rate, transcript = {}, bytearray(), None, []
         async with asyncio.timeout(120):
             while True:
                 e = await receive()
                 observe(e, rows)
                 kind = e["type"]
+                if kind == "response.output_audio_transcript.delta":
+                    transcript.append(e.get("delta", ""))
                 if kind == "response.listen":
-                    raise RuntimeError("Judge 选择聆听，请改用明确提问的 WAV")
-                if kind in ("response.audio.delta", "response.output_audio.delta"):
+                    return {"status": "listening", "rows": rows,
+                            "transcript": "".join(transcript),
+                            "judge_decision": e}                if kind in ("response.audio.delta", "response.output_audio.delta"):
                     hz = e.get("sample_rate_hz") or 24000
                     if rate and hz != rate:
                         raise RuntimeError("音频采样率改变")
@@ -84,8 +87,9 @@ async def turn(data):
                 if kind == "response.done":
                     if e["response"].get("status") != "completed" or not audio or len(audio) % 2:
                         raise RuntimeError("回复未完成或没有有效 PCM")
-                    return {"rows": rows, "hz": rate, "audio": base64.b64encode(audio).decode()}
-
+                    return {"status": "completed", "rows": rows, "hz": rate,
+                            "transcript": "".join(transcript),
+                            "audio": base64.b64encode(audio).decode()}
 
 def run(*args, stdin=None):
     return subprocess.run(args, input=stdin, text=True, stdout=subprocess.PIPE,
@@ -180,15 +184,38 @@ def main():
     pcm = question(args.wav, local)
     if not 0 < len(pcm) <= 30*32000:
         raise RuntimeError("测试问题为空或超过 30 秒")
-    before = snapshot()
-    if not check_snapshot(before):
+    # Persist the exact 16 kHz PCM sent to all three routes, even if Judge
+    # rejects the first turn. This makes audio/VAD failures reproducible.
+    with wave.open(str(directory / "question.wav"), "wb") as w:
+        w.setparams((1, 2, 16000, 0, "NONE", ""))
+        w.writeframes(pcm)
+    report = {"input": {"file": "question.wav", "sample_rate_hz": 16000,
+                        "channels": 1, "sample_width_bytes": 2,
+                        "frames": len(pcm) // 2,
+                        "duration_s": round(len(pcm) / 32000, 3)}}
+    (directory / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False))
+    before = snapshot()    if not check_snapshot(before):
         raise RuntimeError("请等预热完成且 Worker 空闲后再测")
-    report = {"baseline": before}
-    print("GPU PID", before["models"])
-    passed = True
+    report["baseline"] = before
+    (directory / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False))
+    print("GPU PID", before["models"])    passed = True
     for name, api in (("local_1", False), ("api_1", True), ("local_2", False)):
         print(name, "发送相同语音…", flush=True)
         result = request("cascade-api" if api else "cascade-local", remote if api else local, pcm)
+        if result.get("status") == "listening":
+            report[name] = {
+                "status": "listening",
+                "transcript": result.get("transcript", ""),
+                "judge_decision": result.get("judge_decision"),
+                "stage_metrics": result.get("rows", {}),
+                "issues": ["Judge 选择聆听；未生成回复 WAV，已保留 question.wav 和诊断报告"],
+            }
+            (directory / "report.json").write_text(
+                json.dumps(report, indent=2, ensure_ascii=False))
+            print(name, "CHECK: Judge 选择聆听")
+            print("ASR/文本线索:", result.get("transcript") or "<无 transcript delta>")
+            print("诊断材料:", directory / "question.wav", directory / "report.json")
+            return 1
         with wave.open(str(directory / (name + ".wav")), "wb") as w:
             w.setparams((1, 2, result["hz"], 0, "NONE", ""))
             w.writeframes(base64.b64decode(result.pop("audio")))
