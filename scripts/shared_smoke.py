@@ -195,11 +195,13 @@ def main():
                         "frames": len(pcm) // 2,
                         "duration_s": round(len(pcm) / 32000, 3)}}
     (directory / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False))
-    before = snapshot()    if not check_snapshot(before):
+    before = snapshot()
+    if not check_snapshot(before):
         raise RuntimeError("请等预热完成且 Worker 空闲后再测")
     report["baseline"] = before
     (directory / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False))
-    print("GPU PID", before["models"])    passed = True
+    print("GPU PID", before["models"])
+    passed = True
     for name, api in (("local_1", False), ("api_1", True), ("local_2", False)):
         print(name, "发送相同语音…", flush=True)
         result = request("cascade-api" if api else "cascade-local", remote if api else local, pcm)
