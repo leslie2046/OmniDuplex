@@ -93,9 +93,12 @@ class SharedOwnershipTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.b.upload(output("one"))
         self.assertTrue(self.a.upload(output("two")))
+        self.assertFalse(self.a.upload({"type": "response.create"}))
         with self.assertRaises(ValueError):
             self.a.upload(output("two"))
         self.assertTrue(self.a.upload(output("one")))
+        self.assertTrue(self.a.upload({"type": "response.create"}))
+        self.assertFalse(self.a.upload({"type": "response.create"}))
         self.a.download({"type": "response.created", "response": {"id": "next"}})
         with self.assertRaises(ValueError):
             self.a.upload(output("one"))
