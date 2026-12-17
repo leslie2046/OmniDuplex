@@ -14,7 +14,8 @@
 git clone https://github.com/leslie2046/OmniDuplex.git
 cd OmniDuplex
 # 构建全部项目镜像；PUSH=1 时推送至配置的仓库
-PUSH=1 sh scripts/build-all.sh
+# 在 .env.build 设置 PUSH=1 和镜像标签
+sh scripts/build-all.sh
 ```
 
 部署机：
@@ -30,12 +31,12 @@ sh scripts/pipeline.sh agent pull
 sh scripts/pipeline.sh agent start
 
 sh scripts/console.sh init
-# 编辑 .env.console，配置站点、数据库与身份认证
+# 编辑 .env.console，配置镜像、网络、站点、数据库与身份认证
 sh scripts/console.sh pull
-sh scripts/console.sh start --skip-build
+sh scripts/console.sh start
 ```
 
-其他流水线：`cascade_judge_api`、`e2e`、`aura`。切换同卡流水线前先停止已有服务。首次管理员初始化、网络接入、镜像标签、升级与回滚见[部署手册](docs/DEPLOYMENT.md)。
+其他流水线包括 `cascade_shared`、`cascade_judge_api`、`e2e`、`aura`。切换同卡流水线前先停止已有服务。首次管理员初始化、网络接入、镜像标签、升级与回滚见[部署手册](docs/DEPLOYMENT.md)。
 
 ## 文档导航
 

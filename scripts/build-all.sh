@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 [ "${_OD_BUILD_ENV_LOADED:-0}" = 1 ] || exec python3 scripts/build_env.py scripts/build-all.sh "$@"
 
 if [ "$#" -ne 0 ]; then
-  echo 'Usage: [PUSH=0|1] [BUILD_REGISTRY=registry/namespace] [CONSOLE_TAG=local] [NODE_AGENT_TAG=local] sh scripts/build-all.sh' >&2
+  echo 'Usage: sh scripts/build-all.sh' >&2
   exit 2
 fi
 
@@ -20,8 +20,8 @@ console_registry=${console_registry%/}
 console_prefix=${console_registry:+$console_registry/}
 native_repo=${IMAGE_REPOSITORY:-${prefix}omniduplex}
 native_tag=${IMAGE_TAG:-0.34.0-native}
-console_tag=${CONSOLE_TAG:-local}
-agent_tag=${NODE_AGENT_TAG:-local}
+console_tag=${CONSOLE_TAG:-v1}
+agent_tag=${NODE_AGENT_TAG:-v1}
 
 for tag in "$native_tag" "$console_tag" "$agent_tag"; do
   if ! printf '%s\n' "$tag" | grep -Eq '^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$'; then
@@ -41,7 +41,7 @@ export DOCKER_BUILDKIT=1
 
 # Reuse the native runtime's existing pinned-base checks and smoke test.
 PUSH=0 IMAGE_REPOSITORY="$native_repo" IMAGE_TAG="$native_tag" sh scripts/_unified.sh build
-PUSH=0 sh scripts/console.sh build --registry "$console_registry" --tag "$console_tag"
+PUSH=0 CONSOLE_REGISTRY="$console_registry" CONSOLE_TAG="$console_tag" sh scripts/console.sh build
 docker build -f Dockerfile.node-agent -t "$agent" .
 
 # Build failure above stops the script before any image is published.

@@ -16,7 +16,7 @@ services:
       retries: 24
 
   api:
-    image: ${CONSOLE_IMAGE_PREFIX-testdify.njueai.cn:6000/leslie2046/}omniduplex-console-api:${CONSOLE_TAG:-local}
+    image: ${CONSOLE_IMAGE_PREFIX-testdify.njueai.cn:6000/leslie2046/}omniduplex-console-api:${CONSOLE_TAG:-v1}
     restart: unless-stopped
     depends_on:
       db:
@@ -58,7 +58,7 @@ services:
       retries: 12
 
   web:
-    image: ${CONSOLE_IMAGE_PREFIX-testdify.njueai.cn:6000/leslie2046/}omniduplex-console-web:${CONSOLE_TAG:-local}
+    image: ${CONSOLE_IMAGE_PREFIX-testdify.njueai.cn:6000/leslie2046/}omniduplex-console-web:${CONSOLE_TAG:-v1}
     restart: unless-stopped
     depends_on:
       api:

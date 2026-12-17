@@ -77,8 +77,7 @@ elif args[0] == "stop" and os.environ.get("STOP_TEST_FAIL") == "stop":
         duplicate = row("1", RELAY, service="stage-relay")
         result, calls = self.invoke([duplicate, row("2", "inference", "omniduplex-stages", "head"),
             row("3", "monitor", "omniduplex-monitor", "monitor")],
-            [duplicate, row("4", RELAY, "foreign-project"), row("5", RELAY + "-other", "")],
-            flags=("--aura-host", "--tag", "v1"))
+            [duplicate, row("4", RELAY, "foreign-project"), row("5", RELAY + "-other", "")])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([c for c in calls if c[0] == "stop"], [["stop", "1" * 64]])
 

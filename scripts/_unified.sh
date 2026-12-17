@@ -8,7 +8,9 @@ compose() { docker compose --env-file .env.pipeline -p "${OMNI_PROJECT:-omnidupl
 case "${1:-}" in
   build)
     # Daily builds reuse the locally prepared, pinned runtime.
-    IMAGE_REPOSITORY=${IMAGE_REPOSITORY:-testdify.njueai.cn:6000/leslie2046/omniduplex}
+    registry=${BUILD_REGISTRY-testdify.njueai.cn:6000/leslie2046}
+    registry=${registry%/}
+    IMAGE_REPOSITORY=${IMAGE_REPOSITORY:-${registry:+$registry/}omniduplex}
     IMAGE_TAG=${IMAGE_TAG:-0.34.0-native}
     OMNI_BASE_IMAGE=${OMNI_BASE_IMAGE:-omniduplex-base:native}
     OMNI_SOURCE_COMMIT=${OMNI_SOURCE_COMMIT-}

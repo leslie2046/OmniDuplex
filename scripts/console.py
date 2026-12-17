@@ -96,19 +96,39 @@ def initialize():
     print("Created private .env.console with generated local administrator credentials. Configure OD_ORIGIN and OD_OIDC_* before deployment.")
 
 
+def deployment_settings():
+    # Only these simple, single-line settings belong to the launcher.
+    # Compose handles all other entries, including credentials and JSON.
+    keys = {"CONSOLE_TAG", "CONSOLE_REGISTRY", "CONSOLE_OMNI_NETWORK",
+            "CONSOLE_AURA_HOST", "CONSOLE_PROVIDER_RESOLVER_HOST"}
+    settings = {}
+    if not ENV.is_file():
+        return settings
+    for line in ENV.read_text(encoding="utf-8").splitlines():
+        name, sep, value = line.strip().removeprefix("export ").partition("=")
+        name = name.strip()
+        if name not in keys:
+            continue
+        value = re.split(r"\s+#", value, maxsplit=1)[0].strip()
+        if len(value) >= 2 and value[0] in ("'", '"') and value[-1] == value[0]:
+            value = value[1:-1]
+        if not sep or name in settings:
+            raise SystemExit("Missing assignment or duplicate setting: " + name)
+        settings[name] = value
+    return settings
+
+
+def enabled(settings, name):
+    value = settings.get(name, "false").lower()
+    if value not in ("true", "false", "1", "0"):
+        raise SystemExit("Expected true/false or 1/0 for " + name)
+    return value in ("true", "1")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["init", "build", "push", "pull", "check", "deploy", "status", "logs", "stop", "reset-admin", "backup", "backup-list", "backup-check", "restore", "backup-start", "backup-stop", "backup-status", "backup-now", "backup-logs", "backup-build", "backup-push", "backup-pull"])
-    parser.add_argument("--tag", default="local", help="Image tag for both build and deployment")
-    parser.add_argument(
-        "--registry", default=os.environ.get("CONSOLE_REGISTRY", "testdify.njueai.cn:6000/leslie2046"),
-        help="Registry/namespace prefix for both images (empty for local tags)",
-    )
-    parser.add_argument("--network", help="Existing Docker network containing the Native Cascade Head")
-    parser.add_argument("--aura-host", action="store_true", help="Connect to a same-host AURA Stage deployment")
-    parser.add_argument("--provider-resolver-host", action="store_true", help="Expose the API resolver to a same-host llm-api worker on loopback only")
     parser.add_argument("--admin-subject", help="Initialize the first admin during deployment (OIDC sub)")
-    parser.add_argument("--skip-build", action="store_true", help="Deploy already built local images")
     parser.add_argument("--backup-dir", type=Path, default=ROOT / "backups" / "console")
     parser.add_argument("--file", type=Path, help="Trusted PostgreSQL custom archive for check or restore")
     parser.add_argument("--confirm", action="store_true", help="Explicitly authorize database replacement")
@@ -123,10 +143,8 @@ def main():
     if args.action == "backup-list":
         database_operation(args.action, None, args.backup_dir.absolute())
         return
-    if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}", args.tag):
-        parser.error("Invalid Docker image tag")
-    if (args.action != "deploy" and args.admin_subject is not None) or (args.action not in ("deploy", "backup-start") and args.skip_build):
-        parser.error("--admin-subject requires deploy; --skip-build requires deploy or backup-start")
+    if args.action != "deploy" and args.admin_subject is not None:
+        parser.error("--admin-subject requires deploy")
     if args.admin_subject is not None and not (args.admin_subject.isascii() and 0 < len(args.admin_subject) <= 255):
         parser.error("Expected the exact OIDC subject (1-255 ASCII characters)")
     if args.action == "init":
@@ -136,55 +154,57 @@ def main():
     # Keep unrelated host database and OIDC settings out of Compose interpolation.
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("OD_", "CONSOLE_", "COMPOSE_")) and k != "POSTGRES_PASSWORD"}
-    env["CONSOLE_TAG"] = args.tag
-    prefix = args.registry.rstrip("/")
+
+    def run(*command, **kwargs):
+        return subprocess.run(["docker", *command], cwd=ROOT, env=env, check=True, **kwargs)
+
+    if args.action == "stop":
+        stop_console(run)
+        return
+    if args.action in ("build", "push", "backup-build", "backup-push"):
+        from build_env import build_settings
+        settings = build_settings()
+    else:
+        settings = deployment_settings()
+    tag = settings.get("CONSOLE_TAG", "v1")
+    if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}", tag):
+        parser.error("Invalid CONSOLE_TAG")
+    env["CONSOLE_TAG"] = tag
+    default = settings.get("BUILD_REGISTRY", "testdify.njueai.cn:6000/leslie2046")
+    prefix = settings.get("CONSOLE_REGISTRY", default).rstrip("/")
     if prefix and not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9./:_-]*", prefix):
         parser.error("Invalid registry prefix")
     env["CONSOLE_IMAGE_PREFIX"] = prefix + "/" if prefix else ""
 
     def image(target):
-        return f"{env['CONSOLE_IMAGE_PREFIX']}omniduplex-console-{target}:{args.tag}"
+        return f"{env['CONSOLE_IMAGE_PREFIX']}omniduplex-console-{target}:{tag}"
 
-    def run(*command, **kwargs):
-        return subprocess.run(["docker", *command], cwd=ROOT, env=env, check=True, **kwargs)
-
-    def build():
-        for target in ("api", "web"):
-            run("build", "-f", "Dockerfile.console", "--target", target,
-                "-t", image(target), ".")
-
-    # Legacy backup image commands remain API-only aliases. No deployment
-    # env, backup directory or running database is required for image operations.
-    if args.action in ("backup-build", "backup-push", "backup-pull"):
-        action = args.action.removeprefix("backup-")
+    # Backup reuses the API image. Only explicit build actions may invoke Docker build.
+    action = args.action.removeprefix("backup-")
+    if action in ("build", "push", "pull"):
+        targets = ("api",) if args.action.startswith("backup-") else ("api", "web")
         if action == "build":
-            run("build", "-f", "Dockerfile.console", "--target", "api",
-                "-t", image("api"), ".")
-        else:
-            run(action, image("api"))
-        return
-    if args.action == "build":
-        build()
-        if os.environ.get("PUSH") == "1":
-            for target in ("api", "web"):
-                run("push", image(target))
-        return
-    if args.action in ("push", "pull"):
-        for target in ("api", "web"):
-            run(args.action, image(target))
-        return
-    if args.action == "stop":
-        stop_console(run)
+            for target in targets:
+                run("build", "-f", "Dockerfile.console", "--target", target,
+                    "-t", image(target), ".")
+            if args.action == "backup-build" or settings.get("PUSH") != "1":
+                return
+            action = "push"
+        for target in targets:
+            run(action, image(target))
         return
     if not ENV.is_file():
         parser.error("Missing .env.console. Run init first.")
     base = ["compose", "-p", "omniduplex-console", "--env-file", ENV.name, "-f", "docker-compose.console.yml"]
-    if args.network:
-        env["CONSOLE_OMNI_NETWORK"] = args.network
+    network = settings.get("CONSOLE_OMNI_NETWORK")
+    if network:
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", network):
+            parser.error("Invalid CONSOLE_OMNI_NETWORK")
+        env["CONSOLE_OMNI_NETWORK"] = network
         base.extend(["-f", "deploy/console/omni-network.yml"])
-    if args.aura_host:
+    if enabled(settings, "CONSOLE_AURA_HOST"):
         base.extend(["-f", "deploy/console/aura-host.yml"])
-    if args.provider_resolver_host:
+    if enabled(settings, "CONSOLE_PROVIDER_RESOLVER_HOST"):
         base.extend(["-f", "deploy/console/provider-resolver-host.yml"])
 
     def compose(*command, **kwargs):
@@ -201,7 +221,7 @@ def main():
         env["CONSOLE_BACKUP_DIR"] = str(private_directory(args.backup_dir.absolute()))
         base.extend(["-f", "deploy/console/backup.yml"])
         if args.action == "backup-start":
-            compose("up", "-d", "--no-build" if args.skip_build else "--build", "--no-deps", "backup")
+            compose("up", "-d", "--no-build", "--no-deps", "backup")
         elif args.action == "backup-stop":
             compose("stop", "backup")
         elif args.action == "backup-status":
@@ -216,26 +236,24 @@ def main():
     elif args.action == "logs":
         compose("logs", "--tail", "100", "-f")
     elif args.action == "reset-admin":
-        compose("up", "-d", "--wait", "--wait-timeout", "150", "db")
+        compose("up", "-d", "--no-build", "--wait", "--wait-timeout", "150", "db")
         compose("run", "--rm", "--no-deps", "-T", "api", "python", "-m", "app.local_admin", "--rotate")
     else:
         compose("config", "--quiet")
         if args.action == "check":
             print("Compose configuration valid.")
             return
-        if args.network:
-            run("network", "inspect", "--format", "{{.Name}}", args.network)
-        if not args.skip_build:
-            build()
+        if network:
+            run("network", "inspect", "--format", "{{.Name}}", network)
         for target in ("api", "web"):
             run("image", "inspect", "--format", "{{.Id}}", image(target))
-        compose("up", "-d", "--wait", "--wait-timeout", "150", "db")
+        compose("up", "-d", "--no-build", "--wait", "--wait-timeout", "150", "db")
         job = ("run", "--rm", "--no-deps", "-T", "api", "python", "-m")
         compose(*job, "alembic", "upgrade", "head")
         compose(*job, "app.local_admin")
         if args.admin_subject:
             compose(*job, "app.access", "--subject=" + args.admin_subject)
-        compose("up", "-d", "--wait", "--wait-timeout", "150")
+        compose("up", "-d", "--no-build", "--wait", "--wait-timeout", "150")
         compose("exec", "-T", "api", "python", "-c", PROBE)
         compose("ps")
 
