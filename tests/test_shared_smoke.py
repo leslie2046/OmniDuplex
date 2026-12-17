@@ -42,7 +42,7 @@ class SmokeTests(unittest.TestCase):
     def test_three_turns(self):
         audio = base64.b64encode(b"\x01\x00"*1600).decode()
         keys = ["od_sk_testlocal", "od_sk_testapi"]
-        replies = [dict(hz=16000, audio=audio, rows=metrics(api))
+        replies = [dict(status="completed", hz=16000, audio=audio, rows=metrics(api))
                    for api in (False, False, True, False)]
         with tempfile.TemporaryDirectory() as directory, patch.object(
                 smoke.tempfile, "mkdtemp", return_value=directory), patch.object(
