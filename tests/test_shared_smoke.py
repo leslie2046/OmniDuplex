@@ -238,3 +238,28 @@ class SmokeTests(unittest.TestCase):
                                       {"type": "response.audio.delta", "response_id": "old"}])
         self.assertEqual(asyncio.run(smoke.observe_tail(recv))["response_id"], "old")
         self.assertIsNone(asyncio.run(smoke.observe_tail(asyncio.Queue().get)))
+
+    def test_one_slot_swaps_holder_and_checks_close_code(self):
+        for code in (1013, 1000):
+            client = MagicMock()
+            opened = []
+
+            def connect(url, **kwargs):
+                opened.append(url.split("-")[-1])
+                cm = MagicMock()
+                ws = cm.__aenter__.return_value
+                ws.send = AsyncMock()
+                ws.close_code = code
+                ws.wait_closed = AsyncMock()
+                event = ({"type": "session.updated"} if len(opened) % 2 else
+                         {"type": "error", "error": {"code": "capacity_exhausted"}})
+                ws.recv = AsyncMock(return_value=json.dumps(event))
+                return cm
+
+            client.connect.side_effect = connect
+            with patch.dict(sys.modules, {"websockets.asyncio.client": client}), patch.object(
+                    asyncio, "sleep", AsyncMock()):
+                result = asyncio.run(smoke.dispatch({"single_slot": {"local": "a", "api": "b"}}))
+            self.assertEqual(result["status"] == "passed", code == 1013)
+            if code == 1013:
+                self.assertEqual(opened, ["local", "api", "api", "local"])
