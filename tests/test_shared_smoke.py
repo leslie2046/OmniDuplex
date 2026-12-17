@@ -57,7 +57,13 @@ class SmokeTests(unittest.TestCase):
             self.assertEqual(len({c[2] for c in calls}), 1)
             report = (Path(directory) / "report.json").read_text()
             self.assertNotIn("od_sk_", report)
-            self.assertEqual(len(list(Path(directory).glob("*.wav"))), 3)
+            wavs = {p.name for p in Path(directory).glob("*.wav")}
+            self.assertEqual(wavs, {"question.wav", "local_1.wav", "api_1.wav", "local_2.wav"})
+            with (Path(directory) / "question.wav").open("rb") as stream:
+                self.assertEqual(stream.read(4), b"RIFF")
+            evidence = json.loads((Path(directory) / "report.json").read_text())
+            self.assertEqual(evidence["input"]["sample_rate_hz"], 16000)
+            self.assertEqual(evidence["input"]["channels"], 1)
 
     def test_voice_protocol(self):
         client = MagicMock()
