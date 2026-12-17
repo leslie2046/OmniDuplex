@@ -390,6 +390,10 @@ sh scripts/pipeline.sh cascade_shared api-status llm-api
 3. 排空后逐个执行 `sh scripts/pipeline.sh cascade_shared restart asr`，将 asr 依次替换为 judge、talker、code2wav、llm 和 llm-api。每次重新 verify 并复测两种应用。只允许目标容器改变。llm-api 故障时验证本地仍可响应，API 失败不得触发本地生成。
 4. Stage 2 共用本地注册槽位，本地 LLM 脱离期间两条路径都可能不可用。Head 仍持有 Master 和通信资源。禁止独立重启 Head。若 Head 代次改变、恢复超时或对话异常，保持排空，执行 `sh scripts/pipeline.sh cascade_shared stop`，恢复原配置、镜像和独立 Profile，关闭 OD_SHARED_CASCADE 并重建 Console，验证后恢复流量。
 
+### 同机 Agent 连接
+
+先用 `sh scripts/pipeline.sh agent start` 启动 Agent。在 .env.console 中设置 `CONSOLE_OMNI_NETWORK=omniduplex-node-agent_default`，监控和控制地址均使用 `http://agent:8187/projects/omniduplex-stages/v1/` 前缀，分别接 `monitor/snapshot` 和 `control`。运行 `sh scripts/console.sh start` 时，Compose 将 API 接入已有网络。无需手动创建网桥或给 API 添加 agent 别名。启动检查会在 API 容器内分别请求监控快照和控制健康接口，预期均为 HTTP 200。连接失败会提示检查网络，401 时核对对应令牌。诊断告警不阻止 Console 启动。
+
 ### 单命令交叉语音验收
 
 在同机部署的项目根目录运行。使用默认 Console 容器名和 Compose 单副本，宿主机需要 Python 3、Docker 和 nvidia-smi。准备两个无工具的测试应用，分别使用本地级联与托管 API 级联，允许手动提交语音和音频输出。测试期间暂停其他请求。托管应用会向所选供应商提交识别后的问题，可能计费，请使用非敏感测试语料。

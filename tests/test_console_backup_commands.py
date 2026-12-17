@@ -87,6 +87,36 @@ with open(os.environ["BACKUP_TEST_LOG"], "a") as log:
             self.assertNotIn("deploy/console/aura-host.yml", c)
         self.assertTrue(any(c[-3:] == ["alembic", "upgrade", "head"] for c in calls))
 
+    def test_agent_probe_uses_container_credentials_and_project_paths(self):
+        (self.root / ".env.console").write_text(self.settings)
+        code = next(c[-1] for c in self.invoke("start") if "exec" in c and "OD_STAGE_CONTROLS" in c[-1])
+        url = "http://agent:8187/projects/omniduplex-stages/v1/"
+        env = dict(self.env)
+        for key, path in [("OD_INFERENCE_MONITORS", "monitor/snapshot"), ("OD_STAGE_CONTROLS", "control")]:
+            env[key] = json.dumps({"gpu": {"endpoint": url + path, "token": "private-value"}})
+        (self.root / "httpx.py").write_text("""
+from contextlib import nullcontext as ClientContext
+class HTTPError(Exception): pass
+def Client(**kwargs):
+    assert not kwargs['trust_env'] and not kwargs['follow_redirects']
+    return ClientContext(Mock())
+class Mock:
+    def stream(self, method, url, headers):
+        assert headers['Authorization'] == 'Bearer private-value'
+        print(method, url)
+        if url.endswith('/snapshot'):
+            raise HTTPError('private-value')
+        self.status_code = 401
+        return ClientContext(self)
+""")
+        result = subprocess.run(["python3", "-c", code], cwd=self.root, env=env,
+                                check=True, capture_output=True, text=True)
+        self.assertIn("GET " + url + "monitor/snapshot", result.stdout)
+        self.assertIn("GET " + url + "control/health", result.stdout)
+        self.assertIn("CONSOLE_OMNI_NETWORK", result.stdout)
+        self.assertIn("HTTP 401", result.stdout)
+        self.assertNotIn("private-value", result.stdout + result.stderr + code)
+
     def test_reject_duplicate_or_invalid_values_before_docker(self):
         for setting in ("CONSOLE_TAG=other", "CONSOLE_OMNI_NETWORK=bad name",
                         "CONSOLE_PROVIDER_RESOLVER_HOST=maybe", "CONSOLE_AURA_HOST=maybe"):

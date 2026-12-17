@@ -30,6 +30,28 @@ for attempt in range(8):
 else:
     raise SystemExit('Unexpected anonymous /api/me response. Check API and database logs.')
 print('Console proxy, API and database ready.')
+
+"""
+
+AGENT_PROBE = """
+import json
+import os
+import httpx
+from urllib.parse import urlsplit
+
+with httpx.Client(timeout=3, trust_env=False, follow_redirects=False) as client:
+    for key, suffix in [('OD_INFERENCE_MONITORS', ''), ('OD_STAGE_CONTROLS', '/health')]:
+        for name, cfg in json.loads(os.getenv(key) or '{}').items():
+            url = cfg['endpoint'].rstrip('/') + suffix
+            if urlsplit(url).hostname not in ('agent', 'omniduplex-node-agent', 'omniduplex-node-agent-agent-1'):
+                continue
+            try:
+                with client.stream('GET', url, headers={'Authorization': 'Bearer ' + cfg['token']}) as response:
+                    status = response.status_code
+                print(key, name, 'HTTP', status, '' if status == 200 else 'WARNING: check endpoint and token')
+            except httpx.HTTPError as exc:
+                print('WARNING:', key, name, type(exc).__name__,
+                      'check agent:8187 and CONSOLE_OMNI_NETWORK=omniduplex-node-agent_default')
 """
 
 
@@ -255,6 +277,10 @@ def main():
             compose(*job, "app.access", "--subject=" + args.admin_subject)
         compose("up", "-d", "--no-build", "--wait", "--wait-timeout", "150")
         compose("exec", "-T", "api", "python", "-c", PROBE)
+        try:
+            compose("exec", "-T", "api", "python", "-c", AGENT_PROBE, timeout=12)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            print("WARNING: Node Agent diagnostics incomplete.", file=sys.stderr)
         compose("ps")
 
 
