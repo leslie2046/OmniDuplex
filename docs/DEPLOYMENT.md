@@ -25,83 +25,68 @@ python3 scripts/console.py init
 在身份提供方登记回调 `http://127.0.0.1:18082/auth/callback`，生产环境使用实际 `OD_ORIGIN` 加 `/auth/callback`。取得首位管理员在该客户端下的 **OIDC sub**，不要用邮箱或显示名称代替。替换下面的示例值后执行。
 
 ```bash
-python3 scripts/console.py check
-python3 scripts/console.py deploy --admin-subject "YOUR_OIDC_SUB"
+sh scripts/console.sh pull
+sh scripts/console.sh check
+sh scripts/console.sh start --admin-subject "YOUR_OIDC_SUB"
 ```
 
-`check` 只校验 Compose 配置和必填项。默认 `deploy` 先构建两个镜像，等待数据库就绪，执行 Alembic 迁移，再按需初始化首位管理员、启动服务并通过 Nginx 请求匿名 `/api/me`。该请求应返回 401，表示网关已连接数据库并拒绝匿名访问。迁移失败时脚本会停止。已有活跃管理员时初始化命令不会替换管理员。
+`check` 只校验 Compose 配置和必填项。`deploy` 先检查本地 API 和 Web 镜像，等待数据库就绪，执行 Alembic 迁移，再按需初始化首位管理员、启动服务并通过 Nginx 请求匿名 `/api/me`。该请求应返回 401，表示网关已连接数据库并拒绝匿名访问。迁移失败时脚本会停止。已有活跃管理员时初始化命令不会替换管理员。
 
-打开 [本机控制台](http://127.0.0.1:18082) 验证登录。未配置首位管理员时，新用户默认等待审批，可补跑 `deploy --skip-build --admin-subject "YOUR_OIDC_SUB"`。登录、回调及真实推理需单独验收。
+打开 [本机控制台](http://127.0.0.1:18082) 验证登录。未配置首位管理员时，新用户默认等待审批，可补跑 `deploy --admin-subject "YOUR_OIDC_SUB"`。登录、回调及真实推理需单独验收。
 
 ### 一键构建全部项目镜像（待验证）
 
-在仓库根目录执行：
+在构建机复制 `.env.build.example` 至 `.env.build`（已有文件保留）。填写仓库和标签，PUSH=1 表示全部构建成功后推送，PUSH=0 仅构建。执行 `sh scripts/build-all.sh`。
 
-```sh
-# 仅构建全部 4 个项目镜像
-sh scripts/build-all.sh
-
-# 全部构建与本地检查成功后，再依次推送至私有镜像仓库
-PUSH=1 sh scripts/build-all.sh
-```
-
-包括 Native Runtime（所有流水线和 Stage 共用）、Console API（与 Backup Worker 共用）、Console Web、Node Agent（Monitor + Stage Control）。Native 默认标签仍为 `0.34.0-native`，其余默认 `local`。默认仓库为 `testdify.njueai.cn:6000/leslie2046`，可用 `BUILD_REGISTRY` 覆盖（空字符串表示不加仓库前缀）。Console API/Web 共用 `CONSOLE_TAG`，Node Agent 使用 `NODE_AGENT_TAG`；沿用已有 Native 构建参数、`IMAGE_REPOSITORY`、`IMAGE_TAG`、`CONSOLE_REGISTRY` 等覆盖项。标签和仓库应与目标部署配置一致；脚本不读取或改写部署环境文件。
-
-```sh
-PUSH=1 CONSOLE_TAG=v1 sh scripts/build-all.sh
-```
+包括 Native Runtime（所有流水线和 Stage 共用）、Console API（与 Backup Worker 共用）、Console Web、Node Agent（Monitor + Stage Control）。Native 默认标签仍为 `0.34.0-native`，其余默认 `v1`。默认仓库为 `testdify.njueai.cn:6000/leslie2046`，可用 `BUILD_REGISTRY` 覆盖（空字符串表示不加仓库前缀）。Console API/Web 共用 `CONSOLE_TAG`，Node Agent 使用 `NODE_AGENT_TAG`；沿用已有 Native 构建参数、`IMAGE_REPOSITORY`、`IMAGE_TAG`、`CONSOLE_REGISTRY` 等覆盖项。标签和仓库应与目标部署配置一致；脚本不读取或改写部署环境文件。
 
 构建机需 Docker、Python 3、已有 `omniduplex-base:native`（或显式设置上游基础镜像和源码参数），推送时须有目标仓库权限。构建阶段任一步失败即停止，不开始推送；推送不是跨镜像原子事务，中途失败时可能已有部分镜像上传。不会启动部署服务、迁移数据库、重新创建运行容器或重启模型。PostgreSQL、Nginx 等第三方基础镜像由 Docker 按需获取，不作为项目自建镜像重复构建或推送。新增无 Docker daemon 的编排回归测试，实际完整镜像构建及推送待验证。
 
-### 单独构建镜像与版本部署
+### 镜像与部署配置
 
-构建不需要 OIDC 密钥或数据库。以下命令使用本地镜像名，两个镜像分别为 `omniduplex-console-api:v1` 和 `omniduplex-console-web:v1`。不传 `--tag` 时使用 `local`。
+构建机的 `.env.build` 供 build-all、单独 build 和 push 使用，Shell 显式覆盖优先。Console 继承 BUILD_REGISTRY，也可单独设置 CONSOLE_REGISTRY。构建机无需部署凭据。
 
-```bash
-CONSOLE_REGISTRY= python3 scripts/console.py build --tag v1
-CONSOLE_REGISTRY= python3 scripts/console.py deploy --tag v1 --skip-build
+部署机使用以下两份配置。迁移时只更新已有变量或补入缺失项，保留其余配置和密钥。旧版使用 local 的机器请显式保留原标签。下例适用于 Console、Node Agent 和托管 API Worker 同机部署，Agent 先启动以创建网络。
+
+```dotenv
+# .env.console
+CONSOLE_REGISTRY=testdify.njueai.cn:6000/leslie2046
+CONSOLE_TAG=v1
+CONSOLE_OMNI_NETWORK=omniduplex-node-agent_default
+CONSOLE_PROVIDER_RESOLVER_HOST=true
+CONSOLE_AURA_HOST=false
+
+# .env.pipeline
+OMNI_IMAGE=testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native
+NODE_AGENT_IMAGE=testdify.njueai.cn:6000/leslie2046/omniduplex-node-agent:v1
 ```
 
-跨主机时用 `docker save -o console-v1.tar omniduplex-console-api:v1 omniduplex-console-web:v1` 导出，目标主机用 `docker load -i console-v1.tar` 导入。目标端还需本仓库的脚本、Compose 配置、独立初始化的环境文件和 `postgres:17-alpine` 镜像。离线部署时也要预先导入数据库镜像。
+Console 部署读取文件中这五项的单行字面值，忽略同名 Shell 变量。仅 API 加入指定的外部网络。无需额外网络时留空。两个开关默认关闭，允许 true/false 或 1/0。解析服务打开后仅绑定宿主机回环地址。若用无前缀本地镜像，在构建和部署文件都设置 CONSOLE_REGISTRY=，用 docker save/load 分发。
 
-### 私有镜像仓库与 Shell 快捷入口（待验证）
+```sh
+# 构建机单独构建 Console，.env.build 中 PUSH=1 时同时推送
+sh scripts/console.sh build
 
-Linux 下也可使用 `sh scripts/console.sh`，其中 `start` 等价于 `deploy`，`ps` 等价于 `status`。原 Python 入口保持兼容。
-
-```bash
-# 构建机：如需认证，先运行 docker login testdify.njueai.cn:6000
-PUSH=1 sh scripts/console.sh build --tag v1
-
-# 部署机：先 init 并填写 OIDC 配置
-sh scripts/console.sh pull --tag v1
-sh scripts/console.sh start --tag v1 --skip-build
-sh scripts/console.sh ps --tag v1
-sh scripts/console.sh logs --tag v1
-sh scripts/console.sh stop --tag v1
+# 部署机首次安装或更新镜像
+sh scripts/console.sh pull
+sh scripts/console.sh start
+sh scripts/console.sh ps
+sh scripts/console.sh logs
+sh scripts/console.sh stop
 ```
 
-默认仓库为 [testdify.njueai.cn:6000](https://testdify.njueai.cn:6000)，镜像位于 `leslie2046` 命名空间。可通过 `--registry` 或 `CONSOLE_REGISTRY` 覆盖仓库前缀，设置为空时使用本地镜像名。首次部署按需追加 `--admin-subject`，接入推理网络时追加 `--network`。后续维护保留相同仓库、标签和网络参数。私有 HTTP 仓库需要在 Docker daemon 中事先配置可信的 insecure registry；脚本不会修改 Docker 配置。数据库镜像仍使用 PostgreSQL 官方镜像，数据卷不会随控制台停止而删除。
-
-### 接入已运行的 Native Cascade
-
-若使用 [统一推理部署](../docker-compose.unified.yml) 的本地级联配置 `cascade_judge_9b`，在 `.env.console` 中启用 `OD_CASCADE_UPSTREAM=ws://omni:8090/v1/realtime`。用 `docker network ls` 查看推理项目的网络名，将下面的 `omniduplex_default` 替换为实际名称。
-
-```bash
-python3 scripts/console.py deploy --network omniduplex_default
-```
-
-只有 API 会额外加入该网络。以后每次部署都要保留 `--network`。容器内的 `127.0.0.1` 指向容器自身，不能用它连接宿主机的 Head。其他部署方式请使用 API 容器可访问的内网地址，跨不可信网络使用 `wss://`。上游路径固定为 `/v1/realtime`，不带查询参数。验证时创建本地级联应用，在 Playground 完成一轮对话并检查应用日志。
+Console、备份与推理服务启动均不构建镜像。Console API、Web 和备份使用同一仓库与标签，备份复用 API 镜像。更新同名标签先 pull，修改配置后直接 start。备份服务独立执行 backup-start。首次指定管理员仍可传 `--admin-subject`。
 
 ### 接入同机 AURA 2
 
-如果 AURA 2 已通过 `sh scripts/pipeline.sh aura start` 运行，部署新版控制台时加上 `--aura-host`。脚本会迁移数据库并启用私有 Unix 套接字转发，访问仍监听宿主机回环地址的 AURA Head。若 AURA Head 的 `OMNI_PORT` 与默认的 8090 不同，在 `.env.console` 设置相同的 `OD_AURA_STAGE_PORT`。
+如果 AURA 2 已通过 `sh scripts/pipeline.sh aura start` 运行，在 .env.console 设置 CONSOLE_AURA_HOST=true。脚本会迁移数据库并启用私有 Unix 套接字转发，访问仍监听宿主机回环地址的 AURA Head。若 AURA Head 的 `OMNI_PORT` 与默认的 8090 不同，在 `.env.console` 设置相同的 `OD_AURA_STAGE_PORT`。
 
 ```sh
-sh scripts/console.sh pull --tag "$CONSOLE_RELEASE_TAG"
-sh scripts/console.sh start --tag "$CONSOLE_RELEASE_TAG" --skip-build --aura-host
+sh scripts/console.sh pull
+sh scripts/console.sh start
 ```
 
-将 `CONSOLE_RELEASE_TAG` 设为新版控制台镜像标签。日常启停保留 `--aura-host`。AURA 运行在其他服务器时，在 `.env.console` 设置 `OD_AURA_UPSTREAM=ws://aura.internal:8090/v1/realtime`，使用控制台 API 可达的内部地址。打开「我的应用」并创建「AURA 2」应用，再从「快速接入」进入 Playground，选择「开始通话」或「文本对话」。文本需要 AURA runtime 支持独立文本轮次。
+AURA 运行在其他服务器时，关闭 CONSOLE_AURA_HOST，在 `.env.console` 设置 `OD_AURA_UPSTREAM=ws://aura.internal:8090/v1/realtime`，使用控制台 API 可达的内部地址。打开「我的应用」并创建「AURA 2」应用，再从「快速接入」进入 Playground，选择「开始通话」或「文本对话」。文本需要 AURA runtime 支持独立文本轮次。
 
 ### 生产入口与日常维护
 
@@ -111,10 +96,10 @@ sh scripts/console.sh start --tag "$CONSOLE_RELEASE_TAG" --skip-build --aura-hos
 python3 scripts/console.py status
 python3 scripts/console.py logs
 python3 scripts/console.py stop
-python3 scripts/console.py deploy --skip-build
+python3 scripts/console.py deploy
 ```
 
-`stop` 根据实际运行容器的 `com.docker.compose.project=omniduplex-console` 标签停止 Console 服务，包括可选 AURA 代理，不需要重复传入启动参数或读取 `.env.console`。兼容精确名称 `omniduplex-console-stage-relay` 的无项目标签旧代理，不操作其他 Compose 项目。定时备份 Worker 和一次性维护任务仍独立管理，完整维护前先执行 `backup-stop` 并确认没有正在执行的维护任务。`stop` 保留容器和数据库卷。升级前备份 PostgreSQL 和环境文件，使用新标签部署。只有数据库结构向后兼容时才能直接用旧标签加 `--skip-build` 回退应用。不要删除数据库卷或用重新生成的密码覆盖旧配置。更多配置见[后端手册](../console/backend/README.md)。
+`stop` 根据实际运行容器的 `com.docker.compose.project=omniduplex-console` 标签停止 Console 服务，包括可选 AURA 代理，不需要重复传入启动参数或读取 `.env.console`。兼容精确名称 `omniduplex-console-stage-relay` 的无项目标签旧代理，不操作其他 Compose 项目。定时备份 Worker 和一次性维护任务仍独立管理，完整维护前先执行 `backup-stop` 并确认没有正在执行的维护任务。`stop` 保留容器和数据库卷。升级前备份 PostgreSQL 和环境文件，使用新标签部署。只有数据库结构向后兼容时才能直接在 .env.console 恢复旧标签并重新 start 回退应用。不要删除数据库卷或用重新生成的密码覆盖旧配置。更多配置见[后端手册](../console/backend/README.md)。
 
 ## 推理运维与高可用（待验证）
 
@@ -205,42 +190,20 @@ test -f .env.pipeline || cp .env.pipeline.example .env.pipeline
 
 ### 2. 构建镜像
 
-从官方基础镜像完整构建，脚本固定 vLLM-Omni 上游版本：
+在构建机的 `.env.build` 设置 BUILD_REGISTRY、IMAGE_TAG 和 PUSH。单独构建 Native 和全量构建共用这些设置。IMAGE_REPOSITORY 可指定完整 Native 仓库名，优先于 BUILD_REGISTRY。首次从官方镜像构建时，在同一文件设置以下两项。
+
+```dotenv
+OMNI_BASE_IMAGE=vllm/vllm-omni:v0.34.0
+OMNI_SOURCE_COMMIT=01f5a2e29a4b5ee3717a152122e33ae645950a97
+```
+
+若已准备相同上游版本的本地基础镜像，改用 OMNI_BASE_IMAGE=omniduplex-base:native 并清空 OMNI_SOURCE_COMMIT。需要推送时先登录对应仓库并设置 PUSH=1，然后执行以下命令。
 
 ```sh
-IMAGE_REPOSITORY=omniduplex \
-IMAGE_TAG=0.34.0-native \
-PUSH=0 \
 sh scripts/pipeline.sh build
 ```
 
-构建时执行原生接口导入检查，不代表 GPU 集成测试通过。
-
-推送至私有仓库（按实际仓库地址调整）：
-
-```sh
-IMAGE_REPOSITORY=testdify.njueai.cn:6000/leslie2046/omniduplex \
-IMAGE_TAG=0.34.0-native \
-PUSH=1 \
-sh scripts/pipeline.sh build
-```
-
-私有仓库使用 HTTPS。如需认证，先运行 `docker login testdify.njueai.cn:6000`。
-
-**快速构建：** 若已有兼容的 0.34.0-native 镜像，且其包含固定上游版本，可复用已安装的 vLLM-Omni：
-
-```sh
-docker tag testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native omniduplex-base:native
-
-OMNI_BASE_IMAGE=omniduplex-base:native \
-OMNI_SOURCE_COMMIT="" \
-IMAGE_REPOSITORY=testdify.njueai.cn:6000/leslie2046/omniduplex \
-IMAGE_TAG=0.34.0-native \
-PUSH=1 \
-sh scripts/pipeline.sh build
-```
-
-基础镜像须在本地存在，否则先拉取；不确定版本时完整构建。
+构建时执行原生接口导入检查，GPU 集成测试需在推理机单独执行。
 
 ### 3. 配置部署
 
@@ -343,7 +306,7 @@ WebUI 工具设置已拆分为 Function Calling 与 MCP 独立开关（Function 
 
 迁移 0012 增加用户 auth_source 和每 issuer 单个 local_admins 凭据。新部署的 `sh scripts/console.sh init` 生成用户名 admin 和 48 字符随机密码，写入权限 0600 的私有 .env.console，不向终端打印密码；已有 .env.console 不会覆盖，部署者可自行追加 OD_ADMIN_USERNAME 与 OD_ADMIN_PASSWORD（16–256 UTF-8 字节）。两者都空时不创建；只配置一个或格式不符时拒绝初始化。部署脚本在 Alembic upgrade head 后执行 app.local_admin，API startup 同样幂等初始化。数据库仅保存随机盐 scrypt 哈希，不保存密码原文。首次创建后修改环境变量不会自动覆盖密码；清空环境变量也不会删除已创建的本地账号。用户名变更须先显式重置。OIDC 仍需原有部署配置，但本地登录不访问 OIDC 服务，独立登录入口仅在已创建账号时显示。与 OIDC subject 完全隔离，不按姓名或邮箱合并；角色仍为 admin，用户管理显示超级管理员，不允许通过控制台禁用或降级。已有 OIDC 管理员不受影响。
 
-修改私有 .env.console 中两项变量后，用 `sh scripts/console.sh reset-admin --tag v1` 显式重置（tag 应与实际镜像一致），随后按原部署参数重新 start --skip-build 更新容器环境。命令只在已有本地账号时生效；撤销全部该账号登录会话，原应用 API Key 仍有效，必要时另行吊销。保留部署文件访问权限，不提交、分享或记录密码。失败尝试由数据库统一限频（每 issuer 每分钟最多 8 次有效格式的尝试），未知用户名也计数；可能暂时影响合法应急登录，生产反代建议额外配置可信 IP 限速。登录成功、初始化、重置写脱敏审计，不记录密码或哈希。保护降级：存在本地账号时禁止直接 downgrade 0012，避免身份被误转换为 OIDC；需明确迁移计划。新增真实数据库及浏览器测试，生产 OIDC 故障演练仍待验证。
+修改私有 .env.console 中两项变量后，用 `sh scripts/console.sh reset-admin` 显式重置，随后重新 start 更新容器环境。命令只在已有本地账号时生效；撤销全部该账号登录会话，原应用 API Key 仍有效，必要时另行吊销。保留部署文件访问权限，不提交、分享或记录密码。失败尝试由数据库统一限频（每 issuer 每分钟最多 8 次有效格式的尝试），未知用户名也计数；可能暂时影响合法应急登录，生产反代建议额外配置可信 IP 限速。登录成功、初始化、重置写脱敏审计，不记录密码或哈希。保护降级：存在本地账号时禁止直接 downgrade 0012，避免身份被误转换为 OIDC；需明确迁移计划。新增真实数据库及浏览器测试，生产 OIDC 故障演练仍待验证。
 
 ## Node Agent
 
@@ -375,7 +338,7 @@ Docker socket 即使以 :ro 挂载也等价宿主机高权限。读写隔离为 
 
 ### 配置迁移（从旧版）
 
-- 构建配置放 .env.build（可选，按 .env.build.example；不含业务凭据）、Console 放 .env.console、推理放 .env.pipeline。Shell overrides 优先。模型参数保留在 deploy/native 的 profile YAML。
+- 构建配置放 .env.build（可选，按 .env.build.example；不含业务凭据）、Console 放 .env.console、推理放 .env.pipeline。构建和推理配置允许 Shell 覆盖。模型参数保留在 deploy/native 的 profile YAML。
 - 在升级前备份原 .env.unified、.env.monitor、.env.stage-control、Console 数据库和原 Compose 文件。先确认没有正在执行的 Stage 操作，使用旧脚本停止旧 Monitor / Stage Control（不要删除旧卷）。推理无需为 Agent 替换而停机。
 - 若 .env.pipeline 尚不存在，将旧 .env.unified 私下复制为 .env.pipeline（权限 0600），按新模板核对；将旧 MONITOR_BIND/PORT/INTERVAL 和镜像版本转为 NODE_AGENT_BIND/PORT/INTERVAL/IMAGE。项目与 profile 填入 node-agent.yaml。不要将旧 token、业务凭据写入 Git。原 Console DB 不变。
 - Agent 创建新的项目粒度 token 和 journal；旧 journal 仍保留在旧 control-state 卷作为历史。更新 Console 对应实例 URL 和 token 前确保旧任务已经结束，旧 token 不自动迁移。确认新快照和控制 health 正常后才恢复运维操作。

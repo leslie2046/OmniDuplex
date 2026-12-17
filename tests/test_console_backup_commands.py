@@ -19,7 +19,7 @@ class ConsoleBackupCommands(unittest.TestCase):
         self.root = Path(temp.name)
         scripts = self.root / "scripts"
         scripts.mkdir()
-        for name in ("console.sh", "console.py", "console_backup.py"):
+        for name in ("console.sh", "console.py", "console_backup.py", "build_env.py"):
             shutil.copyfile(ROOT / "scripts" / name, scripts / name)
         bin_dir = self.root / "bin"
         bin_dir.mkdir()
@@ -31,14 +31,15 @@ with open(os.environ["BACKUP_TEST_LOG"], "a") as log:
                           "tag": os.environ["CONSOLE_TAG"]}) + "\\n")
 """)
         docker.chmod(0o755)
+        self.settings = "CONSOLE_REGISTRY=registry.example/team\nCONSOLE_TAG=v1\n"
+        (self.root / ".env.build").write_text(self.settings)
         self.log = self.root / "docker.log"
         self.env = {**os.environ, "PATH": str(bin_dir) + os.pathsep + os.environ["PATH"],
                     "BACKUP_TEST_LOG": str(self.log)}
 
     def invoke(self, action, *flags):
         self.log.unlink(missing_ok=True)
-        result = subprocess.run(["sh", "scripts/console.sh", action, "--registry",
-                                 "registry.example/team", "--tag", "v1", *flags],
+        result = subprocess.run(["sh", "scripts/console.sh", action, *flags],
                                 cwd=self.root, env=self.env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = [json.loads(line) for line in self.log.read_text().splitlines()]
@@ -49,17 +50,16 @@ with open(os.environ["BACKUP_TEST_LOG"], "a") as log:
         self.assertEqual(self.invoke("backup-build"),
                          [["build", "-f", "Dockerfile.console", "--target", "api", "-t", IMAGE, "."]])
         self.assertEqual(self.invoke("backup-push"), [["push", IMAGE]])
-        self.assertEqual(self.invoke("backup-pull"), [["pull", IMAGE]])
         self.assertFalse((self.root / ".env.console").exists())
         self.assertFalse((self.root / "backups").exists())
 
     def test_backup_lifecycle_only_targets_backup_service(self):
-        (self.root / ".env.console").touch()
+        (self.root / ".env.console").write_text(self.settings)
+        self.assertEqual(self.invoke("backup-pull"), [["pull", IMAGE]])
         base = ["compose", "-p", "omniduplex-console", "--env-file", ".env.console",
                 "-f", "docker-compose.console.yml", "-f", "deploy/console/backup.yml"]
         for action, flags, expected in (
-            ("backup-start", ("--skip-build",), ["up", "-d", "--no-build", "--no-deps", "backup"]),
-            ("backup-start", (), ["up", "-d", "--build", "--no-deps", "backup"]),
+            ("backup-start", (), ["up", "-d", "--no-build", "--no-deps", "backup"]),
             ("backup-stop", (), ["stop", "backup"]),
             ("backup-status", (), ["ps", "-a", "backup"]),
             ("backup-now", (), ["run", "--rm", "--no-deps", "-T", "backup", "once"]),
@@ -67,3 +67,38 @@ with open(os.environ["BACKUP_TEST_LOG"], "a") as log:
         ):
             with self.subTest(action=action, flags=flags):
                 self.assertEqual(self.invoke(action, *flags), [base + expected])
+
+    def test_start_uses_deployment_settings_and_never_builds(self):
+        (self.root / ".env.build").write_text("CONSOLE_TAG=build-only\nPUSH=1\n")
+        (self.root / ".env.console").write_text(
+            self.settings + "CONSOLE_OMNI_NETWORK='omniduplex-node-agent_default'\n"
+            "CONSOLE_PROVIDER_RESOLVER_HOST=true\nCONSOLE_AURA_HOST=false\n")
+        self.env.update(CONSOLE_TAG="ambient", CONSOLE_REGISTRY="wrong", CONSOLE_AURA_HOST="1")
+        self.assertEqual(self.invoke("pull"), [["pull", IMAGE], ["pull", IMAGE.replace("-api:", "-web:")]])
+        calls = self.invoke("start")
+        self.assertFalse(any(c[0] in ("build", "push") or "--build" in c for c in calls))
+        self.assertTrue(any(c[0] == "network" and c[-1] == "omniduplex-node-agent_default" for c in calls))
+        ups = [c for c in calls if "up" in c]
+        self.assertEqual(len(ups), 2)
+        for c in ups:
+            self.assertIn("--no-build", c)
+            self.assertIn("deploy/console/omni-network.yml", c)
+            self.assertIn("deploy/console/provider-resolver-host.yml", c)
+            self.assertNotIn("deploy/console/aura-host.yml", c)
+        self.assertTrue(any(c[-3:] == ["alembic", "upgrade", "head"] for c in calls))
+
+    def test_reject_duplicate_or_invalid_values_before_docker(self):
+        for setting in ("CONSOLE_TAG=other", "CONSOLE_OMNI_NETWORK=bad name",
+                        "CONSOLE_PROVIDER_RESOLVER_HOST=maybe", "CONSOLE_AURA_HOST=maybe"):
+            (self.root / ".env.console").write_text(self.settings + setting + "\n")
+            result = subprocess.run(["sh", "scripts/console.sh", "start"], cwd=self.root,
+                                    env=self.env, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(self.log.exists())
+
+    def test_build_and_push_ignore_deployment_file(self):
+        (self.root / ".env.console").write_text("CONSOLE_TAG=deploy-only\n")
+        for key in ("CONSOLE_TAG", "CONSOLE_REGISTRY", "PUSH"):
+            self.env.pop(key, None)
+        self.assertEqual([c[0] for c in self.invoke("build")], ["build", "build"])
+        self.assertEqual([c[0] for c in self.invoke("push")], ["push", "push"])

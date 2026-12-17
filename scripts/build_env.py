@@ -9,8 +9,8 @@ KEYS = {"PUSH", "BUILD_REGISTRY", "IMAGE_REPOSITORY", "IMAGE_TAG",
         "CONSOLE_REGISTRY", "CONSOLE_TAG", "NODE_AGENT_TAG"}
 
 
-def main():
-    path = Path(".env.build")
+def build_settings():
+    path = Path(__file__).resolve().parents[1] / ".env.build"
     env = dict(os.environ)
     if path.exists():
         values = {}
@@ -24,6 +24,11 @@ def main():
             values[key] = value
         for key, value in values.items():
             env.setdefault(key, value)
+    return env
+
+
+def main():
+    env = build_settings()
     env["_OD_BUILD_ENV_LOADED"] = "1"
     os.execvpe("sh", ["sh", *sys.argv[1:]], env)
 

@@ -42,7 +42,7 @@ jobs:
           docker image inspect console-api-ci --format '{{.Config.User}}' | grep -Fx '10001:10001'
           export POSTGRES_PASSWORD=ci-only OD_ORIGIN=http://localhost OD_OIDC_ISSUER=https://oidc.example OD_OIDC_CLIENT_ID=ci OD_OIDC_CLIENT_SECRET=ci-only
           export CONSOLE_BACKUP_UID="$(id -u)" CONSOLE_BACKUP_GID="$(id -g)" CONSOLE_BACKUP_DIR=/tmp/od-backup-ci
-          docker compose -f docker-compose.console.yml -f deploy/console/backup.yml config --format json | python -c 'import json,sys; s=json.load(sys.stdin)["services"]; assert s["api"]["image"]==s["backup"]["image"]; assert s["backup"]["build"]["target"]=="api"; assert s["backup"]["entrypoint"]==["python","/srv/backup/console_backup_worker.py"]; assert s["backup"]["command"]==["loop"]'
+          docker compose -f docker-compose.console.yml -f deploy/console/backup.yml config --format json | python -c 'import json,sys; s=json.load(sys.stdin)["services"]; assert s["api"]["image"]==s["backup"]["image"]; assert all("build" not in service for service in s.values()); assert s["backup"]["entrypoint"]==["python","/srv/backup/console_backup_worker.py"]; assert s["backup"]["command"]==["loop"]'
           docker network create od-backup-ci
           docker run -d --name od-backup-ci-db --network od-backup-ci --network-alias db -e POSTGRES_USER=console -e POSTGRES_DB=omniduplex -e POSTGRES_PASSWORD=ci-only postgres:17-alpine
           for i in $(seq 1 30); do

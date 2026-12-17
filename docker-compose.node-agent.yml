@@ -1,10 +1,7 @@
 name: omniduplex-node-agent
 services:
   agent:
-    image: ${NODE_AGENT_IMAGE:-testdify.njueai.cn:6000/leslie2046/omniduplex-node-agent:local}
-    build:
-      context: .
-      dockerfile: Dockerfile.node-agent
+    image: ${NODE_AGENT_IMAGE:-testdify.njueai.cn:6000/leslie2046/omniduplex-node-agent:v1}
     restart: unless-stopped
     init: true
     pid: host

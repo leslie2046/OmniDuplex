@@ -1,10 +1,6 @@
 services:
   backup:
-    image: ${CONSOLE_IMAGE_PREFIX-testdify.njueai.cn:6000/leslie2046/}omniduplex-console-api:${CONSOLE_TAG:-local}
-    build:
-      context: .
-      dockerfile: Dockerfile.console
-      target: api
+    image: ${CONSOLE_IMAGE_PREFIX-testdify.njueai.cn:6000/leslie2046/}omniduplex-console-api:${CONSOLE_TAG:-v1}
     entrypoint: ["python", "/srv/backup/console_backup_worker.py"]
     command: ["loop"]
     restart: unless-stopped
