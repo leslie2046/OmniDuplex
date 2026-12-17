@@ -315,7 +315,8 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         # The native plan_append argument is the selected entry-stage params;
         # the complete per-stage snapshot is provided in session_config.
         try:
-            budget = llm_prompt_budget(session_config, self.llm, self.llm_context_limit)
+            budget = llm_prompt_budget(session_config, self.llm, self.llm_context_limit,
+                                       remote=use_api(runtime_config))
         except ValueError as exc:
             raise DuplexRuntimeConfigError(str(exc)) from exc
         info = {"instructions": runtime_config["instructions"], "cascade_history": history,
