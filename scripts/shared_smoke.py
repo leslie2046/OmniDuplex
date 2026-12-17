@@ -10,6 +10,7 @@ import secrets
 import subprocess
 import sys
 import tempfile
+import time
 import wave
 
 STAGES = ("ASR", "Judge", "LLM", "Talker", "Code2Wav")
@@ -30,14 +31,26 @@ def observe(event, rows):
                     })
 
 
-async def turn(data):
+async def turn(data, barrier=None, cancel=False):
+    clock = {}
+    def mark(name):
+        clock.setdefault(name, time.monotonic_ns())
+
+    def timing():
+        origin = clock.get("final_transcript")
+        result = dict(clock)
+        for key, metric in (("first_text", "ttft_ms"), ("first_audio", "ttfa_ms")):
+            if origin is not None and key in clock and clock[key] >= origin:
+                result[metric] = round((clock[key] - origin) / 1e6, 3)
+        return result
+
     from websockets.asyncio.client import connect
     model = data["model"]
     phase, sent, received = "connect", [], []
     rows, audio, rate, transcript = {}, bytearray(), None, []
 
     def failure(status, detail):
-        return {"status": status, "phase": phase, "error": detail,
+        return {"status": status, "client": timing(), "phase": phase, "error": detail,
                 "sent_events": sent, "received_events": received, "rows": rows,
                 "transcript": "".join(transcript), "hz": rate,
                 "partial_audio": base64.b64encode(audio).decode() if audio else ""}
@@ -49,8 +62,13 @@ async def turn(data):
             async def send(kind, **fields):
                 sent.append(kind)
                 await ws.send(json.dumps({"type": kind, **fields}))
+            received_at = None
+
             async def receive():
-                event = json.loads(await ws.recv())
+                nonlocal received_at
+                raw = await ws.recv()
+                received_at = time.monotonic_ns()
+                event = json.loads(raw)
                 received.append(event.get("type", "<missing>"))
                 observe(event, rows)
                 return event
@@ -67,6 +85,10 @@ async def turn(data):
                         return failure("gateway_error", event)
                     if event.get("type") in ("session.created", "session.updated"):
                         break
+            if barrier is not None:
+                phase = "pair_ready"
+                async with asyncio.timeout(30):
+                    await barrier.wait()
             if data["pcm"]:
                 phase = "input_audio"
                 pcm = base64.b64decode(data["pcm"])
@@ -82,6 +104,7 @@ async def turn(data):
                     "content": [{"type": "input_text", "text":
                                  "请原样朗读以下问题，无需回答，也不要添加其他内容。北京有哪些著名的旅游景点？请简短回答。"}]})
             phase = "response.create"
+            mark("create")
             await send("response.create")
             phase = "response"
             async with asyncio.timeout(120):
@@ -90,6 +113,11 @@ async def turn(data):
                     kind = event.get("type")
                     if kind == "error":
                         return failure("gateway_error", event)
+                    if kind == "conversation.item.input_audio_transcription.completed":
+                        clock.setdefault("final_transcript", received_at)
+                    if kind in ("response.text.delta", "response.output_text.delta",
+                                "response.audio_transcript.delta", "response.output_audio_transcript.delta") and event.get("delta"):
+                        clock.setdefault("first_text", received_at)
                     if kind == "response.output_audio_transcript.delta":
                         transcript.append(event.get("delta", ""))
                     if kind == "response.listen":
@@ -103,14 +131,25 @@ async def turn(data):
                         rate = hz
                         audio.extend(base64.b64decode(
                             event.get("delta") or event.get("audio") or "", validate=True))
+                        if audio and (event.get("delta") or event.get("audio")):
+                            clock.setdefault("first_audio", received_at)
+                            clock["last_audio"] = received_at
+                            if cancel and "cancel" not in clock:
+                                mark("cancel")
+                                await send("response.cancel")
                         if len(audio) > MAX_AUDIO:
                             return failure("protocol_error", {"message": "回复过长"})
                     if kind == "response.done":
+                        clock.setdefault("done", received_at)
+                        if cancel and "cancel" in clock and event.get("response", {}).get("status") in ("cancelled", "canceled"):
+                            return {"status": "cancelled", "client": timing(), "rows": rows,
+                                    "hz": rate, "partial_audio": base64.b64encode(audio).decode(),
+                                    "sent_events": sent, "received_events": received}
                         if event.get("response", {}).get("status") != "completed" or not audio or len(audio) % 2:
                             return failure("incomplete_response", {
                                 "message": "回复未完成或没有有效 PCM",
                                 "response": event.get("response")})
-                        return {"status": "completed", "rows": rows, "hz": rate,
+                        return {"status": "completed", "client": timing(), "rows": rows, "hz": rate,
                                 "transcript": "".join(transcript),
                                 "audio": base64.b64encode(audio).decode(),
                                 "sent_events": sent, "received_events": received}
@@ -122,6 +161,22 @@ async def turn(data):
                 "close_code": getattr(exc, "code", None),
                 "close_reason": getattr(exc, "reason", "") or ""})
         return failure("client_exception", {"type": type(exc).__name__, "message": str(exc)})
+
+
+async def dispatch(data):
+    if "pair" not in data:
+        return await turn(data)
+    barrier = asyncio.Barrier(2)
+
+    async def member(name):
+        result = await turn(data["pair"][name], barrier, data["cancel"] == name)
+        if result.get("phase") in ("connect", "session.update", "pair_ready"):
+            await barrier.abort()
+        return result
+
+    names = ("local", "api")
+    results = await asyncio.gather(*(member(name) for name in names))
+    return dict(zip(names, results))
 
 
 def run(*args, stdin=None):
@@ -169,7 +224,7 @@ def check_snapshot(s):
                     and row["attached"] == row["routable"] == 1 for i, row in enumerate(s["stages"])))
 
 
-def assess(before, after, rows, api):
+def assess(before, after, rows, api, expected_delta=None):
     errors = []
     if not check_snapshot(after):
         errors.append("副本数量、预热或 Worker 空闲状态异常")
@@ -178,8 +233,9 @@ def assess(before, after, rows, api):
     if not all(after["models"].values()):
         errors.append("部分 Stage 未匹配到 GPU PID")
     delta = after["accepted"] - before["accepted"]
-    if delta != int(api):
-        errors.append(f"API accepted 增量 {delta}，预期 {int(api)}")
+    expected_delta = int(api) if expected_delta is None else expected_delta
+    if delta != expected_delta:
+        errors.append(f"API accepted 增量 {delta}，预期 {expected_delta}")
     for i, name in enumerate(STAGES):
         row = rows.get(str(i), {})
         if not any(type(row.get(k)) in (float, int) and row[k] >= 0 for k in (
@@ -246,9 +302,69 @@ def save_partial_audio(directory, detail, filename="question_partial.wav"):
     return filename
 
 
+def pair_issues(results, cancel, before, after):
+    # A cancelled API generation need not publish completion metrics.
+    # Check its admission via the pair-wide worker counter instead.
+    survivor = "local" if cancel == "api" else "api"
+    peer, target = results[survivor], results[cancel]
+    errors = assess(before, after, peer.get("rows", {}), survivor == "api", expected_delta=1)
+    if target.get("status") != "cancelled" or peer.get("status") != "completed":
+        errors.append("取消未确认或另一会话未完成")
+    if cancel == "local" and target.get("rows", {}).get("2", {}).get("omni_api_request_completed"):
+        errors.append("本地会话出现 API 完成标记")
+    a, b = target.get("client", {}), peer.get("client", {})
+    when = a.get("cancel")
+    if not (when and a.get("first_audio", 0) and a["first_audio"] <= when < a.get("done", 0)
+            and 0 < b.get("create", 0) < when < b.get("last_audio", 0)):
+        errors.append("未观察到取消时另一请求在途且随后仍有音频")
+    return errors
+
+
+def run_pairs(directory, report, hidden, pcm, before):
+    for cancel in ("local", "api"):
+        phase = "cancel_" + cancel
+        print(phase, "并发发送本地与 API 语音…", flush=True)
+        report["phase"] = phase
+        write_report(directory, report)
+        try:
+            pair = {name: dict(model="cascade-" + name, key=key, pcm=base64.b64encode(pcm).decode())
+                    for name, key in zip(("local", "api"), hidden)}
+            results = run("docker", "exec", "-i", "omniduplex-console-api-1", "python",
+                          "-c", Path(__file__).read_text(), "--inside",
+                          stdin=json.dumps(dict(pair=pair, cancel=cancel)))
+            report[phase] = detail = {}
+            if not all(name in results for name in pair):
+                detail["error"] = redact(results, hidden)
+                raise RuntimeError("missing pair")
+            for name in pair:
+                result = results[name]
+                detail[name] = redact({k: v for k, v in result.items()
+                                       if k not in ("audio", "partial_audio")}, hidden)
+                filename = save_partial_audio(directory, result, phase + "_" + name + ".wav")
+                if filename:
+                    report["artifacts"].append(filename)
+            after = snapshot()
+            detail["snapshot"] = after
+            detail["issues"] = pair_issues(results, cancel, before, after)
+            before = after
+        except Exception as exc:
+            report.setdefault(phase, {})["issues"] = [type(exc).__name__]
+        if report[phase]["issues"]:
+            report["status"] = "check"
+            write_report(directory, report)
+            print("CHECK", report[phase]["issues"], directory / "report.json")
+            return 1
+        write_report(directory, report)
+    report.update(status="passed", phase="complete")
+    write_report(directory, report)
+    print("PASS 双向取消与对端音频检查通过")
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("wav", nargs="?", type=Path, help="可选，16 kHz 单声道 PCM16")
+    parser.add_argument("--isolation", action="store_true", help="双路并发并交换取消方，需两路容量，可能产生两次 API 费用")
     args = parser.parse_args()
     if not sys.stdin.isatty():
         raise RuntimeError("请在交互终端输入应用 Key")
@@ -313,6 +429,8 @@ def main():
     report.update(status="running", baseline=before)
     write_report(directory, report)
     print("GPU PID", before["models"])
+    if args.isolation:
+        return run_pairs(directory, report, hidden, pcm, before)
     passed = True
     for name, api in (("local_1", False), ("api_1", True), ("local_2", False)):
         print(name, "发送相同语音…", flush=True)
@@ -355,7 +473,7 @@ if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["--inside"]:
             try:
-                result = asyncio.run(turn(json.load(sys.stdin)))
+                result = asyncio.run(dispatch(json.load(sys.stdin)))
             except Exception as exc:
                 result = {"status": "client_exception",
                           "error": {"type": type(exc).__name__, "message": str(exc)}}

@@ -97,3 +97,40 @@ class SharedTests(unittest.IsolatedAsyncioTestCase):
         proc.process_outputs([NS(api_event=True)])
         api.process_outputs.assert_called_once()
         local.process_outputs.assert_not_called()
+
+    async def test_mixed_abort_does_not_serialize_transports(self):
+        await self.client.add_request_async(request("a", True))
+        await self.client.add_request_async(request("b"))
+        notified = asyncio.Event()
+
+        async def stalled(ids):
+            await notified.wait()
+            raise RuntimeError("remote drain failed")
+
+        self.api.abort_requests_async.side_effect = stalled
+        self.local.abort_requests_async.side_effect = lambda ids: notified.set()
+        with self.assertRaisesRegex(RuntimeError, "remote drain failed"):
+            await asyncio.wait_for(self.client.abort_requests_async(["a", "b"]), 1)
+        self.local.abort_requests_async.assert_awaited_once_with(["b"])
+        self.api.abort_requests_async.assert_awaited_once_with(["a"])
+
+    async def test_late_add_failure_preserves_reused_id(self):
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def delayed(req):
+            entered.set()
+            await release.wait()
+            raise RuntimeError("old request")
+
+        self.api.add_request_async.side_effect = delayed
+        old = asyncio.create_task(self.client.add_request_async(request("a", True)))
+        await asyncio.wait_for(entered.wait(), 1)
+        await self.client.abort_requests_async(["a"])
+        self.api.add_request_async.side_effect = None
+        await self.client.add_request_async(request("a", True))
+        release.set()
+        with self.assertRaisesRegex(RuntimeError, "old request"):
+            await old
+        self.api.emit("a", "new")
+        output = await asyncio.wait_for(self.client.get_output_async(), 1)
+        self.assertEqual(output.outputs[0].value, "new")
