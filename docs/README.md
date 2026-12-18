@@ -8,7 +8,7 @@
 | 系统架构 | [ARCHITECTURE](ARCHITECTURE.md) |
 | 实施计划、状态和验收 | [ROADMAP](ROADMAP.md)、[控制台计划](CONSOLE_IMPLEMENTATION.md) |
 | 构建、部署与运维 | [DEPLOYMENT](DEPLOYMENT.md)、[原生构建补充](../deploy/native/README.md) |
-| 控制台功能设计 | [CONSOLE](CONSOLE.md)、[应用](APPS.md)、[流水线](PIPELINES.md) |
+| 控制台功能设计 | [CONSOLE](CONSOLE.md)、[应用](APPS.md) |
 | 推理服务 | [INFERENCE_SERVICES](INFERENCE_SERVICES.md)、[API LLM](API_LLM.md)、[AURA](NATIVE_AURA.md)、[端到端](END_TO_END.md) |
 | 观测与告警 | [OPENTELEMETRY](OPENTELEMETRY.md)、[告警设置](console-alert-settings.md) |
 | 开发测试 | [协作规则](../AGENTS.md)、[前端](../console/README.md)、[后端](../console/backend/README.md)、[推理验收](VALIDATION.md) |
