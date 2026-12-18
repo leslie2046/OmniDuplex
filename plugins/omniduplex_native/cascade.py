@@ -23,6 +23,7 @@ from omniduplex_native.judge_context import contextual_transcript
 from omniduplex_native.judge_config import resolve_judge_config
 from omniduplex_native.text import DEFAULT_PROMPT, clean_asr, output_text, render_prompt, speech_prefix
 from omniduplex_native.projection import CascadeDataPlane
+from omniduplex_native.request_trace import request_input_item_id
 from omniduplex_native.stage_timing import (has_pcm, llm_token_counts, llm_reasoning_observed, llm_api_usage,
     talker_output_visible, talker_terminal_success)
 from omniduplex_native.tts_stream import plan as plan_tts
@@ -332,10 +333,12 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             elif signing_key():
                 raise DuplexRuntimeConfigError("API route authorization required")
         input_source_id = None
+        input_item_id = None
         if audio or ((self.streaming_asr or self.api_asr) and payload.get("_streaming_asr_text")):
             input_source_id = session_config.get("conversation_user_source_ids", {}).get(payload.get("realtime_item_id"))
+            input_item_id = request_input_item_id(payload)
         self.data_plane.set_request(request_id, session_config.get("modalities", ["text", "audio"]),
-                                    tools, input_source_id=input_source_id)
+                                    tools, input_source_id=input_source_id, input_item_id=input_item_id)
         streaming_text = payload.get('_streaming_asr_text') if (self.streaming_asr or self.api_asr) else None
         if streaming_text:
             info['streaming_asr_text'] = streaming_text

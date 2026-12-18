@@ -6,6 +6,7 @@ test.use({launchOptions:{args:['--use-fake-device-for-media-stream','--use-fake-
 const app={id:'app_demo',name:'语音测试',enabled:true,model:'cascade-local',version:1}
 
 test.beforeEach(async({page})=>{
+  await page.route('**/api/me/apps/*/mcp',route=>route.fulfill({json:{executor_enabled:true,version:1,tools:[]}}))
   await page.route('**/api/me',route=>route.fulfill({json:{csrf:'test',user:{id:'user',name:'演示',role:'user',status:'active'}}}))
   await page.route('**/api/me/apps',route=>route.fulfill({json:[app,{...app,id:'other',enabled:false}]}))
   await page.route('**/api/me/apps/*/defaults',route=>route.fulfill({json:{version:1,model:route.request().url().includes('aura-demo')?'aura':'cascade-local',defaults:{allow_override:true}}}))
@@ -457,4 +458,139 @@ test('Playground 按协议标识关联气泡与性能，保留无关联、取消
   await page.getByRole('button',{name:'第 1 轮性能指标'}).click()
   await expect(page.getByRole('dialog')).toContainText('第一问')
   await page.keyboard.press('Escape')
+})
+
+test('语音 Native 明确回填轮次、空状态保持指标布局，打断不挂断',async({page})=>{
+  const sessionId='rt_native_fixture'
+  const ref=createHash('sha256').update(sessionId+'\0input\0voice-one').digest('hex')
+  const stamp='2026-12-18T00:00:00Z'
+  const sends:CacheAction[]=[]
+  type CacheAction={type:string,response_id?:string}
+  let sent=false, observed=false
+  let publish=()=>{}
+  await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:204}))
+  await page.routeWebSocket('**/v1/realtime?model=cascade-local',ws=>{
+    const send=(e:object)=>ws.send(JSON.stringify(e))
+    publish=()=>{
+      observed=true
+      send({type:'console.performance.response',trace:{
+        id:'trace-known',session_id:sessionId,input_ref:ref,origin:'asr',started_at:stamp,ended_at:stamp,status:'completed',
+        ttft_ms:211,ttfa_ms:440,endpoint_to_audio_ms:1000,input_tokens:119,output_tokens:45,token_source:'native_stage',
+        stages:{},trace_detail:{gateway:{input_ms:70,endpoint_ms:0,response_created_ms:100,first_text_ms:281,first_audio_ms:510,response_end_ms:800},
+          native_requests:[{request_ref:'native-known',stages:{'2':{omni_observed_submit_ms:10,omni_observed_first_ms:80,
+            omni_observed_finish_ms:700,omni_llm_output_tokens:45,omni_llm_decode_ms:682,omni_llm_tps:64.52,omni_llm_tpot_ms:15.5}}}],
+          native_requests_truncated:false}}})
+    }
+    ws.onMessage(raw=>{
+      const event=JSON.parse(String(raw))
+      if(event.type==='session.update')send({type:'session.updated'})
+      if(event.type==='input_audio_buffer.append'&&!sent){
+        sent=true
+        send({type:'conversation.item.input_audio_transcription.completed',item_id:'voice-one',transcript:'第一轮语音'})
+        send({type:'response.created',response:{id:'r1'}})
+        send({type:'response.output_audio_transcript.delta',response_id:'r1',delta:'已精确关联',
+          metadata:{vllm_omni:{omniduplex_input_item_id:'voice-one'}}})
+        send({type:'response.done',response:{id:'r1',status:'completed'}})
+        send({type:'conversation.item.input_audio_transcription.completed',item_id:'voice-two',transcript:'准备打断的第二轮'})
+        send({type:'response.created',response:{id:'r2'}})
+        send({type:'response.audio.delta',response_id:'r2',delta:Buffer.alloc(48000).toString('base64'),
+          metadata:{vllm_omni:{omniduplex_input_item_id:'voice-two'}}})
+      }
+      if(event.type==='output_audio_buffer.clear'){
+        sends.push(event)
+        send({type:'output_audio_buffer.cleared',response_id:event.response_id})
+        send({type:'response.done',response:{id:event.response_id,status:'cancelled'}})
+      }
+    })
+  })
+  await page.goto('/playground')
+  await page.getByRole('button',{name:'开始通话',exact:true}).click()
+  const first=page.getByRole('article',{name:'第 1 轮',exact:true}),second=page.getByRole('article',{name:'第 2 轮',exact:true})
+  await expect(first.locator('[data-speaker=assistant]')).toContainText('已精确关联')
+  await expect(first.locator('[data-speaker=assistant]')).not.toContainText('未关联轮次')
+  await first.getByRole('button',{name:'第 1 轮性能指标'}).click()
+  const drawer=page.getByRole('dialog')
+  await expect(drawer).toContainText('本轮尚无已关联的性能观测')
+  for(const label of ['TTFT · 网关','TTFA · 网关','TPS','TPOT'])await expect(drawer.getByText(label,{exact:true})).toBeVisible()
+  expect(await drawer.locator('.turnMetricCards').getByText('—',{exact:true}).count()).toBe(4)
+  await expect(drawer.getByRole('figure')).toHaveCount(0)
+  publish()
+  await expect(drawer).toContainText('64.52')
+  await expect(drawer).toContainText('15.50')
+  await expect(drawer).toContainText('输入 119 Tokens')
+  await expect(drawer.getByRole('figure',{name:'Stage 瀑布图 · 原生请求零点（ms）'})).toBeVisible()
+  expect(observed).toBe(true)
+  await page.keyboard.press('Escape')
+  const interrupt=page.getByRole('button',{name:'打断',exact:true})
+  await expect(interrupt).toBeEnabled()
+  await interrupt.click()
+  await expect.poll(()=>sends).toEqual([{type:'output_audio_buffer.clear',response_id:'r2'}])
+  await expect(second).toContainText('已打断')
+  await expect(page.getByRole('button',{name:'结束通话',exact:true})).toBeEnabled()
+})
+
+test('授权工具、临时参数实际进入连接，波形仅随输入讲话变化',async({page})=>{
+  let session:Record<string,unknown>={}
+  const persistentWrites:string[]=[]
+  page.on('request',req=>{if(['PATCH','PUT'].includes(req.method())&&req.url().includes('/api/me/apps'))persistentWrites.push(req.url())})
+  await page.route('**/api/me/apps/model-schema',route=>route.fulfill({json:{profiles:{
+    'cascade-local':{parameters:['temperature','max_tokens']},tts:{parameters:['tts_speaker']}},
+    rules:{temperature:{min:0,max:2,step:.05},max_tokens:{min:1,max:4096,step:1},tts_speaker:{length:64}}}}))
+  await page.route('**/api/me/apps/app_demo/mcp',route=>route.fulfill({json:{executor_enabled:true,version:1,tools:[
+    {id:'1',name:'orders__lookup',server:'客服',available:true,selected:true},
+    {id:'2',name:'do_not_show',server:'内部',available:true,selected:false},
+    {id:'3',name:'orders__archive',server:'客服',available:false,selected:true}
+  ]}}))
+  await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:204}))
+  let emit:(value:Record<string,unknown>)=>void=()=>{}
+  await page.routeWebSocket('**/v1/realtime?model=cascade-local',ws=>{
+    emit=value=>ws.send(JSON.stringify(value))
+    ws.onMessage(raw=>{
+      const event=JSON.parse(String(raw))
+      if(event.type==='session.update'){
+        session=event.session
+        emit({type:'session.created'})
+      }
+    })
+  })
+  await page.goto('/playground')
+  await expect(page.getByText('orders__lookup')).toBeVisible()
+  await expect(page.getByText('orders__archive')).toBeVisible()
+  await expect(page.getByText('do_not_show')).toHaveCount(0)
+  await page.getByRole('button',{name:'调整',exact:true}).click()
+  const dialog=page.getByRole('dialog')
+  await dialog.getByLabel('调试Temperature').fill('2.5')
+  await dialog.getByRole('button',{name:/^应\s*用$/}).click()
+  await expect(dialog.getByText('请检查Temperature的取值范围。')).toBeVisible()
+  await dialog.getByLabel('调试Temperature').fill('0.35')
+  await dialog.getByLabel('调试最大输出').fill('480')
+  await dialog.getByLabel('调试音色').fill('speaker_test')
+  await dialog.getByLabel('临时系统提示词').fill('仅调试临时提示')
+  await dialog.getByRole('combobox',{name:'调试打断策略'}).click()
+  await page.getByText('播放期间聆听',{exact:true}).click()
+  await dialog.getByRole('button',{name:/^应\s*用$/}).click()
+  await expect(dialog).toBeHidden()
+  await page.getByRole('button',{name:'开始通话'}).click()
+  await expect(page.getByRole('button',{name:'结束通话'})).toBeVisible()
+  expect(session).toMatchObject({temperature:0.35,max_tokens:480,overlap_policy:'listen_only',instructions:'仅调试临时提示',extra_body:{tts_speaker:'speaker_test'}})
+  expect(persistentWrites).toEqual([])
+  await expect(page.getByRole('button',{name:'调整',exact:true})).toBeDisabled()
+  const wave=page.locator('.callWave')
+  await expect(wave).not.toHaveClass(/\blive\b/)
+  emit({type:'response.audio.delta',response_id:'fake-response',delta:Buffer.alloc(960).toString('base64')})
+  await expect(wave).not.toHaveClass(/\blive\b/)
+  emit({type:'input_audio_buffer.speech_started',item_id:'speech-one'})
+  await expect(wave).toHaveClass(/\blive\b/)
+  emit({type:'input_audio_buffer.speech_stopped',item_id:'speech-one'})
+  await expect(wave).not.toHaveClass(/\blive\b/)
+  emit({type:'input_audio_buffer.speech_started',item_id:'speech-two'})
+  await expect(wave).toHaveClass(/\blive\b/)
+  await page.getByRole('button',{name:'静音',exact:true}).click()
+  await expect(wave).not.toHaveClass(/\blive\b/)
+  emit({type:'input_audio_buffer.speech_started',item_id:'speech-three'})
+  await expect(wave).not.toHaveClass(/\blive\b/)
+  await page.getByRole('button',{name:'取消静音'}).click()
+  await expect(wave).not.toHaveClass(/\blive\b/)
+  await page.getByRole('button',{name:'结束通话'}).click()
+  await expect(wave).not.toHaveClass(/\blive\b/)
 })

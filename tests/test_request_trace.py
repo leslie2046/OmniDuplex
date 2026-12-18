@@ -4,8 +4,8 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from omniduplex_native.request_trace import request_trace_snapshot
-from omniduplex_native.patch_request_trace import apply, apply_tool_trace, RELATIVE, OLD
+from omniduplex_native.request_trace import request_trace_snapshot, request_input_item_id
+from omniduplex_native.patch_request_trace import apply, apply_tool_trace, RELATIVE, OLD, PREVIOUS
 
 
 class RequestTraceTests(TestCase):
@@ -62,6 +62,33 @@ class RequestTraceTests(TestCase):
             trace = request_trace_snapshot(result)
             self.assertEqual(trace["stages"], {"2": {"omni_api_reasoning_observed": observed}})
             self.assertNotIn("private", repr(trace))
+
+    def test_owned_input_is_single_explicit_item_only(self):
+        one = {"realtime_item_id":"voice-a","committed_audio_segments":[{"item_id":"voice-a"}]}
+        self.assertEqual(request_input_item_id(one), "voice-a")
+        self.assertEqual(request_input_item_id({"committed_audio_segments":[{"item_id":"voice-a"}]}), "voice-a")
+        self.assertIsNone(request_input_item_id({"history":[{"id":"two"}]}))
+        self.assertIsNone(request_input_item_id({**one,"committed_audio_segments":[{"item_id":"voice-b"}]}))
+        self.assertIsNone(request_input_item_id({**one,"committed_audio_segments":[{}]}))
+        self.assertIsNone(request_input_item_id({"realtime_item_id":"x"*257}))
+
+    def test_patch_upgrades_previous_request_patch_without_duplicate_metadata(self):
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            path=root/RELATIVE
+            path.parent.mkdir(parents=True)
+            path.write_text("class Channel:\n    def metadata(self, model_result, response_request_metrics=None):\n"
+                            "        metadata = {}\n" + PREVIOUS + "\n        return metadata\n")
+            apply(root)
+            once=path.read_text()
+            apply(root)
+            self.assertEqual(once,path.read_text())
+            self.assertEqual(once.count('metadata["omniduplex_request_trace"] = request_trace'),1)
+            ns={}
+            exec(compile(once,str(path),"exec"),ns)
+            fn=ns["Channel"]().metadata
+            self.assertEqual(fn({"omniduplex_input_item_id":"voice-a"}),{"omniduplex_input_item_id":"voice-a"})
+            self.assertEqual(fn({"omniduplex_input_item_id":"x"*257}),{})
 
     def test_patch_preserves_aggregate_and_adds_request_snapshot(self):
         with TemporaryDirectory() as tmp:

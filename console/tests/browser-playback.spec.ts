@@ -11,6 +11,7 @@ const trace=(id:string,ttfa:number|null)=>({id,input_ref:null,origin:'asr',start
 const audio=Buffer.alloc(4800).toString('base64')
 
 test.beforeEach(async({page})=>{
+  await page.route('**/api/me/apps/*/mcp',route=>route.fulfill({json:{executor_enabled:true,version:1,tools:[]}}))
   await page.route('**/api/me',route=>route.fulfill({json:{csrf:'test',user:{id:1,name:'演示',role:'user',status:'active'}}}))
   await page.route('**/api/me/apps',route=>route.fulfill({json:[app]}))
   await page.route('**/api/me/apps/*/defaults',route=>route.fulfill({json:{version:1,model:app.model,defaults:{allow_override:true}}}))

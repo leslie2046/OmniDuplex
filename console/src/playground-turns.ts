@@ -1,19 +1,17 @@
 import {useEffect,useMemo,useState} from 'react'
 import type {Line} from './call'
 import type {ResponseTrace} from './performance'
+import {realtimeId} from './realtime-input-reference'
 
-export type RealtimeResponseLink={id:string,inputId?:string,status?:string}
+export type RealtimeResponseLink={id:string,inputId?:string,status?:string,conflict?:boolean}
 type ResponseLink={inputId?:string,status?:string,conflict?:boolean}
 export type ResponseLinks=Record<string,ResponseLink>
 export type LiveTrace=ResponseTrace & {session_id?:unknown}
 export type Turn={key:string;index:number;input:Line;messages:Line[];traces:LiveTrace[];cancelled:boolean}
 
-export const realtimeId=(v:unknown):string|undefined=>
-  typeof v==='string'&&v.length>0&&v.length<=256?v:undefined
-
 export function recordResponseLink(links:ResponseLinks,event:RealtimeResponseLink):ResponseLinks {
   const existing=Object.hasOwn(links,event.id)?links[event.id]:undefined
-  const conflict=Boolean(existing?.conflict||(existing?.inputId&&event.inputId&&existing.inputId!==event.inputId))
+  const conflict=Boolean(event.conflict||existing?.conflict||(existing?.inputId&&event.inputId&&existing.inputId!==event.inputId))
   const inputId=conflict?undefined:event.inputId??existing?.inputId
   const status=event.status??existing?.status
   if(existing&&existing.inputId===inputId&&existing.status===status&&Boolean(existing.conflict)===conflict)return links

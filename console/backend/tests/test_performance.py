@@ -70,6 +70,37 @@ def test_observed_metrics_and_privacy():
     assert events[-1][1]["input_ref"] is None
 
 
+def test_native_link_can_arrive_late_and_conflicting_inputs_fail_closed():
+    events = []
+    tick = [0.0]
+    c = Collector("session", events.append, clock=lambda: tick[0])
+    def send(kind, stamp, **fields):
+        tick[0] = stamp
+        c.observe({"type":kind, **fields})
+    for key,time in (("older-item",1.2),("newer-item",1.5)):
+        send("input_audio_buffer.speech_stopped", time-.1,item_id=key)
+        send("conversation.item.input_audio_transcription.completed",time,item_id=key,transcript="private")
+    send("response.created",1.6,response={"id":"known"})
+    send("response.output_text.delta",1.7,response_id="known",delta="private",
+         metadata={"vllm_omni":{"omniduplex_input_item_id":"older-item"}})
+    send("response.output_audio.delta",1.8,response_id="known",delta="AAAAAA==")
+    send("response.done",1.9,response={"id":"known","status":"completed"})
+    first=events[-1][1]
+    assert first["input_ref"] == c.ref("input","older-item")
+    assert (first["ttft_ms"],first["ttfa_ms"],first["endpoint_to_audio_ms"]) == (500,600,700)
+    assert "older-item" not in repr(first)
+    send("response.created",2,response={"id":"conflicting"},input_item_id="older-item")
+    send("response.output_text.delta",2.1,response_id="conflicting",delta="private",
+         metadata={"vllm_omni":{"omniduplex_input_item_id":"newer-item"}})
+    send("response.done",2.2,response={"id":"conflicting","status":"completed"})
+    second=events[-1][1]
+    assert second["input_ref"] is None and second["ttft_ms"] is None
+    send("response.created",2.3,response={"id":"unknown"})
+    send("response.output_text.delta",2.4,response_id="unknown",delta="private")
+    send("response.done",2.5,response={"id":"unknown","status":"completed"})
+    assert events[-1][1]["input_ref"] is None
+
+
 def test_trace_persistence_scope_and_dashboard(setup):
     admin = signin(setup, "owner")
     member = signin(setup, "member")

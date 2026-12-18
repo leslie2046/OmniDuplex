@@ -24,6 +24,7 @@ class Request:
     started_perf: float = field(default_factory=time.perf_counter)
     started_ns: int = field(default_factory=time.time_ns)
     input_source_id: int | None = None
+    input_item_id: str | None = None
 
 
 class CascadeDataPlane(DuplexDataPlane):
@@ -40,9 +41,9 @@ class CascadeDataPlane(DuplexDataPlane):
         self.stage_roles = {"asr": 0, "response_judge": 1, "llm": llm,
                             "talker": llm + 1, "code2wav": codec}
 
-    def set_request(self, request_id, modalities, tools, *, input_source_id=None):
+    def set_request(self, request_id, modalities, tools, *, input_source_id=None, input_item_id=None):
         self.closed.discard(request_id)
-        self.requests[request_id] = Request(tuple(modalities), list(tools), input_source_id=input_source_id)
+        self.requests[request_id] = Request(tuple(modalities), list(tools), input_source_id=input_source_id, input_item_id=input_item_id)
 
     def begin_request(self, request_id):
         self.closed.discard(request_id)
@@ -87,7 +88,8 @@ class CascadeDataPlane(DuplexDataPlane):
         turn = duplex_turn_id_from_request_id(rid)
 
         def event(**fields):
-            return {"data_plane_request_id": rid, "model_turn_id": turn,
+            wire_input = {"omniduplex_input_item_id": state.input_item_id} if state.input_item_id else {}
+            return {"data_plane_request_id": rid, "model_turn_id": turn, **wire_input,
                     "stage_metrics": state.timing.codec_snapshot(rid, self.llm + 1, self.codec), **fields}
 
         decision = get_duplex_output_decision(output)

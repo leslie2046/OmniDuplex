@@ -68,6 +68,18 @@ def bounded_put(mapping, key, value, limit):
         mapping.popitem(last=False)
 
 
+def response_input_refs(event):
+    """Wire-level provenance only: never guess by event order or session history."""
+    response = obj(event.get("response"))
+    response_meta = obj(response.get("metadata"))
+    duplex = obj(response_meta.get("duplex_event"))
+    candidates = (event.get("input_item_id"), duplex.get("input_item_id"),
+                  duplex.get("realtime_item_id"), *(
+                      obj(container.get("vllm_omni")).get("omniduplex_input_item_id")
+                      for container in (event, obj(event.get("metadata")), response_meta, duplex)))
+    return {value for raw in candidates if (value := identifier(raw)) is not None}
+
+
 def stage_snapshot(event):
     response = obj(event.get("response"))
     for container in (obj(response.get("metadata")), obj(event.get("metadata"))):
@@ -155,6 +167,7 @@ class ResponseObservation:
     native_requests: dict = field(default_factory=dict)
     native_requests_truncated: bool = False
     usage: tuple | None = None
+    input_ambiguous: bool = False
 
 
 class Collector:
@@ -225,13 +238,12 @@ class Collector:
                             previous.at = stamp
                     bounded_put(self.inputs, key, previous, 128)
         if t == "response.created" and rid and rid not in self.seen and rid not in self.active:
-            meta = obj(obj(response.get("metadata")).get("duplex_event"))
-            key = (identifier(event.get("input_item_id")) or identifier(meta.get("input_item_id"))
-                   or identifier(meta.get("realtime_item_id")))
+            refs = response_input_refs(event)
+            key = next(iter(refs)) if len(refs) == 1 else None
             if len(self.active) >= 32:
                 oldest = next(iter(self.active))
                 self.finish(oldest, "incomplete")
-            self.active[rid] = ResponseObservation(rid, key, now(), stamp)
+            self.active[rid] = ResponseObservation(rid, key, now(), stamp, input_ambiguous=len(refs) > 1)
         ref, snapshot = request_snapshot(event)
         if self.provider_usage and ref is not None and ref not in self.usage_seen:
             pair = api_usage_snapshot(snapshot)
@@ -243,10 +255,15 @@ class Collector:
         row = self.active.get(rid)
         if not row:
             return
-        if row.input_id is None:
-            meta = obj(obj(response.get("metadata")).get("duplex_event"))
-            row.input_id = (identifier(event.get("input_item_id")) or identifier(meta.get("input_item_id"))
-                            or identifier(meta.get("realtime_item_id")))
+        if not row.input_ambiguous:
+            refs = response_input_refs(event)
+            if row.input_id:
+                refs.add(row.input_id)
+            if len(refs) > 1:
+                row.input_id = None
+                row.input_ambiguous = True
+            elif refs:
+                row.input_id = next(iter(refs))
         if t in TEXT_EVENTS and row.first_text is None:
             delta = event.get("delta")
             if isinstance(delta, str) and delta.strip():
