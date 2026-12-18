@@ -57,3 +57,19 @@ for(const width of [1440,390])test('应用详情草稿与密钥删除 · '+width
   await expect(page.getByText('尚未创建密钥')).toBeVisible()
   await expect(page.getByRole('button',{name:'保存配置'})).toBeVisible()
 })
+
+test('普通用户可编辑他人创建的应用，密钥和日志仅创建者可见',async({page})=>{
+  const app={id:'demo',owner_id:2,creator:'林舟',name:'现有应用',enabled:true,model:'cascade-local',version:1,active_keys:1}
+  await modelSchema(page)
+  await page.route('**/api/me',r=>r.fulfill({json:{csrf:'test',user:{id:1,name:'成员',role:'user',status:'active'}}}))
+  await page.route('**/api/me/apps',r=>r.fulfill({json:[app]}))
+  await page.route('**/api/me/apps/demo/defaults',r=>r.fulfill({json:{version:1,model:app.model,defaults:{allow_override:true}}}))
+  await page.goto('/apps')
+  await expect(page.getByText('创建者 · 林舟')).toBeVisible()
+  await page.getByRole('link',{name:'编辑配置'}).click()
+  await expect(page.getByRole('button',{name:'设置语言模型参数'})).toBeVisible()
+  await expect(page.getByRole('link',{name:/API 密钥|日志|在线调试/})).toHaveCount(0)
+  await page.getByRole('link',{name:'会话配置'}).click()
+  await page.getByLabel('系统提示词').fill('修改共享应用')
+  await expect(page.getByRole('button',{name:'保存配置'})).toBeEnabled()
+})

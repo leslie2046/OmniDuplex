@@ -70,6 +70,8 @@ class Configuration(DefaultsEdit):
 
 
 class AppView(AppEdit):
+    owner_id: int
+    creator: str
     id: str
     created_at: datetime
     active_keys: int
@@ -116,8 +118,8 @@ def revoke_owner_keys(db, owner_id):
                .values(revoked_at=now()))
 
 
-def app_view(item, count, mcp_count):
-    return AppView(id=item.id, name=item.name, description=item.description, model=item.model,
+def app_view(item, count, mcp_count, creator):
+    return AppView(id=item.id, owner_id=item.owner_id, creator=creator, name=item.name, description=item.description, model=item.model,
                    enabled=item.enabled, version=item.version, created_at=item.created_at,
                    active_keys=count, mcp_tool_count=mcp_count, provider_model_id=item.provider_model_id,
                    asr_model_id=item.asr_model_id)
@@ -138,7 +140,7 @@ def active_count():
                                        or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > now()))
 
 
-def event(db, item, action, before=None, key=None):
+def event(db, item, action, before=None, key=None, *, actor=None):
     # Audit only opaque identifiers and safe state, never the secret or user-entered text.
     ref = item.id + ("/" + key.id if key else "")
     state = {
@@ -148,9 +150,18 @@ def event(db, item, action, before=None, key=None):
         state += " binding=" + item.provider_model_id
     if action in {"app.create", "app.update"} and item.asr_model_id:
         state += " asr=" + item.asr_model_id
-    db.add(Audit(actor_id=item.owner_id, user_id=item.owner_id, action=action,
+    db.add(Audit(actor_id=actor.id if actor else item.owner_id, user_id=item.owner_id, action=action,
                  request_id=secrets.token_hex(16), before=before,
                  after=ref + " " + state))
+
+
+def shared_application(db, actor, app_id, *, lock=False):
+    query = select(Application).join(User, User.id == Application.owner_id).where(
+        Application.id == app_id, User.issuer == actor.issuer)
+    item = db.scalar(query.with_for_update(of=Application) if lock else query)
+    if not item:
+        raise HTTPException(404, "app_missing")
+    return item
 
 
 def router(database, current, cfg):
@@ -160,6 +171,12 @@ def router(database, current, cfg):
         if user.status != "active":
             raise HTTPException(403, "approval_required")
         return user
+
+    def shared(app_id: str, actor: User = Depends(active), db: Session = Depends(database)):
+        return shared_application(db, actor, app_id)
+
+    def shared_write(app_id: str, actor: User = Depends(active), db: Session = Depends(database)):
+        return shared_application(db, actor, app_id, lock=True)
 
     def owned(app_id: str, user: User = Depends(active), db: Session = Depends(database)):
         item = db.scalar(select(Application).filter_by(id=app_id, owner_id=user.id))
@@ -179,18 +196,19 @@ def router(database, current, cfg):
             raise HTTPException(404, "key_missing")
         return key
 
-    def save(db, item, action, before=None):
+    def save(db, item, action, actor, before=None):
         if db.scalar(select(Application.id).where(
                 Application.owner_id == item.owner_id, Application.name == item.name,
                 Application.id != item.id).execution_options(autoflush=False)):
             raise HTTPException(409, "duplicate_app")
         db.add(item)
-        event(db, item, action, before)
+        event(db, item, action, before, actor=actor)
         db.flush()
         count = db.scalar(select(active_count()).where(ApiKey.app_id == item.id))
         tools = db.scalar(select(mcp_count_query()).select_from(Application).where(Application.id == item.id))
         db.commit()
-        return app_view(item, count, tools)
+        owner = db.get(User, item.owner_id)
+        return app_view(item, count, tools, owner.username or owner.name)
 
     @api.get("/model-schema")
     def model_schema(user: User = Depends(active)) -> ModelCatalog:
@@ -230,21 +248,25 @@ def router(database, current, cfg):
 
     @api.get("")
     def apps(user: User = Depends(active), db: Session = Depends(database)) -> list[AppView]:
-        rows = db.execute(select(Application, active_count(), mcp_count_query()).outerjoin(ApiKey)
-                          .where(Application.owner_id == user.id).group_by(Application.id)
+        rows = db.execute(select(Application, active_count(), mcp_count_query(), User.username, User.name)
+                          .join(User, User.id == Application.owner_id).outerjoin(ApiKey, ApiKey.app_id == Application.id)
+                          .where(User.issuer == user.issuer).group_by(Application.id, User.id)
                           .order_by(Application.created_at.desc()))
-        return [app_view(item, count, tools) for item, count, tools in rows]
+        return [app_view(item, count, tools, username or name) for item, count, tools, username, name in rows]
 
     @api.post("", status_code=201)
     def create(value: AppInput, user: User = Depends(active), db: Session = Depends(database)) -> AppView:
         item = Application(id="app_" + uuid4().hex, owner_id=user.id, enabled=True, **value.model_dump())
         validate_binding(db, item)
-        return save(db, item, "app.create")
+        return save(db, item, "app.create", user)
 
     @api.patch("/{app_id}")
-    def edit(value: AppEdit, item: Application = Depends(owned_write), db: Session = Depends(database)) -> AppView:
+    def edit(value: AppEdit, item: Application = Depends(shared_write),
+             actor: User = Depends(active), db: Session = Depends(database)) -> AppView:
         if item.version != value.version:
             raise HTTPException(409, "app_stale")
+        if actor.id != item.owner_id and value.enabled != item.enabled:
+            raise HTTPException(403, "owner_required")
         before = item.model + (" enabled" if item.enabled else " disabled")
         if item.provider_model_id:
             before += " binding=" + item.provider_model_id
@@ -270,7 +292,7 @@ def router(database, current, cfg):
                                      if k not in {"top_k", "min_p", "repetition_penalty"}}
         item.enabled = value.enabled
         item.version += 1
-        return save(db, item, "app.update", before)
+        return save(db, item, "app.update", actor, before)
 
     @api.delete("/{app_id}", status_code=204)
     def remove(version: int = Query(ge=1), item: Application = Depends(owned_write), db: Session = Depends(database)):
@@ -290,7 +312,7 @@ def router(database, current, cfg):
                             binding.model_id if binding else None, thinking=model.enable_thinking if model else False)
 
     @api.patch("/{app_id}/configuration")
-    def configure(value: Configuration, item: Application = Depends(owned_write),
+    def configure(value: Configuration, item: Application = Depends(shared_write),
                   actor: User = Depends(active), db: Session = Depends(database)) -> AppView:
         if item.version != value.version:
             raise HTTPException(409, "app_stale")
@@ -310,13 +332,13 @@ def router(database, current, cfg):
                 raise HTTPException(422, "mcp_invalid_tools")
             db.execute(delete(AppMcpGrant).where(AppMcpGrant.app_id == item.id))
             db.add_all([AppMcpGrant(app_id=item.id, tool_id=tid) for tid in selected])
-            event(db, item, "app.mcp.update")
+            event(db, item, "app.mcp.update", actor=actor)
         item.session_defaults = value.defaults.model_dump(exclude_none=True, exclude_unset=True)
         item.version += 1
-        return save(db, item, "app.defaults.update")
+        return save(db, item, "app.defaults.update", actor)
 
     @api.get("/{app_id}/defaults")
-    def defaults(item: Application = Depends(owned)) -> DefaultsView:
+    def defaults(item: Application = Depends(shared)) -> DefaultsView:
         service = display_defaults(cfg, item.model)
         stages = {"asr": {"模型": "Qwen/Qwen3-ASR-1.7B", **cfg.asr_defaults.model_dump()}}
         if item.model == "cascade-api":
@@ -329,14 +351,14 @@ def router(database, current, cfg):
                                 {"allow_override": service.allow_override, **item.session_defaults}))
 
     @api.patch("/{app_id}/defaults")
-    def save_defaults(value: DefaultsEdit, item: Application = Depends(owned_write),
+    def save_defaults(value: DefaultsEdit, item: Application = Depends(shared_write), actor: User = Depends(active),
                       db: Session = Depends(database)) -> DefaultsView:
         if item.version != value.version:
             raise HTTPException(409, "app_stale")
         check_defaults(db, item, value.defaults)
         item.session_defaults = value.defaults.model_dump(exclude_none=True, exclude_unset=True)
         item.version += 1
-        event(db, item, "app.defaults.update")
+        event(db, item, "app.defaults.update", actor=actor)
         db.commit()
         return defaults(item)
 

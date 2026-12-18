@@ -278,9 +278,9 @@ def test_app_key_lifecycle(setup):
     app = user.post(root, json=spec).json()
     url = root + "/" + app["id"]
     assert user.post(root, json=spec).status_code == 409
-    assert admin.get(root).json() == []
+    assert admin.get(root).json()[0]["id"] == app["id"]
     edit = dict(spec, enabled=False, version=1)
-    assert admin.patch(url, json=edit).status_code == 404
+    assert admin.patch(url, json=edit).status_code == 403
     keys = url + "/keys"
     payload = {"name": "sdk"}
     assert user.post(keys, json=dict(payload, expires_at="2020-01-01T00:00:00Z")).status_code == 422
@@ -372,7 +372,7 @@ def test_shared_mcp_grants(setup, monkeypatch):
     server = admin.patch(url + "/tools", json={"version": server["version"], "tool_ids": [tid]}).json()
     app = user.post("/api/me/apps", json={"name": "voice", "model": "cascade-local"}).json()
     grants = "/api/me/apps/" + app["id"] + "/mcp"
-    assert admin.get(grants).status_code == 404
+    assert admin.get(grants).json() == user.get(grants).json()
     assert not user.get(grants).json()["tools"][0]["selected"]
     assert user.patch(grants, json={"version": app["version"], "tool_ids": ["bad"]}).status_code == 422
     saved = user.patch(grants, json={"version": app["version"], "tool_ids": [tid]})
@@ -413,8 +413,8 @@ def test_session_defaults_access_and_validation(setup):
     initial = member.get(url).json()
     assert initial["defaults"]["allow_override"] is True
     assert initial["defaults"]["instructions"] is None
-    assert owner.get(url).status_code == 404
-    assert owner.patch(url, json={"version": app["version"], "defaults": {}}).status_code == 404
+    assert owner.get(url).json() == initial
+    assert owner.patch(url, json={"version": app["version"] + 1, "defaults": {}}).status_code == 409
     for invalid in [{"temperature": 2.1}, {"top_k": 0}, {"max_tokens": 0},
                     {"history_turns": -1}, {"allow_override": "false"},
                     {"max_tool_rounds": 6}, {"extra_body": {"url": "https://invalid.test"}}]:
@@ -476,6 +476,15 @@ def test_global_mcp_inspection_and_inherited_counts(setup, monkeypatch):
     url = root + "/" + created.json()["id"]
     server = admin.post(url + "/discover").json()
     tid = server["tools"][0]["id"]
+    shared = "/api/me/mcp/" + server["id"]
+    listing = one.get("/api/me/mcp")
+    assert listing.json()["servers"][0]["id"] == server["id"]
+    assert "fixture-secret" not in listing.text and "mcp.test" not in listing.text
+    rename = {"version": server["version"], "name": "Renamed"}
+    assert one.patch(shared, json={**rename, "authorization": "forbidden"}).status_code == 422
+    server = one.patch(shared, json=rename).json()
+    assert two.get("/api/me/mcp").json()["servers"][0]["name"] == "Renamed"
+    assert two.patch(shared, json=rename).status_code == 409
     inspect_url = url + "/tools/" + tid + "/inspect"
     assert two.post(inspect_url, json={"version": server["version"]}).status_code == 403
     inspected = admin.post(inspect_url, json={"version": server["version"]})
@@ -491,10 +500,10 @@ def test_global_mcp_inspection_and_inherited_counts(setup, monkeypatch):
     for user, item in ((one, a), (two, b)):
         tools = user.get(grants(item)).json()["tools"]
         assert len(tools) == 1 and tools[0]["available"] and not tools[0]["selected"]
-    assert two.patch(grants(a), json={"version": a["version"], "tool_ids": [tid]}).status_code == 404
-    saved = one.patch(grants(a), json={"version": a["version"], "tool_ids": [tid]})
+    assert {item["id"] for item in two.get("/api/me/apps").json()} == {a["id"], b["id"]}
+    saved = two.patch(grants(a), json={"version": a["version"], "tool_ids": [tid]})
     assert saved.is_success
-    assert one.get("/api/me/apps").json()[0]["mcp_tool_count"] == 1
+    assert next(item for item in one.get("/api/me/apps").json() if item["id"] == a["id"])["mcp_tool_count"] == 1
     assert admin.get(root).json()["servers"][0]["app_count"] == 1
     assert admin.get(root).json()["servers"][0]["tools"][0]["app_count"] == 1
     issued = one.post("/api/me/apps/" + a["id"] + "/keys", json={"name": "SDK"}).json()
@@ -514,7 +523,7 @@ def test_global_mcp_inspection_and_inherited_counts(setup, monkeypatch):
         grant_b.version = saved_b.json()["version"]
         assert set(mcp_executor.routes(engine, setup, grant_b)) == {"global__lookup"}
         assert admin.get(root).json()["servers"][0]["app_count"] == 2
-        server = admin.patch(url + "/tools", json={"version": server["version"], "tool_ids": []}).json()
+        server = two.patch(shared + "/tools", json={"version": server["version"], "tool_ids": []}).json()
         assert mcp_executor.routes(engine, setup, grant) == {}
         assert mcp_executor.routes(engine, setup, grant_b) == {}
     finally:
@@ -540,10 +549,9 @@ def test_configuration_and_key_removal(setup):
     url = root + "/" + row["id"]
     patch = {"version": 1, "defaults": {"temperature": 0, "vad_mode": "server_vad",
              "overlap_policy": "listen_only", "silence_ms": 600}, "tool_ids": []}
-    assert other.patch(url + "/configuration", json=patch).status_code == 404
     assert owner.patch(url + "/configuration", json=dict(patch, tool_ids=["unknown"])).status_code == 422
     assert owner.get(url + "/defaults").json()["version"] == 1
-    assert owner.patch(url + "/configuration", json=patch).json()["version"] == 2
+    assert other.patch(url + "/configuration", json=patch).json()["version"] == 2
     assert owner.patch(url + "/configuration", json=patch).status_code == 409
     assert owner.get(url + "/defaults").json()["defaults"]["temperature"] == 0
     for revoked in (False, True):
@@ -575,3 +583,30 @@ def test_v6_turn_settings():
     text = {"type": "session.update", "session": {"turn_detection": None, "modalities": ["text"]}}
     policy.apply(text)
     assert text["session"]["turn_detection"] is None
+
+
+def test_existing_resources_visible_after_approval(setup):
+    admin = signin(setup, "owner")
+    creator = signin(setup, "creator")
+    assert change(admin, profile(creator), "approve").is_success
+    root = "/api/me/apps"
+    app = creator.post(root, json={"name": "Existing", "model": "cascade-local"}).json()
+    url = root + "/" + app["id"]
+    server = admin.post("/api/admin/mcp", json={
+        "name": "Existing MCP", "label": "existing", "endpoint": "https://mcp.test/mcp",
+        "authorization": "Bearer original"}).json()
+    editor = signin(setup, "editor")
+    assert editor.get(root).status_code == 403
+    assert editor.get("/api/me/mcp").status_code == 403
+    assert change(admin, profile(editor), "approve").is_success
+    assert editor.get(root).json()[0]["owner_id"] == profile(creator)["id"]
+    assert editor.get("/api/me/mcp").json()["servers"][0]["id"] == server["id"]
+    spec = dict(name="Edited", enabled=True, model=app["model"], version=app["version"])
+    assert editor.patch(url, json=spec).is_success
+    assert creator.get(root).json()[0]["name"] == "Edited"
+    assert editor.get(url + "/keys").status_code == 404
+    assert editor.get(url + "/sessions").status_code == 404
+    assert editor.delete(url + "?version=2").status_code == 404
+    audit = admin.get("/api/admin/audit-events").json()
+    entry = next(row for row in audit if row["action"] == "app.update")
+    assert entry["actor_id"] == profile(editor)["id"]

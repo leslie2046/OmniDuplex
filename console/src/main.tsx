@@ -32,7 +32,8 @@ normalizeLegacyRoute()
 const personal: NavigationGroup = {label:'个人',links:[
   {id:'dashboard',label:'仪表盘',href:'/dashboard',icon:'ChartNoAxesCombined'},
   {id:'playground',label:'Playground',href:'/playground',icon:'Mic'},
-  {id:'apps',label:'我的应用',href:'/apps',icon:'Blocks'}
+  {id:'apps',label:'应用',href:'/apps',icon:'Blocks'},
+  {id:'mcp',label:'MCP',href:'/mcp',icon:'Mcp'}
 ]}
 const inference: NavigationGroup = {label:'推理管理',links:[
   {id:'services',label:'推理服务',href:'/services',icon:'Workflow'},
@@ -82,11 +83,10 @@ function App() {
   const pending=user?.status==='pending'
   const disabled=!session&&outcome==='disabled'
   const isAdmin=user?.role==='admin'
-  const adminPersonal:NavigationGroup={...personal,links:[...personal.links,{id:'mcp',label:'MCP',href:'/mcp',icon:'Mcp'}]}
-  const groups=isAdmin?[adminPersonal,inference,system]:[personal]
+  const groups=isAdmin?[personal,inference,system]:[personal]
   const currentLink=dashboard?personal.links[0]:play?personal.links[1]:apps?personal.links[2]:
     providers&&isAdmin?inference.links[1]:services&&isAdmin?inference.links[0]:
-    page==='alerts'&&isAdmin?inference.links[2]:settings&&isAdmin?system.links[2]:audit&&isAdmin?system.links[1]:mcp&&isAdmin?adminPersonal.links[3]:isAdmin&&route!==accountRoute?system.links[0]:undefined
+    page==='alerts'&&isAdmin?inference.links[2]:settings&&isAdmin?system.links[2]:audit&&isAdmin?system.links[1]:mcp?personal.links[3]:isAdmin&&route!==accountRoute?system.links[0]:undefined
   const settingsDetail=settings&&isAdmin?settingsTab(route):null
   const inferenceDetail=services&&isAdmin&&appId&&Object.hasOwn(appModes,appId)?appModes[appId as keyof typeof appModes]:undefined
   const current={id:currentLink?.id||'account',label:inferenceDetail||settingsDetail?.label||(route==='/apps/create'?'创建应用':currentLink?.label||'我的账户'),

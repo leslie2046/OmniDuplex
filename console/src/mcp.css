@@ -22,8 +22,9 @@
 .mcpConnection code {display:block;font-size:var(--od-caption)}
 .mcpCatalogHeading .tools {gap:var(--od-space-3)}
 .mcpToolList {border:1px solid var(--od-line);border-radius:var(--od-control-radius);overflow:hidden}
-.mcpTool {display:flex;width:100%;text-align:left;align-items:center;justify-content:space-between;gap:var(--od-space-3);padding:var(--od-space-3);min-height:var(--od-row);border:0;border-bottom:1px solid var(--od-line);background:var(--od-surface);color:var(--od-text);font:inherit;cursor:pointer}
-.mcpTool:last-child {border-bottom:0}
+.mcpToolRow {display:flex;align-items:center;padding-inline-end:var(--od-space-3);border-bottom:1px solid var(--od-line)}
+.mcpTool {display:flex;min-width:0;flex:1;text-align:left;align-items:center;justify-content:space-between;gap:var(--od-space-3);padding:var(--od-space-3);min-height:var(--od-row);border:0;background:var(--od-surface);color:var(--od-text);font:inherit;cursor:pointer}
+.mcpToolRow:last-child {border-bottom:0}
 .mcpTool:hover,.mcpTool:focus-visible {background:var(--od-selected)}
 .mcpTool:focus-visible {outline-offset:-3px}
 .mcpTool>svg {flex:none;color:var(--od-muted)}
