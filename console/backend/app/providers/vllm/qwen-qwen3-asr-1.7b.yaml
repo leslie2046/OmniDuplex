@@ -1,5 +1,13 @@
 model: Qwen/Qwen3-ASR-1.7B
-kind: asr
-aliases: [Qwen3-ASR-1.7B]
-features: [语音转写, 多语言]
-parameters: []
+label:
+  zh_Hans: Qwen/Qwen3-ASR-1.7B
+  en_US: Qwen/Qwen3-ASR-1.7B
+model_type: speech2text
+aliases:
+- Qwen3-ASR-1.7B
+features:
+- transcription
+- multilingual
+model_properties:
+  mode: transcription
+parameter_rules: []

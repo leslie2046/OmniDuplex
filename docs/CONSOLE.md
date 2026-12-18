@@ -384,7 +384,13 @@ Stage 运维明确显示未进入维护、会话排空中及剩余路数、网�
 
 例如，vLLM 的 `qwen-qwen3.5-9b.yaml` 使用上游 ID `Qwen/Qwen3.5-9B`，并声明短名 `Qwen3.5-9B`。匹配使用供应商 preset ID、阶段和不区分大小写的完整模型 ID 或显式别名。应用中的显示名称不参与匹配。未命中时依次使用供应商、阶段通用配置，自定义名称不会被模糊匹配。DeepSeek 开启思考时按网关支持范围收窄参数。
 
-新增模型时填写 `model`、`kind`（`llm` 或 `asr`）、`features` 和 `parameters`，可选填 `aliases` 和 `limits`。例如 MiniMax 的 `limits.temperature` 将范围收窄到 0.01–1。参数默认值继承公共规则，未声明默认值时由服务决定。重复别名、超出公共范围的上下限、跨阶段参数会导致目录校验失败。新增协议字段还需扩展 SessionDefaults、网关映射和推理服务。修改后重建并重启 API。
+模型文件参考 [Dify 官方模型插件](https://github.com/langgenius/dify-official-plugins/tree/8b9ca9462ca4654c2f807a1c1a99ee761d53d32b/models) 的结构及部分参数数据，按 OmniDuplex 的协议和网关限制改写。文件中的 `reference` 为该版本下的相对路径，只用于溯源。千问对应 tongyi，vLLM 参考 openai_api_compatible，Xinference 参考动态规则。无对应条目的模型使用项目定义。运行时不访问插件仓库。
+
+- `model`、`aliases` 和双语 `label` 分别用于上游 ID、别名和展示。语言模型使用 `model_type: llm`，语音识别使用 `speech2text`。能力标识 `features` 由后端转换为界面标签。
+- `model_properties` 记录模式、上下文长度或转写文件属性。自托管模型的上下文为 null 时由部署配置决定。文件属性只用于描述上游，实时音频仍遵守网关协议。
+- `parameter_rules` 中 `scope: session` 声明可配置参数。名称通过 `use_template` 映射到会话字段，例如千问的 max_completion_tokens 对应 max_tokens。范围取模型、网关和已知上下文上限的交集，推荐默认值超出范围时取最近边界。浮层关闭开关后仍由服务决定实际值。
+- `scope: upstream` 保留上游选项，例如思考强度和回复格式。此类元数据不进入会话参数列表或请求体。新增可下发字段还须扩展 SessionDefaults、网关映射和推理服务。
+- 以 `qwen/qwen-plus.yaml` 为例，温度默认 0.3，Top P 为 0.1–0.9。重复别名、错误类型、越界默认值和无交集的范围均会触发校验错误。修改后运行 `python -m pytest tests/test_provider_model_schema.py`（位于 console/backend），重建并重启 API。
 
 `GET /api/me/apps/model-schema` 返回配置元数据。可用模型接口的 `profile` 与保存应用时的校验共用同一套匹配规则。能力标签来自静态声明，实际可用性取决于上游服务和部署配置。
 

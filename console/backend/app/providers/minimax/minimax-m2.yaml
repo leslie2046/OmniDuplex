@@ -1,6 +1,69 @@
+# Adapted for OmniDuplex from Dify model metadata. See LICENSE-DIFY.
 model: MiniMax-M2
-kind: llm
-features: [文本生成, 流式输出, 工具调用, 推理]
-parameters: [temperature, max_tokens, top_p]
-limits:
-  temperature: {min: 0.01, max: 1}
+label:
+  zh_Hans: MiniMax-M2
+  en_US: MiniMax-M2
+model_type: llm
+features:
+- text-generation
+- streaming
+- tool-call
+- reasoning
+- agent-thought
+- stream-tool-call
+model_properties:
+  mode: chat
+  context_size: 204800
+reference: models/minimax/models/llm/minimax-m2.yaml
+parameter_rules:
+- name: temperature
+  use_template: temperature
+  scope: session
+  label:
+    zh_Hans: 温度
+    en_US: Temperature
+  type: float
+  required: false
+  default: 0.1
+  min: 0.01
+  max: 1
+  step: 0.01
+  help:
+    zh_Hans: 值越低，回答越稳定。
+    en_US: Lower values make responses more predictable.
+- name: max_tokens
+  use_template: max_tokens
+  scope: session
+  label:
+    zh_Hans: 最大输出 Token
+    en_US: Maximum output tokens
+  type: int
+  required: false
+  default: 10240
+  min: 1
+  max: 204800
+  step: 1
+  help:
+    zh_Hans: 限制单次生成的输出长度，仍受剩余上下文限制。
+    en_US: Bound output length within the remaining context.
+- name: top_p
+  use_template: top_p
+  scope: session
+  label:
+    zh_Hans: Top P
+    en_US: Top P
+  type: float
+  required: false
+  default: 0.95
+  min: 0.01
+  max: 1
+  step: 0.01
+  help:
+    zh_Hans: 只从累计概率达到阈值的候选词中采样。
+    en_US: Limit sampling to a cumulative probability mass.
+- name: presence_penalty
+  scope: upstream
+  type: float
+- name: frequency_penalty
+  scope: upstream
+  type: float

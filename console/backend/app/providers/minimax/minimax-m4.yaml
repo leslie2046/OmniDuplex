@@ -1,6 +1,57 @@
+# Adapted for OmniDuplex from Dify model metadata. See LICENSE-DIFY.
 model: MiniMax-M4
-kind: llm
-features: [文本生成, 流式输出, 工具调用, 推理]
-parameters: [temperature, max_tokens, top_p]
-limits:
-  temperature: {min: 0.01, max: 1}
+label:
+  zh_Hans: MiniMax-M4
+  en_US: MiniMax-M4
+model_type: llm
+features:
+- text-generation
+- streaming
+- tool-call
+- reasoning
+- agent-thought
+- vision
+- video
+- stream-tool-call
+model_properties:
+  mode: chat
+  context_size: 1000000
+reference: models/minimax/models/llm/minimax-m4.yaml
+parameter_rules:
+- name: max_tokens
+  use_template: max_tokens
+  scope: session
+  label:
+    zh_Hans: 最大输出 Token
+    en_US: Maximum output tokens
+  type: int
+  required: false
+  default: 131072
+  min: 1
+  max: 262144
+  step: 1
+  help:
+    zh_Hans: 限制单次生成的输出长度，仍受剩余上下文限制。
+    en_US: Bound output length within the remaining context.
+- name: effort
+  scope: upstream
+  type: string
+  label:
+    en_US: Effort
+    zh_Hans: 思考强度
+  required: false
+  default: max
+  options:
+  - low
+  - medium
+  - high
+  - xhigh
+  - max
+- name: exclude_reasoning_tokens
+  scope: upstream
+  type: boolean
+  label:
+    en_US: Hide the thought process
+    zh_Hans: 隐藏思考过程
+  required: false
+  default: true

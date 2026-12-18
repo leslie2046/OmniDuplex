@@ -2084,6 +2084,13 @@ export interface components {
              */
             status: "active" | "expired" | "revoked";
         };
+        /** Localized */
+        Localized: {
+            /** En Us */
+            en_US: string;
+            /** Zh Hans */
+            zh_Hans: string;
+        };
         /** LocalLoginStatus */
         LocalLoginStatus: {
             /** Enabled */
@@ -2331,6 +2338,8 @@ export interface components {
         ModelProfile: {
             /** Features */
             features: string[];
+            label?: components["schemas"]["Localized"] | null;
+            model_properties?: components["schemas"]["Properties"] | null;
             /** Overrides */
             overrides?: {
                 [key: string]: components["schemas"]["Rule"];
@@ -2601,6 +2610,20 @@ export interface components {
             username?: string | null;
             /** Version */
             version: number;
+        };
+        /** Properties */
+        Properties: {
+            /** Context Size */
+            context_size?: number | null;
+            /** File Upload Limit */
+            file_upload_limit?: number | null;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "chat" | "transcription";
+            /** Supported File Extensions */
+            supported_file_extensions?: string | null;
         };
         /** ProviderAppReference */
         ProviderAppReference: {
@@ -3112,6 +3135,8 @@ export interface components {
             default?: number | string | null;
             /** Exclude */
             exclude?: number[];
+            /** Help */
+            help?: string | null;
             /** Label */
             label: string;
             /** Length */

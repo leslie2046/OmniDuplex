@@ -1,5 +1,13 @@
 model: openai/whisper-large-v3
-kind: asr
-aliases: [whisper-large-v3]
-features: [语音转写, 多语言]
-parameters: []
+label:
+  zh_Hans: openai/whisper-large-v3
+  en_US: openai/whisper-large-v3
+model_type: speech2text
+aliases:
+- whisper-large-v3
+features:
+- transcription
+- multilingual
+model_properties:
+  mode: transcription
+parameter_rules: []

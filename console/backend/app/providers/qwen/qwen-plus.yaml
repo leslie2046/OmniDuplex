@@ -1,5 +1,106 @@
+# Adapted for OmniDuplex from Dify model metadata. See LICENSE-DIFY.
 model: qwen-plus
-kind: llm
-aliases: [qwen-plus-latest]
-features: [文本生成, 流式输出, 工具调用]
-parameters: [temperature, max_tokens, top_p, presence_penalty]
+label:
+  zh_Hans: qwen-plus
+  en_US: qwen-plus
+model_type: llm
+aliases:
+- qwen-plus-latest
+features:
+- text-generation
+- streaming
+- tool-call
+- multi-tool-call
+- agent-thought
+- stream-tool-call
+model_properties:
+  mode: chat
+  context_size: 1000000
+reference: models/tongyi/models/llm/qwen-plus.yaml
+parameter_rules:
+- name: temperature
+  use_template: temperature
+  scope: session
+  label:
+    zh_Hans: 温度
+    en_US: Temperature
+  type: float
+  required: false
+  default: 0.3
+  min: 0.0
+  max: 2.0
+  step: 0.01
+  help:
+    zh_Hans: 值越低，回答越稳定。
+    en_US: Lower values make responses more predictable.
+- name: max_tokens
+  use_template: max_tokens
+  scope: session
+  label:
+    zh_Hans: 最大输出 Token
+    en_US: Maximum output tokens
+  type: int
+  required: false
+  default: 8192
+  min: 1
+  max: 32768
+  step: 1
+  help:
+    zh_Hans: 限制单次生成的输出长度，仍受剩余上下文限制。
+    en_US: Bound output length within the remaining context.
+- name: top_p
+  use_template: top_p
+  scope: session
+  label:
+    zh_Hans: Top P
+    en_US: Top P
+  type: float
+  required: false
+  default: 0.8
+  min: 0.1
+  max: 0.9
+  step: 0.01
+  help:
+    zh_Hans: 只从累计概率达到阈值的候选词中采样。
+    en_US: Limit sampling to a cumulative probability mass.
+- name: top_k
+  scope: upstream
+  type: int
+  label:
+    zh_Hans: 取样数量
+    en_US: Top k
+  min: 0
+  max: 99
+- name: seed
+  scope: upstream
+  type: int
+  label:
+    zh_Hans: 随机种子
+    en_US: Random seed
+  required: false
+  default: 1234
+- name: repetition_penalty
+  scope: upstream
+  type: float
+  label:
+    zh_Hans: 重复惩罚
+    en_US: Repetition penalty
+  required: false
+  default: 1.1
+- name: enable_search
+  scope: upstream
+  type: boolean
+  label:
+    zh_Hans: 联网搜索
+    en_US: Web Search
+  default: false
+- name: response_format
+  scope: upstream
+  type: string
+  label:
+    zh_Hans: 回复格式
+    en_US: Response Format
+  required: false
+  options:
+  - text
+  - json_object

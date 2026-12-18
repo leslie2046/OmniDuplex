@@ -1,4 +1,15 @@
+# Adapted for OmniDuplex from Dify model metadata. See LICENSE-DIFY.
 model: Qwen/Qwen3-ASR-1.7B
-kind: asr
-features: [语音转写, 多语言]
-parameters: []
+label:
+  zh_Hans: Qwen/Qwen3-ASR-1.7B
+  en_US: Qwen/Qwen3-ASR-1.7B
+model_type: speech2text
+features:
+- transcription
+- multilingual
+model_properties:
+  file_upload_limit: 50
+  supported_file_extensions: mp3,wav
+  mode: transcription
+reference: models/siliconflow/models/speech2text/qwen3-asr-1.7b.yaml
+parameter_rules: []

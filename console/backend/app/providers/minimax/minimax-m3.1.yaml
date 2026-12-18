@@ -1,6 +1,29 @@
 model: MiniMax-M3.1
-kind: llm
-features: [文本生成, 流式输出, 工具调用, 推理]
-parameters: [temperature, max_tokens, top_p]
-limits:
-  temperature: {min: 0.01, max: 1}
+label:
+  zh_Hans: MiniMax-M3.1
+  en_US: MiniMax-M3.1
+model_type: llm
+features:
+- text-generation
+- streaming
+- tool-call
+- reasoning
+model_properties:
+  mode: chat
+  context_size: null
+parameter_rules:
+- name: max_tokens
+  use_template: max_tokens
+  scope: session
+  label:
+    zh_Hans: 最大输出 Token
+    en_US: Maximum output tokens
+  type: int
+  required: false
+  default: 1024
+  min: 1
+  max: 32768
+  step: 1
+  help:
+    zh_Hans: 限制单次生成的输出长度，仍受剩余上下文限制。
+    en_US: Bound output length within the remaining context.

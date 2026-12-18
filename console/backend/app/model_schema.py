@@ -13,6 +13,7 @@ from .provider_presets import PRESETS
 class Rule(BaseModel):
     model_config = ConfigDict(extra="forbid")
     label: str
+    help: str | None = None
     min: float | None = None
     max: float | None = None
     step: float | None = None
@@ -21,21 +22,111 @@ class Rule(BaseModel):
     exclude: list[int] = Field(default_factory=list)
 
 
+class Localized(BaseModel):
+    zh_Hans: str
+    en_US: str
+
+
+class Properties(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["chat", "transcription"]
+    context_size: int | None = Field(default=None, gt=0)
+    file_upload_limit: int | None = Field(default=None, gt=0)
+    supported_file_extensions: str | None = None
+
+
 class ModelProfile(BaseModel):
     model_config = ConfigDict(extra="forbid")
     features: list[str]
     parameters: list[str]
     overrides: dict[str, Rule] = Field(default_factory=dict)
+    label: Localized | None = None
+    model_properties: Properties | None = None
+
+
+class Parameter(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, strict=True)
+    name: str = Field(min_length=1)
+    scope: Literal["session", "upstream"]
+    type: Literal["int", "float", "string", "boolean"]
+    use_template: str | None = None
+    label: Localized | None = None
+    help: Localized | None = None
+    required: bool = False
+    default: float | int | str | bool | None = None
+    min: float | None = None
+    max: float | None = None
+    step: float | None = Field(default=None, gt=0)
+    options: list[str] | None = None
+
+
+FEATURES = {
+    "text-generation": "文本生成", "streaming": "流式输出", "tool-call": "工具调用",
+    "reasoning": "推理", "vision": "视觉理解", "code-generation": "代码生成",
+    "instruction-following": "指令对话", "transcription": "语音转写", "multilingual": "多语言",
+    "multi-tool-call": "并行工具调用", "stream-tool-call": "流式工具调用",
+    "structured-output": "结构化输出", "video": "视频理解", "agent-thought": "智能体推理",
+}
 
 
 class Preset(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, str_min_length=1)
     model: str
-    kind: Literal["llm", "asr"]
+    label: Localized
+    model_type: Literal["llm", "speech2text"]
     aliases: list[str] = Field(default_factory=list)
     features: list[str] = Field(min_length=1)
-    parameters: list[str]
-    limits: dict[str, dict[Literal["min", "max"], float]] = Field(default_factory=dict)
+    model_properties: Properties
+    parameter_rules: list[Parameter]
+    reference: str | None = None
+
+
+def compile_profile(entry: Preset, base: ModelProfile, rules: dict[str, Rule]) -> ModelProfile:
+    if (entry.model_type == "llm") != (entry.model_properties.mode == "chat"):
+        raise ValueError("model type does not match mode")
+    if set(entry.features) - FEATURES.keys():
+        raise ValueError("unknown model feature")
+    profile = ModelProfile(features=[FEATURES[f] for f in entry.features], parameters=[],
+                           label=entry.label, model_properties=entry.model_properties)
+    seen = set()
+    for param in entry.parameter_rules:
+        if param.name in seen:
+            raise ValueError(f"duplicate parameter: {param.name}")
+        seen.add(param.name)
+        if param.scope == "upstream":
+            if param.use_template or param.name in base.parameters:
+                raise ValueError(f"ambiguous upstream parameter: {param.name}")
+            if param.options and param.default is not None and param.default not in param.options:
+                raise ValueError(f"invalid upstream option: {param.name}")
+            continue
+        key = param.use_template
+        if (key not in base.parameters or key in profile.overrides
+                or param.name not in ({key, "max_completion_tokens"} if key == "max_tokens" else {key})):
+            raise ValueError(f"unsupported session parameter: {param.name}")
+        limit = rules[key]
+        integer = key == "max_tokens"
+        if (param.type != ("int" if integer else "float") or param.label is None
+                or param.min is None or param.max is None or param.step != limit.step
+                or param.required or param.options is not None):
+            raise ValueError(f"invalid session parameter: {key}")
+        default = param.default
+        if default is not None and (type(default) not in (int, float) or not param.min <= default <= param.max):
+            raise ValueError(f"invalid default: {key}")
+        if integer and any(v is not None and int(v) != v for v in (param.min, param.max, default)):
+            raise ValueError(f"expected integer bounds: {key}")
+        lo, hi = max(limit.min, param.min), min(limit.max, param.max)
+        if integer and entry.model_properties.context_size:
+            hi = min(hi, entry.model_properties.context_size)
+        if lo > hi:
+            raise ValueError(f"no supported range: {key}")
+        # Keep the upstream definition intact. Controls must fit the gateway.
+        if default is not None:
+            default = min(hi, max(lo, default))
+        profile.parameters.append(key)
+        profile.overrides[key] = Rule(label=param.label.zh_Hans, min=lo, max=hi,
+                                      step=param.step, default=default, exclude=limit.exclude,
+                                      help=param.help.zh_Hans if param.help else None)
+    return profile
 
 
 class ModelCatalog(BaseModel):
@@ -55,21 +146,12 @@ def load_catalog(root: Path) -> ModelCatalog:
         if provider not in PRESETS:
             raise ValueError(f"unknown provider: {path}")
         entry = Preset.model_validate(yaml.safe_load(path.read_text(encoding="utf8")))
-        asr = entry.kind == "asr"
+        asr = entry.model_type == "speech2text"
         base = result.profiles["asr" if asr else provider if provider in result.profiles else "cascade-api"]
-        if (not set(entry.parameters) <= set(base.parameters)
-                or len(set(entry.parameters)) != len(entry.parameters)
-                or not entry.limits.keys() <= set(entry.parameters)):
-            raise ValueError(f"invalid parameters: {path}")
-        profile = ModelProfile(features=entry.features, parameters=entry.parameters)
-        for key, bounds in entry.limits.items():
-            rule = result.rules[key]
-            narrowed = rule.model_copy(update=bounds)
-            if (rule.min is None or rule.max is None
-                    or not rule.min <= narrowed.min <= narrowed.max <= rule.max
-                    or (rule.default is not None and not narrowed.min <= rule.default <= narrowed.max)):
-                raise ValueError(f"invalid limits: {path}")
-            profile.overrides[key] = narrowed
+        try:
+            profile = compile_profile(entry, base, result.rules)
+        except ValueError as exc:
+            raise ValueError(f"{path}: {exc}") from exc
         group = (result.asr_providers if asr else result.providers).setdefault(provider, {})
         for name in [entry.model, *entry.aliases]:
             if name.casefold() in group:
@@ -88,10 +170,16 @@ def model_profile(preset, model_id, kind="llm", thinking=False):
     key = (model_id or "").casefold()
     if kind == "asr":
         return spec.asr_providers.get(preset, {}).get(key, spec.profiles["asr"])
-    if preset == "deepseek" and thinking and key != "deepseek-reasoner":
-        return spec.profiles["deepseek-thinking"]
     fallback = spec.profiles.get(preset) if preset in PRESETS else None
-    return spec.providers.get(preset, {}).get(key, fallback or spec.profiles["cascade-api"])
+    profile = spec.providers.get(preset, {}).get(key, fallback or spec.profiles["cascade-api"])
+    if preset == "deepseek" and thinking:
+        allowed = spec.profiles["deepseek-thinking"]
+        return profile.model_copy(update={
+            "features": allowed.features,
+            "parameters": [k for k in profile.parameters if k in allowed.parameters],
+            "overrides": {k: r for k, r in profile.overrides.items() if k in allowed.parameters},
+        })
+    return profile
 
 
 def validate_parameters(defaults, mode, preset=None, model_id=None, thinking=False):
