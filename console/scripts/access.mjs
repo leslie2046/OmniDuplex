@@ -31,7 +31,7 @@ try {
   await member.setViewportSize({width:320,height:800})
   await member.getByRole('button',{name:'切换侧栏'}).click()
   const navigation=member.getByRole('navigation',{name:'控制台'})
-  await navigation.getByRole('link',{name:'我的应用'}).click()
+  await navigation.getByRole('link',{name:'应用',exact:true}).click()
   await expect(navigation).toBeHidden()
   const modal=member.getByRole('dialog').last()
   const confirm=modal.locator('.ant-modal-footer .ant-btn-primary')
