@@ -316,7 +316,7 @@ test('应用会话默认值保存并由 Playground 继承锁定字段',async({pa
   await page.getByRole('combobox',{name:'轮次检测'}).press('ArrowDown')
   await page.locator('.ant-select-dropdown:visible').getByText('语义检测',{exact:true}).click()
   await page.getByRole('switch',{name:'Smart Turn'}).click()
-  await expect(page.getByText('VAD',{exact:true})).toBeVisible()
+  await expect(page.locator('.ant-select-selection-item[title="VAD"]')).toBeVisible()
   await page.getByRole('link',{name:'模型配置'}).click()
   await page.getByRole('button',{name:'查看响应判定参数'}).click()
   await expect(page.getByText(/Judge 由推理服务指定/)).toBeVisible()
