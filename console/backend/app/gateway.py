@@ -13,7 +13,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosedOK, WebSocketException
 
 from .access import digest, lock_access, now
-from .api_binding import Binding, resolve
+from .api_binding import Binding, is_local, resolve
 from .api_route_proof import attach, ASR_ROUTE_FIELD, ASR_ACK_FIELD
 from .asr_binding import resolve_asr
 from .config import Settings
@@ -107,8 +107,7 @@ def authorize(engine, cfg, socket):
             db.rollback()
             return None
         asr = resolve_asr(db, cfg, app, binding) if app.asr_model_id else None
-        required = app.model == "cascade-api" and cfg.api_asr_enabled == "api"
-        if (required or app.asr_model_id) and asr is None:
+        if app.asr_model_id and asr is None:
             db.rollback()
             return None
         if paused(db,cfg,app.model):
@@ -132,9 +131,9 @@ def authorize(engine, cfg, socket):
         grant = Grant("ses_" + uuid4().hex, app.owner_id, app.id, app.version, app.model, upstream, key_id, sid, app.session_defaults, binding, asr)
         db.add(RealtimeSession(id=grant.id, user_id=app.owner_id, app_id=app.id,
                                app_version=app.version, source="sdk" if key_id else "browser",
-                               key_id=key_id, model=app.model, llm_model=binding.model_id if binding else None,
-                               provider_id=binding.provider_id if binding else None,
-                               provider_model_id=binding.id if binding else None,
+                               key_id=key_id, model=app.model, llm_model=binding.model_id if binding and not is_local(binding) else None,
+                               provider_id=binding.provider_id if binding and not is_local(binding) else None,
+                               provider_model_id=binding.id if binding and not is_local(binding) else None,
                                asr_provider_id=asr.provider_id if asr else None,
                                asr_provider_model_id=asr.id if asr else None,
                                asr_upstream_model=asr.model_id if asr else None, trace_enabled=True, mcp_trace_enabled=cfg.mcp_executor_enabled, lease_until=deadline, route_ref=route_ref(upstream)))
@@ -169,21 +168,22 @@ def finish(engine, grant, reason):
 
 async def relay(socket, upstream, engine, cfg, grant):
     trace = TraceWriter(engine, grant.id, browser=grant.key_id is None,
-                        provider_usage=grant.binding is not None, provider_asr=grant.asr_binding is not None)
+                        provider_usage=grant.binding is not None and not is_local(grant.binding), provider_asr=grant.asr_binding is not None)
     policy = SessionPolicy(grant.model, grant.defaults)
     internal_route = None
-    if grant.binding and grant.binding.worker_route:
+    if grant.asr_binding or (grant.binding and grant.binding.worker_route):
         def internal_route(event):
             key = cfg.cascade_api_route_secret.get_secret_value()
-            attach(event, grant.binding, key)
+            if grant.binding and grant.binding.worker_route:
+                attach(event, grant.binding, key)
             if grant.asr_binding:
                 attach(event, grant.asr_binding, key, field=ASR_ROUTE_FIELD)
     mcp = McpRelay(engine, cfg, grant, upstream, socket, trace.enqueue) if cfg.mcp_executor_enabled else None
-    shared = cfg.shared_cascade and grant.model in ("cascade-local", "cascade-api")
+    shared = (cfg.shared_cascade or is_local(grant.binding)) and grant.model in ("cascade-local", "cascade-api")
     guard = SharedSession() if shared else None
     llm_route = None
     if shared:
-        llm_route = grant.binding.worker_route if grant.binding else "local"
+        llm_route = grant.binding.worker_route if grant.binding and not is_local(grant.binding) else "local"
         if grant.model == "cascade-api" and (not grant.binding or not llm_route):
             return "llm_route_unconfirmed", 1011
     route_ready = asyncio.Event()
@@ -254,7 +254,8 @@ async def relay(socket, upstream, engine, cfg, grant):
                     session = event.get("session")
                     if not isinstance(session, dict) or session.get(ASR_ACK_FIELD) != grant.asr_binding.worker_route:
                         return "asr_route_unconfirmed", 1011
-                    route_ready.set()
+                    if not shared:
+                        route_ready.set()
             if shared and event["type"] in ("session.created", "session.updated") and route_update_sent:
                 session = event.get("session")
                 if isinstance(session, dict) and session.get(LLM_ACK_FIELD) == llm_route:

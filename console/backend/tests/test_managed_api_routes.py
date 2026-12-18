@@ -89,7 +89,7 @@ def test_managed_application_keys_route_and_pin_versions(setup, monkeypatch, tmp
         _, second = create_model(admin, "vllm", "http://router:8099/v1", "second")
         assert not cfg.cascade_api_routes and not cfg.provider_connections
         choices = member.get("/api/me/apps/available-api-models")
-        assert {m["id"] for m in choices.json()} == {first["id"], second["id"]}
+        assert {m["id"] for m in choices.json()} == {first["id"], second["id"], "local-llm"}
         assert SECRET not in choices.text and TOKEN not in choices.text
         assert SECRET not in admin.get("/api/admin/providers").text
         root = "/api/me/apps"

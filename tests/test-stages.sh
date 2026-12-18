@@ -12,8 +12,8 @@ cat > "$tmp/bin/docker" <<'MOCK'
 printf '%s\n' "$*" >> "$DOCKER_LOG"
 services="asr judge llm talker code2wav"
 if [ "${MOCK_API:-0}" = 1 ]; then services="asr judge llm-api talker code2wav"; fi
-if [ "${OMNI_ASR_API_ENABLED:-0}" = 1 ]; then services="$services asr-api"; fi
 if [ "${OMNIDUPLEX_SHARED_LLM:-0}" = 1 ]; then services="asr judge llm llm-api talker code2wav"; fi
+if [ "${OMNI_ASR_API_ENABLED:-0}" = 1 ]; then services="$services asr-api"; fi
 case "$*" in
   "inspect --format "*State.StartedAt*)
     if [ "${MOCK_CHANGED:-0}" = 1 ] && grep -q 'force-recreate llm' "$DOCKER_LOG"; then echo 'head-id new true'; else echo 'head-id old true'; fi ;;
@@ -105,24 +105,20 @@ if grep -F ' down' "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
 if MOCK_HEAD=1 MOCK_IMAGE_MISMATCH=1 OMNI_CONFIRM_DRAINED=1 run cascade_judge_9b upgrade; then exit 1; fi
 grep -F 'up -d --no-build --pull never --force-recreate' "$DOCKER_LOG"
-# API ASR is opt-in, shares no GPU stage restart, and never auto-replaces Head.
+# API cascade keeps all four routes available without replacing Head.
 : > "$DOCKER_LOG"
 MOCK_API=1 run cascade_judge_api start
-grep -F 'up -d --no-build --no-recreate head asr judge llm-api talker code2wav' "$DOCKER_LOG"
-if grep -F 'up -d --no-build --no-recreate head asr judge llm-api talker code2wav asr-api' "$DOCKER_LOG"; then exit 1; fi
+grep -F 'up -d --no-build --no-recreate head asr judge llm llm-api talker code2wav asr-api' "$DOCKER_LOG"
 : > "$DOCKER_LOG"
-OMNI_ASR_API_ENABLED=1 MOCK_API=1 run cascade_judge_api start
-grep -F 'up -d --no-build --no-recreate head asr judge llm-api talker code2wav asr-api' "$DOCKER_LOG"
-: > "$DOCKER_LOG"
-OMNI_ASR_API_ENABLED=1 MOCK_API=1 MOCK_HEAD=1 run cascade_judge_api restart asr-api
+MOCK_API=1 MOCK_HEAD=1 run cascade_judge_api restart asr-api
 grep -F 'up -d --no-build --no-deps --force-recreate asr-api' "$DOCKER_LOG"
 test "$(grep -c 'up -d' "$DOCKER_LOG")" -eq 1
 : > "$DOCKER_LOG"
-if OMNI_ASR_API_ENABLED=1 MOCK_API=1 MOCK_HEAD=1 MOCK_HEAD_ASR=0 run cascade_judge_api restart asr-api; then exit 1; fi
+if MOCK_API=1 MOCK_HEAD=1 MOCK_HEAD_ASR=0 run cascade_judge_api restart asr-api; then exit 1; fi
 if grep -F 'up -d' "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
-if OMNI_ASR_API_ENABLED=1 run cascade_judge_9b start; then exit 1; fi
-test ! -s "$DOCKER_LOG"
+OMNI_ASR_API_ENABLED=1 run cascade_judge_9b start
+if grep -E "asr-api|llm-api" "$DOCKER_LOG"; then exit 1; fi
 echo 'Native stage lifecycle command tests passed'
 
 : > "$DOCKER_LOG"
@@ -138,20 +134,3 @@ done
 : > "$DOCKER_LOG"
 if MOCK_HEAD=1 MOCK_CHANGED=1 run cascade_shared restart llm; then exit 1; fi
 if MOCK_HEAD=1 MOCK_UNROUTABLE=1 OMNI_STAGE_WAIT_SECONDS=1 run cascade_shared restart llm; then exit 1; fi
-if OMNI_ASR_API_ENABLED=1 run cascade_shared start; then exit 1; fi
-
-# File-only configuration must select the same topology for both start paths.
-echo 'OMNI_ASR_API_ENABLED=api' >> "$tmp/.env.pipeline"
-for parallel in 0 1; do
-  : > "$DOCKER_LOG"
-  OMNI_PARALLEL_STAGE_INIT=$parallel MOCK_API=1 run cascade_judge_api start
-  grep -E 'up -d .* asr-api( |$)' "$DOCKER_LOG"
-  if grep -E 'up -d .* asr( |$)' "$DOCKER_LOG"; then exit 1; fi
-done
-: > "$DOCKER_LOG"
-if MOCK_HEAD=1 MOCK_API=1 run cascade_judge_api restart asr; then exit 1; fi
-if MOCK_HEAD=1 MOCK_API=1 run cascade_judge_api restart asr-api; then exit 1; fi
-if grep -F 'up -d' "$DOCKER_LOG"; then exit 1; fi
-OMNI_ASR_API_ENABLED=local MOCK_API=1 run cascade_judge_api start
-grep -F 'head asr judge llm-api talker code2wav' "$DOCKER_LOG"
-if OMNI_ASR_API_ENABLED=typo run cascade_judge_api config; then exit 1; fi

@@ -1,14 +1,13 @@
-# Experimental API LLM pipeline
+# 级联应用的 ASR 和 LLM 选择
 
-Run only the native split-stage deployment. Configure `.env.pipeline` on the server:
-```dotenv
-OMNI_EXPERIMENTAL_CASCADE=1
-OMNI_LLM_API_BASE_URL=http://127.0.0.1:8099/v1
-OMNI_LLM_API_KEY=
-OMNI_LLM_API_MODEL=qwen3.5-9b
-```
-Use the exact model ID advertised by the remote router. The root must include
-`/v1` if the provider uses that prefix. Do not enter credentials in WebUI.
+| 部署 | APP | ASR | LLM |
+| --- | --- | --- | --- |
+| cascade_judge_9b | cascade-local | 本地 | 本地 |
+| cascade_judge_api | cascade-api | 本地或托管 ASR | 本地或托管 LLM |
+
+API 级联在同一个 Head 上常驻本地 ASR、LLM 和两个 API Worker。请预留本地模型显存。按下文「Console 托管 API LLM 模型」配置签名密钥及两个独立的解析令牌。升级前先排空会话并停止旧部署。移除原来的 OMNI_ASR_API_ENABLED 环境变量，启动脚本会自动选择服务。
+
+APP 通过现有模型列表选择本地 LLM（provider_model_id 为 local-llm）或托管模型 ID。asr_model_id 留空走本地，指定托管 ASR 时每轮提交整段音频进行非流式识别。两个选择独立生效。未绑定 LLM 的 APP 不可连接。直接连接 Head 且无路由签名时使用本地模型，托管模型须经 Console Gateway。
 
 Build an image that includes `llm-api` and set `OMNI_IMAGE` to that image in
 `.env.pipeline`. Before switching profiles or upgrading the former in-Head API
@@ -27,11 +26,9 @@ workers to attach before serving Realtime requests. Container startup checks
 the installed compatibility patches. The build and `verify` run the full
 runtime checks.
 
-Stage 2 runs in the CPU-only `llm-api` container, which owns the provider
-credentials and streams results to Head over a private Unix socket. Head
-routes requests through the native StagePool, forwards sentences to TTS and
-handles the tool ledger. It reuses the Judge model configuration as ingress
-metadata. The remaining model stages use their normal headless containers.
+Stage 2 routes signed LLM requests to the CPU-only llm-api worker and
+uses the native GPU LLM for local sessions. API workers communicate with
+Head over private Unix sockets.
 API requests use standard messages and tools with SSE. Tool follow-up replays
 the provider's original tool IDs and available continuation metadata. The
 metadata stays in the server-side tool exchange and out of transcripts and TTS.
@@ -92,12 +89,14 @@ OD_CASCADE_API_ROUTES='{"qwen":{"connection_ref":"internal","model_id":"qwen3.5-
 
 客户端仅使用应用 API Key 连接统一 `/v1/realtime`，可以省略 model 查询参数和 session.model。Gateway 从应用解析 Pipeline、LLM 和会话默认参数；API LLM Worker 按请求向私有 Console 解析接口读取版本固定的配置，调用对应 Provider Adapter。
 
-一次性配置 Console 私有 .env.console（分别生成两个至少 32 字节的独立随机值）：
+一次性配置 Console 私有 .env.console（分别生成三个至少 32 字节的独立随机值）：
 
 ```dotenv
 OD_CASCADE_API_DYNAMIC_UPSTREAM=ws://api-head.internal:8090/v1/realtime
 OD_CASCADE_API_ROUTE_SECRET=<route-signing-secret>
 OD_API_LLM_RESOLVE_TOKEN=<separate-resolver-token>
+OD_API_ASR_ENABLED=true
+OD_API_ASR_RESOLVE_TOKEN=<asr-resolver-token>
 ```
 
 Native 私有 .env.pipeline：
@@ -107,6 +106,8 @@ OMNI_EXPERIMENTAL_CASCADE=1
 OMNI_LLM_API_ROUTE_SECRET=<route-signing-secret>
 OMNI_LLM_API_RESOLVE_URL=http://127.0.0.1:18145/internal/omniduplex/api-llm/resolve
 OMNI_LLM_API_RESOLVE_TOKEN=<separate-resolver-token>
+OMNI_ASR_API_RESOLVE_URL=http://127.0.0.1:18145/internal/omniduplex/api-asr/resolve
+OMNI_ASR_API_RESOLVE_TOKEN=<asr-resolver-token>
 ```
 
 同宿主机在 .env.console 设置 CONSOLE_PROVIDER_RESOLVER_HOST=true，再运行 `sh scripts/console.sh start`，API 端口仅绑定 127.0.0.1:18145（可用 CONSOLE_PROVIDER_RESOLVER_PORT 修改）。Head 地址须替换为实际受控私网入口。跨主机仅通过受信任的私有 HTTPS 反代暴露精确 POST 解析路径，限制来源为授权 Worker。默认公开 Console Nginx 拒绝 /internal/。Worker 拒绝非 loopback HTTP、重定向和环境代理；resolver token 与 route signing secret 分开，只交给 API Worker。
@@ -160,28 +161,3 @@ Head 侧区分私有 Worker 的容量耗尽（503）、请求过大（413）、�
 ### Native API Head / Worker RPC 跨进程 Trace（待验证）
 
 沿用 `OMNI_OTEL_ENABLED=1`、`OMNI_OTEL_SAMPLE_RATIO` 和 OTLP HTTP/protobuf 配置。Head 复用既有 tracer，在 ASR / LLM 私有 RPC 建立 CLIENT Span `omniduplex.api_rpc.asr` / `omniduplex.api_rpc.llm`，仅通过 Unix Socket HTTP header 传递合法的 W3C v00 traceparent。Worker 独立批量导出 SERVER Span `omniduplex.api_worker.asr` / `omniduplex.api_worker.llm`，服务名保持 omniduplex-asr-api、omniduplex-llm-api；合法父上下文继承采样，缺失或非法/重复 header 作为独立根 Span，不转发 baggage、tracestate 或供应商请求内容。请求结果、首可见文本及已测量阶段耗时作为固定属性，满载请求保留独立 capacity_exhausted Worker Span，不改变已准入请求指标分母。追踪初始化故障不影响推理或独立指标采集，默认关闭，队列有界。Head 的 RPC Span 与对应 Worker Span 共享 trace ID；现有 Head 请求结束时重建的 omniduplex.request Trace 仍独立，不宣称已贯通整条语音轮次、GPU Stage 或供应商内部 Trace。Head 侧仍采用现有错误传递口径，细分上游结果以 Worker Span 为准。新增真实 SDK 内存采集、ASGI 传输、取消清理及采样验证；实际 UDS/Collector/GPU 环境验收待完成。无 UI 或数据库迁移，需重建 Native 镜像。
-
-### API 级联的整段语音识别
-
-仅适用于独立的 `cascade_judge_api`。使用现有托管 LLM 路由，先配置专用 Head、路由签名密钥与 LLM Resolver。当前版本两端分别读取部署配置，请按同一行配置。
-
-| .env.pipeline 中 OMNI_ASR_API_ENABLED | .env.console 中 OD_API_ASR_ENABLED | ASR 容器 | 应用选择 |
-|---|---|---|---|
-| local 或 0（默认） | false | asr | 本地 |
-| hybrid 或 1 | true | asr、asr-api | 本地或托管模型 |
-| api | api | asr-api | 必须绑定托管模型 |
-
-Pipeline 使用不加引号的单行值。实例或 shell 中的显式值优先。保留原有级联配置（包括 OMNI_EXPERIMENTAL_CASCADE=1）。远端模式需设置 OMNI_ASR_API_RESOLVE_URL 指向推理主机可访问的 Console 私有 /internal/omniduplex/api-asr/resolve，OMNI_ASR_API_RESOLVE_TOKEN 与 OD_API_ASR_RESOLVE_TOKEN 一致，使用独立的 32–256 位 URL 安全随机串。供应商地址、密钥、模型由 Console 管理。
-
-建议先用 hybrid，在「我的应用 → 模型配置」选择 API 级联、托管 LLM 和语音识别模型，保存会断开该应用现有连接。确认全部 API 级联应用已绑定 ASR 后再切到 api。旧界面仍显示本地选项，纯 API 下保存该选项会收到 422，未绑定的旧应用无法建立连接。切换部署模式前先排空会话，使用原配置 stop，再更新两端配置并重建相关容器。仅切换已绑定的远端模型无需重启流水线。
-
-```sh
-sh scripts/pipeline.sh cascade_judge_api start
-sh scripts/pipeline.sh cascade_judge_api ps
-sh scripts/pipeline.sh cascade_judge_api verify
-sh scripts/pipeline.sh cascade_judge_api api-status asr-api
-```
-
-纯 API 模式保留 Stage 0 的模型配置和处理器元数据，离线部署仍需缓存相关文件。Head 不等待本地 ASR GPU 副本。会话提交时通过 Unix Socket 将整段语音交给 asr-api，单段最多 30 秒，Worker 发送 WAV 到供应商的 /audio/transcriptions，成功后直接调度 Stage 1。失败不自动切换供应商。监控中 Stage 0 的 local 表示 Head 内部适配器，远端可用性应另查 Worker 和实际转录结果。
-
-上线验收时确认 ps 中没有 asr 容器，检查 GPU 进程和实际显存。分别用两个应用绑定不同模型，交替提交多轮录音，核对供应商请求、ASR 耗时、Judge 判定、listen_only 与打断后的过期结果。排空后单独 restart asr-api，确认 Head、Judge、Talker 和 Code2Wav 容器未重建，再次提交语音。

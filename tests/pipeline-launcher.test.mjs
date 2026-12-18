@@ -49,7 +49,7 @@ test("native stage profiles select the correct model, stage IDs and Compose prof
   for(const [profile,model,ids,profiles] of [
     ["aura","aurateam/AURA_2","1|2|3","--profile local-llm"],
     ["cascade_judge_9b","Qwen/Qwen3-ASR-1.7B","2|3|4","--profile judged --profile local-llm"],
-    ["cascade_judge_api","Qwen/Qwen3-ASR-1.7B","2|3|4","--profile api-asr --profile judged --profile api-llm"]]){
+    ["cascade_judge_api","Qwen/Qwen3-ASR-1.7B","2|3|4","--profile api-asr --profile judged --profile local-llm --profile api-llm"]]){
     const out=run(profile,"config");
     assert.equal(out.status,0,out.stderr);
     assert.equal(out.stdout.trim(),profile+"|"+model+"|"+ids+"|compose --env-file .env.pipeline -p omniduplex-stages -f docker-compose.stages.yml "+profiles+" config");

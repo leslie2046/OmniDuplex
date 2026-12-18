@@ -74,7 +74,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
 
     def configure_resolved_stages(self, stages, *, local_full_pipeline):
         super().configure_resolved_stages(stages, local_full_pipeline=local_full_pipeline)
-        if self.api_asr and (not api_stage_enabled(self.llm) or not signing_key() or self.streaming_asr):
+        if self.api_asr and (not (api_stage_enabled(self.llm) or shared(self.llm)) or not signing_key() or self.streaming_asr):
             raise DuplexRuntimeConfigError("API ASR requires the signed API cascade Head without experimental streaming ASR")
         if self.streaming_asr or self.api_asr:
             self.streaming_judge_config = next(s.model_config for s in stages if s.stage_id == self.judge)
@@ -237,7 +237,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
                 raise DuplexRuntimeConfigError(str(exc)) from None
             extra.pop(ROUTE_FIELD)
         if ASR_FIELD in extra:
-            if not self.api_asr or not api_stage_enabled(self.llm):
+            if not self.api_asr or not (api_stage_enabled(self.llm) or shared(self.llm)):
                 raise DuplexRuntimeConfigError("API ASR route selection is unavailable")
             try:
                 updated.update(asr_route_for_update(extra, current, signing_key()))
@@ -292,8 +292,6 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         if not final or not isinstance(payload, Mapping) or payload.get("video_frames"):
             raise DuplexRuntimeConfigError("Cascade requires a committed audio or text turn")
         audio = payload.get("audio")
-        if audio and api_stage_enabled(0) and not runtime_config.get(ASR_INFO):
-            raise DuplexRuntimeConfigError("Remote-only ASR requires an application ASR binding")
         if audio and runtime_config.get(ASR_INFO) and not payload.get("_streaming_asr_text"):
             raise DuplexRuntimeConfigError("Verified remote ASR transcript required")
         history = [{"role": role, "content": text} for role, text in

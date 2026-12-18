@@ -1,5 +1,4 @@
 """Adapt the native StagePool contract to a server-owned HTTP text stage."""
-import asyncio
 import hashlib
 import json
 import os
@@ -45,7 +44,8 @@ def native_output(rid, event, *, aborted=False):
                          prompt_logprobs=None, outputs=[completion], finished=final)
 
 
-class _StageMetadata:
+class NativeApiStageClient:
+    """Connect the native pool to the separately managed API worker."""
     def __init__(self, plan):
         metadata = plan.metadata
         for name in ("stage_id", "replica_id", "stage_type", "model_stage",
@@ -57,58 +57,6 @@ class _StageMetadata:
         self.replica_id = plan.replica_id
         self.vllm_config = plan.stage_vllm_config
         self.client_addresses = {}
-
-    def set_engine_outputs(self, engine_outputs):
-        pass
-
-    def get_payload_sender_info(self):
-        return None
-
-    def get_kv_sender_info(self, **kwargs):
-        return None
-
-    async def collective_rpc_async(self, method, timeout=None, args=(), kwargs=None):
-        return {"supported": False, "error": "API stage does not own a local engine"}
-
-
-class CommittedASRStage(_StageMetadata):
-    """Stage 0 is consumed at session commit, before native request scheduling.
-
-    Keep the pool index and metadata for the Judge. No local EngineCore or
-    generated tokens. Cancellation belongs to recognize_current_turn.
-    """
-    def __init__(self, plan):
-        super().__init__(plan)
-        self.outputs_queue = asyncio.Queue()
-        self._closed = False
-
-    async def add_request_async(self, request):
-        raise ValueError("API ASR must be resolved before native dispatch")
-
-    async def append_text_async(self, update):
-        raise ValueError("API ASR only accepts committed audio")
-
-    async def get_output_async(self):
-        # The pool's output pump is cancelled by the orchestrator on shutdown.
-        return await self.outputs_queue.get()
-
-    async def abort_requests_async(self, request_ids):
-        return None
-
-    def check_health(self):
-        if self._closed:
-            raise RuntimeError("ASR stage closed")
-        from omniduplex_native.api_asr_worker import check_worker
-        check_worker()
-
-    def shutdown(self):
-        self._closed = True
-
-
-class NativeApiStageClient(_StageMetadata):
-    """Connect the native pool to the separately managed API worker."""
-    def __init__(self, plan):
-        super().__init__(plan)
         endpoint = WorkerEndpoint(SOCKET_PATH, float(os.environ[TIMEOUT_ENV]))
         self._transport = ApiStageClient(endpoint, stream=stream_worker)
         self.outputs_queue = self._transport.outputs_queue
@@ -150,6 +98,18 @@ class NativeApiStageClient(_StageMetadata):
 
     def shutdown(self):
         self._transport.shutdown()
+
+    def set_engine_outputs(self, engine_outputs):
+        pass
+
+    def get_payload_sender_info(self):
+        return None
+
+    def get_kv_sender_info(self, **kwargs):
+        return None
+
+    async def collective_rpc_async(self, method, timeout=None, args=(), kwargs=None):
+        return {"supported": False, "error": "API LLM does not own a local engine"}
 
 
 class ApiOutputProcessor:

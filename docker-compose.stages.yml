@@ -48,7 +48,6 @@ services:
       io.omniduplex.shared-llm: "${OMNIDUPLEX_SHARED_LLM:-0}"
       io.omniduplex.stage-profile: "${OMNI_STAGE_PROFILE:?select a native stage profile}"
       io.omniduplex.api-worker: "${OMNI_SPLIT_API_WORKER:-0}"
-      io.omniduplex.remote-only: "${OMNIDUPLEX_ASR_ONLY:-0}"
       io.omniduplex.api-asr: "${OMNI_ASR_API_ENABLED:-0}"
     volumes:
       - ${HF_CACHE:-./cache/huggingface}:/root/.cache/huggingface
@@ -65,7 +64,7 @@ services:
             - driver: nvidia
               device_ids: ["${GPU_ID:-0}"]
               capabilities: [gpu]
-    command: ["serve", "${OMNI_STAGE_MODEL:-Qwen/Qwen3-ASR-1.7B}", "--omni", "--deploy-config", "/config/${OMNI_STAGE_PROFILE}.yaml", "--trust-remote-code", "--stage-id", "none", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}", "--init-timeout", "${OMNI_INIT_TIMEOUT:-1800}", "--host", "127.0.0.1", "--port", "${OMNI_PORT:-8090}"]
+    command: ["serve", "${OMNI_STAGE_MODEL:-Qwen/Qwen3-ASR-1.7B}", "--omni", "--deploy-config", "/config/${OMNI_NATIVE_PROFILE:-${OMNI_STAGE_PROFILE}}.yaml", "--trust-remote-code", "--stage-id", "none", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}", "--init-timeout", "${OMNI_INIT_TIMEOUT:-1800}", "--host", "127.0.0.1", "--port", "${OMNI_PORT:-8090}"]
     environment:
       HF_HOME: /root/.cache/huggingface
       VLLM_CACHE_ROOT: /root/.cache/vllm/head
@@ -85,7 +84,6 @@ services:
       OMNI_EXPERIMENTAL_CASCADE: "${OMNI_EXPERIMENTAL_CASCADE:-0}"
       OMNIDUPLEX_SHARED_LLM: "${OMNIDUPLEX_SHARED_LLM:-0}"
       OMNI_LLM_API_ROUTE_SECRET: "${OMNI_LLM_API_ROUTE_SECRET:-}"
-      OMNIDUPLEX_ASR_ONLY: "${OMNIDUPLEX_ASR_ONLY:-0}"
       OMNI_ASR_API_ENABLED: "${OMNI_ASR_API_ENABLED:-0}"
       OMNI_SERVER_MCP_SERVERS: "${OMNI_SERVER_MCP_SERVERS:-{}}"
       OMNI_MCP_JUHE_TOKEN: "${OMNI_MCP_JUHE_TOKEN:-}"
@@ -110,7 +108,7 @@ services:
             - driver: nvidia
               device_ids: ["${ASR_GPU_ID:-${GPU_ID:-0}}"]
               capabilities: [gpu]
-    command: ["serve", "${OMNI_STAGE_MODEL:-Qwen/Qwen3-ASR-1.7B}", "--omni", "--deploy-config", "/config/${OMNI_STAGE_PROFILE}.yaml", "--trust-remote-code", "--headless", "--stage-id", "0", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--omni-replica-address", "127.0.0.1", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}"]
+    command: ["serve", "${OMNI_STAGE_MODEL:-Qwen/Qwen3-ASR-1.7B}", "--omni", "--deploy-config", "/config/${OMNI_NATIVE_PROFILE:-${OMNI_STAGE_PROFILE}}.yaml", "--trust-remote-code", "--headless", "--stage-id", "0", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--omni-replica-address", "127.0.0.1", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}"]
   judge:
     <<: *worker
     profiles: ["judged"]
@@ -124,7 +122,7 @@ services:
             - driver: nvidia
               device_ids: ["${JUDGE_GPU_ID:-${GPU_ID:-0}}"]
               capabilities: [gpu]
-    command: ["serve", "${OMNI_STAGE_MODEL:-Qwen/Qwen3-ASR-1.7B}", "--omni", "--deploy-config", "/config/${OMNI_STAGE_PROFILE}.yaml", "--trust-remote-code", "--headless", "--stage-id", "1", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--omni-replica-address", "127.0.0.1", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}"]
+    command: ["serve", "${OMNI_STAGE_MODEL:-Qwen/Qwen3-ASR-1.7B}", "--omni", "--deploy-config", "/config/${OMNI_NATIVE_PROFILE:-${OMNI_STAGE_PROFILE}}.yaml", "--trust-remote-code", "--headless", "--stage-id", "1", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--omni-replica-address", "127.0.0.1", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}"]
   llm:
     <<: *worker
     profiles: ["local-llm"]
@@ -138,7 +136,7 @@ services:
             - driver: nvidia
               device_ids: ["${LLM_GPU_ID:-${GPU_ID:-0}}"]
               capabilities: [gpu]
-    command: ["serve", "${OMNI_STAGE_MODEL:-Qwen/Qwen3-ASR-1.7B}", "--omni", "--deploy-config", "/config/${OMNI_STAGE_PROFILE}.yaml", "--trust-remote-code", "--headless", "--stage-id", "${OMNI_LLM_STAGE_ID}", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--omni-replica-address", "127.0.0.1", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}"]
+    command: ["serve", "${OMNI_STAGE_MODEL:-Qwen/Qwen3-ASR-1.7B}", "--omni", "--deploy-config", "/config/${OMNI_NATIVE_PROFILE:-${OMNI_STAGE_PROFILE}}.yaml", "--trust-remote-code", "--headless", "--stage-id", "${OMNI_LLM_STAGE_ID}", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--omni-replica-address", "127.0.0.1", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}"]
   asr-api:
     profiles: ["api-asr"]
     image: ${OMNI_IMAGE:-testdify.njueai.cn:6000/leslie2046/omniduplex:0.34.0-native}
@@ -212,7 +210,7 @@ services:
             - driver: nvidia
               device_ids: ["${TALKER_GPU_ID:-${GPU_ID:-0}}"]
               capabilities: [gpu]
-    command: ["serve", "${OMNI_STAGE_MODEL:-Qwen/Qwen3-ASR-1.7B}", "--omni", "--deploy-config", "/config/${OMNI_STAGE_PROFILE}.yaml", "--trust-remote-code", "--headless", "--stage-id", "${OMNI_TALKER_STAGE_ID}", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--omni-replica-address", "127.0.0.1", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}"]
+    command: ["serve", "${OMNI_STAGE_MODEL:-Qwen/Qwen3-ASR-1.7B}", "--omni", "--deploy-config", "/config/${OMNI_NATIVE_PROFILE:-${OMNI_STAGE_PROFILE}}.yaml", "--trust-remote-code", "--headless", "--stage-id", "${OMNI_TALKER_STAGE_ID}", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--omni-replica-address", "127.0.0.1", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}"]
   code2wav:
     <<: *worker
     environment:
@@ -225,7 +223,7 @@ services:
             - driver: nvidia
               device_ids: ["${CODEC_GPU_ID:-${GPU_ID:-0}}"]
               capabilities: [gpu]
-    command: ["serve", "${OMNI_STAGE_MODEL:-Qwen/Qwen3-ASR-1.7B}", "--omni", "--deploy-config", "/config/${OMNI_STAGE_PROFILE}.yaml", "--trust-remote-code", "--headless", "--stage-id", "${OMNI_CODEC_STAGE_ID}", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--omni-replica-address", "127.0.0.1", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}"]
+    command: ["serve", "${OMNI_STAGE_MODEL:-Qwen/Qwen3-ASR-1.7B}", "--omni", "--deploy-config", "/config/${OMNI_NATIVE_PROFILE:-${OMNI_STAGE_PROFILE}}.yaml", "--trust-remote-code", "--headless", "--stage-id", "${OMNI_CODEC_STAGE_ID}", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--omni-replica-address", "127.0.0.1", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}"]
   webui:
     image: nginx:1.28-alpine
     network_mode: host

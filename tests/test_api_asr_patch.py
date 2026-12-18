@@ -56,6 +56,12 @@ class SessionPatchTests(unittest.TestCase):
                                   "private": "must not be copied"}
         self.assertEqual(session.snapshot(), {
             ASR_ACK_FIELD: route["route"], "tts_parameters": {"tts_speaker": "demo"}})
+        with patch.dict("os.environ", {"OMNIDUPLEX_SHARED_LLM": "1"}):
+            for backend in ("local", "managed"):
+                if backend == "managed":
+                    session.runtime_config["omniduplex_api_route"] = json.dumps({"route": backend})
+                self.assertEqual(session.snapshot()[field], backend)
+                self.assertEqual(session.snapshot()[ASR_ACK_FIELD], route["route"])
         return source
 
     def test_dockerfile_order_and_idempotency(self):
@@ -80,33 +86,3 @@ class SessionPatchTests(unittest.TestCase):
                        self.source + "# payload[ASR_ACK_FIELD]\n"):
             with self.subTest(source=source), self.assertRaises(RuntimeError):
                 asr.session_ack_source(source)
-
-
-class RemoteOnlyTests(unittest.TestCase):
-    def test_stage_registration(self):
-        from omniduplex_native.api_profile import enabled, STAGE_ENV
-        for only, expected in (("0", [2]), ("1", [0, 2])):
-            with patch.dict("os.environ", {STAGE_ENV: "2", "OMNIDUPLEX_ASR_ONLY": only}):
-                self.assertEqual([i for i in range(5) if enabled(i)], expected)
-
-    def test_remote_only_requires_signed_head(self):
-        from omniduplex_native.api_profile import prepare_profile
-        with patch.dict("os.environ", {"OMNIDUPLEX_ASR_ONLY": "1"}, clear=True):
-            with self.assertRaises(ValueError):
-                prepare_profile({"stages": []}, [])
-
-    def test_native_registration_patch(self):
-        from omniduplex_native import patch_api_stage
-        from omniduplex_native.api_profile import STAGE_ENV
-        from textwrap import dedent, indent
-        edits = {}
-        with patch.object(patch_api_stage, "edit", side_effect=edits.__setitem__):
-            patch_api_stage.patch()
-        runtime = edits["vllm_omni.engine.stage_runtime"]
-        body = next(after for before, after in runtime if "all_stage_ids.append" in before)
-        code = "for stage_id in range(5):\n" + indent(dedent(body), "    ")
-        ns = dict(all_stage_ids=[], stage_replica_counts={}, plan=SimpleNamespace(replicas=[0]))
-        with patch.dict("os.environ", {STAGE_ENV: "2", "OMNIDUPLEX_ASR_ONLY": "1"}):
-            exec(code, ns)
-        self.assertEqual(ns["all_stage_ids"], [1, 3, 4])
-        self.assertEqual(ns["stage_replica_counts"], {1: 1, 3: 1, 4: 1})

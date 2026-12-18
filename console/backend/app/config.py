@@ -161,7 +161,7 @@ class Settings(BaseSettings):
     cascade_api_route_secret: SecretStr = SecretStr('')
     cascade_api_dynamic_upstream: str | None = None
     api_llm_resolve_token: SecretStr = SecretStr('')
-    api_asr_enabled: bool | Literal["api"] = False
+    api_asr_enabled: bool = False
     api_asr_resolve_token: SecretStr = SecretStr('')
     aura_upstream: str | None = None
     mcp_executor_enabled: bool = True

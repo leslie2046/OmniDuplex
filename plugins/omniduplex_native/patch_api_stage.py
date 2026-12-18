@@ -55,9 +55,6 @@ def patch():
             return self._initialize_remote_replica(plan, stage_init_timeout)
 """, """        from omniduplex_native.api_profile import enabled as api_stage_enabled
         if api_stage_enabled(plan.metadata.stage_id):
-            if plan.metadata.stage_id == 0:
-                from omniduplex_native.api_native_stage import CommittedASRStage
-                return CommittedASRStage(plan)
             from omniduplex_native.api_native_stage import NativeApiStageClient
             return NativeApiStageClient(plan)
         if plan.launch_mode == "remote":
@@ -95,7 +92,7 @@ def patch():
         ("""        ctx = self._stage_remote_factory_contexts.get(stage_id)
 """, """        from omniduplex_native.api_profile import enabled as api_stage_enabled
         if api_stage_enabled(stage_id):
-            raise ValueError("API stage cannot attach a headless worker")
+            raise ValueError("API LLM stage cannot attach a headless worker")
         ctx = self._stage_remote_factory_contexts.get(stage_id)
 """),
     ])
