@@ -63,7 +63,8 @@ def test_model_app_references_and_read_only_detail(setup):
         assert admin.get(ROOT+"/referenced-apps/"+unrelated["id"]).status_code==404
         assert admin.get(ROOT+"/referenced-apps/app_foreign").status_code==404
         assert admin.get("/api/me/apps/"+app["id"]+"/keys").status_code==404
-        assert admin.patch("/api/me/apps/"+app["id"],json={"name":"不允许","model":"cascade-api",
-            "enabled":True,"version":edit.json()["version"]}).status_code==404
+        denied=admin.patch("/api/me/apps/"+app["id"],json={"name":"不允许","model":"cascade-api",
+            "enabled":True,"version":edit.json()["version"]})
+        assert denied.status_code==403 and denied.json()["detail"]=="owner_required"
     finally:
         engine.dispose()

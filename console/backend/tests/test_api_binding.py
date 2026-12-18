@@ -111,8 +111,14 @@ def test_api_cascade_model_binding_routes_and_revocation(setup, monkeypatch, sha
                                      "provider_model_id":a["id"]}).status_code == 422
         apps = [member.post(root,json={"name":m["alias"],"model":"cascade-api",
                                       "provider_model_id":m["id"]}).json() for m in (a,b)]
-        assert admin.patch(root+"/"+apps[0]["id"],json={"name":"foreign","model":"cascade-api",
-            "enabled":True,"version":1,"provider_model_id":b["id"]}).status_code == 404
+        # A different user may rebind the application. Restore its original route for the proxy checks.
+        version = apps[0]["version"]
+        for target in (b, a):
+            edited = admin.patch(root+"/"+apps[0]["id"],json={"name":apps[0]["name"],"model":"cascade-api",
+                "enabled":True,"version":version,"provider_model_id":target["id"]})
+            assert edited.status_code == 200, edited.text
+            assert edited.json()["provider_model_id"] == target["id"]
+            version = edited.json()["version"]
         headers = [{"authorization":"Bearer "+member.post(root+"/"+app["id"]+"/keys",
                     json={"name":"sdk"}).json()["secret"]} for app in apps]
         proxy = stack.enter_context(TestClient(create_app(setup)))
