@@ -5,7 +5,7 @@
 | 服务 | 对外 model | 目标部署 | 原生上游 model |
 | --- | --- | --- | --- |
 | 本地级联 | `cascade-local` | `cascade_judge_9b` | `Qwen/Qwen3-ASR-1.7B` |
-| API 级联 | `cascade-api` | `cascade_judge_api` | `Qwen/Qwen3-ASR-1.7B` |
+| API 级联 | `cascade-api` | `cascade_judge_9b` | `Qwen/Qwen3-ASR-1.7B` |
 | 端到端 | `minicpm-o` | MiniCPM-o 4.5 | `openbmb/MiniCPM-o-4_5` |
 | AURA 2 | `aura` | `aura` 独立 Stage | `aurateam/AURA_2` |
 
@@ -86,7 +86,7 @@ OD_CASCADE_API_ROUTES='{"qwen":{"connection_ref":"internal","model_id":"qwen3.5-
 先本地检查（以 API 级联为例）：
 
 ```sh
-python3 scripts/inference-monitor.py --profile cascade_judge_api --once
+python3 scripts/inference-monitor.py --profile cascade_judge_9b --once
 ```
 
 准备独立监控密钥，保存在权限 0600 的文件，不打印或提交：
@@ -95,7 +95,7 @@ python3 scripts/inference-monitor.py --profile cascade_judge_api --once
 umask 077
 mkdir -p "$HOME/.config/omniduplex"
 openssl rand -hex 32 > "$HOME/.config/omniduplex/monitor.token"
-python3 scripts/inference-monitor.py --profile cascade_judge_api \
+python3 scripts/inference-monitor.py --profile cascade_judge_9b \
   --token-file "$HOME/.config/omniduplex/monitor.token"
 ```
 
@@ -104,7 +104,7 @@ python3 scripts/inference-monitor.py --profile cascade_judge_api \
 Console 私有 .env.console 中加入与采集器一致的 token：
 
 ```dotenv
-OD_INFERENCE_MONITORS='{"gpu-node-a":{"service":"cascade-api","profile":"cascade_judge_api","endpoint":"https://monitor.internal/v1/monitor/snapshot","token":"<random-token>"}}'
+OD_INFERENCE_MONITORS='{"gpu-node-a":{"service":"cascade-local","profile":"cascade_judge_9b","endpoint":"https://monitor.internal/v1/monitor/snapshot","token":"<random-token>"}}'
 ```
 
 详见 [console/backend/README.md](../console/backend/README.md)。

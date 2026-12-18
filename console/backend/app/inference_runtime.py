@@ -13,10 +13,9 @@ from .models import User
 PROFILES = {
     "e2e": ("omni",),
     "cascade_judge_9b": ("head", "asr", "judge", "llm", "talker", "code2wav"),
-    "cascade_judge_api": ("head", "asr", "judge", "llm-api", "talker", "code2wav"),
     "aura": ("head", "asr", "llm", "talker", "code2wav"),
 }
-Profile = Literal["cascade_judge_9b", "cascade_judge_api", "aura", "e2e"]
+Profile = Literal["cascade_judge_9b", "aura", "e2e"]
 Service = Literal["cascade-local", "cascade-api", "aura", "minicpm-o"]
 MAX_BYTES = 65536
 MAX_AGE = 120
@@ -130,11 +129,10 @@ class Snapshot(StrictModel):
             services = PROFILES[self.profile][1:]
             if (self.docker_status != "ok"
                     or [s.stage_id for s in native.stages] != list(range(len(services)))
-                    or any(s.mode not in (("coordinator", "local") if name == "llm-api" else ("coordinator",))
-                           for name, s in zip(services, native.stages))
+                    or any(s.mode != "coordinator" for s in native.stages)
                     or not -5 <= native.sampled_at - self.sampled_at.timestamp() <= 30):
                 raise ValueError("Invalid native readiness inventory")
-        if self.api_asr_worker is not None and (self.profile != "cascade_judge_api" or self.docker_status != "ok"
+        if self.api_asr_worker is not None and (self.profile != "cascade_judge_9b" or self.docker_status != "ok"
                                                  or not self.api_asr_worker):
             raise ValueError("Invalid auxiliary ASR inventory")
         replicas = [r.id for s in self.stages for r in s.replicas] + [r.id for r in self.api_asr_worker or []]
@@ -169,7 +167,7 @@ def service_replicas(snapshot, service):
 
 
 def known_service(profile, service):
-    return service in PROFILES[profile] or (profile == "cascade_judge_api" and service == "asr-api")
+    return service in PROFILES[profile] or (profile == "cascade_judge_9b" and service == "asr-api")
 
 
 class MonitorView(BaseModel):

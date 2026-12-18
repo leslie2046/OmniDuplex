@@ -11,7 +11,6 @@ cat > "$tmp/bin/docker" <<'MOCK'
 #!/bin/sh
 printf '%s\n' "$*" >> "$DOCKER_LOG"
 services="asr judge llm talker code2wav"
-if [ "${MOCK_API:-0}" = 1 ]; then services="asr judge llm-api talker code2wav"; fi
 if [ "${OMNIDUPLEX_SHARED_LLM:-0}" = 1 ]; then services="asr judge llm llm-api talker code2wav"; fi
 if [ "${OMNI_ASR_API_ENABLED:-0}" = 1 ]; then services="$services asr-api"; fi
 case "$*" in
@@ -107,14 +106,14 @@ if MOCK_HEAD=1 MOCK_IMAGE_MISMATCH=1 OMNI_CONFIRM_DRAINED=1 run cascade_judge_9b
 grep -F 'up -d --no-build --pull never --force-recreate' "$DOCKER_LOG"
 # API cascade keeps all four routes available without replacing Head.
 : > "$DOCKER_LOG"
-MOCK_API=1 run cascade_judge_api start
+run cascade_shared start
 grep -F 'up -d --no-build --no-recreate head asr judge llm llm-api talker code2wav asr-api' "$DOCKER_LOG"
 : > "$DOCKER_LOG"
-MOCK_API=1 MOCK_HEAD=1 run cascade_judge_api restart asr-api
+MOCK_HEAD=1 run cascade_shared restart asr-api
 grep -F 'up -d --no-build --no-deps --force-recreate asr-api' "$DOCKER_LOG"
 test "$(grep -c 'up -d' "$DOCKER_LOG")" -eq 1
 : > "$DOCKER_LOG"
-if MOCK_API=1 MOCK_HEAD=1 MOCK_HEAD_ASR=0 run cascade_judge_api restart asr-api; then exit 1; fi
+if MOCK_HEAD=1 MOCK_HEAD_ASR=0 run cascade_shared restart asr-api; then exit 1; fi
 if grep -F 'up -d' "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
 OMNI_ASR_API_ENABLED=1 run cascade_judge_9b start
@@ -126,7 +125,7 @@ run cascade_shared start
 grep -F 'up -d --no-build --no-recreate head asr judge llm llm-api talker code2wav' "$DOCKER_LOG"
 : > "$DOCKER_LOG"
 OMNI_PARALLEL_STAGE_INIT=0 run cascade_shared start
-for worker in llm llm-api; do
+for worker in llm llm-api asr-api; do
   grep -F "up -d --no-build --no-recreate --no-deps $worker" "$DOCKER_LOG"
   MOCK_HEAD=1 run cascade_shared restart "$worker"
   grep -E "force-recreate $worker$" "$DOCKER_LOG"

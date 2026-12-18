@@ -84,7 +84,7 @@ def prepare_profile(config, argv):
         os.environ[TIMEOUT_ENV] = str(float(spec.get("timeout", 60)))
     import yaml
     directory = TemporaryDirectory(prefix="omniduplex-api-profile-")
-    path = Path(directory.name) / "cascade_judge_api.yaml"
+    path = Path(directory.name) / "prepared-llm.yaml"
     path.write_text(yaml.safe_dump(config, sort_keys=False))
     argv[argv.index("--deploy-config") + 1] = str(path)
     return directory

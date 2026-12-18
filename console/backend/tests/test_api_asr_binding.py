@@ -31,7 +31,8 @@ AUDIO = {"type": "input_audio_buffer.append", "audio": "AAAAAA=="}
 
 def asr_settings(setup, upstream):
     cfg = settings(setup, upstream)
-    return Settings(_env_file=None, **{**cfg.model_dump(), "api_asr_enabled": True,
+    return Settings(_env_file=None, **{**cfg.model_dump(), "shared_cascade": True,
+                                      "cascade_upstream": upstream, "api_asr_enabled": True,
                                       "api_asr_resolve_token": ASR_TOKEN})
 
 

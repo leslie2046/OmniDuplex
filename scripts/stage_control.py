@@ -13,8 +13,7 @@ from datetime import datetime, timezone
 
 PROFILES = {
     "aura": ("asr", "llm", "talker", "code2wav"),
-    "cascade_judge_9b": ("asr", "judge", "llm", "talker", "code2wav"),
-    "cascade_judge_api": ("asr", "judge", "talker", "code2wav", "asr-api"),
+    "cascade_judge_9b": ("asr", "judge", "llm", "talker", "code2wav", "asr-api"),
 }
 DOCKER = ["docker", "--host", "unix:///var/run/docker.sock"]
 ID = re.compile(r"[0-9a-f]{64}")
@@ -106,7 +105,6 @@ finally:
 STAGES = {
     "aura": ("asr","llm","talker","code2wav"),
     "cascade_judge_9b": ("asr","judge","llm","talker","code2wav"),
-    "cascade_judge_api": ("asr","judge","llm-api","talker","code2wav"),
 }
 
 
@@ -121,7 +119,7 @@ def readiness(head, profile, service, runner):
         if len(stages)!=len(STAGES[profile]):
             return None
         for i,row in enumerate(stages):
-            if (row["stage_id"]!=i or row["mode"] not in (("coordinator", "local") if STAGES[profile][i] == "llm-api" else ("coordinator",))
+            if (row["stage_id"]!=i or row["mode"] != "coordinator"
                     or type(row["attached"]) is not int or type(row["routable"]) is not int
                     or not 0<=row["routable"]<=row["attached"]<=64):
                 return None
@@ -225,7 +223,7 @@ def read_log_bytes(cid, lines):
 def log_preview(project,profile,service,replica,lines=100,runner=run,reader=read_log_bytes):
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}",project):
         raise Rejected("invalid_project")
-    if service not in ("head",*STAGES.get(profile,())) and not (profile == "cascade_judge_api" and service == "asr-api"):
+    if service not in ("head",*STAGES.get(profile,())) and not (profile == "cascade_judge_9b" and service == "asr-api"):
         raise Rejected("unsupported_stage")
     if not re.fullmatch(r"[0-9a-f]{12}",replica) or type(lines) is not int or lines not in (50,100,200):
         raise Rejected("invalid_target")

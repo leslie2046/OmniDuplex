@@ -52,11 +52,14 @@ class IndependentCascadeTests(unittest.TestCase):
     def test_judge_profiles_resolve_with_structured_config(self):
         deploy_dir = Path(__file__).resolve().parents[1] / "deploy" / "native"
         pipeline = build_pipeline()
-        for profile in ("cascade_judge_9b", "cascade_judge_api"):
+        for profile in ("cascade_judge_9b", "cascade_shared"):
             with self.subTest(profile=profile), ExitStack() as stack:
-                path = deploy_dir / f"{profile}.yaml"
+                path = deploy_dir / "cascade_judge_9b.yaml"
                 argv = ["serve", "--deploy-config", str(path), "--stage-id", "none"]
-                stack.enter_context(patch.dict(os.environ))
+                stack.enter_context(patch.dict(os.environ, {
+                    "OMNIDUPLEX_SHARED_LLM": "1" if profile == "cascade_shared" else "0",
+                    "OMNI_LLM_API_ROUTE_SECRET": "x"*64,
+                }))
                 prepared = prepare_profile(yaml.safe_load(path.read_text()), argv)
                 if prepared is not None:
                     stack.enter_context(prepared)

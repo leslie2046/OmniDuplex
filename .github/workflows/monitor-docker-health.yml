@@ -23,23 +23,23 @@ jobs:
         run: |
           set -eu
           project="monitor-health-ci-${GITHUB_RUN_ID}"
-          docker run -d --name "$project-head" --label "com.docker.compose.project=$project" --label com.docker.compose.service=head --label io.omniduplex.stage-profile=cascade_judge_api --health-cmd true --health-interval 1s --health-timeout 2s alpine:3.22 sleep 300
-          docker run -d --name "$project-asr" --label "com.docker.compose.project=$project" --label com.docker.compose.service=asr --label io.omniduplex.stage-profile=cascade_judge_api alpine:3.22 sleep 300
-          docker run -d --name "$project-webui" --label "com.docker.compose.project=$project" --label com.docker.compose.service=webui --label io.omniduplex.stage-profile=cascade_judge_api alpine:3.22 sleep 300
-          docker run -d --name "$project-judge" --label "com.docker.compose.project=$project" --label com.docker.compose.service=judge --label io.omniduplex.stage-profile=cascade_judge_api --health-cmd false --health-interval 1s --health-timeout 2s --health-retries 1 alpine:3.22 sleep 300
+          docker run -d --name "$project-head" --label "com.docker.compose.project=$project" --label com.docker.compose.service=head --label io.omniduplex.stage-profile=cascade_judge_9b --health-cmd true --health-interval 1s --health-timeout 2s alpine:3.22 sleep 300
+          docker run -d --name "$project-asr" --label "com.docker.compose.project=$project" --label com.docker.compose.service=asr --label io.omniduplex.stage-profile=cascade_judge_9b alpine:3.22 sleep 300
+          docker run -d --name "$project-webui" --label "com.docker.compose.project=$project" --label com.docker.compose.service=webui --label io.omniduplex.stage-profile=cascade_judge_9b alpine:3.22 sleep 300
+          docker run -d --name "$project-judge" --label "com.docker.compose.project=$project" --label com.docker.compose.service=judge --label io.omniduplex.stage-profile=cascade_judge_9b --health-cmd false --health-interval 1s --health-timeout 2s --health-retries 1 alpine:3.22 sleep 300
           docker run --rm -i --entrypoint python -e "TEST_PROJECT=$project" -v /var/run/docker.sock:/var/run/docker.sock:ro monitor-health-ci - <<'PY'
           import os
           import runpy
           import time
           sample = runpy.run_path("/srv/control/inference-monitor.py")["sample_stages"]
           for _ in range(30):
-              status, stages = sample(os.environ["TEST_PROJECT"], "cascade_judge_api")
+              status, stages = sample(os.environ["TEST_PROJECT"], "cascade_judge_9b")
               assert status == "ok", status
               rows = {item["service"]: item["replicas"] for item in stages}
               assert len(rows["asr"]) == 1 and rows["asr"][0]["state"] == "running"
               assert rows["asr"][0]["health"] is None
               assert "webui" not in rows
-              assert rows["llm-api"] == []
+              assert rows["llm"] == []
               assert len(rows["head"]) == len(rows["judge"]) == 1
               if rows["head"][0]["health"] == "healthy" and rows["judge"][0]["health"] == "unhealthy":
                   break

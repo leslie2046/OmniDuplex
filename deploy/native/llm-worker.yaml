@@ -1,0 +1,12 @@
+# Private llm-api adapter settings. GPU stages use cascade_judge_9b.yaml.
+pipeline: omniduplex_cascade_judged
+stages:
+  - stage_id: 2
+    backend: api
+    api:
+      protocol: openai
+      base_url_env: OMNI_LLM_API_BASE_URL
+      api_key_env: OMNI_LLM_API_KEY
+      model_env: OMNI_LLM_API_MODEL
+      timeout: 60
+      include_usage: true
