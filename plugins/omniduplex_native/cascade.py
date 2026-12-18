@@ -20,6 +20,7 @@ from omniduplex_native.pcm import CommitBuffer
 from omniduplex_native.streaming_asr import enabled, StreamingCommitBuffer
 from vllm_omni.engine.duplex.response_judge import JudgeSpec, _chat_prompt, _chat_rejects
 from omniduplex_native.judge_context import contextual_transcript
+from omniduplex_native.judge_config import resolve_judge_config
 from omniduplex_native.text import DEFAULT_PROMPT, clean_asr, output_text, render_prompt, speech_prefix
 from omniduplex_native.projection import CascadeDataPlane
 from omniduplex_native.stage_timing import (has_pcm, llm_token_counts, llm_reasoning_observed, llm_api_usage,
@@ -77,10 +78,11 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         if self.api_asr and (not (api_stage_enabled(self.llm) or shared(self.llm)) or not signing_key() or self.streaming_asr):
             raise DuplexRuntimeConfigError("API ASR requires the signed API cascade Head without experimental streaming ASR")
         if self.streaming_asr or self.api_asr:
-            self.streaming_judge_config = next(s.model_config for s in stages if s.stage_id == self.judge)
+            judge_stage = next(s for s in stages if s.stage_id == self.judge)
+            self.streaming_judge_config = resolve_judge_config(judge_stage)
             self.streaming_judge_spec = JudgeSpec.for_model_config(self.streaming_judge_config)
             if self.streaming_judge_spec.format != 'chat_yes_no':
-                raise DuplexRuntimeConfigError('Experimental streaming ASR requires chat_yes_no Judge')
+                raise DuplexRuntimeConfigError('API ASR and streaming ASR require chat_yes_no Judge')
         stage = next(s for s in stages if s.stage_id == self.llm)
         mc = stage.model_config
         if api_stage_enabled(self.llm):
