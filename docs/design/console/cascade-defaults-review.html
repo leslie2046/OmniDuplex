@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="zh">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>OmniDuplex · 配置审核稿</title>
+  <link rel="stylesheet" href="ui/tokens.css" /><link
+    rel="stylesheet"
+    href="ui/controls.css"
+  /><link rel="stylesheet" href="ui/components.css" /><style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      background: var(--od-bg);
+      color: var(--od-text);
+      font: var(--od-body)/1.6 var(--od-font);
+      font-variant-numeric: lining-nums tabular-nums;
+      margin: auto;
+      padding: var(--od-space-4);
+      max-width: 1060px;
+    }
+    section {
+      background: var(--od-surface);
+      border: 1px solid var(--od-line);
+      padding: var(--od-gap);
+      border-radius: var(--od-panel-radius);
+      margin-block: var(--od-space-4);
+    }
+    .between,
+    nav,
+    .actions,
+    label,
+    header {
+      display: flex;
+      align-items: center;
+      gap: var(--od-space-2);
+      flex-wrap: wrap;
+      justify-content: space-between;
+    }
+    nav {
+      justify-content: start;
+    }
+    label {
+      border-top: 1px solid var(--od-line);
+      padding-block: var(--od-space-3);
+    }
+    small {
+      display: block;
+      color: var(--od-muted);
+      font-size: var(--od-caption);
+    }
+    h2 {
+      font-size: var(--od-heading);
+    }
+    input,
+    select {
+      width: 9em;
+      max-width: 100%;
+      background: var(--od-surface);
+      color: inherit;
+      border: 1px solid var(--od-line);
+      border-radius: var(--od-control-radius);
+      padding: var(--od-space-2);
+    }
+    input[type="checkbox"] {
+      width: auto;
+      accent-color: var(--od-action);
+    }
+    dialog[open] {
+      display: flex;
+      flex-direction: column;
+      width: min(510px, 96vw);
+      max-height: 90dvh;
+      background: var(--od-surface);
+      color: inherit;
+      padding: var(--od-space-4);
+    }
+    form {
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+    }
+    .scroll {
+      overflow: auto;
+      min-height: 0;
+    }
+    .actions {
+      padding-top: var(--od-space-3);
+      justify-content: end;
+    }
+    svg {
+      width: 1em;
+    }
+    strong {
+      font-size: var(--od-title);
+    }
+    button.primary {
+      color: var(--od-on-action);
+      background: var(--od-action);
+    }
+    @media (max-width: 540px) {
+      dialog[open] {
+        margin: auto auto 0;
+        width: 100%;
+      }
+      section {
+        padding: var(--od-space-3);
+      }
+    }
+
+    .scroll label > span:last-child,
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: var(--od-space-2);
+      flex-wrap: wrap;
+    }
+    .scroll input[type="checkbox"] {
+      appearance: none;
+      cursor: pointer;
+      border-radius: var(--od-control);
+      background: var(--od-muted);
+      width: var(--od-brand-size);
+      height: var(--od-space-6);
+      padding: 0;
+    }
+    .scroll input[type="checkbox"]:checked {
+      background: var(--od-action);
+    }
+    .scroll input[type="checkbox"]::before {
+      content: "";
+      display: block;
+      border-radius: 50%;
+      background: var(--od-brand-ink);
+      width: var(--od-heading);
+      height: var(--od-heading);
+      margin: var(--od-focus);
+    }
+    .scroll input:checked::before {
+      margin-left: auto;
+    }
+    input:disabled {
+      background: var(--od-bg);
+      color: var(--od-muted);
+      opacity: 1;
+    }
+    nav {
+      border-bottom: 1px solid var(--od-line);
+    }
+    nav button.primary {
+      background: transparent;
+      color: var(--od-link);
+      border: 0;
+      border-bottom: 2px solid var(--od-action);
+      border-radius: 0;
+      font-weight: bold;
+    }
+    body {
+      max-width: 1160px;
+    }
+    header b {
+      color: var(--od-link);
+    }
+    @media (min-width: 900px) {
+      body {
+        padding: var(--od-space-8);
+      }
+    }
+  </style>
+  <header>
+    <h2><b>OmniDuplex</b>　/　控制台</h2>
+    <button
+      onclick="
+        document.documentElement.dataset.theme =
+          document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'
+      "
+    >
+      切换明暗
+    </button>
+  </header>
+  <div class="between">
+    <nav></nav>
+    <select
+      aria-label="应用"
+      onchange="
+        app = this.value;
+        render(tab);
+      "
+    >
+      <option>本地级联</option>
+      <option>API 级联</option>
+    </select>
+  </div>
+  <main></main>
+  <small
+    >审核通过 ·
+    示例数据，仅在本页模拟。实施时由服务端读取环境变量并返回默认值。</small
+  >
+  <dialog aria-labelledby="dialogTitle"></dialog>
+  <script src="ui/icons.js"></script>
+  <script src="ui/components.js"></script>
+  <script>
+    const groups = {
+      语音识别: [["识别语言", "自动检测"]],
+      响应判定: [
+        ["模型", "Response Judge"],
+        ["温度", 0],
+        ["最大输出 Token", 16],
+      ],
+      语言模型: [
+        ["温度", 0.7],
+        ["最大输出 Token", 1024],
+        ["Top P", 0.95],
+        ["Top K", -1],
+        ["Min P", 0],
+        ["Presence Penalty", 0],
+        ["Repetition Penalty", 1],
+      ],
+      语音合成: [
+        ["音色", "Vivian"],
+        ["合成语言", "中文"],
+        ["语音合成提示词", "自然、清晰"],
+      ],
+      会话配置: [
+        ["系统提示词", "你是一名助手"],
+        ["打断策略", "允许打断", "播放期间聆听"],
+        ["轮次检测", "语义检测", "VAD"],
+        ["静音等待（毫秒）", 500],
+        ["最大历史轮数", 20],
+        ["视频输入", "关", "开"],
+        ["语音输出", "开", "关"],
+        ["文本输出", "开", "关"],
+        ["允许客户端覆盖", "开", "关"],
+      ],
+      工具: [
+        ["最大调用轮数", 3],
+        ["结果等待（秒）", 30],
+      ],
+    };
+    let app = "本地级联",
+      tab = 0,
+      connected = false;
+    function storageKey(group) {
+      return app + "-" + group;
+    }
+    const pages = ["模型配置", "会话配置", "工具", "推理服务"],
+      main = document.querySelector("main"),
+      box = document.querySelector("dialog"),
+      saved = {};
+    function rows(group, readonly = false, popup = false) {
+      return groups[group]
+        .map(([key, value, other]) => {
+          const current = saved[storageKey(group)]?.[key] ?? value;
+          const field = other
+            ? "<select>" +
+              [value, other]
+                .map(
+                  (v) =>
+                    "<option " +
+                    (v === current ? "selected" : "") +
+                    ">" +
+                    v +
+                    "</option>",
+                )
+                .join("") +
+              "</select>"
+            : '<input type="' +
+              (typeof value === "number" ? "number" : "text") +
+              '" step="any" value="' +
+              String(current)
+                .replaceAll("&", "&amp;")
+                .replaceAll('"', "&quot;") +
+              '">';
+          return (
+            "<label><span><b>" +
+            key +
+            "</b><small>默认值　" +
+            value +
+            "</small></span>" +
+            (readonly
+              ? "只读"
+              : '<span class="controls">' +
+                (popup
+                  ? '<input type="checkbox" role="switch" data-base="' +
+                    value +
+                    '" aria-label="自定义' +
+                    key +
+                    '" ' +
+                    (current != value ? "checked" : "") +
+                    ' onchange="this.nextElementSibling.disabled=!this.checked;if(!this.checked)this.nextElementSibling.value=this.dataset.base"> '
+                  : "") +
+                field +
+                "</span>") +
+            "</label>"
+          );
+        })
+        .join("");
+    }
+    function save(group, node) {
+      saved[storageKey(group)] = Object.fromEntries(
+        [...node.querySelectorAll("input:not([type=checkbox]),select")].map(
+          (el, i) => [groups[group][i][0], el.value],
+        ),
+      );
+    }
+    function show(group) {
+      const readonly =
+        group === "响应判定" || (group === "语音识别" && app === "本地级联");
+      odDialog(box, {
+        title: group + "参数",
+        content:
+          '<div class="scroll">' + rows(group, readonly, true) + "</div>",
+        submit: readonly ? "" : "确定",
+      });
+      box
+        .querySelectorAll("[type=checkbox]")
+        .forEach((el) => (el.nextElementSibling.disabled = !el.checked));
+      box
+        .querySelectorAll("[data-do=close]")
+        .forEach((el) => (el.onclick = () => box.close()));
+      box.querySelector("form").onsubmit = (e) => {
+        e.preventDefault();
+        save(group, box);
+        box.close();
+      };
+    }
+    function render(i) {
+      tab = i;
+      document.querySelector("select").hidden = i === 3;
+      document.querySelector("nav").innerHTML = pages
+        .map(
+          (p, j) =>
+            '<button class="' +
+            (i === j ? "primary" : "ghost") +
+            '" onclick="render(' +
+            j +
+            ')">' +
+            p +
+            "</button>",
+        )
+        .join("");
+      if (i === 0)
+        main.innerHTML =
+          "<section><h2>" +
+          app +
+          " · 流水线模型</h2>" +
+          Object.keys(groups)
+            .slice(0, 4)
+            .map(
+              (g, j) =>
+                "<label><b>" +
+                g +
+                "<small>" +
+                ["ASR", "Judge", "LLM", "TTS"][j] +
+                '</small></b><button onclick="show(this.dataset.key)" data-key="' +
+                g +
+                '">' +
+                (j === 1 || (j === 0 && app === "本地级联")
+                  ? "查看默认参数"
+                  : "设置参数") +
+                "</button></label>",
+            )
+            .join("") +
+          "</section>";
+      else if (i === 3)
+        main.innerHTML = ["本地级联", "API 级联"]
+          .map(
+            (g, j) =>
+              "<section><h2>" +
+              g +
+              '</h2><div class="between">' +
+              ["运行容器", "Stage 可路由", "响应失败率"]
+                .map(
+                  (k, n) =>
+                    "<span><small>" +
+                    k +
+                    "</small><strong>" +
+                    (j && !connected
+                      ? ["—", "—", "14.7%"]
+                      : ["6 / 6", "5 / 5", j ? "14.7%" : "0.0%"])[n] +
+                    "</strong></span>",
+                )
+                .join("") +
+              '</div><div class="between"><h2>流水线与 Stage</h2>' +
+              (j
+                ? '<button onclick="connected=!connected;render(3)">' +
+                  (connected ? "模拟未绑定" : "模拟接入采集器") +
+                  "</button>"
+                : "") +
+              "</div>" +
+              (j && !connected
+                ? "<p>健康端点正常 · 未绑定监控实例</p><small>请在 OD_INFERENCE_MONITORS 中为 cascade-api 配置独立采集地址。接入后可查看各阶段的容器与路由状态。</small>"
+                : [
+                    "ASR",
+                    "Judge",
+                    j ? "LLM · API 适配器" : "LLM",
+                    "Talker",
+                    "Code2Wav",
+                  ]
+                    .map((k) => "<label>" + k + "<b>运行中　1 / 1</b></label>")
+                    .join("")) +
+              "</section>",
+          )
+          .join("");
+      else
+        main.innerHTML =
+          "<section><h2>" +
+          (i === 1 ? "会话配置" : "MCP 工具 · 调用限制") +
+          "</h2>" +
+          rows(pages[i]) +
+          '<div class="actions"><button onclick="delete saved[storageKey(pages[' +
+          i +
+          "])];render(" +
+          i +
+          ')">恢复默认值</button><button class="primary" onclick="save(pages[' +
+          i +
+          "],main);this.textContent='已保存'\">保存</button></div></section>";
+    }
+    render(0);
+  </script>
+</html>
