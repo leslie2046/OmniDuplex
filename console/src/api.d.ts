@@ -2276,7 +2276,7 @@ export interface components {
              * Profile
              * @enum {string}
              */
-            profile: "cascade_judge_9b" | "cascade_judge_api" | "aura" | "e2e";
+            profile: "cascade_judge_9b" | "aura" | "e2e";
             /**
              * Service
              * @enum {string}
@@ -3245,7 +3245,7 @@ export interface components {
              * Profile
              * @enum {string}
              */
-            profile: "cascade_judge_9b" | "cascade_judge_api" | "aura" | "e2e";
+            profile: "cascade_judge_9b" | "aura" | "e2e";
             /**
              * Sampled At
              * Format: date-time

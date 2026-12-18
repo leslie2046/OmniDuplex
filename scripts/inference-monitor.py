@@ -21,7 +21,6 @@ import time
 PROFILES = {
     "e2e": ("omni",),
     "cascade_judge_9b": ("head", "asr", "judge", "llm", "talker", "code2wav"),
-    "cascade_judge_api": ("head", "asr", "judge", "llm-api", "talker", "code2wav"),
     "aura": ("head", "asr", "llm", "talker", "code2wav"),
 }
 STATES = {"created", "running", "paused", "restarting", "removing", "exited", "dead"}
@@ -49,7 +48,7 @@ def run(args):
 def sample_stages(project, profile, runner=run):
     expected = PROFILES[profile]
     grouped = {stage: [] for stage in expected}
-    if profile == "cascade_judge_api":
+    if profile == "cascade_judge_9b":
         grouped["asr-api"] = []
     try:
         ids = runner([*DOCKER, "ps", "-aq", "--no-trunc", "--filter",
@@ -163,7 +162,7 @@ def sample_readiness(profile, stages, runner=run):
         for sid, (service, row) in enumerate(zip(expected, data["stages"])):
             if (set(row) != {"stage_id", "mode", "attached", "routable"}
                     or type(row["stage_id"]) is not int or row["stage_id"] != sid
-                    or row["mode"] not in (("coordinator", "local") if service == "llm-api" else ("coordinator",))
+                    or row["mode"] != "coordinator"
                     or type(row["attached"]) is not int or type(row["routable"]) is not int
                     or not 0 <= row["routable"] <= row["attached"] <= 64):
                 return None

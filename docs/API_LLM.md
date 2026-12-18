@@ -3,7 +3,8 @@
 | 部署 | APP | ASR | LLM |
 | --- | --- | --- | --- |
 | cascade_judge_9b | cascade-local | 本地 | 本地 |
-| cascade_judge_api | cascade-api | 本地或托管 ASR | 本地或托管 LLM |
+| cascade_shared | cascade-local | 本地 | 本地 |
+| cascade_shared | cascade-api | 本地或托管 ASR | 本地或托管 LLM |
 
 API 级联在同一个 Head 上常驻本地 ASR、LLM 和两个 API Worker。请预留本地模型显存。按下文「Console 托管 API LLM 模型」配置签名密钥及两个独立的解析令牌。升级前先排空会话并停止旧部署。移除原来的 OMNI_ASR_API_ENABLED 环境变量，启动脚本会自动选择服务。
 
@@ -11,14 +12,13 @@ APP 通过现有模型列表选择本地 LLM（provider_model_id 为 local-llm�
 
 Build an image that includes `llm-api` and set `OMNI_IMAGE` to that image in
 `.env.pipeline`. Before switching profiles or upgrading the former in-Head API
-deployment, stop the profile currently running on the host.
+deployment, drain both application entry points and stop the profile currently running on the host using its original checkout/configuration. Do not use the new shared profile to stop a retired deployment.
 
 ```sh
 PUSH=0 sh scripts/pipeline.sh build
-sh scripts/pipeline.sh cascade_judge_api stop    # For an existing API deployment
-sh scripts/pipeline.sh cascade_judge_api start
-sh scripts/pipeline.sh cascade_judge_api ps
-sh scripts/pipeline.sh cascade_judge_api verify
+sh scripts/pipeline.sh cascade_shared start
+sh scripts/pipeline.sh cascade_shared ps
+sh scripts/pipeline.sh cascade_shared verify
 ```
 
 The startup script reports elapsed time for each stage. Head waits for the GPU
@@ -34,8 +34,8 @@ the provider's original tool IDs and available continuation metadata. The
 metadata stays in the server-side tool exchange and out of transcripts and TTS.
 
 ```sh
-sh scripts/pipeline.sh cascade_judge_api logs llm-api
-sh scripts/pipeline.sh cascade_judge_api restart llm-api
+sh scripts/pipeline.sh cascade_shared logs llm-api
+sh scripts/pipeline.sh cascade_shared restart llm-api
 ```
 
 Restarting `llm-api` interrupts in-flight API requests. The next request
@@ -92,6 +92,8 @@ OD_CASCADE_API_ROUTES='{"qwen":{"connection_ref":"internal","model_id":"qwen3.5-
 一次性配置 Console 私有 .env.console（分别生成三个至少 32 字节的独立随机值）：
 
 ```dotenv
+OD_SHARED_CASCADE=true
+OD_CASCADE_UPSTREAM=ws://api-head.internal:8090/v1/realtime
 OD_CASCADE_API_DYNAMIC_UPSTREAM=ws://api-head.internal:8090/v1/realtime
 OD_CASCADE_API_ROUTE_SECRET=<route-signing-secret>
 OD_API_LLM_RESOLVE_TOKEN=<separate-resolver-token>
@@ -102,7 +104,6 @@ OD_API_ASR_RESOLVE_TOKEN=<asr-resolver-token>
 Native 私有 .env.pipeline：
 
 ```dotenv
-OMNI_EXPERIMENTAL_CASCADE=1
 OMNI_LLM_API_ROUTE_SECRET=<route-signing-secret>
 OMNI_LLM_API_RESOLVE_URL=http://127.0.0.1:18145/internal/omniduplex/api-llm/resolve
 OMNI_LLM_API_RESOLVE_TOKEN=<separate-resolver-token>
@@ -146,7 +147,7 @@ Head 侧区分私有 Worker 的容量耗尽（503）、请求过大（413）、�
 
 ### API Worker 独立 OTEL 指标及部署诊断（待验证）
 
-启用 `OMNI_OTEL_ENABLED=1` 时，ASR 与 LLM CPU Worker 使用独立 OTLP HTTP/protobuf metrics provider，每 15 秒导出进程准入指标 `omniduplex.api_worker.{limit,active,available,accepted,rejected,released}`；服务名分别为 `omniduplex-asr-api`、`omniduplex-llm-api`，标签仅包含固定 stage。默认关闭；Exporter 初始化故障不阻断推理，退出时尝试有界关闭。指标不包含请求内容、凭据或用户标识，计数重启清零；不等同于端到端推理成功率。通过 `sh scripts/pipeline.sh cascade_judge_api api-status` 查询 LLM 及已启用的 ASR Worker，也可指定 `llm-api` 或 `asr-api`。查询不重启容器；失败返回非零。CPU 回归包含真实 SDK 内存采集、禁用/启用/异常生命周期、容量同步快照；实际 OTLP Collector 联调及 GPU 部署待验证。无 UI、数据库迁移，需重建 Native 镜像。
+启用 `OMNI_OTEL_ENABLED=1` 时，ASR 与 LLM CPU Worker 使用独立 OTLP HTTP/protobuf metrics provider，每 15 秒导出进程准入指标 `omniduplex.api_worker.{limit,active,available,accepted,rejected,released}`；服务名分别为 `omniduplex-asr-api`、`omniduplex-llm-api`，标签仅包含固定 stage。默认关闭；Exporter 初始化故障不阻断推理，退出时尝试有界关闭。指标不包含请求内容、凭据或用户标识，计数重启清零；不等同于端到端推理成功率。通过 `sh scripts/pipeline.sh cascade_shared api-status` 查询 LLM 及已启用的 ASR Worker，也可指定 `llm-api` 或 `asr-api`。查询不重启容器；失败返回非零。CPU 回归包含真实 SDK 内存采集、禁用/启用/异常生命周期、容量同步快照；实际 OTLP Collector 联调及 GPU 部署待验证。无 UI、数据库迁移，需重建 Native 镜像。
 
 ### API Worker 请求结果与延迟指标（待验证）
 

@@ -60,12 +60,16 @@ class NodeAgentTests(unittest.TestCase):
     def test_config_rejects_duplicate_unknown_and_path_traversal(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "config.yaml"
-            for raw in ('{"a":"aura","a":"e2e"}', '{"../a":"aura"}', '{"a":"unknown"}', '[]'):
+            for raw in ('{"a":"cascade_judge_api"}', '{"a":"aura","a":"e2e"}', '{"../a":"aura"}', '{"a":"unknown"}', '[]'):
                 p.write_text(raw)
                 with self.assertRaises(ValueError):
                     node_agent.load_config(p)
             p.write_text('{"a":"aura","b":"e2e"}')
             self.assertEqual(node_agent.load_config(p), {"a": "aura", "b": "e2e"})
+
+    def test_shared_config(self):
+        path = Path(__file__).resolve().parents[1] / "deploy/native/node-agent.shared.yaml"
+        self.assertEqual(node_agent.load_config(path)["omniduplex-stages"], "cascade_shared")
 
     def test_instance_params_reject_credentials(self):
         from pipeline_config import load_instances

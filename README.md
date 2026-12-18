@@ -36,7 +36,7 @@ sh scripts/console.sh pull
 sh scripts/console.sh start
 ```
 
-其他流水线包括 `cascade_shared`、`cascade_judge_api`、`e2e`、`aura`。切换同卡流水线前先停止已有服务。首次管理员初始化、网络接入、镜像标签、升级与回滚见[部署手册](docs/DEPLOYMENT.md)。
+其他流水线包括 `cascade_shared`、`e2e`、`aura`。切换同卡流水线前先停止已有服务。首次管理员初始化、网络接入、镜像标签、升级与回滚见[部署手册](docs/DEPLOYMENT.md)。
 
 ## 文档导航
 

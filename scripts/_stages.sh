@@ -4,12 +4,12 @@ set -eu
 cd "${OMNI_STAGE_DEPLOY_DIR:-$(dirname "$0")/..}"
 [ -f .env.pipeline ] || { echo 'cp .env.pipeline.example .env.pipeline first' >&2; exit 2; }
 usage() {
-  echo 'Usage: sh scripts/_stages.sh {cascade_judge_9b|cascade_judge_api|cascade_shared|aura} {config|start|stop|ps|logs [service]|pull [service]|restart service|upgrade|verify|api-status [llm-api|asr-api]}' >&2
+  echo 'Usage: sh scripts/_stages.sh {cascade_judge_9b|cascade_shared|aura} {config|start|stop|ps|logs [service]|pull [service]|restart service|upgrade|verify|api-status [llm-api|asr-api]}' >&2
   exit 2
 }
 OMNI_STAGE_PROFILE=${1:-}
 case "$OMNI_STAGE_PROFILE" in
-  cascade_judge_9b|cascade_judge_api|cascade_shared|aura) ;;
+  cascade_judge_9b|cascade_shared|aura) ;;
   *) usage ;;
 esac
 OMNI_LLM_STAGE_ID=2
@@ -23,22 +23,17 @@ if [ "$OMNI_STAGE_PROFILE" = aura ]; then
   OMNI_TALKER_STAGE_ID=2
   OMNI_CODEC_STAGE_ID=3
 fi
-OMNI_NATIVE_PROFILE=$OMNI_STAGE_PROFILE
 OMNIDUPLEX_SHARED_LLM=0
 OMNI_ASR_API_ENABLED=0
-case "$OMNI_STAGE_PROFILE" in
-  cascade_judge_api|cascade_shared)
-    OMNI_NATIVE_PROFILE=cascade_judge_9b
-    OMNIDUPLEX_SHARED_LLM=1
-    API_LLM=1
-    export OMNI_EXPERIMENTAL_CASCADE=1
-    if [ "$OMNI_STAGE_PROFILE" = cascade_shared ]; then
-      OMNI_STAGE_PROFILE=cascade_judge_9b
-    else
-      OMNI_ASR_API_ENABLED=1
-    fi ;;
-esac
-export OMNI_NATIVE_PROFILE OMNIDUPLEX_SHARED_LLM
+if [ "$OMNI_STAGE_PROFILE" = cascade_shared ]; then
+  # Both APP types share the same native YAML, GPU inventory and labels.
+  OMNI_STAGE_PROFILE=cascade_judge_9b
+  OMNIDUPLEX_SHARED_LLM=1
+  OMNI_ASR_API_ENABLED=1
+  API_LLM=1
+  export OMNI_EXPERIMENTAL_CASCADE=1
+fi
+export OMNIDUPLEX_SHARED_LLM
 OMNI_SPLIT_API_WORKER=$API_LLM
 export OMNI_SPLIT_API_WORKER OMNI_ASR_API_ENABLED
 export OMNI_STAGE_PROFILE OMNI_STAGE_MODEL OMNI_LLM_STAGE_ID OMNI_TALKER_STAGE_ID OMNI_CODEC_STAGE_ID
@@ -61,15 +56,15 @@ validate_service() {
   case "$1" in
     head|asr|llm|talker|code2wav|webui) ;;
     judge) [ "$OMNI_STAGE_PROFILE" != aura ] || { echo "AURA has no separate Judge stage." >&2; exit 2; } ;;
-    llm-api) [ "$API_LLM" = 1 ] || { echo 'The llm-api worker requires cascade_judge_api.' >&2; exit 2; } ;;
-    asr-api) [ "$API_LLM" = 1 ] && [ "$OMNI_ASR_API_ENABLED" = 1 ] || { echo 'The asr-api worker requires cascade_judge_api.' >&2; exit 2; } ;;
+    llm-api) [ "$API_LLM" = 1 ] || { echo 'The llm-api worker requires cascade_shared.' >&2; exit 2; } ;;
+    asr-api) [ "$API_LLM" = 1 ] && [ "$OMNI_ASR_API_ENABLED" = 1 ] || { echo 'The asr-api worker requires cascade_shared.' >&2; exit 2; } ;;
     *) usage ;;
   esac
 }
 check_profile() {
   for id in $(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT"); do
     actual=$(docker inspect --format '{{ index .Config.Labels "io.omniduplex.stage-profile" }}' "$id")
-    if [ "$actual" = cascade_judge_9b ] || { [ "$actual" = cascade_judge_api ] && [ "${1:-}" != stop ]; }; then
+    if [ "$actual" = cascade_judge_9b ]; then
       mode=$(docker inspect --format '{{ index .Config.Labels "io.omniduplex.shared-llm" }}' "$id")
       case "$mode" in ""|"<no value>") mode=0 ;; esac
       if [ "$mode" != "$OMNIDUPLEX_SHARED_LLM" ]; then
@@ -490,11 +485,11 @@ case "${2:-}" in
     check_profile
     if [ -n "$service" ]; then validate_service "$service"; compose pull "$service"; else compose pull --ignore-buildable; fi
     ;;
-  stop) maintenance_lock; check_profile stop; check_native_mode; compose down ;;
+  stop) maintenance_lock; check_profile; check_native_mode; compose down ;;
   ps) check_profile; compose ps -a ;;
   logs) check_profile; if [ -n "$service" ]; then validate_service "$service"; compose logs -f "$service"; else compose logs -f head; fi ;;
   api-status)
-    [ "$API_LLM" = 1 ] || { echo 'API status requires cascade_judge_api.' >&2; exit 2; }
+    [ "$API_LLM" = 1 ] || { echo 'API status requires cascade_shared.' >&2; exit 2; }
     check_profile
     case "$service" in
       ""|llm-api|asr-api) ;;

@@ -20,7 +20,7 @@ agent = module_from_spec(spec)
 spec.loader.exec_module(agent)
 TOKEN = "fixture-monitor-token-" + "a" * 32
 PROJECT = "omniduplex-stages"
-PROFILE = "cascade_judge_api"
+PROFILE = "cascade_judge_9b"
 
 
 def sample(profile=PROFILE, *, auxiliary=False):
@@ -36,7 +36,7 @@ def sample(profile=PROFILE, *, auxiliary=False):
             assert ".Config.Env" not in args[5] and ".Config.Cmd" not in args[5]
             return "\n".join(json.dumps({"id":i,"project":PROJECT,"profile":profile,
                 "service":service,"state":state,"health":health,"restarts":1,"started_at":"2026-01-01T00:00:00.000000000Z"})
-                for i,service,state,health in zip(ids,["head","llm-api","talker","asr-api"],
+                for i,service,state,health in zip(ids,["head","llm","talker","asr-api"],
                                                  ["running","running","exited","running"],["healthy","healthy",None,"healthy"]))
         assert args[0] == "nvidia-smi"
         return "0, GPU-11111111-1111-1111-1111-111111111111, NVIDIA L20, 46068, 25000, 72, 51, 103.5\n1, GPU-22222222-2222-2222-2222-222222222222, NVIDIA L20, 46068, 3000, 0, N/A, [N/A]\n"
@@ -95,7 +95,7 @@ def test_private_http_and_admin_endpoint(setup):
             assert client.get(url+"?command=anything",headers=auth).status_code == 404
             assert client.post(url,headers=auth).status_code == 501
             assert client.get(url,headers=auth).status_code == 200
-        setup.inference_monitors = {"host-a":InferenceMonitor(service="cascade-api",profile=PROFILE,
+        setup.inference_monitors = {"host-a":InferenceMonitor(service="cascade-local",profile=PROFILE,
                 endpoint=url,token=TOKEN,allow_http=True)}
         admin, member = signin(setup,"owner"), signin(setup,"member")
         path = "/api/admin/inference/runtime"
@@ -129,7 +129,7 @@ def test_native_readiness_optional_and_strict():
     data = sample()
     assert Snapshot.model_validate_json(json.dumps(data)).native_readiness is None
     native = {"version":1,"sampled_at":now().timestamp(),"warmup_pending":False,"stages":[
-        {"stage_id":sid,"mode":"local" if name=="llm-api" else "coordinator","attached":1,"routable":0}
+        {"stage_id":sid,"mode":"coordinator","attached":1,"routable":0}
         for sid,name in enumerate(agent.PROFILES[PROFILE][1:])]}
     def runner(args):
         assert args[:len(agent.DOCKER)+2]==[*agent.DOCKER,"exec","a"*12]
@@ -137,7 +137,7 @@ def test_native_readiness_optional_and_strict():
         return json.dumps(native)
     assert agent.sample_readiness(PROFILE,data["stages"],runner)==native
     data["native_readiness"]=native
-    assert Snapshot.model_validate_json(json.dumps(data)).native_readiness.stages[2].mode=="local"
+    assert Snapshot.model_validate_json(json.dumps(data)).native_readiness.stages[2].mode=="coordinator"
     native["stages"][0]["routable"]=2
     assert agent.sample_readiness(PROFILE,data["stages"],runner) is None
     import pytest

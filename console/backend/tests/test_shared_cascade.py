@@ -22,8 +22,9 @@ def settings(**overrides):
 class SharedGatewayTests(unittest.TestCase):
     def test_opt_in(self):
         self.assertTrue(settings().shared_cascade)
+        self.assertTrue(settings(api_asr_enabled=True, api_asr_resolve_token="z"*32).api_asr_enabled)
         for override in (dict(shared_cascade=False), dict(cascade_upstream=None),
-                         dict(api_asr_enabled=True, api_asr_resolve_token="z"*32),
+                         dict(api_asr_enabled=True, api_asr_resolve_token="y"*32),
                          dict(cascade_api_dynamic_upstream="ws://other:8090/v1/realtime")):
             with self.assertRaises(ValueError):
                 settings(**override)
@@ -76,7 +77,7 @@ class SharedGatewayTests(unittest.TestCase):
         socket = NS(receive=receive, send_text=AsyncMock())
         trace = Mock(close=AsyncMock(), drain=Mock(return_value=[]))
         with patch.object(gateway, "TraceWriter", return_value=trace), patch.object(gateway, "SessionPolicy"):
-            cfg = settings() if remote_asr is None else settings(shared_cascade=False, cascade_upstream=None)
+            cfg = settings() if remote_asr is None else settings(api_asr_enabled=True, api_asr_resolve_token="z"*32)
             reason, _ = await gateway.relay(socket, Upstream(), None, cfg, grant)
         self.assertEqual(ASR_ROUTE_FIELD in sent[0]["session"].get("extra_body", {}), bool(remote_asr))
         self.assertEqual(ROUTE_FIELD in sent[0]["session"].get("extra_body", {}), api)

@@ -5,14 +5,14 @@ test('当前异常检测区分严重、低样本和陈旧观测',async({page})=>
   const stamp=new Date(now).toISOString()
   const service=(id:string,samples:number)=>({id,configured:true,gateway_supported:true,native_model:'demo',health:'healthy',bound_apps:1,enabled_apps:1,ttfa_samples:samples,p95_ttfa_ms:2500,failed_responses:2,measured_responses:samples})
   const replica={id:'012345abcdef',state:'running',health:null,restarts:0,started_at:stamp}
-  const snapshot={version:1,profile:'cascade_judge_api',sampled_at:stamp,docker_status:'ok',gpu_status:'ok',
-    stages:['head','asr','judge','llm-api','talker','code2wav'].map((service,i)=>({service,replicas:[{...replica,id:String(i).repeat(12)}]})),
+  const snapshot={version:1,profile:'cascade_judge_9b',sampled_at:stamp,docker_status:'ok',gpu_status:'ok',
+    stages:['head','asr','judge','llm','talker','code2wav'].map((service,i)=>({service,replicas:[{...replica,id:String(i).repeat(12)}]})),
     gpus:[{index:0,name:'L20',memory_total_mib:100,memory_used_mib:96,utilization_percent:null,temperature_c:null,power_w:null}],
-    native_readiness:{version:1,sampled_at:now/1000,warmup_pending:false,stages:[0,1,2,3,4].map(stage_id=>({stage_id,mode:stage_id===2?'local':'coordinator',attached:1,routable:stage_id===3?0:1}))}}
+    native_readiness:{version:1,sampled_at:now/1000,warmup_pending:false,stages:[0,1,2,3,4].map(stage_id=>({stage_id,mode:'coordinator',attached:1,routable:stage_id===3?0:1}))}}
   await page.route('**/api/me',r=>r.fulfill({json:{user:{id:1,name:'管理员',role:'admin',status:'active',email:null,version:1,last_login:null},csrf:'test',auto_approve:false}}))
   await page.route('**/api/admin/inference/services',r=>r.fulfill({json:{sampled_at:stamp,services:[service('cascade-api',20),service('aura',2)]}}))
   await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:stamp,monitors:[
-    {id:'node-a',service:'cascade-api',profile:'cascade_judge_api',status:'ok',snapshot},
+    {id:'node-a',service:'cascade-api',profile:'cascade_judge_9b',status:'ok',snapshot},
     {id:'node-b',service:'aura',profile:'aura',status:'stale',snapshot:null}]}}))
   let policies=['cascade-local','cascade-api','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))
   await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:policies}))

@@ -110,8 +110,8 @@ class ControlTests(unittest.TestCase):
             if args[0]=="inspect":
                 if args[2]==control.FORMAT:
                     return "\n".join(map(json.dumps,[
-                        row(HEAD,"head",profile="cascade_judge_api"),
-                        row(WORKER,"asr-api",profile="cascade_judge_api",
+                        row(HEAD,"head",profile="cascade_judge_9b"),
+                        row(WORKER,"asr-api",profile="cascade_judge_9b",
                             started="2026-12-14T00:01:00Z" if restarted else STAMP)]))
                 if "io.omniduplex.api-asr" in args[2]:
                     return "1" if enabled else "0"
@@ -129,16 +129,16 @@ class ControlTests(unittest.TestCase):
         for failure in ("disabled","unhealthy","unreachable"):
             enabled,healthy,socket = failure!="disabled",failure!="unhealthy",failure!="unreachable"
             with self.assertRaisesRegex(control.Rejected,"baseline_readiness_unavailable"):
-                control.restart("omniduplex-stages","cascade_judge_api","asr-api",WORKER[:12],STAMP,runner)
+                control.restart("omniduplex-stages","cascade_judge_9b","asr-api",WORKER[:12],STAMP,runner)
         self.assertFalse(restarted)
         enabled=healthy=socket=True
-        result = control.restart("omniduplex-stages","cascade_judge_api","asr-api",WORKER[:12],STAMP,runner)
+        result = control.restart("omniduplex-stages","cascade_judge_9b","asr-api",WORKER[:12],STAMP,runner)
         self.assertEqual(result["state"],"service_routable")
         self.assertEqual([a for a in calls if a[0]=="restart"],[["restart","--time","30",WORKER]])
         self.assertFalse(any(a[0]=="logs" for a in calls))
         socket=False
-        result=control.verify_restart("omniduplex-stages","cascade_judge_api","asr-api",
-            row(HEAD,"head",profile="cascade_judge_api"),row(WORKER,"asr-api",profile="cascade_judge_api"),
+        result=control.verify_restart("omniduplex-stages","cascade_judge_9b","asr-api",
+            row(HEAD,"head",profile="cascade_judge_9b"),row(WORKER,"asr-api",profile="cascade_judge_9b"),
             runner,4,lambda:ticks[0],lambda seconds:ticks.__setitem__(0,ticks[0]+seconds))
         self.assertEqual(result["code"],"readiness_timeout")
         self.assertFalse(result["readiness_verified"])

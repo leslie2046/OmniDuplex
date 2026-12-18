@@ -71,7 +71,7 @@ class CascadeApiRoute(BaseModel):
 class InferenceMonitor(BaseModel):
     gateway_upstream: str | None = Field(default=None,max_length=1024)
     service: Literal["cascade-local", "cascade-api", "aura", "minicpm-o"]
-    profile: Literal["cascade_judge_9b", "cascade_judge_api", "aura", "e2e"]
+    profile: Literal["cascade_judge_9b", "aura", "e2e"]
     endpoint: str = Field(max_length=1024)
     token: SecretStr
     allow_http: bool = False
@@ -90,7 +90,7 @@ class InferenceMonitor(BaseModel):
             if (gateway.scheme not in {"ws","wss"} or not gateway.hostname or gateway.username is not None
                     or gateway.query or gateway.fragment or gateway.port==0 or gateway.path!="/v1/realtime"):
                 raise ValueError("Invalid dedicated gateway upstream")
-        if self.profile != {"cascade-local":"cascade_judge_9b", "cascade-api":"cascade_judge_api",
+        if self.profile != {"cascade-local":"cascade_judge_9b", "cascade-api":"cascade_judge_9b",
                             "aura":"aura", "minicpm-o":"e2e"}[self.service]:
             raise ValueError("Inference monitor service/profile mismatch")
         return self
@@ -228,8 +228,8 @@ class Settings(BaseSettings):
         if self.shared_cascade:
             if (not self.cascade_upstream or self.cascade_api_dynamic_upstream != self.cascade_upstream
                     or self.cascade_upstream in aura or PUBLIC_MODEL in self.gateway_route_pools
-                    or self.api_asr_enabled or self.cascade_api_routes):
-                raise ValueError("Shared cascade requires one local + managed API endpoint and native ASR")
+                    or self.cascade_api_routes):
+                raise ValueError("Shared cascade requires one local + managed API endpoint without static routes")
         if self.cascade_api_dynamic_upstream:
             if ((not self.shared_cascade and self.cascade_api_dynamic_upstream in fixed_targets)
                     or len(key.encode()) < 32

@@ -53,13 +53,21 @@ def target_matches(cfg,row):
             and row.target_ref==operation_target_ref(cfg,row.monitor_id))
 
 
+def affected_services(cfg, service):
+    if cfg.shared_cascade and service in ("cascade-local", "cascade-api"):
+        return ("cascade-local", "cascade-api")
+    return (service,)
+
+
 def maintenance_ready(db,cfg,monitor):
-    return ((paused(db,cfg,monitor.service) and lease_count(db,cfg,monitor.service)==0)
+    return ((all(paused(db,cfg,s) and lease_count(db,cfg,s)==0
+                for s in affected_services(cfg,monitor.service)))
             or monitor_drained(db,cfg,monitor))
 
 
 def maintenance_started(db,cfg,monitor):
-    return paused(db,cfg,monitor.service) or route_paused(db,cfg,monitor.gateway_upstream)
+    return (all(paused(db,cfg,s) for s in affected_services(cfg,monitor.service))
+            or route_paused(db,cfg,monitor.gateway_upstream))
 
 
 def unresolved_operations(db,cfg,service):
@@ -69,7 +77,7 @@ def unresolved_operations(db,cfg,service):
     rows=db.scalars(select(StageOperation).where(
         StageOperation.issuer_ref==digest(cfg.oidc_issuer),
         StageOperation.state.in_(("submitting","running","unknown","restart_returned"))))
-    return any(not target_matches(cfg,row) or monitors[row.monitor_id].service==service for row in rows)
+    return any(not target_matches(cfg,row) or monitors[row.monitor_id].service in affected_services(cfg,service) for row in rows)
 
 
 def require_pool_recovery(db,cfg,name,monitor,paused_at):
