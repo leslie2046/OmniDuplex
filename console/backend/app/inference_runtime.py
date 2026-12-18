@@ -179,6 +179,7 @@ class MonitorView(BaseModel):
 
 
 class RuntimeInventory(BaseModel):
+    shared_cascade: bool = False
     sampled_at: datetime
     monitors: list[MonitorView]
 
@@ -230,6 +231,6 @@ def runtime_router(cfg: Settings, admin):
         async with httpx.AsyncClient(timeout=2, follow_redirects=False, trust_env=False) as client:
             results = await asyncio.gather(*(probe(name, entry, client)
                 for name, entry in sorted(cfg.inference_monitors.items())))
-        return RuntimeInventory(sampled_at=datetime.now(timezone.utc), monitors=results)
+        return RuntimeInventory(shared_cascade=cfg.shared_cascade, sampled_at=datetime.now(timezone.utc), monitors=results)
 
     return api

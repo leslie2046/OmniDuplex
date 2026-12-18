@@ -55,10 +55,37 @@ def api_stage(config):
     return stage, spec
 
 
+def apply_stage_defaults(config):
+    pipeline = config.get("pipeline")
+    if pipeline not in ("omniduplex_cascade_judged", "aura_omni"):
+        return False
+    changed = False
+    for stage in config.get("stages", []):
+        if stage["stage_id"] == 0:
+            key = "OD_ASR_DEFAULTS"
+        elif stage["stage_id"] == 1 and pipeline == "omniduplex_cascade_judged":
+            key = "OD_JUDGE_DEFAULTS"
+        else:
+            continue
+        if key not in os.environ:
+            continue
+        values = json.loads(os.environ[key])
+        if not isinstance(values, dict) or set(values) != {"temperature", "max_tokens"}:
+            raise ValueError(key)
+        temperature, tokens = values["temperature"], values["max_tokens"]
+        if (type(temperature) not in (int, float) or not 0 <= temperature <= 2
+                or type(tokens) is not int or not 1 <= tokens <= 2048):
+            raise ValueError(key)
+        stage["default_sampling_params"].update(values)
+        changed = True
+    return changed
+
+
 def prepare_profile(config, argv):
     """Supply the upstream parser with model metadata for the HTTP stage."""
     os.environ.pop(STAGE_ENV, None)
     os.environ.pop(TIMEOUT_ENV, None)
+    changed = apply_stage_defaults(config)
     api = api_stage(config)
     if shared():
         if (api or config.get("pipeline") != "omniduplex_cascade_judged"
@@ -67,7 +94,7 @@ def prepare_profile(config, argv):
             raise ValueError("Shared cascade requires a signed, distributed local Head")
         os.environ[TIMEOUT_ENV] = "60"
     if api is None:
-        return None
+        return write_profile(config, argv) if changed else None
     stage, spec = api
     del stage["api"], stage["backend"]
     stage.update(model="Qwen/Qwen3-1.7B", async_chunk=False, max_num_seqs=1,
@@ -82,6 +109,10 @@ def prepare_profile(config, argv):
         signing_key()  # Fail early for an invalid configured signing key.
         os.environ[STAGE_ENV] = "2"
         os.environ[TIMEOUT_ENV] = str(float(spec.get("timeout", 60)))
+    return write_profile(config, argv)
+
+
+def write_profile(config, argv):
     import yaml
     directory = TemporaryDirectory(prefix="omniduplex-api-profile-")
     path = Path(directory.name) / "prepared-llm.yaml"

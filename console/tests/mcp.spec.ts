@@ -38,7 +38,7 @@ test('MCP V3 卡片、目录、参数弹窗与安全脱敏编辑',async({page},i
   const drawer=page.getByRole('dialog',{name:/聚合数据/})
   await expect(drawer).toBeVisible()
   await expect(drawer.getByText(fixture.endpoint_preview!)).toBeVisible()
-  await expect(drawer.getByRole('switch')).toHaveCount(0)
+  await expect(drawer.getByRole('switch',{name:'开放 get_weather'})).toBeChecked()
   await expect(drawer.getByRole('button',{name:/工具白名单|Schema \/ 测试/})).toHaveCount(0)
   await info.attach('mcp-v3-directory',{body:await page.screenshot(),contentType:'image/png'})
   await drawer.getByRole('button',{name:/get_weather/}).click()
@@ -124,4 +124,30 @@ test('任意 MCP 服务展示发现图标，缺失或损坏时与导航共享默
   await drawer.getByRole('button',{name:'管理服务'}).click()
   const editor=page.getByRole('dialog',{name:'管理服务'})
   await expect(editor.locator('.mcpNameField .mcpLogo img')).toHaveAttribute('src',png)
+})
+
+test('普通用户编辑已有 MCP 名称和白名单',async({page})=>{
+  let server={...fixture}
+  await page.route('**/api/me',r=>r.fulfill({json:{csrf:'test',user:{...admin,role:'user'}}}))
+  await page.route('**/api/me/mcp',r=>r.fulfill({json:{executor_enabled:true,servers:[server]}}))
+  await page.route('**/api/me/mcp/mc_example',r=>{
+    expect(r.request().postDataJSON()).toEqual({version:1,name:'天气服务'})
+    server={...server,name:'天气服务',version:2}
+    return r.fulfill({json:server})
+  })
+  await page.route('**/api/me/mcp/mc_example/tools',r=>{
+    expect(r.request().postDataJSON()).toEqual({version:2,tool_ids:[]})
+    server={...server,version:3,tools:server.tools.map(t=>({...t,enabled:false}))}
+    return r.fulfill({json:server})
+  })
+  await page.goto('/mcp')
+  await page.getByRole('button',{name:/聚合数据/}).click()
+  await page.getByRole('button',{name:'管理服务'}).click()
+  await expect(page.getByText('Authorization',{exact:true})).toHaveCount(0)
+  await page.getByLabel('服务名称').fill('天气服务')
+  await page.getByRole('button',{name:/保\s*存/}).click()
+  await expect(page.getByRole('dialog',{name:/天气服务/})).toBeVisible()
+  await page.getByRole('switch',{name:'开放 get_weather'}).click()
+  await page.getByRole('button',{name:'保存白名单'}).click()
+  await expect.poll(()=>server.version).toBe(3)
 })

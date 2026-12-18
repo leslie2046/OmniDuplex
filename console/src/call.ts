@@ -22,8 +22,7 @@ const settings = {
   modalities:['text','audio'],
   input_audio_format:'pcm16', output_audio_format:'pcm16', sample_rate_hz:16000,
   audio:{input:{sample_rate_hz:16000},output:{sample_rate_hz:24000}},
-  overlap_policy:'barge_in_on_speech', playback_commit_policy:'ack_only',
-  turn_detection:{type:'semantic_vad',eagerness:'auto',create_response:true,interrupt_response:true},
+  playback_commit_policy:'ack_only',
   extra_body:{auto_response:false}
 }
 
@@ -75,7 +74,7 @@ export class Call {
     }
   }
 
-  async start(appId:string,model:RealtimeModel,csrf:string,instructions:string,inheritOverlap=false, inheritTurn=false, inheritOutput=false) {
+  async start(appId:string,model:RealtimeModel,csrf:string,instructions:string,inheritOutput=false) {
     let error='无法使用麦克风，请检查浏览器权限、音频设备和 HTTPS 连接。'
     try {
       if(!this.textOnly) await this.openMicrophone()
@@ -97,11 +96,10 @@ export class Call {
       const extra_body=model==='aura'?
         {...settings.extra_body,presence_penalty:0,repetition_penalty:1}:settings.extra_body
       const prompt=instructions.trim()?{instructions}:{}
-      const audioSettings=inheritOverlap?{...settings,overlap_policy:undefined,turn_detection:{...settings.turn_detection,interrupt_response:undefined}}:settings
       const session=this.textOnly?
         {model,modalities:['text'],turn_detection:null,extra_body,...prompt}:
-        {...audioSettings,model,extra_body,...prompt,
-          ...(inheritTurn?{turn_detection:undefined}:{}),...(inheritOutput?{modalities:undefined}:{})}
+        {...settings,model,extra_body,...prompt,
+          ...(inheritOutput?{modalities:undefined}:{})}
       socket.onopen=()=>this.send({type:'session.update',session})
       socket.onclose=event=>this.stop(event.code===1013&&event.reason==='capacity_exhausted'?'平台并发已满，请稍后重新连接。':this.ready?'连接已断开，请重新连接。':error)
       socket.onmessage=({data})=>{

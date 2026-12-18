@@ -153,10 +153,12 @@ export default function Apps({session,route}:{session:Session;route:string}){
   const id=creating?'':route.split('/')[2]||''
   const [managedId,setManagedId]=useState<string>()
   const tab=route.split('/')[3]||''
-  const showKeys=tab==='keys'
-  const showLogs=tab==='logs'
   const list=useQuery({queryKey:['apps',session.user.id],queryFn:()=>request<App[]>(root)})
   const current=list.data?.find(a=>a.id===id)
+  const owns=(app:App)=>app.owner_id==null||app.owner_id===session.user.id
+  const own=!!current&&owns(current)
+  const showKeys=own&&tab==='keys'
+  const showLogs=own&&tab==='logs'
   const managed=list.data?.find(a=>a.id===managedId)
   const keys=useQuery({queryKey:['keys',session.user.id,id],enabled:!!current&&showKeys,
     queryFn:()=>request<Key[]>(root+'/'+id+'/keys'),refetchInterval:60000})
@@ -250,33 +252,33 @@ ws.on('message', data => {
         {error&&<Alert type="error" message={error}/>}
         <div className="appFormActions"><Button type="primary" htmlType="submit" loading={busy} disabled={!name.trim()||!validBinding} icon={<Icon name="Check" size={16}/>}>创建应用</Button></div>
       </form></section><section className="panel"><h2>接入步骤</h2><div className="appSteps">{['绑定一种推理模式','配置会话和工具','在应用内创建密钥','通过 WebSocket 接入'].map((step,i)=><div key={step}>{'0'+(i+1)}　{step}</div>)}</div><Notice>创建应用不会启动新的推理实例。浏览器在线调试无需创建长期密钥。</Notice></section></div></>:
-    !id?<>{!list.data?.length?<><h1>我的应用</h1><section className="panel appOnboarding">
+    !id?<>{!list.data?.length?<><h1>应用</h1><section className="panel appOnboarding">
       <div><h1>开始第一次通话</h1><p>创建应用并选择推理模式，就能在 Playground 测试语音对话。浏览器调试无需 API 密钥。</p>
       <Button type="primary" icon={<Icon name="Plus"/>} href="/apps/create">创建应用</Button></div>
       <div className="appOnboardingWave" aria-hidden="true" dangerouslySetInnerHTML={{__html:wave}}/>
     </section></>:<>
-      <div className="title"><div><h1>我的应用</h1><p>选择推理模式、授权工具和管理密钥。停用应用会断开当前会话。</p></div><Button type="primary" icon={<Icon name="Plus"/>} href="/apps/create">创建应用</Button></div>
+      <div className="title"><div><h1>应用</h1><p>所有已启用用户均可查看和编辑应用配置。保存后对所有用户生效。</p></div><Button type="primary" icon={<Icon name="Plus"/>} href="/apps/create">创建应用</Button></div>
       <div className="title"><div className="filters appFilters"><Input allowClear prefix={<Icon name="Search"/>} placeholder="搜索应用名称或 App ID" aria-label="搜索应用" value={query} onChange={e=>setQuery(e.target.value)}/>
         <Select aria-label="推理模式筛选" value={modeFilter} onChange={setModeFilter} options={[{value:'',label:'全部模式'},...Object.entries(appModes).map(([value,label])=>({value,label}))]}/></div><small>共 {visible?.length||0} 个应用</small></div>
       {visible?.length?<div className="appGrid appTiles">{visible.map(a=>
         <article className="panel appCard" key={a.id}>
           <div className="title"><div className="identity"><i><Icon name="Blocks" size={24}/></i><div><h2><a href={address(a.id)} onClick={followLink}>{a.name}</a></h2><small>{a.id}</small></div></div>
             <Button type="text" aria-label={'管理应用 '+a.name} icon={<Icon name="Ellipsis"/>} onClick={()=>setManagedId(a.id)}/></div>
-          <div className="title"><Tag>{appModes[a.model]}</Tag>{state(a)}</div>
+          <div className="title"><Tag>{appModes[a.model]}</Tag><small>创建者 · {owns(a)?'我':a.creator}</small>{state(a)}</div>
           <div className="appModel"><Icon name="BrainCircuit" size={16}/>{a.model}</div>
           <div className="appFacts"><div><small>今日会话</small><b title="尚未接入统计">—</b></div><div><small>云端工具</small><b title="已授权且目录可用的工具">{a.mcp_tool_count??"—"}</b></div><div><small>有效密钥</small><b>{a.active_keys}</b></div></div>
-          <div className="title appCardActions"><Button type="link" href={address(a.id)} icon={<Icon name="ArrowUpRight" size={16}/>}>应用详情</Button><div className="tools">{toggle(a)}{a.enabled&&canConnectApp(a)&&<Button href={'/playground/'+a.id} icon={<Icon name="Mic"/>}>调试</Button>}</div></div>
+          <div className="title appCardActions"><Button type="link" href={address(a.id)} icon={<Icon name="ArrowUpRight" size={16}/>}>应用详情</Button><div className="tools">{owns(a)?toggle(a):<Button href={address(a.id)+'/model'}>编辑配置</Button>}{owns(a)&&a.enabled&&canConnectApp(a)&&<Button href={'/playground/'+a.id} icon={<Icon name="Mic"/>}>调试</Button>}</div></div>
         </article>)}</div>:<section className="panel"><Empty description="没有匹配的应用"/><Button onClick={()=>{setQuery('');setModeFilter('')}}>清除筛选</Button></section>}
-      </>}</>:!current?(session.user.role==='admin'&&tab==='model'?<ReferencedApplication key={id} id={id} session={session}/>:<section className="panel"><Empty description={list.isFetching?'正在读取应用':'应用不存在或无权访问'}/><Button href="/apps">返回我的应用</Button></section>):
+      </>}</>:!current?(session.user.role==='admin'&&tab==='model'?<ReferencedApplication key={id} id={id} session={session}/>:<section className="panel"><Empty description={list.isFetching?'正在读取应用':'应用不存在或无权访问'}/><Button href="/apps">返回应用</Button></section>):
     <>
       <section className="panel appHead">
         <div className="title"><div className="identity appHeadIdentity"><i><Icon name="Blocks" size={24}/></i><div>
           <div className="tools"><Select aria-label="切换应用" variant="borderless" value={current.id} options={(list.data||[]).map(a=>({value:a.id,label:a.name}))} onChange={(value:string)=>{navigate(tabAddress(value,tab))}}/>{state(current)}</div>
           <small>{current.id}　·　{appModes[current.model]}　·　v{current.version}</small></div></div>
           <div className="tools"><Button icon={<Icon name="Settings2"/>} onClick={()=>setManagedId(current.id)}>管理</Button>
-          {canConnect&&current.enabled&&<Button type="primary" href={'/playground/'+current.id} icon={<Icon name="Mic"/>}>在线调试</Button>}</div>
+          {!own&&<Tag>创建者 · {current.creator}</Tag>}{own&&canConnect&&current.enabled&&<Button type="primary" href={'/playground/'+current.id} icon={<Icon name="Mic"/>}>在线调试</Button>}</div>
         </div>
-        <nav className="appNav" aria-label="应用详情">{appTabs.map(([value,label])=><a key={value} href={tabAddress(current.id,value)} onClick={followLink} aria-current={tab===value?'page':undefined}>{label}</a>)}</nav>
+        <nav className="appNav" aria-label="应用详情">{appTabs.filter(([value])=>own||!['keys','logs'].includes(value)).map(([value,label])=><a key={value} href={tabAddress(current.id,value)} onClick={followLink} aria-current={tab===value?'page':undefined}>{label}</a>)}</nav>
       </section>
       {!current.enabled&&<Alert type="warning" message="应用已停用，无法创建或轮换密钥。已有密钥仍可吊销。"/>}
       <ConfigurationPanel key={current.id} session={session} app={current} tab={tab}/>
@@ -295,7 +297,7 @@ ws.on('message', data => {
           </>:<p>{current.model==='cascade-api'?'请先在模型配置中绑定可用的外部语言模型。':'实时网关暂未开放此推理模式。'}</p>}
           <div className="tools">{canConnect&&<>
             <Copy value={example} label="复制示例"/></>}
-          <Button href={address(id)+'/keys'} icon={<Icon name="KeyRound"/>}>管理密钥</Button></div>
+          {own&&<Button href={address(id)+'/keys'} icon={<Icon name="KeyRound"/>}>管理密钥</Button>}</div>
           {canConnect&&<pre className="snippet" tabIndex={0} aria-label={nodeExample?'Node.js 接入示例':'Python 接入示例'}>{example}</pre>}
         </section>
         <section className="panel"><h2>接入检查</h2>
@@ -309,7 +311,7 @@ ws.on('message', data => {
       </div>}
     </>}
     <Dialog open={!!managed} title={managed?'管理应用 · '+managed.name:'管理应用'} footer={null} onCancel={()=>setManagedId(undefined)}>
-      {managed&&<div className="appForm"><Button icon={<Icon name="ArrowUpRight"/>} href={address(managed.id)} onClick={()=>setManagedId(undefined)}>应用详情</Button><Button onClick={()=>{setManagedId(undefined);open('edit',managed)}}>编辑应用</Button><Button icon={<Icon name="Power"/>} onClick={()=>{setManagedId(undefined);open('toggle',managed)}}>{managed.enabled?'停用应用':'启用应用'}</Button><Button danger onClick={()=>{setManagedId(undefined);open('delete',managed)}}>删除应用</Button></div>}
+      {managed&&<div className="appForm"><Button icon={<Icon name="ArrowUpRight"/>} href={address(managed.id)} onClick={()=>setManagedId(undefined)}>应用详情</Button><Button onClick={()=>{setManagedId(undefined);open('edit',managed)}}>编辑应用</Button>{owns(managed)&&<><Button icon={<Icon name="Power"/>} onClick={()=>{setManagedId(undefined);open('toggle',managed)}}>{managed.enabled?'停用应用':'启用应用'}</Button><Button danger onClick={()=>{setManagedId(undefined);open('delete',managed)}}>删除应用</Button></>}</div>}
     </Dialog>
     <Dialog open={!!operation} title={title} danger={operation==='removeKey'||operation==='delete'||operation==='revoke'||operation==='rotate'||operation==='toggle'&&target?.enabled}
       okText={title} confirmLoading={busy} okButtonProps={{disabled:(editing||issuing)&&!name.trim()||editing&&model!==target?.model&&!validBinding}}

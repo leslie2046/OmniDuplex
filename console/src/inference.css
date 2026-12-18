@@ -31,7 +31,7 @@
 .inferenceMetrics.panel { grid-template-columns:repeat(4,minmax(0,1fr));padding:var(--od-space-3) var(--od-space-4);gap:0 }
 .inferenceMetrics>div { display:grid;gap:var(--od-space-1);padding:0 var(--od-space-4);min-width:0 }
 .inferenceMetrics>div+div { border-inline-start:1px solid var(--od-line) }
-.inferenceMetrics strong { font-family:var(--od-metric);font-size:var(--od-display);font-weight:400;line-height:1.15;overflow-wrap:anywhere }
+.inferenceMetrics strong { font-family:var(--od-font);font-variant-numeric:lining-nums tabular-nums;font-size:var(--od-display);font-weight:400;line-height:1.15;overflow-wrap:anywhere }
 .inferenceMetrics small { line-height:1.4;overflow-wrap:anywhere }
 .inferenceInstanceBar { gap:var(--od-space-2);min-width:0 }
 .inferenceInstanceBar .ant-select { min-width:calc(var(--od-control)*3.5);max-width:100% }
@@ -57,7 +57,7 @@
 .inferenceGpuPanel .ant-tag { margin:0 }
 .inferenceGpuCard { display:grid;gap:var(--od-space-2);min-width:0 }
 .inferenceGpuCard+.inferenceGpuCard { border-block-start:1px solid var(--od-line);padding-block-start:var(--od-space-3) }
-.inferenceGpuValue { font-family:var(--od-metric);font-size:var(--od-title);font-weight:400;line-height:1.2;overflow-wrap:anywhere }
+.inferenceGpuValue { font-family:var(--od-font);font-variant-numeric:lining-nums tabular-nums;font-size:var(--od-title);font-weight:400;line-height:1.2;overflow-wrap:anywhere }
 .inferenceGpuValue small { font:var(--od-caption) var(--od-font);color:var(--od-muted) }
 .inferenceMemoryBar { width:100%;height:var(--od-space-3);border-radius:var(--od-space-1);display:block;overflow:hidden }
 .inferenceMemoryBar .memoryFree { fill:var(--od-line) }
@@ -82,7 +82,7 @@
 .inferencePerformanceColumn { display:grid;gap:var(--od-space-3);min-width:0 }
 .inferenceResponseMetrics { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--od-space-2) }
 .inferenceResponseMetrics>div { display:grid;gap:var(--od-space-1) }
-.inferenceResponseMetrics strong { font-family:var(--od-metric);font-size:var(--od-title);font-weight:400;overflow-wrap:anywhere }
+.inferenceResponseMetrics strong { font-family:var(--od-font);font-variant-numeric:lining-nums tabular-nums;font-size:var(--od-title);font-weight:400;overflow-wrap:anywhere }
 .inferenceHistoryPanel .perfSection { margin:0;border:0;padding:0;min-width:0 }
 
 @media(max-width:1300px) {
@@ -120,7 +120,7 @@
 /* V5: metrics live with their service, and history charts get the full canvas. */
 .serviceFacts { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--od-space-2);min-width:0 }
 .serviceFacts>div,.servicePerformanceFacts { display:grid;gap:var(--od-space-1);min-width:0 }
-.serviceFacts b { font-family:var(--od-metric);font-size:var(--od-heading);font-weight:400;font-variant-numeric:tabular-nums;overflow-wrap:anywhere }
+.serviceFacts b { font-family:var(--od-font);font-variant-numeric:lining-nums tabular-nums;font-size:var(--od-heading);font-weight:400;overflow-wrap:anywhere }
 .servicePerformanceFacts { border-top:1px solid var(--od-line);padding-top:var(--od-space-3) }
 .gpuHistoryGrid { gap:var(--od-gap) }
 .gpuTrend { border:1px solid var(--od-line);border-radius:var(--od-control-radius);padding:var(--od-space-4);align-content:start }
@@ -130,13 +130,13 @@
 .gpuSecondary .gpuPoint { fill:var(--od-blue) }
 .chartLatest { display:flex;gap:var(--od-space-4);flex-wrap:wrap }
 .chartLatest>div { display:grid;gap:var(--od-space-1) }
-.chartLatest strong,.gpuLatest { font-family:var(--od-metric);font-size:var(--od-title);font-weight:400;color:var(--od-link) }
+.chartLatest strong,.gpuLatest { font-family:var(--od-font);font-variant-numeric:lining-nums tabular-nums;font-size:var(--od-title);font-weight:400;color:var(--od-link) }
 .chartP95 strong { color:var(--od-blue) }
 .chartEmpty { display:grid;place-items:center;min-height:var(--od-row);padding:var(--od-space-4);color:var(--od-muted);background:var(--od-bg);border-radius:var(--od-control-radius);text-align:center }
 .alertCenter { display:grid;gap:var(--od-gap);min-width:0 }
 .alertStats { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--od-space-4) }
 .alertStats>.panel { display:grid;gap:var(--od-space-2);min-width:0 }
-.alertStats strong { font-family:var(--od-metric);font-size:var(--od-display);font-weight:400;font-variant-numeric:tabular-nums }
+.alertStats strong { font-family:var(--od-font);font-variant-numeric:lining-nums tabular-nums;font-size:var(--od-display);font-weight:400;font-variant-numeric:tabular-nums }
 .alertStats .state { font-family:var(--od-font);font-size:var(--od-heading) }
 .alertIdentity { display:grid;gap:var(--od-space-1);min-width:0;overflow-wrap:anywhere }
 .alertRecordRow { cursor:pointer;font-variant-numeric:tabular-nums }

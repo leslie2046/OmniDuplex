@@ -32,7 +32,11 @@ export default function InferencePanel({session,serviceId,detailTab}:{session:Se
   const query=useQuery({queryKey:['inference-services',session.user.id],queryFn:()=>request<Inventory>('/api/admin/inference/services'),refetchInterval:30000,enabled:session.user.role==='admin'})
   const runtime=useQuery({queryKey:['inference-runtime',session.user.id],queryFn:()=>request<RuntimeInventory>('/api/admin/inference/runtime'),refetchInterval:30000,enabled:session.user.role==='admin'})
   const monitors=runtime.error?[]:runtime.data?.monitors||[]
-  const forService=(id:Mode)=>monitors.filter(m=>m.service===id)
+  const forService=(id:Mode)=>{
+    const direct=monitors.filter(m=>m.service===id)
+    if(direct.length||!runtime.data?.shared_cascade||id!=='cascade-api')return direct
+    return monitors.filter(m=>m.service==='cascade-local')
+  }
   const running=(id:Mode)=>stageSummary(forService(id))
   const routable=(id:Mode)=>{
     const samples=forService(id).map(readySnapshot)

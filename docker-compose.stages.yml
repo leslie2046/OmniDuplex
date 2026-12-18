@@ -12,6 +12,8 @@ x-runtime: &runtime
     io.omniduplex.shared-llm: "${OMNIDUPLEX_SHARED_LLM:-0}"
     io.omniduplex.stage-profile: "${OMNI_STAGE_PROFILE:?select a native stage profile}"
   environment: &runtime-env
+    OD_ASR_DEFAULTS:
+    OD_JUDGE_DEFAULTS:
     HF_HOME: /root/.cache/huggingface
     HF_ENDPOINT: ${HF_ENDPOINT:-https://huggingface.co}
     HF_HUB_OFFLINE: "${HF_HUB_OFFLINE:-1}"
@@ -66,6 +68,8 @@ services:
               capabilities: [gpu]
     command: ["serve", "${OMNI_STAGE_MODEL:-Qwen/Qwen3-ASR-1.7B}", "--omni", "--deploy-config", "/config/${OMNI_STAGE_PROFILE}.yaml", "--trust-remote-code", "--stage-id", "none", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}", "--init-timeout", "${OMNI_INIT_TIMEOUT:-1800}", "--host", "127.0.0.1", "--port", "${OMNI_PORT:-8090}"]
     environment:
+      OD_ASR_DEFAULTS:
+      OD_JUDGE_DEFAULTS:
       HF_HOME: /root/.cache/huggingface
       VLLM_CACHE_ROOT: /root/.cache/vllm/head
       HF_ENDPOINT: ${HF_ENDPOINT:-https://huggingface.co}

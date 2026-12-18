@@ -17,7 +17,7 @@ type RealtimeApp=App&{model:RealtimeModel}
 
 export default function Playground({session,appId}:{session:Session,appId?:string}) {
   const list=useQuery({queryKey:['apps',session.user.id],queryFn:()=>request<App[]>('/api/me/apps')})
-  const apps=list.data?.filter((a):a is RealtimeApp=>a.enabled&&isRealtimeModel(a.model)&&canConnectApp(a))??[]
+  const apps=list.data?.filter((a):a is RealtimeApp=>(a.owner_id==null||a.owner_id===session.user.id)&&a.enabled&&isRealtimeModel(a.model)&&canConnectApp(a))??[]
   const current=appId?apps.find(a=>a.id===appId):apps[0]
   return <>
     {list.isPending?<Spin/>:list.error?<Alert type="error" message="无法读取应用"
@@ -29,7 +29,11 @@ export default function Playground({session,appId}:{session:Session,appId?:strin
 
 function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[],app?:RealtimeApp,csrf:string,userId:number|string}) {
   const preferences=useAppDefaults(userId,app?.id)
-  const defaults=preferences.data?.defaults
+  const preferencesData=preferences.data
+  const defaults=preferencesData&&{
+    ...preferencesData.service_defaults,
+    ...Object.fromEntries(Object.entries(preferencesData.defaults).filter(([,value])=>value!=null))
+  } as typeof preferencesData.defaults
   const promptLocked=Boolean(defaults?.instructions&&!defaults.allow_override)
   const active=useRef<Call|null>(null)
   const [phase,setPhase]=useState<'未连接'|'连接中'|'通话中'|'已结束'>('未连接')
@@ -109,8 +113,8 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[],app?:RealtimeApp,csrf
       })
     },text)
     active.current=call
-    void call.start(app.id,app.model,csrf,promptLocked?'':instructions,!defaults||Boolean(defaults.overlap_policy),
-      Boolean(defaults?.vad_mode||defaults?.silence_ms),defaults?.output_audio!=null||defaults?.output_text!=null)
+    void call.start(app.id,app.model,csrf,promptLocked?'':instructions,
+      defaults?.output_audio!=null||defaults?.output_text!=null)
   }
 
   return <><div className="title"><h1>Playground</h1><Button icon={<Icon name="SlidersHorizontal" size={16}/>} aria-expanded={config} aria-controls={config?'labControls':undefined} onClick={()=>setConfig(!config)}>{config?'收起配置':'展开配置'}</Button></div><div className={config?'studio expanded':'studio'}>

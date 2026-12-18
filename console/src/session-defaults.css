@@ -11,7 +11,8 @@
 .cfgPick>.cfgName {padding-inline:var(--od-space-3)}
 .cfgName img {width:var(--od-space-6);height:var(--od-space-6);object-fit:contain}
 .cfgName span {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
-.cfgParams {width:min(460px,calc(100vw - 64px));max-height:68dvh;overflow:auto;overscroll-behavior:contain}
+.cfgParams.appForm {display:flex;flex-direction:column;max-height:calc(90dvh - 96px);overflow:auto}
+.cfgScroll {min-height:0;overflow:auto;overscroll-behavior:contain}
 .cfgParams .cfgRow {padding-block:var(--od-space-2)}
 .cfgControl {width:55%}
 .cfgControl input[type=number] {width:90px}

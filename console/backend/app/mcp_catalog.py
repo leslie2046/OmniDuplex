@@ -16,6 +16,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from .apps import shared_application
 from .config import McpConnection
 from .models import AppMcpGrant, Application, Audit, McpServer, McpTool, User
 from .provider_credentials import CredentialError, decrypt, encrypt, existing_credentials
@@ -32,6 +33,12 @@ class ServerMetadata(BaseModel):
     label: str = Field(min_length=1, max_length=32, pattern=r"^[A-Za-z0-9_-]+$")
     enabled: bool = True
     owner_id: int | None = Field(default=None, ge=1, le=2147483647, strict=True)
+
+
+class ServerRename(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=64)
+    version: int = Field(ge=1, strict=True)
 
 
 class ServerInput(ServerMetadata):
@@ -277,7 +284,7 @@ def mcp_router(cfg, database, current, admin):
         if row.version != version:
             raise HTTPException(409, "mcp_stale")
 
-    def view(db, row):
+    def view(db, row, *, credentials=True):
         tools = db.scalars(select(McpTool).where(McpTool.server_id == row.id).order_by(McpTool.name)).all()
         count = db.scalar(select(func.count(func.distinct(AppMcpGrant.app_id))).select_from(AppMcpGrant).join(
             McpTool, McpTool.id == AppMcpGrant.tool_id).where(McpTool.server_id == row.id))
@@ -285,7 +292,7 @@ def mcp_router(cfg, database, current, admin):
             .join(McpTool, McpTool.id == AppMcpGrant.tool_id)
             .where(McpTool.server_id == row.id).group_by(AppMcpGrant.tool_id)).all())
         endpoint_mask, authorization_mask = None, None
-        if row.connection_ciphertext:
+        if credentials and row.connection_ciphertext:
             try:
                 connection = stored_connection(cfg, row)
                 endpoint_mask = endpoint_preview(connection.endpoint.get_secret_value())
@@ -296,7 +303,7 @@ def mcp_router(cfg, database, current, admin):
                 authorization_mask = "********" if row.has_authorization else None
         return ServerView(id=row.id, name=row.name, label=row.label, owner_id=None,
             enabled=row.enabled, version=row.version, configured=bool(row.connection_ciphertext),
-            endpoint_host=row.endpoint_host, has_authorization=row.has_authorization,
+            endpoint_host=row.endpoint_host if credentials else "", has_authorization=credentials and row.has_authorization,
             endpoint_preview=endpoint_mask, authorization_preview=authorization_mask,
             icon_data=row.icon_data, discovered_at=row.discovered_at,
             tools=[ToolView(id=t.id, name=t.name, enabled=t.enabled, app_count=counts.get(t.id, 0),
@@ -312,6 +319,25 @@ def mcp_router(cfg, database, current, admin):
             return stored_connection(cfg, row)
         except CredentialError:
             raise HTTPException(503, "mcp_credential_unavailable") from None
+
+    def active(actor: User = Depends(current)):
+        if actor.status != "active":
+            raise HTTPException(403, "approval_required")
+        return actor
+
+    @api.get("/api/me/mcp")
+    def shared_catalog(actor: User = Depends(active), db: Session = Depends(database)) -> Catalog:
+        rows = db.scalars(select(McpServer).where(McpServer.issuer == actor.issuer).order_by(McpServer.name)).all()
+        return Catalog(executor_enabled=cfg.mcp_executor_enabled, servers=[view(db, r, credentials=False) for r in rows])
+
+    @api.patch("/api/me/mcp/{sid}")
+    def rename(sid: str, value: ServerRename, actor: User = Depends(active), db: Session = Depends(database)) -> ServerView:
+        row = server(db, actor, sid)
+        check(row, value.version)
+        row.name = value.name
+        row.version += 1
+        record(db, actor, "mcp.update", row.id)
+        return view(db, row, credentials=False)
 
     @api.get("/api/admin/mcp")
     def catalog(actor: User = Depends(admin), db: Session = Depends(database)) -> Catalog:
@@ -403,8 +429,15 @@ def mcp_router(cfg, database, current, admin):
         record(db, actor, "mcp.discover", sid)
         return view(db, row)
 
+    @api.patch("/api/me/mcp/{sid}/tools")
+    def shared_allow(sid: str, value: Allowlist, actor: User = Depends(active), db: Session = Depends(database)) -> ServerView:
+        return update_allowlist(db, actor, sid, value, credentials=False)
+
     @api.patch("/api/admin/mcp/{sid}/tools")
     def allow(sid: str, value: Allowlist, actor: User = Depends(admin), db: Session = Depends(database)) -> ServerView:
+        return update_allowlist(db, actor, sid, value, credentials=True)
+
+    def update_allowlist(db, actor, sid, value, *, credentials):
         row = server(db, actor, sid)
         check(row, value.version)
         tools = db.scalars(select(McpTool).where(McpTool.server_id == sid)).all()
@@ -417,7 +450,7 @@ def mcp_router(cfg, database, current, admin):
                 db.execute(delete(AppMcpGrant).where(AppMcpGrant.tool_id == t.id))
         row.version += 1
         record(db, actor, "mcp.allowlist", sid)
-        return view(db, row)
+        return view(db, row, credentials=credentials)
 
     @api.post("/api/admin/mcp/{sid}/tools/{tid}/inspect")
     def inspect(sid: str, tid: str, value: McpInspectInput, actor: User = Depends(admin),
@@ -505,15 +538,6 @@ def mcp_router(cfg, database, current, admin):
             record(db, actor, "mcp.test." + output.status, sid + "/" + tid)
         return output
 
-    def app(db, actor, aid):
-        if actor.status != "active":
-            raise HTTPException(403, "approval_required")
-        row = db.scalar(select(Application).where(Application.id == aid,
-                        Application.owner_id == actor.id).with_for_update())
-        if not row:
-            raise HTTPException(404, "app_missing")
-        return row
-
     def app_view(db, actor, row, lock_servers=False):
         granted = set(db.scalars(select(AppMcpGrant.tool_id).where(AppMcpGrant.app_id == row.id)))
         query = (select(McpTool, McpServer).join(McpServer, McpServer.id == McpTool.server_id)
@@ -529,12 +553,12 @@ def mcp_router(cfg, database, current, admin):
             for t, s in tools if t.id in granted or (s.enabled and bool(s.connection_ciphertext))])
 
     @api.get("/api/me/apps/{aid}/mcp")
-    def application_tools(aid: str, actor: User = Depends(current), db: Session = Depends(database)) -> AppTools:
-        return app_view(db, actor, app(db, actor, aid))
+    def application_tools(aid: str, actor: User = Depends(active), db: Session = Depends(database)) -> AppTools:
+        return app_view(db, actor, shared_application(db, actor, aid, lock=True))
 
     @api.patch("/api/me/apps/{aid}/mcp")
-    def select_tools(aid: str, value: Selection, actor: User = Depends(current), db: Session = Depends(database)) -> AppTools:
-        row = app(db, actor, aid)
+    def select_tools(aid: str, value: Selection, actor: User = Depends(active), db: Session = Depends(database)) -> AppTools:
+        row = shared_application(db, actor, aid, lock=True)
         check(row, value.version)
         if row.model == "minicpm-o":
             raise HTTPException(409, "mcp_unsupported")

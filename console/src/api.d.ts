@@ -1089,6 +1089,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/mcp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Shared Catalog */
+        get: operations["shared_catalog_api_me_mcp_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/mcp/{sid}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Rename */
+        patch: operations["rename_api_me_mcp__sid__patch"];
+        trace?: never;
+    };
+    "/api/me/mcp/{sid}/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Shared Allow */
+        patch: operations["shared_allow_api_me_mcp__sid__tools_patch"];
+        trace?: never;
+    };
     "/api/me/sessions/{session_id}/asr-calls": {
         parameters: {
             query?: never;
@@ -1446,6 +1497,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Creator */
+            creator: string;
             /**
              * Description
              * @default
@@ -1464,6 +1517,8 @@ export interface components {
             model: "cascade-local" | "cascade-api" | "minicpm-o" | "aura";
             /** Name */
             name: string;
+            /** Owner Id */
+            owner_id: number;
             /** Provider Model Id */
             provider_model_id?: string | null;
             /** Version */
@@ -1733,11 +1788,20 @@ export interface components {
         /** DefaultsView */
         DefaultsView: {
             defaults: components["schemas"]["SessionDefaults"];
+            /** Inherits Override */
+            inherits_override: boolean;
             /**
              * Model
              * @enum {string}
              */
             model: "cascade-local" | "cascade-api" | "minicpm-o" | "aura";
+            service_defaults: components["schemas"]["SessionDefaults"];
+            /** Stage Defaults */
+            stage_defaults: {
+                [key: string]: {
+                    [key: string]: string | number;
+                };
+            };
             /** Version */
             version: number;
         };
@@ -3157,6 +3221,11 @@ export interface components {
              * Format: date-time
              */
             sampled_at: string;
+            /**
+             * Shared Cascade
+             * @default false
+             */
+            shared_cascade: boolean;
         };
         /** Selection */
         Selection: {
@@ -3202,6 +3271,13 @@ export interface components {
             name: string;
             /** Owner Id */
             owner_id?: number | null;
+        };
+        /** ServerRename */
+        ServerRename: {
+            /** Name */
+            name: string;
+            /** Version */
+            version: number;
         };
         /** ServerView */
         ServerView: {
@@ -5813,6 +5889,96 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DashboardView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    shared_catalog_api_me_mcp_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["app__mcp_catalog__Catalog"];
+                };
+            };
+        };
+    };
+    rename_api_me_mcp__sid__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ServerRename"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    shared_allow_api_me_mcp__sid__tools_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sid: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Allowlist"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerView"];
                 };
             };
             /** @description Validation Error */
