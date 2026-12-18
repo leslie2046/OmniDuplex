@@ -8,8 +8,8 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 from sqlalchemy import delete, case, func, or_, select, update
 from sqlalchemy.orm import Session
 
-from .model_schema import ModelCatalog, catalog, validate_parameters
-from .models import ModelProvider, RealtimeResponse
+from .model_schema import ModelCatalog, ModelProfile, catalog, model_profile, validate_parameters
+from .models import ModelProvider, ProviderModel, RealtimeResponse
 from .access import digest, now, lock_access
 from .api_binding import available, local_llm, resolve
 from .asr_binding import available_asr, resolve_asr
@@ -49,6 +49,7 @@ class AppInput(BaseModel):
 
 
 class ApiModelChoice(BaseModel):
+    profile: ModelProfile | None = None
     id: str
     model_id: str
     alias: str
@@ -194,11 +195,15 @@ def router(database, current, cfg):
     def model_schema(user: User = Depends(active)) -> ModelCatalog:
         return catalog()
 
-    def choices_view(db, choices):
+    def choices_view(db, choices, kind="llm"):
+        choices = list(choices)
+        flags = dict(db.execute(select(ProviderModel.id, ProviderModel.enable_thinking)
+                                .where(ProviderModel.id.in_([b.id for b in choices]))).all())
         presets = dict(db.execute(select(ModelProvider.id, ModelProvider.preset_id)
                                   .where(ModelProvider.issuer == cfg.oidc_issuer)).all())
         return [ApiModelChoice(id=b.id, model_id=b.model_id, alias=b.alias,
-                               provider_name=b.provider_name, preset_id=presets.get(b.provider_id))
+                               provider_name=b.provider_name, preset_id=presets.get(b.provider_id),
+                               profile=model_profile(presets.get(b.provider_id), b.model_id, kind, flags.get(b.id)))
                 for b in choices]
 
     @api.get("/available-api-models")
@@ -209,7 +214,7 @@ def router(database, current, cfg):
 
     @api.get("/available-api-asr-models")
     def api_asr_models(user: User = Depends(active), db: Session = Depends(database)) -> list[ApiModelChoice]:
-        return choices_view(db, available_asr(db, cfg))
+        return choices_view(db, available_asr(db, cfg), "asr")
 
     def validate_binding(db, item):
         if item.provider_model_id:
@@ -279,8 +284,9 @@ def router(database, current, cfg):
             raise HTTPException(422, "unsupported_session_defaults")
         binding = resolve(db, cfg, item) if item.model == "cascade-api" and item.provider_model_id else None
         provider = db.get(ModelProvider, binding.provider_id) if binding and binding.provider_id else None
+        model = db.get(ProviderModel, binding.id) if provider else None
         validate_parameters(defaults, item.model, provider.preset_id if provider else None,
-                            binding.model_id if binding else None)
+                            binding.model_id if binding else None, thinking=model.enable_thinking if model else False)
 
     @api.patch("/{app_id}/configuration")
     def configure(value: Configuration, item: Application = Depends(owned_write),

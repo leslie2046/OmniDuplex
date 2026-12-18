@@ -1,0 +1,4 @@
+model: qwen3-coder
+kind: llm
+features: [文本生成, 流式输出, 代码生成]
+parameters: [temperature, max_tokens, top_p, presence_penalty]

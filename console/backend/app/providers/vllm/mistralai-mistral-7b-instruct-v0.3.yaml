@@ -1,0 +1,5 @@
+model: mistralai/Mistral-7B-Instruct-v0.3
+kind: llm
+aliases: [Mistral-7B-Instruct-v0.3]
+features: [文本生成, 流式输出, 指令对话]
+parameters: [temperature, max_tokens, top_p, presence_penalty]

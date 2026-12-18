@@ -380,7 +380,13 @@ Stage 运维明确显示未进入维护、会话排空中及剩余路数、网�
 
 应用详情保留快速接入、模型配置、会话配置、工具、API 密钥和日志。推理模式从管理 → 编辑应用修改。API 级联可以绑定已授权的 LLM、ASR；本地模型与 TTS 由服务指定，Judge 仅查看。模型配置通过右侧图标打开参数，关闭参数开关代表不下发该项，沿用服务默认值。切换 LLM 会清空该阶段的参数覆盖。ASR 暂无可调字段。工具只配置授权、调用轮数和结果等待时间。
 
-后端从 `console/backend/app/providers/models.yaml` 加载字段、能力和模型配置。优先按供应商 preset ID 和上游模型 ID 匹配，未命中时使用流水线的通用配置。新增模型可复用现有参数，新增协议字段还需扩展 SessionDefaults、网关映射和推理服务。配置文件随 API 镜像发布，更新后重建并重启 API。GET /api/me/apps/model-schema 只返回模型元数据。能力标签表示该配置声明的能力，不代表运行时探测结果。
+后端从 `console/backend/app/providers/models.yaml` 读取公共参数规则和各阶段的默认配置。每个预置模型在 `console/backend/app/providers/<preset_id>/` 下有独立的 YAML。千问、DeepSeek、MiniMax、硅基流动、vLLM 和 Xinference 均有语言模型定义，后三者还包含 ASR 模型。预置文件只描述模型能力与 Console 支持的参数，不会注册连接、授予访问权限或自动部署模型。
+
+例如，vLLM 的 `qwen-qwen3.5-9b.yaml` 使用上游 ID `Qwen/Qwen3.5-9B`，并声明短名 `Qwen3.5-9B`。匹配使用供应商 preset ID、阶段和不区分大小写的完整模型 ID 或显式别名。应用中的显示名称不参与匹配。未命中时依次使用供应商、阶段通用配置，自定义名称不会被模糊匹配。DeepSeek 开启思考时按网关支持范围收窄参数。
+
+新增模型时填写 `model`、`kind`（`llm` 或 `asr`）、`features` 和 `parameters`，可选填 `aliases` 和 `limits`。例如 MiniMax 的 `limits.temperature` 将范围收窄到 0.01–1。参数默认值继承公共规则，未声明默认值时由服务决定。重复别名、超出公共范围的上下限、跨阶段参数会导致目录校验失败。新增协议字段还需扩展 SessionDefaults、网关映射和推理服务。修改后重建并重启 API。
+
+`GET /api/me/apps/model-schema` 返回配置元数据。可用模型接口的 `profile` 与保存应用时的校验共用同一套匹配规则。能力标签来自静态声明，实际可用性取决于上游服务和部署配置。
 
 同一应用内切换页签保留内存草稿，离开应用、刷新页面会丢弃未保存修改。PATCH /api/me/apps/{app_id}/configuration 使用 version 校验，单事务写入绑定、会话默认值及可选 tool_ids，版本只递增一次。旧版本返回 409。保存后现有连接会因版本变化失效，在线调试使用已保存配置。语义检测使用 semantic_vad（Smart Turn），VAD 使用 server_vad。视频帧由支持的客户端采集，控制台不会自动打开摄像头。仅文本会话保留 turn_detection=null。
 

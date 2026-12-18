@@ -1,0 +1,4 @@
+model: whisper-large-v3
+kind: asr
+features: [语音转写, 多语言]
+parameters: []

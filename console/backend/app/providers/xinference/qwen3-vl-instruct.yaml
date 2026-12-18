@@ -1,0 +1,4 @@
+model: qwen3-vl-instruct
+kind: llm
+features: [文本生成, 流式输出, 视觉理解]
+parameters: [temperature, max_tokens, top_p, presence_penalty]

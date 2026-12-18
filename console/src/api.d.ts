@@ -1353,6 +1353,7 @@ export interface components {
             model_id: string;
             /** Preset Id */
             preset_id?: string | null;
+            profile?: components["schemas"]["ModelProfile"] | null;
             /** Provider Name */
             provider_name: string;
         };
@@ -2255,12 +2256,18 @@ export interface components {
         };
         /** ModelCatalog */
         ModelCatalog: {
+            /** Asr Providers */
+            asr_providers?: {
+                [key: string]: {
+                    [key: string]: components["schemas"]["ModelProfile"];
+                };
+            };
             /** Profiles */
             profiles: {
                 [key: string]: components["schemas"]["ModelProfile"];
             };
             /** Providers */
-            providers: {
+            providers?: {
                 [key: string]: {
                     [key: string]: components["schemas"]["ModelProfile"];
                 };
@@ -2324,6 +2331,10 @@ export interface components {
         ModelProfile: {
             /** Features */
             features: string[];
+            /** Overrides */
+            overrides?: {
+                [key: string]: components["schemas"]["Rule"];
+            };
             /** Parameters */
             parameters: string[];
         };

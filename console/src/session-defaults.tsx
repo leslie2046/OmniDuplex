@@ -37,7 +37,7 @@ function ModelName({item,empty}:{item?:Choice;empty:string}){
 
 function Parameters({profile,spec,defaults,onApply,stage}:{profile:Schema['ModelProfile'];spec:Catalog;defaults:Defaults;onApply:(next:Defaults)=>void;stage:Stage}){
   const [values,set]=useState(defaults)
-  const fields=profile.parameters.map(name=>({name,key:name as keyof Defaults,rule:spec.rules[name]}))
+  const fields=profile.parameters.map(name=>({name,key:name as keyof Defaults,rule:profile.overrides?.[name]??spec.rules[name]}))
   const invalid=fields.some(({key,rule})=>{
     const v=values[key]
     return typeof v==='number'&&(!Number.isFinite(v)||v<Number(rule.min)||v>Number(rule.max)||rule.exclude?.includes(v)||(rule.step===1&&!Number.isInteger(v)))
@@ -84,8 +84,7 @@ function Pipeline({app,spec,draft,change,session}:{app:App;spec:Catalog;draft:Dr
     const source=llm?llms:asrs
     const id=llm?draft.provider_model_id:asr?draft.asr_model_id:null
     const selected=editable?source.data?.find(m=>m.id===id):undefined
-    const custom=llm&&selected?spec.providers[selected.preset_id||'']:undefined
-    const profile=custom?.[selected?.model_id||'']||spec.profiles[llm?app.model:stage]
+    const profile=selected?.profile??spec.profiles[llm?app.model:stage]
     const options=(source.data||[]).map(m=>({value:m.id,label:<ModelName item={m} empty=""/>}))
     if(asr)options.unshift({value:'',label:<ModelName empty="本地 ASR"/>})
     if(id&&!selected)options.push({value:id,label:<span>当前绑定不可用</span>})

@@ -1,0 +1,6 @@
+model: MiniMax-M2.7
+kind: llm
+features: [文本生成, 流式输出, 工具调用, 推理]
+parameters: [temperature, max_tokens, top_p]
+limits:
+  temperature: {min: 0.01, max: 1}

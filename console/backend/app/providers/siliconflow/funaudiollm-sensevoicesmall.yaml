@@ -1,0 +1,4 @@
+model: FunAudioLLM/SenseVoiceSmall
+kind: asr
+features: [语音转写]
+parameters: []

@@ -1,0 +1,5 @@
+model: deepseek-ai/DeepSeek-R1
+kind: llm
+aliases: [Pro/deepseek-ai/DeepSeek-R1]
+features: [文本生成, 流式输出, 推理]
+parameters: [temperature, max_tokens, top_p]

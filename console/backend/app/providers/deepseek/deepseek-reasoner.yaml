@@ -1,0 +1,4 @@
+model: deepseek-reasoner
+kind: llm
+features: [文本生成, 流式输出, 推理]
+parameters: [max_tokens]

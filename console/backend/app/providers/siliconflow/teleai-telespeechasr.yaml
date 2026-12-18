@@ -1,0 +1,4 @@
+model: TeleAI/TeleSpeechASR
+kind: asr
+features: [语音转写]
+parameters: []

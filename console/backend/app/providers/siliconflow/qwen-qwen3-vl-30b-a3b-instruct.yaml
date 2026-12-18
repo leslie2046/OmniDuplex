@@ -1,0 +1,5 @@
+model: Qwen/Qwen3-VL-30B-A3B-Instruct
+kind: llm
+aliases: [Pro/Qwen/Qwen3-VL-30B-A3B-Instruct]
+features: [文本生成, 流式输出, 视觉理解]
+parameters: [temperature, max_tokens, top_p]

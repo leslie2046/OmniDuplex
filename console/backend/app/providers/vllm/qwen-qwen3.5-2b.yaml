@@ -1,0 +1,5 @@
+model: Qwen/Qwen3.5-2B
+kind: llm
+aliases: [Qwen3.5-2B]
+features: [文本生成, 流式输出, 工具调用, 推理]
+parameters: [temperature, max_tokens, top_p, presence_penalty]

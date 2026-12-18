@@ -1,0 +1,5 @@
+model: meta-llama/Llama-3.1-8B-Instruct
+kind: llm
+aliases: [Llama-3.1-8B-Instruct]
+features: [文本生成, 流式输出, 指令对话]
+parameters: [temperature, max_tokens, top_p, presence_penalty]

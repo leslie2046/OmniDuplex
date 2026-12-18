@@ -1,0 +1,4 @@
+model: qwen3.5
+kind: llm
+features: [文本生成, 流式输出, 指令对话]
+parameters: [temperature, max_tokens, top_p, presence_penalty]

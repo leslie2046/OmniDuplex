@@ -1,0 +1,5 @@
+model: Qwen/Qwen3-Coder-480B-A35B-Instruct
+kind: llm
+aliases: [Pro/Qwen/Qwen3-Coder-480B-A35B-Instruct]
+features: [文本生成, 流式输出, 代码生成, 工具调用]
+parameters: [temperature, max_tokens, top_p]

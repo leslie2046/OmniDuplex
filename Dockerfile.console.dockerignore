@@ -22,3 +22,4 @@
 **/__pycache__/
 **/.env*
 !console/backend/app/providers/*.yaml
+!console/backend/app/providers/*/*.yaml

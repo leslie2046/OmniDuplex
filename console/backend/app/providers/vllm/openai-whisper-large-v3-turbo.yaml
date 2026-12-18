@@ -1,0 +1,5 @@
+model: openai/whisper-large-v3-turbo
+kind: asr
+aliases: [whisper-large-v3-turbo]
+features: [语音转写, 多语言]
+parameters: []

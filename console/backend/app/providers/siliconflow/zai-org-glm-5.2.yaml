@@ -1,0 +1,5 @@
+model: zai-org/GLM-5.2
+kind: llm
+aliases: [Pro/zai-org/GLM-5.2]
+features: [文本生成, 流式输出, 工具调用]
+parameters: [temperature, max_tokens, top_p]

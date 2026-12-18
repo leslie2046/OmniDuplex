@@ -1,0 +1,5 @@
+model: Qwen/Qwen3-32B
+kind: llm
+aliases: [Pro/Qwen/Qwen3-32B]
+features: [文本生成, 流式输出, 工具调用]
+parameters: [temperature, max_tokens, top_p]
