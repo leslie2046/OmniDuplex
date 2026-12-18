@@ -13,7 +13,7 @@ from app.config import Settings
 from app.main import create_app
 from app.api_llm_resolver import PATH
 from app.api_route_proof import ROUTE_FIELD
-from app.protocol import NATIVE_MODEL
+from app.protocol import LLM_ACK_FIELD, NATIVE_MODEL
 from tests.test_access import setup, signin, change, profile
 from tests.test_gateway import assert_closed
 
@@ -73,6 +73,7 @@ def test_managed_application_keys_route_and_pin_versions(setup, monkeypatch, tmp
             d = descriptor(event["session"]["extra_body"][ROUTE_FIELD])
             assert SECRET not in raw and TOKEN not in raw and MODEL_SECRET not in raw
             observed.append((d, event["session"]))
+            event["session"][LLM_ACK_FIELD] = d["route"]
             ws.send(json.dumps({"type":"session.updated","session":event["session"]}))
 
     with ExitStack() as stack:
@@ -89,7 +90,7 @@ def test_managed_application_keys_route_and_pin_versions(setup, monkeypatch, tmp
         _, second = create_model(admin, "vllm", "http://router:8099/v1", "second")
         assert not cfg.cascade_api_routes and not cfg.provider_connections
         choices = member.get("/api/me/apps/available-api-models")
-        assert {m["id"] for m in choices.json()} == {first["id"], second["id"]}
+        assert {m["id"] for m in choices.json()} == {first["id"], second["id"], "local-llm"}
         assert SECRET not in choices.text and TOKEN not in choices.text
         assert SECRET not in admin.get("/api/admin/providers").text
         root = "/api/me/apps"

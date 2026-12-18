@@ -23,22 +23,23 @@ if [ "$OMNI_STAGE_PROFILE" = aura ]; then
   OMNI_TALKER_STAGE_ID=2
   OMNI_CODEC_STAGE_ID=3
 fi
-if [ "$OMNI_STAGE_PROFILE" = cascade_judge_api ]; then API_LLM=1; fi
-# The GPU topology, inventory and native YAML stay identical to the local profile.
+OMNI_NATIVE_PROFILE=$OMNI_STAGE_PROFILE
 OMNIDUPLEX_SHARED_LLM=0
-if [ "$OMNI_STAGE_PROFILE" = cascade_shared ]; then
-  OMNI_STAGE_PROFILE=cascade_judge_9b
-  OMNIDUPLEX_SHARED_LLM=1
-  API_LLM=1
-  export OMNI_EXPERIMENTAL_CASCADE=1
-fi
-export OMNIDUPLEX_SHARED_LLM
+OMNI_ASR_API_ENABLED=0
+case "$OMNI_STAGE_PROFILE" in
+  cascade_judge_api|cascade_shared)
+    OMNI_NATIVE_PROFILE=cascade_judge_9b
+    OMNIDUPLEX_SHARED_LLM=1
+    API_LLM=1
+    export OMNI_EXPERIMENTAL_CASCADE=1
+    if [ "$OMNI_STAGE_PROFILE" = cascade_shared ]; then
+      OMNI_STAGE_PROFILE=cascade_judge_9b
+    else
+      OMNI_ASR_API_ENABLED=1
+    fi ;;
+esac
+export OMNI_NATIVE_PROFILE OMNIDUPLEX_SHARED_LLM
 OMNI_SPLIT_API_WORKER=$API_LLM
-OMNI_ASR_API_ENABLED=${OMNI_ASR_API_ENABLED:-0}
-case "$OMNI_ASR_API_ENABLED" in 0|1) ;; *) echo "OMNI_ASR_API_ENABLED must be 0 or 1" >&2; exit 2 ;; esac
-if [ "$OMNI_ASR_API_ENABLED" = 1 ] && [ "$OMNI_STAGE_PROFILE" != cascade_judge_api ]; then
-  echo "API ASR requires cascade_judge_api" >&2; exit 2
-fi
 export OMNI_SPLIT_API_WORKER OMNI_ASR_API_ENABLED
 export OMNI_STAGE_PROFILE OMNI_STAGE_MODEL OMNI_LLM_STAGE_ID OMNI_TALKER_STAGE_ID OMNI_CODEC_STAGE_ID
 PROJECT=${OMNI_PROJECT:-omniduplex-stages}
@@ -53,9 +54,7 @@ compose() {
   fi
   if [ "$OMNIDUPLEX_SHARED_LLM" = 1 ]; then set -- --profile local-llm "$@"; fi
   if [ "$OMNI_STAGE_PROFILE" != aura ]; then set -- --profile judged "$@"; fi
-  # Include the optional worker in lifecycle operations such as stop even
-  # when the shell flag was not re-exported. Start still selects explicit services.
-  if [ "$API_LLM" = 1 ]; then set -- --profile api-asr "$@"; fi
+  if [ "$OMNI_ASR_API_ENABLED" = 1 ]; then set -- --profile api-asr "$@"; fi
   docker compose --env-file .env.pipeline -p "$PROJECT" -f docker-compose.stages.yml "$@"
 }
 validate_service() {
@@ -63,14 +62,14 @@ validate_service() {
     head|asr|llm|talker|code2wav|webui) ;;
     judge) [ "$OMNI_STAGE_PROFILE" != aura ] || { echo "AURA has no separate Judge stage." >&2; exit 2; } ;;
     llm-api) [ "$API_LLM" = 1 ] || { echo 'The llm-api worker requires cascade_judge_api.' >&2; exit 2; } ;;
-    asr-api) [ "$API_LLM" = 1 ] && [ "$OMNI_ASR_API_ENABLED" = 1 ] || { echo 'Export OMNI_ASR_API_ENABLED=1 for cascade_judge_api.' >&2; exit 2; } ;;
+    asr-api) [ "$API_LLM" = 1 ] && [ "$OMNI_ASR_API_ENABLED" = 1 ] || { echo 'The asr-api worker requires cascade_judge_api.' >&2; exit 2; } ;;
     *) usage ;;
   esac
 }
 check_profile() {
   for id in $(docker ps -aq --filter "label=com.docker.compose.project=$PROJECT"); do
     actual=$(docker inspect --format '{{ index .Config.Labels "io.omniduplex.stage-profile" }}' "$id")
-    if [ "$actual" = cascade_judge_9b ]; then
+    if [ "$actual" = cascade_judge_9b ] || { [ "$actual" = cascade_judge_api ] && [ "${1:-}" != stop ]; }; then
       mode=$(docker inspect --format '{{ index .Config.Labels "io.omniduplex.shared-llm" }}' "$id")
       case "$mode" in ""|"<no value>") mode=0 ;; esac
       if [ "$mode" != "$OMNIDUPLEX_SHARED_LLM" ]; then
@@ -159,7 +158,6 @@ start_stage() {
 # Poll every worker in one pass so an early exit in any stage fails promptly.
 start_parallel() {
   workers="asr judge llm talker code2wav"
-  if [ "$API_LLM" = 1 ]; then workers="asr judge llm-api talker code2wav"; fi
   if [ "$OMNIDUPLEX_SHARED_LLM" = 1 ]; then workers="asr judge llm llm-api talker code2wav"; fi
   if [ "$OMNI_ASR_API_ENABLED" = 1 ]; then workers="$workers asr-api"; fi
   if [ "$OMNI_STAGE_PROFILE" = aura ]; then workers="asr llm talker code2wav"; fi
@@ -423,7 +421,6 @@ assert all(s["stage_id"]==i and s["mode"]=="coordinator" and 0<s["routable"]<=s[
 }
 service=${3:-}
 if [ "$OMNI_STAGE_PROFILE" = aura ] && [ "$service" = aura ]; then service=llm; fi
-if [ "$OMNI_STAGE_PROFILE" = cascade_judge_api ] && [ "$service" = llm ]; then service=llm-api; fi
 case "${2:-}" in
   config) compose config ;;
   start)
@@ -450,7 +447,7 @@ case "${2:-}" in
       start_stage asr 0
       if [ "$OMNI_ASR_API_ENABLED" = 1 ]; then start_stage asr-api 0; fi
       if [ "$OMNI_STAGE_PROFILE" != aura ]; then start_stage judge 1; fi
-      if [ "$OMNI_STAGE_PROFILE" != cascade_judge_api ]; then start_stage llm "$OMNI_LLM_STAGE_ID"; fi
+      start_stage llm "$OMNI_LLM_STAGE_ID"
       if [ "$API_LLM" = 1 ]; then start_stage llm-api "$OMNI_LLM_STAGE_ID"; fi
       start_stage talker "$OMNI_TALKER_STAGE_ID"
       start_stage code2wav "$OMNI_CODEC_STAGE_ID"
@@ -493,7 +490,7 @@ case "${2:-}" in
     check_profile
     if [ -n "$service" ]; then validate_service "$service"; compose pull "$service"; else compose pull --ignore-buildable; fi
     ;;
-  stop) maintenance_lock; check_profile; check_native_mode; compose down ;;
+  stop) maintenance_lock; check_profile stop; check_native_mode; compose down ;;
   ps) check_profile; compose ps -a ;;
   logs) check_profile; if [ -n "$service" ]; then validate_service "$service"; compose logs -f "$service"; else compose logs -f head; fi ;;
   api-status)

@@ -161,7 +161,7 @@ def test_model_credentials_override_inheritance_references_and_key_loss(setup):
     assert second["credential_source"] == "none"
     first_path = models + "/" + first["id"]
     second_path = models + "/" + second["id"]
-    assert {m["id"] for m in member.get("/api/me/apps/available-api-models").json()} == {first["id"]}
+    assert {m["id"] for m in member.get("/api/me/apps/available-api-models").json()} == {first["id"], "local-llm"}
     assert admin.post(path + "/discover").status_code == 409  # no provider-wide key
 
     engine = create_engine(setup.database_url.get_secret_value())

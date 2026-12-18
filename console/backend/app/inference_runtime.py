@@ -130,7 +130,7 @@ class Snapshot(StrictModel):
             services = PROFILES[self.profile][1:]
             if (self.docker_status != "ok"
                     or [s.stage_id for s in native.stages] != list(range(len(services)))
-                    or any(s.mode != ("local" if name == "llm-api" else "coordinator")
+                    or any(s.mode not in (("coordinator", "local") if name == "llm-api" else ("coordinator",))
                            for name, s in zip(services, native.stages))
                     or not -5 <= native.sampled_at - self.sampled_at.timestamp() <= 30):
                 raise ValueError("Invalid native readiness inventory")

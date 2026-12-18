@@ -79,9 +79,23 @@ def available(db, cfg, model_id=None):
                 yield binding
 
 
+LOCAL_LLM = "local-llm"
+
+
+def local_llm(cfg):
+    return Binding(LOCAL_LLM, "", 0, 0, "local", "本地 LLM", "本地推理",
+                   cfg.cascade_api_dynamic_upstream, "local")
+
+
+def is_local(binding):
+    return getattr(binding, "id", None) == LOCAL_LLM
+
+
 def resolve(db, cfg, app):
     if app.model != "cascade-api" or not app.provider_model_id:
         return None
+    if app.provider_model_id == LOCAL_LLM:
+        return local_llm(cfg) if cfg.cascade_api_dynamic_upstream else None
     return next(available(db, cfg, app.provider_model_id), None)
 
 

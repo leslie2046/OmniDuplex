@@ -56,6 +56,12 @@ class SessionPatchTests(unittest.TestCase):
                                   "private": "must not be copied"}
         self.assertEqual(session.snapshot(), {
             ASR_ACK_FIELD: route["route"], "tts_parameters": {"tts_speaker": "demo"}})
+        with patch.dict("os.environ", {"OMNIDUPLEX_SHARED_LLM": "1"}):
+            for backend in ("local", "managed"):
+                if backend == "managed":
+                    session.runtime_config["omniduplex_api_route"] = json.dumps({"route": backend})
+                self.assertEqual(session.snapshot()[field], backend)
+                self.assertEqual(session.snapshot()[ASR_ACK_FIELD], route["route"])
         return source
 
     def test_dockerfile_order_and_idempotency(self):

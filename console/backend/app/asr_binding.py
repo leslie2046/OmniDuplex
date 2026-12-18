@@ -6,7 +6,7 @@ import re
 
 from sqlalchemy import select
 
-from .api_binding import Binding, MANAGED_REF
+from .api_binding import Binding, MANAGED_REF, is_local
 from .models import ModelProvider, ProviderModel
 from .provider_credentials import CredentialError, decrypt, model_identity
 from .provider_presets import configured
@@ -40,7 +40,7 @@ def available_asr(db, cfg, model_id=None):
 
 def resolve_asr(db, cfg, app, llm_binding):
     if (app.model != "cascade-api" or not app.asr_model_id or llm_binding is None
-            or not llm_binding.connection_ref.startswith(MANAGED_REF)
+            or not (is_local(llm_binding) or llm_binding.connection_ref.startswith(MANAGED_REF))
             or llm_binding.upstream != cfg.cascade_api_dynamic_upstream):
         return None
     return next(available_asr(db, cfg, app.asr_model_id), None)

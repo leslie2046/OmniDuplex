@@ -11,6 +11,7 @@ from websockets.sync.server import serve
 from app.api_asr_resolver import PATH as ASR_PATH
 from app.api_llm_resolver import PATH as LLM_PATH
 from app.api_route_proof import ASR_ACK_FIELD, ASR_ROUTE_FIELD, ROUTE_FIELD
+from app.protocol import LLM_ACK_FIELD
 from app.config import Settings
 from app.main import create_app
 from tests.test_access import change, profile, setup, signin
@@ -57,6 +58,7 @@ def test_managed_asr_binding_ack_rotation_and_scope(setup, monkeypatch):
             if event["type"] == "session.update":
                 session = event["session"]
                 extra = session["extra_body"]
+                session[LLM_ACK_FIELD] = descriptor(extra[ROUTE_FIELD])["route"] if ROUTE_FIELD in extra else "local"
                 remote_bound = ASR_ROUTE_FIELD in extra
                 if ASR_ROUTE_FIELD in extra and ack_mode[0] != "missing":
                     session[ASR_ACK_FIELD] = (descriptor(extra[ASR_ROUTE_FIELD])["route"]
@@ -96,12 +98,21 @@ def test_managed_asr_binding_ack_rotation_and_scope(setup, monkeypatch):
         unsupported = admin.post(PROVIDERS+"/"+ds["id"]+"/models",
                                  json={"model_id":"unsupported","kind":"asr"}).json()
         assert {x["id"] for x in member.get(APPS+"/available-api-asr-models").json()} == {asr["id"],inherited["id"]}
-        assert {x["id"] for x in member.get(APPS+"/available-api-models").json()} == {llm["id"]}
+        assert {x["id"] for x in member.get(APPS+"/available-api-models").json()} == {llm["id"], "local-llm"}
         spec = {"name":"remote","model":"cascade-api","provider_model_id":llm["id"],"asr_model_id":asr["id"]}
         for wrong in ({"model":"cascade-local","provider_model_id":None},
                       {"provider_model_id":None},{"asr_model_id":llm["id"]},
                       {"asr_model_id":unsupported["id"]}):
             assert member.post(APPS,json={**spec,**wrong}).status_code == 422
+        for selected in (None, asr["id"]):
+            local = member.post(APPS, json={**spec, "name": "local-" + str(bool(selected)),
+                                "provider_model_id": "local-llm", "asr_model_id": selected})
+            assert local.is_success, local.text
+            assert local.json()["provider_model_id"] == "local-llm"
+            assert local.json()["asr_model_id"] == selected
+            assert member.patch(APPS+"/"+local.json()["id"], json={
+                "name": local.json()["name"], "version": local.json()["version"],
+                "model": "cascade-local", "enabled": True}).json()["asr_model_id"] is None
         response = member.post(APPS,json=spec)
         assert response.is_success,response.text
         app = response.json()

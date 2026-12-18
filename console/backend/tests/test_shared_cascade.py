@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from app.config import Settings
-from app.protocol import LLM_ACK_FIELD, ROUTE_FIELD
+from app.protocol import ASR_ACK_FIELD, ASR_ROUTE_FIELD, LLM_ACK_FIELD, ROUTE_FIELD
 
 
 def settings(**overrides):
@@ -33,11 +33,21 @@ class SharedGatewayTests(unittest.TestCase):
             with self.subTest(api=api, ack=ack):
                 asyncio.run(asyncio.wait_for(self.exercise(api, ack), 2))
 
-    async def exercise(self, api, ack):
+    def test_api_cascade_matrix(self):
+        for api in (False, True):
+            for remote_asr in (False, True):
+                for ack in ("managed", "local", None):
+                    with self.subTest(api=api, remote_asr=remote_asr, ack=ack):
+                        asyncio.run(asyncio.wait_for(self.exercise(api, ack, remote_asr), 2))
+
+    async def exercise(self, api, ack, remote_asr=None):
         from app import gateway
         binding = NS(worker_route="managed", connection_ref="model:one", model_id="one") if api else None
-        grant = NS(model="cascade-api" if api else "cascade-local", id="s", key_id="k",
-                   defaults={}, binding=binding, asr_binding=None)
+        if not api and remote_asr is not None:
+            binding = NS(id="local-llm", worker_route=None)
+        asr = NS(worker_route="speech", connection_ref="asr:two", model_id="two") if remote_asr else None
+        grant = NS(model="cascade-api" if binding else "cascade-local", id="s", key_id="k",
+                   defaults={}, binding=binding, asr_binding=asr)
         sent = []
         first, second = asyncio.Event(), asyncio.Event()
 
@@ -50,6 +60,8 @@ class SharedGatewayTests(unittest.TestCase):
                 await first.wait()
                 await asyncio.sleep(0)
                 session = {LLM_ACK_FIELD: ack} if ack else {}
+                if asr:
+                    session[ASR_ACK_FIELD] = "speech"
                 yield json.dumps({"type": "session.updated", "session": session})
                 await second.wait()
 
@@ -64,7 +76,9 @@ class SharedGatewayTests(unittest.TestCase):
         socket = NS(receive=receive, send_text=AsyncMock())
         trace = Mock(close=AsyncMock(), drain=Mock(return_value=[]))
         with patch.object(gateway, "TraceWriter", return_value=trace), patch.object(gateway, "SessionPolicy"):
-            reason, _ = await gateway.relay(socket, Upstream(), None, settings(), grant)
+            cfg = settings() if remote_asr is None else settings(shared_cascade=False, cascade_upstream=None)
+            reason, _ = await gateway.relay(socket, Upstream(), None, cfg, grant)
+        self.assertEqual(ASR_ROUTE_FIELD in sent[0]["session"].get("extra_body", {}), bool(remote_asr))
         self.assertEqual(ROUTE_FIELD in sent[0]["session"].get("extra_body", {}), api)
         if ack == ("managed" if api else "local"):
             self.assertEqual(reason, "upstream_closed")

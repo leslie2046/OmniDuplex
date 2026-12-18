@@ -9,7 +9,7 @@ from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from .access import digest, now, lock_access
-from .api_binding import available, resolve
+from .api_binding import available, local_llm, resolve
 from .asr_binding import available_asr, resolve_asr
 from .models import ApiKey, AppMcpGrant, Application, Audit, McpServer, McpTool, RealtimeSession, User
 from .session_defaults import DefaultsEdit, DefaultsView, SessionDefaults
@@ -181,8 +181,10 @@ def router(database, current, cfg):
 
     @api.get("/available-api-models")
     def api_models(user: User = Depends(active), db: Session = Depends(database)) -> list[ApiModelChoice]:
+        choices = [local_llm(cfg)] if cfg.cascade_api_dynamic_upstream else []
+        choices.extend(available(db, cfg))
         return [{"id": b.id, "model_id": b.model_id, "alias": b.alias,
-                 "provider_name": b.provider_name} for b in available(db, cfg)]
+                 "provider_name": b.provider_name} for b in choices]
 
     @api.get("/available-api-asr-models")
     def api_asr_models(user: User = Depends(active), db: Session = Depends(database)) -> list[ApiModelChoice]:
