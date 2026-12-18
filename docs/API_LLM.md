@@ -56,34 +56,9 @@ interruption. Live tool follow-up, multiturn, failure handling, and local-profil
 regression still need verification. The current WebUI targets one running
 server profile.
 
-## Console API 级联应用绑定（待验证）
+## 旧静态路由迁移
 
-详见 [console/backend/README.md](../console/backend/README.md)。
-
-在私有 .env.console 中配置，例如：
-
-```dotenv
-OD_PROVIDER_CONNECTIONS='{"internal":{"base_url":"http://router:8099/v1","api_key":""}}'
-OD_CASCADE_API_ROUTES='{"qwen":{"connection_ref":"internal","model_id":"qwen3.5-9b","upstream":"ws://api-head.internal:8090/v1/realtime"}}'
-```
-
-详见 [console/backend/README.md](../console/backend/README.md)。
-
-## 共享 API LLM Worker：按应用/会话路由（待验证）
-
-详见 [console/backend/README.md](../console/backend/README.md)。
-
-详见 [console/backend/README.md](../console/backend/README.md)。
-
-详见 [console/backend/README.md](../console/backend/README.md)。
-
-详见 [console/backend/README.md](../console/backend/README.md)。
-
-详见 [console/backend/README.md](../console/backend/README.md)。
-
-详见 [console/backend/README.md](../console/backend/README.md)。
-
-详见 [console/backend/README.md](../console/backend/README.md)。
+现有固定/静态部署只作为兼容与回退路径维护。新部署使用下述托管模型和 [cascade_shared](DEPLOYMENT.md#cascade_shared)，不要按旧独立 API Profile 新建 Head。迁移前记录并备份原私有配置，排空旧会话，核对托管凭据、真实路由与语音/工具后再放量；不要让新旧配置同时指向同一共享地址。
 
 ## Console 托管 API LLM 模型（待验证）
 

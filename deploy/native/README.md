@@ -3,7 +3,7 @@ One image derived from official vLLM-Omni v0.34.0, with a pinned upstream Python
 
 MiniCPM-o uses the existing L20 profile and official duplex plugin. Cascade is a candidate external pipeline (ASR -> Response Judge -> text Qwen3 -> Talker -> Code2Wav) defined independently in `omniduplex_native.topology` using native StagePipelineConfig contracts; it is NOT a verified production deployment. The old Pipecat gateway is not used in this path.
 
-The pinned source commit 06a28821a7f72bdb436c3df656b10f67fded0846 has no engine/duplex/response_judge.py. The latest documentation describes a judge integration, but it must not be assumed available in the pinned image. The unmodified release package is insufficient for the judged profile; the default build installs a pinned newer upstream package and checks its interfaces. No replacement judge or fake stage is supplied.
+The unmodified v0.34.0 release package is insufficient for the judged profile. The default build installs the pinned upstream package and checks its interfaces; do not infer support from an image tag or unpinned upstream documentation.
 
 Build on build host (no separate vLLM-Omni checkout or base build needed):
 
@@ -15,12 +15,7 @@ PUSH=1 sh scripts/pipeline.sh build
 Defaults: `OMNI_BASE_IMAGE=vllm/vllm-omni:v0.34.0`, `OMNI_SOURCE_COMMIT=01f5a2e29a4b5ee3717a152122e33ae645950a97`, `IMAGE_TAG=0.34.0-native`. Override them as shell environment variables. The build fetches the pinned upstream archive and installs only the vLLM-Omni Python package using `--no-deps`; it deliberately does not update the vLLM/CUDA/PyTorch stack. Set `OMNI_SOURCE_COMMIT=""` explicitly to keep the package already in a compatible base image. For example, a prevalidated upstream development image can be used that way. The source SHA is recorded in the image label. A full SHA pins source, not the base image digest or isolated packaging tools; use a digest-qualified base reference for stronger reproducibility. The build and pre-push checks import the actual bridge, judge and tool APIs and validate pipeline registration. They do not prove GPU/runtime compatibility. Missing or incompatible dependencies must be resolved explicitly rather than automatically upgrading the inference stack.
 Inference host: copy the env file, set OMNI_IMAGE, `sh scripts/pipeline.sh e2e pull`, then `sh scripts/pipeline.sh e2e start`. Stop legacy GPU workloads first. WebUI port defaults to 18081 to avoid collisions. Select MiniCPM-o in the shared WebUI.
 
-Cascade is for integration work only. Set OMNI_EXPERIMENTAL_CASCADE=1 in .env.pipeline before starting. Official Smart Turn is a runtime/session policy, not a custom gateway. Capability negotiation, stage model loading, data plane, context, Smart Turn and actual audio output all require GPU smoke tests. FC/ReAct, external LLM and dynamic MCP are not claimed supported by the candidate.
-
-The unified WebUI reads `/native-profile.json` from Nginx and locks selection to the deployed model. Native Cascade registers client Function tools and server-side MCP declarations in `session.update.tools` and handles native Realtime `response.function_call_arguments.*`, `function_call_output`, settlement and `response.create` continuation. The upstream model/plugin must advertise `tool_mode=declared` and `function_call_output_continuation=client_response_create`; a legacy image will reject these tools. Choose FC for direct tool calling or ReAct for stepwise planning over **the same upstream FC wire protocol**, deliberately not raw Action/Observation text (which could leak to speech). Both depend on the new Qwen3 JSON-tag completion adapter; this compatibility is **not GPU-validated**. Head discovers and executes MCP tools over Streamable HTTP. Only allow trusted clients on a controlled network because Head can reach internal endpoints. Run `sh scripts/_unified.sh check` inside the deployment environment before starting Cascade.
-
-## Judged pipeline and experimental FC
-Requires an upstream base image with the Judge and tool APIs inspected at source commit 01f5a2e29a4b5ee3717a152122e33ae645950a97. The old v0.34.0 image is insufficient. The default build installs that exact upstream source commit on the release base; no newer image tag is assumed. Native Cascade uses an independent topology, direct DuplexModelPlugin, generic session state, audio commit buffer, request-scoped history snapshots, native judge and Qwen3-TTS prompt builder. The LLM stage is named llm. Tools use a Qwen3 JSON-tag completion adapter and native Realtime events; the official Hermes ToolParser is not integrated yet. Typed conversation items enter the LLM stage directly. The LLM-to-Talker bridge currently submits complete text, with native streaming codec output. Pre-commit streaming ASR, incremental sentence handoff, direct speech API, remote stages and GPU integration remain unverified or unimplemented. Do not deploy this experimental branch as a production replacement.
+For Cascade, use [the deployment guide](../../docs/DEPLOYMENT.md) and its current pipeline profiles. The public launcher selects the native topology. Build-time imports and registration checks do not verify GPU model loading, true audio playback, cancellation, or shared capacity; use the [validation matrix](../../docs/VALIDATION.md#20-验证矩阵) before release.
 
 ## Local wheel installation (preferred for repeated builds)
 Reuse an existing upstream checkout on the build host. Use a separate detached worktree so existing branches are not changed. Build the wheel inside the same official CUDA base for matching Python and platform metadata.
@@ -72,32 +67,10 @@ The original distributed deployment already uses native CLI flags; pulling these
 
 详见 [console/backend/README.md](../../console/backend/README.md)。
 
-详见 [console/backend/README.md](../../console/backend/README.md)。
-
-详见 [console/backend/README.md](../../console/backend/README.md)。
-
-详见 [console/backend/README.md](../../console/backend/README.md)。
-
-详见 [console/backend/README.md](../../console/backend/README.md)。
-
-详见 [console/backend/README.md](../../console/backend/README.md)。
-
 ## API ASR 性能与 CPU Worker 运维（待验证）
 
 详见 [console/backend/README.md](../../console/backend/README.md)。
 
-详见 [console/backend/README.md](../../console/backend/README.md)。
-
-详见 [console/backend/README.md](../../console/backend/README.md)。
-
 ## API ASR 独立识别探测与响应无关统计（待验证，迁移 0037）
-
-详见 [console/backend/README.md](../../console/backend/README.md)。
-
-详见 [console/backend/README.md](../../console/backend/README.md)。
-
-详见 [console/backend/README.md](../../console/backend/README.md)。
-
-详见 [console/backend/README.md](../../console/backend/README.md)。
 
 详见 [console/backend/README.md](../../console/backend/README.md)。

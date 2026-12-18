@@ -2,7 +2,7 @@
 
 Docker 构建、首次部署、接入已有推理网络及镜像升级见[根目录部署说明](../README.md#console-docker)。下文用于本地开发和验收。
 
-本目录提供 React、TypeScript、Vite 和 Ant Design 的公共组件与验收页。默认入口接入身份服务、用户管理、我的应用、应用级 API 密钥和会话日志。先按[后端手册](backend/README.md)完成配置和迁移，再启动本地开发服务器。详见[实施计划](../docs/CONSOLE_IMPLEMENTATION.md)。产品交互参见[设计档案](../docs/design/console/index.html)和[控制台规划](../docs/CONSOLE.md)。webui/ 仅用于独立测试，控制台不依赖该目录。
+本目录提供 React、TypeScript、Vite 和 Ant Design 的公共组件与验收页。默认入口接入身份服务、用户管理、我的应用、应用级 API 密钥和会话日志。先按[后端手册](backend/README.md)完成配置和迁移，再启动本地开发服务器。详见[实施计划](../docs/ROADMAP.md)。产品交互参见[设计档案](../docs/design/console/index.html)和[控制台规划](../docs/CONSOLE.md)。webui/ 仅用于独立测试，控制台不依赖该目录。
 
 ## 运行
 
