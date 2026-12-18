@@ -19,8 +19,8 @@ const status:Record<string,string>={completed:'已完成',cancelled:'已取消',
 export const ms=(n:number|null|undefined)=>n==null?'—':Math.round(n)+' ms'
 const valid=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v)&&v>=0
 
-function Waterfall({stages,model,requestScoped=false}:{stages:Record<string,Stage>;model?:string|null;requestScoped?:boolean}){
-  const rows=Object.entries(stages).sort(([a],[b])=>Number(a)-Number(b)).map(([id,s])=>{
+export function responseStages(stages:Record<string,Stage>,model?:string|null){
+  return Object.entries(stages).sort(([a],[b])=>Number(a)-Number(b)).map(([id,s])=>{
     const label=model==='aura'?(['ASR','AURA · LLM','Talker','Code2Wav'][Number(id)]||'Stage '+id):
       id==='0'?(s.omni_api_asr_completed===true?'API ASR':'ASR'):valid(s.omni_codec_recv_ms)?'Code2Wav':valid(s.omni_codec_first_ms)?'Talker':
       valid(s.omni_llm_output_tokens)?'LLM':'Stage '+id
@@ -35,6 +35,10 @@ function Waterfall({stages,model,requestScoped=false}:{stages:Record<string,Stag
     const end=complete?finish as number:f!==null&&valid(last)&&last>=f?last:null
     return {id,label,start,first:f,end,complete}
   })
+}
+
+function Waterfall({stages,model,requestScoped=false}:{stages:Record<string,Stage>;model?:string|null;requestScoped?:boolean}){
+  const rows=responseStages(stages,model)
   if(!rows.length)return <Empty description="本响应未上报 Stage 观测"/>
   const scale=Math.max(1,...rows.flatMap(r=>[r.start??0,r.first??0,r.end??0]))
   const x=(v:number)=>v/scale*360

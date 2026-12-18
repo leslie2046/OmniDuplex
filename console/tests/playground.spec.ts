@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto'
 import {modelSchema} from './config-fixture'
 import { test, expect } from '@playwright/test'
 
@@ -365,9 +366,95 @@ test('Playground 展示真实响应性能并保留未上报字段',async({page})
   await page.getByText('TTFT 120 ms · TTFA —').click()
   // Legacy gateways provide response aggregates, not request-scoped traces.
   await expect(page.getByText('Stage 瀑布图 · 兼容响应汇总（ms）',{exact:true})).toBeVisible()
-  await expect(page.getByRole('img',{name:'各阶段提交、首输出、完成时间',exact:true})).toBeVisible()
+  await expect(page.getByRole('img',{name:/LLM，提交.*首输出/})).toBeVisible()
   await expect(page.getByText('Stage 瀑布图 · 原生请求零点（ms）',{exact:true})).toHaveCount(0)
   await expect(page.getByText('旧版响应汇总可能包含多个原生请求',{exact:false})).toBeVisible()
   await expect(page.getByText('原生 Stage 计数')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   await page.getByRole('button',{name:'结束对话'}).click()
+})
+
+test('Playground 按协议标识关联气泡与性能，保留无关联、取消及无观测状态',async({page})=>{
+  const sessionId='rt_playground_fixture'
+  const ref=(id:string)=>createHash('sha256').update(sessionId+'\0input\0'+id).digest('hex')
+  const first={omni_observed_submit_ms:10,omni_observed_first_ms:70,omni_observed_finish_ms:260,omni_llm_output_tokens:5}
+  const missing={omni_observed_submit_ms:8}
+  await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:204}))
+  await page.routeWebSocket('**/v1/realtime?model=cascade-local',ws=>{
+    let turn=0,input=''
+    const send=(e:object)=>ws.send(JSON.stringify(e))
+    const performance=(i:number,inputRef:string)=>{
+      const cancelled=i===2,stage=cancelled?missing:first
+      send({type:'console.performance.response',trace:{id:'trace-'+i,session_id:sessionId,input_ref:inputRef,origin:'text',
+        started_at:'2026-12-14T00:00:00Z',ended_at:'2026-12-14T00:00:01Z',status:cancelled?'cancelled':'completed',
+        ttft_ms:cancelled?null:i===1?120:666,ttfa_ms:null,endpoint_to_audio_ms:null,input_tokens:null,output_tokens:null,
+        token_source:null,stages:{'2':stage},trace_detail:{gateway:{input_ms:0,endpoint_ms:null,response_created_ms:9,
+          first_text_ms:cancelled?null:120,first_audio_ms:null,response_end_ms:490},
+          native_requests:[{request_ref:'native-'+i,stages:{'2':stage}}],native_requests_truncated:false}}})
+    }
+    ws.onMessage(raw=>{
+      const e=JSON.parse(String(raw))
+      if(e.type==='session.update')send({type:'session.updated'})
+      if(e.type==='conversation.item.create')input=e.item.id
+      if(e.type==='response.create'){
+        const i=++turn,id='r-'+i
+        send({type:'response.created',response:{id,metadata:{duplex_event:{input_item_id:input}}}})
+        if(i!==2){
+          send({type:'response.text.delta',response_id:id,delta:'回复'+i+' · '})
+          send({type:'response.text.delta',response_id:id,delta:'流式续写'})
+        }
+        send({type:'response.done',response:{id,status:i===2?'cancelled':'completed'}})
+        // Reverse the observation arrival order: unrelated and second response arrive before first.
+        if(i===2){performance(3,ref('unseen-input'));performance(2,ref(input));performance(1,ref('item_1'))}
+      }
+    })
+  })
+  await page.goto('/playground')
+  await page.getByRole('button',{name:'文本对话',exact:true}).click()
+  const input=page.getByLabel('文本消息')
+  await input.fill('第一问')
+  await input.press('Enter')
+  const a=page.getByRole('article',{name:'第 1 轮',exact:true})
+  await expect(a.locator('[data-speaker=user]')).toContainText('第一问')
+  await expect(a.locator('[data-speaker=assistant]')).toContainText('回复1 · 流式续写')
+  await expect(a.locator('[data-speaker=assistant]')).toHaveCount(1)
+  const open=a.getByRole('button',{name:'第 1 轮性能指标'})
+  await open.click()
+  let drawer=page.getByRole('dialog')
+  await expect(drawer).toContainText('尚无已关联的性能观测')
+  await page.keyboard.press('Escape')
+  await expect(open).toBeFocused()
+  await input.fill('第二问')
+  await input.press('Enter')
+  await expect(page.getByRole('article',{name:'第 2 轮',exact:true})).toContainText('已打断')
+  await expect(a).toContainText('已完成')
+  await open.click()
+  drawer=page.getByRole('dialog')
+  await expect(drawer).toContainText('第一问')
+  await expect(drawer).toContainText('120 ms')
+  await expect(drawer).toContainText('Stage 瀑布图 · 原生请求零点（ms）')
+  await expect(drawer.getByText('响应观测结束',{exact:true})).toHaveCount(0)
+  await drawer.getByRole('button',{name:'完整视图'}).click()
+  await expect(drawer.getByText('响应观测结束',{exact:true})).toBeVisible()
+  const pick=drawer.getByRole('combobox',{name:'选择轮次'})
+  await pick.press('ArrowDown')
+  await expect(pick).toHaveAttribute('aria-expanded','true')
+  await drawer.getByRole('option',{name:'第 2 轮 · 文字',exact:true}).click()
+  await expect(drawer).toContainText('第二问')
+  await expect(drawer).toContainText('回复已打断')
+  await expect(drawer).not.toContainText('666 ms')
+  await page.setViewportSize({width:390,height:844})
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  await expect.poll(()=>drawer.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeLessThanOrEqual(1)
+  await expect(drawer.getByRole('button',{name:'首包视图'})).toHaveCount(0)
+  await page.screenshot({path:test.info().outputPath('playground-mobile-drawer.png')})
+  await page.keyboard.press('Escape')
+  await expect(open).toBeFocused()
+  await page.getByRole('button',{name:'性能',exact:true}).click()
+  await expect(page.getByText('未关联的响应',{exact:true})).toBeVisible()
+  await expect(page.getByRole('button',{name:'TTFT 666 ms · TTFA —'})).toBeVisible()
+  await page.getByRole('button',{name:'第 1 轮性能指标'}).click()
+  await expect(page.getByRole('dialog')).toContainText('第一问')
+  await page.keyboard.press('Escape')
 })

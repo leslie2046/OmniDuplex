@@ -2,13 +2,14 @@ import type { ApiBody } from './api-contract'
 import captureUrl from './capture.js?url&no-inline'
 import { request } from './client'
 import type { RealtimeModel } from './app-modes'
-import type { ResponseTrace } from './performance'
 import { BrowserPlayback, type BrowserPlaybackRecord } from './browser-playback'
+import { realtimeId, type LiveTrace, type RealtimeResponseLink } from './playground-turns'
 
-export type Line = {id:string, speaker:string, text:string, channel:string}
+export type Line = {id:string, speaker:string, text:string, channel:string, inputId?:string, responseId?:string, at?:string}
 export type ToolRecord = {call_id:string;name:string;request_id:string;status:string;elapsed_ms:number}
 type Events = {
-  performance?:(record:ResponseTrace)=>void
+  performance?:(record:LiveTrace)=>void
+  response?:(link:RealtimeResponseLink)=>void
   playback?:(record:BrowserPlaybackRecord)=>void
   tool?:(record:ToolRecord)=>void
   waiting:(value:boolean)=>void
@@ -119,7 +120,7 @@ export class Call {
       id,type:'message',role:'user',content:[{type:'input_text',text}]
     }})
     this.send({type:'response.create'})
-    this.events.transcript({id,speaker:'我',text,channel:'text'},false)
+    this.events.transcript({id,speaker:'我',text,channel:'text',inputId:id},false)
     this.events.waiting(true)
     this.replyTimeout=window.setTimeout(()=>this.stop('等待回复超时，请重新连接。'),60000)
     return true
@@ -155,11 +156,14 @@ export class Call {
   }
 
   private receive(e:{type:string,response_id?:string,response?:{id:string,status:string,metadata?:{duplex_event?:{input_item_id?:string;realtime_item_id?:string}}},item_id?:string,
-    input_item_id?:string,console_mcp_pending?:boolean,trace?:ResponseTrace,playback_response_id?:string,error?:{code?:string},call_id?:string,name?:string,request_id?:string,status?:string,elapsed_ms?:number,delta?:string,text?:string,transcript?:string,audio?:string,sample_rate_hz?:number},received:number) {
+    input_item_id?:string,console_mcp_pending?:boolean,trace?:LiveTrace,playback_response_id?:string,error?:{code?:string},call_id?:string,name?:string,request_id?:string,status?:string,elapsed_ms?:number,delta?:string,text?:string,transcript?:string,audio?:string,sample_rate_hz?:number},received:number) {
     const type=e.type
     if(!this.textOnly)this.timing.observe(e,received)
     if(typeof type==='string'&&!/\.delta$/.test(type)) this.events.event?.('接收',type)
-    const id=e.response_id||e.response?.id||''
+    const id=realtimeId(e.response_id)||realtimeId(e.response?.id)||''
+    const meta=e.response?.metadata?.duplex_event
+    const inputId=realtimeId(e.input_item_id)||realtimeId(meta?.input_item_id)||realtimeId(meta?.realtime_item_id)
+    if(id&&(inputId||type==='response.done'))this.events.response?.({id,inputId,status:type==='response.done'?e.response?.status:undefined})
     if(type==='error'&&e.error?.code==='capacity_exhausted') return this.stop('平台并发已满，请稍后重新连接。')
     if(type==='error'||(type==='response.done'&&e.response?.status==='failed'))
       return this.stop('实时服务处理失败，请重试。')
@@ -199,12 +203,13 @@ export class Call {
       if(!this.textOnly) this.play(e.delta||e.audio||'',e.sample_rate_hz??24000,id,received,e.item_id)
     } else if(/input_audio_transcription|input_audio_transcript|asr\.transcript/.test(type)) {
       const text=e.transcript??e.text??e.delta
-      if(text) this.events.transcript({speaker:'我',channel:'asr',id:'in-'+(e.item_id||e.input_item_id||''),text},
+      const asrId=realtimeId(e.item_id)||realtimeId(e.input_item_id)
+      if(text) this.events.transcript({speaker:'我',channel:'asr',id:'in-'+(asrId||''),text,inputId:asrId},
         type.endsWith('.delta')&&e.transcript===undefined&&e.text===undefined)
     } else if(/^response\.(output_)?(audio_transcript|text)\.(delta|done)$/.test(type)) {
       const text=e.transcript??e.text??e.delta
       if(text) this.events.transcript({speaker:'助手',channel:type.includes('audio')?'audio':'text',
-        id:'out-'+(this.textOnly?this.turn:id||e.item_id||''),text},type.endsWith('.delta'))
+        id:'out-'+(this.textOnly?this.turn:id||e.item_id||''),text,responseId:id||undefined},type.endsWith('.delta'))
     }
   }
 
