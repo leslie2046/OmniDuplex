@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Empty, Icon, Input, Select, Spin, Notice } from './ui'
+import { Alert, Button, Drawer, Empty, Icon, Input, Select, Spin, Notice, Tag } from './ui'
 import { request, type Session } from './client'
 import { navigate } from './router'
 import type { components } from './api'
 import { Call, type Line, type ToolRecord } from './call'
 import { useAppDefaults } from './session-defaults'
-import { BrowserPlaybackDetails, ResponseDetails, type ResponseTrace } from './performance'
+import { BrowserPlaybackDetails, ms } from './performance'
+import { PlaygroundResponse, traceStatus } from './playground-performance'
+import { recordResponseLink, usePlaygroundTurns, type LiveTrace, type ResponseLinks, type Turn } from './playground-turns'
 import type { BrowserPlaybackRecord } from './browser-playback'
 import { appModes, isRealtimeModel, canConnectApp, type RealtimeModel } from './app-modes'
 import wave from '../.generated/wave.svg?raw'
@@ -26,6 +28,25 @@ export default function Playground({session,appId}:{session:Session,appId?:strin
       <Studio key={current?current.id+':'+current.model:appId} apps={apps} app={current} csrf={session.csrf} userId={session.user.id}/>}
   </>
 }
+
+
+function Bubble({line,unassociated=false}:{line:Line;unassociated?:boolean}) {
+  const user=line.speaker==='我'
+  return <div className="pgUtterance" data-speaker={user?'user':'assistant'}>
+    <span className="pgAvatar"><Icon name={user?'UserRound':'AudioLines'} size={16}/></span>
+    <div className="pgMessage"><small>{line.speaker}{unassociated?' · 未关联轮次':''}</small><p>{line.text}</p></div>
+  </div>
+}
+
+type Detail={turn:string}|{trace:string}
+const turnType=(turn:Turn)=>turn.input.channel==='asr'?'语音':'文字'
+function turnState(turn:Turn){
+  if(turn.traces.length===1)return traceStatus[turn.traces[0].status]||'未知'
+  if(turn.traces.length>1)return turn.traces.length+' 个关联响应'
+  if(turn.cancelled)return '已打断'
+  return '性能未上报'
+}
+const latency=(row:LiveTrace)=>'TTFT '+ms(row.ttft_ms)+' · TTFA '+ms(row.ttfa_ms)
 
 function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[],app?:RealtimeApp,csrf:string,userId:number|string}) {
   const preferences=useAppDefaults(userId,app?.id)
@@ -47,8 +68,21 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[],app?:RealtimeApp,csrf
   const [instructions,setInstructions]=useState('')
   const [config,setConfig]=useState(true)
   const [view,setView]=useState<'transcript'|'tools'|'events'|'performance'>('transcript')
-  const [traces,setTraces]=useState<ResponseTrace[]>([])
+  const [traces,setTraces]=useState<LiveTrace[]>([])
+  const [links,setLinks]=useState<ResponseLinks>({})
+  const [detail,setDetail]=useState<Detail>()
+  const trigger=useRef<HTMLElement>(null)
+  const {turns,entries,unassociated}=usePlaygroundTurns(lines,links,traces)
+
   const [playbacks,setPlaybacks]=useState<BrowserPlaybackRecord[]>([])
+  const playbackByTrace=useMemo(()=>new Map(playbacks.flatMap(p=>p.response_ref?[[p.response_ref,p] as const]:[])),[playbacks])
+  const shownTurn=detail&&'turn' in detail?turns.find(t=>t.key===detail.turn):undefined
+  const shownResponse=detail&&'trace' in detail?traces.find(r=>r.id===detail.trace):undefined
+  const drawerRows=(shownTurn?.traces??(shownResponse?[shownResponse]:[])).map(r=>({...r,...playbackByTrace.get(r.id)}))
+  function showDetail(event:MouseEvent<HTMLElement>,value:Detail) {
+    trigger.current=event.currentTarget
+    setDetail(value)
+  }
   const [toolRecords,setToolRecords]=useState<ToolRecord[]>([])
   const [events,setEvents]=useState<{at:string;direction:string;type:string}[]>([])
   const [connectMs,setConnectMs]=useState<number>()
@@ -85,6 +119,8 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[],app?:RealtimeApp,csrf
     setEvents([])
     setToolRecords([])
     setTraces([])
+    setLinks({})
+    setDetail(undefined)
     setPlaybacks([])
     setView('transcript')
     setConnectMs(undefined)
@@ -92,6 +128,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[],app?:RealtimeApp,csrf
     const connectionStart=performance.now()
     const call=new Call({
       waiting:setWaiting,
+      response:record=>setLinks(previous=>recordResponseLink(previous,record)),
       performance:record=>setTraces(previous=>[...previous.filter(r=>r.id!==record.id).slice(-99),record]),
       playback:record=>setPlaybacks(previous=>[...previous.filter(r=>r.response_id!==record.response_id).slice(-99),record]),
       tool:record=>setToolRecords(previous=>[...previous.slice(-199),record]),
@@ -104,11 +141,11 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[],app?:RealtimeApp,csrf
       },
       transcript:(line,append)=>setLines(previous=>{
         const index=previous.findIndex(row=>row.id===line.id)
-        if(index<0) return [...previous,line]
+        if(index<0) return [...previous,{...line,at:new Date().toLocaleTimeString('zh-CN',{hour12:false})}]
         const old=previous[index]
         if(old.channel!==line.channel) return previous
         const next=previous.slice()
-        next[index]=append?{...line,text:old.text+line.text}:line
+        next[index]={...old,...line,at:old.at,inputId:line.inputId??old.inputId,responseId:line.responseId??old.responseId,text:append?old.text+line.text:line.text}
         return next
       })
     },text)
@@ -119,7 +156,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[],app?:RealtimeApp,csrf
 
   return <><div className="title"><h1>Playground</h1><Button icon={<Icon name="SlidersHorizontal" size={16}/>} aria-expanded={config} aria-controls={config?'labControls':undefined} onClick={()=>setConfig(!config)}>{config?'收起配置':'展开配置'}</Button></div><div className={config?'studio expanded':'studio'}>
     <div className="studioMain">
-      <section className="panel">
+      <section className="panel playgroundCall">
         <div className="title">
           <div className="identity labPicker"><i><Icon name="Blocks" size={24}/></i><Select aria-label="调试应用" disabled={busy} value={app?.id} placeholder="选择应用"
             options={apps.map(a=>({value:a.id,label:a.name}))}
@@ -145,9 +182,37 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[],app?:RealtimeApp,csrf
       </section>
       <section className="panel studioTranscript">
         <nav className="labTabs" aria-label="调试记录">{tabs.map(([key,label])=><button key={key} type="button" aria-pressed={view===key} onClick={()=>setView(key)}>{label}</button>)}</nav>
-        {view==='transcript'?(!lines.length?<Empty description="开始通话后，用户和助手的消息会显示在这里。"/>:<div ref={logRef} role="log" className="transcript">
-          {lines.map(line=><div key={line.id} data-speaker={line.speaker==='我'?'user':'assistant'}><small>{line.speaker}</small>{line.text}</div>)}
-        </div>):view==='tools'?(!toolRecords.length?<Empty description="暂无云端工具执行记录"/>:<div className="transcript">{toolRecords.map((r,i)=><div key={r.request_id+':'+i}><div className="title"><b>{r.name}</b><span className={'state '+(r.status==='completed'?'active':'pending')}>{r.status==='completed'?'已完成':r.status}</span></div><small>{r.elapsed_ms} ms · {r.request_id}</small></div>)}<small>仅展示当前连接的工具状态和耗时，不记录参数或结果正文。</small></div>):view==='events'?(!events.length?<Empty description="暂无连接事件"/>:<><pre className="snippet eventLog" tabIndex={0} aria-label="Realtime 事件记录">{events.map(e=>e.at+'  '+e.direction+'  '+e.type).join('\n')}</pre><small>仅保留最近 200 条非增量事件的时间、方向和类型，不记录消息正文、音频或凭证。</small></>):!started?<Empty description="开始连接后显示本次调试的实际统计。"/>:<><div className="labMetrics"><div><small>连接耗时</small><b>{connectMs===undefined?'—':connectMs+' ms'}</b></div><div><small>通话时长</small><b>{seconds} s</b></div><div><small>转写记录</small><b>{lines.length}</b></div></div><Notice>连接耗时为浏览器启动连接至会话确认的总时间，包含语音模式的麦克风初始化。下方 TTFT / TTFA 为网关观测值；浏览器首播使用输出设备时钟单独测量，无法可靠测量时不补估算值。浏览器数据仅在响应结束后且网关支持时尽力上报。</Notice>{playbacks.filter(p=>!traces.some(r=>r.id===p.response_ref)).map(p=><section key={p.response_id} className="perfResponse"><small>本地响应 · {p.response_id.slice(0,12)}…（尚未关联网关记录）</small><BrowserPlaybackDetails row={p}/></section>)}{traces.length?traces.map(r=><ResponseDetails key={r.id} row={{...r,...playbacks.find(p=>p.response_ref===r.id)}} model={app?.model}/>):<Empty description="暂无已结束响应性能记录"/>}</>}
+        {view==='transcript'?(!lines.length?<Empty description="开始通话后，用户和助手的消息会显示在这里。"/>:
+          <div ref={logRef} role="log" aria-label="实时转写" className="playgroundViewport">
+            {entries.map(entry=>'input' in entry?<article className="pgTurn" key={entry.key} aria-label={'第 '+entry.index+' 轮'}>
+              <div className="pgTurnMeta"><small>第 {entry.index} 轮 · {turnType(entry)}{entry.input.at&&<> · <time>{entry.input.at}</time></>}</small><small>{turnState(entry)}</small></div>
+              <Bubble line={entry.input}/>
+              {entry.messages.map(line=><Bubble key={line.id} line={line}/>)}
+              <div className="pgTurnActions"><Button type="link" icon={<Icon name="Activity" size={16}/>} aria-label={'第 '+entry.index+' 轮性能指标'}
+                onClick={e=>showDetail(e,{turn:entry.key})}>性能指标</Button></div>
+            </article>:<div className="pgUnmatched" key={entry.id}><Bubble line={entry} unassociated/></div>)}
+          </div>):view==='tools'?(!toolRecords.length?<Empty description="暂无云端工具执行记录"/>:
+          <div className="transcript">{toolRecords.map((r,i)=><div key={r.request_id+':'+i}><div className="title"><b>{r.name}</b><span className={'state '+(r.status==='completed'?'active':'pending')}>{r.status==='completed'?'已完成':r.status}</span></div><small>{r.elapsed_ms} ms · {r.request_id}</small></div>)}<small>仅展示当前连接的工具状态和耗时，不记录参数或结果正文。</small></div>
+        ):view==='events'?(!events.length?<Empty description="暂无连接事件"/>:
+          <><pre className="snippet eventLog" tabIndex={0} aria-label="Realtime 事件记录">{events.map(e=>e.at+'  '+e.direction+'  '+e.type).join('\n')}</pre><small>仅保留最近 200 条非增量事件的时间、方向和类型，不记录消息正文、音频或凭证。</small></>
+        ):!started?<Empty description="开始连接后显示本次调试的实际统计。"/>:<>
+          <div className="labMetrics"><div><small>连接耗时</small><b>{ms(connectMs)}</b></div><div><small>通话时长</small><b>{seconds} s</b></div><div><small>对话轮数</small><b>{turns.length}</b></div></div>
+          <Notice>连接耗时包含语音模式的麦克风初始化。网关、原生请求与浏览器使用独立时间轴。只展示已观测指标，不补估算值。</Notice>
+          {turns.length>0&&<div className="pgMetricsList"><h3>逐轮性能</h3>{turns.map(turn=><article key={turn.key}>
+            <div><b>第 {turn.index} 轮 · {turnType(turn)}</b><small>{turnState(turn)}{turn.input.at?' · '+turn.input.at:''}</small></div>
+            {turn.traces.length===1&&<small>{latency(turn.traces[0])}</small>}
+            <Button type="link" icon={<Icon name="Activity" size={16}/>} aria-label={'第 '+turn.index+' 轮性能指标'}
+              onClick={e=>showDetail(e,{turn:turn.key})}>性能指标</Button>
+          </article>)}</div>}
+          {unassociated.length>0&&<div className="pgMetricsList"><h3>未关联的响应</h3>{unassociated.map(r=><article key={r.id}>
+            <div><b>{traceStatus[r.status]||'未知'}</b><small>未关联轮次 · <code title={r.id}>{r.id.slice(0,12)}…</code></small></div>
+            <Button type="link" onClick={e=>showDetail(e,{trace:r.id})}>{latency(r)}</Button>
+          </article>)}</div>}
+          {playbacks.filter(p=>!traces.some(r=>r.id===p.response_ref)).map(p=><section key={p.response_id} className="perfResponse">
+            <small>本地响应 · {p.response_id.slice(0,12)}…（尚未关联网关记录）</small><BrowserPlaybackDetails row={p}/>
+          </section>)}
+          {!turns.length&&!traces.length&&!playbacks.length&&<Empty description="暂无已结束响应性能记录"/>}
+        </>}
         {textOnly&&phase==='通话中'&&<form className="composer" onSubmit={event=>{
           event.preventDefault()
           if(active.current?.sendText(draft)) setDraft('')
@@ -166,5 +231,18 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[],app?:RealtimeApp,csrf
         onChange={e=>setInstructions(e.target.value)} placeholder={defaults?.instructions||'留空继承应用或服务默认提示词'}/></label>
       <small>{promptLocked?'应用提示词已锁定。':'留空继承应用默认值；临时提示词不更改应用配置。'}</small>{preferences.error&&<Notice>暂时无法读取配置预览，实际参数以网关为准。</Notice>}
     </section><section className="panel"><div className="title"><h2>会话工具</h2>{app&&<Button type="link" href={'/apps/'+app.id+'/tools'}>授权</Button>}</div><Notice>已授权云端工具在网关执行器启用时自动加载。客户端 Function 仍需 SDK 注册。</Notice></section>{app&&<Button href={'/apps/'+app.id} icon={<Icon name="ArrowUpRight"/>}>查看应用配置</Button>}</div>}
-  </div></>
+  </div>
+  <Drawer variant="performance" closable={{placement:'end'}} title={shownTurn?'第 '+shownTurn.index+' 轮 · 性能指标':'未关联响应 · 性能指标'}
+    open={Boolean(shownTurn||shownResponse)} returnFocus={trigger} onClose={()=>setDetail(undefined)}>
+    {(shownTurn||shownResponse)&&<div className="pgDrawer">
+      {shownTurn&&<>
+        <div className="turnDrawerMeta"><div className="tools"><Tag>{turnType(shownTurn)}</Tag><small>{turnState(shownTurn)}{shownTurn.input.at?' · '+shownTurn.input.at:''}</small></div>
+          <Select virtual={false} aria-label="选择轮次" getPopupContainer={(node:HTMLElement)=>node.closest<HTMLElement>('.pgDrawer')??document.body} value={shownTurn.key} onChange={turn=>setDetail({turn})}
+            options={turns.map(turn=>({value:turn.key,label:'第 '+turn.index+' 轮 · '+turnType(turn)}))}/>
+        </div>
+        <p className="turnDrawerPrompt">{shownTurn.input.text}</p>
+      </>}
+      <PlaygroundResponse traces={drawerRows} model={app?.model} showStatus={!shownTurn}/>
+    </div>}
+  </Drawer></>
 }

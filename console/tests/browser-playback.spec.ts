@@ -87,6 +87,8 @@ test('输出设备时钟首播、首播前打断与明确输入关联',async({pa
   await expect.poll(()=>reports.length).toBe(2)
   expect(reports[1]).toMatchObject({response_ref:unlinkedRef,browser_asr_to_playback_ms:null,browser_endpoint_to_playback_ms:null})
   expect(reports.map(r=>r.response_ref)).toEqual([ref,unlinkedRef])
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   await page.getByRole('button',{name:'结束通话',exact:true}).click()
 })
 
@@ -115,6 +117,9 @@ test('没有输出时间戳时不以计划时间或播放 ACK 冒充首播',asyn
   await page.getByRole('button',{name:'性能',exact:true}).click()
   await page.getByText('TTFT 120 ms · TTFA 300 ms',{exact:true}).click()
   await expect(page.getByRole('heading',{name:'浏览器首播（客户端观测）'})).toHaveCount(0)
+  await expect(page.getByRole('dialog')).toContainText('未测得或未上报')
   expect(reports).toBe(0)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
   await page.getByRole('button',{name:'结束通话',exact:true}).click()
 })

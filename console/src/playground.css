@@ -1,4 +1,5 @@
 .studio,.studioMain,.labConfig { display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:var(--od-gap);min-width:0 }
+.playgroundCall { background:linear-gradient(170deg,var(--od-surface) 15%,var(--od-hero) 74%,var(--od-surface)) }
 .labPicker { flex:1;min-width:0 }
 .labPicker .ant-select { width:min(100%,245px);min-width:0;font-weight:600 }
 .callRoom { display:grid;justify-items:center;gap:var(--od-space-2);min-width:0;text-align:center }
@@ -20,5 +21,62 @@
 .labMetrics { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--od-space-3) }
 .labMetrics>div { background:var(--od-bg);border-radius:var(--od-control-radius);padding:var(--od-space-3) }
 .labMetrics b { display:block;margin-top:var(--od-space-1);font-size:var(--od-heading) }
-@media(min-width:1251px){ .studio.expanded { grid-template-columns:minmax(0,1fr) minmax(315px,31%) } }
+@media(min-width:1141px){ .studio.expanded { grid-template-columns:minmax(0,1fr) minmax(315px,31%) } }
 @media(max-width:700px){ .callClock { font-size:var(--od-display) } .callWave svg { height:108px } .labTabs { gap:var(--od-space-4) } .labTabs button { min-height:var(--od-hit) } .labPicker .ant-select { max-width:145px } .labMetrics { gap:var(--od-space-2) } .labMetrics>div { padding:var(--od-space-2) } }
+
+.playgroundViewport { max-height:380px;overflow:auto;min-width:0;scrollbar-color:var(--od-line) transparent }
+.pgTurn { display:grid;gap:var(--od-space-2);padding-block:var(--od-space-2);border-bottom:1px solid var(--od-line) }
+.pgTurn:last-child { border-bottom:0 }
+.pgTurnMeta,.turnDrawerMeta { display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--od-space-2);min-width:0 }
+.pgTurnMeta time { font-variant-numeric:tabular-nums }
+.pgUtterance { display:flex;align-items:flex-start;gap:var(--od-space-2);min-width:0 }
+.pgUtterance[data-speaker=user] { justify-content:flex-end;text-align:right }
+.pgUtterance[data-speaker=user] .pgAvatar { order:1;background:var(--od-selected);color:var(--od-link) }
+.pgAvatar { flex:0 0 var(--od-space-8);height:var(--od-space-8);display:grid;place-items:center;background:var(--od-bg);color:var(--od-muted);border-radius:var(--od-round) }
+.pgMessage { display:grid;min-width:0;max-width:min(58ch,calc(100% - var(--od-space-8) - var(--od-space-2)));gap:var(--od-space-1) }
+.pgMessage p { margin:0;padding:var(--od-space-2) var(--od-space-3);white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;color:var(--od-text);background:var(--od-bg);border:1px solid var(--od-line);border-radius:var(--od-space-1) var(--od-panel-radius) var(--od-panel-radius) var(--od-panel-radius);text-align:left }
+.pgUtterance[data-speaker=user] p { background:var(--od-selected);border-color:transparent;border-radius:var(--od-panel-radius) var(--od-space-1) var(--od-panel-radius) var(--od-panel-radius) }
+.pgTurnActions { justify-self:end }
+.pgTurnActions .ant-btn,.pgMetricsList .ant-btn { min-height:var(--od-hit) }
+.pgUnmatched { padding-block:var(--od-space-2) }
+.pgMetricsList { display:grid;gap:var(--od-space-2);min-width:0 }
+.pgMetricsList>article { display:flex;gap:var(--od-space-2);align-items:center;justify-content:space-between;flex-wrap:wrap;border-top:1px solid var(--od-line);padding-block:var(--od-space-2);min-width:0 }
+.pgMetricsList>article>div:first-child { display:grid;gap:var(--od-space-1) }
+.pgDrawer { position:relative;display:grid;gap:var(--od-space-3);min-width:0;overflow-wrap:anywhere }
+.pgDrawer .ant-select { max-width:100%;min-width:160px }
+.pgDrawer .turnDrawerPrompt { margin:0;color:var(--od-text) }
+.turnDrawerMeta h3,.turnClock h4 { margin:0 }
+.turnClock { display:grid;gap:var(--od-space-2);min-width:0;border-top:1px solid var(--od-line);padding-block:var(--od-space-2) }
+.turnMetricCards { display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--od-space-2) }
+.turnMetricCards>div { background:var(--od-bg);border-radius:var(--od-control-radius);padding:var(--od-space-3);display:grid;gap:var(--od-space-1) }
+.turnMetricCards strong { font:var(--od-title)/1.4 var(--od-metric);font-variant-numeric:tabular-nums }
+.turnDecode { display:flex;align-items:center;gap:var(--od-space-4);flex-wrap:wrap }
+.turnNativeRequest { display:grid;gap:var(--od-space-1);min-width:0 }
+.turnTiming { margin:0;min-width:0 }
+.turnTiming figcaption { margin-block:var(--od-space-1);color:var(--od-muted) }
+.turnTimingRow { display:grid;grid-template-columns:minmax(68px,126px) minmax(0,1fr) minmax(48px,68px) minmax(54px,78px);align-items:center;gap:var(--od-space-2);text-align:right;min-height:var(--od-space-8);font-size:var(--od-caption) }
+.turnTimingRow>span:first-child { text-align:left }
+.turnTimingHead { color:var(--od-muted) }
+.turnTimingTicks { display:flex;justify-content:space-between;gap:var(--od-space-1);font-family:var(--od-mono);min-width:0 }
+.turnTimingTrack { display:block;width:100%;height:var(--od-space-6);min-width:0 }
+.turnTimingGrid { stroke:var(--od-line);fill:none }
+.turnTimingBar { fill:var(--od-success) }
+.turnTimingPartial { fill:var(--od-success);opacity:.46 }
+.turnTimingWait { fill:var(--od-blue);opacity:.44 }
+.turnTimingFirst { stroke:var(--od-text);stroke-width:1.5 }
+.turnTimingRow:is([data-stage="ASR"],[data-stage="API ASR"],[data-stage="Code2Wav"]) .turnTimingBar { fill:var(--od-blue) }
+.turnTimingRow:is([data-stage="Talker"],[data-stage="TTS Talker"]) .turnTimingBar { fill:var(--od-warning) }
+.turnTimingRow[data-stage="Response Judge"] .turnTimingBar { fill:var(--od-violet) }
+.pgDrawer button[aria-pressed=true] { border-color:var(--od-action);color:var(--od-link);background:var(--od-selected) }
+@media(max-width:700px) {
+ .playgroundViewport { max-height:290px }
+ .pgDrawer .ant-select { width:100% }
+ .pgAvatar { flex-basis:var(--od-space-6);height:var(--od-space-6) }
+ .pgMessage { max-width:76% }
+ .turnMetricCards { grid-template-columns:repeat(2,minmax(0,1fr)) }
+ .turnTimingRow { grid-template-columns:68px minmax(0,1fr) minmax(42px,48px) minmax(48px,58px);gap:var(--od-space-1) }
+ .turnTimingTicks small:nth-child(even) { display:none }
+ .turnMetricCards strong { font-size:var(--od-heading) }
+}
+
+@media(min-width:701px) and (max-width:1140px) { .labConfig { grid-template-columns:repeat(2,minmax(0,1fr)) } }
