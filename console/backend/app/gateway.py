@@ -23,6 +23,7 @@ from .models import ApiKey, Application, LoginSession, RealtimeSession, User
 from .protocol import LLM_ACK_FIELD, NATIVE_MODELS, native_event, parse_event, to_public
 from .performance import ASR_OBSERVATION_EVENT, PLAYBACK_EVENT, TraceWriter
 from .realtime import consume_ticket
+from .service_defaults import configured_defaults
 from .session_defaults import SessionPolicy
 from .service_maintenance import paused
 from .route_identity import route_ref, route_leases
@@ -128,7 +129,12 @@ def authorize(engine, cfg, socket):
         deadline = reserve(db, cfg)
         if deadline is None:
             raise CapacityExhausted()  # Roll back ticket consumption; no upstream connected.
-        grant = Grant("ses_" + uuid4().hex, app.owner_id, app.id, app.version, app.model, upstream, key_id, sid, app.session_defaults, binding, asr)
+        defaults = configured_defaults(cfg, db, app.model, binding)
+        defaults.update(app.session_defaults)
+        if defaults.get("output_audio") is False and defaults.get("output_text") is False:
+            # Legacy app disabling one modality takes precedence over an inherited off switch.
+            defaults["output_audio" if "output_text" in app.session_defaults else "output_text"] = True
+        grant = Grant("ses_" + uuid4().hex, app.owner_id, app.id, app.version, app.model, upstream, key_id, sid, defaults, binding, asr)
         db.add(RealtimeSession(id=grant.id, user_id=app.owner_id, app_id=app.id,
                                app_version=app.version, source="sdk" if key_id else "browser",
                                key_id=key_id, model=app.model, llm_model=binding.model_id if binding and not is_local(binding) else None,

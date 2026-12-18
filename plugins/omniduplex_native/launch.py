@@ -13,7 +13,7 @@ def main():
     try:
         profile_dir = prepare_profile(config, sys.argv)
     except (ValueError, KeyError, IndexError):
-        raise SystemExit("Invalid API LLM deployment profile") from None
+        raise SystemExit("Invalid deployment profile or stage sampling defaults") from None
     pipeline = config.get("pipeline")
     if pipeline == "omniduplex_cascade_judged":
         if os.environ.get("OMNI_EXPERIMENTAL_CASCADE") != "1":

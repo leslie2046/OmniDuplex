@@ -339,3 +339,41 @@ def test_maintenance_drains_without_disconnecting_and_blocks_new_admission(setup
     assert admin.get("/api/admin/audit",params={"action":prefix+".resume"}).json()["total"]==1
     if scope=="instance":
         assert next(r for r in admin.get(root).json() if r["service"]==model)["state"]=="accepting"
+
+
+@pytest.mark.parametrize("gateway", ["cascade-local"], indirect=True)
+def test_environment_defaults_and_reset(setup, gateway, monkeypatch):
+    from app.config import Settings
+
+    monkeypatch.setenv("OD_SESSION_DEFAULTS", json.dumps({"cascade-local": {
+        "temperature": 0, "top_k": -1, "tts_speaker": "Ryan", "tts_language": "English",
+        "tts_instruct": "Slow", "history_turns": 0, "max_tool_rounds": 2,
+        "tool_result_timeout_s": 13, "allow_override": False, "silence_ms": 620,
+    }}))
+    monkeypatch.setenv("OD_JUDGE_DEFAULTS", '{"temperature":0,"max_tokens":2}')
+    configured = Settings(_env_file=None, **setup.model_dump(exclude={"session_defaults", "judge_defaults"}))
+    setup.session_defaults = configured.session_defaults
+    setup.judge_defaults = configured.judge_defaults
+    proxy, model = gateway
+    client = signin(setup, "owner")
+    app = client.post("/api/me/apps", json={"name": "inherit", "model": model}).json()
+    root = "/api/me/apps/" + app["id"]
+    initial = client.get(root + "/defaults").json()
+    assert initial["stage_defaults"]["judge"]["max_tokens"] == 2
+    assert initial["service_defaults"]["temperature"] == 0
+    assert initial["defaults"]["allow_override"] is False
+    key = client.post(root + "/keys", json={"name": "sdk"}).json()["secret"]
+    for speaker, expected in (("Vivian", "Vivian"), (None, "Ryan")):
+        version = client.get(root + "/defaults").json()["version"]
+        saved = client.patch(root + "/defaults", json={
+            "version": version, "defaults": {"tts_speaker": speaker}})
+        assert saved.json()["inherits_override"]
+        with proxy.websocket_connect("/v1/realtime", headers={"authorization": "Bearer " + key}) as ws:
+            ws.send_json({"type": "session.update", "session": {"model": model, "temperature": 1}})
+            session = ws.receive_json()["session"]
+            assert session["temperature"] == 0
+            assert session["turn_detection"]["candidate_silence_ms"] == 620
+            extra = session["extra_body"]
+            assert extra["tts_speaker"] == expected and extra["tts_language"] == "English"
+            assert extra["cascade_history_turns"] == 0 and extra["cascade_max_tool_rounds"] == 2
+            assert extra["tool_result_timeout_s"] == 13

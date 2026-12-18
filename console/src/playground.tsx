@@ -29,7 +29,11 @@ export default function Playground({session,appId}:{session:Session,appId?:strin
 
 function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[],app?:RealtimeApp,csrf:string,userId:number|string}) {
   const preferences=useAppDefaults(userId,app?.id)
-  const defaults=preferences.data?.defaults
+  const preferencesData=preferences.data
+  const defaults=preferencesData&&{
+    ...preferencesData.service_defaults,
+    ...Object.fromEntries(Object.entries(preferencesData.defaults).filter(([,value])=>value!=null))
+  } as typeof preferencesData.defaults
   const promptLocked=Boolean(defaults?.instructions&&!defaults.allow_override)
   const active=useRef<Call|null>(null)
   const [phase,setPhase]=useState<'未连接'|'连接中'|'通话中'|'已结束'>('未连接')
@@ -109,8 +113,8 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[],app?:RealtimeApp,csrf
       })
     },text)
     active.current=call
-    void call.start(app.id,app.model,csrf,promptLocked?'':instructions,!defaults||Boolean(defaults.overlap_policy),
-      Boolean(defaults?.vad_mode||defaults?.silence_ms),defaults?.output_audio!=null||defaults?.output_text!=null)
+    void call.start(app.id,app.model,csrf,promptLocked?'':instructions,
+      defaults?.output_audio!=null||defaults?.output_text!=null)
   }
 
   return <><div className="title"><h1>Playground</h1><Button icon={<Icon name="SlidersHorizontal" size={16}/>} aria-expanded={config} aria-controls={config?'labControls':undefined} onClick={()=>setConfig(!config)}>{config?'收起配置':'展开配置'}</Button></div><div className={config?'studio expanded':'studio'}>

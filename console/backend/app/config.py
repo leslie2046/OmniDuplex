@@ -5,6 +5,7 @@ import re
 from pydantic import BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from .session_defaults import SessionDefaults, StageSampling
 from .protocol import AURA_MODEL, PUBLIC_MODEL
 
 
@@ -154,6 +155,10 @@ class Settings(BaseSettings):
     admin_username: str = ''
     admin_password: SecretStr = SecretStr('')
     session_hours: int = Field(default=8, ge=1, le=168)
+    session_defaults: dict[Literal["cascade-local", "cascade-api", "aura"], SessionDefaults] = Field(default_factory=dict)
+    asr_defaults: StageSampling = StageSampling(temperature=0, max_tokens=256)
+    judge_defaults: StageSampling = StageSampling(temperature=0, max_tokens=1)
+
     shared_cascade: bool = False
     shared_cascade_max_sessions: int = Field(default=4, ge=1, le=65535)
     cascade_upstream: str | None = None
@@ -174,6 +179,13 @@ class Settings(BaseSettings):
     rolling_releases: dict[Literal['cascade-local','aura'],str] = Field(default_factory=dict,max_length=2)
     gpu_history_enabled: bool = True
     alert_webhooks: dict[str, AlertWebhook] = Field(default_factory=dict, max_length=8)
+
+    @model_validator(mode="after")
+    def validate_defaults(self):
+        for mode, defaults in self.session_defaults.items():
+            if not defaults.supported_for(mode):
+                raise ValueError(f"Unsupported session defaults for {mode}")
+        return self
 
     def upstream_for(self, model: str) -> str | None:
         return {PUBLIC_MODEL: self.cascade_upstream, AURA_MODEL: self.aura_upstream}.get(model)

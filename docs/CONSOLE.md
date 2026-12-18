@@ -14,6 +14,14 @@
 
 控制台开发按[项目规则](../AGENTS.md)执行。[公共组件与验收手册](../console/README.md)说明 React 示例、主题生成、样式检查及截图回归。设计变量只在 [tokens.css](design/console/ui/tokens.css) 维护。React 入口接入 OIDC 和用户准入，组件验收独立在 samples.html。尚未开发的业务页面见设计档案。
 
+## 应用参数与服务默认值
+
+[已审核交互原型](design/console/cascade-defaults-review.html) 覆盖模型参数、会话、工具与监控。配置示例见 [.env.console.example](../.env.console.example)。应用所有者可读取这些默认值，提示词只填写可公开给应用用户的内容。
+
+- `OD_SESSION_DEFAULTS` 为按服务模式分组的 JSON。配置空对象的模式采用服务端内置值，省略的模式沿用原生服务透传，页面显示内置参考值。应用覆盖值优先，允许客户端覆盖时客户端显式参数优先。关闭参数开关或在会话、工具页面恢复默认后保存，后续新会话继承服务配置。工具页只重置调用限制，保留 MCP 授权。未限制历史轮数时按上下文容量裁剪。API 模式按绑定模型过滤采样字段并限制到供应商范围。
+- 本地 ASR 和 Judge 的只读采样参数分别由 `OD_ASR_DEFAULTS`、`OD_JUDGE_DEFAULTS` 提供。在 Console 和推理主机的 Compose 环境中同步设置相同 JSON，使用包含新启动逻辑的推理镜像并重建受影响容器。模型身份取自部署配置。远程 ASR 由供应商执行。
+- `OD_SHARED_CASCADE=true` 且 API 级联缺少专属监控时，概览读取本地级联采集快照。共享主机的 Stage 就绪状态仅反映本地阶段，外部供应商调用结果见服务性能。独立部署请分别配置 `OD_INFERENCE_MONITORS`。
+
 ## 入口与页面
 
 UI 1.2 设计稿已归档。[验收记录](design/console/REVIEW.md)列出交互检查及演示边界，[业务异常](design/console/design-system.html#business)提供 9 个可恢复的示例。下表阶段指开发计划。

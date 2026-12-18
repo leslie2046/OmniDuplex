@@ -14,6 +14,7 @@ from .access import digest, now, lock_access
 from .api_binding import available, local_llm, resolve
 from .asr_binding import available_asr, resolve_asr
 from .models import ApiKey, AppMcpGrant, Application, Audit, McpServer, McpTool, RealtimeSession, User
+from .service_defaults import display_defaults
 from .session_defaults import DefaultsEdit, DefaultsView, SessionDefaults
 
 
@@ -310,14 +311,22 @@ def router(database, current, cfg):
             db.execute(delete(AppMcpGrant).where(AppMcpGrant.app_id == item.id))
             db.add_all([AppMcpGrant(app_id=item.id, tool_id=tid) for tid in selected])
             event(db, item, "app.mcp.update")
-        item.session_defaults = value.defaults.model_dump(exclude_none=True)
+        item.session_defaults = value.defaults.model_dump(exclude_none=True, exclude_unset=True)
         item.version += 1
         return save(db, item, "app.defaults.update")
 
     @api.get("/{app_id}/defaults")
     def defaults(item: Application = Depends(owned)) -> DefaultsView:
-        return DefaultsView(version=item.version, model=item.model,
-                            defaults=SessionDefaults.model_validate(item.session_defaults))
+        service = display_defaults(cfg, item.model)
+        stages = {"asr": {"模型": "Qwen/Qwen3-ASR-1.7B", **cfg.asr_defaults.model_dump()}}
+        if item.model == "cascade-api":
+            stages["remote_asr"] = {"识别语言": "供应商自动检测"}
+        if item.model != "aura":
+            stages["judge"] = {"模型": "Qwen/Qwen3.5-4B", **cfg.judge_defaults.model_dump()}
+        return DefaultsView(version=item.version, model=item.model, service_defaults=service,
+                            stage_defaults=stages, inherits_override="allow_override" not in item.session_defaults,
+                            defaults=SessionDefaults.model_validate(
+                                {"allow_override": service.allow_override, **item.session_defaults}))
 
     @api.patch("/{app_id}/defaults")
     def save_defaults(value: DefaultsEdit, item: Application = Depends(owned_write),
@@ -325,11 +334,11 @@ def router(database, current, cfg):
         if item.version != value.version:
             raise HTTPException(409, "app_stale")
         check_defaults(db, item, value.defaults)
-        item.session_defaults = value.defaults.model_dump(exclude_none=True)
+        item.session_defaults = value.defaults.model_dump(exclude_none=True, exclude_unset=True)
         item.version += 1
         event(db, item, "app.defaults.update")
         db.commit()
-        return DefaultsView(version=item.version, model=item.model, defaults=value.defaults)
+        return defaults(item)
 
     @api.get("/{app_id}/sessions")
     def sessions(item: Application = Depends(owned), db: Session = Depends(database),

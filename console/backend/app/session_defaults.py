@@ -69,7 +69,17 @@ class DefaultsEdit(BaseModel):
     defaults: SessionDefaults
 
 
+class StageSampling(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    temperature: float = Field(ge=0, le=2, strict=True)
+    max_tokens: int = Field(ge=1, le=2048, strict=True)
+
+
 class DefaultsView(DefaultsEdit):
+    service_defaults: SessionDefaults
+    inherits_override: bool
+    stage_defaults: dict[str, dict[str, str | float | int]]
+
     model: Literal['cascade-local', 'cascade-api', 'minicpm-o', 'aura']
 
 

@@ -1733,11 +1733,20 @@ export interface components {
         /** DefaultsView */
         DefaultsView: {
             defaults: components["schemas"]["SessionDefaults"];
+            /** Inherits Override */
+            inherits_override: boolean;
             /**
              * Model
              * @enum {string}
              */
             model: "cascade-local" | "cascade-api" | "minicpm-o" | "aura";
+            service_defaults: components["schemas"]["SessionDefaults"];
+            /** Stage Defaults */
+            stage_defaults: {
+                [key: string]: {
+                    [key: string]: string | number;
+                };
+            };
             /** Version */
             version: number;
         };
@@ -3157,6 +3166,11 @@ export interface components {
              * Format: date-time
              */
             sampled_at: string;
+            /**
+             * Shared Cascade
+             * @default false
+             */
+            shared_cascade: boolean;
         };
         /** Selection */
         Selection: {

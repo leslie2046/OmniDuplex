@@ -79,6 +79,14 @@ test('未配置采集器不推断 Stage 或 GPU 状态',async({page})=>{
   await page.goto('/services/cascade-api')
   await expect(page.getByText('尚未配置此推理服务的主机采集器',{exact:false})).toBeVisible()
   await expect(page.getByText('暂无实时 GPU 数据',{exact:true})).toBeVisible()
+  await page.route('**/api/admin/inference/runtime',route=>route.fulfill({json:{
+    sampled_at:new Date().toISOString(),shared_cascade:true,
+    monitors:[{id:'gpu-node-a',service:'cascade-local',profile:'cascade_judge_9b',
+      status:'ok',snapshot:{...snapshot,sampled_at:new Date().toISOString()}}]
+  }}))
+  await page.reload()
+  await expect(page.getByText(/与本地级联共享运行实例/)).toBeVisible()
+  await expect(page.locator('.inferenceStageWide').getByText('已退出',{exact:true})).toBeVisible()
 })
 
 

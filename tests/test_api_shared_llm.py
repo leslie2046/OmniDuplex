@@ -1,6 +1,8 @@
 """CPU regression tests for the shared native LLM slot."""
 import asyncio
 import json
+from pathlib import Path
+import yaml
 from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
@@ -36,6 +38,19 @@ class SharedTests(unittest.IsolatedAsyncioTestCase):
         self.local, self.api = Endpoint(), Endpoint()
         self.client = SharedClient(self.local, self.api)
         self.addCleanup(self.client.shutdown)
+
+    def test_readonly_stage_defaults(self):
+        source = Path(__file__).resolve().parents[1] / "deploy/native/cascade_judge_9b.yaml"
+        argv = ["serve", "--deploy-config", str(source)]
+        with patch.dict("os.environ", {
+                "OD_ASR_DEFAULTS": '{"temperature":0.1,"max_tokens":123}',
+                "OD_JUDGE_DEFAULTS": '{"temperature":0,"max_tokens":2}',
+                "OMNIDUPLEX_SHARED_LLM": "0"}):
+            with prepare_profile(yaml.safe_load(source.read_text()), argv):
+                stages = yaml.safe_load(Path(argv[2]).read_text())["stages"]
+                self.assertEqual(stages[0]["default_sampling_params"]["max_tokens"], 123)
+                self.assertEqual(stages[1]["default_sampling_params"]["max_tokens"], 2)
+                self.assertEqual(stages[2]["default_sampling_params"]["max_tokens"], 1024)
 
     def test_profile(self):
         with patch.dict("os.environ", {"OMNIDUPLEX_SHARED_LLM": "1", "OMNI_LLM_API_ROUTE_SECRET": ""}):

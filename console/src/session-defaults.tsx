@@ -1,6 +1,6 @@
 import { useState, useEffect, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Dialog, Drawer, Icon, Input, Notice, Popover, Select, Slider, Spin, Switch, Tag } from './ui'
+import { Alert, Button, Dialog, Drawer, Icon, Input, Notice, Select, Slider, Spin, Switch, Tag } from './ui'
 import { queries, request, type Session } from './client'
 import { isRealtimeModel } from './app-modes'
 import { providerPresets, presetFor } from './provider-presets'
@@ -35,24 +35,33 @@ function ModelName({item,empty}:{item?:Choice;empty:string}){
     <span>{item?provider+' / '+item.model_id:empty}</span></span>
 }
 
-function Parameters({profile,spec,defaults,onApply,stage}:{profile:Schema['ModelProfile'];spec:Catalog;defaults:Defaults;onApply:(next:Defaults)=>void;stage:Stage}){
+function Parameters({remoteAsr,view,profile,spec,defaults,onApply,stage}:{remoteAsr:boolean;view:DefaultsView;profile:Schema['ModelProfile'];spec:Catalog;defaults:Defaults;onApply:(next:Defaults)=>void;stage:Stage}){
   const [values,set]=useState(defaults)
-  const fields=profile.parameters.map(name=>({name,key:name as keyof Defaults,rule:profile.overrides?.[name]??spec.rules[name]}))
+  const fields=profile.parameters.map(name=>{
+    const key=name as keyof Defaults
+    const base=profile.overrides?.[name]??spec.rules[name]
+    const value=view.service_defaults?.[key]??base.default
+    const resolved=typeof value==='number'?Math.min(base.max??value,Math.max(base.min??value,value)):value
+    return {name,key,rule:{...base,default:resolved}}
+  })
+  const readOnly=view.stage_defaults?.[remoteAsr?'remote_asr':stage]
   const invalid=fields.some(({key,rule})=>{
     const v=values[key]
     return typeof v==='number'&&(!Number.isFinite(v)||v<Number(rule.min)||v>Number(rule.max)||rule.exclude?.includes(v)||(rule.step===1&&!Number.isInteger(v)))
   })
   return <div className="cfgParams appForm">
     <div className="tools">{profile.features.map(f=><Tag key={f}>{f}</Tag>)}</div>
-    {!fields.length?<Notice>{stage==='judge'?'Judge 由推理服务指定，仅供查看。':'当前服务没有可调参数。'}</Notice>:<>
-      <small>关闭开关时沿用服务默认值。</small>
+    {!fields.length&&readOnly?Object.entries(readOnly).map(([name,value])=>
+      <Row key={name} title={spec.rules[name]?.label??name} hint={'默认值 '+value}><Tag>只读</Tag></Row>
+    ):!fields.length?<Notice>{stage==='judge'?'Judge 由推理服务指定，仅供查看。':'当前服务没有可调参数。'}</Notice>:<>
+      <div className="cfgScroll"><small>关闭开关时沿用服务默认值。</small>
       {fields.map(({name,key,rule:r})=>{
         const v=values[key],active=v!=null
         const update=(value:unknown)=>set(prev=>({...prev,[name]:value}))
-        const hint='默认 '+(r.default??'由服务决定')+(r.min!=null?' · '+r.min+' – '+r.max+(r.exclude?.length?'，不含 '+r.exclude.join('、'):''):'')
+        const hint='默认 '+(r.default??(r.length?'空':'供应商未声明'))+(r.min!=null?' · '+r.min+' – '+r.max+(r.exclude?.length?'，不含 '+r.exclude.join('、'):''):'')
         return <Row key={name} title={r.label} hint={hint}>
           <div className="cfgControl"><Switch aria-label={'自定义'+r.label} checked={active} onChange={on=>update(on?r.default??(r.length?'':r.min):null)}/>
-            {r.length?<Input aria-label={r.label} maxLength={r.length} disabled={!active} value={String(v??'')} placeholder="服务默认" onChange={e=>update(e.target.value)}/>:<>
+            {r.length?<Input aria-label={r.label} maxLength={r.length} disabled={!active} value={String(v??r.default??'')} placeholder="空" onChange={e=>update(e.target.value)}/>:<>
               <Slider aria-label={r.label} min={r.min!} max={r.max!} step={r.step!} disabled={!active} value={Number(v??r.default??r.min)} onChange={update}/>
               <Input aria-label={r.label} type="number" disabled={!active} min={r.min!} max={r.max!} step={r.step!} value={Number.isNaN(v)?'':String(v??r.default??'')} onChange={e=>update(e.target.valueAsNumber)}/>
             </>}
@@ -60,13 +69,13 @@ function Parameters({profile,spec,defaults,onApply,stage}:{profile:Schema['Model
         </Row>
       })}
       {invalid&&<Alert type="error" message="请检查参数取值范围"/>}
-      <div className="appFormActions"><Button onClick={()=>set({...values,...Object.fromEntries(fields.map(f=>[f.name,null]))})}>恢复默认值</Button>
+      </div><div className="appFormActions">
       <Button type="primary" disabled={invalid} onClick={()=>onApply(values)}>确定</Button></div>
     </>}
   </div>
 }
 
-function Pipeline({app,spec,draft,change,session}:{app:App;spec:Catalog;draft:Draft;change:(patch:Partial<Draft>)=>void;session:Session}){
+function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:App;spec:Catalog;draft:Draft;change:(patch:Partial<Draft>)=>void;session:Session}){
   const [open,setOpen]=useState<Stage>()
   const [mobile,setMobile]=useState(()=>matchMedia('(max-width: 700px)').matches)
   useEffect(()=>{
@@ -95,24 +104,23 @@ function Pipeline({app,spec,draft,change,session}:{app:App;spec:Catalog;draft:Dr
       for(const k of spec.profiles['cascade-api'].parameters)delete next[k as keyof Defaults]
       change({provider_model_id:value,defaults:next})
     }
-    const parameters=<Parameters key={stage+String(id)} stage={stage} profile={profile} spec={spec} defaults={draft.defaults} onApply={defaults=>{change({defaults});setOpen(undefined)}}/>
-    const trigger=<Button type="text" aria-label={(stage==='judge'?'查看':'设置')+labels[stage]+'参数'} icon={<Icon name={stage==='judge'?'Eye':'SlidersHorizontal'}/>} onClick={mobile?()=>setOpen(stage):undefined}/>
-    return <Row key={stage} title={labels[stage]} hint={stage==='judge'?'Judge · 只读':stage.toUpperCase()}>
+    const parameters=<Parameters remoteAsr={asr&&!!id} view={view} key={stage+String(id)} stage={stage} profile={profile} spec={spec} defaults={draft.defaults} onApply={defaults=>{change({defaults});setOpen(undefined)}}/>
+    const readonly=!profile.parameters.length
+    const trigger=<Button type="text" aria-label={(readonly?'查看':'设置')+labels[stage]+'参数'} icon={<Icon name={readonly?'Eye':'SlidersHorizontal'}/>} onClick={()=>setOpen(stage)}/>
+    return <Row key={stage} title={labels[stage]} hint={stage==='judge'?'Judge · 只读':stage.toUpperCase()+(readonly?' · 只读':'')}>
       <div className="cfgPick">
         {editable?<Select aria-label={llm?'外部语言模型':'语音识别（ASR）'} variant="borderless" placeholder="选择模型" value={id??(asr?'':undefined)} options={options} loading={source.isLoading} onChange={select}/>:
           <ModelName empty={'服务端配置 · '+stage.toUpperCase()}/>}
         <Tag>{llm?'CHAT':stage.toUpperCase()}</Tag>
-        {mobile?<>{trigger}<Drawer placement="bottom" height="auto" title={labels[stage]+'参数'} open={open===stage} onClose={()=>setOpen(undefined)}>{parameters}</Drawer></>:<Popover trigger="click" placement="bottomRight" destroyOnHidden open={open===stage} onOpenChange={visible=>setOpen(visible?stage:undefined)}
-          title={<div className="title"><strong>{labels[stage]}参数</strong><Button type="text" aria-label="关闭参数" icon={<Icon name="X"/>} onClick={()=>setOpen(undefined)}/></div>}
-          content={parameters}>
-          {trigger}
-        </Popover>}
+        {trigger}
+        {mobile?<Drawer placement="bottom" height="auto" title={labels[stage]+'参数'} open={open===stage} onClose={()=>setOpen(undefined)}>{open===stage&&parameters}</Drawer>:
+          <Dialog title={<div className="title"><strong>{labels[stage]}参数</strong><Button type="text" aria-label="关闭参数" icon={<Icon name="X"/>} onClick={()=>setOpen(undefined)}/></div>} open={open===stage} onCancel={()=>setOpen(undefined)} footer={null} closable={false}>{parameters}</Dialog>}
       </div>
     </Row>
   }
   return <section className="panel cfgPipeline" onKeyDown={e=>{if(e.key==='Escape')setOpen(undefined)}}>
     <h2>流水线模型</h2>
-    {stages.map(stageRow)}
+    {stages.filter(stage=>stage!=='judge'||app.model!=='aura').map(stageRow)}
     {api&&draft.asr_model_id&&<Notice>远程 ASR 会向供应商发送整段语音，失败不会回退到本地。</Notice>}
     {(llms.isError||asrs.isError)&&<Alert type="error" message="模型目录读取失败" action={<Button onClick={()=>{void llms.refetch();void asrs.refetch()}}>重试</Button>}/>}
   </section>
@@ -133,16 +141,21 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
   const grants=useQuery({queryKey:['app-mcp',user,app.id],queryFn:()=>request<Schema['AppTools']>(base+'/mcp'),enabled:tab==='tools'&&supported})
   if(!supported)return active?<Notice>此推理模式尚未开放实时配置，请在管理中编辑应用。</Notice>:null
   const initial=defaults.data
-  const draft=pending??{defaults:initial?.defaults??{allow_override:true},version:initial?.version??app.version,
+  const service=initial?.service_defaults
+  const draft=pending??{defaults:{...initial?.defaults,allow_override:initial?.inherits_override?undefined:initial?.defaults.allow_override} as Defaults,version:initial?.version??app.version,
     provider_model_id:app.provider_model_id,asr_model_id:app.asr_model_id}
   const d=draft.defaults
+  const effective={...service,...Object.fromEntries(Object.entries(d).filter(([,v])=>v!=null))} as Defaults
+  const state=(value?:boolean|null)=>value==null?'未声明':value?'开':'关'
+  const vad=service?.vad_mode==='semantic_vad'?'语义检测':service?.vad_mode==='server_vad'?'VAD':'未声明'
+  const overlap=service?.overlap_policy==='listen_only'?'播放期间聆听':service?.overlap_policy==='barge_in_on_speech'?'允许打断':'未声明'
   const change=(patch:Partial<Draft>)=>{setError('');setPending({...draft,...patch})}
   const edit=(fields:Partial<Defaults>)=>change({defaults:{...d,...fields}})
   const selected=draft.tool_ids??grants.data?.tools.filter(t=>t.selected).map(t=>t.id)??[]
   const stale=draft.version!==app.version||(tab==='tools'&&grants.data&&grants.data.version!==draft.version)
   const invalidNumber=([d.history_turns,d.silence_ms,d.max_tool_rounds,d.tool_result_timeout_s]).some((value,i)=>
     value!=null&&(!Number.isFinite(value)||value<[0,32,1,1][i]||value>[1000,8000,5,120][i]||(i!==3&&!Number.isInteger(value))))
-  const invalid=invalidNumber||(d.output_audio===false&&d.output_text===false)||selected.length>32||
+  const invalid=invalidNumber||(effective.output_audio===false&&effective.output_text===false)||selected.length>32||
     (app.model==='cascade-api'&&!draft.provider_model_id&&tab==='model')
   async function refresh(){
     await Promise.all([['apps',user],['app-mcp',user,app.id],defaultsKey(user,app.id),['providers'],['provider-app-references']].map(queryKey=>queries.invalidateQueries({queryKey})))
@@ -153,46 +166,49 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
     try{
       const updated=await request<App>(base+'/configuration',session.csrf,pending,'PATCH')
       queries.setQueryData<App[]>(['apps',user],rows=>rows?.map(row=>row.id===app.id?updated:row))
-      queries.setQueryData(defaultsKey(user,app.id),{version:updated.version,defaults:pending.defaults,model:updated.model})
+      queries.setQueryData(defaultsKey(user,app.id),{...initial,version:updated.version,
+        inherits_override:pending.defaults.allow_override==null,
+        defaults:{...pending.defaults,allow_override:pending.defaults.allow_override??service?.allow_override},model:updated.model})
       setPending(undefined)
       await refresh()
     }catch(e){setError(e instanceof Error?e.message:'保存失败，请重试')}
     finally{setConfirm(false);setBusy(false)}
   }
   function number(key:'history_turns'|'silence_ms'|'max_tool_rounds'|'tool_result_timeout_s',label:string,min:number,max:number){
-    return <Row title={label} hint={min+' – '+max}><Input aria-label={label} type="number" min={min} max={max} step={key==='tool_result_timeout_s'?0.1:1} placeholder="服务默认" value={d[key]??''} onChange={e=>edit({[key]:e.target.value===''?null:e.target.valueAsNumber})}/></Row>
+    return <Row title={label} hint={'默认 '+(service?.[key]??'按上下文容量')+' · '+min+' – '+max}><Input aria-label={label} type="number" min={min} max={max} step={key==='tool_result_timeout_s'?0.1:1} placeholder={String(service?.[key]??'按上下文容量')} value={d[key]??''} onChange={e=>edit({[key]:e.target.value===''?null:e.target.valueAsNumber})}/></Row>
   }
   function conversation(){
-    const semantic=d.vad_mode==='semantic_vad'
+    const semantic=effective.vad_mode==='semantic_vad'
     return <div className="appSplit">
       <div className="appForm">
         <section className="panel">
           <div className="title"><h2>系统提示词</h2><Button type="link" onClick={()=>setExpanded(d.instructions||'')}>展开编辑</Button></div>
-          <Input.TextArea aria-label="系统提示词" rows={6} showCount maxLength={8000} placeholder="留空使用服务默认提示词" value={d.instructions||''} onChange={e=>edit({instructions:e.target.value||null})}/>
+          <details><summary>默认提示词</summary><p>{service?.instructions??'空'}</p></details>
+          <Input.TextArea aria-label="系统提示词" rows={6} showCount maxLength={8000} placeholder={service?.instructions??'默认值为空'} value={d.instructions||''} onChange={e=>edit({instructions:e.target.value||null})}/>
           <Dialog open={expanded!==undefined} title="编辑系统提示词" onCancel={()=>setExpanded(undefined)} onOk={()=>{edit({instructions:expanded||null});setExpanded(undefined)}}>
             <Input.TextArea aria-label="编辑系统提示词" value={expanded} rows={16} maxLength={8000} onChange={e=>setExpanded(e.target.value)}/>
           </Dialog>
         </section>
         <section className="panel"><h2>轮次与打断</h2>
-          <Row title="打断策略" hint={d.overlap_policy==='listen_only'?'播放时继续聆听，等待当前回复结束。':'用户说话时可中止当前回复。'}>
-            <Select aria-label="打断策略" allowClear placeholder="服务默认" value={d.overlap_policy??undefined} options={[{value:'barge_in_on_speech',label:'允许打断'},{value:'listen_only',label:'播放期间聆听'}]} onChange={v=>edit({overlap_policy:v??null})}/>
+          <Row title="打断策略" hint={'默认 '+overlap+' · '+(effective.overlap_policy==='listen_only'?'播放时继续聆听，等待当前回复结束。':'用户说话时可中止当前回复。')}>
+            <Select aria-label="打断策略" allowClear placeholder={overlap} value={d.overlap_policy??undefined} options={[{value:'barge_in_on_speech',label:'允许打断'},{value:'listen_only',label:'播放期间聆听'}]} onChange={v=>edit({overlap_policy:v??null})}/>
           </Row>
-          <Row title="轮次检测"><Select aria-label="轮次检测" allowClear placeholder="服务默认" value={d.vad_mode??undefined} options={[{value:'semantic_vad',label:'语义检测'},{value:'server_vad',label:'VAD'}]} onChange={v=>edit({vad_mode:v??null})}/></Row>
+          <Row title="轮次检测" hint={'默认 '+vad}><Select aria-label="轮次检测" allowClear placeholder={vad} value={d.vad_mode??undefined} options={[{value:'semantic_vad',label:'语义检测'},{value:'server_vad',label:'VAD'}]} onChange={v=>edit({vad_mode:v??null})}/></Row>
           {semantic&&<Row title="Smart Turn" hint="关闭后使用 VAD。"><Switch aria-label="Smart Turn" checked={semantic} onChange={v=>edit({vad_mode:v?'semantic_vad':'server_vad'})}/></Row>}
           {number('silence_ms','静音等待（毫秒）',32,8000)}
         </section>
       </div>
       <div className="appForm"><section className="panel"><h2>上下文与模态</h2>
         {number('history_turns','最大历史轮数',0,1000)}
-        <Row title="视频输入" hint="仍需客户端授权摄像头"><Switch aria-label="视频输入" checked={!!d.video_input} onChange={video_input=>edit({video_input})}/></Row>
-        <Row title="输出方式"><div className="tools">语音<Switch aria-label="语音输出" checked={d.output_audio!==false} onChange={output_audio=>edit({output_audio})}/>文本<Switch aria-label="文本输出" checked={d.output_text!==false} onChange={output_text=>edit({output_text})}/></div></Row>
-        {d.output_audio===false&&d.output_text===false&&<Alert type="error" message="至少启用一种输出方式"/>}
+        <Row title="视频输入" hint={'默认 '+state(service?.video_input)+' · 仍需客户端授权摄像头'}><Switch aria-label="视频输入" checked={!!effective.video_input} onChange={video_input=>edit({video_input})}/></Row>
+        <Row title="输出方式" hint={'默认 语音'+state(service?.output_audio)+' · 文本'+state(service?.output_text)}><div className="tools">语音<Switch aria-label="语音输出" checked={!!effective.output_audio} onChange={output_audio=>edit({output_audio})}/>文本<Switch aria-label="文本输出" checked={!!effective.output_text} onChange={output_text=>edit({output_text})}/></div></Row>
+        {effective.output_audio===false&&effective.output_text===false&&<Alert type="error" message="至少启用一种输出方式"/>}
       </section>
       <section className="panel"><h2>客户端权限</h2>
-        <Row title="允许客户端覆盖默认值"><Switch aria-label="允许客户端覆盖默认值" checked={d.allow_override!==false} onChange={allow_override=>edit({allow_override})}/></Row>
+        <Row title="允许客户端覆盖默认值" hint={'默认 '+state(service?.allow_override)}><Switch aria-label="允许客户端覆盖默认值" checked={effective.allow_override} onChange={allow_override=>edit({allow_override})}/></Row>
         <details><summary>参数优先级</summary><p>允许覆盖时，客户端会话参数优先于应用默认值，再使用推理服务默认值。服务端限制始终生效。</p></details>
       </section>
-      <Button type="link" onClick={()=>edit({instructions:null,history_turns:null,overlap_policy:null,vad_mode:null,silence_ms:null,output_audio:null,output_text:null,video_input:null,allow_override:true})}>恢复会话默认值</Button></div>
+      <Button type="link" onClick={()=>edit({instructions:null,history_turns:null,overlap_policy:null,vad_mode:null,silence_ms:null,output_audio:null,output_text:null,video_input:null,allow_override:undefined})}>恢复默认值</Button></div>
     </div>
   }
   function tools(){
@@ -207,6 +223,7 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
     </section><section className="panel"><h2>调用限制</h2>
       {number('max_tool_rounds','最大调用轮数',1,5)}
       {number('tool_result_timeout_s','结果等待（秒）',1,120)}
+      <Button type="link" onClick={()=>edit({max_tool_rounds:null,tool_result_timeout_s:null})}>恢复默认值</Button>
       <Notice>模型按需调用已授权工具。客户端 Function 仍由客户端注册与执行。</Notice>
     </section></div>
   }
@@ -214,7 +231,7 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
   const loading=!initial||tab==='model'&&!catalog.data||tab==='tools'&&!grants.data
   return <>
     {active&&(failure?<Alert type="error" message="配置读取失败" action={<Button onClick={()=>{void refresh();if(tab==='model')void catalog.refetch()}}>重试</Button>}/>:
-      loading?<Spin/>:tab==='defaults'?conversation():tab==='tools'?tools():<Pipeline app={app} session={session} draft={draft} change={change} spec={catalog.data!}/>)}
+      loading?<Spin/>:tab==='defaults'?conversation():tab==='tools'?tools():<Pipeline view={initial!} app={app} session={session} draft={draft} change={change} spec={catalog.data!}/>)}
     {invalidNumber&&<Alert type="error" message="请检查历史轮数、静音等待和调用限制的取值范围"/>}
     {error&&<Alert type="error" message={error}/>}
     {active&&stale&&!busy&&<Alert type="warning" message="配置版本已更新，请重新加载后编辑" action={<Button onClick={()=>{setPending(undefined);void refresh()}}>重新加载</Button>}/>}
