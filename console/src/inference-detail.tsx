@@ -19,7 +19,7 @@ type Service=Inventory['services'][number]
 type Tab='overview'|'performance'|'alerts'|'operations'
 const healthNames={healthy:'健康端点正常',unreachable:'健康探测失败',unknown:'健康状态未知',unconfigured:'未配置',unsupported:'网关待接入'}
 const maintenanceNames={accepting:'正常接入',draining:'会话排空中',gateway_drained:'网关已排空'}
-const profiles={'cascade-local':'cascade_judge_9b','cascade-api':'cascade_judge_api',aura:'aura','minicpm-o':'minicpm-o'}
+const profiles={'cascade-local':'cascade_judge_9b','cascade-api':'cascade_judge_9b',aura:'aura','minicpm-o':'minicpm-o'}
 const route=(service:string,tab:Tab='overview')=>'/services/'+service+(tab==='overview'?'':'/'+tab)
 const ms=(value:number|null|undefined)=>value==null?'—':value+' ms'
 const rate=(s:Service)=>s.measured_responses?(100*s.failed_responses/s.measured_responses).toFixed(1)+'%':'—'

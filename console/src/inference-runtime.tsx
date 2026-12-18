@@ -17,7 +17,7 @@ const statusNames={ok:'已采样',unreachable:'采集器不可达',unauthorized:
 const states={created:'已创建',running:'运行中',paused:'已暂停',restarting:'重启中',removing:'移除中',exited:'已退出',dead:'异常停止'}
 const health={healthy:'健康',unhealthy:'不健康',starting:'初始化中'}
 const stageNames:Record<string,string>={head:'Head',asr:'ASR',judge:'Response Judge',llm:'LLM','llm-api':'LLM API','asr-api':'API ASR Worker',talker:'Talker',code2wav:'Code2Wav'}
-const profiles:Record<string,string[]>={cascade_judge_9b:['asr','judge','llm','talker','code2wav'],cascade_judge_api:['asr','judge','llm-api','talker','code2wav'],aura:['asr','llm','talker','code2wav'],'minicpm-o':['端到端']}
+const profiles:Record<string,string[]>={cascade_judge_9b:['asr','judge','llm','talker','code2wav'],aura:['asr','llm','talker','code2wav'],'minicpm-o':['端到端']}
 const stateBadge=(r:Replica|undefined)=>r?<span className={'state '+(r.state==='running'?'active':r.state==='exited'||r.state==='dead'?'pending':'')}>{states[r.state]}</span>:<span className="state pending">未发现容器</span>
 const val=(n:number|null|undefined,unit:string)=>n==null?'—':n.toLocaleString('en-US',{maximumFractionDigits:1})+unit
 const gib=(n:number|null|undefined)=>n==null?'—':(n/1024).toFixed(2)+' GiB'
@@ -132,7 +132,7 @@ function StagePanel({monitor,profile,session,deployment,refresh}:{monitor?:Monit
       ]}/></div>
       <div className="inferenceStageNarrow">{rows.map(r=><article key={r.service}><div className="title"><b>{stageLabel(r.service,profile)}</b>{dockerLabel(r)}</div><div className="title"><small>可路由 {readyLabel(r.ready)} · 显存 {memoryLabel(r.memory)} · {healthSummary(r)}</small>{actions(r)}</div></article>)}</div>
     </>}
-    <small className="inferenceNote">Docker、引擎路由与显存为独立观测；{profile==='cascade_judge_api'?'LLM API 的路由状态仅代表本地适配器。':'架构参考不代表实际模型加载。'} <Popover content={<div className="inferenceHelp">可路由不保证推理成功或有剩余容量。未配置健康检查不代表故障；缺测不推断为零。API ASR Worker 为独立 CPU 服务，不计入 Native Stage。显存为稳定容器 PID 关联的计算进程采样。</div>}><Button size="small" type="text" icon={<Icon name="Info" size={16}/>} aria-label="运行状态口径"/></Popover></small>
+    <small className="inferenceNote">Docker、引擎路由与显存为独立观测；架构参考不代表实际模型加载。 <Popover content={<div className="inferenceHelp">可路由不保证推理成功或有剩余容量。未配置健康检查不代表故障；缺测不推断为零。API ASR Worker 为独立 CPU 服务，不计入 Native Stage。显存为稳定容器 PID 关联的计算进程采样。</div>}><Button size="small" type="text" icon={<Icon name="Info" size={16}/>} aria-label="运行状态口径"/></Popover></small>
     <Drawer open={detail!==null} title={detail?stageLabel(detail,profile)+' · Stage 详情':''} returnFocus={trigger} onClose={()=>setDetail(null)}>
       {!selected?<Notice>当前采样已不可用，不能推断该 Stage 状态。</Notice>:<div className="appForm">
         <dl><dt>阶段</dt><dd>{stageLabel(selected.service,profile)}</dd><dt>Docker</dt><dd>{dockerLabel(selected)}</dd><dt>Native 可路由</dt><dd>{readyLabel(selected.ready)}</dd><dt>健康状态</dt><dd>{healthSummary(selected)}</dd><dt>健康来源</dt><dd>{selected.ready?'Native readiness（阶段级）':selected.nativeExpected?'Native readiness 未就绪或缺测':'Docker 探针'}</dd><dt>进程显存</dt><dd>{memoryLabel(selected.memory)}</dd></dl>

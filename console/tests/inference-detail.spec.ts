@@ -2,14 +2,14 @@ import {expect,test,type Page} from '@playwright/test'
 
 const admin={id:1,name:'管理员',role:'admin',status:'active',email:null,version:1,last_login:null,auth_source:'oidc'}
 const service={id:'cascade-api',configured:true,gateway_supported:true,native_model:'Qwen/Qwen3-ASR-1.7B',health:'healthy',bound_apps:2,enabled_apps:1,active_sessions:0,avg_ttfa_ms:null,p95_ttfa_ms:null,ttfa_samples:0,failed_responses:0,measured_responses:0}
-const stageIds=['head','asr','judge','llm-api','talker','code2wav']
+const stageIds=['head','asr','judge','llm','talker','code2wav']
 const timestamp=()=>new Date().toISOString()
 const policy={service:service.id,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}
 function snapshot(partial=false){
   const sampled_at=timestamp(),now=Date.now()/1000
-  return {version:1,profile:'cascade_judge_api',sampled_at,docker_status:partial?'unavailable':'ok',gpu_status:'ok',
+  return {version:1,profile:'cascade_judge_9b',sampled_at,docker_status:partial?'unavailable':'ok',gpu_status:'ok',
     stages:partial?[]:stageIds.map((name,i)=>({service:name,replicas:[{id:String(i).repeat(12),state:'running',health:i===0||i===3?'healthy':null,restarts:0,started_at:sampled_at}]})),
-    native_readiness:partial?null:{version:1,sampled_at:now,warmup_pending:false,stages:stageIds.slice(1).map((name,i)=>({stage_id:i,mode:name==='llm-api'?'local':'coordinator',attached:1,routable:1}))},
+    native_readiness:partial?null:{version:1,sampled_at:now,warmup_pending:false,stages:stageIds.slice(1).map((_,i)=>({stage_id:i,mode:'coordinator',attached:1,routable:1}))},
     stage_memory:partial?null:{sampled_at:now,stages:[{service:'judge',gpu_index:0,known_memory_mib:9096,processes:1,unknown_processes:0}],unattributed:[{gpu_index:0,known_memory_mib:3848,processes:2,unknown_processes:0}]},
     gpus:[{index:0,name:'NVIDIA L20',memory_total_mib:46068,memory_used_mib:25103,utilization_percent:0,temperature_c:33,power_w:76.1}]}
 }
@@ -19,8 +19,8 @@ async function mock(page:Page,role='admin'){
   await page.route('**/api/me',r=>r.fulfill({json:{user:{...admin,role},csrf:'test',auto_approve:false}}))
   await page.route('**/api/admin/inference/services',r=>r.fulfill({json:{sampled_at:timestamp(),services:[service]}}))
   await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:timestamp(),monitors:[
-    {id:'gpu-node-a',profile:'cascade_judge_api',service:service.id,status:'ok',snapshot:snapshot()},
-    {id:'gpu-node-b',profile:'cascade_judge_api',service:service.id,status:'ok',snapshot:snapshot(true)}
+    {id:'gpu-node-a',profile:'cascade_judge_9b',service:service.id,status:'ok',snapshot:snapshot()},
+    {id:'gpu-node-b',profile:'cascade_judge_9b',service:service.id,status:'ok',snapshot:snapshot(true)}
   ]}}))
   await page.route('**/api/admin/inference/maintenance',r=>r.fulfill({json:[{service:service.id,paused:false,version:0,state:'accepting',active_sessions:0,updated_at:null}]}))
   await page.route('**/api/admin/inference/maintenance/instances/list',r=>r.fulfill({json:[]}))
