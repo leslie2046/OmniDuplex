@@ -11,7 +11,7 @@ test('离线主机仍可查看数据库历史，缺失区间与 N/A 不补零',a
   await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade-local','cascade-api','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
   await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{active:[],events:[]}}))
   await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:new Date().toISOString(),monitors:[
-    {id:'gpu-node-a',service:'cascade-api',profile:'cascade_judge_api',status:'unreachable',snapshot:null}]}}))
+    {id:'gpu-node-a',service:'cascade-api',profile:'cascade_judge_9b',status:'unreachable',snapshot:null}]}}))
   const requests:{hours:string|null;device:string|null}[]=[]
   await page.route('**/api/admin/inference/gpu-history?*',r=>{
     const params=new URL(r.request().url()).searchParams,hours=params.get('hours'),device=params.get('device_ref')

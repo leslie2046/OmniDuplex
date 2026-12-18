@@ -30,7 +30,7 @@ sh scripts/console.sh pull
 sh scripts/console.sh start --skip-build
 ```
 
-Other pipelines: `cascade_judge_api`, `e2e`, `aura`. Stop existing GPU workloads before switching. See the deployment guide for administrator setup, networking, tags and upgrades.
+Other pipelines: `cascade_shared`, `e2e`, `aura`. Stop existing GPU workloads before switching. See the deployment guide for administrator setup, networking, tags and upgrades.
 
 ## Documentation
 
