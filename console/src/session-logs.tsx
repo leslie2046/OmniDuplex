@@ -63,6 +63,7 @@ export default function SessionLogs({appId,userId}:{appId:string;userId:number})
           {title:'会话 ID',render:(_,row)=><code title={row.id}>{row.id.slice(0,12)}…{row.id.slice(-6)}</code>},
           {title:'接入方式',render:(_,row)=><div className="logSource">{source(row)}</div>},
           {title:'状态',render:(_,row)=>badge(row)},
+          {title:'最近一轮 TTFT / TTFA',render:(_,row)=><small>{row.ttft_ms??'—'} / {row.ttfa_ms??'—'} ms</small>},
           {title:'时长',render:(_,row)=>duration(row.duration_seconds)},
           {title:'开始时间',render:(_,row)=>formatTime(row.started_at)},
           {title:'操作',align:'right',render:(_,row)=>action(row)}
@@ -70,6 +71,7 @@ export default function SessionLogs({appId,userId}:{appId:string;userId:number})
         <div className="narrow">{rows.map(row=><article key={row.id}>
           <div className="title"><code>{row.id.slice(0,12)}…{row.id.slice(-6)}</code>{badge(row)}</div>
           <dl><dt>接入方式</dt><dd>{source(row)}</dd>
+            <dt>最近一轮 TTFT / TTFA</dt><dd>{row.ttft_ms??"—"} / {row.ttfa_ms??"—"} ms</dd>
             <dt>时长</dt><dd>{duration(row.duration_seconds)}</dd>
             <dt>开始时间</dt><dd>{formatTime(row.started_at)}</dd></dl>
           <div className="title"><small>配置版本 v{row.app_version}</small>{action(row)}</div>

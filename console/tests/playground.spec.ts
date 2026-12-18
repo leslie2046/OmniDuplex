@@ -1,3 +1,4 @@
+import {modelSchema} from './config-fixture'
 import { test, expect } from '@playwright/test'
 
 test.use({launchOptions:{args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']}})
@@ -284,15 +285,15 @@ test('云端工具中间轮保持等待状态并记录执行元数据',async({pa
 test('应用会话默认值保存并由 Playground 继承锁定字段',async({page})=>{
   let version=1
   let defaults:Record<string,unknown>={allow_override:true}
-  await page.route('**/api/me/apps/'+app.id+'/defaults',async route=>{
-    if(route.request().method()==='PATCH'){
-      const update=route.request().postDataJSON()
-      expect(update.version).toBe(version)
-      expect(update.defaults).toMatchObject({allow_override:false,instructions:'应用默认提示词',temperature:0,max_tokens:512})
-      defaults=update.defaults
-      version++
-    }
-    await route.fulfill({json:{version,model:app.model,defaults}})
+  await modelSchema(page)
+  await page.route('**/api/me/apps/'+app.id+'/defaults',r=>r.fulfill({json:{version,model:app.model,defaults}}))
+  await page.route('**/api/me/apps/'+app.id+'/configuration',async route=>{
+    const update=route.request().postDataJSON()
+    expect(update.version).toBe(version)
+    expect(update.defaults).toMatchObject({allow_override:false,instructions:'应用默认提示词',temperature:0,max_tokens:512,vad_mode:'server_vad'})
+    defaults=update.defaults
+    version++
+    await route.fulfill({json:{...app,version}})
   })
   await page.route('**/api/me/apps',route=>route.fulfill({json:[{...app,version}]}))
   await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:204}))
@@ -310,14 +311,26 @@ test('应用会话默认值保存并由 Playground 继承锁定字段',async({pa
     })
   })
   await page.goto('/apps/'+app.id+'/defaults')
-  await expect(page.getByRole('heading',{name:'会话默认值'})).toBeVisible()
   await page.getByLabel('系统提示词').fill('应用默认提示词')
-  await page.getByRole('spinbutton',{name:'Temperature',exact:true}).fill('0')
+  await page.getByRole('switch',{name:'允许客户端覆盖默认值'}).click()
+  await page.getByRole('combobox',{name:'轮次检测'}).press('ArrowDown')
+  await page.locator('.ant-select-dropdown:visible').getByText('语义检测',{exact:true}).click()
+  await page.getByRole('switch',{name:'Smart Turn'}).click()
+  await expect(page.getByText('VAD',{exact:true})).toBeVisible()
+  await page.getByRole('link',{name:'模型配置'}).click()
+  await page.getByRole('button',{name:'查看响应判定参数'}).click()
+  await expect(page.getByText(/Judge 由推理服务指定/)).toBeVisible()
+  await page.getByRole('button',{name:'关闭参数'}).click()
+  await page.getByRole('button',{name:'设置语言模型参数'}).click()
+  await page.getByRole('switch',{name:'自定义温度'}).click()
+  await page.getByRole('spinbutton',{name:'温度',exact:true}).fill('0')
+  await page.getByRole('switch',{name:'自定义最大输出 Token'}).click()
   await page.getByRole('spinbutton',{name:'最大输出 Token',exact:true}).fill('512')
-  await page.getByRole('checkbox',{name:'允许客户端覆盖这些默认值'}).uncheck()
-  await page.getByRole('button',{name:'保存默认值',exact:true}).click()
-  await expect(page.getByText('会话默认值已保存')).toBeVisible()
-  await page.getByRole('link',{name:'前往 Playground'}).click()
+  await page.getByRole('button',{name:/确\s*定/}).click()
+  await page.getByRole('button',{name:'保存配置',exact:true}).click()
+  await page.getByRole('button',{name:'确认保存'}).click()
+  await expect(page.getByText(/v2$/)).toBeVisible()
+  await page.getByText('在线调试').click()
   await expect(page.getByLabel('系统提示词')).toHaveValue('应用默认提示词')
   await expect(page.getByLabel('系统提示词')).toBeDisabled()
   await page.getByRole('button',{name:'文本对话',exact:true}).click()

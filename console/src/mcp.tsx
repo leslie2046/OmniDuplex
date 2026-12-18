@@ -10,7 +10,6 @@ import type { ApiBody, ApiResponse } from './api-contract'
 type Catalog=ApiResponse<'/api/admin/mcp'>
 type Server=Catalog['servers'][number]
 type Tool=Server['tools'][number]
-type Grants=ApiResponse<'/api/me/apps/{aid}/mcp'>
 type Inspection=ApiResponse<'/api/admin/mcp/{sid}/tools/{tid}/inspect','post'>
 const root='/api/admin/mcp'
 const toggle=(values:string[],id:string)=>values.includes(id)?values.filter(v=>v!==id):[...values,id]
@@ -223,30 +222,4 @@ export default function McpPanel({session}:{session:Session}){
       </div>}
     </Dialog>
   </>
-}
-
-export function AppMcpPanel({session,appId,model}:{session:Session;appId:string;model:string}){
-  const url='/api/me/apps/'+appId+'/mcp'
-  const list=useQuery({queryKey:['app-mcp',session.user.id,appId],queryFn:()=>request<Grants>(url)})
-  const [draft,setDraft]=useState<string[]>()
-  const [version,setVersion]=useState<number>()
-  const [busy,setBusy]=useState(false)
-  const [error,setError]=useState('')
-  const [saved,setSaved]=useState(false)
-  const picked=draft??list.data?.tools.filter(t=>t.selected).map(t=>t.id)??[]
-  async function save(){
-    if(!list.data||busy||!draft)return
-    setBusy(true);setError('');setSaved(false)
-    try{await request(url,session.csrf,{version:version??list.data.version,tool_ids:picked} satisfies ApiBody<'/api/me/apps/{aid}/mcp','patch'>,'PATCH')
-      await list.refetch();await queries.invalidateQueries({queryKey:['apps',session.user.id]});setDraft(undefined);setVersion(undefined);setSaved(true)
-    }catch(e){setError(e instanceof Error?e.message:'保存失败')}
-    finally{setBusy(false)}
-  }
-  return <div className="appSplit"><section className="panel"><h2>云端 MCP 工具</h2><p>同一应用的所有密钥共享授权。新应用默认未授权。</p>
-    {model==='minicpm-o'?<Notice>当前端到端模式未开放工具。</Notice>:list.isPending?<Spin/>:list.error?<Alert type="error" message="读取授权失败" action={<Button onClick={()=>list.refetch()}>重试</Button>}/>:!list.data?.tools.length?<Empty description="暂无可选云端工具"/>:<>
-      {list.data.tools.map(t=><label className="mcpCheck" key={t.id}><input type="checkbox" checked={picked.includes(t.id)} disabled={busy||(!t.available&&!picked.includes(t.id))} onChange={()=>{if(!draft)setVersion(list.data?.version);setDraft(toggle(picked,t.id));setSaved(false)}}/><span>{t.name}<small>{t.server}{!t.available?' · 暂不可用':''}</small></span></label>)}
-      <div className="tools"><Button disabled={!draft||busy} onClick={()=>{setDraft(undefined);setVersion(undefined);setError('');void list.refetch()}}>重置</Button><Button type="primary" loading={busy} disabled={!draft||picked.length>32} onClick={()=>void save()}>保存授权（{picked.length}/32）</Button></div></>}
-    {error&&<Alert type="error" message={error}/>}
-    {saved&&<Alert type="success" message="授权配置已保存"/>}
-    <Notice>{list.data?.executor_enabled?'新连接将按当前授权加载工具，运行时重新复核权限。':'当前推理模式或部署尚未启用网关执行器，仅保存授权配置。'}</Notice></section><section className="panel"><h2>客户端 Function</h2><p>客户端可按会话注册 Function，由客户端执行并回传结果。无需在全局 MCP 中创建。</p><Notice>启用网关执行器时，云端和客户端 Function 名称不能重复。</Notice></section></div>
 }

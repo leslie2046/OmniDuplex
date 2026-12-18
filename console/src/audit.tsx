@@ -11,7 +11,7 @@ type Row=Page['items'][number]
 const names:Record<string,string>={...actionNames,bootstrap:'初始化管理员',register:'首次登录','local_admin.bootstrap':'初始化超级管理员','local_admin.rotate':'重置超级管理员凭据','local_admin.login':'超级管理员登录',
   'admin.access':'访问管理接口','settings.update':'更新系统设置',
   'app.create':'创建应用','app.update':'修改应用','app.delete':'删除应用','app.defaults.update':'更新会话默认值','app.mcp.update':'更新工具授权',
-  'key.create':'创建密钥','key.rotate':'轮换密钥','key.revoke':'吊销密钥',
+  'key.create':'创建密钥','key.rotate':'轮换密钥','key.revoke':'吊销密钥','key.delete':'删除密钥',
   'mcp.create':'注册 MCP 服务','mcp.update':'更新 MCP 服务','mcp.delete':'删除 MCP 服务','mcp.discover':'发现 MCP 工具','mcp.allowlist':'更新工具白名单',
   'provider.create':'注册供应商','provider.update':'更新供应商','provider.delete':'删除供应商',
   'provider.model.create':'添加模型','provider.model.update':'更新模型','provider.model.delete':'删除模型','provider.model.import':'导入模型'}

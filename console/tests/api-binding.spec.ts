@@ -1,6 +1,9 @@
+import {modelSchema} from './config-fixture'
 import { expect,test } from '@playwright/test'
 
 test('API 级联创建应用绑定模型并显示接入示例',async({page})=>{
+  await modelSchema(page)
+  await page.route('**/api/me/apps/app_demo/defaults',r=>r.fulfill({json:{version:1,model:'cascade-api',defaults:{allow_override:true}}}))
   const apps:Record<string,unknown>[]=[]
   await page.route('**/api/me',route=>route.fulfill({json:{csrf:'test',user:{id:1,name:'成员',role:'user',status:'active'}}}))
   await page.route('**/api/me/apps/available-api-models',route=>route.fulfill({json:[
@@ -44,5 +47,5 @@ test('API 级联创建应用绑定模型并显示接入示例',async({page})=>{
   await expect(page).toHaveURL(/\/apps\/app_demo\/model$/)
   await expect(page.getByText('Internal / qwen-demo',{exact:true}).first()).toBeVisible()
   await expect(page.getByText('Internal / asr-demo',{exact:true}).first()).toBeVisible()
-  await expect(page.getByRole('button',{name:'保存模型配置'})).toBeDisabled()
+  await expect(page.getByRole('button',{name:'保存配置'})).toHaveCount(0)
 })

@@ -109,7 +109,8 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[],app?:RealtimeApp,csrf
       })
     },text)
     active.current=call
-    void call.start(app.id,app.model,csrf,promptLocked?'':instructions,!defaults||Boolean(defaults.overlap_policy))
+    void call.start(app.id,app.model,csrf,promptLocked?'':instructions,!defaults||Boolean(defaults.overlap_policy),
+      Boolean(defaults?.vad_mode||defaults?.silence_ms),defaults?.output_audio!=null||defaults?.output_text!=null)
   }
 
   return <><div className="title"><h1>Playground</h1><Button icon={<Icon name="SlidersHorizontal" size={16}/>} aria-expanded={config} aria-controls={config?'labControls':undefined} onClick={()=>setConfig(!config)}>{config?'收起配置':'展开配置'}</Button></div><div className={config?'studio expanded':'studio'}>
@@ -156,7 +157,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[],app?:RealtimeApp,csrf
     </div>
     {config&&<div className="labConfig" id="labControls"><section className="panel appForm">
       <h2>会话参数</h2>
-      <dl><dt>Temperature</dt><dd>{defaults?.temperature??'服务默认'}</dd><dt>最大输出</dt><dd>{defaults?.max_tokens??'服务默认'}</dd><dt>音色</dt><dd>{defaults?.tts_speaker??'服务默认'}</dd><dt>打断策略</dt><dd>{defaults?.overlap_policy==='listen_only'?'只听不打断':defaults?.overlap_policy==='barge_in_on_speech'?'允许打断':'服务默认'}</dd></dl>
+      <dl><dt>Temperature</dt><dd>{defaults?.temperature??'服务默认'}</dd><dt>最大输出</dt><dd>{defaults?.max_tokens??'服务默认'}</dd><dt>音色</dt><dd>{defaults?.tts_speaker??'服务默认'}</dd><dt>打断策略</dt><dd>{defaults?.overlap_policy==='listen_only'?'播放期间聆听':defaults?.overlap_policy==='barge_in_on_speech'?'允许打断':'服务默认'}</dd></dl>
       <label>系统提示词<Input.TextArea rows={5} maxLength={8000} disabled={busy||promptLocked} value={promptLocked?defaults?.instructions||'':instructions}
         onChange={e=>setInstructions(e.target.value)} placeholder={defaults?.instructions||'留空继承应用或服务默认提示词'}/></label>
       <small>{promptLocked?'应用提示词已锁定。':'留空继承应用默认值；临时提示词不更改应用配置。'}</small>{preferences.error&&<Notice>暂时无法读取配置预览，实际参数以网关为准。</Notice>}

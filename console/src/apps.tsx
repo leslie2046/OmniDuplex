@@ -5,8 +5,7 @@ import { formatTime, queries, request, type Session } from './client'
 import { followLink, getPath, navigate } from './router'
 import type { Schema, ApiBody, ApiResponse } from './api-contract'
 import SessionLogs from './session-logs'
-import { AppMcpPanel } from './mcp'
-import SessionDefaultsPanel from './session-defaults'
+import ConfigurationPanel from './session-defaults'
 import { appModes, canConnectApp } from './app-modes'
 import quickstart from './quickstart.py?raw'
 import './apps.css'
@@ -22,11 +21,6 @@ function useApiAsrModels(session:Session,enabled:boolean){
 }
 const apiOptions=(rows:ApiModel[]|undefined)=>(rows||[]).map(m=>({value:m.id,label:m.provider_name+' / '+m.model_id}))
 const asrOptions=(rows:ApiModel[]|undefined)=>[{value:'',label:'本地 ASR · 服务端配置'},...apiOptions(rows)]
-const bindingLabel=(id:string|null|undefined,rows:ApiModel[]|undefined,empty:string)=>{
-  if(!id)return empty
-  const m=rows?.find(m=>m.id===id)
-  return m?m.provider_name+' / '+m.model_id:'绑定不可用或尚未读取'
-}
 function AsrChoice({value,onChange,models}:{value:string;onChange:(value:string)=>void;models:ReturnType<typeof useApiAsrModels>}){
   const options=asrOptions(models.data)
   if(value&&!options.some(o=>o.value===value))options.push({value,label:'当前绑定不可用（请选择可用模型）'})
@@ -43,7 +37,7 @@ function refreshProviderReferences(){
 }
 type Key = Schema['KeyListItem']
 type Issued = Schema['Issued']
-type Operation = 'create'|'edit'|'toggle'|'delete'|'issue'|'rotate'|'revoke'
+type Operation = 'create'|'edit'|'toggle'|'delete'|'issue'|'rotate'|'revoke'|'removeKey'
 const states = {active:'有效',revoked:'已吊销',expired:'已到期'}
 const root = '/api/me/apps'
 const address = (id:string)=>'/apps/'+id
@@ -52,59 +46,7 @@ const appTabs = [
 ] as const
 const tabAddress = (id:string,tab:string)=>address(id)+(tab?'/'+tab:'')
 const titles = {create:'创建应用',edit:'编辑应用',toggle:'停用应用',delete:'删除应用',
-  issue:'创建 API 密钥',rotate:'轮换密钥',revoke:'吊销密钥'}
-
-function ModelConfiguration({app,session}:{app:App;session:Session}){
-  const [model,setModel]=useState(app.model)
-  const [bound,setBound]=useState(app.provider_model_id||'')
-  const [asr,setAsr]=useState(app.asr_model_id||'')
-  const api=model==='cascade-api'
-  const models=useApiModels(session,api||app.model==='cascade-api')
-  const asrs=useApiAsrModels(session,api||app.model==='cascade-api')
-  const selected=models.data?.find(m=>m.id===bound)
-  const validAsr=!asr||(!asrs.isError&&!!asrs.data?.some(m=>m.id===asr))
-  const dirty=model!==app.model||(api&&(bound!==(app.provider_model_id||'')||asr!==(app.asr_model_id||'')))
-  const canSave=dirty&&(!api||!!selected&&!models.isError&&validAsr)
-  const [busy,setBusy]=useState(false)
-  const [error,setError]=useState('')
-  const [saved,setSaved]=useState(false)
-  async function save(){
-    if(busy||!canSave)return
-    setBusy(true);setError('');setSaved(false)
-    try{
-      await request<App>(root+'/'+app.id,session.csrf,{name:app.name,description:app.description||'',model,enabled:app.enabled,version:app.version,
-        provider_model_id:api?bound:null,asr_model_id:api?(asr||null):null} satisfies ApiBody<'/api/me/apps/{app_id}','patch'>,'PATCH')
-      setSaved(true)
-      refreshProviderReferences()
-      await queries.invalidateQueries({queryKey:['apps',session.user.id]})
-    }catch(e){setError(e instanceof Error?e.message:'操作失败，请重试。')}
-    finally{setBusy(false)}
-  }
-  const llmName=bindingLabel(bound,models.data,'尚未绑定')
-  const asrName=bindingLabel(asr,asrs.data,'本地 ASR')
-  const llmOptions=apiOptions(models.data)
-  if(bound&&!selected)llmOptions.push({value:bound,label:'当前绑定不可用（请选择可用模型）'})
-  const stages=api?[[asr?'API ASR':'Local ASR',asrName],['Response Judge','服务端配置'],['API LLM',llmName],['Talker','服务端配置'],['Code2Wav','服务端配置']]:
-    [['ASR','服务端配置'],['Judge','服务端配置'],['LLM','服务端配置'],['Talker','服务端配置'],['Code2Wav','服务端配置']]
-  return <><div className="appSplit"><section className="panel"><h2>推理模式与模型</h2><form className="appForm" onSubmit={e=>{e.preventDefault();void save()}}>
-    <label>推理模式<Select aria-label="推理模式" value={model} onChange={setModel} options={Object.entries(appModes).map(([value,label])=>({value,label}))}/></label>
-    {api?<><label>外部语言模型（LLM）<Select aria-label="外部语言模型" value={bound||undefined} loading={models.isFetching} options={llmOptions} onChange={setBound} placeholder="选择已启用且配置路由的模型"/></label>
-      {models.error?<Alert type="error" message="模型目录读取失败" action={<Button onClick={()=>models.refetch()}>重试</Button>}/>:!models.isPending&&!models.data?.length?<Notice>暂无可用模型，请管理员配置供应商、模型和对应 API 级联实例。</Notice>:null}
-      <AsrChoice value={asr} onChange={setAsr} models={asrs}/>
-      <Notice>API LLM 使用绑定模型的服务端配置。此处不重复展示本地 LLM 模型或本地专属采样参数。</Notice>
-    </>:<Notice>使用推理服务固定模型，无需配置外部 LLM 或 ASR。</Notice>}
-    <Notice>保存修改会断开当前应用的连接。切换模式前请确认客户端支持目标服务的会话参数。</Notice>
-    {error&&<Alert type="error" message={error}/>}
-    {saved&&<Alert type="success" message="模型配置已保存"/>}
-    <div className="appFormActions"><Button disabled={busy} onClick={()=>{setModel(app.model);setBound(app.provider_model_id||'');setAsr(app.asr_model_id||'');setError('')}}>重置</Button>
-      <Button type="primary" htmlType="submit" icon={<Icon name="Check" size={16}/>} loading={busy} disabled={!canSave}>保存模型配置</Button></div>
-  </form></section><section className="panel"><h2>当前生效配置</h2><dl><dt>推理模式</dt><dd>{appModes[app.model]}</dd><dt>服务标识</dt><dd>{app.model}</dd>
-    <dt>LLM</dt><dd>{app.model==='cascade-api'?bindingLabel(app.provider_model_id,models.data,'尚未绑定'):'服务端配置'}</dd>
-    <dt>ASR</dt><dd>{app.model==='cascade-api'?bindingLabel(app.asr_model_id,asrs.data,'本地 ASR · 服务端配置'):'服务端配置'}</dd>
-    <dt>应用版本</dt><dd>v{app.version}</dd></dl><Notice>客户端只传应用 API Key；上游地址和凭据不可见。</Notice></section></div>
-    {(api||model==='cascade-local')&&<section className="panel"><h2>流水线预览</h2><div className="appPipeline">{stages.map(([name,label],i)=><div className={api&&(i===0||i===2)?'selected':''} key={name}><b>{name}</b><small>{label}</small></div>)}</div>
-      <small>本图仅表示本次待保存的模型选择，不代表 Stage 健康。</small></section>}</>
-}
+  issue:'创建 API 密钥',rotate:'轮换密钥',revoke:'吊销密钥',removeKey:'删除密钥'}
 
 function ReferencedApplication({id,session}:{id:string;session:Session}){
   const detail=useQuery({queryKey:['referenced-app',session.user.id,id],queryFn:()=>request<Schema['ReferencedAppDetail']>('/api/admin/providers/referenced-apps/'+id)})
@@ -124,7 +66,7 @@ function Copy({value,label}:{value:string;label:string}){
 }
 
 function KeyList({rows,app,busy,open,tools}:{rows:Key[],app:App,busy:boolean,tools?:string[],
-  open:(op:'rotate'|'revoke',app:App,key:Key)=>void}){
+  open:(op:'rotate'|'revoke'|'removeKey',app:App,key:Key)=>void}){
   const [query,setQuery]=useState('')
   const [status,setStatus]=useState('')
   const [page,setPage]=useState(1)
@@ -142,10 +84,11 @@ function KeyList({rows,app,busy,open,tools}:{rows:Key[],app:App,busy:boolean,too
   const reset=()=>{setQuery('');setStatus('');setPage(1)}
   const badge=(k:Key)=><span className={'state '+(k.status==='active'?'active':k.status==='expired'?'pending':'')}>{states[k.status]}</span>
   const name=(k:Key)=><Button type="link" className="keyName" onClick={e=>{trigger.current=e.currentTarget;setSelected(k.id)}}>{k.name}</Button>
-  const actions=(k:Key)=>k.status==='active'?<div className="tools keyActions">
+  const actions=(k:Key)=><div className="tools keyActions">{k.status==='active'&&<>
     <Button type="link" disabled={!app.enabled||busy} onClick={()=>open('rotate',app,k)}>轮换</Button>
     <Button type="link" danger disabled={busy} onClick={()=>open('revoke',app,k)}>吊销</Button>
-  </div>:<span aria-label="无可用操作">—</span>
+    </>}<Button type="link" danger disabled={busy} onClick={()=>open('removeKey',app,k)}>删除</Button>
+  </div>
   return <>
     <div className="filters directory-filters">
       <Input allowClear prefix={<Icon name="Search"/>} placeholder="搜索名称或前缀"
@@ -225,7 +168,7 @@ export default function Apps({session,route}:{session:Session;route:string}){
   function open(op:Operation,a?:App,k?:Key){
     setOperation(op);setTarget(a);setKey(k);setError('')
     setName(k?.name ?? (a && op!=='issue' ? a.name : ''))
-    setDescription(a?.description||'');setModel(a?.model||'cascade-local')
+    setDescription(a?.description||'');setBound(a?.provider_model_id||'');setAsr(a?.asr_model_id||'');setModel(a?.model||'cascade-local')
     const date=k?.expires_at?new Date(k.expires_at):null
     setExpiry(date?new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16):'')
   }
@@ -249,11 +192,13 @@ export default function Apps({session,route}:{session:Session;route:string}){
         if(getPath()==='/apps/create')navigate(address(app.id))
       }else if(target){
         if(operation==='edit'||operation==='toggle'){
-          await request<App>(url,csrf,{...spec,version:target.version,
+          await request<App>(url,csrf,{...spec,...(operation==='edit'&&target.model!==model?{provider_model_id:model==='cascade-api'?bound:null,asr_model_id:model==='cascade-api'?(asr||null):null}:{}),version:target.version,
             enabled:operation==='toggle'?!target.enabled:target.enabled},'PATCH')
         }else if(operation==='delete'){
           await request(url+'?version='+target.version,csrf,undefined,'DELETE')
           navigate('/apps')
+        }else if(operation==='removeKey'&&key){
+          await request(url+'/keys/'+key.id,csrf,undefined,'DELETE')
         }else if(operation==='revoke'){
           await request(url+'/keys/'+key?.id+'/revoke',csrf)
         }else{
@@ -277,7 +222,22 @@ export default function Apps({session,route}:{session:Session;route:string}){
   const endpoint=new URL(location.origin)
   endpoint.protocol=location.protocol==='https:'?'wss:':'ws:'
   const canConnect=current!==undefined&&canConnectApp(current)
-  const example=quickstart.replace('ws://localhost:8145',endpoint.origin)
+  const [nodeExample,setNodeExample]=useState(false)
+  const [checked,setChecked]=useState('')
+  const wsUrl=endpoint.origin+'/v1/realtime?model='+current?.model
+  const example=nodeExample?`import WebSocket from 'ws'
+const ws = new WebSocket('${wsUrl}', {
+  headers: {Authorization: 'Bearer ' + process.env.OMNIDUPLEX_API_KEY}
+})
+ws.on('open', () => ws.send(JSON.stringify({
+  type: 'session.update',
+  session: {model: '${current?.model}', modalities: ['text'], turn_detection: null}
+})))
+ws.on('message', data => {
+  const event = JSON.parse(data.toString())
+  console.log(event.type)
+  if (['session.updated', 'error'].includes(event.type)) ws.close()
+})`:quickstart.replace('ws://localhost:8145',endpoint.origin)
     .replaceAll('cascade-local',current?.model??'cascade-local')
   return <>
     {list.isPending?<Spin/>:list.error?<Alert type="error" message="读取应用失败" action={<Button onClick={()=>list.refetch()}>重试</Button>}/>:
@@ -312,14 +272,15 @@ export default function Apps({session,route}:{session:Session;route:string}){
       <section className="panel appHead">
         <div className="title"><div className="identity appHeadIdentity"><i><Icon name="Blocks" size={24}/></i><div>
           <div className="tools"><Select aria-label="切换应用" variant="borderless" value={current.id} options={(list.data||[]).map(a=>({value:a.id,label:a.name}))} onChange={(value:string)=>{navigate(tabAddress(value,tab))}}/>{state(current)}</div>
-          <small>{current.id}　·　{appModes[current.model]}</small></div></div>
+          <small>{current.id}　·　{appModes[current.model]}　·　v{current.version}</small></div></div>
           <div className="tools"><Button icon={<Icon name="Settings2"/>} onClick={()=>setManagedId(current.id)}>管理</Button>
           {canConnect&&current.enabled&&<Button type="primary" href={'/playground/'+current.id} icon={<Icon name="Mic"/>}>在线调试</Button>}</div>
         </div>
         <nav className="appNav" aria-label="应用详情">{appTabs.map(([value,label])=><a key={value} href={tabAddress(current.id,value)} onClick={followLink} aria-current={tab===value?'page':undefined}>{label}</a>)}</nav>
       </section>
       {!current.enabled&&<Alert type="warning" message="应用已停用，无法创建或轮换密钥。已有密钥仍可吊销。"/>}
-      {tab==='model'?<ModelConfiguration key={current.id+':'+current.version} app={current} session={session}/>:tab==='defaults'?<SessionDefaultsPanel key={current.id+':'+current.model} session={session} appId={current.id} model={current.model}/>:tab==='tools'?<AppMcpPanel key={current.id} session={session} appId={current.id} model={current.model}/>:showLogs?<SessionLogs key={id} appId={id} userId={session.user.id}/>:showKeys?<section className="panel">
+      <ConfigurationPanel key={current.id} session={session} app={current} tab={tab}/>
+      {['model','defaults','tools'].includes(tab)?null:showLogs?<SessionLogs key={id} appId={id} userId={session.user.id}/>:showKeys?<section className="panel">
         <div className="title"><h2>应用密钥</h2>
           <Button type="primary" icon={<Icon name="Plus"/>} disabled={!current.enabled||busy} onClick={()=>open('issue',current)}>创建密钥</Button></div>
         <Notice>仅能调用当前应用。原文只在创建时展示一次，列表只显示前缀。请保存在服务端，勿写入浏览器代码。</Notice>
@@ -329,14 +290,20 @@ export default function Apps({session,route}:{session:Session;route:string}){
       </section>:tab!==''?<section className="panel"><Empty description="找不到此页面"/><Button href={address(current.id)}>返回快速接入</Button></section>:<div className="appSplit">
         <section className="panel"><h2>快速接入</h2>
           {canConnect?<>
-            <p>在服务端运行 <code>python -m pip install websockets==16.0</code>，将本应用的密钥存入环境变量 <code>OMNIDUPLEX_API_KEY</code>。把示例保存为 <code>demo.py</code>，运行 <code>python demo.py</code> 查看一轮文本回复。</p>
+            <div className="tools"><Button type={!nodeExample?'primary':'default'} onClick={()=>setNodeExample(false)}>Python</Button><Button type={nodeExample?'primary':'default'} onClick={()=>setNodeExample(true)}>Node.js</Button></div>
+            {nodeExample?<p>在服务端执行 <code>npm install ws</code>，设置环境变量 OMNIDUPLEX_API_KEY，保存为 demo.mjs 后运行 node demo.mjs 验证连接。</p>:<p>在服务端运行 <code>python -m pip install websockets==16.0</code>，将本应用的密钥存入环境变量 <code>OMNIDUPLEX_API_KEY</code>。把示例保存为 <code>demo.py</code>，运行 <code>python demo.py</code> 查看一轮文本回复。</p>}
           </>:<p>{current.model==='cascade-api'?'请先在模型配置中绑定可用的外部语言模型。':'实时网关暂未开放此推理模式。'}</p>}
           <div className="tools">{canConnect&&<>
             <Copy value={example} label="复制示例"/></>}
           <Button href={address(id)+'/keys'} icon={<Icon name="KeyRound"/>}>管理密钥</Button></div>
-          {canConnect&&<pre className="snippet" tabIndex={0} aria-label="Python 接入示例">{example}</pre>}
+          {canConnect&&<pre className="snippet" tabIndex={0} aria-label={nodeExample?'Node.js 接入示例':'Python 接入示例'}>{example}</pre>}
         </section>
-        <section className="panel"><h2>应用信息</h2><dl><dt>App ID</dt><dd>{id}</dd>
+        <section className="panel"><h2>接入检查</h2>
+          {canConnect&&<><code className="snippet">{wsUrl}</code><Copy value={wsUrl} label="复制地址"/></>}
+          <Button onClick={async()=>{const result=await list.refetch();setChecked(result.isError?'无法读取配置':id)}}>检查接入配置</Button>
+          {checked===id&&<Notice>{!current.enabled?'请先启用应用':!canConnect?'请检查推理模式与模型绑定':!current.active_keys?'请先创建有效密钥':'应用、模型绑定和密钥检查通过。可通过在线调试验证推理连接。'}</Notice>}
+          {checked==='无法读取配置'&&<Alert type="error" message={checked}/>}
+          <h2>应用信息</h2><dl><dt>App ID</dt><dd>{id}</dd>
           <dt>推理模式</dt><dd>{appModes[current.model]}</dd><dt>调用标识</dt><dd>{current.model}</dd>{current.model==='cascade-api'&&<><dt>LLM 绑定</dt><dd>{current.provider_model_id||'未绑定'}</dd><dt>ASR 绑定</dt><dd>{current.asr_model_id||'本地 ASR'}</dd></>}
           <dt>云端工具</dt><dd>{current.mcp_tool_count??'—'} 个 <a href={address(current.id)+'/tools'} onClick={followLink}>管理授权</a></dd><dt>有效密钥</dt><dd>{current.active_keys} 把</dd><dt>用途</dt><dd>{current.description||'未填写'}</dd></dl></section>
       </div>}
@@ -344,17 +311,21 @@ export default function Apps({session,route}:{session:Session;route:string}){
     <Dialog open={!!managed} title={managed?'管理应用 · '+managed.name:'管理应用'} footer={null} onCancel={()=>setManagedId(undefined)}>
       {managed&&<div className="appForm"><Button icon={<Icon name="ArrowUpRight"/>} href={address(managed.id)} onClick={()=>setManagedId(undefined)}>应用详情</Button><Button onClick={()=>{setManagedId(undefined);open('edit',managed)}}>编辑应用</Button><Button icon={<Icon name="Power"/>} onClick={()=>{setManagedId(undefined);open('toggle',managed)}}>{managed.enabled?'停用应用':'启用应用'}</Button><Button danger onClick={()=>{setManagedId(undefined);open('delete',managed)}}>删除应用</Button></div>}
     </Dialog>
-    <Dialog open={!!operation} title={title} danger={operation==='delete'||operation==='revoke'||operation==='rotate'||operation==='toggle'&&target?.enabled}
-      okText={title} confirmLoading={busy} okButtonProps={{disabled:(editing||issuing)&&!name.trim()}}
+    <Dialog open={!!operation} title={title} danger={operation==='removeKey'||operation==='delete'||operation==='revoke'||operation==='rotate'||operation==='toggle'&&target?.enabled}
+      okText={title} confirmLoading={busy} okButtonProps={{disabled:(editing||issuing)&&!name.trim()||editing&&model!==target?.model&&!validBinding}}
       onOk={submit} onCancel={()=>{if(!busy)setOperation(undefined)}}>
       <div className="appForm">
         {(editing||issuing)&&<label>{editing?'应用名称':'密钥用途'}<Input autoFocus value={name} maxLength={64} onChange={e=>setName(e.target.value)}/></label>}
         {editing&&<><label>应用用途<Input value={description} maxLength={256} onChange={e=>setDescription(e.target.value)}/></label>
-          <small>保存修改将断开当前应用的连接。推理模式请在模型配置中修改。</small></>}
+          <label>推理模式<Select value={model} onChange={setModel} options={Object.entries(appModes).map(([value,label])=>({value,label}))}/></label>
+          {model==='cascade-api'&&target?.model!==model&&<><Select placeholder="选择外部语言模型" value={bound||undefined} options={apiOptions(models.data)} onChange={setBound}/><AsrChoice value={asr} onChange={setAsr} models={asrs}/></>}
+          <small>保存修改将断开当前应用的连接。切换模式前请先保存配置草稿。</small></>}
         {issuing&&<label>到期时间（本地时间，留空长期有效）<Input type="datetime-local" value={expiry} onChange={e=>setExpiry(e.target.value)}/></label>}
         {operation==='rotate'&&<p>创建成功后立即吊销旧密钥 {key?.prefix}…，使用旧密钥的连接将断开。请及时更新客户端。</p>}
         {operation==='delete'&&<p>永久删除「{target?.name}」及其全部密钥？此操作无法撤销。</p>}
         {operation==='toggle'&&<p>{target?.enabled?'停用后断开当前连接，暂停密钥使用，保留配置。':'启用后将恢复尚未到期且未吊销的密钥。'}</p>}
+        {operation==='removeKey'&&<><p>永久删除「{key?.name}」的密钥 {key?.prefix}…？</p>
+          {key?.status==='active'&&<p>删除后密钥立即失效，依赖此密钥的客户端需要更换凭据。</p>}<Notice>立即生效，无法撤销。历史会话与审计记录将保留。</Notice></>}
         {operation==='revoke'&&<p>立即吊销「{key?.name}」的密钥 {key?.prefix}…？使用此密钥的连接将断开。此操作无法撤销。</p>}
         {error&&<Alert type="error" message={error}/>}
       </div>

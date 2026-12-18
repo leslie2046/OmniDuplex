@@ -112,7 +112,7 @@ export function Trend({title, points, series='sessions'}: {
   </figure>
 }
 
-export { Input, Select, Alert, Spin, Pagination, Empty, Tag, Popover, Switch } from 'antd'
+export { Input, Select, Alert, Spin, Pagination, Empty, Tag, Popover, Slider, Switch } from 'antd'
 
 export type NavigationGroup = {
   label: string
