@@ -172,12 +172,14 @@ def test_manual_recovery(setup):
         engine.dispose()
 
 
-def test_api_asr_worker_restart_requires_maintenance_and_current_healthy_inventory(setup, monkeypatch):
+@pytest.mark.parametrize("scope", ["service", "instance"])
+def test_api_asr_worker_restart_requires_maintenance_and_current_healthy_inventory(setup, monkeypatch, scope):
     from app.inference_runtime import PROFILES
     setup.shared_cascade = True
     setup.cascade_api_dynamic_upstream = setup.cascade_upstream = "ws://head:8090/v1/realtime"
     setup.inference_monitors={"api":InferenceMonitor(service="cascade-local",profile="cascade_judge_9b",
-        endpoint="https://monitor.internal/v1/monitor/snapshot",token="m"*48)}
+        endpoint="https://monitor.internal/v1/monitor/snapshot",token="m"*48,
+        gateway_upstream=setup.cascade_upstream if scope=="instance" else None)}
     setup.stage_controls={"api":StageControlConnection(endpoint="https://control.internal/v1/control",token="c"*48)}
     started=datetime.now(timezone.utc)-timedelta(minutes=1)
     raw=dict(version=1,profile="cascade_judge_9b",sampled_at=datetime.now(timezone.utc).isoformat(),
@@ -198,11 +200,34 @@ def test_api_asr_worker_restart_requires_maintenance_and_current_healthy_invento
     admin=signin(setup,"owner")
     body=dict(id="e"*32,monitor_id="api",service="asr-api",replica="b"*12,started_at=started.isoformat(),confirm=True)
     assert admin.post(operations.ROOT,json=body).json()["detail"]=="maintenance_required"
-    assert admin.patch("/api/admin/inference/maintenance/cascade-api",
-                       json={"paused":True,"version":0,"confirm":True}).is_success
-    assert admin.post(operations.ROOT,json=body).json()["detail"]=="maintenance_required"
-    assert admin.patch("/api/admin/inference/maintenance/cascade-local",
-                       json={"paused":True,"version":0,"confirm":True}).is_success
+    if scope=="service":
+        assert admin.patch("/api/admin/inference/maintenance/cascade-api",
+                           json={"paused":True,"version":0,"confirm":True}).is_success
+        assert admin.post(operations.ROOT,json=body).json()["detail"]=="maintenance_required"
+        assert admin.patch("/api/admin/inference/maintenance/cascade-local",
+                           json={"paused":True,"version":0,"confirm":True}).is_success
+    else:
+        assert admin.patch("/api/admin/inference/maintenance/instances/api",
+                           json={"paused":True,"version":0,"confirm":True}).is_success
+    # A legacy/unattributed lease from either entry point blocks a shared restart.
+    uid=admin.get("/api/me").json()["user"]["id"]
+    engine=create_engine(setup.database_url.get_secret_value())
+    try:
+        for model in ("cascade-local", "cascade-api"):
+            with Session(engine) as db, db.begin():
+                db.add(RealtimeSession(id="ses_"+model,user_id=uid,app_id="test",
+                    app_version=1,source="browser",model=model,
+                    lease_until=datetime.now(timezone.utc)+timedelta(minutes=5)))
+            if scope=="instance":
+                row=admin.get("/api/admin/inference/maintenance/instances/list").json()[0]
+                assert row["unknown_sessions"]==1 and row["state"]=="draining"
+            assert admin.post(operations.ROOT,json=body).json()["detail"]=="maintenance_draining"
+            with Session(engine) as db, db.begin():
+                lease=db.get(RealtimeSession,"ses_"+model)
+                lease.ended_at=datetime.now(timezone.utc)
+                lease.lease_until=None
+    finally:
+        engine.dispose()
     raw["api_asr_worker"][0]["health"]="unhealthy"
     assert admin.post(operations.ROOT,json=body).json()["detail"]=="stale_target"
     raw["api_asr_worker"][0]["health"]="healthy"

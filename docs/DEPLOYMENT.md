@@ -395,7 +395,7 @@ sh scripts/pipeline.sh cascade_shared api-status
 ### 验收与回退
 
 1. 记录 Head 与各 Worker 的容器 ID、StartedAt 和 GPU 进程。确认每个共享 Stage 只有一个容器。verify 检查注册、预热和套接字，生成效果需用真实请求验证。
-2. 用不同应用密钥经 Gateway 依次跑本地、托管、本地，均先发送 session.update。分别用不同内容测试文本、语音、Judge 拒答、打断和下一轮。核对 API 用量仅出现在托管应用，助手音频及上下文无串线。保持原会话上限。该试验不提高并发容量。
+2. 保持原会话上限，通过 Gateway 先测试本地级联，再分别测试 API 级联的四种 ASR/LLM 绑定（本地/本地、本地/API、API/本地、API/API），最后再次测试本地级联。每种绑定使用新会话，先发送 session.update 并等待确认。分别验证文本、语音、Judge 拒答、打断和下一轮；API ASR 只在音频提交后执行，文本输入不触发 ASR。核对对应 Worker 用量及完成标记（本地路径不得增加对应 API Worker 计数），助手音频及上下文无串线。该试验不提高并发容量。
 3. 排空后逐个执行 `sh scripts/pipeline.sh cascade_shared restart asr`，将 asr 依次替换为 judge、talker、code2wav、llm、llm-api 和 asr-api。每次重新 verify 并复测两种应用。只允许目标容器改变。llm-api 故障时验证本地仍可响应，API 失败不得触发本地生成。
 4. Stage 2 共用本地注册槽位，本地 LLM 脱离期间两条路径都可能不可用。Head 仍持有 Master 和通信资源。禁止独立重启 Head。若 Head 代次改变、恢复超时或对话异常，保持排空，执行 `sh scripts/pipeline.sh cascade_shared stop`，恢复原配置、镜像和独立 Profile，关闭 OD_SHARED_CASCADE 并重建 Console，验证后恢复流量。
 
@@ -405,7 +405,7 @@ sh scripts/pipeline.sh cascade_shared api-status
 
 ### 单命令交叉语音验收
 
-在同机部署的项目根目录运行。使用默认 Console 容器名和 Compose 单副本，宿主机需要 Python 3、Docker 和 nvidia-smi。准备两个无工具的测试应用，分别使用本地级联与托管 API 级联，允许手动提交语音和音频输出。测试期间暂停其他请求。托管应用会向所选供应商提交识别后的问题，可能计费，请使用非敏感测试语料。
+在同机部署的项目根目录运行。使用默认 Console 容器名和 Compose 单副本，宿主机需要 Python 3、Docker 和 nvidia-smi。准备两个无工具的测试应用，分别使用本地级联与 API 级联（后者固定本地 ASR + API LLM），允许手动提交语音和音频输出。此 smoke 只验证本地 ASR 的两条 LLM 路径；其他绑定按上面的四组合验收执行。测试期间暂停其他请求。使用 API ASR 时音频也会发送至配置的 ASR 供应商；上述 smoke 的托管应用仅向所选 LLM 供应商提交识别后的问题，可能计费，请使用非敏感测试语料。
 
 ```sh
 sh scripts/pipeline.sh cascade_shared smoke

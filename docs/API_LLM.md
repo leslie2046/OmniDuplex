@@ -12,11 +12,10 @@ APP 通过现有模型列表选择本地 LLM（provider_model_id 为 local-llm�
 
 Build an image that includes `llm-api` and set `OMNI_IMAGE` to that image in
 `.env.pipeline`. Before switching profiles or upgrading the former in-Head API
-deployment, stop the profile currently running on the host.
+deployment, drain both application entry points and stop the profile currently running on the host using its original checkout/configuration. Do not use the new shared profile to stop a retired deployment.
 
 ```sh
 PUSH=0 sh scripts/pipeline.sh build
-sh scripts/pipeline.sh cascade_shared stop    # For an existing API deployment
 sh scripts/pipeline.sh cascade_shared start
 sh scripts/pipeline.sh cascade_shared ps
 sh scripts/pipeline.sh cascade_shared verify
