@@ -1,0 +1,54 @@
+# Adapted for OmniDuplex from Dify model metadata. See LICENSE-DIFY.
+model: MiniMax-M3
+label:
+  zh_Hans: MiniMax-M3
+  en_US: MiniMax-M3
+model_type: llm
+features:
+- text-generation
+- streaming
+- tool-call
+- reasoning
+- agent-thought
+- vision
+- video
+- stream-tool-call
+model_properties:
+  mode: chat
+  context_size: 1000000
+reference: models/minimax/models/llm/minimax-m3.yaml
+parameter_rules:
+- name: max_tokens
+  use_template: max_tokens
+  scope: session
+  label:
+    zh_Hans: 最大输出 Token
+    en_US: Maximum output tokens
+  type: int
+  required: false
+  default: 131072
+  min: 1
+  max: 524288
+  step: 1
+  help:
+    zh_Hans: 限制单次生成的输出长度，仍受剩余上下文限制。
+    en_US: Bound output length within the remaining context.
+- name: thinking
+  scope: upstream
+  type: string
+  label:
+    en_US: Thinking Mode
+    zh_Hans: 思考模式
+  required: false
+  default: disabled
+  options:
+  - disabled
+  - adaptive
+- name: exclude_reasoning_tokens
+  scope: upstream
+  type: boolean
+  label:
+    en_US: Hide the thought process
+    zh_Hans: 隐藏思考过程
+  required: false
+  default: true

@@ -5,9 +5,11 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
-from sqlalchemy import case, func, or_, select, update
+from sqlalchemy import delete, case, func, or_, select, update
 from sqlalchemy.orm import Session
 
+from .model_schema import ModelCatalog, ModelProfile, catalog, model_profile, validate_parameters
+from .models import ModelProvider, ProviderModel, RealtimeResponse
 from .access import digest, now, lock_access
 from .api_binding import available, local_llm, resolve
 from .asr_binding import available_asr, resolve_asr
@@ -28,6 +30,8 @@ class SessionLog(BaseModel):
     end_reason: str | None
     status: LogStatus
     duration_seconds: int
+    ttft_ms: int | None = None
+    ttfa_ms: int | None = None
 
 
 class SessionPage(BaseModel):
@@ -45,15 +49,23 @@ class AppInput(BaseModel):
 
 
 class ApiModelChoice(BaseModel):
+    profile: ModelProfile | None = None
     id: str
     model_id: str
     alias: str
     provider_name: str
+    preset_id: str | None = None
 
 
 class AppEdit(AppInput):
     enabled: bool
     version: int = Field(ge=1)
+
+
+class Configuration(DefaultsEdit):
+    provider_model_id: str | None = Field(default=None, min_length=1, max_length=36)
+    asr_model_id: str | None = Field(default=None, min_length=1, max_length=36)
+    tool_ids: list[str] | None = Field(default=None, max_length=32)
 
 
 class AppView(AppEdit):
@@ -129,7 +141,7 @@ def event(db, item, action, before=None, key=None):
     # Audit only opaque identifiers and safe state, never the secret or user-entered text.
     ref = item.id + ("/" + key.id if key else "")
     state = {
-        "app.delete": "deleted", "key.create": "issued", "key.rotate": "issued", "key.revoke": "revoked"
+        "app.delete": "deleted", "key.create": "issued", "key.rotate": "issued", "key.revoke": "revoked", "key.delete": "deleted"
     }.get(action, item.model + (" enabled" if item.enabled else " disabled"))
     if action in {"app.create", "app.update"} and item.provider_model_id:
         state += " binding=" + item.provider_model_id
@@ -179,17 +191,30 @@ def router(database, current, cfg):
         db.commit()
         return app_view(item, count, tools)
 
+    @api.get("/model-schema")
+    def model_schema(user: User = Depends(active)) -> ModelCatalog:
+        return catalog()
+
+    def choices_view(db, choices, kind="llm"):
+        choices = list(choices)
+        flags = dict(db.execute(select(ProviderModel.id, ProviderModel.enable_thinking)
+                                .where(ProviderModel.id.in_([b.id for b in choices]))).all())
+        presets = dict(db.execute(select(ModelProvider.id, ModelProvider.preset_id)
+                                  .where(ModelProvider.issuer == cfg.oidc_issuer)).all())
+        return [ApiModelChoice(id=b.id, model_id=b.model_id, alias=b.alias,
+                               provider_name=b.provider_name, preset_id=presets.get(b.provider_id),
+                               profile=model_profile(presets.get(b.provider_id), b.model_id, kind, flags.get(b.id)))
+                for b in choices]
+
     @api.get("/available-api-models")
     def api_models(user: User = Depends(active), db: Session = Depends(database)) -> list[ApiModelChoice]:
         choices = [local_llm(cfg)] if cfg.cascade_api_dynamic_upstream else []
         choices.extend(available(db, cfg))
-        return [{"id": b.id, "model_id": b.model_id, "alias": b.alias,
-                 "provider_name": b.provider_name} for b in choices]
+        return choices_view(db, choices)
 
     @api.get("/available-api-asr-models")
     def api_asr_models(user: User = Depends(active), db: Session = Depends(database)) -> list[ApiModelChoice]:
-        return [{"id": b.id, "model_id": b.model_id, "alias": b.alias,
-                 "provider_name": b.provider_name} for b in available_asr(db, cfg)]
+        return choices_view(db, available_asr(db, cfg), "asr")
 
     def validate_binding(db, item):
         if item.provider_model_id:
@@ -254,6 +279,41 @@ def router(database, current, cfg):
         db.delete(item)
         db.commit()
 
+    def check_defaults(db, item, defaults):
+        if not defaults.supported_for(item.model):
+            raise HTTPException(422, "unsupported_session_defaults")
+        binding = resolve(db, cfg, item) if item.model == "cascade-api" and item.provider_model_id else None
+        provider = db.get(ModelProvider, binding.provider_id) if binding and binding.provider_id else None
+        model = db.get(ProviderModel, binding.id) if provider else None
+        validate_parameters(defaults, item.model, provider.preset_id if provider else None,
+                            binding.model_id if binding else None, thinking=model.enable_thinking if model else False)
+
+    @api.patch("/{app_id}/configuration")
+    def configure(value: Configuration, item: Application = Depends(owned_write),
+                  actor: User = Depends(active), db: Session = Depends(database)) -> AppView:
+        if item.version != value.version:
+            raise HTTPException(409, "app_stale")
+        for field in ("provider_model_id", "asr_model_id"):
+            if field in value.model_fields_set:
+                setattr(item, field, getattr(value, field))
+        with db.no_autoflush:
+            validate_binding(db, item)
+            check_defaults(db, item, value.defaults)
+        if value.tool_ids is not None:
+            selected = set(value.tool_ids)
+            existing = set(db.scalars(select(AppMcpGrant.tool_id).where(AppMcpGrant.app_id == item.id)))
+            available_ids = set(db.scalars(select(McpTool.id).join(McpServer, McpServer.id == McpTool.server_id)
+                .where(McpServer.issuer == actor.issuer, McpTool.enabled, McpServer.enabled,
+                       McpServer.connection_ciphertext.is_not(None)).with_for_update(of=McpServer)))
+            if not selected <= available_ids | existing:
+                raise HTTPException(422, "mcp_invalid_tools")
+            db.execute(delete(AppMcpGrant).where(AppMcpGrant.app_id == item.id))
+            db.add_all([AppMcpGrant(app_id=item.id, tool_id=tid) for tid in selected])
+            event(db, item, "app.mcp.update")
+        item.session_defaults = value.defaults.model_dump(exclude_none=True)
+        item.version += 1
+        return save(db, item, "app.defaults.update")
+
     @api.get("/{app_id}/defaults")
     def defaults(item: Application = Depends(owned)) -> DefaultsView:
         return DefaultsView(version=item.version, model=item.model,
@@ -264,8 +324,7 @@ def router(database, current, cfg):
                       db: Session = Depends(database)) -> DefaultsView:
         if item.version != value.version:
             raise HTTPException(409, "app_stale")
-        if not value.defaults.supported_for(item.model):
-            raise HTTPException(422, "unsupported_session_defaults")
+        check_defaults(db, item, value.defaults)
         item.session_defaults = value.defaults.model_dump(exclude_none=True)
         item.version += 1
         event(db, item, "app.defaults.update")
@@ -293,10 +352,18 @@ def router(database, current, cfg):
                                     ApiKey.name.icontains(term, autoescape=True)))
         total = db.scalar(select(func.count()).select_from(query.subquery()))
         rows = db.execute(query.order_by(log.started_at.desc(), log.id.desc())
-                          .offset((page - 1) * 10).limit(10))
+                          .offset((page - 1) * 10).limit(10)).all()
+        response = RealtimeResponse
+        metrics = {sid: (ttft, ttfa) for sid, ttft, ttfa in db.execute(
+            select(response.session_id, response.ttft_ms, response.ttfa_ms)
+            .where(response.session_id.in_([row.id for row, _, _ in rows]))
+            .distinct(response.session_id)
+            .order_by(response.session_id, response.started_at.desc(), response.id.desc())
+        )}
         stamp = now()
         return SessionPage(total=total, items=[
-            SessionLog(id=row.id, app_version=row.app_version, source=row.source, key_name=name,
+            SessionLog(id=row.id, ttft_ms=metrics.get(row.id, (None, None))[0],
+                       ttfa_ms=metrics.get(row.id, (None, None))[1], app_version=row.app_version, source=row.source, key_name=name,
                        started_at=row.started_at, ended_at=row.ended_at, end_reason=row.end_reason,
                        status=label, duration_seconds=max(0, int(((row.ended_at or stamp)
                                                                  - row.started_at).total_seconds())))
@@ -349,5 +416,14 @@ def router(database, current, cfg):
             event(db, item, "key.revoke", key=key)
             db.commit()
         return key_view(key)
+
+    @api.delete("/{app_id}/keys/{key_id}", status_code=204)
+    def delete_key(key_id: str, item: Application = Depends(owned_write), db: Session = Depends(database)):
+        key = db.scalar(select(ApiKey).filter_by(id=key_id, app_id=item.id).with_for_update())
+        if not key:
+            raise HTTPException(404, "key_missing")
+        event(db, item, "key.delete", key=key)
+        db.delete(key)
+        db.commit()
 
     return api

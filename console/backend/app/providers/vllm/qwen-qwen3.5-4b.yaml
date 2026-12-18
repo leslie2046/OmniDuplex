@@ -1,0 +1,78 @@
+# Adapted for OmniDuplex from Dify model metadata. See LICENSE-DIFY.
+model: Qwen/Qwen3.5-4B
+label:
+  zh_Hans: Qwen/Qwen3.5-4B
+  en_US: Qwen/Qwen3.5-4B
+model_type: llm
+aliases:
+- Qwen3.5-4B
+features:
+- text-generation
+- streaming
+- tool-call
+- reasoning
+model_properties:
+  mode: chat
+  context_size: null
+reference: models/openai_api_compatible/models/llm/llm.py
+parameter_rules:
+- name: temperature
+  use_template: temperature
+  scope: session
+  label:
+    zh_Hans: 温度
+    en_US: Temperature
+  type: float
+  required: false
+  default: 0.7
+  min: 0
+  max: 2
+  step: 0.01
+  help:
+    zh_Hans: 值越低，回答越稳定。
+    en_US: Lower values make responses more predictable.
+- name: max_tokens
+  use_template: max_tokens
+  scope: session
+  label:
+    zh_Hans: 最大输出 Token
+    en_US: Maximum output tokens
+  type: int
+  required: false
+  default: 1024
+  min: 1
+  max: 32768
+  step: 1
+  help:
+    zh_Hans: 限制单次生成的输出长度，仍受剩余上下文限制。
+    en_US: Bound output length within the remaining context.
+- name: top_p
+  use_template: top_p
+  scope: session
+  label:
+    zh_Hans: Top P
+    en_US: Top P
+  type: float
+  required: false
+  default: null
+  min: 0.01
+  max: 1
+  step: 0.01
+  help:
+    zh_Hans: 只从累计概率达到阈值的候选词中采样。
+    en_US: Limit sampling to a cumulative probability mass.
+- name: presence_penalty
+  use_template: presence_penalty
+  scope: session
+  label:
+    zh_Hans: Presence Penalty
+    en_US: Presence penalty
+  type: float
+  required: false
+  default: null
+  min: -2
+  max: 2
+  step: 0.01
+  help:
+    zh_Hans: 正值会降低已出现词再次被选中的概率。
+    en_US: Positive values discourage reuse of earlier tokens.

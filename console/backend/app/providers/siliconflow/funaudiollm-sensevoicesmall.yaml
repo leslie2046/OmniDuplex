@@ -1,0 +1,14 @@
+# Adapted for OmniDuplex from Dify model metadata. See LICENSE-DIFY.
+model: FunAudioLLM/SenseVoiceSmall
+label:
+  zh_Hans: FunAudioLLM/SenseVoiceSmall
+  en_US: FunAudioLLM/SenseVoiceSmall
+model_type: speech2text
+features:
+- transcription
+model_properties:
+  file_upload_limit: 1
+  supported_file_extensions: mp3,wav
+  mode: transcription
+reference: models/siliconflow/models/speech2text/funaudio-sense-voice-small.yaml
+parameter_rules: []

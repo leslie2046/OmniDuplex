@@ -1,0 +1,10 @@
+model: TeleAI/TeleSpeechASR
+label:
+  zh_Hans: TeleAI/TeleSpeechASR
+  en_US: TeleAI/TeleSpeechASR
+model_type: speech2text
+features:
+- transcription
+model_properties:
+  mode: transcription
+parameter_rules: []

@@ -900,6 +900,23 @@ export interface paths {
         patch: operations["edit_api_me_apps__app_id__patch"];
         trace?: never;
     };
+    "/api/me/apps/{app_id}/configuration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Configure */
+        patch: operations["configure_api_me_apps__app_id__configuration_patch"];
+        trace?: never;
+    };
     "/api/me/apps/{app_id}/defaults": {
         parameters: {
             query?: never;
@@ -931,6 +948,23 @@ export interface paths {
         /** Create Key */
         post: operations["create_key_api_me_apps__app_id__keys_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/apps/{app_id}/keys/{key_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Key */
+        delete: operations["delete_key_api_me_apps__app_id__keys__key_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1013,6 +1047,23 @@ export interface paths {
         };
         /** Api Models */
         get: operations["api_models_api_me_apps_available_api_models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/apps/model-schema": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Model Schema */
+        get: operations["model_schema_api_me_apps_model_schema_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1300,6 +1351,9 @@ export interface components {
             id: string;
             /** Model Id */
             model_id: string;
+            /** Preset Id */
+            preset_id?: string | null;
+            profile?: components["schemas"]["ModelProfile"] | null;
             /** Provider Name */
             provider_name: string;
         };
@@ -1538,6 +1592,18 @@ export interface components {
             processes: number;
             /** Unknown Processes */
             unknown_processes: number;
+        };
+        /** Configuration */
+        Configuration: {
+            /** Asr Model Id */
+            asr_model_id?: string | null;
+            defaults: components["schemas"]["SessionDefaults"];
+            /** Provider Model Id */
+            provider_model_id?: string | null;
+            /** Tool Ids */
+            tool_ids?: string[] | null;
+            /** Version */
+            version: number;
         };
         /** ConnectionSlot */
         ConnectionSlot: {
@@ -2018,6 +2084,13 @@ export interface components {
              */
             status: "active" | "expired" | "revoked";
         };
+        /** Localized */
+        Localized: {
+            /** En Us */
+            en_US: string;
+            /** Zh Hans */
+            zh_Hans: string;
+        };
         /** LocalLoginStatus */
         LocalLoginStatus: {
             /** Enabled */
@@ -2188,6 +2261,29 @@ export interface components {
             /** Models */
             models: components["schemas"]["ImportItem"][];
         };
+        /** ModelCatalog */
+        ModelCatalog: {
+            /** Asr Providers */
+            asr_providers?: {
+                [key: string]: {
+                    [key: string]: components["schemas"]["ModelProfile"];
+                };
+            };
+            /** Profiles */
+            profiles: {
+                [key: string]: components["schemas"]["ModelProfile"];
+            };
+            /** Providers */
+            providers?: {
+                [key: string]: {
+                    [key: string]: components["schemas"]["ModelProfile"];
+                };
+            };
+            /** Rules */
+            rules: {
+                [key: string]: components["schemas"]["Rule"];
+            };
+        };
         /** ModelEdit */
         ModelEdit: {
             /**
@@ -2237,6 +2333,19 @@ export interface components {
             kind: "llm" | "asr";
             /** Model Id */
             model_id: string;
+        };
+        /** ModelProfile */
+        ModelProfile: {
+            /** Features */
+            features: string[];
+            label?: components["schemas"]["Localized"] | null;
+            model_properties?: components["schemas"]["Properties"] | null;
+            /** Overrides */
+            overrides?: {
+                [key: string]: components["schemas"]["Rule"];
+            };
+            /** Parameters */
+            parameters: string[];
         };
         /** ModelView */
         ModelView: {
@@ -2501,6 +2610,20 @@ export interface components {
             username?: string | null;
             /** Version */
             version: number;
+        };
+        /** Properties */
+        Properties: {
+            /** Context Size */
+            context_size?: number | null;
+            /** File Upload Limit */
+            file_upload_limit?: number | null;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "chat" | "transcription";
+            /** Supported File Extensions */
+            supported_file_extensions?: string | null;
         };
         /** ProviderAppReference */
         ProviderAppReference: {
@@ -3006,6 +3129,25 @@ export interface components {
              */
             updated_at: string;
         };
+        /** Rule */
+        Rule: {
+            /** Default */
+            default?: number | string | null;
+            /** Exclude */
+            exclude?: number[];
+            /** Help */
+            help?: string | null;
+            /** Label */
+            label: string;
+            /** Length */
+            length?: number | null;
+            /** Max */
+            max?: number | null;
+            /** Min */
+            min?: number | null;
+            /** Step */
+            step?: number | null;
+        };
         /** RuntimeInventory */
         RuntimeInventory: {
             /** Monitors */
@@ -3114,12 +3256,18 @@ export interface components {
             max_tool_rounds?: number | null;
             /** Min P */
             min_p?: number | null;
+            /** Output Audio */
+            output_audio?: boolean | null;
+            /** Output Text */
+            output_text?: boolean | null;
             /** Overlap Policy */
             overlap_policy?: ("barge_in_on_speech" | "listen_only") | null;
             /** Presence Penalty */
             presence_penalty?: number | null;
             /** Repetition Penalty */
             repetition_penalty?: number | null;
+            /** Silence Ms */
+            silence_ms?: number | null;
             /** Temperature */
             temperature?: number | null;
             /** Tool Result Timeout S */
@@ -3134,6 +3282,10 @@ export interface components {
             tts_language?: string | null;
             /** Tts Speaker */
             tts_speaker?: string | null;
+            /** Vad Mode */
+            vad_mode?: ("semantic_vad" | "server_vad") | null;
+            /** Video Input */
+            video_input?: boolean | null;
         };
         /** SessionLog */
         SessionLog: {
@@ -3164,6 +3316,10 @@ export interface components {
              * @enum {string}
              */
             status: "open" | "ended" | "failed";
+            /** Ttfa Ms */
+            ttfa_ms?: number | null;
+            /** Ttft Ms */
+            ttft_ms?: number | null;
         };
         /** SessionPage */
         SessionPage: {
@@ -5274,6 +5430,41 @@ export interface operations {
             };
         };
     };
+    configure_api_me_apps__app_id__configuration_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Configuration"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     defaults_api_me_apps__app_id__defaults_get: {
         parameters: {
             query?: never;
@@ -5394,6 +5585,36 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Issued"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_key_api_me_apps__app_id__keys__key_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                app_id: string;
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -5546,6 +5767,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiModelChoice"][];
+                };
+            };
+        };
+    };
+    model_schema_api_me_apps_model_schema_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelCatalog"];
                 };
             };
         };

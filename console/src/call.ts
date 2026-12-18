@@ -75,7 +75,7 @@ export class Call {
     }
   }
 
-  async start(appId:string,model:RealtimeModel,csrf:string,instructions:string,inheritOverlap=false) {
+  async start(appId:string,model:RealtimeModel,csrf:string,instructions:string,inheritOverlap=false, inheritTurn=false, inheritOutput=false) {
     let error='无法使用麦克风，请检查浏览器权限、音频设备和 HTTPS 连接。'
     try {
       if(!this.textOnly) await this.openMicrophone()
@@ -100,7 +100,8 @@ export class Call {
       const audioSettings=inheritOverlap?{...settings,overlap_policy:undefined,turn_detection:{...settings.turn_detection,interrupt_response:undefined}}:settings
       const session=this.textOnly?
         {model,modalities:['text'],turn_detection:null,extra_body,...prompt}:
-        {...audioSettings,model,extra_body,...prompt}
+        {...audioSettings,model,extra_body,...prompt,
+          ...(inheritTurn?{turn_detection:undefined}:{}),...(inheritOutput?{modalities:undefined}:{})}
       socket.onopen=()=>this.send({type:'session.update',session})
       socket.onclose=event=>this.stop(event.code===1013&&event.reason==='capacity_exhausted'?'平台并发已满，请稍后重新连接。':this.ready?'连接已断开，请重新连接。':error)
       socket.onmessage=({data})=>{

@@ -375,3 +375,25 @@ Stage 运维明确显示未进入维护、会话排空中及剩余路数、网�
 新增管理员独立菜单「推理管理 → 告警中心」：当前告警为未恢复状态；历史告警为已恢复生命周期，通过既有持久化 alert_key 关联触发及恢复事件，缺失触发时不估算时间或持续时长。返回最近 100 条事件及最多 500 当前状态；保留 30 天。通知记录单独查看投递状态、错误码、累计尝试次数、时间与详情，无完整逐次请求日志或密钥。系统设置 → 告警通知仅提供规则和 Webhook 渠道配置；MCP 调整到个人分组但仍仅管理员，后端角色与身份域隔离不变。
 
 无新增数据库迁移；升级 Console API 与 Web，推理模型无需重启。真实监控采集、线上运维及部署视觉验收待验证。
+
+## 应用详情与 Provider 参数定义（V6）
+
+应用详情保留快速接入、模型配置、会话配置、工具、API 密钥和日志。推理模式从管理 → 编辑应用修改。API 级联可以绑定已授权的 LLM、ASR；本地模型与 TTS 由服务指定，Judge 仅查看。模型配置通过右侧图标打开参数，关闭参数开关代表不下发该项，沿用服务默认值。切换 LLM 会清空该阶段的参数覆盖。ASR 暂无可调字段。工具只配置授权、调用轮数和结果等待时间。
+
+后端从 `console/backend/app/providers/models.yaml` 读取公共参数规则和各阶段的默认配置。每个预置模型在 `console/backend/app/providers/<preset_id>/` 下有独立的 YAML。千问、DeepSeek、MiniMax、硅基流动、vLLM 和 Xinference 均有语言模型定义，后三者还包含 ASR 模型。预置文件只描述模型能力与 Console 支持的参数，不会注册连接、授予访问权限或自动部署模型。
+
+例如，vLLM 的 `qwen-qwen3.5-9b.yaml` 使用上游 ID `Qwen/Qwen3.5-9B`，并声明短名 `Qwen3.5-9B`。匹配使用供应商 preset ID、阶段和不区分大小写的完整模型 ID 或显式别名。应用中的显示名称不参与匹配。未命中时依次使用供应商、阶段通用配置，自定义名称不会被模糊匹配。DeepSeek 开启思考时按网关支持范围收窄参数。
+
+模型文件参考 [Dify 官方模型插件](https://github.com/langgenius/dify-official-plugins/tree/8b9ca9462ca4654c2f807a1c1a99ee761d53d32b/models) 的结构及部分参数数据，按 OmniDuplex 的协议和网关限制改写。文件中的 `reference` 为该版本下的相对路径，只用于溯源。千问对应 tongyi，vLLM 参考 openai_api_compatible，Xinference 参考动态规则。无对应条目的模型使用项目定义。运行时不访问插件仓库。
+
+- `model`、`aliases` 和双语 `label` 分别用于上游 ID、别名和展示。语言模型使用 `model_type: llm`，语音识别使用 `speech2text`。能力标识 `features` 由后端转换为界面标签。
+- `model_properties` 记录模式、上下文长度或转写文件属性。自托管模型的上下文为 null 时由部署配置决定。文件属性只用于描述上游，实时音频仍遵守网关协议。
+- `parameter_rules` 中 `scope: session` 声明可配置参数。名称通过 `use_template` 映射到会话字段，例如千问的 max_completion_tokens 对应 max_tokens。范围取模型、网关和已知上下文上限的交集，推荐默认值超出范围时取最近边界。浮层关闭开关后仍由服务决定实际值。
+- `scope: upstream` 保留上游选项，例如思考强度和回复格式。此类元数据不进入会话参数列表或请求体。新增可下发字段还须扩展 SessionDefaults、网关映射和推理服务。
+- 以 `qwen/qwen-plus.yaml` 为例，温度默认 0.3，Top P 为 0.1–0.9。重复别名、错误类型、越界默认值和无交集的范围均会触发校验错误。修改后运行 `python -m pytest tests/test_provider_model_schema.py`（位于 console/backend），重建并重启 API。
+
+`GET /api/me/apps/model-schema` 返回配置元数据。可用模型接口的 `profile` 与保存应用时的校验共用同一套匹配规则。能力标签来自静态声明，实际可用性取决于上游服务和部署配置。
+
+同一应用内切换页签保留内存草稿，离开应用、刷新页面会丢弃未保存修改。PATCH /api/me/apps/{app_id}/configuration 使用 version 校验，单事务写入绑定、会话默认值及可选 tool_ids，版本只递增一次。旧版本返回 409。保存后现有连接会因版本变化失效，在线调试使用已保存配置。语义检测使用 semantic_vad（Smart Turn），VAD 使用 server_vad。视频帧由支持的客户端采集，控制台不会自动打开摄像头。仅文本会话保留 turn_detection=null。
+
+吊销保留密钥记录。DELETE /api/me/apps/{app_id}/keys/{key_id} 经所有权校验后立即删除密钥，并记录 key.delete 审计事件。此操作独立于应用草稿。历史会话仍可查询，删除后不再显示密钥名称。日志列表的 TTFT 和 TTFA 来自该会话最近一条响应，缺失时显示 —。

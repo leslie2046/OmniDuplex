@@ -1,7 +1,22 @@
-.defaultsGrid { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--od-space-4) }
-.defaultsAdvanced { border-top:1px solid var(--od-line);padding-block:var(--od-space-3) }
-.defaultsAdvanced summary { cursor:pointer;color:var(--od-text);font-weight:600 }
-.defaultsAdvanced[open]>*+* { margin-top:var(--od-space-4) }
-.appForm .defaultsCheck { display:flex;align-items:center;gap:var(--od-space-2);min-height:var(--od-control) }
-.defaultsCheck input { accent-color:var(--od-action);flex:none }
-@media(max-width:700px){.defaultsGrid {grid-template-columns:minmax(0,1fr)}.appForm .defaultsCheck {min-height:var(--od-hit)}}
+.cfgRow,.cfgSave {display:flex;align-items:center;justify-content:space-between;gap:var(--od-space-3);flex-wrap:wrap}
+.cfgRow {padding-block:var(--od-space-4);border-top:1px solid var(--od-line);overflow-wrap:anywhere}
+.cfgRow>div:first-child {min-width:0;flex:1}
+.cfgRow small {display:block;margin-top:var(--od-space-1)}
+.cfgRow>.ant-select,.appForm .cfgRow>.ant-select,.cfgRow>.ant-input {width:150px}
+.cfgSave {position:sticky;bottom:var(--od-space-2);z-index:5;box-shadow:var(--od-elevation)}
+.cfgPick,.cfgName,.cfgControl {display:flex;align-items:center;gap:var(--od-space-2);min-width:0}
+.cfgPick {width:72%;background:var(--od-bg);border-radius:var(--od-control-radius);padding:var(--od-space-1) var(--od-space-2);border:1px solid var(--od-line)}
+.cfgPick:focus-within {border-color:var(--od-action)}
+.cfgPick>.ant-select,.cfgPick>.cfgName,.cfgControl .ant-slider {flex:1;min-width:0}
+.cfgPick>.cfgName {padding-inline:var(--od-space-3)}
+.cfgName img {width:var(--od-space-6);height:var(--od-space-6);object-fit:contain}
+.cfgName span {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.cfgParams {width:min(460px,calc(100vw - 64px));max-height:68dvh;overflow:auto;overscroll-behavior:contain}
+.cfgParams .cfgRow {padding-block:var(--od-space-2)}
+.cfgControl {width:55%}
+.cfgControl input[type=number] {width:90px}
+@media(max-width:700px){
+  .cfgPick,.cfgControl,.cfgParams .cfgRow>div:first-child,.cfgPipeline .cfgRow>div:first-child {flex:0 0 100%}
+  .cfgPick .ant-tag {display:none}
+  .cfgSave .tools {margin-inline-start:auto}
+}

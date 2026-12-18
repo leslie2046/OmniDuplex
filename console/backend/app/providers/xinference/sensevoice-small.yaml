@@ -1,0 +1,10 @@
+model: sensevoice-small
+label:
+  zh_Hans: sensevoice-small
+  en_US: sensevoice-small
+model_type: speech2text
+features:
+- transcription
+model_properties:
+  mode: transcription
+parameter_rules: []

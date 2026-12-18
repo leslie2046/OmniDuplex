@@ -1,10 +1,14 @@
+import {modelSchema} from './config-fixture'
 import { expect,test } from '@playwright/test'
 
 test('API 级联创建应用绑定模型并显示接入示例',async({page})=>{
+  await modelSchema(page)
+  await page.route('**/api/me/apps/app_demo/defaults',r=>r.fulfill({json:{version:1,model:'cascade-api',defaults:{allow_override:true}}}))
   const apps:Record<string,unknown>[]=[]
   await page.route('**/api/me',route=>route.fulfill({json:{csrf:'test',user:{id:1,name:'成员',role:'user',status:'active'}}}))
   await page.route('**/api/me/apps/available-api-models',route=>route.fulfill({json:[
-    {id:'pm_first',model_id:'qwen-demo',alias:'Qwen Demo',provider_name:'Internal'}
+    {id:'pm_first',model_id:'qwen-demo',alias:'Qwen Demo',provider_name:'Internal',
+      profile:{features:['工具调用'],parameters:['temperature'],overrides:{temperature:{label:'温度',min:0.01,max:1,step:0.01,default:0.7}}}}
   ]}))
   await page.route('**/api/me/apps/available-api-asr-models',route=>route.fulfill({json:[
     {id:'pm_asr',model_id:'asr-demo',alias:'ASR Demo',provider_name:'Internal'}
@@ -44,5 +48,9 @@ test('API 级联创建应用绑定模型并显示接入示例',async({page})=>{
   await expect(page).toHaveURL(/\/apps\/app_demo\/model$/)
   await expect(page.getByText('Internal / qwen-demo',{exact:true}).first()).toBeVisible()
   await expect(page.getByText('Internal / asr-demo',{exact:true}).first()).toBeVisible()
-  await expect(page.getByRole('button',{name:'保存模型配置'})).toBeDisabled()
+  await expect(page.getByRole('button',{name:'保存配置'})).toHaveCount(0)
+  await page.getByRole("button",{name:"设置语言模型参数"}).click()
+  await expect(page.getByText("工具调用",{exact:true})).toBeVisible()
+  await expect(page.getByText("默认 0.7 · 0.01 – 1",{exact:true})).toBeVisible()
+  await expect(page.getByRole("switch",{name:"自定义最大输出 Token"})).toHaveCount(0)
 })

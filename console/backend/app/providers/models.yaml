@@ -1,0 +1,35 @@
+# Provider metadata describes the console gateway's supported session fields.
+# null means the upstream service selects its own default.
+rules:
+  temperature: {label: 温度, min: 0, max: 2, step: 0.01, default: 0.7}
+  max_tokens: {label: 最大输出 Token, min: 1, max: 32768, step: 1, default: 1024}
+  top_p: {label: Top P, min: 0.01, max: 1, step: 0.01}
+  top_k: {label: Top K, min: -1, max: 100000, step: 1, exclude: [0]}
+  min_p: {label: Min P, min: 0, max: 1, step: 0.01}
+  presence_penalty: {label: Presence Penalty, min: -2, max: 2, step: 0.01}
+  repetition_penalty: {label: Repetition Penalty, min: 0.01, max: 2, step: 0.01}
+  tts_speaker: {label: 音色, length: 128}
+  tts_language: {label: 合成语言, length: 128}
+  tts_instruct: {label: 语音合成提示词, length: 1000}
+profiles:
+  asr: {features: [语音转写], parameters: []}
+  judge: {features: [响应判定], parameters: []}
+  tts: {features: [语音合成, 音色, 风格提示], parameters: [tts_speaker, tts_language, tts_instruct]}
+  cascade-local:
+    features: [文本生成, 流式输出, 工具调用]
+    parameters: [temperature, max_tokens, top_p, top_k, min_p, presence_penalty, repetition_penalty]
+  aura:
+    features: [文本生成, 流式输出, 工具调用]
+    parameters: [temperature, max_tokens, top_p, top_k, min_p]
+  cascade-api:
+    features: [文本生成, 流式输出]
+    parameters: [temperature, max_tokens, top_p, presence_penalty]
+  siliconflow:
+    features: [文本生成, 流式输出]
+    parameters: [temperature, max_tokens, top_p]
+  minimax:
+    features: [文本生成, 流式输出]
+    parameters: [temperature, max_tokens, top_p]
+  deepseek-thinking:
+    features: [流式输出, 推理]
+    parameters: [max_tokens, top_p]

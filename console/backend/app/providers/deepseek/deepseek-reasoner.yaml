@@ -1,0 +1,28 @@
+model: deepseek-reasoner
+label:
+  zh_Hans: deepseek-reasoner
+  en_US: deepseek-reasoner
+model_type: llm
+features:
+- text-generation
+- streaming
+- reasoning
+model_properties:
+  mode: chat
+  context_size: null
+parameter_rules:
+- name: max_tokens
+  use_template: max_tokens
+  scope: session
+  label:
+    zh_Hans: 最大输出 Token
+    en_US: Maximum output tokens
+  type: int
+  required: false
+  default: 1024
+  min: 1
+  max: 32768
+  step: 1
+  help:
+    zh_Hans: 限制单次生成的输出长度，仍受剩余上下文限制。
+    en_US: Bound output length within the remaining context.

@@ -1,0 +1,11 @@
+model: whisper-large-v3-turbo
+label:
+  zh_Hans: whisper-large-v3-turbo
+  en_US: whisper-large-v3-turbo
+model_type: speech2text
+features:
+- transcription
+- multilingual
+model_properties:
+  mode: transcription
+parameter_rules: []

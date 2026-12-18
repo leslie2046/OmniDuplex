@@ -526,3 +526,52 @@ def test_global_mcp_inspection_and_inherited_counts(setup, monkeypatch):
     assert admin.post(url + "/discover").status_code == 503
     assert admin.post(root, json={**spec, "name": "Another", "label": "another"}).status_code == 503
     assert not list(Path(setup.provider_key_dir).glob("*.pem"))
+
+
+def test_configuration_and_key_removal(setup):
+    owner = signin(setup, "owner")
+    other = signin(setup, "other")
+    assert change(owner, profile(other), "approve").status_code == 200
+    root = "/api/me/apps"
+    schema = owner.get(root + "/model-schema").json()
+    assert "temperature" in schema["profiles"]["cascade-api"]["parameters"]
+    assert "top_k" not in schema["profiles"]["cascade-api"]["parameters"]
+    row = owner.post(root, json={"name": "V6", "model": "cascade-local"}).json()
+    url = root + "/" + row["id"]
+    patch = {"version": 1, "defaults": {"temperature": 0, "vad_mode": "server_vad",
+             "overlap_policy": "listen_only", "silence_ms": 600}, "tool_ids": []}
+    assert other.patch(url + "/configuration", json=patch).status_code == 404
+    assert owner.patch(url + "/configuration", json=dict(patch, tool_ids=["unknown"])).status_code == 422
+    assert owner.get(url + "/defaults").json()["version"] == 1
+    assert owner.patch(url + "/configuration", json=patch).json()["version"] == 2
+    assert owner.patch(url + "/configuration", json=patch).status_code == 409
+    assert owner.get(url + "/defaults").json()["defaults"]["temperature"] == 0
+    for revoked in (False, True):
+        issued = owner.post(url + "/keys", json={"name": "demo"}).json()
+        path = url + "/keys/" + issued["key"]["id"]
+        assert other.delete(path).status_code == 404
+        if revoked:
+            assert owner.post(path + "/revoke").status_code == 200
+        assert owner.delete(path).status_code == 204
+        assert owner.delete(path).status_code == 404
+        assert owner.get(url + "/keys").json() == []
+        assert owner.get(root).json()[0]["active_keys"] == 0
+        audit = owner.get("/api/admin/audit-events").text
+        assert "key.delete" in audit and issued["secret"] not in audit
+
+
+def test_v6_turn_settings():
+    from app.session_defaults import SessionPolicy
+    policy = SessionPolicy("cascade-local", {"vad_mode": "server_vad", "silence_ms": 650,
+        "overlap_policy": "listen_only", "allow_override": False, "output_audio": False,
+        "video_input": False})
+    event = {"type": "session.update", "session": {"turn_detection": {"type": "semantic_vad"}}}
+    policy.apply(event)
+    assert event["session"]["turn_detection"] == {"type": "server_vad", "create_response": True,
+                                                  "silence_duration_ms": 650, "interrupt_response": False}
+    assert event["session"]["modalities"] == ["text"]
+    with pytest.raises(ValueError, match="video_input_disabled"):
+        policy.apply({"type": "input_audio_buffer.append", "video_frames": ["frame"]})
+    text = {"type": "session.update", "session": {"turn_detection": None, "modalities": ["text"]}}
+    policy.apply(text)
+    assert text["session"]["turn_detection"] is None

@@ -27,6 +27,18 @@ class SessionDefaults(BaseModel):
     tts_language: str | None = Field(default=None, max_length=128)
     tts_instruct: str | None = Field(default=None, max_length=1000)
     overlap_policy: Literal["barge_in_on_speech", "listen_only"] | None = None
+    vad_mode: Literal["semantic_vad", "server_vad"] | None = None
+    silence_ms: int | None = Field(default=None, ge=32, le=8000, strict=True)
+    output_audio: bool | None = Field(default=None, strict=True)
+    output_text: bool | None = Field(default=None, strict=True)
+    video_input: bool | None = Field(default=None, strict=True)
+
+    @model_validator(mode="after")
+    def check_output(self):
+        if self.output_audio is False and self.output_text is False:
+            raise ValueError("empty_output")
+        return self
+
     history_turns: int | None = Field(default=None, ge=0, le=1000, strict=True)
     max_tool_rounds: int | None = Field(default=None, ge=1, le=5, strict=True)
     tool_result_timeout_s: float | None = Field(default=None, ge=1, le=120, strict=True)
@@ -83,6 +95,9 @@ class SessionPolicy:
         self.top, self.extra = native_fields(model)
 
     def apply(self, event):
+        if (event["type"] == "input_audio_buffer.append" and self.defaults.video_input is False
+                and not self.defaults.allow_override and event.get("video_frames")):
+            raise ValueError("video_input_disabled")
         if event["type"] != "session.update":
             if not self.initialized and self.has_defaults:
                 if event["type"] not in {"session.close", "session.heartbeat"}:
@@ -117,6 +132,32 @@ class SessionPolicy:
         apply_fields(extra, self.extra)
         if extra or "extra_body" in session:
             session["extra_body"] = extra
+
+        # Preserve explicit text sessions; never enable the camera implicitly.
+        if session.get("turn_detection", {}) is not None:
+            if (first or locked) and ("vad_mode" in values or "silence_ms" in values):
+                turn = session.get("turn_detection", {})
+                if not isinstance(turn, dict):
+                    raise ValueError("invalid_turn_detection")
+                mode = values.get("vad_mode", "semantic_vad")
+                if locked and turn.get("type") != mode:
+                    turn = {}
+                mode = turn.setdefault("type", mode)
+                turn.setdefault("create_response", True)
+                if "silence_ms" in values:
+                    field = "candidate_silence_ms" if mode == "semantic_vad" else "silence_duration_ms"
+                    if locked or field not in turn:
+                        turn[field] = values["silence_ms"]
+                    if mode == "semantic_vad":
+                        turn.setdefault("eagerness", "auto")
+                        if locked or "max_silence_ms" not in turn:
+                            turn["max_silence_ms"] = max(3000, values["silence_ms"])
+                session["turn_detection"] = turn
+            if (first or locked) and ("output_audio" in values or "output_text" in values):
+                if locked or "modalities" not in session:
+                    session["modalities"] = [m for m in ("text", "audio") if values.get("output_" + m, True)]
+            if locked and values.get("video_input") is False and isinstance(session.get("modalities"), list):
+                session["modalities"] = [m for m in session["modalities"] if m != "video"]
 
         # A locked/default overlap strategy must also control VAD interruption.
         # Text-only sessions explicitly set turn_detection=null; keep that intact.

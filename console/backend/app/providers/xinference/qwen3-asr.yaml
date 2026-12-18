@@ -1,0 +1,11 @@
+model: qwen3-asr
+label:
+  zh_Hans: qwen3-asr
+  en_US: qwen3-asr
+model_type: speech2text
+features:
+- transcription
+- multilingual
+model_properties:
+  mode: transcription
+parameter_rules: []
