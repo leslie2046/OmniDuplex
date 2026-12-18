@@ -250,3 +250,4 @@ def alerts_router(cfg,database,admin):
             active=[AlertStateView.model_validate(s) for s in states],
             events=[AlertEventView.model_validate(e) for e in events])
     return api
+

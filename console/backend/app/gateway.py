@@ -13,7 +13,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosedOK, WebSocketException
 
 from .access import digest, lock_access, now
-from .api_binding import Binding, is_local, resolve
+from .api_binding import MANAGED_REF, Binding, is_local, resolve
 from .api_route_proof import attach, ASR_ROUTE_FIELD, ASR_ACK_FIELD
 from .asr_binding import resolve_asr
 from .config import Settings
@@ -179,7 +179,9 @@ async def relay(socket, upstream, engine, cfg, grant):
             if grant.asr_binding:
                 attach(event, grant.asr_binding, key, field=ASR_ROUTE_FIELD)
     mcp = McpRelay(engine, cfg, grant, upstream, socket, trace.enqueue) if cfg.mcp_executor_enabled else None
-    shared = (cfg.shared_cascade or is_local(grant.binding)) and grant.model in ("cascade-local", "cascade-api")
+    # A managed API Head defaults to local until the signed update is applied.
+    managed = getattr(grant.binding, "connection_ref", "").startswith(MANAGED_REF)
+    shared = (cfg.shared_cascade or managed or is_local(grant.binding)) and grant.model in ("cascade-local", "cascade-api")
     guard = SharedSession() if shared else None
     llm_route = None
     if shared:
@@ -249,19 +251,14 @@ async def relay(socket, upstream, engine, cfg, grant):
                 if grant.asr_binding and route_ready.is_set():
                     trace.observe(event)
                 continue
-            if grant.asr_binding:
-                if event["type"] in ("session.created", "session.updated") and route_update_sent:
-                    session = event.get("session")
-                    if not isinstance(session, dict) or session.get(ASR_ACK_FIELD) != grant.asr_binding.worker_route:
-                        return "asr_route_unconfirmed", 1011
-                    if not shared:
-                        route_ready.set()
-            if shared and event["type"] in ("session.created", "session.updated") and route_update_sent:
+            if route_update_sent and event["type"] == "session.updated" and (shared or grant.asr_binding):
                 session = event.get("session")
-                if isinstance(session, dict) and session.get(LLM_ACK_FIELD) == llm_route:
-                    route_ready.set()
-                elif event["type"] == "session.updated":
+                if grant.asr_binding and (not isinstance(session, dict)
+                                          or session.get(ASR_ACK_FIELD) != grant.asr_binding.worker_route):
+                    return "asr_route_unconfirmed", 1011
+                if shared and (not isinstance(session, dict) or session.get(LLM_ACK_FIELD) != llm_route):
                     return "llm_route_unconfirmed", 1011
+                route_ready.set()
             if not mcp:
                 await socket.send_text(to_public(raw, grant.model, trace.observe))
                 for row in trace.drain():

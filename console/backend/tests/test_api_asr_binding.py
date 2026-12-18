@@ -11,6 +11,7 @@ from websockets.sync.server import serve
 from app.api_asr_resolver import PATH as ASR_PATH
 from app.api_llm_resolver import PATH as LLM_PATH
 from app.api_route_proof import ASR_ACK_FIELD, ASR_ROUTE_FIELD, ROUTE_FIELD
+from app.protocol import LLM_ACK_FIELD
 from app.config import Settings
 from app.main import create_app
 from tests.test_access import change, profile, setup, signin
@@ -57,6 +58,7 @@ def test_managed_asr_binding_ack_rotation_and_scope(setup, monkeypatch):
             if event["type"] == "session.update":
                 session = event["session"]
                 extra = session["extra_body"]
+                session[LLM_ACK_FIELD] = descriptor(extra[ROUTE_FIELD])["route"] if ROUTE_FIELD in extra else "local"
                 remote_bound = ASR_ROUTE_FIELD in extra
                 if ASR_ROUTE_FIELD in extra and ack_mode[0] != "missing":
                     session[ASR_ACK_FIELD] = (descriptor(extra[ASR_ROUTE_FIELD])["route"]

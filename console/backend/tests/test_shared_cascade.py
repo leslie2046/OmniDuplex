@@ -76,7 +76,8 @@ class SharedGatewayTests(unittest.TestCase):
         socket = NS(receive=receive, send_text=AsyncMock())
         trace = Mock(close=AsyncMock(), drain=Mock(return_value=[]))
         with patch.object(gateway, "TraceWriter", return_value=trace), patch.object(gateway, "SessionPolicy"):
-            reason, _ = await gateway.relay(socket, Upstream(), None, settings(), grant)
+            cfg = settings() if remote_asr is None else settings(shared_cascade=False, cascade_upstream=None)
+            reason, _ = await gateway.relay(socket, Upstream(), None, cfg, grant)
         self.assertEqual(ASR_ROUTE_FIELD in sent[0]["session"].get("extra_body", {}), bool(remote_asr))
         self.assertEqual(ROUTE_FIELD in sent[0]["session"].get("extra_body", {}), api)
         if ack == ("managed" if api else "local"):
