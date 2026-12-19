@@ -14,7 +14,7 @@ def settings(**overrides):
     values = dict(database_url="postgresql+psycopg://db", origin="https://example.org",
                   oidc_issuer="https://issuer.example.org", oidc_client_id="client",
                   oidc_client_secret="secret", shared_cascade=True, cascade_upstream=url,
-                  cascade_api_dynamic_upstream=url, cascade_api_route_secret="x"*32,
+                  cascade_managed_upstream=url, cascade_route_secret="x"*32,
                   api_llm_resolve_token="y"*32, mcp_executor_enabled=False)
     return Settings(_env_file=None, **{**values, **overrides})
 
@@ -25,7 +25,7 @@ class SharedGatewayTests(unittest.TestCase):
         self.assertTrue(settings(api_asr_enabled=True, api_asr_resolve_token="z"*32).api_asr_enabled)
         for override in (dict(shared_cascade=False), dict(cascade_upstream=None),
                          dict(api_asr_enabled=True, api_asr_resolve_token="y"*32),
-                         dict(cascade_api_dynamic_upstream="ws://other:8090/v1/realtime")):
+                         dict(cascade_managed_upstream="ws://other:8090/v1/realtime")):
             with self.assertRaises(ValueError):
                 settings(**override)
 
@@ -47,7 +47,7 @@ class SharedGatewayTests(unittest.TestCase):
         if not api and remote_asr is not None:
             binding = NS(id="local-llm", worker_route=None)
         asr = NS(worker_route="speech", connection_ref="asr:two", model_id="two") if remote_asr else None
-        grant = NS(model="cascade-api" if binding else "cascade-local", id="s", key_id="k",
+        grant = NS(model="cascade", id="s", key_id="k",
                    defaults={}, binding=binding, asr_binding=asr)
         sent = []
         first, second = asyncio.Event(), asyncio.Event()
@@ -170,7 +170,7 @@ class SharedOwnershipTests(unittest.TestCase):
         from app import gateway
 
         async def exercise(mcp):
-            grant = NS(model="cascade-local", id="s", key_id="k", defaults={}, binding=None, asr_binding=None)
+            grant = NS(model="cascade", id="s", key_id="k", defaults={}, binding=None, asr_binding=None)
             start, cancelled = asyncio.Event(), asyncio.Event()
             queue = asyncio.Queue()
             queue.put_nowait({"type": "session.update", "session": {}})

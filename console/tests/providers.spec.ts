@@ -117,12 +117,12 @@ for(const width of [1440,390]){
       return route.fulfill({json:m})
     })
     await page.route('**/api/admin/providers/pv_local/models/m_ready/apps?*',route=>route.fulfill({json:{total:2,items:[
-      {id:'app_other',name:'语音客服',model:'cascade-api',enabled:true},
-      {id:'app_own',name:'演示应用',model:'cascade-api',enabled:false}
+      {id:'app_other',name:'语音客服',model:'cascade',enabled:true},
+      {id:'app_own',name:'演示应用',model:'cascade',enabled:false}
     ]}}))
     await page.route('**/api/me/apps',route=>route.fulfill({json:[]}))
     await page.route('**/api/admin/providers/referenced-apps/app_other',route=>route.fulfill({json:{
-      id:'app_other',name:'语音客服',model:'cascade-api',enabled:true,version:3,llm_model:'vLLM / ready-model',asr_model:null
+      id:'app_other',name:'语音客服',model:'cascade',enabled:true,version:3,llm_model:'vLLM / ready-model',asr_model:null
     }}))
     await page.route('**/api/admin/providers/pv_deepseek/balance',route=>{
       balanceReads++

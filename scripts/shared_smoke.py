@@ -122,7 +122,7 @@ async def turn(data, barrier=None, cancel=False):
         return result
 
     from websockets.asyncio.client import connect
-    model = data["model"]
+    model = "cascade"
     phase, sent, received = "connect", [], []
     rows, audio, rate, transcript = {}, bytearray(), None, []
 
@@ -161,7 +161,7 @@ async def turn(data, barrier=None, cancel=False):
                     "description": "读取当前会话的校验码，必须调用一次。",
                     "parameters": {"type": "object", "properties": {}}}])
             elif data.get("p3"):
-                local = model == "cascade-local"
+                local = data["source"] == "local"
                 session["extra_body"]["tts_speaker"] = "Vivian" if local else "Ryan"
                 session["instructions"] = ("用中文介绍本地景点，分三点回答。" if local else
                                            "用中文介绍景点，分四点回答。")
@@ -264,22 +264,30 @@ async def single_slot(keys):
     from websockets.asyncio.client import connect
 
     def open_socket(name):
-        return connect("ws://127.0.0.1:8145/v1/realtime?model=cascade-" + name,
+        return connect("ws://127.0.0.1:8145/v1/realtime?model=cascade",
                        additional_headers={"Authorization": "Bearer " + keys[name]},
                        proxy=None, close_timeout=3, open_timeout=5)
 
     evidence = []
+    readmitted = []
+    # The second holder proves local released its slot; the final connection
+    # proves API released its slot too. An idle connection never generates.
     async with asyncio.timeout(65):
-        for holder, challenger in (("local", "api"), ("api", "local")):
+        for holder, challenger in (("local", "api"), ("api", "local"), ("local", None)):
             async with open_socket(holder) as ws:
                 await ws.send(json.dumps({"type": "session.update", "session": {
-                    "model": "cascade-" + holder, "modalities": ["text"], "turn_detection": None}}))
+                    "model": "cascade", "modalities": ["text"], "turn_detection": None}}))
                 while True:
                     event = json.loads(await ws.recv())
                     if event.get("type") == "error":
-                        return {"status": "holder_failed", "holder": holder, "error": event}
+                        return {"status": "holder_failed", "holder": holder, "error": event,
+                                "checks": evidence, "readmitted": readmitted}
                     if event.get("type") in ("session.created", "session.updated"):
                         break
+                if evidence:
+                    readmitted.append(holder)
+                if challenger is None:
+                    break
                 async with open_socket(challenger) as other:
                     rejected = json.loads(await other.recv())
                     if (rejected.get("type") != "error" or
@@ -292,7 +300,7 @@ async def single_slot(keys):
                     evidence.append({"held": holder, "rejected": challenger, "code": other.close_code})
             # Gateway closes the upstream before releasing the database lease.
             await asyncio.sleep(1.5)
-    return {"status": "passed", "checks": evidence}
+    return {"status": "passed", "checks": evidence, "readmitted": readmitted}
 
 
 async def dispatch(data):
@@ -327,8 +335,8 @@ def run(*args, stdin=None):
                 "error": {"stdout": result.stdout[-4000:], "stderr": result.stderr[-12000:]}}
 
 
-def request(model, key, pcm=b""):
-    payload = json.dumps(dict(model=model, key=key, pcm=base64.b64encode(pcm).decode()))
+def request(key, pcm=b""):
+    payload = json.dumps(dict(key=key, pcm=base64.b64encode(pcm).decode()))
     return run("docker", "exec", "-i", "omniduplex-console-api-1", "python",
                "-c", Path(__file__).read_text(), "--inside", stdin=payload)
 
@@ -390,7 +398,7 @@ def question(path, key):
                 raise RuntimeError("请使用单声道 16 kHz PCM16 WAV")
             return w.readframes(16000 * 31)
     print("用本地应用合成一次测试问题，生成过程不计入三轮测试。", flush=True)
-    sample = request("cascade-local", key)
+    sample = request(key)
     if sample.get("status") != "completed":
         raise SmokeFailure("本地应用合成测试问题失败", sample)
     raw, hz = base64.b64decode(sample["audio"]), sample["hz"]
@@ -480,7 +488,7 @@ def run_pairs(directory, report, hidden, pcm, before, *, p3=False):
         report["phase"] = phase
         write_report(directory, report)
         try:
-            pair = {name: dict(model="cascade-" + name, key=key, pcm=base64.b64encode(pcm).decode())
+            pair = {name: dict(source=name, key=key, pcm=base64.b64encode(pcm).decode())
                     for name, key in zip(("local", "api"), hidden)}
             if cancel == "tools":
                 for data in pair.values():
@@ -608,8 +616,7 @@ def main():
         print(name, "发送相同语音…", flush=True)
         report["phase"] = name
         write_report(directory, report)
-        result = request("cascade-api" if api else "cascade-local",
-                         remote if api else local, pcm)
+        result = request(remote if api else local, pcm)
         safe = redact({k: v for k, v in result.items() if k not in ("audio", "partial_audio")}, hidden)
         if result.get("status") != "completed":
             partial = save_partial_audio(directory, result, name + "_partial.wav")

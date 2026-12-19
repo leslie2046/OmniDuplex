@@ -24,24 +24,24 @@ def test_packaged_profiles():
     assert model_profile("vllm", "qwen3.5-9b") is model_profile("vllm", "Qwen/Qwen3.5-9B")
     assert "推理" in model_profile("vllm", "qwen3.5-9b").features
     assert "多语言" in model_profile("vllm", "Qwen3-ASR-1.7B", "asr").features
-    assert model_profile("vllm", "Qwen3-ASR-1.7B") is spec.profiles["cascade-api"]
+    assert model_profile("vllm", "Qwen3-ASR-1.7B") is spec.profiles["hosted_llm"]
     assert model_profile("qwen", "qwen-plus-latest") is spec.providers["qwen"]["qwen-plus"]
-    assert model_profile("qwen", "qwen-plus-custom") is spec.profiles["cascade-api"]
-    assert model_profile("xinference", "qwen-plus") is spec.profiles["cascade-api"]
+    assert model_profile("qwen", "qwen-plus-custom") is spec.profiles["hosted_llm"]
+    assert model_profile("xinference", "qwen-plus") is spec.profiles["hosted_llm"]
     assert model_profile("deepseek", "deepseek-reasoner").parameters == ["max_tokens"]
     assert "temperature" not in model_profile("deepseek", "deepseek-v4-pro", thinking=True).parameters
 
 
 def test_provider_bounds():
     for value in (0.01, 1):
-        validate_parameters(Defaults(temperature=value), "cascade-api", "minimax", "MiniMax-M2.5")
+        validate_parameters(Defaults(temperature=value), "cascade", "minimax", "MiniMax-M2.5")
     for value in (0, 1.01):
         with pytest.raises(HTTPException) as error:
-            validate_parameters(Defaults(temperature=value), "cascade-api", "minimax", "MiniMax-M2.5")
+            validate_parameters(Defaults(temperature=value), "cascade", "minimax", "MiniMax-M2.5")
         assert error.value.status_code == 422
     assert catalog().rules["temperature"].max == 2
     with pytest.raises(HTTPException):
-        validate_parameters(Defaults(presence_penalty=1), "cascade-api", "siliconflow", "Qwen/Qwen3-8B")
+        validate_parameters(Defaults(presence_penalty=1), "cascade", "siliconflow", "Qwen/Qwen3-8B")
 
 
 def test_dify_metadata_and_gateway_intersection():
@@ -57,18 +57,18 @@ def test_dify_metadata_and_gateway_intersection():
     assert model_profile("vllm", "Qwen3.5-9B").model_properties.context_size is None
     assert model_profile("siliconflow", "Qwen/Qwen3-ASR-1.7B", "asr").model_properties.file_upload_limit == 50
     with pytest.raises(HTTPException):
-        validate_parameters(Defaults(top_p=0.91), "cascade-api", "qwen", "qwen-plus")
+        validate_parameters(Defaults(top_p=0.91), "cascade", "qwen", "qwen-plus")
     with pytest.raises(HTTPException):
-        validate_parameters(Defaults(max_tokens=8193), "cascade-api", "qwen", "qwen-max")
+        validate_parameters(Defaults(max_tokens=8193), "cascade", "qwen", "qwen-max")
     with pytest.raises(HTTPException):
-        validate_parameters(Defaults(top_p=0.9), "cascade-api", "deepseek", "deepseek-v4-flash", thinking=True)
+        validate_parameters(Defaults(top_p=0.9), "cascade", "deepseek", "deepseek-v4-flash", thinking=True)
 
 
 def test_all_effective_defaults_are_valid():
     for provider, entries in catalog().providers.items():
         for model, profile in entries.items():
             values = {k: r.default for k, r in profile.overrides.items()}
-            validate_parameters(Defaults(**values), "cascade-api", provider, model)
+            validate_parameters(Defaults(**values), "cascade", provider, model)
 
 
 @pytest.mark.parametrize("bad", ["alias", "range", "duplicate", "type", "stage", "template", "default"])

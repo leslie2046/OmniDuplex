@@ -3,7 +3,7 @@ import {modelSchema} from './config-fixture'
 
 for(const width of [1440,390])test('应用详情草稿与密钥删除 · '+width,async({page})=>{
   await page.setViewportSize({width,height:width===390?844:920})
-  const app={id:'demo',name:'语音助手',enabled:true,model:'cascade-local',version:1,active_keys:1}
+  const app={id:'demo',name:'语音助手',enabled:true,model:'cascade',version:1,active_keys:1}
   let deleted=false
   const key={id:'key_demo',name:'集成测试',prefix:'od_demo',status:'active',created_at:'2026-01-01T00:00:00Z'}
   await modelSchema(page)
@@ -59,7 +59,7 @@ for(const width of [1440,390])test('应用详情草稿与密钥删除 · '+width
 })
 
 test('普通用户可读他人应用的日志，但不能管理密钥或在线调试',async({page})=>{
-  const app={id:'demo',owner_id:2,creator:'林舟',name:'现有应用',enabled:true,model:'cascade-local',version:1,active_keys:1}
+  const app={id:'demo',owner_id:2,creator:'林舟',name:'现有应用',enabled:true,model:'cascade',version:1,active_keys:1}
   await modelSchema(page)
   await page.route('**/api/me',r=>r.fulfill({json:{csrf:'test',user:{id:1,name:'成员',role:'user',status:'active'}}}))
   await page.route('**/api/me/apps',r=>r.fulfill({json:[app]}))

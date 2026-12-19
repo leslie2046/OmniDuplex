@@ -25,7 +25,7 @@ export default function Playground({session,appId}:{session:Session,appId?:strin
   return <>
     {list.isPending?<Spin/>:list.error?<Alert type="error" message="无法读取应用"
       action={<Button onClick={()=>list.refetch()}>重试</Button>}/>:
-      !apps.length?<><h1>Playground</h1><section className="panel appOnboarding"><div><h2>开始第一次通话</h2><p>请先创建或启用一个本地级联、已绑定模型的 API 级联或 AURA 2 应用。</p><Button type="primary" icon={<Icon name="Plus"/>} href="/apps">管理应用</Button></div><div className="appOnboardingWave" aria-hidden="true" dangerouslySetInnerHTML={{__html:wave}}/></section></>:
+      !apps.length?<><h1>Playground</h1><section className="panel appOnboarding"><div><h2>开始第一次通话</h2><p>请先创建或启用一个全级联或 AURA 2 应用。</p><Button type="primary" icon={<Icon name="Plus"/>} href="/apps">管理应用</Button></div><div className="appOnboardingWave" aria-hidden="true" dangerouslySetInnerHTML={{__html:wave}}/></section></>:
       <Studio key={current?current.id+':'+current.model:appId} apps={apps} app={current} csrf={session.csrf} userId={session.user.id}/>}
   </>
 }

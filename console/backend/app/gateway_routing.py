@@ -79,7 +79,7 @@ def choose(db,cfg,model,binding=None):
     eligible=[endpoint for endpoint in endpoints if not route_paused(db,cfg,endpoint)]
     if not eligible:
         return None,"service_maintenance"
-    if model not in cfg.gateway_route_pools:
+    if binding or model not in cfg.gateway_route_pools:
         return eligible[0],None
     stamp=database_now(db)
     eligible=[endpoint for endpoint in eligible if health_status(db,cfg,endpoint,stamp)=="healthy"]

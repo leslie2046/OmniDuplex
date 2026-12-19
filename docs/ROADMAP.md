@@ -19,7 +19,7 @@
 | --- | --- | --- |
 | P0 源码审计与基线 | **源码审计已完成**：[源码与风险审计](P0-AUDIT.md)。 | 基线采集待现场执行：记录精确镜像/上游版本、单路指标及原生故障行为。 |
 | P1 原生生命周期 | **同代 Worker 重启防护已完成开发**：[生命周期脚本](../scripts/_stages.sh)、[Node Agent](DEPLOYMENT.md#node-agent)。 | 实测同代重注册且不影响其他 Worker；独立开展入口分进程试验。不能证明 Master 重启保留权重时，仍采用排空、整代恢复。 |
-| P2 同一运行时双级联 | **共享 Head 与本地/托管 API 分流已完成开发**：[部署与回退](DEPLOYMENT.md#cascade_shared)。 | 在同一运行时采样证明共享 ASR、Judge、Talker、Code2Wav 只有一套。核对实际路由、取消隔离和单 Worker 恢复；失败回退已验证的独立 Profile。 |
+| P2 同一运行时全级联分流 | **共享 Head 与本地/托管 API 分流已完成开发**：[部署与回退](DEPLOYMENT.md#cascade_shared)。 | 在同一运行时采样证明共享 ASR、Judge、Talker、Code2Wav 只有一套。核对实际路由、取消隔离和单 Worker 恢复；失败回退已验证的独立 Profile。 |
 | P3 并发隔离 | **共享准入、取消/迟到帧隔离、工具归属和探针已完成开发**：[PR #108](https://github.com/leslie2046/OmniDuplex/pull/108)、[测试入口](../scripts/shared_smoke.py)。 | [P3 验收](VALIDATION.md#p3-并发隔离)：单槽竞争、双会话工具续推、双向取消、真实播放，实机通过前不开放共享流量。 |
 | P4 异构实例与资源调度 | **开发中**。现有网关已有[路由池与健康筛选](../console/backend/app/gateway_routing.py)。 | 解耦模型授权与物理实例地址；按能力和代次摘除、排空，对实例及共享池原子预留、续期和回收；实测本地 LLM 离线不影响可独立执行的 API 路径。 |
 | P5 协议职责迁移 | **待开发**。既有 Relay 能力作为对照，不视为已经迁移至 Head。 | 逐项迁移授权复核、模型映射、取消、工具、播放反馈、Trace 与用量；回放验证原有事件及指标等价。 |
@@ -38,7 +38,7 @@
 | 生成与播放 | **已完成开发（现有链路）**：增量 TTS、音色/提示词、按响应排序和首播/欠载缓冲、FC/ReAct。 | 原计划记录 FC/ReAct 已在实际部署确认；持续回归。其余按模型验证参数/音色、听感、跨轮上下文、打断停播及真实首包。 |
 | 双向流式 TTS 与模型级增量合成 | **待开发（现有增量 TTS 的增强项）**：统一云端及本地增量文本输入、流式音频输出能力。 | 验证供应商真实输入粒度、LLM/TTS 并行、首包与取消隔离；详见下方专项计划。 |
 | 说话期间流式 ASR | **已冻结**：独立实验已获得增量输出，正式 Cascade 集成不开放。 | 待上游可用的增量音频接口和短窗口准确率。最终化服从 Smart Turn，同轮只提交一次；不能把提交后的转写当作流式。见 [ASR 实验与限制](../REALTIME_ASR.md)。 |
-| 本地、托管 API、AURA 与端到端能力 | **已完成开发（已有 Profile 与适配）**：[部署](DEPLOYMENT.md)、[API LLM](API_LLM.md)、[AURA](NATIVE_AURA.md)、[端到端](END_TO_END.md)。 | 验证真实供应商请求、ASR 失败/取消、模型能力与各独立 Profile 的 GPU/多轮表现；AURA 和端到端暂各自部署，不承诺与双级联共享模型。 |
+| 本地、托管 API、AURA 与端到端能力 | **已完成开发（已有 Profile 与适配）**：[部署](DEPLOYMENT.md)、[API LLM](API_LLM.md)、[AURA](NATIVE_AURA.md)、[端到端](END_TO_END.md)。 | 验证真实供应商请求、ASR 失败/取消、模型能力与各独立 Profile 的 GPU/多轮表现；AURA 和端到端暂各自部署，不承诺与全级联共享模型。 |
 | Console 身份、应用与接入 | **已完成开发（现有 Console）**：OIDC/本地管理员、审批与审计、应用与 API Key、短期票据、语音/文本 Playground；[应用 V6 #112](https://github.com/leslie2046/OmniDuplex/pull/112)、[逐轮气泡与瀑布图 #115](https://github.com/leslie2046/OmniDuplex/pull/115)。 | 真实 OIDC、撤权时限、跨账号隔离、真实推理播放及届时新 Gateway 等价性。合入实现不保证现网已部署或视觉反馈已解决。 |
 | 托管供应商、MCP 与授权 | **已完成开发（现有 Console）**：凭据和 MCP 目录入库、应用授权、模型参数及按请求解析托管凭据；现有兼容配置不等于 2.0 新部署选项。 | 真实供应商与 MCP 验证多步调用、超时/取消、撤权及凭据隔离；P5 验证 Head 接管后语义不变，[配置边界](CONSOLE.md)。 |
 | Stage/会话观测与发布运维 | **已完成开发（现有底座）**：Node Agent、会话/逐轮观测、可选 OTLP、维护/排空、容器备份和受限发布。 | 真实 GPU、Collector（启用时）、实际播放与时钟口径、跨主机运维、恢复演练；2.0 租约和容量信号不由现有仪表盘数据代替。见 [部署](DEPLOYMENT.md)、[遥测](OPENTELEMETRY.md)。 |

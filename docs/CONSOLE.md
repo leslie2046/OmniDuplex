@@ -24,7 +24,7 @@
 
 - `OD_SESSION_DEFAULTS` 为按服务模式分组的 JSON。配置空对象的模式采用服务端内置值，省略的模式沿用原生服务透传，页面显示内置参考值。应用覆盖值优先，允许客户端覆盖时客户端显式参数优先。关闭参数开关或在会话、工具页面恢复默认后保存，后续新会话继承服务配置。工具页只重置调用限制，保留 MCP 授权。未限制历史轮数时按上下文容量裁剪。API 模式按绑定模型过滤采样字段并限制到供应商范围。
 - 本地 ASR 和 Judge 的只读采样参数分别由 `OD_ASR_DEFAULTS`、`OD_JUDGE_DEFAULTS` 提供。在 Console 和推理主机的 Compose 环境中同步设置相同 JSON，使用包含新启动逻辑的推理镜像并重建受影响容器。模型身份取自部署配置。远程 ASR 由供应商执行。
-- `OD_SHARED_CASCADE=true` 且 API 级联缺少专属监控时，概览读取本地级联采集快照。共享主机的 Stage 就绪状态仅反映本地阶段，外部供应商调用结果见服务性能。独立部署请分别配置 `OD_INFERENCE_MONITORS`。
+- 全级联服务下按真实端点配置实例，每个共享 Head 只配置一个采集器；独立端点分别配置。Stage 就绪状态不代替外部供应商的调用结果。
 
 ## 入口与页面
 
@@ -64,7 +64,7 @@ UI 1.2 设计稿已归档。[验收记录](design/console/REVIEW.md)列出交互
 
 ### 2. 试通话与 SDK 接入
 
-试通话由控制台内置 Playground 承载。`webui/` 仅作为独立测试前端，不依赖它部署或运行控制台。用户在 Playground 选择自己的应用，获得麦克风许可后向 Gateway 申请一次性短期票据，通过同源 HttpOnly Cookie 完成原生 `/v1/realtime` 握手，校验 Origin 并消费票据。断线重连重新申请。用户无需手动生成密钥。当前已接入 Native Cascade 本地级联和 AURA 2 的语音与文本 Playground。
+试通话由控制台内置 Playground 承载。`webui/` 仅作为独立测试前端，不依赖它部署或运行控制台。用户在 Playground 选择自己的应用，获得麦克风许可后向 Gateway 申请一次性短期票据，通过同源 HttpOnly Cookie 完成原生 `/v1/realtime` 握手，校验 Origin 并消费票据。断线重连重新申请。用户无需手动生成密钥。当前已接入 Native Cascade 全级联和 AURA 2 的语音与文本 Playground。
 
 SDK 用户在「应用 → API 密钥」填写用途和到期时间，密钥继承应用授权。创建成功后一次性展示原文及使用环境变量的连接示例。关闭弹窗后仅能查看前缀。轮换时立即吊销旧密钥，仅显示其前缀和吊销时间，新密钥原文仅展示一次。泄露时直接吊销并断开关联连接。
 
@@ -127,7 +127,7 @@ SDK 用户在「应用 → API 密钥」填写用途和到期时间，密钥继�
 
 详见 [console/backend/README.md](../console/backend/README.md)。
 
-先本地检查（以 API 级联为例）：
+先本地检查（以全级联使用托管 LLM 为例）：
 
 ```sh
 python3 scripts/inference-monitor.py --profile cascade_judge_9b --once
@@ -148,7 +148,7 @@ python3 scripts/inference-monitor.py --profile cascade_judge_9b \
 Console 私有 .env.console 中加入与采集器一致的 token：
 
 ```dotenv
-OD_INFERENCE_MONITORS='{"gpu-node-a":{"service":"cascade-local","profile":"cascade_judge_9b","endpoint":"https://monitor.internal/v1/monitor/snapshot","token":"<random-token>"}}'
+OD_INFERENCE_MONITORS='{"gpu-node-a":{"service":"cascade","profile":"cascade_judge_9b","endpoint":"https://monitor.internal/v1/monitor/snapshot","token":"<random-token>"}}'
 ```
 
 详见 [console/backend/README.md](../console/backend/README.md)。
@@ -270,9 +270,9 @@ OD_STAGE_CONTROLS='{"host-a":{"endpoint":"https://control.internal/v1/control","
 
 #### 推理服务维护与会话排空（第一阶段，待验证）
 
-迁移 0024 增加 PostgreSQL 持久化 service_maintenance，默认允许连接。管理员 GET /api/admin/inference/maintenance 查看 cascade-local、cascade-api、aura 的维护状态、有效网关租约数、版本和更新时间；PATCH /api/admin/inference/maintenance/{service} 提交 {"paused":true,"version":0,"confirm":true} 暂停新连接，paused=false 恢复，须管理员与 CSRF 校验、版本匹配；修改写入审计。状态 accepting、draining、gateway_drained 分别表示允许接入、暂停且尚有有效租约、暂停且无有效租约。通过原有 PostgreSQL access advisory lock 串行化浏览器票据、SDK/Bearer WebSocket 与维护状态变更；已签发票据在暂停期间也不能建立连接，拒绝不消耗票据。新票据返回 503 service_maintenance，已认证 WebSocket 返回同名错误事件后 1013 关闭，不连接上游。已有会话继续续租，不强制踢出。维护状态持久化，重启 Console 不自动恢复，管理员明确恢复。
+迁移 0024 增加 PostgreSQL 持久化 service_maintenance，默认允许连接。管理员 GET /api/admin/inference/maintenance 查看 cascade、aura 的维护状态、有效网关租约数、版本和更新时间；PATCH /api/admin/inference/maintenance/{service} 提交 {"paused":true,"version":0,"confirm":true} 暂停新连接，paused=false 恢复，须管理员与 CSRF 校验、版本匹配；修改写入审计。状态 accepting、draining、gateway_drained 分别表示允许接入、暂停且尚有有效租约、暂停且无有效租约。通过原有 PostgreSQL access advisory lock 串行化浏览器票据、SDK/Bearer WebSocket 与维护状态变更；已签发票据在暂停期间也不能建立连接，拒绝不消耗票据。新票据返回 503 service_maintenance，已认证 WebSocket 返回同名错误事件后 1013 关闭，不连接上游。已有会话继续续租，不强制踢出。维护状态持久化，重启 Console 不自动恢复，管理员明确恢复。
 
-当前会话记录只关联推理服务模式，不记录实际 GPU 主机，因此维护作用域是当前 Console 身份域的整个服务模式（包括 cascade-api 的多个路由），不是某个 Monitor 实例。gateway_drained 只表示无有效 Console 网关租约，不证明 Native 无活跃请求、直连 WebUI/其他网关已排空或 GPU 空闲。实际运维仍须阻断绕过 Console 的入口并确认 Native 状态。本阶段不改变现有 Stage 重启 API、不自动执行或解除维护；后续接入管理员界面、重启前置检查及异常恢复策略。升级须先迁移再同时升级所有 Console Gateway 实例，旧进程不会执行新准入检查。新增真实 WebSocket 模拟上游测试覆盖已连接会话保留、新 SDK/浏览器拒绝、票据回滚、恢复及权限审计，CI 和实机待验证。
+当前会话记录只关联推理服务模式，不记录实际 GPU 主机，因此维护作用域是当前 Console 身份域的整个服务模式（包括 cascade 的多个路由），不是某个 Monitor 实例。gateway_drained 只表示无有效 Console 网关租约，不证明 Native 无活跃请求、直连 WebUI/其他网关已排空或 GPU 空闲。实际运维仍须阻断绕过 Console 的入口并确认 Native 状态。本阶段不改变现有 Stage 重启 API、不自动执行或解除维护；后续接入管理员界面、重启前置检查及异常恢复策略。升级须先迁移再同时升级所有 Console Gateway 实例，旧进程不会执行新准入检查。新增真实 WebSocket 模拟上游测试覆盖已连接会话保留、新 SDK/浏览器拒绝、票据回滚、恢复及权限审计，CI 和实机待验证。
 
 #### 维护与 Stage 重启联动（待验证）
 
@@ -290,11 +290,11 @@ OD_STAGE_CONTROLS='{"host-a":{"endpoint":"https://control.internal/v1/control","
 
 #### 多实例路由池及自动摘除（待验证）
 
-可选 OD_GATEWAY_ROUTE_POOLS='{"aura":["aura-a","aura-b"],"cascade-local":["cascade-a","cascade-b"]}'。每个 ID 须对应 OD_INFERENCE_MONITORS 中相同服务及 profile 的专属直连 Head WebSocket gateway_upstream；全局最多 8 个 monitor。未配置池保持原固定路由（不增加强制健康门控），已有 OD_AURA_UPSTREAM/OD_CASCADE_UPSTREAM 若仍设置则必须为对应池成员；cascade-api 继续按应用绑定的模型及签名 Worker 路由，不跨模型负载均衡。实例地址仅服务端配置，不由客户端传入。迁移 0027 创建 gateway_route_health，全部 Gateway 副本共享 PostgreSQL 样本，使用数据库时间、拒绝旧结果覆盖新结果，监控身份变更不复用健康记录。后台约每5秒（另加请求耗时）并发采集固定 /health 和已校验 Monitor Native readiness；无可路由 Stage、预热未完成、任一必需容器不可用、监控不可达或无 Native 就绪快照均不可分配。单次失败立即摘除，至少间隔5秒的连续成功观察恢复；样本超过20秒视作未知并拒绝分配。每次选路在 access advisory lock 内排除服务/实例维护及不可用端点，以有效网关租约最少者优先，平局按路由哈希稳定排序；票据不预留实例，连接时重新选择并写入租约。无可用健康实例返回 no_healthy_instance，关闭码1013。既有会话不会自动迁移、重放或被健康采样强制关闭。实例面板展示健康/摘除/恢复观察/未知/固定路由。HTTP + Native 注册观测不是实际模型推理；生产升级仍需管理员确认真实生成。所有 Gateway 副本须同步升级并使用相同配置。实际 GPU 流量分配、故障切换与性能待验证。
+可选 OD_GATEWAY_ROUTE_POOLS='{"aura":["aura-a","aura-b"],"cascade":["cascade-a","cascade-b"]}'。每个 ID 须对应 OD_INFERENCE_MONITORS 中相同服务及 profile 的专属直连 Head WebSocket gateway_upstream；全局最多 8 个 monitor。未配置池保持原固定路由（不增加强制健康门控），已有 OD_AURA_UPSTREAM/OD_CASCADE_UPSTREAM 若仍设置则必须为对应池成员；选择托管模型的全级联应用仍按绑定及签名 Worker 路由，不跨模型负载均衡。实例地址仅服务端配置，不由客户端传入。迁移 0027 创建 gateway_route_health，全部 Gateway 副本共享 PostgreSQL 样本，使用数据库时间、拒绝旧结果覆盖新结果，监控身份变更不复用健康记录。后台约每5秒（另加请求耗时）并发采集固定 /health 和已校验 Monitor Native readiness；无可路由 Stage、预热未完成、任一必需容器不可用、监控不可达或无 Native 就绪快照均不可分配。单次失败立即摘除，至少间隔5秒的连续成功观察恢复；样本超过20秒视作未知并拒绝分配。每次选路在 access advisory lock 内排除服务/实例维护及不可用端点，以有效网关租约最少者优先，平局按路由哈希稳定排序；票据不预留实例，连接时重新选择并写入租约。无可用健康实例返回 no_healthy_instance，关闭码1013。既有会话不会自动迁移、重放或被健康采样强制关闭。实例面板展示健康/摘除/恢复观察/未知/固定路由。HTTP + Native 注册观测不是实际模型推理；生产升级仍需管理员确认真实生成。所有 Gateway 副本须同步升级并使用相同配置。实际 GPU 流量分配、故障切换与性能待验证。
 
 #### Native 实际生成探测（待验证）
 
-管理员可在已明确绑定独占 gateway_upstream 的 cascade-local / aura 实例进入维护并排空后，从实例面板发起文本或文本与音频探测。服务端固定使用部署 Native model、随机合成测试标识和无工具会话，不接受用户自定义 prompt、目标 URL、模型或凭证，不跟随重定向，不使用环境代理。POST /api/admin/inference/native-probes/{monitor_id} 使用 CSRF、confirm=true、32位随机 id 和 mode（text / text_audio）；GET /api/admin/inference/native-probes 返回每个当前配置实例最近一次探测。迁移 0028 持久化最新结果、探测状态、TTFT、TTFA、总耗时及有限错误码，不保存生成文本、音频、提示词或原始上游报错。会话最多约30秒，限制事件、文本、音频及帧大小；必须完成回复且包含随机标识，音频模式还须收到有效 PCM16 音频。请求提交与观察分别写入审计。全平台身份域同一时刻最多一个手动探测，同实例30秒冷却；先在 access 锁内确认排空并提交持久 guard 再访问 Native，探测执行时阻止恢复接入及新的 Stage 重启。异常中断最多保守阻塞180秒后显示 unknown，不能视为成功；必须人工确认残留请求已结束。探测结果不自动改变路由池健康状态、不自动恢复接入、不等同 ASR/全双工/语义正确率验证。API 级联暂不开放该探测，避免绕开模型和 Worker 签名绑定。正常生产会话不触发周期性生成探测。实际模型及音频播放验收待验证。
+管理员可在已明确绑定独占 gateway_upstream 的 cascade / aura 实例进入维护并排空后，从实例面板发起文本或文本与音频探测。服务端固定使用部署 Native model、随机合成测试标识和无工具会话，不接受用户自定义 prompt、目标 URL、模型或凭证，不跟随重定向，不使用环境代理。POST /api/admin/inference/native-probes/{monitor_id} 使用 CSRF、confirm=true、32位随机 id 和 mode（text / text_audio）；GET /api/admin/inference/native-probes 返回每个当前配置实例最近一次探测。迁移 0028 持久化最新结果、探测状态、TTFT、TTFA、总耗时及有限错误码，不保存生成文本、音频、提示词或原始上游报错。会话最多约30秒，限制事件、文本、音频及帧大小；必须完成回复且包含随机标识，音频模式还须收到有效 PCM16 音频。请求提交与观察分别写入审计。全平台身份域同一时刻最多一个手动探测，同实例30秒冷却；先在 access 锁内确认排空并提交持久 guard 再访问 Native，探测执行时阻止恢复接入及新的 Stage 重启。异常中断最多保守阻塞180秒后显示 unknown，不能视为成功；必须人工确认残留请求已结束。探测结果不自动改变路由池健康状态、不自动恢复接入、不等同 ASR/全双工/语义正确率验证。仅有签名托管路由的专用 Head 不开放该探测，避免绕开模型和 Worker 签名绑定。正常生产会话不触发周期性生成探测。实际模型及音频播放验收待验证。
 
 #### 路由池滚动维护安全前置（待验证）
 
@@ -302,13 +302,13 @@ OD_STAGE_CONTROLS='{"host-a":{"endpoint":"https://control.internal/v1/control","
 
 #### 自动滚动 Stage 重启（待验证）
 
-迁移 0029 增加 rolling_jobs。管理员在服务详情选择一个 Stage，确认后按 OD_GATEWAY_ROUTE_POOLS 服务端顺序处理整个池，至少两个实例、所有成员均须配置独占 Head 端点与 Control Agent，启动时全池健康且无暂停、未解决运维或运行中探测。POST /api/admin/inference/rolling-jobs（202，id、service、stage、confirm=true）只创建任务；GET 同路径及 /targets 查看历史及可操作范围；POST /{job_id}/stop 提交停止后续任务意图。持久化记录计划身份、当前游标、阶段、门控版本、子操作 ID、超时和审计。后台每5秒推进一个步骤（另加请求耗时），PostgreSQL session advisory lock 串行化多 API 副本；每次暂停/恢复和命令意图在 access 锁内校验，子命令与阶段意图同事务提交。Console 重启后观察既有重启任务，不自动重发；探测中断等待其 guard 到期后失败，不自动重复探测。逐实例暂停并等待有效会话及未归属会话排空（最长10分钟），确认健康备用实例，重启单一 Stage（最长25分钟），等待新健康观测（最长120秒），执行一次文本+音频实际探测（30秒请求、210秒状态阶段上限），再校验门控版本、健康及实际生成通过后恢复。任务失败、超时、配置变更、发起管理员失权或管理员停止时不进入后续实例，不自动解除当前暂停；已发出的重启/探测不强制取消，原运维 guard 仍生效。同一身份域只允许一个活跃任务，执行期间拒绝手动门控修改、发起重启、人工解除及探测，允许查看记录及停止任务。结束后可使用现有手动流程核查恢复。支持 cascade-local / aura，不跨模型、不中断活跃会话、不自动扩容，不保证健康备用实例有足够资源或未来不故障。当前 Agent 仅支持 Docker restart 原容器，不支持替换镜像、Head 重建或新版本回滚；镜像升级需独立受控部署能力，本功能不得称为滚动镜像升级。真实双机 GPU、故障恢复及部署验证待完成。
+迁移 0029 增加 rolling_jobs。管理员在服务详情选择一个 Stage，确认后按 OD_GATEWAY_ROUTE_POOLS 服务端顺序处理整个池，至少两个实例、所有成员均须配置独占 Head 端点与 Control Agent，启动时全池健康且无暂停、未解决运维或运行中探测。POST /api/admin/inference/rolling-jobs（202，id、service、stage、confirm=true）只创建任务；GET 同路径及 /targets 查看历史及可操作范围；POST /{job_id}/stop 提交停止后续任务意图。持久化记录计划身份、当前游标、阶段、门控版本、子操作 ID、超时和审计。后台每5秒推进一个步骤（另加请求耗时），PostgreSQL session advisory lock 串行化多 API 副本；每次暂停/恢复和命令意图在 access 锁内校验，子命令与阶段意图同事务提交。Console 重启后观察既有重启任务，不自动重发；探测中断等待其 guard 到期后失败，不自动重复探测。逐实例暂停并等待有效会话及未归属会话排空（最长10分钟），确认健康备用实例，重启单一 Stage（最长25分钟），等待新健康观测（最长120秒），执行一次文本+音频实际探测（30秒请求、210秒状态阶段上限），再校验门控版本、健康及实际生成通过后恢复。任务失败、超时、配置变更、发起管理员失权或管理员停止时不进入后续实例，不自动解除当前暂停；已发出的重启/探测不强制取消，原运维 guard 仍生效。同一身份域只允许一个活跃任务，执行期间拒绝手动门控修改、发起重启、人工解除及探测，允许查看记录及停止任务。结束后可使用现有手动流程核查恢复。支持 cascade / aura，不跨模型、不中断活跃会话、不自动扩容，不保证健康备用实例有足够资源或未来不故障。当前 Agent 仅支持 Docker restart 原容器，不支持替换镜像、Head 重建或新版本回滚；镜像升级需独立受控部署能力，本功能不得称为滚动镜像升级。真实双机 GPU、故障恢复及部署验证待完成。
 
 Stage Control 与本地主机维护使用同一个空锁文件，保留 inode；修复旧部署的 0600 锁文件为其他用户可读，避免已移除 CAP_DAC_OVERRIDE 的容器无法以只读方式打开它。仅锁文件放宽读取权限，不改变 token、环境文件或目录的凭据权限。部署目录及锁文件应由可信部署者控制。
 
 #### 宿主机受控镜像升级原语（待验证）
 
-固定命令 `OMNI_CONFIRM_DRAINED=1 sh scripts/pipeline.sh aura upgrade`（也支持 cascade_judge_9b）。管理员须先在 Console 暂停并排空实例、阻断直连入口、确认备用实例仍可承接流量；宿主机命令不会自行访问 Console 或解除门控。部署者先将 .env.pipeline 中唯一 OMNI_IMAGE= 设置为可信的 `registry/repo@sha256:<64位摘要>`（拒绝可变 tag 和冲突环境覆盖），保存旧部署配置和 release digest 用于人工回退。命令持有宿主机维护锁，校验当前 profile、单副本运行基线；先拉取固定镜像并取得实际 image ID，再停止 Head 与全部 Native Stage，确认旧进程全部停止，保留数据卷，使用 Compose 固定版本整组重建（不构建、不再次 pull），验证新 Head 代际、所有 Native 容器实际 image ID、运行状态及新的 Native 路由就绪状态。任何不确定结果都返回失败，不自动降级或恢复网关接入。运维人员仍须在 Console 执行实际文本+音频探测后手动恢复，再升级下一台。本命令不是远程自动镜像发布。API 级联、跨版本配置兼容及真实 GPU 待验证。若在停止前失败，应恢复原持久部署配置再做其他运维；停止后失败须人工核查，不应混用不同版本 Head/Stage。
+固定命令 `OMNI_CONFIRM_DRAINED=1 sh scripts/pipeline.sh aura upgrade`（也支持 cascade_judge_9b）。管理员须先在 Console 暂停并排空实例、阻断直连入口、确认备用实例仍可承接流量；宿主机命令不会自行访问 Console 或解除门控。部署者先将 .env.pipeline 中唯一 OMNI_IMAGE= 设置为可信的 `registry/repo@sha256:<64位摘要>`（拒绝可变 tag 和冲突环境覆盖），保存旧部署配置和 release digest 用于人工回退。命令持有宿主机维护锁，校验当前 profile、单副本运行基线；先拉取固定镜像并取得实际 image ID，再停止 Head 与全部 Native Stage，确认旧进程全部停止，保留数据卷，使用 Compose 固定版本整组重建（不构建、不再次 pull），验证新 Head 代际、所有 Native 容器实际 image ID、运行状态及新的 Native 路由就绪状态。任何不确定结果都返回失败，不自动降级或恢复网关接入。运维人员仍须在 Console 执行实际文本+音频探测后手动恢复，再升级下一台。本命令不是远程自动镜像发布。托管 LLM 路径、跨版本配置兼容及真实 GPU 待验证。若在停止前失败，应恢复原持久部署配置再做其他运维；停止后失败须人工核查，不应混用不同版本 Head/Stage。
 
 #### Console 自动滚动版本发布（待验证）
 
@@ -364,7 +364,7 @@ Native 级联在确定单个语音输入时随对应请求的响应事件传出�
 
 ## 应用详情与 Provider 参数定义（V6）
 
-应用详情保留快速接入、模型配置、会话配置、工具、API 密钥和日志。推理模式从管理 → 编辑应用修改。API 级联可以绑定已授权的 LLM、ASR；本地模型与 TTS 由服务指定，Judge 仅查看。模型配置通过右侧图标打开参数，关闭参数开关代表不下发该项，沿用服务默认值。切换 LLM 会清空该阶段的参数覆盖。ASR 暂无可调字段。工具只配置授权、调用轮数和结果等待时间。
+应用详情保留快速接入、模型配置、会话配置、工具、API 密钥和日志。推理模式从管理 → 编辑应用修改。全级联可以绑定已授权的 LLM、ASR；本地模型与 TTS 由服务指定，Judge 仅查看。模型配置通过右侧图标打开参数，关闭参数开关代表不下发该项，沿用服务默认值。切换 LLM 会清空该阶段的参数覆盖。ASR 暂无可调字段。工具只配置授权、调用轮数和结果等待时间。
 
 后端从 `console/backend/app/providers/models.yaml` 读取公共参数规则和各阶段的默认配置。每个预置模型在 `console/backend/app/providers/<preset_id>/` 下有独立的 YAML。千问、DeepSeek、MiniMax、硅基流动、vLLM 和 Xinference 均有语言模型定义，后三者还包含 ASR 模型。预置文件只描述模型能力与 Console 支持的参数，不会注册连接、授予访问权限或自动部署模型。
 

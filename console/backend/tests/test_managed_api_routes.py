@@ -26,7 +26,7 @@ AUTH = {"Authorization": "Bearer " + TOKEN}
 
 def settings(setup, upstream):
     data = setup.model_dump()
-    data.update(cascade_api_dynamic_upstream=upstream, cascade_api_route_secret=SIGNING,
+    data.update(cascade_managed_upstream=upstream, cascade_route_secret=SIGNING,
                 api_llm_resolve_token=TOKEN, provider_connections={})
     return Settings(_env_file=None, **data)
 
@@ -54,9 +54,9 @@ def create_model(admin, slot, url, model, kind="llm"):
 def test_dynamic_route_requires_dedicated_head_and_separate_token(setup):
     cfg = settings(setup, "ws://api-head:8090/v1/realtime")
     for patch in ({"api_llm_resolve_token": ""}, {"api_llm_resolve_token": SIGNING},
-                  {"cascade_api_route_secret": "short"}, {"cascade_upstream": cfg.cascade_api_dynamic_upstream},
-                  {"cascade_api_routes": {"fixed": {"connection_ref": "deepseek", "model_id": "first",
-                       "upstream": cfg.cascade_api_dynamic_upstream}}}):
+                  {"cascade_route_secret": "short"}, {"cascade_upstream": cfg.cascade_managed_upstream},
+                  {"cascade_hosted_routes": {"fixed": {"connection_ref": "deepseek", "model_id": "first",
+                       "upstream": cfg.cascade_managed_upstream}}}):
         with pytest.raises(ValidationError):
             Settings(_env_file=None, **{**cfg.model_dump(), **patch})
 
@@ -88,13 +88,13 @@ def test_managed_application_keys_route_and_pin_versions(setup, monkeypatch, tmp
         assert change(admin, profile(member), "approve").is_success
         path, first = create_model(admin, "deepseek", "https://api.deepseek.com", "first")
         _, second = create_model(admin, "vllm", "http://router:8099/v1", "second")
-        assert not cfg.cascade_api_routes and not cfg.provider_connections
+        assert not cfg.cascade_hosted_routes and not cfg.provider_connections
         choices = member.get("/api/me/apps/available-api-models")
         assert {m["id"] for m in choices.json()} == {first["id"], second["id"], "local-llm"}
         assert SECRET not in choices.text and TOKEN not in choices.text
         assert SECRET not in admin.get("/api/admin/providers").text
         root = "/api/me/apps"
-        apps = [member.post(root, json={"name": m["model_id"], "model": "cascade-api",
+        apps = [member.post(root, json={"name": m["model_id"], "model": "cascade",
                  "provider_model_id": m["id"]}).json() for m in (first, second)]
         response = member.patch(root+"/"+apps[0]["id"]+"/defaults", json={"version": apps[0]["version"],
             "defaults": {"temperature": .25, "top_p": .8, "max_tokens": 64, "allow_override": False}})
@@ -108,7 +108,7 @@ def test_managed_application_keys_route_and_pin_versions(setup, monkeypatch, tmp
             # Neither connection nor session supplies a model.
             ws.send_json({"type":"session.update","session":{"temperature":1.0}})
             event = ws.receive_json()
-            assert event["session"]["model"] == "cascade-api"
+            assert event["session"]["model"] == "cascade"
             assert ROUTE_FIELD not in json.dumps(event) and "odr1_" not in json.dumps(event)
             d, forwarded = observed[-1]
             assert d["model_id"] == expected and d["route"].startswith("odm_")

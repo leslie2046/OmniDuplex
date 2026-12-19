@@ -1,7 +1,7 @@
 import {expect,test} from '@playwright/test'
 import {alertLifecycles,alertDuration,type AlertEvent} from '../src/alert-lifecycle'
 const event=(id:number,key:string,transition:AlertEvent['transition']):AlertEvent=>({
-  id,alert_key:key,transition,service:'cascade-local',subject:'node:GPU 0',rule:'gpu_memory_high',
+  id,alert_key:key,transition,service:'cascade',subject:'node:GPU 0',rule:'gpu_memory_high',
   severity:'warning',created_at:new Date(id*60000).toISOString()
 })
 test('告警按稳定身份而非显示名称关联，缺失触发记录不估算时长',()=>{

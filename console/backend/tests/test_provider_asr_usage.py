@@ -68,7 +68,7 @@ def test_asr_usage_scope_deduplication_and_no_response_trace(setup):
                 ("s1",uid,"asr1","first","app1",stamp),("s2",uid,"asr1","renamed","app2",None),
                 ("s3",owner,"asr2","second","app3",stamp),("foreign",foreign.id,"asr1","first","app1",stamp)):
                 db.add(RealtimeSession(id=sid,user_id=user,app_id=app,app_version=1,source="browser",
-                    started_at=stamp-timedelta(seconds=1),ended_at=ended,model="cascade-api",
+                    started_at=stamp-timedelta(seconds=1),ended_at=ended,model="cascade",
                     asr_provider_id=pid,asr_provider_model_id=model,asr_upstream_model=upstream))
         def write(sid,idx,status,duration=None,item=None,at=stamp):
             sample={"id":f"{idx:064x}","session_id":sid,"observed_at":at,
@@ -171,7 +171,7 @@ def test_asr_probe_admin_guard_history_and_stale_binding(setup,monkeypatch):
         result=admin.post(path,json={**body,**invalid})
         assert result.status_code==422 and EXPECTED not in result.text
     assert admin.post(path,json=body).json()["detail"]=="maintenance_draining"
-    assert admin.patch("/api/admin/inference/maintenance/cascade-api",
+    assert admin.patch("/api/admin/inference/maintenance/cascade",
                        json={"paused":True,"version":0,"confirm":True}).is_success
     result=admin.post(path,json=body)
     assert result.is_success,result.text

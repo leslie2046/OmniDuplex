@@ -69,7 +69,7 @@ def seed_platform_history():
                                     (3, foreign, "域外测试应用")]:
                 app_id, session_id, ref = f"app_platform_{i}", f"ses_platform_{i}", f"{i:064x}"
                 session.add(Application(id=app_id, owner_id=owner.id, name=name, description="",
-                                        model="cascade-local"))
+                                        model="cascade"))
                 session.flush()
                 key = None
                 if i == 1:
@@ -79,7 +79,7 @@ def seed_platform_history():
                 session.add(RealtimeSession(id=session_id, user_id=owner.id, app_id=app_id, app_version=1,
                                             source="sdk" if key else "browser", key_id=key.id if key else None,
                                             started_at=stamp, ready_at=stamp, ended_at=stamp + timedelta(seconds=1),
-                                            model="cascade-api", trace_enabled=True, mcp_trace_enabled=True))
+                                            model="cascade", trace_enabled=True, mcp_trace_enabled=True))
                 session.flush()
                 session.add_all([
                     RealtimeResponse(id=ref, session_id=session_id, origin="asr", started_at=stamp,

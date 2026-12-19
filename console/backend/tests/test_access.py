@@ -162,14 +162,14 @@ def test_realtime_tickets(setup):
     endpoint = "/v1/realtime/tickets"
     admin = signin(setup, "owner")
     user = signin(setup, "member")
-    spec = {"name": "试通话", "model": "cascade-local"}
+    spec = {"name": "试通话", "model": "cascade"}
     app_id = admin.post("/api/me/apps", json=spec).json()["id"]
     payload = {"app_id": app_id}
     assert user.post(endpoint, json=payload).status_code == 403
     assert change(admin, profile(user), "approve").status_code == 200
     assert user.post(endpoint, json=payload).status_code == 404
     assert admin.post(endpoint, json=payload, headers={"x-csrf-token": "bad"}).status_code == 403
-    other = admin.post("/api/me/apps", json={"name": "API", "model": "cascade-api"}).json()
+    other = admin.post("/api/me/apps", json={"name": "端到端", "model": "minicpm-o"}).json()
     assert admin.post(endpoint, json={"app_id": other["id"]}).status_code == 409
 
     engine = create_engine(setup.database_url.get_secret_value())
@@ -272,7 +272,7 @@ def test_app_key_lifecycle(setup):
     root = "/api/me/apps"
     admin = signin(setup, "owner")
     user = signin(setup, "member")
-    spec = {"name": "客服", "model": "cascade-local"}
+    spec = {"name": "客服", "model": "cascade"}
     assert user.post(root, json=spec).status_code == 403
     assert change(admin, profile(user), "approve").status_code == 200
     app = user.post(root, json=spec).json()
@@ -370,7 +370,7 @@ def test_shared_mcp_grants(setup, monkeypatch):
     assert server["tools"][0]["schema_json"] == '{"type":"object"}'
     tid = server["tools"][0]["id"]
     server = admin.patch(url + "/tools", json={"version": server["version"], "tool_ids": [tid]}).json()
-    app = user.post("/api/me/apps", json={"name": "voice", "model": "cascade-local"}).json()
+    app = user.post("/api/me/apps", json={"name": "voice", "model": "cascade"}).json()
     grants = "/api/me/apps/" + app["id"] + "/mcp"
     assert admin.get(grants).json() == user.get(grants).json()
     assert not user.get(grants).json()["tools"][0]["selected"]
@@ -407,7 +407,7 @@ def test_session_defaults_access_and_validation(setup):
     owner = signin(setup, "owner")
     member = signin(setup, "member")
     assert change(owner, profile(member), "approve").is_success
-    app = member.post("/api/me/apps", json={"name": "Configured", "model": "cascade-local"}).json()
+    app = member.post("/api/me/apps", json={"name": "Configured", "model": "cascade"}).json()
     root = "/api/me/apps/" + app["id"]
     url = root + "/defaults"
     initial = member.get(url).json()
@@ -495,7 +495,7 @@ def test_global_mcp_inspection_and_inherited_counts(setup, monkeypatch):
     assert tested.is_success and tested.json()["status"] == "completed" and len(calls) == 1
     assert "fixture-secret" not in tested.text
     server = admin.patch(url + "/tools", json={"version": server["version"], "tool_ids": [tid]}).json()
-    a, b = [user.post("/api/me/apps", json={"name": "App", "model": "cascade-local"}).json() for user in (one, two)]
+    a, b = [user.post("/api/me/apps", json={"name": "App", "model": "cascade"}).json() for user in (one, two)]
     grants = lambda item: "/api/me/apps/" + item["id"] + "/mcp"
     for user, item in ((one, a), (two, b)):
         tools = user.get(grants(item)).json()["tools"]
@@ -507,7 +507,7 @@ def test_global_mcp_inspection_and_inherited_counts(setup, monkeypatch):
     assert admin.get(root).json()["servers"][0]["app_count"] == 1
     assert admin.get(root).json()["servers"][0]["tools"][0]["app_count"] == 1
     issued = one.post("/api/me/apps/" + a["id"] + "/keys", json={"name": "SDK"}).json()
-    grant = SimpleNamespace(app_id=a["id"], version=saved.json()["version"], model="cascade-local",
+    grant = SimpleNamespace(app_id=a["id"], version=saved.json()["version"], model="cascade",
                             user_id=profile(one)["id"], key_id=issued["key"]["id"], session_digest=None)
     engine = create_engine(setup.database_url.get_secret_value())
     try:
@@ -515,7 +515,7 @@ def test_global_mcp_inspection_and_inherited_counts(setup, monkeypatch):
         assert admin.patch(url, json={"name": spec["name"], "label": spec["label"], "enabled": True,
                                       "owner_id": profile(two)["id"], "version": server["version"]}).status_code == 422
         issued_b = two.post("/api/me/apps/" + b["id"] + "/keys", json={"name": "SDK"}).json()
-        grant_b = SimpleNamespace(app_id=b["id"], version=b["version"], model="cascade-local",
+        grant_b = SimpleNamespace(app_id=b["id"], version=b["version"], model="cascade",
                                  user_id=profile(two)["id"], key_id=issued_b["key"]["id"], session_digest=None)
         assert mcp_executor.routes(engine, setup, grant_b) == {}
         saved_b = two.patch(grants(b), json={"version": b["version"], "tool_ids": [tid]})
@@ -543,9 +543,9 @@ def test_configuration_and_key_removal(setup):
     assert change(owner, profile(other), "approve").status_code == 200
     root = "/api/me/apps"
     schema = owner.get(root + "/model-schema").json()
-    assert "temperature" in schema["profiles"]["cascade-api"]["parameters"]
-    assert "top_k" not in schema["profiles"]["cascade-api"]["parameters"]
-    row = owner.post(root, json={"name": "V6", "model": "cascade-local"}).json()
+    assert "temperature" in schema["profiles"]["cascade"]["parameters"]
+    assert "top_k" not in schema["profiles"]["hosted_llm"]["parameters"]
+    row = owner.post(root, json={"name": "V6", "model": "cascade"}).json()
     url = root + "/" + row["id"]
     patch = {"version": 1, "defaults": {"temperature": 0, "vad_mode": "server_vad",
              "overlap_policy": "listen_only", "silence_ms": 600}, "tool_ids": []}
@@ -570,7 +570,7 @@ def test_configuration_and_key_removal(setup):
 
 def test_v6_turn_settings():
     from app.session_defaults import SessionPolicy
-    policy = SessionPolicy("cascade-local", {"vad_mode": "server_vad", "silence_ms": 650,
+    policy = SessionPolicy("cascade", {"vad_mode": "server_vad", "silence_ms": 650,
         "overlap_policy": "listen_only", "allow_override": False, "output_audio": False,
         "video_input": False})
     event = {"type": "session.update", "session": {"turn_detection": {"type": "semantic_vad"}}}
@@ -590,7 +590,7 @@ def test_existing_resources_visible_after_approval(setup):
     creator = signin(setup, "creator")
     assert change(admin, profile(creator), "approve").is_success
     root = "/api/me/apps"
-    app = creator.post(root, json={"name": "Existing", "model": "cascade-local"}).json()
+    app = creator.post(root, json={"name": "Existing", "model": "cascade"}).json()
     url = root + "/" + app["id"]
     server = admin.post("/api/admin/mcp", json={
         "name": "Existing MCP", "label": "existing", "endpoint": "https://mcp.test/mcp",

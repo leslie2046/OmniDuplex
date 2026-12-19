@@ -1,9 +1,9 @@
 import {modelSchema} from './config-fixture'
 import { expect,test } from '@playwright/test'
 
-test('API 级联创建应用绑定模型并显示接入示例',async({page})=>{
+test('全级联创建应用绑定模型并显示接入示例',async({page})=>{
   await modelSchema(page)
-  await page.route('**/api/me/apps/app_demo/defaults',r=>r.fulfill({json:{version:1,model:'cascade-api',defaults:{allow_override:true}}}))
+  await page.route('**/api/me/apps/app_demo/defaults',r=>r.fulfill({json:{version:1,model:'cascade',defaults:{allow_override:true}}}))
   const apps:Record<string,unknown>[]=[]
   await page.route('**/api/me',route=>route.fulfill({json:{csrf:'test',user:{id:1,name:'成员',role:'user',status:'active'}}}))
   await page.route('**/api/me/apps/available-api-models',route=>route.fulfill({json:[
@@ -16,7 +16,7 @@ test('API 级联创建应用绑定模型并显示接入示例',async({page})=>{
   await page.route('**/api/me/apps',route=>{
     if(route.request().method()==='POST'){
       const data=route.request().postDataJSON()
-      expect(data).toMatchObject({name:'API Demo',model:'cascade-api',provider_model_id:'pm_first',asr_model_id:'pm_asr'})
+      expect(data).toMatchObject({name:'API Demo',model:'cascade',provider_model_id:'pm_first',asr_model_id:'pm_asr'})
       const app={...data,id:'app_demo',version:1,enabled:true,active_keys:0}
       apps.push(app)
       return route.fulfill({status:201,json:app})
@@ -25,12 +25,11 @@ test('API 级联创建应用绑定模型并显示接入示例',async({page})=>{
   })
   await page.goto('/apps/create')
   await page.getByRole('textbox',{name:'应用名称'}).fill('API Demo')
-  await page.locator('.ant-select[aria-label="推理模式"]').getByText('本地级联',{exact:true}).click()
-  await page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText('API 级联',{exact:true}).click()
-  await expect(page.getByRole('button',{name:'创建应用',exact:true})).toBeDisabled()
+  await expect(page.getByText('本地 LLM · 服务端配置',{exact:true})).toBeVisible()
+  await expect(page.getByRole('button',{name:'创建应用',exact:true})).toBeEnabled()
   // Ant Design renders the placeholder behind its actual readonly combobox.
   // Exercise the accessible keyboard interaction instead of clicking covered text.
-  const external=page.getByRole('combobox',{name:'外部语言模型',exact:true})
+  const external=page.getByRole('combobox',{name:'语言模型（LLM）',exact:true})
   await expect(external).toBeEnabled()
   await external.press('ArrowDown',{timeout:5000})
   await expect(external).toHaveAttribute('aria-expanded','true')
@@ -43,7 +42,7 @@ test('API 级联创建应用绑定模型并显示接入示例',async({page})=>{
   await expect(page.getByRole('button',{name:'创建应用',exact:true})).toBeEnabled()
   await page.getByRole('button',{name:'创建应用',exact:true}).click()
   await expect(page).toHaveURL(/\/apps\/app_demo$/)
-  await expect(page.getByLabel('Python 接入示例')).toContainText('/v1/realtime?model=cascade-api')
+  await expect(page.getByLabel('Python 接入示例')).toContainText('/v1/realtime?model=cascade')
   await page.getByRole('link',{name:'模型配置',exact:true}).click()
   await expect(page).toHaveURL(/\/apps\/app_demo\/model$/)
   await expect(page.getByText('Internal / qwen-demo',{exact:true}).first()).toBeVisible()

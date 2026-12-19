@@ -65,9 +65,9 @@ def routes(engine, cfg, grant):
     result = {}
     collisions = set()
     with Session(engine) as db:
-        if grant.model == 'cascade-api':
+        if grant.model == 'cascade' and getattr(grant, 'binding', None) is not None:
             app = db.get(Application, grant.app_id)
-            if app is None or grant.binding is None or resolve(db, cfg, app) != grant.binding:
+            if app is None or (app.provider_model_id is not None and grant.binding is None) or resolve(db, cfg, app) != grant.binding:
                 return {}
         for tool, server in db.execute(query):
             name = server.label + "__" + tool.name

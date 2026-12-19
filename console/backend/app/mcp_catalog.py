@@ -546,7 +546,7 @@ def mcp_router(cfg, database, current, admin):
         if lock_servers:
             query = query.with_for_update(of=McpServer)
         tools = db.execute(query)
-        return AppTools(executor_enabled=cfg.mcp_executor_enabled and row.model in ('cascade-local', 'cascade-api', 'aura'), version=row.version, tools=[
+        return AppTools(executor_enabled=cfg.mcp_executor_enabled and row.model in ("cascade", 'aura'), version=row.version, tools=[
             AppTool(id=t.id, name=s.label + "__" + t.name, server=s.name,
                     available=s.enabled and bool(s.connection_ciphertext),
                     selected=t.id in granted)

@@ -75,8 +75,9 @@ def identity(name,monitor):
     return probe_identity(name,monitor)
 
 
-def supported(monitor):
-    return monitor.gateway_upstream is not None and monitor.service in ("cascade-local","aura")
+def supported(cfg, monitor):
+    # Hosted-only Heads still require the existing signed provider probe.
+    return monitor.gateway_upstream is not None and monitor.gateway_upstream in cfg.upstreams_for(monitor.service)
 
 
 def view(row,stamp):
@@ -174,7 +175,7 @@ async def generate(endpoint,model,mode):
 
 async def run_probe(cfg,db,actor,monitor_id,value,*,rolling=False):
     monitor=cfg.inference_monitors.get(monitor_id)
-    if not monitor or not supported(monitor):
+    if not monitor or not supported(cfg, monitor):
         raise HTTPException(404,"probe_unconfigured")
     key=(digest(cfg.oidc_issuer),monitor_id)
     target=identity(monitor_id,monitor)
@@ -237,7 +238,7 @@ def native_probe_router(cfg,database,admin):
         stamp=database_now(db)
         rows=db.scalars(select(NativeProbe).where(NativeProbe.issuer_ref==digest(cfg.oidc_issuer)))
         return [view(row,stamp) for row in rows
-            if (monitor:=cfg.inference_monitors.get(row.monitor_id)) and supported(monitor)
+            if (monitor:=cfg.inference_monitors.get(row.monitor_id)) and supported(cfg, monitor)
             and row.target_ref==identity(row.monitor_id,monitor)]
 
     @api.post(ROOT+"/{monitor_id}")

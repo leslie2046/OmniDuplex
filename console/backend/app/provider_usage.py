@@ -173,7 +173,7 @@ def provider_usage_router(cfg, database, admin):
         upper = datetime.combine(end + timedelta(days=1), time.min, timezone.utc)
         sample, session = ProviderUsageSample, RealtimeSession
         scope = [User.issuer == actor.issuer, session.provider_id == provider_id,
-                 session.model == "cascade-api", session.provider_model_id.is_not(None),
+                 session.model == "cascade", session.provider_model_id.is_not(None),
                  session.llm_model.is_not(None), sample.observed_at >= lower, sample.observed_at < upper]
         for name, value in (("provider_model_id", model_id), ("app_id", app_id), ("key_id", key_id)):
             if value is not None:
@@ -221,7 +221,7 @@ def provider_usage_router(cfg, database, admin):
         upper = datetime.combine(end + timedelta(days=1), time.min, timezone.utc)
         sample, session = ProviderAsrSample, RealtimeSession
         scope = [User.issuer == actor.issuer, session.asr_provider_id == provider_id,
-                 session.model == "cascade-api", session.asr_provider_model_id.is_not(None),
+                 session.model == "cascade", session.asr_provider_model_id.is_not(None),
                  session.asr_upstream_model.is_not(None), sample.observed_at >= lower, sample.observed_at < upper]
         for name, value in (("asr_provider_model_id", model_id), ("app_id", app_id), ("key_id", key_id)):
             if value is not None:

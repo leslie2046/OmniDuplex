@@ -3,7 +3,7 @@ import {expect,test,type Page} from '@playwright/test'
 const stamp='2026-12-19T11:00:00Z'
 const detail={id:'session_fixture',app_id:'app_fixture',app_name:'语音示例',source:'browser',status:'ended',
   started_at:stamp,ready_at:null,ended_at:'2026-12-19T11:01:00Z'}
-const app={id:'app_fixture',name:'语音示例',owner_id:1,creator:'demo',enabled:true,model:'cascade-local',version:1,active_keys:1}
+const app={id:'app_fixture',name:'语音示例',owner_id:1,creator:'demo',enabled:true,model:'cascade',version:1,active_keys:1}
 const row={...detail,app_version:1,duration_seconds:60,ended_at:detail.ended_at,end_reason:'client_closed'}
 
 async function fixtures(page:Page,role:'user'|'admin'){
@@ -23,7 +23,7 @@ async function fixtures(page:Page,role:'user'|'admin'){
     rows:[{...detail,owner:'',owned:false,duration_seconds:60}]}}))
   await page.route('**/api/me/sessions/session_fixture',r=>r.fulfill({json:detail}))
   await page.route('**/api/me/sessions/not-found',r=>r.fulfill({status:404,json:{detail:'session_missing'}}))
-  await page.route('**/api/me/sessions/session_fixture/responses?*',r=>r.fulfill({json:{model:'cascade-local',
+  await page.route('**/api/me/sessions/session_fixture/responses?*',r=>r.fulfill({json:{model:'cascade',
     trace_enabled:true,mcp_trace_enabled:false,ready_at:null,total:0,items:[]}}))
   return ranges
 }

@@ -28,7 +28,7 @@ def test_webhook_outbox_and_retry(setup):
     try:
         for offset in range(3):
             at=start+timedelta(minutes=offset)
-            o=observe("fixture","cascade-api","node:talker","no_routable_replica","critical",True,at)
+            o=observe("fixture","cascade","node:talker","no_routable_replica","critical",True,at)
             persist(engine,setup,[],at,[o])
         with Session(engine) as db:
             rows=db.scalars(select(InferenceAlertDelivery)).all()
@@ -67,7 +67,7 @@ def test_webhook_outbox_and_retry(setup):
         finish(engine,setup,job,third[1],None,False)
         for offset in (3,4):
             at=start+timedelta(minutes=offset)
-            persist(engine,setup,[],at,[observe("fixture","cascade-api","node:talker","no_routable_replica","critical",False,at)])
+            persist(engine,setup,[],at,[observe("fixture","cascade","node:talker","no_routable_replica","critical",False,at)])
         setup.alert_webhooks={"ops":AlertWebhook(endpoint="https://other.example.test/alerts",signing_secret=secret)}
         assert claim(engine,setup) is None
         path="/api/admin/inference/webhook-deliveries"

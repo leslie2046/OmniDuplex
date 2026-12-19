@@ -63,11 +63,12 @@ function Editor({rules,baseline,initial,prompt,locked,onApply,onCancel}:{rules:P
 export function PlaygroundOverrideDialog({app,userId,open,baseline,initial,prompt,onClose,onApply}:{app:App;userId:number|string;open:boolean;baseline:Defaults;
   initial:PlaygroundOverrides;prompt:string;onClose:()=>void;onApply:(value:PlaygroundOverrides,prompt:string)=>void}) {
   const schema=useQuery({queryKey:['pg-model-schema',userId],enabled:open,queryFn:()=>request<Schema['ModelCatalog']>(root+'/model-schema')})
-  const choices=useQuery({queryKey:['available-api-models',userId],enabled:open&&app.model==='cascade-api',
+  const bound=app.model==='cascade'&&!!app.provider_model_id
+  const choices=useQuery({queryKey:['available-api-models',userId],enabled:open&&bound,
     queryFn:()=>request<Schema['ApiModelChoice'][]>(root+'/available-api-models')})
   const catalog=schema.data
   const selected=choices.data?.find(r=>r.id===app.provider_model_id)
-  const profile=app.model==='cascade-api'?selected?.profile:catalog?.profiles[app.model]
+  const profile=bound?selected?.profile:catalog?.profiles[app.model]
   const rules:Partial<Record<Keys,Rule>>={}
   for(const key of keys){
     const source=key==='tts_speaker'?catalog?.profiles.tts:profile
@@ -76,11 +77,11 @@ export function PlaygroundOverrideDialog({app,userId,open,baseline,initial,promp
       if(rule)rules[key]=rule
     }
   }
-  const loading=schema.isPending||(app.model==='cascade-api'&&choices.isPending)
-  const unavailable=schema.isError||(app.model==='cascade-api'&&choices.isError)
+  const loading=schema.isPending||(bound&&choices.isPending)
+  const unavailable=schema.isError||(bound&&(choices.isError||!selected))
   const locked=!baseline.allow_override
   return <Dialog title="调整会话参数" open={open} footer={null} onCancel={onClose}>{loading?<Spin/>:unavailable?
-    <Alert type="error" message="无法确认当前模型支持的参数，暂不应用覆盖。" action={<Button onClick={()=>{void schema.refetch();if(app.model==='cascade-api')void choices.refetch()}}>重试</Button>}/>:
+    <Alert type="error" message="无法确认当前模型支持的参数，暂不应用覆盖。" action={<Button onClick={()=>{void schema.refetch();if(bound)void choices.refetch()}}>重试</Button>}/>:
     locked?<Notice>应用已禁止客户端覆盖，继续使用已保存配置。</Notice>:
     <Editor rules={rules} baseline={baseline} initial={{...Object.fromEntries(fieldNames(initial).filter(key=>rules[key]).map(key=>[key,initial[key]])),overlap_policy:initial.overlap_policy}}
       prompt={prompt} locked={locked} onApply={onApply} onCancel={onClose}/>}</Dialog>

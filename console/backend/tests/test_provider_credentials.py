@@ -43,8 +43,8 @@ def test_provider_catalog_database_credentials_and_rotation(setup, tmp_path):
     from pydantic import SecretStr
 
     setup.provider_key_dir = str(tmp_path / "keys")
-    setup.cascade_api_dynamic_upstream = "ws://api-head:8090/v1/realtime"
-    setup.cascade_api_route_secret = SecretStr("fixture-route-signing-key-at-least-32-bytes")
+    setup.cascade_managed_upstream = "ws://api-head:8090/v1/realtime"
+    setup.cascade_route_secret = SecretStr("fixture-route-signing-key-at-least-32-bytes")
     setup.api_llm_resolve_token = SecretStr("fixture_private_resolver_token_32bytes")
     admin = signin(setup, "owner")
     member = signin(setup, "member")
@@ -126,8 +126,8 @@ def test_model_credentials_override_inheritance_references_and_key_loss(setup):
     from app.models import ProviderModel
     from app.provider_credentials import model_identity
 
-    setup.cascade_api_dynamic_upstream = "ws://api-head:8090/v1/realtime"
-    setup.cascade_api_route_secret = SecretStr("fixture-route-signing-key-at-least-32-bytes")
+    setup.cascade_managed_upstream = "ws://api-head:8090/v1/realtime"
+    setup.cascade_route_secret = SecretStr("fixture-route-signing-key-at-least-32-bytes")
     setup.api_llm_resolve_token = SecretStr("fixture_private_resolver_token_32bytes")
     admin = signin(setup, "owner")
     member = signin(setup, "member")
@@ -231,7 +231,7 @@ def test_model_credentials_override_inheritance_references_and_key_loss(setup):
 
         # App references are scoped to the issuer and prevent orphan bindings.
         app_root = "/api/me/apps"
-        response = member.post(app_root, json={"name": "Consumer", "model": "cascade-api",
+        response = member.post(app_root, json={"name": "Consumer", "model": "cascade",
                                               "provider_model_id": first["id"]})
         assert response.status_code == 201, response.text
         app = response.json()
@@ -271,8 +271,8 @@ def test_model_credentials_override_inheritance_references_and_key_loss(setup):
 def test_thinking_policy_is_model_owned_and_version_pinned(setup):
     from pydantic import SecretStr
 
-    setup.cascade_api_dynamic_upstream = "ws://api-head:8090/v1/realtime"
-    setup.cascade_api_route_secret = SecretStr("fixture-route-signing-key-at-least-32-bytes")
+    setup.cascade_managed_upstream = "ws://api-head:8090/v1/realtime"
+    setup.cascade_route_secret = SecretStr("fixture-route-signing-key-at-least-32-bytes")
     setup.api_llm_resolve_token = SecretStr("fixture_private_resolver_token_32bytes")
     admin = signin(setup, "owner")
     member = signin(setup, "member")

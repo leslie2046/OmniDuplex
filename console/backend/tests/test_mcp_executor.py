@@ -24,11 +24,11 @@ def test_executor_rechecks_live_permissions(setup, monkeypatch):
     server = admin.post(url + "/discover").json()
     tool = next(t for t in server["tools"] if t["name"] == "lookup")
     server = admin.patch(url + "/tools", json={"version": server["version"], "tool_ids": [tool["id"]]}).json()
-    app = member.post("/api/me/apps", json={"name": "Voice", "model": "cascade-local"}).json()
+    app = member.post("/api/me/apps", json={"name": "Voice", "model": "cascade"}).json()
     app_url = "/api/me/apps/" + app["id"]
     saved = member.patch(app_url + "/mcp", json={"version": app["version"], "tool_ids": [tool["id"]]}).json()
     issued = member.post(app_url + "/keys", json={"name": "SDK"}).json()
-    grant = SimpleNamespace(app_id=app["id"], version=saved["version"], model="cascade-local",
+    grant = SimpleNamespace(app_id=app["id"], version=saved["version"], model="cascade", binding=None,
                             user_id=profile(member)["id"], key_id=issued["key"]["id"], session_digest=None)
     browser = SimpleNamespace(**{**vars(grant), "key_id": None,
         "session_digest": digest(member.cookies[setup.cookie("session")])})

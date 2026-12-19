@@ -20,7 +20,7 @@ A="a"*64
 B="b"*64
 
 def config(endpoint="https://monitor.internal/v1/monitor/snapshot",token=TOKEN,allow_http=False):
-    return InferenceMonitor(service="cascade-api",profile=PROFILE,endpoint=endpoint,token=token,allow_http=allow_http)
+    return InferenceMonitor(service="cascade",profile=PROFILE,endpoint=endpoint,token=token,allow_http=allow_http)
 
 
 def view(stamp, *, used=25000, ref=A, status="ok", index=0):
@@ -28,7 +28,7 @@ def view(stamp, *, used=25000, ref=A, status="ok", index=0):
          "gpu_status":"ok","stages":[],"gpus":[{"index":index,"device_ref":ref,"name":"NVIDIA L20",
          "memory_total_mib":46068,"memory_used_mib":used,"utilization_percent":72,
          "temperature_c":None,"power_w":103.5}]}
-    return MonitorView(id="host-a",service="cascade-api",profile=PROFILE,status=status,
+    return MonitorView(id="host-a",service="cascade",profile=PROFILE,status=status,
         snapshot=Snapshot.model_validate_json(json.dumps(raw)) if status=="ok" else None)
 
 

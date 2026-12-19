@@ -12,7 +12,7 @@ const terminal=(job:Job)=>['completed','failed','stopped'].includes(job.state)
 const labels:Record<Job['state'],string>={queued:'等待健康实例',draining:'正在排空',restarting:'重启与注册中',checking:'等待健康恢复',probing:'实际生成探测',restoring:'正在恢复接入',completed:'滚动重启完成',failed:'滚动任务失败',stopped:'滚动任务已停止'}
 
 export default function RollingJobs({session,service}:{session:Session;service:string}){
-  const enabled=service==='aura'||service==='cascade-local'
+  const enabled=service==='aura'||service==='cascade'
   const key=['rolling-jobs',session.user.id]
   const client=useQueryClient()
   const targets=useQuery({queryKey:['rolling-targets',session.user.id],queryFn:()=>request<Targets>(root+'/targets'),enabled})

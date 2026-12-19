@@ -2,11 +2,10 @@
 
 | 部署 | APP | ASR | LLM |
 | --- | --- | --- | --- |
-| cascade_judge_9b | cascade-local | 本地 | 本地 |
-| cascade_shared | cascade-local | 本地 | 本地 |
-| cascade_shared | cascade-api | 本地或托管 ASR | 本地或托管 LLM |
+| cascade_judge_9b | cascade | 本地 | 本地 |
+| cascade_shared | cascade | 本地或托管 ASR | 本地或托管 LLM |
 
-API 级联在同一个 Head 上常驻本地 ASR、LLM 和两个 API Worker。请预留本地模型显存。按下文「Console 托管 API LLM 模型」配置签名密钥及两个独立的解析令牌。升级前先排空会话并停止旧部署。移除原来的 OMNI_ASR_API_ENABLED 环境变量，启动脚本会自动选择服务。
+支持托管的全级联在同一个 Head 上常驻本地 ASR、LLM 和两个 API Worker。请预留本地模型显存。按下文「Console 托管 API LLM 模型」配置签名密钥及两个独立的解析令牌。升级前先排空会话并停止旧部署。移除原来的 OMNI_ASR_API_ENABLED 环境变量，启动脚本会自动选择服务。
 
 APP 通过现有模型列表选择本地 LLM（provider_model_id 为 local-llm）或托管模型 ID。asr_model_id 留空走本地，指定托管 ASR 时每轮提交整段音频进行非流式识别。两个选择独立生效。未绑定 LLM 的 APP 不可连接。直接连接 Head 且无路由签名时使用本地模型，托管模型须经 Console Gateway。
 
@@ -69,8 +68,8 @@ server profile.
 ```dotenv
 OD_SHARED_CASCADE=true
 OD_CASCADE_UPSTREAM=ws://api-head.internal:8090/v1/realtime
-OD_CASCADE_API_DYNAMIC_UPSTREAM=ws://api-head.internal:8090/v1/realtime
-OD_CASCADE_API_ROUTE_SECRET=<route-signing-secret>
+OD_CASCADE_MANAGED_UPSTREAM=ws://api-head.internal:8090/v1/realtime
+OD_CASCADE_ROUTE_SECRET=<route-signing-secret>
 OD_API_LLM_RESOLVE_TOKEN=<separate-resolver-token>
 OD_API_ASR_ENABLED=true
 OD_API_ASR_RESOLVE_TOKEN=<asr-resolver-token>
@@ -88,7 +87,7 @@ OMNI_ASR_API_RESOLVE_TOKEN=<asr-resolver-token>
 
 同宿主机在 .env.console 设置 CONSOLE_PROVIDER_RESOLVER_HOST=true，再运行 `sh scripts/console.sh start`，API 端口仅绑定 127.0.0.1:18145（可用 CONSOLE_PROVIDER_RESOLVER_PORT 修改）。Head 地址须替换为实际受控私网入口。跨主机仅通过受信任的私有 HTTPS 反代暴露精确 POST 解析路径，限制来源为授权 Worker。默认公开 Console Nginx 拒绝 /internal/。Worker 拒绝非 loopback HTTP、重定向和环境代理；resolver token 与 route signing secret 分开，只交给 API Worker。
 
-初次启用需要协调升级 Console API/UI、Native Head 和 llm-api 镜像。此后管理员在预置供应商的连接配置中填写地址和 API Key、添加/导入并启用 LLM，应用模型下拉即可选择；增改模型及应用参数无须逐模型修改 OD_CASCADE_API_ROUTES 或 OMNI_LLM_API_ROUTES，也无须重启 GPU stages 或 Worker。已有静态模型路由优先，不会自动迁移。默认仍禁止托管与固定模式共用端点。仅 [双级联部署](DEPLOYMENT.md#cascade_shared) 允许本地级联和托管 API 使用相同地址，静态 API 路由不可混用。
+初次启用需要协调升级 Console API/UI、Native Head 和 llm-api 镜像。此后管理员在预置供应商的连接配置中填写地址和 API Key、添加/导入并启用 LLM，应用模型下拉即可选择；增改模型及应用参数无须逐模型修改 OD_CASCADE_HOSTED_ROUTES 或 OMNI_LLM_API_ROUTES，也无须重启 GPU stages 或 Worker。已有静态模型路由优先，不会自动迁移。默认仍禁止托管与固定模式共用端点。仅 [共享全级联部署](DEPLOYMENT.md#cascade_shared) 允许本地与托管模型绑定共用一个 Head 地址，静态 API 路由不可混用。
 
 托管供应商固定为 siliconflow/deepseek/xinference/vllm/qwen/minimax，按稳定预置身份选择适配器。云服务只接受官方 HTTPS API 根和非空密钥；自托管地址由管理员配置。API Key 使用 RSA-OAEP + AES-GCM 加密存入 PostgreSQL，私钥存于独立 providerkeys Volume（/srv/console/keys），必须与数据库分别安全备份并配套恢复，勿执行删除该 Volume 的 down -v。密钥轮换不需要重启 Worker；留空保留原密钥，显式清除会使云供应商不可绑定。旧 OD_PROVIDER_CONNECTIONS 仅用于已部署静态路由；已有预置记录重新保存后切换为托管配置，须先配置托管 Head。ASR 模型不参与 LLM 路由。
 

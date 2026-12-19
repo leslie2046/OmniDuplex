@@ -4,7 +4,7 @@ import time
 import uuid
 from websockets.sync.client import connect
 
-url = "ws://localhost:8145/v1/realtime?model=cascade-local"
+url = "ws://localhost:8145/v1/realtime?model=cascade"
 key = os.environ["OMNIDUPLEX_API_KEY"]
 headers = {"Authorization": "Bearer " + key}
 
@@ -13,7 +13,7 @@ with connect(url, additional_headers=headers) as ws:
         ws.send(json.dumps({"type": kind, **fields}))
 
     send("session.update", session={
-        "model": "cascade-local", "modalities": ["text"],
+        "model": "cascade", "modalities": ["text"],
         "turn_detection": None, "extra_body": {"auto_response": False}
     })
     deadline = time.monotonic() + 60

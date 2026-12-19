@@ -17,7 +17,7 @@ from app.protocol import NATIVE_MODELS
 from tests.test_access import setup, signin, change, profile
 
 SIGNING = "fixture-probe-route-signing-key-32-bytes"
-MAINTENANCE = "/api/admin/inference/maintenance/cascade-api"
+MAINTENANCE = "/api/admin/inference/maintenance/cascade"
 
 
 @pytest.mark.parametrize("mode,case,expected", [
@@ -38,7 +38,7 @@ def test_model_probe_uses_signed_native_stage_protocol(mode, case, expected):
         initial = json.loads(ws.recv())
         session = initial["session"]
         assert initial["type"] == "session.update"
-        assert session["model"] == NATIVE_MODELS["cascade-api"]
+        assert session["model"] == NATIVE_MODELS["cascade"]
         assert session["modalities"] == ["text"] and session["max_tokens"] == 256
         assert session["extra_body"]["auto_response"] is False
         assert bool(session["tools"]) == (mode == "function")
@@ -109,8 +109,8 @@ def test_model_probe_uses_signed_native_stage_protocol(mode, case, expected):
 
 
 def test_model_probe_permissions_drain_idempotency_and_staleness(setup, monkeypatch):
-    setup.cascade_api_dynamic_upstream = "ws://api-head:8090/v1/realtime"
-    setup.cascade_api_route_secret = SecretStr(SIGNING)
+    setup.cascade_managed_upstream = "ws://api-head:8090/v1/realtime"
+    setup.cascade_route_secret = SecretStr(SIGNING)
     setup.api_llm_resolve_token = SecretStr("fixture_private_resolver_token_32bytes")
     admin, other, member = signin(setup, "owner"), signin(setup, "owner"), signin(setup, "member")
     assert change(admin, profile(member), "approve").is_success
@@ -162,7 +162,7 @@ def test_model_probe_permissions_drain_idempotency_and_staleness(setup, monkeypa
         with Session(engine) as db, db.begin():
             stamp = probes.database_now(db)
             db.add(RealtimeSession(id="ses_probe_guard", user_id=profile(member)["id"], app_id="historical",
-                app_version=1, source="browser", model="cascade-api", started_at=stamp,
+                app_version=1, source="browser", model="cascade", started_at=stamp,
                 lease_until=stamp + timedelta(minutes=1)))
         assert admin.post(path, json=body).json()["detail"] == "maintenance_draining"
         with Session(engine) as db, db.begin():

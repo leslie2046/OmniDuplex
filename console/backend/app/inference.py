@@ -15,9 +15,9 @@ from .config import Settings
 from .models import Application, RealtimeSession, RealtimeResponse, User
 from .protocol import NATIVE_MODELS
 
-ServiceId = Literal["cascade-local", "cascade-api", "minicpm-o", "aura"]
+ServiceId = Literal["cascade", "minicpm-o", "aura"]
 Health = Literal["healthy", "unreachable", "unknown", "unconfigured", "unsupported"]
-SERVICES: tuple[ServiceId, ...] = ("cascade-local", "cascade-api", "minicpm-o", "aura")
+SERVICES: tuple[ServiceId, ...] = ("cascade", "minicpm-o", "aura")
 
 
 class InferenceService(BaseModel):
@@ -158,14 +158,8 @@ def inference_router(cfg: Settings, database, admin):
             observed = dict(active_sessions=active.get(model, 0), **metrics.get(model, {}))
             supported = model in NATIVE_MODELS
             targets = cfg.upstreams_for(model) if supported else ()
-            if model == 'cascade-api':
-                targets = cfg.api_upstreams()
-                # More than one deployment: do not imply health of all from a single probe.
-                health = probe_health(targets[0]) if len(targets) == 1 else ('unknown' if targets else 'unconfigured')
-                result.append(InferenceService(id=model, configured=bool(targets), gateway_supported=True,
-                    native_model=NATIVE_MODELS[model], health=health,
-                    bound_apps=bindings.get(model, (0, 0))[0], enabled_apps=bindings.get(model, (0, 0))[1], **observed))
-                continue
+            if model == "cascade":
+                targets = tuple(dict.fromkeys((*targets, *cfg.api_upstreams())))
             health = probe_health(targets[0]) if len(targets)==1 else (
                 "unknown" if targets else "unconfigured" if supported else "unsupported")
             total, enabled = bindings.get(model, (0, 0))

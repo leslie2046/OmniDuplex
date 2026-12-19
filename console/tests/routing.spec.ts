@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 
 const admin={id:1,name:'管理员',role:'admin',status:'active',email:null,version:1,last_login:null}
-const app={id:'app_demo',name:'演示应用',description:'',enabled:true,model:'cascade-local',version:1,active_keys:0}
+const app={id:'app_demo',name:'演示应用',description:'',enabled:true,model:'cascade',version:1,active_keys:0}
 
 test.beforeEach(async({page})=>{
   await page.route('**/api/me',r=>r.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))

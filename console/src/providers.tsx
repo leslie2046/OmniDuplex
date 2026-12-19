@@ -77,7 +77,7 @@ function AppReferences({provider,model,session}:{provider:Provider;model:Model;s
     {list.isPending?<Spin size="small"/>:list.isError?<Alert type="error" message="读取引用应用失败" action={<Button type="link" onClick={()=>void list.refetch()}>重试</Button>}/>:!list.data?.items.length?<Empty description="当前没有引用应用"/>:
       <div className="providerRefList">{list.data.items.map(a=><a key={a.id} href={'/apps/'+a.id+'/model'} onClick={e=>{close();followLink(e)}} className="providerRefApp">
         <span className="providerRefIcon"><Icon name="Blocks" size={16}/></span><span className="providerRefName">{a.name}</span>
-        <small>{a.enabled?'API 级联':'已停用'}</small><Icon name="ChevronRight" size={16}/>
+        <small>{a.enabled?'全级联':'已停用'}</small><Icon name="ChevronRight" size={16}/>
       </a>)}</div>}
     {list.data&&list.data.total>20&&<Pagination simple current={page} total={list.data.total} pageSize={20} showSizeChanger={false} onChange={setPage}/>}
   </div>

@@ -79,7 +79,7 @@ export async function request<T>(url: string, csrf?: string, change?: object, me
       api_asr_model_unavailable:'API ASR 模型未启用、配置失效或当前 Head 不支持，请在模型配置中重新选择。',
       provider_model_keys_must_be_cleared:'存在独立模型凭据，不能直接改变供应商地址。请先由管理员安全迁移凭据。',
       provider_model_in_use:'该模型仍被应用引用，不能移除。',
-      api_model_unavailable:'API 级联模型未绑定、已停用或无可用实例，请检查模型配置。',
+      api_model_unavailable:'托管 LLM 绑定已停用或无可用实例，请检查模型配置。',
       aura_unavailable:'AURA 2 上游尚未配置，请联系管理员。',
       key_inactive:'密钥已失效，请刷新列表。',
       invalid_expiry:'到期时间必须晚于当前时间。',

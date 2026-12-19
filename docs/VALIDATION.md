@@ -69,7 +69,7 @@ sh scripts/pipeline.sh cascade_shared smoke --isolation
 
 ## P3 并发隔离
 
-在独占测试环境中，按[双级联配置](DEPLOYMENT.md#cascade_shared)选择与当前容量匹配的检查。以下两条命令使用不同的容量条件。脚本不会修改服务配置。
+在独占测试环境中，按[共享全级联配置](DEPLOYMENT.md#cascade_shared)选择与当前容量匹配的检查。以下两条命令使用不同的容量条件。脚本不会修改服务配置。
 
 | 条件 | 命令 | 预期 |
 | --- | --- | --- |

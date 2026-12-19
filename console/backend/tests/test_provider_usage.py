@@ -73,7 +73,7 @@ def test_usage_query_historical_identity_scope_and_retention(setup):
                 ("legacy", owner, None, "first", "app1", None)):
                 db.add(RealtimeSession(id=sid, user_id=user, app_id=app, app_version=1,
                     source="sdk" if key else "browser", key_id=key, started_at=stamp,
-                    model="cascade-api", provider_id=p if model else None,
+                    model="cascade", provider_id=p if model else None,
                     provider_model_id=model, llm_model=upstream))
         def write(sid, index, pair, at=stamp):
             sample = {"id": f"{index:064x}", "session_id": sid, "observed_at": at,

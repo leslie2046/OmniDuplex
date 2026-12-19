@@ -105,7 +105,7 @@ def test_trace_persistence_scope_and_dashboard(setup):
     admin = signin(setup, "owner")
     member = signin(setup, "member")
     assert change(admin, profile(member), "approve").is_success
-    app = member.post("/api/me/apps", json={"name": "voice", "model": "cascade-local"}).json()
+    app = member.post("/api/me/apps", json={"name": "voice", "model": "cascade"}).json()
     own = admin.post("/api/me/apps", json={"name": "admin", "model": "aura"}).json()
     uid = profile(member)["id"]
     stamp = now()
@@ -114,7 +114,7 @@ def test_trace_persistence_scope_and_dashboard(setup):
         with Session(engine) as db, db.begin():
             db.add_all([
                 RealtimeSession(id="ses_observed", user_id=uid, app_id=app["id"],
-                                app_version=1, source="browser", model="cascade-local",
+                                app_version=1, source="browser", model="cascade",
                                 trace_enabled=True, started_at=stamp, ended_at=stamp + timedelta(seconds=5)),
                 RealtimeSession(id="ses_legacy", user_id=uid, app_id=app["id"], app_version=1, source="browser"),
                 RealtimeSession(id="ses_other", user_id=profile(admin)["id"], app_id=own["id"],
@@ -146,7 +146,7 @@ def test_trace_persistence_scope_and_dashboard(setup):
         page = member.get(url)
         assert page.status_code == 200
         data = page.json()
-        assert data["total"] == 2 and data["ready_at"] and data["model"] == "cascade-local"
+        assert data["total"] == 2 and data["ready_at"] and data["model"] == "cascade"
         assert data["items"][0]["input_ref"] == data["items"][1]["input_ref"]
         assert "private query" not in page.text and "user-input" not in page.text
         assert admin.get(url).status_code == 200

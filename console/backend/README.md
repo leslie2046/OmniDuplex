@@ -38,13 +38,13 @@ Copy-Item .env.example .env
 
 迁移 0003 新增 realtime_tickets，降级到 0002 会丢弃所有未消费票据。应用或登录会话删除时级联删除对应票据，签发时清理过期记录。
 
-同源 POST /v1/realtime/tickets 携带登录 Cookie、Origin、X-CSRF-Token 和 JSON 请求体 `{"app_id":"app_…"}`。仅已批准用户可为本人启用的 `cascade-local` 或 `aura` 应用申请。成功返回 204，通过 HttpOnly、SameSite=Strict Cookie 下发 30 秒票据，HTTPS 下启用 Secure。每个登录会话仅保留最后一次签发的票据，多标签页共享此限制。禁止记录 Cookie 和 Set-Cookie。
+同源 POST /v1/realtime/tickets 携带登录 Cookie、Origin、X-CSRF-Token 和 JSON 请求体 `{"app_id":"app_…"}`。仅已批准用户可为本人启用的 `cascade` 或 `aura` 应用申请。成功返回 204，通过 HttpOnly、SameSite=Strict Cookie 下发 30 秒票据，HTTPS 下启用 Secure。每个登录会话仅保留最后一次签发的票据，多标签页共享此限制。禁止记录 Cookie 和 Set-Cookie。
 
 ## Native Cascade 与 AURA 2 实时网关
 
 安装更新后的 requirements.txt 并执行 Alembic upgrade head。用 `OD_CASCADE_UPSTREAM` 配置内部 Native Cascade 实例，用 `OD_AURA_UPSTREAM` 配置内部 AURA 2 实例。两者都使用 `/v1/realtime`，地址不带查询参数。跨非可信网络使用 wss。未配置时拒绝 WebSocket 握手。禁止将上游直接暴露到公网或指向网关自身。Vite 已转发 /v1/realtime 和票据接口。生产反向代理需保留 Origin、Cookie、Authorization 和 WebSocket 升级头，并关闭敏感头和消息体日志。
 
-连接同源 `/v1/realtime`，可以省略 `model`。显式传入时须与应用绑定的 `cascade-local` 或 `aura` 一致。浏览器握手需要精确匹配的 Origin、登录 Cookie 和一次性票据，重连需重新申请。服务端 SDK 仅发送 `Authorization: Bearer <应用密钥>`，不发送 Origin。Python 示例见应用详情的「快速接入」。网关只向固定上游传递原生模型、duplex=1 和 autostart=0，客户端需发送 session.update。支持 JSON 文本事件和客户端 function 工具，暂不接受 MCP、外部模型配置、带自定义参数的 response.create 或二进制帧。
+连接同源 `/v1/realtime`，可以省略 `model`。显式传入时须与应用绑定的 `cascade` 或 `aura` 一致。浏览器握手需要精确匹配的 Origin、登录 Cookie 和一次性票据，重连需重新申请。服务端 SDK 仅发送 `Authorization: Bearer <应用密钥>`，不发送 Origin。Python 示例见应用详情的「快速接入」。网关只向固定上游传递原生模型、duplex=1 和 autostart=0，客户端需发送 session.update。支持 JSON 文本事件和客户端 function 工具，暂不接受 MCP、外部模型配置、带自定义参数的 response.create 或二进制帧。
 
 迁移 0004 新增 realtime_sessions，记录授权成功的连接尝试、归属、应用版本、凭证类型、起止时间和结束原因。删除应用后保留历史标识。降级到 0003 会删除连接记录。进程异常退出时可能缺少结束时间。网关在开始转发前以及连接期间每秒查询数据库复核权限。退出登录会断开对应浏览器连接，密钥轮换、过期或吊销会断开相关 SDK 连接，保存应用修改、停用或删除应用会断开该应用全部连接。权限失效或消息不合规关闭码为 1008，上游连接失败为 1011。
 
@@ -82,7 +82,7 @@ Copy-Item .env.example .env
 
 ## 推理服务只读管理（待验证）
 
-新增管理员接口 `GET /api/admin/inference/services` 和推理管理侧栏，按当前 OIDC issuer 统计四种模式的应用绑定。仅本地级联与 AURA 2 已有网关路由，API 级联和 MiniCPM-o 标记待接入。对已配置固定上游的 HTTP(S) `/health` 发起两秒超时探测，不跟随重定向、不使用代理、不读取响应正文或返回内部地址。HTTP 200 仅表示健康端点正常，不等同于实际模型就绪；其他 HTTP 状态标记未知，连接失败标记探测失败。无新增数据库迁移。实际 Stage、GPU、活动会话、历史模式、首音及日志仍待运行时观测接口；参考架构明确标注，不提供虚假运行值。公开标识对话框不是 `/v1/models` 接口。新增权限和探测单元测试，待 CI 与实际视觉验收。OpenAPI 类型生成待同步。
+新增管理员接口 `GET /api/admin/inference/services` 和推理管理侧栏，按当前 OIDC issuer 统计全级联、AURA 2 和端到端的应用绑定。全级联与 AURA 2 已有网关路由；MiniCPM-o 标记待接入。对已配置固定上游的 HTTP(S) `/health` 发起两秒超时探测，不跟随重定向、不使用代理、不读取响应正文或返回内部地址。HTTP 200 仅表示健康端点正常，不等同于实际模型就绪；其他 HTTP 状态标记未知，连接失败标记探测失败。无新增数据库迁移。实际 Stage、GPU、活动会话、历史模式、首音及日志仍待运行时观测接口；参考架构明确标注，不提供虚假运行值。公开标识对话框不是 `/v1/models` 接口。新增权限和探测单元测试，待 CI 与实际视觉验收。OpenAPI 类型生成待同步。
 
 ## 模型供应商目录（待验证）
 
@@ -102,7 +102,7 @@ MCP 连接由管理员在控制台登记并加密存储，不再使用部署环�
 
 ## Realtime MCP 执行链路（待验证）
 
-新部署默认启用，已有显式 false 的部署须更新并重新创建 API 容器。对 cascade-local、cascade-api 与 aura 使用现有 Realtime Function Calling 协议；不改变推理服务内部的 MCP 配置，不接受客户端提供的 MCP URL 或凭据。首次 session.update 从应用授权动态加载云端工具 Schema，与客户端 Function 合并（总计最多 32 个，名称重复拒绝连接）；后续修改工具需重连。网关只执行上游产生的已登记云端 call_id，客户端不能伪造其结果。云端与客户端工具混合时由网关负责续轮：等待所有工具结果被上游确认、response.done completed，以及已输出音频的 playback.ack 后自动发出 response.create。中间 response.done 带 `console_mcp_pending: true`；SDK 此时不要自行开启新轮次，Playground 保持等待状态。每个用户轮次最多四次自动续轮；取消、确认的新输入、输出清除与断线取消在途任务。已发出的外部调用无法撤销其副作用。
+新部署默认启用，已有显式 false 的部署须更新并重新创建 API 容器。对 cascade 与 aura 使用现有 Realtime Function Calling 协议；不改变推理服务内部的 MCP 配置，不接受客户端提供的 MCP URL 或凭据。首次 session.update 从应用授权动态加载云端工具 Schema，与客户端 Function 合并（总计最多 32 个，名称重复拒绝连接）；后续修改工具需重连。网关只执行上游产生的已登记云端 call_id，客户端不能伪造其结果。云端与客户端工具混合时由网关负责续轮：等待所有工具结果被上游确认、response.done completed，以及已输出音频的 playback.ack 后自动发出 response.create。中间 response.done 带 `console_mcp_pending: true`；SDK 此时不要自行开启新轮次，Playground 保持等待状态。每个用户轮次最多四次自动续轮；取消、确认的新输入、输出清除与断线取消在途任务。已发出的外部调用无法撤销其副作用。
 
 新增 `console.mcp.completed` 事件，包含 call_id、name、request_id、status、elapsed_ms，仅用于当前连接诊断，不含工具参数/结果；Playground 工具记录最多 200 条，不持久化。执行授权由 Executor 实时复核，变更后的旧工具路由需重连刷新。启用前需在真实 Native Cascade 与 AURA 上验证 Function 事件、混合调用、播放确认及打断。当前测试使用模拟上游和真实 PostgreSQL 授权，不代表实机通过；没有新增数据库迁移。
 
@@ -213,7 +213,7 @@ npm run verify
 
 text 模式验证实际文本生成是否返回随机标识；function 模式验证实际生成一个名称及 JSON 参数正确的结构化工具调用，不执行外部工具、不继续下一轮。它是观测到的单次能力证据，不是永久兼容性认证；Thinking、工具结果续轮和 ASR 仍需单独验证。first_output_ms 为文本首输出或已验证函数参数完成的耗时，包含 Native 路径开销，不是纯供应商 TTFT。结果不可用、超时、错误和路由变更分别记录，不伪造成功。
 
-为避免管理探测抢占生产会话，发起前须显式暂停 cascade-api 接入（现有维护接口），等待该服务的 Gateway 活跃租约归零；部署者还需阻止绕过 Gateway 的直连流量。与 Native 探测、Stage 操作、滚动任务共用数据库排他保护，探测期间禁止恢复接入、相关模型/供应商配置变更或删除。请求限时 30 秒，同身份域 30 秒冷却，进程中断保留限时保护并显示 unknown。最新相同请求 ID 不重复发起；路由/密钥/版本变化后旧结果显示 stale。探测完成不自动恢复接入，也不自动改变模型可用状态。
+为避免管理探测抢占生产会话，发起前须显式暂停 cascade 接入（现有维护接口），等待该服务的 Gateway 活跃租约归零；部署者还需阻止绕过 Gateway 的直连流量。与 Native 探测、Stage 操作、滚动任务共用数据库排他保护，探测期间禁止恢复接入、相关模型/供应商配置变更或删除。请求限时 30 秒，同身份域 30 秒冷却，进程中断保留限时保护并显示 unknown。最新相同请求 ID 不重复发起；路由/密钥/版本变化后旧结果显示 stale。探测完成不自动恢复接入，也不自动改变模型可用状态。
 
 本次只实现后端、迁移、HTTP 契约及模拟 Native WebSocket/数据库回归测试。未修改任何 UI，后续先提供设计稿并取得明确批准。待 CI、部署迁移及真实供应商/Native Stage 联调；模拟测试不能代替实机生成验收。
 
@@ -239,7 +239,7 @@ GET /api/admin/providers/{provider_id}/balance 可选 model_id 查询独立模�
 
 ## Managed API ASR：应用级远程识别（待验证，迁移 0036）
 
-新增 apps.asr_model_id（可空）及索引。仅托管的 cascade-api 应用可绑定启用的 ASR 目录模型；GET /api/me/apps/available-api-asr-models 返回可选择的模型，AppInput/AppEdit/AppView 返回/接受 asr_model_id。旧客户端省略字段保留绑定；显式 null 恢复本地 ASR，切换流水线清除不兼容绑定。模型引用统计含 ASR，Provider 计数按应用去重；禁止删除或改变已引用模型的 kind。降级 0036 停用远程 ASR 应用，防止无意切换本地识别。
+新增 apps.asr_model_id（可空）及索引。具有托管 ASR 能力的全级联应用可绑定启用的 ASR 目录模型；GET /api/me/apps/available-api-asr-models 返回可选择的模型，AppInput/AppEdit/AppView 返回/接受 asr_model_id。旧客户端省略字段保留绑定；显式 null 恢复本地 ASR，切换流水线清除不兼容绑定。模型引用统计含 ASR，Provider 计数按应用去重；禁止删除或改变已引用模型的 kind。降级 0036 停用远程 ASR 应用，防止无意切换本地识别。
 
 运行时：客户端只持有 Application API Key。Gateway 固定 LLM 与 ASR 两个独立目录绑定和版本；每次 session.update 附加独立的短期签名 ASR proof，Native Head 验签并将绑定固定在该会话内。Gateway 等待 Native 从真实 runtime_config 返回匹配的内部 ASR 路由确认后才放行其他输入；旧版 Head 或错误配置拒绝会话，不会偷偷走本地 ASR。Proof 和确认字段不返回给客户端。密钥轮换、停用和版本变化使旧绑定/会话失效。
 
