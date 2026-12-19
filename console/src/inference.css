@@ -160,3 +160,5 @@
   .inferenceMaintenanceGrid { grid-template-columns:minmax(0,1fr) }
   .inferenceOperationHeader { display:none }
 }
+
+.inferenceMaintenanceSummary strong { display:block;font:var(--od-title)/1.4 var(--od-metric);font-variant-numeric:tabular-nums }

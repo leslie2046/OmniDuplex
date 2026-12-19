@@ -7,7 +7,6 @@ const problems={
  missing:['404','找不到此页面','链接可能已失效，或对应的资源已被删除。','我的应用','apps','FileQuestion'],
  failure:['500','服务暂时出错','请求未完成。若问题持续，请向管理员提供请求编号 demo_5038。','重试','sessions','ServerCrash'],
  expired:['登录过期','请重新登录','登录凭据已失效。重新通过 OIDC 验证身份后继续。','重新登录','','LockKeyhole'],
- maintenance:['维护中','控制台正在维护','预计 15:30 恢复访问。已建立的语音会话可继续使用。','检查恢复状态','sessions','Wrench']
 }
 Object.assign(pages,{settings:['系统设置','Settings2'],limits:['准入与并发','Gauge'],retention:['日志保留','Archive'],logs:['Stage 日志','Terminal'],discovery:['批量导入模型','ScanSearch'],schema:['工具测试','Braces'],empty:['首次使用','Inbox'],loading:['加载中','Loader'],retry:['加载失败','CloudOff']})
 admin.push('settings')

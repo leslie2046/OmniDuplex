@@ -4,9 +4,11 @@ import { createRoot } from 'react-dom/client'
 import { QueryClientProvider, useMutation, useQuery } from '@tanstack/react-query'
 import { Alert, Button, ConsoleTheme, Dialog, Icon, Spin, Workspace, type Mode, type NavigationGroup } from './ui'
 import { accountLabel, loadSession, queries, request, roleNames, type Session } from './client'
-import { normalizeLegacyRoute, useRoute } from './router'
+import { followLink, normalizeLegacyRoute, useRoute } from './router'
 import Apps from './apps'
+import DeveloperGuide from './developer-guide'
 import DashboardPanel from './dashboard'
+import SessionDetailPage from './session-detail'
 import InferencePanel from './inference'
 import AlertCenter from './alert-center'
 import {appModes} from './app-modes'
@@ -24,7 +26,7 @@ const outcome = new URLSearchParams(location.search).get('auth')
 const errors: Record<string,string> = {
   expired:'登录已过期，请重新登录。',
   unavailable:'暂时无法连接身份服务，请稍后重试。',
-  failed:'登录未完成，请重新尝试或联系管理员。'
+  failed:'SSO 登录未完成，请重新尝试或联系管理员。'
 }
 if (outcome) history.replaceState(null,'','/')
 normalizeLegacyRoute()
@@ -52,8 +54,10 @@ function App() {
   const route=useRoute()
   const [,page,appId,detailTab]=route.split('/')
   const apps=page==='apps'
+  const guide=page==='guide'
   const play=page==='playground'
   const dashboard=page==='dashboard'
+  const sessionDetail=page==='sessions'&&Boolean(appId)
   const services=page==='services'
   const providers=page==='providers'
   const mcp=page==='mcp'
@@ -84,7 +88,7 @@ function App() {
   const disabled=!session&&outcome==='disabled'
   const isAdmin=user?.role==='admin'
   const groups=isAdmin?[personal,inference,system]:[personal]
-  const currentLink=dashboard?personal.links[0]:play?personal.links[1]:apps?personal.links[2]:
+  const currentLink=sessionDetail?{id:'dashboard',label:'会话详情'}:guide?{id:'guide',label:'开发文档'}:dashboard?personal.links[0]:play?personal.links[1]:apps?personal.links[2]:
     providers&&isAdmin?inference.links[1]:services&&isAdmin?inference.links[0]:
     page==='alerts'&&isAdmin?inference.links[2]:settings&&isAdmin?system.links[2]:audit&&isAdmin?system.links[1]:mcp?personal.links[3]:isAdmin&&route!==accountRoute?system.links[0]:undefined
   const settingsDetail=settings&&isAdmin?settingsTab(route):null
@@ -108,11 +112,11 @@ function App() {
   return <ConsoleTheme mode={theme}>
     {active&&session&&!me.error?<Workspace groups={groups} current={current} siteName={siteName} mode={theme} onTheme={toggleTheme}
       account={{username:user.username??null,role:user.auth_source==='local'?'超级管理员':roleNames[user.role],href:accountRoute}}
-      loggingOut={logout.isPending} onLogout={()=>logout.mutate(session)}
-      footer={<a href="https://github.com/leslie2046/OmniDuplex#console-docker"><Icon name="BookOpen"/>开发文档</a>}>
+      notificationHref="/alerts" loggingOut={logout.isPending} onLogout={()=>logout.mutate(session)}
+      footer={<a href="/guide" onClick={followLink}><Icon name="BookOpen"/>开发文档</a>}>
       {error&&<Alert type="error" message={error.message}/>}
-      {page==='alerts'?<AlertCenter key={user.id} session={session} route={route}/>:audit&&isAdmin?<AuditPanel key={user.id} session={session}/>:settings&&isAdmin?<PlatformSettingsPanel key={user.id} session={session} route={route}/>:mcp?<McpPanel key={user.id} session={session}/>:providers?<ProvidersPanel key={user.id} session={session}/>:services?<InferencePanel key={user.id} session={session} serviceId={appId} detailTab={detailTab}/>:dashboard?<DashboardPanel key={user.id} session={session}/>:play?<Playground key={user.id} session={session} appId={appId}/>:apps?<Apps key={user.id} session={session} route={route}/>:
-        current.id==='users'?<UsersPanel key={user.id} session={session}/>:
+      {sessionDetail?<SessionDetailPage key={appId} sessionId={appId} userId={user.id}/>:page==='alerts'?<AlertCenter key={user.id} session={session} route={route}/>:audit&&isAdmin?<AuditPanel key={user.id} session={session}/>:settings&&isAdmin?<PlatformSettingsPanel key={user.id} session={session} route={route}/>:mcp?<McpPanel key={user.id} session={session}/>:providers?<ProvidersPanel key={user.id} session={session}/>:services?<InferencePanel key={user.id} session={session} serviceId={appId} detailTab={detailTab}/>:dashboard?<DashboardPanel key={user.id} session={session}/>:play?<Playground key={user.id} session={session} appId={appId}/>:apps?<Apps key={user.id} session={session} route={route}/>:
+        guide?<DeveloperGuide key={user.id} session={session} appId={appId}/>:current.id==='users'?<UsersPanel key={user.id} session={session}/>:
         <section className="profile panel">
           <Icon name="ShieldCheck" size={32}/><h1>我的账户</h1>
           <dl><dt>用户名</dt><dd>{user.username||'未同步，请重新登录'}</dd><dt>邮箱</dt><dd>{user.email||'未提供'}</dd>

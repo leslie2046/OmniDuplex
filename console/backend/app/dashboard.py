@@ -3,7 +3,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import case, func, or_, select, distinct, tuple_
+from sqlalchemy import case, false, func, or_, select, distinct, tuple_
 from sqlalchemy.orm import Session
 
 from .access import account_label, now
@@ -15,6 +15,11 @@ class DashboardApp(BaseModel):
     name: str
     owner: str
     owned: bool
+
+
+class DashboardRollupApp(BaseModel):
+    id: str
+    name: str
 
 
 class HourBucket(BaseModel):
@@ -39,6 +44,8 @@ class DashboardRow(BaseModel):
 
 class DashboardView(BaseModel):
     apps: list[DashboardApp]
+    platform_apps: list[DashboardRollupApp]
+    session_history_scope: Literal["issuer"]
     start: date
     end: date
     sessions: int
@@ -66,6 +73,7 @@ def dashboard_router(database, current):
     def dashboard(actor: User = Depends(current), db: Session = Depends(database),
                   start: date | None = None, end: date | None = None,
                   app_id: str | None = Query(None, max_length=36),
+                  detail_app_id: str | None = Query(None, max_length=36),
                   q: str = Query("", max_length=100),
                   page: int = Query(1, ge=1, le=1000000)) -> DashboardView:
         if actor.status != "active":
@@ -77,19 +85,30 @@ def dashboard_router(database, current):
         lower = datetime.combine(start, time.min, timezone.utc)
         upper = datetime.combine(end + timedelta(days=1), time.min, timezone.utc)
 
-        # Scope every query by issuer and, for non-admins, the authenticated owner.
-        scope = [User.issuer == actor.issuer]
-        if actor.role != "admin":
-            scope.append(User.id == actor.id)
-        app_rows = db.execute(select(Application.id, Application.name, User.username, User.id)
-                              .join(User, User.id == Application.owner_id)
-                              .where(*scope).order_by(Application.name, Application.id))
+        # The shared application directory already allows active users to see same-issuer names.
+        # Rollup options intentionally omit owner and any application configuration or credentials.
+        issuer_scope = User.issuer == actor.issuer
+        app_query = (select(Application.id, Application.name, User.username, User.id)
+                     .join(User, User.id == Application.owner_id)
+                     .where(issuer_scope).order_by(Application.name, Application.id))
+        app_rows = db.execute(app_query).all()
+        platform_apps = [DashboardRollupApp(id=aid, name=name) for aid, name, _, _ in app_rows]
         apps = [DashboardApp(id=aid, name=name, owner=account_label(owner, uid), owned=uid == actor.id)
-                for aid, name, owner, uid in app_rows]
+                for aid, name, owner, uid in app_rows if actor.role == "admin" or uid == actor.id]
+
         log = RealtimeSession
-        base = [*scope, log.started_at >= lower, log.started_at < upper]
+        date_scope = [log.started_at >= lower, log.started_at < upper]
+        base = [issuer_scope, *date_scope]
         if app_id:
-            base.append(log.app_id == app_id)
+            # A guessed foreign, deleted or nonexistent ID gets the same zero rollup.
+            owner_id = next((uid for aid, _, _, uid in app_rows if aid == app_id), None)
+            base.append((log.app_id == app_id) & (log.user_id == owner_id)
+                        if owner_id is not None else false())
+        detail = [issuer_scope, *date_scope]
+        if detail_app_id:
+            detail_owner = next((uid for aid, _, _, uid in app_rows if aid == detail_app_id), None)
+            detail.append((log.app_id == detail_app_id) & (log.user_id == detail_owner)
+                          if detail_owner is not None else false())
         state = case((log.ended_at.is_(None), "open"),
                      (log.end_reason.in_(("client_closed", "upstream_closed", "revoked")), "ended"),
                      else_="failed")
@@ -121,8 +140,9 @@ def dashboard_router(database, current):
         response_counts = dict(db.execute(select(response_hour, func.count(trace.id))
             .join(log, log.id == trace.session_id).join(User, User.id == log.user_id)
             .where(*base).group_by(response_hour)).all())
+        detail_sessions = select(log.id).join(User, User.id == log.user_id).where(*detail).subquery()
         per_session = (select(trace.session_id, func.avg(trace.ttfa_ms).label("avg_ttfa"))
-                       .join(scoped, scoped.c.id == trace.session_id)
+                       .join(detail_sessions, detail_sessions.c.id == trace.session_id)
                        .where(complete).group_by(trace.session_id).subquery())
 
         hour = func.date_trunc("hour", func.timezone("UTC", log.started_at))
@@ -141,17 +161,19 @@ def dashboard_router(database, current):
         query = (select(log, Application.name, User.username, state, per_session.c.avg_ttfa)
                  .join(User, User.id == log.user_id)
                  .outerjoin(Application, (Application.id == log.app_id) &
-                            (Application.owner_id == log.user_id)).outerjoin(per_session, per_session.c.session_id == log.id).where(*base))
+                            (Application.owner_id == log.user_id)).outerjoin(per_session, per_session.c.session_id == log.id).where(*detail))
         if term := q.strip():
-            query = query.where(or_(log.id.icontains(term, autoescape=True),
-                                    log.app_id.icontains(term, autoescape=True),
-                                    Application.name.icontains(term, autoescape=True),
-                                    User.name.icontains(term, autoescape=True),
-                                    User.username.icontains(term, autoescape=True)))
+            matches = [log.id.icontains(term, autoescape=True), log.app_id.icontains(term, autoescape=True),
+                       Application.name.icontains(term, autoescape=True)]
+            if actor.role == "admin":
+                matches.extend([User.name.icontains(term, autoescape=True),
+                                User.username.icontains(term, autoescape=True)])
+            query = query.where(or_(*matches))
         total = db.scalar(select(func.count()).select_from(query.subquery()))
         rows = db.execute(query.order_by(log.started_at.desc(), log.id.desc())
                           .offset((page - 1) * 10).limit(10))
-        return DashboardView(apps=apps, start=start, end=end, sessions=metrics[0],
+        return DashboardView(apps=apps, platform_apps=platform_apps, session_history_scope="issuer",
+                             start=start, end=end, sessions=metrics[0],
                              closed_duration_seconds=int(metrics[1]), browser_sessions=metrics[2],
                              sdk_sessions=metrics[3], hours=hours, total=total,
                              responses=samples[0], linked_inputs=samples[1],
@@ -159,7 +181,8 @@ def dashboard_router(database, current):
                              output_tokens=int(samples[3]) if samples[3] is not None else None,
                              token_samples=samples[4], avg_ttfa_ms=round(samples[5]) if samples[5] is not None else None,
                              ttfa_samples=samples[6], ready_sessions=ready[0], measured_attempts=ready[1], rows=[
-            DashboardRow(id=row.id, app_id=row.app_id, app_name=name, owner=account_label(owner, row.user_id),
+            DashboardRow(id=row.id, app_id=row.app_id, app_name=name, owner=(account_label(owner, row.user_id)
+                                if actor.role == "admin" or row.user_id == actor.id else ""),
                          owned=row.user_id == actor.id, source=row.source, status=label,
                          started_at=row.started_at, ended_at=row.ended_at,
                          duration_seconds=max(0, int((row.ended_at - row.started_at).total_seconds()))

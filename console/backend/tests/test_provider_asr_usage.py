@@ -115,7 +115,7 @@ def test_asr_usage_scope_deduplication_and_no_response_trace(setup):
         assert items[f"{1:064x}"]["status"]=="succeeded" and items[f"{1:064x}"]["response_trace_observed"] is True
         assert items[f"{2:064x}"]["response_trace_observed"] is False
         assert items[f"{5:064x}"]["response_trace_observed"] is None
-        assert member.get("/api/me/sessions/s3/asr-calls").status_code==404
+        assert member.get("/api/me/sessions/s3/asr-calls").is_success
         assert admin.get("/api/me/sessions/foreign/asr-calls").status_code==404
         with Session(engine) as db,db.begin():
             db.delete(db.get(RealtimeSession,"s1"))

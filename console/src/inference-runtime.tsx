@@ -180,9 +180,9 @@ export function RuntimeOverview({monitor,profile,session,refresh,deployment,hist
 }
 export function RuntimeOperations({monitor,session}:{monitor?:Monitor;session:Session}){
   const controls=useStageTargets(session)
-  if(!monitor)return <section className="panel"><Empty description="尚未配置运维实例"/></section>
-  return <section className="panel">
-    {controls.isError?<Alert type="error" message="无法读取 Stage 运维权限"/>:controls.isPending?<Spin/>:controls.data?.includes(monitor.id)?<StageOperations key={monitor.id} monitor={monitor} session={session}/>:<Notice>此实例未配置 Stage Control 运维入口。</Notice>}
+  if(monitor&&!controls.isError&&!controls.isPending&&controls.data?.includes(monitor.id))return <StageOperations key={monitor.id} monitor={monitor} session={session}/>
+  return <section className="panel" aria-label="Stage 远程运维"><h2>Stage 远程运维</h2>
+    {!monitor?<Empty description="尚未配置运维实例"/>:controls.isError?<Alert type="error" message="无法读取 Stage 运维权限"/>:controls.isPending?<Spin/>:<Notice>此实例未配置 Stage Control 运维入口。</Notice>}
   </section>
 }
 

@@ -64,3 +64,16 @@ pre.snippet { white-space:pre-wrap;max-height:45vh;overflow:auto }
 @media(max-width:1000px){ .keyName,.keyActions .ant-btn { min-height:var(--od-hit) } }
 
 .appFormActions {gap:var(--od-space-2)}
+
+/* Matches the reviewed application list and create/empty/retry references. */
+.appFiltersBar { display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center }
+.appFiltersBar .appFilters { display:grid;grid-template-columns:minmax(0,320px) max-content;align-items:center;min-width:0 }
+.appFiltersBar .appFilters .ant-input-affix-wrapper { width:100%;min-width:0 }
+.appFiltersBar .appFilters .ant-select { width:auto }
+.appCreateInfo .appForm { gap:var(--od-space-3) }
+.appCreateInfo .appFormActions { margin-top:0 }
+.appListState { min-block-size:calc(16 * var(--od-space-8));justify-items:center;align-content:center;text-align:center;gap:var(--od-space-3) }
+.appListState h2,.appListState p { margin:0 }
+.appListStateIcon { display:grid;place-items:center;width:var(--od-large-control);height:var(--od-large-control);border-radius:var(--od-panel-radius);background:var(--od-selected);color:var(--od-action) }
+@media(max-width:700px){ .appListState { min-block-size:calc(10 * var(--od-space-8)) } .appFiltersBar { grid-template-columns:minmax(0,1fr) } .appFiltersBar .appFilters { grid-template-columns:minmax(0,1fr) } }
+.developerGuideSections { display:grid;gap:var(--od-gap);min-width:0 }

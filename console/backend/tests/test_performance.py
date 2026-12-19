@@ -150,7 +150,7 @@ def test_trace_persistence_scope_and_dashboard(setup):
         assert data["items"][0]["input_ref"] == data["items"][1]["input_ref"]
         assert "private query" not in page.text and "user-input" not in page.text
         assert admin.get(url).status_code == 200
-        assert member.get("/api/me/sessions/ses_other/responses").status_code == 404
+        assert member.get("/api/me/sessions/ses_other/responses").json()["items"] == []
         assert member.get("/api/me/sessions/ses_legacy/responses").json()["trace_enabled"] is False
         stats = member.get("/api/me/dashboard", params={"app_id": app["id"]})
         assert stats.status_code == 200, stats.text

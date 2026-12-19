@@ -2,11 +2,12 @@ from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .models import ProviderAsrSample, RealtimeMcpCall, RealtimeResponse, RealtimeSession, User
+from .models import Application, ProviderAsrSample, RealtimeMcpCall, RealtimeResponse, RealtimeSession, User
+from .performance import merge_stages, obj
 
 
 class GatewayTimeline(BaseModel):
@@ -18,9 +19,19 @@ class GatewayTimeline(BaseModel):
     response_end_ms: int | None
 
 
-class NativeRequestTrace(BaseModel):
-    request_ref: str
+class StageMetadata(BaseModel):
     stages: dict[str, dict[str, float | int | bool]]
+
+    @field_validator("stages", mode="before")
+    @classmethod
+    def allowlisted_metrics(cls, value):
+        projected = {}
+        merge_stages(projected, obj(value))
+        return {stage: metrics for stage, metrics in projected.items() if metrics}
+
+
+class NativeRequestTrace(StageMetadata):
+    request_ref: str
 
 
 class LocalTraceDetail(BaseModel):
@@ -29,7 +40,7 @@ class LocalTraceDetail(BaseModel):
     native_requests_truncated: bool
 
 
-class ResponseTrace(BaseModel):
+class ResponseTrace(StageMetadata):
     model_config = ConfigDict(from_attributes=True)
     id: str
     input_ref: str | None
@@ -46,8 +57,18 @@ class ResponseTrace(BaseModel):
     input_tokens: int | None
     output_tokens: int | None
     token_source: str | None
-    stages: dict[str, dict[str, float | int | bool]]
     trace_detail: LocalTraceDetail | None
+
+
+class SessionDetail(BaseModel):
+    id: str
+    app_id: str
+    app_name: str | None
+    source: Literal["browser", "sdk"]
+    status: Literal["open", "ended", "failed"]
+    started_at: datetime
+    ready_at: datetime | None
+    ended_at: datetime | None
 
 
 class TracePage(BaseModel):
@@ -96,12 +117,10 @@ class McpCallPage(BaseModel):
     items: list[McpCallTrace]
 
 
-def visible_session(db, actor, session_id):
+def platform_trace_session(db, actor, session_id):
     if actor.status != "active":
         raise HTTPException(403, "active_required")
     scope = [User.issuer == actor.issuer, RealtimeSession.id == session_id]
-    if actor.role != "admin":
-        scope.append(RealtimeSession.user_id == actor.id)
     record = db.scalar(select(RealtimeSession).join(User, User.id == RealtimeSession.user_id).where(*scope))
     if not record:
         raise HTTPException(404, "session_missing")
@@ -111,10 +130,21 @@ def visible_session(db, actor, session_id):
 def performance_router(database, current):
     api = APIRouter()
 
+    @api.get("/api/me/sessions/{session_id}")
+    def connection(session_id: str, actor: User = Depends(current), db: Session = Depends(database)) -> SessionDetail:
+        record = platform_trace_session(db, actor, session_id)
+        app_name = db.scalar(select(Application.name).where(Application.id == record.app_id,
+                                                           Application.owner_id == record.user_id))
+        state = ("open" if record.ended_at is None else
+                 "ended" if record.end_reason in ("client_closed", "upstream_closed", "revoked") else "failed")
+        return SessionDetail(id=record.id, app_id=record.app_id, app_name=app_name,
+                             source=record.source, status=state, started_at=record.started_at,
+                             ready_at=record.ready_at, ended_at=record.ended_at)
+
     @api.get("/api/me/sessions/{session_id}/responses")
     def traces(session_id: str, actor: User = Depends(current), db: Session = Depends(database),
                page: int = Query(1, ge=1, le=1000000)) -> TracePage:
-        record = visible_session(db, actor, session_id)
+        record = platform_trace_session(db, actor, session_id)
         query = select(RealtimeResponse).where(RealtimeResponse.session_id == record.id)
         total = db.scalar(select(func.count()).select_from(query.subquery()))
         items = db.scalars(query.order_by(RealtimeResponse.started_at, RealtimeResponse.id)
@@ -125,7 +155,7 @@ def performance_router(database, current):
     @api.get("/api/me/sessions/{session_id}/asr-calls")
     def asr_calls(session_id: str, actor: User = Depends(current), db: Session = Depends(database),
                   page: int = Query(1, ge=1, le=1000000)) -> AsrCallPage:
-        record = visible_session(db, actor, session_id)
+        record = platform_trace_session(db, actor, session_id)
         sample = ProviderAsrSample
         scope = sample.session_id == record.id
         linked = select(RealtimeResponse.id).where(
@@ -144,7 +174,7 @@ def performance_router(database, current):
     def mcp_calls(session_id: str, actor: User = Depends(current), db: Session = Depends(database),
                   page: int = Query(1, ge=1, le=1000000),
                   response_ref: str | None = Query(None, pattern=r'^[0-9a-f]{64}$')) -> McpCallPage:
-        record = visible_session(db, actor, session_id)
+        record = platform_trace_session(db, actor, session_id)
         query = select(RealtimeMcpCall).where(RealtimeMcpCall.session_id == record.id)
         if response_ref is not None:
             if not db.scalar(select(RealtimeResponse.id).where(RealtimeResponse.session_id == record.id,
