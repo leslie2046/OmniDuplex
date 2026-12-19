@@ -50,6 +50,7 @@
 **状态：待开发。** 不改变 P0–P9 实施顺序，不将现有增量 TTS 或 WebSocket 音频流式输出等同于模型级增量推理。
 
 - [ ] 云端调研与适配：优先验证千问 Audio 3.1 Flash / Qwen3-TTS Realtime、CosyVoice、火山豆包 TTS / 声音复刻、MiniMax Turbo；以实际模型版本和官方接口能力为准，不预设所有型号均支持双向流式。
+- [ ] 讯飞一句话复刻：优先适配标准版双向流式 WebSocket（status 0/1/2、递增 seq），验证无标点增量输入、首包触发、会话时限、结束帧及主动取消；多风格版单独核实，不继承标准版能力。参考[官方文档](https://www.xfyun.cn/doc/spark/reproduction.html)，实际能力及延迟以实测为准。
 - [ ] 本地推理：验证 CosyVoice 2/3 的双流式能力，以及 vLLM-Omni Qwen3-TTS 的增量文本输入；区分 async_chunk、服务端断句与模型级增量推理。
 - [ ] 统一 TTS Adapter：抽象 start、append_text、finish、cancel、receive_audio 生命周期；支持 LLM delta 直接输入、并行收发、背压、尾部刷新、连接复用及超时处理，按供应商能力回退到现有断句或完整文本合成。避免回退造成重复播放。
 - [ ] Provider YAML：声明 streaming_input、streaming_output、session_reuse、cancel 及输入模式、传输协议等能力；按实际接口填写，保持既有配置兼容。涉及 Console UI 变更时先按 AGENTS.md 审核原型。
