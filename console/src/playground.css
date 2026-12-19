@@ -80,3 +80,36 @@
 }
 
 @media(min-width:701px) and (max-width:1140px) { .labConfig { grid-template-columns:repeat(2,minmax(0,1fr)) } }
+
+/* Restore the approved compact call header, prompt card and performance hierarchy. */
+.labPicker .ant-select { width:auto;max-width:min(100%,245px);font-size:var(--od-heading);font-weight:600 }
+.labPicker .ant-select-selection-item { color:var(--od-text) }
+.playgroundCall { gap:var(--od-space-2) }
+.playgroundCall .identity i { border-radius:var(--od-panel-radius) }
+.callControls .ant-btn { min-height:var(--od-hit);font-weight:600 }
+.callControls .ant-btn-dangerous { background:var(--od-danger);border-color:var(--od-danger);color:var(--od-bg) }
+:root[data-theme=dark] .callControls .ant-btn-dangerous { color:var(--od-bg) }
+.callControls .ant-btn-dangerous:not(:disabled):hover { background:var(--od-surface);color:var(--od-danger);border-color:var(--od-danger) }
+.pgPrompt { display:grid;gap:var(--od-space-2);padding:var(--od-space-3);background:var(--od-bg);border-radius:var(--od-control-radius) }
+.pgPrompt .ant-input:disabled.pgPromptPreview { border-color:transparent;background:transparent;color:var(--od-text);cursor:default;padding:0;resize:none }
+.turnMetricCards small { margin:0 }
+.turnMetricCards>div>div>small { display:inline;white-space:nowrap }
+.turnDecode { border-bottom:1px solid var(--od-line);padding-block-end:var(--od-space-3) }
+.turnTimingRow[data-stage=TTFA] .turnTimingBar { fill:var(--od-warning) }
+.turnGatewayDetails summary { cursor:pointer;color:var(--od-link) }
+.turnGatewayDetails[open]>summary { margin-block-end:var(--od-space-2) }
+@media(max-width:700px) {
+  .labPicker .ant-select { font-size:var(--od-body) }
+  .turnMetricCards>div { padding:var(--od-space-2) }
+}
+
+.callWave.live svg { animation:playground-speech-wave 1.25s ease-in-out infinite;transform-origin:center }
+@keyframes playground-speech-wave { 0%,100% {transform:scaleY(.89)} 50% {transform:scaleY(1.04)} }
+@media(prefers-reduced-motion:reduce) { .callWave.live svg {animation:none} }
+.pgToolGrants { margin:0;padding:0;list-style:none }
+.pgToolGrants li { display:flex;justify-content:space-between;align-items:center;gap:var(--od-space-3);min-width:0;padding-block:var(--od-space-3);border-bottom:1px solid var(--od-line) }
+.pgToolGrants li:first-child { padding-block-start:0 }
+.pgToolGrants li:last-child { border-bottom:0;padding-block-end:0 }
+.pgToolGrants li>small { flex:none }
+.pgOverrideFields label { display:grid;gap:var(--od-space-2) }
+.pgOverrideActions { justify-content:flex-end }

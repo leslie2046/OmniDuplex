@@ -50,3 +50,28 @@ def request_trace_snapshot(result):
         if row:
             rows[key] = row
     return {"request_ref": ref, "stages": rows} if rows else None
+
+
+
+def request_input_item_id(payload):
+    """Only report the unique input item explicitly owned by this voice append.
+
+    Multiple distinct committed audio segments deliberately have no single
+    alias. Never consult chronological history or a different request.
+    """
+    if not isinstance(payload, Mapping):
+        return None
+    values = set()
+    direct = payload.get("realtime_item_id")
+    if direct is not None:
+        if not isinstance(direct, str) or not 1 <= len(direct) <= 256:
+            return None
+        values.add(direct)
+    segments = payload.get("committed_audio_segments")
+    if isinstance(segments, list):
+        for segment in segments:
+            key = segment.get("item_id") if isinstance(segment, Mapping) else None
+            if not isinstance(key, str) or not 1 <= len(key) <= 256:
+                return None
+            values.add(key)
+    return next(iter(values)) if len(values) == 1 else None

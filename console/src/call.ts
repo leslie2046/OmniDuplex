@@ -3,9 +3,11 @@ import captureUrl from './capture.js?url&no-inline'
 import { request } from './client'
 import type { RealtimeModel } from './app-modes'
 import { BrowserPlayback, type BrowserPlaybackRecord } from './browser-playback'
-import { realtimeId, type LiveTrace, type RealtimeResponseLink } from './playground-turns'
+import type { LiveTrace, RealtimeResponseLink } from './playground-turns'
+import {realtimeId, responseInputReference, type RealtimeInputReference} from './realtime-input-reference'
 
 export type Line = {id:string, speaker:string, text:string, channel:string, inputId?:string, responseId?:string, at?:string}
+export type PlaygroundOverrides={temperature?:number;max_tokens?:number;tts_speaker?:string;overlap_policy?:'barge_in_on_speech'|'listen_only'}
 export type ToolRecord = {call_id:string;name:string;request_id:string;status:string;elapsed_ms:number}
 type Events = {
   performance?:(record:LiveTrace)=>void
@@ -13,6 +15,8 @@ type Events = {
   playback?:(record:BrowserPlaybackRecord)=>void
   tool?:(record:ToolRecord)=>void
   waiting:(value:boolean)=>void
+  interruptible?:(value:boolean)=>void
+  speaking?:(value:boolean)=>void
   connected:()=>void
   ended:(error?:string)=>void
   transcript:(line:Line,append:boolean)=>void
@@ -40,6 +44,9 @@ export class Call {
   private cursor=new Map<string,number>()
   private nextStart=0
   private inputMs=0
+  private muted=false
+  private currentResponse?:string
+  private interrupted=new Set<string>()
 
   private replyTimeout?:number
   private turn=0
@@ -75,7 +82,7 @@ export class Call {
     }
   }
 
-  async start(appId:string,model:RealtimeModel,csrf:string,instructions:string,inheritOutput=false) {
+  async start(appId:string,model:RealtimeModel,csrf:string,instructions:string,inheritOutput=false,override:PlaygroundOverrides={}) {
     let error='无法使用麦克风，请检查浏览器权限、音频设备和 HTTPS 连接。'
     try {
       if(!this.textOnly) await this.openMicrophone()
@@ -95,11 +102,17 @@ export class Call {
       url.protocol=location.protocol==='https:'?'wss:':'ws:'
       const socket=this.socket=new WebSocket(url)
       const extra_body=model==='aura'?
-        {...settings.extra_body,presence_penalty:0,repetition_penalty:1}:settings.extra_body
+        {...settings.extra_body,presence_penalty:0,repetition_penalty:1}:{...settings.extra_body}
+      const sampling={
+        ...(override.temperature!=null?{temperature:override.temperature}:{}),
+        ...(override.max_tokens!=null?{[model==='aura'?'max_response_output_tokens':'max_tokens']:override.max_tokens}:{})
+      }
+      const extras={...extra_body,...(!this.textOnly&&override.tts_speaker?{tts_speaker:override.tts_speaker}:{})}
       const prompt=instructions.trim()?{instructions}:{}
       const session=this.textOnly?
-        {model,modalities:['text'],turn_detection:null,extra_body,...prompt}:
-        {...settings,model,extra_body,...prompt,
+        {model,modalities:['text'],turn_detection:null,extra_body:extras,...sampling,...prompt}:
+        {...settings,model,extra_body:extras,...sampling,...prompt,
+          ...(override.overlap_policy?{overlap_policy:override.overlap_policy}:{}),
           ...(inheritOutput?{modalities:undefined}:{})}
       socket.onopen=()=>this.send({type:'session.update',session})
       socket.onclose=event=>this.stop(event.code===1013&&event.reason==='capacity_exhausted'?'平台并发已满，请稍后重新连接。':this.ready?'连接已断开，请重新连接。':error)
@@ -127,13 +140,47 @@ export class Call {
   }
 
   mute(value:boolean) {
+    this.muted=value
+    if(value)this.events.speaking?.(false)
     this.stream?.getAudioTracks().forEach(track=>{track.enabled=!value})
+  }
+
+  private interruptTarget() {
+    if(!this.ready||this.textOnly)return
+    if(this.currentResponse)return this.currentResponse
+    const ids=new Set([...this.playback.values()].filter(Boolean))
+    if(ids.size===1)return ids.values().next().value
+  }
+
+  private syncInterrupt() { this.events.interruptible?.(Boolean(this.interruptTarget())) }
+
+  private clearOutput(id?:string) {
+    this.timing.cancel(id)
+    for(const [source,response] of this.playback) {
+      if(id&&response!==id)continue
+      this.playback.delete(source)
+      source.stop()
+    }
+    if(!this.playback.size)this.nextStart=0
+  }
+
+  interrupt() {
+    const id=this.interruptTarget()
+    if(!id||this.socket?.readyState!==WebSocket.OPEN)return
+    this.interrupted.add(id)
+    if(this.interrupted.size>128)this.interrupted.delete(this.interrupted.values().next().value!)
+    if(this.currentResponse===id)this.currentResponse=undefined
+    this.clearOutput(id)
+    this.syncInterrupt()
+    this.send({type:'output_audio_buffer.clear',response_id:id})
   }
 
   stop=(error?:string)=>{
     if(this.abort.signal.aborted) return
     this.abort.abort()
     this.ready=false
+    this.events.speaking?.(false)
+    this.syncInterrupt()
     clearTimeout(this.timeout)
     clearInterval(this.heartbeat)
     clearTimeout(this.replyTimeout)
@@ -155,15 +202,25 @@ export class Call {
     }
   }
 
-  private receive(e:{type:string,response_id?:string,response?:{id:string,status:string,metadata?:{duplex_event?:{input_item_id?:string;realtime_item_id?:string}}},item_id?:string,
+  private receive(e:RealtimeInputReference & {type:string,response_id?:string,response?:{id:string,status:string},item_id?:string,
     input_item_id?:string,console_mcp_pending?:boolean,trace?:LiveTrace,playback_response_id?:string,error?:{code?:string},call_id?:string,name?:string,request_id?:string,status?:string,elapsed_ms?:number,delta?:string,text?:string,transcript?:string,audio?:string,sample_rate_hz?:number},received:number) {
     const type=e.type
-    if(!this.textOnly)this.timing.observe(e,received)
+    if(!this.textOnly){
+      this.timing.observe(e,received)
+      if(type==='input_audio_buffer.speech_started'&&this.ready&&!this.muted)this.events.speaking?.(true)
+      else if(type==='input_audio_buffer.speech_stopped'||type==='input_audio_buffer.committed'||type==='input_audio_buffer.cleared')this.events.speaking?.(false)
+    }
     if(typeof type==='string'&&!/\.delta$/.test(type)) this.events.event?.('接收',type)
     const id=realtimeId(e.response_id)||realtimeId(e.response?.id)||''
-    const meta=e.response?.metadata?.duplex_event
-    const inputId=realtimeId(e.input_item_id)||realtimeId(meta?.input_item_id)||realtimeId(meta?.realtime_item_id)
-    if(id&&(inputId||type==='response.done'))this.events.response?.({id,inputId,status:type==='response.done'?e.response?.status:undefined})
+    if(!this.textOnly&&type==='response.created'&&id&&!this.interrupted.has(id)){
+      this.currentResponse=id
+      this.syncInterrupt()
+    }else if(!this.textOnly&&type==='response.done'&&this.currentResponse===id){
+      this.currentResponse=undefined
+      this.syncInterrupt()
+    }
+    const link=responseInputReference(e)
+    if(id&&(link.inputId||link.conflict||type==='response.done'))this.events.response?.({id,...link,status:type==='response.done'?e.response?.status:undefined})
     if(type==='error'&&e.error?.code==='capacity_exhausted') return this.stop('平台并发已满，请稍后重新连接。')
     if(type==='error'||(type==='response.done'&&e.response?.status==='failed'))
       return this.stop('实时服务处理失败，请重试。')
@@ -192,15 +249,11 @@ export class Call {
       this.heartbeat=window.setInterval(()=>this.send({type:'session.heartbeat'}),30000)
       this.events.connected()
     } else if(type==='output_audio_buffer.cleared'||(type==='response.done'&&e.response?.status==='cancelled')) {
-      this.timing.cancel(id||undefined)
-      for(const [source,response] of this.playback) {
-        if(id&&response!==id) continue
-        this.playback.delete(source)
-        source.stop()
-      }
-      if(!this.playback.size) this.nextStart=0
+      if(!id||this.currentResponse===id)this.currentResponse=undefined
+      this.clearOutput(id||undefined)
+      this.syncInterrupt()
     } else if(type==='response.output_audio.delta'||type==='response.audio.delta') {
-      if(!this.textOnly) this.play(e.delta||e.audio||'',e.sample_rate_hz??24000,id,received,e.item_id)
+      if(!this.textOnly&&!this.interrupted.has(id))this.play(e.delta||e.audio||'',e.sample_rate_hz??24000,id,received,e.item_id)
     } else if(/input_audio_transcription|input_audio_transcript|asr\.transcript/.test(type)) {
       const text=e.transcript??e.text??e.delta
       const asrId=realtimeId(e.item_id)||realtimeId(e.input_item_id)
@@ -223,10 +276,13 @@ export class Call {
     source.buffer=buffer
     source.connect(ctx.destination)
     this.playback.set(source,id)
+    this.syncInterrupt()
     const end=(this.cursor.get(id)??0)+buffer.duration*1000
     this.cursor.set(id,end)
     source.onended=()=>{
-      if(!this.playback.delete(source)||!id||!this.ready) return
+      if(!this.playback.delete(source))return
+      this.syncInterrupt()
+      if(!id||!this.ready)return
       this.send({type:'playback.ack',response_id:id,item_id:item,played_ms:Math.round(end),committed_ms:Math.round(end)})
     }
     this.nextStart=Math.max(ctx.currentTime,this.nextStart)

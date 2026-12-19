@@ -8,11 +8,15 @@ from pathlib import Path
 
 RELATIVE = "engine/duplex/session/model_channel.py"
 OLD = '        if response_request_metrics:\n            metadata["response_request_metrics"] = dict(response_request_metrics)'
-NEW = '''        from omniduplex_native.request_trace import request_trace_snapshot
+PREVIOUS = '''        from omniduplex_native.request_trace import request_trace_snapshot
         request_trace = request_trace_snapshot(model_result)
         if request_trace is not None:
             metadata["omniduplex_request_trace"] = request_trace
 ''' + OLD
+NEW = PREVIOUS.replace(OLD, '''        input_item_id = model_result.get("omniduplex_input_item_id")
+        if isinstance(input_item_id, str) and 1 <= len(input_item_id) <= 256:
+            metadata["omniduplex_input_item_id"] = input_item_id
+''' + OLD)
 
 
 TOOL_EDITS = {
@@ -106,9 +110,10 @@ def apply(root):
     source = path.read_text()
     if source.count(NEW) == 1:
         return
-    if source.count(OLD) != 1:
+    original = PREVIOUS if source.count(PREVIOUS) == 1 else OLD
+    if source.count(original) != 1:
         raise RuntimeError("Unexpected native runtime metadata source for request trace correlation")
-    source = source.replace(OLD, NEW, 1)
+    source = source.replace(original, NEW, 1)
     ast.parse(source, filename=str(path))
     path.write_text(source)
 

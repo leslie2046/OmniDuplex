@@ -1,3 +1,4 @@
+import {responseInputReference,type RealtimeInputReference} from './realtime-input-reference'
 /**
  * Local, best-effort observation of the Web Audio output-device timeline.
  * A timestamp crossing a scheduled source start is not a microphone/loopback
@@ -9,8 +10,7 @@ export type BrowserPlaybackMetrics={
   browser_endpoint_to_playback_ms:number|null
 }
 export type BrowserPlaybackRecord=BrowserPlaybackMetrics&{response_id:string;response_ref?:string}
-type Event={type:string;response_id?:string;item_id?:string;input_item_id?:string;transcript?:string;text?:string;
-  response?:{id:string;metadata?:{duplex_event?:{input_item_id?:string;realtime_item_id?:string}}}}
+type Event=RealtimeInputReference & {type:string;response_id?:string;item_id?:string;input_item_id?:string;transcript?:string;text?:string;response?:{id:string}}
 type Anchor={asr?:number;endpoint?:number}
 type Pending={start:number;received:number;input?:string}
 const MAX_MS=120000
@@ -27,6 +27,7 @@ const elapsed=(from:number|undefined,to:number):number|null=>
 export class BrowserPlayback {
   private inputs=new Map<string,Anchor>()
   private links=new Map<string,string>()
+  private ambiguous=new Map<string,true>()
   private seen=new Map<string,true>()
   private pending=new Map<string,Pending>()
   private records=new Map<string,BrowserPlaybackRecord>()
@@ -48,8 +49,18 @@ export class BrowserPlayback {
       }
     }
     const rid=e.response_id||e.response?.id
-    const input=e.input_item_id||e.response?.metadata?.duplex_event?.input_item_id||e.response?.metadata?.duplex_event?.realtime_item_id
-    if(validId(rid)&&validId(input)&&!this.links.has(rid))put(this.links,rid,input,512)
+    const {inputId,conflict}=responseInputReference(e)
+    if(validId(rid)&&!this.ambiguous.has(rid)){
+      const previous=this.links.get(rid), pending=this.pending.get(rid)
+      if(conflict||(previous&&inputId&&previous!==inputId)){
+        this.links.delete(rid)
+        put(this.ambiguous,rid,true,512)
+        if(pending) pending.input=undefined
+      }else if(inputId){
+        put(this.links,rid,inputId,512)
+        if(pending) pending.input=inputId
+      }
+    }
   }
 
   track(ctx:AudioContext,id:string,start:number,received:number){
