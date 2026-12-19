@@ -5,6 +5,16 @@ import { screenshotFont } from './screenshot-font'
 
 const archive = (file:string) => pathToFileURL(resolve('../docs/design/console', file)).href
 const viewports = [1440, 1001, 390, 320]
+
+// Chromium uses platform text rasterization even with the same bundled font.
+const linuxSampleSnapshots = new Set([
+  'samples-390-light.png',
+  'samples-390-dark.png',
+  'confirm-1440.png',
+  'confirm-390.png',
+])
+const sampleSnapshot = (name: string) =>
+  process.platform === 'linux' && linuxSampleSnapshots.has(name) ? ['linux', name] : [name]
 declare const pages: Record<string, unknown>
 declare function route(): void
 
@@ -21,10 +31,10 @@ for(const width of [1440,390]) {
     for (const mode of ['light','dark']){
       if(mode==='dark') await page.getByText('切换主题').click()
       await page.mouse.move(0,0)
-      await expect(page.locator('main')).toHaveScreenshot('samples-'+width+'-'+mode+'.png')
+      await expect(page.locator('main')).toHaveScreenshot(sampleSnapshot('samples-'+width+'-'+mode+'.png'))
     }
     await page.getByRole('button',{name:'清空示例'}).click()
-    await expect(page.getByRole('dialog')).toHaveScreenshot('confirm-'+width+'.png')
+    await expect(page.getByRole('dialog')).toHaveScreenshot(sampleSnapshot('confirm-'+width+'.png'))
   })
 }
 

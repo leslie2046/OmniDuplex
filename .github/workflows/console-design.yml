@@ -44,6 +44,15 @@ jobs:
           path: console/test-results/users-visual/
           retention-days: 7
           if-no-files-found: ignore
+      - name: Check sample screenshots on Linux
+        run: npm test -- tests/console.spec.ts --grep "视觉基线"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: console-linux-sample-diffs
+          path: console/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
 
   verify:
     needs: users-visual

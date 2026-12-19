@@ -36,9 +36,9 @@ npm run dev
 ## 检查范围
 
 - npm run lint:design 检查 src 下的 CSS 颜色和间距字面量、未定义主题变量、JSX 内联样式及公共层之外直接导入 Ant Design。对历史原型的独立 CSS 只检查主题变量引用和重复定义。动态生成的样式、业务含义、文案和资源授权还需人工评审。
-- npm run build 后可运行 npm test。组件示例和深色危险确认以 Windows 的 Playwright Chromium 为基准。完整原型逐页检查两套主题、四个宽度下的横向溢出及移动端按钮尺寸，另测角色限制和逐轮性能入口。
+- npm run build 后可运行 npm test。组件示例以 Windows 的 Playwright Chromium 截图为通用基线。在 Linux，390px 明暗两套示例页和 1440px、390px 的深色「清空示例」弹窗单独使用 `tests/baselines/linux/` 下对应截图，避免系统文字栅格化差异；布局、截图范围和 0.30% 容差均不变。Ubuntu 24.04 CI 同样检查两种宽度下的全部示例截图。完整原型逐页检查两套主题、四个宽度下的横向溢出及移动端按钮尺寸，另测角色限制和逐轮性能入口。
 - 在 Ubuntu 24.04 运行 `npm run test:users-visual`。它构建生产入口，用固定的演示数据打开 `/users`，比对 1440 × 920 和 390 × 844 下的明暗全页截图，包含共享导航、用户列表以及手机端首屏以下的内容。[设计稿与基线核对记录](../docs/design/console/REVIEW.md)记录了设计来源和当前接入范围。两套像素测试均使用锁定版本的 Playwright Chromium 和本地 Noto Sans SC。
-- 检查失败时查看 test-results 内的实际图、差异图和追踪文件。用户管理的 CI 差异包含在 console-users-visual-diffs。确认差异符合当前设计稿后，限定受影响的测试更新基线，审阅 Git 差异，再重新执行相应测试。
+- 检查失败时查看 test-results 内的实际图、差异图和追踪文件。Linux 示例、Windows 全量以及用户管理的 CI 差异分别保存在 console-linux-sample-diffs、console-design-diffs 和 console-users-visual-diffs。确认差异符合当前设计稿后，限定受影响的测试更新基线，审阅 Git 差异，再重新执行相应测试。
 
 ```sh
 npm test -- --grep "视觉基线 · 390" --update-snapshots=changed
