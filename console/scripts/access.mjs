@@ -182,8 +182,15 @@ try {
   expect(JSON.stringify(inventory)).not.toContain('ws://')
   await admin.goto(origin+'/services')
   await expect(admin.getByRole('heading',{name:'推理服务',exact:true})).toBeVisible()
-  await expect(admin.locator('.inferenceGrid section')).toHaveCount(4)
-  await admin.locator('.inferenceGrid section').filter({hasText:'cascade'}).getByRole('link',{name:'服务详情'}).click()
+  const cards=admin.locator('.inferenceGrid section')
+  await expect(cards.getByRole('heading',{level:2})).toHaveText(['全级联','端到端','AURA 2'])
+  const details=cards.getByRole('link',{name:'服务详情',exact:true})
+  await expect(details).toHaveCount(3)
+  for(const [index,id] of ['cascade','minicpm-o','aura'].entries()){
+    await expect(details.nth(index)).toHaveAttribute('href','/services/'+id)
+  }
+  await details.first().click()
+  await expect(admin).toHaveURL(origin+'/services/cascade')
   await expect(admin.getByRole('heading',{name:'流水线与 Stage'})).toBeVisible()
   await expect(admin.getByRole('navigation',{name:'服务详情'})).toBeVisible()
   await check(admin)
