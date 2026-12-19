@@ -1,0 +1,353 @@
+[
+  {
+    "id": "D-01",
+    "name": "登录 · 本地 + SSO",
+    "scene": "login",
+    "group": "登录与访问",
+    "behavior": "结构一致；说明与品牌波形局部有差异。",
+    "interactive": "access-runtime-sync.html?state=local"
+  },
+  {
+    "id": "D-02",
+    "name": "登录 · 仅 SSO",
+    "scene": "sso",
+    "group": "登录与访问",
+    "behavior": "同样仅保留 SSO，由真实认证配置决定分支。",
+    "interactive": "access-runtime-sync.html?state=sso"
+  },
+  {
+    "id": "D-04",
+    "name": "账号准入 · 待审批",
+    "scene": "pending",
+    "group": "登录与访问",
+    "behavior": "同名状态由账号状态驱动并会刷新。",
+    "interactive": "access-runtime-sync.html?state=pending"
+  },
+  {
+    "id": "D-05",
+    "name": "账号准入 · 已禁用",
+    "scene": "disabled",
+    "group": "登录与访问",
+    "behavior": "同名界面由 auth=disabled 进入。",
+    "interactive": "access-runtime-sync.html?state=disabled"
+  },
+  {
+    "id": "D-08",
+    "name": "仪表盘 · 首次使用",
+    "scene": "onboarding",
+    "group": "仪表盘与会话",
+    "behavior": "引导嵌入常规仪表盘，后续仍有统计与图表空态。",
+    "additional": [
+      "onboarding-empty"
+    ]
+  },
+  {
+    "id": "D-13",
+    "name": "应用 · 模型配置",
+    "scene": "model",
+    "group": "应用详情",
+    "behavior": "当前 ASR/Judge 默认值只读可查看，LLM/TTS 按 Provider 能力编辑。"
+  },
+  {
+    "id": "D-14",
+    "name": "应用 · 会话配置",
+    "scene": "session",
+    "group": "应用详情",
+    "behavior": "生产用分组配置和只读默认值，权限及可用性由服务和模型决定。"
+  },
+  {
+    "id": "D-15",
+    "name": "应用 · 工具",
+    "scene": "app-tools",
+    "group": "应用详情",
+    "behavior": "MCP 授权开关和调用限制并排，右栏不再是 Function 示例。"
+  },
+  {
+    "id": "D-16",
+    "name": "应用 · 工具运行参数",
+    "scene": "session-tool-settings",
+    "group": "应用详情",
+    "behavior": "产品把两项和 MCP 授权同屏。"
+  },
+  {
+    "id": "D-17",
+    "name": "应用 · API 密钥",
+    "scene": "keys",
+    "group": "应用详情",
+    "behavior": "额外有永久删除与危险确认；角色边界不应放宽。"
+  },
+  {
+    "id": "D-18",
+    "name": "应用 · 创建密钥",
+    "scene": "key-issue",
+    "group": "应用详情",
+    "behavior": "创建表单包含用途与可选到期，成功后有独立保存窗口。",
+    "additional": [
+      "key-issued"
+    ]
+  },
+  {
+    "id": "D-20",
+    "name": "Playground · 未连接",
+    "scene": "playground",
+    "group": "Playground",
+    "behavior": "#116 已压紧通话区，操作改为胶囊形，时间从连接起计；保留真实会话票据提示。不应把审稿用下拉当生产功能。",
+    "interactive": "playground-runtime-sync.html?state=idle#debug"
+  },
+  {
+    "id": "D-21",
+    "name": "Playground · 已连接",
+    "scene": "playground-connected",
+    "group": "Playground",
+    "behavior": "文字回放现有左右气泡和相对时间，操作区保持生产态，没有把语音模拟控制搬到文字模式。",
+    "interactive": "playground-runtime-sync.html?state=text#debug"
+  },
+  {
+    "id": "D-23",
+    "name": "Playground · 关联缺失",
+    "scene": "playground-wait",
+    "group": "Playground",
+    "behavior": "同轮没有指标时，四个占位值为 —，提示未收到可关联的响应指标；已收到但未连上轮次另见 D-65。",
+    "interactive": "playground-runtime-sync.html?state=missing#debug"
+  },
+  {
+    "id": "D-24",
+    "name": "推理服务",
+    "scene": "services",
+    "group": "推理与告警",
+    "behavior": "生产按服务接口渲染，健康和缺测用真实状态；单卡是样本数。"
+  },
+  {
+    "id": "D-25",
+    "name": "推理详情 · 运行概览",
+    "scene": "service-overview",
+    "group": "推理与告警",
+    "behavior": "核心分区对齐，实装另有采样、资源来源与缺测提示。"
+  },
+  {
+    "id": "D-26",
+    "name": "推理详情 · 性能与资源",
+    "scene": "service-performance",
+    "group": "推理与告警",
+    "behavior": "首屏先列平均 TTFA、P95、失败率，再列历史响应与 GPU；缺测使用独立空态。"
+  },
+  {
+    "id": "D-27",
+    "name": "推理详情 · 告警",
+    "scene": "service-alerts",
+    "group": "推理与告警",
+    "behavior": "历史组件与异常检测分开；检测状态/刷新在顶栏。"
+  },
+  {
+    "id": "D-29",
+    "name": "推理详情 · Stage 日志",
+    "scene": "stage-logs",
+    "group": "推理与告警",
+    "behavior": "现行流程在详情/运行监控使用日志抽屉；本次没有可用 Node Agent 的同态截图。"
+  },
+  {
+    "id": "D-30",
+    "name": "告警中心 · 当前",
+    "scene": "alert-center",
+    "group": "推理与告警",
+    "behavior": "有当前、历史、通知页签和真实检测状态；页面密度不同。"
+  },
+  {
+    "id": "D-31",
+    "name": "告警中心 · 历史",
+    "scene": "alert-history",
+    "group": "推理与告警",
+    "behavior": "实装有独立历史页；本次无历史记录，只能展示空态。",
+    "additional": [
+      "alert-history-populated"
+    ]
+  },
+  {
+    "id": "D-32",
+    "name": "告警中心 · 通知记录",
+    "scene": "notifications",
+    "group": "推理与告警",
+    "behavior": "有通知记录路由和空态；没有使用真实投递记录。",
+    "additional": [
+      "notifications-populated"
+    ]
+  },
+  {
+    "id": "D-33",
+    "name": "模型供应商",
+    "scene": "providers",
+    "group": "Provider 与 MCP",
+    "behavior": "侧轨按预设、连接密钥掩码，模型有启停、引用和受控移除；有批量移除。"
+  },
+  {
+    "id": "D-34",
+    "name": "模型供应商 · 目录与分类",
+    "scene": "provider-discovery",
+    "group": "Provider 与 MCP",
+    "behavior": "本次 vLLM 夹具模拟目录，生产只接纳明确识别的 LLM/ASR，布局、重复项提示不同。"
+  },
+  {
+    "id": "D-35",
+    "name": "MCP · 管理员",
+    "scene": "mcp",
+    "group": "Provider 与 MCP",
+    "behavior": "服务摘要精简，Endpoint/Authorization 只在管理员抽屉中脱敏显示。"
+  },
+  {
+    "id": "D-36",
+    "name": "MCP · 普通用户",
+    "scene": "mcp-user",
+    "group": "Provider 与 MCP",
+    "behavior": "#113 后同域可编辑批准字段，连接配置和运维仍为管理员范围。"
+  },
+  {
+    "id": "D-37",
+    "name": "MCP · Schema",
+    "scene": "mcp-schema",
+    "group": "Provider 与 MCP",
+    "behavior": "生产从工具目录进入参数与原始 JSON 的 Dialog，不实际发起测试调用。"
+  },
+  {
+    "id": "D-38",
+    "name": "MCP · 工具参数详情",
+    "scene": "mcp-tool",
+    "group": "Provider 与 MCP",
+    "behavior": "实际工具详情是第二层弹窗，单列参数名、类型、必填、描述。"
+  },
+  {
+    "id": "D-39",
+    "name": "用户管理",
+    "scene": "users",
+    "group": "平台管理",
+    "behavior": "结构一致，显示真实最近登录及安全操作提示。"
+  },
+  {
+    "id": "D-40",
+    "name": "用户管理 · 详情",
+    "scene": "users-detail",
+    "group": "平台管理",
+    "behavior": "使用共享 Drawer 和状态保护，按账号显示审批/禁用/恢复。"
+  },
+  {
+    "id": "D-41",
+    "name": "审计日志",
+    "scene": "audit",
+    "group": "平台管理",
+    "behavior": "有刷新和操作、结果分开筛选，记录按接口字段显示。"
+  },
+  {
+    "id": "D-42",
+    "name": "系统设置 · 站点与品牌",
+    "scene": "settings",
+    "group": "平台管理",
+    "behavior": "第四项告警通知；声纹图标当前固定只读，有改动才可保存。"
+  },
+  {
+    "id": "D-43",
+    "name": "系统设置 · 准入与并发",
+    "scene": "limits",
+    "group": "平台管理",
+    "behavior": "主要选项一致，另外解释安全边界，有保护性确认。"
+  },
+  {
+    "id": "D-44",
+    "name": "系统设置 · 日志保留",
+    "scene": "retention",
+    "group": "平台管理",
+    "behavior": "会话保留可变，审计日志保留不支持单独配置，输入只读。"
+  },
+  {
+    "id": "D-45",
+    "name": "系统设置 · 缩短保留确认",
+    "scene": "settings-retention-dialog",
+    "group": "平台管理",
+    "behavior": "确认弹窗明确列出旧会话、响应性能与 MCP 日志的不可逆删除；未提交保存。"
+  },
+  {
+    "id": "D-46",
+    "name": "系统设置 · 告警通知",
+    "scene": "alert-settings",
+    "group": "平台管理",
+    "behavior": "实装「告警规则／通知渠道」，并提示统一在告警中心看记录。"
+  },
+  {
+    "id": "D-47",
+    "name": "我的账户",
+    "scene": "account",
+    "group": "平台管理",
+    "behavior": "三项一致；未同步与未提供使用真实降级文案，不用姓名/ID 冒充用户名。"
+  },
+  {
+    "id": "D-48",
+    "name": "普通用户直达管理页",
+    "scene": "forbidden",
+    "group": "通用状态",
+    "behavior": "用普通用户直达 /settings 实际落到「我的账户」，并未渲染 403。"
+  },
+  {
+    "id": "D-49",
+    "name": "路由未找到",
+    "scene": "missing",
+    "group": "通用状态",
+    "behavior": "管理员访问无效路径回落到用户管理，不是 404。"
+  },
+  {
+    "id": "D-50",
+    "name": "登录过期",
+    "scene": "expired",
+    "group": "通用状态",
+    "behavior": "实际回标准登录并提示过期。",
+    "interactive": "access-runtime-sync.html?state=expired"
+  },
+  {
+    "id": "D-51",
+    "name": "账号请求失败",
+    "scene": "failure",
+    "group": "通用状态",
+    "behavior": "认证查询 503 时显示服务不可用和访问壳层。",
+    "interactive": "access-runtime-sync.html?state=failure"
+  },
+  {
+    "id": "D-52",
+    "name": "加载中",
+    "scene": "loading",
+    "group": "通用状态",
+    "behavior": "测试模拟会话查询加载，访问框架居中 Spin；不是同一加载层级。",
+    "interactive": "access-runtime-sync.html?state=loading"
+  },
+  {
+    "id": "D-62",
+    "name": "Playground · 临时参数",
+    "scene": "playground-overrides",
+    "group": "Playground",
+    "behavior": "#116 已新增「调整会话参数」：当前模型支持的温度、输出长度、音色、打断策略和提示词，仅用于下一次调试；受应用权限和模型声明约束。",
+    "interactive": "playground-runtime-sync.html?state=idle#debug"
+  },
+  {
+    "id": "D-63",
+    "name": "Playground · 实际授权工具",
+    "scene": "playground-grants",
+    "group": "Playground",
+    "behavior": "现版列已授权工具及已授权／暂不可用／执行器未启用，不显示未授权或可在这里执行工具。",
+    "interactive": "playground-runtime-sync.html?state=idle#debug"
+  },
+  {
+    "id": "D-64",
+    "name": "Playground · 语音静稳与讲话",
+    "scene": "playground-voice",
+    "group": "Playground",
+    "behavior": "现版只在输入 speech_started 且未静音时切 .live，speech_stopped、静音、断线静止，助手 PCM 不点亮；用本地合成事件验收。",
+    "additional": [
+      "playground-voice-quiet"
+    ],
+    "interactive": "playground-runtime-sync.html?state=speaking#debug"
+  },
+  {
+    "id": "D-65",
+    "name": "Playground · 未关联性能",
+    "scene": "playground-unassociated",
+    "group": "Playground",
+    "behavior": "现版抽屉可提示同会话未关联条数，单独查看未关联响应；不拿它冒充本轮。但气泡与抽屉顶部仍写「性能未上报」。",
+    "interactive": "playground-runtime-sync.html?state=unassociated#debug"
+  }
+]

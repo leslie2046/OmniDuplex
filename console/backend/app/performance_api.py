@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .models import ProviderAsrSample, RealtimeMcpCall, RealtimeResponse, RealtimeSession, User
+from .models import Application, ProviderAsrSample, RealtimeMcpCall, RealtimeResponse, RealtimeSession, User
 from .performance import merge_stages, obj
 
 
@@ -58,6 +58,17 @@ class ResponseTrace(StageMetadata):
     output_tokens: int | None
     token_source: str | None
     trace_detail: LocalTraceDetail | None
+
+
+class SessionDetail(BaseModel):
+    id: str
+    app_id: str
+    app_name: str | None
+    source: Literal["browser", "sdk"]
+    status: Literal["open", "ended", "failed"]
+    started_at: datetime
+    ready_at: datetime | None
+    ended_at: datetime | None
 
 
 class TracePage(BaseModel):
@@ -118,6 +129,17 @@ def platform_trace_session(db, actor, session_id):
 
 def performance_router(database, current):
     api = APIRouter()
+
+    @api.get("/api/me/sessions/{session_id}")
+    def connection(session_id: str, actor: User = Depends(current), db: Session = Depends(database)) -> SessionDetail:
+        record = platform_trace_session(db, actor, session_id)
+        app_name = db.scalar(select(Application.name).where(Application.id == record.app_id,
+                                                           Application.owner_id == record.user_id))
+        state = ("open" if record.ended_at is None else
+                 "ended" if record.end_reason in ("client_closed", "upstream_closed", "revoked") else "failed")
+        return SessionDetail(id=record.id, app_id=record.app_id, app_name=app_name,
+                             source=record.source, status=state, started_at=record.started_at,
+                             ready_at=record.ready_at, ended_at=record.ended_at)
 
     @api.get("/api/me/sessions/{session_id}/responses")
     def traces(session_id: str, actor: User = Depends(current), db: Session = Depends(database),

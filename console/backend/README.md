@@ -67,6 +67,11 @@ Copy-Item .env.example .env
 
 更新接口时从 console 运行 npm run api:types、npm run api:check，然后执行 npm run verify；离线导出不需要启动服务。
 
+## 应用会话趋势与连接详情
+
+- `GET /api/me/apps/{app_id}/session-usage?days=7`：仅允许同域可见应用，按当前应用 ID 和所有者筛选已授权连接尝试；按 UTC 开始日分别返回浏览器和 SDK 计数，未出现记录的日为 0。默认 7 天，限制 1–30 天；独立于日志搜索、状态和渠道过滤。
+- `GET /api/me/sessions/{session_id}`：沿用响应、ASR、MCP 接口的同域只读授权，只返回连接元数据、状态和开始/就绪/结束时间。无录音、对话、工具参数、凭据和会话控制。越域和不存在都返回 404。
+
 ## 仪表盘
 
 `GET /api/me/dashboard` 仅允许已启用用户。管理员与普通用户看到同一当前 OIDC issuer 的平台汇总。汇总应用目录 `platform_apps` 只含同域应用 ID 与名称，沿用应用目录可见性；`app_id` 只筛选平台汇总，域外、已删除和不存在的应用 ID 均为空汇总，不回显其信息。
@@ -151,7 +156,7 @@ API lifespan 后台维护每 Worker 每 60 秒尝试一次（启动时也尝试�
 
 复用既有每连接异步有界性能写入队列，启动与终态以请求 ID 幂等 upsert，晚到的初始记录不会覆盖终态；不在音频转发路径同步写库。断开时先关闭 MCP 任务并记录取消，再 flush 性能队列（原有 5 秒上限）。保留策略删除会话时，MCP 记录与响应记录一起外键级联删除；不写审计事件，不存工具参数、结果、文本、音频、原始上游 call_id/response_id、服务地址、密钥或异常正文。采集失败不作为通话失败；这是尽力而为的观测数据而非事务级安全审计。
 
-GET /api/me/sessions/{session_id}/mcp-calls?page=1 每页 10 条，当前 issuer 的管理员可查该域会话，普通已启用用户只可查本人会话；未知/越权会话返回 404，未批准用户 403。原有 responses 接口新增 mcp_trace_enabled；应用会话日志和仪表盘详情通过同一响应组件按此标志展示平台 MCP 调用、状态及排队/执行/总耗时。通过请求 ID 可关联 Playground 实时记录，通过响应关联 ID 可关联响应性能。不记录真实工具输入/输出，不跨续轮强行对齐时间轴。原有无采集标志的历史会话不请求 MCP 记录。
+GET /api/me/sessions/{session_id}/mcp-calls?page=1 每页 10 条，当前 issuer 的管理员和已启用普通用户均可只读查看同域会话；未知/越权会话返回 404，未批准用户 403。原有 responses 接口新增 mcp_trace_enabled；应用会话日志和仪表盘详情通过同一响应组件按此标志展示平台 MCP 调用、状态及排队/执行/总耗时。通过请求 ID 可关联 Playground 实时记录，通过响应关联 ID 可关联响应性能。不记录真实工具输入/输出，不跨续轮强行对齐时间轴。原有无采集标志的历史会话不请求 MCP 记录。
 
 测试覆盖 Cascade/AURA 混合客户端 Function 与平台 MCP 的真实网关模拟、请求 ID 和响应关联、排队与执行中取消、终态幂等、权限与跨 issuer 隔离、分页、旧会话和保留清理；桌面/移动端浏览器断言。真实远端 MCP 服务、多轮音频打断、持久化负载及 Native Stage 成员就绪接口仍待实机验证；本次没有根据 Docker 容器状态推断模型就绪。
 

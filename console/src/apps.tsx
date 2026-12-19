@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Select, Spin, Tag, Notice, Table, Pagination } from './ui'
+import { Alert, Button, CopyButton, Dialog, Drawer, Empty, Icon, Input, Select, Spin, Tag, Notice, Table, Pagination } from './ui'
 import { formatTime, queries, request, type Session } from './client'
 import { followLink, getPath, navigate } from './router'
 import type { Schema, ApiBody, ApiResponse } from './api-contract'
@@ -9,7 +9,6 @@ import ConfigurationPanel from './session-defaults'
 import { appModes, canConnectApp } from './app-modes'
 import quickstart from './quickstart.py?raw'
 import './apps.css'
-import wave from '../.generated/wave.svg?raw'
 
 type App = Schema['AppView']
 type ApiModel=ApiResponse<'/api/me/apps/available-api-models'>[number]
@@ -55,14 +54,6 @@ function ReferencedApplication({id,session}:{id:string;session:Session}){
       <section className="panel"><div className="title"><div className="identity"><i><Icon name="Blocks" size={24}/></i><div><h2>{detail.data.name}</h2><small>{detail.data.id}</small></div></div><span className={'state '+(detail.data.enabled?'active':'')}>{detail.data.enabled?'已启用':'已停用'}</span></div>
       <h2>当前生效配置</h2><dl><dt>推理模式</dt><dd>{appModes[detail.data.model]}</dd><dt>服务标识</dt><dd>{detail.data.model}</dd><dt>LLM</dt><dd>{detail.data.llm_model||'尚未绑定'}</dd><dt>ASR</dt><dd>{detail.data.asr_model||'本地 ASR · 服务端配置'}</dd><dt>应用版本</dt><dd>v{detail.data.version}</dd></dl>
       <Notice>此应用由其他用户管理。仅显示当前引用及模型配置，不开放密钥、工具、会话或修改权限。</Notice></section>}</>
-}
-
-function Copy({value,label}:{value:string;label:string}){
-  const [status,setStatus]=useState('')
-  return <Button icon={<Icon name="Copy"/>} onClick={async()=>{
-    try { await navigator.clipboard.writeText(value);setStatus('已复制') }
-    catch {setStatus('请手动复制')}
-  }}>{status||label}</Button>
 }
 
 function KeyList({rows,app,busy,open,tools}:{rows:Key[],app:App,busy:boolean,tools?:string[],
@@ -242,23 +233,27 @@ ws.on('message', data => {
 })`:quickstart.replace('ws://localhost:8145',endpoint.origin)
     .replaceAll('cascade-local',current?.model??'cascade-local')
   return <>
-    {list.isPending?<Spin/>:list.error?<Alert type="error" message="读取应用失败" action={<Button onClick={()=>list.refetch()}>重试</Button>}/>:
+    {list.isPending?<Spin/>:list.error?<><h1>{id||creating?'应用':'我的应用'}</h1><section className="panel appListState" role="alert">
+      <span className="appListStateIcon"><Icon name="CloudOff" size={24}/></span><h2>未能加载应用列表</h2>
+      <p>读取应用列表失败。请检查网络后重试。</p>
+      <Button type="primary" loading={list.isFetching} icon={<Icon name="RotateCcw"/>} onClick={()=>list.refetch()}>重新加载</Button>
+    </section></>:
     creating?<><div className="title"><h1>创建应用</h1><Button href="/apps" icon={<Icon name="ArrowLeft"/>}>返回列表</Button></div>
-      <div className="appSplit"><section className="panel"><h2>基本信息</h2><form className="appForm" onSubmit={e=>{e.preventDefault();if(name.trim())void submit()}}>
-        <label>应用名称<Input autoFocus required value={name} maxLength={24} placeholder="例如，智能客服" onChange={e=>setName(e.target.value)}/></label>
+      <div className="appSplit appCreateSplit"><section className="panel appCreateInfo"><h2>基本信息</h2><form className="appForm" onSubmit={e=>{e.preventDefault();if(name.trim())void submit()}}>
+        <label>应用名称<Input required value={name} maxLength={24} placeholder="例如，智能客服" onChange={e=>setName(e.target.value)}/></label>
         <label>用途说明<Input value={description} maxLength={80} placeholder="选填" onChange={e=>setDescription(e.target.value)}/></label>
         <label>推理模式<Select aria-label="推理模式" value={model} onChange={setModel} options={Object.entries(appModes).map(([value,label])=>({value,label}))}/></label>
         {model==='cascade-api'?<><Notice>仅显示已启用且具有服务端路由的外部语言模型。</Notice><label>外部语言模型<Select aria-label="外部语言模型" value={bound||undefined} loading={models.isFetching} placeholder="选择外部语言模型" options={apiOptions(models.data)} onChange={setBound}/></label><AsrChoice value={asr} onChange={setAsr} models={asrs}/>{models.error?<Alert type="error" message="模型目录读取失败"/>:!models.isPending&&!models.data?.length?<Notice>暂无可用模型，请联系管理员。</Notice>:null}</>:<Notice>{model==='cascade-local'?'本地级联使用服务端配置的模型，无需选择外部模型。':model==='aura'?'AURA 2 连接已运行的 AURA Stage 服务，支持语音与文本。':'端到端模式由独立实例提供，实时网关暂未开放。'}</Notice>}
         {error&&<Alert type="error" message={error}/>}
         <div className="appFormActions"><Button type="primary" htmlType="submit" loading={busy} disabled={!name.trim()||!validBinding} icon={<Icon name="Check" size={16}/>}>创建应用</Button></div>
       </form></section><section className="panel"><h2>接入步骤</h2><div className="appSteps">{['绑定一种推理模式','配置会话和工具','在应用内创建密钥','通过 WebSocket 接入'].map((step,i)=><div key={step}>{'0'+(i+1)}　{step}</div>)}</div><Notice>创建应用不会启动新的推理实例。浏览器在线调试无需创建长期密钥。</Notice></section></div></>:
-    !id?<>{!list.data?.length?<><h1>应用</h1><section className="panel appOnboarding">
-      <div><h1>开始第一次通话</h1><p>创建应用并选择推理模式，就能在 Playground 测试语音对话。浏览器调试无需 API 密钥。</p>
-      <Button type="primary" icon={<Icon name="Plus"/>} href="/apps/create">创建应用</Button></div>
-      <div className="appOnboardingWave" aria-hidden="true" dangerouslySetInnerHTML={{__html:wave}}/>
+    !id?<>{!list.data?.length?<><h1>我的应用</h1><section className="panel appListState">
+      <span className="appListStateIcon"><Icon name="Blocks" size={24}/></span><h2>创建第一个应用</h2>
+      <p>选择推理服务后，就可以调试对话并创建应用密钥。</p>
+      <Button type="primary" icon={<Icon name="Plus"/>} href="/apps/create">创建应用</Button>
     </section></>:<>
       <div className="title"><div><h1>应用</h1><p>所有已启用用户均可查看和编辑应用配置。保存后对所有用户生效。</p></div><Button type="primary" icon={<Icon name="Plus"/>} href="/apps/create">创建应用</Button></div>
-      <div className="title"><div className="filters appFilters"><Input allowClear prefix={<Icon name="Search"/>} placeholder="搜索应用名称或 App ID" aria-label="搜索应用" value={query} onChange={e=>setQuery(e.target.value)}/>
+      <div className="title appFiltersBar"><div className="filters appFilters"><Input allowClear prefix={<Icon name="Search"/>} placeholder="搜索应用名称或 App ID" aria-label="搜索应用" value={query} onChange={e=>setQuery(e.target.value)}/>
         <Select aria-label="推理模式筛选" value={modeFilter} onChange={setModeFilter} options={[{value:'',label:'全部模式'},...Object.entries(appModes).map(([value,label])=>({value,label}))]}/></div><small>共 {visible?.length||0} 个应用</small></div>
       {visible?.length?<div className="appGrid appTiles">{visible.map(a=>
         <article className="panel appCard" key={a.id}>
@@ -295,19 +290,21 @@ ws.on('message', data => {
             <div className="tools"><Button type={!nodeExample?'primary':'default'} onClick={()=>setNodeExample(false)}>Python</Button><Button type={nodeExample?'primary':'default'} onClick={()=>setNodeExample(true)}>Node.js</Button></div>
             {nodeExample?<p>在服务端执行 <code>npm install ws</code>，设置环境变量 OMNIDUPLEX_API_KEY，保存为 demo.mjs 后运行 node demo.mjs 验证连接。</p>:<p>在服务端运行 <code>python -m pip install websockets==16.0</code>，将本应用的密钥存入环境变量 <code>OMNIDUPLEX_API_KEY</code>。把示例保存为 <code>demo.py</code>，运行 <code>python demo.py</code> 查看一轮文本回复。</p>}
           </>:<p>{current.model==='cascade-api'?'请先在模型配置中绑定可用的外部语言模型。':'实时网关暂未开放此推理模式。'}</p>}
-          <div className="tools">{canConnect&&<>
-            <Copy value={example} label="复制示例"/></>}
-          {own&&<Button href={address(id)+'/keys'} icon={<Icon name="KeyRound"/>}>管理密钥</Button>}</div>
           {canConnect&&<pre className="snippet" tabIndex={0} aria-label={nodeExample?'Node.js 接入示例':'Python 接入示例'}>{example}</pre>}
+          <div className="tools">{canConnect&&<CopyButton value={example} label="复制示例"/>}
+            {own&&<Button href={address(id)+'/keys'} icon={<Icon name="KeyRound"/>}>管理密钥</Button>}
+            <Button href={'/guide/'+encodeURIComponent(id)} icon={<Icon name="BookOpen"/>}>查看接入文档</Button>
+          </div>
         </section>
-        <section className="panel"><h2>接入检查</h2>
-          {canConnect&&<><code className="snippet">{wsUrl}</code><Copy value={wsUrl} label="复制地址"/></>}
+        <section className="panel"><h2>应用信息</h2><dl><dt>App ID</dt><dd>{id}</dd>
+          <dt>推理模式</dt><dd>{appModes[current.model]}</dd><dt>调用标识</dt><dd>{current.model}</dd>{current.model==='cascade-api'&&<><dt>LLM 绑定</dt><dd>{current.provider_model_id||'未绑定'}</dd><dt>ASR 绑定</dt><dd>{current.asr_model_id||'本地 ASR'}</dd></>}
+          <dt>云端工具</dt><dd>{current.mcp_tool_count??'—'} 个 <a href={address(current.id)+'/tools'} onClick={followLink}>管理授权</a></dd><dt>有效密钥</dt><dd>{current.active_keys} 把</dd><dt>用途</dt><dd>{current.description||'未填写'}</dd></dl>
+          <h3>接入检查</h3>
+          {canConnect&&<><code className="snippet">{wsUrl}</code><CopyButton value={wsUrl} label="复制地址"/></>}
           <Button onClick={async()=>{const result=await list.refetch();setChecked(result.isError?'无法读取配置':id)}}>检查接入配置</Button>
           {checked===id&&<Notice>{!current.enabled?'请先启用应用':!canConnect?'请检查推理模式与模型绑定':!current.active_keys?'请先创建有效密钥':'应用、模型绑定和密钥检查通过。可通过在线调试验证推理连接。'}</Notice>}
           {checked==='无法读取配置'&&<Alert type="error" message={checked}/>}
-          <h2>应用信息</h2><dl><dt>App ID</dt><dd>{id}</dd>
-          <dt>推理模式</dt><dd>{appModes[current.model]}</dd><dt>调用标识</dt><dd>{current.model}</dd>{current.model==='cascade-api'&&<><dt>LLM 绑定</dt><dd>{current.provider_model_id||'未绑定'}</dd><dt>ASR 绑定</dt><dd>{current.asr_model_id||'本地 ASR'}</dd></>}
-          <dt>云端工具</dt><dd>{current.mcp_tool_count??'—'} 个 <a href={address(current.id)+'/tools'} onClick={followLink}>管理授权</a></dd><dt>有效密钥</dt><dd>{current.active_keys} 把</dd><dt>用途</dt><dd>{current.description||'未填写'}</dd></dl></section>
+        </section>
       </div>}
     </>}
     <Dialog open={!!managed} title={managed?'管理应用 · '+managed.name:'管理应用'} footer={null} onCancel={()=>setManagedId(undefined)}>
@@ -337,7 +334,7 @@ ws.on('message', data => {
         <Alert type="warning" message="请立即保存，关闭后无法再次查看完整密钥。"/>
         {issued.replaced&&<small>旧密钥 {issued.replaced.prefix}… 已于 {formatTime(issued.replaced.revoked_at)} 吊销。</small>}
         <code className="snippet">{issued.secret}</code>
-        <Copy value={issued.secret} label="复制密钥"/>
+        <CopyButton value={issued.secret} label="复制密钥"/>
         <small>请求头示例</small><code className="snippet">{sample}</code>
         <Button type="primary" onClick={()=>setIssued(undefined)}>我已保存</Button>
       </div>}

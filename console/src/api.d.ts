@@ -1004,6 +1004,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/apps/{app_id}/session-usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Session Usage */
+        get: operations["session_usage_api_me_apps__app_id__session_usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/apps/{app_id}/sessions": {
         parameters: {
             query?: never;
@@ -1138,6 +1155,23 @@ export interface paths {
         head?: never;
         /** Shared Allow */
         patch: operations["shared_allow_api_me_mcp__sid__tools_patch"];
+        trace?: never;
+    };
+    "/api/me/sessions/{session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Connection */
+        get: operations["connection_api_me_sessions__session_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/me/sessions/{session_id}/asr-calls": {
@@ -1463,6 +1497,35 @@ export interface components {
             name: string;
             /** Provider Model Id */
             provider_model_id?: string | null;
+        };
+        /** AppSessionUsage */
+        AppSessionUsage: {
+            /** App Id */
+            app_id: string;
+            /** Buckets */
+            buckets: components["schemas"]["AppSessionUsageBucket"][];
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+        };
+        /** AppSessionUsageBucket */
+        AppSessionUsageBucket: {
+            /** Browser */
+            browser: number;
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Sdk */
+            sdk: number;
         };
         /** AppTool */
         AppTool: {
@@ -3376,6 +3439,34 @@ export interface components {
             vad_mode?: ("semantic_vad" | "server_vad") | null;
             /** Video Input */
             video_input?: boolean | null;
+        };
+        /** SessionDetail */
+        SessionDetail: {
+            /** App Id */
+            app_id: string;
+            /** App Name */
+            app_name: string | null;
+            /** Ended At */
+            ended_at: string | null;
+            /** Id */
+            id: string;
+            /** Ready At */
+            ready_at: string | null;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "browser" | "sdk";
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "ended" | "failed";
         };
         /** SessionLog */
         SessionLog: {
@@ -5785,6 +5876,39 @@ export interface operations {
             };
         };
     };
+    session_usage_api_me_apps__app_id__session_usage_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path: {
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppSessionUsage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     sessions_api_me_apps__app_id__sessions_get: {
         parameters: {
             query?: {
@@ -5994,6 +6118,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ServerView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    connection_api_me_sessions__session_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionDetail"];
                 };
             };
             /** @description Validation Error */

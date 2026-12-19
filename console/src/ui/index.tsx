@@ -54,6 +54,14 @@ export function Button(props: ButtonProps) {
   }}/>
 }
 
+export function CopyButton({value,label}:{value:string;label:string}){
+  const [status,setStatus]=useState('')
+  return <Button icon={<Icon name="Copy"/>} onClick={async()=>{
+    try { await navigator.clipboard.writeText(value);setStatus('已复制') }
+    catch {setStatus('请手动复制')}
+  }}>{status||label}</Button>
+}
+
 export function Dialog({danger=false, ...props}: ModalProps & {danger?: boolean}) {
   const cancelId = useId()
   return <Modal destroyOnHidden width={px(palette.light['dialog-width'])} centered maskClosable={!danger}
@@ -141,7 +149,7 @@ export type NavigationGroup = {
 
 const narrowWorkspace = '(max-width: 1000px)'
 
-export function Workspace({groups, current, account, mode, onTheme, onLogout, loggingOut, footer, children, siteName='OmniDuplex'}: {
+export function Workspace({groups, current, account, mode, onTheme, onLogout, loggingOut, notificationHref, footer, children, siteName='OmniDuplex'}: {
   siteName?: string
   groups: NavigationGroup[]
   current: {id: string; section: string; label: string; parent?: {label: string; href: string}}
@@ -150,6 +158,7 @@ export function Workspace({groups, current, account, mode, onTheme, onLogout, lo
   onTheme: () => void
   onLogout: () => void
   loggingOut?: boolean
+  notificationHref?: string
   footer?: ReactNode
   children: ReactNode
 }) {
@@ -209,6 +218,7 @@ export function Workspace({groups, current, account, mode, onTheme, onLogout, lo
         </div>
         <div className="od-topbar-actions">
           <Button type="text" aria-label="切换主题" icon={<Icon name={mode === 'dark' ? 'Sun' : 'Moon'}/>} onClick={onTheme}/>
+          {notificationHref&&<Button type="text" href={notificationHref} aria-label="通知" title="转到告警中心" icon={<Icon name="Bell"/>}/>}
           <Dropdown trigger={['click']} menu={{items:[
             {key:'account', label:<a href={account.href} onClick={followLink}>我的账户</a>, icon:<Icon name="UserRound"/>},
             {key:'logout', label:'退出登录', icon:<Icon name="LogOut"/>, disabled:loggingOut, onClick:onLogout}

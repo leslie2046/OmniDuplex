@@ -4,6 +4,7 @@ import { Alert, Button, Drawer, Empty, Icon, Input, Pagination, Select, Spin, Ta
 import { formatTime, request } from './client'
 import type { components } from './api'
 import { SessionPerformance } from './performance'
+import AppUsageTrend from './app-usage-trend'
 
 type Log = components['schemas']['SessionLog']
 type Page = components['schemas']['SessionPage']
@@ -44,7 +45,7 @@ export default function SessionLogs({appId,userId,ownApp}:{appId:string;userId:n
   const filtered=!!(q||status||channel)
   const searchLabel=ownApp?'搜索会话 ID 或密钥名称':'搜索会话 ID'
   const action=(row:Log)=><Button type="link" onClick={e=>{trigger.current=e.currentTarget;setDetail(row)}}>详情</Button>
-  return <section className="panel">
+  return <><AppUsageTrend key={appId} appId={appId} userId={userId}/><section className="panel">
     <div className="title"><h2>会话日志</h2>
       <Button icon={<Icon name="RotateCcw"/>} loading={list.isFetching}
         onClick={()=>list.refetch()}>刷新</Button></div>
@@ -94,7 +95,8 @@ export default function SessionLogs({appId,userId,ownApp}:{appId:string;userId:n
           <dt>结束原因</dt><dd>{detail.end_reason?reasons[detail.end_reason]||'未知':'尚未记录'}</dd></dl>
         {!detail.ended_at&&<small>时长计算至列表刷新时。网关异常退出时可能缺少结束记录。</small>}
         <SessionPerformance key={detail.id} sessionId={detail.id}/>
+        <Button href={'/sessions/'+encodeURIComponent(detail.id)+'?from=app'}>打开详情页</Button>
       </div>}
     </Drawer>
-  </section>
+  </section></>
 }

@@ -111,7 +111,7 @@ export default function StageOperations({monitor,session}:{monitor:Monitor;sessi
       void client.invalidateQueries({queryKey:['inference-runtime',session.user.id]})
     }
   }
-  return <section aria-label="Stage 远程运维">
+  return <><section className="panel" aria-label="Stage 远程运维">
     <h2>Stage 远程运维</h2>
     <Notice>实验功能，仅供已断开会话的受控测试。重启可能中断会话；Head 和 LLM API 不支持此操作。API ASR Worker 要求整服务维护排空，重启后验证 Head 到 Worker 的 socket 通信。可路由不代表实际推理成功。路由池在线滚动重启需保留健康的其他实例；重启后需通过实际生成探测再恢复。</Notice>
     {history.isPending?<Spin/>:history.isError?<Alert type="error" message="无法读取运维记录" action={<Button onClick={()=>history.refetch()}>重试</Button>}/>:<>
@@ -129,15 +129,17 @@ export default function StageOperations({monitor,session}:{monitor:Monitor;sessi
         })}
       </div>
       {!candidates.length&&<Notice>当前没有符合重启条件的单副本 Stage。</Notice>}
-      <h3>操作记录</h3>
-      {rows.length?rows.map(op=><OperationItem key={op.id} op={op} session={session}/>):<Empty description="暂无运维操作"/>}
     </>}
+    </section>
+    <section className="panel" aria-label="Stage 操作记录"><div className="title"><h2>操作记录</h2><Button type="link" loading={history.isFetching} onClick={()=>history.refetch()}>刷新操作记录</Button></div>
+      {history.isPending?<Spin/>:history.isError?<Alert type="error" message="无法读取运维记录"/>:rows.length?rows.map(op=><OperationItem key={op.id} op={op} session={session}/>):<Empty description="暂无运维操作"/>}
+    </section>
     <Dialog open={!!draft} danger title="确认重启 Stage" okText="确认重启" confirmLoading={busy} okButtonProps={{disabled:!drained||(draft?.service==='asr-api'&&!serviceDrained)}} closable={!busy} keyboard={!busy}
       cancelButtonProps={{disabled:busy}} onCancel={()=>{if(!busy)setDraft(null)}} onOk={()=>{void submit()}}>
       {draft&&<><dl><dt>实例</dt><dd>{monitor.id}</dd><dt>Stage</dt><dd>{draft.service}</dd><dt>容器</dt><dd><code>{draft.replica}</code></dd></dl>
       <Alert type="warning" message="请确认已经断开活动会话，并且没有其他维护操作。重启仅限目标容器，模型重新注册可能需要数分钟。"/>
       {error&&<Alert type="error" message={error}/>}</>}
     </Dialog>
-  </section>
+  </>
 }
 

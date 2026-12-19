@@ -1,5 +1,5 @@
 import secrets
-from datetime import datetime
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Literal
 from uuid import uuid4
 
@@ -38,6 +38,19 @@ class SessionLog(BaseModel):
 class SessionPage(BaseModel):
     items: list[SessionLog]
     total: int
+
+
+class AppSessionUsageBucket(BaseModel):
+    day: date
+    browser: int
+    sdk: int
+
+
+class AppSessionUsage(BaseModel):
+    app_id: str
+    start: date
+    end: date
+    buckets: list[AppSessionUsageBucket]
 
 
 class AppInput(BaseModel):
@@ -361,6 +374,29 @@ def router(database, current, cfg):
         event(db, item, "app.defaults.update", actor=actor)
         db.commit()
         return defaults(item)
+
+    @api.get("/{app_id}/session-usage")
+    def session_usage(item: Application = Depends(shared), db: Session = Depends(database),
+                      days: int = Query(7, ge=1, le=30)) -> AppSessionUsage:
+        # Historical sessions can outlive an application. Constrain both its
+        # current owner and app id just like the app-scoped logs endpoint.
+        end = now().date()
+        start = end - timedelta(days=days - 1)
+        log = RealtimeSession
+        day = func.date_trunc("day", func.timezone("UTC", log.started_at))
+        counts = {stamp.date(): (browser, sdk) for stamp, browser, sdk in db.execute(
+            select(day, func.count().filter(log.source == "browser"), func.count().filter(log.source == "sdk"))
+            .where(log.app_id == item.id, log.user_id == item.owner_id,
+                   log.started_at >= datetime.combine(start, time.min, timezone.utc),
+                   log.started_at < datetime.combine(end + timedelta(days=1), time.min, timezone.utc))
+            .group_by(day)
+        )}
+        buckets = []
+        for offset in range(days):
+            stamp = start + timedelta(days=offset)
+            browser, sdk = counts.get(stamp, (0, 0))
+            buckets.append(AppSessionUsageBucket(day=stamp, browser=browser, sdk=sdk))
+        return AppSessionUsage(app_id=item.id, start=start, end=end, buckets=buckets)
 
     @api.get("/{app_id}/sessions")
     def sessions(item: Application = Depends(shared), actor: User = Depends(active), db: Session = Depends(database),

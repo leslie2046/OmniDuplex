@@ -52,6 +52,12 @@ try {
     await drawer.getByRole('link',{name:'查看应用日志'}).click()
     await expect(page).toHaveURL(origin+'/apps/'+app+'/logs')
     await expect(page.getByRole('heading',{name:'会话日志'})).toBeVisible()
+    const trend=page.getByRole('region',{name:'当前应用趋势'})
+    await expect(trend.getByRole('img',{name:/浏览器会话趋势/})).toBeVisible()
+    await expect(trend.getByRole('img',{name:/SDK 会话趋势/})).toBeVisible()
+    const usage=await (await page.request.get(origin+'/api/me/apps/'+app+'/session-usage?days=7')).json()
+    expect(usage.app_id).toBe(app)
+    expect(usage.buckets.reduce((total,b)=>total+b.browser+b.sdk,0)).toBe(1)
     await expect(page.getByRole('navigation',{name:'应用详情'}).getByRole('link',{name:'API 密钥'})).toHaveCount(0)
     await expect(page.getByLabel('搜索会话 ID',{exact:true})).toBeVisible()
     await expect(page.getByText('私有密钥标签',{exact:true})).toHaveCount(0)
@@ -59,10 +65,18 @@ try {
     await page.keyboard.press('Escape')
     await expect(drawer).toHaveCount(0)
     await expect(page.getByRole('button',{name:/^详\s*情$/})).toBeFocused()
+    await page.getByRole('button',{name:/^详\s*情$/}).click()
+    await page.getByRole('dialog',{name:'会话详情'}).getByRole('link',{name:'打开详情页'}).click()
+    await expect(page).toHaveURL(origin+'/sessions/'+session+'?from=app')
+    await expect(page.getByRole('heading',{name:'连接事件'})).toBeVisible()
+    await expect(page.getByText('TTFT 180 ms · TTFA 310 ms',{exact:true})).toBeVisible()
+    await page.reload()
+    await expect(page.getByRole('link',{name:'返回会话记录'})).toHaveAttribute('href','/apps/'+app+'/logs')
     expect((await page.request.get(origin+tracePage(session,'responses'))).status()).toBe(200)
     for(const path of [
       tracePage('ses_platform_3','responses'),tracePage('ses_platform_3','asr-calls'),tracePage('ses_platform_3','mcp-calls'),
       tracePage('ses_unknown','responses'),tracePage(session,'mcp-calls')+'?response_ref='+String(role==='user'?2:1).padStart(64,'0'),
+      '/api/me/sessions/ses_platform_3','/api/me/apps/'+foreign+'/session-usage',
       '/api/me/apps/'+foreign+'/sessions','/api/me/apps/'+app+'/keys'
     ]) expect((await page.request.get(origin+path)).status()).toBe(404)
     const {csrf}=await (await page.request.get(origin+'/api/me')).json()
@@ -72,6 +86,10 @@ try {
     expect(ticket.status()).toBe(404)
     await page.goto(origin+'/apps/'+foreign+'/logs')
     await expect(page.getByText('应用不存在或无权访问',{exact:true})).toBeVisible()
+    await page.getByRole('link',{name:'通知',exact:true}).click()
+    await expect(page).toHaveURL(origin+'/alerts')
+    if(role==='user')await expect(page.getByText('需要管理员权限')).toBeVisible()
+    else await expect(page.getByRole('heading',{name:'告警中心'})).toBeVisible()
     await page.close()
   }
   expect(errors).toEqual([])
