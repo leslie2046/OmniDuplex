@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 
 for(const role of ['user','admin']){
   test('本人应用密钥筛选、详情与键盘返回 · '+role,async({page})=>{
-    const app={id:'local',name:'测试应用',enabled:true,model:'cascade-local',version:1}
+    const app={id:'local',name:'测试应用',enabled:true,model:'cascade',version:1}
     const date='2026-11-03T03:00:00Z'
     const key={id:'first',name:'生产环境',prefix:'od_sk_demoA',status:'active',
       created_at:date,expires_at:null,revoked_at:null,last_used_at:null}

@@ -2,7 +2,7 @@
 
 English | [简体中文](README.md)
 
-Self-hosted full-duplex realtime voice platform based on native vLLM-Omni Duplex Runtime and Realtime API. Supports local and API cascades, MiniCPM-o end-to-end and AURA 2, with an independent management console.
+Self-hosted full-duplex realtime voice platform based on native vLLM-Omni Duplex Runtime and Realtime API. Supports full cascade with per-app local or hosted ASR and LLM, MiniCPM-o end-to-end and AURA 2, with an independent management console.
 
 ![Architecture](docs/architecture-current.svg)
 

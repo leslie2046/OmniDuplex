@@ -14,7 +14,7 @@ type Mode=keyof typeof appModes
 type Inventory=ApiResponse<'/api/admin/inference/services'>
 type Service=Inventory['services'][number]
 const healthNames={healthy:'健康端点正常',unreachable:'健康探测失败',unknown:'健康状态未知',unconfigured:'未配置',unsupported:'网关待接入'}
-const icons={ 'cascade-local':'Cpu','cascade-api':'Cloud','minicpm-o':'AudioLines',aura:'AudioLines'} as const
+const icons={ cascade:'Cpu','minicpm-o':'AudioLines',aura:'AudioLines'} as const
 const route=(id:Mode)=>'/services/'+id
 const badge=(s:Service)=><span className={'state '+(s.health==='healthy'?'active':s.health==='unreachable'?'pending':'')}>{healthNames[s.health]}</span>
 const endpoint=()=>{const url=new URL('/v1/realtime',location.origin);url.protocol=url.protocol==='https:'?'wss:':'ws:';return url.toString()}
@@ -32,11 +32,7 @@ export default function InferencePanel({session,serviceId,detailTab}:{session:Se
   const query=useQuery({queryKey:['inference-services',session.user.id],queryFn:()=>request<Inventory>('/api/admin/inference/services'),refetchInterval:30000,enabled:session.user.role==='admin'})
   const runtime=useQuery({queryKey:['inference-runtime',session.user.id],queryFn:()=>request<RuntimeInventory>('/api/admin/inference/runtime'),refetchInterval:30000,enabled:session.user.role==='admin'})
   const monitors=runtime.error?[]:runtime.data?.monitors||[]
-  const forService=(id:Mode)=>{
-    const direct=monitors.filter(m=>m.service===id)
-    if(direct.length||!runtime.data?.shared_cascade||id!=='cascade-api')return direct
-    return monitors.filter(m=>m.service==='cascade-local')
-  }
+  const forService=(id:Mode)=>monitors.filter(m=>m.service===id)
   const running=(id:Mode)=>stageSummary(forService(id))
   const routable=(id:Mode)=>{
     const samples=forService(id).map(readySnapshot)

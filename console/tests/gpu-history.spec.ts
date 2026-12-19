@@ -2,16 +2,16 @@ import {expect,test} from '@playwright/test'
 
 test('离线主机仍可查看数据库历史，缺失区间与 N/A 不补零',async({page})=>{
   const admin={id:1,name:'管理员',role:'admin',status:'active',email:null,version:1,last_login:null,auth_source:'oidc'}
-  const inventory={sampled_at:new Date().toISOString(),services:[{id:'cascade-api',configured:true,gateway_supported:true,
+  const inventory={sampled_at:new Date().toISOString(),services:[{id:'cascade',configured:true,gateway_supported:true,
     native_model:'Qwen/Qwen3-ASR-1.7B',health:'healthy',bound_apps:2,enabled_apps:2,active_sessions:2,
     avg_ttfa_ms:200,p95_ttfa_ms:290,ttfa_samples:2,failed_responses:1,measured_responses:4}]}
   const ref='a'.repeat(64),other='b'.repeat(64)
   await page.route('**/api/me',r=>r.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
   await page.route('**/api/admin/inference/services',r=>r.fulfill({json:inventory}))
-  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade-local','cascade-api','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
+  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
   await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{active:[],events:[]}}))
   await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:new Date().toISOString(),monitors:[
-    {id:'gpu-node-a',service:'cascade-api',profile:'cascade_judge_9b',status:'unreachable',snapshot:null}]}}))
+    {id:'gpu-node-a',service:'cascade',profile:'cascade_judge_9b',status:'unreachable',snapshot:null}]}}))
   const requests:{hours:string|null;device:string|null}[]=[]
   await page.route('**/api/admin/inference/gpu-history?*',r=>{
     const params=new URL(r.request().url()).searchParams,hours=params.get('hours'),device=params.get('device_ref')
@@ -27,7 +27,7 @@ test('离线主机仍可查看数据库历史，缺失区间与 N/A 不补零',a
       selected_device_ref:device||ref,points}})
   })
   await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:new Date(Date.now()-86400000).toISOString(),end:new Date().toISOString(),step_minutes:60,buckets:[]}}))
-  await page.goto('/services/cascade-api')
+  await page.goto('/services/cascade')
   await expect(page.getByText('采集器不可达',{exact:true}).first()).toBeVisible()
   expect(requests).toEqual([])
   await page.getByRole('button',{name:'查看 GPU 历史趋势',exact:true}).click()

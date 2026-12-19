@@ -19,7 +19,7 @@ def test_model_app_references_and_read_only_detail(setup):
     models = ROOT + "/" + p["id"] + "/models"
     llm = admin.post(models, json={"model_id":"chat", "kind":"llm"}).json()
     asr = admin.post(models, json={"model_id":"speech", "kind":"asr"}).json()
-    app = member.post("/api/me/apps", json={"name":"客服","model":"cascade-api",
+    app = member.post("/api/me/apps", json={"name":"客服","model":"cascade",
         "provider_model_id":llm["id"],"asr_model_id":asr["id"]})
     assert app.is_success, app.text
     for model in (llm, asr):
@@ -27,11 +27,11 @@ def test_model_app_references_and_read_only_detail(setup):
             {"id": model["id"], "version": model["version"]}]})
         assert blocked.status_code == 409 and blocked.json()["detail"] == "provider_model_in_use"
     app = app.json()
-    own = admin.post("/api/me/apps", json={"name":"测试","model":"cascade-api",
+    own = admin.post("/api/me/apps", json={"name":"测试","model":"cascade",
         "provider_model_id":llm["id"]}).json()
-    unrelated = member.post("/api/me/apps", json={"name":"本地","model":"cascade-local"}).json()
+    unrelated = member.post("/api/me/apps", json={"name":"本地","model":"cascade"}).json()
     edit = member.patch("/api/me/apps/"+app["id"], json={"name":app["name"],
-        "version":app["version"],"model":"cascade-api","enabled":False})
+        "version":app["version"],"model":"cascade","enabled":False})
     assert edit.is_success, edit.text
     engine = create_engine(cfg.database_url.get_secret_value())
     try:
@@ -40,7 +40,7 @@ def test_model_app_references_and_read_only_detail(setup):
             db.add(foreign)
             db.flush()
             db.add(Application(id="app_foreign",owner_id=foreign.id,name="foreign",description="",
-                model="cascade-api",provider_model_id=llm["id"],asr_model_id=asr["id"],enabled=True))
+                model="cascade",provider_model_id=llm["id"],asr_model_id=asr["id"],enabled=True))
         for m, ids in ((llm,{app["id"],own["id"]}), (asr,{app["id"]})):
             path = models+"/"+m["id"]+"/apps"
             assert member.get(path).status_code == 403
@@ -63,7 +63,7 @@ def test_model_app_references_and_read_only_detail(setup):
         assert admin.get(ROOT+"/referenced-apps/"+unrelated["id"]).status_code==404
         assert admin.get(ROOT+"/referenced-apps/app_foreign").status_code==404
         assert admin.get("/api/me/apps/"+app["id"]+"/keys").status_code==404
-        denied=admin.patch("/api/me/apps/"+app["id"],json={"name":"不允许","model":"cascade-api",
+        denied=admin.patch("/api/me/apps/"+app["id"],json={"name":"不允许","model":"cascade",
             "enabled":True,"version":edit.json()["version"]})
         assert denied.status_code==403 and denied.json()["detail"]=="owner_required"
     finally:

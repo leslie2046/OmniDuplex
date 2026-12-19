@@ -1,7 +1,7 @@
 import { expect,test } from '@playwright/test'
 
 test.use({launchOptions:{args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']}})
-const app={id:'voice',name:'首播测试',enabled:true,model:'cascade-local',version:1}
+const app={id:'voice',name:'首播测试',enabled:true,model:'cascade',version:1}
 const ref='a'.repeat(64)
 const cancelledRef='b'.repeat(64)
 const unlinkedRef='c'.repeat(64)
@@ -39,7 +39,7 @@ test('输出设备时钟首播、首播前打断与明确输入关联',async({pa
   const reports:Record<string,unknown>[]=[]
   let sent=false
   let sendUnlinked=()=>{}
-  await page.routeWebSocket('**/v1/realtime?model=cascade-local',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
     const send=(e:object)=>ws.send(JSON.stringify(e))
     sendUnlinked=()=>{
       send({type:'response.created',response:{id:'unlinked'}})
@@ -96,7 +96,7 @@ test('输出设备时钟首播、首播前打断与明确输入关联',async({pa
 test('没有输出时间戳时不以计划时间或播放 ACK 冒充首播',async({page})=>{
   await page.addInitScript(()=>Object.defineProperty(AudioContext.prototype,'getOutputTimestamp',{value:undefined,configurable:true}))
   let ack=0,reports=0,sent=false
-  await page.routeWebSocket('**/v1/realtime?model=cascade-local',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
     const send=(e:object)=>ws.send(JSON.stringify(e))
     ws.onMessage(raw=>{
       const e=JSON.parse(String(raw))

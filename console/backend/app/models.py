@@ -62,7 +62,7 @@ class Application(Base):
     __tablename__ = "apps"
     __table_args__ = (
         UniqueConstraint("owner_id", "name"),
-        CheckConstraint("model IN ('cascade-local','cascade-api','minicpm-o','aura')", name="apps_model_check"),
+        CheckConstraint("model IN ('cascade','minicpm-o','aura')", name="apps_model_check"),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"))

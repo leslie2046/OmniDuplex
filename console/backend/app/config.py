@@ -71,7 +71,7 @@ class CascadeApiRoute(BaseModel):
 
 class InferenceMonitor(BaseModel):
     gateway_upstream: str | None = Field(default=None,max_length=1024)
-    service: Literal["cascade-local", "cascade-api", "aura", "minicpm-o"]
+    service: Literal["cascade", "aura", "minicpm-o"]
     profile: Literal["cascade_judge_9b", "aura", "e2e"]
     endpoint: str = Field(max_length=1024)
     token: SecretStr
@@ -91,7 +91,7 @@ class InferenceMonitor(BaseModel):
             if (gateway.scheme not in {"ws","wss"} or not gateway.hostname or gateway.username is not None
                     or gateway.query or gateway.fragment or gateway.port==0 or gateway.path!="/v1/realtime"):
                 raise ValueError("Invalid dedicated gateway upstream")
-        if self.profile != {"cascade-local":"cascade_judge_9b", "cascade-api":"cascade_judge_9b",
+        if self.profile != {"cascade":"cascade_judge_9b",
                             "aura":"aura", "minicpm-o":"e2e"}[self.service]:
             raise ValueError("Inference monitor service/profile mismatch")
         return self
@@ -120,7 +120,7 @@ class AlertWebhook(BaseModel):
     endpoint: SecretStr
     format: Literal['generic','wecom','dingtalk','feishu'] = 'generic'
     signing_secret: SecretStr = SecretStr('')
-    services: list[Literal["cascade-local", "cascade-api", "minicpm-o", "aura"]] = Field(default_factory=list, max_length=4)
+    services: list[Literal["cascade", "minicpm-o", "aura"]] = Field(default_factory=list, max_length=4)
     critical_only: bool = False
 
     @model_validator(mode="after")
@@ -155,16 +155,18 @@ class Settings(BaseSettings):
     admin_username: str = ''
     admin_password: SecretStr = SecretStr('')
     session_hours: int = Field(default=8, ge=1, le=168)
-    session_defaults: dict[Literal["cascade-local", "cascade-api", "aura"], SessionDefaults] = Field(default_factory=dict)
+    session_defaults: dict[Literal["cascade", "aura"], SessionDefaults] = Field(default_factory=dict)
+    # Separate sampling defaults preserve existing local vs hosted behavior.
+    cascade_hosted_session_defaults: SessionDefaults | None = None
     asr_defaults: StageSampling = StageSampling(temperature=0, max_tokens=256)
     judge_defaults: StageSampling = StageSampling(temperature=0, max_tokens=1)
 
     shared_cascade: bool = False
     shared_cascade_max_sessions: int = Field(default=4, ge=1, le=65535)
     cascade_upstream: str | None = None
-    cascade_api_routes: dict[str, CascadeApiRoute] = Field(default_factory=dict, max_length=16)
-    cascade_api_route_secret: SecretStr = SecretStr('')
-    cascade_api_dynamic_upstream: str | None = None
+    cascade_hosted_routes: dict[str, CascadeApiRoute] = Field(default_factory=dict, max_length=16)
+    cascade_route_secret: SecretStr = SecretStr('')
+    cascade_managed_upstream: str | None = None
     api_llm_resolve_token: SecretStr = SecretStr('')
     api_asr_enabled: bool = False
     api_asr_resolve_token: SecretStr = SecretStr('')
@@ -175,13 +177,16 @@ class Settings(BaseSettings):
     provider_key_dir: str = "keys"
     inference_monitors: dict[str, InferenceMonitor] = Field(default_factory=dict, max_length=8)
     stage_controls: dict[str, StageControlConnection] = Field(default_factory=dict, max_length=8)
-    gateway_route_pools: dict[Literal['cascade-local','aura'],list[str]] = Field(default_factory=dict,max_length=2)
-    rolling_releases: dict[Literal['cascade-local','aura'],str] = Field(default_factory=dict,max_length=2)
+    gateway_route_pools: dict[Literal['cascade','aura'],list[str]] = Field(default_factory=dict,max_length=2)
+    rolling_releases: dict[Literal['cascade','aura'],str] = Field(default_factory=dict,max_length=2)
     gpu_history_enabled: bool = True
     alert_webhooks: dict[str, AlertWebhook] = Field(default_factory=dict, max_length=8)
 
     @model_validator(mode="after")
     def validate_defaults(self):
+        hosted = self.cascade_hosted_session_defaults
+        if hosted and any(getattr(hosted, key) is not None for key in ("top_k", "min_p", "repetition_penalty")):
+            raise ValueError("Unsupported hosted LLM session defaults")
         for mode, defaults in self.session_defaults.items():
             if not defaults.supported_for(mode):
                 raise ValueError(f"Unsupported session defaults for {mode}")
@@ -197,14 +202,14 @@ class Settings(BaseSettings):
         return (endpoint,) if endpoint else ()
 
     def api_upstreams(self) -> tuple[str, ...]:
-        targets = {route.upstream for route in self.cascade_api_routes.values()}
-        if self.cascade_api_dynamic_upstream:
-            targets.add(self.cascade_api_dynamic_upstream)
+        targets = {route.upstream for route in self.cascade_hosted_routes.values()}
+        if self.cascade_managed_upstream:
+            targets.add(self.cascade_managed_upstream)
         return tuple(sorted(targets))
 
     @model_validator(mode="after")
     def validate_urls(self):
-        for field in ("cascade_upstream", "aura_upstream", "cascade_api_dynamic_upstream"):
+        for field in ("cascade_upstream", "aura_upstream", "cascade_managed_upstream"):
             value = getattr(self, field)
             if value is None:
                 continue
@@ -236,29 +241,29 @@ class Settings(BaseSettings):
         fixed_targets = local | aura
         dynamic_targets = set()
         token = self.api_llm_resolve_token.get_secret_value()
-        key = self.cascade_api_route_secret.get_secret_value()
+        key = self.cascade_route_secret.get_secret_value()
         if self.shared_cascade:
-            if (not self.cascade_upstream or self.cascade_api_dynamic_upstream != self.cascade_upstream
+            if (not self.cascade_upstream or self.cascade_managed_upstream != self.cascade_upstream
                     or self.cascade_upstream in aura or PUBLIC_MODEL in self.gateway_route_pools
-                    or self.cascade_api_routes):
+                    or self.cascade_hosted_routes):
                 raise ValueError("Shared cascade requires one local + managed API endpoint without static routes")
-        if self.cascade_api_dynamic_upstream:
-            if ((not self.shared_cascade and self.cascade_api_dynamic_upstream in fixed_targets)
+        if self.cascade_managed_upstream:
+            if ((not self.shared_cascade and self.cascade_managed_upstream in fixed_targets)
                     or len(key.encode()) < 32
                     or token == key or not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", token)):
                 raise ValueError("Managed API cascade requires a dedicated shared Head and a separate resolver token")
-            dynamic_targets.add(self.cascade_api_dynamic_upstream)
+            dynamic_targets.add(self.cascade_managed_upstream)
         elif token:
-            raise ValueError("Resolver token requires OD_CASCADE_API_DYNAMIC_UPSTREAM")
+            raise ValueError("Resolver token requires OD_CASCADE_MANAGED_UPSTREAM")
         asr_token = self.api_asr_resolve_token.get_secret_value()
         if self.api_asr_enabled:
-            if (not self.cascade_api_dynamic_upstream or asr_token in (token, key)
+            if (not self.cascade_managed_upstream or asr_token in (token, key)
                     or not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", asr_token)):
                 raise ValueError("Managed API ASR requires the dynamic API Head and a separate ASR resolver token")
         elif asr_token:
             raise ValueError("ASR resolver token requires OD_API_ASR_ENABLED")
         selectors = set()
-        for route in self.cascade_api_routes.values():
+        for route in self.cascade_hosted_routes.values():
             pair = (route.connection_ref, route.model_id)
             selector = (route.upstream, route.worker_route)
             if (route.connection_ref not in self.provider_connections or pair in pairs
@@ -266,10 +271,10 @@ class Settings(BaseSettings):
                     or (route.worker_route is None and route.upstream in dynamic_targets)):
                 raise ValueError('Invalid or duplicate API cascade route')
             if route.worker_route is not None:
-                if self.cascade_api_dynamic_upstream and re.fullmatch(r"odm_[0-9a-f]{60}", route.worker_route):
+                if self.cascade_managed_upstream and re.fullmatch(r"odm_[0-9a-f]{60}", route.worker_route):
                     raise ValueError("Static API route uses reserved managed route identity")
-                if len(self.cascade_api_route_secret.get_secret_value().encode()) < 32:
-                    raise ValueError('Shared API routes require OD_CASCADE_API_ROUTE_SECRET of at least 32 bytes')
+                if len(self.cascade_route_secret.get_secret_value().encode()) < 32:
+                    raise ValueError('Shared API routes require OD_CASCADE_ROUTE_SECRET of at least 32 bytes')
                 dynamic_targets.add(route.upstream)
             else:
                 fixed_targets.add(route.upstream)
@@ -285,8 +290,8 @@ class Settings(BaseSettings):
                 raise ValueError("Invalid or duplicate inference monitor")
             monitor_endpoints.add(monitor.endpoint)
             if monitor.gateway_upstream is not None:
-                allowed = (set(self.api_upstreams())
-                           if monitor.service == "cascade-api" else set(self.upstreams_for(monitor.service)))
+                allowed = (set(self.upstreams_for(monitor.service)) | set(self.api_upstreams())
+                           if monitor.service == "cascade" else set(self.upstreams_for(monitor.service)))
                 if (monitor.gateway_upstream not in allowed or monitor.gateway_upstream in mapped_upstreams
                         or monitor.gateway_upstream in local & aura):
                     raise ValueError("Invalid or duplicate monitor gateway upstream association")

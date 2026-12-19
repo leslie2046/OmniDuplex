@@ -142,7 +142,7 @@ function AsrAttempts({sessionId}:{sessionId:string}){
 export function SessionPerformance({sessionId}:{sessionId:string}){
   const [page,setPage]=useState(1)
   const query=useQuery({queryKey:['session-performance',sessionId,page],queryFn:()=>request<TracePage>('/api/me/sessions/'+sessionId+'/responses?page='+page),refetchInterval:15000})
-  return <>{query.data?.model==='cascade-api'&&<AsrAttempts key={sessionId} sessionId={sessionId}/>}<section className="perfSection"><div className="title"><h3>响应性能</h3><Button type="link" onClick={()=>query.refetch()}>刷新</Button></div>
+  return <>{query.data?.model==='cascade'&&<AsrAttempts key={sessionId} sessionId={sessionId}/>}<section className="perfSection"><div className="title"><h3>响应性能</h3><Button type="link" onClick={()=>query.refetch()}>刷新</Button></div>
     {query.isPending?<Spin/>:query.error?<Alert type="error" message="无法读取性能记录"/>:query.data&&<>
       <small>内部 Trace · 数据来源：Console PostgreSQL</small>
       <small>{query.data.model||'历史模式未记录'}{query.data.llm_model?' · 绑定模型 '+query.data.llm_model:''} · {query.data.ready_at?'已收到会话就绪事件':'未记录就绪事件'}</small>

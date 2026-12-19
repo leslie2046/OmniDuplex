@@ -3,13 +3,13 @@ import {modelSchema} from './config-fixture'
 import { test, expect } from '@playwright/test'
 
 test.use({launchOptions:{args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']}})
-const app={id:'app_demo',name:'语音测试',enabled:true,model:'cascade-local',version:1}
+const app={id:'app_demo',name:'语音测试',enabled:true,model:'cascade',version:1}
 
 test.beforeEach(async({page})=>{
   await page.route('**/api/me/apps/*/mcp',route=>route.fulfill({json:{executor_enabled:true,version:1,tools:[]}}))
   await page.route('**/api/me',route=>route.fulfill({json:{csrf:'test',user:{id:'user',name:'演示',role:'user',status:'active'}}}))
   await page.route('**/api/me/apps',route=>route.fulfill({json:[app,{...app,id:'other',enabled:false}]}))
-  await page.route('**/api/me/apps/*/defaults',route=>route.fulfill({json:{version:1,model:route.request().url().includes('aura-demo')?'aura':'cascade-local',defaults:{allow_override:true}}}))
+  await page.route('**/api/me/apps/*/defaults',route=>route.fulfill({json:{version:1,model:route.request().url().includes('aura-demo')?'aura':'cascade',defaults:{allow_override:true}}}))
 })
 
 test('应用直达、音频收发、转写、挂断与重新签票',async({page})=>{
@@ -20,7 +20,7 @@ test('应用直达、音频收发、转写、挂断与重新签票',async({page}
     tickets++
     return route.fulfill({status:204})
   })
-  await page.routeWebSocket('**/v1/realtime?model=cascade-local',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
     ws.onMessage(raw=>{
       const event=JSON.parse(String(raw))
       if(event.type==='session.update') {
@@ -68,7 +68,7 @@ test('文本调试不申请麦克风，支持多轮、流式回复和断线重�
     tickets++
     return route.fulfill({status:204})
   })
-  await page.routeWebSocket('**/v1/realtime?model=cascade-local',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
     disconnect=()=>{void ws.close()}
     ws.onMessage(raw=>{
       const e=JSON.parse(String(raw))
@@ -225,7 +225,7 @@ test('创建 AURA 应用并在线使用文本和语音',async({page})=>{
   const mode=page.getByRole('combobox',{name:'推理模式',exact:true})
   // Ant Design overlays the readonly combobox input with its visible selected value.
   // Click the visible value, as a user would, rather than the obscured input.
-  await page.locator('.ant-select[aria-label="推理模式"]').getByText('本地级联',{exact:true}).click({timeout:5000})
+  await page.locator('.ant-select[aria-label="推理模式"]').getByText('全级联',{exact:true}).click({timeout:5000})
   await expect(mode).toHaveAttribute('aria-expanded','true')
   await page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText('AURA 2',{exact:true}).click({timeout:5000})
   await expect(mode).toHaveAttribute('aria-expanded','false')
@@ -251,7 +251,7 @@ test('创建 AURA 应用并在线使用文本和语音',async({page})=>{
 test('云端工具中间轮保持等待状态并记录执行元数据',async({page})=>{
   let complete=()=>{}
   await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:204}))
-  await page.routeWebSocket('**/v1/realtime?model=cascade-local',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
     ws.onMessage(raw=>{
       const e=JSON.parse(String(raw))
       const send=(event:object)=>ws.send(JSON.stringify(event))
@@ -300,7 +300,7 @@ test('应用会话默认值保存并由 Playground 继承锁定字段',async({pa
   await page.route('**/api/me/apps',route=>route.fulfill({json:[{...app,version}]}))
   await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:204}))
   let initialized=false
-  await page.routeWebSocket('**/v1/realtime?model=cascade-local',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
     ws.onMessage(raw=>{
       const event=JSON.parse(String(raw))
       if(event.type==='session.update'){
@@ -344,7 +344,7 @@ test('应用会话默认值保存并由 Playground 继承锁定字段',async({pa
 
 test('Playground 展示真实响应性能并保留未上报字段',async({page})=>{
   await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:204}))
-  await page.routeWebSocket('**/v1/realtime?model=cascade-local',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
     ws.onMessage(raw=>{
       const event=JSON.parse(String(raw))
       const send=(e:object)=>ws.send(JSON.stringify(e))
@@ -382,7 +382,7 @@ test('Playground 按协议标识关联气泡与性能，保留无关联、取消
   const first={omni_observed_submit_ms:10,omni_observed_first_ms:70,omni_observed_finish_ms:260,omni_llm_output_tokens:5}
   const missing={omni_observed_submit_ms:8}
   await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:204}))
-  await page.routeWebSocket('**/v1/realtime?model=cascade-local',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
     let turn=0,input=''
     const send=(e:object)=>ws.send(JSON.stringify(e))
     const performance=(i:number,inputRef:string)=>{
@@ -469,7 +469,7 @@ test('语音 Native 明确回填轮次、空状态保持指标布局，打断不
   let sent=false, observed=false
   let publish=()=>{}
   await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:204}))
-  await page.routeWebSocket('**/v1/realtime?model=cascade-local',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
     const send=(e:object)=>ws.send(JSON.stringify(e))
     publish=()=>{
       observed=true
@@ -538,7 +538,7 @@ test('授权工具、临时参数实际进入连接，波形仅随输入讲话�
   const persistentWrites:string[]=[]
   page.on('request',req=>{if(['PATCH','PUT'].includes(req.method())&&req.url().includes('/api/me/apps'))persistentWrites.push(req.url())})
   await page.route('**/api/me/apps/model-schema',route=>route.fulfill({json:{profiles:{
-    'cascade-local':{parameters:['temperature','max_tokens']},tts:{parameters:['tts_speaker']}},
+    'cascade':{parameters:['temperature','max_tokens']},tts:{parameters:['tts_speaker']}},
     rules:{temperature:{min:0,max:2,step:.05},max_tokens:{min:1,max:4096,step:1},tts_speaker:{length:64}}}}))
   await page.route('**/api/me/apps/app_demo/mcp',route=>route.fulfill({json:{executor_enabled:true,version:1,tools:[
     {id:'1',name:'orders__lookup',server:'客服',available:true,selected:true},
@@ -547,7 +547,7 @@ test('授权工具、临时参数实际进入连接，波形仅随输入讲话�
   ]}}))
   await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:204}))
   let emit:(value:Record<string,unknown>)=>void=()=>{}
-  await page.routeWebSocket('**/v1/realtime?model=cascade-local',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
     emit=value=>ws.send(JSON.stringify(value))
     ws.onMessage(raw=>{
       const event=JSON.parse(String(raw))

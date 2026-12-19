@@ -1,5 +1,5 @@
 import {expect,test,type Page} from '@playwright/test'
-const own={id:'app_own',name:'本人应用',owner_id:1,creator:'demo',enabled:true,model:'cascade-local',version:1,active_keys:1}
+const own={id:'app_own',name:'本人应用',owner_id:1,creator:'demo',enabled:true,model:'cascade',version:1,active_keys:1}
 const shared={...own,id:'app_team',name:'团队应用',owner_id:2,active_keys:6}
 async function session(page:Page){
   await page.route('**/api/me',r=>r.fulfill({json:{csrf:'fixture',user:{id:1,name:'成员',username:'demo',role:'user',status:'active'}}}))

@@ -84,7 +84,7 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
     media.addEventListener('change',update)
     return ()=>media.removeEventListener('change',update)
   },[])
-  const api=app.model==='cascade-api'
+  const api=app.model==='cascade'
   const llms=useQuery({queryKey:['available-api-models',session.user.id],enabled:api,queryFn:()=>request<Choice[]>(root+'/available-api-models')})
   const asrs=useQuery({queryKey:['available-api-asr-models',session.user.id],enabled:api,queryFn:()=>request<Choice[]>(root+'/available-api-asr-models')})
   function stageRow(stage:Stage){
@@ -95,21 +95,21 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
     const selected=editable?source.data?.find(m=>m.id===id):undefined
     const profile=selected?.profile??spec.profiles[llm?app.model:stage]
     const options=(source.data||[]).map(m=>({value:m.id,label:<ModelName item={m} empty=""/>}))
-    if(asr)options.unshift({value:'',label:<ModelName empty="本地 ASR"/>})
+    options.unshift({value:'',label:<ModelName empty={asr?'本地 ASR':'本地 LLM'}/>})
     if(id&&!selected)options.push({value:id,label:<span>当前绑定不可用</span>})
     function select(value:string){
       setOpen(undefined)
       if(asr)return change({asr_model_id:value||null})
       const next={...draft.defaults}
-      for(const k of spec.profiles['cascade-api'].parameters)delete next[k as keyof Defaults]
-      change({provider_model_id:value,defaults:next})
+      for(const k of spec.profiles['cascade'].parameters)delete next[k as keyof Defaults]
+      change({provider_model_id:value||null,defaults:next})
     }
     const parameters=<Parameters remoteAsr={asr&&!!id} view={view} key={stage+String(id)} stage={stage} profile={profile} spec={spec} defaults={draft.defaults} onApply={defaults=>{change({defaults});setOpen(undefined)}}/>
     const readonly=!profile.parameters.length
     const trigger=<Button type="text" aria-label={(readonly?'查看':'设置')+labels[stage]+'参数'} icon={<Icon name={readonly?'Eye':'SlidersHorizontal'}/>} onClick={()=>setOpen(stage)}/>
     return <Row key={stage} title={labels[stage]} hint={stage==='judge'?'Judge · 只读':stage.toUpperCase()+(readonly?' · 只读':'')}>
       <div className="cfgPick">
-        {editable?<Select aria-label={llm?'外部语言模型':'语音识别（ASR）'} variant="borderless" placeholder="选择模型" value={id??(asr?'':undefined)} options={options} loading={source.isLoading} onChange={select}/>:
+        {editable?<Select aria-label={llm?'语言模型（LLM）':'语音识别（ASR）'} variant="borderless" placeholder="选择模型" value={id??''} options={options} loading={source.isLoading} onChange={select}/>:
           <ModelName empty={'服务端配置 · '+stage.toUpperCase()}/>}
         <Tag>{llm?'CHAT':stage.toUpperCase()}</Tag>
         {trigger}
@@ -155,8 +155,7 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
   const stale=draft.version!==app.version||(tab==='tools'&&grants.data&&grants.data.version!==draft.version)
   const invalidNumber=([d.history_turns,d.silence_ms,d.max_tool_rounds,d.tool_result_timeout_s]).some((value,i)=>
     value!=null&&(!Number.isFinite(value)||value<[0,32,1,1][i]||value>[1000,8000,5,120][i]||(i!==3&&!Number.isInteger(value))))
-  const invalid=invalidNumber||(effective.output_audio===false&&effective.output_text===false)||selected.length>32||
-    (app.model==='cascade-api'&&!draft.provider_model_id&&tab==='model')
+  const invalid=invalidNumber||(effective.output_audio===false&&effective.output_text===false)||selected.length>32
   async function refresh(){
     await Promise.all([['apps',user],['app-mcp',user,app.id],defaultsKey(user,app.id),['providers'],['provider-app-references']].map(queryKey=>queries.invalidateQueries({queryKey})))
   }

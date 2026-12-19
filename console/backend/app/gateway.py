@@ -103,8 +103,8 @@ def authorize(engine, cfg, socket):
             if not app:
                 return None
             sid = digest(socket.cookies[cfg.cookie("session")])
-        binding = resolve(db, cfg, app) if app.model == 'cascade-api' else None
-        if (models and models[0] != app.model) or (app.model=="cascade-api" and binding is None):
+        binding = resolve(db, cfg, app) if app.model == 'cascade' else None
+        if (models and models[0] != app.model) or (app.provider_model_id is not None and binding is None):
             db.rollback()
             return None
         asr = resolve_asr(db, cfg, app, binding) if app.asr_model_id else None
@@ -123,7 +123,7 @@ def authorize(engine, cfg, socket):
             return None
         # Both authentication paths already hold lock_access until the
         # session insert commits. Reserve the shared slot in that transaction.
-        if (cfg.shared_cascade and app.model in ("cascade-local", "cascade-api")
+        if (cfg.shared_cascade and app.model == "cascade"
                 and route_leases(db, cfg, upstream) >= cfg.shared_cascade_max_sessions):
             raise CapacityExhausted()
         deadline = reserve(db, cfg)
@@ -158,9 +158,10 @@ def still_authorized(engine, cfg, grant):
     with Session(engine) as db:
         if not db.scalar(query.exists().select()):
             return False
-        if grant.model == 'cascade-api':
+        if grant.model == 'cascade':
             app = db.get(Application, grant.app_id)
-            return (app is not None and grant.binding is not None and resolve(db, cfg, app) == grant.binding
+            return (app is not None and (app.provider_model_id is None or grant.binding is not None)
+                    and resolve(db, cfg, app) == grant.binding
                     and (not app.asr_model_id or grant.asr_binding is not None)
                     and resolve_asr(db, cfg, app, grant.binding) == grant.asr_binding)
         return True
@@ -179,7 +180,7 @@ async def relay(socket, upstream, engine, cfg, grant):
     internal_route = None
     if grant.asr_binding or (grant.binding and grant.binding.worker_route):
         def internal_route(event):
-            key = cfg.cascade_api_route_secret.get_secret_value()
+            key = cfg.cascade_route_secret.get_secret_value()
             if grant.binding and grant.binding.worker_route:
                 attach(event, grant.binding, key)
             if grant.asr_binding:
@@ -187,12 +188,12 @@ async def relay(socket, upstream, engine, cfg, grant):
     mcp = McpRelay(engine, cfg, grant, upstream, socket, trace.enqueue) if cfg.mcp_executor_enabled else None
     # A managed API Head defaults to local until the signed update is applied.
     managed = getattr(grant.binding, "connection_ref", "").startswith(MANAGED_REF)
-    shared = (cfg.shared_cascade or managed or is_local(grant.binding)) and grant.model in ("cascade-local", "cascade-api")
+    shared = (cfg.shared_cascade or managed or is_local(grant.binding)) and grant.model == "cascade"
     guard = SharedSession() if shared else None
     llm_route = None
     if shared:
         llm_route = grant.binding.worker_route if grant.binding and not is_local(grant.binding) else "local"
-        if grant.model == "cascade-api" and (not grant.binding or not llm_route):
+        if not llm_route:
             return "llm_route_unconfirmed", 1011
     route_ready = asyncio.Event()
     route_update_sent = False
@@ -226,7 +227,8 @@ async def relay(socket, upstream, engine, cfg, grant):
                         return ("llm_route_unconfirmed" if shared else "asr_route_unconfirmed"), 1011
                 if guard and not mcp and not guard.upload(event):
                     continue
-                payload = native_event(event, grant.model, policy, trace.upload, internal_route=internal_route)
+                payload = native_event(event, grant.model, policy, trace.upload, internal_route=internal_route,
+                                       hosted_llm=grant.binding is not None and not is_local(grant.binding))
                 if event["type"] == "session.update":
                     route_update_sent = True
             except (ValueError, RecursionError):

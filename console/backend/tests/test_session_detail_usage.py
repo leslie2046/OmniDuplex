@@ -12,8 +12,8 @@ def test_detail_and_trend_are_read_only_and_app_scoped(setup):
     admin, owner, viewer, pending = (signin(setup, sub) for sub in ("owner", "usage-owner", "viewer", "pending"))
     for client in (owner, viewer):
         assert change(admin, profile(client), "approve").is_success
-    app = owner.post("/api/me/apps", json={"name": "Scoped app", "model": "cascade-local"}).json()
-    other = viewer.post("/api/me/apps", json={"name": "Other app", "model": "cascade-local"}).json()
+    app = owner.post("/api/me/apps", json={"name": "Scoped app", "model": "cascade"}).json()
+    other = viewer.post("/api/me/apps", json={"name": "Other app", "model": "cascade"}).json()
     uid, viewer_id = profile(owner)["id"], profile(viewer)["id"]
     today = now().date()
     stamp = datetime.combine(today, time.min, timezone.utc)
@@ -25,7 +25,7 @@ def test_detail_and_trend_are_read_only_and_app_scoped(setup):
             db.add(foreign)
             db.flush()
             db.add(Application(id="app_foreign", owner_id=foreign.id, name="Foreign app",
-                               description="", model="cascade-local"))
+                               description="", model="cascade"))
             db.flush()
             for sid, user_id, app_id, when, source in [
                 ("ses_today", uid, app["id"], stamp, "browser"),

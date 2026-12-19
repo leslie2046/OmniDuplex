@@ -78,7 +78,7 @@ class Result:
 def model_binding(db, cfg, model_id):
     binding = next(available(db, cfg, model_id), None)
     if (binding and binding.worker_route and binding.connection_ref == MANAGED_REF + model_id
-            and binding.upstream == cfg.cascade_api_dynamic_upstream):
+            and binding.upstream == cfg.cascade_managed_upstream):
         return binding
     return None
 
@@ -137,7 +137,7 @@ async def generate(binding, signing_key, mode):
     phase = "first"
     tool_result = None
     use_tool = mode in ("function", "tool_loop")
-    model = NATIVE_MODELS["cascade-api"]
+    model = NATIVE_MODELS["cascade"]
     tool = {"type": "function", "name": TOOL, "description": "Retrieve the result for the supplied marker.",
             "parameters": {"type": "object", "properties": {"marker": {"type": "string"}},
                            "required": ["marker"], "additionalProperties": False}}
@@ -370,9 +370,9 @@ def provider_probe_router(cfg, database, admin):
         if value.mode in ("function", "tool_loop") and provider.preset_id == "deepseek" and model.enable_thinking is True:
             raise HTTPException(409, "provider_thinking_tools_unsupported")
         require_no_rolling(db, cfg)
-        if not paused(db, cfg, "cascade-api") or lease_count(db, cfg, "cascade-api"):
+        if not paused(db, cfg, "cascade") or lease_count(db, cfg, "cascade"):
             raise HTTPException(409, "maintenance_draining")
-        if unresolved_operations(db, cfg, "cascade-api"):
+        if unresolved_operations(db, cfg, "cascade"):
             raise HTTPException(409, "maintenance_operation_unresolved")
         if probe_running(db, cfg):
             raise HTTPException(409, "probe_in_progress")
@@ -399,11 +399,11 @@ def provider_probe_router(cfg, database, admin):
         db.commit()
         try:
             if value.mode == "asr":
-                code, elapsed = await run_asr_probe(binding, cfg.cascade_api_route_secret.get_secret_value(),
+                code, elapsed = await run_asr_probe(binding, cfg.cascade_route_secret.get_secret_value(),
                                                     value.audio_pcm16, value.expected_text)
                 outcome = Result(code, None, elapsed)
             else:
-                outcome = await generate(binding, cfg.cascade_api_route_secret.get_secret_value(), value.mode)
+                outcome = await generate(binding, cfg.cascade_route_secret.get_secret_value(), value.mode)
         except Exception:
             outcome = Result("probe_failed")
         lock_access(db)

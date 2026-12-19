@@ -20,8 +20,8 @@ def test_platform_rollup_and_read_only_trace_are_filterable_within_issuer(setup)
     for client in (first, second, empty, disabled):
         assert change(admin, profile(client), "approve").is_success
     assert change(admin, profile(disabled), "disable").is_success
-    a = first.post("/api/me/apps", json={"name": "Browser", "model": "cascade-local"}).json()
-    b = second.post("/api/me/apps", json={"name": "SDK", "model": "cascade-local"}).json()
+    a = first.post("/api/me/apps", json={"name": "Browser", "model": "cascade"}).json()
+    b = second.post("/api/me/apps", json={"name": "SDK", "model": "cascade"}).json()
     key = second.post("/api/me/apps/" + b["id"] + "/keys", json={"name": "private-sdk-name"}).json()
     uid_a, uid_b = (profile(c)["id"] for c in (first, second))
     stamp = now()
@@ -33,7 +33,7 @@ def test_platform_rollup_and_read_only_trace_are_filterable_within_issuer(setup)
             db.add(outsider)
             db.flush()
             db.add(Application(id="outside-app", owner_id=outsider.id, name="Outside App Private",
-                               description="", model="cascade-local"))
+                               description="", model="cascade"))
             db.add_all([
                 RealtimeSession(id="own-browser-sess", user_id=uid_a, app_id=a["id"],
                                 app_version=1, source="browser", started_at=stamp,

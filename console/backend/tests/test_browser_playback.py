@@ -48,7 +48,7 @@ def test_browser_sample_requires_audio_and_explicit_input_anchor():
         to_native(json.dumps(report))
 
 
-@pytest.mark.parametrize("model",["cascade-local","aura"])
+@pytest.mark.parametrize("model",["cascade","aura"])
 def test_browser_gateway_report_is_private_persistent_and_idempotent(setup,model):
     forwarded = []
     def worker(ws):

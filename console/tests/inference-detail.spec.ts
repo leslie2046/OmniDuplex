@@ -1,7 +1,7 @@
 import {expect,test,type Page} from '@playwright/test'
 
 const admin={id:1,name:'管理员',role:'admin',status:'active',email:null,version:1,last_login:null,auth_source:'oidc'}
-const service={id:'cascade-api',configured:true,gateway_supported:true,native_model:'Qwen/Qwen3-ASR-1.7B',health:'healthy',bound_apps:2,enabled_apps:1,active_sessions:0,avg_ttfa_ms:null,p95_ttfa_ms:null,ttfa_samples:0,failed_responses:0,measured_responses:0}
+const service={id:'cascade',configured:true,gateway_supported:true,native_model:'Qwen/Qwen3-ASR-1.7B',health:'healthy',bound_apps:2,enabled_apps:1,active_sessions:0,avg_ttfa_ms:null,p95_ttfa_ms:null,ttfa_samples:0,failed_responses:0,measured_responses:0}
 const stageIds=['head','asr','judge','llm','talker','code2wav']
 const timestamp=()=>new Date().toISOString()
 const policy={service:service.id,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}
@@ -30,7 +30,7 @@ async function mock(page:Page,role='admin'){
   await page.route('**/api/admin/inference/rolling-jobs',r=>r.fulfill({json:[]}))
   await page.route('**/api/admin/inference/webhook-deliveries',r=>r.fulfill({json:{channels:[],deliveries:[]}}))
   await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:[currentPolicy]}))
-  await page.route('**/api/admin/inference/alert-policies/cascade-api',r=>{
+  await page.route('**/api/admin/inference/alert-policies/cascade',r=>{
     expect(r.request().method()).toBe('PATCH')
     expect(r.request().headers()['x-csrf-token']).toBe('test')
     expect(r.request().postDataJSON()).toMatchObject({version:0,gpu_percent:96})
@@ -46,7 +46,7 @@ async function mock(page:Page,role='admin'){
 
 test('审核稿四个独立页签、实例观测、详情抽屉和告警编辑',async({page},testInfo)=>{
   const saved=await mock(page)
-  await page.goto('/services/cascade-api')
+  await page.goto('/services/cascade')
   const nav=page.getByRole('navigation',{name:'服务详情'})
   const metrics=page.getByRole('region',{name:'服务核心指标'})
   const stage=page.getByRole('region',{name:'流水线与 Stage'})
@@ -90,7 +90,7 @@ test('审核稿四个独立页签、实例观测、详情抽屉和告警编辑',
   await page.getByRole('link',{name:'告警规则',exact:true}).click()
   const rules=page.getByRole('region',{name:'告警规则配置'})
   await expect(rules).toBeVisible()
-  await rules.getByRole('button',{name:'编辑API 级联'}).click()
+  await rules.getByRole('button',{name:'编辑全级联'}).click()
   await page.getByRole('dialog').getByRole('spinbutton',{name:'GPU 显存水位（%）'}).fill('96')
   await page.getByRole('dialog').getByRole('button',{name:'保存规则'}).click()
   await expect(rules.getByText('96%')).toBeVisible()
@@ -106,7 +106,7 @@ test('审核稿四个独立页签、实例观测、详情抽屉和告警编辑',
 
 test('普通用户不能通过新版深链接查看推理管理',async({page})=>{
   await mock(page,'user')
-  await page.goto('/services/cascade-api/operations')
+  await page.goto('/services/cascade/operations')
   await expect(page.getByText('无权查看推理服务')).toBeVisible()
   await expect(page.getByRole('region',{name:'服务维护'})).toHaveCount(0)
   await page.goto('/alerts/history')

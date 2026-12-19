@@ -17,7 +17,7 @@ ASR_ROUTE = re.compile(r"oda_[0-9a-f]{60}")
 
 
 def available_asr(db, cfg, model_id=None):
-    if not cfg.api_asr_enabled or not cfg.cascade_api_dynamic_upstream:
+    if not cfg.api_asr_enabled or not cfg.cascade_managed_upstream:
         return
     query = (select(ProviderModel, ModelProvider)
              .join(ModelProvider, ModelProvider.id == ProviderModel.provider_id)
@@ -31,17 +31,17 @@ def available_asr(db, cfg, model_id=None):
             continue
         snapshot = json.dumps([cfg.oidc_issuer, p.id, p.version, m.id, m.version,
             p.preset_id, p.base_url, p.credential_ciphertext, m.model_id,
-            m.credential_ciphertext, cfg.cascade_api_dynamic_upstream], separators=(",", ":")).encode()
-        key = cfg.cascade_api_route_secret.get_secret_value().encode()
+            m.credential_ciphertext, cfg.cascade_managed_upstream], separators=(",", ":")).encode()
+        key = cfg.cascade_route_secret.get_secret_value().encode()
         route = "oda_" + hmac.new(key, b"omniduplex-managed-asr-v1\0" + snapshot, hashlib.sha256).hexdigest()[:60]
         yield Binding(m.id, p.id, p.version, m.version, m.model_id, m.alias, p.name,
-                      cfg.cascade_api_dynamic_upstream, ASR_REF + m.id, route)
+                      cfg.cascade_managed_upstream, ASR_REF + m.id, route)
 
 
 def resolve_asr(db, cfg, app, llm_binding):
-    if (app.model != "cascade-api" or not app.asr_model_id or llm_binding is None
+    if (app.model != "cascade" or not app.asr_model_id or llm_binding is None
             or not (is_local(llm_binding) or llm_binding.connection_ref.startswith(MANAGED_REF))
-            or llm_binding.upstream != cfg.cascade_api_dynamic_upstream):
+            or llm_binding.upstream != cfg.cascade_managed_upstream):
         return None
     return next(available_asr(db, cfg, app.asr_model_id), None)
 

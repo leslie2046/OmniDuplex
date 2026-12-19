@@ -10,7 +10,7 @@ test('数据库内部 Trace 分离网关和多个原生请求，按响应读取 
       {id:'ses_observed',app_id:'voice',app_name:'语音应用',owner:'管理员',owned:true,source:'browser',status:'ended',
        started_at:stamp,ended_at:stamp,duration_seconds:10}]}}))
   await page.route('**/api/me/sessions/ses_observed/responses?*',r=>r.fulfill({json:{
-    model:'cascade-local',trace_enabled:true,mcp_trace_enabled:true,ready_at:stamp,total:1,items:[
+    model:'cascade',trace_enabled:true,mcp_trace_enabled:true,ready_at:stamp,total:1,items:[
       {id:rid,input_ref:null,origin:'asr',started_at:stamp,ended_at:stamp,status:'completed',ttft_ms:200,ttfa_ms:400,
        endpoint_to_audio_ms:600,input_tokens:null,output_tokens:null,token_source:null,stages:{},trace_detail:{
          gateway:{input_ms:200,endpoint_ms:0,response_created_ms:300,first_text_ms:400,first_audio_ms:600,response_end_ms:1000},

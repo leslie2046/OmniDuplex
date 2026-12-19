@@ -1,7 +1,7 @@
 import { expect,test } from '@playwright/test'
 
 const admin={id:1,name:'管理员',role:'admin',status:'active',email:null,version:1,last_login:null}
-const inventory={sampled_at:new Date().toISOString(),services:[{id:'cascade-api',configured:true,gateway_supported:true,native_model:'Qwen/Qwen3-ASR-1.7B',health:'healthy',bound_apps:2,enabled_apps:2,active_sessions:2,avg_ttfa_ms:200,p95_ttfa_ms:290,ttfa_samples:2,failed_responses:1,measured_responses:4}]}
+const inventory={sampled_at:new Date().toISOString(),services:[{id:'cascade',configured:true,gateway_supported:true,native_model:'Qwen/Qwen3-ASR-1.7B',health:'healthy',bound_apps:2,enabled_apps:2,active_sessions:2,avg_ttfa_ms:200,p95_ttfa_ms:290,ttfa_samples:2,failed_responses:1,measured_responses:4}]}
 const replica={id:'012345abcdef',state:'running',health:'healthy',restarts:0,started_at:new Date().toISOString()}
 const snapshot={version:1,profile:'cascade_judge_9b',sampled_at:new Date().toISOString(),docker_status:'ok',gpu_status:'ok',
   stages:['head','asr','judge','llm','talker','code2wav'].map(service=>({service,replicas:service==='talker'?[]:[{...replica,state:service==='asr'?'exited':'running',health:service==='head'||service==='llm'?'healthy':null}]})),
@@ -13,21 +13,21 @@ test('实际 Stage 和 GPU 快照、失效与移动端展示',async({page})=>{
   const refreshGate=new Promise<void>(resolve=>{finishRefresh=resolve})
   await page.route('**/api/admin/inference/stage-logs/targets',r=>r.fulfill({json:[]}))
   await page.route('**/api/admin/inference/maintenance/instances/list',r=>r.fulfill({json:[]}))
-  await page.route('**/api/admin/inference/maintenance',r=>r.fulfill({json:[{service:'cascade-api',paused:false,version:0,active_sessions:2,updated_at:null,state:'accepting'}]}))
+  await page.route('**/api/admin/inference/maintenance',r=>r.fulfill({json:[{service:'cascade',paused:false,version:0,active_sessions:2,updated_at:null,state:'accepting'}]}))
   await page.route('**/api/me',route=>route.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
   await page.route('**/api/admin/inference/stage-operations/targets',r=>r.fulfill({json:[]}))
   await page.route('**/api/admin/inference/services',route=>route.fulfill({json:inventory}))
-  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade-local','cascade-api','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
+  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
   await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{active:[],events:[]}}))
   await page.route('**/api/admin/inference/runtime',async route=>{
     const sampledStatus=status
     if(sampledStatus==='stale')await refreshGate
     return route.fulfill({json:{sampled_at:new Date().toISOString(),monitors:[
-      {id:'gpu-node-a',service:'cascade-api',profile:'cascade_judge_9b',status:sampledStatus,snapshot:sampledStatus==='ok'?{...snapshot,sampled_at:new Date().toISOString()}:null}
+      {id:'gpu-node-a',service:'cascade',profile:'cascade_judge_9b',status:sampledStatus,snapshot:sampledStatus==='ok'?{...snapshot,sampled_at:new Date().toISOString()}:null}
     ]}})
   })
   await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:new Date(Date.now()-86400000).toISOString(),end:new Date().toISOString(),step_minutes:60,buckets:[]}}))
-  await page.goto('/services/cascade-api')
+  await page.goto('/services/cascade')
   const panel=page.getByRole('region',{name:'流水线与 Stage'})
   await expect(panel).toBeVisible()
   await expect(page.getByRole('combobox',{name:'选择监控实例'})).toBeVisible()
@@ -68,24 +68,23 @@ test('实际 Stage 和 GPU 快照、失效与移动端展示',async({page})=>{
 test('未配置采集器不推断 Stage 或 GPU 状态',async({page})=>{
   await page.route('**/api/admin/inference/stage-logs/targets',r=>r.fulfill({json:[]}))
   await page.route('**/api/admin/inference/maintenance/instances/list',r=>r.fulfill({json:[]}))
-  await page.route('**/api/admin/inference/maintenance',r=>r.fulfill({json:[{service:'cascade-api',paused:false,version:0,active_sessions:2,updated_at:null,state:'accepting'}]}))
+  await page.route('**/api/admin/inference/maintenance',r=>r.fulfill({json:[{service:'cascade',paused:false,version:0,active_sessions:2,updated_at:null,state:'accepting'}]}))
   await page.route('**/api/me',route=>route.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
   await page.route('**/api/admin/inference/stage-operations/targets',r=>r.fulfill({json:[]}))
   await page.route('**/api/admin/inference/services',route=>route.fulfill({json:inventory}))
-  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade-local','cascade-api','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
+  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
   await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{active:[],events:[]}}))
   await page.route('**/api/admin/inference/runtime',route=>route.fulfill({json:{sampled_at:new Date().toISOString(),monitors:[]}}))
   await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:new Date(Date.now()-86400000).toISOString(),end:new Date().toISOString(),step_minutes:60,buckets:[]}}))
-  await page.goto('/services/cascade-api')
+  await page.goto('/services/cascade')
   await expect(page.getByText('尚未配置此推理服务的主机采集器',{exact:false})).toBeVisible()
   await expect(page.getByText('暂无实时 GPU 数据',{exact:true})).toBeVisible()
   await page.route('**/api/admin/inference/runtime',route=>route.fulfill({json:{
     sampled_at:new Date().toISOString(),shared_cascade:true,
-    monitors:[{id:'gpu-node-a',service:'cascade-local',profile:'cascade_judge_9b',
+    monitors:[{id:'gpu-node-a',service:'cascade',profile:'cascade_judge_9b',
       status:'ok',snapshot:{...snapshot,sampled_at:new Date().toISOString()}}]
   }}))
   await page.reload()
-  await expect(page.getByText(/与本地级联共享运行实例/)).toBeVisible()
   await expect(page.locator('.inferenceStageWide').getByText('已退出',{exact:true})).toBeVisible()
 })
 
@@ -96,22 +95,22 @@ for(const scope of ['service','instance'] as const)test('管理员 Stage 重启�
   let posts=0
   await page.route('**/api/admin/inference/stage-logs/targets',r=>r.fulfill({json:[]}))
   await page.route('**/api/admin/inference/maintenance/instances/list',r=>r.fulfill({json:[]}))
-  await page.route('**/api/admin/inference/maintenance',r=>r.fulfill({json:[{service:'cascade-api',paused:false,version:0,active_sessions:2,updated_at:null,state:'accepting'}]}))
+  await page.route('**/api/admin/inference/maintenance',r=>r.fulfill({json:[{service:'cascade',paused:false,version:0,active_sessions:2,updated_at:null,state:'accepting'}]}))
   await page.route('**/api/me',r=>r.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
   await page.route('**/api/admin/inference/services',r=>r.fulfill({json:inventory}))
-  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade-local','cascade-api','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
+  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
   await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{active:[],events:[]}}))
   await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:new Date(Date.now()-86400000).toISOString(),end:new Date().toISOString(),step_minutes:60,buckets:[]}}))
-  await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:new Date().toISOString(),monitors:[{id:'gpu-node-a',service:'cascade-api',profile:'cascade_judge_9b',status:'ok',snapshot:{...snapshot,sampled_at:new Date().toISOString()}}]}}))
-  let maintenance={service:'cascade-api',paused:false,version:0,active_sessions:2,updated_at:null as string|null,state:'accepting'}
+  await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:new Date().toISOString(),monitors:[{id:'gpu-node-a',service:'cascade',profile:'cascade_judge_9b',status:'ok',snapshot:{...snapshot,sampled_at:new Date().toISOString()}}]}}))
+  let maintenance={service:'cascade',paused:false,version:0,active_sessions:2,updated_at:null as string|null,state:'accepting'}
   await page.route('**/api/admin/inference/maintenance',r=>r.fulfill({json:[maintenance]}))
-  await page.route('**/api/admin/inference/maintenance/cascade-api',r=>{
+  await page.route('**/api/admin/inference/maintenance/cascade',r=>{
     expect(r.request().method()).toBe('PATCH')
     expect(r.request().postDataJSON()).toEqual({paused:true,version:0,confirm:true})
     maintenance={...maintenance,paused:true,version:1,active_sessions:0,updated_at:new Date().toISOString(),state:'gateway_drained'}
     return r.fulfill({json:maintenance})
   })
-  let instance={monitor_id:'gpu-node-a',service:'cascade-api',paused:false,version:0,active_sessions:1,unknown_sessions:0,service_paused:false,route_health:'healthy',state:'accepting'}
+  let instance={monitor_id:'gpu-node-a',service:'cascade',paused:false,version:0,active_sessions:1,unknown_sessions:0,service_paused:false,route_health:'healthy',state:'accepting'}
   if(scope==='instance'){
     await page.route('**/api/admin/inference/maintenance/instances/list',r=>r.fulfill({json:[instance]}))
     await page.route('**/api/admin/inference/maintenance/instances/gpu-node-a',r=>{
@@ -139,7 +138,7 @@ for(const scope of ['service','instance'] as const)test('管理员 Stage 重启�
     operation={...operation,state:'service_routable',readiness_verified:true}
     return r.fulfill({json:operation})
   })
-  await page.goto('/services/cascade-api/operations')
+  await page.goto('/services/cascade/operations')
   const restart=page.getByRole('button',{name:'重启 judge',exact:true})
   await expect(restart).toBeDisabled()
   await expect(page.getByRole('region',{name:'Stage 远程运维'}).getByText('未进入维护',{exact:true}).first()).toBeVisible()
@@ -178,13 +177,13 @@ test('按需查看退出 Stage 日志并清除弹窗内容',async({page})=>{
   const root='**/api/admin/inference/stage-logs'
   let reads=0
   await page.route('**/api/admin/inference/maintenance/instances/list',r=>r.fulfill({json:[]}))
-  await page.route('**/api/admin/inference/maintenance',r=>r.fulfill({json:[{service:'cascade-api',paused:false,version:0,active_sessions:2,updated_at:null,state:'accepting'}]}))
+  await page.route('**/api/admin/inference/maintenance',r=>r.fulfill({json:[{service:'cascade',paused:false,version:0,active_sessions:2,updated_at:null,state:'accepting'}]}))
   await page.route('**/api/me',r=>r.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
   await page.route('**/api/admin/inference/services',r=>r.fulfill({json:inventory}))
-  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade-local','cascade-api','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
+  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
   await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{active:[],events:[]}}))
   await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:new Date(Date.now()-86400000).toISOString(),end:new Date().toISOString(),step_minutes:60,buckets:[]}}))
-  await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:new Date().toISOString(),monitors:[{id:'gpu-node-a',service:'cascade-api',profile:'cascade_judge_9b',status:'ok',snapshot:{...snapshot,sampled_at:new Date().toISOString()}}]}}))
+  await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:new Date().toISOString(),monitors:[{id:'gpu-node-a',service:'cascade',profile:'cascade_judge_9b',status:'ok',snapshot:{...snapshot,sampled_at:new Date().toISOString()}}]}}))
   await page.route('**/api/admin/inference/stage-operations/targets',r=>r.fulfill({json:[]}))
   await page.route(root+'/targets',r=>r.fulfill({json:['gpu-node-a']}))
   await page.route(root,r=>{
@@ -194,7 +193,7 @@ test('按需查看退出 Stage 日志并清除弹窗内容',async({page})=>{
     expect(r.request().postDataJSON()).toEqual({monitor_id:'gpu-node-a',service:'asr',replica:replica.id,lines:100})
     return r.fulfill({json:{version:1,service:'asr',replica:replica.id,lines:['fixture startup failure'],truncated:true,sampled_at:new Date().toISOString()}})
   })
-  await page.goto('/services/cascade-api')
+  await page.goto('/services/cascade')
   const button=page.getByRole('button',{name:'查看 ASR 日志',exact:true})
   await expect(button).toBeVisible()
   await button.click()
@@ -238,7 +237,7 @@ test('Native 实际生成探测需要排空、确认并展示脱敏指标',async
   })
   await page.route('**/api/admin/inference/stage-operations/targets',r=>r.fulfill({json:[]}))
   await page.route('**/api/admin/inference/stage-logs/targets',r=>r.fulfill({json:[]}))
-  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade-local','cascade-api','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
+  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
   await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{active:[],events:[]}}))
   await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:new Date(Date.now()-86400000).toISOString(),end:new Date().toISOString(),step_minutes:60,buckets:[]}}))
   await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:new Date().toISOString(),monitors:[{id:'gpu-node-a',service:'aura',profile:'aura',status:'ok',snapshot:{...snapshot,profile:'aura',sampled_at:new Date().toISOString()}}]}}))
@@ -287,7 +286,7 @@ for(const release of [false,true])test('自动滚动任务展示固定实例顺�
   await page.route('**/api/admin/inference/maintenance/instances/list',r=>r.fulfill({json:[]}))
   await page.route('**/api/admin/inference/stage-operations/targets',r=>r.fulfill({json:[]}))
   await page.route('**/api/admin/inference/stage-logs/targets',r=>r.fulfill({json:[]}))
-  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade-local','cascade-api','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
+  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
   await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{active:[],events:[]}}))
   await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:new Date(Date.now()-86400000).toISOString(),end:new Date().toISOString(),step_minutes:60,buckets:[]}}))
   await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:new Date().toISOString(),monitors:[]}}))

@@ -21,7 +21,7 @@ def test_actual_gateway_metrics_window_and_issuer_scope(setup):
             for sid,user_id,deadline in (("current",uid,stamp+timedelta(seconds=30)),
                     ("expired",uid,stamp-timedelta(seconds=1)),("foreign",other.id,stamp+timedelta(seconds=30))):
                 db.add(RealtimeSession(id=sid,user_id=user_id,app_id="historical",
-                    app_version=1,source="browser",model="cascade-local",
+                    app_version=1,source="browser",model="cascade",
                     started_at=stamp-timedelta(days=2),lease_until=deadline))
             db.flush()
             for i,(sid,status,ttfa,end) in enumerate([
@@ -34,7 +34,7 @@ def test_actual_gateway_metrics_window_and_issuer_scope(setup):
                     ended_at=end,status=status,ttfa_ms=ttfa,stages={}))
         response = admin.get("/api/admin/inference/services")
         assert response.is_success,response.text
-        local = next(s for s in response.json()["services"] if s["id"]=="cascade-local")
+        local = next(s for s in response.json()["services"] if s["id"]=="cascade")
         assert local["active_sessions"] == 1
         assert (local["avg_ttfa_ms"],local["p95_ttfa_ms"],local["ttfa_samples"]) == (200,290,2)
         assert (local["failed_responses"],local["measured_responses"]) == (1,4)
@@ -54,8 +54,8 @@ def test_history_exact_window_and_missing_latency(setup):
             foreign = User(issuer="https://other.test",subject="history",name="Other",status="active",role="admin")
             db.add(foreign)
             db.flush()
-            for sid, user_id, model in (("local",uid,"cascade-local"),("aura",uid,"aura"),
-                                         ("foreign",foreign.id,"cascade-local")):
+            for sid, user_id, model in (("local",uid,"cascade"),("aura",uid,"aura"),
+                                         ("foreign",foreign.id,"cascade")):
                 db.add(RealtimeSession(id=sid,user_id=user_id,app_id="historical",app_version=1,
                     source="browser",model=model,started_at=stamp-timedelta(days=2)))
             db.flush()
@@ -69,7 +69,7 @@ def test_history_exact_window_and_missing_latency(setup):
                 db.add(RealtimeResponse(id=str(i),session_id=sid,started_at=end-timedelta(seconds=1),
                     ended_at=end,status=status,ttft_ms=ft,ttfa_ms=fa,stages={}))
         path="/api/admin/inference/performance-history"
-        params={"service":"cascade-local","hours":1}
+        params={"service":"cascade","hours":1}
         response=admin.get(path,params=params)
         assert response.is_success,response.text
         data=response.json()

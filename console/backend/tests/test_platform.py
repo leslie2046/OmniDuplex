@@ -90,7 +90,7 @@ def test_username_search_and_audit_identity(setup):
     assert history[0]["actor_username"] == "gitlab_admin"
     assert history[0]["actor_id"] == profile(admin)["id"]
     # Resource ownership and permissions still use stable database IDs.
-    app = member.post("/api/me/apps", json={"name": "Username test", "model": "cascade-local"})
+    app = member.post("/api/me/apps", json={"name": "Username test", "model": "cascade"})
     assert app.is_success, app.text
     dashboard = admin.get("/api/me/dashboard").json()
     assert next(a for a in dashboard["apps"] if a["id"] == app.json()["id"])["owner"] == "gitlab_member"

@@ -95,7 +95,7 @@ def test_private_http_and_admin_endpoint(setup):
             assert client.get(url+"?command=anything",headers=auth).status_code == 404
             assert client.post(url,headers=auth).status_code == 501
             assert client.get(url,headers=auth).status_code == 200
-        setup.inference_monitors = {"host-a":InferenceMonitor(service="cascade-local",profile=PROFILE,
+        setup.inference_monitors = {"host-a":InferenceMonitor(service="cascade",profile=PROFILE,
                 endpoint=url,token=TOKEN,allow_http=True)}
         admin, member = signin(setup,"owner"), signin(setup,"member")
         path = "/api/admin/inference/runtime"

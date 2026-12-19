@@ -48,12 +48,13 @@ def exercise_slots(engines):
         user = User(issuer=cfg.oidc_issuer, subject="test", name="test", status="active")
         db.add(user)
         db.flush()
-        for model in ("cascade-local", "cascade-api"):
-            db.add(Application(id=model, owner_id=user.id, name=model, model=model, description=""))
+        for name, model_id in (("local", None), ("api", "m")):
+            db.add(Application(id=name, owner_id=user.id, name=name, model="cascade",
+                               provider_model_id=model_id, description=""))
             db.flush()
             secret = "od_sk_" + uuid4().hex
-            db.add(ApiKey(id=model, app_id=model, name=model, prefix=secret[:8], digest=digest(secret)))
-            sockets.append(NS(query_params=QueryParams({"model": model}),
+            db.add(ApiKey(id=name, app_id=name, name=name, prefix=secret[:8], digest=digest(secret)))
+            sockets.append(NS(query_params=QueryParams({"model": "cascade"}),
                               headers=Headers({"authorization": "Bearer " + secret}),
                               accept=AsyncMock(), close=AsyncMock()))
 
@@ -67,7 +68,7 @@ def exercise_slots(engines):
             return None
 
     binding = NS(upstream=cfg.cascade_upstream, id="m", model_id="m", provider_id="p")
-    with patch.object(gateway, "resolve", return_value=binding):
+    with patch.object(gateway, "resolve", side_effect=lambda db, cfg, app: binding if app.provider_model_id else None):
         with ThreadPoolExecutor(2) as pool:
             results = list(pool.map(race, range(2)))
         assert results.count(None) == 1
@@ -81,7 +82,8 @@ def exercise_slots(engines):
                        .values(lease_until=now() - timedelta(seconds=1)))
         assert not renew(engines[1], winner)
         replacement = gateway.authorize(engines[loser], cfg, sockets[loser])
-        assert replacement.model != winner.model
+        assert replacement.model == winner.model == "cascade"
+        assert replacement.app_id != winner.app_id and replacement.binding != winner.binding
         for _ in range(2):
             gateway.finish(engines[0], winner, "client_closed")
         with pytest.raises(gateway.CapacityExhausted):
@@ -94,7 +96,7 @@ def exercise_slots(engines):
             asyncio.run(endpoint(sockets[0]))
         sockets[0].close.assert_awaited_once_with(code=1011)
         final = gateway.authorize(engines[1], cfg, sockets[1])
-        assert final.model == "cascade-api"
+        assert final.model == "cascade"
         gateway.finish(engines[0], final, "client_closed")
         with Session(engines[1]) as db:
             assert route_leases(db, cfg, cfg.cascade_upstream) == 0

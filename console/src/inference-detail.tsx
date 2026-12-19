@@ -19,7 +19,7 @@ type Service=Inventory['services'][number]
 type Tab='overview'|'performance'|'alerts'|'operations'
 const healthNames={healthy:'健康端点正常',unreachable:'健康探测失败',unknown:'健康状态未知',unconfigured:'未配置',unsupported:'网关待接入'}
 const maintenanceNames={accepting:'正常接入',draining:'会话排空中',gateway_drained:'网关已排空'}
-const profiles={'cascade-local':'cascade_judge_9b','cascade-api':'cascade_judge_9b',aura:'aura','minicpm-o':'minicpm-o'}
+const profiles={cascade:'cascade_judge_9b',aura:'aura','minicpm-o':'minicpm-o'}
 const route=(service:string,tab:Tab='overview')=>'/services/'+service+(tab==='overview'?'':'/'+tab)
 const ms=(value:number|null|undefined)=>value==null?'—':value+' ms'
 const rate=(s:Service)=>s.measured_responses?(100*s.failed_responses/s.measured_responses).toFixed(1)+'%':'—'
@@ -27,7 +27,7 @@ const rate=(s:Service)=>s.measured_responses?(100*s.failed_responses/s.measured_
 function Metrics({service,monitor}:{service:Service;monitor?:Monitor}){
   const data=[
     ['运行容器',stageSummary(monitor?[monitor]:[]),'当前实例 · 阶段含 Head'],
-    ['Stage 可路由',nativeSummary(monitor),'当前实例'+(service.id==='cascade-api'?' · LLM 为本地适配器':'')],
+    ['Stage 可路由',nativeSummary(monitor),'当前实例'],
     ['有效网关会话',String(service.active_sessions??'—'),'服务级 · 当前'],
     ['平均首音',ms(service.avg_ttfa_ms),'服务级 · 近 24 小时 · '+(service.ttfa_samples??0)+' 样本'],
   ]
@@ -44,7 +44,6 @@ export default function InferenceDetail({service,session,monitors,detailTab,poli
   const maintenance=useMaintenance(session)
   const maintenanceRow=maintenance.isError?undefined:maintenance.data?.find(m=>m.service===service.id)
   const monitor=monitors.find(m=>m.id===chosen)??monitors[0]
-  const shared=monitor&&monitor.service!==service.id
   const snap=fresh(monitor)
   const profile=monitor?.profile??profiles[service.id]
   const active=history.isError?undefined:history.data?.active.filter(a=>a.service===service.id)
@@ -67,8 +66,7 @@ export default function InferenceDetail({service,session,monitors,detailTab,poli
       <p><code>{service.id}</code> · {maintenanceRow?maintenanceNames[maintenanceRow.state]:service.id==='minicpm-o'?'维护未接入':'维护状态未知'} · {runtimeError?'监控读取失败':monitors.length?monitors.length+' 个监控实例':runtimePending?'监控读取中':'未配置监控实例'}</p></div>
       <div className="tools"><Button href="/services" type="text" icon={<Icon name="ArrowLeft"/>}>全部服务</Button><Button onClick={()=>{setCopied(false);setShowModels(true)}}>公开标识</Button><Button icon={<Icon name="RotateCcw"/>} aria-label="刷新监控" aria-busy={refreshing} disabled={refreshing} loading={refreshing} onClick={refreshAll}>刷新</Button></div>
     </div>
-    {shared&&<Notice>与本地级联共享运行实例。Stage 数据来自共享主机，外部模型调用情况请查看响应性能。</Notice>}
-    {!monitor&&!runtimePending&&!runtimeError&&service.id==='cascade-api'&&<Notice>请在 OD_INFERENCE_MONITORS 中为 cascade-api 配置采集端点。共享级联可使用本地级联的采集器。</Notice>}
+    {!monitor&&!runtimePending&&!runtimeError&&service.id==='cascade'&&<Notice>请在 OD_INFERENCE_MONITORS 中为全级联的实际运行实例配置采集端点。</Notice>}
     <Metrics service={service} monitor={monitor}/>
     <PageTabs label="服务详情" current={tab} items={items}/>
     {tab!=='alerts'&&<div className="title inferenceInstanceBar"><div className="tools"><b>实例</b>
@@ -95,8 +93,8 @@ export default function InferenceDetail({service,session,monitors,detailTab,poli
       <InferenceAlerts services={[service]} monitors={monitors} sampledAt={sampledAt} runtimeError={runtimeError} runtimePending={runtimePending} policies={policies}/>
 
     </>}
-    {tab==='operations'&&<><div className="inferenceMaintenanceGrid"><ServiceMaintenance key={service.id} session={session} service={service.id}/><section className="panel">{monitor&&!shared?<InstanceMaintenance key={monitor.id} monitorId={monitor.id} session={session}/>:<><h2>实例维护</h2><Notice>尚未配置运维实例。</Notice></>}</section></div>
-      {shared?<Notice>请在本地级联管理共享实例。</Notice>:<RuntimeOperations key={monitor?.id??profile} monitor={monitor} session={session}/>}
+    {tab==='operations'&&<><div className="inferenceMaintenanceGrid"><ServiceMaintenance key={service.id} session={session} service={service.id}/><section className="panel">{monitor?<InstanceMaintenance key={monitor.id} monitorId={monitor.id} session={session}/>:<><h2>实例维护</h2><Notice>尚未配置运维实例。</Notice></>}</section></div>
+      {<RuntimeOperations key={monitor?.id??profile} monitor={monitor} session={session}/>}
       <RollingJobs key={'rolling-'+service.id} session={session} service={service.id}/></>}
     <Drawer open={showDeployment} title="部署信息" onClose={()=>setShowDeployment(false)}><div className="appForm">
       <dl><dt>公开服务标识</dt><dd><code>{service.id}</code></dd><dt>网关原生模型映射</dt><dd>{service.native_model||'待接入'}</dd><dt>部署 profile</dt><dd>{profile}</dd><dt>上游配置</dt><dd>{service.configured?'已配置':'未配置'}</dd><dt>应用绑定</dt><dd>{service.bound_apps}</dd><dt>已启用应用</dt><dd>{service.enabled_apps}</dd><dt>服务采样时间</dt><dd>{formatTime(sampledAt)}</dd></dl>
