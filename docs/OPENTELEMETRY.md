@@ -88,4 +88,4 @@ PYTHONPATH=plugins python3 -m unittest discover -s tests -p test_telemetry.py -v
 
 ## 与 Console 的关系
 
-OTEL 是可选的外部遥测出口，默认关闭。Console 的会话、响应指标、工具跨度和内部 Trace 由其 PostgreSQL 独立保存及查询；不需要部署 Collector 或 Tempo，且不受 OMNI_OTEL_SAMPLE_RATIO 影响。启用 OTEL 时按上文配置标准 OTLP Collector。主机即时资源状态仍来自私有只读采集器。参见 [Console 实现说明](CONSOLE_IMPLEMENTATION.md)。
+OTEL 是可选的外部遥测出口，默认关闭。Console 的会话、响应指标、工具跨度和内部 Trace 由其 PostgreSQL 独立保存及查询；不需要部署 Collector 或 Tempo，且不受 OMNI_OTEL_SAMPLE_RATIO 影响。启用 OTEL 时按上文配置标准 OTLP Collector。主机即时资源状态来自 [Node Agent](DEPLOYMENT.md#node-agent)。参见 [Console 观测说明](CONSOLE.md)。

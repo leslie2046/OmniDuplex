@@ -6,9 +6,9 @@
 
 打开[完整控制台原型](design/console/console.html)后可通过头像切换角色。API 密钥仅在「应用 → 选择应用 → API 密钥」内创建、轮换或吊销。应用所有者可直接在「应用」停用或恢复应用。原型使用模拟数据，修改在刷新后重置。登录页可模拟成功并进入仪表盘，不会向身份服务提交请求。
 
-本地已实现登录、准入、应用和密钥管理，本地级联网关已接入，浏览器试通话待完成。详见[前后端实施计划](CONSOLE_IMPLEMENTATION.md)和[部署与验证](../console/backend/README.md)。对应 [README](../README.md) 中的 Platform Roadmap。单实例部署，只有管理员和普通用户。无需租户、组织、成员关系、空间切换或自定义角色。
+登录、准入、应用、密钥管理及浏览器语音/文本调试已实现；开发和现场验收状态见 [2.0 实施计划](ROADMAP.md)，配置与验证见[后端手册](../console/backend/README.md)。单实例部署，只有管理员和普通用户。无需租户、组织、成员关系、空间切换或自定义角色。
 
-首个可用版本覆盖 P0 和 P1。用户登录获批后可以直接试通话，开发者可以用应用密钥接入 SDK，管理员可以查清谁在使用服务并撤销访问。
+用户登录获批后可以直接试通话，开发者可以用应用密钥接入 SDK，管理员可以查清谁在使用服务并撤销访问。
 
 ## 工程入口
 
@@ -113,11 +113,7 @@ SDK 用户在「应用 → API 密钥」填写用途和到期时间，密钥继�
 
 详见 [console/backend/README.md](../console/backend/README.md)。
 
-详见 [console/backend/README.md](../console/backend/README.md)。
-
 ## 全局网关并发与会话保留（待验证）
-
-详见 [console/backend/README.md](../console/backend/README.md)。
 
 详见 [console/backend/README.md](../console/backend/README.md)。
 
@@ -157,27 +153,11 @@ OD_INFERENCE_MONITORS='{"gpu-node-a":{"service":"cascade-local","profile":"casca
 
 详见 [console/backend/README.md](../console/backend/README.md)。
 
-详见 [console/backend/README.md](../console/backend/README.md)。
-
-详见 [console/backend/README.md](../console/backend/README.md)。
-
 ## 平台 MCP 调用历史与跨度（待验证）
 
 详见 [console/backend/README.md](../console/backend/README.md)。
 
-详见 [console/backend/README.md](../console/backend/README.md)。
-
-详见 [console/backend/README.md](../console/backend/README.md)。
-
-详见 [console/backend/README.md](../console/backend/README.md)。
-
-详见 [console/backend/README.md](../console/backend/README.md)。
-
 ## 浏览器首播性能观测（待验证）
-
-详见 [console/backend/README.md](../console/backend/README.md)。
-
-详见 [console/backend/README.md](../console/backend/README.md)。
 
 详见 [console/backend/README.md](../console/backend/README.md)。
 
@@ -211,10 +191,6 @@ npm run verify
 Console API/UI 升级后即支持网关时间轴与关联工具历史；要使用新的原生独立请求轴，还需构建新 Native 镜像并按原生阶段协调流程升级。测试覆盖 OTEL 关闭时原生元数据、guarded patch、多个独立请求、数据库权限/历史兼容、响应关联工具查询和移动端。实际 pinned Native 构建与真实语音链路仍需实机验证。
 
 ## GPU 历史趋势（待验证）
-
-详见 [docs/INFERENCE_SERVICES.md](../docs/INFERENCE_SERVICES.md)。
-
-详见 [docs/INFERENCE_SERVICES.md](../docs/INFERENCE_SERVICES.md)。
 
 详见 [docs/INFERENCE_SERVICES.md](../docs/INFERENCE_SERVICES.md)。
 
@@ -353,12 +329,6 @@ Stage Control 与本地主机维护使用同一个空锁文件，保留 inode；
 生产控制台采用无 Hash 的真实路径，例如 `/providers`、`/services/aura`、`/apps/{id}/keys`、`/playground/{id}`。侧栏、应用详情、下拉切换等使用同源 History API，支持前进、后退、直接访问和刷新；链接保留真实 href，浏览器可正常在新标签打开。已知旧书签（`/#providers`、`/#apps/{id}/keys` 等）在入口使用 replaceState 转换，不新增历史记录，不把任意 Hash 转成请求路径。根路径的登录、准入与默认页面保持原行为，OIDC 回调及退出不变。Nginx 现有 `try_files $uri /index.html` 支持深链接；外部反代需将这些页面路径原样转发到 Console Web，不能只转发根路径。API、认证、Realtime WebSocket 和静态资源路径保持原状，无数据库或 Native 镜像变更。离线设计原型和组件示例保留原有 Hash 锚点。CI 与实际反向代理部署待验证。
 
 ## MCP 管理闭环（待验证，迁移 0031）
-
-详见 [console/backend/README.md](../console/backend/README.md)。
-
-详见 [console/backend/README.md](../console/backend/README.md)。
-
-详见 [console/backend/README.md](../console/backend/README.md)。
 
 详见 [console/backend/README.md](../console/backend/README.md)。
 

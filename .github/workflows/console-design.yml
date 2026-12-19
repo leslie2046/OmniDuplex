@@ -10,7 +10,6 @@ on:
       - 'scripts/inference-monitor.py'
       - 'docs/design/console/**'
       - 'docs/CONSOLE.md'
-      - 'docs/CONSOLE_IMPLEMENTATION.md'
       - '.agents/skills/omniduplex-frontend-design/**'
       - 'AGENTS.md'
       - '.github/workflows/console-design.yml'

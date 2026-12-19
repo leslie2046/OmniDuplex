@@ -1,6 +1,6 @@
 # 控制台身份与准入服务
 
-本服务独立于推理网关。参见[实施计划](../../docs/CONSOLE_IMPLEMENTATION.md)。使用 Python 3.14、Node.js 24 和 PostgreSQL。以下命令从 console/backend 执行，PowerShell 示例。
+本服务管理身份、应用与授权，并承载当前 Realtime Relay；推理服务独立部署。参见[2.0 实施计划](../../docs/ROADMAP.md)。使用 Python 3.14、Node.js 24 和 PostgreSQL。以下命令从 console/backend 执行，PowerShell 示例。
 
 ## 配置与启动
 
@@ -77,15 +77,9 @@ Copy-Item .env.example .env
 
 迁移 0006 新增 `model_providers` 和 `provider_models`，升级前备份 PostgreSQL。降级至 0005 会删除目录，不影响原有应用、密钥、会话。管理员按当前 OIDC issuer 管理供应商与 LLM/ASR 模型，支持增删改查、启停、版本检查、搜索、分页、目录发现与批量导入。写操作使用现有 CSRF 与审计机制。
 
-凭据由部署者配置在 API 容器环境中，数据库只保存连接引用及 URL，不保存密钥。例如在私有 Compose 环境文件中配置：
+托管模式在 Console 配置供应商和凭据，并加密保存在数据库；见 [托管 API LLM 模型](../../docs/API_LLM.md#console-托管-api-llm-模型待验证)。旧私有环境连接只用于已部署的静态路由，不是新部署配置示例。目录发现仅请求该供应商配置的模型目录，仅验证发现能力，不代表模型能推理。
 
-```dotenv
-OD_PROVIDER_CONNECTIONS='{"internal":{"base_url":"http://router:8099/v1","api_key":""}}'
-```
-
-实际外部凭据使用私有环境文件并限制其权限，不提交仓库。Console 选择服务端连接；地址必须与该连接完全匹配。未绑定的供应商允许登记元数据，但禁止发起网络请求。目录发现只对已启用且已绑定的供应商执行固定服务端地址的 GET /models，不跟随重定向、不使用代理、限制响应大小与模型数量，不返回上游错误正文或凭据。模型类型由管理员确认，发现成功不代表推理能力测试通过。
-
-接口前缀 `/api/admin/providers`，支持供应商 CRUD、`/{provider_id}/models` 模型 CRUD、`/{provider_id}/discover` 和 `/{provider_id}/import`。API LLM Worker 当前仍按启动环境读取单一模型配置，应用绑定与按会话路由尚未接入；目录启停不会改变现有 Worker 运行状态。独立模型凭据、推理能力验证、余额及引用统计待实现。OpenAPI TypeScript 类型生成及真实视觉验收仍待完成。
+接口前缀 `/api/admin/providers`，支持供应商 CRUD、`/{provider_id}/models` 模型 CRUD、`/{provider_id}/discover` 和 `/{provider_id}/import`。托管 Worker 已支持按应用绑定解析模型；目录启停改变授权，不等于重启模型。模型凭据、探测和余额语义见后文。
 
 ## MCP 共享目录与应用授权（待验证）
 
@@ -135,78 +129,13 @@ API lifespan 后台维护每 Worker 每 60 秒尝试一次（启动时也尝试�
 
 修改私有 .env.console 中两项变量后，用 `sh scripts/console.sh reset-admin` 显式重置，随后重新 start 更新容器环境。命令只在已有本地账号时生效；撤销全部该账号登录会话，原应用 API Key 仍有效，必要时另行吊销。保留部署文件访问权限，不提交、分享或记录密码。失败尝试由数据库统一限频（每 issuer 每分钟最多 8 次有效格式的尝试），未知用户名也计数；可能暂时影响合法应急登录，生产反代建议额外配置可信 IP 限速。登录成功、初始化、重置写脱敏审计，不记录密码或哈希。保护降级：存在本地账号时禁止直接 downgrade 0012，避免身份被误转换为 OIDC；需明确迁移计划。新增真实数据库及浏览器测试，生产 OIDC 故障演练仍待验证。
 
-## Console API 级联应用绑定（待验证）
+## 共享级联与托管 API 模型
 
-迁移 0013 增加 apps.provider_model_id 和 realtime_sessions.llm_model。当前阶段沿用每个 API LLM Worker 的启动时固定配置，采用部署者声明的独立 API 级联 Head 路由，不修改 Native Worker 传输或注入运行时外部凭据。一个固定实例对应一个 provider slot + 模型 ID；需要多个模型时使用隔离的独立 API 级联部署（端口、Compose 项目、通信地址、GPU 等隔离）。这不是单个 Worker 按会话动态切换模型。部署者必须核实每个 Head 的实际 Worker 模型及凭据与声明一致，当前未实现远程身份/模型版本认证。
+新部署按[共享级联](../../docs/DEPLOYMENT.md#cascade_shared)运行同一个 Native Head。管理员在 Console 配置供应商、启用模型并绑定应用；Worker 按请求通过私有解析接口读取相应配置。凭据不由客户端传入，禁止暴露未认证 Head 或内部解析接口。现有固定/静态配置为兼容路径，范围及迁移见 [API LLM](../../docs/API_LLM.md)；不再用旧独立 API Profile 启动新实例。
 
-在私有 .env.console 中配置，例如：
+## 推理主机实时监控
 
-```dotenv
-OD_PROVIDER_CONNECTIONS='{"internal":{"base_url":"http://router:8099/v1","api_key":""}}'
-OD_CASCADE_API_ROUTES='{"qwen":{"connection_ref":"internal","model_id":"qwen3.5-9b","upstream":"ws://api-head.internal:8090/v1/realtime"}}'
-```
-
-API Head 需事先按 cascade_judge_api 启动，Worker 使用匹配的 OMNI_LLM_API_*。Console API 与 Head 之间保持私网连通；不得直接暴露未认证 Head。Console 重建 API 容器使环境生效。管理员在供应商目录绑定 internal 连接并启用对应 LLM，普通已启用用户从 GET /api/me/apps/available-api-models 获得不含 URL/凭据的模型选项。应用创建/更新可传 provider_model_id，缺省兼容原有未绑定草稿；实际连接必须绑定有效 LLM。浏览器/SDK 通过 model=cascade-api 或省略 model 接入，网关只转发原生 Qwen/Qwen3-ASR-1.7B 及公开会话参数。禁止客户端覆盖外部模型、URL、凭据或 Top K/Min P/Repetition Penalty（通用远端协议不支持）。模型/供应商停用、删除、版本修改或应用绑定更新使已有连接在鉴权复核时关闭；不自动回退本地或其他模型。供应商管理员修改已绑定记录后新连接使用修改后的有效绑定。历史记录保存配置声明的模型 ID，不代表独立测量出的模型身份。支持会话默认值、全局并发、MCP 原有权限检查及 Playground；实际多模型、远端 SSE、工具续轮和语音压测仍需实机验收。服务页无路由显示未配置，多实例聚合健康暂显示未知，避免以单个 Head 健康代表全体。OpenAPI 类型生成与单 Worker 按会话选模型仍待开发。
-
-## 共享 API LLM Worker：按应用/会话路由（待验证）
-
-在上一阶段固定实例路由基础上，新增兼容模式，不需要数据库迁移。多个 API 级联模型可以共享同一 Native Head、ASR、Judge、llm-api、Talker 和 Code2Wav。每条会话绑定一个模型，不在正在运行的会话中切换；修改应用绑定后重新连接。Worker 仍通过同一个 Unix Socket 接收请求，每个请求从服务端白名单选定独立的 OpenAI-compatible 配置；不创建新的 GPU stage，不把 API key 或外部 URL 放入用户消息、工具上下文或 Realtime 事件。
-
-部署前生成随机签名密钥（例如 openssl rand -hex 32，保存在私有配置文件中，勿提交或分享）。Console 和 Native Head 使用同一个密钥，Head 不持有 Worker 的供应商密钥。下面的占位值必须替换为真正随机密钥。
-
-Native 私有 .env.pipeline：
-```dotenv
-OMNI_EXPERIMENTAL_CASCADE=1
-OMNI_LLM_API_ROUTE_SECRET=<same-random-secret>
-OMNI_LLM_API_ROUTES='{"qwen9b":{"connection_ref":"internal","base_url":"http://127.0.0.1:8099/v1","model":"qwen3.5-9b","api_key":""},"qwen4b":{"connection_ref":"internal","base_url":"http://127.0.0.1:8099/v1","model":"qwen3.5-4b","api_key":""}}'
-```
-
-Console 私有 .env.console：
-```dotenv
-OD_CASCADE_API_ROUTE_SECRET=<same-random-secret>
-OD_PROVIDER_CONNECTIONS='{"internal":{"base_url":"http://router.internal:8099/v1","api_key":""}}'
-OD_CASCADE_API_ROUTES='{"qwen9b":{"connection_ref":"internal","model_id":"qwen3.5-9b","upstream":"ws://api-head.internal:8090/v1/realtime","worker_route":"qwen9b"},"qwen4b":{"connection_ref":"internal","model_id":"qwen3.5-4b","upstream":"ws://api-head.internal:8090/v1/realtime","worker_route":"qwen4b"}}'
-```
-
-示例地址需替换为实际各容器可达的地址；Console 与 Worker 对同一供应商的地址和凭据由部署者分别配置，当前不能自动证明两边实际指向同一服务。Head 默认 loopback 监听，必须经受控私网入口或反代连接，禁止公开 Head；跨主机必须使用受信任的加密通道（wss 或私有加密网络）。双方时钟需同步。配置中最多 16 条路由。相同 Head 的多条路由必须均声明 worker_route，且不能重复别名；原有不含 worker_route 的固定实例方式保留。共享模式的 Head 和 Worker 都需要新镜像，统一升级 Console 后端、Head 和 Worker；不能混跑旧版本。修改白名单需重建/重启 Worker，修改签名密钥需同步更新 Console 和 Head。共享模式下直接 WebUI 无签名凭证，不能生成回复，请使用 Console Playground 或应用 SDK；旧固定模式直连保持原样。
-
-管理员启用目录模型后，用户在应用模型配置中选择；Gateway 鉴权后签发短期 HMAC 凭证（60 秒初始验证窗口，私有传输，不是一次性或通道绑定凭证），客户端不能指定内部路由字段，Head 验证并锁定路由描述，原生请求在文本、ASR/Judge 转接及工具续轮中传递同一描述。Worker 校验别名、供应商 slot 和模型 ID 一致才选择配置；缺失、不匹配或无效时失败，不回退到其他模型。签名密钥不是 API key，凭证的常见原生回显由网关过滤。现有应用版本、模型/供应商权限复核和全局并发租约仍生效。已有会话不因目录配置自动切换到新模型；更新运行环境应结束现有连接。真正的 GPU 阶段容量仍由 Native 控制。
-
-新增 Native API transport CPU CI（真实 Unix Socket、并行路由、取消、签名与 Console/Native 互操作、工具续轮）。完整原生 vLLM-Omni runtime、ASR/Judge/Talker 的实机转接、音频并发及工具续轮需要新镜像及实际部署验证，不能仅凭 CPU CI 标为已完成。
-
-## 推理主机实时监控（待验证）
-
-新增独立只读采集器 `scripts/inference-monitor.py`（Python 3.10+ 标准库），不要求重建 Native 模型镜像或修改推理协议，也无需数据库迁移。支持现有分阶段部署 profile：cascade_judge_9b、cascade_judge_api、aura。MiniCPM-o 暂不支持采集。采集器必须部署在推理主机而不是 Console 容器中，读取本机 Docker Unix socket（需要既有 Docker 读取权限，docker 组等同高权限，不能将 socket 交给 Console）与宿主机 nvidia-smi。默认每 15 秒采样，HTTP 请求只读取最新内存快照，不执行命令、不读取日志/容器环境、不提供重启或控制入口。
-
-先本地检查（以 API 级联为例）：
-
-```sh
-python3 scripts/inference-monitor.py --profile cascade_judge_api --once
-```
-
-准备独立监控密钥，保存在权限 0600 的文件，不打印或提交：
-
-```sh
-umask 077
-mkdir -p "$HOME/.config/omniduplex"
-openssl rand -hex 32 > "$HOME/.config/omniduplex/monitor.token"
-python3 scripts/inference-monitor.py --profile cascade_judge_api \
-  --token-file "$HOME/.config/omniduplex/monitor.token"
-```
-
-默认 127.0.0.1:8187。实际部署使用 systemd 等进程管理器（ExecStart 使用 Python 及脚本绝对路径、固定 profile 和私有 token 文件绝对路径）。跨主机通过受控 HTTPS 反代暴露唯一 GET /v1/monitor/snapshot，限制来源为 Console API 主机并转发 Authorization。默认不监听公网；不要将 Docker socket、采集器或明文 token 暴露给公网。仅受信任加密私网内才可显式设置 allow_http=true。不同主机需时钟同步。
-
-Console 私有 .env.console 中加入与采集器一致的 token：
-
-```dotenv
-OD_INFERENCE_MONITORS='{"gpu-node-a":{"service":"cascade-api","profile":"cascade_judge_api","endpoint":"https://monitor.internal/v1/monitor/snapshot","token":"<random-token>"}}'
-```
-
-service/profile 对应关系：cascade-local/cascade_judge_9b、cascade-api/cascade_judge_api、aura/aura。可配置最多 8 个独立采集器，不接受重复 endpoint。重建 Console API 容器使配置生效；无配置时保持原有健康检查。采集器必须匹配真实部署（默认项目 omniduplex-stages，可用 --project 指定合法 Compose 项目）。若运行了其他 profile，明确显示不匹配；不把该部署当作目标实例。
-
-仅管理员可 GET /api/admin/inference/runtime，固定部署端点并行读取（3 秒总超时/端点，64 KiB 响应上限，禁用代理与重定向，严格响应校验；不会返回 URL、token、容器环境或命令）。页面每 30 秒刷新，超过 120 秒的采样不显示为实时值。Docker 状态与 GPU 采集状态独立，缺失、退出、无健康检查、认证失败、过期、不匹配均明确区分。容器运行不等于模型加载/原生 membership 就绪，Head 与 Stage 按实际容器及副本显示；阶段计数包含 Head，所有副本 running 才计入，不代表健康。GPU 为主机级物理设备采样（MiB、利用率、温度、功耗），包含其他进程，N/A 显示空，不跨实例累加，也不推断每 Stage 显存。支持多个采集器按实例分别查看。
-
-推理服务列表新增当前 issuer 的有效网关租约数量、过去滚动 24 小时已完成响应的 TTFA 均值/P95（仅有样本时）、已完成或失败响应的失败率（不含取消和未完成，非全量 HTTP/连接失败率）。旧未采集记录不推算，历史清理会影响统计。暂无逐时趋势、GPU 历史、每 Stage 实际加载模型/成员注册、进程级 GPU 归属、日志和远程维护动作。GPU 厂商扩展（昇腾等）待后续。测试使用模拟 Docker/nvidia-smi 数据和真实本地 HTTP 采集端点、PostgreSQL 指标、桌面/移动端回归；真实 GPU、跨主机部署与原生就绪语义仍需实机验证。
+按[Node Agent 部署](../../docs/DEPLOYMENT.md#node-agent)在每台推理主机运行一个 Agent，按项目签发独立 Monitor 和 Control 凭据。不要把宿主机 Docker socket 交给 Console；Console 访问仅限受信网络和固定 Agent 端点。共享级联复用本地级联的原生 Stage 快照，外部 API 耗时另看响应性能。管理员运行时监控接口不返回内部地址、token、容器环境或命令。Docker 运行、原生注册、实际生成分别验证；缺失/过期观测不补零。
 
 ## 平台 MCP 调用历史与跨度（待验证）
 
@@ -307,7 +236,7 @@ ASR Worker 独立 CPU 容器 asr-api，使用内部 Unix socket，独立私有�
 
 Native 在提交已归一化的 16kHz 单声道 float32 PCM 时执行整段识别，Worker 转换为 PCM16 WAV（最多 30 秒），调用供应商官方 ASR API（15 秒请求上限、最大 4 个并发、限长、无重定向/自动重试、不读取环境代理）；结果接既有 Response Judge → API LLM → TTS。文本轮次不调用 ASR。远程失败或空结果不回退本地 ASR；会话 epoch 改变、关闭或配置失效不得提交迟到结果；Worker 取消断开的内部请求。远程识别不是流式识别，本地 ASR 仍需运行以服务未绑定的应用，不承诺减少显存。现有 Stage0 GPU ASR 耗时统计不代表远程识别耗时，远程阶段端到端计时/ASR 探测及实机语音测试仍待完成。选择远程 ASR 意味着应用提交的语音发送给所配置的服务，供应商数据政策另行适用。
 
-部署须先迁移 Console、升级匹配的 Native 镜像并排空服务。Console 配置 OD_API_ASR_ENABLED=true、OD_API_ASR_RESOLVE_TOKEN（随机 32-256 字符，与 LLM resolver token / route secret 不同），保留原 dynamic API Head 设置。同主机在 .env.console 设置 CONSOLE_PROVIDER_RESOLVER_HOST=true，私有 resolver 路径为 /internal/omniduplex/api-asr/resolve。Native .env.pipeline 中配置 OMNI_ASR_API_RESOLVE_URL 和 OMNI_ASR_API_RESOLVE_TOKEN（后者与 Console ASR token 相同）；执行 stages.sh 前显式 export OMNI_ASR_API_ENABLED=1，启停/重启/verify 时使用相同值。开关变更需要协调 stop/start，不得混用旧 Head。供应商 API Key 仍只在数据库管理，不进入环境变量。支持独立 restart asr-api，不重启 GPU 模型。现有 Console 的 Stage Control 未扩展 asr-api 监控/操作，暂用脚本维护。
+部署须先迁移 Console、升级匹配的 Native 镜像并排空服务。Console 配置 OD_API_ASR_ENABLED=true、OD_API_ASR_RESOLVE_TOKEN（随机 32-256 字符，与 LLM resolver token / route secret 不同），保留原 dynamic API Head 设置。同主机在 .env.console 设置 CONSOLE_PROVIDER_RESOLVER_HOST=true，私有 resolver 路径为 /internal/omniduplex/api-asr/resolve。Native .env.pipeline 中配置 OMNI_ASR_API_RESOLVE_URL 和 OMNI_ASR_API_RESOLVE_TOKEN（后者与 Console ASR token 相同）；按[共享级联部署](../../docs/DEPLOYMENT.md#cascade_shared)使用 cascade_shared；入口会按 Profile 启用 API ASR Worker，无需手工 export 开关。开关变更需要协调 stop/start，不得混用旧 Head。供应商 API Key 仍只在数据库管理，不进入环境变量。支持独立 restart asr-api，不重启 GPU 模型。现有 Console 的 Stage Control 未扩展 asr-api 监控/操作，暂用脚本维护。
 
 本轮新增后端 HTTP 契约、模拟官方 multipart/私有 resolver、请求取消、路由确认、密钥轮换及生命周期回归测试。Native pinned patch/容器、真实供应商识别和语音整链路待部署验证。未调整任何 UI 页面/布局/组件/视觉基线，新增模型选择须先原型设计并审核。
 
@@ -315,7 +244,7 @@ Native 在提交已归一化的 16kHz 单声道 float32 PCM 时执行整段识�
 
 远程 ASR 识别在 Native 提交边界以 perf_counter 记录开始和完成，清除客户端可能传入的私有计时字段；只有已验证的远程语音轮次才能进入 Judge。每个请求的 StageTiming 以 ASR 开始为统一原点，Stage 0 记录 omni_api_asr_completed 与 omni_api_asr_total_ms，后续 Judge/LLM/Talker/Code2Wav 延续同一时钟基准。该耗时包括 Head→UDS Worker、私有 resolver、音频转换、供应商请求及返回，不是纯供应商推理时间；整段转录的首输出与末输出同为转录完成，不是流式首字。请求级 trace whitelist 与 Gateway 合并保留有类型且有限的观测，不保存音频或转录正文。现有 PostgreSQL JSON trace 字段直接兼容，无新迁移。失败/空识别、未形成响应的轮次可能没有响应 trace，不能据此推算成功率或完整用量。TTFT/TTFA 仍使用 Gateway 原有输入关联口径。
 
-Monitor 的 Snapshot 新增可空 api_asr_worker（Replica 列表），仅在 cascade_judge_api 存在该独立 CPU 容器时上报；与原 GPU stage 顺序/编号和 GPU 显存归属分离，保留旧 Monitor 兼容。管理员可通过现有 Stage Operations 和 Stage Logs API 选择 service=asr-api，不新增 UI。仍要求部署配置的 Agent、维护暂停与 Gateway 排空、明确确认、当前容器 ID/启动代次和操作幂等；日志仍限长且审计，不持久化日志内容。Agent 独立重启前确认 Head 标签启用 API ASR、唯一运行中的 Worker 健康且 Head 实际能访问其 UDS；重启后须确认同一容器的新启动代次、Head 未变化且 UDS 健康。不依赖 GPU StagePool 注册日志，不重启 Head 或 GPU 模型。service_routable 在此仅代表 CPU Worker transport 就绪，不代表供应商凭据或实际识别已通过。基线不健康或容器退出仍需管理员使用主机脚本人工恢复，不盲目自动重启；不开放 API cascade 滚动重启。需同步升级 Native、Console、Monitor 和 Stage Control Agent。
+Monitor 的 Snapshot 新增可空 api_asr_worker（Replica 列表），仅在共享级联中存在该独立 CPU 容器时上报；与原 GPU stage 顺序/编号和 GPU 显存归属分离，保留旧 Monitor 兼容。管理员可通过现有 Stage Operations 和 Stage Logs API 选择 service=asr-api，不新增 UI。仍要求部署配置的 Agent、维护暂停与 Gateway 排空、明确确认、当前容器 ID/启动代次和操作幂等；日志仍限长且审计，不持久化日志内容。Agent 独立重启前确认 Head 标签启用 API ASR、唯一运行中的 Worker 健康且 Head 实际能访问其 UDS；重启后须确认同一容器的新启动代次、Head 未变化且 UDS 健康。不依赖 GPU StagePool 注册日志，不重启 Head 或 GPU 模型。service_routable 在此仅代表 CPU Worker transport 就绪，不代表供应商凭据或实际识别已通过。基线不健康或容器退出仍需管理员使用主机脚本人工恢复，不盲目自动重启；不开放 API cascade 滚动重启。需同步升级 Native、Console、Monitor 和 Stage Control Agent。
 
 新增 CPU 时钟/metadata、Gateway trace、Monitor inventory、Stage Control Agent 及维护保护测试；旧 GPU 阶段不受影响。真实 ASR 模型转录-only 探测、失败/无响应轮次独立 ASR 统计、实时流式识别及实机验收仍待完成。新增 ASR 页面、控制按钮和指标显示仍必须先提交原型获批，本次未改 UI 组件、页面、样式及视觉基线。
 

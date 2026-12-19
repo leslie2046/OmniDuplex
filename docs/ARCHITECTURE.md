@@ -8,7 +8,7 @@
 
 Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立推理 Stage。语音轮次在 ASR 后经过 Response Judge，纯文本输出可绕过 TTS。架构图展示整段文本合成路径（当前默认启用增量 TTS），并非所有代码路径都已经通过 GPU 验证。
 
-### 目标流式架构
+### 级联内部的流式演进
 
 ![目标全链路流式架构](architecture-target.svg)
 
@@ -23,13 +23,13 @@ Smart Turn、Overlap 和 Cancellation 属于 Runtime 会话控制，并非独立
 
 ## 控制平面
 
-控制台独立部署，通过应用绑定选择推理流水线。身份、应用、密钥及工具授权由 Console 管理；原生 Runtime 负责实时会话及模型 Stage。详见 [控制台设计](CONSOLE.md)、[流水线](PIPELINES.md)、[推理服务](INFERENCE_SERVICES.md)。
+控制台独立部署，通过应用绑定选择推理流水线。身份、应用、密钥及工具授权由 Console 管理；原生 Runtime 负责实时会话及模型 Stage。详见 [控制台设计](CONSOLE.md)、[推理服务](INFERENCE_SERVICES.md)。
 
 推理主机各自运行一个 Node Agent（Monitor 与 Stage Control 模块），Console 通过独立 token 按项目集中访问；详见 [部署拓扑](DEPLOYMENT.md#node-agent)。
 
 ## 2.0 目标架构与边界
 
-所有客户端含 Playground 只访问 Gateway。每台主机一个 Node Agent，可承载多个异构推理实例。每实例一个逻辑 Head，管理一套原生 Stage 池。应用绑定流水线类型和模型授权，实例声明可执行的类型与能力。详见 [P0 源码审计](P0-AUDIT.md)。
+以下是 2.0 目标，不是已上线拓扑。当前部署仍使用 [Console Relay](DEPLOYMENT.md)。2.0 放量后，所有业务客户端含 Playground 只访问 Gateway；现有直连 WebUI 用于原生联调，不是 2.0 的对外接入方式。每台主机一个 Node Agent，可承载多个异构推理实例。每实例一个逻辑 Head，管理一套原生 Stage 池。应用绑定流水线类型和模型授权，实例声明可执行的类型与能力。详见 [P0 源码审计](P0-AUDIT.md)。
 
 ```mermaid
 flowchart TB
