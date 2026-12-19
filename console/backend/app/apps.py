@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
-from sqlalchemy import delete, case, func, or_, select, update
+from sqlalchemy import case, delete, func, literal, or_, select, update
 from sqlalchemy.orm import Session
 
 from .model_schema import ModelCatalog, ModelProfile, catalog, model_profile, validate_parameters
@@ -363,7 +363,7 @@ def router(database, current, cfg):
         return defaults(item)
 
     @api.get("/{app_id}/sessions")
-    def sessions(item: Application = Depends(owned), db: Session = Depends(database),
+    def sessions(item: Application = Depends(shared), actor: User = Depends(active), db: Session = Depends(database),
                  q: str = Query("", max_length=100), status: LogStatus | None = None,
                  source: Literal["browser", "sdk"] | None = None,
                  page: int = Query(1, ge=1, le=1000000)) -> SessionPage:
@@ -371,16 +371,22 @@ def router(database, current, cfg):
         state = case((log.ended_at.is_(None), "open"),
                      (log.end_reason.in_(("client_closed", "upstream_closed", "revoked")), "ended"),
                      else_="failed")
-        query = select(log, ApiKey.name, state).outerjoin(
-            ApiKey, (ApiKey.id == log.key_id) & (ApiKey.app_id == item.id)
-        ).where(log.app_id == item.id, log.user_id == item.owner_id)
+        # App ownership and credentials are unchanged. Do not expose another
+        # owner's key name, including through search or counts.
+        own_app = actor.id == item.owner_id
+        query = select(log, ApiKey.name if own_app else literal(None), state)
+        if own_app:
+            query = query.outerjoin(ApiKey, (ApiKey.id == log.key_id) & (ApiKey.app_id == item.id))
+        query = query.where(log.app_id == item.id, log.user_id == item.owner_id)
         if source:
             query = query.where(log.source == source)
         if status:
             query = query.where(state == status)
         if term := q.strip():
-            query = query.where(or_(log.id.icontains(term, autoescape=True),
-                                    ApiKey.name.icontains(term, autoescape=True)))
+            matches = log.id.icontains(term, autoescape=True)
+            if own_app:
+                matches = or_(matches, ApiKey.name.icontains(term, autoescape=True))
+            query = query.where(matches)
         total = db.scalar(select(func.count()).select_from(query.subquery()))
         rows = db.execute(query.order_by(log.started_at.desc(), log.id.desc())
                           .offset((page - 1) * 10).limit(10)).all()

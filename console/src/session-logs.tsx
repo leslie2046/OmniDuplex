@@ -22,9 +22,9 @@ function duration(seconds:number){
 }
 const badge=(row:Log)=><span className={'state '+({open:'active',ended:'',failed:'pending'}[row.status])}>
   {statuses[row.status]}</span>
-const source=(row:Log)=><>{sources[row.source]}{row.key_name&&<small>{row.key_name}</small>}</>
+const source=(row:Log,ownApp:boolean)=><>{sources[row.source]}{ownApp&&row.key_name&&<small>{row.key_name}</small>}</>
 
-export default function SessionLogs({appId,userId}:{appId:string;userId:number}){
+export default function SessionLogs({appId,userId,ownApp}:{appId:string;userId:number;ownApp:boolean}){
   const [page,setPage]=useState(1)
   const [q,setQuery]=useState('')
   const [status,setStatus]=useState('')
@@ -36,20 +36,22 @@ export default function SessionLogs({appId,userId}:{appId:string;userId:number})
   if(status)params.set('status',status)
   if(channel)params.set('source',channel)
   const list=useQuery({
-    queryKey:['session-logs',userId,appId,params.toString()],
+    queryKey:['session-logs',userId,appId,ownApp,params.toString()],
     queryFn:()=>request<Page>('/api/me/apps/'+appId+'/sessions?'+params),
     refetchInterval:detail?false:15000
   })
   const rows=list.data?.items||[]
   const filtered=!!(q||status||channel)
+  const searchLabel=ownApp?'搜索会话 ID 或密钥名称':'搜索会话 ID'
   const action=(row:Log)=><Button type="link" onClick={e=>{trigger.current=e.currentTarget;setDetail(row)}}>详情</Button>
   return <section className="panel">
     <div className="title"><h2>会话日志</h2>
       <Button icon={<Icon name="RotateCcw"/>} loading={list.isFetching}
         onClick={()=>list.refetch()}>刷新</Button></div>
+    {!ownApp&&<small>只读 · 当前应用。不显示其他所有人的密钥名称。</small>}
     <div className="filters">
-      <Input allowClear prefix={<Icon name="Search"/>} placeholder="搜索会话 ID 或密钥名称"
-        aria-label="搜索会话 ID 或密钥名称" maxLength={100} value={q}
+      <Input allowClear prefix={<Icon name="Search"/>} placeholder={searchLabel}
+        aria-label={searchLabel} maxLength={100} value={q}
         onChange={e=>{setQuery(e.target.value);setPage(1)}}/>
       <Select aria-label="会话状态" value={status} options={options('全部状态',statuses)}
         onChange={value=>{setStatus(value);setPage(1)}}/>
@@ -61,7 +63,7 @@ export default function SessionLogs({appId,userId}:{appId:string;userId:number})
       list.isPending?<Spin/>:!rows.length?<Empty description={filtered?'没有匹配的会话':'暂无会话记录'}/>:<>
         <div className="wide"><Table<Log> rowKey="id" dataSource={rows} pagination={false} columns={[
           {title:'会话 ID',render:(_,row)=><code title={row.id}>{row.id.slice(0,12)}…{row.id.slice(-6)}</code>},
-          {title:'接入方式',render:(_,row)=><div className="logSource">{source(row)}</div>},
+          {title:'接入方式',render:(_,row)=><div className="logSource">{source(row,ownApp)}</div>},
           {title:'状态',render:(_,row)=>badge(row)},
           {title:'最近一轮 TTFT / TTFA',render:(_,row)=><small>{row.ttft_ms??'—'} / {row.ttfa_ms??'—'} ms</small>},
           {title:'时长',render:(_,row)=>duration(row.duration_seconds)},
@@ -70,7 +72,7 @@ export default function SessionLogs({appId,userId}:{appId:string;userId:number})
         ]}/></div>
         <div className="narrow">{rows.map(row=><article key={row.id}>
           <div className="title"><code>{row.id.slice(0,12)}…{row.id.slice(-6)}</code>{badge(row)}</div>
-          <dl><dt>接入方式</dt><dd>{source(row)}</dd>
+          <dl><dt>接入方式</dt><dd>{source(row,ownApp)}</dd>
             <dt>最近一轮 TTFT / TTFA</dt><dd>{row.ttft_ms??"—"} / {row.ttfa_ms??"—"} ms</dd>
             <dt>时长</dt><dd>{duration(row.duration_seconds)}</dd>
             <dt>开始时间</dt><dd>{formatTime(row.started_at)}</dd></dl>
@@ -84,7 +86,7 @@ export default function SessionLogs({appId,userId}:{appId:string;userId:number})
       {detail&&<div className="userDetail">
         <div className="title"><b>连接信息</b>{badge(detail)}</div>
         <code>{detail.id}</code>
-        <dl><dt>接入方式</dt><dd>{source(detail)}</dd>
+        <dl><dt>接入方式</dt><dd>{source(detail,ownApp)}</dd>
           <dt>配置版本</dt><dd>v{detail.app_version}</dd>
           <dt>开始时间</dt><dd>{formatTime(detail.started_at)}</dd>
           <dt>时长</dt><dd>{duration(detail.duration_seconds)}</dd>

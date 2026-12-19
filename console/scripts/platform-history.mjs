@@ -1,0 +1,81 @@
+import {chromium,expect} from '@playwright/test'
+
+const browser=await chromium.launch()
+const origin='http://127.0.0.1:5173'
+const sessionRoot='/api/me/sessions/'
+const tracePage=(id,kind)=>sessionRoot+id+'/'+kind
+const team='app_platform_1', regular='app_platform_2', foreign='app_platform_3'
+const errors=[]
+async function visit(subject,width){
+  const page=await browser.newPage({viewport:{width,height:width===390?844:920},reducedMotion:'reduce'})
+  page.setDefaultTimeout(12000)
+  page.on('pageerror',error=>errors.push(error.message))
+  await page.context().addCookies([{name:'fixture',value:subject,url:origin}])
+  await page.goto(origin)
+  await Promise.all([
+    page.waitForResponse(r=>new URL(r.url()).pathname==='/api/me'&&r.ok()),
+    page.getByText('通过 SSO 登录').click()
+  ])
+  return page
+}
+async function openTrace(page){
+  const rows=page.getByRole('button',{name:/^详\s*情$/})
+  await rows.click()
+  const drawer=page.getByRole('dialog',{name:'会话详情'})
+  await expect(drawer.getByText('TTFT 180 ms · TTFA 310 ms',{exact:true})).toBeVisible()
+  await expect(drawer.getByRole('heading',{name:'ASR 识别请求'})).toBeVisible()
+  await expect(drawer.getByText('fixture__lookup · 调用成功')).toBeVisible()
+  await expect(drawer.getByText('fixture_prefix',{exact:false})).toHaveCount(0)
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+  return drawer
+}
+try {
+  for(const [subject,role,app,session] of [
+    ['member','user',team,'ses_platform_1'],
+    ['owner','admin',regular,'ses_platform_2']
+  ]){
+    const width=role==='user'?390:1440
+    const page=await visit(subject,width)
+    await page.goto(origin+'/dashboard')
+    await expect(page.getByRole('heading',{name:'平台会话记录'})).toBeVisible()
+    await expect(page.getByText('共 2 条',{exact:true})).toBeVisible()
+    await expect(page.getByText('域外测试应用',{exact:true})).toHaveCount(0)
+    const choices=page.getByRole('combobox',{name:'筛选会话记录应用'})
+    await choices.press('ArrowDown')
+    const dropdown=page.locator('.ant-select-dropdown:visible')
+    await expect(dropdown.getByText('域外测试应用',{exact:true})).toHaveCount(0)
+    await dropdown.getByText(role==='user'?'团队测试应用':'成员测试应用',{exact:true}).click()
+    await expect(page.getByText('共 1 条',{exact:true})).toBeVisible()
+    await expect(page.getByRole('img',{name:/浏览器 1 次，SDK 1 次/})).toBeVisible()
+    if(role==='user') await page.getByRole('button',{name:'切换主题'}).click()
+    let drawer=await openTrace(page)
+    await drawer.getByRole('link',{name:'查看应用日志'}).click()
+    await expect(page).toHaveURL(origin+'/apps/'+app+'/logs')
+    await expect(page.getByRole('heading',{name:'会话日志'})).toBeVisible()
+    await expect(page.getByRole('navigation',{name:'应用详情'}).getByRole('link',{name:'API 密钥'})).toHaveCount(0)
+    await expect(page.getByLabel('搜索会话 ID',{exact:true})).toBeVisible()
+    await expect(page.getByText('私有密钥标签',{exact:true})).toHaveCount(0)
+    drawer=await openTrace(page)
+    await page.keyboard.press('Escape')
+    await expect(drawer).toHaveCount(0)
+    await expect(page.getByRole('button',{name:/^详\s*情$/})).toBeFocused()
+    expect((await page.request.get(origin+tracePage(session,'responses'))).status()).toBe(200)
+    for(const path of [
+      tracePage('ses_platform_3','responses'),tracePage('ses_platform_3','asr-calls'),tracePage('ses_platform_3','mcp-calls'),
+      tracePage('ses_unknown','responses'),tracePage(session,'mcp-calls')+'?response_ref='+String(role==='user'?2:1).padStart(64,'0'),
+      '/api/me/apps/'+foreign+'/sessions','/api/me/apps/'+app+'/keys'
+    ]) expect((await page.request.get(origin+path)).status()).toBe(404)
+    const {csrf}=await (await page.request.get(origin+'/api/me')).json()
+    const ticket=await page.request.post(origin+'/v1/realtime/tickets',{
+      headers:{Origin:origin,'X-CSRF-Token':csrf},data:{app_id:app}
+    })
+    expect(ticket.status()).toBe(404)
+    await page.goto(origin+'/apps/'+foreign+'/logs')
+    await expect(page.getByText('应用不存在或无权访问',{exact:true})).toBeVisible()
+    await page.close()
+  }
+  expect(errors).toEqual([])
+  console.log('Two OIDC roles, two same-issuer owners, both browser entry points and one isolated foreign issuer verified against PostgreSQL.')
+}finally{
+  await browser.close()
+}

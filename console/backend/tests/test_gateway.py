@@ -168,7 +168,7 @@ def test_session_log_scope_and_filters(setup):
     assert change(owner, profile(member), "approve").is_success
     app_id = member.post(root, json=spec).json()["id"]
     url = f"{root}/{app_id}/sessions"
-    assert owner.get(url).status_code == 404
+    assert owner.get(url).json() == {"items": [], "total": 0}
     assert member.get(url).json() == {"items": [], "total": 0}
     issued = member.post(f"{root}/{app_id}/keys", json={"name": "office_1"}).json()
     engine = create_engine(setup.database_url.get_secret_value())
@@ -190,6 +190,9 @@ def test_session_log_scope_and_filters(setup):
         assert response.json()["items"][0]["key_name"] == "office_1"
         assert issued["key"]["prefix"] not in response.text and "key_id" not in response.text
         assert owner.get(f"{root}/{other}/sessions").json()["total"] == 0
+        nonowner = owner.get(url, params={"q": "ses_00"}).json()
+        assert nonowner["total"] == 1 and nonowner["items"][0]["key_name"] is None
+        assert owner.get(url, params={"q": "OFFICE"}).json()["total"] == 0
     finally:
         engine.dispose()
 

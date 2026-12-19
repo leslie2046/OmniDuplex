@@ -158,7 +158,7 @@ export default function Apps({session,route}:{session:Session;route:string}){
   const owns=(app:App)=>app.owner_id==null||app.owner_id===session.user.id
   const own=!!current&&owns(current)
   const showKeys=own&&tab==='keys'
-  const showLogs=own&&tab==='logs'
+  const showLogs=!!current&&tab==='logs'
   const managed=list.data?.find(a=>a.id===managedId)
   const keys=useQuery({queryKey:['keys',session.user.id,id],enabled:!!current&&showKeys,
     queryFn:()=>request<Key[]>(root+'/'+id+'/keys'),refetchInterval:60000})
@@ -278,11 +278,11 @@ ws.on('message', data => {
           <div className="tools"><Button icon={<Icon name="Settings2"/>} onClick={()=>setManagedId(current.id)}>管理</Button>
           {!own&&<Tag>创建者 · {current.creator}</Tag>}{own&&canConnect&&current.enabled&&<Button type="primary" href={'/playground/'+current.id} icon={<Icon name="Mic"/>}>在线调试</Button>}</div>
         </div>
-        <nav className="appNav" aria-label="应用详情">{appTabs.filter(([value])=>own||!['keys','logs'].includes(value)).map(([value,label])=><a key={value} href={tabAddress(current.id,value)} onClick={followLink} aria-current={tab===value?'page':undefined}>{label}</a>)}</nav>
+        <nav className="appNav" aria-label="应用详情">{appTabs.filter(([value])=>own||value!=='keys').map(([value,label])=><a key={value} href={tabAddress(current.id,value)} onClick={followLink} aria-current={tab===value?'page':undefined}>{label}</a>)}</nav>
       </section>
       {!current.enabled&&<Alert type="warning" message="应用已停用，无法创建或轮换密钥。已有密钥仍可吊销。"/>}
       <ConfigurationPanel key={current.id} session={session} app={current} tab={tab}/>
-      {['model','defaults','tools'].includes(tab)?null:showLogs?<SessionLogs key={id} appId={id} userId={session.user.id}/>:showKeys?<section className="panel">
+      {['model','defaults','tools'].includes(tab)?null:showLogs?<SessionLogs key={id} appId={id} userId={session.user.id} ownApp={own}/>:showKeys?<section className="panel">
         <div className="title"><h2>应用密钥</h2>
           <Button type="primary" icon={<Icon name="Plus"/>} disabled={!current.enabled||busy} onClick={()=>open('issue',current)}>创建密钥</Button></div>
         <Notice>仅能调用当前应用。原文只在创建时展示一次，列表只显示前缀。请保存在服务端，勿写入浏览器代码。</Notice>

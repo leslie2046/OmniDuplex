@@ -1680,6 +1680,13 @@ export interface components {
             /** Owner */
             owner: string;
         };
+        /** DashboardRollupApp */
+        DashboardRollupApp: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
         /** DashboardRow */
         DashboardRow: {
             /** App Id */
@@ -1745,6 +1752,8 @@ export interface components {
             measured_attempts: number;
             /** Output Tokens */
             output_tokens?: number | null;
+            /** Platform Apps */
+            platform_apps: components["schemas"]["DashboardRollupApp"][];
             /**
              * Ready Sessions
              * @default 0
@@ -1759,6 +1768,11 @@ export interface components {
             rows: components["schemas"]["DashboardRow"][];
             /** Sdk Sessions */
             sdk_sessions: number;
+            /**
+             * Session History Scope
+             * @constant
+             */
+            session_history_scope: "issuer";
             /** Sessions */
             sessions: number;
             /**
@@ -5871,6 +5885,7 @@ export interface operations {
         parameters: {
             query?: {
                 app_id?: string | null;
+                detail_app_id?: string | null;
                 end?: string | null;
                 page?: number;
                 q?: string;
