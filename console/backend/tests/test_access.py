@@ -605,7 +605,7 @@ def test_existing_resources_visible_after_approval(setup):
     assert editor.patch(url, json=spec).is_success
     assert creator.get(root).json()[0]["name"] == "Edited"
     assert editor.get(url + "/keys").status_code == 404
-    assert editor.get(url + "/sessions").status_code == 404
+    assert editor.get(url + "/sessions").json() == {"items": [], "total": 0}
     assert editor.delete(url + "?version=2").status_code == 404
     audit = admin.get("/api/admin/audit-events").json()
     entry = next(row for row in audit if row["action"] == "app.update")

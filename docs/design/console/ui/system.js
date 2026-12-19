@@ -23,7 +23,7 @@ function theme(dark){
     return `<button data-color="${value}"><i style="background:${value}"></i>${label} <code>${value}</code><small>--od-${key}</small></button>`
   }).join('')
 }
-$('stateLinks').innerHTML=Object.entries({empty:'首次使用',loading:'加载中',retry:'加载失败',forbidden:'无权访问',missing:'页面不存在',failure:'服务异常',expired:'登录过期',maintenance:'系统维护'}).map(([key,name])=>`<a href="console.html#${key}">${name} ↗</a>`).join('')
+$('stateLinks').innerHTML=Object.entries({empty:'首次使用',loading:'加载中',retry:'加载失败',forbidden:'无权访问',missing:'页面不存在',failure:'服务异常',expired:'登录过期'}).map(([key,name])=>`<a href="console.html#${key}">${name} ↗</a>`).join('')
 theme(location.search.includes('dark'))
 $('theme').onclick=()=>theme(root.dataset.theme==='light')
 $('palette').onclick=async e=>{

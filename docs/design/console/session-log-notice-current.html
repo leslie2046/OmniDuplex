@@ -1,0 +1,43 @@
+<!doctype html><html lang="zh-CN" data-theme="light"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>OmniDuplex · 会话详情、当前应用趋势与通知</title>
+<link rel="stylesheet" href="ui/tokens.css">
+<style>
+*{box-sizing:border-box}body{background:var(--od-bg);color:var(--od-text);margin:0;font:var(--od-body)/1.6 var(--od-font)}
+main{max-width:1100px;margin:auto;padding:var(--od-gap)}.panel{border:1px solid var(--od-line);padding:var(--od-space-6);border-radius:var(--od-panel-radius);background:var(--od-surface);margin-block:var(--od-space-4)}
+h1,h2,h3,p{margin:0 0 var(--od-space-2)}.row{display:flex;align-items:center;flex-wrap:wrap;gap:var(--od-space-3)}.between{justify-content:space-between}small{color:var(--od-muted)}
+button,select{font:inherit;color:inherit;background:var(--od-surface);border:1px solid var(--od-line);border-radius:var(--od-control-radius);min-height:var(--od-control);padding:6px 10px}
+button[aria-pressed=true]{background:var(--od-action);color:var(--od-on-action)}dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:var(--od-space-2) var(--od-space-4)}dd{margin:0;overflow-wrap:anywhere}
+.chart{display:grid;gap:var(--od-space-3);grid-template-columns:repeat(2,minmax(0,1fr))}svg{width:100%;height:auto}button:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--od-link);outline-offset:2px}
+@media(max-width:680px){.chart{grid-template-columns:1fr}.panel{padding:var(--od-space-4)}}
+</style></head><body><main>
+<div class="row between"><h1>OmniDuplex · 现行交互原型</h1><div class="row"><button id="bell" aria-label="通知"><svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" aria-hidden="true"><path d="M5 11Q5 4 12 4T19 11L21 17H3ZM12 2V4M10 20Q12 22 14 20"/></svg> 通知</button><button id="theme">切换主题</button></div></div>
+<p>仅演示虚构数据，不连接后台、不暴露录音、正文、工具入参或密钥。</p>
+<div class="row" aria-label="审查场景"><button data-view="session">D-09 会话详情</button><button data-view="usage">D-19 应用趋势</button><button data-view="alerts">D-56 通知入口</button></div>
+<section id="session" data-scene>
+ <div class="row between"><div><h2>会话详情</h2><small>运行记录 · 只读</small></div><button data-view="usage">返回会话记录</button></div>
+ <section class="panel"><h3>连接信息</h3><dl><dt>会话 ID</dt><dd>示例 01</dd><dt>应用</dt><dd>语音示例</dd><dt>接入方式</dt><dd>浏览器</dd></dl>
+ <h3>连接事件</h3><dl><dt>连接开始</dt><dd>示例时间</dd><dt>连接就绪</dt><dd>未记录</dd><dt>连接结束</dt><dd>示例时间</dd></dl><small>未记录不等于 0；没有结束记录不代表连接仍在线。</small></section>
+ <section class="panel"><h3>会话 Trace</h3><details><summary>响应性能</summary><p>耗时、网关时序和独立 Native Stage 观测。</p></details><details><summary>ASR / MCP</summary><p>现有调用元数据，只展示已上报的内容。</p></details></section>
+</section>
+<section id="usage" data-scene hidden>
+ <section class="panel"><div class="row between"><h2>当前应用趋势</h2><label>趋势时间范围 <select id="period"><option value="7">近 7 天</option><option value="30">近 30 天</option><option value="0">空记录演示</option></select></label></div>
+ <small>按 UTC 开始日统计已授权连接尝试；不随下方日志筛选改变。</small><div id="charts" class="chart"></div></section>
+ <section class="panel"><h3>会话日志</h3><button data-view="session">打开详情页</button><p>趋势和日志均限当前应用。</p></section>
+</section>
+<section id="alerts" data-scene hidden><section class="panel"><div class="row between"><h2>告警中心</h2><label>角色 <select id="role"><option value="admin">管理员</option><option value="user">普通用户</option></select></label></div>
+ <p id="alerts-info">当前告警、历史告警、通知记录沿用既有告警中心。不另行维护通知内容。</p></section></section>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+function show(key){for(const s of document.querySelectorAll('[data-scene]'))s.hidden=s.id!==key;for(const b of document.querySelectorAll('[data-view]'))b.setAttribute('aria-pressed',String(b.dataset.view===key));}
+for(const b of document.querySelectorAll('[data-view]'))b.onclick=()=>show(b.dataset.view);
+$('bell').onclick=()=>show('alerts');
+$('theme').onclick=()=>{const r=document.documentElement;r.dataset.theme=r.dataset.theme==='dark'?'light':'dark';};
+$('role').onchange=()=>{$('alerts-info').textContent=$('role').value==='user'?'需要管理员权限':'当前告警、历史告警、通知记录沿用既有告警中心。不另行维护通知内容。';};
+const params=new URLSearchParams(location.search);if(params.has('dark'))document.documentElement.dataset.theme='dark';if(params.get('role')==='user')$('role').value='user';$('role').onchange();
+function graph(label,values){const box=document.createElement('div');const title=document.createElement('h3');title.textContent=label;box.append(title);const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 270 110');svg.setAttribute('role','img');svg.setAttribute('aria-label',label+' 示例趋势');const line=document.createElementNS(svg.namespaceURI,'polyline');line.setAttribute('points',values.map((n,i)=>(10+240*i/(values.length-1))+','+(93-n*8)).join(' '));line.setAttribute('stroke','currentColor');line.setAttribute('fill','none');line.setAttribute('stroke-width','2');svg.append(line);box.append(svg);return box;}
+function charts(){const e=$('charts');if($('period').value==='0'){e.textContent='所选时间内没有当前应用的会话记录';return;}const day=$('period').value==='7'?[3,4,3,8,4,7,6]:[0,3,1,2,5,4,8,1,9,5];e.replaceChildren(graph('浏览器',day),graph('SDK',day.map(n=>Math.ceil(n/2))));}
+$('period').onchange=charts;charts();show(['session','usage','alerts'].includes(params.get('scene'))?params.get('scene'):'session');
+</script></main></body></html>

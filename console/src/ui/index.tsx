@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { Button as AntButton, ConfigProvider, Drawer as AntDrawer, Dropdown, Modal, Table as AntTable, theme } from 'antd'
+import { Button as AntButton, ConfigProvider, Drawer as AntDrawer, Dropdown, Empty as AntEmpty, Modal, Table as AntTable, theme } from 'antd'
 import type { ButtonProps, DrawerProps, ModalProps, TableProps, ThemeConfig } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
 import { palette, paths } from '../../.generated/design'
@@ -52,6 +52,14 @@ export function Button(props: ButtonProps) {
     props.onClick?.(event)
     if (!props.disabled && !props.loading) followLink(event)
   }}/>
+}
+
+export function CopyButton({value,label}:{value:string;label:string}){
+  const [status,setStatus]=useState('')
+  return <Button icon={<Icon name="Copy"/>} onClick={async()=>{
+    try { await navigator.clipboard.writeText(value);setStatus('已复制') }
+    catch {setStatus('请手动复制')}
+  }}>{status||label}</Button>
 }
 
 export function Dialog({danger=false, ...props}: ModalProps & {danger?: boolean}) {
@@ -112,6 +120,26 @@ export function Trend({title, points, series='sessions'}: {
   </figure>
 }
 
+/** Counts are connection attempts, not share of tokens or successful conversations. */
+export function UsagePie({browser,sdk}:{browser:number;sdk:number}){
+  const sum=browser+sdk
+  if(!sum)return <AntEmpty description="所选时间范围没有可统计的会话"/>
+  const browserShare=100*browser/sum
+  const percent=Math.round(browserShare)
+  return <figure className="od-usage-pie">
+    <svg viewBox="0 0 100 100" role="img" aria-label={'按接入方式统计：浏览器 '+browser+' 次，SDK '+sdk+' 次'}>
+      <circle className="od-pie-sdk" cx="50" cy="50" r="49"/>
+      {browser===sum?<circle className="od-pie-browser" cx="50" cy="50" r="49"/>:browser>0&&
+        <circle className="od-pie-arc" cx="50" cy="50" r="24.5" pathLength="100" strokeWidth="49"
+          strokeDasharray={browserShare+' '+(100-browserShare)} transform="rotate(-90 50 50)"/>}
+    </svg>
+    <ul aria-label="用量分布明细">
+      {[['浏览器',browser,percent,'browser'],['SDK',sdk,100-percent,'sdk']].map(([label,count,share,source])=>
+        <li key={source} data-source={source}><b>{label}</b><small>{Number(count).toLocaleString('zh-CN')} 次 · {share}%</small></li>)}
+    </ul>
+  </figure>
+}
+
 export { Input, Select, Alert, Spin, Pagination, Empty, Tag, Popover, Slider, Switch } from 'antd'
 
 export type NavigationGroup = {
@@ -121,7 +149,7 @@ export type NavigationGroup = {
 
 const narrowWorkspace = '(max-width: 1000px)'
 
-export function Workspace({groups, current, account, mode, onTheme, onLogout, loggingOut, footer, children, siteName='OmniDuplex'}: {
+export function Workspace({groups, current, account, mode, onTheme, onLogout, loggingOut, notificationHref, footer, children, siteName='OmniDuplex'}: {
   siteName?: string
   groups: NavigationGroup[]
   current: {id: string; section: string; label: string; parent?: {label: string; href: string}}
@@ -130,6 +158,7 @@ export function Workspace({groups, current, account, mode, onTheme, onLogout, lo
   onTheme: () => void
   onLogout: () => void
   loggingOut?: boolean
+  notificationHref?: string
   footer?: ReactNode
   children: ReactNode
 }) {
@@ -189,6 +218,7 @@ export function Workspace({groups, current, account, mode, onTheme, onLogout, lo
         </div>
         <div className="od-topbar-actions">
           <Button type="text" aria-label="切换主题" icon={<Icon name={mode === 'dark' ? 'Sun' : 'Moon'}/>} onClick={onTheme}/>
+          {notificationHref&&<Button type="text" href={notificationHref} aria-label="通知" title="转到告警中心" icon={<Icon name="Bell"/>}/>}
           <Dropdown trigger={['click']} menu={{items:[
             {key:'account', label:<a href={account.href} onClick={followLink}>我的账户</a>, icon:<Icon name="UserRound"/>},
             {key:'logout', label:'退出登录', icon:<Icon name="LogOut"/>, disabled:loggingOut, onClick:onLogout}

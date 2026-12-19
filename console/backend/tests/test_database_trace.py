@@ -147,7 +147,7 @@ def test_local_trace_database_history_and_response_mcp_filter(setup,monkeypatch)
         assert member.get(root+"/mcp-calls",params={"response_ref":"f"*64}).json()["total"]==0
         assert member.get(root+"/mcp-calls",params={"response_ref":"e"*64}).status_code==404
         assert member.get(root+"/mcp-calls",params={"response_ref":"bad"}).status_code==422
-        assert member.get("/api/me/sessions/other/responses").status_code==404
+        assert member.get("/api/me/sessions/other/responses").is_success
         assert pending.get(root+"/mcp-calls").status_code==403
         assert "private-" not in history.text and "secret" not in history.text
         with Session(engine) as db:

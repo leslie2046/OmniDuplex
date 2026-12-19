@@ -1,0 +1,5 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OmniDuplex · 现行交互预览</title>
+<link rel="stylesheet" href="ui/tokens.css"><style>body{background:var(--od-bg);color:var(--od-text);font:var(--od-body)/1.65 var(--od-font);margin:0}main{margin:auto;padding:var(--od-space-6);max-width:46rem}section{background:var(--od-surface);padding:var(--od-space-6);border:1px solid var(--od-line);border-radius:var(--od-panel-radius)}a{color:var(--od-link)}pre{white-space:pre-wrap}</style></head>
+<body><main><section><h1>运行现行 Console 交互原型</h1><p>这是本地独立预览，不连接生产、不请求麦克风、不执行管理操作。非专项原型的页面以本地构建和合成数据展示，角色、屏幕与主题均可切换。</p><pre>cd console
+npm run build
+node scripts/preview-design-reference.mjs</pre><p><a href="http://127.0.0.1:4199/_prototype/">打开本地交互预览</a></p><p>不想启动本地服务器时，可直接打开 <a href="runtime-reference-current.html">离线视觉基准</a>、<a href="access-runtime-sync.html">登录与准入交互原型</a> 或 <a href="playground-runtime-sync.html#debug">Playground 交互原型</a>。</p></section></main></body></html>

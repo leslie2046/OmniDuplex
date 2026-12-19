@@ -1,11 +1,11 @@
 import secrets
-from datetime import datetime
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
-from sqlalchemy import delete, case, func, or_, select, update
+from sqlalchemy import case, delete, func, literal, or_, select, update
 from sqlalchemy.orm import Session
 
 from .model_schema import ModelCatalog, ModelProfile, catalog, model_profile, validate_parameters
@@ -38,6 +38,19 @@ class SessionLog(BaseModel):
 class SessionPage(BaseModel):
     items: list[SessionLog]
     total: int
+
+
+class AppSessionUsageBucket(BaseModel):
+    day: date
+    browser: int
+    sdk: int
+
+
+class AppSessionUsage(BaseModel):
+    app_id: str
+    start: date
+    end: date
+    buckets: list[AppSessionUsageBucket]
 
 
 class AppInput(BaseModel):
@@ -362,8 +375,31 @@ def router(database, current, cfg):
         db.commit()
         return defaults(item)
 
+    @api.get("/{app_id}/session-usage")
+    def session_usage(item: Application = Depends(shared), db: Session = Depends(database),
+                      days: int = Query(7, ge=1, le=30)) -> AppSessionUsage:
+        # Historical sessions can outlive an application. Constrain both its
+        # current owner and app id just like the app-scoped logs endpoint.
+        end = now().date()
+        start = end - timedelta(days=days - 1)
+        log = RealtimeSession
+        day = func.date_trunc("day", func.timezone("UTC", log.started_at))
+        counts = {stamp.date(): (browser, sdk) for stamp, browser, sdk in db.execute(
+            select(day, func.count().filter(log.source == "browser"), func.count().filter(log.source == "sdk"))
+            .where(log.app_id == item.id, log.user_id == item.owner_id,
+                   log.started_at >= datetime.combine(start, time.min, timezone.utc),
+                   log.started_at < datetime.combine(end + timedelta(days=1), time.min, timezone.utc))
+            .group_by(day)
+        )}
+        buckets = []
+        for offset in range(days):
+            stamp = start + timedelta(days=offset)
+            browser, sdk = counts.get(stamp, (0, 0))
+            buckets.append(AppSessionUsageBucket(day=stamp, browser=browser, sdk=sdk))
+        return AppSessionUsage(app_id=item.id, start=start, end=end, buckets=buckets)
+
     @api.get("/{app_id}/sessions")
-    def sessions(item: Application = Depends(owned), db: Session = Depends(database),
+    def sessions(item: Application = Depends(shared), actor: User = Depends(active), db: Session = Depends(database),
                  q: str = Query("", max_length=100), status: LogStatus | None = None,
                  source: Literal["browser", "sdk"] | None = None,
                  page: int = Query(1, ge=1, le=1000000)) -> SessionPage:
@@ -371,16 +407,22 @@ def router(database, current, cfg):
         state = case((log.ended_at.is_(None), "open"),
                      (log.end_reason.in_(("client_closed", "upstream_closed", "revoked")), "ended"),
                      else_="failed")
-        query = select(log, ApiKey.name, state).outerjoin(
-            ApiKey, (ApiKey.id == log.key_id) & (ApiKey.app_id == item.id)
-        ).where(log.app_id == item.id, log.user_id == item.owner_id)
+        # App ownership and credentials are unchanged. Do not expose another
+        # owner's key name, including through search or counts.
+        own_app = actor.id == item.owner_id
+        query = select(log, ApiKey.name if own_app else literal(None), state)
+        if own_app:
+            query = query.outerjoin(ApiKey, (ApiKey.id == log.key_id) & (ApiKey.app_id == item.id))
+        query = query.where(log.app_id == item.id, log.user_id == item.owner_id)
         if source:
             query = query.where(log.source == source)
         if status:
             query = query.where(state == status)
         if term := q.strip():
-            query = query.where(or_(log.id.icontains(term, autoescape=True),
-                                    ApiKey.name.icontains(term, autoescape=True)))
+            matches = log.id.icontains(term, autoescape=True)
+            if own_app:
+                matches = or_(matches, ApiKey.name.icontains(term, autoescape=True))
+            query = query.where(matches)
         total = db.scalar(select(func.count()).select_from(query.subquery()))
         rows = db.execute(query.order_by(log.started_at.desc(), log.id.desc())
                           .offset((page - 1) * 10).limit(10)).all()

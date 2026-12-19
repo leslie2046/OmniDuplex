@@ -422,7 +422,7 @@ return `<section class="stack accountProfile">${I('ShieldCheck',32)}<h1>我的�
 function guide(){
 return title('开发文档',appChooser())+`<div class="split"><div class="stack">${section('01　选择应用','<p>在「应用」绑定推理服务和模型。使用 SDK 时，请在应用详情创建密钥。浏览器调试使用短期票据。</p>'+go('keys','管理当前应用密钥','KeyRound','small'))}${section('02　连接 Realtime',codeBlock(sdkSample)+info('这是目标接口示例。凭证只随认证请求发送。显式提供 model 时须匹配应用的 '+ids[app().mode]+'。'))}${section('03　注册客户端 Function',codeBlock(functionSample)+'<p>按 call_id 回传 function_call_output。云端 MCP 由服务端统一处理。</p>')}</div>${section('当前应用',kv([['名称',e(app().name)],['模式',modes[app().mode]],['可用密钥',activeKeys(app()).length+' 把']])+go('debug','在线调试','Mic','primary'))}</div>`
 }
-const screens={apps:appList,create:createApp,global:mcp,services:servicePage,providers:()=>providerPage(),sessions:()=>usage(),debug:()=>playground(),trace:()=>trace(),instance:instancePage,users:userPage,audit:auditPage,account,guide,notices:()=>title('通知')+section('最近通知',line(ident('Mic','语音会话已建立','14:26　智能客服'),go('sessions','会话记录'))+line(ident('ShieldCheck','通过 OIDC 登录','13:21　当前设备'),go('account','个人账户')))}
+const screens={apps:appList,create:createApp,global:mcp,services:servicePage,providers:()=>providerPage(),sessions:()=>usage(),debug:()=>playground(),trace:()=>trace(),instance:instancePage,users:userPage,audit:auditPage,account,guide,notices:()=>title('通知')+section('告警中心',`<p>通知入口只跳转告警中心，不提供独立内容。</p><a class="btn" href="session-log-notice-current.html?scene=alerts&role=${isAdmin?'admin':'user'}">前往告警中心</a>`)}
 const dialog=$('dialog')
 function toast(msg){clearTimeout(toastId);$('#toast').textContent=msg;$('#toast').hidden=false;toastId=setTimeout(()=>$('#toast').hidden=true,2700)}
 function nav(hash){
@@ -462,7 +462,7 @@ const links=arr=>arr.map(k=>`<a class="navlink ${group===k?'on':''}" href="#${k}
 $('aside').innerHTML=`<a href="#sessions" class="brand"><i>${I(marks[config.logo],26)}</i>${e(config.site)}</a><small>个人</small>${links(personal)}${isAdmin?`<small>推理管理</small>${links(inference)}<small>系统管理</small>${links(admin)}`:''}<footer>${links(['guide'])}</footer>`
 const label=pages[page][0]
 document.title=label+' · '+config.site
-$('header').innerHTML=`<div class="row crumb">${act('menu','','PanelLeft','ghost')}<span class="sep"></span><small>${admin.includes(group)?'系统管理':inference.includes(group)?'推理管理':'个人'}　›</small>${group===page?'':`<a href="#${group}">${pages[group][0]}　›</a>`}${label}</div><div class="row">${act('theme','',themes.theme==='dark'?'Sun':'Moon','ghost')}${go('notices','通知','Bell','ghost topBell')}<span class="sep"></span>${act('account','<span class="avatar">'+I('UserRound',18)+'</span><span class="userInfo"><span class="accountId">'+demoUsername()+'</span>　<small>'+(isAdmin?'管理员':'普通用户')+'</small></span>'+I('ChevronDown',14),'','ghost')}</div>`
+$('header').innerHTML=`<div class="row crumb">${act('menu','','PanelLeft','ghost')}<span class="sep"></span><small>${admin.includes(group)?'系统管理':inference.includes(group)?'推理管理':'个人'}　›</small>${group===page?'':`<a href="#${group}">${pages[group][0]}　›</a>`}${label}</div><div class="row">${act('theme','',themes.theme==='dark'?'Sun':'Moon','ghost')}${'<a class="btn ghost" aria-label="通知" href="session-log-notice-current.html?scene=alerts&role='+(isAdmin?'admin':'user')+'">'+I('Bell')+'</a>'}<span class="sep"></span>${act('account','<span class="avatar">'+I('UserRound',18)+'</span><span class="userInfo"><span class="accountId">'+demoUsername()+'</span>　<small>'+(isAdmin?'管理员':'普通用户')+'</small></span>'+I('ChevronDown',14),'','ghost')}</div>`
 $('main').innerHTML=(previewIssue===page&&Object.hasOwn(issues,page)?issuePage():appTabs.includes(page)?appContent():screens[page]())+foot()
 const chosen=$('.pvRail button[aria-pressed=true]')
 if(chosen){const rail=chosen.parentNode;rail.scrollLeft=chosen.offsetLeft-rail.offsetLeft;rail.scrollTop=Math.max(0,chosen.offsetTop-rail.offsetTop-rail.clientHeight+chosen.offsetHeight)}
@@ -554,7 +554,7 @@ switch(cmd){
 case 'testApp':return chooseTestApp()
 case 'menu':document.body.classList.toggle('fold');return
 case 'close':dialog.close();return
-case 'account':return modal(demoUsername(),kv([['平台角色',isAdmin?'管理员':'普通用户']])+go('account','我的账户','UserRound','')+go('notices','通知','Bell','')+act('role','预览'+(isAdmin?'普通用户':'管理员')+'视角','Users')+act('logout','退出登录','LogOut','danger'))
+case 'account':return modal(demoUsername(),kv([['平台角色',isAdmin?'管理员':'普通用户']])+go('account','我的账户','UserRound','')+('<a class="btn" href="session-log-notice-current.html?scene=alerts&role='+(isAdmin?'admin':'user')+'">'+I('Bell')+' 通知</a>')+act('role','预览'+(isAdmin?'普通用户':'管理员')+'视角','Users')+act('logout','退出登录','LogOut','danger'))
 case 'editAuditDates':return customDates(auditDates)
 case 'editUsageDates':return customDates()
 case 'clearUsage':usageFilter=usageDefaults();filter='';modeFilter=offset=0;break

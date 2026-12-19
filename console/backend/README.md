@@ -22,7 +22,7 @@ Copy-Item .env.example .env
 
 ## 应用和密钥
 
-升级已有数据库时先执行 `.venv/Scripts/python -m alembic upgrade head`，迁移 0002 新增 apps 和 api_keys。写请求沿用登录会话和 CSRF 校验。接口均限定已启用用户本人。
+升级已有数据库时先执行 `.venv/Scripts/python -m alembic upgrade head`，迁移 0002 新增 apps 和 api_keys。写请求沿用登录会话和 CSRF 校验。接口需已启用账号；应用、密钥与会话日志分别按下述权限处理。
 
 | 路径 | 操作 |
 | --- | --- |
@@ -30,7 +30,7 @@ Copy-Item .env.example .env
 | /api/me/apps/{id} | PATCH 更新或启停、DELETE 删除。更新在请求体传 version，删除使用查询参数 version |
 | /api/me/apps/{id}/keys | GET 脱敏列表，last_used_at 为该密钥最近一次通过网关鉴权的 SDK 会话开始时间，无记录时为 null。POST 签发，expires_at 为带时区的未来时间或 null |
 | /api/me/apps/{id}/keys/{key_id}/rotate 或 /revoke | POST 立即轮换或吊销 |
-| /api/me/apps/{id}/sessions | GET 本人应用的会话日志。q 匹配会话 ID 或密钥名称，source 可选 browser、sdk，status 可选 open、ended、failed，page 从 1 开始，每页 10 条 |
+| /api/me/apps/{id}/sessions | GET 当前身份域中该应用的只读会话日志。q 可匹配会话 ID，仅所有人可匹配该应用的密钥名称，source 可选 browser、sdk，status 可选 open、ended、failed，page 从 1 开始，每页 10 条 |
 
 签发和轮换仅在成功响应中返回一次原文。请勿记录响应体。
 
@@ -48,7 +48,7 @@ Copy-Item .env.example .env
 
 迁移 0004 新增 realtime_sessions，记录授权成功的连接尝试、归属、应用版本、凭证类型、起止时间和结束原因。删除应用后保留历史标识。降级到 0003 会删除连接记录。进程异常退出时可能缺少结束时间。网关在开始转发前以及连接期间每秒查询数据库复核权限。退出登录会断开对应浏览器连接，密钥轮换、过期或吊销会断开相关 SDK 连接，保存应用修改、停用或删除应用会断开该应用全部连接。权限失效或消息不合规关闭码为 1008，上游连接失败为 1011。
 
-日志仅返回连接元数据和密钥名称，不包含密钥前缀、密钥原文或对话内容。open 表示没有结束记录，进程异常退出后无法仅据此确认在线。正常关闭和权限失效归入 ended，消息格式、上游或权限复核异常归入 failed。
+日志返回连接元数据；仅应用所有人可看到该应用的密钥名称。接口不返回密钥前缀、密钥原文或对话内容。open 表示没有结束记录，进程异常退出后无法仅据此确认在线。正常关闭和权限失效归入 ended，消息格式、上游或权限复核异常归入 failed。
 
 ## 验证
 
@@ -59,15 +59,26 @@ Copy-Item .env.example .env
 .venv/Scripts/python -m pytest -q
 # 先在 console 目录安装 npm 依赖和 Playwright Chromium
 .venv/Scripts/python -m tests.browser
+# 仅验证同域会话和两处浏览器 Trace 入口
+.venv/Scripts/python -m tests.browser --platform-history
 ```
 
 浏览器测试独占回环端口 8145、8146 和 5173，使用临时签名密钥与两个浏览器上下文。覆盖登录、审批、移动端创建应用、签发、轮换、吊销、禁用与退出。测试服务只在此命令中启动。上线前仍需验证真实身份提供方的回调注册、密钥、声明映射与生产反向代理。
 
 更新接口时从 console 运行 npm run api:types、npm run api:check，然后执行 npm run verify；离线导出不需要启动服务。
 
+## 应用会话趋势与连接详情
+
+- `GET /api/me/apps/{app_id}/session-usage?days=7`：仅允许同域可见应用，按当前应用 ID 和所有者筛选已授权连接尝试；按 UTC 开始日分别返回浏览器和 SDK 计数，未出现记录的日为 0。默认 7 天，限制 1–30 天；独立于日志搜索、状态和渠道过滤。
+- `GET /api/me/sessions/{session_id}`：沿用响应、ASR、MCP 接口的同域只读授权，只返回连接元数据、状态和开始/就绪/结束时间。无录音、对话、工具参数、凭据和会话控制。越域和不存在都返回 404。
+
 ## 仪表盘
 
-`GET /api/me/dashboard` 仅允许 active 用户。普通用户的数据限定本人；管理员限定当前 OIDC issuer。可选 `start`、`end`（UTC 自然日，含首尾，最多 31 日，默认今天）、`app_id`、`q`（仅筛选会话记录，不改变统计）、`page`（每页 10 条）。未知或他人应用 ID 不返回未授权数据。会话数为已授权连接尝试，时长仅累计有结束记录的连接，按开始时间归属；未结束不等于在线。历史已删除应用以 ID 展示，不返回密钥、对话内容或凭证。不新增数据库迁移。Token、轮次、首音与成功率待服务端事件采集接入。
+`GET /api/me/dashboard` 仅允许已启用用户。管理员与普通用户看到同一当前 OIDC issuer 的平台汇总。汇总应用目录 `platform_apps` 只含同域应用 ID 与名称，沿用应用目录可见性；`app_id` 只筛选平台汇总，域外、已删除和不存在的应用 ID 均为空汇总，不回显其信息。
+
+会话明细 `rows` 与 `total` 对管理员和普通用户均限当前身份域，以 `session_history_scope: issuer` 说明接口版本。明细应用选项沿用 `platform_apps`；`apps` 保留本人信息用于首次使用引导（管理员保留同域旧目录）。普通用户的记录不返回其他账号名称。独立参数 `detail_app_id`、`q` 与 `page`（每页 10 条）仅影响明细；`start`、`end`（UTC 自然日，含首尾，默认今天，至多 31 天）同时约束两者。已删除应用的历史会话可在有权查看的明细中显示 ID，但不出现在应用选项。接口不返回密钥、内容或凭据，不新增数据库迁移。
+
+会话数为已授权连接尝试；饼图按浏览器／SDK 会话数，不反推历史推理模式。时长仅累计有结束记录的连接；响应、Token、首音及连接成功率基于已采集的样本。未结束不等于在线。
 
 ## 推理服务只读管理（待验证）
 
@@ -109,7 +120,7 @@ MCP 连接由管理员在控制台登记并加密存储，不再使用部署环�
 
 迁移 0009 新增 realtime_responses 表与历史会话的 model、ready_at、trace_enabled 字段。已有记录保留未知值。网关对原生 response.created / response.done 按响应 ID 关联，使用单调时钟，从明确关联的文字提交或 ASR 完成事件至首文本增量/有效 PCM 首包计算 TTFT/TTFA，另记收到轮次结束事件至首音频，不是客户端 E2E 或实际首播。仅明确关联的输入去重统计，不将 MCP 续轮等响应数当作用户轮次数。没有可靠关联、缺失或逆序的时间点返回 null；取消/断线响应标注状态，不纳入已完成响应首音均值。接收上游 metadata.vllm_omni.stage_metrics 的数值白名单，保留请求独立零点，未知 Stage 名称显示编号，禁止把服务端轴和客户端轴强行拼接。真实 Token 来自 response.usage 或已完成且唯一有效的原生 LLM Stage 计数，缺失不估算，累计不等于计费 Token。
 
-每连接有界异步队列（256 条，批次最多 32 条）写数据库，断线尝试最多 5 秒收尾；异常/过载可能丢失观测，日志仅记录丢失数量。采集不逐包写库，不保存音频、转写、提示词、工具参数、原始上游 ID 或凭据。GET /api/me/sessions/{session_id}/responses 分页返回响应性能，管理员仅当前 issuer、普通用户仅本人连接。网关新增 console.performance.response 事件供 Playground 实时展示已结束响应；SDK 应忽略未知扩展事件。仪表盘按连接开始日期/小时聚合，连接成功率仅基于已收到就绪事件或已结束的采集连接；Token 与 TTFA 展示样本数。历史数据不回填。当前未持久化 MCP 独立调用跨度、浏览器首播/播放确认耗时，未引入 OTEL 查询或跨主机时钟对齐；真实模型及长连接压力测试仍待验证。
+每连接有界异步队列（256 条，批次最多 32 条）写数据库，断线尝试最多 5 秒收尾；异常/过载可能丢失观测，日志仅记录丢失数量。采集不逐包写库，不保存音频、转写、提示词、工具参数、原始上游 ID 或凭据。GET /api/me/sessions/{session_id}/responses 分页返回当前身份域的响应性能，与 ASR、MCP 调用接口共享只读校验。关联 MCP 响应 ID 必须属于同一会话；未知与跨域资源均不可见。网关新增 console.performance.response 事件供 Playground 实时展示已结束响应；SDK 应忽略未知扩展事件。仪表盘按连接开始日期/小时聚合，连接成功率仅基于已收到就绪事件或已结束的采集连接；Token 与 TTFA 展示样本数。历史数据不回填。当前未持久化 MCP 独立调用跨度、浏览器首播/播放确认耗时，未引入 OTEL 查询或跨主机时钟对齐；真实模型及长连接压力测试仍待验证。
 
 ## 全局审计日志与系统设置（待验证）
 
@@ -145,7 +156,7 @@ API lifespan 后台维护每 Worker 每 60 秒尝试一次（启动时也尝试�
 
 复用既有每连接异步有界性能写入队列，启动与终态以请求 ID 幂等 upsert，晚到的初始记录不会覆盖终态；不在音频转发路径同步写库。断开时先关闭 MCP 任务并记录取消，再 flush 性能队列（原有 5 秒上限）。保留策略删除会话时，MCP 记录与响应记录一起外键级联删除；不写审计事件，不存工具参数、结果、文本、音频、原始上游 call_id/response_id、服务地址、密钥或异常正文。采集失败不作为通话失败；这是尽力而为的观测数据而非事务级安全审计。
 
-GET /api/me/sessions/{session_id}/mcp-calls?page=1 每页 10 条，当前 issuer 的管理员可查该域会话，普通已启用用户只可查本人会话；未知/越权会话返回 404，未批准用户 403。原有 responses 接口新增 mcp_trace_enabled；应用会话日志和仪表盘详情通过同一响应组件按此标志展示平台 MCP 调用、状态及排队/执行/总耗时。通过请求 ID 可关联 Playground 实时记录，通过响应关联 ID 可关联响应性能。不记录真实工具输入/输出，不跨续轮强行对齐时间轴。原有无采集标志的历史会话不请求 MCP 记录。
+GET /api/me/sessions/{session_id}/mcp-calls?page=1 每页 10 条，当前 issuer 的管理员和已启用普通用户均可只读查看同域会话；未知/越权会话返回 404，未批准用户 403。原有 responses 接口新增 mcp_trace_enabled；应用会话日志和仪表盘详情通过同一响应组件按此标志展示平台 MCP 调用、状态及排队/执行/总耗时。通过请求 ID 可关联 Playground 实时记录，通过响应关联 ID 可关联响应性能。不记录真实工具输入/输出，不跨续轮强行对齐时间轴。原有无采集标志的历史会话不请求 MCP 记录。
 
 测试覆盖 Cascade/AURA 混合客户端 Function 与平台 MCP 的真实网关模拟、请求 ID 和响应关联、排队与执行中取消、终态幂等、权限与跨 issuer 隔离、分页、旧会话和保留清理；桌面/移动端浏览器断言。真实远端 MCP 服务、多轮音频打断、持久化负载及 Native Stage 成员就绪接口仍待实机验证；本次没有根据 Docker 容器状态推断模型就绪。
 

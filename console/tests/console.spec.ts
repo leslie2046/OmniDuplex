@@ -65,7 +65,8 @@ test('原型 · 双主题、页面溢出与移动端按钮',async ({page})=>{
   page.on('pageerror',e=>errors.push(e.message))
   await page.goto(archive('console.html')+'#sessions')
   const keys=await page.evaluate(()=>Object.keys(pages))
-  expect(keys.length).toBeGreaterThanOrEqual(34)
+  expect(keys.length).toBeGreaterThanOrEqual(33)
+  expect(keys).not.toContain('maintenance')
   for(const width of viewports){
     await page.setViewportSize({width,height:900})
     await page.evaluate(async()=>{await Promise.all(document.getAnimations().filter(a=>a instanceof CSSTransition).map(a=>a.finished.catch(()=>{})))})

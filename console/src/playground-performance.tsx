@@ -98,23 +98,23 @@ export function PlaygroundResponse({traces,model,showStatus,unassociated,onUnass
   const marks=[
     {label:'TTFT · 网关',value:finite(row?.ttft_ms)?Math.round(row.ttft_ms):'—',unit:'ms'},
     {label:'TTFA · 网关',value:finite(row?.ttfa_ms)?Math.round(row.ttfa_ms):'—',unit:'ms'},
-    {label:'TPS',value:decode?.tps??'—',unit:'tokens/s'},
-    {label:'TPOT',value:decode?.tpot??'—',unit:'ms/token'}
+    {label:'输入 Token',value:row?.input_tokens??'—',unit:''},
+    {label:'输出 Token',value:row?.output_tokens??'—',unit:''}
   ]
   return <>
     {row&&(showStatus||traces.length>1)&&<div className="turnDrawerMeta">{showStatus&&<Tag>{traceStatus[row.status]||'未知'}</Tag>}
       {traces.length>1&&<Select virtual={false} aria-label="选择关联响应" getPopupContainer={(node:HTMLElement)=>node.closest<HTMLElement>('.pgDrawer')??document.body} value={row.id} onChange={setShown}
         options={traces.map((r,i)=>({value:r.id,label:'响应 '+(i+1)+' · '+(traceStatus[r.status]||'未知')}))}/>}
     </div>}
-    <div className="turnMetricCards">{marks.map(({label,value,unit})=><div key={label}><small>{label}</small><div><strong>{value}</strong>{value!=='—'&&<> <small>{unit}</small></>}</div></div>)}</div>
-    <div className="turnDecode"><small>输入 {row?.input_tokens??'—'} Tokens</small><small>输出 {row?.output_tokens??'—'} Tokens</small><small>解码耗时 {ms(decode?.decode)}</small></div>
+    <div className="turnMetricCards">{marks.map(({label,value,unit})=><div key={label}><small>{label}</small><div><strong>{value}</strong>{value!=='—'&&unit&&<> <small>{unit}</small></>}</div></div>)}</div>
+    {decode&&<div className="turnDecode" aria-label="解码统计"><small>TPS {decode.tps} tokens/s</small><small>TPOT {decode.tpot} ms/token</small><small>解码耗时 {ms(decode.decode)}</small></div>}
     <div className="turnDrawerMeta"><h3>性能瀑布图 · ms</h3>{canToggle&&<div className="tools" role="group" aria-label="瀑布图视图">
       <Button aria-pressed={view==='first'} icon={<Icon name="Activity" size={16}/>} onClick={()=>setView('first')}>首包视图</Button>
       <Button aria-pressed={view==='full'} onClick={()=>setView('full')}>完整视图</Button>
     </div>}</div>
     {row?<>
-      <NativeTiming trace={row} model={model} firstOnly={firstOnly}/>
       <GatewayTiming trace={row} firstOnly={firstOnly}/>
+      <NativeTiming trace={row} model={model} firstOnly={firstOnly}/>
       <section className="turnClock" aria-label="浏览器首播 · 客户端">
         {finite(row.browser_packet_to_playback_ms)?<BrowserPlaybackDetails row={row}/>:<><h4>浏览器首播 · 客户端</h4><small>— 未测得或未上报。不与网关 TTFA 混算。</small></>}
       </section>

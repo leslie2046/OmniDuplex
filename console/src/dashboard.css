@@ -6,8 +6,5 @@
 .dashboardPair>section { min-width:0 }
 .dashboardFilters .ant-select { min-width:120px;max-width:280px }
 .dashboardDates label { display:grid;gap:var(--od-space-2);flex:1 }
-.dashboardMeter { display:grid;grid-template-columns:80px minmax(0,1fr) 48px;align-items:center;gap:var(--od-space-3) }
-.dashboardMeter progress { width:100%;accent-color:var(--od-action) }
-.dashboardMeter b { text-align:right }
 @media(max-width:1250px){.dashboardStats {grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:700px){.dashboardStats {grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--od-space-2)}.dashboardKpi b {font-size:var(--od-title)}.dashboardPair {grid-template-columns:minmax(0,1fr)}.dashboardFilters .filters {width:100%}.dashboardFilters .ant-select {max-width:none}}
