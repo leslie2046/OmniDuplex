@@ -75,6 +75,7 @@ def test_mcp_history_scope_upsert_and_retention(setup):
     stamp = now()
     old = stamp-timedelta(days=40)
     engine = create_engine(setup.database_url.get_secret_value())
+    peer_call_id, foreign_call_id = "e"*32, "d"*32
     try:
         with Session(engine) as db, db.begin():
             outside = User(issuer="https://outside.test",subject="outside",name="Outside",role="admin",status="active")
@@ -82,12 +83,17 @@ def test_mcp_history_scope_upsert_and_retention(setup):
             db.flush()
             for sid,uid,start,end,enabled in [
                     ("observed",profile(member)["id"],stamp,None,True),
-                    ("admin-only",profile(admin)["id"],stamp,None,True),
+                    ("peer-owner",profile(admin)["id"],stamp,None,True),
                     ("foreign",outside.id,stamp,None,True),
                     ("legacy",profile(member)["id"],stamp,None,False),
                     ("old",profile(member)["id"],old,old,True)]:
                 db.add(RealtimeSession(id=sid,user_id=uid,app_id="historical",app_version=1,
                        source="browser",model="cascade-local",started_at=start,ended_at=end,mcp_trace_enabled=enabled))
+            db.flush()
+            for sid, call_id in (("peer-owner", peer_call_id), ("foreign", foreign_call_id)):
+                db.add(RealtimeMcpCall(id=call_id, session_id=sid, tool_name=ROUTE.name,
+                                       server_id=ROUTE.server_id, tool_id=ROUTE.tool_id,
+                                       started_at=stamp, ended_at=stamp, status="completed"))
         async def capture():
             writer = TraceWriter(engine,"observed")
             for i in range(12):
@@ -114,8 +120,15 @@ def test_mcp_history_scope_upsert_and_retention(setup):
         assert member.get(url+"?page=0").status_code==422
         assert admin.get(url).is_success
         assert pending.get(url).status_code==403
-        assert member.get(root+"admin-only/mcp-calls").status_code==404
-        assert admin.get(root+"foreign/mcp-calls").status_code==404
+        peer = member.get(root+"peer-owner/mcp-calls")
+        assert peer.status_code==200
+        assert [item["id"] for item in peer.json()["items"]]==[peer_call_id]
+        for viewer in (admin, member):
+            actual = viewer.get(root+"foreign/mcp-calls")
+            missing = viewer.get(root+"missing/mcp-calls")
+            assert actual.status_code==missing.status_code==404
+            assert actual.json()==missing.json()=={"detail":"session_missing"}
+            assert foreign_call_id not in actual.text
         assert member.get(root+"legacy/mcp-calls").json()=={"trace_enabled":False,"total":0,"items":[]}
         assert member.get(root+"observed/responses").json()["mcp_trace_enabled"]
         page2=member.get(url+"?page=2")
