@@ -16,6 +16,7 @@ from .asr_binding import available_asr, resolve_asr
 from .models import ApiKey, AppMcpGrant, Application, Audit, McpServer, McpTool, RealtimeSession, User
 from .service_defaults import display_defaults
 from .session_defaults import DefaultsEdit, DefaultsView, SessionDefaults
+from .tts_catalog import ParameterValue, TTSChoice, available_tts, choice, resolve_tts, validated_tts
 
 
 LogStatus = Literal["open", "ended", "failed"]
@@ -79,6 +80,8 @@ class AppEdit(AppInput):
 class Configuration(DefaultsEdit):
     provider_model_id: str | None = Field(default=None, min_length=1, max_length=36)
     asr_model_id: str | None = Field(default=None, min_length=1, max_length=36)
+    tts_model_id: str | None = Field(default=None, min_length=1, max_length=36)
+    tts_parameters: dict[str, ParameterValue] = Field(default_factory=dict, max_length=20)
     tool_ids: list[str] | None = Field(default=None, max_length=32)
 
 
@@ -89,6 +92,8 @@ class AppView(AppEdit):
     created_at: datetime
     active_keys: int
     mcp_tool_count: int | None = None
+    tts_model_id: str | None = None
+    tts_parameters: dict[str, ParameterValue] = Field(default_factory=dict)
 
 
 class KeyInput(BaseModel):
@@ -135,7 +140,7 @@ def app_view(item, count, mcp_count, creator):
     return AppView(id=item.id, owner_id=item.owner_id, creator=creator, name=item.name, description=item.description, model=item.model,
                    enabled=item.enabled, version=item.version, created_at=item.created_at,
                    active_keys=count, mcp_tool_count=mcp_count, provider_model_id=item.provider_model_id,
-                   asr_model_id=item.asr_model_id)
+                   asr_model_id=item.asr_model_id, tts_model_id=item.tts_model_id, tts_parameters=item.tts_parameters)
 
 
 def mcp_count_query():
@@ -248,6 +253,10 @@ def router(database, current, cfg):
     def api_asr_models(user: User = Depends(active), db: Session = Depends(database)) -> list[ApiModelChoice]:
         return choices_view(db, available_asr(db, cfg), "asr")
 
+    @api.get("/available-api-tts-models")
+    def api_tts_models(user: User = Depends(active), db: Session = Depends(database)) -> list[TTSChoice]:
+        return [choice(db, m, p) for m, p in available_tts(db, cfg)]
+
     def validate_binding(db, item):
         if item.provider_model_id:
             # Serialize new bindings with model deletion/identity changes.
@@ -258,6 +267,14 @@ def router(database, current, cfg):
             lock_access(db)
             if not resolve_asr(db, cfg, item, resolve(db, cfg, item)):
                 raise HTTPException(422, "api_asr_model_unavailable")
+        if item.tts_model_id:
+            lock_access(db)
+            if not resolve_tts(db, cfg, item, resolve(db, cfg, item)):
+                raise HTTPException(422, "api_tts_model_unavailable")
+            try:
+                validated_tts(db, cfg, item.tts_model_id, item.tts_parameters)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from None
 
     @api.get("")
     def apps(user: User = Depends(active), db: Session = Depends(database)) -> list[AppView]:
@@ -298,7 +315,9 @@ def router(database, current, cfg):
             item.asr_model_id = value.asr_model_id
         elif old_model != item.model:
             item.asr_model_id = None
-        if item.asr_model_id or {"provider_model_id", "asr_model_id"} & value.model_fields_set:
+        if old_model != item.model:
+            item.tts_model_id, item.tts_parameters = None, {}
+        if item.asr_model_id or item.tts_model_id or {"provider_model_id", "asr_model_id"} & value.model_fields_set:
             validate_binding(db, item)
         if item.model == "cascade-api" and old_model != item.model:
             item.session_defaults = {k: v for k, v in item.session_defaults.items()
@@ -332,6 +351,12 @@ def router(database, current, cfg):
         for field in ("provider_model_id", "asr_model_id"):
             if field in value.model_fields_set:
                 setattr(item, field, getattr(value, field))
+        if "tts_model_id" in value.model_fields_set and value.tts_model_id != item.tts_model_id:
+            item.tts_model_id, item.tts_parameters = value.tts_model_id, {}
+        if "tts_parameters" in value.model_fields_set:
+            item.tts_parameters = value.tts_parameters
+        if not item.tts_model_id and item.tts_parameters:
+            raise HTTPException(422, "api_tts_binding_required")
         with db.no_autoflush:
             validate_binding(db, item)
             check_defaults(db, item, value.defaults)

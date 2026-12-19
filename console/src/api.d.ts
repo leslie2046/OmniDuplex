@@ -709,6 +709,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/providers/{provider_id}/models/{model_id}/voices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Voices */
+        get: operations["list_voices_api_admin_providers__provider_id__models__model_id__voices_get"];
+        put?: never;
+        /** Add Voices */
+        post: operations["add_voices_api_admin_providers__provider_id__models__model_id__voices_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/providers/{provider_id}/models/{model_id}/voices/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove Voices */
+        post: operations["remove_voices_api_admin_providers__provider_id__models__model_id__voices_delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/providers/{provider_id}/models/{model_id}/voices/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Voice */
+        post: operations["preview_voice_api_admin_providers__provider_id__models__model_id__voices_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/providers/{provider_id}/models/remove-batch": {
         parameters: {
             query?: never;
@@ -1064,6 +1116,23 @@ export interface paths {
         };
         /** Api Models */
         get: operations["api_models_api_me_apps_available_api_models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/apps/available-api-tts-models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Api Tts Models */
+        get: operations["api_tts_models_api_me_apps_available_api_tts_models_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1584,6 +1653,12 @@ export interface components {
             owner_id: number;
             /** Provider Model Id */
             provider_model_id?: string | null;
+            /** Tts Model Id */
+            tts_model_id?: string | null;
+            /** Tts Parameters */
+            tts_parameters?: {
+                [key: string]: string | boolean | number;
+            };
             /** Version */
             version: number;
         };
@@ -1720,6 +1795,12 @@ export interface components {
             provider_model_id?: string | null;
             /** Tool Ids */
             tool_ids?: string[] | null;
+            /** Tts Model Id */
+            tts_model_id?: string | null;
+            /** Tts Parameters */
+            tts_parameters?: {
+                [key: string]: string | boolean | number;
+            };
             /** Version */
             version: number;
         };
@@ -2445,7 +2526,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "llm" | "asr";
+            kind: "llm" | "asr" | "tts";
             /** Model Id */
             model_id: string;
             /** Version */
@@ -2471,7 +2552,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "llm" | "asr";
+            kind: "llm" | "asr" | "tts";
             /** Model Id */
             model_id: string;
         };
@@ -2512,7 +2593,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "llm" | "asr";
+            kind: "llm" | "asr" | "tts";
             /** Model Id */
             model_id: string;
             /** Version */
@@ -3083,6 +3164,8 @@ export interface components {
             model: "cascade-api";
             /** Name */
             name: string;
+            /** Tts Model */
+            tts_model?: string | null;
             /** Version */
             version: number;
         };
@@ -3677,6 +3760,55 @@ export interface components {
             /** Trace Enabled */
             trace_enabled: boolean;
         };
+        /** TTSChoice */
+        TTSChoice: {
+            /** Alias */
+            alias: string;
+            /** Default Voice */
+            default_voice: string | null;
+            /** Id */
+            id: string;
+            /** Model Id */
+            model_id: string;
+            /** Parameters */
+            parameters: {
+                [key: string]: components["schemas"]["TTSParameter"];
+            };
+            /** Provider Name */
+            provider_name: string;
+            /** Voices */
+            voices: components["schemas"]["VoiceView"][];
+        };
+        /** TTSParameter */
+        TTSParameter: {
+            /** Default */
+            default: string | boolean | number | null;
+            /** Description */
+            description?: string | null;
+            /** Example */
+            example?: string | null;
+            /**
+             * Exclusive Min
+             * @default false
+             */
+            exclusive_min: boolean;
+            /** Label */
+            label: string;
+            /** Max */
+            max?: number | null;
+            /** Max Length */
+            max_length?: number | null;
+            /** Min */
+            min?: number | null;
+            /** Options */
+            options?: (string | boolean | number)[] | null;
+            /** Type */
+            type: string;
+            /** Unit */
+            unit?: string | null;
+            /** Voices */
+            voices?: string[] | null;
+        };
         /** UserList */
         UserList: {
             /** Items */
@@ -3698,6 +3830,47 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /** VoiceDelete */
+        VoiceDelete: {
+            /** Ids */
+            ids: string[];
+        };
+        /** VoiceImport */
+        VoiceImport: {
+            /** Voices */
+            voices: components["schemas"]["VoiceInput"][];
+        };
+        /** VoiceInput */
+        VoiceInput: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
+        /** VoicePreview */
+        VoicePreview: {
+            /** Voice */
+            voice: string;
+        };
+        /** VoiceView */
+        VoiceView: {
+            /**
+             * Default
+             * @default false
+             */
+            default: boolean;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Preset */
+            preset: boolean;
+            /**
+             * References
+             * @default 0
+             */
+            references: number;
         };
         /** WebhookHistory */
         WebhookHistory: {
@@ -5163,6 +5336,146 @@ export interface operations {
             };
         };
     };
+    list_voices_api_admin_providers__provider_id__models__model_id__voices_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model_id: string;
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceView"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_voices_api_admin_providers__provider_id__models__model_id__voices_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model_id: string;
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VoiceImport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceView"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_voices_api_admin_providers__provider_id__models__model_id__voices_delete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model_id: string;
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VoiceDelete"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceView"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_voice_api_admin_providers__provider_id__models__model_id__voices_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model_id: string;
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VoicePreview"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "audio/wav": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     remove_batch_api_admin_providers__provider_id__models_remove_batch_post: {
         parameters: {
             query?: never;
@@ -5981,6 +6294,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiModelChoice"][];
+                };
+            };
+        };
+    };
+    api_tts_models_api_me_apps_available_api_tts_models_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TTSChoice"][];
                 };
             };
         };

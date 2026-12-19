@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OmniDuplex · 语音合成设置审核</title>
+<link rel="stylesheet" href="../../../webui/style.css">
+<link rel="stylesheet" href="../tts-parameters-review.css">
+<style>
+html {
+  --r-base:var(--bg);--r-ink:var(--ink);--r-line:var(--line);--r-surface:var(--panel);
+  --r-muted:var(--muted);--r-small:12px;--r-action:var(--accent);--r-focus:var(--accent);
+  --r-thumb:#fff;--r-danger:var(--danger);--r-gap:10px;--r-pad:12px;
+  --r-control:36px;--r-radius:8px;--r-section:24px
+}
+.settings-nav .mock-link{display:block;padding:11px 12px;color:var(--muted);font-weight:600}
+.review-tts-title{display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:12px;margin-bottom:18px}
+.review-tts-title h3{margin:0 0 4px}.review-tts-title code{color:var(--muted);overflow-wrap:anywhere}
+.review-params{max-width:760px;border-top:1px solid var(--line)}
+.review-field{grid-template-columns:minmax(0,1fr) minmax(160px,250px)}
+.review-field small{margin-top:3px}
+.review-current{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:18px}
+.review-current .primary-btn{border:1px solid var(--accent);background:var(--accent);color:var(--panel);border-radius:10px;padding:7px 12px}
+.review-footer{border-top:1px solid var(--line);margin-top:24px;padding-top:14px}
+.review-footer .review-preview-title{font-size:13px;margin-bottom:0;color:var(--muted)}
+#review-state-note{margin-block:10px}
+@media(max-width:540px) {
+  .review-field{grid-template-columns:minmax(0,1fr) minmax(115px,.9fr)}
+  .review-field:has(select){grid-template-columns:minmax(0,1fr)}
+  .review-current button{min-height:44px}
+  .review-output-label{display:none}
+}
+</style>
+</head>
+<body>
+<main class="shell">
+  <header class="top">
+    <span class="brand"><span class="mark"><svg viewBox="0 0 32 32" fill="none" aria-hidden="true"><path d="M4 16h4l3-8 5 16 5-16 3 8h4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span>OmniDuplex<small>REALTIME CONSOLE</small></span></span>
+    <nav class="page-nav" aria-label="工作台导航"><a href="#settings-tts" aria-current="page">设置</a></nav>
+    <div class="top-right"><span class="connection"><i></i><span>已连接</span></span><button type="button" id="review-theme" class="icon-btn" aria-label="切换主题">◐</button></div>
+  </header>
+  <section id="settingsPage" class="settings-page" aria-labelledby="settingsTitle">
+    <aside class="settings-sidebar">
+      <h1 id="settingsTitle">设置</h1>
+      <nav class="settings-nav" aria-label="设置分类">
+        <span class="mock-link">流水线设置</span><span class="mock-link">打断和轮次策略</span><span class="mock-link">语音识别</span>
+        <span class="mock-link">LLM模型设置</span><a href="#settings-tts" aria-current="page">语音合成设置</a><span class="mock-link">工具和MCP</span>
+      </nav>
+    </aside>
+    <div class="settings-content" id="settings-tts">
+      <header class="settings-heading"><h2>语音合成设置</h2><p>查看当前模型的默认值，按需覆盖本次会话的播报参数。</p></header>
+      <div id="review-body"></div>
+      <p class="review-status" id="review-status" role="status"></p>
+      <section class="setting-group review-footer" aria-label="播放缓冲样例">
+        <h3>流式播放缓冲</h3>
+        <div class="setting-row"><span>首播 PCM 缓冲</span><span>240 ms</span></div>
+      </section>
+      <details class="review-toolbar"><summary>原型评审场景 · 示例数据</summary><div id="review-scenarios"></div></details>
+    </div>
+  </section>
+</main>
+<script src="../tts-parameters-review.js"></script>
+<script>
+const {profiles,defaults,escape,formMarkup,bindForm,scenarioControls} = ttsReview;
+const $ = selector=>document.querySelector(selector);
+const url=new URLSearchParams(location.search);
+let provider=Object.hasOwn(profiles,url.get('provider'))?url.get('provider'):'qwen_realtime';
+let state=url.get('state') || 'ready';
+const sessionValues={qwen_realtime:{rate:1.15}};
+document.documentElement.dataset.theme=url.get('theme')==='dark'?'dark':'light';
+$('#review-theme').onclick=()=>document.documentElement.dataset.theme=
+  document.documentElement.dataset.theme==='dark'?'light':'dark';
+function render(draft) {
+  const profile=profiles[provider], inherited=defaults(profile), locked=state==='locked';
+  const issue={
+    loading:'<div class="review-alert" role="status"><strong>正在读取服务参数</strong><progress aria-label="正在读取服务参数"></progress></div>',
+    error:'<div class="review-alert" role="alert"><strong>无法读取当前部署的语音参数</strong><p>重试后可查看有效音色、范围与默认值。</p><button type="button" class="quiet-btn" data-retry>重试</button></div>',
+    unavailable:'<div class="review-alert"><strong>当前部署暂无可用的语音合成参数</strong><p>联系部署管理员确认已启用的 TTS Stage。</p></div>'
+  }[state];
+  if (issue) {
+    $('#review-body').innerHTML=issue;
+    $('[data-retry]')?.addEventListener('click',()=>{state='ready';render();$('#review-reset').focus();});
+  } else {
+    const saved=locked?{}:draft ?? sessionValues[provider] ?? {};
+    $('#review-body').innerHTML=`<div class="review-tts-title"><div><h3>${escape(profile.label)}</h3><code>${escape(profile.model)}</code></div>
+      <span class="review-meta review-output-label">由推理服务指定</span></div>
+      ${locked?'<p id="review-state-note" class="review-alert" role="status">当前会话的语音参数已锁定，使用下面显示的默认值。</p>':''}
+      <form id="review-form"><div class="review-params">${formMarkup(profile,inherited,()=>'服务默认',saved,locked)}</div>
+      ${locked?'':`<div class="review-current"><button type="button" class="quiet-btn" id="review-reset">恢复服务默认</button>
+        <button type="submit" class="primary-btn">应用到当前会话</button><small class="review-meta">从下一条回复生效</small></div>`}</form>`;
+    const form=$('#review-form'), read=bindForm(form,profile,inherited);
+    $('#review-reset')?.addEventListener('click',()=>{render({});$('#review-reset').focus();$('#review-status').textContent='已恢复默认值，应用后生效。';});
+    form.onsubmit=e=>{
+      e.preventDefault();
+      if(locked)return;
+      const change=read();
+      if(!change)return;
+      sessionValues[provider]=change;
+      $('#review-status').textContent='参数已应用，从下一条回复生效。';
+    };
+  }
+  $('#review-scenarios').innerHTML=scenarioControls(provider,state);
+  $('#review-provider').onchange=e=>{provider=e.target.value;$('#review-status').textContent='';render();};
+  $('#review-state').onchange=e=>{state=e.target.value;$('#review-status').textContent='';render();};
+}
+render();
+</script>
+</body>
+</html>

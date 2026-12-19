@@ -26,9 +26,13 @@ from omniduplex_native.projection import CascadeDataPlane
 from omniduplex_native.request_trace import request_input_item_id
 from omniduplex_native.stage_timing import (has_pcm, llm_token_counts, llm_reasoning_observed, llm_api_usage,
     talker_output_visible, talker_terminal_success)
-from omniduplex_native.tts_stream import plan as plan_tts
+from omniduplex_native.tts_stream import plan as plan_tts, plan_api as plan_api_tts
 from omniduplex_native.tool_parser import parser_name_for_model
 from omniduplex_native.api_profile import enabled as api_stage_enabled, api_prompt, shared, use_api
+from omniduplex_native.api_tts_profile import parameter_rules, resolve_parameters, voice_profile
+from omniduplex_native.api_tts_routes import (
+    TTS_CATALOG, TTS_FIELD, TTS_INFO, TTS_HASH, TTS_PARAMETERS, deployment_catalog, tts_route_for_update,
+)
 from omniduplex_native.api_routes import ROUTE_FIELD, ROUTE_INFO, route_for_update, signing_key
 from omniduplex_native.api_asr_routes import ASR_FIELD, ASR_INFO, ASR_HASH, ASR_ACK_FIELD, enabled as api_asr_enabled, asr_route_for_update
 
@@ -36,6 +40,7 @@ logger = logging.getLogger(__name__)
 
 TTS_KEYS = ("tts_speaker", "tts_language", "tts_instruct")
 PRIVATE = frozenset({ROUTE_INFO, "_api_route_proof_hash", "_shared_local", "cascade_batch", "cascade_results", "cascade_exchanges", "cascade_api_calls", ASR_INFO, ASR_HASH, ASR_ACK_FIELD})
+PRIVATE |= {TTS_INFO, TTS_HASH, TTS_PARAMETERS, TTS_CATALOG}
 
 
 def register():
@@ -59,6 +64,11 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         self.llm_tokenizer = None
         self.llm_context_limit = None
         self.codec = 4
+        self.api_tts = False
+        self.tts_default_voice = "Vivian"
+        local_tts = parameter_rules("native_qwen3_tts", None)
+        self.tts_default_language = local_tts["language"]["default"]
+        self.tts_default_instruct = local_tts["instructions"]["default"]
         self.incremental_tts = False
         self.streaming_asr = enabled()
         self.api_asr = api_asr_enabled()
@@ -71,8 +81,9 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         roles = {s.model_stage: s.stage_id for s in pipeline_config.stages}
         self.llm = roles["llm"]
         self.judge = roles["response_judge"]
-        self.codec = roles["code2wav"]
-        self.data_plane.configure(self.llm, self.codec)
+        self.api_tts = "api_tts" in roles
+        self.codec = roles["api_tts" if self.api_tts else "code2wav"]
+        self.data_plane.configure(self.llm, self.codec, api_tts=self.api_tts)
 
     def configure_resolved_stages(self, stages, *, local_full_pipeline):
         super().configure_resolved_stages(stages, local_full_pipeline=local_full_pipeline)
@@ -86,6 +97,14 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
                 raise DuplexRuntimeConfigError('API ASR and streaming ASR require chat_yes_no Judge')
         stage = next(s for s in stages if s.stage_id == self.llm)
         mc = stage.model_config
+        if not self.api_tts:
+            talker = next((s for s in stages if s.stage_id == self.llm + 1), None)
+            if talker is not None:
+                model = talker.model_config.model
+                self.tts_default_voice = voice_profile("native_qwen3_tts", model).get("default_voice", "Vivian")
+                rules = parameter_rules("native_qwen3_tts", model, self.tts_default_voice)
+                self.tts_default_language = rules["language"]["default"]
+                self.tts_default_instruct = rules["instructions"]["default"]
         if api_stage_enabled(self.llm):
             self.data_plane.parser_name = "openai_api"
         else:
@@ -101,14 +120,18 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         self.incremental_tts = bool(enabled and os.environ.get("OMNI_INCREMENTAL_TTS", "1") == "1")
 
     def plan_partial_stage_output(self, orchestrator, stage_id, replica_id, output, req_state):
-        if not self.incremental_tts:
+        if stage_id != self.llm or not (self.incremental_tts or self.api_tts):
             return None
         state = self.data_plane.requests.get(req_state.request_id)
         # Supported Qwen parsers share the tool_call envelope. Never stream
         # an unknown parser format into speech before its syntax is validated.
         if state is None or "audio" not in state.modalities:
             return None
-        if state.tools and self.data_plane.parser_name not in {"qwen3_json", "qwen3_xml", "openai_api"}:
+        terminal_only = bool(state.tools and self.data_plane.parser_name not in {"qwen3_json", "qwen3_xml", "openai_api"})
+        if self.api_tts:
+            return plan_api_tts(stage_id, output, req_state, llm=self.llm, terminal_only=terminal_only,
+                                configuration=state.tts_configuration)
+        if terminal_only:
             return None
         return plan_tts(orchestrator, stage_id, output, req_state, llm=self.llm)
 
@@ -162,7 +185,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
     def observe_raw_stage_terminal(self, stage_id, eco, req_state):
         # The native raw terminal can be swallowed by the output processor for
         # a non-final stage. Capture its actual arrival, without forwarding it.
-        if stage_id != self.llm + 1:
+        if self.api_tts or stage_id != self.llm + 1:
             return
         try:
             if not talker_terminal_success(eco):
@@ -226,11 +249,38 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         return tuple(configured)
 
     async def prepare_runtime_config(self, config, *, model_config):
-        return self.runtime_config_for_update(config, {})
+        initial = {}
+        if self.api_tts and TTS_FIELD not in (config.extra_body or {}):
+            catalog = await deployment_catalog()
+            if catalog:
+                initial[TTS_CATALOG] = catalog
+        return self.runtime_config_for_update(config, initial)
 
     def runtime_config_for_update(self, config, current):
         updated = dict(current)
         extra = dict(config.extra_body or {})
+        if TTS_FIELD in extra or TTS_PARAMETERS in extra:
+            if not self.api_tts:
+                raise DuplexRuntimeConfigError("API TTS is unavailable")
+            try:
+                if TTS_FIELD in extra:
+                    updated.update(tts_route_for_update(extra.pop(TTS_FIELD), current, signing_key()))
+                    updated.pop(TTS_CATALOG, None)
+                if TTS_PARAMETERS in extra:
+                    values = extra.pop(TTS_PARAMETERS)
+                    if (not isinstance(values, dict) or len(values) > 20
+                            or any(len(k) > 32 or type(v) not in (str, bool, int, float)
+                                   or isinstance(v, str) and len(v) > 1000 for k, v in values.items())):
+                        raise ValueError("Invalid TTS parameters")
+                    if catalog := updated.get(TTS_CATALOG):
+                        options = dict(values)
+                        voice = options.pop("voice", catalog["voice"])
+                        if voice not in catalog["voices"]:
+                            raise ValueError("Unsupported TTS voice")
+                        resolve_parameters(catalog["provider"], catalog["model"], voice, options)
+                    updated[TTS_PARAMETERS] = dict(values)
+            except ValueError as exc:
+                raise DuplexRuntimeConfigError(str(exc)) from None
         if ROUTE_FIELD in extra:
             if not (api_stage_enabled(self.llm) or shared(self.llm)) or current.get("_shared_local"):
                 raise DuplexRuntimeConfigError('API route selection is unavailable')
@@ -262,7 +312,8 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         if extra.get("tts_task_type", "CustomVoice") != "CustomVoice":
             raise DuplexRuntimeConfigError("Cascade currently supports CustomVoice TTS only")
         updated["instructions"] = config.instructions if config.instructions is not None else DEFAULT_PROMPT
-        for key, default in zip(TTS_KEYS, (config.voice or "Vivian", "Chinese", "")):
+        for key, default in zip(TTS_KEYS, (config.voice or self.tts_default_voice,
+                                          self.tts_default_language, self.tts_default_instruct)):
             updated[key] = extra.get(key, current.get(key, default))
             if not isinstance(updated[key], str) or len(updated[key]) > (1000 if key == "tts_instruct" else 128):
                 raise DuplexRuntimeConfigError("Invalid " + key)
@@ -339,6 +390,10 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             input_item_id = request_input_item_id(payload)
         self.data_plane.set_request(request_id, session_config.get("modalities", ["text", "audio"]),
                                     tools, input_source_id=input_source_id, input_item_id=input_item_id)
+        if self.api_tts:
+            self.data_plane.requests[request_id].tts_configuration = {
+                "route": runtime_config.get(TTS_INFO), "parameters": runtime_config.get(TTS_PARAMETERS, {})
+            }
         streaming_text = payload.get('_streaming_asr_text') if (self.streaming_asr or self.api_asr) else None
         if streaming_text:
             info['streaming_asr_text'] = streaming_text
@@ -407,7 +462,9 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
                                                   "duplex_direct_response": True})
         if stage_id == self.llm:
             state = self.data_plane.requests.get(getattr(output, "request_id", None))
-            if not speech_prefix(output_text(output)).strip() or (state and "audio" not in state.modalities):
+            tts = (getattr(streaming_context, "bridge_states", None) or {}).get("omniduplex_tts")
+            spoken = speech_prefix(output_text(output)).strip() or getattr(tts, "sent", "")
+            if not spoken or (state and "audio" not in state.modalities):
                 return DuplexOutputDecision(action=DuplexOutputAction.DIRECT_RESPONSE)
         return None
 

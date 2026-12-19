@@ -1,0 +1,142 @@
+import {useEffect,useRef,useState} from 'react'
+import {useQuery} from '@tanstack/react-query'
+import {Alert,Button,Dialog,Drawer,Icon,Input,Notice,Select,Spin,Table,Tag} from './ui'
+import {queries,request,type Session} from './client'
+import type {Schema} from './api-contract'
+import './tts-voice-library.css'
+
+type Voice=Schema['VoiceView']
+type InputVoice=Schema['VoiceInput']
+type Editor={type:'add'|'import'}|{type:'delete';voices:Voice[]}
+const unavailable=(v:Voice)=>v.default||Boolean(v.references)
+
+function csv(source:string, existing:Voice[]){
+  const known=new Set(existing.map(v=>v.id))
+  const lines=source.replace(/^\uFEFF/,'').split(/\r?\n/).map(v=>v.trim()).filter(Boolean)
+  if(/^(?:名称|音色名称|name)\s*,\s*(?:音色\s*ID|ID)$/i.test(lines[0]??''))lines.shift()
+  return lines.map(line=>{
+    const parts=line.match(/^(?:"((?:[^"]|"")*)"|([^",]*)),\s*(?:"((?:[^"]|"")*)"|([^",]*))$/)
+    const name=(parts?.[1]??parts?.[2]??'').replaceAll('""','"').trim()
+    const id=(parts?.[3]??parts?.[4]??'').replaceAll('""','"').trim()
+    const error=!name||!id?'需要名称和 ID':name.length>100||id.length>128?'名称或 ID 过长':known.has(id)?'重复 ID':''
+    if(!error)known.add(id)
+    return {name,id,error}
+  })
+}
+
+export function TTSVoiceLibrary({session,providerId,model,onClose}:{
+  session:Session;providerId:string;model:{id:string;model_id:string};onClose:()=>void
+}){
+  const root='/api/admin/providers/'+providerId+'/models/'+model.id+'/voices'
+  const key=['tts-voices',session.user.id,model.id]
+  const list=useQuery({queryKey:key,queryFn:()=>request<Voice[]>(root)})
+  const voices=list.data??[]
+  const [query,search]=useState('')
+  const [source,filter]=useState('')
+  const [selected,select]=useState<string[]>([])
+  const [editor,edit]=useState<Editor>()
+  const [input,setInput]=useState<InputVoice>({id:'',name:''})
+  const [raw,setRaw]=useState('')
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState('')
+  const [status,setStatus]=useState('')
+  const [preview,setPreview]=useState<{voice:Voice;url?:string;error?:boolean}>()
+  const previewCall=useRef<{controller:AbortController;url?:string}|undefined>(undefined)
+  const table=voices.filter(v=>(!source||source===(v.preset?'preset':'custom'))&&
+    (v.name+' '+v.id).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
+  const parsed=csv(raw,voices)
+  const valid=parsed.filter(row=>!row.error).map(({id,name})=>({id,name}))
+  const chosen=voices.filter(voice=>selected.includes(voice.id)&&!unavailable(voice))
+  const stop=()=>{
+    previewCall.current?.controller.abort()
+    if(previewCall.current?.url)URL.revokeObjectURL(previewCall.current.url)
+    previewCall.current=undefined
+  }
+  useEffect(()=>()=>{stop()},[])
+  function open(next:Editor){
+    setError('');setInput({id:'',name:''});setRaw('');edit(next)
+  }
+  async function save(){
+    if(!editor||busy)return
+    const deleting=editor.type==='delete'
+    const items=editor.type==='add'?[{id:input.id.trim(),name:input.name.trim()}]:valid
+    setBusy(true);setError('')
+    try{
+      const results=await request<Voice[]>(root+(deleting?'/delete':''),session.csrf,
+        deleting?{ids:editor.voices.map(v=>v.id)}:{voices:items},'POST')
+      if(deleting&&preview&&editor.voices.some(v=>v.id===preview.voice.id)){
+        stop();setPreview(undefined)
+      }
+      queries.setQueryData(key,results)
+      select([])
+      setStatus(deleting?'已删除 '+editor.voices.length+' 个音色':'已添加 '+items.length+' 个音色')
+      edit(undefined)
+      await Promise.all([['providers'],['available-api-tts-models']].map(queryKey=>queries.invalidateQueries({queryKey})))
+    }catch(e){setError(e instanceof Error?e.message:'无法保存音色');void list.refetch()}
+    finally{setBusy(false)}
+  }
+  async function listen(voice:Voice){
+    stop()
+    const controller=new AbortController()
+    const current:{controller:AbortController;url?:string}={controller}
+    previewCall.current=current
+    setPreview({voice})
+    try{
+      const response=await fetch(root+'/preview',{method:'POST',credentials:'same-origin',
+        headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrf},
+        body:JSON.stringify({voice:voice.id}),signal:controller.signal})
+      if(!response.ok)throw Error('试听失败')
+      const blob=await response.blob()
+      if(previewCall.current!==current)return
+      current.url=URL.createObjectURL(blob)
+      setPreview({voice,url:current.url})
+    }catch{if(previewCall.current===current)setPreview({voice,error:true})}
+  }
+  return <Drawer open variant="trace" title={<div>{model.model_id}<small className="ttsVoiceSubtitle">音色管理</small></div>} onClose={onClose}>
+    <div className="ttsVoiceContent">
+      <div className="title"><h3>音色目录</h3><div className="tools">
+        <Button onClick={()=>open({type:'import'})}>批量导入</Button>
+        <Button type="primary" icon={<Icon name="Plus"/>} onClick={()=>open({type:'add'})}>添加音色</Button>
+      </div></div>
+      <div className="ttsVoiceFilters"><Input allowClear aria-label="搜索音色名称或 ID" placeholder="搜索音色名称或 ID" value={query} onChange={e=>search(e.target.value)}/>
+        <Select aria-label="音色来源" value={source} onChange={filter} options={[{value:'',label:'全部来源'},{value:'preset',label:'预置'},{value:'custom',label:'自定义'}]}/></div>
+      {preview&&<div className="ttsVoicePreview" role="status"><div>
+        <b>试听 · {preview.voice.name}</b>
+        {preview.error?<Button onClick={()=>void listen(preview.voice)}>重试试听</Button>:
+          preview.url?<audio key={preview.url} src={preview.url} autoPlay controls aria-label={'试听 '+preview.voice.name}/>:<Spin size="small"/>}</div>
+        <Button type="text" aria-label="停止试听" icon={<Icon name="X"/>} onClick={()=>{stop();setPreview(undefined)}}/>
+      </div>}
+      <div className="title"><small aria-live="polite">{status||'共 '+table.length+' 个音色'}</small>
+        <Button danger disabled={!chosen.length} onClick={()=>open({type:'delete',voices:chosen})}>批量删除{chosen.length?'（'+chosen.length+'）':''}</Button></div>
+      {list.isError?<Alert type="error" message="无法读取音色目录" action={<Button onClick={()=>void list.refetch()}>重试</Button>}/>:
+        <Table<Voice> flat rowKey="id" loading={list.isLoading} dataSource={table}
+          rowSelection={{selectedRowKeys:selected,onChange:keys=>select(keys.map(String)),preserveSelectedRowKeys:true,
+            getCheckboxProps:voice=>({disabled:unavailable(voice),'aria-label':'选择 '+voice.name})}}
+          columns={[
+            {title:'音色',render:(_,v)=><><strong>{v.name}</strong><code className="ttsVoiceId">{v.id}</code>{v.default?<small>模型默认音色</small>:v.references?<small>{v.references} 个应用引用</small>:null}</>},
+            {title:'来源',render:(_,v)=><Tag color={v.preset?undefined:'processing'}>{v.preset?'预置':'自定义'}</Tag>},
+            {title:'操作',render:(_,v)=><div className="tools"><Button type="text" icon={<Icon name="Play"/>} onClick={()=>void listen(v)}>试听</Button>
+              <Button type="text" danger disabled={unavailable(v)} onClick={()=>open({type:'delete',voices:[v]})}>删除</Button></div>},
+          ]}/>}
+    </div>
+    <Dialog open={!!editor} danger={editor?.type==='delete'} title={editor?.type==='delete'?'删除音色':editor?.type==='import'?'批量导入音色':'添加音色'}
+      okText={editor?.type==='delete'?'确认删除':editor?.type==='import'?'导入 '+valid.length+' 个音色':'添加音色'}
+      okButtonProps={{disabled:editor?.type==='import'? !valid.length||valid.length>500:editor?.type==='add'&&(!input.id.trim()||!input.name.trim())}}
+      confirmLoading={busy} onCancel={()=>{if(!busy)edit(undefined)}} onOk={()=>void save()}>
+      <div className="appForm">
+        {editor?.type==='add'&&<><label>音色名称<Input maxLength={100} value={input.name} onChange={e=>setInput({...input,name:e.target.value})}/></label>
+          <label>音色 ID<Input maxLength={128} value={input.id} onChange={e=>setInput({...input,id:e.target.value})}/></label></>}
+        {editor?.type==='import'&&<><label>选择 CSV 文件<Input type="file" accept=".csv,text/csv" onChange={async e=>{
+          const file=e.target.files?.[0];if(!file)return
+          if(file.size>1024*1024){setError('CSV 文件过大');return}
+          try{setRaw(await file.text());setError('')}catch{setError('文件读取失败')}
+        }}/></label><label>或粘贴名称与 ID<Input.TextArea maxLength={100000} rows={4} value={raw} placeholder={'名称,ID\n客服一号,voice_01'} onChange={e=>setRaw(e.target.value)}/></label>
+        {parsed.length>0&&<><small>{valid.length} 个可导入，{parsed.length-valid.length} 个将跳过</small>
+          <div className="ttsVoiceImport">{parsed.map((row,i)=><div className="title" key={i}><div>{row.name||'第 '+(i+1)+' 条'} <code>{row.id}</code></div><small>{row.error||'可导入'}</small></div>)}</div></>}</>}
+        {editor?.type==='delete'&&<><Notice>删除后，这些音色将从该模型的应用可选列表中移除。</Notice>
+          <div className="ttsVoiceImport">{editor.voices.map(v=><div key={v.id}>{v.name} <code>{v.id}</code></div>)}</div></>}
+        {error&&<Alert type="error" message={error}/>}
+      </div>
+    </Dialog>
+  </Drawer>
+}

@@ -246,7 +246,8 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[],app?:RealtimeApp,csrf
       <div className="title"><h2>会话参数</h2>{app&&<Button type="link" icon={<Icon name="SlidersHorizontal" size={16}/>} disabled={busy||defaults?.allow_override!==true} onClick={()=>setAdjust(true)}>调整</Button>}</div>
       <dl><dt>Temperature</dt><dd>{(defaults?.allow_override===true?overrides.temperature:undefined)??defaults?.temperature??'服务默认'}</dd>
         <dt>最大输出</dt><dd>{(defaults?.allow_override===true?overrides.max_tokens:undefined)??defaults?.max_tokens??'服务默认'}</dd>
-        <dt>音色</dt><dd>{(defaults?.allow_override===true?overrides.tts_speaker:undefined)??defaults?.tts_speaker??'服务默认'}</dd>
+        <dt>音色</dt><dd>{app?.tts_model_id?(overrides.tts_parameters?.voice??app.tts_parameters?.voice??'模型默认'):
+          ((defaults?.allow_override===true?overrides.tts_speaker:undefined)??defaults?.tts_speaker??'服务默认')}</dd>
         <dt>打断策略</dt><dd>{overlap==='listen_only'?'播放期间聆听':overlap==='barge_in_on_speech'?'允许打断':'服务默认'}</dd></dl>
       {defaults?.allow_override===false?<small>应用禁止客户端覆盖。</small>:busy?<small>本次会话已连接；结束后可调整下一次调试配置。</small>:
         Object.keys(overrides).length>0?<small>临时覆盖将在下次调试连接时请求；不写入应用。</small>:null}

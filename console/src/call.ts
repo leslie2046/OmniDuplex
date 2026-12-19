@@ -7,7 +7,7 @@ import type { LiveTrace, RealtimeResponseLink } from './playground-turns'
 import {realtimeId, responseInputReference, type RealtimeInputReference} from './realtime-input-reference'
 
 export type Line = {id:string, speaker:string, text:string, channel:string, inputId?:string, responseId?:string, at?:string}
-export type PlaygroundOverrides={temperature?:number;max_tokens?:number;tts_speaker?:string;overlap_policy?:'barge_in_on_speech'|'listen_only'}
+export type PlaygroundOverrides={temperature?:number;max_tokens?:number;tts_speaker?:string;tts_parameters?:Record<string,string|number|boolean>;overlap_policy?:'barge_in_on_speech'|'listen_only'}
 export type ToolRecord = {call_id:string;name:string;request_id:string;status:string;elapsed_ms:number}
 type Events = {
   performance?:(record:LiveTrace)=>void
@@ -107,7 +107,8 @@ export class Call {
         ...(override.temperature!=null?{temperature:override.temperature}:{}),
         ...(override.max_tokens!=null?{[model==='aura'?'max_response_output_tokens':'max_tokens']:override.max_tokens}:{})
       }
-      const extras={...extra_body,...(!this.textOnly&&override.tts_speaker?{tts_speaker:override.tts_speaker}:{})}
+      const extras={...extra_body,...(!this.textOnly&&override.tts_speaker?{tts_speaker:override.tts_speaker}:{}),
+        ...(override.tts_parameters&&Object.keys(override.tts_parameters).length?{tts_parameters:override.tts_parameters}:{})}
       const prompt=instructions.trim()?{instructions}:{}
       const session=this.textOnly?
         {model,modalities:['text'],turn_detection:null,extra_body:extras,...sampling,...prompt}:

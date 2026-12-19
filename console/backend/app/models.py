@@ -73,6 +73,8 @@ class Application(Base):
     version: Mapped[int] = mapped_column(default=1)
     provider_model_id: Mapped[str | None] = mapped_column(String(36), index=True)
     asr_model_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    tts_model_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    tts_parameters: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}")
     session_defaults: Mapped[dict] = mapped_column(JSONB, default=dict, server_default='{}')
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
@@ -230,7 +232,7 @@ class ProviderModel(Base):
     __table_args__ = (
         UniqueConstraint("provider_id", "alias"),
         UniqueConstraint("provider_id", "kind", "model_id"),
-        CheckConstraint("kind IN ('llm','asr')"),
+        CheckConstraint("kind IN ('llm','asr','tts')", name="provider_models_kind_check"),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     provider_id: Mapped[str] = mapped_column(
@@ -242,6 +244,15 @@ class ProviderModel(Base):
     enable_thinking: Mapped[bool | None] = mapped_column()
     enabled: Mapped[bool] = mapped_column(default=True)
     version: Mapped[int] = mapped_column(default=1)
+
+
+class ProviderVoice(Base):
+    __tablename__ = "provider_voices"
+    model_id: Mapped[str] = mapped_column(ForeignKey("provider_models.id", ondelete="CASCADE"), primary_key=True)
+    voice_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    name: Mapped[str] = mapped_column(String(100))
+    hidden: Mapped[bool] = mapped_column(default=False)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
 class McpServer(Base):

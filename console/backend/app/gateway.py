@@ -16,10 +16,12 @@ from .access import digest, lock_access, now
 from .api_binding import MANAGED_REF, Binding, is_local, resolve
 from .api_route_proof import attach, ASR_ROUTE_FIELD, ASR_ACK_FIELD
 from .asr_binding import resolve_asr
+from .api_route_proof import TTS_ROUTE_FIELD, TTS_ACK_FIELD
+from .tts_catalog import TTSChoice, adapter_for, choice, resolve_tts, validate_choice
 from .config import Settings
 from .mcp_relay import McpRelay
 from .lifecycle import reserve, renew, RENEW_SECONDS
-from .models import ApiKey, Application, LoginSession, RealtimeSession, User
+from .models import ApiKey, Application, LoginSession, ModelProvider, ProviderModel, RealtimeSession, User
 from .protocol import LLM_ACK_FIELD, NATIVE_MODELS, native_event, parse_event, to_public
 from .performance import ASR_OBSERVATION_EVENT, PLAYBACK_EVENT, TraceWriter
 from .realtime import consume_ticket
@@ -65,6 +67,9 @@ class Grant:
     defaults: dict = field(default_factory=dict, repr=False)
     binding: Binding | None = field(default=None, repr=False)
     asr_binding: Binding | None = field(default=None, repr=False)
+    tts_binding: Binding | None = field(default=None, repr=False)
+    tts_parameters: dict = field(default_factory=dict, repr=False)
+    tts_profile: tuple[TTSChoice, str] | None = field(default=None, repr=False)
 
 
 def active_apps(cfg):
@@ -111,6 +116,14 @@ def authorize(engine, cfg, socket):
         if app.asr_model_id and asr is None:
             db.rollback()
             return None
+        tts = resolve_tts(db, cfg, app, binding)
+        if app.tts_model_id and tts is None:
+            db.rollback()
+            return None
+        tts_profile = None
+        if tts:
+            m, p = db.get(ProviderModel, tts.id), db.get(ModelProvider, tts.provider_id)
+            tts_profile = (choice(db, m, p), adapter_for(p.preset_id, m.model_id))
         if paused(db,cfg,app.model):
             raise ServiceUnderMaintenance()
         upstream,error=choose(db,cfg,app.model,binding)
@@ -134,7 +147,8 @@ def authorize(engine, cfg, socket):
         if defaults.get("output_audio") is False and defaults.get("output_text") is False:
             # Legacy app disabling one modality takes precedence over an inherited off switch.
             defaults["output_audio" if "output_text" in app.session_defaults else "output_text"] = True
-        grant = Grant("ses_" + uuid4().hex, app.owner_id, app.id, app.version, app.model, upstream, key_id, sid, defaults, binding, asr)
+        grant = Grant("ses_" + uuid4().hex, app.owner_id, app.id, app.version, app.model, upstream, key_id, sid,
+                      defaults, binding, asr, tts, app.tts_parameters, tts_profile)
         db.add(RealtimeSession(id=grant.id, user_id=app.owner_id, app_id=app.id,
                                app_version=app.version, source="sdk" if key_id else "browser",
                                key_id=key_id, model=app.model, llm_model=binding.model_id if binding and not is_local(binding) else None,
@@ -162,7 +176,8 @@ def still_authorized(engine, cfg, grant):
             app = db.get(Application, grant.app_id)
             return (app is not None and grant.binding is not None and resolve(db, cfg, app) == grant.binding
                     and (not app.asr_model_id or grant.asr_binding is not None)
-                    and resolve_asr(db, cfg, app, grant.binding) == grant.asr_binding)
+                    and resolve_asr(db, cfg, app, grant.binding) == grant.asr_binding
+                    and resolve_tts(db, cfg, app, grant.binding) == grant.tts_binding)
         return True
 
 
@@ -176,14 +191,23 @@ async def relay(socket, upstream, engine, cfg, grant):
     trace = TraceWriter(engine, grant.id, browser=grant.key_id is None,
                         provider_usage=grant.binding is not None and not is_local(grant.binding), provider_asr=grant.asr_binding is not None)
     policy = SessionPolicy(grant.model, grant.defaults)
-    internal_route = None
-    if grant.asr_binding or (grant.binding and grant.binding.worker_route):
-        def internal_route(event):
-            key = cfg.cascade_api_route_secret.get_secret_value()
-            if grant.binding and grant.binding.worker_route:
-                attach(event, grant.binding, key)
-            if grant.asr_binding:
-                attach(event, grant.asr_binding, key, field=ASR_ROUTE_FIELD)
+    def internal_route(event):
+        key = cfg.cascade_api_route_secret.get_secret_value()
+        if grant.binding and grant.binding.worker_route:
+            attach(event, grant.binding, key)
+        if grant.asr_binding:
+            attach(event, grant.asr_binding, key, field=ASR_ROUTE_FIELD)
+        extra = event["session"].get("extra_body", {})
+        overrides = extra.pop("tts_parameters", None)
+        if grant.tts_binding:
+            attach(event, grant.tts_binding, key, field=TTS_ROUTE_FIELD)
+            values = dict(grant.tts_parameters)
+            if overrides and policy.defaults.allow_override:
+                values.update(overrides)
+                validate_choice(*grant.tts_profile, values)
+            event["session"]["extra_body"]["tts_parameters"] = values
+        elif overrides is not None:
+            raise ValueError("api_tts_binding_required")
     mcp = McpRelay(engine, cfg, grant, upstream, socket, trace.enqueue) if cfg.mcp_executor_enabled else None
     # A managed API Head defaults to local until the signed update is applied.
     managed = getattr(grant.binding, "connection_ref", "").startswith(MANAGED_REF)
@@ -196,7 +220,7 @@ async def relay(socket, upstream, engine, cfg, grant):
             return "llm_route_unconfirmed", 1011
     route_ready = asyncio.Event()
     route_update_sent = False
-    if grant.asr_binding is None and not shared:
+    if grant.asr_binding is None and grant.tts_binding is None and not shared:
         route_ready.set()
 
     async def upload():
@@ -215,7 +239,7 @@ async def relay(socket, upstream, engine, cfg, grant):
                         return 'invalid_frame', 1008
                     trace.report_playback(event)
                     continue  # Console-local telemetry never reaches the inference service.
-                if (grant.asr_binding or shared) and event["type"] != "session.update":
+                if (grant.asr_binding or grant.tts_binding or shared) and event["type"] != "session.update":
                     if not route_update_sent:
                         return "invalid_frame", 1008
                     # Old or incorrectly configured Heads must never silently
@@ -223,7 +247,8 @@ async def relay(socket, upstream, engine, cfg, grant):
                     try:
                         await asyncio.wait_for(route_ready.wait(), AUTH_TIMEOUT)
                     except TimeoutError:
-                        return ("llm_route_unconfirmed" if shared else "asr_route_unconfirmed"), 1011
+                        return ("llm_route_unconfirmed" if shared else
+                                "tts_route_unconfirmed" if grant.tts_binding else "asr_route_unconfirmed"), 1011
                 if guard and not mcp and not guard.upload(event):
                     continue
                 payload = native_event(event, grant.model, policy, trace.upload, internal_route=internal_route)
@@ -257,8 +282,11 @@ async def relay(socket, upstream, engine, cfg, grant):
                 if grant.asr_binding and route_ready.is_set():
                     trace.observe(event)
                 continue
-            if route_update_sent and event["type"] == "session.updated" and (shared or grant.asr_binding):
+            if route_update_sent and event["type"] == "session.updated" and (shared or grant.asr_binding or grant.tts_binding):
                 session = event.get("session")
+                if grant.tts_binding and (not isinstance(session, dict)
+                                          or session.get(TTS_ACK_FIELD) != grant.tts_binding.worker_route):
+                    return "tts_route_unconfirmed", 1011
                 if grant.asr_binding and (not isinstance(session, dict)
                                           or session.get(ASR_ACK_FIELD) != grant.asr_binding.worker_route):
                     return "asr_route_unconfirmed", 1011

@@ -25,6 +25,7 @@ class Request:
     started_ns: int = field(default_factory=time.time_ns)
     input_source_id: int | None = None
     input_item_id: str | None = None
+    tts_configuration: dict = field(default_factory=dict)
 
 
 class CascadeDataPlane(DuplexDataPlane):
@@ -36,10 +37,11 @@ class CascadeDataPlane(DuplexDataPlane):
         self.parser_name = None
         self.configure(2, 4)
 
-    def configure(self, llm, codec):
+    def configure(self, llm, codec, *, api_tts=False):
         self.llm, self.codec = llm, codec
-        self.stage_roles = {"asr": 0, "response_judge": 1, "llm": llm,
-                            "talker": llm + 1, "code2wav": codec}
+        self.api_tts = api_tts
+        audio = {"api_tts": codec} if api_tts else {"talker": llm + 1, "code2wav": codec}
+        self.stage_roles = {"asr": 0, "response_judge": 1, "llm": llm, **audio}
 
     def set_request(self, request_id, modalities, tools, *, input_source_id=None, input_item_id=None):
         self.closed.discard(request_id)
@@ -89,8 +91,8 @@ class CascadeDataPlane(DuplexDataPlane):
 
         def event(**fields):
             wire_input = {"omniduplex_input_item_id": state.input_item_id} if state.input_item_id else {}
-            return {"data_plane_request_id": rid, "model_turn_id": turn, **wire_input,
-                    "stage_metrics": state.timing.codec_snapshot(rid, self.llm + 1, self.codec), **fields}
+            timing = state.timing.snapshot() if self.api_tts else state.timing.codec_snapshot(rid, self.llm + 1, self.codec)
+            return {"data_plane_request_id": rid, "model_turn_id": turn, **wire_input, "stage_metrics": timing, **fields}
 
         decision = get_duplex_output_decision(output)
         meta = getattr(decision, "metadata", {}) or {}
@@ -115,7 +117,7 @@ class CascadeDataPlane(DuplexDataPlane):
                     api_calls if api_calls is not None else extract_native_calls(
                         clean_reply(raw), rid, state.tools, self.tokenizer, self.parser_name))
                 state.calls_emitted = True
-                direct = "audio" not in state.modalities or not spoken.strip()
+                direct = "audio" not in state.modalities or not state.text.strip()
                 if calls:
                     for i, call in enumerate(calls):
                         yield event(stage_role="thinker", is_listen=False, end_of_turn=False,
@@ -132,7 +134,7 @@ class CascadeDataPlane(DuplexDataPlane):
         arrays = [np.asarray(chunk.detach().cpu().float().numpy() if hasattr(chunk, "detach") else chunk,
                              dtype=np.float32).reshape(-1) for chunk in chunks]
         samples = np.concatenate(arrays) if arrays else np.empty(0, dtype=np.float32)
-        # Code2Wav is explicitly configured for DELTA: every output is new audio.
+        # Both the Code2Wav and API TTS streams carry new audio in each output.
         if samples.size and "audio" in state.modalities:
             sr = mm.get("sr", mm.get("sample_rate", mm.get("sample_rate_hz", 24000)))
             if isinstance(sr, (list, tuple)):

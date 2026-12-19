@@ -63,6 +63,11 @@ export function nativeTtsUpdate({speaker,language,instruct},eventId){
 }
 export function nativeTtsConfirmed(session,request){
  const expected=request?.session?.extra_body;
+ if(expected?.tts_parameters){
+  const accepted=session?.tts_config?.values;
+  return Boolean(accepted&&Object.keys(accepted).length===Object.keys(expected.tts_parameters).length&&
+    Object.entries(expected.tts_parameters).every(([key,value])=>accepted[key]===value));
+ }
  const accepted=session?.tts_parameters;
  return Boolean(expected&&accepted&&Object.entries(expected).every(([key,value])=>accepted[key]===value));
 }

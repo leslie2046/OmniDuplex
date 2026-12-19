@@ -24,3 +24,6 @@
 !console/backend/app/providers/*.yaml
 !console/backend/app/providers/*/*.yaml
 !console/backend/app/providers/LICENSE-DIFY
+!plugins/omniduplex_native/api_tts.py
+!plugins/omniduplex_native/api_tts_profile.py
+!plugins/omniduplex_native/tts_providers.yaml

@@ -1,8 +1,10 @@
 """One native Qwen3-TTS text input per duplex response."""
 from dataclasses import dataclass
+import json
 import os
 
 from omniduplex_native.text import output_text, speech_prefix
+from omniduplex_native.api_tts_profile import REQUEST_KEY, SpeechUpdate
 
 
 @dataclass
@@ -44,6 +46,50 @@ def condition(info, output):
     if ids:
         info["non_streaming_mode"] = [False]
         info["input_stream"] = {"token_ids": ids, "final": False}
+
+
+def api_prompt(source_outputs, prompt=None, requires_multimodal_data=False):
+    result = []
+    for output in source_outputs:
+        text = speech_prefix(output_text(output)).strip()
+        if not text:
+            continue
+        payload = {"text": text, "final": getattr(output, "tts_final", True),
+                   "session": getattr(output, "tts_session", output.request_id),
+                   **getattr(output, "tts_configuration", {})}
+        result.append({"prompt_token_ids": [0],
+                       "additional_information": {REQUEST_KEY: json.dumps(payload, ensure_ascii=False)}})
+    return result
+
+
+def plan_api(stage_id, output, req, *, llm, terminal_only=False, configuration=None):
+    if stage_id != llm or not req.session_owned or req.final_stage_id <= llm:
+        return None
+    stream = req.streaming.bridge_states.setdefault("omniduplex_tts", TextStream())
+    if stream.closed:
+        return SpeechUpdate(req.request_id, "") if stream.sent else None
+    final = bool(getattr(output, "finished", False) or getattr(output, "is_segment_finished", False))
+    if terminal_only and not final:
+        return None
+    text = speech_prefix(output_text(output))
+    started = bool(stream.sent)
+    if final and not text.strip() and started:
+        text = stream.sent
+    delta = stream.advance(text, final)
+    if delta is None:
+        return None
+    if started:
+        return SpeechUpdate(req.request_id, delta, final)
+    if not delta:
+        return None
+    from vllm_omni.engine.duplex.plugin import PartialStageForward
+    from vllm_omni.engine.duplex.sentence_tts import SentenceTtsOutput
+
+    view = SentenceTtsOutput(req.request_id, delta)
+    view.tts_session = req.session_id
+    view.tts_final = final
+    view.tts_configuration = configuration or {}
+    return PartialStageForward(output=view, is_final_update=True, source_stage_id=llm)
 
 
 def plan(orchestrator, stage_id, output, req, *, llm, aura=False):

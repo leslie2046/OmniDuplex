@@ -3,7 +3,7 @@ import type { ApiResponse } from '../src/api-contract'
 
 type Catalog=ApiResponse<'/api/admin/providers'>
 const admin={id:1,name:'管理员',role:'admin',status:'active',version:1}
-const names=['硅基流动','DeepSeek','Xinference','vLLM','千问','MiniMax']
+const names=['硅基流动','DeepSeek','Xinference','vLLM','千问','MiniMax','OpenAI','火山引擎','讯飞开放平台']
 
 test('仅允许配置预置供应商，通过数据库保存连接和 API Key',async({page})=>{
   let catalog:Catalog={providers:[],connections:[]}
@@ -28,7 +28,7 @@ test('仅允许配置预置供应商，通过数据库保存连接和 API Key',a
   await page.goto('/providers')
   const rail=page.locator('.providerRail')
   for(const name of names)await expect(rail.getByRole('button',{name:new RegExp(name,'i')})).toBeVisible()
-  await expect(rail.getByRole('button')).toHaveCount(6)
+  await expect(rail.getByRole('button')).toHaveCount(names.length)
   await expect(page.getByRole('button',{name:'添加供应商',exact:true})).toHaveCount(0)
   await rail.getByRole('button',{name:/vLLM/i}).click()
   await expect(page.getByRole('button',{name:'添加模型',exact:true})).toHaveCount(0)
@@ -51,7 +51,7 @@ test('仅允许配置预置供应商，通过数据库保存连接和 API Key',a
   await save.click()
   await expect(page.getByRole('button',{name:'添加模型',exact:true})).toHaveCount(0)
   await expect(page.getByRole('button',{name:'批量添加',exact:true})).toBeEnabled()
-  await expect(rail.getByRole('button')).toHaveCount(6)
+  await expect(rail.getByRole('button')).toHaveCount(names.length)
   await expect(rail.getByRole('button',{name:/vLLM/i})).toContainText('已启用')
   expect(writes).toBe(1)
   await page.getByRole('button',{name:'连接配置',exact:true}).click()
@@ -78,7 +78,7 @@ test('仅显示固定供应商，保留已存在预置配置并支持供应商�
   await page.route('**/api/me/apps/available-api-models',route=>route.fulfill({json:[]}))
   await page.goto('/providers')
   const rail=page.locator('.providerRail')
-  await expect(rail.getByRole('button')).toHaveCount(6)
+  await expect(rail.getByRole('button')).toHaveCount(names.length)
   await expect(rail.getByRole('button',{name:/Private Router/})).toHaveCount(0)
   await rail.getByRole('button',{name:/Qwen/i}).click()
   await expect(page.locator('.providerFacts')).toHaveCount(0)

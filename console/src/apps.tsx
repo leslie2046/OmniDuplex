@@ -52,7 +52,7 @@ function ReferencedApplication({id,session}:{id:string;session:Session}){
   return <><div className="title"><div><h1>{detail.data?.name||'引用应用'} · 模型配置</h1><p>供应商引用应用的只读配置</p></div><Button href="/providers" icon={<Icon name="ArrowLeft"/>}>返回模型供应商</Button></div>
     {detail.isPending?<Spin/>:detail.isError?<section className="panel"><Empty description="应用不存在、已解除引用或无权访问"/><Button onClick={()=>detail.refetch()}>重试</Button></section>:
       <section className="panel"><div className="title"><div className="identity"><i><Icon name="Blocks" size={24}/></i><div><h2>{detail.data.name}</h2><small>{detail.data.id}</small></div></div><span className={'state '+(detail.data.enabled?'active':'')}>{detail.data.enabled?'已启用':'已停用'}</span></div>
-      <h2>当前生效配置</h2><dl><dt>推理模式</dt><dd>{appModes[detail.data.model]}</dd><dt>服务标识</dt><dd>{detail.data.model}</dd><dt>LLM</dt><dd>{detail.data.llm_model||'尚未绑定'}</dd><dt>ASR</dt><dd>{detail.data.asr_model||'本地 ASR · 服务端配置'}</dd><dt>应用版本</dt><dd>v{detail.data.version}</dd></dl>
+      <h2>当前生效配置</h2><dl><dt>推理模式</dt><dd>{appModes[detail.data.model]}</dd><dt>服务标识</dt><dd>{detail.data.model}</dd><dt>LLM</dt><dd>{detail.data.llm_model||'尚未绑定'}</dd><dt>ASR</dt><dd>{detail.data.asr_model||'本地 ASR · 服务端配置'}</dd><dt>TTS</dt><dd>{detail.data.tts_model||'服务端默认 TTS'}</dd><dt>应用版本</dt><dd>v{detail.data.version}</dd></dl>
       <Notice>此应用由其他用户管理。仅显示当前引用及模型配置，不开放密钥、工具、会话或修改权限。</Notice></section>}</>
 }
 

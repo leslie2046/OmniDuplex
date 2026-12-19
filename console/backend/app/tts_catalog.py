@@ -1,0 +1,192 @@
+"""Model-scoped voice directory and TTS binding shared by Console and the API worker."""
+import hashlib
+import hmac
+import json
+import re
+import sys
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from pydantic import BaseModel
+from sqlalchemy import select
+
+from .api_binding import Binding
+from .models import ModelProvider, ProviderModel, ProviderVoice
+from .provider_credentials import CredentialError, decrypt, model_identity
+from .provider_presets import configured
+
+# The Console image installs these same modules from plugins/. Local exports and
+# tests run from console/backend, so include the checkout's plugin directory.
+plugins = Path(__file__).resolve().parents[3] / "plugins"
+if plugins.is_dir():
+    sys.path.append(str(plugins))
+from omniduplex_native.api_tts import settings_from_env
+from omniduplex_native.api_tts_profile import parameter_rules, provider_catalog, resolve_parameters, voice_profile
+
+REF = "tts:"
+ROUTE = re.compile(r"odt_[0-9a-f]{60}")
+ParameterValue = str | bool | int | float
+
+
+class VoiceView(BaseModel):
+    id: str
+    name: str
+    preset: bool
+    default: bool = False
+    references: int = 0
+
+
+class TTSParameter(BaseModel):
+    label: str
+    type: str
+    default: ParameterValue | None
+    options: list[ParameterValue] | None = None
+    min: float | None = None
+    max: float | None = None
+    exclusive_min: bool = False
+    unit: str | None = None
+    max_length: int | None = None
+    description: str | None = None
+    example: str | None = None
+    voices: list[str] | None = None
+
+
+class TTSChoice(BaseModel):
+    id: str
+    model_id: str
+    alias: str
+    provider_name: str
+    default_voice: str | None
+    voices: list[VoiceView]
+    parameters: dict[str, TTSParameter]
+
+
+def adapter_for(preset, model):
+    if preset == "qwen":
+        return next((name for name in ("qwen_audio", "qwen_realtime", "cosyvoice")
+                     if model in provider_catalog()[name]["models"]), None)
+    return {"vllm": "vllm", "minimax": "minimax", "openai": "openai",
+            "volcengine": "volcengine", "xfyun": "xfyun_clone"}.get(preset)
+
+
+def voice_directory(db, model, adapter):
+    profile = voice_profile(adapter, model.model_id)
+    presets = profile.get("voices", [])
+    rows = {row.voice_id: row for row in db.scalars(select(ProviderVoice)
+            .where(ProviderVoice.model_id == model.id).order_by(ProviderVoice.created_at, ProviderVoice.voice_id))}
+    voices = [VoiceView(id=vid, name=rows[vid].name if vid in rows else vid, preset=True)
+              for vid in presets if vid not in rows or not rows[vid].hidden]
+    voices.extend(VoiceView(id=row.voice_id, name=row.name, preset=False)
+                  for row in rows.values() if not row.hidden and row.voice_id not in presets)
+    default = profile.get("default_voice") or (voices[0].id if voices else None)
+    for voice in voices:
+        voice.default = voice.id == default
+    return voices, default
+
+
+def choice(db, m, p):
+    adapter = adapter_for(p.preset_id, m.model_id)
+    voices, default = voice_directory(db, m, adapter)
+    rules = parameter_rules(adapter, m.model_id)
+    for voice in voices:
+        rules.update(parameter_rules(adapter, m.model_id, voice.id))
+    return TTSChoice(id=m.id, model_id=m.model_id, alias=m.alias, provider_name=p.name,
+                     default_voice=default, voices=voices, parameters=rules)
+
+
+def available_tts(db, cfg, model_id=None):
+    if not cfg.api_tts_enabled:
+        return
+    query = (select(ProviderModel, ModelProvider).join(ModelProvider, ModelProvider.id == ProviderModel.provider_id)
+             .where(ModelProvider.issuer == cfg.oidc_issuer, ModelProvider.enabled,
+                    ProviderModel.kind == "tts", ProviderModel.enabled))
+    if model_id is not None:
+        query = query.where(ProviderModel.id == model_id)
+    for m, p in db.execute(query.order_by(ModelProvider.name, ProviderModel.alias)):
+        adapter = adapter_for(p.preset_id, m.model_id)
+        if adapter and configured(p, m) and voice_directory(db, m, adapter)[1]:
+            yield m, p
+
+
+def binding_for(cfg, m, p):
+    snapshot = json.dumps([p.issuer, p.id, p.version, m.id, m.version, m.kind,
+                           m.model_id, cfg.cascade_api_dynamic_upstream], separators=(",", ":")).encode()
+    identity = hmac.new(cfg.cascade_api_route_secret.get_secret_value().encode(),
+                        b"omniduplex-managed-tts-v1\0" + snapshot, hashlib.sha256).hexdigest()[:60]
+    return Binding(m.id, p.id, p.version, m.version, m.model_id, m.alias, p.name,
+                   cfg.cascade_api_dynamic_upstream, REF + m.id, "odt_" + identity)
+
+
+def resolve_tts(db, cfg, app, llm_binding):
+    if (not app.tts_model_id or app.model != "cascade-api" or llm_binding is None
+            or llm_binding.upstream != cfg.cascade_api_dynamic_upstream):
+        return None
+    selected = next(available_tts(db, cfg, app.tts_model_id), None)
+    return binding_for(cfg, *selected) if selected else None
+
+
+def validated_tts(db, cfg, model_id, parameters):
+    if len(parameters) > 20:
+        raise ValueError("Too many TTS parameters")
+    selected = next(available_tts(db, cfg, model_id), None)
+    if selected is None:
+        raise ValueError("TTS model unavailable")
+    m, p = selected
+    return validate_choice(choice(db, m, p), adapter_for(p.preset_id, m.model_id), parameters)
+
+
+def validate_choice(selected, adapter, parameters):
+    values = dict(parameters)
+    voice = values.pop("voice", selected.default_voice)
+    if voice not in {item.id for item in selected.voices}:
+        raise ValueError("Unsupported TTS voice")
+    resolve_parameters(adapter, selected.model_id, voice, values)
+    return parameters
+
+
+def upstream_env(cfg, m, p, selected):
+    adapter = adapter_for(p.preset_id, m.model_id)
+    if not adapter or not configured(p, m) or not selected.default_voice:
+        raise ValueError("TTS model unavailable")
+    ciphertext = m.credential_ciphertext or p.credential_ciphertext
+    key = decrypt(cfg.provider_key_dir, p.issuer, model_identity(p.id, m.id) if m.credential_ciphertext else p.id,
+                  ciphertext) if ciphertext else ""
+    env = {"OMNI_TTS_API_PROVIDER": adapter, "OMNI_TTS_API_MODEL": m.model_id,
+           "OMNI_TTS_API_VOICE": selected.default_voice, "OMNI_TTS_API_KEY": key}
+    host = urlsplit(p.base_url).hostname
+    if adapter == "vllm":
+        env["OMNI_TTS_API_BASE_URL"] = p.base_url
+    elif p.preset_id == "qwen":
+        endpoint = urlsplit(provider_catalog()[adapter]["endpoint"])
+        env["OMNI_TTS_API_ENDPOINT"] = "wss://" + host + endpoint.path
+    elif adapter == "minimax":
+        env["OMNI_TTS_API_ENDPOINT"] = "wss://" + host + "/ws/v1/t2a_v2"
+    elif adapter == "xfyun_clone":
+        # Store all three Xfyun credentials in the encrypted model/provider key.
+        credentials = json.loads(key)
+        if not isinstance(credentials, dict) or set(credentials) != {"app_id", "key", "secret"}:
+            raise ValueError("Xfyun requires app_id, key and secret")
+        env.update({"OMNI_TTS_API_APP_ID": credentials["app_id"], "OMNI_TTS_API_KEY": credentials["key"],
+                    "OMNI_TTS_API_SECRET": credentials["secret"]})
+    return env
+
+
+def managed_tts_config(db, cfg, descriptor):
+    if (not isinstance(descriptor, dict) or set(descriptor) != {"route", "connection_ref", "model_id"}
+            or not all(isinstance(v, str) for v in descriptor.values())
+            or not ROUTE.fullmatch(descriptor["route"]) or not descriptor["connection_ref"].startswith(REF)):
+        return None
+    selected = next(available_tts(db, cfg, descriptor["connection_ref"][len(REF):]), None)
+    if selected is None:
+        return None
+    m, p = selected
+    binding = binding_for(cfg, m, p)
+    if (binding.worker_route, binding.model_id) != (descriptor["route"], descriptor["model_id"]):
+        return None
+    model = choice(db, m, p)
+    try:
+        env = upstream_env(cfg, m, p, model)
+        settings_from_env(env)
+    except (ValueError, CredentialError, TypeError):
+        return None
+    return {"env": env, "voices": [voice.id for voice in model.voices]}

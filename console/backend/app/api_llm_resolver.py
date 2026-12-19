@@ -13,18 +13,19 @@ PATH = "/internal/omniduplex/api-llm/resolve"
 MAX_BODY = 4096
 
 
-def resolver_router(cfg, engine):
+def resolver_router(cfg, engine, *, path=PATH, lookup_config=managed_route_config,
+                    enabled=None, token=None):
     api = APIRouter(include_in_schema=False)
 
     def lookup(descriptor):
         with Session(engine) as db:
-            return managed_route_config(db, cfg, descriptor)
+            return lookup_config(db, cfg, descriptor)
 
-    @api.post(PATH, include_in_schema=False)
+    @api.post(path, include_in_schema=False)
     async def resolve_route(request: Request):
-        if not cfg.cascade_api_dynamic_upstream:
+        if not (cfg.cascade_api_dynamic_upstream if enabled is None else enabled):
             return Response(status_code=404)
-        expected = cfg.api_llm_resolve_token.get_secret_value()
+        expected = cfg.api_llm_resolve_token.get_secret_value() if token is None else token
         supplied = request.headers.getlist("authorization")
         if (not expected or "origin" in request.headers or len(supplied) != 1
                 or not secrets.compare_digest(supplied[0].encode(), ("Bearer " + expected).encode())):

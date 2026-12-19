@@ -10,7 +10,8 @@ from .provider_presets import qwen_catalog_root
 
 def supports_discovery(preset, base_url):
     # The Anthropic-only MiniMax endpoint has no documented model list.
-    return preset != "minimax" or not base_url.endswith("/anthropic")
+    return preset not in {"openai", "volcengine", "xfyun"} and (
+        preset != "minimax" or not base_url.endswith("/anthropic"))
 
 
 def tokens(value):

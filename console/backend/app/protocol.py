@@ -2,7 +2,7 @@
 
 import json
 
-from .api_route_proof import ROUTE_FIELD, ASR_ROUTE_FIELD, ASR_ACK_FIELD, redact
+from .api_route_proof import ROUTE_FIELD, ASR_ROUTE_FIELD, ASR_ACK_FIELD, TTS_ROUTE_FIELD, TTS_ACK_FIELD, redact
 
 LLM_ACK_FIELD = "omniduplex_llm_bound_route"
 PUBLIC_MODEL = "cascade-local"
@@ -24,7 +24,7 @@ SESSION_FIELDS = {
 EXTRA_FIELDS = {
     "auto_response", "cascade_max_tool_rounds", "cascade_history_turns", "top_p", "top_k",
     "min_p", "presence_penalty", "repetition_penalty", "tool_result_timeout_s",
-    "tts_task_type", "tts_speaker", "tts_language", "tts_instruct",
+    "tts_task_type", "tts_speaker", "tts_language", "tts_instruct", "tts_parameters",
 }
 
 
@@ -55,6 +55,12 @@ def native_event(event: dict, model: str = PUBLIC_MODEL, policy=None, observer=N
             extra_fields = extra_fields - {"top_k", "min_p", "repetition_penalty"}
         if not isinstance(extra, dict) or extra.keys() - extra_fields:
             raise ValueError("unsupported_options")
+        if "tts_parameters" in extra:
+            params = extra["tts_parameters"]
+            if (model != "cascade-api" or not isinstance(params, dict) or len(params) > 20
+                    or any(len(k) > 32 or type(v) not in (str, int, float, bool)
+                           or isinstance(v, str) and len(v) > 1000 for k, v in params.items())):
+                raise ValueError("invalid_tts_parameters")
         tools = session.get("tools", [])
         if not isinstance(tools, list) or any(
             not isinstance(tool, dict) or tool.get("type") != "function"
@@ -94,9 +100,13 @@ def to_public(raw: str, model: str = PUBLIC_MODEL, observer=None) -> str:
                     obj["extra_body"].pop(ASR_ROUTE_FIELD, None)
                     obj["extra_body"].pop(ASR_ACK_FIELD, None)
                     obj["extra_body"].pop(LLM_ACK_FIELD, None)
+                    obj["extra_body"].pop(TTS_ROUTE_FIELD, None)
+                    obj["extra_body"].pop(TTS_ACK_FIELD, None)
                 obj.pop(ROUTE_FIELD, None)
                 obj.pop(ASR_ROUTE_FIELD, None)
                 obj.pop(ASR_ACK_FIELD, None)
                 obj.pop(LLM_ACK_FIELD, None)
+                obj.pop(TTS_ROUTE_FIELD, None)
+                obj.pop(TTS_ACK_FIELD, None)
         return json.dumps(event, allow_nan=False, separators=(",", ":"))
     return raw

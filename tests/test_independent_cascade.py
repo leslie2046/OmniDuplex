@@ -20,6 +20,43 @@ from omniduplex_native.topology import build_pipeline
 
 
 class IndependentCascadeTests(unittest.TestCase):
+    def test_api_tts_topology_and_native_handoff(self):
+        from omniduplex_native.api_tts_profile import SpeechUpdate
+        from vllm_omni.engine.duplex_orchestrator import DuplexOrchestrator
+        from vllm_omni.engine.orchestrator import Orchestrator
+
+        deploy = Path(__file__).resolve().parents[1] / "deploy/native/cascade_judge_9b.yaml"
+        argv = ["serve", "--deploy-config", str(deploy), "--stage-id", "none"]
+        with (patch.dict(os.environ, OMNI_TTS_API_ENABLED="1"),
+              prepare_profile(yaml.safe_load(deploy.read_text()), argv)):
+            pipeline = build_pipeline()
+            resolved = VllmOmniConfig.from_pipeline_config(pipeline, deploy_config_path=argv[2])
+            self.assertEqual(resolved.stage_by_id(3).model_stage, "api_tts")
+        plugin = CascadeDuplexPlugin(lambda *_: None)
+        plugin.configure_pipeline(pipeline)
+        plugin.data_plane.set_request("turn", ["text", "audio"], [])
+        request = SimpleNamespace(request_id="turn", session_id="session", session_owned=True,
+                                  final_stage_id=3, streaming=SimpleNamespace(bridge_states={}),
+                                  skip_legacy_stage_forward=False)
+        router = object.__new__(DuplexOrchestrator)
+        router.plugin = plugin
+        router.stage_pools = {3: SimpleNamespace(append_text=AsyncMock())}
+        router._submit_partial_stage_forward = AsyncMock()
+
+        async def run():
+            with patch.object(Orchestrator, "_route_output", new_callable=AsyncMock) as downstream:
+                for text, finished in (("先", False), ("先说", False), ("", True)):
+                    output = SimpleNamespace(text=text, finished=finished)
+                    await router._route_output(2, 0, output, request, None)
+                self.assertEqual(downstream.await_count, 3)
+            router._submit_partial_stage_forward.assert_awaited_once()
+            self.assertEqual(router._submit_partial_stage_forward.await_args.args[0].output.text, "先")
+            updates = [call.args[0] for call in router.stage_pools[3].append_text.await_args_list]
+            self.assertEqual(updates, [SpeechUpdate("turn", "说"), SpeechUpdate("turn", "", True)])
+            self.assertFalse(request.skip_legacy_stage_forward)
+
+        asyncio.run(run())
+
     def test_shared_bridge_routes_per_prompt(self):
         from omniduplex_native.api_routes import ROUTE_INFO
         info = {"instructions": "system", "cascade_prompt_budget": 1024}

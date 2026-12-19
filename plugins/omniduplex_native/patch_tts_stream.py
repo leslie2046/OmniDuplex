@@ -24,7 +24,12 @@ def apply(root):
             "        if plan is not None:\n            source_stage_id = self._partial_forward_source_stage",
             "            source_stage_id = self._partial_forward_source_stage",
             """        from omniduplex_native.tts_stream import Append, submit_append
-        if isinstance(plan, Append):
+        from omniduplex_native.api_tts_profile import SpeechUpdate
+        if isinstance(plan, SpeechUpdate):
+            if plan.text or plan.final:
+                await self.stage_pools[stage_id + 1].append_text(plan)
+            req_state.skip_legacy_stage_forward = True
+        elif isinstance(plan, Append):
             await submit_append(self.stage_pools[stage_id + 1], req_state.request_id, plan)
             req_state.skip_legacy_stage_forward = True
         elif plan is not None:

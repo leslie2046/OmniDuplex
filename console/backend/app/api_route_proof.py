@@ -10,6 +10,8 @@ import time
 ROUTE_FIELD = "omniduplex_route_proof"
 ASR_ROUTE_FIELD = "omniduplex_asr_route_proof"
 ASR_ACK_FIELD = "omniduplex_asr_bound_route"
+TTS_ROUTE_FIELD = "omniduplex_tts_route_proof"
+TTS_ACK_FIELD = "omniduplex_tts_bound_route"
 PROOF_PREFIX = 'odr1_'
 PROOF_PATTERN = re.compile(r'odr1_[A-Za-z0-9_-]{1,4096}\.[0-9a-f]{64}')
 DOMAIN = b"omniduplex-api-route-v1\0"

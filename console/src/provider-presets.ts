@@ -12,6 +12,9 @@ export const providerPresets:readonly Preset[]=[
   {id:'siliconflow',name:'硅基流动',baseUrl:'https://api.siliconflow.cn/v1',aliases:['siliconflow','siliconcloud','硅基流动'],logo:new URL('../../docs/design/console/ui/provider-logos/siliconflow.ico',import.meta.url).href,local:false},
   {id:'minimax',name:'MiniMax',baseUrl:'https://api.minimaxi.com/v1',aliases:['minimax'],logo:new URL('../../docs/design/console/ui/provider-logos/minimax.svg',import.meta.url).href,local:false},
   {id:'xinference',name:'Xinference',baseUrl:'http://127.0.0.1:9997/v1',aliases:['xinference'],logo:new URL('../../docs/design/console/ui/provider-logos/xinference.png',import.meta.url).href,local:true},
+  {id:'openai',name:'OpenAI',baseUrl:'https://api.openai.com/v1',aliases:['openai'],logo:'',local:false},
+  {id:'volcengine',name:'火山引擎',baseUrl:'https://openspeech.bytedance.com',aliases:['volcengine','火山引擎'],logo:new URL('../../docs/design/console/ui/provider-logos/volcengine.svg',import.meta.url).href,local:false},
+  {id:'xfyun',name:'讯飞开放平台',baseUrl:'https://cn-huabei-1.xf-yun.com',aliases:['xfyun','讯飞开放平台'],logo:new URL('../../docs/design/console/ui/provider-logos/xunfei.ico',import.meta.url).href,local:false},
 ]
 
 const normalize=(s:string)=>s.trim().toLowerCase()
@@ -35,5 +38,10 @@ export function pendingPreset(provider?:Provider){
 
 // Keep in sync with backend provider_discovery.supports_discovery.
 export function supportsDiscovery(provider:Provider){
-  return presetFor(provider.name)?.id!=='minimax'||!provider.base_url.endsWith('/anthropic')
+  const id=presetFor(provider.name)?.id
+  return !['openai','volcengine','xfyun'].includes(id||'')&&(id!=='minimax'||!provider.base_url.endsWith('/anthropic'))
+}
+
+export function supportsTTS(provider:Provider){
+  return ['qwen','vllm','minimax','openai','volcengine','xfyun'].includes(presetFor(provider.name)?.id||'')
 }
