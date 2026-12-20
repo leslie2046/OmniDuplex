@@ -1623,6 +1623,8 @@ export interface components {
         AppTool: {
             /** Available */
             available: boolean;
+            /** Icon Data */
+            icon_data?: string | null;
             /** Id */
             id: string;
             /** Name */

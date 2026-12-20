@@ -46,7 +46,7 @@ test('旧书签转换、嵌套详情导航和刷新',async({page})=>{
   await expect(page.getByRole('heading',{name:'应用密钥'})).toBeVisible()
   await page.getByRole('navigation',{name:'应用详情'}).getByRole('link',{name:'快速接入'}).click()
   await expect(page).toHaveURL(/\/apps\/app_demo$/)
-  await expect(page.getByLabel('Python 接入示例')).toBeVisible()
+  await expect(page.getByRole('link',{name:'查看接入文档'})).toBeVisible()
   await page.getByRole('navigation',{name:'应用详情'}).getByRole('link',{name:'API 密钥'}).click()
   await expect(page).toHaveURL(/\/apps\/app_demo\/keys$/)
   await page.reload()

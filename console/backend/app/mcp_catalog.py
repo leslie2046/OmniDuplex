@@ -115,6 +115,7 @@ class AppTool(BaseModel):
     server: str
     available: bool
     selected: bool
+    icon_data: str | None = None
 
 
 class AppTools(BaseModel):
@@ -549,7 +550,7 @@ def mcp_router(cfg, database, current, admin):
         return AppTools(executor_enabled=cfg.mcp_executor_enabled and row.model in ("cascade", 'aura'), version=row.version, tools=[
             AppTool(id=t.id, name=s.label + "__" + t.name, server=s.name,
                     available=s.enabled and bool(s.connection_ciphertext),
-                    selected=t.id in granted)
+                    selected=t.id in granted, icon_data=s.icon_data if t.id in granted else None)
             for t, s in tools if t.id in granted or (s.enabled and bool(s.connection_ciphertext))])
 
     @api.get("/api/me/apps/{aid}/mcp")

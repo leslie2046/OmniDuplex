@@ -44,7 +44,7 @@ Copy-Item .env.example .env
 
 安装更新后的 requirements.txt 并执行 Alembic upgrade head。用 `OD_CASCADE_UPSTREAM` 配置内部 Native Cascade 实例，用 `OD_AURA_UPSTREAM` 配置内部 AURA 2 实例。两者都使用 `/v1/realtime`，地址不带查询参数。跨非可信网络使用 wss。未配置时拒绝 WebSocket 握手。禁止将上游直接暴露到公网或指向网关自身。Vite 已转发 /v1/realtime 和票据接口。生产反向代理需保留 Origin、Cookie、Authorization 和 WebSocket 升级头，并关闭敏感头和消息体日志。
 
-连接同源 `/v1/realtime`，可以省略 `model`。显式传入时须与应用绑定的 `cascade` 或 `aura` 一致。浏览器握手需要精确匹配的 Origin、登录 Cookie 和一次性票据，重连需重新申请。服务端 SDK 仅发送 `Authorization: Bearer <应用密钥>`，不发送 Origin。Python 示例见应用详情的「快速接入」。网关只向固定上游传递原生模型、duplex=1 和 autostart=0，客户端需发送 session.update。支持 JSON 文本事件和客户端 function 工具，暂不接受 MCP、外部模型配置、带自定义参数的 response.create 或二进制帧。
+连接同源 `/v1/realtime`，可以省略 `model`。显式传入时须与应用绑定的 `cascade` 或 `aura` 一致。浏览器握手需要精确匹配的 Origin、登录 Cookie 和一次性票据，重连需重新申请。服务端 SDK 仅发送 `Authorization: Bearer <应用密钥>`，不发送 Origin。接入示例见「开发文档」，WebSocket 地址可在应用详情的「接入检查」复制。网关只向固定上游传递原生模型、duplex=1 和 autostart=0，客户端需发送 session.update。支持 JSON 文本事件和客户端 function 工具，暂不接受 MCP、外部模型配置、带自定义参数的 response.create 或二进制帧。
 
 迁移 0004 新增 realtime_sessions，记录授权成功的连接尝试、归属、应用版本、凭证类型、起止时间和结束原因。删除应用后保留历史标识。降级到 0003 会删除连接记录。进程异常退出时可能缺少结束时间。网关在开始转发前以及连接期间每秒查询数据库复核权限。退出登录会断开对应浏览器连接，密钥轮换、过期或吊销会断开相关 SDK 连接，保存应用修改、停用或删除应用会断开该应用全部连接。权限失效或消息不合规关闭码为 1008，上游连接失败为 1011。
 
@@ -104,7 +104,7 @@ MCP 连接由管理员在控制台登记并加密存储，不再使用部署环�
 
 新部署默认启用，已有显式 false 的部署须更新并重新创建 API 容器。对 cascade 与 aura 使用现有 Realtime Function Calling 协议；不改变推理服务内部的 MCP 配置，不接受客户端提供的 MCP URL 或凭据。首次 session.update 从应用授权动态加载云端工具 Schema，与客户端 Function 合并（总计最多 32 个，名称重复拒绝连接）；后续修改工具需重连。网关只执行上游产生的已登记云端 call_id，客户端不能伪造其结果。云端与客户端工具混合时由网关负责续轮：等待所有工具结果被上游确认、response.done completed，以及已输出音频的 playback.ack 后自动发出 response.create。中间 response.done 带 `console_mcp_pending: true`；SDK 此时不要自行开启新轮次，Playground 保持等待状态。每个用户轮次最多四次自动续轮；取消、确认的新输入、输出清除与断线取消在途任务。已发出的外部调用无法撤销其副作用。
 
-新增 `console.mcp.completed` 事件，包含 call_id、name、request_id、status、elapsed_ms，仅用于当前连接诊断，不含工具参数/结果；Playground 工具记录最多 200 条，不持久化。执行授权由 Executor 实时复核，变更后的旧工具路由需重连刷新。启用前需在真实 Native Cascade 与 AURA 上验证 Function 事件、混合调用、播放确认及打断。当前测试使用模拟上游和真实 PostgreSQL 授权，不代表实机通过；没有新增数据库迁移。
+`console.mcp.completed` 含 call_id、name、request_id、status、elapsed_ms。浏览器会话额外接收 `console.mcp.started` 的输入及 `console.mcp.completed` 的输入、输出与响应关联，供当前 Playground 对话调试。SDK 完成事件和历史 MCP Trace 只记录执行元数据。执行授权由 Executor 实时复核，变更后的旧工具路由需重连刷新。真实 Native Cascade 与 AURA 的 Function 事件、混合调用、播放确认及打断仍需部署联调。
 
 ## 应用会话默认值（待验证）
 

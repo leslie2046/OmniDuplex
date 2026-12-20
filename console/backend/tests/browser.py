@@ -1,4 +1,5 @@
 """Run from console/backend with OD_TEST_DATABASE_URL and Chromium installed."""
+import json
 import os
 import subprocess
 import sys
@@ -96,12 +97,23 @@ def seed_platform_history():
 
 with engine.begin() as conn:
     conn.execute(text('CREATE SCHEMA '+schema))
-def echo(ws):
+def realtime_fixture(ws):
+    input_id = None
     for payload in ws:
-        ws.send(payload)
+        event = json.loads(payload)
+        if event['type'] == 'session.update':
+            ws.send(json.dumps({'type': 'session.updated', 'session': event['session']}))
+        elif event['type'] == 'conversation.item.create':
+            input_id = event['item']['id']
+        elif event['type'] == 'response.create':
+            response = {'id': 'browser-fixture-response', 'metadata': {'duplex_event': {'input_item_id': input_id}}}
+            ws.send(json.dumps({'type': 'response.created', 'response': response}))
+            for delta in ('**浏览器', '联调通过**'):
+                ws.send(json.dumps({'type': 'response.output_text.delta', 'response_id': response['id'], 'delta': delta}))
+            ws.send(json.dumps({'type': 'response.done', 'response': {**response, 'status': 'completed'}}))
 
 
-upstream = serve(echo, '127.0.0.1', 0)
+upstream = serve(realtime_fixture, '127.0.0.1', 0)
 env['OD_CASCADE_UPSTREAM'] = f'ws://127.0.0.1:{upstream.socket.getsockname()[1]}/v1/realtime'
 Thread(target=upstream.serve_forever, daemon=True).start()
 try:

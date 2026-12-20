@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OmniDuplex · 应用会话参数与 TTS 审核稿</title>
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/console.css">
+<link rel="stylesheet" href="ui/controls.css">
+<link rel="stylesheet" href="ui/components.css">
+<link rel="stylesheet" href="playground-conversation-review.css">
+<link rel="stylesheet" href="session-settings-review.css">
+<script src="ui/icons.js" defer></script>
+<script src="ui/components.js" defer></script>
+<script src="session-settings-review.js" defer></script>
+</head>
+<body>
+<aside id="sidebar" aria-label="控制台导航">
+  <div class="brand"><i data-icon="AudioLines" data-size="22"></i>OmniDuplex</div>
+  <small>个人</small>
+  <span class="navlink"><span data-icon="PanelsTopLeft"></span>仪表盘</span>
+  <a class="navlink" href="playground-conversation-review.html"><span data-icon="Mic"></span>Playground</a>
+  <span class="navlink on" aria-current="page"><span data-icon="Blocks"></span>应用</span>
+  <span class="navlink"><span data-icon="Mcp"></span>MCP</span>
+  <small>推理管理</small>
+  <span class="navlink"><span data-icon="Workflow"></span>推理服务</span>
+  <span class="navlink"><span data-icon="Cloud"></span>模型供应商</span>
+  <span class="navlink"><span data-icon="ShieldAlert"></span>告警中心</span>
+  <small>系统管理</small>
+  <span class="navlink"><span data-icon="Users"></span>用户管理</span>
+  <span class="navlink"><span data-icon="ScrollText"></span>审计日志</span>
+  <span class="navlink"><span data-icon="Settings2"></span>系统设置</span>
+</aside>
+<button class="veil" type="button" aria-label="关闭导航"></button>
+<header>
+  <div class="row crumb">
+    <button class="ghost nav-toggle" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="打开导航" data-icon="PanelLeft"></button>
+    <span>控制台</span><span data-icon="ChevronRight" data-size="14"></span><strong>应用</strong>
+  </div>
+  <button class="ghost review-icon" type="button" id="theme" aria-label="切换到深色主题" title="切换主题" data-icon="Moon"></button>
+</header>
+<main id="app-settings-review">
+  <div class="review-app-list" id="app-list-review" hidden>
+    <div><h1>应用</h1><p>所有已启用用户均可查看和编辑应用配置。保存后对所有用户生效。</p></div>
+    <div class="row"><input aria-label="搜索应用" placeholder="搜索应用名称或 App ID"><select aria-label="推理模式"><option>全部模式</option><option>全级联</option><option>AURA 2</option></select></div>
+    <div class="review-app-cards">
+      <section class="settings-panel">
+        <div class="between"><div class="ident"><span class="ic" data-icon="Blocks"></span><h2>API级联应用</h2></div><button class="ghost review-icon" type="button" aria-label="管理应用" data-icon="Ellipsis"></button></div>
+        <div class="between"><span class="pill">全级联</span><small>创建者 · 我</small><span class="dot">已启用</span></div>
+        <span class="row"><span data-icon="BrainCircuit"></span>cascade</span>
+        <dl class="review-card-stats"><div><dt>今日会话</dt><dd>—</dd></div><div><dt>云端工具</dt><dd>3</dd></div><div><dt>有效密钥</dt><dd>3</dd></div></dl>
+        <div class="between review-card-actions"><a href="app-session-settings-review.html"><span data-icon="ArrowUpRight"></span>应用详情</a><div class="row"><button type="button"><span data-icon="Power"></span>停用</button><a class="btn" href="playground-conversation-review.html"><span data-icon="Mic"></span>调试</a></div></div>
+      </section>
+      <section class="settings-panel">
+        <div class="between"><div class="ident"><span class="ic" data-icon="Blocks"></span><h2>AURA模式</h2></div><button class="ghost review-icon" type="button" aria-label="管理应用" data-icon="Ellipsis"></button></div>
+        <div class="between"><span class="pill">AURA 2</span><small>创建者 · 我</small><span class="dot">已启用</span></div>
+        <span class="row"><span data-icon="BrainCircuit"></span>aura</span>
+        <dl class="review-card-stats"><div><dt>今日会话</dt><dd>—</dd></div><div><dt>云端工具</dt><dd>0</dd></div><div><dt>有效密钥</dt><dd>0</dd></div></dl>
+        <div class="between review-card-actions"><a href="app-session-settings-review.html"><span data-icon="ArrowUpRight"></span>应用详情</a><div class="row"><button type="button"><span data-icon="Power"></span>停用</button><a class="btn" href="playground-conversation-review.html"><span data-icon="Mic"></span>调试</a></div></div>
+      </section>
+    </div>
+  </div>
+  <div class="review-app-detail">
+  <section class="app-heading">
+    <div class="between">
+      <div class="ident"><span class="ic" data-icon="Blocks" data-size="22"></span><div><h1>API级联应用</h1><small>全级联 · cascade</small></div></div>
+      <a class="btn primary" href="playground-conversation-review.html"><span data-icon="Mic"></span>在线调试</a>
+    </div>
+    <nav class="tabs settings-tabs" aria-label="应用详情">
+      <button type="button" data-app-tab="overview">快速接入</button>
+      <button type="button" data-app-tab="model">模型配置</button>
+      <button type="button" data-app-tab="session">会话配置</button>
+      <button type="button" data-app-tab="tools">工具</button>
+      <span class="muted">API 密钥</span>
+      <span class="muted">日志</span>
+    </nav>
+  </section>
+  <div class="app-settings-grid" id="app-overview">
+    <section class="settings-panel">
+      <h2>快速接入</h2>
+      <div class="row"><button type="button"><span data-icon="KeyRound"></span>管理密钥</button><button type="button"><span data-icon="BookOpen"></span>查看接入文档</button></div>
+    </section>
+    <section class="settings-panel">
+      <h2>应用信息</h2>
+      <dl class="effective-values">
+        <dt>App ID</dt><dd><code>app_demo_cascade</code></dd>
+        <dt>推理模式</dt><dd>全级联</dd>
+        <dt>调用标识</dt><dd><code>cascade</code></dd>
+        <dt>LLM 绑定</dt><dd>本地 LLM</dd>
+        <dt>ASR 绑定</dt><dd>本地 ASR</dd>
+        <dt>TTS 绑定</dt><dd id="overview-tts">本地 TTS</dd>
+        <dt>云端工具</dt><dd>3 个 <a href="app-session-settings-review.html?view=tools">管理授权</a></dd>
+        <dt>有效密钥</dt><dd>3 把</dd>
+        <dt>用途</dt><dd>未填写</dd>
+      </dl>
+      <h3>接入检查</h3>
+      <pre class="sample"><code>wss://demo.example/v1/realtime?model=cascade</code></pre>
+      <button type="button"><span data-icon="Copy"></span>复制地址</button>
+      <button type="button">检查接入配置</button>
+    </section>
+  </div>
+  <section class="settings-panel" id="app-model" hidden>
+    <h2>流水线模型</h2>
+    <div class="settings-row"><div><strong>语音识别</strong><small>ASR</small></div><span>本地 ASR</span></div>
+    <div class="settings-row"><div><strong>响应判定</strong><small>Judge · 只读</small></div><span>推理服务配置</span></div>
+    <div class="settings-row"><div><strong>语言模型</strong><small>LLM</small></div><span>本地 LLM</span></div>
+    <div class="settings-row">
+      <div><strong>语音合成</strong><small>TTS</small></div>
+      <div class="row settings-stage">
+        <div><strong id="model-tts">本地 TTS</strong><small id="model-speaker">发音人 · Vivian</small></div>
+        <button type="button" class="ghost review-icon" id="configure-tts" aria-label="配置语音合成" title="配置语音合成" data-icon="SlidersHorizontal"></button>
+      </div>
+    </div>
+  </section>
+  <div class="app-settings-grid" id="app-session" hidden>
+    <div class="settings-panel-group">
+      <section class="settings-panel">
+        <div class="between"><h2>系统提示词</h2><button type="button" class="text" id="expand-prompt">展开编辑</button></div>
+        <label class="field"><span class="review-sr">系统提示词</span><textarea id="app-prompt" rows="5" maxlength="8000">你是一名助手，名叫小艾</textarea></label>
+        <small id="app-prompt-source">服务默认</small>
+      </section>
+      <section>
+        <h2>轮次与打断</h2>
+        <label class="settings-row"><span><strong>打断策略</strong><small>默认 允许打断</small></span><select id="app-overlap" aria-label="打断策略"><option>允许打断</option><option>播放期间聆听</option></select></label>
+        <label class="settings-row"><span><strong>轮次检测</strong><small>默认 语义检测</small></span><select id="app-vad" aria-label="轮次检测"><option>语义检测</option><option>VAD</option></select></label>
+        <label class="settings-row"><span><strong>静音等待（毫秒）</strong><small>默认 500 · 32–8000</small></span><input id="app-silence" aria-label="静音等待（毫秒）" type="number" min="32" max="8000" value="500"></label>
+      </section>
+    </div>
+    <div class="settings-panel-group">
+      <section>
+        <h2>上下文与模态</h2>
+        <div class="settings-row">
+          <label for="history-mode"><strong>最大历史轮数</strong><small>默认 按上下文容量</small></label>
+          <div class="history-control">
+            <select id="history-mode" aria-label="最大历史轮数设置"><option value="auto">按上下文容量</option><option value="fixed">指定轮数</option></select>
+            <input id="history-turns" type="number" min="0" max="1000" aria-label="指定最大历史轮数" hidden>
+          </div>
+        </div>
+        <div class="settings-row"><div><strong>视频输入</strong><small>默认 关 · 仍需客户端授权摄像头</small></div><span>关</span></div>
+        <div class="settings-row"><strong>输出方式</strong><span>语音开 · 文本开</span></div>
+      </section>
+      <button type="button" class="text settings-reset" id="restore-app-session">恢复默认值</button>
+    </div>
+  </div>
+  <div class="app-settings-grid" id="app-tools" hidden>
+    <section>
+      <h2>MCP 工具</h2>
+      <ul class="grants">
+        <li><code>juhe__get_exchange_rate</code><small>已授权</small></li>
+        <li><code>juhe__get_oil_price</code><small>已授权</small></li>
+        <li><code>juhe__get_weather</code><small>已授权</small></li>
+      </ul>
+    </section>
+    <section>
+      <h2>调用限制</h2>
+      <label class="settings-row"><span><strong>最大调用轮数</strong><small>默认 5 · 1–5</small></span><input id="round-limit" type="number" min="1" max="5" value="5"></label>
+      <label class="settings-row"><span><strong>结果等待（秒）</strong><small>默认 30 · 1–120</small></span><input id="result-timeout" type="number" min="1" max="120" step="0.1" value="30"></label>
+      <button type="button" class="text settings-reset" id="restore-app-tools">恢复默认值</button>
+    </section>
+  </div>
+  </div>
+  <div class="between review-controls">
+    <small>交互审核稿 · 模拟数据</small>
+    <div class="row"><span id="draft-state" role="status"></span><button type="button" id="save-app" class="primary" disabled>保存更改</button><a id="app-review-list-link" href="app-session-settings-review.html?view=list">应用列表</a></div>
+  </div>
+</main>
+<dialog id="session-settings-dialog" aria-labelledby="dialogTitle"></dialog>
+</body>
+</html>

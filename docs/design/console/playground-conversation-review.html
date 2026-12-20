@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OmniDuplex · Playground 对话审核稿</title>
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/console.css">
+<link rel="stylesheet" href="ui/controls.css">
+<link rel="stylesheet" href="ui/components.css">
+<link rel="stylesheet" href="playground-conversation-review.css">
+<link rel="stylesheet" href="session-settings-review.css">
+<script src="ui/icons.js" defer></script>
+<script src="ui/components.js" defer></script>
+<script src="playground-wave-review.js" defer></script>
+<script src="playground-performance-review.js" defer></script>
+<script src="playground-conversation-review.js" defer></script>
+<script src="session-settings-review.js" defer></script>
+</head>
+<body>
+<aside id="sidebar" aria-label="控制台导航">
+  <div class="brand"><i data-icon="AudioLines" data-size="22"></i>OmniDuplex</div>
+  <small>个人</small>
+  <span class="navlink"><span data-icon="PanelsTopLeft"></span>仪表盘</span>
+  <span class="navlink on" aria-current="page"><span data-icon="Mic"></span>Playground</span>
+  <a class="navlink" href="app-session-settings-review.html"><span data-icon="Blocks"></span>应用</a>
+  <span class="navlink"><span data-icon="Mcp"></span>MCP</span>
+  <small>推理管理</small>
+  <span class="navlink"><span data-icon="Workflow"></span>推理服务</span>
+  <span class="navlink"><span data-icon="Cloud"></span>模型供应商</span>
+  <span class="navlink"><span data-icon="ShieldAlert"></span>告警中心</span>
+  <small>系统管理</small>
+  <span class="navlink"><span data-icon="Users"></span>用户管理</span>
+  <span class="navlink"><span data-icon="ScrollText"></span>审计日志</span>
+  <span class="navlink"><span data-icon="Settings2"></span>系统设置</span>
+</aside>
+<button class="veil" type="button" aria-label="关闭导航"></button>
+<div class="playground-masthead">
+  <div class="masthead-wave" id="wave" aria-hidden="true" hidden></div>
+  <header>
+    <div class="row crumb">
+      <button class="ghost nav-toggle" type="button" aria-controls="sidebar" aria-expanded="false" aria-label="打开导航" data-icon="PanelLeft"></button>
+      <span>控制台</span><span data-icon="ChevronRight" data-size="14"></span><strong>Playground</strong>
+    </div>
+    <button class="ghost review-icon" type="button" id="theme" aria-label="切换到深色主题" title="切换主题" data-icon="Moon"></button>
+  </header>
+  <div class="between playground-heading">
+    <h1>Playground</h1>
+    <button type="button" id="config-toggle" aria-expanded="true" aria-controls="config"><span data-icon="SlidersHorizontal"></span><span>收起配置</span></button>
+  </div>
+</div>
+<main class="playground-content">
+  <div class="studio">
+    <section class="chat-panel" id="transcript" aria-label="Playground 对话">
+      <div class="chat-header">
+        <div class="between">
+          <div class="ident"><span class="ic" data-icon="Headset" data-size="20"></span><div><strong>API级联应用</strong><br><small>全级联 · cascade</small></div></div>
+          <div class="row chat-header-actions"><span class="dot off" id="call-state" role="status">未连接</span><button type="button" class="ghost review-icon" id="show-events" aria-label="查看 Realtime 事件" title="Realtime 事件" data-icon="Terminal"></button></div>
+        </div>
+      </div>
+      <div id="conversation" class="conversation" role="log" aria-label="对话消息" aria-live="off">
+          <p id="empty" class="empty" hidden>开始通话，或开启文本输入发送消息。</p>
+          <article id="previous-turn" aria-label="第 1 轮" hidden>
+            <div class="utterance user">
+              <span class="speaker-icon" data-icon="UserRound"></span>
+              <div class="message">
+                <small>我</small>
+                <p class="bubble" id="greeting">你好。</p>
+                <div class="message-actions"><button type="button" class="ghost review-icon" data-copy="greeting" aria-label="复制用户消息" title="复制消息" data-icon="Copy"></button></div>
+              </div>
+            </div>
+            <div class="utterance assistant">
+              <span class="speaker-icon" data-icon="AudioLines"></span>
+              <div class="message">
+                <small>助手</small>
+                <p class="bubble" id="welcome">你好，有什么可以帮你？</p>
+                <div class="message-actions">
+                  <button type="button" class="ghost review-icon" data-copy="welcome" aria-label="复制助手回复" title="复制 Markdown" data-icon="Copy"></button>
+                  <button type="button" class="ghost reply-performance" data-perf aria-label="查看第 1 轮性能指标"><span data-icon="Activity"></span><span class="reply-latencies"></span></button>
+                </div>
+              </div>
+            </div>
+          </article>
+          <article id="turn" aria-label="第 1 轮">
+            <div class="utterance user">
+              <span class="speaker-icon" data-icon="UserRound"></span>
+              <div class="message">
+                <small>我</small>
+                <p class="bubble" id="prompt">查一下杭州今天的天气，给我两条出门建议。</p>
+                <div class="message-actions">
+                  <button type="button" class="ghost review-icon" data-copy="prompt" aria-label="复制用户消息" title="复制消息" data-icon="Copy"></button>
+                </div>
+              </div>
+            </div>
+            <details class="tool-call" id="tool-call">
+              <summary>
+                <span class="tool-icon" aria-hidden="true">
+                  <!-- 聚合数据官方网站 https://www.juhe.cn/favicon.ico -->
+                  <img id="tool-logo" src="media/juhe-favicon.png" width="20" height="20" alt="">
+                  <span id="tool-logo-fallback" data-icon="Mcp" hidden></span>
+                </span>
+                <span class="tool-summary">
+                  <code class="tool-name">juhe__get_weather</code>
+                  <span class="tool-status" id="tool-status" data-state="completed" aria-live="polite">执行成功（0.3s）</span>
+                </span>
+                <span class="tool-chevron" data-icon="ChevronRight"></span>
+              </summary>
+              <div class="tool-detail">
+                <div class="tool-payload">
+                  <h4 id="tool-input-label">输入</h4>
+                  <pre aria-labelledby="tool-input-label" tabindex="0"><code id="tool-input"></code></pre>
+                  <p id="tool-input-note" hidden>未收到工具输入。</p>
+                </div>
+                <div class="tool-payload">
+                  <h4 id="tool-output-label">输出</h4>
+                  <pre aria-labelledby="tool-output-label" tabindex="0"><code id="tool-output"></code></pre>
+                  <p id="tool-output-note" hidden></p>
+                </div>
+                <dl class="tool-meta">
+                  <dt>执行耗时</dt><dd id="tool-time">300 ms</dd>
+                  <dt>请求 ID</dt><dd><code id="tool-request">req_demo_94a82f1</code></dd>
+                  <dt>调用 ID</dt><dd><code>call_demo_01</code></dd>
+                </dl>
+              </div>
+            </details>
+            <div class="utterance assistant" id="assistant">
+              <span class="speaker-icon" data-icon="AudioLines"></span>
+              <div class="message">
+                <small>助手</small>
+                <div class="bubble markdown" id="reply"></div>
+                <div class="message-actions">
+                  <button type="button" class="ghost review-icon" data-copy="reply" aria-label="复制助手回复" title="复制 Markdown" data-icon="Copy"></button>
+                  <button type="button" class="ghost reply-performance" data-perf aria-label="查看本轮性能指标"><span data-icon="Activity"></span><span class="reply-latencies"></span></button>
+                  <small id="reply-status" aria-live="polite" hidden></small>
+                </div>
+              </div>
+            </div>
+          </article>
+          <div id="typed-turns"></div>
+      </div>
+      <form class="chat-composer" id="composer" aria-label="消息输入">
+        <p class="composer-error" id="call-error" role="alert" hidden>麦克风权限被拒绝。允许麦克风后可重试，也可以开启文本输入。</p>
+        <textarea id="message-input" aria-label="输入消息" placeholder="开启文本输入后可以发送消息" rows="2" maxlength="500" disabled></textarea>
+        <div class="composer-actions">
+          <div class="composer-controls">
+            <button type="button" id="call-start" class="primary"><span data-icon="Phone"></span>开始通话</button>
+            <button type="button" id="call-mute" class="ghost review-icon" aria-pressed="false" aria-label="静音" title="静音" data-icon="Mic" hidden></button>
+            <button type="button" id="call-interrupt" class="ghost review-icon" aria-label="打断回复" title="打断回复" data-icon="AudioLines" hidden disabled></button>
+            <button type="button" id="call-end" class="negative" hidden><span data-icon="PhoneOff"></span><span>结束通话</span></button>
+            <button type="button" id="text-toggle" class="ghost text-toggle" aria-pressed="false" aria-controls="message-input"><span data-icon="Pencil"></span>文本输入</button>
+          </div>
+          <button type="submit" class="primary review-icon" id="send-text" aria-label="发送文字" title="发送" data-icon="Send" disabled hidden></button>
+        </div>
+      </form>
+    </section>
+    <div class="studio-config" id="config">
+      <section id="playground-settings">
+        <div class="between"><h2>会话参数</h2><button type="button" class="text" id="settings-adjust"><span data-icon="SlidersHorizontal"></span>调整</button></div>
+        <dl class="effective-values">
+          <dt>Temperature</dt><dd id="settings-temperature">0.7</dd>
+          <dt>最大输出</dt><dd id="settings-max-tokens">1024</dd>
+          <dt>TTS 绑定</dt><dd id="settings-binding">本地 TTS</dd>
+          <dt>发音人</dt><dd id="settings-speaker">Vivian</dd>
+          <dt>打断策略</dt><dd id="settings-overlap">允许打断</dd>
+        </dl>
+        <label class="field">系统提示词<textarea id="settings-prompt" rows="3" maxlength="8000">你是一名助手，名叫小艾</textarea></label>
+        <small id="settings-source">应用默认 · 修改后用于下次调试连接</small>
+        <button type="button" class="text settings-reset" id="settings-prompt-reset" hidden>恢复应用提示词</button>
+        <p class="info" id="settings-locked" hidden>应用禁止客户端覆盖，调试将使用应用配置。</p>
+      </section>
+      <section>
+        <h2>会话工具</h2>
+        <ul class="grants">
+          <li><code>juhe__get_exchange_rate</code><small>聚合数据</small></li>
+          <li><code>juhe__get_oil_price</code><small>聚合数据</small></li>
+          <li><code>juhe__get_weather</code><small>聚合数据</small></li>
+        </ul>
+      </section>
+    </div>
+  </div>
+  <div class="between review-controls" id="review-controls">
+    <small>交互审核稿 · 模拟会话</small>
+    <div class="row">
+      <label for="scenario">演示状态</label>
+      <select id="scenario">
+        <option value="complete">工具完成 · Markdown 回复</option>
+        <option value="multiple">连续两轮</option>
+        <option value="stream">流式 Markdown</option>
+        <option value="tool-running">工具执行中</option>
+        <option value="failed">工具失败</option>
+        <option value="metadata-only">工具输入输出未收到</option>
+        <option value="interrupted">回复已打断</option>
+        <option value="no-reply">暂无助手回复</option>
+        <option value="empty">空对话</option>
+        <option value="voice">语音通话中</option>
+        <option value="mixed">通话中 · 允许文本输入</option>
+        <option value="mic-denied">麦克风权限拒绝</option>
+      </select>
+    </div>
+    <div class="wave-preview-controls" id="level-control" hidden>
+      <label class="row" id="demo-gain">示例音量<input type="range" id="demo-level" min="0" max="100" value="76"></label>
+      <button type="button" id="preview-mic" aria-pressed="false"><span data-icon="Mic"></span><span>体验本机麦克风</span></button>
+      <output id="input-level" aria-live="off">−∞ dBFS</output>
+      <small id="preview-mic-status" role="status"></small>
+    </div>
+    <label class="row"><input type="checkbox" id="review-lock">演示应用禁止覆盖</label>
+  </div>
+</main>
+<dialog id="metrics" aria-labelledby="dialogTitle"></dialog>
+<dialog id="events-dialog" aria-labelledby="dialogTitle"></dialog>
+<dialog id="session-settings-dialog" aria-labelledby="dialogTitle"></dialog>
+<div id="notice" role="status"></div>
+</body>
+</html>

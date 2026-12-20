@@ -1,9 +1,16 @@
 import {useEffect,useState} from 'react'
+import {useQuery} from '@tanstack/react-query'
 import {Alert, Button, Input, Select, Switch} from './ui'
+import {request} from './client'
 import type {Schema} from './api-contract'
 
 export type TTSChoice=Schema['TTSChoice']
 export type TTSValues=Record<string,string|number|boolean>
+
+export function useTtsCatalog(userId:number|string,enabled:boolean){
+  return useQuery({queryKey:['available-api-tts-models',userId],enabled,
+    queryFn:()=>request<TTSChoice[]>('/api/me/apps/available-api-tts-models')})
+}
 
 export function TTSParameters({model,values,onApply,onDraft,inherited={},locked=false}:{
   model:TTSChoice;values:TTSValues;onApply?:(values:TTSValues)=>void;onDraft?:(values:TTSValues,invalid:boolean)=>void;

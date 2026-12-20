@@ -22,9 +22,9 @@
 | 场景 | 操作与预期 |
 | --- | --- |
 | 登录与权限 | [登录](01-login.html) → 模拟认证 → 进入仪表盘。[首次使用](console.html?role=user&new#sessions)引导创建应用。登录帮助可选超时和取消。头像可切换普通用户与管理员。[普通用户直达系统设置](console.html?role=user#settings)显示 403。 |
-| 创建与接入 | [创建应用](console.html#create) → 选择本地级联、API 级联、端到端或 AURA 2。只有 API 级联选择外部 LLM。[快速接入](console.html#overview)提供连接示例和应用信息。从[日志](console.html#usage)按状态筛选当前应用的会话并查看详情。在「我的应用」卡片上停用或启用应用。 |
-| 逐轮性能 | 在 [Playground](console.html#debug) 的实时转写或性能页点击「性能指标」。按轮次切换首包与完整瀑布图。TTFT / TTFA 从 ASR 完成、端到端模型的轮次检测结束或文字提交起算。E2E 从估算发声结束起算。TPS 和 TPOT 按首个 Token 之后的输出及解码耗时计算。模拟打断保留已观测下限。挂断可回看，重新开始、切换应用或清空记录后重置。 |
-| 调试与异常 | [仪表盘](console.html#sessions) → 在线调试 → 选择应用 → [Playground](console.html#debug) → 开始模拟通话 → 注册 Function → 分别调用 MCP 与 Function → 查看转写、调用详情、事件与性能。异常演示可打断或让连接超时。重连或切换应用会清除已注册的 Function。 |
+| 创建与接入 | [创建应用](console.html#create) → 选择本地级联、API 级联、端到端或 AURA 2。只有 API 级联选择外部 LLM。在[应用列表](app-session-settings-review.html?view=list)按名称或 App ID 搜索应用，在[快速接入](app-session-settings-review.html)管理密钥、打开接入文档和检查接入配置。从[日志](console.html#usage)按状态筛选当前应用的会话并查看详情。在「我的应用」卡片上停用或启用应用。 |
+| 逐轮性能 | 点击助手回复下方的性能图标，切换首包视图和完整瀑布图，查看 TTFT、TTFA、E2E-TTFT、E2E-TTFA。[Playground 审核稿](playground-conversation-review.html) |
+| 调试与异常 | 从底部输入框开始通话，也可开启文本输入直接发消息。连接后顶部出现声纹。展开对话内的工具行，检查成功、失败与调用输入输出。[Playground 审核稿](playground-conversation-review.html) |
 | 模型供应商 | [供应商](console.html#providers) → 连接配置或批量导入 → 获取模型列表 → 筛选 LLM 或 ASR 并选择 → 保存。也可手动添加模型、设置独立凭据、测试、启停、查看余额。已绑定模型不能移除。验证、余额和导入均为本地模拟，请勿输入真实密钥。 |
 | MCP | 管理员进入[MCP](console.html#global) → 管理服务 → 查看 Schema 与测试。保留默认 JSON 预览成功响应，输入空对象查看字段校验。普通用户在[应用工具](console.html#tools)勾选已开放的工具。 |
 | 小时趋势 | 在任意一张小时图上移动指针、拖动或使用方向键，对照同一小时的会话数和轮次数。会话按连接时间、轮次按输入时间归属。Token 为模拟输入和输出合计，可在连接信息和逐轮追踪查看。 |
@@ -84,11 +84,11 @@
 按用户标注恢复既有审核稿的可读中文 Schema 和精简工具详情：JSON 重新格式化而非直接显示转义文本，删除底部重复提示。所有服务图标动态发现，不预置品牌和域名映射；未获取图标时、注册弹窗默认图标及左侧 MCP 导航统一采用用户指定的 MCP 协议标志，路径取自 [MCP 官方 favicon](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/favicon.svg)（blob a280d7fdb5bd14d93d1289838f0b23850f3f8d01），按共享 24 单位画布和 currentColor 适配明暗主题。其余导航、服务卡片、抽屉和弹窗布局保持 V3 批准稿不变。同步共享原型导航及图标库，新增回归测试覆盖自动发现、转义中文、默认标志与动态品牌图标；不批量覆盖视觉基线。真实远端图标发现和部署验收待验证。
 
 
-## Playground 逐轮转写与性能
+## Playground 对话与会话配置
 
-[已审核的离线交互原型](playground-review-approved.html#debug)保留提交审核时的原文件，页内「待审核」标签为当时状态。归档稿只含模拟对话，无网络、麦克风或真实工具调用。生产沿用短期票据、语音与文本模式、应用授权及只读参数；左右气泡、逐轮入口与性能抽屉按审核稿实现。未关联的响应留在性能列表，未上报保持「—」。网关、每个原生请求及浏览器首播各自使用独立时钟。
+当前走查使用已审核的对话、应用列表与会话配置原型，页面以模拟数据演示。逐轮先后顺序和延迟口径见控制台规划。 [Playground 对话](playground-conversation-review.html) · [应用详情和列表](app-session-settings-review.html) · [逐轮数据归属](../../CONSOLE.md#playground-逐轮数据归属)
 
-按本轮 D-22 审核截图恢复首屏 TTFT、TTFA、输入 Token、输出 Token 四卡，网关排在 Native 之前。TPS、TPOT 与解码耗时仅在有有效样本时作为次要信息；没有本轮数据时保留占位和关联入口，不用示例值填充。语音「打断」走现有 Realtime 输出清空协议，不挂断。原型里的模拟说话、模拟工具不进入生产。
+此前的 D-22 逐轮转写与性能稿归档。 [此前审核稿](playground-review-approved.html#debug)
 
 ## 仪表盘 D-06 / D-07（2026-12-19 用户确认）
 

@@ -4,7 +4,8 @@ import { Alert, Button, Dialog, Drawer, Icon, Input, Notice, Select, Slider, Spi
 import { queries, request, type Session } from './client'
 import { isRealtimeModel } from './app-modes'
 import { providerPresets, presetFor } from './provider-presets'
-import { TTSParameters, type TTSChoice, type TTSValues } from './tts-settings'
+import { TTSParameters, useTtsCatalog, type TTSChoice, type TTSValues } from './tts-settings'
+import { LocalTtsFields } from './local-tts-fields'
 import { findLlmChoice, llmPlaceholder, selectableLlmChoices, useLlmCatalog } from './llm-catalog'
 import type { Schema, ApiResponse } from './api-contract'
 import './session-defaults.css'
@@ -77,18 +78,27 @@ function Parameters({remoteAsr,view,profile,spec,defaults,onApply,stage}:{remote
   </div>
 }
 
-function TTSModelSettings({choices,draft,onApply}:{choices:TTSChoice[];draft:Draft;onApply:(id:string|null,values:TTSValues)=>void}){
+function TTSModelSettings({choices,draft,service,onApply}:{choices:TTSChoice[];draft:Draft;service?:Defaults;onApply:(id:string|null,values:TTSValues,defaults?:Defaults)=>void}){
   const [id,setId]=useState(draft.tts_model_id??'')
+  const [speaker,setSpeaker]=useState(draft.defaults.tts_speaker??service?.tts_speaker??undefined)
+  const [instruct,setInstruct]=useState(draft.defaults.tts_instruct??service?.tts_instruct??'')
   const model=choices.find(item=>item.id===id)
   return <div className="appForm">
     <label>TTS 模型<Select aria-label="TTS 模型" value={id} onChange={setId} options={[
-      {value:'',label:'沿用服务默认模型'},
+      {value:'',label:'本地 TTS'},
       ...choices.map(m=>({value:m.id,label:m.provider_name+' / '+m.model_id})),
       ...(id&&!model?[{value:id,label:'当前绑定不可用',disabled:true}]:[])
     ]}/></label>
     {model?<TTSParameters key={id} model={model} values={id===draft.tts_model_id?draft.tts_parameters??{}:{}}
-      onApply={values=>onApply(id,values)}/>:id?<Alert type="warning" message="当前 TTS 模型不可用，请选择其他模型。"/>:
-      <div className="appFormActions"><Button type="primary" onClick={()=>onApply(null,{})}>沿用服务模型</Button></div>}
+      onApply={values=>onApply(id,values)}/>:id?<Alert type="warning" message="当前 TTS 模型不可用，请选择其他模型。"/>:<>
+      <LocalTtsFields speaker={speaker} instruct={instruct} onSpeaker={setSpeaker} onInstruct={setInstruct}/>
+      <div className="appFormActions">
+        <Button type="link" onClick={()=>{setSpeaker(service?.tts_speaker??undefined);setInstruct(service?.tts_instruct??'')}}>恢复默认值</Button>
+        <Button type="primary" onClick={()=>onApply(null,{},{
+          ...draft.defaults,tts_speaker:speaker!==service?.tts_speaker?speaker??null:null,
+          tts_instruct:instruct.trim()&&instruct!==service?.tts_instruct?instruct:null,
+        })}>确定</Button>
+      </div></>}
   </div>
 }
 
@@ -107,14 +117,14 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
   const llmOptions=selectableLlmChoices(llms.choices,apiSpeech)
   const llmChoice=findLlmChoice(llms.choices,draft.provider_model_id??null,apiSpeech)
   const asrs=useQuery({queryKey:['available-api-asr-models',session.user.id],enabled:api,queryFn:()=>request<Choice[]>(root+'/available-api-asr-models')})
-  const tts=useQuery({queryKey:['available-api-tts-models',session.user.id],enabled:api,queryFn:()=>request<TTSChoice[]>(root+'/available-api-tts-models')})
+  const tts=useTtsCatalog(session.user.id,api)
   function stageRow(stage:Stage){
-    if(stage==='tts'&&api&&(tts.data?.length||draft.tts_model_id)){
+    if(stage==='tts'){
       const current=tts.data?.find(m=>m.id===draft.tts_model_id)
-      const form=<TTSModelSettings choices={tts.data??[]} draft={draft}
-        onApply={(tts_model_id,tts_parameters)=>{change({tts_model_id,tts_parameters});setOpen(undefined)}}/>
+      const form=<TTSModelSettings choices={tts.data??[]} draft={draft} service={view.service_defaults}
+        onApply={(tts_model_id,tts_parameters,defaults)=>{change({tts_model_id,tts_parameters,...(defaults?{defaults}:{})});setOpen(undefined)}}/>
       return <Row key="tts" title={labels.tts} hint="TTS">
-        <div className="cfgPick"><ModelName item={current} empty={draft.tts_model_id?'当前绑定不可用':'服务端默认 TTS'}/>
+        <div className="cfgPick"><ModelName item={current} empty={draft.tts_model_id?'当前绑定不可用':'本地 TTS'}/>
           <Button type="text" aria-label="配置语音合成" icon={<Icon name="SlidersHorizontal"/>} onClick={()=>setOpen(stage)}/>
           {mobile?<Drawer placement="bottom" height="auto" title="配置语音合成" open={open===stage} onClose={()=>setOpen(undefined)}>{open===stage&&form}</Drawer>:
             <Dialog title="配置语音合成" open={open===stage} onCancel={()=>setOpen(undefined)} footer={null}>{open===stage&&form}</Dialog>}
@@ -215,31 +225,42 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
     finally{setConfirm(false);setBusy(false)}
   }
   function number(key:'history_turns'|'silence_ms'|'max_tool_rounds'|'tool_result_timeout_s',label:string,min:number,max:number){
-    return <Row title={label} hint={'默认 '+(service?.[key]??'按上下文容量')+' · '+min+' – '+max}><Input aria-label={label} type="number" min={min} max={max} step={key==='tool_result_timeout_s'?0.1:1} placeholder={String(service?.[key]??'按上下文容量')} value={d[key]??''} onChange={e=>edit({[key]:e.target.value===''?null:e.target.valueAsNumber})}/></Row>
+    return <Row title={label} hint={'默认 '+(service?.[key]??'按上下文容量')+' · '+min+' – '+max}>
+      <Input aria-label={label} type="number" min={min} max={max} step={key==='tool_result_timeout_s'?0.1:1}
+        value={Number.isNaN(d[key])?'':d[key]??service?.[key]??''}
+        onChange={e=>edit({[key]:e.target.valueAsNumber})}
+        onBlur={()=>{if(Number.isNaN(d[key]))edit({[key]:null})}}/>
+    </Row>
   }
   function conversation(){
     const semantic=effective.vad_mode==='semantic_vad'
     return <div className="appSplit">
       <div className="appForm">
         <section className="panel">
-          <div className="title"><h2>系统提示词</h2><Button type="link" onClick={()=>setExpanded(d.instructions||'')}>展开编辑</Button></div>
+          <div className="title"><h2>系统提示词</h2><Button type="link" onClick={()=>setExpanded(d.instructions??service?.instructions??'')}>展开编辑</Button></div>
           <details><summary>默认提示词</summary><p>{service?.instructions??'空'}</p></details>
-          <Input.TextArea aria-label="系统提示词" rows={6} showCount maxLength={8000} placeholder={service?.instructions??'默认值为空'} value={d.instructions||''} onChange={e=>edit({instructions:e.target.value||null})}/>
+          <Input.TextArea aria-label="系统提示词" rows={6} showCount maxLength={8000}
+            value={d.instructions??service?.instructions??''} onChange={e=>edit({instructions:e.target.value})}/>
           <Dialog open={expanded!==undefined} title="编辑系统提示词" onCancel={()=>setExpanded(undefined)} onOk={()=>{edit({instructions:expanded||null});setExpanded(undefined)}}>
             <Input.TextArea aria-label="编辑系统提示词" value={expanded} rows={16} maxLength={8000} onChange={e=>setExpanded(e.target.value)}/>
           </Dialog>
         </section>
         <section className="panel"><h2>轮次与打断</h2>
           <Row title="打断策略" hint={'默认 '+overlap+' · '+(effective.overlap_policy==='listen_only'?'播放时继续聆听，等待当前回复结束。':'用户说话时可中止当前回复。')}>
-            <Select aria-label="打断策略" allowClear placeholder={overlap} value={d.overlap_policy??undefined} options={[{value:'barge_in_on_speech',label:'允许打断'},{value:'listen_only',label:'播放期间聆听'}]} onChange={v=>edit({overlap_policy:v??null})}/>
+            <Select aria-label="打断策略" allowClear placeholder={overlap} value={effective.overlap_policy??undefined} options={[{value:'barge_in_on_speech',label:'允许打断'},{value:'listen_only',label:'播放期间聆听'}]} onChange={v=>edit({overlap_policy:v??null})}/>
           </Row>
-          <Row title="轮次检测" hint={'默认 '+vad}><Select aria-label="轮次检测" allowClear placeholder={vad} value={d.vad_mode??undefined} options={[{value:'semantic_vad',label:'语义检测'},{value:'server_vad',label:'VAD'}]} onChange={v=>edit({vad_mode:v??null})}/></Row>
+          <Row title="轮次检测" hint={'默认 '+vad}><Select aria-label="轮次检测" allowClear placeholder={vad} value={effective.vad_mode??undefined} options={[{value:'semantic_vad',label:'语义检测'},{value:'server_vad',label:'VAD'}]} onChange={v=>edit({vad_mode:v??null})}/></Row>
           {semantic&&<Row title="Smart Turn" hint="关闭后使用 VAD。"><Switch aria-label="Smart Turn" checked={semantic} onChange={v=>edit({vad_mode:v?'semantic_vad':'server_vad'})}/></Row>}
           {number('silence_ms','静音等待（毫秒）',32,8000)}
         </section>
       </div>
       <div className="appForm"><section className="panel"><h2>上下文与模态</h2>
-        {number('history_turns','最大历史轮数',0,1000)}
+        <Row title="最大历史轮数" hint={'默认 '+(service?.history_turns??'按上下文容量')}>
+          <Select aria-label="最大历史轮数方式" value={d.history_turns==null?'auto':'fixed'}
+            options={[{value:'auto',label:service?.history_turns==null?'按上下文容量':'服务默认 · '+service.history_turns},{value:'fixed',label:'指定轮数'}]}
+            onChange={mode=>edit({history_turns:mode==='fixed'?effective.history_turns??0:null})}/>
+        </Row>
+        {d.history_turns!=null&&number('history_turns','指定最大历史轮数',0,1000)}
         <Row title="视频输入" hint={'默认 '+state(service?.video_input)+' · 仍需客户端授权摄像头'}><Switch aria-label="视频输入" checked={!!effective.video_input} onChange={video_input=>edit({video_input})}/></Row>
         <Row title="输出方式" hint={'默认 语音'+state(service?.output_audio)+' · 文本'+state(service?.output_text)}><div className="tools">语音<Switch aria-label="语音输出" checked={!!effective.output_audio} onChange={output_audio=>edit({output_audio})}/>文本<Switch aria-label="文本输出" checked={!!effective.output_text} onChange={output_text=>edit({output_text})}/></div></Row>
         {effective.output_audio===false&&effective.output_text===false&&<Alert type="error" message="至少启用一种输出方式"/>}

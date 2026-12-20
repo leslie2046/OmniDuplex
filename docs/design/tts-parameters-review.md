@@ -2,6 +2,12 @@
 
 [应用与 Playground 原型](console/tts-parameters-review.html?provider=qwen_audio&open=1)覆盖 TTS 模型绑定、应用默认参数和调试覆盖。[Provider 音色管理原型](console/tts-voice-library-review.html?view=models)从模型供应商进入各 TTS 模型的音色目录。[语音客户端原型](webui/tts-parameters-review.html?provider=qwen_audio)覆盖「设置 → 语音合成设置」。原型使用示例数据，展开页底「原型评审场景」可查看只读和异常状态。
 
+## 默认值实显与本地 TTS · 已审核
+
+- Playground 的系统提示词及会话参数、应用会话配置及工具限制直接显示当前有效值。恢复默认时清除该层覆盖并重新显示继承值。最大历史轮数的自动模式显示为「按上下文容量」，手动指定时允许输入 0。 [Playground 审核稿](console/playground-conversation-review.html)
+- 应用实际使用本地合成时，「快速接入」的应用信息与「模型配置」均显示「本地 TTS」。已绑定 API TTS 时显示供应商和模型，失效的绑定保留不可用状态。 [应用审核稿](console/app-session-settings-review.html)
+- 在「模型配置 → 配置语音合成」编辑发音人与语音合成提示词，随应用配置保存。在 Playground 调整这两项时，只影响下次调试连接，并遵循应用的客户端覆盖权限。 [本地 TTS 弹窗](console/app-session-settings-review.html?view=model&open=tts)
+
 ## Provider 音色管理
 
 - 管理员从「模型供应商 → 模型目录 → 管理音色」进入对应 TTS 模型。列表显示音色名称、供应商 ID 和「预置／自定义」来源，可按名称、ID 和来源筛选。

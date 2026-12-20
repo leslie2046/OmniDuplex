@@ -68,6 +68,41 @@ def test_cancel_before_dispatch_and_while_executing(monkeypatch):
     asyncio.run(scenario())
 
 
+def test_browser_mcp_preview_payload_is_not_persisted(monkeypatch):
+    async def scenario():
+        records, browser, upstream = [], [], []
+        done = asyncio.Event()
+
+        async def execute(*args):
+            return SimpleNamespace(request_id=args[-1], status="completed", elapsed_ms=300, output='{"result":"test weather"}')
+
+        async def publish(event):
+            browser.append(event)
+            if event["type"] == "console.mcp.completed":
+                done.set()
+
+        async def forward(raw):
+            upstream.append(json.loads(raw))
+
+        monkeypatch.setattr("app.mcp_executor.execute", execute)
+        relay = McpRelay(None, None, SimpleNamespace(id="ses", key_id=None), SimpleNamespace(send=forward),
+                         SimpleNamespace(send_json=publish), records.append)
+        relay.routes = {ROUTE.name: ROUTE}
+        await relay.observe(json.dumps({"type": "response.created", "response": {"id": "r1"}}))
+        await relay.observe(json.dumps({"type": "response.function_call_arguments.done",
+            "response_id": "r1", "call_id": "c1", "name": ROUTE.name, "arguments": '{"city":"fixture"}'}))
+        await asyncio.wait_for(done.wait(), 1)
+        await relay.close()
+        assert [event["type"] for event in browser] == ["console.mcp.started", "console.mcp.completed"]
+        assert browser[0]["response_id"] == browser[1]["response_id"] == "r1"
+        assert json.loads(browser[0]["arguments"]) == {"city": "fixture"}
+        assert json.loads(browser[1]["output"]) == {"result": "test weather"}
+        assert upstream[0]["item"]["output"] == browser[1]["output"]
+        assert "test weather" not in str(records) and '"city"' not in str(records)
+
+    asyncio.run(scenario())
+
+
 def test_mcp_history_scope_upsert_and_retention(setup):
     admin, member, pending = signin(setup,"owner"), signin(setup,"member"), signin(setup,"pending")
     assert change(admin,profile(member),"approve").is_success

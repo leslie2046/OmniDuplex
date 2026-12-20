@@ -7,13 +7,18 @@ import type { LiveTrace, RealtimeResponseLink } from './playground-turns'
 import {realtimeId, responseInputReference, type RealtimeInputReference} from './realtime-input-reference'
 
 export type Line = {id:string, speaker:string, text:string, channel:string, inputId?:string, responseId?:string, at?:string}
-export type PlaygroundOverrides={temperature?:number;max_tokens?:number;tts_speaker?:string;tts_parameters?:Record<string,string|number|boolean>;overlap_policy?:'barge_in_on_speech'|'listen_only'}
-export type ToolRecord = {call_id:string;name:string;request_id:string;status:string;elapsed_ms:number}
+export type PlaygroundOverrides={temperature?:number;max_tokens?:number;tts_speaker?:string;tts_instruct?:string;tts_parameters?:Record<string,string|number|boolean>;overlap_policy?:'barge_in_on_speech'|'listen_only'}
+export type ToolRecord = {call_id:string;name:string;request_id:string;status:string;elapsed_ms?:number;responseId?:string;inputId?:string;arguments?:string;output?:string}
+export type InputTiming={startedAt?:number;endpointAt?:number;speechEndAt?:number}
+export type PacketTiming={textAt?:number;audioAt?:number}
 type Events = {
   performance?:(record:LiveTrace)=>void
   response?:(link:RealtimeResponseLink)=>void
   playback?:(record:BrowserPlaybackRecord)=>void
   tool?:(record:ToolRecord)=>void
+  inputTiming?:(id:string,timing:InputTiming)=>void
+  packetTiming?:(id:string,timing:PacketTiming)=>void
+  level?:(rms:number)=>void
   waiting:(value:boolean)=>void
   interruptible?:(value:boolean)=>void
   speaking?:(value:boolean)=>void
@@ -49,7 +54,12 @@ export class Call {
   private interrupted=new Set<string>()
 
   private replyTimeout?:number
+  private pendingInput?:string
   private turn=0
+  private lastSpeech?:number
+  private speechFrames=0
+  private speechEnd?:number
+  private textResponses=new Map<string,string>()
 
   private timing:BrowserPlayback
 
@@ -76,6 +86,16 @@ export class Call {
     capture.port.onmessage=({data})=>{
       if(!this.ready) return
       if((this.socket?.bufferedAmount??0)>128000) return this.stop('网络拥堵，请重新连接。')
+      const samples=new Int16Array(data)
+      const rms=this.muted||!samples.length?0:Math.sqrt(samples.reduce((sum,sample)=>sum+(sample/32768)**2,0)/samples.length)
+      this.events.level?.(rms)
+      const now=performance.now()
+      // Match WebUI's estimate from at least five active frames in one speech run.
+      if(rms>=.008) {
+        if(this.lastSpeech===undefined||now-this.lastSpeech>=300){this.speechFrames=0;this.speechEnd=undefined}
+        this.lastSpeech=now
+        if(++this.speechFrames>=5)this.speechEnd=now
+      }
       this.inputMs+=20
       this.send({type:'input_audio_buffer.append',audio:btoa(String.fromCharCode(...new Uint8Array(data))),
         format:'pcm16',sample_rate_hz:16000,duration_ms:20,audio_end_ms:this.inputMs})
@@ -108,6 +128,7 @@ export class Call {
         ...(override.max_tokens!=null?{[model==='aura'?'max_response_output_tokens':'max_tokens']:override.max_tokens}:{})
       }
       const extras={...extra_body,...(!this.textOnly&&override.tts_speaker?{tts_speaker:override.tts_speaker}:{}),
+        ...(!this.textOnly&&override.tts_instruct?{tts_instruct:override.tts_instruct}:{}),
         ...(override.tts_parameters&&Object.keys(override.tts_parameters).length?{tts_parameters:override.tts_parameters}:{})}
       const prompt=instructions.trim()?{instructions}:{}
       const session=this.textOnly?
@@ -127,9 +148,11 @@ export class Call {
 
   sendText(value:string) {
     const text=value.trim()
-    if(!text||!this.textOnly||!this.ready||this.replyTimeout!==undefined||
+    if(!text||!this.ready||this.pendingInput||this.currentResponse||
       this.socket?.readyState!==WebSocket.OPEN) return false
     const id='item_'+(++this.turn)
+    this.pendingInput=id
+    this.events.inputTiming?.(id,{startedAt:performance.now()})
     this.send({type:'conversation.item.create',item:{
       id,type:'message',role:'user',content:[{type:'input_text',text}]
     }})
@@ -142,7 +165,7 @@ export class Call {
 
   mute(value:boolean) {
     this.muted=value
-    if(value)this.events.speaking?.(false)
+    if(value){this.events.speaking?.(false);this.events.level?.(0)}
     this.stream?.getAudioTracks().forEach(track=>{track.enabled=!value})
   }
 
@@ -204,10 +227,17 @@ export class Call {
   }
 
   private receive(e:RealtimeInputReference & {type:string,response_id?:string,response?:{id:string,status:string},item_id?:string,
-    input_item_id?:string,console_mcp_pending?:boolean,trace?:LiveTrace,playback_response_id?:string,error?:{code?:string},call_id?:string,name?:string,request_id?:string,status?:string,elapsed_ms?:number,delta?:string,text?:string,transcript?:string,audio?:string,sample_rate_hz?:number},received:number) {
+    input_item_id?:string,console_mcp_pending?:boolean,trace?:LiveTrace,playback_response_id?:string,error?:{code?:string},call_id?:string,name?:string,request_id?:string,status?:string,elapsed_ms?:number,delta?:string,text?:string,transcript?:string,audio?:string,sample_rate_hz?:number,arguments?:string,output?:string,item?:{id?:string},is_final?:boolean},received:number) {
     const type=e.type
     if(!this.textOnly){
       this.timing.observe(e,received)
+      if(type==='input_audio_buffer.speech_stopped'){
+        const inputId=realtimeId(e.item_id)||realtimeId(e.input_item_id)||realtimeId(e.item?.id)
+        const speechEndAt=this.speechEnd!==undefined&&received>=this.speechEnd&&received-this.speechEnd<=15000?this.speechEnd:undefined
+        if(inputId)this.events.inputTiming?.(inputId,{endpointAt:received,speechEndAt})
+        this.lastSpeech=this.speechEnd=undefined
+        this.speechFrames=0
+      }
       if(type==='input_audio_buffer.speech_started'&&this.ready&&!this.muted)this.events.speaking?.(true)
       else if(type==='input_audio_buffer.speech_stopped'||type==='input_audio_buffer.committed'||type==='input_audio_buffer.cleared')this.events.speaking?.(false)
     }
@@ -220,29 +250,36 @@ export class Call {
       this.currentResponse=undefined
       this.syncInterrupt()
     }
-    const link=responseInputReference(e)
+    const reference=responseInputReference(e)
+    const link=this.textOnly&&this.pendingInput&&!reference.inputId&&!reference.conflict?{inputId:this.pendingInput}:reference
+    if(id&&link.inputId&&(link.inputId===this.pendingInput||this.textResponses.has(id))){
+      if(this.textResponses.size>=128&&!this.textResponses.has(id))this.textResponses.delete(this.textResponses.keys().next().value!)
+      this.textResponses.set(id,link.inputId)
+    }
     if(id&&(link.inputId||link.conflict||type==='response.done'))this.events.response?.({id,...link,status:type==='response.done'?e.response?.status:undefined})
     if(type==='error'&&e.error?.code==='capacity_exhausted') return this.stop('平台并发已满，请稍后重新连接。')
     if(type==='error'||(type==='response.done'&&e.response?.status==='failed'))
       return this.stop('实时服务处理失败，请重试。')
     if(type==='console.performance.response') {
       if(e.trace&&typeof e.trace.id==='string'&&e.trace.stages&&typeof e.trace.stages==='object') {
-        this.events.performance?.(e.trace)
+        this.events.performance?.({...e.trace,responseId:realtimeId(e.playback_response_id)})
         if(!this.textOnly)this.timing.offer(e.playback_response_id,e.trace.id)
       }
       return
     }
-    if(type==='console.mcp.completed') {
-      if(typeof e.call_id==='string'&&typeof e.name==='string'&&typeof e.request_id==='string'&&typeof e.status==='string'&&typeof e.elapsed_ms==='number'&&Number.isFinite(e.elapsed_ms))
-        this.events.tool?.({call_id:e.call_id,name:e.name,request_id:e.request_id,status:e.status,elapsed_ms:e.elapsed_ms})
+    if(type==='console.mcp.started'||type==='console.mcp.completed') {
+      if(realtimeId(e.call_id)&&typeof e.call_id==='string'&&typeof e.name==='string'&&typeof e.request_id==='string'&&typeof e.status==='string')
+        this.events.tool?.({call_id:e.call_id,name:e.name,request_id:e.request_id,status:e.status,
+          elapsed_ms:Number.isFinite(e.elapsed_ms)?e.elapsed_ms:undefined,responseId:id||undefined,inputId:link.inputId,
+          arguments:typeof e.arguments==='string'?e.arguments:undefined,output:typeof e.output==='string'?e.output:undefined})
       return
     }
-    if(this.textOnly&&type==='response.done') {
-      if(e.console_mcp_pending===true) return
+    if(this.pendingInput&&type==='response.done'&&e.console_mcp_pending!==true&&
+      (this.textOnly||link.inputId===this.pendingInput||this.textResponses.get(id)===this.pendingInput)) {
       clearTimeout(this.replyTimeout)
       this.replyTimeout=undefined
+      this.pendingInput=undefined
       this.events.waiting(false)
-      return
     }
     if((type==='session.created'||type==='session.updated')&&!this.ready) {
       this.ready=true
@@ -254,16 +291,22 @@ export class Call {
       this.clearOutput(id||undefined)
       this.syncInterrupt()
     } else if(type==='response.output_audio.delta'||type==='response.audio.delta') {
-      if(!this.textOnly&&!this.interrupted.has(id))this.play(e.delta||e.audio||'',e.sample_rate_hz??24000,id,received,e.item_id)
+      const data=e.delta||e.audio
+      if(id&&data&&!this.interrupted.has(id))this.events.packetTiming?.(id,{audioAt:received})
+      if(!this.textOnly&&data&&!this.interrupted.has(id))this.play(data,e.sample_rate_hz??24000,id,received,e.item_id)
     } else if(/input_audio_transcription|input_audio_transcript|asr\.transcript/.test(type)) {
       const text=e.transcript??e.text??e.delta
       const asrId=realtimeId(e.item_id)||realtimeId(e.input_item_id)
+      if(asrId&&text&&(/completed|done|final/.test(type)||e.is_final===true||type==='asr.transcript'))
+        this.events.inputTiming?.(asrId,{startedAt:received})
       if(text) this.events.transcript({speaker:'我',channel:'asr',id:'in-'+(asrId||''),text,inputId:asrId},
         type.endsWith('.delta')&&e.transcript===undefined&&e.text===undefined)
     } else if(/^response\.(output_)?(audio_transcript|text)\.(delta|done)$/.test(type)) {
       const text=e.transcript??e.text??e.delta
+      if(id&&text?.trim()&&!this.interrupted.has(id))this.events.packetTiming?.(id,{textAt:received})
       if(text) this.events.transcript({speaker:'助手',channel:type.includes('audio')?'audio':'text',
-        id:'out-'+(this.textOnly?this.turn:id||e.item_id||''),text,responseId:id||undefined},type.endsWith('.delta'))
+        id:'out-'+(this.textOnly?(this.textResponses.get(id)??this.pendingInput??id):id||e.item_id||''),
+        text,responseId:id||undefined},type.endsWith('.delta'))
     }
   }
 
