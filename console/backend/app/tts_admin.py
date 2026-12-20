@@ -14,7 +14,7 @@ from .provider_credentials import CredentialError
 from .tts_catalog import VoiceView, adapter_for, choice, upstream_env, voice_directory
 
 import httpx
-from omniduplex_native.api_tts import ADAPTERS, ResponseTTS, TTSError, settings_from_env
+from omniduplex_native.api_tts import ADAPTERS, ResponseTTS, TTSError, settings_from_config
 
 
 class VoiceInput(BaseModel):
@@ -125,7 +125,7 @@ def mount_voice_routes(api, cfg, database, admin, owned, owned_model, commit):
         try:
             env = upstream_env(cfg, m, p, selected)
             env["OMNI_TTS_API_VOICE"] = value.voice
-            profile, voice, language, instructions, _, _ = settings_from_env(env)
+            profile, voice, language, instructions, _, _ = settings_from_config(env)
         except (CredentialError, ValueError, TypeError, KeyError):
             raise HTTPException(409, "tts_preview_unavailable") from None
         db.rollback()  # Release the directory row locks before the upstream call.

@@ -20,7 +20,7 @@ from .provider_presets import configured
 plugins = Path(__file__).resolve().parents[3] / "plugins"
 if plugins.is_dir():
     sys.path.append(str(plugins))
-from omniduplex_native.api_tts import settings_from_env
+from omniduplex_native.api_tts import settings_from_config
 from omniduplex_native.api_tts_profile import parameter_rules, provider_catalog, resolve_parameters, voice_profile
 
 REF = "tts:"
@@ -168,6 +168,13 @@ def upstream_env(cfg, m, p, selected):
             raise ValueError("Xfyun requires app_id, key and secret")
         env.update({"OMNI_TTS_API_APP_ID": credentials["app_id"], "OMNI_TTS_API_KEY": credentials["key"],
                     "OMNI_TTS_API_SECRET": credentials["secret"]})
+    elif adapter == "volcengine" and key.lstrip().startswith("{"):
+        credentials = json.loads(key)
+        if not isinstance(credentials, dict) or set(credentials) != {"app_id", "key"} or not all(
+                isinstance(value, str) and value.strip() and value.isascii() and value.isprintable()
+                for value in credentials.values()):
+            raise ValueError("Volcengine legacy authentication requires app_id and key")
+        env.update({"OMNI_TTS_API_APP_ID": credentials["app_id"], "OMNI_TTS_API_KEY": credentials["key"]})
     return env
 
 
@@ -186,7 +193,7 @@ def managed_tts_config(db, cfg, descriptor):
     model = choice(db, m, p)
     try:
         env = upstream_env(cfg, m, p, model)
-        settings_from_env(env)
+        settings_from_config(env)
     except (ValueError, CredentialError, TypeError):
         return None
     return {"env": env, "voices": [voice.id for voice in model.voices]}

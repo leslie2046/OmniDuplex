@@ -1,6 +1,7 @@
 import json
 from contextlib import ExitStack
 from threading import Thread
+from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 from websockets.sync.server import serve
@@ -9,12 +10,25 @@ from app.api_route_proof import TTS_ACK_FIELD, TTS_ROUTE_FIELD
 from app.config import Settings
 from app.main import create_app
 from app.protocol import LLM_ACK_FIELD
+from app.tts_catalog import upstream_env
 from tests.test_access import change, profile, setup, signin
 from tests.test_managed_api_routes import descriptor, settings
 
 TOKEN = "fixture_private_tts_resolver_token_32bytes"
 APP_ROOT = "/api/me/apps"
 PROVIDER_ROOT = "/api/admin/providers"
+
+
+def test_volcengine_legacy_auth_uses_console_credentials(monkeypatch):
+    monkeypatch.setattr("app.tts_catalog.decrypt", lambda *_: '{"app_id":"legacy-app","key":"legacy-key"}')
+    cfg = SimpleNamespace(provider_key_dir=None)
+    provider = SimpleNamespace(preset_id="volcengine", connection_ref=None, base_url="https://openspeech.bytedance.com",
+                               credential_ciphertext="stored", issuer="issuer", id="provider")
+    model = SimpleNamespace(model_id="seed-tts-2.0", credential_ciphertext=None)
+    selected = SimpleNamespace(default_voice="zh_female_vv_uranus_bigtts")
+    config = upstream_env(cfg, model, provider, selected)
+    assert config["OMNI_TTS_API_APP_ID"] == "legacy-app"
+    assert config["OMNI_TTS_API_KEY"] == "legacy-key"
 
 
 def test_tts_voice_catalog_and_managed_gateway(setup):

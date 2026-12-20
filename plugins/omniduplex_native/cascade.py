@@ -29,9 +29,9 @@ from omniduplex_native.stage_timing import (has_pcm, llm_token_counts, llm_reaso
 from omniduplex_native.tts_stream import plan as plan_tts, plan_api as plan_api_tts
 from omniduplex_native.tool_parser import parser_name_for_model
 from omniduplex_native.api_profile import enabled as api_stage_enabled, api_prompt, shared, use_api
-from omniduplex_native.api_tts_profile import parameter_rules, resolve_parameters, voice_profile
+from omniduplex_native.api_tts_profile import parameter_rules, voice_profile
 from omniduplex_native.api_tts_routes import (
-    TTS_CATALOG, TTS_FIELD, TTS_INFO, TTS_HASH, TTS_PARAMETERS, deployment_catalog, tts_route_for_update,
+    TTS_FIELD, TTS_INFO, TTS_HASH, TTS_PARAMETERS, tts_route_for_update,
 )
 from omniduplex_native.api_routes import ROUTE_FIELD, ROUTE_INFO, route_for_update, signing_key
 from omniduplex_native.api_asr_routes import ASR_FIELD, ASR_INFO, ASR_HASH, ASR_ACK_FIELD, enabled as api_asr_enabled, asr_route_for_update
@@ -40,7 +40,7 @@ logger = logging.getLogger(__name__)
 
 TTS_KEYS = ("tts_speaker", "tts_language", "tts_instruct")
 PRIVATE = frozenset({ROUTE_INFO, "_api_route_proof_hash", "_shared_local", "cascade_batch", "cascade_results", "cascade_exchanges", "cascade_api_calls", ASR_INFO, ASR_HASH, ASR_ACK_FIELD})
-PRIVATE |= {TTS_INFO, TTS_HASH, TTS_PARAMETERS, TTS_CATALOG}
+PRIVATE |= {TTS_INFO, TTS_HASH, TTS_PARAMETERS}
 
 
 def register():
@@ -249,12 +249,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         return tuple(configured)
 
     async def prepare_runtime_config(self, config, *, model_config):
-        initial = {}
-        if self.api_tts and TTS_FIELD not in (config.extra_body or {}):
-            catalog = await deployment_catalog()
-            if catalog:
-                initial[TTS_CATALOG] = catalog
-        return self.runtime_config_for_update(config, initial)
+        return self.runtime_config_for_update(config, {})
 
     def runtime_config_for_update(self, config, current):
         updated = dict(current)
@@ -265,19 +260,12 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             try:
                 if TTS_FIELD in extra:
                     updated.update(tts_route_for_update(extra.pop(TTS_FIELD), current, signing_key()))
-                    updated.pop(TTS_CATALOG, None)
                 if TTS_PARAMETERS in extra:
                     values = extra.pop(TTS_PARAMETERS)
                     if (not isinstance(values, dict) or len(values) > 20
                             or any(len(k) > 32 or type(v) not in (str, bool, int, float)
                                    or isinstance(v, str) and len(v) > 1000 for k, v in values.items())):
                         raise ValueError("Invalid TTS parameters")
-                    if catalog := updated.get(TTS_CATALOG):
-                        options = dict(values)
-                        voice = options.pop("voice", catalog["voice"])
-                        if voice not in catalog["voices"]:
-                            raise ValueError("Unsupported TTS voice")
-                        resolve_parameters(catalog["provider"], catalog["model"], voice, options)
                     updated[TTS_PARAMETERS] = dict(values)
             except ValueError as exc:
                 raise DuplexRuntimeConfigError(str(exc)) from None

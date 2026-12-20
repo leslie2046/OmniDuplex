@@ -7,7 +7,6 @@ from dataclasses import dataclass, field, replace
 from email.utils import formatdate
 import hmac
 import json
-import os
 import struct
 from urllib.parse import urlencode, urlsplit
 from uuid import uuid4
@@ -45,7 +44,7 @@ class Provider:
         return self.name in {"vllm", "vllm_http"}
 
 
-def provider_config(name, catalog, local_url, model, *, env=os.environ):
+def provider_config(name, catalog, local_url, model, *, env):
     entry = catalog.get(name)
     if name not in ADAPTERS or not isinstance(entry, dict):
         raise ValueError("Unknown TTS provider")
@@ -56,7 +55,7 @@ def provider_config(name, catalog, local_url, model, *, env=os.environ):
     model_entry = voice_profile(name, model, catalog=catalog)
     properties.update({key: model_entry[key] for key in ("streaming_input", "input_mode") if key in model_entry})
     profile = Provider(name=name, model=model, **properties)
-    # Only deployment settings can select an endpoint or provider account.
+    # Endpoints and credentials come from the Console provider configuration.
     endpoint = profile.endpoint
     if profile.local:
         endpoint = local_url.rstrip("/") + endpoint
@@ -85,7 +84,7 @@ def provider_config(name, catalog, local_url, model, *, env=os.environ):
     return replace(profile, endpoint=endpoint)
 
 
-def settings_from_env(env=os.environ):
+def settings_from_config(env):
     catalog = provider_catalog()
     name = env.get("OMNI_TTS_API_PROVIDER", "")
     model = env.get("OMNI_TTS_API_MODEL", "")

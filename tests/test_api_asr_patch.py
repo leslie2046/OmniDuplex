@@ -79,6 +79,13 @@ class SessionPatchTests(unittest.TestCase):
         self.apply_asr()
         self.assertEqual(self.path.read_text(), combined)
 
+    def test_upgrade_removes_legacy_deployment_catalog(self):
+        self.apply_aura()
+        self.apply_asr()
+        combined = self.assert_combined()
+        legacy = combined.replace(asr.SESSION_ACK, asr.LEGACY_SESSION_ACK)
+        self.assertEqual(asr.session_ack_source(legacy), combined)
+
     def test_unknown_or_ambiguous_source_fails_closed(self):
         for source in ("def unknown(): pass\n",
                        self.source + self.source,
