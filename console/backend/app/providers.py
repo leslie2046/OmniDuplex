@@ -19,8 +19,8 @@ from .provider_discovery import discover_models, supports_discovery
 from .probe_guard import provider_probe_running
 from .credential_preview import contains_mask, key_preview
 from .tts_admin import mount_voice_routes
-from .tts_catalog import (VoiceView, adapter_for, ensure_tts_presets, official_voices,
-                          preset_tts_models, voice_directory)
+from .tts_catalog import (VoiceView, XfyunCredentialError, adapter_for, ensure_tts_presets, official_voices,
+                          preset_tts_models, voice_directory, xfyun_credentials)
 
 
 class ProviderInput(BaseModel):
@@ -245,6 +245,13 @@ def provider_router(cfg, database, admin):
         if value.connection_ref is not None or not valid_root(preset, value.base_url):
             raise HTTPException(422, "invalid_provider_connection")
 
+    def validate_key_format(p, raw):
+        if p.preset_id == "xfyun":
+            try:
+                xfyun_credentials(raw)
+            except XfyunCredentialError:
+                raise HTTPException(422, "invalid_xfyun_credentials") from None
+
     def save_key(db, p, value):
         if value.api_key is None:
             if p.credential_ciphertext and p.base_url != value.base_url:
@@ -254,6 +261,7 @@ def provider_router(cfg, database, admin):
         if not raw:
             p.credential_ciphertext = None
             return
+        validate_key_format(p, raw)
         existing = existing_credentials(db, p.issuer)
         try:
             p.credential_ciphertext = encrypt(cfg.provider_key_dir, p.issuer, p.id, raw, create=not existing)
@@ -272,6 +280,7 @@ def provider_router(cfg, database, admin):
         if p.connection_ref is not None:
             # Reconfigure legacy provider rows before saving a model key.
             raise HTTPException(409, "model_key_requires_managed_provider")
+        validate_key_format(p, raw)
         try:
             m.credential_ciphertext = encrypt(cfg.provider_key_dir, p.issuer, model_identity(p.id, m.id),
                 raw, create=not existing_credentials(db, p.issuer))

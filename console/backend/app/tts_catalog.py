@@ -34,6 +34,22 @@ TTS_ADAPTERS = {"vllm": "vllm", "minimax": "minimax", "openai": "openai",
 QWEN_TTS_ADAPTERS = ("qwen_audio", "qwen_realtime", "cosyvoice")
 
 
+class XfyunCredentialError(ValueError):
+    """The stored Xfyun credential is missing required fields or has invalid values."""
+
+
+def xfyun_credentials(raw):
+    try:
+        credentials = json.loads(raw)
+    except (ValueError, RecursionError):
+        raise XfyunCredentialError from None
+    if not isinstance(credentials, dict) or set(credentials) != {"app_id", "key", "secret"} or not all(
+            isinstance(value, str) and value.strip() and value.isascii() and value.isprintable()
+            for value in credentials.values()):
+        raise XfyunCredentialError
+    return credentials
+
+
 class VoiceView(BaseModel):
     id: str
     name: str
@@ -212,9 +228,7 @@ def upstream_env(cfg, m, p, selected):
         env["OMNI_TTS_API_ENDPOINT"] = "wss://" + host + "/ws/v1/t2a_v2"
     elif adapter == "xfyun_clone":
         # Store all three Xfyun credentials in the encrypted model/provider key.
-        credentials = json.loads(key)
-        if not isinstance(credentials, dict) or set(credentials) != {"app_id", "key", "secret"}:
-            raise ValueError("Xfyun requires app_id, key and secret")
+        credentials = xfyun_credentials(key)
         env.update({"OMNI_TTS_API_APP_ID": credentials["app_id"], "OMNI_TTS_API_KEY": credentials["key"],
                     "OMNI_TTS_API_SECRET": credentials["secret"]})
     elif adapter == "volcengine" and key.lstrip().startswith("{"):
