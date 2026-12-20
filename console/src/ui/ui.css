@@ -48,12 +48,16 @@ body {
   .ant-modal .ant-modal-content, .ant-drawer .ant-drawer-body { padding: var(--od-space-4); }
 }
 
-.od-usage-pie { margin:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);align-items:center;gap:var(--od-space-3);padding:var(--od-space-3) 0 }
-.od-usage-pie svg { display:block;width:100%;max-width:calc(var(--od-row) * 3);height:auto;justify-self:center }
-.od-pie-sdk { fill:var(--od-blue) }
-.od-pie-browser { fill:var(--od-action) }
-.od-pie-arc { fill:none;stroke:var(--od-action) }
+.od-usage-pie { margin:0;display:flex;flex-wrap:wrap;align-items:center;gap:var(--od-space-6) }
+.od-usage-pie svg { display:block;inline-size:calc(var(--od-row) * 2 + var(--od-space-4));height:auto }
+.od-usage-pie circle { fill:none;stroke-width:16;cursor:pointer }
+.od-usage-pie circle[data-source="browser"] { stroke:var(--od-success) }
+.od-usage-pie circle[data-source="sdk"] { stroke:var(--od-blue) }
+.od-usage-pie[data-selected="browser"] circle[data-source="sdk"],.od-usage-pie[data-selected="sdk"] circle[data-source="browser"] { stroke:var(--od-line) }
+.od-pie-number,.od-pie-caption { text-anchor:middle;pointer-events:none;font-family:var(--od-font);font-variant-numeric:lining-nums tabular-nums }
+.od-pie-number { fill:var(--od-text);font-size:var(--od-heading);font-weight:600 }
+.od-pie-caption { fill:var(--od-muted);font-size:calc(var(--od-caption) - var(--od-space-1)) }
 .od-usage-pie ul { display:grid;gap:var(--od-space-2);list-style:none;margin:0;padding:0 }
-.od-usage-pie li { border-inline-start:var(--od-space-1) solid var(--od-blue);padding-inline-start:var(--od-space-2) }
-.od-usage-pie li[data-source="browser"] { border-inline-start-color:var(--od-action) }
-.od-usage-pie li small { display:block }
+.od-usage-pie button::before { content:'';inline-size:var(--od-space-3);border-top:2px solid var(--od-success) }
+.od-usage-pie button[data-source="sdk"]::before { border-top-style:dashed;border-top-color:var(--od-blue) }
+.od-usage-pie button[aria-pressed="true"] { background:var(--od-selected);color:var(--od-link) }

@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OmniDuplex · 仪表盘图表与刷新审核稿</title>
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/console.css">
+<link rel="stylesheet" href="ui/controls.css">
+<link rel="stylesheet" href="ui/components.css">
+<style>
+  .nav-toggle{display:none}
+  .review-controls{border-bottom:1px solid var(--od-line);padding-block-end:var(--od-space-2)}
+  .filters input,.filters select{max-width:100%}
+  .refresh-group{display:inline-flex;align-items:stretch;max-width:100%}
+  .refresh-group button{border-start-end-radius:0;border-end-end-radius:0}
+  .refresh-group select{border-start-start-radius:0;border-end-start-radius:0;border-inline-start:0}
+  .stats{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,2.1fr);gap:var(--od-gap)}
+  .metric-card{display:grid;align-content:start;gap:var(--od-space-3);min-width:0}
+  .metric-card h3,.mini-stat h3{font:inherit;color:var(--od-muted)}
+  .stat-heading{display:flex;align-items:center;gap:var(--od-space-2);min-width:0}
+  .stat-value{display:block;font:600 var(--od-display)/1.15 var(--od-font);font-variant-numeric:lining-nums tabular-nums;overflow-wrap:anywhere}
+  .session-split,.token-split,.mini-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--od-space-3)}
+  .session-split{grid-template-columns:repeat(auto-fit,minmax(66px,1fr));gap:var(--od-space-2)}
+  .token-split{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .token-split>div{display:flex;flex-direction:column;min-width:0}
+  .token-split .stat-value{order:-1;font-size:var(--od-title);line-height:1.5;text-align:start}
+  .session-split dt{margin-bottom:var(--od-space-1)}
+  .session-split dd{text-align:start;font-variant-numeric:lining-nums tabular-nums;font-weight:600}
+  .status-open{color:var(--od-success)}
+  .status-ended{color:var(--od-blue)}
+  .status-unknown{color:var(--od-muted)}
+  .mini-stat{display:grid;gap:var(--od-space-1);min-width:0;padding-block:var(--od-space-3)}
+  .mini-stat .stat-value{font-size:var(--od-title)}
+  .mini-stat small,.metric-card small{font:400 var(--od-caption)/1.2 var(--od-font)}
+  .help-button{display:grid;place-items:center;padding:0;min-height:var(--od-compact);min-width:var(--od-compact);color:var(--od-muted)}
+  .help-button svg{width:16px;height:16px}
+  .charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--od-gap)}
+  .chart-card{display:grid;align-content:start;gap:var(--od-space-3);min-width:0}
+  .plot{position:relative;min-width:0}
+  canvas{display:block;width:100%;height:208px;touch-action:pan-y}
+  canvas:focus-visible{border-radius:var(--od-control-radius)}
+  .plot-tip{pointer-events:none;position:absolute;inset-block-start:var(--od-space-2);z-index:1;padding:var(--od-space-2) var(--od-space-3);background:var(--od-surface);border:1px solid var(--od-line);border-radius:var(--od-control-radius);box-shadow:var(--od-elevation);font-variant-numeric:lining-nums tabular-nums;min-inline-size:112px;max-inline-size:calc(100% - var(--od-space-4))}
+  .plot-tip small{display:block;white-space:nowrap}
+  .plot-tip dl{display:grid;grid-template-columns:auto auto;gap:var(--od-space-1) var(--od-space-3)}
+  .plot-tip dd{text-align:end;font-weight:600}
+  .plot-tip p{margin-bottom:var(--od-space-1);color:var(--od-text);font-weight:600;font-size:var(--od-caption)}
+  .legend{display:flex;flex-wrap:wrap;align-items:center;gap:var(--od-space-1) var(--od-space-3);min-height:var(--od-compact)}
+  .legend button{border:0;padding:0 var(--od-space-1);min-height:var(--od-compact);font-size:var(--od-caption)}
+  .usage-legend [aria-pressed="true"]{background:var(--od-selected);color:var(--od-link)}
+  .swatch{display:inline-block;inline-size:var(--od-space-3);border-top:2px solid var(--od-success);flex:none}
+  .swatch[data-series="ended"],.swatch[data-series="sdk"]{border-color:var(--od-blue);border-top-style:dashed}
+  .swatch[data-series="turns"]{border-color:var(--od-violet)}
+  .usage-body{display:flex;flex-wrap:wrap;align-items:center;gap:var(--od-space-8)}
+  .donut{display:grid;place-items:center;width:124px;height:124px;border-radius:50%;background:conic-gradient(var(--od-success) var(--browser-share,0%),var(--od-blue) 0);flex:none;cursor:pointer}
+  .donut[data-selection="browser"]{background:conic-gradient(var(--od-success) var(--browser-share),var(--od-line) 0)}
+  .donut[data-selection="sdk"]{background:conic-gradient(var(--od-line) var(--browser-share),var(--od-blue) 0)}
+  .donut-center{display:grid;align-content:center;justify-items:center;background:var(--od-surface);border-radius:50%;width:88px;height:88px}
+  .donut-center b{font:600 var(--od-title)/1.1 var(--od-font);font-variant-numeric:lining-nums tabular-nums}
+  .usage-legend{display:grid;gap:var(--od-space-2)}
+  .record-table th,.record-table td{text-align:start}
+  .record-table th:last-child,.record-table td:last-child{text-align:end}
+  #session-records{scroll-margin-block-start:var(--od-space-4)}
+  #session-records:target .record-user{background:var(--od-selected);color:var(--od-link)}
+  .empty-state{text-align:center;padding:var(--od-space-8) var(--od-space-2);color:var(--od-muted)}
+  .sr{position:absolute;inline-size:1px;block-size:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+  @media(max-width:1000px){.nav-toggle{display:inline-flex}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.token-card{grid-column:1/-1}}
+  @media(max-width:700px){
+    .charts{grid-template-columns:minmax(0,1fr)}
+    .stats,.mini-stats{gap:var(--od-space-2)}
+    .stat-value{font-size:var(--od-title)}
+    .token-split{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .metric-card,.mini-stat{padding:var(--od-space-3)}
+    .mini-stat .stat-value{font-size:var(--od-heading)}
+    .session-split{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .session-split dt{font-size:var(--od-caption);overflow-wrap:anywhere}
+    .plot-tip{inset-block-start:var(--od-space-1)}
+    canvas{height:181px}
+    .usage-body{gap:var(--od-space-4)}
+    .record-table,.record-table tbody{display:block}
+    .record-table thead{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%)}
+    .record-table tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--od-space-1) var(--od-space-2);padding-block:var(--od-space-2);border-bottom:1px solid var(--od-line)}
+    .record-table :is(td,td:last-child){border:0;height:auto;padding:0;min-width:0;white-space:normal;text-align:start}
+    .record-table td:first-child{grid-column:1/-1}
+    .record-table td:last-child{justify-self:start}
+    .record-table td[data-label]::before{display:block;content:attr(data-label);color:var(--od-muted);font-size:var(--od-caption)}
+  }
+  @media(max-width:365px){.mini-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.mini-stat:last-child{grid-column:1/-1}}
+</style>
+</head>
+<body>
+<aside id="sidebar" aria-label="控制台导航">
+  <div class="brand"><i data-icon="AudioLines"></i>OmniDuplex</div>
+  <small>个人</small>
+  <a class="navlink on" href="#dashboard" aria-current="page"><span data-icon="ChartNoAxesCombined"></span>仪表盘</a>
+  <span class="navlink"><span data-icon="Mic"></span>Playground</span>
+  <span class="navlink"><span data-icon="Blocks"></span>应用</span>
+  <span class="navlink"><span data-icon="Plug"></span>MCP</span>
+  <small data-admin>推理管理</small>
+  <span class="navlink" data-admin><span data-icon="Workflow"></span>推理服务</span>
+  <span class="navlink" data-admin><span data-icon="Boxes"></span>模型供应商</span>
+  <span class="navlink" data-admin><span data-icon="Bell"></span>告警中心</span>
+  <small data-admin>系统管理</small>
+  <span class="navlink" data-admin><span data-icon="Users"></span>用户管理</span>
+  <span class="navlink" data-admin><span data-icon="Settings2"></span>系统设置</span>
+</aside>
+<button type="button" class="veil" aria-label="关闭导航"></button>
+<header>
+  <div class="row crumb"><button type="button" class="ghost nav-toggle" id="nav-toggle" aria-controls="sidebar" aria-expanded="false" aria-label="打开导航" data-icon="PanelLeft"></button><span>个人</span><span aria-hidden="true">›</span><strong>仪表盘</strong></div>
+  <div class="row"><button type="button" class="ghost" id="theme" aria-label="切换深色主题" data-icon="Sun"></button><span class="wide" id="preview-role">演示管理员</span></div>
+</header>
+<main id="dashboard">
+  <div class="between review-controls">
+    <div class="row"><small>仪表盘审核原型 · 模拟数据</small><a class="btn text" href="#session-records">查看会话记录</a></div>
+    <label class="row">演示状态<select id="scenario"><option value="normal">有数据</option><option value="large-tokens">大用量示例</option><option value="empty">无数据</option><option value="unknown">有未知会话</option><option value="failure">刷新失败</option></select></label>
+  </div>
+  <div class="between"><div><h1>仪表盘</h1><small>平台汇总 · 当前身份域</small></div>
+    <div class="row"><button type="button" data-preview="创建应用"><span data-icon="Plus"></span>创建应用</button><button type="button" class="primary" data-preview="在线调试"><span data-icon="Mic"></span>在线调试</button></div></div>
+  <div class="between"><h2>会话与用量</h2><div class="row filters" aria-label="平台筛选与刷新">
+    <select id="app" aria-label="筛选平台用量应用"><option value="all">平台 · 全部应用</option><option value="voice">语音助手</option><option value="support">客服助手</option></select>
+    <select id="period" aria-label="时间范围"><option value="today">今天</option><option value="week">近 7 天</option><option value="month">近 30 天</option><option value="custom">自定义日期</option></select>
+    <button class="text" id="reset" type="button">重置</button>
+    <div class="refresh-group">
+      <button type="button" id="refresh" aria-label="刷新仪表盘"><span data-icon="RotateCcw"></span>刷新</button>
+      <select id="interval" aria-label="自动刷新频率"><option value="0">关闭</option><option value="30" selected>30 秒</option><option value="60">1 分钟</option><option value="300">5 分钟</option><option value="900">15 分钟</option><option value="1800">30 分钟</option><option value="3600">1 小时</option></select>
+    </div>
+  </div></div>
+  <div class="row filters" id="date-fields" hidden>
+    <label>开始日期 <input id="start" type="date" value="2026-12-20" max="2026-12-20"></label>
+    <label>结束日期 <input id="end" type="date" value="2026-12-20" max="2026-12-20"></label>
+  </div>
+  <div class="between"><small>时间使用 UTC。</small><small id="freshness" role="status">最近更新 08:36:20 UTC</small></div>
+  <p id="dashboard-alert" class="info" role="alert" hidden></p>
+  <div class="stats" aria-label="平台核心指标">
+    <section class="metric-card" aria-labelledby="sessions-title">
+      <div class="stat-heading"><h3 id="sessions-title">会话数</h3><button class="ghost help-button" type="button" data-help="sessions" aria-label="会话数口径" data-icon="Info"></button></div>
+      <strong id="sessions-total" class="stat-value">64</strong>
+      <dl class="session-split"><div><dt>进行中</dt><dd id="sessions-open" class="status-open">2</dd></div><div><dt>已完成</dt><dd id="sessions-ended" class="status-ended">62</dd></div><div id="unknown-stat" hidden><dt>状态未知</dt><dd id="sessions-unknown" class="status-unknown">0</dd></div></dl>
+    </section>
+    <section class="metric-card" aria-labelledby="turns-title">
+      <div class="stat-heading"><h3 id="turns-title">对话轮数</h3><button class="ghost help-button" type="button" data-help="turns" aria-label="对话轮数口径" data-icon="Info"></button></div>
+      <strong class="stat-value"><span id="turns-total">214</span> <small>轮</small></strong>
+    </section>
+    <section class="metric-card token-card" aria-labelledby="token-title">
+      <div class="stat-heading"><h3 id="token-title">Token 用量</h3><button class="ghost help-button" type="button" data-help="token" aria-label="Token 用量口径" data-icon="Info"></button></div>
+      <dl class="token-split"><div><dt>总量</dt><dd id="tokens-total" class="stat-value">10.1 K</dd></div><div><dt>输入</dt><dd id="tokens-input" class="stat-value">7.9 K</dd></div><div><dt>输出</dt><dd id="tokens-output" class="stat-value">2.3 K</dd></div><div><dt>音频</dt><dd class="stat-value" aria-label="音频 Token 暂未采集">—</dd></div></dl>
+    </section>
+  </div>
+  <div class="mini-stats" aria-label="通话表现">
+    <section class="mini-stat"><div class="stat-heading"><h3>通话时长</h3><button class="ghost help-button" type="button" data-help="duration" aria-label="通话时长口径" data-icon="Info"></button></div><strong class="stat-value"><span id="duration-value">87</span> <small>分钟</small></strong></section>
+    <section class="mini-stat"><div class="stat-heading"><h3>平均首音延迟</h3><button class="ghost help-button" type="button" data-help="ttfa" aria-label="平均首音延迟口径" data-icon="Info"></button></div><strong class="stat-value"><span id="ttfa-value">288</span> <small>ms</small></strong></section>
+    <section class="mini-stat"><div class="stat-heading"><h3>连接成功率</h3><button class="ghost help-button" type="button" data-help="success" aria-label="连接成功率口径" data-icon="Info"></button></div><strong class="stat-value"><span id="success-value">100</span> <small>%</small></strong></section>
+  </div>
+  <div class="charts">
+    <section class="chart-card" aria-labelledby="session-chart-title">
+      <div class="between"><h2 id="session-chart-title">每小时会话数</h2><small>按连接开始小时 · UTC</small></div>
+      <div class="plot" data-plot="sessions"><canvas tabindex="0" aria-label="每小时已完成会话数图表" aria-describedby="chart-instructions"></canvas><div class="plot-tip" aria-hidden="true" hidden></div></div>
+      <div class="legend"><span class="row"><span class="swatch" data-series="ended"></span><small>已完成</small></span></div>
+    </section>
+    <section class="chart-card" aria-labelledby="turn-chart-title">
+      <div class="between"><h2 id="turn-chart-title">每小时对话轮数</h2><small>UTC</small></div>
+      <div class="plot" data-plot="turns"><canvas tabindex="0" aria-label="每小时对话轮数图表" aria-describedby="chart-instructions"></canvas><div class="plot-tip" aria-hidden="true" hidden></div></div>
+      <div class="legend"><span class="row"><span class="swatch" data-series="turns"></span><small>对话轮数</small></span></div>
+    </section>
+  </div>
+  <p id="chart-instructions" class="sr">使用左右方向键选择小时。回车固定或取消固定，Esc 清除选中。两个图表同步显示选中的小时。</p>
+  <p id="chart-reading" class="sr" aria-live="polite"></p>
+  <section class="stack tight" aria-labelledby="usage-title">
+    <div class="stat-heading"><h2 id="usage-title">用量分布</h2><button class="ghost help-button" type="button" data-help="usage" aria-label="用量分布口径" data-icon="Info"></button></div>
+    <div class="usage-body" id="usage-body">
+      <div class="donut" aria-hidden="true"><div class="donut-center"><b id="usage-number">64</b><small id="usage-label">全部会话</small></div></div>
+      <div class="usage-legend legend" aria-label="按接入方式查看用量"><button type="button" data-usage="browser" aria-pressed="false"><span class="swatch" data-series="open"></span>浏览器 <small id="browser-label"></small></button><button type="button" data-usage="sdk" aria-pressed="false"><span class="swatch" data-series="sdk"></span>SDK <small id="sdk-label"></small></button></div>
+    </div>
+    <p class="empty-state" id="usage-empty" hidden>所选时间范围没有可统计的会话</p>
+  </section>
+  <section class="stack tight" id="session-records" tabindex="-1" aria-labelledby="records-title">
+    <div class="between"><h2 id="records-title">会话记录</h2><div class="filters"><input id="record-search" type="search" aria-label="搜索会话" placeholder="搜索会话 ID 或应用"></div></div>
+    <table class="record-table"><thead><tr><th>会话 ID</th><th>应用</th><th class="record-user">用户 ID</th><th>状态</th><th>开始时间 UTC</th><th>结束时间 UTC</th><th>操作</th></tr></thead><tbody id="record-rows"></tbody></table>
+    <small id="record-count"></small>
+  </section>
+</main>
+<dialog id="info-dialog" aria-labelledby="dialogTitle"></dialog>
+<script src="ui/icons.js"></script>
+<script src="ui/components.js"></script>
+<script src="dashboard-live-review.js"></script>
+</body>
+</html>

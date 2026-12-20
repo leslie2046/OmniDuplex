@@ -4,27 +4,35 @@ const a={id:'app_browser',name:'浏览器应用',owner:'本人',owned:true}
 const b={id:'app_sdk',name:'SDK 应用',owner:'同域成员',owned:false}
 const catalog=[{id:a.id,name:a.name},{id:b.id,name:b.name}]
 const stamp=new Date().toISOString()
-const row=(app:typeof a)=>({id:'session_'+app.id,app_id:app.id,app_name:app.name,owner:app.owner,owned:app.owned,
-  source:app.owned?'browser':'sdk',status:'ended',started_at:stamp,ended_at:stamp,duration_seconds:12})
+const row=(app:typeof a,role:'admin'|'user'='user')=>({id:'session_'+app.id,app_id:app.id,app_name:app.name,
+  user_id:app.owned?1:role==='admin'?27:null,owner:app.owner,owned:app.owned,
+  source:app.owned?'browser':'sdk',status:app.owned?'open':'ended',active:app.owned,
+  started_at:stamp,ended_at:app.owned?null:stamp,duration_seconds:app.owned?null:12})
 
 async function fixture(page:Page,role:'admin'|'user',empty=false){
   let next:URLSearchParams|null=null
+  let calls=0
   await page.route('**/api/me',r=>r.fulfill({json:{user:{id:1,name:'演示',username:'demo',role,status:'active'},csrf:'test'}}))
   await page.route('**/api/me/dashboard?*',r=>{
+    calls++
     const p=new URL(r.request().url()).searchParams
     next=p
     const apps=empty?[]:role==='admin'?[a,b]:[a]
-    const app=p.get('app_id'), details=p.get('detail_app_id')
-    const rows=[a,b].filter(x=>!details||x.id===details).map(row)
+    const app=p.get('app_id'), term=p.get('q')?.trim()
+    const rows=[a,b].filter(x=>!term||x.name.includes(term)).map(x=>row(x,role))
     return r.fulfill({json:{session_history_scope:"issuer",platform_apps:catalog,apps,start:stamp.slice(0,10),end:stamp.slice(0,10),
-      sessions:app==='removed'?0:app?1:2,browser_sessions:app===b.id||app==='removed'?0:1,
-      sdk_sessions:app===a.id||app==='removed'?0:1,closed_duration_seconds:24,hours:[],rows,total:rows.length}})
+      sessions:app==='removed'?0:app?1:2,active_sessions:app===b.id?0:1,completed_sessions:app===a.id?0:1,turns:4,
+      input_tokens:7880,output_tokens:2250,browser_sessions:app===b.id||app==='removed'?0:1,
+      sdk_sessions:app===a.id||app==='removed'?0:1,closed_duration_seconds:24,hours:[
+        {hour:`${stamp.slice(0,10)}T00:00:00Z`,sessions:1,completed_sessions:1,turns:3},
+        {hour:`${stamp.slice(0,10)}T01:00:00Z`,sessions:1,completed_sessions:0,turns:1},
+      ],rows,total:rows.length}})
   })
-  return ()=>next
+  return {request:()=>next,calls:()=>calls}
 }
 
 for(const role of ['admin','user'] as const)test('平台汇总和明细共享同域目录，仍各自筛选 · '+role,async({page})=>{
-  const request=await fixture(page,role)
+  const {request}=await fixture(page,role)
   await page.goto('/dashboard')
   await expect(page.getByRole('img',{name:/浏览器 1 次，SDK 1 次/})).toBeVisible()
   const aggregate=page.getByRole('combobox',{name:'筛选平台用量应用'})
@@ -33,13 +41,16 @@ for(const role of ['admin','user'] as const)test('平台汇总和明细共享同
   await expect(page.getByRole('img',{name:/浏览器 0 次，SDK 1 次/})).toBeVisible()
   expect(request()?.get('app_id')).toBe(b.id)
   expect(request()?.get('detail_app_id')).toBeNull()
-  await expect(page.getByRole('heading',{name:'平台会话记录'})).toBeVisible()
-  const personal=page.getByRole('combobox',{name:'筛选会话记录应用'})
-  await personal.press('ArrowDown')
-  const menu=page.locator('.ant-select-dropdown:visible')
-  await expect(menu.getByText('SDK 应用',{exact:true})).toHaveCount(1)
-  await menu.getByText(/浏览器应用/).click()
-  await expect.poll(()=>request()?.get('detail_app_id')).toBe(a.id)
+  const records=page.getByRole('region',{name:'会话记录',exact:true})
+  await expect(records).toBeVisible()
+  await expect(records.getByRole('combobox')).toHaveCount(0)
+  await expect(records.getByRole('columnheader')).toHaveText(['会话 ID','应用','用户 ID','状态','开始时间 UTC','结束时间 UTC','操作'])
+  await expect(records.getByRole('row').filter({hasText:'SDK 应用'}).getByRole('cell').nth(2)).toHaveText(role==='admin'?'27':'—')
+  await expect(records.getByRole('row').filter({hasText:'SDK 应用'}).getByRole('cell').nth(5)).toHaveText(stamp.slice(5,19).replace('T',' '))
+  await expect(records.getByRole('row').filter({hasText:'浏览器应用'}).getByRole('cell').nth(5)).toHaveText('—')
+  await records.getByRole('textbox',{name:/搜索会话 ID/}).fill('浏览器应用')
+  await expect.poll(()=>request()?.get('q')).toBe('浏览器应用')
+  await expect(records.getByRole('row').filter({hasText:'SDK 应用'})).toHaveCount(0)
   expect(request()?.get('app_id')).toBe(b.id)
   await expect(page.getByRole('img',{name:/浏览器 0 次，SDK 1 次/})).toBeVisible()
 })
@@ -77,8 +88,53 @@ test('已支持平台汇总的旧 API 不会误标同域会话明细',async({pag
   await page.goto('/dashboard')
   await expect(page.getByRole('img',{name:/浏览器 1 次，SDK 1 次/})).toBeVisible()
   await expect(page.getByRole('heading',{name:'我的应用会话'})).toBeVisible()
-  await expect(page.getByText('当前 Console API 版本未提供平台会话记录；请同步更新 Console API 和 Web。')).toBeVisible()
-  const filter=page.getByRole('combobox',{name:'筛选会话记录应用'})
-  await filter.press('ArrowDown')
-  await expect(page.locator('.ant-select-dropdown:visible').getByText('SDK 应用',{exact:true})).toHaveCount(0)
+  await expect(page.getByText(/当前 Console API 版本未提供平台会话记录/)).toBeVisible()
+  await expect(page.getByRole('region',{name:'我的应用会话'}).getByRole('combobox')).toHaveCount(0)
+})
+
+test('已完成会话趋势、联动数据点、Token 明细和刷新频率',async({page})=>{
+  const {calls}=await fixture(page,'admin')
+  await page.clock.install({time:new Date(stamp)})
+  await page.goto('/dashboard')
+  const sessions=page.getByRole('region',{name:'每小时会话数',exact:true})
+  const chart=sessions.getByLabel('每小时已完成会话数图表')
+  await chart.focus()
+  await chart.press('Home')
+  await chart.press('Enter')
+  await expect(sessions.locator('.od-hourly-tooltip')).toContainText('已完成')
+  await expect(sessions.locator('.od-hourly-tooltip dd')).toHaveText('1')
+  await expect(sessions).not.toContainText('进行中')
+  await expect(page.getByRole('region',{name:'每小时对话轮数'}).locator('.od-hourly-tooltip dd')).toHaveText('3')
+  await chart.press('Escape')
+  await expect(sessions.locator('.od-hourly-tooltip')).toHaveCount(0)
+  await page.getByRole('button',{name:'Token 用量口径'}).click()
+  const tokenDetails=page.getByRole('dialog',{name:'Token 用量'})
+  await expect(tokenDetails).toContainText('10,130')
+  await tokenDetails.getByRole('button',{name:'Close',exact:true}).click()
+  await expect(tokenDetails).toBeHidden()
+  await expect(page.getByRole('region',{name:'Token 用量'})).toContainText('10.1 K')
+})
+
+test('关闭定时刷新后可手动刷新，也可重启定时任务',async({page})=>{
+  const {calls}=await fixture(page,'admin')
+  await page.addInitScript(()=>localStorage.setItem('od-dashboard-refresh:1','0'))
+  await page.clock.install({time:new Date('2026-12-20T08:30:00Z')})
+  await page.goto('/dashboard')
+  await expect(page.getByRole('region',{name:'会话数',exact:true})).toBeVisible()
+  const before=calls()
+  await page.clock.fastForward(31000)
+  expect(calls()).toBe(before)
+  await page.getByRole('button',{name:'刷新仪表盘',exact:true}).click()
+  await expect.poll(calls).toBe(before+1)
+  await page.locator('.dashboardRefresh .ant-select').click()
+  await page.locator('.ant-select-dropdown:visible').getByText('30 秒',{exact:true}).click()
+  await expect.poll(()=>page.evaluate(()=>localStorage.getItem('od-dashboard-refresh:1'))).toBe('30')
+  await page.clock.fastForward(31000)
+  await expect.poll(calls).toBeGreaterThan(before+1)
+  await page.locator('.dashboardRefresh .ant-select').click()
+  await page.locator('.ant-select-dropdown:visible').getByText('关闭',{exact:true}).click()
+  await expect.poll(()=>page.evaluate(()=>localStorage.getItem('od-dashboard-refresh:1'))).toBe('0')
+  const stopped=calls()
+  await page.clock.fastForward(31000)
+  expect(calls()).toBe(stopped)
 })

@@ -73,7 +73,7 @@ def assert_closed(ws):
     assert closed.value.code == 1008
 
 
-def assert_record(cfg, app_id, source, key_id=None):
+def assert_record(cfg, app_id, source, key_id=None, *, user_id=None):
     engine = create_engine(cfg.database_url.get_secret_value())
     try:
         with Session(engine) as db:
@@ -82,6 +82,8 @@ def assert_record(cfg, app_id, source, key_id=None):
             from app.route_identity import route_ref
             assert record.route_ref == route_ref(cfg.upstream_for(record.model))
             assert (record.source, record.key_id) == (source, key_id)
+            if user_id is not None:
+                assert record.user_id == user_id
             assert record.end_reason == "revoked" and record.ended_at >= record.started_at
     finally:
         engine.dispose()
@@ -91,6 +93,7 @@ def assert_record(cfg, app_id, source, key_id=None):
 def test_browser_stream(setup, gateway):
     proxy, model = gateway
     client = signin(setup, "owner")
+    user_id = profile(client)["id"]
     app = client.post("/api/me/apps", json={"name": "voice", "model": model}).json()
     assert client.post("/v1/realtime/tickets", json={"app_id": app["id"]}).status_code == 204
     headers = {"origin": setup.origin, "cookie": "; ".join(
@@ -109,7 +112,7 @@ def test_browser_stream(setup, gateway):
             pytest.fail("ticket replay accepted")
         assert client.post("/auth/logout").status_code == 204
         assert_closed(ws)
-    assert_record(setup, app["id"], "browser")
+    assert_record(setup, app["id"], "browser", user_id=user_id)
 
 
 @pytest.mark.parametrize("gateway", ["cascade", "aura"], indirect=True)
