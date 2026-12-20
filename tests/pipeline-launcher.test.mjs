@@ -64,7 +64,8 @@ test("native stage profiles select the correct model, stage IDs and Compose prof
     ["cascade","Qwen/Qwen3-ASR-1.7B","2|3|4","--profile api-asr --profile judged --profile local-llm --profile api-llm"]]){
     const out=run(profile,"config");
     assert.equal(out.status,0,out.stderr);
-    assert.equal(out.stdout.trim(),(profile==="cascade"?"cascade_judge_9b":profile)+"|"+model+"|"+ids+"|compose --env-file .env.pipeline -p omniduplex-stages -f docker-compose.stages.yml --profile local-tts "+profiles+" config");
+    const ttsProfiles = profile === "cascade" ? "--profile api-tts --profile local-tts" : "--profile local-tts";
+    assert.equal(out.stdout.trim(),(profile==="cascade"?"cascade_judge_9b":profile)+"|"+model+"|"+ids+"|compose --env-file .env.pipeline -p omniduplex-stages -f docker-compose.stages.yml "+ttsProfiles+" "+profiles+" config");
   }
  }finally{rmSync(root,{recursive:true,force:true});}
 });

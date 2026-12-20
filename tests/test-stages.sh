@@ -113,12 +113,12 @@ grep -F 'up -d --no-build --pull never --force-recreate' "$DOCKER_LOG"
 : > "$DOCKER_LOG"
 run cascade pull
 run cascade pull llm-api
-grep -F -- '--profile local-tts --profile api-asr --profile judged --profile local-llm --profile api-llm pull --ignore-buildable' "$DOCKER_LOG"
+grep -F -- '--profile api-tts --profile local-tts --profile api-asr --profile judged --profile local-llm --profile api-llm pull --ignore-buildable' "$DOCKER_LOG"
 grep -F -- '--profile api-llm pull llm-api' "$DOCKER_LOG"
-# API cascade keeps all four routes available without replacing Head.
+# Cascade starts local stages and all three API workers with the same Head.
 : > "$DOCKER_LOG"
 run cascade start
-grep -F 'up -d --no-build --no-recreate head asr judge llm llm-api talker code2wav asr-api' "$DOCKER_LOG"
+grep -F 'up -d --no-build --no-recreate head asr judge llm llm-api talker code2wav tts-api asr-api' "$DOCKER_LOG"
 : > "$DOCKER_LOG"
 MOCK_HEAD=1 run cascade restart asr-api
 grep -F 'up -d --no-build --no-deps --force-recreate asr-api' "$DOCKER_LOG"
@@ -136,7 +136,7 @@ printf 'OMNI_TTS_API_ENABLED=1\n' >> "$tmp/.env.pipeline"
 run cascade_judge_9b start
 grep -F 'up -d --no-build --no-recreate head asr judge llm talker code2wav tts-api' "$DOCKER_LOG"
 : > "$DOCKER_LOG"
-OMNI_TTS_API_ENABLED=1 run cascade start
+OMNI_TTS_API_ENABLED=0 run cascade start
 grep -F 'up -d --no-build --no-recreate head asr judge llm llm-api talker code2wav tts-api asr-api' "$DOCKER_LOG"
 MOCK_HEAD=1 run cascade_judge_9b restart tts-api
 grep -F 'up -d --no-build --no-deps --force-recreate tts-api' "$DOCKER_LOG"
@@ -145,10 +145,8 @@ if MOCK_HEAD=1 MOCK_HEAD_TTS_TOPOLOGY=legacy run cascade_judge_9b start; then ex
 sed -i '/^OMNI_TTS_API_ENABLED=/d' "$tmp/.env.pipeline"
 
 : > "$DOCKER_LOG"
-run cascade start
-grep -F 'up -d --no-build --no-recreate head asr judge llm llm-api talker code2wav' "$DOCKER_LOG"
-: > "$DOCKER_LOG"
 OMNI_PARALLEL_STAGE_INIT=0 run cascade start
+grep -F 'up -d --no-build --no-recreate --no-deps tts-api' "$DOCKER_LOG"
 for worker in llm llm-api asr-api; do
   grep -F "up -d --no-build --no-recreate --no-deps $worker" "$DOCKER_LOG"
   MOCK_HEAD=1 run cascade restart "$worker"

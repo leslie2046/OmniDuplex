@@ -16,9 +16,8 @@ from app.config import Settings
 from app.main import create_app
 from tests.test_access import change, profile, setup, signin
 from tests.test_gateway import assert_closed
-from tests.test_managed_api_routes import descriptor, settings, SIGNING, TOKEN, AUTH
+from tests.test_managed_api_routes import descriptor, settings, ASR_TOKEN, SIGNING, TOKEN, AUTH
 
-ASR_TOKEN = "fixture_private_asr_resolver_token_32bytes"
 ASR_KEY = "fixture-asr-model-api-key"
 PROVIDER_KEY = "fixture-provider-key"
 ROTATED = "fixture-asr-model-key-rotated"
@@ -31,22 +30,20 @@ AUDIO = {"type": "input_audio_buffer.append", "audio": "AAAAAA=="}
 
 def asr_settings(setup, upstream):
     cfg = settings(setup, upstream)
-    return Settings(_env_file=None, **{**cfg.model_dump(), "shared_cascade": True,
-                                      "cascade_upstream": upstream, "api_asr_enabled": True,
-                                      "api_asr_resolve_token": ASR_TOKEN})
+    return Settings(_env_file=None, **{**cfg.model_dump(), "shared_cascade": True, "cascade_upstream": upstream})
 
 
-def test_asr_requires_explicit_enablement_and_separate_token(setup):
+def test_asr_requires_managed_upstream_and_separate_token(setup):
     cfg = asr_settings(setup, "ws://api-head:8090/v1/realtime")
     for fields in ({"api_asr_resolve_token": TOKEN}, {"api_asr_resolve_token": SIGNING},
-                   {"api_asr_resolve_token": ""}, {"api_asr_enabled": False},
-                   {"cascade_managed_upstream": None}):
+                   {"api_asr_resolve_token": ""}, {"cascade_managed_upstream": None}):
         with pytest.raises(ValidationError):
             Settings(_env_file=None, **{**cfg.model_dump(), **fields})
 
 
 def test_managed_asr_binding_ack_rotation_and_scope(setup, monkeypatch):
     monkeypatch.setattr("app.gateway.CHECK_INTERVAL", .1)
+    monkeypatch.setenv("OD_API_ASR_ENABLED", "false")
     received = []
     # Simulates an old Head or a Head which acknowledged the wrong route.
     ack_mode = ["correct"]

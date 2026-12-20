@@ -19,6 +19,8 @@ from tests.test_gateway import assert_closed
 
 SIGNING = "fixture-route-signing-key-of-at-least-32-bytes"
 TOKEN = "fixture_private_resolver_token_of_32_bytes"
+ASR_TOKEN = "fixture_private_asr_resolver_token_32bytes"
+TTS_TOKEN = "fixture_private_tts_resolver_token_32bytes"
 SECRET = "fixture-upstream-key"
 MODEL_SECRET = "fixture-model-specific-key"
 AUTH = {"Authorization": "Bearer " + TOKEN}
@@ -27,7 +29,8 @@ AUTH = {"Authorization": "Bearer " + TOKEN}
 def settings(setup, upstream):
     data = setup.model_dump()
     data.update(cascade_managed_upstream=upstream, cascade_route_secret=SIGNING,
-                api_llm_resolve_token=TOKEN, provider_connections={})
+                api_llm_resolve_token=TOKEN, api_asr_resolve_token=ASR_TOKEN,
+                api_tts_resolve_token=TTS_TOKEN, provider_connections={})
     return Settings(_env_file=None, **data)
 
 
@@ -54,6 +57,8 @@ def create_model(admin, slot, url, model, kind="llm"):
 def test_dynamic_route_requires_dedicated_head_and_separate_token(setup):
     cfg = settings(setup, "ws://api-head:8090/v1/realtime")
     for patch in ({"api_llm_resolve_token": ""}, {"api_llm_resolve_token": SIGNING},
+                  {"api_asr_resolve_token": ""}, {"api_tts_resolve_token": ""},
+                  {"api_tts_resolve_token": ASR_TOKEN},
                   {"cascade_route_secret": "short"}, {"cascade_upstream": cfg.cascade_managed_upstream},
                   {"cascade_hosted_routes": {"fixed": {"connection_ref": "deepseek", "model_id": "first",
                        "upstream": cfg.cascade_managed_upstream}}}):

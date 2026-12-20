@@ -168,9 +168,7 @@ class Settings(BaseSettings):
     cascade_route_secret: SecretStr = SecretStr('')
     cascade_managed_upstream: str | None = None
     api_llm_resolve_token: SecretStr = SecretStr('')
-    api_asr_enabled: bool = False
     api_asr_resolve_token: SecretStr = SecretStr('')
-    api_tts_enabled: bool = False
     api_tts_resolve_token: SecretStr = SecretStr('')
     aura_upstream: str | None = None
     mcp_executor_enabled: bool = True
@@ -242,35 +240,32 @@ class Settings(BaseSettings):
         pairs = set()
         fixed_targets = local | aura
         dynamic_targets = set()
-        token = self.api_llm_resolve_token.get_secret_value()
         key = self.cascade_route_secret.get_secret_value()
+        resolver_tokens = {
+            "OD_API_LLM_RESOLVE_TOKEN": self.api_llm_resolve_token.get_secret_value(),
+            "OD_API_ASR_RESOLVE_TOKEN": self.api_asr_resolve_token.get_secret_value(),
+            "OD_API_TTS_RESOLVE_TOKEN": self.api_tts_resolve_token.get_secret_value(),
+        }
         if self.shared_cascade:
             if (not self.cascade_upstream or self.cascade_managed_upstream != self.cascade_upstream
                     or self.cascade_upstream in aura or PUBLIC_MODEL in self.gateway_route_pools
                     or self.cascade_hosted_routes):
                 raise ValueError("Shared cascade requires one local + managed API endpoint without static routes")
         if self.cascade_managed_upstream:
-            if ((not self.shared_cascade and self.cascade_managed_upstream in fixed_targets)
-                    or len(key.encode()) < 32
-                    or token == key or not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", token)):
-                raise ValueError("Managed API cascade requires a dedicated shared Head and a separate resolver token")
+            if not self.shared_cascade and self.cascade_managed_upstream in fixed_targets:
+                raise ValueError("OD_CASCADE_MANAGED_UPSTREAM must use a distinct endpoint outside shared cascade")
+            if len(key.encode()) < 32:
+                raise ValueError("Managed Cascade requires OD_CASCADE_ROUTE_SECRET of at least 32 bytes")
+            used = {key}
+            for name, token in resolver_tokens.items():
+                if not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", token):
+                    raise ValueError(f"Managed Cascade requires {name} with 32–256 URL-safe characters")
+                if token in used:
+                    raise ValueError(f"{name} must differ from the signing secret and other resolver tokens")
+                used.add(token)
             dynamic_targets.add(self.cascade_managed_upstream)
-        elif token:
-            raise ValueError("Resolver token requires OD_CASCADE_MANAGED_UPSTREAM")
-        asr_token = self.api_asr_resolve_token.get_secret_value()
-        if self.api_asr_enabled:
-            if (not self.cascade_managed_upstream or asr_token in (token, key)
-                    or not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", asr_token)):
-                raise ValueError("Managed API ASR requires the dynamic API Head and a separate ASR resolver token")
-        elif asr_token:
-            raise ValueError("ASR resolver token requires OD_API_ASR_ENABLED")
-        tts_token = self.api_tts_resolve_token.get_secret_value()
-        if self.api_tts_enabled:
-            if (not self.cascade_managed_upstream or tts_token in (token, key, asr_token)
-                    or not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", tts_token)):
-                raise ValueError("Managed API TTS requires a managed Cascade Head and a separate TTS resolver token")
-        elif tts_token:
-            raise ValueError("TTS resolver token requires OD_API_TTS_ENABLED")
+        elif any(resolver_tokens.values()):
+            raise ValueError("Resolver tokens require OD_CASCADE_MANAGED_UPSTREAM")
         selectors = set()
         for route in self.cascade_hosted_routes.values():
             pair = (route.connection_ref, route.model_id)

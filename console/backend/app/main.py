@@ -329,7 +329,7 @@ def create_app(settings: Settings | None = None, *, transport=None):
     app.include_router(asr_resolver_router(cfg, engine))
     from .tts_catalog import managed_tts_config
     app.include_router(resolver_router(cfg, engine, path="/internal/omniduplex/api-tts/resolve",
-        lookup_config=managed_tts_config, enabled=cfg.api_tts_enabled, token=cfg.api_tts_resolve_token.get_secret_value()))
+        lookup_config=managed_tts_config, token=cfg.api_tts_resolve_token.get_secret_value()))
     app.include_router(inference_router(cfg, database, admin))
     app.include_router(alerts_router(cfg, database, admin))
     app.include_router(webhook_router(cfg, database, admin))

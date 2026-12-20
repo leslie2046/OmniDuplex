@@ -13,9 +13,8 @@ from app.main import create_app
 from app.protocol import LLM_ACK_FIELD
 from app.tts_catalog import upstream_env
 from tests.test_access import change, profile, setup, signin
-from tests.test_managed_api_routes import descriptor, settings
+from tests.test_managed_api_routes import descriptor, settings, TTS_TOKEN
 
-TOKEN = "fixture_private_tts_resolver_token_32bytes"
 APP_ROOT = "/api/me/apps"
 PROVIDER_ROOT = "/api/admin/providers"
 
@@ -33,7 +32,8 @@ def test_volcengine_legacy_auth_uses_console_credentials(monkeypatch):
 
 
 @pytest.mark.parametrize("shared", [False, True])
-def test_tts_voice_catalog_and_managed_gateway(setup, shared):
+def test_tts_voice_catalog_and_managed_gateway(setup, shared, monkeypatch):
+    monkeypatch.setenv("OD_API_TTS_ENABLED", "false")
     submitted = []
 
     def head(ws):
@@ -55,7 +55,7 @@ def test_tts_voice_catalog_and_managed_gateway(setup, shared):
         stack.callback(server.shutdown)
         upstream = f"ws://127.0.0.1:{server.socket.getsockname()[1]}/v1/realtime"
         cfg = settings(setup, upstream)
-        config = {**cfg.model_dump(), "api_tts_enabled": True, "api_tts_resolve_token": TOKEN}
+        config = cfg.model_dump()
         if shared:
             config.update(shared_cascade=True, cascade_upstream=upstream)
         cfg = Settings(_env_file=None, **config)
@@ -101,7 +101,7 @@ def test_tts_voice_catalog_and_managed_gateway(setup, shared):
         assert values == settings_payload["tts_parameters"]
         resolver = "/internal/omniduplex/api-tts/resolve"
         assert proxy.post(resolver, json=route).status_code == 401
-        resolved = proxy.post(resolver, json=route, headers={"Authorization":"Bearer "+TOKEN})
+        resolved = proxy.post(resolver, json=route, headers={"Authorization":"Bearer " + TTS_TOKEN})
         assert resolved.is_success, resolved.text
         assert resolved.json()["config"]["env"]["OMNI_TTS_API_KEY"] == "fixture-tts-key"
         assert custom["id"] in resolved.json()["config"]["voices"]

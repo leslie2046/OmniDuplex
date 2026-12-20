@@ -1,6 +1,6 @@
 # 原生 API TTS Stage
 
-`cascade` 可选用独立 CPU 容器 `tts-api`。启用后，Head 同时运行本地 Talker、Code2Wav 和 API TTS。绑定 API TTS 模型的应用走 API TTS，沿用服务默认模型的应用走本地 Talker 和 Code2Wav。两条链路复用同一套 ASR、Response Judge 和 LLM Stage。
+`cascade` 同时启动本地 Talker、Code2Wav 和独立 CPU 容器 `tts-api`。绑定 API TTS 模型的应用走 API TTS，沿用服务默认模型的应用走本地 Talker 和 Code2Wav。两条链路复用同一套 ASR、Response Judge 和 LLM Stage。
 
 在 API 路径上，Head 按响应 ID 把 LLM 的可朗读文本增量经私有 Unix Socket 送给 Worker，同时收取 24 kHz 单声道 PCM16。纯文本响应、Judge 拒绝和只有工具调用的响应跳过合成。工具续推产生新的合成请求。Realtime 事件、Smart Turn、重叠策略和播放取消沿用原生会话。
 
@@ -8,18 +8,16 @@
 
 先按 [托管级联](API_LLM.md#console-托管-api-llm-模型待验证)配置动态 Head 和路由签名。单 Head 共享部署时，Console 的 `OD_CASCADE_UPSTREAM` 和 `OD_CASCADE_MANAGED_UPSTREAM` 指向同一个级联 Head 地址。
 
-在 `.env.console` 配置：
+配置了托管级联 Head 后，Console 会提供 API TTS 模型绑定。在 `.env.console` 配置：
 
 ```dotenv
 OD_SHARED_CASCADE=true
-OD_API_TTS_ENABLED=true
 OD_API_TTS_RESOLVE_TOKEN=<independent-tts-resolver-token>
 ```
 
 在 API Head 使用的 `.env.pipeline` 配置：
 
 ```dotenv
-OMNI_TTS_API_ENABLED=1
 OMNI_TTS_API_RESOLVE_URL=https://console.internal/internal/omniduplex/api-tts/resolve
 OMNI_TTS_API_RESOLVE_TOKEN=<same-tts-resolver-token>
 # OMNI_TTS_API_MAX_CONCURRENT=4

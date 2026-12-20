@@ -17,7 +17,7 @@ ASR_ROUTE = re.compile(r"oda_[0-9a-f]{60}")
 
 
 def available_asr(db, cfg, model_id=None):
-    if not cfg.api_asr_enabled or not cfg.cascade_managed_upstream:
+    if not cfg.cascade_managed_upstream:
         return
     query = (select(ProviderModel, ModelProvider)
              .join(ModelProvider, ModelProvider.id == ProviderModel.provider_id)
