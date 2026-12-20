@@ -1,6 +1,6 @@
 # 原生 API TTS Stage
 
-`cascade_judge_9b` 和 `cascade` 可选用独立 CPU 容器 `tts-api`。Head 同时运行本地 Talker、Code2Wav 和 API TTS。绑定 API TTS 模型的应用走 API TTS，沿用服务默认模型的应用走本地 Talker 和 Code2Wav。两条链路复用同一套 ASR、Response Judge 和 LLM Stage。
+`cascade` 可选用独立 CPU 容器 `tts-api`。启用后，Head 同时运行本地 Talker、Code2Wav 和 API TTS。绑定 API TTS 模型的应用走 API TTS，沿用服务默认模型的应用走本地 Talker 和 Code2Wav。两条链路复用同一套 ASR、Response Judge 和 LLM Stage。
 
 在 API 路径上，Head 按响应 ID 把 LLM 的可朗读文本增量经私有 Unix Socket 送给 Worker，同时收取 24 kHz 单声道 PCM16。纯文本响应、Judge 拒绝和只有工具调用的响应跳过合成。工具续推产生新的合成请求。Realtime 事件、Smart Turn、重叠策略和播放取消沿用原生会话。
 
@@ -36,7 +36,7 @@ sh scripts/pipeline.sh cascade api-status tts-api
 sh scripts/pipeline.sh cascade restart tts-api
 ```
 
-若使用本地 LLM 部署，同样可用 `cascade_judge_9b`。`api-status` 显示 Worker 的并发容量、在途量和接收/拒绝/释放计数。`OMNI_TTS_API_MAX_CONCURRENT` 默认为 4。
+`api-status` 显示 Worker 的并发容量、在途量和接收/拒绝/释放计数。`OMNI_TTS_API_MAX_CONCURRENT` 默认为 4。
 
 可用字段、数值范围、单位、语言选项和默认值由 Provider 与模型共同决定。应用未设置的参数继承 YAML 默认值。供应商可按音色、授权和资源版本进一步限制可用语言及风格。 [参数目录](../plugins/omniduplex_native/tts_providers.yaml)
 
