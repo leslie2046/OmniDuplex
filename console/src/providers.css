@@ -17,6 +17,7 @@
 .providerBalanceAmount {color:var(--od-link)}
 .providerBalanceRefresh {height:var(--od-compact);min-width:var(--od-compact);padding:var(--od-space-1)}
 .providerModelId {font-weight:600;overflow-wrap:anywhere;white-space:normal}
+.providerPresetDetails small {display:block}
 .providerRefTrigger {font-family:var(--od-mono);font-variant-numeric:tabular-nums;min-height:var(--od-compact);min-width:var(--od-compact)}
 .providerRefZero {font-family:var(--od-mono)}
 .providerRefPopover {width:min(300px,calc(100vw - 48px));outline:none;max-width:100%;display:grid;gap:var(--od-space-2)}

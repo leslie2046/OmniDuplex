@@ -6,11 +6,14 @@ import re
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 from pydantic import BaseModel
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from .api_binding import Binding
+from .access import lock_access
 from .models import ModelProvider, ProviderModel, ProviderVoice
 from .provider_credentials import CredentialError, decrypt, model_identity
 from .provider_presets import configured
@@ -26,6 +29,9 @@ from omniduplex_native.api_tts_profile import parameter_rules, provider_catalog,
 REF = "tts:"
 ROUTE = re.compile(r"odt_[0-9a-f]{60}")
 ParameterValue = str | bool | int | float
+TTS_ADAPTERS = {"vllm": "vllm", "minimax": "minimax", "openai": "openai",
+                "volcengine": "volcengine", "xfyun": "xfyun_clone"}
+QWEN_TTS_ADAPTERS = ("qwen_audio", "qwen_realtime", "cosyvoice")
 
 
 class VoiceView(BaseModel):
@@ -63,10 +69,52 @@ class TTSChoice(BaseModel):
 
 def adapter_for(preset, model):
     if preset == "qwen":
-        return next((name for name in ("qwen_audio", "qwen_realtime", "cosyvoice")
+        return next((name for name in QWEN_TTS_ADAPTERS
                      if model in provider_catalog()[name]["models"]), None)
-    return {"vllm": "vllm", "minimax": "minimax", "openai": "openai",
-            "volcengine": "volcengine", "xfyun": "xfyun_clone"}.get(preset)
+    return TTS_ADAPTERS.get(preset)
+
+
+def preset_tts_models(preset):
+    adapters = QWEN_TTS_ADAPTERS if preset == "qwen" else (TTS_ADAPTERS.get(preset),)
+    spec = provider_catalog()
+    return {model: profile for adapter in adapters if adapter
+            for model, profile in spec[adapter]["models"].items()}
+
+
+def ensure_tts_presets(db, provider):
+    presets = preset_tts_models(provider.preset_id)
+    if not presets or provider.connection_ref is not None:
+        return
+    existing = db.execute(select(ProviderModel.kind, ProviderModel.model_id, ProviderModel.alias)
+                          .where(ProviderModel.provider_id == provider.id)).all()
+    ids = {row.model_id for row in existing if row.kind == "tts"}
+    aliases = {row.alias for row in existing}
+    for model_id in presets:
+        if model_id in ids:
+            continue
+        alias = model_id
+        suffix = 1
+        while alias in aliases:
+            tag = f" · TTS {suffix}"
+            alias = model_id[:120 - len(tag)] + tag
+            suffix += 1
+        db.add(ProviderModel(id="pm_" + uuid4().hex, provider_id=provider.id,
+                             model_id=model_id, alias=alias, kind="tts"))
+        aliases.add(alias)
+
+
+def initialize_tts_presets(engine, cfg):
+    with Session(engine) as db, db.begin():
+        lock_access(db)
+        providers = db.scalars(select(ModelProvider).where(ModelProvider.issuer == cfg.oidc_issuer,
+                    ModelProvider.preset_id.in_((*TTS_ADAPTERS, "qwen")))).all()
+        for provider in providers:
+            ensure_tts_presets(db, provider)
+
+
+def official_voices(profile):
+    return [VoiceView(id=vid, name=vid, preset=True, default=vid == profile.get("default_voice"))
+            for vid in profile.get("voices", ())]
 
 
 def voice_directory(db, model, adapter):
@@ -78,7 +126,8 @@ def voice_directory(db, model, adapter):
               for vid in presets if vid not in rows or not rows[vid].hidden]
     voices.extend(VoiceView(id=row.voice_id, name=row.name, preset=False)
                   for row in rows.values() if not row.hidden and row.voice_id not in presets)
-    default = profile.get("default_voice") or (voices[0].id if voices else None)
+    preferred = profile.get("default_voice")
+    default = preferred if any(voice.id == preferred for voice in voices) else (voices[0].id if voices else None)
     for voice in voices:
         voice.default = voice.id == default
     return voices, default

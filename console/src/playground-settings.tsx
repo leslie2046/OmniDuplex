@@ -5,6 +5,7 @@ import {request} from './client'
 import type {ApiResponse,Schema} from './api-contract'
 import type {PlaygroundOverrides} from './call'
 import {TTSParameters,type TTSChoice,type TTSValues} from './tts-settings'
+import {findLlmChoice,useLlmCatalog} from './llm-catalog'
 
 type App=Schema['AppView']
 type Defaults=Schema['SessionDefaults']
@@ -72,14 +73,13 @@ function Editor({rules,baseline,initial,prompt,locked,tts,appTTS,onApply,onCance
 export function PlaygroundOverrideDialog({app,userId,open,baseline,initial,prompt,onClose,onApply}:{app:App;userId:number|string;open:boolean;baseline:Defaults;
   initial:PlaygroundOverrides;prompt:string;onClose:()=>void;onApply:(value:PlaygroundOverrides,prompt:string)=>void}) {
   const schema=useQuery({queryKey:['pg-model-schema',userId],enabled:open,queryFn:()=>request<Schema['ModelCatalog']>(root+'/model-schema')})
-  const bound=app.model==='cascade'&&!!app.provider_model_id
-  const choices=useQuery({queryKey:['available-api-models',userId],enabled:open&&bound,
-    queryFn:()=>request<Schema['ApiModelChoice'][]>(root+'/available-api-models')})
+  const cascade=app.model==='cascade'
+  const choices=useLlmCatalog(userId,open&&cascade)
   const tts=useQuery({queryKey:['available-api-tts-models',userId],enabled:open&&Boolean(app.tts_model_id),
     queryFn:()=>request<TTSChoice[]>(root+'/available-api-tts-models')})
   const catalog=schema.data
-  const selected=choices.data?.find(r=>r.id===app.provider_model_id)
-  const profile=bound?selected?.profile:catalog?.profiles[app.model]
+  const selected=findLlmChoice(choices.choices,app.provider_model_id??null,!!(app.asr_model_id||app.tts_model_id))
+  const profile=cascade?selected?.profile:catalog?.profiles[app.model]
   const rules:Partial<Record<Keys,Rule>>={}
   for(const key of keys){
     const source=key==='tts_speaker'?catalog?.profiles.tts:profile
@@ -89,11 +89,11 @@ export function PlaygroundOverrideDialog({app,userId,open,baseline,initial,promp
     }
   }
   const ttsModel=tts.data?.find(item=>item.id===app.tts_model_id)
-  const loading=schema.isPending||(bound&&choices.isPending)||(Boolean(app.tts_model_id)&&tts.isPending)
-  const unavailable=schema.isError||(bound&&(choices.isError||!selected))||(Boolean(app.tts_model_id)&&!ttsModel)
+  const loading=schema.isPending||(cascade&&choices.isPending)||(Boolean(app.tts_model_id)&&tts.isPending)
+  const unavailable=schema.isError||(cascade&&!selected)||(Boolean(app.tts_model_id)&&!ttsModel)
   const locked=!baseline.allow_override
   return <Dialog title="调整会话参数" open={open} footer={null} onCancel={onClose}>{loading?<Spin/>:unavailable?
-    <Alert type="error" message="无法确认当前模型支持的参数，暂不应用覆盖。" action={<Button onClick={()=>{void schema.refetch();if(bound)void choices.refetch();if(app.tts_model_id)void tts.refetch()}}>重试</Button>}/>:
+    <Alert type="error" message="无法确认当前模型支持的参数，暂不应用覆盖。" action={<Button onClick={()=>{void schema.refetch();if(cascade)void choices.refetch();if(app.tts_model_id)void tts.refetch()}}>重试</Button>}/>:
     locked?<Notice>应用已禁止客户端覆盖，继续使用已保存配置。</Notice>:
     <Editor rules={rules} baseline={baseline} initial={{...Object.fromEntries(fieldNames(initial).filter(key=>rules[key]).map(key=>[key,initial[key]])),overlap_policy:initial.overlap_policy,tts_parameters:initial.tts_parameters}}
       prompt={prompt} locked={locked} tts={ttsModel} appTTS={app.tts_parameters} onApply={onApply} onCancel={onClose}/>}</Dialog>

@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OmniDuplex · TTS 模型目录审核稿</title>
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/console.css">
+<link rel="stylesheet" href="ui/controls.css">
+<link rel="stylesheet" href="ui/components.css">
+<link rel="stylesheet" href="ui/providers.css">
+<style>
+  .pvMark img{width:22px;height:22px;object-fit:contain}
+  .review-summary{background:var(--od-surface)}
+  .review-table{width:100%;table-layout:fixed}
+  .review-table :is(th,td){white-space:normal;overflow-wrap:anywhere;padding-inline:var(--od-space-2)}
+  .review-table tr:last-child td{border-block-end:0}
+  .review-table :is(th,td):last-child{text-align:right;width:122px}
+  .review-table :is(th,td):nth-child(2){width:164px}
+  .review-table :is(th,td):nth-child(3){width:126px}
+  .review-table td small{display:block}
+  .review-table td:first-child code{font-weight:600}
+  .review-ready{color:var(--od-success)}
+  .review-pending{color:var(--od-warning)}
+  .review-support{color:var(--od-muted);margin:0}
+  @media(max-width:700px){
+    .review-table,.review-table tbody{display:block}
+    .review-table thead{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%)}
+    .review-table tr{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;
+      column-gap:var(--od-space-2);row-gap:var(--od-space-1);padding-block:var(--od-space-3);
+      border-block-end:1px solid var(--od-line)}
+    .review-table tr:last-child{border-block-end:0}
+    .review-table tr :is(td,td:last-child){width:auto;height:auto;border:0;padding:0;text-align:left}
+    .review-table td:first-child{grid-column:1/-1}
+    .review-table td:nth-child(2){grid-column:1}
+    .review-table td:nth-child(3){grid-column:2;grid-row:2;text-align:right}
+    .review-table td:last-child{grid-column:1/-1}
+  }
+</style>
+</head>
+<body>
+<aside aria-label="控制台导航">
+  <div class="brand"><i data-icon="AudioLines"></i>OmniDuplex</div>
+  <small>个人</small>
+  <span class="navlink"><span data-icon="ChartNoAxesCombined"></span>仪表盘</span>
+  <span class="navlink"><span data-icon="Mic"></span>Playground</span>
+  <span class="navlink"><span data-icon="Blocks"></span>我的应用</span>
+  <span class="navlink"><span data-icon="Network"></span>MCP</span>
+  <small>推理管理</small>
+  <span class="navlink"><span data-icon="Workflow"></span>推理服务</span>
+  <span class="navlink on" aria-current="page"><span data-icon="Boxes"></span>模型供应商</span>
+  <span class="navlink"><span data-icon="TriangleAlert"></span>告警中心</span>
+</aside>
+<header>
+  <div class="row crumb"><span>推理管理</span><span aria-hidden="true">›</span><strong>模型供应商</strong></div>
+  <div class="row"><span class="userInfo">管理员</span><button class="ghost" id="theme" data-icon="Sun" aria-label="切换主题"></button></div>
+</header>
+<main>
+  <div class="between"><div><h1>模型供应商</h1><p class="sub">管理供应商连接与模型目录。</p></div>
+    <label class="row"><span class="pill">原型</span><select id="scenario" aria-label="原型连接状态">
+      <option value="configured">已配置</option><option value="unconfigured">未配置</option>
+    </select></label></div>
+  <div class="pvLayout">
+    <section class="pvRail"><div class="between"><h2>供应商</h2></div><div id="providers"></div></section>
+    <div class="stack" id="catalog"></div>
+  </div>
+</main>
+<script src="ui/icons.js"></script>
+<script src="tts-model-catalog-review-data.js"></script>
+<script>
+const query = new URLSearchParams(location.search)
+const rail = document.querySelector('#providers')
+const catalog = document.querySelector('#catalog')
+const scenario = document.querySelector('#scenario')
+let provider = Object.hasOwn(ttsCatalogReview, query.get('provider')) ? query.get('provider') : 'xfyun'
+let theme = query.get('theme') === 'dark' ? 'dark' : 'light'
+
+scenario.value = query.get('state') === 'unconfigured' ? 'unconfigured' : 'configured'
+
+function mark(item) {
+  const icon = item.logo ? `<img src="ui/provider-logos/${item.logo}" alt="">` : icons.Boxes
+  return `<span class="pvMark">${icon}</span>`
+}
+
+function render() {
+  document.documentElement.dataset.theme = theme
+  const current = ttsCatalogReview[provider]
+  const connected = scenario.value === 'configured'
+  rail.innerHTML = Object.entries(ttsCatalogReview).map(([id,item]) =>
+    `<button data-provider="${id}" aria-pressed="${id === provider}">${mark(item)}
+      <span>${item.name}<small>${item.models.length} 个 TTS 模型</small></span><i class="${connected ? 'ok' : ''}"></i></button>`).join('')
+  catalog.innerHTML = `<section class="pvSummary review-summary stack">
+    <div class="row">${mark(current)}<div><h2>${current.name}</h2>
+      <small class="${connected ? 'review-ready' : ''}">${connected ? '● 已启用' : '未配置'}</small></div></div>
+    <div class="pvFacts"><div><small>服务器 URL</small><b><code>${current.url}</code></b></div>
+      <div><small>连接凭据</small><b>${connected ? '已配置' : '未配置'}</b></div></div>
+    </section><section class="stack"><div class="between"><h2>预置 TTS 模型</h2></div>
+      ${!connected ? '<p class="review-support">保存供应商连接后可管理自定义音色、试听，并在应用中选择模型。</p>' : ''}
+      <table class="review-table" aria-label="预置 TTS 模型">
+        <thead><tr><th>模型 ID</th><th>官方音色</th><th>状态</th><th>操作</th></tr></thead>
+        <tbody>${current.models.map(([id,count,,description]) => {
+          const custom = ttsReviewStoredVoices(provider,id)?.filter(voice => voice.source === 'custom').length || 0
+          const available = count || custom
+          const state = !connected ? '待配置连接' : available ? '已启用' : '待添加音色'
+          return `<tr><td><code>${id}</code>${description ? `<small>${description}</small>` : ''}</td>
+            <td>${count ? `${count} 个官方预置` : '使用账号音色'}${custom ? `<small>${custom} 个自定义</small>` : ''}</td>
+            <td><small class="${connected ? available ? 'review-ready' : 'review-pending' : ''}">${state}</small></td>
+            <td><a class="btn text" href="${ttsReviewVoiceURL(provider,id,theme,connected)}" aria-label="${connected ? '管理' : '查看'} ${id} 音色">
+              ${connected ? '管理音色' : '查看音色'}</a></td></tr>`
+        }).join('')}</tbody>
+      </table>
+    </section>`
+}
+
+document.querySelectorAll('[data-icon]').forEach(node => {node.innerHTML = icons[node.dataset.icon] || ''})
+document.querySelector('#theme').onclick = () => {
+  theme = theme === 'light' ? 'dark' : 'light'
+  document.querySelector('#theme').innerHTML = theme === 'dark' ? icons.Moon : icons.Sun
+  render()
+}
+if (theme === 'dark') document.querySelector('#theme').innerHTML = icons.Moon
+scenario.onchange = render
+rail.onclick = event => {
+  const source = event.target.closest('[data-provider]')
+  if (!source) return
+  provider = source.dataset.provider
+  render()
+  rail.querySelector('[aria-pressed=true]').focus()
+}
+render()
+</script>
+</body>
+</html>

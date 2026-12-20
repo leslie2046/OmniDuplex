@@ -65,6 +65,83 @@ test('实际 Stage 和 GPU 快照、失效与移动端展示',async({page})=>{
   await expect(gpu.getByText('暂无实时 GPU 数据')).toBeVisible()
 })
 
+test('全级联独立显示 API Worker、Head 缺测与预热，兼容旧采集器',async({page},testInfo)=>{
+  let scenario:'ready'|'missing'|'warming'|'legacy'='ready'
+  await page.route('**/api/me',r=>r.fulfill({json:{user:admin,csrf:'test'}}))
+  await page.route('**/api/admin/inference/services',r=>r.fulfill({json:inventory}))
+  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:[]}))
+  await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{active:[],events:[]}}))
+  await page.route('**/api/admin/inference/maintenance',r=>r.fulfill({json:[]}))
+  await page.route('**/api/admin/inference/stage-logs/targets',r=>r.fulfill({json:['gpu-node-a']}))
+  await page.route('**/api/admin/inference/runtime',r=>{
+    const stamp=Date.now()
+    const sampled_at=new Date(stamp).toISOString()
+    return r.fulfill({json:{shared_cascade:true,sampled_at,monitors:[{
+      id:'gpu-node-a',service:'cascade',profile:'cascade_judge_9b',status:'ok',snapshot:{...snapshot,sampled_at,
+        stages:snapshot.stages.map((s,i)=>({...s,replicas:[{...replica,id:String(i).repeat(12),health:s.service==='head'?'healthy':null}]})),
+        native_readiness:{version:1,sampled_at:(stamp-(scenario==='missing'?60000:0))/1000,warmup_pending:scenario==='warming',
+          stages:Array.from({length:5},(_,stage_id)=>({stage_id,mode:'coordinator',attached:1,routable:1}))},
+        api_asr_worker:[{...replica,id:'a'.repeat(12)}],
+        api_llm_worker:scenario==='legacy'?null:[{...replica,id:'b'.repeat(12),health:scenario==='missing'?'starting':'healthy'}],
+        api_tts_worker:scenario==='legacy'?null:[{...replica,id:'c'.repeat(12),
+          state:scenario==='missing'?'exited':'running',health:scenario==='missing'?null:'healthy'}],
+      }
+    }]}})
+  })
+
+  await page.goto('/services/cascade')
+  const stages=page.getByRole('region',{name:'流水线与 Stage'})
+  const workers=stages.getByRole('region',{name:'API Workers'})
+  const metrics=page.getByRole('region',{name:'服务核心指标'})
+  const ttsDetails=workers.getByRole('button',{name:'API TTS Worker 详情'})
+  await expect(workers.getByRole('button',{name:'API ASR Worker 详情'})).toBeVisible()
+  await expect(workers.getByRole('button',{name:'API LLM Worker 详情'})).toBeVisible()
+  await expect(ttsDetails).toBeVisible()
+  await expect(metrics).toContainText('6 / 6')
+  await expect(metrics).toContainText('5 / 5')
+  await expect(stages.getByLabel('参考流水线与实际路由状态').getByRole('button')).toHaveCount(5)
+  await expect(workers.getByText('Native 就绪',{exact:true})).toHaveCount(0)
+  await testInfo.attach('cascade-monitored-desktop',{body:await page.screenshot({fullPage:true}),contentType:'image/png'})
+  await ttsDetails.focus()
+  await page.keyboard.press('Enter')
+  const drawer=page.getByRole('dialog',{name:'API TTS Worker · Stage 详情'})
+  await expect(drawer.getByText('tts-api',{exact:true})).toBeVisible()
+  await expect(drawer.locator('dl').first().getByText('Docker 探针',{exact:true})).toBeVisible()
+  await expect(drawer.locator('dl').first().getByText('健康',{exact:true})).toBeVisible()
+  await expect(drawer).toContainText('真实合成、转录或生成以应用请求验证为准')
+  await expect(drawer.getByRole('button',{name:/日志/})).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(ttsDetails).toBeFocused()
+
+  scenario='missing'
+  const refresh=page.getByRole('button',{name:'刷新监控',exact:true})
+  await refresh.click()
+  await expect(stages.getByRole('status')).toContainText('未采集到有效的 Head 就绪快照')
+  await expect(stages.getByRole('table',{name:'运行容器与 Stage 状态'})).toContainText('Native 状态未知')
+  await expect(workers.getByRole('row').filter({hasText:'API LLM Worker'})).toContainText('初始化中')
+  await expect(workers.getByRole('row').filter({hasText:'API TTS Worker'})).toContainText('已退出')
+  await expect(page.getByRole('region',{name:'GPU 资源'})).toContainText('NVIDIA L20')
+
+  scenario='warming'
+  await refresh.click()
+  await expect(stages.getByRole('status')).toContainText('Head 正在等待启动预热')
+  await expect(stages.getByLabel('参考流水线与实际路由状态').getByRole('button',{name:'LLM 预热中'})).toBeVisible()
+
+  scenario='legacy'
+  await refresh.click()
+  await expect(stages.getByText('当前采集器未返回 API LLM、TTS 容器观测。')).toBeVisible()
+  await expect(workers.getByRole('button',{name:'API ASR Worker 详情'})).toBeVisible()
+  await expect(ttsDetails).toHaveCount(0)
+
+  scenario='ready'
+  await refresh.click()
+  await page.setViewportSize({width:390,height:844})
+  await page.getByRole('button',{name:'切换主题'}).click()
+  await expect(ttsDetails).toBeVisible()
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+  await testInfo.attach('cascade-monitored-mobile-dark',{body:await page.screenshot({fullPage:true}),contentType:'image/png'})
+})
+
 test('未配置采集器不推断 Stage 或 GPU 状态',async({page})=>{
   await page.route('**/api/admin/inference/stage-logs/targets',r=>r.fulfill({json:[]}))
   await page.route('**/api/admin/inference/maintenance/instances/list',r=>r.fulfill({json:[]}))

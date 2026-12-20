@@ -7,13 +7,13 @@ import pytest
 from app import provider_discovery as discovery
 
 
-def run(monkeypatch, preset, handler):
+def run(monkeypatch, preset, handler, base_url="https://provider.test/v1"):
     original = httpx.AsyncClient
     def client(**kwargs):
         assert not kwargs["follow_redirects"] and not kwargs["trust_env"]
         return original(transport=httpx.MockTransport(handler), **kwargs)
     monkeypatch.setattr(discovery.httpx, "AsyncClient", client)
-    return asyncio.run(discovery.discover_models(preset, "https://provider.test/v1", "fixture-key"))
+    return asyncio.run(discovery.discover_models(preset, base_url, "fixture-key"))
 
 
 def test_xinference_audio_and_llm(monkeypatch):
@@ -60,6 +60,25 @@ def test_generic_metadata_requires_evidence(monkeypatch, preset):
             {"id": "qwen-asr-name-only"},
         ]})
     assert run(monkeypatch, preset, handler) == {"a": "llm", "b": "asr"}
+
+
+@pytest.mark.parametrize(("preset", "base_url", "known", "conflict", "voice"), [
+    ("minimax", "https://api.minimaxi.com/v1", "MiniMax-M4", "MiniMax-M3", "speech-2.8-turbo"),
+    ("qwen", "https://dashscope.aliyuncs.com/compatible-mode/v1", "Qwen-Plus", "qwen-max", "qwen3-tts-flash-realtime"),
+])
+def test_cloud_compatibility_lists_classify_exact_presets(monkeypatch, preset, base_url, known, conflict, voice):
+    def handler(request):
+        assert str(request.url) == base_url + "/models"
+        assert request.headers["authorization"] == "Bearer fixture-key"
+        return httpx.Response(200, json={"object": "list", "data": [
+            {"id": known, "object": "model", "owned_by": preset},
+            {"id": conflict, "type": "embedding"},
+            {"id": voice, "object": "model"},
+            {"id": known + "-unrecognized", "object": "model"},
+            {"id": "new-chat", "capabilities": ["chat"]},
+        ]})
+
+    assert run(monkeypatch, preset, handler, base_url) == {known: "llm", "new-chat": "llm"}
 
 
 def test_deepseek_legacy_list_and_explicit_types(monkeypatch):

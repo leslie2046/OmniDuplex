@@ -23,8 +23,9 @@ PROJECT = "omniduplex-stages"
 PROFILE = "cascade_judge_9b"
 
 
-def sample(profile=PROFILE, *, auxiliary=False):
-    ids = ["a"*64, "b"*64, "c"*64] + (["d"*64] if auxiliary else [])
+def sample(profile=PROFILE, *, workers=(), readiness=None):
+    services = ("head", "llm", "talker", *workers)
+    ids = [letter*64 for letter in "abcdef"[:len(services)]]
     calls = []
     def runner(args):
         calls.append(args)
@@ -35,14 +36,23 @@ def sample(profile=PROFILE, *, auxiliary=False):
             assert args[-len(ids):] == ids
             assert ".Config.Env" not in args[5] and ".Config.Cmd" not in args[5]
             return "\n".join(json.dumps({"id":i,"project":PROJECT,"profile":profile,
-                "service":service,"state":state,"health":health,"restarts":1,"started_at":"2026-01-01T00:00:00.000000000Z"})
-                for i,service,state,health in zip(ids,["head","llm","talker","asr-api"],
-                                                 ["running","running","exited","running"],["healthy","healthy",None,"healthy"]))
+                "service":service,"state":"exited" if service=="talker" else "running",
+                "health":None if service=="talker" else "healthy","restarts":1,"started_at":"2026-01-01T00:00:00.000000000Z"})
+                for i,service in zip(ids,services))
+        if args[:len(agent.DOCKER)+1] == [*agent.DOCKER, "exec"]:
+            assert args[len(agent.DOCKER)+1] == "a"*12
+            return json.dumps(readiness)
         assert args[0] == "nvidia-smi"
         return "0, GPU-11111111-1111-1111-1111-111111111111, NVIDIA L20, 46068, 25000, 72, 51, 103.5\n1, GPU-22222222-2222-2222-2222-222222222222, NVIDIA L20, 46068, 3000, 0, N/A, [N/A]\n"
-    data = agent.collect(PROJECT, PROFILE, runner)
-    assert len(calls) == 3
+    data = agent.collect(PROJECT, PROFILE, runner, readiness=readiness is not None)
+    assert len(calls) == (4 if readiness is not None else 3)
     return data
+
+
+def native_snapshot():
+    return {"version":1,"sampled_at":now().timestamp(),"warmup_pending":False,"stages":[
+        {"stage_id":sid,"mode":"coordinator","attached":1,"routable":1}
+        for sid in range(len(agent.PROFILES[PROFILE]) - 1)]}
 
 
 def test_sampler_real_values_missing_stages_and_unknown_sensor():
@@ -66,24 +76,34 @@ def test_sampler_real_values_missing_stages_and_unknown_sensor():
     assert agent.sample_gpus(lambda _: "0, GPU-11111111-1111-1111-1111-111111111111, GPU, 100, 50, 200, 40, 2")[0] == "unavailable"
 
 
-def test_auxiliary_asr_worker_separate_from_native_stages():
+def test_api_workers_stay_separate_from_native_stages():
     from pydantic import ValidationError
     import pytest
     from app.inference_runtime import service_replicas
-    data = sample(auxiliary=True)
+    data = sample(workers=("asr-api", "llm-api", "tts-api"))
     snap = Snapshot.model_validate_json(json.dumps(data))
     assert [s.service for s in snap.stages] == list(agent.PROFILES[PROFILE])
     assert service_replicas(snap,"asr-api")[0].id == "d"*12
     assert snap.api_asr_worker[0].health == "healthy"
+    assert service_replicas(snap,"llm-api")[0].id == "e"*12
+    assert snap.api_llm_worker[0].health == "healthy"
+    assert service_replicas(snap,"tts-api")[0].id == "f"*12
+    assert snap.api_tts_worker[0].health == "healthy"
     assert Snapshot.model_validate_json(json.dumps(sample())).api_asr_worker is None
     for bad in ({**data,"api_asr_worker":[]},
+                {**data,"api_tts_worker":[]},
                 {**data,"api_asr_worker":[data["stages"][0]["replicas"][0]]},
+                {**data,"api_tts_worker":data["api_llm_worker"]},
+                {**data,"profile":"aura","stages":[s for s in data["stages"] if s["service"]!="judge"]},
                 {**data,"docker_status":"unavailable","stages":[]}):
         with pytest.raises(ValidationError):
             Snapshot.model_validate_json(json.dumps(bad))
 
 def test_private_http_and_admin_endpoint(setup):
-    sampler = SimpleNamespace(payload=json.dumps(sample()).encode())
+    native = native_snapshot()
+    native["stages"].append({"stage_id":5,"mode":"local","attached":1,"routable":1})
+    data = sample(workers=("asr-api", "llm-api", "tts-api"), readiness=native)
+    sampler = SimpleNamespace(payload=json.dumps(data).encode())
     server = HTTPServer(("127.0.0.1",0), agent.handler_for(sampler,TOKEN))
     thread = Thread(target=server.serve_forever,daemon=True)
     thread.start()
@@ -105,6 +125,10 @@ def test_private_http_and_admin_endpoint(setup):
         view = response.json()["monitors"][0]
         assert view["id"] == "host-a" and view["status"] == "ok"
         assert view["snapshot"]["gpus"][0]["memory_used_mib"] == 25000
+        assert view["snapshot"]["api_llm_worker"][0]["id"] == "e"*12
+        assert view["snapshot"]["api_tts_worker"][0]["id"] == "f"*12
+        assert [stage["stage_id"] for stage in view["snapshot"]["native_readiness"]["stages"]] == [0,1,2,3,4]
+        assert all(stage["routable"] == 1 for stage in view["snapshot"]["native_readiness"]["stages"])
         assert TOKEN not in response.text and url not in response.text
         stale = sample()
         stale["sampled_at"] = (now()-timedelta(minutes=3)).isoformat()
@@ -128,9 +152,7 @@ def test_private_http_and_admin_endpoint(setup):
 def test_native_readiness_optional_and_strict():
     data = sample()
     assert Snapshot.model_validate_json(json.dumps(data)).native_readiness is None
-    native = {"version":1,"sampled_at":now().timestamp(),"warmup_pending":False,"stages":[
-        {"stage_id":sid,"mode":"coordinator","attached":1,"routable":0}
-        for sid,name in enumerate(agent.PROFILES[PROFILE][1:])]}
+    native = native_snapshot()
     def runner(args):
         assert args[:len(agent.DOCKER)+2]==[*agent.DOCKER,"exec","a"*12]
         assert args[-2]=="-c"
@@ -138,6 +160,15 @@ def test_native_readiness_optional_and_strict():
     assert agent.sample_readiness(PROFILE,data["stages"],runner)==native
     data["native_readiness"]=native
     assert Snapshot.model_validate_json(json.dumps(data)).native_readiness.stages[2].mode=="coordinator"
+    base_stages = native["stages"][:]
+    adapter = {"stage_id":5,"mode":"local","attached":1,"routable":1}
+    native["stages"].append(adapter)
+    assert agent.sample_readiness(PROFILE,data["stages"],runner)["stages"] == base_stages
+    for tail in ([{**adapter, "mode":"coordinator"}], [{**adapter, "stage_id":6}],
+                 [adapter, {**adapter, "stage_id":6}]):
+        native["stages"] = base_stages + tail
+        assert agent.sample_readiness(PROFILE,data["stages"],runner) is None
+    native["stages"] = base_stages
     native["stages"][0]["routable"]=2
     assert agent.sample_readiness(PROFILE,data["stages"],runner) is None
     import pytest

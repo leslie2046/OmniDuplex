@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto'
-import {modelSchema} from './config-fixture'
+import {localLlmCatalog,modelSchema} from './config-fixture'
 import { test, expect } from '@playwright/test'
 
 test.use({launchOptions:{args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']}})
@@ -537,6 +537,7 @@ test('授权工具、临时参数实际进入连接，波形仅随输入讲话�
   let session:Record<string,unknown>={}
   const persistentWrites:string[]=[]
   page.on('request',req=>{if(['PATCH','PUT'].includes(req.method())&&req.url().includes('/api/me/apps'))persistentWrites.push(req.url())})
+  await localLlmCatalog(page,{features:['文本生成'],parameters:['temperature','max_tokens']})
   await page.route('**/api/me/apps/model-schema',route=>route.fulfill({json:{profiles:{
     'cascade':{parameters:['temperature','max_tokens']},tts:{parameters:['tts_speaker']}},
     rules:{temperature:{min:0,max:2,step:.05},max_tokens:{min:1,max:4096,step:1},tts_speaker:{length:64}}}}))

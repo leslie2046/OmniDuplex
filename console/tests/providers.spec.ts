@@ -5,6 +5,91 @@ type Catalog=ApiResponse<'/api/admin/providers'>
 const admin={id:1,name:'管理员',role:'admin',status:'active',version:1}
 const names=['硅基流动','DeepSeek','Xinference','vLLM','千问','MiniMax','OpenAI','火山引擎','讯飞开放平台']
 
+for(const width of [1440,390])test(`预置 TTS 模型与自定义音色 · ${width}`,async({page})=>{
+  await page.setViewportSize({width,height:width===390?844:920})
+  const model='speech-2.8-turbo'
+  const inventory={preset:true,official_voices:1,custom_voices:0}
+  const catalog:Catalog={providers:[],connections:[],tts_presets:{minimax:{[model]:inventory}}}
+  const official={id:'official',name:'官方示例',preset:true,default:true,references:0}
+  let voices=[official]
+  await page.route('**/api/me',route=>route.fulfill({json:{csrf:'test',user:admin}}))
+  await page.route('**/api/admin/providers',route=>{
+    if(route.request().method()!=='POST')return route.fulfill({json:catalog})
+    const saved={id:'pv_tts',name:'MiniMax',base_url:'https://api.minimaxi.com/v1',version:1,
+      configured:true,enabled:true,has_api_key:true,models:[{id:'pm_voice',model_id:model,alias:model,kind:'tts' as const,
+        version:1,enabled:true,app_count:0,tts_inventory:inventory}]}
+    catalog.providers=[saved]
+    return route.fulfill({status:201,json:saved})
+  })
+  await page.route('**/tts-presets/minimax/voices?*',route=>{
+    expect(new URL(route.request().url()).searchParams.get('model_id')).toBe(model)
+    return route.fulfill({json:[official]})
+  })
+  const path='**/api/admin/providers/pv_tts/models/pm_voice/voices'
+  await page.route(path,route=>{
+    if(route.request().method()==='POST'){
+      const request=route.request().postDataJSON() as {voices:{id:string;name:string}[]}
+      voices=[...voices,...request.voices.map(voice=>({...voice,default:false,preset:false,references:0}))]
+      inventory.custom_voices=voices.length-1
+    }
+    return route.fulfill({json:voices})
+  })
+  await page.route(path+'/delete',route=>{
+    expect(route.request().postDataJSON()).toEqual({ids:['clone-2','clone-3']})
+    voices=voices.filter(voice=>!['clone-2','clone-3'].includes(voice.id))
+    inventory.custom_voices=voices.length-1
+    return route.fulfill({json:voices})
+  })
+  await page.route(path+'/preview',route=>{
+    expect(route.request().postDataJSON()).toEqual({voice:'clone-1'})
+    return route.fulfill({status:502,json:{detail:'tts_preview_failed'}})
+  })
+
+  await page.goto('/providers')
+  await page.getByRole('button',{name:'TTS',exact:true}).click()
+  await page.locator('.providerRail').getByRole('button',{name:/MiniMax/}).click()
+  await page.getByRole('button',{name:'查看音色'}).click()
+  await expect(page.getByRole('heading',{name:model})).toBeFocused()
+  await expect(page.getByText('官方预置',{exact:true}).filter({visible:true})).toBeVisible()
+  await expect(page.getByRole('button',{name:'试听 官方示例'})).toBeDisabled()
+  await expect(page.getByRole('button',{name:'添加自定义音色'})).toHaveCount(0)
+  await page.getByRole('button',{name:'返回模型目录'}).click()
+  await expect(page.getByRole('button',{name:'查看音色'})).toBeFocused()
+  await page.getByRole('button',{name:'连接配置',exact:true}).click()
+  await page.getByLabel('API Key',{exact:true}).fill('fixture-key')
+  await page.getByRole('button',{name:'保存配置'}).click()
+  await page.getByRole('button',{name:'管理音色'}).click()
+  await expect(page.getByRole('button',{name:'删除 官方示例'})).toBeDisabled()
+
+  await page.getByRole('button',{name:'添加自定义音色'}).click()
+  let dialog=page.getByRole('dialog')
+  await dialog.getByRole('textbox',{name:'音色名称'}).fill('客服一号')
+  await dialog.getByRole('textbox',{name:'音色 ID'}).fill('clone-1')
+  await dialog.getByRole('button',{name:'添加音色'}).click()
+  await expect(page.getByText('已添加 1 个音色',{exact:true})).toBeVisible()
+  await page.getByRole('button',{name:'批量导入'}).click()
+  dialog=page.getByRole('dialog')
+  await dialog.getByRole('textbox',{name:'或粘贴名称与 ID'}).fill('名称,ID\n客服二号,clone-2\n客服三号,clone-3\n重复,clone-1')
+  await dialog.getByRole('button',{name:'导入 2 个音色'}).click()
+  const search=page.getByRole('textbox',{name:'搜索音色名称或 ID'})
+  await search.fill('clone-1')
+  await expect(page.getByRole('button',{name:'试听 客服三号'})).toHaveCount(0)
+  await page.getByRole('button',{name:'试听 客服一号'}).click()
+  await expect(page.getByText('试听失败，请重试')).toBeVisible()
+  await page.getByRole('button',{name:'关闭试听'}).click()
+  await search.clear()
+  await page.getByRole('checkbox',{name:'选择 客服二号'}).check()
+  await page.getByRole('checkbox',{name:'选择 客服三号'}).check()
+  await page.getByRole('button',{name:'批量删除（2）'}).click()
+  await page.getByRole('button',{name:'确认删除'}).click()
+  await expect(page.getByText('已删除 2 个音色',{exact:true})).toBeVisible()
+  await expect(page.getByRole('button',{name:'试听 客服一号'})).toBeEnabled()
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+  await page.getByRole('button',{name:'切换主题'}).click()
+  await expect(page.getByRole('heading',{name:model})).toBeVisible()
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+})
+
 test('仅允许配置预置供应商，通过数据库保存连接和 API Key',async({page})=>{
   let catalog:Catalog={providers:[],connections:[]}
   let writes=0

@@ -41,6 +41,7 @@ from .models import Audit, LoginFlow, LoginSession, User
 from .oidc import IdentityProvider, preferred_username
 from .realtime import ticket_router
 from .providers import provider_router
+from .tts_catalog import initialize_tts_presets
 from .provider_probes import provider_probe_router
 from .provider_usage import provider_usage_router
 from .mcp_catalog import mcp_router
@@ -103,6 +104,7 @@ def create_app(settings: Settings | None = None, *, transport=None):
     @asynccontextmanager
     async def lifespan(_):
         await asyncio.to_thread(initialize, engine, cfg)
+        await asyncio.to_thread(initialize_tts_presets, engine, cfg)
         tasks = [asyncio.create_task(maintain(engine, cfg)),
                  asyncio.create_task(maintain_gpu_history(engine, cfg)),
                  asyncio.create_task(maintain_alerts(engine, cfg)),

@@ -3,6 +3,11 @@ const $ = selector => document.querySelector(selector);
 const url = new URLSearchParams(location.search);
 const dialog = $('#voice-dialog');
 const sample = $('#voice-sample');
+const catalogProviderId = url.get('provider');
+const catalogProvider = Object.hasOwn(ttsCatalogReview, catalogProviderId) ? ttsCatalogReview[catalogProviderId] : undefined;
+const catalogModel = catalogProvider?.models.find(([id])=>id===url.get('model'));
+const officialVoices = catalogModel?.[2].map((id,index)=>({id,name:id,source:'preset',modelDefault:index===0})) ?? [];
+let catalogVoices = catalogModel ? ttsReviewStoredVoices(catalogProviderId,catalogModel[0]) ?? officialVoices : [];
 const groups = [
   {name:'阿里云百炼', logo:'qianwen.svg', models:['qwen_audio','qwen_realtime','cosyvoice']},
   {name:'火山引擎', logo:'volcengine.svg', models:['volcengine']},
@@ -12,18 +17,20 @@ const groups = [
 ];
 const states = [['ready','正常'],['empty','空目录'],['loading','读取中'],['error','读取失败'],
   ['readonly','只读'],['preview-error','试听失败']];
+if (catalogModel) states.push(['unconfigured','未配置连接']);
 let modelId = groups.some(group=>group.models.includes(url.get('model'))) ? url.get('model') : 'qwen_audio';
-let group = groups.find(item=>item.models.includes(modelId));
+let group = catalogModel ? catalogProvider : groups.find(item=>item.models.includes(modelId));
 let state = url.get('state') || 'ready';
-let view = url.get('view') === 'models' ? 'models' : 'voices';
+let view = !catalogModel && url.get('view') === 'models' ? 'models' : 'voices';
 let source = '', query = '', feedback = '', preview = null, opener;
 const selection = new Set();
 const isLocked = voice => voice.modelDefault || Boolean(voice.reference);
-const labelFor = voice => voice.source === 'preset' ? '预置' : '自定义';
+const labelFor = voice => voice.source === 'preset' ? catalogModel ? '官方预置' : '预置' : '自定义';
 const tag = voice => `<span class="source-tag" data-source="${voice.source}">${labelFor(voice)}</span>`;
 const restriction = voice => voice.modelDefault ? '模型默认音色' : voice.reference ? '引用 · '+voice.reference : '';
-const voices = () => state === 'empty' ? [] : modelVoices(modelId);
-const canManage = () => state !== 'readonly';
+const voices = () => state === 'empty' ? [] : catalogModel ? catalogVoices : modelVoices(modelId);
+const canManage = () => state !== 'readonly' && state !== 'unconfigured';
+const currentModel = () => catalogModel?.[0] ?? profiles[modelId].model;
 const filtered = () => {
   const term = query.trim().toLowerCase();
   return voices().filter(v=>(!source || source===v.source) && `${v.name} ${v.id}`.toLowerCase().includes(term));
@@ -39,11 +46,10 @@ $('#voice-menu').onclick = event => {
 };
 
 function brand(item) {
-  return `<span class="pvMark"><img src="ui/provider-logos/${item.logo}" alt=""></span>`;
+  return `<span class="pvMark">${item.logo ? `<img src="ui/provider-logos/${item.logo}" alt="">` : icons.Boxes}</span>`;
 }
 
 function render() {
-  const profile = profiles[modelId];
   $('#voice-crumb').innerHTML = view==='models'
     ? '<b>模型供应商</b>' : '<span>模型供应商 / '+escape(group.name)+'</span><b>音色管理</b>';
   const scenario = `<details class="voice-review-scenarios"><summary>原型评审场景 · 示例数据</summary>
@@ -68,16 +74,19 @@ function render() {
   $('#voice-page').innerHTML = `<div class="voice-overview">
     <button type="button" class="ghost voice-back" data-action="models">${icons.ArrowLeft} 返回模型目录</button>
     <div class="ident">${brand(group)}<div>
-      <h1>${escape(profile.model)}</h1><div class="row"><span class="source-tag">TTS</span><small>${escape(group.name)}</small></div>
+      <h1>${escape(currentModel())}</h1><div class="row"><span class="source-tag">TTS</span><small>${escape(group.name)}</small></div>
     </div></div></div>
     <section class="voice-library" aria-labelledby="voice-library-title">
       <div class="between"><h2 id="voice-library-title">音色管理</h2>
         ${available&&canManage()?`<div class="row"><button type="button" data-action="import">批量导入</button>
-          <button type="button" class="primary" data-action="add">${icons.Plus} 添加音色</button></div>`:''}</div>
+          <button type="button" class="primary" data-action="add">${icons.Plus} ${catalogModel ? '添加自定义音色' : '添加音色'}</button></div>`:''}</div>
       ${state==='readonly'?'<p role="status" class="info">当前账号只有查看和试听权限。</p>':''}
+      ${state==='unconfigured'?'<p role="status" class="info">保存供应商连接后可添加自定义音色并试听。</p>':''}
+      ${catalogModel && !catalogModel[1] ? '<small>此模型使用账号音色。请在供应商平台取得与该模型匹配的音色 ID。</small>' : ''}
+      ${catalogModel?.[1] > officialVoices.length ? '<small>原型展示部分官方音色样例。</small>' : ''}
       ${available?`<div class="voice-filters">
         <input id="voice-query" type="search" aria-label="搜索音色名称或 ID" placeholder="搜索音色名称或 ID" value="${escape(query)}">
-        <select id="voice-source" aria-label="音色来源">${[['','全部来源'],['preset','预置'],['custom','自定义']].map(([value,label])=>
+        <select id="voice-source" aria-label="音色来源">${[['','全部来源'],['preset',catalogModel?'官方预置':'预置'],['custom','自定义']].map(([value,label])=>
           `<option value="${value}" ${source===value?'selected':''}>${label}</option>`).join('')}</select>
       </div><div id="voice-preview"></div><div id="voice-batch"></div><div id="voice-results"></div>`:state==='loading'
         ? '<div role="status"><p>正在读取音色目录</p><progress aria-label="读取音色目录"></progress></div>'
@@ -118,12 +127,13 @@ function renderList() {
       <td data-column="name"><strong>${escape(v.name)}</strong>${isLocked(v)?`<small>${escape(restriction(v))}</small>`:''}</td>
       <td data-column="id"><code>${escape(v.id)}</code></td><td data-column="source">${tag(v)}</td>
       <td data-column="actions"><div class="row">
-        <button type="button" class="text" data-action="listen" data-value="${escape(v.id)}" aria-label="试听 ${escape(v.name)}">${icons.Play} 试听</button>
+        <button type="button" class="text" data-action="listen" data-value="${escape(v.id)}" aria-label="试听 ${escape(v.name)}" ${state==='unconfigured'?'disabled':''}>${icons.Play} 试听</button>
         ${canManage()?`<button type="button" class="text danger" data-action="delete" data-value="${escape(v.id)}"
           aria-label="删除 ${escape(v.name)}" ${isLocked(v)?'disabled':''}>${icons.Trash2} 删除</button>`:''}
       </div></td></tr>`).join('')}</tbody></table>
     <small class="voice-count">显示 ${matching.length} 个 · 共 ${voices().length} 个音色</small>`
-    : `<p role="status">${voices().length?'没有匹配的音色':'此模型暂无音色'}${query?'，可调整搜索条件。':'。'}</p>`;
+    : `<p role="status">${voices().length?'没有匹配的音色':
+      catalogModel && !catalogModel[1] && canManage() ? '暂无自定义音色，添加从供应商取得的音色 ID' : '此模型暂无音色'}${query?'，可调整搜索条件。':'。'}</p>`;
   document.querySelectorAll('[data-select]').forEach(input=>input.onchange=()=>{
     input.checked ? selection.add(input.dataset.select) : selection.delete(input.dataset.select);
     renderList();
@@ -183,7 +193,14 @@ function edit(trigger, options) {
 }
 
 function commit(list, message) {
-  saveModelVoices(modelId,list);
+  if (catalogModel) {
+    if (!catalogModel[1] && list.length && !list.some(voice=>voice.modelDefault)) list[0].modelDefault=true;
+    catalogVoices=list;
+    try { sessionStorage.setItem(ttsReviewStoreKey(catalogProviderId,catalogModel[0]),JSON.stringify(list)); }
+    catch { /* Keep preview state in memory when storage is unavailable. */ }
+  } else {
+    saveModelVoices(modelId,list);
+  }
   if (state==='empty') state='ready';
   feedback=message;
   dialog.close();
@@ -191,13 +208,14 @@ function commit(list, message) {
 }
 
 function newVoice(name, id) {
-  const preset = presetAndSampleVoices(modelId).find(v=>v.id===id && v.source==='preset');
+  const preset = (catalogModel ? officialVoices : presetAndSampleVoices(modelId))
+    .find(v=>v.id===id && v.source==='preset');
   return {id,name,source:preset?'preset':'custom'};
 }
 
 function addVoice(trigger) {
-  const form = edit(trigger,{title:'添加音色', submit:'添加音色',content:
-    `<p><code>${escape(profiles[modelId].model)}</code></p>
+  const form = edit(trigger,{title:catalogModel?'添加自定义音色':'添加音色', submit:'添加音色',content:
+    `<p><code>${escape(currentModel())}</code></p>
     <label class="field">音色名称<input name="voiceName" maxlength="100" required placeholder="例如：客服播报"></label>
     <label class="field">音色 ID<input name="voiceId" maxlength="128" required spellcheck="false" placeholder="填写供应商提供的 ID"></label>`});
   form.onsubmit = event => {
@@ -228,7 +246,7 @@ function csvRows(input) {
 
 function importVoices(trigger) {
   const form = edit(trigger,{title:'批量导入音色',submit:'导入',content:
-    `<p><code>${escape(profiles[modelId].model)}</code></p>
+    `<p><code>${escape(currentModel())}</code></p>
     <label class="field">选择 CSV 文件<input type="file" accept=".csv,text/csv" name="csvFile"></label>
     <label class="field">或粘贴名称与 ID
       <textarea name="csvText" rows="4" placeholder="名称,ID&#10;客服一号,demo_customer_01"></textarea></label>
@@ -282,7 +300,17 @@ document.addEventListener('click',event=>{
   const {action,value}=trigger.dataset;
   const voice=voices().find(v=>v.id===value);
   switch(action) {
-    case 'models': stopPreview(); view='models'; render(); break;
+    case 'models':
+      stopPreview();
+      if (catalogModel) {
+        location.href = 'tts-model-catalog-review.html?' + new URLSearchParams({
+          provider:catalogProviderId, theme:document.documentElement.dataset.theme,
+          ...(state==='unconfigured'?{state}:{}),
+        });
+      } else {
+        view='models'; render();
+      }
+      break;
     case 'provider': group=groups.find(item=>item.name===value); render(); break;
     case 'open':
       modelId=value; view='voices'; query=source=feedback=''; selection.clear(); state='ready'; render(); break;

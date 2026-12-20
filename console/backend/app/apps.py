@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from .model_schema import ModelCatalog, ModelProfile, catalog, model_profile, validate_parameters
 from .models import ModelProvider, ProviderModel, RealtimeResponse
 from .access import digest, now, lock_access
-from .api_binding import is_local, available, local_llm, resolve
+from .api_binding import is_local, available, LOCAL_LLM, resolve
 from .asr_binding import available_asr, resolve_asr
 from .models import ApiKey, AppMcpGrant, Application, Audit, McpServer, McpTool, RealtimeSession, User
 from .service_defaults import display_defaults
@@ -70,6 +70,13 @@ class ApiModelChoice(BaseModel):
     alias: str
     provider_name: str
     preset_id: str | None = None
+
+
+class LlmChoice(ApiModelChoice):
+    label: str
+    binding_id: str | None
+    binding_ids: list[str | None]
+    default_for_api_speech: bool = False
 
 
 class AppEdit(AppInput):
@@ -245,10 +252,27 @@ def router(database, current, cfg):
                 for b in choices]
 
     @api.get("/available-api-models")
-    def api_models(user: User = Depends(active), db: Session = Depends(database)) -> list[ApiModelChoice]:
-        choices = [local_llm(cfg)] if cfg.cascade_managed_upstream else []
-        choices.extend(available(db, cfg))
-        return choices_view(db, choices)
+    def api_models(user: User = Depends(active), db: Session = Depends(database)) -> list[LlmChoice]:
+        local = bool(cfg.upstreams_for("cascade"))
+        managed = bool(cfg.cascade_managed_upstream)
+        profile = catalog().profiles["cascade"]
+        choices = []
+        if local:
+            default_id = LOCAL_LLM if cfg.shared_cascade else "cascade-local-default"
+            label = "本地 LLM · 服务端默认路由" if managed and not cfg.shared_cascade else "本地 LLM"
+            choices.append(LlmChoice(id=default_id, model_id="local", alias="本地 LLM", label=label,
+                                     provider_name="本地推理", profile=profile, binding_id=None,
+                                     binding_ids=[None, LOCAL_LLM] if cfg.shared_cascade else [None],
+                                     default_for_api_speech=cfg.shared_cascade))
+        if managed and not cfg.shared_cascade:
+            label = "本地 LLM · 托管实例" if local else "本地 LLM"
+            choices.append(LlmChoice(id=LOCAL_LLM, model_id="local", alias="本地 LLM", label=label,
+                                     provider_name="本地推理", profile=profile, binding_id=LOCAL_LLM,
+                                     binding_ids=[LOCAL_LLM], default_for_api_speech=True))
+        choices.extend(LlmChoice(**item.model_dump(), label=f"{item.provider_name} / {item.model_id}",
+                                  binding_id=item.id, binding_ids=[item.id])
+                       for item in choices_view(db, available(db, cfg)))
+        return choices
 
     @api.get("/available-api-asr-models")
     def api_asr_models(user: User = Depends(active), db: Session = Depends(database)) -> list[ApiModelChoice]:
@@ -307,6 +331,7 @@ def router(database, current, cfg):
                 item.session_defaults = {k: v for k, v in item.session_defaults.items()
                                          if k not in {"presence_penalty", "repetition_penalty"}}
         old_model = item.model
+        old_binding = item.provider_model_id
         item.name, item.description, item.model = value.name, value.description, value.model
         if "provider_model_id" in value.model_fields_set:
             item.provider_model_id = value.provider_model_id
@@ -320,7 +345,10 @@ def router(database, current, cfg):
             item.tts_model_id, item.tts_parameters = None, {}
         if item.asr_model_id or item.tts_model_id or {"provider_model_id", "asr_model_id"} & value.model_fields_set:
             validate_binding(db, item)
-        if item.model == "cascade" and (old_model != item.model or "provider_model_id" in value.model_fields_set):
+        if item.model == "cascade" and old_model == item.model and old_binding != item.provider_model_id:
+            llm_parameters = catalog().profiles["cascade"].parameters
+            item.session_defaults = {k: v for k, v in item.session_defaults.items() if k not in llm_parameters}
+        elif item.model == "cascade" and (old_model != item.model or "provider_model_id" in value.model_fields_set):
             bound = resolve(db, cfg, item)
             if bound is not None and not is_local(bound):
                 item.session_defaults = {k: v for k, v in item.session_defaults.items()

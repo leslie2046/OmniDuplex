@@ -34,7 +34,7 @@ function Metrics({service,monitor}:{service:Service;monitor?:Monitor}){
   return <section className="panel inferenceMetrics" aria-label="服务核心指标">{data.map(([name,value,note])=><div key={name}><small>{name}</small><strong>{value}</strong><small>{note}</small></div>)}</section>
 }
 
-export default function InferenceDetail({service,session,monitors,detailTab,policies,runtimePending,runtimeError,sampledAt,refresh,refreshing}:{service:Service;session:Session;monitors:Monitor[];detailTab?:string;policies:Policy[];runtimePending:boolean;runtimeError:boolean;sampledAt:string;refresh:()=>void;refreshing:boolean}){
+export default function InferenceDetail({service,session,monitors,detailTab,policies,runtimePending,runtimeError,sampledAt,refresh,refreshing,sharedCascade}:{service:Service;session:Session;monitors:Monitor[];detailTab?:string;policies:Policy[];runtimePending:boolean;runtimeError:boolean;sampledAt:string;refresh:()=>void;refreshing:boolean;sharedCascade:boolean}){
   const tab:Tab=detailTab==='performance'||detailTab==='alerts'||detailTab==='operations'?detailTab:'overview'
   const [chosen,setChosen]=useState<string|undefined>(undefined)
   const [showDeployment,setShowDeployment]=useState(false)
@@ -74,7 +74,7 @@ export default function InferenceDetail({service,session,monitors,detailTab,poli
       <span className={'state '+(status==='采集正常'?'active':status==='未配置'?'':'pending')}>{status}</span></div>
       <small>采样 {formatTime(snap?.sampled_at??null)} · 30 秒刷新</small></div>}
     {tab==='overview'&&<>
-      <RuntimeOverview monitor={monitor} profile={profile} session={session} pending={runtimePending} error={runtimeError} refresh={refresh}
+      <RuntimeOverview monitor={monitor} profile={profile} sharedCascade={sharedCascade} session={session} pending={runtimePending} error={runtimeError} refresh={refresh}
         deployment={()=>setShowDeployment(true)} history={()=>go('performance')}/>
       {active?.length?<div className="inferenceAlertStrip"><Icon name="Info"/><div><b>{active.length} 条活动告警待确认</b><small>{rules[active[0].rule]||active[0].rule} · 最后有效观测 {formatTime(active[0].last_evaluation)}</small></div><Button type="link" onClick={()=>go('alerts')}>查看告警 →</Button></div>:
         history.isError||engine?.status!=='running'?<div className="inferenceAlertStrip"><Icon name="Info"/><small>后台告警状态未知，不能据此判定无故障。</small><Button type="link" onClick={()=>go('alerts')}>查看告警 →</Button></div>:null}
@@ -97,7 +97,8 @@ export default function InferenceDetail({service,session,monitors,detailTab,poli
       {<RuntimeOperations key={monitor?.id??profile} monitor={monitor} session={session}/>}
       <RollingJobs key={'rolling-'+service.id} session={session} service={service.id}/></>}
     <Drawer open={showDeployment} title="部署信息" onClose={()=>setShowDeployment(false)}><div className="appForm">
-      <dl><dt>公开服务标识</dt><dd><code>{service.id}</code></dd><dt>网关原生模型映射</dt><dd>{service.native_model||'待接入'}</dd><dt>部署 profile</dt><dd>{profile}</dd><dt>上游配置</dt><dd>{service.configured?'已配置':'未配置'}</dd><dt>应用绑定</dt><dd>{service.bound_apps}</dd><dt>已启用应用</dt><dd>{service.enabled_apps}</dd><dt>服务采样时间</dt><dd>{formatTime(sampledAt)}</dd></dl>
+      <dl>{service.id==='cascade'&&<><dt>实例</dt><dd>{monitor?.id??'—'}</dd>{sharedCascade&&<><dt>运行模式</dt><dd>共享全级联</dd></>}</>}
+        <dt>公开服务标识</dt><dd><code>{service.id}</code></dd><dt>网关原生模型映射</dt><dd>{service.native_model||'待接入'}</dd><dt>部署 profile</dt><dd>{profile}</dd><dt>上游配置</dt><dd>{service.configured?'已配置':'未配置'}</dd><dt>应用绑定</dt><dd>{service.bound_apps}</dd><dt>已启用应用</dt><dd>{service.enabled_apps}</dd><dt>服务采样时间</dt><dd>{formatTime(sampledAt)}</dd></dl>
       <Notice>部署信息只读。网关原生标识不代表实际加载的每个模型；运行时状态以当前采样为准。</Notice>
     </div></Drawer>
     <Dialog open={showModels} title="公开接入标识" footer={null} onCancel={()=>setShowModels(false)}><div className="appForm">

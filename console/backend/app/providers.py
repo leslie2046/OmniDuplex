@@ -19,7 +19,8 @@ from .provider_discovery import discover_models, supports_discovery
 from .probe_guard import provider_probe_running
 from .credential_preview import contains_mask, key_preview
 from .tts_admin import mount_voice_routes
-from .tts_catalog import adapter_for
+from .tts_catalog import (VoiceView, adapter_for, ensure_tts_presets, official_voices,
+                          preset_tts_models, voice_directory)
 
 
 class ProviderInput(BaseModel):
@@ -81,12 +82,20 @@ class ModelEdit(ModelInput):
     version: int = Field(ge=1)
 
 
+class TTSInventory(BaseModel):
+    preset: bool
+    official_voices: int
+    custom_voices: int = 0
+    description: str | None = None
+
+
 class ModelView(ModelMetadata):
     id: str
     version: int = Field(ge=1)
     app_count: int | None = None
     credential_source: Literal["model", "provider", "deployment", "none"] | None = None
     enable_thinking: bool | None = None
+    tts_inventory: TTSInventory | None = None
 
 
 class ProviderView(BaseModel):
@@ -112,6 +121,7 @@ class ConnectionSlot(BaseModel):
 class Catalog(BaseModel):
     providers: list[ProviderView]
     connections: list[ConnectionSlot]
+    tts_presets: dict[str, dict[str, TTSInventory]] = Field(default_factory=dict)
 
 
 class ProviderAppReference(BaseModel):
@@ -190,9 +200,17 @@ def provider_router(cfg, database, admin):
             counts = app_counts(db, p)
         source = ("model" if m.credential_ciphertext else
                   "provider" if p.credential_ciphertext else "none")
+        inventory = None
+        if m.kind == "tts" and (adapter := adapter_for(p.preset_id, m.model_id)):
+            spec = preset_tts_models(p.preset_id).get(m.model_id)
+            voices, _ = voice_directory(db, m, adapter)
+            official = sum(v.preset for v in voices)
+            inventory = TTSInventory(preset=spec is not None, official_voices=official,
+                                     custom_voices=len(voices)-official,
+                                     description=spec.get("description") if spec else None)
         return ModelView(id=m.id, model_id=m.model_id, alias=m.alias, kind=m.kind,
                          enabled=m.enabled, version=m.version, app_count=counts.get(m.id, 0),
-                         credential_source=source, enable_thinking=m.enable_thinking)
+                         credential_source=source, enable_thinking=m.enable_thinking, tts_inventory=inventory)
 
     def view(db, p):
         rows = db.scalars(select(ProviderModel).where(ProviderModel.provider_id == p.id)
@@ -299,7 +317,19 @@ def provider_router(cfg, database, admin):
         rows = db.scalars(select(ModelProvider).where(ModelProvider.issuer == actor.issuer,
                           ModelProvider.preset_id.is_not(None))
                           .order_by(ModelProvider.name, ModelProvider.id)).all()
-        return Catalog(providers=[view(db, p) for p in rows], connections=[])
+        presets = {preset: {mid: TTSInventory(preset=True, official_voices=len(profile.get("voices", ())),
+                                               description=profile.get("description"))
+                            for mid, profile in models.items()}
+                   for preset in PRESETS if (models := preset_tts_models(preset))}
+        return Catalog(providers=[view(db, p) for p in rows], connections=[], tts_presets=presets)
+
+    @api.get("/tts-presets/{preset}/voices")
+    def preset_voices(preset: str, model_id: str = Query(max_length=120),
+                      actor: User = Depends(admin)) -> list[VoiceView]:
+        spec = preset_tts_models(preset).get(model_id)
+        if spec is None:
+            raise HTTPException(404, "unknown_tts_model")
+        return official_voices(spec)
 
     @api.post("", status_code=201)
     def create(value: ProviderInput, actor: User = Depends(admin), db: Session = Depends(database)) -> ProviderView:
@@ -316,6 +346,7 @@ def provider_router(cfg, database, admin):
                           name=PRESETS[preset][0], base_url=value.base_url, enabled=value.enabled)
         save_key(db, p, value)
         db.add(p)
+        ensure_tts_presets(db, p)
         commit(db, actor, "provider.configure", p.id)
         return view(db, p)
 
@@ -341,6 +372,7 @@ def provider_router(cfg, database, admin):
         # Explicitly saving a preset migrates it away from an environment slot.
         p.connection_ref = None
         p.version += 1
+        ensure_tts_presets(db, p)
         commit(db, actor, "provider.update", p.id)
         return view(db, p)
 
@@ -411,6 +443,13 @@ def provider_router(cfg, database, admin):
         p = owned(db, actor, provider_id)
         validate_thinking(p, value)
         validate_tts_kind(p, value)
+        if value.kind == "tts" and value.model_id in preset_tts_models(p.preset_id):
+            existing = db.scalar(select(ProviderModel).where(ProviderModel.provider_id == p.id,
+                                 ProviderModel.kind == "tts", ProviderModel.model_id == value.model_id))
+            if existing is not None:
+                if value.api_key is not None or (value.alias and existing.alias != value.alias) or existing.enabled != value.enabled:
+                    raise HTTPException(409, "provider_duplicate")
+                return model_view(db, p, existing)
         if value.kind != "tts" and p.connection_ref is None and supports_discovery(p.preset_id, p.base_url):
             override = value.api_key.get_secret_value() if value.api_key else None
             p, kinds = await verified_catalog(db, actor, p, override=override)
@@ -470,6 +509,8 @@ def provider_router(cfg, database, admin):
     def removable(db, p, model_id, version, counts):
         m = owned_model(db, p, model_id)
         check_version(m, version)
+        if m.kind == "tts" and m.model_id in preset_tts_models(p.preset_id):
+            raise HTTPException(409, "provider_preset_cannot_delete")
         if provider_probe_running(db, cfg, model_id=m.id):
             raise HTTPException(409, "probe_in_progress")
         if counts.get(m.id, 0):

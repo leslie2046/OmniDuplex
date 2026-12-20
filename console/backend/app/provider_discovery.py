@@ -5,11 +5,12 @@ import json
 import httpx
 from fastapi import HTTPException
 
+from .model_schema import catalog
 from .provider_presets import TTS_ONLY_PRESETS, qwen_catalog_root
 
 
 def supports_discovery(preset, base_url):
-    # The Anthropic-only MiniMax endpoint has no documented model list.
+    # This adapter uses the OpenAI-compatible MiniMax catalog.
     return preset not in TTS_ONLY_PRESETS and (
         preset != "minimax" or not base_url.endswith("/anthropic"))
 
@@ -26,7 +27,7 @@ OTHER = {"embedding", "embed", "rerank", "reranker", "score", "tts", "text-to-sp
          "text2audio", "image", "video", "image-generation", "video-generation", "pooling"}
 
 
-def classify(row):
+def classify(row, known_kind=None):
     types = set().union(*(tokens(row.get(k)) for k in ("kind", "model_type", "type", "sub_type", "task")))
     abilities = set().union(*(tokens(row.get(k)) for k in ("model_ability", "capabilities", "supported_tasks", "tasks")))
     if types & OTHER or abilities & OTHER:
@@ -39,12 +40,25 @@ def classify(row):
     if llm and not asr and "audio" not in types:
         return "llm"
     # DeepSeek and other providers may expose explicit text output modalities.
-    if not asr and not llm and tokens(row.get("output_modalities")) == {"text"}:
-        if "audio" in tokens(row.get("input_modalities")):
+    inputs = tokens(row.get("input_modalities"))
+    outputs = tokens(row.get("output_modalities"))
+    if not asr and not llm and outputs == {"text"}:
+        if "audio" in inputs:
             return None  # audio input alone does not establish transcription
-        if "text" in tokens(row.get("input_modalities")) and not abilities & OTHER:
+        if "text" in inputs:
             return "llm"
+    if not (types - {"model"} or abilities or inputs or outputs):
+        return known_kind
     return None
+
+
+def compatible_preset_kinds(preset):
+    if preset not in {"minimax", "qwen"}:
+        return {}
+    spec = catalog()
+    llm = spec.providers.get(preset, {}).keys()
+    asr = spec.asr_providers.get(preset, {}).keys()
+    return {**dict.fromkeys(llm - asr, "llm"), **dict.fromkeys(asr - llm, "asr")}
 
 
 def valid_id(value):
@@ -115,6 +129,9 @@ async def discover_models(preset, base_url, key):
                             break
                 else:
                     listed = rows(await get(client, "/models"))
+                    # These cloud catalogs can omit capability fields. Only use
+                    # an exact classified preset for IDs returned by upstream.
+                    preset_kinds = compatible_preset_kinds(preset)
                     registrations = {}
                     if preset == "xinference" and any(
                         "audio" in tokens(r.get("model_type")) and not tokens(r.get("model_ability")) and not classify(r)
@@ -131,7 +148,7 @@ async def discover_models(preset, base_url, key):
                                 kind = classify(registration)
                                 registrations[name] = kind if name not in registrations or registrations[name] == kind else None
                     for row in listed:
-                        kind = classify(row)
+                        kind = classify(row, preset_kinds.get(row["id"].casefold()))
                         if (not kind and preset == "xinference" and "audio" in tokens(row.get("model_type"))
                                 and not tokens(row.get("model_ability"))):
                             name = row.get("model_name")

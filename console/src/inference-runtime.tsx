@@ -1,4 +1,5 @@
 import {useRef,useState} from 'react'
+import type {ComponentProps} from 'react'
 import {Alert,Button,Drawer,Empty,Icon,Notice,Popover,Spin,Table,Tag} from './ui'
 import {formatTime,type Session} from './client'
 import StageOperations,{useStageTargets} from './stage-operations'
@@ -16,7 +17,12 @@ type MemoryRow=StageMemory['stages'][number]
 const statusNames={ok:'已采样',unreachable:'采集器不可达',unauthorized:'采集器认证失败',invalid:'快照格式或实例不匹配',stale:'采集数据已过期'}
 const states={created:'已创建',running:'运行中',paused:'已暂停',restarting:'重启中',removing:'移除中',exited:'已退出',dead:'异常停止'}
 const health={healthy:'健康',unhealthy:'不健康',starting:'初始化中'}
-const stageNames:Record<string,string>={head:'Head',asr:'ASR',judge:'Response Judge',llm:'LLM','llm-api':'LLM API','asr-api':'API ASR Worker',talker:'Talker',code2wav:'Code2Wav'}
+const apiWorkers=[
+  {service:'asr-api',field:'api_asr_worker',name:'ASR'},
+  {service:'llm-api',field:'api_llm_worker',name:'LLM'},
+  {service:'tts-api',field:'api_tts_worker',name:'TTS'},
+] as const
+const stageNames:Record<string,string>={head:'Head',asr:'ASR',judge:'Response Judge',llm:'LLM',talker:'Talker',code2wav:'Code2Wav'}
 const profiles:Record<string,string[]>={cascade_judge_9b:['asr','judge','llm','talker','code2wav'],aura:['asr','llm','talker','code2wav'],'minicpm-o':['端到端']}
 const stateBadge=(r:Replica|undefined)=>r?<span className={'state '+(r.state==='running'?'active':r.state==='exited'||r.state==='dead'?'pending':'')}>{states[r.state]}</span>:<span className="state pending">未发现容器</span>
 const val=(n:number|null|undefined,unit:string)=>n==null?'—':n.toLocaleString('en-US',{maximumFractionDigits:1})+unit
@@ -55,22 +61,23 @@ export function nativeSummary(m:Monitor|undefined){
   return data.stages.filter(s=>s.routable>0).length+' / '+data.stages.length
 }
 export function stageLabel(name:string,profile:string){
+  const worker=apiWorkers.find(worker=>worker.service===name)
+  if(worker)return `API ${worker.name} Worker`
   return name==='llm'&&profile==='aura'?'AURA':stageNames[name]||name
 }
 function readyLabel(r?:NativeStage){
   return r?<span className={r.routable>0?'active':'pending'}>{r.routable}/{r.attached}</span>:'—'
 }
-type StageRow={service:string;replicas:Replica[];ready?:NativeStage;nativeExpected:boolean;warming:boolean;memory:MemoryRow[]}
-function rowsFor(m:Monitor):StageRow[]{
-  const snap=fresh(m)
-  if(!snap||snap.docker_status!=='ok')return []
-  const native=readySnapshot(m)
+type StageRow={service:string;replicas:Replica[];ready?:NativeStage;nativeExpected:boolean;warming:boolean;memory:MemoryRow[];apiWorker?:boolean}
+function rowsFor(m:Monitor,snap:Snapshot,native:ReturnType<typeof readySnapshot>):StageRow[]{
   const memory=memorySnapshot(m)
-  const stages=[...snap.stages,...(snap.api_asr_worker?.length?[{service:'asr-api',replicas:snap.api_asr_worker}]:[])]
-  return stages.map(s=>({service:s.service,replicas:s.replicas,
-    nativeExpected:profiles[m.profile]?.includes(s.service)??false,warming:!!native?.warmup_pending,
-    ready:!native?.warmup_pending?native?.stages.find(n=>profiles[m.profile]?.[n.stage_id]===s.service):undefined,
-    memory:memory?.stages.filter(x=>x.service===s.service)??[]}))
+  const services=profiles[m.profile]??[]
+  return snap.stages.map(stage=>{
+    const stageId=services.indexOf(stage.service)
+    return {...stage,nativeExpected:stageId>=0,warming:!!native?.warmup_pending,
+      ready:native?.warmup_pending?undefined:native?.stages.find(n=>n.stage_id===stageId),
+      memory:memory?.stages.filter(x=>x.service===stage.service)??[]}
+  })
 }
 function memoryLabel(rows:MemoryRow[]){
   if(!rows.length||rows.every(r=>r.unknown_processes===r.processes))return '—'
@@ -81,65 +88,99 @@ function dockerLabel(row:StageRow){
   const running=row.replicas.filter(r=>r.state==='running').length
   return <span className={'state '+(running===row.replicas.length?'active':'pending')}>{running}/{row.replicas.length} 运行中</span>
 }
-function healthSummary(row:StageRow){
-  if(!row.replicas.length)return '—'
+function observeHealth(row:StageRow):{label:string;source:string;tone?:'active'|'pending'}{
+  if(!row.replicas.length)return {label:'—',source:'—'}
+  const docker='Docker 探针'
+  const head='Head · Native 就绪快照'
   const values=row.replicas.map(r=>r.health)
-  if(values.includes('unhealthy'))return <span className="state pending">不健康</span>
-  if(values.includes('starting'))return '初始化中'
-  if(row.replicas.some(r=>r.state!=='running'))return <span className="state pending">容器未就绪</span>
+  if(values.includes('unhealthy'))return {label:'不健康',source:docker,tone:'pending'}
+  if(values.includes('starting'))return {label:'初始化中',source:docker}
+  if(row.replicas.some(r=>r.state!=='running'))return {label:'容器未就绪',source:'Docker 容器状态',tone:'pending'}
   if(row.ready){
-    if(row.ready.routable===0)return <span className="state pending">无可路由副本</span>
-    if(row.ready.routable<Math.max(row.ready.attached,row.replicas.length))return <span className="state pending">部分可路由</span>
-    return <span className="state active">Native 就绪</span>
+    if(row.ready.routable===0)return {label:'无可路由副本',source:head,tone:'pending'}
+    if(row.ready.routable<Math.max(row.ready.attached,row.replicas.length))return {label:'部分可路由',source:head,tone:'pending'}
+    return {label:'Native 就绪',source:head,tone:'active'}
   }
-  if(row.nativeExpected)return row.warming?'启动预热中':'Native 状态未知'
-  if(values.every(v=>v==='healthy'))return <span className="state active">健康</span>
-  if(values.every(v=>!v))return '未配置 Docker 探针'
-  return '部分未配置探针'
+  if(row.nativeExpected)return row.warming?{label:'启动预热中',source:head}:
+    {label:'Native 状态未知',source:head,tone:'pending'}
+  if(values.every(v=>v==='healthy'))return {label:'健康',source:docker,tone:'active'}
+  return {label:values.every(v=>!v)?'未配置 Docker 探针':'部分未配置探针',source:docker}
 }
-function StagePanel({monitor,profile,session,deployment,refresh}:{monitor?:Monitor;profile:string;session:Session;deployment:()=>void;refresh:()=>void}){
+function healthSummary({label,tone}:ReturnType<typeof observeHealth>){
+  return tone?<span className={'state '+tone}>{label}</span>:label
+}
+function StagePanel({monitor,profile,sharedCascade,session,deployment,refresh}:{monitor?:Monitor;profile:string;sharedCascade:boolean;session:Session;deployment:()=>void;refresh:()=>void}){
   const logs=useStageLogTargets(session)
   const [detail,setDetail]=useState<string|null>(null)
   const trigger=useRef<HTMLElement|null>(null)
+  const cascade=profile==='cascade_judge_9b'
   const snap=fresh(monitor)
-  const rows=monitor?rowsFor(monitor):[]
-  const selected=rows.find(s=>s.service===detail)
+  const native=readySnapshot(monitor)
+  const rows=monitor&&snap?.docker_status==='ok'?rowsFor(monitor,snap,native):[]
+  const workers=apiWorkers.flatMap(({service,field}):StageRow[]=>{
+    const replicas=snap?.[field]
+    return replicas?.length?[{service,replicas,nativeExpected:false,warming:false,memory:[],apiWorker:true}]:[]
+  })
+  const missingWorkers=apiWorkers.filter(({field})=>!snap?.[field]?.length).map(({name})=>name)
+  const selected=[...rows,...workers].find(s=>s.service===detail)
+  const observation=selected&&observeHealth(selected)
   const logsEnabled=!!monitor&&!logs.isError&&!!logs.data?.includes(monitor.id)
   const ref=profiles[profile]??[]
   const show=(service:string,element:HTMLElement)=>{trigger.current=element;setDetail(service)}
-  const log=(row:StageRow,replica:Replica)=>monitor&&logsEnabled?
+  const log=(row:StageRow,replica:Replica)=>monitor&&logsEnabled&&(!row.apiWorker||row.service==='asr-api')?
     <StageLogButton target={{monitor_id:monitor.id,service:row.service as Parameters<typeof StageLogButton>[0]['target']['service'],replica:replica.id}} label={stageLabel(row.service,profile)} session={session} compact/>:null
-  const actions=(row:StageRow)=><div className="tools inferenceRowActions"><Button size="small" type="link" onClick={e=>show(row.service,e.currentTarget)}>详情</Button>{row.replicas.length===1&&log(row,row.replicas[0])}</div>
-  const native=readySnapshot(monitor)
-  return <section className="panel inferenceStagePanel" aria-label="流水线与 Stage">
+  const label=(row:StageRow)=><b>{stageLabel(row.service,profile)}{row.apiWorker&&<small> · CPU</small>}</b>
+  const actions=(row:StageRow)=><div className="tools inferenceRowActions"><Button size="small" type="link"
+    aria-label={`${stageLabel(row.service,profile)} 详情`} onClick={e=>show(row.service,e.currentTarget)}>详情</Button>{row.replicas.length===1&&log(row,row.replicas[0])}</div>
+  const columns:ComponentProps<typeof Table<StageRow>>['columns']=[
+    {title:'阶段',width:cascade?'25%':undefined,render:(_,r)=>label(r)},
+    {title:'Docker',width:cascade?'15%':undefined,render:(_,r)=>dockerLabel(r)},
+    {title:'可路由',width:cascade?'10%':undefined,render:(_,r)=>readyLabel(r.ready)},
+    {title:'显存',width:cascade?'14%':undefined,align:'right',render:(_,r)=>memoryLabel(r.memory)},
+    {title:'健康状态',width:cascade?'21%':undefined,render:(_,r)=>healthSummary(observeHealth(r))},
+    {title:'操作',width:cascade?'15%':undefined,align:'right',render:(_,r)=>actions(r)},
+  ]
+  const narrowRows=(group:StageRow[])=>group.map(row=><article key={row.service}>
+    <div className="title">{label(row)}{dockerLabel(row)}</div>
+    <div className="title"><small>{row.apiWorker?healthSummary(observeHealth(row)):
+      <>可路由 {readyLabel(row.ready)} · 显存 {memoryLabel(row.memory)} · {healthSummary(observeHealth(row))}</>}</small>{actions(row)}</div>
+  </article>)
+  return <section className={'panel inferenceStagePanel'+(cascade?' inferenceCascadeStage':'')} aria-label="流水线与 Stage">
     <div className="title"><h2>流水线与 Stage</h2><Button type="link" size="small" onClick={deployment}>部署信息</Button></div>
     <div className="inferenceTopology" aria-label="参考流水线与实际路由状态">{ref.map((service,i)=>{
       const row=rows.find(r=>r.service===service)
       return <div className="inferenceNodeWrap" key={service}>
         {i>0&&<Icon name="ArrowRight" size={16}/>}
-        <button type="button" className="inferenceNode" disabled={!row} onClick={e=>show(service,e.currentTarget)}><b>{service==='judge'?'Judge':stageLabel(service,profile)}</b><small>{row?.ready?readyLabel(row.ready):'未知'}</small></button>
+        <button type="button" className="inferenceNode" disabled={!row} onClick={e=>show(service,e.currentTarget)}><b>{service==='judge'?'Judge':stageLabel(service,profile)}</b><small>{row?.ready?readyLabel(row.ready):row?.warming?'预热中':'未知'}</small></button>
       </div>
     })}</div>
     {!monitor?<Empty description="尚未配置此推理服务的主机采集器"/>:!snap?<><Alert type="warning" message={monitorStatus(monitor)} description="不使用旧数据推断当前 Stage 状态。"/><Button onClick={refresh}>重新采集</Button></>:snap.docker_status!=='ok'?<Alert type="warning" message={snap.docker_status==='profile_mismatch'?'当前 Compose 部署与监控配置的 profile 不一致':'Docker 状态采集不可用'}/>:<>
-      {native?.warmup_pending&&<Notice>Head 正在等待启动预热。</Notice>}
-      <div className="inferenceStageWide"><Table<StageRow> flat size="small" rowKey="service" dataSource={rows} pagination={false} columns={[
-        {title:'阶段',render:(_,r)=><b>{stageLabel(r.service,profile)}{r.service==='asr-api'&&<small> · CPU</small>}</b>},
-        {title:'Docker',render:(_,r)=>dockerLabel(r)},
-        {title:'可路由',render:(_,r)=>readyLabel(r.ready)},
-        {title:'显存',align:'right',render:(_,r)=>memoryLabel(r.memory)},
-        {title:'健康状态',render:(_,r)=>healthSummary(r)},
-        {title:'操作',align:'right',render:(_,r)=>actions(r)}
-      ]}/></div>
-      <div className="inferenceStageNarrow">{rows.map(r=><article key={r.service}><div className="title"><b>{stageLabel(r.service,profile)}</b>{dockerLabel(r)}</div><div className="title"><small>可路由 {readyLabel(r.ready)} · 显存 {memoryLabel(r.memory)} · {healthSummary(r)}</small>{actions(r)}</div></article>)}</div>
+      {native?.warmup_pending?<div role="status"><Notice>Head 正在等待启动预热。</Notice></div>:
+        cascade&&!native&&<div role="status"><Notice>未采集到有效的 Head 就绪快照。Docker 状态与已采集的显存仍可查看。</Notice></div>}
+      <div className="inferenceStageWide"><Table<StageRow> flat size="small" tableLayout={cascade?'fixed':undefined} scroll={cascade?undefined:{x:'max-content'}}
+        rowKey="service" dataSource={rows} pagination={false} columns={columns} aria-label="运行容器与 Stage 状态"/></div>
+      <div className="inferenceStageNarrow">{narrowRows(rows)}</div>
+      {workers.length>0&&<section aria-label="API Workers" className="inferenceWorkerGroup">
+        <h3>API Worker</h3>
+        <div className="inferenceStageWide"><Table<StageRow> flat size="small" tableLayout="fixed" scroll={undefined}
+          rowKey="service" dataSource={workers} pagination={false} columns={columns} aria-label="API Worker 状态"/></div>
+        <div className="inferenceStageNarrow">{narrowRows(workers)}</div>
+      </section>}
+      {cascade&&(sharedCascade||workers.length>0)&&missingWorkers.length>0&&
+        <small>当前采集器未返回 API {missingWorkers.join('、')} 容器观测。</small>}
     </>}
-    <small className="inferenceNote">Docker、引擎路由与显存为独立观测；架构参考不代表实际模型加载。 <Popover content={<div className="inferenceHelp">可路由不保证推理成功或有剩余容量。未配置健康检查不代表故障；缺测不推断为零。API ASR Worker 为独立 CPU 服务，不计入 Native Stage。显存为稳定容器 PID 关联的计算进程采样。</div>}><Button size="small" type="text" icon={<Icon name="Info" size={16}/>} aria-label="运行状态口径"/></Popover></small>
+    <small className="inferenceNote">{cascade?'API Worker 显示 Docker 探针状态。Native 可路由状态取自 Head。':'Docker、引擎路由与显存为独立观测；架构参考不代表实际模型加载。'} <Popover content={<div className="inferenceHelp">可路由不保证推理成功或有剩余容量。未配置健康检查不代表故障；缺测不推断为零。API Worker 为独立 CPU 服务，不计入 Native Stage。显存为稳定容器 PID 关联的计算进程采样。</div>}><Button size="small" type="text" icon={<Icon name="Info" size={16}/>} aria-label="运行状态口径"/></Popover></small>
     <Drawer open={detail!==null} title={detail?stageLabel(detail,profile)+' · Stage 详情':''} returnFocus={trigger} onClose={()=>setDetail(null)}>
-      {!selected?<Notice>当前采样已不可用，不能推断该 Stage 状态。</Notice>:<div className="appForm">
-        <dl><dt>阶段</dt><dd>{stageLabel(selected.service,profile)}</dd><dt>Docker</dt><dd>{dockerLabel(selected)}</dd><dt>Native 可路由</dt><dd>{readyLabel(selected.ready)}</dd><dt>健康状态</dt><dd>{healthSummary(selected)}</dd><dt>健康来源</dt><dd>{selected.ready?'Native readiness（阶段级）':selected.nativeExpected?'Native readiness 未就绪或缺测':'Docker 探针'}</dd><dt>进程显存</dt><dd>{memoryLabel(selected.memory)}</dd></dl>
+      {!selected||!observation?<Notice>当前采样已不可用，不能推断该 Stage 状态。</Notice>:<div className="appForm">
+        <dl>{cascade?<><dt>Compose 服务</dt><dd><code>{selected.service}</code></dd></>:<><dt>阶段</dt><dd>{stageLabel(selected.service,profile)}</dd></>}
+          <dt>Docker</dt><dd>{dockerLabel(selected)}</dd><dt>健康状态</dt><dd>{healthSummary(observation)}</dd><dt>健康来源</dt><dd>{observation.source}</dd><dt>Native 可路由</dt><dd>{readyLabel(selected.ready)}</dd><dt>进程显存</dt><dd>{memoryLabel(selected.memory)}</dd></dl>
         {selected.ready&&<small>已附着 {selected.ready.attached} · 可路由 {selected.ready.routable} · {selected.ready.mode==='local'?'本地适配器（不代表远端推理健康）':'协调器注册'}</small>}
         <h3>容器副本</h3>{!selected.replicas.length?<Empty description="未发现容器"/>:selected.replicas.map(replica=><article key={replica.id} className="inferenceReplica"><div className="title"><code>{replica.id}</code>{stateBadge(replica)}</div><dl><dt>Docker 探针</dt><dd>{healthLabel(replica)}</dd><dt>重启次数</dt><dd>{replica.restarts}</dd><dt>启动时间</dt><dd>{formatTime(replica.started_at)}</dd></dl>{log(selected,replica)}</article>)}
-        <h3>GPU 计算进程</h3>{selected.memory.length?selected.memory.map(m=><article key={m.gpu_index}><b>GPU {m.gpu_index}</b><p>{m.processes} 个进程 · {memoryLabel([m])} · 未知 {m.unknown_processes} 个</p></article>):<small>暂无可归属的显存观测。</small>}
-        <Notice>健康检查和可路由仅表示当前观测状态；不等于实际推理验证。重启次数为当前容器计数。</Notice>
+        {selected.apiWorker?<Notice>Worker 探针验证本地进程提供服务。真实合成、转录或生成以应用请求验证为准。</Notice>:<>
+          <h3>GPU 计算进程</h3>{selected.memory.length?selected.memory.map(m=><article key={m.gpu_index}><b>GPU {m.gpu_index}</b><p>{m.processes} 个进程 · {memoryLabel([m])} · 未知 {m.unknown_processes} 个</p></article>):<small>暂无可归属的显存观测。</small>}
+          {cascade&&selected.nativeExpected&&!selected.ready?<Notice>当前没有可用的阶段级就绪观测。</Notice>:
+            <Notice>健康检查和可路由仅表示当前观测状态；不等于实际推理验证。重启次数为当前容器计数。</Notice>}
+        </>}
       </div>}
     </Drawer>
   </section>
@@ -166,11 +207,11 @@ function GpuCard({g,memory}:{g:GPU;memory:StageMemory|null}){
       {split?<div><i className="memoryOther"/>其他差额 <span>{gib(residual)}</span></div>:<small>进程与主机采样口径不同{unknown?'，部分进程显存未知':''}。</small>}</div>:<small>Stage 显存归属暂不可用。</small>}
   </div>
 }
-export function RuntimeOverview({monitor,profile,session,refresh,deployment,history,pending,error}:{monitor?:Monitor;profile:string;session:Session;refresh:()=>void;deployment:()=>void;history:()=>void;pending:boolean;error:boolean}){
+export function RuntimeOverview({monitor,profile,sharedCascade,session,refresh,deployment,history,pending,error}:{monitor?:Monitor;profile:string;sharedCascade:boolean;session:Session;refresh:()=>void;deployment:()=>void;history:()=>void;pending:boolean;error:boolean}){
   const snap=fresh(monitor)
   return <>{error?<Alert type="error" message="运行监控读取失败" action={<Button onClick={refresh}>重试</Button>}/>:pending&&!monitor?<Spin/>:null}
     <div className="inferenceRuntimeGrid">
-      <StagePanel key={monitor?.id??profile} monitor={monitor} profile={profile} session={session} deployment={deployment} refresh={refresh}/>
+      <StagePanel key={monitor?.id??profile} monitor={monitor} profile={profile} sharedCascade={sharedCascade} session={session} deployment={deployment} refresh={refresh}/>
       <section className="panel inferenceGpuPanel" aria-label="GPU 资源">
         <div className="title"><h2>GPU 资源 <Tag>主机级</Tag></h2><Popover content={<div className="inferenceHelp">主机级物理 GPU 包括所有进程；各 Stage 仅统计可归属的 NVIDIA 计算进程。进程合计可能与主机显存不同，不跨主机累计。</div>}><Button type="text" size="small" aria-label="显存统计说明" icon={<Icon name="Info" size={16}/>}/></Popover></div>
         {!snap?<Empty description="暂无实时 GPU 数据"/>:snap.gpu_status!=='ok'?<Alert type="warning" message="NVIDIA GPU 采集不可用"/>:!snap.gpus.length?<Empty description="未发现 NVIDIA GPU"/>:snap.gpus.map(g=><GpuCard key={g.index} g={g} memory={monitor?memorySnapshot(monitor):null}/>)}

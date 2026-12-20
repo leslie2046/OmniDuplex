@@ -1,6 +1,6 @@
-import {useEffect,useRef,useState} from 'react'
+import {useEffect,useRef,useState,type ReactNode} from 'react'
 import {useQuery} from '@tanstack/react-query'
-import {Alert,Button,Dialog,Drawer,Icon,Input,Notice,Select,Spin,Table,Tag} from './ui'
+import {Alert,Button,Dialog,Empty,Icon,Input,Notice,Select,Spin,Table,Tag} from './ui'
 import {queries,request,type Session} from './client'
 import type {Schema} from './api-contract'
 import './tts-voice-library.css'
@@ -24,13 +24,21 @@ function csv(source:string, existing:Voice[]){
   })
 }
 
-export function TTSVoiceLibrary({session,providerId,model,onClose}:{
-  session:Session;providerId:string;model:{id:string;model_id:string};onClose:()=>void
+export function TTSVoiceLibrary({session,providerId,providerName,providerLogo,presetId,connected,providerEnabled,model,onClose}:{
+  session:Session;providerId:string;providerName:string;providerLogo:ReactNode;presetId?:string;
+  connected:boolean;providerEnabled:boolean;model:Schema['ModelView'];onClose:()=>void
 }){
-  const root='/api/admin/providers/'+providerId+'/models/'+model.id+'/voices'
+  const saved=model.version>0
+  const providerRoot='/api/admin/providers'
+  const root=saved?providerRoot+'/'+providerId+'/models/'+model.id+'/voices':
+    providerRoot+'/tts-presets/'+presetId+'/voices?'+new URLSearchParams({model_id:model.model_id})
   const key=['tts-voices',session.user.id,model.id]
-  const list=useQuery({queryKey:key,queryFn:()=>request<Voice[]>(root)})
+  const list=useQuery({queryKey:key,queryFn:({signal})=>request<Voice[]>(root,undefined,undefined,undefined,signal)})
   const voices=list.data??[]
+  const canManage=saved&&connected&&!list.isError&&!list.isPending
+  const canListen=canManage&&providerEnabled&&model.enabled
+  const accountVoices=model.tts_inventory?.official_voices===0
+  const heading=useRef<HTMLHeadingElement>(null)
   const [query,search]=useState('')
   const [source,filter]=useState('')
   const [selected,select]=useState<string[]>([])
@@ -46,20 +54,25 @@ export function TTSVoiceLibrary({session,providerId,model,onClose}:{
     (v.name+' '+v.id).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
   const parsed=csv(raw,voices)
   const valid=parsed.filter(row=>!row.error).map(({id,name})=>({id,name}))
+  const duplicateId=voices.some(voice=>voice.id===input.id.trim())
   const chosen=voices.filter(voice=>selected.includes(voice.id)&&!unavailable(voice))
+  const eligible=table.filter(voice=>!unavailable(voice)).map(voice=>voice.id)
+  const selectAll=eligible.length>0&&eligible.every(id=>selected.includes(id))
+  const selectSome=eligible.some(id=>selected.includes(id))
   const stop=()=>{
     previewCall.current?.controller.abort()
     if(previewCall.current?.url)URL.revokeObjectURL(previewCall.current.url)
     previewCall.current=undefined
   }
-  useEffect(()=>()=>{stop()},[])
+  useEffect(()=>{heading.current?.focus();return stop},[])
   function open(next:Editor){
     setError('');setInput({id:'',name:''});setRaw('');edit(next)
   }
   async function save(){
-    if(!editor||busy)return
+    if(!editor||busy||!canManage)return
     const deleting=editor.type==='delete'
     const items=editor.type==='add'?[{id:input.id.trim(),name:input.name.trim()}]:valid
+    if((deleting?editor.voices.length:items.length)>500)return
     setBusy(true);setError('')
     try{
       const results=await request<Voice[]>(root+(deleting?'/delete':''),session.csrf,
@@ -76,6 +89,7 @@ export function TTSVoiceLibrary({session,providerId,model,onClose}:{
     finally{setBusy(false)}
   }
   async function listen(voice:Voice){
+    if(!canListen)return
     stop()
     const controller=new AbortController()
     const current:{controller:AbortController;url?:string}={controller}
@@ -92,51 +106,78 @@ export function TTSVoiceLibrary({session,providerId,model,onClose}:{
       setPreview({voice,url:current.url})
     }catch{if(previewCall.current===current)setPreview({voice,error:true})}
   }
-  return <Drawer open variant="trace" title={<div>{model.model_id}<small className="ttsVoiceSubtitle">音色管理</small></div>} onClose={onClose}>
-    <div className="ttsVoiceContent">
-      <div className="title"><h3>音色目录</h3><div className="tools">
+  const checkbox=(v:Voice)=><input type="checkbox" aria-label={'选择 '+v.name} disabled={unavailable(v)}
+    checked={selected.includes(v.id)} onChange={e=>select(e.target.checked?[...selected,v.id]:selected.filter(id=>id!==v.id))}/>
+  const name=(v:Voice)=><div className="ttsVoiceName"><strong>{v.name}</strong>{v.default?<small>模型默认音色</small>:
+    v.references?<small>{v.references} 个应用引用</small>:null}</div>
+  const badge=(v:Voice)=><Tag color={v.preset?undefined:'processing'}>{v.preset?'官方预置':'自定义'}</Tag>
+  const actions=(v:Voice)=><div className="tools"><Button type="text" icon={<Icon name="Play"/>} aria-label={'试听 '+v.name}
+    disabled={!canListen} onClick={()=>void listen(v)}>试听</Button>
+    {canManage&&<Button type="text" danger icon={<Icon name="Trash2"/>} aria-label={'删除 '+v.name}
+      disabled={unavailable(v)} onClick={()=>open({type:'delete',voices:[v]})}>删除</Button>}</div>
+  return <>
+    <div className="ttsVoiceHeader">
+      <Button type="text" icon={<Icon name="ArrowLeft"/>} onClick={onClose}>返回模型目录</Button>
+      <div className="identity">{providerLogo}<div><h1 tabIndex={-1} ref={heading}>{model.model_id}</h1>
+        <div className="tools"><Tag>TTS</Tag><small>{providerName}</small></div></div></div>
+    </div>
+    <section className="panel ttsVoiceContent" aria-labelledby="tts-voice-title">
+      <div className="title"><h2 id="tts-voice-title">音色管理</h2>{canManage&&<div className="tools">
         <Button onClick={()=>open({type:'import'})}>批量导入</Button>
-        <Button type="primary" icon={<Icon name="Plus"/>} onClick={()=>open({type:'add'})}>添加音色</Button>
-      </div></div>
-      <div className="ttsVoiceFilters"><Input allowClear aria-label="搜索音色名称或 ID" placeholder="搜索音色名称或 ID" value={query} onChange={e=>search(e.target.value)}/>
-        <Select aria-label="音色来源" value={source} onChange={filter} options={[{value:'',label:'全部来源'},{value:'preset',label:'预置'},{value:'custom',label:'自定义'}]}/></div>
+        <Button type="primary" icon={<Icon name="Plus"/>} onClick={()=>open({type:'add'})}>添加自定义音色</Button>
+      </div>}</div>
+      {!connected&&<Notice>保存供应商连接后可添加自定义音色并试听。</Notice>}
+      {connected&&!canListen&&!list.isPending&&!list.isError&&<Notice>启用供应商和模型后可试听。</Notice>}
+      {accountVoices&&<small>此模型使用账号音色。请在供应商平台取得与该模型匹配的音色 ID。</small>}
+      {list.isPending?<div role="status"><Spin size="small"/> 正在读取音色目录</div>:list.isError?
+        <Alert type="error" message="无法读取音色目录" action={<Button onClick={()=>void list.refetch()}>重试</Button>}/>:<>
+      <div className="ttsVoiceFilters"><Input allowClear prefix={<Icon name="Search"/>} aria-label="搜索音色名称或 ID" placeholder="搜索音色名称或 ID" value={query} onChange={e=>search(e.target.value)}/>
+        <Select aria-label="音色来源" value={source} onChange={filter} options={[{value:'',label:'全部来源'},{value:'preset',label:'官方预置'},{value:'custom',label:'自定义'}]}/></div>
       {preview&&<div className="ttsVoicePreview" role="status"><div>
         <b>试听 · {preview.voice.name}</b>
-        {preview.error?<Button onClick={()=>void listen(preview.voice)}>重试试听</Button>:
-          preview.url?<audio key={preview.url} src={preview.url} autoPlay controls aria-label={'试听 '+preview.voice.name}/>:<Spin size="small"/>}</div>
-        <Button type="text" aria-label="停止试听" icon={<Icon name="X"/>} onClick={()=>{stop();setPreview(undefined)}}/>
+        {preview.error?<><small>试听失败，请重试</small><Button disabled={!canListen} onClick={()=>void listen(preview.voice)}>重试试听</Button></>:
+          preview.url?<audio key={preview.url} src={preview.url} autoPlay controls aria-label={'试听 '+preview.voice.name}/>:<small><Spin size="small"/> 正在准备音频</small>}</div>
+        <Button type="text" aria-label="关闭试听" icon={<Icon name="X"/>} onClick={()=>{stop();setPreview(undefined)}}/>
       </div>}
-      <div className="title"><small aria-live="polite">{status||'共 '+table.length+' 个音色'}</small>
-        <Button danger disabled={!chosen.length} onClick={()=>open({type:'delete',voices:chosen})}>批量删除{chosen.length?'（'+chosen.length+'）':''}</Button></div>
-      {list.isError?<Alert type="error" message="无法读取音色目录" action={<Button onClick={()=>void list.refetch()}>重试</Button>}/>:
-        <Table<Voice> flat rowKey="id" loading={list.isLoading} dataSource={table}
-          rowSelection={{selectedRowKeys:selected,onChange:keys=>select(keys.map(String)),preserveSelectedRowKeys:true,
-            getCheckboxProps:voice=>({disabled:unavailable(voice),'aria-label':'选择 '+voice.name})}}
-          columns={[
-            {title:'音色',render:(_,v)=><><strong>{v.name}</strong><code className="ttsVoiceId">{v.id}</code>{v.default?<small>模型默认音色</small>:v.references?<small>{v.references} 个应用引用</small>:null}</>},
-            {title:'来源',render:(_,v)=><Tag color={v.preset?undefined:'processing'}>{v.preset?'预置':'自定义'}</Tag>},
-            {title:'操作',render:(_,v)=><div className="tools"><Button type="text" icon={<Icon name="Play"/>} onClick={()=>void listen(v)}>试听</Button>
-              <Button type="text" danger disabled={unavailable(v)} onClick={()=>open({type:'delete',voices:[v]})}>删除</Button></div>},
-          ]}/>}
-    </div>
-    <Dialog open={!!editor} danger={editor?.type==='delete'} title={editor?.type==='delete'?'删除音色':editor?.type==='import'?'批量导入音色':'添加音色'}
+      {canManage&&<div className="title ttsVoiceBatch"><label className="catalogLabel"><input type="checkbox"
+        ref={el=>{if(el)el.indeterminate=selectSome&&!selectAll}} disabled={!eligible.length} checked={selectAll}
+        onChange={e=>select(e.target.checked?[...new Set([...selected,...eligible])]:selected.filter(id=>!eligible.includes(id)))}/>
+        全选当前可删除音色</label>
+        <Button danger type="text" icon={<Icon name="Trash2"/>} disabled={!chosen.length||chosen.length>500}
+          onClick={()=>open({type:'delete',voices:chosen})}>批量删除{chosen.length?'（'+chosen.length+'）':''}</Button></div>}
+      {chosen.length>500&&canManage&&<small>每次最多删除 500 个音色。</small>}
+      {table.length?<><div className="wide"><Table<Voice> flat rowKey="id" dataSource={table} pagination={false} columns={[
+        ...(canManage?[{title:'选择',width:64,render:(_:unknown,v:Voice)=>checkbox(v)}]:[]),
+        {title:'音色名称',render:(_,v)=>name(v)},{title:'音色 ID',render:(_,v)=><code className="ttsVoiceId">{v.id}</code>},
+        {title:'来源',render:(_,v)=>badge(v)},{title:'操作',render:(_,v)=>actions(v)},
+      ]}/></div><div className="narrow providerMobileModels ttsVoiceMobile">{table.map(v=><article key={v.id}>
+        <div className="tools">{canManage&&checkbox(v)}{name(v)}</div><code className="ttsVoiceId">{v.id}</code>
+        <div className="title">{badge(v)}{actions(v)}</div>
+      </article>)}</div><small>显示 {table.length} 个 · 共 {voices.length} 个音色</small></>:
+        <Empty description={voices.length?'没有匹配的音色':accountVoices&&canManage?'暂无自定义音色，添加从供应商取得的音色 ID':'此模型暂无音色'}/>}
+      {status&&<small role="status">{status}</small>}
+      </>}
+    </section>
+    <Dialog open={!!editor&&canManage} danger={editor?.type==='delete'} title={editor?.type==='delete'?'删除音色':editor?.type==='import'?'批量导入音色':'添加自定义音色'}
       okText={editor?.type==='delete'?'确认删除':editor?.type==='import'?'导入 '+valid.length+' 个音色':'添加音色'}
-      okButtonProps={{disabled:editor?.type==='import'? !valid.length||valid.length>500:editor?.type==='add'&&(!input.id.trim()||!input.name.trim())}}
+      okButtonProps={{disabled:editor?.type==='import'? !valid.length||valid.length>500:editor?.type==='add'&&(!input.id.trim()||!input.name.trim()||duplicateId)}}
       confirmLoading={busy} onCancel={()=>{if(!busy)edit(undefined)}} onOk={()=>void save()}>
       <div className="appForm">
         {editor?.type==='add'&&<><label>音色名称<Input maxLength={100} value={input.name} onChange={e=>setInput({...input,name:e.target.value})}/></label>
-          <label>音色 ID<Input maxLength={128} value={input.id} onChange={e=>setInput({...input,id:e.target.value})}/></label></>}
+          <label>音色 ID<Input maxLength={128} value={input.id} onChange={e=>setInput({...input,id:e.target.value})}/></label>
+          {duplicateId&&<Alert type="error" message="该模型已存在相同的音色 ID"/>}</>}
         {editor?.type==='import'&&<><label>选择 CSV 文件<Input type="file" accept=".csv,text/csv" onChange={async e=>{
           const file=e.target.files?.[0];if(!file)return
           if(file.size>1024*1024){setError('CSV 文件过大');return}
           try{setRaw(await file.text());setError('')}catch{setError('文件读取失败')}
         }}/></label><label>或粘贴名称与 ID<Input.TextArea maxLength={100000} rows={4} value={raw} placeholder={'名称,ID\n客服一号,voice_01'} onChange={e=>setRaw(e.target.value)}/></label>
         {parsed.length>0&&<><small>{valid.length} 个可导入，{parsed.length-valid.length} 个将跳过</small>
+          {valid.length>500&&<Alert type="warning" message="每次最多导入 500 个音色"/>}
           <div className="ttsVoiceImport">{parsed.map((row,i)=><div className="title" key={i}><div>{row.name||'第 '+(i+1)+' 条'} <code>{row.id}</code></div><small>{row.error||'可导入'}</small></div>)}</div></>}</>}
         {editor?.type==='delete'&&<><Notice>删除后，这些音色将从该模型的应用可选列表中移除。</Notice>
           <div className="ttsVoiceImport">{editor.voices.map(v=><div key={v.id}>{v.name} <code>{v.id}</code></div>)}</div></>}
         {error&&<Alert type="error" message={error}/>}
       </div>
     </Dialog>
-  </Drawer>
+  </>
 }

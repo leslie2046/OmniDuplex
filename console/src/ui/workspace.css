@@ -56,6 +56,9 @@
 .od-nav-group a[aria-current="page"] { font-weight: 600; }
 .od-nav-group a[aria-current="page"] svg { color: inherit; }
 .od-sidebar-footer { margin-block-start: auto; padding-block: var(--od-space-4); border-block-start: 1px solid var(--od-line); }
+.od-footer-links { display: flex; align-items: center; gap: var(--od-space-1); }
+.od-sidebar-footer .od-footer-icon-link { flex: none; width: var(--od-control); justify-content: center; padding: 0; }
+.od-footer-links a:last-child { flex: 1; }
 
 .od-workspace-body { min-width: 0; }
 .od-topbar, .od-workspace-content { width: 93.4%; max-width: 1440px; margin-inline: auto; }
@@ -130,6 +133,7 @@
 @media (max-width: 1000px) {
   .od-workspace { grid-template-columns: minmax(0, 1fr); }
   .od-nav-group a, .od-sidebar-footer a { min-height: var(--od-hit); }
+  .od-sidebar-footer .od-footer-icon-link { width: var(--od-hit); }
 }
 @media (max-width: 700px) {
   .od-topbar { min-height: calc(var(--od-hit) + var(--od-space-4)); }

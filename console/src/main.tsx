@@ -2,7 +2,7 @@ import type { ApiResponse } from './api-contract'
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { QueryClientProvider, useMutation, useQuery } from '@tanstack/react-query'
-import { Alert, Button, ConsoleTheme, Dialog, Icon, Spin, Workspace, type Mode, type NavigationGroup } from './ui'
+import { Alert, Button, ConsoleTheme, Dialog, GitHubMark, Icon, Spin, Workspace, type Mode, type NavigationGroup } from './ui'
 import { accountLabel, loadSession, queries, request, roleNames, type Session } from './client'
 import { followLink, normalizeLegacyRoute, useRoute } from './router'
 import Apps from './apps'
@@ -113,7 +113,11 @@ function App() {
     {active&&session&&!me.error?<Workspace groups={groups} current={current} siteName={siteName} mode={theme} onTheme={toggleTheme}
       account={{username:user.username??null,role:user.auth_source==='local'?'超级管理员':roleNames[user.role],href:accountRoute}}
       notificationHref="/alerts" loggingOut={logout.isPending} onLogout={()=>logout.mutate(session)}
-      footer={<a href="/guide" onClick={followLink}><Icon name="BookOpen"/>开发文档</a>}>
+      footer={<div className="od-footer-links">
+        <a className="od-footer-icon-link" href="https://github.com/leslie2046/OmniDuplex" target="_blank" rel="noopener noreferrer"
+          aria-label="GitHub 开源仓库（在新标签页打开）" title="GitHub 开源仓库"><GitHubMark/></a>
+        <a href="/guide" onClick={followLink}><Icon name="BookOpen"/>开发文档</a>
+      </div>}>
       {error&&<Alert type="error" message={error.message}/>}
       {sessionDetail?<SessionDetailPage key={appId} sessionId={appId} userId={user.id}/>:page==='alerts'?<AlertCenter key={user.id} session={session} route={route}/>:audit&&isAdmin?<AuditPanel key={user.id} session={session}/>:settings&&isAdmin?<PlatformSettingsPanel key={user.id} session={session} route={route}/>:mcp?<McpPanel key={user.id} session={session}/>:providers?<ProvidersPanel key={user.id} session={session}/>:services?<InferencePanel key={user.id} session={session} serviceId={appId} detailTab={detailTab}/>:dashboard?<DashboardPanel key={user.id} session={session}/>:play?<Playground key={user.id} session={session} appId={appId}/>:apps?<Apps key={user.id} session={session} route={route}/>:
         guide?<DeveloperGuide key={user.id} session={session} appId={appId}/>:current.id==='users'?<UsersPanel key={user.id} session={session}/>:

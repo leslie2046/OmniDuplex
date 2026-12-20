@@ -5,6 +5,7 @@ import { queries, request, type Session } from './client'
 import { isRealtimeModel } from './app-modes'
 import { providerPresets, presetFor } from './provider-presets'
 import { TTSParameters, type TTSChoice, type TTSValues } from './tts-settings'
+import { findLlmChoice, llmPlaceholder, selectableLlmChoices, useLlmCatalog } from './llm-catalog'
 import type { Schema, ApiResponse } from './api-contract'
 import './session-defaults.css'
 
@@ -29,11 +30,11 @@ function Row({title,hint,children}:{title:string;hint?:string;children:ReactNode
   return <div className="cfgRow"><div><strong>{title}</strong>{hint&&<small>{hint}</small>}</div>{children}</div>
 }
 
-function ModelName({item,empty}:{item?:Choice;empty:string}){
+function ModelName({item,empty,label}:{item?:Choice;empty:string;label?:string}){
   const provider=item?.provider_name||'本地推理'
   const logo=providerPresets.find(p=>p.id===item?.preset_id)?.logo||presetFor(provider)?.logo
-  return <span className="cfgName">{logo?<img src={logo} alt=""/>:<Icon name={item?'Cloud':'Blocks'}/>}
-    <span>{item?provider+' / '+item.model_id:empty}</span></span>
+  return <span className="cfgName">{logo?<img src={logo} alt=""/>:<Icon name={item&&item.provider_name!=='本地推理'?'Cloud':'Blocks'}/>}
+    <span>{label??(item?provider+' / '+item.model_id:empty)}</span></span>
 }
 
 function Parameters({remoteAsr,view,profile,spec,defaults,onApply,stage}:{remoteAsr:boolean;view:DefaultsView;profile:Schema['ModelProfile'];spec:Catalog;defaults:Defaults;onApply:(next:Defaults)=>void;stage:Stage}){
@@ -101,7 +102,10 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
     return ()=>media.removeEventListener('change',update)
   },[])
   const api=app.model==='cascade'
-  const llms=useQuery({queryKey:['available-api-models',session.user.id],enabled:api,queryFn:()=>request<Choice[]>(root+'/available-api-models')})
+  const llms=useLlmCatalog(session.user.id,api)
+  const apiSpeech=!!(draft.asr_model_id||draft.tts_model_id)
+  const llmOptions=selectableLlmChoices(llms.choices,apiSpeech)
+  const llmChoice=findLlmChoice(llms.choices,draft.provider_model_id??null,apiSpeech)
   const asrs=useQuery({queryKey:['available-api-asr-models',session.user.id],enabled:api,queryFn:()=>request<Choice[]>(root+'/available-api-asr-models')})
   const tts=useQuery({queryKey:['available-api-tts-models',session.user.id],enabled:api,queryFn:()=>request<TTSChoice[]>(root+'/available-api-tts-models')})
   function stageRow(stage:Stage){
@@ -121,29 +125,36 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
     const editable=api&&(llm||asr)
     const source=llm?llms:asrs
     const id=llm?draft.provider_model_id:asr?draft.asr_model_id:null
-    const selected=editable?source.data?.find(m=>m.id===id):undefined
+    const selected=llm?llmChoice:editable?asrs.data?.find(m=>m.id===id):undefined
     const profile=selected?.profile??spec.profiles[llm?app.model:stage]
-    const options=(source.data||[]).map(m=>({value:m.id,label:<ModelName item={m} empty=""/>}))
-    options.unshift({value:'',label:<ModelName empty={asr?'本地 ASR':'本地 LLM'}/>})
-    if(id&&!selected)options.push({value:id,label:<span>当前绑定不可用</span>})
+    const options=llm?llmOptions.map(m=>({value:m.id,label:<ModelName item={m} label={m.label} empty=""/>})):
+      [{value:'',label:<ModelName empty="本地 ASR"/>},...(asrs.data??[]).map(m=>({value:m.id,label:<ModelName item={m} empty=""/>}))]
+    if(asr&&id&&!selected)options.push({value:id,label:<span>当前绑定不可用</span>})
     function select(value:string){
       setOpen(undefined)
       if(asr)return change({asr_model_id:value||null})
+      const choice=llmOptions.find(m=>m.id===value)
+      if(!choice)return
       const next={...draft.defaults}
       for(const k of spec.profiles['cascade'].parameters)delete next[k as keyof Defaults]
-      change({provider_model_id:value||null,defaults:next})
+      change({provider_model_id:choice.binding_id,defaults:next})
     }
     const parameters=<Parameters remoteAsr={asr&&!!id} view={view} key={stage+String(id)} stage={stage} profile={profile} spec={spec} defaults={draft.defaults} onApply={defaults=>{change({defaults});setOpen(undefined)}}/>
     const readonly=!profile.parameters.length
-    const trigger=<Button type="text" aria-label={(readonly?'查看':'设置')+labels[stage]+'参数'} icon={<Icon name={readonly?'Eye':'SlidersHorizontal'}/>} onClick={()=>setOpen(stage)}/>
+    const canSetParameters=!llm||!api||!!llmChoice
+    const showParameters=canSetParameters&&open===stage
+    const trigger=<Button type="text" aria-label={(readonly?'查看':'设置')+labels[stage]+'参数'} disabled={!canSetParameters}
+      icon={<Icon name={readonly?'Eye':'SlidersHorizontal'}/>} onClick={()=>setOpen(stage)}/>
     return <Row key={stage} title={labels[stage]} hint={stage==='judge'?'Judge · 只读':stage.toUpperCase()+(readonly?' · 只读':'')}>
       <div className="cfgPick">
-        {editable?<Select aria-label={llm?'语言模型（LLM）':'语音识别（ASR）'} variant="borderless" placeholder="选择模型" value={id??''} options={options} loading={source.isLoading} onChange={select}/>:
+        {editable?<Select aria-label={llm?'语言模型（LLM）':'语音识别（ASR）'} variant="borderless"
+          placeholder={llm?llmPlaceholder(llms,id):'选择模型'}
+          value={llm?llmChoice?.id:id??''} disabled={llm&&!options.length} options={options} loading={source.isFetching} onChange={select}/>:
           <ModelName empty={'服务端配置 · '+stage.toUpperCase()}/>}
         <Tag>{llm?'CHAT':stage.toUpperCase()}</Tag>
         {trigger}
-        {mobile?<Drawer placement="bottom" height="auto" title={labels[stage]+'参数'} open={open===stage} onClose={()=>setOpen(undefined)}>{open===stage&&parameters}</Drawer>:
-          <Dialog title={<div className="title"><strong>{labels[stage]}参数</strong><Button type="text" aria-label="关闭参数" icon={<Icon name="X"/>} onClick={()=>setOpen(undefined)}/></div>} open={open===stage} onCancel={()=>setOpen(undefined)} footer={null} closable={false}>{parameters}</Dialog>}
+        {mobile?<Drawer placement="bottom" height="auto" title={labels[stage]+'参数'} open={showParameters} onClose={()=>setOpen(undefined)}>{showParameters&&parameters}</Drawer>:
+          <Dialog title={<div className="title"><strong>{labels[stage]}参数</strong><Button type="text" aria-label="关闭参数" icon={<Icon name="X"/>} onClick={()=>setOpen(undefined)}/></div>} open={showParameters} onCancel={()=>setOpen(undefined)} footer={null} closable={false}>{canSetParameters&&parameters}</Dialog>}
       </div>
     </Row>
   }
@@ -151,7 +162,8 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
     <h2>流水线模型</h2>
     {stages.filter(stage=>stage!=='judge'||app.model!=='aura').map(stageRow)}
     {api&&draft.asr_model_id&&<Notice>远程 ASR 会向供应商发送整段语音，失败不会回退到本地。</Notice>}
-    {(llms.isError||asrs.isError)&&<Alert type="error" message="模型目录读取失败" action={<Button onClick={()=>{void llms.refetch();void asrs.refetch()}}>重试</Button>}/>}
+    {api&&(llms.isError||asrs.isError)&&<Alert type="error" message="模型目录读取失败" action={<Button onClick={()=>{if(llms.isError)void llms.refetch();if(asrs.isError)void asrs.refetch()}}>重试</Button>}/>}
+    {api&&llms.isSuccess&&draft.provider_model_id&&!llmChoice&&<Notice>原绑定已不可用，请重新选择。</Notice>}
   </section>
 }
 

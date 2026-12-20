@@ -812,6 +812,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/providers/tts-presets/{preset}/voices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preset Voices */
+        get: operations["preset_voices_api_admin_providers_tts_presets__preset__voices_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/settings": {
         parameters: {
             query?: never;
@@ -1524,6 +1541,12 @@ export interface components {
             connections: components["schemas"]["ConnectionSlot"][];
             /** Providers */
             providers: components["schemas"]["ProviderView"][];
+            /** Tts Presets */
+            tts_presets?: {
+                [key: string]: {
+                    [key: string]: components["schemas"]["TTSInventory"];
+                };
+            };
         };
         /** AppEdit */
         AppEdit: {
@@ -2306,6 +2329,31 @@ export interface components {
              */
             status: "active" | "expired" | "revoked";
         };
+        /** LlmChoice */
+        LlmChoice: {
+            /** Alias */
+            alias: string;
+            /** Binding Id */
+            binding_id: string | null;
+            /** Binding Ids */
+            binding_ids: (string | null)[];
+            /**
+             * Default For Api Speech
+             * @default false
+             */
+            default_for_api_speech: boolean;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Model Id */
+            model_id: string;
+            /** Preset Id */
+            preset_id?: string | null;
+            profile?: components["schemas"]["ModelProfile"] | null;
+            /** Provider Name */
+            provider_name: string;
+        };
         /** Localized */
         Localized: {
             /** En Us */
@@ -2596,6 +2644,7 @@ export interface components {
             kind: "llm" | "asr" | "tts";
             /** Model Id */
             model_id: string;
+            tts_inventory?: components["schemas"]["TTSInventory"] | null;
             /** Version */
             version: number;
         };
@@ -3648,6 +3697,10 @@ export interface components {
         Snapshot: {
             /** Api Asr Worker */
             api_asr_worker?: components["schemas"]["Replica"][] | null;
+            /** Api Llm Worker */
+            api_llm_worker?: components["schemas"]["Replica"][] | null;
+            /** Api Tts Worker */
+            api_tts_worker?: components["schemas"]["Replica"][] | null;
             /**
              * Docker Status
              * @enum {string}
@@ -3778,6 +3831,20 @@ export interface components {
             provider_name: string;
             /** Voices */
             voices: components["schemas"]["VoiceView"][];
+        };
+        /** TTSInventory */
+        TTSInventory: {
+            /**
+             * Custom Voices
+             * @default 0
+             */
+            custom_voices: number;
+            /** Description */
+            description?: string | null;
+            /** Official Voices */
+            official_voices: number;
+            /** Preset */
+            preset: boolean;
         };
         /** TTSParameter */
         TTSParameter: {
@@ -5577,6 +5644,39 @@ export interface operations {
             };
         };
     };
+    preset_voices_api_admin_providers_tts_presets__preset__voices_get: {
+        parameters: {
+            query: {
+                model_id: string;
+            };
+            header?: never;
+            path: {
+                preset: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceView"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     settings_api_admin_settings_get: {
         parameters: {
             query?: never;
@@ -6293,7 +6393,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApiModelChoice"][];
+                    "application/json": components["schemas"]["LlmChoice"][];
                 };
             };
         };

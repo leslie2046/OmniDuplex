@@ -47,6 +47,7 @@ export default function InferencePanel({session,serviceId,detailTab}:{session:Se
   if(query.error)return <Alert type="error" message="无法读取推理服务" action={<Button onClick={()=>query.refetch()}>重试</Button>}/>
   if(serviceId&&!selected)return <section className="panel"><Empty description="未找到推理服务"/><Button href="/services">返回列表</Button></section>
   if(selected)return <InferenceDetail key={selected.id} service={selected} session={session} monitors={forService(selected.id)} detailTab={detailTab}
+    sharedCascade={runtime.data?.shared_cascade===true}
     policies={policies}
     runtimePending={runtime.isPending} runtimeError={!!runtime.error} sampledAt={query.data?.sampled_at??''}
     refreshing={query.isFetching||runtime.isFetching||policyQuery.isFetching}

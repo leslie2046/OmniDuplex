@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OmniDuplex · 全级联运行监控审核稿</title>
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/console.css">
+<link rel="stylesheet" href="ui/controls.css">
+<link rel="stylesheet" href="ui/components.css">
+<style>
+  .monitor-grid{display:grid;grid-template-columns:minmax(0,2.6fr) minmax(260px,1fr);gap:var(--od-space-4);align-items:start}
+  .monitor-topology{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:var(--od-space-2)}
+  .monitor-node{align-items:start;flex-direction:column;justify-content:center;gap:var(--od-space-1);min-height:var(--od-row);background:var(--od-bg);text-align:left}
+  .monitor-good{color:var(--od-success)}
+  .monitor-warn{color:var(--od-warning)}
+  .monitor-muted{color:var(--od-muted)}
+  .monitor-note{border:1px solid var(--od-line);border-radius:var(--od-control-radius);background:var(--od-bg);padding:var(--od-space-3);margin:0}
+  .monitor-table{width:100%;table-layout:fixed}
+  .monitor-table :is(th,td){white-space:normal;overflow-wrap:anywhere;padding-inline:var(--od-space-2)}
+  .monitor-table :is(th,td):first-child{width:26%}
+  .monitor-table :is(th,td):last-child{width:64px;text-align:right}
+  .monitor-table tr.monitor-group th{background:var(--od-bg);color:var(--od-muted);width:auto;text-align:left;font-weight:600}
+  .monitor-table td:nth-child(4),.monitor-table th:nth-child(4){text-align:right}
+  .monitor-table .text{padding-inline:var(--od-space-1)}
+  .monitor-table tbody:last-child tr:last-child td{border-bottom:0}
+  .monitor-gpu{font-size:var(--od-title)}
+  .monitor-gpu small{color:var(--od-muted);font-size:var(--od-caption)}
+  .monitor-gpu progress{width:100%;height:var(--od-space-3);accent-color:var(--od-success)}
+  .monitor-gpu-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--od-space-2);margin:0}
+  .monitor-gpu-stats dt{color:var(--od-muted)}
+  .monitor-gpu-stats dd{margin:0}
+  @media(max-width:1050px){.monitor-grid{grid-template-columns:minmax(0,1fr)}}
+  @media(max-width:700px){
+    .monitor-topology{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .monitor-table,.monitor-table tbody{display:block}
+    .monitor-table thead{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%)}
+    .monitor-table tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--od-space-1) var(--od-space-2);
+      border-bottom:1px solid var(--od-line);padding-block:var(--od-space-2)}
+    .monitor-table tr.monitor-group{display:block;background:var(--od-bg);padding-inline:var(--od-space-2)}
+    .monitor-table tr :is(th,td,td:first-child,td:last-child,td:nth-child(4)){
+      width:auto;height:auto;text-align:left;border:0;padding:0;min-height:0}
+    .monitor-table td[data-col="health"]{grid-column:1}
+    .monitor-table td[data-col="action"]{grid-column:2;grid-row:2 / span 2;align-self:center}
+    .monitor-table td[data-col="mem"]{grid-column:1;color:var(--od-muted)}
+    .monitor-table td[data-col="ready"]{display:none}
+    .monitor-table tbody:last-child tr:last-child{border-bottom:0}
+  }
+</style>
+</head>
+<body>
+<aside aria-label="控制台导航">
+  <div class="brand"><i data-icon="AudioLines"></i>OmniDuplex</div><small>个人</small>
+  <span class="navlink"><span data-icon="ChartNoAxesCombined"></span>仪表盘</span>
+  <span class="navlink"><span data-icon="Mic"></span>Playground</span>
+  <span class="navlink"><span data-icon="Blocks"></span>应用</span>
+  <small>推理管理</small>
+  <span class="navlink on" aria-current="page"><span data-icon="Workflow"></span>推理服务</span>
+  <span class="navlink"><span data-icon="Boxes"></span>模型供应商</span>
+</aside>
+<header><div class="row crumb"><span>推理管理</span><span aria-hidden="true">›</span><strong>推理服务</strong></div>
+  <button id="theme" class="ghost" type="button" aria-label="切换主题" data-icon="Sun"></button></header>
+<main>
+  <div class="between"><div><h1>全级联</h1><small>运行概览</small></div>
+    <label class="row"><span class="pill">原型</span><select id="scenario" aria-label="模拟采样状态">
+      <option value="ready">已采样</option><option value="missing">Native 缺测</option>
+      <option value="warming">启动预热</option><option value="legacy">旧版采集器</option>
+    </select></label></div>
+  <div class="between"><div class="row"><strong>实例</strong><span class="pill">gpu-node-a</span><small class="monitor-good">● 已采样</small></div><small>每 30 秒刷新</small></div>
+  <div class="monitor-grid" id="review-runtime"></div>
+</main>
+<dialog id="stage-detail" aria-labelledby="dialogTitle"></dialog>
+<script src="ui/icons.js"></script>
+<script src="ui/components.js"></script>
+<script>
+const nativeStages=[
+  {name:'ASR',service:'asr',memory:'6.38 GiB'},
+  {name:'Response Judge',service:'judge',memory:'8.97 GiB'},
+  {name:'LLM',service:'llm',memory:'10.80 GiB'},
+  {name:'Talker',service:'talker',memory:'5.47 GiB'},
+  {name:'Code2Wav',service:'code2wav',memory:'0.97 GiB'},
+]
+const cpuWorkers=[
+  {name:'API ASR Worker',service:'asr-api'},
+  {name:'API LLM Worker',service:'llm-api'},
+  {name:'API TTS Worker',service:'tts-api'},
+]
+const head={name:'Head',service:'head'}
+const params=new URLSearchParams(location.search)
+const scenario=document.querySelector('#scenario')
+const panel=document.querySelector('#review-runtime')
+const dialog=document.querySelector('#stage-detail')
+const themeButton=document.querySelector('#theme')
+let theme=params.get('theme')==='dark'?'dark':'light'
+let opener
+scenario.value=['missing','warming','legacy'].includes(params.get('state'))?params.get('state'):'ready'
+const shownWorkers=()=>scenario.value==='legacy'?cpuWorkers.slice(0,1):cpuWorkers
+const ready=()=>scenario.value==='ready'||scenario.value==='legacy'
+const worker=stage=>cpuWorkers.includes(stage)
+const isNative=stage=>nativeStages.includes(stage)
+const health=stage=>!isNative(stage)?['健康','monitor-good']:ready()?['Native 就绪','monitor-good']:
+  scenario.value==='warming'?['启动预热中','monitor-muted']:['Native 状态未知','monitor-warn']
+const routable=stage=>isNative(stage)&&ready()?'1/1':'—'
+
+function tableRow(stage) {
+  const [status,tone]=health(stage)
+  return `<tr><td><b>${stage.name}</b>${worker(stage)?' <small>· CPU</small>':''}</td>
+    <td><span class="monitor-good">● 运行中</span></td>
+    <td data-col="ready">${routable(stage)}</td><td data-col="mem">${stage.memory||'—'}</td>
+    <td data-col="health" class="${tone}">${status}</td>
+    <td data-col="action"><button class="text" type="button" data-service="${stage.service}" aria-label="${stage.name} 详情">详情</button></td></tr>`
+}
+function render() {
+  document.documentElement.dataset.theme=theme
+  themeButton.innerHTML=theme==='dark'?icons.Moon:icons.Sun
+  panel.innerHTML=`<section class="stack"><div class="between"><h2>流水线与 Stage</h2><button type="button" class="text" data-deploy>部署信息</button></div>
+    <div class="monitor-topology" aria-label="原生流水线">
+      ${nativeStages.map(stage=>`<button type="button" class="monitor-node" data-service="${stage.service}"><b>${stage.service==='judge'?'Judge':stage.name}</b>
+        <small class="${ready()?'monitor-good':'monitor-muted'}">${ready()?routable(stage):scenario.value==='warming'?'预热中':'未知'}</small></button>`).join('')}
+    </div>
+    ${scenario.value==='missing'?'<p class="monitor-note" role="status">未采集到有效的 Head 就绪快照。Docker 和显存仍可查看。</p>':
+      scenario.value==='warming'?'<p class="monitor-note" role="status">Head 正在等待启动预热。</p>':''}
+    <table class="monitor-table" aria-label="运行容器与 Stage 状态">
+      <thead><tr><th>阶段</th><th>Docker</th><th>可路由</th><th>显存</th><th>健康状态</th><th>操作</th></tr></thead>
+      <tbody>${[head,...nativeStages].map(tableRow).join('')}</tbody>
+      <tbody aria-label="API Workers"><tr class="monitor-group"><th colspan="6" scope="rowgroup">API Worker</th></tr>${shownWorkers().map(tableRow).join('')}</tbody>
+    </table>
+    ${scenario.value==='legacy'?'<small class="monitor-muted">当前采集器未返回 API LLM 和 TTS 容器观测。</small>':''}
+    <small class="monitor-muted">API Worker 显示 Docker 探针状态。Native 可路由状态取自 Head。</small>
+  </section><section class="stack"><div class="row"><h2>GPU 资源</h2><span class="pill">主机级</span></div>
+    <b>NVIDIA L20 · GPU 0</b>
+    <div class="monitor-gpu">36.39 GiB <small>/ 44.99 GiB</small><progress aria-label="GPU 显存已用" max="44.99" value="36.39"></progress></div>
+    <dl class="monitor-gpu-stats"><div><dt>利用率</dt><dd>0%</dd></div><div><dt>温度</dt><dd>33°C</dd></div><div><dt>功耗</dt><dd>76.1 W</dd></div></dl>
+  </section>`
+}
+
+function openDetail(button) {
+  opener=button
+  const stage=[head,...nativeStages,...shownWorkers()].find(stage=>stage.service===button.dataset.service)
+  if(!stage){
+    odDialog(dialog,{title:'部署信息',drawer:true,content:'<dl><dt>实例</dt><dd>gpu-node-a</dd><dt>运行模式</dt><dd>共享全级联</dd><dt>部署 profile</dt><dd><code>cascade_judge_9b</code></dd></dl>'})
+    return
+  }
+  const [status,tone]=health(stage)
+  odDialog(dialog,{title:stage.name+' · Stage 详情',drawer:true,content:`<dl>
+    <dt>Compose 服务</dt><dd><code>${stage.service}</code></dd><dt>Docker</dt><dd class="monitor-good">运行中</dd>
+    <dt>健康状态</dt><dd class="${tone}">${status}</dd><dt>健康来源</dt><dd>${isNative(stage)?'Head · Native 就绪快照':'Docker 探针'}</dd>
+    <dt>Native 可路由</dt><dd>${routable(stage)}</dd><dt>显存</dt><dd>${stage.memory||'—'}</dd>
+    </dl><p class="monitor-note">${worker(stage)?'Worker 探针验证本地进程提供服务。真实合成、转录或生成以应用请求验证为准。':
+      !ready()&&isNative(stage)?'当前没有可用的阶段级就绪观测。':'该状态来自最近一次有效采样。'}</p>`})
+}
+function closeDetail(){dialog.close();opener?.focus()}
+panel.onclick=event=>{const button=event.target.closest('[data-service],[data-deploy]');if(button)openDetail(button)}
+dialog.onclick=event=>{if(event.target.closest('[data-do=close]'))closeDetail()}
+dialog.oncancel=event=>{event.preventDefault();closeDetail()}
+themeButton.onclick=()=>{theme=theme==='light'?'dark':'light';render()}
+scenario.onchange=render
+document.querySelectorAll('[data-icon]').forEach(node=>{node.innerHTML=icons[node.dataset.icon]||''})
+render()
+</script>
+</body>
+</html>

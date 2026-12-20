@@ -23,6 +23,7 @@ PROFILES = {
     "cascade_judge_9b": ("head", "asr", "judge", "llm", "talker", "code2wav"),
     "aura": ("head", "asr", "llm", "talker", "code2wav"),
 }
+API_WORKER_FIELDS = {"llm-api": "api_llm_worker", "asr-api": "api_asr_worker", "tts-api": "api_tts_worker"}
 STATES = {"created", "running", "paused", "restarting", "removing", "exited", "dead"}
 HEALTH = {"healthy", "unhealthy", "starting"}
 ENDPOINT = "/v1/monitor/snapshot"
@@ -49,7 +50,7 @@ def sample_stages(project, profile, runner=run):
     expected = PROFILES[profile]
     grouped = {stage: [] for stage in expected}
     if profile == "cascade_judge_9b":
-        grouped["asr-api"] = []
+        grouped.update({worker: [] for worker in API_WORKER_FIELDS})
     try:
         ids = runner([*DOCKER, "ps", "-aq", "--no-trunc", "--filter",
                       "label=com.docker.compose.project=" + project]).split()
@@ -75,7 +76,7 @@ def sample_stages(project, profile, runner=run):
                     started = started.astimezone(timezone.utc).isoformat()
                 grouped[row["service"]].append({"id":row["id"][:12], "state":row["state"],
                     "health":row["health"], "restarts":row["restarts"], "started_at":started})
-        names = (*expected, "asr-api") if grouped.get("asr-api") else expected
+        names = (*expected, *(name for name in API_WORKER_FIELDS if grouped.get(name)))
         return "ok", [{"service":name, "replicas":sorted(grouped[name], key=lambda r:r["id"])} for name in names]
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, AttributeError):
         return "unavailable", []
@@ -156,17 +157,22 @@ def sample_readiness(profile, stages, runner=run):
                 or not -5 <= datetime.now(timezone.utc).timestamp() - stamp <= 15
                 or type(data["warmup_pending"]) is not bool):
             return None
-        expected = PROFILES[profile][1:]
-        if not isinstance(data["stages"], list) or len(data["stages"]) != len(expected):
+        stages = data["stages"]
+        count = len(PROFILES[profile]) - 1
+        lengths = (count, count + 1) if profile == "cascade_judge_9b" else (count,)
+        if not isinstance(stages, list) or len(stages) not in lengths:
             return None
-        for sid, (service, row) in enumerate(zip(expected, data["stages"])):
+        for sid, row in enumerate(stages):
+            mode = "coordinator" if sid < count else "local"
             if (set(row) != {"stage_id", "mode", "attached", "routable"}
                     or type(row["stage_id"]) is not int or row["stage_id"] != sid
-                    or row["mode"] != "coordinator"
+                    or row["mode"] != mode
                     or type(row["attached"]) is not int or type(row["routable"]) is not int
                     or not 0 <= row["routable"] <= row["attached"] <= 64):
                 return None
-        return data
+        # Cascade's optional tail is the Head-side API TTS adapter. Keep the
+        # GPU stage snapshot aligned with the Docker and memory inventory.
+        return {**data, "stages": stages[:count]}
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, OverflowError):
         return None
 
@@ -260,14 +266,12 @@ def sample_stage_memory(stages, gpus, runner=run, identity=process_identity):
 def collect(project, profile, runner=run, *, readiness=False, stage_memory=False):
     sampled_at = datetime.now(timezone.utc).isoformat()
     docker_status, stages = sample_stages(project, profile, runner)
-    # The auxiliary CPU worker is not a native stage and has no GPU index.
-    api_asr = next((s["replicas"] for s in stages if s["service"] == "asr-api"), None)
-    stages = [s for s in stages if s["service"] != "asr-api"]
+    workers = {API_WORKER_FIELDS[s["service"]]: s["replicas"] for s in stages
+               if s["service"] in API_WORKER_FIELDS}
+    stages = [s for s in stages if s["service"] not in API_WORKER_FIELDS]
     gpu_status, gpus = sample_gpus(runner)
     result = {"version":1, "profile":profile, "sampled_at":sampled_at,
-              "docker_status":docker_status, "gpu_status":gpu_status, "stages":stages, "gpus":gpus}
-    if api_asr is not None:
-        result["api_asr_worker"] = api_asr
+              "docker_status":docker_status, "gpu_status":gpu_status, "stages":stages, "gpus":gpus, **workers}
     if readiness and profile != "e2e" and docker_status == "ok":
         observed = sample_readiness(profile, stages, runner)
         if observed is not None:

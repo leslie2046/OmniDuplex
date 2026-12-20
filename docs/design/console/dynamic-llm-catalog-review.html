@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OmniDuplex · 后端模型目录审核稿</title>
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/console.css">
+<link rel="stylesheet" href="ui/controls.css">
+<link rel="stylesheet" href="ui/components.css">
+<style>
+  .review-app{display:grid;gap:var(--od-space-4)}
+  .review-app .tabs{overflow:auto;scrollbar-width:thin;white-space:nowrap}
+  .review-app .tabs span{padding-block:var(--od-space-2)}
+  .review-app .tabs [aria-current=page]{color:var(--od-link);border-bottom:var(--od-focus) solid var(--od-link);font-weight:700}
+  .review-field{display:grid;grid-template-columns:minmax(156px,.55fr) minmax(0,1.45fr);
+    align-items:center;gap:var(--od-space-4);border-top:1px solid var(--od-line);padding-block:var(--od-space-4)}
+  .review-field:first-of-type{margin-block-start:var(--od-space-4)}
+  .review-field small{display:block;margin-block-start:var(--od-space-1)}
+  .review-stage-value{padding:var(--od-space-2) var(--od-space-3);border:1px solid var(--od-line);
+    border-radius:var(--od-control-radius);background:var(--od-bg);min-height:var(--od-hit)}
+  .review-model{min-width:0}
+  .review-picker{display:grid;gap:var(--od-space-2);min-width:0;position:relative}
+  .review-picker-toggle{width:100%;justify-content:space-between;text-align:left;min-height:var(--od-hit)}
+  .review-picker-toggle[aria-expanded=true]{border-color:var(--od-link)}
+  .review-list{position:absolute;top:calc(var(--od-hit) + var(--od-space-2));inset-inline:0;z-index:3;
+    display:grid;max-height:min(240px,42dvh);overflow:auto;gap:var(--od-space-1);padding:var(--od-space-1);
+    border:1px solid var(--od-line);border-radius:var(--od-control-radius);background:var(--od-surface);box-shadow:var(--od-elevation)}
+  .review-list.above{top:auto;bottom:calc(var(--od-hit) + var(--od-space-2))}
+  .review-list button{border:0;justify-content:space-between;gap:var(--od-space-2);text-align:left;
+    min-height:var(--od-hit);white-space:normal;overflow-wrap:anywhere}
+  .review-list button[aria-selected=true]{background:var(--od-selected);color:var(--od-link);font-weight:700}
+  .review-option-name{display:flex;gap:var(--od-space-2);align-items:center;overflow-wrap:anywhere;min-width:0}
+  .review-option-name :is(img,svg){width:20px;height:20px;object-fit:contain;flex:none}
+  .review-status{margin:0;font-size:var(--od-caption);color:var(--od-muted)}
+  .review-status[role=alert]{color:var(--od-danger)}
+  .review-form{display:grid;gap:var(--od-space-4)}
+  .review-form .field>input{width:100%}
+  .review-form .review-picker{margin-block-start:var(--od-space-2)}
+  .review-form:has(.review-list) .review-picker,dialog:has(.review-list) .review-picker{padding-bottom:var(--od-space-8)}
+  @media(max-width:700px){
+    .review-field{grid-template-columns:minmax(0,1fr);gap:var(--od-space-2);padding-block:var(--od-space-3)}
+    .review-app .tabs{gap:var(--od-space-3)}
+    .review-form-fields{grid-template-columns:minmax(0,1fr)}
+  }
+</style>
+</head>
+<body>
+<aside aria-label="控制台导航">
+  <div class="brand"><i data-icon="AudioLines"></i>OmniDuplex</div>
+  <small>个人</small>
+  <span class="navlink"><span data-icon="ChartNoAxesCombined"></span>仪表盘</span>
+  <span class="navlink"><span data-icon="Mic"></span>Playground</span>
+  <span class="navlink on" aria-current="page"><span data-icon="Blocks"></span>我的应用</span>
+  <span class="navlink"><span data-icon="Network"></span>MCP</span>
+  <small>推理管理</small>
+  <span class="navlink"><span data-icon="Workflow"></span>推理服务</span>
+  <span class="navlink"><span data-icon="Boxes"></span>模型供应商</span>
+</aside>
+<header>
+  <div class="row crumb"><span>个人</span><span aria-hidden="true">›</span><strong>我的应用</strong></div>
+  <button id="theme" class="ghost" type="button" aria-label="切换主题" data-icon="Sun"></button>
+</header>
+<main>
+  <div class="row" aria-label="原型场景">
+    <span class="pill">原型</span>
+    <select id="view" aria-label="评审页面">
+      <option value="model">模型配置</option><option value="new">创建应用</option>
+      <option value="edit">编辑应用</option><option value="overview">快速接入</option>
+    </select>
+    <select id="scenario" aria-label="模拟后端目录">
+      <option value="shared">共享 Head</option><option value="local">仅本地 Head</option><option value="split">独立 Head</option>
+      <option value="empty">暂无模型</option><option value="error">读取失败</option><option value="stale">旧绑定不可用</option>
+    </select>
+  </div>
+  <div id="review-page" class="stack"></div>
+</main>
+<dialog id="editor" aria-labelledby="dialogTitle"></dialog>
+<div id="notice" role="status"></div>
+<script src="ui/icons.js"></script>
+<script src="ui/components.js"></script>
+<script>
+const backendExamples = {
+  shared: {choices:[
+    {id:'local',label:'本地 LLM',icon:'Blocks'},
+    {id:'ds-flash',label:'DeepSeek / deepseek-flash',logo:'deepseek.ico'},
+    {id:'qwen-plus',label:'千问 / qwen-plus',logo:'qianwen.svg'},
+  ], selected:'local'},
+  local: {choices:[{id:'local',label:'本地 LLM',icon:'Blocks'}], selected:'local'},
+  split: {choices:[
+    {id:'local-default',label:'本地 LLM · 服务端默认路由',icon:'Blocks'},
+    {id:'local-managed',label:'本地 LLM · 托管实例',icon:'Blocks'},
+    {id:'ds-flash',label:'DeepSeek / deepseek-flash',logo:'deepseek.ico'},
+  ], selected:'local-default'},
+  empty: {choices:[], selected:null},
+  error: {choices:[], selected:null, error:true},
+  stale: {choices:[{id:'ds-flash',label:'DeepSeek / deepseek-flash',logo:'deepseek.ico'}], selected:'withdrawn'},
+}
+const params = new URLSearchParams(location.search)
+const page = document.querySelector('#review-page')
+const dialog = document.querySelector('#editor')
+const scenario = document.querySelector('#scenario')
+const view = document.querySelector('#view')
+const themeButton = document.querySelector('#theme')
+const notice = document.querySelector('#notice')
+scenario.value = Object.hasOwn(backendExamples,params.get('scenario')) ? params.get('scenario') : 'shared'
+view.value = ['model','new','edit','overview'].includes(params.get('view')) ? params.get('view') : 'model'
+let theme = params.get('theme') === 'dark' ? 'dark' : 'light'
+let expanded = params.get('open') !== '0' && view.value === 'model'
+let chosen = backendExamples[scenario.value].selected
+let loading = false
+let timer
+const appForm = {name:'智能客服', description:''}
+const savedBindings = new Map(Object.entries(backendExamples).map(([key,data])=>[key,data.selected]))
+
+const choices = () => backendExamples[scenario.value].choices
+const selection = () => choices().find(item=>item.id===chosen)
+const currentText = () => loading ? '正在读取模型目录…' : selection()?.label ||
+  (chosen ? '当前绑定不可用' : backendExamples[scenario.value].error ? '模型目录读取失败' : '暂无可选模型')
+const invalidBinding = () => loading || (chosen && !selection())
+const attr = value => value.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;')
+
+function modelLabel(model) {
+  const icon = model.logo ? `<img src="ui/provider-logos/${model.logo}" alt="">` : icons[model.icon]
+  return `<span class="review-option-name">${icon}<span>${model.label}</span></span>`
+}
+function picker() {
+  const available = !loading && choices().length > 0
+  const selected = selection()
+  const error = !loading && backendExamples[scenario.value].error
+  const hint = error ? '<p class="review-status" role="alert">无法读取模型目录。</p><button type="button" data-action="retry">重试</button>'
+    : !loading && !available ? '<p class="review-status">请检查全级联服务或供应商配置。</p>'
+    : !loading && chosen && !selected ? '<p class="review-status" role="alert">原绑定已不可用，请重新选择。</p>' : ''
+  return `<div class="review-picker"><button type="button" id="llm-toggle" class="review-picker-toggle" aria-label="语言模型（LLM）"
+    aria-expanded="${available && expanded}" ${available && expanded ? 'aria-controls="llm-choices"' : ''} ${available ? '' : 'disabled'} data-action="open">
+    ${selected && !loading ? modelLabel(selected) : `<span>${currentText()}</span>`}${icons.ChevronDown}</button>
+    ${available && expanded ? `<div id="llm-choices" class="review-list" role="listbox" aria-label="语言模型选项">
+      ${choices().map(item=>`<button type="button" role="option" aria-selected="${item.id===chosen}" data-id="${item.id}" data-action="select">
+        ${modelLabel(item)}${item.id===chosen ? icons.Check : ''}</button>`).join('')}</div>` : ''}${hint}</div>`
+}
+function row(title,hint,value) {
+  return `<div class="review-field"><div><strong>${title}</strong><small>${hint}</small></div><div class="review-model">${value}</div></div>`
+}
+function fixed(value,type) {
+  return `<div class="between review-stage-value"><span>${value}</span><span class="pill">${type}</span></div>`
+}
+function details() {
+  return `<section class="review-app"><div class="between"><div class="row">
+    <span class="pill tint">${icons.Blocks}</span><div><h2>智能客服</h2><small>全级联 · 已启用</small></div></div>
+    <button type="button" data-action="edit">管理</button></div>
+    <nav class="tabs" aria-label="应用详情">
+      ${['快速接入','模型配置','会话配置','工具','API 密钥','日志'].map((label,index)=>index===0||index===1
+        ? `<button type="button" class="ghost" aria-current="${(index===0 ? view.value==='overview' : view.value!=='overview') ? 'page' : 'false'}"
+          data-action="${index===0?'overview':'model'}">${label}</button>` : `<span>${label}</span>`).join('')}
+    </nav></section>`
+}
+function config() {
+  return `<section><h2>流水线模型</h2>
+    ${row('语音识别','ASR',fixed('本地 ASR','ASR'))}
+    ${row('响应判定','Judge · 只读',fixed('服务端配置','JUDGE'))}
+    ${row('语言模型','LLM',picker())}
+    ${row('语音合成','TTS',fixed('服务端默认 TTS','TTS'))}
+    <div class="actions"><button type="button" class="primary" data-action="save" ${!selection() || loading ? 'disabled' : ''}>保存配置</button></div>
+  </section>`
+}
+function editorFields() {
+  return `<div class="review-form">
+    <label class="field">应用名称<input data-field="name" value="${attr(appForm.name)}" placeholder="例如，智能客服" maxlength="24"></label>
+    <label class="field">用途说明<input data-field="description" value="${attr(appForm.description)}" placeholder="选填"></label>
+    <div>推理模式${fixed('全级联','Cascade')}</div>
+    <div>语言模型（LLM）${picker()}</div>
+    <div>语音识别（ASR）${fixed('本地 ASR','ASR')}</div>
+  </div>`
+}
+function placePicker() {
+  const list=document.querySelector('#llm-choices')
+  if(!list)return
+  list.classList.remove('above')
+  const bounds=list.getBoundingClientRect()
+  const anchor=document.querySelector('#llm-toggle').getBoundingClientRect()
+  if(bounds.bottom>window.innerHeight && anchor.top>bounds.height+8)list.classList.add('above')
+}
+function render() {
+  document.documentElement.dataset.theme=theme
+  themeButton.innerHTML = theme==='dark' ? icons.Moon : icons.Sun
+  if(view.value==='edit'){
+    page.innerHTML=details()+`<section><h2>应用信息</h2><dl><dt>推理模式</dt><dd>全级联</dd><dt>LLM 绑定</dt><dd>${currentText()}</dd></dl></section>`
+    odDialog(dialog,{title:'编辑应用',content:editorFields(),submit:'保存应用'})
+    dialog.querySelector('button.primary').disabled=Boolean(invalidBinding() || !appForm.name.trim())
+    placePicker()
+    return
+  }
+  if(dialog.open)dialog.close()
+  page.innerHTML = view.value==='new'
+    ? `<div class="between"><h1>创建应用</h1><button type="button" data-action="model">返回列表</button></div>
+      <div class="split"><section class="stack"><h2>基本信息</h2>${editorFields()}
+        <div class="actions"><button type="button" class="primary" data-action="save" ${invalidBinding() || !appForm.name.trim() ? 'disabled' : ''}>创建应用</button></div>
+      </section><section><h2>接入步骤</h2><p>配置应用后，可创建 API 密钥或进入在线调试。</p></section></div>`
+    : details()+(view.value==='overview' ? `<section><h2>应用信息</h2><dl><dt>推理模式</dt><dd>全级联</dd><dt>LLM 绑定</dt><dd>${currentText()}</dd></dl></section>` : config())
+  placePicker()
+}
+function reset() {
+  chosen = view.value==='new' ? backendExamples[scenario.value].selected : savedBindings.get(scenario.value)
+  expanded = view.value==='model'
+  loading=false
+  render()
+}
+function closePicker() {
+  expanded=false
+  render()
+  document.querySelector('#llm-toggle')?.focus()
+}
+function save() {
+  if(invalidBinding() || (['new','edit'].includes(view.value)&&!appForm.name.trim()))return
+  savedBindings.set(scenario.value,chosen)
+  expanded=false
+  notice.textContent=view.value==='new'?'已创建应用':'已保存模型配置'
+  if(view.value==='new'||view.value==='edit')view.value='model'
+  render()
+  clearTimeout(timer)
+  timer=setTimeout(()=>{notice.textContent=''},2700)
+}
+document.querySelectorAll('[data-icon]').forEach(node=>{node.innerHTML=icons[node.dataset.icon]||''})
+themeButton.onclick=()=>{theme=theme==='light'?'dark':'light';render()}
+view.onchange=reset
+scenario.onchange=reset
+window.addEventListener('resize',placePicker)
+dialog.onsubmit=event=>{event.preventDefault();save()}
+dialog.oncancel=event=>{
+  event.preventDefault()
+  if(expanded)closePicker()
+  else {view.value='model';reset();page.querySelector('[data-action=edit]').focus()}
+}
+document.addEventListener('input',event=>{
+  const field=event.target.dataset.field
+  if(!field)return
+  appForm[field]=event.target.value
+  const submit=document.querySelector(view.value==='edit'?'#editor button.primary':'#review-page [data-action=save]')
+  submit.disabled=Boolean(invalidBinding() || !appForm.name.trim())
+})
+document.addEventListener('click',event=>{
+  const action=event.target.closest('[data-action]')
+  if(event.target.closest('[data-do=close]')) {
+    view.value='model';reset();page.querySelector('[data-action=edit]').focus()
+  }
+  if(!action||action.disabled)return
+  switch(action.dataset.action){
+    case 'model': case 'overview': case 'edit':
+      view.value=action.dataset.action;reset();break
+    case 'open':
+      if(expanded){closePicker();break}
+      expanded=true;render()
+      ;(document.querySelector('[role=option][aria-selected=true]') || document.querySelector('[role=option]'))?.focus()
+      break
+    case 'select':
+      chosen=action.dataset.id;closePicker();break
+    case 'retry':
+      loading=true;render()
+      setTimeout(()=>{if(loading){scenario.value='shared';reset()}},400)
+      break
+    case 'save':save();break
+  }
+})
+document.addEventListener('keydown',event=>{
+  if(event.key==='Escape'&&expanded){
+    event.preventDefault();closePicker();return
+  }
+  if(!['ArrowDown','ArrowUp'].includes(event.key)||!event.target.closest('[role=listbox]'))return
+  event.preventDefault()
+  const options=[...document.querySelectorAll('[role=option]')]
+  const index=options.indexOf(document.activeElement)
+  options[(index+(event.key==='ArrowDown'?1:options.length-1))%options.length]?.focus()
+})
+render()
+</script>
+</body>
+</html>

@@ -37,6 +37,28 @@ def settings(setup, upstream):
     return Settings(_env_file=None, **data)
 
 
+@pytest.mark.parametrize("topology, expected", [
+    ("none", []),
+    ("local", [(None, [None], False)]),
+    ("managed", [("local-llm", ["local-llm"], True)]),
+    ("shared", [(None, [None, "local-llm"], True)]),
+    ("split", [(None, [None], False), ("local-llm", ["local-llm"], True)]),
+])
+def test_app_llm_catalog_tracks_deployed_heads(setup, topology, expected):
+    managed = "ws://localhost:8030/v1/realtime"
+    default = "ws://localhost:8031/v1/realtime"
+    data = (settings(setup, managed) if topology in {"managed", "shared", "split"} else setup).model_dump()
+    if topology in {"local", "split", "shared"}:
+        data.update(cascade_upstream=managed if topology == "shared" else default, shared_cascade=topology == "shared")
+    cfg = Settings(_env_file=None, **data)
+    client = signin(cfg, "owner")
+    response = client.get("/api/me/apps/available-api-models")
+    assert response.is_success, response.text
+    choices = response.json()
+    assert [(m["binding_id"], m["binding_ids"], m["default_for_api_speech"]) for m in choices] == expected
+    assert len({m["id"] for m in choices}) == len({m["label"] for m in choices}) == len(expected)
+
+
 def descriptor(token):
     encoded = token.removeprefix("odr1_").split(".")[0]
     value = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
@@ -55,6 +77,24 @@ def create_model(admin, slot, url, model, kind="llm"):
     response = admin.post(path, json={"model_id": model, "kind": kind})
     assert response.is_success
     return path, response.json()
+
+
+def test_edit_app_can_replace_llm_and_resets_its_parameter_overrides(setup):
+    cfg = settings(setup, "ws://api-head:8090/v1/realtime")
+    admin = signin(cfg, "owner")
+    _, model = create_model(admin, "deepseek", "https://api.deepseek.com", "first")
+    apps = "/api/me/apps"
+    item = admin.post(apps, json={"name": "服务", "model": "cascade", "provider_model_id": "local-llm"}).json()
+    path = f'{apps}/{item["id"]}'
+    configured = admin.patch(path + "/configuration", json={"version": item["version"],
+                            "defaults": {"temperature": 0.5, "history_turns": 10}})
+    assert configured.is_success, configured.text
+    edited = admin.patch(path, json={"name": item["name"], "model": "cascade", "enabled": True,
+                                     "version": configured.json()["version"], "provider_model_id": model["id"]})
+    assert edited.is_success, edited.text
+    assert edited.json()["provider_model_id"] == model["id"]
+    defaults = admin.get(path + "/defaults").json()["defaults"]
+    assert defaults["temperature"] is None and defaults["history_turns"] == 10
 
 
 def test_dynamic_route_requires_dedicated_head_and_separate_token(setup):

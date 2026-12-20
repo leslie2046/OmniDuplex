@@ -1,8 +1,18 @@
 import type { Page } from '@playwright/test'
+import type { Schema } from '../src/api-contract'
+
+export async function localLlmCatalog(page:Page,profile:Schema['ModelProfile']){
+  await page.route('**/api/me/apps/available-api-models',r=>r.fulfill({json:[{
+    id:'local-llm',label:'本地 LLM',alias:'本地 LLM',model_id:'local',provider_name:'本地推理',
+    binding_id:null,binding_ids:[null,'local-llm'],default_for_api_speech:true,profile
+  }]}))
+}
+
 export async function modelSchema(page:Page){
   const llm={features:['文本生成'],parameters:['temperature','max_tokens']}
   const local={...llm,parameters:[...llm.parameters,'top_p','top_k','min_p','presence_penalty','repetition_penalty']}
   const fixed={features:['服务端配置'],parameters:[]}
+  await localLlmCatalog(page,local)
   await page.route('**/api/me/apps/model-schema',r=>r.fulfill({json:{
     profiles:{hosted_llm:llm,cascade:local,asr:fixed,judge:fixed,tts:{features:['语音合成'],parameters:['tts_speaker','tts_language','tts_instruct']}},
     providers:{},rules:{temperature:{label:'温度',min:0,max:2,step:0.1,default:0.7},

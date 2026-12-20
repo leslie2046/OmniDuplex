@@ -130,7 +130,7 @@ def test_managed_asr_binding_ack_rotation_and_scope(setup, monkeypatch):
         local_key = member.post(APPS+"/"+local["id"]+"/keys",json={"name":"sdk"}).json()["secret"]
         catalog = next(x for x in admin.get(PROVIDERS).json()["providers"] if x["id"] == p["id"])
         assert catalog["app_count"] == 2
-        assert {m["id"]:m["app_count"] for m in catalog["models"]} == {
+        assert {m["id"]:m["app_count"] for m in catalog["models"] if m["kind"] in {"llm", "asr"}} == {
             llm["id"]:2, asr["id"]:1, inherited["id"]:0}
         model_path = models+"/"+asr["id"]
         assert admin.delete(model_path,params={"version":asr["version"]}).status_code == 409

@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>OmniDuplex · GitHub 入口审核稿</title>
+  <link rel="stylesheet" href="ui/tokens.css">
+  <link rel="stylesheet" href="ui/controls.css">
+  <link rel="stylesheet" href="ui/console.css">
+  <link rel="stylesheet" href="ui/extras.css">
+  <link rel="stylesheet" href="ui/providers.css">
+  <link rel="stylesheet" href="ui/components.css">
+  <link rel="stylesheet" href="ui/performance.css">
+  <style>
+    .github-link-review aside footer {
+      display: flex;
+      align-items: center;
+      gap: var(--od-space-1);
+      border-block-start: 1px solid var(--od-line);
+      padding-block: var(--od-space-4);
+    }
+    .github-link-review aside footer .navlink {
+      border: 0;
+      border-radius: var(--od-control-radius);
+      min-height: var(--od-control);
+      margin: 0;
+      padding: 0 var(--od-space-3);
+      gap: var(--od-space-3);
+    }
+    .github-link-review aside footer .github-source-link {
+      flex: none;
+      width: var(--od-control);
+      justify-content: center;
+      padding: 0;
+    }
+    .github-link-review aside footer .navlink[href="#guide"] { flex: 1; }
+    .github-link-review aside footer .navlink:hover {
+      color: var(--od-link);
+      background: var(--od-selected);
+    }
+    @media (max-width: 1000px) {
+      .github-link-review aside footer .navlink { min-height: var(--od-hit); }
+      .github-link-review aside footer .github-source-link { width: var(--od-hit); }
+    }
+  </style>
+</head>
+<body class="github-link-review">
+  <button class="veil" aria-label="关闭侧栏" data-do="menu"></button>
+  <aside id="review-sidebar" aria-label="控制台导航"></aside>
+  <header></header>
+  <main></main>
+  <dialog aria-labelledby="dialogTitle"></dialog>
+  <div id="toast" role="status" hidden></div>
+  <template id="review-github-link">
+    <a class="navlink github-source-link" href="https://github.com/leslie2046/OmniDuplex" target="_blank" rel="noopener noreferrer"
+      aria-label="GitHub 开源仓库（在新标签页打开）" title="GitHub 开源仓库">
+      <!-- GitHub mark from Primer Octicons, MIT. https://github.com/primer/octicons/blob/main/icons/mark-github-24.svg -->
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M10.226 17.284c-2.965-.36-5.054-2.493-5.054-5.256 0-1.123.404-2.336 1.078-3.144-.292-.741-.247-2.314.09-2.965.898-.112 2.111.36 2.83 1.01.853-.269 1.752-.404 2.853-.404 1.1 0 1.999.135 2.807.382.696-.629 1.932-1.1 2.83-.988.315.606.36 2.179.067 2.942.72.854 1.101 2 1.101 3.167 0 2.763-2.089 4.852-5.098 5.234.763.494 1.28 1.572 1.28 2.807v2.336c0 .674.561 1.056 1.235.786 4.066-1.55 7.255-5.615 7.255-10.646C23.5 6.188 18.334 1 11.978 1 5.62 1 .5 6.188.5 12.545c0 4.986 3.167 9.12 7.435 10.669.606.225 1.19-.18 1.19-.786V20.63a2.9 2.9 0 0 1-1.078.224c-1.483 0-2.359-.808-2.987-2.313-.247-.607-.517-.966-1.034-1.033-.27-.023-.359-.135-.359-.27 0-.27.45-.471.898-.471.652 0 1.213.404 1.797 1.235.45.651.921.943 1.483.943.561 0 .92-.202 1.437-.719.382-.381.674-.718.944-.943"/>
+      </svg>
+    </a>
+  </template>
+  <script src="ui/icons.js"></script>
+  <script src="ui/components.js"></script>
+  <script src="ui/console.js"></script>
+  <script src="ui/turns.js"></script>
+  <script src="ui/providers.js"></script>
+  <script src="ui/performance.js"></script>
+  <script src="ui/extras.js"></script>
+  <script>
+    (() => {
+      const sidebar=document.getElementById('review-sidebar')
+      const link=document.getElementById('review-github-link')
+      const mobile=matchMedia('(max-width: 1000px)')
+      const toggle=()=>document.querySelector('header [data-do="menu"]')
+      let drawerOpen=false
+      function updateNavigation() {
+        const folded=document.body.classList.contains('fold')
+        const open=mobile.matches?folded:!folded
+        toggle().setAttribute('aria-expanded',String(open))
+        toggle().setAttribute('aria-controls',sidebar.id)
+        if(mobile.matches&&open!==drawerOpen) {
+          (open?sidebar.querySelector('.brand'):toggle()).focus({preventScroll:true})
+        }
+        drawerOpen=mobile.matches&&open
+      }
+      function addLink() {
+        const footer=sidebar.querySelector('footer')
+        footer.prepend(link.content.cloneNode(true))
+        updateNavigation()
+        document.title='OmniDuplex · GitHub 入口审核稿'
+      }
+      new MutationObserver(addLink).observe(sidebar,{childList:true})
+      new MutationObserver(updateNavigation).observe(document.body,{attributes:true,attributeFilter:['class']})
+      mobile.addEventListener('change',updateNavigation)
+      addLink()
+    })()
+  </script>
+</body>
+</html>
