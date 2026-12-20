@@ -5,7 +5,7 @@ import { request, formatTime, type Session } from './client'
 import { appModes } from './app-modes'
 import {useAlertPolicies} from './inference-alert-policies'
 import InferenceAlerts from './inference-alerts'
-import { stageSummary, readySnapshot, type RuntimeInventory } from './inference-runtime'
+import { runtimeCounts, type RuntimeInventory } from './inference-runtime'
 import InferenceDetail from './inference-detail'
 import type { ApiResponse } from './api-contract'
 import './inference.css'
@@ -32,14 +32,8 @@ export default function InferencePanel({session,serviceId,detailTab}:{session:Se
   const query=useQuery({queryKey:['inference-services',session.user.id],queryFn:()=>request<Inventory>('/api/admin/inference/services'),refetchInterval:30000,enabled:session.user.role==='admin'})
   const runtime=useQuery({queryKey:['inference-runtime',session.user.id],queryFn:()=>request<RuntimeInventory>('/api/admin/inference/runtime'),refetchInterval:30000,enabled:session.user.role==='admin'})
   const monitors=runtime.error?[]:runtime.data?.monitors||[]
+  const sharedCascade=runtime.data?.shared_cascade===true
   const forService=(id:Mode)=>monitors.filter(m=>m.service===id)
-  const running=(id:Mode)=>stageSummary(forService(id))
-  const routable=(id:Mode)=>{
-    const samples=forService(id).map(readySnapshot)
-    if(!samples.length||samples.some(s=>!s||s.warmup_pending))return '—'
-    const stages=samples.flatMap(s=>s?.stages??[])
-    return stages.filter(s=>s.routable>0).length+' / '+stages.length
-  }
   if(session.user.role!=='admin')return <Alert type="error" message="无权查看推理服务"/>
   const services=query.data?.services||[]
   const selected=services.find(s=>s.id===serviceId)
@@ -47,18 +41,23 @@ export default function InferencePanel({session,serviceId,detailTab}:{session:Se
   if(query.error)return <Alert type="error" message="无法读取推理服务" action={<Button onClick={()=>query.refetch()}>重试</Button>}/>
   if(serviceId&&!selected)return <section className="panel"><Empty description="未找到推理服务"/><Button href="/services">返回列表</Button></section>
   if(selected)return <InferenceDetail key={selected.id} service={selected} session={session} monitors={forService(selected.id)} detailTab={detailTab}
-    sharedCascade={runtime.data?.shared_cascade===true}
+    sharedCascade={sharedCascade}
     policies={policies}
     runtimePending={runtime.isPending} runtimeError={!!runtime.error} sampledAt={query.data?.sampled_at??''}
     refreshing={query.isFetching||runtime.isFetching||policyQuery.isFetching}
     refresh={()=>{void query.refetch();void runtime.refetch();void policyQuery.refetch()}}/>
   return <><div className="title"><div><h1>推理服务</h1><p>同一推理模式可配置多个实例。打开服务详情查看实际主机与运行状态。</p></div><div className="tools"><Button icon={<Icon name="RotateCcw"/>} loading={query.isFetching||runtime.isFetching} onClick={()=>{void query.refetch();void runtime.refetch()}}>刷新</Button><Button icon={<Icon name="CodeXml"/>} onClick={()=>setShowModels(true)}>查看接入标识</Button></div></div>
-    <div className="inferenceGrid">{services.map(s=><section className="panel" key={s.id}><div className="title"><div className="identity"><i><Icon name={icons[s.id]} size={24}/></i><div><h2>{appModes[s.id]}</h2><small>{s.id}</small></div></div>{badge(s)}</div>
-      <div className="serviceFacts"><div><small>网关会话</small><b>{s.active_sessions??'—'}</b></div><div><small>运行容器</small><b>{running(s.id)}</b></div><div><small>Stage 可路由</small><b>{routable(s.id)}</b></div></div>
+    <div className="inferenceGrid">{services.map(s=>{
+      const {running,ready,note}=runtimeCounts(forService(s.id),sharedCascade)
+      return <section className="panel" key={s.id}><div className="title"><div className="identity"><i><Icon name={icons[s.id]} size={24}/></i><div><h2>{appModes[s.id]}</h2><small>{s.id}</small></div></div>{badge(s)}</div>
+      <div className="serviceFacts"><div><small>网关会话</small><b>{s.active_sessions??'—'}</b></div><div><small>运行容器</small><b>{running}</b></div><div><small>推理阶段就绪</small><b>{ready}</b></div></div>
       <div className="servicePerformanceFacts"><small>响应性能 · 近 24 小时</small><div className="serviceFacts"><div><small>平均首音</small><b>{ms(s.avg_ttfa_ms)}</b></div><div><small>首音 P95</small><b>{ms(s.p95_ttfa_ms)}</b></div><div><small>响应失败率</small><b>{failureRate(s)}</b></div></div></div>
-      <div className="title appCardActions"><small>{s.bound_apps} 个应用绑定</small><Button type="link" href={route(s.id)} icon={<Icon name="ChevronRight" size={16}/>}>服务详情</Button></div></section>)}</div>
+      <div className="title appCardActions"><small>{s.bound_apps} 个应用绑定</small><Button type="link" href={route(s.id)} icon={<Icon name="ChevronRight" size={16}/>}>服务详情</Button></div>
+      {note&&<small role="status">{note}</small>}
+      </section>
+    })}</div>
     <InferenceAlerts services={services} monitors={monitors} sampledAt={query.data?.sampled_at??''} runtimeError={!!runtime.error} runtimePending={runtime.isPending} policies={policies} showCenter/>
-    <small>最后采样：{formatTime(query.data?.sampled_at??null)}。运行容器为全部副本运行的阶段数（含 Head）；Stage 可路由为有可路由副本的 Native 阶段数。缺失或过期采样不推测为零。</small>
+    <small>最后采样：{formatTime(query.data?.sampled_at??null)}。运行容器按采集到的 Head、Native Stage 和 API Worker 容器副本统计。推理阶段就绪按 Head 的 Native 可路由状态及 API Worker 的 Docker 健康探针统计。汇总涵盖同一服务的监控实例。</small>
     <Dialog open={showModels} title="已配置的公开接入标识" footer={null} onCancel={()=>setShowModels(false)}><div className="appForm"><Endpoint value={endpoint()}/>{services.filter(s=>s.configured&&s.gateway_supported).length?services.filter(s=>s.configured&&s.gateway_supported).map(s=><code key={s.id}>{s.id}</code>):<Empty description="暂无已配置服务"/>}<Notice>应用密钥或短期票据决定推理服务。显式传入 model 时须与应用绑定一致。公开标识不代表实际可用。</Notice></div></Dialog>
   </>
 }
