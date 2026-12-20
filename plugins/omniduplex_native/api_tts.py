@@ -49,11 +49,13 @@ def provider_config(name, catalog, local_url, model, *, env=os.environ):
     entry = catalog.get(name)
     if name not in ADAPTERS or not isinstance(entry, dict):
         raise ValueError("Unknown TTS provider")
-    profile = Provider(name=name, model=model,
-                       **{key: value for key, value in entry.items() if key not in {"models", "parameters"}})
     if (not isinstance(model, str) or not model.strip() or len(model) > 128
             or any(ord(ch) < 32 for ch in model)):
         raise ValueError("Invalid TTS model")
+    properties = {key: value for key, value in entry.items() if key not in {"models", "parameters"}}
+    model_entry = voice_profile(name, model, catalog=catalog)
+    properties.update({key: model_entry[key] for key in ("streaming_input", "input_mode") if key in model_entry})
+    profile = Provider(name=name, model=model, **properties)
     # Only deployment settings can select an endpoint or provider account.
     endpoint = profile.endpoint
     if profile.local:
@@ -391,10 +393,13 @@ class MiniMaxTTS(WebSocketTTS):
 class XfyunCloneTTS(WebSocketTTS):
     done = 2
     languages = ("Chinese", "English", "Japanese", "Korean", "Russian", "French", "Arabic", "Spanish", "Cantonese")
+    max_encoded_text = 8000
 
     async def start(self):
         self.seq = 0
         self.sid = None
+        self.pending = []
+        self.pending_bytes = 0
         endpoint = urlsplit(self.profile.endpoint)
         date = formatdate(usegmt=True)
         request = f"host: {endpoint.netloc}\ndate: {date}\nGET {endpoint.path} HTTP/1.1"
@@ -406,14 +411,15 @@ class XfyunCloneTTS(WebSocketTTS):
 
     async def frame(self, status, text):
         encoded = b64(text.encode("utf-8"))
-        if len(encoded) > 8000:
+        if len(encoded) > self.max_encoded_text:
             raise TTSError("Xfyun TTS frame exceeds text limit")
         header = {"app_id": self.env["OMNI_TTS_API_APP_ID"], "status": status, "res_id": self.voice}
         first = {}
         if not self.seq:
             settings = provider_fields(self.profile, self.voice, ("rate", "pitch", "volume", "english_reading",
                                                                   "number_reading"))
-            first["parameter"] = {"tts": {"vcn": self.profile.model, "LanguageID": self.languages.index(self.language),
+            language = parameter_rules(self.profile.name, self.profile.model, self.voice)["language"]["field"]
+            first["parameter"] = {"tts": {"vcn": self.profile.model, language: self.languages.index(self.language),
                                          "audio": {"encoding": "raw", "sample_rate": RATE}, **settings}}
         await self.send(header=header, **first, payload={"text": {
             "encoding": "utf8", "compress": "raw", "format": "plain", "status": status,
@@ -421,12 +427,19 @@ class XfyunCloneTTS(WebSocketTTS):
         self.seq += 1
 
     async def append_text(self, text):
+        if not self.profile.streaming_input:
+            size = self.pending_bytes + len(text.encode("utf-8"))
+            if size > self.max_encoded_text // 4 * 3:
+                raise TTSError("Xfyun TTS frame exceeds text limit")
+            self.pending_bytes = size
+            self.pending.append(text)
+            return
         # At most 1500 Unicode code points fit within the documented 8000 encoded bytes.
         for offset in range(0, len(text), 1500):
             await self.frame(0 if not self.seq else 1, text[offset:offset+1500])
 
     async def finish(self):
-        await self.frame(2, "")
+        await self.frame(2, "".join(self.pending))
 
     async def read_event(self):
         event = self.json(await self.recv())

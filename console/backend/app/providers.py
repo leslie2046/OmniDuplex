@@ -117,7 +117,7 @@ class Catalog(BaseModel):
 class ProviderAppReference(BaseModel):
     id: str
     name: str
-    model: Literal["cascade-api"]
+    model: Literal["cascade"]
     enabled: bool
 
 
@@ -176,7 +176,7 @@ def provider_router(cfg, database, admin):
             queries.append(select(Application.id.label("app_id"), field.label("model_id"))
                 .join(User, User.id == Application.owner_id)
                 .join(ProviderModel, ProviderModel.id == field)
-                .where(User.issuer == p.issuer, Application.model == "cascade-api",
+                .where(User.issuer == p.issuer, Application.model == "cascade",
                        ProviderModel.provider_id == p.id))
         return queries[0].union(*queries[1:]).subquery()
 
@@ -380,7 +380,7 @@ def provider_router(cfg, database, admin):
             .where(ModelProvider.issuer == actor.issuer, ModelProvider.preset_id.is_not(None)))
         a = db.scalar(select(Application).join(User, User.id == Application.owner_id)
             .where(Application.id == app_id, User.issuer == actor.issuer,
-                   Application.model == "cascade-api",
+                   Application.model == "cascade",
                    or_(Application.provider_model_id.in_(model_scope),
                        Application.asr_model_id.in_(model_scope), Application.tts_model_id.in_(model_scope))))
         if a is None:

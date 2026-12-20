@@ -4,25 +4,24 @@
 
 | 服务 | 对外 model | 目标部署 | 原生上游 model |
 | --- | --- | --- | --- |
-| 本地级联 | `cascade-local` | `cascade_judge_9b` | `Qwen/Qwen3-ASR-1.7B` |
-| API 级联 | `cascade-api` | `cascade_shared` | `Qwen/Qwen3-ASR-1.7B` |
+| 全级联 | `cascade` | `cascade_judge_9b` 或 `cascade_shared` | `Qwen/Qwen3-ASR-1.7B` |
 | 端到端 | `minicpm-o` | MiniCPM-o 4.5 | `openbmb/MiniCPM-o-4_5` |
 | AURA 2 | `aura` | `aura` 独立 Stage | `aurateam/AURA_2` |
 
-纯本地部署使用 `cascade_judge_9b`；共享部署使用 `cascade_shared`，同一个 Head 服务两类应用，监控沿用 `cascade-local / cascade_judge_9b` 的原生 Stage 标识。API 级联应用可独立绑定本地或 API ASR、本地或 API LLM；本地级联只允许本地模型。Provider 绑定只约束可用模型与授权范围，调度时还需匹配实例能力。
+全级联是唯一的公开级联模式。纯本地部署用 `cascade_judge_9b`，支持本地/托管来源的共享部署用 `cascade_shared`；两套部署共用 `cascade` 服务标识，Native Stage 监控 profile 仍为 `cascade_judge_9b`。应用独立选择本地或 API ASR 及本地或 API LLM，实际选择受部署能力约束。Provider 绑定只约束可用模型与授权范围，调度时还需匹配实例能力。
 
 ## 对外协议
 
 1. 同一域名通过 HTTPS/WSS 共用 443。调用 `GET /v1/models` 获取当前用户或 API Key 有权访问且已启用的公开标识。只返回服务级信息。
-2. 建连示例为 `wss://voice.example.com/v1/realtime?model=cascade-api`。网关校验凭证和服务授权，通过[应用](APPS.md)密钥或绑定应用的短期票据解析推理服务，可省略 model。显式传入时，拒绝重复、未知或与应用不符的标识。实例不可用时报告失败，禁止自动把本地请求改送外部 API。
-3. 建连时按白名单映射到固定上游地址及上游 model。两种级联的原生标识相同，不能据此反推目标实例。按[原生客户端适配器](../webui/backend-adapter.js)为这些目标补充 `duplex=1` 和 `autostart=0`，保留首次会话初始化。
+2. 建连示例为 `wss://voice.example.com/v1/realtime?model=cascade`。网关校验凭证和服务授权，通过[应用](APPS.md)密钥或绑定应用的短期票据解析推理服务，可省略 model。显式传入时，拒绝重复、未知或与应用不符的标识。实例不可用时报告失败，禁止自动把本地请求改送外部 API。
+3. 建连时按白名单映射到固定上游地址及上游 model。全级联的本地和 API 路径使用同一原生标识，不能据此反推目标实例。按[原生客户端适配器](../webui/backend-adapter.js)为这些目标补充 `duplex=1` 和 `autostart=0`，保留首次会话初始化。
 4. 一个 WebSocket 固定一个服务。若 `session.update.model` 存在，须与公开标识一致，转发时改为该实例的原生值；缺省时沿用握手选择。会话事件中回传的模型标识对外保持一致，不修改工具参数和对话文本。切换服务重新建立连接。
 5. 客户端按部署能力提交提示词、采样、音色及轮次策略。部分字段仅建连时有效。外部模型名、上游 URL 和凭证由服务端管理，不允许客户端覆盖。公开服务标识与供应商的模型 ID 分开记录。
 
 ## 控制台边界
 
-- 推理服务页按模式展示实例健康、连接数、首音延迟、连接示例、实际运行结构和能力。管理员查看 API 级联引用的供应商。从服务卡片进入详情，按实例查看模型与 Stage、资源、耗时与实时日志。切换实例只改变查看对象，不重启或重新配置服务。
-- 模型供应商页维护连接和可选模型。预设目录和管理流程参考 [PrismLab 的供应商管理](https://github.com/leslie2046/PrismLab/blob/main/frontend/src/components/ProviderManager.tsx)与[余额说明](https://github.com/leslie2046/PrismLab/blob/main/docs/provider-balances.md)。供应商和模型分别控制启用状态。模型可沿用供应商凭据或单独设置。API 级联仅列出已配置且双方均已启用的 LLM。供应商支持 LLM、ASR 与托管 TTS。ASR 登记不改变当前部署的语音识别阶段。批量获取不保存连接，确认导入后一起保存，跳过已添加项及其他类型。别名在同一供应商内唯一。
+- 推理服务页按模式展示实例健康、连接数、首音延迟、连接示例、实际运行结构和能力。管理员查看全级联引用的供应商。从服务卡片进入详情，按实例查看模型与 Stage、资源、耗时与实时日志。切换实例只改变查看对象，不重启或重新配置服务。
+- 模型供应商页维护连接和可选模型。预设目录和管理流程参考 [PrismLab 的供应商管理](https://github.com/leslie2046/PrismLab/blob/main/frontend/src/components/ProviderManager.tsx)与[余额说明](https://github.com/leslie2046/PrismLab/blob/main/docs/provider-balances.md)。供应商和模型分别控制启用状态。模型可沿用供应商凭据或单独设置。外部 LLM 下拉仅列出已配置且双方均已启用的 LLM。供应商支持 LLM、ASR 与托管 TTS。ASR 登记不改变当前部署的语音识别阶段。批量获取不保存连接，确认导入后一起保存，跳过已添加项及其他类型。别名在同一供应商内唯一。
 - 在托管模式，[API LLM Worker](API_LLM.md) 按请求解析应用已绑定的模型和服务器凭据；旧静态模式沿用部署配置。注册供应商不会产生新的对外 model。
 - 普通用户试通话时选择自己的应用。每把 API 密钥归属于一个应用，继承该应用绑定的服务。会话、用量、审计按公开标识关联，后台记录实际部署及模型版本。
 
@@ -30,7 +29,7 @@
 
 [分阶段部署](../docker-compose.stages.yml)与[统一部署](../docker-compose.unified.yml)默认都可能占用宿主机 8090。多实例同机时需隔离监听端口、主控通信端口、Compose 项目与套接字、GPU 资源和共享目录。不同主机或网络命名空间可复用内部端口。仅对外暴露统一入口。
 
-验收时同时建立三条连接，核对两个级联请求分别到达本地及 API worker，端到端使用自身的初始化参数。覆盖错误标识、跨服务越权、会话中途改 model、目标离线和身份过滤。当前 WebUI 的直连 URL 仍按原配置工作，设计稿不改变运行行为。
+验收时同时建立三条连接，核对两个全级联请求按各自应用的绑定分别到达本地 LLM 及 API Worker，端到端使用自身的初始化参数。覆盖错误标识、跨服务越权、会话中途改 model、目标离线和身份过滤。当前 WebUI 的直连 URL 仍按原配置工作，设计稿不改变运行行为。
 
 ## 供应商与监控配置
 

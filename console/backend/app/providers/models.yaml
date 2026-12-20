@@ -15,13 +15,13 @@ profiles:
   asr: {features: [语音转写], parameters: []}
   judge: {features: [响应判定], parameters: []}
   tts: {features: [语音合成, 音色, 风格提示], parameters: [tts_speaker, tts_language, tts_instruct]}
-  cascade-local:
+  cascade:
     features: [文本生成, 流式输出, 工具调用]
     parameters: [temperature, max_tokens, top_p, top_k, min_p, presence_penalty, repetition_penalty]
   aura:
     features: [文本生成, 流式输出, 工具调用]
     parameters: [temperature, max_tokens, top_p, top_k, min_p]
-  cascade-api:
+  hosted_llm:
     features: [文本生成, 流式输出]
     parameters: [temperature, max_tokens, top_p, presence_penalty]
   siliconflow:

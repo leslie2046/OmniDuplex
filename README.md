@@ -2,7 +2,7 @@
 
 [English](README.en.md) | 简体中文
 
-基于 vLLM-Omni 原生 Duplex Runtime 和 Realtime 协议的自部署全双工语音交互平台，支持本地级联、API 级联、MiniCPM-o 端到端及 AURA 2，并提供独立管理控制台。
+基于 vLLM-Omni 原生 Duplex Runtime 和 Realtime 协议的自部署全双工语音交互平台，支持全级联（ASR 和 LLM 支持按应用选本地或 API）、MiniCPM-o 端到端及 AURA 2，并提供独立管理控制台。
 
 ![架构](docs/architecture-current.svg)
 

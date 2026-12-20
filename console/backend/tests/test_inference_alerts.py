@@ -17,7 +17,7 @@ def test_alert_transitions(setup):
     start = now()-timedelta(minutes=20)
     def step(minutes, bad, observed=None):
         stamp = start+timedelta(minutes=minutes)
-        observation = observe("fixture","cascade-local","node:talker","no_routable_replica",
+        observation = observe("fixture","cascade","node:talker","no_routable_replica",
                               "critical",bad,stamp if observed is None else start+timedelta(minutes=observed))
         with Session(engine) as db, db.begin():
             apply(db,issuer,[observation],stamp)

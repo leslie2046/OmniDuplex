@@ -34,7 +34,7 @@ def test_shared_capacity_and_lease_recovery(setup):
     setup.aura_upstream = "ws://127.0.0.1:8091/v1/realtime"
     admin = signin(setup, "owner")
     assert settings(admin, max_sessions=1).is_success
-    sockets = [sdk(admin, "cascade-local", "cascade"), sdk(admin, "aura", "aura")]
+    sockets = [sdk(admin, "cascade", "cascade"), sdk(admin, "aura", "aura")]
     engines = [create_engine(setup.database_url.get_secret_value()) for _ in sockets]
     barrier = Barrier(2)
 

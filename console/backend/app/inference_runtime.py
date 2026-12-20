@@ -16,7 +16,7 @@ PROFILES = {
     "aura": ("head", "asr", "llm", "talker", "code2wav"),
 }
 Profile = Literal["cascade_judge_9b", "aura", "e2e"]
-Service = Literal["cascade-local", "cascade-api", "aura", "minicpm-o"]
+Service = Literal["cascade", "aura", "minicpm-o"]
 MAX_BYTES = 65536
 MAX_AGE = 120
 

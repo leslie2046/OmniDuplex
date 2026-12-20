@@ -19,7 +19,7 @@ from app.mcp_relay import McpRelay
 from tests.test_access import setup, signin
 
 
-@pytest.mark.parametrize("model", ["cascade-local", "aura"])
+@pytest.mark.parametrize("model", ["cascade", "aura"])
 def test_gateway_mcp_and_client_function(setup, monkeypatch, model):
     setup.mcp_executor_enabled = True
     async def discovery(connection, label):

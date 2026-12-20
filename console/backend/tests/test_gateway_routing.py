@@ -48,7 +48,7 @@ def test_pool_configuration(setup):
         setup.gateway_route_pools={"aura":names}
         with pytest.raises(ValueError):
             setup.validate_urls()
-    setup.gateway_route_pools={"cascade-local":["a"]}
+    setup.gateway_route_pools={"cascade":["a"]}
     with pytest.raises(ValueError):
         setup.validate_urls()
     setup.gateway_route_pools={"aura":["a","b"]}

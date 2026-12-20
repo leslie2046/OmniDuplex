@@ -87,7 +87,7 @@ def assert_record(cfg, app_id, source, key_id=None):
         engine.dispose()
 
 
-@pytest.mark.parametrize("gateway", ["cascade-local", "aura"], indirect=True)
+@pytest.mark.parametrize("gateway", ["cascade", "aura"], indirect=True)
 def test_browser_stream(setup, gateway):
     proxy, model = gateway
     client = signin(setup, "owner")
@@ -99,7 +99,7 @@ def test_browser_stream(setup, gateway):
     with pytest.raises(WebSocketDisconnect), proxy.websocket_connect(
             url, headers=dict(headers, origin="https://other.test")):
         pytest.fail("foreign origin accepted")
-    other = "aura" if model == "cascade-local" else "cascade-local"
+    other = "aura" if model == "cascade" else "cascade"
     with pytest.raises(WebSocketDisconnect), proxy.websocket_connect(
             url + "?model=" + other, headers=headers.copy()):
         pytest.fail("ticket accepted for a model other than its owner's application")
@@ -112,7 +112,7 @@ def test_browser_stream(setup, gateway):
     assert_record(setup, app["id"], "browser")
 
 
-@pytest.mark.parametrize("gateway", ["cascade-local", "aura"], indirect=True)
+@pytest.mark.parametrize("gateway", ["cascade", "aura"], indirect=True)
 def test_sdk_stream(setup, gateway):
     proxy, model = gateway
     client = signin(setup, "owner")
@@ -123,8 +123,8 @@ def test_sdk_stream(setup, gateway):
     assert client.get(keys).json()[0]["last_used_at"] is None
     headers = {"authorization": "Bearer " + issued["secret"]}
     url = "/v1/realtime"
-    other = "aura" if model == "cascade-local" else "cascade-local"
-    for query in ("?model=cascade-api", f"?model={other}", f"?model={model}&model={model}", "?url=other"):
+    other = "aura" if model == "cascade" else "cascade"
+    for query in ("?model=cascade-local", "?model=cascade-api", f"?model={other}", f"?model={model}&model={model}", "?url=other"):
         with pytest.raises(WebSocketDisconnect), proxy.websocket_connect(url + query, headers=headers.copy()):
             pytest.fail("invalid query accepted")
     with proxy.websocket_connect(url + "?model=" + model, headers=headers.copy()) as ws:
@@ -141,7 +141,7 @@ def test_sdk_stream(setup, gateway):
 
 
 @pytest.mark.parametrize("session", [
-    {"model": "cascade-api"}, {"model": "aura"}, {"tools": [{"type": "mcp", "server_url": "https://other.test"}]},
+    {"model": "cascade-local"}, {"model": "cascade-api"}, {"model": "aura"}, {"tools": [{"type": "mcp", "server_url": "https://other.test"}]},
     {"extra_body": {"cascade_llm_base_url": "https://other.test"}}, {"tools": None},
 ])
 def test_session_restrictions(session):
@@ -162,7 +162,7 @@ def test_session_log_scope_and_filters(setup):
     owner = signin(setup, "owner")
     member = signin(setup, "member")
     root = "/api/me/apps"
-    spec = {"name": "voice", "model": "cascade-local"}
+    spec = {"name": "voice", "model": "cascade"}
     other = owner.post(root, json=spec).json()["id"]
     assert member.get(f"{root}/{other}/sessions").status_code == 403
     assert change(owner, profile(member), "approve").is_success
@@ -197,7 +197,7 @@ def test_session_log_scope_and_filters(setup):
         engine.dispose()
 
 
-@pytest.mark.parametrize("gateway", ["cascade-local", "aura"], indirect=True)
+@pytest.mark.parametrize("gateway", ["cascade", "aura"], indirect=True)
 def test_application_defaults_relay_and_revocation(setup, gateway):
     proxy, model = gateway
     client = signin(setup, "owner")
@@ -254,7 +254,7 @@ def test_application_defaults_relay_and_revocation(setup, gateway):
         assert_closed(ws)
 
 
-@pytest.mark.parametrize("gateway", ["cascade-local", "aura"], indirect=True)
+@pytest.mark.parametrize("gateway", ["cascade", "aura"], indirect=True)
 def test_capacity_rejects_browser_without_consuming_ticket(setup, gateway):
     proxy, model = gateway
     client = signin(setup, "owner")
@@ -283,7 +283,7 @@ def test_capacity_rejects_browser_without_consuming_ticket(setup, gateway):
 
 
 @pytest.mark.parametrize("scope", ["service","instance"])
-@pytest.mark.parametrize("gateway", ["cascade-local","aura"], indirect=True)
+@pytest.mark.parametrize("gateway", ["cascade","aura"], indirect=True)
 def test_maintenance_drains_without_disconnecting_and_blocks_new_admission(setup,gateway,scope):
     proxy,model=gateway
     if scope=="instance":
@@ -344,11 +344,11 @@ def test_maintenance_drains_without_disconnecting_and_blocks_new_admission(setup
         assert next(r for r in admin.get(root).json() if r["service"]==model)["state"]=="accepting"
 
 
-@pytest.mark.parametrize("gateway", ["cascade-local"], indirect=True)
+@pytest.mark.parametrize("gateway", ["cascade"], indirect=True)
 def test_environment_defaults_and_reset(setup, gateway, monkeypatch):
     from app.config import Settings
 
-    monkeypatch.setenv("OD_SESSION_DEFAULTS", json.dumps({"cascade-local": {
+    monkeypatch.setenv("OD_SESSION_DEFAULTS", json.dumps({"cascade": {
         "temperature": 0, "top_k": -1, "tts_speaker": "Ryan", "tts_language": "English",
         "tts_instruct": "Slow", "history_turns": 0, "max_tool_rounds": 2,
         "tool_result_timeout_s": 13, "allow_override": False, "silence_ms": 620,

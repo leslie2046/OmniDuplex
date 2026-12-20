@@ -5,10 +5,10 @@ import json
 from .api_route_proof import ROUTE_FIELD, ASR_ROUTE_FIELD, ASR_ACK_FIELD, TTS_ROUTE_FIELD, TTS_ACK_FIELD, redact
 
 LLM_ACK_FIELD = "omniduplex_llm_bound_route"
-PUBLIC_MODEL = "cascade-local"
+PUBLIC_MODEL = "cascade"
 NATIVE_MODEL = "Qwen/Qwen3-ASR-1.7B"
 AURA_MODEL = "aura"
-NATIVE_MODELS = {PUBLIC_MODEL: NATIVE_MODEL, 'cascade-api': NATIVE_MODEL, AURA_MODEL: "aurateam/AURA_2"}
+NATIVE_MODELS = {PUBLIC_MODEL: NATIVE_MODEL, AURA_MODEL: "aurateam/AURA_2"}
 CLIENT_EVENTS = {
     "input_audio_buffer.append", "input_audio_buffer.commit", "input_audio_buffer.clear",
     "output_audio_buffer.clear", "conversation.item.create", "conversation.item.truncate",
@@ -35,11 +35,11 @@ def parse_event(raw: str) -> dict:
     return event
 
 
-def to_native(raw: str, model: str = PUBLIC_MODEL, policy=None, observer=None, *, internal_route=None) -> str:
-    return native_event(parse_event(raw), model, policy, observer, internal_route=internal_route)
+def to_native(raw: str, model: str = PUBLIC_MODEL, policy=None, observer=None, *, internal_route=None, hosted_llm=False) -> str:
+    return native_event(parse_event(raw), model, policy, observer, internal_route=internal_route, hosted_llm=hosted_llm)
 
 
-def native_event(event: dict, model: str = PUBLIC_MODEL, policy=None, observer=None, *, internal_route=None) -> str:
+def native_event(event: dict, model: str = PUBLIC_MODEL, policy=None, observer=None, *, internal_route=None, hosted_llm=False) -> str:
     kind = event["type"]
     if kind not in CLIENT_EVENTS:
         raise ValueError("unsupported_event")
@@ -51,13 +51,13 @@ def native_event(event: dict, model: str = PUBLIC_MODEL, policy=None, observer=N
                 or session.keys() - fields or session.get("model", model) != model):
             raise ValueError("invalid_session")
         extra = session.get("extra_body", {})
-        if model == "cascade-api":
+        if hosted_llm:
             extra_fields = extra_fields - {"top_k", "min_p", "repetition_penalty"}
         if not isinstance(extra, dict) or extra.keys() - extra_fields:
             raise ValueError("unsupported_options")
         if "tts_parameters" in extra:
             params = extra["tts_parameters"]
-            if (model != "cascade-api" or not isinstance(params, dict) or len(params) > 20
+            if (model != "cascade" or not isinstance(params, dict) or len(params) > 20
                     or any(len(k) > 32 or type(v) not in (str, int, float, bool)
                            or isinstance(v, str) and len(v) > 1000 for k, v in params.items())):
                 raise ValueError("invalid_tts_parameters")
@@ -85,7 +85,7 @@ def native_event(event: dict, model: str = PUBLIC_MODEL, policy=None, observer=N
 
 
 def to_public(raw: str, model: str = PUBLIC_MODEL, observer=None) -> str:
-    if model == 'cascade-api' and 'odr1_' in raw:
+    if model == 'cascade' and 'odr1_' in raw:
         raw = redact(raw)
     event = parse_event(raw)
     if observer is not None:

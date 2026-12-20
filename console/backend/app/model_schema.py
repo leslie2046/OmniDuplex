@@ -147,7 +147,7 @@ def load_catalog(root: Path) -> ModelCatalog:
             raise ValueError(f"unknown provider: {path}")
         entry = Preset.model_validate(yaml.safe_load(path.read_text(encoding="utf8")))
         asr = entry.model_type == "speech2text"
-        base = result.profiles["asr" if asr else provider if provider in result.profiles else "cascade-api"]
+        base = result.profiles["asr" if asr else provider if provider in result.profiles else "hosted_llm"]
         try:
             profile = compile_profile(entry, base, result.rules)
         except ValueError as exc:
@@ -171,7 +171,7 @@ def model_profile(preset, model_id, kind="llm", thinking=False):
     if kind == "asr":
         return spec.asr_providers.get(preset, {}).get(key, spec.profiles["asr"])
     fallback = spec.profiles.get(preset) if preset in PRESETS else None
-    profile = spec.providers.get(preset, {}).get(key, fallback or spec.profiles["cascade-api"])
+    profile = spec.providers.get(preset, {}).get(key, fallback or spec.profiles["hosted_llm"])
     if preset == "deepseek" and thinking:
         allowed = spec.profiles["deepseek-thinking"]
         return profile.model_copy(update={
@@ -184,7 +184,7 @@ def model_profile(preset, model_id, kind="llm", thinking=False):
 
 def validate_parameters(defaults, mode, preset=None, model_id=None, thinking=False):
     spec = catalog()
-    profile = model_profile(preset, model_id, thinking=thinking) if mode == "cascade-api" else spec.profiles[mode]
+    profile = model_profile(preset, model_id, thinking=thinking) if mode == "cascade" and (preset or model_id not in (None, "local")) else spec.profiles[mode]
     allowed = set(profile.parameters + spec.profiles["tts"].parameters)
     for key, value in defaults.model_dump(exclude_none=True).items():
         rule = profile.overrides.get(key) or spec.rules.get(key)

@@ -128,6 +128,34 @@ class WorkerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.event(tts)).output.finish_reason, "stop")
         self.assertEqual(self.received, ["先等一下。", "后续"])
 
+    async def test_xfyun_x6_worker_waits_for_text_eof_and_streams_pcm(self):
+        frames = []
+        input_received = asyncio.Event()
+
+        async def provider(ws):
+            frames.append(json.loads(await ws.recv()))
+            input_received.set()
+            for status, pcm in ((1, b"\x01\x00"), (2, b"\x02\x00")):
+                await ws.send(json.dumps({"header": {"sid": "response", "code": 0, "status": status},
+                                          "payload": {"audio": {"audio": base64.b64encode(pcm).decode()}}}))
+
+        async with serve(provider, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            tts = await self.start_worker(endpoint=f"ws://127.0.0.1:{port}",
+                OMNI_TTS_API_PROVIDER="xfyun_clone", OMNI_TTS_API_MODEL="x6_clone",
+                OMNI_TTS_API_VOICE="clone-id", OMNI_TTS_API_KEY="fake-key",
+                OMNI_TTS_API_SECRET="fake-secret", OMNI_TTS_API_APP_ID="app")
+            await tts.add_request_async("turn", "session", SpeechUpdate("turn", "第一句。"))
+            with self.assertRaises(TimeoutError):
+                await asyncio.wait_for(input_received.wait(), 0.15)
+            await tts.append_text_async(SpeechUpdate("turn", "第二句。", True))
+            self.assertEqual((await self.event(tts)).output.pcm, b"\x01\x00")
+            self.assertEqual((await self.event(tts)).output.pcm, b"\x02\x00")
+            self.assertEqual((await self.event(tts)).output.finish_reason, "stop")
+        frame, = frames
+        self.assertEqual(frame["header"]["status"], 2)
+        self.assertEqual(base64.b64decode(frame["payload"]["text"]["text"]).decode(), "第一句。第二句。")
+
     async def test_dashscope_reuses_only_within_same_realtime_session(self):
         tasks = []
 
@@ -238,27 +266,75 @@ class ReplayTest(unittest.IsolatedAsyncioTestCase):
 
 
 class ProviderProtocolTest(unittest.IsolatedAsyncioTestCase):
+    def xfyun_env(self, version):
+        return {"OMNI_TTS_API_PROVIDER": "xfyun_clone", "OMNI_TTS_API_MODEL": version,
+                "OMNI_TTS_API_VOICE": "clone-id", "OMNI_TTS_API_KEY": "fake-key",
+                "OMNI_TTS_API_SECRET": "fake-secret", "OMNI_TTS_API_APP_ID": "app"}
+
     async def test_xfyun_incremental_frame_order(self):
-        for version in ("x5_clone", "x6_clone"):
-            env = {"OMNI_TTS_API_PROVIDER": "xfyun_clone", "OMNI_TTS_API_MODEL": version,
-                   "OMNI_TTS_API_VOICE": "clone-id", "OMNI_TTS_API_KEY": "fake-key",
-                   "OMNI_TTS_API_SECRET": "fake-secret", "OMNI_TTS_API_APP_ID": "app"}
-            profile, voice, language, instruct, *_ = settings_from_env(env)
-            adapter = ADAPTERS[profile.name](profile, voice, language, instruct, {}, env=env)
-            provider = AsyncMock()
-            with patch("omniduplex_native.api_tts.connect", new=AsyncMock(return_value=provider)):
-                await adapter.start()
-                await adapter.append_text("无标点")
-                await adapter.append_text("继续")
-                await adapter.finish()
-                await adapter.cancel()
-            frames = [json.loads(call.args[0]) for call in provider.send.await_args_list]
-            self.assertEqual([frame["header"]["status"] for frame in frames], [0, 1, 2])
-            self.assertEqual([frame["payload"]["text"]["seq"] for frame in frames], [0, 1, 2])
-            self.assertEqual(frames[0]["parameter"]["tts"]["vcn"], version)
-            self.assertEqual(base64.b64decode(frames[0]["payload"]["text"]["text"]).decode(), "无标点")
-            self.assertEqual(frames[-1]["payload"]["text"]["text"], "")
-            provider.close.assert_awaited_once()
+        env = self.xfyun_env("x5_clone")
+        profile, voice, language, instruct, mode, _ = settings_from_env(env)
+        self.assertTrue(profile.streaming_input)
+        self.assertEqual(mode, "delta")
+        adapter = ADAPTERS[profile.name](profile, voice, language, instruct, {}, env=env)
+        provider = AsyncMock()
+        with patch("omniduplex_native.api_tts.connect", new=AsyncMock(return_value=provider)):
+            await adapter.start()
+            await adapter.append_text("无标点")
+            await adapter.append_text("继续")
+            self.assertEqual(provider.send.await_count, 2)
+            await adapter.finish()
+            await adapter.cancel()
+        frames = [json.loads(call.args[0]) for call in provider.send.await_args_list]
+        self.assertEqual([f["header"]["status"] for f in frames], [0, 1, 2])
+        self.assertEqual([f["payload"]["text"]["status"] for f in frames], [0, 1, 2])
+        self.assertEqual([f["payload"]["text"]["seq"] for f in frames], [0, 1, 2])
+        self.assertEqual(frames[0]["parameter"]["tts"]["vcn"], "x5_clone")
+        self.assertEqual(frames[0]["parameter"]["tts"]["LanguageID"], 0)
+        self.assertEqual(base64.b64decode(frames[0]["payload"]["text"]["text"]).decode(), "无标点")
+        self.assertEqual(frames[-1]["payload"]["text"]["text"], "")
+        provider.close.assert_awaited_once()
+
+    async def test_xfyun_x6_sends_one_final_frame(self):
+        env = self.xfyun_env("x6_clone")
+        env["OMNI_TTS_API_LANGUAGE"] = "Cantonese"
+        profile, voice, language, instruct, mode, _ = settings_from_env(env)
+        self.assertFalse(profile.streaming_input)
+        self.assertTrue(profile.streaming_output)
+        self.assertEqual(mode, "complete")
+        for invalid in ("delta", "sentence"):
+            with self.assertRaisesRegex(ValueError, "Invalid API TTS input mode"):
+                settings_from_env({**env, "OMNI_TTS_API_INPUT_MODE": invalid})
+        adapter = ADAPTERS[profile.name](profile, voice, language, instruct, {}, env=env)
+        provider = AsyncMock()
+        with patch("omniduplex_native.api_tts.connect", new=AsyncMock(return_value=provider)):
+            await adapter.start()
+            await adapter.append_text("无标点")
+            await adapter.append_text("继续")
+            provider.send.assert_not_awaited()
+            await adapter.finish()
+            await adapter.cancel()
+        provider.send.assert_awaited_once()
+        frame = json.loads(provider.send.await_args.args[0])
+        text = frame["payload"]["text"]
+        self.assertEqual((frame["header"]["status"], text["status"], text["seq"]), (2, 2, 0))
+        self.assertEqual(frame["parameter"]["tts"]["vcn"], "x6_clone")
+        self.assertEqual(frame["parameter"]["tts"]["languageID"], 8)
+        self.assertEqual(base64.b64decode(text["text"]).decode(), "无标点继续")
+        provider.close.assert_awaited_once()
+
+    async def test_xfyun_x6_enforces_encoded_limit_before_sending(self):
+        env = self.xfyun_env("x6_clone")
+        profile, voice, language, instruct, *_ = settings_from_env(env)
+        adapter = ADAPTERS[profile.name](profile, voice, language, instruct, {}, env=env)
+        provider = AsyncMock()
+        with patch("omniduplex_native.api_tts.connect", new=AsyncMock(return_value=provider)):
+            await adapter.start()
+            await adapter.append_text("字" * 2000)
+            with self.assertRaisesRegex(TTSError, "exceeds text limit"):
+                await adapter.append_text("字")
+            provider.send.assert_not_awaited()
+            await adapter.cancel()
 
 
 class CatalogTest(unittest.TestCase):

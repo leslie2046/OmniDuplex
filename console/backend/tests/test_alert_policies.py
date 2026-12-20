@@ -15,11 +15,11 @@ from tests.test_gpu_history import view
 def test_policy_edit_and_evaluation(setup):
     admin, member = signin(setup,"owner"), signin(setup,"member")
     root="/api/admin/inference/alert-policies"
-    path=root+"/cascade-api"
+    path=root+"/cascade"
     result=admin.get(root)
     assert result.is_success,result.text
     policies={p["service"]:p for p in result.json()}
-    default=policies["cascade-api"]
+    default=policies["cascade"]
     assert default["version"]==0 and default["gpu_percent"]==95
     body={k:v for k,v in default.items() if k!="service"}
     body.update(gpu_percent=60,consecutive=3)
@@ -34,10 +34,10 @@ def test_policy_edit_and_evaluation(setup):
     issuer=digest(setup.oidc_issuer)
     stamp=now()-timedelta(minutes=10)
     try:
-        first=observe("fixture","cascade-api","node","container_abnormal","warning",True,stamp)
+        first=observe("fixture","cascade","node","container_abnormal","warning",True,stamp)
         with Session(engine) as db,db.begin():
             apply(db,issuer,[first],stamp)
-            db.add(InferenceAlertPolicy(issuer_ref=digest("foreign"),service="cascade-api",version=1,
+            db.add(InferenceAlertPolicy(issuer_ref=digest("foreign"),service="cascade",version=1,
                 gpu_percent=1,ttfa_ms=1,failure_percent=1,min_samples=1,consecutive=2))
         saved=admin.patch(path,json=body)
         assert saved.is_success,saved.text
@@ -45,17 +45,17 @@ def test_policy_edit_and_evaluation(setup):
         assert admin.patch(path,json=body).status_code==409
         with Session(engine) as db:
             policies=load_policies(db,issuer)
-            assert policies["cascade-local"].gpu_percent==95
-            assert policies["cascade-api"].gpu_percent==60
+            assert policies["aura"].gpu_percent==95
+            assert policies["cascade"].gpu_percent==60
             assert db.get(InferenceAlertState,(issuer,first.key)).streak==0
             assert db.scalar(select(Audit).where(Audit.action=="inference.alert_policy.update"))
             gpu=view(stamp,used=30000)
-            observations=list(monitor_observations("host-a","scope",gpu,stamp,policies["cascade-api"]))
+            observations=list(monitor_observations("host-a","scope",gpu,stamp,policies["cascade"]))
             assert next(o for o in observations if o.rule=="gpu_memory_high").bad
             assert not next(o for o in monitor_observations("host-a","scope",gpu,stamp) if o.rule=="gpu_memory_high").bad
         for i in range(1,4):
             at=stamp+timedelta(minutes=i)
-            obs=observe("fixture","cascade-api","node","container_abnormal","warning",True,at)
+            obs=observe("fixture","cascade","node","container_abnormal","warning",True,at)
             with Session(engine) as db,db.begin():
                 apply(db,issuer,[obs],at,load_policies(db,issuer))
             with Session(engine) as db:

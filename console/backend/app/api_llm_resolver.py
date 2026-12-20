@@ -23,7 +23,7 @@ def resolver_router(cfg, engine, *, path=PATH, lookup_config=managed_route_confi
 
     @api.post(path, include_in_schema=False)
     async def resolve_route(request: Request):
-        if not (cfg.cascade_api_dynamic_upstream if enabled is None else enabled):
+        if not (cfg.cascade_managed_upstream if enabled is None else enabled):
             return Response(status_code=404)
         expected = cfg.api_llm_resolve_token.get_secret_value() if token is None else token
         supplied = request.headers.getlist("authorization")

@@ -110,16 +110,16 @@ def available_tts(db, cfg, model_id=None):
 
 def binding_for(cfg, m, p):
     snapshot = json.dumps([p.issuer, p.id, p.version, m.id, m.version, m.kind,
-                           m.model_id, cfg.cascade_api_dynamic_upstream], separators=(",", ":")).encode()
-    identity = hmac.new(cfg.cascade_api_route_secret.get_secret_value().encode(),
+                           m.model_id, cfg.cascade_managed_upstream], separators=(",", ":")).encode()
+    identity = hmac.new(cfg.cascade_route_secret.get_secret_value().encode(),
                         b"omniduplex-managed-tts-v1\0" + snapshot, hashlib.sha256).hexdigest()[:60]
     return Binding(m.id, p.id, p.version, m.version, m.model_id, m.alias, p.name,
-                   cfg.cascade_api_dynamic_upstream, REF + m.id, "odt_" + identity)
+                   cfg.cascade_managed_upstream, REF + m.id, "odt_" + identity)
 
 
 def resolve_tts(db, cfg, app, llm_binding):
-    if (not app.tts_model_id or app.model != "cascade-api" or llm_binding is None
-            or llm_binding.upstream != cfg.cascade_api_dynamic_upstream):
+    if (not app.tts_model_id or app.model != "cascade" or llm_binding is None
+            or llm_binding.upstream != cfg.cascade_managed_upstream):
         return None
     selected = next(available_tts(db, cfg, app.tts_model_id), None)
     return binding_for(cfg, *selected) if selected else None

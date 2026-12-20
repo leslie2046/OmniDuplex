@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-SUPPORTED_MODELS = {"cascade-local", "cascade-api", "aura"}
+SUPPORTED_MODELS = {"cascade", "aura"}
 TOP = {"instructions": "instructions", "temperature": "temperature",
        "overlap_policy": "overlap_policy"}
 EXTRA = {"top_p": "top_p", "top_k": "top_k", "min_p": "min_p",
@@ -58,8 +58,6 @@ class SessionDefaults(BaseModel):
     def supported_for(self, model):
         if model not in SUPPORTED_MODELS:
             return False
-        if model == "cascade-api":
-            return self.top_k is None and self.min_p is None and self.repetition_penalty is None
         return model != "aura" or (self.presence_penalty is None and self.repetition_penalty is None)
 
 
@@ -80,7 +78,7 @@ class DefaultsView(DefaultsEdit):
     inherits_override: bool
     stage_defaults: dict[str, dict[str, str | float | int]]
 
-    model: Literal['cascade-local', 'cascade-api', 'minicpm-o', 'aura']
+    model: Literal["cascade", 'minicpm-o', 'aura']
 
 
 def native_fields(model):

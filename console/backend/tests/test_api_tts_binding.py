@@ -56,7 +56,7 @@ def test_tts_voice_catalog_and_managed_gateway(setup):
         available = member.get(APP_ROOT+"/available-api-tts-models").json()
         assert [m["id"] for m in available] == [mid]
         assert any(v["id"] == custom["id"] and not v["preset"] for v in available[0]["voices"])
-        app = member.post(APP_ROOT, json={"name":"讲话","model":"cascade-api","provider_model_id":"local-llm"}).json()
+        app = member.post(APP_ROOT, json={"name":"讲话","model":"cascade"}).json()
         url = APP_ROOT+"/"+app["id"]
         settings_payload = {"version":app["version"], "tts_model_id":mid,
             "tts_parameters":{"voice":custom["id"], "volume":0, "instructions":""}, "defaults":{"allow_override":False}}
@@ -64,6 +64,7 @@ def test_tts_voice_catalog_and_managed_gateway(setup):
         assert invalid.status_code == 422, invalid.text
         result = member.patch(url+"/configuration", json=settings_payload)
         assert result.is_success, result.text
+        assert result.json()["provider_model_id"] is None
         assert result.json()["tts_parameters"] == settings_payload["tts_parameters"]
         assert admin.post(voices+"/delete", json={"ids":[custom["id"],"account-test"]}).status_code == 409
         assert admin.post(voices+"/delete", json={"ids":["account-test"]}).is_success

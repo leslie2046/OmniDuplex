@@ -43,7 +43,7 @@ def test_runtime_probe_does_not_follow_redirects_or_expose_credentials():
     from app.config import InferenceMonitor
     from app.inference_runtime import probe
     token = "test-only-"+"x"*32
-    settings = dict(service="cascade-local",profile="cascade_judge_9b",
+    settings = dict(service="cascade",profile="cascade_judge_9b",
                     endpoint="https://monitor.internal/v1/monitor/snapshot",token=token)
     monitor = InferenceMonitor(**settings)
     for changes in ({"endpoint":"http://monitor.internal/v1/monitor/snapshot"},

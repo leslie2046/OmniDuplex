@@ -39,8 +39,8 @@ def ticket_router(cfg: Settings, database, current):
             raise HTTPException(409, "app_disabled")
         if app.model not in NATIVE_MODELS:
             raise HTTPException(409, "unsupported_model")
-        binding = resolve(db,cfg,app) if app.model == 'cascade-api' else None
-        if app.model == 'cascade-api' and not binding:
+        binding = resolve(db,cfg,app) if app.model == 'cascade' else None
+        if app.provider_model_id is not None and not binding:
             raise HTTPException(409, 'api_model_unavailable')
         if app.asr_model_id and resolve_asr(db, cfg, app, binding) is None:
             raise HTTPException(409, 'api_asr_model_unavailable')

@@ -111,7 +111,7 @@ def test_local_trace_database_history_and_response_mcp_filter(setup,monkeypatch)
         with Session(engine) as db,db.begin():
             for sid,uid in (("own",profile(member)["id"]),("other",profile(admin)["id"])):
                 db.add(RealtimeSession(id=sid,user_id=uid,app_id="historical",app_version=1,source="browser",
-                    model="cascade-local",trace_enabled=True,mcp_trace_enabled=True,started_at=stamp))
+                    model="cascade",trace_enabled=True,mcp_trace_enabled=True,started_at=stamp))
             db.flush()
             db.add(RealtimeResponse(id="f"*64,session_id="own",status="completed",
                 started_at=stamp-timedelta(seconds=1),ended_at=stamp,stages={}))

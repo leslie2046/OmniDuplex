@@ -1011,8 +1011,10 @@ xfyun_clone:
       source: "https://www.xfyun.cn/doc/spark/reproduction.html"
       voices: []
     x6_clone:
+      streaming_input: false
+      input_mode: complete
       parameters:
-        language: {<<: *xfyun_language, options: [Chinese, English, Japanese, Korean, Russian, French, Arabic, Spanish, Cantonese]}
+        language: {<<: *xfyun_language, field: languageID, options: [Chinese, English, Japanese, Korean, Russian, French, Arabic, Spanish, Cantonese]}
       voice_source: "account"
       source: "https://www.xfyun.cn/doc/spark/voiceclone.html"
       voices: []

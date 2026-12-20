@@ -53,8 +53,8 @@ class SmokeTests(unittest.TestCase):
             stdin.isatty.return_value = True
             self.assertEqual(smoke.main(), 0)
             calls = [c.args for c in send.call_args_list[1:]]
-            self.assertEqual([c[1] for c in calls], keys + keys[:1])
-            self.assertEqual(len({c[2] for c in calls}), 1)
+            self.assertEqual([c[0] for c in calls], keys + keys[:1])
+            self.assertEqual(len({c[1] for c in calls}), 1)
             report = (Path(directory) / "report.json").read_text()
             self.assertNotIn("od_sk_", report)
             wavs = {p.name for p in Path(directory).glob("*.wav")}
@@ -75,7 +75,7 @@ class SmokeTests(unittest.TestCase):
             json.dumps({"type": "response.done", "response": {"status": "completed",
                         "metadata": {"vllm_omni": {"omniduplex_request_trace": {"stages": metrics(True)}}}}})])
         with patch.dict(sys.modules, {"websockets.asyncio.client": client}):
-            result = asyncio.run(smoke.turn(dict(model="cascade-api", key="test", pcm="AQI=")))
+            result = asyncio.run(smoke.turn(dict(source="api", key="test", pcm="AQI=")))
         self.assertEqual(result["rows"], metrics(True))
         self.assertEqual([json.loads(c.args[0])["type"] for c in ws.send.call_args_list],
                          ["session.update", "input_audio_buffer.append", "input_audio_buffer.commit",
@@ -91,7 +91,7 @@ class SmokeTests(unittest.TestCase):
         ws.recv = AsyncMock(side_effect=[
             '{"type":"session.created"}', json.dumps(gateway_error)])
         with patch.dict(sys.modules, {"websockets.asyncio.client": client}):
-            result = asyncio.run(smoke.turn(dict(model="cascade-local", key="test", pcm="")))
+            result = asyncio.run(smoke.turn(dict(source="local", key="test", pcm="")))
         self.assertEqual(result["status"], "gateway_error")
         self.assertEqual(result["phase"], "response")
         self.assertEqual(result["error"], gateway_error)
@@ -144,7 +144,8 @@ class SmokeTests(unittest.TestCase):
             cancelled = asyncio.Event()
 
             def connect(url, **kwargs):
-                name = url.split("-")[-1]
+                self.assertTrue(url.endswith("/v1/realtime?model=cascade"))
+                name = kwargs["additional_headers"]["Authorization"].split()[-1]
                 cm = MagicMock()
                 ws = sockets[name] = cm.__aenter__.return_value
 
@@ -173,7 +174,7 @@ class SmokeTests(unittest.TestCase):
                 return cm
 
             client.connect.side_effect = connect
-            pair = {n: dict(model="cascade-" + n, key="test", pcm="AQI=") for n in ("local", "api")}
+            pair = {n: dict(source=n, key=n, pcm="AQI=") for n in ("local", "api")}
             with patch.dict(sys.modules, {"websockets.asyncio.client": client}):
                 result = asyncio.run(asyncio.wait_for(smoke.dispatch(dict(pair=pair, cancel=cancel)), 2))
             self.assertFalse(smoke.pair_issues(result, cancel, state(), state(1)))
@@ -188,7 +189,8 @@ class SmokeTests(unittest.TestCase):
         submitted = {}
 
         def connect(url, **kwargs):
-            name = url.split("-")[-1]
+            self.assertTrue(url.endswith("/v1/realtime?model=cascade"))
+            name = kwargs["additional_headers"]["Authorization"].split()[-1]
             cm = MagicMock()
             ws = cm.__aenter__.return_value
             queue = asyncio.Queue()
@@ -224,7 +226,7 @@ class SmokeTests(unittest.TestCase):
             return cm
 
         client.connect.side_effect = connect
-        pair = {n: dict(model="cascade-" + n, key="test", pcm="", proof=v) for n, v in proofs.items()}
+        pair = {n: dict(source=n, key=n, pcm="", proof=v) for n, v in proofs.items()}
         with patch.dict(sys.modules, {"websockets.asyncio.client": client}):
             results = asyncio.run(asyncio.wait_for(smoke.dispatch(dict(pair=pair, cancel="tools")), 2))
         self.assertEqual(submitted, proofs)
@@ -245,7 +247,8 @@ class SmokeTests(unittest.TestCase):
             opened = []
 
             def connect(url, **kwargs):
-                opened.append(url.split("-")[-1])
+                self.assertTrue(url.endswith("/v1/realtime?model=cascade"))
+                opened.append(kwargs["additional_headers"]["Authorization"].split()[-1])
                 cm = MagicMock()
                 ws = cm.__aenter__.return_value
                 ws.send = AsyncMock()
@@ -259,7 +262,8 @@ class SmokeTests(unittest.TestCase):
             client.connect.side_effect = connect
             with patch.dict(sys.modules, {"websockets.asyncio.client": client}), patch.object(
                     asyncio, "sleep", AsyncMock()):
-                result = asyncio.run(smoke.dispatch({"single_slot": {"local": "a", "api": "b"}}))
+                result = asyncio.run(smoke.dispatch({"single_slot": {"local": "local", "api": "api"}}))
             self.assertEqual(result["status"] == "passed", code == 1013)
             if code == 1013:
-                self.assertEqual(opened, ["local", "api", "api", "local"])
+                self.assertEqual(opened, ["local", "api", "api", "local", "local"])
+                self.assertEqual(result["readmitted"], ["api", "local"])

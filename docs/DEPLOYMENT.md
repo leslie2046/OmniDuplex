@@ -230,7 +230,7 @@ sh scripts/pipeline.sh e2e pull
 | Profile | 架构 |
 | --- | --- |
 | `cascade_judge_9b` | 本地 ASR + Qwen3.5-4B Judge + Qwen3.5-9B BF16 + TTS |
-| `cascade_shared` | 共享本地和 API 级联 |
+| `cascade_shared` | 全级联共享部署（本地与 API 来源） |
 | `e2e` | MiniCPM-o 4.5 原生端到端 |
 | `aura` | AURA 2 融合响应判定级联（独立 Stage 容器） |
 
@@ -252,7 +252,7 @@ nvidia-smi
 
 ### 5. 增量 TTS（默认开启）
 
-本地级联、API 级联和 AURA 共用 `OMNI_INCREMENTAL_TTS`。在 `.env.pipeline` 设置，更新后端镜像并重建所选流水线容器后生效。
+全级联和 AURA 共用 `OMNI_INCREMENTAL_TTS`。在 `.env.pipeline` 设置，更新后端镜像并重建所选流水线容器后生效。
 
 - `1`（默认）让 Qwen3-TTS CustomVoice 在收到可朗读文本时启动一次 Talker，后续追加文本，标点不重置提示词。最后一次追加携带结束标记。
 - `0` 等完整回复后一次合成。两种模式都可流式返回音频。
@@ -329,7 +329,7 @@ flowchart LR
 ```
 
 1. 构建端使用 `sh scripts/build-all.sh`；部署端使用 `sh scripts/pipeline.sh init`，配置 .env.pipeline。
-2. 编辑 `deploy/native/node-agent.yaml`（JSON 是 YAML 1.2 的子集），键是实际 Compose project，值是正式 profile（也可使用包含 profile 和 environment 的对象）。实例级 GPU、端口等非敏感参数可写入 environment；通过 pipeline.sh instance PROJECT start/stop/ps 读取。默认示例包含 cascade_judge_9b 和 e2e；仅列出实际部署的项目，AURA/API 级联需修改对应值。
+2. 编辑 `deploy/native/node-agent.yaml`（JSON 是 YAML 1.2 的子集），键是实际 Compose project，值是正式 profile（也可使用包含 profile 和 environment 的对象）。实例级 GPU、端口等非敏感参数可写入 environment；通过 pipeline.sh instance PROJECT start/stop/ps 读取。默认示例包含 cascade_judge_9b 和 e2e；仅列出实际部署的项目，AURA 或全级联共享部署需修改为对应的物理 profile。
 3. 对多流水线使用不同的 `OMNI_PROJECT`、GPU、OMNI_PORT、OMNI_MASTER_PORT、WEB_PORT；显式设置 OMNI_ALLOW_CONCURRENT=1 仅在已确认资源不冲突时使用。同一宿主机所有项目共享维护锁。每个项目仍需独立的原生 stage YAML 和足够 GPU 显存。
 4. `sh scripts/pipeline.sh agent pull` 后执行 `sh scripts/pipeline.sh agent start`。停止流水线不会停止 Agent。服务默认仅绑定 127.0.0.1:8187。
 5. 分别通过 `sh scripts/pipeline.sh agent token omniduplex-stages monitor` 和 `sh scripts/pipeline.sh agent token omniduplex-stages control` 取得凭据，私下填入 .env.console 中现有 OD_INFERENCE_MONITORS / OD_STAGE_CONTROLS 的对应实例。路径分别为 `/projects/omniduplex-stages/v1/monitor/snapshot` 和 `/projects/omniduplex-stages/v1/control`（HTTPS 可信反代，限制来源）。每个项目 token 和 journal 独立。E2E 支持监控连接，不提供独立 Stage 控制；Console E2E UI 展示未验证。
@@ -358,7 +358,7 @@ Docker socket 即使以 :ro 挂载也等价宿主机高权限。读写隔离为 
 
 ## cascade_shared
 
-同一台主机上的两类应用都经 Console Gateway 连接同一个 Native Head。本地级联应用固定使用本地 ASR 和 LLM。API 级联应用可独立选择本地或 API ASR、本地或 API LLM。API ASR 在整轮音频提交后识别。两类应用共用 Response Judge，回复经同一套 Talker、Code2Wav。文本输入直接进入逻辑 Stage 2。每个会话由应用选择本地 GPU LLM 或托管 API Worker。DeepSeek 和 Qwen 是后者的供应商选项。Gateway 在首个 session.update 后等待 Head 确认绑定，再放行输入。签名、绑定或供应商失败时禁止改走另一条路径。
+全级联应用经 Console Gateway 连接配置的 Native Head。共享部署中，同一个 Head 可承载选择不同模型来源的应用。每个应用独立选择本地或 API ASR、本地或 API LLM。API ASR 在整轮音频提交后识别。不同模型组合共用 Response Judge，回复经同一套 Talker、Code2Wav。文本输入直接进入逻辑 Stage 2。每个会话由应用选择本地 GPU LLM 或托管 API Worker。DeepSeek 和 Qwen 是后者的供应商选项。Gateway 在首个 session.update 后等待 Head 确认绑定，再放行输入。签名、绑定或供应商失败时禁止改走另一条路径。
 
 ### 配置与切换
 
@@ -369,7 +369,7 @@ Docker socket 即使以 :ro 挂载也等价宿主机高权限。读写隔离为 
 OD_SHARED_CASCADE=true
 OD_SHARED_CASCADE_MAX_SESSIONS=4
 OD_CASCADE_UPSTREAM=ws://inference.internal:18081/v1/realtime
-OD_CASCADE_API_DYNAMIC_UPSTREAM=ws://inference.internal:18081/v1/realtime
+OD_CASCADE_MANAGED_UPSTREAM=ws://inference.internal:18081/v1/realtime
 OD_API_ASR_ENABLED=true
 OD_API_ASR_RESOLVE_TOKEN=<independent-asr-token>
 
@@ -381,7 +381,7 @@ NODE_AGENT_CONFIG=./deploy/native/node-agent.shared.yaml
 
 共享模式下，所有 Gateway 副本须使用同一个 PostgreSQL、身份域、完全一致的 Head 地址和相同的 OD_SHARED_CASCADE_MAX_SESSIONS。默认 4，按 Head 的实际会话上限和实测可承载并发取较小值。只验证单路时设为 1。网关在鉴权事务内统计该地址的有效会话租约，本地与 API 合计计数，文本会话也预留名额。平台总上限仍独立生效。满额返回 capacity_exhausted 和 WebSocket 1013。变更只影响新连接。按地址预留覆盖该 Head 的整套共享 Stage，不能跨别名、跨独立数据库或约束绕过网关直连的流量。更新前排空并统一重建 Console API，避免混用新旧准入逻辑。仅更新此网关逻辑无需重新加载推理模型。
 
-两端设置相同的签名密钥 OD_CASCADE_API_ROUTE_SECRET 和 OMNI_LLM_API_ROUTE_SECRET。另生成独立随机令牌用作 OD_API_LLM_RESOLVE_TOKEN 和 OMNI_LLM_API_RESOLVE_TOKEN。分别使用至少 32 字节随机值的十六进制编码。Worker 在 .env.pipeline 中用 OMNI_LLM_API_RESOLVE_URL 指向解析接口。为 ASR 单独生成第三个令牌，在两端填写相同值。清除静态 API 路由和本地路由池。升级旧共享部署需补齐 ASR 配置并停止旧实例后再启动，两个 API Worker 均为必需服务。保留原本地模型的显存预算。
+两端设置相同的签名密钥 OD_CASCADE_ROUTE_SECRET 和 OMNI_LLM_API_ROUTE_SECRET。另生成独立随机令牌用作 OD_API_LLM_RESOLVE_TOKEN 和 OMNI_LLM_API_RESOLVE_TOKEN。分别使用至少 32 字节随机值的十六进制编码。Worker 在 .env.pipeline 中用 OMNI_LLM_API_RESOLVE_URL 指向解析接口。为 ASR 单独生成第三个令牌，在两端填写相同值。清除静态 API 路由和本地路由池。升级旧共享部署需补齐 ASR 配置并停止旧实例后再启动，两个 API Worker 均为必需服务。保留原本地模型的显存预算。
 
 ```sh
 sh scripts/pipeline.sh cascade_shared start
@@ -390,12 +390,12 @@ sh scripts/pipeline.sh cascade_shared verify
 sh scripts/pipeline.sh cascade_shared api-status
 ```
 
-重建 Console 容器使变量生效。共享 Stage 维护前同时暂停两个应用入口并等待两类会话排空。使用实例映射时在 node-agent.yaml 选择 cascade_shared，重建 Agent。监控按 cascade-local / cascade_judge_9b 上报原生五个 Stage。API Worker 单独查看 api-status，禁用整实例滚动发布。
+重建 Console 容器使变量生效。共享 Stage 维护前暂停全级联接入并等待所有共享会话排空。使用实例映射时在 node-agent.yaml 选择 cascade_shared，重建 Agent。监控按 cascade / cascade_judge_9b 上报原生五个 Stage。API Worker 单独查看 api-status，禁用整实例滚动发布。
 
 ### 验收与回退
 
 1. 记录 Head 与各 Worker 的容器 ID、StartedAt 和 GPU 进程。确认每个共享 Stage 只有一个容器。verify 检查注册、预热和套接字，生成效果需用真实请求验证。
-2. 保持原会话上限，通过 Gateway 先测试本地级联，再分别测试 API 级联的四种 ASR/LLM 绑定（本地/本地、本地/API、API/本地、API/API），最后再次测试本地级联。每种绑定使用新会话，先发送 session.update 并等待确认。分别验证文本、语音、Judge 拒答、打断和下一轮；API ASR 只在音频提交后执行，文本输入不触发 ASR。核对对应 Worker 用量及完成标记（本地路径不得增加对应 API Worker 计数），助手音频及上下文无串线。该试验不提高并发容量。
+2. 保持原会话上限，通过 Gateway 分别测试全级联的四种 ASR/LLM 绑定（本地/本地、本地/API、API/本地、API/API），最后再次测试本地/本地。每种绑定使用新会话，先发送 session.update 并等待确认。分别验证文本、语音、Judge 拒答、打断和下一轮；API ASR 只在音频提交后执行，文本输入不触发 ASR。核对对应 Worker 用量及完成标记（本地路径不得增加对应 API Worker 计数），助手音频及上下文无串线。该试验不提高并发容量。
 3. 排空后逐个执行 `sh scripts/pipeline.sh cascade_shared restart asr`，将 asr 依次替换为 judge、talker、code2wav、llm、llm-api 和 asr-api。每次重新 verify 并复测两种应用。只允许目标容器改变。llm-api 故障时验证本地仍可响应，API 失败不得触发本地生成。
 4. Stage 2 共用本地注册槽位，本地 LLM 脱离期间两条路径都可能不可用。Head 仍持有 Master 和通信资源。禁止独立重启 Head。若 Head 代次改变、恢复超时或对话异常，保持排空，执行 `sh scripts/pipeline.sh cascade_shared stop`，恢复原配置、镜像和独立 Profile，关闭 OD_SHARED_CASCADE 并重建 Console，验证后恢复流量。
 
@@ -405,7 +405,7 @@ sh scripts/pipeline.sh cascade_shared api-status
 
 ### 单命令交叉语音验收
 
-在同机部署的项目根目录运行。使用默认 Console 容器名和 Compose 单副本，宿主机需要 Python 3、Docker 和 nvidia-smi。准备两个无工具的测试应用，分别使用本地级联与 API 级联（后者固定本地 ASR + API LLM），允许手动提交语音和音频输出。此 smoke 只验证本地 ASR 的两条 LLM 路径；其他绑定按上面的四组合验收执行。测试期间暂停其他请求。使用 API ASR 时音频也会发送至配置的 ASR 供应商；上述 smoke 的托管应用仅向所选 LLM 供应商提交识别后的问题，可能计费，请使用非敏感测试语料。
+在同机部署的项目根目录运行。使用默认 Console 容器名和 Compose 单副本，宿主机需要 Python 3、Docker 和 nvidia-smi。准备两个无工具的测试应用，都使用全级联。分别配置本地 ASR + 本地 LLM、本地 ASR + API LLM，允许手动提交语音和音频输出。此 smoke 只验证本地 ASR 的两条 LLM 路径；其他绑定按上面的四组合验收执行。测试期间暂停其他请求。使用 API ASR 时音频也会发送至配置的 ASR 供应商；上述 smoke 的托管应用仅向所选 LLM 供应商提交识别后的问题，可能计费，请使用非敏感测试语料。
 
 ```sh
 sh scripts/pipeline.sh cascade_shared smoke
@@ -416,3 +416,13 @@ sh scripts/pipeline.sh cascade_shared smoke /tmp/question.wav
 按提示隐藏输入两个应用 Key。默认先通过本地应用合成一句问题，再将相同音频按本地、API、本地顺序经 Console Gateway 发送。若本地应用没有按要求朗读或 Judge 选择聆听，请使用明确提问的录音。测试不重启服务，可能在 Console 留下测试会话。
 
 PASS 要求每轮有完成的音频回复和五个 Stage 的执行指标，API 完成标记与 Worker 计数增量 0、1、0 一致，前后每个原生 Stage 均唯一可路由且容器和 GPU PID 保持稳定。以上是交叉证据，无法直接追踪每条请求的进程 PID。指标不足、其他流量干扰或 PID 无法匹配时返回非零，请查看 CHECK 提示。每轮成功接收后更新临时私有目录中的 report.json 和回复 WAV，按需清理。自动合成轮不计入报告。
+
+## 升级：全级联只接受一个公开模式
+
+`cascade` 是新应用配置、SDK 查询参数 `model` 和 `session.update.session.model` 的唯一全级联标识。旧客户端需同时更新这两处；查询参数省略时仍依据应用绑定。旧标识不再提供运行时别名。
+
+1. 备份数据库、现行部署配置及旧镜像清单；停止接入并排空全级联，确认滚动任务和 Stage 运维无未解决操作，停止旧 Console 副本。不要混用新旧 Console API / Web。
+2. 迁移配置。把 `OD_SESSION_DEFAULTS` 中原本地级联的键收敛为 `cascade`，原托管级联默认值单独放到 `OD_CASCADE_HOSTED_SESSION_DEFAULTS`（未设置保持原透传）。`OD_GATEWAY_ROUTE_POOLS`、`OD_ROLLING_RELEASES` 的全级联键及 `OD_INFERENCE_MONITORS` 的 service、Webhook 的 services 改为 `cascade`。实例 ID、端点、Token 与物理 profile 不变；同一物理端点只保留一个 Monitor。
+3. 如使用托管路由，三个 Console 环境项换名为 `OD_CASCADE_HOSTED_ROUTES`、`OD_CASCADE_ROUTE_SECRET`、`OD_CASCADE_MANAGED_UPSTREAM`，原地址、绑定目标和密钥值保持不变。不改 Native 的 Worker 签名密钥值；仍保留本地 `OD_CASCADE_UPSTREAM`。没有托管路由则不需新增这些值。
+4. 升级迁移 `0040` 后启动新 Console API 与 Web，复核已有应用的 ID、API Key、模型和 ASR 绑定，以及两种来源的真实调用。原托管模式完全没绑 LLM 的旧应用保持不可接入（迁移时停用），不会自动开始本地推理。原两种模式的服务级暂停按保守规则合并：任一路原先暂停则统一服务仍暂停；管理员核验后再恢复。
+5. 回滚应恢复升级前数据库备份与两端配置和镜像；不尝试用一个合并后的状态猜恢复旧独立策略。原来以模式命名的监控指纹可能重建，既有历史不会被自动挂到未确认的新实例。验证维护及监控后再放量。

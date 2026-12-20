@@ -37,24 +37,24 @@ def managed_config(p, m, key=""):
 
 
 def managed_binding(cfg, m, p):
-    if not cfg.cascade_api_dynamic_upstream or not configured(p, m):
+    if not cfg.cascade_managed_upstream or not configured(p, m):
         return None
     # Pin the row versions and non-secret identity. The authenticated ciphertext
     # is included in the HMAC snapshot; plaintext is only decrypted by resolver.
     snapshot = json.dumps([cfg.oidc_issuer, p.id, p.version, m.id, m.version,
                            p.preset_id, p.base_url, p.credential_ciphertext,
-                           m.model_id, m.credential_ciphertext, m.enable_thinking, cfg.cascade_api_dynamic_upstream],
+                           m.model_id, m.credential_ciphertext, m.enable_thinking, cfg.cascade_managed_upstream],
                           ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode()
-    key = cfg.cascade_api_route_secret.get_secret_value().encode()
+    key = cfg.cascade_route_secret.get_secret_value().encode()
     identity = "odm_" + hmac.new(key, b"omniduplex-managed-route-v1\0" + snapshot,
                                  hashlib.sha256).hexdigest()[:60]
     return Binding(m.id, p.id, p.version, m.version, m.model_id, m.alias, p.name,
-                   cfg.cascade_api_dynamic_upstream, MANAGED_REF + m.id, identity)
+                   cfg.cascade_managed_upstream, MANAGED_REF + m.id, identity)
 
 
 def available(db, cfg, model_id=None):
-    routes = {(r.connection_ref, r.model_id): r for r in cfg.cascade_api_routes.values()}
-    managed = bool(cfg.cascade_api_dynamic_upstream)
+    routes = {(r.connection_ref, r.model_id): r for r in cfg.cascade_hosted_routes.values()}
+    managed = bool(cfg.cascade_managed_upstream)
     if not routes and not managed:
         return
     query = (select(ProviderModel, ModelProvider)
@@ -84,7 +84,7 @@ LOCAL_LLM = "local-llm"
 
 def local_llm(cfg):
     return Binding(LOCAL_LLM, "", 0, 0, "local", "本地 LLM", "本地推理",
-                   cfg.cascade_api_dynamic_upstream, "local")
+                   cfg.cascade_managed_upstream, "local")
 
 
 def is_local(binding):
@@ -92,11 +92,14 @@ def is_local(binding):
 
 
 def resolve(db, cfg, app):
-    if app.model != "cascade-api" or not app.provider_model_id:
+    if app.model != "cascade":
         return None
-    if app.provider_model_id == LOCAL_LLM:
-        return local_llm(cfg) if cfg.cascade_api_dynamic_upstream else None
-    return next(available(db, cfg, app.provider_model_id), None)
+    if app.provider_model_id == LOCAL_LLM or (
+            app.provider_model_id is None and (app.asr_model_id or app.tts_model_id)):
+        # An explicitly selected API ASR or TTS needs the managed Head, which
+        # can still use its local LLM.
+        return local_llm(cfg) if cfg.cascade_managed_upstream else None
+    return next(available(db, cfg, app.provider_model_id), None) if app.provider_model_id else None
 
 
 def managed_route_config(db, cfg, descriptor):

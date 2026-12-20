@@ -76,7 +76,7 @@ def performance_observations(db, issuer, stamp, policies=None):
         func.count(r.id).filter(valid), func.count(r.id).filter(r.status=="failed"), func.count(r.id))
         .join(s,s.id==r.session_id).join(User,User.id==s.user_id)
         .where(User.issuer==issuer,r.ended_at>=stamp-timedelta(hours=24),r.ended_at<stamp,
-               r.status.in_(("completed","failed")),s.model.in_(("cascade-local","cascade-api","aura","minicpm-o")))
+               r.status.in_(("completed","failed")),s.model.in_(("cascade","aura","minicpm-o")))
         .group_by(s.model)).all()
     for service,p95,n,failed,total in rows:
         policy = (policies or {}).get(service) or default_policy(service)
@@ -166,13 +166,13 @@ async def collect_alerts(engine,cfg):
     async with httpx.AsyncClient(timeout=2,follow_redirects=False,trust_env=False) as client:
         views=await asyncio.gather(*(probe(name,entry,client) for name,entry in targets))
     upstreams=[]
-    for service in ("cascade-local","aura"):
+    for service in ("cascade","aura"):
         service_targets=cfg.upstreams_for(service)
         if len(service_targets)==1:
             upstreams.append((service,service_targets[0]))
     api_targets=cfg.api_upstreams()
-    if len(api_targets)==1:
-        upstreams.append(("cascade-api",api_targets[0]))
+    if len(api_targets)==1 and ("cascade", api_targets[0]) not in upstreams:
+        upstreams.append(("cascade",api_targets[0]))
     statuses=await asyncio.gather(*(asyncio.to_thread(probe_health,target) for _,target in upstreams))
     stamp=datetime.now(timezone.utc)
     health=[observe(digest(target),service,service,"upstream_unreachable","critical",

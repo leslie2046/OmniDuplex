@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from .model_schema import ModelCatalog, ModelProfile, catalog, model_profile, validate_parameters
 from .models import ModelProvider, ProviderModel, RealtimeResponse
 from .access import digest, now, lock_access
-from .api_binding import available, local_llm, resolve
+from .api_binding import is_local, available, local_llm, resolve
 from .asr_binding import available_asr, resolve_asr
 from .models import ApiKey, AppMcpGrant, Application, Audit, McpServer, McpTool, RealtimeSession, User
 from .service_defaults import display_defaults
@@ -58,7 +58,7 @@ class AppInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=64)
     description: str = Field(default="", max_length=256)
-    model: Literal["cascade-local", "cascade-api", "minicpm-o", "aura"]
+    model: Literal["cascade", "minicpm-o", "aura"]
     provider_model_id: str | None = Field(default=None, min_length=1, max_length=36)
     asr_model_id: str | None = Field(default=None, min_length=1, max_length=36)
 
@@ -149,7 +149,7 @@ def mcp_count_query():
         .join(McpServer, McpServer.id == McpTool.server_id)
         .where(AppMcpGrant.app_id == Application.id, McpTool.enabled, McpServer.enabled,
                McpServer.connection_ciphertext.is_not(None),
-               Application.model.in_(("cascade-local", "cascade-api", "aura")))
+               Application.model.in_(("cascade", "aura")))
         .correlate(Application).scalar_subquery())
 
 
@@ -240,12 +240,13 @@ def router(database, current, cfg):
                                   .where(ModelProvider.issuer == cfg.oidc_issuer)).all())
         return [ApiModelChoice(id=b.id, model_id=b.model_id, alias=b.alias,
                                provider_name=b.provider_name, preset_id=presets.get(b.provider_id),
-                               profile=model_profile(presets.get(b.provider_id), b.model_id, kind, flags.get(b.id)))
+                               profile=catalog().profiles["cascade"] if is_local(b) else
+                               model_profile(presets.get(b.provider_id), b.model_id, kind, flags.get(b.id)))
                 for b in choices]
 
     @api.get("/available-api-models")
     def api_models(user: User = Depends(active), db: Session = Depends(database)) -> list[ApiModelChoice]:
-        choices = [local_llm(cfg)] if cfg.cascade_api_dynamic_upstream else []
+        choices = [local_llm(cfg)] if cfg.cascade_managed_upstream else []
         choices.extend(available(db, cfg))
         return choices_view(db, choices)
 
@@ -261,7 +262,7 @@ def router(database, current, cfg):
         if item.provider_model_id:
             # Serialize new bindings with model deletion/identity changes.
             lock_access(db)
-            if item.model != "cascade-api" or not resolve(db, cfg, item):
+            if item.model != "cascade" or not resolve(db, cfg, item):
                 raise HTTPException(422, "api_model_unavailable")
         if item.asr_model_id:
             lock_access(db)
@@ -319,9 +320,11 @@ def router(database, current, cfg):
             item.tts_model_id, item.tts_parameters = None, {}
         if item.asr_model_id or item.tts_model_id or {"provider_model_id", "asr_model_id"} & value.model_fields_set:
             validate_binding(db, item)
-        if item.model == "cascade-api" and old_model != item.model:
-            item.session_defaults = {k: v for k, v in item.session_defaults.items()
-                                     if k not in {"top_k", "min_p", "repetition_penalty"}}
+        if item.model == "cascade" and (old_model != item.model or "provider_model_id" in value.model_fields_set):
+            bound = resolve(db, cfg, item)
+            if bound is not None and not is_local(bound):
+                item.session_defaults = {k: v for k, v in item.session_defaults.items()
+                                         if k not in {"top_k", "min_p", "repetition_penalty"}}
         item.enabled = value.enabled
         item.version += 1
         return save(db, item, "app.update", actor, before)
@@ -337,7 +340,7 @@ def router(database, current, cfg):
     def check_defaults(db, item, defaults):
         if not defaults.supported_for(item.model):
             raise HTTPException(422, "unsupported_session_defaults")
-        binding = resolve(db, cfg, item) if item.model == "cascade-api" and item.provider_model_id else None
+        binding = resolve(db, cfg, item) if item.model == "cascade" and item.provider_model_id else None
         provider = db.get(ModelProvider, binding.provider_id) if binding and binding.provider_id else None
         model = db.get(ProviderModel, binding.id) if provider else None
         validate_parameters(defaults, item.model, provider.preset_id if provider else None,
@@ -376,10 +379,11 @@ def router(database, current, cfg):
         return save(db, item, "app.defaults.update", actor)
 
     @api.get("/{app_id}/defaults")
-    def defaults(item: Application = Depends(shared)) -> DefaultsView:
-        service = display_defaults(cfg, item.model)
+    def defaults(item: Application = Depends(shared), db: Session = Depends(database)) -> DefaultsView:
+        binding = resolve(db, cfg, item) if item.model == "cascade" else None
+        service = display_defaults(cfg, item.model, hosted=binding is not None and not is_local(binding))
         stages = {"asr": {"模型": "Qwen/Qwen3-ASR-1.7B", **cfg.asr_defaults.model_dump()}}
-        if item.model == "cascade-api":
+        if item.model == "cascade":
             stages["remote_asr"] = {"识别语言": "供应商自动检测"}
         if item.model != "aura":
             stages["judge"] = {"模型": "Qwen/Qwen3.5-4B", **cfg.judge_defaults.model_dump()}
@@ -398,7 +402,7 @@ def router(database, current, cfg):
         item.version += 1
         event(db, item, "app.defaults.update", actor=actor)
         db.commit()
-        return defaults(item)
+        return defaults(item, db)
 
     @api.get("/{app_id}/session-usage")
     def session_usage(item: Application = Depends(shared), db: Session = Depends(database),

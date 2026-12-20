@@ -83,7 +83,7 @@ def platform_router(cfg, database, admin):
         return SettingsView(site_name=name, auto_approve=approval, version=version,
             max_sessions=maximum, retention_days=retention, active_sessions=active_count(db, cfg),
             session_hours=cfg.session_hours, secure=cfg.secure,
-            cascade_configured=bool(cfg.upstreams_for('cascade-local')), aura_configured=bool(cfg.upstreams_for('aura')),
+            cascade_configured=bool(cfg.upstreams_for('cascade')), aura_configured=bool(cfg.upstreams_for('aura')),
             mcp_executor_enabled=cfg.mcp_executor_enabled,
             provider_connections=len(cfg.provider_connections), mcp_connections=db.scalar(select(func.count()).select_from(McpServer).where(
                 McpServer.issuer == cfg.oidc_issuer, McpServer.connection_ciphertext.is_not(None))))

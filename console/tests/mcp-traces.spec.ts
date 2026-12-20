@@ -16,7 +16,7 @@ test('会话详情展示平台 MCP 历史跨度与响应关联',async({page})=>{
   await page.route('**/api/me',r=>r.fulfill({json:{csrf:'test',user,auto_approve:false}}))
   await page.route('**/api/me/dashboard?*',r=>r.fulfill({json:dashboard}))
   await page.route('**/api/me/sessions/ses_observed/responses?*',r=>r.fulfill({json:{
-    model:'cascade-local',trace_enabled:true,mcp_trace_enabled:true,ready_at:stamp,total:1,items:[response]}}))
+    model:'cascade',trace_enabled:true,mcp_trace_enabled:true,ready_at:stamp,total:1,items:[response]}}))
   let calls=0
   await page.route('**/api/me/sessions/ses_observed/mcp-calls?*',r=>{
     calls++
@@ -50,7 +50,7 @@ test('历史未启用平台 MCP 采集的会话不请求或展示调用记录',a
   await page.route('**/api/me',r=>r.fulfill({json:{csrf:'test',user,auto_approve:false}}))
   await page.route('**/api/me/dashboard?*',r=>r.fulfill({json:dashboard}))
   await page.route('**/api/me/sessions/ses_observed/responses?*',r=>r.fulfill({json:{
-    model:'cascade-local',trace_enabled:false,mcp_trace_enabled:false,ready_at:null,total:0,items:[]}}))
+    model:'cascade',trace_enabled:false,mcp_trace_enabled:false,ready_at:null,total:0,items:[]}}))
   let calls=0
   await page.route('**/api/me/sessions/ses_observed/mcp-calls?*',r=>{
     calls++

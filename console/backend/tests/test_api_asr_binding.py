@@ -40,7 +40,7 @@ def test_asr_requires_explicit_enablement_and_separate_token(setup):
     cfg = asr_settings(setup, "ws://api-head:8090/v1/realtime")
     for fields in ({"api_asr_resolve_token": TOKEN}, {"api_asr_resolve_token": SIGNING},
                    {"api_asr_resolve_token": ""}, {"api_asr_enabled": False},
-                   {"cascade_api_dynamic_upstream": None}):
+                   {"cascade_managed_upstream": None}):
         with pytest.raises(ValidationError):
             Settings(_env_file=None, **{**cfg.model_dump(), **fields})
 
@@ -100,9 +100,8 @@ def test_managed_asr_binding_ack_rotation_and_scope(setup, monkeypatch):
                                  json={"model_id":"unsupported","kind":"asr"}).json()
         assert {x["id"] for x in member.get(APPS+"/available-api-asr-models").json()} == {asr["id"],inherited["id"]}
         assert {x["id"] for x in member.get(APPS+"/available-api-models").json()} == {llm["id"], "local-llm"}
-        spec = {"name":"remote","model":"cascade-api","provider_model_id":llm["id"],"asr_model_id":asr["id"]}
-        for wrong in ({"model":"cascade-local","provider_model_id":None},
-                      {"provider_model_id":None},{"asr_model_id":llm["id"]},
+        spec = {"name":"remote","model":"cascade","provider_model_id":llm["id"],"asr_model_id":asr["id"]}
+        for wrong in ({"model":"aura","provider_model_id":None}, {"asr_model_id":llm["id"]},
                       {"asr_model_id":unsupported["id"]}):
             assert member.post(APPS,json={**spec,**wrong}).status_code == 422
         for selected in (None, asr["id"]):
@@ -113,18 +112,22 @@ def test_managed_asr_binding_ack_rotation_and_scope(setup, monkeypatch):
             assert local.json()["asr_model_id"] == selected
             assert member.patch(APPS+"/"+local.json()["id"], json={
                 "name": local.json()["name"], "version": local.json()["version"],
-                "model": "cascade-local", "enabled": True}).json()["asr_model_id"] is None
+                "model": "aura", "enabled": True}).json()["asr_model_id"] is None
+        split = member.post(APPS,json={**spec, "name": "local LLM remote ASR", "provider_model_id": None})
+        assert split.is_success, split.text
+        assert split.json()["provider_model_id"] is None and split.json()["asr_model_id"] == asr["id"]
+        assert member.delete(APPS+"/"+split.json()["id"]+"?version=1").is_success
         response = member.post(APPS,json=spec)
         assert response.is_success,response.text
         app = response.json()
         assert app["asr_model_id"] == asr["id"]
         app_path = APPS + "/" + app["id"]
         # Old clients omit the new field; preserve it on an ordinary edit.
-        result = member.patch(app_path,json={"name":"remote","model":"cascade-api","enabled":True,
+        result = member.patch(app_path,json={"name":"remote","model":"cascade","enabled":True,
                                              "version":app["version"],"provider_model_id":llm["id"]})
         assert result.is_success and result.json()["asr_model_id"] == asr["id"]
         app = result.json()
-        local = member.post(APPS,json={"name":"local-asr","model":"cascade-api",
+        local = member.post(APPS,json={"name":"local-asr","model":"cascade",
                                        "provider_model_id":llm["id"]}).json()
         remote_key = member.post(app_path+"/keys",json={"name":"sdk"}).json()["secret"]
         local_key = member.post(APPS+"/"+local["id"]+"/keys",json={"name":"sdk"}).json()["secret"]

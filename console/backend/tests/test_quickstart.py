@@ -15,7 +15,7 @@ def test_quickstart(status, monkeypatch, capsys):
 
     def handle(ws):
         assert ws.request.headers["Authorization"] == "Bearer demo-only"
-        assert ws.request.path == "/v1/realtime?model=cascade-local"
+        assert ws.request.path == "/v1/realtime?model=cascade"
         assert json.loads(to_native(ws.recv(timeout=3)))["type"] == "session.update"
         if status == "error":
             ws.send(json.dumps({"type": "error"}))

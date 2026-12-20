@@ -3,11 +3,11 @@
 export const stamp=new Date().toISOString(),day=stamp.slice(0,10),epoch=Date.now()/1000;
 const admin={id:1,name:'林舟',username:'demo_admin',role:'admin',status:'active',email:'admin@example.com',version:1,last_login:stamp,auth_source:'oidc'};
 const user={id:2,name:'周瑶',username:'demo_user',role:'user',status:'active',email:'user@example.com',version:1,last_login:null,auth_source:'oidc'};
-const app={id:'voice',owner_id:1,creator:'demo_admin',name:'智能客服',description:'示例应用',enabled:true,model:'cascade-local',version:1,active_keys:1};
+const app={id:'voice',owner_id:1,creator:'demo_admin',name:'智能客服',description:'示例应用',enabled:true,model:'cascade',version:1,active_keys:1};
 const prov={name:'vLLM',base_url:'https://provider.example.com/v1',enabled:true,id:'pv_saved',version:1,configured:true,has_api_key:true,api_key_preview:'********',models:[{id:'llm',model_id:'qwen3.5-9b',alias:'qwen3.5-9b',kind:'llm',enabled:true,version:1,app_count:1}]};
 const tool={id:'weather',server:'天气查询',name:'get_weather',enabled:true,available:true,selected:true,app_count:1,description:'查询天气',schema_json:'{"type":"object","properties":{"city":{"type":"string","description":"城市名称"}},"required":["city"]}'};
 const catalog={executor_enabled:true,servers:[{id:'mc_weather',name:'天气查询',label:'weather',enabled:true,version:1,configured:true,endpoint_host:'weather.example.com',endpoint_preview:'https://weather.example.com/mcp',has_authorization:true,authorization_preview:'Bearer ********',discovered_at:stamp,app_count:1,tools:[tool]}]};
-const svc={id:'cascade-api',configured:true,gateway_supported:true,native_model:'Qwen/Qwen3-ASR-1.7B',health:'healthy',bound_apps:2,enabled_apps:1,active_sessions:0,avg_ttfa_ms:650,p95_ttfa_ms:980,ttfa_samples:10,failed_responses:0,measured_responses:12};
+const svc={id:'cascade',configured:true,gateway_supported:true,native_model:'Qwen/Qwen3-ASR-1.7B',health:'healthy',bound_apps:2,enabled_apps:1,active_sessions:0,avg_ttfa_ms:650,p95_ttfa_ms:980,ttfa_samples:10,failed_responses:0,measured_responses:12};
 const stages=['head','asr','judge','llm','talker','code2wav'];
 const run={id:'gpu-node-a',profile:'cascade_judge_9b',service:svc.id,status:'ok',snapshot:{version:1,profile:'cascade_judge_9b',sampled_at:stamp,docker_status:'ok',gpu_status:'ok',
  stages:stages.map((name,i)=>({service:name,replicas:[{id:String(i).repeat(12),state:'running',health:i===0||i===3?'healthy':null,restarts:0,started_at:stamp}]})),native_readiness:{version:1,sampled_at:epoch,warmup_pending:false,stages:stages.slice(1).map((_,i)=>({stage_id:i,mode:'coordinator',attached:1,routable:1}))},stage_memory:{sampled_at:epoch,stages:[{service:'judge',gpu_index:0,known_memory_mib:9096,processes:1,unknown_processes:0}],unattributed:[]},gpus:[{index:0,name:'NVIDIA L20',memory_total_mib:46068,memory_used_mib:25103,utilization_percent:38,temperature_c:45,power_w:76.1}]}};
@@ -15,7 +15,7 @@ const session={id:'ses_observed',app_id:'voice',app_name:'智能客服',owner:'d
 const dashboards={session_history_scope:'issuer',platform_apps:[{id:'voice',name:'智能客服'}],apps:[{id:'voice',name:'智能客服',owner:'demo_admin',owned:true}],start:day,end:day,sessions:1,closed_duration_seconds:12,browser_sessions:1,sdk_sessions:0,hours:[],total:1,rows:[session]};
 const response={id:'a'.repeat(64),origin:'asr',started_at:stamp,ended_at:stamp,status:'completed',ttft_ms:200,ttfa_ms:400,endpoint_to_audio_ms:600,input_tokens:null,output_tokens:null,token_source:null,stages:{},trace_detail:{gateway:{input_ms:200,endpoint_ms:0,response_created_ms:300,first_text_ms:400,first_audio_ms:600,response_end_ms:1000},native_requests:[{request_ref:'b'.repeat(64),stages:{'0':{omni_observed_submit_ms:0,omni_observed_first_ms:12,omni_observed_finish_ms:100}}}],native_requests_truncated:false}};
 const settings={version:1,site_name:'OmniDuplex',auto_approve:false,max_sessions:32,retention_days:30};
-const schema={profiles:Object.fromEntries(['cascade-local','cascade-api','asr','judge','tts'].map(k=>[k,{features:[k==='tts'?'语音合成':'文本生成'],parameters:k==='tts'?['tts_speaker']:k==='asr'||k==='judge'?[]:['temperature','max_tokens']} ])),
+const schema={profiles:Object.fromEntries(['cascade','asr','judge','tts'].map(k=>[k,{features:[k==='tts'?'语音合成':'文本生成'],parameters:k==='tts'?['tts_speaker']:k==='asr'||k==='judge'?[]:['temperature','max_tokens']} ])),
  providers:{},rules:{temperature:{label:'温度',min:0,max:2,step:0.1,default:0.7},max_tokens:{label:'最大输出 Token',min:1,max:32768,step:1,default:1024},tts_speaker:{label:'音色',length:128}}};
 const policy={service:svc.id,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2};
 const alert={service:svc.id,subject:svc.id,rule:'upstream_unreachable',severity:'critical',last_evaluation:stamp};
@@ -42,7 +42,7 @@ export function data(p,variant){
  '/api/admin/inference/stage-operations/targets':[], '/api/admin/inference/rolling-jobs/targets':[], '/api/admin/inference/rolling-jobs':[],
  '/api/admin/inference/performance-history':{start:day,end:stamp,step_minutes:60,buckets:[]},
  '/api/admin/inference/gpu-history':{enabled:true,retention_days:7,start:day,end:stamp,step_minutes:1,devices:[],selected_device_ref:null,points:[]},
- '/api/me/sessions/ses_observed/responses':{model:'cascade-local',trace_enabled:true,mcp_trace_enabled:true,ready_at:stamp,total:1,items:[response]},
+ '/api/me/sessions/ses_observed/responses':{model:'cascade',trace_enabled:true,mcp_trace_enabled:true,ready_at:stamp,total:1,items:[response]},
  '/api/me/sessions/ses_observed/mcp-calls':{trace_enabled:true,total:0,items:[]}};
  if(Object.hasOwn(fixed,p))return [200,fixed[p]];
  return [404,{detail:'fixture-not-defined'}]
@@ -79,11 +79,11 @@ export const raw=[
  ['session-trace','会话详情',g('trace'),'/dashboard','default','trace'],
  ['playground','Playground · 未连接','playground-review-approved.html#debug','/playground/voice'],
  ['services','推理服务',inf('services'),'/services'],
- ['service-overview','推理详情 · 运行概览',inf('overview'),'/services/cascade-api'],
- ['service-performance','推理详情 · 性能与资源',inf('performance'),'/services/cascade-api/performance'],
- ['service-alerts','推理详情 · 告警',inf('alerts'),'/services/cascade-api/alerts'],
- ['service-ops','推理详情 · 运维',inf('operations'),'/services/cascade-api/operations'],
- ['stage-logs','推理详情 · Stage 日志',g('logs'),'/services/cascade-api','default','stage'],
+ ['service-overview','推理详情 · 运行概览',inf('overview'),'/services/cascade'],
+ ['service-performance','推理详情 · 性能与资源',inf('performance'),'/services/cascade/performance'],
+ ['service-alerts','推理详情 · 告警',inf('alerts'),'/services/cascade/alerts'],
+ ['service-ops','推理详情 · 运维',inf('operations'),'/services/cascade/operations'],
+ ['stage-logs','推理详情 · Stage 日志',g('logs'),'/services/cascade','default','stage'],
  ['providers','模型供应商',g('providers'),'/providers'],['provider-discovery','模型供应商 · 目录与分类','provider-discovery-approved.html','/providers','default','discover'],
  ['mcp','MCP · 管理员',g('global'),'/mcp'],['mcp-user','MCP · 普通用户',g('global','role=user'),'/mcp','user'],
  ['mcp-schema','MCP · Schema',g('schema'),'/mcp','default','schema'],

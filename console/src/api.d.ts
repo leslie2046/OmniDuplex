@@ -1466,7 +1466,7 @@ export interface components {
              * Service
              * @enum {string}
              */
-            service: "cascade-local" | "cascade-api" | "minicpm-o" | "aura";
+            service: "cascade" | "minicpm-o" | "aura";
             /** Ttfa Ms */
             ttfa_ms: number;
             /** Version */
@@ -1540,7 +1540,7 @@ export interface components {
              * Model
              * @enum {string}
              */
-            model: "cascade-local" | "cascade-api" | "minicpm-o" | "aura";
+            model: "cascade" | "minicpm-o" | "aura";
             /** Name */
             name: string;
             /** Provider Model Id */
@@ -1561,7 +1561,7 @@ export interface components {
              * Model
              * @enum {string}
              */
-            model: "cascade-local" | "cascade-api" | "minicpm-o" | "aura";
+            model: "cascade" | "minicpm-o" | "aura";
             /** Name */
             name: string;
             /** Provider Model Id */
@@ -1646,7 +1646,7 @@ export interface components {
              * Model
              * @enum {string}
              */
-            model: "cascade-local" | "cascade-api" | "minicpm-o" | "aura";
+            model: "cascade" | "minicpm-o" | "aura";
             /** Name */
             name: string;
             /** Owner Id */
@@ -1753,7 +1753,7 @@ export interface components {
             /** Enabled */
             enabled: boolean;
             /** Services */
-            services: ("cascade-local" | "cascade-api" | "minicpm-o" | "aura")[];
+            services: ("cascade" | "minicpm-o" | "aura")[];
             /** Version */
             version: number;
         };
@@ -1771,7 +1771,7 @@ export interface components {
             /** Name */
             name: string;
             /** Services */
-            services: ("cascade-local" | "cascade-api" | "minicpm-o" | "aura")[];
+            services: ("cascade" | "minicpm-o" | "aura")[];
             /** Version */
             version: number;
         };
@@ -1952,7 +1952,7 @@ export interface components {
              * Model
              * @enum {string}
              */
-            model: "cascade-local" | "cascade-api" | "minicpm-o" | "aura";
+            model: "cascade" | "minicpm-o" | "aura";
             service_defaults: components["schemas"]["SessionDefaults"];
             /** Stage Defaults */
             stage_defaults: {
@@ -2198,7 +2198,7 @@ export interface components {
              * Id
              * @enum {string}
              */
-            id: "cascade-local" | "cascade-api" | "minicpm-o" | "aura";
+            id: "cascade" | "minicpm-o" | "aura";
             /**
              * Measured Responses
              * @default 0
@@ -2231,7 +2231,7 @@ export interface components {
              * Service
              * @enum {string}
              */
-            service: "cascade-local" | "cascade-api" | "aura";
+            service: "cascade" | "aura";
             /** Service Paused */
             service_paused: boolean;
             /**
@@ -2390,7 +2390,7 @@ export interface components {
              * Service
              * @enum {string}
              */
-            service: "cascade-local" | "cascade-api" | "aura";
+            service: "cascade" | "aura";
             /**
              * State
              * @enum {string}
@@ -2612,7 +2612,7 @@ export interface components {
              * Service
              * @enum {string}
              */
-            service: "cascade-local" | "cascade-api" | "aura" | "minicpm-o";
+            service: "cascade" | "aura" | "minicpm-o";
             snapshot?: components["schemas"]["Snapshot"] | null;
             /**
              * Status
@@ -2857,7 +2857,7 @@ export interface components {
              * Model
              * @constant
              */
-            model: "cascade-api";
+            model: "cascade";
             /** Name */
             name: string;
         };
@@ -3161,7 +3161,7 @@ export interface components {
              * Model
              * @constant
              */
-            model: "cascade-api";
+            model: "cascade";
             /** Name */
             name: string;
             /** Tts Model */
@@ -3279,7 +3279,7 @@ export interface components {
              * Service
              * @enum {string}
              */
-            service: "cascade-local" | "aura";
+            service: "cascade" | "aura";
             /**
              * Stage
              * @enum {string}
@@ -3298,7 +3298,7 @@ export interface components {
              * Service
              * @enum {string}
              */
-            service: "cascade-local" | "aura";
+            service: "cascade" | "aura";
             /** Stages */
             stages: ("asr" | "judge" | "llm" | "talker" | "code2wav" | "release")[];
         };
@@ -3334,7 +3334,7 @@ export interface components {
              * Service
              * @enum {string}
              */
-            service: "cascade-local" | "aura";
+            service: "cascade" | "aura";
             /**
              * Stage
              * @enum {string}
@@ -3980,7 +3980,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                service: "cascade-local" | "cascade-api" | "minicpm-o" | "aura";
+                service: "cascade" | "minicpm-o" | "aura";
             };
             cookie?: never;
         };
@@ -4088,7 +4088,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
-                service: "cascade-local" | "cascade-api" | "aura";
+                service: "cascade" | "aura";
             };
             cookie?: never;
         };
@@ -4232,7 +4232,7 @@ export interface operations {
         parameters: {
             query: {
                 hours?: number;
-                service: "cascade-local" | "cascade-api" | "minicpm-o" | "aura";
+                service: "cascade" | "minicpm-o" | "aura";
             };
             header?: never;
             path?: never;

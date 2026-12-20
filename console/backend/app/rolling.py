@@ -39,7 +39,7 @@ HEALTH_SECONDS=120
 PROBE_SECONDS=210
 WORKER_LOCK=704332115
 log=logging.getLogger(__name__)
-Service=Literal["cascade-local","aura"]
+Service=Literal["cascade","aura"]
 RollingStage=Literal["asr","judge","llm","talker","code2wav","release"]
 State=Literal["queued","draining","restarting","checking","probing","restoring","completed","failed","stopped"]
 

@@ -88,7 +88,7 @@ def test_mcp_history_scope_upsert_and_retention(setup):
                     ("legacy",profile(member)["id"],stamp,None,False),
                     ("old",profile(member)["id"],old,old,True)]:
                 db.add(RealtimeSession(id=sid,user_id=uid,app_id="historical",app_version=1,
-                       source="browser",model="cascade-local",started_at=start,ended_at=end,mcp_trace_enabled=enabled))
+                       source="browser",model="cascade",started_at=start,ended_at=end,mcp_trace_enabled=enabled))
             db.flush()
             for sid, call_id in (("peer-owner", peer_call_id), ("foreign", foreign_call_id)):
                 db.add(RealtimeMcpCall(id=call_id, session_id=sid, tool_name=ROUTE.name,

@@ -23,7 +23,7 @@ from .probe_guard import probe_running,generation_passed_after
 from .rolling_guard import require_no_rolling
 
 ROOT = "/api/admin/inference/maintenance"
-Service = Literal["cascade-local","cascade-api","aura"]
+Service = Literal["cascade","aura"]
 
 
 def paused(db, cfg, service):
@@ -54,8 +54,6 @@ def target_matches(cfg,row):
 
 
 def affected_services(cfg, service):
-    if cfg.shared_cascade and service in ("cascade-local", "cascade-api"):
-        return ("cascade-local", "cascade-api")
     return (service,)
 
 

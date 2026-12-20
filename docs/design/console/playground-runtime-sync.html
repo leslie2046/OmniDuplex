@@ -605,15 +605,17 @@ const table=(columns,rows)=>rows.length?`<div class="scroll phoneTable"><table><
 function search(hint,modes=[],extra=''){
 return `<div class="between"><div class="bar"><label class="search">${I('Search',16)}<input aria-label="${hint}" type="search" name="filter" value="${e(filter)}" placeholder="${hint}"></label>${modes.length?choose('modeFilter',modes,modeFilter,modes[0]):''}</div>${extra}</div>`
 }
-function matches(str,type){return String(str).toLowerCase().includes(filter.trim().toLowerCase())&&(!modeFilter||type===modeFilter-1)}
+function matches(str,type,isMode=false){return String(str).toLowerCase().includes(filter.trim().toLowerCase())&&(!modeFilter||(isMode?publicMode(type)===publicModes[modeFilter-1]:type===modeFilter-1))}
 function paged(cols,rows,format=r=>r){
 if(!rows.length)return blank()
 if(offset>=rows.length)offset=0
 return table(cols,rows.slice(offset,offset+6).map(format))+`<div class="between"><small>共 ${rows.length} 条</small>${rows.length>6?`<div class="row"><button data-do="prev" aria-label="上一页" ${offset?'':'disabled'}>${I('ChevronLeft',15)}</button>${1+offset/6} / ${Math.ceil(rows.length/6)}<button data-do="next" aria-label="下一页" ${offset+6<rows.length?'':'disabled'}>${I('ChevronRight',15)}</button></div>`:''}</div>`
 }
 const colors=['','teal','blue','purple','gold']
-const modes=['本地级联','API 级联','端到端','AURA 2'], ids=['cascade-local','cascade-api','minicpm-o','aura']
-const serviceModes=modes.slice(0,3)
+const modes=['全级联','全级联','端到端','AURA 2'], ids=['cascade','cascade','minicpm-o','aura']
+const publicModes=[0,2,3], serviceModes=publicModes
+const publicMode=i=>i===1?0:i
+const byMode=(a,i)=>publicMode(a.mode)===i
 const modelIds=['qwen3.5-9b','qwen3.5-4b','chat-small']
 const providers=[{name:'推理网关 · 主站',host:'https://llm.example.com/v1',models:[0,1],enabled:true},{name:'推理网关 · 备用',host:'https://backup.example.com/v1',models:[2],enabled:true}]
 const servers=[
@@ -680,20 +682,23 @@ function chooseTestApp(){
 
 function appList(){
 if(!apps.length)return firstApp('应用')
-const visibles=apps.filter(a=>matches(a.name+a.id+llm(a),a.mode))
+const visibles=apps.filter(a=>matches(a.name+a.id+llm(a),a.mode,true))
 return title(pages.apps[0],go('create','创建应用','Plus','primary'),'所有已启用用户均可查看和编辑应用配置。保存后对所有用户生效。')+
-search('搜索应用名称或 App ID',['全部模式',...modes],`<small>共 ${visibles.length} 个应用</small>`)+
+search('搜索应用名称或 App ID',['全部模式',...publicModes.map(i=>modes[i])],`<small>共 ${visibles.length} 个应用</small>`)+
 `<div class="grid tiles">${visibles.map(a=>{
 const i=apps.indexOf(a)
 return `<div class="card"><div class="between">${ident(a.ic,`<a href="#overview/${i}">${e(a.name)}</a>`,a.id,colors[i%5])}${act('manage:'+i,'','Ellipsis','ghost')}</div><div class="between">${tag(modes[a.mode])}<small>创建者 · ${a.creator||'我'}</small>${appStatus(a)}</div><div class="row muted">${I('BrainCircuit',16)}${e(llm(a))}</div><div class="tileFacts">${pair('今日会话',a.count)}${pair('云端工具',activeTools(a).length)}${pair('有效密钥',activeKeys(a).length)}</div><div class="between rule">${go('overview/'+i,'应用详情','ArrowUpRight')}<div class="row">${a.creator?go('model/'+i,'编辑配置','Pencil','small'):act('toggleApp:'+i,a.enabled?'停用':'启用','Power','small')}${!a.creator&&ready(a)?go('debug/'+i,'调试','Mic','small'):''}</div></div></div>`}).join('')}</div>`+(visibles.length?'':blank())
 }
 const form=(id,fields,label='保存修改')=>`<form class="stack" data-form="${id}">${fields}<div class="actions"><button class="primary">${I('Check',16)}${label}</button></div></form>`
 function modelForm(a){
-return `<div class="stack">${fieldSelect('mode','推理模式',modes,a.mode)}<div id="binding">${bindContent(a.mode,a.model)}</div></div>`
+ return `<div class="stack">${field('推理模式',`<select aria-label="推理模式" name="mode">${publicModes.map(i=>`<option value="${i}" ${i===publicMode(a.mode)?'selected':''}>${modes[i]}</option>`).join('')}</select>`)}<div id="binding">${bindContent(a.mode,a.model,a.asr)}</div></div>`
 }
-function bindContent(mode,index){
-if(mode===1&&!providers.some(p=>availableLLMs(p).length))return info('暂无可用的外部模型。'+(isAdmin?go('providers','前往登记模型'):'请联系管理员。'))+'<select aria-label="外部语言模型" name="model" required><option value="">暂无可用模型</option></select>'
-return mode===1?field('外部语言模型',`<select name="model" required>${page==='model'&&app().mode===1&&!providers.some(p=>availableLLMs(p).includes(index))?'<option value="" selected disabled>当前模型不可用，请重新选择</option>':''}${providers.map(p=>availableLLMs(p).length?`<optgroup label="${e(p.name)}">${availableLLMs(p).map(n=>`<option value="${n}" ${n===index?'selected':''}>${e(modelInfo[n].alias)}</option>`).join('')}</optgroup>`:'').join('')}</select>`,'文本和相关工具上下文将发送至外部供应商。'):info(mode===0?'本地级联使用固定的 Qwen3.5-9B，无需选择外部模型。':mode===3?'AURA 2 连接已运行的 AURA Stage 服务，支持语音与文本。':'MiniCPM-o 4.5 由独立实例提供。切换为此模式会移除云端工具授权。')
+function bindContent(mode,index,asr=''){
+ if(mode>1)return info(mode===3?'AURA 2 连接已运行的 AURA Stage 服务，支持语音与文本。':'MiniCPM-o 4.5 由独立实例提供。切换为此模式会移除云端工具授权。')
+ const llms=providers.map(p=>availableLLMs(p).length?`<optgroup label="${e(p.name)}">${availableLLMs(p).map(n=>`<option value="${n}" ${mode===1&&n===index?'selected':''}>${e(modelInfo[n].alias)}</option>`).join('')}</optgroup>`:'').join('')
+ const unavailable=mode===1&&!providers.some(p=>availableLLMs(p).includes(index))?'<option value="" selected disabled>当前模型不可用，请重新选择</option>':''
+ return field('语言模型（LLM）',`<select name="model" required>${unavailable}<option value="local" ${mode===0?'selected':''}>本地 LLM · 服务端配置</option>${llms}</select>`,'选择远程 LLM 会将文本及相关工具上下文发送至供应商。')+
+ field('语音识别（ASR）',`<select name="asr"><option value="">本地 ASR · 服务端配置</option><option value="asr-demo" ${asr?'selected':''}>供应商 / ASR（示例）</option></select>`,'选择远程 ASR 会将提交的语音发送至供应商。')
 }
 function createApp(){
 return title('创建应用',go('apps','返回列表','ArrowLeft','small'))+`<div class="split">${section('基本信息',form('create',input('name','应用名称','','例如，智能客服','required maxlength="24"')+input('desc','用途说明','','选填','maxlength="80"')+modelForm({mode:0,model:0}),'创建应用'))}${section('接入步骤',`<div>${line('01　绑定一种推理模式')}${line('02　配置会话和工具')}${line('03　在应用内创建密钥')}${line('04　通过 WebSocket 接入')}</div>`+info('创建应用不会启动新的推理实例。浏览器在线调试无需创建长期密钥。'))}</div>`
@@ -717,7 +722,7 @@ return appShell(a)+html
 }
 
 
-const firstAudio=[324,482,296]
+const firstAudio=[324,482,296,311]
 const foreign=[{name:'个人助理',owner:'韩宁',id:'app_7a2813',enabled:true,mode:0,keys:[key('办公终端','od_sk_f273')],tools:[]},{name:'项目日历',owner:'夏川',id:'app_9b4261',enabled:true,mode:1,model:0,keys:[key('测试','od_sk_2c41')],tools:[]}]
 
 const extraSessions=foreign.map((a,i)=>({a,id:'rt_73'+(2086-i*71),when:i?'14:19:52':'14:27:35',mode:a.mode,model:a.model,duration:i?'06:11':'00:47',status:'进行中',lat:firstAudio[a.mode],k:a.keys[0]}))
@@ -851,15 +856,15 @@ function usage(){
  const trends=!hourlyUsage.length?'':`<div class="grid two hourly">${hourlyPanel('sessions','每小时会话数','次')}${hourlyPanel('turns','每小时轮次数','轮')}</div>`
 
  let cumulative=0
- const mix=modes.map((m,i)=>{
+ const mix=publicModes.map(i=>{
  const before=Math.round(cumulative)
- cumulative+=100*rows.filter(s=>s.mode===i).length/(rows.length||1)
+ cumulative+=100*rows.filter(s=>byMode(s,i)).length/(rows.length||1)
  const percent=Math.round(cumulative)-before
- return [m,percent,percent+'%']
+ return [modes[i],percent,percent+'%']
  })
  const charts=rows.length||total('turns')?trends+`<div class="grid two">${section('用量分布',meters(mix)+'<p>按推理模式统计会话占比。</p>')}${section('Token 明细',`<div class="tokens">${meters(distribution)}</div><p>输入与输出合计 ${formatted(tokens)} Token。</p>`)}</div>`:blank('所选应用和时间范围内暂无会话')
- const records=rows.filter(s=>matches([s.id,s.a.name,demoUserLabel(s.a.owner||'林舟'),s.a.owner||'林舟',s.a.owner?'':s.k?.name,llm(s),s.when,s.date].join(' '),s.mode))
- return title('仪表盘',`<div class="row dashActions">${go('create','创建应用','Plus','')}${act('testApp','在线调试','Mic','primary')}</div>`)+`<div class="between dashFilter"><h2>会话与用量</h2>${usageControls(visible)}</div>`+cards+charts+section('会话记录',search('会话 ID、应用、模型或时间',['全部模式',...modes])+sessionTable(records,true))
+ const records=rows.filter(s=>matches([s.id,s.a.name,demoUserLabel(s.a.owner||'林舟'),s.a.owner||'林舟',s.a.owner?'':s.k?.name,llm(s),s.when,s.date].join(' '),s.mode,true))
+ return title('仪表盘',`<div class="row dashActions">${go('create','创建应用','Plus','')}${act('testApp','在线调试','Mic','primary')}</div>`)+`<div class="between dashFilter"><h2>会话与用量</h2>${usageControls(visible)}</div>`+cards+charts+section('会话记录',search('会话 ID、应用、模型或时间',['全部模式',...publicModes.map(i=>modes[i])])+sessionTable(records,true))
 }
 
 const refs=s=>apps.filter(a=>a.tools.some(n=>n.startsWith(s.id+'__')))
@@ -870,24 +875,24 @@ return title('MCP',isAdmin?act('addServer','注册 MCP 服务','Plus','primary')
 (list.length?`<div class="grid tiles">${list.map(s=>{const i=servers.indexOf(s)
 return `<div class="card"><div class="between">${ident(s.icon,e(s.name),e(s.id),colors[i%5])}${s.enabled?dot('已启用'):dot('已停用','off')}</div><small>${e(s.host)}</small><div class="row">${s.allowed.map(n=>tag(n)).join('')||'未开放工具'}</div><div class="between rule"><small>${s.allowed.length} 个工具 · ${refs(s).length} 个应用</small>${act('server:'+i,'管理服务','ChevronRight','text')}</div></div>`}).join('')}</div>`:blank())+info('服务凭证仅在服务端使用。客户端 Function 由客户端按会话注册，无需在这里创建。')
 }
-const stageRows=i=>i===2?[['端到端','MiniCPM-o 4.5',279,'GPU 2']]:[['ASR','Qwen3-ASR-1.7B',54,'GPU '+i],['Judge','Qwen3.5-4B',27,'GPU '+i],['LLM',i?'llm-api':'Qwen3.5-9B',i?261:129,i?'CPU':'GPU 0'],['Talker','Qwen3-TTS',66,'GPU '+i],['Code2Wav','音频解码',24,'GPU '+i]]
-const servicePicker=()=>choose('svc',serviceModes,svc,'推理服务')
+const stageRows=i=>i===3?[['AURA Head','AURA 2',311,'GPU 3']]:i===2?[['端到端','MiniCPM-o 4.5',279,'GPU 2']]:[['ASR','Qwen3-ASR-1.7B',54,'GPU '+i],['Judge','Qwen3.5-4B',27,'GPU '+i],['LLM','应用绑定（本地或供应商）',129,'随来源'],['Talker','Qwen3-TTS',66,'GPU '+i],['Code2Wav','音频解码',24,'GPU '+i]]
+const servicePicker=()=>`<select name="svc" aria-label="推理服务">${serviceModes.map(i=>`<option value="${i}" ${i===svc?'selected':''}>${modes[i]}</option>`).join('')}</select>`
 
-const byService=i=>allConnections().filter(s=>s.mode===i).length
+const byService=i=>allConnections().filter(s=>byMode(s,i)).length
 function servicePage(){
- const cards=serviceModes.map((m,i)=>`<section class="stack">
- <div class="between">${ident(['Cpu','Cloud','AudioLines'][i],m,ids[i])}${dot('在线')}</div>
+ const cards=serviceModes.map(i=>`<section class="stack">
+ <div class="between">${ident(['Cpu','Cloud','AudioLines','Mic'][i],modes[i],ids[i])}${dot('在线')}</div>
  <div class="tileFacts">${pair('活动会话',byService(i)+' 路')}${pair('平均首音',firstAudio[i]+' ms')}${pair('Stage',stageRows(i).length)}</div>
- <div class="between rule"><small>${everyone().filter(a=>a.mode===i).length} 个应用绑定</small>${go('instance/'+i,'服务详情','ChevronRight')}</div></section>`).join('')
+ <div class="between rule"><small>${everyone().filter(a=>byMode(a,i)).length} 个应用绑定</small>${go('instance/'+i,'服务详情','ChevronRight')}</div></section>`).join('')
  return title('推理服务',act('models','查看 /v1/models','CodeXml','small'),'每种模式部署一个实例。打开服务详情查看加载模型、阶段性能和日志。')+
  `<div class="grid">${cards}</div>`+section('统一接入地址',codeBlock(pathName)+info('应用密钥或短期票据决定推理服务。显式传入 model 时，须与应用绑定一致。'),tag('WSS / 443'))+
- section('运行性能',table(['推理服务','平均首音','首音 P95','请求错误率','运行阶段',''],serviceModes.map((m,i)=>[m,firstAudio[i]+' ms',[542,675,489][i]+' ms',[0.6,1.2,0.5][i]+'%',dot(stageRows(i).length+' / '+stageRows(i).length+' 正常'),go('instance/'+i,'模型与 Stage','Cpu')])),tag('今天'))
+ section('运行性能',table(['推理服务','平均首音','首音 P95','请求错误率','运行阶段',''],serviceModes.map(i=>[modes[i],firstAudio[i]+' ms',[542,675,489,507][i]+' ms',[0.6,1.2,0.5,0.5][i]+'%',dot(stageRows(i).length+' / '+stageRows(i).length+' 正常'),go('instance/'+i,'模型与 Stage','Cpu')])),tag('今天'))
 }
 function instancePage(){
  const list=stageRows(svc)
  const stages=table(['阶段','模型 / 进程','资源','平均耗时','P95','健康','操作'],list.map(([n,m,t,g],i)=>[n,m,g,t+' ms',Math.round(t*1.65)+' ms',dot('正常'),`<div class="row">${act('stage:'+i,'详情','','text')}${act('xlogs:'+i,'日志','','text')}</div>`]))
  const chain=list.map(([n])=>`<b>${n}</b>`).join(I('ArrowRight',15))
- const modelNote=svc===1?info('LLM 由应用绑定的供应商和模型决定。其余阶段随服务部署。')+kv([['已引用供应商',providers.filter(p=>everyone().some(a=>a.mode===1&&p.models.includes(a.model))).map(p=>e(p.name)).join('、')||'暂无']])+go('providers','模型供应商','Cloud'):info('模型与资源随部署固定。这里展示当前实例实际加载的配置。')
+ const modelNote=svc===0?info('同一全级联入口按应用绑定选择本地或供应商 LLM、ASR。')+kv([['已引用供应商',providers.filter(p=>everyone().some(a=>a.mode===1&&p.models.includes(a.model))).map(p=>e(p.name)).join('、')||'暂无']])+go('providers','模型供应商','Cloud'):info('模型与资源随部署固定。这里展示当前实例实际加载的配置。')
  return title(modes[svc],servicePicker(),ids[svc]+'　·　单实例部署')+
  `<div class="split">${chart('服务端延迟趋势 · ms',2)}${section('实例状态',kv([['运行状态',dot('在线')],['活动会话',byService(svc)+' 路'],['平均首音',firstAudio[svc]+' ms'],['运行阶段',list.length+' / '+list.length],['采样时间','14:28:22']]),go('services','全部服务','ArrowLeft'))}</div>`+
  section('模型与 Stage',`<div class="bar">${chain}</div>`+stages+modelNote,tag('只读',true))+
@@ -1008,10 +1013,10 @@ page=Object.hasOwn(pages,id)?id:id?'missing':'sessions'
 if(!isAdmin&&((page==='trace'&&sessionData[session]?.a.owner)||[...admin,...inference].includes(parents[page]||page)))page='forbidden'
 if(page==='logs'&&num!==undefined){
  const [service,stage]=num.split('-').map(Number)
- if(serviceModes[service]&&stageRows(service)[stage]){svc=service;stageIndex=stage}
+ if(serviceModes.includes(publicMode(service))&&stageRows(publicMode(service))[stage]){svc=publicMode(service);stageIndex=stage}
  else page='missing'
 }else if(page==='instance'&&num!==undefined){
- if(serviceModes[+num])svc=+num
+ if(serviceModes.includes(publicMode(+num)))svc=publicMode(+num)
  else page='missing'
 }else if(num!==undefined&&apps[Number(num)])active=Number(num)
 else if(num!==undefined&&(appTabs.includes(page)||page==='debug'))page='missing'
@@ -1155,7 +1160,7 @@ case 'addServer':case 'editServer':return editServer(i)
 case 'probeMcp':return modal('模拟测试成功',kv([['服务',e(s.name)],['传输方式','Streamable HTTP'],['发现工具',s.tools.length+' 项'],['示例耗时','86 ms']])+act('server:'+i,'返回服务详情','ArrowLeft'))
 case 'stopServer':return confirmAction(s.enabled?'停用服务':'启用服务','影响 '+refs(s).length+' 个应用。停用后立即阻止新调用。',()=>{s.enabled=!s.enabled;commit(s.enabled?'启用服务':'停用服务',s.name)})
 case 'deleteServer':return refs(s).length?modal('仍有应用引用',info('请先移除应用中的工具授权。')):confirmAction('删除服务',e(s.name),()=>{servers.splice(i,1);commit('删除服务',s.name)})
-case 'models':return modal('GET /v1/models',info('管理员预览。应用密钥只返回该应用绑定的服务。')+codeBlock(JSON.stringify({object:'list',data:ids.map(id=>({id,object:'model'}))},null,2)))
+case 'models':return modal('GET /v1/models',info('管理员预览。应用密钥只返回该应用绑定的服务。')+codeBlock(JSON.stringify({object:'list',data:publicModes.map(i=>ids[i]).map(id=>({id,object:'model'}))},null,2)))
 case 'stage':{const [n,m,t,g]=stageRows(svc)[i];return drawer(n+' · 阶段详情',kv([['模型或进程',m],['推理服务',modes[svc]],['资源',g],['服务状态',dot('健康')],['平均耗时',t+' ms']])+chart('耗时趋势 · ms',2)+act('xlogs:'+i,'实时日志','Terminal'))}
 case 'approve':case 'userState':return userState(i)
 case 'user':return userPanel(i)
@@ -1171,11 +1176,11 @@ if(id==='pvBatch')return saveCatalog(v)
 if(id.startsWith('x'))return extraSubmit(id,v,fd)
 if(id==='dialog')return dialogAction?.(v,fd)
 if(id==='create'){
-apps.push({name:v.name,desc:v.desc,ic:'Blocks',id:'app_demo'+ ++seq,model:+v.model||0,mode:+v.mode,count:0,keys:[],tools:[],enabled:true,override:true,prompt:'',temp:'',max:'',voice:1})
+apps.push({name:v.name,desc:v.desc,ic:'Blocks',id:'app_demo'+ ++seq,model:+v.model||0,mode:+v.mode===0&&v.model!=='local'?1:+v.mode,asr:v.asr||'',count:0,keys:[],tools:[],enabled:true,override:true,prompt:'',temp:'',max:'',voice:1})
 active=apps.length-1;commit('创建应用',v.name);nav('overview')
 }
 if(id==='model'){
-const save=()=>{a.mode=+v.mode;a.model=+v.model||0;if(a.mode===2)a.tools=[];commit('保存模型配置',a.name)}
+const save=()=>{a.mode=+v.mode===0&&v.model!=='local'?1:+v.mode;a.model=+v.model||0;a.asr=v.asr||'';if(a.mode===2)a.tools=[];commit('保存模型配置',a.name)}
 if(+v.mode===2&&a.tools.length)confirmAction('切换模式','端到端模式会移除 '+a.tools.length+' 项云端工具授权，确认继续？',save)
 else save()
 }
@@ -1196,7 +1201,7 @@ if(ev.target.closest('a[href^="#"]')){dialog.close();if(innerWidth<=1000)documen
 })
 document.addEventListener('change',ev=>{
 const {name,value}=ev.target
-if(name==='mode'){$('#binding').innerHTML=bindContent(+value,app()?.model||0);return}
+if(name==='mode'){$('#binding').innerHTML=bindContent(+value===0&&page==='model'&&app()?.mode===1?1:+value,app()?.model||0,page==='model'?app()?.asr:'');return}
 if(name==='active'){active=+value;if(page==='debug'||location.hash.includes('/'))history.replaceState(null,'','#'+page+'/'+active);resetExtra();mic=false;clearInterval(timer);filter='';modeFilter=offset=0}
 else if(name==='usageApp'){usageFilter.appId=value;offset=0}
 else if(name==='period'){
