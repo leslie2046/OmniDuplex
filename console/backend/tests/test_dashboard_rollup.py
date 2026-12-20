@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -8,6 +8,56 @@ from app.access import now
 from app.main import create_app
 from app.models import Application, ProviderAsrSample, RealtimeMcpCall, RealtimeResponse, RealtimeSession, User
 from tests.test_access import change, profile, setup, signin
+
+
+def test_hourly_dashboard_uses_active_leases_and_deduplicated_input_hours(setup, monkeypatch):
+    admin = signin(setup, "owner")
+    uid = profile(admin)["id"]
+    app = admin.post("/api/me/apps", json={"name": "Dashboard", "model": "cascade"}).json()
+    day = datetime(2026, 12, 20, tzinfo=timezone.utc)
+    stamp = day + timedelta(hours=12)
+    monkeypatch.setattr("app.dashboard.now", lambda: stamp)
+    engine = create_engine(setup.database_url.get_secret_value())
+    try:
+        with Session(engine) as db, db.begin():
+            db.add_all([
+                RealtimeSession(id=sid, user_id=uid, app_id=app["id"], app_version=1,
+                                source="browser", started_at=day + timedelta(hours=hour),
+                                ended_at=ended_at, end_reason=end_reason, lease_until=lease_until)
+                for sid, hour, ended_at, end_reason, lease_until in (
+                    ("active", 1, None, None, stamp + timedelta(seconds=30)),
+                    ("finished", 2, day + timedelta(hours=5), "client_closed", None),
+                    ("orphan", 2, None, None, stamp - timedelta(seconds=1)),
+                    ("failed", 2, day + timedelta(hours=2, minutes=1), "upstream_error", None),
+                    ("yesterday", -2, day + timedelta(hours=5), "client_closed", None),
+                )
+            ])
+            db.flush()
+            for i, (sid, ref, offset, timing) in enumerate((
+                ("active", "a", timedelta(hours=2, seconds=1), {"input_ms": 0, "response_created_ms": 2000}),
+                ("active", "a", timedelta(hours=3), None),
+                ("finished", None, timedelta(hours=2), None),
+                ("yesterday", "b", timedelta(seconds=-1), None),
+                ("yesterday", "b", timedelta(minutes=3), None),
+                ("yesterday", "c", timedelta(hours=2, minutes=20), {"input_ms": "invalid", "response_created_ms": 20}),
+            )):
+                started = day + offset
+                db.add(RealtimeResponse(id=f"{i:064x}", session_id=sid, input_ref=ref, started_at=started,
+                                        ended_at=started + timedelta(seconds=1), status="completed",
+                                        trace_detail={"gateway": timing} if timing is not None else None))
+    finally:
+        engine.dispose()
+
+    response = admin.get("/api/me/dashboard", params={"app_id": app["id"]})
+    assert response.is_success, response.text
+    data = response.json()
+    assert (data["sessions"], data["active_sessions"], data["completed_sessions"], data["turns"]) == (4, 1, 2, 2)
+    assert (data["hours"][1]["completed_sessions"], data["hours"][2]["completed_sessions"]) == (0, 2)
+    assert [(h["hour"][11:13], h["turns"]) for h in data["hours"] if h["turns"]] == [("01", 1), ("02", 1)]
+    rows = {row["id"]: row for row in data["rows"]}
+    assert rows["active"]["active"] and rows["active"]["user_id"] == uid
+    assert not rows["orphan"]["active"] and rows["orphan"]["ended_at"] is None
+    assert rows["finished"]["ended_at"].startswith("2026-12-20T05:00:00")
 
 
 def test_platform_rollup_and_read_only_trace_are_filterable_within_issuer(setup):
@@ -81,6 +131,13 @@ def test_platform_rollup_and_read_only_trace_are_filterable_within_issuer(setup)
     assert [a0["id"] for a0 in views["first"]["apps"]] == [a["id"]]
     assert views["empty"]["apps"] == []
     assert all(not row["owner"] for row in views["empty"]["rows"])
+    assert {row["id"]: row["user_id"] for row in views["admin"]["rows"]} == {
+        "own-browser-sess": uid_a, "other-sdk-private-sess": uid_b,
+    }
+    assert {row["id"]: row["user_id"] for row in views["first"]["rows"]} == {
+        "own-browser-sess": uid_a, "other-sdk-private-sess": None,
+    }
+    assert all(row["user_id"] is None for row in views["empty"]["rows"])
     assert first.get(endpoint, params={"q": "other-owner-private"}).json()["total"] == 0
     for client in (admin, first, second, empty):
         filtered = client.get(endpoint, params={"app_id": b["id"]}).json()

@@ -1856,6 +1856,8 @@ export interface components {
         };
         /** DashboardRow */
         DashboardRow: {
+            /** Active */
+            active: boolean;
             /** App Id */
             app_id: string;
             /** App Name */
@@ -1887,9 +1889,13 @@ export interface components {
              * @enum {string}
              */
             status: "open" | "ended" | "failed";
+            /** User Id */
+            user_id: number | null;
         };
         /** DashboardView */
         DashboardView: {
+            /** Active Sessions */
+            active_sessions: number;
             /** Apps */
             apps: components["schemas"]["DashboardApp"][];
             /** Avg Ttfa Ms */
@@ -1898,6 +1904,8 @@ export interface components {
             browser_sessions: number;
             /** Closed Duration Seconds */
             closed_duration_seconds: number;
+            /** Completed Sessions */
+            completed_sessions: number;
             /**
              * End
              * Format: date
@@ -1959,6 +1967,8 @@ export interface components {
              * @default 0
              */
             ttfa_samples: number;
+            /** Turns */
+            turns: number;
         };
         /** DefaultsEdit */
         DefaultsEdit: {
@@ -2142,6 +2152,8 @@ export interface components {
         };
         /** HourBucket */
         HourBucket: {
+            /** Completed Sessions */
+            completed_sessions: number;
             /**
              * Hour
              * Format: date-time
@@ -2154,6 +2166,8 @@ export interface components {
             responses: number;
             /** Sessions */
             sessions: number;
+            /** Turns */
+            turns: number;
         };
         /** HTTPValidationError */
         HTTPValidationError: {

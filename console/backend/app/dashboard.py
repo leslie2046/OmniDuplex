@@ -3,7 +3,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import case, false, func, or_, select, distinct, tuple_
+from sqlalchemy import case, false, func, literal_column, or_, select, distinct, tuple_
 from sqlalchemy.orm import Session
 
 from .access import account_label, now
@@ -25,6 +25,8 @@ class DashboardRollupApp(BaseModel):
 class HourBucket(BaseModel):
     hour: datetime
     sessions: int
+    completed_sessions: int
+    turns: int
     responses: int = 0
 
 
@@ -34,8 +36,10 @@ class DashboardRow(BaseModel):
     app_name: str | None
     owner: str
     owned: bool
+    user_id: int | None
     source: Literal["browser", "sdk"]
     status: Literal["open", "ended", "failed"]
+    active: bool
     started_at: datetime
     ended_at: datetime | None
     duration_seconds: int | None
@@ -49,6 +53,9 @@ class DashboardView(BaseModel):
     start: date
     end: date
     sessions: int
+    active_sessions: int
+    completed_sessions: int
+    turns: int
     closed_duration_seconds: int
     browser_sessions: int
     sdk_sessions: int
@@ -78,7 +85,8 @@ def dashboard_router(database, current):
                   page: int = Query(1, ge=1, le=1000000)) -> DashboardView:
         if actor.status != "active":
             raise HTTPException(403, "active_required")
-        today = now().date()
+        stamp = now()
+        today = stamp.date()
         start, end = start or today, end or today
         if start > end or end > today or (end - start).days > 30:
             raise HTTPException(422, "invalid_date_range")
@@ -97,13 +105,14 @@ def dashboard_router(database, current):
                 for aid, name, owner, uid in app_rows if actor.role == "admin" or uid == actor.id]
 
         log = RealtimeSession
-        date_scope = [log.started_at >= lower, log.started_at < upper]
-        base = [issuer_scope, *date_scope]
+        date_scope = [log.started_at >= lower, log.started_at < upper, log.started_at <= stamp]
+        platform_scope = [issuer_scope]
         if app_id:
             # A guessed foreign, deleted or nonexistent ID gets the same zero rollup.
             owner_id = next((uid for aid, _, _, uid in app_rows if aid == app_id), None)
-            base.append((log.app_id == app_id) & (log.user_id == owner_id)
-                        if owner_id is not None else false())
+            platform_scope.append((log.app_id == app_id) & (log.user_id == owner_id)
+                                  if owner_id is not None else false())
+        base = [*platform_scope, *date_scope]
         detail = [issuer_scope, *date_scope]
         if detail_app_id:
             detail_owner = next((uid for aid, _, _, uid in app_rows if aid == detail_app_id), None)
@@ -112,14 +121,19 @@ def dashboard_router(database, current):
         state = case((log.ended_at.is_(None), "open"),
                      (log.end_reason.in_(("client_closed", "upstream_closed", "revoked")), "ended"),
                      else_="failed")
-        # Count authorized connection attempts; absent end records are not proof of live calls.
+        ended = log.ended_at.is_not(None)
+        active = log.ended_at.is_(None) & (log.lease_until > stamp)
+        hour = func.date_trunc("hour", func.timezone("UTC", log.started_at))
         seconds = func.greatest(0, func.extract("epoch", log.ended_at - log.started_at))
-        metrics = db.execute(select(
-            func.count(log.id),
-            func.coalesce(func.sum(case((log.ended_at.is_not(None), seconds), else_=0)), 0),
-            func.count(log.id).filter(log.source == "browser"),
-            func.count(log.id).filter(log.source == "sdk")
-        ).join(User, User.id == log.user_id).where(*base)).one()
+        session_hours = db.execute(select(
+            hour.label("hour"), func.count(log.id).label("sessions"),
+            func.count(log.id).filter(active).label("active"),
+            func.count(log.id).filter(ended).label("completed"),
+            func.coalesce(func.sum(seconds).filter(ended), 0).label("duration"),
+            func.count(log.id).filter(log.source == "browser").label("browser"),
+            func.count(log.id).filter(log.source == "sdk").label("sdk"),
+        ).join(User, User.id == log.user_id).where(*base).group_by(hour)).all()
+        session_counts = {row.hour: row for row in session_hours}
 
         trace = RealtimeResponse
         scoped = select(log.id).join(User, User.id == log.user_id).where(*base).subquery()
@@ -136,29 +150,44 @@ def dashboard_router(database, current):
             func.count(log.id).filter(log.ready_at.is_not(None)),
             func.count(log.id).filter(or_(log.ready_at.is_not(None), log.ended_at.is_not(None)))
         ).join(User, User.id == log.user_id).where(*base, log.trace_enabled)).one()
-        response_hour = func.date_trunc("hour", func.timezone("UTC", log.started_at))
-        response_counts = dict(db.execute(select(response_hour, func.count(trace.id))
+        response_counts = dict(db.execute(select(hour, func.count(trace.id))
             .join(log, log.id == trace.session_id).join(User, User.id == log.user_id)
-            .where(*base).group_by(response_hour)).all())
+            .where(*base).group_by(hour)).all())
+
+        # Gateway timings share a monotonic origin with the response-created timestamp.
+        # Prefer an observed input time across continuations, falling back to the first response.
+        gateway = trace.trace_detail["gateway"]
+        input_time, response_time = gateway["input_ms"], gateway["response_created_ms"]
+        recorded_input = case((
+            (func.jsonb_typeof(input_time) == "number") & (func.jsonb_typeof(response_time) == "number"),
+            trace.started_at + (input_time.as_float() - response_time.as_float()) * literal_column("INTERVAL '1 millisecond'"),
+        ))
+        turns = (select(func.coalesce(func.min(recorded_input), func.min(trace.started_at)).label("started_at"))
+                 .join(log, log.id == trace.session_id).join(User, User.id == log.user_id)
+                 .where(*platform_scope, trace.input_ref.is_not(None), log.started_at < upper,
+                        or_(log.ended_at.is_(None), log.ended_at >= lower))
+                 .group_by(trace.session_id, trace.input_ref).subquery())
+        turn_hour = func.date_trunc("hour", func.timezone("UTC", turns.c.started_at))
+        turn_counts = dict(db.execute(select(turn_hour, func.count()).where(
+            turns.c.started_at >= lower, turns.c.started_at < upper, turns.c.started_at <= stamp,
+        ).group_by(turn_hour)).all())
         detail_sessions = select(log.id).join(User, User.id == log.user_id).where(*detail).subquery()
         per_session = (select(trace.session_id, func.avg(trace.ttfa_ms).label("avg_ttfa"))
                        .join(detail_sessions, detail_sessions.c.id == trace.session_id)
                        .where(complete).group_by(trace.session_id).subquery())
 
-        hour = func.date_trunc("hour", func.timezone("UTC", log.started_at))
-        counts = dict(db.execute(select(hour, func.count(log.id))
-                                 .join(User, User.id == log.user_id)
-                                 .where(*base).group_by(hour)).all())
         hours = []
         point = lower
         # Include empty hours, but no future hours.
-        limit = min(upper, now())
-        while point < limit:
-            hours.append(HourBucket(hour=point, sessions=counts.get(point.replace(tzinfo=None), 0),
-                                    responses=response_counts.get(point.replace(tzinfo=None), 0)))
+        while point < upper and point <= stamp:
+            key = point.replace(tzinfo=None)
+            sessions = session_counts.get(key)
+            hours.append(HourBucket(hour=point, sessions=sessions.sessions if sessions else 0,
+                                    completed_sessions=sessions.completed if sessions else 0,
+                                    turns=turn_counts.get(key, 0), responses=response_counts.get(key, 0)))
             point += timedelta(hours=1)
 
-        query = (select(log, Application.name, User.username, state, per_session.c.avg_ttfa)
+        query = (select(log, Application.name, User.username, state, active, per_session.c.avg_ttfa)
                  .join(User, User.id == log.user_id)
                  .outerjoin(Application, (Application.id == log.app_id) &
                             (Application.owner_id == log.user_id)).outerjoin(per_session, per_session.c.session_id == log.id).where(*detail))
@@ -173,9 +202,12 @@ def dashboard_router(database, current):
         rows = db.execute(query.order_by(log.started_at.desc(), log.id.desc())
                           .offset((page - 1) * 10).limit(10))
         return DashboardView(apps=apps, platform_apps=platform_apps, session_history_scope="issuer",
-                             start=start, end=end, sessions=metrics[0],
-                             closed_duration_seconds=int(metrics[1]), browser_sessions=metrics[2],
-                             sdk_sessions=metrics[3], hours=hours, total=total,
+                             start=start, end=end, sessions=sum(h.sessions for h in hours),
+                             active_sessions=sum(row.active for row in session_hours),
+                             completed_sessions=sum(h.completed_sessions for h in hours), turns=sum(turn_counts.values()),
+                             closed_duration_seconds=int(sum(row.duration for row in session_hours)),
+                             browser_sessions=sum(row.browser for row in session_hours),
+                             sdk_sessions=sum(row.sdk for row in session_hours), hours=hours, total=total,
                              responses=samples[0], linked_inputs=samples[1],
                              input_tokens=int(samples[2]) if samples[2] is not None else None,
                              output_tokens=int(samples[3]) if samples[3] is not None else None,
@@ -184,11 +216,13 @@ def dashboard_router(database, current):
             DashboardRow(id=row.id, app_id=row.app_id, app_name=name, owner=(account_label(owner, row.user_id)
                                 if actor.role == "admin" or row.user_id == actor.id else ""),
                          owned=row.user_id == actor.id, source=row.source, status=label,
+                         user_id=row.user_id if actor.role == "admin" or row.user_id == actor.id else None,
+                         active=bool(is_active),
                          started_at=row.started_at, ended_at=row.ended_at,
                          duration_seconds=max(0, int((row.ended_at - row.started_at).total_seconds()))
                          if row.ended_at is not None else None,
                          avg_ttfa_ms=round(avg_ttfa) if avg_ttfa is not None else None)
-            for row, name, owner, label, avg_ttfa in rows
+            for row, name, owner, label, is_active, avg_ttfa in rows
         ])
 
     return api
