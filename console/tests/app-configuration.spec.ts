@@ -10,7 +10,8 @@ for(const width of [1440,390])test('应用详情草稿与密钥删除 · '+width
   await page.route('**/api/me',r=>r.fulfill({json:{csrf:'test',user:{id:1,name:'成员',role:'user',status:'active'}}}))
   await page.route('**/api/me/apps',r=>r.fulfill({json:[app]}))
   await page.route('**/api/me/apps/demo/defaults',r=>r.fulfill({json:{version:1,model:app.model,defaults:{allow_override:true,history_turns:7},inherits_override:true,
-    service_defaults:{allow_override:true,history_turns:18,temperature:0,max_tool_rounds:2,tts_speaker:'Ryan'},
+    service_defaults:{allow_override:true,history_turns:18,temperature:0,instructions:'服务默认提示词',max_tool_rounds:2,
+      tool_result_timeout_s:30,tts_speaker:'Ryan',tts_instruct:'清楚自然'},
     stage_defaults:{judge:{temperature:0,max_tokens:1}}}}))
   await page.route('**/api/me/apps/demo/mcp',r=>r.fulfill({json:{version:1,executor_enabled:true,tools:[{id:'time',server:'Time',name:'当前时间',available:true,selected:false}]}}))
   await page.route('**/api/me/apps/demo/keys',r=>r.fulfill({json:deleted?[]:[key]}))
@@ -20,14 +21,16 @@ for(const width of [1440,390])test('应用详情草稿与密钥删除 · '+width
     return r.fulfill({status:204})
   })
   await page.goto('/apps/demo/defaults')
-  await expect(page.getByLabel('系统提示词')).toBeVisible()
-  await expect(page.getByPlaceholder('18',{exact:true})).toHaveValue('7')
+  await expect(page.getByLabel('系统提示词')).toHaveValue('服务默认提示词')
+  await expect(page.getByLabel('指定最大历史轮数')).toHaveValue('7')
   await page.getByRole('button',{name:'恢复默认值'}).click()
-  await expect(page.getByLabel('最大历史轮数')).toHaveValue('')
+  await expect(page.getByText('服务默认 · 18',{exact:true})).toBeVisible()
   await page.getByLabel('系统提示词').fill('跨页草稿')
   for(const tab of ['工具','模型配置','会话配置','API 密钥']){
     await page.getByRole('link',{name:tab,exact:true}).click()
     if(tab==='工具'){
+      await expect(page.getByRole('spinbutton',{name:'最大调用轮数'})).toHaveValue('2')
+      await expect(page.getByRole('spinbutton',{name:'结果等待（秒）'})).toHaveValue('30')
       await page.getByRole('switch',{name:'当前时间'}).click()
       await page.getByRole('button',{name:'恢复默认值'}).click()
       await expect(page.getByRole('switch',{name:'当前时间'})).toBeChecked()
@@ -41,11 +44,14 @@ for(const width of [1440,390])test('应用详情草稿与密钥删除 · '+width
       await expect(page.getByText('语言模型参数',{exact:true})).toBeInViewport()
       await expect(page.locator('.cfgParams .appFormActions button')).toBeInViewport({ratio:1})
       await page.keyboard.press('Escape')
-      await page.getByRole('button',{name:'设置语音合成参数'}).click()
-      await expect(page.getByRole('textbox',{name:'音色',exact:true})).toHaveValue('Ryan')
-      await page.getByRole('switch',{name:'自定义音色'}).click()
-      await page.getByRole('textbox',{name:'音色',exact:true}).fill('Vivian')
-      await page.locator('.cfgParams .appFormActions button').click()
+      await page.getByRole('button',{name:'配置语音合成'}).click()
+      await expect(page.getByText('本地 TTS',{exact:true}).last()).toBeVisible()
+      await expect(page.getByLabel('合成提示词')).toHaveValue('清楚自然')
+      await expect(page.getByText('Ryan',{exact:true})).toBeVisible()
+      await page.getByText('Ryan',{exact:true}).click()
+      await page.getByRole('option',{name:'Vivian',exact:true}).click()
+      await page.getByLabel('合成提示词').fill('自然朗读')
+      await page.getByRole('button',{name:/^确\s*定$/}).click()
     }
     if(tab==='会话配置')await expect(page.getByLabel('系统提示词')).toHaveValue('跨页草稿')
     await page.getByLabel('切换主题').click()

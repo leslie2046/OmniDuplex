@@ -8,7 +8,7 @@ import SessionLogs from './session-logs'
 import ConfigurationPanel from './session-defaults'
 import { appModes, canConnectApp } from './app-modes'
 import { findLlmChoice, llmPlaceholder, selectableLlmChoices, useLlmCatalog } from './llm-catalog'
-import quickstart from './quickstart.py?raw'
+import { useTtsCatalog } from './tts-settings'
 import './apps.css'
 
 type App = Schema['AppView']
@@ -158,6 +158,7 @@ export default function Apps({session,route}:{session:Session;route:string}){
   const tab=route.split('/')[3]||''
   const list=useQuery({queryKey:['apps',session.user.id],queryFn:()=>request<App[]>(root)})
   const current=list.data?.find(a=>a.id===id)
+  const ttsCatalog=useTtsCatalog(session.user.id,tab===''&&Boolean(current?.tts_model_id))
   const owns=(app:App)=>app.owner_id==null||app.owner_id===session.user.id
   const own=!!current&&owns(current)
   const showKeys=own&&tab==='keys'
@@ -233,23 +234,11 @@ export default function Apps({session,route}:{session:Session;route:string}){
   const endpoint=new URL(location.origin)
   endpoint.protocol=location.protocol==='https:'?'wss:':'ws:'
   const canConnect=current!==undefined&&canConnectApp(current)
-  const [nodeExample,setNodeExample]=useState(false)
+  const ttsModel=ttsCatalog.data?.find(item=>item.id===current?.tts_model_id)
+  const ttsBinding=ttsModel?ttsModel.provider_name+' / '+ttsModel.model_id:
+    !current?.tts_model_id?'本地 TTS':ttsCatalog.isPending?'读取中…':ttsCatalog.isError?'无法读取绑定':'当前绑定不可用'
   const [checked,setChecked]=useState('')
   const wsUrl=endpoint.origin+'/v1/realtime?model='+current?.model
-  const example=nodeExample?`import WebSocket from 'ws'
-const ws = new WebSocket('${wsUrl}', {
-  headers: {Authorization: 'Bearer ' + process.env.OMNIDUPLEX_API_KEY}
-})
-ws.on('open', () => ws.send(JSON.stringify({
-  type: 'session.update',
-  session: {model: '${current?.model}', modalities: ['text'], turn_detection: null}
-})))
-ws.on('message', data => {
-  const event = JSON.parse(data.toString())
-  console.log(event.type)
-  if (['session.updated', 'error'].includes(event.type)) ws.close()
-})`:quickstart.replace('ws://localhost:8145',endpoint.origin)
-    .replaceAll('cascade',current?.model??'cascade')
   return <>
     {list.isPending?<Spin/>:list.error?<><h1>{id||creating?'应用':'我的应用'}</h1><section className="panel appListState" role="alert">
       <span className="appListStateIcon"><Icon name="CloudOff" size={24}/></span><h2>未能加载应用列表</h2>
@@ -275,7 +264,7 @@ ws.on('message', data => {
         <Select aria-label="推理模式筛选" value={modeFilter} onChange={setModeFilter} options={[{value:'',label:'全部模式'},...Object.entries(appModes).map(([value,label])=>({value,label}))]}/></div><small>共 {visible?.length||0} 个应用</small></div>
       {visible?.length?<div className="appGrid appTiles">{visible.map(a=>
         <article className="panel appCard" key={a.id}>
-          <div className="title"><div className="identity"><i><Icon name="Blocks" size={24}/></i><div><h2><a href={address(a.id)} onClick={followLink}>{a.name}</a></h2><small>{a.id}</small></div></div>
+          <div className="title"><div className="identity"><i><Icon name="Blocks" size={24}/></i><h2><a href={address(a.id)} onClick={followLink}>{a.name}</a></h2></div>
             <Button type="text" aria-label={'管理应用 '+a.name} icon={<Icon name="Ellipsis"/>} onClick={()=>setManagedId(a.id)}/></div>
           <div className="title"><Tag>{appModes[a.model]}</Tag><small>创建者 · {owns(a)?'我':a.creator}</small>{state(a)}</div>
           <div className="appModel"><Icon name="BrainCircuit" size={16}/>{a.model}</div>
@@ -304,18 +293,15 @@ ws.on('message', data => {
           <KeyList key={id} rows={keys.data} app={current} busy={busy} open={open} tools={mcpGrants.data?.tools.filter(t=>t.selected&&t.available).map(t=>t.name)}/>}
       </section>:tab!==''?<section className="panel"><Empty description="找不到此页面"/><Button href={address(current.id)}>返回快速接入</Button></section>:<div className="appSplit">
         <section className="panel"><h2>快速接入</h2>
-          {canConnect?<>
-            <div className="tools"><Button type={!nodeExample?'primary':'default'} onClick={()=>setNodeExample(false)}>Python</Button><Button type={nodeExample?'primary':'default'} onClick={()=>setNodeExample(true)}>Node.js</Button></div>
-            {nodeExample?<p>在服务端执行 <code>npm install ws</code>，设置环境变量 OMNIDUPLEX_API_KEY，保存为 demo.mjs 后运行 node demo.mjs 验证连接。</p>:<p>在服务端运行 <code>python -m pip install websockets==16.0</code>，将本应用的密钥存入环境变量 <code>OMNIDUPLEX_API_KEY</code>。把示例保存为 <code>demo.py</code>，运行 <code>python demo.py</code> 查看一轮文本回复。</p>}
-          </>:<p>实时网关暂未开放此推理模式。</p>}
-          {canConnect&&<pre className="snippet" tabIndex={0} aria-label={nodeExample?'Node.js 接入示例':'Python 接入示例'}>{example}</pre>}
-          <div className="tools">{canConnect&&<CopyButton value={example} label="复制示例"/>}
+          {!canConnect&&<p>实时网关暂未开放此推理模式。</p>}
+          <div className="tools">
             {own&&<Button href={address(id)+'/keys'} icon={<Icon name="KeyRound"/>}>管理密钥</Button>}
             <Button href={'/guide/'+encodeURIComponent(id)} icon={<Icon name="BookOpen"/>}>查看接入文档</Button>
           </div>
         </section>
         <section className="panel"><h2>应用信息</h2><dl><dt>App ID</dt><dd>{id}</dd>
           <dt>推理模式</dt><dd>{appModes[current.model]}</dd><dt>调用标识</dt><dd>{current.model}</dd>{current.model==='cascade'&&<><dt>LLM 绑定</dt><dd>{findLlmChoice(models.choices,current.provider_model_id??null,!!(current.asr_model_id||current.tts_model_id))?.label??llmPlaceholder(models,current.provider_model_id)}</dd><dt>ASR 绑定</dt><dd>{current.asr_model_id||'本地 ASR'}</dd></>}
+          {canConnect&&<><dt>TTS 绑定</dt><dd>{ttsBinding}</dd></>}
           <dt>云端工具</dt><dd>{current.mcp_tool_count??'—'} 个 <a href={address(current.id)+'/tools'} onClick={followLink}>管理授权</a></dd><dt>有效密钥</dt><dd>{current.active_keys} 把</dd><dt>用途</dt><dd>{current.description||'未填写'}</dd></dl>
           <h3>接入检查</h3>
           {canConnect&&<><code className="snippet">{wsUrl}</code><CopyButton value={wsUrl} label="复制地址"/></>}

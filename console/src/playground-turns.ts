@@ -6,7 +6,7 @@ import {realtimeId} from './realtime-input-reference'
 export type RealtimeResponseLink={id:string,inputId?:string,status?:string,conflict?:boolean}
 type ResponseLink={inputId?:string,status?:string,conflict?:boolean}
 export type ResponseLinks=Record<string,ResponseLink>
-export type LiveTrace=ResponseTrace & {session_id?:unknown}
+export type LiveTrace=ResponseTrace & {session_id?:unknown;responseId?:string}
 export type Turn={key:string;index:number;input:Line;messages:Line[];traces:LiveTrace[];cancelled:boolean}
 
 export function recordResponseLink(links:ResponseLinks,event:RealtimeResponseLink):ResponseLinks {

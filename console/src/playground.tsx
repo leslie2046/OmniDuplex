@@ -1,155 +1,181 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Drawer, Empty, Icon, Input, Select, Spin, Notice, Tag } from './ui'
+import Markdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Select, Spin, Notice } from './ui'
 import { request, type Session } from './client'
 import { navigate } from './router'
-import type { components } from './api'
-import { Call, type Line, type ToolRecord, type PlaygroundOverrides } from './call'
+import type { Schema } from './api-contract'
+import { Call, type InputTiming, type Line, type PacketTiming, type ToolRecord, type PlaygroundOverrides } from './call'
 import { useAppDefaults } from './session-defaults'
-import { BrowserPlaybackDetails, ms } from './performance'
-import { PlaygroundResponse, traceStatus } from './playground-performance'
-import {PlaygroundOverrideDialog,usePlaygroundToolGrants} from './playground-settings'
+import { LatencySummary, PlaygroundResponse } from './playground-performance'
+import { PlaygroundOverrideDialog, usePlaygroundToolGrants } from './playground-settings'
 import { recordResponseLink, usePlaygroundTurns, type LiveTrace, type ResponseLinks, type Turn } from './playground-turns'
-import type { BrowserPlaybackRecord } from './browser-playback'
+import { LiveBrandWave } from './playground-wave'
 import { appModes, isRealtimeModel, canConnectApp, type RealtimeModel } from './app-modes'
-import wave from '../.generated/wave.svg?raw'
 import './playground.css'
 
-type App=components['schemas']['AppView']
-type RealtimeApp=App&{model:RealtimeModel}
+type App = Schema['AppView']
+type RealtimeApp = App & { model: RealtimeModel }
+type Detail = { turn?: Turn; line: Line }
+type Phase = '未连接' | '连接中' | '通话中' | '已结束'
 
-export default function Playground({session,appId}:{session:Session,appId?:string}) {
+export default function Playground({session,appId}:{session:Session;appId?:string}) {
   const list=useQuery({queryKey:['apps',session.user.id],queryFn:()=>request<App[]>('/api/me/apps')})
   const apps=list.data?.filter((a):a is RealtimeApp=>(a.owner_id==null||a.owner_id===session.user.id)&&a.enabled&&isRealtimeModel(a.model)&&canConnectApp(a))??[]
   const current=appId?apps.find(a=>a.id===appId):apps[0]
-  return <>
-    {list.isPending?<Spin/>:list.error?<Alert type="error" message="无法读取应用"
-      action={<Button onClick={()=>list.refetch()}>重试</Button>}/>:
-      !apps.length?<><h1>Playground</h1><section className="panel appOnboarding"><div><h2>开始第一次通话</h2><p>请先创建或启用一个全级联或 AURA 2 应用。</p><Button type="primary" icon={<Icon name="Plus"/>} href="/apps">管理应用</Button></div><div className="appOnboardingWave" aria-hidden="true" dangerouslySetInnerHTML={{__html:wave}}/></section></>:
-      <Studio key={current?current.id+':'+current.model:appId} apps={apps} app={current} csrf={session.csrf} userId={session.user.id}/>}
-  </>
+  if(list.isPending)return <Spin/>
+  if(list.error)return <Alert type="error" message="无法读取应用" action={<Button onClick={()=>list.refetch()}>重试</Button>}/>
+  if(!apps.length)return <><h1>Playground</h1><section className="panel appOnboarding"><div><h2>开始第一次通话</h2><p>请先创建或启用一个全级联或 AURA 2 应用。</p><Button type="primary" icon={<Icon name="Plus"/>} href="/apps">管理应用</Button></div></section></>
+  return <Studio key={current?current.id+':'+current.model:appId} apps={apps} app={current} csrf={session.csrf} userId={session.user.id}/>
 }
 
-
-function Bubble({line,unassociated=false}:{line:Line;unassociated?:boolean}) {
+function Message({line,children}:{line:Line;children?:ReactNode}){
   const user=line.speaker==='我'
+  const [copyStatus,setCopyStatus]=useState('')
   return <div className="pgUtterance" data-speaker={user?'user':'assistant'}>
     <span className="pgAvatar"><Icon name={user?'UserRound':'AudioLines'} size={16}/></span>
-    <div className="pgMessage"><small>{line.speaker}{unassociated?' · 未关联轮次':''}</small><p>{line.text}</p></div>
+    <div className="pgMessage">
+      <small>{line.speaker}</small>
+      <div className="pgBubble">{user?line.text:<Markdown skipHtml remarkPlugins={[remarkGfm]}>{line.text}</Markdown>}</div>
+      <div className="pgMessageActions">
+        <Button type="text" aria-label="复制消息" title="复制消息" icon={<Icon name={copyStatus==='已复制'?'Check':'Copy'} size={16}/>} onClick={async()=>{
+          try{await navigator.clipboard.writeText(line.text);setCopyStatus('已复制')}
+          catch{setCopyStatus('请手动复制')}
+        }}/>
+        {children}
+        {copyStatus&&<small role="status">{copyStatus}</small>}
+      </div>
+    </div>
   </div>
 }
 
-type Detail={turn:string}|{trace:string}
-const callClock=(value:number)=>[Math.floor(value/60),value%60].map(v=>String(v).padStart(2,'0')).join(':')
-const turnType=(turn:Turn)=>turn.input.channel==='asr'?'语音':'文字'
-function turnState(turn:Turn){
-  if(turn.traces.length===1)return traceStatus[turn.traces[0].status]||'未知'
-  if(turn.traces.length>1)return turn.traces.length+' 个关联响应'
-  if(turn.cancelled)return '已打断'
-  return '性能未上报'
+function payload(value:string|undefined,empty:string){
+  if(value===undefined)return <small>{empty}</small>
+  let formatted=value
+  try{formatted=JSON.stringify(JSON.parse(value),null,2)}
+  catch{/* Plain text is displayed verbatim. */}
+  return <pre tabIndex={0}>{formatted}</pre>
 }
-const latency=(row:LiveTrace)=>'TTFT '+ms(row.ttft_ms)+' · TTFA '+ms(row.ttfa_ms)
 
-function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[],app?:RealtimeApp,csrf:string,userId:number|string}) {
+function ToolCall({record,logo}:{record:ToolRecord;logo?:string|null}){
+  const [invalidLogo,setInvalidLogo]=useState<string>()
+  const hasLogo=logo&&invalidLogo!==logo&&/^data:image\/(?:png|jpeg|gif|webp|x-icon);base64,[A-Za-z0-9+/=]+$/.test(logo)
+  const state=record.status==='running'?'running':record.status==='completed'?'success':'failed'
+  const time=record.elapsed_ms===undefined?'':`（${record.elapsed_ms/1000}s）`
+  return <details className="pgToolCall">
+    <summary>
+      {hasLogo?<img alt="" src={logo} onError={()=>setInvalidLogo(logo)} width={20} height={20}/>:<Icon name="Mcp" size={16}/>}
+      <span className="pgToolSummary"><code>{record.name}</code><span data-state={state}>
+        {state==='running'?'执行中':(state==='success'?'执行成功':'执行失败')+time}
+      </span></span>
+      <span className="pgToolChevron"><Icon name="ChevronRight" size={16}/></span>
+    </summary>
+    <div className="pgToolBody">
+      <div><h4>输入</h4>{payload(record.arguments,'未收到工具输入。')}</div>
+      <div><h4>输出</h4>{payload(record.output,state==='running'?'等待工具返回…':'未收到工具输出。')}</div>
+      <dl>
+        <dt>执行耗时</dt><dd>{record.elapsed_ms===undefined?'—':record.elapsed_ms+' ms'}</dd>
+        <dt>请求 ID</dt><dd><code>{record.request_id}</code></dd>
+        <dt>调用 ID</dt><dd><code>{record.call_id}</code></dd>
+      </dl>
+    </div>
+  </details>
+}
+
+function recordTiming<T extends object>(history:Map<string,T>,id:string,update:T){
+  const current=history.get(id)
+  if(current&&(Object.keys(update) as (keyof T)[]).every(key=>current[key]!==undefined||update[key]===undefined))return history
+  const result=new Map(history)
+  const observed=Object.fromEntries(Object.entries(current??{}).filter(([,value])=>value!==undefined))
+  result.set(id,{...update,...observed})
+  if(result.size>200)result.delete(result.keys().next().value!)
+  return result
+}
+
+function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf:string;userId:number|string}) {
   const preferences=useAppDefaults(userId,app?.id)
   const grants=usePlaygroundToolGrants(app?.id,userId)
   const authorized=grants.data?.tools.filter(tool=>tool.selected)??[]
-  const preferencesData=preferences.data
-  const defaults=preferencesData&&{
-    ...preferencesData.service_defaults,
-    ...Object.fromEntries(Object.entries(preferencesData.defaults).filter(([,value])=>value!=null))
-  } as typeof preferencesData.defaults
-  const promptLocked=Boolean(defaults?.instructions&&!defaults.allow_override)
+  const defaults=preferences.data&&{
+    ...preferences.data.service_defaults,
+    ...Object.fromEntries(Object.entries(preferences.data.defaults).filter(([,value])=>value!=null))
+  } as Schema['SessionDefaults']|undefined
   const active=useRef<Call|null>(null)
-  const [phase,setPhase]=useState<'未连接'|'连接中'|'通话中'|'已结束'>('未连接')
+  const level=useRef(0)
+  const [phase,setPhase]=useState<Phase>('未连接')
   const [error,setError]=useState<string>()
   const [muted,setMuted]=useState(false)
   const [interruptible,setInterruptible]=useState(false)
-  const [speaking,setSpeaking]=useState(false)
   const [overrides,setOverrides]=useState<PlaygroundOverrides>({})
-  const overlap=(defaults?.allow_override===true?overrides.overlap_policy:undefined)??defaults?.overlap_policy
   const [adjust,setAdjust]=useState(false)
   const [textOnly,setTextOnly]=useState(false)
+  const [textEnabled,setTextEnabled]=useState(false)
   const [waiting,setWaiting]=useState(false)
   const [draft,setDraft]=useState('')
-  const [seconds,setSeconds]=useState(0)
   const [lines,setLines]=useState<Line[]>([])
-  const [instructions,setInstructions]=useState('')
+  const [instructions,setInstructions]=useState<string>()
   const [config,setConfig]=useState(true)
-  const [view,setView]=useState<'transcript'|'tools'|'events'|'performance'>('transcript')
+  const [showEvents,setShowEvents]=useState(false)
   const [traces,setTraces]=useState<LiveTrace[]>([])
   const [links,setLinks]=useState<ResponseLinks>({})
   const [detail,setDetail]=useState<Detail>()
-  const trigger=useRef<HTMLElement>(null)
-  const unassociatedHeading=useRef<HTMLHeadingElement>(null)
-  const focusUnassociated=useRef(false)
-  const {turns,entries,unassociated}=usePlaygroundTurns(lines,links,traces)
-
-  const [playbacks,setPlaybacks]=useState<BrowserPlaybackRecord[]>([])
-  const playbackByTrace=useMemo(()=>new Map(playbacks.flatMap(p=>p.response_ref?[[p.response_ref,p] as const]:[])),[playbacks])
-  const shownTurn=detail&&'turn' in detail?turns.find(t=>t.key===detail.turn):undefined
-  const shownResponse=detail&&'trace' in detail?traces.find(r=>r.id===detail.trace):undefined
-  const drawerRows=(shownTurn?.traces??(shownResponse?[shownResponse]:[])).map(r=>({...r,...playbackByTrace.get(r.id)}))
-  function showDetail(event:MouseEvent<HTMLElement>,value:Detail) {
-    trigger.current=event.currentTarget
-    setDetail(value)
-  }
-  const [toolRecords,setToolRecords]=useState<ToolRecord[]>([])
+  const [tools,setTools]=useState<ToolRecord[]>([])
   const [events,setEvents]=useState<{at:string;direction:string;type:string}[]>([])
-  const [connectMs,setConnectMs]=useState<number>()
-  const [started,setStarted]=useState(false)
-  const tabs=[['transcript','实时转写'],['tools','工具记录'],['events','Realtime 事件'],['performance','性能']] as const
+  const [inputs,setInputs]=useState(new Map<string,InputTiming>())
+  const [packets,setPackets]=useState(new Map<string,PacketTiming>())
+  const trigger=useRef<HTMLElement>(null)
   const logRef=useRef<HTMLDivElement>(null)
-  useEffect(()=>{if(logRef.current)logRef.current.scrollTop=logRef.current.scrollHeight},[lines,view])
-  const busy=phase==='连接中'||phase==='通话中'
+  const {turns,entries}=usePlaygroundTurns(lines,links,traces)
+  const connected=phase==='通话中'
+  const busy=connected||phase==='连接中'
+  const voice=connected&&!textOnly
+  const canOverride=defaults?.allow_override===true
+  const effective=canOverride?overrides:{}
+  const overlap=effective.overlap_policy??defaults?.overlap_policy
+  const prompt=instructions??defaults?.instructions??''
+  const pendingSend=phase==='连接中'||waiting||voice&&interruptible
   useEffect(()=>{
     const leave=()=>active.current?.stop()
     window.addEventListener('pagehide',leave)
-    return ()=>{
-      window.removeEventListener('pagehide',leave)
-      leave()
-    }
+    return ()=>{window.removeEventListener('pagehide',leave);leave()}
   },[])
-  useEffect(()=>{
-    if(phase!=='通话中') return
-    const start=performance.now()
-    const timer=setInterval(()=>setSeconds(Math.floor((performance.now()-start)/1000)),1000)
-    return ()=>clearInterval(timer)
-  },[phase])
+  useEffect(()=>{if(logRef.current)logRef.current.scrollTop=logRef.current.scrollHeight},[lines,tools])
 
-  function start(text:boolean) {
-    if(!app||active.current) return
+  function start(text:boolean,firstText?:string){
+    if(!app||active.current)return
     setTextOnly(text)
-    setDraft('')
     setWaiting(false)
     setError(undefined)
     setPhase('连接中')
-    setSeconds(0)
     setMuted(false)
     setInterruptible(false)
-    setSpeaking(false)
     setLines([])
     setEvents([])
-    setToolRecords([])
+    setTools([])
     setTraces([])
     setLinks({})
+    setInputs(new Map())
+    setPackets(new Map())
     setDetail(undefined)
-    setPlaybacks([])
-    setView('transcript')
-    setConnectMs(undefined)
-    setStarted(true)
-    const connectionStart=performance.now()
-    let sessionStart=connectionStart
+    level.current=0
     const call=new Call({
       waiting:setWaiting,
       interruptible:setInterruptible,
-      speaking:setSpeaking,
+      level:rms=>{level.current=rms},
       response:record=>setLinks(previous=>recordResponseLink(previous,record)),
       performance:record=>setTraces(previous=>[...previous.filter(r=>r.id!==record.id).slice(-99),record]),
-      playback:record=>setPlaybacks(previous=>[...previous.filter(r=>r.response_id!==record.response_id).slice(-99),record]),
-      tool:record=>setToolRecords(previous=>[...previous.slice(-199),record]),
-      connected:()=>{sessionStart=performance.now();setConnectMs(Math.round(sessionStart-connectionStart));setPhase('通话中')},
-      event:(direction,type)=>setEvents(previous=>[...previous.slice(-199),{at:callClock(Math.floor(Math.max(0,performance.now()-sessionStart)/1000)),direction,type}]),
+      inputTiming:(id,row)=>setInputs(previous=>recordTiming(previous,id,row)),
+      packetTiming:(id,row)=>setPackets(previous=>recordTiming(previous,id,row)),
+      tool:record=>setTools(previous=>{
+        if(!previous.some(item=>item.call_id===record.call_id))return [...previous.slice(-199),record]
+        return previous.map(item=>item.call_id===record.call_id?{...item,...Object.fromEntries(Object.entries(record).filter(([,value])=>value!==undefined))}:item)
+      }),
+      connected:()=>{
+        setPhase('通话中')
+        if(firstText&&call.sendText(firstText))setDraft(previous=>previous===firstText?'':previous)
+      },
+      event:(direction,type)=>setEvents(previous=>[...previous.slice(-199),{at:new Date().toLocaleTimeString('zh-CN'),direction,type}]),
       ended:message=>{
         active.current=null
         setPhase('已结束')
@@ -157,129 +183,147 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[],app?:RealtimeApp,csrf
       },
       transcript:(line,append)=>setLines(previous=>{
         const index=previous.findIndex(row=>row.id===line.id)
-        if(index<0) return [...previous,{...line,at:callClock(Math.floor(Math.max(0,performance.now()-sessionStart)/1000))}]
+        if(index<0)return [...previous,line]
         const old=previous[index]
-        if(old.channel!==line.channel) return previous
+        if(old.channel!==line.channel)return previous
         const next=previous.slice()
-        next[index]={...old,...line,at:old.at,inputId:line.inputId??old.inputId,responseId:line.responseId??old.responseId,text:append?old.text+line.text:line.text}
+        next[index]={...old,...line,inputId:line.inputId??old.inputId,responseId:line.responseId??old.responseId,text:append?old.text+line.text:line.text}
         return next
-      })
+      }),
     },text)
     active.current=call
-    void call.start(app.id,app.model,csrf,defaults?.allow_override===false?'':instructions,
-      defaults?.output_audio!=null||defaults?.output_text!=null,defaults?.allow_override===true?overrides:{})
+    void call.start(app.id,app.model,csrf,defaults?.allow_override===false?'':instructions??'',
+      defaults?.output_audio!=null||defaults?.output_text!=null,effective)
   }
 
-  return <><div className="title"><h1>Playground</h1><Button icon={<Icon name="SlidersHorizontal" size={16}/>} aria-expanded={config} aria-controls={config?'labControls':undefined} onClick={()=>setConfig(!config)}>{config?'收起配置':'展开配置'}</Button></div><div className={config?'studio expanded':'studio'}>
-    <div className="studioMain">
-      <section className="panel playgroundCall">
-        <div className="title">
-          <div className="identity labPicker"><i><Icon name="Headset" size={24}/></i><Select variant="borderless" aria-label="调试应用" disabled={busy} value={app?.id} placeholder="选择应用"
-            options={apps.map(a=>({value:a.id,label:a.name}))}
-            onChange={id=>{navigate('/playground/'+id)}}/></div>
-          <span className={'state '+(phase==='通话中'?'active':'')}>{textOnly&&phase==='通话中'?'已连接':muted&&phase==='通话中'?'已静音':phase}</span>
-        </div>
-        {!app&&<Alert type="warning" message="应用不可用或无权访问，请重新选择。"/>}
-        {error&&<Alert type="error" message={error}/>}
-        <div className="callRoom"><small>{app?appModes[app.model]+'　·　'+app.model:'请选择调试应用'}</small><time className="callClock">{callClock(seconds)}</time>
-        {(!textOnly||!busy)&&<div className={'callWave '+(phase==='通话中'&&!muted&&speaking?'live':'')} aria-hidden="true" dangerouslySetInnerHTML={{__html:wave}}/>}
-        <div className="tools callControls">
-          {!textOnly&&phase==='通话中'&&<Button shape="round" icon={<Icon name={muted?'MicOff':'Mic'} size={24}/>}
-            onClick={()=>{active.current?.mute(!muted);setMuted(!muted)}}>{muted?'取消静音':'静音'}</Button>}
-          {!textOnly&&phase==='通话中'&&<Button shape="round" disabled={!interruptible} icon={<Icon name="AudioLines" size={24}/>}
-            onClick={()=>active.current?.interrupt()}>打断</Button>}
-          {busy?<Button danger shape="round" icon={<Icon name="PhoneOff" size={24}/>}
-            onClick={()=>active.current?.stop()}>{phase==='连接中'?'取消连接':textOnly?'结束对话':'结束通话'}</Button>:<>
-            <Button type={textOnly?'default':'primary'} shape="round" disabled={!app} icon={<Icon name="Phone" size={24}/>}
-              onClick={()=>start(false)}>{phase==='已结束'&&!textOnly?'重新连接':'开始通话'}</Button>
-            <Button type={textOnly?'primary':'default'} shape="round" disabled={!app} icon={<Icon name="Send"/>}
-              onClick={()=>start(true)}>{textOnly?'重新连接文本对话':'文本对话'}</Button>
-          </>}
-        </div></div>
-        <small className="labNote">使用短期票据连接真实推理服务。仅语音通话需要麦克风权限；重新连接会清空记录。</small>
-      </section>
-      <section className="panel studioTranscript">
-        <nav className="labTabs" aria-label="调试记录">{tabs.map(([key,label])=><button key={key} type="button" aria-pressed={view===key} onClick={()=>setView(key)}>{label}</button>)}</nav>
-        {view==='transcript'?(!lines.length?<Empty description="开始通话后，用户和助手的消息会显示在这里。"/>:
-          <div ref={logRef} role="log" aria-label="实时转写" className="playgroundViewport">
-            {entries.map(entry=>'input' in entry?<article className="pgTurn" key={entry.key} aria-label={'第 '+entry.index+' 轮'}>
-              <div className="pgTurnMeta"><small>第 {entry.index} 轮 · {turnType(entry)}{entry.input.at&&<> · <time>{entry.input.at}</time></>}</small><small>{turnState(entry)}</small></div>
-              <Bubble line={entry.input}/>
-              {entry.messages.map(line=><Bubble key={line.id} line={line}/>)}
-              <div className="pgTurnActions"><Button type="link" icon={<Icon name="Activity" size={16}/>} aria-label={'第 '+entry.index+' 轮性能指标'}
-                onClick={e=>showDetail(e,{turn:entry.key})}>性能指标</Button></div>
-            </article>:<div className="pgUnmatched" key={entry.id}><Bubble line={entry} unassociated/></div>)}
-          </div>):view==='tools'?(!toolRecords.length?<Empty description="暂无云端工具执行记录"/>:
-          <div className="transcript">{toolRecords.map((r,i)=><div key={r.request_id+':'+i}><div className="title"><b>{r.name}</b><span className={'state '+(r.status==='completed'?'active':'pending')}>{r.status==='completed'?'已完成':r.status}</span></div><small>{r.elapsed_ms} ms · {r.request_id}</small></div>)}<small>仅展示当前连接的工具状态和耗时，不记录参数或结果正文。</small></div>
-        ):view==='events'?(!events.length?<Empty description="暂无连接事件"/>:
-          <><pre className="snippet eventLog" tabIndex={0} aria-label="Realtime 事件记录">{events.map(e=>e.at+'  '+e.direction+'  '+e.type).join('\n')}</pre><small>仅保留最近 200 条非增量事件的时间、方向和类型，不记录消息正文、音频或凭证。</small></>
-        ):!started?<Empty description="开始连接后显示本次调试的实际统计。"/>:<>
-          <div className="labMetrics"><div><small>连接耗时</small><b>{ms(connectMs)}</b></div><div><small>通话时长</small><b>{seconds} s</b></div><div><small>对话轮数</small><b>{turns.length}</b></div></div>
-          <Notice>连接耗时包含语音模式的麦克风初始化。网关、原生请求与浏览器使用独立时间轴。只展示已观测指标，不补估算值。</Notice>
-          {turns.length>0&&<div className="pgMetricsList"><h3>逐轮性能</h3>{turns.map(turn=><article key={turn.key}>
-            <div><b>第 {turn.index} 轮 · {turnType(turn)}</b><small>{turnState(turn)}{turn.input.at?' · '+turn.input.at:''}</small></div>
-            {turn.traces.length===1&&<small>{latency(turn.traces[0])}</small>}
-            <Button type="link" icon={<Icon name="Activity" size={16}/>} aria-label={'第 '+turn.index+' 轮性能指标'}
-              onClick={e=>showDetail(e,{turn:turn.key})}>性能指标</Button>
-          </article>)}</div>}
-          {unassociated.length>0&&<div className="pgMetricsList"><h3 ref={unassociatedHeading} tabIndex={-1}>未关联的响应</h3>{unassociated.map(r=><article key={r.id}>
-            <div><b>{traceStatus[r.status]||'未知'}</b><small>未关联轮次 · <code title={r.id}>{r.id.slice(0,12)}…</code></small></div>
-            <Button type="link" onClick={e=>showDetail(e,{trace:r.id})}>{latency(r)}</Button>
-          </article>)}</div>}
-          {playbacks.filter(p=>!traces.some(r=>r.id===p.response_ref)).map(p=><section key={p.response_id} className="perfResponse">
-            <small>本地响应 · {p.response_id.slice(0,12)}…（尚未关联网关记录）</small><BrowserPlaybackDetails row={p}/>
-          </section>)}
-          {!turns.length&&!traces.length&&!playbacks.length&&<Empty description="暂无已结束响应性能记录"/>}
-        </>}
-        {textOnly&&phase==='通话中'&&<form className="composer" onSubmit={event=>{
-          event.preventDefault()
-          if(active.current?.sendText(draft)) setDraft('')
-        }}>
-          <Input autoFocus aria-label="文本消息" maxLength={500} value={draft}
-            placeholder="输入文本消息…" onChange={event=>setDraft(event.target.value)}/>
-          <Button type="primary" htmlType="submit" icon={<Icon name="Send"/>}
-            disabled={!draft.trim()||waiting}>{waiting?'回复中':'发送'}</Button>
-        </form>}
-      </section>
+  function submitText(){
+    if(!textEnabled||pendingSend||!draft.trim())return
+    if(!active.current)start(true,draft)
+    else if(active.current.sendText(draft))setDraft('')
+  }
+
+  function timing(line:Line,turn?:Turn){
+    const inputId=turn?.input.inputId
+    const responses=new Set(line.responseId?[line.responseId]:[])
+    if(inputId)for(const [response,link] of Object.entries(links))if(link.inputId===inputId)responses.add(response)
+    const observed=[...responses].flatMap(response=>packets.get(response)??[])
+    function first(key:keyof PacketTiming){
+      const values=observed.flatMap(mark=>mark[key]===undefined?[]:[mark[key]])
+      return values.length?Math.min(...values):undefined
+    }
+    return {input:inputId?inputs.get(inputId):undefined,packet:{textAt:first('textAt'),audioAt:first('audioAt')},typed:turn?.input.channel==='text'}
+  }
+
+  const visibleTurn=detail?.turn?turns.find(turn=>turn.key===detail.turn?.key):undefined
+  const visibleTraces=detail?traces.filter(trace=>trace.responseId&&trace.responseId===detail.line.responseId):[]
+  const drawerTraces=visibleTurn?.traces.length?visibleTurn.traces:visibleTraces
+  const toolInput=(tool:ToolRecord)=>tool.inputId??(tool.responseId&&Object.hasOwn(links,tool.responseId)?links[tool.responseId].inputId:undefined)
+  const ownedTools=new Map<string,ToolRecord[]>()
+  const looseTools:ToolRecord[]=[]
+  for(const tool of tools){
+    const inputId=toolInput(tool)
+    const matches=inputId?turns.filter(turn=>turn.input.inputId===inputId):[]
+    if(matches.length===1){
+      const turn=matches[0]
+      ownedTools.set(turn.key,[...(ownedTools.get(turn.key)??[]),tool])
+    }else looseTools.push(tool)
+  }
+  function toolRow(tool:ToolRecord){
+    const logo=authorized.find(grant=>grant.name===tool.name)?.icon_data
+    const record=phase==='已结束'&&tool.status==='running'?{...tool,status:'cancelled'}:tool
+    return <ToolCall key={tool.call_id} record={record} logo={logo}/>
+  }
+  function reply(line:Line,turn?:Turn){
+    return <Message key={line.id} line={line}><Button type="text" className="pgPerfButton" aria-label={turn?'第 '+turn.index+' 轮性能指标':'查看本次回复性能指标'}
+      icon={<Icon name="Activity" size={16}/>} onClick={(event:MouseEvent<HTMLElement>)=>{
+        trigger.current=event.currentTarget
+        setDetail({turn,line})
+      }}><LatencySummary {...timing(line,turn)}/></Button></Message>
+  }
+
+  return <>
+    <div className="title pgHeading">
+      {connected&&<LiveBrandWave level={level} voice={voice}/>}
+      <h1>Playground</h1>
+      <Button icon={<Icon name="SlidersHorizontal" size={16}/>} aria-expanded={config} aria-controls={config?'labControls':undefined} onClick={()=>setConfig(!config)}>{config?'收起配置':'展开配置'}</Button>
     </div>
-    {config&&<div className="labConfig" id="labControls"><section className="panel appForm">
-      <div className="title"><h2>会话参数</h2>{app&&<Button type="link" icon={<Icon name="SlidersHorizontal" size={16}/>} disabled={busy||defaults?.allow_override!==true} onClick={()=>setAdjust(true)}>调整</Button>}</div>
-      <dl><dt>Temperature</dt><dd>{(defaults?.allow_override===true?overrides.temperature:undefined)??defaults?.temperature??'服务默认'}</dd>
-        <dt>最大输出</dt><dd>{(defaults?.allow_override===true?overrides.max_tokens:undefined)??defaults?.max_tokens??'服务默认'}</dd>
-        <dt>音色</dt><dd>{app?.tts_model_id?(overrides.tts_parameters?.voice??app.tts_parameters?.voice??'模型默认'):
-          ((defaults?.allow_override===true?overrides.tts_speaker:undefined)??defaults?.tts_speaker??'服务默认')}</dd>
-        <dt>打断策略</dt><dd>{overlap==='listen_only'?'播放期间聆听':overlap==='barge_in_on_speech'?'允许打断':'服务默认'}</dd></dl>
-      {defaults?.allow_override===false?<small>应用禁止客户端覆盖。</small>:busy?<small>本次会话已连接；结束后可调整下一次调试配置。</small>:
-        Object.keys(overrides).length>0?<small>临时覆盖将在下次调试连接时请求；不写入应用。</small>:null}
-      <label className="pgPrompt">系统提示词{busy||promptLocked?<Input.TextArea className="pgPromptPreview" autoSize={{minRows:2,maxRows:4}} readOnly disabled aria-label="系统提示词" value={promptLocked?defaults?.instructions||'':instructions||defaults?.instructions||'使用服务默认提示词'}/>:
-        <Input.TextArea rows={3} maxLength={8000} value={instructions}
-          onChange={e=>setInstructions(e.target.value)} placeholder={defaults?.instructions||'留空继承应用或服务默认提示词'}/>}</label>
-      <small>{promptLocked?'应用提示词已锁定。':'留空继承应用默认值；临时提示词不更改应用配置。'}</small>{preferences.error&&<Notice>暂时无法读取配置预览，实际参数以网关为准。</Notice>}
-    </section><section className="panel"><div className="title"><h2>会话工具</h2>{app&&<Button type="link" href={'/apps/'+app.id+'/tools'}>授权</Button>}</div>
-      {grants.isPending&&app?<small>正在加载已授权工具…</small>:grants.isError?<Alert type="error" message="无法读取应用工具授权"
-        action={<Button type="link" onClick={()=>void grants.refetch()}>重试</Button>}/>:authorized.length?
-        <ul className="pgToolGrants" aria-label="已授权工具">{authorized.map(tool=><li key={tool.id}>
-          <div><code>{tool.name}</code><small>{tool.server}</small></div>
-          <small>{!grants.data?.executor_enabled?'执行器未启用':tool.available?'已授权':'暂不可用'}</small>
-        </li>)}</ul>:<small>当前应用未授权云端工具。</small>}
-      <small>仅展示应用已授权的云端工具；不会从这里执行工具。客户端 Function 仍需 SDK 注册。</small>
-    </section>{app&&<Button href={'/apps/'+app.id} icon={<Icon name="ArrowUpRight"/>}>查看应用配置</Button>}</div>}
-  </div>
-  {app&&defaults&&<PlaygroundOverrideDialog app={app} userId={userId} open={adjust} baseline={defaults} initial={overrides} prompt={instructions}
-    onClose={()=>setAdjust(false)} onApply={(value,prompt)=>{setOverrides(value);setInstructions(prompt);setAdjust(false)}}/>}
-  <Drawer variant="performance" closable={{placement:'end'}} title={shownTurn?'第 '+shownTurn.index+' 轮 · 性能指标':'未关联响应 · 性能指标'}
-    open={Boolean(shownTurn||shownResponse)} returnFocus={trigger} onClose={()=>setDetail(undefined)}
-    afterOpenChange={open=>{if(!open&&focusUnassociated.current){focusUnassociated.current=false;unassociatedHeading.current?.focus()}}}>
-    {(shownTurn||shownResponse)&&<div className="pgDrawer">
-      {shownTurn&&<>
-        <div className="turnDrawerMeta"><div className="tools"><Tag>{turnType(shownTurn)}</Tag><small>{turnState(shownTurn)}{shownTurn.input.at?' · '+shownTurn.input.at:''}</small></div>
-          <Select virtual={false} aria-label="选择轮次" getPopupContainer={(node:HTMLElement)=>node.closest<HTMLElement>('.pgDrawer')??document.body} value={shownTurn.key} onChange={turn=>setDetail({turn})}
-            options={turns.map(turn=>({value:turn.key,label:'第 '+turn.index+' 轮 · '+turnType(turn)}))}/>
+    <div className={config?'studio expanded':'studio'}>
+      <section className="panel pgChat" aria-label="Playground 对话">
+        <div className="title pgChatHead">
+          <div className="identity labPicker"><i><Icon name="Headset" size={24}/></i><div>
+            <Select variant="borderless" aria-label="调试应用" disabled={busy} value={app?.id} placeholder="选择应用"
+              options={apps.map(a=>({value:a.id,label:a.name}))} onChange={id=>navigate('/playground/'+id)}/>
+            {app&&<small>{appModes[app.model]} · {app.model}</small>}
+          </div></div>
+          <div className="tools"><span className={'state '+(connected&&!muted?'active':'')} role="status">{connected?(textOnly?'文字会话':muted?'麦克风已静音':'通话中'):phase}</span>
+            <Button type="text" aria-label="查看 Realtime 事件" title="Realtime 事件" icon={<Icon name="Terminal" size={16}/>} onClick={()=>setShowEvents(true)}/>
+          </div>
         </div>
-        <p className="turnDrawerPrompt">{shownTurn.input.text}</p>
-      </>}
-      <PlaygroundResponse traces={drawerRows} model={app?.model} showStatus={!shownTurn} unassociated={unassociated.length}
-        onUnassociated={()=>{focusUnassociated.current=true;trigger.current=null;setDetail(undefined);setView('performance')}}/>
-    </div>}
-  </Drawer></>
+        <div ref={logRef} className="pgConversation" role="log" aria-label="对话消息" aria-live="off">
+          {!entries.length&&!tools.length&&<Empty description="开始通话，或开启文本输入发送消息。"/>}
+          {entries.map(entry=>'input' in entry?
+            <article className="pgTurn" key={entry.key} aria-label={'第 '+entry.index+' 轮'}>
+              <Message line={entry.input}/>
+              {ownedTools.get(entry.key)?.map(toolRow)}
+              {entry.messages.map(message=>reply(message,entry))}
+            </article>:entry.speaker==='助手'?reply(entry):<Message key={entry.id} line={entry}/>)}
+          {looseTools.map(toolRow)}
+        </div>
+        <form className="pgComposer" aria-label="消息输入" onSubmit={event=>{event.preventDefault();submitText()}}>
+          {!app&&<Alert type="warning" message="应用不可用或无权访问，请重新选择。"/>}
+          {error&&<Alert type="error" message={error}/>}
+          <Input.TextArea aria-label="输入消息" rows={2} maxLength={500} disabled={!textEnabled} value={draft}
+            placeholder={textEnabled?'输入消息…':'开启文本输入后可以发送消息'} onChange={event=>setDraft(event.target.value)}
+            onKeyDown={event=>{
+              if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing&&event.keyCode!==229){event.preventDefault();submitText()}
+            }}/>
+          <div className="pgComposerActions"><div className="tools">
+            {!voice&&phase!=='连接中'&&<Button type="primary" disabled={!app} icon={<Icon name="Phone" size={16}/>} onClick={()=>{
+              if(textOnly&&connected)active.current?.stop()
+              start(false)
+            }}>开始通话</Button>}
+            {voice&&<><Button type="text" aria-label={muted?'取消静音':'静音'} title={muted?'取消静音':'静音'} aria-pressed={muted}
+              icon={<Icon name={muted?'MicOff':'Mic'} size={16}/>} onClick={()=>{active.current?.mute(!muted);setMuted(!muted)}}/>
+              <Button type="text" aria-label="打断回复" title="打断回复" disabled={!interruptible} icon={<Icon name="AudioLines" size={16}/>} onClick={()=>active.current?.interrupt()}/></>}
+            {busy&&<Button type="primary" danger icon={<Icon name="PhoneOff" size={16}/>} onClick={()=>active.current?.stop()}>
+              {phase==='连接中'?'取消连接':textOnly?'结束对话':'结束通话'}</Button>}
+            <Button type="text" aria-pressed={textEnabled} icon={<Icon name="Pencil" size={16}/>} onClick={()=>setTextEnabled(!textEnabled)}>文本输入</Button>
+          </div>
+          {textEnabled&&<Button type="primary" htmlType="submit" aria-label="发送文字" title="发送文字" disabled={!app||!draft.trim()||pendingSend} icon={<Icon name="Send" size={16}/>}/>}</div>
+        </form>
+      </section>
+      {config&&<div className="labConfig" id="labControls">
+        <section className="panel appForm">
+          <div className="title"><h2>会话参数</h2>{app&&<Button type="link" icon={<Icon name="SlidersHorizontal" size={16}/>} disabled={busy||!canOverride} onClick={()=>setAdjust(true)}>调整</Button>}</div>
+          <dl><dt>Temperature</dt><dd>{effective.temperature??defaults?.temperature??'服务默认'}</dd>
+            <dt>最大输出</dt><dd>{effective.max_tokens??defaults?.max_tokens??'服务默认'}</dd>
+            <dt>TTS 绑定</dt><dd>{app?.tts_model_id?'API TTS':'本地 TTS'}</dd>
+            <dt>发音人</dt><dd>{app?.tts_model_id?(effective.tts_parameters?.voice??app.tts_parameters?.voice??'模型默认'):(effective.tts_speaker??defaults?.tts_speaker??'服务默认')}</dd>
+            <dt>打断策略</dt><dd>{overlap==='listen_only'?'播放期间聆听':overlap==='barge_in_on_speech'?'允许打断':'服务默认'}</dd></dl>
+          <label className="pgPrompt">系统提示词<Input.TextArea rows={3} maxLength={8000} value={prompt} readOnly={busy||!canOverride} aria-label="系统提示词"
+            onChange={e=>setInstructions(e.target.value)}/></label>
+          <small>{defaults?.allow_override===false?'应用禁止客户端覆盖。':instructions===undefined?'应用默认 · 修改后用于下次调试连接':'临时提示词用于下次调试连接。'}</small>
+          {!busy&&canOverride&&instructions!==undefined&&<Button type="link" onClick={()=>setInstructions(undefined)}>恢复应用提示词</Button>}
+          {preferences.error&&<Notice>暂时无法读取配置预览，实际参数以网关为准。</Notice>}
+        </section>
+        <section className="panel"><div className="title"><h2>会话工具</h2>{app&&<Button type="link" href={'/apps/'+app.id+'/tools'}>授权</Button>}</div>
+          {grants.isPending&&app?<small>正在加载已授权工具…</small>:grants.isError?<Alert type="error" message="无法读取应用工具授权"
+            action={<Button type="link" onClick={()=>void grants.refetch()}>重试</Button>}/>:authorized.length?
+              <ul className="pgToolGrants" aria-label="已授权工具">{authorized.map(tool=><li key={tool.id}>
+                <div><code>{tool.name}</code><small>{tool.server}</small></div>
+                <small>{!grants.data?.executor_enabled?'执行器未启用':tool.available?'已授权':'暂不可用'}</small>
+              </li>)}</ul>:<small>当前应用未授权云端工具。</small>}
+        </section>
+      </div>}
+    </div>
+    {app&&defaults&&<PlaygroundOverrideDialog app={app} userId={userId} open={adjust} baseline={defaults} initial={overrides} prompt={instructions??''}
+      onClose={()=>setAdjust(false)} onApply={(value,prompt)=>{setOverrides(value);setInstructions(prompt||undefined);setAdjust(false)}}/>}
+    <Dialog title="Realtime 事件" open={showEvents} footer={null} onCancel={()=>setShowEvents(false)}>
+      {events.length?<pre className="snippet eventLog" tabIndex={0} aria-label="Realtime 事件记录">{events.map(e=>e.at+'  '+e.direction+'  '+e.type).join('\n')}</pre>:<Empty description="暂无连接事件"/>}
+    </Dialog>
+    <Drawer variant="performance" closable={{placement:'end'}} title={visibleTurn?'第 '+visibleTurn.index+' 轮 · 性能指标':'回复性能指标'}
+      open={Boolean(detail)} returnFocus={trigger} onClose={()=>setDetail(undefined)}>
+      {detail&&<div className="pgDrawer"><PlaygroundResponse traces={drawerTraces} model={app?.model} {...timing(detail.line,visibleTurn)}/></div>}
+    </Drawer>
+  </>
 }

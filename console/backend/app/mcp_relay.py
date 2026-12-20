@@ -127,7 +127,16 @@ class McpRelay:
 
     async def execute(self, cid, call, generation, request_id, observation):
         name = call["name"]
+        browser = getattr(self.grant, "key_id", False) is None
+        response_id = self.response
         try:
+            if browser:
+                async with self.lock:
+                    if generation != self.generation or self.calls.get(cid) is not call:
+                        return
+                    await self.socket.send_json({"type": "console.mcp.started", "call_id": cid, "name": name,
+                        "request_id": request_id, "status": "running", "response_id": response_id,
+                        "arguments": call["arguments"]})
             async with self.semaphore:
                 if observation is not None:
                     observation.enter()
@@ -142,9 +151,12 @@ class McpRelay:
                 call["submitted"] = True
                 await self.send({"type": "conversation.item.create", "event_id": uuid4().hex,
                     "item": {"type": "function_call_output", "call_id": cid, "output": result.output}})
-                await self.socket.send_json({"type": "console.mcp.completed", "call_id": cid,
+                event = {"type": "console.mcp.completed", "call_id": cid,
                     "name": name, "request_id": result.request_id, "status": result.status,
-                    "elapsed_ms": result.elapsed_ms})
+                    "elapsed_ms": result.elapsed_ms}
+                if browser:
+                    event.update(response_id=response_id, arguments=call["arguments"], output=result.output)
+                await self.socket.send_json(event)
         except asyncio.CancelledError:
             if observation is not None:
                 observation.finish("cancelled")

@@ -1,7 +1,7 @@
 import {modelSchema} from './config-fixture'
 import { expect,test } from '@playwright/test'
 
-test('全级联创建应用绑定模型并显示接入示例',async({page})=>{
+test('全级联创建应用绑定模型并显示接入地址',async({page})=>{
   await modelSchema(page)
   await page.route('**/api/me/apps/app_demo/defaults',r=>r.fulfill({json:{version:1,model:'cascade',defaults:{allow_override:true}}}))
   const apps:Record<string,unknown>[]=[]
@@ -44,7 +44,7 @@ test('全级联创建应用绑定模型并显示接入示例',async({page})=>{
   await expect(page.getByRole('button',{name:'创建应用',exact:true})).toBeEnabled()
   await page.getByRole('button',{name:'创建应用',exact:true}).click()
   await expect(page).toHaveURL(/\/apps\/app_demo$/)
-  await expect(page.getByLabel('Python 接入示例')).toContainText('/v1/realtime?model=cascade')
+  await expect(page.getByText(/\/v1\/realtime\?model=cascade/)).toBeVisible()
   await page.getByRole('link',{name:'模型配置',exact:true}).click()
   await expect(page).toHaveURL(/\/apps\/app_demo\/model$/)
   await expect(page.getByText('由后端命名的 Qwen Demo',{exact:true}).first()).toBeVisible()
