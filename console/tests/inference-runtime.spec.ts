@@ -38,7 +38,8 @@ test('实际 Stage 和 GPU 快照、失效与移动端展示',async({page})=>{
   await expect(gpu).toContainText('24.41 GiB')
   await expect(gpu).toContainText('44.99 GiB')
   await expect(gpu).toContainText('72%')
-  await expect(page.getByRole('region',{name:'服务核心指标'})).toContainText('4 / 6')
+  const metrics=page.getByRole('region',{name:'服务核心指标'})
+  await expect(metrics.locator('strong').nth(0)).toHaveText('4 / 5')
   await expect(page.getByRole('region',{name:'历史响应性能'})).toHaveCount(0)
   await expect(page.getByRole('region',{name:'告警规则配置'})).toHaveCount(0)
   await expect(page.getByRole('region',{name:'Stage 远程运维'})).toHaveCount(0)
@@ -61,12 +62,14 @@ test('实际 Stage 和 GPU 快照、失效与移动端展示',async({page})=>{
   }
   await expect(refresh).toBeEnabled()
   await expect(panel.getByRole('alert')).toContainText('采集数据已过期')
+  await expect(metrics.locator('strong').nth(0)).toHaveText('—')
+  await expect(metrics.locator('strong').nth(1)).toHaveText('—')
   await expect(gpu.getByText('NVIDIA L20',{exact:false})).toHaveCount(0)
   await expect(gpu.getByText('暂无实时 GPU 数据')).toBeVisible()
 })
 
-test('全级联独立显示 API Worker、Head 缺测与预热，兼容旧采集器',async({page},testInfo)=>{
-  let scenario:'ready'|'missing'|'warming'|'legacy'='ready'
+test('全级联汇总 API Worker、Head 缺测与预热，兼容旧采集器',async({page},testInfo)=>{
+  let scenario:'ready'|'missing'|'warming'|'legacy'|'stopped'|'unhealthy'|'unknown'|'replicas'='ready'
   await page.route('**/api/me',r=>r.fulfill({json:{user:admin,csrf:'test'}}))
   await page.route('**/api/admin/inference/services',r=>r.fulfill({json:inventory}))
   await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:[]}))
@@ -76,29 +79,38 @@ test('全级联独立显示 API Worker、Head 缺测与预热，兼容旧采集�
   await page.route('**/api/admin/inference/runtime',r=>{
     const stamp=Date.now()
     const sampled_at=new Date(stamp).toISOString()
+    const stopped=scenario==='stopped'||scenario==='missing'
+    const ttsHealth=stopped||scenario==='unknown'?null:scenario==='unhealthy'?'unhealthy':'healthy'
     return r.fulfill({json:{shared_cascade:true,sampled_at,monitors:[{
       id:'gpu-node-a',service:'cascade',profile:'cascade_judge_9b',status:'ok',snapshot:{...snapshot,sampled_at,
-        stages:snapshot.stages.map((s,i)=>({...s,replicas:[{...replica,id:String(i).repeat(12),health:s.service==='head'?'healthy':null}]})),
+        stages:snapshot.stages.map((s,i)=>({...s,replicas:[{...replica,id:String(i).repeat(12),health:s.service==='head'?'healthy':null},
+          ...(scenario==='replicas'&&s.service==='asr'?[{...replica,id:'d'.repeat(12),state:'exited',health:null}]:[])]})),
         native_readiness:{version:1,sampled_at:(stamp-(scenario==='missing'?60000:0))/1000,warmup_pending:scenario==='warming',
           stages:Array.from({length:5},(_,stage_id)=>({stage_id,mode:'coordinator',attached:1,routable:1}))},
         api_asr_worker:[{...replica,id:'a'.repeat(12)}],
         api_llm_worker:scenario==='legacy'?null:[{...replica,id:'b'.repeat(12),health:scenario==='missing'?'starting':'healthy'}],
-        api_tts_worker:scenario==='legacy'?null:[{...replica,id:'c'.repeat(12),
-          state:scenario==='missing'?'exited':'running',health:scenario==='missing'?null:'healthy'}],
+        api_tts_worker:scenario==='legacy'?null:[{...replica,id:'c'.repeat(12),state:stopped?'exited':'running',health:ttsHealth}],
       }
     }]}})
   })
 
-  await page.goto('/services/cascade')
+  await page.goto('/services')
+  const listCounts=page.locator('.inferenceGrid .serviceFacts').first()
+  await expect(listCounts.locator('small')).toHaveText(['网关会话','运行容器','推理阶段就绪'])
+  await expect(listCounts.locator('b')).toHaveText(['2','9 / 9','8 / 8'])
+  await page.getByRole('link',{name:'服务详情'}).click()
   const stages=page.getByRole('region',{name:'流水线与 Stage'})
   const workers=stages.getByRole('region',{name:'API Workers'})
   const metrics=page.getByRole('region',{name:'服务核心指标'})
+  const running=metrics.locator('strong').nth(0)
+  const ready=metrics.locator('strong').nth(1)
   const ttsDetails=workers.getByRole('button',{name:'API TTS Worker 详情'})
   await expect(workers.getByRole('button',{name:'API ASR Worker 详情'})).toBeVisible()
   await expect(workers.getByRole('button',{name:'API LLM Worker 详情'})).toBeVisible()
   await expect(ttsDetails).toBeVisible()
-  await expect(metrics).toContainText('6 / 6')
-  await expect(metrics).toContainText('5 / 5')
+  await expect(metrics.getByText('推理阶段就绪',{exact:true})).toBeVisible()
+  await expect(running).toHaveText('9 / 9')
+  await expect(ready).toHaveText('8 / 8')
   await expect(stages.getByLabel('参考流水线与实际路由状态').getByRole('button')).toHaveCount(5)
   await expect(workers.getByText('Native 就绪',{exact:true})).toHaveCount(0)
   await testInfo.attach('cascade-monitored-desktop',{body:await page.screenshot({fullPage:true}),contentType:'image/png'})
@@ -113,25 +125,40 @@ test('全级联独立显示 API Worker、Head 缺测与预热，兼容旧采集�
   await page.keyboard.press('Escape')
   await expect(ttsDetails).toBeFocused()
 
-  scenario='missing'
   const refresh=page.getByRole('button',{name:'刷新监控',exact:true})
+  for(const [state,containers,stagesReady] of [
+    ['stopped','8 / 9','7 / 8'],['unhealthy','9 / 9','7 / 8'],
+    ['unknown','9 / 9','—'],['replicas','9 / 10','8 / 8'],
+  ] as const){
+    scenario=state
+    await refresh.click()
+    await expect(running).toHaveText(containers)
+    await expect(ready).toHaveText(stagesReady)
+  }
+
+  scenario='missing'
   await refresh.click()
   await expect(stages.getByRole('status')).toContainText('未采集到有效的 Head 就绪快照')
   await expect(stages.getByRole('table',{name:'运行容器与 Stage 状态'})).toContainText('Native 状态未知')
   await expect(workers.getByRole('row').filter({hasText:'API LLM Worker'})).toContainText('初始化中')
   await expect(workers.getByRole('row').filter({hasText:'API TTS Worker'})).toContainText('已退出')
+  await expect(running).toHaveText('8 / 9')
+  await expect(ready).toHaveText('—')
   await expect(page.getByRole('region',{name:'GPU 资源'})).toContainText('NVIDIA L20')
 
   scenario='warming'
   await refresh.click()
   await expect(stages.getByRole('status')).toContainText('Head 正在等待启动预热')
   await expect(stages.getByLabel('参考流水线与实际路由状态').getByRole('button',{name:'LLM 预热中'})).toBeVisible()
+  await expect(ready).toHaveText('—')
 
   scenario='legacy'
   await refresh.click()
   await expect(stages.getByText('当前采集器未返回 API LLM、TTS 容器观测。')).toBeVisible()
   await expect(workers.getByRole('button',{name:'API ASR Worker 详情'})).toBeVisible()
   await expect(ttsDetails).toHaveCount(0)
+  await expect(running).toHaveText('7 / 7')
+  await expect(ready).toHaveText('6 / 6')
 
   scenario='ready'
   await refresh.click()

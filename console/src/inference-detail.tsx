@@ -9,7 +9,7 @@ import AlertHistory,{rules,useAlertHistory} from './inference-alert-history'
 import InferenceAlerts from './inference-alerts'
 import InferencePerformance from './inference-performance'
 import GpuHistory from './gpu-history'
-import {fresh,monitorStatus,nativeSummary,RuntimeOperations,RuntimeOverview,stageSummary,type Monitor} from './inference-runtime'
+import {fresh,monitorStatus,runtimeCounts,RuntimeOperations,RuntimeOverview,type Monitor} from './inference-runtime'
 import ServiceMaintenance,{useMaintenance} from './service-maintenance'
 import RollingJobs from './rolling-jobs'
 import InstanceMaintenance from './instance-maintenance'
@@ -25,9 +25,11 @@ const ms=(value:number|null|undefined)=>value==null?'—':value+' ms'
 const rate=(s:Service)=>s.measured_responses?(100*s.failed_responses/s.measured_responses).toFixed(1)+'%':'—'
 
 function Metrics({service,monitor}:{service:Service;monitor?:Monitor}){
+  const {running,ready}=runtimeCounts(monitor?[monitor]:[])
+  const cascade=service.id==='cascade'
   const data=[
-    ['运行容器',stageSummary(monitor?[monitor]:[]),'当前实例 · 阶段含 Head'],
-    ['Stage 可路由',nativeSummary(monitor),'当前实例'],
+    ['运行容器',running,cascade?'当前实例 · 含 Head 和 API Worker':'当前实例 · 含 Head'],
+    ['推理阶段就绪',ready,cascade?'当前实例 · Native Stage 与 API Worker':'当前实例 · Native Stage'],
     ['有效网关会话',String(service.active_sessions??'—'),'服务级 · 当前'],
     ['平均首音',ms(service.avg_ttfa_ms),'服务级 · 近 24 小时 · '+(service.ttfa_samples??0)+' 样本'],
   ]

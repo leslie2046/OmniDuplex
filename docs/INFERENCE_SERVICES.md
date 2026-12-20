@@ -50,4 +50,6 @@ Console API 在 lifespan 启动后台采集，每约 60 秒读取已有 OD_INFER
 
 [审核通过的原型](design/console/inference-detail-approved.html)为当前详情设计。/services/{service} 默认运行概览；其下 /performance、/alerts、/operations 分别展示性能资源、告警与运维。页面顶部指标注明当前实例或服务级口径，采集器可切换；部署信息、容器详情与日志按需打开，告警规则使用弹窗。保留原 API、权限、日志读取、排空与运维确认，不把 Docker 运行、Native 可路由或 API 适配器就绪当作实际模型健康。缺失或过期采样不补零。
 
-全级联运行概览将 API ASR、API LLM 和 API TTS 列在流水线表下方的 API Worker 分组。每个 Worker 展示实际容器状态与 Docker 探针，详情列出 Compose 服务名和副本。Native 路由统计仍取自 Head 的 ASR、Judge、LLM、Talker 和 Code2Wav 就绪快照。Head 预热与采样缺失分别提示，旧采集器只展示它返回的 Worker。上线顺序见 [Node Agent 部署](DEPLOYMENT.md#node-agent)。 [全级联运行监控审核稿](design/console/cascade-monitor-workers-review.html)
+全级联运行概览将 API ASR、API LLM 和 API TTS 列在流水线表下方的 API Worker 分组。每个 Worker 展示实际容器状态与 Docker 探针，详情列出 Compose 服务名和副本。Native 路由来自 Head 的 ASR、Judge、LLM、Talker 和 Code2Wav 就绪快照。Head 预热与采样缺失分别提示，旧采集器只展示它返回的 Worker。[Node Agent 部署](DEPLOYMENT.md#node-agent) · [全级联运行监控审核稿](design/console/cascade-monitor-workers-review.html)
+
+推理服务列表按服务汇总各监控实例，详情按选中的实例展示。运行容器统计采集到的 Head、Native Stage 和 API Worker 容器副本中处于运行状态的数量。推理阶段就绪统计至少有一个可路由副本的 Native 阶段，以及至少有一个正在运行且 Docker 探针健康的 API Worker 服务。共享全级联单副本部署全部就绪时，两个指标分别为 `9 / 9` 和 `8 / 8`。容器采样缺失或过期时两个指标均显示 `—`。Head 快照缺失、预热中或 Worker 的探针结果不足以确定就绪时，推理阶段就绪显示 `—`。旧采集器的汇总按已采集范围展示。[计数审核原型](design/console/cascade-monitor-counts-review.html)

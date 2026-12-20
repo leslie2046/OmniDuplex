@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OmniDuplex · 全级联监控计数审核稿</title>
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/console.css">
+<link rel="stylesheet" href="ui/controls.css">
+<link rel="stylesheet" href="ui/components.css">
+<style>
+  .nav-toggle{display:none}
+  .review-controls{padding-block:var(--od-space-2);border-bottom:1px solid var(--od-line)}
+  .review-controls select{min-height:var(--od-compact)}
+  .service-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--od-gap)}
+  .service-card{display:grid;gap:var(--od-space-4)}
+  .service-card h2{line-height:1.2}
+  .service-card .dot{white-space:normal}
+  .facts,.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--od-space-2)}
+  .facts div,.metrics div{display:grid;align-content:start;gap:var(--od-space-1)}
+  .facts strong,.metrics strong{font-variant-numeric:tabular-nums}
+  .facts strong{font-size:var(--od-heading)}
+  .card-divider{border-top:1px solid var(--od-line);padding-top:var(--od-space-3)}
+  .card-divider a{color:var(--od-link)}
+  .metrics{grid-template-columns:repeat(4,minmax(0,1fr));padding:var(--od-space-4) var(--od-space-6);gap:var(--od-space-4)}
+  .metrics div+div{border-inline-start:1px solid var(--od-line);padding-inline-start:var(--od-space-4)}
+  .metrics strong{font:var(--od-title)/1.2 var(--od-metric)}
+  .runtime{display:grid;grid-template-columns:minmax(0,2.6fr) minmax(230px,1fr);gap:var(--od-gap);align-items:start}
+  .stages{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:var(--od-space-2)}
+  .stages div{padding:var(--od-space-2);border:1px solid var(--od-line);border-radius:var(--od-control-radius);background:var(--od-bg)}
+  .stages small{display:block}
+  .stage-table{width:100%;table-layout:fixed}
+  .stage-table :is(th,td){white-space:normal;text-align:start;padding-inline:var(--od-space-2)}
+  .stage-table :is(th,td):first-child{width:27%}
+  .stage-table th[scope="row"]{color:var(--od-text);background:transparent;font-weight:600}
+  .stage-table .group th{background:var(--od-bg);color:var(--od-muted)}
+  .stage-table td[data-label="显存"]{text-align:end}
+  .ok-text{color:var(--od-success)}
+  .bad-text{color:var(--od-danger)}
+  .gpu-usage{font-size:var(--od-heading)}
+  progress{width:100%;accent-color:var(--od-success)}
+  @media(max-width:1150px){.runtime{grid-template-columns:minmax(0,1fr)}}
+  @media(max-width:1000px){.nav-toggle{display:inline-flex}.service-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  @media(max-width:700px){
+    .service-grid{grid-template-columns:minmax(0,1fr)}
+    .metrics{grid-template-columns:repeat(2,minmax(0,1fr));padding:var(--od-space-4)}
+    .metrics div:nth-child(odd){border-inline-start:0;padding-inline-start:0}
+    .stages{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .stage-table,.stage-table tbody{display:block}
+    .stage-table thead{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%)}
+    .stage-table tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--od-space-1) var(--od-space-2);border-bottom:1px solid var(--od-line);padding-block:var(--od-space-2)}
+    .stage-table tr.group{display:block;background:var(--od-bg)}
+    .stage-table :is(th,td):first-child{grid-column:1/-1;width:auto}
+    .stage-table :is(th,td,td[data-label="显存"]){display:block;text-align:start;padding:0;height:auto;border:0;min-height:0}
+    .stage-table td[data-label]::before{display:block;content:attr(data-label);color:var(--od-muted);font-size:var(--od-caption)}
+  }
+</style>
+</head>
+<body>
+<aside id="sidebar" aria-label="控制台导航">
+  <div class="brand"><i data-icon="AudioLines"></i>OmniDuplex</div>
+  <small>个人</small>
+  <span class="navlink"><span data-icon="ChartNoAxesCombined"></span>仪表盘</span>
+  <span class="navlink"><span data-icon="Mic"></span>Playground</span>
+  <span class="navlink"><span data-icon="Blocks"></span>应用</span>
+  <span class="navlink"><span data-icon="Plug"></span>MCP</span>
+  <small>推理管理</small>
+  <a class="navlink on" href="#services" aria-current="page"><span data-icon="Workflow"></span>推理服务</a>
+  <span class="navlink"><span data-icon="Boxes"></span>模型供应商</span>
+  <span class="navlink"><span data-icon="Bell"></span>告警中心</span>
+  <small>系统管理</small>
+  <span class="navlink"><span data-icon="Users"></span>用户管理</span>
+  <span class="navlink"><span data-icon="Settings2"></span>系统设置</span>
+</aside>
+<button type="button" class="veil" aria-label="关闭导航"></button>
+<header>
+  <div class="row crumb"><button type="button" id="nav-toggle" class="ghost nav-toggle" aria-controls="sidebar" aria-expanded="false" aria-label="打开导航" data-icon="PanelLeft"></button><span>推理管理</span><span aria-hidden="true">›</span><strong>推理服务</strong></div>
+  <button type="button" id="theme" class="ghost" aria-label="切换深色主题" data-icon="Sun"></button>
+</header>
+<main>
+  <div class="between review-controls">
+    <small>计数审核原型 · 模拟采样</small>
+    <label class="row">采样状态
+      <select id="scenario">
+        <option value="ready">全部就绪</option>
+        <option value="stopped">API TTS 容器退出</option>
+        <option value="unhealthy">API TTS 探针不健康</option>
+        <option value="unknown">API TTS 探针缺测</option>
+        <option value="missing">Head 就绪数据缺失</option>
+        <option value="stale">采样过期</option>
+        <option value="legacy">旧采集器仅上报 ASR Worker</option>
+      </select>
+    </label>
+  </div>
+  <div id="content" class="stack"></div>
+</main>
+<script src="ui/icons.js"></script>
+<script src="ui/components.js"></script>
+<script>
+const native = [
+  ['ASR', '6.38 GiB'], ['Response Judge', '8.97 GiB'], ['LLM', '10.80 GiB'],
+  ['Talker', '5.47 GiB'], ['Code2Wav', '0.97 GiB'],
+]
+const workers = ['API ASR Worker', 'API LLM Worker', 'API TTS Worker']
+const scenario = document.querySelector('#scenario')
+const themeButton = document.querySelector('#theme')
+const navToggle = document.querySelector('#nav-toggle')
+const content = document.querySelector('#content')
+const parameters = new URLSearchParams(location.search)
+if ([...scenario.options].some(option => option.value === parameters.get('state'))) scenario.value = parameters.get('state')
+
+function setTheme(theme) {
+  const dark = theme === 'dark'
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+  themeButton.innerHTML = dark ? icons.Moon : icons.Sun
+  themeButton.setAttribute('aria-label', dark ? '切换浅色主题' : '切换深色主题')
+}
+
+function snapshot() {
+  const state = scenario.value
+  const fresh = state !== 'stale'
+  const nativeKnown = fresh && state !== 'missing'
+  const shownWorkers = state === 'legacy' ? workers.slice(0, 1) : workers
+  const containers = 1 + native.length + shownWorkers.length
+  const stopped = state === 'stopped'
+  const unhealthy = state === 'unhealthy'
+  const workerUnknown = state === 'unknown'
+  return {
+    fresh, nativeKnown, shownWorkers, stopped, unhealthy, workerUnknown,
+    running: fresh ? `${containers - Number(stopped)} / ${containers}` : '—',
+    ready: nativeKnown && !workerUnknown ? `${containers - 1 - Number(stopped || unhealthy)} / ${containers - 1}` : '—',
+    feedback: ({missing:'未采集到 Head 就绪数据，运行容器仍可查看。', stale:'采样已过期，等待新的运行快照。',
+      unknown:'API TTS 容器在运行，Docker 探针结果缺失。',
+      legacy:'采集器仅返回 API ASR Worker，汇总按已采集范围展示。'})[state] || '',
+  }
+}
+
+const metric = (label, value, note = '') => `<div><small>${label}</small><strong>${value}</strong>${note ? `<small>${note}</small>` : ''}</div>`
+const feedback = sample => sample.feedback ? `<p role="status">${sample.feedback}</p>` : ''
+const scope = '运行容器按采集到的 Head、Native Stage 和 API Worker 容器副本统计。推理阶段就绪按 Head 的 Native 可路由状态及 API Worker 的 Docker 健康探针统计。'
+
+function list(sample) {
+  return `<div><h1>推理服务</h1><p>同一推理模式可配置多个实例。打开服务详情查看实际主机与运行状态。</p></div>
+    <div class="service-grid">
+      ${[
+        ['全级联', 'cascade', '健康端点正常', 'good', sample.running, sample.ready],
+        ['端到端', 'minicpm-o', '网关待接入', 'off', '—', '—'],
+        ['AURA 2', 'aura', '未配置', 'off', '—', '—'],
+      ].map(([label, id, health, tone, running, ready]) => `<section class="service-card" aria-label="${label}">
+        <div class="between"><div class="row"><span class="ic" aria-hidden="true">${id === 'cascade' ? icons.Cpu : icons.AudioLines}</span><div><h2>${label}</h2><small>${id}</small></div></div><span class="dot ${tone}">${health}</span></div>
+        <div class="facts">${metric('网关会话', '0')}${metric('运行容器', running)}${metric('推理阶段就绪', ready)}</div>
+        <div class="card-divider"><small>响应性能 · 近 24 小时</small><div class="facts">
+          ${metric('平均首音', id === 'cascade' ? '1891 ms' : '—')}${metric('首音 P95', id === 'cascade' ? '3468 ms' : '—')}${metric('响应失败率', id === 'cascade' ? '11.1%' : '—')}
+        </div></div>
+        <div class="between card-divider"><small>${id === 'minicpm-o' ? '0' : '1'} 个应用绑定</small>${id === 'cascade' ? '<a class="btn text" href="#cascade">服务详情</a>' : ''}</div>
+        ${id === 'cascade' ? feedback(sample) : ''}
+      </section>`).join('')}
+    </div>
+    <section class="stack tight"><h2>当前异常检测</h2><p>当前可用规则未触发告警。</p></section>
+    <small>${scope} 汇总涵盖同一服务的监控实例。</small>`
+}
+
+function row(name, docker, routable, memory, health, tone = '') {
+  return `<tr><th scope="row">${name}</th><td data-label="Docker">${docker}</td><td data-label="Native 可路由">${routable}</td>
+    <td data-label="显存">${memory}</td><td data-label="健康状态" class="${tone}">${health}</td></tr>`
+}
+
+function detail(sample) {
+  const ttsName = workers.at(-1)
+  return `<div class="between"><div><div class="row"><h1>全级联</h1><span class="dot">健康端点正常</span></div><small>cascade · 网关已排空 · 1 个监控实例</small></div>
+      <a class="btn text" href="#services">${icons.ChevronLeft}全部服务</a></div>
+    <section class="metrics" aria-label="服务核心指标">
+      ${metric('运行容器', sample.running, '当前实例 · 含 Head 和 API Worker')}
+      ${metric('推理阶段就绪', sample.ready, '当前实例 · Native Stage 与 API Worker')}
+      ${metric('有效网关会话', '0', '服务级 · 当前')}
+      ${metric('平均首音', '1891 ms', '服务级 · 近 24 小时 · 4 样本')}
+    </section>
+    <div class="tabs"><span class="on">运行概览</span><span>性能与资源</span><span>告警</span><span>运维</span></div>
+    <div class="between"><div class="row"><strong>实例</strong><span>gpu-node-a</span><span class="dot ${sample.fresh ? '' : 'off'}">${sample.fresh ? '已采样' : '采样已过期'}</span></div><small>每 30 秒刷新</small></div>
+    <div class="runtime">
+      <section class="stack"><h2>流水线与 Stage</h2>
+        ${feedback(sample)}
+        ${sample.fresh ? `<div class="stages" aria-label="Native Stage">${native.map(([name]) => `<div><b>${name === 'Response Judge' ? 'Judge' : name}</b><small>${sample.nativeKnown ? '1/1' : '未知'}</small></div>`).join('')}</div>
+          <table class="stage-table" aria-label="运行容器与 Stage 状态">
+            <thead><tr><th>阶段</th><th>Docker</th><th>Native 可路由</th><th>显存</th><th>健康状态</th></tr></thead>
+            <tbody>${row('Head', '运行中', '—', '—', '健康', 'ok-text')}
+              ${native.map(([name, memory]) => row(name, '运行中', sample.nativeKnown ? '1/1' : '—', memory, sample.nativeKnown ? 'Native 就绪' : '未知', sample.nativeKnown ? 'ok-text' : '')).join('')}</tbody>
+            <tbody><tr class="group"><th colspan="5" scope="rowgroup">API Worker</th></tr>
+              ${sample.shownWorkers.map(name => {
+                const stopped = name === ttsName && sample.stopped
+                const unhealthy = name === ttsName && sample.unhealthy
+                const unknown = name === ttsName && sample.workerUnknown
+                return row(name, stopped ? '已退出' : '运行中', '—', '—', stopped ? '容器未就绪' : unhealthy ? '不健康' : unknown ? '未知' : '健康', stopped || unhealthy ? 'bad-text' : unknown ? '' : 'ok-text')
+              }).join('')}
+            </tbody>
+          </table>` : ''}
+        <small>${scope}</small>
+      </section>
+      <section class="stack tight"><div class="row"><h2>GPU 资源</h2><span class="pill">主机级</span></div>
+        ${sample.fresh ? '<b>NVIDIA L20 · GPU 0</b><div class="gpu-usage">36.39 GiB <small>/ 44.99 GiB</small></div><progress aria-label="GPU 显存已用" value="36.39" max="44.99"></progress>' : '<p>暂无新鲜采样</p>'}
+      </section>
+    </div>`
+}
+
+function render() {
+  const sample = snapshot()
+  content.innerHTML = location.hash === '#cascade' ? detail(sample) : list(sample)
+}
+function openNav(open) {
+  document.body.classList.toggle('fold', open)
+  navToggle.setAttribute('aria-expanded', String(open))
+  if (open) document.querySelector('#sidebar .on').focus()
+  else navToggle.focus()
+}
+
+setTheme(parameters.get('theme'))
+document.querySelectorAll('[data-icon]:not(#theme)').forEach(node => { node.innerHTML = icons[node.dataset.icon] || '' })
+themeButton.addEventListener('click', () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'))
+navToggle.addEventListener('click', () => openNav(navToggle.getAttribute('aria-expanded') !== 'true'))
+document.querySelector('.veil').addEventListener('click', () => openNav(false))
+document.addEventListener('keydown', event => { if (event.key === 'Escape' && navToggle.getAttribute('aria-expanded') === 'true') openNav(false) })
+addEventListener('hashchange', () => {
+  if (navToggle.getAttribute('aria-expanded') === 'true') openNav(false)
+  render()
+  window.scrollTo(0, 0)
+  const heading = content.querySelector('h1')
+  heading.tabIndex = -1
+  heading.focus({preventScroll:true})
+})
+scenario.addEventListener('change', render)
+render()
+</script>
+</body>
+</html>

@@ -33,8 +33,7 @@ const within=(stamp:number,age:number,now=Date.now())=>Number.isFinite(stamp)&&n
 export function fresh(m:Monitor|undefined){
   return m?.status==='ok'&&m.snapshot&&within(Date.parse(m.snapshot.sampled_at),120000)?m.snapshot:null
 }
-export function readySnapshot(m:Monitor|undefined){
-  const snap=fresh(m)
+function readySnapshot(snap:Snapshot|null){
   const data=snap?.native_readiness
   return snap?.docker_status==='ok'&&data&&within(data.sampled_at*1000,45000)?data:null
 }
@@ -48,17 +47,39 @@ export function monitorStatus(m:Monitor){
   const snap=fresh(m)
   return !snap?'采集数据已过期':snap.docker_status!=='ok'||snap.gpu_status!=='ok'?'部分采集失败':'采集正常'
 }
-export function stageSummary(monitors:Monitor[]){
-  if(!monitors.length)return '—'
-  const samples=monitors.map(fresh)
-  if(samples.some(s=>!s||s.docker_status!=='ok'))return '—'
-  const stages=samples.flatMap(s=>s?.stages||[])
-  return stages.filter(s=>s.replicas.length>0&&s.replicas.every(r=>r.state==='running')).length+' / '+stages.length
+function sampledWorkers(snap:Snapshot|null){
+  return apiWorkers.flatMap(({service,field})=>{
+    const replicas=snap?.[field]
+    return replicas?.length?[{service,replicas}]:[]
+  })
 }
-export function nativeSummary(m:Monitor|undefined){
-  const data=readySnapshot(m)
-  if(!data||data.warmup_pending)return '—'
-  return data.stages.filter(s=>s.routable>0).length+' / '+data.stages.length
+function workerReadiness(replicas:Replica[]){
+  const running=replicas.filter(r=>r.state==='running')
+  if(running.some(r=>r.health==='healthy'))return true
+  return running.some(r=>r.health==null)?null:false
+}
+export function runtimeCounts(monitors:Monitor[],sharedCascade=false):{running:string;ready:string;note?:string}{
+  const unknown={running:'—',ready:'—'}
+  if(!monitors.length)return unknown
+  const samples=monitors.map(fresh).filter(s=>s!==null)
+  if(samples.length!==monitors.length||samples.some(s=>s.docker_status!=='ok'))return {...unknown,note:'运行采样缺失或已过期。'}
+
+  const workerGroups=samples.map(sampledWorkers)
+  const workers=workerGroups.flat()
+  const replicas=[...samples.flatMap(s=>s.stages.flatMap(stage=>stage.replicas)),...workers.flatMap(w=>w.replicas)]
+  const running=replicas.filter(r=>r.state==='running').length+' / '+replicas.length
+  const native=samples.map(readySnapshot)
+  if(native.some(s=>!s))return {running,ready:'—',note:'未采集到有效的 Head 就绪快照。'}
+  if(native.some(s=>s?.warmup_pending))return {running,ready:'—',note:'Head 正在等待启动预热。'}
+
+  const workerStates=workers.map(w=>workerReadiness(w.replicas))
+  if(workerStates.includes(null))return {running,ready:'—',note:'有 API Worker 的 Docker 探针结果缺失。'}
+  const stages=native.flatMap(s=>s?.stages??[])
+  const ready=stages.filter(s=>s.routable>0).length+workerStates.filter(s=>s===true).length
+  const partial=workerGroups.some((group,i)=>samples[i].profile==='cascade_judge_9b'
+    &&(sharedCascade||group.length>0)&&group.length<apiWorkers.length)
+  return {running,ready:ready+' / '+(stages.length+workers.length),
+    note:partial?'部分 API Worker 未上报，汇总按已采集范围展示。':undefined}
 }
 export function stageLabel(name:string,profile:string){
   const worker=apiWorkers.find(worker=>worker.service===name)
@@ -115,12 +136,9 @@ function StagePanel({monitor,profile,sharedCascade,session,deployment,refresh}:{
   const trigger=useRef<HTMLElement|null>(null)
   const cascade=profile==='cascade_judge_9b'
   const snap=fresh(monitor)
-  const native=readySnapshot(monitor)
+  const native=readySnapshot(snap)
   const rows=monitor&&snap?.docker_status==='ok'?rowsFor(monitor,snap,native):[]
-  const workers=apiWorkers.flatMap(({service,field}):StageRow[]=>{
-    const replicas=snap?.[field]
-    return replicas?.length?[{service,replicas,nativeExpected:false,warming:false,memory:[],apiWorker:true}]:[]
-  })
+  const workers:StageRow[]=sampledWorkers(snap).map(worker=>({...worker,nativeExpected:false,warming:false,memory:[],apiWorker:true}))
   const missingWorkers=apiWorkers.filter(({field})=>!snap?.[field]?.length).map(({name})=>name)
   const selected=[...rows,...workers].find(s=>s.service===detail)
   const observation=selected&&observeHealth(selected)
@@ -135,15 +153,15 @@ function StagePanel({monitor,profile,sharedCascade,session,deployment,refresh}:{
   const columns:ComponentProps<typeof Table<StageRow>>['columns']=[
     {title:'阶段',width:cascade?'25%':undefined,render:(_,r)=>label(r)},
     {title:'Docker',width:cascade?'15%':undefined,render:(_,r)=>dockerLabel(r)},
-    {title:'可路由',width:cascade?'10%':undefined,render:(_,r)=>readyLabel(r.ready)},
+    {title:'Native 可路由',width:cascade?'14%':undefined,render:(_,r)=>readyLabel(r.ready)},
     {title:'显存',width:cascade?'14%':undefined,align:'right',render:(_,r)=>memoryLabel(r.memory)},
-    {title:'健康状态',width:cascade?'21%':undefined,render:(_,r)=>healthSummary(observeHealth(r))},
+    {title:'健康状态',width:cascade?'17%':undefined,render:(_,r)=>healthSummary(observeHealth(r))},
     {title:'操作',width:cascade?'15%':undefined,align:'right',render:(_,r)=>actions(r)},
   ]
   const narrowRows=(group:StageRow[])=>group.map(row=><article key={row.service}>
     <div className="title">{label(row)}{dockerLabel(row)}</div>
     <div className="title"><small>{row.apiWorker?healthSummary(observeHealth(row)):
-      <>可路由 {readyLabel(row.ready)} · 显存 {memoryLabel(row.memory)} · {healthSummary(observeHealth(row))}</>}</small>{actions(row)}</div>
+      <>Native 可路由 {readyLabel(row.ready)} · 显存 {memoryLabel(row.memory)} · {healthSummary(observeHealth(row))}</>}</small>{actions(row)}</div>
   </article>)
   return <section className={'panel inferenceStagePanel'+(cascade?' inferenceCascadeStage':'')} aria-label="流水线与 Stage">
     <div className="title"><h2>流水线与 Stage</h2><Button type="link" size="small" onClick={deployment}>部署信息</Button></div>
@@ -165,6 +183,7 @@ function StagePanel({monitor,profile,sharedCascade,session,deployment,refresh}:{
         <div className="inferenceStageWide"><Table<StageRow> flat size="small" tableLayout="fixed" scroll={undefined}
           rowKey="service" dataSource={workers} pagination={false} columns={columns} aria-label="API Worker 状态"/></div>
         <div className="inferenceStageNarrow">{narrowRows(workers)}</div>
+        {workers.some(w=>workerReadiness(w.replicas)===null)&&<small>有 API Worker 的 Docker 探针结果缺失。</small>}
       </section>}
       {cascade&&(sharedCascade||workers.length>0)&&missingWorkers.length>0&&
         <small>当前采集器未返回 API {missingWorkers.join('、')} 容器观测。</small>}
