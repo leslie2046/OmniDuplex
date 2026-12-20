@@ -178,7 +178,7 @@ for(const scope of ['service','instance'] as const)test('管理员 Stage 重启�
   await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
   await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{active:[],events:[]}}))
   await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:new Date(Date.now()-86400000).toISOString(),end:new Date().toISOString(),step_minutes:60,buckets:[]}}))
-  await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:new Date().toISOString(),monitors:[{id:'gpu-node-a',service:'cascade',profile:'cascade_judge_9b',status:'ok',snapshot:{...snapshot,sampled_at:new Date().toISOString()}}]}}))
+  await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:new Date().toISOString(),monitors:[{id:'gpu-node-a',service:'cascade',profile:'cascade_judge_9b',status:'ok',snapshot:{...snapshot,sampled_at:new Date().toISOString(),api_asr_worker:[{...replica,id:'abcdef012345'}]}}]}}))
   let maintenance={service:'cascade',paused:false,version:0,active_sessions:2,updated_at:null as string|null,state:'accepting'}
   await page.route('**/api/admin/inference/maintenance',r=>r.fulfill({json:[maintenance]}))
   await page.route('**/api/admin/inference/maintenance/cascade',r=>{
@@ -216,9 +216,20 @@ for(const scope of ['service','instance'] as const)test('管理员 Stage 重启�
     return r.fulfill({json:operation})
   })
   await page.goto('/services/cascade/operations')
-  const restart=page.getByRole('button',{name:'重启 judge',exact:true})
+  const stageTable=page.getByRole('table',{name:'Stage 独立运维'})
+  const restart=stageTable.getByRole('button',{name:'重启 judge',exact:true})
+  const head=stageTable.getByRole('button',{name:'重启 head',exact:true})
+  const worker=stageTable.getByRole('button',{name:'重启 asr-api',exact:true})
+  const reason=page.getByRole('tooltip')
+  await expect(stageTable.getByRole('columnheader')).toHaveText(['Stage','操作'])
+  await expect(stageTable.getByRole('button')).toHaveText(Array(7).fill('重启'))
   await expect(restart).toBeDisabled()
-  await expect(page.getByRole('region',{name:'Stage 远程运维'}).getByText('未进入维护',{exact:true}).first()).toBeVisible()
+  await restart.focus()
+  await expect(reason).toHaveText('未进入维护')
+  await restart.press('Enter')
+  await expect(page.getByRole('dialog',{name:'确认重启 Stage'})).toHaveCount(0)
+  await restart.press('Escape')
+  await expect(reason).toHaveCount(0)
   if(scope==='service'){
     await page.getByRole('button',{name:'进入维护',exact:true}).click()
     await page.getByRole('dialog',{name:'确认进入维护'}).getByRole('button',{name:'暂停新连接',exact:true}).click()
@@ -231,9 +242,14 @@ for(const scope of ['service','instance'] as const)test('管理员 Stage 重启�
     await expect(page.getByText('正常接入',{exact:true})).toBeVisible()
   }
   await expect(restart).toBeEnabled()
-  await expect(page.getByText('网关已排空 · 可提交维护操作',{exact:true}).first()).toBeVisible()
-  await expect(page.getByRole('button',{name:'重启 head',exact:true})).toHaveCount(0)
-  await expect(page.getByRole('button',{name:'重启 llm-api',exact:true})).toHaveCount(0)
+  await expect(head).toBeDisabled()
+  if(scope==='instance'){
+    await expect(worker).toBeDisabled()
+    await worker.focus()
+    await expect(reason).toHaveText('未进入整服务维护')
+  }else{
+    await expect(worker).toBeEnabled()
+  }
   await restart.click()
   const dialog=page.getByRole('dialog',{name:'确认重启 Stage'})
   await expect(dialog).toBeVisible()
@@ -246,6 +262,12 @@ for(const scope of ['service','instance'] as const)test('管理员 Stage 重启�
   await expect(page.getByText('Stage 已恢复可路由',{exact:true})).toBeVisible()
   expect(posts).toBe(1)
   await page.setViewportSize({width:390,height:844})
+  await head.click({force:true})
+  await expect(reason).toHaveText('不支持远程重启')
+  await expect(dialog).not.toBeVisible()
+  expect(posts).toBe(1)
+  const targetSize=await head.boundingBox()
+  expect(Math.min(targetSize!.width,targetSize!.height)).toBeGreaterThanOrEqual(44)
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
 })
 
