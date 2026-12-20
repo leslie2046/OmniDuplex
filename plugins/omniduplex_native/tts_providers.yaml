@@ -1007,10 +1007,12 @@ xfyun_clone:
       field: rdn
   models:
     x5_clone:
+      description: 标准版 · 增量文本
       voice_source: "account"
       source: "https://www.xfyun.cn/doc/spark/reproduction.html"
       voices: []
     x6_clone:
+      description: 多风格版 · 完整文本
       streaming_input: false
       input_mode: complete
       parameters:

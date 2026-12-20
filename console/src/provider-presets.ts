@@ -24,10 +24,16 @@ export function presetFor(name:string){
 
 // Keep real provider records authoritative. Missing presets are placeholders,
 // never database IDs, and cannot be used by model or inference operations.
-export function withProviderPresets(providers:Provider[]):Provider[]{
-  return providerPresets.map(p=>providers.find(row=>presetFor(row.name)?.id===p.id)||{
-    id:'preset:'+p.id,name:p.name,base_url:p.baseUrl,connection_ref:null,
-    enabled:false,configured:false,has_api_key:false,version:0,models:[]
+export function withProviderPresets(catalog:Catalog|undefined):Provider[]{
+  return providerPresets.map(p=>{
+    const saved=catalog?.providers.find(row=>presetFor(row.name)?.id===p.id)
+    const models=saved?.models??[]
+    const known=new Set(models.filter(model=>model.kind==='tts').map(model=>model.model_id))
+    const previews=Object.entries(catalog?.tts_presets?.[p.id]??{}).filter(([id])=>!known.has(id))
+      .map(([id,tts_inventory]):Provider['models'][number]=>({id:'preset:'+p.id+':'+id,model_id:id,alias:id,
+        kind:'tts',enabled:false,version:0,app_count:0,tts_inventory}))
+    return {...(saved??{id:'preset:'+p.id,name:p.name,base_url:p.baseUrl,connection_ref:null,
+      enabled:false,configured:false,has_api_key:false,version:0}),models:[...models,...previews]}
   })
 }
 
@@ -42,6 +48,6 @@ export function supportsDiscovery(provider:Provider){
   return !['openai','volcengine','xfyun'].includes(id||'')&&(id!=='minimax'||!provider.base_url.endsWith('/anthropic'))
 }
 
-export function supportsTTS(provider:Provider){
-  return ['qwen','vllm','minimax','openai','volcengine','xfyun'].includes(presetFor(provider.name)?.id||'')
+export function supportsCustomTTSModels(provider:Provider){
+  return ['vllm','minimax','openai','volcengine'].includes(presetFor(provider.name)?.id||'')
 }

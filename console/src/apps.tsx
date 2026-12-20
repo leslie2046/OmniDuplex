@@ -7,25 +7,29 @@ import type { Schema, ApiBody, ApiResponse } from './api-contract'
 import SessionLogs from './session-logs'
 import ConfigurationPanel from './session-defaults'
 import { appModes, canConnectApp } from './app-modes'
+import { findLlmChoice, llmPlaceholder, selectableLlmChoices, useLlmCatalog } from './llm-catalog'
 import quickstart from './quickstart.py?raw'
 import './apps.css'
 
 type App = Schema['AppView']
-type ApiModel=ApiResponse<'/api/me/apps/available-api-models'>[number]
-function useApiModels(session:Session,enabled:boolean){
-  return useQuery({queryKey:['available-api-models',session.user.id],queryFn:()=>request<ApiModel[]>(root+'/available-api-models'),enabled})
-}
+type ApiModel=ApiResponse<'/api/me/apps/available-api-asr-models'>[number]
 function useApiAsrModels(session:Session,enabled:boolean){
   return useQuery({queryKey:['available-api-asr-models',session.user.id],queryFn:()=>request<ApiModel[]>(root+'/available-api-asr-models'),enabled})
 }
 const apiOptions=(rows:ApiModel[]|undefined)=>(rows||[]).map(m=>({value:m.id,label:m.provider_name+' / '+m.model_id}))
-function LlmChoice({value,onChange,models}:{value:string;onChange:(value:string)=>void;models:ReturnType<typeof useApiModels>}){
-  const options=[{value:'',label:'本地 LLM · 服务端配置'},...apiOptions(models.data?.filter(m=>m.id!=='local-llm'))]
-  if(value==='local-llm')options.unshift({value,label:'本地 LLM · 已绑定托管能力实例'})
-  else if(value&&!options.some(o=>o.value===value))options.push({value,label:'当前绑定不可用（请选择可用模型）'})
-  return <><label>语言模型（LLM）<Select aria-label="语言模型（LLM）" value={value} options={options}
-    loading={models.isFetching} onChange={onChange}/></label>
-    {models.isError&&<Alert type="error" message="LLM 模型目录读取失败" action={<Button onClick={()=>models.refetch()}>重试</Button>}/>}</>
+function LlmChoice({value,onChange,models,apiSpeech}:{value:string;onChange:(value:string)=>void;
+  models:ReturnType<typeof useLlmCatalog>;apiSpeech:boolean}){
+  const selected=findLlmChoice(models.choices,value||null,apiSpeech)
+  const choices=selectableLlmChoices(models.choices,apiSpeech)
+  return <><label>语言模型（LLM）<Select aria-label="语言模型（LLM）" value={selected?.id}
+    options={choices.map(m=>({value:m.id,label:m.label}))} disabled={!choices.length}
+    placeholder={llmPlaceholder(models,value)} loading={models.isFetching} onChange={id=>{
+      const choice=choices.find(m=>m.id===id)
+      if(choice)onChange(choice.binding_id??'')
+    }}/></label>
+    {models.isError?<Alert type="error" message="LLM 模型目录读取失败" action={<Button onClick={()=>models.refetch()}>重试</Button>}/>:
+      models.isSuccess&&value&&!selected?<small role="alert">原绑定已不可用，请重新选择。</small>:
+      models.isSuccess&&!choices.length?<small>请检查全级联服务或供应商配置。</small>:null}</>
 }
 const asrOptions=(rows:ApiModel[]|undefined)=>[{value:'',label:'本地 ASR · 服务端配置'},...apiOptions(rows)]
 function AsrChoice({value,onChange,models}:{value:string;onChange:(value:string)=>void;models:ReturnType<typeof useApiAsrModels>}){
@@ -140,10 +144,10 @@ export default function Apps({session,route}:{session:Session;route:string}){
   const [name,setName]=useState('')
   const [model,setModel]=useState<App['model']>('cascade')
   const [bound,setBound]=useState('')
-  const models=useApiModels(session,model==='cascade')
+  const models=useLlmCatalog(session.user.id,model==='cascade')
   const [asr,setAsr]=useState('')
   const asrs=useApiAsrModels(session,model==='cascade')
-  const validBinding=model!=='cascade'||((!bound||!models.isError&&!!models.data?.some(m=>m.id===bound))&&(!asr||!asrs.isError&&!!asrs.data?.some(m=>m.id===asr)))
+  const validBinding=model!=='cascade'||(!models.isPending&&(!bound||!!findLlmChoice(models.choices,bound))&&(!asr||!asrs.isError&&!!asrs.data?.some(m=>m.id===asr)))
   const [description,setDescription]=useState('')
   const [expiry,setExpiry]=useState('')
   const [error,setError]=useState('')
@@ -159,6 +163,7 @@ export default function Apps({session,route}:{session:Session;route:string}){
   const showKeys=own&&tab==='keys'
   const showLogs=!!current&&tab==='logs'
   const managed=list.data?.find(a=>a.id===managedId)
+  const apiSpeech=!!(asr||target?.model===model&&operation==='edit'&&target?.tts_model_id)
   const keys=useQuery({queryKey:['keys',session.user.id,id],enabled:!!current&&showKeys,
     queryFn:()=>request<Key[]>(root+'/'+id+'/keys'),refetchInterval:60000})
   const mcpGrants=useQuery({queryKey:['app-mcp',session.user.id,id],enabled:!!current&&showKeys,
@@ -179,7 +184,7 @@ export default function Apps({session,route}:{session:Session;route:string}){
     refreshProviderReferences()
   }
   async function submit(){
-    if(busy||(!operation&&!creating)||(creating&&(!name.trim()||!validBinding)))return
+    if(busy||(!operation&&!creating)||(creating&&(!name.trim()||!validBinding))||(operation==='edit'&&!validBinding))return
     const csrf=session.csrf
     const url=root+'/'+target?.id
     const spec={name:name.trim(),description:description.trim(),model,...(creating&&model==='cascade'?{provider_model_id:bound||null,asr_model_id:asr||null}:{})} satisfies ApiBody<'/api/me/apps','post'>
@@ -193,8 +198,13 @@ export default function Apps({session,route}:{session:Session;route:string}){
         if(getPath()==='/apps/create')navigate(address(app.id))
       }else if(target){
         if(operation==='edit'||operation==='toggle'){
-          await request<App>(url,csrf,{...spec,...(operation==='edit'&&target.model!==model?{provider_model_id:model==='cascade'?(bound||null):null,asr_model_id:model==='cascade'?(asr||null):null}:{}),version:target.version,
+          const bindings=operation==='edit'&&model==='cascade'?{
+            ...(target.model!==model||bound!==(target.provider_model_id??'')?{provider_model_id:bound||null}:{}),
+            ...(target.model!==model||asr!==(target.asr_model_id??'')?{asr_model_id:asr||null}:{})
+          }:{}
+          await request<App>(url,csrf,{...spec,...bindings,version:target.version,
             enabled:operation==='toggle'?!target.enabled:target.enabled},'PATCH')
+          if('provider_model_id' in bindings)void queries.invalidateQueries({queryKey:['app-defaults',session.user.id,target.id]})
         }else if(operation==='delete'){
           await request(url+'?version='+target.version,csrf,undefined,'DELETE')
           navigate('/apps')
@@ -251,7 +261,7 @@ ws.on('message', data => {
         <label>应用名称<Input required value={name} maxLength={24} placeholder="例如，智能客服" onChange={e=>setName(e.target.value)}/></label>
         <label>用途说明<Input value={description} maxLength={80} placeholder="选填" onChange={e=>setDescription(e.target.value)}/></label>
         <label>推理模式<Select aria-label="推理模式" value={model} onChange={setModel} options={Object.entries(appModes).map(([value,label])=>({value,label}))}/></label>
-        {model==='cascade'?<><LlmChoice value={bound} onChange={setBound} models={models}/><AsrChoice value={asr} onChange={setAsr} models={asrs}/></>:<Notice>{model==='aura'?'AURA 2 连接已运行的 AURA Stage 服务，支持语音与文本。':'端到端模式由独立实例提供，实时网关暂未开放。'}</Notice>}
+        {model==='cascade'?<><LlmChoice value={bound} onChange={setBound} models={models} apiSpeech={!!asr}/><AsrChoice value={asr} onChange={setAsr} models={asrs}/></>:<Notice>{model==='aura'?'AURA 2 连接已运行的 AURA Stage 服务，支持语音与文本。':'端到端模式由独立实例提供，实时网关暂未开放。'}</Notice>}
         {error&&<Alert type="error" message={error}/>}
         <div className="appFormActions"><Button type="primary" htmlType="submit" loading={busy} disabled={!name.trim()||!validBinding} icon={<Icon name="Check" size={16}/>}>创建应用</Button></div>
       </form></section><section className="panel"><h2>接入步骤</h2><div className="appSteps">{['绑定一种推理模式','配置会话和工具','在应用内创建密钥','通过 WebSocket 接入'].map((step,i)=><div key={step}>{'0'+(i+1)}　{step}</div>)}</div><Notice>创建应用不会启动新的推理实例。浏览器在线调试无需创建长期密钥。</Notice></section></div></>:
@@ -305,7 +315,7 @@ ws.on('message', data => {
           </div>
         </section>
         <section className="panel"><h2>应用信息</h2><dl><dt>App ID</dt><dd>{id}</dd>
-          <dt>推理模式</dt><dd>{appModes[current.model]}</dd><dt>调用标识</dt><dd>{current.model}</dd>{current.model==='cascade'&&<><dt>LLM 绑定</dt><dd>{!current.provider_model_id||current.provider_model_id==='local-llm'?'本地 LLM':current.provider_model_id}</dd><dt>ASR 绑定</dt><dd>{current.asr_model_id||'本地 ASR'}</dd></>}
+          <dt>推理模式</dt><dd>{appModes[current.model]}</dd><dt>调用标识</dt><dd>{current.model}</dd>{current.model==='cascade'&&<><dt>LLM 绑定</dt><dd>{findLlmChoice(models.choices,current.provider_model_id??null,!!(current.asr_model_id||current.tts_model_id))?.label??llmPlaceholder(models,current.provider_model_id)}</dd><dt>ASR 绑定</dt><dd>{current.asr_model_id||'本地 ASR'}</dd></>}
           <dt>云端工具</dt><dd>{current.mcp_tool_count??'—'} 个 <a href={address(current.id)+'/tools'} onClick={followLink}>管理授权</a></dd><dt>有效密钥</dt><dd>{current.active_keys} 把</dd><dt>用途</dt><dd>{current.description||'未填写'}</dd></dl>
           <h3>接入检查</h3>
           {canConnect&&<><code className="snippet">{wsUrl}</code><CopyButton value={wsUrl} label="复制地址"/></>}
@@ -319,13 +329,13 @@ ws.on('message', data => {
       {managed&&<div className="appForm"><Button icon={<Icon name="ArrowUpRight"/>} href={address(managed.id)} onClick={()=>setManagedId(undefined)}>应用详情</Button><Button onClick={()=>{setManagedId(undefined);open('edit',managed)}}>编辑应用</Button>{owns(managed)&&<><Button icon={<Icon name="Power"/>} onClick={()=>{setManagedId(undefined);open('toggle',managed)}}>{managed.enabled?'停用应用':'启用应用'}</Button><Button danger onClick={()=>{setManagedId(undefined);open('delete',managed)}}>删除应用</Button></>}</div>}
     </Dialog>
     <Dialog open={!!operation} title={title} danger={operation==='removeKey'||operation==='delete'||operation==='revoke'||operation==='rotate'||operation==='toggle'&&target?.enabled}
-      okText={title} confirmLoading={busy} okButtonProps={{disabled:(editing||issuing)&&!name.trim()||editing&&model!==target?.model&&!validBinding}}
+      okText={title} confirmLoading={busy} okButtonProps={{disabled:(editing||issuing)&&!name.trim()||editing&&!validBinding}}
       onOk={submit} onCancel={()=>{if(!busy)setOperation(undefined)}}>
       <div className="appForm">
         {(editing||issuing)&&<label>{editing?'应用名称':'密钥用途'}<Input autoFocus value={name} maxLength={64} onChange={e=>setName(e.target.value)}/></label>}
         {editing&&<><label>应用用途<Input value={description} maxLength={256} onChange={e=>setDescription(e.target.value)}/></label>
           <label>推理模式<Select value={model} onChange={setModel} options={Object.entries(appModes).map(([value,label])=>({value,label}))}/></label>
-          {model==='cascade'&&target?.model!==model&&<><LlmChoice value={bound} onChange={setBound} models={models}/><AsrChoice value={asr} onChange={setAsr} models={asrs}/></>}
+          {model==='cascade'&&<><LlmChoice value={bound} onChange={setBound} models={models} apiSpeech={apiSpeech}/><AsrChoice value={asr} onChange={setAsr} models={asrs}/></>}
           <small>保存修改将断开当前应用的连接。切换模式前请先保存配置草稿。</small></>}
         {issuing&&<label>到期时间（本地时间，留空长期有效）<Input type="datetime-local" value={expiry} onChange={e=>setExpiry(e.target.value)}/></label>}
         {operation==='rotate'&&<p>创建成功后立即吊销旧密钥 {key?.prefix}…，使用旧密钥的连接将断开。请及时更新客户端。</p>}

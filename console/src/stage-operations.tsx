@@ -1,6 +1,6 @@
 import {useRef,useState} from 'react'
 import {useQuery,useQueryClient} from '@tanstack/react-query'
-import {Alert,Button,Dialog,Empty,Notice,Spin,Tag} from './ui'
+import {Alert,Button,Dialog,Empty,Notice,Popover,Spin,Table,Tag} from './ui'
 import {formatTime,request,type Session} from './client'
 import type {ApiBody,ApiResponse} from './api-contract'
 import {useMaintenance} from './service-maintenance'
@@ -20,6 +20,13 @@ const supported=(name:string):name is Body['service']=>['asr','judge','llm','tal
 
 export function useStageTargets(session:Session){
   return useQuery({queryKey:['stage-targets',session.user.id],queryFn:()=>request<ApiResponse<'/api/admin/inference/stage-operations/targets'>>(root+'/targets'),enabled:session.user.role==='admin'})
+}
+
+function UnavailableRestart({service,reason}:{service:string;reason:string}){
+  const [open,setOpen]=useState(false)
+  return <Popover content={reason} placement="topRight" trigger={['hover','focus']} open={open} onOpenChange={setOpen}>
+    <Button size="small" autoInsertSpace={false} aria-label={'重启 '+service} aria-disabled="true" onClick={()=>setOpen(true)}>重启</Button>
+  </Popover>
 }
 
 function OperationItem({op,session}:{op:Operation;session:Session}){
@@ -116,18 +123,19 @@ export default function StageOperations({monitor,session}:{monitor:Monitor;sessi
     <Notice>实验功能，仅供已断开会话的受控测试。重启可能中断会话；Head 和 LLM API 不支持此操作。API ASR Worker 要求整服务维护排空，重启后验证 Head 到 Worker 的 socket 通信。可路由不代表实际推理成功。路由池在线滚动重启需保留健康的其他实例；重启后需通过实际生成探测再恢复。</Notice>
     {history.isPending?<Spin/>:history.isError?<Alert type="error" message="无法读取运维记录" action={<Button onClick={()=>history.refetch()}>重试</Button>}/>:<>
       <Notice>{drained?'网关已排空。请确认不存在直连或 Native 在途请求，再提交维护操作。':drainReason(false)+'。暂停新连接后，已有网关会话自然结束，不强制断开。'}</Notice>
-      <div className="inferenceOperationRows" aria-label="Stage 独立运维">
-        <div className="inferenceOperationRow inferenceOperationHeader"><b>Stage</b><b>操作条件</b><b>操作</b></div>
-        {inventory.map(stage=>{
-          const target=candidates.find(t=>t.service===stage.service)
-          const reason=!supported(stage.service)?'不支持远程重启':!fresh?'运行状态未知':!target?'目标副本不符合条件':!drained||target.service==='asr-api'&&!serviceDrained?drainReason(target.service==='asr-api'):blocked?'存在未结束的任务':'网关已排空 · 可提交维护操作'
-          return <div className="title inferenceOperationRow" key={stage.service}>
-            <b>{stage.service==='judge'?'Response Judge':stage.service==='llm-api'?'LLM API':stage.service==='asr-api'?'API ASR Worker':stage.service}</b>
-            <small>{reason}</small>
-            {target?<Button danger size="small" disabled={blocked||busy||(target.service==='asr-api'&&!serviceDrained)} onClick={()=>select(target)}>重启 {target.service}</Button>:<span>—</span>}
-          </div>
-        })}
-      </div>
+      {inventory.length>0&&<Table flat size="small" className="inferenceOperationTable" aria-label="Stage 独立运维"
+        dataSource={inventory} rowKey="service" pagination={false} scroll={undefined} columns={[
+          {title:'Stage',rowScope:'row',render:(_,stage)=><b>{stage.service==='judge'?'Response Judge':stage.service==='llm-api'?'LLM API':stage.service==='asr-api'?'API ASR Worker':stage.service}</b>},
+          {title:'操作',align:'right',render:(_,stage)=>{
+            const target=candidates.find(entry=>entry.service===stage.service)
+            const serviceOnly=stage.service==='asr-api'
+            const reason=!supported(stage.service)?'不支持远程重启':!fresh?'运行状态未知':
+              !target?'目标副本不符合条件':!drained||(serviceOnly&&!serviceDrained)?drainReason(serviceOnly):
+              blocked?'存在未结束的任务':busy?'正在提交重启':undefined
+            if(reason||!target)return <UnavailableRestart service={stage.service} reason={reason??'目标副本不符合条件'}/>
+            return <Button danger size="small" autoInsertSpace={false} aria-label={'重启 '+stage.service} onClick={()=>select(target)}>重启</Button>
+          }},
+        ]}/>}
       {!candidates.length&&<Notice>当前没有符合重启条件的单副本 Stage。</Notice>}
     </>}
     </section>

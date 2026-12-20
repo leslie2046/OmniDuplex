@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OmniDuplex · Stage 重启操作审核稿</title>
+  <link rel="stylesheet" href="ui/tokens.css">
+  <link rel="stylesheet" href="ui/console.css">
+  <link rel="stylesheet" href="ui/controls.css">
+  <link rel="stylesheet" href="ui/components.css">
+  <style>
+    .restart-table { table-layout: fixed; }
+    .restart-table th:last-child, .restart-table td:last-child { width: var(--od-access-inset); }
+    .restart-table tbody th { background: var(--od-surface); color: var(--od-text); font-weight: 600; text-align: start; }
+    .restart-table tbody :is(th, td) { height: var(--od-row); border-block-end: 1px solid var(--od-line); }
+    .restart-table tbody tr:last-child :is(th, td) { border-block-end: 0; }
+    .restart-action { position: relative; display: inline-flex; }
+    .restart-action button { min-height: var(--od-compact); padding: var(--od-space-1) var(--od-space-3); }
+    .restart-action button:not([aria-disabled]) { color: var(--od-danger); border-color: var(--od-danger); }
+    .restart-action button[aria-disabled] { color: var(--od-muted); background: var(--od-bg); cursor: not-allowed; }
+    .restart-tip {
+      position: absolute; z-index: 2; inset-inline-end: 0;
+      inset-block-end: calc(100% + var(--od-space-2)); width: max-content;
+      max-width: min(var(--od-sidebar), calc(100vw - var(--od-space-8))); white-space: normal;
+      background: var(--od-surface); color: var(--od-text); border: 1px solid var(--od-line);
+      border-radius: var(--od-control-radius); padding: var(--od-space-2) var(--od-space-3);
+      text-align: start; box-shadow: var(--od-elevation);
+    }
+    @media (max-width: 1000px) { .restart-action button { min-height: var(--od-hit); } }
+  </style>
+</head>
+<body>
+  <aside aria-label="控制台导航">
+    <div class="brand"><i data-icon="AudioLines"></i>OmniDuplex</div>
+    <small>个人</small>
+    <span class="navlink"><span data-icon="ChartNoAxesCombined"></span>仪表盘</span>
+    <span class="navlink"><span data-icon="Mic"></span>Playground</span>
+    <span class="navlink"><span data-icon="Blocks"></span>应用</span>
+    <span class="navlink"><span data-icon="Network"></span>MCP</span>
+    <small>推理管理</small>
+    <span class="navlink on" aria-current="page"><span data-icon="Workflow"></span>推理服务</span>
+    <span class="navlink"><span data-icon="Boxes"></span>模型供应商</span>
+    <span class="navlink"><span data-icon="Bell"></span>告警中心</span>
+  </aside>
+  <header><div class="row crumb"><span>推理管理</span><span aria-hidden="true">›</span><strong>推理服务</strong></div>
+    <button id="theme" type="button" class="ghost" aria-label="切换主题"></button></header>
+  <main>
+    <div class="between"><div><h1>全级联</h1><small>运维 · gpu-node-a</small></div>
+      <label class="row"><span class="pill">原型</span><select id="scenario" aria-label="模拟维护状态">
+        <option value="accepting">未进入维护</option><option value="draining">会话排空中</option>
+        <option value="instance">实例已排空</option><option value="service">整服务已排空</option>
+        <option value="stale">运行状态未知</option><option value="busy">已有重启任务</option>
+      </select></label></div>
+    <section class="stack" aria-labelledby="restart-heading">
+      <h2 id="restart-heading">Stage 远程运维</h2>
+      <p id="maintenance" class="info" role="status"></p>
+      <table class="restart-table">
+        <thead><tr><th scope="col">Stage</th><th scope="col">操作</th></tr></thead>
+        <tbody id="restart-rows"></tbody>
+      </table>
+    </section>
+    <section class="stack" aria-labelledby="history-heading">
+      <h2 id="history-heading">操作记录</h2>
+      <div class="between"><div><strong>asr · bcc03f551ea1</strong><br><small>操作者 #1 · 2026/12/15 20:53:28</small></div>
+        <span class="pill">Stage 已恢复可路由</span></div>
+      <p id="feedback" role="status" hidden></p>
+    </section>
+  </main>
+  <dialog id="restart-dialog" aria-labelledby="dialogTitle"></dialog>
+  <script src="ui/icons.js"></script>
+  <script src="ui/components.js"></script>
+  <script>
+    const $=selector=>document.querySelector(selector)
+    const stages=[
+      {id:'head',label:'head',unsupported:true},
+      {id:'asr',label:'asr'},
+      {id:'judge',label:'Response Judge'},
+      {id:'llm',label:'llm'},
+      {id:'talker',label:'talker'},
+      {id:'code2wav',label:'code2wav'},
+      {id:'asr-api',label:'API ASR Worker',serviceOnly:true},
+    ]
+    const notices={
+      accepting:'未进入维护。暂停新连接后，已有网关会话自然结束，不强制断开。',
+      draining:'会话排空中 · 剩余 2 路。',
+      instance:'当前实例的网关已排空。API ASR Worker 仍须等待整服务排空。',
+      service:'网关已排空。请确认直连和 Native 在途请求均已结束。',
+      stale:'运行状态未知。请刷新监控后再尝试。',
+      busy:'当前实例有未结束的重启任务。',
+    }
+    const params=new URLSearchParams(location.search)
+    const scenario=$('#scenario')
+    const dialog=$('#restart-dialog')
+    const theme=$('#theme')
+    let activeTip
+    let trigger
+    let selected
+    scenario.value=Object.hasOwn(notices,params.get('state'))?params.get('state'):'accepting'
+    function setTheme(mode) {
+      document.documentElement.dataset.theme=mode
+      theme.innerHTML=mode==='dark'?icons.Sun:icons.Moon
+    }
+    function reason(stage) {
+      if(stage.unsupported)return '不支持远程重启'
+      switch(scenario.value){
+        case 'stale':return '运行状态未知'
+        case 'busy':return '存在未结束的任务'
+        case 'draining':return '会话排空中 · 剩余 2 路'
+        case 'accepting':return stage.serviceOnly?'未进入整服务维护':'未进入维护'
+        case 'instance':return stage.serviceOnly?'未进入整服务维护':''
+        default:return ''
+      }
+    }
+    function hideTip(){
+      if(activeTip)activeTip.hidden=true
+      activeTip=undefined
+    }
+    function showTip(button){
+      hideTip()
+      activeTip=document.getElementById(button.getAttribute('aria-describedby'))
+      activeTip.hidden=false
+    }
+    function render(){
+      hideTip()
+      $('#maintenance').textContent=notices[scenario.value]
+      $('#restart-rows').innerHTML=stages.map(stage=>{
+        const blocked=reason(stage)
+        return `<tr><th scope="row">${stage.label}</th><td><span class="restart-action">
+          <button type="button" data-stage="${stage.id}" aria-label="重启 ${stage.label}"
+            ${blocked?`aria-disabled="true" aria-describedby="why-${stage.id}"`:''}>重启</button>
+          ${blocked?`<small class="restart-tip" role="tooltip" id="why-${stage.id}" hidden>${blocked}</small>`:''}
+        </span></td></tr>`
+      }).join('')
+      $('#restart-rows').querySelectorAll('button[aria-disabled]').forEach(button=>{
+        button.onfocus=button.onpointerenter=()=>showTip(button)
+        button.onblur=hideTip
+        button.onpointerleave=()=>{if(document.activeElement!==button)hideTip()}
+      })
+    }
+    $('#restart-rows').onclick=event=>{
+      const button=event.target.closest('[data-stage]')
+      if(!button)return
+      if(button.hasAttribute('aria-disabled'))return showTip(button)
+      hideTip()
+      trigger=button
+      selected=stages.find(stage=>stage.id===button.dataset.stage)
+      odDialog(dialog,{title:'确认重启 Stage',danger:true,submit:'确认重启',content:`
+        <dl><dt>实例</dt><dd>gpu-node-a</dd><dt>Stage</dt><dd>${selected.id}</dd><dt>容器</dt><dd><code>bcc03f551ea1</code></dd></dl>
+        <p class="info">请确认已断开活动会话，且当前没有其他维护操作。重启仅作用于目标容器。</p>`})
+    }
+    dialog.onclick=event=>{if(event.target.closest('[data-do="close"]'))dialog.close()}
+    dialog.onclose=()=>trigger?.focus()
+    dialog.onsubmit=event=>{
+      event.preventDefault()
+      $('#feedback').textContent=`已模拟提交 ${selected.id} 重启。`
+      $('#feedback').hidden=false
+      dialog.close()
+    }
+    document.addEventListener('keydown',event=>{if(event.key==='Escape')hideTip()})
+    scenario.onchange=render
+    theme.onclick=()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark')
+    document.querySelectorAll('[data-icon]').forEach(node=>{node.innerHTML=icons[node.dataset.icon]||''})
+    setTheme(params.get('theme')==='dark'?'dark':'light')
+    render()
+  </script>
+</body>
+</html>

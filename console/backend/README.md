@@ -289,5 +289,7 @@ Console 从固定的 managed API Head 地址派生私有 POST /internal/omnidupl
 
 模型发现使用 5 秒异步总超时、1 MiB 响应上限，并在网络请求后复核管理员权限与供应商配置版本；配置已变更时拒绝返回旧目录。批量导入沿用统一事务锁顺序，拒绝未配置、停用和探测中的供应商，保留去重、500 模型上限及原子提交。未新增数据库迁移。CI 与实际供应商目录联调待验证。
 
-分类适配：硅基流动使用官方 [sub_type 筛选](https://api-docs.siliconflow.cn/docs/api/models-get)（chat / speech-to-text）；Xinference 使用 model_type、model_ability（audio2text），旧版 audio 描述尝试 [音频注册目录](https://inference.readthedocs.io/en/latest/models/index.html)；DeepSeek 使用[模型目录](https://api-docs.deepseek.com/api/list-models/)的类型、模态及其旧版仅 LLM 的目录契约。vLLM、千问、MiniMax 的兼容列表使用明确的任务/能力元数据；标准 OpenAI 形状只返回 ID 时不能可靠区分能力，不猜测名称、不导入。千问支持[官方区域模型目录](https://help.aliyun.com/zh/model-studio/list-models)：将服务器 URL 配置为所在 workspace 的官方 HTTPS compatible-mode/v1 地址（或美国区域地址），服务端在同源 /api/v1/models 按 TG / ASR 能力分页获取。旧的通用兼容地址仍使用兼容列表，缺少能力元数据时不导入。MiniMax Anthropic-only 连接没有已接入的模型列表接口，保留手动添加。
+硅基流动通过官方 sub_type 筛选识别 chat 和 speech-to-text。Xinference 使用 model_type、model_ability（audio2text），旧版 audio 描述尝试音频注册目录。DeepSeek 读取模型目录的类型和模态，也兼容仅含 LLM 的旧版列表契约。[硅基流动](https://api-docs.siliconflow.cn/docs/api/models-get) · [Xinference](https://inference.readthedocs.io/en/latest/models/index.html) · [DeepSeek](https://api-docs.deepseek.com/api/list-models/)
+
+兼容列表优先使用供应商返回的任务、能力和模态。千问和 MiniMax 的兼容列表缺少这些字段时，服务端按上游返回的模型 ID 精确匹配该供应商在 `app/providers/` 下的 YAML 预置及别名，比较时忽略大小写，导入时保留上游 ID。无法匹配的条目会跳过。千问使用工作空间或美国区域官方地址时，从同源 `/api/v1/models` 按 TG 和 ASR 分页。MiniMax 的 Anthropic 连接仍使用手动添加。[MiniMax 兼容列表](https://platform.minimaxi.com/docs/api-reference/models/openai/list-models) · [千问区域模型目录](https://help.aliyun.com/zh/model-studio/list-models)
 

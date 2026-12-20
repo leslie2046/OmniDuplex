@@ -6,7 +6,7 @@ import { queries, request, type Session } from './client'
 import { followLink } from './router'
 import './providers.css'
 import { containsMask, maskedApiKey } from './credential-preview'
-import { pendingPreset, presetFor, supportsDiscovery, supportsTTS, withProviderPresets } from './provider-presets'
+import { pendingPreset, presetFor, supportsCustomTTSModels, supportsDiscovery, withProviderPresets } from './provider-presets'
 import { TTSVoiceLibrary } from './tts-voice-library'
 import type { ApiBody, ApiResponse, Schema } from './api-contract'
 
@@ -106,7 +106,8 @@ export default function ProvidersPanel({session}:{session:Session}){
   const [candidates,setCandidates]=useState<Candidate[]>([])
   const picked=candidates.filter(x=>x.selected)
   const [removal,setRemoval]=useState<string[]>()
-  const [voiceLibrary,setVoiceLibrary]=useState<{providerId:string;model:Model}>()
+  const [voiceLibrary,setVoiceLibrary]=useState<{providerId:string;modelId:string}>()
+  const restoreVoiceFocus=useRef<string>(undefined)
 
   const [busy,setBusy]=useState(false)
   const guard=useRef(false)
@@ -114,15 +115,26 @@ export default function ProvidersPanel({session}:{session:Session}){
 
   const term=q.trim().toLowerCase()
   const matches=(p:Provider,m:Model)=>(!kind||kind===m.kind)&&(!term||[p.name,m.model_id].join(' ').toLowerCase().includes(term))
-  const visible=withProviderPresets(list.data?.providers||[]).filter(p=>(!filter||status(p)===filter)&&
+  const providers=withProviderPresets(list.data)
+  const visible=providers.filter(p=>(!filter||status(p)===filter)&&
     (p.models.some(m=>matches(p,m))||!kind&&[p.name,...(presetFor(p.name)?.aliases||[])].some(n=>n.toLowerCase().includes(term))))
   const current=visible.find(p=>p.id===selected)||visible[0]
   const preset=pendingPreset(current)
-  const models=current?.models.filter(m=>matches(current,m))||[]
+  const matching=current?.models.filter(m=>matches(current,m))||[]
+  const ttsPresets=matching.filter(m=>m.tts_inventory?.preset)
+  const models=matching.filter(m=>!m.tts_inventory?.preset)
+  const discoverModels=!!current&&kind!=='tts'&&supportsDiscovery(current)
+  const addTTSModel=!!current&&(!kind||kind==='tts')&&supportsCustomTTSModels(current)
   const removing=removal!==undefined
   const eligible=models.filter(m=>m.app_count===0)
   const chosen=eligible.filter(m=>removal?.includes(m.id))
   useEffect(()=>setRemoval(undefined),[current?.id,q,kind,filter])
+  useEffect(()=>{
+    if(voiceLibrary||!restoreVoiceFocus.current)return
+    const buttons=document.querySelectorAll<HTMLButtonElement>('[data-voice-model="'+CSS.escape(restoreVoiceFocus.current)+'"]')
+    Array.from(buttons).find(button=>button.getClientRects().length)?.focus()
+    restoreVoiceFocus.current=undefined
+  },[voiceLibrary])
   const currentPage=Math.min(page,Math.max(1,Math.ceil(models.length/6)))
   const displayed=models.slice((currentPage-1)*6,currentPage*6)
   const reset=()=>{setQ('');setKind('');setFilter('');setPage(1)}
@@ -196,12 +208,12 @@ export default function ProvidersPanel({session}:{session:Session}){
       const result=await request<ApiResponse<'/api/admin/providers/{provider_id}/discover','post'>>(root+'/'+p.id+'/discover',session.csrf,undefined,'POST')
       setCandidates(previous=>{
         const prior=new Map(previous.map(x=>[x.id,x]))
-        const existing=new Map(p.models.map(m=>[m.model_id,m.kind]))
+        const existing=new Set(p.models.map(m=>m.kind+':'+m.model_id))
         return result.model_ids.flatMap(id=>{
           const old=prior.get(id)
-          const known=existing.has(id)
           const detected=result.kinds&&Object.hasOwn(result.kinds,id)?result.kinds[id]:undefined
           if(detected!=='llm'&&detected!=='asr')return []
+          const known=existing.has(detected+':'+id)
           return [{id,kind:detected,existing:known,selected:!known&&old?.kind===detected&&!!old.selected}]
         })
       })
@@ -216,11 +228,29 @@ export default function ProvidersPanel({session}:{session:Session}){
       onChange={e=>setRemoval(e.target.checked?[...removal,m.id]:removal.filter(id=>id!==m.id))}/>}
     <code className="providerModelId" title={m.model_id}>{m.model_id}</code>
   </label>
+  const connected=(p:Provider,m:Model)=>m.version>0&&!p.connection_ref&&(p.configured||m.credential_source==='model')
+  const manageVoices=(p:Provider,m:Model)=><Button type="text" size="small" data-voice-model={m.id}
+    onClick={()=>setVoiceLibrary({providerId:p.id,modelId:m.id})}>{connected(p,m)?'管理音色':'查看音色'}</Button>
   const actionFor=(p:Provider,m:Model)=><div className="catalogStatus">
-    {m.kind==='tts'&&!removing&&<Button type="text" size="small" onClick={()=>setVoiceLibrary({providerId:p.id,model:m})}>管理音色</Button>}
+    {m.kind==='tts'&&!removing&&manageVoices(p,m)}
     {m.app_count!==0?<small>{m.app_count?'引用中':'引用未知'}</small>:removing?<small>可移除</small>:
       <Button danger type="text" size="small" disabled={busy} onClick={()=>open({type:'remove',provider:p,items:[m]})}>移除</Button>}
   </div>
+  const voiceProvider=providers.find(p=>p.id===voiceLibrary?.providerId)
+  const voiceModel=voiceProvider?.models.find(m=>m.id===voiceLibrary?.modelId)
+  if(voiceProvider&&voiceModel)return <TTSVoiceLibrary key={voiceModel.id} session={session}
+    providerId={voiceProvider.id} providerName={voiceProvider.name} providerLogo={<ProviderLogo name={voiceProvider.name}/>}
+    presetId={presetFor(voiceProvider.name)?.id} connected={connected(voiceProvider,voiceModel)}
+    providerEnabled={voiceProvider.enabled} model={voiceModel} onClose={()=>{restoreVoiceFocus.current=voiceModel.id;setVoiceLibrary(undefined)}}/>
+  const presetStatus=(p:Provider,m:Model)=>{
+    if(!connected(p,m))return '待配置连接'
+    if(!p.enabled||!m.enabled)return '已停用'
+    return (m.tts_inventory?.official_voices||m.tts_inventory?.custom_voices)?'已启用':'待添加音色'
+  }
+  const voiceCount=(m:Model)=><span className="providerPresetDetails">{m.tts_inventory?.official_voices?m.tts_inventory.official_voices+' 个官方预置':'使用账号音色'}
+    {!!m.tts_inventory?.custom_voices&&<small>{m.tts_inventory.custom_voices} 个自定义</small>}</span>
+  const presetLabel=(m:Model)=><div className="providerPresetDetails"><code className="providerModelId">{m.model_id}</code>
+    {m.tts_inventory?.description&&<small>{m.tts_inventory.description}</small>}</div>
   const title=editor?.type==='remove'?'移除 '+editor.items.length+' 个模型？':editor?.type==='provider'?'连接配置 · '+(editor.provider?.name||editor.preset?.name):editor?.type==='model'?'添加模型':
     editor?.type==='import'?'批量添加模型 · '+editor.provider.name:editor?.type==='disable'?(editor.model?'停用模型':'停用供应商'):''
   return <>
@@ -232,16 +262,31 @@ export default function ProvidersPanel({session}:{session:Session}){
       {!editor&&error&&<Alert type="error" message={error}/>}
       {!current?<section className="panel"><h2>供应商</h2><Empty description="没有匹配的供应商或模型"><Button onClick={reset}>重置筛选</Button></Empty></section>:<div className="providerLayout">
         <section className="panel providerRail"><div className="title"><h2>供应商</h2><Tag>{visible.length} 个</Tag></div>{visible.map(p=><Button key={p.id} className="providerPick" type="text" aria-pressed={current.id===p.id} icon={<ProviderLogo name={p.name}/>} onClick={()=>{setSelected(p.id);setPage(1)}}>
-          <span className="providerPickText"><b>{p.name}</b><small>{p.configured?p.models.length+' 个模型 · '+status(p):'未配置'}</small></span><span className={'providerDot '+(p.enabled&&p.configured?'active':'')}/></Button>)}</section>
+          <span className="providerPickText"><b>{p.name}</b><small>{p.models.length?p.models.length+' 个模型 · '+status(p):status(p)}</small></span><span className={'providerDot '+(p.enabled&&p.configured?'active':'')}/></Button>)}</section>
         <div className="providerMain"><section className="panel providerSummary"><div className="title"><div className="identity"><i><ProviderLogo name={current.name}/></i><div><h2>{current.name}</h2><span className={'state '+(current.enabled&&current.configured?'active':'')}>{status(current)}</span></div></div>
           <div className="tools providerActions"><Balance key={current.id} provider={current} session={session}/><Button icon={<Icon name="Settings2"/>} onClick={()=>open(preset?{type:'provider',preset}:{type:'provider',provider:current})}>连接配置</Button>
           {!preset&&current.configured&&!current.connection_ref&&<Button size="small" disabled={busy} onClick={()=>current.enabled?open({type:'disable',provider:current}):void run(async()=>{await request(root+'/'+current.id,session.csrf,providerSpec(current,true),'PATCH')})}>{current.enabled?'停用供应商':'启用供应商'}</Button>}</div></div><div className="providerConnectionFacts"><div><small>服务器 URL</small><code>{current.base_url}</code></div><div><small>API Key</small><code>{maskedApiKey(current)||'未配置'}</code></div></div></section>
-          <section className="panel providerCatalog"><div className="title"><h2>模型目录</h2><div className="tools">{removing?<><Button onClick={()=>setRemoval(undefined)}>取消</Button>
+          {!!ttsPresets.length&&<section className="panel providerCatalog" aria-label="预置 TTS 模型">
+            <div className="title"><h2>预置 TTS 模型</h2></div>
+            {!current.configured&&<Notice>保存供应商连接后可管理自定义音色、试听，并在应用中选择模型。</Notice>}
+            <div className="wide"><Table<Model> flat rowKey="id" className="providerModels" dataSource={ttsPresets} pagination={false} columns={[
+              {title:'模型 ID',render:(_,m)=>presetLabel(m)},
+              {title:'官方音色',render:(_,m)=>voiceCount(m)},
+              {title:'状态',render:(_,m)=><div className="tools"><small>{presetStatus(current,m)}</small>{connected(current,m)&&switchFor(current,m)}</div>},
+              {title:'操作',align:'right',render:(_,m)=>manageVoices(current,m)}
+            ]}/></div>
+            <div className="narrow providerMobileModels">{ttsPresets.map(m=><article key={m.id}>
+              {presetLabel(m)}
+              <div className="title">{voiceCount(m)}<small>{presetStatus(current,m)}</small></div>
+              <div className="title">{manageVoices(current,m)}{connected(current,m)&&switchFor(current,m)}</div>
+            </article>)}</div>
+          </section>}
+          {(!ttsPresets.length||!!models.length||discoverModels||addTTSModel)&&<section className="panel providerCatalog"><div className="title"><h2>{ttsPresets.length?'其他模型':'模型目录'}</h2><div className="tools">{removing?<><Button onClick={()=>setRemoval(undefined)}>取消</Button>
             <Button type="primary" danger disabled={!chosen.length||busy} onClick={()=>open({type:'remove',provider:current,items:chosen})}>移除所选（{chosen.length}）</Button></>:<>
             <Button disabled={!models.length||busy} onClick={()=>setRemoval([])}>批量移除</Button>
-            {supportsTTS(current)&&<Button type={supportsDiscovery(current)?'default':'primary'} disabled={!current.configured||!current.enabled}
+            {addTTSModel&&<Button type={discoverModels?'default':'primary'} disabled={!current.configured||!current.enabled}
               icon={<Icon name="Plus"/>} onClick={()=>open({type:'model',provider:current,kind:'tts'})}>添加 TTS 模型</Button>}
-            {supportsDiscovery(current)?<Button type="primary" disabled={!current.configured||!current.enabled} icon={<Icon name="ScanSearch"/>} onClick={()=>open({type:'import',provider:current})}>批量添加</Button>:!supportsTTS(current)&&<Button type="primary" disabled={!!preset||!current.configured||!current.enabled} icon={<Icon name="Plus"/>} onClick={()=>open({type:'model',provider:current})}>添加模型</Button>}</>}</div></div>
+            {discoverModels&&<Button type="primary" disabled={!current.configured||!current.enabled} icon={<Icon name="ScanSearch"/>} onClick={()=>open({type:'import',provider:current})}>批量添加</Button>}</>}</div></div>
             {removing&&<div className="catalogRemoval"><label className="catalogLabel"><input type="checkbox"
               ref={el=>{if(el)el.indeterminate=chosen.length>0&&chosen.length<eligible.length}}
               disabled={!eligible.length} checked={!!eligible.length&&chosen.length===eligible.length}
@@ -259,7 +304,7 @@ export default function ProvidersPanel({session}:{session:Session}){
                 <span><small>类型</small><Tag>{kinds[m.kind]}</Tag></span><span><small>启用</small>{switchFor(current,m)}</span><span><small>引用应用</small>{refsFor(current,m)}</span>{actionFor(current,m)}
               </div></article>)}</div>
               <div className="title"><small>共 {models.length} 个模型</small><Pagination simple current={currentPage} total={models.length} pageSize={6} hideOnSinglePage showSizeChanger={false} onChange={setPage}/></div></>}
-          </section>
+          </section>}
         </div></div>}
     </>}
     <Dialog {...(editor?.type==='import'?{width:940}:{})} open={!!editor} title={title} confirmLoading={busy} danger={editor?.type==='disable'||editor?.type==='remove'} okText={editor?.type==='remove'?'确认移除':editor?.type==='import'?'添加所选模型':editor?.type==='model'?'添加模型':editor?.type==='disable'?'确认停用':'保存配置'}
@@ -287,6 +332,5 @@ export default function ProvidersPanel({session}:{session:Session}){
         {error&&<Alert type="error" message={error}/>}
       </div>}
     </Dialog>
-    {voiceLibrary&&<TTSVoiceLibrary key={voiceLibrary.model.id} session={session} {...voiceLibrary} onClose={()=>setVoiceLibrary(undefined)}/>}
   </>
 }

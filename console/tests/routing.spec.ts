@@ -53,6 +53,31 @@ test('旧书签转换、嵌套详情导航和刷新',async({page})=>{
   await expect(page.getByRole('heading',{name:'应用密钥'})).toBeVisible()
 })
 
+for(const width of [1440,390])test(`侧栏 GitHub 图标与开发文档 · ${width}`,async({page,context})=>{
+  await page.setViewportSize({width,height:width===390?844:920})
+  const repository='https://github.com/leslie2046/OmniDuplex'
+  await context.route(repository,r=>r.fulfill({body:'GitHub'}))
+  await page.goto('/providers')
+  if(width===390)await page.getByRole('button',{name:'切换侧栏'}).click()
+  const github=page.getByRole('link',{name:'GitHub 开源仓库（在新标签页打开）'})
+  const guide=page.getByRole('link',{name:'开发文档',exact:true})
+  await expect(github).toBeVisible()
+  await expect(github).toHaveText('')
+  await expect(github.locator('svg')).toBeVisible()
+  await expect(guide).toHaveAttribute('href','/guide')
+  const [iconBox,guideBox]=await Promise.all([github.boundingBox(),guide.boundingBox()])
+  expect(iconBox!.x+iconBox!.width).toBeLessThanOrEqual(guideBox!.x)
+  expect(iconBox!.y).toBeCloseTo(guideBox!.y,0)
+  if(width===390)expect(Math.min(iconBox!.width,iconBox!.height)).toBeGreaterThanOrEqual(44)
+  await guide.focus()
+  await page.keyboard.press('Shift+Tab')
+  await expect(github).toBeFocused()
+  const opened=page.waitForEvent('popup')
+  await github.press('Enter')
+  await expect(await opened).toHaveURL(repository)
+  await expect(page).toHaveURL(/\/providers$/)
+})
+
 test('非页面 Hash 不会被转换为 API 或认证路径',async({page})=>{
   await page.goto('/#auth/login')
   await expect(page.getByRole('heading',{name:'用户管理'})).toBeVisible()

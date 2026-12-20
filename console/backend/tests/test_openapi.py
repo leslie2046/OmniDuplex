@@ -94,7 +94,7 @@ def test_offline_http_contract(monkeypatch):
     assert {"icon_data", "discovered_at", "endpoint_preview", "authorization_preview"} <= models["ServerView"]["properties"].keys()
     assert "api_key_preview" in models["ProviderView"]["properties"]
     assert "/api/admin/inference/runtime" in paths
-    assert "api_asr_worker" in models["Snapshot"]["properties"]
+    assert {"api_llm_worker", "api_asr_worker", "api_tts_worker"} <= models["Snapshot"]["properties"].keys()
     assert "asr-api" in models["RestartRequest"]["properties"]["service"]["enum"]
     assert "asr-api" in models["LogRequest"]["properties"]["service"]["enum"]
     assert "asr-api" not in models["RollingRequest"]["properties"]["stage"]["enum"]

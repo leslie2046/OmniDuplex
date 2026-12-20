@@ -38,14 +38,20 @@
 .inferenceRuntimeGrid { display:grid;grid-template-columns:minmax(0,2.6fr) minmax(260px,1fr);align-items:start;gap:var(--od-space-4) }
 .inferenceRuntimeGrid>.panel { min-width:0;padding:var(--od-space-4);gap:var(--od-space-3) }
 .inferenceTopology { display:flex;gap:var(--od-space-1);min-width:0 }
+.inferenceCascadeStage .inferenceTopology { display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:var(--od-space-2) }
 .inferenceNodeWrap { flex:1;display:flex;align-items:center;gap:var(--od-space-1);min-width:0 }
 .inferenceNodeWrap>svg { flex:none;color:var(--od-muted) }
+.inferenceCascadeStage .inferenceNodeWrap>svg { display:none }
 .inferenceNode { display:grid;gap:var(--od-space-1);text-align:start;padding:var(--od-space-2);min-height:var(--od-row);flex:1;min-width:0;border:1px solid var(--od-line);border-radius:var(--od-control-radius);background:var(--od-bg);color:var(--od-text);font:inherit;cursor:pointer;overflow-wrap:anywhere }
 .inferenceNode:hover:not(:disabled) { border-color:var(--od-link);background:var(--od-selected) }
 .inferenceNode:disabled { cursor:default;color:var(--od-muted) }
 .inferenceStageWide { min-width:0 }
 .inferenceStageWide .ant-table-thead>tr>th,.inferenceStageWide .ant-table-tbody>tr>td { padding:var(--od-space-2);white-space:nowrap;font-size:var(--od-caption) }
 .inferenceStageWide .ant-table-tbody>tr.ant-table-row { height:calc(var(--od-row) - var(--od-space-2)) }
+.inferenceCascadeStage .inferenceStageWide :is(.ant-table-thead>tr>th,.ant-table-tbody>tr>td) { white-space:normal;overflow-wrap:anywhere }
+.inferenceWorkerGroup { min-width:0 }
+.inferenceWorkerGroup h3 { margin:0;padding:var(--od-space-2);background:var(--od-bg);color:var(--od-muted);font-size:var(--od-caption);font-weight:600 }
+.inferenceWorkerGroup .ant-table-thead { position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%) }
 .inferenceRowActions { gap:0;flex-wrap:nowrap;justify-content:flex-end }
 .inferenceRowActions .ant-btn { padding-inline:var(--od-space-1) }
 .inferenceStageNarrow { display:none }
@@ -100,21 +106,26 @@
   .inferenceDetailHeading .tools { flex-wrap:wrap }
   .inferenceMetrics.panel { padding:var(--od-space-3) }
   .inferenceMetrics>div { padding:0 var(--od-space-2) }
-  .inferenceTopology { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--od-space-2) }
+  .inferenceTopology,.inferenceCascadeStage .inferenceTopology { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--od-space-2) }
   .inferenceNodeWrap>svg { display:none }
   .inferenceNode { min-height:var(--od-hit) }
   .inferenceStageWide { display:none }
   .inferenceStageNarrow { display:block }
   .inferenceStageNarrow .title { gap:var(--od-space-1) }
+  .inferenceStageNarrow .title>small { min-width:0;overflow-wrap:anywhere }
   .inferenceStageNarrow .inferenceRowActions { justify-content:flex-start }
   .inferenceResponseMetrics strong { font-size:var(--od-heading) }
   .inferenceGpuPanel .title { align-items:flex-start }
 }
 
-.inferenceOperationRows { display:grid;grid-template-columns:minmax(0,1fr);margin-block:var(--od-space-3) }
-.inferenceOperationRow { display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr) minmax(0,10rem);gap:var(--od-space-3);padding-block:var(--od-space-2);border-block-end:1px solid var(--od-line) }
-.inferenceOperationRow>span,.inferenceOperationRow>.ant-btn { justify-self:end }
-@media(max-width:700px){.inferenceOperationRow{grid-template-columns:minmax(0,1fr) auto}.inferenceOperationRow>small{grid-column:1;grid-row:2}.inferenceOperationRow>.ant-btn,.inferenceOperationRow>span{grid-column:2;grid-row:1/3}}
+.inferenceOperationTable .ant-table-cell { overflow-wrap:anywhere }
+.inferenceOperationTable .ant-table-tbody > tr > th[scope="row"] { background:var(--od-surface);color:var(--od-text);padding:var(--od-space-3) }
+.inferenceOperationTable .ant-table-tbody > tr:last-child > th[scope="row"] { border-block-end:0 }
+.inferenceOperationTable .ant-table-cell .ant-btn { min-height:var(--od-compact) }
+.inferenceOperationTable .ant-table-cell .ant-btn[aria-disabled="true"] {
+  color:var(--od-muted);background:var(--od-bg);border-color:var(--od-line);cursor:not-allowed
+}
+@media(max-width:1000px){.inferenceOperationTable .ant-table-cell .ant-btn { min-height:var(--od-hit);min-width:var(--od-hit) }}
 
 
 /* V5: metrics live with their service, and history charts get the full canvas. */
@@ -149,16 +160,12 @@
   .alertStats { grid-template-columns:minmax(0,1fr) }
   .alertRecordWide { display:none }
   .alertRecordNarrow { display:grid;gap:var(--od-space-2) }
-  .inferenceOperationRow { grid-template-columns:minmax(0,1fr) minmax(0,9rem) }
 }
 
 .inferenceMaintenanceGrid { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--od-gap);align-items:start }
 .inferenceMaintenanceGrid>.panel { min-width:0 }
-.inferenceOperationHeader { font-size:var(--od-caption);color:var(--od-muted);background:var(--od-bg) }
-.inferenceOperationHeader>b:last-child { justify-self:end }
 @media(max-width:700px){
   .inferenceMaintenanceGrid { grid-template-columns:minmax(0,1fr) }
-  .inferenceOperationHeader { display:none }
 }
 
 .inferenceMaintenanceSummary strong { display:block;font:var(--od-title)/1.4 var(--od-metric);font-variant-numeric:tabular-nums }

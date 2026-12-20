@@ -15,6 +15,7 @@ PROFILES = {
     "cascade_judge_9b": ("head", "asr", "judge", "llm", "talker", "code2wav"),
     "aura": ("head", "asr", "llm", "talker", "code2wav"),
 }
+API_WORKER_FIELDS = {"llm-api": "api_llm_worker", "asr-api": "api_asr_worker", "tts-api": "api_tts_worker"}
 Profile = Literal["cascade_judge_9b", "aura", "e2e"]
 Service = Literal["cascade", "aura", "minicpm-o"]
 MAX_BYTES = 65536
@@ -113,7 +114,9 @@ class Snapshot(StrictModel):
     gpu_status: Literal["ok", "unavailable"]
     stages: list[Stage] = Field(max_length=7)
     gpus: list[GPU] = Field(max_length=64)
+    api_llm_worker: list[Replica] | None = Field(default=None, max_length=64)
     api_asr_worker: list[Replica] | None = Field(default=None, max_length=64)
+    api_tts_worker: list[Replica] | None = Field(default=None, max_length=64)
     native_readiness: NativeReadiness | None = None
     stage_memory: StageMemory | None = None
 
@@ -132,10 +135,10 @@ class Snapshot(StrictModel):
                     or any(s.mode != "coordinator" for s in native.stages)
                     or not -5 <= native.sampled_at - self.sampled_at.timestamp() <= 30):
                 raise ValueError("Invalid native readiness inventory")
-        if self.api_asr_worker is not None and (self.profile != "cascade_judge_9b" or self.docker_status != "ok"
-                                                 or not self.api_asr_worker):
-            raise ValueError("Invalid auxiliary ASR inventory")
-        replicas = [r.id for s in self.stages for r in s.replicas] + [r.id for r in self.api_asr_worker or []]
+        workers = [rows for field in API_WORKER_FIELDS.values() if (rows := getattr(self, field)) is not None]
+        if workers and (self.profile != "cascade_judge_9b" or self.docker_status != "ok" or not all(workers)):
+            raise ValueError("Invalid API worker inventory")
+        replicas = [r.id for s in self.stages for r in s.replicas] + [r.id for rows in workers for r in rows]
         if len(replicas) > 64 or len(set(replicas)) != len(replicas):
             raise ValueError("Invalid replica inventory")
         refs = [g.device_ref for g in self.gpus if g.device_ref is not None]
@@ -161,8 +164,8 @@ class Snapshot(StrictModel):
 def service_replicas(snapshot, service):
     if snapshot is None or snapshot.docker_status != "ok":
         return []
-    if service == "asr-api":
-        return snapshot.api_asr_worker or []
+    if service in API_WORKER_FIELDS:
+        return getattr(snapshot, API_WORKER_FIELDS[service]) or []
     return next((s.replicas for s in snapshot.stages if s.service == service), [])
 
 

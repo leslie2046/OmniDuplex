@@ -7,7 +7,7 @@
 
 `cascade` 在同一个 Head 上运行本地 ASR、LLM、TTS Stage 和三个 API Worker。请预留本地模型显存。按下文「Console 托管 API LLM 模型」配置签名密钥及三个独立的解析令牌。升级前先排空会话并停止旧部署。
 
-APP 通过现有模型列表选择本地 LLM（provider_model_id 为 local-llm）或托管模型 ID。asr_model_id 留空走本地，指定托管 ASR 时每轮提交整段音频进行非流式识别。两个选择独立生效。未绑定 LLM 的 APP 不可连接。直接连接 Head 且无路由签名时使用本地模型，托管模型须经 Console Gateway。
+应用通过 Console 模型目录选择本地 LLM 或托管模型。`asr_model_id` 留空走本地，指定托管 ASR 时每轮提交整段音频进行非流式识别。直接连接 Head 且无路由签名时使用本地模型，托管模型须经 Console Gateway。
 
 Build an image that includes `llm-api` and set `OMNI_IMAGE` to that image in
 `.env.pipeline`. Before switching profiles or upgrading the former in-Head API
@@ -93,6 +93,8 @@ OMNI_TTS_API_RESOLVE_TOKEN=<tts-resolver-token>
 同宿主机在 .env.console 设置 CONSOLE_PROVIDER_RESOLVER_HOST=true，再运行 `sh scripts/console.sh start`，API 端口仅绑定 127.0.0.1:18145（可用 CONSOLE_PROVIDER_RESOLVER_PORT 修改）。Head 地址须替换为实际受控私网入口。跨主机仅通过受信任的私有 HTTPS 反代暴露精确 POST 解析路径，限制来源为授权 Worker。默认公开 Console Nginx 拒绝 /internal/。Worker 拒绝非 loopback HTTP、重定向和环境代理；resolver token 与 route signing secret 分开，只交给 API Worker。
 
 初次启用需要协调升级 Console 和 Native 服务。管理员在预置供应商的连接配置中填写地址和 API Key，添加或导入并启用 LLM，随后在应用设置选择模型。模型和应用参数的变更由 Worker 在后续请求中解析。启用共享全级联时，本地与托管级联使用同一个 Head 地址。[共享全级联部署](DEPLOYMENT.md#cascade_shared)
+
+应用的 LLM 选项和显示名称由 `GET /api/me/apps/available-api-models` 提供。共享 Head 只返回一个本地选项，保存为 `provider_model_id: null`，已有 `local-llm` 绑定仍能识别。使用两个独立 Head 时，服务端默认路由和托管 Head 的本地模型分别列出，绑定 API ASR 或 TTS 的应用使用托管 Head。目录为空、读取失败或绑定已失效时，控制台展示对应状态。升级此目录需要同时更新 Console API 和 Web。
 
 托管供应商固定为 siliconflow/deepseek/xinference/vllm/qwen/minimax，按稳定预置身份选择适配器。云服务只接受官方 HTTPS API 根和非空密钥；自托管地址由管理员配置。API Key 使用 RSA-OAEP + AES-GCM 加密存入 PostgreSQL，私钥存于独立 providerkeys Volume（/srv/console/keys），必须与数据库分别安全备份并配套恢复，勿执行删除该 Volume 的 down -v。密钥轮换不需要重启 Worker；留空保留原密钥，显式清除会使云供应商不可绑定。
 

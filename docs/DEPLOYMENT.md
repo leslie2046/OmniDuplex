@@ -336,6 +336,8 @@ flowchart LR
 
 Docker socket 即使以 :ro 挂载也等价宿主机高权限。读写隔离为 HTTP scope 与不同 token，不是容器或 OS 级安全隔离；不得部署在公网。远程整组发布仍只支持默认 omniduplex-stages 项目的原有两种 profile，且必须显式 opt-in（CONTROL_RELEASE_ENABLED=1）。
 
+共享级联的 Node Agent 会分别采集 API ASR、LLM、TTS 容器。Head 就绪快照中的 API TTS 本地适配 Stage 由采集器单独校验，GPU Stage 就绪快照仍对应 ASR、Judge、LLM、Talker、Code2Wav。升级时先更新 Console API 和 Web，再执行 `sh scripts/pipeline.sh agent pull` 和 `sh scripts/pipeline.sh agent start`。可用 `sh scripts/pipeline.sh cascade verify` 检查 Head 和各个 Worker 的实际就绪情况。
+
 ### 配置迁移（从旧版）
 
 - 构建配置放 .env.build（可选，按 .env.build.example；不含业务凭据）、Console 放 .env.console、推理放 .env.pipeline。构建和推理配置允许 Shell 覆盖。模型参数保留在 deploy/native 的 profile YAML。
@@ -397,7 +399,7 @@ sh scripts/pipeline.sh cascade verify
 sh scripts/pipeline.sh cascade api-status
 ```
 
-重建 Console 容器使变量生效。共享 Stage 维护前暂停全级联接入并等待所有共享会话排空。使用实例映射时在 node-agent.yaml 配置 `profile: cascade_shared`，重建 Agent。监控按 cascade / cascade_judge_9b 上报原生五个 Stage。API Worker 单独查看 api-status，禁用整实例滚动发布。
+重建 Console 容器使变量生效。共享 Stage 维护前暂停全级联接入并等待所有共享会话排空。使用实例映射时在 node-agent.yaml 配置 `profile: cascade_shared`，重建 Agent。Console 的监控配置使用 `service: cascade` 与 `profile: cascade_judge_9b`。共享实例禁用整实例滚动发布。
 
 同一个 Head 可并行提供本地和 API TTS，应用在模型配置中选择合成模型。 [API TTS 配置](API_TTS.md)
 

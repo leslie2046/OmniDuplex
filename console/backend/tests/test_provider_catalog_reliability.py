@@ -60,8 +60,8 @@ def test_bulk_import_atomic_and_idempotent(setup):
     first = admin.post(path + "/import", json=spec)
     assert first.is_success, first.text
     models = first.json()["models"]
-    assert len(models) == 2
-    assert {m["model_id"] for m in models} == {"alpha", "beta"}
+    assert {m["model_id"] for m in models if m["kind"] == "llm"} == {"alpha", "beta"}
+    assert [m for m in models if m["kind"] != "llm"] == p["models"]
     for invalid_kind in ({"models": [{"model_id": "alpha", "kind": "asr"}]},
                          {"models": [{"model_id": "unknown", "kind": "llm"}]}):
         assert admin.post(path + "/import", json=invalid_kind).status_code == 422
@@ -84,18 +84,19 @@ def test_mixed_import_and_atomic_removal(setup):
     admin = signin(setup, "owner")
     member = signin(setup, "member")
     assert change(admin, profile(member), "approve").is_success
-    path, _ = make_provider(admin)
+    path, provider = make_provider(admin)
     items = [{"model_id": "chat", "kind": "llm"}, {"model_id": "speech", "kind": "asr"}]
     assert admin.post(path + "/import", json={"models": items * 51}).status_code == 422
     models = admin.post(path + "/import", json={"models": items}).json()["models"]
-    assert {m["kind"] for m in models} == {"asr", "llm"}
+    added = [m for m in models if m["kind"] in {"asr", "llm"}]
+    assert {m["kind"] for m in added} == {"asr", "llm"}
     batch = path + "/models/remove-batch"
-    refs = [{"id": m["id"], "version": m["version"]} for m in models]
+    refs = [{"id": m["id"], "version": m["version"]} for m in added]
     assert member.post(batch, json={"models": refs}).status_code == 403
     assert admin.post(batch, json={"models": refs * 2}).status_code == 422
     stale = [refs[0], dict(refs[1], version=99)]
     assert admin.post(batch, json={"models": stale}).status_code == 409
     assert admin.get("/api/admin/providers").json()["providers"][0]["models"] == models
     assert admin.post(batch, json={"models": refs}).status_code == 204
-    assert not admin.get("/api/admin/providers").json()["providers"][0]["models"]
-    assert len(admin.post(path + "/import", json={"models": items}).json()["models"]) == 2
+    assert admin.get("/api/admin/providers").json()["providers"][0]["models"] == provider["models"]
+    assert len(admin.post(path + "/import", json={"models": items}).json()["models"]) == len(models)

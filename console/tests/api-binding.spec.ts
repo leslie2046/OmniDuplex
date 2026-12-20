@@ -7,7 +7,8 @@ test('全级联创建应用绑定模型并显示接入示例',async({page})=>{
   const apps:Record<string,unknown>[]=[]
   await page.route('**/api/me',route=>route.fulfill({json:{csrf:'test',user:{id:1,name:'成员',role:'user',status:'active'}}}))
   await page.route('**/api/me/apps/available-api-models',route=>route.fulfill({json:[
-    {id:'pm_first',model_id:'qwen-demo',alias:'Qwen Demo',provider_name:'Internal',
+    {id:'pm_first',model_id:'qwen-demo',alias:'Qwen Demo',provider_name:'Internal',label:'由后端命名的 Qwen Demo',
+      binding_id:'pm_first',binding_ids:['pm_first'],
       profile:{features:['工具调用'],parameters:['temperature'],overrides:{temperature:{label:'温度',min:0.01,max:1,step:0.01,default:0.7}}}}
   ]}))
   await page.route('**/api/me/apps/available-api-asr-models',route=>route.fulfill({json:[
@@ -25,7 +26,8 @@ test('全级联创建应用绑定模型并显示接入示例',async({page})=>{
   })
   await page.goto('/apps/create')
   await page.getByRole('textbox',{name:'应用名称'}).fill('API Demo')
-  await expect(page.getByText('本地 LLM · 服务端配置',{exact:true})).toBeVisible()
+  await expect(page.getByText('选择模型',{exact:true})).toBeVisible()
+  await expect(page.getByText(/本地 LLM/)).toHaveCount(0)
   await expect(page.getByRole('button',{name:'创建应用',exact:true})).toBeEnabled()
   // Ant Design renders the placeholder behind its actual readonly combobox.
   // Exercise the accessible keyboard interaction instead of clicking covered text.
@@ -33,7 +35,7 @@ test('全级联创建应用绑定模型并显示接入示例',async({page})=>{
   await expect(external).toBeEnabled()
   await external.press('ArrowDown',{timeout:5000})
   await expect(external).toHaveAttribute('aria-expanded','true')
-  await page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText('Internal / qwen-demo',{exact:true}).click()
+  await page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText('由后端命名的 Qwen Demo',{exact:true}).click()
   await expect(external).toHaveAttribute('aria-expanded','false')
   const asr=page.getByRole('combobox',{name:'语音识别（ASR）',exact:true})
   await asr.press('ArrowDown')
@@ -45,11 +47,49 @@ test('全级联创建应用绑定模型并显示接入示例',async({page})=>{
   await expect(page.getByLabel('Python 接入示例')).toContainText('/v1/realtime?model=cascade')
   await page.getByRole('link',{name:'模型配置',exact:true}).click()
   await expect(page).toHaveURL(/\/apps\/app_demo\/model$/)
-  await expect(page.getByText('Internal / qwen-demo',{exact:true}).first()).toBeVisible()
+  await expect(page.getByText('由后端命名的 Qwen Demo',{exact:true}).first()).toBeVisible()
   await expect(page.getByText('Internal / asr-demo',{exact:true}).first()).toBeVisible()
   await expect(page.getByRole('button',{name:'保存配置'})).toHaveCount(0)
   await page.getByRole("button",{name:"设置语言模型参数"}).click()
   await expect(page.getByText("工具调用",{exact:true})).toBeVisible()
   await expect(page.getByText("默认 0.7 · 0.01 – 1",{exact:true})).toBeVisible()
   await expect(page.getByRole("switch",{name:"自定义最大输出 Token"})).toHaveCount(0)
+})
+
+test('LLM 目录读取失败可重试，失效旧绑定使用后端选项修复',async({page})=>{
+  await modelSchema(page)
+  let failed=true
+  let app={id:'app_old',name:'旧应用',model:'cascade',version:1,enabled:true,active_keys:0,provider_model_id:'retired'}
+  await page.route('**/api/me',route=>route.fulfill({json:{csrf:'test',user:{id:1,name:'成员',role:'user',status:'active'}}}))
+  await page.route('**/api/me/apps',route=>route.fulfill({json:[app]}))
+  await page.route('**/api/me/apps/available-api-asr-models',route=>route.fulfill({json:[]}))
+  await page.route('**/api/me/apps/available-api-models',route=>failed?route.fulfill({status:503,json:{}}):route.fulfill({json:[
+    {id:'pm_current',label:'后端可用选项',model_id:'current',provider_name:'测试供应商',alias:'current',
+      binding_id:'pm_current',binding_ids:['pm_current'],profile:{features:[],parameters:[]}}
+  ]}))
+  await page.route('**/api/me/apps/app_old',route=>{
+    expect(route.request().method()).toBe('PATCH')
+    expect(route.request().postDataJSON()).toMatchObject({provider_model_id:'pm_current',version:1})
+    app={...app,provider_model_id:'pm_current',version:2}
+    return route.fulfill({json:app})
+  })
+
+  await page.goto('/apps/app_old')
+  await expect(page.getByText('模型目录读取失败',{exact:true})).toBeVisible()
+  await page.getByRole('button',{name:'管理',exact:true}).click()
+  await page.getByRole('button',{name:'编辑应用',exact:true}).click()
+  const dialog=page.getByRole('dialog',{name:'编辑应用'})
+  const llm=dialog.getByRole('combobox',{name:'语言模型（LLM）'})
+  await expect(llm).toBeDisabled()
+  failed=false
+  await dialog.getByRole('button',{name:/重\s*试/}).click()
+  await expect(dialog.getByText('原绑定已不可用，请重新选择。')).toBeVisible()
+  await expect(dialog.getByRole('button',{name:'编辑应用'})).toBeDisabled()
+  await dialog.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'语言模型（LLM）'})}).locator('.ant-select-selector').click({timeout:5000})
+  await expect(llm).toHaveAttribute('aria-expanded','true')
+  await page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText('后端可用选项',{exact:true}).click()
+  await dialog.getByRole('button',{name:'编辑应用'}).click()
+  await expect(page.getByRole('dialog',{name:'编辑应用'})).toHaveCount(0)
+  await expect(page.getByRole('main').getByText('后端可用选项',{exact:true})).toBeVisible()
+  await expect(page.getByText(/本地 LLM/)).toHaveCount(0)
 })

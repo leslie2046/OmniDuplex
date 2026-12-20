@@ -5,11 +5,14 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 from websockets.sync.server import serve
 
 from app.api_route_proof import TTS_ACK_FIELD, TTS_ROUTE_FIELD
 from app.config import Settings
 from app.main import create_app
+from app.models import ProviderModel
 from app.protocol import LLM_ACK_FIELD
 from app.tts_catalog import upstream_env
 from tests.test_access import change, profile, setup, signin
@@ -17,6 +20,60 @@ from tests.test_managed_api_routes import descriptor, settings, TTS_TOKEN
 
 APP_ROOT = "/api/me/apps"
 PROVIDER_ROOT = "/api/admin/providers"
+
+
+def test_tts_presets_are_visible_before_setup_and_seeded_without_overwriting_existing_models(setup):
+    cfg = settings(setup, "ws://localhost:8030/v1/realtime")
+    admin, member = signin(cfg, "owner"), signin(cfg, "member")
+    assert change(admin, profile(member), "approve").is_success
+    catalog = admin.get(PROVIDER_ROOT).json()
+    assert not catalog["providers"]
+    assert {"x5_clone", "x6_clone"} == set(catalog["tts_presets"]["xfyun"])
+    preview = PROVIDER_ROOT + "/tts-presets/minimax/voices"
+    model_id = "speech-2.8-turbo"
+    official = admin.get(preview, params={"model_id": model_id}).json()
+    assert len(official) == catalog["tts_presets"]["minimax"][model_id]["official_voices"] > 0
+    assert all(voice["preset"] for voice in official)
+    assert member.get(preview, params={"model_id": model_id}).status_code == 403
+    assert admin.get(preview, params={"model_id": "wrong-model"}).status_code == 404
+    assert not member.get(APP_ROOT + "/available-api-tts-models").json()
+
+    created = admin.post(PROVIDER_ROOT, json={"name": "MiniMax", "base_url": "https://api.minimaxi.com/v1",
+                                            "api_key": "fixture-key"})
+    assert created.status_code == 201, created.text
+    provider = created.json()
+    models = {m["model_id"]: m for m in provider["models"]}
+    assert set(models) == set(catalog["tts_presets"]["minimax"])
+    row = models[model_id]
+    path = f'{PROVIDER_ROOT}/{provider["id"]}/models/{row["id"]}'
+    clone = {"id": "cloned-voice", "name": "客服"}
+    added = admin.post(path + "/voices", json={"voices": [clone]})
+    assert added.is_success, added.text
+    updated = admin.patch(path, json={"kind": "tts", "model_id": model_id, "alias": "Existing alias",
+                                      "version": row["version"] + 1, "enabled": False})
+    assert updated.is_success, updated.text
+    assert admin.delete(path, params={"version": updated.json()["version"]}).status_code == 409
+
+    # Recreate the directory shape of an installation with a pre-existing model and clone voice.
+    engine = create_engine(cfg.database_url.get_secret_value())
+    try:
+        with Session(engine) as db, db.begin():
+            for other in set(models) - {model_id}:
+                db.delete(db.get(ProviderModel, models[other]["id"]))
+        for _ in range(2):
+            with TestClient(create_app(cfg)):
+                snapshot = admin.get(PROVIDER_ROOT).json()["providers"][0]["models"]
+                current = {model["model_id"]: model for model in snapshot}
+                assert set(current) == set(models)
+                assert current[model_id] == updated.json()
+            if _ == 0:
+                first = current
+            else:
+                assert current == first
+    finally:
+        engine.dispose()
+    assert any(v["id"] == clone["id"] and v["name"] == clone["name"] and not v["preset"]
+               for v in admin.get(path + "/voices").json())
 
 
 def test_volcengine_legacy_auth_uses_console_credentials(monkeypatch):
@@ -74,8 +131,9 @@ def test_tts_voice_catalog_and_managed_gateway(setup, shared, monkeypatch):
         assert admin.post(voices, json={"voices":[custom,{"id":"account-test","name":"测试"}]}).is_success
         assert admin.post(voices, json={"voices":[custom]}).status_code == 409
         available = member.get(APP_ROOT+"/available-api-tts-models").json()
-        assert [m["id"] for m in available] == [mid]
-        assert any(v["id"] == custom["id"] and not v["preset"] for v in available[0]["voices"])
+        by_id = {m["id"]: m for m in available}
+        assert mid in by_id and "cosyvoice-v3.5-flash" not in {m["model_id"] for m in available}
+        assert any(v["id"] == custom["id"] and not v["preset"] for v in by_id[mid]["voices"])
         app = member.post(APP_ROOT, json={"name":"讲话","model":"cascade"}).json()
         url = APP_ROOT+"/"+app["id"]
         settings_payload = {"version":app["version"], "tts_model_id":mid,
