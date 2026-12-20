@@ -131,7 +131,7 @@ function render() {
   document.querySelectorAll('[data-view]').forEach(n=>n.setAttribute('aria-current',n.dataset.view===view?'page':'false'));
   $('#review-crumb').innerHTML = view==='app' ? '我的应用 / 智能客服 / <b>模型配置</b>' : '<b>Playground</b>';
   $('#review-title').innerHTML = view==='app'
-    ? `<div><h1>智能客服</h1><p>${isLocal?'本地级联':'API 级联'} · 应用配置</p></div><button type="button" id="go-playground">在线调试</button>`
+    ? '<div><h1>智能客服</h1><p>全级联 · 应用配置</p></div><button type="button" id="go-playground">在线调试</button>'
     : '<div><h1>Playground</h1><p>智能客服 · 语音调试</p></div><button type="button" id="go-app">查看应用配置</button>';
   const raw = defaults(profile), app = appValues[provider] || {}, lab = labValues[provider] || {};
   const baseline = {...raw,...app};

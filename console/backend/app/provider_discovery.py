@@ -5,12 +5,12 @@ import json
 import httpx
 from fastapi import HTTPException
 
-from .provider_presets import qwen_catalog_root
+from .provider_presets import TTS_ONLY_PRESETS, qwen_catalog_root
 
 
 def supports_discovery(preset, base_url):
     # The Anthropic-only MiniMax endpoint has no documented model list.
-    return preset not in {"openai", "volcengine", "xfyun"} and (
+    return preset not in TTS_ONLY_PRESETS and (
         preset != "minimax" or not base_url.endswith("/anthropic"))
 
 

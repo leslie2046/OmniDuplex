@@ -25,6 +25,7 @@ PRESETS = {
     "volcengine": ("火山引擎", ("volcengine", "火山引擎"), ("https://openspeech.bytedance.com",)),
     "xfyun": ("讯飞开放平台", ("xfyun", "讯飞开放平台"), ("https://cn-huabei-1.xf-yun.com",)),
 }
+TTS_ONLY_PRESETS = frozenset({"openai", "volcengine", "xfyun"})
 
 
 def preset_id(name):

@@ -47,8 +47,8 @@ class SharedGatewayTests(unittest.TestCase):
         if not api and remote_asr is not None:
             binding = NS(id="local-llm", worker_route=None)
         asr = NS(worker_route="speech", connection_ref="asr:two", model_id="two") if remote_asr else None
-        grant = NS(model="cascade", id="s", key_id="k",
-                   defaults={}, binding=binding, asr_binding=asr)
+        grant = gateway.Grant("s", 1, "app", 1, "cascade", "ws://fixture", "k", None,
+                              binding=binding, asr_binding=asr)
         sent = []
         first, second = asyncio.Event(), asyncio.Event()
 
@@ -170,7 +170,7 @@ class SharedOwnershipTests(unittest.TestCase):
         from app import gateway
 
         async def exercise(mcp):
-            grant = NS(model="cascade", id="s", key_id="k", defaults={}, binding=None, asr_binding=None)
+            grant = gateway.Grant("s", 1, "app", 1, "cascade", "ws://fixture", "k", None)
             start, cancelled = asyncio.Event(), asyncio.Event()
             queue = asyncio.Queue()
             queue.put_nowait({"type": "session.update", "session": {}})

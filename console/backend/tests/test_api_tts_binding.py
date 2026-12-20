@@ -66,6 +66,8 @@ def test_tts_voice_catalog_and_managed_gateway(setup):
         assert result.is_success, result.text
         assert result.json()["provider_model_id"] is None
         assert result.json()["tts_parameters"] == settings_payload["tts_parameters"]
+        reference = admin.get(PROVIDER_ROOT + "/referenced-apps/" + app["id"])
+        assert reference.json()["tts_model"] == "千问 / qwen-audio-3.1-tts-flash"
         assert admin.post(voices+"/delete", json={"ids":[custom["id"],"account-test"]}).status_code == 409
         assert admin.post(voices+"/delete", json={"ids":["account-test"]}).is_success
 

@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from .models import Application, Audit, ModelProvider, ProviderModel, User
 from .access import lock_access
 from .provider_credentials import CredentialError, decrypt, encrypt, existing_credentials, model_identity
-from .provider_presets import PRESETS, configured, preset_id, valid_root
+from .provider_presets import PRESETS, TTS_ONLY_PRESETS, configured, preset_id, valid_root
 from .provider_discovery import discover_models, supports_discovery
 from .probe_guard import provider_probe_running
 from .credential_preview import contains_mask, key_preview
@@ -289,6 +289,13 @@ def provider_router(cfg, database, admin):
                                       or p.preset_id not in PRESETS):
             raise HTTPException(422, "thinking_requires_managed_llm")
 
+    def validate_tts_kind(p, value):
+        if value.kind == "tts":
+            if not adapter_for(p.preset_id, value.model_id):
+                raise HTTPException(422, "unsupported_tts_model")
+        elif p.preset_id in TTS_ONLY_PRESETS:
+            raise HTTPException(422, "provider_model_category_mismatch")
+
     @api.get("")
     def catalog(actor: User = Depends(admin), db: Session = Depends(database)) -> Catalog:
         rows = db.scalars(select(ModelProvider).where(ModelProvider.issuer == actor.issuer,
@@ -370,7 +377,7 @@ def provider_router(cfg, database, admin):
             ProviderAppReference(id=a.id, name=a.name, model=a.model, enabled=a.enabled)
             for a in rows])
 
-    @api.get("/referenced-apps/{app_id}")
+    @api.get("/referenced-apps/{app_id}", response_model_exclude_unset=True)
     def referenced_app(app_id: str, actor: User = Depends(admin),
                        db: Session = Depends(database)) -> ReferencedAppDetail:
         # A provider administrator may inspect the binding of a referenced app,
@@ -397,7 +404,7 @@ def provider_router(cfg, database, admin):
 
         return ReferencedAppDetail(id=a.id, name=a.name, model=a.model, enabled=a.enabled,
             version=a.version, llm_model=binding(a.provider_model_id), asr_model=binding(a.asr_model_id),
-            tts_model=binding(a.tts_model_id))
+            **({"tts_model": binding(a.tts_model_id)} if a.tts_model_id else {}))
 
     @api.post("/{provider_id}/models", status_code=201)
     async def create_model(provider_id: str, value: ModelInput, actor: User = Depends(admin),
@@ -405,8 +412,7 @@ def provider_router(cfg, database, admin):
         lock_access(db)
         p = owned(db, actor, provider_id)
         validate_thinking(p, value)
-        if value.kind == "tts" and not adapter_for(p.preset_id, value.model_id):
-            raise HTTPException(422, "unsupported_tts_model")
+        validate_tts_kind(p, value)
         if value.kind != "tts" and p.connection_ref is None and supports_discovery(p.preset_id, p.base_url):
             override = value.api_key.get_secret_value() if value.api_key else None
             p, kinds = await verified_catalog(db, actor, p, override=override)
@@ -432,8 +438,7 @@ def provider_router(cfg, database, admin):
             raise HTTPException(409, "probe_in_progress")
         if (m.kind != value.kind or (m.kind == "tts" and m.model_id != value.model_id)) and app_counts(db, p).get(m.id, 0):
             raise HTTPException(409, "provider_model_in_use")
-        if value.kind == "tts" and not adapter_for(p.preset_id, value.model_id):
-            raise HTTPException(422, "unsupported_tts_model")
+        validate_tts_kind(p, value)
         if m.kind == "tts" and (m.kind, m.model_id) != (value.kind, value.model_id):
             raise HTTPException(409, "tts_model_identity_immutable")
         if ((m.model_id, m.kind) != (value.model_id, value.kind) and

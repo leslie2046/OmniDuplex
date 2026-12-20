@@ -113,7 +113,9 @@ def mount_voice_routes(api, cfg, database, admin, owned, owned_model, commit):
         commit(db, actor, "provider.voices.delete", m.id)
         return directory(db, m, adapter)
 
-    @api.post(root + "/preview", response_class=Response, responses={200: {"content": {"audio/wav": {}}}})
+    @api.post(root + "/preview", response_class=Response, responses={
+        200: {"content": {"audio/wav": {"schema": {"type": "string", "format": "binary"}}}},
+    })
     async def preview_voice(provider_id: str, model_id: str, value: VoicePreview,
                             actor: User = Depends(admin), db: Session = Depends(database)):
         p, m, adapter = target(db, actor, provider_id, model_id)

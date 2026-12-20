@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel
 
 from app.model_schema import catalog, load_catalog, model_profile, validate_parameters
-from app.provider_presets import PRESETS
+from app.provider_presets import PRESETS, TTS_ONLY_PRESETS
 
 
 class Defaults(BaseModel):
@@ -19,7 +19,7 @@ class Defaults(BaseModel):
 
 def test_packaged_profiles():
     spec = catalog()
-    assert set(spec.providers) == set(PRESETS)
+    assert set(spec.providers) == set(PRESETS) - TTS_ONLY_PRESETS
     assert all(spec.providers.values())
     assert model_profile("vllm", "qwen3.5-9b") is model_profile("vllm", "Qwen/Qwen3.5-9B")
     assert "推理" in model_profile("vllm", "qwen3.5-9b").features

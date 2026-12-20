@@ -20,13 +20,15 @@ def test_offline_http_contract(monkeypatch):
     assert "schema-export" not in serialized
     assert "issuer.invalid" not in serialized
     paths = document["paths"]
+    voice_preview = "/api/admin/providers/{provider_id}/models/{model_id}/voices/preview"
     for path, operations in paths.items():
         for method, operation in operations.items():
             if method not in {"get", "post", "patch", "delete", "put"}:
                 continue
             for code, response in operation["responses"].items():
                 if code in {"200", "201"} and path.startswith(("/api/", "/auth/local/")):
-                    assert response["content"]["application/json"]["schema"], (path, method, code)
+                    media = "audio/wav" if path == voice_preview else "application/json"
+                    assert response["content"][media]["schema"], (path, method, code)
                 if code in {"204", "303"}:
                     assert not response.get("content"), (path, method, code)
     for path in ("/auth/login", "/auth/callback"):
@@ -43,6 +45,11 @@ def test_offline_http_contract(monkeypatch):
     assert "asr_model_id" in models["AppView"]["properties"]
     assert "/api/me/apps/available-api-asr-models" in paths
     assert "/internal/omniduplex/api-asr/resolve" not in paths
+    assert "/api/me/apps/available-api-tts-models" in paths
+    assert "/internal/omniduplex/api-tts/resolve" not in paths
+    assert paths[voice_preview]["post"]["responses"]["200"]["content"]["audio/wav"]["schema"] == {
+        "type": "string", "format": "binary",
+    }
     assert "auth_source" in models["Profile"]["properties"]
     assert "username" in models["Profile"]["properties"]
     assert "username" not in models["Profile"]["required"]
@@ -69,7 +76,10 @@ def test_offline_http_contract(monkeypatch):
     assert "/api/admin/providers/{provider_id}/models/{model_id}/apps" in paths
     assert "/api/admin/providers/referenced-apps/{app_id}" in paths
     assert set(models["ProviderAppReference"]["properties"]) == {"id", "name", "model", "enabled"}
-    assert set(models["ReferencedAppDetail"]["properties"]) == {"id", "name", "model", "enabled", "version", "llm_model", "asr_model"}
+    assert set(models["ReferencedAppDetail"]["properties"]) == {
+        "id", "name", "model", "enabled", "version", "llm_model", "asr_model", "tts_model",
+    }
+    assert "tts_model" not in models["ReferencedAppDetail"]["required"]
     assert "/api/admin/providers/{provider_id}/asr-usage" in paths
     assert "/api/me/sessions/{session_id}/asr-calls" in paths
     assert {"audio_pcm16", "expected_text"}.isdisjoint(models["ProviderProbeView"]["properties"])
