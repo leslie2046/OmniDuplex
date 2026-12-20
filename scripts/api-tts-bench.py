@@ -9,6 +9,7 @@ import time
 from uuid import uuid4
 
 from omniduplex_native.api_tts_profile import MAX_TEXT, RATE, SOCKET_PATH, SpeechUpdate
+from omniduplex_native.api_tts_routes import descriptor
 from omniduplex_native.api_tts_transport import TTSStageTransport
 
 
@@ -53,7 +54,7 @@ async def measure(args, session):
             first_audio, last_audio = first_audio or now, now
             total_bytes += len(event.output.pcm)
 
-    await tts.add_request_async(request_id, session, SpeechUpdate(request_id, chunks[0]))
+    await tts.add_request_async(request_id, session, SpeechUpdate(request_id, chunks[0], route=args.route))
     sender = asyncio.create_task(feed())
     try:
         async with asyncio.timeout(args.timeout):
@@ -93,6 +94,8 @@ async def run(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--socket", default=SOCKET_PATH)
+    parser.add_argument("--route", required=True, type=lambda value: descriptor(json.loads(value)),
+                        help="JSON descriptor from the current Console TTS binding")
     parser.add_argument("--text", default="欢迎使用双向流式语音合成我们先听一段没有标点的文字最后把尾部一起读出来")
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--concurrency", type=int, default=1)

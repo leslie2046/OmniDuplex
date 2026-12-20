@@ -9,15 +9,13 @@ from urllib.parse import urlsplit
 import httpx
 
 from omniduplex_native.api_routes import route_descriptor, verify
-from omniduplex_native.api_tts import TTSError, settings_from_env
-from omniduplex_native.api_tts_profile import SOCKET_PATH
+from omniduplex_native.api_tts import TTSError, settings_from_config
 
 TTS_FIELD = "omniduplex_tts_route_proof"
 TTS_INFO = "omniduplex_api_tts_route"
 TTS_HASH = "_api_tts_route_proof_hash"
 TTS_ACK = "omniduplex_tts_bound_route"
 TTS_PARAMETERS = "tts_parameters"
-TTS_CATALOG = "_api_tts_catalog"
 PATH = "/internal/omniduplex/api-tts/resolve"
 
 
@@ -70,23 +68,14 @@ class TTSResolver:
             if (result["descriptor"] != route or env["OMNI_TTS_API_MODEL"] != route["model_id"]
                     or not isinstance(voices, list) or any(not isinstance(voice, str) for voice in voices)):
                 raise ValueError("Invalid TTS route response")
-            return settings_from_env(env), env, voices
+            return settings_from_config(env), env, voices
         except (httpx.HTTPError, TimeoutError, TypeError, KeyError, ValueError, AttributeError, RecursionError):
             raise TTSError("TTS model unavailable or stale") from None
 
 
 def resolver_from_env():
-    endpoint = os.environ.get("OMNI_TTS_API_RESOLVE_URL")
+    endpoint = os.environ.get("OMNI_TTS_API_RESOLVE_URL", "")
     token = os.environ.get("OMNI_TTS_API_RESOLVE_TOKEN", "")
-    return TTSResolver(endpoint or "", token) if endpoint or token else None
-
-
-async def deployment_catalog():
-    try:
-        async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=SOCKET_PATH),
-                                     timeout=0.8, trust_env=False) as client:
-            response = await client.get("http://tts-api/parameters")
-            response.raise_for_status()
-            return response.json()
-    except (httpx.HTTPError, ValueError):
-        return None
+    if not endpoint or not token:
+        raise ValueError("API TTS requires OMNI_TTS_API_RESOLVE_URL and OMNI_TTS_API_RESOLVE_TOKEN")
+    return TTSResolver(endpoint, token)

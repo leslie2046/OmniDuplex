@@ -69,13 +69,10 @@ SESSION_ACK = """        # Ack the actual verified runtime route, never the clie
         asr_bound_route = bound_route(self.runtime_config)
         if asr_bound_route is not None:
             payload[ASR_ACK_FIELD] = asr_bound_route
-        from omniduplex_native.api_tts_routes import TTS_ACK, TTS_CATALOG, TTS_PARAMETERS, bound_route as tts_route
+        from omniduplex_native.api_tts_routes import TTS_ACK, bound_route as tts_route
         tts_bound_route = tts_route(self.runtime_config)
         if tts_bound_route is not None:
             payload[TTS_ACK] = tts_bound_route
-        tts_catalog = self.runtime_config.get(TTS_CATALOG)
-        if tts_catalog is not None:
-            payload["tts_config"] = {**tts_catalog, "values": self.runtime_config.get(TTS_PARAMETERS, {})}
         from omniduplex_native.api_profile import shared
         if shared():
             from omniduplex_native.api_routes import ROUTE_INFO
@@ -85,6 +82,13 @@ SESSION_ACK = """        # Ack the actual verified runtime route, never the clie
                 route_json.loads(route_value)["route"] if route_value else "local"
             )
 """
+LEGACY_SESSION_ACK = SESSION_ACK.replace(
+    "import TTS_ACK, bound_route as tts_route", "import TTS_ACK, TTS_CATALOG, TTS_PARAMETERS, bound_route as tts_route",
+).replace("        from omniduplex_native.api_profile import shared\n", """        tts_catalog = self.runtime_config.get(TTS_CATALOG)
+        if tts_catalog is not None:
+            payload["tts_config"] = {**tts_catalog, "values": self.runtime_config.get(TTS_PARAMETERS, {})}
+        from omniduplex_native.api_profile import shared
+""")
 
 
 def session_ack_source(source):
@@ -97,6 +101,8 @@ def session_ack_source(source):
     if len(matches) != 1 or sum(source.count(anchor) for anchor in anchors) != 1:
         raise RuntimeError("Unsupported native streaming ASR session ACK hook: " + SESSION_MODULE)
     anchor = matches[0]
+    if source.count(LEGACY_SESSION_ACK) == 1 and source.count(LEGACY_SESSION_ACK + anchor) == 1:
+        return source.replace(LEGACY_SESSION_ACK, SESSION_ACK, 1)
     if source.count(SESSION_ACK) == 1 and source.count(SESSION_ACK + anchor) == 1:
         return source
     if SESSION_ACK in source or "payload[ASR_ACK_FIELD]" in source:

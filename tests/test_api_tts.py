@@ -13,12 +13,38 @@ import uvicorn
 from websockets.asyncio.client import unix_connect
 from websockets.asyncio.server import serve
 
-from omniduplex_native.api_tts import ADAPTERS, ResponseTTS, TTSError, settings_from_env
+from omniduplex_native.api_tts import ADAPTERS, ResponseTTS, TTSError, settings_from_config
 from omniduplex_native.api_tts_profile import (
     SpeechUpdate, parameter_rules, provider_catalog, resolve_parameters, voice_profile,
 )
+from omniduplex_native.api_tts_routes import PATH, TTSResolver
 from omniduplex_native.api_tts_transport import TTSStageTransport
-from omniduplex_native.api_tts_worker import create_app
+from omniduplex_native.api_tts_worker import create_app, main
+
+
+class WorkerStartupTest(unittest.TestCase):
+    def test_worker_starts_with_only_resolver_configuration(self):
+        endpoint = f"http://127.0.0.1:18145{PATH}"
+        with (tempfile.TemporaryDirectory() as directory,
+              patch.dict(os.environ, {"OMNI_TTS_API_RESOLVE_URL": endpoint,
+                                      "OMNI_TTS_API_RESOLVE_TOKEN": "a" * 32}, clear=True),
+              patch("sys.argv", ["api_tts_worker"]),
+              patch("omniduplex_native.api_tts_worker.SOCKET_PATH", str(Path(directory) / "tts.sock")),
+              patch("omniduplex_native.api_tts_worker.create_app", wraps=create_app) as build_app,
+              patch.object(uvicorn, "run") as run):
+            main()
+        run.assert_called_once()
+        resolver, = build_app.call_args.args
+        self.assertIsInstance(resolver, TTSResolver)
+        self.assertEqual(resolver.endpoint, endpoint)
+
+    def test_static_provider_settings_cannot_start_worker(self):
+        with (patch.dict(os.environ, {"OMNI_TTS_API_PROVIDER": "qwen_audio",
+                                      "OMNI_TTS_API_MODEL": "qwen-audio-3.1-tts-flash",
+                                      "OMNI_TTS_API_KEY": "legacy-key"}, clear=True),
+              patch("sys.argv", ["api_tts_worker"]),
+              self.assertRaisesRegex(SystemExit, "OMNI_TTS_API_RESOLVE_URL and OMNI_TTS_API_RESOLVE_TOKEN")):
+            main()
 
 
 class WorkerTest(unittest.IsolatedAsyncioTestCase):
@@ -37,6 +63,7 @@ class WorkerTest(unittest.IsolatedAsyncioTestCase):
                     "OMNI_TTS_API_BASE_URL": f"http://127.0.0.1:{self.port}/v1"}
 
     async def synthesize(self, socket):
+        self.provider_authorization = socket.request.headers.get("Authorization")
         config = json.loads(await socket.recv())
         self.assertEqual(config["model_input_mode"], "incremental")
         await socket.send(json.dumps({"type": "audio.start", "format": "pcm"}))
@@ -62,10 +89,14 @@ class WorkerTest(unittest.IsolatedAsyncioTestCase):
 
     async def start_worker(self, *, endpoint=None, resolver=None, **settings):
         env = {**self.env, **settings}
-        profile, *options = settings_from_env(env)
+        profile, *options = settings_from_config(env)
         if endpoint:
             profile = replace(profile, endpoint=endpoint)
-        app = create_app((profile, *options), max_concurrent=2, env=env, resolver=resolver)
+        self.route = {"route": "odt_" + "a" * 60, "connection_ref": "tts:model", "model_id": profile.model}
+        if resolver is None:
+            resolver = AsyncMock()
+            resolver.select.return_value = ((profile, *options), env, [options[0]])
+        app = create_app(resolver, max_concurrent=2)
         server = uvicorn.Server(uvicorn.Config(app, uds=self.path, log_level="critical"))
         task = asyncio.create_task(server.serve())
         transport = TTSStageTransport(self.path)
@@ -75,12 +106,15 @@ class WorkerTest(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.01)
         return transport
 
+    async def add_request(self, transport, request_id, session, update):
+        await transport.add_request_async(request_id, session, replace(update, route=update.route or self.route))
+
     async def event(self, transport):
         return await asyncio.wait_for(transport.get_output_async(), 3)
 
     async def test_audio_before_eof_and_final_flush(self):
         tts = await self.start_worker()
-        await tts.add_request_async("turn", "session", SpeechUpdate("turn", "无标点"))
+        await self.add_request(tts, "turn", "session", SpeechUpdate("turn", "无标点"))
         self.assertEqual((await self.event(tts)).output.pcm, b"\x01\x00")
         await tts.append_text_async(SpeechUpdate("turn", "继续"))
         self.assertEqual((await self.event(tts)).output.pcm, b"\x01\x00")
@@ -91,13 +125,13 @@ class WorkerTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_cancel_fences_queued_pcm_and_releases_worker(self):
         tts = await self.start_worker()
-        await tts.add_request_async("turn", "session", SpeechUpdate("turn", "取消"))
+        await self.add_request(tts, "turn", "session", SpeechUpdate("turn", "取消"))
         async with asyncio.timeout(3):
             while not tts.outputs_queue.qsize():
                 await asyncio.sleep(0.01)
         await tts.abort_requests_async(["turn"])
         await asyncio.wait_for(self.provider_closed.wait(), 3)
-        await tts.add_request_async("another", "session", SpeechUpdate("another", "新响应", True))
+        await self.add_request(tts, "another", "session", SpeechUpdate("another", "新响应", True))
         self.assertEqual((await self.event(tts)).request_id, "another")
         self.assertEqual((await self.event(tts)).output.finish_reason, "stop")
         async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=self.path)) as client:
@@ -106,19 +140,28 @@ class WorkerTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_managed_worker_uses_resolved_voice_directory(self):
         route = {"route": "odt_" + "a" * 60, "connection_ref": "tts:model", "model_id": "managed"}
-        env = {**self.env, "OMNI_TTS_API_MODEL":"managed"}
+        env = {**self.env, "OMNI_TTS_API_MODEL": "managed", "OMNI_TTS_API_KEY": "resolved-key"}
         resolver = AsyncMock()
-        resolver.select.return_value = (settings_from_env(env), env, ["Vivian", "account-voice"])
+        resolver.select.return_value = (settings_from_config(env), env, ["Vivian", "account-voice"])
         tts = await self.start_worker(resolver=resolver)
-        await tts.add_request_async("managed", "session", SpeechUpdate(
+        await self.add_request(tts, "managed", "session", SpeechUpdate(
             "managed", "测试", True, {"voice":"account-voice", "language":"English"}, route))
         self.assertEqual((await self.event(tts)).output.pcm, b"\x01\x00")
         self.assertEqual((await self.event(tts)).output.finish_reason, "stop")
         self.assertEqual(resolver.select.await_args.args[0], route)
+        self.assertEqual(self.provider_authorization, "Bearer resolved-key")
+
+    async def test_requires_application_binding(self):
+        resolver = AsyncMock()
+        await self.start_worker(resolver=resolver)
+        async with unix_connect(self.path, uri="ws://tts-api/synthesize") as socket:
+            await socket.send(json.dumps({"text": "测试", "done": True, "session": "unbound"}))
+            self.assertEqual(json.loads(await socket.recv()), {"error": "API TTS requires an application model binding"})
+        resolver.select.assert_not_awaited()
 
     async def test_sentence_mode_holds_short_fragment(self):
         tts = await self.start_worker(OMNI_TTS_API_INPUT_MODE="sentence")
-        await tts.add_request_async("turn", "session", SpeechUpdate("turn", "先等一下"))
+        await self.add_request(tts, "turn", "session", SpeechUpdate("turn", "先等一下"))
         with self.assertRaises(TimeoutError):
             await asyncio.wait_for(tts.get_output_async(), 0.15)
         await tts.append_text_async(SpeechUpdate("turn", "。后续"))
@@ -145,7 +188,7 @@ class WorkerTest(unittest.IsolatedAsyncioTestCase):
                 OMNI_TTS_API_PROVIDER="xfyun_clone", OMNI_TTS_API_MODEL="x6_clone",
                 OMNI_TTS_API_VOICE="clone-id", OMNI_TTS_API_KEY="fake-key",
                 OMNI_TTS_API_SECRET="fake-secret", OMNI_TTS_API_APP_ID="app")
-            await tts.add_request_async("turn", "session", SpeechUpdate("turn", "第一句。"))
+            await self.add_request(tts, "turn", "session", SpeechUpdate("turn", "第一句。"))
             with self.assertRaises(TimeoutError):
                 await asyncio.wait_for(input_received.wait(), 0.15)
             await tts.append_text_async(SpeechUpdate("turn", "第二句。", True))
@@ -180,19 +223,14 @@ class WorkerTest(unittest.IsolatedAsyncioTestCase):
                                           OMNI_TTS_API_MODEL="qwen-audio-3.1-tts-flash",
                                           OMNI_TTS_API_PARAMETERS='{"language":"zh","volume":40,"instructions":"平稳播报"}',
                                           endpoint=f"ws://127.0.0.1:{port}")
-            async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(uds=self.path)) as client:
-                metadata = (await client.get("http://tts-api/parameters")).json()
-                self.assertEqual(metadata["parameters"]["volume"]["default"], 50)
-                self.assertEqual(metadata["parameters"]["volume"]["effective_default"], 40)
-                self.assertEqual(metadata["parameters"]["instructions"]["effective_default"], "平稳播报")
-                self.assertNotIn("fake-key", json.dumps(metadata))
             async with unix_connect(self.path, uri="ws://tts-api/synthesize") as socket:
                 await socket.send(json.dumps({"text": "测试", "done": True, "session": "session-a",
+                                              "route": self.route,
                                               "parameters": {"volume": 0, "pitch": 1.2, "instructions": ""}}))
                 self.assertEqual(await socket.recv(), b"\x01\x00")
                 self.assertTrue(json.loads(await socket.recv())["done"])
             for rid, session in (("turn-2", "session-a"), ("turn-3", "session-b")):
-                await tts.add_request_async(rid, session, SpeechUpdate(rid, "测试", True))
+                await self.add_request(tts, rid, session, SpeechUpdate(rid, "测试", True))
                 self.assertEqual((await self.event(tts)).output.pcm, b"\x01\x00")
                 self.assertEqual((await self.event(tts)).output.finish_reason, "stop")
         self.assertEqual(len({task_id for _, task_id, _ in tasks}), 3)
@@ -273,7 +311,7 @@ class ProviderProtocolTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_xfyun_incremental_frame_order(self):
         env = self.xfyun_env("x5_clone")
-        profile, voice, language, instruct, mode, _ = settings_from_env(env)
+        profile, voice, language, instruct, mode, _ = settings_from_config(env)
         self.assertTrue(profile.streaming_input)
         self.assertEqual(mode, "delta")
         adapter = ADAPTERS[profile.name](profile, voice, language, instruct, {}, env=env)
@@ -298,13 +336,13 @@ class ProviderProtocolTest(unittest.IsolatedAsyncioTestCase):
     async def test_xfyun_x6_sends_one_final_frame(self):
         env = self.xfyun_env("x6_clone")
         env["OMNI_TTS_API_LANGUAGE"] = "Cantonese"
-        profile, voice, language, instruct, mode, _ = settings_from_env(env)
+        profile, voice, language, instruct, mode, _ = settings_from_config(env)
         self.assertFalse(profile.streaming_input)
         self.assertTrue(profile.streaming_output)
         self.assertEqual(mode, "complete")
         for invalid in ("delta", "sentence"):
             with self.assertRaisesRegex(ValueError, "Invalid API TTS input mode"):
-                settings_from_env({**env, "OMNI_TTS_API_INPUT_MODE": invalid})
+                settings_from_config({**env, "OMNI_TTS_API_INPUT_MODE": invalid})
         adapter = ADAPTERS[profile.name](profile, voice, language, instruct, {}, env=env)
         provider = AsyncMock()
         with patch("omniduplex_native.api_tts.connect", new=AsyncMock(return_value=provider)):
@@ -325,7 +363,7 @@ class ProviderProtocolTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_xfyun_x6_enforces_encoded_limit_before_sending(self):
         env = self.xfyun_env("x6_clone")
-        profile, voice, language, instruct, *_ = settings_from_env(env)
+        profile, voice, language, instruct, *_ = settings_from_config(env)
         adapter = ADAPTERS[profile.name](profile, voice, language, instruct, {}, env=env)
         provider = AsyncMock()
         with patch("omniduplex_native.api_tts.connect", new=AsyncMock(return_value=provider)):
@@ -390,15 +428,15 @@ class CatalogTest(unittest.TestCase):
                "OMNI_TTS_API_KEY": "fake-key",
                "OMNI_TTS_API_FALLBACK_BASE_URL": "http://127.0.0.1:8000/v1",
                "OMNI_TTS_API_FALLBACK_MODEL": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"}
-        _, voice, _, _, _, fallback = settings_from_env(env)
+        _, voice, _, _, _, fallback = settings_from_config(env)
         self.assertEqual(voice, "longanhuan_v3.1")
         self.assertEqual(fallback[1], "vivian")
-        self.assertEqual(settings_from_env({**env, "OMNI_TTS_API_VOICE": "custom-voice-id"})[1], "custom-voice-id")
+        self.assertEqual(settings_from_config({**env, "OMNI_TTS_API_VOICE": "custom-voice-id"})[1], "custom-voice-id")
         clone = {**env, "OMNI_TTS_API_PROVIDER": "xfyun_clone", "OMNI_TTS_API_MODEL": "x5_clone",
                  "OMNI_TTS_API_APP_ID": "app", "OMNI_TTS_API_SECRET": "secret"}
         with self.assertRaisesRegex(ValueError, "OMNI_TTS_API_VOICE"):
-            settings_from_env(clone)
-        self.assertEqual(settings_from_env({**clone, "OMNI_TTS_API_VOICE": "account-voice"})[1], "account-voice")
+            settings_from_config(clone)
+        self.assertEqual(settings_from_config({**clone, "OMNI_TTS_API_VOICE": "account-voice"})[1], "account-voice")
 
     def test_all_profiles_load_and_keep_credentials_out_of_profile(self):
         common = {"OMNI_TTS_API_KEY": "fake-key", "OMNI_TTS_API_APP_ID": "app",
@@ -407,7 +445,7 @@ class CatalogTest(unittest.TestCase):
         for name in ADAPTERS:
             with self.subTest(name=name):
                 model = "x5_clone" if name == "xfyun_clone" else "model"
-                profile, *_, mode, fallback = settings_from_env({
+                profile, *_, mode, fallback = settings_from_config({
                     **common, "OMNI_TTS_API_PROVIDER": name, "OMNI_TTS_API_MODEL": model})
                 self.assertNotIn("fake-key", repr(profile))
                 self.assertIsNone(fallback)

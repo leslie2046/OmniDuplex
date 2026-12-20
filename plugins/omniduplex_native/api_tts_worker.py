@@ -6,7 +6,6 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 import json
 import logging
-import os
 from pathlib import Path
 import re
 import time
@@ -18,8 +17,8 @@ from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocketDisconnect
 
 from omniduplex_native.api_capacity import Admission, capacity_from_env
-from omniduplex_native.api_tts import ADAPTERS, ResponseTTS, TTSError, settings_from_env
-from omniduplex_native.api_tts_profile import MAX_TEXT, SOCKET_PATH, parameter_rules, resolve_parameters, voice_profile
+from omniduplex_native.api_tts import ADAPTERS, ResponseTTS, TTSError
+from omniduplex_native.api_tts_profile import MAX_TEXT, SOCKET_PATH, parameter_rules, resolve_parameters
 from omniduplex_native.api_tts_routes import descriptor, resolver_from_env
 
 INTERNAL_URL = "http://tts-api"
@@ -57,9 +56,7 @@ def input_frame(message, *, first):
     return text, done, session, parameters, descriptor(data["route"]) if "route" in data else None
 
 
-def create_app(settings, *, max_concurrent=4, env=os.environ, resolver=None):
-    profile, voice, _, _, mode, _ = settings
-    voices = list(dict.fromkeys([*voice_profile(profile.name, profile.model).get("voices", []), voice]))
+def create_app(resolver, *, max_concurrent=4):
     capacity = Admission(max_concurrent)
     connections = {}
 
@@ -78,22 +75,8 @@ def create_app(settings, *, max_concurrent=4, env=os.environ, resolver=None):
         return Response(status_code=204)
 
     async def status(request):
-        return JSONResponse({**capacity.snapshot(), "provider": profile.name, "input_mode": mode},
+        return JSONResponse(capacity.snapshot(),
                             headers={"Cache-Control": "no-store"})
-
-    async def parameters(request):
-        selected = request.query_params.get("voice", voice)
-        if selected not in voices:
-            return JSONResponse({"error": "Unsupported TTS voice"}, status_code=400)
-        rules = parameter_rules(profile.name, profile.model, selected)
-        if "voice" not in request.query_params:
-            for option in voices:
-                rules.update(parameter_rules(profile.name, profile.model, option))
-        return JSONResponse({"provider": profile.name, "model": profile.model, "voice": voice,
-                             "voices": voices, "parameters": {
-                                 key: {**rule, "effective_default": profile.parameters.get(key, rule["default"])}
-                                 for key, rule in rules.items()
-                             }}, headers={"Cache-Control": "no-store"})
 
     async def synthesize(ws):
         if not capacity.try_acquire():
@@ -101,6 +84,7 @@ def create_app(settings, *, max_concurrent=4, env=os.environ, resolver=None):
             return
         response = reader = None
         pool = {}
+        provider = None
         started = time.monotonic()
         timings = {}
         try:
@@ -108,14 +92,13 @@ def create_app(settings, *, max_concurrent=4, env=os.environ, resolver=None):
             first = await asyncio.wait_for(ws.receive_text(), 5)
             initial, done, session, overrides, route = input_frame(first, first=True)
             http = ws.app.state.http
-            active_env, active_voices = env, voices
-            selected = settings
-            if route is not None:
-                if resolver is None:
-                    raise TTSError("Managed TTS worker is unavailable")
-                selected, active_env, active_voices = await resolver.select(route, http)
-                session += ":" + route["route"]
+            if route is None:
+                await ws.send_json({"error": "API TTS requires an application model binding"})
+                return
+            selected, active_env, active_voices = await resolver.select(route, http)
+            session += ":" + route["route"]
             request_profile, request_voice, request_language, request_instruct, request_mode, fallback = selected
+            provider = request_profile.name
             if overrides:
                 request_voice = overrides.pop("voice", request_voice)
                 if request_voice not in active_voices:
@@ -178,7 +161,7 @@ def create_app(settings, *, max_concurrent=4, env=os.environ, resolver=None):
             if reader.done():
                 await reader
             await response.worker
-            logger.info("API TTS completed provider=%s %s", profile.name, timings)
+            logger.info("API TTS completed provider=%s %s", provider, timings)
             if pool and session not in connections:
                 if len(connections) >= 64:
                     _, oldest = connections.pop(next(iter(connections)))
@@ -189,7 +172,7 @@ def create_app(settings, *, max_concurrent=4, env=os.environ, resolver=None):
         except (WebSocketDisconnect, OSError):
             pass
         except (TTSError, TimeoutError, ValueError, TypeError, KeyError):
-            logger.warning("API TTS synthesis failed provider=%s", profile.name)
+            logger.warning("API TTS synthesis failed provider=%s", provider)
             try:
                 await ws.send_json({"error": "API TTS synthesis failed"})
             except (WebSocketDisconnect, OSError, RuntimeError):
@@ -205,7 +188,7 @@ def create_app(settings, *, max_concurrent=4, env=os.environ, resolver=None):
             finally:
                 capacity.release()
 
-    return Starlette(routes=[Route("/health", health), Route("/status", status), Route("/parameters", parameters),
+    return Starlette(routes=[Route("/health", health), Route("/status", status),
                              WebSocketRoute("/synthesize", synthesize)], lifespan=lifespan)
 
 
@@ -227,14 +210,13 @@ def main():
             raise SystemExit("API TTS worker unavailable") from None
         return
     try:
-        settings = settings_from_env()
         resolver = resolver_from_env()
         capacity = capacity_from_env("OMNI_TTS_API_MAX_CONCURRENT")
     except ValueError as exc:
         raise SystemExit(str(exc)) from None
     import uvicorn
     Path(SOCKET_PATH).parent.mkdir(mode=0o700, exist_ok=True)
-    uvicorn.run(create_app(settings, max_concurrent=capacity, resolver=resolver), uds=SOCKET_PATH,
+    uvicorn.run(create_app(resolver, max_concurrent=capacity), uds=SOCKET_PATH,
                 access_log=False, ws_max_size=MAX_MESSAGE, ws_max_queue=8, timeout_graceful_shutdown=5)
 
 
