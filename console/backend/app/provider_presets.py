@@ -21,7 +21,11 @@ PRESETS = {
     "minimax": ("MiniMax", ("minimax",),
                 ("https://api.minimaxi.com/v1", "https://api.minimax.io/v1",
                  "https://api.minimaxi.com/anthropic", "https://api.minimax.io/anthropic")),
+    "openai": ("OpenAI", ("openai",), ("https://api.openai.com/v1",)),
+    "volcengine": ("火山引擎", ("volcengine", "火山引擎"), ("https://openspeech.bytedance.com",)),
+    "xfyun": ("讯飞开放平台", ("xfyun", "讯飞开放平台"), ("https://cn-huabei-1.xf-yun.com",)),
 }
+TTS_ONLY_PRESETS = frozenset({"openai", "volcengine", "xfyun"})
 
 
 def preset_id(name):

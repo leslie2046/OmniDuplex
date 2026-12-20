@@ -1,0 +1,8 @@
+.ttsVoiceContent{display:grid;gap:var(--od-space-3)}
+.ttsVoiceSubtitle,.ttsVoiceId{display:block;color:var(--od-muted);overflow-wrap:anywhere}
+.ttsVoiceFilters{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--od-space-2)}
+.ttsVoiceImport{max-height:240px;overflow:auto;overflow-wrap:anywhere;display:grid;gap:var(--od-space-2)}
+.ttsVoicePreview{display:flex;justify-content:space-between;gap:var(--od-space-2);align-items:center;background:var(--od-bg);border-radius:var(--od-panel-radius);padding:var(--od-space-3)}
+.ttsVoicePreview>div{display:grid;gap:var(--od-space-2);min-width:0}
+.ttsVoicePreview audio{max-width:100%}
+@media(max-width:640px){.ttsVoiceFilters{grid-template-columns:minmax(0,1fr)}}

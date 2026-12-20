@@ -1,4 +1,6 @@
-import {nativeTtsUpdate,nativeTtsConfirmed} from "./native-session.js?v=ttsHot1";
+import {nativeTtsUpdate,nativeTtsConfirmed} from "./native-session.js?v=ttsHot2";
+import {renderTtsSettings} from "./tts-settings.js";
+let apiTtsValues=null;
 import {serverMcpDeclarations,redactMcpDeclarations} from "./server-mcp-config.js?v=1";
 import {completedPlaybackCursor} from "./playback-cursor.js?v=1";
 import {PcmJitterBuffer} from "./pcm-jitter-buffer.js?v=2";
@@ -605,6 +607,10 @@ function receive(e){
  const completedCall=callCollector.take(e);
  if(completedCall&&currentEvent(completedCall)){toolLoop.call(completedCall);return;}
  if(t==="session.updated"){
+   if(e.session?.tts_config||apiTtsValues){
+     apiTtsValues=renderTtsSettings($("apiTtsSettings"),e.session?.tts_config);
+     $("legacyTtsSettings").hidden=Boolean(apiTtsValues);
+   }
    if(pendingTtsUpdate&&nativeTtsConfirmed(e.session,pendingTtsUpdate))finishTtsUpdate("服务端已确认，新提交的推理请求生效。");
    const confirmedMode=e.session?.interruption_mode;
    if(["semantic","instant"].includes(confirmedMode))interruptionMode=confirmedMode;
@@ -755,7 +761,7 @@ function stopLocal(ids){
  nextPlay=Math.max(now,...[...sources].map(m=>m.start+m.duration));
  if(ready&&!playbackBusy())setPhase(responsePending?"thinking":"listening");
 }
-async function disconnect(){finishTtsUpdate("连接后可热更新；已开始的合成不改变。");clearInterval(heartbeat);heartbeat=null;callCollector.reset();nativeClock.reset();nativeEndpoints.clear();nativeCommitted.length=0;sessionCapabilities=null;sessionUpdateId=null;activeToolTimeout=null;sessionConfigured=false;if(textPending)failText("连接已断开");toolLoop.cancel();void registry.close();ready=false;visionAwait=null;visionResponses.clear();voicePending=false;sessionGeneration++;responseAudio.clear();duckPlayback();stopLocal();if(ws?.readyState===WebSocket.OPEN){send({type:"session.close"});ws.close();}else ws?.close();ws=null;mic?.getTracks().forEach(t=>t.stop());mic=null;closeCamera();node?.disconnect();if(ctx&&ctx.state!=="closed")await ctx.close();ctx=null;$("status").textContent="Disconnected";$("connect").disabled=false;setPhase("idle");syncCamera();syncControls();}
+async function disconnect(){apiTtsValues=renderTtsSettings($("apiTtsSettings"),null);$("legacyTtsSettings").hidden=false;finishTtsUpdate("连接后可热更新；已开始的合成不改变。");clearInterval(heartbeat);heartbeat=null;callCollector.reset();nativeClock.reset();nativeEndpoints.clear();nativeCommitted.length=0;sessionCapabilities=null;sessionUpdateId=null;activeToolTimeout=null;sessionConfigured=false;if(textPending)failText("连接已断开");toolLoop.cancel();void registry.close();ready=false;visionAwait=null;visionResponses.clear();voicePending=false;sessionGeneration++;responseAudio.clear();duckPlayback();stopLocal();if(ws?.readyState===WebSocket.OPEN){send({type:"session.close"});ws.close();}else ws?.close();ws=null;mic?.getTracks().forEach(t=>t.stop());mic=null;closeCamera();node?.disconnect();if(ctx&&ctx.state!=="closed")await ctx.close();ctx=null;$("status").textContent="Disconnected";$("connect").disabled=false;setPhase("idle");syncCamera();syncControls();}
 function readNativeTurnSettings(){
  const number=id=>$(id).value===""?null:$(id).valueAsNumber;
  return {eagerness:$("nativeEagerness").value,turnDetection:$("nativeTurnDetection").value,
@@ -1041,7 +1047,9 @@ function finishTtsUpdate(message){
 function applyTtsUpdate(){
  if(!uiCapabilities().turnBased||!ready||!sessionConfigured||pendingTtsUpdate)return;
  try{
-   const request=nativeTtsUpdate({speaker:$("speaker").value,language:$("language").value,instruct:$("ttsInstruct").value.trim()},"tts_"+crypto.randomUUID());
+   const id="tts_"+crypto.randomUUID();
+   const request=apiTtsValues?{type:"session.update",event_id:id,session:{extra_body:{tts_parameters:apiTtsValues()}}}:
+     nativeTtsUpdate({speaker:$("speaker").value,language:$("language").value,instruct:$("ttsInstruct").value.trim()},id);
    if(!send(request))throw Error("会话未连接");
    pendingTtsUpdate=request;
    $("nativeTtsApply").disabled=true;

@@ -69,6 +69,13 @@ SESSION_ACK = """        # Ack the actual verified runtime route, never the clie
         asr_bound_route = bound_route(self.runtime_config)
         if asr_bound_route is not None:
             payload[ASR_ACK_FIELD] = asr_bound_route
+        from omniduplex_native.api_tts_routes import TTS_ACK, TTS_CATALOG, TTS_PARAMETERS, bound_route as tts_route
+        tts_bound_route = tts_route(self.runtime_config)
+        if tts_bound_route is not None:
+            payload[TTS_ACK] = tts_bound_route
+        tts_catalog = self.runtime_config.get(TTS_CATALOG)
+        if tts_catalog is not None:
+            payload["tts_config"] = {**tts_catalog, "values": self.runtime_config.get(TTS_PARAMETERS, {})}
         from omniduplex_native.api_profile import shared
         if shared():
             from omniduplex_native.api_routes import ROUTE_INFO

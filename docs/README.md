@@ -9,7 +9,7 @@
 | 实施计划、状态和验收 | [2.0 ROADMAP](ROADMAP.md)、[验收矩阵](VALIDATION.md#20-验证矩阵) |
 | 构建、部署与运维 | [DEPLOYMENT](DEPLOYMENT.md)、[原生构建补充](../deploy/native/README.md) |
 | 控制台功能设计 | [CONSOLE](CONSOLE.md)、[应用](APPS.md) |
-| 推理服务 | [INFERENCE_SERVICES](INFERENCE_SERVICES.md)、[API LLM](API_LLM.md)、[AURA](NATIVE_AURA.md)、[端到端](END_TO_END.md) |
+| 推理服务 | [INFERENCE_SERVICES](INFERENCE_SERVICES.md)、[API LLM](API_LLM.md)、[API TTS](API_TTS.md)、[AURA](NATIVE_AURA.md)、[端到端](END_TO_END.md) |
 | 观测与告警 | [OPENTELEMETRY](OPENTELEMETRY.md)、[告警设置](console-alert-settings.md) |
 | 开发测试 | [协作规则](../AGENTS.md)、[前端](../console/README.md)、[后端](../console/backend/README.md)、[推理验收](VALIDATION.md) |
 | 工具与实验 | [客户端工具](../CLIENT_TOOLS.md)、[实时 ASR](../REALTIME_ASR.md)、[Pipecat](../PIPECAT.md)、[主动交互](../PROACTIVE.md) |

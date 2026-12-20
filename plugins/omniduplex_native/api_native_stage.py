@@ -47,6 +47,11 @@ def native_output(rid, event, *, aborted=False):
 class NativeApiStageClient:
     """Connect the native pool to the separately managed API worker."""
     def __init__(self, plan):
+        self._configure_metadata(plan)
+        endpoint = WorkerEndpoint(SOCKET_PATH, float(os.environ[TIMEOUT_ENV]))
+        self._set_transport(ApiStageClient(endpoint, stream=stream_worker))
+
+    def _configure_metadata(self, plan):
         metadata = plan.metadata
         for name in ("stage_id", "replica_id", "stage_type", "model_stage",
                      "final_output", "final_output_type", "default_sampling_params",
@@ -57,8 +62,8 @@ class NativeApiStageClient:
         self.replica_id = plan.replica_id
         self.vllm_config = plan.stage_vllm_config
         self.client_addresses = {}
-        endpoint = WorkerEndpoint(SOCKET_PATH, float(os.environ[TIMEOUT_ENV]))
-        self._transport = ApiStageClient(endpoint, stream=stream_worker)
+    def _set_transport(self, transport):
+        self._transport = transport
         self.outputs_queue = self._transport.outputs_queue
 
     async def add_request_async(self, request):
@@ -83,9 +88,13 @@ class NativeApiStageClient:
             reason = FinishReason.ERROR
         elif event.output.finish_reason is not None:
             reason = FinishReason.LENGTH if event.output.finish_reason == "length" else FinishReason.STOP
-        raw = ApiRawOutput(request_id=event.request_id, new_token_ids=[],
-                           finish_reason=reason, stop_reason=event.error, api_event=event)
-        return OmniEngineCoreOutputs(outputs=[raw])
+        return self._pack(event, reason)
+
+    @staticmethod
+    def _pack(event, reason):
+        return OmniEngineCoreOutputs(outputs=[ApiRawOutput(
+            request_id=event.request_id, new_token_ids=[],
+            finish_reason=reason, stop_reason=event.error, api_event=event)])
 
     async def abort_requests_async(self, request_ids):
         await self._transport.abort_requests_async(request_ids)
@@ -115,6 +124,7 @@ class NativeApiStageClient:
 class ApiOutputProcessor:
     """Use actual provider text directly, not synthetic token IDs."""
     tokenizer = None
+    materialize = staticmethod(native_output)
 
     def __init__(self):
         self.request_states = {}
@@ -139,7 +149,7 @@ class ApiOutputProcessor:
                 self.remove_request(raw.request_id)
                 continue  # Native raw ERROR path handles the request failure.
             state.last = event
-            output = native_output(state.external_req_id, event)
+            output = self.materialize(state.external_req_id, event)
             results.append(output)
             if output.finished:
                 self.remove_request(raw.request_id)
@@ -151,7 +161,7 @@ class ApiOutputProcessor:
 
     def abort_requests_collecting_outputs(self, request_ids, *, internal, commit_state=True):
         ids = self._ids(request_ids, internal)
-        outputs = [native_output(self.request_states[rid].external_req_id,
+        outputs = [self.materialize(self.request_states[rid].external_req_id,
                                  self.request_states[rid].last, aborted=True)
                    for rid in ids if self.request_states[rid].last is not None]
         if commit_state:

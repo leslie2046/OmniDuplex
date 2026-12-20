@@ -6,7 +6,8 @@ import { queries, request, type Session } from './client'
 import { followLink } from './router'
 import './providers.css'
 import { containsMask, maskedApiKey } from './credential-preview'
-import { pendingPreset, presetFor, supportsDiscovery, withProviderPresets } from './provider-presets'
+import { pendingPreset, presetFor, supportsDiscovery, supportsTTS, withProviderPresets } from './provider-presets'
+import { TTSVoiceLibrary } from './tts-voice-library'
 import type { ApiBody, ApiResponse, Schema } from './api-contract'
 
 type Catalog=ApiResponse<'/api/admin/providers'>
@@ -14,9 +15,9 @@ type Provider=Catalog['providers'][number]
 type Model=Provider['models'][number]
 type Kind=Model['kind']
 type Editor={type:'provider';provider?:Provider;preset?:NonNullable<ReturnType<typeof pendingPreset>>}
-  |{type:'model';provider:Provider}|{type:'disable';provider:Provider;model?:Model}|{type:'import';provider:Provider}|{type:'remove';provider:Provider;items:Model[]}
+  |{type:'model';provider:Provider;kind?:Kind}|{type:'disable';provider:Provider;model?:Model}|{type:'import';provider:Provider}|{type:'remove';provider:Provider;items:Model[]}
 const root='/api/admin/providers'
-const kinds={llm:'LLM',asr:'ASR'}
+const kinds={llm:'LLM',asr:'ASR',tts:'TTS'}
 const status=(p:Provider)=>!p.configured?'未配置':p.enabled?'已启用':'已停用'
 
 function ProviderLogo({name}:{name:string}){
@@ -105,6 +106,7 @@ export default function ProvidersPanel({session}:{session:Session}){
   const [candidates,setCandidates]=useState<Candidate[]>([])
   const picked=candidates.filter(x=>x.selected)
   const [removal,setRemoval]=useState<string[]>()
+  const [voiceLibrary,setVoiceLibrary]=useState<{providerId:string;model:Model}>()
 
   const [busy,setBusy]=useState(false)
   const guard=useRef(false)
@@ -129,12 +131,13 @@ export default function ProvidersPanel({session}:{session:Session}){
     if(next.type==='import')discover(next.provider)
     const template=next.type==='provider'?next.preset:undefined
     setUrl(next.provider?.base_url||template?.baseUrl||'');setApiKey(maskedApiKey(next.provider));setKeyVisible(false);setClearKey(false)
-    setEnabled(true);setModelId('');setModelKind('llm')
+    setEnabled(true);setModelId('');setModelKind(next.type==='model'?next.kind??'llm':'llm')
   }
   async function refresh(){
     await Promise.all([queries.invalidateQueries({queryKey:['providers',session.user.id]}),
       queries.invalidateQueries({queryKey:['available-api-models']}),
       queries.invalidateQueries({queryKey:['available-api-asr-models']}),
+      queries.invalidateQueries({queryKey:['available-api-tts-models']}),
       queries.invalidateQueries({queryKey:['provider-app-references',session.user.id]}),
       queries.invalidateQueries({queryKey:['referenced-app',session.user.id]})])
   }
@@ -214,6 +217,7 @@ export default function ProvidersPanel({session}:{session:Session}){
     <code className="providerModelId" title={m.model_id}>{m.model_id}</code>
   </label>
   const actionFor=(p:Provider,m:Model)=><div className="catalogStatus">
+    {m.kind==='tts'&&!removing&&<Button type="text" size="small" onClick={()=>setVoiceLibrary({providerId:p.id,model:m})}>管理音色</Button>}
     {m.app_count!==0?<small>{m.app_count?'引用中':'引用未知'}</small>:removing?<small>可移除</small>:
       <Button danger type="text" size="small" disabled={busy} onClick={()=>open({type:'remove',provider:p,items:[m]})}>移除</Button>}
   </div>
@@ -222,7 +226,7 @@ export default function ProvidersPanel({session}:{session:Session}){
   return <>
     <div className="title"><div><h1>模型供应商</h1><p>管理供应商连接、账户余额及模型目录。</p></div></div>
     {list.isPending?<Spin/>:list.error?<Alert type="error" message="无法读取供应商" action={<Button onClick={()=>list.refetch()}>重试</Button>}/>:<>
-      <div className="title providerToolbar"><div className="tools">{[['','全部'],['llm','LLM'],['asr','ASR']].map(([v,label])=><Button key={label} type={kind===v?'primary':'default'} aria-pressed={kind===v} onClick={()=>{setKind(v);setPage(1)}}>{label}</Button>)}</div>
+      <div className="title providerToolbar"><div className="tools">{[['','全部'],['llm','LLM'],['asr','ASR'],['tts','TTS']].map(([v,label])=><Button key={label} type={kind===v?'primary':'default'} aria-pressed={kind===v} onClick={()=>{setKind(v);setPage(1)}}>{label}</Button>)}</div>
         <div className="filters"><Input allowClear prefix={<Icon name="Search"/>} aria-label="搜索供应商、模型 ID" placeholder="搜索供应商、模型 ID" value={q} onChange={e=>{setQ(e.target.value);setPage(1)}}/>
           <Select aria-label="供应商状态" value={filter} options={['','已启用','未配置','已停用'].map(v=>({value:v,label:v||'全部状态'}))} onChange={v=>{setFilter(v);setPage(1)}}/><Button onClick={reset}>重置</Button></div></div>
       {!editor&&error&&<Alert type="error" message={error}/>}
@@ -234,7 +238,10 @@ export default function ProvidersPanel({session}:{session:Session}){
           {!preset&&current.configured&&!current.connection_ref&&<Button size="small" disabled={busy} onClick={()=>current.enabled?open({type:'disable',provider:current}):void run(async()=>{await request(root+'/'+current.id,session.csrf,providerSpec(current,true),'PATCH')})}>{current.enabled?'停用供应商':'启用供应商'}</Button>}</div></div><div className="providerConnectionFacts"><div><small>服务器 URL</small><code>{current.base_url}</code></div><div><small>API Key</small><code>{maskedApiKey(current)||'未配置'}</code></div></div></section>
           <section className="panel providerCatalog"><div className="title"><h2>模型目录</h2><div className="tools">{removing?<><Button onClick={()=>setRemoval(undefined)}>取消</Button>
             <Button type="primary" danger disabled={!chosen.length||busy} onClick={()=>open({type:'remove',provider:current,items:chosen})}>移除所选（{chosen.length}）</Button></>:<>
-            <Button disabled={!models.length||busy} onClick={()=>setRemoval([])}>批量移除</Button>{supportsDiscovery(current)?<Button type="primary" disabled={!current.configured||!current.enabled} icon={<Icon name="ScanSearch"/>} onClick={()=>open({type:'import',provider:current})}>批量添加</Button>:<Button type="primary" disabled={!!preset||!current.configured||!current.enabled} icon={<Icon name="Plus"/>} onClick={()=>open({type:'model',provider:current})}>添加模型</Button>}</>}</div></div>
+            <Button disabled={!models.length||busy} onClick={()=>setRemoval([])}>批量移除</Button>
+            {supportsTTS(current)&&<Button type={supportsDiscovery(current)?'default':'primary'} disabled={!current.configured||!current.enabled}
+              icon={<Icon name="Plus"/>} onClick={()=>open({type:'model',provider:current,kind:'tts'})}>添加 TTS 模型</Button>}
+            {supportsDiscovery(current)?<Button type="primary" disabled={!current.configured||!current.enabled} icon={<Icon name="ScanSearch"/>} onClick={()=>open({type:'import',provider:current})}>批量添加</Button>:!supportsTTS(current)&&<Button type="primary" disabled={!!preset||!current.configured||!current.enabled} icon={<Icon name="Plus"/>} onClick={()=>open({type:'model',provider:current})}>添加模型</Button>}</>}</div></div>
             {removing&&<div className="catalogRemoval"><label className="catalogLabel"><input type="checkbox"
               ref={el=>{if(el)el.indeterminate=chosen.length>0&&chosen.length<eligible.length}}
               disabled={!eligible.length} checked={!!eligible.length&&chosen.length===eligible.length}
@@ -246,7 +253,7 @@ export default function ProvidersPanel({session}:{session:Session}){
                 {title:'类型',width:84,render:(_,m)=><Tag>{kinds[m.kind]}</Tag>},
                 {title:'启用',width:80,align:'center',render:(_,m)=>switchFor(current,m)},
                 {title:'引用应用',width:96,align:'center',render:(_,m)=>refsFor(current,m)},
-                {title:removing?'状态':'操作',width:80,align:'center',render:(_,m)=>actionFor(current,m)}
+                {title:removing?'状态':'操作',width:models.some(m=>m.kind==='tts')?152:80,align:'center',render:(_,m)=>actionFor(current,m)}
               ]}/></div>
               <div className="narrow providerMobileModels">{displayed.map(m=><article key={m.id}>{modelLabel(m)}<div className="title">
                 <span><small>类型</small><Tag>{kinds[m.kind]}</Tag></span><span><small>启用</small>{switchFor(current,m)}</span><span><small>引用应用</small>{refsFor(current,m)}</span>{actionFor(current,m)}
@@ -267,7 +274,8 @@ export default function ProvidersPanel({session}:{session:Session}){
           {editor.provider?.has_api_key&&<div className="catalogLine"><small>{clearKey?'保存后移除已存密钥':'已保存密钥'}</small>
             <Button type="link" danger={!clearKey} onClick={()=>{setClearKey(v=>!v);setApiKey(clearKey?maskedApiKey(editor.provider):'');setKeyVisible(false)}}>{clearKey?'撤销清除':'清除 API Key'}</Button></div>}
           {editor.provider?.connection_ref&&<Notice>保存后将由静态连接迁移到数据库凭据，请确认托管 Head 已配置。</Notice>}</>}
-        {editor.type==='model'&&<><label>模型类型<Select aria-label="模型类型" value={modelKind} options={[{value:'llm',label:'LLM'},{value:'asr',label:'ASR'}]} onChange={setModelKind}/></label>
+        {editor.type==='model'&&<><label>模型类型<Select aria-label="模型类型" value={modelKind} options={editor.kind==='tts'
+          ?[{value:'tts',label:'TTS'}]:[{value:'llm',label:'LLM'},{value:'asr',label:'ASR'}]} onChange={setModelKind}/></label>
           <label>上游模型 ID<Input autoFocus maxLength={120} value={modelId} placeholder="填写实际模型标识" onChange={e=>setModelId(e.target.value)}/></label>
           <label className="providerCheck"><input type="checkbox" checked={enabled} onChange={e=>setEnabled(e.target.checked)}/> 启用模型</label></>}
         {editor.type==='import'&&<ProviderImport rows={candidates} update={setCandidates} busy={busy} reload={()=>discover(editor.provider)}/>}
@@ -279,5 +287,6 @@ export default function ProvidersPanel({session}:{session:Session}){
         {error&&<Alert type="error" message={error}/>}
       </div>}
     </Dialog>
+    {voiceLibrary&&<TTSVoiceLibrary key={voiceLibrary.model.id} session={session} {...voiceLibrary} onClose={()=>setVoiceLibrary(undefined)}/>}
   </>
 }

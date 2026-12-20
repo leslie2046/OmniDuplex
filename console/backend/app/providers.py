@@ -14,10 +14,12 @@ from sqlalchemy.orm import Session
 from .models import Application, Audit, ModelProvider, ProviderModel, User
 from .access import lock_access
 from .provider_credentials import CredentialError, decrypt, encrypt, existing_credentials, model_identity
-from .provider_presets import PRESETS, configured, preset_id, valid_root
+from .provider_presets import PRESETS, TTS_ONLY_PRESETS, configured, preset_id, valid_root
 from .provider_discovery import discover_models, supports_discovery
 from .probe_guard import provider_probe_running
 from .credential_preview import contains_mask, key_preview
+from .tts_admin import mount_voice_routes
+from .tts_catalog import adapter_for
 
 
 class ProviderInput(BaseModel):
@@ -59,7 +61,7 @@ class ModelMetadata(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     model_id: str = Field(min_length=1, max_length=120)
     alias: str = Field(max_length=120, default="")
-    kind: Literal["llm", "asr"]
+    kind: Literal["llm", "asr", "tts"]
     enabled: bool = True
 
 
@@ -128,6 +130,7 @@ class ReferencedAppDetail(ProviderAppReference):
     version: int
     llm_model: str | None
     asr_model: str | None
+    tts_model: str | None = None
 
 
 class RemovalItem(BaseModel):
@@ -169,13 +172,13 @@ def provider_router(cfg, database, admin):
     def app_references(db, p):
         # Deduplicate apps which use both an ASR and an LLM in one provider.
         queries = []
-        for field in (Application.provider_model_id, Application.asr_model_id):
+        for field in (Application.provider_model_id, Application.asr_model_id, Application.tts_model_id):
             queries.append(select(Application.id.label("app_id"), field.label("model_id"))
                 .join(User, User.id == Application.owner_id)
                 .join(ProviderModel, ProviderModel.id == field)
                 .where(User.issuer == p.issuer, Application.model == "cascade",
                        ProviderModel.provider_id == p.id))
-        return queries[0].union(queries[1]).subquery()
+        return queries[0].union(*queries[1:]).subquery()
 
     def app_counts(db, p):
         refs = app_references(db, p)
@@ -286,6 +289,13 @@ def provider_router(cfg, database, admin):
                                       or p.preset_id not in PRESETS):
             raise HTTPException(422, "thinking_requires_managed_llm")
 
+    def validate_tts_kind(p, value):
+        if value.kind == "tts":
+            if not adapter_for(p.preset_id, value.model_id):
+                raise HTTPException(422, "unsupported_tts_model")
+        elif p.preset_id in TTS_ONLY_PRESETS:
+            raise HTTPException(422, "provider_model_category_mismatch")
+
     @api.get("")
     def catalog(actor: User = Depends(admin), db: Session = Depends(database)) -> Catalog:
         rows = db.scalars(select(ModelProvider).where(ModelProvider.issuer == actor.issuer,
@@ -367,7 +377,7 @@ def provider_router(cfg, database, admin):
             ProviderAppReference(id=a.id, name=a.name, model=a.model, enabled=a.enabled)
             for a in rows])
 
-    @api.get("/referenced-apps/{app_id}")
+    @api.get("/referenced-apps/{app_id}", response_model_exclude_unset=True)
     def referenced_app(app_id: str, actor: User = Depends(admin),
                        db: Session = Depends(database)) -> ReferencedAppDetail:
         # A provider administrator may inspect the binding of a referenced app,
@@ -379,7 +389,7 @@ def provider_router(cfg, database, admin):
             .where(Application.id == app_id, User.issuer == actor.issuer,
                    Application.model == "cascade",
                    or_(Application.provider_model_id.in_(model_scope),
-                       Application.asr_model_id.in_(model_scope))))
+                       Application.asr_model_id.in_(model_scope), Application.tts_model_id.in_(model_scope))))
         if a is None:
             raise HTTPException(404, "app_missing")
 
@@ -393,7 +403,8 @@ def provider_router(cfg, database, admin):
             return " / ".join(row) if row else "绑定不可用"
 
         return ReferencedAppDetail(id=a.id, name=a.name, model=a.model, enabled=a.enabled,
-            version=a.version, llm_model=binding(a.provider_model_id), asr_model=binding(a.asr_model_id))
+            version=a.version, llm_model=binding(a.provider_model_id), asr_model=binding(a.asr_model_id),
+            **({"tts_model": binding(a.tts_model_id)} if a.tts_model_id else {}))
 
     @api.post("/{provider_id}/models", status_code=201)
     async def create_model(provider_id: str, value: ModelInput, actor: User = Depends(admin),
@@ -401,7 +412,8 @@ def provider_router(cfg, database, admin):
         lock_access(db)
         p = owned(db, actor, provider_id)
         validate_thinking(p, value)
-        if p.connection_ref is None and supports_discovery(p.preset_id, p.base_url):
+        validate_tts_kind(p, value)
+        if value.kind != "tts" and p.connection_ref is None and supports_discovery(p.preset_id, p.base_url):
             override = value.api_key.get_secret_value() if value.api_key else None
             p, kinds = await verified_catalog(db, actor, p, override=override)
             if kinds.get(value.model_id) != value.kind:
@@ -424,10 +436,13 @@ def provider_router(cfg, database, admin):
         check_version(m, value.version)
         if provider_probe_running(db, cfg, model_id=m.id):
             raise HTTPException(409, "probe_in_progress")
-        if m.kind != value.kind and app_counts(db, p).get(m.id, 0):
+        if (m.kind != value.kind or (m.kind == "tts" and m.model_id != value.model_id)) and app_counts(db, p).get(m.id, 0):
             raise HTTPException(409, "provider_model_in_use")
+        validate_tts_kind(p, value)
+        if m.kind == "tts" and (m.kind, m.model_id) != (value.kind, value.model_id):
+            raise HTTPException(409, "tts_model_identity_immutable")
         if ((m.model_id, m.kind) != (value.model_id, value.kind) and
-                p.connection_ref is None and supports_discovery(p.preset_id, p.base_url)):
+                value.kind != "tts" and p.connection_ref is None and supports_discovery(p.preset_id, p.base_url)):
             p, kinds = await verified_catalog(db, actor, p)
             m = owned_model(db, p, model_id)
             check_version(m, value.version)
@@ -543,4 +558,5 @@ def provider_router(cfg, database, admin):
         commit(db, actor, "provider.model.import", p.id)
         return view(db, p)
 
+    mount_voice_routes(api, cfg, database, admin, owned, owned_model, commit)
     return api

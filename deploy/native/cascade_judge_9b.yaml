@@ -114,6 +114,7 @@ stages:
     devices: "0"
     output_connectors:
       to_stage_4: connector_of_shared_memory
+    # CustomVoice IDs are listed under native_qwen3_tts in the TTS provider catalog.
     model: Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
     # model: Qwen/Qwen3-TTS-12Hz-1.7B-Base
     default_sampling_params:

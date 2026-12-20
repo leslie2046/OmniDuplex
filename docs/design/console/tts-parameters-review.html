@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OmniDuplex · 语音合成参数审核</title>
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/controls.css">
+<link rel="stylesheet" href="ui/components.css">
+<link rel="stylesheet" href="../tts-parameters-review.css">
+<style>
+html {
+  --r-base:var(--od-bg);--r-ink:var(--od-text);--r-line:var(--od-line);--r-surface:var(--od-surface);
+  --r-muted:var(--od-muted);--r-small:var(--od-caption);--r-action:var(--od-action);--r-focus:var(--od-link);
+  --r-thumb:var(--od-brand-ink);--r-danger:var(--od-danger);--r-gap:var(--od-space-2);--r-pad:var(--od-space-3);
+  --r-control:var(--od-control);--r-radius:var(--od-control-radius);--r-section:var(--od-space-6)
+}
+*{box-sizing:border-box}body{margin:0;background:var(--od-bg);color:var(--od-text);font:var(--od-body)/1.55 var(--od-font)}
+button{font:inherit;color:inherit;display:inline-flex;align-items:center;cursor:pointer}svg{flex:none}[hidden]{display:none!important}
+button.icon-only{width:var(--od-control);padding:0}
+.shell{display:grid;grid-template-columns:var(--od-sidebar) minmax(0,1fr);min-height:100dvh}
+aside.nav{background:var(--od-surface);border-right:1px solid var(--od-line);display:flex;flex-direction:column;padding:var(--od-space-3)}
+.brand{height:var(--od-header);display:flex;align-items:center;gap:var(--od-space-3);padding:var(--od-space-2);font-size:var(--od-heading);font-weight:700}
+.brand-mark{display:grid;place-items:center;width:var(--od-brand-size);height:var(--od-brand-size);border-radius:var(--od-round);background:var(--od-brand);color:var(--od-brand-ink)}
+.nav small{color:var(--od-muted);margin:var(--od-gap) var(--od-space-3) var(--od-space-1)}
+.nav-link{display:flex;gap:var(--od-space-2);align-items:center;min-height:var(--od-control);padding:var(--od-space-2) var(--od-space-3);border-radius:var(--od-control-radius);color:var(--od-muted)}
+button.nav-link{justify-content:flex-start;background:transparent;border:0}
+.nav-link[aria-current=page]{background:var(--od-selected);color:var(--od-link);font-weight:600}
+.head{min-height:var(--od-header);background:var(--od-surface);border-bottom:1px solid var(--od-line);display:flex;gap:var(--od-space-3);align-items:center;justify-content:space-between;padding:0 var(--od-space-8)}
+.head .crumb{color:var(--od-muted);overflow-wrap:anywhere}.head .crumb b{color:var(--od-text)}
+.head-tools{display:flex;align-items:center;gap:var(--od-space-3);flex:none;color:var(--od-muted)}
+main{padding:var(--od-space-6) clamp(var(--od-space-3),3vw,48px);max-width:1440px;margin:auto}
+.title{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--od-space-3);margin-bottom:var(--od-space-4)}
+.title h1{font-size:var(--od-title);margin:0 0 var(--od-space-1);line-height:1.2}
+.title p,.muted{color:var(--od-muted);margin:0}
+.tabs{display:flex;gap:var(--od-gap);flex-wrap:wrap;border-bottom:1px solid var(--od-line);margin-bottom:var(--od-gap)}
+.tabs span{padding:var(--od-space-2) 0;color:var(--od-muted)}
+.tabs [aria-current]{color:var(--od-link);font-weight:600;box-shadow:inset 0 -2px var(--od-action)}
+.panel{background:var(--od-surface);border:1px solid var(--od-line);border-radius:var(--od-panel-radius);padding:var(--od-gap)}
+.panel h2{font-size:var(--od-heading);margin:0 0 var(--od-space-3)}
+.stage{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:var(--od-space-3);border-top:1px solid var(--od-line);padding:var(--od-space-3) 0}
+.stage b{display:block}.stage-meta{color:var(--od-muted);overflow-wrap:anywhere}.stage-meta small{display:block}.stage:last-child{padding-bottom:0}
+.stage .stage-state{color:var(--od-muted);font-size:var(--od-caption)}
+.stage .status{margin-left:var(--od-space-2);color:var(--od-success)}
+.play-grid{display:grid;grid-template-columns:minmax(0,1fr) 304px;gap:var(--od-gap)}
+.conversation{min-height:340px}.turn{background:var(--od-hero);width:fit-content;max-width:90%;padding:var(--od-space-3);border-radius:var(--od-panel-radius);margin:var(--od-space-3) 0;color:var(--od-text)}
+.turn.user{margin-inline-start:auto;background:var(--od-selected)}.turn p{margin:0}
+.settings-summary{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:var(--od-space-2) var(--od-space-3);margin:var(--od-space-3) 0}
+.settings-summary dt{color:var(--od-muted)}.settings-summary dd{margin:0;overflow-wrap:anywhere}.settings-summary small{display:block;color:var(--od-muted)}
+.model-head{display:grid;gap:var(--od-space-1);padding-bottom:var(--od-space-3);border-bottom:1px solid var(--od-line)}
+.model-head code,.model-inline{font:var(--od-caption) var(--od-mono);overflow-wrap:anywhere}.model-head small{color:var(--od-muted)}
+.review-model-select{display:grid;gap:var(--od-space-2);padding-bottom:var(--od-space-3)}
+.review-model-select select{min-width:0;width:100%;background:var(--od-surface);color:var(--od-text);border:1px solid var(--od-line);border-radius:var(--od-control-radius);padding:var(--od-space-2);font:inherit}
+dialog[open]{display:flex;flex-direction:column;overflow:hidden}
+dialog>form.stack{display:flex;flex-direction:column;min-height:0;gap:var(--od-space-3)}
+.review-dialog-scroll{min-height:0;overflow:auto;padding:var(--od-space-1)}
+dialog .actions{flex:none;margin-top:0}
+dialog .review-params{min-width:0}
+dialog .review-field .review-edit :is(input,select){min-height:var(--od-control)}
+.review-dialog-footer{display:flex;align-items:center;justify-content:space-between;gap:var(--od-space-2);flex-wrap:wrap}
+.review-dialog-footer small{color:var(--od-muted);width:100%}
+@media(max-width:1000px){.shell{grid-template-columns:minmax(0,1fr)}aside.nav{display:none}.head{padding:0 var(--od-space-4)}}
+@media(max-width:640px){.head{min-height:var(--od-large-control)}.head-tools .account{display:none}.tabs{gap:var(--od-space-3)}.panel{padding:var(--od-space-3)}.play-grid{grid-template-columns:minmax(0,1fr)}.conversation{min-height:200px}.review-toolbar{margin-bottom:var(--od-space-6)}}
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="nav" aria-label="控制台导航">
+    <div class="brand"><span class="brand-mark" data-icon="AudioLines"></span>OmniDuplex</div>
+    <small>个人</small>
+    <span class="nav-link"><span data-icon="ChartNoAxesCombined"></span>仪表盘</span>
+    <button type="button" class="nav-link" data-view="playground"><span data-icon="Mic"></span>Playground</button>
+    <button type="button" class="nav-link" data-view="app"><span data-icon="Blocks"></span>我的应用</button>
+    <span class="nav-link"><span data-icon="Network"></span>MCP</span>
+    <small>推理管理</small>
+    <span class="nav-link"><span data-icon="Workflow"></span>推理服务</span>
+    <span class="nav-link"><span data-icon="Boxes"></span>模型供应商</span>
+  </aside>
+  <div>
+    <header class="head">
+      <div class="crumb" id="review-crumb"></div>
+      <div class="head-tools"><span class="account">使用者</span><button type="button" class="icon-only" id="review-theme" aria-label="切换主题"><span data-icon="Sun"></span></button></div>
+    </header>
+    <main>
+      <div class="title" id="review-title"></div>
+      <div id="review-content"></div>
+      <p class="review-status" id="review-status" role="status"></p>
+      <details class="review-toolbar" id="review-controls"><summary>原型评审场景 · 示例数据</summary><div id="review-scenarios"></div></details>
+    </main>
+  </div>
+</div>
+<dialog aria-labelledby="dialogTitle"></dialog>
+<script src="ui/icons.js"></script>
+<script src="ui/components.js"></script>
+<script src="../tts-parameters-review.js"></script>
+<script>
+const {profiles,modelProfile,defaults,escape,format,formMarkup,bindForm,scenarioControls} = ttsReview;
+const $ = selector => document.querySelector(selector);
+const url = new URLSearchParams(location.search);
+const dialog = $('dialog');
+const appProvider = Object.hasOwn(profiles,url.get('provider')) ? url.get('provider') : 'qwen_audio';
+const isLocal = url.get('mode') === 'local' || appProvider === 'native';
+const serviceProvider = isLocal ? 'native' : 'qwen_audio';
+let binding = isLocal || url.get('binding')==='default' ? 'default' : appProvider;
+let provider = binding==='default' ? serviceProvider : binding;
+let view = url.get('view') === 'playground' ? 'playground' : 'app';
+let state = url.get('state') || 'ready';
+const appValues = {
+  qwen_realtime:{rate:1.15},
+  qwen_audio:{instructions:'像客服一样温和清晰地解释，在关键事项后短暂停顿。'}
+};
+const labValues = {};
+let opener;
+document.documentElement.dataset.theme = url.get('theme') === 'dark' ? 'dark' : 'light';
+document.querySelectorAll('[data-icon]').forEach(node=>node.innerHTML = icons[node.dataset.icon] || '');
+$('#review-theme').onclick = () => document.documentElement.dataset.theme =
+  document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+function setView(next) { view = next; $('#review-status').textContent=''; render(); }
+document.querySelectorAll('[data-view]').forEach(button=>button.onclick=()=>setView(button.dataset.view));
+dialog.addEventListener('close',()=>{ if(opener?.isConnected) opener.focus({preventScroll:true}); opener=null; });
+
+function summary(profile, current, baseline, app) {
+  return profile.fields.filter(f=>!f.advanced).map(f=>{
+    const source = Object.hasOwn(current,f.id) ? '本次调试' : Object.hasOwn(app,f.id) ? '应用默认' : '服务默认';
+    return `<dt>${escape(f.label)}</dt><dd>${escape(format(f,current[f.id] ?? baseline[f.id]))}<small>${source}</small></dd>`;
+  }).join('');
+}
+
+function render() {
+  const profile=modelProfile(provider);
+  document.querySelectorAll('[data-view]').forEach(n=>n.setAttribute('aria-current',n.dataset.view===view?'page':'false'));
+  $('#review-crumb').innerHTML = view==='app' ? '我的应用 / 智能客服 / <b>模型配置</b>' : '<b>Playground</b>';
+  $('#review-title').innerHTML = view==='app'
+    ? '<div><h1>智能客服</h1><p>全级联 · 应用配置</p></div><button type="button" id="go-playground">在线调试</button>'
+    : '<div><h1>Playground</h1><p>智能客服 · 语音调试</p></div><button type="button" id="go-app">查看应用配置</button>';
+  const raw = defaults(profile), app = appValues[provider] || {}, lab = labValues[provider] || {};
+  const baseline = {...raw,...app};
+  const header = `<span class="stage-meta">${escape(profile.label)}<small><code class="model-inline">${escape(profile.model)}</code>
+    · ${binding==='default'?'服务默认':'应用已绑定'}</small></span>`;
+  const neutral = state==='unavailable'||state==='error'||state==='loading';
+  if (view==='app') {
+    $('#review-content').innerHTML = `<nav class="tabs" aria-label="应用详情"><span>快速接入</span><span aria-current="page">模型配置</span><span>会话配置</span><span>工具</span><span>API 密钥</span><span>日志</span></nav>
+      <section class="panel"><h2>流水线模型</h2>
+        <div class="stage"><div><b>语音识别</b><span class="stage-meta">Qwen3-ASR-1.7B</span></div><span class="stage-state">服务配置</span></div>
+        <div class="stage"><div><b>响应判定</b><span class="stage-meta">Qwen3.5-4B</span></div><span class="stage-state">只读</span></div>
+        <div class="stage"><div><b>语言模型</b><span class="stage-meta">qwen3.5-flash</span></div><span class="stage-state">应用已绑定</span></div>
+        <div class="stage"><div><b>语音合成</b>${neutral ? '<span class="stage-meta">服务参数待确认</span>' : header}
+          ${!neutral&&Object.keys(app).length ? `<small class="status" id="override-count">已覆盖 ${Object.keys(app).length} 项</small>` : ''}</div>
+          <button type="button" id="review-open">${icons.SlidersHorizontal} ${state==='locked'?'查看配置':'配置语音合成'}</button></div>
+      </section>`;
+    $('#go-playground').onclick=()=>setView('playground');
+  } else {
+    $('#review-content').innerHTML = `<div class="play-grid">
+      <section class="panel conversation"><h2>实时转写</h2><div class="turn user"><p>你好，能介绍一下你们的服务吗？</p></div>
+      <div class="turn"><p>你好，我可以帮你查询服务内容，也可以解答使用中的问题。</p></div></section>
+      <section class="panel"><h2>会话配置</h2><div class="stage-meta">${neutral?'服务参数待确认':header}</div>
+        <dl class="settings-summary">${neutral ? '' : summary(profile,state==='locked'?{}:lab,baseline,app)}</dl>
+        <button type="button" id="review-open">${icons.SlidersHorizontal} 调整会话参数</button></section>
+      </div>`;
+    $('#go-app').onclick=()=>setView('app');
+  }
+  $('#review-open').onclick = event => openSettings(event.currentTarget);
+  $('#review-scenarios').innerHTML=scenarioControls(provider,state);
+  if(isLocal){
+    $('#review-provider').disabled = true;
+  }else{
+    $('#review-provider').querySelector('option[value=native]').disabled = true;
+    $('#review-provider').onchange=e=>{
+      binding=provider=e.target.value;
+      $('#review-status').textContent='';
+      render();
+    };
+  }
+  $('#review-state').onchange=e=>{state=e.target.value;$('#review-status').textContent='';render()};
+}
+
+function openSettings(button, {model=binding, values}={}) {
+  opener = button;
+  const editing = model==='default' ? serviceProvider : model;
+  const profile = modelProfile(editing), raw = defaults(profile);
+  const app = model===binding ? appValues[editing] || {} : {};
+  const lab = view === 'playground';
+  const locked = state === 'locked';
+  const baseline = lab ? {...raw,...app} : raw;
+  const effectiveDraft = lab ? labValues[editing] || {} : app;
+  const draft = locked ? (lab ? {} : app) : values ?? effectiveDraft;
+  const modelSelect = lab || isLocal ? '' : `<label class="review-model-select">
+    <strong>TTS 模型</strong><select id="app-tts-model" ${locked?'disabled':''}>
+      <option value="default" ${model==='default'?'selected':''}>沿用服务默认模型</option>
+      ${Object.entries(profiles).filter(([id])=>id!=='native').map(([id,p])=>
+        `<option value="${id}" ${model===id?'selected':''}>${escape(p.label)} · ${escape(p.model)}</option>`).join('')}
+    </select></label>`;
+  const header = `<div class="model-head"><strong>${escape(profile.label)}</strong><code>${escape(profile.model)}</code>
+    <small>${isLocal?'由本地推理服务指定':lab?'继承应用模型':model!==binding?'切换模型后采用新模型默认值':'当前应用所用模型'}</small></div>`;
+  const issue = {
+    loading:'<div class="review-alert" role="status"><strong>正在读取服务参数</strong><progress aria-label="正在读取服务参数"></progress></div>',
+    error:'<div class="review-alert" role="alert"><strong>无法读取语音合成参数</strong><p>请重试读取当前部署的音色和默认值。</p><button type="button" data-retry>重试</button></div>',
+    unavailable:'<div class="review-alert"><strong>当前部署暂无可用的语音合成参数</strong><p>联系部署管理员确认已启用的 TTS Stage。</p></div>'
+  }[state];
+  const note = locked
+    ? `<div class="review-alert" role="status">${lab?'应用已锁定客户端覆盖，本次调试沿用应用配置。':'当前账号对该应用只有查看权限。'}</div>`
+    : '';
+  const sourceFor = f => lab && Object.hasOwn(app,f.id) ? '应用默认' : '服务默认';
+  const config = `${modelSelect}${header}${note}<div class="review-params">${formMarkup(profile,baseline,sourceFor,draft,locked)}</div>`;
+  const footer = locked ? '' : `<div class="review-dialog-footer"><button type="button" data-reset>恢复${lab?'应用':'服务'}默认</button>
+    <small>${lab?'下次调试连接时使用这些参数。':'新会话将使用已保存的模型和参数。'}</small></div>`;
+  odDialog(dialog,{title:lab?'调整会话 · 语音合成':'配置语音合成',
+    content:`<div class="review-dialog-scroll">${issue || config+footer}</div>`,
+    submit:locked||issue?'':lab?'应用临时设置':'保存模型与参数'});
+  dialog.querySelectorAll('[data-do=close]').forEach(b=>b.onclick=()=>dialog.close());
+  if (issue) {
+    dialog.querySelector('[data-retry]')?.addEventListener('click',()=>{ state='ready';openSettings(button); });
+    return;
+  }
+  const form=dialog.querySelector('form'), read=bindForm(form,profile,baseline);
+  form.querySelector('#app-tts-model')?.addEventListener('change',event=>{
+    openSettings(button,{model:event.target.value});
+    $('#app-tts-model').focus({preventScroll:true});
+  });
+  form.querySelector('[data-reset]')?.addEventListener('click',()=>openSettings(button,{model,values:{}}));
+  form.onsubmit = e => {
+    e.preventDefault();
+    if (locked) return;
+    const values=read();
+    if (!values) return;
+    if(lab){
+      labValues[editing]=values;
+    }else{
+      if(model!==binding){
+        delete appValues[provider];
+        delete labValues[provider];
+      }
+      appValues[editing]=values;
+      binding=model;
+      provider=editing;
+    }
+    $('#review-status').textContent=lab?'临时设置将用于下次调试连接。':'应用 TTS 模型和参数已保存。';
+    dialog.close();
+    render();
+    opener=$('#review-open');
+  };
+}
+render();
+if (url.get('open') === '1') openSettings($('#review-open'));
+</script>
+</body>
+</html>

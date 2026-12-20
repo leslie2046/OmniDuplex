@@ -1,18 +1,20 @@
 import asyncio
+import json
 import os
 import sys
 import unittest
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, patch
 
-from omniduplex_native.tts_stream import Append, TextStream, aura_plan, condition, plan, submit_append
+from omniduplex_native.api_tts_profile import REQUEST_KEY, SpeechUpdate
+from omniduplex_native.tts_stream import Append, TextStream, api_prompt, aura_plan, condition, plan, plan_api, submit_append
 
 
 class StreamTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.pool = NS(stage_vllm_config=NS(model_config=object()), append_text=AsyncMock())
         self.router = NS(stage_pools={3: self.pool}, _stage_receives_async_chunks=lambda _: False)
-        self.req = NS(request_id="turn", session_owned=True, final_stage_id=4,
+        self.req = NS(request_id="turn", session_id="session", session_owned=True, final_stage_id=4,
                       streaming=NS(bridge_states={}), prompt={})
         self.plugin = NS(stages=NS(aura=2), data_plane=NS(_requests={"turn": NS(audio_output=True)}))
         self.modules = patch.dict(sys.modules, {
@@ -99,3 +101,28 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(api("第一").output.text, "第一")
         self.assertEqual(api("第一句。第二"), Append(list("句。第二".encode()), False))
         self.assertEqual(api("", True), Append([], True))
+
+    def test_api_tts_cumulative_text_tool_filter_and_terminal(self):
+        self.req.final_stage_id = 3
+
+        def feed(text, final=False):
+            return plan_api(2, NS(text=text, finished=final), self.req, llm=2)
+
+        self.assertIsNone(feed("<think>private plan"))
+        first = feed("<think>private plan</think>第")
+        prompt = api_prompt([first.output])[0]
+        self.assertEqual(json.loads(prompt["additional_information"][REQUEST_KEY]),
+                         {"text": "第", "session": "session", "final": False})
+        self.assertEqual(feed("第一段<tool_call>{}"), SpeechUpdate("turn", "一段"))
+        self.assertEqual(feed("", True), SpeechUpdate("turn", "", True))
+        self.assertEqual(feed("第一段", True), SpeechUpdate("turn", ""))
+
+    def test_api_tts_terminal_only_or_no_audio(self):
+        def feed(text, final=False):
+            return plan_api(2, NS(text=text, finished=final), self.req, llm=2, terminal_only=True)
+
+        self.assertIsNone(feed("你好"))
+        first = feed("你好", True)
+        self.assertTrue(first.output.tts_final)
+        self.req.final_stage_id = 2
+        self.assertIsNone(feed("只输出文字", True))

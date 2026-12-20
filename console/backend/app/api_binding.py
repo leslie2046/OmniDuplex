@@ -94,9 +94,10 @@ def is_local(binding):
 def resolve(db, cfg, app):
     if app.model != "cascade":
         return None
-    if app.provider_model_id == LOCAL_LLM or (app.provider_model_id is None and app.asr_model_id):
-        # An explicitly selected remote ASR needs the managed Head, which can
-        # continue to use its local LLM. No hosted LLM fallback is permitted.
+    if app.provider_model_id == LOCAL_LLM or (
+            app.provider_model_id is None and (app.asr_model_id or app.tts_model_id)):
+        # An explicitly selected API ASR or TTS needs the managed Head, which
+        # can still use its local LLM.
         return local_llm(cfg) if cfg.cascade_managed_upstream else None
     return next(available(db, cfg, app.provider_model_id), None) if app.provider_model_id else None
 

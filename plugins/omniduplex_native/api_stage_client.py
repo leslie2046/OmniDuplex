@@ -27,20 +27,26 @@ class ApiStageClient:
         self._closed = False
 
     async def add_request_async(self, request_id, messages, *, tools=(), sampling=None, route=None):
+        options = {"tools": tools, "sampling": sampling}
+        if route is not None:
+            options["route"] = route
+        self.start_stream(request_id, messages, **options)
+
+    def start_stream(self, request_id, *args, **options):
         self.check_health()
         if request_id in self._active:
             raise ValueError("Duplicate API stage request")
         fence = object()
         self._active[request_id] = fence
-        task = asyncio.create_task(self._run(request_id, fence, messages, tools, sampling, route))
+        task = asyncio.create_task(self._run(request_id, fence, args, options))
         self._tasks[request_id] = task
 
-    async def _run(self, request_id, fence, messages, tools, sampling, route):
+    stage_name = "Remote LLM"
+    error_type = ApiLLMError
+
+    async def _run(self, request_id, fence, args, options):
         try:
-            options = {'tools': tools, 'sampling': sampling}
-            if route is not None:
-                options['route'] = route
-            async with aclosing(self._stream(self.config, messages, **options)) as stream:
+            async with aclosing(self._stream(self.config, *args, **options)) as stream:
                 async for output in stream:
                     if self._active.get(request_id) is not fence:
                         return
@@ -50,11 +56,11 @@ class ApiStageClient:
             # A transport that silently ends must not leave a native request active.
             if self._active.get(request_id) is fence:
                 await self.outputs_queue.put((fence, StageEvent(request_id,
-                    error="Remote LLM stream ended without completion")))
+                    error=f"{self.stage_name} stream ended without completion")))
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            error = str(exc) if isinstance(exc, ApiLLMError) else "Remote LLM request failed"
+            error = str(exc) if isinstance(exc, self.error_type) else f"{self.stage_name} request failed"
             if self._active.get(request_id) is fence:
                 await self.outputs_queue.put((fence, StageEvent(request_id, error=error)))
         finally:

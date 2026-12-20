@@ -54,6 +54,10 @@ def patch():
         ("""        if plan.launch_mode == "remote":
             return self._initialize_remote_replica(plan, stage_init_timeout)
 """, """        from omniduplex_native.api_profile import enabled as api_stage_enabled
+        from omniduplex_native.api_tts_profile import enabled as tts_stage_enabled
+        if tts_stage_enabled(plan.metadata.stage_id):
+            from omniduplex_native.api_tts_stage import NativeTTSStageClient
+            return NativeTTSStageClient(plan)
         if api_stage_enabled(plan.metadata.stage_id):
             from omniduplex_native.api_native_stage import NativeApiStageClient
             return NativeApiStageClient(plan)
@@ -66,7 +70,11 @@ def patch():
                     log_stats=self._log_stats,
                 )
 """, """                from omniduplex_native.api_profile import enabled as api_stage_enabled
-                if api_stage_enabled(plan.stage_id):
+                from omniduplex_native.api_tts_profile import enabled as tts_stage_enabled
+                if tts_stage_enabled(plan.stage_id):
+                    from omniduplex_native.api_tts_stage import TTSOutputProcessor
+                    output_processor = TTSOutputProcessor()
+                elif api_stage_enabled(plan.stage_id):
                     from omniduplex_native.api_native_stage import ApiOutputProcessor
                     output_processor = ApiOutputProcessor()
                 else:
@@ -84,15 +92,17 @@ def patch():
         ("""            all_stage_ids.append(stage_id)
             stage_replica_counts[stage_id] = len(plan.replicas)
 """, """            from omniduplex_native.api_profile import enabled as api_stage_enabled
-            if api_stage_enabled(stage_id):
+            from omniduplex_native.api_tts_profile import enabled as tts_stage_enabled
+            if api_stage_enabled(stage_id) or tts_stage_enabled(stage_id):
                 continue
             all_stage_ids.append(stage_id)
             stage_replica_counts[stage_id] = len(plan.replicas)
 """),
         ("""        ctx = self._stage_remote_factory_contexts.get(stage_id)
 """, """        from omniduplex_native.api_profile import enabled as api_stage_enabled
-        if api_stage_enabled(stage_id):
-            raise ValueError("API LLM stage cannot attach a headless worker")
+        from omniduplex_native.api_tts_profile import enabled as tts_stage_enabled
+        if api_stage_enabled(stage_id) or tts_stage_enabled(stage_id):
+            raise ValueError("API stage cannot attach a headless worker")
         ctx = self._stage_remote_factory_contexts.get(stage_id)
 """),
     ])
@@ -101,7 +111,8 @@ def patch():
 
     def attach_load_balancer""", """        # The in-process API replica has no Coordinator/ZMQ heartbeat.
         from omniduplex_native.api_profile import enabled as api_stage_enabled
-        self._hub = None if api_stage_enabled(self.stage_id) else hub
+        from omniduplex_native.api_tts_profile import enabled as tts_stage_enabled
+        self._hub = None if api_stage_enabled(self.stage_id) or tts_stage_enabled(self.stage_id) else hub
 
     def attach_load_balancer"""),
     ])

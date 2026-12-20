@@ -36,7 +36,7 @@
 | --- | --- | --- |
 | 原生 Realtime、轮次、生成取消和文本/语音模态 | **已完成开发（基础协议与轮次）**：标准 WebSocket 事件、Smart Turn、Response Judge、Overlap、文本/音频输出与独立 Stage。 | 用独立客户端与 WebUI 验证真实语音、打断、旁人说话、自然停顿、仅音频输出和取消后无迟到播放；不宣称所有模型支持视频。 |
 | 生成与播放 | **已完成开发（现有链路）**：增量 TTS、音色/提示词、按响应排序和首播/欠载缓冲、FC/ReAct。 | 原计划记录 FC/ReAct 已在实际部署确认；持续回归。其余按模型验证参数/音色、听感、跨轮上下文、打断停播及真实首包。 |
-| 双向流式 TTS 与模型级增量合成 | **待开发（现有增量 TTS 的增强项）**：统一云端及本地增量文本输入、流式音频输出能力。 | 验证供应商真实输入粒度、LLM/TTS 并行、首包与取消隔离；详见下方专项计划。 |
+| 双向流式 TTS 与模型级增量合成 | **已完成首版，待实机验收**：原生 API Stage 统一接收逐步生成的文本，并按各 Provider 支持的方式合成。 | 验证供应商真实输入粒度、LLM/TTS 并行、首包与取消隔离；详见下方专项计划。 |
 | 说话期间流式 ASR | **已冻结**：独立实验已获得增量输出，正式 Cascade 集成不开放。 | 待上游可用的增量音频接口和短窗口准确率。最终化服从 Smart Turn，同轮只提交一次；不能把提交后的转写当作流式。见 [ASR 实验与限制](../REALTIME_ASR.md)。 |
 | 本地、托管 API、AURA 与端到端能力 | **已完成开发（已有 Profile 与适配）**：[部署](DEPLOYMENT.md)、[API LLM](API_LLM.md)、[AURA](NATIVE_AURA.md)、[端到端](END_TO_END.md)。 | 验证真实供应商请求、ASR 失败/取消、模型能力与各独立 Profile 的 GPU/多轮表现；AURA 和端到端暂各自部署，不承诺与全级联共享模型。 |
 | Console 身份、应用与接入 | **已完成开发（现有 Console）**：OIDC/本地管理员、审批与审计、应用与 API Key、短期票据、语音/文本 Playground；[应用 V6 #112](https://github.com/leslie2046/OmniDuplex/pull/112)、[逐轮气泡与瀑布图 #115](https://github.com/leslie2046/OmniDuplex/pull/115)。 | 真实 OIDC、撤权时限、跨账号隔离、真实推理播放及届时新 Gateway 等价性。合入实现不保证现网已部署或视觉反馈已解决。 |
@@ -47,14 +47,15 @@
 
 ## 双向流式 TTS 专项计划
 
-**状态：待开发。** 不改变 P0–P9 实施顺序，不将现有增量 TTS 或 WebSocket 音频流式输出等同于模型级增量推理。
+**状态：原生 API TTS Stage 已实现，待真实供应商和 GPU 验收。** 专项保持 P0–P9 实施顺序。按各接口分别记录文本追加、音频流式输出和模型级增量推理。 [配置、协议及验收](API_TTS.md)
 
-- [ ] 云端调研与适配：优先验证千问 Audio 3.1 Flash / Qwen3-TTS Realtime、CosyVoice、火山豆包 TTS / 声音复刻、MiniMax Turbo；以实际模型版本和官方接口能力为准，不预设所有型号均支持双向流式。
-- [ ] 讯飞一句话复刻：优先适配标准版双向流式 WebSocket（status 0/1/2、递增 seq），验证无标点增量输入、首包触发、会话时限、结束帧及主动取消；多风格版单独核实，不继承标准版能力。参考[官方文档](https://www.xfyun.cn/doc/spark/reproduction.html)，实际能力及延迟以实测为准。
-- [ ] 本地推理：验证 CosyVoice 2/3 的双流式能力，以及 vLLM-Omni Qwen3-TTS 的增量文本输入；区分 async_chunk、服务端断句与模型级增量推理。
-- [ ] 统一 TTS Adapter：抽象 start、append_text、finish、cancel、receive_audio 生命周期；支持 LLM delta 直接输入、并行收发、背压、尾部刷新、连接复用及超时处理，按供应商能力回退到现有断句或完整文本合成。避免回退造成重复播放。
-- [ ] Provider YAML：声明 streaming_input、streaming_output、session_reuse、cancel 及输入模式、传输协议等能力；按实际接口填写，保持既有配置兼容。涉及 Console UI 变更时先按 AGENTS.md 审核原型。
-- [ ] 全双工联动：兼容 Smart Turn、Response Judge、listen_only / allow_overlap、语义打断及工具调用；按会话和响应隔离取消、迟到音频及播放队列，保持上层 Realtime 协议不变。
+- [ ] 云端调研与适配：已对接千问 Audio 3.1 Flash、Qwen3-TTS Realtime、CosyVoice、火山豆包 V3 合成/复刻、MiniMax Turbo。按实际模型、音色及区域做实机验收。
+- [ ] 讯飞一句话复刻：x5 标准版走分段输入，x6 多风格版走一次性文本输入。待用账号测试首包、会话时限和取消；x6 增量输入需供方能力实测确认。
+- [ ] 本地推理：已对接 vLLM-Omni Qwen3-TTS 的 WebSocket 增量输入和 HTTP 完整文本接口。待验证本地 CosyVoice 2/3 及 vLLM-Omni 模型级增量推理的 GPU 表现。
+- [x] 统一 TTS Adapter：在 API Stage 支持 LLM delta、并行收发、背压、尾部刷新、连接复用、超时和首音前回退。CPU 测试覆盖收发、回退和取消隔离。
+- [x] Provider YAML：登记输入输出能力、音色、参数定义和默认值。API TTS Worker 查询及校验使用同一套定义。原生级联默认使用本地 Talker 和 Code2Wav。
+- [ ] Provider 的 TTS 模型和音色管理、应用模型绑定、Playground 和 WebUI 参数覆盖已有首版实现。待设计审核及真实供应商验收。 [交互原型](design/tts-parameters-review.md)
+- [ ] 全双工联动：API TTS 复用原生 Smart Turn、Response Judge、listen_only / allow_overlap、语义打断、工具续推与播放队列。待用真实推理与客户端核对播放和取消。
 - [ ] 实机验收：固定模型、音色、文本和网络条件，对照现有断句链路；记录 LLM TTFT、TTS 首次文本提交、首次音频包、端到端 TTFA、最小触发文本长度、断句等待、句中停顿、音频连续性、取消到停播耗时、并发 P50/P95 与资源占用。分别验证无标点短片段、持续追加、尾部刷新、多轮复用、工具续推和打断后无迟到播放。
 
 放行条件：通过真实供应商和本地 GPU 测试，证明在 LLM 结束前已输出可播放音频，且相对现有链路有可复现的延迟收益，不牺牲可接受的听感与会话隔离。具体量化阈值待基线测试后确定；未验证的模型能力不得标记为已完成。

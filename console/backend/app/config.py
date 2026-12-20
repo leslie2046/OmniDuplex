@@ -170,6 +170,8 @@ class Settings(BaseSettings):
     api_llm_resolve_token: SecretStr = SecretStr('')
     api_asr_enabled: bool = False
     api_asr_resolve_token: SecretStr = SecretStr('')
+    api_tts_enabled: bool = False
+    api_tts_resolve_token: SecretStr = SecretStr('')
     aura_upstream: str | None = None
     mcp_executor_enabled: bool = True
     # Legacy fixed/static routes only; managed credentials live in PostgreSQL.
@@ -262,6 +264,13 @@ class Settings(BaseSettings):
                 raise ValueError("Managed API ASR requires the dynamic API Head and a separate ASR resolver token")
         elif asr_token:
             raise ValueError("ASR resolver token requires OD_API_ASR_ENABLED")
+        tts_token = self.api_tts_resolve_token.get_secret_value()
+        if self.api_tts_enabled:
+            if (not self.cascade_managed_upstream or self.shared_cascade or tts_token in (token, key, asr_token)
+                    or not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", tts_token)):
+                raise ValueError("Managed API TTS requires a dedicated dynamic API Head and TTS resolver token")
+        elif tts_token:
+            raise ValueError("TTS resolver token requires OD_API_TTS_ENABLED")
         selectors = set()
         for route in self.cascade_hosted_routes.values():
             pair = (route.connection_ref, route.model_id)

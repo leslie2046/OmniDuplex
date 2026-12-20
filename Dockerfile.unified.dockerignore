@@ -15,6 +15,7 @@
 !tests/test_api_asr_patch.py
 !tests/test_api_managed_routes.py
 !tests/test_tts_stream.py
+!tests/test_api_tts.py
 !tests/test_aura_options.py
 !deploy/
 deploy/**

@@ -4,6 +4,7 @@ import { Alert, Button, Dialog, Drawer, Icon, Input, Notice, Select, Slider, Spi
 import { queries, request, type Session } from './client'
 import { isRealtimeModel } from './app-modes'
 import { providerPresets, presetFor } from './provider-presets'
+import { TTSParameters, type TTSChoice, type TTSValues } from './tts-settings'
 import type { Schema, ApiResponse } from './api-contract'
 import './session-defaults.css'
 
@@ -75,6 +76,21 @@ function Parameters({remoteAsr,view,profile,spec,defaults,onApply,stage}:{remote
   </div>
 }
 
+function TTSModelSettings({choices,draft,onApply}:{choices:TTSChoice[];draft:Draft;onApply:(id:string|null,values:TTSValues)=>void}){
+  const [id,setId]=useState(draft.tts_model_id??'')
+  const model=choices.find(item=>item.id===id)
+  return <div className="appForm">
+    <label>TTS 模型<Select aria-label="TTS 模型" value={id} onChange={setId} options={[
+      {value:'',label:'沿用服务默认模型'},
+      ...choices.map(m=>({value:m.id,label:m.provider_name+' / '+m.model_id})),
+      ...(id&&!model?[{value:id,label:'当前绑定不可用',disabled:true}]:[])
+    ]}/></label>
+    {model?<TTSParameters key={id} model={model} values={id===draft.tts_model_id?draft.tts_parameters??{}:{}}
+      onApply={values=>onApply(id,values)}/>:id?<Alert type="warning" message="当前 TTS 模型不可用，请选择其他模型。"/>:
+      <div className="appFormActions"><Button type="primary" onClick={()=>onApply(null,{})}>沿用服务模型</Button></div>}
+  </div>
+}
+
 function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:App;spec:Catalog;draft:Draft;change:(patch:Partial<Draft>)=>void;session:Session}){
   const [open,setOpen]=useState<Stage>()
   const [mobile,setMobile]=useState(()=>matchMedia('(max-width: 700px)').matches)
@@ -87,7 +103,20 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
   const api=app.model==='cascade'
   const llms=useQuery({queryKey:['available-api-models',session.user.id],enabled:api,queryFn:()=>request<Choice[]>(root+'/available-api-models')})
   const asrs=useQuery({queryKey:['available-api-asr-models',session.user.id],enabled:api,queryFn:()=>request<Choice[]>(root+'/available-api-asr-models')})
+  const tts=useQuery({queryKey:['available-api-tts-models',session.user.id],enabled:api,queryFn:()=>request<TTSChoice[]>(root+'/available-api-tts-models')})
   function stageRow(stage:Stage){
+    if(stage==='tts'&&api&&(tts.data?.length||draft.tts_model_id)){
+      const current=tts.data?.find(m=>m.id===draft.tts_model_id)
+      const form=<TTSModelSettings choices={tts.data??[]} draft={draft}
+        onApply={(tts_model_id,tts_parameters)=>{change({tts_model_id,tts_parameters});setOpen(undefined)}}/>
+      return <Row key="tts" title={labels.tts} hint="TTS">
+        <div className="cfgPick"><ModelName item={current} empty={draft.tts_model_id?'当前绑定不可用':'服务端默认 TTS'}/>
+          <Button type="text" aria-label="配置语音合成" icon={<Icon name="SlidersHorizontal"/>} onClick={()=>setOpen(stage)}/>
+          {mobile?<Drawer placement="bottom" height="auto" title="配置语音合成" open={open===stage} onClose={()=>setOpen(undefined)}>{open===stage&&form}</Drawer>:
+            <Dialog title="配置语音合成" open={open===stage} onCancel={()=>setOpen(undefined)} footer={null}>{open===stage&&form}</Dialog>}
+        </div>
+      </Row>
+    }
     const llm=stage==='llm',asr=stage==='asr'
     const editable=api&&(llm||asr)
     const source=llm?llms:asrs
@@ -143,7 +172,7 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
   const initial=defaults.data
   const service=initial?.service_defaults
   const draft=pending??{defaults:{...initial?.defaults,allow_override:initial?.inherits_override?undefined:initial?.defaults.allow_override} as Defaults,version:initial?.version??app.version,
-    provider_model_id:app.provider_model_id,asr_model_id:app.asr_model_id}
+    provider_model_id:app.provider_model_id,asr_model_id:app.asr_model_id,tts_model_id:app.tts_model_id,tts_parameters:app.tts_parameters}
   const d=draft.defaults
   const effective={...service,...Object.fromEntries(Object.entries(d).filter(([,v])=>v!=null))} as Defaults
   const state=(value?:boolean|null)=>value==null?'未声明':value?'开':'关'

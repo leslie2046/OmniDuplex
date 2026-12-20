@@ -15,6 +15,15 @@ def main():
     assert stages[1].model_arch == "Qwen3_5ForConditionalGeneration"
     assert stages[2].model_arch == "Qwen3ForCausalLM"
     assert all("aura" not in str(s).lower() for s in stages)
+    api_tts = build_pipeline(api_tts=True)
+    assert not api_tts.get_validation_errors()
+    assert [s.model_stage for s in api_tts.stages] == ["asr", "response_judge", "llm", "api_tts"]
+    assert api_tts.stages[-1].final_output_type == "audio"
+    from omniduplex_native.api_tts_stage import TTSOutputProcessor
+    from omniduplex_native.api_tts_transport import PCMOutput
+    from omniduplex_native.api_stage_client import StageEvent
+    pcm = TTSOutputProcessor.materialize("check", StageEvent("check", PCMOutput(b"\x00\x40")))
+    assert pcm.multimodal_output["audio"].tolist() == [0.5]
     register()
     for key in ("minicpmo_4_5", "aura_omni", "omniduplex_cascade_judged"):
         p = resolve_pipeline_config(key)
