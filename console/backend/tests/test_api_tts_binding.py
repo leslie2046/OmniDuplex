@@ -1,7 +1,12 @@
+import asyncio
+import base64
+from io import BytesIO
 import json
 from contextlib import ExitStack
 from threading import Thread
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
+import wave
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,6 +19,7 @@ from app.config import Settings
 from app.main import create_app
 from app.models import ProviderModel
 from app.protocol import LLM_ACK_FIELD
+from app.provider_credentials import encrypt, model_identity
 from app.tts_catalog import upstream_env
 from tests.test_access import change, profile, setup, signin
 from tests.test_managed_api_routes import descriptor, settings, TTS_TOKEN
@@ -86,6 +92,78 @@ def test_volcengine_legacy_auth_uses_console_credentials(monkeypatch):
     config = upstream_env(cfg, model, provider, selected)
     assert config["OMNI_TTS_API_APP_ID"] == "legacy-app"
     assert config["OMNI_TTS_API_KEY"] == "legacy-key"
+
+
+@pytest.mark.parametrize("model_id", ["x5_clone", "x6_clone"])
+def test_xfyun_voice_preview_validates_credentials_and_returns_wav(setup, monkeypatch, model_id):
+    admin = signin(setup, "owner")
+    spec = {"name": "讯飞开放平台", "base_url": "https://cn-huabei-1.xf-yun.com"}
+    bad_key = "fixture-api-key-only"
+    result = admin.post(PROVIDER_ROOT, json={**spec, "api_key": bad_key})
+    assert result.status_code == 422
+    assert result.json() == {"detail": "invalid_xfyun_credentials"}
+    key = '{"app_id":"fixture-app","key":"fixture-key","secret":"fixture-secret"}'
+    created = admin.post(PROVIDER_ROOT, json={**spec, "api_key": key})
+    assert created.status_code == 201, created.text
+    provider = created.json()
+    model = next(item for item in provider["models"] if item["model_id"] == model_id)
+    path = f'{PROVIDER_ROOT}/{provider["id"]}/models/{model["id"]}'
+    edit = {"kind": "tts", "model_id": model_id, "version": model["version"]}
+    result = admin.patch(path, json={**edit, "api_key": '{"app_id":"app","key":"key","secret":1}'})
+    assert result.status_code == 422
+    assert result.json() == {"detail": "invalid_xfyun_credentials"}
+    result = admin.post(path + "/voices", json={"voices": [{"id": "fixture-voice", "name": "试听"}]})
+    assert result.is_success, result.text
+
+    # Simulate a malformed model override saved before credential validation.
+    engine = create_engine(setup.database_url.get_secret_value())
+    try:
+        with Session(engine) as db, db.begin():
+            row = db.get(ProviderModel, model["id"])
+            row.credential_ciphertext = encrypt(setup.provider_key_dir, setup.oidc_issuer,
+                                                model_identity(provider["id"], row.id), bad_key)
+    finally:
+        engine.dispose()
+
+    pcm = b"\x01\x00\x02\x00"
+
+    async def connect(*args, **kwargs):
+        finished = asyncio.Event()
+
+        async def send(raw):
+            frame = json.loads(raw)
+            assert frame["header"]["app_id"] == "fixture-app"
+            assert frame["header"]["res_id"] == "fixture-voice"
+            if "parameter" in frame:
+                assert frame["parameter"]["tts"]["vcn"] == model_id
+            if frame["header"]["status"] == 2:
+                finished.set()
+
+        async def recv():
+            await finished.wait()
+            return json.dumps({"header": {"code": 0, "sid": "fixture", "status": 2},
+                               "payload": {"audio": {"audio": base64.b64encode(pcm).decode()}}})
+
+        return SimpleNamespace(send=send, recv=recv, close=AsyncMock())
+
+    dial = AsyncMock(side_effect=connect)
+    monkeypatch.setattr("omniduplex_native.api_tts.connect", dial)
+    url = path + "/voices/preview"
+    payload = {"voice": "fixture-voice"}
+    failed = admin.post(url, json=payload)
+    assert failed.status_code == 409
+    assert failed.json() == {"detail": "invalid_xfyun_credentials"}
+    dial.assert_not_called()
+
+    cleared = admin.patch(path, json={**edit, "version": model["version"] + 1, "api_key": ""})
+    assert cleared.is_success, cleared.text
+    preview = admin.post(url, json=payload)
+    assert preview.status_code == 200, preview.text
+    assert preview.headers["content-type"] == "audio/wav"
+    dial.assert_awaited_once()
+    with wave.open(BytesIO(preview.content)) as wav:
+        assert (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) == (1, 2, 24000)
+        assert wav.readframes(wav.getnframes()) == pcm
 
 
 @pytest.mark.parametrize("shared", [False, True])
