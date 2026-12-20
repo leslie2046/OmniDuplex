@@ -4,7 +4,7 @@ from contextlib import aclosing
 import os
 import struct
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 
@@ -74,11 +74,14 @@ class RpcTraceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("omniduplex.phase.provider_total_ms", worker.attributes)
 
     async def test_llm_real_head_to_worker_transport(self):
+        route = {"route": "odm_" + "a" * 60, "connection_ref": "model:pm_one", "model_id": "llm"}
+
         async def stream(config, messages, **kwargs):
             yield ApiLLMOutput("private text")
             yield ApiLLMOutput("private text", finish_reason="stop")
 
-        app = llm_app(object(), stream)
+        resolver = Mock(select=AsyncMock(return_value=object()))
+        app = llm_app(resolver, stream)
         original = httpx.AsyncClient
 
         def client(**kwargs):
@@ -92,7 +95,7 @@ class RpcTraceTests(unittest.IsolatedAsyncioTestCase):
                 "omniduplex_native.api_worker.httpx.AsyncClient", client):
             async with app.router.lifespan_context(app):
                 results = [item async for item in stream_worker(WorkerEndpoint("/unused", 1),
-                    [{"role": "user", "content": "private prompt"}])]
+                    [{"role": "user", "content": "private prompt"}], route=route)]
         self.assertEqual(results[-1].finish_reason, "stop")
         worker = self.check_parentage("llm")
         self.assertIn("omniduplex.first_text_ms", worker.attributes)

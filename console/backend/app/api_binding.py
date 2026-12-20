@@ -1,4 +1,4 @@
-"""Resolve server-owned fixed, shared and Console-managed API LLM routes."""
+"""Resolve Console-managed API LLM routes."""
 from dataclasses import dataclass, field
 import hashlib
 import hmac
@@ -53,30 +53,18 @@ def managed_binding(cfg, m, p):
 
 
 def available(db, cfg, model_id=None):
-    routes = {(r.connection_ref, r.model_id): r for r in cfg.cascade_hosted_routes.values()}
-    managed = bool(cfg.cascade_managed_upstream)
-    if not routes and not managed:
+    if not cfg.cascade_managed_upstream:
         return
     query = (select(ProviderModel, ModelProvider)
              .join(ModelProvider, ModelProvider.id == ProviderModel.provider_id)
              .where(ModelProvider.issuer == cfg.oidc_issuer, ModelProvider.enabled,
                     ProviderModel.enabled, ProviderModel.kind == "llm"))
-    if not managed:
-        query = query.where(ModelProvider.connection_ref.in_({r[0] for r in routes}),
-                            ProviderModel.model_id.in_({r[1] for r in routes}))
     if model_id is not None:
         query = query.where(ProviderModel.id == model_id)
     for m, p in db.execute(query.order_by(ModelProvider.name, ProviderModel.alias, ProviderModel.id)):
-        slot = cfg.provider_connections.get(p.connection_ref or "")
-        route = routes.get((p.connection_ref, m.model_id))
-        if route and slot and slot.base_url == p.base_url and not m.credential_ciphertext:
-            # Existing explicitly configured routes retain priority.
-            yield Binding(m.id, p.id, p.version, m.version, m.model_id,
-                          m.alias, p.name, route.upstream, p.connection_ref, route.worker_route)
-        elif managed:
-            binding = managed_binding(cfg, m, p)
-            if binding is not None:
-                yield binding
+        binding = managed_binding(cfg, m, p)
+        if binding is not None:
+            yield binding
 
 
 LOCAL_LLM = "local-llm"
@@ -103,7 +91,7 @@ def resolve(db, cfg, app):
 
 
 def managed_route_config(db, cfg, descriptor):
-    """Re-resolve an exact managed version; never downgrade to a static route."""
+    """Re-resolve the exact provider and model versions attached to the session."""
     if (not isinstance(descriptor, dict) or set(descriptor) != {"route", "connection_ref", "model_id"}
             or not all(isinstance(v, str) for v in descriptor.values())
             or not MANAGED_ROUTE.fullmatch(descriptor["route"])

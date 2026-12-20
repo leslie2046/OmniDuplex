@@ -79,7 +79,5 @@ class ManagedResolver:
 def resolver_from_env(spec):
     endpoint = os.environ.get("OMNI_LLM_API_RESOLVE_URL", "")
     token = os.environ.get("OMNI_LLM_API_RESOLVE_TOKEN", "")
-    if not endpoint and not token:
-        return None
     return ManagedResolver(endpoint, token, float(spec.get("timeout", 60)),
                            bool(spec.get("include_usage", True)))

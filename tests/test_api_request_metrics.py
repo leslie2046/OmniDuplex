@@ -3,7 +3,7 @@ import base64
 import os
 import struct
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 
@@ -110,6 +110,8 @@ class WorkerOutcomeTests(unittest.IsolatedAsyncioTestCase):
                                  {"request_parse", "audio_encode", "route_resolve", "provider_total"})
 
     async def test_llm_outcomes_and_first_text(self):
+        route = {"route": "odm_" + "a" * 60, "connection_ref": "model:pm_one", "model_id": "llm"}
+        resolver = Mock(select=AsyncMock(return_value=object()))
         for result, outcome in (("hello", "success"), (ApiLLMTimeout("timeout"), "timeout"),
                                 (RuntimeError("private"), "failed"),
                                 (ApiLLMRateLimited("limited"), "rate_limited"),
@@ -121,11 +123,11 @@ class WorkerOutcomeTests(unittest.IsolatedAsyncioTestCase):
                 yield ApiLLMOutput(result)
                 yield ApiLLMOutput(result, finish_reason="stop")
             with patch.object(RequestMetrics, "record") as record, patch.object(RequestMetrics, "record_phase") as phase:
-                app = llm_app(object(), stream)
+                app = llm_app(resolver, stream)
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
                                               base_url="http://worker") as client:
                     response = await client.post("/generate", json={
-                        "messages": [{"role": "user", "content": "hello"}], "tools": []})
+                        "messages": [{"role": "user", "content": "hello"}], "tools": [], "route": route})
                     self.assertEqual(response.status_code, 200)
                 record.assert_called_once()
                 status, duration, first = record.call_args.args

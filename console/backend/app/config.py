@@ -19,22 +19,6 @@ def trusted_url(value: str, local: bool = False) -> str:
     return value
 
 
-class ProviderConnection(BaseModel):
-    base_url: str = Field(max_length=1024)
-    api_key: SecretStr = SecretStr("")
-    provider: Literal["openai", "siliconflow", "deepseek", "xinference", "vllm", "qwen", "minimax"] | None = None
-    enable_thinking: bool | None = None
-
-    @model_validator(mode="after")
-    def check_url(self):
-        target = urlsplit(self.base_url)
-        if (target.scheme not in {"http", "https"} or not target.hostname or
-                target.username is not None or target.query or target.fragment or target.port == 0):
-            raise ValueError("Invalid provider connection URL")
-        self.base_url = self.base_url.rstrip("/")
-        return self
-
-
 class McpConnection(BaseModel):
     endpoint: SecretStr
     authorization: SecretStr = SecretStr("")
@@ -50,22 +34,6 @@ class McpConnection(BaseModel):
             raise ValueError("Invalid MCP endpoint")
         if len(auth) > 8192 or any(not 32 <= ord(c) <= 126 for c in auth):
             raise ValueError("Invalid MCP authorization")
-        return self
-
-
-class CascadeApiRoute(BaseModel):
-    connection_ref: str = Field(min_length=1, max_length=64)
-    model_id: str = Field(min_length=1, max_length=120)
-    upstream: str
-    worker_route: str | None = Field(default=None, pattern=r'^[A-Za-z0-9_-]{1,64}$')
-
-    @model_validator(mode="after")
-    def validate_upstream(self):
-        target = urlsplit(self.upstream)
-        if (target.scheme not in {"ws", "wss"} or not target.hostname
-                or target.username is not None or target.query or target.fragment
-                or target.path != "/v1/realtime" or target.port == 0):
-            raise ValueError("Invalid API cascade upstream")
         return self
 
 
@@ -164,7 +132,6 @@ class Settings(BaseSettings):
     shared_cascade: bool = False
     shared_cascade_max_sessions: int = Field(default=4, ge=1, le=65535)
     cascade_upstream: str | None = None
-    cascade_hosted_routes: dict[str, CascadeApiRoute] = Field(default_factory=dict, max_length=16)
     cascade_route_secret: SecretStr = SecretStr('')
     cascade_managed_upstream: str | None = None
     api_llm_resolve_token: SecretStr = SecretStr('')
@@ -172,8 +139,6 @@ class Settings(BaseSettings):
     api_tts_resolve_token: SecretStr = SecretStr('')
     aura_upstream: str | None = None
     mcp_executor_enabled: bool = True
-    # Legacy fixed/static routes only; managed credentials live in PostgreSQL.
-    provider_connections: dict[str, ProviderConnection] = Field(default_factory=dict)
     provider_key_dir: str = "keys"
     inference_monitors: dict[str, InferenceMonitor] = Field(default_factory=dict, max_length=8)
     stage_controls: dict[str, StageControlConnection] = Field(default_factory=dict, max_length=8)
@@ -202,10 +167,7 @@ class Settings(BaseSettings):
         return (endpoint,) if endpoint else ()
 
     def api_upstreams(self) -> tuple[str, ...]:
-        targets = {route.upstream for route in self.cascade_hosted_routes.values()}
-        if self.cascade_managed_upstream:
-            targets.add(self.cascade_managed_upstream)
-        return tuple(sorted(targets))
+        return (self.cascade_managed_upstream,) if self.cascade_managed_upstream else ()
 
     @model_validator(mode="after")
     def validate_urls(self):
@@ -237,9 +199,6 @@ class Settings(BaseSettings):
         aura=set(self.upstreams_for(AURA_MODEL))
         if local & aura and self.gateway_route_pools:
             raise ValueError("Pooled gateway endpoints must be exclusive to one service")
-        pairs = set()
-        fixed_targets = local | aura
-        dynamic_targets = set()
         key = self.cascade_route_secret.get_secret_value()
         resolver_tokens = {
             "OD_API_LLM_RESOLVE_TOKEN": self.api_llm_resolve_token.get_secret_value(),
@@ -248,11 +207,10 @@ class Settings(BaseSettings):
         }
         if self.shared_cascade:
             if (not self.cascade_upstream or self.cascade_managed_upstream != self.cascade_upstream
-                    or self.cascade_upstream in aura or PUBLIC_MODEL in self.gateway_route_pools
-                    or self.cascade_hosted_routes):
-                raise ValueError("Shared cascade requires one local + managed API endpoint without static routes")
+                    or self.cascade_upstream in aura or PUBLIC_MODEL in self.gateway_route_pools):
+                raise ValueError("Shared cascade requires the same local and managed Cascade endpoint")
         if self.cascade_managed_upstream:
-            if not self.shared_cascade and self.cascade_managed_upstream in fixed_targets:
+            if not self.shared_cascade and self.cascade_managed_upstream in (local | aura):
                 raise ValueError("OD_CASCADE_MANAGED_UPSTREAM must use a distinct endpoint outside shared cascade")
             if len(key.encode()) < 32:
                 raise ValueError("Managed Cascade requires OD_CASCADE_ROUTE_SECRET of at least 32 bytes")
@@ -263,27 +221,8 @@ class Settings(BaseSettings):
                 if token in used:
                     raise ValueError(f"{name} must differ from the signing secret and other resolver tokens")
                 used.add(token)
-            dynamic_targets.add(self.cascade_managed_upstream)
         elif any(resolver_tokens.values()):
             raise ValueError("Resolver tokens require OD_CASCADE_MANAGED_UPSTREAM")
-        selectors = set()
-        for route in self.cascade_hosted_routes.values():
-            pair = (route.connection_ref, route.model_id)
-            selector = (route.upstream, route.worker_route)
-            if (route.connection_ref not in self.provider_connections or pair in pairs
-                    or route.upstream in fixed_targets or selector in selectors
-                    or (route.worker_route is None and route.upstream in dynamic_targets)):
-                raise ValueError('Invalid or duplicate API cascade route')
-            if route.worker_route is not None:
-                if self.cascade_managed_upstream and re.fullmatch(r"odm_[0-9a-f]{60}", route.worker_route):
-                    raise ValueError("Static API route uses reserved managed route identity")
-                if len(self.cascade_route_secret.get_secret_value().encode()) < 32:
-                    raise ValueError('Shared API routes require OD_CASCADE_ROUTE_SECRET of at least 32 bytes')
-                dynamic_targets.add(route.upstream)
-            else:
-                fixed_targets.add(route.upstream)
-            pairs.add(pair)
-            selectors.add(selector)
         for name in self.alert_webhooks:
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name):
                 raise ValueError("Invalid alert webhook name")

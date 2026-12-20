@@ -219,7 +219,7 @@ class ModelProvider(Base):
     issuer: Mapped[str] = mapped_column(String(1024), index=True)
     name: Mapped[str] = mapped_column(String(64))
     base_url: Mapped[str] = mapped_column(String(1024))
-    connection_ref: Mapped[str | None] = mapped_column(String(64))  # legacy static route only
+    connection_ref: Mapped[str | None] = mapped_column(String(64))  # Cleared when a legacy provider is reconfigured.
     preset_id: Mapped[str | None] = mapped_column(String(32))
     credential_ciphertext: Mapped[str | None] = mapped_column(Text)
     enabled: Mapped[bool] = mapped_column(default=True)

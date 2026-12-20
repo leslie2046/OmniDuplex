@@ -5,7 +5,6 @@ from dataclasses import asdict, dataclass
 import asyncio
 import json
 import logging
-import os
 from pathlib import Path
 
 import httpx
@@ -19,7 +18,6 @@ from omniduplex_native.api_worker_metrics import worker_lifespan
 from omniduplex_native.api_request_metrics import RequestMetrics
 from omniduplex_native.api_rpc_trace import trace_head_stream, finish_span
 from omniduplex_native.api_llm import ApiLLMError, ApiLLMTimeout, ApiLLMOutput, stream_chat
-from omniduplex_native.api_routes import RouteCatalog, catalog_from_env
 from omniduplex_native.api_managed_routes import managed_route, resolver_from_env
 
 SOCKET_PATH = "/run/omniduplex-api/worker/stage.sock"
@@ -35,7 +33,7 @@ class WorkerEndpoint:
     timeout: float
 
 
-def create_app(config, provider_stream=stream_chat, *, resolver=None, max_concurrent=None):
+def create_app(resolver, provider_stream=stream_chat, *, max_concurrent=None):
     capacity = Admission(MAX_CONCURRENT if max_concurrent is None else max_concurrent)
     metrics = RequestMetrics()
     async def health(request):
@@ -89,16 +87,9 @@ def create_app(config, provider_stream=stream_chat, *, resolver=None, max_concur
             try:
                 with observation.phase("route_resolve"):
                     route = data.get("route")
-                    if resolver is not None and managed_route(route):
-                        selected = await resolver.select(route)
-                    elif isinstance(config, RouteCatalog):
-                        selected = config.select(route)
-                    elif config is None:
+                    if not managed_route(route):
                         raise ApiLLMError("Managed API route required")
-                    elif "route" in data:
-                        raise ApiLLMError("Shared API route unavailable on fixed worker")
-                    else:
-                        selected = config
+                    selected = await resolver.select(route)
                 with observation.phase("provider_total"):
                     async with aclosing(provider_stream(selected, messages, tools=tools, sampling=sampling)) as stream:
                         async for output in stream:
@@ -213,25 +204,19 @@ def main():
         parser.error("--deploy-config is required to run the worker")
     import uvicorn
     import yaml
-    from omniduplex_native.api_profile import api_stage, config_from_env
+    from omniduplex_native.api_profile import api_stage
     try:
         _, spec = api_stage(yaml.safe_load(args.deploy_config.read_text()))
         resolver = resolver_from_env(spec)
-        if os.environ.get("OMNIDUPLEX_SHARED_LLM") == "1" and resolver is None:
-            raise ValueError("Shared cascade requires a managed LLM resolver")
-        config = catalog_from_env(spec) or (None if resolver is not None else config_from_env(spec))
-        if resolver is not None and isinstance(config, RouteCatalog):
-            if any(managed_route({"route": alias}) for alias in config.entries):
-                raise ValueError("Static catalog uses reserved managed route identity")
     except (ValueError, KeyError, TypeError):
-        raise SystemExit("Invalid API LLM worker profile or credentials") from None
+        raise SystemExit("Invalid API LLM worker profile or Console resolver configuration") from None
     directory = Path(SOCKET_PATH).parent
     directory.mkdir(mode=0o700, exist_ok=True)
     try:
         max_concurrent = capacity_from_env("OMNI_LLM_API_MAX_CONCURRENT")
     except ValueError:
         raise SystemExit("Invalid OMNI_LLM_API_MAX_CONCURRENT") from None
-    uvicorn.run(create_app(config, resolver=resolver, max_concurrent=max_concurrent), uds=SOCKET_PATH, access_log=False, timeout_graceful_shutdown=5)
+    uvicorn.run(create_app(resolver, max_concurrent=max_concurrent), uds=SOCKET_PATH, access_log=False, timeout_graceful_shutdown=5)
 
 
 if __name__ == "__main__":

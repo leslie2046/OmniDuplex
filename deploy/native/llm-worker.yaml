@@ -5,8 +5,5 @@ stages:
     backend: api
     api:
       protocol: openai
-      base_url_env: OMNI_LLM_API_BASE_URL
-      api_key_env: OMNI_LLM_API_KEY
-      model_env: OMNI_LLM_API_MODEL
       timeout: 60
       include_usage: true

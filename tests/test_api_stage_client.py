@@ -1,15 +1,18 @@
 import asyncio
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
 import httpx
 import uvicorn
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 from omniduplex_native.api_llm import ApiLLMConfig, ApiLLMOutput, ApiLLMError
-from omniduplex_native.api_routes import Route, RouteCatalog
+from omniduplex_native.api_managed_routes import ManagedResolver, PATH
 from omniduplex_native.api_stage_client import ApiStageClient
 from omniduplex_native.api_worker import WorkerEndpoint, check_worker, create_app, stream_worker
+
+DEFAULT_ROUTE = {"route": "odm_" + "a" * 60, "connection_ref": "model:one", "model_id": "model"}
 
 
 class ApiStageClientTests(unittest.IsolatedAsyncioTestCase):
@@ -95,6 +98,9 @@ class ApiStageClientTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ApiWorkerTests(unittest.IsolatedAsyncioTestCase):
+    def resolver(self):
+        return Mock(select=AsyncMock(return_value=ApiLLMConfig("http://router/v1", "model")))
+
     async def test_worker_capacity_and_invalid_body_release(self):
         started, release = asyncio.Event(), asyncio.Event()
 
@@ -103,12 +109,11 @@ class ApiWorkerTests(unittest.IsolatedAsyncioTestCase):
             await release.wait()
             yield ApiLLMOutput("done", finish_reason="stop")
 
-        config = ApiLLMConfig("http://router/v1", "model")
         with patch("omniduplex_native.api_worker.MAX_CONCURRENT", 1), \
                 patch("omniduplex_native.api_worker.MAX_REQUEST_BYTES", 1024):
-            app = create_app(config, provider)
+            app = create_app(self.resolver(), provider)
         spec = {"messages": [{"role": "user", "content": "hello"}],
-                "tools": [], "sampling": None}
+                "tools": [], "sampling": None, "route": DEFAULT_ROUTE}
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
                                      base_url="http://worker") as client:
             self.assertEqual((await client.post("/generate", json={})).status_code, 400)
@@ -126,11 +131,11 @@ class ApiWorkerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await client.post("/generate", json=spec)).status_code, 200)
 
 
-    async def start_worker(self, provider, config=None):
+    async def start_worker(self, provider, resolver=None):
         directory = self.enterContext(TemporaryDirectory())
         socket = str(Path(directory) / "stage.sock")
-        config = config or ApiLLMConfig("http://router/v1", "model")
-        server = uvicorn.Server(uvicorn.Config(create_app(config, provider), uds=socket, log_level="error"))
+        app = create_app(resolver or self.resolver(), provider)
+        server = uvicorn.Server(uvicorn.Config(app, uds=socket, log_level="error"))
         task = asyncio.create_task(server.serve())
 
         async def stop():
@@ -159,7 +164,8 @@ class ApiWorkerTests(unittest.IsolatedAsyncioTestCase):
 
         client = await self.start_worker(provider)
         await client.add_request_async("turn", [{"role": "user", "content": "weather"}],
-                                       tools=[{"function": {"name": "weather"}}], sampling={"temperature": 0})
+                                       tools=[{"function": {"name": "weather"}}], sampling={"temperature": 0},
+                                       route=DEFAULT_ROUTE)
         first = await asyncio.wait_for(client.get_output_async(), 2)
         final = await asyncio.wait_for(client.get_output_async(), 2)
         self.assertEqual(first.output, ApiLLMOutput("查"))
@@ -176,7 +182,7 @@ class ApiWorkerTests(unittest.IsolatedAsyncioTestCase):
                 closed.set()
 
         client = await self.start_worker(provider)
-        await client.add_request_async("turn", [{"role": "user", "content": "hello"}])
+        await client.add_request_async("turn", [{"role": "user", "content": "hello"}], route=DEFAULT_ROUTE)
         await asyncio.wait_for(client.get_output_async(), 2)
         await client.abort_requests_async(["turn"])
         await asyncio.wait_for(closed.wait(), 2)
@@ -188,7 +194,7 @@ class ApiWorkerTests(unittest.IsolatedAsyncioTestCase):
 
         client = await self.start_worker(provider)
         with self.assertLogs("uvicorn.error", level="WARNING") as logs:
-            await client.add_request_async("turn", [{"role": "tool", "content": "result"}])
+            await client.add_request_async("turn", [{"role": "tool", "content": "result"}], route=DEFAULT_ROUTE)
             event = await asyncio.wait_for(client.get_output_async(), 2)
         self.assertEqual(event.error, "Remote LLM HTTP 400")
         self.assertIn("last_role=tool", logs.output[0])
@@ -196,25 +202,38 @@ class ApiWorkerTests(unittest.IsolatedAsyncioTestCase):
 
 
     async def test_shared_worker_interleaves_routes_and_rejects_mismatch(self):
-        catalog = RouteCatalog({
-            "a": Route("one", ApiLLMConfig("http://router-a/v1", "model-a", "a-secret")),
-            "b": Route("two", ApiLLMConfig("http://router-b/v1", "model-b", "b-secret")),
-        })
+        a = {"route": "odm_" + "a" * 60, "connection_ref": "model:one", "model_id": "model-a"}
+        b = {"route": "odm_" + "b" * 60, "connection_ref": "model:two", "model_id": "model-b"}
+
+        def lookup(request):
+            descriptor = json.loads(request.content)
+            if descriptor not in (a, b):
+                return httpx.Response(409)
+            suffix = descriptor["model_id"][-1]
+            return httpx.Response(200, json={"descriptor": descriptor, "config": {
+                "model": descriptor["model_id"], "base_url": f"http://router-{suffix}/v1",
+                "api_key": f"{suffix}-secret", "provider": "vllm", "enable_thinking": None,
+            }})
+
+        resolver = ManagedResolver("https://console.internal" + PATH, "test_resolver_token_at_least_32_bytes",
+                                   transport=httpx.MockTransport(lookup))
         calls = []
         async def provider(config, messages, **kwargs):
             calls.append((config.model, config.api_key, config.base_url))
             yield ApiLLMOutput(config.model)
             await asyncio.sleep(0)
             yield ApiLLMOutput(config.model, finish_reason="stop")
-        client = await self.start_worker(provider, catalog)
-        a = {"route":"a","connection_ref":"one","model_id":"model-a"}
-        b = {"route":"b","connection_ref":"two","model_id":"model-b"}
+        client = await self.start_worker(provider, resolver)
         for rid, route in (("first",a),("second",b)):
             await client.add_request_async(rid,[{"role":"user","content":"hello"}],route=route)
         outputs = [await asyncio.wait_for(client.get_output_async(),2) for _ in range(4)]
         for output in outputs:
             self.assertEqual(output.output.text, "model-a" if output.request_id=="first" else "model-b")
-        for rid,route in (("missing",None),("forged",{**a,"model_id":"model-b"}),("unknown",{**a,"route":"unknown"})):
-            await client.add_request_async(rid,[{"role":"user","content":"hello"}],route=route)
-            self.assertEqual((await asyncio.wait_for(client.get_output_async(),2)).error,"API route unavailable or mismatched")
+        for rid, route, error in (
+            ("missing", None, "Managed API route required"),
+            ("mismatch", {**a, "model_id": "model-b"}, "Managed API model unavailable or stale"),
+            ("unknown", {**a, "route": "odm_" + "c" * 60}, "Managed API model unavailable or stale"),
+        ):
+            await client.add_request_async(rid, [{"role": "user", "content": "hello"}], route=route)
+            self.assertEqual((await asyncio.wait_for(client.get_output_async(), 2)).error, error)
         self.assertCountEqual(calls,[("model-a","a-secret","http://router-a/v1"),("model-b","b-secret","http://router-b/v1")])

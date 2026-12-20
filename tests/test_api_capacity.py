@@ -93,6 +93,7 @@ class WorkerStatusTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_llm_status_does_not_expose_request_data(self):
         from omniduplex_native.api_llm import ApiLLMOutput
+        route = {"route": "odm_" + "a" * 60, "connection_ref": "model:pm_one", "model_id": "llm"}
         started, release = asyncio.Event(), asyncio.Event()
 
         async def stream(config, messages, **kwargs):
@@ -100,11 +101,12 @@ class WorkerStatusTests(unittest.IsolatedAsyncioTestCase):
             await release.wait()
             yield ApiLLMOutput("private result", finish_reason="stop")
 
-        app = llm_app(object(), stream, max_concurrent=1)
+        resolver = SimpleNamespace(select=AsyncMock(return_value=object()))
+        app = llm_app(resolver, stream, max_concurrent=1)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
                                      base_url="http://worker") as client:
             spec = {"messages": [{"role": "user", "content": "private prompt"}],
-                    "tools": [], "sampling": None}
+                    "tools": [], "sampling": None, "route": route}
             first = asyncio.create_task(client.post("/generate", json=spec))
             try:
                 await asyncio.wait_for(started.wait(), 2)

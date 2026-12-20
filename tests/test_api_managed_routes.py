@@ -1,12 +1,13 @@
 import json
+import os
 import unittest
+from unittest.mock import patch
 
 import httpx
 
-from omniduplex_native.api_llm import ApiLLMConfig, ApiLLMOutput, ApiLLMError, stream_chat
-from omniduplex_native.api_managed_routes import ManagedResolver, PATH
+from omniduplex_native.api_llm import ApiLLMError, stream_chat
+from omniduplex_native.api_managed_routes import ManagedResolver, PATH, resolver_from_env
 from omniduplex_native.api_worker import create_app
-from omniduplex_native.api_routes import Route, RouteCatalog
 
 TOKEN = "test_only_resolver_token_minimum_32_bytes"
 ROUTE = {"route":"odm_"+"a"*60, "connection_ref":"model:pm_one", "model_id":"remote-model"}
@@ -46,7 +47,7 @@ class ManagedTests(unittest.IsolatedAsyncioTestCase):
                 async for item in stream_chat(config, messages, client=client, **kwargs):
                     yield item
 
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(None, provider, resolver=resolver)),
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(resolver, provider)),
                                      base_url="http://worker") as client:
             payload = {"messages":MESSAGES,"tools":[],"sampling":{"temperature":.3,"max_tokens":32},"route":ROUTE}
             result = await client.post("/generate",json=payload)
@@ -60,21 +61,39 @@ class ManagedTests(unittest.IsolatedAsyncioTestCase):
             rejected = await client.post("/generate",json={k:v for k,v in payload.items() if k!="route"})
             self.assertIn("Managed API route required", rejected.text)
 
-    async def test_revoked_lookup_never_falls_back(self):
-        static = RouteCatalog({"a":Route("local",ApiLLMConfig("http://router/v1","static"))})
+    async def test_worker_rejects_revoked_and_legacy_routes(self):
+        lookups = []
+
+        def lookup(request):
+            lookups.append(json.loads(request.content))
+            return httpx.Response(409)
+
         async def provider(config, messages, **kwargs):
-            self.assertEqual(config.model, "static")
-            yield ApiLLMOutput("static",finish_reason="stop")
+            self.fail("Rejected routes must never reach a provider")
+            yield
+
         resolver = ManagedResolver("https://console.internal"+PATH,TOKEN,
-                                    transport=httpx.MockTransport(lambda _:httpx.Response(409)))
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(static,provider,resolver=resolver)),
+                                    transport=httpx.MockTransport(lookup))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app(resolver, provider)),
                                      base_url="http://worker") as client:
             payload = {"messages":MESSAGES,"tools":[],"sampling":{}}
             bad = await client.post("/generate",json={**payload,"route":ROUTE})
             self.assertIn("unavailable or stale", bad.text)
-            good = await client.post("/generate",json={**payload,"route":{
+            legacy = await client.post("/generate",json={**payload,"route":{
                 "route":"a","connection_ref":"local","model_id":"static"}})
-            self.assertEqual(json.loads(good.text)["text"],"static")
+            self.assertIn("Managed API route required", legacy.text)
+        self.assertEqual(lookups, [ROUTE])
+
+    def test_worker_requires_resolver_url_and_token(self):
+        scheme = "https://console.internal" + PATH
+        url, token = "OMNI_LLM_API_RESOLVE_URL", "OMNI_LLM_API_RESOLVE_TOKEN"
+        for env in ({}, {url: scheme}, {token: TOKEN}):
+            with patch.dict(os.environ, env, clear=True), self.assertRaises(ValueError):
+                resolver_from_env({})
+        with patch.dict(os.environ, {url: scheme, token: TOKEN}, clear=True):
+            resolver = resolver_from_env({"timeout": 22, "include_usage": False})
+        self.assertEqual(resolver.timeout, 22)
+        self.assertFalse(resolver.include_usage)
 
     async def test_resolver_rejects_malformed_response_redirect_and_mismatch(self):
         for r in (httpx.Response(200,json=response(model="different")),

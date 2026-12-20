@@ -142,7 +142,7 @@ API lifespan 后台维护每 Worker 每 60 秒尝试一次（启动时也尝试�
 
 ## 共享级联与托管 API 模型
 
-新部署按[共享级联](../../docs/DEPLOYMENT.md#cascade_shared)运行同一个 Native Head。管理员在 Console 配置供应商、启用模型并绑定应用；Worker 按请求通过私有解析接口读取相应配置。凭据不由客户端传入，禁止暴露未认证 Head 或内部解析接口。现有固定/静态配置为兼容路径，范围及迁移见 [API LLM](../../docs/API_LLM.md)；不再用旧独立 API Profile 启动新实例。
+部署与旧静态路由迁移见 [API LLM](../../docs/API_LLM.md)。
 
 ## 推理主机实时监控
 

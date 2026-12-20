@@ -3,7 +3,7 @@ import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from omniduplex_native.api_llm import ApiLLMConfig, chat_messages
+from omniduplex_native.api_llm import chat_messages
 from omniduplex_native.api_routes import ROUTE_INFO, signing_key
 
 STAGE_ENV = "OMNIDUPLEX_INTERNAL_API_STAGE"
@@ -24,19 +24,6 @@ def enabled(stage_id=None):
     return active is not None and (stage_id is None or active == str(stage_id))
 
 
-def config_from_env(spec):
-    raw = os.environ.get("OMNI_LLM_API_ENABLE_THINKING", "").strip().lower()
-    if raw not in ("", "true", "false"):
-        raise ValueError("Invalid API LLM thinking override")
-    return ApiLLMConfig(os.environ.get(spec["base_url_env"], ""),
-                        os.environ.get(spec["model_env"], ""),
-                        os.environ.get(spec["api_key_env"], ""),
-                        timeout=float(spec.get("timeout", 60)),
-                        include_usage=bool(spec.get("include_usage", True)),
-                        provider=os.environ.get("OMNI_LLM_API_PROVIDER", "") or "openai",
-                        enable_thinking=None if not raw else raw == "true")
-
-
 def api_stage(config):
     stages = [s for s in config.get("stages", []) if s.get("backend") == "api"]
     if not stages:
@@ -46,12 +33,8 @@ def api_stage(config):
         raise ValueError("API backend currently requires one judged LLM stage at index 2")
     stage = stages[0]
     spec = stage["api"]
-    if spec.get("protocol") != "openai" or any(
-            spec.get(k) != v for k, v in (
-                ("base_url_env", "OMNI_LLM_API_BASE_URL"),
-                ("api_key_env", "OMNI_LLM_API_KEY"),
-                ("model_env", "OMNI_LLM_API_MODEL"))):
-        raise ValueError("Invalid API profile credential references")
+    if spec.get("protocol") != "openai":
+        raise ValueError("Invalid API LLM profile protocol")
     return stage, spec
 
 
@@ -108,7 +91,8 @@ def prepare_profile(config, argv):
     else:
         if "--stage-id" not in argv or argv[argv.index("--stage-id") + 1] != "none":
             raise ValueError("API LLM profile requires the distributed Head deployment")
-        signing_key()  # Fail early for an invalid configured signing key.
+        if not signing_key():
+            raise ValueError("API LLM Head requires a route signing key")
         os.environ[STAGE_ENV] = "2"
         os.environ[TIMEOUT_ENV] = str(float(spec.get("timeout", 60)))
     return write_profile(config, argv)

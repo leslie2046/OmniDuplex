@@ -7,8 +7,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from omniduplex_native.api_routes import (ROUTE_FIELD, ROUTE_INFO, SECRET_ENV, CATALOG_ENV,
-    catalog_from_env, route_for_update, verify)
+from omniduplex_native.api_routes import ROUTE_FIELD, ROUTE_INFO, SECRET_ENV, route_for_update, verify
 from omniduplex_native.api_profile import api_prompt, REQUEST_KEY
 
 KEY = "test-only-route-signing-key-at-least-32-bytes"
@@ -51,28 +50,3 @@ class ApiRouteTests(unittest.TestCase):
                 self.assertNotIn("connection_ref",json.dumps(data["messages"]))
             with self.assertRaisesRegex(ValueError,"authorization required"):
                 api_prompt({k:v for k,v in info.items() if k!=ROUTE_INFO},history)
-
-    def test_named_provider_route_selects_official_endpoint(self):
-        raw = json.dumps({"a":{"connection_ref":"one","model":"qwen-a","provider":"qwen",
-                                "api_key":"private-key","enable_thinking":False}})
-        with patch.dict(os.environ, {CATALOG_ENV: raw}):
-            config = catalog_from_env({}).select(A)
-            self.assertEqual(config.provider, "qwen")
-            self.assertEqual(config.endpoint, "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions")
-            self.assertFalse(config.enable_thinking)
-        with patch.dict(os.environ, {CATALOG_ENV: raw.replace("false", '"false"')}):
-            with self.assertRaisesRegex(ValueError, "Invalid API worker route catalog"):
-                catalog_from_env({})
-
-    def test_catalog_secret_and_mismatch(self):
-        raw = json.dumps({"a":{"connection_ref":"one","model":"qwen-a","base_url":"http://router/v1","api_key":"private-key"}})
-        with patch.dict(os.environ,{CATALOG_ENV:raw}):
-            catalog = catalog_from_env({"timeout":2})
-            self.assertEqual(catalog.select(A).api_key,"private-key")
-            self.assertNotIn("private-key",repr(catalog))
-            for route in (None,B,{**A,"model_id":"different"}):
-                with self.assertRaisesRegex(RuntimeError,"unavailable or mismatched"):
-                    catalog.select(route)
-        with patch.dict(os.environ,{CATALOG_ENV:'{"a":{"connection_ref":"one","model":"x","base_url":"http://user:private@router"}}'}):
-            with self.assertRaisesRegex(ValueError,"Invalid API worker route catalog"):
-                catalog_from_env({})
