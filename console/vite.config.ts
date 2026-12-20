@@ -1,9 +1,13 @@
-import { defineConfig } from 'vite'
+import { fileURLToPath } from 'node:url'
+import { defineConfig, searchForWorkspaceRoot } from 'vite'
+
+const providerLogos = fileURLToPath(new URL('../docs/design/console/ui/provider-logos/', import.meta.url))
 
 export default defineConfig(({ mode }) => ({
   server: {
     host: '127.0.0.1',
     strictPort: true,
+    fs: { allow: [searchForWorkspaceRoot(process.cwd()), providerLogos] },
     proxy: {
       '/api': 'http://127.0.0.1:8145',
       '/auth': 'http://127.0.0.1:8145',
