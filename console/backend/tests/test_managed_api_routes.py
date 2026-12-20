@@ -7,18 +7,23 @@ import pytest
 from fastapi.testclient import TestClient
 from fastapi import WebSocketDisconnect
 from pydantic import ValidationError
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
 from websockets.sync.server import serve
 
 from app.config import Settings
 from app.main import create_app
 from app.api_llm_resolver import PATH
 from app.api_route_proof import ROUTE_FIELD
-from app.protocol import LLM_ACK_FIELD, NATIVE_MODEL
+from app.models import Application, ModelProvider, ProviderModel
+from app.protocol import LLM_ACK_FIELD, NATIVE_MODEL, to_native, to_public
 from tests.test_access import setup, signin, change, profile
 from tests.test_gateway import assert_closed
 
 SIGNING = "fixture-route-signing-key-of-at-least-32-bytes"
 TOKEN = "fixture_private_resolver_token_of_32_bytes"
+ASR_TOKEN = "fixture_private_asr_resolver_token_32bytes"
+TTS_TOKEN = "fixture_private_tts_resolver_token_32bytes"
 SECRET = "fixture-upstream-key"
 MODEL_SECRET = "fixture-model-specific-key"
 AUTH = {"Authorization": "Bearer " + TOKEN}
@@ -27,7 +32,8 @@ AUTH = {"Authorization": "Bearer " + TOKEN}
 def settings(setup, upstream):
     data = setup.model_dump()
     data.update(cascade_managed_upstream=upstream, cascade_route_secret=SIGNING,
-                api_llm_resolve_token=TOKEN, provider_connections={})
+                api_llm_resolve_token=TOKEN, api_asr_resolve_token=ASR_TOKEN,
+                api_tts_resolve_token=TTS_TOKEN)
     return Settings(_env_file=None, **data)
 
 
@@ -54,9 +60,10 @@ def create_model(admin, slot, url, model, kind="llm"):
 def test_dynamic_route_requires_dedicated_head_and_separate_token(setup):
     cfg = settings(setup, "ws://api-head:8090/v1/realtime")
     for patch in ({"api_llm_resolve_token": ""}, {"api_llm_resolve_token": SIGNING},
+                  {"api_asr_resolve_token": ""}, {"api_tts_resolve_token": ""},
+                  {"api_tts_resolve_token": ASR_TOKEN},
                   {"cascade_route_secret": "short"}, {"cascade_upstream": cfg.cascade_managed_upstream},
-                  {"cascade_hosted_routes": {"fixed": {"connection_ref": "deepseek", "model_id": "first",
-                       "upstream": cfg.cascade_managed_upstream}}}):
+                  {"cascade_managed_upstream": "ws://user:pass@api-head:8090/v1/realtime"}):
         with pytest.raises(ValidationError):
             Settings(_env_file=None, **{**cfg.model_dump(), **patch})
 
@@ -88,7 +95,6 @@ def test_managed_application_keys_route_and_pin_versions(setup, monkeypatch, tmp
         assert change(admin, profile(member), "approve").is_success
         path, first = create_model(admin, "deepseek", "https://api.deepseek.com", "first")
         _, second = create_model(admin, "vllm", "http://router:8099/v1", "second")
-        assert not cfg.cascade_hosted_routes and not cfg.provider_connections
         choices = member.get("/api/me/apps/available-api-models")
         assert {m["id"] for m in choices.json()} == {first["id"], second["id"], "local-llm"}
         assert SECRET not in choices.text and TOKEN not in choices.text
@@ -152,3 +158,47 @@ def test_managed_application_keys_route_and_pin_versions(setup, monkeypatch, tmp
         with pytest.raises(WebSocketDisconnect):
             with proxy.websocket_connect("/v1/realtime", headers={"Authorization":"Bearer "+keys[0]}):
                 pytest.fail("Disabled model accepted")
+
+
+def test_legacy_provider_reconfiguration_preserves_application_binding(setup):
+    cfg = settings(setup, "ws://api-head:8090/v1/realtime")
+    admin = signin(cfg, "owner")
+    apps = "/api/me/apps"
+    app = admin.post(apps, json={"name": "Legacy app", "model": "cascade"}).json()
+    provider_id, model_id = "pv_legacy_vllm", "pm_legacy_vllm"
+    base_url = "http://router.internal/v1"
+    engine = create_engine(cfg.database_url.get_secret_value())
+    try:
+        with Session(engine) as db, db.begin():
+            db.add(ModelProvider(id=provider_id, issuer=cfg.oidc_issuer, preset_id="vllm",
+                                 name="vLLM", base_url=base_url, connection_ref="internal"))
+            db.flush()
+            db.add(ProviderModel(id=model_id, provider_id=provider_id, model_id="first",
+                                 alias="First", kind="llm"))
+            db.flush()
+            db.get(Application, app["id"]).provider_model_id = model_id
+    finally:
+        engine.dispose()
+
+    ticket = {"app_id": app["id"]}
+    assert admin.post("/v1/realtime/tickets", json=ticket).json()["detail"] == "api_model_unavailable"
+    assert model_id not in {m["id"] for m in admin.get(apps + "/available-api-models").json()}
+    response = admin.patch("/api/admin/providers/" + provider_id, json={
+        "name": "vLLM", "base_url": base_url, "version": 1, "api_key": SECRET,
+    })
+    assert response.is_success, response.text
+    provider = response.json()
+    assert provider["configured"] and provider["connection_ref"] is None
+    assert provider["models"][0]["id"] == model_id
+    assert provider["models"][0]["credential_source"] == "provider"
+    assert model_id in {m["id"] for m in admin.get(apps + "/available-api-models").json()}
+    assert admin.post("/v1/realtime/tickets", json=ticket).status_code == 204
+
+
+def test_reject_and_redact_public_route_proof():
+    with pytest.raises(ValueError, match="unsupported_options"):
+        to_native(json.dumps({"type": "session.update", "session": {"model": "cascade",
+            "extra_body": {ROUTE_FIELD: "fake-proof"}}}), "cascade")
+    token = "odr1_abc." + "a" * 64
+    result = to_public(json.dumps({"type": "error", "error": {"message": "invalid " + token}}), "cascade")
+    assert token not in result

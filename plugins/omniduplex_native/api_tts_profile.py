@@ -8,7 +8,8 @@ from pathlib import Path
 
 import yaml
 
-STAGE_ID = 3
+STAGE_ID = 5
+LOCAL_AUDIO_STAGE_ID = 4
 REQUEST_KEY = "omniduplex_api_tts_json"
 SOCKET_PATH = "/run/omniduplex-api/tts/stage.sock"
 MAX_TEXT = 65536
@@ -76,6 +77,20 @@ def enabled(stage_id=STAGE_ID):
     return stage_id == STAGE_ID and os.environ.get("OMNIDUPLEX_INTERNAL_TTS_STAGE") == "1"
 
 
+def final_stage(runtime_config, stage_count):
+    if not enabled(stage_count - 1):
+        return stage_count - 1
+    from omniduplex_native.api_tts_routes import TTS_INFO
+
+    return STAGE_ID if TTS_INFO in runtime_config else LOCAL_AUDIO_STAGE_ID
+
+
+def next_stage(stage_id, request):
+    if enabled() and stage_id == 2 and request.session_owned and request.final_stage_id == STAGE_ID:
+        return STAGE_ID
+    return stage_id + 1
+
+
 def configure(config, argv):
     os.environ.pop("OMNIDUPLEX_INTERNAL_TTS_STAGE", None)
     setting = os.environ.get("OMNI_TTS_API_ENABLED", "0")
@@ -85,20 +100,16 @@ def configure(config, argv):
             or "--stage-id" not in argv):
         raise ValueError("API TTS requires the distributed Cascade deployment")
     stage_id = argv[argv.index("--stage-id") + 1]
-    if stage_id not in ({"0", "1", "2"} if "--headless" in argv else {"none"}):
-        raise ValueError("API TTS replaces the native Talker and Code2Wav stages")
+    if stage_id not in ({"0", "1", "2", "3", "4"} if "--headless" in argv else {"none"}):
+        raise ValueError("API TTS Stage runs in the Head alongside the native Cascade stages")
 
     # Reuse the cached ASR model metadata to satisfy native StageConfig and
     # EngineCoreRequest validation. The API replica loads no model weights.
     stages = config["stages"]
     source = next(stage for stage in stages if stage["stage_id"] == 0)
-    stages[:] = [stage for stage in stages if stage["stage_id"] < STAGE_ID]
     stages.append({"stage_id": STAGE_ID, "model": source["model"], "async_chunk": False,
                    "trust_remote_code": True, "devices": "0", "max_num_seqs": 1,
                    "max_model_len": 4096, "max_num_batched_tokens": 1024,
                    "default_sampling_params": {"temperature": 0.0, "max_tokens": 1}})
-    config.pop("connectors", None)
-    config.pop("platforms", None)
-    config["async_chunk"] = False
     os.environ["OMNIDUPLEX_INTERNAL_TTS_STAGE"] = "1"
     return True

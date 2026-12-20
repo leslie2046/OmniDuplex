@@ -20,8 +20,9 @@ from omniduplex_native.topology import build_pipeline
 
 
 class IndependentCascadeTests(unittest.TestCase):
-    def test_api_tts_topology_and_native_handoff(self):
-        from omniduplex_native.api_tts_profile import SpeechUpdate
+    def test_same_head_routes_local_and_api_tts(self):
+        from omniduplex_native.api_tts_profile import STAGE_ID, SpeechUpdate, final_stage
+        from omniduplex_native.api_tts_routes import TTS_INFO
         from vllm_omni.engine.duplex_orchestrator import DuplexOrchestrator
         from vllm_omni.engine.orchestrator import Orchestrator
 
@@ -31,16 +32,27 @@ class IndependentCascadeTests(unittest.TestCase):
               prepare_profile(yaml.safe_load(deploy.read_text()), argv)):
             pipeline = build_pipeline()
             resolved = VllmOmniConfig.from_pipeline_config(pipeline, deploy_config_path=argv[2])
-            self.assertEqual(resolved.stage_by_id(3).model_stage, "api_tts")
+            self.assertEqual(resolved.stage_by_id(3).model_stage, "qwen3_tts")
+            self.assertEqual(resolved.stage_by_id(4).model_stage, "code2wav")
+            self.assertEqual(resolved.stage_by_id(STAGE_ID).model_stage, "api_tts")
+            route = {"route": "odt_" + "a" * 60, "connection_ref": "tts:example", "model_id": "voice-model"}
+            local_final = final_stage({}, len(pipeline.stages))
+            api_final = final_stage({TTS_INFO: route}, len(pipeline.stages))
+            self.assertEqual((local_final, api_final), (4, STAGE_ID))
         plugin = CascadeDuplexPlugin(lambda *_: None)
         plugin.configure_pipeline(pipeline)
         plugin.data_plane.set_request("turn", ["text", "audio"], [])
+        plugin.data_plane.requests["turn"].tts_configuration = {"route": route, "parameters": {}}
+        plugin.data_plane.set_request("local", ["text", "audio"], [])
+        self.assertFalse(plugin.prewarms_downstream_stages("turn"))
+        self.assertTrue(plugin.prewarms_downstream_stages("local"))
         request = SimpleNamespace(request_id="turn", session_id="session", session_owned=True,
-                                  final_stage_id=3, streaming=SimpleNamespace(bridge_states={}),
+                                  final_stage_id=api_final, streaming=SimpleNamespace(bridge_states={}),
                                   skip_legacy_stage_forward=False)
         router = object.__new__(DuplexOrchestrator)
         router.plugin = plugin
-        router.stage_pools = {3: SimpleNamespace(append_text=AsyncMock())}
+        router.stage_pools = {3: SimpleNamespace(append_text=AsyncMock()),
+                              STAGE_ID: SimpleNamespace(append_text=AsyncMock())}
         router._submit_partial_stage_forward = AsyncMock()
 
         async def run():
@@ -51,11 +63,15 @@ class IndependentCascadeTests(unittest.TestCase):
                 self.assertEqual(downstream.await_count, 3)
             router._submit_partial_stage_forward.assert_awaited_once()
             self.assertEqual(router._submit_partial_stage_forward.await_args.args[0].output.text, "先")
-            updates = [call.args[0] for call in router.stage_pools[3].append_text.await_args_list]
+            updates = [call.args[0] for call in router.stage_pools[STAGE_ID].append_text.await_args_list]
             self.assertEqual(updates, [SpeechUpdate("turn", "说"), SpeechUpdate("turn", "", True)])
+            router.stage_pools[3].append_text.assert_not_awaited()
             self.assertFalse(request.skip_legacy_stage_forward)
 
-        asyncio.run(run())
+        with patch.dict(os.environ, OMNIDUPLEX_INTERNAL_TTS_STAGE="1"):
+            self.assertEqual(router._next_stage_id(2, request), STAGE_ID)
+            self.assertEqual(router._next_stage_id(2, SimpleNamespace(session_owned=True, final_stage_id=local_final)), 3)
+            asyncio.run(run())
 
     def test_shared_bridge_routes_per_prompt(self):
         from omniduplex_native.api_routes import ROUTE_INFO

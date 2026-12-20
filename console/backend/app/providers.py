@@ -188,9 +188,7 @@ def provider_router(cfg, database, admin):
     def model_view(db, p, m, counts=None):
         if counts is None:
             counts = app_counts(db, p)
-        slot = cfg.provider_connections.get(p.connection_ref or "")
         source = ("model" if m.credential_ciphertext else
-                  "deployment" if slot and slot.base_url == p.base_url else
                   "provider" if p.credential_ciphertext else "none")
         return ModelView(id=m.id, model_id=m.model_id, alias=m.alias, kind=m.kind,
                          enabled=m.enabled, version=m.version, app_count=counts.get(m.id, 0),
@@ -254,7 +252,7 @@ def provider_router(cfg, database, admin):
             m.credential_ciphertext = None
             return
         if p.connection_ref is not None:
-            # Legacy fixed routes cannot carry a per-model override.
+            # Reconfigure legacy provider rows before saving a model key.
             raise HTTPException(409, "model_key_requires_managed_provider")
         try:
             m.credential_ciphertext = encrypt(cfg.provider_key_dir, p.issuer, model_identity(p.id, m.id),

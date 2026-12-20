@@ -37,11 +37,12 @@ class CascadeDataPlane(DuplexDataPlane):
         self.parser_name = None
         self.configure(2, 4)
 
-    def configure(self, llm, codec, *, api_tts=False):
+    def configure(self, llm, codec, *, api_tts_stage=None):
         self.llm, self.codec = llm, codec
-        self.api_tts = api_tts
-        audio = {"api_tts": codec} if api_tts else {"talker": llm + 1, "code2wav": codec}
-        self.stage_roles = {"asr": 0, "response_judge": 1, "llm": llm, **audio}
+        self.api_tts_stage = api_tts_stage
+        self.stage_roles = {"asr": 0, "response_judge": 1, "llm": llm, "talker": llm + 1, "code2wav": codec}
+        if api_tts_stage is not None:
+            self.stage_roles["api_tts"] = api_tts_stage
 
     def set_request(self, request_id, modalities, tools, *, input_source_id=None, input_item_id=None):
         self.closed.discard(request_id)
@@ -88,10 +89,12 @@ class CascadeDataPlane(DuplexDataPlane):
         inner = getattr(output, "request_output", None)
         finished = bool(getattr(output, "finished", False) or getattr(inner, "finished", False))
         turn = duplex_turn_id_from_request_id(rid)
+        api_tts = bool(state.tts_configuration.get("route"))
+        audio_stage = self.api_tts_stage if api_tts else self.codec
 
         def event(**fields):
             wire_input = {"omniduplex_input_item_id": state.input_item_id} if state.input_item_id else {}
-            timing = state.timing.snapshot() if self.api_tts else state.timing.codec_snapshot(rid, self.llm + 1, self.codec)
+            timing = state.timing.snapshot() if api_tts else state.timing.codec_snapshot(rid, self.llm + 1, self.codec)
             return {"data_plane_request_id": rid, "model_turn_id": turn, **wire_input, "stage_metrics": timing, **fields}
 
         decision = get_duplex_output_decision(output)
@@ -126,7 +129,7 @@ class CascadeDataPlane(DuplexDataPlane):
                     yield event(stage_role="thinker", is_listen=False, text="", end_of_turn=True,
                                 abort_data_plane_request=True)
             return
-        if stage != self.codec:
+        if stage != audio_stage:
             return
         mm = getattr(output, "multimodal_output", None) or getattr(completion(output), "multimodal_output", None) or {}
         audio = mm.get("audio") if isinstance(mm, Mapping) else None

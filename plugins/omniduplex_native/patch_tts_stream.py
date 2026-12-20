@@ -7,33 +7,37 @@ from pathlib import Path
 def apply(root):
     changes = {}
 
-    def replace(relative, start, end, body):
+    def replace(relative, start, end, body, *, previous=None):
         path = root / relative
         source = path.read_text()
         if body in source:
             return
-        if source.count(start) != 1:
-            raise RuntimeError(f"Unexpected TTS source in {relative}")
-        left = source.index(start)
-        right = source.index(end, left + 1)
-        updated = source[:left] + body + source[right:]
+        if previous is not None and source.count(previous) == 1:
+            updated = source.replace(previous, body, 1)
+        else:
+            if source.count(start) != 1:
+                raise RuntimeError(f"Unexpected TTS source in {relative}")
+            left = source.index(start)
+            right = source.index(end, left + 1)
+            updated = source[:left] + body + source[right:]
         ast.parse(updated, filename=str(path))
         changes[path] = updated
 
-    replace("engine/duplex_orchestrator.py",
-            "        if plan is not None:\n            source_stage_id = self._partial_forward_source_stage",
-            "            source_stage_id = self._partial_forward_source_stage",
-            """        from omniduplex_native.tts_stream import Append, submit_append
+    routing = """        from omniduplex_native.tts_stream import Append, submit_append
         from omniduplex_native.api_tts_profile import SpeechUpdate
         if isinstance(plan, SpeechUpdate):
             if plan.text or plan.final:
-                await self.stage_pools[stage_id + 1].append_text(plan)
+                await self.stage_pools[req_state.final_stage_id].append_text(plan)
             req_state.skip_legacy_stage_forward = True
         elif isinstance(plan, Append):
             await submit_append(self.stage_pools[stage_id + 1], req_state.request_id, plan)
             req_state.skip_legacy_stage_forward = True
         elif plan is not None:
-""")
+"""
+    replace("engine/duplex_orchestrator.py",
+            "        if plan is not None:\n            source_stage_id = self._partial_forward_source_stage",
+            "            source_stage_id = self._partial_forward_source_stage",
+            routing, previous=routing.replace("[req_state.final_stage_id]", "[stage_id + 1]"))
     replace("model_executor/models/aura_omni/duplex/plugin.py",
             "        from vllm_omni.model_executor.models.aura_omni.duplex.sentence_tts import (",
             "    def commit_model_context(",

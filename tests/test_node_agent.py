@@ -77,6 +77,6 @@ class NodeAgentTests(unittest.TestCase):
             path = Path(tmp) / "instances.yaml"
             path.write_text('{"local":{"profile":"aura","environment":{"GPU_ID":"1","OMNI_PORT":"8091"}}}')
             self.assertEqual(load_instances(path)["local"]["environment"]["GPU_ID"], "1")
-            path.write_text('{"local":{"profile":"aura","environment":{"OMNI_LLM_API_KEY":"secret"}}}')
+            path.write_text('{"local":{"profile":"aura","environment":{"OMNI_LLM_API_RESOLVE_TOKEN":"secret"}}}')
             with self.assertRaises(ValueError):
                 load_instances(path)

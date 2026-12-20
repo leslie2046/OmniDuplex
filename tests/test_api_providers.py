@@ -1,12 +1,9 @@
 import json
-import os
 import unittest
-from unittest.mock import patch
 
 import httpx
 
 from omniduplex_native.api_llm import ApiLLMConfig, ApiLLMError, chat_messages, stream_chat
-from omniduplex_native.api_profile import config_from_env
 
 
 def sse(events):
@@ -166,14 +163,6 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("secret provider body", str(caught.exception))
 
     def test_provider_selection_is_server_owned_and_validated(self):
-        spec = {"base_url_env": "OMNI_LLM_API_BASE_URL", "model_env": "OMNI_LLM_API_MODEL",
-                "api_key_env": "OMNI_LLM_API_KEY"}
-        with patch.dict(os.environ, {"OMNI_LLM_API_PROVIDER": "qwen", "OMNI_LLM_API_BASE_URL": "",
-                "OMNI_LLM_API_MODEL": "qwen-plus", "OMNI_LLM_API_KEY": "test-key",
-                "OMNI_LLM_API_ENABLE_THINKING": "false"}):
-            config = config_from_env(spec)
-            self.assertEqual(config.provider, "qwen")
-            self.assertFalse(config.enable_thinking)
         self.assertRaises(ValueError, ApiLLMConfig, "", "model", provider="unknown")
         self.assertRaises(ValueError, ApiLLMConfig, "", "model", provider="deepseek")
         self.assertRaises(ValueError, ApiLLMConfig, "http://router/v1", "model", "test-key", provider="deepseek")

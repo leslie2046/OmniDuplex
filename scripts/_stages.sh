@@ -15,6 +15,7 @@ esac
 OMNI_LLM_STAGE_ID=2
 OMNI_TALKER_STAGE_ID=3
 OMNI_CODEC_STAGE_ID=4
+OMNI_API_TTS_STAGE_ID=5
 API_LLM=0
 OMNI_STAGE_MODEL=Qwen/Qwen3-ASR-1.7B
 if [ "$OMNI_STAGE_PROFILE" = aura ]; then
@@ -30,6 +31,7 @@ if [ "$OMNI_STAGE_PROFILE" = cascade ]; then
   OMNI_STAGE_PROFILE=cascade_judge_9b
   OMNIDUPLEX_SHARED_LLM=1
   OMNI_ASR_API_ENABLED=1
+  OMNI_TTS_API_ENABLED=1
   API_LLM=1
   export OMNI_EXPERIMENTAL_CASCADE=1
 fi
@@ -55,15 +57,13 @@ compose() {
   if [ "$OMNIDUPLEX_SHARED_LLM" = 1 ]; then set -- --profile local-llm "$@"; fi
   if [ "$OMNI_STAGE_PROFILE" != aura ]; then set -- --profile judged "$@"; fi
   if [ "$OMNI_ASR_API_ENABLED" = 1 ]; then set -- --profile api-asr "$@"; fi
-  if [ "$OMNI_TTS_API_ENABLED" = 1 ]; then set -- --profile api-tts "$@"
-  else set -- --profile local-tts "$@"
-  fi
+  set -- --profile local-tts "$@"
+  if [ "$OMNI_TTS_API_ENABLED" = 1 ]; then set -- --profile api-tts "$@"; fi
   docker compose --env-file .env.pipeline -p "$PROJECT" -f docker-compose.stages.yml "$@"
 }
 validate_service() {
   case "$1" in
-    head|asr|llm|webui) ;;
-    talker|code2wav) [ "$OMNI_TTS_API_ENABLED" = 0 ] || { echo 'API TTS replaces the local TTS stages.' >&2; exit 2; } ;;
+    head|asr|llm|webui|talker|code2wav) ;;
     tts-api) [ "$OMNI_TTS_API_ENABLED" = 1 ] || { echo 'Set OMNI_TTS_API_ENABLED=1 to use the tts-api worker.' >&2; exit 2; } ;;
     judge) [ "$OMNI_STAGE_PROFILE" != aura ] || { echo "AURA has no separate Judge stage." >&2; exit 2; } ;;
     llm-api) [ "$API_LLM" = 1 ] || { echo 'The llm-api worker requires the cascade command.' >&2; exit 2; } ;;
@@ -108,6 +108,11 @@ check_head_generation() {
     case "$actual_tts" in ""|"<no value>") actual_tts=0 ;; esac
     if [ "$actual_tts" != "$OMNI_TTS_API_ENABLED" ]; then
       echo 'API TTS changes the native stage topology. Drain and stop/start the cascade.' >&2
+      exit 2
+    fi
+    if [ "$OMNI_TTS_API_ENABLED" = 1 ] &&
+        [ "$(docker inspect --format '{{ index .Config.Labels "io.omniduplex.api-tts-topology" }}' "$current_head")" != shared ]; then
+      echo 'Head uses the previous API-only TTS topology. Drain and stop/start the cascade with the updated image.' >&2
       exit 2
     fi
   fi
@@ -171,10 +176,9 @@ start_stage() {
 # All containers start together; upstream phase locks serialize only profiling.
 # Poll every worker in one pass so an early exit in any stage fails promptly.
 start_parallel() {
-  tts_workers="talker code2wav"
-  if [ "$OMNI_TTS_API_ENABLED" = 1 ]; then tts_workers="tts-api"; fi
-  workers="asr judge llm $tts_workers"
-  if [ "$OMNIDUPLEX_SHARED_LLM" = 1 ]; then workers="asr judge llm llm-api $tts_workers"; fi
+  workers="asr judge llm talker code2wav"
+  if [ "$OMNIDUPLEX_SHARED_LLM" = 1 ]; then workers="asr judge llm llm-api talker code2wav"; fi
+  if [ "$OMNI_TTS_API_ENABLED" = 1 ]; then workers="$workers tts-api"; fi
   if [ "$OMNI_ASR_API_ENABLED" = 1 ]; then workers="$workers asr-api"; fi
   if [ "$OMNI_STAGE_PROFILE" = aura ]; then workers="asr llm talker code2wav"; fi
   # Intentional word splitting: workers contains only fixed service names.
@@ -293,7 +297,8 @@ stage_id_for() {
     asr|asr-api) echo 0 ;;
     judge) echo 1 ;;
     llm|llm-api) echo "$OMNI_LLM_STAGE_ID" ;;
-    talker|tts-api) echo "$OMNI_TALKER_STAGE_ID" ;;
+    talker) echo "$OMNI_TALKER_STAGE_ID" ;;
+    tts-api) echo "$OMNI_API_TTS_STAGE_ID" ;;
     code2wav) echo "$OMNI_CODEC_STAGE_ID" ;;
   esac
 }
@@ -314,7 +319,7 @@ with urllib.request.urlopen("http://127.0.0.1:"+os.environ["OMNI_PORT"]+"/intern
 sid=int(sys.argv[1])
 s=data["stages"][sid]
 assert data["version"]==1 and data["warmup_pending"] is False and -5<=time.time()-data["sampled_at"]<=15
-assert s["stage_id"]==sid and s["mode"]=="coordinator" and 0<s["routable"]<=s["attached"]' "$1"
+assert s["stage_id"]==sid and s["mode"]==sys.argv[2] and 0<s["routable"]<=s["attached"]' "$1" "${2:-coordinator}"
 }
 restart_worker() {
   target=$1
@@ -380,7 +385,7 @@ upgrade_instance() {
   compose config --quiet
   native_services="head asr judge llm talker code2wav"
   if [ "$OMNI_STAGE_PROFILE" = aura ]; then native_services="head asr llm talker code2wav"; fi
-  if [ "$OMNI_TTS_API_ENABLED" = 1 ]; then native_services="head asr judge llm tts-api"; fi
+  if [ "$OMNI_TTS_API_ENABLED" = 1 ]; then native_services="$native_services tts-api"; fi
   old_head=$(compose ps -q head)
   if [ -n "${OMNI_EXPECTED_HEAD_ID:-}" ]; then
     [ "$(docker inspect --format '{{.Id}}' "$old_head")" = "$OMNI_EXPECTED_HEAD_ID" ] || { echo 'Head identity changed' >&2; return 2; }
@@ -413,7 +418,7 @@ upgrade_instance() {
   done
   expected=5
   if [ "$OMNI_STAGE_PROFILE" = aura ]; then expected=4; fi
-  if [ "$OMNI_TTS_API_ENABLED" = 1 ]; then expected=4; fi
+  if [ "$OMNI_TTS_API_ENABLED" = 1 ]; then expected=$((expected + 1)); fi
   elapsed=0
   while [ "$elapsed" -lt 120 ]; do
     [ "$(compose ps -q head)" = "$new_head" ] || { echo 'Head generation changed during release verification' >&2; return 1; }
@@ -426,7 +431,7 @@ assert d["version"]==1 and d["warmup_pending"] is False
 assert -5<=time.time()-d["sampled_at"]<=15
 stages=d["stages"]
 assert len(stages)==int(sys.argv[1])
-assert all(s["stage_id"]==i and s["mode"]==("local" if sys.argv[2]=="1" and i==3 else "coordinator") and 0<s["routable"]<=s["attached"] for i,s in enumerate(stages))' "$expected" "$OMNI_TTS_API_ENABLED"; then
+assert all(s["stage_id"]==i and s["mode"]==("local" if sys.argv[2]=="1" and i==int(sys.argv[3]) else "coordinator") and 0<s["routable"]<=s["attached"] for i,s in enumerate(stages))' "$expected" "$OMNI_TTS_API_ENABLED" "$OMNI_API_TTS_STAGE_ID"; then
       echo 'All native containers use the pinned release and the new Head reports routable stages.'
       echo 'Keep the instance paused; run Console text+audio generation probe before restoring traffic.'
       return 0
@@ -467,12 +472,9 @@ case "${2:-}" in
       if [ "$OMNI_STAGE_PROFILE" != aura ]; then start_stage judge 1; fi
       start_stage llm "$OMNI_LLM_STAGE_ID"
       if [ "$API_LLM" = 1 ]; then start_stage llm-api "$OMNI_LLM_STAGE_ID"; fi
-      if [ "$OMNI_TTS_API_ENABLED" = 1 ]; then
-        start_stage tts-api "$OMNI_TALKER_STAGE_ID"
-      else
-        start_stage talker "$OMNI_TALKER_STAGE_ID"
-        start_stage code2wav "$OMNI_CODEC_STAGE_ID"
-      fi
+      start_stage talker "$OMNI_TALKER_STAGE_ID"
+      start_stage code2wav "$OMNI_CODEC_STAGE_ID"
+      if [ "$OMNI_TTS_API_ENABLED" = 1 ]; then start_stage tts-api "$OMNI_API_TTS_STAGE_ID"; fi
     fi
     compose up -d --no-build --no-recreate --no-deps webui
     ;;
@@ -506,7 +508,7 @@ case "${2:-}" in
       head_id=$(compose ps -q head)
       generation=$(head_generation "$head_id")
       compose up -d --no-build --no-deps --force-recreate tts-api
-      wait_stage tts-api "$OMNI_TALKER_STAGE_ID"
+      wait_stage tts-api "$OMNI_API_TTS_STAGE_ID"
       check_generation
     else
       restart_worker "$service"
@@ -547,11 +549,9 @@ case "${2:-}" in
     ;;
   verify)
     if [ "$OMNIDUPLEX_SHARED_LLM" = 1 ]; then
-      for sid in 0 1 2; do worker_routable "$sid"; done
-      if [ "$OMNI_TTS_API_ENABLED" = 0 ]; then
-        for sid in 3 4; do worker_routable "$sid"; done
-      fi
+      for sid in 0 1 2 3 4; do worker_routable "$sid"; done
     fi
+    if [ "$OMNI_TTS_API_ENABLED" = 1 ]; then worker_routable "$OMNI_API_TTS_STAGE_ID" local; fi
     check_profile
     if [ "$API_LLM" = 1 ]; then compose exec -T head python -m omniduplex_native.api_worker --check; fi
     if [ "$OMNI_ASR_API_ENABLED" = 1 ]; then compose exec -T head python -m omniduplex_native.api_asr_worker --check; fi

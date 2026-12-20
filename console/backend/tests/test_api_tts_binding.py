@@ -3,6 +3,7 @@ from contextlib import ExitStack
 from threading import Thread
 from types import SimpleNamespace
 
+import pytest
 from fastapi.testclient import TestClient
 from websockets.sync.server import serve
 
@@ -12,9 +13,8 @@ from app.main import create_app
 from app.protocol import LLM_ACK_FIELD
 from app.tts_catalog import upstream_env
 from tests.test_access import change, profile, setup, signin
-from tests.test_managed_api_routes import descriptor, settings
+from tests.test_managed_api_routes import descriptor, settings, TTS_TOKEN
 
-TOKEN = "fixture_private_tts_resolver_token_32bytes"
 APP_ROOT = "/api/me/apps"
 PROVIDER_ROOT = "/api/admin/providers"
 
@@ -31,18 +31,21 @@ def test_volcengine_legacy_auth_uses_console_credentials(monkeypatch):
     assert config["OMNI_TTS_API_KEY"] == "legacy-key"
 
 
-def test_tts_voice_catalog_and_managed_gateway(setup):
+@pytest.mark.parametrize("shared", [False, True])
+def test_tts_voice_catalog_and_managed_gateway(setup, shared, monkeypatch):
+    monkeypatch.setenv("OD_API_TTS_ENABLED", "false")
     submitted = []
 
     def head(ws):
         for raw in ws:
             request = json.loads(raw)
             extra = request["session"]["extra_body"]
-            route = descriptor(extra[TTS_ROUTE_FIELD])
-            submitted.append((route, extra["tts_parameters"]))
-            ws.send(json.dumps({"type": "session.updated",
-                                "session": {TTS_ACK_FIELD: route["route"], LLM_ACK_FIELD: "local",
-                                            "extra_body": extra}}))
+            route = descriptor(extra[TTS_ROUTE_FIELD]) if TTS_ROUTE_FIELD in extra else None
+            submitted.append((route, extra.get("tts_parameters")))
+            snapshot = {LLM_ACK_FIELD: "local", "extra_body": extra}
+            if route:
+                snapshot[TTS_ACK_FIELD] = route["route"]
+            ws.send(json.dumps({"type": "session.updated", "session": snapshot}))
 
     with ExitStack() as stack:
         server = stack.enter_context(serve(head, "127.0.0.1", 0))
@@ -52,7 +55,10 @@ def test_tts_voice_catalog_and_managed_gateway(setup):
         stack.callback(server.shutdown)
         upstream = f"ws://127.0.0.1:{server.socket.getsockname()[1]}/v1/realtime"
         cfg = settings(setup, upstream)
-        cfg = Settings(_env_file=None, **{**cfg.model_dump(), "api_tts_enabled":True, "api_tts_resolve_token":TOKEN})
+        config = cfg.model_dump()
+        if shared:
+            config.update(shared_cascade=True, cascade_upstream=upstream)
+        cfg = Settings(_env_file=None, **config)
         admin, member = signin(cfg, "owner"), signin(cfg, "member")
         assert change(admin, profile(member), "approve").is_success
         p = admin.post(PROVIDER_ROOT, json={"name":"千问","base_url":"https://dashscope.aliyuncs.com/compatible-mode/v1",
@@ -95,8 +101,18 @@ def test_tts_voice_catalog_and_managed_gateway(setup):
         assert values == settings_payload["tts_parameters"]
         resolver = "/internal/omniduplex/api-tts/resolve"
         assert proxy.post(resolver, json=route).status_code == 401
-        resolved = proxy.post(resolver, json=route, headers={"Authorization":"Bearer "+TOKEN})
+        resolved = proxy.post(resolver, json=route, headers={"Authorization":"Bearer " + TTS_TOKEN})
         assert resolved.is_success, resolved.text
         assert resolved.json()["config"]["env"]["OMNI_TTS_API_KEY"] == "fixture-tts-key"
         assert custom["id"] in resolved.json()["config"]["voices"]
         assert "account-test" not in resolved.json()["config"]["voices"]
+
+        if shared:
+            local = member.patch(url + "/configuration", json={"version": result.json()["version"],
+                                                                 "defaults": settings_payload["defaults"],
+                                                                 "tts_model_id": None})
+            assert local.is_success, local.text
+            with proxy.websocket_connect("/v1/realtime", headers={"Authorization": "Bearer " + key}) as socket:
+                socket.send_json({"type": "session.update", "session": {"extra_body": {}}})
+                assert socket.receive_json()["type"] == "session.updated"
+            assert submitted[-1] == (None, None)

@@ -142,7 +142,7 @@ API lifespan 后台维护每 Worker 每 60 秒尝试一次（启动时也尝试�
 
 ## 共享级联与托管 API 模型
 
-新部署按[共享级联](../../docs/DEPLOYMENT.md#cascade_shared)运行同一个 Native Head。管理员在 Console 配置供应商、启用模型并绑定应用；Worker 按请求通过私有解析接口读取相应配置。凭据不由客户端传入，禁止暴露未认证 Head 或内部解析接口。现有固定/静态配置为兼容路径，范围及迁移见 [API LLM](../../docs/API_LLM.md)；不再用旧独立 API Profile 启动新实例。
+部署与旧静态路由迁移见 [API LLM](../../docs/API_LLM.md)。
 
 ## 推理主机实时监控
 
@@ -247,7 +247,7 @@ ASR Worker 独立 CPU 容器 asr-api，使用内部 Unix socket，独立私有�
 
 Native 在提交已归一化的 16kHz 单声道 float32 PCM 时执行整段识别，Worker 转换为 PCM16 WAV（最多 30 秒），调用供应商官方 ASR API（15 秒请求上限、最大 4 个并发、限长、无重定向/自动重试、不读取环境代理）；结果接既有 Response Judge → API LLM → TTS。文本轮次不调用 ASR。远程失败或空结果不回退本地 ASR；会话 epoch 改变、关闭或配置失效不得提交迟到结果；Worker 取消断开的内部请求。远程识别不是流式识别，本地 ASR 仍需运行以服务未绑定的应用，不承诺减少显存。现有 Stage0 GPU ASR 耗时统计不代表远程识别耗时，远程阶段端到端计时/ASR 探测及实机语音测试仍待完成。选择远程 ASR 意味着应用提交的语音发送给所配置的服务，供应商数据政策另行适用。
 
-部署须先迁移 Console、升级匹配的 Native 镜像并排空服务。Console 配置 OD_API_ASR_ENABLED=true、OD_API_ASR_RESOLVE_TOKEN（随机 32-256 字符，与 LLM resolver token / route secret 不同），保留原 dynamic API Head 设置。同主机在 .env.console 设置 CONSOLE_PROVIDER_RESOLVER_HOST=true，私有 resolver 路径为 /internal/omniduplex/api-asr/resolve。Native .env.pipeline 中配置 OMNI_ASR_API_RESOLVE_URL 和 OMNI_ASR_API_RESOLVE_TOKEN（后者与 Console ASR token 相同）；按[共享级联部署](../../docs/DEPLOYMENT.md#cascade_shared)使用 cascade_shared；入口会按 Profile 启用 API ASR Worker，无需手工 export 开关。开关变更需要协调 stop/start，不得混用旧 Head。供应商 API Key 仍只在数据库管理，不进入环境变量。支持独立 restart asr-api，不重启 GPU 模型。现有 Console 的 Stage Control 未扩展 asr-api 监控/操作，暂用脚本维护。
+部署前先排空服务并升级匹配的 Console 和 Native 镜像。按[共享级联部署](../../docs/DEPLOYMENT.md#cascade_shared)填写两端的 ASR 解析配置，`cascade` 会自动启动 API ASR Worker。供应商 API Key 在 Console 管理。可用 `sh scripts/pipeline.sh cascade restart asr-api` 单独重建 Worker。
 
 本轮新增后端 HTTP 契约、模拟官方 multipart/私有 resolver、请求取消、路由确认、密钥轮换及生命周期回归测试。Native pinned patch/容器、真实供应商识别和语音整链路待部署验证。未调整任何 UI 页面/布局/组件/视觉基线，新增模型选择须先原型设计并审核。
 

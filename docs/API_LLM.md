@@ -5,7 +5,7 @@
 | cascade_judge_9b | cascade | 本地 | 本地 |
 | cascade | cascade | 本地或托管 ASR | 本地或托管 LLM |
 
-支持托管的全级联在同一个 Head 上常驻本地 ASR、LLM 和两个 API Worker。请预留本地模型显存。按下文「Console 托管 API LLM 模型」配置签名密钥及两个独立的解析令牌。升级前先排空会话并停止旧部署。移除原来的 OMNI_ASR_API_ENABLED 环境变量，启动脚本会自动选择服务。
+`cascade` 在同一个 Head 上运行本地 ASR、LLM、TTS Stage 和三个 API Worker。请预留本地模型显存。按下文「Console 托管 API LLM 模型」配置签名密钥及三个独立的解析令牌。升级前先排空会话并停止旧部署。
 
 APP 通过现有模型列表选择本地 LLM（provider_model_id 为 local-llm）或托管模型 ID。asr_model_id 留空走本地，指定托管 ASR 时每轮提交整段音频进行非流式识别。两个选择独立生效。未绑定 LLM 的 APP 不可连接。直接连接 Head 且无路由签名时使用本地模型，托管模型须经 Console Gateway。
 
@@ -45,8 +45,9 @@ role. The error can also identify recognized fields such as
 `reasoning_content` or `tool_call_id`. A last role of `tool` identifies a
 rejected tool follow-up.
 
-Top-k, min-p, repetition penalty and thinking controls are not forwarded in
-this portable mode. Usage is provider-reported; token-by-token TPS/TPOT
+Top-k, min-p and repetition penalty are omitted from portable API requests.
+Configure thinking on the Console model for adapters that support it.
+Usage is provider-reported. Token-by-token TPS/TPOT
 is unavailable. The input context guard is a byte-based approximation;
 the remote service enforces its actual token limit.
 
@@ -57,13 +58,15 @@ server profile.
 
 ## 旧静态路由迁移
 
-现有固定/静态部署只作为兼容与回退路径维护。新部署使用下述托管模型和 [共享全级联](DEPLOYMENT.md#cascade_shared)，不要按旧独立 API Profile 新建 Head。迁移前记录并备份原私有配置，排空旧会话，核对托管凭据、真实路由与语音/工具后再放量；不要让新旧配置同时指向同一共享地址。
+API LLM 统一从 Console 解析供应商和模型配置。旧静态路由、默认模型、供应商地址、API Key 和 thinking 环境配置已停用。从 `.env.console` 和 `.env.pipeline` 移除这些设置，按下节配置共享签名密钥和解析令牌。
+
+先备份旧部署配置并排空会话。旧供应商仍对应 Console 预置项时，在供应商页面填写地址及所需 API Key，然后重新保存。此操作保留供应商、模型和应用的原有绑定 ID。旧供应商无法匹配预置项时，在支持的预置供应商下登记模型，再到应用设置重新绑定。若监控仍关联已退役的 Head，将其网关地址更新为启用的 Head。验证应用的文本、语音及工具调用后恢复接入。
 
 ## Console 托管 API LLM 模型（待验证）
 
 客户端仅使用应用 API Key 连接统一 `/v1/realtime`，可以省略 model 查询参数和 session.model。Gateway 从应用解析 Pipeline、LLM 和会话默认参数；API LLM Worker 按请求向私有 Console 解析接口读取版本固定的配置，调用对应 Provider Adapter。
 
-一次性配置 Console 私有 .env.console（分别生成三个至少 32 字节的独立随机值）：
+一次性配置 Console 的 `.env.console`。签名密钥和三个 Worker 的解析令牌分别生成独立随机值。配置托管级联 Head 后，Console 会提供 API ASR、LLM 和 TTS 模型绑定。
 
 ```dotenv
 OD_SHARED_CASCADE=true
@@ -71,8 +74,8 @@ OD_CASCADE_UPSTREAM=ws://api-head.internal:8090/v1/realtime
 OD_CASCADE_MANAGED_UPSTREAM=ws://api-head.internal:8090/v1/realtime
 OD_CASCADE_ROUTE_SECRET=<route-signing-secret>
 OD_API_LLM_RESOLVE_TOKEN=<separate-resolver-token>
-OD_API_ASR_ENABLED=true
 OD_API_ASR_RESOLVE_TOKEN=<asr-resolver-token>
+OD_API_TTS_RESOLVE_TOKEN=<tts-resolver-token>
 ```
 
 Native 私有 .env.pipeline：
@@ -83,13 +86,15 @@ OMNI_LLM_API_RESOLVE_URL=http://127.0.0.1:18145/internal/omniduplex/api-llm/reso
 OMNI_LLM_API_RESOLVE_TOKEN=<separate-resolver-token>
 OMNI_ASR_API_RESOLVE_URL=http://127.0.0.1:18145/internal/omniduplex/api-asr/resolve
 OMNI_ASR_API_RESOLVE_TOKEN=<asr-resolver-token>
+OMNI_TTS_API_RESOLVE_URL=http://127.0.0.1:18145/internal/omniduplex/api-tts/resolve
+OMNI_TTS_API_RESOLVE_TOKEN=<tts-resolver-token>
 ```
 
 同宿主机在 .env.console 设置 CONSOLE_PROVIDER_RESOLVER_HOST=true，再运行 `sh scripts/console.sh start`，API 端口仅绑定 127.0.0.1:18145（可用 CONSOLE_PROVIDER_RESOLVER_PORT 修改）。Head 地址须替换为实际受控私网入口。跨主机仅通过受信任的私有 HTTPS 反代暴露精确 POST 解析路径，限制来源为授权 Worker。默认公开 Console Nginx 拒绝 /internal/。Worker 拒绝非 loopback HTTP、重定向和环境代理；resolver token 与 route signing secret 分开，只交给 API Worker。
 
-初次启用需要协调升级 Console API/UI、Native Head 和 llm-api 镜像。此后管理员在预置供应商的连接配置中填写地址和 API Key、添加/导入并启用 LLM，应用模型下拉即可选择；增改模型及应用参数无须逐模型修改 OD_CASCADE_HOSTED_ROUTES 或 OMNI_LLM_API_ROUTES，也无须重启 GPU stages 或 Worker。已有静态模型路由优先，不会自动迁移。默认仍禁止托管与固定模式共用端点。仅 [共享全级联部署](DEPLOYMENT.md#cascade_shared) 允许本地与托管模型绑定共用一个 Head 地址，静态 API 路由不可混用。
+初次启用需要协调升级 Console 和 Native 服务。管理员在预置供应商的连接配置中填写地址和 API Key，添加或导入并启用 LLM，随后在应用设置选择模型。模型和应用参数的变更由 Worker 在后续请求中解析。启用共享全级联时，本地与托管级联使用同一个 Head 地址。[共享全级联部署](DEPLOYMENT.md#cascade_shared)
 
-托管供应商固定为 siliconflow/deepseek/xinference/vllm/qwen/minimax，按稳定预置身份选择适配器。云服务只接受官方 HTTPS API 根和非空密钥；自托管地址由管理员配置。API Key 使用 RSA-OAEP + AES-GCM 加密存入 PostgreSQL，私钥存于独立 providerkeys Volume（/srv/console/keys），必须与数据库分别安全备份并配套恢复，勿执行删除该 Volume 的 down -v。密钥轮换不需要重启 Worker；留空保留原密钥，显式清除会使云供应商不可绑定。旧 OD_PROVIDER_CONNECTIONS 仅用于已部署静态路由；已有预置记录重新保存后切换为托管配置，须先配置托管 Head。ASR 模型不参与 LLM 路由。
+托管供应商固定为 siliconflow/deepseek/xinference/vllm/qwen/minimax，按稳定预置身份选择适配器。云服务只接受官方 HTTPS API 根和非空密钥；自托管地址由管理员配置。API Key 使用 RSA-OAEP + AES-GCM 加密存入 PostgreSQL，私钥存于独立 providerkeys Volume（/srv/console/keys），必须与数据库分别安全备份并配套恢复，勿执行删除该 Volume 的 down -v。密钥轮换不需要重启 Worker；留空保留原密钥，显式清除会使云供应商不可绑定。
 
 版本身份使用服务端 HMAC 绑定身份域、供应商/模型版本及实际配置。签名描述不含供应商密钥。Worker 每次重新解析，不缓存凭据；停用、删除、变更或解析失败时拒绝，不回退到其他模型。已发生的上游副作用无法撤销；Gateway 原有持续鉴权会关闭失效会话。解析增加一次私网 HTTP 往返（3 秒上限），真实云 API / GPU 联调、连接池及延迟优化待验证。数据库迁移 0030 保留已有主键并增加固定预置身份和密文字段，公开管理接口仅返回 has_api_key 而非凭据。
 

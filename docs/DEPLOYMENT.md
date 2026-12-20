@@ -374,18 +374,20 @@ OD_SHARED_CASCADE=true
 OD_SHARED_CASCADE_MAX_SESSIONS=4
 OD_CASCADE_UPSTREAM=ws://inference.internal:18081/v1/realtime
 OD_CASCADE_MANAGED_UPSTREAM=ws://inference.internal:18081/v1/realtime
-OD_API_ASR_ENABLED=true
 OD_API_ASR_RESOLVE_TOKEN=<independent-asr-token>
+OD_API_TTS_RESOLVE_TOKEN=<independent-tts-token>
 
 # .env.pipeline
 OMNI_ASR_API_RESOLVE_URL=http://127.0.0.1:18145/internal/omniduplex/api-asr/resolve
 OMNI_ASR_API_RESOLVE_TOKEN=<independent-asr-token>
+OMNI_TTS_API_RESOLVE_URL=http://127.0.0.1:18145/internal/omniduplex/api-tts/resolve
+OMNI_TTS_API_RESOLVE_TOKEN=<independent-tts-token>
 NODE_AGENT_CONFIG=./deploy/native/node-agent.shared.yaml
 ```
 
 共享模式下，所有 Gateway 副本须使用同一个 PostgreSQL、身份域、完全一致的 Head 地址和相同的 OD_SHARED_CASCADE_MAX_SESSIONS。默认 4，按 Head 的实际会话上限和实测可承载并发取较小值。只验证单路时设为 1。网关在鉴权事务内统计该地址的有效会话租约，本地与 API 合计计数，文本会话也预留名额。平台总上限仍独立生效。满额返回 capacity_exhausted 和 WebSocket 1013。变更只影响新连接。按地址预留覆盖该 Head 的整套共享 Stage，不能跨别名、跨独立数据库或约束绕过网关直连的流量。更新前排空并统一重建 Console API，避免混用新旧准入逻辑。仅更新此网关逻辑无需重新加载推理模型。
 
-两端设置相同的签名密钥 OD_CASCADE_ROUTE_SECRET 和 OMNI_LLM_API_ROUTE_SECRET。另生成独立随机令牌用作 OD_API_LLM_RESOLVE_TOKEN 和 OMNI_LLM_API_RESOLVE_TOKEN。分别使用至少 32 字节随机值的十六进制编码。Worker 在 .env.pipeline 中用 OMNI_LLM_API_RESOLVE_URL 指向解析接口。为 ASR 单独生成第三个令牌，在两端填写相同值。清除静态 API 路由和本地路由池。升级旧共享部署需补齐 ASR 配置并停止旧实例后再启动，两个 API Worker 均为必需服务。保留原本地模型的显存预算。
+按 [托管级联配置](API_LLM.md#console-托管-api-llm-模型待验证)填写共享签名密钥和三个独立的解析令牌。启用共享级联前移除原本地级联路由池。升级旧共享部署需补齐 Worker 解析配置并停止旧实例后再启动。`cascade` 会启动三个 API Worker，保留原本地模型的显存预算。
 
 ```sh
 sh scripts/pipeline.sh cascade pull
@@ -396,6 +398,8 @@ sh scripts/pipeline.sh cascade api-status
 ```
 
 重建 Console 容器使变量生效。共享 Stage 维护前暂停全级联接入并等待所有共享会话排空。使用实例映射时在 node-agent.yaml 配置 `profile: cascade_shared`，重建 Agent。监控按 cascade / cascade_judge_9b 上报原生五个 Stage。API Worker 单独查看 api-status，禁用整实例滚动发布。
+
+同一个 Head 可并行提供本地和 API TTS，应用在模型配置中选择合成模型。 [API TTS 配置](API_TTS.md)
 
 ### 验收与回退
 
@@ -428,6 +432,6 @@ PASS 要求每轮有完成的音频回复和五个 Stage 的执行指标，API �
 
 1. 备份数据库、现行部署配置及旧镜像清单；停止接入并排空全级联，确认滚动任务和 Stage 运维无未解决操作，停止旧 Console 副本。不要混用新旧 Console API / Web。
 2. 迁移配置。把 `OD_SESSION_DEFAULTS` 中原本地级联的键收敛为 `cascade`，原托管级联默认值单独放到 `OD_CASCADE_HOSTED_SESSION_DEFAULTS`（未设置保持原透传）。`OD_GATEWAY_ROUTE_POOLS`、`OD_ROLLING_RELEASES` 的全级联键及 `OD_INFERENCE_MONITORS` 的 service、Webhook 的 services 改为 `cascade`。实例 ID、端点、Token 与物理 profile 不变；同一物理端点只保留一个 Monitor。
-3. 如使用托管路由，三个 Console 环境项换名为 `OD_CASCADE_HOSTED_ROUTES`、`OD_CASCADE_ROUTE_SECRET`、`OD_CASCADE_MANAGED_UPSTREAM`，原地址、绑定目标和密钥值保持不变。不改 Native 的 Worker 签名密钥值；仍保留本地 `OD_CASCADE_UPSTREAM`。没有托管路由则不需新增这些值。
+3. 使用 API 模型时，按[托管级联配置](API_LLM.md#console-托管-api-llm-模型待验证)设置 Head、签名密钥及解析令牌。旧静态部署按[迁移步骤](API_LLM.md#旧静态路由迁移)将模型接入 Console。
 4. 升级迁移 `0040` 后启动新 Console API 与 Web，复核已有应用的 ID、API Key、模型和 ASR 绑定，以及两种来源的真实调用。原托管模式完全没绑 LLM 的旧应用保持不可接入（迁移时停用），不会自动开始本地推理。原两种模式的服务级暂停按保守规则合并：任一路原先暂停则统一服务仍暂停；管理员核验后再恢复。
 5. 回滚应恢复升级前数据库备份与两端配置和镜像；不尝试用一个合并后的状态猜恢复旧独立策略。原来以模式命名的监控指纹可能重建，既有历史不会被自动挂到未确认的新实例。验证维护及监控后再放量。

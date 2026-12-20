@@ -95,7 +95,7 @@ def choice(db, m, p):
 
 
 def available_tts(db, cfg, model_id=None):
-    if not cfg.api_tts_enabled:
+    if not cfg.cascade_managed_upstream:
         return
     query = (select(ProviderModel, ModelProvider).join(ModelProvider, ModelProvider.id == ProviderModel.provider_id)
              .where(ModelProvider.issuer == cfg.oidc_issuer, ModelProvider.enabled,
