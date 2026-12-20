@@ -1,6 +1,6 @@
 # 原生 API TTS Stage
 
-`cascade_judge_9b` 和 `cascade_shared` 可选用独立 CPU 容器 `tts-api`。启用后采用 ASR → Response Judge → LLM → API TTS 四个原生 Stage。Head 按响应 ID 把 LLM 的可朗读文本增量经私有 Unix Socket 送给 Worker，同时收取 24 kHz 单声道 PCM16。纯文本响应、Judge 拒绝和只有工具调用的响应跳过合成。工具续推产生新的合成请求。Realtime 事件、Smart Turn、重叠策略和播放取消沿用原生会话。
+`cascade_judge_9b` 和 `cascade` 可选用独立 CPU 容器 `tts-api`。启用后采用 ASR → Response Judge → LLM → API TTS 四个原生 Stage。Head 按响应 ID 把 LLM 的可朗读文本增量经私有 Unix Socket 送给 Worker，同时收取 24 kHz 单声道 PCM16。纯文本响应、Judge 拒绝和只有工具调用的响应跳过合成。工具续推产生新的合成请求。Realtime 事件、Smart Turn、重叠策略和播放取消沿用原生会话。
 
 ## 配置与运行
 
@@ -19,10 +19,10 @@ OMNI_TTS_API_ENDPOINT=wss://<WorkspaceId>.cn-beijing.maas.aliyuncs.com/api-ws/v1
 构建包含新 Stage 的 Native 镜像，并设置部署使用的 `OMNI_IMAGE`。切换拓扑前先排空并用原配置停止当前部署，再启用 API TTS 启动。Provider 或音色变更可以单独重建 Worker。
 
 ```sh
-sh scripts/pipeline.sh cascade_shared start
-sh scripts/pipeline.sh cascade_shared verify
-sh scripts/pipeline.sh cascade_shared api-status tts-api
-sh scripts/pipeline.sh cascade_shared restart tts-api
+sh scripts/pipeline.sh cascade start
+sh scripts/pipeline.sh cascade verify
+sh scripts/pipeline.sh cascade api-status tts-api
+sh scripts/pipeline.sh cascade restart tts-api
 ```
 
 若使用本地 LLM 部署，同样可用 `cascade_judge_9b`。`api-status` 显示 Worker 的并发容量、在途量和接收/拒绝/释放计数。`OMNI_TTS_API_MAX_CONCURRENT` 默认为 4。

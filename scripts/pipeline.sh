@@ -3,10 +3,10 @@
 set -eu
 cd "$(dirname "$0")/.."
 usage() {
-  echo 'Usage: sh scripts/pipeline.sh cascade_shared smoke [--isolation|--p3|--single-slot] [question.wav] | init | build | instance PROJECT ACTION | agent {start|stop|ps|logs|pull|token PROJECT monitor|control} | {cascade_judge_9b|cascade_shared|e2e|aura} {config|start|stop|ps|logs [service]|pull [service]|verify|restart service}' >&2
+  echo 'Usage: sh scripts/pipeline.sh cascade smoke [--isolation|--p3|--single-slot] [question.wav] | init | build | instance PROJECT ACTION | agent {start|stop|ps|logs|pull|token PROJECT monitor|control} | {cascade|cascade_judge_9b|e2e|aura} {config|start|stop|ps|logs [service]|pull [service]|verify|restart service}' >&2
   exit 2
 }
-if [ "${1:-}" = cascade_shared ] && [ "${2:-}" = smoke ]; then
+if [ "${1:-}" = cascade ] && [ "${2:-}" = smoke ]; then
   shift 2
   exec python3 scripts/shared_smoke.py "$@"
 fi
@@ -31,11 +31,8 @@ fi
 profile=$1
 shift
 case "$profile" in
-  cascade_judge_9b|cascade_shared)
+  cascade|cascade_judge_9b|aura)
     exec sh scripts/_stages.sh "$profile" "$@"
-    ;;
-  aura)
-    exec sh scripts/_stages.sh aura "$@"
     ;;
   e2e)
     export OMNI_PROFILE=minicpmo OMNI_MODEL=openbmb/MiniCPM-o-4_5

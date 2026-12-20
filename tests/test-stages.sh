@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 mkdir -p "$tmp/scripts" "$tmp/bin"
-cp scripts/_stages.sh "$tmp/scripts/"
+cp scripts/pipeline.sh scripts/_stages.sh "$tmp/scripts/"
 touch "$tmp/.env.pipeline"
 cat > "$tmp/bin/docker" <<'MOCK'
 #!/bin/sh
@@ -55,7 +55,7 @@ esac
 MOCK
 chmod +x "$tmp/bin/docker"
 export PATH="$tmp/bin:$PATH" DOCKER_LOG="$tmp/log"
-run() { sh "$tmp/scripts/_stages.sh" "$@"; }
+run() { sh "$tmp/scripts/pipeline.sh" "$@"; }
 run cascade_judge_9b start
 # Non-root host deployers and the capability-dropped Agent share this inode.
 test "$(stat -c %a "$tmp/.omniduplex-stage.lock")" = 644
@@ -83,7 +83,7 @@ if run cascade_judge_9b restart head; then exit 1; fi
 : > "$DOCKER_LOG"
 if run cascade_judge_9b restart asr; then exit 1; fi
 : > "$DOCKER_LOG"
-if run cascade start; then exit 1; fi
+if run cascade_shared start; then exit 1; fi
 if run cascade_judge start; then exit 1; fi
 test ! -s "$DOCKER_LOG"
 if OMNI_PARALLEL_STAGE_INIT=0 MOCK_HEAD=1 MOCK_FAIL=1 OMNI_STAGE_WAIT_SECONDS=0 run cascade_judge_9b start; then exit 1; fi
@@ -108,16 +108,22 @@ if grep -F ' down' "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
 if MOCK_HEAD=1 MOCK_IMAGE_MISMATCH=1 OMNI_CONFIRM_DRAINED=1 run cascade_judge_9b upgrade; then exit 1; fi
 grep -F 'up -d --no-build --pull never --force-recreate' "$DOCKER_LOG"
+# The public cascade command pulls the shared deployment and accepts a service name.
+: > "$DOCKER_LOG"
+run cascade pull
+run cascade pull llm-api
+grep -F -- '--profile local-tts --profile api-asr --profile judged --profile local-llm --profile api-llm pull --ignore-buildable' "$DOCKER_LOG"
+grep -F -- '--profile api-llm pull llm-api' "$DOCKER_LOG"
 # API cascade keeps all four routes available without replacing Head.
 : > "$DOCKER_LOG"
-run cascade_shared start
+run cascade start
 grep -F 'up -d --no-build --no-recreate head asr judge llm llm-api talker code2wav asr-api' "$DOCKER_LOG"
 : > "$DOCKER_LOG"
-MOCK_HEAD=1 run cascade_shared restart asr-api
+MOCK_HEAD=1 run cascade restart asr-api
 grep -F 'up -d --no-build --no-deps --force-recreate asr-api' "$DOCKER_LOG"
 test "$(grep -c 'up -d' "$DOCKER_LOG")" -eq 1
 : > "$DOCKER_LOG"
-if MOCK_HEAD=1 MOCK_HEAD_ASR=0 run cascade_shared restart asr-api; then exit 1; fi
+if MOCK_HEAD=1 MOCK_HEAD_ASR=0 run cascade restart asr-api; then exit 1; fi
 if grep -F 'up -d' "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
 OMNI_ASR_API_ENABLED=1 run cascade_judge_9b start
@@ -130,7 +136,7 @@ run cascade_judge_9b start
 grep -F 'up -d --no-build --no-recreate head asr judge llm tts-api' "$DOCKER_LOG"
 if grep -E 'up .* (talker|code2wav)' "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
-OMNI_TTS_API_ENABLED=1 run cascade_shared start
+OMNI_TTS_API_ENABLED=1 run cascade start
 grep -F 'up -d --no-build --no-recreate head asr judge llm llm-api tts-api asr-api' "$DOCKER_LOG"
 MOCK_HEAD=1 run cascade_judge_9b restart tts-api
 grep -F 'up -d --no-build --no-deps --force-recreate tts-api' "$DOCKER_LOG"
@@ -138,15 +144,15 @@ if MOCK_HEAD=1 MOCK_HEAD_TTS=0 run cascade_judge_9b start; then exit 1; fi
 sed -i '/^OMNI_TTS_API_ENABLED=/d' "$tmp/.env.pipeline"
 
 : > "$DOCKER_LOG"
-run cascade_shared start
+run cascade start
 grep -F 'up -d --no-build --no-recreate head asr judge llm llm-api talker code2wav' "$DOCKER_LOG"
 : > "$DOCKER_LOG"
-OMNI_PARALLEL_STAGE_INIT=0 run cascade_shared start
+OMNI_PARALLEL_STAGE_INIT=0 run cascade start
 for worker in llm llm-api asr-api; do
   grep -F "up -d --no-build --no-recreate --no-deps $worker" "$DOCKER_LOG"
-  MOCK_HEAD=1 run cascade_shared restart "$worker"
+  MOCK_HEAD=1 run cascade restart "$worker"
   grep -E "force-recreate $worker$" "$DOCKER_LOG"
 done
 : > "$DOCKER_LOG"
-if MOCK_HEAD=1 MOCK_CHANGED=1 run cascade_shared restart llm; then exit 1; fi
-if MOCK_HEAD=1 MOCK_UNROUTABLE=1 OMNI_STAGE_WAIT_SECONDS=1 run cascade_shared restart llm; then exit 1; fi
+if MOCK_HEAD=1 MOCK_CHANGED=1 run cascade restart llm; then exit 1; fi
+if MOCK_HEAD=1 MOCK_UNROUTABLE=1 OMNI_STAGE_WAIT_SECONDS=1 run cascade restart llm; then exit 1; fi

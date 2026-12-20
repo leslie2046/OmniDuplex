@@ -51,7 +51,9 @@ def main():
     if instance is None:
         raise SystemExit("Unknown instance")
     env = {**os.environ, **instance["environment"], "OMNI_PROJECT": project}
-    os.execvpe("sh", ["sh", "scripts/pipeline.sh", instance["profile"], *sys.argv[2:]], env)
+    profile = instance["profile"]
+    command = "cascade" if profile == "cascade_shared" else profile
+    os.execvpe("sh", ["sh", "scripts/pipeline.sh", command, *sys.argv[2:]], env)
 
 
 if __name__ == "__main__":

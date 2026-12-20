@@ -9,7 +9,7 @@
 先停止同一 GPU 上正在运行的流水线（按实际 profile 选择 stop）：
 
 ```sh
-sh scripts/pipeline.sh cascade_shared stop
+sh scripts/pipeline.sh cascade stop
 # 或 / or: sh scripts/pipeline.sh cascade_judge_9b stop
 # 或 / or: sh scripts/pipeline.sh aura stop
 

@@ -4,12 +4,12 @@ set -eu
 cd "${OMNI_STAGE_DEPLOY_DIR:-$(dirname "$0")/..}"
 [ -f .env.pipeline ] || { echo 'cp .env.pipeline.example .env.pipeline first' >&2; exit 2; }
 usage() {
-  echo 'Usage: sh scripts/_stages.sh {cascade_judge_9b|cascade_shared|aura} {config|start|stop|ps|logs [service]|pull [service]|restart service|upgrade|verify|api-status [llm-api|asr-api|tts-api]}' >&2
+  echo 'Usage: sh scripts/pipeline.sh {cascade|cascade_judge_9b|aura} {config|start|stop|ps|logs [service]|pull [service]|restart service|upgrade|verify|api-status [llm-api|asr-api|tts-api]}' >&2
   exit 2
 }
 OMNI_STAGE_PROFILE=${1:-}
 case "$OMNI_STAGE_PROFILE" in
-  cascade_judge_9b|cascade_shared|aura) ;;
+  cascade|cascade_judge_9b|aura) ;;
   *) usage ;;
 esac
 OMNI_LLM_STAGE_ID=2
@@ -25,7 +25,7 @@ if [ "$OMNI_STAGE_PROFILE" = aura ]; then
 fi
 OMNIDUPLEX_SHARED_LLM=0
 OMNI_ASR_API_ENABLED=0
-if [ "$OMNI_STAGE_PROFILE" = cascade_shared ]; then
+if [ "$OMNI_STAGE_PROFILE" = cascade ]; then
   # Both APP types share the same native YAML, GPU inventory and labels.
   OMNI_STAGE_PROFILE=cascade_judge_9b
   OMNIDUPLEX_SHARED_LLM=1
@@ -66,8 +66,8 @@ validate_service() {
     talker|code2wav) [ "$OMNI_TTS_API_ENABLED" = 0 ] || { echo 'API TTS replaces the local TTS stages.' >&2; exit 2; } ;;
     tts-api) [ "$OMNI_TTS_API_ENABLED" = 1 ] || { echo 'Set OMNI_TTS_API_ENABLED=1 to use the tts-api worker.' >&2; exit 2; } ;;
     judge) [ "$OMNI_STAGE_PROFILE" != aura ] || { echo "AURA has no separate Judge stage." >&2; exit 2; } ;;
-    llm-api) [ "$API_LLM" = 1 ] || { echo 'The llm-api worker requires cascade_shared.' >&2; exit 2; } ;;
-    asr-api) [ "$API_LLM" = 1 ] && [ "$OMNI_ASR_API_ENABLED" = 1 ] || { echo 'The asr-api worker requires cascade_shared.' >&2; exit 2; } ;;
+    llm-api) [ "$API_LLM" = 1 ] || { echo 'The llm-api worker requires the cascade command.' >&2; exit 2; } ;;
+    asr-api) [ "$API_LLM" = 1 ] && [ "$OMNI_ASR_API_ENABLED" = 1 ] || { echo 'The asr-api worker requires the cascade command.' >&2; exit 2; } ;;
     *) usage ;;
   esac
 }

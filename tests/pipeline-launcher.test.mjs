@@ -10,10 +10,13 @@ test("four native profiles dispatch to the existing shared-image lifecycle",()=>
   mkdirSync(join(root,"scripts"));
   copyFileSync(new URL("../scripts/pipeline.sh",import.meta.url),join(root,"scripts/pipeline.sh"));
   copyFileSync(new URL("../scripts/build_env.py",import.meta.url),join(root,"scripts/build_env.py"));
+  copyFileSync(new URL("../scripts/pipeline_config.py",import.meta.url),join(root,"scripts/pipeline_config.py"));
+  copyFileSync(new URL("../scripts/shared_smoke.py",import.meta.url),join(root,"scripts/shared_smoke.py"));
+  writeFileSync(join(root,"instances.yaml"),'{"shared-example":"cascade_shared"}\n');
   for(const name of ["_unified","_stages"]){
    writeFileSync(join(root,"scripts",name+".sh"),'printf "%s|%s|%s|%s\\n" "$0" "$*" "${OMNI_PROFILE:-}" "${OMNI_MODEL:-}"\n');
   }
-  const run=(...args)=>spawnSync("sh",["scripts/pipeline.sh",...args],{cwd:root,encoding:"utf8",env:{PATH:process.env.PATH}});
+  const run=(...args)=>spawnSync("sh",["scripts/pipeline.sh",...args],{cwd:root,encoding:"utf8",env:{PATH:process.env.PATH,NODE_AGENT_CONFIG:"instances.yaml"}});
   for(const profile of ["e2e"]){
    const start=run(profile,"start");
    assert.equal(start.status,0);
@@ -28,9 +31,17 @@ test("four native profiles dispatch to the existing shared-image lifecycle",()=>
     assert.equal(out.stdout.trim(),"scripts/_stages.sh|aura "+args.join(" ")+"||");
    }
   }
-  for(const profile of ["cascade_judge_9b","cascade_shared"]){
+  for(const profile of ["cascade_judge_9b","cascade"]){
    assert.equal(run(profile,"start").stdout.trim(),"scripts/_stages.sh|"+profile+" start||");
   }
+  assert.equal(run("instance","shared-example","pull").stdout.trim(),"scripts/_stages.sh|cascade pull||");
+  const smoke=run("cascade","smoke","--help");
+  assert.equal(smoke.status,0,smoke.stderr);
+  assert.match(smoke.stdout,/--single-slot/);
+  const oldCommand=run("cascade_shared","pull");
+  assert.equal(oldCommand.status,2);
+  assert.match(oldCommand.stderr,/pipeline\.sh cascade smoke/);
+  assert.doesNotMatch(oldCommand.stderr,/cascade_shared/);
   assert.equal(run("build").stdout.trim(),"scripts/_unified.sh|build||");
   assert.notEqual(run("cascade_judge_api","start").status,0);
   assert.notEqual(run("unknown","start").status,0);
@@ -50,10 +61,10 @@ test("native stage profiles select the correct model, stage IDs and Compose prof
   for(const [profile,model,ids,profiles] of [
     ["aura","aurateam/AURA_2","1|2|3","--profile local-llm"],
     ["cascade_judge_9b","Qwen/Qwen3-ASR-1.7B","2|3|4","--profile judged --profile local-llm"],
-    ["cascade_shared","Qwen/Qwen3-ASR-1.7B","2|3|4","--profile api-asr --profile judged --profile local-llm --profile api-llm"]]){
+    ["cascade","Qwen/Qwen3-ASR-1.7B","2|3|4","--profile api-asr --profile judged --profile local-llm --profile api-llm"]]){
     const out=run(profile,"config");
     assert.equal(out.status,0,out.stderr);
-    assert.equal(out.stdout.trim(),(profile==="cascade_shared"?"cascade_judge_9b":profile)+"|"+model+"|"+ids+"|compose --env-file .env.pipeline -p omniduplex-stages -f docker-compose.stages.yml "+profiles+" config");
+    assert.equal(out.stdout.trim(),(profile==="cascade"?"cascade_judge_9b":profile)+"|"+model+"|"+ids+"|compose --env-file .env.pipeline -p omniduplex-stages -f docker-compose.stages.yml --profile local-tts "+profiles+" config");
   }
  }finally{rmSync(root,{recursive:true,force:true});}
 });

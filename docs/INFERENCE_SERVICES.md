@@ -4,11 +4,11 @@
 
 | 服务 | 对外 model | 目标部署 | 原生上游 model |
 | --- | --- | --- | --- |
-| 全级联 | `cascade` | `cascade_judge_9b` 或 `cascade_shared` | `Qwen/Qwen3-ASR-1.7B` |
+| 全级联 | `cascade` | `cascade_judge_9b` 或 `cascade` | `Qwen/Qwen3-ASR-1.7B` |
 | 端到端 | `minicpm-o` | MiniCPM-o 4.5 | `openbmb/MiniCPM-o-4_5` |
 | AURA 2 | `aura` | `aura` 独立 Stage | `aurateam/AURA_2` |
 
-全级联是唯一的公开级联模式。纯本地部署用 `cascade_judge_9b`，支持本地/托管来源的共享部署用 `cascade_shared`；两套部署共用 `cascade` 服务标识，Native Stage 监控 profile 仍为 `cascade_judge_9b`。应用独立选择本地或 API ASR 及本地或 API LLM，实际选择受部署能力约束。Provider 绑定只约束可用模型与授权范围，调度时还需匹配实例能力。
+全级联是唯一的公开级联模式。纯本地部署使用 `cascade_judge_9b` 命令，支持本地和托管来源的共享部署使用 `cascade` 命令。两套部署共用 `cascade` 服务标识，Native Stage 监控 profile 仍为 `cascade_judge_9b`。应用独立选择本地或 API ASR 及本地或 API LLM，实际选择受部署能力约束。Provider 绑定只约束可用模型与授权范围，调度时还需匹配实例能力。
 
 ## 对外协议
 

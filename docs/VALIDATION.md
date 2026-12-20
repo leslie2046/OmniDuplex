@@ -58,7 +58,7 @@ python3 scripts/native-smoke.py --wav sample-16k.wav --require-streaming-asr
 在独占测试环境中确认 Gateway、Head 和共享 Stage 都允许至少两路会话，先跑通串行 smoke。下面的命令不会修改容量，可能产生两次托管 API 调用费用。可在末尾追加 16 kHz 单声道 PCM16 WAV，建议用能引出较长回答的问题。
 
 ```sh
-sh scripts/pipeline.sh cascade_shared smoke --isolation
+sh scripts/pipeline.sh cascade smoke --isolation
 ```
 
 按提示输入本地和 API 应用 Key。两路连接就绪后发送相同语音，第一组在本地首包后取消本地，第二组交换取消方。每组要求取消方返回已取消的 response.done，对端在取消发出前已请求生成，之后仍收到音频并正常完成。脚本同时检查完整响应的 Stage 指标、API Worker 接收增量为 1、容器及 GPU PID 稳定。第一组失败即停止。若对端过早结束，报告标为 CHECK，需检查时间线，不能据此认定发生了误取消。
@@ -73,8 +73,8 @@ sh scripts/pipeline.sh cascade_shared smoke --isolation
 
 | 条件 | 命令 | 预期 |
 | --- | --- | --- |
-| 共享上限为 1，平台总上限不限或大于 1 | `sh scripts/pipeline.sh cascade_shared smoke --single-slot` | 本地和 API 轮流保持连接，对端收到 capacity_exhausted 和 1013。首个连接关闭后对端能占用名额。无需 WAV，不发起生成。 |
-| 平台和共享上限均允许至少两路 | `sh scripts/pipeline.sh cascade_shared smoke --p3` | 纯文本双路工具续推通过，再执行两组双向语音取消。正常完成预计四次 API 生成，可能计费。可追加 WAV。 |
+| 共享上限为 1，平台总上限不限或大于 1 | `sh scripts/pipeline.sh cascade smoke --single-slot` | 本地和 API 轮流保持连接，对端收到 capacity_exhausted 和 1013。首个连接关闭后对端能占用名额。无需 WAV，不发起生成。 |
+| 平台和共享上限均允许至少两路 | `sh scripts/pipeline.sh cascade smoke --p3` | 纯文本双路工具续推通过，再执行两组双向语音取消。正常完成预计四次 API 生成，可能计费。可追加 WAV。 |
 
 使用两套只供测试的应用，允许客户端工具、文本输出及音色参数，关闭与探针无关的 MCP。两路均完成 isolation_probe 调用后，脚本分别提供随机校验码。续轮必须只返回本会话的值，两轮都须有对应 LLM 路由证据。模型未按要求调用或复述也会失败，需查看报告区分原因。语音使用 Vivian、Ryan 和不同指令，交换 listen_only 与 barge_in_on_speech 设置，在终态后继续监听 500 ms。网关对取消、已结束或已替换的响应过滤流式输出，按连接维护工具归属。每连接最多记录 4096 个响应 ID 和 4096 个调用 ID，跨轮复用这些 ID 会拒绝处理。
 
