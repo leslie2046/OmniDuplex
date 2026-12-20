@@ -53,6 +53,7 @@ services:
       io.omniduplex.api-worker: "${OMNI_SPLIT_API_WORKER:-0}"
       io.omniduplex.api-asr: "${OMNI_ASR_API_ENABLED:-0}"
       io.omniduplex.api-tts: "${OMNI_TTS_API_ENABLED:-0}"
+      io.omniduplex.api-tts-topology: shared
     volumes:
       - ${HF_CACHE:-./cache/huggingface}:/root/.cache/huggingface
       - vllm-cache:/root/.cache/vllm

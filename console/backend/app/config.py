@@ -266,9 +266,9 @@ class Settings(BaseSettings):
             raise ValueError("ASR resolver token requires OD_API_ASR_ENABLED")
         tts_token = self.api_tts_resolve_token.get_secret_value()
         if self.api_tts_enabled:
-            if (not self.cascade_managed_upstream or self.shared_cascade or tts_token in (token, key, asr_token)
+            if (not self.cascade_managed_upstream or tts_token in (token, key, asr_token)
                     or not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", tts_token)):
-                raise ValueError("Managed API TTS requires a dedicated dynamic API Head and TTS resolver token")
+                raise ValueError("Managed API TTS requires a managed Cascade Head and a separate TTS resolver token")
         elif tts_token:
             raise ValueError("TTS resolver token requires OD_API_TTS_ENABLED")
         selectors = set()

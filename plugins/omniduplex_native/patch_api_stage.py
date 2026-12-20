@@ -116,6 +116,73 @@ def patch():
 
     def attach_load_balancer"""),
     ])
+    patch_tts_routing()
+
+
+def patch_tts_routing():
+    edit("vllm_omni.engine.duplex.session.manager", [
+        ("""        context = DuplexStageRequestContext(
+            request_id=request_id,
+            session_id=session.session_id,
+            fence=effective_fence,
+            stage_id=stage_id,
+            final_stage_id=self.stage_port.stage_count - 1 if final_stage_id is None else final_stage_id,
+""", """        if final_stage_id is None:
+            from omniduplex_native.api_tts_profile import final_stage
+            final_stage_id = final_stage(session.runtime_config, self.stage_port.stage_count)
+        context = DuplexStageRequestContext(
+            request_id=request_id,
+            session_id=session.session_id,
+            fence=effective_fence,
+            stage_id=stage_id,
+            final_stage_id=final_stage_id,
+"""),
+    ])
+    edit("vllm_omni.engine.orchestrator", [
+        ("""            and (not self.async_chunk or not self._stage_receives_async_chunks(stage_id + 1))
+""", """            and (not self.async_chunk or not self._stage_receives_async_chunks(self._next_stage_id(stage_id, req_state)))
+"""),
+        ("""    def _next_stage_already_submitted(self, stage_id: int, req_state: OrchestratorRequestState) -> bool:
+        return (stage_id + 1) in req_state.stage_submit_ts
+""", """    def _next_stage_id(self, stage_id: int, req_state: OrchestratorRequestState) -> int:
+        from omniduplex_native.api_tts_profile import next_stage
+        return next_stage(stage_id, req_state)
+
+    def _next_stage_already_submitted(self, stage_id: int, req_state: OrchestratorRequestState) -> bool:
+        return self._next_stage_id(stage_id, req_state) in req_state.stage_submit_ts
+"""),
+        ("""                stage_id=src_stage_id + 1,
+                operation="inter-stage forward",
+""", """                stage_id=self._next_stage_id(src_stage_id, req_state),
+                operation="inter-stage forward",
+"""),
+        ("""        next_logical = src_stage_id + 1
+        next_pool = self.stage_pools[next_logical]
+""", """        next_logical = self._next_stage_id(src_stage_id, req_state)
+        next_pool = self.stage_pools[next_logical]
+"""),
+    ])
+    edit("vllm_omni.entrypoints.omni_base", [
+        ("""        return get_final_stage_id_for_e2e(
+            output_modalities,
+            self.output_modalities,
+            self._stage_meta_list,
+        )
+""", """        from omniduplex_native.api_tts_profile import enabled as tts_stage_enabled
+        stages = self._stage_meta_list
+        if tts_stage_enabled(len(stages) - 1):
+            stages = stages[:-1]
+        return get_final_stage_id_for_e2e(output_modalities, self.output_modalities, stages)
+"""),
+        ("""        requested_modalities = output_modalities or self.output_modalities
+""", """        from omniduplex_native.api_tts_profile import enabled as tts_stage_enabled
+        requested_modalities = output_modalities or self.output_modalities
+"""),
+        ("""            if getattr(stage, "final_output", False) and stage.final_output_type in requested_modalities
+""", """            if (getattr(stage, "final_output", False) and stage.final_output_type in requested_modalities
+                and not tts_stage_enabled(sid))
+"""),
+    ])
 
 
 if __name__ == "__main__":

@@ -1,15 +1,17 @@
 # 原生 API TTS Stage
 
-`cascade_judge_9b` 和 `cascade` 可选用独立 CPU 容器 `tts-api`。启用后采用 ASR → Response Judge → LLM → API TTS 四个原生 Stage。Head 按响应 ID 把 LLM 的可朗读文本增量经私有 Unix Socket 送给 Worker，同时收取 24 kHz 单声道 PCM16。纯文本响应、Judge 拒绝和只有工具调用的响应跳过合成。工具续推产生新的合成请求。Realtime 事件、Smart Turn、重叠策略和播放取消沿用原生会话。
+`cascade_judge_9b` 和 `cascade` 可选用独立 CPU 容器 `tts-api`。Head 同时运行本地 Talker、Code2Wav 和 API TTS。绑定 API TTS 模型的应用走 API TTS，沿用服务默认模型的应用走本地 Talker 和 Code2Wav。两条链路复用同一套 ASR、Response Judge 和 LLM Stage。
+
+在 API 路径上，Head 按响应 ID 把 LLM 的可朗读文本增量经私有 Unix Socket 送给 Worker，同时收取 24 kHz 单声道 PCM16。纯文本响应、Judge 拒绝和只有工具调用的响应跳过合成。工具续推产生新的合成请求。Realtime 事件、Smart Turn、重叠策略和播放取消沿用原生会话。
 
 ## 配置与运行
 
-先按 [托管级联](API_LLM.md#console-托管-api-llm-模型待验证)配置动态 Head 和路由签名。API TTS 使用独立的动态 API Head，启用后该 Head 的 Talker 和 Code2Wav 由 `tts-api` 接管。纯本地 Head 继续使用原生合成。
+先按 [托管级联](API_LLM.md#console-托管-api-llm-模型待验证)配置动态 Head 和路由签名。单 Head 共享部署时，Console 的 `OD_CASCADE_UPSTREAM` 和 `OD_CASCADE_MANAGED_UPSTREAM` 指向同一个级联 Head 地址。
 
 在 `.env.console` 配置：
 
 ```dotenv
-OD_SHARED_CASCADE=false
+OD_SHARED_CASCADE=true
 OD_API_TTS_ENABLED=true
 OD_API_TTS_RESOLVE_TOKEN=<independent-tts-resolver-token>
 ```
@@ -25,7 +27,7 @@ OMNI_TTS_API_RESOLVE_TOKEN=<same-tts-resolver-token>
 
 解析路径固定为 `/internal/omniduplex/api-tts/resolve`。跨主机使用私有 HTTPS，同一宿主机可使用 Console 的 loopback resolver。供应商端点和 API Key 在 Console「模型供应商」配置，应用在「模型配置」选择 TTS 模型、音色和参数。此前写在 `.env.pipeline` 的静态供应商配置可移除。
 
-构建包含新 Stage 的 Native 镜像，并设置部署使用的 `OMNI_IMAGE`。切换拓扑前先排空并用原配置停止当前部署，再启用 API TTS 启动。供应商或音色变更在新会话使用更新后的绑定。
+构建包含新 Stage 的 Native 镜像，并设置部署使用的 `OMNI_IMAGE`。从 API-only TTS 或纯本地拓扑切换时，先排空并用原配置停止当前部署，再用新镜像和 Compose 配置启动。为本地 Talker 和 Code2Wav 预留原生级联的 GPU 容量。供应商或音色变更在新会话使用更新后的绑定。
 
 ```sh
 sh scripts/pipeline.sh cascade start
@@ -46,7 +48,7 @@ sh scripts/pipeline.sh cascade restart tts-api
 
 管理员在「模型供应商」登记 TTS 模型、配置连接、管理和试听音色。预置音色取自 YAML，管理员添加的音色用供应商提供的 ID。批量导入接受两列 CSV，分别是名称和 ID。模型默认音色及已被应用引用的音色有删除保护。讯飞的加密 API Key 输入框接收不带空格的 JSON，字段为 `app_id`、`key`、`secret`。
 
-使用 API TTS 的全级联应用须绑定已启用的 TTS 模型。只绑定 TTS 时，托管 Head 使用本地 LLM。Playground 继承应用设置，允许客户端覆盖时可在下一次调试连接前临时修改。每个响应由 Worker 重新解析已授权的模型版本及凭据，模型、目录或连接版本变化会让旧绑定失效。
+在应用「模型配置 → 语音合成」选择已启用的 API TTS 模型，或选择「沿用服务默认模型」使用本地 Qwen3-TTS。ASR、LLM 和 TTS 的模型选择独立应用。只绑定 API TTS 时，托管 Head 使用本地 LLM。Playground 继承应用设置，允许客户端覆盖时可在下一次调试连接前临时修改。每个 API TTS 响应由 Worker 重新解析已授权的模型版本及凭据，模型、目录或连接版本变化会让旧绑定失效。
 
 ## Provider
 

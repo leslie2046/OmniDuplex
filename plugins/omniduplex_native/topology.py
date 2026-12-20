@@ -5,7 +5,7 @@ from vllm_omni.config.stage_config import (
     StageExecutionType,
     StagePipelineConfig,
 )
-from omniduplex_native.api_tts_profile import enabled as api_tts_enabled
+from omniduplex_native.api_tts_profile import STAGE_ID as API_TTS_STAGE_ID, enabled as api_tts_enabled
 
 _BRIDGE = "omniduplex_native.bridge"
 _TTS = "vllm_omni.model_executor.stage_input_processors.qwen3_tts"
@@ -68,8 +68,8 @@ def build_pipeline(*, api_tts=None):
         ),
     )
     if api_tts:
-        stages = (*stages[:3], StagePipelineConfig(
-            stage_id=3, model_stage="api_tts",
+        stages = (*stages, StagePipelineConfig(
+            stage_id=API_TTS_STAGE_ID, model_stage="api_tts",
             execution_type=StageExecutionType.LLM_AR, input_sources=(2,),
             final_output=True, final_output_type="audio", engine_output_type="audio",
             model_arch="Qwen3ASRForConditionalGeneration",

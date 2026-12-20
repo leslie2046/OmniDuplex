@@ -452,18 +452,21 @@ class CatalogTest(unittest.TestCase):
                 if not profile.streaming_input:
                     self.assertEqual(mode, "complete")
 
-    def test_head_configuration_drops_only_native_tts_stages(self):
+    def test_head_configuration_adds_api_tts_and_preserves_native_tts(self):
         import yaml
         from omniduplex_native.api_profile import prepare_profile
 
         root = Path(__file__).resolve().parents[1]
         config = yaml.safe_load((root / "deploy/native/cascade_judge_9b.yaml").read_text())
+        native_stages = [dict(stage) for stage in config["stages"]]
         argv = ["serve", "--deploy-config", "original.yaml", "--stage-id", "none"]
         with patch.dict(os.environ, OMNI_TTS_API_ENABLED="1"):
             directory = prepare_profile(config, argv)
             with directory:
                 result = yaml.safe_load(Path(argv[2]).read_text())
-                self.assertEqual([stage["stage_id"] for stage in result["stages"]], [0, 1, 2, 3])
-                self.assertFalse(result["async_chunk"])
-                self.assertNotIn("connectors", result)
+                self.assertEqual([stage["stage_id"] for stage in result["stages"]], list(range(6)))
+                self.assertEqual(result["stages"][:5], native_stages)
+                self.assertFalse(result["stages"][5]["async_chunk"])
+                self.assertTrue(result["async_chunk"])
+                self.assertIn("connectors", result)
                 self.assertTrue(os.environ.get("OMNIDUPLEX_INTERNAL_TTS_STAGE"))

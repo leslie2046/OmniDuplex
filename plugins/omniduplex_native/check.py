@@ -17,8 +17,8 @@ def main():
     assert all("aura" not in str(s).lower() for s in stages)
     api_tts = build_pipeline(api_tts=True)
     assert not api_tts.get_validation_errors()
-    assert [s.model_stage for s in api_tts.stages] == ["asr", "response_judge", "llm", "api_tts"]
-    assert api_tts.stages[-1].final_output_type == "audio"
+    assert [s.model_stage for s in api_tts.stages] == [*(s.model_stage for s in stages), "api_tts"]
+    assert api_tts.stages[-1].final_output_type == "audio" and api_tts.stages[-1].input_sources == (2,)
     from omniduplex_native.api_tts_stage import TTSOutputProcessor
     from omniduplex_native.api_tts_transport import PCMOutput
     from omniduplex_native.api_stage_client import StageEvent

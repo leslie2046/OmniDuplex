@@ -397,6 +397,8 @@ sh scripts/pipeline.sh cascade api-status
 
 重建 Console 容器使变量生效。共享 Stage 维护前暂停全级联接入并等待所有共享会话排空。使用实例映射时在 node-agent.yaml 配置 `profile: cascade_shared`，重建 Agent。监控按 cascade / cascade_judge_9b 上报原生五个 Stage。API Worker 单独查看 api-status，禁用整实例滚动发布。
 
+同一个 Head 可并行提供本地和 API TTS，应用在模型配置中选择合成模型。 [API TTS 配置](API_TTS.md)
+
 ### 验收与回退
 
 1. 记录 Head 与各 Worker 的容器 ID、StartedAt 和 GPU 进程。确认每个共享 Stage 只有一个容器。verify 检查注册、预热和套接字，生成效果需用真实请求验证。
