@@ -13,7 +13,7 @@ from fastapi.responses import RedirectResponse, Response, JSONResponse
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import case, create_engine, delete, func, or_, select
+from sqlalchemy import case, create_engine, delete, event, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from .access import digest, identity, lock_access, now, record, revoke, snapshot
@@ -99,6 +99,14 @@ class Event(BaseModel):
 def create_app(settings: Settings | None = None, *, transport=None):
     cfg = settings or Settings()
     engine = create_engine(cfg.database_url.get_secret_value(), pool_pre_ping=True, hide_parameters=True)
+
+    @event.listens_for(engine, "connect")
+    def use_utc(connection, _):
+        # psycopg decodes timestamptz in the connection zone. Local datetime
+        # subtraction loses elapsed time when both endpoints share a DST fold.
+        with connection.transaction():
+            connection.execute("SET TIME ZONE 'UTC'")
+
     provider = IdentityProvider(cfg, transport)
     sid, flow = cfg.cookie("session"), cfg.cookie("flow")
     cookie_args = dict(secure=cfg.secure, httponly=True, samesite="lax", path="/")

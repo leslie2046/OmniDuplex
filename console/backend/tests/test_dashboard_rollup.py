@@ -204,3 +204,43 @@ def test_platform_rollup_and_read_only_trace_are_filterable_within_issuer(setup)
     assert first.get("/api/admin/audit-events").status_code == 403
     assert pending.get(endpoint).status_code == 403
     assert disabled.get(endpoint).status_code == stranger.get(endpoint).status_code == 401
+
+
+def test_console_days_and_elapsed_time_across_dst(setup, monkeypatch):
+    # Simulate a database session that would otherwise return local timestamps.
+    monkeypatch.setenv("PGTZ", "America/Los_Angeles")
+    admin = signin(setup, "owner")
+    settings = admin.get("/api/admin/settings").json()
+    edit = {key: settings[key] for key in ("version", "site_name", "auto_approve")}
+    assert admin.patch("/api/admin/settings", json={**edit, "time_zone": "America/Los_Angeles"}).is_success
+    app = admin.post("/api/me/apps", json={"name": "DST", "model": "cascade"}).json()
+    uid = profile(admin)["id"]
+    monkeypatch.setattr("app.dashboard.now", lambda: datetime(2026, 11, 3, tzinfo=timezone.utc))
+
+    # 01:30 occurs twice on November 1. The connection lasts one real hour.
+    first = datetime(2026, 11, 1, 8, 30, tzinfo=timezone.utc)
+    second = first + timedelta(hours=1)
+    engine = create_engine(setup.database_url.get_secret_value())
+    try:
+        with Session(engine) as db, db.begin():
+            for sid, start in (("first", first), ("second", second),
+                               ("next-day", datetime(2026, 11, 2, 8, tzinfo=timezone.utc))):
+                db.add(RealtimeSession(id=sid, user_id=uid, app_id=app["id"], app_version=1,
+                                       source="browser", started_at=start, ended_at=start + timedelta(hours=1),
+                                       end_reason="client_closed"))
+    finally:
+        engine.dispose()
+
+    def day(value):
+        return admin.get("/api/me/dashboard", params={"app_id": app["id"], "start": value, "end": value}).json()
+
+    assert len(day("2026-03-08")["hours"]) == 23
+    fall = day("2026-11-01")
+    assert len(fall["hours"]) == 25
+    assert [h["hour"] for h in fall["hours"] if h["sessions"]] == ["2026-11-01T08:00:00Z", "2026-11-01T09:00:00Z"]
+    assert fall["sessions"] == 2 and fall["closed_duration_seconds"] == 7200
+    assert sum(row["duration_seconds"] for row in fall["rows"]) == fall["closed_duration_seconds"]
+    logs = admin.get("/api/me/apps/" + app["id"] + "/sessions").json()
+    assert {row["id"]: row["duration_seconds"] for row in logs["items"]} == {
+        "first": 3600, "second": 3600, "next-day": 3600,
+    }
