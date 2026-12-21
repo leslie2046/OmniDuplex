@@ -94,6 +94,26 @@ def test_volcengine_legacy_auth_uses_console_credentials(monkeypatch):
     assert config["OMNI_TTS_API_KEY"] == "legacy-key"
 
 
+@pytest.mark.parametrize(("provider", "url", "key"), [
+    ("MiniMax", "https://api.minimaxi.com/v1", "fixture-key"),
+    ("OpenAI", "https://api.openai.com/v1", "fixture-key"),
+    ("火山引擎", "https://openspeech.bytedance.com", '{"app_id":"fixture-app","key":"fixture-key"}'),
+])
+def test_hosted_tts_catalog_rejects_custom_model_ids(setup, provider, url, key):
+    admin = signin(setup, "owner")
+    added = admin.post(PROVIDER_ROOT, json={"name": provider, "base_url": url, "api_key": key})
+    assert added.status_code == 201, added.text
+    saved = added.json()
+    assert saved["models"]
+    if provider == "火山引擎":
+        assert saved["credential_mode"] == "app_access"
+        assert saved["api_key_preview"] is None
+    path = f'{PROVIDER_ROOT}/{saved["id"]}/models'
+    rejected = admin.post(path, json={"model_id": "custom-id", "kind": "tts"})
+    assert rejected.status_code == 422
+    assert rejected.json() == {"detail": "unsupported_tts_model"}
+
+
 @pytest.mark.parametrize("model_id", ["x5_clone", "x6_clone"])
 def test_xfyun_voice_preview_validates_credentials_and_returns_wav(setup, monkeypatch, model_id):
     admin = signin(setup, "owner")

@@ -5,7 +5,7 @@ import { queries, request, type Session } from './client'
 import { isRealtimeModel } from './app-modes'
 import { providerPresets, presetFor } from './provider-presets'
 import { TTSParameters, useTtsCatalog, type TTSChoice, type TTSValues } from './tts-settings'
-import { LocalTtsFields } from './local-tts-fields'
+import { LocalTtsFields, localTtsPrompt } from './local-tts-fields'
 import { findLlmChoice, llmPlaceholder, selectableLlmChoices, useLlmCatalog } from './llm-catalog'
 import type { Schema, ApiResponse } from './api-contract'
 import './session-defaults.css'
@@ -81,7 +81,9 @@ function Parameters({remoteAsr,view,profile,spec,defaults,onApply,stage}:{remote
 function TTSModelSettings({choices,draft,service,onApply}:{choices:TTSChoice[];draft:Draft;service?:Defaults;onApply:(id:string|null,values:TTSValues,defaults?:Defaults)=>void}){
   const [id,setId]=useState(draft.tts_model_id??'')
   const [speaker,setSpeaker]=useState(draft.defaults.tts_speaker??service?.tts_speaker??undefined)
-  const [instruct,setInstruct]=useState(draft.defaults.tts_instruct??service?.tts_instruct??'')
+  const defaultInstruct=localTtsPrompt(service?.tts_instruct)
+  const [instruct,setInstruct]=useState(()=>draft.defaults.tts_instruct?.trim()?draft.defaults.tts_instruct:defaultInstruct)
+  const ttsPrompt=instruct.trim()?instruct:defaultInstruct
   const model=choices.find(item=>item.id===id)
   return <div className="appForm">
     <label>TTS 模型<Select aria-label="TTS 模型" value={id} onChange={setId} options={[
@@ -93,10 +95,10 @@ function TTSModelSettings({choices,draft,service,onApply}:{choices:TTSChoice[];d
       onApply={values=>onApply(id,values)}/>:id?<Alert type="warning" message="当前 TTS 模型不可用，请选择其他模型。"/>:<>
       <LocalTtsFields speaker={speaker} instruct={instruct} onSpeaker={setSpeaker} onInstruct={setInstruct}/>
       <div className="appFormActions">
-        <Button type="link" onClick={()=>{setSpeaker(service?.tts_speaker??undefined);setInstruct(service?.tts_instruct??'')}}>恢复默认值</Button>
+        <Button type="link" onClick={()=>{setSpeaker(service?.tts_speaker??undefined);setInstruct(defaultInstruct)}}>恢复默认值</Button>
         <Button type="primary" onClick={()=>onApply(null,{},{
           ...draft.defaults,tts_speaker:speaker!==service?.tts_speaker?speaker??null:null,
-          tts_instruct:instruct.trim()&&instruct!==service?.tts_instruct?instruct:null,
+          tts_instruct:ttsPrompt===service?.tts_instruct?null:ttsPrompt,
         })}>确定</Button>
       </div></>}
   </div>

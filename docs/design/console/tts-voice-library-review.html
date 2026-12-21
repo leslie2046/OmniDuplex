@@ -23,10 +23,11 @@
 .voice-list :is(th,td):first-child{width:44px;padding-inline:var(--od-space-2)}
 .voice-list :is(th,td):nth-child(2){width:24%}
 .voice-list :is(th,td):nth-child(4){width:84px}
-.voice-list :is(th,td):last-child{width:160px}
+.voice-list :is(th,td):last-child{width:calc(4 * var(--od-control) + var(--od-space-4));text-align:right}
 .voice-list tbody tr:last-child td{border-bottom:0}
 .voice-list td small{display:block}
-.voice-list td .row{gap:var(--od-space-1)}
+.voice-actions{display:flex;justify-content:flex-end;align-items:center;gap:var(--od-space-1)}
+.voice-actions button{padding-inline:var(--od-space-2)}
 .voice-list :is(td,code),.voice-import-item{overflow-wrap:anywhere}
 .source-tag{display:inline-block;padding:0 var(--od-space-2);border:1px solid var(--od-line);border-radius:var(--od-control-radius);font-size:var(--od-caption);white-space:nowrap}
 .source-tag[data-source=custom]{color:var(--od-link);background:var(--od-selected);border-color:transparent}

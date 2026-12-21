@@ -126,7 +126,7 @@ function renderList() {
         ${isLocked(v)?'disabled':''} ${selection.has(v.id)?'checked':''}>`:''}</td>
       <td data-column="name"><strong>${escape(v.name)}</strong>${isLocked(v)?`<small>${escape(restriction(v))}</small>`:''}</td>
       <td data-column="id"><code>${escape(v.id)}</code></td><td data-column="source">${tag(v)}</td>
-      <td data-column="actions"><div class="row">
+      <td data-column="actions"><div class="voice-actions">
         <button type="button" class="text" data-action="listen" data-value="${escape(v.id)}" aria-label="试听 ${escape(v.name)}" ${state==='unconfigured'?'disabled':''}>${icons.Play} 试听</button>
         ${canManage()?`<button type="button" class="text danger" data-action="delete" data-value="${escape(v.id)}"
           aria-label="删除 ${escape(v.name)}" ${isLocked(v)?'disabled':''}>${icons.Trash2} 删除</button>`:''}

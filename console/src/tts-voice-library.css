@@ -5,6 +5,7 @@
 .ttsVoiceName small,.ttsVoiceId{display:block;color:var(--od-muted);overflow-wrap:anywhere}
 .ttsVoiceContent .title{flex-wrap:wrap;margin:0}
 .ttsVoiceContent .tools{flex-wrap:wrap}
+.ttsVoiceContent .ttsVoiceActions{flex-wrap:nowrap;justify-content:flex-end;gap:var(--od-space-1)}
 .ttsVoiceContent input[type=checkbox]{accent-color:var(--od-action);width:var(--od-space-4);height:var(--od-space-4)}
 .ttsVoiceMobile .title .ant-tag{margin:0}
 .ttsVoiceFilters{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--od-space-2)}

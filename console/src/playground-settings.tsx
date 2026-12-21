@@ -6,7 +6,7 @@ import type {ApiResponse,Schema} from './api-contract'
 import type {PlaygroundOverrides} from './call'
 import {TTSParameters,useTtsCatalog,type TTSChoice,type TTSValues} from './tts-settings'
 import {findLlmChoice,useLlmCatalog} from './llm-catalog'
-import {LocalTtsFields} from './local-tts-fields'
+import {LocalTtsFields,localTtsPrompt} from './local-tts-fields'
 
 type App=Schema['AppView']
 type Defaults=Schema['SessionDefaults']
@@ -26,7 +26,8 @@ function Editor({rules,baseline,initial,prompt,locked,tts,appTTS,onApply,onCance
   const [instructions,setInstructions]=useState(prompt||baseline.instructions||'')
   const [overlap,setOverlap]=useState<Defaults['overlap_policy']>(initial.overlap_policy??baseline.overlap_policy)
   const [speaker,setSpeaker]=useState(initial.tts_speaker??baseline.tts_speaker??undefined)
-  const [instruct,setInstruct]=useState(initial.tts_instruct??baseline.tts_instruct??'')
+  const defaultInstruct=localTtsPrompt(baseline.tts_instruct)
+  const [instruct,setInstruct]=useState(()=>initial.tts_instruct?.trim()?initial.tts_instruct:defaultInstruct)
   const [invalid,setInvalid]=useState<string>()
   const [ttsDraft,setTTS]=useState<TTSValues>(initial.tts_parameters??{})
   const [ttsReset,setTTSReset]=useState(0)
@@ -37,7 +38,7 @@ function Editor({rules,baseline,initial,prompt,locked,tts,appTTS,onApply,onCance
     setInstructions(baseline.instructions??'')
     setOverlap(baseline.overlap_policy)
     setSpeaker(baseline.tts_speaker??undefined)
-    setInstruct(baseline.tts_instruct??'')
+    setInstruct(defaultInstruct)
     setTTS({})
     setTTSReset(value=>value+1)
     setInvalid(undefined)
@@ -58,7 +59,8 @@ function Editor({rules,baseline,initial,prompt,locked,tts,appTTS,onApply,onCance
     }
     if(tts&&Object.keys(ttsDraft).length)output.tts_parameters=ttsDraft
     if(!tts&&speaker&&speaker!==baseline.tts_speaker)output.tts_speaker=speaker
-    if(!tts&&instruct.trim()&&instruct!==baseline.tts_instruct)output.tts_instruct=instruct
+    const ttsPrompt=instruct.trim()?instruct:defaultInstruct
+    if(!tts&&ttsPrompt!==baseline.tts_instruct)output.tts_instruct=ttsPrompt
     onApply(output,instructions===baseline.instructions?'':instructions)
   }
   return <div className="appForm pgOverrideFields">

@@ -99,6 +99,11 @@ export default function ProvidersPanel({session}:{session:Session}){
   const [url,setUrl]=useState('')
   const [apiKey,setApiKey]=useState('')
   const [keyVisible,setKeyVisible]=useState(false)
+  const [appId,setAppId]=useState('')
+  const [apiSecret,setApiSecret]=useState('')
+  const [secretVisible,setSecretVisible]=useState(false)
+  const [authMode,setAuthMode]=useState<'api_key'|'app_access'>('api_key')
+  const [checkCredentials,setCheckCredentials]=useState(false)
   const [clearKey,setClearKey]=useState(false)
   const [enabled,setEnabled]=useState(true)
   const [modelId,setModelId]=useState('')
@@ -117,13 +122,17 @@ export default function ProvidersPanel({session}:{session:Session}){
   const matches=(p:Provider,m:Model)=>(!kind||kind===m.kind)&&(!term||[p.name,m.model_id].join(' ').toLowerCase().includes(term))
   const providers=withProviderPresets(list.data)
   const visible=providers.filter(p=>(!filter||status(p)===filter)&&
-    (p.models.some(m=>matches(p,m))||!kind&&[p.name,...(presetFor(p.name)?.aliases||[])].some(n=>n.toLowerCase().includes(term))))
+    (p.models.some(m=>matches(p,m))||(!kind||kind==='llm'&&presetFor(p.name)?.id==='minimax'&&supportsDiscovery(p))&&
+      [p.name,...(presetFor(p.name)?.aliases||[])].some(n=>n.toLowerCase().includes(term))))
   const current=visible.find(p=>p.id===selected)||visible[0]
   const preset=pendingPreset(current)
   const matching=current?.models.filter(m=>matches(current,m))||[]
   const ttsPresets=matching.filter(m=>m.tts_inventory?.preset)
   const models=matching.filter(m=>!m.tts_inventory?.preset)
-  const discoverModels=!!current&&kind!=='tts'&&supportsDiscovery(current)
+  const currentPreset=presetFor(current?.name??'')?.id
+  const credentialSummary=currentPreset==='xfyun'?'APPID · APIKey · APISecret':
+    current?.credential_mode==='app_access'?'App ID · Access Key':'API Key'
+  const discoverModels=!!current&&kind!=='tts'&&(!!kind||presetFor(current.name)?.id!=='minimax')&&supportsDiscovery(current)
   const addTTSModel=!!current&&(!kind||kind==='tts')&&supportsCustomTTSModels(current)
   const removing=removal!==undefined
   const eligible=models.filter(m=>m.app_count===0)
@@ -138,11 +147,23 @@ export default function ProvidersPanel({session}:{session:Session}){
   const currentPage=Math.min(page,Math.max(1,Math.ceil(models.length/6)))
   const displayed=models.slice((currentPage-1)*6,currentPage*6)
   const reset=()=>{setQ('');setKind('');setFilter('');setPage(1)}
+  const editorPreset=editor?.type==='provider'?(editor.preset??presetFor(editor.provider?.name??'')):undefined
+  const isXfyun=editorPreset?.id==='xfyun'
+  const isVolcengine=editorPreset?.id==='volcengine'
+  const structured=isXfyun||isVolcengine&&authMode==='app_access'
+  const keyLabel=isXfyun?'APIKey':structured?'Access Key':'API Key'
+  const savedAuth=editor?.provider?.credential_mode??'api_key'
+  const changingAuth=isVolcengine&&authMode!==savedAuth
+  const activeCredential=!!editor?.provider?.has_api_key&&!changingAuth
   function open(next:Editor){
     setError('');setCandidates([]);setEditor(next)
     if(next.type==='import')discover(next.provider)
     const template=next.type==='provider'?next.preset:undefined
-    setUrl(next.provider?.base_url||template?.baseUrl||'');setApiKey(maskedApiKey(next.provider));setKeyVisible(false);setClearKey(false)
+    const id=template?.id??presetFor(next.provider?.name??'')?.id
+    setUrl(next.provider?.base_url||template?.baseUrl||'')
+    setApiKey(id==='xfyun'||id==='volcengine'?'':maskedApiKey(next.provider))
+    setAuthMode(next.provider?.credential_mode??'api_key')
+    setAppId('');setApiSecret('');setKeyVisible(false);setSecretVisible(false);setClearKey(false);setCheckCredentials(false)
     setEnabled(true);setModelId('');setModelKind(next.type==='model'?next.kind??'llm':'llm')
   }
   async function refresh(){
@@ -171,14 +192,24 @@ export default function ProvidersPanel({session}:{session:Session}){
   }
   function save(){
     if(!editor)return
+    if(editor.type==='provider'&&!clearKey&&(isXfyun||isVolcengine)){
+      const changed=!!(apiKey.trim()||appId.trim()||apiSecret.trim())||changingAuth
+      if((changed||!activeCredential||url.trim()!==editor.provider?.base_url)&&
+        (!apiKey.trim()||structured&&!appId.trim()||isXfyun&&!apiSecret.trim())){
+        setCheckCredentials(true)
+        document.getElementById(structured&&!appId.trim()?'provider-app-id':!apiKey.trim()?'provider-key':'provider-secret')?.focus()
+        return
+      }
+    }
     void run(async()=>{
       if(editor.type==='provider'){
         const p=editor.provider
-        const changed=clearKey||!!apiKey&&apiKey!==maskedApiKey(p)
-        if(changed&&containsMask(apiKey))throw Error('请输入完整的新 API Key，不要保留脱敏占位符。')
-        const spec={name:p?.name||editor.preset?.name||'',base_url:url.trim(),enabled:p?.enabled??true,...(changed?{api_key:clearKey?'':apiKey}:{})} satisfies ApiBody<'/api/admin/providers','post'>
+        const changed=clearKey||!!apiKey&&(isXfyun||isVolcengine||apiKey!==maskedApiKey(p))
+        if(changed&&!clearKey&&[apiKey,appId,apiSecret].some(containsMask))throw Error('请输入完整的新凭据，不要保留脱敏占位符。')
+        const credential=clearKey?'':structured?JSON.stringify({app_id:appId.trim(),key:apiKey.trim(),...(isXfyun?{secret:apiSecret.trim()}:{})}):apiKey.trim()
+        const spec={name:p?.name||editor.preset?.name||'',base_url:url.trim(),enabled:p?.enabled??true,...(changed?{api_key:credential}:{})} satisfies ApiBody<'/api/admin/providers','post'>
         const result=await request<Provider>(p?root+'/'+p.id:root,session.csrf,p?{...spec,version:p.version}:spec,p?'PATCH':'POST')
-        setApiKey('');setSelected(result.id);reset()
+        setApiKey('');setAppId('');setApiSecret('');setSelected(result.id);reset()
       }else if(editor.type==='model'){
         const spec={model_id:modelId.trim(),alias:modelId.trim(),kind:modelKind,enabled} satisfies ApiBody<'/api/admin/providers/{provider_id}/models','post'>
         await request(root+'/'+editor.provider.id+'/models',session.csrf,spec,'POST')
@@ -247,6 +278,17 @@ export default function ProvidersPanel({session}:{session:Session}){
     if(!p.enabled||!m.enabled)return '已停用'
     return (m.tts_inventory?.official_voices||m.tts_inventory?.custom_voices)?'已启用':'待添加音色'
   }
+  const credentialPlaceholder=clearKey?'保存后清除':activeCredential?structured?'已保存':'已保存，留空保留':undefined
+  function credentialField(id:string,label:string,value:string,setValue:(value:string)=>void,visibility?:{shown:boolean;toggle:()=>void}){
+    const missing=checkCredentials&&!value.trim()&&!clearKey
+    return <label>{label}<Input id={id} aria-label={label} aria-invalid={missing||undefined}
+      type={visibility&&!visibility.shown?'password':'text'} autoComplete={visibility?'new-password':'off'} spellCheck={false}
+      maxLength={8192} value={value} disabled={clearKey}
+      onChange={e=>setValue(e.target.value)} placeholder={credentialPlaceholder??'填写 '+label}
+      suffix={visibility&&<Button type="text" disabled={clearKey} aria-label={(visibility.shown?'隐藏 ':'显示 ')+label}
+        icon={<Icon name={visibility.shown?'EyeOff':'Eye'}/>} onClick={visibility.toggle}/>}/>
+      {missing&&<small role="alert">请填写 {label}</small>}</label>
+  }
   const voiceCount=(m:Model)=><span className="providerPresetDetails">{m.tts_inventory?.official_voices?m.tts_inventory.official_voices+' 个官方预置':'使用账号音色'}
     {!!m.tts_inventory?.custom_voices&&<small>{m.tts_inventory.custom_voices} 个自定义</small>}</span>
   const presetLabel=(m:Model)=><div className="providerPresetDetails"><code className="providerModelId">{m.model_id}</code>
@@ -265,7 +307,7 @@ export default function ProvidersPanel({session}:{session:Session}){
           <span className="providerPickText"><b>{p.name}</b><small>{p.models.length?p.models.length+' 个模型 · '+status(p):status(p)}</small></span><span className={'providerDot '+(p.enabled&&p.configured?'active':'')}/></Button>)}</section>
         <div className="providerMain"><section className="panel providerSummary"><div className="title"><div className="identity"><i><ProviderLogo name={current.name}/></i><div><h2>{current.name}</h2><span className={'state '+(current.enabled&&current.configured?'active':'')}>{status(current)}</span></div></div>
           <div className="tools providerActions"><Balance key={current.id} provider={current} session={session}/><Button icon={<Icon name="Settings2"/>} onClick={()=>open(preset?{type:'provider',preset}:{type:'provider',provider:current})}>连接配置</Button>
-          {!preset&&current.configured&&!current.connection_ref&&<Button size="small" disabled={busy} onClick={()=>current.enabled?open({type:'disable',provider:current}):void run(async()=>{await request(root+'/'+current.id,session.csrf,providerSpec(current,true),'PATCH')})}>{current.enabled?'停用供应商':'启用供应商'}</Button>}</div></div><div className="providerConnectionFacts"><div><small>服务器 URL</small><code>{current.base_url}</code></div><div><small>API Key</small><code>{maskedApiKey(current)||'未配置'}</code></div></div></section>
+          {!preset&&current.configured&&!current.connection_ref&&<Button size="small" disabled={busy} onClick={()=>current.enabled?open({type:'disable',provider:current}):void run(async()=>{await request(root+'/'+current.id,session.csrf,providerSpec(current,true),'PATCH')})}>{current.enabled?'停用供应商':'启用供应商'}</Button>}</div></div><div className="providerConnectionFacts"><div><small>服务器 URL</small><code>{current.base_url}</code></div><div><small>{credentialSummary}</small><code>{credentialSummary==='API Key'?maskedApiKey(current)||(current.has_api_key?'已配置':'未配置'):current.has_api_key?'已配置':'未配置'}</code></div></div></section>
           {!!ttsPresets.length&&<section className="panel providerCatalog" aria-label="预置 TTS 模型">
             <div className="title"><h2>预置 TTS 模型</h2></div>
             {!current.configured&&<Notice>保存供应商连接后可管理自定义音色、试听，并在应用中选择模型。</Notice>}
@@ -309,15 +351,22 @@ export default function ProvidersPanel({session}:{session:Session}){
     </>}
     <Dialog {...(editor?.type==='import'?{width:940}:{})} open={!!editor} title={title} confirmLoading={busy} danger={editor?.type==='disable'||editor?.type==='remove'} okText={editor?.type==='remove'?'确认移除':editor?.type==='import'?'添加所选模型':editor?.type==='model'?'添加模型':editor?.type==='disable'?'确认停用':'保存配置'}
       okButtonProps={{disabled:busy|| (editor?.type==='provider'?!url.trim():editor?.type==='model'?!modelId.trim():editor?.type==='import'?!picked.length||!!error:false)}} onOk={save}
-      onCancel={()=>{if(!busy){setApiKey('');setEditor(undefined)}}}>
+      onCancel={()=>{if(!busy){setApiKey('');setAppId('');setApiSecret('');setEditor(undefined)}}}>
       {editor&&<div className="appForm">
         {editor.type==='provider'&&<><label>服务器 URL<Input autoFocus maxLength={1024} value={url} onChange={e=>setUrl(e.target.value)} placeholder="https://gateway.example.com/v1"/></label>
           <small>{(editor.preset||presetFor(editor.provider?.name||''))?.local?'自托管地址须从生产 Worker 可达。':'仅允许官方 API 地址。'}</small>
-          <label>API Key<Input aria-label="API Key" type={keyVisible?'text':'password'} autoComplete="new-password" spellCheck={false} maxLength={8192} value={apiKey}
-            onChange={e=>{setApiKey(e.target.value);setClearKey(false)}} placeholder={clearKey?'保存后清除':editor.provider?.has_api_key?'已保存，可输入新密钥':'填写 API Key'}
-            suffix={<Button type="text" aria-label={keyVisible?'隐藏 API Key':'显示 API Key'} icon={<Icon name={keyVisible?'EyeOff':'Eye'}/>} onClick={()=>setKeyVisible(v=>!v)}/>}/></label>
+          {isVolcengine&&<label>鉴权方式<Select aria-label="鉴权方式" virtual={false} value={authMode} disabled={clearKey} options={[
+            {value:'api_key',label:'API Key（新版）'},{value:'app_access',label:'App ID + Access Key（旧版）'},
+          ]} onChange={value=>{setAuthMode(value);setApiKey('');setAppId('');setKeyVisible(false);setCheckCredentials(false)}}/></label>}
+          {structured&&credentialField('provider-app-id',isXfyun?'APPID':'App ID',appId,setAppId)}
+          {credentialField('provider-key',keyLabel,apiKey,setApiKey,{shown:keyVisible,toggle:()=>setKeyVisible(v=>!v)})}
+          {isXfyun&&credentialField('provider-secret','APISecret',apiSecret,setApiSecret,{shown:secretVisible,toggle:()=>setSecretVisible(v=>!v)})}
+          {structured&&activeCredential&&!clearKey&&<small>全部留空可保留原凭据。替换时请填齐全部字段。</small>}
           {editor.provider?.has_api_key&&<div className="catalogLine"><small>{clearKey?'保存后移除已存密钥':'已保存密钥'}</small>
-            <Button type="link" danger={!clearKey} onClick={()=>{setClearKey(v=>!v);setApiKey(clearKey?maskedApiKey(editor.provider):'');setKeyVisible(false)}}>{clearKey?'撤销清除':'清除 API Key'}</Button></div>}
+            <Button type="link" danger={!clearKey} onClick={()=>{
+              setClearKey(v=>!v);setApiKey(clearKey&&!isXfyun&&!isVolcengine?maskedApiKey(editor.provider):'')
+              setAppId('');setApiSecret('');setKeyVisible(false);setSecretVisible(false);setCheckCredentials(false)
+            }}>{clearKey?'撤销清除':isXfyun||isVolcengine?'清除凭据':'清除 API Key'}</Button></div>}
           {editor.provider?.connection_ref&&<Notice>保存后将由静态连接迁移到数据库凭据，请确认托管 Head 已配置。</Notice>}</>}
         {editor.type==='model'&&<><label>模型类型<Select aria-label="模型类型" value={modelKind} options={editor.kind==='tts'
           ?[{value:'tts',label:'TTS'}]:[{value:'llm',label:'LLM'},{value:'asr',label:'ASR'}]} onChange={setModelKind}/></label>

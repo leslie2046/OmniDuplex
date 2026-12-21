@@ -19,7 +19,7 @@ from .provider_discovery import discover_models, supports_discovery
 from .probe_guard import provider_probe_running
 from .credential_preview import contains_mask, key_preview
 from .tts_admin import mount_voice_routes
-from .tts_catalog import (VoiceView, XfyunCredentialError, adapter_for, ensure_tts_presets, official_voices,
+from .tts_catalog import (VoiceView, XfyunCredentialError, adapter_for, credential_fields, ensure_tts_presets, official_voices,
                           preset_tts_models, voice_directory, xfyun_credentials)
 
 
@@ -108,6 +108,7 @@ class ProviderView(BaseModel):
     configured: bool
     has_api_key: bool = False
     api_key_preview: str | None = None
+    credential_mode: Literal["api_key", "app_access"] | None = None
     app_count: int | None = None
     models: list[ModelView]
 
@@ -217,14 +218,22 @@ def provider_router(cfg, database, admin):
                           .order_by(ProviderModel.alias, ProviderModel.id)).all()
         counts = app_counts(db, p)
         preview = None
+        credential_mode = None
         if p.credential_ciphertext:
             try:
-                preview = key_preview(decrypt(cfg.provider_key_dir, p.issuer, p.id, p.credential_ciphertext))
+                raw = decrypt(cfg.provider_key_dir, p.issuer, p.id, p.credential_ciphertext)
+                structured = p.preset_id == "xfyun"
+                if p.preset_id == "volcengine":
+                    structured = raw.lstrip().startswith("{")
+                    credential_mode = "app_access" if structured else "api_key"
+                if not structured:
+                    preview = key_preview(raw)
             except CredentialError:
                 preview = "********"
         return ProviderView(id=p.id, name=p.name, base_url=p.base_url, connection_ref=p.connection_ref,
                             enabled=p.enabled, version=p.version, configured=configured(p),
-                            has_api_key=bool(p.credential_ciphertext), api_key_preview=preview, app_count=db.scalar(select(func.count(func.distinct(app_references(db, p).c.app_id)))),
+                            has_api_key=bool(p.credential_ciphertext), api_key_preview=preview, credential_mode=credential_mode,
+                            app_count=db.scalar(select(func.count(func.distinct(app_references(db, p).c.app_id)))),
                             models=[model_view(db, p, m, counts) for m in rows])
 
     def owned(db, actor, provider_id):
@@ -251,6 +260,11 @@ def provider_router(cfg, database, admin):
                 xfyun_credentials(raw)
             except XfyunCredentialError:
                 raise HTTPException(422, "invalid_xfyun_credentials") from None
+        if p.preset_id == "volcengine" and raw.lstrip().startswith("{"):
+            try:
+                credential_fields(raw, {"app_id", "key"})
+            except ValueError:
+                raise HTTPException(422, "invalid_volcengine_credentials") from None
 
     def save_key(db, p, value):
         if value.api_key is None:
@@ -314,9 +328,12 @@ def provider_router(cfg, database, admin):
                                       or p.preset_id not in PRESETS):
             raise HTTPException(422, "thinking_requires_managed_llm")
 
-    def validate_tts_kind(p, value):
+    def validate_tts_kind(p, value, existing=None):
         if value.kind == "tts":
-            if not adapter_for(p.preset_id, value.model_id):
+            unchanged = existing is not None and existing.kind == value.kind and existing.model_id == value.model_id
+            preset_only = p.preset_id in {"minimax", "volcengine", "openai"}
+            if (not adapter_for(p.preset_id, value.model_id) or
+                    preset_only and not unchanged and value.model_id not in preset_tts_models(p.preset_id)):
                 raise HTTPException(422, "unsupported_tts_model")
         elif p.preset_id in TTS_ONLY_PRESETS:
             raise HTTPException(422, "provider_model_category_mismatch")
@@ -484,7 +501,7 @@ def provider_router(cfg, database, admin):
             raise HTTPException(409, "probe_in_progress")
         if (m.kind != value.kind or (m.kind == "tts" and m.model_id != value.model_id)) and app_counts(db, p).get(m.id, 0):
             raise HTTPException(409, "provider_model_in_use")
-        validate_tts_kind(p, value)
+        validate_tts_kind(p, value, m)
         if m.kind == "tts" and (m.kind, m.model_id) != (value.kind, value.model_id):
             raise HTTPException(409, "tts_model_identity_immutable")
         if ((m.model_id, m.kind) != (value.model_id, value.kind) and

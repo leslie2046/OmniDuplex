@@ -49,5 +49,5 @@ export function supportsDiscovery(provider:Provider){
 }
 
 export function supportsCustomTTSModels(provider:Provider){
-  return ['vllm','minimax','openai','volcengine'].includes(presetFor(provider.name)?.id||'')
+  return presetFor(provider.name)?.id==='vllm'
 }

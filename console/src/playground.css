@@ -15,7 +15,10 @@
 .pgAvatar { display:grid;place-items:center;flex:none;width:var(--od-compact);height:var(--od-compact);border-radius:var(--od-round);color:var(--od-muted);background:var(--od-bg) }
 .pgUtterance[data-speaker=user] .pgAvatar { background:var(--od-selected);color:var(--od-link) }
 .pgMessage { display:grid;justify-items:start;gap:var(--od-space-1);min-width:0;max-width:min(84%,78ch) }
-.pgUtterance[data-speaker=user] .pgMessage { justify-items:end }
+.pgMessageBody { display:grid;justify-items:start;gap:var(--od-space-1);min-width:0;max-width:100% }
+.pgUtterance[data-speaker=user] :is(.pgMessage,.pgMessageBody) { justify-items:end }
+.pgAssistantContent:has(>.pgAssistantTools) { width:100%;gap:var(--od-space-2) }
+.pgAssistantContent:has(>.pgAssistantTools)>small { line-height:var(--od-compact) }
 .pgBubble { min-width:0;max-width:100%;padding:var(--od-space-2) var(--od-space-3);border:1px solid var(--od-line);border-radius:var(--od-space-1) var(--od-panel-radius) var(--od-panel-radius) var(--od-panel-radius);background:var(--od-bg);overflow-wrap:anywhere }
 .pgUtterance[data-speaker=user] .pgBubble { background:var(--od-selected);border-color:transparent;border-radius:var(--od-panel-radius) var(--od-space-1) var(--od-panel-radius) var(--od-panel-radius);white-space:pre-wrap }
 .pgBubble :is(p,h1,h2,h3,h4,ul,ol,blockquote,pre,table) { margin-block:0 var(--od-space-2) }
@@ -26,19 +29,19 @@
 .pgMessageActions,.pgLatency { display:flex;flex-wrap:wrap;align-items:center;gap:var(--od-space-1) var(--od-space-2);min-width:0 }
 .pgLatency span { white-space:nowrap }
 .pgMessageActions .pgPerfButton { height:auto;min-height:var(--od-compact);padding:var(--od-space-1);white-space:normal;text-align:start;color:var(--od-muted);font-size:var(--od-caption) }
-.pgToolCall { width:min(31rem,calc(100% - var(--od-control)));margin-inline-start:calc(var(--od-compact) + var(--od-space-2));border:0;min-width:0 }
-.pgToolCall:not([open]) { width:fit-content;max-width:calc(100% - var(--od-control)) }
-.pgToolCall summary { display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:var(--od-space-2);min-height:var(--od-hit);padding:var(--od-space-2) var(--od-space-3);cursor:pointer;list-style:none }
+.pgAssistantTools { display:grid;grid-template-columns:minmax(0,1fr);width:fit-content;max-width:100% }
+.pgToolCall { border:0;min-width:0 }
+.pgToolCall summary { display:grid;grid-template-columns:var(--od-gap) minmax(0,1fr) var(--od-gap);align-items:center;gap:var(--od-space-1);min-height:var(--od-hit);padding:var(--od-space-2);cursor:pointer;list-style:none;border-radius:var(--od-control-radius) }
 .pgToolCall summary::-webkit-details-marker { display:none }
 .pgToolCall summary:hover { background:var(--od-bg) }
-.pgToolCall summary:focus-visible { outline:none }
-.pgToolCall summary:focus-visible code { text-decoration:underline; text-underline-offset:var(--od-space-1);color:var(--od-link) }
-.pgToolCall[open] .pgToolChevron { rotate:90deg }
-.pgToolSummary { display:flex;flex-wrap:wrap;align-items:center;gap:0 var(--od-space-2);overflow-wrap:anywhere }
-.pgToolSummary span { color:var(--od-muted);font-size:var(--od-caption);white-space:nowrap }
+.pgToolCall summary:focus-visible { outline-offset:calc(-1 * var(--od-focus)) }
+.pgToolIcon,.pgToolChevron { display:grid;place-items:center;inline-size:var(--od-gap);block-size:var(--od-gap);color:var(--od-muted) }
+.pgToolCall[open] .pgToolChevron svg { rotate:90deg }
+.pgToolSummary { display:flex;flex-wrap:wrap;align-items:baseline;gap:0 var(--od-space-2);min-width:0;overflow-wrap:anywhere }
+.pgToolSummary span { margin-inline-start:auto;color:var(--od-muted);font-size:var(--od-caption);white-space:nowrap }
 .pgToolSummary [data-state=success] { color:var(--od-success) }
 .pgToolSummary [data-state=failed] { color:var(--od-danger) }
-.pgToolBody { display:grid;gap:var(--od-space-3);padding:var(--od-space-3);border-block-start:0;min-width:0 }
+.pgToolBody { display:grid;contain:inline-size;gap:var(--od-space-3);padding:var(--od-space-3);background:var(--od-bg);border-radius:var(--od-control-radius);min-width:0;overflow-wrap:anywhere }
 .pgToolBody h4 { margin:0 0 var(--od-space-1) }
 .pgToolBody pre { margin:0;max-height:200px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:var(--od-space-2) var(--od-space-3);border:0;background:transparent }
 .pgToolBody dl { display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--od-space-1) var(--od-space-3);padding-block-start:var(--od-space-2);border-block-start:0 }
@@ -49,13 +52,18 @@
 .pgComposerActions .ant-btn { min-height:var(--od-hit) }
 .pgComposerActions .ant-btn[aria-pressed=true] { background:var(--od-selected);color:var(--od-link) }
 .pgComposerActions .tools { flex-wrap:wrap;min-width:0 }
-.eventLog { max-height:64vh;overflow:auto;overflow-wrap:anywhere;font-family:var(--od-mono);font-size:var(--od-caption) }
+.eventPanel { display:grid;gap:var(--od-space-4);padding-block-start:var(--od-space-2) }
+.eventToolbar { display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--od-space-2) }
+.eventActions { display:flex;gap:var(--od-space-2);margin-inline-start:auto }
+.eventLog { max-block-size:min(56dvh,calc(100dvh - 12rem));overflow:auto;overflow-wrap:anywhere;overscroll-behavior:contain;scrollbar-width:thin;border-block-start:1px solid var(--od-line);font:var(--od-caption)/1.55 var(--od-mono) }
 .eventLog details { content-visibility:auto;contain-intrinsic-size:auto 3em }
 .eventLog details+details { border-top:1px solid var(--od-line) }
-.eventLog summary { cursor:pointer;padding-block:var(--od-space-2);white-space:pre-wrap }
-.eventLog span { color:var(--od-success) }
+.eventLog summary { cursor:pointer;min-block-size:var(--od-hit);padding:var(--od-space-2);white-space:pre-wrap }
+.eventLog summary:focus-visible { outline-offset:calc(-1 * var(--od-focus)) }
+.eventLog span { color:var(--od-success);margin-inline:var(--od-space-1) }
 .eventLog [data-send=true] { color:var(--od-link) }
-.eventLog pre { margin:0;background:var(--od-bg);padding:var(--od-space-3);border-radius:var(--od-control-radius);white-space:pre-wrap;overflow-wrap:anywhere }
+.eventLog pre { margin:0 0 var(--od-space-1);background:var(--od-bg);padding:var(--od-space-3);border-radius:var(--od-control-radius);white-space:pre-wrap;overflow-wrap:anywhere }
+.eventEmpty { padding:var(--od-space-8) var(--od-space-2);text-align:center;border-block-start:1px solid var(--od-line) }
 .pgDrawer { display:grid;gap:var(--od-space-3);min-width:0;overflow-wrap:anywhere }
 .turnWaterfall { display:grid;gap:var(--od-space-3);min-width:0;padding:var(--od-space-4);border:1px solid var(--od-line);border-radius:var(--od-panel-radius) }
 .turnDrawerMeta h3,.turnClock h4 { margin:0 }

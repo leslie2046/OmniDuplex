@@ -20,7 +20,7 @@ type RealtimeApp = App & { model: RealtimeModel }
 type Detail = { turn?: Turn; line: Line }
 type Phase = '未连接' | '连接中' | '通话中' | '已结束'
 
-type WireEvent={at:string;direction:string;type:string;raw:string}
+type WireEvent={id:number;at:string;direction:string;type:string;raw:string}
 const EventRow=memo(function EventRow({entry}:{entry:WireEvent}){
   const [open,setOpen]=useState(!['input_audio_buffer.append','response.audio.delta','response.output_audio.delta'].includes(entry.type))
   return <details open={open} onToggle={event=>setOpen(event.currentTarget.open)}>
@@ -31,6 +31,8 @@ const EventRow=memo(function EventRow({entry}:{entry:WireEvent}){
 
 function EventLog({events}:{events:{current:WireEvent[]}}){
   const [rows,setRows]=useState(()=>events.current.slice())
+  const [confirmClear,setConfirmClear]=useState(false)
+  const count=useRef<HTMLElement>(null)
   useEffect(()=>{
     const timer=window.setInterval(()=>{
       const current=events.current
@@ -38,9 +40,43 @@ function EventLog({events}:{events:{current:WireEvent[]}}){
     },150)
     return ()=>window.clearInterval(timer)
   },[events])
-  return rows.length?<div className="eventLog" tabIndex={0} aria-label="Realtime 事件记录">
-    {rows.map((entry,index)=><EventRow key={index} entry={entry}/>)}
-  </div>:<Empty description="暂无连接事件"/>
+
+  function exportEvents(){
+    if(!events.current.length)return
+    const contents=JSON.stringify(events.current,['at','direction','type','raw'],2)
+    const url=URL.createObjectURL(new Blob([contents],{type:'application/json'}))
+    const stamp=new Date().toISOString().slice(0,19).replaceAll(':','-')
+    const link=document.createElement('a')
+    link.href=url
+    link.download=`realtime-events-${stamp}Z.json`
+    document.body.append(link)
+    link.click()
+    link.remove()
+    window.setTimeout(()=>URL.revokeObjectURL(url),1000)
+  }
+
+  return <div className="eventPanel">
+    <div className="eventToolbar">
+      <small ref={count} tabIndex={-1}>{rows.length} 条事件</small>
+      <div className="eventActions">
+        <Button type="text" danger disabled={!rows.length} icon={<Icon name="Trash2" size={16}/>} onClick={()=>setConfirmClear(true)}>清空</Button>
+        <Button type="primary" disabled={!rows.length} onClick={exportEvents}>批量导出</Button>
+      </div>
+    </div>
+    {rows.length?<div className="eventLog" role="region" tabIndex={0} aria-label="Realtime 事件记录">
+      {rows.map(entry=><EventRow key={entry.id} entry={entry}/>)}
+    </div>:<p className="eventEmpty" role="status">暂无连接事件</p>}
+    <Dialog title="清空 Realtime 事件？" open={confirmClear} danger okText="确认清空"
+      onCancel={()=>setConfirmClear(false)}
+      onOk={()=>{
+        events.current=[]
+        setRows([])
+        setConfirmClear(false)
+      }}
+      afterClose={()=>{if(!rows.length)count.current?.focus({preventScroll:true})}}>
+      <p>清空当前记录的全部 Realtime 事件。对话和通话状态会保留，后续事件会继续记录。</p>
+    </Dialog>
+  </div>
 }
 
 export default function Playground({session,appId}:{session:Session;appId?:string}) {
@@ -53,14 +89,10 @@ export default function Playground({session,appId}:{session:Session;appId?:strin
   return <Studio key={current?current.id+':'+current.model:appId} apps={apps} app={current} csrf={session.csrf} userId={session.user.id}/>
 }
 
-function Message({line,children}:{line:Line;children?:ReactNode}){
-  const user=line.speaker==='我'
+function MessageContent({line,children}:{line:Line;children?:ReactNode}){
   const [copyStatus,setCopyStatus]=useState('')
-  return <div className="pgUtterance" data-speaker={user?'user':'assistant'}>
-    <span className="pgAvatar"><Icon name={user?'UserRound':'AudioLines'} size={16}/></span>
-    <div className="pgMessage">
-      <small>{line.speaker}</small>
-      <div className="pgBubble">{user?line.text:<Markdown skipHtml remarkPlugins={[remarkGfm]}>{line.text}</Markdown>}</div>
+  return <div className="pgMessageBody">
+      <div className="pgBubble">{line.speaker==='我'?line.text:<Markdown skipHtml remarkPlugins={[remarkGfm]}>{line.text}</Markdown>}</div>
       <div className="pgMessageActions">
         <Button type="text" aria-label="复制消息" title="复制消息" icon={<Icon name={copyStatus==='已复制'?'Check':'Copy'} size={16}/>} onClick={async()=>{
           try{await navigator.clipboard.writeText(line.text);setCopyStatus('已复制')}
@@ -69,7 +101,20 @@ function Message({line,children}:{line:Line;children?:ReactNode}){
         {children}
         {copyStatus&&<small role="status">{copyStatus}</small>}
       </div>
-    </div>
+  </div>
+}
+
+function UserMessage({line}:{line:Line}){
+  return <div className="pgUtterance" data-speaker="user">
+    <span className="pgAvatar"><Icon name="UserRound" size={16}/></span>
+    <div className="pgMessage"><small>我</small><MessageContent line={line}/></div>
+  </div>
+}
+
+function AssistantGroup({children}:{children:ReactNode}){
+  return <div className="pgUtterance" data-speaker="assistant">
+    <span className="pgAvatar"><Icon name="AudioLines" size={16}/></span>
+    <div className="pgMessage pgAssistantContent"><small>助手</small>{children}</div>
   </div>
 }
 
@@ -88,7 +133,7 @@ function ToolCall({record,logo}:{record:ToolRecord;logo?:string|null}){
   const time=record.elapsed_ms===undefined?'':`（${record.elapsed_ms/1000}s）`
   return <details className="pgToolCall">
     <summary>
-      {hasLogo?<img alt="" src={logo} onError={()=>setInvalidLogo(logo)} width={20} height={20}/>:<Icon name="Mcp" size={16}/>}
+      <span className="pgToolIcon">{hasLogo?<img alt="" src={logo} onError={()=>setInvalidLogo(logo)} width={20} height={20}/>:<Icon name="Mcp" size={16}/>}</span>
       <span className="pgToolSummary"><code>{record.name}</code><span data-state={state}>
         {state==='running'?'执行中':(state==='success'?'执行成功':'执行失败')+time}
       </span></span>
@@ -145,6 +190,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const [detail,setDetail]=useState<Detail>()
   const [tools,setTools]=useState<(ToolRecord & {afterLine?:string})[]>([])
   const events=useRef<WireEvent[]>([])
+  const nextEventId=useRef(0)
   const [inputs,setInputs]=useState(new Map<string,InputTiming>())
   const [packets,setPackets]=useState(new Map<string,PacketTiming>())
   const trigger=useRef<HTMLElement>(null)
@@ -206,7 +252,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
       },
       event:(direction,type,raw)=>{
         const now=new Date()
-        events.current.push({at:now.toTimeString().slice(0,8)+'.'+String(now.getMilliseconds()).padStart(3,'0'),direction,type,raw})
+        events.current.push({id:nextEventId.current++,at:now.toTimeString().slice(0,8)+'.'+String(now.getMilliseconds()).padStart(3,'0'),direction,type,raw})
       },
       ended:message=>{
         active.current=null
@@ -266,12 +312,16 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     const record=phase==='已结束'&&tool.status==='running'?{...tool,status:'cancelled'}:tool
     return <ToolCall key={'tool:'+tool.call_id} record={record} logo={logo}/>
   }
+  function toolRows(afterLine:string|undefined){
+    const group=toolsAfter.get(afterLine)
+    return group&&<div key={'tools:'+afterLine} className="pgAssistantTools">{group.map(toolRow)}</div>
+  }
   function reply(line:Line,turn?:Turn){
-    return <Message key={line.id} line={line}><Button type="text" className="pgPerfButton" aria-label={turn?'第 '+turn.index+' 轮性能指标':'查看本次回复性能指标'}
+    return <MessageContent key={line.id} line={line}><Button type="text" className="pgPerfButton" aria-label={turn?'第 '+turn.index+' 轮性能指标':'查看本次回复性能指标'}
       icon={<Icon name="Activity" size={16}/>} onClick={(event:MouseEvent<HTMLElement>)=>{
         trigger.current=event.currentTarget
         setDetail({turn,line})
-      }}><LatencySummary {...timing(line,turn)}/></Button></Message>
+      }}><LatencySummary {...timing(line,turn)}/></Button></MessageContent>
   }
 
   return <>
@@ -294,13 +344,20 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
         </div>
         <div ref={logRef} className="pgConversation" role="log" aria-label="对话消息" aria-live="off">
           {!entries.length&&!tools.length&&<Empty description="开始通话，或开启文本输入发送消息。"/>}
-          {toolsAfter.get(undefined)?.map(toolRow)}
-          {entries.flatMap(entry=>'input' in entry?
-            <article className="pgTurn" key={entry.key} aria-label={'第 '+entry.index+' 轮'}>
-              <Message line={entry.input}/>
-              {toolsAfter.get(entry.input.id)?.map(toolRow)}
-              {entry.messages.flatMap(message=>[reply(message,entry),toolsAfter.get(message.id)?.map(toolRow)])}
-            </article>:[entry.speaker==='助手'?reply(entry):<Message key={entry.id} line={entry}/>,toolsAfter.get(entry.id)?.map(toolRow)])}
+          {toolsAfter.has(undefined)&&<AssistantGroup>{toolRows(undefined)}</AssistantGroup>}
+          {entries.map(entry=>{
+            if(!('input' in entry))return <AssistantGroup key={entry.id}>{reply(entry)}{toolRows(entry.id)}</AssistantGroup>
+            const [first,...later]=entry.messages
+            return <article className="pgTurn" key={entry.key} aria-label={'第 '+entry.index+' 轮'}>
+              <UserMessage line={entry.input}/>
+              {(toolsAfter.has(entry.input.id)||first)&&<AssistantGroup>
+                {toolRows(entry.input.id)}
+                {first&&reply(first,entry)}
+                {first&&toolRows(first.id)}
+              </AssistantGroup>}
+              {later.map(message=><AssistantGroup key={message.id}>{reply(message,entry)}{toolRows(message.id)}</AssistantGroup>)}
+            </article>
+          })}
         </div>
         <form className="pgComposer" aria-label="消息输入" onSubmit={event=>{event.preventDefault();submitText()}}>
           {!app&&<Alert type="warning" message="应用不可用或无权访问，请重新选择。"/>}

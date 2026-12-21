@@ -111,7 +111,7 @@ export function TTSVoiceLibrary({session,providerId,providerName,providerLogo,pr
   const name=(v:Voice)=><div className="ttsVoiceName"><strong>{v.name}</strong>{v.default?<small>模型默认音色</small>:
     v.references?<small>{v.references} 个应用引用</small>:null}</div>
   const badge=(v:Voice)=><Tag color={v.preset?undefined:'processing'}>{v.preset?'官方预置':'自定义'}</Tag>
-  const actions=(v:Voice)=><div className="tools"><Button type="text" icon={<Icon name="Play"/>} aria-label={'试听 '+v.name}
+  const actions=(v:Voice)=><div className="tools ttsVoiceActions"><Button type="text" icon={<Icon name="Play"/>} aria-label={'试听 '+v.name}
     disabled={!canListen} onClick={()=>void listen(v)}>试听</Button>
     {canManage&&<Button type="text" danger icon={<Icon name="Trash2"/>} aria-label={'删除 '+v.name}
       disabled={unavailable(v)} onClick={()=>open({type:'delete',voices:[v]})}>删除</Button>}</div>
@@ -149,7 +149,7 @@ export function TTSVoiceLibrary({session,providerId,providerName,providerLogo,pr
       {table.length?<><div className="wide"><Table<Voice> flat rowKey="id" dataSource={table} pagination={false} columns={[
         ...(canManage?[{title:'选择',width:64,render:(_:unknown,v:Voice)=>checkbox(v)}]:[]),
         {title:'音色名称',render:(_,v)=>name(v)},{title:'音色 ID',render:(_,v)=><code className="ttsVoiceId">{v.id}</code>},
-        {title:'来源',render:(_,v)=>badge(v)},{title:'操作',render:(_,v)=>actions(v)},
+        {title:'来源',render:(_,v)=>badge(v)},{title:'操作',align:'right',width:176,render:(_,v)=>actions(v)},
       ]}/></div><div className="narrow providerMobileModels ttsVoiceMobile">{table.map(v=><article key={v.id}>
         <div className="tools">{canManage&&checkbox(v)}{name(v)}</div><code className="ttsVoiceId">{v.id}</code>
         <div className="title">{badge(v)}{actions(v)}</div>

@@ -46,7 +46,9 @@ sh scripts/pipeline.sh cascade restart tts-api
 
 「模型供应商」直接展示 YAML 中的预置 TTS 模型及各模型的官方音色。配置连接时自动登记预置模型，升级后 Console 启动会补齐已保存供应商缺少的预置项，保留原有的模型 ID、启停设置和音色目录。预置模型可停用。配置连接后可试听和管理音色，添加时填写名称和供应商提供的 ID。批量导入接受两列 CSV，分别是名称和 ID。模型默认音色及已被应用引用的音色有删除保护。
 
-讯飞的 API Key 输入框填写一行紧凑 JSON，例如 `{"app_id":"APPID","key":"APIKey","secret":"APISecret"}`，三项均取自同一个讯飞应用。模型单独配置的凭据优先于供应商凭据。保存时会检查格式，历史凭据格式错误时试听接口返回 `invalid_xfyun_credentials`。请更新对应的凭据，或清除模型凭据以继承供应商凭据。
+MiniMax、火山引擎和 OpenAI 的 TTS 目录使用预置模型。已有模型仍可管理音色和启停。自托管 vLLM 支持手动添加兼容的 TTS 模型。
+
+讯飞的连接配置分别填写同一应用的 APPID、APIKey 和 APISecret。火山引擎可选择新版 API Key 或旧版 App ID 与 Access Key。界面按鉴权方式收集完整凭据，保存后只显示已配置状态。管理 API 继续支持加密存储使用的 JSON 字段格式，讯飞使用 `app_id`、`key`、`secret`，火山引擎旧版使用 `app_id`、`key`。模型单独配置的凭据优先于供应商凭据。历史讯飞凭据格式错误时试听接口返回 `invalid_xfyun_credentials`，更新对应凭据或清除模型覆盖可恢复继承。
 
 讯飞 `x5_clone`、`x6_clone`、豆包 `seed-icl-2.0` 等账号音色模型需要先在供应商平台取得与模型匹配的音色 ID。将至少一个音色添加到对应模型并启用连接和模型后，应用可选择该模型。
 
@@ -61,7 +63,7 @@ sh scripts/pipeline.sh cascade restart tts-api
 | `qwen_audio` | `qwen-audio-3.1-tts-flash` | DashScope 双向 WebSocket，服务端处理文本边界。 [客户端事件](https://www.alibabacloud.com/help/en/model-studio/qwen-audio-tts-client-events) |
 | `qwen_realtime` | `qwen3-tts-flash-realtime` | Realtime WebSocket，以 `server_commit` 处理缓冲，`session.finish` 刷新尾部。 [客户端事件](https://www.alibabacloud.com/help/en/model-studio/qwen-tts-realtime-client-events) |
 | `cosyvoice` | `cosyvoice-v3-flash`，或账号开通的兼容 CosyVoice 版本 | DashScope 双向 WebSocket。文档明确完整句触发合成，结束时刷新尾部。 [WebSocket API](https://www.alibabacloud.com/help/en/model-studio/cosyvoice-websocket-api) |
-| `volcengine` | 账号开通的 `X-Api-Resource-Id`，如 `seed-tts-2.0` | 豆包合成或复刻的 V3 双向 WebSocket。旧鉴权可以在 Console 的加密 API Key 字段填 `{"app_id":"…","key":"<Access Key>"}`。 [V3 协议](https://www.volcengine.com/docs/6561/1329505) |
+| `volcengine` | 账号开通的 `X-Api-Resource-Id`，如 `seed-tts-2.0` | 豆包合成或复刻的 V3 双向 WebSocket。 [V3 协议](https://www.volcengine.com/docs/6561/1329505) |
 | `minimax` | `speech-2.8-turbo` 等账户开通的语音模型 | `task_continue` 提交独立分段，默认使用客户端断句，逐段接收音频。 [WebSocket API](https://platform.minimaxi.com/docs/api-reference/speech-t2a-websocket) |
 | `xfyun_clone` | `x5_clone` 标准版 | WebSocket 分段输入，按 `status=0/1/2` 发送并递增 `seq`。 [标准版](https://www.xfyun.cn/doc/spark/reproduction.html) |
 | `xfyun_clone` | `x6_clone` 多风格版 | 确认完整文本后通过 WebSocket 发送一帧，头部和文本字段均为 `status=2`，`seq=0`。Base64 编码后最多 8000 字节，音频可分帧返回。 [多风格版](https://www.xfyun.cn/doc/spark/voiceclone.html) |

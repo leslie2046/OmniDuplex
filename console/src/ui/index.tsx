@@ -124,6 +124,19 @@ export function Table<T extends object>({flat, className, ...props}: TableProps<
     scroll={{x: 'max-content'}} className={flat?['od-table-flat',className].filter(Boolean).join(' '):className} {...props}/>
 }
 
+export function drawerRow(open: (trigger: HTMLElement) => void) {
+  return {
+    className: 'od-detail-row',
+    onClick: (event: React.MouseEvent<HTMLElement>) => {
+      if (!(event.target instanceof Element) || event.target.closest('button,a,input,select,textarea,[role="button"]')) return
+      const selection = window.getSelection()
+      if (selection && !selection.isCollapsed && event.currentTarget.contains(selection.anchorNode)) return
+      const trigger = event.currentTarget.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')
+      if (trigger) open(trigger)
+    },
+  }
+}
+
 type Point = {label: string; value: number}
 export function Trend({title, points, series='sessions'}: {
   title: string; points: Point[]; series?: 'sessions'|'turns'

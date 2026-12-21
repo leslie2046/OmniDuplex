@@ -3,7 +3,8 @@ import { expect, test } from '@playwright/test'
 const admin={id:1,name:'林舟',email:'lin@example.com',role:'admin',status:'active',last_login:null,version:1}
 const setting={version:0,site_name:'OmniDuplex',auto_approve:false,session_hours:8,secure:true,cascade_configured:true,aura_configured:false,mcp_executor_enabled:false,provider_connections:1,mcp_connections:0,max_sessions:0,retention_days:0,active_sessions:0}
 
-test('审计日志筛选与详情',async({page})=>{
+for(const width of [1440,390])test('审计日志筛选与详情 · '+width,async({page})=>{
+  await page.setViewportSize({width,height:width===390?844:920})
   await page.route('**/api/me',route=>route.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
   await page.route('**/api/admin/audit?*',route=>{
     const result=new URL(route.request().url()).searchParams.get('result')
@@ -11,13 +12,18 @@ test('审计日志筛选与详情',async({page})=>{
   })
   await page.goto('/audit')
   await expect(page.getByRole('heading',{name:'审计日志'})).toBeVisible()
-  await expect(page.getByRole('table')).toContainText('批准')
-  await expect(page.getByRole('table')).toContainText('linzhou')
-  await expect(page.getByRole('table')).toContainText('zhouyao')
+  const row=page.locator('.od-detail-row:visible')
+  await expect(row).toContainText('批准')
+  await expect(row).toContainText('linzhou')
+  await expect(row).toContainText('zhouyao')
   const detail=page.getByRole('button',{name:'详情',exact:true})
-  await detail.click()
+  await row.getByText('zhouyao',{exact:true}).click()
   await expect(page.getByRole('dialog',{name:'审计详情'})).toContainText('audit-1')
   await expect(page.getByRole('dialog',{name:'审计详情'})).toContainText('pending/user')
+  await page.keyboard.press('Escape')
+  await expect(detail).toBeFocused()
+  await detail.press('Enter')
+  await expect(page.getByRole('dialog',{name:'审计详情'})).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(detail).toBeFocused()
   await page.locator('.ant-select[aria-label="操作结果"]').getByText('全部结果',{exact:true}).click()
