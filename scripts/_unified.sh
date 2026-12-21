@@ -70,8 +70,16 @@ case "${1:-}" in
     compose exec -T omni python -c 'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:8090/health",timeout=10).status)'
     ;;
   pull) compose pull --ignore-buildable ;;
+  upgrade)
+    config=$(compose config --format json)
+    compose pull --ignore-buildable
+    updated=$(printf '%s\n' "$config" | python3 scripts/image_upgrade.py)
+    [ "$updated" = yes ] || exit 0
+    compose down
+    exec sh "$0" start "${2:-minicpmo}"
+    ;;
   stop) compose down ;;
   ps) compose ps ;;
   logs) compose logs -f omni ;;
-  *) echo 'Usage: sh scripts/_unified.sh {build|config|pull|start minicpmo|start cascade_judge_9b|stop|ps|logs|verify}'; exit 2 ;;
+  *) echo 'Usage: sh scripts/_unified.sh {build|config|pull|upgrade|start minicpmo|start cascade_judge_9b|stop|ps|logs|verify}'; exit 2 ;;
 esac

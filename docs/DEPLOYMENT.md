@@ -67,15 +67,17 @@ Console 部署读取文件中这五项的单行字面值，忽略同名 Shell �
 # 构建机单独构建 Console，.env.build 中 PUSH=1 时同时推送
 sh scripts/console.sh build
 
-# 部署机首次安装或更新镜像
+# 部署机首次安装
 sh scripts/console.sh pull
 sh scripts/console.sh start
+# 日常升级
+sh scripts/console.sh upgrade
 sh scripts/console.sh ps
 sh scripts/console.sh logs
 sh scripts/console.sh stop
 ```
 
-Console、备份与推理服务启动均不构建镜像。Console API、Web 和备份使用同一仓库与标签，备份复用 API 镜像。更新同名标签先 pull，修改配置后直接 start。备份服务独立执行 backup-start。首次指定管理员仍可传 `--admin-subject`。
+Console、备份与推理服务启动均不构建镜像。Console API、Web 和备份使用同一仓库与标签，备份复用 API 镜像。`upgrade` 拉取 API 和 Web 镜像。拉取成功且镜像 ID 与现有容器不同时，执行 `stop` 再执行 `start`。首次部署和单独修改配置后使用 `start`。备份服务独立执行 `backup-start`。首次指定管理员仍可传 `--admin-subject`。
 
 ### 接入同机 AURA 2
 
@@ -235,6 +237,8 @@ sh scripts/pipeline.sh e2e pull
 | `aura` | AURA 2 融合响应判定级联（独立 Stage 容器） |
 
 四种流水线统一入口：`sh scripts/pipeline.sh <cascade_judge_9b|cascade|e2e|aura> start`。AURA 2 仅支持 Head + 四个独立模型 Stage。重启单个模型可用 `sh scripts/pipeline.sh aura restart llm`（或 asr/talker/code2wav）；详见 [AURA 部署](NATIVE_AURA.md)。端到端模式不启动独立 ASR/Judge/LLM/TTS 容器，详见 [端到端部署](END_TO_END.md)。
+
+日常升级执行 `sh scripts/pipeline.sh <profile> upgrade`。实例和 Node Agent 分别使用 `sh scripts/pipeline.sh instance <project> upgrade` 和 `sh scripts/pipeline.sh agent upgrade`。命令拉取当前部署配置的镜像，拉取成功且镜像 ID 与现有容器不同时才执行 `stop` 和 `start`。
 
 ```sh
 sh scripts/pipeline.sh e2e stop

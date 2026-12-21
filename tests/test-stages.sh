@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 mkdir -p "$tmp/scripts" "$tmp/bin"
-cp scripts/pipeline.sh scripts/_stages.sh "$tmp/scripts/"
+cp scripts/pipeline.sh scripts/_stages.sh scripts/_unified.sh scripts/_node_agent.sh scripts/image_upgrade.py "$tmp/scripts/"
 touch "$tmp/.env.pipeline"
 cat > "$tmp/bin/docker" <<'MOCK'
 #!/bin/sh
@@ -17,6 +17,22 @@ if [ "${OMNI_TTS_API_ENABLED:-0}" = 1 ]; then
   services="$services tts-api"
 fi
 case "$*" in
+  *"config --format json")
+    case "$*" in
+      *"-p omniduplex-unified "*) project=omniduplex-unified service=omni ;;
+      *"-p omniduplex-node-agent "*) project=omniduplex-node-agent service=agent ;;
+      *) project=omniduplex-stages service=head ;;
+    esac
+    printf '{"name":"%s","services":{"%s":{"image":"registry.test/omniduplex:mutable"}}}\n' "$project" "$service" ;;
+  "ps -a --no-trunc --filter label=com.docker.compose.project="*)
+    case "$5" in
+      *omniduplex-unified) service=omni ;;
+      *omniduplex-node-agent) service=agent ;;
+      *) service=head ;;
+    esac
+    printf 'existing-container\t%s\tFalse\n' "$service" ;;
+  "container inspect --format {{.Image}} existing-container") printf 'sha256:%064d\n' "${MOCK_DEPLOYED_IMAGE:-1}" ;;
+  *"pull --ignore-buildable"|*" pull") [ "${MOCK_PULL_FAIL:-0}" != 1 ] ;;
   "inspect --format "*State.StartedAt*)
     if [ "${MOCK_CHANGED:-0}" = 1 ] && grep -q 'force-recreate llm' "$DOCKER_LOG"; then echo 'head-id new true'; else echo 'head-id old true'; fi ;;
   *"ps -a -q "*) echo "worker-${*##* }" ;;
@@ -91,7 +107,7 @@ if OMNI_PARALLEL_STAGE_INIT=0 MOCK_HEAD=1 MOCK_FAIL=1 OMNI_STAGE_WAIT_SECONDS=0 
 if grep -F 'up -d --no-build --no-recreate --no-deps llm' "$DOCKER_LOG"; then exit 1; fi
 # Coordinated image upgrade is explicit, pinned and pre-pulled.
 : > "$DOCKER_LOG"
-if MOCK_HEAD=1 run cascade_judge_9b upgrade; then exit 1; fi
+if MOCK_HEAD=1 sh "$tmp/scripts/_stages.sh" cascade_judge_9b upgrade; then exit 1; fi
 test ! -s "$DOCKER_LOG"
 printf '%s\n' 'OMNI_IMAGE=registry.test/omniduplex:mutable' > "$tmp/.env.pipeline"
 if MOCK_HEAD=1 OMNI_CONFIRM_DRAINED=1 run cascade_judge_9b upgrade; then exit 1; fi
@@ -109,6 +125,22 @@ if grep -F ' down' "$DOCKER_LOG"; then exit 1; fi
 : > "$DOCKER_LOG"
 if MOCK_HEAD=1 MOCK_IMAGE_MISMATCH=1 OMNI_CONFIRM_DRAINED=1 run cascade_judge_9b upgrade; then exit 1; fi
 grep -F 'up -d --no-build --pull never --force-recreate' "$DOCKER_LOG"
+# The regular upgrade compares the pulled image to the deployed container.
+for profile in cascade cascade_judge_9b aura e2e agent; do
+  : > "$DOCKER_LOG"
+  run "$profile" upgrade
+  grep -E ' pull( --ignore-buildable)?$' "$DOCKER_LOG"
+  if grep -E ' (down|stop|up)( |$)' "$DOCKER_LOG"; then exit 1; fi
+  : > "$DOCKER_LOG"
+  if MOCK_DEPLOYED_IMAGE=2 MOCK_PULL_FAIL=1 run "$profile" upgrade; then exit 1; fi
+  if grep -E ' (down|stop|up)( |$)' "$DOCKER_LOG"; then exit 1; fi
+  : > "$DOCKER_LOG"
+  MOCK_DEPLOYED_IMAGE=2 run "$profile" upgrade
+  steps=$(grep -E ' (pull|down|stop|up)( |$)' "$DOCKER_LOG" | sed -E 's/^.* (pull|down|stop|up)( .*|$)/\1/' | head -n 3)
+  stop=down
+  if [ "$profile" = agent ]; then stop=stop; fi
+  test "$steps" = "$(printf 'pull\n%s\nup' "$stop")"
+done
 # The public cascade command pulls the shared deployment and accepts a service name.
 : > "$DOCKER_LOG"
 run cascade pull

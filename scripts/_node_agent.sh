@@ -23,7 +23,16 @@ shift
 case "$action" in
   start) [ "$#" -eq 0 ]; compose up -d --no-build agent ;;
   ps|pull|stop|restart|down) [ "$#" -eq 0 ]; compose "$action" ;;
+  upgrade)
+    [ "$#" -eq 0 ] || exit 2
+    config=$(compose config --format json)
+    compose pull
+    updated=$(printf '%s\n' "$config" | python3 scripts/image_upgrade.py)
+    [ "$updated" = yes ] || exit 0
+    compose stop
+    compose up -d --no-build agent
+    ;;
   logs) [ "$#" -eq 0 ]; compose logs --tail 100 agent ;;
   token) [ "$#" -eq 2 ]; compose exec -T agent python /srv/control/node_agent.py token "$@" ;;
-  *) echo 'pipeline.sh agent {start|stop|ps|logs|pull|restart|down|token PROJECT monitor|control}' >&2; exit 2 ;;
+  *) echo 'pipeline.sh agent {start|stop|ps|logs|pull|upgrade|restart|down|token PROJECT monitor|control}' >&2; exit 2 ;;
 esac
