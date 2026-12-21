@@ -9,6 +9,13 @@ def main():
         raise SystemExit("Pass --deploy-config explicitly")
     config_path = Path(sys.argv[sys.argv.index("--deploy-config") + 1])
     config = yaml.safe_load(config_path.read_text())
+    from omniduplex_native.stage_otel import stage_process_logs
+    pipeline = config.get("pipeline") if isinstance(config, dict) else None
+    with stage_process_logs(pipeline, sys.argv):
+        run_config(config)
+
+
+def run_config(config):
     from omniduplex_native.api_profile import prepare_profile
     try:
         profile_dir = prepare_profile(config, sys.argv)
@@ -31,9 +38,16 @@ def main():
     configure(head=pipeline in ("omniduplex_cascade_judged", "aura_omni")
               and "--headless" not in sys.argv)
     from vllm_omni.entrypoints.cli.main import main as upstream_main
+    from omniduplex_native import otel_logs
+    component = {"omniduplex_cascade_judged": "cascade", "aura_omni": "aura"}.get(pipeline)
+    logs = bool(component and "--headless" not in sys.argv and otel_logs.configure(component))
+    if logs:
+        otel_logs.emit(component, "runtime.started")
     try:
         upstream_main()
     finally:
+        if logs:
+            otel_logs.shutdown(component)
         if profile_dir is not None:
             profile_dir.cleanup()
 

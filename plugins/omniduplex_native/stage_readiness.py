@@ -42,6 +42,9 @@ def snapshot(engine, *, now=None):
 def install(app):
     from fastapi import Request
     from fastapi.responses import JSONResponse
+    from omniduplex_native.stage_otel import report_routable
+
+    observed_routable = set()
 
     @app.get("/internal/omniduplex/stage-readiness", include_in_schema=False)
     async def stage_readiness(request: Request):
@@ -56,4 +59,9 @@ def install(app):
             result["warmup_pending"] = warmup is not None and not warmup.is_set()
         except Exception:
             return JSONResponse({"detail": "unavailable"}, status_code=503)
+        try:
+            report_routable(result, observed_routable)
+        except Exception:
+            # Diagnostics never change the private readiness endpoint.
+            pass
         return JSONResponse(result, headers={"Cache-Control": "no-store"})

@@ -1,0 +1,62 @@
+# Standalone smoke example for hosts without an existing Collector.
+# Existing Collectors: merge the logs pipeline with their existing OTLP receiver.
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 127.0.0.1:4318
+        max_request_body_size: 65536
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 128
+    spike_limit_mib: 32
+  filter/native_logs:
+    error_mode: propagate
+    logs:
+      log_record:
+        - 'instrumentation_scope.name != "omniduplex.native.operational"'
+        - 'attributes["omniduplex.component"] != "cascade" and attributes["omniduplex.component"] != "aura" and attributes["omniduplex.component"] != "asr" and attributes["omniduplex.component"] != "llm" and attributes["omniduplex.component"] != "tts" and attributes["omniduplex.component"] != "stage_asr" and attributes["omniduplex.component"] != "stage_judge" and attributes["omniduplex.component"] != "stage_llm" and attributes["omniduplex.component"] != "stage_talker" and attributes["omniduplex.component"] != "stage_code2wav"'
+        - 'body != "Native process entered its service lifecycle" and body != "Native process is stopping" and body != "Native request reached its terminal state" and body != "API worker rejected a request at capacity" and body != "Native GPU Stage entered startup" and body != "Native GPU Stage process relaunched in the same container" and body != "Native GPU Stage process exit was observed" and body != "Native GPU Stage process reported a fixed failure code" and body != "Native Head observed a routable GPU Stage"'
+  transform/native_logs:
+    error_mode: propagate
+    log_statements:
+      - context: resource
+        statements:
+          - 'keep_keys(attributes, ["service.name", "omniduplex.component"])'
+      - context: log
+        statements:
+          - 'keep_keys(attributes, ["omniduplex.component", "omniduplex.event", "omniduplex.outcome", "omniduplex.duration_ms", "omniduplex.stage", "omniduplex.error_code"])'
+  batch/native_logs:
+    timeout: 1s
+    send_batch_size: 32
+    send_batch_max_size: 32
+
+exporters:
+  debug/standalone_smoke:
+    verbosity: basic
+  file/native_logs:
+    path: /var/lib/omniduplex/otel/native-logs.jsonl
+    rotation:
+      max_megabytes: 16
+      max_backups: 3
+      max_days: 7
+
+service:
+  telemetry:
+    metrics:
+      level: none
+  pipelines:
+    traces/standalone_smoke:
+      receivers: [otlp]
+      processors: [memory_limiter]
+      exporters: [debug/standalone_smoke]
+    metrics/standalone_smoke:
+      receivers: [otlp]
+      processors: [memory_limiter]
+      exporters: [debug/standalone_smoke]
+    logs/native:
+      receivers: [otlp]
+      processors: [memory_limiter, filter/native_logs, transform/native_logs, batch/native_logs]
+      exporters: [file/native_logs]

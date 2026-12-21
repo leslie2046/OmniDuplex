@@ -13,6 +13,7 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 from starlette.requests import ClientDisconnect
 
+from omniduplex_native import otel_logs
 from omniduplex_native.api_capacity import Admission, DEFAULT_CAPACITY, capacity_from_env
 from omniduplex_native.api_worker_metrics import worker_lifespan
 from omniduplex_native.api_request_metrics import RequestMetrics
@@ -35,7 +36,7 @@ class WorkerEndpoint:
 
 def create_app(resolver, provider_stream=stream_chat, *, max_concurrent=None):
     capacity = Admission(MAX_CONCURRENT if max_concurrent is None else max_concurrent)
-    metrics = RequestMetrics()
+    metrics = RequestMetrics("llm")
     async def health(request):
         return Response(status_code=204)
 
@@ -45,6 +46,7 @@ def create_app(resolver, provider_stream=stream_chat, *, max_concurrent=None):
     async def generate(request):
         span = metrics.tracing.start("llm", request.headers.getlist("traceparent"))
         if not capacity.try_acquire():
+            otel_logs.emit("llm", "worker.capacity_rejected")
             finish_span(span, "capacity_exhausted")
             return Response(status_code=503)
         observation = metrics.begin(span=span)

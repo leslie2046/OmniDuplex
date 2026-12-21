@@ -210,6 +210,9 @@ services:
       io.omniduplex.stage-profile: "${OMNI_STAGE_PROFILE:?select a native stage profile}"
     entrypoint: ["python", "-m", "omniduplex_native.api_tts_worker"]
     environment:
+      OMNI_OTEL_ENABLED: "${OMNI_OTEL_ENABLED:-0}"
+      OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-http://127.0.0.1:4318}"
       OMNI_TTS_API_RESOLVE_URL: "${OMNI_TTS_API_RESOLVE_URL:-}"
       OMNI_TTS_API_RESOLVE_TOKEN: "${OMNI_TTS_API_RESOLVE_TOKEN:-}"
       OMNI_TTS_API_MAX_CONCURRENT: "${OMNI_TTS_API_MAX_CONCURRENT:-4}"

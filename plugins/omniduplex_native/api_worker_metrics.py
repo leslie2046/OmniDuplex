@@ -1,8 +1,10 @@
 """Independent opt-in metrics for CPU API workers; no request content."""
+import asyncio
 from contextlib import asynccontextmanager
 import logging
 import os
 
+from omniduplex_native import otel_logs
 from omniduplex_native.api_rpc_trace import configure_worker_tracing
 
 logger = logging.getLogger(__name__)
@@ -23,21 +25,24 @@ def worker_lifespan(kind, admission, requests=None):
                     trace_provider = configure_worker_tracing(kind, requests.tracing)
                 except Exception:
                     logger.warning("API worker trace export initialization failed")
+        logs = otel_logs.configure(kind)
+        if logs:
+            otel_logs.emit(kind, "runtime.started")
         try:
             yield
         finally:
+            if logs:
+                await asyncio.to_thread(otel_logs.shutdown, kind)
             if requests is not None:
                 requests.detach()
                 requests.tracing.detach()
             if provider is not None:
                 # Exporter shutdown must not block the worker event loop.
-                import asyncio
                 try:
                     await asyncio.to_thread(provider.shutdown, timeout_millis=3000)
                 except Exception:
                     logger.warning("API worker metric export shutdown failed")
             if trace_provider is not None:
-                import asyncio
                 try:
                     await asyncio.to_thread(trace_provider.shutdown)
                 except Exception:
