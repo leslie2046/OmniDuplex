@@ -27,8 +27,9 @@ except ImportError:
 @unittest.skipIf(ExportLogsServiceRequest is None, "optional OpenTelemetry SDK not installed")
 class LogsTest(unittest.TestCase):
     def setUp(self):
-        self.env = patch.dict(os.environ, {"OMNI_OTEL_LOGS_ENABLED": "1",
-                                          "OMNI_OTEL_LOGS_ENDPOINT": otel_logs.DEFAULT_ENDPOINT})
+        self.env = patch.dict(os.environ, {"OMNI_OTEL_ENABLED": "1",
+                                          "OTEL_EXPORTER_OTLP_ENDPOINT": otel_logs.DEFAULT_OTLP_BASE,
+                                          "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf"})
         self.env.start()
         self.state = patch.object(otel_logs, "_sinks", {})
         self.state.start()
@@ -39,22 +40,38 @@ class LogsTest(unittest.TestCase):
         self.state.stop()
         self.env.stop()
 
-    def test_disabled_does_not_construct_exporter_even_if_tracing_enabled(self):
-        with patch.dict(os.environ, {"OMNI_OTEL_ENABLED": "1", "OMNI_OTEL_LOGS_ENABLED": "0"}):
+    def test_disabled_ignores_obsolete_log_enable_setting(self):
+        with patch.dict(os.environ, {"OMNI_OTEL_ENABLED": "0", "OMNI_OTEL_LOGS_ENABLED": "1"}):
             with patch.object(otel_logs, "_make_exporter") as make:
                 self.assertFalse(otel_logs.configure("aura"))
                 otel_logs.emit("aura", "request.finished", outcome="failed")
                 make.assert_not_called()
 
+    def test_shared_base_appends_signal_path_for_http_and_https(self):
+        for base, expected in (("http://10.20.30.40:4318", "http://10.20.30.40:4318/v1/logs"),
+                               ("https://collector.example/otlp/", "https://collector.example/otlp/v1/logs"),
+                               ("http://[::1]:4318/", "http://[::1]:4318/v1/logs"),
+                               ("", "http://127.0.0.1:4318/v1/logs")):
+            with self.subTest(base=base):
+                with patch.dict(os.environ, {"OTEL_EXPORTER_OTLP_ENDPOINT": base,
+                                             "OMNI_OTEL_LOGS_ENDPOINT": "http://ignored.invalid/"}):
+                    self.assertEqual(otel_logs._endpoint(), expected)
+        with patch.dict(os.environ, {"OMNI_OTEL_ENABLED": "TRUE", "OMNI_OTEL_LOGS_ENABLED": "0"}):
+            self.assertTrue(otel_logs.enabled())
+            self.assertTrue(telemetry.enabled())
+
     def test_bad_endpoint_fails_open_without_sensitive_diagnostic(self):
-        for endpoint in ("https://other.invalid/v1/logs", "http://localhost:4319/v1/logs",
-                         "http://127.0.0.1:0/v1/metrics", f"http://user:{SECRET}@127.0.0.1:4319/v1/logs",
-                         "http://127.0.0.1:4319/v1/logs?token=x"):
+        for endpoint in ("ftp://collector.invalid", "http:///missing", "http://127.0.0.1:0/base",
+                         f"http://user:{SECRET}@127.0.0.1:4318/otlp",
+                         "http://127.0.0.1:4318/otlp?token=x", "https://collector.example/#hidden"):
             with self.subTest(endpoint=endpoint):
-                with patch.dict(os.environ, {"OMNI_OTEL_LOGS_ENDPOINT": endpoint}):
+                with patch.dict(os.environ, {"OTEL_EXPORTER_OTLP_ENDPOINT": endpoint}):
                     with self.assertLogs(otel_logs.__name__, "WARNING") as output:
                         self.assertFalse(otel_logs.configure("cascade"))
                 self.assertNotIn(SECRET, str(output.output))
+        with patch.dict(os.environ, {"OTEL_EXPORTER_OTLP_PROTOCOL": "grpc"}):
+            with self.assertLogs(otel_logs.__name__, "WARNING"):
+                self.assertFalse(otel_logs.configure("cascade"))
 
     def test_whitelist_transport_and_no_global_log_forwarding(self):
         captured = []
@@ -71,9 +88,8 @@ class LogsTest(unittest.TestCase):
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                endpoint = f"http://127.0.0.1:{server.server_port}/v1/logs"
-                with patch.dict(os.environ, {"OMNI_OTEL_LOGS_ENDPOINT": endpoint,
-                                             "OMNI_OTEL_ENABLED": "0",
+                base = f"http://127.0.0.1:{server.server_port}/otlp/"
+                with patch.dict(os.environ, {"OTEL_EXPORTER_OTLP_ENDPOINT": base,
                                              "OTEL_EXPORTER_OTLP_HEADERS": f"Authorization={SECRET}",
                                              "OTEL_RESOURCE_ATTRIBUTES": f"secret={SECRET}",
                                              "OTEL_EXPORTER_OTLP_LOGS_HEADERS": f"Cookie={SECRET},X-Api-Key={SECRET}",
@@ -99,7 +115,7 @@ class LogsTest(unittest.TestCase):
                 thread.join()
         records = []
         for path, headers, wire in captured:
-            self.assertEqual(path, "/v1/logs")
+            self.assertEqual(path, "/otlp/v1/logs")
             self.assertTrue({"authorization", "cookie", "x-api-key"}.isdisjoint(k.lower() for k in headers))
             self.assertNotIn(SECRET.encode(), wire)
             request = ExportLogsServiceRequest.FromString(wire)
@@ -239,11 +255,12 @@ class LogsTest(unittest.TestCase):
             with socket.socket() as probe:
                 probe.bind(("127.0.0.1", 0))
                 port = probe.getsockname()[1]
-            endpoint = f"http://127.0.0.1:{port}/v1/logs"
+            base = f"http://127.0.0.1:{port}"
             output = temp / "logs.jsonl"
             yaml = temp / "collector.yaml"
-            yaml.write_text(config.read_text().replace("127.0.0.1:4319", f"127.0.0.1:{port}"))
-            env = {**os.environ, "OMNI_OTEL_LOGS_FILE": str(output)}
+            yaml.write_text(config.read_text().replace("127.0.0.1:4318", f"127.0.0.1:{port}")
+                            .replace("/var/lib/omniduplex/otel/native-logs.jsonl", str(output)))
+            env = dict(os.environ)
             subprocess.run([binary, "validate", "--config", str(yaml)], env=env, check=True, timeout=10)
             process = subprocess.Popen([binary, "--config", str(yaml)], env=env,
                                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -257,7 +274,18 @@ class LogsTest(unittest.TestCase):
                         if time.monotonic() >= deadline or process.poll() is not None:
                             self.fail("collector did not start")
                         time.sleep(0.05)
-                with patch.dict(os.environ, {"OMNI_OTEL_LOGS_ENDPOINT": endpoint}):
+                import requests
+                # A shared smoke receiver must keep all three HTTP signal paths.
+                transport = requests.Session()
+                transport.trust_env = False
+                try:
+                    for signal in ("traces", "metrics"):
+                        response = transport.post(f"{base}/v1/{signal}", data=b"",
+                                                  headers={"Content-Type": "application/x-protobuf"}, timeout=2)
+                        self.assertEqual(response.status_code, 200)
+                finally:
+                    transport.close()
+                with patch.dict(os.environ, {"OTEL_EXPORTER_OTLP_ENDPOINT": base}):
                     self.assertTrue(otel_logs.configure("tts"))
                     otel_logs.emit("tts", "runtime.started")
                     otel_logs.emit("tts", "request.finished", outcome="success")
@@ -276,7 +304,7 @@ class LogsTest(unittest.TestCase):
                     otel_logs.emit("cascade", "stage.routable", stage=SECRET)
                     otel_logs.shutdown("cascade")
                 unrelated = sdk.LoggerProvider(shutdown_on_exit=False)
-                exporter = otel_logs._make_exporter(endpoint)
+                exporter = otel_logs._make_exporter(base + "/v1/logs")
                 real_export = exporter.export
                 sent = []
                 def export(records):

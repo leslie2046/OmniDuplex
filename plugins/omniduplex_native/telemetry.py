@@ -20,7 +20,7 @@ _configured_pid = None
 
 
 def enabled():
-    return os.getenv("OMNI_OTEL_ENABLED", "0").lower() in {"1", "true", "yes"}
+    return otel_logs.enabled()
 
 
 def configure(*, head=True):

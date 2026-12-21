@@ -1,9 +1,10 @@
-# Optional, dedicated same-host receiver. Do not publish or reverse-proxy this port.
+# Standalone smoke example for hosts without an existing Collector.
+# Existing Collectors: merge the logs pipeline with their existing OTLP receiver.
 receivers:
-  otlp/native_logs:
+  otlp:
     protocols:
       http:
-        endpoint: 127.0.0.1:4319
+        endpoint: 127.0.0.1:4318
         max_request_body_size: 65536
 
 processors:
@@ -27,14 +28,16 @@ processors:
       - context: log
         statements:
           - 'keep_keys(attributes, ["omniduplex.component", "omniduplex.event", "omniduplex.outcome", "omniduplex.duration_ms", "omniduplex.stage", "omniduplex.error_code"])'
-  batch:
+  batch/native_logs:
     timeout: 1s
     send_batch_size: 32
     send_batch_max_size: 32
 
 exporters:
+  debug/standalone_smoke:
+    verbosity: basic
   file/native_logs:
-    path: ${env:OMNI_OTEL_LOGS_FILE:-/var/lib/omniduplex/otel/native-logs.jsonl}
+    path: /var/lib/omniduplex/otel/native-logs.jsonl
     rotation:
       max_megabytes: 16
       max_backups: 3
@@ -45,7 +48,15 @@ service:
     metrics:
       level: none
   pipelines:
+    traces/standalone_smoke:
+      receivers: [otlp]
+      processors: [memory_limiter]
+      exporters: [debug/standalone_smoke]
+    metrics/standalone_smoke:
+      receivers: [otlp]
+      processors: [memory_limiter]
+      exporters: [debug/standalone_smoke]
     logs/native:
-      receivers: [otlp/native_logs]
-      processors: [memory_limiter, filter/native_logs, transform/native_logs, batch]
+      receivers: [otlp]
+      processors: [memory_limiter, filter/native_logs, transform/native_logs, batch/native_logs]
       exporters: [file/native_logs]

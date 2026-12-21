@@ -5,7 +5,7 @@ import math
 import os
 import threading
 import time
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 logger = logging.getLogger(__name__)
 SCOPE = "omniduplex.native.operational"
@@ -31,21 +31,28 @@ EVENTS = {"runtime.started": "Native process entered its service lifecycle",
           "stage.exited": "Native GPU Stage process exit was observed",
           "stage.failed": "Native GPU Stage process reported a fixed failure code",
           "stage.routable": "Native Head observed a routable GPU Stage"}
-DEFAULT_ENDPOINT = "http://127.0.0.1:4319/v1/logs"
+DEFAULT_OTLP_BASE = "http://127.0.0.1:4318"
 _QUEUE, _BATCH = 256, 32
 _RATE, _BURST = 20, 40
 _sinks = {}
 _lock = threading.Lock()
 
 
+def enabled():
+    return os.getenv("OMNI_OTEL_ENABLED", "0").lower() in {"1", "true", "yes"}
+
+
 def _endpoint():
-    endpoint = os.getenv("OMNI_OTEL_LOGS_ENDPOINT", DEFAULT_ENDPOINT)
-    parts = urlsplit(endpoint)
-    if (parts.scheme != "http" or parts.hostname not in ("127.0.0.1", "::1")
-            or parts.port is None or parts.path != "/v1/logs" or parts.query or parts.fragment
+    base = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT") or DEFAULT_OTLP_BASE
+    if (base != base.strip() or any(ord(ch) < 33 or ch == "\\" for ch in base)
+            or "?" in base or "#" in base):
+        raise ValueError("Invalid OTLP/HTTP base endpoint")
+    parts = urlsplit(base)
+    port = parts.port  # Detect malformed ports before constructing the exporter.
+    if (parts.scheme not in ("http", "https") or not parts.hostname or port == 0
             or parts.username is not None or parts.password is not None):
-        raise ValueError("A private loopback OTLP/HTTP Logs endpoint is required")
-    return endpoint
+        raise ValueError("An OTLP/HTTP base endpoint without URI credentials is required")
+    return urlunsplit((parts.scheme, parts.netloc, parts.path.rstrip("/") + "/v1/logs", "", ""))
 
 
 def _make_exporter(endpoint):
@@ -55,21 +62,25 @@ def _make_exporter(endpoint):
     except ImportError:  # SDK 1.35
         from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
 
-    class LocalSession(requests.Session):
+    # requests normalizes the operator-provided host and URL encoding (e.g. IPv6).
+    expected_url = requests.Request("POST", endpoint).prepare().url
+    ca = os.getenv("OTEL_EXPORTER_OTLP_CERTIFICATE") or True
+
+    class LogsSession(requests.Session):
         def send(self, request, **kwargs):
-            if request.url != endpoint or request.method != "POST":
+            if request.url != expected_url or request.method != "POST":
                 raise ValueError("Unexpected native logs destination")
             # Some SDK versions merge inherited OTEL headers even when headers
             # are explicit. Enforce the final wire allowlist after preparation.
             for name in list(request.headers):
                 if name.lower() not in ("content-type", "content-length", "content-encoding"):
                     request.headers.pop(name)
-            kwargs.update(allow_redirects=False, verify=True, cert=None, proxies={})
+            kwargs.update(allow_redirects=False, verify=ca, cert=None, proxies={})
             return super().send(request, **kwargs)
 
-    session = LocalSession()
+    session = LogsSession()
     session.trust_env = False
-    return OTLPLogExporter(endpoint=endpoint, timeout=1, session=session,
+    return OTLPLogExporter(endpoint=expected_url, timeout=1, session=session,
                            headers={"Content-Type": "application/x-protobuf"})
 
 
@@ -106,9 +117,11 @@ class _Sink:
 
 
 def configure(component):
-    if component not in SERVICES or os.getenv("OMNI_OTEL_LOGS_ENABLED", "0") != "1":
+    if component not in SERVICES or not enabled():
         return False
     try:
+        if os.getenv("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf") != "http/protobuf":
+            raise ValueError("Native logs use OTLP HTTP/protobuf")
         with _lock:
             old = _sinks.get(component)
             if old is not None and old.pid == os.getpid():
