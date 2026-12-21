@@ -99,12 +99,12 @@ try {
   await expect(member.getByText('共 1 条')).toBeVisible()
   await appNav.getByRole('link',{name:'API 密钥',exact:true}).click()
   await member.getByText('创建密钥').click()
-  await modal.locator('input').first().fill('移动端')
+  await modal.getByLabel('名称',{exact:true}).fill('移动端')
   await confirm.click()
   let first
-  for(const rotate of [false,true]){
-    if(rotate){
-      await member.getByRole('button',{name:/轮\s*换/}).click()
+  for(const reset of [false,true]){
+    if(reset){
+      await member.getByRole('button',{name:/^重\s*置$/}).click()
       await confirm.click()
     }
     await expect(modal.getByText('我已保存')).toBeVisible()
@@ -116,16 +116,26 @@ try {
     await expect(modal).toHaveCount(0)
     expect((await member.locator('body').innerText()).includes(secret)).toBe(false)
   }
-  await member.getByRole('button',{name:/吊\s*销/}).click()
-  await confirm.click()
-  await expect(member.getByText('已吊销',{exact:true}).filter({visible:true})).toHaveCount(2)
   const keyCards=member.locator('.keyCards')
+  const revoked=keyCards.getByText('已吊销',{exact:true})
+  await expect(revoked).toHaveCount(1)
+  const toggle=keyCards.getByRole('switch',{name:/^启用 od_sk_/})
+  await expect(toggle).toBeChecked()
+  await toggle.click()
+  await expect(modal).toContainText('停用 API Key')
+  await confirm.click()
+  await expect(toggle).not.toBeChecked()
+  await member.reload()
+  await expect(toggle).toHaveAttribute('aria-checked','false')
+  await toggle.click()
+  await expect(toggle).toBeChecked()
+  await expect(revoked).toHaveCount(1)
   const keyName=keyCards.getByRole('button',{name:'移动端',exact:true}).first()
   await keyName.click()
   await expect(member.getByRole('dialog').getByText('权限范围')).toBeVisible()
   await member.keyboard.press('Escape')
   await expect(keyName).toBeFocused()
-  await member.getByLabel('搜索用途或密钥前缀').fill('not-found')
+  await member.getByLabel('搜索名称或前缀').fill('not-found')
   await expect(member.getByText('没有匹配的密钥')).toBeVisible()
   await member.getByRole('button',{name:'清除筛选'}).click()
   await expect(member.getByText('共 2 条')).toBeVisible()
@@ -282,7 +292,7 @@ try {
   await admin.getByRole('button',{name:'注册 MCP 服务'}).click()
   const mcpDialog=admin.getByRole('dialog')
   await mcpDialog.getByLabel('服务名称').fill('数据库 MCP 测试')
-  await mcpDialog.getByLabel('工具命名前缀').fill('dbtest')
+  await mcpDialog.getByLabel('服务标识').fill('dbtest')
   await mcpDialog.getByLabel('Endpoint').fill('https://mcp.invalid/mcp?token=private-mcp-test')
   await mcpDialog.getByLabel('Authorization（可选）').fill('Bearer private-mcp-test')
   // Ant Design may insert a space between the two Chinese characters.
