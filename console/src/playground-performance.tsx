@@ -1,6 +1,4 @@
-import { useState } from 'react'
 import { responseStages, type ResponseTrace } from './performance'
-import { Button } from './ui'
 import type { InputTiming, PacketTiming } from './call'
 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0
@@ -43,10 +41,10 @@ export function LatencySummary({input,packet,typed}:Timing){
 
 function Timeline({groups,scale}:{groups:Group[];scale:number}){
   const x=(value:number)=>Math.min(100,value*100/scale)
-  const ticks=[0,1,2,3,4].map(n=>Math.round(n*scale/4))
-  return <div className="turnTiming">
+  const ticks=Array.from({length:scale/100+1},(_,i)=>i*100)
+  return <div className="turnTimingScroll"><div className="turnTiming">
     <div className="turnTimingRow turnTimingHead"><span>指标（ms）</span><div className="turnTimingTicks">
-      {ticks.map(tick=><small key={tick}>{tick}</small>)}
+      {ticks.map(tick=><small key={tick}><span>{tick}</span></small>)}
     </div><span>首输出</span><span>耗时</span></div>
     {groups.map(group=><div className="turnClock" key={group.label}>
       <h4>{group.label}</h4>
@@ -56,7 +54,7 @@ function Timeline({groups,scale}:{groups:Group[];scale:number}){
         const waiting=first!=null&&visible
         return <div className="turnTimingRow" key={row.id} data-stage={row.label}><span>{row.label}</span>
           <svg className="turnTimingTrack" viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true">
-            {[0,25,50,75,100].map(tick=><path key={tick} d={'M'+tick+' 0 V20'} className="turnTimingGrid" vectorEffect="non-scaling-stroke"/>)}
+            {ticks.map(tick=><path key={tick} d={'M'+x(tick)+' 0 V20'} className="turnTimingGrid" vectorEffect="non-scaling-stroke"/>)}
             {visible&&(!waiting||first<end)&&<rect x={x(waiting?first:start)} y="6" width={Math.max(0,x(end)-x(waiting?first:start))} height="8" rx="1" className={row.complete===false?'turnTimingBar turnTimingPartial':'turnTimingBar'}/>}
             {waiting&&<rect x={x(start)} y="6" width={Math.max(0,x(first)-x(start))} height="8" rx="1" className="turnTimingBar turnTimingWait"/>}
             {waiting&&first<=scale&&<path d={'M'+x(first)+' 4 V16'} className="turnTimingFirst" vectorEffect="non-scaling-stroke"/>}
@@ -65,11 +63,10 @@ function Timeline({groups,scale}:{groups:Group[];scale:number}){
         </div>
       })}
     </div>)}
-  </div>
+  </div></div>
 }
 
 export function PlaygroundResponse({traces,model,input,packet,typed}:Timing&{traces:ResponseTrace[];model?:string}){
-  const [full,setFull]=useState(false)
   const latency=latencyRows({input,packet,typed})
   const anchor=elapsed(input?.speechEndAt,input?.startedAt)
   const endpoint=elapsed(input?.speechEndAt,input?.endpointAt)
@@ -91,17 +88,13 @@ export function PlaygroundResponse({traces,model,input,packet,typed}:Timing&{tra
     })),
     {label:'首包延迟 · '+(typed?'文字提交':anchor===null?'ASR 完成事件':'发声结束（估算）'),rows:latency},
   ]
-  const scaleFor=(values:number[])=>{
-    const target=Math.max(1,...values)/4, base=10**Math.floor(Math.log10(Math.max(1,target)))
-    return ([1,2,2.5,5,10].find(step=>step*base>=target)??10)*base*4
-  }
-  const fullScale=scaleFor(groups.flatMap(group=>group.rows.flatMap(row=>[row.start,row.first,row.end]).filter(finite)))
-  const shortScale=Math.max(2000,Math.ceil(Math.max(0,...latency.map(row=>row.end??0))/500)*500)
-  const scale=full?fullScale:Math.min(shortScale,fullScale)
+  const end=Math.max(0,...groups.flatMap(group=>group.rows.map(row=>row.end??0)))
+  const firstPacket=Math.max(0,...latency.map(row=>row.end??0))
+  const scale=Math.max(100,Math.ceil((firstPacket||Math.min(end,2000))/100)*100)
   return <section className="turnWaterfall">
-    <div className="turnDrawerMeta"><h3>性能瀑布图</h3><Button onClick={()=>setFull(!full)}>{full?'首包视图':'完整视图'}</Button></div>
-    <small>{shift!==null?'统一零点 · 发声结束（估算） · ASR 完成事件对齐（含网络误差）':'统一毫秒刻度 · 服务端与客户端各用独立零点'}</small>
+    <div className="turnDrawerMeta"><h3>性能瀑布图</h3></div>
+    <small>{shift!==null?'统一零点 · 发声结束（客户端估算） · ASR 完成事件对齐（含网络误差）':'统一毫秒刻度 · 服务端与客户端各用独立零点'}</small>
     <Timeline groups={groups} scale={scale}/>
-    <small>{scale<fullScale?'首包视图截取时间窗口，右侧保留完整观测耗时。':''}浅色为等待首输出，实色为后续处理，竖线为首输出。≈ 为估算，≥ 为已观测下限。语音 TTFT / TTFA 从 ASR 完成起算，E2E 从估算发声结束起算。文字从提交起算。缺失值显示为 —。</small>
+    <small>{scale<end?'首包视图截取时间窗口，右侧保留完整观测耗时。':''}浅色为等待首输出，实色为后续处理，竖线为首输出。≈ 为估算，≥ 为已观测下限。语音 TTFT / TTFA 从 ASR 完成起算，E2E 从估算发声结束起算。文字从提交起算。缺失值显示为 —。</small>
   </section>
 }

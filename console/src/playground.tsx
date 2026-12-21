@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { memo, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -19,6 +19,29 @@ type App = Schema['AppView']
 type RealtimeApp = App & { model: RealtimeModel }
 type Detail = { turn?: Turn; line: Line }
 type Phase = '未连接' | '连接中' | '通话中' | '已结束'
+
+type WireEvent={at:string;direction:string;type:string;raw:string}
+const EventRow=memo(function EventRow({entry}:{entry:WireEvent}){
+  const [open,setOpen]=useState(!['input_audio_buffer.append','response.audio.delta','response.output_audio.delta'].includes(entry.type))
+  return <details open={open} onToggle={event=>setOpen(event.currentTarget.open)}>
+    <summary><time>{entry.at}</time>  <span data-send={entry.direction==='发送'}>{entry.direction}</span>  {entry.type}</summary>
+    {open&&<pre>{entry.raw}</pre>}
+  </details>
+})
+
+function EventLog({events}:{events:{current:WireEvent[]}}){
+  const [rows,setRows]=useState(()=>events.current.slice())
+  useEffect(()=>{
+    const timer=window.setInterval(()=>{
+      const current=events.current
+      setRows(old=>old.length===current.length&&old[0]===current[0]?old:current.slice())
+    },150)
+    return ()=>window.clearInterval(timer)
+  },[events])
+  return rows.length?<div className="eventLog" tabIndex={0} aria-label="Realtime 事件记录">
+    {rows.map((entry,index)=><EventRow key={index} entry={entry}/>)}
+  </div>:<Empty description="暂无连接事件"/>
+}
 
 export default function Playground({session,appId}:{session:Session;appId?:string}) {
   const list=useQuery({queryKey:['apps',session.user.id],queryFn:()=>request<App[]>('/api/me/apps')})
@@ -120,8 +143,8 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const [traces,setTraces]=useState<LiveTrace[]>([])
   const [links,setLinks]=useState<ResponseLinks>({})
   const [detail,setDetail]=useState<Detail>()
-  const [tools,setTools]=useState<ToolRecord[]>([])
-  const [events,setEvents]=useState<{at:string;direction:string;type:string}[]>([])
+  const [tools,setTools]=useState<(ToolRecord & {afterLine?:string})[]>([])
+  const events=useRef<WireEvent[]>([])
   const [inputs,setInputs]=useState(new Map<string,InputTiming>())
   const [packets,setPackets]=useState(new Map<string,PacketTiming>())
   const trigger=useRef<HTMLElement>(null)
@@ -151,7 +174,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     setMuted(false)
     setInterruptible(false)
     setLines([])
-    setEvents([])
+    events.current=[]
     setTools([])
     setTraces([])
     setLinks({})
@@ -159,6 +182,8 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     setPackets(new Map())
     setDetail(undefined)
     level.current=0
+    const seenLines=new Set<string>()
+    let lastLine:string|undefined
     const call=new Call({
       waiting:setWaiting,
       interruptible:setInterruptible,
@@ -167,29 +192,42 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
       performance:record=>setTraces(previous=>[...previous.filter(r=>r.id!==record.id).slice(-99),record]),
       inputTiming:(id,row)=>setInputs(previous=>recordTiming(previous,id,row)),
       packetTiming:(id,row)=>setPackets(previous=>recordTiming(previous,id,row)),
-      tool:record=>setTools(previous=>{
-        if(!previous.some(item=>item.call_id===record.call_id))return [...previous.slice(-199),record]
-        return previous.map(item=>item.call_id===record.call_id?{...item,...Object.fromEntries(Object.entries(record).filter(([,value])=>value!==undefined))}:item)
-      }),
+      tool:record=>{
+        // Capture the first appearance, even when React batches multiple socket callbacks.
+        const afterLine=lastLine
+        setTools(previous=>{
+          if(!previous.some(item=>item.call_id===record.call_id))return [...previous,{...record,afterLine}]
+          return previous.map(item=>item.call_id===record.call_id?{...item,...Object.fromEntries(Object.entries(record).filter(([,value])=>value!==undefined))}:item)
+        })
+      },
       connected:()=>{
         setPhase('通话中')
         if(firstText&&call.sendText(firstText))setDraft(previous=>previous===firstText?'':previous)
       },
-      event:(direction,type)=>setEvents(previous=>[...previous.slice(-199),{at:new Date().toLocaleTimeString('zh-CN'),direction,type}]),
+      event:(direction,type,raw)=>{
+        const now=new Date()
+        events.current.push({at:now.toTimeString().slice(0,8)+'.'+String(now.getMilliseconds()).padStart(3,'0'),direction,type,raw})
+      },
       ended:message=>{
         active.current=null
         setPhase('已结束')
         setError(message)
       },
-      transcript:(line,append)=>setLines(previous=>{
-        const index=previous.findIndex(row=>row.id===line.id)
-        if(index<0)return [...previous,line]
-        const old=previous[index]
-        if(old.channel!==line.channel)return previous
-        const next=previous.slice()
-        next[index]={...old,...line,inputId:line.inputId??old.inputId,responseId:line.responseId??old.responseId,text:append?old.text+line.text:line.text}
-        return next
-      }),
+      transcript:(line,append)=>{
+        if(!seenLines.has(line.id)){
+          seenLines.add(line.id)
+          lastLine=line.id
+        }
+        setLines(previous=>{
+          const index=previous.findIndex(row=>row.id===line.id)
+          if(index<0)return [...previous,line]
+          const old=previous[index]
+          if(old.channel!==line.channel)return previous
+          const next=previous.slice()
+          next[index]={...old,...line,inputId:line.inputId??old.inputId,responseId:line.responseId??old.responseId,text:append?old.text+line.text:line.text}
+          return next
+        })
+      },
     },text)
     active.current=call
     void call.start(app.id,app.model,csrf,defaults?.allow_override===false?'':instructions??'',
@@ -217,21 +255,16 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const visibleTurn=detail?.turn?turns.find(turn=>turn.key===detail.turn?.key):undefined
   const visibleTraces=detail?traces.filter(trace=>trace.responseId&&trace.responseId===detail.line.responseId):[]
   const drawerTraces=visibleTurn?.traces.length?visibleTurn.traces:visibleTraces
-  const toolInput=(tool:ToolRecord)=>tool.inputId??(tool.responseId&&Object.hasOwn(links,tool.responseId)?links[tool.responseId].inputId:undefined)
-  const ownedTools=new Map<string,ToolRecord[]>()
-  const looseTools:ToolRecord[]=[]
+  const toolsAfter=new Map<string|undefined,ToolRecord[]>()
   for(const tool of tools){
-    const inputId=toolInput(tool)
-    const matches=inputId?turns.filter(turn=>turn.input.inputId===inputId):[]
-    if(matches.length===1){
-      const turn=matches[0]
-      ownedTools.set(turn.key,[...(ownedTools.get(turn.key)??[]),tool])
-    }else looseTools.push(tool)
+    const group=toolsAfter.get(tool.afterLine)
+    if(group)group.push(tool)
+    else toolsAfter.set(tool.afterLine,[tool])
   }
   function toolRow(tool:ToolRecord){
     const logo=authorized.find(grant=>grant.name===tool.name)?.icon_data
     const record=phase==='已结束'&&tool.status==='running'?{...tool,status:'cancelled'}:tool
-    return <ToolCall key={tool.call_id} record={record} logo={logo}/>
+    return <ToolCall key={'tool:'+tool.call_id} record={record} logo={logo}/>
   }
   function reply(line:Line,turn?:Turn){
     return <Message key={line.id} line={line}><Button type="text" className="pgPerfButton" aria-label={turn?'第 '+turn.index+' 轮性能指标':'查看本次回复性能指标'}
@@ -261,13 +294,13 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
         </div>
         <div ref={logRef} className="pgConversation" role="log" aria-label="对话消息" aria-live="off">
           {!entries.length&&!tools.length&&<Empty description="开始通话，或开启文本输入发送消息。"/>}
-          {entries.map(entry=>'input' in entry?
+          {toolsAfter.get(undefined)?.map(toolRow)}
+          {entries.flatMap(entry=>'input' in entry?
             <article className="pgTurn" key={entry.key} aria-label={'第 '+entry.index+' 轮'}>
               <Message line={entry.input}/>
-              {ownedTools.get(entry.key)?.map(toolRow)}
-              {entry.messages.map(message=>reply(message,entry))}
-            </article>:entry.speaker==='助手'?reply(entry):<Message key={entry.id} line={entry}/>)}
-          {looseTools.map(toolRow)}
+              {toolsAfter.get(entry.input.id)?.map(toolRow)}
+              {entry.messages.flatMap(message=>[reply(message,entry),toolsAfter.get(message.id)?.map(toolRow)])}
+            </article>:[entry.speaker==='助手'?reply(entry):<Message key={entry.id} line={entry}/>,toolsAfter.get(entry.id)?.map(toolRow)])}
         </div>
         <form className="pgComposer" aria-label="消息输入" onSubmit={event=>{event.preventDefault();submitText()}}>
           {!app&&<Alert type="warning" message="应用不可用或无权访问，请重新选择。"/>}
@@ -319,7 +352,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     {app&&defaults&&<PlaygroundOverrideDialog app={app} userId={userId} open={adjust} baseline={defaults} initial={overrides} prompt={instructions??''}
       onClose={()=>setAdjust(false)} onApply={(value,prompt)=>{setOverrides(value);setInstructions(prompt||undefined);setAdjust(false)}}/>}
     <Dialog title="Realtime 事件" open={showEvents} footer={null} onCancel={()=>setShowEvents(false)}>
-      {events.length?<pre className="snippet eventLog" tabIndex={0} aria-label="Realtime 事件记录">{events.map(e=>e.at+'  '+e.direction+'  '+e.type).join('\n')}</pre>:<Empty description="暂无连接事件"/>}
+      {showEvents&&<EventLog events={events}/>}
     </Dialog>
     <Drawer variant="performance" closable={{placement:'end'}} title={visibleTurn?'第 '+visibleTurn.index+' 轮 · 性能指标':'回复性能指标'}
       open={Boolean(detail)} returnFocus={trigger} onClose={()=>setDetail(undefined)}>
