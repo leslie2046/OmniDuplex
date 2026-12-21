@@ -1,0 +1,51 @@
+# Optional, dedicated same-host receiver. Do not publish or reverse-proxy this port.
+receivers:
+  otlp/native_logs:
+    protocols:
+      http:
+        endpoint: 127.0.0.1:4319
+        max_request_body_size: 65536
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 128
+    spike_limit_mib: 32
+  filter/native_logs:
+    error_mode: propagate
+    logs:
+      log_record:
+        - 'instrumentation_scope.name != "omniduplex.native.operational"'
+        - 'attributes["omniduplex.component"] != "cascade" and attributes["omniduplex.component"] != "aura" and attributes["omniduplex.component"] != "asr" and attributes["omniduplex.component"] != "llm" and attributes["omniduplex.component"] != "tts"'
+        - 'body != "Native process entered its service lifecycle" and body != "Native process is stopping" and body != "Native request reached its terminal state" and body != "API worker rejected a request at capacity"'
+  transform/native_logs:
+    error_mode: propagate
+    log_statements:
+      - context: resource
+        statements:
+          - 'keep_keys(attributes, ["service.name", "omniduplex.component"])'
+      - context: log
+        statements:
+          - 'keep_keys(attributes, ["omniduplex.component", "omniduplex.event", "omniduplex.outcome", "omniduplex.duration_ms"])'
+  batch:
+    timeout: 1s
+    send_batch_size: 32
+    send_batch_max_size: 32
+
+exporters:
+  file/native_logs:
+    path: ${env:OMNI_OTEL_LOGS_FILE:-/var/lib/omniduplex/otel/native-logs.jsonl}
+    rotation:
+      max_megabytes: 16
+      max_backups: 3
+      max_days: 7
+
+service:
+  telemetry:
+    metrics:
+      level: none
+  pipelines:
+    logs/native:
+      receivers: [otlp/native_logs]
+      processors: [memory_limiter, filter/native_logs, transform/native_logs, batch]
+      exporters: [file/native_logs]

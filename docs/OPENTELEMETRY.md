@@ -89,3 +89,25 @@ PYTHONPATH=plugins python3 -m unittest discover -s tests -p test_telemetry.py -v
 ## 与 Console 的关系
 
 OTEL 是可选的外部遥测出口，默认关闭。Console 的会话、响应指标、工具跨度和内部 Trace 由其 PostgreSQL 独立保存及查询；不需要部署 Collector 或 Tempo，且不受 OMNI_OTEL_SAMPLE_RATIO 影响。启用 OTEL 时按上文配置标准 OTLP Collector。主机即时资源状态来自 [Node Agent](DEPLOYMENT.md#node-agent)。参见 [Console 观测说明](CONSOLE.md)。
+
+## 原生分阶段部署：可选 OTLP Logs
+
+这是独立于 Trace/Metrics 的日志信号。默认关闭，仅覆盖以宿主机网络运行的 Cascade/AURA Head 和 ASR、LLM、TTS API Worker（启用的 Worker）。不接 Console/WebUI/Node Agent/第三方 stdout、stderr，不采集 Headless GPU Stage 的通用日志；现有 Node Agent Docker 尾读不变。
+
+- 只发送固定生命周期（启动入口、开始退出）、请求结束状态、Worker 满载。字段限组件、固定事件、白名单结果码和有界耗时；服务名也是固定值。「进入启动流程」不是模型就绪。不会发送自由文本、原始 request/trace/session ID、音频/Base64、转写、提示词、工具参数、请求头、凭据、URL 或供应商响应。既有通用容器日志未接入，仍需单独管理轮转。
+- 使用显式开启的独立 SDK 日志管线，不挂载 Python 全局日志处理器。每进程每组件最多缓冲 256 条，每批 32 条，速率约 20 条/秒（突发 40 条），超出会丢弃；发送异步，Collector 未运行不影响推理或网关。该管线不作为审计或计费数据源。
+- 应用只允许配置字面量回环 HTTP 端点（默认 `http://127.0.0.1:4319/v1/logs`），不跟随重定向、不走代理、不复用 OTLP Trace 的认证头。Collector 必须与这些宿主机网络进程同机，HTTP 监听仅留回环，不要公开端口。它不抵御同一台机器上不可信的本地进程；远程转发须由运维另行配置认证私网或 TLS 出口。
+
+在测试宿主机上使用 Contrib Collector（样例已在 0.145.0 上验证），**单独启动**下面的示例（若已有服务占用 4319，先用不同的回环端口并同步客户端配置）。不替换已有 Trace/Metrics Collector：
+
+```sh
+umask 077
+install -d -m 700 "$HOME/.local/state/omniduplex-otel"
+export OMNI_OTEL_LOGS_FILE="$HOME/.local/state/omniduplex-otel/native-logs.jsonl"
+otelcol-contrib validate --config deploy/otel/native-logs.yaml
+otelcol-contrib --config deploy/otel/native-logs.yaml
+```
+
+待验证环境中用包含本变更的 Native 镜像，在 `.env.pipeline` 设 `OMNI_OTEL_LOGS_ENABLED=1`（保留已有 Trace/Metrics 开关），走实例维护排空和重建；日志不热更新。默认路径不同于上述个人测试覆盖值，生产运维需用独立低权限账号和私有可写目录。运行一次合成测试请求后检查输出文件中的 `omniduplex.event` 和 `omniduplex.component`，不使用真实客户录音或文本。设置恢复为 0 后重建即停发。本方案不配置 Elasticsearch、Console 历史日志页或现网部署。
+
+示例每 16 MiB 轮转并最多保留 3 份轮转文件；轮转文件的 7 天是轮转清理条件，不是按条准时到期，当前文件和低日志量场景需额外托管清理。为日志目录设置单独的磁盘限额和磁盘告警。不要把文件导出作为强一致归档：限流、网络故障或进程退出时允许丢失。

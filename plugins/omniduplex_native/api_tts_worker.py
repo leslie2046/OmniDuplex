@@ -16,6 +16,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route, WebSocketRoute
 from starlette.websockets import WebSocketDisconnect
 
+from omniduplex_native import otel_logs
 from omniduplex_native.api_capacity import Admission, capacity_from_env
 from omniduplex_native.api_tts import ADAPTERS, ResponseTTS, TTSError
 from omniduplex_native.api_tts_profile import MAX_TEXT, SOCKET_PATH, parameter_rules, resolve_parameters
@@ -65,11 +66,20 @@ def create_app(resolver, *, max_concurrent=4):
 
     @asynccontextmanager
     async def lifespan(app):
-        async with httpx.AsyncClient(timeout=httpx.Timeout(120, connect=5),
-                                     trust_env=False, follow_redirects=False) as http:
-            app.state.http = http
-            yield
-            await asyncio.gather(*(close_pool(pool) for _, pool in connections.values()))
+        logs = otel_logs.configure("tts")
+        if logs:
+            otel_logs.emit("tts", "runtime.started")
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(120, connect=5),
+                                         trust_env=False, follow_redirects=False) as http:
+                app.state.http = http
+                try:
+                    yield
+                finally:
+                    await asyncio.gather(*(close_pool(pool) for _, pool in connections.values()))
+        finally:
+            if logs:
+                await asyncio.to_thread(otel_logs.shutdown, "tts")
 
     async def health(request):
         return Response(status_code=204)
@@ -80,11 +90,13 @@ def create_app(resolver, *, max_concurrent=4):
 
     async def synthesize(ws):
         if not capacity.try_acquire():
+            otel_logs.emit("tts", "worker.capacity_rejected")
             await ws.close(code=1013)
             return
         response = reader = None
         pool = {}
         provider = None
+        outcome = "failed"
         started = time.monotonic()
         timings = {}
         try:
@@ -93,6 +105,7 @@ def create_app(resolver, *, max_concurrent=4):
             initial, done, session, overrides, route = input_frame(first, first=True)
             http = ws.app.state.http
             if route is None:
+                outcome = "invalid"
                 await ws.send_json({"error": "API TTS requires an application model binding"})
                 return
             selected, active_env, active_voices = await resolver.select(route, http)
@@ -169,9 +182,14 @@ def create_app(resolver, *, max_concurrent=4):
                 connections[session] = (time.monotonic(), pool)
                 pool = {}
             await ws.send_json({"done": True, "timings": timings})
+            outcome = "success"
         except (WebSocketDisconnect, OSError):
-            pass
-        except (TTSError, TimeoutError, ValueError, TypeError, KeyError):
+            outcome = "cancelled"
+        except asyncio.CancelledError:
+            outcome = "cancelled"
+            raise
+        except (TTSError, TimeoutError, ValueError, TypeError, KeyError) as exc:
+            outcome = "timeout" if isinstance(exc, TimeoutError) else "failed"
             logger.warning("API TTS synthesis failed provider=%s", provider)
             try:
                 await ws.send_json({"error": "API TTS synthesis failed"})
@@ -187,6 +205,8 @@ def create_app(resolver, *, max_concurrent=4):
                 await close_pool(pool)
             finally:
                 capacity.release()
+                otel_logs.emit("tts", "request.finished", outcome=outcome,
+                               duration_ms=(time.monotonic() - started) * 1000)
 
     return Starlette(routes=[Route("/health", health), Route("/status", status),
                              WebSocketRoute("/synthesize", synthesize)], lifespan=lifespan)

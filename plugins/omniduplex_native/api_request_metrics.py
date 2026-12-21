@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from time import perf_counter
 
+from omniduplex_native import otel_logs
 from omniduplex_native.api_rpc_trace import WorkerTracing, finish_span
 
 OUTCOMES = ("success", "empty", "failed", "cancelled", "timeout", "invalid", "too_large",
@@ -11,7 +12,8 @@ PHASES = ("request_parse", "audio_encode", "route_resolve", "provider_total",
 
 
 class RequestMetrics:
-    def __init__(self):
+    def __init__(self, kind=None):
+        self.kind = kind
         self.instruments = None
         self.tracing = WorkerTracing()
 
@@ -90,7 +92,9 @@ class RequestObservation:
         self.finished = True
         outcome = outcome if outcome in OUTCOMES else "failed"
         try:
-            self.metrics.record(outcome, (perf_counter() - self.started) * 1000, self.first)
+            duration = (perf_counter() - self.started) * 1000
+            otel_logs.emit(self.metrics.kind, "request.finished", outcome=outcome, duration_ms=duration)
+            self.metrics.record(outcome, duration, self.first)
             for phase, duration in self.phases.items():
                 self.metrics.record_phase(phase, outcome, duration)
         finally:

@@ -11,6 +11,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from starlette.requests import ClientDisconnect
 
+from omniduplex_native import otel_logs
 from omniduplex_native.api_capacity import Admission, DEFAULT_CAPACITY, capacity_from_env
 from omniduplex_native.api_worker_metrics import worker_lifespan
 from omniduplex_native.api_request_metrics import RequestMetrics
@@ -54,7 +55,7 @@ async def recognize_until_disconnect(request, resolver, route, wav, provider_tra
 
 def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None):
     capacity = Admission(MAX_CONCURRENT if max_concurrent is None else max_concurrent)
-    metrics = RequestMetrics()
+    metrics = RequestMetrics("asr")
 
     async def health(request):
         return Response(status_code=204)
@@ -66,6 +67,7 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None)
         # Bound concurrent accepted bodies and upstream calls.
         span = metrics.tracing.start("asr", request.headers.getlist("traceparent"))
         if not capacity.try_acquire():
+            otel_logs.emit("asr", "worker.capacity_rejected")
             finish_span(span, "capacity_exhausted")
             return Response(status_code=503)
         observation = metrics.begin(span=span)

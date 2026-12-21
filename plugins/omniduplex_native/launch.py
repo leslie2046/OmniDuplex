@@ -31,9 +31,16 @@ def main():
     configure(head=pipeline in ("omniduplex_cascade_judged", "aura_omni")
               and "--headless" not in sys.argv)
     from vllm_omni.entrypoints.cli.main import main as upstream_main
+    from omniduplex_native import otel_logs
+    component = {"omniduplex_cascade_judged": "cascade", "aura_omni": "aura"}.get(pipeline)
+    logs = bool(component and "--headless" not in sys.argv and otel_logs.configure(component))
+    if logs:
+        otel_logs.emit(component, "runtime.started")
     try:
         upstream_main()
     finally:
+        if logs:
+            otel_logs.shutdown(component)
         if profile_dir is not None:
             profile_dir.cleanup()
 

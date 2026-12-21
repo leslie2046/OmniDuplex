@@ -11,6 +11,8 @@ import math
 import os
 import time
 
+from omniduplex_native import otel_logs
+
 logger = logging.getLogger(__name__)
 _tracer = None
 _instruments = {}
@@ -100,6 +102,9 @@ def _record(key, value, attrs=None):
 def emit_request(request_id, timing, *, started_perf, started_ns, roles, outcome,
                  modalities=(), pipeline="cascade"):
     """Produce one complete trace at the native request lifecycle boundary."""
+    duration = ((time.perf_counter() - started_perf) * 1000
+                if type(started_perf) in (int, float) else None)
+    otel_logs.emit(pipeline, "request.finished", outcome=outcome, duration_ms=duration)
     if _tracer is None and not _instruments:
         return
     try:

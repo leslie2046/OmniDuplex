@@ -26,6 +26,11 @@ on:
       - 'plugins/omniduplex_native/bridge.py'
       - 'plugins/omniduplex_native/prompt.py'
       - 'tests/test_api_*.py'
+      - 'plugins/omniduplex_native/otel_logs.py'
+      - 'plugins/omniduplex_native/launch.py'
+      - 'plugins/omniduplex_native/telemetry.py'
+      - 'deploy/otel/**'
+      - 'tests/test_otel_logs.py'
       - 'plugins/omniduplex_native/request_trace.py'
       - 'plugins/omniduplex_native/patch_request_trace.py'
       - 'tests/test_request_trace.py'
@@ -66,6 +71,9 @@ jobs:
         env:
           PYTHONPATH: plugins
       - run: python -m unittest discover -s tests -p test_stage_readiness.py -v
+        env:
+          PYTHONPATH: plugins
+      - run: python -m unittest discover -s tests -p test_otel_logs.py -v
         env:
           PYTHONPATH: plugins
       - run: sh -n scripts/_stages.sh
