@@ -195,8 +195,9 @@ try {
   await expect(admin.getByRole('heading',{name:'推理服务',exact:true})).toBeVisible()
   const cards=admin.locator('.inferenceGrid section')
   await expect(cards.getByRole('heading',{level:2})).toHaveText(['全级联','端到端','AURA 2'])
-  const details=cards.getByRole('link',{name:'服务详情',exact:true})
+  const details=cards.getByRole('link',{name:/服务详情$/})
   await expect(details).toHaveCount(3)
+  await expect(details).toHaveText(['全级联','端到端','AURA 2'])
   for(const [index,id] of ['cascade','minicpm-o','aura'].entries()){
     await expect(details.nth(index)).toHaveAttribute('href','/services/'+id)
   }
@@ -332,5 +333,5 @@ try {
   await admin.getByRole('menuitem',{name:'退出登录'}).click()
   await expect(admin.getByText('登录控制台')).toBeVisible()
   expect(errors).toEqual([])
-  console.log('OIDC, approval, applications, Playground realtime conversation, key lifecycle, revocation and logout passed')
+  console.log('OIDC, approval, applications, Playground realtime conversation, key reset, suspension, reactivation and logout passed')
 }finally{await browser.close()}
