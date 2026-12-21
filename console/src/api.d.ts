@@ -1036,6 +1036,24 @@ export interface paths {
         delete: operations["delete_key_api_me_apps__app_id__keys__key_id__delete"];
         options?: never;
         head?: never;
+        /** Set Key State */
+        patch: operations["set_key_state_api_me_apps__app_id__keys__key_id__patch"];
+        trace?: never;
+    };
+    "/api/me/apps/{app_id}/keys/{key_id}/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reset Key */
+        post: operations["reset_key_api_me_apps__app_id__keys__key_id__reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
         patch?: never;
         trace?: never;
     };
@@ -1067,6 +1085,23 @@ export interface paths {
         put?: never;
         /** Rotate */
         post: operations["rotate_api_me_apps__app_id__keys__key_id__rotate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/apps/{app_id}/monitor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Monitor */
+        get: operations["monitor_api_me_apps__app_id__monitor_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1590,6 +1625,75 @@ export interface components {
             /** Provider Model Id */
             provider_model_id?: string | null;
         };
+        /** AppMonitor */
+        AppMonitor: {
+            /** Active Sessions */
+            active_sessions: number;
+            /** Active Users */
+            active_users: number;
+            /** App Id */
+            app_id: string;
+            /** Avg Ttfa Ms */
+            avg_ttfa_ms?: number | null;
+            /** Browser Sessions */
+            browser_sessions: number;
+            /** Closed Duration Seconds */
+            closed_duration_seconds: number;
+            /** Completed Sessions */
+            completed_sessions: number;
+            /**
+             * End
+             * Format: date
+             */
+            end: string;
+            /** Hours */
+            hours: components["schemas"]["HourBucket"][];
+            /** Input Tokens */
+            input_tokens?: number | null;
+            /**
+             * Linked Inputs
+             * @default 0
+             */
+            linked_inputs: number;
+            /**
+             * Measured Attempts
+             * @default 0
+             */
+            measured_attempts: number;
+            /** Output Tokens */
+            output_tokens?: number | null;
+            /**
+             * Ready Sessions
+             * @default 0
+             */
+            ready_sessions: number;
+            /**
+             * Responses
+             * @default 0
+             */
+            responses: number;
+            /** Sdk Sessions */
+            sdk_sessions: number;
+            /** Sessions */
+            sessions: number;
+            /**
+             * Start
+             * Format: date
+             */
+            start: string;
+            /**
+             * Token Samples
+             * @default 0
+             */
+            token_samples: number;
+            /**
+             * Ttfa Samples
+             * @default 0
+             */
+            ttfa_samples: number;
+            /** Turns */
+            turns: number;
+        };
         /** AppSessionUsage */
         AppSessionUsage: {
             /** App Id */
@@ -1900,6 +2004,8 @@ export interface components {
         DashboardView: {
             /** Active Sessions */
             active_sessions: number;
+            /** Active Users */
+            active_users: number;
             /** Apps */
             apps: components["schemas"]["DashboardApp"][];
             /** Avg Ttfa Ms */
@@ -2322,7 +2428,12 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "active" | "expired" | "revoked";
+            status: "active" | "disabled" | "expired" | "revoked";
+        };
+        /** KeyState */
+        KeyState: {
+            /** Enabled */
+            enabled: boolean;
         };
         /** KeyView */
         KeyView: {
@@ -2345,7 +2456,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "active" | "expired" | "revoked";
+            status: "active" | "disabled" | "expired" | "revoked";
         };
         /** LlmChoice */
         LlmChoice: {
@@ -6256,6 +6367,74 @@ export interface operations {
             };
         };
     };
+    set_key_state_api_me_apps__app_id__keys__key_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                app_id: string;
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeyState"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reset_key_api_me_apps__app_id__keys__key_id__reset_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                app_id: string;
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Issued"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     revoke_api_me_apps__app_id__keys__key_id__revoke_post: {
         parameters: {
             query?: never;
@@ -6311,6 +6490,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Issued"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    monitor_api_me_apps__app_id__monitor_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path: {
+                app_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppMonitor"];
                 };
             };
             /** @description Validation Error */

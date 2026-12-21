@@ -5,7 +5,6 @@ import { currentConsoleZone, formatTime, request } from './client'
 import { consoleZone } from './console-time'
 import type { components } from './api'
 import { SessionPerformance } from './performance'
-import AppUsageTrend from './app-usage-trend'
 
 type Log = components['schemas']['SessionLog']
 type Page = components['schemas']['SessionPage']
@@ -47,7 +46,7 @@ export default function SessionLogs({appId,userId,ownApp}:{appId:string;userId:n
   const filtered=!!(q||status||channel)
   const searchLabel=ownApp?'搜索会话 ID 或密钥名称':'搜索会话 ID'
   const action=(row:Log)=><Button type="link" onClick={e=>{trigger.current=e.currentTarget;setDetail(row)}}>详情</Button>
-  return <><AppUsageTrend key={appId} appId={appId} userId={userId}/><section className="panel">
+  return <><section className="panel">
     <div className="title"><h2>会话日志</h2>
       <Button icon={<Icon name="RotateCcw"/>} loading={list.isFetching}
         onClick={()=>list.refetch()}>刷新</Button></div>

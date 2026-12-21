@@ -70,6 +70,7 @@ class Grant:
     tts_binding: Binding | None = field(default=None, repr=False)
     tts_parameters: dict = field(default_factory=dict, repr=False)
     tts_profile: tuple[TTSChoice, str] | None = field(default=None, repr=False)
+    key_generation: int = 0
 
 
 def active_apps(cfg):
@@ -80,7 +81,7 @@ def active_apps(cfg):
 
 def with_key(query):
     return query.join(ApiKey, ApiKey.app_id == Application.id).where(
-        ApiKey.revoked_at.is_(None), or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > now()))
+        ApiKey.enabled, ApiKey.revoked_at.is_(None), or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > now()))
 
 
 def authorize(engine, cfg, socket):
@@ -90,6 +91,7 @@ def authorize(engine, cfg, socket):
         return None
     headers = socket.headers.getlist("authorization")
     sid = key_id = None
+    key_generation = 0
     with Session(engine) as db, db.begin():
         if headers:
             if len(headers) != 1 or "origin" in socket.headers:
@@ -98,11 +100,11 @@ def authorize(engine, cfg, socket):
             if scheme.lower() != "bearer" or not secret.startswith("od_sk_"):
                 return None
             lock_access(db)
-            row = db.execute(with_key(active_apps(cfg)).add_columns(ApiKey.id)
+            row = db.execute(with_key(active_apps(cfg)).add_columns(ApiKey.id, ApiKey.generation)
                              .where(ApiKey.digest == digest(secret))).one_or_none()
             if not row:
                 return None
-            app, key_id = row
+            app, key_id, key_generation = row
         else:
             app = consume_ticket(db, cfg, socket)
             if not app:
@@ -148,7 +150,7 @@ def authorize(engine, cfg, socket):
             # Legacy app disabling one modality takes precedence over an inherited off switch.
             defaults["output_audio" if "output_text" in app.session_defaults else "output_text"] = True
         grant = Grant("ses_" + uuid4().hex, app.owner_id, app.id, app.version, app.model, upstream, key_id, sid,
-                      defaults, binding, asr, tts, app.tts_parameters, tts_profile)
+                      defaults, binding, asr, tts, app.tts_parameters, tts_profile, key_generation=key_generation)
         db.add(RealtimeSession(id=grant.id, user_id=app.owner_id, app_id=app.id,
                                app_version=app.version, source="sdk" if key_id else "browser",
                                key_id=key_id, model=app.model, llm_model=binding.model_id if binding and not is_local(binding) else None,
@@ -165,7 +167,7 @@ def still_authorized(engine, cfg, grant):
                                    Application.version == grant.version, Application.model == grant.model,
                                    User.id == grant.user_id)
     if grant.key_id:
-        query = with_key(query).where(ApiKey.id == grant.key_id)
+        query = with_key(query).where(ApiKey.id == grant.key_id, ApiKey.generation == grant.key_generation)
     else:
         query = query.join(LoginSession, LoginSession.user_id == User.id).where(
             LoginSession.digest == grant.session_digest, LoginSession.expires > now())

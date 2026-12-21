@@ -1,6 +1,8 @@
+import {consoleZone,consoleDateTimeToIso} from './console-time'
+import AppMonitor from './app-monitor'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, CopyButton, Dialog, Drawer, Empty, Icon, Input, Select, Spin, Tag, Notice, Table, Pagination } from './ui'
+import { Alert, Button, CopyButton, Dialog, Drawer, Empty, Icon, Input, Select, Spin, Switch, Tag, Notice, Table, Pagination } from './ui'
 import { formatTime, queries, request, type Session } from './client'
 import { followLink, getPath, navigate } from './router'
 import type { Schema, ApiBody, ApiResponse } from './api-contract'
@@ -48,16 +50,16 @@ function refreshProviderReferences(){
 }
 type Key = Schema['KeyListItem']
 type Issued = Schema['Issued']
-type Operation = 'create'|'edit'|'toggle'|'delete'|'issue'|'rotate'|'revoke'|'removeKey'
-const states = {active:'有效',revoked:'已吊销',expired:'已到期'}
+type Operation = 'create'|'edit'|'toggle'|'delete'|'issue'|'resetKey'|'disableKey'|'removeKey'
+const states = {active:'启用',disabled:'停用',revoked:'已吊销',expired:'已到期'}
 const root = '/api/me/apps'
 const address = (id:string)=>'/apps/'+id
 const appTabs = [
-  ['','快速接入'],['model','模型配置'],['defaults','会话配置'],['tools','工具'],['keys','API 密钥'],['logs','日志']
+  ['','快速接入'],['model','模型配置'],['defaults','会话配置'],['tools','工具'],['keys','API 密钥'],['monitor','监测'],['logs','日志']
 ] as const
 const tabAddress = (id:string,tab:string)=>address(id)+(tab?'/'+tab:'')
 const titles = {create:'创建应用',edit:'编辑应用',toggle:'停用应用',delete:'删除应用',
-  issue:'创建 API 密钥',rotate:'轮换密钥',revoke:'吊销密钥',removeKey:'删除密钥'}
+  issue:'创建 API 密钥',resetKey:'重置 API Key？',disableKey:'停用 API Key？',removeKey:'删除密钥'}
 
 function ReferencedApplication({id,session}:{id:string;session:Session}){
   const detail=useQuery({queryKey:['referenced-app',session.user.id,id],queryFn:()=>request<Schema['ReferencedAppDetail']>('/api/admin/providers/referenced-apps/'+id)})
@@ -68,8 +70,8 @@ function ReferencedApplication({id,session}:{id:string;session:Session}){
       <Notice>此应用由其他用户管理。仅显示当前引用及模型配置，不开放密钥、工具、会话或修改权限。</Notice></section>}</>
 }
 
-function KeyList({rows,app,busy,open,tools}:{rows:Key[],app:App,busy:boolean,tools?:string[],
-  open:(op:'rotate'|'revoke'|'removeKey',app:App,key:Key)=>void}){
+function KeyList({rows,app,busy,open,tools,enable}:{rows:Key[],app:App,busy:boolean,tools?:string[],
+  enable:(k:Key)=>void,open:(op:'resetKey'|'disableKey'|'removeKey',app:App,key:Key)=>void}){
   const [query,setQuery]=useState('')
   const [status,setStatus]=useState('')
   const [page,setPage]=useState(1)
@@ -85,33 +87,40 @@ function KeyList({rows,app,busy,open,tools}:{rows:Key[],app:App,busy:boolean,too
   const currentPage=Math.min(page,Math.max(1,Math.ceil(visible.length/pageSize)))
   const items=visible.slice((currentPage-1)*pageSize,currentPage*pageSize)
   const reset=()=>{setQuery('');setStatus('');setPage(1)}
-  const badge=(k:Key)=><span className={'state '+(k.status==='active'?'active':k.status==='expired'?'pending':'')}>{states[k.status]}</span>
+  const [feedback,setFeedback]=useState('')
+  const mutable=(k:Key)=>k.status==='active'||k.status==='disabled'
+  const badge=(k:Key)=>mutable(k)?<span className="keyControl"><Switch aria-label={'启用 '+k.prefix}
+    checked={k.status==='active'} disabled={busy||!app.enabled&&k.status==='disabled'}
+    onChange={on=>on?enable(k):open('disableKey',app,k)}/>{states[k.status]}</span>:<span className="state">{states[k.status]}</span>
+  const prefix=(k:Key)=><span className="keyControl"><code>{k.prefix}…</code>
+    <Button type="text" aria-label="复制 API Key 前缀" title="复制 API Key 前缀" icon={<Icon name="Copy" size={16}/>}
+      onClick={async()=>{try{await navigator.clipboard.writeText(k.prefix);setFeedback('已复制 API Key 前缀')}catch{setFeedback('请手动复制前缀')}}}/></span>
   const name=(k:Key)=><Button type="link" className="keyName" onClick={e=>{trigger.current=e.currentTarget;setSelected(k.id)}}>{k.name}</Button>
-  const actions=(k:Key)=><div className="tools keyActions">{k.status==='active'&&<>
-    <Button type="link" disabled={!app.enabled||busy} onClick={()=>open('rotate',app,k)}>轮换</Button>
-    <Button type="link" danger disabled={busy} onClick={()=>open('revoke',app,k)}>吊销</Button>
-    </>}<Button type="link" danger disabled={busy} onClick={()=>open('removeKey',app,k)}>删除</Button>
+  const actions=(k:Key)=><div className="tools keyActions">{mutable(k)&&
+    <Button type="link" disabled={!app.enabled||busy} onClick={()=>open('resetKey',app,k)}>重置</Button>
+    }<Button type="link" danger disabled={busy} onClick={()=>open('removeKey',app,k)}>删除</Button>
   </div>
   return <>
     <div className="filters directory-filters">
       <Input allowClear prefix={<Icon name="Search"/>} placeholder="搜索名称或前缀"
-        aria-label="搜索用途或密钥前缀" value={query} onChange={e=>{setQuery(e.target.value);setPage(1)}}/>
+        aria-label="搜索名称或前缀" value={query} onChange={e=>{setQuery(e.target.value);setPage(1)}}/>
       <Select aria-label="密钥状态" value={status} onChange={value=>{setStatus(value);setPage(1)}}
         options={Object.entries({'':'全部状态',...states}).map(([value,label])=>({value,label}))}/>
       {(query||status)&&<Button type="link" onClick={reset}>清除筛选</Button>}
     </div>
+    {feedback&&<small role="status">{feedback}</small>}
     {!items.length?<Empty description={query||status?'没有匹配的密钥':'尚未创建密钥'}/>:<>
       <div className="wide"><Table<Key> flat rowKey="id" dataSource={items} pagination={false} columns={[
-        {title:'用途',render:(_,k)=>name(k)},
-        {title:'密钥前缀',render:(_,k)=><code>{k.prefix}…</code>},
+        {title:'名称',render:(_,k)=>name(k)},
+        {title:'API Key',render:(_,k)=>prefix(k)},
         {title:'状态',render:(_,k)=>badge(k)},
         {title:'到期日期',render:(_,k)=>expiry(k)},
         {title:'最近使用',render:(_,k)=>lastUsed(k)},
-        {title:'操作',align:'right',render:(_,k)=>actions(k)}
+        {title:'操作',align:'left',render:(_,k)=>actions(k)}
       ]}/></div>
       <div className="narrow keyCards">{items.map(k=><article key={k.id}>
         <div className="title">{name(k)}{badge(k)}</div>
-        <dl><dt>密钥前缀</dt><dd><code>{k.prefix}…</code></dd>
+        <dl><dt>API Key</dt><dd>{prefix(k)}</dd>
           <dt>到期日期</dt><dd>{expiry(k)}</dd><dt>最近使用</dt><dd>{lastUsed(k)}</dd></dl>
         <div className="title"><small>操作</small>{actions(k)}</div>
       </article>)}</div>
@@ -119,8 +128,8 @@ function KeyList({rows,app,busy,open,tools}:{rows:Key[],app:App,busy:boolean,too
     </>}
     <Drawer title="密钥权限与工具" returnFocus={trigger} open={!!detail} onClose={()=>setSelected(undefined)}>
       {detail&&<div className="appForm">
-        <dl><dt>用途</dt><dd>{detail.name}</dd>
-          <dt>密钥前缀</dt><dd><code>{detail.prefix}…</code></dd>
+        <dl><dt>名称</dt><dd>{detail.name}</dd>
+          <dt>API Key</dt><dd><code>{detail.prefix}…</code></dd>
           <dt>所属应用</dt><dd>{app.name}</dd>
           <dt>密钥状态</dt><dd>{states[detail.status]}</dd>
           <dt>创建时间</dt><dd>{formatTime(detail.created_at)}</dd>
@@ -176,8 +185,13 @@ export default function Apps({session,route}:{session:Session;route:string}){
     setOperation(op);setTarget(a);setKey(k);setError('')
     setName(k?.name ?? (a && op!=='issue' ? a.name : ''))
     setDescription(a?.description||'');setBound(a?.provider_model_id||'');setAsr(a?.asr_model_id||'');setModel(a?.model||'cascade')
-    const date=k?.expires_at?new Date(k.expires_at):null
-    setExpiry(date?new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16):'')
+    setExpiry('')
+  }
+  async function enable(k:Key){
+    setBusy(true);setError('')
+    try{await request(root+'/'+id+'/keys/'+k.id,session.csrf,{enabled:true},'PATCH')}
+    catch(e){setError(e instanceof Error?e.message:'启用失败')}
+    finally{setBusy(false);refresh()}
   }
   function refresh(){
     void queries.invalidateQueries({queryKey:['apps',session.user.id]})
@@ -211,12 +225,12 @@ export default function Apps({session,route}:{session:Session;route:string}){
           navigate('/apps')
         }else if(operation==='removeKey'&&key){
           await request(url+'/keys/'+key.id,csrf,undefined,'DELETE')
-        }else if(operation==='revoke'){
-          await request(url+'/keys/'+key?.id+'/revoke',csrf)
+        }else if(operation==='disableKey'){
+          await request(url+'/keys/'+key?.id,csrf,{enabled:false},'PATCH')
         }else{
-          const path=url+'/keys'+(key?'/'+key.id+'/rotate':'')
-          const result=await request<Issued>(path,csrf,{name:name.trim(),
-            expires_at:expiry?new Date(expiry).toISOString():null} satisfies ApiBody<'/api/me/apps/{app_id}/keys','post'>,'POST')
+          const result=key?await request<Issued>(url+'/keys/'+key.id+'/reset',csrf,undefined,'POST'):
+            await request<Issued>(url+'/keys',csrf,{name:name.trim(),
+              expires_at:expiry?consoleDateTimeToIso(expiry,session.time_zone):null} satisfies ApiBody<'/api/me/apps/{app_id}/keys','post'>,'POST')
           setIssued(result)
         }
       }
@@ -226,7 +240,7 @@ export default function Apps({session,route}:{session:Session;route:string}){
   }
   const visible=list.data?.filter(a=>(!modeFilter||a.model===modeFilter)&&(a.name+' '+a.id).toLowerCase().includes(query.trim().toLowerCase()))
   const editing=operation==='create'||operation==='edit'
-  const issuing=operation==='issue'||operation==='rotate'
+  const issuing=operation==='issue'
   const title=operation==='toggle'&&!target?.enabled?'启用应用':operation?titles[operation]:''
   const toggle=(a:App)=><Button icon={<Icon name="Power"/>} disabled={busy} onClick={()=>open('toggle',a)}>{a.enabled?'停用':'启用'}</Button>
   const state=(a:App)=><span className={'state '+(a.enabled?'active':'')}>{a.enabled?'已启用':'已停用'}</span>
@@ -282,15 +296,16 @@ export default function Apps({session,route}:{session:Session;route:string}){
         </div>
         <nav className="appNav" aria-label="应用详情">{appTabs.filter(([value])=>own||value!=='keys').map(([value,label])=><a key={value} href={tabAddress(current.id,value)} onClick={followLink} aria-current={tab===value?'page':undefined}>{label}</a>)}</nav>
       </section>
-      {!current.enabled&&<Alert type="warning" message="应用已停用，无法创建或轮换密钥。已有密钥仍可吊销。"/>}
+      {!current.enabled&&<Alert type="warning" message="应用已停用，无法创建、启用或重置密钥。已有密钥仍可停用。"/>}
       <ConfigurationPanel key={current.id} session={session} app={current} tab={tab}/>
-      {['model','defaults','tools'].includes(tab)?null:showLogs?<SessionLogs key={id} appId={id} userId={session.user.id} ownApp={own}/>:showKeys?<section className="panel">
+      {['model','defaults','tools'].includes(tab)?null:tab==='monitor'?<AppMonitor key={id} appId={id} session={session}/>:showLogs?<SessionLogs key={id} appId={id} userId={session.user.id} ownApp={own}/>:showKeys?<section className="panel">
         <div className="title"><h2>应用密钥</h2>
           <Button type="primary" icon={<Icon name="Plus"/>} disabled={!current.enabled||busy} onClick={()=>open('issue',current)}>创建密钥</Button></div>
-        <Notice>仅能调用当前应用。原文只在创建时展示一次，列表只显示前缀。请保存在服务端，勿写入浏览器代码。</Notice>
+        <Notice>仅能调用当前应用。完整密钥只在创建或重置时展示一次，列表只能复制前缀。请保存在服务端，勿写入浏览器代码。</Notice>
         {!canConnect&&<Alert type="warning" message="实时网关暂未开放此推理模式。"/>}
+        {!operation&&error&&<Alert type="error" message={error}/>}
         {keys.isPending?<Spin/>:keys.error?<Alert type="error" message="读取密钥失败" action={<Button onClick={()=>keys.refetch()}>重试</Button>}/>:
-          <KeyList key={id} rows={keys.data} app={current} busy={busy} open={open} tools={mcpGrants.data?.tools.filter(t=>t.selected&&t.available).map(t=>t.name)}/>}
+          <KeyList enable={enable} key={id} rows={keys.data} app={current} busy={busy} open={open} tools={mcpGrants.data?.tools.filter(t=>t.selected&&t.available).map(t=>t.name)}/>}
       </section>:tab!==''?<section className="panel"><Empty description="找不到此页面"/><Button href={address(current.id)}>返回快速接入</Button></section>:<div className="appSplit">
         <section className="panel"><h2>快速接入</h2>
           {!canConnect&&<p>实时网关暂未开放此推理模式。</p>}
@@ -314,22 +329,22 @@ export default function Apps({session,route}:{session:Session;route:string}){
     <Dialog open={!!managed} title={managed?'管理应用 · '+managed.name:'管理应用'} footer={null} onCancel={()=>setManagedId(undefined)}>
       {managed&&<div className="appForm"><Button icon={<Icon name="ArrowUpRight"/>} href={address(managed.id)} onClick={()=>setManagedId(undefined)}>应用详情</Button><Button onClick={()=>{setManagedId(undefined);open('edit',managed)}}>编辑应用</Button>{owns(managed)&&<><Button icon={<Icon name="Power"/>} onClick={()=>{setManagedId(undefined);open('toggle',managed)}}>{managed.enabled?'停用应用':'启用应用'}</Button><Button danger onClick={()=>{setManagedId(undefined);open('delete',managed)}}>删除应用</Button></>}</div>}
     </Dialog>
-    <Dialog open={!!operation} title={title} danger={operation==='removeKey'||operation==='delete'||operation==='revoke'||operation==='rotate'||operation==='toggle'&&target?.enabled}
-      okText={title} confirmLoading={busy} okButtonProps={{disabled:(editing||issuing)&&!name.trim()||editing&&!validBinding}}
+    <Dialog open={!!operation} title={title} danger={operation==='removeKey'||operation==='delete'||operation==='disableKey'||operation==='resetKey'||operation==='toggle'&&target?.enabled}
+      okText={operation==='resetKey'?'确认重置':operation==='disableKey'?'确认停用':title} confirmLoading={busy} okButtonProps={{disabled:(editing||issuing)&&!name.trim()||editing&&!validBinding}}
       onOk={submit} onCancel={()=>{if(!busy)setOperation(undefined)}}>
       <div className="appForm">
-        {(editing||issuing)&&<label>{editing?'应用名称':'密钥用途'}<Input autoFocus value={name} maxLength={64} onChange={e=>setName(e.target.value)}/></label>}
+        {(editing||issuing)&&<label>{editing?'应用名称':'名称'}<Input autoFocus value={name} maxLength={64} onChange={e=>setName(e.target.value)}/></label>}
         {editing&&<><label>应用用途<Input value={description} maxLength={256} onChange={e=>setDescription(e.target.value)}/></label>
           <label>推理模式<Select value={model} onChange={setModel} options={Object.entries(appModes).map(([value,label])=>({value,label}))}/></label>
           {model==='cascade'&&<><LlmChoice value={bound} onChange={setBound} models={models} apiSpeech={apiSpeech}/><AsrChoice value={asr} onChange={setAsr} models={asrs}/></>}
           <small>保存修改将断开当前应用的连接。切换模式前请先保存配置草稿。</small></>}
-        {issuing&&<label>到期时间（本地时间，留空长期有效）<Input type="datetime-local" value={expiry} onChange={e=>setExpiry(e.target.value)}/></label>}
-        {operation==='rotate'&&<p>创建成功后立即吊销旧密钥 {key?.prefix}…，使用旧密钥的连接将断开。请及时更新客户端。</p>}
+        {issuing&&<label>到期时间（{consoleZone(session.time_zone).label}，留空长期有效）<Input type="datetime-local" value={expiry} onChange={e=>setExpiry(e.target.value)}/></label>}
+        {operation==='resetKey'&&<p>重置后立即吊销旧密钥 {key?.prefix}…，使用旧密钥的连接将断开。新密钥保留原名称、状态和到期时间，只显示一次。</p>}
         {operation==='delete'&&<p>永久删除「{target?.name}」及其全部密钥？此操作无法撤销。</p>}
-        {operation==='toggle'&&<p>{target?.enabled?'停用后断开当前连接，暂停密钥使用，保留配置。':'启用后将恢复尚未到期且未吊销的密钥。'}</p>}
+        {operation==='toggle'&&<p>{target?.enabled?'停用后断开当前连接，暂停密钥使用，保留配置。':'启用后将恢复未停用、未到期且未吊销的密钥。'}</p>}
         {operation==='removeKey'&&<><p>永久删除「{key?.name}」的密钥 {key?.prefix}…？</p>
           {key?.status==='active'&&<p>删除后密钥立即失效，依赖此密钥的客户端需要更换凭据。</p>}<Notice>立即生效，无法撤销。历史会话与审计记录将保留。</Notice></>}
-        {operation==='revoke'&&<p>立即吊销「{key?.name}」的密钥 {key?.prefix}…？使用此密钥的连接将断开。此操作无法撤销。</p>}
+        {operation==='disableKey'&&<p>停用「{key?.name}」的密钥 {key?.prefix}…？使用此密钥的连接将断开。可在列表重新启用。</p>}
         {error&&<Alert type="error" message={error}/>}
       </div>
     </Dialog>
@@ -338,7 +353,7 @@ export default function Apps({session,route}:{session:Session;route:string}){
         <Alert type="warning" message="请立即保存，关闭后无法再次查看完整密钥。"/>
         {issued.replaced&&<small>旧密钥 {issued.replaced.prefix}… 已于 {formatTime(issued.replaced.revoked_at)} 吊销。</small>}
         <code className="snippet">{issued.secret}</code>
-        <CopyButton value={issued.secret} label="复制密钥"/>
+        <CopyButton value={issued.secret} label="复制完整 API Key"/>
         <small>请求头示例</small><code className="snippet">{sample}</code>
         <Button type="primary" onClick={()=>setIssued(undefined)}>我已保存</Button>
       </div>}

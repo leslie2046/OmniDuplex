@@ -126,6 +126,7 @@ def test_platform_rollup_and_read_only_trace_are_filterable_within_issuer(setup)
     views = {role: c.get(endpoint).json() for role, c in [("admin", admin), ("first", first),
                                                         ("second", second), ("empty", empty)]}
     for role, result in views.items():
+        assert result["active_users"] == 1
         assert (result["sessions"], result["browser_sessions"], result["sdk_sessions"]) == (2, 1, 1)
         assert result["closed_duration_seconds"] == 13
         assert result["platform_apps"] == expected_catalog
@@ -175,6 +176,11 @@ def test_platform_rollup_and_read_only_trace_are_filterable_within_issuer(setup)
     foreign_root = "/api/me/sessions/outside-private-sess/"
     unknown_root = "/api/me/sessions/unknown-sess/"
     app_root = "/api/me/apps/" + b["id"]
+    monitor = first.get(app_root + "/monitor?days=7").json()
+    assert monitor["sessions"] == 1 and monitor["active_users"] == 0
+    assert "rows" not in monitor and "apps" not in monitor
+    assert first.get(app_root + "/monitor?days=2").status_code == 422
+    assert first.get("/api/me/apps/outside-app/monitor").status_code == 404
     foreign_app = "/api/me/apps/outside-app/sessions"
     stranger = TestClient(create_app(setup), base_url=setup.origin)
     for suffix in ("responses", "asr-calls", "mcp-calls"):

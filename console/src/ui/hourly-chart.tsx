@@ -8,6 +8,7 @@ export type HourlyReading = {hour:string; pinned:boolean; announce:boolean}
 const padding = {left:32,right:16,top:16,bottom:30}
 const number = new Intl.NumberFormat('zh-CN')
 const seriesOptions = {
+  sessions:{label:'发起会话', color:'--od-blue', dash:[6,4], empty:'所选范围暂无发起会话'},
   completed:{label:'已完成', color:'--od-blue', dash:[6,4], empty:'所选范围暂无已完成会话'},
   turns:{label:'对话轮数', color:'--od-violet', dash:[], empty:'所选范围暂无对话轮次'},
 }

@@ -295,3 +295,7 @@ Console 从固定的 managed API Head 地址派生私有 POST /internal/omnidupl
 
 兼容列表优先使用供应商返回的任务、能力和模态。千问和 MiniMax 的兼容列表缺少这些字段时，服务端按上游返回的模型 ID 精确匹配该供应商在 `app/providers/` 下的 YAML 预置及别名，比较时忽略大小写，导入时保留上游 ID。无法匹配的条目会跳过。千问使用工作空间或美国区域官方地址时，从同源 `/api/v1/models` 按 TG 和 ASR 分页。MiniMax 的 Anthropic 连接仍使用手动添加。[MiniMax 兼容列表](https://platform.minimaxi.com/docs/api-reference/models/openai/list-models) · [千问区域模型目录](https://help.aliyun.com/zh/model-studio/list-models)
 
+
+### 0043 密钥启停
+
+升级前停掉旧网关和 API 进程，执行 Alembic 升级后使用新版启动。现有密钥默认启用，已有到期和吊销限制继续生效。旧网关无法检查停用状态。降级到 0042 时迁移会将停用的密钥永久吊销，以免旧版本重新接受这些凭据。

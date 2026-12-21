@@ -55,7 +55,7 @@ pre.snippet { white-space:pre-wrap;max-height:45vh;overflow:auto }
 @media(max-width:700px){ .appHead { padding-bottom:0 } .appHeadIdentity>i { width:var(--od-brand-size);height:var(--od-brand-size) } .appHeadIdentity .ant-select { max-width:155px;font-size:var(--od-body) } .appHead .appNav { gap:var(--od-space-4) } }
 
 .keyName { height:auto;min-height:var(--od-compact);padding-inline:0;white-space:normal;text-align:left;overflow-wrap:anywhere }
-.keyActions { flex-wrap:nowrap;justify-content:flex-end;gap:var(--od-space-2) }
+.keyActions { flex-wrap:nowrap;justify-content:flex-start;gap:var(--od-space-2) }
 .keyActions .ant-btn { padding-inline:var(--od-space-1) }
 .keyCards article { gap:var(--od-space-2) }
 .keyCards dl { gap:var(--od-space-2) var(--od-space-4) }
@@ -76,3 +76,4 @@ pre.snippet { white-space:pre-wrap;max-height:45vh;overflow:auto }
 .appListStateIcon { display:grid;place-items:center;width:var(--od-large-control);height:var(--od-large-control);border-radius:var(--od-panel-radius);background:var(--od-selected);color:var(--od-action) }
 @media(max-width:700px){ .appListState { min-block-size:calc(10 * var(--od-space-8)) } .appFiltersBar { grid-template-columns:minmax(0,1fr) } .appFiltersBar .appFilters { grid-template-columns:minmax(0,1fr) } }
 .developerGuideSections { display:grid;gap:var(--od-gap);min-width:0 }
+.keyControl { display:inline-flex;align-items:center;gap:var(--od-space-2);white-space:nowrap }

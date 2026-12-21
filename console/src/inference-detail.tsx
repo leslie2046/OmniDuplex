@@ -1,5 +1,5 @@
 import {useState} from 'react'
-import {Alert,Button,Dialog,Drawer,Empty,Icon,Notice,PageTabs,Select,Tag} from './ui'
+import {Alert,Button,Drawer,Empty,Icon,Notice,PageTabs,Select,Tag} from './ui'
 import {formatTime,type Session} from './client'
 import {navigate} from './router'
 import {appModes} from './app-modes'
@@ -40,8 +40,6 @@ export default function InferenceDetail({service,session,monitors,detailTab,poli
   const tab:Tab=detailTab==='performance'||detailTab==='alerts'||detailTab==='operations'?detailTab:'overview'
   const [chosen,setChosen]=useState<string|undefined>(undefined)
   const [showDeployment,setShowDeployment]=useState(false)
-  const [showModels,setShowModels]=useState(false)
-  const [copied,setCopied]=useState(false)
   const history=useAlertHistory(session.user.id)
   const maintenance=useMaintenance(session)
   const maintenanceRow=maintenance.isError?undefined:maintenance.data?.find(m=>m.service===service.id)
@@ -57,16 +55,12 @@ export default function InferenceDetail({service,session,monitors,detailTab,poli
     {id:'alerts',label:'告警'+(active?.length?' '+active.length:''),href:route(service.id,'alerts')},
     {id:'operations',label:'运维',href:route(service.id,'operations')},
   ]
-  const url=new URL('/v1/realtime',location.origin)
-  url.protocol=url.protocol==='https:'?'wss:':'ws:'
-  url.searchParams.set('model',service.id)
-  const available=service.configured&&service.gateway_supported
   const go=(next:Tab)=>navigate(route(service.id,next))
   const refreshAll=()=>{refresh();void history.refetch();void maintenance.refetch()}
   return <div className="inferenceDetail">
     <div className="title inferenceDetailHeading"><div><div className="tools"><h1>{appModes[service.id]}</h1><span className={'state '+(service.health==='healthy'?'active':service.health==='unreachable'?'pending':'')}>{healthNames[service.health]}</span></div>
       <p><code>{service.id}</code> · {maintenanceRow?maintenanceNames[maintenanceRow.state]:service.id==='minicpm-o'?'维护未接入':'维护状态未知'} · {runtimeError?'监控读取失败':monitors.length?monitors.length+' 个监控实例':runtimePending?'监控读取中':'未配置监控实例'}</p></div>
-      <div className="tools"><Button href="/services" type="text" icon={<Icon name="ArrowLeft"/>}>全部服务</Button><Button onClick={()=>{setCopied(false);setShowModels(true)}}>公开标识</Button><Button icon={<Icon name="RotateCcw"/>} aria-label="刷新监控" aria-busy={refreshing} disabled={refreshing} loading={refreshing} onClick={refreshAll}>刷新</Button></div>
+      <div className="tools"><Button href="/services" type="text" icon={<Icon name="ArrowLeft"/>}>全部服务</Button><Button icon={<Icon name="RotateCcw"/>} aria-label="刷新监控" aria-busy={refreshing} disabled={refreshing} loading={refreshing} onClick={refreshAll}>刷新</Button></div>
     </div>
     {!monitor&&!runtimePending&&!runtimeError&&service.id==='cascade'&&<Notice>请在 OD_INFERENCE_MONITORS 中为全级联的实际运行实例配置采集端点。</Notice>}
     <Metrics service={service} monitor={monitor}/>
@@ -88,13 +82,10 @@ export default function InferenceDetail({service,session,monitors,detailTab,poli
       <InferencePerformance key={service.id} service={service.id}/></div>
       <section className="panel inferenceHistoryPanel">{monitor?<GpuHistory key={monitor.id} monitorId={monitor.id}/>:<><h2>GPU 历史趋势</h2><Empty description="尚未配置监控实例"/></>}</section>
     </div>}
-    {tab==='alerts'&&<>
-      <div className="title"><div className="tools"><b>告警中心</b>{engine&&<span className={'state '+(engine.status==='running'?'active':'pending')}>{engine.status==='running'?'后台检测正常':'后台检测状态未知'}</span>}</div>
-        <div className="tools"><Button href="/settings/alerts">告警规则</Button><Button loading={history.isFetching} onClick={()=>history.refetch()}>刷新</Button></div></div>
-      <AlertHistory service={service.id} userId={session.user.id}/>
+    {tab==='alerts'&&<section className="panel serviceAlerts" aria-label="服务告警">
       <InferenceAlerts services={[service]} monitors={monitors} sampledAt={sampledAt} runtimeError={runtimeError} runtimePending={runtimePending} policies={policies}/>
-
-    </>}
+      <AlertHistory key={service.id} service={service.id} userId={session.user.id}/>
+    </section>}
     {tab==='operations'&&<><div className="inferenceMaintenanceGrid"><ServiceMaintenance key={service.id} session={session} service={service.id}/><section className="panel">{monitor?<InstanceMaintenance key={monitor.id} monitorId={monitor.id} session={session}/>:<><h2>实例维护</h2><Notice>尚未配置运维实例。</Notice></>}</section></div>
       {<RuntimeOperations key={monitor?.id??profile} monitor={monitor} session={session}/>}
       <RollingJobs key={'rolling-'+service.id} session={session} service={service.id}/></>}
@@ -103,11 +94,6 @@ export default function InferenceDetail({service,session,monitors,detailTab,poli
         <dt>公开服务标识</dt><dd><code>{service.id}</code></dd><dt>网关原生模型映射</dt><dd>{service.native_model||'待接入'}</dd><dt>部署 profile</dt><dd>{profile}</dd><dt>上游配置</dt><dd>{service.configured?'已配置':'未配置'}</dd><dt>应用绑定</dt><dd>{service.bound_apps}</dd><dt>已启用应用</dt><dd>{service.enabled_apps}</dd><dt>服务采样时间</dt><dd>{formatTime(sampledAt)}</dd></dl>
       <Notice>部署信息只读。网关原生标识不代表实际加载的每个模型；运行时状态以当前采样为准。</Notice>
     </div></Drawer>
-    <Dialog open={showModels} title="公开接入标识" footer={null} onCancel={()=>setShowModels(false)}><div className="appForm">
-      <dl><dt>model</dt><dd><code>{service.id}</code></dd></dl>
-      {available?<><pre className="snippet" tabIndex={0}>{url.toString()}</pre><Button icon={<Icon name="Copy"/>} onClick={async()=>{try{await navigator.clipboard.writeText(url.toString());setCopied(true)}catch{setCopied(false)}}}>{copied?'已复制':'复制地址'}</Button></>:<Notice>当前服务未配置或网关尚未支持，不能通过此入口建立连接。</Notice>}
-      <Notice>应用密钥或短期票据决定实际授权；显式传入 model 时须与应用一致。公开标识不代表实际生成已通过验证。</Notice>
-    </div></Dialog>
   </div>
 }
 

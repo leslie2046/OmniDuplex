@@ -1,40 +1,20 @@
-import {useMemo,useRef,useState} from 'react'
+import {useRef,useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
-import {Alert,Button,Dialog,Drawer,Empty,HourlyChart,Icon,Input,Notice,Pagination,Select,Spin,Table,UsagePie,type HourlyReading} from './ui'
+import {Alert,Button,Drawer,Empty,Icon,Input,Notice,Pagination,Select,Spin,Table} from './ui'
 import {request,type Session} from './client'
-import {consoleZone, defaultConsoleZone, relativeConsoleDate, zonedClock, zonedStamp, type ConsoleTimeZone} from './console-time'
+import {consoleZone, defaultConsoleZone, relativeConsoleDate, zonedClock, zonedStamp} from './console-time'
 import wave from '../.generated/wave.svg?raw'
-import './dashboard.css'
+import {UsageMetrics} from './usage-metrics'
 import {SessionPerformance} from './performance'
 import type {ApiResponse} from './api-contract'
 
 type Dashboard=ApiResponse<'/api/me/dashboard'>
 type Row=Dashboard['rows'][number]
-const number=new Intl.NumberFormat('zh-CN')
-const compact=new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1})
-const decimal=new Intl.NumberFormat('en-US',{maximumFractionDigits:1})
 const channels={browser:'浏览器',sdk:'SDK'}
 const intervals=[{value:0,label:'关闭'},{value:30,label:'30 秒'},{value:60,label:'1 分钟'},
   {value:300,label:'5 分钟'},{value:900,label:'15 分钟'},{value:1800,label:'30 分钟'},{value:3600,label:'1 小时'}]
-const descriptions={
-  sessions:['会话数','会话按连接开始时间计入所选范围。进行中表示网关连接租约有效。已完成表示已有结束记录，包含失败和取消。'],
-  turns:['对话轮数','同一会话中，关联同一次用户输入的响应合计一轮。按已记录的输入时间归属小时，历史记录缺少输入时间时使用该轮首个关联响应的时间。'],
-  token:['Token 用量','总量合计已上报的输入和输出。K、M、B 分别表示千、百万和十亿。音频尚无独立计数。'],
-  duration:['通话时长','累计所选范围内已有结束记录的会话时长。'],
-  ttfa:['平均首音延迟','统计已完成且已采集首音的响应样本。'],
-  success:['连接成功率','已就绪连接占可判定结果连接的比例。'],
-  usage:['用量分布','按浏览器与 SDK 的连接次数统计。点击图例可以固定对应来源的数量和占比。'],
-}
-type Help=keyof typeof descriptions
-
-const count=(value:number|null|undefined)=>value==null?'—':number.format(value)
 const appName=(row:Row)=>row.app_name||row.app_id
 const duration=(n:number|null)=>n===null?'—':Math.floor(n/3600)+':'+String(Math.floor(n/60)%60).padStart(2,'0')+':'+String(n%60).padStart(2,'0')
-function tokenCount(value:number|null){
-  if(value===null||value<1000)return count(value)
-  if(value>=1e9)return `${decimal.format(value/1e9)} B`
-  return compact.formatToParts(value).map(part=>part.type==='compact'?' '+part.value:part.value).join('')
-}
 function initialInterval(key:string){
   try {
     const saved=localStorage.getItem(key)
@@ -46,16 +26,6 @@ function badge(row:Row){
   if(row.status==='open')return <span className={'state '+(row.active?'active':'')}>{row.active?'进行中':'状态未知'}</span>
   return <span className={'state '+(row.status==='failed'?'pending':'dashboardCompleted')}>{row.status==='failed'?'失败':'已完成'}</span>
 }
-function DashboardTrends({hours,zone}:{hours:Dashboard['hours'];zone:ConsoleTimeZone}){
-  const [reading,setReading]=useState<HourlyReading|null>(null)
-  const completed=useMemo(()=>hours.map(hour=>({hour:hour.hour,value:hour.completed_sessions??null})),[hours])
-  const turns=useMemo(()=>hours.map(hour=>({hour:hour.hour,value:hour.turns??null})),[hours])
-  return <div className="dashboardPair">
-    <HourlyChart title="每小时会话数" note="按连接开始小时" zone={zone} series="completed" points={completed} reading={reading} onReadingChange={setReading}/>
-    <HourlyChart title="每小时对话轮数" zone={zone} series="turns" points={turns} reading={reading} onReadingChange={setReading}/>
-  </div>
-}
-
 export default function DashboardPanel({session}:{session:Session}){
   const admin=session.user.role==='admin'
   const zone=session.time_zone??defaultConsoleZone
@@ -67,7 +37,6 @@ export default function DashboardPanel({session}:{session:Session}){
   const [page,setPage]=useState(1)
   const [q,setQuery]=useState('')
   const [opened,setOpened]=useState<Row>()
-  const [help,setHelp]=useState<Help>()
   const trigger=useRef<HTMLElement|null>(null)
   const refreshKey=`od-dashboard-refresh:${session.user.id}`
   const [interval,setInterval]=useState(()=>initialInterval(refreshKey))
@@ -83,15 +52,9 @@ export default function DashboardPanel({session}:{session:Session}){
     refetchInterval:interval>0?interval*1000:false,refetchOnWindowFocus:false,refetchOnReconnect:false})
   const data=query.data
   const detail=opened&&(data?.rows.find(row=>row.id===opened.id)??opened)
-  const active=data?.active_sessions, completed=data?.completed_sessions
-  const unknown=active==null||completed==null?0:Math.max(0,(data?.sessions??0)-active-completed)
-  const tokenInput=data?.input_tokens??null, tokenOutput=data?.output_tokens??null
-  const tokenTotal=tokenInput===null&&tokenOutput===null?null:(tokenInput??0)+(tokenOutput??0)
-  const tokenItems=[['总量',tokenTotal],['输入',tokenInput],['输出',tokenOutput],['音频',null]] as const
   const platformHistory=data?.session_history_scope==='issuer'
   const clear=()=>{setApp('');setPeriod('1');setStart(today);setEnd(today);setPage(1);setQuery('')}
   const action=(row:Row)=><Button type="link" icon={<Icon name="ChevronRight" size={16}/>} onClick={event=>{trigger.current=event.currentTarget;setOpened(row)}}>详情</Button>
-  const info=(key:Help)=><Button type="text" size="small" icon={<Icon name="Info" size={16}/>} aria-label={`${descriptions[key][0]}口径`} onClick={()=>setHelp(key)}/>
   const changeInterval=(value:number)=>{
     setInterval(value)
     try {localStorage.setItem(refreshKey,String(value))} catch { /* Storage is optional. */ }
@@ -112,30 +75,8 @@ export default function DashboardPanel({session}:{session:Session}){
       {query.isRefetchError&&<Alert type="warning" message="刷新失败，仍显示上次成功采样。"/>}
       {!admin&&!data.apps.length?<section className="panel appOnboarding"><div><h2>开始第一次通话</h2><p>创建应用后即可在 Playground 测试语音和文本对话。</p><Button type="primary" href="/apps/create" icon={<Icon name="Plus"/>}>创建应用</Button></div><div className="appOnboardingWave" aria-hidden="true" dangerouslySetInnerHTML={{__html:wave}}/></section>:null}
       {!Array.isArray(data.platform_apps)?<Alert type="warning" message="当前 Console API 版本不支持平台汇总，请同步更新 Console API 和 Web。"/>:<>
-        <div className="dashboardStats" aria-label="平台核心指标">
-          <section className="panel dashboardKpi" aria-label="会话数">
-            <div className="dashboardMetricTitle"><small>会话数</small>{info('sessions')}</div><strong className="dashboardNumber">{count(data.sessions)}</strong>
-            <dl className="dashboardSessionSplit"><div><dt>进行中</dt><dd className="dashboardActive">{count(active)}</dd></div>
-              <div><dt>已完成</dt><dd className="dashboardCompleted">{count(completed)}</dd></div>{unknown>0&&<div><dt>状态未知</dt><dd>{count(unknown)}</dd></div>}</dl>
-          </section>
-          <section className="panel dashboardKpi" aria-label="对话轮数"><div className="dashboardMetricTitle"><small>对话轮数</small>{info('turns')}</div><strong className="dashboardNumber">{count(data.turns)} <small>轮</small></strong></section>
-          <section className="panel dashboardKpi dashboardTokens" aria-label="Token 用量"><div className="dashboardMetricTitle"><small>Token 用量</small>{info('token')}</div>
-            <dl>{tokenItems.map(([label,value])=><div key={label}><dt>{label}</dt><dd className="dashboardNumber" title={count(value)} aria-label={value===null?`${label} Token 暂无计数`:`${count(value)} Token`}>{tokenCount(value)}</dd></div>)}</dl>
-          </section>
-          <section className="panel dashboardKpi dashboardUsage" aria-label="用量分布">
-            <div className="dashboardMetricTitle"><small>用量分布</small>{info('usage')}</div>
-            <UsagePie compact browser={data.browser_sessions} sdk={data.sdk_sessions}/>
-          </section>
-        </div>
-        <div className="dashboardMiniStats" aria-label="通话表现">
-          {([
-            ['duration',count(Math.round(data.closed_duration_seconds/60)),'分钟'],
-            ['ttfa',count(data.avg_ttfa_ms),'ms'],
-            ['success',data.measured_attempts?count(Math.round(100*(data.ready_sessions??0)/data.measured_attempts)):'—','%'],
-          ] as const).map(([key,value,unit])=><section className="panel dashboardKpi" key={key}><div className="dashboardMetricTitle"><small>{descriptions[key][0]}</small>{info(key)}</div><strong className="dashboardNumber">{value} {value!=='—'&&<small>{unit}</small>}</strong></section>)}
-        </div>
-        <DashboardTrends key={`${app}:${zone}:${lower}:${upper}`} hours={data.hours} zone={zone}/>
-          </>}
+        <UsageMetrics key={`${app}:${zone}:${lower}:${upper}`} data={data} zone={zone}/>
+      </>}
       <section className="panel dashboardRecords" aria-labelledby="dashboard-records-title"><div className="title"><h2 id="dashboard-records-title">{platformHistory||admin?'会话记录':'我的应用会话'}</h2><div className="filters"><Input allowClear prefix={<Icon name="Search"/>} placeholder="搜索会话 ID 或应用"
         aria-label="搜索会话 ID 或应用" value={q} maxLength={100} onChange={event=>{setQuery(event.target.value);setPage(1)}}/></div></div>
         {!platformHistory&&<Notice>当前 Console API 版本未提供平台会话记录，请同步更新 Console API 和 Web。</Notice>}
@@ -159,10 +100,6 @@ export default function DashboardPanel({session}:{session:Session}){
         <div className="title"><small>共 {data.total} 条</small><Pagination simple current={page} total={data.total} pageSize={10} hideOnSinglePage showSizeChanger={false} onChange={setPage}/></div>
       </section>
     </>}
-    <Dialog open={!!help} title={help?descriptions[help][0]:''} footer={null} onCancel={()=>setHelp(undefined)}>
-      {help&&<p>{descriptions[help][1]}</p>}
-      {help==='token'&&<dl>{tokenItems.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{count(value)}</dd></div>)}</dl>}
-    </Dialog>
     <Drawer title="会话详情" open={!!detail} returnFocus={trigger} onClose={()=>setOpened(undefined)}>{detail&&<div className="userDetail"><code>{detail.id}</code><dl>
       <dt>应用</dt><dd>{appName(detail)}</dd><dt>状态</dt><dd>{badge(detail)}</dd><dt>接入方式</dt><dd>{channels[detail.source]}</dd><dt>用户</dt><dd>{detail.user_username??'—'}</dd><dt>时区</dt><dd>{zoneLabel}</dd>
       <dt>开始时间</dt><dd>{zonedStamp(detail.started_at,zone)}</dd><dt>结束时间</dt><dd>{zonedStamp(detail.ended_at,zone)}</dd><dt>时长</dt><dd>{duration(detail.duration_seconds)}</dd></dl>

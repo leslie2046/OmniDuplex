@@ -29,7 +29,7 @@ def test_executor_rechecks_live_permissions(setup, monkeypatch):
     saved = member.patch(app_url + "/mcp", json={"version": app["version"], "tool_ids": [tool["id"]]}).json()
     issued = member.post(app_url + "/keys", json={"name": "SDK"}).json()
     grant = SimpleNamespace(app_id=app["id"], version=saved["version"], model="cascade", binding=None,
-                            user_id=profile(member)["id"], key_id=issued["key"]["id"], session_digest=None)
+                            user_id=profile(member)["id"], key_id=issued["key"]["id"], key_generation=0, session_digest=None)
     browser = SimpleNamespace(**{**vars(grant), "key_id": None,
         "session_digest": digest(member.cookies[setup.cookie("session")])})
     calls = []

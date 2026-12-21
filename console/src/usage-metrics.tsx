@@ -1,0 +1,80 @@
+import {useMemo,useState} from 'react'
+import {Button,Dialog,HourlyChart,Icon,UsagePie,type HourlyReading} from './ui'
+import type {ConsoleTimeZone} from './console-time'
+import type {Schema} from './api-contract'
+import './dashboard.css'
+
+type Usage=Omit<Schema['AppMonitor'],'app_id'>
+const descriptions={
+  sessions:['会话数','会话按连接开始时间计入所选范围。进行中表示网关连接租约有效。已完成表示已有结束记录，包含失败和取消。'],
+  turns:['对话轮数','同一会话中，关联同一次用户输入的响应合计一轮。按已记录的输入时间归属小时，历史记录缺少输入时间时使用该轮首个关联响应的时间。'],
+  token:['Token 用量','总量合计已上报的输入和输出。K、M、B 分别表示千、百万和十亿。音频尚无独立计数。'],
+  duration:['通话时长','累计所选范围内已有结束记录的会话时长。'],
+  ttfa:['平均首音延迟','统计已完成且已采集首音的响应样本。'],
+  success:['连接成功率','已就绪连接占可判定结果连接的比例。'],
+  users:['活跃用户数','在所选时间和应用范围内至少发起一次会话的已登录 Console 用户数。同一用户只计一次，无法识别实际用户的 SDK 会话不计入。'],
+  usage:['用量分布','按浏览器与 SDK 的连接次数统计。点击图例可以固定对应来源的数量和占比。'],
+}
+type Help=keyof typeof descriptions
+
+const count=(value:number|null|undefined)=>value==null?'—':number.format(value)
+const number=new Intl.NumberFormat('zh-CN')
+const compact=new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1})
+const decimal=new Intl.NumberFormat('en-US',{maximumFractionDigits:1})
+function tokenCount(value:number|null){
+  if(value===null||value<1000)return count(value)
+  if(value>=1e9)return `${decimal.format(value/1e9)} B`
+  return compact.formatToParts(value).map(part=>part.type==='compact'?' '+part.value:part.value).join('')
+}
+function DashboardTrends({hours,zone,monitor}:{hours:Usage['hours'];zone:ConsoleTimeZone;monitor:boolean}){
+  const [reading,setReading]=useState<HourlyReading|null>(null)
+  const sessions=useMemo(()=>hours.map(hour=>({hour:hour.hour,value:monitor?hour.sessions:hour.completed_sessions??null})),[hours,monitor])
+  const turns=useMemo(()=>hours.map(hour=>({hour:hour.hour,value:hour.turns??null})),[hours])
+  return <div className="dashboardPair">
+    <HourlyChart title="每小时会话数" note="按连接开始小时" zone={zone} series={monitor?'sessions':'completed'} points={sessions} reading={reading} onReadingChange={setReading}/>
+    <HourlyChart title="每小时对话轮数" zone={zone} series="turns" points={turns} reading={reading} onReadingChange={setReading}/>
+  </div>
+}
+
+
+export function UsageMetrics({data,zone,monitor=false}:{data:Usage;zone:ConsoleTimeZone;monitor?:boolean}){
+  const [help,setHelp]=useState<Help>()
+  const active=data?.active_sessions, completed=data?.completed_sessions
+  const unknown=active==null||completed==null?0:Math.max(0,(data?.sessions??0)-active-completed)
+  const tokenInput=data?.input_tokens??null, tokenOutput=data?.output_tokens??null
+  const tokenTotal=tokenInput===null&&tokenOutput===null?null:(tokenInput??0)+(tokenOutput??0)
+  const tokenItems=[['总量',tokenTotal],['输入',tokenInput],['输出',tokenOutput],['音频',null]] as const
+  const info=(key:Help)=><Button type="text" size="small" icon={<Icon name="Info" size={16}/>} aria-label={`${descriptions[key][0]}口径`} onClick={()=>setHelp(key)}/>
+  const sessions=<section className="panel dashboardKpi" aria-label="会话数">
+            <div className="dashboardMetricTitle"><small>会话数</small>{info('sessions')}</div><strong className="dashboardNumber">{count(data.sessions)}</strong>
+            <dl className="dashboardSessionSplit"><div><dt>进行中</dt><dd className="dashboardActive">{count(active)}</dd></div>
+              <div><dt>已完成</dt><dd className="dashboardCompleted">{count(completed)}</dd></div>{unknown>0&&<div><dt>状态未知</dt><dd>{count(unknown)}</dd></div>}</dl>
+          </section>
+  const turns=<section className="panel dashboardKpi" aria-label="对话轮数"><div className="dashboardMetricTitle"><small>对话轮数</small>{info('turns')}</div><strong className="dashboardNumber">{count(data.turns)} <small>轮</small></strong></section>
+  const tokens=<section className="panel dashboardKpi dashboardTokens" aria-label="Token 用量"><div className="dashboardMetricTitle"><small>Token 用量</small>{info('token')}</div>
+            <dl>{tokenItems.map(([label,value])=><div key={label}><dt>{label}</dt><dd className="dashboardNumber" title={count(value)} aria-label={value===null?`${label} Token 暂无计数`:`${count(value)} Token`}>{tokenCount(value)}</dd></div>)}</dl>
+          </section>
+  const usage=<section className="panel dashboardKpi dashboardUsage" aria-label="用量分布">
+            <div className="dashboardMetricTitle"><small>用量分布</small>{info('usage')}</div>
+            <UsagePie compact browser={data.browser_sessions} sdk={data.sdk_sessions}/>
+          </section>
+  const metric=(key:Help,value:string,unit:string)=><section className="panel dashboardKpi" aria-label={descriptions[key][0]}>
+    <div className="dashboardMetricTitle"><small>{descriptions[key][0]}</small>{info(key)}</div>
+    <strong className="dashboardNumber">{value} {value!=='—'&&<small>{unit}</small>}</strong>
+  </section>
+  const duration=metric('duration',count(Math.round(data.closed_duration_seconds/60)),'分钟')
+  const users=metric('users',count(data.active_users),'人')
+  const latency=metric('ttfa',count(data.avg_ttfa_ms),'ms')
+  const success=metric('success',data.measured_attempts?count(Math.round(100*(data.ready_sessions??0)/data.measured_attempts)):'—','%')
+  return <>
+    {monitor?<><div className="dashboardMiniStats" aria-label="应用核心指标">{duration}{sessions}{turns}{users}</div>
+      <div className="monitorPerformance">{tokens}{latency}{success}</div></>:<>
+      <div className="dashboardStats" aria-label="平台核心指标">{sessions}{turns}{tokens}{usage}</div>
+      <div className="dashboardMiniStats" aria-label="通话表现">{duration}{latency}{success}{users}</div></>}
+    <DashboardTrends hours={data.hours} zone={zone} monitor={monitor}/>
+    <Dialog open={!!help} title={help?descriptions[help][0]:''} footer={null} onCancel={()=>setHelp(undefined)}>
+      {help&&<p>{descriptions[help][1]}</p>}
+      {help==='token'&&<dl>{tokenItems.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{count(value)}</dd></div>)}</dl>}
+    </Dialog>
+  </>
+}

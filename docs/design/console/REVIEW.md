@@ -88,7 +88,7 @@
 
 当前走查使用已审核的对话、应用列表与会话配置原型，页面以模拟数据演示。逐轮先后顺序和延迟口径见控制台规划。 [Playground 对话](playground-conversation-review.html) · [应用详情和列表](app-session-settings-review.html) · [逐轮数据归属](../../CONSOLE.md#playground-逐轮数据归属)
 
-[会话可读性审核稿](session-readability-review.html)中的 Realtime 事件宽度、工具详情与同轮展示、会话表格、用量饼图和固定 UTC+08:00 默认时区已获批准。此后加入的[应用监测](session-readability-review.html?view=monitor)、仪表盘活跃用户数、日志去图表及 [API Key 操作](session-readability-review.html?view=keys)仍为待审核原型。
+[会话可读性审核稿](session-readability-review.html)中的 Realtime 事件宽度、工具详情与同轮展示、会话表格、用量饼图和固定 UTC+08:00 默认时区已获批准。此后加入的[应用监测](session-readability-review.html?view=monitor)、仪表盘活跃用户数、日志去图表及 [API Key 操作](session-readability-review.html?view=keys)以及[推理服务与历史告警](alert-pagination-review.html)、[MCP 服务标识](mcp-service-id-review.html)均已获用户批准。
 
 此前的 D-22 逐轮转写与性能稿归档。 [此前审核稿](playground-review-approved.html#debug)
 

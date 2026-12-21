@@ -42,6 +42,7 @@ class ServerRename(BaseModel):
 
 
 class ServerInput(ServerMetadata):
+    label: str = Field(min_length=1, max_length=24, pattern=r"^[a-z0-9_-]+$")
     endpoint: str = Field(min_length=1, max_length=4096)
     authorization: str | None = Field(default=None, max_length=8192)
 
@@ -265,6 +266,14 @@ async def discover_tools(connection, label):
 def mcp_router(cfg, database, current, admin):
     api = APIRouter()
 
+    def check_label(db, actor, label, previous=None):
+        if label == previous:
+            return  # Legacy labels remain valid until explicitly changed.
+        if not re.fullmatch(r"[a-z0-9_-]{1,24}", label):
+            raise HTTPException(422, "mcp_invalid_label")
+        if db.scalar(select(McpServer.id).where(McpServer.issuer == actor.issuer, McpServer.label == label)):
+            raise HTTPException(409, "mcp_duplicate_label")
+
     def record(db, actor, action, target):
         db.add(Audit(actor_id=actor.id, user_id=actor.id, action=action,
                      after=target, request_id=secrets.token_hex(16)))
@@ -350,6 +359,7 @@ def mcp_router(cfg, database, current, admin):
         lock_access(db)
         connection = validated_connection(value.endpoint, value.authorization or "")
         require_global(value)
+        check_label(db, actor, value.label)
         row = McpServer(id="mc_" + uuid4().hex, issuer=actor.issuer,
             name=value.name, label=value.label, enabled=value.enabled, owner_id=None)
         save_connection(db, cfg, row, connection)
@@ -363,6 +373,7 @@ def mcp_router(cfg, database, current, admin):
         row = server(db, actor, sid)
         check(row, value.version)
         require_global(value)
+        check_label(db, actor, value.label, row.label)
         connection_changed = False
         if value.endpoint is not None or value.authorization is not None:
             old = load_connection(row) if row.connection_ciphertext else None

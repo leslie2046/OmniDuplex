@@ -89,6 +89,8 @@ class ApiKey(Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     expires_at: Mapped[datetime | None]
     revoked_at: Mapped[datetime | None]
+    enabled: Mapped[bool] = mapped_column(default=True, server_default='true')
+    generation: Mapped[int] = mapped_column(default=0, server_default='0')
 
 
 class RealtimeTicket(Base):

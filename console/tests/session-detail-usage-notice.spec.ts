@@ -11,11 +11,10 @@ async function fixtures(page:Page,role:'user'|'admin'){
   await page.route('**/api/me',r=>r.fulfill({json:{csrf:'fixture',user:{id:2,name:'成员',role,status:'active'}}}))
   await page.route('**/api/me/apps',r=>r.fulfill({json:[app]}))
   await page.route('**/api/me/apps/app_fixture/sessions?*',r=>r.fulfill({json:{total:1,items:[row]}}))
-  await page.route('**/api/me/apps/app_fixture/session-usage?*',r=>{
+  await page.route('**/api/me/apps/app_fixture/monitor?*',r=>{
     ranges.push(new URL(r.request().url()).searchParams.get('days')??'')
-    return r.fulfill({json:{app_id:app.id,start:'2026-12-18',end:'2026-12-19',buckets:[
-      {day:'2026-12-18',browser:3,sdk:1},{day:'2026-12-19',browser:2,sdk:0}
-    ]}})
+    return r.fulfill({json:{app_id:app.id,start:'2026-12-18',end:'2026-12-19',sessions:3,active_users:1,turns:4,closed_duration_seconds:90,
+      hours:[{hour:stamp,sessions:3,completed_sessions:1,turns:4}]}})
   })
   await page.route('**/api/me/dashboard?*',r=>r.fulfill({json:{session_history_scope:'issuer',apps:[],
     platform_apps:[{id:app.id,name:app.name}],start:'2026-12-19',end:'2026-12-19',sessions:1,
@@ -50,21 +49,23 @@ test('D-09 从仪表盘和应用抽屉打开独立详情，深链接刷新和返
   await expect(page.getByRole('heading',{name:'响应性能'})).toHaveCount(0)
 })
 
-test('D-19 使用当前应用趋势接口与 UTC 范围，独立于明细渠道筛选',async({page})=>{
+test('D-19 应用监测按小时统计，日志无图表',async({page})=>{
   const ranges=await fixtures(page,'user')
   await page.goto('/apps/app_fixture/logs')
-  const trend=page.getByRole('region',{name:'当前应用趋势'})
-  await expect(trend.getByRole('img',{name:'浏览器会话趋势'})).toBeVisible()
-  await expect(trend.getByRole('img',{name:'SDK 会话趋势'})).toBeVisible()
-  const days=trend.getByRole('combobox',{name:'趋势时间范围'})
-  await days.press('ArrowDown')
-  await page.locator('.ant-select-dropdown:visible').getByText('近 30 天').click()
-  await expect.poll(()=>ranges.join(',')).toBe('7,30')
-  await page.getByRole('combobox',{name:'接入方式',exact:true}).press('ArrowDown')
-  await page.locator('.ant-select-dropdown:visible').getByText('SDK',{exact:true}).click()
-  expect(ranges).toEqual(['7','30'])
-  await page.setViewportSize({width:390,height:844})
-  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),{timeout:3000}).toBe(true)
+  await expect(page.getByRole('link',{name:'监测'})).toBeVisible()
+  await expect(page.locator('canvas')).toHaveCount(0)
+  expect(ranges).toEqual([])
+  await page.getByRole('link',{name:'监测'}).click()
+  await expect(page.getByRole('region',{name:'活跃用户数'})).toContainText('1 人')
+  await expect(page.locator('canvas')).toHaveCount(2)
+  for(const days of [7,30]){
+    await page.getByRole('combobox',{name:'统计时间范围'}).focus()
+    await page.keyboard.press('ArrowDown')
+    await page.locator('.ant-select-dropdown:visible').getByText('近 '+days+' 天').click()
+    await expect.poll(()=>ranges.at(-1)).toBe(String(days))
+  }
+  await page.getByRole('button',{name:/刷\s*新/}).last().click()
+  await expect.poll(()=>ranges).toEqual(['1','7','30','30'])
 })
 
 for(const role of ['user','admin'] as const)test('D-56 通知只转告警中心，保留角色边界 · '+role,async({page})=>{

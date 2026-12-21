@@ -48,3 +48,14 @@ export function relativeConsoleDate(zone?:ConsoleTimeZone,daysAgo=0){
   const today=Date.parse(zonedDate(Date.now(),zone))
   return new Date(today-daysAgo*86400000).toISOString().slice(0,10)
 }
+
+// Check the wall clock against each supported offset. Choose the first occurrence
+// during a fall-back and reject nonexistent times in the spring-forward gap.
+export function consoleDateTimeToIso(value:string,zone?:ConsoleTimeZone){
+  const wall=Date.parse(value+'Z')
+  if(Number.isFinite(wall))for(const offset of [8,0,-7,-8]){
+    const time=wall-offset*3600000
+    if(zonedDate(time,zone)+'T'+zonedClock(time,zone).slice(0,5)===value)return new Date(time).toISOString()
+  }
+  throw new Error('所选时区中该时间不存在，请重新选择。')
+}

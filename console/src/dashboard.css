@@ -12,7 +12,8 @@
 .dashboardTokens dl { grid-template-columns:repeat(4,minmax(0,1fr)) }
 .dashboardTokens dl>div { display:flex;flex-direction:column;min-width:0 }
 .dashboardTokens .dashboardNumber { order:-1;font-size:var(--od-title);line-height:1.5 }
-.dashboardMiniStats { grid-template-columns:repeat(3,minmax(0,1fr)) }
+.monitorPerformance { display:grid;grid-template-columns:minmax(0,2fr) repeat(2,minmax(0,1fr));gap:var(--od-gap) }
+.dashboardMiniStats { grid-template-columns:repeat(4,minmax(0,1fr)) }
 .dashboardMiniStats .dashboardKpi { padding-block:var(--od-space-3);gap:var(--od-space-1) }
 .dashboardMiniStats .dashboardNumber { font-size:var(--od-title) }
 .dashboardPair { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--od-gap);min-width:0 }
@@ -40,7 +41,8 @@
   .dashboardPair { grid-template-columns:minmax(0,1fr) }
   .dashboardFilters .ant-select { max-width:none }
 }
-@media(max-width:365px){
+@media(max-width:1000px){
   .dashboardMiniStats { grid-template-columns:repeat(2,minmax(0,1fr)) }
-  .dashboardMiniStats>section:last-child { grid-column:1/-1 }
+  .monitorPerformance { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .monitorPerformance .dashboardTokens { grid-column:1/-1 }
 }
