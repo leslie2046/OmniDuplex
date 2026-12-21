@@ -25,7 +25,7 @@ type Events = {
   connected:()=>void
   ended:(error?:string)=>void
   transcript:(line:Line,append:boolean)=>void
-  event?:(direction:'发送'|'接收',type:string)=>void
+  event?:(direction:'发送'|'接收',type:string,raw:string)=>void
 }
 
 const settings = {
@@ -140,7 +140,15 @@ export class Call {
       socket.onclose=event=>this.stop(event.code===1013&&event.reason==='capacity_exhausted'?'平台并发已满，请稍后重新连接。':this.ready?'连接已断开，请重新连接。':error)
       socket.onmessage=({data})=>{
         const received=performance.now()
-        try { this.receive(JSON.parse(data),received) }
+        let payload
+        try { payload=JSON.parse(data) }
+        catch {
+          this.events.event?.('接收','无效 JSON',String(data))
+          this.stop('无法处理实时服务返回的数据。')
+          return
+        }
+        this.events.event?.('接收',typeof payload?.type==='string'?payload.type:'unknown',data)
+        try { this.receive(payload,received) }
         catch { this.stop('无法处理实时服务返回的数据。') }
       }
     } catch { this.stop(error) }
@@ -221,8 +229,9 @@ export class Call {
 
   private send(event:{type:string;[key:string]:unknown}) {
     if(this.socket?.readyState===WebSocket.OPEN) {
-      this.socket.send(JSON.stringify(event))
-      if(event.type!=='input_audio_buffer.append') this.events.event?.('发送',event.type)
+      const raw=JSON.stringify(event)
+      this.socket.send(raw)
+      this.events.event?.('发送',event.type,raw)
     }
   }
 
@@ -241,7 +250,6 @@ export class Call {
       if(type==='input_audio_buffer.speech_started'&&this.ready&&!this.muted)this.events.speaking?.(true)
       else if(type==='input_audio_buffer.speech_stopped'||type==='input_audio_buffer.committed'||type==='input_audio_buffer.cleared')this.events.speaking?.(false)
     }
-    if(typeof type==='string'&&!/\.delta$/.test(type)) this.events.event?.('接收',type)
     const id=realtimeId(e.response_id)||realtimeId(e.response?.id)||''
     if(!this.textOnly&&type==='response.created'&&id&&!this.interrupted.has(id)){
       this.currentResponse=id

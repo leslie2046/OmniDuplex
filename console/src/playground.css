@@ -26,20 +26,22 @@
 .pgMessageActions,.pgLatency { display:flex;flex-wrap:wrap;align-items:center;gap:var(--od-space-1) var(--od-space-2);min-width:0 }
 .pgLatency span { white-space:nowrap }
 .pgMessageActions .pgPerfButton { height:auto;min-height:var(--od-compact);padding:var(--od-space-1);white-space:normal;text-align:start;color:var(--od-muted);font-size:var(--od-caption) }
-.pgToolCall { width:min(31rem,calc(100% - var(--od-control)));margin-inline-start:calc(var(--od-compact) + var(--od-space-2));border:1px solid var(--od-line);border-radius:var(--od-control-radius);min-width:0 }
+.pgToolCall { width:min(31rem,calc(100% - var(--od-control)));margin-inline-start:calc(var(--od-compact) + var(--od-space-2));border:0;min-width:0 }
 .pgToolCall:not([open]) { width:fit-content;max-width:calc(100% - var(--od-control)) }
 .pgToolCall summary { display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:var(--od-space-2);min-height:var(--od-hit);padding:var(--od-space-2) var(--od-space-3);cursor:pointer;list-style:none }
 .pgToolCall summary::-webkit-details-marker { display:none }
-.pgToolCall summary:hover,.pgToolBody { background:var(--od-bg) }
+.pgToolCall summary:hover { background:var(--od-bg) }
+.pgToolCall summary:focus-visible { outline:none }
+.pgToolCall summary:focus-visible code { text-decoration:underline; text-underline-offset:var(--od-space-1);color:var(--od-link) }
 .pgToolCall[open] .pgToolChevron { rotate:90deg }
 .pgToolSummary { display:flex;flex-wrap:wrap;align-items:center;gap:0 var(--od-space-2);overflow-wrap:anywhere }
 .pgToolSummary span { color:var(--od-muted);font-size:var(--od-caption);white-space:nowrap }
 .pgToolSummary [data-state=success] { color:var(--od-success) }
 .pgToolSummary [data-state=failed] { color:var(--od-danger) }
-.pgToolBody { display:grid;gap:var(--od-space-3);padding:var(--od-space-3);border-block-start:1px solid var(--od-line);min-width:0 }
+.pgToolBody { display:grid;gap:var(--od-space-3);padding:var(--od-space-3);border-block-start:0;min-width:0 }
 .pgToolBody h4 { margin:0 0 var(--od-space-1) }
-.pgToolBody pre { margin:0;max-height:200px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:var(--od-space-2) var(--od-space-3);border:1px solid var(--od-line);border-radius:var(--od-control-radius);background:var(--od-surface) }
-.pgToolBody dl { display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--od-space-1) var(--od-space-3);padding-block-start:var(--od-space-2);border-block-start:1px solid var(--od-line) }
+.pgToolBody pre { margin:0;max-height:200px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:var(--od-space-2) var(--od-space-3);border:0;background:transparent }
+.pgToolBody dl { display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--od-space-1) var(--od-space-3);padding-block-start:var(--od-space-2);border-block-start:0 }
 .pgComposer { display:grid;gap:var(--od-space-2);margin:var(--od-space-2) var(--od-space-6) var(--od-space-4);padding:var(--od-space-3);border:1px solid var(--od-line);border-radius:var(--od-panel-radius);background:var(--od-bg) }
 .pgComposer textarea.ant-input { border-color:transparent;background:transparent;resize:none;box-shadow:none }
 .pgComposer textarea.ant-input:focus-visible { outline:var(--od-focus) solid var(--od-link) }
@@ -47,17 +49,27 @@
 .pgComposerActions .ant-btn { min-height:var(--od-hit) }
 .pgComposerActions .ant-btn[aria-pressed=true] { background:var(--od-selected);color:var(--od-link) }
 .pgComposerActions .tools { flex-wrap:wrap;min-width:0 }
-.eventLog { margin:0;user-select:text }
+.eventLog { max-height:64vh;overflow:auto;overflow-wrap:anywhere;font-family:var(--od-mono);font-size:var(--od-caption) }
+.eventLog details { content-visibility:auto;contain-intrinsic-size:auto 3em }
+.eventLog details+details { border-top:1px solid var(--od-line) }
+.eventLog summary { cursor:pointer;padding-block:var(--od-space-2);white-space:pre-wrap }
+.eventLog span { color:var(--od-success) }
+.eventLog [data-send=true] { color:var(--od-link) }
+.eventLog pre { margin:0;background:var(--od-bg);padding:var(--od-space-3);border-radius:var(--od-control-radius);white-space:pre-wrap;overflow-wrap:anywhere }
 .pgDrawer { display:grid;gap:var(--od-space-3);min-width:0;overflow-wrap:anywhere }
 .turnWaterfall { display:grid;gap:var(--od-space-3);min-width:0;padding:var(--od-space-4);border:1px solid var(--od-line);border-radius:var(--od-panel-radius) }
 .turnDrawerMeta h3,.turnClock h4 { margin:0 }
 .turnClock { display:grid;gap:var(--od-space-1);min-width:0;border-top:1px solid var(--od-line);padding-block:var(--od-space-2) }
 .turnClock h4 { color:var(--od-muted);font-size:var(--od-caption) }
-.turnTiming { margin:0;min-width:0 }
+.turnTimingScroll { min-width:0;overflow-x:auto }
+.turnTiming { width:max-content;min-width:100% }
 .turnTimingRow { display:grid;grid-template-columns:minmax(68px,126px) minmax(0,1fr) minmax(48px,68px) minmax(54px,78px);align-items:center;gap:var(--od-space-2);text-align:right;min-height:var(--od-compact);font-size:var(--od-caption) }
 .turnTimingRow>span:first-child { text-align:left }
 .turnTimingHead { color:var(--od-muted) }
-.turnTimingTicks { display:flex;justify-content:space-between;gap:var(--od-space-1);font-variant-numeric:tabular-nums;min-width:0 }
+.turnTimingTicks { display:flex;justify-content:space-between;font-variant-numeric:tabular-nums;white-space:nowrap }
+.turnTimingTicks small { flex:1 0 5ch;min-width:5ch;text-align:left }
+.turnTimingTicks small:last-child { flex:0 0 0;min-width:0 }
+.turnTimingTicks small span { display:inline-block;transform:translateX(-50%) }
 .turnTimingTrack { display:block;width:100%;height:var(--od-space-4);min-width:0 }
 .turnTimingGrid { stroke:var(--od-line);fill:none }
 .turnTimingBar { fill:var(--od-success) }
@@ -87,5 +99,5 @@
   .pgMessage { max-width:calc(100% - var(--od-compact) - var(--od-space-2)) }
   .turnWaterfall { padding:var(--od-space-2) }
   .turnTimingRow { grid-template-columns:76px minmax(0,1fr) 36px 40px;gap:var(--od-space-1) }
-  .turnTimingTicks small:nth-child(even) { display:none }
+
 }

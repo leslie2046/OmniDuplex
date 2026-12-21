@@ -1,0 +1,105 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Playground 工具时序审核稿</title>
+<link rel="stylesheet" href="ui/tokens.css"><link rel="stylesheet" href="ui/controls.css"><link rel="stylesheet" href="ui/components.css">
+<script src="ui/icons.js"></script><script defer src="ui/components.js"></script>
+<style>
+*{box-sizing:border-box}
+body{background:var(--od-bg);color:var(--od-text);font:var(--od-body)/1.6 var(--od-font);margin:var(--od-space-4)}
+main{max-width:740px;margin:auto}
+header,section,article{display:flex;gap:var(--od-space-3);flex-wrap:wrap;align-items:center}
+header{margin-bottom:var(--od-space-4)}
+section,button,p{border:1px solid var(--od-line);border-radius:var(--od-control-radius);padding:var(--od-space-2) var(--od-space-3);background:var(--od-surface);color:inherit;margin:0}
+section{flex-direction:column;align-items:flex-start;padding:var(--od-gap);border-radius:var(--od-panel-radius)}
+p{background:var(--od-bg)}
+p.user{align-self:flex-end;background:var(--od-selected)}
+article{width:100%;border-bottom:1px solid var(--od-line);padding-bottom:var(--od-space-3)}
+main b{font-size:var(--od-heading);margin-right:auto}
+small{color:var(--od-muted);font-size:var(--od-caption)}
+button,summary{cursor:pointer}
+code{font-family:var(--od-mono);overflow-wrap:anywhere}
+summary span,article span{color:var(--od-success)}
+.error{color:var(--od-danger)}
+</style>
+<main>
+<header><b>Playground · 对话区审核稿 v3</b><button onclick="document.documentElement.dataset.theme=document.documentElement.dataset.theme==='dark'?'light':'dark'">明暗切换</button><button onclick="demo()">重播工具调用</button></header>
+<section>
+<article><b>API 级联应用</b><span>● 通话中</span><button onclick="logs()">Realtime 事件</button></article>
+<p class="user">杭州今天的天气怎么样？</p>
+<details><summary><code>juhe__get_weather</code>　<span>执行成功（0.587s）</span></summary>杭州 · 多云，22 °C</details>
+<p>杭州今天多云，气温 22 °C。</p>
+<button onclick="chart()">∿　TTFT 87 ms　 TTFA 170 ms</button>
+<p class="user">再看看浙江的油价。</p>
+<p>我查一下浙江的最新报价。</p>
+<details><summary><code>juhe__get_oil_price</code>　<span id="state">执行成功（0.595s）</span></summary><div id="result">浙江 · 92 号汽油 7.99 元/升</div></details>
+<p id="reply">浙江 92 号汽油每升 7.99 元。</p>
+<small id="metrics">∿　TTFT 96 ms　 TTFA 185 ms</small>
+</section>
+<small>模拟数据 · 工具开始时插入卡片，完成后原位更新。点击卡片查看详情。</small>
+</main>
+<script>
+let timer,failed=false
+function demo(){
+ clearTimeout(timer)
+ failed=!failed
+ reply.hidden=metrics.hidden=true
+ state.className=''
+ state.textContent=result.textContent='执行中…'
+ timer=setTimeout(()=>{
+ state.className=failed?'error':''
+ state.textContent=failed?'执行失败':'执行成功（0.595s）'
+ result.textContent=failed?'请求超时':'浙江 · 92 号汽油 7.99 元/升'
+ reply.textContent=failed?'这次查询超时了，暂时没拿到报价。':'浙江 92 号汽油每升 7.99 元。'
+ reply.hidden=metrics.hidden=false
+ },1500)
+}
+</script>
+<link rel="stylesheet" href="ui/performance.css"><script src="ui/performance.js"></script>
+<style>
+main section>details,main section>details>summary,main section>details>div,main section>button{border:0;box-shadow:none;background:transparent;border-radius:0;padding-inline:0}
+main section>button{color:var(--od-muted)}
+details{max-width:100%;overflow-wrap:anywhere}
+summary{padding:var(--od-space-2) 0}
+dialog{width:min(860px,96vw);max-height:90vh;padding:var(--od-space-4);border:none;border-radius:var(--od-panel-radius);background:var(--od-surface);color:inherit}
+dialog::backdrop{background:color-mix(in srgb,var(--od-text) 35%,transparent)}
+.between{display:flex;align-items:center;justify-content:space-between}
+h2{font-size:var(--od-heading)}
+pre{font:var(--od-caption)/1.5 var(--od-mono);white-space:pre-wrap;overflow-wrap:anywhere;background:var(--od-bg);padding:var(--od-space-3);margin:0;border-radius:var(--od-control-radius)}
+.log{max-height:64vh;overflow:auto}
+.log details+details{border-top:1px solid var(--od-line)}
+.send{color:var(--od-link)}
+.perfChart{overflow:auto}
+.perfChart .perfRow{min-width:740px}
+.perfChart .perfAxis span{display:block;width:0;white-space:nowrap;overflow:visible;text-indent:-1ch}
+.perfChart .perfAxis span:last-child{text-indent:-3ch}
+.perfChart .perfTrack{background:repeating-linear-gradient(to right,var(--od-line) 0 1px,transparent 1px calc(100% / 11))}
+</style>
+<dialog id="panel" aria-labelledby="dialogTitle"></dialog>
+<script>
+panel.onclick=ev=>{if(ev.target.closest('[data-do=close]'))panel.close()}
+function logs(){
+ const rows=[
+ ['21.011','发送',{type:'session.update',session:{modalities:['text','audio'],temperature:0.7}}],
+ ['21.038','接收',{type:'session.created',session:{id:'demo_1'}}],
+ ['21.041','接收',{type:'session.updated',session:{id:'demo_1',modalities:['text','audio'],temperature:0.7}}],
+ ['21.061','发送',{type:'input_audio_buffer.append',audio:btoa('\0'.repeat(640)),format:'pcm16',sample_rate_hz:16000,duration_ms:20,audio_end_ms:20}],
+ ['21.094','接收',{type:'response.listen'}],
+ ['22.055','接收',{type:'response.text.delta',response_id:'r1',delta:'杭州今天多云。'}],
+ ['22.138','接收',{type:'response.audio.delta',response_id:'r1',delta:btoa('\0'.repeat(640))}],
+ ['22.205','发送',{type:'playback.ack',response_id:'r1',item_id:'i1',played_ms:20,committed_ms:20}]
+ ]
+ odDialog(panel,{title:'Realtime 事件',content:'<div class="log"></div>'})
+ for(const [time,dir,data] of rows){
+ const el=document.createElement('details')
+ el.open=!data.audio&&data.type!=='response.audio.delta'
+ el.innerHTML='<summary><code>08:58:'+time+'</code>　<span class="'+(dir==='发送'?'send':'')+'">'+dir+'</span>　<code>'+data.type+'</code></summary><pre></pre>'
+ el.querySelector('pre').textContent=JSON.stringify(data,null,2)
+ panel.querySelector('.log').append(el)
+ }
+}
+function chart(){
+ const rows=[['轮次检测',0,null,741],['ASR',745,137,137],['LLM',920,54,672],['Talker',974,30,2080],['Code2Wav',1050,16,1991]].map(([label,start,first,total])=>({label,start,first,total}))
+ odDialog(panel,{title:'性能瀑布图 · ms',content:'<small>零点为客户端估算的发声结束时间</small>'+perfChart({rows,voice:true,anchor:882,ttfa:170,latency:[['TTFT',882,87],['TTFA',882,170],['E2E-TTFT',0,969],['E2E-TTFA',0,1052]]},false)})
+ panel.classList.add('perfDrawer')
+ panel.querySelector('.perfAxis').innerHTML=Array.from({length:12},(_,i)=>'<span>'+i*100+'</span>').join('')
+}
+</script></html>
