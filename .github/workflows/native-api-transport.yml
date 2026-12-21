@@ -27,6 +27,7 @@ on:
       - 'plugins/omniduplex_native/prompt.py'
       - 'tests/test_api_*.py'
       - 'plugins/omniduplex_native/otel_logs.py'
+      - 'plugins/omniduplex_native/stage_otel.py'
       - 'plugins/omniduplex_native/launch.py'
       - 'plugins/omniduplex_native/telemetry.py'
       - 'deploy/otel/**'

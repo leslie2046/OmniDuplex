@@ -13,12 +13,24 @@ SERVICES = {"cascade": "omniduplex-head", "aura": "omniduplex-head",
             "asr": "omniduplex-asr-api", "llm": "omniduplex-llm-api",
             "tts": "omniduplex-tts-api"}
 WORKERS = ("asr", "llm", "tts")
+NATIVE_STAGES = {"cascade": ("asr", "judge", "llm", "talker", "code2wav"),
+                 "aura": ("asr", "llm", "talker", "code2wav")}
+STAGE_ROLES = NATIVE_STAGES["cascade"]
+STAGE_COMPONENTS = tuple("stage_" + role for role in STAGE_ROLES)
+SERVICES.update({key: "omniduplex-" + key.replace("_", "-") for key in STAGE_COMPONENTS})
+STAGE_ERRORS = ("stage_nonzero_exit", "stage_uncaught_error")
+PROCESS_EVENTS = ("stage.starting", "stage.restarted", "stage.exited", "stage.failed")
 OUTCOMES = ("success", "closed", "session_closed", "empty", "failed", "cancelled",
             "timeout", "invalid", "too_large", "rate_limited", "network_error", "protocol_error")
 EVENTS = {"runtime.started": "Native process entered its service lifecycle",
           "runtime.stopping": "Native process is stopping",
           "request.finished": "Native request reached its terminal state",
-          "worker.capacity_rejected": "API worker rejected a request at capacity"}
+          "worker.capacity_rejected": "API worker rejected a request at capacity",
+          "stage.starting": "Native GPU Stage entered startup",
+          "stage.restarted": "Native GPU Stage process relaunched in the same container",
+          "stage.exited": "Native GPU Stage process exit was observed",
+          "stage.failed": "Native GPU Stage process reported a fixed failure code",
+          "stage.routable": "Native Head observed a routable GPU Stage"}
 DEFAULT_ENDPOINT = "http://127.0.0.1:4319/v1/logs"
 _QUEUE, _BATCH = 256, 32
 _RATE, _BURST = 20, 40
@@ -137,7 +149,15 @@ def _record(resource, **fields):
     return legacy(resource=resource, **fields) if legacy is not None else _api().LogRecord(**fields)
 
 
-def emit(component, event, *, outcome=None, duration_ms=None):
+def active_head():
+    for name in NATIVE_STAGES:
+        sink = _sinks.get(name)
+        if sink is not None and sink.pid == os.getpid():
+            return name
+    return None
+
+
+def emit(component, event, *, outcome=None, duration_ms=None, error_code=None, stage=None):
     # This is a data contract, not a forwarding handler. Body and names are
     # constants; no arbitrary record, request ID, trace context or vendor error.
     if type(component) is not str or type(event) is not str:
@@ -147,6 +167,13 @@ def emit(component, event, *, outcome=None, duration_ms=None):
         return
     if event == "worker.capacity_rejected" and component not in WORKERS:
         return
+    if (component in STAGE_COMPONENTS) != (event in PROCESS_EVENTS):
+        return
+    if event == "stage.routable" and (component not in NATIVE_STAGES
+                                     or type(stage) is not str or stage not in NATIVE_STAGES[component]):
+        return
+    if event == "stage.failed" and (type(error_code) is not str or error_code not in STAGE_ERRORS):
+        return
     if not sink.allow():
         return
     try:
@@ -155,7 +182,14 @@ def emit(component, event, *, outcome=None, duration_ms=None):
 
         attrs = {"omniduplex.component": component, "omniduplex.event": event}
         severity = SeverityNumber.INFO
-        if event == "request.finished":
+        if component in STAGE_COMPONENTS:
+            attrs["omniduplex.stage"] = component.removeprefix("stage_")
+        if event == "stage.routable":
+            attrs["omniduplex.stage"] = stage
+        elif event == "stage.failed":
+            attrs["omniduplex.error_code"] = error_code
+            severity = SeverityNumber.ERROR
+        elif event == "request.finished":
             outcome = outcome if type(outcome) is str and outcome in OUTCOMES else "failed"
             attrs["omniduplex.outcome"] = outcome
             if type(duration_ms) in (int, float) and 0 <= duration_ms <= 86_400_000 and math.isfinite(duration_ms):
@@ -172,8 +206,9 @@ def emit(component, event, *, outcome=None, duration_ms=None):
         pass
 
 
-def shutdown(component):
-    emit(component, "runtime.stopping")
+def shutdown(component, *, stopping=True):
+    if stopping:
+        emit(component, "runtime.stopping")
     with _lock:
         sink = _sinks.get(component)
         if sink is None or sink.pid != os.getpid():

@@ -92,9 +92,12 @@ OTEL 是可选的外部遥测出口，默认关闭。Console 的会话、响应�
 
 ## 原生分阶段部署：可选 OTLP Logs
 
-这是独立于 Trace/Metrics 的日志信号。默认关闭，仅覆盖以宿主机网络运行的 Cascade/AURA Head 和 ASR、LLM、TTS API Worker（启用的 Worker）。不接 Console/WebUI/Node Agent/第三方 stdout、stderr，不采集 Headless GPU Stage 的通用日志；现有 Node Agent Docker 尾读不变。
+这是独立于 Trace/Metrics 的日志信号。默认关闭，覆盖以宿主机网络运行的 Cascade/AURA Head、ASR/Judge/LLM/Talker/Code2Wav 原生 GPU Stage（AURA 无独立 Judge），以及已启用的 ASR、LLM、TTS API Worker。不接 Console/WebUI/Node Agent/第三方 stdout、stderr，也不采集 GPU Stage 的通用日志；现有 Node Agent Docker 尾读不变。
 
 - 只发送固定生命周期（启动入口、开始退出）、请求结束状态、Worker 满载。字段限组件、固定事件、白名单结果码和有界耗时；服务名也是固定值。「进入启动流程」不是模型就绪。不会发送自由文本、原始 request/trace/session ID、音频/Base64、转写、提示词、工具参数、请求头、凭据、URL 或供应商响应。既有通用容器日志未接入，仍需单独管理轮转。
+- GPU Stage 单独记录开始启动、Python 观察到的退出，以及固定失败代码 `stage_nonzero_exit` / `stage_uncaught_error`。不会发送异常正文、退出码原值或堆栈。进程启动不代表就绪，SIGKILL / 主机掉电无法补报进程退出。
+- `stage.routable` 是 Head 的私有就绪查询看到 GPU Stage 已附着、心跳新鲜并实际可路由后才发出的阶段级事件；等待 Head 预热完成，排除本地 CPU 适配器，同一阶段可路由期间不重复发送。没有就绪查询就没有这条日志；这不是逐副本证明，也不是生成/模型准确性探测。
+- `stage.restarted` 只在容器私有 `/run/omniduplex-otel` 的上次启动标记仍在时记录，证实该 Stage 进程在同一容器内再次启动；新建/重建容器或标记不可读时只报启动，既不猜重启原因，也不补写上一次退出。
 - 使用显式开启的独立 SDK 日志管线，不挂载 Python 全局日志处理器。每进程每组件最多缓冲 256 条，每批 32 条，速率约 20 条/秒（突发 40 条），超出会丢弃；发送异步，Collector 未运行不影响推理或网关。该管线不作为审计或计费数据源。
 - 应用只允许配置字面量回环 HTTP 端点（默认 `http://127.0.0.1:4319/v1/logs`），不跟随重定向、不走代理、不复用 OTLP Trace 的认证头。Collector 必须与这些宿主机网络进程同机，HTTP 监听仅留回环，不要公开端口。它不抵御同一台机器上不可信的本地进程；远程转发须由运维另行配置认证私网或 TLS 出口。
 

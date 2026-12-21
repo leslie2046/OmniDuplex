@@ -6,13 +6,14 @@ import os
 from pathlib import Path
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 import unittest
 from unittest.mock import Mock, patch
 
-from omniduplex_native import otel_logs, telemetry
+from omniduplex_native import launch, otel_logs, stage_otel, stage_readiness, telemetry
 from omniduplex_native.api_request_metrics import RequestMetrics
 
 SECRET = "synthetic-private-prompt-audio-header-tool-provider-body"
@@ -143,6 +144,88 @@ class LogsTest(unittest.TestCase):
         self.assertGreater(count, 0)
         self.assertLess(count, 65)
 
+    def test_native_stage_only_reports_observed_lifecycle(self):
+        pipeline = "omniduplex_cascade_judged"
+        args = ["--headless", "--stage-id", "1"]
+        self.assertEqual([stage_otel.stage_for(pipeline, ["--headless", "--stage-id", str(i)])
+                          for i in range(5)], ["asr", "judge", "llm", "talker", "code2wav"])
+        self.assertEqual([stage_otel.stage_for("aura_omni", ["--headless", "--stage-id", str(i)])
+                          for i in range(5)], ["asr", "llm", "talker", "code2wav", None])
+        for invalid in (["--stage-id", "1"], ["--headless", "--stage-id", SECRET],
+                        ["--headless", "--stage-id", "1", "--stage-id", "2"]):
+            self.assertIsNone(stage_otel.stage_for(pipeline, invalid))
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "private"
+            with patch.object(stage_otel, "_MARKER_DIR", marker):
+                with patch.object(otel_logs, "configure", return_value=False), patch.object(otel_logs, "emit") as emit:
+                    with stage_otel.stage_process_logs(pipeline, args):
+                        pass
+                    emit.assert_not_called()
+                    self.assertFalse(marker.exists())
+                with patch.object(otel_logs, "configure", return_value=True), patch.object(otel_logs, "emit") as emit, patch.object(otel_logs, "shutdown"):
+                    with stage_otel.stage_process_logs(pipeline, args):
+                        pass
+                    self.assertEqual([c.args[1] for c in emit.call_args_list], ["stage.starting", "stage.exited"])
+                    emit.reset_mock()
+                    with self.assertRaisesRegex(RuntimeError, SECRET):
+                        with stage_otel.stage_process_logs(pipeline, args):
+                            raise RuntimeError(SECRET)
+                    self.assertEqual([c.args[1] for c in emit.call_args_list],
+                                     ["stage.starting", "stage.restarted", "stage.failed", "stage.exited"])
+                    self.assertEqual(emit.call_args_list[2].kwargs, {"error_code": "stage_uncaught_error"})
+                    self.assertNotIn(SECRET, str(emit.call_args_list))
+                    self.assertFalse(stage_otel.relaunched("code2wav"))
+                    self.assertTrue(stage_otel.relaunched("code2wav"))
+                    (marker / "asr").symlink_to("/missing")
+                    self.assertFalse(stage_otel.relaunched("asr"))
+
+    def test_stage_logging_wraps_the_actual_launch_entrypoint(self):
+        with tempfile.TemporaryDirectory() as directory:
+            deploy = Path(directory) / "native.yaml"
+            deploy.write_text("pipeline: aura_omni\n")
+            args = ["vllm", "serve", "--deploy-config", str(deploy), "--headless", "--stage-id", "3"]
+            with patch.object(sys, "argv", args), patch.object(launch, "run_config") as run:
+                with patch.object(stage_otel, "_MARKER_DIR", Path(directory) / "marker"):
+                    with patch.object(otel_logs, "configure", return_value=True) as configure, patch.object(otel_logs, "emit") as emit, patch.object(otel_logs, "shutdown"):
+                        launch.main()
+            run.assert_called_once_with({"pipeline": "aura_omni"})
+            configure.assert_called_once_with("stage_code2wav")
+            self.assertEqual([c.args for c in emit.call_args_list],
+                             [("stage_code2wav", "stage.starting"), ("stage_code2wav", "stage.exited")])
+
+    def test_routability_uses_fresh_membership_and_excludes_local_cpu(self):
+        from types import SimpleNamespace
+
+        class Pool:
+            def __init__(self, stage_id, distributed, heartbeat):
+                self.stage_id, self.is_distributed, self.heartbeat = stage_id, distributed, heartbeat
+            def live_replica_ids(self):
+                return [2]
+            def is_replica_available(self, rid):
+                return rid == 2
+            def _collect_serviceable_replicas(self):
+                return [(SimpleNamespace(last_heartbeat=self.heartbeat), 2)]
+        falling = Pool(0, True, 100)
+        engine = SimpleNamespace(stage_pools=[falling, Pool(1, False, 100)])
+        before = stage_readiness.snapshot(engine, now=130)
+        self.assertEqual([r["routable"] for r in before["stages"]], [1, 1])
+        seen = set()
+        with patch.object(otel_logs, "active_head", return_value="cascade"), patch.object(otel_logs, "emit") as emit:
+            stage_otel.report_routable({**before, "warmup_pending": True}, seen)
+            emit.assert_not_called()
+            stage_otel.report_routable({**before, "warmup_pending": False}, seen)
+            stage_otel.report_routable({**before, "warmup_pending": False}, seen)
+            emit.assert_called_once_with("cascade", "stage.routable", stage="asr")
+            stale = stage_readiness.snapshot(engine, now=136)
+            self.assertEqual(stale["stages"][0]["routable"], 0)
+            stage_otel.report_routable({**stale, "warmup_pending": False}, seen)
+            self.assertEqual(seen, set())
+            falling.heartbeat = 136
+            stage_otel.report_routable({**stage_readiness.snapshot(engine, now=136),
+                                        "warmup_pending": False}, seen)
+            self.assertEqual(emit.call_count, 2)
+            self.assertTrue(all(c.args[1] == "stage.routable" for c in emit.call_args_list))
+
     @unittest.skipUnless(os.getenv("OTELCOL_BINARY"), "set OTELCOL_BINARY for real Collector integration")
     def test_optional_real_collector_reception_and_filter(self):
         from opentelemetry.context import Context
@@ -179,6 +262,19 @@ class LogsTest(unittest.TestCase):
                     otel_logs.emit("tts", "runtime.started")
                     otel_logs.emit("tts", "request.finished", outcome="success")
                     otel_logs.shutdown("tts")
+                    with patch.object(stage_otel, "_MARKER_DIR", temp / "marker"):
+                        with self.assertRaises(SystemExit):
+                            with stage_otel.stage_process_logs("omniduplex_cascade_judged",
+                                                                ["--headless", "--stage-id", "3"]):
+                                raise SystemExit(SECRET)
+                        with stage_otel.stage_process_logs("omniduplex_cascade_judged",
+                                                           ["--headless", "--stage-id", "3"]):
+                            pass
+                    self.assertTrue(otel_logs.configure("cascade"))
+                    stage_otel.report_routable({"stages": [{"stage_id": 3, "mode": "coordinator", "routable": 1}],
+                                                "warmup_pending": False}, set())
+                    otel_logs.emit("cascade", "stage.routable", stage=SECRET)
+                    otel_logs.shutdown("cascade")
                 unrelated = sdk.LoggerProvider(shutdown_on_exit=False)
                 exporter = otel_logs._make_exporter(endpoint)
                 real_export = exporter.export
@@ -195,13 +291,16 @@ class LogsTest(unittest.TestCase):
                 unrelated.shutdown()
                 self.assertEqual(sent, ["SUCCESS"])
                 deadline = time.monotonic() + 5
-                while not output.exists() or "request.finished" not in output.read_text():
+                expected = ("request.finished", "stage.starting", "stage.restarted", "stage.failed",
+                            "stage.exited", "stage_nonzero_exit", "stage.routable")
+                while not output.exists() or not all(s in output.read_text() for s in expected):
                     if time.monotonic() >= deadline:
                         self.fail("safe operational events were not written")
                     time.sleep(0.1)
                 lines = output.read_text().splitlines()
                 self.assertNotIn(SECRET, "\n".join(lines))
                 self.assertTrue(any("tts" in json.dumps(json.loads(line)) for line in lines))
+                self.assertTrue(any("stage_talker" in json.dumps(json.loads(line)) for line in lines))
             finally:
                 if process.poll() is None:
                     process.terminate()

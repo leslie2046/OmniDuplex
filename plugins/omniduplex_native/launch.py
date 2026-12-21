@@ -9,6 +9,13 @@ def main():
         raise SystemExit("Pass --deploy-config explicitly")
     config_path = Path(sys.argv[sys.argv.index("--deploy-config") + 1])
     config = yaml.safe_load(config_path.read_text())
+    from omniduplex_native.stage_otel import stage_process_logs
+    pipeline = config.get("pipeline") if isinstance(config, dict) else None
+    with stage_process_logs(pipeline, sys.argv):
+        run_config(config)
+
+
+def run_config(config):
     from omniduplex_native.api_profile import prepare_profile
     try:
         profile_dir = prepare_profile(config, sys.argv)
