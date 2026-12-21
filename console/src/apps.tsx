@@ -263,8 +263,8 @@ export default function Apps({session,route}:{session:Session;route:string}){
       <div className="title appFiltersBar"><div className="filters appFilters"><Input allowClear prefix={<Icon name="Search"/>} placeholder="搜索应用名称或 App ID" aria-label="搜索应用" value={query} onChange={e=>setQuery(e.target.value)}/>
         <Select aria-label="推理模式筛选" value={modeFilter} onChange={setModeFilter} options={[{value:'',label:'全部模式'},...Object.entries(appModes).map(([value,label])=>({value,label}))]}/></div><small>共 {visible?.length||0} 个应用</small></div>
       {visible?.length?<div className="appGrid appTiles">{visible.map(a=>
-        <article className="panel appCard" key={a.id}>
-          <div className="title"><div className="identity"><i><Icon name="Blocks" size={24}/></i><h2><a href={address(a.id)} onClick={followLink}>{a.name}</a></h2></div>
+        <article className="panel appCard od-card-entry" key={a.id}>
+          <div className="title"><div className="identity"><i><Icon name="Blocks" size={24}/></i><h2><a className="od-card-link" href={address(a.id)} onClick={followLink}>{a.name}</a></h2></div>
             <Button type="text" aria-label={'管理应用 '+a.name} icon={<Icon name="Ellipsis"/>} onClick={()=>setManagedId(a.id)}/></div>
           <div className="title"><Tag>{appModes[a.model]}</Tag><small>创建者 · {owns(a)?'我':a.creator}</small>{state(a)}</div>
           <div className="appModel"><Icon name="BrainCircuit" size={16}/>{a.model}</div>

@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto'
+import {readFile} from 'node:fs/promises'
 import {localLlmCatalog,modelSchema} from './config-fixture'
 import { test, expect } from '@playwright/test'
 
@@ -54,6 +55,14 @@ test('应用直达、音频收发、转写、挂断与重新签票',async({page}
   await expect(events.locator('summary').filter({hasText:'response.listen'})).toHaveCount(201)
   await expect(events.locator('summary').first()).toHaveText(/\d{2}:\d{2}:\d{2}\.\d{3}\s+发送\s+session.update/)
   await expect(events).toContainText('"delta":"测试回复"')
+  const downloadPromise=page.waitForEvent('download')
+  await page.getByRole('button',{name:'批量导出'}).click()
+  const download=await downloadPromise
+  expect(download.suggestedFilename()).toMatch(/^realtime-events-.*Z\.json$/)
+  const exported=JSON.parse(await readFile(await download.path(),'utf8')) as {at:string;direction:string;type:string;raw:string}[]
+  expect(exported[0]).toEqual({at:expect.stringMatching(/^\d{2}:\d{2}:\d{2}\.\d{3}$/),direction:'发送',type:'session.update',raw:expect.any(String)})
+  expect(exported.filter(event=>event.type==='response.listen').map(event=>JSON.parse(event.raw).index)).toEqual(Array.from({length:201},(_,index)=>index))
+  expect(exported.find(event=>event.type==='response.audio.delta')?.raw).toBe(JSON.stringify({type:'response.audio.delta',response_id:'r',delta:Buffer.alloc(960).toString('base64')}))
   for(const [type,bytes] of [['input_audio_buffer.append',640],['response.audio.delta',960]] as const){
     const row=events.locator('details').filter({hasText:type}).first()
     await row.locator('summary').click()
@@ -89,6 +98,7 @@ test('文本调试不申请麦克风，支持多轮、流式回复和断线重�
   const messages:string[]=[]
   let finish=()=>{}
   let disconnect=()=>{}
+  let sendEvent=(_raw:string)=>{}
   await page.route('**/v1/realtime/tickets',route=>{
     expect(route.request().postDataJSON()).toEqual({app_id:app.id})
     tickets++
@@ -96,6 +106,7 @@ test('文本调试不申请麦克风，支持多轮、流式回复和断线重�
   })
   await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
     disconnect=()=>{void ws.close()}
+    sendEvent=raw=>ws.send(raw)
     ws.onMessage(raw=>{
       const e=JSON.parse(String(raw))
       if(e.type==='session.update'){
@@ -140,6 +151,32 @@ test('文本调试不申请麦克风，支持多轮、流式回复和断线重�
   await expect(page.getByRole('log')).toContainText('回答1')
   expect(messages).toEqual(['第一问','第二问'])
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  const showEvents=page.getByRole('button',{name:'查看 Realtime 事件'})
+  await showEvents.click()
+  const eventDialog=page.getByRole('dialog',{name:'Realtime 事件',exact:true})
+  const clearEvents=eventDialog.getByRole('button',{name:'清空',exact:true})
+  const eventLog=eventDialog.getByRole('region',{name:'Realtime 事件记录'})
+  await expect(eventLog).toContainText('session.update')
+  await clearEvents.click()
+  const confirmation=page.getByRole('dialog',{name:'清空 Realtime 事件？'})
+  await expect(confirmation.getByRole('button',{name:/取\s*消/})).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(clearEvents).toBeFocused()
+  await expect(eventLog).toContainText('session.update')
+  await clearEvents.click()
+  await confirmation.getByRole('button',{name:'确认清空'}).click()
+  await expect(eventDialog.getByText('暂无连接事件')).toBeVisible()
+  await expect(eventDialog.getByText('0 条事件')).toBeFocused()
+  await expect(clearEvents).toBeDisabled()
+  await expect(eventDialog.getByRole('button',{name:'批量导出'})).toBeDisabled()
+  sendEvent('{ "type": "response.listen", "demo": true }')
+  await expect(eventLog.locator('summary')).toHaveCount(1)
+  await expect(eventLog).toContainText('{ "type": "response.listen", "demo": true }')
+  await page.keyboard.press('Escape')
+  await expect(showEvents).toBeFocused()
+  await expect(page.getByRole('log')).toContainText('回答1')
+  await expect(page.getByText('结束对话')).toBeVisible()
+  expect(tickets).toBe(1)
   disconnect()
   await expect(page.getByRole('alert')).toContainText('连接已断开')
   await input.fill('重新连接后发送')
@@ -325,6 +362,9 @@ test('云端工具保留等待状态，显示 Logo、结果与输入输出',asyn
   await expect(failed.getByText('查询失败',{exact:false})).toBeVisible()
   const reply=page.locator('.pgUtterance[data-speaker=assistant]')
   await expect(reply.locator('strong')).toContainText('工具调用完成')
+  await expect(reply.locator('.pgToolCall')).toHaveCount(2)
+  const aligned=await reply.locator('.pgToolChevron').evaluateAll(arrows=>arrows.map(arrow=>arrow.getBoundingClientRect().right))
+  expect(Math.abs(aligned[0]-aligned[1])).toBeLessThan(1)
   await expect(page.getByRole('log')).toHaveText(/查询[\s\S]*执行成功[\s\S]*工具调用完成/)
   await reply.getByRole('button',{name:'复制消息'}).click()
   await expect(reply.getByRole('status')).toHaveText('已复制')
@@ -622,14 +662,16 @@ test('授权工具、临时参数实际进入连接，波形仅随输入讲话�
   await expect(dialog.getByText('请检查Temperature的取值范围。')).toBeVisible()
   await dialog.getByLabel('调试Temperature').fill('0.35')
   await dialog.getByLabel('调试最大输出').fill('480')
+  await dialog.getByLabel('系统提示词').fill('仅调试临时提示')
   await dialog.getByRole('combobox',{name:'发音人'}).click()
   await page.getByRole('option',{name:'Serena'}).click()
+  await expect(dialog.getByRole('combobox',{name:'发音人'})).toBeFocused()
   await dialog.getByLabel('合成提示词').fill('温柔朗读')
-  await dialog.getByLabel('系统提示词').fill('仅调试临时提示')
   await dialog.getByRole('combobox',{name:'调试打断策略'}).click()
   await page.getByText('播放期间聆听',{exact:true}).click()
   await dialog.getByRole('button',{name:/^应\s*用$/}).click()
   await expect(dialog).toBeHidden()
+  await expect(page.getByLabel('系统提示词')).toHaveValue('仅调试临时提示')
   await page.getByRole('button',{name:'开始通话'}).click()
   await expect(page.getByRole('button',{name:'结束通话'})).toBeVisible()
   expect(session).toMatchObject({temperature:0.35,max_tokens:480,overlap_policy:'listen_only',instructions:'仅调试临时提示',extra_body:{tts_speaker:'Serena',tts_instruct:'温柔朗读'}})

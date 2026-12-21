@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Drawer, Empty, Icon, Input, Notice, PageHeading, Pagination, Select, Spin, Table } from './ui'
+import { Alert, Button, Drawer, Empty, Icon, Input, Notice, PageHeading, Pagination, Select, Spin, Table, drawerRow } from './ui'
 import { actionNames, auditActorLabel, formatTime, request, type Session } from './client'
 import './platform.css'
 
@@ -38,7 +38,12 @@ export default function AuditPanel({session}:{session:Session}){
   if(action)params.set('action',action)
   const list=useQuery({queryKey:['global-audit',session.user.id,params.toString()],queryFn:()=>request<Page>('/api/admin/audit?'+params),enabled:valid&&session.user.role==='admin'})
   const reset=()=>{setQ('');setResult('');setAction('');setPeriod('1');setStart(day());setEnd(day());setPage(1)}
-  const open=(r:Row)=><Button type="link" icon={<Icon name="ChevronRight" size={16}/>} onClick={e=>{trigger.current=e.currentTarget;setDetail(r)}}>详情</Button>
+  function showDetail(record:Row,element:HTMLElement){
+    trigger.current=element
+    setDetail(record)
+  }
+  const row=(record:Row)=>drawerRow(element=>showDetail(record,element))
+  const open=(r:Row)=><Button type="link" aria-haspopup="dialog" icon={<Icon name="ChevronRight" size={16}/>} onClick={e=>showDetail(r,e.currentTarget)}>详情</Button>
   if(session.user.role!=='admin')return <Alert type="warning" message="需要管理员权限"/>
   return <>
     <PageHeading title="审计日志" description="记录账号、应用、接入凭证和平台配置变更。"/>
@@ -52,12 +57,12 @@ export default function AuditPanel({session}:{session:Session}){
       </div>
       {period==='custom'&&<div className="filters dashboardDates"><label>开始日期<Input type="date" value={start} max={day()} onChange={e=>{setStart(e.target.value);setPage(1)}}/></label><label>结束日期<Input type="date" value={end} max={day()} onChange={e=>{setEnd(e.target.value);setPage(1)}}/></label></div>}
       {!valid?<Alert type="warning" message="请选择不超过 31 天、且不晚于今天的日期范围。"/>:list.isPending?<Spin/>:list.error?<Alert type="error" message="审计日志读取失败" action={<Button onClick={()=>list.refetch()}>重新查询</Button>}/>:!list.data.items.length?<Empty description="没有匹配的审计记录"><Button onClick={reset}>清除筛选</Button></Empty>:<>
-        <div className="wide"><Table<Row> rowKey="request_id" dataSource={list.data.items} pagination={false} columns={[
+        <div className="wide"><Table<Row> rowKey="request_id" dataSource={list.data.items} onRow={row} pagination={false} columns={[
           {title:'时间',render:(_,r)=>formatTime(r.created_at)},{title:'操作者',render:(_,r)=>operator(r)},
           {title:'操作',render:(_,r)=>label(r)},{title:'目标',render:(_,r)=><span className="auditTarget">{r.target}</span>},
           {title:'结果',render:(_,r)=>outcome(r)},{title:'操作',align:'right',render:(_,r)=>open(r)}
         ]}/></div>
-        <div className="narrow">{list.data.items.map(r=><article key={r.request_id}><div className="title"><b>{label(r)}</b>{outcome(r)}</div>
+        <div className="narrow">{list.data.items.map(r=><article key={r.request_id} {...row(r)}><div className="title"><b>{label(r)}</b>{outcome(r)}</div>
           <dl><dt>时间</dt><dd>{formatTime(r.created_at)}</dd><dt>操作者</dt><dd>{operator(r)}</dd><dt>目标</dt><dd className="auditTarget">{r.target}</dd></dl><div className="title">{open(r)}</div></article>)}</div>
         <div className="title"><small>{lower===upper?lower:lower+' 至 '+upper} · 共 {list.data.total} 条</small><Pagination simple current={page} total={list.data.total} pageSize={10} hideOnSinglePage showSizeChanger={false} onChange={setPage}/></div>
       </>}

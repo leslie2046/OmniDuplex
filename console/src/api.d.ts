@@ -3175,6 +3175,8 @@ export interface components {
             configured: boolean;
             /** Connection Ref */
             connection_ref?: string | null;
+            /** Credential Mode */
+            credential_mode?: ("api_key" | "app_access") | null;
             /**
              * Enabled
              * @default true

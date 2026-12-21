@@ -1,7 +1,7 @@
 import type { ApiBody } from './api-contract'
 import { useRef, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Notice, PageHeading, Pagination, Select, Spin, Table } from './ui'
+import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Notice, PageHeading, Pagination, Select, Spin, Table, drawerRow } from './ui'
 import { accountLabel, auditActorLabel, actionNames, formatTime, queries, request, roleNames, statusNames,
   type Account, type Action, type Event, type Session, type Users } from './client'
 
@@ -67,10 +67,15 @@ export default function UsersPanel({session}:{session:Session}){
     icon={action==='approve'?<Icon name="Check" size={16}/>:undefined}
     type={action==='approve'?'primary':'default'} danger={action==='disable'||action==='demote'}
     onClick={()=>{change.reset();setEdit({user,action})}}>{actionNames[action]}</Button>
+  function showDetail(user:Account,trigger:HTMLElement){
+    detailTrigger.current=trigger
+    setDetail(user)
+  }
+  const row=(user:Account)=>drawerRow(trigger=>showDetail(user,trigger))
   const actions=(user:Account)=><div className="tools">
     {user.status==='pending'&&act(user,'approve',true)}
-    <Button type="link" size="small" icon={<Icon name="ChevronRight" size={16}/>}
-      onClick={e=>{detailTrigger.current=e.currentTarget;setDetail(user)}}>管理</Button>
+    <Button type="link" size="small" aria-haspopup="dialog" icon={<Icon name="ChevronRight" size={16}/>}
+      onClick={e=>showDetail(user,e.currentTarget)}>管理</Button>
   </div>
   const clear=()=>{setQuery('');setRole('');setStatus('');setPage(1)}
   const rows=list.data?.items||[]
@@ -97,7 +102,7 @@ export default function UsersPanel({session}:{session:Session}){
       {list.error?<Alert type="error" message="无法加载用户，请刷新重试。"
         action={<Button size="small" autoInsertSpace={false} onClick={()=>list.refetch()}>重试</Button>}/>:list.isPending?
         <div className="directory-loading" role="status"><Spin/>正在读取用户…</div>:!rows.length?empty:<>
-        <div className="wide"><Table<Account> flat rowKey="id" dataSource={rows}
+        <div className="wide"><Table<Account> flat rowKey="id" dataSource={rows} onRow={row}
           pagination={false} scroll={{}} columns={[
             {title:'用户', width:'35%', render:(_,u)=>renderIdentity(u)},
             {title:'角色', render:(_,u)=>roleLabel(u)},
@@ -106,7 +111,7 @@ export default function UsersPanel({session}:{session:Session}){
             {title:'操作',align:'right',render:(_,u)=>actions(u)}
           ]}/></div>
         <div className="narrow">{rows.map(user=>
-          <article key={user.id}>{renderIdentity(user)}
+          <article key={user.id} {...row(user)}>{renderIdentity(user)}
             <dl><dt>角色</dt><dd>{roleLabel(user)}</dd>
               <dt>账号状态</dt><dd>{badge(user)}</dd>
               <dt>最近登录</dt><dd>{formatTime(user.last_login)}</dd></dl>

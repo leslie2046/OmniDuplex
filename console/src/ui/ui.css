@@ -26,6 +26,16 @@ body {
 .od-table-flat .ant-table-thead > tr > th::before { display: none; }
 .od-table-flat .ant-table-tbody > tr > td { padding: var(--od-space-3); }
 .od-table-flat .ant-table-tbody > tr:last-child > td { border-block-end: 0; }
+.od-card-entry { position: relative; }
+.od-card-entry:hover { border-color: var(--od-link); }
+.od-card-entry a.od-card-link { position: static; }
+.od-card-link::after { content: ""; position: absolute; inset: 0; border-radius: var(--od-panel-radius); }
+.od-card-entry .od-card-link:focus-visible { outline: none; }
+.od-card-link:focus-visible::after { outline: var(--od-focus) solid var(--od-link); outline-offset: var(--od-space-1); }
+.od-card-entry :is(button,a):not(.od-card-link) { position: relative; z-index: 1; }
+.od-detail-row { cursor: pointer; }
+:is(tr.od-detail-row:hover,tr.od-detail-row:focus-within)>td,
+article.od-detail-row:is(:hover,:focus-within) { background: var(--od-bg); }
 .od-trend { margin: 0; }
 .od-trend figcaption { font-weight: 600; }
 .od-trend svg { width: 100%; color: var(--od-success); }

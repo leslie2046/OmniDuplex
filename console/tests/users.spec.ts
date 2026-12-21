@@ -39,11 +39,15 @@ for (const viewport of [{width:1440,height:920},{width:390,height:844}]) {
     }
 
     const detail = page.getByRole('button',{name:'管理',exact:true}).first()
-    await detail.press('Enter')
+    await page.locator('.od-detail-row:visible').first().getByText(pending.username!,{exact:true}).click()
     await expect(page.getByRole('dialog',{name:'用户详情'}).locator('.identity b')).toHaveText(pending.username!)
     await expect(page.getByRole('dialog',{name:'用户详情'})).toContainText(pending.name)
     await expect(page.getByRole('dialog',{name:'用户详情'}).getByText('姓名',{exact:true})).toBeVisible()
     await expect(page.getByRole('dialog',{name:'用户详情'}).getByText('用户名',{exact:true})).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(detail).toBeFocused()
+    await detail.press('Enter')
+    await expect(page.getByRole('dialog',{name:'用户详情'})).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(detail).toBeFocused()
 

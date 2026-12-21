@@ -49,10 +49,10 @@ export default function InferencePanel({session,serviceId,detailTab}:{session:Se
   return <><div className="title"><div><h1>推理服务</h1><p>同一推理模式可配置多个实例。打开服务详情查看实际主机与运行状态。</p></div><div className="tools"><Button icon={<Icon name="RotateCcw"/>} loading={query.isFetching||runtime.isFetching} onClick={()=>{void query.refetch();void runtime.refetch()}}>刷新</Button><Button icon={<Icon name="CodeXml"/>} onClick={()=>setShowModels(true)}>查看接入标识</Button></div></div>
     <div className="inferenceGrid">{services.map(s=>{
       const {running,ready,note}=runtimeCounts(forService(s.id),sharedCascade)
-      return <section className="panel" key={s.id}><div className="title"><div className="identity"><i><Icon name={icons[s.id]} size={24}/></i><div><h2>{appModes[s.id]}</h2><small>{s.id}</small></div></div>{badge(s)}</div>
+      return <section className="panel od-card-entry" key={s.id}><div className="title"><div className="identity"><i><Icon name={icons[s.id]} size={24}/></i><div><h2>{appModes[s.id]}</h2><small>{s.id}</small></div></div>{badge(s)}</div>
       <div className="serviceFacts"><div><small>网关会话</small><b>{s.active_sessions??'—'}</b></div><div><small>运行容器</small><b>{running}</b></div><div><small>推理阶段就绪</small><b>{ready}</b></div></div>
       <div className="servicePerformanceFacts"><small>响应性能 · 近 24 小时</small><div className="serviceFacts"><div><small>平均首音</small><b>{ms(s.avg_ttfa_ms)}</b></div><div><small>首音 P95</small><b>{ms(s.p95_ttfa_ms)}</b></div><div><small>响应失败率</small><b>{failureRate(s)}</b></div></div></div>
-      <div className="title appCardActions"><small>{s.bound_apps} 个应用绑定</small><Button type="link" href={route(s.id)} icon={<Icon name="ChevronRight" size={16}/>}>服务详情</Button></div>
+      <div className="title appCardActions"><small>{s.bound_apps} 个应用绑定</small><Button type="link" className="od-card-link" href={route(s.id)} icon={<Icon name="ChevronRight" size={16}/>}>服务详情</Button></div>
       {note&&<small role="status">{note}</small>}
       </section>
     })}</div>

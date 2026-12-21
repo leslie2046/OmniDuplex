@@ -58,6 +58,8 @@ for(const width of [1440,390])test(`预置 TTS 模型与自定义音色 · ${wid
   await page.getByRole('button',{name:'连接配置',exact:true}).click()
   await page.getByLabel('API Key',{exact:true}).fill('fixture-key')
   await page.getByRole('button',{name:'保存配置'}).click()
+  await expect(page.getByRole('button',{name:'添加 TTS 模型',exact:true})).toHaveCount(0)
+  await expect(page.getByRole('heading',{name:'其他模型',exact:true})).toHaveCount(0)
   await page.getByRole('button',{name:'管理音色'}).click()
   await expect(page.getByRole('button',{name:'删除 官方示例'})).toBeDisabled()
 
@@ -88,6 +90,54 @@ for(const width of [1440,390])test(`预置 TTS 模型与自定义音色 · ${wid
   await page.getByRole('button',{name:'切换主题'}).click()
   await expect(page.getByRole('heading',{name:model})).toBeVisible()
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+})
+
+test('按供应商填写凭据并保留已存的火山旧版鉴权',async({page})=>{
+  const writes:{name:string;api_key?:string}[]=[]
+  const volc:Catalog['providers'][number]={id:'pv_volc',name:'火山引擎',base_url:'https://openspeech.bytedance.com',
+    version:1,configured:true,enabled:true,has_api_key:true,credential_mode:'app_access',models:[]}
+  await page.route('**/api/me',route=>route.fulfill({json:{csrf:'test',user:admin}}))
+  await page.route('**/api/admin/providers',route=>{
+    if(route.request().method()==='GET')return route.fulfill({json:{providers:[volc],connections:[]}})
+    const spec=route.request().postDataJSON()
+    writes.push(spec)
+    return route.fulfill({status:201,json:{...spec,api_key:undefined,id:'pv_xf',version:1,configured:true,has_api_key:true,models:[]}})
+  })
+  await page.route('**/api/admin/providers/pv_volc',route=>{
+    writes.push(route.request().postDataJSON())
+    return route.fulfill({json:volc})
+  })
+  await page.goto('/providers')
+  const rail=page.locator('.providerRail')
+  const configure=page.getByRole('button',{name:'连接配置',exact:true})
+  await rail.getByRole('button',{name:/讯飞开放平台/}).click()
+  await configure.click()
+  const dialog=page.getByRole('dialog')
+  const save=dialog.getByRole('button',{name:'保存配置'})
+  await dialog.getByLabel('APPID',{exact:true}).fill('demo-app')
+  await save.click()
+  await expect(dialog.getByText('请填写 APISecret')).toBeVisible()
+  expect(writes).toHaveLength(0)
+  await dialog.getByLabel('APIKey',{exact:true}).fill('demo-key')
+  await dialog.getByLabel('APISecret',{exact:true}).fill('demo-secret')
+  await save.click()
+  await expect(dialog).toBeHidden()
+  expect(writes[0].api_key).toBe('{"app_id":"demo-app","key":"demo-key","secret":"demo-secret"}')
+  await rail.getByRole('button',{name:/火山引擎/}).click()
+  await configure.click()
+  await expect(dialog.getByText('App ID + Access Key（旧版）',{exact:true})).toBeVisible()
+  await expect(dialog.getByLabel('Access Key',{exact:true})).toHaveValue('')
+  await save.click()
+  await expect(dialog).toBeHidden()
+  expect(writes[1]).not.toHaveProperty('api_key')
+  await configure.click()
+  await dialog.getByRole('combobox',{name:'鉴权方式'}).press('ArrowDown')
+  await page.getByRole('option',{name:'API Key（新版）',exact:true}).click()
+  await expect(dialog.getByLabel('Access Key',{exact:true})).toHaveCount(0)
+  await dialog.getByLabel('API Key',{exact:true}).fill('new-key')
+  await save.click()
+  await expect(dialog).toBeHidden()
+  expect(writes[2].api_key).toBe('new-key')
 })
 
 test('仅允许配置预置供应商，通过数据库保存连接和 API Key',async({page})=>{

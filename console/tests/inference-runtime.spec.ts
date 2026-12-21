@@ -98,7 +98,10 @@ test('全级联汇总 API Worker、Head 缺测与预热，兼容旧采集器',as
   const listCounts=page.locator('.inferenceGrid .serviceFacts').first()
   await expect(listCounts.locator('small')).toHaveText(['网关会话','运行容器','推理阶段就绪'])
   await expect(listCounts.locator('b')).toHaveText(['2','9 / 9','8 / 8'])
-  await page.getByRole('link',{name:'服务详情'}).click()
+  await expect(page.getByRole('link',{name:'服务详情'})).toBeVisible()
+  const cardPoint=(await listCounts.boundingBox())!
+  await page.mouse.click(cardPoint.x+cardPoint.width/2,cardPoint.y+cardPoint.height/2)
+  await expect(page).toHaveURL(/\/services\/cascade$/)
   const stages=page.getByRole('region',{name:'流水线与 Stage'})
   const workers=stages.getByRole('region',{name:'API Workers'})
   const metrics=page.getByRole('region',{name:'服务核心指标'})

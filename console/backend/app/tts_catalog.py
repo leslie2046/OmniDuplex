@@ -38,16 +38,23 @@ class XfyunCredentialError(ValueError):
     """The stored Xfyun credential is missing required fields or has invalid values."""
 
 
-def xfyun_credentials(raw):
+def credential_fields(raw, keys):
     try:
         credentials = json.loads(raw)
     except (ValueError, RecursionError):
-        raise XfyunCredentialError from None
-    if not isinstance(credentials, dict) or set(credentials) != {"app_id", "key", "secret"} or not all(
+        raise ValueError("Invalid credential fields") from None
+    if not isinstance(credentials, dict) or set(credentials) != keys or not all(
             isinstance(value, str) and value.strip() and value.isascii() and value.isprintable()
             for value in credentials.values()):
-        raise XfyunCredentialError
+        raise ValueError("Invalid credential fields")
     return credentials
+
+
+def xfyun_credentials(raw):
+    try:
+        return credential_fields(raw, {"app_id", "key", "secret"})
+    except ValueError:
+        raise XfyunCredentialError from None
 
 
 class VoiceView(BaseModel):
@@ -232,11 +239,7 @@ def upstream_env(cfg, m, p, selected):
         env.update({"OMNI_TTS_API_APP_ID": credentials["app_id"], "OMNI_TTS_API_KEY": credentials["key"],
                     "OMNI_TTS_API_SECRET": credentials["secret"]})
     elif adapter == "volcengine" and key.lstrip().startswith("{"):
-        credentials = json.loads(key)
-        if not isinstance(credentials, dict) or set(credentials) != {"app_id", "key"} or not all(
-                isinstance(value, str) and value.strip() and value.isascii() and value.isprintable()
-                for value in credentials.values()):
-            raise ValueError("Volcengine legacy authentication requires app_id and key")
+        credentials = credential_fields(key, {"app_id", "key"})
         env.update({"OMNI_TTS_API_APP_ID": credentials["app_id"], "OMNI_TTS_API_KEY": credentials["key"]})
     return env
 

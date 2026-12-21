@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OmniDuplex · 卡片和列表入口审核稿</title>
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/console.css">
+<link rel="stylesheet" href="ui/controls.css">
+<link rel="stylesheet" href="ui/components.css">
+<link rel="stylesheet" href="card-row-entry-review.css">
+<script src="ui/icons.js" defer></script>
+<script src="ui/components.js" defer></script>
+<script src="card-row-entry-review.js" defer></script>
+</head>
+<body>
+<aside id="review-nav" aria-label="控制台导航">
+  <div class="brand"><i data-icon="AudioLines"></i>OmniDuplex</div>
+  <small>个人</small>
+  <span class="navlink"><span data-icon="ChartNoAxesCombined"></span>仪表盘</span>
+  <span class="navlink"><span data-icon="Mic"></span>Playground</span>
+  <a class="navlink" data-page="apps"><span data-icon="Blocks"></span>应用</a>
+  <span class="navlink"><span data-icon="Mcp"></span>MCP</span>
+  <small>推理管理</small>
+  <a class="navlink" data-page="services"><span data-icon="Workflow"></span>推理服务</a>
+  <span class="navlink"><span data-icon="Cloud"></span>模型供应商</span>
+  <span class="navlink"><span data-icon="ShieldAlert"></span>告警中心</span>
+  <small>系统管理</small>
+  <a class="navlink" data-page="users"><span data-icon="Users"></span>用户管理</a>
+  <a class="navlink" data-page="audit"><span data-icon="ScrollText"></span>审计日志</a>
+  <span class="navlink"><span data-icon="Settings2"></span>系统设置</span>
+</aside>
+<button class="veil" type="button" aria-label="关闭导航"></button>
+<header>
+  <div class="row crumb">
+    <button id="review-menu" type="button" class="ghost" data-icon="PanelLeft" aria-label="打开导航" aria-controls="review-nav" aria-expanded="false"></button>
+    <div id="review-crumb" class="row"></div>
+  </div>
+  <div class="row"><span class="userInfo">管理员</span><button id="review-theme" type="button" class="ghost" data-icon="Moon" aria-label="切换主题"></button></div>
+</header>
+<main id="review-main"></main>
+<dialog id="review-drawer" aria-labelledby="dialogTitle"></dialog>
+<dialog id="review-dialog" aria-labelledby="dialogTitle"></dialog>
+</body>
+</html>

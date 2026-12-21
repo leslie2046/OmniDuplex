@@ -10,11 +10,16 @@
     get('app-review-list-link').hidden = true
   }
   const systemPrompt = '你是一名助手，名叫小艾'
+  const ttsPresets = [
+    { id: 'calm', label: '自然平稳（默认）', prompt: '用自然、平静、温和的语气说话，保持音高、音量和语速稳定，避免夸张的情绪表达。' },
+    { id: 'service', label: '专业客服', prompt: '以专业客服的口吻说话，亲切而克制，吐字清晰，语速适中，保持平稳的语调。' },
+    { id: 'neutral', label: '冷静理性', prompt: '用冷静、理性、客观的语气说话，保持情绪中性，避免明显的音调变化和戏剧化表达。' },
+  ]
   const profiles = {
     local: {
       name: '本地 TTS',
       speaker: 'Vivian',
-      prompt: '用自然、清晰的语气播报，句末稍作停顿。',
+      prompt: ttsPresets[0].prompt,
       voices: ['Vivian', 'Serena', 'Uncle_Fu', 'Ryan', 'Aiden', 'Ono_Anna', 'Sohee', 'Eric', 'Dylan'],
     },
     api: {
@@ -48,18 +53,39 @@
   dialog.addEventListener('close', () => opener?.focus({ preventScroll: true }))
 
   const ttsFields = `<label class="field">发音人<select name="speaker" required></select></label>
-    <label class="field">语音合成提示词<textarea name="ttsPrompt" rows="3" maxlength="1000"></textarea></label>
-    <small id="tts-prompt-hint">描述语气、情绪和播报风格。</small>`
+    <label class="field">语音风格<select name="ttsPreset">
+      ${ttsPresets.map(({ id, label }) => `<option value="${id}">${label}</option>`).join('')}
+      <option value="custom">自定义</option>
+    </select></label>
+    <label class="field">合成提示词<textarea name="ttsPrompt" rows="3" maxlength="1000"></textarea></label>`
+
+  function syncTtsPreset(form) {
+    const match = ttsPresets.find(({ prompt }) => prompt === form.elements.ttsPrompt.value)
+    form.elements.ttsPreset.value = match?.id ?? 'custom'
+  }
+
+  function bindTtsPreset(form) {
+    const preset = form.elements.ttsPreset
+    const prompt = form.elements.ttsPrompt
+    preset.addEventListener('change', () => {
+      const choice = ttsPresets.find(({ id }) => id === preset.value)
+      if (choice) prompt.value = choice.prompt
+      else prompt.focus()
+    })
+    prompt.addEventListener('input', () => syncTtsPreset(form))
+  }
 
   function fillTts(form, model, values = {}) {
     const speaker = form.elements.speaker
     const prompt = form.elements.ttsPrompt
+    const preset = form.elements.ttsPreset
     speaker.replaceChildren(...model.voices.map(voice => new Option(voice, voice)))
     speaker.value = values.speaker ?? model.speaker
     prompt.value = values.ttsPrompt ?? model.prompt
-    get('tts-prompt-hint').textContent = model.prompt
-      ? '描述语气、情绪和播报风格。'
-      : '默认未设置，使用模型的默认播报风格。'
+    preset.closest('label').hidden = model !== profiles.local
+    preset.disabled = model !== profiles.local
+    prompt.placeholder = model === profiles.local ? '留空使用默认提示词' : '留空使用模型的默认播报风格'
+    syncTtsPreset(form)
   }
 
   function readTts(values, base) {
@@ -144,6 +170,7 @@
         dialog.close()
       })
       const form = dialog.querySelector('form')
+      bindTtsPreset(form)
       function fillTrial(values) {
         for (const [key, value] of Object.entries(base)) form.elements[key].value = values[key] ?? value
         fillTts(form, model, values)
@@ -233,6 +260,8 @@
       dialog.close()
     })
     const form = dialog.querySelector('form')
+    dialog.classList.add('tts-settings-dialog')
+    bindTtsPreset(form)
     const modelField = form.elements.binding
     modelField.value = binding
     function loadModel(values) {
