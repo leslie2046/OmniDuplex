@@ -149,7 +149,7 @@ def enabled(settings, name):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["init", "build", "push", "pull", "check", "deploy", "status", "logs", "stop", "reset-admin", "backup", "backup-list", "backup-check", "restore", "backup-start", "backup-stop", "backup-status", "backup-now", "backup-logs", "backup-build", "backup-push", "backup-pull"])
+    parser.add_argument("action", choices=["init", "build", "push", "pull", "upgrade", "check", "deploy", "status", "logs", "stop", "reset-admin", "backup", "backup-list", "backup-check", "restore", "backup-start", "backup-stop", "backup-status", "backup-now", "backup-logs", "backup-build", "backup-push", "backup-pull"])
     parser.add_argument("--admin-subject", help="Initialize the first admin during deployment (OIDC sub)")
     parser.add_argument("--backup-dir", type=Path, default=ROOT / "backups" / "console")
     parser.add_argument("--file", type=Path, help="Trusted PostgreSQL custom archive for check or restore")
@@ -165,8 +165,8 @@ def main():
     if args.action == "backup-list":
         database_operation(args.action, None, args.backup_dir.absolute())
         return
-    if args.action != "deploy" and args.admin_subject is not None:
-        parser.error("--admin-subject requires deploy")
+    if args.action not in ("deploy", "upgrade") and args.admin_subject is not None:
+        parser.error("--admin-subject requires deploy or upgrade")
     if args.admin_subject is not None and not (args.admin_subject.isascii() and 0 < len(args.admin_subject) <= 255):
         parser.error("Expected the exact OIDC subject (1-255 ASCII characters)")
     if args.action == "init":
@@ -267,8 +267,19 @@ def main():
             return
         if network:
             run("network", "inspect", "--format", "{{.Name}}", network)
-        for target in ("api", "web"):
-            run("image", "inspect", "--format", "{{.Id}}", image(target))
+        images = {target: image(target) for target in ("api", "web")}
+        if args.action == "upgrade":
+            from image_upgrade import images_changed
+
+            for ref in images.values():
+                run("pull", ref)
+            if not images_changed(run, CONSOLE_PROJECT, images):
+                print("No image updates for deployed containers.")
+                return
+        for ref in images.values():
+            run("image", "inspect", "--format", "{{.Id}}", ref)
+        if args.action == "upgrade":
+            stop_console(run)
         compose("up", "-d", "--no-build", "--wait", "--wait-timeout", "150", "db")
         job = ("run", "--rm", "--no-deps", "-T", "api", "python", "-m")
         compose(*job, "alembic", "upgrade", "head")

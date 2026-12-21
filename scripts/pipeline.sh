@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 usage() {
-  echo 'Usage: sh scripts/pipeline.sh cascade smoke [--isolation|--p3|--single-slot] [question.wav] | init | build | instance PROJECT ACTION | agent {start|stop|ps|logs|pull|token PROJECT monitor|control} | {cascade|cascade_judge_9b|e2e|aura} {config|start|stop|ps|logs [service]|pull [service]|verify|restart service}' >&2
+  echo 'Usage: sh scripts/pipeline.sh cascade smoke [--isolation|--p3|--single-slot] [question.wav] | init | build | instance PROJECT ACTION | agent {start|stop|ps|logs|pull|upgrade|token PROJECT monitor|control} | {cascade|cascade_judge_9b|e2e|aura} {config|start|stop|ps|logs [service]|pull [service]|upgrade|verify|restart service}' >&2
   exit 2
 }
 if [ "${1:-}" = cascade ] && [ "${2:-}" = smoke ]; then
@@ -32,13 +32,19 @@ profile=$1
 shift
 case "$profile" in
   cascade|cascade_judge_9b|aura)
+    if [ "$1" = upgrade ]; then
+      [ "$#" -eq 1 ] || usage
+      if [ "${OMNI_CONFIRM_DRAINED:-0}" != 1 ]; then
+        exec sh scripts/_stages.sh "$profile" upgrade-images
+      fi
+    fi
     exec sh scripts/_stages.sh "$profile" "$@"
     ;;
   e2e)
     export OMNI_PROFILE=minicpmo OMNI_MODEL=openbmb/MiniCPM-o-4_5
     [ "$#" -eq 1 ] || usage
     case "$1" in
-      start) exec sh scripts/_unified.sh start "$OMNI_PROFILE" ;;
+      start|upgrade) exec sh scripts/_unified.sh "$1" "$OMNI_PROFILE" ;;
       config|stop|ps|logs|pull|verify) exec sh scripts/_unified.sh "$1" ;;
       *) usage ;;
     esac

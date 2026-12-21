@@ -442,6 +442,36 @@ assert all(s["stage_id"]==i and s["mode"]==("local" if sys.argv[2]=="1" and i==i
   echo 'Release readiness unverified. Keep maintenance closed and inspect the host; no automatic rollback.' >&2
   return 1
 }
+start_instance() {
+  check_head_generation
+  if [ "${OMNI_ALLOW_CONCURRENT:-0}" != 1 ]; then
+    for p in omniduplex-unified omniduplex-v2 omniduplex-e2e omniduplex-pipecat; do
+      if [ -n "$(docker ps -q --filter "label=com.docker.compose.project=$p")" ]; then
+        echo "Stop $p before starting the separate stage deployment on the same GPU/ports." >&2
+        exit 1
+      fi
+    done
+  fi
+  case "${OMNI_PARALLEL_STAGE_INIT:-1}" in 0|1) ;; *) echo 'OMNI_PARALLEL_STAGE_INIT must be 0 or 1' >&2; exit 2 ;; esac
+  compose config --quiet
+  if ! head_running; then gpu_preflight; fi
+  if [ "${OMNI_PARALLEL_STAGE_INIT:-1}" = 1 ]; then
+    start_parallel
+  else
+    # Do not wait for head HTTP health: the head waits for stage registration.
+    compose up -d --no-build --no-recreate head
+    start_stage asr 0
+    if [ "$OMNI_ASR_API_ENABLED" = 1 ]; then start_stage asr-api 0; fi
+    if [ "$OMNI_STAGE_PROFILE" != aura ]; then start_stage judge 1; fi
+    start_stage llm "$OMNI_LLM_STAGE_ID"
+    if [ "$API_LLM" = 1 ]; then start_stage llm-api "$OMNI_LLM_STAGE_ID"; fi
+    start_stage talker "$OMNI_TALKER_STAGE_ID"
+    start_stage code2wav "$OMNI_CODEC_STAGE_ID"
+    if [ "$OMNI_TTS_API_ENABLED" = 1 ]; then start_stage tts-api "$OMNI_API_TTS_STAGE_ID"; fi
+  fi
+  compose up -d --no-build --no-recreate --no-deps webui
+}
+
 service=${3:-}
 if [ "$OMNI_STAGE_PROFILE" = aura ] && [ "$service" = aura ]; then service=llm; fi
 case "${2:-}" in
@@ -450,33 +480,7 @@ case "${2:-}" in
     maintenance_lock
     check_profile
     check_native_mode
-    check_head_generation
-    if [ "${OMNI_ALLOW_CONCURRENT:-0}" != 1 ]; then
-      for p in omniduplex-unified omniduplex-v2 omniduplex-e2e omniduplex-pipecat; do
-        if [ -n "$(docker ps -q --filter "label=com.docker.compose.project=$p")" ]; then
-          echo "Stop $p before starting the separate stage deployment on the same GPU/ports." >&2
-          exit 1
-        fi
-      done
-    fi
-    case "${OMNI_PARALLEL_STAGE_INIT:-1}" in 0|1) ;; *) echo 'OMNI_PARALLEL_STAGE_INIT must be 0 or 1' >&2; exit 2 ;; esac
-    compose config --quiet
-    if ! head_running; then gpu_preflight; fi
-    if [ "${OMNI_PARALLEL_STAGE_INIT:-1}" = 1 ]; then
-      start_parallel
-    else
-      # Do not wait for head HTTP health: the head waits for stage registration.
-      compose up -d --no-build --no-recreate head
-      start_stage asr 0
-      if [ "$OMNI_ASR_API_ENABLED" = 1 ]; then start_stage asr-api 0; fi
-      if [ "$OMNI_STAGE_PROFILE" != aura ]; then start_stage judge 1; fi
-      start_stage llm "$OMNI_LLM_STAGE_ID"
-      if [ "$API_LLM" = 1 ]; then start_stage llm-api "$OMNI_LLM_STAGE_ID"; fi
-      start_stage talker "$OMNI_TALKER_STAGE_ID"
-      start_stage code2wav "$OMNI_CODEC_STAGE_ID"
-      if [ "$OMNI_TTS_API_ENABLED" = 1 ]; then start_stage tts-api "$OMNI_API_TTS_STAGE_ID"; fi
-    fi
-    compose up -d --no-build --no-recreate --no-deps webui
+    start_instance
     ;;
   restart)
     maintenance_lock
@@ -517,6 +521,18 @@ case "${2:-}" in
   upgrade)
     [ "$#" -eq 2 ] || usage
     upgrade_instance ;;
+  upgrade-images)
+    [ "$#" -eq 2 ] || usage
+    maintenance_lock
+    check_profile
+    check_native_mode
+    config=$(compose config --format json)
+    compose pull --ignore-buildable
+    updated=$(printf '%s\n' "$config" | python3 scripts/image_upgrade.py)
+    [ "$updated" = yes ] || exit 0
+    compose down
+    start_instance
+    ;;
   pull)
     check_profile
     if [ -n "$service" ]; then validate_service "$service"; compose pull "$service"; else compose pull --ignore-buildable; fi
