@@ -50,9 +50,11 @@
         <option value="accepting">未进入维护</option><option value="draining">会话排空中</option>
         <option value="instance">实例已排空</option><option value="service">整服务已排空</option>
         <option value="stale">运行状态未知</option><option value="busy">已有重启任务</option>
+        <option value="legacy">旧采集器</option>
       </select></label></div>
     <section class="stack" aria-labelledby="restart-heading">
       <h2 id="restart-heading">Stage 远程运维</h2>
+      <p class="info">实验功能，仅供已断开会话的受控测试。重启可能中断会话。Head、API LLM Worker 和 API TTS Worker 不支持远程重启。API ASR Worker 要求整服务维护排空，重启后验证 Head 到 Worker 的 socket 通信。可路由不代表实际推理成功。路由池在线滚动重启需保留健康的其他实例，重启后需通过实际生成探测再恢复。</p>
       <p id="maintenance" class="info" role="status"></p>
       <table class="restart-table">
         <thead><tr><th scope="col">Stage</th><th scope="col">操作</th></tr></thead>
@@ -79,6 +81,8 @@
       {id:'talker',label:'talker'},
       {id:'code2wav',label:'code2wav'},
       {id:'asr-api',label:'API ASR Worker',serviceOnly:true},
+      {id:'llm-api',label:'API LLM Worker',unsupported:true},
+      {id:'tts-api',label:'API TTS Worker',unsupported:true},
     ]
     const notices={
       accepting:'未进入维护。暂停新连接后，已有网关会话自然结束，不强制断开。',
@@ -87,6 +91,7 @@
       service:'网关已排空。请确认直连和 Native 在途请求均已结束。',
       stale:'运行状态未知。请刷新监控后再尝试。',
       busy:'当前实例有未结束的重启任务。',
+      legacy:'未进入维护。暂停新连接后，已有网关会话自然结束，不强制断开。',
     }
     const params=new URLSearchParams(location.search)
     const scenario=$('#scenario')
@@ -106,6 +111,7 @@
         case 'stale':return '运行状态未知'
         case 'busy':return '存在未结束的任务'
         case 'draining':return '会话排空中 · 剩余 2 路'
+        case 'legacy':
         case 'accepting':return stage.serviceOnly?'未进入整服务维护':'未进入维护'
         case 'instance':return stage.serviceOnly?'未进入整服务维护':''
         default:return ''
@@ -123,7 +129,8 @@
     function render(){
       hideTip()
       $('#maintenance').textContent=notices[scenario.value]
-      $('#restart-rows').innerHTML=stages.map(stage=>{
+      const inventory=scenario.value==='legacy'?stages.filter(stage=>stage.id!=='llm-api'&&stage.id!=='tts-api'):stages
+      $('#restart-rows').innerHTML=inventory.map(stage=>{
         const blocked=reason(stage)
         return `<tr><th scope="row">${stage.label}</th><td><span class="restart-action">
           <button type="button" data-stage="${stage.id}" aria-label="重启 ${stage.label}"

@@ -208,7 +208,11 @@ for(const scope of ['service','instance'] as const)test('管理员 Stage 重启�
   await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
   await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{active:[],events:[]}}))
   await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:new Date(Date.now()-86400000).toISOString(),end:new Date().toISOString(),step_minutes:60,buckets:[]}}))
-  await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:new Date().toISOString(),monitors:[{id:'gpu-node-a',service:'cascade',profile:'cascade_judge_9b',status:'ok',snapshot:{...snapshot,sampled_at:new Date().toISOString(),api_asr_worker:[{...replica,id:'abcdef012345'}]}}]}}))
+  const workerSamples=scope==='service'?{
+    api_llm_worker:[{...replica,id:'bbbcccddd001'}],
+    api_tts_worker:[{...replica,id:'bbbcccddd002'}],
+  }:{}
+  await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:new Date().toISOString(),monitors:[{id:'gpu-node-a',service:'cascade',profile:'cascade_judge_9b',status:'ok',snapshot:{...snapshot,sampled_at:new Date().toISOString(),api_asr_worker:[{...replica,id:'abcdef012345'}],...workerSamples}}]}}))
   let maintenance={service:'cascade',paused:false,version:0,active_sessions:2,updated_at:null as string|null,state:'accepting'}
   await page.route('**/api/admin/inference/maintenance',r=>r.fulfill({json:[maintenance]}))
   await page.route('**/api/admin/inference/maintenance/cascade',r=>{
@@ -251,8 +255,12 @@ for(const scope of ['service','instance'] as const)test('管理员 Stage 重启�
   const head=stageTable.getByRole('button',{name:'重启 head',exact:true})
   const worker=stageTable.getByRole('button',{name:'重启 asr-api',exact:true})
   const reason=page.getByRole('tooltip')
+  const readOnlyWorkers=[['llm-api','API LLM Worker'],['tts-api','API TTS Worker']]
   await expect(stageTable.getByRole('columnheader')).toHaveText(['Stage','操作'])
-  await expect(stageTable.getByRole('button')).toHaveText(Array(7).fill('重启'))
+  await expect(stageTable.getByRole('button')).toHaveText(Array(scope==='service'?9:7).fill('重启'))
+  for(const [,label] of readOnlyWorkers){
+    await expect(stageTable.getByRole('rowheader',{name:label,exact:true})).toHaveCount(scope==='service'?1:0)
+  }
   await expect(restart).toBeDisabled()
   await restart.focus()
   await expect(reason).toHaveText('未进入维护')
@@ -279,6 +287,17 @@ for(const scope of ['service','instance'] as const)test('管理员 Stage 重启�
     await expect(reason).toHaveText('未进入整服务维护')
   }else{
     await expect(worker).toBeEnabled()
+    for(const [service] of readOnlyWorkers){
+      const unsupported=stageTable.getByRole('button',{name:'重启 '+service,exact:true})
+      await expect(unsupported).toBeDisabled()
+      await unsupported.focus()
+      await expect(reason).toHaveText('不支持远程重启')
+      await unsupported.press('Enter')
+      await expect(page.getByRole('dialog',{name:'确认重启 Stage'})).toHaveCount(0)
+      expect(posts).toBe(0)
+      await unsupported.press('Escape')
+      await expect(reason).toHaveCount(0)
+    }
   }
   await restart.click()
   const dialog=page.getByRole('dialog',{name:'确认重启 Stage'})
