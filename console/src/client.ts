@@ -1,5 +1,6 @@
 import { QueryClient } from '@tanstack/react-query'
 import type { Schema } from './api-contract'
+import { defaultConsoleZone, zonedStamp } from './console-time'
 
 export type Account = Schema['Profile']
 export type Session = Schema['Me']
@@ -112,4 +113,5 @@ export const roleNames = {user:'普通用户',admin:'管理员'}
 export const actionNames: Record<Action,string> = {
   approve:'批准', disable:'禁用', restore:'恢复', promote:'设为管理员', demote:'设为普通用户'
 }
-export const formatTime = (v:string|null)=>v ? new Date(v).toLocaleString('zh-CN',{hour12:false}) : '尚未登录'
+export const currentConsoleZone=()=>queries.getQueryData<Session|null>(['me'])?.time_zone??defaultConsoleZone
+export const formatTime = (v:string|null)=>v ? zonedStamp(v,currentConsoleZone()) : '尚未登录'

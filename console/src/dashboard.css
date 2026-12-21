@@ -1,4 +1,4 @@
-.dashboardStats { display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,2.1fr);gap:var(--od-gap) }
+.dashboardStats { display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,2.1fr) minmax(0,1.42fr);gap:var(--od-gap) }
 .dashboardKpi { align-content:start;min-width:0 }
 .dashboardMetricTitle,.dashboardRefresh { display:flex;align-items:center;gap:var(--od-space-2) }
 .dashboardNumber { display:block;font:600 var(--od-display)/1.15 var(--od-font);font-variant-numeric:lining-nums tabular-nums;overflow-wrap:anywhere }
@@ -24,9 +24,10 @@
 .dashboardRefresh .ant-select .ant-select-selector { border-start-start-radius:0;border-end-start-radius:0;border-inline-start:0 }
 .dashboardRecordFacts { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--od-space-2) var(--od-space-3) }
 .dashboardRecordAction { align-self:end }
-@media(max-width:1000px){
+@media(max-width:1320px){
   .dashboardStats { grid-template-columns:repeat(2,minmax(0,1fr)) }
-  .dashboardTokens { grid-column:1/-1 }
+}
+@media(max-width:1000px){
   .dashboardFilters>.filters { width:100% }
 }
 @media(max-width:700px){
@@ -35,6 +36,7 @@
   .dashboardKpi .dashboardNumber { font-size:var(--od-title) }
   .dashboardMiniStats .dashboardNumber { font-size:var(--od-heading) }
   .dashboardTokens dl { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .dashboardTokens,.dashboardUsage { grid-column:1/-1 }
   .dashboardPair { grid-template-columns:minmax(0,1fr) }
   .dashboardFilters .ant-select { max-width:none }
 }

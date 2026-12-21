@@ -1,7 +1,8 @@
 """Administrative settings and metadata-only audit queries."""
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime
 from typing import Literal
 import secrets
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -11,6 +12,7 @@ from sqlalchemy.orm import Session, aliased
 from .access import account_label, now
 from .models import Audit, McpServer, PlatformSettings, User
 from .lifecycle import active_count, limits
+from .console_time import ConsoleTimeZone, ZONE_NAMES, configured_zone, date_bounds
 
 
 def effective(db, cfg):
@@ -23,6 +25,7 @@ class SettingsEdit(BaseModel):
     version: int = Field(ge=0, strict=True)
     site_name: str = Field(min_length=1, max_length=48)
     auto_approve: bool = Field(strict=True)
+    time_zone: ConsoleTimeZone | None = None
     max_sessions: int | None = Field(default=None, ge=0, le=10000, strict=True)
     retention_days: int | None = Field(default=None, ge=0, le=3650, strict=True)
     confirm_retention: bool = Field(default=False, strict=True)
@@ -37,6 +40,7 @@ class SettingsEdit(BaseModel):
 
 
 class SettingsView(SettingsEdit):
+    time_zone: ConsoleTimeZone
     max_sessions: int
     retention_days: int
     active_sessions: int
@@ -81,6 +85,7 @@ def platform_router(cfg, database, admin):
         name, approval, version = effective(db, cfg)
         maximum, retention = limits(db, cfg)
         return SettingsView(site_name=name, auto_approve=approval, version=version,
+            time_zone=configured_zone(db, cfg.oidc_issuer),
             max_sessions=maximum, retention_days=retention, active_sessions=active_count(db, cfg),
             session_hours=cfg.session_hours, secure=cfg.secure,
             cascade_configured=bool(cfg.upstreams_for('cascade')), aura_configured=bool(cfg.upstreams_for('aura')),
@@ -103,17 +108,20 @@ def platform_router(cfg, database, admin):
         if version != value.version:
             raise HTTPException(409, "settings_stale")
         old_max, old_days = limits(db, cfg)
+        old_zone = configured_zone(db, cfg.oidc_issuer)
+        zone = value.time_zone or old_zone
         maximum = old_max if value.max_sessions is None else value.max_sessions
         days = old_days if value.retention_days is None else value.retention_days
         if days and (not old_days or days < old_days) and not value.confirm_retention:
             raise HTTPException(422, "retention_confirmation_required")
-        if (old_name, old_approval, old_max, old_days) != (value.site_name, value.auto_approve, maximum, days):
+        if (old_name, old_approval, old_max, old_days, old_zone) != (value.site_name, value.auto_approve, maximum, days, zone):
             row = db.get(PlatformSettings, cfg.oidc_issuer)
             if not row:
                 row = PlatformSettings(issuer=cfg.oidc_issuer, version=0)
                 db.add(row)
             row.site_name, row.auto_approve = value.site_name, value.auto_approve
             row.max_sessions, row.retention_days = maximum, days
+            row.time_zone = zone
             row.version = version + 1
             # No arbitrary administrator-entered strings in audit.
             before = "auto_approve=" + str(old_approval).lower()
@@ -123,6 +131,9 @@ def platform_router(cfg, database, admin):
                 after += f"; max_sessions={maximum}; retention_days={days}"
             if old_name != value.site_name:
                 after += "; site_name_changed"
+            if old_zone != zone:
+                before += f"; time_zone={old_zone}"
+                after += f"; time_zone={zone}"
             db.add(Audit(actor_id=actor.id, user_id=actor.id, action="settings.update",
                          before=before, after=after, request_id=secrets.token_hex(16)))
             db.commit()
@@ -134,12 +145,8 @@ def platform_router(cfg, database, admin):
               result: Literal["success", "denied"] | None = None,
               start: date | None = None, end: date | None = None,
               page: int = Query(1, ge=1, le=1000000)) -> AuditPage:
-        today = now().date()
-        start, end = start or today, end or today
-        if start > end or end > today or (end - start).days > 30:
-            raise HTTPException(422, "invalid_date_range")
-        lower = datetime.combine(start, time.min, timezone.utc)
-        upper = datetime.combine(end + timedelta(days=1), time.min, timezone.utc)
+        zone = ZoneInfo(ZONE_NAMES[configured_zone(db, actor.issuer)])
+        _, _, lower, upper = date_bounds(start, end, now(), zone)
         operator = aliased(User)
         query = (select(Audit, User.name, operator.name, User.username, operator.username)
                  .join(User, User.id == Audit.user_id)

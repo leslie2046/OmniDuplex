@@ -15,7 +15,7 @@ def test_detail_and_trend_are_read_only_and_app_scoped(setup):
     app = owner.post("/api/me/apps", json={"name": "Scoped app", "model": "cascade"}).json()
     other = viewer.post("/api/me/apps", json={"name": "Other app", "model": "cascade"}).json()
     uid, viewer_id = profile(owner)["id"], profile(viewer)["id"]
-    today = now().date()
+    today = (now() + timedelta(hours=8)).date()
     stamp = datetime.combine(today, time.min, timezone.utc)
     yesterday = stamp - timedelta(days=1)
     engine = create_engine(setup.database_url.get_secret_value())

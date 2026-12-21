@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>OmniDuplex · 会话日志与时区审核稿</title>
+  <link rel="stylesheet" href="ui/tokens.css">
+  <link rel="stylesheet" href="ui/console.css">
+  <link rel="stylesheet" href="ui/controls.css">
+  <link rel="stylesheet" href="ui/components.css">
+  <link rel="stylesheet" href="session-readability-review.css">
+  <script src="ui/icons.js" defer></script>
+  <script src="ui/components.js" defer></script>
+  <script src="session-readability-review.js" defer></script>
+  <script src="session-keys-review.js" defer></script>
+</head>
+<body>
+<aside id="sidebar" aria-label="控制台导航">
+  <div class="brand"><i data-icon="AudioLines"></i>OmniDuplex</div>
+  <small>个人</small>
+  <a class="navlink" data-view="dashboard" href="?view=dashboard"><i data-icon="PanelsTopLeft"></i>仪表盘</a>
+  <a class="navlink" data-view="playground" href="?view=playground"><i data-icon="Mic"></i>Playground</a>
+  <a class="navlink" data-view="logs" href="?view=logs"><i data-icon="Blocks"></i>应用</a>
+  <span class="navlink" aria-disabled="true" data-admin><i data-icon="Mcp"></i>MCP</span>
+  <small data-admin>推理管理</small>
+  <span class="navlink" aria-disabled="true" data-admin><i data-icon="Workflow"></i>推理服务</span>
+  <span class="navlink" aria-disabled="true" data-admin><i data-icon="Cloud"></i>模型供应商</span>
+  <span class="navlink" aria-disabled="true" data-admin><i data-icon="ShieldAlert"></i>告警中心</span>
+  <small data-admin>系统管理</small>
+  <span class="navlink" aria-disabled="true" data-admin><i data-icon="Users"></i>用户管理</span>
+  <span class="navlink" aria-disabled="true" data-admin><i data-icon="ScrollText"></i>审计日志</span>
+  <a class="navlink" data-admin data-view="settings" href="?view=settings"><i data-icon="Settings2"></i>系统设置</a>
+</aside>
+<button class="veil" aria-label="关闭导航"></button>
+<header>
+  <div class="row crumb"><button type="button" id="navigation" class="ghost icon-button" aria-label="展开或收起导航" aria-controls="sidebar" aria-expanded="false" data-icon="PanelLeft"></button><small id="group"></small><i data-icon="ChevronRight"></i><strong id="crumb"></strong></div>
+  <div class="row"><button type="button" id="theme" class="ghost icon-button" aria-label="切换主题" data-icon="Moon"></button><span class="avatar" data-icon="UserRound"></span><span class="userInfo"><span id="review-account">lin</span> <small id="review-role">管理员</small></span></div>
+</header>
+<main>
+  <div class="scene" data-scene="playground" hidden>
+    <div class="between"><h1>Playground</h1><button id="config-toggle" type="button" aria-expanded="true" aria-controls="config"><i data-icon="SlidersHorizontal"></i><span>收起配置</span></button></div>
+    <div class="studio">
+      <section class="chat" aria-label="Playground 对话">
+        <div class="between chat-head">
+          <div class="ident"><i class="ic" data-icon="Headset"></i><div><strong>API 级联应用</strong><br><small>全级联 · cascade</small></div></div>
+          <div class="row"><span class="dot off">已结束</span><button id="events-open" class="ghost icon-button" aria-label="查看 Realtime 事件" title="Realtime 事件" data-icon="Terminal"></button></div>
+        </div>
+        <div class="conversation" tabindex="0" aria-label="对话消息">
+          <article aria-label="第 1 轮" class="turn">
+            <div class="message user-message"><small>我</small><p class="bubble">查一下南京今天的天气。</p></div>
+            <div class="reply"><i class="speaker" data-icon="AudioLines"></i><div class="message assistant-message">
+              <small>助手</small>
+              <details class="tool-call" id="weather-tool">
+                <summary><img src="media/juhe-favicon.png" width="20" height="20" alt=""><code>juhe__get_weather</code><small class="tool-status" id="tool-status"></small><i class="disclosure" data-icon="ChevronRight"></i></summary>
+                <div class="tool-detail">
+                  <div class="payload"><h4 id="input-label">输入</h4><pre tabindex="0" aria-labelledby="input-label"><code id="tool-input"></code></pre></div>
+                  <div class="payload"><h4 id="output-label">输出</h4><pre id="tool-output-preview" tabindex="0" aria-labelledby="output-label"><code id="tool-output"></code></pre><p id="tool-pending" hidden>等待工具返回…</p></div>
+                  <dl><dt>执行耗时</dt><dd id="tool-elapsed"></dd><dt>请求 ID</dt><dd><code>req_demo_752d1844e56c41798b8a108fb798705b</code></dd></dl>
+                </div>
+              </details>
+              <div id="weather-reply" class="answer">
+                <div class="bubble" id="answer-copy"></div>
+                <div class="row reply-metrics"><small><i data-icon="Activity"></i> TTFT 186 ms · TTFA 449 ms · E2E-TTFT 279 ms · E2E-TTFA 542 ms</small></div>
+              </div>
+            </div></div>
+          </article>
+        </div>
+        <div class="composer"><textarea rows="1" disabled aria-label="消息" placeholder="开启文本输入后可以发送消息"></textarea><div class="row"><button class="primary" disabled><i data-icon="Phone"></i>开始通话</button><button class="ghost" disabled><i data-icon="Pencil"></i>文本输入</button></div></div>
+      </section>
+      <div id="config" class="scene">
+        <section class="panel scene"><h2>会话参数</h2><dl class="config-fields"><dt>Temperature</dt><dd>0.7</dd><dt>最大输出</dt><dd>2,048</dd><dt>TTS 绑定</dt><dd>应用默认</dd><dt>发音人</dt><dd>应用默认</dd><dt>打断策略</dt><dd>应用默认</dd></dl><label class="field">系统提示词<textarea rows="2" readonly>你是一名助手。</textarea></label></section>
+        <section class="panel scene"><h2>会话工具</h2><div><code>juhe__get_weather</code><br><small>聚合数据</small></div></section>
+      </div>
+    </div>
+  </div>
+  <div class="scene" data-scene="dashboard" hidden>
+    <div class="between"><div><h1>仪表盘</h1><small>平台汇总 · 当前身份域</small></div><div class="row"><button disabled><i data-icon="Plus"></i>创建应用</button><a class="btn primary" href="?view=playground"><i data-icon="Mic"></i>在线调试</a></div></div>
+    <div class="between"><h2>会话与用量</h2><div class="row dashboard-controls"><label><select aria-label="应用范围"><option>平台 · 全部应用</option></select></label><label><select aria-label="时间范围"><option>今天</option></select></label><button type="button" data-refresh><i data-icon="RotateCcw"></i>刷新</button></div></div>
+    <div class="between freshness"><small>统计时区 <b data-zone></b></small><small>最近更新 <time data-refresh-time></time></small></div>
+    <div class="top-metrics">
+      <section class="metric"><small>会话数</small><strong data-stat="sessions"></strong><div class="counts"><small>进行中 <b class="teal">0</b></small><small>已完成 <b class="blue" data-stat="sessions"></b></small></div></section>
+      <section class="metric"><small>对话轮数</small><strong><span data-stat="turns"></span> <small>轮</small></strong></section>
+      <section class="metric token-metric"><small>Token 用量</small><dl><div><dd data-stat="tokens"></dd><dt>总量</dt></div><div><dd data-stat="input"></dd><dt>输入</dt></div><div><dd data-stat="output"></dd><dt>输出</dt></div><div><dd>—</dd><dt>音频</dt></div></dl></section>
+      <section class="metric pie-metric"><small>用量分布</small><div class="pie-body"><div id="usage-pie" class="usage-pie" role="img"></div><ul id="pie-legend" aria-label="按接入方式统计的会话占比"></ul><small id="pie-empty" hidden>暂无用量数据</small></div></section>
+    </div>
+    <div class="secondary-metrics dashboard-secondary">
+      <section class="metric"><small>通话时长</small><strong><span data-stat="duration"></span> <small>分钟</small></strong></section>
+      <section class="metric"><small>平均首音延迟</small><strong><span data-stat="ttfa"></span> <small>ms</small></strong></section>
+      <section class="metric"><small>连接成功率</small><strong><span data-stat="success"></span> <small>%</small></strong></section>
+      <section class="metric"><small>活跃用户数 <button type="button" class="ghost metric-info" data-user-help aria-label="活跃用户数统计口径" data-icon="Info"></button></small><strong><span data-stat="users"></span> <small>人</small></strong></section>
+    </div>
+    <div class="trend-grid" id="dashboard-trends"></div>
+    <section class="panel scene" aria-labelledby="records-title">
+      <div class="between"><h2 id="records-title">会话记录</h2><label class="searchbox"><i data-icon="Search"></i><input type="search" aria-label="搜索会话 ID 或应用" placeholder="搜索会话 ID 或应用" data-search="dashboard"></label></div>
+      <div data-records="dashboard"></div>
+    </section>
+  </div>
+  <section class="panel apphead" id="review-app-header" hidden>
+    <div class="between">
+      <div class="ident"><i class="ic" data-icon="Blocks"></i><div><div class="row"><h1>API 级联应用</h1><span class="dot">已启用</span></div><small>app_demo_cascade · 全级联 · v29</small></div></div>
+      <div class="row"><button disabled><i data-icon="Settings2"></i>管理</button><a class="btn primary" href="?view=playground"><i data-icon="Mic"></i>在线调试</a></div>
+    </div>
+    <nav class="tabs" aria-label="应用详情"><button disabled>快速接入</button><button disabled>模型配置</button><button disabled>会话配置</button><button disabled>工具</button><a data-admin data-app-tab="keys" href="?view=keys">API 密钥</a><a data-app-tab="monitor" href="?view=monitor">监测</a><a data-app-tab="logs" href="?view=logs">日志</a></nav>
+  </section>
+  <div class="scene" data-scene="monitor" hidden>
+    <div class="between">
+      <div><h2>应用监测</h2><small>统计时区 <b data-zone></b></small></div>
+      <div class="row">
+        <select id="monitor-period" aria-label="统计时间范围"><option value="1">今天</option><option value="7">近 7 天</option><option value="30">近 30 天</option></select>
+        <button type="button" id="monitor-refresh"><i data-icon="RotateCcw"></i>刷新</button>
+      </div>
+    </div>
+    <section id="monitor-state" class="panel empty-records" hidden><p id="monitor-message" role="status"></p><button type="button" id="monitor-retry" hidden>重试</button></section>
+    <div class="scene" id="monitor-data">
+      <div class="monitor-metrics">
+        <section class="metric"><small>通话时长</small><strong><span data-monitor="duration"></span> <small>分钟</small></strong></section>
+        <section class="metric"><small>会话数</small><strong data-monitor="sessions"></strong><div class="counts"><small>进行中 <b class="teal" data-monitor="open"></b></small><small>已完成 <b class="blue" data-monitor="closed"></b></small></div></section>
+        <section class="metric"><small>对话轮数</small><strong><span data-monitor="turns"></span> <small>轮</small></strong></section>
+        <section class="metric"><small>活跃用户数 <button type="button" class="ghost metric-info" data-user-help aria-label="活跃用户数统计口径" data-icon="Info"></button></small><strong><span data-monitor="users"></span> <small>人</small></strong></section>
+      </div>
+      <div class="monitor-metrics monitor-kpis">
+        <section class="metric token-metric"><small>Token 用量</small><dl><div><dd data-monitor="tokens"></dd><dt>总量</dt></div><div><dd data-monitor="input"></dd><dt>输入</dt></div><div><dd data-monitor="output"></dd><dt>输出</dt></div><div><dd>—</dd><dt>音频</dt></div></dl></section>
+        <section class="metric"><small>平均首音延迟</small><strong><span data-monitor="ttfa"></span> <small>ms</small></strong></section>
+        <section class="metric"><small>连接成功率</small><strong><span data-monitor="success"></span> <small>%</small></strong></section>
+      </div>
+      <div class="trend-grid" id="app-trends"></div>
+    </div>
+  </div>
+  <div class="scene" data-scene="logs" hidden>
+    <section class="panel scene" aria-labelledby="logs-title">
+      <div class="between"><h2 id="logs-title">会话日志</h2><button type="button" data-refresh><i data-icon="RotateCcw"></i>刷新</button></div>
+      <div class="filters">
+        <label class="searchbox"><i data-icon="Search"></i><input type="search" aria-label="搜索会话 ID 或密钥名称" placeholder="搜索会话 ID 或密钥名称" data-search="logs"></label>
+        <select id="filter-status" aria-label="会话状态"><option value="">全部状态</option><option value="completed">已结束</option><option value="active">未结束</option><option value="failed">失败</option></select>
+        <select id="filter-source" aria-label="接入方式"><option value="">全部接入方式</option><option value="browser">浏览器</option><option value="sdk">SDK</option></select>
+      </div>
+      <small>时间使用 <b data-zone></b></small>
+      <div data-records="logs"></div>
+    </section>
+  </div>
+  <div class="scene" data-scene="keys" hidden>
+    <section class="panel scene" id="keys-panel">
+      <div class="between"><h2>应用密钥</h2><button type="button" class="primary" id="create-key"><i data-icon="Plus"></i>创建密钥</button></div>
+      <div class="info"><i data-icon="Info"></i><span>列表可复制密钥前缀。完整密钥仅在创建或重置成功后显示一次。</span></div>
+      <div class="filters">
+        <label class="searchbox"><i data-icon="Search"></i><input type="search" id="key-search" aria-label="搜索名称或 API Key 前缀" placeholder="搜索名称或 API Key 前缀"></label>
+        <select id="key-state" aria-label="密钥状态"><option value="">全部状态</option><option value="on">启用</option><option value="off">停用</option><option value="expired">已到期</option><option value="revoked">已吊销</option></select>
+      </div>
+      <div id="key-records"></div>
+      <small id="key-feedback" role="status"></small>
+    </section>
+  </div>
+  <div class="scene" data-scene="settings" hidden>
+    <h1>系统设置</h1>
+    <nav class="tabs" aria-label="系统设置"><button class="on" aria-current="page">系统设置</button><button disabled>准入与并发</button><button disabled>日志保留</button><button disabled>告警通知</button></nav>
+    <div class="split">
+      <section class="panel scene">
+        <h2>站点与品牌</h2>
+        <form class="scene" id="site-settings">
+          <label class="field">站点名称<input value="OmniDuplex" readonly></label>
+          <label class="field">品牌图标<select disabled><option>声纹</option></select></label>
+          <div class="field-zone"><label for="zone">控制台时区</label><select id="zone" aria-describedby="zone-help">
+            <option value="plusEight">UTC+08:00 · 固定偏移</option>
+            <option value="utc">UTC±00:00 · 协调世界时</option>
+            <option value="minusEight">UTC−08:00 · 固定偏移</option>
+            <option value="pacific">America/Los_Angeles · 随夏令时调整</option>
+          </select><small id="zone-help">应用于所有用户的控制台时间、日期筛选和统计。固定偏移全年保持一致。</small></div>
+          <div class="settings-save"><button type="submit" class="primary" id="save-settings" disabled><i data-icon="Check"></i>保存设置</button></div>
+          <p id="settings-status" role="status" hidden></p>
+        </form>
+      </section>
+      <section class="panel scene"><h2>当前外观</h2><div class="ident"><i class="ic" data-icon="AudioLines"></i><div><strong>OmniDuplex</strong><br><small>管理员 · 控制台</small></div></div><div id="settings-wave" aria-hidden="true"></div></section>
+    </div>
+  </div>
+  <footer class="review-links">
+    <div class="row"><small>交互原型 · 演示数据</small><a href="?view=monitor&state=empty">监测空状态</a><a href="?view=monitor&state=error">监测失败</a><a href="?view=playground&tool=expanded">工具展开</a><a href="?view=playground&events=open">Realtime</a><a id="role-preview" href="?view=monitor&role=user">普通用户预览</a></div>
+  </footer>
+</main>
+<dialog id="events-dialog" aria-label="Realtime 事件"></dialog>
+<dialog id="clear-dialog" aria-label="清空 Realtime 事件"></dialog>
+<dialog id="session-dialog" aria-label="会话详情"></dialog>
+<dialog id="users-dialog" aria-label="活跃用户数"></dialog>
+<dialog id="key-dialog" aria-labelledby="dialogTitle"></dialog>
+</body>
+</html>

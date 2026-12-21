@@ -69,14 +69,14 @@ Copy-Item .env.example .env
 
 ## 应用会话趋势与连接详情
 
-- `GET /api/me/apps/{app_id}/session-usage?days=7`：仅允许同域可见应用，按当前应用 ID 和所有者筛选已授权连接尝试；按 UTC 开始日分别返回浏览器和 SDK 计数，未出现记录的日为 0。默认 7 天，限制 1–30 天；独立于日志搜索、状态和渠道过滤。
+- `GET /api/me/apps/{app_id}/session-usage?days=7`：仅允许同域可见应用，按当前应用 ID 和所有者筛选已授权连接尝试；按控制台时区的连接开始日分别返回浏览器和 SDK 计数，未出现记录的日为 0。默认 7 天，限制 1–30 天；独立于日志搜索、状态和渠道过滤。
 - `GET /api/me/sessions/{session_id}`：沿用响应、ASR、MCP 接口的同域只读授权，只返回连接元数据、状态和开始/就绪/结束时间。无录音、对话、工具参数、凭据和会话控制。越域和不存在都返回 404。
 
 ## 仪表盘
 
 `GET /api/me/dashboard` 仅允许已启用用户。管理员与普通用户看到同一当前 OIDC issuer 的平台汇总。汇总应用目录 `platform_apps` 只含同域应用 ID 与名称，沿用应用目录可见性；`app_id` 只筛选平台汇总，域外、已删除和不存在的应用 ID 均为空汇总，不回显其信息。
 
-会话明细 `rows` 与 `total` 对管理员和普通用户均限当前身份域，以 `session_history_scope: issuer` 说明接口版本。明细应用选项沿用 `platform_apps`；`apps` 保留本人信息用于首次使用引导（管理员保留同域旧目录）。普通用户的记录不返回其他账号名称。独立参数 `detail_app_id`、`q` 与 `page`（每页 10 条）仅影响明细；`start`、`end`（UTC 自然日，含首尾，默认今天，至多 31 天）同时约束两者。已删除应用的历史会话可在有权查看的明细中显示 ID，但不出现在应用选项。接口不返回密钥、内容或凭据，不新增数据库迁移。
+会话明细 `rows` 与 `total` 对管理员和普通用户均限当前身份域，以 `session_history_scope: issuer` 说明接口版本。明细应用选项沿用 `platform_apps`；`apps` 保留本人信息用于首次使用引导（管理员保留同域旧目录）。普通用户的记录不返回其他账号名称。仪表盘和应用日志返回浏览器会话的 `user_username`，仅对会话本人和同域管理员可见。SDK 会话不提供此字段的值。独立参数 `detail_app_id`、`q` 与 `page`（每页 10 条）仅影响明细；`start`、`end`（控制台时区的自然日，含首尾，默认今天，至多 31 天）同时约束两者。已删除应用的历史会话可在有权查看的明细中显示 ID，但不出现在应用选项。接口不返回密钥、内容或凭据，不新增数据库迁移。
 
 会话数为已授权连接尝试；饼图按浏览器／SDK 会话数，不反推历史推理模式。时长仅累计有结束记录的连接；响应、Token、首音及连接成功率基于已采集的样本。未结束不等于在线。
 
@@ -124,9 +124,11 @@ MCP 连接由管理员在控制台登记并加密存储，不再使用部署环�
 
 ## 全局审计日志与系统设置（待验证）
 
-迁移 0010 增加 audit_events.result（既有成功变更回填 success）及按 OIDC issuer 隔离的 platform_settings。管理员通过 GET /api/admin/audit 分页搜索操作者、操作代码、资源标识、请求 ID，支持操作类型、成功/拒绝及 UTC 日期筛选（最多 31 天）；原有用户历史 API 保持兼容。资源目标使用已记录的原始标识，用户名称为当前账号名，并非历史快照。仅记录已提交成功的变更和已认证账号访问管理员接口时的角色拒绝（每账号每分钟最多一次）；不是全量访问、失败或安全日志，未认证请求、CSRF 失败、所有业务拒绝不在此批覆盖。审计保留脱敏状态，不保存凭据、提示词或任意站点名称。
+迁移 0010 增加 audit_events.result（既有成功变更回填 success）及按 OIDC issuer 隔离的 platform_settings。管理员通过 GET /api/admin/audit 分页搜索操作者、操作代码、资源标识、请求 ID，支持操作类型、成功/拒绝及控制台时区的日期筛选（最多 31 天）；原有用户历史 API 保持兼容。资源目标使用已记录的原始标识，用户名称为当前账号名，并非历史快照。仅记录已提交成功的变更和已认证账号访问管理员接口时的角色拒绝（每账号每分钟最多一次）；不是全量访问、失败或安全日志，未认证请求、CSRF 失败、所有业务拒绝不在此批覆盖。审计保留脱敏状态，不保存凭据、提示词或任意站点名称。
 
 GET/PATCH /api/admin/settings 管理站点名称和默认准入，版本冲突返回 409。没有持久化配置时使用 OmniDuplex 和 OD_AUTO_APPROVE，第一次保存后数据库记录优先于环境默认值。OIDC 注册事务按数据库生效策略决定新用户状态；不改变既有账号。管理员确认开启自动准入，实际注册仍需要合法 OIDC 认证。GET /api/branding 仅公开站点名称，登录及工作区读取名称，图标暂固定。部署摘要只返回布尔状态、连接数量和会话有效期，不返回数据库、OIDC、上游 URL 或密钥。全局共享并发限制、日志自动保留/清理、自定义图标仍待开发，当前无无效配置入口。升级前备份数据库；新增侧栏入口与 UI 1.2 的审计列表/抽屉对应，系统设置尚无正式原型页面。原有用户管理截图基线未自动替换，新增侧栏的有意视觉变化需验收。
+
+迁移 0042 在 `platform_settings` 中加入 `time_zone`。`/api/me` 返回生效值，管理员可通过 `PATCH /api/admin/settings` 保存。`start`、`end` 按当前身份域的设置解释，响应中的时间戳继续表示绝对时间。默认值和界面入口见[控制台规划](../../docs/CONSOLE.md)。
 
 ## 全局网关并发与会话保留（待验证）
 
@@ -231,7 +233,7 @@ text 模式验证实际文本生成是否返回随机标识；function 模式验
 
 迁移 0035 为 RealtimeSession 增加历史 provider_id / provider_model_id，创建 provider_usage_samples 请求级用量表；模型名称使用会话固定的 llm_model，不按当前应用配置反推历史，也不对旧记录猜测归属。Native API LLM Stage 在成功收到终止原因时标记远程请求完成，只传递供应商实际返回的 input/output token 数值（两项有效才计量）；缺失保留 null。Gateway 按会话及 Native request_ref 去重，PostgreSQL 唯一键防止重复写入。一次用户回复中的工具续轮等多个远程请求分别计数，同一请求的重复事件不重复计数。仅使用上游请求级快照，不采信客户端、聚合 response usage、重分词或 Native 本地估算。中断、失败、未收到终态、直连、管理员独立探测、旧版本未上报及写入失败的调用可能未计入；统计是本系统观察到的用量，不是完整供应商账单。无测量返回 null，不能按 0 token 或零费用解释。用量记录随原会话保留策略清理。此处未计算价格、缓存折扣或实际费用。
 
-管理员 GET /api/admin/providers/{provider_id}/usage 支持 UTC 日期 start/end（含首尾，最长 31 天，默认当天）、历史 model_id（目录 ID）、app_id、key_id 筛选，返回会话数、观察到的完成请求数、有效用量请求数、缺失用量数、输入/输出 token 及按模型目录 ID 和历史上游模型名分组的明细。仅同一 issuer 可查，普通用户不可读取跨应用 Provider 用量。
+管理员 GET /api/admin/providers/{provider_id}/usage 支持按控制台时区解释的日期 start/end（含首尾，最长 31 天，默认当天）、历史 model_id（目录 ID）、app_id、key_id 筛选，返回会话数、观察到的完成请求数、有效用量请求数、缺失用量数、输入/输出 token 及按模型目录 ID 和历史上游模型名分组的明细。仅同一 issuer 可查，普通用户不可读取跨应用 Provider 用量。
 
 GET /api/admin/providers/{provider_id}/balance 可选 model_id 查询独立模型密钥所对应的账户，否则查询 Provider 默认密钥；模型无独立密钥时继承 Provider 密钥。DeepSeek 使用官方只读 GET https://api.deepseek.com/user/balance（https://api-docs.deepseek.com/api/get-user-balance/），保留币种、总余额、赠金、充值余额及是否可调用，不聚合不同账户余额。固定官方地址，不跟随重定向，超时及限长，不持久化余额或原始响应，凭据轮换后旧查询结果标为 stale；只有管理员可发起。其他供应商返回 unsupported，不猜测私有接口：硅基流动于 2026-08-14 停止旧 /user/info（https://docs.siliconflow.cn/docs/release-notes/overview?release=api-service-adjustment-userinfo-endpoint-deprecation）；千问相关云账务需要独立的 RAM 授权（https://www.alibabacloud.com/help/en/user-center/developer-reference/api-bssopenapi-2017-12-14-queryaccountbalance）；未确认 MiniMax 的标准推理 Key 账户余额 API；vLLM/Xinference 自托管无统一云余额。余额不是模型可用性探测。
 
@@ -267,7 +269,7 @@ Console 从固定的 managed API Head 地址派生私有 POST /internal/omnidupl
 
 0037 在 realtime_sessions 固定 asr_provider_id / asr_provider_model_id / asr_upstream_model，新增 provider_asr_samples（会话级盐化 attempt ID，状态、可选盐化 input_ref、首次观测时间、有限毫秒耗时）。Native 在提交的远程识别边界发送无正文的内部 lifecycle observation（开始 unknown，结束 succeeded/empty/failed/cancelled）；Gateway 仅对已确认 ASR 路由的连接采信，拦截内部事件不返回客户端或 MCP，独立队列持久化，唯一键和条件 UPSERT 防重复及迟到开始覆盖终态。没有观测到结束保留 unknown，不能当成成功或失败；晚到/因 epoch 变化不再用于生成的识别成功仍属于 ASR 成功，不代表助手已回复。只统计观察到的尝试，不保证捕获所有断开、进程异常或写入失败请求。时延为真实 Head-to-Worker 识别往返，包含凭据解析/转换/供应商通信，不是供应商 GPU compute 时间。会话保留策略级联清理这些记录。
 
-管理员 GET /api/admin/providers/{provider_id}/asr-usage 支持 UTC start/end（含首尾最多 31 天）、历史 model_id、app_id、key_id；返回各状态请求数、有效成功耗时样本数、平均成功识别时延、按历史 ASR 模型分组，以及 ended_without_response_trace（已结束会话中已知 input_ref 但没有匹配的持久化 response trace）。后者只是观测到的关联缺失，不能直接认定 Judge 拒绝、无语音回复或用户输入未识别。普通用户/管理员按原会话可见性规则 GET /api/me/sessions/{session_id}/asr-calls（分页，每页10条）查看自己的识别尝试及是否有已关联 response trace；无法关联输入的返回 null。旧数据不反推归属，缺测耗时不填 0；ASR 与 LLM Token 账本独立。升级迁移 0037 及 Native/Console 匹配版本。旧 Native 不会发此观测，旧 Console 不应接入新 Native 的内部观测；先升级 Console 再重启匹配 Head。
+管理员 GET /api/admin/providers/{provider_id}/asr-usage 支持按控制台时区解释的 start/end（含首尾最多 31 天）、历史 model_id、app_id、key_id；返回各状态请求数、有效成功耗时样本数、平均成功识别时延、按历史 ASR 模型分组，以及 ended_without_response_trace（已结束会话中已知 input_ref 但没有匹配的持久化 response trace）。后者只是观测到的关联缺失，不能直接认定 Judge 拒绝、无语音回复或用户输入未识别。普通用户/管理员按原会话可见性规则 GET /api/me/sessions/{session_id}/asr-calls（分页，每页10条）查看自己的识别尝试及是否有已关联 response trace；无法关联输入的返回 null。旧数据不反推归属，缺测耗时不填 0；ASR 与 LLM Token 账本独立。升级迁移 0037 及 Native/Console 匹配版本。旧 Native 不会发此观测，旧 Console 不应接入新 Native 的内部观测；先升级 Console 再重启匹配 Head。
 
 新增签名防重放/篡改、输入/结果限长、转录-only、权限、维护保护、幂等、凭据变化、Gateway 内部事件过滤、失败/取消/未知状态、历史模型归属、去重、跨租户及保留清理回归测试。真实录音与供应商实机探测、流式 ASR、其余供应商账务集成仍待完成。本轮未改变 UI 页面、布局、组件、样式或视觉基线，UI 必须先提交原型获批。
 

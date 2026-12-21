@@ -6,8 +6,9 @@ charges for failed, interrupted or unobserved requests may differ.
 import asyncio
 import json
 import re
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -16,6 +17,7 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from .access import now
+from .console_time import ZONE_NAMES, configured_zone, date_bounds
 from .models import ModelProvider, ProviderAsrSample, ProviderModel, ProviderUsageSample, RealtimeResponse, RealtimeSession, User
 from .provider_credentials import CredentialError, decrypt, model_identity
 from .provider_presets import valid_root
@@ -165,12 +167,8 @@ def provider_usage_router(cfg, database, admin):
                        app_id: str | None = Query(None, max_length=36),
                        key_id: str | None = Query(None, max_length=36)) -> ProviderUsageView:
         owned(db, actor, provider_id)
-        today = now().date()
-        start, end = start or today, end or today
-        if start > end or end > today or (end-start).days > 30:
-            raise HTTPException(422, "invalid_date_range")
-        lower = datetime.combine(start, time.min, timezone.utc)
-        upper = datetime.combine(end + timedelta(days=1), time.min, timezone.utc)
+        zone = ZoneInfo(ZONE_NAMES[configured_zone(db, actor.issuer)])
+        start, end, lower, upper = date_bounds(start, end, now(), zone)
         sample, session = ProviderUsageSample, RealtimeSession
         scope = [User.issuer == actor.issuer, session.provider_id == provider_id,
                  session.model == "cascade", session.provider_model_id.is_not(None),
@@ -213,12 +211,8 @@ def provider_usage_router(cfg, database, admin):
                            app_id: str | None = Query(None, max_length=36),
                            key_id: str | None = Query(None, max_length=36)) -> ProviderAsrUsageView:
         owned(db, actor, provider_id)
-        today = now().date()
-        start, end = start or today, end or today
-        if start > end or end > today or (end-start).days > 30:
-            raise HTTPException(422, "invalid_date_range")
-        lower = datetime.combine(start, time.min, timezone.utc)
-        upper = datetime.combine(end + timedelta(days=1), time.min, timezone.utc)
+        zone = ZoneInfo(ZONE_NAMES[configured_zone(db, actor.issuer)])
+        start, end, lower, upper = date_bounds(start, end, now(), zone)
         sample, session = ProviderAsrSample, RealtimeSession
         scope = [User.issuer == actor.issuer, session.asr_provider_id == provider_id,
                  session.model == "cascade", session.asr_provider_model_id.is_not(None),

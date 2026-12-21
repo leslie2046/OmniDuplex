@@ -6,6 +6,7 @@ const catalog=[{id:a.id,name:a.name},{id:b.id,name:b.name}]
 const stamp=new Date().toISOString()
 const row=(app:typeof a,role:'admin'|'user'='user')=>({id:'session_'+app.id,app_id:app.id,app_name:app.name,
   user_id:app.owned?1:role==='admin'?27:null,owner:app.owner,owned:app.owned,
+  user_username:app.owned?'demo':null,
   source:app.owned?'browser':'sdk',status:app.owned?'open':'ended',active:app.owned,
   started_at:stamp,ended_at:app.owned?null:stamp,duration_seconds:app.owned?null:12})
 
@@ -44,9 +45,11 @@ for(const role of ['admin','user'] as const)test('平台汇总和明细共享同
   const records=page.getByRole('region',{name:'会话记录',exact:true})
   await expect(records).toBeVisible()
   await expect(records.getByRole('combobox')).toHaveCount(0)
-  await expect(records.getByRole('columnheader')).toHaveText(['会话 ID','应用','用户 ID','状态','开始时间 UTC','结束时间 UTC','操作'])
-  await expect(records.getByRole('row').filter({hasText:'SDK 应用'}).getByRole('cell').nth(2)).toHaveText(role==='admin'?'27':'—')
-  await expect(records.getByRole('row').filter({hasText:'SDK 应用'}).getByRole('cell').nth(5)).toHaveText(stamp.slice(5,19).replace('T',' '))
+  await expect(records.getByRole('columnheader')).toHaveText(['会话 ID','应用','用户','状态','开始时间','结束时间','操作'])
+  await expect(records.getByRole('row').filter({hasText:'SDK 应用'}).getByRole('cell').nth(2)).toHaveText('—')
+  await expect(records.getByRole('row').filter({hasText:'浏览器应用'}).getByRole('cell').nth(2)).toHaveText('demo')
+  const local=new Date(Date.parse(stamp)+8*3600000).toISOString().slice(0,19).replace('T',' ')
+  await expect(records.getByRole('row').filter({hasText:'SDK 应用'}).getByRole('cell').nth(5)).toHaveText(local)
   await expect(records.getByRole('row').filter({hasText:'浏览器应用'}).getByRole('cell').nth(5)).toHaveText('—')
   await records.getByRole('textbox',{name:/搜索会话 ID/}).fill('浏览器应用')
   await expect.poll(()=>request()?.get('q')).toBe('浏览器应用')

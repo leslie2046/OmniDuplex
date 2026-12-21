@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Dialog, Icon, Input, Notice, PageHeading, PageTabs, Select, Spin } from './ui'
 import { queries, request, type Session } from './client'
+import { consoleZones, defaultConsoleZone, type ConsoleTimeZone } from './console-time'
 import AlertPolicies,{useAlertPolicies} from './inference-alert-policies'
 import WebhookSettings from './inference-webhooks'
 import wave from '../.generated/wave.svg?raw'
@@ -54,6 +55,8 @@ function AlertSettings({session}:{session:Session}){
 }
 function Editor({tab,session,value,onSaved,clearSaved,reload}:{tab:SettingsTab;session:Session;value:View;onSaved:()=>void;clearSaved:()=>void;reload:()=>void}){
   const [name,setName]=useState(value.site_name)
+  const currentZone=value.time_zone??defaultConsoleZone
+  const [zone,setZone]=useState(currentZone)
   const [approval,setApproval]=useState(value.auto_approve)
   const oldMax=value.max_sessions??0,oldDays=value.retention_days??0
   const [maximum,setMaximum]=useState(String(oldMax))
@@ -62,12 +65,13 @@ function Editor({tab,session,value,onSaved,clearSaved,reload}:{tab:SettingsTab;s
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   const nextName=tab==='brand'?name.trim():value.site_name
+  const nextZone=tab==='brand'?zone:currentZone
   const nextApproval=tab==='limits'?approval:value.auto_approve
   const max=tab==='limits'?Number(maximum):oldMax
   const days=tab==='retention'?Number(retention):oldDays
   const retentionRisk=tab==='retention'&&days>0&&(oldDays===0||days<oldDays)
   const approvalRisk=tab==='limits'&&approval&&!value.auto_approve
-  const dirty=nextName!==value.site_name||nextApproval!==value.auto_approve||max!==oldMax||days!==oldDays
+  const dirty=nextName!==value.site_name||nextZone!==currentZone||nextApproval!==value.auto_approve||max!==oldMax||days!==oldDays
   const valid=tab==='brand'?Boolean(nextName):tab==='limits'?Boolean(maximum.trim())&&Number.isInteger(max)&&max>=0&&max<=10000:
     Boolean(retention.trim())&&Number.isInteger(days)&&days>=0&&days<=3650
   async function save(){
@@ -75,7 +79,8 @@ function Editor({tab,session,value,onSaved,clearSaved,reload}:{tab:SettingsTab;s
     setBusy(true);setError('');clearSaved()
     try{
       // Only the current tab contributes edits. The remaining values are the last server snapshot.
-      const next=await request<View>(endpoint,session.csrf,{version:value.version,site_name:nextName,auto_approve:nextApproval,max_sessions:max,retention_days:days,confirm_retention:retentionRisk} satisfies ApiBody<'/api/admin/settings','patch'>,'PATCH')
+      const next=await request<View>(endpoint,session.csrf,{version:value.version,site_name:nextName,auto_approve:nextApproval,max_sessions:max,retention_days:days,confirm_retention:retentionRisk,
+        ...(tab==='brand'&&nextZone!==currentZone?{time_zone:nextZone}:{})} satisfies ApiBody<'/api/admin/settings','patch'>,'PATCH')
       queries.setQueryData(['platform-settings',session.user.id],next)
       queries.setQueryData(['branding'],{site_name:next.site_name})
       await queries.invalidateQueries({queryKey:['me']})
@@ -90,6 +95,11 @@ function Editor({tab,session,value,onSaved,clearSaved,reload}:{tab:SettingsTab;s
       {tab==='brand'?<>
         <label>站点名称<Input aria-label="站点名称" maxLength={48} required value={name} disabled={busy} onChange={e=>{setName(e.target.value);clearSaved()}}/></label>
         <label>品牌图标<Select aria-label="品牌图标" value="voice" disabled options={[{value:'voice',label:'声纹'}]}/></label>
+        <label>控制台时区<Select<ConsoleTimeZone> aria-label="控制台时区" aria-describedby="console-zone-help" value={zone} disabled={busy}
+          options={Object.entries(consoleZones).map(([value,zone])=>({value:value as ConsoleTimeZone,label:zone.option}))}
+          onChange={value=>{setZone(value);clearSaved()}}/>
+          <small id="console-zone-help">应用于所有用户的控制台时间、日期筛选和统计。固定偏移全年保持一致。</small>
+        </label>
       </>:tab==='limits'?<>
         <label>新用户首次登录<Select aria-label="新用户首次登录" value={approval?'auto':'manual'} disabled={busy} virtual={false}
           options={[{value:'manual',label:'等待管理员审批'},{value:'auto',label:'自动启用为普通用户'}]} onChange={(v:string)=>{setApproval(v==='auto');clearSaved()}}/></label>

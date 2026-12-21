@@ -1893,6 +1893,8 @@ export interface components {
             status: "open" | "ended" | "failed";
             /** User Id */
             user_id: number | null;
+            /** User Username */
+            user_username?: string | null;
         };
         /** DashboardView */
         DashboardView: {
@@ -2540,6 +2542,12 @@ export interface components {
              * @default OmniDuplex
              */
             site_name: string;
+            /**
+             * Time Zone
+             * @default UTC+08:00
+             * @enum {string}
+             */
+            time_zone: "UTC+08:00" | "UTC" | "UTC-08:00" | "America/Los_Angeles";
             user: components["schemas"]["Profile"];
         };
         /** MixedImport */
@@ -3651,6 +3659,8 @@ export interface components {
             ttfa_ms?: number | null;
             /** Ttft Ms */
             ttft_ms?: number | null;
+            /** User Username */
+            user_username?: string | null;
         };
         /** SessionPage */
         SessionPage: {
@@ -3674,6 +3684,8 @@ export interface components {
             retention_days?: number | null;
             /** Site Name */
             site_name: string;
+            /** Time Zone */
+            time_zone?: ("UTC+08:00" | "UTC" | "UTC-08:00" | "America/Los_Angeles") | null;
             /** Version */
             version: number;
         };
@@ -3708,6 +3720,11 @@ export interface components {
             session_hours: number;
             /** Site Name */
             site_name: string;
+            /**
+             * Time Zone
+             * @enum {string}
+             */
+            time_zone: "UTC+08:00" | "UTC" | "UTC-08:00" | "America/Los_Angeles";
             /** Version */
             version: number;
         };

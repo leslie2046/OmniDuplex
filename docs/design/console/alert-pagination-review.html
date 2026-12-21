@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>OmniDuplex · 推理服务与告警审核稿</title>
+  <link rel="stylesheet" href="ui/tokens.css">
+  <link rel="stylesheet" href="ui/console.css">
+  <link rel="stylesheet" href="ui/controls.css">
+  <link rel="stylesheet" href="ui/components.css">
+  <link rel="stylesheet" href="alert-pagination-review.css">
+  <script src="ui/icons.js" defer></script>
+  <script src="ui/components.js" defer></script>
+  <script src="alert-pagination-review.js" defer></script>
+</head>
+<body>
+<aside id="sidebar" aria-label="控制台导航">
+  <div class="brand"><i data-icon="AudioLines"></i>OmniDuplex</div>
+  <small>个人</small>
+  <span class="navlink"><i data-icon="PanelsTopLeft"></i>仪表盘</span>
+  <span class="navlink"><i data-icon="Mic"></i>Playground</span>
+  <span class="navlink"><i data-icon="Blocks"></i>应用</span>
+  <span class="navlink"><i data-icon="Mcp"></i>MCP</span>
+  <small>推理管理</small>
+  <a class="navlink" id="nav-service" href="?view=list"><i data-icon="Workflow"></i>推理服务</a>
+  <span class="navlink"><i data-icon="Cloud"></i>模型供应商</span>
+  <a class="navlink" id="nav-center" href="?view=center"><i data-icon="ShieldAlert"></i>告警中心</a>
+  <small>系统管理</small>
+  <span class="navlink"><i data-icon="Users"></i>用户管理</span>
+  <span class="navlink"><i data-icon="ScrollText"></i>审计日志</span>
+  <span class="navlink"><i data-icon="Settings2"></i>系统设置</span>
+</aside>
+<button class="veil" aria-label="关闭导航"></button>
+<header>
+  <div class="row crumb"><button type="button" id="nav-toggle" class="ghost icon-button" aria-controls="sidebar" aria-expanded="false" aria-label="展开或收起导航" data-icon="PanelLeft"></button><small>推理管理</small><i data-icon="ChevronRight"></i><strong id="crumb"></strong></div>
+  <div class="row"><button type="button" id="theme" class="ghost icon-button" aria-label="切换主题" data-icon="Moon"></button><span class="avatar" data-icon="UserRound"></span><span class="userInfo">lin <small id="role">管理员</small></span></div>
+</header>
+<main>
+  <div class="review-stack" id="list-heading" hidden>
+    <div class="between"><div><h1>推理服务</h1><small>同一推理模式可配置多个实例。点击服务卡片查看实际主机与运行状态。</small></div><button type="button" id="refresh-list"><i data-icon="RotateCcw"></i>刷新</button></div>
+    <div class="service-cards" id="service-cards" aria-label="推理服务列表"></div>
+    <span id="list-status" class="sr" role="status"></span>
+  </div>
+  <div class="review-stack" id="service-heading" hidden>
+    <div class="between"><div><div class="row"><h1 id="service-name"></h1><span class="dot" id="service-status"></span></div><small id="service-caption"></small></div><div class="row"><a class="btn" href="?view=list"><i data-icon="ArrowLeft"></i>全部服务</a><button type="button" data-refresh><i data-icon="RotateCcw"></i>刷新</button></div></div>
+    <section class="panel service-metrics" aria-label="当前服务指标" id="service-metrics"></section>
+    <nav class="tabs" aria-label="服务详情"><a id="overview-tab" href="?view=overview">运行概览</a><button disabled>性能与资源</button><a id="alerts-tab" href="?view=service">告警</a><button disabled>运维</button></nav>
+  </div>
+  <div class="review-stack" id="overview-content" hidden>
+    <div class="between" id="instance-bar"><div class="row"><strong>实例</strong><select aria-label="选择监控实例"><option>gpu-node-a</option></select><span class="dot">采集正常</span></div><small id="overview-sampled">采样 2026-12-21 14:02:40 · 30 秒刷新</small></div>
+    <div class="overview-grid" id="overview-live">
+      <section class="panel review-stack" aria-labelledby="stage-title">
+        <div class="between"><h2 id="stage-title">流水线与 Stage</h2><button type="button" class="text" id="deployment">部署信息</button></div>
+        <div class="stage-tiles" id="stage-tiles"></div>
+        <div id="stage-rows"></div>
+      </section>
+      <section class="panel review-stack">
+        <div class="row"><h2>GPU 资源</h2><span class="pill">主机级</span></div>
+        <div><strong>NVIDIA L20</strong> <small>· GPU 0</small></div>
+        <div><div class="gpu-number">36.59 GiB</div><small>/ 44.99 GiB</small></div>
+        <progress aria-label="显存占用" value="81.3" max="100"></progress><div class="between"><small>已用 81.3%</small><small>剩余 8.39 GiB</small></div>
+        <dl class="gpu-facts"><div><dt>利用率</dt><dd>0%</dd></div><div><dt>温度</dt><dd>33°C</dd></div><div><dt>功耗</dt><dd>76 W</dd></div></dl>
+        <dl class="review-facts"><dt>已归属 Stage</dt><dd>32.80 GiB</dd><dt>未归属进程</dt><dd>3.76 GiB</dd><dt>其他差额</dt><dd>0.04 GiB</dd></dl>
+        <div class="between"><small>GPU 历史趋势</small><button class="text" disabled>查看 →</button></div>
+      </section>
+    </div>
+    <section class="panel alert-empty" id="overview-empty" hidden>尚未配置监控实例</section>
+  </div>
+  <div class="review-stack" id="center-heading" hidden>
+    <div class="between"><div><h1>告警中心</h1><small>查看当前故障、历史告警及通知投递记录。</small></div><div class="row"><button type="button" data-refresh><i data-icon="RotateCcw"></i>刷新告警</button><button disabled><i data-icon="Settings2"></i>告警通知设置</button></div></div>
+    <nav class="tabs" aria-label="告警中心"><button disabled>当前告警 (0)</button><button class="on" aria-current="page">历史告警</button><button disabled>通知记录</button></nav>
+    <div class="alert-metrics">
+      <section class="panel"><small>当前告警</small><strong>0</strong><small>尚未恢复</small></section>
+      <section class="panel"><small>严重告警</small><strong>0</strong><small>当前告警中</small></section>
+      <section class="panel"><small>告警引擎</small><b class="dot">正常</b><small>最后检测 2026-12-21 13:59:28 · 17 项观测</small></section>
+    </div>
+  </div>
+  <section id="alert-panel" class="panel review-stack" aria-labelledby="alert-title">
+    <section id="snapshot" class="alert-section review-stack" aria-labelledby="snapshot-title" hidden>
+      <div class="between"><h2 id="snapshot-title">当前异常检测</h2><span class="pill" id="abnormal-count">0 条异常</span></div>
+      <p class="info"><i data-icon="Info"></i><span id="snapshot-status">当前可用观测未触发规则。</span></p>
+      <small>基于当前页面快照，每 30 秒随服务与监控刷新。</small>
+    </section>
+    <div id="service-overview" class="review-stack" hidden>
+      <div class="between"><h2>告警记录</h2><div class="row"><button disabled>告警规则</button><button type="button" data-refresh>刷新告警</button></div></div>
+      <div class="info"><i data-icon="Info"></i><span id="engine-status">后台告警引擎正常 · 最后成功 2026-12-21 13:59:28 · 本轮 17 项观测。</span></div>
+      <p class="alert-empty" id="current-alerts">暂无当前告警</p>
+    </div>
+    <div class="between" id="history-heading"><h2 id="alert-title" tabindex="-1">历史告警</h2><small>最近 30 天 · 已恢复</small></div>
+    <div id="record-list"></div>
+    <div class="between pagination" id="pagination" hidden>
+      <small id="count"></small>
+      <nav class="row" aria-label="历史告警分页"><button type="button" class="ghost icon-button" id="previous" aria-label="上一页" data-icon="ChevronLeft"></button><span id="page-number" aria-hidden="true"></span><button type="button" class="ghost icon-button" id="next" aria-label="下一页" data-icon="ChevronRight"></button></nav>
+    </div>
+    <div class="sr" id="page-status" role="status"></div>
+    <small id="history-note">最多关联最近 100 条事件，触发记录缺失时持续时间显示为「—」。</small>
+  </section>
+  <footer class="review-footer row"><small>交互原型 · 演示数据</small><a href="?view=list">服务列表</a><a href="?view=overview">运行概览</a><a href="?view=service">服务告警</a><a href="?view=center">告警中心</a><a href="?view=service&state=empty">空状态</a><a href="?view=service&state=error">加载失败</a></footer>
+</main>
+<dialog id="alert-detail" aria-labelledby="dialogTitle"></dialog>
+<dialog id="overview-detail" aria-labelledby="dialogTitle"></dialog>
+</body>
+</html>

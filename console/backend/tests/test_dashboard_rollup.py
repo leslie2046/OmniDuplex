@@ -12,6 +12,11 @@ from tests.test_access import change, profile, setup, signin
 
 def test_hourly_dashboard_uses_active_leases_and_deduplicated_input_hours(setup, monkeypatch):
     admin = signin(setup, "owner")
+    settings = admin.get("/api/admin/settings").json()
+    assert settings["time_zone"] == "UTC+08:00"
+    change_zone = {"site_name": settings["site_name"], "auto_approve": settings["auto_approve"], "version": settings["version"]}
+    changed = admin.patch("/api/admin/settings", json={**change_zone, "time_zone": "UTC"}).json()
+    assert changed["time_zone"] == "UTC"
     uid = profile(admin)["id"]
     app = admin.post("/api/me/apps", json={"name": "Dashboard", "model": "cascade"}).json()
     day = datetime(2026, 12, 20, tzinfo=timezone.utc)
@@ -58,6 +63,11 @@ def test_hourly_dashboard_uses_active_leases_and_deduplicated_input_hours(setup,
     assert rows["active"]["active"] and rows["active"]["user_id"] == uid
     assert not rows["orphan"]["active"] and rows["orphan"]["ended_at"] is None
     assert rows["finished"]["ended_at"].startswith("2026-12-20T05:00:00")
+    assert admin.patch("/api/admin/settings", json={**change_zone, "version": changed["version"], "time_zone": "UTC+08:00"}).is_success
+    local = admin.get("/api/me/dashboard", params={"app_id": app["id"]}).json()
+    assert local["sessions"] == 5
+    assert local["hours"][0]["hour"] == "2026-12-19T16:00:00Z"
+    assert any(row["id"] == "yesterday" for row in local["rows"])
 
 
 def test_platform_rollup_and_read_only_trace_are_filterable_within_issuer(setup):
@@ -138,6 +148,10 @@ def test_platform_rollup_and_read_only_trace_are_filterable_within_issuer(setup)
         "own-browser-sess": uid_a, "other-sdk-private-sess": None,
     }
     assert all(row["user_id"] is None for row in views["empty"]["rows"])
+    assert {row["id"]: row["user_username"] for row in views["admin"]["rows"]} == {
+        "own-browser-sess": profile(first)["username"], "other-sdk-private-sess": None,
+    }
+    assert all(row["user_username"] is None for row in views["empty"]["rows"])
     assert first.get(endpoint, params={"q": "other-owner-private"}).json()["total"] == 0
     for client in (admin, first, second, empty):
         filtered = client.get(endpoint, params={"app_id": b["id"]}).json()

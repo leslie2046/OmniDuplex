@@ -297,6 +297,7 @@ class PlatformSettings(Base):
     version: Mapped[int]
     max_sessions: Mapped[int] = mapped_column(default=0, server_default='0')
     retention_days: Mapped[int] = mapped_column(default=0, server_default='0')
+    time_zone: Mapped[str] = mapped_column(String(32), default='UTC+08:00', server_default='UTC+08:00')
 
 
 class LocalAdmin(Base):

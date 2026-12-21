@@ -63,6 +63,10 @@ article.od-detail-row:is(:hover,:focus-within) { background: var(--od-bg); }
 .od-usage-pie circle { fill:none;stroke-width:16;cursor:pointer }
 .od-usage-pie circle[data-source="browser"] { stroke:var(--od-success) }
 .od-usage-pie circle[data-source="sdk"] { stroke:var(--od-blue) }
+.od-usage-pie[data-compact] { gap:var(--od-space-2) }
+.od-usage-pie[data-compact] svg { inline-size:calc(var(--od-hit) + var(--od-space-6)) }
+.od-usage-pie[data-compact] circle { stroke-width:50 }
+.od-usage-pie[data-compact] ul { gap:0 }
 .od-usage-pie[data-selected="browser"] circle[data-source="sdk"],.od-usage-pie[data-selected="sdk"] circle[data-source="browser"] { stroke:var(--od-line) }
 .od-pie-number,.od-pie-caption { text-anchor:middle;pointer-events:none;font-family:var(--od-font);font-variant-numeric:lining-nums tabular-nums }
 .od-pie-number { fill:var(--od-text);font-size:var(--od-heading);font-weight:600 }

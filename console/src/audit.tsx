@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Drawer, Empty, Icon, Input, Notice, PageHeading, Pagination, Select, Spin, Table, drawerRow } from './ui'
 import { actionNames, auditActorLabel, formatTime, request, type Session } from './client'
+import { relativeConsoleDate } from './console-time'
 import './platform.css'
 
 import type { ApiResponse } from './api-contract'
@@ -15,12 +16,12 @@ const names:Record<string,string>={...actionNames,bootstrap:'初始化管理员'
   'mcp.create':'注册 MCP 服务','mcp.update':'更新 MCP 服务','mcp.delete':'删除 MCP 服务','mcp.discover':'发现 MCP 工具','mcp.allowlist':'更新工具白名单',
   'provider.create':'注册供应商','provider.update':'更新供应商','provider.delete':'删除供应商',
   'provider.model.create':'添加模型','provider.model.update':'更新模型','provider.model.delete':'删除模型','provider.model.import':'导入模型'}
-const day=(offset=0)=>new Date(Date.now()-offset*86400000).toISOString().slice(0,10)
 const operator=(r:Row)=>auditActorLabel(r.actor_id,r.actor_username)
 const outcome=(r:Row)=><span className={'state '+(r.result==='denied'?'pending':'active')}>{r.result==='denied'?'拒绝':'成功'}</span>
 const label=(r:Row)=>names[r.action]||r.action
 
 export default function AuditPanel({session}:{session:Session}){
+  const day=(offset=0)=>relativeConsoleDate(session.time_zone,offset)
   const [q,setQ]=useState('')
   const [result,setResult]=useState('')
   const [action,setAction]=useState('')
@@ -36,7 +37,7 @@ export default function AuditPanel({session}:{session:Session}){
   if(q.trim())params.set('q',q.trim())
   if(result)params.set('result',result)
   if(action)params.set('action',action)
-  const list=useQuery({queryKey:['global-audit',session.user.id,params.toString()],queryFn:()=>request<Page>('/api/admin/audit?'+params),enabled:valid&&session.user.role==='admin'})
+  const list=useQuery({queryKey:['global-audit',session.user.id,session.time_zone,params.toString()],queryFn:()=>request<Page>('/api/admin/audit?'+params),enabled:valid&&session.user.role==='admin'})
   const reset=()=>{setQ('');setResult('');setAction('');setPeriod('1');setStart(day());setEnd(day());setPage(1)}
   function showDetail(record:Row,element:HTMLElement){
     trigger.current=element

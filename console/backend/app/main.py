@@ -22,6 +22,7 @@ from .config import Settings
 from .dashboard import dashboard_router
 from .performance_api import performance_router
 from .platform import effective, platform_router
+from .console_time import ConsoleTimeZone, DEFAULT_CONSOLE_ZONE, configured_zone
 from .lifecycle import maintain
 from .local_admin import initialize, local_router
 from .gateway import gateway_router
@@ -68,6 +69,7 @@ class Me(BaseModel):
     csrf: str
     auto_approve: bool
     site_name: str = 'OmniDuplex'
+    time_zone: ConsoleTimeZone = DEFAULT_CONSOLE_ZONE
 
 
 class UserList(BaseModel):
@@ -242,7 +244,7 @@ def create_app(settings: Settings | None = None, *, transport=None):
     def me(request: Request, user: User = Depends(current), db: Session = Depends(database)) -> Me:
         name, approval, _ = effective(db, cfg)
         return Me(user=Profile.model_validate(user), csrf=digest("csrf:" + request.cookies[sid]),
-                  auto_approve=approval, site_name=name)
+                  auto_approve=approval, site_name=name, time_zone=configured_zone(db, cfg.oidc_issuer))
 
     @app.post("/auth/logout", status_code=204)
     def logout(request: Request, user: User = Depends(current), db: Session = Depends(database)):

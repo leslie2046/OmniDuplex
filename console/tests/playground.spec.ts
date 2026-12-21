@@ -53,7 +53,10 @@ test('应用直达、音频收发、转写、挂断与重新签票',async({page}
   await page.getByRole('button',{name:'查看 Realtime 事件'}).click()
   const events=page.getByLabel('Realtime 事件记录')
   await expect(events.locator('summary').filter({hasText:'response.listen'})).toHaveCount(201)
-  await expect(events.locator('summary').first()).toHaveText(/\d{2}:\d{2}:\d{2}\.\d{3}\s+发送\s+session.update/)
+  const firstEvent=events.locator('summary').first()
+  await expect(firstEvent.locator('time')).toHaveText(/\d{2}:\d{2}:\d{2}\.\d{3}/)
+  await expect(firstEvent.locator('span')).toHaveText('发送')
+  await expect(firstEvent.locator('code')).toHaveText('session.update')
   await expect(events).toContainText('"delta":"测试回复"')
   const downloadPromise=page.waitForEvent('download')
   await page.getByRole('button',{name:'批量导出'}).click()
@@ -350,6 +353,7 @@ test('云端工具保留等待状态，显示 Logo、结果与输入输出',asyn
   await expect(tool.getByText('等待工具返回…')).toBeHidden()
   await tool.locator('summary').click()
   await expect(tool.getByText('等待工具返回…')).toBeVisible()
+  await expect.poll(()=>tool.locator('.pgToolBody').evaluate(node=>node.getBoundingClientRect().width)).toBeGreaterThan(500)
   await expect(tool).toContainText('杭州')
   await expect(page.getByRole('button',{name:'发送文字'})).toBeDisabled()
   complete()
@@ -506,7 +510,11 @@ test('Playground 按协议标识关联气泡与性能，保留无关联、取消
         }
         send({type:'response.done',response:{id,status:i===2?'cancelled':'completed'}})
         // Reverse the observation arrival order: unrelated and second response arrive before first.
-        if(i===2){performance(3,ref('unseen-input'));performance(2,ref(input));performance(1,ref('item_1'))}
+        if(i===2){
+          send({type:'console.mcp.completed',response_id:'r-1',input_item_id:'item_1',call_id:'late-tool',
+            name:'lookup_first',request_id:'first-request',status:'completed',elapsed_ms:180})
+          performance(3,ref('unseen-input'));performance(2,ref(input));performance(1,ref('item_1'))
+        }
       }
     })
   })
@@ -528,7 +536,10 @@ test('Playground 按协议标识关联气泡与性能，保留无关联、取消
   await expect(open).toBeFocused()
   await input.fill('第二问')
   await input.press('Enter')
-  await expect(page.getByRole('article',{name:'第 2 轮',exact:true}).getByRole('button',{name:'第 2 轮性能指标'})).toHaveCount(0)
+  const second=page.getByRole('article',{name:'第 2 轮',exact:true})
+  await expect(a.locator('[data-speaker=assistant]').getByText('lookup_first',{exact:true})).toBeVisible()
+  await expect(second.locator('.pgToolCall')).toHaveCount(0)
+  await expect(second.getByRole('button',{name:'第 2 轮性能指标'})).toHaveCount(0)
   await open.click()
   drawer=page.getByRole('dialog')
   await expect(drawer).toContainText('原生请求独立零点')

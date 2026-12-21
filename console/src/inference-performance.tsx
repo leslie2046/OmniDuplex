@@ -1,7 +1,8 @@
 import {useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
 import {Alert,Button,Empty,Notice,Select,Spin} from './ui'
-import {formatTime,request} from './client'
+import {currentConsoleZone,formatTime,request} from './client'
+import {consoleZone} from './console-time'
 import type {ApiResponse} from './api-contract'
 import './performance.css'
 
@@ -14,7 +15,8 @@ function Trend({data,title,unit,series,ceiling=0}:{data:History;title:string;uni
   const values=series.flatMap(s=>data.buckets.map(s.value)).filter((v):v is number=>v!==null)
   const max=Math.max(1,ceiling,...values)
   const y=(v:number)=>14+112*(1-v/max)
-  const time=new Intl.DateTimeFormat(undefined,{...(end-start>86400000?{month:'2-digit',day:'2-digit'} as const:{}),hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+  const time=new Intl.DateTimeFormat(undefined,{timeZone:consoleZone(currentConsoleZone()).iana,
+    ...(end-start>86400000?{month:'2-digit',day:'2-digit'} as const:{}),hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
   return <figure className="perfWaterfall gpuTrend"><figcaption>{title} · {unit}</figcaption>
     {values.length>0&&<div className="chartLatest">{series.map((s,i)=>{
       const latest=[...data.buckets].reverse().find(b=>s.value(b)!==null)
@@ -41,7 +43,7 @@ export default function InferencePerformance({service}:{service:string}){
   const data=query.data
   return <section className="panel inferencePerformance" aria-label="历史响应性能"><div className="title"><h2>历史响应性能</h2><div className="tools inferencePerformanceFilters"><Select aria-label="性能时间范围" virtual={false} value={hours} onChange={setHours} options={[{value:1,label:'最近 1 小时'},{value:6,label:'最近 6 小时'},{value:24,label:'最近 24 小时'},{value:168,label:'最近 7 天'}]}/><Button disabled={query.isFetching} loading={query.isFetching} onClick={()=>query.refetch()}>刷新性能</Button></div></div>
     {query.isPending?<Spin/>:query.error?<Alert type="error" message="无法读取历史响应性能"/>:data&&<>
-      <small>{formatTime(data.start)} — {formatTime(data.end)} · UTC 每 {data.step_minutes} 分钟聚合，横轴为浏览器本地时间</small>
+      <small>{formatTime(data.start)} — {formatTime(data.end)} · 每 {data.step_minutes} 分钟聚合 · {consoleZone(currentConsoleZone()).label}</small>
       {data.buckets.every(b=>b.measured===0)?<Empty description="所选范围内暂无已测响应"/>:<>
         <div className="gpuHistoryGrid">
           <Trend data={data} title="TTFT" unit="ms" series={[{label:'平均',value:b=>b.ttft_avg_ms},{label:'P95',value:b=>b.ttft_p95_ms}]}/>

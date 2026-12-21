@@ -1,5 +1,6 @@
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
@@ -7,6 +8,7 @@ from sqlalchemy import case, false, func, literal_column, or_, select, distinct,
 from sqlalchemy.orm import Session
 
 from .access import account_label, now
+from .console_time import ZONE_NAMES, configured_zone, date_bounds
 from .models import Application, RealtimeResponse, RealtimeSession, User
 
 
@@ -37,6 +39,7 @@ class DashboardRow(BaseModel):
     owner: str
     owned: bool
     user_id: int | None
+    user_username: str | None = None
     source: Literal["browser", "sdk"]
     status: Literal["open", "ended", "failed"]
     active: bool
@@ -86,12 +89,8 @@ def dashboard_router(database, current):
         if actor.status != "active":
             raise HTTPException(403, "active_required")
         stamp = now()
-        today = stamp.date()
-        start, end = start or today, end or today
-        if start > end or end > today or (end - start).days > 30:
-            raise HTTPException(422, "invalid_date_range")
-        lower = datetime.combine(start, time.min, timezone.utc)
-        upper = datetime.combine(end + timedelta(days=1), time.min, timezone.utc)
+        zone = ZoneInfo(ZONE_NAMES[configured_zone(db, actor.issuer)])
+        start, end, lower, upper = date_bounds(start, end, stamp, zone)
 
         # The shared application directory already allows active users to see same-issuer names.
         # Rollup options intentionally omit owner and any application configuration or credentials.
@@ -177,7 +176,7 @@ def dashboard_router(database, current):
                        .where(complete).group_by(trace.session_id).subquery())
 
         hours = []
-        point = lower
+        point = lower.astimezone(timezone.utc)
         # Include empty hours, but no future hours.
         while point < upper and point <= stamp:
             key = point.replace(tzinfo=None)
@@ -216,6 +215,7 @@ def dashboard_router(database, current):
             DashboardRow(id=row.id, app_id=row.app_id, app_name=name, owner=(account_label(owner, row.user_id)
                                 if actor.role == "admin" or row.user_id == actor.id else ""),
                          owned=row.user_id == actor.id, source=row.source, status=label,
+                         user_username=owner if row.source == "browser" and (actor.role == "admin" or row.user_id == actor.id) else None,
                          user_id=row.user_id if actor.role == "admin" or row.user_id == actor.id else None,
                          active=bool(is_active),
                          started_at=row.started_at, ended_at=row.ended_at,

@@ -4,7 +4,7 @@ import type { Session } from '../src/client'
 const profile = (role: 'admin'|'user', source: 'oidc'|'local' = 'oidc'): Session => ({
   user: {id: 1001, name: '用户', username: source==='local'?'admin':'gitlab_demo', email: 'user@example.com', role,
     auth_source: source, status: 'active', version: 1, last_login: null},
-  csrf: 'demo-csrf', auto_approve: false, site_name: 'OmniDuplex'
+  csrf: 'demo-csrf', auto_approve: false, site_name: 'OmniDuplex', time_zone: 'UTC+08:00'
 })
 
 for (const viewport of [{width:1440,height:920},{width:390,height:844}]) {
