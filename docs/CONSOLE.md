@@ -356,7 +356,7 @@ MCP V3 展示修复：原始 Schema 解析 JSON 后格式化，显示可读中�
 
 Native Stage 没有独立 HTTP Docker 探针时，使用 Head 的真实 readiness 观测：监控快照 120 秒、Native 45 秒新鲜度；区分无可路由、部分可路由、启动预热与未知，容器运行不能推断模型已就绪。Docker 探针与阶段级 readiness 分开标注。LLM API 本地适配器就绪不代表远端生成正常。历史响应性能、GPU 趋势各自独立全宽面板，双列图表，移动端单列；平均与 P95 实线/虚线、GPU 显存 GiB，缺测不填零，真实零保留。
 
-Stage 运维表保留「Stage」和「操作」两列，各行显示「重启」。未进入维护、排空中、观测缺失或不支持重启等禁用原因可悬停、聚焦或点按按钮查看。网关排空后仍需核对直连和原生请求。API ASR Worker 要求整服务排空。 [Stage 重启操作审核稿](design/console/stage-restart-actions-review.html)
+Stage 运维表保留「Stage」和「操作」两列，各行显示「重启」。未进入维护、排空中、观测缺失或不支持重启等禁用原因可悬停、聚焦或点按按钮查看。网关排空后仍需核对直连和原生请求。API ASR Worker 要求整服务排空。Head、API LLM Worker、API TTS Worker 的重启入口显示为禁用。仅展示采集器实际返回的 Worker，旧采集器缺少对应字段时省略该行。 [Stage 重启操作审核稿](design/console/stage-restart-actions-review.html)
 
 新增管理员独立菜单「推理管理 → 告警中心」：当前告警为未恢复状态；历史告警为已恢复生命周期，通过既有持久化 alert_key 关联触发及恢复事件，缺失触发时不估算时间或持续时长。返回最近 100 条事件及最多 500 当前状态；保留 30 天。通知记录单独查看投递状态、错误码、累计尝试次数、时间与详情，无完整逐次请求日志或密钥。系统设置 → 告警通知仅提供规则和 Webhook 渠道配置；MCP 调整到个人分组但仍仅管理员，后端角色与身份域隔离不变。
 

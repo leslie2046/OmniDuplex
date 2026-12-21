@@ -6,6 +6,7 @@ import type {ApiBody,ApiResponse} from './api-contract'
 import {useMaintenance} from './service-maintenance'
 import {useInstanceMaintenance} from './instance-maintenance'
 import type {Monitor} from './inference-runtime'
+import {apiWorkerLabel,sampledWorkers} from './inference-workers'
 
 const root='/api/admin/inference/stage-operations' as const
 type Body=ApiBody<typeof root,'post'>
@@ -91,7 +92,7 @@ export default function StageOperations({monitor,session}:{monitor:Monitor;sessi
   const blocked=!drained||history.isPending||history.isError||rows.some(op=>follow(op)||op.state==='restart_returned')
   const snap=monitor.snapshot
   const fresh=monitor.status==='ok'&&snap?.docker_status==='ok'&&Date.now()-Date.parse(snap.sampled_at)<=120000
-  const inventory=snap?[...snap.stages,...(snap.api_asr_worker?.length?[{service:'asr-api' as const,replicas:snap.api_asr_worker}]:[])]:[]
+  const inventory=snap?[...snap.stages,...sampledWorkers(snap)]:[]
   const candidates=fresh&&snap?inventory.flatMap(stage=>{
     const replica=stage.replicas[0]
     if(!supported(stage.service)||stage.replicas.length!==1||!replica||replica.state!=='running'||!replica.started_at||(stage.service==='asr-api'&&replica.health!=='healthy'))return []
@@ -120,12 +121,12 @@ export default function StageOperations({monitor,session}:{monitor:Monitor;sessi
   }
   return <><section className="panel" aria-label="Stage 远程运维">
     <h2>Stage 远程运维</h2>
-    <Notice>实验功能，仅供已断开会话的受控测试。重启可能中断会话；Head 和 LLM API 不支持此操作。API ASR Worker 要求整服务维护排空，重启后验证 Head 到 Worker 的 socket 通信。可路由不代表实际推理成功。路由池在线滚动重启需保留健康的其他实例；重启后需通过实际生成探测再恢复。</Notice>
+    <Notice>实验功能，仅供已断开会话的受控测试。重启可能中断会话。Head、API LLM Worker 和 API TTS Worker 不支持远程重启。API ASR Worker 要求整服务维护排空，重启后验证 Head 到 Worker 的 socket 通信。可路由不代表实际推理成功。路由池在线滚动重启需保留健康的其他实例，重启后需通过实际生成探测再恢复。</Notice>
     {history.isPending?<Spin/>:history.isError?<Alert type="error" message="无法读取运维记录" action={<Button onClick={()=>history.refetch()}>重试</Button>}/>:<>
       <Notice>{drained?'网关已排空。请确认不存在直连或 Native 在途请求，再提交维护操作。':drainReason(false)+'。暂停新连接后，已有网关会话自然结束，不强制断开。'}</Notice>
       {inventory.length>0&&<Table flat size="small" className="inferenceOperationTable" aria-label="Stage 独立运维"
         dataSource={inventory} rowKey="service" pagination={false} scroll={undefined} columns={[
-          {title:'Stage',rowScope:'row',render:(_,stage)=><b>{stage.service==='judge'?'Response Judge':stage.service==='llm-api'?'LLM API':stage.service==='asr-api'?'API ASR Worker':stage.service}</b>},
+          {title:'Stage',rowScope:'row',render:(_,stage)=><b>{apiWorkerLabel(stage.service)??(stage.service==='judge'?'Response Judge':stage.service==='head'?'Head':stage.service)}</b>},
           {title:'操作',align:'right',render:(_,stage)=>{
             const target=candidates.find(entry=>entry.service===stage.service)
             const serviceOnly=stage.service==='asr-api'
