@@ -1,7 +1,8 @@
 import secrets
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta
 from typing import Literal
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
@@ -11,6 +12,7 @@ from sqlalchemy.orm import Session
 from .model_schema import ModelCatalog, ModelProfile, catalog, model_profile, validate_parameters
 from .models import ModelProvider, ProviderModel, RealtimeResponse
 from .access import digest, now, lock_access
+from .console_time import ZONE_NAMES, configured_zone
 from .api_binding import is_local, available, LOCAL_LLM, resolve
 from .asr_binding import available_asr, resolve_asr
 from .models import ApiKey, AppMcpGrant, Application, Audit, McpServer, McpTool, RealtimeSession, User
@@ -27,6 +29,7 @@ class SessionLog(BaseModel):
     app_version: int
     source: Literal["browser", "sdk"]
     key_name: str | None
+    user_username: str | None = None
     started_at: datetime
     ended_at: datetime | None
     end_reason: str | None
@@ -109,6 +112,11 @@ class KeyInput(BaseModel):
     expires_at: AwareDatetime | None = None
 
 
+class KeyState(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    enabled: bool = Field(strict=True)
+
+
 class KeyView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str
@@ -117,7 +125,7 @@ class KeyView(BaseModel):
     created_at: datetime
     expires_at: datetime | None
     revoked_at: datetime | None
-    status: Literal["active", "expired", "revoked"]
+    status: Literal["active", "disabled", "expired", "revoked"]
 
 
 class KeyListItem(KeyView):
@@ -132,7 +140,7 @@ class Issued(BaseModel):
 
 def key_view(key):
     status = "revoked" if key.revoked_at else (
-        "expired" if key.expires_at and key.expires_at <= now() else "active")
+        "expired" if key.expires_at and key.expires_at <= now() else "active" if key.enabled else "disabled")
     return KeyView(id=key.id, name=key.name, prefix=key.prefix, created_at=key.created_at,
                    expires_at=key.expires_at, revoked_at=key.revoked_at, status=status)
 
@@ -161,7 +169,7 @@ def mcp_count_query():
 
 
 def active_count():
-    return func.count(ApiKey.id).filter(ApiKey.revoked_at.is_(None),
+    return func.count(ApiKey.id).filter(ApiKey.enabled, ApiKey.revoked_at.is_(None),
                                        or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > now()))
 
 
@@ -169,7 +177,8 @@ def event(db, item, action, before=None, key=None, *, actor=None):
     # Audit only opaque identifiers and safe state, never the secret or user-entered text.
     ref = item.id + ("/" + key.id if key else "")
     state = {
-        "app.delete": "deleted", "key.create": "issued", "key.rotate": "issued", "key.revoke": "revoked", "key.delete": "deleted"
+        "app.delete": "deleted", "key.create": "issued", "key.rotate": "issued", "key.revoke": "revoked", "key.delete": "deleted",
+        "key.enable": "enabled", "key.disable": "disabled"
     }.get(action, item.model + (" enabled" if item.enabled else " disabled"))
     if action in {"app.create", "app.update"} and item.provider_model_id:
         state += " binding=" + item.provider_model_id
@@ -215,8 +224,8 @@ def router(database, current, cfg):
             raise HTTPException(404, "app_missing")
         return item
 
-    def owned_key(key_id: str, item: Application = Depends(owned), db: Session = Depends(database)):
-        key = db.scalar(select(ApiKey).filter_by(id=key_id, app_id=item.id))
+    def owned_key(key_id: str, item: Application = Depends(owned_write), db: Session = Depends(database)):
+        key = db.scalar(select(ApiKey).filter_by(id=key_id, app_id=item.id).with_for_update())
         if not key:
             raise HTTPException(404, "key_missing")
         return key
@@ -437,15 +446,17 @@ def router(database, current, cfg):
                       days: int = Query(7, ge=1, le=30)) -> AppSessionUsage:
         # Historical sessions can outlive an application. Constrain both its
         # current owner and app id just like the app-scoped logs endpoint.
-        end = now().date()
+        zone_name = ZONE_NAMES[configured_zone(db, cfg.oidc_issuer)]
+        zone = ZoneInfo(zone_name)
+        end = now().astimezone(zone).date()
         start = end - timedelta(days=days - 1)
         log = RealtimeSession
-        day = func.date_trunc("day", func.timezone("UTC", log.started_at))
+        day = func.date_trunc("day", func.timezone(zone_name, log.started_at))
         counts = {stamp.date(): (browser, sdk) for stamp, browser, sdk in db.execute(
             select(day, func.count().filter(log.source == "browser"), func.count().filter(log.source == "sdk"))
             .where(log.app_id == item.id, log.user_id == item.owner_id,
-                   log.started_at >= datetime.combine(start, time.min, timezone.utc),
-                   log.started_at < datetime.combine(end + timedelta(days=1), time.min, timezone.utc))
+                   log.started_at >= datetime.combine(start, time.min, zone),
+                   log.started_at < datetime.combine(end + timedelta(days=1), time.min, zone))
             .group_by(day)
         )}
         buckets = []
@@ -483,6 +494,7 @@ def router(database, current, cfg):
         total = db.scalar(select(func.count()).select_from(query.subquery()))
         rows = db.execute(query.order_by(log.started_at.desc(), log.id.desc())
                           .offset((page - 1) * 10).limit(10)).all()
+        username = db.scalar(select(User.username).where(User.id == item.owner_id)) if actor.role == "admin" or own_app else None
         response = RealtimeResponse
         metrics = {sid: (ttft, ttfa) for sid, ttft, ttfa in db.execute(
             select(response.session_id, response.ttft_ms, response.ttfa_ms)
@@ -494,6 +506,7 @@ def router(database, current, cfg):
         return SessionPage(total=total, items=[
             SessionLog(id=row.id, ttft_ms=metrics.get(row.id, (None, None))[0],
                        ttfa_ms=metrics.get(row.id, (None, None))[1], app_version=row.app_version, source=row.source, key_name=name,
+                       user_username=username if row.source == "browser" else None,
                        started_at=row.started_at, ended_at=row.ended_at, end_reason=row.end_reason,
                        status=label, duration_seconds=max(0, int(((row.ended_at or stamp)
                                                                  - row.started_at).total_seconds())))
@@ -516,12 +529,12 @@ def router(database, current, cfg):
         if value.expires_at and value.expires_at <= now():
             raise HTTPException(422, "invalid_expiry")
         if previous:
-            if key_view(previous).status != "active":
+            if key_view(previous).status not in ("active", "disabled"):
                 raise HTTPException(409, "key_inactive")
             previous.revoked_at = now()
         secret = "od_sk_" + secrets.token_urlsafe(36)
         key = ApiKey(id="key_" + uuid4().hex, app_id=item.id, digest=digest(secret),
-                     prefix=secret[:16], **value.model_dump())
+                     prefix=secret[:16], enabled=previous.enabled if previous else True, **value.model_dump())
         db.add(key)
         event(db, item, "key.rotate" if previous else "key.create",
               previous.id if previous else None, key)
@@ -537,6 +550,29 @@ def router(database, current, cfg):
     def rotate(value: KeyInput, key: ApiKey = Depends(owned_key), item: Application = Depends(owned),
                db: Session = Depends(database)) -> Issued:
         return issue(db, item, value, key)
+
+    @api.post("/{app_id}/keys/{key_id}/reset", status_code=201)
+    def reset_key(key: ApiKey = Depends(owned_key), item: Application = Depends(owned_write),
+                  db: Session = Depends(database)) -> Issued:
+        if key_view(key).status not in ("active", "disabled"):
+            raise HTTPException(409, "key_inactive")
+        return issue(db, item, KeyInput(name=key.name, expires_at=key.expires_at), key)
+
+    @api.patch("/{app_id}/keys/{key_id}")
+    def set_key_state(value: KeyState, key: ApiKey = Depends(owned_key), item: Application = Depends(owned_write),
+                      db: Session = Depends(database)) -> KeyView:
+        if key_view(key).status in ("revoked", "expired"):
+            raise HTTPException(409, "key_inactive")
+        if value.enabled and not item.enabled:
+            raise HTTPException(409, "app_disabled")
+        if key.enabled != value.enabled:
+            key.enabled = value.enabled
+            if not key.enabled:
+                # A quick re-enable must not revive a connection between gateway checks.
+                key.generation += 1
+            event(db, item, "key.enable" if key.enabled else "key.disable", key=key)
+            db.commit()
+        return key_view(key)
 
     @api.post("/{app_id}/keys/{key_id}/revoke")
     def revoke(key: ApiKey = Depends(owned_key), item: Application = Depends(owned),

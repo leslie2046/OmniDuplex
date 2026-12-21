@@ -1,10 +1,10 @@
 import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Drawer, Empty, Icon, Input, Pagination, Select, Spin, Table } from './ui'
-import { formatTime, request } from './client'
+import { currentConsoleZone, formatTime, request } from './client'
+import { consoleZone } from './console-time'
 import type { components } from './api'
 import { SessionPerformance } from './performance'
-import AppUsageTrend from './app-usage-trend'
 
 type Log = components['schemas']['SessionLog']
 type Page = components['schemas']['SessionPage']
@@ -42,10 +42,11 @@ export default function SessionLogs({appId,userId,ownApp}:{appId:string;userId:n
     refetchInterval:detail?false:15000
   })
   const rows=list.data?.items||[]
+  const zoneLabel=consoleZone(currentConsoleZone()).label
   const filtered=!!(q||status||channel)
   const searchLabel=ownApp?'搜索会话 ID 或密钥名称':'搜索会话 ID'
   const action=(row:Log)=><Button type="link" onClick={e=>{trigger.current=e.currentTarget;setDetail(row)}}>详情</Button>
-  return <><AppUsageTrend key={appId} appId={appId} userId={userId}/><section className="panel">
+  return <><section className="panel">
     <div className="title"><h2>会话日志</h2>
       <Button icon={<Icon name="RotateCcw"/>} loading={list.isFetching}
         onClick={()=>list.refetch()}>刷新</Button></div>
@@ -60,21 +61,20 @@ export default function SessionLogs({appId,userId,ownApp}:{appId:string;userId:n
         onChange={value=>{setChannel(value);setPage(1)}}/>
       {filtered&&<Button type="link" onClick={()=>{setQuery('');setChannel('');setStatus('');setPage(1)}}>重置</Button>}
     </div>
+    <small>时间使用 <b>{zoneLabel}</b></small>
     {list.error?<Alert type="error" message="无法加载会话日志，请刷新重试。"/>:
       list.isPending?<Spin/>:!rows.length?<Empty description={filtered?'没有匹配的会话':'暂无会话记录'}/>:<>
         <div className="wide"><Table<Log> rowKey="id" dataSource={rows} pagination={false} columns={[
           {title:'会话 ID',render:(_,row)=><code title={row.id}>{row.id.slice(0,12)}…{row.id.slice(-6)}</code>},
-          {title:'接入方式',render:(_,row)=><div className="logSource">{source(row,ownApp)}</div>},
+          {title:'用户',render:(_,row)=>row.user_username??'—'},
           {title:'状态',render:(_,row)=>badge(row)},
-          {title:'最近一轮 TTFT / TTFA',render:(_,row)=><small>{row.ttft_ms??'—'} / {row.ttfa_ms??'—'} ms</small>},
           {title:'时长',render:(_,row)=>duration(row.duration_seconds)},
           {title:'开始时间',render:(_,row)=>formatTime(row.started_at)},
           {title:'操作',align:'right',render:(_,row)=>action(row)}
         ]}/></div>
         <div className="narrow">{rows.map(row=><article key={row.id}>
           <div className="title"><code>{row.id.slice(0,12)}…{row.id.slice(-6)}</code>{badge(row)}</div>
-          <dl><dt>接入方式</dt><dd>{source(row,ownApp)}</dd>
-            <dt>最近一轮 TTFT / TTFA</dt><dd>{row.ttft_ms??"—"} / {row.ttfa_ms??"—"} ms</dd>
+          <dl><dt>用户</dt><dd>{row.user_username??'—'}</dd>
             <dt>时长</dt><dd>{duration(row.duration_seconds)}</dd>
             <dt>开始时间</dt><dd>{formatTime(row.started_at)}</dd></dl>
           <div className="title"><small>配置版本 v{row.app_version}</small>{action(row)}</div>
@@ -88,6 +88,8 @@ export default function SessionLogs({appId,userId,ownApp}:{appId:string;userId:n
         <div className="title"><b>连接信息</b>{badge(detail)}</div>
         <code>{detail.id}</code>
         <dl><dt>接入方式</dt><dd>{source(detail,ownApp)}</dd>
+          <dt>用户</dt><dd>{detail.user_username??'—'}</dd>
+          <dt>时区</dt><dd>{zoneLabel}</dd>
           <dt>配置版本</dt><dd>v{detail.app_version}</dd>
           <dt>开始时间</dt><dd>{formatTime(detail.started_at)}</dd>
           <dt>时长</dt><dd>{duration(detail.duration_seconds)}</dd>

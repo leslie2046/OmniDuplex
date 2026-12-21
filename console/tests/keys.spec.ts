@@ -11,7 +11,7 @@ for(const role of ['user','admin']){
     await page.route('**/api/me/apps/local/keys',r=>r.fulfill({json:[key,
       {...key,id:'second',prefix:'od_sk_demoB',status:'revoked',revoked_at:date,last_used_at:date}]}))
     await page.goto('/apps/local/keys')
-    const search=page.getByLabel('搜索用途或密钥前缀')
+    const search=page.getByLabel('搜索名称或前缀')
     const rows=page.locator('.wide:visible tbody tr[data-row-key], .keyCards:visible article')
     await search.fill('生产')
     await expect(rows).toHaveCount(2)
@@ -25,7 +25,7 @@ for(const role of ['user','admin']){
     await expect(page.getByText('没有匹配的密钥')).toBeVisible()
     await search.clear()
     await expect(rows).toContainText('od_sk_demoB')
-    await expect(rows.getByRole('button',{name:/轮\s*换/})).toHaveCount(0)
+    await expect(rows.getByRole('button',{name:/重\s*置/})).toHaveCount(0)
     const button=rows.getByRole('button',{name:'生产环境',exact:true})
     for(const width of [1440,1000,390]){
       await page.setViewportSize({width,height:width===390?844:920})
@@ -45,3 +45,37 @@ for(const role of ['user','admin']){
     await expect(rows).toHaveCount(2)
   })
 }
+
+test('API Key 前缀复制、停用、重置与重新启用',async({page,context})=>{
+  await context.grantPermissions(['clipboard-read','clipboard-write'])
+  const app={id:'local',name:'应用',enabled:true,model:'cascade',version:1}
+  let key={id:'k1',name:'生产',prefix:'od_sk_example',status:'active',created_at:'2026-01-01T00:00:00Z'}
+  await page.route('**/api/me',r=>r.fulfill({json:{csrf:'test',user:{id:1,name:'用户',role:'user',status:'active'}}}))
+  await page.route('**/api/me/apps',r=>r.fulfill({json:[app]}))
+  await page.route('**/api/me/apps/local/keys',r=>r.fulfill({json:[key]}))
+  await page.route('**/api/me/apps/local/keys/*',r=>{
+    expect(r.request().method()).toBe('PATCH')
+    key={...key,status:r.request().postDataJSON().enabled?'active':'disabled'}
+    return r.fulfill({json:key})
+  })
+  await page.route('**/api/me/apps/local/keys/k1/reset',r=>{
+    key={...key,id:'k2',prefix:'od_sk_new'}
+    return r.fulfill({json:{key,secret:'od_sk_new_secret'}})
+  })
+  await page.goto('/apps/local/keys')
+  await page.getByRole('button',{name:'复制 API Key 前缀'}).click()
+  await expect(page.getByText('已复制 API Key 前缀')).toBeVisible()
+  expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(key.prefix)
+  const toggle=page.getByRole('switch',{name:/启用 od_sk/})
+  await toggle.click()
+  await page.getByRole('button',{name:'确认停用'}).click()
+  await expect(toggle).not.toBeChecked()
+  await page.getByRole('button',{name:/^重\s*置$/}).click()
+  await page.getByRole('button',{name:'确认重置'}).click()
+  await expect(page.getByText('od_sk_new_secret')).toBeVisible()
+  await page.getByText('我已保存').click()
+  await expect(toggle).not.toBeChecked()
+  await toggle.click()
+  await expect(toggle).toBeChecked()
+  await expect(page.getByText('od_sk_new_secret')).toHaveCount(0)
+})

@@ -89,6 +89,8 @@ class ApiKey(Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     expires_at: Mapped[datetime | None]
     revoked_at: Mapped[datetime | None]
+    enabled: Mapped[bool] = mapped_column(default=True, server_default='true')
+    generation: Mapped[int] = mapped_column(default=0, server_default='0')
 
 
 class RealtimeTicket(Base):
@@ -297,6 +299,7 @@ class PlatformSettings(Base):
     version: Mapped[int]
     max_sessions: Mapped[int] = mapped_column(default=0, server_default='0')
     retention_days: Mapped[int] = mapped_column(default=0, server_default='0')
+    time_zone: Mapped[str] = mapped_column(String(32), default='UTC+08:00', server_default='UTC+08:00')
 
 
 class LocalAdmin(Base):

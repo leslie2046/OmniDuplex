@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>OmniDuplex · MCP 服务标识审核稿</title>
+  <link rel="stylesheet" href="ui/tokens.css">
+  <link rel="stylesheet" href="ui/console.css">
+  <link rel="stylesheet" href="ui/controls.css">
+  <link rel="stylesheet" href="ui/components.css">
+  <link rel="stylesheet" href="mcp-service-id-review.css">
+  <script src="ui/icons.js" defer></script>
+  <script src="ui/components.js" defer></script>
+  <script src="mcp-service-id-review.js" defer></script>
+</head>
+<body>
+<aside id="sidebar" aria-label="控制台导航">
+  <div class="brand"><i data-icon="AudioLines"></i>OmniDuplex</div>
+  <small>个人</small>
+  <span class="navlink"><i data-icon="PanelsTopLeft"></i>仪表盘</span>
+  <span class="navlink"><i data-icon="Mic"></i>Playground</span>
+  <span class="navlink"><i data-icon="Blocks"></i>应用</span>
+  <span class="navlink on" aria-current="page"><i data-icon="Mcp"></i>MCP</span>
+  <small>推理管理</small>
+  <span class="navlink"><i data-icon="Workflow"></i>推理服务</span>
+  <span class="navlink"><i data-icon="Cloud"></i>模型供应商</span>
+  <span class="navlink"><i data-icon="ShieldAlert"></i>告警中心</span>
+  <small>系统管理</small>
+  <span class="navlink"><i data-icon="Users"></i>用户管理</span>
+  <span class="navlink"><i data-icon="ScrollText"></i>审计日志</span>
+  <span class="navlink"><i data-icon="Settings2"></i>系统设置</span>
+</aside>
+<button class="veil" aria-label="关闭导航"></button>
+<header>
+  <div class="row crumb"><button type="button" id="nav-toggle" class="ghost icon-button" aria-controls="sidebar" aria-expanded="false" aria-label="展开或收起导航"><i data-icon="PanelLeft"></i></button><small>个人</small><i data-icon="ChevronRight"></i><strong>MCP</strong></div>
+  <div class="row"><button type="button" id="theme" class="ghost icon-button" aria-label="切换主题"><i data-icon="Moon"></i></button><span class="avatar"><i data-icon="UserRound"></i></span><span class="userInfo">lin <small id="role">管理员</small></span></div>
+</header>
+<main>
+  <div class="between"><div><h1>MCP</h1><small>所有已启用用户均可编辑服务名称和开放工具。更改会影响引用此服务的应用。</small></div><button type="button" id="register" class="primary"><i data-icon="Plus"></i>注册 MCP 服务</button></div>
+  <div class="row directory-filters"><label class="search"><i data-icon="Search"></i><input id="search" type="search" aria-label="搜索服务或工具" placeholder="搜索服务或工具"></label><select id="status" aria-label="服务状态"><option value="">全部状态</option><option value="enabled">已启用</option><option value="disabled">已停用</option></select></div>
+  <div class="mcp-cards" id="cards"></div>
+  <small id="feedback" role="status" hidden></small>
+  <footer class="row review-footer"><small>交互原型 · 演示数据</small><a href="?state=new">注册</a><a href="?state=duplicate">标识重复</a><a href="?state=edit">管理服务</a><a href="?state=legacy">既有标识</a><a href="?role=user&amp;state=edit">普通用户</a></footer>
+</main>
+<dialog id="editor" aria-labelledby="dialogTitle"></dialog>
+</body>
+</html>

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 
 const admin={id:1,name:'林舟',email:'lin@example.com',role:'admin',status:'active',last_login:null,version:1}
-const setting={version:0,site_name:'OmniDuplex',auto_approve:false,session_hours:8,secure:true,cascade_configured:true,aura_configured:false,mcp_executor_enabled:false,provider_connections:1,mcp_connections:0,max_sessions:0,retention_days:0,active_sessions:0}
+const setting={version:0,site_name:'OmniDuplex',time_zone:'UTC+08:00',auto_approve:false,session_hours:8,secure:true,cascade_configured:true,aura_configured:false,mcp_executor_enabled:false,provider_connections:1,mcp_connections:0,max_sessions:0,retention_days:0,active_sessions:0}
 
 for(const width of [1440,390])test('审计日志筛选与详情 · '+width,async({page})=>{
   await page.setViewportSize({width,height:width===390?844:920})
@@ -33,13 +33,13 @@ for(const width of [1440,390])test('审计日志筛选与详情 · '+width,async
 
 test('系统设置品牌保存及独立准入确认',async({page})=>{
   let state={...setting}
-  await page.route('**/api/me',route=>route.fulfill({json:{user:admin,csrf:'test',auto_approve:state.auto_approve,site_name:state.site_name}}))
+  await page.route('**/api/me',route=>route.fulfill({json:{user:admin,csrf:'test',auto_approve:state.auto_approve,site_name:state.site_name,time_zone:state.time_zone}}))
   await page.route('**/api/admin/settings',route=>{
     if(route.request().method()==='PATCH'){
       const payload=route.request().postDataJSON()
       if(state.version===0){
-        expect(payload).toEqual({version:0,site_name:'Voice Lab',auto_approve:false,max_sessions:0,retention_days:0,confirm_retention:false})
-        state={...state,version:1,site_name:'Voice Lab'}
+        expect(payload).toEqual({version:0,site_name:'Voice Lab',time_zone:'UTC',auto_approve:false,max_sessions:0,retention_days:0,confirm_retention:false})
+        state={...state,version:1,site_name:'Voice Lab',time_zone:'UTC'}
       }else{
         expect(payload).toEqual({version:1,site_name:'Voice Lab',auto_approve:true,max_sessions:0,retention_days:0,confirm_retention:false})
         state={...state,version:2,auto_approve:true}
@@ -49,8 +49,13 @@ test('系统设置品牌保存及独立准入确认',async({page})=>{
   })
   await page.goto('/settings')
   await page.getByRole('textbox',{name:'站点名称'}).fill('Voice Lab')
+  const zone=page.locator('.ant-select[aria-label="控制台时区"]')
+  await expect(zone).toContainText('UTC+08:00')
+  await zone.click()
+  await page.locator('.ant-select-dropdown:visible').getByText('UTC±00:00 · 协调世界时',{exact:true}).click()
   await page.getByRole('button',{name:'保存设置'}).click()
   await expect(page.locator('.od-brand-name')).toHaveText('Voice Lab')
+  await expect(zone).toContainText('UTC±00:00')
   await expect(page.getByRole('heading',{name:'当前外观'})).toBeVisible()
   await page.getByRole('navigation',{name:'系统设置'}).getByRole('link',{name:'准入与并发'}).click()
   await expect(page).toHaveURL(/\/settings\/limits$/)

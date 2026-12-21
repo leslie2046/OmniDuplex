@@ -55,7 +55,8 @@ def routes(engine, cfg, grant):
                     McpServer.enabled, McpTool.enabled))
     if grant.key_id:
         query = query.join(ApiKey, ApiKey.app_id == Application.id).where(
-            ApiKey.id == grant.key_id, ApiKey.revoked_at.is_(None),
+            ApiKey.id == grant.key_id, ApiKey.enabled, ApiKey.revoked_at.is_(None),
+            ApiKey.generation == grant.key_generation,
             or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > now()))
     elif grant.session_digest:
         query = query.join(LoginSession, LoginSession.user_id == User.id).where(

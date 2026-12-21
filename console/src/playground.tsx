@@ -3,7 +3,8 @@ import { useQuery } from '@tanstack/react-query'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Select, Spin, Notice } from './ui'
-import { request, type Session } from './client'
+import { currentConsoleZone, request, type Session } from './client'
+import { consoleZone, zonedClock, type ConsoleTimeZone } from './console-time'
 import { navigate } from './router'
 import type { Schema } from './api-contract'
 import { Call, type InputTiming, type Line, type PacketTiming, type ToolRecord, type PlaygroundOverrides } from './call'
@@ -21,10 +22,12 @@ type Detail = { turn?: Turn; line: Line }
 type Phase = '未连接' | '连接中' | '通话中' | '已结束'
 
 type WireEvent={id:number;at:string;direction:string;type:string;raw:string}
-const EventRow=memo(function EventRow({entry}:{entry:WireEvent}){
+type PositionedTool=ToolRecord & {afterLine?:string}
+const EventRow=memo(function EventRow({entry,zone}:{entry:WireEvent;zone:ConsoleTimeZone}){
   const [open,setOpen]=useState(!['input_audio_buffer.append','response.audio.delta','response.output_audio.delta'].includes(entry.type))
   return <details open={open} onToggle={event=>setOpen(event.currentTarget.open)}>
-    <summary><time>{entry.at}</time>  <span data-send={entry.direction==='发送'}>{entry.direction}</span>  {entry.type}</summary>
+    <summary><Icon name="ChevronRight" size={16}/><time dateTime={entry.at}>{zonedClock(entry.at,zone,true)}</time><span data-send={entry.direction==='发送'}>{entry.direction}</span>
+      <code>{entry.type}</code></summary>
     {open&&<pre>{entry.raw}</pre>}
   </details>
 })
@@ -33,6 +36,7 @@ function EventLog({events}:{events:{current:WireEvent[]}}){
   const [rows,setRows]=useState(()=>events.current.slice())
   const [confirmClear,setConfirmClear]=useState(false)
   const count=useRef<HTMLElement>(null)
+  const zone=currentConsoleZone()
   useEffect(()=>{
     const timer=window.setInterval(()=>{
       const current=events.current
@@ -43,7 +47,9 @@ function EventLog({events}:{events:{current:WireEvent[]}}){
 
   function exportEvents(){
     if(!events.current.length)return
-    const contents=JSON.stringify(events.current,['at','direction','type','raw'],2)
+    const contents=JSON.stringify(events.current.map(({at,direction,type,raw})=>({
+      at:zonedClock(at,zone,true),direction,type,raw
+    })),null,2)
     const url=URL.createObjectURL(new Blob([contents],{type:'application/json'}))
     const stamp=new Date().toISOString().slice(0,19).replaceAll(':','-')
     const link=document.createElement('a')
@@ -57,14 +63,14 @@ function EventLog({events}:{events:{current:WireEvent[]}}){
 
   return <div className="eventPanel">
     <div className="eventToolbar">
-      <small ref={count} tabIndex={-1}>{rows.length} 条事件</small>
+      <small ref={count} tabIndex={-1}>{rows.length} 条事件 · {consoleZone(zone).label}</small>
       <div className="eventActions">
         <Button type="text" danger disabled={!rows.length} icon={<Icon name="Trash2" size={16}/>} onClick={()=>setConfirmClear(true)}>清空</Button>
         <Button type="primary" disabled={!rows.length} onClick={exportEvents}>批量导出</Button>
       </div>
     </div>
     {rows.length?<div className="eventLog" role="region" tabIndex={0} aria-label="Realtime 事件记录">
-      {rows.map(entry=><EventRow key={entry.id} entry={entry}/>)}
+      {rows.map(entry=><EventRow key={entry.id} entry={entry} zone={zone}/>)}
     </div>:<p className="eventEmpty" role="status">暂无连接事件</p>}
     <Dialog title="清空 Realtime 事件？" open={confirmClear} danger okText="确认清空"
       onCancel={()=>setConfirmClear(false)}
@@ -188,7 +194,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const [traces,setTraces]=useState<LiveTrace[]>([])
   const [links,setLinks]=useState<ResponseLinks>({})
   const [detail,setDetail]=useState<Detail>()
-  const [tools,setTools]=useState<(ToolRecord & {afterLine?:string})[]>([])
+  const [tools,setTools]=useState<PositionedTool[]>([])
   const events=useRef<WireEvent[]>([])
   const nextEventId=useRef(0)
   const [inputs,setInputs]=useState(new Map<string,InputTiming>())
@@ -251,8 +257,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
         if(firstText&&call.sendText(firstText))setDraft(previous=>previous===firstText?'':previous)
       },
       event:(direction,type,raw)=>{
-        const now=new Date()
-        events.current.push({id:nextEventId.current++,at:now.toTimeString().slice(0,8)+'.'+String(now.getMilliseconds()).padStart(3,'0'),direction,type,raw})
+        events.current.push({id:nextEventId.current++,at:new Date().toISOString(),direction,type,raw})
       },
       ended:message=>{
         active.current=null
@@ -301,11 +306,29 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const visibleTurn=detail?.turn?turns.find(turn=>turn.key===detail.turn?.key):undefined
   const visibleTraces=detail?traces.filter(trace=>trace.responseId&&trace.responseId===detail.line.responseId):[]
   const drawerTraces=visibleTurn?.traces.length?visibleTurn.traces:visibleTraces
+  const turnByInput=new Map<string,Turn|null>()
+  for(const turn of turns){
+    const id=turn.input.inputId
+    if(id)turnByInput.set(id,turnByInput.has(id)?null:turn)
+  }
+  const responseLines=new Map(lines.flatMap(line=>line.responseId?[[line.responseId,line] as const]:[]))
   const toolsAfter=new Map<string|undefined,ToolRecord[]>()
   for(const tool of tools){
-    const group=toolsAfter.get(tool.afterLine)
+    const link=tool.responseId&&Object.hasOwn(links,tool.responseId)?links[tool.responseId]:undefined
+    const input=link?.inputId??tool.inputId
+    const turn=input?turnByInput.get(input):undefined
+    const response=tool.responseId?responseLines.get(tool.responseId):undefined
+    const conflicting=link?.conflict||Boolean(link?.inputId&&tool.inputId&&link.inputId!==tool.inputId)
+    let anchor=response?.id
+    if(turn&&!conflicting){
+      const previousReply=turn.messages.find(message=>message.id===tool.afterLine)
+      anchor=previousReply?.id??turn.input.id
+    }else if(!anchor&&!input&&!conflicting){
+      anchor=tool.afterLine
+    }
+    const group=toolsAfter.get(anchor)
     if(group)group.push(tool)
-    else toolsAfter.set(tool.afterLine,[tool])
+    else toolsAfter.set(anchor,[tool])
   }
   function toolRow(tool:ToolRecord){
     const logo=authorized.find(grant=>grant.name===tool.name)?.icon_data
@@ -347,15 +370,12 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
           {toolsAfter.has(undefined)&&<AssistantGroup>{toolRows(undefined)}</AssistantGroup>}
           {entries.map(entry=>{
             if(!('input' in entry))return <AssistantGroup key={entry.id}>{reply(entry)}{toolRows(entry.id)}</AssistantGroup>
-            const [first,...later]=entry.messages
             return <article className="pgTurn" key={entry.key} aria-label={'第 '+entry.index+' 轮'}>
               <UserMessage line={entry.input}/>
-              {(toolsAfter.has(entry.input.id)||first)&&<AssistantGroup>
+              {(toolsAfter.has(entry.input.id)||entry.messages.length>0)&&<AssistantGroup>
                 {toolRows(entry.input.id)}
-                {first&&reply(first,entry)}
-                {first&&toolRows(first.id)}
+                {entry.messages.flatMap(message=>[reply(message,entry),toolRows(message.id)])}
               </AssistantGroup>}
-              {later.map(message=><AssistantGroup key={message.id}>{reply(message,entry)}{toolRows(message.id)}</AssistantGroup>)}
             </article>
           })}
         </div>
@@ -408,7 +428,8 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     </div>
     {app&&defaults&&<PlaygroundOverrideDialog app={app} userId={userId} open={adjust} baseline={defaults} initial={overrides} prompt={instructions??''}
       onClose={()=>setAdjust(false)} onApply={(value,prompt)=>{setOverrides(value);setInstructions(prompt||undefined);setAdjust(false)}}/>}
-    <Dialog title="Realtime 事件" open={showEvents} footer={null} onCancel={()=>setShowEvents(false)}>
+    <Dialog title="Realtime 事件" width="min(1120px, calc(100% - 2 * var(--od-space-4)))"
+      open={showEvents} footer={null} onCancel={()=>setShowEvents(false)}>
       {showEvents&&<EventLog events={events}/>}
     </Dialog>
     <Drawer variant="performance" closable={{placement:'end'}} title={visibleTurn?'第 '+visibleTurn.index+' 轮 · 性能指标':'回复性能指标'}

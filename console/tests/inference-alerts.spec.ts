@@ -10,6 +10,7 @@ test('当前异常检测区分严重、低样本和陈旧观测',async({page})=>
     gpus:[{index:0,name:'L20',memory_total_mib:100,memory_used_mib:96,utilization_percent:null,temperature_c:null,power_w:null}],
     native_readiness:{version:1,sampled_at:now/1000,warmup_pending:false,stages:[0,1,2,3,4].map(stage_id=>({stage_id,mode:'coordinator',attached:1,routable:stage_id===3?0:1}))}}
   await page.route('**/api/me',r=>r.fulfill({json:{user:{id:1,name:'管理员',role:'admin',status:'active',email:null,version:1,last_login:null},csrf:'test',auto_approve:false}}))
+  await page.route("**/api/admin/inference/maintenance",r=>r.fulfill({json:[]}))
   await page.route('**/api/admin/inference/services',r=>r.fulfill({json:{sampled_at:stamp,services:[service('cascade',20),service('aura',2)]}}))
   await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:stamp,monitors:[
     {id:'node-a',service:'cascade',profile:'cascade_judge_9b',status:'ok',snapshot},
@@ -44,11 +45,15 @@ test('当前异常检测区分严重、低样本和陈旧观测',async({page})=>
   await expect(webhook.getByText('已送达')).toHaveCount(0)
   await page.goto('/services')
   const panel=page.getByRole('region',{name:'当前异常检测'})
-  await expect(panel.getByText('5 条异常',{exact:true})).toBeVisible()
+  await expect(panel).toHaveCount(0)
+  await expect(page.getByText('查看接入标识')).toHaveCount(0)
+  await page.goto('/services/cascade/alerts')
+  await expect(panel.getByText('4 条异常',{exact:true})).toBeVisible()
   await expect(panel.getByText('node-a · talker 无可路由副本',{exact:true})).toBeVisible()
   await expect(panel.getByText('node-a · GPU 0 显存水位 96.0%（阈值 95%）',{exact:true})).toBeVisible()
   await expect(panel.getByText('近 24 小时 TTFA P95 2500 ms（阈值 2,000 ms）',{exact:true})).toHaveCount(1)
   await expect(panel.getByText('近 24 小时响应失败率 10.0%（阈值 5%）',{exact:true})).toBeVisible()
+  await page.goto('/services/aura/alerts')
   await expect(panel.getByText('node-b · 采集数据不可用或过期',{exact:true})).toBeVisible()
   await page.goto('/settings/alerts')
   const list=page.getByRole('region',{name:'告警规则配置'})
@@ -73,8 +78,8 @@ test('当前异常检测区分严重、低样本和陈旧观测',async({page})=>
   await page.reload()
   await expect(list.getByText('99%')).toBeVisible()
   await expect(list.getByText('95%')).toHaveCount(2)
-  await page.goto('/services')
-  await expect(panel.getByText('4 条异常',{exact:true})).toBeVisible()
+  await page.goto('/services/cascade/alerts')
+  await expect(panel.getByText('3 条异常',{exact:true})).toBeVisible()
   await expect(panel.getByText(/显存水位 96/)).toHaveCount(0)
   await page.goto('/alerts')
   const history=page.locator('.alertCenter')
@@ -125,4 +130,34 @@ test('当前和历史告警可点击查看详情，缺失触发点不猜测',asy
   await expect(drawer).toContainText('触发事件不在返回的历史窗口内')
   await page.keyboard.press('Escape')
   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy()
+})
+
+test('服务与告警中心按恢复记录分页并在关闭后返回原按钮',async({page})=>{
+  const stamp=new Date().toISOString()
+  const events=Array.from({length:12},(_,id)=>({id,alert_key:String(id),service:'cascade',rule:'gpu_memory_high',subject:'node-'+id,transition:'resolved',created_at:stamp}))
+  await page.route("**/api/admin/inference/alert-policies",r=>r.fulfill({json:[]}))
+  await page.route('**/api/me',r=>r.fulfill({json:{user:{id:1,name:'管理员',role:'admin',status:'active'},csrf:'test'}}))
+  await page.route("**/api/admin/inference/maintenance",r=>r.fulfill({json:[]}))
+  await page.route('**/api/admin/inference/services',r=>r.fulfill({json:{sampled_at:stamp,services:[{id:'cascade',health:'healthy'}]}}))
+  await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:stamp,monitors:[]}}))
+  await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{engine:{status:'running',last_success:stamp},active:[],events}}))
+  for(const path of ['/services/cascade/alerts','/alerts/history']){
+    await page.goto(path)
+    const nav=page.getByRole('navigation',{name:'历史告警分页'})
+    await nav.getByText('下一页').click()
+    for(const width of [1440,1000,390]){
+      await page.setViewportSize({width,height:900})
+      await expect(nav).toContainText('2 / 3')
+      const buttons=page.locator('.alertRecordWide:visible,.alertRecordNarrow:visible').getByRole('button',{name:/详\s*情/})
+      await expect(buttons).toHaveCount(5)
+      await buttons.first().press('Enter')
+      await expect(page.getByRole('dialog')).toContainText('node-6')
+      await page.keyboard.press('Escape')
+      await expect(buttons.first()).toBeFocused()
+      await expect(nav).toContainText('2 / 3')
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+    }
+    await nav.getByText('下一页').click()
+    await expect(page.locator('.alertRecordNarrow:visible article')).toHaveCount(2)
+  }
 })

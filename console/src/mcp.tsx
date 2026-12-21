@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Notice, Select, Spin, Switch, Tag } from './ui'
-import { queries, request, type Session } from './client'
+import { formatTime, queries, request, type Session } from './client'
 import { containsMask, maskedAuthorization, maskedEndpoint } from './credential-preview'
 import './mcp.css'
 
@@ -31,7 +31,7 @@ function updatedAt(value?:string|null){
   if(minutes<60)return '更新于 '+minutes+' 分钟前'
   if(minutes<1440)return '更新于 '+Math.floor(minutes/60)+' 小时前'
   if(minutes<10080)return '更新于 '+Math.floor(minutes/1440)+' 天前'
-  return '更新于 '+date.toLocaleDateString('zh-CN')
+  return '更新于 '+formatTime(value)
 }
 function object(value:unknown):Record<string,unknown>{
   return value&&typeof value==='object'&&!Array.isArray(value)?value as Record<string,unknown>:{}
@@ -92,6 +92,9 @@ export default function McpPanel({session}:{session:Session}){
   const selected=list.data?.servers.find(s=>s.id===selectedId)
   const allowedIds=allowlist?.ids??selected?.tools.filter(tool=>tool.enabled).map(tool=>tool.id)??[]
   const detailTool=selected?.tools.find(t=>t.id===toolId)
+  const legacy=editing&&editing.label===label&&!/^[a-z0-9_-]{1,24}$/.test(label)
+  const labelError=legacy||!label?'':!/^[a-z0-9_-]{1,24}$/.test(label)?'服务标识格式不正确。':
+    list.data?.servers.some(s=>s.id!==editing?.id&&s.label===label)?'该服务标识已被使用。':''
   const oldEndpoint=maskedEndpoint(editing)
   const oldAuth=maskedAuthorization(editing)
   // A native button loses focus when disabled during an async operation.
@@ -169,7 +172,7 @@ export default function McpPanel({session}:{session:Session}){
     }
     if(editor!=='new'&&editor!=='edit')return
     const value=endpoint.trim(),auth=authorization.trim()
-    if(!name.trim()||!/^[-_a-zA-Z0-9]+$/.test(label.trim())||!value){setError('请填写服务名称、有效的工具前缀和 Endpoint。');return}
+    if(!name.trim()||!label||labelError||!value){setError('请填写服务名称、有效的服务标识和 Endpoint。');return}
     const endpointChanged=value!==oldEndpoint,authChanged=auth!==oldAuth
     if((endpointChanged&&containsMask(value))||(authChanged&&containsMask(auth))){setError('请输入完整的新凭据，不要保留脱敏占位符。');return}
     if(editing&&endpointChanged&&editing.has_authorization&&!authChanged){setError('更改 Endpoint 时，请重新填写 Authorization 或清空。');return}
@@ -211,7 +214,7 @@ export default function McpPanel({session}:{session:Session}){
     {list.isPending?<Spin/>:list.error?<Alert type="error" message="无法读取 MCP 目录" action={<Button onClick={()=>void list.refetch()}>重试</Button>}/>:!servers.length?<section className="panel"><Empty description="暂无匹配的 MCP 服务">{(q||filter)&&<Button onClick={()=>{setQ('');setFilter('')}}>清除筛选</Button>}</Empty></section>:<div className="mcpCards">{servers.map(s=>
       <button className="panel mcpCard" type="button" key={s.id} aria-haspopup="dialog" onClick={e=>openDrawer(s,e.currentTarget)}>
         <span className="mcpIdentity"><ServiceLogo server={s}/><span><strong>{s.name}</strong><small>{s.label}</small></span></span>
-        <span className="mcpCardFoot"><span><span>{s.tools.length} 个工具 · 引用 {s.app_count} 个应用</span><small title={s.discovered_at?new Date(s.discovered_at).toLocaleString():undefined}>{updatedAt(s.discovered_at)}</small></span><Status server={s}/></span>
+        <span className="mcpCardFoot"><span><span>{s.tools.length} 个工具 · 引用 {s.app_count} 个应用</span><small title={s.discovered_at?formatTime(s.discovered_at):undefined}>{updatedAt(s.discovered_at)}</small></span><Status server={s}/></span>
       </button>)}</div>}
     <Drawer open={!!selected} returnFocus={returnFocus} title={selected&&<span className="mcpIdentity"><ServiceLogo server={selected}/><span><strong>{selected.name}</strong><small>{selected.label}</small></span></span>}
       onClose={closeDrawer} maskClosable={!busy&&!editor} keyboard={!busy&&!editor} closable={!busy&&!editor}>
@@ -236,12 +239,15 @@ export default function McpPanel({session}:{session:Session}){
     </Drawer>
     <Dialog open={!!editor} title={editor==='new'?'注册 MCP 服务':editor==='edit'?'管理服务':editor==='delete'?'删除服务':'工具详情'} footer={editor==='tool'?null:undefined}
       confirmLoading={busy} danger={editor==='delete'} okText={editor==='delete'?'删除':'保存'}
-      okButtonProps={{disabled:busy||((editor==='new'||editor==='edit')&&(!name.trim()||admin&&(!label.trim()||!endpoint.trim())))}}
+      okButtonProps={{disabled:busy||((editor==='new'||editor==='edit')&&(!name.trim()||admin&&(!!labelError||!label.trim()||!endpoint.trim())))}}
       onOk={save} onCancel={closeEditor} maskClosable={!busy&&editor!=='delete'} keyboard={!busy}>
       {editor==='tool'&&selected&&detailTool?<ToolDetails key={selected.id+':'+selected.version+':'+detailTool.id} session={session} server={selected} tool={detailTool}/>:<div className="appForm mcpEditor">
         {(editor==='new'||editor==='edit')&&<>
           <div className="mcpNameField"><label>服务名称<Input autoFocus value={name} maxLength={64} onChange={e=>setName(e.target.value)} placeholder="例如：聚合数据"/></label><ServiceLogo server={editing}/></div>
-          {admin?<><label>工具命名前缀<Input value={label} maxLength={32} onChange={e=>setLabel(e.target.value)} placeholder="例如 juhe"/></label>
+          {admin?<><label>服务标识<Input aria-describedby="service-id-help" aria-invalid={!!labelError} value={label} maxLength={Math.max(24,editing?.label.length??0)} onChange={e=>setLabel(e.target.value)} placeholder="例如 juhe"/></label>
+          <small id="service-id-help">MCP 服务器的唯一标识。支持小写字母、数字、下划线和连字符，最多 24 个字符。
+            {legacy&&'保留原标识时可继续保存。更换标识时请使用上方格式。'}</small>
+          {labelError&&<Alert type="error" message={labelError}/>}
           <label>Endpoint<Input value={endpoint} autoComplete="off" spellCheck={false} maxLength={4096} onChange={e=>setEndpoint(e.target.value)} placeholder="https://mcp.example.com/mcp"/></label>
           <label>Authorization（可选）<Input value={authorization} autoComplete="off" spellCheck={false} maxLength={8192} onChange={e=>setAuthorization(e.target.value)} placeholder="Bearer token"/></label>
           <Notice>支持 Streamable HTTP。配置和凭据加密存储，修改连接后需重新更新工具目录。</Notice>

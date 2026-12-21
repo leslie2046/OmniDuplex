@@ -1,7 +1,8 @@
 import {useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
 import {Alert,Button,Empty,Notice,Select,Spin} from './ui'
-import {formatTime,request} from './client'
+import {currentConsoleZone,formatTime,request} from './client'
+import {consoleZone} from './console-time'
 import type {ApiResponse} from './api-contract'
 import './performance.css'
 
@@ -24,7 +25,8 @@ function Trend({history,metric}:{history:History;metric:Metric}){
   const start=Date.parse(history.start),end=Date.parse(history.end)
   const x=(s:Point)=>48+Math.max(0,Math.min(360,(Date.parse(s.sampled_at)-start)/Math.max(1,end-start)*360))
   const y=(v:number)=>14+(max-v)/(max-min)*112
-  const tickFormat=new Intl.DateTimeFormat(undefined,{...(end-start>86400000?{month:'2-digit',day:'2-digit'} as const:{}),hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+  const tickFormat=new Intl.DateTimeFormat(undefined,{timeZone:consoleZone(currentConsoleZone()).iana,
+    ...(end-start>86400000?{month:'2-digit',day:'2-digit'} as const:{}),hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
   const slot=(p:Point)=>Math.floor(Date.parse(p.bucket)/(history.step_minutes*60000))
   // Only join adjacent observed buckets. A missing sample or N/A is a gap,
   // not zero, an interpolation, or last-value carry forward.

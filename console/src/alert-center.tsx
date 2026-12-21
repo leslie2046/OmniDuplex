@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react'
 import {Alert,Button,Drawer,Empty,Icon,Notice,PageHeading,PageTabs,Select,Spin,Table,Tag} from './ui'
 import {formatTime,type Session} from './client'
-import {rules,useAlertHistory} from './inference-alert-history'
+import {rules,useAlertHistory,ResolvedAlerts} from './inference-alert-history'
 import {labels,useWebhookHistory} from './inference-webhooks'
 import {alertDuration,alertLifecycles,type AlertEvent,type AlertState,type ResolvedAlert} from './alert-lifecycle'
 import type {ApiResponse} from './api-contract'
@@ -61,9 +61,7 @@ function Records({session,route}:{session:Session;route:string}){
       {tab==='active'?(states.length?<><div className="alertRecordWide"><Table<AlertState> flat dataSource={states} rowKey={a=>a.alert_key||JSON.stringify([a.service,a.subject,a.rule])} onRow={a=>row(activeDetail(a))} pagination={{pageSize:10,hideOnSinglePage:true}} columns={[
         {title:'告警名称 / 服务',render:(_,a)=>identity(a)},{title:'级别',render:(_,a)=><Tag>{severity(a.severity)}</Tag>},{title:'触发时间',render:(_,a)=>date(open.get(a.alert_key)?.created_at)},{title:'最后有效观测',render:(_,a)=>date(a.last_evaluation)},{title:'状态',render:()=>activeStatus},{title:'操作',render:(_,a)=>action(activeDetail(a))}
       ]}/></div><div className="alertRecordNarrow">{states.map((a,i)=><article key={a.alert_key||i}><div className="title">{identity(a)}{activeStatus}</div><small>{severity(a.severity)} · 最后有效观测 {date(a.last_evaluation)}</small>{action(activeDetail(a))}</article>)}</div></>:<Empty description="暂无当前告警"/>):
-      (resolved.length?<><div className="alertRecordWide"><Table<ResolvedAlert> flat rowKey={a=>a.recovery.id} dataSource={resolved} onRow={a=>row({kind:'history',record:a})} pagination={{pageSize:10,hideOnSinglePage:true}} columns={[
-        {title:'告警名称 / 实例',render:(_,a)=>identity(a.recovery)},{title:'触发时间',render:(_,a)=>date(a.trigger?.created_at)},{title:'恢复时间',render:(_,a)=>date(a.recovery.created_at)},{title:'持续时间',render:(_,a)=>alertDuration(a.trigger,a.recovery)},{title:'状态',render:()=>recoveredStatus},{title:'操作',render:(_,a)=>action({kind:'history',record:a})}
-      ]}/></div><div className="alertRecordNarrow">{resolved.map(a=><article key={a.recovery.id}><div className="title">{identity(a.recovery)}{recoveredStatus}</div><small>恢复 {date(a.recovery.created_at)} · {alertDuration(a.trigger,a.recovery)}</small>{action({kind:'history',record:a})}</article>)}</div></>:<Empty description="暂无历史告警"/>)}
+      <ResolvedAlerts resolved={resolved} show={show}/>}
       <small>{tab==='active'?'缺少有效观测时保留当前告警，不自动判定恢复。':'最多关联最近 100 条事件；触发记录缺失时不估算持续时间。'}</small></section>
     </>}
     <Drawer open={detail!==null} title={detail?.kind==='delivery'?'通知详情':'告警详情'} returnFocus={trigger} onClose={()=>setDetail(null)}>

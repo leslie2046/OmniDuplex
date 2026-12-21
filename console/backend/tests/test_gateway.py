@@ -137,6 +137,18 @@ def test_sdk_stream(setup, gateway):
     with pytest.raises(WebSocketDisconnect), proxy.websocket_connect(url, headers=headers.copy()):
         pytest.fail("revoked key accepted")
     assert_record(setup, app["id"], "sdk", key_id)
+    suspended = client.post(keys, json={"name": "suspend"}).json()
+    path = keys + "/" + suspended["key"]["id"]
+    auth = {"authorization": "Bearer " + suspended["secret"]}
+    with proxy.websocket_connect(url, headers=auth.copy()) as ws:
+        verify_stream(ws, model)
+        assert client.patch(path, json={"enabled": False}).is_success
+        assert client.patch(path, json={"enabled": True}).is_success
+        assert_closed(ws)
+    assert client.patch(path, json={"enabled": False}).is_success
+    with pytest.raises(WebSocketDisconnect), proxy.websocket_connect(url, headers=auth.copy()):
+        pytest.fail("disabled key accepted")
+    assert client.delete(path).is_success
     assert client.post(keys, json={"name": "sdk"}).status_code == 201
     usage = {row["id"]: row["last_used_at"] for row in client.get(keys).json()}
     assert usage.pop(key_id) is not None

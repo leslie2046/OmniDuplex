@@ -26,7 +26,7 @@ function History({id}:{id:number}){
   const log=useQuery({queryKey:['history',id],queryFn:()=>request<Event[]>('/api/admin/audit-events?user_id='+id)})
   const names:Record<string,string>={...actionNames,bootstrap:'初始化管理员',register:'首次登录','local_admin.bootstrap':'初始化超级管理员','local_admin.rotate':'重置超级管理员凭据','local_admin.login':'超级管理员登录',
     'app.create':'创建应用','app.update':'更新应用','app.delete':'删除应用',
-    'key.create':'创建密钥','key.rotate':'轮换密钥','key.revoke':'吊销密钥'}
+    'key.create':'创建密钥','key.rotate':'重置密钥','key.enable':'启用密钥','key.disable':'停用密钥','key.revoke':'吊销密钥'}
   return <div className="history"><h2>账号操作记录</h2>
     {log.isPending?'正在读取…':log.error?<Alert type="error" message="暂时无法读取账号操作记录"/>:
       log.data.map(e=><details key={e.request_id}>

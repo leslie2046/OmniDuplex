@@ -58,7 +58,7 @@ def test_usage_query_historical_identity_scope_and_retention(setup):
     path = root + "/" + p + "/usage"
     engine = create_engine(setup.database_url.get_secret_value())
     stamp = now()
-    day = stamp.date().isoformat()
+    day = (stamp + timedelta(hours=8)).date().isoformat()
     owner, uid = profile(admin)["id"], profile(member)["id"]
     try:
         with Session(engine) as db, db.begin():

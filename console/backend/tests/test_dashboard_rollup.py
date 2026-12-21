@@ -12,6 +12,11 @@ from tests.test_access import change, profile, setup, signin
 
 def test_hourly_dashboard_uses_active_leases_and_deduplicated_input_hours(setup, monkeypatch):
     admin = signin(setup, "owner")
+    settings = admin.get("/api/admin/settings").json()
+    assert settings["time_zone"] == "UTC+08:00"
+    change_zone = {"site_name": settings["site_name"], "auto_approve": settings["auto_approve"], "version": settings["version"]}
+    changed = admin.patch("/api/admin/settings", json={**change_zone, "time_zone": "UTC"}).json()
+    assert changed["time_zone"] == "UTC"
     uid = profile(admin)["id"]
     app = admin.post("/api/me/apps", json={"name": "Dashboard", "model": "cascade"}).json()
     day = datetime(2026, 12, 20, tzinfo=timezone.utc)
@@ -58,6 +63,11 @@ def test_hourly_dashboard_uses_active_leases_and_deduplicated_input_hours(setup,
     assert rows["active"]["active"] and rows["active"]["user_id"] == uid
     assert not rows["orphan"]["active"] and rows["orphan"]["ended_at"] is None
     assert rows["finished"]["ended_at"].startswith("2026-12-20T05:00:00")
+    assert admin.patch("/api/admin/settings", json={**change_zone, "version": changed["version"], "time_zone": "UTC+08:00"}).is_success
+    local = admin.get("/api/me/dashboard", params={"app_id": app["id"]}).json()
+    assert local["sessions"] == 5
+    assert local["hours"][0]["hour"] == "2026-12-19T16:00:00Z"
+    assert any(row["id"] == "yesterday" for row in local["rows"])
 
 
 def test_platform_rollup_and_read_only_trace_are_filterable_within_issuer(setup):
@@ -116,6 +126,7 @@ def test_platform_rollup_and_read_only_trace_are_filterable_within_issuer(setup)
     views = {role: c.get(endpoint).json() for role, c in [("admin", admin), ("first", first),
                                                         ("second", second), ("empty", empty)]}
     for role, result in views.items():
+        assert result["active_users"] == 1
         assert (result["sessions"], result["browser_sessions"], result["sdk_sessions"]) == (2, 1, 1)
         assert result["closed_duration_seconds"] == 13
         assert result["platform_apps"] == expected_catalog
@@ -138,6 +149,10 @@ def test_platform_rollup_and_read_only_trace_are_filterable_within_issuer(setup)
         "own-browser-sess": uid_a, "other-sdk-private-sess": None,
     }
     assert all(row["user_id"] is None for row in views["empty"]["rows"])
+    assert {row["id"]: row["user_username"] for row in views["admin"]["rows"]} == {
+        "own-browser-sess": profile(first)["username"], "other-sdk-private-sess": None,
+    }
+    assert all(row["user_username"] is None for row in views["empty"]["rows"])
     assert first.get(endpoint, params={"q": "other-owner-private"}).json()["total"] == 0
     for client in (admin, first, second, empty):
         filtered = client.get(endpoint, params={"app_id": b["id"]}).json()
@@ -161,6 +176,11 @@ def test_platform_rollup_and_read_only_trace_are_filterable_within_issuer(setup)
     foreign_root = "/api/me/sessions/outside-private-sess/"
     unknown_root = "/api/me/sessions/unknown-sess/"
     app_root = "/api/me/apps/" + b["id"]
+    monitor = first.get(app_root + "/monitor?days=7").json()
+    assert monitor["sessions"] == 1 and monitor["active_users"] == 0
+    assert "rows" not in monitor and "apps" not in monitor
+    assert first.get(app_root + "/monitor?days=2").status_code == 422
+    assert first.get("/api/me/apps/outside-app/monitor").status_code == 404
     foreign_app = "/api/me/apps/outside-app/sessions"
     stranger = TestClient(create_app(setup), base_url=setup.origin)
     for suffix in ("responses", "asr-calls", "mcp-calls"):
@@ -190,3 +210,43 @@ def test_platform_rollup_and_read_only_trace_are_filterable_within_issuer(setup)
     assert first.get("/api/admin/audit-events").status_code == 403
     assert pending.get(endpoint).status_code == 403
     assert disabled.get(endpoint).status_code == stranger.get(endpoint).status_code == 401
+
+
+def test_console_days_and_elapsed_time_across_dst(setup, monkeypatch):
+    # Simulate a database session that would otherwise return local timestamps.
+    monkeypatch.setenv("PGTZ", "America/Los_Angeles")
+    admin = signin(setup, "owner")
+    settings = admin.get("/api/admin/settings").json()
+    edit = {key: settings[key] for key in ("version", "site_name", "auto_approve")}
+    assert admin.patch("/api/admin/settings", json={**edit, "time_zone": "America/Los_Angeles"}).is_success
+    app = admin.post("/api/me/apps", json={"name": "DST", "model": "cascade"}).json()
+    uid = profile(admin)["id"]
+    monkeypatch.setattr("app.dashboard.now", lambda: datetime(2026, 11, 3, tzinfo=timezone.utc))
+
+    # 01:30 occurs twice on November 1. The connection lasts one real hour.
+    first = datetime(2026, 11, 1, 8, 30, tzinfo=timezone.utc)
+    second = first + timedelta(hours=1)
+    engine = create_engine(setup.database_url.get_secret_value())
+    try:
+        with Session(engine) as db, db.begin():
+            for sid, start in (("first", first), ("second", second),
+                               ("next-day", datetime(2026, 11, 2, 8, tzinfo=timezone.utc))):
+                db.add(RealtimeSession(id=sid, user_id=uid, app_id=app["id"], app_version=1,
+                                       source="browser", started_at=start, ended_at=start + timedelta(hours=1),
+                                       end_reason="client_closed"))
+    finally:
+        engine.dispose()
+
+    def day(value):
+        return admin.get("/api/me/dashboard", params={"app_id": app["id"], "start": value, "end": value}).json()
+
+    assert len(day("2026-03-08")["hours"]) == 23
+    fall = day("2026-11-01")
+    assert len(fall["hours"]) == 25
+    assert [h["hour"] for h in fall["hours"] if h["sessions"]] == ["2026-11-01T08:00:00Z", "2026-11-01T09:00:00Z"]
+    assert fall["sessions"] == 2 and fall["closed_duration_seconds"] == 7200
+    assert sum(row["duration_seconds"] for row in fall["rows"]) == fall["closed_duration_seconds"]
+    logs = admin.get("/api/me/apps/" + app["id"] + "/sessions").json()
+    assert {row["id"]: row["duration_seconds"] for row in logs["items"]} == {
+        "first": 3600, "second": 3600, "next-day": 3600,
+    }

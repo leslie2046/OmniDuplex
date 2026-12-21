@@ -13,7 +13,7 @@ from fastapi.responses import RedirectResponse, Response, JSONResponse
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import case, create_engine, delete, func, or_, select
+from sqlalchemy import case, create_engine, delete, event, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from .access import digest, identity, lock_access, now, record, revoke, snapshot
@@ -22,6 +22,7 @@ from .config import Settings
 from .dashboard import dashboard_router
 from .performance_api import performance_router
 from .platform import effective, platform_router
+from .console_time import ConsoleTimeZone, DEFAULT_CONSOLE_ZONE, configured_zone
 from .lifecycle import maintain
 from .local_admin import initialize, local_router
 from .gateway import gateway_router
@@ -68,6 +69,7 @@ class Me(BaseModel):
     csrf: str
     auto_approve: bool
     site_name: str = 'OmniDuplex'
+    time_zone: ConsoleTimeZone = DEFAULT_CONSOLE_ZONE
 
 
 class UserList(BaseModel):
@@ -97,6 +99,14 @@ class Event(BaseModel):
 def create_app(settings: Settings | None = None, *, transport=None):
     cfg = settings or Settings()
     engine = create_engine(cfg.database_url.get_secret_value(), pool_pre_ping=True, hide_parameters=True)
+
+    @event.listens_for(engine, "connect")
+    def use_utc(connection, _):
+        # psycopg decodes timestamptz in the connection zone. Local datetime
+        # subtraction loses elapsed time when both endpoints share a DST fold.
+        with connection.transaction():
+            connection.execute("SET TIME ZONE 'UTC'")
+
     provider = IdentityProvider(cfg, transport)
     sid, flow = cfg.cookie("session"), cfg.cookie("flow")
     cookie_args = dict(secure=cfg.secure, httponly=True, samesite="lax", path="/")
@@ -242,7 +252,7 @@ def create_app(settings: Settings | None = None, *, transport=None):
     def me(request: Request, user: User = Depends(current), db: Session = Depends(database)) -> Me:
         name, approval, _ = effective(db, cfg)
         return Me(user=Profile.model_validate(user), csrf=digest("csrf:" + request.cookies[sid]),
-                  auto_approve=approval, site_name=name)
+                  auto_approve=approval, site_name=name, time_zone=configured_zone(db, cfg.oidc_issuer))
 
     @app.post("/auth/logout", status_code=204)
     def logout(request: Request, user: User = Depends(current), db: Session = Depends(database)):

@@ -1,4 +1,5 @@
 import {useId, useLayoutEffect, useRef, type KeyboardEvent, type PointerEvent, type MouseEvent} from 'react'
+import {consoleZone, zonedDate, zonedClock, type ConsoleTimeZone} from '../console-time'
 import './hourly-chart.css'
 
 export type HourlyPoint = {hour:string; value:number | null}
@@ -7,15 +8,14 @@ export type HourlyReading = {hour:string; pinned:boolean; announce:boolean}
 const padding = {left:32,right:16,top:16,bottom:30}
 const number = new Intl.NumberFormat('zh-CN')
 const seriesOptions = {
+  sessions:{label:'发起会话', color:'--od-blue', dash:[6,4], empty:'所选范围暂无发起会话'},
   completed:{label:'已完成', color:'--od-blue', dash:[6,4], empty:'所选范围暂无已完成会话'},
   turns:{label:'对话轮数', color:'--od-violet', dash:[], empty:'所选范围暂无对话轮次'},
 }
-const shortHour=(hour:string)=>hour.slice(11,16)
-const fullHour=(hour:string)=>hour.slice(5,16).replace('T',' ')+' UTC'
-
-export function HourlyChart({points,title,note='UTC',series,reading,onReadingChange}: {
+export function HourlyChart({points,title,note,series,reading,onReadingChange,zone='UTC'}: {
   points:HourlyPoint[]; title:string; note?:string; series:keyof typeof seriesOptions
   reading:HourlyReading|null; onReadingChange:(reading:HourlyReading|null)=>void
+  zone?:ConsoleTimeZone
 }) {
   const canvasRef=useRef<HTMLCanvasElement>(null)
   const tipRef=useRef<HTMLDivElement>(null)
@@ -25,6 +25,7 @@ export function HourlyChart({points,title,note='UTC',series,reading,onReadingCha
   const maximum=Math.max(0,...points.map(point=>point.value??0))
   const index=reading?points.findIndex(point=>point.hour===reading.hour):-1
   const selected=index<0?null:points[index]
+  const fullHour=(hour:string)=>zonedDate(hour,zone).slice(5)+' '+zonedClock(hour,zone).slice(0,5)+' '+consoleZone(zone).label
 
   useLayoutEffect(()=>{
     const canvas=canvasRef.current
@@ -62,7 +63,7 @@ export function HourlyChart({points,title,note='UTC',series,reading,onReadingCha
       for(const tick of ticks){
         ctx.textAlign=tick===0?'left':tick===points.length-1?'right':'center'
         const hour=points[tick].hour
-        ctx.fillText(points.length>24?hour.slice(5,10):shortHour(hour),x(tick),bottom+19)
+        ctx.fillText(points.length>24?zonedDate(hour,zone).slice(5):zonedClock(hour,zone).slice(0,5),x(tick),bottom+19)
       }
       if(index>=0){
         ctx.strokeStyle=muted;ctx.setLineDash([3,4]);ctx.beginPath()
@@ -95,7 +96,7 @@ export function HourlyChart({points,title,note='UTC',series,reading,onReadingCha
     const theme=new MutationObserver(draw)
     theme.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']})
     return ()=>{resize.disconnect();theme.disconnect()}
-  },[points,index,maximum,color,dash])
+  },[points,index,maximum,color,dash,zone])
 
   function pointAt(event:PointerEvent<HTMLCanvasElement>|MouseEvent<HTMLCanvasElement>){
     const bounds=event.currentTarget.getBoundingClientRect()
@@ -129,7 +130,7 @@ export function HourlyChart({points,title,note='UTC',series,reading,onReadingCha
   }
 
   return <section className="panel od-hourly-chart" data-series={series} aria-label={title}>
-    <div className="title"><h2>{title}</h2><small>{note}</small></div>
+    <div className="title"><h2>{title}</h2><small>{note??consoleZone(zone).label}</small></div>
     {!maximum?<p className="od-hourly-empty" role="status">{available||!points.length?empty:'暂无可用的小时统计'}</p>:<div className="od-hourly-plot">
       <canvas ref={canvasRef} tabIndex={0} aria-label={series==='completed'?'每小时已完成会话数图表':`${title}图表`} aria-describedby={instructions}
         onPointerMove={event=>{if(event.pointerType==='mouse'&&!reading?.pinned)selectPoint(pointAt(event),false,false)}}

@@ -163,7 +163,7 @@ export function Trend({title, points, series='sessions'}: {
 }
 
 /** Counts are connection attempts, not share of tokens or successful conversations. */
-export function UsagePie({browser,sdk}:{browser:number;sdk:number}){
+export function UsagePie({browser,sdk,compact=false}:{browser:number;sdk:number;compact?:boolean}){
   const [pinned,setPinned]=useState<'browser'|'sdk'|null>(null)
   const [hovered,setHovered]=useState<'browser'|'sdk'|null>(null)
   const sum=browser+sdk
@@ -175,14 +175,16 @@ export function UsagePie({browser,sdk}:{browser:number;sdk:number}){
     {source:'sdk',label:'SDK',count:sdk,share:100-browserShare,offset:browserShare,percent:100-percent}] as const
   const toggle=(source:'browser'|'sdk')=>setPinned(current=>current===source?null:source)
   const current=segments.find(segment=>segment.source===selected)
-  return <figure className="od-usage-pie" data-selected={selected??undefined}>
+  return <figure className="od-usage-pie" data-compact={compact||undefined} data-selected={selected??undefined}>
     <svg viewBox="0 0 100 100" role="img" aria-label={'按接入方式统计：浏览器 '+browser+' 次，SDK '+sdk+' 次'}>
-      {segments.map(({source,share,offset})=>share>0&&<circle key={source} data-source={source} cx="50" cy="50" r="42"
+      {segments.map(({source,share,offset})=>share>0&&<circle key={source} data-source={source} cx="50" cy="50" r={compact?25:42}
         pathLength="100" strokeDasharray={`${share} ${100-share}`} strokeDashoffset={-offset} transform="rotate(-90 50 50)"
         onPointerEnter={event=>{if(event.pointerType==='mouse')setHovered(source)}} onPointerLeave={()=>setHovered(null)}
         onClick={()=>toggle(source)}/>)}
-      <text x="50" y="52" className="od-pie-number" aria-hidden="true">{current?`${current.percent}%`:sum.toLocaleString('zh-CN')}</text>
-      <text x="50" y="66" className="od-pie-caption" aria-hidden="true">{current?.label??'全部会话'}</text>
+      {!compact&&<>
+        <text x="50" y="52" className="od-pie-number" aria-hidden="true">{current?`${current.percent}%`:sum.toLocaleString('zh-CN')}</text>
+        <text x="50" y="66" className="od-pie-caption" aria-hidden="true">{current?.label??'全部会话'}</text>
+      </>}
     </svg>
     <ul aria-label="用量分布明细">
       {segments.map(({source,label,count,percent:share})=><li key={source}>

@@ -151,3 +151,18 @@ test('普通用户编辑已有 MCP 名称和白名单',async({page})=>{
   await page.getByRole('button',{name:'保存白名单'}).click()
   await expect.poll(()=>server.version).toBe(3)
 })
+
+test('注册 MCP 校验服务标识格式与重复',async({page})=>{
+  await page.route('**/api/me',r=>r.fulfill({json:{csrf:'test',user:admin}}))
+  await page.route('**/api/admin/mcp',r=>r.fulfill({json:{executor_enabled:true,servers:[fixture]}}))
+  await page.goto('/mcp')
+  await page.getByRole('button',{name:'注册 MCP 服务'}).click()
+  const field=page.getByLabel('服务标识',{exact:true})
+  await expect(field).toHaveAttribute('maxlength','24')
+  await field.fill('Bad')
+  await expect(field).toHaveAttribute('aria-invalid','true')
+  await field.fill('juhe')
+  await expect(page.getByText('该服务标识已被使用。')).toBeVisible()
+  await field.fill('service_2-a')
+  await expect(field).toHaveAttribute('aria-invalid','false')
+})

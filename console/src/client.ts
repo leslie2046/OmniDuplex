@@ -1,5 +1,6 @@
 import { QueryClient } from '@tanstack/react-query'
 import type { Schema } from './api-contract'
+import { defaultConsoleZone, zonedStamp } from './console-time'
 
 export type Account = Schema['Profile']
 export type Session = Schema['Me']
@@ -69,7 +70,7 @@ export async function request<T>(url: string, csrf?: string, change?: object, me
       provider_model_category_conflict:'已有登记与上游模型类别冲突，请先解除引用并移除旧登记。',
       provider_discovery_unsupported:'此连接不支持自动获取目录，请手动添加模型。',
       provider_model_limit:'每个供应商最多登记 500 个模型。',
-      mcp_conflict:'服务名称或工具前缀重复。',
+      mcp_conflict:'服务名称或服务标识重复。',mcp_invalid_label:'服务标识格式不正确。',mcp_duplicate_label:'该服务标识已被使用。',
       mcp_stale:'授权或服务已变更，请刷新后重试。',
       mcp_connection_missing:'服务端连接未配置或服务已停用。',
       mcp_discovery_failed:'MCP 工具发现失败，请检查服务端配置。',
@@ -112,4 +113,5 @@ export const roleNames = {user:'普通用户',admin:'管理员'}
 export const actionNames: Record<Action,string> = {
   approve:'批准', disable:'禁用', restore:'恢复', promote:'设为管理员', demote:'设为普通用户'
 }
-export const formatTime = (v:string|null)=>v ? new Date(v).toLocaleString('zh-CN',{hour12:false}) : '尚未登录'
+export const currentConsoleZone=()=>queries.getQueryData<Session|null>(['me'])?.time_zone??defaultConsoleZone
+export const formatTime = (v:string|null)=>v ? zonedStamp(v,currentConsoleZone()) : '尚未登录'
