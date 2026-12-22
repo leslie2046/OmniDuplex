@@ -14,6 +14,10 @@ export const auditActorLabel=(id:number|null,username?:string|null)=>id==null?'�
 
 export const queries = new QueryClient({defaultOptions:{queries:{retry:false}}})
 
+export class ApiError extends Error {
+  constructor(message:string, readonly status:number){super(message)}
+}
+
 export async function request<T>(url: string, csrf?: string, change?: object, method?: 'POST'|'DELETE'|'PATCH', signal?: AbortSignal): Promise<T> {
   const response = await fetch(url, {
     signal,
@@ -96,7 +100,7 @@ export async function request<T>(url: string, csrf?: string, change?: object, me
       csrf:'会话已更新，请刷新后重试。',
       admin_required:'当前账号没有管理权限。'
     }
-    throw Error(messages[data.detail] || '请求失败，请稍后重试。')
+    throw new ApiError(messages[data.detail] || '请求失败，请稍后重试。', response.status)
   }
   return response.status === 204 ? undefined as T : response.json()
 }
