@@ -1816,6 +1816,8 @@ export interface components {
             owner_id: number;
             /** Provider Model Id */
             provider_model_id?: string | null;
+            /** Today Sessions */
+            today_sessions?: number | null;
             /** Tts Model Id */
             tts_model_id?: string | null;
             /** Tts Parameters */
