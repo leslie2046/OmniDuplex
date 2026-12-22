@@ -19,6 +19,7 @@ from websockets.sync.server import serve
 
 from app.access import now
 from app.models import ApiKey, Application, ProviderAsrSample, RealtimeMcpCall, RealtimeResponse, RealtimeSession, User
+from app.playground_modes import NATIVE_CAPABLE, NATIVE_ID
 
 root = Path(__file__).resolve().parents[2]
 history_only = sys.argv[1:] == ["--platform-history"]
@@ -102,7 +103,10 @@ def realtime_fixture(ws):
     for payload in ws:
         event = json.loads(payload)
         if event['type'] == 'session.update':
-            ws.send(json.dumps({'type': 'session.updated', 'session': event['session']}))
+            session = event['session']
+            if NATIVE_ID in session.get('metadata', {}):
+                session[NATIVE_CAPABLE] = True
+            ws.send(json.dumps({'type': 'session.updated', 'session': session}))
         elif event['type'] == 'conversation.item.create':
             input_id = event['item']['id']
         elif event['type'] == 'response.create':
