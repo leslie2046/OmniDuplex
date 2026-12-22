@@ -10,6 +10,8 @@ on:
       - 'plugins/omniduplex_native/shared_llm.py'
       - 'plugins/omniduplex_native/patch_api_stage.py'
       - 'plugins/omniduplex_native/patch_streaming_asr.py'
+      - 'plugins/omniduplex_native/*semantic_interrupt*.py'
+      - 'tests/test_semantic_interrupt*.py'
       - 'plugins/omniduplex_native/patch_aura_parity.py'
       - 'scripts/_stages.sh'
       - 'scripts/shared_smoke.py'
@@ -75,6 +77,9 @@ jobs:
         env:
           PYTHONPATH: plugins
       - run: python -m unittest discover -s tests -p test_stage_readiness.py -v
+        env:
+          PYTHONPATH: plugins
+      - run: python -m unittest discover -s tests -p 'test_semantic_interrupt*.py' -v
         env:
           PYTHONPATH: plugins
       - run: python -m unittest discover -s tests -p test_otel_logs.py -v

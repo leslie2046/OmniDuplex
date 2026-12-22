@@ -6,7 +6,7 @@ import math
 from uuid import uuid4
 
 from . import mcp_executor
-from .protocol import parse_event
+from .protocol import parse_event, pending_semantic_commit
 from .mcp_trace import CallObservation
 
 MAX_CALLS = 4096
@@ -231,7 +231,7 @@ class McpRelay:
         if kind == "response.created":
             self.reset()
             self.response = rid
-        elif kind in RESET_OUTPUT:
+        elif kind in RESET_OUTPUT and not pending_semantic_commit(event):
             self.reset(new_turn=True)
         elif kind in {"response.output_audio.delta", "response.audio.delta"} and rid == self.response and rid:
             data = event.get("delta") or event.get("audio")

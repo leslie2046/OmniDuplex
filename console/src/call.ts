@@ -5,9 +5,10 @@ import type { RealtimeModel } from './app-modes'
 import { BrowserPlayback, type BrowserPlaybackRecord } from './browser-playback'
 import type { LiveTrace, RealtimeResponseLink } from './playground-turns'
 import {realtimeId, responseInputReference, type RealtimeInputReference} from './realtime-input-reference'
+import {SemanticPlayback} from './semantic-playback'
 
 export type Line = {id:string, speaker:string, text:string, channel:string, inputId?:string, responseId?:string, at?:string}
-export type PlaygroundOverrides={temperature?:number;max_tokens?:number;tts_speaker?:string;tts_instruct?:string;tts_parameters?:Record<string,string|number|boolean>;overlap_policy?:'barge_in_on_speech'|'listen_only'}
+export type PlaygroundOverrides={temperature?:number;max_tokens?:number;tts_speaker?:string;tts_instruct?:string;tts_parameters?:Record<string,string|number|boolean>;overlap_policy?:'barge_in_on_speech'|'listen_only'|'semantic_interrupt';duck_volume?:number}
 export type ToolRecord = {call_id:string;name:string;request_id:string;status:string;elapsed_ms?:number;responseId?:string;inputId?:string;arguments?:string;output?:string}
 export type InputTiming={startedAt?:number;endpointAt?:number;speechEndAt?:number}
 export type PacketTiming={textAt?:number;audioAt?:number}
@@ -46,6 +47,8 @@ export class Call {
   private heartbeat?:number
   private ready=false
   private playback=new Map<AudioBufferSourceNode,string>()
+  private duck?:SemanticPlayback
+  private duckSources=new Map<AudioBufferSourceNode,{gain:GainNode;start:number;end:number}>()
   private cursor=new Map<string,number>()
   private nextStart=0
   private inputMs=0
@@ -102,7 +105,8 @@ export class Call {
     }
   }
 
-  async start(appId:string,model:RealtimeModel,csrf:string,instructions:string,inheritOutput=false,override:PlaygroundOverrides={}) {
+  async start(appId:string,model:RealtimeModel,csrf:string,instructions:string,inheritOutput=false,override:PlaygroundOverrides={},
+      vadMode:'semantic_vad'|'server_vad'='semantic_vad') {
     let error='无法使用麦克风，请检查浏览器权限、音频设备和 HTTPS 连接。'
     try {
       if(!this.textOnly) await this.openMicrophone()
@@ -121,6 +125,15 @@ export class Call {
       url.searchParams.set('model',model)
       url.protocol=location.protocol==='https:'?'wss:':'ws:'
       const socket=this.socket=new WebSocket(url)
+      const semantic=!this.textOnly&&model==='cascade'&&override.overlap_policy==='semantic_interrupt'
+      if(semantic) this.duck=new SemanticPlayback((override.duck_volume??30)/100,
+        {schedule:(callback,delay)=>window.setTimeout(callback,delay),clear:id=>window.clearTimeout(Number(id))},
+        (id,fraction)=>{
+          const time=this.context?.currentTime
+          if(time===undefined)return
+          for(const [source,{gain}] of this.duckSources)if(this.playback.get(source)===id)
+            gain.gain.setTargetAtTime(fraction,time,0.02)
+        },5000)
       const extra_body=model==='aura'?
         {...settings.extra_body,presence_penalty:0,repetition_penalty:1}:{...settings.extra_body}
       const sampling={
@@ -129,15 +142,19 @@ export class Call {
       }
       const extras={...extra_body,...(!this.textOnly&&override.tts_speaker?{tts_speaker:override.tts_speaker}:{}),
         ...(!this.textOnly&&override.tts_instruct?{tts_instruct:override.tts_instruct}:{}),
-        ...(override.tts_parameters&&Object.keys(override.tts_parameters).length?{tts_parameters:override.tts_parameters}:{})}
+        ...(override.tts_parameters&&Object.keys(override.tts_parameters).length?{tts_parameters:override.tts_parameters}:{}),
+        ...(semantic?{omniduplex_semantic_interrupt:true}:{})}
       const prompt=instructions.trim()?{instructions}:{}
       const session=this.textOnly?
         {model,modalities:['text'],turn_detection:null,extra_body:extras,...sampling,...prompt}:
         {...settings,model,extra_body:extras,...sampling,...prompt,
-          ...(override.overlap_policy?{overlap_policy:override.overlap_policy}:{}),
+          ...(semantic?{overlap_policy:'listen_only',turn_detection:{type:vadMode,interrupt_response:false,create_response:true}}:
+            override.overlap_policy&&override.overlap_policy!=='semantic_interrupt'?{overlap_policy:override.overlap_policy}:{}),
           ...(inheritOutput?{modalities:undefined}:{})}
       socket.onopen=()=>this.send({type:'session.update',session})
-      socket.onclose=event=>this.stop(event.code===1013&&event.reason==='capacity_exhausted'?'平台并发已满，请稍后重新连接。':this.ready?'连接已断开，请重新连接。':error)
+      socket.onclose=event=>this.stop(event.code===1013&&event.reason==='capacity_exhausted'?'平台并发已满，请稍后重新连接。':
+        event.reason==='semantic_interrupt_unavailable'?'当前推理服务不支持语义打断。请改选其他策略后重新连接。':
+        this.ready?'连接已断开，请重新连接。':error)
       socket.onmessage=({data})=>{
         const received=performance.now()
         let payload
@@ -186,11 +203,26 @@ export class Call {
 
   private syncInterrupt() { this.events.interruptible?.(Boolean(this.interruptTarget())) }
 
+  private playingResponse() {
+    const now=this.context?.currentTime
+    if(now===undefined||this.context?.state!=='running')return
+    const ids=new Set<string>()
+    for(const [source,{start,end}] of this.duckSources) {
+      const id=this.playback.get(source)
+      if(id&&start<=now&&now<end)ids.add(id)
+    }
+    if(ids.size===1)return ids.values().next().value
+  }
+
   private clearOutput(id?:string) {
     this.timing.cancel(id)
+    if(id)this.duck?.finished(id)
+    else this.duck?.reset(false)
     for(const [source,response] of this.playback) {
       if(id&&response!==id)continue
       this.playback.delete(source)
+      this.duckSources.get(source)?.gain.disconnect()
+      this.duckSources.delete(source)
       source.stop()
     }
     if(!this.playback.size)this.nextStart=0
@@ -211,6 +243,8 @@ export class Call {
     if(this.abort.signal.aborted) return
     this.abort.abort()
     this.ready=false
+    this.duck?.setConfirmed(false)
+    this.duckSources.clear()
     this.events.speaking?.(false)
     this.syncInterrupt()
     clearTimeout(this.timeout)
@@ -236,10 +270,18 @@ export class Call {
   }
 
   private receive(e:RealtimeInputReference & {type:string,response_id?:string,response?:{id:string,status:string},item_id?:string,
+    session?:{omniduplex_semantic_interrupt?:boolean},reason?:string,metadata?:{input_item_id?:string,response_id?:string},
     input_item_id?:string,console_mcp_pending?:boolean,trace?:LiveTrace,playback_response_id?:string,error?:{code?:string},call_id?:string,name?:string,request_id?:string,status?:string,elapsed_ms?:number,delta?:string,text?:string,transcript?:string,audio?:string,sample_rate_hz?:number,arguments?:string,output?:string,item?:{id?:string},is_final?:boolean},received:number) {
     const type=e.type
     if(!this.textOnly){
       this.timing.observe(e,received)
+      const speechId=realtimeId(e.item_id)||realtimeId(e.input_item_id)||realtimeId(e.item?.id)
+      if(type==='input_audio_buffer.speech_started'&&this.ready&&!this.muted)
+        this.duck?.speechStarted(speechId,this.playingResponse())
+      if(type==='input_audio_buffer.speech_stopped')this.duck?.speechStopped(speechId)
+      if(type==='input_audio_buffer.cleared')this.duck?.reset()
+      if(type==='overlap.decision'&&e.reason==='semantic_interrupt_restore')
+        this.duck?.restoreDecision(e.metadata?.input_item_id,e.metadata?.response_id)
       if(type==='input_audio_buffer.speech_stopped'){
         const inputId=realtimeId(e.item_id)||realtimeId(e.input_item_id)||realtimeId(e.item?.id)
         const speechEndAt=this.speechEnd!==undefined&&received>=this.speechEnd&&received-this.speechEnd<=15000?this.speechEnd:undefined
@@ -256,6 +298,7 @@ export class Call {
       this.syncInterrupt()
     }else if(!this.textOnly&&type==='response.done'&&this.currentResponse===id){
       this.currentResponse=undefined
+      if(![...this.playback.values()].includes(id))this.duck?.finished(id)
       this.syncInterrupt()
     }
     const reference=responseInputReference(e)
@@ -266,6 +309,8 @@ export class Call {
     }
     if(id&&(link.inputId||link.conflict||type==='response.done'))this.events.response?.({id,...link,status:type==='response.done'?e.response?.status:undefined})
     if(type==='error'&&e.error?.code==='capacity_exhausted') return this.stop('平台并发已满，请稍后重新连接。')
+    if(type==='error'&&this.duck&&!this.ready)
+      return this.stop('当前推理服务未确认语义打断。请检查推理服务或改选其他策略。')
     if(type==='error'||(type==='response.done'&&e.response?.status==='failed'))
       return this.stop('实时服务处理失败，请重试。')
     if(type==='console.performance.response') {
@@ -290,11 +335,21 @@ export class Call {
       this.events.waiting(false)
     }
     if((type==='session.created'||type==='session.updated')&&!this.ready) {
+      if(this.duck){
+        if(type==='session.created')return
+        if(e.session?.omniduplex_semantic_interrupt!==true)
+          return this.stop('当前推理服务不支持语义打断。请改选其他策略后重新连接。')
+        this.duck.setConfirmed(true)
+      }
       this.ready=true
       clearTimeout(this.timeout)
       this.heartbeat=window.setInterval(()=>this.send({type:'session.heartbeat'}),30000)
       this.events.connected()
     } else if(type==='output_audio_buffer.cleared'||(type==='response.done'&&e.response?.status==='cancelled')) {
+      if(id&&this.duck){
+        this.interrupted.add(id)
+        if(this.interrupted.size>128)this.interrupted.delete(this.interrupted.values().next().value!)
+      }
       if(!id||this.currentResponse===id)this.currentResponse=undefined
       this.clearOutput(id||undefined)
       this.syncInterrupt()
@@ -326,18 +381,26 @@ export class Call {
     for(let i=0;i<pcm.length;i++) channel[i]=pcm[i]/32768
     const source=ctx.createBufferSource()
     source.buffer=buffer
-    source.connect(ctx.destination)
+    this.nextStart=Math.max(ctx.currentTime,this.nextStart)
+    if(this.duck&&id){
+      const gain=ctx.createGain()
+      gain.gain.value=this.duck.volumeFor(id)
+      source.connect(gain).connect(ctx.destination)
+      this.duckSources.set(source,{gain,start:this.nextStart,end:this.nextStart+buffer.duration})
+    }else source.connect(ctx.destination)
     this.playback.set(source,id)
     this.syncInterrupt()
     const end=(this.cursor.get(id)??0)+buffer.duration*1000
     this.cursor.set(id,end)
     source.onended=()=>{
+      this.duckSources.get(source)?.gain.disconnect()
+      this.duckSources.delete(source)
       if(!this.playback.delete(source))return
+      if(id&&this.currentResponse!==id&&![...this.playback.values()].includes(id))this.duck?.finished(id)
       this.syncInterrupt()
       if(!id||!this.ready)return
       this.send({type:'playback.ack',response_id:id,item_id:item,played_ms:Math.round(end),committed_ms:Math.round(end)})
     }
-    this.nextStart=Math.max(ctx.currentTime,this.nextStart)
     source.start(this.nextStart)
     this.timing.track(ctx,id,this.nextStart,received)
     this.nextStart+=buffer.duration

@@ -22,7 +22,7 @@ from .config import Settings
 from .mcp_relay import McpRelay
 from .lifecycle import reserve, renew, RENEW_SECONDS
 from .models import ApiKey, Application, LoginSession, ModelProvider, ProviderModel, RealtimeSession, User
-from .protocol import LLM_ACK_FIELD, NATIVE_MODELS, native_event, parse_event, to_public
+from .protocol import LLM_ACK_FIELD, NATIVE_MODELS, SEMANTIC_INTERRUPT, native_event, parse_event, to_public
 from .session_history import snapshot
 from .performance import ASR_OBSERVATION_EVENT, PLAYBACK_EVENT, TraceWriter
 from .realtime import consume_ticket
@@ -223,12 +223,14 @@ async def relay(socket, upstream, engine, cfg, grant):
             return "llm_route_unconfirmed", 1011
     route_ready = asyncio.Event()
     route_update_sent = False
+    semantic_requested = False
+    semantic_ready = asyncio.Event()
     initial_parameters = None
     if grant.asr_binding is None and grant.tts_binding is None and not shared:
         route_ready.set()
 
     async def upload():
-        nonlocal route_update_sent, initial_parameters
+        nonlocal route_update_sent, initial_parameters, semantic_requested
         while True:
             message = await socket.receive()
             if message["type"] == "websocket.disconnect":
@@ -243,6 +245,11 @@ async def relay(socket, upstream, engine, cfg, grant):
                         return 'invalid_frame', 1008
                     trace.report_playback(event)
                     continue  # Console-local telemetry never reaches the inference service.
+                if semantic_requested and event["type"] != "session.update":
+                    try:
+                        await asyncio.wait_for(semantic_ready.wait(), AUTH_TIMEOUT)
+                    except TimeoutError:
+                        return "semantic_interrupt_unavailable", 1011
                 if (grant.asr_binding or grant.tts_binding or shared) and event["type"] != "session.update":
                     if not route_update_sent:
                         return "invalid_frame", 1008
@@ -255,9 +262,14 @@ async def relay(socket, upstream, engine, cfg, grant):
                                 "tts_route_unconfirmed" if grant.tts_binding else "asr_route_unconfirmed"), 1011
                 if guard and not mcp and not guard.upload(event):
                     continue
+                semantic_allowed = (not route_update_sent and grant.key_id is None
+                                    and grant.asr_binding is None and policy.defaults.allow_override
+                                    and policy.defaults.output_audio is not False)
                 payload = native_event(event, grant.model, policy, internal_route=internal_route,
-                                       hosted_llm=grant.binding is not None and not is_local(grant.binding))
+                                       hosted_llm=grant.binding is not None and not is_local(grant.binding),
+                                       semantic_allowed=semantic_allowed)
                 if event["type"] == "session.update" and not route_update_sent:
+                    semantic_requested = event["session"].get("extra_body", {}).get(SEMANTIC_INTERRUPT) is True
                     initial_parameters = snapshot(event["session"], grant)
                     route_update_sent = True
             except (ValueError, RecursionError):
@@ -304,6 +316,11 @@ async def relay(socket, upstream, engine, cfg, grant):
                 if shared and (not isinstance(session, dict) or session.get(LLM_ACK_FIELD) != llm_route):
                     return "llm_route_unconfirmed", 1011
                 route_ready.set()
+            if route_update_sent and event["type"] == "session.updated" and semantic_requested:
+                session = event.get("session")
+                if not isinstance(session, dict) or session.get(SEMANTIC_INTERRUPT) is not True:
+                    return "semantic_interrupt_unavailable", 1011
+                semantic_ready.set()
             if initial_parameters is not None and event["type"] == "session.updated":
                 trace.enqueue(("parameters", initial_parameters))
                 initial_parameters = None

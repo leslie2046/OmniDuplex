@@ -1982,7 +1982,7 @@ export interface components {
             /** Modalities */
             modalities: ("audio" | "text")[];
             /** Overlap */
-            overlap: ("barge_in_on_speech" | "listen_only") | null;
+            overlap: ("barge_in_on_speech" | "listen_only" | "semantic_interrupt") | null;
             /** Speaker */
             speaker: string | null;
             /** Temperature */

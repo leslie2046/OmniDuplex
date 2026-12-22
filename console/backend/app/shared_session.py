@@ -1,5 +1,6 @@
 """Per-WebSocket ownership of shared cascade responses and client tools."""
 
+from .protocol import pending_semantic_commit
 
 class SharedSession:
     # Fail closed on ambiguous ID reuse, without retaining unbounded payloads.
@@ -111,7 +112,7 @@ class SharedSession:
                 cid = event.get("call_id") or item.get("call_id")
                 if cid or kind.endswith(".done") and item.get("type") == "function_call":
                     self._call(cid, kind.endswith(".done"))
-        elif kind == "input_audio_buffer.committed":
+        elif kind == "input_audio_buffer.committed" and not pending_semantic_commit(event):
             self._retire_tools()
         elif kind == "output_audio_buffer.cleared":
             if rid and rid != self.current:

@@ -1,0 +1,140 @@
+import asyncio
+import unittest
+from types import SimpleNamespace as Box
+from unittest.mock import AsyncMock, Mock, patch
+
+from omniduplex_native.semantic_interrupt import Effect
+from omniduplex_native.semantic_interrupt_native_port import NativeBindings
+from omniduplex_native.semantic_interrupt_runner import RUNTIME, RunnerSemanticInterrupt
+
+
+class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.events = []
+        self.ready = asyncio.Queue()
+        self.verdict = "YES"
+        self.entered_judge = asyncio.Event()
+        self.release_judge = asyncio.Event()
+        self.session = Box(
+            active_response_id="resp-old", last_response_id="resp-old", epoch=3, config_revision=1,
+            config_generation=1, fence="old-fence", session_id="native", request_resources={},
+            capabilities=Box(chunk_period_ms=1000), runtime_config={RUNTIME: True},
+            history_for_prompt=lambda: ((), ()), user_source_ids_for_items=lambda _: (),
+            release_input_bytes=Mock(), update_input_transcript=Mock(return_value=True),
+            input_audio_part=Mock(return_value={"type": "audio_url"}),
+        )
+        self.session.reserve_stage_request = lambda stage, id_, **_kwargs: self.session.request_resources.update(
+            { (stage, id_): Box(submitted=False) }
+        )
+        self.helper = Box(assistant_playback_active=Mock(return_value=False),
+                          audio_committed_payload=lambda _, **event: {"type": "input.committed", **event},
+                          commit_audio_input=Mock(),
+                          overlap_decision_event=lambda _, event: event)
+        self.stage = Box(stage_count=5, ensure_request=Mock(), submit=AsyncMock(side_effect=self.submit),
+                         cleanup=AsyncMock())
+        self.runner = Box(
+            run=Box(closing=False), session=self.session, _input_clock=None, _barge_in_for_overlap=self.stop,
+            emit=lambda event: self.events.append(event["type"]),
+            _emit_events=lambda events: self.events.extend(events),
+            _start_append=AsyncMock(side_effect=lambda payload, **_: self.events.append(("llm", payload))),
+            model_state=Box(speech_since_commit=True, input_since_commit=True, audio_buffer=Box(
+                prepare_commit=Mock(return_value=Box(
+                    payload={"audio": "unexposed", "is_speech": True}, byte_count=640,
+                    commit=Mock(), rollback=Mock(),
+                )),
+            )),
+            plugin=Box(judge=1, prepare_prompt_config=lambda history, **_: history,
+                       semantic_asr_prompt=lambda audio: {"audio": audio["audio"]},
+                       semantic_judge_prompt=lambda transcript, history: {"transcript": transcript, "history": history},
+                       semantic_asr_text=lambda output: output, semantic_judge_text=lambda output: output,
+                       semantic_judge_labels=lambda: ("YES", "NO")),
+        )
+        self.runner.ctx = Box(session=self.session, run=self.runner.run, stage_port=self.stage, manager=Box(
+            sampling_params_for=Mock(return_value=[1, 2, 3, 4, 5]), register_request=Mock(),
+            unregister_request=Mock(),
+        ))
+        bind = NativeBindings(lambda fence, role: f"{fence}:{role}", Box, lambda context, prompt, **kwargs: Box(
+            context=context, prompt=prompt, **kwargs,
+        ))
+        def bindings(_cls):
+            return bind
+        self.pinned = patch.object(NativeBindings, "pinned", classmethod(bindings))
+        self.pinned.start()
+        self.addCleanup(self.pinned.stop)
+        self.bridge = RunnerSemanticInterrupt(self.runner, self.helper,
+                                              lambda kind, payload: self.ready.put_nowait((kind, payload)))
+
+    async def submit(self, operation):
+        ctx = operation.context
+        self.assertEqual(ctx.stage_id, ctx.final_stage_id)
+        if ctx.stage_id == 1:
+            self.entered_judge.set()
+            self.assertEqual(operation.prompt["transcript"], "新问题")
+            await self.release_judge.wait()
+        self.bridge.offer_output(ctx.request_id, stage_id=ctx.stage_id, fence=ctx.fence,
+                                 finished=True, output="新问题" if ctx.stage_id == 0 else self.verdict)
+        return Box(stage_id=ctx.stage_id, request_id=ctx.request_id)
+
+    async def stop(self, _payload, _decision):
+        self.events.append(("cancel", self.session.active_response_id))
+        self.session.active_response_id = None
+        self.session.epoch += 1
+        return True
+
+    def start(self, id_="speech-1"):
+        self.bridge.note_events([Box(wire_type="input_audio_buffer.speech_started", item_id=id_)])
+        self.assertTrue(self.bridge.commit({"type": "input_audio_buffer.commit"}, input_id=id_, create_response=True))
+
+    async def apply(self):
+        self.release_judge.set()
+        kind, payload = await asyncio.wait_for(self.ready.get(), 1)
+        self.assertEqual(kind, "semantic_interrupt_verdict")
+        return await self.bridge.coord.result(payload["result"])
+
+    async def test_yes_cancels_then_submits_one_owned_turn(self):
+        self.start()
+        await asyncio.wait_for(self.entered_judge.wait(), 1)
+        self.assertEqual(self.events, ["input.committed"])
+        self.assertIs(await self.apply(), Effect.REPLACE)
+        self.assertEqual(self.events, ["input.committed", ("cancel", "resp-old"), "input.transcribed",
+                                       ("llm", {"type": "semantic_interrupt", "realtime_item_id": "speech-1"})])
+        self.assertEqual(self.stage.submit.await_count, 2)
+        self.assertEqual(self.session.request_resources, {})
+        self.session.release_input_bytes.assert_called_once_with(640)
+
+    async def test_no_restores_the_original_without_starting_llm(self):
+        self.start()
+        self.verdict = "NO"
+        self.assertIs(await self.apply(), Effect.RESTORE)
+        self.assertEqual(self.events, ["input.committed", {"action": "listen", "reason": "semantic_interrupt_restore",
+                                                           "input_item_id": "speech-1", "response_id": "resp-old"}])
+        self.helper.commit_audio_input.assert_not_called()
+        self.runner._start_append.assert_not_called()
+        self.session.release_input_bytes.assert_called_once_with(640)
+
+    async def test_old_drains_during_judge_new_reply_still_never_cancels(self):
+        self.start()
+        await asyncio.wait_for(self.entered_judge.wait(), 1)
+        self.session.active_response_id = None
+        self.assertIs(await self.apply(), Effect.NEW_REPLY)
+        self.assertNotIn(("cancel", "resp-old"), self.events)
+        self.runner._start_append.assert_awaited_once()
+
+    async def test_reply_replaced_before_commit_is_never_a_target(self):
+        self.bridge.note_events([Box(wire_type="input_audio_buffer.speech_started", item_id="speech-1")])
+        self.session.active_response_id = "different-reply"
+        self.assertTrue(self.bridge.commit({"type": "input_audio_buffer.commit"}, input_id="speech-1",
+                                          create_response=True))
+        self.assertEqual(self.events[-1]["response_id"], "resp-old")
+        self.stage.submit.assert_not_called()
+        self.runner._start_append.assert_not_called()
+
+    async def test_clear_releases_probe_and_late_stage_cannot_cancel(self):
+        self.start()
+        await asyncio.wait_for(self.entered_judge.wait(), 1)
+        task = self.bridge.invalidate()
+        await asyncio.gather(task, return_exceptions=True)
+        self.assertEqual(self.session.request_resources, {})
+        self.assertTrue(self.ready.empty())
+        self.session.release_input_bytes.assert_called_once_with(640)
+        self.runner._start_append.assert_not_called()
