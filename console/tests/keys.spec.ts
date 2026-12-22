@@ -105,7 +105,9 @@ test('API Key 无复制和重置入口，只显示一次完整值；停用、重
   }
   const toggle=page.getByRole('switch',{name:'启用 od_sk_example'})
   await toggle.click()
-  await expect(page.getByRole('dialog')).toContainText('停用密钥会让使用此密钥的连接将断开，可在列表重新启用。')
+  const disable=page.getByRole('dialog',{name:'停用 API Key？'})
+  await expect(disable).toContainText('停用密钥会让使用此密钥的连接将断开，可在列表重新启用。')
+  await expect(disable).not.toContainText('od_sk_example')
   await page.getByRole('button',{name:'确认停用'}).click()
   await expect(toggle).not.toBeChecked()
   await toggle.click()

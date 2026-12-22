@@ -458,3 +458,17 @@ for(const width of [1440,390])test('vLLM 红线：保留模型和音色，去说
   await expect(sample).toBeVisible()
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
 })
+
+
+test('火山引擎未配置：保留模型和状态，移除预置 TTS 提示',async({page})=>{
+  await page.route('**/api/me',r=>r.fulfill({json:{csrf:'test',user:admin}}))
+  await page.route('**/api/admin/providers',r=>r.fulfill({json:{providers:[],connections:[],
+    tts_presets:{volcengine:{'seed-tts-2.0':{preset:true,official_voices:266,custom_voices:0}}}}}))
+  await page.goto('/providers')
+  await page.getByRole('button',{name:'TTS',exact:true}).click()
+  await page.locator('.providerRail').getByRole('button',{name:/火山引擎/}).click()
+  const presets=page.getByRole('region',{name:'预置 TTS 模型'})
+  await expect(presets).toContainText('seed-tts-2.0')
+  await expect(presets).toContainText('待配置连接')
+  await expect(presets).not.toContainText('保存供应商连接后可管理自定义音色')
+})

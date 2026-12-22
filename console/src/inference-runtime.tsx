@@ -108,7 +108,7 @@ function observeHealth(row:StageRow):{label:string;source:string;tone?:'active'|
   if(row.ready){
     if(row.ready.routable===0)return {label:'无可路由副本',source:head,tone:'pending'}
     if(row.ready.routable<Math.max(row.ready.attached,row.replicas.length))return {label:'部分可路由',source:head,tone:'pending'}
-    return {label:'Native 就绪',source:head,tone:'active'}
+    return {label:'健康',source:head,tone:'active'}
   }
   if(row.nativeExpected)return row.warming?{label:'启动预热中',source:head}:
     {label:'Native 状态未知',source:head,tone:'pending'}
