@@ -1,0 +1,112 @@
+<!doctype html><html lang="zh-CN" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OmniDuplex · 应用详情页头排版评审</title>
+<link rel="stylesheet" href="ui/tokens.css"><link rel="stylesheet" href="ui/console.css"><link rel="stylesheet" href="ui/controls.css"><link rel="stylesheet" href="ui/components.css">
+<style>
+
+
+
+[hidden]{display:none!important}body{min-inline-size:0} main{width:auto;max-width:1260px;margin-inline:auto;min-width:0;padding:var(--od-space-6)}
+aside .navlink{justify-content:flex-start}.review-toolbar{background:var(--od-bg);color:var(--od-muted);margin-bottom:var(--od-space-4);padding-inline:var(--od-space-1);gap:var(--od-space-3)}
+.toggle-pack{display:flex;gap:var(--od-space-1);padding:var(--od-space-1);border:1px solid var(--od-line);border-radius:var(--od-control-radius);flex-wrap:wrap}
+.toggle-pack button{min-height:var(--od-compact);padding-inline:var(--od-space-3);border-color:transparent;background:transparent}
+.toggle-pack [aria-pressed=true]{background:var(--od-selected);color:var(--od-link);font-weight:700}
+.review-tools{display:flex;gap:var(--od-space-3);flex-wrap:wrap}.app-head{position:relative;background:var(--od-surface);border:1px solid var(--od-line);border-radius:var(--od-panel-radius);overflow:visible;margin-bottom:var(--od-gap);padding:0}
+.app-hero-line{display:flex;justify-content:space-between;align-items:center;gap:var(--od-space-4);padding:var(--od-space-6);min-width:0}
+.identity-layout{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:var(--od-space-3);min-width:0;text-align:start}
+.app-icon svg{inline-size:var(--od-space-6);block-size:var(--od-space-6)}.app-icon{inline-size:var(--od-large-control);block-size:var(--od-large-control);display:grid;place-items:center;color:var(--od-link);background:var(--od-selected);border-radius:var(--od-control-radius)}
+.copytext{min-width:0}.headline{display:flex;align-items:center;flex-wrap:wrap;gap:var(--od-space-1) var(--od-space-2);min-width:0}
+.title-switch{position:relative;min-width:0;max-width:100%}.title-button{inline-size:100%;position:relative;justify-content:flex-start;font:inherit;color:inherit;gap:var(--od-space-2);min-width:0;text-align:left;white-space:normal;border:0;min-height:var(--od-control);background:transparent;padding:0;line-height:1.25;overflow-wrap:anywhere;border-radius:var(--od-control-radius)}
+.title-button strong{font-size:var(--od-title);font-weight:700}.title-button svg{inline-size:var(--od-space-4);block-size:var(--od-space-4);color:var(--od-muted)}.title-button[aria-expanded=true]{color:var(--od-link)}
+.title-button:hover{background:transparent!important;color:var(--od-link)}.status{display:inline-flex;align-items:center;gap:var(--od-space-1);font-size:var(--od-caption);font-weight:600;border:1px solid var(--od-line);padding:0 var(--od-space-2);border-radius:999px;color:var(--od-success);white-space:nowrap;background:color-mix(in srgb,var(--od-success) 7%,transparent)}.status[aria-label=已停用]{color:var(--od-muted);background:var(--od-bg)}
+.status::before{content:'';background:currentColor;border-radius:50%;inline-size:calc(var(--od-space-2) - var(--od-focus));block-size:calc(var(--od-space-2) - var(--od-focus))}
+.meta{display:flex;flex-wrap:wrap;gap:var(--od-space-1) var(--od-space-3);align-items:baseline;margin:var(--od-space-1) 0 0;color:var(--od-muted);font-size:var(--od-caption);min-width:0;line-height:1.6}
+.meta dd,.meta dt{margin:0}.meta-item{display:flex;gap:var(--od-space-1);min-width:0;align-items:baseline}.meta-item:not(:first-child){border-inline-start:1px solid var(--od-line);padding-inline-start:var(--od-space-3)}
+.meta dt{flex:none;white-space:nowrap}.meta dd{min-width:0;text-align:start;font-variant-numeric:tabular-nums}.meta code{font-family:var(--od-mono);overflow-wrap:anywhere;user-select:text;word-break:break-word}
+.actions{display:flex;align-items:center;gap:var(--od-space-2);flex-wrap:wrap;flex-shrink:0}.creator{padding-inline:var(--od-space-2);color:var(--od-muted)}
+.tabs-app{display:flex;align-items:stretch;gap:var(--od-space-6);border-top:1px solid var(--od-line);padding-inline:var(--od-space-6);overflow:auto;scrollbar-width:thin}
+.tabs-app button{border:none;background:transparent;color:var(--od-muted);border-radius:0;padding:0;min-height:var(--od-hit);border-bottom:var(--od-focus) solid transparent}
+.tabs-app [aria-current=page]{color:var(--od-link);border-bottom-color:var(--od-link);font-weight:700}
+.title-switch ul{position:absolute;z-index:3;inset-block-start:100%;inset-inline-start:0;min-inline-size:min(280px,70vw);max-inline-size:min(460px,74vw);padding:var(--od-space-1);margin:var(--od-space-1) 0 0;background:var(--od-surface);border:1px solid var(--od-line);border-radius:var(--od-control-radius);box-shadow:var(--od-elevation);list-style:none}.title-switch li button{border-color:transparent;display:block;text-align:left;width:100%;white-space:normal;overflow-wrap:anywhere}.title-switch li [aria-current=true]{color:var(--od-link);background:var(--od-selected)}
+.context{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:var(--od-gap);align-items:start}.context article{display:grid;gap:var(--od-space-3);border:1px solid var(--od-line);background:var(--od-surface);border-radius:var(--od-panel-radius);padding:var(--od-space-6);min-width:0}.endpoint{padding:var(--od-space-3);border:1px solid var(--od-line);border-radius:var(--od-control-radius);background:var(--od-bg);overflow-wrap:anywhere}.context dl{display:block;margin:0}.context dl div{display:flex;justify-content:space-between;gap:var(--od-space-2);padding-block:var(--od-space-1)}
+.context-note{color:var(--od-muted);font-size:var(--od-caption)}.preview-note{border:1px solid var(--od-line);background:var(--od-bg);border-radius:var(--od-control-radius);padding:var(--od-space-3);margin-bottom:var(--od-space-3)}
+/* Only the boxed identity uses the comparison style. Context and affordances are unchanged. */
+[data-version=before] .title-button{padding-inline:var(--od-space-2);min-height:var(--od-compact)}
+[data-version=before] .title-button strong{font-size:var(--od-body);font-weight:400} [data-version=before] .status{border:none;background:transparent;font-weight:400;padding:0 var(--od-space-2)}
+[data-version=before] .meta{display:block;max-width:260px;margin-top:var(--od-space-1)}[data-version=before] .meta-item{display:inline;border:none;margin-inline-end:var(--od-space-2);padding:0}
+[data-version=before] .meta-item:first-child{display:block}[data-version=before] .meta-item :is(dd,dt){display:inline}[data-version=before] .meta-item dt{display:none}
+[data-version=before] .meta-item:not(:first-child)::before{content:'·';margin-inline-end:var(--od-space-2)}
+@media(max-width:1080px){.app-hero-line{align-items:flex-start;flex-wrap:wrap}.actions{margin-block-start:var(--od-space-1)}}
+@media(max-width:700px){.app-hero-line{padding:var(--od-space-4);gap:var(--od-space-2)}.identity-layout{align-items:start;width:100%}.app-icon{width:var(--od-brand-size);height:var(--od-brand-size);margin-top:var(--od-space-1)}.title-button{min-height:var(--od-hit)}.title-button strong{font-size:var(--od-heading)}.meta-item:first-child{flex-basis:100%}.meta-item:nth-child(2){border-inline-start:none;padding-inline-start:0}.actions button{min-height:var(--od-hit)}.tabs-app{gap:var(--od-space-4);padding-inline:var(--od-space-4)}.context{grid-template-columns:minmax(0,1fr)}.review-toolbar{align-items:flex-start} main{padding-inline:var(--od-space-3)}}
+@media (max-width:1000px){aside{display:none}body{padding-left:0}}
+</style></head><body>
+<aside aria-label="控制台导航"><div class="brand"><i data-icon="AudioLines"></i>OmniDuplex</div><small>个人</small><span class="navlink">仪表盘</span><span class="navlink">Playground</span><span class="navlink on">应用</span><span class="navlink">MCP</span><small>推理管理</small><span class="navlink">推理服务</span><span class="navlink">模型供应商</span><span class="navlink">告警中心</span></aside>
+<header><div class="row"><span data-icon="PanelLeft"></span><span>个人　›　应用</span></div><button type="button" id="theme" aria-label="切换深浅主题" data-icon="Moon"></button></header>
+<main aria-label="应用详情页头排版评审">
+<div class="between review-toolbar"><div><b>应用详情页头 · 设计评审</b><small>　使用合成数据；仅优化红框内的排版</small></div>
+<div class="review-tools"><div class="toggle-pack" role="group" aria-label="版本对照"><button type="button" data-version-select="before" aria-pressed="false">现状对照</button><button type="button" data-version-select="after" aria-pressed="true">优化方案</button></div>
+<label class="row"><small>查看身份</small><select id="role" aria-label="查看身份"><option value="own">应用所有者</option><option value="other">非所有者</option></select></label></div></div>
+<section class="app-head" id="app-header" data-version="after" aria-label="应用页头">
+<div class="app-hero-line"><div class="identity-layout"><span class="app-icon" data-icon="Blocks" aria-hidden="true"></span><div class="copytext">
+<div class="headline"><div class="title-switch"><button type="button" class="title-button" id="switch-app" aria-label="切换应用" aria-haspopup="true" aria-expanded="false" aria-controls="app-options"><strong id="app-name"></strong><span data-icon="ChevronDown" aria-hidden="true"></span></button><ul id="app-options" hidden aria-label="可切换应用"></ul></div><span id="app-state" class="status"></span></div>
+<dl class="meta"><div class="meta-item"><dt>App ID</dt><dd><code id="app-id"></code></dd></div><div class="meta-item"><dt>推理模式</dt><dd id="app-mode"></dd></div><div class="meta-item"><dt>版本</dt><dd id="app-version"></dd></div></dl>
+</div></div><div class="actions" id="head-actions"><button type="button" id="manage" data-icon-inline="Settings2">管理</button><small id="creator" class="creator" hidden>创建者 · 演示同事</small><button type="button" class="primary" id="debug" data-icon-inline="Mic">在线调试</button></div></div>
+<nav id="page-tabs" class="tabs-app" aria-label="应用详情"></nav></section>
+<p id="disabled-note" class="preview-note" hidden>应用已停用，无法创建或启用密钥。已有密钥仍可停用。</p>
+<div class="context" id="context"></div><p id="receipt" role="status" class="context-note"></p>
+</main><dialog id="preview-dialog" aria-labelledby="dialogTitle"></dialog>
+<script src="ui/icons.js"></script><script src="ui/components.js"></script>
+<script>
+const $=(s,root=document)=>root.querySelector(s);
+const examples=[
+ {name:'演示语音助手',id:'app_0f1e2d3c4b5a69780123456789abcdef',enabled:true,mode:'全级联',version:34},
+ {name:'多语言客服与导航语音助手长名称测试示例',id:'app_d9a8b7c6e5f432101122334455667788',enabled:true,mode:'全级联',version:128},
+ {name:'夜间语音助手',id:'app_1234f00d5678cafea123b456c789d012',enabled:false,mode:'全级联',version:8}
+];
+const pages=['快速接入','模型配置','会话配置','工具','API 密钥','监测','日志'];
+let selected=0,tab='快速接入',role='own';
+const switcher=$('#switch-app'), options=$('#app-options'), modal=$('#preview-dialog');
+function showDialog(title,content,opener){
+  odDialog(modal,{title,content,submit:'关闭'});
+  modal.querySelector('form').onsubmit=e=>{e.preventDefault();modal.close()};
+  modal.addEventListener('close',()=>opener?.focus(),{once:true});
+}
+function render(){
+ const a=examples[selected];
+ $('#app-name').textContent=a.name;
+ $('#app-state').textContent=a.enabled?'已启用':'已停用';
+ $('#app-state').setAttribute('aria-label',$('#app-state').textContent);
+ $('#app-id').textContent=a.id; $('#app-mode').textContent=a.mode; $('#app-version').textContent='v'+a.version;
+ $('#creator').hidden=role==='own'; $('#debug').hidden=role!=='own'||!a.enabled; $('#disabled-note').hidden=a.enabled;
+ const visibleTabs=pages.filter(t=>role==='own'||t!=='API 密钥'); if(!visibleTabs.includes(tab))tab='快速接入';
+ $('#page-tabs').innerHTML=visibleTabs.map(t=>'<button type="button" data-tab="'+t+'" '+(tab===t?'aria-current="page"':'')+'>'+t+'</button>').join('');
+ $('#context').innerHTML=tab==='快速接入'?
+ '<article class="panel"><h2>快速接入</h2><small>连接地址</small><b>Realtime WebSocket 地址</b><code class="endpoint">wss://demo.example/v1/realtime?model=cascade</code><div class="row"><button type="button" data-demo="复制地址">复制地址</button>'+(role==='own'?'<button type="button" data-demo="管理密钥">管理密钥</button>':'')+'<button type="button" data-demo="查看接入文档">查看接入文档</button></div></article><article class="panel"><h2>应用信息</h2><dl><div><dt>推理模式</dt><dd>'+a.mode+'</dd></div><div><dt>版本</dt><dd>v'+a.version+'</dd></div><div><dt>状态</dt><dd>'+(a.enabled?'已启用':'已停用')+'</dd></div></dl></article>':
+ '<article class="panel"><h2>'+tab+'</h2><p>该标签页正文保持现状。此原型只展示上方共用页头。</p></article>';
+ options.innerHTML=examples.map((x,i)=>'<li><button type="button" data-app="'+i+'" '+(i===selected?'aria-current="true"':'')+'>'+x.name+'</button></li>').join('');
+}
+function closeOptions(restore=false){options.hidden=true;switcher.setAttribute('aria-expanded','false');if(restore)switcher.focus()}
+function openOptions(){options.hidden=false;switcher.setAttribute('aria-expanded','true');options.querySelector('[aria-current=true]').focus()}
+switcher.addEventListener('click',()=>options.hidden?openOptions():closeOptions(true));
+switcher.addEventListener('keydown',event=>{if(['ArrowDown','ArrowUp'].includes(event.key)){event.preventDefault();openOptions()}});
+options.addEventListener('keydown',event=>{
+ if(event.key==='Escape'){event.preventDefault();closeOptions(true)}
+ if(['ArrowUp','ArrowDown','Home','End'].includes(event.key)){event.preventDefault();const buttons=[...options.querySelectorAll('button')],i=buttons.indexOf(document.activeElement),limit=buttons.length;buttons[event.key==='Home'?0:event.key==='End'?limit-1:(i+(event.key==='ArrowUp'?-1:1)+limit)%limit].focus()}
+});
+options.addEventListener('focusout', event=>{if(!$('.title-switch').contains(event.relatedTarget))closeOptions()});
+document.addEventListener('click',event=>{
+ if(!$('.title-switch').contains(event.target)&&!options.hidden)closeOptions();
+ const b=event.target.closest('button');
+ if(!b)return;
+ if(b.dataset.app!=null){selected=Number(b.dataset.app);closeOptions(true);render()}
+ if(b.dataset.tab){tab=b.dataset.tab;render();$('#page-tabs').querySelector('[aria-current=page]').focus()}
+ if(b.dataset.versionSelect){$('#app-header').dataset.version=b.dataset.versionSelect;document.querySelectorAll('[data-version-select]').forEach(x=>x.setAttribute('aria-pressed',String(x===b)))}
+ if(b.dataset.demo==='管理密钥'){tab='API 密钥';render()}
+ else if(b.dataset.demo){$('#receipt').textContent=b.dataset.demo+' · 原型演示，未访问服务'}
+});
+$('#manage').onclick=e=>showDialog('管理应用 · '+examples[selected].name,'<p>现有管理入口保留。应用所有者的启用、停用与删除权限不变。</p>',e.currentTarget);
+$('#debug').onclick=e=>showDialog('在线调试','<p>这里模拟跳转，未连接实时服务。</p>',e.currentTarget);
+$('#role').onchange=e=>{role=e.target.value;render()};
+$('#theme').onclick=e=>{const r=document.documentElement;r.dataset.theme=r.dataset.theme==='dark'?'light':'dark';e.currentTarget.innerHTML=icons[r.dataset.theme==='dark'?'Sun':'Moon']};
+document.querySelectorAll('[data-icon]').forEach(el=>{el.innerHTML=icons[el.dataset.icon]??''});document.querySelectorAll('[data-icon-inline]').forEach(el=>{el.insertAdjacentHTML('afterbegin',icons[el.dataset.iconInline]??'')});
+render();
+</script></body></html>

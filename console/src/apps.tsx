@@ -313,10 +313,10 @@ export default function Apps({session,route}:{session:Session;route:string}){
       </>}</>:!current?(session.user.role==='admin'&&tab==='model'?<ReferencedApplication key={id} id={id} session={session}/>:<section className="panel"><Empty description={list.isFetching?'正在读取应用':'应用不存在或无权访问'}/><Button href="/apps">返回应用</Button></section>):
     <>
       <section className="panel appHead">
-        <div className="title"><div className="identity appHeadIdentity"><i><Icon name="Blocks" size={24}/></i><div>
-          <div className="tools"><Select aria-label="切换应用" variant="borderless" value={current.id} options={(list.data||[]).map(a=>({value:a.id,label:a.name}))} onChange={(value:string)=>{navigate(tabAddress(value,tab))}}/>{state(current)}</div>
-          <small>{current.id}　·　{appModes[current.model]}　·　v{current.version}</small></div></div>
-          <div className="tools"><Button icon={<Icon name="Settings2"/>} onClick={()=>setManagedId(current.id)}>管理</Button>
+        <div className="appHeadSummary"><div className="identity appHeadIdentity"><i aria-hidden="true"><Icon name="Blocks" size={24}/></i><div>
+          <div className="appHeadHeading"><h1 className="appHeadName" aria-label={current.name}><Select aria-label="切换应用" variant="borderless" value={current.id} options={(list.data||[]).map(a=>({value:a.id,label:a.name}))} onChange={(value:string)=>{navigate(tabAddress(value,tab))}}/></h1>{state(current)}</div>
+          <dl className="appHeadMeta"><div><dt>App ID</dt><dd><code>{current.id}</code></dd></div><div><dt>推理模式</dt><dd>{appModes[current.model]}</dd></div><div><dt>版本</dt><dd>v{current.version}</dd></div></dl></div></div>
+          <div className="tools appHeadActions"><Button icon={<Icon name="Settings2"/>} onClick={()=>setManagedId(current.id)}>管理</Button>
           {!own&&<Tag>创建者 · {current.creator}</Tag>}{own&&canConnect&&current.enabled&&<Button type="primary" href={'/playground/'+current.id} icon={<Icon name="Mic"/>}>在线调试</Button>}</div>
         </div>
         <nav className="appNav" aria-label="应用详情">{appTabs.filter(([value])=>own||value!=='keys').map(([value,label])=><a key={value} href={tabAddress(current.id,value)} onClick={followLink} aria-current={tab===value?'page':undefined}>{label}</a>)}</nav>

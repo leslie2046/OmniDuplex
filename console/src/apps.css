@@ -42,17 +42,42 @@ pre.snippet { white-space:pre-wrap;max-height:45vh;overflow:auto }
 .appSteps>div:last-child { border-bottom:0 }
 @media(max-width:1250px){ .appSplit { grid-template-columns:minmax(0,1fr) } }
 
+/* Reviewed shared application header: title, status and descriptive metadata. */
 .appHead { padding-bottom:0 }
-.appHeadIdentity { flex:1;max-width:none;min-width:0 }
+.appHeadSummary { display:flex;align-items:center;justify-content:space-between;gap:var(--od-space-4);min-width:0 }
+.appHead .appHeadIdentity { display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;flex:1;max-width:none;min-width:0;gap:var(--od-space-3) }
 .appHeadIdentity>div { min-width:0 }
-.appHeadIdentity>i { width:var(--od-large-control);height:var(--od-large-control);border-radius:var(--od-panel-radius) }
-.appHeadIdentity .ant-select { max-width:min(245px,100%);font-size:var(--od-heading);font-weight:600 }
-.appHeadIdentity small { overflow-wrap:anywhere }
+.appHeadIdentity>i { flex:none;width:var(--od-large-control);height:var(--od-large-control);border-radius:var(--od-control-radius) }
+.appHeadHeading { display:flex;align-items:center;flex-wrap:wrap;gap:var(--od-space-1) var(--od-space-2);min-width:0 }
+.appHeadHeading .state { display:inline-flex;align-items:center;gap:var(--od-space-1);padding-inline:var(--od-space-2);border:1px solid var(--od-line);border-radius:var(--od-control-radius);font-size:var(--od-caption);font-weight:600;white-space:nowrap;background:var(--od-bg) }
+.appHeadHeading .state.active { background:color-mix(in srgb,var(--od-success) 7%,var(--od-surface)) }
+.appHeadName { min-width:0;max-width:100%;margin:0;font-size:var(--od-title) }
+.appHeadName .ant-select { max-width:100%;height:auto;min-height:var(--od-control);color:var(--od-text);font-size:inherit;font-weight:700 }
+.appHeadName .ant-select .ant-select-selector { padding-inline-start:0;align-items:center }
+.appHeadName .ant-select-selection-item { white-space:normal;overflow-wrap:anywhere;line-height:1.25;text-overflow:clip }
+.appHeadName .ant-select-arrow { inset-inline-end:var(--od-space-2) }
+.appHeadMeta { display:flex;align-items:baseline;flex-wrap:wrap;gap:var(--od-space-1) var(--od-space-3);min-width:0;margin:var(--od-space-1) 0 0;color:var(--od-muted);font-size:var(--od-caption) }
+.appHeadMeta>div { display:flex;align-items:baseline;gap:var(--od-space-1);min-width:0 }
+.appHeadMeta>div+div { border-inline-start:1px solid var(--od-line);padding-inline-start:var(--od-space-3) }
+.appHeadMeta :is(dt,dd) { min-width:0;margin:0;text-align:start }
+.appHeadMeta dt { flex:none;white-space:nowrap }
+.appHeadMeta dd { color:inherit;font-variant-numeric:tabular-nums;overflow-wrap:anywhere }
+.appHeadMeta code { font-family:var(--od-mono);user-select:text;overflow-wrap:anywhere }
+.appHeadActions { flex:none;flex-wrap:wrap }
 .appHead .appNav { flex-wrap:nowrap;overflow-x:auto;gap:var(--od-space-6);min-width:0 }
 .appHead .appNav a { display:flex;align-items:center;white-space:nowrap;min-height:var(--od-control);padding-block:var(--od-space-2);border-bottom:var(--od-focus) solid transparent;color:var(--od-muted);text-decoration:none }
 .appHead .appNav a[aria-current=page] { color:var(--od-link);border-color:var(--od-link);font-weight:600 }
 @media(max-width:1000px){ .appHead .appNav a { min-height:var(--od-hit) } }
-@media(max-width:700px){ .appHead { padding-bottom:0 } .appHeadIdentity>i { width:var(--od-brand-size);height:var(--od-brand-size) } .appHeadIdentity .ant-select { max-width:155px;font-size:var(--od-body) } .appHead .appNav { gap:var(--od-space-4) } }
+@media(max-width:700px){
+  .appHeadSummary { align-items:flex-start;flex-direction:column;gap:var(--od-space-2) }
+  .appHead .appHeadIdentity { width:100%;align-items:start }
+  .appHeadIdentity>i { width:var(--od-brand-size);height:var(--od-brand-size);margin-top:var(--od-space-1) }
+  .appHeadName { font-size:var(--od-heading) }
+  .appHeadName .ant-select,.appHeadActions .ant-btn { min-height:var(--od-hit) }
+  .appHeadMeta>div:first-child { flex-basis:100% }
+  .appHeadMeta>div:nth-child(2) { border-inline-start:0;padding-inline-start:0 }
+  .appHead .appNav { gap:var(--od-space-4) }
+}
 
 .keyName { height:auto;min-height:var(--od-compact);padding-inline:0;white-space:normal;text-align:left;overflow-wrap:anywhere }
 .keyActions { display:flex;align-items:center;justify-content:flex-start }
