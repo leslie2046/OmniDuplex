@@ -1346,6 +1346,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/sessions/{session_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Messages */
+        get: operations["messages_api_me_sessions__session_id__messages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/sessions/{session_id}/responses": {
         parameters: {
             query?: never;
@@ -1950,6 +1967,27 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** ConnectionParameters */
+        ConnectionParameters: {
+            /** Asr */
+            asr: string | null;
+            /** Detection */
+            detection: ("semantic_vad" | "server_vad" | "manual") | null;
+            /** Llm */
+            llm: string | null;
+            /** Max Tokens */
+            max_tokens: number | null;
+            /** Modalities */
+            modalities: ("audio" | "text")[];
+            /** Overlap */
+            overlap: ("barge_in_on_speech" | "listen_only") | null;
+            /** Speaker */
+            speaker: string | null;
+            /** Temperature */
+            temperature: number | null;
+            /** Tts */
+            tts: string | null;
+        };
         /** ConnectionSlot */
         ConnectionSlot: {
             /** Base Url */
@@ -2290,6 +2328,23 @@ export interface components {
             index: number;
             /** Name */
             name: string;
+        };
+        /** HistoryMessage */
+        HistoryMessage: {
+            /** Content */
+            content: string;
+            /** Id */
+            id: string;
+            /**
+             * Observed At
+             * Format: date-time
+             */
+            observed_at: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "user" | "assistant";
         };
         /** HourBucket */
         HourBucket: {
@@ -2690,6 +2745,13 @@ export interface components {
              */
             time_zone: string;
             user: components["schemas"]["Profile"];
+        };
+        /** MessagePage */
+        MessagePage: {
+            /** Items */
+            items: components["schemas"]["HistoryMessage"][];
+            /** Total */
+            total: number;
         };
         /** MixedImport */
         MixedImport: {
@@ -3741,14 +3803,27 @@ export interface components {
         };
         /** SessionDetail */
         SessionDetail: {
+            /** Active */
+            active: boolean;
             /** App Id */
             app_id: string;
             /** App Name */
             app_name: string | null;
+            /** App Version */
+            app_version: number;
+            /** Can Read Messages */
+            can_read_messages: boolean;
+            /** Duration Seconds */
+            duration_seconds: number;
+            /** End Reason */
+            end_reason: string | null;
             /** Ended At */
             ended_at: string | null;
             /** Id */
             id: string;
+            /** Model */
+            model: string | null;
+            parameters: components["schemas"]["ConnectionParameters"] | null;
             /** Ready At */
             ready_at: string | null;
             /**
@@ -3766,6 +3841,8 @@ export interface components {
              * @enum {string}
              */
             status: "open" | "ended" | "failed";
+            /** User Username */
+            user_username: string | null;
         };
         /** SessionLog */
         SessionLog: {
@@ -6980,6 +7057,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["McpCallPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    messages_api_me_sessions__session_id__messages_get: {
+        parameters: {
+            query?: {
+                page?: number;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessagePage"];
                 };
             };
             /** @description Validation Error */

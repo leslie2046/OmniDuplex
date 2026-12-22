@@ -47,6 +47,8 @@ def test_detail_and_trend_are_read_only_and_app_scoped(setup):
         assert detail.is_success
         assert detail.json() == {
             "id":"ses_yesterday", "app_id":app["id"], "app_name":"Scoped app", "source":"sdk", "status":"ended",
+            "app_version":1, "can_read_messages":False, "user_username":None, "model":None,
+            "duration_seconds":12, "end_reason":"client_closed", "active":False, "parameters":None,
             "started_at":yesterday.isoformat().replace("+00:00", "Z"), "ready_at":None,
             "ended_at":(yesterday+timedelta(seconds=12)).isoformat().replace("+00:00", "Z")
         }
@@ -64,3 +66,62 @@ def test_detail_and_trend_are_read_only_and_app_scoped(setup):
         assert pending.get(endpoint).status_code == 403
     assert viewer.get("/api/admin/inference/alerts").status_code == 403
     assert pending.get("/api/me/sessions/ses_today").status_code == 403
+
+
+def test_session_messages_are_owner_only_and_separate_from_trace(setup):
+    import asyncio
+    from sqlalchemy import select
+    from app.models import RealtimeMessage
+    from app.performance import TraceWriter
+    from app.session_history import snapshot
+    from app.gateway import Grant
+
+    admin, owner = signin(setup, "owner"), signin(setup, "member")
+    assert change(admin, profile(owner), "approve").is_success
+    uid = profile(owner)["id"]
+    engine = create_engine(setup.database_url.get_secret_value())
+    sid = "ses_private"
+    with Session(engine) as db, db.begin():
+        db.add(RealtimeSession(id=sid, app_id="gone", app_version=4, user_id=uid, source="browser", model="cascade"))
+    grant = Grant(sid, uid, "gone", 4, "cascade", "unused", None, None)
+    params = snapshot({"instructions":"hidden", "temperature":0, "turn_detection":None,
+        "max_tokens":123, "modalities":["text"], "tools":[{"name":"hidden"}],
+        "extra_body":{"tts_speaker":"example", "tts_instruct":"hidden"}}, grant)
+    assert "hidden" not in str(params)
+
+    async def write():
+        writer = TraceWriter(engine, sid)
+        writer.enqueue(("parameters", params))
+        writer.upload({"type":"conversation.item.create","item":{"id":"input","role":"user","type":"message",
+                      "content":[{"type":"input_text","text":"private question od_sk_hidden"}]}})
+        writer.upload({"type":"conversation.item.create","item":{"type":"function_call_output","output":"hidden"}})
+        writer.observe({"type":"response.created","input_item_id":"input","response":{"id":"r"}})
+        writer.observe({"type":"response.output_audio_transcript.delta","response_id":"r","delta":"echo"})
+        for part in ("private ", "answer"):
+            writer.observe({"type":"response.output_text.delta","response_id":"r","delta":part})
+        writer.observe({"type":"response.done","response":{"id":"r","status":"completed"}})
+        writer.observe({"type":"conversation.item.input_audio_transcription.completed","item_id":"mic","transcript":"语音"})
+        writer.observe({"type":"response.created","input_item_id":"mic","response":{"id":"r2"}})
+        writer.observe({"type":"response.audio_transcript.done","response_id":"r2","transcript":"已收到"})
+        writer.observe({"type":"response.done","response":{"id":"r2","status":"completed"}})
+        assert "private " not in str(writer.drain())
+        await writer.close()
+        assert not writer.dropped
+    asyncio.run(write())
+    url = "/api/me/sessions/" + sid
+    assert admin.get(url+"/messages").status_code == 403
+    assert admin.get(url).json()["can_read_messages"] is False
+    assert "private " not in admin.get(url+"/responses").text
+    detail = owner.get(url).json()
+    assert detail["parameters"] == params and detail["can_read_messages"]
+    response = owner.get(url+"/messages")
+    assert "no-store" in response.headers["cache-control"] and "hidden" not in response.text
+    items = response.json()["items"]
+    assert [m["content"] for m in items] == ["private question [已隐藏]", "private answer", "语音", "已收到"]
+    for i, row in enumerate(owner.get(url+"/responses").json()["items"]):
+        assert items[2*i]["id"] == row["input_ref"] and items[2*i+1]["id"] == row["id"]
+    with Session(engine) as db, db.begin():
+        db.delete(db.get(RealtimeSession, sid))
+        db.flush()
+        assert db.scalar(select(RealtimeMessage)) is None
+    engine.dispose()

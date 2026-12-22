@@ -257,6 +257,13 @@ def test_application_defaults_relay_and_revocation(setup, gateway):
         assert updated.status_code == 200
         assert_closed(ws)
 
+    sid = client.get(root + "/sessions").json()["items"][0]["id"]
+    detail = client.get("/api/me/sessions/" + sid).json()
+    snapshot = detail["parameters"]
+    assert snapshot["max_tokens"] == 512 and snapshot["temperature"] == 0.2
+    assert snapshot["speaker"] == "Vivian" and snapshot["overlap"] == "listen_only"
+    assert "instructions" not in snapshot and "extra_body" not in snapshot
+
     with proxy.websocket_connect("/v1/realtime", headers=headers) as ws:
         ws.send_json({"type": "session.update", "session": {
             "model": model, "temperature": 1.5, "modalities": ["text"], "turn_detection": None}})

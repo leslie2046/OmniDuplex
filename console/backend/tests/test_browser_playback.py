@@ -65,6 +65,7 @@ def test_browser_gateway_report_is_private_persistent_and_idempotent(setup,model
                     {"type":"conversation.item.input_audio_transcription.completed","item_id":"private-input","transcript":"secret-text"},
                     {"type":"response.created","response":{"id":"private-response",
                        "metadata":{"duplex_event":{"input_item_id":"private-input"}}}},
+                    {"type":"response.output_text.delta","response_id":"private-response","delta":"private-reply"},
                     {"type":"response.audio.delta","response_id":"private-response","delta":"AAAAAA=="},
                     {"type":"response.done","response":{"id":"private-response","status":"completed"}},
                 ]
@@ -92,10 +93,11 @@ def test_browser_gateway_report_is_private_persistent_and_idempotent(setup,model
                 assert ws.receive_json()["type"]=="session.updated"
                 ws.send_json({"type":"response.create"})
                 for kind in ("input_audio_buffer.speech_stopped","conversation.item.input_audio_transcription.completed",
-                             "response.created","response.audio.delta","response.done"):
+                             "response.created","response.output_text.delta","response.audio.delta","response.done"):
                     assert ws.receive_json()["type"]==kind
                 event=ws.receive_json()
                 assert event["type"]=="console.performance.response"
+                assert "private-reply" not in str(event) and "secret-text" not in str(event)
                 return event
             with TestClient(create_app(setup)) as proxy:
                 with proxy.websocket_connect("/v1/realtime",headers=browser) as ws:
@@ -129,6 +131,10 @@ def test_browser_gateway_report_is_private_persistent_and_idempotent(setup,model
                     row=response.json()["items"][0]
                     assert {f:row[f] for f in BROWSER_FIELDS}==(FIELDS if source=="browser" else dict.fromkeys(BROWSER_FIELDS))
                     assert "private-response" not in response.text and "private-input" not in response.text
+                    assert "private-reply" not in response.text and "secret-text" not in response.text
+                    messages=admin.get("/api/me/sessions/"+sid+"/messages").json()["items"]
+                    assert [(m["id"],m["content"]) for m in messages] == [
+                        (row["input_ref"],"secret-text"),(row["id"],"private-reply")]
             finally:
                 engine.dispose()
             assert forwarded==["session.update","response.create","session.heartbeat","session.update","response.create"]

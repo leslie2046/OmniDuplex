@@ -132,6 +132,21 @@ class RealtimeSession(Base):
     mcp_trace_enabled: Mapped[bool] = mapped_column(default=False, server_default='false')
     lease_until: Mapped[datetime | None] = mapped_column(index=True)
     route_ref: Mapped[str | None] = mapped_column(String(64),index=True)
+    connection_parameters: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+
+
+class RealtimeMessage(Base):
+    __tablename__ = "realtime_messages"
+    __table_args__ = (
+        CheckConstraint("role IN ('user','assistant')"),
+        Index("ix_realtime_messages_order", "session_id", "observed_at", "id"),
+    )
+    # Session-scoped input or response reference. Never store the wire ID.
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("realtime_sessions.id", ondelete="CASCADE"))
+    role: Mapped[str] = mapped_column(String(12))
+    observed_at: Mapped[datetime]
+    content: Mapped[str] = mapped_column(Text)
 
 
 class ProviderUsageSample(Base):

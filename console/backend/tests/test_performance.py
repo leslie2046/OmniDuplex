@@ -163,3 +163,32 @@ def test_trace_persistence_scope_and_dashboard(setup):
         assert data["ready_sessions"] == data["measured_attempts"] == 1
     finally:
         engine.dispose()
+
+
+def test_history_content_limits_and_terminal_only_reply():
+    from app.session_history import LIMIT
+    output = []
+    collector = Collector("session", output.append, history=True)
+    collector.observe({"type":"input_audio_transcript.done","transcript":"unlinked"})
+    collector.observe({"type":"response.created","response":{"id":"wire"}})
+    collector.observe({"type":"response.done","response":{"id":"wire","status":"completed","output":[
+        {"type":"function_call","arguments":"private"},
+        {"type":"message","role":"system","content":[{"type":"text","text":"private"}]},
+        {"type":"message","role":"assistant","content":[{"type":"output_text","text":"a"*(LIMIT+1)}]}
+    ]}})
+    messages = [v for kind,v in output if kind=="message"]
+    assert [m["content"] for m in messages] == ["unlinked","a"*LIMIT+"…（已截断）"]
+    assert output[-1][1]["input_ref"] is None
+    assert "content" not in output[-1][1]
+    assert "private" not in str(output)
+
+
+def test_partial_reply_kept_on_close_without_duplicate_final_text():
+    output = []
+    collector = Collector("session", output.append, history=True)
+    collector.observe({"type":"response.created","response":{"id":"wire"}})
+    collector.observe({"type":"response.text.delta","response_id":"wire","delta":"hello"})
+    collector.observe({"type":"response.text.done","response_id":"wire","text":"hello world"})
+    collector.close()
+    assert output[0][0]=="message" and output[0][1]["content"]=="hello world"
+    assert output[1][1]["status"]=="incomplete"

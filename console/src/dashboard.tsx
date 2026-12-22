@@ -1,20 +1,18 @@
 import {useRef,useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
-import {Alert,Button,Drawer,Empty,Icon,Input,Notice,Pagination,Select,Spin,Table} from './ui'
+import {Alert,Button,Empty,Icon,Input,Notice,Pagination,Select,Spin,Table} from './ui'
 import {request,type Session} from './client'
 import {consoleZone, defaultConsoleZone, relativeConsoleDate, zonedClock, zonedStamp} from './console-time'
 import wave from '../.generated/wave.svg?raw'
 import {UsageMetrics} from './usage-metrics'
-import {SessionPerformance} from './performance'
+import {SessionDrawer} from './session-detail'
 import type {ApiResponse} from './api-contract'
 
 type Dashboard=ApiResponse<'/api/me/dashboard'>
 type Row=Dashboard['rows'][number]
-const channels={browser:'浏览器',sdk:'SDK'}
 const intervals=[{value:0,label:'关闭'},{value:30,label:'30 秒'},{value:60,label:'1 分钟'},
   {value:300,label:'5 分钟'},{value:900,label:'15 分钟'},{value:1800,label:'30 分钟'},{value:3600,label:'1 小时'}]
 const appName=(row:Row)=>row.app_name||row.app_id
-const duration=(n:number|null)=>n===null?'—':Math.floor(n/3600)+':'+String(Math.floor(n/60)%60).padStart(2,'0')+':'+String(n%60).padStart(2,'0')
 function initialInterval(key:string){
   try {
     const saved=localStorage.getItem(key)
@@ -100,11 +98,7 @@ export default function DashboardPanel({session}:{session:Session}){
         <div className="title"><small>共 {data.total} 条</small><Pagination simple current={page} total={data.total} pageSize={10} hideOnSinglePage showSizeChanger={false} onChange={setPage}/></div>
       </section>
     </>}
-    <Drawer title="会话详情" open={!!detail} returnFocus={trigger} onClose={()=>setOpened(undefined)}>{detail&&<div className="userDetail"><code>{detail.id}</code><dl>
-      <dt>应用</dt><dd>{appName(detail)}</dd><dt>状态</dt><dd>{badge(detail)}</dd><dt>接入方式</dt><dd>{channels[detail.source]}</dd><dt>用户</dt><dd>{detail.user_username??'—'}</dd><dt>时区</dt><dd>{zoneLabel}</dd>
-      <dt>开始时间</dt><dd>{zonedStamp(detail.started_at,zone)}</dd><dt>结束时间</dt><dd>{zonedStamp(detail.ended_at,zone)}</dd><dt>时长</dt><dd>{duration(detail.duration_seconds)}</dd></dl>
-      {!detail.ended_at&&!detail.active&&<Notice>这条会话没有结束记录，也没有有效的网关连接租约。</Notice>}
-      <SessionPerformance key={detail.id} sessionId={detail.id}/><Button href={'/sessions/'+encodeURIComponent(detail.id)}>打开详情页</Button>{(detail.owned||platformHistory)&&detail.app_name&&<Button href={'/apps/'+encodeURIComponent(detail.app_id)+'/logs'}>查看应用日志</Button>}
-    </div>}</Drawer>
+    <SessionDrawer sessionId={detail?.id} userId={session.user.id} returnFocus={trigger}
+      onClose={()=>setOpened(undefined)}/>
   </>
 }
