@@ -17,7 +17,7 @@ import InstanceMaintenance from './instance-maintenance'
 type Inventory=ApiResponse<'/api/admin/inference/services'>
 type Service=Inventory['services'][number]
 type Tab='overview'|'performance'|'resources'|'alerts'|'operations'
-const healthNames={healthy:'健康端点正常',unreachable:'健康探测失败',unknown:'健康状态未知',unconfigured:'未配置',unsupported:'网关待接入'}
+const healthNames={healthy:'健康',unreachable:'健康探测失败',unknown:'健康状态未知',unconfigured:'未配置',unsupported:'网关待接入'}
 const maintenanceNames={accepting:'正常接入',draining:'会话排空中',gateway_drained:'网关已排空'}
 const profiles={cascade:'cascade_judge_9b',aura:'aura','minicpm-o':'minicpm-o'}
 const route=(service:string,tab:Tab='overview')=>'/services/'+service+(tab==='overview'?'':'/'+tab)

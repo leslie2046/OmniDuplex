@@ -167,3 +167,35 @@ test('普通用户不能通过新版深链接查看推理管理',async({page})=>
   await expect(page.getByText('需要管理员权限')).toBeVisible()
 })
 
+
+for(const [width,theme] of [[1440,'light'],[390,'dark']] as const){
+  test('推理列表数字和应用卡片同样式，详情只缩短正常健康文案 · '+width+' '+theme,async({page})=>{
+    await page.setViewportSize({width,height:width===390?844:920})
+    await page.addInitScript(value=>localStorage.setItem('od-theme',value),theme)
+    await mock(page)
+    await page.route('**/api/me/apps',r=>r.fulfill({json:[{id:'app_demo',name:'演示助手',owner_id:1,creator:'demo',
+      enabled:true,model:'cascade',version:1,active_keys:4,mcp_tool_count:4}]}))
+    let health='healthy'
+    await page.route('**/api/admin/inference/services',r=>r.fulfill({json:{sampled_at:timestamp(),services:[{
+      ...service,health,avg_ttfa_ms:2480,p95_ttfa_ms:4095,measured_responses:3,failed_responses:0
+    }]}}))
+    const typography=(el:Element)=>[getComputedStyle(el).fontFamily,getComputedStyle(el).fontSize,getComputedStyle(el).fontWeight]
+    await page.goto('/apps')
+    const sample=page.locator('.appFacts .od-card-metric-value').nth(1)
+    await expect(sample).toHaveText('4')
+    const expected=await sample.evaluate(typography)
+    await page.goto('/services')
+    const facts=page.locator('.serviceFacts')
+    const figures=facts.locator('.od-card-metric-value')
+    await expect(figures).toHaveCount(6)
+    for(const n of await figures.all())expect(await n.evaluate(typography)).toEqual(expected)
+    await expect(facts.getByText('2480 ms',{exact:true})).toBeVisible()
+    await expect(facts.getByText('0.0%',{exact:true})).toBeVisible()
+    await expect(facts.getByText('2480 ms',{exact:true})).toHaveCSS('font-weight','400')
+    for(const [value,label] of [['healthy','健康'],['unknown','健康状态未知'],['unreachable','健康探测失败']] as const){
+      health=value
+      await page.goto('/services/cascade/alerts')
+      await expect(page.locator('.inferenceDetailHeading .state')).toHaveText(label)
+    }
+  })
+}

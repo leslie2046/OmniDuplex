@@ -1,0 +1,71 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OmniDuplex · TTS 模型选择评审</title><link rel="stylesheet" href="ui/tokens.css"><link rel="stylesheet" href="ui/console.css"><link rel="stylesheet" href="ui/controls.css"><link rel="stylesheet" href="ui/components.css"><style>
+[hidden]{display:none!important}body{padding:0}header{position:static;padding:var(--od-space-2) var(--od-space-6);height:auto}header .brand{height:auto}main{width:min(100%,1140px);max-width:none;margin:auto;padding:var(--od-space-6);display:grid;gap:var(--od-gap);min-width:0}
+.card{background:var(--od-surface);border:1px solid var(--od-line);padding:var(--od-space-6);border-radius:var(--od-panel-radius);min-width:0}.review-meta{color:var(--od-muted);flex-wrap:wrap}.review-meta label{font-size:var(--od-caption)}.review-meta .row{gap:var(--od-space-2)}
+.pipeline-row{display:grid;grid-template-columns:minmax(130px,.35fr) minmax(0,1fr);gap:var(--od-space-4);align-items:start;border-top:1px solid var(--od-line);padding-block:var(--od-space-4);margin-top:var(--od-space-3)}.pipeline-row small{display:block}
+.picker{display:flex;align-items:center;min-height:var(--od-hit);gap:var(--od-space-2);background:var(--od-bg);border:1px solid var(--od-line);padding:0 var(--od-space-2);border-radius:var(--od-control-radius);min-width:0}
+.picker select{flex:1;width:100%;min-width:0;min-height:var(--od-hit);background:transparent;border:0;padding:0 var(--od-space-1);text-overflow:ellipsis;font-size:var(--od-body)}
+.picker .label{flex:1;min-width:0;overflow-wrap:anywhere}.picker .badge{color:var(--od-muted);padding-inline:var(--od-space-1);border:1px solid var(--od-line);border-radius:var(--od-control-radius);font-size:var(--od-caption)}
+.picker button,.dialog-head button{min-width:var(--od-hit);min-height:var(--od-hit);padding:0;flex:none}
+.picker [data-icon]{color:var(--od-link);inline-size:var(--od-space-6);flex:none}.picker [data-icon] svg{inline-size:var(--od-space-4)}
+#voice-section .notice{margin-top:var(--od-space-2)}.notice{color:var(--od-muted);background:var(--od-bg);padding:var(--od-space-3);border:1px solid var(--od-line);border-radius:var(--od-control-radius)}.notice.warning{border-color:var(--od-warning)}.savebar{position:sticky;bottom:0;background:var(--od-surface);border:1px solid var(--od-line);padding:var(--od-space-3) var(--od-space-4);border-radius:var(--od-panel-radius);z-index:1}
+dialog {padding:0;inline-size:min(560px,calc(100vw - var(--od-space-8)));max-height:94dvh;color:var(--od-text);background:var(--od-surface);border:1px solid var(--od-line);border-radius:var(--od-panel-radius)}dialog::backdrop{background:var(--od-overlay)}
+.dialog-head{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--od-line);padding:var(--od-space-2) var(--od-space-4)}
+.dialog-body{padding:var(--od-space-4);display:grid;gap:var(--od-space-3);min-width:0}.dialog-body label{display:grid;gap:var(--od-space-1);min-width:0}.dialog-body textarea{min-height:calc(var(--od-hit) * 2);width:100%;resize:vertical}.dialog-body label :is(input:not([type=checkbox]),select){width:100%;min-width:0}.dialog-body input[type=checkbox]{accent-color:var(--od-action)}
+.dialog-foot{display:flex;justify-content:flex-end;gap:var(--od-space-2);flex-wrap:wrap;padding:var(--od-space-3) var(--od-space-4);border-top:1px solid var(--od-line)}
+@media(max-width:700px){main,header{padding:var(--od-space-3)}.pipeline-row{grid-template-columns:minmax(0,1fr);gap:var(--od-space-2)}.card{padding:var(--od-space-4)}.review-meta{align-items:flex-start}.settings{inline-size:100%;max-inline-size:100%;margin:auto 0 0;inset:auto 0 0;border-radius:var(--od-panel-radius) var(--od-panel-radius) 0 0}.dialog-foot button{min-height:var(--od-hit)}}
+</style></head><body>
+<header><div class="brand"><i data-icon="AudioLines"></i>OmniDuplex</div><button type="button" id="theme" aria-label="切换深浅主题"><span data-icon="Moon"></span></button></header>
+<main>
+<div class="between review-meta"><div><h1>语音合成模型选择 · 评审</h1><small>应用详情 → 模型配置 · 合成数据，不连接推理或供应商</small></div>
+<label class="row">演示目录<select id="scenario" aria-label="演示目录"><option value="ready">可用本地和云端</option><option value="local">仅有本地</option><option value="unavailable">原云端绑定不可用</option><option value="failed">云端目录读取失败</option></select></label></div>
+<section class="card"><h2>流水线模型</h2>
+<div class="pipeline-row"><div><strong>语音识别</strong><small>ASR · 只读</small></div><div class="picker"><span class="label">Xinference / seaco-parafomer-zh</span><span class="badge">ASR</span></div></div>
+<div class="pipeline-row"><div><strong>响应判定</strong><small>Judge · 只读</small></div><div class="picker"><span class="label">服务端配置 · JUDGE</span><span class="badge">JUDGE</span></div></div>
+<div class="pipeline-row"><div><strong>语言模型</strong><small>LLM</small></div><div class="picker"><span class="label">硅基流动 / Qwen3.5-9B</span><span class="badge">CHAT</span></div></div>
+<div class="pipeline-row"><div><strong>语音合成</strong><small>TTS</small></div><div id="voice-section"></div></div>
+<p class="notice">选择模型、在弹窗点击「确定」都会先进入草稿；仍需使用下方「保存配置」并确认才正式保存。示例只使用已授权物料，不显示供应商凭据。</p>
+</section>
+<div class="between savebar" id="savebar" hidden><small>有未保存的修改 · 跨页保留草稿</small><div class="row"><button type="button" id="discard">撤销修改</button><button type="button" id="save" class="primary">保存配置</button></div></div>
+<p id="result" role="status"></p>
+</main>
+<dialog id="settings" class="settings" aria-labelledby="settings-heading"><div class="dialog-head"><h2 id="settings-heading">配置语音合成</h2><button type="button" data-icon="X" id="settings-close" aria-label="关闭配置"></button></div><form id="params"><div class="dialog-body" id="fields"></div><div class="dialog-foot"><button type="button" id="restore" class="text">恢复默认值</button><button type="submit" id="apply" class="primary">确定</button></div></form></dialog>
+<dialog id="save-dialog" aria-labelledby="save-heading"><div class="dialog-head"><h2 id="save-heading">保存应用配置</h2></div><div class="dialog-body"><p>将一并保存模型、会话和工具的修改。当前连接会断开，请在空闲时操作。</p></div><div class="dialog-foot"><button type="button" id="cancel-save">取消</button><button type="button" class="primary" id="confirm-save">确认保存</button></div></dialog>
+<script src="ui/icons.js"></script><script>
+const $=(s)=>document.querySelector(s);
+const models={local:{name:'本地 TTS',voices:['Vivian','Serena'],params:{voice:'Vivian',style:'专业客服',prompt:'以专业客服的口吻说话，亲切而克制。'}},cloudA:{name:'MiniMax / speech-2.8-hd',voices:['示例音色 A','示例音色 B'],params:{voice:'',speed:''}},cloudB:{name:'千问 / cosyvoice-v3.5-plus',voices:['演示标准音','演示亲切音'],params:{voice:'',speed:''}}};
+let demo='ready',saved='local',chosen='local',params={},savedParams={},draft=false;
+const modelTitle=(v)=>models[v]?.name??'当前绑定不可用';
+const form=$('#params'),dialog=$('#settings'),save=$('#save-dialog');
+function escape(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function render(){
+ const opts=demo==='ready'||demo==='unavailable'?Object.keys(models):['local'];
+ const unsupported=!opts.includes(chosen);
+ $('#voice-section').innerHTML='<div class="picker"><span data-icon="Blocks">'+icons.Blocks+'</span><select id="model" aria-label="TTS 模型">'+(unsupported?'<option selected disabled value="'+chosen+'">'+(demo==='failed'?'无法读取当前绑定':'当前绑定不可用')+'</option>':'')+opts.map(v=>'<option value="'+v+'" '+(chosen===v?'selected':'')+'>'+models[v].name+'</option>').join('')+'</select><button type="button" class="text" id="open" aria-label="配置语音合成" '+(unsupported?'disabled':'')+'>'+icons.SlidersHorizontal+'</button></div>'+
+ (demo==='local'?'<p class="notice">当前没有已授权的云端 TTS 模型，可使用本地 TTS。</p>':
+ demo==='failed'?'<div class="notice warning between" role="alert">无法读取云端 TTS 模型目录，原绑定不会自动改为本地。<button type="button" id="retry">重试</button></div>':
+ unsupported?'<p class="notice warning" role="alert">当前绑定不可用。原选择保留，请显式换到可用模型。</p>':'');
+ $('#model').onchange=e=>{const next=e.target.value;if(next===chosen)return;chosen=next;params=next===saved?{...savedParams}:{};draft=true;render();$('#model').focus()};
+ $('#open').onclick=()=>openSettings();
+ const retry=$('#retry');if(retry)retry.onclick=()=>{demo='unavailable';$('#scenario').value=demo;render();$('#model').focus()};
+ $('#savebar').hidden=!draft;$('#save').disabled=unsupported;
+}
+function paintFields(values){
+ const m=models[chosen],local=chosen==='local';
+ const choices=(items,current,defaultLabel='')=> (defaultLabel?'<option value="">'+defaultLabel+'</option>':'')+items.map(v=>'<option '+(current===v?'selected':'')+'>'+escape(v)+'</option>').join('');
+ $('#fields').innerHTML='<small>'+m.name+'</small>'+
+ (local?'<label>发音人<select name="voice">'+choices(m.voices,values.voice??m.params.voice)+'</select></label><label>语音风格<select name="style">'+choices(['专业客服','自然交谈','自定义'],values.style??m.params.style)+'</select></label><label>合成提示词<textarea name="prompt">'+escape(values.prompt??m.params.prompt)+'</textarea></label>':
+ '<label>音色<select name="voice">'+choices(m.voices,values.voice??'','使用模型默认音色')+'</select></label><label>语速<input name="speed" type="number" step="any" min=".5" max="2" placeholder="使用模型默认" value="'+escape(values.speed??'')+'"></label>');
+}
+function openSettings(){paintFields(params);dialog.showModal()}
+$('#restore').onclick=()=>paintFields({});
+$('#settings-close').onclick=()=>dialog.close();
+dialog.addEventListener('close',()=>$('#open')?.focus());
+form.onsubmit=e=>{e.preventDefault();params=Object.fromEntries([...new FormData(form)].filter(([,v])=>v!==''));draft=true;dialog.close();render();$('#open').focus();$('#result').textContent='参数已加入草稿，尚未保存。'};
+$('#save').onclick=()=>save.showModal();$('#cancel-save').onclick=()=>save.close();
+$('#confirm-save').onclick=()=>{saved=chosen;savedParams={...params};draft=false;save.close();render();$('#result').textContent='示例已保存：'+modelTitle(saved)+'。未请求任何服务。';$('#model').focus()};
+$('#discard').onclick=()=>{chosen=saved;params={...savedParams};draft=false;render();$('#result').textContent='已撤销未保存的修改。';$('#model').focus()};
+$('#scenario').onchange=e=>{demo=e.target.value;saved=chosen=demo==='failed'||demo==='unavailable'?'lost':'local';params={};savedParams={};draft=false;$('#result').textContent='';render()};
+$('#theme').onclick=e=>{const d=document.documentElement;d.dataset.theme=d.dataset.theme==='dark'?'light':'dark';e.currentTarget.innerHTML=icons[d.dataset.theme==='dark'?'Sun':'Moon']};
+document.querySelectorAll('[data-icon]').forEach(node=>node.innerHTML=icons[node.dataset.icon]??'');
+render();
+</script></body></html>

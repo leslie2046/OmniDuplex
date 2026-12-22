@@ -76,3 +76,33 @@ test('D-12、D-57 从快速接入到站内文档，保留权限和占位符',asy
   await page.setViewportSize({width:390,height:844})
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy()
 })
+
+for(const theme of ['light','dark'])test('应用卡片名称悬停无下划线，保留卡片焦点和链接 · '+theme,async({page})=>{
+  await page.addInitScript(value=>localStorage.setItem('od-theme',value),theme)
+  await session(page)
+  await page.route('**/api/me/apps',r=>r.fulfill({json:[own,shared]}))
+  await page.route('**/api/me/apps/available-api*-models*',r=>r.fulfill({json:[]}))
+  await page.goto('/apps')
+  await expect(page.locator('html')).toHaveAttribute('data-theme',theme)
+  const link=page.getByRole('link',{name:'本人应用',exact:true})
+  await expect(link).toHaveAttribute('href','/apps/app_own')
+  await link.hover()
+  await expect(link).toHaveCSS('text-decoration-line','none')
+  const card=page.locator('.appCard').filter({has:link})
+  expect(await card.evaluate(el=>{
+    const value=document.createElement('span')
+    value.style.color='var(--od-link)'
+    el.append(value)
+    const matches=getComputedStyle(value).color===getComputedStyle(el).borderTopColor
+    value.remove()
+    return matches
+  })).toBe(true)
+  await page.keyboard.press('Tab')
+  await link.focus()
+  await expect(link).toBeFocused()
+  expect(await link.evaluate(el=>getComputedStyle(el,'::after').outlineStyle)).toBe('solid')
+  await expect(link).toHaveCSS('text-decoration-line','none')
+  await link.press('Enter')
+  await expect(page).toHaveURL('/apps/app_own')
+  await expect(page.getByRole('region',{name:'快速接入'})).toBeVisible()
+})

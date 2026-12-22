@@ -33,6 +33,7 @@ body {
 .od-card-entry .od-card-link:focus-visible { outline: none; }
 .od-card-link:focus-visible::after { outline: var(--od-focus) solid var(--od-link); outline-offset: var(--od-space-1); }
 .od-card-entry :is(button,a):not(.od-card-link) { position: relative; z-index: 1; }
+.od-card-metric-value { font-family:var(--od-font);font-size:var(--od-heading);font-weight:700; }
 .od-detail-row { cursor: pointer; }
 :is(tr.od-detail-row:hover,tr.od-detail-row:focus-within)>td,
 article.od-detail-row:is(:hover,:focus-within) { background: var(--od-bg); }

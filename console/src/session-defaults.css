@@ -6,6 +6,7 @@
 .cfgSave {position:sticky;bottom:var(--od-space-2);z-index:5;box-shadow:var(--od-elevation)}
 .cfgPick,.cfgName,.cfgControl {display:flex;align-items:center;gap:var(--od-space-2);min-width:0}
 .cfgPick {width:72%;background:var(--od-bg);border-radius:var(--od-control-radius);padding:var(--od-space-1) var(--od-space-2);border:1px solid var(--od-line)}
+.cfgTtsStatus { flex-basis:100%;min-width:0 }
 .cfgPick:focus-within {border-color:var(--od-action)}
 .cfgPick>.ant-select,.cfgPick>.cfgName,.cfgControl .ant-slider {flex:1;min-width:0}
 .cfgPick>.cfgName {padding-inline:var(--od-space-3)}
@@ -24,7 +25,7 @@
 .cfgToolPager {flex-wrap:wrap;gap:var(--od-space-2)}
 .cfgToolPager .tools {max-width:100%}
 @media(max-width:700px){
-  .cfgToolPager .ant-btn {min-height:var(--od-hit)}
+  .cfgToolPager .ant-btn,.cfgPick .cfgTtsSettings {min-height:var(--od-hit)}
 
   .cfgPick,.cfgControl,.cfgParams .cfgRow>div:first-child,.cfgPipeline .cfgRow>div:first-child {flex:0 0 100%}
   .cfgPick .ant-tag {display:none}

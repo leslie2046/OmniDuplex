@@ -1,6 +1,6 @@
 import {useRef,useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
-import {Alert,Button,Empty,Icon,Input,Notice,Pagination,Select,Spin,Table} from './ui'
+import {Alert,Button,Empty,Icon,Input,Notice,Pagination,Select,Spin,Table,drawerRow} from './ui'
 import {request,type Session} from './client'
 import {consoleZone, defaultConsoleZone, relativeConsoleDate, zonedClock, zonedStamp} from './console-time'
 import wave from '../.generated/wave.svg?raw'
@@ -52,7 +52,9 @@ export default function DashboardPanel({session}:{session:Session}){
   const detail=opened&&(data?.rows.find(row=>row.id===opened.id)??opened)
   const platformHistory=data?.session_history_scope==='issuer'
   const clear=()=>{setApp('');setPeriod('1');setStart(today);setEnd(today);setPage(1);setQuery('')}
-  const action=(row:Row)=><Button type="link" icon={<Icon name="ChevronRight" size={16}/>} onClick={event=>{trigger.current=event.currentTarget;setOpened(row)}}>详情</Button>
+  const open=(row:Row,element:HTMLElement)=>{trigger.current=element;setOpened(row)}
+  const rowAction=(row:Row)=>drawerRow(element=>open(row,element))
+  const action=(row:Row)=><Button type="link" aria-haspopup="dialog" icon={<Icon name="ChevronRight" size={16}/>} onClick={event=>open(row,event.currentTarget)}>详情</Button>
   const changeInterval=(value:number)=>{
     setInterval(value)
     try {localStorage.setItem(refreshKey,String(value))} catch { /* Storage is optional. */ }
@@ -79,7 +81,7 @@ export default function DashboardPanel({session}:{session:Session}){
         aria-label="搜索会话 ID 或应用" value={q} maxLength={100} onChange={event=>{setQuery(event.target.value);setPage(1)}}/></div></div>
         {!platformHistory&&<Notice>当前 Console API 版本未提供平台会话记录，请同步更新 Console API 和 Web。</Notice>}
         {!data.rows.length?<Empty description="没有匹配的会话"/>:<>
-          <div className="wide"><Table<Row> flat rowKey="id" dataSource={data.rows} pagination={false} columns={[
+          <div className="wide"><Table<Row> flat rowKey="id" dataSource={data.rows} onRow={rowAction} pagination={false} columns={[
             {title:'会话 ID',render:(_,r)=><code title={r.id}>{r.id.slice(0,12)}…{r.id.slice(-6)}</code>},
             {title:'应用',render:(_,r)=>appName(r)},
             {title:'用户',render:(_,r)=>r.user_username??'—'},
@@ -88,7 +90,7 @@ export default function DashboardPanel({session}:{session:Session}){
             {title:'结束时间',render:(_,r)=>zonedStamp(r.ended_at,zone)},
             {title:'操作',render:(_,r)=>action(r)},
           ]}/></div>
-          <div className="narrow">{data.rows.map(r=><article key={r.id}><code title={r.id}>{r.id.slice(0,12)}…{r.id.slice(-6)}</code>
+          <div className="narrow">{data.rows.map(r=><article key={r.id} {...rowAction(r)}><code title={r.id}>{r.id.slice(0,12)}…{r.id.slice(-6)}</code>
             <dl className="dashboardRecordFacts">
               <div><dt>应用</dt><dd>{appName(r)}</dd></div><div><dt>用户</dt><dd>{r.user_username??'—'}</dd></div>
               <div><dt>状态</dt><dd>{badge(r)}</dd></div><div><dt>开始时间</dt><dd>{zonedStamp(r.started_at,zone)}</dd></div>
