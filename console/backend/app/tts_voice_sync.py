@@ -97,7 +97,9 @@ async def minimax_voices(client, origin, key, diagnostic=None):
                     diagnostic.reason = "provider_status"
             if code != 0 or not isinstance(has_more, bool):
                 raise ValueError("MiniMax voice query failed")
-            entries = payload.get(category)
+            # Request category "system" is returned as "system_voice" by MiniMax.
+            # Only fall back when the canonical key is absent, never if its value is malformed.
+            entries = payload.get("system_voice", payload.get("system")) if category == "system" else payload.get(category)
             if entries is None and category == "voice_cloning" and not has_more:
                 entries = []
             if not isinstance(entries, list) or (category == "system" and not entries and not seen):
