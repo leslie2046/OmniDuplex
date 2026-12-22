@@ -3,7 +3,7 @@ import AppMonitor from './app-monitor'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, CopyButton, Dialog, Drawer, Empty, Icon, Input, Select, Spin, Switch, Tag, Notice, Table, Pagination } from './ui'
-import { formatTime, queries, request, type Session } from './client'
+import { ApiError, formatTime, queries, request, type Session } from './client'
 import { followLink, getPath, navigate } from './router'
 import type { Schema, ApiBody, ApiResponse } from './api-contract'
 import SessionLogs from './session-logs'
@@ -143,6 +143,48 @@ function KeyList({rows,app,busy,open,tools,enable}:{rows:Key[],app:App,busy:bool
   </>
 }
 
+function AppQuickAccess({app,own,wsUrl,llmBinding,ttsBinding,refresh,error}:{app:App;own:boolean;wsUrl:string;
+  llmBinding:string;ttsBinding:string;refresh:()=>Promise<{isError:boolean}>;error:boolean}){
+  const [status,setStatus]=useState<'idle'|'checking'|'checked'|'error'>('idle')
+  const canConnect=canConnectApp(app)
+  async function check(){
+    setStatus('checking')
+    try{setStatus((await refresh()).isError?'error':'checked')}
+    catch{setStatus('error')}
+  }
+  const result=!app.enabled?'请先启用应用':!canConnect?'请检查推理模式与模型绑定':
+    !app.active_keys?'请先创建有效密钥':'应用已启用，推理模式支持实时接入，且已有有效密钥。此检查不验证推理连接。'
+  return <div className="appSplit appQuickAccess">
+    <section className="panel appQuickConnection" aria-labelledby="app-quick-title">
+      <div><h2 id="app-quick-title">快速接入</h2><small>连接地址与接入检查</small></div>
+      {canConnect?<div className="appQuickEndpoint">
+        <strong>Realtime WebSocket 地址</strong><code className="snippet">{wsUrl}</code>
+      </div>:<Notice>实时网关暂未开放此推理模式。</Notice>}
+      <div className="tools">
+        {canConnect&&<CopyButton key={wsUrl} value={wsUrl} label="复制地址"/>}
+        <Button icon={<Icon name="ShieldCheck" size={16}/>} type="default" loading={status==='checking'}
+          onClick={()=>void check()}>检查接入配置</Button>
+      </div>
+      {status==='error'||error?<Alert type="error" message="无法读取配置"/>:
+        status==='checked'?<div role="status"><Notice>{result}{own&&app.enabled&&canConnect&&!!app.active_keys&&' 可通过在线调试验证推理连接。'}</Notice></div>:null}
+      <div className="tools appQuickLinks">
+        {own&&<Button href={address(app.id)+'/keys'} icon={<Icon name="KeyRound"/>}>管理密钥</Button>}
+        <Button href={'/guide/'+encodeURIComponent(app.id)} icon={<Icon name="BookOpen"/>}>查看接入文档</Button>
+      </div>
+    </section>
+    <section className="panel appQuickInfo" aria-labelledby="app-quick-info">
+      <h2 id="app-quick-info">应用信息</h2>
+      <dl><dt>App ID</dt><dd><code>{app.id}</code></dd>
+        <dt>推理模式</dt><dd>{appModes[app.model]}</dd><dt>调用标识</dt><dd><code>{app.model}</code></dd>
+        {app.model==='cascade'&&<><dt>LLM 绑定</dt><dd>{llmBinding}</dd><dt>ASR 绑定</dt><dd>{app.asr_model_id||'本地 ASR'}</dd></>}
+        {canConnect&&<><dt>TTS 绑定</dt><dd>{ttsBinding}</dd></>}
+        <dt>云端工具</dt><dd>{app.mcp_tool_count??'—'} 个 <a href={address(app.id)+'/tools'} onClick={followLink}>管理授权</a></dd>
+        <dt>有效密钥</dt><dd>{app.active_keys} 把</dd><dt>用途</dt><dd>{app.description||'未填写'}</dd>
+      </dl>
+    </section>
+  </div>
+}
+
 export default function Apps({session,route}:{session:Session;route:string}){
   const [query,setQuery]=useState('')
   const [modeFilter,setModeFilter]=useState('')
@@ -251,10 +293,12 @@ export default function Apps({session,route}:{session:Session;route:string}){
   const ttsModel=ttsCatalog.data?.find(item=>item.id===current?.tts_model_id)
   const ttsBinding=ttsModel?ttsModel.provider_name+' / '+ttsModel.model_id:
     !current?.tts_model_id?'本地 TTS':ttsCatalog.isPending?'读取中…':ttsCatalog.isError?'无法读取绑定':'当前绑定不可用'
-  const [checked,setChecked]=useState('')
   const wsUrl=endpoint.origin+'/v1/realtime?model='+current?.model
+  // Keep retry available after transient failures, but never display cached app details after a denial.
+  const transientReadFailure=list.error instanceof TypeError||list.error instanceof ApiError&&list.error.status>=500
+  const showQuickReadError=!!current&&tab===''&&transientReadFailure
   return <>
-    {list.isPending?<Spin/>:list.error?<><h1>{id||creating?'应用':'我的应用'}</h1><section className="panel appListState" role="alert">
+    {list.isPending?<Spin/>:list.error&&!showQuickReadError?<><h1>{id||creating?'应用':'我的应用'}</h1><section className="panel appListState" role="alert">
       <span className="appListStateIcon"><Icon name="CloudOff" size={24}/></span><h2>未能加载应用列表</h2>
       <p>读取应用列表失败。请检查网络后重试。</p>
       <Button type="primary" loading={list.isFetching} icon={<Icon name="RotateCcw"/>} onClick={()=>list.refetch()}>重新加载</Button>
@@ -306,25 +350,9 @@ export default function Apps({session,route}:{session:Session;route:string}){
         {!operation&&error&&<Alert type="error" message={error}/>}
         {keys.isPending?<Spin/>:keys.error?<Alert type="error" message="读取密钥失败" action={<Button onClick={()=>keys.refetch()}>重试</Button>}/>:
           <KeyList enable={enable} key={id} rows={keys.data} app={current} busy={busy} open={open} tools={mcpGrants.data?.tools.filter(t=>t.selected&&t.available).map(t=>t.name)}/>}
-      </section>:tab!==''?<section className="panel"><Empty description="找不到此页面"/><Button href={address(current.id)}>返回快速接入</Button></section>:<div className="appSplit">
-        <section className="panel"><h2>快速接入</h2>
-          {!canConnect&&<p>实时网关暂未开放此推理模式。</p>}
-          <div className="tools">
-            {own&&<Button href={address(id)+'/keys'} icon={<Icon name="KeyRound"/>}>管理密钥</Button>}
-            <Button href={'/guide/'+encodeURIComponent(id)} icon={<Icon name="BookOpen"/>}>查看接入文档</Button>
-          </div>
-        </section>
-        <section className="panel"><h2>应用信息</h2><dl><dt>App ID</dt><dd>{id}</dd>
-          <dt>推理模式</dt><dd>{appModes[current.model]}</dd><dt>调用标识</dt><dd>{current.model}</dd>{current.model==='cascade'&&<><dt>LLM 绑定</dt><dd>{findLlmChoice(models.choices,current.provider_model_id??null,!!(current.asr_model_id||current.tts_model_id))?.label??llmPlaceholder(models,current.provider_model_id)}</dd><dt>ASR 绑定</dt><dd>{current.asr_model_id||'本地 ASR'}</dd></>}
-          {canConnect&&<><dt>TTS 绑定</dt><dd>{ttsBinding}</dd></>}
-          <dt>云端工具</dt><dd>{current.mcp_tool_count??'—'} 个 <a href={address(current.id)+'/tools'} onClick={followLink}>管理授权</a></dd><dt>有效密钥</dt><dd>{current.active_keys} 把</dd><dt>用途</dt><dd>{current.description||'未填写'}</dd></dl>
-          <h3>接入检查</h3>
-          {canConnect&&<><code className="snippet">{wsUrl}</code><CopyButton value={wsUrl} label="复制地址"/></>}
-          <Button onClick={async()=>{const result=await list.refetch();setChecked(result.isError?'无法读取配置':id)}}>检查接入配置</Button>
-          {checked===id&&<Notice>{!current.enabled?'请先启用应用':!canConnect?'请检查推理模式与模型绑定':!current.active_keys?'请先创建有效密钥':'应用、模型绑定和密钥检查通过。可通过在线调试验证推理连接。'}</Notice>}
-          {checked==='无法读取配置'&&<Alert type="error" message={checked}/>}
-        </section>
-      </div>}
+      </section>:tab!==''?<section className="panel"><Empty description="找不到此页面"/><Button href={address(current.id)}>返回快速接入</Button></section>:<AppQuickAccess key={current.id} app={current} own={own} wsUrl={wsUrl}
+        llmBinding={findLlmChoice(models.choices,current.provider_model_id??null,!!(current.asr_model_id||current.tts_model_id))?.label
+          ??llmPlaceholder(models,current.provider_model_id)} ttsBinding={ttsBinding} refresh={()=>list.refetch()} error={list.isRefetchError}/>}
     </>}
     <Dialog open={!!managed} title={managed?'管理应用 · '+managed.name:'管理应用'} footer={null} onCancel={()=>setManagedId(undefined)}>
       {managed&&<div className="appForm"><Button icon={<Icon name="ArrowUpRight"/>} href={address(managed.id)} onClick={()=>setManagedId(undefined)}>应用详情</Button><Button onClick={()=>{setManagedId(undefined);open('edit',managed)}}>编辑应用</Button>{owns(managed)&&<><Button icon={<Icon name="Power"/>} onClick={()=>{setManagedId(undefined);open('toggle',managed)}}>{managed.enabled?'停用应用':'启用应用'}</Button><Button danger onClick={()=>{setManagedId(undefined);open('delete',managed)}}>删除应用</Button></>}</div>}

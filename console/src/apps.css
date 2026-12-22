@@ -77,3 +77,21 @@ pre.snippet { white-space:pre-wrap;max-height:45vh;overflow:auto }
 @media(max-width:700px){ .appListState { min-block-size:calc(10 * var(--od-space-8)) } .appFiltersBar { grid-template-columns:minmax(0,1fr) } .appFiltersBar .appFilters { grid-template-columns:minmax(0,1fr) } }
 .developerGuideSections { display:grid;gap:var(--od-gap);min-width:0 }
 .keyControl { display:inline-flex;align-items:center;gap:var(--od-space-2);white-space:nowrap }
+
+
+/* Reviewed application quick access: actions first; metadata stays separate. */
+.appQuickAccess { grid-template-columns:minmax(0,1.35fr) minmax(0,1fr) }
+.appQuickAccess>.panel { min-width:0;align-content:start;gap:var(--od-space-4) }
+.appQuickConnection>div:first-child small { display:block;margin-top:var(--od-space-1) }
+.appQuickEndpoint { display:grid;gap:var(--od-space-2);min-width:0 }
+.appQuickEndpoint .snippet { border:1px solid var(--od-line);padding:var(--od-space-3);min-width:0 }
+.appQuickLinks { padding-top:var(--od-space-4);margin-top:var(--od-space-1);border-top:1px solid var(--od-line) }
+.appQuickInfo dl { display:grid;grid-template-columns:minmax(0,.7fr) minmax(0,1.3fr);gap:var(--od-space-3);margin:0 }
+.appQuickInfo dt { color:var(--od-muted) }
+.appQuickInfo dd { text-align:end;min-width:0;margin:0;overflow-wrap:anywhere }
+.appQuickInfo dd code { font-family:var(--od-mono) }
+.appQuickInfo dd a { color:var(--od-link) }
+@media(max-width:700px){
+  .appQuickAccess { grid-template-columns:minmax(0,1fr);gap:var(--od-space-3) }
+  .appQuickAccess .ant-btn { min-height:var(--od-hit) }
+}
