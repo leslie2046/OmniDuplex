@@ -8,7 +8,6 @@ import json
 import re
 from datetime import date, datetime
 from typing import Literal
-from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -17,7 +16,7 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from .access import now
-from .console_time import ZONE_NAMES, configured_zone, date_bounds
+from .console_time import configured_zone, date_bounds, zone_info
 from .models import ModelProvider, ProviderAsrSample, ProviderModel, ProviderUsageSample, RealtimeResponse, RealtimeSession, User
 from .provider_credentials import CredentialError, decrypt, model_identity
 from .provider_presets import valid_root
@@ -167,7 +166,7 @@ def provider_usage_router(cfg, database, admin):
                        app_id: str | None = Query(None, max_length=36),
                        key_id: str | None = Query(None, max_length=36)) -> ProviderUsageView:
         owned(db, actor, provider_id)
-        zone = ZoneInfo(ZONE_NAMES[configured_zone(db, actor.issuer)])
+        zone = zone_info(configured_zone(db, actor.issuer))
         start, end, lower, upper = date_bounds(start, end, now(), zone)
         sample, session = ProviderUsageSample, RealtimeSession
         scope = [User.issuer == actor.issuer, session.provider_id == provider_id,
@@ -211,7 +210,7 @@ def provider_usage_router(cfg, database, admin):
                            app_id: str | None = Query(None, max_length=36),
                            key_id: str | None = Query(None, max_length=36)) -> ProviderAsrUsageView:
         owned(db, actor, provider_id)
-        zone = ZoneInfo(ZONE_NAMES[configured_zone(db, actor.issuer)])
+        zone = zone_info(configured_zone(db, actor.issuer))
         start, end, lower, upper = date_bounds(start, end, now(), zone)
         sample, session = ProviderAsrSample, RealtimeSession
         scope = [User.issuer == actor.issuer, session.asr_provider_id == provider_id,

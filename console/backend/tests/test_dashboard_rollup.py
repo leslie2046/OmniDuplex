@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.access import now
 from app.main import create_app
-from app.models import Application, ProviderAsrSample, RealtimeMcpCall, RealtimeResponse, RealtimeSession, User
+from app.models import Application, PlatformSettings, ProviderAsrSample, RealtimeMcpCall, RealtimeResponse, RealtimeSession, User
 from tests.test_access import change, profile, setup, signin
 
 
@@ -15,8 +15,8 @@ def test_hourly_dashboard_uses_active_leases_and_deduplicated_input_hours(setup,
     settings = admin.get("/api/admin/settings").json()
     assert settings["time_zone"] == "UTC+08:00"
     change_zone = {"site_name": settings["site_name"], "auto_approve": settings["auto_approve"], "version": settings["version"]}
-    changed = admin.patch("/api/admin/settings", json={**change_zone, "time_zone": "UTC"}).json()
-    assert changed["time_zone"] == "UTC"
+    changed = admin.patch("/api/admin/settings", json={**change_zone, "time_zone": "Africa/Abidjan"}).json()
+    assert changed["time_zone"] == "Africa/Abidjan"
     uid = profile(admin)["id"]
     app = admin.post("/api/me/apps", json={"name": "Dashboard", "model": "cascade"}).json()
     day = datetime(2026, 12, 20, tzinfo=timezone.utc)
@@ -63,7 +63,13 @@ def test_hourly_dashboard_uses_active_leases_and_deduplicated_input_hours(setup,
     assert rows["active"]["active"] and rows["active"]["user_id"] == uid
     assert not rows["orphan"]["active"] and rows["orphan"]["ended_at"] is None
     assert rows["finished"]["ended_at"].startswith("2026-12-20T05:00:00")
-    assert admin.patch("/api/admin/settings", json={**change_zone, "version": changed["version"], "time_zone": "UTC+08:00"}).is_success
+    # Simulate an existing legacy deployment value, not a newly selectable fixed zone.
+    engine = create_engine(setup.database_url.get_secret_value())
+    try:
+        with Session(engine) as db, db.begin():
+            db.get(PlatformSettings, setup.oidc_issuer).time_zone = "UTC+08:00"
+    finally:
+        engine.dispose()
     local = admin.get("/api/me/dashboard", params={"app_id": app["id"]}).json()
     assert local["sessions"] == 5
     assert local["hours"][0]["hour"] == "2026-12-19T16:00:00Z"

@@ -1,0 +1,16 @@
+.odSearchChoice{position:relative;min-width:0;display:grid;gap:var(--od-space-2)}
+.odSearchChoiceLabel{font-weight:600}
+.odSearchChoiceTrigger,.odSearchChoiceList button{display:flex;align-items:center;justify-content:space-between;gap:var(--od-space-2);text-align:start;font:inherit;color:var(--od-text);background:var(--od-surface);border:1px solid var(--od-line);border-radius:var(--od-control-radius);padding:var(--od-space-2) var(--od-space-3);min-height:var(--od-control);cursor:pointer;min-width:0}
+.odSearchChoiceTrigger[data-placeholder],.odSearchChoiceTrigger [data-placeholder]{color:var(--od-muted)}
+.odSearchChoiceTrigger span,.odSearchChoiceList button span{min-width:0;overflow-wrap:anywhere}
+.odSearchChoiceTrigger svg,.odSearchChoiceList button svg{flex:none}
+.odSearchChoiceTrigger:disabled{cursor:not-allowed;color:var(--od-muted)}
+.odSearchChoiceTrigger:focus-visible{outline:var(--od-focus) solid var(--od-action);outline-offset:var(--od-focus)}
+.odSearchChoicePopup{position:absolute;top:100%;inset-inline:0;margin-block-start:var(--od-space-1);z-index:4;display:grid;gap:var(--od-space-2);padding:var(--od-space-2);background:var(--od-surface);border:1px solid var(--od-line);border-radius:var(--od-control-radius);box-shadow:var(--od-elevation)}
+.odSearchChoiceList{position:relative;display:grid;gap:var(--od-space-1);max-height:min(40vh,calc(6 * var(--od-hit)));overflow:auto;overscroll-behavior:contain}
+.odSearchChoiceList button{min-height:var(--od-hit);border-color:transparent;transition:background var(--od-fast)}
+.odSearchChoiceList button:hover,.odSearchChoiceList button[data-active],.odSearchChoiceList button[aria-selected="true"]{background:var(--od-selected)}
+.odSearchChoiceList button[aria-selected="true"]{border-color:var(--od-action);color:var(--od-link)}
+.odSearchChoiceEmpty{display:grid;gap:var(--od-space-2);justify-items:center;padding:var(--od-space-6) var(--od-space-2);color:var(--od-muted)}
+.odSearchChoiceCount{color:var(--od-muted);padding-inline:var(--od-space-2)}
+@media(max-width:700px){.odSearchChoicePopup{position:static;z-index:auto}}

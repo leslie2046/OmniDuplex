@@ -7,6 +7,7 @@ import '../../.generated/tokens.css'
 import './ui.css'
 import './workspace.css'
 import { followLink } from '../router'
+export {SearchChoice, type SearchOption} from './search-choice'
 export {HourlyChart, type HourlyPoint, type HourlyReading} from './hourly-chart'
 
 export type Mode = keyof typeof palette
