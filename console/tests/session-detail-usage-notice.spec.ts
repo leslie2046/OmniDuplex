@@ -1,7 +1,7 @@
 import {expect,test,type Page} from '@playwright/test'
 
 const stamp='2026-12-19T11:00:00Z'
-const detail={id:'session_fixture',app_id:'app_fixture',app_name:'语音示例',source:'browser',status:'ended',
+const detail={id:'session_fixture',app_id:'app_fixture',app_name:'语音示例',source:'browser',status:'ended',can_read_messages:false,app_version:1,duration_seconds:60,model:'cascade',
   started_at:stamp,ready_at:null,ended_at:'2026-12-19T11:01:00Z'}
 const app={id:'app_fixture',name:'语音示例',owner_id:1,creator:'demo',enabled:true,model:'cascade',version:1,active_keys:1}
 const row={...detail,app_version:1,duration_seconds:60,ended_at:detail.ended_at,end_reason:'client_closed'}
@@ -27,26 +27,30 @@ async function fixtures(page:Page,role:'user'|'admin'){
   return ranges
 }
 
-test('D-09 从仪表盘和应用抽屉打开独立详情，深链接刷新和返回都正常',async({page})=>{
+test('D-09 两个会话抽屉无需跳转，独立详情仍支持深链接刷新和返回',async({page})=>{
   await fixtures(page,'user')
   await page.goto('/dashboard')
   await page.getByRole('button',{name:'详情',exact:true}).click()
-  await page.getByRole('dialog',{name:'会话详情'}).getByRole('link',{name:'打开详情页'}).click()
+  await expect(page.getByRole('dialog',{name:'会话详情'}).getByRole('heading',{name:'对话记录'})).toBeVisible()
+  await expect(page.getByText('打开详情页')).toHaveCount(0)
+  await page.goto('/sessions/session_fixture')
   await expect(page).toHaveURL('/sessions/session_fixture')
   await expect(page.getByRole('heading',{name:'连接事件'})).toBeVisible()
-  await expect(page.getByRole('heading',{name:'响应性能'})).toBeVisible()
+  await expect(page.getByRole('heading',{name:'对话记录'})).toBeVisible()
   await page.reload()
-  await expect(page.getByText('未记录',{exact:true})).toBeVisible()
+  await expect(page.getByText('这次连接未记录参数快照。').last()).toBeVisible()
   await page.goBack()
   await expect(page).toHaveURL('/dashboard')
   await page.goto('/apps/app_fixture/logs')
   await page.getByRole('button',{name:'详情',exact:true}).click()
-  await page.getByRole('dialog',{name:'会话详情'}).getByRole('link',{name:'打开详情页'}).click()
+  await expect(page.getByRole('dialog',{name:'会话详情'}).getByRole('heading',{name:'对话记录'})).toBeVisible()
+  await expect(page.getByText('打开详情页')).toHaveCount(0)
+  await page.goto('/sessions/session_fixture?from=app')
   await expect(page).toHaveURL('/sessions/session_fixture?from=app')
-  await expect(page.getByRole('link',{name:'返回会话记录'})).toHaveAttribute('href','/apps/app_fixture/logs')
+  await expect(page.getByRole('link',{name:'返回应用日志'})).toHaveAttribute('href','/apps/app_fixture/logs')
   await page.goto('/sessions/not-found')
   await expect(page.getByText('会话不存在、无权访问或暂时无法读取')).toBeVisible()
-  await expect(page.getByRole('heading',{name:'响应性能'})).toHaveCount(0)
+  await expect(page.getByRole('heading',{name:'对话记录'})).toHaveCount(0)
 })
 
 test('D-19 应用监测按小时统计，日志无图表',async({page})=>{

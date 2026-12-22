@@ -1,12 +1,14 @@
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from .models import Application, ProviderAsrSample, RealtimeMcpCall, RealtimeResponse, RealtimeSession, User
+from .access import now
+from .session_history import ConnectionParameters
+from .models import Application, RealtimeMessage, ProviderAsrSample, RealtimeMcpCall, RealtimeResponse, RealtimeSession, User
 from .performance import merge_stages, obj
 
 
@@ -60,7 +62,28 @@ class ResponseTrace(StageMetadata):
     trace_detail: LocalTraceDetail | None
 
 
+class HistoryMessage(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    role: Literal["user", "assistant"]
+    observed_at: datetime
+    content: str
+
+
+class MessagePage(BaseModel):
+    total: int
+    items: list[HistoryMessage]
+
+
 class SessionDetail(BaseModel):
+    app_version: int
+    user_username: str | None
+    can_read_messages: bool
+    model: str | None
+    active: bool
+    duration_seconds: int
+    end_reason: str | None
+    parameters: ConnectionParameters | None
     id: str
     app_id: str
     app_name: str | None
@@ -137,9 +160,32 @@ def performance_router(database, current):
                                                            Application.owner_id == record.user_id))
         state = ("open" if record.ended_at is None else
                  "ended" if record.end_reason in ("client_closed", "upstream_closed", "revoked") else "failed")
+        stamp = now()
+        owner = record.user_id == actor.id
+        username = None
+        if record.source == "browser" and (owner or actor.role == "admin"):
+            username = db.scalar(select(User.username).where(User.id == record.user_id))
         return SessionDetail(id=record.id, app_id=record.app_id, app_name=app_name,
+                             app_version=record.app_version, model=record.model, user_username=username,
+                             active=not record.ended_at and bool(record.lease_until and record.lease_until > stamp),
+                             duration_seconds=max(0, int(((record.ended_at or stamp)-record.started_at).total_seconds())),
+                             end_reason=record.end_reason, parameters=record.connection_parameters,
+                             can_read_messages=owner,
                              source=record.source, status=state, started_at=record.started_at,
                              ready_at=record.ready_at, ended_at=record.ended_at)
+
+    @api.get("/api/me/sessions/{session_id}/messages")
+    def messages(session_id: str, response: Response, actor: User = Depends(current),
+                 db: Session = Depends(database), page: int = Query(1, ge=1, le=1000000)) -> MessagePage:
+        record = platform_trace_session(db, actor, session_id)
+        if record.user_id != actor.id:
+            raise HTTPException(403, "session_owner_required")
+        response.headers["Cache-Control"] = "private, no-store"
+        scope = RealtimeMessage.session_id == record.id
+        total = db.scalar(select(func.count()).select_from(RealtimeMessage).where(scope))
+        items = db.scalars(select(RealtimeMessage).where(scope)
+            .order_by(RealtimeMessage.observed_at, RealtimeMessage.id).offset((page-1)*20).limit(20)).all()
+        return MessagePage(total=total, items=items)
 
     @api.get("/api/me/sessions/{session_id}/responses")
     def traces(session_id: str, actor: User = Depends(current), db: Session = Depends(database),

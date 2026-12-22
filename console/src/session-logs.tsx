@@ -1,19 +1,15 @@
 import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Drawer, Empty, Icon, Input, Pagination, Select, Spin, Table } from './ui'
+import { Alert, Button, Empty, Icon, Input, Pagination, Select, Spin, Table } from './ui'
 import { currentConsoleZone, formatTime, request } from './client'
 import { consoleZone } from './console-time'
 import type { components } from './api'
-import { SessionPerformance } from './performance'
+import { SessionDrawer } from './session-detail'
 
 type Log = components['schemas']['SessionLog']
 type Page = components['schemas']['SessionPage']
 const statuses = {open:'未结束', ended:'已结束', failed:'失败'}
 const sources = {browser:'浏览器', sdk:'SDK'}
-const reasons:Record<string,string> = {
-  client_closed:'客户端关闭', upstream_closed:'推理服务关闭', revoked:'访问权限失效', lease_expired:'连接租约过期（异常回收）',
-  invalid_frame:'消息格式或参数不受支持', upstream_error:'推理服务异常', authorization_error:'权限复核异常'
-}
 const options=(all:string, values:Record<string,string>)=>[
   {value:'',label:all}, ...Object.entries(values).map(([value,label])=>({value,label}))
 ]
@@ -23,7 +19,6 @@ function duration(seconds:number){
 }
 const badge=(row:Log)=><span className={'state '+({open:'active',ended:'',failed:'pending'}[row.status])}>
   {statuses[row.status]}</span>
-const source=(row:Log,ownApp:boolean)=><>{sources[row.source]}{ownApp&&row.key_name&&<small>{row.key_name}</small>}</>
 
 export default function SessionLogs({appId,userId,ownApp}:{appId:string;userId:number;ownApp:boolean}){
   const [page,setPage]=useState(1)
@@ -83,22 +78,7 @@ export default function SessionLogs({appId,userId,ownApp}:{appId:string;userId:n
           <Pagination simple current={page} total={list.data.total} pageSize={10}
             hideOnSinglePage showSizeChanger={false} onChange={setPage}/></div>
       </>}
-    <Drawer title="会话详情" returnFocus={trigger} open={!!detail} onClose={()=>setDetail(undefined)}>
-      {detail&&<div className="userDetail">
-        <div className="title"><b>连接信息</b>{badge(detail)}</div>
-        <code>{detail.id}</code>
-        <dl><dt>接入方式</dt><dd>{source(detail,ownApp)}</dd>
-          <dt>用户</dt><dd>{detail.user_username??'—'}</dd>
-          <dt>时区</dt><dd>{zoneLabel}</dd>
-          <dt>配置版本</dt><dd>v{detail.app_version}</dd>
-          <dt>开始时间</dt><dd>{formatTime(detail.started_at)}</dd>
-          <dt>时长</dt><dd>{duration(detail.duration_seconds)}</dd>
-          <dt>结束时间</dt><dd>{detail.ended_at?formatTime(detail.ended_at):'尚未记录'}</dd>
-          <dt>结束原因</dt><dd>{detail.end_reason?reasons[detail.end_reason]||'未知':'尚未记录'}</dd></dl>
-        {!detail.ended_at&&<small>时长计算至列表刷新时。网关异常退出时可能缺少结束记录。</small>}
-        <SessionPerformance key={detail.id} sessionId={detail.id}/>
-        <Button href={'/sessions/'+encodeURIComponent(detail.id)+'?from=app'}>打开详情页</Button>
-      </div>}
-    </Drawer>
+    <SessionDrawer sessionId={detail?.id} userId={userId} fromApp returnFocus={trigger}
+      onClose={()=>setDetail(undefined)}/>
   </section></>
 }

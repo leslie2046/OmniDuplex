@@ -1,0 +1,114 @@
+import {expect,test,type Page} from '@playwright/test'
+
+const time=(s:number)=>'2026-12-22T03:57:'+String(s).padStart(2,'0')+'Z'
+const detail={id:'ses_demo',app_id:'app_fixture',app_name:'出行助手',source:'browser',status:'ended',
+  started_at:time(3),ready_at:time(4),ended_at:time(30),duration_seconds:27,app_version:34,
+  end_reason:'client_closed',model:'cascade',user_username:'demo',can_read_messages:true,
+  parameters:{asr:'Paraformer',llm:'Qwen3-32B',tts:'Qwen3-TTS',speaker:'Vivian',temperature:0,
+    max_tokens:1024,overlap:'barge_in_on_speech',detection:'semantic_vad',modalities:['audio','text']}}
+const messages=[
+  ['帮我查一下明天杭州的天气，适合去西湖骑车吗？','明天杭州多云，气温 8 到 15°C，偏北风 2 级。午后比较暖和，建议下午 1 点到 3 点去骑车，傍晚记得加件外套。'],
+  ['那西湖附近的空气质量怎么样？','西湖附近目前的空气质量指数是 42，等级为优，适合户外活动。明天出发前可以再查一次实时数据。'],
+  ['附近有共享单车吗？','暂时没查到实时车辆分布。你可以打开单车应用，在地图上查看附近的可用车辆。']
+].flatMap(([input,answer],i)=>[
+  {id:'u'+i,role:'user',observed_at:time(5+i*10),content:input},
+  {id:'r'+i,role:'assistant',observed_at:time(6+i*10),content:answer}
+])
+const traces=[0,1,2].map(i=>({id:'r'+i,input_ref:'u'+i,origin:'asr',started_at:time(5+i*10),ended_at:time(9+i*10),
+  status:'completed',ttft_ms:624+i,ttfa_ms:908+i,endpoint_to_audio_ms:966+i,input_tokens:595,output_tokens:48,
+  token_source:'native_stage',stages:{},trace_detail:{native_requests:[],gateway:{
+    input_ms:0,endpoint_ms:null,response_created_ms:58,first_text_ms:624+i,first_audio_ms:908+i,response_end_ms:4312}}}))
+const tools=['get_weather','find_station','get_air_quality','find_bikes'].map((tool_name,i)=>({
+  tool_name,id:'call'+i,response_ref:['r0','r1','r1','r2'][i],server_id:'weather-service',started_at:time(5),
+  status:i===3?'tool_error':'completed',queue_ms:8,execution_ms:176,total_ms:184
+}))
+
+async function fixture(page:Page){
+  await page.route('**/api/me',r=>r.fulfill({json:{csrf:'test',user:{id:1,name:'demo',username:'demo',role:'admin',status:'active'}}}))
+  await page.route('**/api/me/dashboard?*',r=>r.fulfill({json:{session_history_scope:'issuer',apps:[],platform_apps:[],
+    start:'2026-12-22',end:'2026-12-22',rows:[detail],total:1,hours:[],sessions:1,browser_sessions:1,sdk_sessions:0,closed_duration_seconds:27}}))
+  const root='**/api/me/sessions/ses_demo'
+  await page.route(root,r=>r.fulfill({json:detail}))
+  await page.route(root+'/responses?*',r=>r.fulfill({json:{model:'cascade',trace_enabled:true,mcp_trace_enabled:true,items:traces,total:3}}))
+  await page.route(root+'/messages?*',r=>r.fulfill({json:{items:messages,total:6}}))
+  await page.route(root+'/mcp-calls?*',r=>r.fulfill({json:{items:tools,total:4}}))
+  await page.route(root+'/asr-calls?*',r=>r.fulfill({json:{items:[],total:0}}))
+}
+
+for(const mobile of [false,true])test.describe(mobile?'触屏':'鼠标',()=>{
+  test.use({viewport:mobile?{width:390,height:844}:{width:1440,height:920},hasTouch:mobile})
+  for(const drawer of [true,false])test('对话消息、悬停信息与独立性能 '+(drawer?'抽屉':'页面'),async({page})=>{
+    await fixture(page)
+    await page.goto(drawer?'/dashboard':'/sessions/ses_demo')
+    if(drawer)await page.getByRole('button',{name:'详情',exact:true}).click()
+    const chat=page.locator('.sessionChat')
+    await expect(chat.locator('.historyBubble')).toHaveCount(6)
+    await expect(chat).not.toContainText(/第\s*\d+\s*轮/)
+    if(drawer||mobile)await page.locator('.sessionBrief summary').click()
+    await expect(page.locator('.sessionParameters:visible')).toContainText('Vivian')
+    await expect(page.locator('.sessionParameters:visible dd').filter({hasText:/^0$/})).toBeVisible()
+    if(drawer||mobile)await page.locator('.sessionBrief summary').click()
+    const reply=chat.locator('.historyResponse').nth(1)
+    await expect(reply.locator('summary')).toHaveCount(2)
+    await expect(reply).toContainText('get_air_quality')
+    const bubble=reply.locator('.historyBubble'),info=reply.locator('.historyFootnote')
+    await expect(info).toHaveCSS('opacity','0')
+    if(mobile)await bubble.tap()
+    else await bubble.hover()
+    await expect(info).toHaveCSS('opacity','1')
+    await expect(info).toContainText('首字 625 ms')
+    await expect(info.locator('time')).toHaveAttribute('datetime',time(16))
+    const perf=info.getByRole('button',{name:'性能详情'})
+    if(mobile)await perf.tap()
+    else await perf.click()
+    const panel=page.locator('.sessionPerformance')
+    await expect(panel).toContainText('625')
+    await expect(panel).not.toContainText(/工具调用|浏览器首播/)
+    await expect(panel.getByRole('button',{name:'下一轮'})).toBeVisible()
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy()
+    await page.keyboard.press('Escape')
+    await expect(panel).toHaveCount(0)
+    await expect(perf).toBeFocused()
+    if(drawer){
+      await page.keyboard.press('Escape')
+      await expect(page.getByRole('button',{name:'详情',exact:true})).toBeFocused()
+    }
+  })
+})
+
+test('同一输入的多个响应不重复用户气泡，分页后按 ID 绑定工具',async({page})=>{
+  await fixture(page)
+  const root='**/api/me/sessions/ses_demo'
+  await page.route(root+'/responses?*',r=>{
+    const first=r.request().url().endsWith('page=1')
+    return r.fulfill({json:{model:'cascade',trace_enabled:true,mcp_trace_enabled:true,total:2,
+      items:first?[traces[0]]:[{...traces[1],input_ref:'u0'}]}})
+  })
+  await page.route(root+'/messages?*',r=>r.fulfill({json:{items:[messages[0],messages[1],messages[3]],total:3}}))
+  await page.goto('/sessions/ses_demo')
+  await page.getByRole('button',{name:'加载更多'}).click()
+  const chat=page.locator('.sessionChat')
+  await expect(chat.locator('.historyMessage.right')).toHaveCount(1)
+  await expect(chat.locator('.historyResponse')).toHaveCount(2)
+  await expect(chat.locator('.historyResponse').last().locator('summary')).toHaveCount(2)
+  await expect(chat.getByText('未关联回复的调用')).toBeVisible()
+  await expect(chat.locator('.historyResponse').getByText('find_bikes')).toHaveCount(0)
+})
+
+test('只读追踪不请求他人正文，保留性能入口和键盘焦点',async({page})=>{
+  await fixture(page)
+  const reads:string[]=[]
+  page.on('request',request=>{if(request.url().includes('/messages?'))reads.push(request.url())})
+  await page.route('**/api/me/sessions/ses_demo',r=>r.fulfill({json:{...detail,can_read_messages:false,parameters:null}}))
+  await page.goto('/sessions/ses_demo')
+  await expect(page.getByText(/对话正文不可见/)).toBeVisible()
+  const answer=page.locator('.historyResponse').first()
+  await answer.locator('.historyBubble').focus()
+  await page.keyboard.press('Tab')
+  await expect(answer.locator('.historyFootnote')).toHaveCSS('opacity','1')
+  await page.keyboard.press('Enter')
+  await expect(page.locator('.sessionPerformance')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(answer.getByRole('button')).toBeFocused()
+  expect(reads).toEqual([])
+})

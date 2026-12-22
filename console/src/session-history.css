@@ -1,0 +1,137 @@
+.sessionLayout { display:grid;grid-template-columns:minmax(0,1fr) minmax(340px,34%);gap:var(--od-gap);align-items:start }
+.sessionLayout>.panel { display:block;min-width:0;padding:var(--od-gap) var(--od-space-6) }
+.sessionLayout>.panel+ .panel { position:sticky;top:var(--od-space-4);max-height:calc(100dvh - var(--od-space-8));overflow:auto }
+.sessionLayout .sessionBrief { display:none }
+.sessionHeading { align-items:flex-start }
+.sessionId { display:flex;align-items:center;gap:var(--od-space-1);color:var(--od-muted);flex-wrap:wrap }
+.sessionHeading .state,.historyDrawer .state { font-size:var(--od-caption);font-weight:400 }
+.historyDrawer .ant-drawer-header { padding:var(--od-space-4) var(--od-space-6) var(--od-space-2);border:none }
+.historyDrawer .ant-drawer-close { order:1;margin:0;width:var(--od-compact);height:var(--od-compact) }
+.historyDrawer .ant-drawer-title { font-size:var(--od-heading) }
+.historyDrawer .ant-drawer-body { display:grid;padding:0;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);overflow:hidden }
+.historyDrawer .sessionBody,.historyDrawer .sessionInspector { min-width:0;padding:0 var(--od-space-6) var(--od-space-6);overflow:auto;overscroll-behavior:contain }
+.historyDrawer .sessionId { margin-bottom:var(--od-space-3) }
+.historyDrawer .historyHeading { padding-bottom:var(--od-space-2) }
+.historyDrawer .historyResponse,.historyDrawer .right .historyUtterance { max-width:calc(100% - var(--od-large-control)) }
+.sessionChat,.sessionParameters,.sessionPerformance { overflow-wrap:anywhere;font-variant-numeric:tabular-nums }
+.sessionChat code,.sessionId code,.sessionPerformance code { font:var(--od-caption)/1.55 var(--od-mono) }
+.sessionChat h2,.sessionPerformance h2,.sessionParameters h2 { font-size:var(--od-heading);line-height:1.55 }
+.sessionChat :is(.title,.tools),.sessionPerformance .tools { gap:var(--od-space-2) }
+.historyHeading .ant-btn { color:var(--od-muted) }
+.sessionChat .historyMessage { margin-top:var(--od-space-1) }
+.sessionChat .historyMessage.right { margin-top:var(--od-space-3) }
+.historyBubble { white-space:pre-wrap }
+.historyBubble:focus-visible { outline:var(--od-focus) solid var(--od-link);outline-offset:var(--od-focus) }
+.historyFootnote .ant-btn { padding-inline:var(--od-space-1);min-height:var(--od-compact);font-size:var(--od-caption) }
+.historyFootnote .ant-btn.ant-btn-link:not(:disabled) { color:var(--od-link) }
+.historyFootnote .ant-btn.ant-btn-link:not(:disabled):is(:hover,[aria-expanded=true]) { background:var(--od-selected);color:var(--od-link) }
+.sessionMetrics b small { display:inline }
+.sessionPerformance h2:focus { outline:none }
+.sessionPerformance .title { gap:var(--od-space-1) }
+.sessionPerformance .perfStages { margin-top:var(--od-gap) }
+.sessionChat .sessionTool code,.sessionChat .sessionTool span { min-width:0 }
+.historyHeading { gap:var(--od-space-1);padding-bottom:var(--od-space-4);border-bottom:1px solid var(--od-line) }
+.historyMessage { display:flex;align-items:flex-start;gap:var(--od-space-3) }
+.historyMessage.right { flex-direction:row-reverse;margin-bottom:var(--od-space-1) }
+.historySpeaker { display:grid;place-items:center;flex:none;width:var(--od-compact);height:var(--od-compact);border-radius:var(--od-round);background:var(--od-brand);color:var(--od-brand-ink) }
+.right .historySpeaker { color:var(--od-muted);background:var(--od-bg);border:1px solid var(--od-line) }
+.historyResponse,.right .historyUtterance { max-width:80%;min-width:0 }
+.historyResponse { display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;gap:var(--od-space-2) }
+.historyBubble { pointer-events:auto;padding:var(--od-space-3) var(--od-space-4);background:var(--od-bg);border-radius:var(--od-space-1) var(--od-panel-radius) var(--od-panel-radius);line-height:1.75 }
+.historyUtterance { min-width:0;max-width:100%;pointer-events:none }
+.historyFootnote time { font-size:var(--od-caption);color:var(--od-muted);white-space:nowrap }
+.right .historyFootnote { justify-content:flex-end;min-height:var(--od-title) }
+.right .historyBubble { background:var(--od-selected);border-radius:var(--od-panel-radius) var(--od-space-1) var(--od-panel-radius) var(--od-panel-radius) }
+/* 预留操作行，不让后续消息在悬停时移位。 */
+.historyFootnote { display:flex;align-items:center;gap:var(--od-space-3);flex-wrap:wrap;opacity:0;pointer-events:none }
+.historyUtterance.revealed .historyFootnote,.historyUtterance:has(:focus-visible) .historyFootnote { opacity:1;pointer-events:auto }
+@media(hover:hover) {
+  .historyUtterance:hover .historyFootnote { opacity:1;pointer-events:auto }
+}
+.historyFootnote button { gap:var(--od-space-1);font-weight:600 }
+.nativeHistory>summary,.sessionChat summary { cursor:pointer;list-style:none;display:flex;align-items:center;gap:var(--od-space-2);min-height:var(--od-control) }
+.sessionChat summary::-webkit-details-marker { display:none }
+.nativeHistory[open]>summary>svg,.sessionChat details[open]>summary>svg:last-child,.sessionBrief[open]>summary>span:last-child svg { transform:rotate(180deg) }
+.sessionCalls { display:grid;gap:var(--od-space-2);max-width:100%;grid-template-columns:minmax(0,1fr) }
+.sessionTool { border:1px solid var(--od-line);border-radius:var(--od-control-radius);padding:0 var(--od-space-3);max-width:100%;font-size:var(--od-caption) }
+.sessionTool summary { min-height:var(--od-compact);gap:var(--od-space-2) }
+.sessionTool summary>svg:first-child { color:var(--od-violet) }
+.sessionTool summary>svg:last-child { color:var(--od-muted) }
+.sessionTool summary code { margin-right:var(--od-space-2);font-weight:600 }
+.sessionTool summary small,.sessionTool summary span { white-space:nowrap }
+.sessionTool summary span { display:flex;align-items:center;gap:var(--od-space-1);margin-left:auto }
+.sessionTool dl { margin:0;padding:var(--od-space-3) 0;border-top:1px solid var(--od-line) }
+.sessionStageMissing,.nativeHistory,.historyAsr { margin-top:var(--od-gap);padding-top:var(--od-space-2);border-top:1px solid var(--od-line) }
+.nativeHistory>summary,.historyAsr summary { justify-content:space-between;font-weight:600 }
+:is(.sessionParameters,.sessionPerformance,.sessionChat) dl { gap:var(--od-space-3);align-items:baseline;grid-template-columns:minmax(0,auto) minmax(0,1fr);margin-top:var(--od-space-4) }
+.sessionParameters h2,.sessionPerformance h2, :is(.sessionParameters,.sessionPerformance,.sessionChat) h3 { display:flex;align-items:center;gap:var(--od-space-2) }
+.sessionParameters h2 svg { color:var(--od-link) }
+:is(.sessionParameters,.sessionPerformance,.sessionChat) h3 { font-size:var(--od-body);justify-content:space-between;border-top:1px solid var(--od-line);margin:var(--od-gap) 0 var(--od-space-3);padding-top:var(--od-gap) }
+:is(.sessionParameters,.sessionPerformance,.sessionChat) h3 small { font-weight:400 }
+.sessionMetrics { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));background:var(--od-bg);padding:var(--od-space-3);border-radius:var(--od-control-radius);gap:var(--od-space-2);margin-top:var(--od-space-3) }
+.sessionMetrics b { display:block;margin-top:var(--od-space-1);font-size:var(--od-heading) }
+.sessionMetrics small { font-weight:400 }
+.sessionTiming { display:grid;gap:var(--od-space-2) }
+.sessionTiming div { display:grid;grid-template-columns:5em 1fr 5em;align-items:center;gap:var(--od-space-2);font-size:var(--od-caption) }
+.sessionTiming span { text-align:right }
+.sessionTiming svg { width:100%;height:var(--od-space-2);color:var(--od-blue) }
+.sessionTiming .firstOutput svg { color:var(--od-action) }
+.sessionBrief { background:var(--od-bg);border-radius:var(--od-control-radius);padding:var(--od-space-3) var(--od-space-4);margin-bottom:var(--od-space-4) }
+.sessionBrief summary { justify-content:space-between }
+.sessionBrief small { display:block;margin-top:var(--od-space-1) }
+.sessionBrief summary span:last-child { color:var(--od-link);white-space:nowrap }
+.sessionBrief .sessionParameters h2 { display:none }
+.sessionBrief[open] { border:1px solid var(--od-line);background:var(--od-surface) }
+@media(min-width:1121px) {
+  .historyDrawer.inspecting .ant-drawer-content-wrapper { width:calc(var(--od-drawer-width) + var(--od-trace-width))!important }
+  .historyDrawer.inspecting .ant-drawer-content { display:grid;grid-template-columns:var(--od-trace-width) var(--od-drawer-width);grid-template-rows:auto minmax(0,1fr) }
+  .historyDrawer.inspecting .ant-drawer-header,.historyDrawer.inspecting .sessionBody { grid-column:2 }
+  .historyDrawer.inspecting .ant-drawer-body { display:contents }
+  .historyDrawer .sessionInspector { grid-area:1 / 1 / 3 / 2;padding-top:var(--od-space-6);border-right:1px solid var(--od-line) }
+}
+@media(max-width:1120px) {
+  .historyDrawer.inspecting .ant-drawer-header,.historyDrawer.inspecting .sessionBody { display:none }
+  .historyDrawer .sessionInspector { padding-top:var(--od-space-4) }
+  .sessionLayout { gap:var(--od-space-3) }
+  .sessionLayout>.panel { padding:var(--od-space-4) }
+  .historyResponse { max-width:90% }
+}
+@media(max-width:900px) {
+  .sessionLayout,.sessionLayout .sessionBrief { display:block }
+}
+@media(max-width:700px) {
+  .sessionHeading { position:relative;display:block }
+  .sessionHeading h1 { line-height:var(--od-hit) }
+  .sessionHeading>.tools { position:absolute;right:0;top:0 }
+  .sessionHeading>.tools .ant-btn-link { display:none }
+  .sessionHeading>.tools .ant-btn { padding-inline:var(--od-space-2) }
+}
+@media(max-width:600px) {
+  .historyDrawer .ant-drawer-header,.historyDrawer .sessionBody,.historyDrawer .sessionInspector { padding-inline:var(--od-space-4) }
+  .historyMessage { gap:var(--od-space-2) }
+  .historyMessage .historySpeaker { width:var(--od-title);height:var(--od-title) }
+  .historyMessage .historySpeaker svg { width:var(--od-space-4) }
+  .historyMessage .historyResponse,.historyDrawer .historyMessage .historyResponse { max-width:calc(100% - var(--od-compact)) }
+  .historyDrawer .historyMessage.right .historyUtterance { max-width:80% }
+  .historyBubble { padding:var(--od-space-2) var(--od-space-3) }
+  .historyFootnote { gap:0 var(--od-space-1);justify-content:space-between;width:100% }
+  .historyFootnote .ant-btn { padding:0 }
+  .historyFootnote button>svg:last-child { display:none }
+  .sessionBrief { padding:var(--od-space-2) var(--od-space-3) }
+  .sessionTool { padding:0 var(--od-space-2) }
+  .sessionTool summary { gap:var(--od-space-1) }
+  .sessionTool summary code { margin-right:0 }
+  .sessionTool summary span svg { display:none }
+}
+@media(max-width:1000px),(pointer:coarse) {
+  .nativeHistory>summary,.sessionChat summary { min-height:var(--od-hit) }
+}
+@media(max-width:370px) {
+  .sessionChat .historyHeading,.sessionChat .historyHeading .tools { gap:var(--od-space-1) }
+  .historyHeading .ant-btn { padding-inline:0 }
+  .historyHeading h2 { font-size:var(--od-space-4) }
+  .sessionTool summary { display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:var(--od-space-1);padding-block:var(--od-space-1) }
+  .sessionTool summary code { grid-column:2 / 4 }
+  .sessionTool summary>svg:last-child { grid-column:4;grid-row:1 / 3 }
+  .sessionTool summary span { grid-column:2;margin-left:0 }
+}

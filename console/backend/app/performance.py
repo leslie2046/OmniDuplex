@@ -1,4 +1,4 @@
-"""Bounded, metadata-only gateway observations. No audio, messages or credentials stored."""
+"""Bounded gateway observations. Private messages stay separate from performance traces."""
 import asyncio
 import hashlib
 import logging
@@ -7,12 +7,14 @@ import re
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from time import monotonic
+from uuid import uuid4
 
 from sqlalchemy import func, update
 from sqlalchemy.dialects.postgresql import insert
 
 from .access import now
-from .models import ProviderAsrSample, ProviderUsageSample, RealtimeMcpCall, RealtimeResponse, RealtimeSession
+from .session_history import LIMIT, Reply, message
+from .models import RealtimeMessage, ProviderAsrSample, ProviderUsageSample, RealtimeMcpCall, RealtimeResponse, RealtimeSession
 
 log = logging.getLogger(__name__)
 MAX_MS = 86_400_000
@@ -35,6 +37,7 @@ FIRST_FIELDS = {"omni_observed_submit_ms", "omni_observed_first_ms", "omni_codec
                 "omni_codec_recv_ms", "serving_time_to_first_output_ms"}
 TEXT_EVENTS = {"response.output_text.delta", "response.text.delta",
                "response.output_audio_transcript.delta", "response.audio_transcript.delta"}
+TEXT_DONE = {kind.removesuffix("delta") + "done" for kind in TEXT_EVENTS}
 AUDIO_EVENTS = {"response.output_audio.delta", "response.audio.delta"}
 ASR_EVENTS = {"conversation.item.input_audio_transcription.completed",
               "conversation.item.input_audio_transcription.done",
@@ -168,11 +171,13 @@ class ResponseObservation:
     native_requests_truncated: bool = False
     usage: tuple | None = None
     input_ambiguous: bool = False
+    reply: Reply = field(default_factory=Reply, repr=False)
 
 
 class Collector:
-    def __init__(self, session_id, emit, *, clock=monotonic, browser=False, provider_usage=False, provider_asr=False):
+    def __init__(self, session_id, emit, *, clock=monotonic, history=False, browser=False, provider_usage=False, provider_asr=False):
         self.session_id, self.emit, self.clock = session_id, emit, clock
+        self.history = history
         self.inputs = OrderedDict()
         self.active = OrderedDict()
         self.seen = OrderedDict()
@@ -192,11 +197,20 @@ class Collector:
         if event["type"] == "conversation.item.create" and item.get("type") == "message" and item.get("role") == "user":
             key = identifier(item.get("id"))
             content = item.get("content")
-            if key and isinstance(content, list) and any(
-                    obj(x).get("type") == "input_text" and isinstance(obj(x).get("text"), str)
-                    and obj(x)["text"].strip() for x in content):
-                if key not in self.inputs:
+            if not isinstance(content, list) or key in self.inputs:
+                return
+            text = ""
+            for part in content:
+                value = obj(part).get("text")
+                if obj(part).get("type") == "input_text" and isinstance(value, str):
+                    text += value[:LIMIT+1-len(text)]
+                    if len(text) > LIMIT:
+                        break
+            if text.strip():
+                if key:
                     bounded_put(self.inputs, key, InputObservation("text", self.clock()), 128)
+                if self.history:
+                    self.emit(message(self.session_id, self.ref("input", key or uuid4().hex), "user", text))
 
     def observe_asr(self, event):
         if not self.provider_asr:
@@ -227,15 +241,20 @@ class Collector:
             self.emit(("ready", now()))
         if t in ASR_EVENTS or t == "input_audio_buffer.speech_stopped":
             key = identifier(event.get("item_id")) or identifier(event.get("input_item_id"))
+            if not key and self.history and t in ASR_EVENTS:
+                # Preserve an unlinked final transcript without guessing a response.
+                key = uuid4().hex
             if key:
                 previous = self.inputs.get(key) or InputObservation("asr")
                 if previous.origin == "asr":
                     if t == "input_audio_buffer.speech_stopped" and previous.endpoint is None:
                         previous.endpoint = stamp
                     elif t in ASR_EVENTS and previous.at is None:
-                        transcript = event.get("transcript", event.get("text", ""))
+                        transcript = event.get("transcript") or event.get("text") or event.get("delta")
                         if isinstance(transcript, str) and transcript.strip():
                             previous.at = stamp
+                            if self.history:
+                                self.emit(message(self.session_id, self.ref("input", key), "user", transcript))
                     bounded_put(self.inputs, key, previous, 128)
         if t == "response.created" and rid and rid not in self.seen and rid not in self.active:
             refs = response_input_refs(event)
@@ -264,6 +283,8 @@ class Collector:
                 row.input_ambiguous = True
             elif refs:
                 row.input_id = next(iter(refs))
+        if self.history and (t in TEXT_EVENTS or t in TEXT_DONE):
+            row.reply.receive(event)
         if t in TEXT_EVENTS and row.first_text is None:
             delta = event.get("delta")
             if isinstance(delta, str) and delta.strip():
@@ -291,9 +312,11 @@ class Collector:
             row.usage = pair
         if t == "response.done":
             status = response.get("status")
-            self.finish(rid, status if status in ("completed", "cancelled", "failed", "incomplete") else "incomplete")
+            if status not in ("completed", "cancelled", "failed", "incomplete"):
+                status = "incomplete"
+            self.finish(rid, status, response)
 
-    def finish(self, rid, status):
+    def finish(self, rid, status, response=None):
         row = self.active.pop(rid)
         bounded_put(self.seen, rid, True, 4096)
         source = self.inputs.get(row.input_id)
@@ -318,6 +341,10 @@ class Collector:
             bounded_put(self.playback_offers, ref, (rid,
                 source is not None and source.origin == "asr" and at is not None and at <= row.first_audio,
                 source is not None and source.origin == "asr" and endpoint is not None and endpoint <= row.first_audio), 512)
+        if self.history:
+            content = row.reply.final(response)
+            if content.strip():
+                self.emit(message(self.session_id, ref, "assistant", content, row.reply.at))
         self.emit(("response", {
             "id": ref, "session_id": self.session_id,
             "input_ref": self.ref("input", row.input_id) if source and row.input_id else None,
@@ -361,6 +388,8 @@ class Collector:
 
 def persist(engine, session_id, batch):
     rows = [value for kind, value in batch if kind == "response"]
+    messages = [v for k, v in batch if k == "message" and v["session_id"] == session_id]
+    parameters = next((v for k, v in batch if k == "parameters"), None)
     ready = next((value for kind, value in batch if kind == "ready"), None)
     usage = [value for kind, value in batch if kind == "provider_usage" and value["session_id"] == session_id]
     # Coalesce each attempt's start and terminal before a single UPSERT.
@@ -383,6 +412,11 @@ def persist(engine, session_id, batch):
         if ready is not None:
             conn.execute(update(RealtimeSession).where(RealtimeSession.id == session_id,
                          RealtimeSession.ready_at.is_(None)).values(ready_at=ready))
+        if parameters is not None:
+            conn.execute(update(RealtimeSession).where(RealtimeSession.id == session_id,
+                         RealtimeSession.connection_parameters.is_(None)).values(connection_parameters=parameters))
+        if messages:
+            conn.execute(insert(RealtimeMessage).values(messages).on_conflict_do_nothing(index_elements=["id"]))
         if rows:
             conn.execute(insert(RealtimeResponse).values(rows).on_conflict_do_nothing(index_elements=["id"]))
         if usage:
@@ -417,7 +451,7 @@ class TraceWriter:
         self.queue = asyncio.Queue(maxsize=256)
         self.dropped = 0
         self.live = []
-        self.collector = Collector(session_id, self.enqueue, browser=browser, provider_usage=provider_usage,
+        self.collector = Collector(session_id, self.enqueue, history=True, browser=browser, provider_usage=provider_usage,
                                    provider_asr=provider_asr)
         self.task = asyncio.create_task(self.run())
 

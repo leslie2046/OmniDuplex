@@ -9,6 +9,7 @@ test('数据库内部 Trace 分离网关和多个原生请求，按响应读取 
     start:day,end:day,sessions:1,closed_duration_seconds:10,browser_sessions:1,sdk_sessions:0,hours:[],total:1,rows:[
       {id:'ses_observed',app_id:'voice',app_name:'语音应用',owner:'管理员',owned:true,source:'browser',status:'ended',
        started_at:stamp,ended_at:stamp,duration_seconds:10}]}}))
+  await page.route('**/api/me/sessions/ses_observed',r=>r.fulfill({json:{id:'ses_observed',app_id:'voice',app_name:'语音应用',source:'browser',status:'ended',started_at:stamp,ended_at:stamp}}))
   await page.route('**/api/me/sessions/ses_observed/responses?*',r=>r.fulfill({json:{
     model:'cascade',trace_enabled:true,mcp_trace_enabled:true,ready_at:stamp,total:1,items:[
       {id:rid,input_ref:null,origin:'asr',started_at:stamp,ended_at:stamp,status:'completed',ttft_ms:200,ttfa_ms:400,
@@ -28,10 +29,13 @@ test('数据库内部 Trace 分离网关和多个原生请求，按响应读取 
   await page.goto('/dashboard')
   await page.getByRole('button',{name:'详情',exact:true}).click()
   const drawer=page.getByRole('dialog',{name:'会话详情'})
-  await drawer.getByText('TTFT 200 ms · TTFA 400 ms',{exact:true}).click()
+  await expect(drawer.getByText('test__lookup')).toBeVisible()
+  await drawer.locator('.historyResponse .historyBubble').hover()
+  await drawer.getByRole('button',{name:'性能详情'}).click()
   const gateway=drawer.getByRole('region',{name:'网关响应时间轴'})
   await expect(gateway.getByRole('img',{name:'网关事件时间轴'})).toBeVisible()
   await expect(gateway.getByText('1000 ms',{exact:true})).toBeVisible()
+  await drawer.locator('.nativeHistory>summary').click()
   const native=drawer.getByRole('region',{name:'原生请求 Trace'})
   await expect(native.getByText('已关联 2 个独立原生请求。',{exact:false})).toBeVisible()
   const first=native.locator('details').filter({has:page.locator('code[title="'+ref1+'"]')})
@@ -44,10 +48,7 @@ test('数据库内部 Trace 分离网关和多个原生请求，按响应读取 
   await expect(first.getByText('首输出 12 ms',{exact:false})).toBeVisible()
   await expect(second.getByText('首输出 40 ms',{exact:false})).toBeVisible()
   expect(filtered).toEqual([])
-  await drawer.getByRole('button',{name:'查看关联 MCP',exact:true}).click()
-  const tools=drawer.getByRole('region',{name:'响应关联 MCP 调用'})
-  await expect(tools.getByText('test__lookup · 调用成功',{exact:true})).toBeVisible()
-  expect(filtered).toEqual([rid])
+  await expect(drawer.locator('.sessionPerformance')).not.toContainText('test__lookup')
   await page.setViewportSize({width:390,height:844})
   await expect(first.getByRole('img',{name:'各阶段提交、首输出、完成时间'})).toBeVisible()
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()

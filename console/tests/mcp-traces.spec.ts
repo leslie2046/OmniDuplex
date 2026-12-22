@@ -15,6 +15,7 @@ const call={id:'b'.repeat(32),response_ref:response.id,tool_name:'test__lookup',
 test('会话详情展示平台 MCP 历史跨度与响应关联',async({page})=>{
   await page.route('**/api/me',r=>r.fulfill({json:{csrf:'test',user,auto_approve:false}}))
   await page.route('**/api/me/dashboard?*',r=>r.fulfill({json:dashboard}))
+  await page.route('**/api/me/sessions/ses_observed',r=>r.fulfill({json:session}))
   await page.route('**/api/me/sessions/ses_observed/responses?*',r=>r.fulfill({json:{
     model:'cascade',trace_enabled:true,mcp_trace_enabled:true,ready_at:stamp,total:1,items:[response]}}))
   let calls=0
@@ -26,29 +27,33 @@ test('会话详情展示平台 MCP 历史跨度与响应关联',async({page})=>{
   await page.goto('/dashboard')
   await page.getByRole('button',{name:'详情',exact:true}).click()
   const drawer=page.getByRole('dialog',{name:'会话详情'})
-  await drawer.getByText('TTFT — · TTFA —',{exact:true}).click()
-  await expect(drawer.getByRole('heading',{name:'浏览器首播（客户端观测）'})).toBeVisible()
-  await expect(drawer.getByText('537 ms',{exact:true})).toBeVisible()
-  const region=drawer.getByRole('region',{name:'平台 MCP 调用记录'})
-  await expect(region.getByText('test__lookup · 调用成功',{exact:true})).toBeVisible()
-  await expect(region.getByText('test__other · 未记录结束',{exact:true})).toBeVisible()
-  const row=region.locator('details').filter({has:page.getByText('test__lookup · 调用成功',{exact:true})})
+  const region=drawer.locator('.sessionCalls')
+  await expect(region.getByText('test__lookup',{exact:true})).toBeVisible()
+  await expect(region.getByText('test__other',{exact:true})).toBeVisible()
+  await expect(region.getByText('未记录结束')).toBeVisible()
+  const row=region.locator('details').filter({hasText:'test__lookup'})
   await row.locator('summary').click()
   await expect(row.getByText('25 ms',{exact:true})).toBeVisible()
   await expect(row.getByText('100 ms',{exact:true})).toBeVisible()
-  await expect(row.getByText('125 ms',{exact:true})).toBeVisible()
+  await expect(row.locator('dl').getByText('125 ms',{exact:true})).toBeVisible()
   await expect(row.locator('code[title="'+response.id+'"]')).toBeVisible()
+  await drawer.locator('.historyResponse .historyBubble').hover()
+  await drawer.getByRole('button',{name:'性能详情'}).click()
+  await expect(drawer.locator('.sessionPerformance')).toBeVisible()
+  await expect(drawer.locator('.sessionPerformance')).not.toContainText(/首播|537 ms|test__lookup|工具调用/)
+  await drawer.getByRole('button',{name:'关闭性能详情'}).click()
   await page.setViewportSize({width:390,height:844})
   await expect(row.getByText('100 ms',{exact:true})).toBeVisible()
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
   const before=calls
-  await region.getByRole('button',{name:'刷新调用',exact:true}).click()
+  await drawer.getByRole('button',{name:'刷新',exact:true}).click()
   await expect.poll(()=>calls).toBeGreaterThan(before)
 })
 
 test('历史未启用平台 MCP 采集的会话不请求或展示调用记录',async({page})=>{
   await page.route('**/api/me',r=>r.fulfill({json:{csrf:'test',user,auto_approve:false}}))
   await page.route('**/api/me/dashboard?*',r=>r.fulfill({json:dashboard}))
+  await page.route('**/api/me/sessions/ses_observed',r=>r.fulfill({json:session}))
   await page.route('**/api/me/sessions/ses_observed/responses?*',r=>r.fulfill({json:{
     model:'cascade',trace_enabled:false,mcp_trace_enabled:false,ready_at:null,total:0,items:[]}}))
   let calls=0

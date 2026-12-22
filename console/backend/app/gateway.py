@@ -23,6 +23,7 @@ from .mcp_relay import McpRelay
 from .lifecycle import reserve, renew, RENEW_SECONDS
 from .models import ApiKey, Application, LoginSession, ModelProvider, ProviderModel, RealtimeSession, User
 from .protocol import LLM_ACK_FIELD, NATIVE_MODELS, native_event, parse_event, to_public
+from .session_history import snapshot
 from .performance import ASR_OBSERVATION_EVENT, PLAYBACK_EVENT, TraceWriter
 from .realtime import consume_ticket
 from .service_defaults import configured_defaults
@@ -223,11 +224,12 @@ async def relay(socket, upstream, engine, cfg, grant):
             return "llm_route_unconfirmed", 1011
     route_ready = asyncio.Event()
     route_update_sent = False
+    initial_parameters = None
     if grant.asr_binding is None and grant.tts_binding is None and not shared:
         route_ready.set()
 
     async def upload():
-        nonlocal route_update_sent
+        nonlocal route_update_sent, initial_parameters
         while True:
             message = await socket.receive()
             if message["type"] == "websocket.disconnect":
@@ -254,13 +256,16 @@ async def relay(socket, upstream, engine, cfg, grant):
                                 "tts_route_unconfirmed" if grant.tts_binding else "asr_route_unconfirmed"), 1011
                 if guard and not mcp and not guard.upload(event):
                     continue
-                payload = native_event(event, grant.model, policy, trace.upload, internal_route=internal_route,
+                payload = native_event(event, grant.model, policy, internal_route=internal_route,
                                        hosted_llm=grant.binding is not None and not is_local(grant.binding))
-                if event["type"] == "session.update":
+                if event["type"] == "session.update" and not route_update_sent:
+                    initial_parameters = snapshot(event["session"], grant)
                     route_update_sent = True
             except (ValueError, RecursionError):
                 return "invalid_frame", 1008
             if not mcp:
+                if event["type"] == "conversation.item.create":
+                    trace.upload(event)
                 await upstream.send(payload)
                 continue
             try:
@@ -269,12 +274,15 @@ async def relay(socket, upstream, engine, cfg, grant):
                     if guard and not guard.upload(event):
                         continue
                     if await mcp.input(event):
+                        if event["type"] == "conversation.item.create":
+                            trace.upload(event)
                         await mcp.send(event)
                     await mcp.maybe_follow()
             except (ValueError, RecursionError, TimeoutError):
                 return "invalid_frame", 1008
 
     async def download():
+        nonlocal initial_parameters
         async for raw in upstream:
             if not isinstance(raw, str):
                 return "upstream_error", 1011
@@ -297,6 +305,9 @@ async def relay(socket, upstream, engine, cfg, grant):
                 if shared and (not isinstance(session, dict) or session.get(LLM_ACK_FIELD) != llm_route):
                     return "llm_route_unconfirmed", 1011
                 route_ready.set()
+            if initial_parameters is not None and event["type"] == "session.updated":
+                trace.enqueue(("parameters", initial_parameters))
+                initial_parameters = None
             if not mcp:
                 await socket.send_text(to_public(raw, grant.model, trace.observe))
                 for row in trace.drain():
