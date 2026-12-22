@@ -28,12 +28,12 @@ function Metrics({service,monitor}:{service:Service;monitor?:Monitor}){
   const {running,ready}=runtimeCounts(monitor?[monitor]:[])
   const cascade=service.id==='cascade'
   const data=[
-    ['运行容器',running,cascade?'当前实例 · 含 Head 和 API Worker':'当前实例 · 含 Head'],
-    ['推理阶段就绪',ready,cascade?'当前实例 · Native Stage 与 API Worker':'当前实例 · Native Stage'],
+    ['运行容器',running,cascade?null:'当前实例 · 含 Head'],
+    ['推理阶段就绪',ready,cascade?null:'当前实例 · Native Stage'],
     ['有效网关会话',String(service.active_sessions??'—'),'服务级 · 当前'],
     ['平均首音',ms(service.avg_ttfa_ms),'服务级 · 近 24 小时 · '+(service.ttfa_samples??0)+' 样本'],
   ]
-  return <section className="panel inferenceMetrics" aria-label="服务核心指标">{data.map(([name,value,note])=><div key={name}><small>{name}</small><strong>{value}</strong><small>{note}</small></div>)}</section>
+  return <section className="panel inferenceMetrics" aria-label="服务核心指标">{data.map(([name,value,note])=><div key={name}><small>{name}</small><strong>{value}</strong>{note&&<small>{note}</small>}</div>)}</section>
 }
 
 export default function InferenceDetail({service,session,monitors,detailTab,policies,runtimePending,runtimeError,sampledAt,refresh,refreshing,sharedCascade}:{service:Service;session:Session;monitors:Monitor[];detailTab?:string;policies:Policy[];runtimePending:boolean;runtimeError:boolean;sampledAt:string;refresh:()=>void;refreshing:boolean;sharedCascade:boolean}){

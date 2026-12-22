@@ -45,7 +45,7 @@ export default function ServiceMaintenance({session,service}:{session:Session;se
         <div><small>有效网关会话</small><strong>{row.active_sessions}</strong></div>
         <Button danger={!row.paused} disabled={busy} onClick={()=>{setError('');setDraft({paused:!row.paused,version:row.version,confirm:true})}}>{row.paused?'恢复服务接入':'进入维护'}</Button>
       </div>
-      <Notice>维护影响整个推理服务模式，不仅是某台主机。暂停新连接后，已有会话自然结束；网关排空不代表直连客户端或 Native 请求已结束。</Notice>
+      <Notice>网关排空不代表直连客户端或 Native 请求已结束。</Notice>
       <div className="title"><small>状态更新时间 · {row.updated_at?formatTime(row.updated_at):'尚未修改'}</small>
       <Button type="link" onClick={()=>{void query.refetch()}}>刷新状态</Button></div>
     </>}

@@ -118,6 +118,7 @@ function observeHealth(row:StageRow):{label:string;source:string;tone?:'active'|
 function healthSummary({label,tone}:ReturnType<typeof observeHealth>){
   return tone?<span className={'state '+tone}>{label}</span>:label
 }
+const nativeCascadeRowsWithoutLog=new Set(['head','asr','judge','llm','talker','code2wav'])
 function StagePanel({monitor,profile,sharedCascade,session,deployment,refresh}:{monitor?:Monitor;profile:string;sharedCascade:boolean;session:Session;deployment:()=>void;refresh:()=>void}){
   const logs=useStageLogTargets(session)
   const [detail,setDetail]=useState<string|null>(null)
@@ -137,7 +138,7 @@ function StagePanel({monitor,profile,sharedCascade,session,deployment,refresh}:{
     <StageLogButton target={{monitor_id:monitor.id,service:row.service as Parameters<typeof StageLogButton>[0]['target']['service'],replica:replica.id}} label={stageLabel(row.service,profile)} session={session} compact/>:null
   const label=(row:StageRow)=><b>{stageLabel(row.service,profile)}{row.apiWorker&&<small> · CPU</small>}</b>
   const actions=(row:StageRow)=><div className="tools inferenceRowActions"><Button size="small" type="link"
-    aria-label={`${stageLabel(row.service,profile)} 详情`} onClick={e=>show(row.service,e.currentTarget)}>详情</Button>{row.replicas.length===1&&log(row,row.replicas[0])}</div>
+    aria-label={`${stageLabel(row.service,profile)} 详情`} onClick={e=>show(row.service,e.currentTarget)}>详情</Button>{row.replicas.length===1&&(!cascade||!nativeCascadeRowsWithoutLog.has(row.service))&&log(row,row.replicas[0])}</div>
   const columns:ComponentProps<typeof Table<StageRow>>['columns']=[
     {title:'阶段',width:cascade?'25%':undefined,render:(_,r)=>label(r)},
     {title:'Docker',width:cascade?'15%':undefined,render:(_,r)=>dockerLabel(r)},

@@ -150,5 +150,6 @@
 
 .inferenceMaintenanceSummary strong { display:block;font:var(--od-title)/1.4 var(--od-metric);font-variant-numeric:tabular-nums }
 .serviceAlerts>section { display:grid;gap:var(--od-space-3);min-width:0 }
+.serviceAlerts .serviceAlertTools { justify-content:flex-end }
 .serviceAlerts>section+section { border-block-start:1px solid var(--od-line);padding-block-start:var(--od-space-4) }
 .inferenceGrid h2 .od-card-link { color:inherit;text-decoration:none }

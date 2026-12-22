@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Drawer, Empty, Icon, Input, Notice, PageHeading, Pagination, Select, Spin, Table, drawerRow } from './ui'
+import { Alert, Button, Drawer, Empty, Icon, Input, PageHeading, Pagination, Select, Spin, Table, drawerRow } from './ui'
 import { actionNames, auditActorLabel, formatTime, request, type Session } from './client'
 import { relativeConsoleDate } from './console-time'
 import './platform.css'
@@ -72,7 +72,6 @@ export default function AuditPanel({session}:{session:Session}){
       <div className="title"><b>{label(detail)}</b>{outcome(detail)}</div>
       <dl><dt>时间</dt><dd>{formatTime(detail.created_at)}</dd><dt>操作者</dt><dd>{operator(detail)}</dd><dt>操作</dt><dd>{label(detail)}</dd><dt>对象</dt><dd className="auditTarget">{detail.target}</dd><dt>结果</dt><dd>{outcome(detail)}</dd><dt>请求 ID</dt><dd><code>{detail.request_id}</code></dd></dl>
       <h3>变更摘要</h3><dl><dt>变更前</dt><dd>{detail.before||'未记录'}</dd><dt>变更后</dt><dd>{detail.after}</dd></dl>
-      <Notice>仅显示已记录的脱敏状态和标识，密钥与凭据原文不保存。</Notice>
     </div>}</Drawer>
   </>
 }

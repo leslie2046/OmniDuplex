@@ -22,14 +22,13 @@ export default function AlertHistory({service,userId}:{service?:string;userId:nu
   const action=(value:Detail)=><Button size="small" type="link" onClick={e=>{e.stopPropagation();show(value,e.currentTarget)}}>详情</Button>
   const record=detail?.kind==='active'?detail.record:detail?.kind==='history'?detail.record.recovery:undefined
   const firing=detail?.kind==='active'?detail.trigger:detail?.kind==='history'?detail.record.trigger:undefined
-  return <section aria-label="告警记录"><div className="title"><h2>告警记录</h2><div className="tools"><Button href="/settings/alerts">告警规则</Button><Button loading={query.isFetching} onClick={()=>query.refetch()}>刷新告警</Button></div></div>
+  return <section aria-label="告警记录"><div className="title serviceAlertTools"><div className="tools"><Button href="/settings/alerts">告警规则</Button><Button loading={query.isFetching} onClick={()=>query.refetch()}>刷新告警</Button></div></div>
     {query.isPending?<Spin/>:query.error?<Alert type="error" message="无法读取后台告警"/>:<>
-      {engine?.status==='running'?<Notice>后台告警引擎正常 · 最后成功 {formatTime(engine.last_success)} · 本轮 {engine.observations??0} 项观测。检测成功不代表所有被监控服务健康。</Notice>:<Alert type="warning" message={engine?.status==='stale'?'后台告警引擎心跳过期':'后台告警引擎状态未知'} description={engine?.last_success?'最后成功 '+formatTime(engine.last_success)+'；以下记录可能已过期。':'尚无可信的成功检测记录；不能根据空告警列表判定健康。'}/>}
+      {engine?.status!=='running'&&<Alert type="warning" message={engine?.status==='stale'?'后台告警引擎心跳过期':'后台告警引擎状态未知'} description={engine?.last_success?'最后成功 '+formatTime(engine.last_success)+'；以下记录可能已过期。':'尚无可信的成功检测记录；不能根据空告警列表判定健康。'}/>}
       <h3>当前告警</h3>
       {!active.length?<Empty description="暂无当前告警"/>:active.map((a,i)=><article key={a.alert_key||i}><div className="title"><b>{rules[a.rule]||a.rule} · {a.subject}</b><Tag>{a.severity==='critical'?'严重':'警告'}</Tag></div><small>{a.service} · 最后有效观测 {formatTime(a.last_evaluation)}</small>{action({kind:'active',record:a,trigger:open.get(a.alert_key)})}</article>)}
       <h3>历史告警</h3>
       <ResolvedAlerts resolved={resolved} show={show}/>
-      <Notice>缺失观测不会自动恢复；最多关联最近 100 条事件，保留 30 天。触发记录缺失时不估算时长。</Notice>
     </>}
     <Drawer open={!!detail} title="告警详情" returnFocus={trigger} onClose={()=>setDetail(null)}>{record&&<div className="appForm"><h3>{rules[record.rule]||record.rule}</h3><dl><dt>服务</dt><dd>{record.service}</dd><dt>对象</dt><dd>{record.subject}</dd><dt>级别</dt><dd>{record.severity==='critical'?'严重':'警告'}</dd><dt>触发时间</dt><dd>{firing?formatTime(firing.created_at):'—'}</dd>{detail?.kind==='active'?<><dt>最后有效观测</dt><dd>{formatTime(detail.record.last_evaluation)}</dd></>:detail?.kind==='history'?<><dt>恢复时间</dt><dd>{formatTime(detail.record.recovery.created_at)}</dd><dt>持续时间</dt><dd>{alertDuration(firing,detail.record.recovery)}</dd></>:null}</dl>{!firing&&<Notice>触发事件不在返回的历史窗口内。</Notice>}</div>}</Drawer>
   </section>

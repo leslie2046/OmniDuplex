@@ -121,7 +121,6 @@ export default function StageOperations({monitor,session}:{monitor:Monitor;sessi
   }
   return <><section className="panel" aria-label="Stage 远程运维">
     <h2>Stage 远程运维</h2>
-    <Notice>实验功能，仅供已断开会话的受控测试。重启可能中断会话。Head、API LLM Worker 和 API TTS Worker 不支持远程重启。API ASR Worker 要求整服务维护排空，重启后验证 Head 到 Worker 的 socket 通信。可路由不代表实际推理成功。路由池在线滚动重启需保留健康的其他实例，重启后需通过实际生成探测再恢复。</Notice>
     {history.isPending?<Spin/>:history.isError?<Alert type="error" message="无法读取运维记录" action={<Button onClick={()=>history.refetch()}>重试</Button>}/>:<>
       <Notice>{drained?'网关已排空。请确认不存在直连或 Native 在途请求，再提交维护操作。':drainReason(false)+'。暂停新连接后，已有网关会话自然结束，不强制断开。'}</Notice>
       {inventory.length>0&&<Table flat size="small" className="inferenceOperationTable" aria-label="Stage 独立运维"

@@ -28,6 +28,7 @@ for(const width of [1440,390])test('审计日志筛选与详情 · '+width,async
   await row.getByText('zhouyao',{exact:true}).click()
   await expect(page.getByRole('dialog',{name:'审计详情'})).toContainText('audit-1')
   await expect(page.getByRole('dialog',{name:'审计详情'})).toContainText('pending/user')
+  await expect(page.getByRole('dialog',{name:'审计详情'})).not.toContainText('密钥与凭据原文不保存')
   await page.keyboard.press('Escape')
   await expect(detail).toBeFocused()
   await detail.press('Enter')

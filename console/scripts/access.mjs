@@ -117,22 +117,34 @@ try {
   await confirm.click()
   const record=await (await issued).json()
   expect(new Date(record.key.expires_at).toISOString()).toBe(year+'-01-15T06:15:00.000Z')
-  let first
-  for(const reset of [false,true]){
-    if(reset){
-      await member.getByRole('button',{name:/^重\s*置$/}).click()
-      await confirm.click()
-    }
-    await expect(modal.getByText('我已保存')).toBeVisible()
-    const secret=await modal.locator('.snippet').first().innerText()
-    expect(secret.length>32 && secret!==first).toBe(true)
-    first=secret
-    await check(member)
-    await modal.getByText('我已保存').click()
-    await expect(modal).toHaveCount(0)
-    expect((await member.locator('body').innerText()).includes(secret)).toBe(false)
-  }
+  const keyReceipt=member.getByRole('dialog',{name:'保存应用密钥'})
+  await expect(keyReceipt.getByRole('button',{name:/复制/})).toHaveCount(0)
+  const secretNode=keyReceipt.getByLabel('完整 API Key',{exact:true})
+  await expect(secretNode).toBeVisible()
+  const createdSecret=await secretNode.innerText()
+  expect(createdSecret.length>32).toBe(true)
+  await check(member)
+  await keyReceipt.getByRole('button',{name:'我已保存'}).click()
+  await expect(keyReceipt).toHaveCount(0)
+  expect((await member.locator('body').innerText()).includes(createdSecret)).toBe(false)
   const keyCards=member.locator('.keyCards')
+  await expect(keyCards.getByRole('button',{name:/复制|重\s*置/})).toHaveCount(0)
+  const keyEndpoint=origin+'/api/me/apps/'+appId+'/keys'
+  const keyList=await (await member.request.get(keyEndpoint)).json()
+  expect(keyList).toHaveLength(1)
+  expect(JSON.stringify(keyList).includes(createdSecret)).toBe(false)
+  // The retired UI control is absent, but owner-only API compatibility remains.
+  const {csrf:keyCsrf}=await (await member.request.get(origin+'/api/me')).json()
+  const reset=await member.request.post(keyEndpoint+'/'+keyList[0].id+'/reset',{
+    headers:{Origin:origin,'X-CSRF-Token':keyCsrf}
+  })
+  expect(reset.status()).toBe(201)
+  const rotated=await reset.json()
+  expect(rotated.key.id).not.toBe(keyList[0].id)
+  expect(rotated.secret.length>32&&rotated.secret!==createdSecret).toBe(true)
+  await member.reload()
+  await expect(keyReceipt).toHaveCount(0)
+  expect((await member.locator('body').innerText()).includes(rotated.secret)).toBe(false)
   const revoked=keyCards.getByText('已吊销',{exact:true})
   await expect(revoked).toHaveCount(1)
   const toggle=keyCards.getByRole('switch',{name:/^启用 od_sk_/})
@@ -353,5 +365,5 @@ try {
   await admin.getByRole('menuitem',{name:'退出登录'}).click()
   await expect(admin.getByText('登录控制台')).toBeVisible()
   expect(errors).toEqual([])
-  console.log('OIDC, approval, applications, Playground realtime conversation, key reset, suspension, reactivation and logout passed')
+  console.log('OIDC, approval, applications, Playground realtime conversation, one-time key display, legacy reset API, suspension, reactivation and logout passed')
 }finally{await browser.close()}

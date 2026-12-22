@@ -78,6 +78,8 @@
   color: var(--od-muted);
 }
 .od-topbar .ant-btn { color: var(--od-muted); }
+.od-topbar-actions .ant-btn-icon { display: inline-flex; align-items: center; justify-content: center; }
+.od-topbar-actions svg { display: block; }
 .od-topbar .od-account-trigger {
   padding-inline: var(--od-space-2);
   max-width: 42vw;
