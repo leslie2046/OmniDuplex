@@ -18,6 +18,8 @@
 !console/backend/requirements.txt
 !console/backend/alembic.ini
 !console/backend/app/**/*.py
+!console/backend/app/console_time_catalog.json
+!console/backend/app/console_time_catalog.CLDR-LICENSE
 !console/backend/migrations/**/*.py
 **/__pycache__/
 **/.env*

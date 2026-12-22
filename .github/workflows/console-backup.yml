@@ -36,6 +36,7 @@ jobs:
       - name: Verify shared API image and backup database network
         run: |
           docker build -f Dockerfile.console --target api -t console-api-ci .
+          docker run --rm --network none --entrypoint python console-api-ci -c 'from pathlib import Path; from app.console_time import _catalog; assert any(zone["id"] == "Asia/Shanghai" for zone in _catalog()); assert Path("/srv/console/app/console_time_catalog.CLDR-LICENSE").read_text(encoding="utf-8").strip()'
           docker run --rm --entrypoint pg_dump console-api-ci --version | grep -E ' 17\.'
           docker run --rm --entrypoint pg_restore console-api-ci --version | grep -E ' 17\.'
           docker image inspect console-api-ci --format '{{json .Config.Cmd}}' | grep -F '"uvicorn"'
