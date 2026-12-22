@@ -44,7 +44,7 @@ async function mock(page:Page,role='admin'){
   return ()=>saved
 }
 
-test('审核稿四个独立页签、实例观测、详情抽屉和告警编辑',async({page},testInfo)=>{
+test('审核稿五个独立页签、实例观测、详情抽屉和告警编辑',async({page},testInfo)=>{
   const saved=await mock(page)
   await page.goto('/services/cascade')
   const nav=page.getByRole('navigation',{name:'服务详情'})
@@ -81,11 +81,21 @@ test('审核稿四个独立页签、实例观测、详情抽屉和告警编辑',
   await expect(stage.getByRole('alert')).toContainText('Docker 状态采集不可用')
   await expect(gpu).toContainText('24.51 GiB')
   await expect(metrics).not.toContainText('6 / 6')
-  await nav.getByRole('link',{name:'性能与资源'}).click()
+  await nav.getByRole('link',{name:'性能',exact:true}).click()
   await expect(page).toHaveURL(/\/performance$/)
   await expect(page.getByRole('region',{name:'历史响应性能'})).toBeVisible()
-  await expect(page.getByRole('region',{name:'GPU 历史趋势'})).toBeVisible()
+  await expect(page.getByRole('region',{name:'GPU 历史趋势'})).toHaveCount(0)
+  await expect(page.getByRole('combobox',{name:'选择监控实例'})).toHaveCount(0)
   await expect(page.getByRole('region',{name:'流水线与 Stage'})).toHaveCount(0)
+  await nav.getByRole('link',{name:'资源',exact:true}).click()
+  await expect(page).toHaveURL(/\/resources$/)
+  await expect(page.getByRole('region',{name:'GPU 历史趋势'})).toBeVisible()
+  await expect(page.getByRole('region',{name:'历史响应性能'})).toHaveCount(0)
+  await expect(page.getByRole('combobox',{name:'选择监控实例'})).toBeVisible()
+  await page.goBack()
+  await expect(page).toHaveURL(/\/performance$/)
+  await page.goForward()
+  await expect(page).toHaveURL(/\/resources$/)
   await nav.getByRole('link',{name:/告警/}).click()
   await page.getByRole('link',{name:'告警规则',exact:true}).click()
   const rules=page.getByRole('region',{name:'告警规则配置'})
@@ -104,11 +114,24 @@ test('审核稿四个独立页签、实例观测、详情抽屉和告警编辑',
   await expect(page).toHaveURL(/\/alerts$/)
 })
 
+test('旧式地址允许新资源页深链接，刷新仍停留在资源页',async({page})=>{
+  await mock(page)
+  await page.goto('/#services/cascade/resources')
+  await expect(page).toHaveURL(/\/services\/cascade\/resources$/)
+  await expect(page.getByRole('region',{name:'GPU 历史趋势'})).toBeVisible()
+  await expect(page.getByRole('region',{name:'历史响应性能'})).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByRole('region',{name:'GPU 历史趋势'})).toBeVisible()
+})
+
 test('普通用户不能通过新版深链接查看推理管理',async({page})=>{
   await mock(page,'user')
   await page.goto('/services/cascade/operations')
   await expect(page.getByText('无权查看推理服务')).toBeVisible()
   await expect(page.getByRole('region',{name:'服务维护'})).toHaveCount(0)
+  await page.goto('/services/cascade/resources')
+  await expect(page.getByText('无权查看推理服务')).toBeVisible()
+  await expect(page.getByRole('region',{name:'GPU 历史趋势'})).toHaveCount(0)
   await page.goto('/alerts/history')
   await expect(page.getByText('需要管理员权限')).toBeVisible()
 })

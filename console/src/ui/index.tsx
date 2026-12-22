@@ -310,3 +310,5 @@ export function PageTabs({label,items,current}: {label:string;items:readonly {id
     {items.map(item=><a key={item.id} href={item.href} onClick={followLink} aria-current={item.id===current?'page':undefined}>{item.label}</a>)}
   </nav>
 }
+
+export {HistoryTrend,type TrendPoint,type TrendReading,type TrendWindow} from './history-trend'
