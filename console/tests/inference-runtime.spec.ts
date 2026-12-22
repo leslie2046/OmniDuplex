@@ -321,7 +321,7 @@ for(const scope of ['service','instance'] as const)test('管理员 Stage 重启�
 })
 
 
-test('按需查看退出 Stage 日志并清除弹窗内容',async({page})=>{
+test('Native 行隐藏日志，详情和 API Worker 日志仍可用，关闭后清除内容',async({page})=>{
   const root='**/api/admin/inference/stage-logs'
   let reads=0
   await page.route('**/api/admin/inference/maintenance/instances/list',r=>r.fulfill({json:[]}))
@@ -331,7 +331,7 @@ test('按需查看退出 Stage 日志并清除弹窗内容',async({page})=>{
   await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
   await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{active:[],events:[]}}))
   await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:new Date(Date.now()-86400000).toISOString(),end:new Date().toISOString(),step_minutes:60,buckets:[]}}))
-  await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:new Date().toISOString(),monitors:[{id:'gpu-node-a',service:'cascade',profile:'cascade_judge_9b',status:'ok',snapshot:{...snapshot,sampled_at:new Date().toISOString()}}]}}))
+  await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:new Date().toISOString(),monitors:[{id:'gpu-node-a',service:'cascade',profile:'cascade_judge_9b',status:'ok',snapshot:{...snapshot,sampled_at:new Date().toISOString(),api_asr_worker:[{...replica,id:'a'.repeat(12)}]}}]}}))
   await page.route('**/api/admin/inference/stage-operations/targets',r=>r.fulfill({json:[]}))
   await page.route(root+'/targets',r=>r.fulfill({json:['gpu-node-a']}))
   await page.route(root,r=>{
@@ -342,7 +342,13 @@ test('按需查看退出 Stage 日志并清除弹窗内容',async({page})=>{
     return r.fulfill({json:{version:1,service:'asr',replica:replica.id,lines:['fixture startup failure'],truncated:true,sampled_at:new Date().toISOString()}})
   })
   await page.goto('/services/cascade')
-  const button=page.getByRole('button',{name:'查看 ASR 日志',exact:true})
+  for(const name of ['Head','ASR','Response Judge','LLM','Talker','Code2Wav']){
+    await expect(page.getByRole('button',{name:'查看 '+name+' 日志',exact:true})).toHaveCount(0)
+  }
+  await expect(page.getByRole('button',{name:'查看 API ASR Worker 日志',exact:true})).toBeVisible()
+  await page.getByRole('button',{name:'ASR 详情',exact:true}).click()
+  const drawer=page.getByRole('dialog',{name:'ASR · Stage 详情'})
+  const button=drawer.getByRole('button',{name:'查看 ASR 日志',exact:true})
   await expect(button).toBeVisible()
   await button.click()
   const dialog=page.getByRole('dialog',{name:'ASR · Stage 日志'})
@@ -363,8 +369,12 @@ test('按需查看退出 Stage 日志并清除弹窗内容',async({page})=>{
   expect(reads).toBe(1)
   await dialog.getByRole('button',{name:'关闭日志',exact:true}).click()
   await expect(dialog).not.toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(drawer).not.toBeVisible()
   await page.setViewportSize({width:390,height:844})
-  await expect(page.getByRole('button',{name:'查看 ASR 日志',exact:true})).toBeVisible()
+  await expect(page.getByRole('button',{name:'查看 ASR 日志',exact:true})).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'ASR 详情',exact:true})).toBeVisible()
+  await expect(page.getByRole('button',{name:'查看 API ASR Worker 日志',exact:true})).toBeVisible()
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
 })
 

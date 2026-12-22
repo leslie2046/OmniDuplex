@@ -60,7 +60,7 @@ export default function InferenceAlerts({services,monitors,sampledAt,runtimeErro
     {runtimeError?<Notice>运行监控读取失败，主机检测结果未知。</Notice>:runtimePending?<Notice>正在读取运行监控。</Notice>:!monitors.length?<Notice>未配置主机采集器，主机及 Stage 检测不可用。</Notice>:null}
     {!fresh(Date.parse(sampledAt),Date.now(),120000)&&<Notice>服务性能采样过期，性能检测结果未知。</Notice>}
     {!policies.length&&<Notice>告警规则暂不可用，数值阈值检测未知。</Notice>}
-    {!findings.length?<Notice>当前可用观测未触发规则，不代表全部服务健康。</Notice>:findings.map(f=><article key={f.id}><div className="title"><b>{appModes[f.service]}</b><Tag>{f.severity==='critical'?'严重':'警告'}</Tag></div><p>{f.message}</p></article>)}
-    <small>基于页面当前快照，每 30 秒随服务和监控刷新；性能阈值及最低样本数采用各服务已保存规则，窗口为近 24 小时。显存高水位不是 OOM 证明。未启用、过期、缺失及预热中的引擎观测不推断故障。此处是即时预览，不代表已确认的后台告警。</small>
+    {findings.map(f=><article key={f.id}><div className="title"><b>{appModes[f.service]}</b><Tag>{f.severity==='critical'?'严重':'警告'}</Tag></div><p>{f.message}</p></article>)}
+    <small>此处是即时预览，不代表已确认的后台告警。</small>
   </section>
 }

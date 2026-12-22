@@ -152,7 +152,7 @@ export function TTSVoiceLibrary({session,providerId,providerName,providerLogo,pr
         <Button onClick={()=>open({type:'import'})}>批量导入</Button>
         <Button type="primary" icon={<Icon name="Plus"/>} onClick={()=>open({type:'add'})}>添加自定义音色</Button>
       </div>}</div>
-      {!connected&&<Notice>{syncSupported
+      {!connected&&presetId!=='vllm'&&<Notice>{syncSupported
         ? '保存 '+providerName+' API Key 后，系统将自动读取'+(qwen?'账号':'系统与复刻')+'音色。'
         : '保存供应商连接后可添加自定义音色并试听。'}</Notice>}
       {systemCatalog&&<small>系统音色来自百炼官方目录。{syncSupported&&'账号音色包括复刻与设计。'}</small>}
@@ -165,7 +165,7 @@ export function TTSVoiceLibrary({session,providerId,providerName,providerLogo,pr
       {accountVoices&&!syncSupported&&<small>此模型使用账号音色。请在供应商平台取得与该模型匹配的音色 ID。</small>}
       {list.isPending?<div role="status"><Spin size="small"/> 正在读取音色目录</div>:list.isError?
         <Alert type="error" message="无法读取音色目录" action={<Button onClick={()=>void list.refetch()}>重试</Button>}/>:<>
-      <div className="ttsVoiceFilters"><Input allowClear prefix={<Icon name="Search"/>} aria-label="搜索音色名称或 ID" placeholder="搜索音色名称或 ID" value={query} onChange={e=>search(e.target.value)}/>
+      <div className={presetId==='vllm'?'ttsVoiceFilters ttsVoiceFiltersCompact':'ttsVoiceFilters'}><Input allowClear prefix={<Icon name="Search"/>} aria-label="搜索音色名称或 ID" placeholder="搜索音色名称或 ID" value={query} onChange={e=>search(e.target.value)}/>
         <Select aria-label="音色来源" value={source} onChange={filter} options={[{value:'',label:'全部来源'},...sources.map(value=>({value,label:sourceLabels[value]}))]}/></div>
       {preview&&<div className="ttsVoicePreview" role="status"><div>
         <b>试听 · {preview.voice.name}</b>
