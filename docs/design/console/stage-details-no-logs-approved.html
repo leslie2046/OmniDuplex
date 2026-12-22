@@ -1,0 +1,116 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Stage 详情 · 去除日志入口评审</title>
+<style>/* Apply data-theme to the console document root, including portal content. */
+:root {
+  color-scheme: light;
+  --od-brand: #e74c1d;
+  --od-bg: #f8f7f3;
+  --od-surface: #fffefa;
+  --od-text: #252420;
+  --od-muted: #6b6860;
+  --od-line: #e5e2da;
+  --od-action: #c83d15;
+  --od-on-action: #ffffff;
+  --od-link: #ad3514;
+  --od-selected: #fcebe2;
+  --od-success: #11795c;
+  --od-danger: #b42336;
+  --od-wave: #eb5221;
+  --od-hero: #fbf5ed;
+  --od-font: Arial, "Microsoft YaHei", "PingFang SC", sans-serif;
+  --od-metric: Georgia, serif;
+  --od-sidebar: 231px;
+  --od-header: 74px;
+  --od-panel-radius: 14px;
+  --od-control-radius: 9px;
+  --od-mono: Consolas, "SFMono-Regular", monospace;
+  --od-round: 50%;
+  --od-brand-ink: #ffffff;
+  --od-access-inset: 128px;
+  --od-display: 34px;
+  --od-brand-size: 40px;
+  --od-large-control: 52px;
+  --od-title: 26px;
+  --od-heading: 18px;
+  --od-body: 14px;
+  --od-caption: 13px;
+  --od-warning: #965509;
+  --od-blue: #4767a8;
+  --od-violet: #7856ae;
+  --od-space-1: 4px;
+  --od-space-2: 8px;
+  --od-space-3: 12px;
+  --od-space-4: 16px;
+  --od-space-6: 24px;
+  --od-gap: 20px;
+  --od-space-8: 32px;
+  --od-focus: 2px;
+  --od-row: 54px;
+  --od-trace-width: 560px;
+  --od-performance-width: 880px;
+  --od-overlay:rgb(13 19 23 / 40%);
+  --od-elevation:0 16px 56px rgb(12 20 23 / 16%);
+  --od-dialog-width:504px;
+  --od-drawer-width:520px;
+  --od-hit:44px;
+  --od-control:40px;
+  --od-compact:34px;
+  --od-fast:140ms;
+  --od-enter:200ms;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --od-overlay:rgb(0 5 8 / 62%);
+  --od-elevation:0 18px 64px rgb(0 0 0 / 32%);
+  --od-warning: #f8bf71;
+  --od-blue: #91b4ff;
+  --od-violet: #bfabff;
+  --od-bg: #0e1214;
+  --od-surface: #151b1e;
+  --od-text: #e7edeb;
+  --od-muted: #9caaac;
+  --od-line: #293335;
+  --od-action: #65e7c2;
+  --od-on-action: #0c211c;
+  --od-link: #65e7c2;
+  --od-selected: #1c3932;
+  --od-success: #65e7c2;
+  --od-danger: #ff9096;
+  --od-wave: #68edc9;
+  --od-hero: #142320;
+  --od-metric: Consolas, "SFMono-Regular", monospace;
+}
+.od-wave {
+  color: var(--od-wave);
+  pointer-events: none;
+}
+
+:focus-visible { outline: 2px solid var(--od-link); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) {
+  /* A nonzero duration implicitly animates popup coordinates during layout measurement. */
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; scroll-behavior: auto !important; }
+}
+
+*{box-sizing:border-box}body{margin:0;background:var(--od-bg);color:var(--od-text);font:var(--od-body)/1.6 var(--od-font)}main{max-width:1240px;margin:auto;padding:var(--od-space-6)}h1,h2,h3,p,dl,dd{margin:0}h1{font-size:var(--od-title)}h2{font-size:var(--od-heading)}small,dt{color:var(--od-muted)}code{font-family:var(--od-mono)}.bar,.controls,.row{display:flex;align-items:center;gap:var(--od-space-2);flex-wrap:wrap}.bar,.row{justify-content:space-between}.controls{margin-block:var(--od-space-4)}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--od-space-4)}.stack{display:grid;gap:var(--od-space-4)}.drawer{background:var(--od-surface);border:1px solid var(--od-line);border-radius:var(--od-panel-radius);padding:var(--od-space-4);min-width:0}.drawer dl{display:grid;grid-template-columns:minmax(85px,1fr) minmax(0,2fr);gap:var(--od-space-1) var(--od-space-2)}.tag{color:var(--od-link);font-weight:600}.healthy{color:var(--od-success)}.sample{border-block-end:1px solid var(--od-line);padding-block:var(--od-space-2)}.notice{background:var(--od-hero);border-radius:var(--od-control-radius);padding:var(--od-space-3)}button,select{background:var(--od-surface);color:var(--od-text);border:1px solid var(--od-line);border-radius:var(--od-control-radius);font:inherit;min-height:40px;padding:0 var(--od-space-3);cursor:pointer}button[aria-pressed=true]{color:var(--od-link);background:var(--od-selected);font-weight:600}button:focus-visible{outline:2px solid var(--od-action);outline-offset:2px}dialog{max-width:min(90vw,520px);background:var(--od-surface);color:var(--od-text);border:1px solid var(--od-line);border-radius:var(--od-panel-radius);padding:var(--od-space-6)}dialog::backdrop{background:var(--od-backdrop,#0007)}[hidden]{display:none!important}@media(max-width:740px){main,.drawer{padding:var(--od-space-3)}.grid{grid-template-columns:minmax(0,1fr)}button{min-height:var(--od-hit)}}
+</style><main>
+<header class="bar"><div><small>OmniDuplex · Console · 交互评审稿 / 模拟数据</small><h1>Stage 详情不再提供日志入口</h1></div><button id="theme">切换深色</button></header>
+<div class="controls" aria-label="切换示例"><button data-worker="false" aria-pressed="true">Native ASR</button><button data-worker="true" aria-pressed="false">API ASR Worker</button></div>
+<div class="grid">
+<section id="before" aria-label="修改前" class="drawer stack"><p class="tag">修改前 · #145 当前设计</p><div class="content"></div></section>
+<section id="after" aria-label="修改后" class="drawer stack"><p class="tag">修改后 · 本次建议</p><div class="content"></div></section>
+</div><br><p class="notice">Native Stage 与 API Worker 的 Stage 详情及容器副本区域不再有「日志」按钮，也不会打开日志面板。状态、探针、启动时间、重启次数、显存及路由信息按原有规则保留。不改日志采集、存储、运维接口或其他日志入口。</p>
+<dialog id="old-view" aria-labelledby="old-title"><div class="stack"><h2 id="old-title">Stage 日志 · 原有面板示意</h2><p>这个面板只在修改前可以打开。示例不会发请求或展示真实日志。</p><form method="dialog"><button>关闭</button></form></div></dialog>
+</main>
+<script>
+let worker=false;
+const q=s=>document.querySelector(s);
+const paint=()=>{
+ for(const el of document.querySelectorAll('.content')){
+ const name=worker?'API ASR Worker':'ASR', service=worker?'asr-api':'asr';
+ el.innerHTML='<div class="stack"><h2>'+name+' · Stage 详情</h2><dl><dt>Compose 服务</dt><dd><code>'+service+'</code></dd><dt>Docker</dt><dd class="healthy">● 运行中</dd><dt>健康状态</dt><dd class="healthy">● '+(worker?'健康':'Native 就绪')+'</dd><dt>健康来源</dt><dd>'+(worker?'Docker 探针':'Head · Native 就绪快照')+'</dd><dt>Native 可路由</dt><dd>'+(worker?'—':'1/1')+'</dd><dt>进程显存</dt><dd>'+(worker?'—':'6.38 GiB')+'</dd></dl>'+(worker?'':'<small>已附着 1 · 可路由 1 · 协调器注册</small>')+'<h3>容器副本</h3><div class="sample stack"><div class="row"><code>fixture-'+service+'</code><span class="healthy">● 运行中</span></div><dl><dt>Docker 探针</dt><dd>'+(worker?'健康':'未配置')+'</dd><dt>重启次数</dt><dd>0</dd><dt>启动时间</dt><dd>2026-12-22 12:00:00</dd></dl>'+(el.closest('#before')?'<div><button id="old-log" aria-label="查看副本日志">日志</button></div>':'')+'</div>'+(worker?'<p class="notice">Worker 探针验证本地进程提供服务。真实转录以应用请求验证为准。</p>':'<h3>GPU 计算进程</h3><div><b>GPU 0</b><p>1 个进程 · 6.38 GiB · 未知 0 个</p></div><p class="notice">健康检查和可路由仅表示当前观测状态；不等于实际推理验证。</p>')+'</div>';
+ }
+ q('#old-log').onclick=()=>q('#old-view').showModal();
+};
+document.querySelectorAll('[data-worker]').forEach(b=>b.onclick=()=>{worker=b.dataset.worker==='true';document.querySelectorAll('[data-worker]').forEach(t=>t.setAttribute('aria-pressed',String(t===b)));paint()});
+q('#theme').onclick=()=>{const dark=document.documentElement.dataset.theme!=='dark';document.documentElement.dataset.theme=dark?'dark':'light';q('#theme').textContent=dark?'切换浅色':'切换深色'};
+paint();
+</script></html>

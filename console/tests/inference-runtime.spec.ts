@@ -321,74 +321,96 @@ for(const scope of ['service','instance'] as const)test('管理员 Stage 重启�
 })
 
 
-test('全级联隐藏行日志，Native 和 API ASR 副本日志只在详情，关闭后清除内容',async({page})=>{
+test('全级联 Stage 和全部 Worker 详情无日志界面或日志网络请求',async({page})=>{
+  const logs:string[]=[]
   const root='**/api/admin/inference/stage-logs'
-  let reads=0
+  page.on('request',req=>{
+    const path=new URL(req.url()).pathname
+    if(path.startsWith('/api/admin/inference/stage-logs'))logs.push(req.method()+' '+path)
+  })
+  await page.route(root+'/targets',r=>r.fulfill({json:['gpu-node-a']}))
+  await page.route(root,r=>r.fulfill({json:[]}))
   await page.route('**/api/admin/inference/maintenance/instances/list',r=>r.fulfill({json:[]}))
   await page.route('**/api/admin/inference/maintenance',r=>r.fulfill({json:[{service:'cascade',paused:false,version:0,active_sessions:2,updated_at:null,state:'accepting'}]}))
   await page.route('**/api/me',r=>r.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
   await page.route('**/api/admin/inference/services',r=>r.fulfill({json:inventory}))
-  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
+  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:[]}))
   await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{active:[],events:[]}}))
-  await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:new Date(Date.now()-86400000).toISOString(),end:new Date().toISOString(),step_minutes:60,buckets:[]}}))
-  await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:new Date().toISOString(),monitors:[{id:'gpu-node-a',service:'cascade',profile:'cascade_judge_9b',status:'ok',snapshot:{...snapshot,sampled_at:new Date().toISOString(),api_asr_worker:[{...replica,id:'a'.repeat(12)}]}}]}}))
   await page.route('**/api/admin/inference/stage-operations/targets',r=>r.fulfill({json:[]}))
-  await page.route(root+'/targets',r=>r.fulfill({json:['gpu-node-a']}))
+  await page.route('**/api/admin/inference/runtime',r=>{
+    const sampled_at=new Date().toISOString()
+    return r.fulfill({json:{sampled_at,monitors:[{id:'gpu-node-a',service:'cascade',profile:'cascade_judge_9b',status:'ok',
+      snapshot:{...snapshot,sampled_at,stages:snapshot.stages.map((stage,i)=>({...stage,replicas:[{...replica,id:String(i).repeat(12)}]})),
+        api_asr_worker:[{...replica,id:'a'.repeat(12)}],api_llm_worker:[{...replica,id:'b'.repeat(12)}],api_tts_worker:[{...replica,id:'c'.repeat(12)}]}
+    }]}})
+  })
+  await page.goto('/services/cascade')
+  const panel=page.getByRole('region',{name:'流水线与 Stage'})
+  for(const [width,height] of [[1440,920],[390,844]]){
+    await page.setViewportSize({width,height})
+    if(width===390)await page.getByRole('button',{name:'切换主题'}).click()
+    await expect(panel.getByRole('button',{name:/查看 .* 日志/})).toHaveCount(0)
+    for(const name of ['Head','ASR','Response Judge','LLM','Talker','Code2Wav','API ASR Worker','API LLM Worker','API TTS Worker']){
+      const trigger=panel.getByRole('button',{name:name+' 详情',exact:true})
+      await trigger.click()
+      const details=page.getByRole('dialog',{name:name+' · Stage 详情'})
+      await expect(details.getByText('容器副本',{exact:true})).toBeVisible()
+      await expect(details.getByText('Docker 探针',{exact:true}).first()).toBeVisible()
+      await expect(details.getByText('重启次数',{exact:true})).toBeVisible()
+      await expect(details.getByRole('button',{name:/日志/})).toHaveCount(0)
+      await expect(page.getByRole('dialog',{name:/Stage 日志/})).toHaveCount(0)
+      await page.keyboard.press('Escape')
+      await expect(details).not.toBeVisible()
+      await expect(trigger).toBeFocused()
+    }
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy()
+  }
+  expect(logs).toEqual([])
+})
+
+test('其他服务的概览日志仍可手动获取，但阶段详情没有入口',async({page})=>{
+  const root='**/api/admin/inference/stage-logs'
+  let reads=0,targets=0
+  await page.route('**/api/me',r=>r.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
+  await page.route('**/api/admin/inference/services',r=>r.fulfill({json:{...inventory,services:[{...inventory.services[0],id:'aura'}]}}))
+  await page.route('**/api/admin/inference/maintenance/instances/list',r=>r.fulfill({json:[]}))
+  await page.route('**/api/admin/inference/maintenance',r=>r.fulfill({json:[]}))
+  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:[]}))
+  await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{active:[],events:[]}}))
+  await page.route('**/api/admin/inference/stage-operations/targets',r=>r.fulfill({json:[]}))
+  await page.route('**/api/admin/inference/runtime',r=>{
+    const sampled_at=new Date().toISOString()
+    return r.fulfill({json:{sampled_at,monitors:[{id:'host-aura',service:'aura',profile:'aura',status:'ok',
+      snapshot:{...snapshot,sampled_at,profile:'aura',stages:[{service:'llm',replicas:[replica]}]}}]}})
+  })
+  await page.route(root+'/targets',r=>{targets++;return r.fulfill({json:['host-aura']})})
   await page.route(root,r=>{
     reads++
     expect(r.request().method()).toBe('POST')
-    expect(r.request().headers()['x-csrf-token']).toBe('test')
-    const body={monitor_id:'gpu-node-a',service:reads===1?'asr':'asr-api',replica:reads===1?replica.id:'a'.repeat(12),lines:100}
-    expect(r.request().postDataJSON()).toEqual(body)
-    return r.fulfill({json:{version:1,service:body.service,replica:body.replica,lines:['fixture startup failure'],truncated:true,sampled_at:new Date().toISOString()}})
+    expect(r.request().postDataJSON()).toEqual({monitor_id:'host-aura',service:'llm',replica:replica.id,lines:100})
+    return r.fulfill({json:{version:1,service:'llm',replica:replica.id,lines:['test-only line'],truncated:false,sampled_at:new Date().toISOString()}})
   })
-  await page.goto('/services/cascade')
-  for(const name of ['Head','ASR','Response Judge','LLM','Talker','Code2Wav']){
-    await expect(page.getByRole('button',{name:'查看 '+name+' 日志',exact:true})).toHaveCount(0)
-  }
-  await expect(page.getByRole('button',{name:'查看 API ASR Worker 日志',exact:true})).toHaveCount(0)
-  await page.getByRole('button',{name:'ASR 详情',exact:true}).click()
-  const drawer=page.getByRole('dialog',{name:'ASR · Stage 详情'})
-  const button=drawer.getByRole('button',{name:'查看 ASR 日志',exact:true})
-  await expect(button).toBeVisible()
-  await button.click()
-  const dialog=page.getByRole('dialog',{name:'ASR · Stage 日志'})
+  await page.goto('/services/aura')
+  const panel=page.getByRole('region',{name:'流水线与 Stage'})
+  const shortcut=panel.getByRole('button',{name:'查看 AURA 日志',exact:true})
+  await expect(shortcut).toBeVisible()
+  await panel.getByRole('button',{name:'AURA 详情',exact:true}).click()
+  const details=page.getByRole('dialog',{name:'AURA · Stage 详情'})
+  await expect(details.getByText('容器副本',{exact:true})).toBeVisible()
+  await expect(details.getByRole('button',{name:/日志/})).toHaveCount(0)
+  expect(reads).toBe(0)
+  expect(targets).toBe(1)
+  await page.keyboard.press('Escape')
+  await shortcut.click()
+  const dialog=page.getByRole('dialog',{name:'AURA · Stage 日志'})
   await expect(dialog).toBeVisible()
   expect(reads).toBe(0)
   await dialog.getByRole('button',{name:'读取日志',exact:true}).click()
-  await expect(dialog.getByLabel('Stage 日志内容')).toContainText('fixture startup failure')
-  await expect(dialog.getByText('日志达到大小限制，部分内容已截断。')).toBeVisible()
-  expect(reads).toBe(1)
-  // Loading can disable the previously focused read button; put focus back inside the dialog.
-  await dialog.getByLabel('Stage 日志内容').focus()
-  await expect(dialog.getByLabel('Stage 日志内容')).toBeFocused()
-  await page.keyboard.press('Escape')
-  await expect(dialog).not.toBeVisible()
-  await button.click()
-  await expect(dialog).toBeVisible()
-  await expect(dialog.getByText('fixture startup failure')).toHaveCount(0)
+  await expect(dialog.getByLabel('Stage 日志内容')).toContainText('test-only line')
   expect(reads).toBe(1)
   await dialog.getByRole('button',{name:'关闭日志',exact:true}).click()
   await expect(dialog).not.toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(drawer).not.toBeVisible()
-  await page.setViewportSize({width:390,height:844})
-  await expect(page.getByRole('button',{name:'查看 ASR 日志',exact:true})).toHaveCount(0)
-  await expect(page.getByRole('button',{name:'ASR 详情',exact:true})).toBeVisible()
-  await expect(page.getByRole('button',{name:'查看 API ASR Worker 日志',exact:true})).toHaveCount(0)
-  await page.getByRole('button',{name:'切换主题'}).click()
-  await page.getByRole('button',{name:'API ASR Worker 详情',exact:true}).click()
-  const worker=page.getByRole('dialog',{name:'API ASR Worker · Stage 详情'})
-  await worker.getByRole('button',{name:'查看 API ASR Worker 日志',exact:true}).click()
-  const workerLog=page.getByRole('dialog',{name:'API ASR Worker · Stage 日志'})
-  expect(reads).toBe(1)
-  await workerLog.getByRole('button',{name:'读取日志',exact:true}).click()
-  await expect(workerLog.getByLabel('Stage 日志内容')).toContainText('fixture startup failure')
-  expect(reads).toBe(2)
-  await workerLog.getByRole('button',{name:'关闭日志',exact:true}).click()
-  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
 })
-
 
 test('Native 实际生成探测需要排空、确认并展示脱敏指标',async({page})=>{
   const root='**/api/admin/inference/native-probes'

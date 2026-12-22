@@ -10,10 +10,10 @@ type Preview=ApiResponse<typeof root,'post'>
 type Lines=NonNullable<Body['lines']>
 type Target=Omit<Body,'lines'>
 
-export function useStageLogTargets(session:Session){
+export function useStageLogTargets(session:Session,enabled:boolean){
   return useQuery({queryKey:['stage-log-targets',session.user.id],
     queryFn:()=>request<ApiResponse<'/api/admin/inference/stage-logs/targets'>>(root+'/targets'),
-    enabled:session.user.role==='admin'})
+    enabled:enabled&&session.user.role==='admin'})
 }
 
 export function StageLogButton({target,label,session,compact=false}:{target:Target;label:string;session:Session;compact?:boolean}){

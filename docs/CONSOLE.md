@@ -284,7 +284,7 @@ OD_STAGE_CONTROLS='{"host-a":{"endpoint":"https://control.internal/v1/control","
 
 先升级独立 Agent 再重建 Console API/Web；不需要重启模型，不新增数据库迁移。管理员通过 GET /api/admin/inference/stage-logs/targets 获得启用的实例 ID；POST /api/admin/inference/stage-logs 使用 CSRF 保护，提交 monitor_id、service、replica、lines（50/100/200）。Console 重新检查当前监控清单，使用固定部署端点和 Bearer 代理请求，不跟随重定向、不使用环境代理，限制响应字节数并验证目标身份、时间、行数和格式。每次获准的读取尝试先写 PostgreSQL 审计 inference.stage_logs.request，随后记录观察结果 inference.stage_logs.observe；关联请求 ID，不保存日志正文、凭据、URL 或上游错误原文。关闭浏览器弹窗清除内存中的显示内容并取消未完成请求；服务端已发出的读取可能继续完成。仅手动读取/刷新，不自动轮询，不下载归档，不通过 React Query 缓存日志正文。
 
-管理员可从推理服务的 Stage 详情逐副本查看日志。全级联运行概览不显示 Head、Native Stage 和 API ASR Worker 的行级日志入口；授权管理员仍可从 Stage 详情查看对应副本日志。其他服务的现有入口不变。未启用实例不显示入口；无容器或快照过期时不允许读取。截断、空内容、读取失败均有明确反馈。日志仅供可信管理员受控诊断，关键词过滤不能保证彻底脱敏；真实部署应在日志源禁止记录敏感数据。允许同一容器的历史日志（不限定当前启动代际），不是实时流。Agent 接口、Console 后端权限/审计/边界校验及桌面、窄屏交互均增加回归用例，实际 Docker/GPU 与完整视觉验收待验证。
+Stage 详情及其容器副本区域不提供日志入口。全级联运行概览不显示 Head、Native Stage 和 API ASR Worker 的行级日志入口；其他服务已有的概览入口及受控运维 API 不变。未启用实例不显示入口；无容器或快照过期时不允许读取。截断、空内容、读取失败均有明确反馈。日志仅供可信管理员受控诊断，关键词过滤不能保证彻底脱敏；真实部署应在日志源禁止记录敏感数据。允许同一容器的历史日志（不限定当前启动代际），不是实时流。Agent 接口、Console 后端权限/审计/边界校验及桌面、窄屏交互均增加回归用例，实际 Docker/GPU 与完整视觉验收待验证。
 
 #### 推理服务维护与会话排空（第一阶段，待验证）
 

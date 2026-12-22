@@ -120,7 +120,6 @@ function healthSummary({label,tone}:ReturnType<typeof observeHealth>){
 }
 const cascadeRowsWithoutLog=new Set(['head','asr','judge','llm','talker','code2wav','asr-api'])
 function StagePanel({monitor,profile,sharedCascade,session,deployment,refresh}:{monitor?:Monitor;profile:string;sharedCascade:boolean;session:Session;deployment:()=>void;refresh:()=>void}){
-  const logs=useStageLogTargets(session)
   const [detail,setDetail]=useState<string|null>(null)
   const trigger=useRef<HTMLElement|null>(null)
   const cascade=profile==='cascade_judge_9b'
@@ -131,14 +130,16 @@ function StagePanel({monitor,profile,sharedCascade,session,deployment,refresh}:{
   const missingWorkers=apiWorkers.filter(({field})=>!snap?.[field]?.length).map(({name})=>name)
   const selected=[...rows,...workers].find(s=>s.service===detail)
   const observation=selected&&observeHealth(selected)
+  const rowOffersLog=(row:StageRow)=>row.replicas.length===1&&(!cascade||!cascadeRowsWithoutLog.has(row.service))&&(!row.apiWorker||row.service==='asr-api')
+  const logs=useStageLogTargets(session,!!monitor&&[...rows,...workers].some(rowOffersLog))
   const logsEnabled=!!monitor&&!logs.isError&&!!logs.data?.includes(monitor.id)
   const ref=profiles[profile]??[]
   const show=(service:string,element:HTMLElement)=>{trigger.current=element;setDetail(service)}
-  const log=(row:StageRow,replica:Replica)=>monitor&&logsEnabled&&(!row.apiWorker||row.service==='asr-api')?
+  const rowLog=(row:StageRow,replica:Replica)=>monitor&&logsEnabled?
     <StageLogButton target={{monitor_id:monitor.id,service:row.service as Parameters<typeof StageLogButton>[0]['target']['service'],replica:replica.id}} label={stageLabel(row.service,profile)} session={session} compact/>:null
   const label=(row:StageRow)=><b>{stageLabel(row.service,profile)}{row.apiWorker&&<small> · CPU</small>}</b>
   const actions=(row:StageRow)=><div className="tools inferenceRowActions"><Button size="small" type="link"
-    aria-label={`${stageLabel(row.service,profile)} 详情`} onClick={e=>show(row.service,e.currentTarget)}>详情</Button>{row.replicas.length===1&&(!cascade||!cascadeRowsWithoutLog.has(row.service))&&log(row,row.replicas[0])}</div>
+    aria-label={`${stageLabel(row.service,profile)} 详情`} onClick={e=>show(row.service,e.currentTarget)}>详情</Button>{rowOffersLog(row)&&rowLog(row,row.replicas[0])}</div>
   const columns:ComponentProps<typeof Table<StageRow>>['columns']=[
     {title:'阶段',width:cascade?'25%':undefined,render:(_,r)=>label(r)},
     {title:'Docker',width:cascade?'15%':undefined,render:(_,r)=>dockerLabel(r)},
@@ -183,7 +184,7 @@ function StagePanel({monitor,profile,sharedCascade,session,deployment,refresh}:{
         <dl>{cascade?<><dt>Compose 服务</dt><dd><code>{selected.service}</code></dd></>:<><dt>阶段</dt><dd>{stageLabel(selected.service,profile)}</dd></>}
           <dt>Docker</dt><dd>{dockerLabel(selected)}</dd><dt>健康状态</dt><dd>{healthSummary(observation)}</dd><dt>健康来源</dt><dd>{observation.source}</dd><dt>Native 可路由</dt><dd>{readyLabel(selected.ready)}</dd><dt>进程显存</dt><dd>{memoryLabel(selected.memory)}</dd></dl>
         {selected.ready&&<small>已附着 {selected.ready.attached} · 可路由 {selected.ready.routable} · {selected.ready.mode==='local'?'本地适配器（不代表远端推理健康）':'协调器注册'}</small>}
-        <h3>容器副本</h3>{!selected.replicas.length?<Empty description="未发现容器"/>:selected.replicas.map(replica=><article key={replica.id} className="inferenceReplica"><div className="title"><code>{replica.id}</code>{stateBadge(replica)}</div><dl><dt>Docker 探针</dt><dd>{healthLabel(replica)}</dd><dt>重启次数</dt><dd>{replica.restarts}</dd><dt>启动时间</dt><dd>{formatTime(replica.started_at)}</dd></dl>{log(selected,replica)}</article>)}
+        <h3>容器副本</h3>{!selected.replicas.length?<Empty description="未发现容器"/>:selected.replicas.map(replica=><article key={replica.id} className="inferenceReplica"><div className="title"><code>{replica.id}</code>{stateBadge(replica)}</div><dl><dt>Docker 探针</dt><dd>{healthLabel(replica)}</dd><dt>重启次数</dt><dd>{replica.restarts}</dd><dt>启动时间</dt><dd>{formatTime(replica.started_at)}</dd></dl></article>)}
         {selected.apiWorker?<Notice>Worker 探针验证本地进程提供服务。真实合成、转录或生成以应用请求验证为准。</Notice>:<>
           <h3>GPU 计算进程</h3>{selected.memory.length?selected.memory.map(m=><article key={m.gpu_index}><b>GPU {m.gpu_index}</b><p>{m.processes} 个进程 · {memoryLabel([m])} · 未知 {m.unknown_processes} 个</p></article>):<small>暂无可归属的显存观测。</small>}
           {cascade&&selected.nativeExpected&&!selected.ready?<Notice>当前没有可用的阶段级就绪观测。</Notice>:
