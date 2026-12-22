@@ -140,6 +140,7 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
               // Voice and overrides belong to the exact binding, even when model names repeat.
               change({tts_model_id:value||null,tts_parameters:{}})
             }}/>
+          <Tag>TTS</Tag>
           <Button className="cfgTtsSettings" type="text" aria-label="配置语音合成" aria-haspopup="dialog" disabled={unavailable}
             icon={<Icon name="SlidersHorizontal"/>} onClick={()=>setOpen(stage)}/>
           {mobile?<Drawer placement="bottom" height="auto" title="配置语音合成" open={settingsOpen} onClose={()=>setOpen(undefined)}>{settingsOpen&&form}</Drawer>:
@@ -181,7 +182,7 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
           placeholder={llm?llmPlaceholder(llms,id):'选择模型'}
           value={llm?llmChoice?.id:id??''} disabled={llm&&!options.length} options={options} loading={source.isFetching} onChange={select}/>:
           <ModelName empty={'服务端配置 · '+stage.toUpperCase()}/>}
-        <Tag>{llm?'CHAT':stage.toUpperCase()}</Tag>
+        <Tag>{stage.toUpperCase()}</Tag>
         {trigger}
         {mobile?<Drawer placement="bottom" height="auto" title={labels[stage]+'参数'} open={showParameters} onClose={()=>setOpen(undefined)}>{showParameters&&parameters}</Drawer>:
           <Dialog title={<div className="title"><strong>{labels[stage]}参数</strong><Button type="text" aria-label="关闭参数" icon={<Icon name="X"/>} onClick={()=>setOpen(undefined)}/></div>} open={showParameters} onCancel={()=>setOpen(undefined)} footer={null} closable={false}>{canSetParameters&&parameters}</Dialog>}
