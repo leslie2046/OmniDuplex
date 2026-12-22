@@ -325,14 +325,18 @@ def test_remote_tts_voice_refresh(setup, monkeypatch, caplog, preset, name, base
         if preset == "minimax":
             assert str(req.url) == "https://api.minimax.io/v1/get_voice"
             if data["voice_type"] == "system":
-                second = data["cursor"] == "next"
+                second = data["cursor"] == "system-next"
                 return httpx.Response(200, json={"base_resp": {"status_code": 0}, "has_more": not second,
-                    "next_cursor": "next", "system": [{
+                    **({} if second else {"next_cursor": "system-next"}), "system_voice": [{
                         "voice_id": "system-extra" if second else "female-shaonv", "voice_name": "官方音色"}]})
-            if failure:
+            assert data["voice_type"] == "voice_cloning"
+            second = data["cursor"] == "clone-next"
+            if failure and second:
                 return httpx.Response(200, json={"base_resp": {"status_code": 1004}})
-            return httpx.Response(200, json={"base_resp": {"status_code": 0}, "has_more": False,
-                                             "voice_cloning": [{"voice_id": "clone-test"}]})
+            voice_id = "must-not-cache" if failure else ("clone-extra" if second else "clone-test")
+            return httpx.Response(200, json={"base_resp": {"status_code": 0}, "has_more": not second,
+                **({} if second else {"next_cursor": "clone-next"}),
+                "voice_cloning": [{"voice_id": voice_id}]})
 
         origin = base_url.removesuffix("/compatible-mode/v1")
         assert str(req.url) == origin + "/api/v1/services/audio/tts/customization"
@@ -357,8 +361,11 @@ def test_remote_tts_voice_refresh(setup, monkeypatch, caplog, preset, name, base
     assert voices["clone-test"]["source"] == ("clone" if preset == "minimax" else "account")
     assert voices["local-test"]["name"] == "手工音色"
     if preset == "minimax":
-        assert len(requests) == 3
-        assert voices["system-extra"]["source"] == "system"
+        assert requests == [{"voice_type": kind, "page_size": 100, "cursor": cursor} for kind, cursor in (
+            ("system", ""), ("system", "system-next"), ("voice_cloning", ""), ("voice_cloning", "clone-next"),
+        )]
+        assert voices["female-shaonv"]["source"] == voices["system-extra"]["source"] == "system"
+        assert voices["clone-extra"]["source"] == "clone"
         assert "male-qn-qingse" not in voices
     else:
         assert voices[model_id + "-vd-demo-001"]["source"] == "account"
@@ -417,10 +424,12 @@ def test_minimax_voice_refresh_diagnostics_do_not_leak_untrusted_values(setup, m
             code = {"fake-code": sentinel, "bool-code": True, "oversized-code": 2**400}[failure]
             return httpx.Response(200, headers=headers, json={"base_resp": {"status_code": code, "status_msg": sentinel}})
         if failure == "bad-schema":
-            return httpx.Response(200, headers=headers, json={"base_resp": {"status_code": 0}, "system": sentinel})
+            # A broken canonical field must not be masked by a valid compatibility field.
+            return httpx.Response(200, headers=headers, json={"base_resp": {"status_code": 0},
+                "system_voice": sentinel, "system": [{"voice_id": "fixture-legacy"}]})
         if failure == "bad-cursor":
             return httpx.Response(200, headers=headers, json={"base_resp": {"status_code": 0},
-                "system": [{"voice_id": sentinel, "voice_name": sentinel}], "has_more": True, "next_cursor": {"detail": sentinel}})
+                "system_voice": [{"voice_id": sentinel, "voice_name": sentinel}], "has_more": True, "next_cursor": {"detail": sentinel}})
         return httpx.Response(200, headers=headers, json={"base_resp": {"status_code": 0},
             "system": [{"voice_id": "fixture-system", "voice_name": sentinel}], "voice_cloning": []})
 
@@ -466,7 +475,9 @@ def test_minimax_voice_refresh_diagnostics_do_not_leak_untrusted_values(setup, m
     caplog.clear()
     sent.clear()
     failure = ""
-    assert admin.post(path).is_success
+    legacy = admin.post(path)   # Responses with only the legacy "system" key remain supported.
+    assert legacy.is_success
+    assert any(v["id"] == "fixture-system" and v["source"] == "system" for v in legacy.json())
     assert sent == ["system", "voice_cloning"]
     assert "minimax_voice_sync_failed" not in caplog.text
 
