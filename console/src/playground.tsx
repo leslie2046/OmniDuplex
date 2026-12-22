@@ -13,6 +13,8 @@ import { LatencySummary, PlaygroundResponse } from './playground-performance'
 import { PlaygroundOverrideDialog, usePlaygroundToolGrants } from './playground-settings'
 import { recordResponseLink, usePlaygroundTurns, type LiveTrace, type ResponseLinks, type Turn } from './playground-turns'
 import { LiveBrandWave } from './playground-wave'
+import { PlaybackBufferSetting } from './playground-playback-setting'
+import { loadPlaybackPreset,savePlaybackPreset,type PlaybackDiagnostics } from './playback-buffer'
 import { appModes, isRealtimeModel, canConnectApp, type RealtimeModel } from './app-modes'
 import './playground.css'
 
@@ -183,6 +185,8 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const [interruptible,setInterruptible]=useState(false)
   const [overrides,setOverrides]=useState<PlaygroundOverrides>({})
   const [adjust,setAdjust]=useState(false)
+  const [playbackPreset,setPlaybackPreset]=useState(loadPlaybackPreset)
+  const [playbackDiagnostics,setPlaybackDiagnostics]=useState<PlaybackDiagnostics>()
   const [textOnly,setTextOnly]=useState(false)
   const [textEnabled,setTextEnabled]=useState(false)
   const [waiting,setWaiting]=useState(false)
@@ -233,11 +237,13 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     setInputs(new Map())
     setPackets(new Map())
     setDetail(undefined)
+    setPlaybackDiagnostics(undefined)
     level.current=0
     const seenLines=new Set<string>()
     let lastLine:string|undefined
     const call=new Call({
       waiting:setWaiting,
+      playbackDiagnostics:setPlaybackDiagnostics,
       interruptible:setInterruptible,
       level:rms=>{level.current=rms},
       response:record=>setLinks(previous=>recordResponseLink(previous,record)),
@@ -279,7 +285,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
           return next
         })
       },
-    },text)
+    },text,playbackPreset)
     active.current=call
     void call.start(app.id,app.model,csrf,defaults?.allow_override===false?'':instructions??'',
       defaults?.output_audio!=null||defaults?.output_text!=null,effective,defaults?.vad_mode??'semantic_vad')
@@ -410,6 +416,8 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
             <dt>TTS 绑定</dt><dd>{app?.tts_model_id?'API TTS':'本地 TTS'}</dd>
             <dt>发音人</dt><dd>{app?.tts_model_id?(effective.tts_parameters?.voice??app.tts_parameters?.voice??'模型默认'):(effective.tts_speaker??defaults?.tts_speaker??'服务默认')}</dd>
             <dt>打断策略</dt><dd>{overlap==='semantic_interrupt'?'语义打断':overlap==='listen_only'?'播放期间聆听':overlap==='barge_in_on_speech'?'立即打断':'服务默认'}</dd></dl>
+          <PlaybackBufferSetting preset={playbackPreset} locked={busy&&!textOnly} metrics={playbackDiagnostics}
+            update={value=>{setPlaybackPreset(value);savePlaybackPreset(value)}}/>
           <label className="pgPrompt">系统提示词<Input.TextArea rows={3} maxLength={8000} value={prompt} readOnly={busy||!canOverride} aria-label="系统提示词"
             onChange={e=>setInstructions(e.target.value)}/></label>
           <small>{defaults?.allow_override===false?'应用禁止客户端覆盖。':instructions===undefined?'应用默认 · 修改后用于下次调试连接':'临时提示词用于下次调试连接。'}</small>
