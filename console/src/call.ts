@@ -72,7 +72,7 @@ export class Call {
     ctx.onstatechange=()=>{if(ctx.state!=='running')this.timing.cancel()}
     await ctx.resume()
     if(this.abort.signal.aborted) return
-    const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true}})
+    const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}})
     if(this.abort.signal.aborted) {
       stream.getTracks().forEach(track=>track.stop())
       return
