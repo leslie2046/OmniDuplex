@@ -22,7 +22,7 @@
 | 场景 | 操作与预期 |
 | --- | --- |
 | 登录与权限 | [登录](01-login.html) → 模拟认证 → 进入仪表盘。[首次使用](console.html?role=user&new#sessions)引导创建应用。登录帮助可选超时和取消。头像可切换普通用户与管理员。[普通用户直达系统设置](console.html?role=user#settings)显示 403。 |
-| 创建与接入 | [创建应用](console.html#create) → 选择本地级联、API 级联、端到端或 AURA 2。只有 API 级联选择外部 LLM。在[应用列表](app-session-settings-review.html?view=list)按名称或 App ID 搜索应用，在[快速接入](app-session-settings-review.html)管理密钥、打开接入文档和检查接入配置。从[日志](console.html#usage)按状态筛选当前应用的会话并查看详情。在「我的应用」卡片上停用或启用应用。 |
+| 创建与接入 | [创建应用](console.html#create) → 选择本地级联、API 级联、端到端或 AURA 2。只有 API 级联选择外部 LLM。在[应用列表](app-session-settings-review.html?view=list)按名称或 App ID 搜索应用，在[快速接入](console-marked-layout-approved.html)复制地址、管理密钥或打开接入文档。从[日志](console.html#usage)按状态筛选当前应用的会话并查看详情。在「我的应用」卡片上停用或启用应用。 |
 | 逐轮性能 | 点击助手回复下方的性能图标，切换首包视图和完整瀑布图，查看 TTFT、TTFA、E2E-TTFT、E2E-TTFA。[Playground 审核稿](playground-conversation-review.html) |
 | 调试与异常 | 从底部输入框开始通话，也可开启文本输入直接发消息。连接后顶部出现声纹。展开对话内的工具行，检查成功、失败与调用输入输出。[Playground 审核稿](playground-conversation-review.html) |
 | 模型供应商 | [供应商](console.html#providers) → 连接配置或批量导入 → 获取模型列表 → 筛选 LLM 或 ASR 并选择 → 保存。也可手动添加模型、设置独立凭据、测试、启停、查看余额。已绑定模型不能移除。验证、余额和导入均为本地模拟，请勿输入真实密钥。 |
@@ -30,7 +30,7 @@
 | 小时趋势 | 在任意一张小时图上移动指针、拖动或使用方向键，对照同一小时的会话数和轮次数。会话按连接时间、轮次按输入时间归属。Token 为模拟输入和输出合计，可在连接信息和逐轮追踪查看。 |
 | 对话追踪 | [会话详情](console.html#trace)展示多轮示例转写和连接信息。点击任一轮查看耗时、工具调用与事件，抽屉内可切换轮次。时间线可按轮次筛选，连接事件始终保留。 |
 | 用量范围 | 在 [D-06 / D-07 仪表盘用量稿](dashboard-usage-approved.html) 切换普通用户和管理员：同一身份域的平台汇总、应用筛选和饼图完全相同；应用级会话明细单独筛选，权限与入口以[平台会话和 Trace 审核稿](platform-session-trace-approved.html)为准。历史综合交互稿保留原有演示，不作为此项验收依据。 |
-| 推理运维 | [推理服务](console.html#services) → [服务详情](console.html#instance/0) → 模型与 Stage → 阶段详情 → 实时日志。切换实例和阶段，暂停和继续。部署模型在这里只读。 |
+| 推理运维 | [推理服务](console.html#services) → [服务详情](console.html#instance/0) → 模型与 Stage → [阶段和容器副本详情](stage-details-no-logs-approved.html)，详情不提供日志入口。切换实例和阶段，暂停和继续。部署模型在这里只读。 |
 | 管理策略 | [系统设置](console.html#settings) → 站点与品牌、准入与并发、日志保留。缩短保留期限或开放自动准入需确认。 |
 | 通用状态 | 档案单列首次使用、加载中、加载失败、403、404、500、登录过期和维护。加载中保留静态骨架，可手动完成加载。 |
 
@@ -58,7 +58,7 @@
 
 ## 推理服务详情重构（2026-12-15 用户审核通过，已实现待验证）
 
-以[用户批准的独立交互原型](inference-detail-approved.html)为验收依据。保留原共享导航、明暗主题和服务列表。详情顶部四个核心指标区分服务级与选中实例；运行概览合并 Docker、Native 可路由及 Stage 进程显存，GPU 主机资源右侧展示，小屏改为纵向卡片；容器 ID、健康检查、启动时间、重启次数进入详情抽屉，日志按需读取并使用共享 Drawer。单个 Stage 多副本不重复累加显存；API ASR 独立 CPU Worker 不计入 Native Stage 编号。性能与资源、告警、运维独立 URL，实例切换不重启模型，保留现有深链接与全部服务入口。告警规则复用版本校验与确认策略，移入 Dialog；旧地址的历史活动告警仍按后端原语义展示为待确认，不伪造恢复事件。维护排空、Stage 重启、实际探测及滚动任务仍使用原权限和后端保护。未配置、陈旧和部分采样失败均不填造数；无 Healthcheck 不代表故障。本次没有修改后端、数据库或 Native 模型镜像。
+以[用户批准的独立交互原型](inference-detail-approved.html)为验收依据。保留原共享导航、明暗主题和服务列表。详情顶部四个核心指标区分服务级与选中实例；运行概览合并 Docker、Native 可路由及 Stage 进程显存，GPU 主机资源右侧展示，小屏改为纵向卡片；容器 ID、健康检查、启动时间、重启次数进入详情抽屉。随后批准的[阶段详情修改](stage-details-no-logs-approved.html)移除阶段和容器副本详情的日志按钮及面板；其它已有入口及运维 API 不变。单个 Stage 多副本不重复累加显存；API ASR 独立 CPU Worker 不计入 Native Stage 编号。性能与资源、告警、运维独立 URL，实例切换不重启模型，保留现有深链接与全部服务入口。告警规则复用版本校验与确认策略，移入 Dialog；旧地址的历史活动告警仍按后端原语义展示为待确认，不伪造恢复事件。维护排空、Stage 重启、实际探测及滚动任务仍使用原权限和后端保护。未配置、陈旧和部分采样失败均不填造数；无 Healthcheck 不代表故障。本次没有修改后端、数据库或 Native 模型镜像。
 
 新增 Playwright 响应式、明暗主题、实例选择、部分采集、抽屉焦点、规则保存及普通用户深链接权限回归；保留历史性能、日志、重启及滚动任务业务断言并调整入口。新测试附截图用于与审核稿人工比对，未自动覆盖历史像素基线。独立审核稿以当时的共享主题和浮层样式快照归档，旧完整原型及其旧截图仍为历史记录。环境无法直接 clone GitHub 或安装依赖，本地 npm run verify 和生产页面渲染未执行，待 Console design CI、截图复核及部署验收。
 

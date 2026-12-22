@@ -53,8 +53,8 @@ export default function GpuHistory({monitorId,hours,setHours,device,setDevice}:{
     <div className="title"><div><h2>GPU 历史趋势</h2><small>所选实例 · 所选物理 GPU</small></div>
       <div className="tools inferenceHistoryFilters">
         <Select aria-label="历史时间范围" value={hours} onChange={v=>{setReading(null);setHours(v);setDevice(undefined)}} options={historyHours}/>
-        {data?.devices.length?<label><small>GPU 设备</small><Select aria-label="历史 GPU 设备" virtual={false} value={device??data.selected_device_ref??undefined}
-          onChange={v=>{setReading(null);setDevice(v)}} options={data.devices.map(g=>({value:g.device_ref,label:'GPU '+g.index+' · '+g.name+(data.devices.filter(d=>d.index===g.index&&d.name===g.name).length>1?' · '+g.device_ref.slice(0,8):'')}))}/></label>:null}
+        {data?.devices.length?<Select className="inferenceGpuDevice" aria-label="历史 GPU 设备" virtual={false} value={device??data.selected_device_ref??undefined}
+          onChange={v=>{setReading(null);setDevice(v)}} options={data.devices.map(g=>({value:g.device_ref,label:'GPU '+g.index+' · '+g.name+(data.devices.filter(d=>d.index===g.index&&d.name===g.name).length>1?' · '+g.device_ref.slice(0,8):'')}))}/>:null}
         <Button aria-label="刷新历史指标" icon={<Icon name="RotateCcw" size={16}/>} aria-busy={query.isFetching} loading={query.isFetching} disabled={query.isFetching} onClick={refresh}>刷新历史指标</Button>
       </div>
     </div>

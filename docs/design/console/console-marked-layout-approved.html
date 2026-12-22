@@ -1,0 +1,118 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OmniDuplex · 三处界面标注评审</title>
+<style>/* Apply data-theme to the console document root, including portal content. */
+:root {
+  color-scheme: light;
+  --od-brand: #e74c1d;
+  --od-bg: #f8f7f3;
+  --od-surface: #fffefa;
+  --od-text: #252420;
+  --od-muted: #6b6860;
+  --od-line: #e5e2da;
+  --od-action: #c83d15;
+  --od-on-action: #ffffff;
+  --od-link: #ad3514;
+  --od-selected: #fcebe2;
+  --od-success: #11795c;
+  --od-danger: #b42336;
+  --od-wave: #eb5221;
+  --od-hero: #fbf5ed;
+  --od-font: Arial, "Microsoft YaHei", "PingFang SC", sans-serif;
+  --od-metric: Georgia, serif;
+  --od-sidebar: 231px;
+  --od-header: 74px;
+  --od-panel-radius: 14px;
+  --od-control-radius: 9px;
+  --od-mono: Consolas, "SFMono-Regular", monospace;
+  --od-round: 50%;
+  --od-brand-ink: #ffffff;
+  --od-access-inset: 128px;
+  --od-display: 34px;
+  --od-brand-size: 40px;
+  --od-large-control: 52px;
+  --od-title: 26px;
+  --od-heading: 18px;
+  --od-body: 14px;
+  --od-caption: 13px;
+  --od-warning: #965509;
+  --od-blue: #4767a8;
+  --od-violet: #7856ae;
+  --od-space-1: 4px;
+  --od-space-2: 8px;
+  --od-space-3: 12px;
+  --od-space-4: 16px;
+  --od-space-6: 24px;
+  --od-gap: 20px;
+  --od-space-8: 32px;
+  --od-focus: 2px;
+  --od-row: 54px;
+  --od-trace-width: 560px;
+  --od-performance-width: 880px;
+  --od-overlay:rgb(13 19 23 / 40%);
+  --od-elevation:0 16px 56px rgb(12 20 23 / 16%);
+  --od-dialog-width:504px;
+  --od-drawer-width:520px;
+  --od-hit:44px;
+  --od-control:40px;
+  --od-compact:34px;
+  --od-fast:140ms;
+  --od-enter:200ms;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --od-overlay:rgb(0 5 8 / 62%);
+  --od-elevation:0 18px 64px rgb(0 0 0 / 32%);
+  --od-warning: #f8bf71;
+  --od-blue: #91b4ff;
+  --od-violet: #bfabff;
+  --od-bg: #0e1214;
+  --od-surface: #151b1e;
+  --od-text: #e7edeb;
+  --od-muted: #9caaac;
+  --od-line: #293335;
+  --od-action: #65e7c2;
+  --od-on-action: #0c211c;
+  --od-link: #65e7c2;
+  --od-selected: #1c3932;
+  --od-success: #65e7c2;
+  --od-danger: #ff9096;
+  --od-wave: #68edc9;
+  --od-hero: #142320;
+  --od-metric: Consolas, "SFMono-Regular", monospace;
+}
+.od-wave {
+  color: var(--od-wave);
+  pointer-events: none;
+}
+
+:focus-visible { outline: 2px solid var(--od-link); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) {
+  /* A nonzero duration implicitly animates popup coordinates during layout measurement. */
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; scroll-behavior: auto !important; }
+}
+
+*{box-sizing:border-box} body{margin:0;background:var(--od-bg);color:var(--od-text);font:var(--od-body)/1.55 var(--od-font)}
+main{max-width:1280px;margin:auto;padding:var(--od-space-6)} h1,h2,p{margin:0} h1{font-size:var(--od-title)} h2{font-size:var(--od-heading)} small{color:var(--od-muted)} code{font-family:var(--od-mono);overflow-wrap:anywhere} .bar,.tabs,.row,.tools,.title{display:flex;align-items:center;gap:var(--od-space-2)} .bar,.title,.row{justify-content:space-between} .tabs,.tools,.title{flex-wrap:wrap} .tabs{margin-block:var(--od-space-4)} .pane{background:var(--od-surface);border:1px solid var(--od-line);border-radius:var(--od-panel-radius);padding:var(--od-space-6)} .stack{display:grid;gap:var(--od-space-4)} .split{display:grid;grid-template-columns:1.35fr 1fr;gap:var(--od-space-4);align-items:start} .two{display:grid;grid-template-columns:1fr 1fr;gap:var(--od-space-4)} .row{border-block-end:1px solid var(--od-line);padding-block:var(--od-space-3)} .row span{margin-inline-start:auto}.good{color:var(--od-success)} .spec{border:1px solid var(--od-line);border-radius:var(--od-control-radius);background:var(--od-bg);padding:var(--od-space-3)} button,select{background:var(--od-surface);color:inherit;border:1px solid var(--od-line);border-radius:var(--od-control-radius);font:inherit;min-height:40px;padding:0 var(--od-space-3);cursor:pointer} [aria-current="page"]{color:var(--od-link);background:var(--od-selected);font-weight:700} :focus-visible{outline:2px solid var(--od-action);outline-offset:2px} [hidden]{display:none!important} dialog{max-width:min(90vw,540px);background:var(--od-surface);color:var(--od-text);border:1px solid var(--od-line);border-radius:var(--od-panel-radius);padding:var(--od-space-6)} dialog::backdrop{background:var(--od-backdrop,#0007)} svg{width:100%;height:138px;color:var(--od-blue)} .notice{padding:var(--od-space-2) var(--od-space-3);background:var(--od-hero);border-radius:var(--od-control-radius)}
+@media(max-width:700px){main,.pane{padding:var(--od-space-3)}.split,.two{grid-template-columns:minmax(0,1fr)}.bar,.title{align-items:flex-start;flex-wrap:wrap}.row{flex-wrap:wrap}}
+</style>
+<main><header class="bar"><div><small>OmniDuplex · Console · 离线评审 / 模拟数据</small><h1>三处界面标注</h1></div><button type="button" id="theme">切换深色</button></header>
+<nav class="tabs" aria-label="评审页面"><button type="button" data-panel="stage" aria-current="page">⑥ 运行概览</button><button type="button" data-panel="gpu">⑦ GPU 历史趋势</button><button type="button" data-panel="quick">⑧ 快速接入</button></nav>
+<section id="stage" class="pane stack"><div><small>推理服务 › 全级联 › 运行概览</small><h2>流水线与 Stage</h2></div><div><div class="row"><b>阶段</b><b>健康状态 · 操作</b></div><div class="row"><b>ASR</b><span class="good">● 健康</span><button type="button" data-dialog="nativeDetail">详情</button></div><div class="row"><b>Response Judge</b><span class="good">● 健康</span><button type="button" data-dialog="nativeDetail">详情</button></div></div><div><h2>API Worker</h2><div class="row"><b>API ASR Worker <small>· CPU</small></b><span class="good">● 健康</span><button type="button" data-dialog="asrDetail">详情</button></div><div class="row"><b>API LLM Worker <small>· CPU</small></b><span class="good">● 健康</span><button type="button" data-dialog="workerDetail">详情</button></div><div class="row"><b>API TTS Worker <small>· CPU</small></b><span class="good">● 健康</span><button type="button" data-dialog="workerDetail">详情</button></div></div><p class="notice">仅移除 API ASR Worker 列表行里的「日志」快捷按钮；有权限时仍可在详情的容器副本打开日志。</p></section>
+<section id="gpu" class="pane stack" hidden><header class="title"><div><small>推理服务 › 全级联 › 资源</small><h2>GPU 历史趋势</h2><small>所选实例 · 所选物理 GPU</small></div><div class="tools" id="gpu-controls"><select id="hours" aria-label="历史时间范围"><option>最近 1 小时</option><option selected>最近 6 小时</option><option>最近 24 小时</option><option>最近 7 天</option></select><select id="device" aria-label="历史 GPU 设备"><option>GPU 0 · NVIDIA L20</option><option>GPU 1 · NVIDIA L20</option></select><button type="button" id="gpu-reload">↻ 刷新历史指标</button></div></header><p id="gpu-note" role="status"></p><div class="two"><section class="spec" aria-label="显存占用"><b>显存占用</b><p id="mem">36.4 GiB</p><svg viewBox="0 0 400 105" preserveAspectRatio="none" aria-hidden="true"><path d="M0 86H400M0 60H400M0 34H400" fill="none" stroke="var(--od-line)"/><path d="M0 48 210 43 291 43 303 72 317 43 400 41" stroke="currentColor" stroke-width="2" fill="none"/></svg></section><section class="spec" aria-label="GPU 利用率"><b>GPU 利用率</b><p id="util">0%</p><svg viewBox="0 0 400 105" preserveAspectRatio="none" aria-hidden="true"><path d="M0 86H400M0 60H400M0 34H400" fill="none" stroke="var(--od-line)"/><path d="M0 85 295 85 305 53 315 85 400 85" stroke="currentColor" stroke-width="2" fill="none"/></svg></section></div><p class="notice">隐藏可见的「GPU 设备」小标题。设备下拉仍在，宽屏与时间范围、刷新按钮水平对齐，窄屏可自然换行。正式版的图表交互不改。</p></section>
+<section id="quick" class="stack" hidden><div class="pane title"><div><small>个人 › 应用 › 演示应用</small><h2>快速接入</h2></div><select id="role" aria-label="预览角色"><option value="owner">应用所有者</option><option value="viewer">同域非所有者</option></select></div><div class="split"><section class="pane stack"><div><h2>快速接入</h2><small>连接地址</small></div><div class="stack"><b>Realtime WebSocket 地址</b><code class="spec" id="addr">wss://console.example.test/v1/realtime?model=cascade</code></div><div class="tools"><button type="button" id="copy">复制地址</button><button type="button" id="keys" data-dialog="keysDetail">管理密钥</button><button type="button" data-dialog="docsDetail">查看接入文档</button></div><small id="copied" role="status" hidden></small></section><section class="pane stack"><h2>应用信息</h2><div class="row"><small>App ID</small><code>app_example</code></div><div class="row"><small>推理模式</small><b>全级联</b></div><div class="row"><small>调用标识</small><code>cascade</code></div><div class="row"><small>LLM / ASR / TTS 绑定</small><b>本地</b></div></section></div><p class="notice">移除「检查接入配置」。管理密钥（仅应用所有者可见）和接入文档同排上移，窄屏按原顺序换行；不复制 API Key。</p></section>
+<dialog id="nativeDetail"><h2>Native Stage 详情</h2><p>健康来源：Head · Native 就绪快照</p><form method="dialog"><button>关闭</button></form></dialog>
+<dialog id="asrDetail"><h2>API ASR Worker · Stage 详情</h2><p>健康来源：Docker 探针</p><h3>容器副本</h3><button type="button" id="sample-log">日志</button><p class="spec" id="example-log" hidden>演示日志（不读取实际服务）</p><form method="dialog"><button>关闭</button></form></dialog>
+<dialog id="workerDetail"><h2>API Worker · Stage 详情</h2><p>健康来源：Docker 探针</p><form method="dialog"><button>关闭</button></form></dialog>
+<dialog id="keysDetail"><h2>应用 › API 密钥</h2><p>示意跳转到所有者的密钥页，不展示密钥。</p><form method="dialog"><button>关闭</button></form></dialog>
+<dialog id="docsDetail"><h2>应用 › 接入文档</h2><p>示意跳转到原接入文档，不进行外部请求。</p><form method="dialog"><button>关闭</button></form></dialog>
+</main><script>
+const $=id=>document.getElementById(id);
+document.querySelectorAll('[data-panel]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-panel]').forEach(t=>{const on=t===b;$(t.dataset.panel).hidden=!on;if(on)t.setAttribute('aria-current','page');else t.removeAttribute('aria-current')})});
+$('theme').onclick=()=>{const dark=document.documentElement.dataset.theme!=='dark';document.documentElement.dataset.theme=dark?'dark':'light';$('theme').textContent=dark?'切换浅色':'切换深色'};
+document.querySelectorAll('[data-dialog]').forEach(b=>b.onclick=()=>{if(b.dataset.dialog==='asrDetail')$('example-log').hidden=true;$(b.dataset.dialog).showModal()});
+$('sample-log').onclick=()=>$('example-log').hidden=!$('example-log').hidden;
+const historyNote=(added='')=>{$('gpu-note').textContent=$('hours').value+' · '+$('device').value+' · 模拟样本'+added;$('mem').textContent=$('device').selectedIndex?'14.2 GiB':'36.4 GiB';$('util').textContent=$('device').selectedIndex?'19%':'0%'};
+$('hours').onchange=$('device').onchange=()=>historyNote();$('gpu-reload').onclick=()=>historyNote(' · 已刷新');historyNote();
+$('role').onchange=()=>$('keys').hidden=$('role').value!=='owner';
+$('copy').onclick=async()=>{const e=$('copied');e.hidden=false;try{await navigator.clipboard.writeText($('addr').textContent);e.textContent='已复制示例地址'}catch{e.textContent='可手动选取复制示例地址'}};
+</script></html>

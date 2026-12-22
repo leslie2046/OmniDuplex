@@ -138,34 +138,21 @@ function KeyList({rows,app,busy,open,tools,enable}:{rows:Key[],app:App,busy:bool
   </>
 }
 
-function AppQuickAccess({app,own,wsUrl,llmBinding,ttsBinding,refresh,error}:{app:App;own:boolean;wsUrl:string;
-  llmBinding:string;ttsBinding:string;refresh:()=>Promise<{isError:boolean}>;error:boolean}){
-  const [status,setStatus]=useState<'idle'|'checking'|'checked'|'error'>('idle')
+function AppQuickAccess({app,own,wsUrl,llmBinding,ttsBinding,refresh,refreshing,error}:{app:App;own:boolean;wsUrl:string;
+  llmBinding:string;ttsBinding:string;refresh:()=>void;refreshing:boolean;error:boolean}){
   const canConnect=canConnectApp(app)
-  async function check(){
-    setStatus('checking')
-    try{setStatus((await refresh()).isError?'error':'checked')}
-    catch{setStatus('error')}
-  }
-  const result=!app.enabled?'请先启用应用':!canConnect?'请检查推理模式与模型绑定':
-    !app.active_keys?'请先创建有效密钥':'应用已启用，推理模式支持实时接入，且已有有效密钥。此检查不验证推理连接。'
   return <div className="appSplit appQuickAccess">
     <section className="panel appQuickConnection" aria-labelledby="app-quick-title">
-      <div><h2 id="app-quick-title">快速接入</h2><small>连接地址与接入检查</small></div>
+      <div><h2 id="app-quick-title">快速接入</h2><small>连接地址</small></div>
       {canConnect?<div className="appQuickEndpoint">
         <strong>Realtime WebSocket 地址</strong><code className="snippet">{wsUrl}</code>
       </div>:<Notice>实时网关暂未开放此推理模式。</Notice>}
       <div className="tools">
         {canConnect&&<CopyButton key={wsUrl} value={wsUrl} label="复制地址"/>}
-        <Button icon={<Icon name="ShieldCheck" size={16}/>} type="default" loading={status==='checking'}
-          onClick={()=>void check()}>检查接入配置</Button>
-      </div>
-      {status==='error'||error?<Alert type="error" message="无法读取配置"/>:
-        status==='checked'?<div role="status"><Notice>{result}{own&&app.enabled&&canConnect&&!!app.active_keys&&' 可通过在线调试验证推理连接。'}</Notice></div>:null}
-      <div className="tools appQuickLinks">
         {own&&<Button href={address(app.id)+'/keys'} icon={<Icon name="KeyRound"/>}>管理密钥</Button>}
         <Button href={'/guide/'+encodeURIComponent(app.id)} icon={<Icon name="BookOpen"/>}>查看接入文档</Button>
       </div>
+      {error&&<Alert type="error" message="无法读取配置" action={<Button size="small" loading={refreshing} onClick={refresh}>重试</Button>}/>}
     </section>
     <section className="panel appQuickInfo" aria-labelledby="app-quick-info">
       <h2 id="app-quick-info">应用信息</h2>
@@ -345,7 +332,7 @@ export default function Apps({session,route}:{session:Session;route:string}){
           <KeyList enable={enable} key={id} rows={keys.data} app={current} busy={busy} open={open} tools={mcpGrants.data?.tools.filter(t=>t.selected&&t.available).map(t=>t.name)}/>}
       </section>:tab!==''?<section className="panel"><Empty description="找不到此页面"/><Button href={address(current.id)}>返回快速接入</Button></section>:<AppQuickAccess key={current.id} app={current} own={own} wsUrl={wsUrl}
         llmBinding={findLlmChoice(models.choices,current.provider_model_id??null,!!(current.asr_model_id||current.tts_model_id))?.label
-          ??llmPlaceholder(models,current.provider_model_id)} ttsBinding={ttsBinding} refresh={()=>list.refetch()} error={list.isRefetchError}/>}
+          ??llmPlaceholder(models,current.provider_model_id)} ttsBinding={ttsBinding} refresh={()=>void list.refetch()} refreshing={list.isFetching} error={list.isRefetchError}/>}
     </>}
     <Dialog open={!!managed} title={managed?'管理应用 · '+managed.name:'管理应用'} footer={null} onCancel={()=>setManagedId(undefined)}>
       {managed&&<div className="appForm"><Button icon={<Icon name="ArrowUpRight"/>} href={address(managed.id)} onClick={()=>setManagedId(undefined)}>应用详情</Button><Button onClick={()=>{setManagedId(undefined);open('edit',managed)}}>编辑应用</Button>{owns(managed)&&<><Button icon={<Icon name="Power"/>} onClick={()=>{setManagedId(undefined);open('toggle',managed)}}>{managed.enabled?'停用应用':'启用应用'}</Button><Button danger onClick={()=>{setManagedId(undefined);open('delete',managed)}}>删除应用</Button></>}</div>}
