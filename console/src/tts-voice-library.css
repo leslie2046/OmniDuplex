@@ -8,10 +8,9 @@
 .ttsVoiceContent .ttsVoiceActions{flex-wrap:nowrap;justify-content:flex-end;gap:var(--od-space-1)}
 .ttsVoiceContent input[type=checkbox]{accent-color:var(--od-action);width:var(--od-space-4);height:var(--od-space-4)}
 .ttsVoiceMobile .title .ant-tag{margin:0}
-.ttsVoiceFilters{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--od-space-2)}
-.ttsVoiceFiltersCompact{grid-template-columns:minmax(0,calc(var(--od-space-8) * 10)) auto;justify-content:start}
+.ttsVoiceFilters{display:grid;grid-template-columns:minmax(0,calc(var(--od-space-8) * 10)) auto;gap:var(--od-space-2);justify-content:start}
 .ttsVoiceImport{max-height:240px;overflow:auto;overflow-wrap:anywhere;display:grid;gap:var(--od-space-2)}
 .ttsVoicePreview{display:flex;justify-content:space-between;gap:var(--od-space-2);align-items:center;background:var(--od-bg);border-radius:var(--od-panel-radius);padding:var(--od-space-3)}
 .ttsVoicePreview>div{display:grid;gap:var(--od-space-2);min-width:0}
 .ttsVoicePreview audio{max-width:100%}
-@media(max-width:700px){.ttsVoiceFilters,.ttsVoiceFiltersCompact{grid-template-columns:minmax(0,1fr);justify-content:stretch}}
+@media(max-width:700px){.ttsVoiceFilters{grid-template-columns:minmax(0,1fr);justify-content:stretch}}

@@ -52,7 +52,7 @@ for(const width of [1440,390])test(`预置 TTS 模型与自定义音色 · ${wid
   await expect(page.getByRole('heading',{name:model})).toBeFocused()
   await expect(page.getByText('官方预置',{exact:true}).filter({visible:true})).toBeVisible()
   await expect(page.getByRole('button',{name:'试听 官方示例'})).toBeDisabled()
-  await expect(page.getByText('保存供应商连接后可添加自定义音色并试听。')).toBeVisible()
+  await expect(page.getByText('保存供应商连接后可添加自定义音色并试听。')).toHaveCount(0)
   await expect(page.getByRole('button',{name:'添加自定义音色'})).toHaveCount(0)
   await page.getByRole('button',{name:'返回模型目录'}).click()
   await expect(page.getByRole('button',{name:'查看音色'})).toBeFocused()
@@ -472,3 +472,73 @@ test('火山引擎未配置：保留模型和状态，移除预置 TTS 提示',a
   await expect(presets).toContainText('待配置连接')
   await expect(presets).not.toContainText('保存供应商连接后可管理自定义音色')
 })
+
+const voiceProviders=[
+  {id:'vllm',name:'vLLM',model:'Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice'},
+  {id:'minimax',name:'MiniMax',model:'speech-2.8-hd',sync:true},
+  {id:'qwen',name:'千问',model:'qwen-audio-3.1-tts-flash',sync:true},
+  {id:'openai',name:'OpenAI',model:'gpt-4o-mini-tts'},
+  {id:'volcengine',name:'火山引擎',model:'seed-tts-2.0'},
+  {id:'xfyun',name:'讯飞开放平台',model:'x5_clone'},
+]
+for(const {id,name,model,sync} of voiceProviders)for(const width of [1440,390]){
+  test(`各供应商音色管理共享 vLLM 搜索宽度与精简提示 · ${name} · ${width}`,async({page})=>{
+    await page.setViewportSize({width,height:width===390?844:920})
+    await page.addInitScript(()=>localStorage.setItem('od-theme','light'))
+    const official={id:'fixture-voice-id',name:'示例音色',preset:true,default:true,references:0}
+    const inventory={preset:true,official_voices:1,custom_voices:0,voice_sync:!!sync,voice_synced:false}
+    let connected=false
+    let refreshes=0
+    await page.route('**/api/me',r=>r.fulfill({json:{csrf:'fixture',user:admin}}))
+    await page.route('**/api/admin/providers',r=>{
+      const catalog:Catalog={connections:[],tts_presets:{[id]:{[model]:inventory}},providers:connected?[{
+        id:'pv_fixture',name,base_url:'https://example.test',configured:true,enabled:true,has_api_key:true,version:1,
+        models:[{id:'pm_fixture',alias:model,model_id:model,kind:'tts',enabled:true,version:1,tts_inventory:inventory}]
+      }]:[]}
+      return r.fulfill({json:catalog})
+    })
+    await page.route('**/tts-presets/'+id+'/voices?*',r=>r.fulfill({json:[official]}))
+    const saved='**/api/admin/providers/pv_fixture/models/pm_fixture/voices'
+    await page.route(saved,r=>r.fulfill({json:[official]}))
+    await page.route(saved+'/refresh',r=>{refreshes++;return r.fulfill({json:[official]})})
+    for(const configured of [false,true]){
+      connected=configured
+      await page.goto('/providers')
+      await page.getByRole('button',{name:'TTS',exact:true}).click()
+      await page.locator('.providerRail').getByRole('button',{name:new RegExp(name)}).click()
+      await page.getByRole('button',{name:configured?'管理音色':'查看音色',exact:true}).click()
+      const library=page.getByRole('region',{name:'音色管理'})
+      const tools=library.locator('.ttsVoiceFilters')
+      const search=library.getByRole('textbox',{name:'搜索音色名称或 ID'})
+      const row=library.getByRole('button',{name:'试听 示例音色'})
+      await expect(search).toBeVisible()
+      const syncHint=library.getByText(new RegExp('保存 '+name+' API Key 后，系统将自动读取'))
+      if(sync&&!configured)await expect(syncHint).toBeVisible()
+      else await expect(syncHint).toHaveCount(0)
+      if(configured)await expect(row).toBeEnabled()
+      else await expect(row).toBeDisabled()
+      for(const theme of ['light','dark']){
+        if(theme==='dark')await page.getByRole('button',{name:'切换主题'}).click()
+        await expect(page.locator('html')).toHaveAttribute('data-theme',theme)
+        await expect(library.getByText('保存供应商连接后可添加自定义音色并试听。')).toHaveCount(0)
+        const inputBox=(await tools.locator('.ant-input-affix-wrapper').boundingBox())!
+        const filterBox=(await tools.boundingBox())!
+        const selectBox=(await tools.getByRole('combobox',{name:'音色来源'}).boundingBox())!
+        if(width===1440){
+          expect(Math.round(inputBox.width)).toBe(320)
+          expect(selectBox.x).toBeGreaterThan(inputBox.x+inputBox.width)
+        }else{
+          expect(Math.abs(inputBox.width-filterBox.width)).toBeLessThanOrEqual(1)
+          expect(selectBox.y).toBeGreaterThanOrEqual(inputBox.y+inputBox.height)
+        }
+        await search.fill('no-result-fixture')
+        await expect(row).toHaveCount(0)
+        await search.fill('fixture-voice-id')
+        await expect(row).toBeVisible()
+        await search.clear()
+        expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+      }
+    }
+    expect(refreshes).toBe(sync?1:0)
+  })
+}

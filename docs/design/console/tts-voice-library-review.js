@@ -81,7 +81,6 @@ function render() {
         ${available&&canManage()?`<div class="row"><button type="button" data-action="import">批量导入</button>
           <button type="button" class="primary" data-action="add">${icons.Plus} ${catalogModel ? '添加自定义音色' : '添加音色'}</button></div>`:''}</div>
       ${state==='readonly'?'<p role="status" class="info">当前账号只有查看和试听权限。</p>':''}
-      ${state==='unconfigured'?'<p role="status" class="info">保存供应商连接后可添加自定义音色并试听。</p>':''}
       ${catalogModel && !catalogModel[1] ? '<small>此模型使用账号音色。请在供应商平台取得与该模型匹配的音色 ID。</small>' : ''}
       ${catalogModel?.[1] > officialVoices.length ? '<small>原型展示部分官方音色样例。</small>' : ''}
       ${available?`<div class="voice-filters">

@@ -16,7 +16,7 @@
 .voice-heading h1{overflow-wrap:anywhere}
 .voice-heading .row{row-gap:var(--od-space-1)}
 .voice-back{justify-self:start;padding-inline:0}
-.voice-filters{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--od-space-2)}
+.voice-filters{display:grid;grid-template-columns:minmax(0,calc(var(--od-space-8) * 10)) auto;gap:var(--od-space-2);justify-content:start}
 .voice-filters input{width:100%;min-width:0}
 .voice-list{width:100%;white-space:normal;table-layout:fixed}
 .voice-list th,.voice-list td{padding:var(--od-space-2) var(--od-space-3)}
@@ -59,7 +59,9 @@
   .voice-list td[data-column=source]{grid-column:3;grid-row:1;justify-self:end}
   .voice-list td[data-column=actions]{grid-column:2 / 4;grid-row:3;padding-top:var(--od-space-1)}
   .voice-list td[data-column=actions] button{min-height:var(--od-large-control)}
-  .voice-filters{grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:700px){
+  .voice-filters{grid-template-columns:minmax(0,1fr);justify-content:stretch}
 }
 </style>
 </head>
