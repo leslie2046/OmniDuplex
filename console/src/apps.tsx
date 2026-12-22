@@ -189,7 +189,8 @@ export default function Apps({session,route}:{session:Session;route:string}){
   const id=creating?'':route.split('/')[2]||''
   const [managedId,setManagedId]=useState<string>()
   const tab=route.split('/')[3]||''
-  const list=useQuery({queryKey:['apps',session.user.id],queryFn:()=>request<App[]>(root)})
+  const list=useQuery({queryKey:['apps',session.user.id],queryFn:()=>request<App[]>(root),
+    refetchInterval:!id&&!creating?60_000:false})
   const current=list.data?.find(a=>a.id===id)
   const ttsCatalog=useTtsCatalog(session.user.id,tab===''&&Boolean(current?.tts_model_id),current?.tts_model_id?current.id:undefined)
   const owns=(app:App)=>app.owner_id==null||app.owner_id===session.user.id
@@ -307,7 +308,7 @@ export default function Apps({session,route}:{session:Session;route:string}){
             <Button type="text" aria-label={'管理应用 '+a.name} icon={<Icon name="Ellipsis"/>} onClick={()=>setManagedId(a.id)}/></div>
           <div className="title"><Tag>{appModes[a.model]}</Tag><small>创建者 · {owns(a)?'我':a.creator}</small>{state(a)}</div>
           <div className="appModel"><Icon name="BrainCircuit" size={16}/>{a.model}</div>
-          <div className="appFacts"><div><small>今日会话</small><b className="od-card-metric-value" title="尚未接入统计">—</b></div><div><small>云端工具</small><b className="od-card-metric-value" title="已授权且目录可用的工具">{a.mcp_tool_count??"—"}</b></div><div><small>有效密钥</small><b className="od-card-metric-value">{a.active_keys}</b></div></div>
+          <div className="appFacts"><div><small>今日会话</small><b className="od-card-metric-value" title={a.today_sessions==null?"统计不可用":"按控制台时区与连接开始时间统计"}>{a.today_sessions??"—"}</b></div><div><small>云端工具</small><b className="od-card-metric-value" title="已授权且目录可用的工具">{a.mcp_tool_count??"—"}</b></div><div><small>有效密钥</small><b className="od-card-metric-value">{a.active_keys}</b></div></div>
           <div className="title appCardActions"><Button type="link" href={address(a.id)} icon={<Icon name="ArrowUpRight" size={16}/>}>应用详情</Button><div className="tools">{owns(a)?toggle(a):<Button href={address(a.id)+'/model'}>编辑配置</Button>}{owns(a)&&a.enabled&&canConnectApp(a)&&<Button href={'/playground/'+a.id} icon={<Icon name="Mic"/>}>调试</Button>}</div></div>
         </article>)}</div>:<section className="panel"><Empty description="没有匹配的应用"/><Button onClick={()=>{setQuery('');setModeFilter('')}}>清除筛选</Button></section>}
       </>}</>:!current?(session.user.role==='admin'&&tab==='model'?<ReferencedApplication key={id} id={id} session={session}/>:<section className="panel"><Empty description={list.isFetching?'正在读取应用':'应用不存在或无权访问'}/><Button href="/apps">返回应用</Button></section>):

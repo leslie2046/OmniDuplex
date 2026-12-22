@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from .model_schema import ModelCatalog, ModelProfile, catalog, model_profile, validate_parameters
 from .models import ModelProvider, ProviderModel, RealtimeResponse
 from .access import digest, now, lock_access
-from .console_time import configured_zone, zone_info
+from .console_time import configured_zone, date_bounds, zone_info
 from .api_binding import is_local, available, LOCAL_LLM, resolve
 from .asr_binding import available_asr, resolve_asr
 from .models import ApiKey, AppMcpGrant, Application, Audit, McpServer, McpTool, RealtimeSession, User
@@ -101,6 +101,7 @@ class AppView(AppEdit):
     created_at: datetime
     active_keys: int
     mcp_tool_count: int | None = None
+    today_sessions: int | None = None
     tts_model_id: str | None = None
     tts_parameters: dict[str, ParameterValue] = Field(default_factory=dict)
 
@@ -150,10 +151,11 @@ def revoke_owner_keys(db, owner_id):
                .values(revoked_at=now()))
 
 
-def app_view(item, count, mcp_count, creator):
+def app_view(item, count, mcp_count, creator, *, today_sessions=None):
     return AppView(id=item.id, owner_id=item.owner_id, creator=creator, name=item.name, description=item.description, model=item.model,
                    enabled=item.enabled, version=item.version, created_at=item.created_at,
-                   active_keys=count, mcp_tool_count=mcp_count, provider_model_id=item.provider_model_id,
+                   active_keys=count, mcp_tool_count=mcp_count, today_sessions=today_sessions,
+                   provider_model_id=item.provider_model_id,
                    asr_model_id=item.asr_model_id, tts_model_id=item.tts_model_id, tts_parameters=item.tts_parameters)
 
 
@@ -313,11 +315,27 @@ def router(database, current, cfg):
 
     @api.get("")
     def apps(user: User = Depends(active), db: Session = Depends(database)) -> list[AppView]:
-        rows = db.execute(select(Application, active_count(), mcp_count_query(), User.username, User.name)
-                          .join(User, User.id == Application.owner_id).outerjoin(ApiKey, ApiKey.app_id == Application.id)
-                          .where(User.issuer == user.issuer).group_by(Application.id, User.id)
+        stamp = now()
+        zone = zone_info(configured_zone(db, user.issuer))
+        _, _, lower, upper = date_bounds(None, None, stamp, zone)
+        # Same cohort as Application Monitor: sessions started today within the
+        # app owner's issuer. Aggregate before joining keys (one app has many keys).
+        log = RealtimeSession
+        today = (select(log.app_id, func.count(log.id).label("sessions"))
+                 .join(Application, (Application.id == log.app_id) & (Application.owner_id == log.user_id))
+                 .join(User, User.id == Application.owner_id)
+                 .where(User.issuer == user.issuer, log.started_at >= lower, log.started_at < upper,
+                        log.started_at <= stamp)
+                 .group_by(log.app_id).subquery())
+        rows = db.execute(select(Application, active_count(), mcp_count_query(), User.username, User.name,
+                                 func.coalesce(today.c.sessions, 0))
+                          .join(User, User.id == Application.owner_id)
+                          .outerjoin(today, today.c.app_id == Application.id)
+                          .outerjoin(ApiKey, ApiKey.app_id == Application.id)
+                          .where(User.issuer == user.issuer).group_by(Application.id, User.id, today.c.sessions)
                           .order_by(Application.created_at.desc()))
-        return [app_view(item, count, tools, username or name) for item, count, tools, username, name in rows]
+        return [app_view(item, count, tools, username or name, today_sessions=sessions)
+                for item, count, tools, username, name, sessions in rows]
 
     @api.post("", status_code=201)
     def create(value: AppInput, user: User = Depends(active), db: Session = Depends(database)) -> AppView:
