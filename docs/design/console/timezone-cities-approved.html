@@ -1,0 +1,411 @@
+<!doctype html>
+<!-- Chinese exemplar city names from Unicode Common Locale Data Repository (CLDR).
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 2001–2026 Unicode, Inc.
+
+Unicode Technical Standard #35, Unicode Locale Data Markup Language
+(LDML) made available in this repository is protected by copyright, and
+permission must be obtained from Unicode, Inc. prior to any
+reproduction, modification, or other use not permitted by the Unicode
+Terms of Use <https://www.unicode.org/copyright.html>. Specifically, you
+may make copies of this publication and may annotate and translate it
+solely for personal or internal business purposes and not for public
+distribution, provided that any such permitted copies and modifications
+fully reproduce all copyright and other legal notices contained in the
+original. You may not make copies of or modifications to this
+publication for public distribution, or incorporate it in whole or in
+part into any product or publication without the express written
+permission of Unicode. Notwithstanding the foregoing, you may within
+this repository provide comments and propose changes to this standard
+and may make copies/forks solely for such purposes provided that you
+reproduce this copyright notice and these terms of use in any such
+copy/fork.
+
+All other content in this repo is released under UNICODE LICENSE V3
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
+
+SPDX-License-Identifier: Unicode-3.0
+
+--><html lang="zh-CN" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OmniDuplex · 时区选择 · 交互评审</title><style>/* Apply data-theme to the console document root, including portal content. */
+:root {
+  color-scheme: light;
+  --od-brand: #e74c1d;
+  --od-bg: #f8f7f3;
+  --od-surface: #fffefa;
+  --od-text: #252420;
+  --od-muted: #6b6860;
+  --od-line: #e5e2da;
+  --od-action: #c83d15;
+  --od-on-action: #ffffff;
+  --od-link: #ad3514;
+  --od-selected: #fcebe2;
+  --od-success: #11795c;
+  --od-danger: #b42336;
+  --od-wave: #eb5221;
+  --od-hero: #fbf5ed;
+  --od-font: Arial, "Microsoft YaHei", "PingFang SC", sans-serif;
+  --od-metric: Georgia, serif;
+  --od-sidebar: 231px;
+  --od-header: 74px;
+  --od-panel-radius: 14px;
+  --od-control-radius: 9px;
+  --od-mono: Consolas, "SFMono-Regular", monospace;
+  --od-round: 50%;
+  --od-brand-ink: #ffffff;
+  --od-access-inset: 128px;
+  --od-display: 34px;
+  --od-brand-size: 40px;
+  --od-large-control: 52px;
+  --od-title: 26px;
+  --od-heading: 18px;
+  --od-body: 14px;
+  --od-caption: 13px;
+  --od-warning: #965509;
+  --od-blue: #4767a8;
+  --od-violet: #7856ae;
+  --od-space-1: 4px;
+  --od-space-2: 8px;
+  --od-space-3: 12px;
+  --od-space-4: 16px;
+  --od-space-6: 24px;
+  --od-gap: 20px;
+  --od-space-8: 32px;
+  --od-focus: 2px;
+  --od-row: 54px;
+  --od-trace-width: 560px;
+  --od-performance-width: 880px;
+  --od-overlay:rgb(13 19 23 / 40%);
+  --od-elevation:0 16px 56px rgb(12 20 23 / 16%);
+  --od-dialog-width:504px;
+  --od-drawer-width:520px;
+  --od-hit:44px;
+  --od-control:40px;
+  --od-compact:34px;
+  --od-fast:140ms;
+  --od-enter:200ms;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --od-overlay:rgb(0 5 8 / 62%);
+  --od-elevation:0 18px 64px rgb(0 0 0 / 32%);
+  --od-warning: #f8bf71;
+  --od-blue: #91b4ff;
+  --od-violet: #bfabff;
+  --od-bg: #0e1214;
+  --od-surface: #151b1e;
+  --od-text: #e7edeb;
+  --od-muted: #9caaac;
+  --od-line: #293335;
+  --od-action: #65e7c2;
+  --od-on-action: #0c211c;
+  --od-link: #65e7c2;
+  --od-selected: #1c3932;
+  --od-success: #65e7c2;
+  --od-danger: #ff9096;
+  --od-wave: #68edc9;
+  --od-hero: #142320;
+  --od-metric: Consolas, "SFMono-Regular", monospace;
+}
+.od-wave {
+  color: var(--od-wave);
+  pointer-events: none;
+}
+
+:focus-visible { outline: 2px solid var(--od-link); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) {
+  /* A nonzero duration implicitly animates popup coordinates during layout measurement. */
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; scroll-behavior: auto !important; }
+}
+</style><style>/* Shared control base. Specialized sizes follow in the page styles. */
+button,.btn{background:var(--od-surface);border:1px solid var(--od-line);border-radius:var(--od-control-radius);min-height:var(--od-control);justify-content:center;padding:7px 15px;gap:7px;white-space:nowrap}
+button:not(:disabled):hover,.btn:hover,.navlink:hover,.ghost:hover{color:var(--od-link);background:var(--od-selected)}button:disabled{opacity:.55;cursor:default}
+button.primary,.btn.primary{background:var(--od-action);color:var(--od-on-action);border-color:transparent;font-weight:600}button.primary:not(:disabled):hover,.btn.primary:hover{background:var(--od-action);color:var(--od-on-action);filter:brightness(.94)}
+</style><style>
+[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;background:var(--od-bg);color:var(--od-text);font:var(--od-body)/1.55 var(--od-font);overflow-wrap:anywhere}h1,h2,p,dl,dd{margin:0}h1{font-size:var(--od-title)}h2{font-size:var(--od-heading)}small,.muted{color:var(--od-muted);font-size:var(--od-caption)}a{color:var(--od-link)}button,input{font:inherit;color:inherit}button:not([disabled]){cursor:pointer}button{display:inline-flex;align-items:center}svg{display:block;flex:none}
+.shell{display:grid;grid-template-columns:var(--od-sidebar) minmax(0,1fr);min-height:100svh}.side{position:sticky;top:0;height:100svh;min-width:0;background:var(--od-surface);border-inline-end:1px solid var(--od-line);padding:var(--od-space-4) var(--od-space-3);overflow:auto}.brand{display:flex;align-items:center;gap:var(--od-space-2);font-weight:700;font-size:var(--od-gap);margin:0 var(--od-space-2) var(--od-space-6);white-space:nowrap}.mark{display:grid;place-items:center;background:var(--od-brand);color:var(--od-brand-ink);width:var(--od-brand-size);height:var(--od-brand-size);border-radius:50%;flex:none}.side small{display:block;margin:var(--od-space-6) var(--od-space-3) var(--od-space-2)}.navitem{display:flex;align-items:center;gap:var(--od-space-2);padding-inline:var(--od-space-3);min-height:var(--od-hit);border-radius:var(--od-control-radius);margin-block-end:var(--od-space-1)}.navitem.active{background:var(--od-selected);color:var(--od-link);font-weight:600}
+.row,.title,.top{display:flex;align-items:center;gap:var(--od-space-3);flex-wrap:wrap}.title,.top{justify-content:space-between}.top{min-height:var(--od-header);border-bottom:1px solid var(--od-line);padding:var(--od-space-2) var(--od-space-8)}.top button{min-width:var(--od-control);padding-inline:var(--od-space-2)}.avatar{display:grid;place-items:center;width:var(--od-space-8);height:var(--od-space-8);border-radius:50%;background:var(--od-selected);color:var(--od-link)}
+main{display:grid;gap:var(--od-gap);max-width:1460px;margin:auto;padding:var(--od-gap) var(--od-space-8) var(--od-space-8);min-width:0}.tabs{display:flex;gap:var(--od-space-6);min-width:0;overflow:auto;border-bottom:1px solid var(--od-line)}.tabs span{flex:none;display:grid;align-items:center;min-height:var(--od-hit);border-bottom:2px solid transparent;color:var(--od-muted)}.tabs .current{font-weight:600;color:var(--od-link);border-color:var(--od-link)}
+.grid{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(0,1fr);gap:var(--od-gap);align-items:start;min-width:0}.panel{display:grid;gap:var(--od-space-4);align-content:start;min-width:0;padding:var(--od-space-6);background:var(--od-surface);border:1px solid var(--od-line);border-radius:var(--od-panel-radius)}.field{display:grid;gap:var(--od-space-2);min-width:0}.field input,.stand-in{display:block;width:100%;min-height:var(--od-hit);border:1px solid var(--od-line);border-radius:var(--od-control-radius);background:var(--od-surface);color:var(--od-text);padding:var(--od-space-2) var(--od-space-3)}.stand-in.disabled{color:var(--od-muted);background:var(--od-bg)}.picker{position:relative;min-width:0}.picker-button{width:100%;min-height:var(--od-hit);justify-content:space-between;text-align:start;white-space:normal;padding:var(--od-space-2) var(--od-space-3)}.picker-button span{min-width:0;text-overflow:ellipsis}.picker-popup{position:absolute;inset-inline:0;z-index:2;inset-block-start:calc(100% + var(--od-space-1));background:var(--od-surface);border:1px solid var(--od-line);border-radius:var(--od-control-radius);box-shadow:var(--od-elevation);padding:var(--od-space-2);min-width:0}.search{display:flex;align-items:center;gap:var(--od-space-2);border:1px solid var(--od-line);border-radius:var(--od-control-radius);padding:0 var(--od-space-2);min-width:0;color:var(--od-muted)}.search:focus-within{outline:2px solid var(--od-link);outline-offset:0}.picker .search input{border:0;outline:none;min-height:var(--od-compact);padding:var(--od-space-1) 0;background:transparent;min-width:0}.search input::-webkit-search-cancel-button{appearance:none;display:none}.search button{border:0;background:none;min-width:var(--od-control);min-height:var(--od-compact);padding:var(--od-space-1)}.options{max-height:min(360px,52svh);overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;margin-block:var(--od-space-2);padding-inline-end:var(--od-space-1)}.opt-group{color:var(--od-muted);font-size:var(--od-caption);padding:var(--od-space-2);border-block-end:1px solid var(--od-line)}.opt{display:flex;align-items:center;text-align:start;gap:var(--od-space-2);padding:var(--od-space-2);border:0;border-radius:var(--od-control-radius);width:100%;min-height:var(--od-hit);justify-content:space-between;white-space:normal;background:var(--od-surface)}.opt span{min-width:0}.opt[aria-selected=true],.opt.active{color:var(--od-link);background:var(--od-selected)}.opt.active{outline:1px solid var(--od-link);outline-offset:-1px}.opt small{display:block}.opt .check{color:var(--od-link);flex:none}.picker-foot{font-size:var(--od-caption);color:var(--od-muted);padding-inline:var(--od-space-2)}.tag{border:1px solid var(--od-line);border-radius:var(--od-control-radius);background:var(--od-bg);color:var(--od-muted);padding:var(--od-space-1) var(--od-space-2);font-size:var(--od-caption)}.save{justify-content:flex-end}.save button:disabled{background:var(--od-bg);color:var(--od-muted);border-color:var(--od-line)}.notice{padding:var(--od-space-3);border-radius:var(--od-control-radius);background:var(--od-hero);color:var(--od-muted);line-height:1.6}.preview dl{display:grid;gap:var(--od-space-2);grid-template-columns:minmax(80px,auto) minmax(0,1fr);align-items:start}.preview dd{text-align:end;font-variant-numeric:tabular-nums}.preview dt{color:var(--od-muted)}.empty{min-height:110px;display:grid;justify-items:center;align-content:center;gap:var(--od-space-2);color:var(--od-muted);text-align:center}.review{border:1px dashed var(--od-line);border-radius:var(--od-control-radius);padding:var(--od-space-3);color:var(--od-muted)}.review summary{cursor:pointer;color:var(--od-link)}.review p{margin-block:var(--od-space-2)}.a11y{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media(max-width:1000px){.shell{display:block}.side{display:none}.top{min-height:60px;padding-inline:var(--od-gap)}main{padding-inline:var(--od-gap)}}
+@media(max-width:700px){.grid{grid-template-columns:minmax(0,1fr)}.top{padding-inline:var(--od-space-3)}main{padding-inline:var(--od-space-3);gap:var(--od-space-3)}.panel{padding:var(--od-space-4);gap:var(--od-space-3)}.tabs{gap:var(--od-space-3);font-size:var(--od-caption)}.top button{min-height:var(--od-hit)}.picker-popup{position:static;margin-top:var(--od-space-1)}.options{max-height:min(320px,46svh)}.search button{min-height:var(--od-hit)}}
+</style></head><body><div class="shell"><aside class="side"><div class="brand"><i class="mark" data-icon="AudioLines"></i>OmniDuplex</div><small>个人</small><div class="navitem"><i data-icon="ChartNoAxesCombined"></i>仪表盘</div><div class="navitem"><i data-icon="Mic"></i>Playground</div><div class="navitem"><i data-icon="Blocks"></i>应用</div><div class="navitem"><i data-icon="Mcp"></i>MCP</div><small>推理管理</small><div class="navitem"><i data-icon="Boxes"></i>推理服务</div><div class="navitem"><i data-icon="Cloud"></i>模型供应商</div><div class="navitem"><i data-icon="ShieldAlert"></i>告警中心</div><small>系统管理</small><div class="navitem"><i data-icon="Users"></i>用户管理</div><div class="navitem"><i data-icon="ScrollText"></i>审计日志</div><div class="navitem active"><i data-icon="SlidersHorizontal"></i>系统设置</div></aside><div>
+<header class="top"><span class="muted">系统管理 / 系统设置</span><div class="row"><span class="tag">交互评审 · 只写本地</span><button id="theme" aria-label="切换深色主题"><i data-icon="Moon"></i></button><i class="avatar" data-icon="UserRound" aria-label="演示管理员"></i></div></header>
+<main><h1>系统设置</h1><nav class="tabs" aria-label="系统设置"><span class="current">系统设置</span><span>准入与并发</span><span>日志保留</span><span>告警通知</span></nav>
+<div class="grid"><section class="panel" aria-label="站点与品牌"><h2>站点与品牌</h2><label class="field">站点名称<input value="OmniDuplex" readonly></label><div class="field"><span>品牌图标</span><span class="stand-in disabled">声纹</span></div><div class="field picker"><span id="zone-label">时区</span><button id="picker-button" class="picker-button" type="button" aria-labelledby="zone-label selected-timezone" aria-expanded="false" aria-controls="zone-options" aria-haspopup="listbox"><span id="selected-timezone"></span><i data-icon="ChevronDown"></i></button>
+<div class="picker-popup" id="picker-popup" hidden><div class="search"><i data-icon="Search"></i><input id="query" type="search" role="combobox" aria-label="搜索城市或时区" aria-autocomplete="list" aria-expanded="true" aria-controls="zone-options" placeholder="搜索城市或时区…"><button id="clear" type="button" aria-label="清除搜索" data-icon="X" hidden></button></div><div class="options" id="zone-options" role="listbox" aria-label="可选时区"></div><div id="num" class="picker-foot" role="status"></div></div></div>
+<div class="row save"><small id="save-state" role="status"></small><button type="button" id="save"><i data-icon="Check"></i>保存设置</button></div>
+</section><section class="panel preview" aria-label="时区行为预览"><div class="title"><h2>时区如何生效</h2><span class="tag">评审辅助，不上正式页</span></div><dl><dt>当前保存</dt><dd id="saved-id"></dd><dt>当前预览</dt><dd id="draft-id"></dd><dt>1 月 15 日 12:00 UTC</dt><dd id="winter"></dd><dt>7 月 15 日 12:00 UTC</dt><dd id="summer"></dd></dl><p id="note" class="notice"></p></section></div>
+<details class="review"><summary>兼容与验收说明</summary><p>旧固定时区不再显示，也不能从下拉选择。未重新选择城市时，时区栏显示「选择时区」，原设置继续生效；保存其他设置不会更改时区。只有主动选择城市并保存，才会更新时区。当前稿只演示时区的本地保存。</p><p>目录按示例日期（2026-12-22）的 UTC 偏移排列；城市支持 IANA 标识，偏移是该日期的显示值，不用于存储。选项显示中文时区名和中文城市名，可按中文城市别名、IANA 标识或偏移搜索。原型仅展示有中文名称的目录，不用英文占位；IANA 标识不是正式选项名称。正式实现由后台提供受支持的 IANA 目录，处理夏令时、歧义时间，以及浏览器和后端的时区数据差异。</p></details>
+</main></div></div>
+<script>// OmniDuplex · 24-unit outlines. The second path carries the signal detail.
+const odPaths = {
+ChartNoAxesCombined:"M3 17V8Q3 4 7 4H17Q21 4 21 8V16Q21 20 17 20H7|M7 14V12M12 16V8M17 14V10",
+Mic:"M8 8V6A4 4 0 0 1 16 6V10A4 4 0 0 1 8 10M5 11A7 7 0 0 0 19 11M12 18V22|M12 6V10",
+Blocks:"M3 7Q3 4 6 4H10V11H3ZM3 15H10V21H6Q3 21 3 18ZM14 14H21V18Q21 21 18 21H14Z|M14 6L18 2L22 6L18 10Z",
+Workflow:"M3 6Q3 3 6 3H10V10H3ZM14 14H21V18Q21 21 18 21H14Z|M6 10V14Q6 18 10 18H11M14 6H16Q18 6 18 8V10",
+Boxes:"M12 2L21 7V17L12 22L3 17V7ZM3 7L12 12L21 7M12 12V22|M8 12V16M16 14V16M8 5L16 9",
+Users:"M3 20V18C3 11 15 11 15 18V20M9 10A3.5 3.5 0 1 1 9.01 10Z|M16 4C20 4 20 10 16 10M18 14Q21 15 21 19",
+Network:"M9 3H15V9H9ZM2 16H8V21H2ZM16 16H22V21H16Z|M12 9V12M5 16V15Q5 12 8 12H16Q19 12 19 15V16",
+ScrollText:"M17 21H7Q4 21 4 18V6Q4 3 7 3H15Q18 3 18 6V12M17 21Q14 21 14 16H21Q21 21 17 21Z|M8 8H14M8 12H11",
+SlidersHorizontal:"M3 7H6M11 7H21M3 17H13M18 17H21|M6 5Q6 3 8.5 3T11 5V9Q11 11 8.5 11T6 9ZM13 15Q13 13 15.5 13T18 15V19Q18 21 15.5 21T13 19Z",
+AudioLines:"M2 11V13M6 7V17M10 3V21M14 9V15M18 5V19M22 11V13",
+PanelsTopLeft:"M3 17V7Q3 4 6 4H18Q21 4 21 7V17Q21 20 18 20H6Q3 20 3 17ZM3 9H21|M9 9V20",
+PanelLeft:"M3 16V8Q3 4 7 4H17Q21 4 21 8V16Q21 20 17 20H7Q3 20 3 16Z|M9 4V20",
+LayoutGrid:"M4 4H10V10H4ZM14 4H20V10H14ZM4 14H10V20H4Z|M14 14H20V20H14Z",
+Cable:"M7 3V6M3 6H11V8A4 4 0 0 1 3 8ZM17 21V18M13 18H21V16A4 4 0 0 0 13 16Z|M7 12V16Q7 18 9 18M17 12V8Q17 6 15 6",
+History:"M3 10A9 9 0 1 1 4 17M3 5V10H8|M12 7V12L15 14",
+Activity:"M2 12H6L9 5L13 20L17 9L19 12H22",
+Cpu:"M6 6H18V18H6ZM9 3V6M15 3V6M9 18V21M15 18V21M3 9H6M3 15H6M18 9H21M18 15H21|M10 11V13M14 10V14",
+ShieldCheck:"M12 2L20 5V11Q20 18 12 22Q4 18 4 11V5Z|M8 12L11 15L16 9",
+ShieldAlert:"M12 2L20 5V11Q20 18 12 22Q4 18 4 11V5Z|M12 8V12M12 16V16.1",
+BrainCircuit:"M10 20C6 23 2 18 4 15Q1 11 5 8C4 3 10 1 12 5C15 1 21 5 19 9C23 11 21 16 19 16Q19 22 14 20|M12 5V12H16M8 10V15H12V20",
+Wrench:"M13 15L7 21A3 3 0 0 1 3 17L9 11Q7 3 15 3L12 7L17 12L21 9Q21 17 13 15Z",
+KeyRound:"M13 14L10 17H7V21H3V17L10 10A6 6 0 1 1 13 14Z|M16 7V9",
+Route:"M5 9V15Q5 21 11 21H13M19 15V9Q19 3 13 3H11|M5 9A3 3 0 1 1 5.01 9ZM19 21A3 3 0 1 1 19.01 21Z",
+UserRound:"M4 21Q4 13 12 13T20 21M12 10A4 4 0 1 1 12.01 10Z",
+BookOpen:"M12 20Q8 17 3 18V4Q8 3 12 6Q16 3 21 4V18Q16 17 12 20Z|M12 6V20",
+Bell:"M5 11Q5 4 12 4T19 11L21 17H3ZM12 2V4|M10 20Q12 22 14 20",
+Plus:"M4 12H20M12 4V20",
+Info:"M12 21A9 9 0 1 1 12.01 21Z|M11 11H12V16M12 7.5V7.6",
+Inbox:"M3 13L6 5H18L21 13V17Q21 20 18 20H6Q3 20 3 17Z|M3 13H8Q12 19 16 13H21",
+RotateCcw:"M4 10A8.5 8.5 0 1 1 5 17M4 4V10H10",
+Search:"M10.5 18A7.5 7.5 0 1 1 10.51 18ZM16 16L21 21",
+ChevronLeft:"M15 6L9 12L15 18",
+ChevronRight:"M9 6L15 12L9 18",
+ChevronDown:"M6 9L12 15L18 9",
+Database:"M4 7C4 2 20 2 20 7S4 12 4 7V17C4 22 20 22 20 17V7|M4 12C4 17 20 17 20 12",
+CloudSun:"M7 20C1 20 2 12 7 12C9 5 18 7 18 13C23 13 23 20 18 20Z|M4 9Q4 5 9 5M3 4L2 3M8 2V3",
+CalendarDays:"M4 9H20V18Q20 21 17 21H7Q4 21 4 18V5H20V9M8 3V7M16 3V7|M8 13H10M14 13H16M8 17H10",
+Clock3:"M12 21A9 9 0 1 1 12.01 21Z|M12 7V12H16",
+Headset:"M3 15V12A9 9 0 0 1 21 12V17Q21 21 17 21H12|M3 11H7V17H5Q3 17 3 15ZM21 11H17V17H21",
+Monitor:"M3 7Q3 4 6 4H18Q21 4 21 7V14Q21 17 18 17H6Q3 17 3 14ZM12 17V21H8M12 21H16",
+Phone:"M4 3H8L10 9L7 11Q9 15 13 17L15 14L21 16V20C21 24 1 19 3 4Z",
+Bot:"M3 11Q3 7 7 7H17Q21 7 21 11V16Q21 20 17 20H7Q3 20 3 16ZM12 7V3H15|M9 12V15M15 12V15",
+CodeXml:"M7 7L2 12L7 17M17 7L22 12L17 17|M14 4L10 20",
+ArrowUpRight:"M5 19L19 5M7 5H19V17",
+Ellipsis:"M5 12H5.5M12 12H12.5M19 12H19.5",
+Check:"M4 12L9 17L20 6",
+ArrowLeft:"M20 12H4L11 5M4 12L11 19",
+ArrowRight:"M4 12H20L13 5M20 12L13 19",
+Settings2:"M3 8H12M18 8H21M3 16H6M12 16H21|M15 11A3 3 0 1 1 15.01 11ZM9 19A3 3 0 1 1 9.01 19Z",
+Copy:"M8 11Q8 8 11 8H18Q21 8 21 11V18Q21 21 18 21H11Q8 21 8 18Z|M4 15V6Q4 3 7 3H15",
+Cloud:"M7 19C0 19 1 10 6 10C8 2 19 4 19 12C24 13 22 19 18 19Z",
+Plug:"M5 9H19V11Q19 18 12 18T5 11ZM12 18V22|M9 3V9M15 3V9",
+LogOut:"M10 4H5V20H10M10 12H21L16 7M21 12L16 17",
+Sun:"M12 17A5 5 0 1 1 12.01 17Z|M12 2V4M12 20V22M2 12H4M20 12H22M5 5L6 6M18 18L19 19M5 19L6 18M18 6L19 5",
+Moon:"M10 3Q7 17 21 14A9.2 9.2 0 1 1 10 3Z|M17 4V8M15 6H19",
+X:"M6 6L18 18M18 6L6 18",
+Pencil:"M4 15L16 3L21 8L9 20L3 21Z|M13 6L18 11",
+Power:"M7 5A9 9 0 1 0 17 5|M12 2V12",
+Trash2:"M3 6H21M6 6L7 21H17L18 6M9 6V3H15V6|M10 11V16M14 11V16",
+Braces:"M9 3Q6 3 6 7T3 12Q6 12 6 17T9 21M15 3Q18 3 18 7T21 12Q18 12 18 17T15 21",
+ScanSearch:"M3 8V3H8M16 3H21V8M3 16V21H8M16 21H21V16|M11 15A4 4 0 1 1 11.01 15ZM14 14L17 17",
+Terminal:"M4 6L10 12L4 18M12 18H20",
+Radio:"M5 5Q0 12 5 19M19 5Q24 12 19 19M8 8Q5 12 8 16M16 8Q19 12 16 16|M12 10V14",
+Waves:"M2 8Q7 3 12 8T22 8M2 16Q7 11 12 16T22 16",
+FileQuestion:"M5 3H14L19 8V21H5ZM14 3V8H19|M9 11C9 7 16 9 13 12L12 14M12 17V17.1",
+ServerCrash:"M3 4H21V10H3ZM10 14H3V20H10M7 7H8M7 17H8|M14 14L20 20M20 14L14 20",
+LockKeyhole:"M5 10H19V21H5ZM8 10V7A4 4 0 0 1 16 7V10|M12 14V17",
+Fingerprint:"M4 15V11A8 8 0 1 1 20 11V15M7 19Q8 16 8 11A4 4 0 1 1 16 11Q16 17 15 20|M12 11Q12 18 11 21",
+Gauge:"M5 19A9 9 0 1 1 19 19H5Z|M12 15L17 9M7 12H8M10 8V9",
+Archive:"M3 4H21V9H3ZM5 9V20H19V9|M10 13H14",
+Loader:"M12 3A9 9 0 1 1 3 12",
+CloudOff:"M3 3L21 21M15 19H7C1 19 1 11 6 11M10 6C15 3 19 8 19 12Q23 13 21 16",
+PhoneOff:"M3 3L21 21M15 19C8 17 3 12 3 7M10 6L9 3H6M18 14L21 15V17",
+MicOff:"M3 3L21 21M9 4Q16 0 16 7V11M5 11Q6 19 15 18M19 11V13M12 18V22",
+Send:"M3 9L21 3L15 21L11 13ZM11 13L21 3",
+Play:"M6 4Q6 2 8 3L21 12L8 21Q6 22 6 20Z",
+Pause:"M8 5V19M16 5V19",
+Help:"M12 21A9 9 0 1 1 12.01 21Z|M9 9C9 5 16 6 15 10Q15 11 12 13M12 16V16.1",
+LogIn:"M10 17L15 12L10 7M15 12H3|M14 3H18Q20 3 20 5V19Q20 21 18 21H14",
+Eye:"M2 12S5.5 5 12 5S22 12 22 12S18.5 19 12 19S2 12 2 12Z|M15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12Z",
+EyeOff:"M2 2L22 22M10 10A2.8 2.8 0 0 0 14 14|M3 12S6.5 5 12 5Q14 5 16 6M21 12S17.5 19 12 19Q7 19 3 12",
+Mcp:"M3.1466 11.3671L11.4936 3.0201C12.6461 1.8676 14.5147 1.8676 15.6671 3.0201C16.8196 4.1726 16.8196 6.0411 15.6671 7.1936L9.3634 13.4973|M9.4505 13.4104L15.6672 7.1936C16.8197 6.0411 18.6884 6.0411 19.8408 7.1936L19.8843 7.2371C21.0368 8.3895 21.0368 10.2581 19.8843 11.4106L12.3352 18.9597C11.951 19.3439 11.951 19.9667 12.3352 20.3508L13.8853 21.9009|M13.5804 5.1068L7.4071 11.2801C6.2546 12.4326 6.2546 14.3011 7.4071 15.4536C8.5595 16.6061 10.4281 16.6061 11.5806 15.4536L17.7539 9.2803"
+}
+const icons = Object.fromEntries(Object.entries(odPaths).map(([key,d])=>[key,
+  '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+
+  d.split('|').map(path=>'<path d="'+path+'"/>').join('')+'</svg>'
+]))
+</script><script>
+'use strict'
+const $=(s,d=document)=>d.querySelector(s),$$=(s,d=document)=>[...d.querySelectorAll(s)]
+const icon=n=>icons[n]??icons.Help
+const escape=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const at=new Date('2026-12-22T12:00:00Z'),winter=new Date('2026-01-15T12:00:00Z'),summer=new Date('2026-07-15T12:00:00Z')
+const pinned=[
+ ['UTC+08:00','Etc/GMT-8','UTC+08:00 · 固定偏移','+08:00'],
+ ['UTC','UTC','UTC±00:00 · 协调世界时','+00:00'],
+ ['UTC-08:00','Etc/GMT+8','UTC−08:00 · 固定偏移','-08:00']
+]
+const cn={
+ 'Asia/Shanghai':['中国标准时间','上海、北京、深圳、广州','China Shanghai Beijing Shenzhen Guangzhou 中国'],
+ 'Asia/Macau':['中国标准时间','澳门','China Macau Macao 中国'],
+ 'Asia/Hong_Kong':['香港时间','香港','Hong Kong'],
+ 'Asia/Taipei':['台北时间','台北','Taipei'],
+ 'Asia/Tokyo':['日本标准时间','东京、大阪','Japan Tokyo Osaka 日本'],
+ 'Asia/Seoul':['韩国标准时间','首尔','Korea Seoul 韩国'],
+ 'Asia/Singapore':['新加坡标准时间','新加坡','Singapore'],
+ 'Asia/Ho_Chi_Minh':['中南半岛时间','胡志明市、岘港、边和、芹苴','Vietnam Ho Chi Minh Da Nang 越南'],
+ 'Asia/Saigon':['中南半岛时间','胡志明市、岘港、边和、芹苴','Vietnam Ho Chi Minh Da Nang 越南'],
+ 'Asia/Phnom_Penh':['中南半岛时间','金边、茶胶、暹粒、马德望','Cambodia Phnom Penh 柬埔寨'],
+ 'Asia/Vientiane':['中南半岛时间','万象、沙湾拿吉、巴色、他曲','Laos Vientiane 老挝'],
+ 'Asia/Bangkok':['中南半岛时间','曼谷','Thailand Bangkok 泰国'],
+ 'Asia/Jakarta':['印度尼西亚西部时间','雅加达、泗水、勿加泗、万隆','Indonesia Jakarta Surabaya'],
+ 'Asia/Makassar':['印度尼西亚中部时间','望加锡、三马林达、登巴萨、巴厘巴板','Indonesia Makassar Bali'],
+ 'Asia/Brunei':['文莱时间','斯里巴加湾市','Brunei Bandar Seri Begawan'],
+ 'Asia/Kuala_Lumpur':['马来西亚时间','吉隆坡','Malaysia Kuala Lumpur'],
+ 'Asia/Novosibirsk':['新西伯利亚时间','新西伯利亚','Russia Novosibirsk'],
+ 'Asia/Kolkata':['印度标准时间','加尔各答、新德里、孟买','India Kolkata Calcutta New Delhi Mumbai 印度'],
+ 'Asia/Calcutta':['印度标准时间','加尔各答、新德里、孟买','India Kolkata Calcutta New Delhi Mumbai 印度'],
+ 'Asia/Kathmandu':['尼泊尔时间','加德满都','Nepal Kathmandu 尼泊尔'],
+ 'Asia/Katmandu':['尼泊尔时间','加德满都','Nepal Kathmandu 尼泊尔'],
+ 'Australia/Perth':['澳大利亚西部标准时间','珀斯、曼哲拉、班伯里','Australia Perth Mandurah'],
+ 'Australia/Sydney':['澳大利亚东部时间','悉尼','Australia Sydney'],
+ 'Australia/Adelaide':['澳大利亚中部时间','阿德莱德','Australia Adelaide'],
+ 'America/Los_Angeles':['美国太平洋时间','洛杉矶、旧金山、西雅图','United States LA Los Angeles San Francisco Seattle'],
+ 'America/New_York':['美国东部时间','纽约、波士顿','United States New York Boston'],
+ 'America/Chicago':['美国中部时间','芝加哥','United States Chicago'],
+ 'Europe/London':['英国时间','伦敦','United Kingdom UK London 英国'],
+ 'Europe/Paris':['欧洲中部时间','巴黎','France Paris 法国'],
+ 'Europe/Berlin':['欧洲中部时间','柏林','Germany Berlin 德国'],
+ 'Pacific/Auckland':['新西兰时间','奥克兰','New Zealand Auckland 新西兰']
+}
+const duplicates={'Asia/Saigon':'Asia/Ho_Chi_Minh','Asia/Calcutta':'Asia/Kolkata','Asia/Katmandu':'Asia/Kathmandu'}
+function offset(when,zone){
+ const piece=new Intl.DateTimeFormat('en',{timeZone:zone,timeZoneName:'longOffset'}).formatToParts(when).find(x=>x.type==='timeZoneName')?.value??'GMT'
+ return piece.replace('GMT','')||'+00:00'
+}
+function type(when,zone){
+ return new Intl.DateTimeFormat('zh-CN',{timeZone:zone,timeZoneName:'longGeneric'}).formatToParts(when).find(x=>x.type==='timeZoneName')?.value??zone
+}
+const localCities={"Pacific/Honolulu":"檀香山","Pacific/Pago_Pago":"帕果帕果","Pacific/Rarotonga":"拉罗汤加","Pacific/Easter":"复活节岛","Pacific/Galapagos":"科隆群岛","Pacific/Fiji":"斐济","Pacific/Truk":"特鲁克群岛","Pacific/Ponape":"波纳佩岛","Pacific/Kosrae":"库赛埃","Pacific/Guam":"关岛","Pacific/Enderbury":"坎顿岛","Pacific/Kiritimati":"基里地马地岛","Pacific/Tarawa":"塔拉瓦","Pacific/Kwajalein":"夸贾林","Pacific/Majuro":"马朱罗","Pacific/Saipan":"塞班","Pacific/Noumea":"努美阿","Pacific/Norfolk":"诺福克","Pacific/Nauru":"瑙鲁","Pacific/Niue":"纽埃","Pacific/Chatham":"查塔姆","Pacific/Auckland":"奥克兰","Pacific/Tahiti":"塔希提","Pacific/Marquesas":"马克萨斯","Pacific/Gambier":"甘比尔","Pacific/Port_Moresby":"莫尔兹比港","Pacific/Bougainville":"布干维尔","Pacific/Pitcairn":"皮特凯恩","Pacific/Palau":"帕劳","Pacific/Guadalcanal":"瓜达尔卡纳尔","Pacific/Fakaofo":"法考福","Pacific/Tongatapu":"东加塔布","Pacific/Funafuti":"富纳富提","Pacific/Midway":"中途岛","Pacific/Wake":"威克","Pacific/Efate":"埃法特","Pacific/Wallis":"瓦利斯","Pacific/Apia":"阿皮亚","Etc/Unknown":"未知地点","Europe/Andorra":"安道尔","Europe/Tirane":"地拉那","Europe/Vienna":"维也纳","Europe/Mariehamn":"玛丽港","Europe/Sarajevo":"萨拉热窝","Europe/Brussels":"布鲁塞尔","Europe/Sofia":"索非亚","Europe/Minsk":"明斯克","Europe/Zurich":"苏黎世","Europe/Prague":"布拉格","Europe/Busingen":"布辛根","Europe/Berlin":"柏林","Europe/Copenhagen":"哥本哈根","Europe/Tallinn":"塔林","Europe/Madrid":"马德里","Europe/Helsinki":"赫尔辛基","Europe/Paris":"巴黎","Europe/London":"伦敦","Europe/Guernsey":"根西岛","Europe/Gibraltar":"直布罗陀","Europe/Athens":"雅典","Europe/Zagreb":"萨格勒布","Europe/Budapest":"布达佩斯","Europe/Dublin":"都柏林","Europe/Isle_of_Man":"马恩岛","Europe/Rome":"罗马","Europe/Jersey":"泽西岛","Europe/Vaduz":"瓦杜兹","Europe/Vilnius":"维尔纽斯","Europe/Luxembourg":"卢森堡","Europe/Riga":"里加","Europe/Monaco":"摩纳哥","Europe/Chisinau":"基希讷乌","Europe/Podgorica":"波德戈里察","Europe/Skopje":"斯科普里","Europe/Malta":"马耳他","Europe/Amsterdam":"阿姆斯特丹","Europe/Oslo":"奥斯陆","Europe/Warsaw":"华沙","Europe/Lisbon":"里斯本","Europe/Bucharest":"布加勒斯特","Europe/Belgrade":"贝尔格莱德","Europe/Kaliningrad":"加里宁格勒","Europe/Moscow":"莫斯科","Europe/Volgograd":"伏尔加格勒","Europe/Saratov":"萨拉托夫","Europe/Astrakhan":"阿斯特拉罕","Europe/Ulyanovsk":"乌里扬诺夫斯克","Europe/Kirov":"基洛夫","Europe/Samara":"萨马拉","Europe/Stockholm":"斯德哥尔摩","Europe/Ljubljana":"卢布尔雅那","Europe/Bratislava":"布拉迪斯拉发","Europe/San_Marino":"圣马力诺","Europe/Istanbul":"伊斯坦布尔","Europe/Kiev":"基辅","Europe/Simferopol":"辛菲罗波尔","Europe/Vatican":"梵蒂冈","Asia/Dubai":"迪拜","Asia/Kabul":"喀布尔","Asia/Yerevan":"埃里温","Asia/Baku":"巴库","Asia/Dhaka":"达卡","Asia/Bahrain":"巴林","Asia/Brunei":"文莱","Asia/Thimphu":"廷布","Asia/Urumqi":"乌鲁木齐","Asia/Shanghai":"上海","Asia/Nicosia":"尼科西亚","Asia/Famagusta":"法马古斯塔","Asia/Tbilisi":"第比利斯","Asia/Hong_Kong":"香港","Asia/Jakarta":"雅加达","Asia/Pontianak":"坤甸","Asia/Makassar":"望加锡","Asia/Jayapura":"查亚普拉","Asia/Jerusalem":"耶路撒冷","Asia/Calcutta":"加尔各答","Asia/Baghdad":"巴格达","Asia/Tehran":"德黑兰","Asia/Amman":"安曼","Asia/Tokyo":"东京","Asia/Bishkek":"比什凯克","Asia/Phnom_Penh":"金边","Asia/Pyongyang":"平壤","Asia/Seoul":"首尔","Asia/Kuwait":"科威特","Asia/Aqtau":"阿克套","Asia/Oral":"乌拉尔","Asia/Atyrau":"阿特劳","Asia/Aqtobe":"阿克托别","Asia/Qostanay":"库斯塔奈","Asia/Qyzylorda":"克孜洛尔达","Asia/Almaty":"阿拉木图","Asia/Vientiane":"万象","Asia/Beirut":"贝鲁特","Asia/Colombo":"科伦坡","Asia/Rangoon":"仰光","Asia/Hovd":"科布多","Asia/Ulaanbaatar":"乌兰巴托","Asia/Macau":"澳门","Asia/Kuala_Lumpur":"吉隆坡","Asia/Kuching":"古晋","Asia/Katmandu":"加德满都","Asia/Muscat":"马斯喀特","Asia/Manila":"马尼拉","Asia/Karachi":"卡拉奇","Asia/Gaza":"加沙","Asia/Hebron":"希伯伦","Asia/Qatar":"卡塔尔","Asia/Yekaterinburg":"叶卡捷琳堡","Asia/Omsk":"鄂木斯克","Asia/Novosibirsk":"新西伯利亚","Asia/Barnaul":"巴尔瑙尔","Asia/Tomsk":"托木斯克","Asia/Novokuznetsk":"新库兹涅茨克","Asia/Krasnoyarsk":"克拉斯诺亚尔斯克","Asia/Irkutsk":"伊尔库茨克","Asia/Chita":"赤塔","Asia/Yakutsk":"雅库茨克","Asia/Vladivostok":"海参崴","Asia/Khandyga":"汉德加","Asia/Sakhalin":"萨哈林","Asia/Ust-Nera":"乌斯内拉","Asia/Magadan":"马加丹","Asia/Srednekolymsk":"中科雷姆斯克","Asia/Kamchatka":"堪察加","Asia/Anadyr":"阿纳德尔","Asia/Riyadh":"利雅得","Asia/Singapore":"新加坡","Asia/Damascus":"大马士革","Asia/Bangkok":"曼谷","Asia/Dushanbe":"杜尚别","Asia/Dili":"帝力","Asia/Ashgabat":"阿什哈巴德","Asia/Taipei":"台北","Asia/Samarkand":"撒马尔罕","Asia/Tashkent":"塔什干","Asia/Saigon":"胡志明市","Asia/Aden":"亚丁","America/Antigua":"安提瓜","America/Anguilla":"安圭拉","America/Argentina/Rio_Gallegos":"里奥加耶戈斯","America/Argentina/San_Juan":"圣胡安","America/Argentina/Ushuaia":"乌斯怀亚","America/Argentina/La_Rioja":"拉里奥哈","America/Argentina/San_Luis":"圣路易斯","America/Argentina/Salta":"萨尔塔","America/Argentina/Tucuman":"图库曼","America/Mendoza":"门多萨","America/Catamarca":"卡塔马卡","America/Jujuy":"胡胡伊","America/Cordoba":"科尔多瓦","America/Buenos_Aires":"布宜诺斯艾利斯","America/Aruba":"阿鲁巴","America/Barbados":"巴巴多斯","America/St_Barthelemy":"圣巴泰勒米岛","America/La_Paz":"拉巴斯","America/Kralendijk":"克拉伦代克","America/Eirunepe":"依伦尼贝","America/Rio_Branco":"里奥布郎库","America/Porto_Velho":"波多韦柳","America/Boa_Vista":"博阿维斯塔","America/Manaus":"马瑙斯","America/Cuiaba":"库亚巴","America/Santarem":"圣塔伦","America/Campo_Grande":"大坎普","America/Belem":"贝伦","America/Araguaina":"阿拉瓜伊纳","America/Sao_Paulo":"圣保罗","America/Bahia":"巴伊亚","America/Fortaleza":"福塔雷萨","America/Maceio":"马塞约","America/Recife":"累西腓","America/Noronha":"洛罗尼亚","America/Nassau":"拿骚","America/Belize":"伯利兹","America/Dawson":"道森","America/Whitehorse":"怀特霍斯","America/Inuvik":"伊努维克","America/Vancouver":"温哥华","America/Fort_Nelson":"纳尔逊堡","America/Dawson_Creek":"道森克里克","America/Creston":"克雷斯顿","America/Edmonton":"埃德蒙顿","America/Swift_Current":"斯威夫特卡伦特","America/Cambridge_Bay":"剑桥湾","America/Regina":"里贾纳","America/Winnipeg":"温尼伯","America/Resolute":"雷索卢特","America/Rankin_Inlet":"兰今湾","America/Coral_Harbour":"阿蒂科肯","America/Toronto":"多伦多","America/Iqaluit":"伊魁特","America/Moncton":"蒙克顿","America/Halifax":"哈利法克斯","America/Goose_Bay":"古斯湾","America/Glace_Bay":"格莱斯贝","America/Blanc-Sablon":"布兰克萨布隆","America/St_Johns":"圣约翰斯","America/Coyhaique":"科伊艾克","America/Punta_Arenas":"蓬塔阿雷纳斯","America/Santiago":"圣地亚哥","America/Bogota":"波哥大","America/Costa_Rica":"哥斯达黎加","America/Havana":"哈瓦那","America/Curacao":"库拉索","America/Dominica":"多米尼加","America/Santo_Domingo":"圣多明各","America/Guayaquil":"瓜亚基尔","America/Grenada":"格林纳达","America/Cayenne":"卡宴","America/Thule":"图勒","America/Godthab":"努克","America/Scoresbysund":"斯科列斯比桑德","America/Danmarkshavn":"丹马沙文","America/Guadeloupe":"瓜德罗普","America/Guatemala":"危地马拉","America/Guyana":"圭亚那","America/Tegucigalpa":"特古西加尔巴","America/Port-au-Prince":"太子港","America/Jamaica":"牙买加","America/St_Kitts":"圣基茨","America/Cayman":"开曼","America/St_Lucia":"圣卢西亚","America/Marigot":"马里戈特","America/Martinique":"马提尼克","America/Montserrat":"蒙特塞拉特","America/Tijuana":"蒂华纳","America/Hermosillo":"埃莫西约","America/Ciudad_Juarez":"华雷斯城","America/Mazatlan":"马萨特兰","America/Chihuahua":"奇瓦瓦","America/Bahia_Banderas":"巴伊亚班德拉斯","America/Ojinaga":"奥希纳加","America/Monterrey":"蒙特雷","America/Mexico_City":"墨西哥城","America/Matamoros":"马塔莫罗斯","America/Merida":"梅里达","America/Cancun":"坎昆","America/Managua":"马那瓜","America/Panama":"巴拿马","America/Lima":"利马","America/Miquelon":"密克隆","America/Puerto_Rico":"波多黎各","America/Asuncion":"亚松森","America/Paramaribo":"帕拉马里博","America/El_Salvador":"萨尔瓦多","America/Lower_Princes":"下太子区","America/Grand_Turk":"大特克","America/Port_of_Spain":"西班牙港","America/Adak":"埃达克","America/Nome":"诺姆","America/Anchorage":"安克雷奇","America/Yakutat":"亚库塔特","America/Sitka":"锡特卡","America/Juneau":"朱诺","America/Metlakatla":"梅特拉卡特拉","America/Los_Angeles":"洛杉矶","America/Boise":"博伊西","America/Phoenix":"凤凰城","America/Denver":"丹佛","America/North_Dakota/Beulah":"北达科他州比尤拉","America/North_Dakota/New_Salem":"北达科他州新塞勒姆","America/North_Dakota/Center":"北达科他州申特","America/Chicago":"芝加哥","America/Menominee":"梅诺米尼","America/Indiana/Vincennes":"印第安纳州温森斯","America/Indiana/Petersburg":"印第安纳州彼得斯堡","America/Indiana/Tell_City":"印第安纳州特尔城","America/Indiana/Knox":"印第安纳州诺克斯","America/Indiana/Winamac":"印第安纳州威纳马克","America/Indiana/Marengo":"印第安纳州马伦戈","America/Indiana/Vevay":"印第安纳州维维市","America/Indianapolis":"印第安纳波利斯","America/Louisville":"路易斯维尔","America/Kentucky/Monticello":"肯塔基州蒙蒂塞洛","America/Detroit":"底特律","America/New_York":"纽约","America/Montevideo":"蒙得维的亚","America/St_Vincent":"圣文森特","America/Caracas":"加拉加斯","America/Tortola":"托尔托拉","America/St_Thomas":"圣托马斯","Africa/Luanda":"罗安达","Africa/Ouagadougou":"瓦加杜古","Africa/Bujumbura":"布琼布拉","Africa/Porto-Novo":"波多诺伏","Africa/Gaborone":"哈博罗内","Africa/Kinshasa":"金沙萨","Africa/Lubumbashi":"卢本巴希","Africa/Bangui":"班吉","Africa/Brazzaville":"布拉柴维尔","Africa/Abidjan":"阿比让","Africa/Douala":"杜阿拉","Africa/Djibouti":"吉布提","Africa/Algiers":"阿尔及尔","Africa/Cairo":"开罗","Africa/El_Aaiun":"阿尤恩","Africa/Asmera":"阿斯马拉","Africa/Ceuta":"休达","Africa/Addis_Ababa":"亚的斯亚贝巴","Africa/Libreville":"利伯维尔","Africa/Accra":"阿克拉","Africa/Banjul":"班珠尔","Africa/Conakry":"科纳克里","Africa/Malabo":"马拉博","Africa/Bissau":"比绍","Africa/Nairobi":"内罗毕","Africa/Monrovia":"蒙罗维亚","Africa/Maseru":"马塞卢","Africa/Tripoli":"的黎波里","Africa/Casablanca":"卡萨布兰卡","Africa/Bamako":"巴马科","Africa/Nouakchott":"努瓦克肖特","Africa/Blantyre":"布兰太尔","Africa/Maputo":"马普托","Africa/Windhoek":"温得和克","Africa/Niamey":"尼亚美","Africa/Lagos":"拉各斯","Africa/Kigali":"基加利","Africa/Khartoum":"喀土穆","Africa/Freetown":"弗里敦","Africa/Dakar":"达喀尔","Africa/Mogadishu":"摩加迪沙","Africa/Juba":"朱巴","Africa/Sao_Tome":"圣多美","Africa/Mbabane":"姆巴巴纳","Africa/Ndjamena":"恩贾梅纳","Africa/Lome":"洛美","Africa/Tunis":"突尼斯","Africa/Dar_es_Salaam":"达累斯萨拉姆","Africa/Kampala":"坎帕拉","Africa/Johannesburg":"约翰内斯堡","Africa/Lusaka":"卢萨卡","Africa/Harare":"哈拉雷","Antarctica/Rothera":"罗瑟拉","Antarctica/Palmer":"帕尔默","Antarctica/Troll":"特罗尔","Antarctica/Syowa":"昭和","Antarctica/Mawson":"莫森","Antarctica/Davis":"戴维斯","Antarctica/Vostok":"沃斯托克","Antarctica/Casey":"卡塞","Antarctica/DumontDUrville":"迪蒙·迪维尔","Antarctica/McMurdo":"麦克默多","Antarctica/Macquarie":"麦夸里岛","Australia/Perth":"珀斯","Australia/Eucla":"尤克拉","Australia/Darwin":"达尔文","Australia/Adelaide":"阿德莱德","Australia/Broken_Hill":"布罗肯希尔","Australia/Melbourne":"墨尔本","Australia/Hobart":"霍巴特","Australia/Lindeman":"林德曼","Australia/Sydney":"悉尼","Australia/Brisbane":"布里斯班","Australia/Lord_Howe":"豪勋爵岛","Atlantic/Bermuda":"百慕大","Atlantic/Cape_Verde":"佛得角","Atlantic/Canary":"加那利","Atlantic/Stanley":"斯坦利","Atlantic/Faeroe":"法罗","Atlantic/South_Georgia":"南乔治亚","Atlantic/Reykjavik":"雷克雅未克","Atlantic/Azores":"亚速尔群岛","Atlantic/Madeira":"马德拉","Atlantic/St_Helena":"圣赫勒拿","Indian/Cocos":"可可斯","Indian/Christmas":"圣诞岛","Indian/Chagos":"查戈斯","Indian/Comoro":"科摩罗","Indian/Antananarivo":"安塔那那利佛","Indian/Mauritius":"毛里求斯","Indian/Maldives":"马尔代夫","Indian/Reunion":"留尼汪","Indian/Mahe":"马埃岛","Indian/Kerguelen":"凯尔盖朗","Indian/Mayotte":"马约特","Arctic/Longyearbyen":"朗伊尔城"}
+const raw=Intl.supportedValuesOf?.('timeZone')??Object.keys(cn)
+const zones=[...new Set([...raw,...Object.keys(cn)].map(id=>duplicates[id]??id))].flatMap(id=>{
+ try{
+  const o=offset(at,id),meta=cn[id],city=meta?.[1]??localCities[id],translated=type(at,id)
+  if(!city||/[a-z]/i.test(city))return []
+  const group=meta?.[0]??(/\p{Script=Han}/u.test(translated)&&!/[a-z]/i.test(translated)?translated:'地区时间')
+  return [{id,zone:id,fixed:false,title:o+' '+group+' · '+city,offset:o,keywords:(meta?.[2]??'')+' '+id+' '+city+' '+group+' UTC'+o}]
+ }catch{return []}
+}).sort((a,b)=>{
+ const minutes=v=>(v.startsWith('-')?-1:1)*(Number(v.slice(1,3))*60+Number(v.slice(4,6)))
+ return minutes(a.offset)-minutes(b.offset)||a.title.localeCompare(b.title,'zh-CN')||a.id.localeCompare(b.id)
+})
+const fixed=pinned.map(([id,zone,title])=>({id,zone,title,fixed:true}))
+const key='omniduplex-time-zone-review-v1'
+let previous
+try{previous=localStorage.getItem(key)}catch{}
+let saved=zones.find(x=>x.id===previous)??fixed.find(x=>x.id===previous)??fixed[0],draft=saved,filtered=zones,active=-1,open=false
+const value=id=>document.getElementById(id)
+function setOpen(next,focus=true){
+ open=next;value('picker-popup').hidden=!open
+ value('picker-button').setAttribute('aria-expanded',String(open))
+ if(open){
+  value('query').value=''
+  renderOptions()
+  active=filtered.findIndex(z=>z.id===draft.id)
+  if(active<0)active=0
+  mark(true)
+  value('query').focus({preventScroll:true})
+ }else if(focus){value('picker-button').focus({preventScroll:true})}
+}
+function mark(scroll){
+ const opts=$$('#zone-options [role=option]')
+ opts.forEach((el,i)=>el.classList.toggle('active',i===active))
+ if(opts[active]){
+  value('query').setAttribute('aria-activedescendant',opts[active].id)
+  if(scroll)opts[active].scrollIntoView({block:'nearest',inline:'nearest'})
+ }else value('query').removeAttribute('aria-activedescendant')
+}
+function choose(i){
+ if(!filtered[i])return
+ draft=filtered[i];value('save-state').textContent='';renderSaved()
+ setOpen(false)
+}
+function renderSaved(){
+ value('selected-timezone').textContent=draft.fixed?'选择时区':draft.title
+ value('save').disabled=draft.id===saved.id
+ value('save').classList.toggle('primary',!value('save').disabled)
+ value('saved-id').textContent=saved.fixed?'—':saved.id
+ value('draft-id').textContent=draft.fixed?'—':draft.id
+ const show=when=>new Intl.DateTimeFormat('zh-CN',{timeZone:draft.zone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(when)+' · '+offset(when,draft.zone)
+ value('winter').textContent=draft.fixed?'—':show(winter)
+ value('summer').textContent=draft.fixed?'—':show(summer)
+ value('note').textContent=draft.fixed?'选择城市并保存后，时区才会更新。':offset(winter,draft.zone)===offset(summer,draft.zone)?'选择城市后保存 IANA 标识，依该地区规则显示时间。示例的 1 月和 7 月偏移相同。':'选择城市后保存 IANA 标识。该地区在示例的 1 月和 7 月偏移不同，会按当地夏令时调整。'
+}
+function renderOptions(){
+ const term=value('query').value.normalize('NFKC').trim().toLowerCase().replaceAll('−','-').replaceAll('＋','+')
+ const words=term.split(/\s+/).filter(Boolean)
+ filtered=zones.filter(z=>words.every(w=>(z.title+' '+z.keywords).toLowerCase().includes(w)))
+ active=filtered.length?0:-1
+ value('clear').hidden=!value('query').value
+ const box=value('zone-options')
+ if(!filtered.length)box.innerHTML='<div class="empty">'+icon('Search')+'<strong>没有匹配的时区</strong><small>试试城市、Asia/Shanghai 或 +08:00。</small></div>'
+ else{
+  box.innerHTML=filtered.map((z,i)=>
+   '<button type="button" role="option" tabindex="-1" id="zone-opt-'+i+'" data-index="'+i+'" class="opt" aria-selected="'+(z.id===draft.id)+'"><span>'+escape(z.title)+'</span>'+(z.id===draft.id?'<span class="check">'+icon('Check')+'</span>':'')+'</button>'
+  ).join('')
+ }
+ box.scrollTop=0
+ value('num').textContent=term?'匹配 '+filtered.length+' 项':'可搜索 '+zones.length+' 个城市与地区'
+ mark(false)
+}
+value('picker-button').onclick=()=>setOpen(!open)
+value('picker-button').onkeydown=e=>{if(e.key==='ArrowDown'){e.preventDefault();setOpen(true)}}
+value('query').oninput=renderOptions
+value('query').onkeydown=e=>{
+ if(e.key==='Escape'){e.preventDefault();e.stopPropagation();setOpen(false);return}
+ if(e.key==='Tab'){setOpen(false,false);return}
+ if(e.key==='Enter'){e.preventDefault();choose(active);return}
+ const target={ArrowUp:active-1,ArrowDown:active+1}[e.key]
+ if(target===undefined)return
+ e.preventDefault()
+ active=Math.max(0,Math.min(filtered.length-1,target));mark(true)
+}
+value('zone-options').onclick=e=>{const opt=e.target.closest('[data-index]');if(opt)choose(+opt.dataset.index)}
+value('clear').onclick=()=>{value('query').value='';renderOptions();value('query').focus()}
+value('save').onclick=()=>{
+ if(draft.fixed||draft.id===saved.id)return
+ saved=draft
+ try{localStorage.setItem(key,saved.id);value('save-state').textContent='已保存演示时区（仅在本地）'}catch{value('save-state').textContent='本次演示已保存；此浏览器不持久化本地文件'}
+ renderSaved()
+}
+document.addEventListener('click',e=>{if(open&&!e.target.closest('.picker'))setOpen(false,false)})
+value('theme').onclick=()=>{const dark=document.documentElement.dataset.theme!=='dark';document.documentElement.dataset.theme=dark?'dark':'light';value('theme').innerHTML=icon(dark?'Sun':'Moon');value('theme').setAttribute('aria-label',dark?'切换浅色主题':'切换深色主题')}
+$$('[data-icon]').forEach(n=>{n.innerHTML=icon(n.dataset.icon)})
+renderSaved()
+</script></body></html>

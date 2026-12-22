@@ -2,7 +2,6 @@
 from datetime import date, datetime
 from typing import Literal
 import secrets
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -12,7 +11,7 @@ from sqlalchemy.orm import Session, aliased
 from .access import account_label, now
 from .models import Audit, McpServer, PlatformSettings, User
 from .lifecycle import active_count, limits
-from .console_time import ConsoleTimeZone, ZONE_NAMES, configured_zone, date_bounds
+from .console_time import ConsoleTimeZone, ConsoleZoneOption, check_zone_change, configured_zone, date_bounds, zone_info, zone_options
 
 
 def effective(db, cfg):
@@ -41,6 +40,7 @@ class SettingsEdit(BaseModel):
 
 class SettingsView(SettingsEdit):
     time_zone: ConsoleTimeZone
+    time_zones: list[ConsoleZoneOption]
     max_sessions: int
     retention_days: int
     active_sessions: int
@@ -85,7 +85,7 @@ def platform_router(cfg, database, admin):
         name, approval, version = effective(db, cfg)
         maximum, retention = limits(db, cfg)
         return SettingsView(site_name=name, auto_approve=approval, version=version,
-            time_zone=configured_zone(db, cfg.oidc_issuer),
+            time_zone=configured_zone(db, cfg.oidc_issuer), time_zones=zone_options(db),
             max_sessions=maximum, retention_days=retention, active_sessions=active_count(db, cfg),
             session_hours=cfg.session_hours, secure=cfg.secure,
             cascade_configured=bool(cfg.upstreams_for('cascade')), aura_configured=bool(cfg.upstreams_for('aura')),
@@ -110,6 +110,7 @@ def platform_router(cfg, database, admin):
         old_max, old_days = limits(db, cfg)
         old_zone = configured_zone(db, cfg.oidc_issuer)
         zone = value.time_zone or old_zone
+        check_zone_change(db, old_zone, zone)
         maximum = old_max if value.max_sessions is None else value.max_sessions
         days = old_days if value.retention_days is None else value.retention_days
         if days and (not old_days or days < old_days) and not value.confirm_retention:
@@ -145,7 +146,7 @@ def platform_router(cfg, database, admin):
               result: Literal["success", "denied"] | None = None,
               start: date | None = None, end: date | None = None,
               page: int = Query(1, ge=1, le=1000000)) -> AuditPage:
-        zone = ZoneInfo(ZONE_NAMES[configured_zone(db, actor.issuer)])
+        zone = zone_info(configured_zone(db, actor.issuer))
         _, _, lower, upper = date_bounds(start, end, now(), zone)
         operator = aliased(User)
         query = (select(Audit, User.name, operator.name, User.username, operator.username)

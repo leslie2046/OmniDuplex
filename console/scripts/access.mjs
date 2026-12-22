@@ -25,6 +25,17 @@ try {
   await admin.getByRole('button',{name:/批\s*准/}).click()
   await admin.getByRole('dialog').getByRole('button',{name:/批\s*准/}).click()
   await expect(admin.getByRole('dialog')).toHaveCount(0)
+  await admin.goto(origin+'/settings')
+  const zone=admin.getByRole('button',{name:'时区 选择时区'})
+  await zone.click()
+  await admin.getByRole('combobox',{name:'搜索城市或时区'}).fill('加德满都')
+  await admin.getByRole('option',{name:/^\+05:45.*加德满都/}).click()
+  await admin.getByRole('button',{name:'保存设置'}).click()
+  await expect(admin.getByText('系统设置已保存')).toBeVisible()
+  expect((await (await member.request.get(origin+'/api/me')).json()).time_zone).toBe('Asia/Kathmandu')
+  await admin.reload()
+  await expect(admin.getByRole('button',{name:/^时区.*加德满都/})).toBeVisible()
+
   await member.getByText('刷新审批状态').click()
   await expect(member.getByRole('heading',{name:'我的账户'})).toBeVisible()
   await check(member)
@@ -100,7 +111,12 @@ try {
   await appNav.getByRole('link',{name:'API 密钥',exact:true}).click()
   await member.getByText('创建密钥').click()
   await modal.getByLabel('名称',{exact:true}).fill('移动端')
+  const year=new Date().getUTCFullYear()+1
+  await modal.getByLabel(/到期时间.*尼泊尔/).fill(year+'-01-15T12:00')
+  const issued=member.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/keys'))
   await confirm.click()
+  const record=await (await issued).json()
+  expect(new Date(record.key.expires_at).toISOString()).toBe(year+'-01-15T06:15:00.000Z')
   let first
   for(const reset of [false,true]){
     if(reset){

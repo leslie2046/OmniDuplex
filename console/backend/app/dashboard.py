@@ -1,14 +1,13 @@
 from datetime import date, datetime, timedelta, timezone
 from typing import Literal
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy import case, false, func, literal_column, or_, select, distinct, tuple_
+from sqlalchemy import DateTime, case, false, func, literal_column, or_, select, distinct, tuple_
 from sqlalchemy.orm import Session
 
 from .access import account_label, now
-from .console_time import ZONE_NAMES, configured_zone, date_bounds
+from .console_time import configured_zone, date_bounds, zone_info
 from .apps import shared_application
 from .models import Application, RealtimeResponse, RealtimeSession, User
 
@@ -91,7 +90,16 @@ def rollup(db: Session, platform_scope, start: date, end: date, lower: datetime,
     base = [*platform_scope, log.started_at >= lower, log.started_at < upper, log.started_at <= stamp]
     ended = log.ended_at.is_not(None)
     active = log.ended_at.is_(None) & (log.lease_until > stamp)
-    hour = func.date_trunc("hour", func.timezone("UTC", log.started_at))
+    origin = lower.astimezone(timezone.utc)
+
+    def bucket(stamp_column):
+        # A fractional zone may start the selected day at e.g. 18:15 UTC.
+        # SQL and the returned timeline must share that origin. Elapsed hours
+        # also keep the two repeated fall-back hours as distinct instants.
+        return func.date_bin(literal_column("INTERVAL '1 hour'"), stamp_column, origin,
+                             type_=DateTime(timezone=True))
+
+    hour = bucket(log.started_at)
     seconds = func.greatest(0, func.extract("epoch", log.ended_at - log.started_at))
     session_hours = db.execute(select(
         hour.label("hour"), func.count(log.id).label("sessions"),
@@ -101,7 +109,7 @@ def rollup(db: Session, platform_scope, start: date, end: date, lower: datetime,
         func.count(log.id).filter(log.source == "browser").label("browser"),
         func.count(log.id).filter(log.source == "sdk").label("sdk"),
     ).join(User, User.id == log.user_id).where(*base).group_by(hour)).all()
-    session_counts = {row.hour: row for row in session_hours}
+    session_counts = {row.hour.astimezone(timezone.utc): row for row in session_hours}
 
     trace = RealtimeResponse
     scoped = select(log.id).join(User, User.id == log.user_id).where(*base).subquery()
@@ -119,9 +127,9 @@ def rollup(db: Session, platform_scope, start: date, end: date, lower: datetime,
         func.count(distinct(log.user_id)).filter(log.source == "browser"),
         func.count(log.id).filter(log.trace_enabled, or_(log.ready_at.is_not(None), log.ended_at.is_not(None)))
     ).join(User, User.id == log.user_id).where(*base)).one()
-    response_counts = dict(db.execute(select(hour, func.count(trace.id))
+    response_counts = {stamp.astimezone(timezone.utc): count for stamp, count in db.execute(select(hour, func.count(trace.id))
         .join(log, log.id == trace.session_id).join(User, User.id == log.user_id)
-        .where(*base).group_by(hour)).all())
+        .where(*base).group_by(hour)).all()}
 
     # Gateway timings share a monotonic origin with the response-created timestamp.
     # Prefer an observed input time across continuations, falling back to the first response.
@@ -136,19 +144,18 @@ def rollup(db: Session, platform_scope, start: date, end: date, lower: datetime,
              .where(*platform_scope, trace.input_ref.is_not(None), log.started_at < upper,
                     or_(log.ended_at.is_(None), log.ended_at >= lower))
              .group_by(trace.session_id, trace.input_ref).subquery())
-    turn_hour = func.date_trunc("hour", func.timezone("UTC", turns.c.started_at))
-    turn_counts = dict(db.execute(select(turn_hour, func.count()).where(
+    turn_hour = bucket(turns.c.started_at)
+    turn_counts = {stamp.astimezone(timezone.utc): count for stamp, count in db.execute(select(turn_hour, func.count()).where(
         turns.c.started_at >= lower, turns.c.started_at < upper, turns.c.started_at <= stamp,
-    ).group_by(turn_hour)).all())
+    ).group_by(turn_hour)).all()}
     hours = []
-    point = lower.astimezone(timezone.utc)
+    point = origin
     # Include empty hours, but no future hours.
     while point < upper and point <= stamp:
-        key = point.replace(tzinfo=None)
-        sessions = session_counts.get(key)
+        sessions = session_counts.get(point)
         hours.append(HourBucket(hour=point, sessions=sessions.sessions if sessions else 0,
                                 completed_sessions=sessions.completed if sessions else 0,
-                                turns=turn_counts.get(key, 0), responses=response_counts.get(key, 0)))
+                                turns=turn_counts.get(point, 0), responses=response_counts.get(point, 0)))
         point += timedelta(hours=1)
 
     return UsageRollup(
@@ -179,7 +186,7 @@ def dashboard_router(database, current):
             raise HTTPException(422, "invalid_date_range")
         app = shared_application(db, actor, app_id)
         stamp = now()
-        zone = ZoneInfo(ZONE_NAMES[configured_zone(db, actor.issuer)])
+        zone = zone_info(configured_zone(db, actor.issuer))
         today = stamp.astimezone(zone).date()
         bounds = date_bounds(today - timedelta(days=days - 1), today, stamp, zone)
         scope = [User.issuer == actor.issuer, RealtimeSession.app_id == app.id,
@@ -196,7 +203,7 @@ def dashboard_router(database, current):
         if actor.status != "active":
             raise HTTPException(403, "active_required")
         stamp = now()
-        zone = ZoneInfo(ZONE_NAMES[configured_zone(db, actor.issuer)])
+        zone = zone_info(configured_zone(db, actor.issuer))
         start, end, lower, upper = date_bounds(start, end, stamp, zone)
 
         # The shared application directory already allows active users to see same-issuer names.

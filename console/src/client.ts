@@ -32,6 +32,7 @@ export async function request<T>(url: string, csrf?: string, change?: object, me
     const data = await response.json().catch(()=>({}))
     if (response.status === 403 && url !== '/api/me') void queries.invalidateQueries({queryKey:['me']})
     const messages: Record<string,string> = {
+      invalid_console_time_zone:'该时区已不可用，请刷新后重新选择。',
       service_maintenance:'推理服务正在维护，请稍后连接。',
       recovery_cooldown:'任务最后状态变化不足25分钟，暂不能人工解除。',
       operation_stale:'任务状态已变化，请刷新后重新核查。',

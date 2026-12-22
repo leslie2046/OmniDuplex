@@ -2,7 +2,6 @@ import secrets
 from datetime import date, datetime, time, timedelta
 from typing import Literal
 from uuid import uuid4
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
@@ -12,7 +11,7 @@ from sqlalchemy.orm import Session
 from .model_schema import ModelCatalog, ModelProfile, catalog, model_profile, validate_parameters
 from .models import ModelProvider, ProviderModel, RealtimeResponse
 from .access import digest, now, lock_access
-from .console_time import ZONE_NAMES, configured_zone
+from .console_time import configured_zone, zone_info
 from .api_binding import is_local, available, LOCAL_LLM, resolve
 from .asr_binding import available_asr, resolve_asr
 from .models import ApiKey, AppMcpGrant, Application, Audit, McpServer, McpTool, RealtimeSession, User
@@ -449,23 +448,25 @@ def router(database, current, cfg):
                       days: int = Query(7, ge=1, le=30)) -> AppSessionUsage:
         # Historical sessions can outlive an application. Constrain both its
         # current owner and app id just like the app-scoped logs endpoint.
-        zone_name = ZONE_NAMES[configured_zone(db, cfg.oidc_issuer)]
-        zone = ZoneInfo(zone_name)
+        configured = configured_zone(db, cfg.oidc_issuer)
+        zone = zone_info(configured)
         end = now().astimezone(zone).date()
         start = end - timedelta(days=days - 1)
         log = RealtimeSession
-        day = func.date_trunc("day", func.timezone(zone_name, log.started_at))
-        counts = {stamp.date(): (browser, sdk) for stamp, browser, sdk in db.execute(
+        # Use the same Python tzdb day boundaries as the other date-based views,
+        # even if PostgreSQL ships a different tzdb rules revision.
+        boundaries = [datetime.combine(start + timedelta(days=i), time.min, zone) for i in range(days + 1)]
+        day = case(*((log.started_at < boundaries[i + 1], i) for i in range(days)))
+        counts = {i: (browser, sdk) for i, browser, sdk in db.execute(
             select(day, func.count().filter(log.source == "browser"), func.count().filter(log.source == "sdk"))
             .where(log.app_id == item.id, log.user_id == item.owner_id,
-                   log.started_at >= datetime.combine(start, time.min, zone),
-                   log.started_at < datetime.combine(end + timedelta(days=1), time.min, zone))
+                   log.started_at >= boundaries[0], log.started_at < boundaries[-1])
             .group_by(day)
         )}
         buckets = []
         for offset in range(days):
             stamp = start + timedelta(days=offset)
-            browser, sdk = counts.get(stamp, (0, 0))
+            browser, sdk = counts.get(offset, (0, 0))
             buckets.append(AppSessionUsageBucket(day=stamp, browser=browser, sdk=sdk))
         return AppSessionUsage(app_id=item.id, start=start, end=end, buckets=buckets)
 
