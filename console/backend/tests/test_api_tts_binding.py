@@ -17,15 +17,14 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from websockets.sync.server import serve
 
-from app.api_route_proof import TTS_ACK_FIELD, TTS_ROUTE_FIELD
-from omniduplex_native.api_tts_routes import TTS_INFO, TTS_PARAMETERS, tts_route_for_update
-from omniduplex_native.tts_route_parameters import TTS_WIRE_PARAMETERS
+from app.api_route_proof import TTS_ACK_FIELD, TTS_ROUTE_FIELD, TTS_WIRE_PARAMETERS
 from app.config import Settings
 from app.main import create_app
 from app.models import Application, ProviderModel
 from app.protocol import LLM_ACK_FIELD
 from app.provider_credentials import encrypt, model_identity
 from app.tts_catalog import upstream_env
+from omniduplex_native.api_tts_routes import TTS_INFO, TTS_PARAMETERS, tts_route_for_update
 from tests.test_access import change, profile, setup, signin
 from tests.test_managed_api_routes import SIGNING, settings, TTS_TOKEN
 

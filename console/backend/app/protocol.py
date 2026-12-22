@@ -2,9 +2,9 @@
 
 import json
 
-from omniduplex_native.tts_route_parameters import TTS_WIRE_PARAMETERS
-
-from .api_route_proof import ROUTE_FIELD, ASR_ROUTE_FIELD, ASR_ACK_FIELD, TTS_ROUTE_FIELD, TTS_ACK_FIELD, redact
+from .api_route_proof import (
+    ROUTE_FIELD, ASR_ROUTE_FIELD, ASR_ACK_FIELD, TTS_ROUTE_FIELD, TTS_WIRE_PARAMETERS, TTS_ACK_FIELD, redact,
+)
 
 LLM_ACK_FIELD = "omniduplex_llm_bound_route"
 PUBLIC_MODEL = "cascade"

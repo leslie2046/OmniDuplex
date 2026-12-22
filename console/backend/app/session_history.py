@@ -5,10 +5,9 @@ from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel
-from omniduplex_native.tts_route_parameters import TTS_WIRE_PARAMETERS
 
 from .access import now
-from .api_route_proof import redact
+from .api_route_proof import TTS_WIRE_PARAMETERS, redact
 
 LIMIT = 16384
 SECRET = re.compile(r"od_sk_[a-zA-Z0-9_-]+|Bearer\s+[^\s,]+", re.I)

@@ -1,5 +1,9 @@
 """GPU-free Console protocol and Native proof/config contract coverage."""
 import json
+from pathlib import Path
+import subprocess
+import sys
+import textwrap
 import time
 import unittest
 from types import SimpleNamespace
@@ -39,6 +43,31 @@ def outbound(selected, parameters):
 
 
 class TTSRouteContract(unittest.TestCase):
+    def test_console_protocol_imports_without_native_modules(self):
+        # Enforce the import boundary even though this suite also runs with both
+        # source directories on PYTHONPATH for the interoperability tests.
+        backend = Path(__file__).resolve().parents[1] / "console" / "backend"
+        scenario = textwrap.dedent("""\
+            import sys
+
+            class ConsoleOnly:
+                def find_spec(self, fullname, path=None, target=None):
+                    if fullname == "omniduplex_native" or fullname.startswith("omniduplex_native."):
+                        raise ModuleNotFoundError("Native modules are deliberately unavailable", name=fullname)
+
+            sys.path.insert(0, sys.argv[1])
+            sys.meta_path.insert(0, ConsoleOnly())
+            from app import api_route_proof, protocol
+
+            assert protocol.PUBLIC_MODEL == "cascade"
+            wire = api_route_proof.TTS_WIRE_PARAMETERS
+            raw = '{"type":"session.updated","session":{"extra_body":{"' + wire + '":{}}}}'
+            assert wire not in protocol.to_public(raw)
+        """)
+        result = subprocess.run([sys.executable, "-I", "-c", scenario, str(backend)],
+                                capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_all_adapters_preserve_default_and_explicit_application_parameters(self):
         self.assertEqual(set(CASES), set(ADAPTERS))
         catalog = provider_catalog()
