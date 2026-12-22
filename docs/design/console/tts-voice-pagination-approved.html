@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OmniDuplex · TTS 模型音色管理</title>
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/console.css">
+<link rel="stylesheet" href="ui/controls.css">
+<link rel="stylesheet" href="ui/components.css">
+<link rel="stylesheet" href="ui/providers.css">
+<style>
+.voice-library,.model-catalog{display:grid;gap:var(--od-space-4)}
+.voice-overview{display:grid;gap:var(--od-space-2)}
+.voice-heading{align-items:start}
+.voice-heading h1{overflow-wrap:anywhere}
+.voice-heading .row{row-gap:var(--od-space-1)}
+.voice-back{justify-self:start;padding-inline:0}
+.voice-filters{display:grid;grid-template-columns:minmax(0,calc(var(--od-space-8) * 10)) auto;gap:var(--od-space-2);justify-content:start}
+.voice-filters input{width:100%;min-width:0}
+.voice-list{width:100%;white-space:normal;table-layout:fixed}
+.voice-list th,.voice-list td{padding:var(--od-space-2) var(--od-space-3)}
+.voice-list :is(th,td):first-child{width:44px;padding-inline:var(--od-space-2)}
+.voice-list :is(th,td):nth-child(2){width:24%}
+.voice-list :is(th,td):nth-child(4){width:84px}
+.voice-list :is(th,td):last-child{width:calc(4 * var(--od-control) + var(--od-space-4));text-align:right}
+.voice-list tbody tr:last-child td{border-bottom:0}
+.voice-list td small{display:block}
+.voice-actions{display:flex;justify-content:flex-end;align-items:center;gap:var(--od-space-1)}
+.voice-actions button{padding-inline:var(--od-space-2)}
+.voice-list :is(td,code),.voice-import-item{overflow-wrap:anywhere}
+.source-tag{display:inline-block;padding:0 var(--od-space-2);border:1px solid var(--od-line);border-radius:var(--od-control-radius);font-size:var(--od-caption);white-space:nowrap}
+.source-tag[data-source=custom]{color:var(--od-link);background:var(--od-selected);border-color:transparent}
+.voice-player{min-width:0;padding:var(--od-space-3);background:var(--od-bg);border-radius:var(--od-control-radius);border:1px solid var(--od-line)}
+.voice-player .ident{gap:var(--od-space-2);align-items:center;min-width:0}
+.voice-player .ident span{overflow-wrap:anywhere}
+.voice-model-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:var(--od-space-2);padding-block:var(--od-space-3);border-top:1px solid var(--od-line)}
+.voice-model-row strong{overflow-wrap:anywhere}
+.voice-model-row small{display:block}
+.voice-batch{min-height:var(--od-control)}
+.voice-batch label{align-items:center}
+.voice-count{color:var(--od-muted)}
+.voice-preview-choices{max-height:220px;overflow:auto;border:1px solid var(--od-line);border-radius:var(--od-control-radius)}
+.voice-import-item{display:grid;grid-template-columns:minmax(0,1fr) minmax(75px,.48fr);gap:var(--od-space-2);padding:var(--od-space-2) var(--od-space-3);border-bottom:1px solid var(--od-line)}
+.voice-import-item:last-child{border-bottom:0}
+.voice-import-item code{display:block}
+.voice-review-scenarios{color:var(--od-muted)}
+.voice-review-scenarios>summary{cursor:pointer;min-height:var(--od-control)}
+@media(min-width:1001px){#voice-menu{display:none}}
+@media(max-width:640px){
+  .voice-heading,.voice-overview .between{align-items:flex-start}
+  .voice-list,.voice-list tbody{display:block}
+  .voice-list thead{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%)}
+  .voice-list tbody tr{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:0 var(--od-space-2);padding-block:var(--od-space-3);border-bottom:1px solid var(--od-line)}
+  .voice-list :is(td,td:first-child,td:nth-child(2),td:nth-child(4),td:last-child){width:auto;height:auto;min-height:0;border:0;padding:0;align-self:start}
+  .voice-list td[data-column=select]{grid-column:1;grid-row:1 / span 2;padding-top:var(--od-space-1)}
+  .voice-list td[data-column=name]{grid-column:2;grid-row:1}
+  .voice-list td[data-column=id]{grid-column:2 / 4;grid-row:2}
+  .voice-list td[data-column=source]{grid-column:3;grid-row:1;justify-self:end}
+  .voice-list td[data-column=actions]{grid-column:2 / 4;grid-row:3;padding-top:var(--od-space-1)}
+  .voice-list td[data-column=actions] button{min-height:var(--od-large-control)}
+}
+@media(max-width:700px){
+  .voice-filters{grid-template-columns:minmax(0,1fr);justify-content:stretch}
+}
+.reviewBanner{padding:var(--od-space-2) var(--od-space-4);text-align:center;color:var(--od-muted);border-bottom:1px solid var(--od-line)}.pager{gap:var(--od-space-2);padding-top:var(--od-space-2)}.pager .row{flex-wrap:nowrap}.pager button{min-height:var(--od-hit)}#voice-page-index{white-space:nowrap}.voice-list :is(th,td):last-child{width:176px}@media(max-width:640px){.voice-list :is(th,td):last-child{width:auto}.pager .row{justify-content:flex-end}}
+</style>
+</head>
+<body>
+<aside id="review-nav" aria-label="控制台导航">
+  <div class="brand"><i data-icon="AudioLines"></i>OmniDuplex</div>
+  <small>个人</small>
+  <span class="navlink"><span data-icon="ChartNoAxesCombined"></span>仪表盘</span>
+  <span class="navlink"><span data-icon="Mic"></span>Playground</span>
+  <span class="navlink"><span data-icon="Blocks"></span>我的应用</span>
+  <span class="navlink"><span data-icon="Network"></span>MCP</span>
+  <small>推理管理</small>
+  <span class="navlink"><span data-icon="Workflow"></span>推理服务</span>
+  <button class="navlink on" type="button" data-action="models" aria-current="page"><span data-icon="Boxes"></span>模型供应商</button>
+</aside>
+<header>
+  <div class="row"><button class="ghost" id="voice-menu" aria-controls="review-nav" aria-expanded="false" aria-label="打开导航" data-icon="PanelLeft"></button>
+    <div class="row crumb" id="voice-crumb"></div></div>
+  <div class="row"><span class="userInfo">管理员</span><button class="ghost" type="button" id="voice-theme" data-icon="Sun" aria-label="切换主题"></button></div>
+</header>
+<div class="reviewBanner">交互评审 · 模拟数据，不访问供应商</div><main id="voice-page" aria-label="模型供应商"></main>
+<dialog id="voice-dialog" aria-labelledby="dialogTitle"></dialog>
+<audio id="voice-sample" preload="none" src="media/tts-voice-review-sample.ogg"></audio>
+<script src="ui/icons.js"></script>
+<script src="ui/components.js"></script>
+<script src="../tts-parameters-review.js"></script>
+<script src="tts-voice-pagination-approved-data.js"></script>
+<script src="tts-voice-pagination-approved.js"></script>
+</body>
+</html>

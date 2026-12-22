@@ -486,9 +486,11 @@ for(const {id,name,model,sync} of voiceProviders)for(const width of [1440,390]){
     await page.setViewportSize({width,height:width===390?844:920})
     await page.addInitScript(()=>localStorage.setItem('od-theme','light'))
     const official={id:'fixture-voice-id',name:'示例音色',preset:true,default:true,references:0}
-    const inventory={preset:true,official_voices:1,custom_voices:0,voice_sync:!!sync,voice_synced:false}
+    const all=[official,...Array.from({length:12},(_,i)=>({id:'fixture-pager-'+(i+1),
+      name:'分页音色 '+(i+1),preset:true,default:false,references:0}))]
+    const inventory={preset:true,official_voices:all.length,custom_voices:0,voice_sync:!!sync,voice_synced:false}
     let connected=false
-    let refreshes=0
+    let refreshes=0,limit=all.length
     await page.route('**/api/me',r=>r.fulfill({json:{csrf:'fixture',user:admin}}))
     await page.route('**/api/admin/providers',r=>{
       const catalog:Catalog={connections:[],tts_presets:{[id]:{[model]:inventory}},providers:connected?[{
@@ -497,16 +499,19 @@ for(const {id,name,model,sync} of voiceProviders)for(const width of [1440,390]){
       }]:[]}
       return r.fulfill({json:catalog})
     })
-    await page.route('**/tts-presets/'+id+'/voices?*',r=>r.fulfill({json:[official]}))
+    await page.route('**/tts-presets/'+id+'/voices?*',r=>r.fulfill({json:all}))
     const saved='**/api/admin/providers/pv_fixture/models/pm_fixture/voices'
-    await page.route(saved,r=>r.fulfill({json:[official]}))
-    await page.route(saved+'/refresh',r=>{refreshes++;return r.fulfill({json:[official]})})
+    await page.route(saved,r=>r.fulfill({json:all}))
+    await page.route(saved+'/refresh',r=>{refreshes++;return r.fulfill({json:all.slice(0,limit)})})
     for(const configured of [false,true]){
       connected=configured
       await page.goto('/providers')
       await page.getByRole('button',{name:'TTS',exact:true}).click()
       await page.locator('.providerRail').getByRole('button',{name:new RegExp(name)}).click()
-      await page.getByRole('button',{name:configured?'管理音色':'查看音色',exact:true}).click()
+      const presets=page.getByRole('region',{name:'预置 TTS 模型'})
+      await expect(presets.getByText('保存供应商连接后可管理自定义音色、试听，并在应用中选择模型。',{exact:true})).toHaveCount(0)
+      if(!configured)await expect(presets.getByText('待配置连接',{exact:true}).filter({visible:true})).toBeVisible()
+      await presets.getByRole('button',{name:configured?'管理音色':'查看音色',exact:true}).click()
       const library=page.getByRole('region',{name:'音色管理'})
       const tools=library.locator('.ttsVoiceFilters')
       const search=library.getByRole('textbox',{name:'搜索音色名称或 ID'})
@@ -536,9 +541,82 @@ for(const {id,name,model,sync} of voiceProviders)for(const width of [1440,390]){
         await search.fill('fixture-voice-id')
         await expect(row).toBeVisible()
         await search.clear()
+        const pager=library.getByRole('group',{name:'音色分页'})
+        const offPage=library.getByRole('button',{name:'试听 分页音色 12',exact:true})
+        await expect(pager).toContainText('第 1–10 项 · 共 13 个音色')
+        await expect(offPage).toHaveCount(0)
+        await pager.getByRole('button',{name:'下一页'}).press('Enter')
+        await expect(pager).toContainText('第 11–13 项 · 共 13 个音色')
+        await expect(offPage).toBeVisible()
+        await expect(pager.getByRole('button',{name:'下一页'})).toBeDisabled()
+        await search.fill('fixture-pager-12')
+        await expect(pager).toContainText('第 1–1 项 · 匹配 1 / 13 个音色')
+        await expect(offPage).toBeVisible()
+        await search.clear()
+        await expect(pager).toContainText('第 1–10 项 · 共 13 个音色')
         expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
       }
     }
+    const library=page.getByRole('region',{name:'音色管理'})
+    const pager=library.getByRole('group',{name:'音色分页'})
+    await pager.getByRole('button',{name:'下一页'}).click()
+    const filter=library.getByRole('combobox',{name:'音色来源'})
+    await filter.press('ArrowDown')
+    await page.locator('.ant-select-dropdown').getByText(sync?'手动添加':'自定义',{exact:true}).click()
+    await expect(library.getByText('没有匹配的音色',{exact:true})).toBeVisible()
+    await expect(pager).toHaveCount(0)
+    await filter.press('ArrowDown')
+    await page.locator('.ant-select-dropdown').getByText('全部来源',{exact:true}).click()
+    await expect(pager).toContainText('第 1–10 项 · 共 13 个音色')
     expect(refreshes).toBe(sync?1:0)
+    if(sync){
+      await pager.getByRole('button',{name:'下一页'}).click()
+      limit=4
+      await library.getByRole('button',{name:'刷新音色',exact:true}).click()
+      await expect(pager).toContainText('第 1–4 项 · 共 4 个音色')
+      await expect(pager.getByRole('button',{name:'下一页'})).toHaveCount(0)
+      expect(refreshes).toBe(2)
+    }
   })
 }
+
+test('音色分页跨页勾选，试听保留，删除尾页后退回有效页',async({page})=>{
+  const model='x6_clone'
+  const directory=Array.from({length:12},(_,i)=>({id:'voice-'+(i+1),name:'自定义 '+(i+1),preset:false,default:false,references:0}))
+  let deleted:string[]=[]
+  let previews=0
+  let reads=0
+  const adminFixture={...admin}
+  await page.route('**/api/me',r=>r.fulfill({json:{csrf:'test',user:adminFixture}}))
+  await page.route('**/api/admin/providers',r=>r.fulfill({json:{connections:[],providers:[
+    {id:'pv_fixture',name:'讯飞开放平台',base_url:'https://example.test',configured:true,enabled:true,has_api_key:true,version:1,
+      models:[{id:'pm_fixture',alias:model,model_id:model,kind:'tts',enabled:true,version:1,tts_inventory:{preset:true,official_voices:0,custom_voices:directory.length}}]}
+  ],tts_presets:{xfyun:{[model]:{preset:true,official_voices:0,custom_voices:directory.length}}}}}))
+  const path='**/api/admin/providers/pv_fixture/models/pm_fixture/voices'
+  await page.route(path,r=>{reads++;return r.fulfill({json:directory.filter(v=>!deleted.includes(v.id))})})
+  await page.route(path+'/delete',r=>{deleted=r.request().postDataJSON().ids;return r.fulfill({json:directory.filter(v=>!deleted.includes(v.id))})})
+  await page.route(path+'/preview',r=>{previews++;return r.fulfill({status:502})})
+  await page.goto('/providers')
+  await page.getByRole('button',{name:'TTS',exact:true}).click()
+  await page.locator('.providerRail').getByRole('button',{name:/讯飞/}).click()
+  await page.getByRole('button',{name:'管理音色',exact:true}).click()
+  const library=page.getByRole('region',{name:'音色管理'})
+  const pager=library.getByRole('group',{name:'音色分页'})
+  await library.getByRole('checkbox',{name:'选择 自定义 2',exact:true}).check()
+  await library.getByRole('button',{name:'试听 自定义 3',exact:true}).click()
+  await expect(library.getByText('试听失败，请重试')).toBeVisible()
+  await pager.getByRole('button',{name:'下一页'}).click()
+  await expect(library.getByText('试听 · 自定义 3')).toBeVisible()
+  await expect(library.getByText('试听失败，请重试')).toBeVisible()
+  await expect(pager.locator('[aria-label="当前页"]')).toBeFocused()
+  await library.getByRole('checkbox',{name:'选择 自定义 11',exact:true}).check()
+  await library.getByRole('checkbox',{name:'选择 自定义 12',exact:true}).check()
+  await expect(library.getByRole('button',{name:'批量删除（3）'})).toBeVisible()
+  await library.getByRole('button',{name:'批量删除（3）'}).click()
+  await page.getByRole('dialog').getByRole('button',{name:'确认删除'}).click()
+  await expect(pager).toContainText('第 1–9 项 · 共 9 个音色')
+  await expect(pager.getByRole('button',{name:'上一页'})).toHaveCount(0)
+  expect(deleted).toEqual(['voice-2','voice-11','voice-12'])
+  expect(reads).toBe(1)
+  expect(previews).toBe(1)
+})

@@ -13,4 +13,8 @@
 .ttsVoicePreview{display:flex;justify-content:space-between;gap:var(--od-space-2);align-items:center;background:var(--od-bg);border-radius:var(--od-panel-radius);padding:var(--od-space-3)}
 .ttsVoicePreview>div{display:grid;gap:var(--od-space-2);min-width:0}
 .ttsVoicePreview audio{max-width:100%}
+.ttsVoicePager{gap:var(--od-space-2)}
+.ttsVoicePager .tools{flex-wrap:nowrap;max-width:100%}
+.ttsVoicePager .tools span{white-space:nowrap}
+@media(max-width:700px){.ttsVoicePager .ant-btn{min-height:var(--od-hit)}}
 @media(max-width:700px){.ttsVoiceFilters{grid-template-columns:minmax(0,1fr);justify-content:stretch}}
