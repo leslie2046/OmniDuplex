@@ -315,7 +315,7 @@ export default function ProvidersPanel({session}:{session:Session}){
           {!preset&&current.configured&&!current.connection_ref&&<Button size="small" disabled={busy} onClick={()=>current.enabled?open({type:'disable',provider:current}):void run(async()=>{await request(root+'/'+current.id,session.csrf,providerSpec(current,true),'PATCH')})}>{current.enabled?'停用供应商':'启用供应商'}</Button>}</div></div><div className="providerConnectionFacts"><div><small>服务器 URL</small><code>{current.base_url}</code></div><div><small>{credentialSummary}</small><code>{credentialSummary==='API Key'?maskedApiKey(current)||(current.has_api_key?'已配置':'未配置'):current.has_api_key?'已配置':'未配置'}</code></div></div></section>
           {!!ttsPresets.length&&<section className="panel providerCatalog" aria-label="预置 TTS 模型">
             <div className="title"><h2>预置 TTS 模型</h2></div>
-            {!current.configured&&presetFor(current.name)?.id!=='vllm'&&<Notice>保存供应商连接后可管理自定义音色、试听，并在应用中选择模型。</Notice>}
+            {!current.configured&&!['vllm','volcengine'].includes(presetFor(current.name)?.id??'')&&<Notice>保存供应商连接后可管理自定义音色、试听，并在应用中选择模型。</Notice>}
             <div className="wide"><Table<Model> flat rowKey="id" className="providerModels" dataSource={ttsPresets} pagination={false} columns={[
               {title:'模型 ID',render:(_,m)=>presetLabel(m)},
               {title:ttsPresets.some(m=>m.tts_inventory?.voice_sync)?'音色来源':'官方音色',render:(_,m)=>voiceCount(m)},

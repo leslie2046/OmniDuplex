@@ -364,8 +364,7 @@ export default function Apps({session,route}:{session:Session;route:string}){
         {operation==='toggle'&&<p>{target?.enabled?'停用后断开当前连接，暂停密钥使用，保留配置。':'启用后将恢复未停用、未到期且未吊销的密钥。'}</p>}
         {operation==='removeKey'&&<><p>永久删除「{key?.name}」的密钥 {key?.prefix}…？</p>
           {key?.status==='active'&&<p>删除后密钥立即失效，依赖此密钥的客户端需要更换凭据。</p>}<Notice>立即生效，无法撤销。历史会话与审计记录将保留。</Notice></>}
-        {operation==='disableKey'&&<><p>停用「{key?.name}」的密钥 {key?.prefix}…？</p>
-          <p>停用密钥会让使用此密钥的连接将断开，可在列表重新启用。</p></>}
+        {operation==='disableKey'&&<p>停用密钥会让使用此密钥的连接将断开，可在列表重新启用。</p>}
         {error&&<Alert type="error" message={error}/>}
       </div>
     </Dialog>
