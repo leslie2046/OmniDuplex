@@ -7,7 +7,7 @@ import { currentConsoleZone, request, type Session } from './client'
 import { consoleZone, zonedClock, type ConsoleTimeZone } from './console-time'
 import { navigate } from './router'
 import type { Schema } from './api-contract'
-import { Call, type InputTiming, type Line, type PacketTiming, type ToolRecord, type PlaygroundOverrides } from './call'
+import { Call, type InputTiming, type Line, type OutputMode, type PacketTiming, type ToolRecord, type PlaygroundOverrides } from './call'
 import { useAppDefaults } from './session-defaults'
 import { LatencySummary, PlaygroundResponse } from './playground-performance'
 import { PlaygroundOverrideDialog, usePlaygroundToolGrants } from './playground-settings'
@@ -184,7 +184,10 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const [overrides,setOverrides]=useState<PlaygroundOverrides>({})
   const [adjust,setAdjust]=useState(false)
   const [textOnly,setTextOnly]=useState(false)
-  const [textEnabled,setTextEnabled]=useState(false)
+  const [outputDraft,setOutputDraft]=useState<boolean>()
+  const [outputMode,setOutputMode]=useState<OutputMode>()
+  const [outputNotice,setOutputNotice]=useState('')
+  const [soundBlocked,setSoundBlocked]=useState(false)
   const [waiting,setWaiting]=useState(false)
   const [draft,setDraft]=useState('')
   const [lines,setLines]=useState<Line[]>([])
@@ -209,7 +212,15 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const effective=canOverride?overrides:{}
   const overlap=effective.overlap_policy??defaults?.overlap_policy
   const prompt=instructions??defaults?.instructions??''
-  const pendingSend=phase==='连接中'||waiting||voice&&interruptible
+  const semantic=!textOnly&&overlap==='semantic_interrupt'
+  const auraText=textOnly&&app?.model==='aura'
+  const defaultAudio=auraText&&canOverride?false:defaults?.output_audio??!auraText
+  const desiredAudio=canOverride&&app?.model==='cascade'?(outputDraft??defaultAudio):defaultAudio
+  const audioOn=connected?outputMode?.audio??desiredAudio:desiredAudio
+  const incompatible=(!canOverride&&defaults?.output_text===false)||(semantic&&!desiredAudio)||(auraText&&desiredAudio)
+  const canChangeOutput=Boolean(app&&canOverride&&(connected?outputMode?.canUpdate:
+    phase!=='连接中'&&app.model==='cascade'&&!semantic))
+  const pendingSend=!connected||waiting||voice&&interruptible||outputMode?.pending||outputMode?.unknown
   useEffect(()=>{
     const leave=()=>active.current?.stop()
     window.addEventListener('pagehide',leave)
@@ -217,14 +228,16 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   },[])
   useEffect(()=>{if(logRef.current)logRef.current.scrollTop=logRef.current.scrollHeight},[lines,tools])
 
-  function start(text:boolean,firstText?:string){
-    if(!app||active.current)return
-    setTextOnly(text)
+  function start(){
+    if(!app||active.current||incompatible)return
     setWaiting(false)
     setError(undefined)
     setPhase('连接中')
     setMuted(false)
     setInterruptible(false)
+    setOutputMode(undefined)
+    setOutputNotice('')
+    setSoundBlocked(false)
     setLines([])
     events.current=[]
     setTools([])
@@ -254,8 +267,12 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
       },
       connected:()=>{
         setPhase('通话中')
-        if(firstText&&call.sendText(firstText))setDraft(previous=>previous===firstText?'':previous)
       },
+      output:mode=>{
+        setOutputMode(mode)
+        if(!mode.pending&&!mode.unknown)setOutputDraft(mode.audio)
+      },
+      audioBlocked:setSoundBlocked,
       event:(direction,type,raw)=>{
         events.current.push({id:nextEventId.current++,at:new Date().toISOString(),direction,type,raw})
       },
@@ -279,16 +296,23 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
           return next
         })
       },
-    },text)
+    },textOnly)
     active.current=call
     void call.start(app.id,app.model,csrf,defaults?.allow_override===false?'':instructions??'',
-      defaults?.output_audio!=null||defaults?.output_text!=null,effective,defaults?.vad_mode??'semantic_vad')
+      desiredAudio,effective,defaults?.vad_mode??'semantic_vad')
   }
 
   function submitText(){
-    if(!textEnabled||pendingSend||!draft.trim())return
-    if(!active.current)start(true,draft)
-    else if(active.current.sendText(draft))setDraft('')
+    if(pendingSend||!draft.trim())return
+    if(active.current?.sendText(draft))setDraft('')
+  }
+
+  function toggleOutput(){
+    if(!canChangeOutput||outputMode?.pending)return
+    if(connected){active.current?.changeOutput();return}
+    setOutputDraft(!audioOn)
+    setOutputMode(undefined)
+    setOutputNotice(audioOn?'已切换至文本输出模式':'已切换至语音＋文本输出')
   }
 
   function timing(line:Line,turn?:Turn){
@@ -366,7 +390,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
           </div>
         </div>
         <div ref={logRef} className="pgConversation" role="log" aria-label="对话消息" aria-live="off">
-          {!entries.length&&!tools.length&&<Empty description="开始通话，或开启文本输入发送消息。"/>}
+          {!entries.length&&!tools.length&&<Empty description="选择输入方式，然后开始通话。"/>}
           {toolsAfter.has(undefined)&&<AssistantGroup>{toolRows(undefined)}</AssistantGroup>}
           {entries.map(entry=>{
             if(!('input' in entry))return <AssistantGroup key={entry.id}>{reply(entry)}{toolRows(entry.id)}</AssistantGroup>
@@ -382,24 +406,33 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
         <form className="pgComposer" aria-label="消息输入" onSubmit={event=>{event.preventDefault();submitText()}}>
           {!app&&<Alert type="warning" message="应用不可用或无权访问，请重新选择。"/>}
           {error&&<Alert type="error" message={error}/>}
-          <Input.TextArea aria-label="输入消息" rows={2} maxLength={500} disabled={!textEnabled} value={draft}
-            placeholder={textEnabled?'输入消息…':'开启文本输入后可以发送消息'} onChange={event=>setDraft(event.target.value)}
+          <Input.TextArea aria-label="输入消息" rows={2} maxLength={500} value={draft}
+            placeholder={connected?'输入消息…':'可先写草稿，开始通话后发送'} onChange={event=>setDraft(event.target.value)}
             onKeyDown={event=>{
               if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing&&event.keyCode!==229){event.preventDefault();submitText()}
             }}/>
           <div className="pgComposerActions"><div className="tools">
-            {!voice&&phase!=='连接中'&&<Button type="primary" disabled={!app} icon={<Icon name="Phone" size={16}/>} onClick={()=>{
-              if(textOnly&&connected)active.current?.stop()
-              start(false)
-            }}>开始通话</Button>}
+            {!busy&&<Button type="primary" disabled={!app||incompatible} icon={<Icon name="Phone" size={16}/>} onClick={start}>开始通话</Button>}
+            {busy&&<Button type="primary" danger icon={<Icon name="PhoneOff" size={16}/>} onClick={()=>active.current?.stop()}>
+              {phase==='连接中'?'取消连接':'结束通话'}</Button>}
+            <Select className="pgInputMode" aria-label="输入模式" disabled={busy} virtual={false}
+              value={textOnly?'text':'voice'} options={[{value:'voice',label:'语音＋文本输入'},{value:'text',label:'仅文本输入'}]}
+              onChange={value=>{setTextOnly(value==='text');setOutputNotice('')}}/>
             {voice&&<><Button type="text" aria-label={muted?'取消静音':'静音'} title={muted?'取消静音':'静音'} aria-pressed={muted}
               icon={<Icon name={muted?'MicOff':'Mic'} size={16}/>} onClick={()=>{active.current?.mute(!muted);setMuted(!muted)}}/>
               <Button type="text" aria-label="打断回复" title="打断回复" disabled={!interruptible} icon={<Icon name="AudioLines" size={16}/>} onClick={()=>active.current?.interrupt()}/></>}
-            {busy&&<Button type="primary" danger icon={<Icon name="PhoneOff" size={16}/>} onClick={()=>active.current?.stop()}>
-              {phase==='连接中'?'取消连接':textOnly?'结束对话':'结束通话'}</Button>}
-            <Button type="text" aria-pressed={textEnabled} icon={<Icon name="Pencil" size={16}/>} onClick={()=>setTextEnabled(!textEnabled)}>文本输入</Button>
           </div>
-          {textEnabled&&<Button type="primary" htmlType="submit" aria-label="发送文字" title="发送文字" disabled={!app||!draft.trim()||pendingSend} icon={<Icon name="Send" size={16}/>}/>}</div>
+          <div className="tools">
+            <Button type="text" aria-label="语音输出" aria-pressed={audioOn} aria-busy={outputMode?.pending===true}
+              aria-disabled={outputMode?.pending===true||!canChangeOutput} disabled={!canChangeOutput}
+              title={!canChangeOutput?'当前配置不支持切换语音输出':audioOn?'关闭语音输出':'开启语音输出'}
+              icon={<Icon name={audioOn?'Volume2':'VolumeX'} size={16}/>} onClick={toggleOutput}/>
+            <Button type="primary" htmlType="submit" aria-label="发送文字" title="发送文字" disabled={!app||!draft.trim()||pendingSend} icon={<Icon name="Send" size={16}/>}/>
+          </div></div>
+          <small className="pgOutputNotice" role="status">{outputMode?.message||outputNotice||
+            (incompatible?'当前输出与已授权的应用输出或语义打断策略不兼容，请先调整配置。':
+              connected&&!canChangeOutput&&!outputMode?.unknown?'当前会话未开放语音输出切换。':'')}</small>
+          {soundBlocked&&<Button type="link" onClick={()=>void active.current?.enablePlayback()}>启用声音</Button>}
         </form>
       </section>
       {config&&<div className="labConfig" id="labControls">

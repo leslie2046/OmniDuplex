@@ -1,3 +1,4 @@
+import {playgroundOpened} from './playground-mode-fixture'
 import { expect,test } from '@playwright/test'
 
 test.use({launchOptions:{args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']}})
@@ -49,7 +50,7 @@ test('输出设备时钟首播、首播前打断与明确输入关联',async({pa
     }
     ws.onMessage(raw=>{
       const e=JSON.parse(String(raw))
-      if(e.type==='session.update')send({type:'session.updated'})
+      if(e.type==='session.update')send(playgroundOpened(e))
       if(e.type==='input_audio_buffer.append'&&!sent){
         sent=true
         send({type:'response.created',response:{id:'cancelled'}})
@@ -100,7 +101,7 @@ test('没有输出时间戳时不以计划时间或播放 ACK 冒充首播',asyn
     const send=(e:object)=>ws.send(JSON.stringify(e))
     ws.onMessage(raw=>{
       const e=JSON.parse(String(raw))
-      if(e.type==='session.update')send({type:'session.updated'})
+      if(e.type==='session.update')send(playgroundOpened(e))
       if(e.type==='input_audio_buffer.append'&&!sent){
         sent=true
         send({type:'response.created',response:{id:'audio'}})

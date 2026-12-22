@@ -1,3 +1,4 @@
+import {playgroundOpened} from './playground-mode-fixture'
 import {expect,test} from '@playwright/test'
 
 test.use({launchOptions:{args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']}})
@@ -21,7 +22,7 @@ test('Playground 开始语音通话时向浏览器默认请求麦克风 3A',asyn
   await page.route('**/v1/realtime/tickets',r=>r.fulfill({status:204}))
   await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>ws.onMessage(raw=>{
     const event=JSON.parse(String(raw))
-    if(event.type==='session.update')ws.send(JSON.stringify({type:'session.created'}))
+    if(event.type==='session.update')ws.send(JSON.stringify(playgroundOpened(event)))
   }))
   await page.goto('/playground/demo')
   await page.getByRole('button',{name:'开始通话',exact:true}).click()

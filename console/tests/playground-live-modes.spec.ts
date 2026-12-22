@@ -1,0 +1,223 @@
+import {expect,test,type Page} from '@playwright/test'
+import {playgroundOpened,selectPlaygroundText} from './playground-mode-fixture'
+
+test.use({launchOptions:{args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']}})
+const app={id:'mode',name:'输入输出验收',enabled:true,model:'cascade',version:1}
+const pcm=Buffer.alloc(4800).toString('base64')
+const longPcm=Buffer.alloc(48000*2).toString('base64')
+
+test.beforeEach(async({page})=>{
+  await page.route('**/api/me',r=>r.fulfill({json:{csrf:'test',user:{id:'test',name:'演示',role:'user',status:'active'}}}))
+  await page.route('**/api/me/apps',r=>r.fulfill({json:[app]}))
+  await page.route('**/api/me/apps/*/defaults',r=>r.fulfill({json:{version:1,model:'cascade',defaults:{allow_override:true}}}))
+  await page.route('**/api/me/apps/*/mcp',r=>r.fulfill({json:{executor_enabled:true,version:1,tools:[]}}))
+  await page.route('**/api/me/apps/available-api*-models*',r=>r.fulfill({json:[]}))
+  await page.route('**/v1/realtime/tickets',r=>r.fulfill({status:204}))
+  await page.addInitScript(()=>{
+    const devices=navigator.mediaDevices
+    const get=devices.getUserMedia.bind(devices)
+    devices.getUserMedia=constraints=>{
+      const node=document.documentElement
+      node.dataset.playgroundMic=String(Number(node.dataset.playgroundMic??0)+1)
+      return get(constraints)
+    }
+  })
+})
+
+function transport() {
+  const received:any[]=[]
+  let emit=(_e:object)=>{}
+  let audio=true
+  let synth=0
+  let turns=0
+  let currentInput=''
+  return {
+    install:(page:Page,autoStart=true)=>page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
+      emit=e=>ws.send(JSON.stringify(e))
+      ws.onMessage(raw=>{
+        const e=JSON.parse(String(raw))
+        received.push(e)
+        if(e.type==='session.update'){
+          emit({type:'session.created',session:{modalities:['audio']}})
+          audio=e.session.extra_body.console_playground_mode.audio
+          if(autoStart)emit(playgroundOpened(e))
+        }
+        if(e.type==='conversation.item.create')currentInput=e.item.id
+        if(e.type==='response.create'){
+          const id='reply-'+(++turns)
+          emit({type:'response.created',response:{id,metadata:{duplex_event:{input_item_id:currentInput}}}})
+          emit({type:'response.output_text.delta',response_id:id,delta:'回答 '+turns})
+          if(audio){synth++;emit({type:'response.audio.delta',response_id:id,delta:pcm})}
+          emit({type:'response.done',response:{id,status:'completed'}})
+        }
+      })
+    }),
+    emit:(e:object)=>emit(e),
+    ackOpen:(options?:{audio?:boolean;hot?:boolean})=>{
+      const open=received.find(e=>e.type==='session.update')
+      audio=options?.audio??audio
+      const ack=playgroundOpened(open,{},audio)
+      if(options?.hot===false)ack.console_playground_output.can_update=false
+      emit(ack)
+    },
+    ackUpdate:(id:string,value:boolean)=>{
+      audio=value
+      emit({type:'session.updated',console_playground_output:{request_id:id,audio:value,can_update:true}})
+    },
+    frames:(type:string)=>received.filter(e=>e.type===type),
+    synth:()=>synth,
+  }
+}
+
+for(const input of ['voice','text'])
+  for(const audio of [true,false])
+    test(`独立输入输出：${input} / ${audio}, 无隐式建连或麦克风`,async({page})=>{
+      const upstream=transport()
+      await upstream.install(page,false)
+      await page.goto('/playground')
+      if(input==='text')await selectPlaygroundText(page)
+      const speaker=page.getByRole('button',{name:'语音输出'})
+      if(!audio)await speaker.click()
+      const text=page.getByRole('textbox',{name:'输入消息'})
+      await text.fill('早先写的草稿')
+      await text.press('Enter')
+      expect(upstream.frames('session.update')).toHaveLength(0)
+      const send=page.getByRole('button',{name:'发送文字'})
+      await expect(send).toBeDisabled()
+      await page.getByRole('button',{name:'开始通话',exact:true}).click()
+      await expect.poll(()=>upstream.frames('session.update').length).toBe(1)
+      const open=upstream.frames('session.update')[0]
+      expect(open.session.modalities).toEqual(audio?['text','audio']:['text'])
+      expect(open.session.turn_detection===null).toBe(input==='text')
+      await expect(page.getByRole('combobox',{name:'输入模式'})).toBeDisabled()
+      // session.created is not the authority for effective modalities.
+      await expect(send).toBeDisabled()
+      expect(upstream.frames('response.create')).toHaveLength(0)
+      upstream.ackOpen()
+      await expect(send).toBeEnabled()
+      await expect(text).toHaveValue('早先写的草稿')
+      expect(upstream.frames('response.create')).toHaveLength(0)
+      await send.click()
+      await expect(page.getByRole('log')).toContainText('回答 1')
+      if(audio)await expect.poll(()=>upstream.frames('playback.ack').length).toBe(1)
+      else expect(upstream.frames('playback.ack')).toHaveLength(0)
+      expect(upstream.synth()).toBe(audio?1:0)
+      if(input==='text'){
+        await expect(page.locator('html')).not.toHaveAttribute('data-playground-mic')
+        expect(upstream.frames('input_audio_buffer.append')).toHaveLength(0)
+      }else {
+        await expect(page.locator('html')).toHaveAttribute('data-playground-mic','1')
+        await expect.poll(()=>upstream.frames('input_audio_buffer.append').length).toBeGreaterThan(0)
+      }
+      await page.getByRole('button',{name:'结束通话',exact:true}).click()
+      await expect(page.getByRole('combobox',{name:'输入模式'})).toBeEnabled()
+    })
+
+test('匹配确认才更新小喇叭，旧回复继续播而下一次不要求合成',async({page})=>{
+  const upstream=transport()
+  await upstream.install(page)
+  await page.goto('/playground')
+  await selectPlaygroundText(page)
+  await page.getByRole('button',{name:'开始通话',exact:true}).click()
+  await expect(page.getByRole('button',{name:'结束通话',exact:true})).toBeVisible()
+  const speaker=page.getByRole('button',{name:'语音输出'})
+  upstream.emit({type:'response.created',response:{id:'old'}})
+  upstream.emit({type:'response.audio.delta',response_id:'old',delta:longPcm})
+  await speaker.click()
+  await expect(speaker).toHaveAttribute('aria-busy','true')
+  const request=upstream.frames('console.output.update')[0]
+  expect(request.audio).toBe(false)
+  await expect(speaker).toHaveAttribute('aria-pressed','true')
+  upstream.emit({type:'session.updated',session:{modalities:['text']},
+    console_playground_output:{request_id:'pg-00000000-0000-0000-0000-000000000000',audio:false,can_update:true}})
+  await speaker.evaluate(el=>(el as HTMLButtonElement).click())
+  expect(upstream.frames('console.output.update')).toHaveLength(1)
+  await expect(speaker).toHaveAttribute('aria-pressed','true')
+  upstream.ackUpdate(request.request_id,false)
+  await expect(page.getByText('已切换至文本输出模式，从下一条新回复生效。')).toBeVisible()
+  await expect(speaker).toHaveAttribute('aria-pressed','false')
+  upstream.emit({type:'response.done',response:{id:'old',status:'completed'}})
+  await expect.poll(()=>upstream.frames('playback.ack').map(e=>e.response_id)).toEqual(['old'])
+  await page.getByRole('textbox',{name:'输入消息'}).fill('下一轮')
+  await page.getByRole('button',{name:'发送文字'}).click()
+  await expect(page.getByRole('log')).toContainText('回答 1')
+  expect(upstream.synth()).toBe(0)
+  expect(upstream.frames('output_audio_buffer.clear')).toHaveLength(0)
+})
+
+test('拒绝可再试；超时未知必须重连，断线不显示未确认的设置',async({page})=>{
+  const upstream=transport()
+  await upstream.install(page)
+  await page.goto('/playground')
+  await selectPlaygroundText(page)
+  await page.getByRole('button',{name:'开始通话',exact:true}).click()
+  const hang=page.getByRole('button',{name:'结束通话',exact:true})
+  await expect(hang).toBeVisible()
+  const speaker=page.getByRole('button',{name:'语音输出'})
+  await speaker.click()
+  const id=upstream.frames('console.output.update')[0].request_id
+  upstream.emit({type:'console.output.error',request_id:id})
+  await expect(page.getByText('切换失败，继续使用原输出模式。')).toBeVisible()
+  await expect(speaker).toHaveAttribute('aria-pressed','true')
+  await speaker.click()
+  await expect(page.getByText('未收到确认，输出设置可能未同步。请结束通话后重新连接。')).toBeVisible({timeout:6500})
+  await expect(speaker).toBeDisabled()
+  await expect(speaker).toHaveAttribute('aria-pressed','true')
+  await hang.click()
+  await expect(page.getByText('连接已断开，保留上次确认的输出设置。')).toBeVisible()
+  await expect(speaker).toBeEnabled()
+})
+
+test('旧服务或应用锁不启用热切换；按实际 ACK 而非请求模式显示',async({page})=>{
+  const upstream=transport()
+  await upstream.install(page,false)
+  await page.route('**/api/me/apps/*/defaults',r=>r.fulfill({json:{version:1,model:'cascade',
+    defaults:{allow_override:false,output_audio:false}}}))
+  await page.goto('/playground')
+  await selectPlaygroundText(page)
+  await page.getByRole('button',{name:'开始通话',exact:true}).click()
+  await expect.poll(()=>upstream.frames('session.update').length).toBe(1)
+  upstream.ackOpen({audio:false,hot:false})
+  await expect(page.getByRole('button',{name:'结束通话',exact:true})).toBeVisible()
+  const speaker=page.getByRole('button',{name:'语音输出'})
+  await expect(speaker).toHaveAttribute('aria-pressed','false')
+  await expect(speaker).toBeDisabled()
+  expect(upstream.frames('console.output.update')).toHaveLength(0)
+})
+
+
+
+test('未确认热切能力的旧 Head 可连但不发更新',async({page})=>{
+  const upstream=transport()
+  await upstream.install(page,false)
+  await page.goto('/playground')
+  await selectPlaygroundText(page)
+  await page.getByRole('button',{name:'开始通话',exact:true}).click()
+  await expect.poll(()=>upstream.frames('session.update').length).toBe(1)
+  upstream.ackOpen({hot:false})
+  await expect(page.getByRole('button',{name:'结束通话',exact:true})).toBeVisible()
+  await expect(page.getByRole('button',{name:'语音输出'})).toBeDisabled()
+  await expect(page.getByText('当前会话未开放语音输出切换。')).toBeVisible()
+  expect(upstream.frames('console.output.update')).toHaveLength(0)
+})
+
+test('挂断等待中的更新，不把目标设置带进新连接',async({page})=>{
+  const upstream=transport()
+  await upstream.install(page)
+  await page.goto('/playground')
+  await selectPlaygroundText(page)
+  await page.getByRole('button',{name:'开始通话',exact:true}).click()
+  const end=page.getByRole('button',{name:'结束通话',exact:true})
+  await expect(end).toBeVisible()
+  const speaker=page.getByRole('button',{name:'语音输出'})
+  await speaker.click()
+  await expect(speaker).toHaveAttribute('aria-busy','true')
+  const oldId=upstream.frames('console.output.update')[0].request_id
+  await end.click()
+  await expect(speaker).toHaveAttribute('aria-pressed','true')
+  await page.getByRole('button',{name:'开始通话',exact:true}).click()
+  await expect(end).toBeVisible()
+  upstream.emit({type:'session.updated',console_playground_output:{request_id:oldId,audio:false,can_update:true}})
+  await expect(speaker).toHaveAttribute('aria-pressed','true')
+  expect(upstream.frames('session.update').every(e=>e.session.extra_body.console_playground_mode.audio)).toBe(true)
+})

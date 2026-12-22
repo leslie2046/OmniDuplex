@@ -23,6 +23,7 @@ from .mcp_relay import McpRelay
 from .lifecycle import reserve, renew, RENEW_SECONDS
 from .models import ApiKey, Application, LoginSession, ModelProvider, ProviderModel, RealtimeSession, User
 from .protocol import LLM_ACK_FIELD, NATIVE_MODELS, SEMANTIC_INTERRUPT, native_event, parse_event, to_public
+from .playground_modes import ERROR as PLAYGROUND_OUTPUT_ERROR, UPDATE as PLAYGROUND_OUTPUT_UPDATE, PlaygroundModes
 from .session_history import snapshot
 from .performance import ASR_OBSERVATION_EVENT, PLAYBACK_EVENT, TraceWriter
 from .realtime import consume_ticket
@@ -195,6 +196,10 @@ async def relay(socket, upstream, engine, cfg, grant):
     trace = TraceWriter(engine, grant.id, browser=grant.key_id is None,
                         provider_usage=grant.binding is not None and not is_local(grant.binding), provider_asr=grant.asr_binding is not None)
     policy = SessionPolicy(grant.model, grant.defaults)
+    playground = PlaygroundModes(browser=grant.key_id is None, cascade=grant.model == "cascade", defaults=policy.defaults,
+                                local_cascade=grant.model == "cascade" and grant.asr_binding is None
+                                and grant.tts_binding is None
+                                and (grant.binding is None or is_local(grant.binding)))
     def internal_route(event):
         key = cfg.cascade_route_secret.get_secret_value()
         if grant.binding and grant.binding.worker_route:
@@ -262,10 +267,23 @@ async def relay(socket, upstream, engine, cfg, grant):
                                 "tts_route_unconfirmed" if grant.tts_binding else "asr_route_unconfirmed"), 1011
                 if guard and not mcp and not guard.upload(event):
                     continue
+                if event["type"] == PLAYGROUND_OUTPUT_UPDATE:
+                    event = playground.next_output(event)
+                    if event["type"] == PLAYGROUND_OUTPUT_ERROR:
+                        await socket.send_json(event)
+                        continue
+                    request_id = event["event_id"]
+                else:
+                    request_id = playground.initial(event, already_open=route_update_sent)
+                    playground.validate_input(event)
                 semantic_allowed = (not route_update_sent and grant.key_id is None
                                     and grant.asr_binding is None and policy.defaults.allow_override
                                     and policy.defaults.output_audio is not False)
-                payload = native_event(event, grant.model, policy, internal_route=internal_route,
+                def prepare_native(event):
+                    internal_route(event)
+                    playground.prepare_native(event, request_id)
+
+                payload = native_event(event, grant.model, policy, internal_route=prepare_native,
                                        hosted_llm=grant.binding is not None and not is_local(grant.binding),
                                        semantic_allowed=semantic_allowed)
                 if event["type"] == "session.update" and not route_update_sent:
@@ -324,6 +342,9 @@ async def relay(socket, upstream, engine, cfg, grant):
             if initial_parameters is not None and event["type"] == "session.updated":
                 trace.enqueue(("parameters", initial_parameters))
                 initial_parameters = None
+            if playground.negotiated:
+                event = playground.reconcile(event)
+                raw = json.dumps(event, allow_nan=False, separators=(",", ":"))
             if not mcp:
                 await socket.send_text(to_public(raw, grant.model, trace.observe))
                 for row in trace.drain():

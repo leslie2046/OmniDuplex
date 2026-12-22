@@ -37,6 +37,7 @@ from omniduplex_native.api_routes import ROUTE_FIELD, ROUTE_INFO, route_for_upda
 from omniduplex_native.tts_route_parameters import TTS_WIRE_PARAMETERS
 from omniduplex_native.api_asr_routes import ASR_FIELD, ASR_INFO, ASR_HASH, ASR_ACK_FIELD, enabled as api_asr_enabled, asr_route_for_update
 from omniduplex_native.semantic_interrupt_runner import FIELD as SEMANTIC_FIELD, RUNTIME as SEMANTIC_RUNTIME
+from omniduplex_native.patch_console_output_modes import METADATA_ID, RUNTIME as CONSOLE_OUTPUT_RUNTIME
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +45,7 @@ TTS_KEYS = ("tts_speaker", "tts_language", "tts_instruct")
 PRIVATE = frozenset({ROUTE_INFO, "_api_route_proof_hash", "_shared_local", "cascade_batch", "cascade_results", "cascade_exchanges", "cascade_api_calls", ASR_INFO, ASR_HASH, ASR_ACK_FIELD})
 PRIVATE |= {TTS_INFO, TTS_HASH, TTS_PARAMETERS}
 PRIVATE |= {SEMANTIC_RUNTIME}
+PRIVATE |= {CONSOLE_OUTPUT_RUNTIME}
 
 
 def register():
@@ -304,6 +306,17 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             updated[SEMANTIC_RUNTIME] = True
         else:
             updated.pop(SEMANTIC_RUNTIME, None)
+        # Only the authenticated Gateway uses this private metadata envelope.
+        # Derive capability from the actual Native route, never from a requested
+        # client output value. Unverified and incompatible paths stay cold.
+        metadata = extra.get("realtime_metadata")
+        if (isinstance(metadata, dict) and isinstance(metadata.get(METADATA_ID), str)
+                and not self.streaming_asr and not any(updated.get(name) for name in (
+                    SEMANTIC_RUNTIME, ASR_INFO, ROUTE_INFO, TTS_INFO,
+                ))):
+            updated[CONSOLE_OUTPUT_RUNTIME] = True
+        else:
+            updated.pop(CONSOLE_OUTPUT_RUNTIME, None)
         if (api_stage_enabled(self.llm) or shared(self.llm)) and any(k in extra for k in ("api", "api_key", "base_url", "api_base_url", "llm_api_key", "llm_api_base_url", "llm_api_model", "llm_backend", "model")):
             raise DuplexRuntimeConfigError("LLM connection settings are server-owned")
         for key in ('temperature', 'max_tokens'):

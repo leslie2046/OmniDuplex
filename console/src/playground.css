@@ -55,6 +55,9 @@
 .pgComposerActions .ant-btn { min-height:var(--od-hit) }
 .pgComposerActions .ant-btn[aria-pressed=true] { background:var(--od-selected);color:var(--od-link) }
 .pgComposerActions .tools { flex-wrap:wrap;min-width:0 }
+.pgInputMode { min-width:calc(var(--od-hit) * 3.7) }
+.pgOutputNotice { display:block;color:var(--od-muted) }
+.pgOutputNotice:empty { display:none }
 .eventPanel { display:grid;gap:var(--od-space-4);padding-block-start:var(--od-space-2) }
 .eventToolbar { display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--od-space-2) }
 .eventActions { display:flex;gap:var(--od-space-2);margin-inline-start:auto }

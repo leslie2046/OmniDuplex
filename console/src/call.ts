@@ -12,6 +12,8 @@ export type PlaygroundOverrides={temperature?:number;max_tokens?:number;tts_spea
 export type ToolRecord = {call_id:string;name:string;request_id:string;status:string;elapsed_ms?:number;responseId?:string;inputId?:string;arguments?:string;output?:string}
 export type InputTiming={startedAt?:number;endpointAt?:number;speechEndAt?:number}
 export type PacketTiming={textAt?:number;audioAt?:number}
+type OutputAck={request_id:string;audio:boolean;can_update:boolean}
+export type OutputMode={audio:boolean;canUpdate:boolean;pending?:boolean;unknown?:boolean;message?:string}
 type Events = {
   performance?:(record:LiveTrace)=>void
   response?:(link:RealtimeResponseLink)=>void
@@ -23,6 +25,8 @@ type Events = {
   waiting:(value:boolean)=>void
   interruptible?:(value:boolean)=>void
   speaking?:(value:boolean)=>void
+  output?:(mode:OutputMode)=>void
+  audioBlocked?:(blocked:boolean)=>void
   connected:()=>void
   ended:(error?:string)=>void
   transcript:(line:Line,append:boolean)=>void
@@ -46,6 +50,9 @@ export class Call {
   private timeout?:number
   private heartbeat?:number
   private ready=false
+  private initialOutputId?:string
+  private outputState?:OutputMode
+  private outputChange?:{id:string;target:boolean;timer:number}
   private playback=new Map<AudioBufferSourceNode,string>()
   private duck?:SemanticPlayback
   private duckSources=new Map<AudioBufferSourceNode,{gain:GainNode;start:number;end:number}>()
@@ -70,10 +77,22 @@ export class Call {
     this.timing=new BrowserPlayback(record=>this.events.playback?.(record),event=>this.send(event))
   }
 
-  private async openMicrophone() {
+  private openPlayback() {
     const ctx=this.context=new AudioContext()
-    ctx.onstatechange=()=>{if(ctx.state!=='running')this.timing.cancel()}
-    await ctx.resume()
+    ctx.onstatechange=()=>{
+      if(ctx.state!=='running')this.timing.cancel()
+      this.events.audioBlocked?.(ctx.state==='suspended'&&this.playback.size>0)
+    }
+    return ctx
+  }
+
+  enablePlayback() {
+    const ctx=this.context
+    if(ctx&&ctx.state!=='closed')
+      return ctx.resume().catch(()=>this.events.audioBlocked?.(true))
+  }
+
+  private async openMicrophone(ctx:AudioContext) {
     if(this.abort.signal.aborted) return
     const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true,autoGainControl:true}})
     if(this.abort.signal.aborted) {
@@ -87,7 +106,7 @@ export class Call {
     const capture=this.capture=new AudioWorkletNode(ctx,'capture',{numberOfOutputs:0})
     ctx.createMediaStreamSource(stream).connect(capture)
     capture.port.onmessage=({data})=>{
-      if(!this.ready) return
+      if(!this.ready||this.outputState?.unknown) return
       if((this.socket?.bufferedAmount??0)>128000) return this.stop('网络拥堵，请重新连接。')
       const samples=new Int16Array(data)
       const rms=this.muted||!samples.length?0:Math.sqrt(samples.reduce((sum,sample)=>sum+(sample/32768)**2,0)/samples.length)
@@ -105,11 +124,16 @@ export class Call {
     }
   }
 
-  async start(appId:string,model:RealtimeModel,csrf:string,instructions:string,inheritOutput=false,override:PlaygroundOverrides={},
+  async start(appId:string,model:RealtimeModel,csrf:string,instructions:string,outputAudio:boolean,override:PlaygroundOverrides={},
       vadMode:'semantic_vad'|'server_vad'='semantic_vad') {
-    let error='无法使用麦克风，请检查浏览器权限、音频设备和 HTTPS 连接。'
+    let error=this.textOnly?'无法初始化浏览器音频。':'无法使用麦克风，请检查浏览器权限、音频设备和 HTTPS 连接。'
     try {
-      if(!this.textOnly) await this.openMicrophone()
+      // Reserve/resume playback in the Start gesture, also for text input.
+      // Capturing a microphone and enabling playback are separate permissions.
+      const context=typeof AudioContext==='undefined'?undefined:this.openPlayback()
+      if(context)void this.enablePlayback()
+      else if(!this.textOnly||outputAudio)return this.stop('当前浏览器无法使用音频，请选择仅文本输入和文本输出。')
+      if(!this.textOnly&&context) await this.openMicrophone(context)
       if(this.abort.signal.aborted) return
       this.timeout=window.setTimeout(()=>this.stop('连接超时，请稍后重试。'),20000)
       error='无法获取通话票据，请检查应用权限后重试。'
@@ -125,6 +149,7 @@ export class Call {
       url.searchParams.set('model',model)
       url.protocol=location.protocol==='https:'?'wss:':'ws:'
       const socket=this.socket=new WebSocket(url)
+      const outputId=this.initialOutputId=this.modeId()
       const semantic=!this.textOnly&&model==='cascade'&&override.overlap_policy==='semantic_interrupt'
       if(semantic) this.duck=new SemanticPlayback((override.duck_volume??30)/100,
         {schedule:(callback,delay)=>window.setTimeout(callback,delay),clear:id=>window.clearTimeout(Number(id))},
@@ -143,14 +168,15 @@ export class Call {
       const extras={...extra_body,...(!this.textOnly&&override.tts_speaker?{tts_speaker:override.tts_speaker}:{}),
         ...(!this.textOnly&&override.tts_instruct?{tts_instruct:override.tts_instruct}:{}),
         ...(override.tts_parameters&&Object.keys(override.tts_parameters).length?{tts_parameters:override.tts_parameters}:{}),
-        ...(semantic?{omniduplex_semantic_interrupt:true}:{})}
+        ...(semantic?{omniduplex_semantic_interrupt:true}:{}),
+        console_playground_mode:{id:outputId,input:this.textOnly?'text':'voice',audio:outputAudio}}
       const prompt=instructions.trim()?{instructions}:{}
+      const modalities=outputAudio?['text','audio']:['text']
       const session=this.textOnly?
-        {model,modalities:['text'],turn_detection:null,extra_body:extras,...sampling,...prompt}:
-        {...settings,model,extra_body:extras,...sampling,...prompt,
+        {...(outputAudio?settings:{}),model,modalities,turn_detection:null,extra_body:extras,...sampling,...prompt}:
+        {...settings,model,modalities,extra_body:extras,...sampling,...prompt,
           ...(semantic?{overlap_policy:'listen_only',turn_detection:{type:vadMode,interrupt_response:false,create_response:true}}:
-            override.overlap_policy&&override.overlap_policy!=='semantic_interrupt'?{overlap_policy:override.overlap_policy}:{}),
-          ...(inheritOutput?{modalities:undefined}:{})}
+            override.overlap_policy&&override.overlap_policy!=='semantic_interrupt'?{overlap_policy:override.overlap_policy}:{})}
       socket.onopen=()=>this.send({type:'session.update',session})
       socket.onclose=event=>this.stop(event.code===1013&&event.reason==='capacity_exhausted'?'平台并发已满，请稍后重新连接。':
         event.reason==='semantic_interrupt_unavailable'?'当前推理服务不支持语义打断。请改选其他策略后重新连接。':
@@ -173,7 +199,7 @@ export class Call {
 
   sendText(value:string) {
     const text=value.trim()
-    if(!text||!this.ready||this.pendingInput||this.currentResponse||
+    if(!text||!this.ready||this.outputChange||this.outputState?.unknown||this.pendingInput||this.currentResponse||
       this.socket?.readyState!==WebSocket.OPEN) return false
     const id='item_'+(++this.turn)
     this.pendingInput=id
@@ -202,6 +228,43 @@ export class Call {
   }
 
   private syncInterrupt() { this.events.interruptible?.(Boolean(this.interruptTarget())) }
+
+  private modeId() {
+    const h=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')
+    return 'pg-'+[h.slice(0,8),h.slice(8,12),h.slice(12,16),h.slice(16,20),h.slice(20)].join('-')
+  }
+
+  private publishOutput(state:OutputMode) {
+    this.outputState=state
+    this.events.output?.(state)
+  }
+
+  changeOutput() {
+    const old=this.outputState
+    if(!old?.canUpdate||!this.ready||this.outputChange||old.unknown||this.socket?.readyState!==WebSocket.OPEN)return
+    const id=this.modeId(), target=!old.audio
+    void this.enablePlayback()
+    const timer=window.setTimeout(()=>{
+      if(this.outputChange?.id!==id)return
+      this.outputChange=undefined
+      this.publishOutput({...old,canUpdate:false,unknown:true,message:'未收到确认，输出设置可能未同步。请结束通话后重新连接。'})
+    },5000)
+    this.outputChange={id,target,timer}
+    this.publishOutput({...old,pending:true,message:'正在切换输出，等待服务端确认。'})
+    this.send({type:'console.output.update',request_id:id,audio:target})
+  }
+
+  private outputReply(ack?:OutputAck,errorId?:string) {
+    const change=this.outputChange, old=this.outputState
+    if(!change||!old||((ack?.request_id??errorId)!==change.id))return
+    if(ack&&(typeof ack.can_update!=='boolean'||ack.audio!==change.target))return
+    clearTimeout(change.timer)
+    this.outputChange=undefined
+    if(!ack){this.publishOutput({...old,pending:false,message:'切换失败，继续使用原输出模式。'});return}
+    this.publishOutput({audio:ack.audio,canUpdate:ack.can_update&&Boolean(this.context),
+      message:(ack.audio?'已切换至语音＋文本输出':'已切换至文本输出模式')+'，从下一条新回复生效。'})
+    if(ack.audio&&this.context?.state!=='running')this.events.audioBlocked?.(true)
+  }
 
   private playingResponse() {
     const now=this.context?.currentTime
@@ -250,6 +313,12 @@ export class Call {
     clearTimeout(this.timeout)
     clearInterval(this.heartbeat)
     clearTimeout(this.replyTimeout)
+    clearTimeout(this.outputChange?.timer)
+    const changedUnconfirmed=Boolean(this.outputChange||this.outputState?.unknown)
+    this.outputChange=undefined
+    if(changedUnconfirmed&&this.outputState)
+      this.publishOutput({...this.outputState,canUpdate:false,pending:false,message:'连接已断开，保留上次确认的输出设置。'})
+    this.events.audioBlocked?.(false)
     this.timing.cancel()
     this.stream?.getTracks().forEach(track=>track.stop())
     this.capture?.port.close()
@@ -270,11 +339,20 @@ export class Call {
   }
 
   private receive(e:RealtimeInputReference & {type:string,response_id?:string,response?:{id:string,status:string},item_id?:string,
+    console_playground_output?:OutputAck,
     session?:{omniduplex_semantic_interrupt?:boolean},reason?:string,metadata?:{input_item_id?:string,response_id?:string},
     input_item_id?:string,console_mcp_pending?:boolean,trace?:LiveTrace,playback_response_id?:string,error?:{code?:string},call_id?:string,name?:string,request_id?:string,status?:string,elapsed_ms?:number,delta?:string,text?:string,transcript?:string,audio?:string,sample_rate_hz?:number,arguments?:string,output?:string,item?:{id?:string},is_final?:boolean},received:number) {
     const type=e.type
+    this.timing.observe(e,received)
+    if(type==='console.output.error'){
+      this.outputReply(undefined,e.request_id)
+      return
+    }
+    if(type==='session.updated'&&this.ready){
+      this.outputReply(e.console_playground_output)
+      return
+    }
     if(!this.textOnly){
-      this.timing.observe(e,received)
       const speechId=realtimeId(e.item_id)||realtimeId(e.input_item_id)||realtimeId(e.item?.id)
       if(type==='input_audio_buffer.speech_started'&&this.ready&&!this.muted)
         this.duck?.speechStarted(speechId,this.playingResponse())
@@ -293,10 +371,10 @@ export class Call {
       else if(type==='input_audio_buffer.speech_stopped'||type==='input_audio_buffer.committed'||type==='input_audio_buffer.cleared')this.events.speaking?.(false)
     }
     const id=realtimeId(e.response_id)||realtimeId(e.response?.id)||''
-    if(!this.textOnly&&type==='response.created'&&id&&!this.interrupted.has(id)){
+    if(type==='response.created'&&id&&!this.interrupted.has(id)){
       this.currentResponse=id
       this.syncInterrupt()
-    }else if(!this.textOnly&&type==='response.done'&&this.currentResponse===id){
+    }else if(type==='response.done'&&this.currentResponse===id){
       this.currentResponse=undefined
       if(![...this.playback.values()].includes(id))this.duck?.finished(id)
       this.syncInterrupt()
@@ -316,7 +394,7 @@ export class Call {
     if(type==='console.performance.response') {
       if(e.trace&&typeof e.trace.id==='string'&&e.trace.stages&&typeof e.trace.stages==='object') {
         this.events.performance?.({...e.trace,responseId:realtimeId(e.playback_response_id)})
-        if(!this.textOnly)this.timing.offer(e.playback_response_id,e.trace.id)
+        this.timing.offer(e.playback_response_id,e.trace.id)
       }
       return
     }
@@ -334,13 +412,16 @@ export class Call {
       this.pendingInput=undefined
       this.events.waiting(false)
     }
-    if((type==='session.created'||type==='session.updated')&&!this.ready) {
+    if(type==='session.updated'&&!this.ready) {
+      const ack=e.console_playground_output
+      if(!ack||ack.request_id!==this.initialOutputId||typeof ack.audio!=='boolean'||typeof ack.can_update!=='boolean')return
       if(this.duck){
-        if(type==='session.created')return
         if(e.session?.omniduplex_semantic_interrupt!==true)
           return this.stop('当前推理服务不支持语义打断。请改选其他策略后重新连接。')
         this.duck.setConfirmed(true)
       }
+      this.publishOutput({audio:ack.audio,canUpdate:ack.can_update&&Boolean(this.context)})
+      if((ack.audio||!this.textOnly)&&this.context?.state!=='running')this.events.audioBlocked?.(true)
       this.ready=true
       clearTimeout(this.timeout)
       this.heartbeat=window.setInterval(()=>this.send({type:'session.heartbeat'}),30000)
@@ -356,7 +437,7 @@ export class Call {
     } else if(type==='response.output_audio.delta'||type==='response.audio.delta') {
       const data=e.delta||e.audio
       if(id&&data&&!this.interrupted.has(id))this.events.packetTiming?.(id,{audioAt:received})
-      if(!this.textOnly&&data&&!this.interrupted.has(id))this.play(data,e.sample_rate_hz??24000,id,received,e.item_id)
+      if(this.ready&&data&&!this.interrupted.has(id))this.play(data,e.sample_rate_hz??24000,id,received,e.item_id)
     } else if(/input_audio_transcription|input_audio_transcript|asr\.transcript/.test(type)) {
       const text=e.transcript??e.text??e.delta
       const asrId=realtimeId(e.item_id)||realtimeId(e.input_item_id)
@@ -374,7 +455,12 @@ export class Call {
   }
 
   private play(data:string,rate:number,id:string,received:number,item?:string) {
-    const ctx=this.context!
+    const ctx=this.context
+    if(!ctx)return this.stop('当前浏览器无法播放语音，请重新连接。')
+    if(ctx.state!=='running'){
+      this.events.audioBlocked?.(true)
+      if(this.playback.size>=64)return this.stop('浏览器未启用声音，请重新连接。')
+    }
     const pcm=new Int16Array(Uint8Array.from(atob(data),c=>c.charCodeAt(0)).buffer)
     const buffer=ctx.createBuffer(1,pcm.length,rate)
     const channel=buffer.getChannelData(0)
