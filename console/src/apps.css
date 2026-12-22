@@ -85,7 +85,6 @@ pre.snippet { white-space:pre-wrap;max-height:45vh;overflow:auto }
 .appQuickConnection>div:first-child small { display:block;margin-top:var(--od-space-1) }
 .appQuickEndpoint { display:grid;gap:var(--od-space-2);min-width:0 }
 .appQuickEndpoint .snippet { border:1px solid var(--od-line);padding:var(--od-space-3);min-width:0 }
-.appQuickLinks { padding-top:var(--od-space-4);margin-top:var(--od-space-1);border-top:1px solid var(--od-line) }
 .appQuickInfo dl { display:grid;grid-template-columns:minmax(0,.7fr) minmax(0,1.3fr);gap:var(--od-space-3);margin:0 }
 .appQuickInfo dt { color:var(--od-muted) }
 .appQuickInfo dd { text-align:end;min-width:0;margin:0;overflow-wrap:anywhere }

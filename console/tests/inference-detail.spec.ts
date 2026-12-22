@@ -139,7 +139,16 @@ test('旧式地址允许新资源页深链接，刷新仍停留在资源页',asy
   await mock(page)
   await page.goto('/#services/cascade/resources')
   await expect(page).toHaveURL(/\/services\/cascade\/resources$/)
-  await expect(page.getByRole('region',{name:'GPU 历史趋势'})).toBeVisible()
+  const gpu=page.getByRole('region',{name:'GPU 历史趋势'})
+  await expect(gpu.getByText(/暂无历史采样/)).toBeVisible()
+  await expect(gpu.getByRole('combobox',{name:'历史时间范围'})).toBeVisible()
+  await expect(gpu.getByRole('combobox',{name:'历史 GPU 设备'})).toHaveCount(0)
+  await expect(gpu.getByRole('button',{name:'刷新历史指标'})).toBeEnabled()
+  const ys=await gpu.locator('.inferenceHistoryFilters > *').evaluateAll(nodes=>nodes.map(node=>{
+    const r=node.getBoundingClientRect();return r.top+r.height/2
+  }))
+  expect(ys).toHaveLength(2)
+  expect(Math.abs(ys[0]-ys[1])).toBeLessThanOrEqual(1)
   await expect(page.getByRole('region',{name:'历史响应性能'})).toHaveCount(0)
   await page.reload()
   await expect(page.getByRole('region',{name:'GPU 历史趋势'})).toBeVisible()

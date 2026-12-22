@@ -59,7 +59,11 @@ try {
   await expect(member.getByRole('button',{name:'查看响应判定参数'})).toBeVisible()
   await expect(member.getByRole('button',{name:'保存配置',exact:true})).toHaveCount(0)
   await appNav.getByRole('link',{name:'快速接入'}).click()
-  await expect(member.getByRole('button',{name:'复制地址'})).toBeVisible()
+  const quick=member.getByRole('region',{name:'快速接入'})
+  await expect(quick.getByRole('button',{name:'复制地址'})).toBeVisible()
+  await expect(quick.getByRole('button',{name:'检查接入配置'})).toHaveCount(0)
+  await expect(quick.getByRole('link',{name:'管理密钥'})).toBeVisible()
+  await expect(quick.getByRole('link',{name:'查看接入文档'})).toBeVisible()
   for(const width of [320,390,1000,1440]){
     await member.setViewportSize({width,height:width>900?920:844})
     await check(member)
@@ -68,6 +72,11 @@ try {
   }
   await member.setViewportSize({width:320,height:800})
   const appId=new URL(member.url()).pathname.split('/')[2]
+  await admin.goto(origin+'/apps/'+appId)
+  const sharedQuick=admin.getByRole('region',{name:'快速接入'})
+  await expect(sharedQuick.getByRole('link',{name:'查看接入文档'})).toBeVisible()
+  await expect(sharedQuick.getByRole('link',{name:'管理密钥'})).toHaveCount(0)
+  await expect(admin.getByRole('link',{name:'在线调试'})).toHaveCount(0)
   await member.getByRole('link',{name:'在线调试'}).click()
   await expect(member.getByRole('heading',{name:'Playground'})).toBeVisible()
   await member.getByRole('button',{name:'文本输入',exact:true}).click()

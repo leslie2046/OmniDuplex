@@ -74,8 +74,7 @@
 .inferenceResponseMetrics strong { font-family:var(--od-font);font-variant-numeric:lining-nums tabular-nums;font-size:var(--od-title);font-weight:600;line-height:1.15;overflow-wrap:anywhere }
 .inferenceResponseMetrics strong small { display:inline;font:400 var(--od-caption)/1.2 var(--od-font) }
 .inferenceHistorySection { min-width:0 }
-.inferenceHistoryFilters { align-items:end;min-width:0 }
-.inferenceHistoryFilters label { display:grid;gap:var(--od-space-1);min-width:0 }
+.inferenceHistoryFilters { align-items:center;min-width:0 }
 .inferenceHistoryFilters .ant-select { min-width:0;max-width:100% }
 .inferenceHistoryCharts { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--od-gap);min-width:0 }
 
@@ -105,10 +104,9 @@
   .inferenceResponseMetrics strong { font-size:var(--od-heading) }
   .inferenceHistoryCharts { grid-template-columns:minmax(0,1fr);gap:var(--od-space-3) }
   .inferenceHistoryFilters { width:100% }
-  .inferenceHistoryFilters label { flex:1 1 170px }
-  .inferenceHistoryFilters label .ant-select { width:100% }
   .inferenceHistoryFilters .ant-btn { white-space:normal }
   .inferenceHistoryFilters>.ant-select { flex:1 1 130px }
+  .inferenceHistoryFilters>.inferenceGpuDevice { flex-basis:170px }
   .inferenceGpuPanel .title { align-items:flex-start }
 }
 

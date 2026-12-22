@@ -20,7 +20,7 @@ async function fixture(page:Page,{id=3,role='user',rows=[sample]}:{id?:number;ro
 }
 
 for(const [width,theme] of [[1440,'light'],[1440,'dark'],[390,'light'],[390,'dark']] as const){
-  test('快速接入布局、同源地址和配置检查 · '+width+' '+theme,async({page,context},info)=>{
+  test('快速接入同排操作、同源地址和所有者权限 · '+width+' '+theme,async({page,context},info)=>{
     await page.setViewportSize({width,height:width===390?844:920})
     await page.addInitScript(theme=>localStorage.setItem('od-theme',theme),theme)
     await context.grantPermissions(['clipboard-write','clipboard-read'])
@@ -61,38 +61,45 @@ for(const [width,theme] of [[1440,'light'],[1440,'dark'],[390,'light'],[390,'dar
     await copy.press('Enter')
     expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(address)
     await expect(connection.getByText('已复制')).toBeVisible()
-    const before=f.reads()
-    await connection.getByRole('button',{name:'检查接入配置'}).press('Enter')
-    await expect(connection.getByRole('status')).toContainText('此检查不验证推理连接。')
-    expect(f.reads()).toBe(before+1)
-    if(!own)await expect(connection.getByText('可通过在线调试验证推理连接。')).toHaveCount(0)
+    await expect(connection.getByRole('button',{name:'检查接入配置'})).toHaveCount(0)
+    const actions=connection.locator('.tools')
+    await expect(actions.locator('button,a')).toHaveText(own?[/复制地址|已复制/,'管理密钥','查看接入文档']:[/复制地址|已复制/,'查看接入文档'])
+    if(width===1440){
+      const ys=await actions.locator('button,a').evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().y))
+      expect(Math.max(...ys)-Math.min(...ys)).toBeLessThanOrEqual(1)
+    }
     expect(f.out).toEqual([])
     await page.screenshot({path:info.outputPath('quick-access-'+width+'-'+theme+'.png'),fullPage:true})
   })
 }
 
-test('检查可重试读取失败，并按最新应用状态显示无密钥、停用或不支持',async({page})=>{
+async function refocus(page:Page){
+  await page.evaluate(()=>window.dispatchEvent(new Event('visibilitychange')))
+}
+
+test('只在读取失败时显示重试，继续保留应用状态和接入能力限制',async({page})=>{
   const f=await fixture(page)
   await page.goto('/apps/app_demo')
   const card=page.getByRole('region',{name:'快速接入'})
-  const check=card.getByRole('button',{name:'检查接入配置'})
-  await expect(check).toBeVisible()
+  await expect(card.getByRole('button',{name:'复制地址'})).toBeVisible()
+  await expect(card.getByRole('button',{name:/^重\s*试$/})).toHaveCount(0)
   f.setStatus(503)
-  await check.click()
+  await refocus(page)
   await expect(card.getByRole('alert')).toContainText('无法读取配置')
   await expect(page.getByRole('region',{name:'应用信息'})).toBeVisible()
   f.setStatus(200);f.setRows([{...sample,active_keys:0}])
-  await check.click()
-  await expect(card.getByRole('status')).toContainText('请先创建有效密钥')
+  await card.getByRole('button',{name:/^重\s*试$/}).click()
+  await expect(card.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByRole('region',{name:'应用信息'})).toContainText('0 把')
   f.setRows([{...sample,enabled:false}])
-  await check.click()
-  await expect(card.getByRole('status')).toContainText('请先启用应用')
+  await refocus(page)
+  await expect(page.getByRole('alert')).toContainText('应用已停用')
   await expect(page.getByRole('link',{name:'在线调试'})).toHaveCount(0)
   f.setRows([{...sample,model:'minicpm-o'}])
-  await check.click()
-  await expect(card.getByRole('status')).toContainText('请检查推理模式与模型绑定')
+  await refocus(page)
   await expect(card.getByText('实时网关暂未开放此推理模式。')).toBeVisible()
   await expect(card.getByRole('button',{name:'复制地址'})).toHaveCount(0)
+  await expect(card.getByRole('link',{name:'查看接入文档'})).toBeVisible()
   expect(f.out).toEqual([])
 })
 
@@ -102,11 +109,12 @@ test('应用不存在或权限失效后，不显示地址、缓存应用信息�
   await expect(page.getByText('应用不存在或无权访问')).toBeVisible()
   await expect(page.getByRole('region',{name:'快速接入'})).toHaveCount(0)
   await page.goto('/apps/app_demo')
-  await expect(page.getByRole('button',{name:'检查接入配置'})).toBeVisible()
+  await expect(page.getByRole('button',{name:'复制地址'})).toBeVisible()
   f.setStatus(403)
-  await page.getByRole('button',{name:'检查接入配置'}).click()
+  await refocus(page)
   await expect(page.getByRole('heading',{name:'未能加载应用列表'})).toBeVisible()
   await expect(page.getByRole('region',{name:'应用信息'})).toHaveCount(0)
   await expect(page.getByRole('button',{name:'复制地址'})).toHaveCount(0)
+  await expect(page.getByRole('link',{name:'管理密钥'})).toHaveCount(0)
   expect(f.out).toEqual([])
 })

@@ -61,6 +61,17 @@ test('离线主机仍可查看数据库历史，缺失区间与 N/A 不补零',a
   await memory.press('Escape')
   await expect(card.locator('.od-history-tip')).toHaveCount(0)
   const device=panel.getByRole('combobox',{name:'历史 GPU 设备'})
+  await expect(panel.getByText('GPU 设备',{exact:true})).toHaveCount(0)
+  await expect(device).toBeVisible()
+  for(let theme=0;theme<2;theme++){
+    const controls=panel.locator('.inferenceHistoryFilters')
+    await expect(controls.locator(':scope > *')).toHaveCount(3)
+    const ys=await controls.locator(':scope > *').evaluateAll(nodes=>nodes.map(node=>{
+      const r=node.getBoundingClientRect();return r.top+r.height/2
+    }))
+    expect(Math.max(...ys)-Math.min(...ys)).toBeLessThanOrEqual(1)
+    await page.getByRole('button',{name:'切换主题'}).click()
+  }
   await device.press('ArrowDown')
   await expect(device).toHaveAttribute('aria-expanded','true')
   await page.getByRole('option',{name:'GPU 1 · NVIDIA L20',exact:true}).click()

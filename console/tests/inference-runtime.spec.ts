@@ -321,7 +321,7 @@ for(const scope of ['service','instance'] as const)test('管理员 Stage 重启�
 })
 
 
-test('Native 行隐藏日志，详情和 API Worker 日志仍可用，关闭后清除内容',async({page})=>{
+test('全级联隐藏行日志，Native 和 API ASR 副本日志只在详情，关闭后清除内容',async({page})=>{
   const root='**/api/admin/inference/stage-logs'
   let reads=0
   await page.route('**/api/admin/inference/maintenance/instances/list',r=>r.fulfill({json:[]}))
@@ -338,14 +338,15 @@ test('Native 行隐藏日志，详情和 API Worker 日志仍可用，关闭后�
     reads++
     expect(r.request().method()).toBe('POST')
     expect(r.request().headers()['x-csrf-token']).toBe('test')
-    expect(r.request().postDataJSON()).toEqual({monitor_id:'gpu-node-a',service:'asr',replica:replica.id,lines:100})
-    return r.fulfill({json:{version:1,service:'asr',replica:replica.id,lines:['fixture startup failure'],truncated:true,sampled_at:new Date().toISOString()}})
+    const body={monitor_id:'gpu-node-a',service:reads===1?'asr':'asr-api',replica:reads===1?replica.id:'a'.repeat(12),lines:100}
+    expect(r.request().postDataJSON()).toEqual(body)
+    return r.fulfill({json:{version:1,service:body.service,replica:body.replica,lines:['fixture startup failure'],truncated:true,sampled_at:new Date().toISOString()}})
   })
   await page.goto('/services/cascade')
   for(const name of ['Head','ASR','Response Judge','LLM','Talker','Code2Wav']){
     await expect(page.getByRole('button',{name:'查看 '+name+' 日志',exact:true})).toHaveCount(0)
   }
-  await expect(page.getByRole('button',{name:'查看 API ASR Worker 日志',exact:true})).toBeVisible()
+  await expect(page.getByRole('button',{name:'查看 API ASR Worker 日志',exact:true})).toHaveCount(0)
   await page.getByRole('button',{name:'ASR 详情',exact:true}).click()
   const drawer=page.getByRole('dialog',{name:'ASR · Stage 详情'})
   const button=drawer.getByRole('button',{name:'查看 ASR 日志',exact:true})
@@ -374,7 +375,17 @@ test('Native 行隐藏日志，详情和 API Worker 日志仍可用，关闭后�
   await page.setViewportSize({width:390,height:844})
   await expect(page.getByRole('button',{name:'查看 ASR 日志',exact:true})).toHaveCount(0)
   await expect(page.getByRole('button',{name:'ASR 详情',exact:true})).toBeVisible()
-  await expect(page.getByRole('button',{name:'查看 API ASR Worker 日志',exact:true})).toBeVisible()
+  await expect(page.getByRole('button',{name:'查看 API ASR Worker 日志',exact:true})).toHaveCount(0)
+  await page.getByRole('button',{name:'切换主题'}).click()
+  await page.getByRole('button',{name:'API ASR Worker 详情',exact:true}).click()
+  const worker=page.getByRole('dialog',{name:'API ASR Worker · Stage 详情'})
+  await worker.getByRole('button',{name:'查看 API ASR Worker 日志',exact:true}).click()
+  const workerLog=page.getByRole('dialog',{name:'API ASR Worker · Stage 日志'})
+  expect(reads).toBe(1)
+  await workerLog.getByRole('button',{name:'读取日志',exact:true}).click()
+  await expect(workerLog.getByLabel('Stage 日志内容')).toContainText('fixture startup failure')
+  expect(reads).toBe(2)
+  await workerLog.getByRole('button',{name:'关闭日志',exact:true}).click()
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
 })
 
