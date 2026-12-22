@@ -1,7 +1,15 @@
 import { expect, test } from '@playwright/test'
+import { consoleDateTimeToIso } from '../src/console-time'
 
 const admin={id:1,name:'林舟',email:'lin@example.com',role:'admin',status:'active',last_login:null,version:1}
-const setting={version:0,site_name:'OmniDuplex',time_zone:'UTC+08:00',auto_approve:false,session_hours:8,secure:true,cascade_configured:true,aura_configured:false,mcp_executor_enabled:false,provider_connections:1,mcp_connections:0,max_sessions:0,retention_days:0,active_sessions:0}
+const timeZones=[
+  {id:'America/Los_Angeles',label:'美国太平洋时间 · 洛杉矶、旧金山、西雅图',offset:'-08:00',aliases:'United States LA Los Angeles'},
+  {id:'Asia/Shanghai',label:'中国标准时间 · 上海、北京、深圳、广州',offset:'+08:00',aliases:'China Shanghai Beijing'},
+  {id:'Asia/Macau',label:'中国标准时间 · 澳门',offset:'+08:00'},
+  {id:'Asia/Kathmandu',label:'尼泊尔时间 · 加德满都',offset:'+05:45'},
+  {id:'Australia/Lord_Howe',label:'豪勋爵岛时间 · 豪勋爵岛',offset:'+11:00'},
+]
+const setting={time_zones:timeZones,version:0,site_name:'OmniDuplex',time_zone:'UTC+08:00',auto_approve:false,session_hours:8,secure:true,cascade_configured:true,aura_configured:false,mcp_executor_enabled:false,provider_connections:1,mcp_connections:0,max_sessions:0,retention_days:0,active_sessions:0}
 
 for(const width of [1440,390])test('审计日志筛选与详情 · '+width,async({page})=>{
   await page.setViewportSize({width,height:width===390?844:920})
@@ -39,8 +47,8 @@ test('系统设置品牌保存及独立准入确认',async({page})=>{
     if(route.request().method()==='PATCH'){
       const payload=route.request().postDataJSON()
       if(state.version===0){
-        expect(payload).toEqual({version:0,site_name:'Voice Lab',time_zone:'UTC',auto_approve:false,max_sessions:0,retention_days:0,confirm_retention:false})
-        state={...state,version:1,site_name:'Voice Lab',time_zone:'UTC'}
+        expect(payload).toEqual({version:0,site_name:'Voice Lab',time_zone:'Asia/Shanghai',auto_approve:false,max_sessions:0,retention_days:0,confirm_retention:false})
+        state={...state,version:1,site_name:'Voice Lab',time_zone:'Asia/Shanghai'}
       }else{
         expect(payload).toEqual({version:1,site_name:'Voice Lab',auto_approve:true,max_sessions:0,retention_days:0,confirm_retention:false})
         state={...state,version:2,auto_approve:true}
@@ -50,13 +58,19 @@ test('系统设置品牌保存及独立准入确认',async({page})=>{
   })
   await page.goto('/settings')
   await page.getByRole('textbox',{name:'站点名称'}).fill('Voice Lab')
-  const zone=page.locator('.ant-select[aria-label="控制台时区"]')
-  await expect(zone).toContainText('UTC+08:00')
-  await zone.click()
-  await page.locator('.ant-select-dropdown:visible').getByText('UTC±00:00 · 协调世界时',{exact:true}).click()
+  const zone=page.getByRole('button',{name:/^时区 /})
+  await expect(zone).toHaveAccessibleName('时区 选择时区')
+  await expect(page.getByText('应用于所有用户的控制台时间、日期筛选和统计。固定偏移全年保持一致。')).toHaveCount(0)
+  await zone.press('ArrowDown')
+  const search=page.getByRole('combobox',{name:'搜索城市或时区'})
+  await expect(search).toBeFocused()
+  await search.fill('北京')
+  await expect(page.getByRole('option')).toHaveCount(1)
+  await search.press('Enter')
+  await expect(zone).toHaveAccessibleName(/时区.*上海/)
   await page.getByRole('button',{name:'保存设置'}).click()
   await expect(page.locator('.od-brand-name')).toHaveText('Voice Lab')
-  await expect(zone).toContainText('UTC±00:00')
+  await expect(zone).toContainText('中国标准时间 · 上海、北京、深圳、广州')
   await expect(page.getByRole('heading',{name:'当前外观'})).toBeVisible()
   await page.getByRole('navigation',{name:'系统设置'}).getByRole('link',{name:'准入与并发'}).click()
   await expect(page).toHaveURL(/\/settings\/limits$/)
@@ -136,6 +150,9 @@ for(const [width,height] of [[1440,920],[390,844]]){
         await expect(page.getByRole('heading',{name:'部署配置（只读）'})).toHaveCount(0)
         if(label==='系统设置'){
           await expect(appearance).toBeVisible()
+          await expect(editor.getByRole('button',{name:'时区 选择时区',exact:true})).toBeVisible()
+          await expect(editor.getByText('控制台时区',{exact:true})).toHaveCount(0)
+          await expect(editor.locator('#console-zone-help')).toHaveCount(0)
           const a=await editor.boundingBox(),b=await appearance.boundingBox()
           expect(a&&b).toBeTruthy()
           if(width===1440)expect(b!.x).toBeGreaterThanOrEqual(a!.x+a!.width)
@@ -157,3 +174,66 @@ for(const [width,height] of [[1440,920],[390,844]]){
     })
   }
 }
+
+
+for(const [width,theme] of [[1440,'light'],[1440,'dark'],[390,'light'],[390,'dark']] as const)
+  test('中文时区搜索、旧值隐藏及无关保存 · '+width+' '+theme,async({page},testInfo)=>{
+  await page.setViewportSize({width,height:width===390?844:920})
+  await page.addInitScript(value=>localStorage.setItem('od-console-theme',value),theme)
+  let state={...setting,time_zone:width===390?'UTC':'UTC-08:00'}
+  await page.route('**/api/me',route=>route.fulfill({json:{user:admin,csrf:'test',time_zone:state.time_zone}}))
+  await page.route('**/api/admin/settings',route=>{
+    if(route.request().method()==='PATCH'){
+      const payload=route.request().postDataJSON()
+      expect(payload).not.toHaveProperty('time_zone')
+      state={...state,site_name:payload.site_name,version:state.version+1}
+    }
+    return route.fulfill({json:state})
+  })
+  await page.goto('/settings')
+  if(await page.locator('html').getAttribute('data-theme')!==theme){
+    await page.getByRole('button',{name:/切换.*(?:色|主题)|(?:深色|浅色)模式/}).first().click()
+  }
+  await expect(page.locator('html')).toHaveAttribute('data-theme',theme)
+  const zone=page.getByRole('button',{name:'时区 选择时区'})
+  await expect(zone).toBeVisible()
+  await expect(page.getByRole('button',{name:'保存设置'})).toBeDisabled()
+  await zone.click()
+  const search=page.getByRole('combobox',{name:'搜索城市或时区'})
+  const options=page.getByRole('option')
+  await expect(options).toHaveText(timeZones.slice().sort((a,b)=>Number(a.offset.replace(':',''))-Number(b.offset.replace(':',''))||a.label.localeCompare(b.label,'zh-CN')).map(o=>o.offset+' '+o.label))
+  await search.fill('＋０８：０５')
+  await expect(page.getByText('没有匹配的时区')).toBeVisible()
+  await page.getByRole('button',{name:'清除搜索'}).click()
+  await expect(search).toHaveValue('')
+  await search.fill('UTC')
+  expect((await options.allTextContents()).every(label=>!/^(UTC|固定偏移)/.test(label))).toBe(true)
+  await search.fill('Asia/Kathmandu')
+  await expect(options).toHaveText(['+05:45 尼泊尔时间 · 加德满都'])
+  await expect(page.getByRole('listbox')).toBeVisible()
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width)
+  await page.screenshot({path:testInfo.outputPath('timezone-'+width+'-'+theme+'.png')})
+  await search.press('Escape')
+  await expect(zone).toBeFocused()
+  await page.getByRole('textbox',{name:'站点名称'}).fill('Console unchanged timezone')
+  await page.getByRole('button',{name:'保存设置'}).click()
+  await expect(page.getByText('系统设置已保存')).toBeVisible()
+  await page.reload()
+  await expect(zone).toBeVisible()
+  await zone.click()
+  await search.fill('加德满都')
+  await options.click()
+  await expect(page.getByRole('button',{name:/时区.*加德满都/})).toBeVisible()
+  await page.reload()
+  await expect(zone).toBeVisible()
+})
+
+test('API 密钥到期的地区偏移、DST 跳过及重复时刻',()=>{
+  expect(consoleDateTimeToIso('2027-01-15T12:00','Asia/Kathmandu')).toBe('2027-01-15T06:15:00.000Z')
+  expect(consoleDateTimeToIso('2027-06-15T12:00','Australia/Lord_Howe')).toBe('2027-06-15T01:30:00.000Z')
+  expect(()=>consoleDateTimeToIso('2026-10-04T02:15','Australia/Lord_Howe')).toThrow(/不存在/)
+  expect(consoleDateTimeToIso('2026-04-05T01:45','Australia/Lord_Howe')).toBe('2026-04-04T14:45:00.000Z')
+  expect(()=>consoleDateTimeToIso('2027-03-14T02:15','America/Los_Angeles')).toThrow(/不存在/)
+  expect(consoleDateTimeToIso('2027-11-07T01:30','America/Los_Angeles')).toBe('2027-11-07T08:30:00.000Z')
+  expect(consoleDateTimeToIso('2027-01-15T12:00','UTC')).toBe('2027-01-15T12:00:00.000Z')
+})

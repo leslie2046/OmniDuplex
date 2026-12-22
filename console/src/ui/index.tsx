@@ -7,6 +7,7 @@ import '../../.generated/tokens.css'
 import './ui.css'
 import './workspace.css'
 import { followLink } from '../router'
+export {SearchChoice, type SearchOption} from './search-choice'
 export {HourlyChart, type HourlyPoint, type HourlyReading} from './hourly-chart'
 
 export type Mode = keyof typeof palette
@@ -310,3 +311,5 @@ export function PageTabs({label,items,current}: {label:string;items:readonly {id
     {items.map(item=><a key={item.id} href={item.href} onClick={followLink} aria-current={item.id===current?'page':undefined}>{item.label}</a>)}
   </nav>
 }
+
+export {HistoryTrend,type TrendPoint,type TrendReading,type TrendWindow} from './history-trend'

@@ -2,7 +2,7 @@ import { useSyncExternalStore, type MouseEvent } from 'react'
 
 // Only actual console pages may be intercepted or migrated from legacy bookmarks.
 // API/auth/WebSocket endpoints and arbitrary fragments keep their native behavior.
-const PAGE_PATH = /^\/(?:dashboard|sessions\/[A-Za-z0-9_-]{1,36}|guide(?:\/[A-Za-z0-9_-]+)?|users|providers|mcp|audit|settings(?:\/(?:limits|retention|alerts))?|alerts(?:\/(?:history|notifications))?|me|apps(?:\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)?)?|playground(?:\/[A-Za-z0-9_-]+)?|services(?:\/[A-Za-z0-9_-]+(?:\/(?:performance|alerts|operations))?)?)$/
+const PAGE_PATH = /^\/(?:dashboard|sessions\/[A-Za-z0-9_-]{1,36}|guide(?:\/[A-Za-z0-9_-]+)?|users|providers|mcp|audit|settings(?:\/(?:limits|retention|alerts))?|alerts(?:\/(?:history|notifications))?|me|apps(?:\/[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)?)?|playground(?:\/[A-Za-z0-9_-]+)?|services(?:\/[A-Za-z0-9_-]+(?:\/(?:performance|resources|alerts|operations))?)?)$/
 const CHANGE = 'omniduplex:routechange'
 
 export function getPath() {

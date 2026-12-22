@@ -1,0 +1,359 @@
+<!doctype html><html lang="zh-CN" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OmniDuplex · 应用快速接入 · 已批准</title><style>/* Apply data-theme to the console document root, including portal content. */
+:root {
+  color-scheme: light;
+  --od-brand: #e74c1d;
+  --od-bg: #f8f7f3;
+  --od-surface: #fffefa;
+  --od-text: #252420;
+  --od-muted: #6b6860;
+  --od-line: #e5e2da;
+  --od-action: #c83d15;
+  --od-on-action: #ffffff;
+  --od-link: #ad3514;
+  --od-selected: #fcebe2;
+  --od-success: #11795c;
+  --od-danger: #b42336;
+  --od-wave: #eb5221;
+  --od-hero: #fbf5ed;
+  --od-font: Arial, "Microsoft YaHei", "PingFang SC", sans-serif;
+  --od-metric: Georgia, serif;
+  --od-sidebar: 231px;
+  --od-header: 74px;
+  --od-panel-radius: 14px;
+  --od-control-radius: 9px;
+  --od-mono: Consolas, "SFMono-Regular", monospace;
+  --od-round: 50%;
+  --od-brand-ink: #ffffff;
+  --od-access-inset: 128px;
+  --od-display: 34px;
+  --od-brand-size: 40px;
+  --od-large-control: 52px;
+  --od-title: 26px;
+  --od-heading: 18px;
+  --od-body: 14px;
+  --od-caption: 13px;
+  --od-warning: #965509;
+  --od-blue: #4767a8;
+  --od-violet: #7856ae;
+  --od-space-1: 4px;
+  --od-space-2: 8px;
+  --od-space-3: 12px;
+  --od-space-4: 16px;
+  --od-space-6: 24px;
+  --od-gap: 20px;
+  --od-space-8: 32px;
+  --od-focus: 2px;
+  --od-row: 54px;
+  --od-trace-width: 560px;
+  --od-performance-width: 880px;
+  --od-overlay:rgb(13 19 23 / 40%);
+  --od-elevation:0 16px 56px rgb(12 20 23 / 16%);
+  --od-dialog-width:504px;
+  --od-drawer-width:520px;
+  --od-hit:44px;
+  --od-control:40px;
+  --od-compact:34px;
+  --od-fast:140ms;
+  --od-enter:200ms;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --od-overlay:rgb(0 5 8 / 62%);
+  --od-elevation:0 18px 64px rgb(0 0 0 / 32%);
+  --od-warning: #f8bf71;
+  --od-blue: #91b4ff;
+  --od-violet: #bfabff;
+  --od-bg: #0e1214;
+  --od-surface: #151b1e;
+  --od-text: #e7edeb;
+  --od-muted: #9caaac;
+  --od-line: #293335;
+  --od-action: #65e7c2;
+  --od-on-action: #0c211c;
+  --od-link: #65e7c2;
+  --od-selected: #1c3932;
+  --od-success: #65e7c2;
+  --od-danger: #ff9096;
+  --od-wave: #68edc9;
+  --od-hero: #142320;
+  --od-metric: Consolas, "SFMono-Regular", monospace;
+}
+.od-wave {
+  color: var(--od-wave);
+  pointer-events: none;
+}
+
+:focus-visible { outline: 2px solid var(--od-link); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) {
+  /* A nonzero duration implicitly animates popup coordinates during layout measurement. */
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; scroll-behavior: auto !important; }
+}
+</style><style>/* Shared control base. Specialized sizes follow in the page styles. */
+button,.btn{background:var(--od-surface);border:1px solid var(--od-line);border-radius:var(--od-control-radius);min-height:var(--od-control);justify-content:center;padding:7px 15px;gap:7px;white-space:nowrap}
+button:not(:disabled):hover,.btn:hover,.navlink:hover,.ghost:hover{color:var(--od-link);background:var(--od-selected)}button:disabled{opacity:.55;cursor:default}
+button.primary,.btn.primary{background:var(--od-action);color:var(--od-on-action);border-color:transparent;font-weight:600}button.primary:not(:disabled):hover,.btn.primary:hover{background:var(--od-action);color:var(--od-on-action);filter:brightness(.94)}
+</style><style>:where(button,a,input,select,textarea){
+  transition:background-color var(--od-fast),border-color var(--od-fast),color var(--od-fast);
+}
+:focus-visible{outline:2px solid var(--od-link);outline-offset:3px}
+:where(body):has(dialog[open]){overflow:hidden}
+dialog,dialog.drawer{
+  box-sizing:border-box;
+  background:var(--od-surface);
+  color:var(--od-text);
+  border:1px solid var(--od-line);
+  box-shadow:var(--od-elevation);
+  padding:var(--od-space-6,24px);
+  width:min(var(--od-dialog-width),calc(100vw - 32px));
+  max-width:100vw;
+  max-height:90dvh;
+  border-radius:var(--od-panel-radius);
+  overscroll-behavior:contain;
+  overflow:auto;
+  overflow-wrap:anywhere;
+  font:14px/1.55 var(--od-font);
+}
+dialog::backdrop{background:var(--od-overlay);backdrop-filter:blur(3px)}
+dialog[open]{animation:od-appear var(--od-enter) ease-out}
+dialog.drawer{
+  height:100dvh;
+  max-height:100dvh;
+  margin:0 0 0 auto;
+  width:min(var(--drawer-width,var(--od-drawer-width)),100vw);
+  border-radius:var(--od-panel-radius) 0 0 var(--od-panel-radius);
+  animation-name:od-slide;
+}
+dialog.drawer.turnDrawer{--drawer-width:var(--od-trace-width)}
+dialog>.between,dialog .actions{display:flex;align-items:center;gap:10px}
+dialog>.between{justify-content:space-between}
+dialog>.between h2{margin:0;font:700 18px/28px var(--od-font)}
+dialog>.between button:is(.ghost,.icon){
+  display:grid;place-items:center;width:36px;height:36px;min-height:36px;
+  flex:none;color:var(--od-muted);border:none;background:none;padding:0;border-radius:var(--od-control-radius)
+}
+dialog>.between button:is(.ghost,.icon):hover{background:var(--od-selected);color:var(--od-link)}
+dialog>form.stack{display:grid;grid-template-columns:minmax(0,1fr);margin-top:16px;gap:16px}
+dialog .actions{justify-content:flex-end;flex-wrap:wrap;margin-top:8px}
+dialog [role=alert],.danger{color:var(--od-danger)}
+dialog label input:not([type=checkbox],[type=range]),dialog select{width:100%;min-height:var(--od-control);box-sizing:border-box}
+button.negative,button.negative:not(:disabled):hover{background:var(--od-danger);color:var(--od-surface);border-color:transparent;font-weight:600}
+button.negative:not(:disabled):hover{filter:brightness(.94)}
+#toast,#notice:not(:empty){
+  position:fixed;bottom:max(24px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);
+  background:var(--od-text);color:var(--od-surface);padding:12px 18px;border-radius:var(--od-control-radius);
+  box-shadow:var(--od-elevation);max-width:90vw;width:max-content;z-index:9;pointer-events:none
+}
+.pill{font-size:12px;padding:4px 9px;background:var(--od-bg);color:var(--od-muted);border-radius:6px;display:inline-flex;gap:6px;align-items:center;white-space:nowrap}
+.pill.tint{background:var(--od-selected);color:var(--od-link)}
+.hourPlot[data-field=sessions] .spark{color:var(--od-success)!important}
+.hourPlot[data-field=turns] polyline{stroke-dasharray:5 4}
+@keyframes od-appear{from{opacity:0;transform:translateY(6px)}}
+@keyframes od-slide{from{opacity:0;transform:translateX(20px)}}
+@media(max-width:600px){
+  dialog,dialog.drawer{padding:16px}
+  dialog.drawer{border-radius:0;width:100vw}
+}
+@media(max-width:1000px),(pointer:coarse){
+  body :is(button,.btn,.navlink,.tabs a,select,input:not([type=checkbox],[type=range]),.search,label:has(input[type=checkbox])){
+    min-height:var(--od-hit)!important;
+  }
+  body :is(button,.btn,.navlink,.tabs a){min-width:var(--od-hit)}
+  body .pvSwitch{position:relative;width:44px;height:44px;background:transparent!important;padding:0;justify-content:center!important}
+  body .pvSwitch::after{content:"";width:36px;height:21px;background:var(--od-muted);border-radius:16px}
+  body .pvSwitch[aria-checked=true]::after{background:var(--od-action)}
+  body .pvSwitch::before{position:absolute;left:6px}
+  body .pvSwitch[aria-checked=true]::before{left:21px}
+  body .search input[type=search]{min-height:36px!important}
+}
+@media(prefers-reduced-motion:reduce){
+  dialog[open],dialog.drawer[open]{animation:none}
+  :where(button,a,input,select,textarea){transition:none}
+}
+
+.skeleton i{display:block;background:var(--od-bg);height:15px;border-radius:6px;margin:16px 0}
+.skeleton i:first-child{height:42px;width:42px}
+.skeleton i:last-child{width:60%}
+dialog .actions button.negative:focus-visible{outline-color:var(--od-danger)}
+@media(max-width:1000px),(pointer:coarse){
+  dialog>.between button:is(.ghost,.icon){width:44px;height:44px}
+}
+.issueState{display:grid;justify-items:center;text-align:center;gap:var(--od-space-3);padding:clamp(24px,7vw,88px) 0}
+.issueState>svg{color:var(--od-warning)}
+.issueState p{max-width:38em}
+.issueState .row{justify-content:center;margin-top:var(--od-space-2)}
+.adminFilters select{max-width:100%}
+#issueLinks a{display:inline-flex;align-items:center;color:var(--od-link)}
+@media(max-width:600px){.adminFilters{width:100%}.adminFilters select{flex:1}}
+</style><style>
+[hidden]{display:none!important}*{box-sizing:border-box}body{margin:0;background:var(--od-bg);color:var(--od-text);font:var(--od-body)/1.55 var(--od-font);overflow-wrap:anywhere}h1,h2,h3,p,dl,dd{margin:0}h1{font-size:var(--od-title)}h2{font-size:var(--od-heading)}h3{font-size:var(--od-body)}small,.muted{font-size:var(--od-caption);color:var(--od-muted)}button,select,input{font:inherit;color:inherit}button:not([disabled]){cursor:pointer}button,.btn{display:inline-flex;align-items:center;text-decoration:none}a{color:var(--od-link)}code{font-family:var(--od-mono)}svg{display:block;flex:none}
+.shell{display:grid;grid-template-columns:var(--od-sidebar) minmax(0,1fr);min-height:100svh}.side{position:sticky;top:0;height:100svh;overflow:auto;background:var(--od-surface);border-inline-end:1px solid var(--od-line);padding:var(--od-space-4) var(--od-space-3)}.brand{display:flex;gap:var(--od-space-2);align-items:center;margin:0 var(--od-space-2) var(--od-space-6);font-size:var(--od-gap);white-space:nowrap;font-weight:700}.mark{display:grid;place-items:center;width:var(--od-brand-size);height:var(--od-brand-size);border-radius:50%;color:var(--od-brand-ink);background:var(--od-brand);flex:none}.side small{display:block;margin:var(--od-space-6) var(--od-space-3) var(--od-space-2)}.navitem{display:flex;gap:var(--od-space-2);align-items:center;min-height:var(--od-hit);padding-inline:var(--od-space-3);border-radius:var(--od-control-radius);margin-block-end:var(--od-space-1)}.navitem.active{background:var(--od-selected);color:var(--od-link);font-weight:600}
+.row,.title,.actions,.top{display:flex;align-items:center;gap:var(--od-space-3);flex-wrap:wrap}.title,.top{justify-content:space-between}.top{padding:var(--od-space-2) var(--od-space-8);min-height:var(--od-header);border-bottom:1px solid var(--od-line)}.top button{padding-inline:var(--od-space-2);min-width:var(--od-control)}.avatar{display:grid;place-items:center;width:var(--od-space-8);height:var(--od-space-8);border-radius:50%;background:var(--od-selected);color:var(--od-link)}main{display:grid;gap:var(--od-gap);max-width:1490px;margin:auto;padding:var(--od-gap) var(--od-space-8) var(--od-space-8);min-width:0}
+.panel{display:grid;gap:var(--od-space-4);align-content:start;min-width:0;padding:var(--od-space-6);border:1px solid var(--od-line);background:var(--od-surface);border-radius:var(--od-panel-radius)}.apphead{padding-bottom:0}.appSymbol{display:grid;place-items:center;width:var(--od-brand-size);height:var(--od-brand-size);border-radius:var(--od-control-radius);background:var(--od-selected);color:var(--od-link);flex:none}.appTitle{gap:var(--od-space-2)}.appTitle h1{font-size:var(--od-heading)}.state{color:var(--od-success);font-size:var(--od-caption)}.state:before{content:'';display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;margin-inline-end:var(--od-space-2)}.state.inactive{color:var(--od-muted)}.tabs{display:flex;gap:var(--od-space-4);min-width:0;overflow:auto}.tabs>*{flex:none;display:grid;align-items:center;min-height:var(--od-hit);border-bottom:2px solid transparent;text-decoration:none;color:var(--od-muted)}.tabs a[aria-current=page]{color:var(--od-link);border-color:var(--od-link);font-weight:600}.tabs span{opacity:.74}
+.grid{display:grid;grid-template-columns:minmax(0,1.62fr) minmax(0,1fr);gap:var(--od-gap);align-items:start;min-width:0}.quick-grid{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr)}.quick-grid .panel{grid-auto-rows:min-content}.caption{font-size:var(--od-caption);color:var(--od-muted)}.label{display:block;font-weight:600}.endpoint{display:grid;gap:var(--od-space-2)}.socket{padding:var(--od-space-3);border-radius:var(--od-control-radius);background:var(--od-bg);border:1px solid var(--od-line);white-space:normal;overflow-wrap:anywhere;min-width:0}.quick-tool-links{border-top:1px solid var(--od-line);margin-top:var(--od-space-1);padding-top:var(--od-space-4)}.facts{display:grid;grid-template-columns:minmax(85px,.7fr) minmax(0,1.3fr);gap:var(--od-space-3)}.facts dt{color:var(--od-muted)}.facts dd{text-align:end;min-width:0}.facts dd a{margin-inline-start:var(--od-space-1)}
+.notice{display:flex;gap:var(--od-space-2);align-items:flex-start;padding:var(--od-space-3);background:var(--od-hero);border-radius:var(--od-control-radius)}.notice svg{color:var(--od-link)}.search{display:flex;gap:var(--od-space-2);align-items:center;min-width:0;border:1px solid var(--od-line);border-radius:var(--od-control-radius);padding:0 var(--od-space-2);min-height:var(--od-control)}.search input{flex:1;min-width:0;background:none;border:0;outline:none}.search:focus-within{box-shadow:0 0 0 2px var(--od-link)}.search svg{color:var(--od-muted)}.icon-btn{border:0;background:none;min-height:var(--od-compact);min-width:var(--od-compact);padding:var(--od-space-1)}
+.toolrow,.limit{display:flex;justify-content:space-between;align-items:center;gap:var(--od-space-3);border-top:1px solid var(--od-line);min-height:var(--od-row);min-width:0;padding-block:var(--od-space-2)}.toolrow>div{min-width:0}.toolrow .caption{display:block}.toolrow button{flex:none}.toolrow button[role=switch]{padding:0 var(--od-space-1);min-height:26px;width:44px;border-radius:22px;justify-content:flex-start;background:var(--od-muted);border:none}.toolrow button[aria-checked=true]{justify-content:flex-end;background:var(--od-action)}.knob{width:18px;height:18px;border-radius:50%;background:var(--od-surface)}.limit input{width:110px;max-width:42%;min-height:var(--od-control);background:var(--od-surface);border:1px solid var(--od-line);border-radius:var(--od-control-radius);padding-inline:var(--od-space-2)}.empty{display:grid;place-content:center;justify-items:center;text-align:center;gap:var(--od-space-2);padding:var(--od-space-4);min-height:132px;color:var(--od-muted);border-block:1px solid var(--od-line)}
+.review{padding:var(--od-space-3);border:1px dashed var(--od-line);border-radius:var(--od-control-radius);color:var(--od-muted)}.cfg-save{margin-top:var(--od-gap)}.review summary{cursor:pointer;color:var(--od-link)}.review p{margin-block:var(--od-space-2)}select{background:var(--od-surface);border:1px solid var(--od-line);border-radius:var(--od-control-radius);min-height:var(--od-control);padding:0 var(--od-space-2);max-width:100%}.a11y{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media(max-width:1000px){.shell{display:block}.side{display:none}.top{min-height:60px;padding-inline:var(--od-gap)}main{padding-inline:var(--od-gap)}}
+@media(max-width:700px){.top{padding-inline:var(--od-space-3)}main{padding-inline:var(--od-space-3);gap:var(--od-space-3)}.grid,.quick-grid{grid-template-columns:minmax(0,1fr);gap:var(--od-space-3)}.panel{padding:var(--od-space-4)}.apphead{padding-bottom:0}.tab{font-size:var(--od-caption)}.toolrow button[role=switch]{position:relative;min-height:var(--od-hit);background:transparent;padding:0 2px;border-radius:var(--od-control-radius);isolation:isolate}.toolrow button[role=switch]:before{content:'';position:absolute;inset-inline:0;height:26px;border-radius:22px;background:var(--od-muted);z-index:-1}.toolrow button[aria-checked=true]:before{background:var(--od-action)}.appTitle small{max-width:100%}.actions button,.actions .btn{min-height:var(--od-hit)}.pager button{min-height:var(--od-hit)}}
+</style></head><body><div class="shell"><aside class="side"><div class="brand"><i class="mark" data-icon="AudioLines"></i>OmniDuplex</div><small>个人</small><div class="navitem"><i data-icon="ChartNoAxesCombined"></i>仪表盘</div><div class="navitem"><i data-icon="Mic"></i>Playground</div><div class="navitem active"><i data-icon="Blocks"></i>应用</div><div class="navitem"><i data-icon="Mcp"></i>MCP</div><small>推理管理</small><div class="navitem"><i data-icon="Boxes"></i>推理服务</div><div class="navitem"><i data-icon="Cloud"></i>模型供应商</div><div class="navitem"><i data-icon="ShieldAlert"></i>告警中心</div></aside><div>
+<header class="top"><span class="caption">个人 / 应用 / 示例应用</span><div class="row"><span class="caption">交互评审 · 模拟数据</span><button id="theme" aria-label="切换深色主题"><i data-icon="Moon"></i></button><i class="avatar" data-icon="UserRound" aria-label="演示账号"></i></div></header>
+<main><section class="panel apphead"><div class="title"><div class="row"><i class="appSymbol" data-icon="Blocks"></i><div><div class="row appTitle"><h1>级联示例应用</h1><span class="state" id="app-state">已启用</span></div><small>app_demo_cascade_01 · 全级联 · v3</small></div></div><div class="actions" id="app-actions"></div></div><nav class="tabs" aria-label="应用详情"><span class="tab" aria-current="page">快速接入</span><span class="tab">模型配置</span><span class="tab">会话配置</span><span class="tab">工具</span><span id="key-tab" class="tab">API 密钥</span><span class="tab">监测</span><span class="tab">日志</span></nav></section>
+<div id="view"></div>
+<details class="review"><summary>评审边界和场景切换</summary><p>本档案仅收录已批准的「应用详情 → 快速接入」。保留当前应用的地址复制、接入配置检查、文档与授权入口，不改变权限。样例地址不可用于连接，配置检查不打开推理连接。其他页签仅作导航示意。</p><div class="row"><label>快速接入状态 <select id="mock-access"><option value="owner">应用所有者 · 已配置</option><option value="no-key">应用所有者 · 无有效密钥</option><option value="other">同身份域非所有者 · 无密钥管理或在线调试</option><option value="disabled">应用已停用</option><option value="unsupported">当前模式未开放网关</option><option value="error">读取接入配置失败</option></select></label></div></details>
+</main></div></div><dialog id="demo-dialog" aria-labelledby="dialogTitle"></dialog><div id="global-status" class="a11y" role="status"></div>
+<script>// OmniDuplex · 24-unit outlines. The second path carries the signal detail.
+const odPaths = {
+ChartNoAxesCombined:"M3 17V8Q3 4 7 4H17Q21 4 21 8V16Q21 20 17 20H7|M7 14V12M12 16V8M17 14V10",
+Mic:"M8 8V6A4 4 0 0 1 16 6V10A4 4 0 0 1 8 10M5 11A7 7 0 0 0 19 11M12 18V22|M12 6V10",
+Blocks:"M3 7Q3 4 6 4H10V11H3ZM3 15H10V21H6Q3 21 3 18ZM14 14H21V18Q21 21 18 21H14Z|M14 6L18 2L22 6L18 10Z",
+Workflow:"M3 6Q3 3 6 3H10V10H3ZM14 14H21V18Q21 21 18 21H14Z|M6 10V14Q6 18 10 18H11M14 6H16Q18 6 18 8V10",
+Boxes:"M12 2L21 7V17L12 22L3 17V7ZM3 7L12 12L21 7M12 12V22|M8 12V16M16 14V16M8 5L16 9",
+Users:"M3 20V18C3 11 15 11 15 18V20M9 10A3.5 3.5 0 1 1 9.01 10Z|M16 4C20 4 20 10 16 10M18 14Q21 15 21 19",
+Network:"M9 3H15V9H9ZM2 16H8V21H2ZM16 16H22V21H16Z|M12 9V12M5 16V15Q5 12 8 12H16Q19 12 19 15V16",
+ScrollText:"M17 21H7Q4 21 4 18V6Q4 3 7 3H15Q18 3 18 6V12M17 21Q14 21 14 16H21Q21 21 17 21Z|M8 8H14M8 12H11",
+SlidersHorizontal:"M3 7H6M11 7H21M3 17H13M18 17H21|M6 5Q6 3 8.5 3T11 5V9Q11 11 8.5 11T6 9ZM13 15Q13 13 15.5 13T18 15V19Q18 21 15.5 21T13 19Z",
+AudioLines:"M2 11V13M6 7V17M10 3V21M14 9V15M18 5V19M22 11V13",
+PanelsTopLeft:"M3 17V7Q3 4 6 4H18Q21 4 21 7V17Q21 20 18 20H6Q3 20 3 17ZM3 9H21|M9 9V20",
+PanelLeft:"M3 16V8Q3 4 7 4H17Q21 4 21 8V16Q21 20 17 20H7Q3 20 3 16Z|M9 4V20",
+LayoutGrid:"M4 4H10V10H4ZM14 4H20V10H14ZM4 14H10V20H4Z|M14 14H20V20H14Z",
+Cable:"M7 3V6M3 6H11V8A4 4 0 0 1 3 8ZM17 21V18M13 18H21V16A4 4 0 0 0 13 16Z|M7 12V16Q7 18 9 18M17 12V8Q17 6 15 6",
+History:"M3 10A9 9 0 1 1 4 17M3 5V10H8|M12 7V12L15 14",
+Activity:"M2 12H6L9 5L13 20L17 9L19 12H22",
+Cpu:"M6 6H18V18H6ZM9 3V6M15 3V6M9 18V21M15 18V21M3 9H6M3 15H6M18 9H21M18 15H21|M10 11V13M14 10V14",
+ShieldCheck:"M12 2L20 5V11Q20 18 12 22Q4 18 4 11V5Z|M8 12L11 15L16 9",
+ShieldAlert:"M12 2L20 5V11Q20 18 12 22Q4 18 4 11V5Z|M12 8V12M12 16V16.1",
+BrainCircuit:"M10 20C6 23 2 18 4 15Q1 11 5 8C4 3 10 1 12 5C15 1 21 5 19 9C23 11 21 16 19 16Q19 22 14 20|M12 5V12H16M8 10V15H12V20",
+Wrench:"M13 15L7 21A3 3 0 0 1 3 17L9 11Q7 3 15 3L12 7L17 12L21 9Q21 17 13 15Z",
+KeyRound:"M13 14L10 17H7V21H3V17L10 10A6 6 0 1 1 13 14Z|M16 7V9",
+Route:"M5 9V15Q5 21 11 21H13M19 15V9Q19 3 13 3H11|M5 9A3 3 0 1 1 5.01 9ZM19 21A3 3 0 1 1 19.01 21Z",
+UserRound:"M4 21Q4 13 12 13T20 21M12 10A4 4 0 1 1 12.01 10Z",
+BookOpen:"M12 20Q8 17 3 18V4Q8 3 12 6Q16 3 21 4V18Q16 17 12 20Z|M12 6V20",
+Bell:"M5 11Q5 4 12 4T19 11L21 17H3ZM12 2V4|M10 20Q12 22 14 20",
+Plus:"M4 12H20M12 4V20",
+Info:"M12 21A9 9 0 1 1 12.01 21Z|M11 11H12V16M12 7.5V7.6",
+Inbox:"M3 13L6 5H18L21 13V17Q21 20 18 20H6Q3 20 3 17Z|M3 13H8Q12 19 16 13H21",
+RotateCcw:"M4 10A8.5 8.5 0 1 1 5 17M4 4V10H10",
+Search:"M10.5 18A7.5 7.5 0 1 1 10.51 18ZM16 16L21 21",
+ChevronLeft:"M15 6L9 12L15 18",
+ChevronRight:"M9 6L15 12L9 18",
+ChevronDown:"M6 9L12 15L18 9",
+Database:"M4 7C4 2 20 2 20 7S4 12 4 7V17C4 22 20 22 20 17V7|M4 12C4 17 20 17 20 12",
+CloudSun:"M7 20C1 20 2 12 7 12C9 5 18 7 18 13C23 13 23 20 18 20Z|M4 9Q4 5 9 5M3 4L2 3M8 2V3",
+CalendarDays:"M4 9H20V18Q20 21 17 21H7Q4 21 4 18V5H20V9M8 3V7M16 3V7|M8 13H10M14 13H16M8 17H10",
+Clock3:"M12 21A9 9 0 1 1 12.01 21Z|M12 7V12H16",
+Headset:"M3 15V12A9 9 0 0 1 21 12V17Q21 21 17 21H12|M3 11H7V17H5Q3 17 3 15ZM21 11H17V17H21",
+Monitor:"M3 7Q3 4 6 4H18Q21 4 21 7V14Q21 17 18 17H6Q3 17 3 14ZM12 17V21H8M12 21H16",
+Phone:"M4 3H8L10 9L7 11Q9 15 13 17L15 14L21 16V20C21 24 1 19 3 4Z",
+Bot:"M3 11Q3 7 7 7H17Q21 7 21 11V16Q21 20 17 20H7Q3 20 3 16ZM12 7V3H15|M9 12V15M15 12V15",
+CodeXml:"M7 7L2 12L7 17M17 7L22 12L17 17|M14 4L10 20",
+ArrowUpRight:"M5 19L19 5M7 5H19V17",
+Ellipsis:"M5 12H5.5M12 12H12.5M19 12H19.5",
+Check:"M4 12L9 17L20 6",
+ArrowLeft:"M20 12H4L11 5M4 12L11 19",
+ArrowRight:"M4 12H20L13 5M20 12L13 19",
+Settings2:"M3 8H12M18 8H21M3 16H6M12 16H21|M15 11A3 3 0 1 1 15.01 11ZM9 19A3 3 0 1 1 9.01 19Z",
+Copy:"M8 11Q8 8 11 8H18Q21 8 21 11V18Q21 21 18 21H11Q8 21 8 18Z|M4 15V6Q4 3 7 3H15",
+Cloud:"M7 19C0 19 1 10 6 10C8 2 19 4 19 12C24 13 22 19 18 19Z",
+Plug:"M5 9H19V11Q19 18 12 18T5 11ZM12 18V22|M9 3V9M15 3V9",
+LogOut:"M10 4H5V20H10M10 12H21L16 7M21 12L16 17",
+Sun:"M12 17A5 5 0 1 1 12.01 17Z|M12 2V4M12 20V22M2 12H4M20 12H22M5 5L6 6M18 18L19 19M5 19L6 18M18 6L19 5",
+Moon:"M10 3Q7 17 21 14A9.2 9.2 0 1 1 10 3Z|M17 4V8M15 6H19",
+X:"M6 6L18 18M18 6L6 18",
+Pencil:"M4 15L16 3L21 8L9 20L3 21Z|M13 6L18 11",
+Power:"M7 5A9 9 0 1 0 17 5|M12 2V12",
+Trash2:"M3 6H21M6 6L7 21H17L18 6M9 6V3H15V6|M10 11V16M14 11V16",
+Braces:"M9 3Q6 3 6 7T3 12Q6 12 6 17T9 21M15 3Q18 3 18 7T21 12Q18 12 18 17T15 21",
+ScanSearch:"M3 8V3H8M16 3H21V8M3 16V21H8M16 21H21V16|M11 15A4 4 0 1 1 11.01 15ZM14 14L17 17",
+Terminal:"M4 6L10 12L4 18M12 18H20",
+Radio:"M5 5Q0 12 5 19M19 5Q24 12 19 19M8 8Q5 12 8 16M16 8Q19 12 16 16|M12 10V14",
+Waves:"M2 8Q7 3 12 8T22 8M2 16Q7 11 12 16T22 16",
+FileQuestion:"M5 3H14L19 8V21H5ZM14 3V8H19|M9 11C9 7 16 9 13 12L12 14M12 17V17.1",
+ServerCrash:"M3 4H21V10H3ZM10 14H3V20H10M7 7H8M7 17H8|M14 14L20 20M20 14L14 20",
+LockKeyhole:"M5 10H19V21H5ZM8 10V7A4 4 0 0 1 16 7V10|M12 14V17",
+Fingerprint:"M4 15V11A8 8 0 1 1 20 11V15M7 19Q8 16 8 11A4 4 0 1 1 16 11Q16 17 15 20|M12 11Q12 18 11 21",
+Gauge:"M5 19A9 9 0 1 1 19 19H5Z|M12 15L17 9M7 12H8M10 8V9",
+Archive:"M3 4H21V9H3ZM5 9V20H19V9|M10 13H14",
+Loader:"M12 3A9 9 0 1 1 3 12",
+CloudOff:"M3 3L21 21M15 19H7C1 19 1 11 6 11M10 6C15 3 19 8 19 12Q23 13 21 16",
+PhoneOff:"M3 3L21 21M15 19C8 17 3 12 3 7M10 6L9 3H6M18 14L21 15V17",
+MicOff:"M3 3L21 21M9 4Q16 0 16 7V11M5 11Q6 19 15 18M19 11V13M12 18V22",
+Send:"M3 9L21 3L15 21L11 13ZM11 13L21 3",
+Play:"M6 4Q6 2 8 3L21 12L8 21Q6 22 6 20Z",
+Pause:"M8 5V19M16 5V19",
+Help:"M12 21A9 9 0 1 1 12.01 21Z|M9 9C9 5 16 6 15 10Q15 11 12 13M12 16V16.1",
+LogIn:"M10 17L15 12L10 7M15 12H3|M14 3H18Q20 3 20 5V19Q20 21 18 21H14",
+Eye:"M2 12S5.5 5 12 5S22 12 22 12S18.5 19 12 19S2 12 2 12Z|M15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12Z",
+EyeOff:"M2 2L22 22M10 10A2.8 2.8 0 0 0 14 14|M3 12S6.5 5 12 5Q14 5 16 6M21 12S17.5 19 12 19Q7 19 3 12",
+Mcp:"M3.1466 11.3671L11.4936 3.0201C12.6461 1.8676 14.5147 1.8676 15.6671 3.0201C16.8196 4.1726 16.8196 6.0411 15.6671 7.1936L9.3634 13.4973|M9.4505 13.4104L15.6672 7.1936C16.8197 6.0411 18.6884 6.0411 19.8408 7.1936L19.8843 7.2371C21.0368 8.3895 21.0368 10.2581 19.8843 11.4106L12.3352 18.9597C11.951 19.3439 11.951 19.9667 12.3352 20.3508L13.8853 21.9009|M13.5804 5.1068L7.4071 11.2801C6.2546 12.4326 6.2546 14.3011 7.4071 15.4536C8.5595 16.6061 10.4281 16.6061 11.5806 15.4536L17.7539 9.2803"
+}
+const icons = Object.fromEntries(Object.entries(odPaths).map(([key,d])=>[key,
+  '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+
+  d.split('|').map(path=>'<path d="'+path+'"/>').join('')+'</svg>'
+]))
+</script><script>
+// Shared markup preserves the console's data-do and form dispatch contracts.
+function odDialog(node,{title,content,submit='',danger=false,drawer=false}){
+  node.className=drawer?'drawer':''
+  node.innerHTML=`<div class="between"><h2 id="dialogTitle">${title}</h2>
+    <button type="button" class="ghost" aria-label="关闭" data-do="close">${icons.X}</button></div>
+    <form data-form="dialog" class="stack topspace">${content}
+    <small class="danger" role="alert" id="err" hidden></small>
+    ${submit?`<div class="actions"><button type="button" data-do="close">取消</button>
+    <button class="${danger?'negative':'primary'}">${submit}</button></div>`:''}</form>`
+  if(!node.open)node.showModal()
+  node.scrollTop=0
+  const focus=danger?node.querySelector('.actions [data-do=close]'):node.querySelector('input:not([disabled],[type=hidden]),textarea:not([disabled]),select:not([disabled])')
+  ;(focus||node.querySelector('[data-do=close]')).focus({preventScroll:true})
+}
+</script><script>
+'use strict'
+const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)]
+const icon=n=>icons[n]??icons.Help
+const endpoint='wss://console.example.invalid/v1/realtime?model=cascade'
+const state={access:'owner',checked:false,copied:false}
+let restore=null
+const button=(label,action,{name,primary=false,disabled=false,type='button'}={})=>'<button type="'+type+'" data-action="'+action+'" '+(disabled?'disabled ':'')+(primary?'class="primary" ':'')+'>'+(name?icon(name):'')+label+'</button>'
+const notice=t=>'<div class="notice">'+icon('Info')+'<span>'+t+'</span></div>'
+const text=t=>'<small class="caption">'+t+'</small>'
+const announce=t=>$('#global-status').textContent=t
+const owned=()=>state.access!=='other'
+const canConnect=()=>state.access!=='unsupported'
+const allowed=()=>owned()&&state.access!=='disabled'&&canConnect()
+const countKeys=()=>state.access==='no-key'?0:4
+function shell(){
+ const active=state.access!=='disabled'
+ $('#app-state').textContent=active?'已启用':'已停用'
+ $('#app-state').classList.toggle('inactive',!active)
+ $('#key-tab').hidden=!owned()
+ $('#app-actions').innerHTML=button('管理','manage',{name:'SlidersHorizontal'})+(allowed()?button('在线调试','debug',{name:'Mic',primary:true}):'')
+}
+function quick(){
+ const help='<div class="actions quick-tool-links">'+(owned()?button('管理密钥','keys',{name:'KeyRound'}):'')+button('查看接入文档','docs',{name:'BookOpen'})+'</div>'
+ return '<div class="grid quick-grid"><section class="panel"><div class="title"><div><h2>快速接入</h2><small>连接地址与接入检查</small></div></div>'+
+ (canConnect()?'<div class="endpoint"><label class="label" for="address">Realtime WebSocket 地址</label><code id="address" class="socket">'+endpoint+'</code></div>':'<div class="notice">实时网关暂未开放此推理模式。</div>')+
+ '<div class="actions">'+(canConnect()?button(state.copied?'已复制':'复制地址','copy',{name:'Copy'}):'')+button('检查接入配置','check',{name:'ShieldCheck'})+'</div>'+
+ '<div id="check-result" aria-live="polite">'+(state.checked?notice(state.access==='error'?'无法读取配置':state.access==='disabled'?'请先启用应用':!canConnect()?'请检查推理模式与模型绑定':!countKeys()?'请先创建有效密钥':'应用已启用，推理模式支持实时接入，且已有有效密钥。此检查不验证推理连接。'+(owned()?' 可通过在线调试验证推理连接。':'')):'')+'</div>'+help+
+ '</section><section class="panel"><h2>应用信息</h2><dl class="facts">'+[
+  ['App ID','<code>app_demo_cascade_01</code>'],['推理模式','全级联'],['调用标识','<code>cascade</code>'],['LLM 绑定','本地 LLM'],['ASR 绑定','本地 ASR'],
+  ...(canConnect()?[['TTS 绑定','本地 TTS']]:[]),['云端工具','4 个 '+button('管理授权','grants')],['有效密钥',countKeys()+' 把'],['用途','演示语音应用']
+ ].map(([k,v])=>'<dt>'+k+'</dt><dd>'+v+'</dd>').join('')+'</dl></section></div>'
+}
+function render(){shell();$('#view').innerHTML=quick()}
+function dialog(title,content,trigger){restore=trigger;odDialog($('#demo-dialog'),{title,content:'<p>'+content+'</p>'})}
+function action(a,trigger){
+ if(a==='copy'){void (async()=>{const msg=await navigator.clipboard?.writeText(endpoint).then(()=>true,()=>false);state.copied=!!msg;trigger.textContent=msg?'已复制':'请手动选取地址';announce(msg?'已复制演示地址':'可在页面手动选取演示地址')})();return}
+ if(a==='check'){state.checked=true;$('#check-result').innerHTML=notice(state.access==='error'?'无法读取配置':state.access==='disabled'?'请先启用应用':!canConnect()?'请检查推理模式与模型绑定':!countKeys()?'请先创建有效密钥':'应用已启用，推理模式支持实时接入，且已有有效密钥。此检查不验证推理连接。'+(owned()?' 可通过在线调试验证推理连接。':''));return}
+ const targets={grants:['管理授权','保留应用的工具授权入口，交互不在本稿内。'],manage:['管理应用','保留现有管理及角色权限，本稿不改此流程。'],debug:['在线调试','此按钮在现有 Playground 中使用应用票据；原型不会创建连接或申请麦克风。'],keys:['管理密钥','现实入口：应用 → API 密钥，仅应用所有者可见。本稿不显示或复制任何密钥。'],docs:['接入文档','保留原来按应用打开的 SDK 文档。此原型只重排应用详情，不改独立文档。']}
+ if(targets[a])dialog(...targets[a],trigger)
+}
+document.addEventListener('click',e=>{
+ const target=e.target.closest('button[data-action]')
+ if(target&&!target.disabled)action(target.dataset.action,target)
+ if(e.target.closest('dialog [data-do=close]'))$('#demo-dialog').close()
+})
+$('#mock-access').onchange=e=>{state.access=e.target.value;state.checked=false;state.copied=false;render()}
+$('#theme').onclick=()=>{const dark=document.documentElement.dataset.theme!=='dark';document.documentElement.dataset.theme=dark?'dark':'light';$('#theme').innerHTML=icon(dark?'Sun':'Moon');$('#theme').setAttribute('aria-label',dark?'切换浅色主题':'切换深色主题')}
+$('#demo-dialog').addEventListener('close',()=>{if(restore?.isConnected)restore.focus()})
+$$('[data-icon]').forEach(n=>{n.innerHTML=icon(n.dataset.icon)})
+render()
+</script></body></html>

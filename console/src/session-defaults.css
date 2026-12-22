@@ -16,7 +16,16 @@
 .cfgParams .cfgRow {padding-block:var(--od-space-2)}
 .cfgControl {width:55%}
 .cfgControl input[type=number] {width:90px}
+.cfgToolCatalog,.cfgToolResults {min-width:0}
+.cfgToolCatalog .ant-input::placeholder {color:var(--od-muted);opacity:1}
+.cfgToolResults .cfgRow {min-height:var(--od-row);padding-block:var(--od-space-2)}
+.cfgToolResults .ant-empty-image {height:var(--od-space-6)}
+.cfgToolResults .ant-empty-description small {display:block;margin-top:var(--od-space-1)}
+.cfgToolPager {flex-wrap:wrap;gap:var(--od-space-2)}
+.cfgToolPager .tools {max-width:100%}
 @media(max-width:700px){
+  .cfgToolPager .ant-btn {min-height:var(--od-hit)}
+
   .cfgPick,.cfgControl,.cfgParams .cfgRow>div:first-child,.cfgPipeline .cfgRow>div:first-child {flex:0 0 100%}
   .cfgPick .ant-tag {display:none}
   .cfgSave .tools {margin-inline-start:auto}

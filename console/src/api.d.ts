@@ -1959,6 +1959,20 @@ export interface components {
             /** Ref */
             ref: string;
         };
+        /** ConsoleZoneOption */
+        ConsoleZoneOption: {
+            /**
+             * Aliases
+             * @default
+             */
+            aliases: string;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Offset */
+            offset: string;
+        };
         /** DashboardApp */
         DashboardApp: {
             /** Id */
@@ -2673,9 +2687,8 @@ export interface components {
             /**
              * Time Zone
              * @default UTC+08:00
-             * @enum {string}
              */
-            time_zone: "UTC+08:00" | "UTC" | "UTC-08:00" | "America/Los_Angeles";
+            time_zone: string;
             user: components["schemas"]["Profile"];
         };
         /** MixedImport */
@@ -3813,7 +3826,7 @@ export interface components {
             /** Site Name */
             site_name: string;
             /** Time Zone */
-            time_zone?: ("UTC+08:00" | "UTC" | "UTC-08:00" | "America/Los_Angeles") | null;
+            time_zone?: string | null;
             /** Version */
             version: number;
         };
@@ -3848,11 +3861,10 @@ export interface components {
             session_hours: number;
             /** Site Name */
             site_name: string;
-            /**
-             * Time Zone
-             * @enum {string}
-             */
-            time_zone: "UTC+08:00" | "UTC" | "UTC-08:00" | "America/Los_Angeles";
+            /** Time Zone */
+            time_zone: string;
+            /** Time Zones */
+            time_zones: components["schemas"]["ConsoleZoneOption"][];
             /** Version */
             version: number;
         };
