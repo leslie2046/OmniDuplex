@@ -8,6 +8,7 @@ import './tts-voice-library.css'
 type Voice=Schema['VoiceView']
 type InputVoice=Schema['VoiceInput']
 type Editor={type:'add'|'import'}|{type:'delete';voices:Voice[]}
+const PAGE_SIZE=10
 const unavailable=(v:Voice)=>v.default||Boolean(v.references)||Boolean(v.source)
 
 function csv(source:string, existing:Voice[]){
@@ -60,6 +61,8 @@ export function TTSVoiceLibrary({session,providerId,providerName,providerLogo,pr
   const heading=useRef<HTMLHeadingElement>(null)
   const [query,search]=useState('')
   const [source,filter]=useState('')
+  const [page,setPage]=useState(1)
+  const pageLabel=useRef<HTMLSpanElement>(null)
   const [selected,select]=useState<string[]>([])
   const [editor,edit]=useState<Editor>()
   const [input,setInput]=useState<InputVoice>({id:'',name:''})
@@ -74,6 +77,15 @@ export function TTSVoiceLibrary({session,providerId,providerName,providerLogo,pr
   const sources=syncSupported?[...(!qwen||systemCatalog?['system']:[]),qwen?'account':'clone','manual']:['preset','custom']
   const table=voices.filter(v=>(!source||source===voiceSource(v))&&
     (v.name+' '+v.id).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
+  const pages=Math.max(1,Math.ceil(table.length/PAGE_SIZE))
+  const current=Math.min(page,pages)
+  const offset=(current-1)*PAGE_SIZE
+  const visible=table.slice(offset,offset+PAGE_SIZE)
+  useEffect(()=>{if(page!==current)setPage(current)},[page,current])
+  function turnPage(next:number){
+    if(next===1||next===pages)pageLabel.current?.focus({preventScroll:true})
+    setPage(next)
+  }
   const parsed=csv(raw,voices)
   const valid=parsed.filter(row=>!row.error).map(({id,name})=>({id,name}))
   const duplicateId=voices.some(voice=>voice.id===input.id.trim())
@@ -163,8 +175,8 @@ export function TTSVoiceLibrary({session,providerId,providerName,providerLogo,pr
       {accountVoices&&!syncSupported&&<small>此模型使用账号音色。请在供应商平台取得与该模型匹配的音色 ID。</small>}
       {list.isPending?<div role="status"><Spin size="small"/> 正在读取音色目录</div>:list.isError?
         <Alert type="error" message="无法读取音色目录" action={<Button onClick={()=>void list.refetch()}>重试</Button>}/>:<>
-      <div className="ttsVoiceFilters"><Input allowClear prefix={<Icon name="Search"/>} aria-label="搜索音色名称或 ID" placeholder="搜索音色名称或 ID" value={query} onChange={e=>search(e.target.value)}/>
-        <Select aria-label="音色来源" value={source} onChange={filter} options={[{value:'',label:'全部来源'},...sources.map(value=>({value,label:sourceLabels[value]}))]}/></div>
+      <div className="ttsVoiceFilters"><Input allowClear prefix={<Icon name="Search"/>} aria-label="搜索音色名称或 ID" placeholder="搜索音色名称或 ID" value={query} onChange={e=>{search(e.target.value);setPage(1)}}/>
+        <Select aria-label="音色来源" value={source} onChange={value=>{filter(value);setPage(1)}} options={[{value:'',label:'全部来源'},...sources.map(value=>({value,label:sourceLabels[value]}))]}/></div>
       {preview&&<div className="ttsVoicePreview" role="status"><div>
         <b>试听 · {preview.voice.name}</b>
         {preview.error?<><small>试听失败，请重试</small><Button disabled={!canListen} onClick={()=>void listen(preview.voice)}>重试试听</Button></>:
@@ -174,18 +186,26 @@ export function TTSVoiceLibrary({session,providerId,providerName,providerLogo,pr
       {canManage&&!syncSupported&&<div className="title ttsVoiceBatch"><label className="catalogLabel"><input type="checkbox"
         ref={el=>{if(el)el.indeterminate=selectSome&&!selectAll}} disabled={!eligible.length} checked={selectAll}
         onChange={e=>select(e.target.checked?[...new Set([...selected,...eligible])]:selected.filter(id=>!eligible.includes(id)))}/>
-        全选当前可删除音色</label>
+        全选筛选结果中可删除的音色</label>
         <Button danger type="text" icon={<Icon name="Trash2"/>} disabled={!chosen.length||chosen.length>500}
           onClick={()=>open({type:'delete',voices:chosen})}>批量删除{chosen.length?'（'+chosen.length+'）':''}</Button></div>}
       {chosen.length>500&&canManage&&<small>每次最多删除 500 个音色。</small>}
-      {table.length?<><div className="wide"><Table<Voice> flat rowKey="id" dataSource={table} pagination={false} columns={[
+      {table.length?<><div className="wide"><Table<Voice> flat rowKey="id" dataSource={visible} pagination={false} columns={[
         ...(canManage&&!syncSupported?[{title:'选择',width:64,render:(_:unknown,v:Voice)=>checkbox(v)}]:[]),
         {title:'音色名称',render:(_,v)=>name(v)},{title:'音色 ID',render:(_,v)=><code className="ttsVoiceId">{v.id}</code>},
         {title:'来源',render:(_,v)=>badge(v)},{title:'操作',align:'right',width:176,render:(_,v)=>actions(v)},
-      ]}/></div><div className="narrow providerMobileModels ttsVoiceMobile">{table.map(v=><article key={v.id}>
+      ]}/></div><div className="narrow providerMobileModels ttsVoiceMobile">{visible.map(v=><article key={v.id}>
         <div className="tools">{canManage&&!syncSupported&&checkbox(v)}{name(v)}</div><code className="ttsVoiceId">{v.id}</code>
         <div className="title">{badge(v)}{actions(v)}</div>
-      </article>)}</div><small>显示 {table.length} 个 · 共 {voices.length} 个音色</small></>:
+      </article>)}</div><div className="title ttsVoicePager" role="group" aria-label="音色分页">
+        <small role="status">第 {offset+1}–{offset+visible.length} 项 · {table.length===voices.length
+          ?`共 ${voices.length} 个音色`:`匹配 ${table.length} / ${voices.length} 个音色`}</small>
+        {pages>1&&<div className="tools">
+          <Button disabled={current===1} onClick={()=>turnPage(current-1)}>上一页</Button>
+          <span ref={pageLabel} tabIndex={-1} aria-label="当前页" aria-live="polite">{current} / {pages}</span>
+          <Button disabled={current===pages} onClick={()=>turnPage(current+1)}>下一页</Button>
+        </div>}
+      </div></>:
         <Empty description={syncSupported&&!query.trim()&&(source===(qwen?'account':'clone')||!voices.length)&&!sync.isPending&&!sync.isError
           ? qwen?'此模型暂无可用的账号音色。已有音色 ID 时可手动添加。':'暂无复刻音色。MiniMax 会列出已用于语音合成的复刻音色。'
           : voices.length?'没有匹配的音色':accountVoices&&canManage?'暂无自定义音色，添加从供应商取得的音色 ID':'此模型暂无音色'}/>}
