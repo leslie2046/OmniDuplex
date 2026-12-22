@@ -3,7 +3,7 @@
 .appGrid { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:var(--od-gap) }
 .appCard { grid-template-rows:auto 1fr auto auto }
 .appCard a { color:var(--od-link);text-decoration:none }
-.appCard a:hover { text-decoration:underline }
+.appCard a:not(.od-card-link):hover { text-decoration:underline }
 .keyRow { display:grid;grid-template-columns:1fr 1fr auto;gap:var(--od-space-4);align-items:center;border-top:1px solid var(--od-line);padding-top:var(--od-space-4) }
 .keyRow small { margin-top:var(--od-space-1) }
 .appForm,.appForm label { display:grid;grid-template-columns:minmax(0,1fr);gap:var(--od-space-4);overflow-wrap:anywhere }
@@ -25,7 +25,7 @@ pre.snippet { white-space:pre-wrap;max-height:45vh;overflow:auto }
 .appModel { display:flex;align-items:center;gap:var(--od-space-2);color:var(--od-muted);font-size:var(--od-caption) }
 .appFacts { display:flex;gap:var(--od-space-2);background:var(--od-bg);padding:var(--od-space-3);border-radius:var(--od-control-radius) }
 .appFacts>div { flex:1;min-width:0 }
-.appFacts b { display:block;font-size:var(--od-heading);margin-top:var(--od-space-1) }
+.appFacts b { display:block;margin-top:var(--od-space-1) }
 .appCardActions { border-top:1px solid var(--od-line);padding-top:var(--od-space-4);margin-top:auto }
 .appCardActions>.ant-btn { padding-inline:0 }
 .appOnboarding { position:relative;overflow:hidden;background:var(--od-hero);padding:var(--od-space-8) }

@@ -16,8 +16,8 @@ const healthNames={healthy:'健康',unreachable:'健康探测失败',unknown:'�
 const icons={ cascade:'Cpu','minicpm-o':'AudioLines',aura:'AudioLines'} as const
 const route=(id:Mode)=>'/services/'+id
 const badge=(s:Service)=><span className={'state '+(s.health==='healthy'?'active':s.health==='unreachable'?'pending':'')}>{healthNames[s.health]}</span>
-const ms=(n:number|null|undefined)=>n==null?'—':n+' ms'
-const failureRate=(s:Service)=>s.measured_responses?((s.failed_responses||0)/s.measured_responses*100).toFixed(1)+'%':'—'
+const metric=(value:string|number,unit='')=><b><strong className="od-card-metric-value">{value}</strong>{value!=='—'&&unit}</b>
+const failureRate=(s:Service)=>s.measured_responses?((s.failed_responses||0)/s.measured_responses*100).toFixed(1):'—'
 
 export default function InferencePanel({session,serviceId,detailTab}:{session:Session;serviceId?:string;detailTab?:string}){
   const policyQuery=useAlertPolicies(session.user.id,session.user.role==='admin')
@@ -43,8 +43,8 @@ export default function InferencePanel({session,serviceId,detailTab}:{session:Se
     <div className="inferenceGrid">{services.map(s=>{
       const {running,ready,note}=runtimeCounts(forService(s.id),sharedCascade)
       return <section className="panel od-card-entry" key={s.id}><div className="title"><div className="identity"><i><Icon name={icons[s.id]} size={24}/></i><div><h2><a className="od-card-link" href={route(s.id)} onClick={followLink} aria-label={appModes[s.id]+'服务详情'}>{appModes[s.id]}</a></h2><small>{s.id}</small></div></div>{badge(s)}</div>
-      <div className="serviceFacts"><div><small>网关会话</small><b>{s.active_sessions??'—'}</b></div><div><small>运行容器</small><b>{running}</b></div><div><small>推理阶段就绪</small><b>{ready}</b></div></div>
-      <div className="servicePerformanceFacts"><small>响应性能 · 近 24 小时</small><div className="serviceFacts"><div><small>平均首音</small><b>{ms(s.avg_ttfa_ms)}</b></div><div><small>首音 P95</small><b>{ms(s.p95_ttfa_ms)}</b></div><div><small>响应失败率</small><b>{failureRate(s)}</b></div></div></div>
+      <div className="serviceFacts"><div><small>网关会话</small>{metric(s.active_sessions??'—')}</div><div><small>运行容器</small>{metric(running)}</div><div><small>推理阶段就绪</small>{metric(ready)}</div></div>
+      <div className="servicePerformanceFacts"><small>响应性能 · 近 24 小时</small><div className="serviceFacts"><div><small>平均首音</small>{metric(s.avg_ttfa_ms??'—',' ms')}</div><div><small>首音 P95</small>{metric(s.p95_ttfa_ms??'—',' ms')}</div><div><small>响应失败率</small>{metric(failureRate(s),'%')}</div></div></div>
       {note&&<small role="status">{note}</small>}
       </section>
     })}</div>

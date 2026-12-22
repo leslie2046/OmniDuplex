@@ -80,29 +80,20 @@ function Parameters({remoteAsr,view,profile,spec,defaults,onApply,stage}:{remote
   </div>
 }
 
-function TTSModelSettings({choices,draft,service,onApply}:{choices:TTSChoice[];draft:Draft;service?:Defaults;onApply:(id:string|null,values:TTSValues,defaults?:Defaults)=>void}){
-  const [id,setId]=useState(draft.tts_model_id??'')
+function LocalTtsSettings({draft,service,onApply}:{draft:Draft;service?:Defaults;onApply:(defaults:Defaults)=>void}){
   const [speaker,setSpeaker]=useState(draft.defaults.tts_speaker??service?.tts_speaker??undefined)
   const defaultInstruct=localTtsPrompt(service?.tts_instruct)
   const [instruct,setInstruct]=useState(()=>draft.defaults.tts_instruct?.trim()?draft.defaults.tts_instruct:defaultInstruct)
   const ttsPrompt=instruct.trim()?instruct:defaultInstruct
-  const model=choices.find(item=>item.id===id)
   return <div className="appForm">
-    <label>TTS 模型<Select aria-label="TTS 模型" value={id} onChange={setId} options={[
-      {value:'',label:'本地 TTS'},
-      ...choices.map(m=>({value:m.id,label:m.provider_name+' / '+m.model_id})),
-      ...(id&&!model?[{value:id,label:'当前绑定不可用',disabled:true}]:[])
-    ]}/></label>
-    {model?<TTSParameters key={id} model={model} values={id===draft.tts_model_id?draft.tts_parameters??{}:{}}
-      onApply={values=>onApply(id,values)}/>:id?<Alert type="warning" message="当前 TTS 模型不可用，请选择其他模型。"/>:<>
-      <LocalTtsFields speaker={speaker} instruct={instruct} onSpeaker={setSpeaker} onInstruct={setInstruct}/>
-      <div className="appFormActions">
-        <Button type="link" onClick={()=>{setSpeaker(service?.tts_speaker??undefined);setInstruct(defaultInstruct)}}>恢复默认值</Button>
-        <Button type="primary" onClick={()=>onApply(null,{},{
-          ...draft.defaults,tts_speaker:speaker!==service?.tts_speaker?speaker??null:null,
-          tts_instruct:ttsPrompt===service?.tts_instruct?null:ttsPrompt,
-        })}>确定</Button>
-      </div></>}
+    <LocalTtsFields speaker={speaker} instruct={instruct} onSpeaker={setSpeaker} onInstruct={setInstruct}/>
+    <div className="appFormActions">
+      <Button type="link" onClick={()=>{setSpeaker(service?.tts_speaker??undefined);setInstruct(defaultInstruct)}}>恢复默认值</Button>
+      <Button type="primary" onClick={()=>onApply({
+        ...draft.defaults,tts_speaker:speaker!==service?.tts_speaker?speaker??null:null,
+        tts_instruct:ttsPrompt===service?.tts_instruct?null:ttsPrompt,
+      })}>确定</Button>
+    </div>
   </div>
 }
 
@@ -124,15 +115,40 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
   const tts=useTtsCatalog(session.user.id,api,app.tts_model_id?app.id:undefined)
   function stageRow(stage:Stage){
     if(stage==='tts'){
-      const current=tts.data?.find(m=>m.id===draft.tts_model_id)
-      const form=<TTSModelSettings choices={tts.data??[]} draft={draft} service={view.service_defaults}
-        onApply={(tts_model_id,tts_parameters,defaults)=>{change({tts_model_id,tts_parameters,...(defaults?{defaults}:{})});setOpen(undefined)}}/>
+      const id=draft.tts_model_id??''
+      const choices: TTSChoice[]=api&&!tts.isError?tts.data??[]:[]
+      const current=choices.find(m=>m.id===id)
+      const unavailable=Boolean(id&&!current)
+      const settingsOpen=open===stage&&!unavailable
+      const unavailableLabel=api&&tts.isPending&&!tts.isError?'正在读取当前绑定…':tts.isError?'无法读取当前绑定':'当前绑定不可用'
+      const options=[{value:'',label:<ModelName empty="本地 TTS"/>},
+        ...choices.map(m=>({value:m.id,label:<ModelName item={m} empty=""/>})),
+        ...(unavailable?[{value:id,label:<ModelName empty={unavailableLabel}/>,disabled:true}]:[])]
+      const apply=(patch:Partial<Draft>)=>{change(patch);setOpen(undefined)}
+      const form=!unavailable&&<div className="appForm">
+        <small>{current?current.provider_name+' / '+current.model_id:'本地 TTS'}</small>
+        {current?<TTSParameters key={id} model={current} values={draft.tts_parameters??{}}
+          onApply={(values:TTSValues)=>apply({tts_parameters:values})}/>:
+          <LocalTtsSettings key="local" draft={draft} service={view.service_defaults} onApply={defaults=>apply({defaults})}/>}
+      </div>
       return <Row key="tts" title={labels.tts} hint="TTS">
-        <div className="cfgPick"><ModelName item={current} empty={draft.tts_model_id?'当前绑定不可用':'本地 TTS'}/>
-          <Button type="text" aria-label="配置语音合成" icon={<Icon name="SlidersHorizontal"/>} onClick={()=>setOpen(stage)}/>
-          {mobile?<Drawer placement="bottom" height="auto" title="配置语音合成" open={open===stage} onClose={()=>setOpen(undefined)}>{open===stage&&form}</Drawer>:
-            <Dialog title="配置语音合成" open={open===stage} onCancel={()=>setOpen(undefined)} footer={null}>{open===stage&&form}</Dialog>}
+        <div className="cfgPick">
+          <Select aria-label="TTS 模型" variant="borderless" value={id} options={options} loading={api&&tts.isFetching}
+            onChange={(value:string)=>{
+              if(value===id||value&&!choices.some(m=>m.id===value))return
+              setOpen(undefined)
+              // Voice and overrides belong to the exact binding, even when model names repeat.
+              change({tts_model_id:value||null,tts_parameters:{}})
+            }}/>
+          <Button className="cfgTtsSettings" type="text" aria-label="配置语音合成" aria-haspopup="dialog" disabled={unavailable}
+            icon={<Icon name="SlidersHorizontal"/>} onClick={()=>setOpen(stage)}/>
+          {mobile?<Drawer placement="bottom" height="auto" title="配置语音合成" open={settingsOpen} onClose={()=>setOpen(undefined)}>{settingsOpen&&form}</Drawer>:
+            <Dialog title="配置语音合成" open={settingsOpen} onCancel={()=>setOpen(undefined)} footer={null}>{settingsOpen&&form}</Dialog>}
         </div>
+        {api&&tts.isError?<Alert className="cfgTtsStatus" type="warning" message="无法读取云端 TTS 模型目录，原绑定不会自动改为本地。"
+          action={<Button aria-label="重试读取 TTS 模型目录" onClick={()=>void tts.refetch()}>重试</Button>}/>:
+          unavailable&&tts.isSuccess?<Alert className="cfgTtsStatus" type="warning" message="当前绑定不可用，请重新选择可用模型。"/>:
+          api&&tts.isSuccess&&!choices.length?<small className="cfgTtsStatus">当前没有可用的云端 TTS 模型。</small>:null}
       </Row>
     }
     const llm=stage==='llm',asr=stage==='asr'

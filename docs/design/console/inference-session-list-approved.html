@@ -1,0 +1,86 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OmniDuplex · 推理与会话交互评审</title>
+<link rel="stylesheet" href="ui/tokens.css"><link rel="stylesheet" href="ui/console.css"><link rel="stylesheet" href="ui/controls.css"><link rel="stylesheet" href="ui/components.css"><style>
+[hidden]{display:none!important}html{scrollbar-gutter:stable}body{padding:0}header{position:static;padding:var(--od-space-3) var(--od-space-6);height:auto}header .brand{height:auto}
+main{width:min(100%,1100px);max-width:none;margin:0 auto;padding:var(--od-space-6);display:grid;gap:var(--od-gap)}
+.review-nav{display:flex;flex-wrap:wrap;align-items:center;gap:var(--od-space-2);margin-top:var(--od-space-2)}
+.review-nav button{min-height:var(--od-hit)}[aria-pressed=true]{color:var(--od-link);background:var(--od-selected);font-weight:700}
+.panel,.plain-card{background:var(--od-surface);border:1px solid var(--od-line);border-radius:var(--od-panel-radius);padding:var(--od-gap);min-width:0}
+.card-grid{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:var(--od-gap)}
+.app-example{align-self:start}.example-hint{display:block;margin-top:var(--od-space-2)}
+.infoheading .dot,.card-top .dot{color:var(--od-success);white-space:nowrap}.dot[data-inactive=true]{color:var(--od-muted)}.facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--od-space-2);margin-block:var(--od-space-3)}.facts div{min-width:0}
+.facts small{display:block}.app-facts{background:var(--od-bg);border-radius:var(--od-control-radius);padding:var(--od-space-3)}
+.app-facts strong,.service-facts strong{font-family:var(--od-font);font-size:var(--od-heading);font-weight:700;overflow-wrap:anywhere}
+[data-compare=before] .service-facts strong{font-weight:400}.service-facts .unit{font-size:var(--od-heading);font-weight:400;color:var(--od-text);margin-inline-start:var(--od-space-1)}
+.performance-box{border-top:1px solid var(--od-line);margin-top:var(--od-space-4);padding-top:var(--od-space-3)}
+#health{margin-block:var(--od-space-3)}#health .detailCaption{margin-top:var(--od-space-3)}#health .state-pill{border:1px solid var(--od-line);padding:var(--od-space-1) var(--od-space-2);border-radius:var(--od-control-radius);color:var(--od-success);white-space:nowrap}#health .state-pill[data-status=unknown]{color:var(--od-muted)}#health .state-pill[data-status=unreachable]{color:var(--od-warning)}
+.table-area{margin-top:var(--od-space-3);min-width:0}.records{width:100%;table-layout:fixed;border-collapse:collapse}.records th,.records td{padding:var(--od-space-3) var(--od-space-2);text-align:left;border-bottom:1px solid var(--od-line);overflow-wrap:anywhere}.records th{background:var(--od-bg);font-weight:400;color:var(--od-muted)}.records th:last-child,.records td:last-child{text-align:right}
+.records td:last-child button{margin-inline-start:auto}.records tbody tr[data-activate=true]:hover,.records tbody tr[data-activate=true]:focus-within,.narrow-records article[data-activate=true]:is(:hover,:focus-within){background:var(--od-selected)}
+[data-activate=true]{cursor:pointer}.row-action{font-weight:600}.records code,.narrow-records code,.full-id{font-family:var(--od-mono);word-break:break-word}
+.narrow-records{display:none}.narrow-records article{padding:var(--od-space-3);border-bottom:1px solid var(--od-line)}.narrow-records dl{margin:var(--od-space-2) 0 0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--od-space-1) var(--od-space-3)}.narrow-records dd{text-align:start}
+.drawer-body{padding:var(--od-space-6);display:grid;gap:var(--od-space-4)}.drawer-body details,.conversation{padding:var(--od-space-3);border:1px solid var(--od-line);border-radius:var(--od-control-radius)}.drawer-body summary{cursor:pointer}.drawer-body dl{display:grid;grid-template-columns:auto 1fr;gap:var(--od-space-2);margin-top:var(--od-space-3)}.drawer-body dd{text-align:end}
+#sample-detail{inline-size:min(790px,100vw);max-inline-size:100vw;max-block-size:100dvh;height:100dvh;margin:0 0 0 auto;inset:0 0 0 auto;padding:0;border-radius:0;border:1px solid var(--od-line);background:var(--od-surface);color:var(--od-text)}#sample-detail::backdrop{background:var(--od-overlay)}
+.drawer-head{display:flex;justify-content:space-between;align-items:center;padding:var(--od-space-4) var(--od-space-6);border-bottom:1px solid var(--od-line)}
+@media(max-width:700px){main,header{padding:var(--od-space-3)}.card-grid{grid-template-columns:minmax(0,1fr)}.wide-records{display:none}.narrow-records{display:block}.review-nav button{padding-inline:var(--od-space-2)}header .brand{font-size:var(--od-heading)}#sample-detail .drawer-body{padding:var(--od-space-4)}}
+</style></head><body>
+<header><div class="brand"><i data-icon="AudioLines"></i>OmniDuplex</div><button type="button" id="theme" aria-label="切换深浅主题"><span data-icon="Moon"></span></button></header>
+<main id="review" data-compare="after">
+<div class="between"><div><h1>推理与会话交互评审</h1><small>仅覆盖标注区域 · 合成数据 · 不连接服务</small></div><div class="review-nav" role="group" aria-label="现状和优化"><button type="button" data-version="before" aria-pressed="false">现状对照</button><button type="button" data-version="after" aria-pressed="true">优化方案</button></div></div>
+<nav class="review-nav" aria-label="评审场景"><button type="button" data-scene="runtime" aria-pressed="true">推理服务</button><button type="button" data-scene="dashboard" aria-pressed="false">仪表盘 · 会话记录</button><button type="button" data-scene="logs" aria-pressed="false">应用 · 会话日志</button></nav>
+<div id="surface"></div><span id="announce" role="status"></span></main>
+<dialog id="sample-detail" aria-labelledby="detail-title">
+<div class="drawer-head"><h2 id="detail-title">会话详情</h2><button type="button" aria-label="关闭会话详情" id="close" data-icon="X"></button></div>
+<div class="drawer-body" id="detail-body"></div>
+</dialog>
+<script src="ui/icons.js"></script><script>
+const $=(s,r=document)=>r.querySelector(s);
+let scene='runtime',version='after',health='healthy',from;
+const sample=[
+ {id:'ses_demo_0a1b2c3d4567',app:'演示语音助手',user:'测试成员',state:'已结束',start:'2026-12-22 09:20:00',end:'2026-12-22 09:22:15',duration:'00:02:15'},
+ {id:'ses_demo_111122223333',app:'演示服务台',user:'示例用户',state:'已结束',start:'2026-12-22 09:10:00',end:'2026-12-22 09:10:26',duration:'00:00:26'}
+];
+const healthNames={healthy:'健康',unknown:'健康状态未知',unreachable:'健康探测失败'};
+const metric=(label,value,unit='')=>'<div><small>'+label+'</small><strong>'+value+'</strong>'+(unit?'<span class="unit">'+unit+'</span>':'')+'</div>';
+const rows=()=>scene==='logs'?sample.map(r=>({...r,app:sample[0].app})):sample;
+function renderRuntime(){
+ $('#surface').innerHTML='<section class="plain-card" id="health"><div class="between infoheading"><div><h2>推理服务 → 全级联 · 详情标题</h2><small>只变更正常状态的文案，不调整探测与判定。</small></div><label class="row"><small>模拟状态</small><select id="health-select" aria-label="模拟健康状态"><option value="healthy">正常</option><option value="unknown">未知</option><option value="unreachable">探测失败</option></select></label></div><div class="row detailCaption"><h2>全级联</h2><span class="state-pill" data-status="'+health+'">● '+(health==='healthy'&&version==='before'?'健康端点正常':healthNames[health])+'</span></div></section>'+
+ '<div class="card-grid"><section class="plain-card"><h2>推理服务 · 全级联</h2><div class="facts service-facts">'+metric('网关会话','0')+metric('运行容器','9 / 9')+metric('推理阶段就绪','8 / 8')+'</div>'+
+ '<div class="performance-box"><small>响应性能 · 近 24 小时</small><div class="facts service-facts">'+metric('平均首音','2480','ms')+metric('首音 P95','4095','ms')+metric('响应失败率','0.0','%')+'</div></div></section>'+
+ '<section class="plain-card app-example"><h2>应用 · 数字样式参照</h2><div class="facts app-facts">'+metric('今日会话','—')+metric('云端工具','4')+metric('有效密钥','0')+'</div><small class="example-hint">左侧只对齐数值的字体、字重和字号；单位字号和字重不动。</small></section></div>';
+ const control=$('#health-select');control.value=health;control.onchange=e=>{health=e.target.value;renderRuntime();$('#health-select').focus()};
+}
+function details(i){return '<button type="button" class="text row-action" data-details="'+i+'">详情</button>'}
+function renderRecords(){
+ const inApp=scene==='logs', active=version==='after';
+ const keys=inApp?['id','user','state','duration','start']:['id','app','user','state','start','end'];
+ const labels={id:'会话 ID',app:'应用',user:'用户',state:'状态',duration:'时长',start:'开始时间',end:'结束时间'};
+ const val=(r,key)=>key==='id'?'<code>'+r.id+'</code>':key==='state'?(inApp?'已结束':'已完成'):r[key];
+ $('#surface').innerHTML='<section class="panel"><div class="between"><div><h2>'+(inApp?'会话日志':'会话记录')+'</h2><small>'+(active?'点击行内非控件区域，或使用「详情」按钮。':'现状：点击右侧「详情」按钮。')+'</small></div><input type="search" aria-label="搜索会话 ID" placeholder="搜索会话 ID"></div>'+
+ '<div class="table-area wide-records"><table class="records" aria-label="'+(inApp?'应用会话日志':'仪表盘会话记录')+'"><thead><tr>'+keys.map(k=>'<th scope="col">'+labels[k]+'</th>').join('')+'<th scope="col">操作</th></tr></thead><tbody>'+
+ rows().map((r,i)=>'<tr data-record="'+i+'" data-activate="'+active+'">'+keys.map(k=>'<td>'+val(r,k)+'</td>').join('')+'<td>'+details(i)+'</td></tr>').join('')+'</tbody></table></div>'+
+ '<div class="table-area narrow-records">'+rows().map((r,i)=>'<article data-record="'+i+'" data-activate="'+active+'"><div class="between"><code>'+r.id+'</code>'+details(i)+'</div><dl>'+keys.filter(k=>k!=='id').map(k=>'<dt>'+labels[k]+'</dt><dd>'+val(r,k)+'</dd>').join('')+'</dl></article>').join('')+'</div>'+
+ '<small id="row-count">共 '+rows().length+' 条</small></section>';
+ const search=$('input[type=search]');search.oninput=()=>{const value=search.value.toLowerCase().trim();$('#surface').querySelectorAll('[data-record]').forEach(el=>el.hidden=!rows()[Number(el.dataset.record)].id.includes(value));$('#row-count').textContent='共 '+rows().filter(r=>r.id.includes(value)).length+' 条'};
+}
+function openDetails(index,trigger){
+ const r=rows()[index];if(!r||$('#sample-detail').open)return;
+ from=trigger;
+ $('#detail-body').innerHTML='<div class="between"><code class="full-id">'+r.id+'</code><span class="dot">已结束</span></div><details><summary>连接参数 · '+r.app+'　浏览器 · 全级联 · '+r.duration+'</summary><dl><dt>应用</dt><dd>'+r.app+'</dd><dt>用户</dt><dd>'+r.user+'</dd><dt>开始时间</dt><dd>'+r.start+'</dd></dl></details>'+
+ '<section class="conversation"><h3>逐轮对话</h3><p>此处复用现有详情内容。此评审不显示真实会话文本、录音或 Trace。</p></section>'+
+ (scene==='dashboard'?'<button type="button" id="app-logs">查看应用日志</button>':'');
+ const logs=$('#app-logs');if(logs)logs.onclick=()=>{$('#sample-detail').close();switchScene('logs')};
+ $('#sample-detail').showModal();$('#close').focus();$('#announce').textContent='';
+}
+function switchScene(next){scene=next;document.querySelectorAll('[data-scene]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.scene===scene)));scene==='runtime'?renderRuntime():renderRecords()}
+document.addEventListener('click',e=>{
+ const sceneButton=e.target.closest('[data-scene]');if(sceneButton){switchScene(sceneButton.dataset.scene);return;}
+ const comp=e.target.closest('[data-version]');if(comp){version=comp.dataset.version;$('#review').dataset.compare=version;document.querySelectorAll('[data-version]').forEach(b=>b.setAttribute('aria-pressed',String(b===comp)));switchScene(scene);return;}
+ const button=e.target.closest('[data-details]');if(button){openDetails(Number(button.dataset.details),button);return;}
+ const row=e.target.closest('[data-activate=true]');if(!row||e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.target.closest('a,button,input,select,textarea,[role=button]')||String(document.getSelection()).trim())return;
+ openDetails(Number(row.dataset.record),row.querySelector('button[data-details]'));
+});
+$('#close').onclick=()=>$('#sample-detail').close();
+$('#sample-detail').addEventListener('close',()=>{if(from?.isConnected)from.focus({preventScroll:true});from=null;});
+$('#theme').onclick=e=>{const root=document.documentElement;root.dataset.theme=root.dataset.theme==='dark'?'light':'dark';e.currentTarget.innerHTML=icons[root.dataset.theme==='dark'?'Sun':'Moon']};
+document.querySelectorAll('[data-icon]').forEach(el=>el.innerHTML=icons[el.dataset.icon]??'');
+switchScene('runtime');
+</script></body></html>

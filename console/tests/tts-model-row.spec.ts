@@ -1,0 +1,137 @@
+import {expect,test,type Page} from '@playwright/test'
+import {modelSchema} from './config-fixture'
+import type {Schema} from '../src/api-contract'
+
+const first:Schema['TTSChoice']={id:'binding_a',provider_name:'演示供应商 A',model_id:'voice-model',alias:'voice-model',
+  default_voice:'a_voice',voices:[{id:'a_voice',name:'音色 A',preset:true,default:true,references:0}],
+  parameters:{volume:{label:'音量',type:'number',exclusive_min:false,default:1.2,min:0.1,max:2}}}
+const second:Schema['TTSChoice']={...first,id:'binding_b',provider_name:'演示供应商 B',
+  default_voice:'b_voice',voices:[{id:'b_voice',name:'音色 B',preset:true,default:true,references:0}],
+  parameters:{volume:{...first.parameters.volume,default:0.8}}}
+const before={allow_override:true,tts_speaker:'Ryan',tts_instruct:'本地提示词已保存'}
+const initial={id:'demo',name:'语音示例',owner_id:2,creator:'fixture',enabled:true,model:'cascade',
+  version:1,active_keys:0,tts_model_id:first.id,tts_parameters:{voice:'a_voice',volume:1.65}}
+
+async function fixture(page:Page,{status=200,choices=[first,second]}:{status?:number;choices?:Schema['TTSChoice'][]}={}){
+  let app={...initial}
+  let defaults={...before}
+  const patches:Schema['Configuration'][]=[]
+  await modelSchema(page)
+  await page.route('**/api/me',r=>r.fulfill({json:{csrf:'fixture',user:{id:1,name:'普通成员',role:'user',status:'active'}}}))
+  await page.route('**/api/me/apps',r=>r.fulfill({json:[app]}))
+  await page.route('**/api/me/apps/available-api-asr-models',r=>r.fulfill({json:[]}))
+  await page.route('**/api/me/apps/available-api-tts-models*',r=>{
+    expect(new URL(r.request().url()).searchParams.get('app_id')).toBe(app.tts_model_id?'demo':null)
+    return r.fulfill({status,json:status===200?choices:{detail:'fixture'}})
+  })
+  await page.route('**/api/me/apps/demo/defaults',r=>r.fulfill({json:{version:app.version,model:app.model,
+    defaults,service_defaults:{tts_speaker:'Vivian',tts_instruct:'服务提示词'}}}))
+  await page.route('**/api/me/apps/demo/configuration',r=>{
+    expect(r.request().method()).toBe('PATCH')
+    expect(r.request().headers()['x-csrf-token']).toBe('fixture')
+    const patch=r.request().postDataJSON() as Schema['Configuration']
+    patches.push(patch)
+    app={...app,version:app.version+1,tts_model_id:patch.tts_model_id!,
+      tts_parameters:patch.tts_parameters as typeof initial.tts_parameters}
+    defaults=patch.defaults as typeof before
+    return r.fulfill({json:app})
+  })
+  return {patches,restore:()=>{status=200}}
+}
+
+async function selectModel(page:Page,label:string){
+  const picker=page.getByRole('combobox',{name:'TTS 模型',exact:true})
+  await picker.press('ArrowDown')
+  await page.locator('.ant-select-dropdown:visible').getByText(label,{exact:true}).click()
+}
+
+async function save(page:Page){
+  await page.getByRole('button',{name:'保存配置',exact:true}).click()
+  await page.getByRole('dialog',{name:'保存应用配置'}).getByRole('button',{name:'确认保存'}).click()
+  await expect(page.getByRole('button',{name:'保存配置',exact:true})).toHaveCount(0)
+}
+
+for(const [width,theme] of [[1440,'light'],[390,'dark']] as const){
+  test('TTS 行内选择绑定，弹窗参数隔离并按既有草稿时机保存 · '+width+' '+theme, async({page},info)=>{
+    await page.setViewportSize({width,height:width===390?844:920})
+    await page.addInitScript(value=>localStorage.setItem('od-theme',value),theme)
+    const {patches}=await fixture(page)
+    await page.goto('/apps/demo/model')
+    const settings=page.getByRole('button',{name:'配置语音合成',exact:true})
+    const modal=page.getByRole('dialog',{name:'配置语音合成'})
+    const ttsRow=settings.locator('..')
+    await expect(ttsRow).toContainText('演示供应商 A / voice-model')
+    await expect(ttsRow.getByRole('combobox',{name:'TTS 模型',exact:true})).toBeVisible()
+    await settings.click()
+    await expect(modal.getByRole('combobox',{name:'TTS 模型',exact:true})).toHaveCount(0)
+    await expect(modal.getByRole('spinbutton',{name:'音量',exact:true})).toHaveValue('1.65')
+    await modal.getByRole('spinbutton',{name:'音量',exact:true}).fill('1.73')
+    await page.keyboard.press('Escape')
+    await expect(modal).toBeHidden()
+    await settings.click()
+    await expect(modal.getByRole('spinbutton',{name:'音量',exact:true})).toHaveValue('1.65')
+    await page.keyboard.press('Escape')
+    await expect(modal).toBeHidden()
+    await selectModel(page,'演示供应商 B / voice-model')
+    await expect(page.getByRole('button',{name:'保存配置',exact:true})).toBeVisible()
+    await settings.click()
+    await expect(modal.getByRole('switch',{name:'自定义音量'})).not.toBeChecked()
+    await expect(modal.getByRole('spinbutton',{name:'音量',exact:true})).toHaveValue('0.8')
+    await expect(modal.getByRole('combobox',{name:'音色',exact:true})).toBeDisabled()
+    await expect(modal).toContainText('音色 B')
+    await expect(modal).not.toContainText('音色 A')
+    await page.screenshot({path:info.outputPath('tts-picker-parameters-'+width+'-'+theme+'.png')})
+    await page.keyboard.press('Escape')
+    await expect(modal).toBeHidden()
+    await page.getByRole('button',{name:'撤销修改',exact:true}).click()
+    await expect(ttsRow).toContainText('演示供应商 A / voice-model')
+    await settings.click()
+    await expect(modal.getByRole('spinbutton',{name:'音量',exact:true})).toHaveValue('1.65')
+    await page.keyboard.press('Escape')
+    await expect(modal).toBeHidden()
+    expect(patches).toHaveLength(0)
+    await selectModel(page,'演示供应商 B / voice-model')
+    await save(page)
+    expect(patches[0]).toMatchObject({tts_model_id:'binding_b',tts_parameters:{},defaults:before})
+    expect(Object.keys(patches[0].tts_parameters??{})).toEqual([])
+    await settings.click()
+    await modal.getByRole('switch',{name:'自定义音量'}).click()
+    await modal.getByRole('spinbutton',{name:'音量',exact:true}).fill('1.12')
+    await modal.getByRole('button',{name:/^确\s*定$/}).click()
+    await expect(modal).toBeHidden()
+    expect(patches).toHaveLength(1)
+    await save(page)
+    expect(patches[1]).toMatchObject({tts_model_id:'binding_b',tts_parameters:{volume:1.12}})
+    await selectModel(page,'本地 TTS')
+    await settings.click()
+    await expect(modal.getByRole('combobox',{name:'发音人'})).toBeVisible()
+    await expect(modal.getByRole('textbox',{name:'合成提示词'})).toHaveValue(before.tts_instruct)
+    await expect(modal.getByRole('spinbutton',{name:'音量',exact:true})).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(modal).toBeHidden()
+    await save(page)
+    expect(patches[2]).toMatchObject({tts_model_id:null,tts_parameters:{},defaults:before})
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width)
+  })
+}
+
+test('目录读取失败与绑定缺失不回退本地，设置不开放且可精确换绑',async({page})=>{
+  const {patches,restore}=await fixture(page,{status:403,choices:[second]})
+  await page.goto('/apps/demo/model')
+  const settings=page.getByRole('button',{name:'配置语音合成',exact:true})
+  const row=settings.locator('..')
+  await expect(row).toContainText('无法读取当前绑定')
+  await expect(settings).toBeDisabled()
+  await expect(page.getByText('无法读取云端 TTS 模型目录，原绑定不会自动改为本地。')).toBeVisible()
+  expect(patches).toHaveLength(0)
+  restore()
+  await page.getByRole('button',{name:'重试读取 TTS 模型目录',exact:true}).click()
+  await expect(row).toContainText('当前绑定不可用')
+  await expect(settings).toBeDisabled()
+  await expect(page.getByText('当前绑定不可用，请重新选择可用模型。')).toBeVisible()
+  expect(patches).toHaveLength(0)
+  await selectModel(page,'演示供应商 B / voice-model')
+  await expect(settings).toBeEnabled()
+  await save(page)
+  expect(patches[0]).toMatchObject({tts_model_id:'binding_b',tts_parameters:{}})
+})

@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Empty, Icon, Input, Pagination, Select, Spin, Table } from './ui'
+import { Alert, Button, Empty, Icon, Input, Pagination, Select, Spin, Table, drawerRow } from './ui'
 import { currentConsoleZone, formatTime, request } from './client'
 import { consoleZone } from './console-time'
 import type { components } from './api'
@@ -40,7 +40,9 @@ export default function SessionLogs({appId,userId,ownApp}:{appId:string;userId:n
   const zoneLabel=consoleZone(currentConsoleZone()).label
   const filtered=!!(q||status||channel)
   const searchLabel=ownApp?'搜索会话 ID 或密钥名称':'搜索会话 ID'
-  const action=(row:Log)=><Button type="link" onClick={e=>{trigger.current=e.currentTarget;setDetail(row)}}>详情</Button>
+  const open=(row:Log,element:HTMLElement)=>{trigger.current=element;setDetail(row)}
+  const rowAction=(row:Log)=>drawerRow(element=>open(row,element))
+  const action=(row:Log)=><Button type="link" aria-haspopup="dialog" onClick={event=>open(row,event.currentTarget)}>详情</Button>
   return <><section className="panel">
     <div className="title"><h2>会话日志</h2>
       <Button icon={<Icon name="RotateCcw"/>} loading={list.isFetching}
@@ -59,7 +61,7 @@ export default function SessionLogs({appId,userId,ownApp}:{appId:string;userId:n
     <small>时间使用 <b>{zoneLabel}</b></small>
     {list.error?<Alert type="error" message="无法加载会话日志，请刷新重试。"/>:
       list.isPending?<Spin/>:!rows.length?<Empty description={filtered?'没有匹配的会话':'暂无会话记录'}/>:<>
-        <div className="wide"><Table<Log> rowKey="id" dataSource={rows} pagination={false} columns={[
+        <div className="wide"><Table<Log> rowKey="id" dataSource={rows} onRow={rowAction} pagination={false} columns={[
           {title:'会话 ID',render:(_,row)=><code title={row.id}>{row.id.slice(0,12)}…{row.id.slice(-6)}</code>},
           {title:'用户',render:(_,row)=>row.user_username??'—'},
           {title:'状态',render:(_,row)=>badge(row)},
@@ -67,7 +69,7 @@ export default function SessionLogs({appId,userId,ownApp}:{appId:string;userId:n
           {title:'开始时间',render:(_,row)=>formatTime(row.started_at)},
           {title:'操作',align:'right',render:(_,row)=>action(row)}
         ]}/></div>
-        <div className="narrow">{rows.map(row=><article key={row.id}>
+        <div className="narrow">{rows.map(row=><article key={row.id} {...rowAction(row)}>
           <div className="title"><code>{row.id.slice(0,12)}…{row.id.slice(-6)}</code>{badge(row)}</div>
           <dl><dt>用户</dt><dd>{row.user_username??'—'}</dd>
             <dt>时长</dt><dd>{duration(row.duration_seconds)}</dd>

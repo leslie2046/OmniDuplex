@@ -90,3 +90,45 @@ for(const role of ['user','admin'] as const)test('D-56 通知只转告警中心�
     await expect.poll(()=>alertsRequests).toBe(1)
   }
 })
+
+for(const [width,theme] of [[1440,'light'],[390,'dark']] as const){
+  test('仪表盘和应用日志整行打开会话抽屉，保持来源和键盘焦点 · '+width+' '+theme,async({page})=>{
+    await page.setViewportSize({width,height:width===390?844:920})
+    await page.addInitScript(value=>localStorage.setItem('od-theme',value),theme)
+    await fixtures(page,'user')
+    let detailReads=0,messagesReads=0
+    page.on('request',r=>{
+      const path=new URL(r.url()).pathname
+      if(path==='/api/me/sessions/session_fixture')detailReads++
+      if(path==='/api/me/sessions/session_fixture/messages')messagesReads++
+    })
+    for(const [index,path] of ['/dashboard','/apps/app_fixture/logs'].entries()){
+      await page.goto(path)
+      const row=page.locator('.od-detail-row:visible')
+      const details=row.getByRole('button',{name:'详情',exact:true})
+      await expect(details).toHaveAttribute('aria-haspopup','dialog')
+      await expect(row).toHaveCSS('cursor','pointer')
+      const code=row.locator('code')
+      await code.evaluate(element=>window.getSelection()?.selectAllChildren(element))
+      // Exercise the handler in the same selection state; real pointer events can clear it on down.
+      await code.dispatchEvent('click')
+      expect(detailReads).toBe(index*2)
+      await code.evaluate(()=>window.getSelection()?.removeAllRanges())
+      await code.click()
+      const dialog=page.getByRole('dialog',{name:'会话详情'})
+      await expect(dialog).toBeVisible()
+      await expect(dialog.getByText('session_fixture',{exact:true})).toBeVisible()
+      await expect(page).toHaveURL(path)
+      await expect(dialog.getByRole('link',{name:'查看应用日志'})).toHaveCount(index===0?1:0)
+      await page.keyboard.press('Escape')
+      await expect(dialog).toHaveCount(0)
+      await expect(details).toBeFocused()
+      await details.press('Enter')
+      await expect(dialog).toBeVisible()
+      await expect.poll(()=>detailReads).toBe((index+1)*2)
+      await page.keyboard.press('Escape')
+      await expect(details).toBeFocused()
+    }
+    expect(messagesReads).toBe(0)
+  })
+}
