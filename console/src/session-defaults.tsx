@@ -1,6 +1,6 @@
-import { useState, useEffect, type ReactNode } from 'react'
+import { useState, useEffect, useRef, type ComponentRef, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Dialog, Drawer, Icon, Input, Notice, Select, Slider, Spin, Switch, Tag } from './ui'
+import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Notice, Select, Slider, Spin, Switch, Tag } from './ui'
 import { queries, request, type Session } from './client'
 import { isRealtimeModel } from './app-modes'
 import { providerPresets, presetFor } from './provider-presets'
@@ -16,6 +16,8 @@ type Catalog=Schema['ModelCatalog']
 type Draft=Schema['Configuration']
 export type Defaults=Schema['SessionDefaults']
 export type DefaultsView=ApiResponse<'/api/me/apps/{app_id}/defaults'>
+const MCP_TOOLS_PAGE_SIZE=6
+const TOOL_SEARCH='搜索工具名称或来源'
 const url=(id:string)=>'/api/me/apps/'+id+'/defaults'
 export const defaultsKey=(userId:number|string,id:string)=>['app-defaults',userId,id]
 export function useAppDefaults(userId:number|string,id?:string){
@@ -185,6 +187,9 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
   const [busy,setBusy]=useState(false)
   const [confirm,setConfirm]=useState(false)
   const [expanded,setExpanded]=useState<string>()
+  const [toolQuery,setToolQuery]=useState('')
+  const [toolPage,setToolPage]=useState(1)
+  const toolSearch=useRef<ComponentRef<typeof Input>>(null)
   const active=['model','defaults','tools'].includes(tab)
   const supported=isRealtimeModel(app.model)
   const user=session.user.id
@@ -276,12 +281,46 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
   }
   function tools(){
     const list=grants.data!
-    return <div className="appSplit"><section className="panel"><div className="title"><h2>MCP 工具</h2><small>已启用 {selected.length} / {list.tools.length}</small></div>
+    const term=toolQuery.trim().toLowerCase()
+    const matching=term?list.tools.filter(t=>t.name.toLowerCase().includes(term)||t.server.toLowerCase().includes(term)):list.tools
+    const pages=Math.max(1,Math.ceil(matching.length/MCP_TOOLS_PAGE_SIZE))
+    const page=Math.min(toolPage,pages)
+    const visible=matching.slice((page-1)*MCP_TOOLS_PAGE_SIZE,page*MCP_TOOLS_PAGE_SIZE)
+    const selectedIds=new Set(selected)
+    function search(value:string){setToolQuery(value);setToolPage(1)}
+    function clear(){search('');toolSearch.current?.focus({preventScroll:true})}
+    function turnPage(next:number){
+      setToolPage(next)
+      // Restore a useful focus target if the pressed paging button becomes disabled.
+      if(next===1||next===pages)toolSearch.current?.focus({preventScroll:true})
+    }
+    return <div className="appSplit"><section className="panel cfgToolCatalog">
+      <div className="title"><h2>MCP 工具</h2><small>已启用 {selected.length} / {list.tools.length}</small></div>
       {!list.executor_enabled&&<Notice>网关执行器未启用，当前仅保存授权。</Notice>}
-      {!list.tools.length&&<Notice>暂无可用工具，请联系管理员注册 MCP。</Notice>}
-      {list.tools.map(t=><Row key={t.id} title={t.name} hint={t.server+(t.available?'':' · 不可用')}>
-        <Switch aria-label={t.name} checked={selected.includes(t.id)} disabled={!selected.includes(t.id)&&(!t.available||selected.length>=32)} onChange={on=>change({tool_ids:on?[...selected,t.id]:selected.filter(v=>v!==t.id)})}/>
-      </Row>)}
+      <Input ref={toolSearch} aria-label={TOOL_SEARCH} placeholder={TOOL_SEARCH}
+        value={toolQuery} prefix={<Icon name="Search" size={16}/>}
+        suffix={toolQuery?<Button type="text" size="small" aria-label="清除搜索"
+          icon={<Icon name="X" size={16}/>} onClick={clear}/>:null}
+        onChange={e=>search(e.target.value)}/>
+      <div className="cfgToolResults" aria-label="当前页 MCP 工具">
+        {visible.length?visible.map(t=><Row key={t.id} title={t.name} hint={t.server+(t.available?'':' · 不可用')}>
+          <Switch aria-label={t.name} checked={selectedIds.has(t.id)}
+            disabled={!selectedIds.has(t.id)&&(!t.available||selected.length>=32)}
+            onChange={on=>change({tool_ids:on?[...selected,t.id]:selected.filter(v=>v!==t.id)})}/>
+        </Row>):<Empty image={<Icon name="Inbox" size={24}/>} description={list.tools.length
+          ?<><b>没有匹配的工具</b><small>试试工具名称或来源。</small></>
+          :<><b>暂无可用工具</b><small>请联系管理员注册 MCP。</small></>}>
+          {!!list.tools.length&&<Button onClick={clear}>清除搜索</Button>}
+        </Empty>}
+      </div>
+      <div className="title cfgToolPager" role="group" aria-label="工具分页">
+        <small role="status">{term?`匹配 ${matching.length} / ${list.tools.length} 项`:`共 ${list.tools.length} 项`}</small>
+        {pages>1&&<div className="tools">
+          <Button disabled={page===1} onClick={()=>turnPage(page-1)}>上一页</Button>
+          <span aria-label="当前页" aria-live="polite">{page} / {pages}</span>
+          <Button disabled={page===pages} onClick={()=>turnPage(page+1)}>下一页</Button>
+        </div>}
+      </div>
       <small>同一应用的所有密钥共享授权，最多 32 项。</small>
     </section><section className="panel"><h2>调用限制</h2>
       {number('max_tool_rounds','最大调用轮数',1,5)}
