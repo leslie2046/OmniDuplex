@@ -1,6 +1,7 @@
 """Admin routes for an individual Provider TTS model's voice directory."""
 import asyncio
 from io import BytesIO
+from time import monotonic
 import wave
 
 from fastapi import Depends, HTTPException, Response
@@ -15,7 +16,7 @@ from .provider_credentials import CredentialError
 from .provider_presets import configured
 from .tts_catalog import (VOICE_SYNC_MODELS, VoiceView, XfyunCredentialError, adapter_for, choice, tts_api_key,
                           upstream_env, voice_directory, voice_sync_scope)
-from .tts_voice_sync import fetch_voices
+from .tts_voice_sync import MiniMaxSyncDiagnostic, fetch_voices
 
 import httpx
 from omniduplex_native.api_tts import ADAPTERS, ResponseTTS, TTSError, settings_from_config
@@ -74,15 +75,19 @@ def mount_voice_routes(api, cfg, database, admin, owned, owned_model, commit):
         p, m, adapter = target(db, actor, provider_id, model_id)
         return directory(db, m, p, adapter)
 
-    def prepare_refresh(db, actor, provider_id, model_id):
+    def prepare_refresh(db, actor, provider_id, model_id, started):
         p, m, adapter = target(db, actor, provider_id, model_id)
         if m.model_id not in VOICE_SYNC_MODELS.get(p.preset_id, ()):
             raise HTTPException(404, "voice_sync_unsupported")
         if not configured(p, m):
+            if p.preset_id == "minimax":
+                MiniMaxSyncDiagnostic(phase="configuration", reason="not_configured").report(started)
             raise HTTPException(409, "voice_sync_unconfigured")
         try:
             key = tts_api_key(cfg, p, m)
         except CredentialError:
+            if p.preset_id == "minimax":
+                MiniMaxSyncDiagnostic(phase="configuration", reason="credential_unavailable").report(started)
             raise HTTPException(409, "voice_sync_unconfigured") from None
         values = (p.preset_id, p.base_url, key, m.model_id)
         scope = voice_sync_scope(p, m)
@@ -119,11 +124,15 @@ def mount_voice_routes(api, cfg, database, admin, owned, owned_model, commit):
     @api.post(root + "/refresh")
     async def refresh_voices(provider_id: str, model_id: str, actor: User = Depends(admin),
                              db: Session = Depends(database)) -> list[VoiceView]:
-        values, scope, original_snapshot = await run_in_threadpool(prepare_refresh, db, actor, provider_id, model_id)
+        started = monotonic()
+        values, scope, original_snapshot = await run_in_threadpool(prepare_refresh, db, actor, provider_id, model_id, started)
+        diagnostic = MiniMaxSyncDiagnostic() if values[0] == "minimax" else None
         try:
             async with asyncio.timeout(20), refresh_capacity:
-                voices = await fetch_voices(*values)
-        except (httpx.HTTPError, ValueError, KeyError, AttributeError, TypeError, TimeoutError):
+                voices = await fetch_voices(*values, diagnostic=diagnostic)
+        except (httpx.HTTPError, ValueError, KeyError, AttributeError, TypeError, TimeoutError) as exc:
+            if diagnostic:
+                diagnostic.report(started, exc)
             raise HTTPException(502, "voice_sync_failed") from None
         return await run_in_threadpool(store_refresh, db, actor, provider_id, model_id, scope, original_snapshot, voices)
 

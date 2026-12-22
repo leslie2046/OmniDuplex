@@ -3,6 +3,9 @@ import base64
 from io import BytesIO
 import json
 from contextlib import ExitStack
+import re
+import socket
+import ssl
 from threading import Thread
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -280,7 +283,7 @@ def test_tts_voice_catalog_and_managed_gateway(setup, shared, monkeypatch):
     ("qwen", "千问", "https://ws-test.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", "qwen-audio-3.1-tts-flash",
      {"qwen-audio-3.1-tts-flash", "cosyvoice-v3.5-flash", "cosyvoice-v3.5-plus", "qwen3-tts-flash-realtime"}),
 ])
-def test_remote_tts_voice_refresh(setup, monkeypatch, preset, name, base_url, model_id, expected_models):
+def test_remote_tts_voice_refresh(setup, monkeypatch, caplog, preset, name, base_url, model_id, expected_models):
     import httpx
 
     cfg = settings(setup, "ws://localhost:8030/v1/realtime")
@@ -349,6 +352,7 @@ def test_remote_tts_voice_refresh(setup, monkeypatch, preset, name, base_url, mo
         AsyncClient=lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(upstream), **kw)))
     refreshed = admin.post(path + "/refresh")
     assert refreshed.is_success, refreshed.text
+    assert "minimax_voice_sync_failed" not in caplog.text
     voices = {v["id"]: v for v in refreshed.json()}
     assert voices["clone-test"]["source"] == ("clone" if preset == "minimax" else "account")
     assert voices["local-test"]["name"] == "手工音色"
@@ -364,9 +368,121 @@ def test_remote_tts_voice_refresh(setup, monkeypatch, preset, name, base_url, mo
     available = member.get(APP_ROOT + "/available-api-tts-models").json()
     assert "clone-test" in {voice["id"] for row in available if row["id"] == model["id"] for voice in row["voices"]}
     failure = True
-    assert admin.post(path + "/refresh").status_code == 502
+    failed = admin.post(path + "/refresh")
+    assert failed.status_code == 502 and failed.json() == {"detail": "voice_sync_failed"}
+    events = [row for row in caplog.records if row.name == "app.tts_voice_sync"]
+    if preset == "minimax":
+        assert len(events) == 1
+        assert "phase=voice_cloning reason=provider_status upstream_http_status=200 provider_status_code=1004" in events[0].getMessage()
+    else:
+        assert not events
     assert admin.get(path).json() == refreshed.json()
 
     changed = admin.patch(provider_path, json={**spec, "api_key": "different-key", "version": provider["version"]})
     assert changed.is_success, changed.text
     assert "clone-test" not in {voice["id"] for voice in admin.get(path).json()}
+
+
+def test_minimax_voice_refresh_diagnostics_do_not_leak_untrusted_values(setup, monkeypatch, caplog):
+    import httpx
+    from app.provider_credentials import CredentialError
+
+    sentinel = "SYNTHETIC-DO-NOT-LOG-879d2"
+    admin = signin(settings(setup, "ws://localhost:8030/v1/realtime"), "owner")
+    created = admin.post(PROVIDER_ROOT, json={"name": "MiniMax", "base_url": "https://api.minimax.io/v1",
+                                             "api_key": sentinel}).json()
+    model = next(row for row in created["models"] if row["model_id"] == "speech-2.8-hd")
+    path = f'{PROVIDER_ROOT}/{created["id"]}/models/{model["id"]}/voices/refresh'
+    failure = ""
+    sent = []
+
+    def upstream(req):
+        data = json.loads(req.content)
+        sent.append(data["voice_type"])
+        assert req.headers["authorization"] == "Bearer " + sentinel
+        headers = {"Set-Cookie": "vendor=" + sentinel}
+        if failure == "auth":
+            return httpx.Response(403, headers=headers, content=sentinel)
+        if failure == "timeout":
+            raise httpx.ReadTimeout(sentinel, request=req)
+        if failure == "network":
+            raise httpx.ConnectError(sentinel, request=req)
+        if failure == "tls":
+            raise httpx.ConnectError(sentinel, request=req) from ssl.SSLError(sentinel)
+        if failure == "dns":
+            raise httpx.ConnectError(sentinel, request=req) from socket.gaierror(sentinel)
+        if failure == "json":
+            return httpx.Response(200, headers=headers, content=sentinel)
+        if failure in ("fake-code", "bool-code", "oversized-code"):
+            code = {"fake-code": sentinel, "bool-code": True, "oversized-code": 2**400}[failure]
+            return httpx.Response(200, headers=headers, json={"base_resp": {"status_code": code, "status_msg": sentinel}})
+        if failure == "bad-schema":
+            return httpx.Response(200, headers=headers, json={"base_resp": {"status_code": 0}, "system": sentinel})
+        if failure == "bad-cursor":
+            return httpx.Response(200, headers=headers, json={"base_resp": {"status_code": 0},
+                "system": [{"voice_id": sentinel, "voice_name": sentinel}], "has_more": True, "next_cursor": {"detail": sentinel}})
+        return httpx.Response(200, headers=headers, json={"base_resp": {"status_code": 0},
+            "system": [{"voice_id": "fixture-system", "voice_name": sentinel}], "voice_cloning": []})
+
+    monkeypatch.setattr("app.tts_voice_sync.httpx", SimpleNamespace(
+        AsyncClient=lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(upstream), **kw)))
+
+    def expect_log(phase, reason, status="-", code="-"):
+        rows = [row for row in caplog.records if row.name == "app.tts_voice_sync"]
+        assert len(rows) == 1
+        assert rows[0].exc_info is None and rows[0].stack_info is None
+        assert re.fullmatch(f"minimax_voice_sync_failed phase={phase} reason={reason} "
+                            f"upstream_http_status={status} provider_status_code={code} elapsed_ms=[0-9]+",
+                            rows[0].getMessage())
+        assert sentinel not in caplog.text
+        assert "api.minimax.io" not in rows[0].getMessage()
+
+    for failure, reason, status, code in (
+        ("auth", "http_status", 403, "-"), ("timeout", "request_timeout", "-", "-"),
+        ("network", "network", "-", "-"), ("tls", "tls", "-", "-"), ("dns", "dns", "-", "-"),
+        ("json", "invalid_json", 200, "-"), ("fake-code", "invalid_schema", 200, "-"),
+        ("bool-code", "invalid_schema", 200, "-"), ("oversized-code", "invalid_schema", 200, "-"),
+        ("bad-schema", "invalid_schema", 200, 0), ("bad-cursor", "invalid_schema", 200, 0),
+    ):
+        caplog.clear()
+        sent.clear()
+        result = admin.post(path, headers={"x-fixture-unused": sentinel})
+        assert result.status_code == 502 and result.json() == {"detail": "voice_sync_failed"}
+        assert sent == ["system"]
+        expect_log("system", reason, status, code)
+
+    def unavailable(*_):
+        raise CredentialError(sentinel)
+
+    caplog.clear()
+    sent.clear()
+    with monkeypatch.context() as preflight:
+        preflight.setattr("app.tts_admin.tts_api_key", unavailable)
+        result = admin.post(path)
+        assert result.status_code == 409 and result.json() == {"detail": "voice_sync_unconfigured"}
+        assert not sent
+        expect_log("configuration", "credential_unavailable")
+
+    caplog.clear()
+    sent.clear()
+    failure = ""
+    assert admin.post(path).is_success
+    assert sent == ["system", "voice_cloning"]
+    assert "minimax_voice_sync_failed" not in caplog.text
+
+    async def stall_on_clone(req):
+        response = upstream(req)
+        if sent[-1] == "voice_cloning":
+            await asyncio.sleep(10)
+        return response
+
+    caplog.clear()
+    sent.clear()
+    with monkeypatch.context() as deadline:
+        deadline.setattr("app.tts_admin.asyncio", SimpleNamespace(timeout=lambda _: asyncio.timeout(0.05)))
+        deadline.setattr("app.tts_voice_sync.httpx", SimpleNamespace(
+            AsyncClient=lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(stall_on_clone), **kw)))
+        result = admin.post(path)
+        assert result.status_code == 502 and result.json() == {"detail": "voice_sync_failed"}
+        assert sent == ["system", "voice_cloning"]
+        expect_log("voice_cloning", "deadline_exceeded")

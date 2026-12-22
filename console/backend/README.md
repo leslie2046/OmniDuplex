@@ -281,6 +281,16 @@ Console 从固定的 managed API Head 地址派生私有 POST /internal/omnidupl
 - `POST /import` 接受 `{"models":[{"model_id":"chat","kind":"llm"},{"model_id":"speech","kind":"asr"}]}`，兼容原有 `model_ids` 与 `kind` 组合。每批 1–100 项，重复项沿用跳过策略。提交时重新读取上游目录，ID 或类别不匹配返回 422，整批不写入；直接新增及改变模型身份同样校验。
 - `POST /models/remove-batch` 接受 `{"models":[{"id":"pm_example","version":1}]}`，使用本地记录 ID 和版本，每批 1–500 项。重复 ID 返回 422，记录不存在或不属于该供应商返回 404，版本冲突、应用引用、正在探测返回 409。全部通过后在同一事务中删除并记录审计，成功返回 204。单条移除继续使用 `DELETE /models/{model_id}?version=1`。
 
+### MiniMax 音色刷新排查
+
+更新 Console API 镜像后，点击 MiniMax 音色页的「刷新音色」，在 Console API 容器日志中查本次失败（若部署使用自定义容器名，替换下面的名字；不需要开启 HTTP 访问日志）：
+
+```sh
+docker logs --since 10m omniduplex-console-api-1 2>&1 | grep -F 'minimax_voice_sync_failed'
+```
+
+每次失败至多一条告警。 `phase=system` / `voice_cloning` 分别是系统和复刻音色列表；`configuration` 是取用配置或凭据失败，`queue` / `setup` 是开始读取前的阶段。 `reason` 区分上游 HTTP 错误、业务状态、响应 JSON/结构、分页上限、超时、DNS、TLS 和其它网络错误；`upstream_http_status` 与 `provider_status_code` 缺失时为 `-`，`elapsed_ms` 为本次刷新耗时。不会输出凭据、URL、请求头、异常原文、上游请求或响应内容。接口仍返回原有错误码，试听不受影响。
+
 ## 供应商与 MCP 补充契约
 
 ### Console v1.9 界面精简与 MCP 全局共享（待验证）
