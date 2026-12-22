@@ -3,6 +3,9 @@ on:
   push:
     paths: &paths
       - 'plugins/omniduplex_native/api_*.py'
+      - 'plugins/omniduplex_native/tts_route_parameters.py'
+      - 'plugins/omniduplex_native/tts_providers.yaml'
+      - 'console/backend/tests/test_tts_route_contract.py'
       - 'plugins/omniduplex_native/cascade.py'
       - 'plugins/omniduplex_native/shared_llm.py'
       - 'plugins/omniduplex_native/patch_api_stage.py'
@@ -81,6 +84,10 @@ jobs:
       - run: sh -n scripts/build-all.sh && sh -n scripts/_unified.sh
       - run: python -m unittest discover -s tests -p test_build_all.py -v
       - run: python -m unittest discover -s tests -p test_console_stop.py -v
+      - name: Verify managed TTS session wire contract across providers
+        env:
+          PYTHONPATH: 'plugins:console/backend'
+        run: python -m unittest discover -s console/backend/tests -p test_tts_route_contract.py -v
       - name: Verify actual Console signer against Native verifier
         env:
           PYTHONPATH: 'plugins:console/backend'

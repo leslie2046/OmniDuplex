@@ -18,6 +18,8 @@ from sqlalchemy.orm import Session
 from websockets.sync.server import serve
 
 from app.api_route_proof import TTS_ACK_FIELD, TTS_ROUTE_FIELD
+from omniduplex_native.api_tts_routes import TTS_INFO, TTS_PARAMETERS, tts_route_for_update
+from omniduplex_native.tts_route_parameters import TTS_WIRE_PARAMETERS
 from app.config import Settings
 from app.main import create_app
 from app.models import Application, ProviderModel
@@ -25,7 +27,7 @@ from app.protocol import LLM_ACK_FIELD
 from app.provider_credentials import encrypt, model_identity
 from app.tts_catalog import upstream_env
 from tests.test_access import change, profile, setup, signin
-from tests.test_managed_api_routes import descriptor, settings, TTS_TOKEN
+from tests.test_managed_api_routes import SIGNING, settings, TTS_TOKEN
 
 APP_ROOT = "/api/me/apps"
 PROVIDER_ROOT = "/api/admin/providers"
@@ -198,8 +200,12 @@ def test_tts_voice_catalog_and_managed_gateway(setup, shared, monkeypatch):
         for raw in ws:
             request = json.loads(raw)
             extra = request["session"]["extra_body"]
-            route = descriptor(extra[TTS_ROUTE_FIELD]) if TTS_ROUTE_FIELD in extra else None
-            submitted.append((route, extra.get("tts_parameters")))
+            # Verify the real signed boundary before simulating the Head ACK.
+            assert TTS_PARAMETERS not in extra
+            runtime = (tts_route_for_update(extra[TTS_ROUTE_FIELD], extra[TTS_WIRE_PARAMETERS], {}, SIGNING)
+                       if TTS_ROUTE_FIELD in extra else {})
+            route = runtime.get(TTS_INFO)
+            submitted.append((route, runtime.get(TTS_PARAMETERS)))
             snapshot = {LLM_ACK_FIELD: "local", "extra_body": extra}
             if route:
                 snapshot[TTS_ACK_FIELD] = route["route"]
@@ -255,7 +261,8 @@ def test_tts_voice_catalog_and_managed_gateway(setup, shared, monkeypatch):
         with proxy.websocket_connect("/v1/realtime", headers={"Authorization":"Bearer "+key}) as socket:
             socket.send_json({"type":"session.update","session":{"extra_body":{"tts_parameters":{"volume":65}}}})
             reply = socket.receive_json()
-            assert TTS_ACK_FIELD not in json.dumps(reply) and TTS_ROUTE_FIELD not in json.dumps(reply)
+            assert all(field not in json.dumps(reply) for field in
+                       (TTS_ACK_FIELD, TTS_ROUTE_FIELD, TTS_WIRE_PARAMETERS))
         route, values = submitted[0]
         assert values == settings_payload["tts_parameters"]
         resolver = "/internal/omniduplex/api-tts/resolve"

@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel
+from omniduplex_native.tts_route_parameters import TTS_WIRE_PARAMETERS
 
 from .access import now
 from .api_route_proof import redact
@@ -36,7 +37,7 @@ class ConnectionParameters(BaseModel):
 def snapshot(session, grant):
     """Already merged and locked by SessionPolicy. Only the initial acknowledged update."""
     extra = session.get("extra_body", {})
-    voice = extra.get("tts_parameters", {}).get("voice") if grant.tts_binding else extra.get("tts_speaker")
+    voice = extra.get(TTS_WIRE_PARAMETERS, {}).get("voice") if grant.tts_binding else extra.get("tts_speaker")
     if grant.tts_profile and not voice:
         voice = grant.tts_profile[0].default_voice
     turn = session.get("turn_detection", {})

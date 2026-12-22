@@ -11,6 +11,8 @@ import os
 import re
 import time
 
+from omniduplex_native.tts_route_parameters import TTS_PARAMETER_DIGEST
+
 ROUTE_FIELD = "omniduplex_route_proof"
 ROUTE_INFO = "omniduplex_api_route"
 SECRET_ENV = "OMNI_LLM_API_ROUTE_SECRET"
@@ -34,7 +36,7 @@ def route_descriptor(value):
     return {k: value[k] for k in ("route", "connection_ref", "model_id")}
 
 
-def verify(token, key, *, clock=time.time):
+def verify(token, key, *, clock=time.time, tts_parameter_digest=None):
     if not key or not isinstance(token, str) or len(token) > 4096 or not token.startswith("odr1_"):
         raise ValueError("API route authorization required")
     try:
@@ -48,6 +50,9 @@ def verify(token, key, *, clock=time.time):
         if (type(exp) is not int or not now <= exp <= now + 65
                 or not isinstance(nonce, str) or not re.fullmatch(r"[0-9a-f]{32}", nonce)):
             raise ValueError
+        if tts_parameter_digest is not None:
+            if payload.pop(TTS_PARAMETER_DIGEST) != tts_parameter_digest:
+                raise ValueError
         return route_descriptor(payload)
     except (ValueError, TypeError, KeyError, AttributeError, UnicodeError, RecursionError):
         raise ValueError("Invalid or expired API route authorization") from None

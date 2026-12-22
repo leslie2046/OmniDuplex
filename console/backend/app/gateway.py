@@ -16,7 +16,7 @@ from .access import digest, lock_access, now
 from .api_binding import MANAGED_REF, Binding, is_local, resolve
 from .api_route_proof import attach, ASR_ROUTE_FIELD, ASR_ACK_FIELD
 from .asr_binding import resolve_asr
-from .api_route_proof import TTS_ROUTE_FIELD, TTS_ACK_FIELD
+from .api_route_proof import attach_tts, TTS_ACK_FIELD
 from .tts_catalog import TTSChoice, adapter_for, choice, resolve_tts, validate_choice
 from .config import Settings
 from .mcp_relay import McpRelay
@@ -204,12 +204,11 @@ async def relay(socket, upstream, engine, cfg, grant):
         extra = event["session"].get("extra_body", {})
         overrides = extra.pop("tts_parameters", None)
         if grant.tts_binding:
-            attach(event, grant.tts_binding, key, field=TTS_ROUTE_FIELD)
             values = dict(grant.tts_parameters)
             if overrides and policy.defaults.allow_override:
                 values.update(overrides)
                 validate_choice(*grant.tts_profile, values)
-            event["session"]["extra_body"]["tts_parameters"] = values
+            attach_tts(event, grant.tts_binding, key, values)
         elif overrides is not None:
             raise ValueError("api_tts_binding_required")
     mcp = McpRelay(engine, cfg, grant, upstream, socket, trace.enqueue) if cfg.mcp_executor_enabled else None

@@ -10,6 +10,7 @@ import httpx
 
 from omniduplex_native.api_routes import route_descriptor, verify
 from omniduplex_native.api_tts import TTSError, settings_from_config
+from omniduplex_native.tts_route_parameters import parameter_digest
 
 TTS_FIELD = "omniduplex_tts_route_proof"
 TTS_INFO = "omniduplex_api_tts_route"
@@ -30,15 +31,20 @@ def bound_route(runtime):
     return runtime[TTS_INFO]["route"] if TTS_INFO in runtime else None
 
 
-def tts_route_for_update(token, current, key):
+def tts_route_for_update(token, parameters, current, key):
+    digest = parameter_digest(parameters)
     fingerprint = hashlib.sha256(token.encode()).hexdigest() if isinstance(token, str) else None
     existing = current.get(TTS_INFO)
     if existing and fingerprint and fingerprint == current.get(TTS_HASH):
+        # An existing session may retain the original proof beyond expiry.
+        # Treat it as unchanged only when the already verified options match.
+        if digest != parameter_digest(current.get(TTS_PARAMETERS)):
+            raise ValueError("Invalid API TTS parameter authorization")
         return {}
-    route = descriptor(verify(token, key))
+    route = descriptor(verify(token, key, tts_parameter_digest=digest))
     if existing and route != existing:
         raise ValueError("API TTS route cannot change within a session")
-    return {TTS_INFO: route, TTS_HASH: fingerprint}
+    return {TTS_INFO: route, TTS_HASH: fingerprint, TTS_PARAMETERS: dict(parameters)}
 
 
 class TTSResolver:
