@@ -257,6 +257,7 @@ for(const scope of ['service','instance'] as const)test('管理员 Stage 重启�
   const head=stageTable.getByRole('button',{name:'重启 head',exact:true})
   const worker=stageTable.getByRole('button',{name:'重启 asr-api',exact:true})
   const reason=page.getByRole('tooltip')
+  const activeModal=page.locator('.ant-modal-wrap:visible')
   const readOnlyWorkers=[['llm-api','API LLM Worker'],['tts-api','API TTS Worker']]
   await expect(stageTable.getByRole('columnheader')).toHaveText(['Stage','操作'])
   await expect(stageTable.getByRole('button')).toHaveText(Array(scope==='service'?9:7).fill('重启'))
@@ -265,9 +266,10 @@ for(const scope of ['service','instance'] as const)test('管理员 Stage 重启�
   }
   await expect(restart).toBeDisabled()
   await restart.focus()
+  await expect(restart).toBeFocused()
   await expect(reason).toHaveText('未进入维护')
   await restart.press('Enter')
-  await expect(page.getByRole('dialog',{name:'确认重启 Stage'})).toHaveCount(0)
+  await expect(activeModal).toHaveCount(0)
   await restart.press('Escape')
   await expect(reason).toHaveCount(0)
   if(scope==='service'){
@@ -281,11 +283,14 @@ for(const scope of ['service','instance'] as const)test('管理员 Stage 重启�
     await expect(page.getByText('健康 · 可参与路由',{exact:true})).toBeVisible()
     await expect(page.getByText('正常接入',{exact:true})).toBeVisible()
   }
+  // Drained data can be visible before the closing maintenance modal releases focus and clicks.
+  await expect(activeModal).toHaveCount(0)
   await expect(restart).toBeEnabled()
   await expect(head).toBeDisabled()
   if(scope==='instance'){
     await expect(worker).toBeDisabled()
     await worker.focus()
+    await expect(worker).toBeFocused()
     await expect(reason).toHaveText('未进入整服务维护')
   }else{
     await expect(worker).toBeEnabled()
@@ -293,9 +298,10 @@ for(const scope of ['service','instance'] as const)test('管理员 Stage 重启�
       const unsupported=stageTable.getByRole('button',{name:'重启 '+service,exact:true})
       await expect(unsupported).toBeDisabled()
       await unsupported.focus()
+      await expect(unsupported).toBeFocused()
       await expect(reason).toHaveText('不支持远程重启')
       await unsupported.press('Enter')
-      await expect(page.getByRole('dialog',{name:'确认重启 Stage'})).toHaveCount(0)
+      await expect(activeModal).toHaveCount(0)
       expect(posts).toBe(0)
       await unsupported.press('Escape')
       await expect(reason).toHaveCount(0)
@@ -306,11 +312,12 @@ for(const scope of ['service','instance'] as const)test('管理员 Stage 重启�
   await expect(dialog).toBeVisible()
   // Ant Design inserts a space between two Chinese characters in buttons.
   await dialog.getByRole('button',{name:/^取\s*消$/}).click()
-  await expect(dialog).not.toBeVisible()
+  await expect(activeModal).toHaveCount(0)
   expect(posts).toBe(0)
   await restart.click()
   await dialog.getByRole('button',{name:'确认重启',exact:true}).click()
   await expect(page.getByText('Stage 已恢复可路由',{exact:true})).toBeVisible()
+  await expect(activeModal).toHaveCount(0)
   expect(posts).toBe(1)
   await page.setViewportSize({width:390,height:844})
   await head.click({force:true})
