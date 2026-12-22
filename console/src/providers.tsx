@@ -272,7 +272,10 @@ export default function ProvidersPanel({session}:{session:Session}){
   if(voiceProvider&&voiceModel)return <TTSVoiceLibrary key={voiceModel.id} session={session}
     providerId={voiceProvider.id} providerName={voiceProvider.name} providerLogo={<ProviderLogo name={voiceProvider.name}/>}
     presetId={presetFor(voiceProvider.name)?.id} connected={connected(voiceProvider,voiceModel)}
-    providerEnabled={voiceProvider.enabled} model={voiceModel} onClose={()=>{restoreVoiceFocus.current=voiceModel.id;setVoiceLibrary(undefined)}}/>
+    providerEnabled={voiceProvider.enabled} model={voiceModel} onConfigure={()=>{
+      setVoiceLibrary(undefined)
+      open({type:'provider',provider:voiceProvider,preset:pendingPreset(voiceProvider)})
+    }} onClose={()=>{restoreVoiceFocus.current=voiceModel.id;setVoiceLibrary(undefined)}}/>
   const presetStatus=(p:Provider,m:Model)=>{
     if(!connected(p,m))return '待配置连接'
     if(!p.enabled||!m.enabled)return '已停用'
@@ -289,7 +292,9 @@ export default function ProvidersPanel({session}:{session:Session}){
         icon={<Icon name={visibility.shown?'EyeOff':'Eye'}/>} onClick={visibility.toggle}/>}/>
       {missing&&<small role="alert">请填写 {label}</small>}</label>
   }
-  const voiceCount=(m:Model)=><span className="providerPresetDetails">{m.tts_inventory?.official_voices?m.tts_inventory.official_voices+' 个官方预置':'使用账号音色'}
+  const voiceCount=(m:Model)=>m.tts_inventory?.voice_sync?<span className="providerPresetDetails">
+    {currentPreset==='minimax'?'系统、复刻':m.tts_inventory.official_voices?'系统预置、账号音色':'账号音色'}
+  </span>:<span className="providerPresetDetails">{m.tts_inventory?.official_voices?m.tts_inventory.official_voices+' 个官方预置':'使用账号音色'}
     {!!m.tts_inventory?.custom_voices&&<small>{m.tts_inventory.custom_voices} 个自定义</small>}</span>
   const presetLabel=(m:Model)=><div className="providerPresetDetails"><code className="providerModelId">{m.model_id}</code>
     {m.tts_inventory?.description&&<small>{m.tts_inventory.description}</small>}</div>
@@ -313,7 +318,7 @@ export default function ProvidersPanel({session}:{session:Session}){
             {!current.configured&&<Notice>保存供应商连接后可管理自定义音色、试听，并在应用中选择模型。</Notice>}
             <div className="wide"><Table<Model> flat rowKey="id" className="providerModels" dataSource={ttsPresets} pagination={false} columns={[
               {title:'模型 ID',render:(_,m)=>presetLabel(m)},
-              {title:'官方音色',render:(_,m)=>voiceCount(m)},
+              {title:ttsPresets.some(m=>m.tts_inventory?.voice_sync)?'音色来源':'官方音色',render:(_,m)=>voiceCount(m)},
               {title:'状态',render:(_,m)=><div className="tools"><small>{presetStatus(current,m)}</small>{connected(current,m)&&switchFor(current,m)}</div>},
               {title:'操作',align:'right',render:(_,m)=>manageVoices(current,m)}
             ]}/></div>

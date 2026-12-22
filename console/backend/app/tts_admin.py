@@ -7,11 +7,15 @@ from fastapi import Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from .access import lock_access
 from .models import Application, ProviderVoice, User
 from .provider_credentials import CredentialError
-from .tts_catalog import VoiceView, XfyunCredentialError, adapter_for, choice, upstream_env, voice_directory
+from .provider_presets import configured
+from .tts_catalog import (VOICE_SYNC_MODELS, VoiceView, XfyunCredentialError, adapter_for, choice, tts_api_key,
+                          upstream_env, voice_directory, voice_sync_scope)
+from .tts_voice_sync import fetch_voices
 
 import httpx
 from omniduplex_native.api_tts import ADAPTERS, ResponseTTS, TTSError, settings_from_config
@@ -45,6 +49,7 @@ class VoicePreview(BaseModel):
 def mount_voice_routes(api, cfg, database, admin, owned, owned_model, commit):
     root = "/{provider_id}/models/{model_id}/voices"
     preview_capacity = asyncio.Semaphore(4)
+    refresh_capacity = asyncio.Semaphore(4)
 
     def target(db, actor, provider_id, model_id):
         p = owned(db, actor, provider_id)
@@ -54,8 +59,8 @@ def mount_voice_routes(api, cfg, database, admin, owned, owned_model, commit):
             raise HTTPException(404, "unknown_tts_model")
         return p, m, adapter
 
-    def directory(db, m, adapter):
-        voices, _ = voice_directory(db, m, adapter)
+    def directory(db, m, p, adapter):
+        voices, _ = voice_directory(db, m, p, adapter)
         for configured in db.scalars(select(Application.tts_parameters).where(Application.tts_model_id == m.id)):
             for voice in voices:
                 if voice.id == configured.get("voice") or ("voice" not in configured and voice.default):
@@ -66,15 +71,68 @@ def mount_voice_routes(api, cfg, database, admin, owned, owned_model, commit):
     @api.get(root)
     def list_voices(provider_id: str, model_id: str, actor: User = Depends(admin),
                     db: Session = Depends(database)) -> list[VoiceView]:
-        _, m, adapter = target(db, actor, provider_id, model_id)
-        return directory(db, m, adapter)
+        p, m, adapter = target(db, actor, provider_id, model_id)
+        return directory(db, m, p, adapter)
+
+    def prepare_refresh(db, actor, provider_id, model_id):
+        p, m, adapter = target(db, actor, provider_id, model_id)
+        if m.model_id not in VOICE_SYNC_MODELS.get(p.preset_id, ()):
+            raise HTTPException(404, "voice_sync_unsupported")
+        if not configured(p, m):
+            raise HTTPException(409, "voice_sync_unconfigured")
+        try:
+            key = tts_api_key(cfg, p, m)
+        except CredentialError:
+            raise HTTPException(409, "voice_sync_unconfigured") from None
+        values = (p.preset_id, p.base_url, key, m.model_id)
+        scope = voice_sync_scope(p, m)
+        original_snapshot = m.tts_voice_snapshot
+        db.rollback()
+        return values, scope, original_snapshot
+
+    def store_refresh(db, actor, provider_id, model_id, scope, original_snapshot, voices):
+        lock_access(db)
+        p, m, adapter = target(db, actor, provider_id, model_id)
+        if voice_sync_scope(p, m) != scope:
+            raise HTTPException(409, "voice_sync_connection_changed")
+        before = directory(db, m, p, adapter)
+        if m.tts_voice_snapshot != original_snapshot:
+            return before
+        previous_default = next((voice.id for voice in before if voice.default), None)
+        snapshot = {"scope": scope, "voices": [voice.model_dump() for voice in voices],
+                    "default": previous_default}
+        old_snapshot = m.tts_voice_snapshot
+        m.tts_voice_snapshot = snapshot
+        after = directory(db, m, p, adapter)
+        after_ids = {voice.id for voice in after}
+        for voice in before:
+            if voice.references and voice.id not in after_ids:
+                db.add(ProviderVoice(model_id=m.id, voice_id=voice.id, name=voice.name))
+        refreshed = directory(db, m, p, adapter)
+        default = next((voice.id for voice in refreshed if voice.default), None)
+        m.tts_voice_snapshot = {**snapshot, "default": default}
+        if old_snapshot != m.tts_voice_snapshot:
+            m.version += 1
+            commit(db, actor, "provider.voices.refresh", m.id)
+        return refreshed
+
+    @api.post(root + "/refresh")
+    async def refresh_voices(provider_id: str, model_id: str, actor: User = Depends(admin),
+                             db: Session = Depends(database)) -> list[VoiceView]:
+        values, scope, original_snapshot = await run_in_threadpool(prepare_refresh, db, actor, provider_id, model_id)
+        try:
+            async with asyncio.timeout(20), refresh_capacity:
+                voices = await fetch_voices(*values)
+        except (httpx.HTTPError, ValueError, KeyError, AttributeError, TypeError, TimeoutError):
+            raise HTTPException(502, "voice_sync_failed") from None
+        return await run_in_threadpool(store_refresh, db, actor, provider_id, model_id, scope, original_snapshot, voices)
 
     @api.post(root)
     def add_voices(provider_id: str, model_id: str, value: VoiceImport, actor: User = Depends(admin),
                    db: Session = Depends(database)) -> list[VoiceView]:
         lock_access(db)
-        _, m, adapter = target(db, actor, provider_id, model_id)
-        existing = {voice.id for voice in directory(db, m, adapter)}
+        p, m, adapter = target(db, actor, provider_id, model_id)
+        existing = {voice.id for voice in directory(db, m, p, adapter)}
         ids = {voice.id for voice in value.voices}
         if len(ids) != len(value.voices) or ids & existing:
             raise HTTPException(409, "duplicate_voice_id")
@@ -88,17 +146,17 @@ def mount_voice_routes(api, cfg, database, admin, owned, owned_model, commit):
                 row.name, row.hidden = voice.name, False
         m.version += 1
         commit(db, actor, "provider.voices.add", m.id)
-        return directory(db, m, adapter)
+        return directory(db, m, p, adapter)
 
     @api.post(root + "/delete")
     def remove_voices(provider_id: str, model_id: str, value: VoiceDelete, actor: User = Depends(admin),
                       db: Session = Depends(database)) -> list[VoiceView]:
         lock_access(db)
-        _, m, adapter = target(db, actor, provider_id, model_id)
-        by_id = {voice.id: voice for voice in directory(db, m, adapter)}
+        p, m, adapter = target(db, actor, provider_id, model_id)
+        by_id = {voice.id: voice for voice in directory(db, m, p, adapter)}
         if any(vid not in by_id for vid in value.ids):
             raise HTTPException(409, "unknown_voice")
-        if any(by_id[vid].references or by_id[vid].default for vid in value.ids):
+        if any(by_id[vid].references or by_id[vid].default or by_id[vid].source for vid in value.ids):
             raise HTTPException(409, "voice_in_use")
         for vid in set(value.ids):
             voice = by_id[vid]
@@ -111,13 +169,9 @@ def mount_voice_routes(api, cfg, database, admin, owned, owned_model, commit):
                 db.add(ProviderVoice(model_id=m.id, voice_id=vid, name=voice.name, hidden=True))
         m.version += 1
         commit(db, actor, "provider.voices.delete", m.id)
-        return directory(db, m, adapter)
+        return directory(db, m, p, adapter)
 
-    @api.post(root + "/preview", response_class=Response, responses={
-        200: {"content": {"audio/wav": {"schema": {"type": "string", "format": "binary"}}}},
-    })
-    async def preview_voice(provider_id: str, model_id: str, value: VoicePreview,
-                            actor: User = Depends(admin), db: Session = Depends(database)):
+    def prepare_preview(db, actor, provider_id, model_id, value):
         p, m, adapter = target(db, actor, provider_id, model_id)
         selected = choice(db, m, p)
         if not p.enabled or not m.enabled or value.voice not in {voice.id for voice in selected.voices}:
@@ -131,6 +185,15 @@ def mount_voice_routes(api, cfg, database, admin, owned, owned_model, commit):
         except (CredentialError, ValueError, TypeError, KeyError):
             raise HTTPException(409, "tts_preview_unavailable") from None
         db.rollback()  # Release the directory row locks before the upstream call.
+        return adapter, env, profile, voice, language, instructions
+
+    @api.post(root + "/preview", response_class=Response, responses={
+        200: {"content": {"audio/wav": {"schema": {"type": "string", "format": "binary"}}}},
+    })
+    async def preview_voice(provider_id: str, model_id: str, value: VoicePreview,
+                            actor: User = Depends(admin), db: Session = Depends(database)):
+        adapter, env, profile, voice, language, instructions = await run_in_threadpool(
+            prepare_preview, db, actor, provider_id, model_id, value)
         pcm = bytearray()
 
         async def audio(chunk):

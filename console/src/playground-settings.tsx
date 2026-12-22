@@ -89,7 +89,7 @@ export function PlaygroundOverrideDialog({app,userId,open,baseline,initial,promp
   const schema=useQuery({queryKey:['pg-model-schema',userId],enabled:open,queryFn:()=>request<Schema['ModelCatalog']>(root+'/model-schema')})
   const cascade=app.model==='cascade'
   const choices=useLlmCatalog(userId,open&&cascade)
-  const tts=useTtsCatalog(userId,open&&Boolean(app.tts_model_id))
+  const tts=useTtsCatalog(userId,open&&Boolean(app.tts_model_id),app.tts_model_id?app.id:undefined)
   const catalog=schema.data
   const selected=findLlmChoice(choices.choices,app.provider_model_id??null,!!(app.asr_model_id||app.tts_model_id))
   const profile=cascade?selected?.profile:catalog?.profiles[app.model]

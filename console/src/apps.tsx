@@ -167,7 +167,7 @@ export default function Apps({session,route}:{session:Session;route:string}){
   const tab=route.split('/')[3]||''
   const list=useQuery({queryKey:['apps',session.user.id],queryFn:()=>request<App[]>(root)})
   const current=list.data?.find(a=>a.id===id)
-  const ttsCatalog=useTtsCatalog(session.user.id,tab===''&&Boolean(current?.tts_model_id))
+  const ttsCatalog=useTtsCatalog(session.user.id,tab===''&&Boolean(current?.tts_model_id),current?.tts_model_id?current.id:undefined)
   const owns=(app:App)=>app.owner_id==null||app.owner_id===session.user.id
   const own=!!current&&owns(current)
   const showKeys=own&&tab==='keys'

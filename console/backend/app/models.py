@@ -243,6 +243,7 @@ class ProviderModel(Base):
     alias: Mapped[str] = mapped_column(String(120))
     kind: Mapped[str] = mapped_column(String(8))
     credential_ciphertext: Mapped[str | None] = mapped_column(Text)
+    tts_voice_snapshot: Mapped[dict | None] = mapped_column(JSONB)
     enable_thinking: Mapped[bool | None] = mapped_column()
     enabled: Mapped[bool] = mapped_column(default=True)
     version: Mapped[int] = mapped_column(default=1)

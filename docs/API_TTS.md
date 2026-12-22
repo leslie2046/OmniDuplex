@@ -44,9 +44,11 @@ sh scripts/pipeline.sh cascade restart tts-api
 
 迁移 `0040` 由主分支统一全级联，`0041` 增加应用 TTS 绑定及 `provider_voices`。曾运行旧草稿迁移的库可能显示 `0040`，但仍保留原来的两种级联标识。升级前核对 `apps_model_check`、`apps.tts_model_id`、`apps.tts_parameters` 及 `provider_voices`。若发现旧草稿结构，先评估数据保留需求，再从升级前备份恢复或制定修复方案。直接改 Alembic 版本标记无法执行全级联的数据迁移。
 
-「模型供应商」直接展示 YAML 中的预置 TTS 模型及各模型的官方音色。配置连接时自动登记预置模型，升级后 Console 启动会补齐已保存供应商缺少的预置项，保留原有的模型 ID、启停设置和音色目录。预置模型可停用。配置连接后可试听和管理音色，添加时填写名称和供应商提供的 ID。批量导入接受两列 CSV，分别是名称和 ID。模型默认音色及已被应用引用的音色有删除保护。
+「模型供应商」展示预置 TTS 模型。保存连接后自动登记预置项，升级后 Console 启动会补齐缺少的预置项。MiniMax 目录提供 `speech-2.8-hd` 和 `speech-2.8-turbo`。千问目录提供 `qwen-audio-3.1-tts-flash`、`qwen3-tts-flash-realtime`、`cosyvoice-v3.5-flash` 和 `cosyvoice-v3.5-plus`。已绑定旧模型的应用可继续使用原有配置，新绑定从当前目录选择。自托管 vLLM 支持手动添加兼容的 TTS 模型。
 
-MiniMax、火山引擎和 OpenAI 的 TTS 目录使用预置模型。已有模型仍可管理音色和启停。自托管 vLLM 支持手动添加兼容的 TTS 模型。
+进入支持同步的模型音色页会自动读取音色，也可手动刷新。MiniMax 调用 [Get Voice](https://platform.minimax.io/docs/guides/speech-voice-management) 同步系统和复刻音色。百炼的 [`list_voice`](https://help.aliyun.com/zh/model-studio/voice-clone-design-http-api) 同步 Qwen Audio 3.1 TTS Flash 和 CosyVoice 3.5 中与当前模型匹配、状态可用的克隆及设计音色，千问系统音色沿用官方预置。CosyVoice 3.5 使用账号音色，Qwen3 TTS Flash Realtime 使用系统预置。
+
+迁移 `0044` 保存每个模型最近一次成功同步的结果。刷新使用已保存的连接和凭据，刷新失败时保留上次结果。已有音色 ID 可手动添加。其他供应商的批量导入接受由名称和 ID 组成的两列 CSV。默认音色及已被应用引用的音色有删除保护。
 
 讯飞的连接配置分别填写同一应用的 APPID、APIKey 和 APISecret。火山引擎可选择新版 API Key 或旧版 App ID 与 Access Key。界面按鉴权方式收集完整凭据，保存后只显示已配置状态。管理 API 继续支持加密存储使用的 JSON 字段格式，讯飞使用 `app_id`、`key`、`secret`，火山引擎旧版使用 `app_id`、`key`。模型单独配置的凭据优先于供应商凭据。历史讯飞凭据格式错误时试听接口返回 `invalid_xfyun_credentials`，更新对应凭据或清除模型覆盖可恢复继承。
 
@@ -62,9 +64,9 @@ MiniMax、火山引擎和 OpenAI 的 TTS 目录使用预置模型。已有模型
 | --- | --- | --- |
 | `qwen_audio` | `qwen-audio-3.1-tts-flash` | DashScope 双向 WebSocket，服务端处理文本边界。 [客户端事件](https://www.alibabacloud.com/help/en/model-studio/qwen-audio-tts-client-events) |
 | `qwen_realtime` | `qwen3-tts-flash-realtime` | Realtime WebSocket，以 `server_commit` 处理缓冲，`session.finish` 刷新尾部。 [客户端事件](https://www.alibabacloud.com/help/en/model-studio/qwen-tts-realtime-client-events) |
-| `cosyvoice` | `cosyvoice-v3-flash`，或账号开通的兼容 CosyVoice 版本 | DashScope 双向 WebSocket。文档明确完整句触发合成，结束时刷新尾部。 [WebSocket API](https://www.alibabacloud.com/help/en/model-studio/cosyvoice-websocket-api) |
+| `cosyvoice` | `cosyvoice-v3.5-flash`、`cosyvoice-v3.5-plus` | DashScope 双向 WebSocket。文档明确完整句触发合成，结束时刷新尾部。 [WebSocket API](https://www.alibabacloud.com/help/en/model-studio/cosyvoice-websocket-api) |
 | `volcengine` | 账号开通的 `X-Api-Resource-Id`，如 `seed-tts-2.0` | 豆包合成或复刻的 V3 双向 WebSocket。 [V3 协议](https://www.volcengine.com/docs/6561/1329505) |
-| `minimax` | `speech-2.8-turbo` 等账户开通的语音模型 | `task_continue` 提交独立分段，默认使用客户端断句，逐段接收音频。 [WebSocket API](https://platform.minimaxi.com/docs/api-reference/speech-t2a-websocket) |
+| `minimax` | `speech-2.8-hd`、`speech-2.8-turbo` | `task_continue` 提交独立分段，默认使用客户端断句，逐段接收音频。 [WebSocket API](https://platform.minimaxi.com/docs/api-reference/speech-t2a-websocket) |
 | `xfyun_clone` | `x5_clone` 标准版 | WebSocket 分段输入，按 `status=0/1/2` 发送并递增 `seq`。 [标准版](https://www.xfyun.cn/doc/spark/reproduction.html) |
 | `xfyun_clone` | `x6_clone` 多风格版 | 确认完整文本后通过 WebSocket 发送一帧，头部和文本字段均为 `status=2`，`seq=0`。Base64 编码后最多 8000 字节，音频可分帧返回。 [多风格版](https://www.xfyun.cn/doc/spark/voiceclone.html) |
 | `vllm` | 支持增量输入的 Qwen3-TTS CustomVoice 模型 | `/v1/audio/speech/stream` 使用 `model_input_mode=incremental`。在 Console 填写以 `/v1` 结尾的服务地址，并使用支持该字段的 vLLM-Omni 版本。 |
