@@ -16,13 +16,13 @@ import InstanceMaintenance from './instance-maintenance'
 
 type Inventory=ApiResponse<'/api/admin/inference/services'>
 type Service=Inventory['services'][number]
-type Tab='overview'|'performance'|'alerts'|'operations'
+type Tab='overview'|'performance'|'resources'|'alerts'|'operations'
 const healthNames={healthy:'健康端点正常',unreachable:'健康探测失败',unknown:'健康状态未知',unconfigured:'未配置',unsupported:'网关待接入'}
 const maintenanceNames={accepting:'正常接入',draining:'会话排空中',gateway_drained:'网关已排空'}
 const profiles={cascade:'cascade_judge_9b',aura:'aura','minicpm-o':'minicpm-o'}
 const route=(service:string,tab:Tab='overview')=>'/services/'+service+(tab==='overview'?'':'/'+tab)
 const ms=(value:number|null|undefined)=>value==null?'—':value+' ms'
-const rate=(s:Service)=>s.measured_responses?(100*s.failed_responses/s.measured_responses).toFixed(1)+'%':'—'
+const rate=(s:Service)=>s.measured_responses?(100*s.failed_responses/s.measured_responses).toFixed(1):'—'
 
 function Metrics({service,monitor}:{service:Service;monitor?:Monitor}){
   const {running,ready}=runtimeCounts(monitor?[monitor]:[])
@@ -37,8 +37,11 @@ function Metrics({service,monitor}:{service:Service;monitor?:Monitor}){
 }
 
 export default function InferenceDetail({service,session,monitors,detailTab,policies,runtimePending,runtimeError,sampledAt,refresh,refreshing,sharedCascade}:{service:Service;session:Session;monitors:Monitor[];detailTab?:string;policies:Policy[];runtimePending:boolean;runtimeError:boolean;sampledAt:string;refresh:()=>void;refreshing:boolean;sharedCascade:boolean}){
-  const tab:Tab=detailTab==='performance'||detailTab==='alerts'||detailTab==='operations'?detailTab:'overview'
+  const tab:Tab=detailTab==='performance'||detailTab==='resources'||detailTab==='alerts'||detailTab==='operations'?detailTab:'overview'
   const [chosen,setChosen]=useState<string|undefined>(undefined)
+  const [performanceHours,setPerformanceHours]=useState(24)
+  const [resourceHours,setResourceHours]=useState(6)
+  const [gpu,setGpu]=useState<{monitorId:string;device:string}>()
   const [showDeployment,setShowDeployment]=useState(false)
   const history=useAlertHistory(session.user.id)
   const maintenance=useMaintenance(session)
@@ -51,7 +54,8 @@ export default function InferenceDetail({service,session,monitors,detailTab,poli
   const status=monitor?monitorStatus(monitor):runtimePending?'读取中':runtimeError?'读取失败':'未配置'
   const items=[
     {id:'overview',label:'运行概览',href:route(service.id)},
-    {id:'performance',label:'性能与资源',href:route(service.id,'performance')},
+    {id:'performance',label:'性能',href:route(service.id,'performance')},
+    {id:'resources',label:'资源',href:route(service.id,'resources')},
     {id:'alerts',label:'告警'+(active?.length?' '+active.length:''),href:route(service.id,'alerts')},
     {id:'operations',label:'运维',href:route(service.id,'operations')},
   ]
@@ -62,26 +66,33 @@ export default function InferenceDetail({service,session,monitors,detailTab,poli
       <p><code>{service.id}</code> · {maintenanceRow?maintenanceNames[maintenanceRow.state]:service.id==='minicpm-o'?'维护未接入':'维护状态未知'} · {runtimeError?'监控读取失败':monitors.length?monitors.length+' 个监控实例':runtimePending?'监控读取中':'未配置监控实例'}</p></div>
       <div className="tools"><Button href="/services" type="text" icon={<Icon name="ArrowLeft"/>}>全部服务</Button><Button icon={<Icon name="RotateCcw"/>} aria-label="刷新监控" aria-busy={refreshing} disabled={refreshing} loading={refreshing} onClick={refreshAll}>刷新</Button></div>
     </div>
-    {!monitor&&!runtimePending&&!runtimeError&&service.id==='cascade'&&<Notice>请在 OD_INFERENCE_MONITORS 中为全级联的实际运行实例配置采集端点。</Notice>}
-    <Metrics service={service} monitor={monitor}/>
+    {tab!=='performance'&&!monitor&&!runtimePending&&!runtimeError&&service.id==='cascade'&&<Notice>请在 OD_INFERENCE_MONITORS 中为全级联的实际运行实例配置采集端点。</Notice>}
+    {tab!=='performance'&&tab!=='resources'&&<Metrics service={service} monitor={monitor}/>}
     <PageTabs label="服务详情" current={tab} items={items}/>
-    {tab!=='alerts'&&<div className="title inferenceInstanceBar"><div className="tools"><b>实例</b>
-      {monitors.length?<Select aria-label="选择监控实例" virtual={false} value={monitor?.id} options={monitors.map(m=>({value:m.id,label:m.id}))} onChange={setChosen}/>:<small>尚未配置采集器</small>}
+    {tab!=='alerts'&&tab!=='performance'&&<div className="title inferenceInstanceBar"><div className="tools"><b>实例</b>
+      {monitors.length?<Select aria-label="选择监控实例" virtual={false} value={monitor?.id} options={monitors.map(m=>({value:m.id,label:m.id}))} onChange={value=>{setChosen(value);setGpu(undefined)}}/>:<small>尚未配置采集器</small>}
       <span className={'state '+(status==='采集正常'?'active':status==='未配置'?'':'pending')}>{status}</span></div>
-      <small>采样 {formatTime(snap?.sampled_at??null)} · 30 秒刷新</small></div>}
+      <small>{tab==='resources'&&!snap?monitor?'历史样本仍可查看，不代表当前在线':'暂无实时采样':<>采样 {formatTime(snap?.sampled_at??null)} · 30 秒刷新</>}</small></div>}
     {tab==='overview'&&<>
       <RuntimeOverview monitor={monitor} profile={profile} sharedCascade={sharedCascade} session={session} pending={runtimePending} error={runtimeError} refresh={refresh}
-        deployment={()=>setShowDeployment(true)} history={()=>go('performance')}/>
+        deployment={()=>setShowDeployment(true)} history={()=>go('resources')}/>
       {active?.length?<div className="inferenceAlertStrip"><Icon name="Info"/><div><b>{active.length} 条活动告警待确认</b><small>{rules[active[0].rule]||active[0].rule} · 最后有效观测 {formatTime(active[0].last_evaluation)}</small></div><Button type="link" onClick={()=>go('alerts')}>查看告警 →</Button></div>:
         history.isError||engine?.status!=='running'?<div className="inferenceAlertStrip"><Icon name="Info"/><small>后台告警状态未知，不能据此判定无故障。</small><Button type="link" onClick={()=>go('alerts')}>查看告警 →</Button></div>:null}
     </>}
-    {tab==='performance'&&<div className="inferencePerformanceGrid">
-      <div className="inferencePerformanceColumn"><section className="panel"><div className="title"><h2>响应性能</h2><Tag>服务级 · 近 24 小时</Tag></div><div className="inferenceResponseMetrics">
-        <div><small>平均 TTFA</small><strong>{ms(service.avg_ttfa_ms)}</strong></div><div><small>TTFA P95</small><strong>{ms(service.p95_ttfa_ms)}</strong></div><div><small>失败率</small><strong>{rate(service)}</strong></div>
-      </div><small>TTFA 有效样本 {service.ttfa_samples??0} · 已测响应 {service.measured_responses??0}</small></section>
-      <InferencePerformance key={service.id} service={service.id}/></div>
-      <section className="panel inferenceHistoryPanel">{monitor?<GpuHistory key={monitor.id} monitorId={monitor.id}/>:<><h2>GPU 历史趋势</h2><Empty description="尚未配置监控实例"/></>}</section>
-    </div>}
+    {tab==='performance'&&<>
+      <section className="panel inferenceHistorySection" aria-label="响应性能概览">
+        <div className="title"><h2>响应性能</h2><Tag>服务级 · 近 24 小时</Tag></div>
+        <div className="inferenceResponseMetrics">
+          <div><small>平均 TTFA</small><strong>{service.avg_ttfa_ms?.toLocaleString('zh-CN')??'—'} {service.avg_ttfa_ms!=null&&<small>ms</small>}</strong></div>
+          <div><small>TTFA P95</small><strong>{service.p95_ttfa_ms?.toLocaleString('zh-CN')??'—'} {service.p95_ttfa_ms!=null&&<small>ms</small>}</strong></div>
+          <div><small>失败率</small><strong>{rate(service)} {!!service.measured_responses&&<small>%</small>}</strong></div>
+        </div><small>TTFA 有效样本 {service.ttfa_samples??0} · 已测响应 {service.measured_responses??0} · 固定近 24 小时，不随历史筛选变化</small>
+      </section>
+      <InferencePerformance key={service.id} service={service.id} hours={performanceHours} setHours={setPerformanceHours}/>
+    </>}
+    {tab==='resources'&&(monitor?<GpuHistory key={monitor.id} monitorId={monitor.id} hours={resourceHours} setHours={setResourceHours}
+      device={gpu?.monitorId===monitor.id?gpu.device:undefined} setDevice={device=>setGpu(device?{monitorId:monitor.id,device}:undefined)}/>:
+      <section className="panel inferenceHistorySection" aria-label="GPU 历史趋势"><h2>GPU 历史趋势</h2><Empty description="尚未配置监控实例"/></section>)}
     {tab==='alerts'&&<section className="panel serviceAlerts" aria-label="服务告警">
       <InferenceAlerts services={[service]} monitors={monitors} sampledAt={sampledAt} runtimeError={runtimeError} runtimePending={runtimePending} policies={policies}/>
       <AlertHistory key={service.id} service={service.id} userId={session.user.id}/>
