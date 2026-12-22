@@ -119,7 +119,7 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
   const llmOptions=selectableLlmChoices(llms.choices,apiSpeech)
   const llmChoice=findLlmChoice(llms.choices,draft.provider_model_id??null,apiSpeech)
   const asrs=useQuery({queryKey:['available-api-asr-models',session.user.id],enabled:api,queryFn:()=>request<Choice[]>(root+'/available-api-asr-models')})
-  const tts=useTtsCatalog(session.user.id,api)
+  const tts=useTtsCatalog(session.user.id,api,app.tts_model_id?app.id:undefined)
   function stageRow(stage:Stage){
     if(stage==='tts'){
       const current=tts.data?.find(m=>m.id===draft.tts_model_id)

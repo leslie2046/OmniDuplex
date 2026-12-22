@@ -761,6 +761,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/providers/{provider_id}/models/{model_id}/voices/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Refresh Voices */
+        post: operations["refresh_voices_api_admin_providers__provider_id__models__model_id__voices_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/providers/{provider_id}/models/remove-batch": {
         parameters: {
             query?: never;
@@ -3991,6 +4008,16 @@ export interface components {
             official_voices: number;
             /** Preset */
             preset: boolean;
+            /**
+             * Voice Sync
+             * @default false
+             */
+            voice_sync: boolean;
+            /**
+             * Voice Synced
+             * @default false
+             */
+            voice_synced: boolean;
         };
         /** TTSParameter */
         TTSParameter: {
@@ -4084,6 +4111,8 @@ export interface components {
              * @default 0
              */
             references: number;
+            /** Source */
+            source?: ("system" | "clone" | "account" | "manual") | null;
         };
         /** WebhookHistory */
         WebhookHistory: {
@@ -5689,6 +5718,38 @@ export interface operations {
             };
         };
     };
+    refresh_voices_api_admin_providers__provider_id__models__model_id__voices_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                model_id: string;
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceView"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     remove_batch_api_admin_providers__provider_id__models_remove_batch_post: {
         parameters: {
             query?: never;
@@ -6647,7 +6708,9 @@ export interface operations {
     };
     api_tts_models_api_me_apps_available_api_tts_models_get: {
         parameters: {
-            query?: never;
+            query?: {
+                app_id?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -6661,6 +6724,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TTSChoice"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

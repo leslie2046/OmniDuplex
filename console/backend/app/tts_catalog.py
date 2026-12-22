@@ -5,6 +5,7 @@ import json
 import re
 import sys
 from pathlib import Path
+from typing import Literal
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -32,6 +33,35 @@ ParameterValue = str | bool | int | float
 TTS_ADAPTERS = {"vllm": "vllm", "minimax": "minimax", "openai": "openai",
                 "volcengine": "volcengine", "xfyun": "xfyun_clone"}
 QWEN_TTS_ADAPTERS = ("qwen_audio", "qwen_realtime", "cosyvoice")
+VOICE_SYNC_MODELS = {
+    "minimax": {"speech-2.8-hd", "speech-2.8-turbo"},
+    "qwen": {"qwen-audio-3.1-tts-flash", "cosyvoice-v3.5-flash", "cosyvoice-v3.5-plus"},
+}
+CURRENT_TTS_MODELS = {
+    **VOICE_SYNC_MODELS,
+    "qwen": VOICE_SYNC_MODELS["qwen"] | {"qwen3-tts-flash-realtime"},
+}
+
+
+def listed_tts_model(preset, model):
+    return preset not in CURRENT_TTS_MODELS or model in CURRENT_TTS_MODELS[preset]
+
+
+def voice_sync_scope(provider, model):
+    # Scope the persisted catalog to the effective account and regional endpoint.
+    value = json.dumps([provider.base_url, model.model_id, model.credential_ciphertext or provider.credential_ciphertext])
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def voice_snapshot(provider, model):
+    snapshot = model.tts_voice_snapshot
+    return snapshot if snapshot and snapshot["scope"] == voice_sync_scope(provider, model) else None
+
+
+def tts_api_key(cfg, p, m):
+    ciphertext = m.credential_ciphertext or p.credential_ciphertext
+    return decrypt(cfg.provider_key_dir, p.issuer, model_identity(p.id, m.id) if m.credential_ciphertext else p.id,
+                   ciphertext) if ciphertext else ""
 
 
 class XfyunCredentialError(ValueError):
@@ -63,6 +93,7 @@ class VoiceView(BaseModel):
     preset: bool
     default: bool = False
     references: int = 0
+    source: Literal["system", "clone", "account", "manual"] | None = None
 
 
 class TTSParameter(BaseModel):
@@ -101,7 +132,7 @@ def preset_tts_models(preset):
     adapters = QWEN_TTS_ADAPTERS if preset == "qwen" else (TTS_ADAPTERS.get(preset),)
     spec = provider_catalog()
     return {model: profile for adapter in adapters if adapter
-            for model, profile in spec[adapter]["models"].items()}
+            for model, profile in spec[adapter]["models"].items() if listed_tts_model(preset, model)}
 
 
 def ensure_tts_presets(db, provider):
@@ -140,16 +171,25 @@ def official_voices(profile):
             for vid in profile.get("voices", ())]
 
 
-def voice_directory(db, model, adapter):
+def voice_directory(db, model, provider, adapter):
     profile = voice_profile(adapter, model.model_id)
-    presets = profile.get("voices", [])
-    rows = {row.voice_id: row for row in db.scalars(select(ProviderVoice)
-            .where(ProviderVoice.model_id == model.id).order_by(ProviderVoice.created_at, ProviderVoice.voice_id))}
-    voices = [VoiceView(id=vid, name=rows[vid].name if vid in rows else vid, preset=True)
-              for vid in presets if vid not in rows or not rows[vid].hidden]
-    voices.extend(VoiceView(id=row.voice_id, name=row.name, preset=False)
-                  for row in rows.values() if not row.hidden and row.voice_id not in presets)
-    preferred = profile.get("default_voice")
+    snapshot = voice_snapshot(provider, model)
+    synced = {voice["id"]: VoiceView.model_validate(voice) for voice in snapshot["voices"]} if snapshot else {}
+    # MiniMax supplies the system directory. Keep bundled voices until the first successful refresh.
+    presets = ([] if snapshot and adapter == "minimax" else profile.get("voices", []))
+    voices = {voice.id: voice for voice in official_voices({"voices": presets})}
+    voices.update(synced)
+    rows = db.scalars(select(ProviderVoice).where(ProviderVoice.model_id == model.id)
+                      .order_by(ProviderVoice.created_at, ProviderVoice.voice_id))
+    for row in rows:
+        if row.hidden:
+            voices.pop(row.voice_id, None)
+        elif row.voice_id in voices:
+            voices[row.voice_id].name = row.name
+        else:
+            voices[row.voice_id] = VoiceView(id=row.voice_id, name=row.name, preset=False)
+    voices = list(voices.values())
+    preferred = (snapshot.get("default") if snapshot else None) or profile.get("default_voice")
     default = preferred if any(voice.id == preferred for voice in voices) else (voices[0].id if voices else None)
     for voice in voices:
         voice.default = voice.id == default
@@ -158,7 +198,7 @@ def voice_directory(db, model, adapter):
 
 def choice(db, m, p):
     adapter = adapter_for(p.preset_id, m.model_id)
-    voices, default = voice_directory(db, m, adapter)
+    voices, default = voice_directory(db, m, p, adapter)
     rules = parameter_rules(adapter, m.model_id)
     for voice in voices:
         rules.update(parameter_rules(adapter, m.model_id, voice.id))
@@ -166,7 +206,7 @@ def choice(db, m, p):
                      default_voice=default, voices=voices, parameters=rules)
 
 
-def available_tts(db, cfg, model_id=None):
+def available_tts(db, cfg, model_id=None, *, existing_model_id=None):
     if not cfg.cascade_managed_upstream:
         return
     query = (select(ProviderModel, ModelProvider).join(ModelProvider, ModelProvider.id == ProviderModel.provider_id)
@@ -175,8 +215,10 @@ def available_tts(db, cfg, model_id=None):
     if model_id is not None:
         query = query.where(ProviderModel.id == model_id)
     for m, p in db.execute(query.order_by(ModelProvider.name, ProviderModel.alias)):
+        if model_id is None and m.id != existing_model_id and not listed_tts_model(p.preset_id, m.model_id):
+            continue
         adapter = adapter_for(p.preset_id, m.model_id)
-        if adapter and configured(p, m) and voice_directory(db, m, adapter)[1]:
+        if adapter and configured(p, m) and voice_directory(db, m, p, adapter)[1]:
             yield m, p
 
 
@@ -197,13 +239,15 @@ def resolve_tts(db, cfg, app, llm_binding):
     return binding_for(cfg, *selected) if selected else None
 
 
-def validated_tts(db, cfg, model_id, parameters):
+def validated_tts(db, cfg, model_id, parameters, *, new_binding=False):
     if len(parameters) > 20:
         raise ValueError("Too many TTS parameters")
     selected = next(available_tts(db, cfg, model_id), None)
     if selected is None:
         raise ValueError("TTS model unavailable")
     m, p = selected
+    if new_binding and not listed_tts_model(p.preset_id, m.model_id):
+        raise ValueError("TTS model unavailable")
     return validate_choice(choice(db, m, p), adapter_for(p.preset_id, m.model_id), parameters)
 
 
@@ -220,9 +264,7 @@ def upstream_env(cfg, m, p, selected):
     adapter = adapter_for(p.preset_id, m.model_id)
     if not adapter or not configured(p, m) or not selected.default_voice:
         raise ValueError("TTS model unavailable")
-    ciphertext = m.credential_ciphertext or p.credential_ciphertext
-    key = decrypt(cfg.provider_key_dir, p.issuer, model_identity(p.id, m.id) if m.credential_ciphertext else p.id,
-                  ciphertext) if ciphertext else ""
+    key = tts_api_key(cfg, p, m)
     env = {"OMNI_TTS_API_PROVIDER": adapter, "OMNI_TTS_API_MODEL": m.model_id,
            "OMNI_TTS_API_VOICE": selected.default_voice, "OMNI_TTS_API_KEY": key}
     host = urlsplit(p.base_url).hostname

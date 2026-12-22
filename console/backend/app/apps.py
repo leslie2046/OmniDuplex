@@ -288,10 +288,12 @@ def router(database, current, cfg):
         return choices_view(db, available_asr(db, cfg), "asr")
 
     @api.get("/available-api-tts-models")
-    def api_tts_models(user: User = Depends(active), db: Session = Depends(database)) -> list[TTSChoice]:
-        return [choice(db, m, p) for m, p in available_tts(db, cfg)]
+    def api_tts_models(user: User = Depends(active), db: Session = Depends(database),
+                       app_id: str | None = Query(default=None, max_length=36)) -> list[TTSChoice]:
+        existing = shared_application(db, user, app_id).tts_model_id if app_id else None
+        return [choice(db, m, p) for m, p in available_tts(db, cfg, existing_model_id=existing)]
 
-    def validate_binding(db, item):
+    def validate_binding(db, item, *, new_tts_binding=False):
         if item.provider_model_id:
             # Serialize new bindings with model deletion/identity changes.
             lock_access(db)
@@ -306,7 +308,7 @@ def router(database, current, cfg):
             if not resolve_tts(db, cfg, item, resolve(db, cfg, item)):
                 raise HTTPException(422, "api_tts_model_unavailable")
             try:
-                validated_tts(db, cfg, item.tts_model_id, item.tts_parameters)
+                validated_tts(db, cfg, item.tts_model_id, item.tts_parameters, new_binding=new_tts_binding)
             except ValueError as exc:
                 raise HTTPException(422, str(exc)) from None
 
@@ -391,14 +393,15 @@ def router(database, current, cfg):
         for field in ("provider_model_id", "asr_model_id"):
             if field in value.model_fields_set:
                 setattr(item, field, getattr(value, field))
-        if "tts_model_id" in value.model_fields_set and value.tts_model_id != item.tts_model_id:
+        new_tts_binding = "tts_model_id" in value.model_fields_set and value.tts_model_id != item.tts_model_id
+        if new_tts_binding:
             item.tts_model_id, item.tts_parameters = value.tts_model_id, {}
         if "tts_parameters" in value.model_fields_set:
             item.tts_parameters = value.tts_parameters
         if not item.tts_model_id and item.tts_parameters:
             raise HTTPException(422, "api_tts_binding_required")
         with db.no_autoflush:
-            validate_binding(db, item)
+            validate_binding(db, item, new_tts_binding=new_tts_binding)
             check_defaults(db, item, value.defaults)
         if value.tool_ids is not None:
             selected = set(value.tool_ids)

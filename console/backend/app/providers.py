@@ -20,7 +20,7 @@ from .probe_guard import provider_probe_running
 from .credential_preview import contains_mask, key_preview
 from .tts_admin import mount_voice_routes
 from .tts_catalog import (VoiceView, XfyunCredentialError, adapter_for, credential_fields, ensure_tts_presets, official_voices,
-                          preset_tts_models, voice_directory, xfyun_credentials)
+                          listed_tts_model, preset_tts_models, VOICE_SYNC_MODELS, voice_directory, voice_snapshot, xfyun_credentials)
 
 
 class ProviderInput(BaseModel):
@@ -86,6 +86,8 @@ class TTSInventory(BaseModel):
     preset: bool
     official_voices: int
     custom_voices: int = 0
+    voice_sync: bool = False
+    voice_synced: bool = False
     description: str | None = None
 
 
@@ -204,10 +206,12 @@ def provider_router(cfg, database, admin):
         inventory = None
         if m.kind == "tts" and (adapter := adapter_for(p.preset_id, m.model_id)):
             spec = preset_tts_models(p.preset_id).get(m.model_id)
-            voices, _ = voice_directory(db, m, adapter)
+            voices, _ = voice_directory(db, m, p, adapter)
             official = sum(v.preset for v in voices)
             inventory = TTSInventory(preset=spec is not None, official_voices=official,
                                      custom_voices=len(voices)-official,
+                                     voice_sync=m.model_id in VOICE_SYNC_MODELS.get(p.preset_id, ()),
+                                     voice_synced=voice_snapshot(p, m) is not None,
                                      description=spec.get("description") if spec else None)
         return ModelView(id=m.id, model_id=m.model_id, alias=m.alias, kind=m.kind,
                          enabled=m.enabled, version=m.version, app_count=counts.get(m.id, 0),
@@ -234,7 +238,8 @@ def provider_router(cfg, database, admin):
                             enabled=p.enabled, version=p.version, configured=configured(p),
                             has_api_key=bool(p.credential_ciphertext), api_key_preview=preview, credential_mode=credential_mode,
                             app_count=db.scalar(select(func.count(func.distinct(app_references(db, p).c.app_id)))),
-                            models=[model_view(db, p, m, counts) for m in rows])
+                            models=[model_view(db, p, m, counts) for m in rows
+                                    if m.kind != "tts" or listed_tts_model(p.preset_id, m.model_id)])
 
     def owned(db, actor, provider_id):
         p = db.scalar(select(ModelProvider).where(ModelProvider.id == provider_id,
@@ -331,7 +336,7 @@ def provider_router(cfg, database, admin):
     def validate_tts_kind(p, value, existing=None):
         if value.kind == "tts":
             unchanged = existing is not None and existing.kind == value.kind and existing.model_id == value.model_id
-            preset_only = p.preset_id in {"minimax", "volcengine", "openai"}
+            preset_only = p.preset_id in {"minimax", "qwen", "volcengine", "openai"}
             if (not adapter_for(p.preset_id, value.model_id) or
                     preset_only and not unchanged and value.model_id not in preset_tts_models(p.preset_id)):
                 raise HTTPException(422, "unsupported_tts_model")
@@ -344,6 +349,7 @@ def provider_router(cfg, database, admin):
                           ModelProvider.preset_id.is_not(None))
                           .order_by(ModelProvider.name, ModelProvider.id)).all()
         presets = {preset: {mid: TTSInventory(preset=True, official_voices=len(profile.get("voices", ())),
+                                               voice_sync=mid in VOICE_SYNC_MODELS.get(preset, ()),
                                                description=profile.get("description"))
                             for mid, profile in models.items()}
                    for preset in PRESETS if (models := preset_tts_models(preset))}

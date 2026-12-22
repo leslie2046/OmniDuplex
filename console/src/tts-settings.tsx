@@ -7,9 +7,9 @@ import type {Schema} from './api-contract'
 export type TTSChoice=Schema['TTSChoice']
 export type TTSValues=Record<string,string|number|boolean>
 
-export function useTtsCatalog(userId:number|string,enabled:boolean){
-  return useQuery({queryKey:['available-api-tts-models',userId],enabled,
-    queryFn:()=>request<TTSChoice[]>('/api/me/apps/available-api-tts-models')})
+export function useTtsCatalog(userId:number|string,enabled:boolean,appId?:string){
+  return useQuery({queryKey:['available-api-tts-models',userId,appId],enabled,
+    queryFn:()=>request<TTSChoice[]>('/api/me/apps/available-api-tts-models'+(appId?'?'+new URLSearchParams({app_id:appId}):''))})
 }
 
 export function TTSParameters({model,values,onApply,onDraft,inherited={},locked=false}:{

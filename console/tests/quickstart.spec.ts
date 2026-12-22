@@ -6,7 +6,7 @@ test('应用列表可按 App ID 搜索，快速接入可复制同源地址',asyn
   await page.route('**/api/me/apps',route=>route.fulfill({json:[app,
     {...app,id:'app_api',name:'API 语音应用',tts_model_id:'tts_demo'},
     {...app,id:'app_e2e',name:'端到端应用',model:'minicpm-o'}]}))
-  await page.route('**/api/me/apps/available-api-tts-models',route=>route.fulfill({json:[
+  await page.route('**/api/me/apps/available-api-tts-models*',route=>route.fulfill({json:[
     {id:'tts_demo',provider_name:'vLLM',model_id:'qwen3-tts'}]}))
   await context.grantPermissions(['clipboard-read','clipboard-write'])
   const expectResponsiveLayout=async()=>{

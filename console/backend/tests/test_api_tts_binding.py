@@ -17,7 +17,7 @@ from websockets.sync.server import serve
 from app.api_route_proof import TTS_ACK_FIELD, TTS_ROUTE_FIELD
 from app.config import Settings
 from app.main import create_app
-from app.models import ProviderModel
+from app.models import Application, ProviderModel
 from app.protocol import LLM_ACK_FIELD
 from app.provider_credentials import encrypt, model_identity
 from app.tts_catalog import upstream_env
@@ -272,3 +272,101 @@ def test_tts_voice_catalog_and_managed_gateway(setup, shared, monkeypatch):
                 socket.send_json({"type": "session.update", "session": {"extra_body": {}}})
                 assert socket.receive_json()["type"] == "session.updated"
             assert submitted[-1] == (None, None)
+
+
+@pytest.mark.parametrize(("preset", "name", "base_url", "model_id", "expected_models"), [
+    ("minimax", "MiniMax", "https://api.minimax.io/v1", "speech-2.8-hd",
+     {"speech-2.8-hd", "speech-2.8-turbo"}),
+    ("qwen", "千问", "https://ws-test.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", "qwen-audio-3.1-tts-flash",
+     {"qwen-audio-3.1-tts-flash", "cosyvoice-v3.5-flash", "cosyvoice-v3.5-plus", "qwen3-tts-flash-realtime"}),
+])
+def test_remote_tts_voice_refresh(setup, monkeypatch, preset, name, base_url, model_id, expected_models):
+    import httpx
+
+    cfg = settings(setup, "ws://localhost:8030/v1/realtime")
+    admin, member = signin(cfg, "owner"), signin(cfg, "member")
+    assert change(admin, profile(member), "approve").is_success
+    assert set(admin.get(PROVIDER_ROOT).json()["tts_presets"][preset]) == expected_models
+    spec = {"name": name, "base_url": base_url, "api_key": "fixture-key"}
+    created = admin.post(PROVIDER_ROOT, json=spec)
+    assert created.is_success, created.text
+    provider = created.json()
+    assert {row["model_id"] for row in provider["models"]} == expected_models
+    legacy = "speech-2.6-turbo" if preset == "minimax" else "qwen-audio-3.0-tts-flash"
+    app = member.post(APP_ROOT, json={"name": "现有应用", "model": "cascade"}).json()
+    engine = create_engine(cfg.database_url.get_secret_value())
+    try:
+        with Session(engine) as db, db.begin():
+            db.add(ProviderModel(id="pm_legacy", provider_id=provider["id"], model_id=legacy, alias=legacy, kind="tts"))
+            db.flush()
+            db.get(Application, app["id"]).tts_model_id = "pm_legacy"
+    finally:
+        engine.dispose()
+    assert {row["model_id"] for row in admin.get(PROVIDER_ROOT).json()["providers"][0]["models"]} == expected_models
+    choices_url = APP_ROOT + "/available-api-tts-models"
+    assert legacy not in {row["model_id"] for row in member.get(choices_url).json()}
+    assert legacy in {row["model_id"] for row in member.get(choices_url, params={"app_id": app["id"]}).json()}
+    model = next(row for row in provider["models"] if row["model_id"] == model_id)
+    provider_path = f'{PROVIDER_ROOT}/{provider["id"]}'
+    path = f'{provider_path}/models/{model["id"]}/voices'
+    assert admin.post(path, json={"voices": [{"id": "local-test", "name": "手工音色"}]}).is_success
+    assert member.post(path + "/refresh").status_code == 403
+
+    requests = []
+    failure = False
+
+    def upstream(req):
+        assert req.headers["authorization"] == "Bearer fixture-key"
+        data = json.loads(req.content)
+        requests.append(data)
+        if preset == "minimax":
+            assert str(req.url) == "https://api.minimax.io/v1/get_voice"
+            if data["voice_type"] == "system":
+                second = data["cursor"] == "next"
+                return httpx.Response(200, json={"base_resp": {"status_code": 0}, "has_more": not second,
+                    "next_cursor": "next", "system": [{
+                        "voice_id": "system-extra" if second else "female-shaonv", "voice_name": "官方音色"}]})
+            if failure:
+                return httpx.Response(200, json={"base_resp": {"status_code": 1004}})
+            return httpx.Response(200, json={"base_resp": {"status_code": 0}, "has_more": False,
+                                             "voice_cloning": [{"voice_id": "clone-test"}]})
+
+        origin = base_url.removesuffix("/compatible-mode/v1")
+        assert str(req.url) == origin + "/api/v1/services/audio/tts/customization"
+        assert data == {"model": "voice-enrollment",
+                        "input": {"action": "list_voice", "page_index": 0, "page_size": 10}}
+        if failure:
+            return httpx.Response(503)
+        return httpx.Response(200, json={"output": {"voice_list": [
+            {"voice_id": "clone-test", "target_model": model_id, "status": "OK"},
+            {"voice_id": model_id + "-vd-demo-001", "status": "OK"},
+            {"voice_id": model_id + "-clone-legacy", "status": "OK"},
+            {"voice_id": "wrong-model", "target_model": "cosyvoice-v3.5-plus", "status": "OK"},
+            {"voice_id": "pending", "target_model": model_id, "status": "DEPLOYING"},
+        ]}})
+
+    monkeypatch.setattr("app.tts_voice_sync.httpx", SimpleNamespace(
+        AsyncClient=lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(upstream), **kw)))
+    refreshed = admin.post(path + "/refresh")
+    assert refreshed.is_success, refreshed.text
+    voices = {v["id"]: v for v in refreshed.json()}
+    assert voices["clone-test"]["source"] == ("clone" if preset == "minimax" else "account")
+    assert voices["local-test"]["name"] == "手工音色"
+    if preset == "minimax":
+        assert len(requests) == 3
+        assert voices["system-extra"]["source"] == "system"
+        assert "male-qn-qingse" not in voices
+    else:
+        assert voices[model_id + "-vd-demo-001"]["source"] == "account"
+        assert voices[model_id + "-clone-legacy"]["source"] == "account"
+        assert voices["longanhuan_v3.1"]["preset"]
+        assert not {"pending", "wrong-model"} & voices.keys()
+    available = member.get(APP_ROOT + "/available-api-tts-models").json()
+    assert "clone-test" in {voice["id"] for row in available if row["id"] == model["id"] for voice in row["voices"]}
+    failure = True
+    assert admin.post(path + "/refresh").status_code == 502
+    assert admin.get(path).json() == refreshed.json()
+
+    changed = admin.patch(provider_path, json={**spec, "api_key": "different-key", "version": provider["version"]})
+    assert changed.is_success, changed.text
+    assert "clone-test" not in {voice["id"] for voice in admin.get(path).json()}

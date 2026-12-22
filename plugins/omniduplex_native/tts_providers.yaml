@@ -618,7 +618,7 @@ minimax:
       field: language_boost
       options: [auto, Chinese, "Chinese,Yue", English, Arabic, Russian, Spanish, French, Portuguese, German, Turkish, Dutch, Ukrainian, Vietnamese, Indonesian, Japanese, Italian, Korean, Thai, Polish, Romanian, Greek, Czech, Finnish, Hindi, Bulgarian, Danish, Hebrew, Malay, Slovak, Swedish, Croatian, Hungarian, Norwegian, Slovenian, Catalan, Nynorsk, Afrikaans]
   models:
-    speech-2.8-turbo:
+    speech-2.8-turbo: &minimax_28
       parameters:
         emotion: &minimax_emotion {label: 情绪, type: enum, default: null, options: [happy, sad, angry, fearful, disgusted, surprised, calm]}
         language: &minimax_language_new
@@ -955,6 +955,8 @@ minimax:
         - "hindi_male_1_v2"
         - "hindi_female_2_v1"
         - "hindi_female_1_v2"
+    speech-2.8-hd:
+      <<: *minimax_28
     speech-2.6-turbo:
       voice_source: "system"
       default_voice: "female-shaonv"

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OmniDuplex · 模型预置与音色同步 · 审核稿</title>
+<link rel="stylesheet" href="ui/tokens.css">
+<link rel="stylesheet" href="ui/console.css">
+<link rel="stylesheet" href="ui/controls.css">
+<link rel="stylesheet" href="ui/components.css">
+<link rel="stylesheet" href="ui/providers.css">
+<style>
+.review-tools,.review-filters{flex-wrap:wrap}
+.review-filters input{flex:1;min-width:0}
+.review-list{table-layout:fixed;width:100%;white-space:normal}
+.review-list :is(th,td){white-space:normal;overflow-wrap:anywhere;padding-inline:var(--od-space-2)}
+.review-list tr:last-child td{border-bottom:0}
+.review-list small{display:block}
+.review-list :is(th,td):last-child{text-align:right;width:calc(2 * var(--od-large-control))}
+.review-back{justify-self:start}
+.review-caption{color:var(--od-muted)}
+.review-brand img{width:var(--od-space-6);height:var(--od-space-6)}
+.review-controls{margin-block-start:var(--od-space-4)}
+.review-controls summary{cursor:pointer}
+.review-feedback{margin-block:var(--od-space-2);min-height:var(--od-control)}
+#voice-menu{display:none}
+@media(max-width:1000px){#voice-menu{display:inline-grid}}
+@media(max-width:640px){
+  .review-filters input{flex-basis:100%}
+  .review-list,.review-list tbody{display:block}
+  .review-list thead{position:absolute;inline-size:1px;block-size:1px;overflow:hidden;clip-path:inset(50%)}
+  .review-list tr{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;
+    border-bottom:1px solid var(--od-line);gap:var(--od-space-1) var(--od-space-2);padding-block:var(--od-space-2)}
+  .review-list :is(td,td:last-child){width:auto;height:auto;min-height:0;padding:0;border:0;text-align:start}
+  .review-list td:first-child{grid-column:1/-1}
+  .review-list td:last-child{justify-self:end}
+}
+</style>
+</head>
+<body>
+<aside id="review-nav" aria-label="控制台导航">
+  <div class="brand"><i data-icon="AudioLines"></i>OmniDuplex</div>
+  <small>个人</small>
+  <span class="navlink"><span data-icon="ChartNoAxesCombined"></span>仪表盘</span>
+  <a class="navlink" href="tts-parameters-review.html?view=playground&provider=qwen_audio"><span data-icon="Mic"></span>Playground</a>
+  <a class="navlink" href="tts-parameters-review.html?provider=qwen_audio"><span data-icon="Blocks"></span>我的应用</a>
+  <span class="navlink"><span data-icon="Network"></span>MCP</span>
+  <small>推理管理</small>
+  <span class="navlink"><span data-icon="Workflow"></span>推理服务</span>
+  <button class="navlink on" type="button" data-action="models" aria-current="page"><span data-icon="Boxes"></span>模型供应商</button>
+</aside>
+<header>
+  <div class="row"><button class="ghost" id="voice-menu" aria-controls="review-nav" aria-expanded="false" aria-label="打开导航" data-icon="PanelLeft"></button>
+    <div class="row crumb" id="voice-crumb"></div></div>
+  <div class="row"><span class="userInfo">管理员</span><button class="ghost" type="button" id="voice-theme" data-icon="Sun" aria-label="切换主题"></button></div>
+</header>
+<main id="voice-page" aria-label="模型供应商"></main>
+<dialog id="voice-dialog" aria-labelledby="dialogTitle"></dialog>
+<script src="ui/icons.js"></script>
+<script src="ui/components.js"></script>
+<script src="minimax-tts-review.js"></script>
+</body>
+</html>

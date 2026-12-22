@@ -8,7 +8,7 @@ const names=['硅基流动','DeepSeek','Xinference','vLLM','千问','MiniMax','O
 for(const width of [1440,390])test(`预置 TTS 模型与自定义音色 · ${width}`,async({page})=>{
   await page.setViewportSize({width,height:width===390?844:920})
   const model='speech-2.8-turbo'
-  const inventory={preset:true,official_voices:1,custom_voices:0}
+  const inventory={preset:true,official_voices:1,custom_voices:0,voice_sync:false,voice_synced:false}
   const catalog:Catalog={providers:[],connections:[],tts_presets:{minimax:{[model]:inventory}}}
   const official={id:'official',name:'官方示例',preset:true,default:true,references:0}
   let voices=[official]
@@ -381,3 +381,49 @@ for(const width of [1440,390]){
     expect(writes[2]).toBe('DELETE')
   })
 }
+
+for(const {name,model,width,source,label} of [
+  {name:'MiniMax',model:'speech-2.8-hd',width:1440,source:'clone',label:'复刻'},
+  {name:'千问',model:'qwen-audio-3.1-tts-flash',width:390,source:'account',label:'账号音色'},
+])test(`供应商音色自动读取与失败重试 · ${name}`,async({page})=>{
+  await page.setViewportSize({width,height:920})
+  const system={id:'system',name:'系统示例',preset:true,default:true,references:0}
+  const remote={id:'remote',name:'账号示例',preset:false,default:false,references:0,source}
+  const inventory={preset:true,official_voices:1,custom_voices:0,voice_sync:true,voice_synced:false}
+  const catalog:Catalog={connections:[],tts_presets:{},providers:[{
+    id:'pv_sync',name,base_url:'https://example.test',configured:true,enabled:true,has_api_key:true,version:1,
+    models:[{id:'pm_sync',alias:model,model_id:model,kind:'tts',enabled:true,version:1,tts_inventory:inventory}]
+  }]}
+  let calls=0
+  let saved=[system]
+  await page.route('**/api/me',route=>route.fulfill({json:{csrf:'test',user:admin}}))
+  await page.route('**/api/admin/providers',route=>route.fulfill({json:catalog}))
+  const path='**/api/admin/providers/pv_sync/models/pm_sync/voices'
+  await page.route(path,route=>route.fulfill({json:saved}))
+  await page.route(path+'/refresh',route=>{
+    expect(route.request().method()).toBe('POST')
+    expect(route.request().headers()['x-csrf-token']).toBe('test')
+    calls++
+    if(calls===2)return route.fulfill({status:502,json:{detail:'voice_sync_failed'}})
+    saved=[system,remote]
+    inventory.voice_synced=true
+    return route.fulfill({json:saved})
+  })
+  await page.goto('/providers')
+  await page.getByRole('button',{name:'TTS',exact:true}).click()
+  await page.locator('.providerRail').getByRole('button',{name:new RegExp(name)}).click()
+  await page.getByRole('button',{name:'管理音色'}).click()
+  await expect(page.getByRole('button',{name:'试听 账号示例'})).toBeEnabled()
+  expect(calls).toBe(1)
+  await page.getByRole('combobox',{name:'音色来源'}).press('ArrowDown')
+  await page.locator('.ant-select-dropdown').getByText(label,{exact:true}).click()
+  await expect(page.getByRole('button',{name:'试听 系统示例'})).toHaveCount(0)
+  await page.getByRole('button',{name:'刷新音色'}).click()
+  await expect(page.getByText('刷新失败，正在显示上次成功读取的音色。')).toBeVisible()
+  await expect(page.getByRole('button',{name:'试听 账号示例'})).toBeEnabled()
+  await page.getByRole('button',{name:'刷新音色'}).click()
+  await expect(page.getByText('刷新失败，正在显示上次成功读取的音色。')).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'试听 账号示例'})).toBeEnabled()
+  expect(calls).toBe(3)
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+})
