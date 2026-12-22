@@ -1,0 +1,157 @@
+"""Isolated single-stage submissions for a pinned Native duplex runner.
+
+Install on the orchestrator owner loop, ahead of projection. Pass model-owned
+ASR/Judge prompt builders: this port accepts no browser prompt or route and
+never allows the submitter to choose a downstream stage. Keep this hook out of
+public capability negotiation until the mailbox lifecycle is wired.
+"""
+import asyncio
+import logging
+import uuid
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from .semantic_interrupt import Probe
+
+
+log = logging.getLogger(__name__)
+_CLEANUP_SECONDS = 3.0
+
+
+@dataclass(frozen=True, slots=True)
+class NativeBindings:
+    request_id: Callable
+    context: Callable
+    submission: Callable
+
+    @classmethod
+    def pinned(cls):
+        from vllm_omni.engine.duplex.contracts import (
+            DuplexStageRequestContext,
+            DuplexStageSubmission,
+            duplex_resource_request_id,
+        )
+
+        return cls(duplex_resource_request_id, DuplexStageRequestContext, DuplexStageSubmission)
+
+
+@dataclass(slots=True)
+class Awaited:
+    stage_id: int
+    fence: object
+    done: asyncio.Future
+
+
+class NativeSemanticProbeStages:
+    """One isolated ASR and one isolated Judge request per overlap preflight."""
+
+    def __init__(self, ctx, *, asr_stage: int, judge_stage: int,
+                 asr_prompt: Callable[[Probe], Mapping[str, Any]],
+                 judge_prompt: Callable[[Probe, str], Mapping[str, Any]],
+                 asr_text: Callable[[Any], str | None],
+                 judge_text: Callable[[Any], str | None],
+                 bindings: NativeBindings | None = None):
+        if (
+            type(asr_stage) is not int or type(judge_stage) is not int
+            or not 0 <= asr_stage < judge_stage < ctx.stage_port.stage_count
+        ):
+            raise ValueError("invalid_semantic_probe_stages")
+        self.ctx = ctx
+        self.asr_stage = asr_stage
+        self.judge_stage = judge_stage
+        self.asr_prompt = asr_prompt
+        self.judge_prompt = judge_prompt
+        self.asr_text = asr_text
+        self.judge_text = judge_text
+        self.bindings = bindings or NativeBindings.pinned()
+        self.waiting: dict[str, Awaited] = {}
+
+    def offer_output(self, request_id: str, *, stage_id: int, fence: object,
+                     finished: bool, output: Any) -> bool:
+        """Intercept before the regular memory/response projector or forwarding."""
+        slot = self.waiting.get(request_id)
+        if slot is None:
+            return False
+        if finished and stage_id == slot.stage_id and fence == slot.fence and not slot.done.done():
+            slot.done.set_result(output)
+        return True
+
+    def offer_error(self, request_id: str) -> bool:
+        slot = self.waiting.get(request_id)
+        if slot is None:
+            return False
+        if not slot.done.done():
+            slot.done.set_exception(RuntimeError("semantic_probe_stage_failed"))
+        return True
+
+    async def transcribe_only(self, probe: Probe) -> str | None:
+        return self.asr_text(await self._submit(probe, self.asr_stage, self.asr_prompt(probe)))
+
+    async def judge_only(self, probe: Probe, transcript: str) -> str | None:
+        return self.judge_text(await self._submit(probe, self.judge_stage, self.judge_prompt(probe, transcript)))
+
+    def _is_current(self, probe: Probe) -> bool:
+        session = self.ctx.session
+        return (
+            not self.ctx.run.closing
+            and session.epoch == probe.owner.epoch
+            and session.config_revision == probe.owner.config_revision
+        )
+
+    async def _submit(self, probe: Probe, stage_id: int, prompt: Mapping[str, Any]) -> Any:
+        if self.waiting or not self._is_current(probe):
+            raise RuntimeError("semantic_probe_not_current")
+        session, stage_port, manager = self.ctx.session, self.ctx.stage_port, self.ctx.manager
+        fence = session.fence
+        request_id = self.bindings.request_id(fence, f"auxiliary-semantic-{uuid.uuid4().hex}")
+        stage_sampling = tuple(manager.sampling_params_for(session))
+        context = self.bindings.context(
+            request_id=request_id, session_id=session.session_id, fence=fence,
+            stage_id=stage_id, final_stage_id=stage_id,
+            config_generation=session.config_generation, sampling_params=stage_sampling,
+        )
+        slot = Awaited(stage_id, fence, asyncio.get_running_loop().create_future())
+        self.waiting[request_id] = slot
+        key = (stage_id, request_id)
+        try:
+            session.reserve_stage_request(stage_id, request_id, fence=fence)
+            session.request_resources[key].submitted = True
+            stage_port.ensure_request(context)
+            manager.register_request(request_id, session.session_id)
+            submitted = await stage_port.submit(
+                self.bindings.submission(context, prompt, already_submitted=False, resumable=False),
+            )
+            if submitted.request_id != request_id or submitted.stage_id != stage_id:
+                raise RuntimeError("semantic_probe_stage_mismatch")
+            result = await slot.done
+            if not self._is_current(probe):
+                raise RuntimeError("semantic_probe_not_current")
+            return result
+        finally:
+            self.waiting.pop(request_id, None)
+            if slot.done.done() and not slot.done.cancelled():
+                slot.done.exception()
+            elif not slot.done.done():
+                slot.done.cancel()
+            if key in session.request_resources:
+                # Preserve ownership for the Native teardown retry if cleanup
+                # fails. The auxiliary-ID prefix keeps late output private.
+                cleanup = asyncio.create_task(
+                    asyncio.wait_for(stage_port.cleanup([request_id], abort=True), _CLEANUP_SECONDS),
+                )
+                cancelled = False
+                try:
+                    while not cleanup.done():
+                        try:
+                            await asyncio.shield(cleanup)
+                        except asyncio.CancelledError:
+                            cancelled = True
+                    cleanup.result()
+                except Exception:
+                    log.warning("semantic interrupt probe cleanup failed")
+                else:
+                    session.request_resources.pop(key, None)
+                    manager.unregister_request(request_id)
+                if cancelled:
+                    raise asyncio.CancelledError

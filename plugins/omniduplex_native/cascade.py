@@ -36,12 +36,14 @@ from omniduplex_native.api_tts_routes import (
 from omniduplex_native.api_routes import ROUTE_FIELD, ROUTE_INFO, route_for_update, signing_key
 from omniduplex_native.tts_route_parameters import TTS_WIRE_PARAMETERS
 from omniduplex_native.api_asr_routes import ASR_FIELD, ASR_INFO, ASR_HASH, ASR_ACK_FIELD, enabled as api_asr_enabled, asr_route_for_update
+from omniduplex_native.semantic_interrupt_runner import FIELD as SEMANTIC_FIELD, RUNTIME as SEMANTIC_RUNTIME
 
 logger = logging.getLogger(__name__)
 
 TTS_KEYS = ("tts_speaker", "tts_language", "tts_instruct")
 PRIVATE = frozenset({ROUTE_INFO, "_api_route_proof_hash", "_shared_local", "cascade_batch", "cascade_results", "cascade_exchanges", "cascade_api_calls", ASR_INFO, ASR_HASH, ASR_ACK_FIELD})
 PRIVATE |= {TTS_INFO, TTS_HASH, TTS_PARAMETERS}
+PRIVATE |= {SEMANTIC_RUNTIME}
 
 
 def register():
@@ -75,6 +77,9 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         self.api_asr = api_asr_enabled()
         self.streaming_judge_config = None
         self.streaming_judge_spec = None
+        self.semantic_judge_stage = None
+        self.semantic_judge_config = None
+        self.semantic_judge_spec = None
         self.data_plane = CascadeDataPlane(encode_audio)
 
     def configure_pipeline(self, pipeline_config):
@@ -88,6 +93,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
 
     def configure_resolved_stages(self, stages, *, local_full_pipeline):
         super().configure_resolved_stages(stages, local_full_pipeline=local_full_pipeline)
+        self.semantic_judge_stage = next((s for s in stages if s.stage_id == self.judge), None)
         if self.api_asr and (not (api_stage_enabled(self.llm) or shared(self.llm)) or not signing_key() or self.streaming_asr):
             raise DuplexRuntimeConfigError("API ASR requires the signed API cascade Head without experimental streaming ASR")
         if self.streaming_asr or self.api_asr:
@@ -280,6 +286,24 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
                 raise DuplexRuntimeConfigError(str(exc)) from None
             extra.pop(ASR_FIELD)
         self.validate_client_extra_body(extra)
+        if SEMANTIC_FIELD in extra and type(extra[SEMANTIC_FIELD]) is not bool:
+            raise DuplexRuntimeConfigError("Invalid semantic interrupt preference")
+        if extra.get(SEMANTIC_FIELD) is True:
+            turn = extra.get("realtime_turn_detection")
+            if (self.streaming_asr or updated.get(ASR_INFO) or self.semantic_judge_stage is None
+                    or config.overlap_policy != "listen_only" or config.playback_commit_policy != "ack_only"
+                    or "audio" not in config.resolved_modalities or extra.get("clock") == "input"
+                    or not isinstance(turn, dict) or turn.get("create_response") is not True):
+                raise DuplexRuntimeConfigError("Semantic interrupt is unavailable for this Cascade session")
+            if self.semantic_judge_spec is None:
+                self.semantic_judge_config = resolve_judge_config(self.semantic_judge_stage)
+                spec = JudgeSpec.for_model_config(self.semantic_judge_config)
+                if spec.format != "chat_yes_no":
+                    raise DuplexRuntimeConfigError("Semantic interrupt requires a chat_yes_no Judge")
+                self.semantic_judge_spec = spec
+            updated[SEMANTIC_RUNTIME] = True
+        else:
+            updated.pop(SEMANTIC_RUNTIME, None)
         if (api_stage_enabled(self.llm) or shared(self.llm)) and any(k in extra for k in ("api", "api_key", "base_url", "api_base_url", "llm_api_key", "llm_api_base_url", "llm_api_model", "llm_backend", "model")):
             raise DuplexRuntimeConfigError("LLM connection settings are server-owned")
         for key in ('temperature', 'max_tokens'):
@@ -324,6 +348,34 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             return self.judge
         return 0 if isinstance(payload, Mapping) and payload.get("audio") else self.llm
 
+    @staticmethod
+    def semantic_asr_prompt(payload):
+        if payload.get("format") != "pcm_f32le" or payload.get("sample_rate_hz") != 16000:
+            raise DuplexRuntimeConfigError("Expected normalized 16 kHz float32 PCM")
+        samples = np.frombuffer(base64.b64decode(payload["audio"], validate=True), dtype="<f4").copy()
+        if not samples.size or not np.isfinite(samples).all():
+            raise DuplexRuntimeConfigError("Invalid PCM")
+        return {"prompt": "<|im_start|>user\n<|audio_start|><|audio_pad|><|audio_end|>Please transcribe this speech.<|im_end|>\n<|im_start|>assistant\n",
+                "multi_modal_data": {"audio": (samples, 16000)}}
+
+    @staticmethod
+    def semantic_asr_text(output):
+        return clean_asr(output_text(output))
+
+    @staticmethod
+    def semantic_judge_text(output):
+        return output_text(output)
+
+    def semantic_judge_labels(self):
+        options = self.semantic_judge_spec.options
+        return str(options.get("accept_label", "YES")), str(options.get("reject_label", "NO"))
+
+    def semantic_judge_prompt(self, transcript, history):
+        history = [{"role": role, "content": text} for role, text in duplex_text_history(history)
+                   if role in ("user", "assistant") and text.strip()]
+        return _chat_prompt(self.semantic_judge_spec, contextual_transcript(transcript, history),
+                            self.semantic_judge_config)
+
     def plan_append(self, *, request_id, fence, session_config, runtime_config, seq, turn_seq, payload, final, sampling_params):
         if not final or not isinstance(payload, Mapping) or payload.get("video_frames"):
             raise DuplexRuntimeConfigError("Cascade requires a committed audio or text turn")
@@ -340,7 +392,8 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         exchanges = []
         # A new speech or typed turn retires prior tool outputs. A bare create
         # with a completed batch continues directly at the LLM stage.
-        continuing = not audio and self.has_pending_tool_followup(runtime_config)
+        accepted_interrupt = runtime_config.get(SEMANTIC_RUNTIME) and payload.get("type") == "semantic_interrupt"
+        continuing = not audio and not accepted_interrupt and self.has_pending_tool_followup(runtime_config)
         if continuing:
             pending = {r["call_id"]: r for r in runtime_config["cascade_results"]}
             exchanges = [*runtime_config.get("cascade_exchanges", []),
@@ -367,7 +420,8 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
                 raise DuplexRuntimeConfigError("API route authorization required")
         input_source_id = None
         input_item_id = None
-        if audio or ((self.streaming_asr or self.api_asr) and payload.get("_streaming_asr_text")):
+        if (audio or ((self.streaming_asr or self.api_asr) and payload.get("_streaming_asr_text"))
+                or accepted_interrupt):
             input_source_id = session_config.get("conversation_user_source_ids", {}).get(payload.get("realtime_item_id"))
             input_item_id = request_input_item_id(payload)
         self.data_plane.set_request(request_id, session_config.get("modalities", ["text", "audio"]),
@@ -387,16 +441,10 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             prompt = _chat_prompt(self.streaming_judge_spec, contextual_transcript(streaming_text, history), self.streaming_judge_config)
             prompt['additional_information'] = info
         elif audio:
-            if payload.get("format") != "pcm_f32le" or payload.get("sample_rate_hz") != 16000:
-                raise DuplexRuntimeConfigError("Expected normalized 16 kHz float32 PCM")
-            samples = np.frombuffer(base64.b64decode(audio, validate=True), dtype="<f4").copy()
-            if not samples.size or not np.isfinite(samples).all():
-                raise DuplexRuntimeConfigError("Invalid PCM")
             info["is_speech"] = bool(payload.get("is_speech", True))
             if isinstance(payload.get("realtime_item_id"), str):
                 info["realtime_item_id"] = payload["realtime_item_id"]
-            prompt = {"prompt": "<|im_start|>user\n<|audio_start|><|audio_pad|><|audio_end|>Please transcribe this speech.<|im_end|>\n<|im_start|>assistant\n",
-                      "multi_modal_data": {"audio": (samples, 16000)}, "additional_information": info}
+            prompt = {**self.semantic_asr_prompt(payload), "additional_information": info}
         else:
             if not history:
                 raise DuplexRuntimeConfigError("No text conversation to answer")

@@ -282,7 +282,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     },text)
     active.current=call
     void call.start(app.id,app.model,csrf,defaults?.allow_override===false?'':instructions??'',
-      defaults?.output_audio!=null||defaults?.output_text!=null,effective)
+      defaults?.output_audio!=null||defaults?.output_text!=null,effective,defaults?.vad_mode??'semantic_vad')
   }
 
   function submitText(){
@@ -409,7 +409,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
             <dt>最大输出</dt><dd>{effective.max_tokens??defaults?.max_tokens??'服务默认'}</dd>
             <dt>TTS 绑定</dt><dd>{app?.tts_model_id?'API TTS':'本地 TTS'}</dd>
             <dt>发音人</dt><dd>{app?.tts_model_id?(effective.tts_parameters?.voice??app.tts_parameters?.voice??'模型默认'):(effective.tts_speaker??defaults?.tts_speaker??'服务默认')}</dd>
-            <dt>打断策略</dt><dd>{overlap==='listen_only'?'播放期间聆听':overlap==='barge_in_on_speech'?'允许打断':'服务默认'}</dd></dl>
+            <dt>打断策略</dt><dd>{overlap==='semantic_interrupt'?'语义打断':overlap==='listen_only'?'播放期间聆听':overlap==='barge_in_on_speech'?'立即打断':'服务默认'}</dd></dl>
           <label className="pgPrompt">系统提示词<Input.TextArea rows={3} maxLength={8000} value={prompt} readOnly={busy||!canOverride} aria-label="系统提示词"
             onChange={e=>setInstructions(e.target.value)}/></label>
           <small>{defaults?.allow_override===false?'应用禁止客户端覆盖。':instructions===undefined?'应用默认 · 修改后用于下次调试连接':'临时提示词用于下次调试连接。'}</small>

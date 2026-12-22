@@ -29,7 +29,7 @@ class ConnectionParameters(BaseModel):
     temperature: float | None
     max_tokens: int | None
     detection: Literal["semantic_vad", "server_vad", "manual"] | None
-    overlap: Literal["barge_in_on_speech", "listen_only"] | None
+    overlap: Literal["barge_in_on_speech", "listen_only", "semantic_interrupt"] | None
     modalities: list[Literal["audio", "text"]]
 
 
@@ -41,7 +41,7 @@ def snapshot(session, grant):
         voice = grant.tts_profile[0].default_voice
     turn = session.get("turn_detection", {})
     detection = "manual" if turn is None else turn.get("type") if isinstance(turn, dict) else None
-    overlap = session.get("overlap_policy")
+    overlap = "semantic_interrupt" if extra.get("omniduplex_semantic_interrupt") is True else session.get("overlap_policy")
     modes = session.get("modalities")
     temperature = session.get("temperature")
     maximum = session.get("max_response_output_tokens", session.get("max_tokens"))
@@ -53,7 +53,7 @@ def snapshot(session, grant):
         temperature=temperature if type(temperature) in (int, float) and 0 <= temperature <= 2 else None,
         max_tokens=maximum if type(maximum) is int and 0 < maximum <= 2**31-1 else None,
         detection=detection if detection in ("manual", "semantic_vad", "server_vad") else None,
-        overlap=overlap if overlap in ("barge_in_on_speech", "listen_only") else None,
+        overlap=overlap if overlap in ("barge_in_on_speech", "listen_only", "semantic_interrupt") else None,
         modalities=[m for m in ("audio", "text") if isinstance(modes, list) and m in modes],
     ).model_dump()
 

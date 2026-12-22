@@ -7,6 +7,7 @@ from .api_route_proof import (
 )
 
 LLM_ACK_FIELD = "omniduplex_llm_bound_route"
+SEMANTIC_INTERRUPT = "omniduplex_semantic_interrupt"
 PUBLIC_MODEL = "cascade"
 NATIVE_MODEL = "Qwen/Qwen3-ASR-1.7B"
 AURA_MODEL = "aura"
@@ -30,6 +31,12 @@ EXTRA_FIELDS = {
 }
 
 
+def pending_semantic_commit(event):
+    details = event.get("event")
+    return (event["type"] == "input_audio_buffer.committed" and isinstance(details, dict)
+            and details.get("semantic_interrupt_pending") is True)
+
+
 def parse_event(raw: str) -> dict:
     event = json.loads(raw)
     if not isinstance(event, dict) or not isinstance(event.get("type"), str):
@@ -41,7 +48,7 @@ def to_native(raw: str, model: str = PUBLIC_MODEL, policy=None, observer=None, *
     return native_event(parse_event(raw), model, policy, observer, internal_route=internal_route, hosted_llm=hosted_llm)
 
 
-def native_event(event: dict, model: str = PUBLIC_MODEL, policy=None, observer=None, *, internal_route=None, hosted_llm=False) -> str:
+def native_event(event: dict, model: str = PUBLIC_MODEL, policy=None, observer=None, *, internal_route=None, hosted_llm=False, semantic_allowed=False) -> str:
     kind = event["type"]
     if kind not in CLIENT_EVENTS:
         raise ValueError("unsupported_event")
@@ -53,10 +60,19 @@ def native_event(event: dict, model: str = PUBLIC_MODEL, policy=None, observer=N
                 or session.keys() - fields or session.get("model", model) != model):
             raise ValueError("invalid_session")
         extra = session.get("extra_body", {})
+        if semantic_allowed and model == PUBLIC_MODEL:
+            extra_fields = extra_fields | {SEMANTIC_INTERRUPT}
         if hosted_llm:
             extra_fields = extra_fields - {"top_k", "min_p", "repetition_penalty"}
         if not isinstance(extra, dict) or extra.keys() - extra_fields:
             raise ValueError("unsupported_options")
+        if SEMANTIC_INTERRUPT in extra:
+            turn = session.get("turn_detection")
+            if (extra[SEMANTIC_INTERRUPT] is not True or session.get("overlap_policy") != "listen_only"
+                    or not isinstance(turn, dict) or turn.get("interrupt_response") is not False
+                    or turn.get("create_response") is not True
+                    or turn.get("type") not in ("server_vad", "semantic_vad")):
+                raise ValueError("invalid_semantic_interrupt")
         if "tts_parameters" in extra:
             params = extra["tts_parameters"]
             if (model != "cascade" or not isinstance(params, dict) or len(params) > 20

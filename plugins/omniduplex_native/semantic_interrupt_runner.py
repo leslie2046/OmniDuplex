@@ -1,0 +1,244 @@
+"""Bind isolated semantic overlap probes to the pinned Native Cascade runner."""
+from copy import deepcopy
+from dataclasses import dataclass
+import logging
+from uuid import uuid4
+
+from .semantic_interrupt import Owner
+from .semantic_interrupt_mailbox import SemanticInterruptMailbox
+from .semantic_interrupt_native_port import NativeSemanticProbeStages
+
+FIELD = "omniduplex_semantic_interrupt"
+RUNTIME = "_semantic_interrupt_enabled"
+TIMEOUT_S = 4.0
+log = logging.getLogger(__name__)
+
+
+@dataclass
+class Retained:
+    operation_id: str
+    input_id: str
+    response_id: str
+    payload: dict
+    bytes: int
+    transcript: str | None = None
+
+
+@dataclass(frozen=True)
+class SpeechOwner:
+    owner: Owner
+    input_id: str
+    response_id: str | None
+
+
+class RunnerSemanticInterrupt:
+    """One independently reserved audio item, never a listen-only promotion.
+
+    Ordinary user history only receives a Judge-accepted transcript. VAD and
+    regular response events retain their existing owners and wire messages.
+    """
+
+    def __init__(self, runner, helpers, post):
+        self.r = runner
+        self.helpers = helpers
+        self._post = post
+        self.retained = None
+        self.speech = None
+        self.stages = None
+        self.coord = SemanticInterruptMailbox(self)
+
+    def owner(self):
+        return Owner(self.r.session.epoch, self.r.session.config_revision)
+
+    def response_id(self):
+        session = self.r.session
+        return session.active_response_id or (
+            session.last_response_id if self.helpers.assistant_playback_active(session) else None
+        )
+
+    def _owned(self, probe):
+        item = self.retained
+        if (item is not None and item.operation_id == probe.request_id
+                and item.input_id == probe.input_id and item.response_id == probe.old_response_id):
+            return item
+        return None
+
+    def has_input(self, probe):
+        return self._owned(probe) is not None
+
+    def post(self, result):
+        self._post("semantic_interrupt_verdict", {"result": result})
+
+    def offer_output(self, request_id, *, stage_id, fence, finished, output):
+        return self.stages is not None and self.stages.offer_output(
+            request_id, stage_id=stage_id, fence=fence, finished=finished, output=output,
+        )
+
+    def offer_error(self, request_id):
+        return self.stages is not None and self.stages.offer_error(request_id)
+
+    def note_events(self, events):
+        if not self.r.session.runtime_config.get(RUNTIME):
+            return
+        for event in events:
+            if getattr(event, "wire_type", None) == "input_audio_buffer.speech_started":
+                input_id = getattr(event, "item_id", None)
+                if isinstance(input_id, str) and 0 < len(input_id) <= 256:
+                    self.speech = SpeechOwner(self.owner(), input_id, self.response_id())
+
+    def commit(self, event, *, input_id, create_response):
+        r = self.r
+        session, state = r.session, r.model_state
+        if (not session.runtime_config.get(RUNTIME) or r.run.closing or r._input_clock is not None
+                or not create_response or not state.speech_since_commit
+                or event.get("type") != "input_audio_buffer.commit"
+                or not isinstance(input_id, str) or not 0 < len(input_id) <= 256):
+            return False
+        speech = self.speech
+        if speech is None or speech.input_id != input_id or speech.owner != self.owner():
+            return False
+        self.speech = None
+        response = speech.response_id
+        if response is None:
+            # An older probe cannot acquire a new reply after a newer commit.
+            self.invalidate()
+            return False
+        current = self.response_id()
+        if current is None:
+            # Original reply already played before the utterance was committed.
+            # Normal independent turn admission still makes its own Judge decision.
+            self.invalidate()
+            return False
+
+        operation_id = uuid4().hex
+        reservation = state.audio_buffer.prepare_commit(
+            operation_id=operation_id, chunk_period_ms=session.capabilities.chunk_period_ms or 1000,
+        )
+        if not reservation.payload or reservation.payload.get("is_speech") is not True:
+            reservation.rollback()
+            return False
+        reservation.commit()
+        state.input_since_commit = state.speech_since_commit = False
+        # Acknowledge the existing projected commit, but avoid history or the
+        # regular deferred append slot while the answer is still unknown.
+        committed = self.helpers.audio_committed_payload(session, realtime_item_id=input_id)
+        committed["semantic_interrupt_pending"] = True
+        if isinstance(event.get("realtime_event_id"), str):
+            committed["realtime_event_id"] = event["realtime_event_id"]
+        r.emit(committed)
+
+        if current != response or self.retained is not None or (self.stages is not None and self.stages.waiting):
+            # Bounded first-probe wins. A second commit has no vote over the
+            # existing response; its reservation and duck are released.
+            session.release_input_bytes(reservation.byte_count)
+            self._restore_ids(input_id, response)
+            return True
+
+        item = Retained(operation_id, input_id, response, reservation.payload, reservation.byte_count)
+        self.retained = item
+        try:
+            def asr_prompt(probe):
+                if self._owned(probe) is not item:
+                    raise RuntimeError("semantic_interrupt_input_retired")
+                return r.plugin.semantic_asr_prompt(item.payload)
+
+            # Capture specifically the same committed history contract as the
+            # ordinary Judge. Never add unplayed generated assistant text.
+            history, item_ids = session.history_for_prompt()
+            user_ids = tuple(id_ for msg, id_ in zip(history, item_ids, strict=True)
+                             if id_ is not None and msg.get("role") == "user")
+            prompt_history = r.plugin.prepare_prompt_config(
+                {"conversation": history, "conversation_item_ids": item_ids,
+                 "conversation_user_source_ids": dict(zip(user_ids, session.user_source_ids_for_items(user_ids)))},
+                state=state, payload=item.payload,
+            )
+            history = deepcopy(prompt_history["conversation"])
+
+            def judge_prompt(probe, transcript):
+                if self._owned(probe) is not item:
+                    raise RuntimeError("semantic_interrupt_input_retired")
+                item.transcript = transcript
+                return r.plugin.semantic_judge_prompt(transcript, history)
+
+            self.stages = NativeSemanticProbeStages(
+                r.ctx, asr_stage=0, judge_stage=r.plugin.judge, asr_prompt=asr_prompt,
+                judge_prompt=judge_prompt, asr_text=r.plugin.semantic_asr_text,
+                judge_text=r.plugin.semantic_judge_text,
+            )
+            yes, no = r.plugin.semantic_judge_labels()
+            started = self.coord.start(
+                request_id=operation_id, input_id=input_id, old_response_id=response,
+                timeout_s=TIMEOUT_S, stages=self.stages, yes_label=yes, no_label=no,
+            )
+            if started is not None:
+                return True
+        except Exception:
+            log.warning("semantic interrupt preflight could not start")
+        self._release(item)
+        self._restore_ids(input_id, response)
+        return True
+
+    async def cancel_owned(self, probe):
+        if (self.r.run.closing or self.owner() != probe.owner
+                or self.response_id() != probe.old_response_id or not self.has_input(probe)):
+            return False
+        return await self.r._barge_in_for_overlap(
+            {}, {"cancel_reason": "semantic_interrupt_accepted"},
+        )
+
+    async def next_reply(self, probe):
+        r = self.r
+        item = self._owned(probe)
+        if item is None:
+            return
+        transcript = item.transcript
+        self._release(item)
+        if r.run.closing or not transcript or self.response_id() is not None:
+            return
+        session = r.session
+        if session.config_revision != probe.owner.config_revision or session.epoch not in (
+            probe.owner.epoch, probe.owner.epoch + 1,
+        ):
+            return
+        if not session.runtime_config.get(RUNTIME):
+            return
+        self.helpers.commit_audio_input(session, realtime_item_id=item.input_id)
+        if not session.update_input_transcript(
+            item.input_id, transcript, audio_part=session.input_audio_part(item.input_id),
+        ):
+            return
+        r.emit({"type": "input.transcribed", "transcript": transcript, "epoch": session.epoch,
+                "realtime_item_id": item.input_id})
+        # Stage 2, not a second ASR/Judge trip. Cascade builds this prompt
+        # from the authenticated conversation, including the accepted audio item.
+        await r._start_append({"type": "semantic_interrupt", "realtime_item_id": item.input_id},
+                              final=True, precreate_response=True, operation_id=item.operation_id)
+
+    def _release(self, item):
+        if self.retained is item:
+            self.retained = None
+            self.r.session.release_input_bytes(item.bytes)
+
+    def discard(self, probe):
+        item = self._owned(probe)
+        if item is not None:
+            self._release(item)
+
+    def restore(self, probe):
+        self._restore_ids(probe.input_id, probe.old_response_id)
+
+    def _restore_ids(self, input_id, response_id):
+        self.r._emit_events([self.helpers.overlap_decision_event(
+            self.r.session, {"action": "listen", "reason": "semantic_interrupt_restore",
+                             "input_item_id": input_id, "response_id": response_id},
+        )])
+
+    def invalidate(self, *, restore=True):
+        self.speech = None
+        item = self.retained
+        task = self.coord.cancel_pending()
+        if item is not None:
+            self._release(item)
+            if restore and self.response_id() == item.response_id:
+                self._restore_ids(item.input_id, item.response_id)
+        return task
