@@ -54,6 +54,7 @@ RUN --mount=type=bind,source=tests/test_server_mcp_diagnostics.py,target=/tmp/om
     --mount=type=bind,source=tests/test_api_stage_client.py,target=/tmp/omniduplex-build-checks/tests/test_api_stage_client.py,readonly \
     --mount=type=bind,source=tests/test_tts_stream.py,target=/tmp/omniduplex-build-checks/tests/test_tts_stream.py,readonly \
     --mount=type=bind,source=tests/test_api_tts.py,target=/tmp/omniduplex-build-checks/tests/test_api_tts.py,readonly \
+    --mount=type=bind,source=tests/test_tts_admission_native.py,target=/tmp/omniduplex-build-checks/tests/test_tts_admission_native.py,readonly \
     --mount=type=bind,source=tests/test_aura_options.py,target=/tmp/omniduplex-build-checks/tests/test_aura_options.py,readonly \
     --mount=type=bind,source=deploy/native/cascade_judge_9b.yaml,target=/tmp/omniduplex-build-checks/deploy/native/cascade_judge_9b.yaml,readonly \
     python -m unittest discover -s /tmp/omniduplex-build-checks/tests -p 'test_*.py' -v

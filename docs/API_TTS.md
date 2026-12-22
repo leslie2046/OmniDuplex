@@ -89,3 +89,9 @@ docker exec -i "$worker" python - --route "$(cat tts-route.json)" --cancel-ms 16
 ```
 
 Worker 探针记录首次提交、首包、文本 EOF、音频时长、最大包间隔、并发 P50/P95 及取消清理时间。逐次缩短 `--text` 验证最小触发长度，增加 `--hold-ms` 区分 EOF 刷新和 EOF 前可播放音频。另用原生 Realtime 验收脚本采集实际音频链路的 TTFT、TTFA 及并发数据，并采样 CPU、内存和 GPU 使用量。真实播放验证覆盖尾音和句中停顿、同会话多轮、不同会话并发、工具续推、语义打断、listen_only / allow_overlap，以及取消后无迟到播放。探针的取消时间以服务端传输清理为终点，最终停播时延以客户端播放为终点单独记录。 [原生 Realtime 验收脚本](../scripts/native-bench.py)
+
+## 网关与 Head 版本兼容
+
+托管 API TTS 的应用参数由 Console 网关校验，与 TTS 路由证明绑定后送到 Head。Head 验证证明后再写入私有运行配置。浏览器／SDK 的既有配置字段、供应商凭证和数据库结构不变。
+
+升级时将 Console API 与所有承接托管 API TTS 的 Native Head 配套发布。新旧混用不是托管 TTS 的兼容组合：先排空相关实例并暂缓接入，确认使用同版本后用原供应商新建会话，看到 `session.updated` 再恢复流量。不能只看 `/health`。不匹配时拒绝会话，不会静默回退到本地 TTS。

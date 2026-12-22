@@ -34,6 +34,7 @@ from omniduplex_native.api_tts_routes import (
     TTS_FIELD, TTS_INFO, TTS_HASH, TTS_PARAMETERS, tts_route_for_update,
 )
 from omniduplex_native.api_routes import ROUTE_FIELD, ROUTE_INFO, route_for_update, signing_key
+from omniduplex_native.tts_route_parameters import TTS_WIRE_PARAMETERS
 from omniduplex_native.api_asr_routes import ASR_FIELD, ASR_INFO, ASR_HASH, ASR_ACK_FIELD, enabled as api_asr_enabled, asr_route_for_update
 
 logger = logging.getLogger(__name__)
@@ -253,19 +254,13 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
     def runtime_config_for_update(self, config, current):
         updated = dict(current)
         extra = dict(config.extra_body or {})
-        if TTS_FIELD in extra or TTS_PARAMETERS in extra:
+        if TTS_FIELD in extra or TTS_WIRE_PARAMETERS in extra:
             if self.api_tts_stage is None:
                 raise DuplexRuntimeConfigError("API TTS is unavailable")
             try:
-                if TTS_FIELD in extra:
-                    updated.update(tts_route_for_update(extra.pop(TTS_FIELD), current, signing_key()))
-                if TTS_PARAMETERS in extra:
-                    values = extra.pop(TTS_PARAMETERS)
-                    if (not isinstance(values, dict) or len(values) > 20
-                            or any(len(k) > 32 or type(v) not in (str, bool, int, float)
-                                   or isinstance(v, str) and len(v) > 1000 for k, v in values.items())):
-                        raise ValueError("Invalid TTS parameters")
-                    updated[TTS_PARAMETERS] = dict(values)
+                updated.update(tts_route_for_update(extra.pop(TTS_FIELD, None),
+                                                    extra.pop(TTS_WIRE_PARAMETERS, None),
+                                                    current, signing_key()))
             except ValueError as exc:
                 raise DuplexRuntimeConfigError(str(exc)) from None
         if ROUTE_FIELD in extra:

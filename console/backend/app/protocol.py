@@ -2,7 +2,9 @@
 
 import json
 
-from .api_route_proof import ROUTE_FIELD, ASR_ROUTE_FIELD, ASR_ACK_FIELD, TTS_ROUTE_FIELD, TTS_ACK_FIELD, redact
+from .api_route_proof import (
+    ROUTE_FIELD, ASR_ROUTE_FIELD, ASR_ACK_FIELD, TTS_ROUTE_FIELD, TTS_WIRE_PARAMETERS, TTS_ACK_FIELD, redact,
+)
 
 LLM_ACK_FIELD = "omniduplex_llm_bound_route"
 PUBLIC_MODEL = "cascade"
@@ -101,12 +103,14 @@ def to_public(raw: str, model: str = PUBLIC_MODEL, observer=None) -> str:
                     obj["extra_body"].pop(ASR_ACK_FIELD, None)
                     obj["extra_body"].pop(LLM_ACK_FIELD, None)
                     obj["extra_body"].pop(TTS_ROUTE_FIELD, None)
+                    obj["extra_body"].pop(TTS_WIRE_PARAMETERS, None)
                     obj["extra_body"].pop(TTS_ACK_FIELD, None)
                 obj.pop(ROUTE_FIELD, None)
                 obj.pop(ASR_ROUTE_FIELD, None)
                 obj.pop(ASR_ACK_FIELD, None)
                 obj.pop(LLM_ACK_FIELD, None)
                 obj.pop(TTS_ROUTE_FIELD, None)
+                obj.pop(TTS_WIRE_PARAMETERS, None)
                 obj.pop(TTS_ACK_FIELD, None)
         return json.dumps(event, allow_nan=False, separators=(",", ":"))
     return raw
