@@ -31,3 +31,12 @@
   .cfgPick .ant-tag {display:none}
   .cfgSave .tools {margin-inline-start:auto}
 }
+
+.cfgSmartTurn { display:grid;min-width:0;gap:var(--od-space-2);padding-block-start:var(--od-space-3);border-block-start:1px solid var(--od-line) }
+.cfgSmartTurn .cfgSmartReadings { display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12ch),1fr));gap:var(--od-space-2);margin:0 }
+.cfgSmartReadings>div { min-width:0;padding:var(--od-space-2);background:var(--od-bg);border:1px solid var(--od-line);border-radius:var(--od-control-radius) }
+.cfgSmartReadings dt { color:var(--od-muted);font-size:var(--od-caption) }
+.cfgSmartReadings dd { margin:var(--od-space-1) 0 0;font-weight:600;font-variant-numeric:tabular-nums }
+.cfgSmartAdvanced summary { cursor:pointer;align-content:center;min-height:var(--od-hit);font-weight:600 }
+.cfgSmartAdvanced label,.cfgSmartAdvanced>.ant-btn { margin-block:var(--od-space-2) }
+.cfgSmartTurn .cfgSmartError { color:var(--od-danger) }

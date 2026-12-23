@@ -8,6 +8,7 @@ import { TTSParameters, useTtsCatalog, type TTSChoice, type TTSValues } from './
 import { LocalTtsFields, localTtsPrompt } from './local-tts-fields'
 import { findLlmChoice, llmPlaceholder, selectableLlmChoices, useLlmCatalog } from './llm-catalog'
 import type { Schema, ApiResponse } from './api-contract'
+import {SmartTurnSettings,smartTurnIssue} from './smart-turn-settings'
 import './session-defaults.css'
 
 type App=Schema['AppView']
@@ -217,12 +218,14 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
   if(!supported)return active?<Notice>此推理模式尚未开放实时配置，请在管理中编辑应用。</Notice>:null
   const initial=defaults.data
   const service=initial?.service_defaults
-  const draft=pending??{defaults:{...initial?.defaults,allow_override:initial?.inherits_override?undefined:initial?.defaults.allow_override} as Defaults,version:initial?.version??app.version,
+  const smartPresets=initial?.smart_turn_presets
+  const tuneSmartTurn=app.model==='cascade'&&!!smartPresets
+  const draft=pending??{defaults:{...initial?.defaults,smart_turn:initial?.defaults.smart_turn??undefined,allow_override:initial?.inherits_override?undefined:initial?.defaults.allow_override} as Defaults,version:initial?.version??app.version,
     provider_model_id:app.provider_model_id,asr_model_id:app.asr_model_id,tts_model_id:app.tts_model_id,tts_parameters:app.tts_parameters}
   const d=draft.defaults
   const effective={...service,...Object.fromEntries(Object.entries(d).filter(([,v])=>v!=null))} as Defaults
   const state=(value?:boolean|null)=>value==null?'未声明':value?'开':'关'
-  const vad=service?.vad_mode==='semantic_vad'?'语义检测':service?.vad_mode==='server_vad'?'VAD':'未声明'
+  const vad=service?.vad_mode==='semantic_vad'?'语义VAD':service?.vad_mode==='server_vad'?'VAD':'未声明'
   const overlap=service?.overlap_policy==='listen_only'?'播放期间聆听':service?.overlap_policy==='barge_in_on_speech'?'允许打断':'未声明'
   const change=(patch:Partial<Draft>)=>{setError('');setPending({...draft,...patch})}
   const edit=(fields:Partial<Defaults>)=>change({defaults:{...d,...fields}})
@@ -230,7 +233,9 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
   const stale=draft.version!==app.version||(tab==='tools'&&grants.data&&grants.data.version!==draft.version)
   const invalidNumber=([d.history_turns,d.silence_ms,d.max_tool_rounds,d.tool_result_timeout_s]).some((value,i)=>
     value!=null&&(!Number.isFinite(value)||value<[0,32,1,1][i]||value>[1000,8000,5,120][i]||(i!==3&&!Number.isInteger(value))))
-  const invalid=invalidNumber||(effective.output_audio===false&&effective.output_text===false)||selected.length>32
+  const semanticMode=effective.vad_mode==='semantic_vad'
+  const invalidSmartTurn=tuneSmartTurn&&semanticMode&&!!smartTurnIssue(d.smart_turn)
+  const invalid=invalidNumber||invalidSmartTurn||(effective.output_audio===false&&effective.output_text===false)||selected.length>32
   async function refresh(){
     await Promise.all([['apps',user],['app-mcp',user,app.id],defaultsKey(user,app.id),['providers'],['provider-app-references']].map(queryKey=>queries.invalidateQueries({queryKey})))
   }
@@ -238,11 +243,14 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
     if(!pending||busy||stale||invalid)return
     setBusy(true);setError('')
     try{
-      const updated=await request<App>(base+'/configuration',session.csrf,pending,'PATCH')
+      // Keep Smart Turn drafts across mode switches, but do not persist an
+      // unapplied or hidden draft when saving the app in ordinary VAD mode.
+      const submitted=semanticMode?pending:{...pending,defaults:{...pending.defaults,smart_turn:initial?.defaults.smart_turn??undefined}}
+      const updated=await request<App>(base+'/configuration',session.csrf,submitted,'PATCH')
       queries.setQueryData<App[]>(['apps',user],rows=>rows?.map(row=>row.id===app.id?updated:row))
       queries.setQueryData(defaultsKey(user,app.id),{...initial,version:updated.version,
-        inherits_override:pending.defaults.allow_override==null,
-        defaults:{...pending.defaults,allow_override:pending.defaults.allow_override??service?.allow_override},model:updated.model})
+        inherits_override:submitted.defaults.allow_override==null,
+        defaults:{...submitted.defaults,allow_override:submitted.defaults.allow_override??service?.allow_override},model:updated.model})
       setPending(undefined)
       await refresh()
     }catch(e){setError(e instanceof Error?e.message:'保存失败，请重试')}
@@ -257,7 +265,7 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
     </Row>
   }
   function conversation(){
-    const semantic=effective.vad_mode==='semantic_vad'
+    const semantic=semanticMode
     return <div className="appSplit">
       <div className="appForm">
         <section className="panel">
@@ -273,9 +281,16 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
           <Row title="打断策略" hint={'默认 '+overlap+' · '+(effective.overlap_policy==='listen_only'?'播放时继续聆听，等待当前回复结束。':'用户说话时可中止当前回复。')}>
             <Select aria-label="打断策略" allowClear placeholder={overlap} value={effective.overlap_policy??undefined} options={[{value:'barge_in_on_speech',label:'允许打断'},{value:'listen_only',label:'播放期间聆听'}]} onChange={v=>edit({overlap_policy:v??null})}/>
           </Row>
-          <Row title="轮次检测" hint={'默认 '+vad}><Select aria-label="轮次检测" allowClear placeholder={vad} value={effective.vad_mode??undefined} options={[{value:'semantic_vad',label:'语义检测'},{value:'server_vad',label:'VAD'}]} onChange={v=>edit({vad_mode:v??null})}/></Row>
-          {semantic&&<Row title="Smart Turn" hint="关闭后使用 VAD。"><Switch aria-label="Smart Turn" checked={semantic} onChange={v=>edit({vad_mode:v?'semantic_vad':'server_vad'})}/></Row>}
-          {number('silence_ms','静音等待（毫秒）',32,8000)}
+          <Row title="轮次检测" hint={'默认 '+vad+' · '+(semantic?'VAD 检测人声和停顿；Smart Turn 判断用户是否说完。':'按连续静音判停。')}>
+            <Select aria-label="轮次检测" allowClear virtual={false} disabled={!tuneSmartTurn} placeholder={vad} value={effective.vad_mode??undefined}
+              options={[{value:'semantic_vad',label:'语义VAD'},{value:'server_vad',label:'VAD'}]} onChange={v=>edit({vad_mode:v??null})}/>
+          </Row>
+          {!tuneSmartTurn&&<Notice>此路由未确认支持原生语义轮次设置。保留已有配置，不自动切换为 VAD。</Notice>}
+          {semantic&&smartPresets&&tuneSmartTurn&&<SmartTurnSettings presets={smartPresets} value={d.smart_turn}
+            legacy={d.silence_ms==null?initial?.smart_turn_legacy:{
+              candidate_silence_ms:d.silence_ms,max_silence_ms:Math.max(3000,d.silence_ms),completion_threshold:.5
+            }} onChange={smart_turn=>edit({smart_turn})}/>}
+          {!semantic&&number('silence_ms','结束静音时长（毫秒）',32,8000)}
         </section>
       </div>
       <div className="appForm"><section className="panel"><h2>上下文与模态</h2>
@@ -293,7 +308,7 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
         <Row title="允许客户端覆盖默认值" hint={'默认 '+state(service?.allow_override)}><Switch aria-label="允许客户端覆盖默认值" checked={effective.allow_override} onChange={allow_override=>edit({allow_override})}/></Row>
         <details><summary>参数优先级</summary><p>允许覆盖时，客户端会话参数优先于应用默认值，再使用推理服务默认值。服务端限制始终生效。</p></details>
       </section>
-      <Button type="link" onClick={()=>edit({instructions:null,history_turns:null,overlap_policy:null,vad_mode:null,silence_ms:null,output_audio:null,output_text:null,video_input:null,allow_override:undefined})}>恢复默认值</Button></div>
+      <Button type="link" onClick={()=>edit({instructions:null,history_turns:null,overlap_policy:null,vad_mode:null,silence_ms:null,...(tuneSmartTurn?{smart_turn:undefined}:{}),output_audio:null,output_text:null,video_input:null,allow_override:undefined})}>恢复默认值</Button></div>
     </div>
   }
   function tools(){
@@ -352,6 +367,7 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
     {active&&(failure?<Alert type="error" message="配置读取失败" action={<Button onClick={()=>{void refresh();if(tab==='model')void catalog.refetch()}}>重试</Button>}/>:
       loading?<Spin/>:tab==='defaults'?conversation():tab==='tools'?tools():<Pipeline view={initial!} app={app} session={session} draft={draft} change={change} spec={catalog.data!}/>)}
     {invalidNumber&&<Alert type="error" message="请检查历史轮数、静音等待和调用限制的取值范围"/>}
+    {invalidSmartTurn&&tab!=='defaults'&&<Alert type="error" message="请检查会话配置中的轮次判停参数"/>}
     {error&&<Alert type="error" message={error}/>}
     {active&&stale&&!busy&&<Alert type="warning" message="配置版本已更新，请重新加载后编辑" action={<Button onClick={()=>{setPending(undefined);void refresh()}}>重新加载</Button>}/>}
     {pending&&<div className="panel cfgSave"><small>有未保存的修改 · 跨页保留草稿</small><div className="tools">
