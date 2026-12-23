@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app import provider_usage as usage
 from app.access import now
-from app.models import ProviderUsageSample, RealtimeSession, User
+from app.models import ModelProvider, ProviderUsageSample, RealtimeSession, User
 from app.performance import Collector, persist
 from tests.test_access import change, profile, setup, signin
 
@@ -140,7 +140,7 @@ def test_balance_admin_only_provider_and_model_key_selection(setup, monkeypatch)
     assert SECRET not in response.text and OVERRIDE not in response.text
     for name, url in (("硅基流动", "https://api.siliconflow.cn/v1"),
                       ("千问", "https://dashscope.aliyuncs.com/compatible-mode/v1"),
-                      ("MiniMax", "https://api.minimaxi.com/v1"), ("vLLM", "http://router/v1"),
+                      ("vLLM", "http://router/v1"),
                       ("Xinference", "http://router:9997/v1")):
         p2 = admin.post(root, json={"name": name, "base_url": url, "api_key": SECRET})
         assert p2.is_success, p2.text
@@ -183,3 +183,114 @@ def test_official_deepseek_balance_contract(monkeypatch, status, body, expected)
     else:
         available, balances = asyncio.run(usage.deepseek_balance(SECRET))
         assert available is True and balances[0].total_balance == "1.0001"
+
+
+MINIMAX_KEY = "sk-api-fixture-wallet-key"
+MINIMAX_OVERRIDE = "sk-api-fixture-model-wallet-key"
+MINIMAX_RESPONSE = {
+    "base_resp": {"status_code": 0, "status_msg": "ok"}, "available_amount": "-0.0001",
+    "cash_balance": "0.0000", "voucher_balance": "1.234567", "credit_balance": "2.00", "owed_amount": "0.0001",
+}
+
+
+@pytest.mark.parametrize("root,official,currency,key", [
+    ("https://api.minimaxi.com/v1", "https://api.minimax.cn/account/query_balance", "CNY", MINIMAX_KEY),
+    ("https://api.minimax.io/anthropic", "https://api.minimax.io/account/query_balance", "USD", MINIMAX_OVERRIDE),
+])
+def test_minimax_wallet_route_is_same_domain_admin_safe(setup, monkeypatch, root, official, currency, key):
+    admin, member = signin(setup, "owner"), signin(setup, "member")
+    assert change(admin, profile(member), "approve").is_success
+    collection = "/api/admin/providers"
+    spec = {"name": "MiniMax", "base_url": root, "api_key": MINIMAX_KEY if currency == "CNY" else "sk-cp-fixture-plan-key"}
+    p = admin.post(collection, json=spec)
+    assert p.is_success, p.text
+    provider = p.json()
+    prefix = f"{collection}/{provider['id']}"
+    url = prefix + "/balance"
+    extra = {}
+    calls = []
+    real = httpx.AsyncClient
+
+    def handler(request):
+        calls.append(str(request.url))
+        assert str(request.url) == official
+        assert request.method == "GET" and request.headers["Authorization"] == "Bearer " + key
+        return httpx.Response(200, json={**MINIMAX_RESPONSE, "provider_private": key})
+
+    def client(**kwargs):
+        assert kwargs["follow_redirects"] is False and kwargs["trust_env"] is False
+        return real(transport=httpx.MockTransport(handler), **kwargs)
+
+    # Patch the adapter's narrow transport, after local authentication and creation.
+    monkeypatch.setattr(usage.httpx, "AsyncClient", client)
+    if currency == "USD":
+        unsupported = admin.get(url).json()
+        assert unsupported["status"] == "unsupported" and unsupported["balances"] == []
+        # Use a persisted model-key fixture; no provider discovery or inference.
+        monkeypatch.undo()
+        m = admin.post(prefix + "/models", json={"model_id": "first", "kind": "llm", "api_key": MINIMAX_OVERRIDE})
+        assert m.is_success
+        extra["model_id"] = m.json()["id"]
+        monkeypatch.setattr(usage.httpx, "AsyncClient", client)
+    assert member.get(url, params=extra).status_code == 403
+    assert admin.get(url, params={"model_id": "foreign"}).status_code == 404
+    assert calls == []
+    response = admin.get(url, params=extra)
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    assert response.json()["available_for_calls"] is None
+    assert response.json()["credential_source"] == ("model" if extra else "provider")
+    assert response.json()["balances"] == [{"currency": currency, "total_balance": "-0.0001",
+        "cash_balance": "0.0000", "voucher_balance": "1.234567", "credit_balance": "2.00", "owed_amount": "0.0001"}]
+    assert key not in response.text and "provider_private" not in response.text and calls == [official]
+
+    engine = create_engine(setup.database_url.get_secret_value())
+    try:
+        with Session(engine) as db, db.begin():
+            db.get(ModelProvider, provider["id"]).base_url = "https://foreign-wallet.test/v1"
+        denied = admin.get(url, params=extra).json()
+        assert denied["status"] == "unconfigured" and denied["balances"] == []
+        assert calls == [official]
+        with Session(engine) as db, db.begin():
+            db.get(ModelProvider, provider["id"]).issuer = "https://foreign-issuer.test"
+        assert admin.get(url, params=extra).status_code == 404
+        assert calls == [official]
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("status,body,expected", [
+    (200, {**MINIMAX_RESPONSE, "available_amount": "0.0000"}, None),
+    (200, {**MINIMAX_RESPONSE, "base_resp": {"status_code": 1004, "status_msg": MINIMAX_KEY}}, "balance_request_failed"),
+    (200, {**MINIMAX_RESPONSE, "base_resp": {"status_code": False}}, "balance_invalid_response"),
+    (200, {k: v for k, v in MINIMAX_RESPONSE.items() if k != "available_amount"}, "balance_invalid_response"),
+    (200, {**MINIMAX_RESPONSE, "cash_balance": MINIMAX_KEY}, "balance_invalid_response"),
+    (200, {**MINIMAX_RESPONSE, "available_amount": 0.0}, "balance_invalid_response"),
+    (200, {"base_resp": {"status_code": 0}, "model_remains": []}, "balance_invalid_response"),
+    (200, {"oversized": "x" * (usage.MAX_BODY + 1)}, "balance_invalid_response"),
+    (302, {}, "balance_request_failed"),
+    (401, {"message": MINIMAX_KEY}, "balance_auth_failed"),
+    (403, {}, "balance_auth_failed"),
+    (429, {}, "balance_rate_limited"),
+    (500, {}, "balance_request_failed"),
+    (None, {}, "balance_timeout"),
+])
+def test_minimax_wallet_contract_rejects_errors_without_exposing_key(monkeypatch, status, body, expected):
+    target = usage.MINIMAX_BALANCES["api.minimaxi.com"]
+    real = httpx.AsyncClient
+    calls = []
+    def handler(request):
+        calls.append(str(request.url))
+        assert request.headers["authorization"] == "Bearer " + MINIMAX_KEY
+        if status is None:
+            raise httpx.ReadTimeout(MINIMAX_KEY, request=request)
+        return httpx.Response(status, json=body, headers={"Location": "https://foreign-wallet.test"})
+    monkeypatch.setattr(usage.httpx, "AsyncClient", lambda **kwargs: real(
+        transport=httpx.MockTransport(handler), **kwargs))
+    if expected:
+        with pytest.raises(usage.BalanceFailure, match=expected) as exc:
+            asyncio.run(usage.minimax_balance(MINIMAX_KEY, target))
+        assert MINIMAX_KEY not in str(exc.value)
+    else:
+        availability, balances = asyncio.run(usage.minimax_balance(MINIMAX_KEY, target))
+        assert availability is None and balances[0].total_balance == "0.0000"
+    assert calls == [target[0]]

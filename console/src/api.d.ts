@@ -2780,6 +2780,24 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** MiniMaxBalanceAmount */
+        MiniMaxBalanceAmount: {
+            /** Cash Balance */
+            cash_balance: string;
+            /** Credit Balance */
+            credit_balance: string;
+            /**
+             * Currency
+             * @enum {string}
+             */
+            currency: "CNY" | "USD";
+            /** Owed Amount */
+            owed_amount: string;
+            /** Total Balance */
+            total_balance: string;
+            /** Voucher Balance */
+            voucher_balance: string;
+        };
         /** MixedImport */
         MixedImport: {
             /** Models */
@@ -3250,7 +3268,7 @@ export interface components {
             /** Available For Calls */
             available_for_calls: boolean | null;
             /** Balances */
-            balances: components["schemas"]["ProviderBalanceAmount"][];
+            balances: (components["schemas"]["ProviderBalanceAmount"] | components["schemas"]["MiniMaxBalanceAmount"])[];
             /** Code */
             code: string | null;
             /**

@@ -8,6 +8,7 @@ import json
 import re
 from datetime import date, datetime
 from typing import Literal
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -23,6 +24,10 @@ from .provider_presets import valid_root
 
 ROOT = "/api/admin/providers/{provider_id}"
 DEEPSEEK_BALANCE = "https://api.deepseek.com/user/balance"
+MINIMAX_BALANCES = {
+    "api.minimaxi.com": ("https://api.minimax.cn/account/query_balance", "CNY"),
+    "api.minimax.io": ("https://api.minimax.io/account/query_balance", "USD"),
+}
 MAX_BODY = 65536
 
 
@@ -78,13 +83,22 @@ class ProviderBalanceAmount(BaseModel):
     topped_up_balance: str
 
 
+class MiniMaxBalanceAmount(BaseModel):
+    currency: Literal["CNY", "USD"]
+    total_balance: str
+    cash_balance: str
+    voucher_balance: str
+    credit_balance: str
+    owed_amount: str
+
+
 class ProviderBalanceView(BaseModel):
     status: Literal["available", "unsupported", "unconfigured", "error", "stale"]
     code: str | None
     credential_source: Literal["provider", "model", "none"]
     queried_at: datetime | None
     available_for_calls: bool | None
-    balances: list[ProviderBalanceAmount]
+    balances: list[ProviderBalanceAmount | MiniMaxBalanceAmount]
 
 
 class BalanceFailure(Exception):
@@ -99,25 +113,29 @@ def amount(value):
     return value
 
 
+async def balance_json(url, key):
+    async with asyncio.timeout(5):
+        async with httpx.AsyncClient(timeout=3, follow_redirects=False, trust_env=False) as client:
+            async with client.stream("GET", url,
+                    headers={"Authorization": "Bearer " + key, "Accept": "application/json"}) as response:
+                if response.status_code in (401, 403):
+                    raise BalanceFailure("balance_auth_failed")
+                if response.status_code == 429:
+                    raise BalanceFailure("balance_rate_limited")
+                if response.status_code != 200:
+                    raise BalanceFailure("balance_request_failed")
+                raw = bytearray()
+                async for chunk in response.aiter_bytes(chunk_size=8192):
+                    raw.extend(chunk)
+                    if len(raw) > MAX_BODY:
+                        raise ValueError("balance response too large")
+    return json.loads(raw)
+
+
 async def deepseek_balance(key):
     """Official GET /user/balance; never use an arbitrary configured host."""
     try:
-        async with asyncio.timeout(5):
-            async with httpx.AsyncClient(timeout=3, follow_redirects=False, trust_env=False) as client:
-                async with client.stream("GET", DEEPSEEK_BALANCE,
-                        headers={"Authorization": "Bearer " + key, "Accept": "application/json"}) as response:
-                    if response.status_code in (401, 403):
-                        raise BalanceFailure("balance_auth_failed")
-                    if response.status_code == 429:
-                        raise BalanceFailure("balance_rate_limited")
-                    if response.status_code != 200:
-                        raise BalanceFailure("balance_request_failed")
-                    raw = bytearray()
-                    async for chunk in response.aiter_bytes(chunk_size=8192):
-                        raw.extend(chunk)
-                        if len(raw) > MAX_BODY:
-                            raise ValueError("balance response too large")
-        body = json.loads(raw)
+        body = await balance_json(DEEPSEEK_BALANCE, key)
         available = body["is_available"]
         balances = body["balance_infos"]
         if type(available) is not bool or not isinstance(balances, list) or len(balances) > 2:
@@ -132,7 +150,32 @@ async def deepseek_balance(key):
                 total_balance=amount(item["total_balance"]), granted_balance=amount(item["granted_balance"]),
                 topped_up_balance=amount(item["topped_up_balance"])))
         return available, rows
-    except TimeoutError:
+    except (TimeoutError, httpx.TimeoutException):
+        raise BalanceFailure("balance_timeout") from None
+    except httpx.HTTPError:
+        raise BalanceFailure("balance_request_failed") from None
+    except (ValueError, KeyError, TypeError, RecursionError):
+        raise BalanceFailure("balance_invalid_response") from None
+
+
+async def minimax_balance(key, target):
+    """Pinned official CLI contract for the pay-as-you-go wallet, not Token Plan."""
+    url, currency = target
+    try:
+        body = await balance_json(url, key)
+        code = body["base_resp"]["status_code"]
+        if type(code) is not int:
+            raise ValueError("invalid MiniMax balance status")
+        if code:
+            raise BalanceFailure("balance_request_failed")
+        # No is_available field: do not infer inference access from amount.
+        return None, [MiniMaxBalanceAmount(currency=currency,
+            total_balance=amount(body["available_amount"]),
+            cash_balance=amount(body["cash_balance"]),
+            voucher_balance=amount(body["voucher_balance"]),
+            credit_balance=amount(body["credit_balance"]),
+            owed_amount=amount(body["owed_amount"]))]
+    except (TimeoutError, httpx.TimeoutException):
         raise BalanceFailure("balance_timeout") from None
     except httpx.HTTPError:
         raise BalanceFailure("balance_request_failed") from None
@@ -263,11 +306,14 @@ def provider_usage_router(cfg, database, admin):
             return ProviderBalanceView(status=status, code=code, credential_source=source, queried_at=stamp,
                                        available_for_calls=available, balances=balances or [])
 
-        if p.preset_id != "deepseek":
+        if p.preset_id not in ("deepseek", "minimax"):
             # SiliconFlow retired /user/info. Qwen account balance requires
             # separate billing permissions. Do not guess private endpoints.
             return result("unsupported", "balance_api_not_supported")
         if p.connection_ref is not None or not valid_root(p.preset_id, p.base_url) or source == "none":
+            return result("unconfigured", "balance_credential_unavailable")
+        target = MINIMAX_BALANCES.get(urlsplit(p.base_url).hostname) if p.preset_id == "minimax" else None
+        if p.preset_id == "minimax" and target is None:
             return result("unconfigured", "balance_credential_unavailable")
         issuer, actor_id = actor.issuer, actor.id
         snapshot = (p.version, m.version if m is not None else None)
@@ -279,13 +325,15 @@ def provider_usage_router(cfg, database, admin):
             return result("error", "balance_credential_unavailable")
         if not key:
             return result("unconfigured", "balance_credential_unavailable")
+        if target and not key.startswith("sk-api-"):
+            return result("unsupported", "balance_api_not_supported")
         # Release database locks before network IO, then recheck versions and
         # actor role so a concurrent key rotation cannot return a stale balance.
         db.rollback()
         stamp = now()
         failure = None
         try:
-            available, balances = await deepseek_balance(key)
+            available, balances = await minimax_balance(key, target) if target else await deepseek_balance(key)
         except BalanceFailure as exc:
             failure = str(exc)
         finally:

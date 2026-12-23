@@ -27,7 +27,8 @@ function ProviderLogo({name}:{name:string}){
 }
 
 function Balance({provider,session}:{provider:Provider;session:Session}){
-  const supported=presetFor(provider.name)?.id==='deepseek'
+  const preset=presetFor(provider.name)?.id
+  const supported=preset==='deepseek'||preset==='minimax'
   const configured=supported&&provider.configured&&!!provider.has_api_key&&!provider.connection_ref
   const balance=useQuery({
     queryKey:['provider-balance',session.user.id,provider.id,provider.version],

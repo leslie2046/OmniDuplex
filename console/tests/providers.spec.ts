@@ -620,3 +620,39 @@ test('音色分页跨页勾选，试听保留，删除尾页后退回有效页',
   expect(reads).toBe(1)
   expect(previews).toBe(1)
 })
+
+
+for(const [width,theme,currency] of [[1440,'light','CNY'],[390,'dark','USD']] as const){
+  test(`MiniMax 复用账户余额、保留零与负值、不把报错误报为零 · ${width} ${theme}`,async({page})=>{
+    await page.setViewportSize({width,height:width===390?844:920})
+    await page.addInitScript(value=>localStorage.setItem('od-theme',value),theme)
+    const provider={id:'pv_minimax',name:'MiniMax',base_url:currency==='CNY'?'https://api.minimaxi.com/v1':'https://api.minimax.io/v1',
+      configured:true,enabled:true,has_api_key:true,version:1,models:[]}
+    const catalog:Catalog={providers:[provider],connections:[]}
+    let reads=0
+    await page.route('**/api/me',r=>r.fulfill({json:{csrf:'fixture',user:admin}}))
+    await page.route('**/api/admin/providers',r=>r.fulfill({json:catalog}))
+    await page.route('**/api/admin/providers/pv_minimax/balance',r=>{
+      const current=++reads
+      const status=current<=2?'available':current===3?'error':'unsupported'
+      return r.fulfill({json:{status,code:current===3?'balance_invalid_response':null,
+        credential_source:'provider',queried_at:null,available_for_calls:null,balances:status==='available'?
+          [{currency,total_balance:current===1?'0.00':'-0.125',cash_balance:'0.00',voucher_balance:'0.00',credit_balance:'0.00',owed_amount:'0.125'}]:[]}})
+    })
+    await page.goto('/providers')
+    await page.locator('.providerRail').getByRole('button',{name:/MiniMax/}).click()
+    const card=page.locator('.providerBalance')
+    const refresh=card.getByRole('button',{name:'刷新账户余额'})
+    const symbol=currency==='CNY'?'¥':'$'
+    await expect(card.getByText(symbol+' 0.00',{exact:true})).toBeVisible()
+    await refresh.press('Enter')
+    await expect(card.getByText(symbol+' -0.125',{exact:true})).toBeVisible()
+    await refresh.press('Enter')
+    await expect(card.getByText('查询失败',{exact:true})).toBeVisible()
+    await expect(card.getByText(symbol+' 0.00',{exact:true})).toHaveCount(0)
+    await refresh.press('Enter')
+    await expect(card).toHaveCount(0)
+    expect(reads).toBe(4)
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width)
+  })
+}
