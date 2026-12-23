@@ -270,7 +270,6 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
       <div className="appForm">
         <section className="panel">
           <div className="title"><h2>系统提示词</h2><Button type="link" onClick={()=>setExpanded(d.instructions??service?.instructions??'')}>展开编辑</Button></div>
-          <details><summary>默认提示词</summary><p>{service?.instructions??'空'}</p></details>
           <Input.TextArea aria-label="系统提示词" rows={6} showCount maxLength={8000}
             value={d.instructions??service?.instructions??''} onChange={e=>edit({instructions:e.target.value})}/>
           <Dialog open={expanded!==undefined} title="编辑系统提示词" onCancel={()=>setExpanded(undefined)} onOk={()=>{edit({instructions:expanded||null});setExpanded(undefined)}}>

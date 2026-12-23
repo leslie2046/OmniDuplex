@@ -29,8 +29,19 @@ async function mock(page:Page,{mode='cascade',legacy=700,available=true}:{
   return writes
 }
 async function pick(page:Page,field:string,label:string){
-  await page.getByRole('combobox',{name:field,exact:true}).press('ArrowDown')
-  await page.getByRole('option',{name:label,exact:true}).click()
+  const trigger=page.getByRole('combobox',{name:field,exact:true})
+  if(await trigger.getAttribute('aria-expanded')!=='true')await trigger.press('ArrowDown')
+  await expect(trigger).toHaveAttribute('aria-expanded','true')
+  const option=page.getByRole('option',{name:label,exact:true})
+  const id=await option.getAttribute('id')
+  expect(id).toBeTruthy()
+  // Arrow keys move the actual focused option without Playwright scrolling a
+  // portal into view, which can dismiss the open dropdown on narrow runners.
+  for(let i=0;i<6&&await trigger.getAttribute('aria-activedescendant')!==id;i++)
+    await trigger.press('ArrowDown')
+  await expect(trigger).toHaveAttribute('aria-activedescendant',id!)
+  await trigger.press('Enter')
+  await expect(trigger).toHaveAttribute('aria-expanded','false')
 }
 async function confirm(page:Page){
   await page.getByRole('button',{name:'保存配置',exact:true}).click()
@@ -53,13 +64,14 @@ test('沿用当前保留历史静音和锁，保存无关设置不写 Smart Turn
   expect(writes[0].defaults).not.toHaveProperty('smart_turn')
 })
 
-test('语义VAD 自定义校验、切换 VAD 保留草稿、保存重载和撤销',async({page})=>{
+for(const width of [1280,800])test(`语义VAD 自定义校验、切换 VAD 保留草稿、保存重载和撤销 ${width}`,async({page})=>{
+  await page.setViewportSize({width,height:720})
   const writes=await mock(page)
   await page.goto('/apps/smart-turn/defaults')
   await page.getByRole('combobox',{name:'轮次检测',exact:true}).press('ArrowDown')
   await expect(page.getByRole('option',{name:'语义VAD',exact:true})).toBeVisible()
   await expect(page.getByRole('option',{name:'VAD',exact:true})).toBeVisible()
-  await page.getByRole('option',{name:'语义VAD',exact:true}).click()
+  await pick(page,'轮次检测','语义VAD')
   await pick(page,'轮次判停档位','更快')
   await expect(preview(page)).toHaveText(['300 ms','2000 ms','0.5'])
   await pick(page,'轮次判停档位','均衡')

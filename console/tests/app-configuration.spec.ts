@@ -100,3 +100,37 @@ test('普通用户可读他人应用的日志，但不能管理密钥或在线�
   await page.getByLabel('系统提示词').fill('修改共享应用')
   await expect(page.getByRole('button',{name:'保存配置'})).toBeEnabled()
 })
+
+test('系统提示词不单列默认预览，继承、展开编辑及保存保持原样',async({page})=>{
+  const app={id:'prompt-demo',name:'提示词演示',enabled:true,model:'cascade',version:1}
+  const writes:string[]=[]
+  let saved:string|null=null
+  await page.route('**/api/me',r=>r.fulfill({json:{csrf:'test',user:{id:1,name:'成员',role:'user',status:'active'}}}))
+  await page.route('**/api/me/apps',r=>r.fulfill({json:[app]}))
+  await page.route('**/api/me/apps/prompt-demo/defaults',r=>r.fulfill({json:{
+    version:app.version,model:app.model,defaults:{allow_override:true,instructions:saved},
+    inherits_override:true,stage_defaults:{},service_defaults:{allow_override:true,instructions:'继承的演示提示词'}
+  }}))
+  await page.route('**/api/me/apps/prompt-demo/configuration',r=>{
+    saved=r.request().postDataJSON().defaults.instructions
+    writes.push(saved!)
+    app.version++
+    return r.fulfill({json:app})
+  })
+  await page.goto('/apps/prompt-demo/defaults')
+  await expect(page.getByRole('heading',{name:'系统提示词',exact:true})).toBeVisible()
+  await expect(page.getByText('默认提示词',{exact:true})).toHaveCount(0)
+  await expect(page.getByRole('textbox',{name:'系统提示词',exact:true})).toHaveValue('继承的演示提示词')
+  await page.getByRole('button',{name:'展开编辑',exact:true}).click()
+  const editor=page.getByRole('dialog',{name:'编辑系统提示词',exact:true})
+  await expect(editor.getByRole('textbox')).toHaveValue('继承的演示提示词')
+  await editor.getByRole('textbox').fill('新的演示提示词')
+  await editor.getByRole('button',{name:/^确\s*认$/}).click()
+  await expect(page.getByRole('textbox',{name:'系统提示词',exact:true})).toHaveValue('新的演示提示词')
+  expect(writes).toEqual([])
+  await page.getByRole('button',{name:'保存配置',exact:true}).click()
+  await page.getByRole('dialog',{name:'保存应用配置'}).getByRole('button',{name:'确认保存'}).click()
+  await expect.poll(()=>writes).toEqual(['新的演示提示词'])
+  await page.reload()
+  await expect(page.getByRole('textbox',{name:'系统提示词',exact:true})).toHaveValue('新的演示提示词')
+})
