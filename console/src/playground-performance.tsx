@@ -1,7 +1,7 @@
 import {useLayoutEffect,useRef,useState,type KeyboardEvent} from 'react'
 import {Button} from './ui'
 import { responseStages, type ResponseTrace } from './performance'
-import {axisTicks,clippedInterval,fullWindow,inWindow,observedEnd,position,segmentWindow,type TimeWindow} from './waterfall-viewport'
+import {axisTicks,clippedInterval,formatWaterfallTime,fullWindow,inWindow,observedEnd,position,segmentWindow,type TimeWindow} from './waterfall-viewport'
 import type { InputTiming, PacketTiming } from './call'
 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0
@@ -35,8 +35,8 @@ function latencyRows({input,packet,typed}:Timing) {
 }
 
 const number = (value:number|null) => value === null ? '—' : String(Math.round(value))
-const duration = (row:Row) => row.start === null || row.end === null ? '—'
-  : (row.estimate?'≈':row.complete===false?'≥':'')+number(row.end-row.start)
+const duration = (row:Row,format=number) => row.start === null || row.end === null ? '—'
+  : (row.estimate?'≈':row.complete===false?'≥':'')+format(row.end-row.start)
 
 export function LatencySummary({input,packet,typed}:Timing){
   return <span className="pgLatency">{latencyRows({input,packet,typed}).map(row=>
@@ -44,9 +44,7 @@ export function LatencySummary({input,packet,typed}:Timing){
 }
 
 type View='all'|'first'|'focus'
-const axisNumber=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:1})
-const exactNumber=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2})
-const instant=(value:number|null|undefined)=>finite(value)?exactNumber.format(value)+' ms':'—'
+const axisTime=(value:number)=>formatWaterfallTime(value,true)
 
 function Timeline({groups,firstPacket}:{groups:Group[];firstPacket:number|null}){
   const viewport=useRef<HTMLDivElement>(null)
@@ -87,13 +85,13 @@ function Timeline({groups,firstPacket}:{groups:Group[];firstPacket:number|null})
       <Button size="small" aria-pressed={mode==='all'} onClick={()=>setMode('all')}>完整过程</Button>
       <Button size="small" aria-pressed={mode==='first'} disabled={firstPacket===null} onClick={()=>setMode('first')}>只看首包</Button>
     </div>
-    <small className="turnTimingWindow" aria-live="polite">{end===null?'暂无可绘制的时间':description+' · '+axisNumber.format(view.from)+' 至 '+axisNumber.format(view.to)+' ms'}
+    <small className="turnTimingWindow" aria-live="polite">{end===null?'暂无可绘制的时间':description+' · '+axisTime(view.from)+' 至 '+axisTime(view.to)}
       {end!==null&&mode!=='all'?' · 右侧保留完整耗时':''}</small>
     <div className="turnTiming" ref={viewport}>
-      <div className="turnTimingRow turnTimingHead"><span>指标（ms）</span><div className="turnTimingTicks" ref={axis} aria-hidden="true">
+      <div className="turnTimingRow turnTimingHead"><span>指标</span><div className="turnTimingTicks" ref={axis} aria-hidden="true">
         <svg width="100%" height="16" aria-hidden="true">
           {ticks.map((tick,i)=><text key={tick} x={position(tick,view)+'%'} y="12"
-            textAnchor={i===0?'start':i===ticks.length-1?'end':'middle'}>{axisNumber.format(tick)}</text>)}
+            textAnchor={i===0?'start':i===ticks.length-1?'end':'middle'}>{axisTime(tick)}</text>)}
         </svg>
       </div><span>首输出</span><span>耗时</span></div>
       {groups.map(group=><div className="turnClock" key={group.id}>
@@ -103,6 +101,8 @@ function Timeline({groups,firstPacket}:{groups:Group[];firstPacket:number|null})
           const key=group.id+':'+row.id
           const waiting=finite(first)?clippedInterval(start,first,view):null
           const running=clippedInterval(finite(first)?first:start,end,view)
+          const firstOutput=formatWaterfallTime(elapsed(start,first))
+          const total=duration(row,formatWaterfallTime)
           return <button type="button" className="turnTimingRow turnTimingItem" key={key} data-timing-row
             data-stage={row.label} data-stage-id={row.stageId} aria-pressed={key===selected?.key}
             onFocus={()=>setSelection(key)} onClick={()=>setSelection(key)} onKeyDown={step}>
@@ -113,7 +113,7 @@ function Timeline({groups,firstPacket}:{groups:Group[];firstPacket:number|null})
               {waiting&&<rect {...waiting} y="6" height="8" rx="1" className="turnTimingBar turnTimingWait"/>}
               {finite(first)&&inWindow(first,view)&&<path d={'M'+position(first,view)+' 4 V16'} className="turnTimingFirst" vectorEffect="non-scaling-stroke"/>}
             </svg>
-            <code>{number(elapsed(start,first))}</code><code>{duration(row)}</code>
+            <code title={firstOutput==='—'?undefined:firstOutput}>{firstOutput}</code><code title={total==='—'?undefined:total}>{total}</code>
           </button>
         })}
       </div>)}
@@ -122,10 +122,10 @@ function Timeline({groups,firstPacket}:{groups:Group[];firstPacket:number|null})
       <div className="turnTimingReadingHead"><b>{row.label}</b>
         <Button size="small" disabled={!focusWindow} onClick={()=>{if(focusWindow){setFocused(focusWindow);setMode('focus')}}}>放大此段</Button></div>
       {row.start!==null&&row.end!==null&&(row.end<view.from||row.start>view.to)&&<small>此段在当前窗口外，原始读数仍保留。</small>}
-      <dl><div><dt>开始</dt><dd>{instant(row.start)}</dd></div>
-        <div><dt>首输出时刻</dt><dd>{instant(row.first)}</dd></div>
-        <div><dt>完成／末次观测</dt><dd>{instant(row.end)}</dd></div>
-        <div><dt>全部耗时</dt><dd>{duration(row)==='—'?'—':duration(row)+' ms'}</dd></div></dl>
+      <dl><div><dt>开始</dt><dd>{formatWaterfallTime(row.start)}</dd></div>
+        <div><dt>首输出时刻</dt><dd>{formatWaterfallTime(row.first)}</dd></div>
+        <div><dt>完成／末次观测</dt><dd>{formatWaterfallTime(row.end)}</dd></div>
+        <div><dt>全部耗时</dt><dd>{duration(row,formatWaterfallTime)}</dd></div></dl>
     </section>}
   </>
 }
@@ -156,8 +156,8 @@ export function PlaygroundResponse({traces,model,input,packet,typed}:Timing&{tra
   const firstPacket=latency.reduce<number|null>((latest,row)=>row.end===null?latest:Math.max(latest??0,row.end),null)
   return <section className="turnWaterfall">
     <div className="turnDrawerMeta"><h3>性能瀑布图</h3></div>
-    <small>{shift!==null?'统一零点 · 发声结束（客户端估算） · ASR 完成事件对齐（含网络误差）':'统一毫秒刻度 · 服务端与客户端各用独立零点'}</small>
+    <small>{shift!==null?'统一零点 · 发声结束（客户端估算） · ASR 完成事件对齐（含网络误差）':'统一时间刻度 · 服务端与客户端各用独立零点'}</small>
     <Timeline groups={groups} firstPacket={firstPacket}/>
-    <small>横轴按毫秒线性缩放。浅色为等待首输出，实色为后续处理，竖线为首输出。≈ 为估算，≥ 为已观测下限。语音 TTFT / TTFA 从 ASR 完成起算，E2E 从估算发声结束起算。文字从提交起算。缺失值显示为 —。</small>
+    <small>横轴按实际时间线性缩放。浅色为等待首输出，实色为后续处理，竖线为首输出。≈ 为估算，≥ 为已观测下限。语音 TTFT / TTFA 从 ASR 完成起算，E2E 从估算发声结束起算。文字从提交起算。缺失值显示为 —。</small>
   </section>
 }

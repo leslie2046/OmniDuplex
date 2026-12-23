@@ -563,7 +563,10 @@ test('Playground 按协议标识关联气泡与性能，保留无关联、取消
   await expect(drawer).not.toContainText('666')
   await expect(drawer.getByRole('button',{name:'完整过程',exact:true})).toHaveAttribute('aria-pressed','true')
   await expect(drawer.getByRole('button',{name:'只看首包',exact:true})).toBeVisible()
-  const ticks=(await drawer.locator('.turnTimingTicks text').allTextContents()).map(label=>Number(label.replaceAll(',','')))
+  const ticks=(await drawer.locator('.turnTimingTicks text').allTextContents()).map(label=>{
+    const match=/^([\d,.]+) (ms|s)$/.exec(label)
+    return match?Number(match[1].replaceAll(',',''))*(match[2]==='s'?1_000:1):NaN
+  })
   expect(ticks.length).toBeGreaterThan(1)
   expect(ticks.length).toBeLessThanOrEqual(7)
   expect(ticks[0]).toBe(0)
@@ -768,20 +771,20 @@ for(const [remoteAsr,remoteTts] of [[false,false],[false,true],[true,false],[tru
     await expect(label(0)).toHaveText(remoteAsr?'API ASR':'ASR')
     await expect(label(1)).toHaveText('响应判定（Judge）')
     await expect(label(1)).toHaveAttribute('title','Stage 1')
-    await expect(stage(1).locator('code')).toHaveText(['20','30'])
+    await expect(stage(1).locator('code')).toHaveText(['20 ms','30 ms'])
     await expect(label(2)).toHaveText('LLM')
     await expect(label(2)).toHaveAttribute('title','Stage 2')
-    await expect(stage(2).locator('code')).toHaveText(hosted&&remoteTts?['—','—']:['8','40'])
+    await expect(stage(2).locator('code')).toHaveText(hosted&&remoteTts?['—','—']:['8 ms','40 ms'])
     if(remoteTts){
       await expect(label(5)).toHaveText('API 语音合成')
       await expect(label(5)).toHaveAttribute('title','Stage 5')
-      await expect(stage(5).locator('code')).toHaveText(['40','118'])
+      await expect(stage(5).locator('code')).toHaveText(['40 ms','118 ms'])
       await expect(stage(3).or(stage(4))).toHaveCount(0)
     }else{
       await expect(label(3)).toHaveText('Talker')
-      await expect(stage(3).locator('code')).toHaveText(['20','50'])
+      await expect(stage(3).locator('code')).toHaveText(['20 ms','50 ms'])
       await expect(label(4)).toHaveText('Code2Wav')
-      await expect(stage(4).locator('code')).toHaveText(['30','50'])
+      await expect(stage(4).locator('code')).toHaveText(['30 ms','50 ms'])
       await expect(stage(5)).toHaveCount(0)
     }
     await expect(label(9)).toHaveText('Stage 9')
