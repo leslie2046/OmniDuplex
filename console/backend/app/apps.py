@@ -16,7 +16,7 @@ from .api_binding import is_local, available, LOCAL_LLM, resolve
 from .asr_binding import available_asr, resolve_asr
 from .models import ApiKey, AppMcpGrant, Application, Audit, McpServer, McpTool, RealtimeSession, User
 from .service_defaults import configured_defaults, display_defaults
-from .session_defaults import SMART_TURN_PRESETS, DefaultsEdit, DefaultsView, SessionDefaults, legacy_smart_turn, semantic_route_supported
+from .session_defaults import SMART_TURN_PRESETS, DefaultsEdit, DefaultsView, SessionDefaults, SmartTurnOverride, legacy_smart_turn, semantic_route_supported
 from .tts_catalog import ParameterValue, TTSChoice, available_tts, choice, resolve_tts, validated_tts
 
 
@@ -341,6 +341,14 @@ def router(database, current, cfg):
     def create(value: AppInput, user: User = Depends(active), db: Session = Depends(database)) -> AppView:
         item = Application(id="app_" + uuid4().hex, owner_id=user.id, enabled=True, **value.model_dump())
         validate_binding(db, item)
+        if item.model == "cascade":
+            binding = resolve(db, cfg, item)
+            # Respect an explicit service-level choice of ordinary VAD. Add the
+            # default only upon creation, not when editing any existing app.
+            service = display_defaults(cfg, item.model, hosted=binding is not None and not is_local(binding))
+            if supports_smart_turn(item, binding) and service.vad_mode == "semantic_vad":
+                item.session_defaults = {"smart_turn": SmartTurnOverride(
+                    preset="balanced", preset_version="console_v1").model_dump(exclude_none=True)}
         return save(db, item, "app.create", user)
 
     @api.patch("/{app_id}")
@@ -404,7 +412,8 @@ def router(database, current, cfg):
         # supported. The instance version is not inferred from health alone.
         if item.model != "cascade":
             return False
-        return binding is not None if item.provider_model_id else bool(cfg.upstreams_for("cascade"))
+        needs_binding = item.provider_model_id or item.asr_model_id or item.tts_model_id
+        return binding is not None if needs_binding else bool(cfg.upstreams_for("cascade"))
 
     def supports_semantic_interrupt(db, item, binding):
         asr = resolve_asr(db, cfg, item, binding) if item.asr_model_id else None
@@ -478,14 +487,17 @@ def router(database, current, cfg):
             stages["judge"] = {"模型": "Qwen/Qwen3.5-4B", **cfg.judge_defaults.model_dump()}
         smart_supported = supports_smart_turn(item, binding)
         runtime = configured_defaults(cfg, db, item.model, binding) if smart_supported else {}
+        effective = SessionDefaults.model_validate(
+            {"allow_override": service.allow_override, **item.session_defaults})
         return DefaultsView(version=item.version, model=item.model, service_defaults=service,
                             smart_turn_presets=SMART_TURN_PRESETS if smart_supported else None,
+                            smart_turn_saved_parameters=effective.smart_turn.resolved_parameters()
+                            if smart_supported and effective.smart_turn is not None else None,
                             smart_turn_legacy=legacy_smart_turn(item.session_defaults.get("silence_ms", runtime.get("silence_ms")))
                             if smart_supported else None,
                             semantic_interrupt_supported=supports_semantic_interrupt(db, item, binding),
                             stage_defaults=stages, inherits_override="allow_override" not in item.session_defaults,
-                            defaults=SessionDefaults.model_validate(
-                                {"allow_override": service.allow_override, **item.session_defaults}))
+                            defaults=effective)
 
     @api.patch("/{app_id}/defaults")
     def save_defaults(value: DefaultsEdit, item: Application = Depends(shared_write), actor: User = Depends(active),

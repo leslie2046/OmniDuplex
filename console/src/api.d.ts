@@ -2178,6 +2178,7 @@ export interface components {
             smart_turn_presets?: {
                 [key: string]: components["schemas"]["SmartTurnParameters"];
             } | null;
+            smart_turn_saved_parameters?: components["schemas"]["SmartTurnParameters"] | null;
             /** Stage Defaults */
             stage_defaults: {
                 [key: string]: {
@@ -3966,6 +3967,8 @@ export interface components {
              * @enum {string}
              */
             preset: "fast" | "balanced" | "patient" | "custom";
+            /** Preset Version */
+            preset_version?: "console_v1" | null;
         };
         /** SmartTurnParameters */
         SmartTurnParameters: {

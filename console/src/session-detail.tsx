@@ -1,3 +1,4 @@
+import {immediateInterruptLabel} from './interruption-labels'
 import {useEffect,useLayoutEffect,useRef,useState,type RefObject} from 'react'
 import {useQuery} from '@tanstack/react-query'
 import {Alert,Button,Drawer,Icon,Notice,Spin} from './ui'
@@ -50,7 +51,7 @@ function Parameters({data:d}:{data:Detail}){
       <dt>语音合成</dt><dd>{p.tts||'服务默认'}</dd><dt>发音人</dt><dd>{p.speaker||'未记录'}</dd>
       <dt>温度</dt><dd>{p.temperature??'未记录'}</dd><dt>最大输出</dt><dd>{p.max_tokens==null?'未记录':p.max_tokens.toLocaleString()+' Token'}</dd>
       <dt>轮次检测</dt><dd>{p.detection?{semantic_vad:'语义检测',server_vad:'VAD',manual:'手动'}[p.detection]:'未记录'}</dd>
-      <dt>打断策略</dt><dd>{p.overlap?{barge_in_on_speech:'允许打断',listen_only:'只听不打断',semantic_interrupt:'语义打断'}[p.overlap]:'未记录'}</dd>
+      <dt>打断策略</dt><dd>{p.overlap?{barge_in_on_speech:immediateInterruptLabel,listen_only:'只听不打断',semantic_interrupt:'语义打断'}[p.overlap]:'未记录'}</dd>
       <dt>输出方式</dt><dd>{p.modalities.map(m=>m==='audio'?'语音':'文本').join('、')||'未记录'}</dd>
     </dl>}
     <h3>连接事件<small>{consoleZone(currentConsoleZone()).label}</small></h3>

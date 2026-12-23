@@ -1,24 +1,18 @@
 import {useRef} from 'react'
-import {Button,Input,Select} from './ui'
+import {Input,Select} from './ui'
 import type {Schema} from './api-contract'
 
 type Settings=Schema['SmartTurnOverride']
 type Params=Schema['SmartTurnParameters']
-type Mode=Settings['preset']|'inherit'
+type Mode=Settings['preset']
 type Presets=NonNullable<Schema['DefaultsView']['smart_turn_presets']>
 type Field=keyof Params
 
 const options:{value:Mode;label:string}[]=[
-  {value:'inherit',label:'沿用当前'},{value:'fast',label:'更快'},{value:'balanced',label:'均衡'},
+  {value:'fast',label:'更快'},{value:'balanced',label:'均衡'},
   {value:'patient',label:'更耐心'},{value:'custom',label:'自定义'}
 ]
-const hints:Record<Mode,string>={
-  inherit:'保留此应用现有轮次设置，不写入新的 Smart Turn 参数。',
-  fast:'更快确认短停顿，适合短指令。',
-  balanced:'兼顾回复速度和表达完整性。',
-  patient:'容许更长停顿，适合慢速表达。',
-  custom:'按下方三个值判断语音是否说完。'
-}
+const emptyParameters=():Params=>({candidate_silence_ms:NaN,max_silence_ms:NaN,completion_threshold:NaN})
 const fields:{key:Field;label:string;unit:string;hint:string;bounds:[number,number]}[]=[
   {key:'candidate_silence_ms',label:'首次静音阈值',unit:'ms',bounds:[32,8000],
     hint:'连续静音达到这个时长时，才由 Smart Turn 判断用户是否说完。'},
@@ -37,40 +31,41 @@ export function smartTurnIssue(settings?:Settings|null):string|undefined {
   if(!Number.isFinite(p)||p<=0||p>1)return '完成概率阈值须大于 0 且不超过 1。'
 }
 
-export function SmartTurnSettings({presets,legacy,value,onChange}:{
-  presets:Presets;legacy?:Params|null;value?:Settings|null;onChange:(value?:Settings)=>void
+const consolePresetVersion='console_v1' satisfies NonNullable<Settings['preset_version']>
+export function SmartTurnSettings({presets,legacy,saved,value,onChange}:{
+  presets:Presets;legacy?:Params|null;saved?:Params|null;value?:Settings|null;onChange:(value?:Settings)=>void
 }){
-  const advanced=useRef<HTMLDetailsElement>(null)
-  const mode=value?.preset??'inherit'
-  const resolved=mode==='inherit'?legacy:mode==='custom'?value?.parameters:presets[mode]
+  const details=useRef<HTMLDetailsElement>(null)
+  const mode=value?.preset
+  const keepsOldPreset=!!mode&&mode!=='custom'&&!value?.preset_version&&!!saved&&
+    fields.some(({key})=>saved[key]!==presets[mode][key])
+  const oldLabel=keepsOldPreset?options.find(option=>option.value===mode)?.label:undefined
+  const resolved=!mode?legacy:mode==='custom'?value?.parameters:keepsOldPreset?saved:presets[mode]
   const error=smartTurnIssue(value)
   function select(next:Mode){
-    if(next==='inherit')onChange(undefined)
-    else if(next==='custom'){
-      onChange({preset:next,parameters:{...(resolved??presets.balanced)}})
-      if(advanced.current)advanced.current.open=true
-    }else onChange({preset:next})
+    if(next===mode&&!keepsOldPreset)return
+    if(next==='custom'){
+      onChange({preset:next,parameters:{...(resolved??emptyParameters())}})
+      if(details.current)details.current.open=true
+    }else onChange({preset:next,preset_version:consolePresetVersion})
+  }
+  function edit(key:Field,next:number){
+    const base=resolved??emptyParameters()
+    if(Object.is(base[key],next))return
+    onChange({preset:'custom',parameters:{...base,[key]:next}})
   }
   return <div className="cfgSmartTurn">
-    <label>轮次判停档位<Select<Mode> aria-label="轮次判停档位" virtual={false} value={mode}
-      options={options} onChange={select}/></label>
-    <small>{hints[mode]}{mode==='inherit'&&!legacy?' 当前数值由推理服务决定。':''}</small>
-    <dl className="cfgSmartReadings" aria-label="当前轮次参数">
-      {fields.map(f=><div key={f.key}><dt>{f.label}</dt><dd>
-        {resolved&&Number.isFinite(resolved[f.key])?resolved[f.key]+(f.unit==='ms'?' ms':''):'—'}
-      </dd></div>)}
-    </dl>
-    <details ref={advanced} className="cfgSmartAdvanced">
-      <summary>高级参数</summary>
-      <small>仅在自定义档可编辑。模型版本和音频窗口由部署决定。</small>
-      {mode!=='custom'&&<Button type="link" onClick={()=>{select('custom');requestAnimationFrame(()=>advanced.current?.querySelector('input')?.focus())}}>
-        {resolved?'按当前值自定义':'按均衡建议值自定义'}
-      </Button>}
+    <label>轮次判停档位<Select<Mode> aria-label="轮次判停档位" virtual={false} value={keepsOldPreset?undefined:mode}
+      placeholder={oldLabel?oldLabel+'（原设置）':'未设置档位'} options={options} onChange={select}/></label>
+    {keepsOldPreset&&<small>当前保留旧参数；重新选择「{oldLabel}」并保存后，才使用新档位参数。</small>}
+    <details ref={details} className="cfgSmartAdvanced">
+      <summary>轮次判停参数</summary>
       {fields.map(f=><label key={f.key}>{f.label}（{f.unit}）
         <Input aria-describedby={'smart-description-'+f.key} type="number" min={f.bounds[0]} max={f.bounds[1]}
-          inputMode={f.unit==='ms'?'numeric':'decimal'} step={f.unit==='ms'?'1':'any'} readOnly={mode!=='custom'}
+          inputMode={f.unit==='ms'?'numeric':'decimal'} step={f.unit==='ms'?'1':'any'}
+          placeholder={!mode&&!legacy?'由推理服务决定':undefined}
           value={resolved&&Number.isFinite(resolved[f.key])?resolved[f.key]:''}
-          onChange={e=>{if(mode==='custom'&&resolved)onChange({preset:'custom',parameters:{...resolved,[f.key]:e.target.valueAsNumber}})}}/>
+          onChange={e=>edit(f.key,e.target.valueAsNumber)}/>
         <small id={'smart-description-'+f.key}>{f.hint}</small>
       </label>)}
       {error&&<small role="alert" className="cfgSmartError">{error}</small>}

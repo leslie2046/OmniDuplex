@@ -55,6 +55,11 @@ def verify_stream(ws, model):
     session = {"model": model, "instructions": NATIVE_MODELS[model],
                "tools": [{"type": "function", "name": "clock", "parameters": {"type": "object"}}]}
     ws.send_json({"type": "session.update", "session": session})
+    if model == "cascade":
+        session["turn_detection"] = {
+            "type": "semantic_vad", "create_response": True, "eagerness": "auto",
+            "candidate_silence_ms": 500, "max_silence_ms": 1500, "completion_threshold": .5,
+        }
     assert ws.receive_json() == {"type": "session.updated", "session": session}
     audio = {"type": "input_audio_buffer.append", "audio": "AAAA"}
     ws.send_json(audio)
@@ -414,7 +419,21 @@ def test_app_smart_turn_save_relay_lock_and_legacy_roundtrip(setup, gateway):
     auth = {"authorization": "Bearer " + client.post(root + "/keys", json={"name": "sdk"}).json()["secret"]}
     original = client.get(root + "/defaults").json()
     assert original["smart_turn_legacy"] is None
-    assert original["smart_turn_presets"]["balanced"]["candidate_silence_ms"] == 500
+    assert original["defaults"]["smart_turn"] == {"preset": "balanced", "preset_version": "console_v1", "parameters": None}
+    assert original["smart_turn_presets"]["balanced"] == original["smart_turn_saved_parameters"] == {
+        "candidate_silence_ms": 500, "max_silence_ms": 1500, "completion_threshold": .5,
+    }
+    with proxy.websocket_connect("/v1/realtime", headers=auth) as ws:
+        ws.send_json({"type": "session.update", "session": {"model": model}})
+        turn = ws.receive_json()["session"]["turn_detection"]
+        assert original["smart_turn_saved_parameters"].items() <= turn.items()
+        assert "preset_version" not in turn
+    with proxy.websocket_connect("/v1/realtime", headers=auth) as ws:
+        ws.send_json({"type": "session.update", "session": {"model": model, "turn_detection": {
+            "type": "semantic_vad", "candidate_silence_ms": 620, "completion_threshold": .7,
+        }}})
+        turn = ws.receive_json()["session"]["turn_detection"]
+        assert (turn["candidate_silence_ms"], turn["max_silence_ms"], turn["completion_threshold"]) == (620, 1500, .7)
     base = {"vad_mode": "semantic_vad", "silence_ms": 700, "allow_override": False}
     legacy = client.patch(root + "/configuration", json={"version": original["version"], "defaults": base})
     assert legacy.status_code == 200
@@ -454,6 +473,51 @@ def test_new_smart_turn_options_are_not_offered_or_accepted_on_aura(setup, gatew
     root = "/api/me/apps/" + app["id"]
     initial = client.get(root + "/defaults").json()
     assert initial["smart_turn_presets"] is None
+    assert initial["defaults"]["smart_turn"] is None
     response = client.patch(root + "/configuration", json={"version": initial["version"],
         "defaults": {"smart_turn": {"preset": "fast"}}})
     assert response.status_code == 422 and response.json()["detail"] == "smart_turn_route_unsupported"
+
+
+@pytest.mark.parametrize("gateway", ["cascade"], indirect=True)
+@pytest.mark.parametrize(("name", "old", "new"), [
+    ("fast", (300, 2000), (300, 900)),
+    ("balanced", (500, 3000), (500, 1500)),
+    ("patient", (1500, 8000), (1000, 3000)),
+])
+def test_saved_preset_version_matches_view_and_actual_gateway(setup, gateway, name, old, new):
+    proxy, model = gateway
+    client = signin(setup, "owner")
+    app = client.post("/api/me/apps", json={"name": "轮次档位版本测试", "model": model}).json()
+    root = "/api/me/apps/" + app["id"]
+    auth = {"authorization": "Bearer " + client.post(root + "/keys", json={"name": "sdk"}).json()["secret"]}
+    for preset, timing in (({"preset": name}, old),
+                           ({"preset": name, "preset_version": "console_v1"}, new)):
+        current = client.get(root + "/defaults").json()
+        saved = client.patch(root + "/configuration", json={"version":current["version"],"defaults":{
+            "vad_mode":"semantic_vad","allow_override":False,"smart_turn":preset,
+        }})
+        assert saved.is_success, saved.text
+        view = client.get(root + "/defaults").json()
+        assert view["defaults"]["smart_turn"].get("preset_version") == preset.get("preset_version")
+        expected = dict(zip(("candidate_silence_ms", "max_silence_ms", "completion_threshold"), (*timing,.5)))
+        assert view["smart_turn_saved_parameters"] == expected
+        with proxy.websocket_connect("/v1/realtime", headers=auth) as ws:
+            ws.send_json({"type":"session.update","session":{"model":model}})
+            turn = ws.receive_json()["session"]["turn_detection"]
+            assert expected.items() <= turn.items()
+            assert "preset_version" not in turn
+
+def test_new_smart_turn_default_respects_unavailable_route_and_ordinary_vad(setup):
+    from app.session_defaults import ServiceSessionDefaults
+
+    for endpoint, service_mode in ((None, "semantic_vad"),
+                                   ("ws://127.0.0.1:19000/v1/realtime", "server_vad")):
+        setup.cascade_upstream = endpoint
+        setup.session_defaults = {"cascade": ServiceSessionDefaults(vad_mode=service_mode)}
+        client = signin(setup, "owner")
+        created = client.post("/api/me/apps", json={"name": "默认档位测试 " + service_mode, "model": "cascade"})
+        assert created.status_code == 201, created.text
+        view = client.get("/api/me/apps/" + created.json()["id"] + "/defaults").json()
+        assert view["service_defaults"]["vad_mode"] == service_mode
+        assert view["defaults"]["smart_turn"] is None

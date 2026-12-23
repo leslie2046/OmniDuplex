@@ -1,3 +1,4 @@
+import {immediateInterruptLabel} from './interruption-labels'
 import {useCallback,useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
 import {Alert,Button,Dialog,Input,Notice,Select,Spin} from './ui'
@@ -76,7 +77,7 @@ function Editor({rules,baseline,initial,prompt,locked,tts,appTTS,semantic,onAppl
     })}
     <label>打断策略<Select aria-label="调试打断策略" virtual={false} allowClear
       value={overlap} placeholder="沿用应用配置" onChange={setOverlap}
-      options={[{value:'barge_in_on_speech',label:'立即打断'},
+      options={[{value:'barge_in_on_speech',label:immediateInterruptLabel},
         ...(semantic?[{value:'semantic_interrupt',label:'语义打断'}]:[]),
         {value:'listen_only',label:'播放期间聆听'}]}/><small>仅适用于语音调试。</small></label>
     <label>系统提示词<Input.TextArea value={instructions} disabled={locked} rows={3} maxLength={8000}
