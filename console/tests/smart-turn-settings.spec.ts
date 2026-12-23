@@ -35,13 +35,32 @@ async function pick(page:Page,field:string,label:string){
   const trigger=page.getByRole('combobox',{name:field,exact:true})
   if(await trigger.getAttribute('aria-expanded')!=='true')await trigger.press('ArrowDown')
   await expect(trigger).toHaveAttribute('aria-expanded','true')
-  const option=page.getByRole('option',{name:label,exact:true})
+  const menu=page.getByRole('listbox')
+  const option=menu.getByRole('option',{name:label,exact:true})
   const id=await option.getAttribute('id')
   expect(id).toBeTruthy()
-  // Arrow keys move the actual focused option without Playwright scrolling a
-  // portal into view, which can dismiss the open dropdown on narrow runners.
-  for(let i=0;i<6&&await trigger.getAttribute('aria-activedescendant')!==id;i++)
-    await trigger.press('ArrowDown')
+  const enabledIds=await menu.getByRole('option').evaluateAll(nodes=>
+    nodes.filter(node=>node.getAttribute('aria-disabled')!=='true').map(node=>node.id))
+  const selected=menu.getByRole('option',{selected:true})
+  // rc-select first opens on the first option, then asynchronously highlights
+  // the saved option. Wait for that state before deciding which arrows to send.
+  const selectedId=await selected.count()?await selected.getAttribute('id'):null
+  if(selectedId)await expect(trigger).toHaveAttribute('aria-activedescendant',selectedId)
+  const target=enabledIds.indexOf(id!)
+  expect(target).toBeGreaterThanOrEqual(0)
+  // With no selected value (including an older preset placeholder), rc-select
+  // may retain the last active index. In that case, use the actual focus.
+  let current=-1
+  await expect.poll(async()=>{
+    current=enabledIds.indexOf(await trigger.getAttribute('aria-activedescendant')??'')
+    return current
+  }).toBeGreaterThanOrEqual(0)
+  while(current!==target){
+    const offset=current<target?1:-1
+    await trigger.press(offset===1?'ArrowDown':'ArrowUp')
+    current+=offset
+    await expect(trigger).toHaveAttribute('aria-activedescendant',enabledIds[current])
+  }
   await expect(trigger).toHaveAttribute('aria-activedescendant',id!)
   await trigger.press('Enter')
   await expect(trigger).toHaveAttribute('aria-expanded','false')
@@ -124,6 +143,8 @@ for(const width of [1280,800])test(`语义VAD 自定义校验、切换 VAD 保�
   await page.reload()
   await expectParameters(page,['650','4200','0.68'])
   await pick(page,'轮次判停档位','更快')
+  await expect(presetLabel(page,'更快')).toBeVisible()
+  await expectParameters(page,['300','900','0.5'])
   await page.getByRole('button',{name:'撤销修改'}).click()
   await expectParameters(page,['650','4200','0.68'])
   await page.getByRole('button',{name:'恢复默认值',exact:true}).click()
