@@ -63,7 +63,7 @@ export default function DashboardPanel({session}:{session:Session}){
   return <>
     <div className="title"><div><h1>仪表盘</h1><small>平台汇总 · 当前身份域</small></div><div className="tools"><Button href="/apps/create" icon={<Icon name="Plus"/>}>创建应用</Button><Button type="primary" href="/playground" icon={<Icon name="Mic"/>}>在线调试</Button></div></div>
     <div className="title dashboardFilters"><h2>会话与用量</h2><div className="filters">
-      <Select aria-label="筛选平台用量应用" value={app} options={[{value:'',label:'平台 · 全部应用'},...(data?.platform_apps??[]).map(a=>({value:a.id,label:a.name})),...(app&&!(data?.platform_apps??[]).some(a=>a.id===app)?[{value:app,label:'已选应用不可用'}]:[])]} onChange={setApp}/>
+      <Select aria-label="筛选平台用量应用" value={app} options={[{value:'',label:'全部应用'},...(data?.platform_apps??[]).map(a=>({value:a.id,label:a.name})),...(app&&!(data?.platform_apps??[]).some(a=>a.id===app)?[{value:app,label:'已选应用不可用'}]:[])]} onChange={setApp}/>
       <Select aria-label="时间范围" value={period} options={[{value:'1',label:'今天'},{value:'7',label:'近 7 天'},{value:'30',label:'近 30 天'},{value:'custom',label:'自定义日期'}]} onChange={value=>{setPeriod(value);setPage(1)}}/>
       <Button type="link" onClick={clear}>重置</Button>
       <div className="dashboardRefresh"><Button aria-label="刷新仪表盘" icon={<Icon name="RotateCcw" size={16}/>} disabled={!valid} loading={query.isFetching} onClick={()=>void query.refetch()}>刷新</Button>

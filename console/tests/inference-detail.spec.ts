@@ -191,7 +191,13 @@ for(const [width,theme] of [[1440,'light'],[390,'dark']] as const){
     for(const n of await figures.all())expect(await n.evaluate(typography)).toEqual(expected)
     await expect(facts.getByText('2480 ms',{exact:true})).toBeVisible()
     await expect(facts.getByText('0.0%',{exact:true})).toBeVisible()
-    await expect(facts.getByText('2480 ms',{exact:true})).toHaveCSS('font-weight','400')
+    const units=facts.locator('.serviceMetricUnit')
+    await expect(units).toHaveText(['ms','ms','%'])
+    for(const unit of await units.all()){
+      await expect(unit).toHaveCSS('font-weight','400')
+      expect(await unit.evaluate(el=>parseFloat(getComputedStyle(el).fontSize)
+        <parseFloat(getComputedStyle(el.previousElementSibling!).fontSize))).toBe(true)
+    }
     for(const [value,label] of [['healthy','健康'],['unknown','健康状态未知'],['unreachable','健康探测失败']] as const){
       health=value
       await page.goto('/services/cascade/alerts')

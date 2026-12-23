@@ -61,8 +61,8 @@
 .sessionTool summary small,.sessionTool summary span { white-space:nowrap }
 .sessionTool summary span { display:flex;align-items:center;gap:var(--od-space-1);margin-left:auto }
 .sessionTool dl { margin:0;padding:var(--od-space-3) 0;border-top:1px solid var(--od-line) }
-.sessionStageMissing,.nativeHistory,.historyAsr { margin-top:var(--od-gap);padding-top:var(--od-space-2);border-top:1px solid var(--od-line) }
-.nativeHistory>summary,.historyAsr summary { justify-content:space-between;font-weight:600 }
+.sessionStageMissing,.nativeHistory { margin-top:var(--od-gap);padding-top:var(--od-space-2);border-top:1px solid var(--od-line) }
+.nativeHistory>summary { justify-content:space-between;font-weight:600 }
 :is(.sessionParameters,.sessionPerformance,.sessionChat) dl { gap:var(--od-space-3);align-items:baseline;grid-template-columns:minmax(0,auto) minmax(0,1fr);margin-top:var(--od-space-4) }
 .sessionParameters h2,.sessionPerformance h2, :is(.sessionParameters,.sessionPerformance,.sessionChat) h3 { display:flex;align-items:center;gap:var(--od-space-2) }
 .sessionParameters h2 svg { color:var(--od-link) }

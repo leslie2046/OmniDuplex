@@ -98,7 +98,7 @@ test('全级联汇总 API Worker、Head 缺测与预热，兼容旧采集器',as
   await expect(page.getByText('健康',{exact:true})).toBeVisible()
   await expect(page.getByText('健康端点正常',{exact:true})).toHaveCount(0)
   const listCounts=page.locator('.inferenceGrid .serviceFacts').first()
-  await expect(listCounts.locator('small')).toHaveText(['网关会话','运行容器','推理阶段就绪'])
+  await expect(listCounts.locator('small')).toHaveText(['会话中','运行容器','推理阶段就绪'])
   await expect(listCounts.locator('b')).toHaveText(['2','9 / 9','8 / 8'])
   await expect(page.getByRole('link',{name:'服务详情'})).toBeVisible()
   const cardPoint=(await listCounts.boundingBox())!

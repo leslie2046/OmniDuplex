@@ -22,9 +22,11 @@ const number=new Intl.NumberFormat('zh-CN')
 const compact=new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1})
 const decimal=new Intl.NumberFormat('en-US',{maximumFractionDigits:1})
 function tokenCount(value:number|null){
-  if(value===null||value<1000)return count(value)
-  if(value>=1e9)return `${decimal.format(value/1e9)} B`
-  return compact.formatToParts(value).map(part=>part.type==='compact'?' '+part.value:part.value).join('')
+  if(value===null||value<1000)return {number:count(value)}
+  if(value>=1e9)return {number:decimal.format(value/1e9),unit:'B'}
+  const parts=compact.formatToParts(value)
+  return {number:parts.filter(part=>part.type!=='compact').map(part=>part.value).join(''),
+    unit:parts.find(part=>part.type==='compact')?.value}
 }
 function DashboardTrends({hours,zone,monitor}:{hours:Usage['hours'];zone:ConsoleTimeZone;monitor:boolean}){
   const [reading,setReading]=useState<HourlyReading|null>(null)
@@ -52,7 +54,12 @@ export function UsageMetrics({data,zone,monitor=false}:{data:Usage;zone:ConsoleT
           </section>
   const turns=<section className="panel dashboardKpi" aria-label="对话轮数"><div className="dashboardMetricTitle"><small>对话轮数</small>{info('turns')}</div><strong className="dashboardNumber">{count(data.turns)} <small>轮</small></strong></section>
   const tokens=<section className="panel dashboardKpi dashboardTokens" aria-label="Token 用量"><div className="dashboardMetricTitle"><small>Token 用量</small>{info('token')}</div>
-            <dl>{tokenItems.map(([label,value])=><div key={label}><dt>{label}</dt><dd className="dashboardNumber" title={count(value)} aria-label={value===null?`${label} Token 暂无计数`:`${count(value)} Token`}>{tokenCount(value)}</dd></div>)}</dl>
+            <dl>{tokenItems.map(([label,value])=>{
+              const display=tokenCount(value)
+              return <div key={label}><dt>{label}</dt><dd className="dashboardNumber" title={count(value)} aria-label={value===null?`${label} Token 暂无计数`:`${count(value)} Token`}>
+                {display.number}{display.unit&&<> <small>{display.unit}</small></>}
+              </dd></div>
+            })}</dl>
           </section>
   const usage=<section className="panel dashboardKpi dashboardUsage" aria-label="用量分布">
             <div className="dashboardMetricTitle"><small>用量分布</small>{info('usage')}</div>

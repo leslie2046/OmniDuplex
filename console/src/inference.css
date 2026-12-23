@@ -124,6 +124,7 @@
 .serviceFacts { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--od-space-2);min-width:0 }
 .serviceFacts>div,.servicePerformanceFacts { display:grid;gap:var(--od-space-1);min-width:0 }
 .serviceFacts b { font-family:var(--od-font);font-variant-numeric:lining-nums tabular-nums;font-size:var(--od-heading);font-weight:400;overflow-wrap:anywhere }
+.serviceFacts .serviceMetricUnit { display:inline;font:400 var(--od-caption)/1.2 var(--od-font) }
 .servicePerformanceFacts { border-top:1px solid var(--od-line);padding-top:var(--od-space-3) }
 .alertCenter { display:grid;gap:var(--od-gap);min-width:0 }
 .alertStats { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--od-space-4) }
