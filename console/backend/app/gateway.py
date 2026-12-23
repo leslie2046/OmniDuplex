@@ -274,8 +274,16 @@ async def relay(socket, upstream, engine, cfg, grant):
                 else:
                     request_id = playground.initial(event, already_open=route_update_sent)
                     playground.validate_input(event)
+                # Remote recognition is available only on the authenticated
+                # managed Cascade route, from the correlated voice Playground
+                # handshake. Audio stays gated on both route ACK and Judge ACK.
+                managed_asr_playground = (
+                    shared and playground.negotiated and playground.text is False
+                    and grant.upstream == cfg.cascade_managed_upstream
+                )
                 semantic_allowed = (not route_update_sent and grant.key_id is None
-                                    and grant.asr_binding is None and policy.defaults.allow_override
+                                    and (grant.asr_binding is None or managed_asr_playground)
+                                    and policy.defaults.allow_override
                                     and policy.defaults.output_audio is not False)
                 def prepare_native(event):
                     # A browser output-only update must retain the already

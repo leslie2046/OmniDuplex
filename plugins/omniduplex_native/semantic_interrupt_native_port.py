@@ -8,7 +8,7 @@ public capability negotiation until the mailbox lifecycle is wired.
 import asyncio
 import logging
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -51,7 +51,8 @@ class NativeSemanticProbeStages:
                  judge_prompt: Callable[[Probe, str], Mapping[str, Any]],
                  asr_text: Callable[[Any], str | None],
                  judge_text: Callable[[Any], str | None],
-                 bindings: NativeBindings | None = None):
+                 bindings: NativeBindings | None = None,
+                 remote_transcribe: Callable[[Probe], Awaitable[str | None]] | None = None):
         if (
             type(asr_stage) is not int or type(judge_stage) is not int
             or not 0 <= asr_stage < judge_stage < ctx.stage_port.stage_count
@@ -63,6 +64,7 @@ class NativeSemanticProbeStages:
         self.asr_prompt = asr_prompt
         self.judge_prompt = judge_prompt
         self.asr_text = asr_text
+        self.remote_transcribe = remote_transcribe
         self.judge_text = judge_text
         self.bindings = bindings or NativeBindings.pinned()
         self.waiting: dict[str, Awaited] = {}
@@ -86,6 +88,13 @@ class NativeSemanticProbeStages:
         return True
 
     async def transcribe_only(self, probe: Probe) -> str | None:
+        if self.remote_transcribe is not None:
+            if not self._is_current(probe):
+                raise RuntimeError("semantic_probe_not_current")
+            transcript = await self.remote_transcribe(probe)
+            if not self._is_current(probe):
+                raise RuntimeError("semantic_probe_not_current")
+            return transcript
         return self.asr_text(await self._submit(probe, self.asr_stage, self.asr_prompt(probe)))
 
     async def judge_only(self, probe: Probe, transcript: str) -> str | None:

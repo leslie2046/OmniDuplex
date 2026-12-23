@@ -3,6 +3,7 @@ import unittest
 from types import SimpleNamespace as Box
 from unittest.mock import AsyncMock, Mock, patch
 
+from omniduplex_native.api_asr_routes import ASR_INFO
 from omniduplex_native.semantic_interrupt import Effect
 from omniduplex_native.semantic_interrupt_native_port import NativeBindings
 from omniduplex_native.semantic_interrupt_runner import RUNTIME, RunnerSemanticInterrupt
@@ -138,3 +139,73 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.ready.empty())
         self.session.release_input_bytes.assert_called_once_with(640)
         self.runner._start_append.assert_not_called()
+
+    async def test_bound_api_asr_runs_once_and_only_yes_cancels(self):
+        self.session.runtime_config[ASR_INFO] = "server-signed-route"
+        with patch("omniduplex_native.api_asr_worker.committed_transcript",
+                   new_callable=AsyncMock, return_value="新问题") as recognize:
+            self.start()
+            await asyncio.wait_for(self.entered_judge.wait(), 1)
+            self.assertEqual(self.events, ["input.committed", "omniduplex.api_asr.observed",
+                                           "omniduplex.api_asr.observed"])
+            self.assertIs(await self.apply(), Effect.REPLACE)
+            recognize.assert_awaited_once()
+            self.assertEqual(recognize.await_args.args[0], "server-signed-route")
+            self.assertEqual(recognize.await_args.args[1]["audio"], "unexposed")
+        self.assertEqual(self.stage.submit.await_count, 1)
+        self.assertEqual(self.stage.submit.await_args.args[0].context.stage_id, 1)
+        self.runner._start_append.assert_awaited_once()
+        self.session.release_input_bytes.assert_called_once_with(640)
+
+    async def test_bound_api_asr_no_keeps_old_response_and_transcript_private(self):
+        self.session.runtime_config[ASR_INFO] = "server-signed-route"
+        self.verdict = "NO"
+        with patch("omniduplex_native.api_asr_worker.committed_transcript",
+                   new_callable=AsyncMock, return_value="新问题"):
+            self.start()
+            self.assertIs(await self.apply(), Effect.RESTORE)
+        self.assertEqual(self.session.active_response_id, "resp-old")
+        self.session.update_input_transcript.assert_not_called()
+        self.runner._start_append.assert_not_called()
+        self.session.release_input_bytes.assert_called_once_with(640)
+
+    async def test_probe_timeout_cancels_bound_api_recognition_then_restores(self):
+        self.session.runtime_config[ASR_INFO] = "server-signed-route"
+        cancelled = asyncio.Event()
+
+        async def recognize(*_args):
+            try:
+                await asyncio.Future()
+            finally:
+                cancelled.set()
+
+        with (patch("omniduplex_native.api_asr_worker.committed_transcript", side_effect=recognize),
+              patch("omniduplex_native.semantic_interrupt_runner.TIMEOUT_S", .10)):
+            self.start()
+            *_kind, payload = await asyncio.wait_for(self.ready.get(), 1)
+            self.assertIs(await self.bridge.coord.result(payload["result"]), Effect.RESTORE)
+        self.assertTrue(cancelled.is_set())
+        self.assertEqual(self.session.active_response_id, "resp-old")
+        self.stage.submit.assert_not_called()
+        self.runner._start_append.assert_not_called()
+        self.session.release_input_bytes.assert_called_once_with(640)
+
+    async def test_late_bound_api_result_is_ignored_when_route_changes(self):
+        self.session.runtime_config[ASR_INFO] = "old-route"
+        started, released = asyncio.Event(), asyncio.Event()
+
+        async def recognize(*_args):
+            started.set()
+            await released.wait()
+            return "旧请求"
+
+        with patch("omniduplex_native.api_asr_worker.committed_transcript", side_effect=recognize):
+            self.start()
+            await asyncio.wait_for(started.wait(), 1)
+            self.session.runtime_config[ASR_INFO] = "new-route"
+            released.set()
+            *_kind, payload = await asyncio.wait_for(self.ready.get(), 1)
+            self.assertIs(await self.bridge.coord.result(payload["result"]), Effect.RESTORE)
+        self.stage.submit.assert_not_called()
+        self.runner._start_append.assert_not_called()
+        self.session.release_input_bytes.assert_called_once_with(640)

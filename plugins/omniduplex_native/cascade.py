@@ -292,7 +292,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             raise DuplexRuntimeConfigError("Invalid semantic interrupt preference")
         if extra.get(SEMANTIC_FIELD) is True:
             turn = extra.get("realtime_turn_detection")
-            if (self.streaming_asr or updated.get(ASR_INFO) or self.semantic_judge_stage is None
+            if (self.streaming_asr or self.semantic_judge_stage is None
                     or config.overlap_policy != "listen_only" or config.playback_commit_policy != "ack_only"
                     or "audio" not in config.resolved_modalities or extra.get("clock") == "input"
                     or not isinstance(turn, dict) or turn.get("create_response") is not True):
