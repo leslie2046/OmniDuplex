@@ -14,13 +14,20 @@ type TraceDetail=NonNullable<PersistedTrace['trace_detail']>
 const status:Record<string,string>={completed:'已完成',cancelled:'已取消',failed:'失败',incomplete:'未完整记录'}
 export const ms=(n:number|null|undefined)=>n==null?'—':Math.round(n)+' ms'
 const valid=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v)&&v>=0
+// Native Cascade topology: local/API LLM share 2 even when token usage is absent.
+const cascadeStageLabels=new Map([['1','响应判定（Judge）'],['2','LLM'],['5','API 语音合成']])
+
 
 export function responseStages(stages:Record<string,Stage>,model?:string|null){
   return Object.entries(stages).sort(([a],[b])=>Number(a)-Number(b)).map(([id,s])=>{
-    const label=model==='aura'?(['ASR','AURA · LLM','Talker','Code2Wav'][Number(id)]||'Stage '+id):
+    // Keep the existing observation-field selection independent of display names.
+    const timingRole=model==='aura'?(['ASR','AURA · LLM','Talker','Code2Wav'][Number(id)]||'Stage '+id):
       id==='0'?(s.omni_api_asr_completed===true?'API ASR':'ASR'):valid(s.omni_codec_recv_ms)?'Code2Wav':valid(s.omni_codec_first_ms)?'Talker':
       valid(s.omni_llm_output_tokens)?'LLM':'Stage '+id
-    const codec=label==='Code2Wav',talker=label==='Talker'
+    // These IDs describe the registered Cascade topology only, not AURA or unknown history.
+    // See plugins/omniduplex_native/topology.py and api_tts_profile.py.
+    const label=(model==='cascade'?cascadeStageLabels.get(id):undefined)??timingRole
+    const codec=timingRole==='Code2Wav',talker=timingRole==='Talker'
     const submit=codec?s.omni_codec_recv_ms:s.omni_observed_submit_ms
     const first=talker?s.omni_codec_first_ms:s.omni_observed_first_ms
     const last=talker?s.omni_codec_last_ms:s.omni_observed_last_ms
@@ -29,7 +36,7 @@ export function responseStages(stages:Record<string,Stage>,model?:string|null){
     const f=start!==null&&valid(first)&&first>=start?first:null
     const complete=start!==null&&valid(finish)&&finish>=start&&(f===null||finish>=f)
     const end=complete?finish as number:f!==null&&valid(last)&&last>=f?last:null
-    return {id,label,start,first:f,end,complete}
+    return {id,label,stageId:id,asr:timingRole==='ASR'||timingRole==='API ASR',start,first:f,end,complete}
   })
 }
 
@@ -48,7 +55,7 @@ function Waterfall({stages,model,requestScoped=false}:{stages:Record<string,Stag
           {r.first!==null&&<path d={'M'+x(r.first)+' '+(25+i*34)+' v26'} className="perfFirst"/>}
         </g>)}
       </svg>
-      <div className="perfLegend">{rows.map(r=><div key={r.id}><b>{r.label}</b><small>提交 {ms(r.start)} · 首输出 {ms(r.first)} · {r.complete?'完成':'末次观测'} {ms(r.end)} · 耗时 {r.start!==null&&r.end!==null?(r.complete?'':'≥ ')+ms(r.end-r.start):'—'}</small></div>)}</div>
+      <div className="perfLegend">{rows.map(r=><div key={r.id} data-stage-id={r.stageId}><b title={'Stage '+r.stageId}>{r.label}</b><small>提交 {ms(r.start)} · 首输出 {ms(r.first)} · {r.complete?'完成':'末次观测'} {ms(r.end)} · 耗时 {r.start!==null&&r.end!==null?(r.complete?'':'≥ ')+ms(r.end-r.start):'—'}</small></div>)}</div>
     </figure>
     <Notice>条形为已观测区间，竖线为首输出。未完成或无可靠边界不补齐。{requestScoped?'该请求的原生时钟与网关独立。':'旧版响应汇总可能包含多个原生请求，不保证共用请求零点。'}</Notice>
   </div>

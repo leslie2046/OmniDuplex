@@ -6,6 +6,7 @@ const elapsed = (from: unknown, to: unknown) => finite(from) && finite(to) && to
 type Row = {
   id: string
   label: string
+  stageId?: string
   start: number | null
   end: number | null
   first?: number | null
@@ -52,7 +53,7 @@ function Timeline({groups,scale}:{groups:Group[];scale:number}){
         const {start,first,end}=row
         const visible=start!==null&&end!==null&&start<scale
         const waiting=first!=null&&visible
-        return <div className="turnTimingRow" key={row.id} data-stage={row.label}><span>{row.label}</span>
+        return <div className="turnTimingRow" key={row.id} data-stage={row.label} data-stage-id={row.stageId}><span title={row.stageId===undefined?undefined:'Stage '+row.stageId}>{row.label}</span>
           <svg className="turnTimingTrack" viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true">
             {ticks.map(tick=><path key={tick} d={'M'+x(tick)+' 0 V20'} className="turnTimingGrid" vectorEffect="non-scaling-stroke"/>)}
             {visible&&(!waiting||first<end)&&<rect x={x(waiting?first:start)} y="6" width={Math.max(0,x(end)-x(waiting?first:start))} height="8" rx="1" className={row.complete===false?'turnTimingBar turnTimingPartial':'turnTimingBar'}/>}
@@ -76,7 +77,7 @@ export function PlaygroundResponse({traces,model,input,packet,typed}:Timing&{tra
       ? detail.native_requests.map(r=>({key:r.request_ref,rows:responseStages(r.stages,model),native:true}))
       : Object.keys(trace.stages).length?[{key:trace.id,rows:responseStages(trace.stages,model),native:false}]:[]
   })
-  const asr=requests.length===1&&requests[0].native?requests[0].rows.find(row=>row.label==='ASR'||row.label==='API ASR'):undefined
+  const asr=requests.length===1&&requests[0].native?requests[0].rows.find(row=>row.asr):undefined
   const shift=!typed&&anchor!==null&&asr?.complete&&asr.end!==null&&anchor>=asr.end?anchor-asr.end:null
   const move=(value:number|null)=>value===null?null:value+(shift??0)
   const groups:Group[]=[
