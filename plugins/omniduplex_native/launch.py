@@ -17,6 +17,8 @@ def main():
 
 def run_config(config):
     from omniduplex_native.api_profile import prepare_profile
+    from omniduplex_native.local_models import configure
+    configure(config)  # Take actual declared local models before any API placeholder injection.
     try:
         profile_dir = prepare_profile(config, sys.argv)
     except (ValueError, KeyError, IndexError):

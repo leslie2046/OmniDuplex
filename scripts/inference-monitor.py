@@ -122,7 +122,7 @@ HEAD_READINESS_CODE = """import http.client, os
 port = int(os.environ.get("OMNI_PORT", "8090"))
 conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
 try:
-    conn.request("GET", "/internal/omniduplex/stage-readiness")
+    conn.request("GET", "/internal/omniduplex/stage-readiness?local_models=1")
     response = conn.getresponse()
     if response.status != 200:
         raise SystemExit(1)
@@ -149,7 +149,7 @@ def sample_readiness(profile, stages, runner=run):
         if len(raw) > 8192:
             return None
         data = json.loads(raw)
-        if set(data) != {"version", "sampled_at", "warmup_pending", "stages"}:
+        if set(data) - {"local_models"} != {"version", "sampled_at", "warmup_pending", "stages"}:
             return None
         stamp = data["sampled_at"]
         if (type(data["version"]) is not int or data["version"] != 1
@@ -157,6 +157,12 @@ def sample_readiness(profile, stages, runner=run):
                 or not -5 <= datetime.now(timezone.utc).timestamp() - stamp <= 15
                 or type(data["warmup_pending"]) is not bool):
             return None
+        names = data.get("local_models")
+        if (not isinstance(names, dict) or set(names) - {"asr","judge","llm","tts","codec"}
+                or any(not isinstance(n,str) or len(n)>120
+                    or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*(?:/[A-Za-z0-9][A-Za-z0-9_.-]*)?",n)
+                    or any(p.lower().startswith(("od_sk_","sk-")) for p in n.split("/")) for n in names.values())):
+            data.pop("local_models", None)
         stages = data["stages"]
         count = len(PROFILES[profile]) - 1
         lengths = (count, count + 1) if profile == "cascade_judge_9b" else (count,)
@@ -311,7 +317,7 @@ def handler_for(sampler, token):
             pass
 
         def do_GET(self):
-            if self.path != ENDPOINT:
+            if self.path not in (ENDPOINT, ENDPOINT + "?local_models=1"):
                 self.send_error(404)
                 return
             headers = self.headers.get_all("Authorization") or []
@@ -322,6 +328,13 @@ def handler_for(sampler, token):
             if data is None:
                 self.send_error(503)
                 return
+            if self.path == ENDPOINT:
+                # Old Console snapshots are strict; only new clients opt in.
+                snapshot = json.loads(data)
+                native = snapshot.get("native_readiness")
+                if native and "local_models" in native:
+                    native.pop("local_models")
+                    data = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))

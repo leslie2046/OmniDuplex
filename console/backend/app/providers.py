@@ -1,3 +1,4 @@
+from .model_display import model_label
 """Admin-only fixed provider catalog and encrypted database credentials."""
 import secrets
 import re
@@ -462,10 +463,10 @@ def provider_router(cfg, database, admin):
                 .join(ProviderModel, ProviderModel.provider_id == ModelProvider.id)
                 .where(ProviderModel.id == mid, ModelProvider.issuer == actor.issuer,
                        ModelProvider.preset_id.is_not(None))).one_or_none()
-            return " / ".join(row) if row else "绑定不可用"
+            return model_label(*row) if row else "绑定不可用"
 
         return ReferencedAppDetail(id=a.id, name=a.name, model=a.model, enabled=a.enabled,
-            version=a.version, llm_model=binding(a.provider_model_id), asr_model=binding(a.asr_model_id),
+            version=a.version, llm_model=binding(a.provider_model_id) if a.provider_model_id != "local-llm" else None, asr_model=binding(a.asr_model_id),
             **({"tts_model": binding(a.tts_model_id)} if a.tts_model_id else {}))
 
     @api.post("/{provider_id}/models", status_code=201)

@@ -52,7 +52,10 @@ def apply_output_only(runner, payload, *, event_id):
 def patch():
     edit("vllm_omni.engine.duplex.session.engine_session", [(
         "        realtime_tool_choice = extra_body.get(\"realtime_tool_choice\")\n",
-        """        from omniduplex_native.patch_console_output_modes import ACK, OUTPUT_ONLY, RUNTIME
+        """        from omniduplex_native.local_models import FIELD, public_models
+        if models := public_models():
+            payload[FIELD] = models
+        from omniduplex_native.patch_console_output_modes import ACK, OUTPUT_ONLY, RUNTIME
         if self.runtime_config.get(RUNTIME) is True:
             payload[ACK] = True
             payload[OUTPUT_ONLY] = True

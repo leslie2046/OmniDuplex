@@ -7,6 +7,8 @@ from typing import Literal
 from pydantic import BaseModel
 
 from .access import now
+from .api_binding import is_local
+from .model_display import Role, local_models, model_label
 from .api_route_proof import TTS_WIRE_PARAMETERS, redact
 
 LIMIT = 16384
@@ -31,6 +33,7 @@ class ConnectionParameters(BaseModel):
     detection: Literal["semantic_vad", "server_vad", "manual"] | None
     overlap: Literal["barge_in_on_speech", "listen_only", "semantic_interrupt"] | None
     modalities: list[Literal["audio", "text"]]
+    model_names: dict[Role, str] | None = None
 
 
 def snapshot(session, grant):
@@ -45,9 +48,13 @@ def snapshot(session, grant):
     modes = session.get("modalities")
     temperature = session.get("temperature")
     maximum = session.get("max_response_output_tokens", session.get("max_tokens"))
+    bindings = {"asr":grant.asr_binding, "llm":grant.binding, "tts":grant.tts_binding}
+    names = {role:name for role,binding in bindings.items() if binding and not is_local(binding)
+             and getattr(binding, "provider_name", None)
+             and (name := label(model_label(binding.provider_name, binding.model_id)))}
     return ConnectionParameters(
         asr=label(getattr(grant.asr_binding, "model_id", None)),
-        llm=label(getattr(grant.binding, "model_id", None)),
+        llm=label(getattr(grant.binding, "model_id", None)) if not is_local(grant.binding) else None,
         tts=label(getattr(grant.tts_binding, "model_id", None)),
         speaker=label(voice),
         temperature=temperature if type(temperature) in (int, float) and 0 <= temperature <= 2 else None,
@@ -55,7 +62,20 @@ def snapshot(session, grant):
         detection=detection if detection in ("manual", "semantic_vad", "server_vad") else None,
         overlap=overlap if overlap in ("barge_in_on_speech", "listen_only", "semantic_interrupt") else None,
         modalities=[m for m in ("audio", "text") if isinstance(modes, list) and m in modes],
+        model_names=names or None,
     ).model_dump()
+
+
+def confirm_local_models(parameters, declaration, grant):
+    """Record only initial Native-acknowledged identity; never replace API bindings."""
+    names = dict(parameters.get("model_names") or {})
+    locals_by_role = {"asr": not grant.asr_binding, "llm": not grant.binding or is_local(grant.binding),
+                      "tts": not grant.tts_binding}
+    for role, name in local_models(declaration).items():
+        if locals_by_role.get(role):
+            names[role] = model_label(None, name)
+    if names:
+        parameters["model_names"] = names
 
 
 @dataclass

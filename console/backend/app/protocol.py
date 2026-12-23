@@ -1,3 +1,4 @@
+from .model_display import MODEL_FIELD
 """Public realtime JSON protocol. Never derive a network target from a frame."""
 
 import json
@@ -122,6 +123,7 @@ def to_public(raw: str, model: str = PUBLIC_MODEL, observer=None) -> str:
                     obj["extra_body"].pop(TTS_ROUTE_FIELD, None)
                     obj["extra_body"].pop(TTS_WIRE_PARAMETERS, None)
                     obj["extra_body"].pop(TTS_ACK_FIELD, None)
+                obj.pop(MODEL_FIELD, None)
                 obj.pop(ROUTE_FIELD, None)
                 obj.pop(ASR_ROUTE_FIELD, None)
                 obj.pop(ASR_ACK_FIELD, None)

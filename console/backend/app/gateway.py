@@ -24,7 +24,8 @@ from .lifecycle import reserve, renew, RENEW_SECONDS
 from .models import ApiKey, Application, LoginSession, ModelProvider, ProviderModel, RealtimeSession, User
 from .protocol import LLM_ACK_FIELD, NATIVE_MODELS, SEMANTIC_INTERRUPT, native_event, parse_event, to_public
 from .playground_modes import ERROR as PLAYGROUND_OUTPUT_ERROR, UPDATE as PLAYGROUND_OUTPUT_UPDATE, PlaygroundModes
-from .session_history import snapshot
+from .session_history import confirm_local_models, snapshot
+from .model_display import MODEL_FIELD
 from .session_activity import SDK_DEFAULT_USER, SDK_USER_HEADER, SDK_USER_PATTERN
 from .performance import ASR_OBSERVATION_EVENT, PLAYBACK_EVENT, TraceWriter
 from .realtime import consume_ticket
@@ -384,6 +385,9 @@ async def relay(socket, upstream, engine, cfg, grant):
                     return "semantic_interrupt_unavailable", 1011
                 semantic_ready.set()
             if initial_parameters is not None and event["type"] == "session.updated":
+                session = event.get("session")
+                if isinstance(session, dict):
+                    confirm_local_models(initial_parameters, session.get(MODEL_FIELD), grant)
                 trace.enqueue(("parameters", initial_parameters))
                 initial_parameters = None
             if playground.negotiated:

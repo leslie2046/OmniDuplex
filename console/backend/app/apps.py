@@ -1,3 +1,5 @@
+from .model_display import LocalModelInventory, model_label
+from .model_inventory import LocalInventoryReader
 import secrets
 from datetime import date, datetime, time, timedelta
 from typing import Literal
@@ -249,6 +251,12 @@ def router(database, current, cfg):
         owner = db.get(User, item.owner_id)
         return app_view(item, count, tools, owner.username or owner.name)
 
+    local_inventory = LocalInventoryReader(cfg)
+
+    @api.get("/local-models")
+    async def local_model_inventory(user: User = Depends(active)) -> LocalModelInventory:
+        return await local_inventory.get()
+
     @api.get("/model-schema")
     def model_schema(user: User = Depends(active)) -> ModelCatalog:
         return catalog()
@@ -283,7 +291,7 @@ def router(database, current, cfg):
             choices.append(LlmChoice(id=LOCAL_LLM, model_id="local", alias="本地 LLM", label=label,
                                      provider_name="本地推理", profile=profile, binding_id=LOCAL_LLM,
                                      binding_ids=[LOCAL_LLM], default_for_api_speech=True))
-        choices.extend(LlmChoice(**item.model_dump(), label=f"{item.provider_name} / {item.model_id}",
+        choices.extend(LlmChoice(**item.model_dump(), label=model_label(item.provider_name, item.model_id),
                                   binding_id=item.id, binding_ids=[item.id])
                        for item in choices_view(db, available(db, cfg)))
         return choices
@@ -487,11 +495,11 @@ def router(database, current, cfg):
     def defaults(item: Application = Depends(shared), db: Session = Depends(database)) -> DefaultsView:
         binding = resolve(db, cfg, item) if item.model == "cascade" else None
         service = display_defaults(cfg, item.model, hosted=binding is not None and not is_local(binding))
-        stages = {"asr": {"模型": "Qwen/Qwen3-ASR-1.7B", **cfg.asr_defaults.model_dump()}}
+        stages = {"asr": cfg.asr_defaults.model_dump()}
         if item.model == "cascade":
             stages["remote_asr"] = {"识别语言": "供应商自动检测"}
         if item.model != "aura":
-            stages["judge"] = {"模型": "Qwen/Qwen3.5-4B", **cfg.judge_defaults.model_dump()}
+            stages["judge"] = cfg.judge_defaults.model_dump()
         smart_supported = supports_smart_turn(item, binding)
         runtime = configured_defaults(cfg, db, item.model, binding) if smart_supported else {}
         effective = SessionDefaults.model_validate(

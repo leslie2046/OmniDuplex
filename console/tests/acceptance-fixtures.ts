@@ -15,6 +15,7 @@ const lists = [
   '/api/admin/inference/rolling-jobs/targets',
 ] as const
 const empty: ApiResponse<typeof lists[number]> = []
+const noLocalModels: ApiResponse<'/api/me/apps/local-models'> = {cascade:{local:{},managed:{}},aura:{local:{},managed:{}}}
 const noTools: ApiResponse<'/api/me/apps/{aid}/mcp'> = {executor_enabled:false, tools:[], version:0}
 
 export const acceptanceFixtures: Plugin = {
@@ -24,6 +25,7 @@ export const acceptanceFixtures: Plugin = {
       if (req.method !== 'GET') return next()
       const path = req.url?.split('?')[0] ?? ''
       const body = lists.some(route => route === path) ? empty
+        : path === '/api/me/apps/local-models' ? noLocalModels
         : /^\/api\/me\/apps\/(local|app_demo)\/mcp$/.test(path) ? noTools : undefined
       if (!body) return next()
       res.setHeader('Content-Type', 'application/json')

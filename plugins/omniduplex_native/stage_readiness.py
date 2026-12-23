@@ -43,11 +43,12 @@ def install(app):
     from fastapi import Request
     from fastapi.responses import JSONResponse
     from omniduplex_native.stage_otel import report_routable
+    from omniduplex_native.local_models import public_models
 
     observed_routable = set()
 
     @app.get("/internal/omniduplex/stage-readiness", include_in_schema=False)
-    async def stage_readiness(request: Request):
+    async def stage_readiness(request: Request, local_models: bool = False):
         # The staged Head listens on loopback; do not expose this path via
         # the public reverse proxy. Ignore forwarded client headers.
         if request.client is None or request.client.host not in ("127.0.0.1", "::1"):
@@ -64,4 +65,6 @@ def install(app):
         except Exception:
             # Diagnostics never change the private readiness endpoint.
             pass
+        if local_models:
+            result["local_models"] = public_models()
         return JSONResponse(result, headers={"Cache-Control": "no-store"})

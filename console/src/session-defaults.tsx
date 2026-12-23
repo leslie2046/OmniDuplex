@@ -10,6 +10,7 @@ import { LocalTtsFields, localTtsPrompt } from './local-tts-fields'
 import { findLlmChoice, llmPlaceholder, selectableLlmChoices, useLlmCatalog } from './llm-catalog'
 import type { Schema, ApiResponse } from './api-contract'
 import {SmartTurnSettings,smartTurnIssue} from './smart-turn-settings'
+import {llmChoiceName,localModel,modelName,useLocalModels} from './model-display'
 import './session-defaults.css'
 
 type App=Schema['AppView']
@@ -39,10 +40,10 @@ function ModelName({item,empty,label}:{item?:Choice;empty:string;label?:string})
   const provider=item?.provider_name||'本地推理'
   const logo=providerPresets.find(p=>p.id===item?.preset_id)?.logo||presetFor(provider)?.logo
   return <span className="cfgName">{logo?<img src={logo} alt=""/>:<Icon name={item&&item.provider_name!=='本地推理'?'Cloud':'Blocks'}/>}
-    <span>{label??(item?provider+' / '+item.model_id:empty)}</span></span>
+    <span>{label??(item?modelName(item):empty)}</span></span>
 }
 
-function Parameters({remoteAsr,view,profile,spec,defaults,onApply,stage}:{remoteAsr:boolean;view:DefaultsView;profile:Schema['ModelProfile'];spec:Catalog;defaults:Defaults;onApply:(next:Defaults)=>void;stage:Stage}){
+function Parameters({remoteAsr,view,profile,spec,defaults,onApply,stage,identity}:{identity?:string;remoteAsr:boolean;view:DefaultsView;profile:Schema['ModelProfile'];spec:Catalog;defaults:Defaults;onApply:(next:Defaults)=>void;stage:Stage}){
   const [values,set]=useState(defaults)
   const fields=profile.parameters.map(name=>{
     const key=name as keyof Defaults
@@ -57,6 +58,7 @@ function Parameters({remoteAsr,view,profile,spec,defaults,onApply,stage}:{remote
     return typeof v==='number'&&(!Number.isFinite(v)||v<Number(rule.min)||v>Number(rule.max)||rule.exclude?.includes(v)||(rule.step===1&&!Number.isInteger(v)))
   })
   return <div className="cfgParams appForm">
+    {identity&&<small>{identity}</small>}
     <div className="tools">{profile.features.map(f=><Tag key={f}>{f}</Tag>)}</div>
     {!fields.length&&readOnly?Object.entries(readOnly).map(([name,value])=>
       <Row key={name} title={spec.rules[name]?.label??name} hint={'默认值 '+value}><Tag>只读</Tag></Row>
@@ -109,6 +111,9 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
     return ()=>media.removeEventListener('change',update)
   },[])
   const api=app.model==='cascade'
+  const inventory=useLocalModels(session.user.id,true).data
+  const route={model:app.model,provider_model_id:draft.provider_model_id,asr_model_id:draft.asr_model_id,tts_model_id:draft.tts_model_id}
+  const local=(role:Stage,patch:Partial<typeof route>={})=>localModel(inventory,{...route,...patch},role)
   const llms=useLlmCatalog(session.user.id,api)
   const apiSpeech=!!(draft.asr_model_id||draft.tts_model_id)
   const llmOptions=selectableLlmChoices(llms.choices,apiSpeech)
@@ -123,12 +128,13 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
       const unavailable=Boolean(id&&!current)
       const settingsOpen=open===stage&&!unavailable
       const unavailableLabel=api&&tts.isPending&&!tts.isError?'正在读取当前绑定…':tts.isError?'无法读取当前绑定':'当前绑定不可用'
-      const options=[{value:'',label:<ModelName empty="本地 TTS"/>},
+      const localTTS=local('tts',{tts_model_id:null})
+      const options=[{value:'',label:<ModelName empty={localTTS?'本地 TTS · '+localTTS:'本地 TTS'}/>},
         ...choices.map(m=>({value:m.id,label:<ModelName item={m} empty=""/>})),
         ...(unavailable?[{value:id,label:<ModelName empty={unavailableLabel}/>,disabled:true}]:[])]
       const apply=(patch:Partial<Draft>)=>{change(patch);setOpen(undefined)}
       const form=!unavailable&&<div className="appForm">
-        <small>{current?current.provider_name+' / '+current.model_id:'本地 TTS'}</small>
+        <small>{current?modelName(current):localTTS??'本地 TTS'}</small>
         {current?<TTSParameters key={id} model={current} values={draft.tts_parameters??{}}
           onApply={(values:TTSValues)=>apply({tts_parameters:values})}/>:
           <LocalTtsSettings key="local" draft={draft} service={view.service_defaults} onApply={defaults=>apply({defaults})}/>}
@@ -160,8 +166,9 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
     const id=llm?draft.provider_model_id:asr?draft.asr_model_id:null
     const selected=llm?llmChoice:editable?asrs.data?.find(m=>m.id===id):undefined
     const profile=selected?.profile??spec.profiles[llm?app.model:stage]
-    const options=llm?llmOptions.map(m=>({value:m.id,label:<ModelName item={m} label={m.label} empty=""/>})):
-      [{value:'',label:<ModelName empty="本地 ASR"/>},...(asrs.data??[]).map(m=>({value:m.id,label:<ModelName item={m} empty=""/>}))]
+    const localASR=local('asr',{asr_model_id:null})
+    const options=llm?llmOptions.map(m=>({value:m.id,label:<ModelName item={m} label={llmChoiceName(m,inventory)} empty=""/>})):
+      [{value:'',label:<ModelName empty={localASR?'本地 ASR · '+localASR:'本地 ASR'}/>},...(asrs.data??[]).map(m=>({value:m.id,label:<ModelName item={m} empty=""/>}))]
     if(asr&&id&&!selected)options.push({value:id,label:<span>当前绑定不可用</span>})
     function select(value:string){
       setOpen(undefined)
@@ -172,7 +179,7 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
       for(const k of spec.profiles['cascade'].parameters)delete next[k as keyof Defaults]
       change({provider_model_id:choice.binding_id,defaults:next})
     }
-    const parameters=<Parameters remoteAsr={asr&&!!id} view={view} key={stage+String(id)} stage={stage} profile={profile} spec={spec} defaults={draft.defaults} onApply={defaults=>{change({defaults});setOpen(undefined)}}/>
+    const parameters=<Parameters identity={selected?(llm&&llmChoice?llmChoiceName(llmChoice,inventory):modelName(selected)):id?undefined:local(stage)} remoteAsr={asr&&!!id} view={view} key={stage+String(id)} stage={stage} profile={profile} spec={spec} defaults={draft.defaults} onApply={defaults=>{change({defaults});setOpen(undefined)}}/>
     const readonly=!profile.parameters.length
     const canSetParameters=!llm||!api||!!llmChoice
     const showParameters=canSetParameters&&open===stage
@@ -183,7 +190,7 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
         {editable?<Select aria-label={llm?'语言模型（LLM）':'语音识别（ASR）'} variant="borderless"
           placeholder={llm?llmPlaceholder(llms,id):'选择模型'}
           value={llm?llmChoice?.id:id??''} disabled={llm&&!options.length} options={options} loading={source.isFetching} onChange={select}/>:
-          <ModelName empty={'服务端配置 · '+stage.toUpperCase()}/>}
+          <ModelName empty={local(stage)??'服务端配置 · '+stage.toUpperCase()}/>}
         <Tag>{stage.toUpperCase()}</Tag>
         {trigger}
         {mobile?<Drawer placement="bottom" height="auto" title={labels[stage]+'参数'} open={showParameters} onClose={()=>setOpen(undefined)}>{showParameters&&parameters}</Drawer>:

@@ -1,3 +1,5 @@
+import {localModel,modelName,useLocalModels} from './model-display'
+import {useTtsCatalog} from './tts-settings'
 import {MAX_EVENT_COUNT,MAX_EVENT_HISTORY_BYTES,RealtimeEventHistory,type WireEvent} from './realtime-event-history'
 import {immediateInterruptLabel} from './interruption-labels'
 import { Fragment, memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
@@ -196,6 +198,9 @@ function recordTiming<T extends object>(history:Map<string,T>,id:string,update:T
 
 function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf:string;userId:number|string}) {
   const preferences=useAppDefaults(userId,app?.id)
+  const localInventory=useLocalModels(userId,Boolean(app)).data
+  const ttsCatalog=useTtsCatalog(userId,Boolean(app?.tts_model_id),app?.tts_model_id?app.id:undefined)
+  const ttsModel=ttsCatalog.data?.find(item=>item.id===app?.tts_model_id)
   const grants=usePlaygroundToolGrants(app?.id,userId)
   const authorized=grants.data?.tools.filter(tool=>tool.selected)??[]
   const defaults=preferences.data&&{
@@ -562,7 +567,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
           <div className="title"><h2>会话参数</h2>{app&&<Button type="link" icon={<Icon name="SlidersHorizontal" size={16}/>} disabled={busy||!canOverride} onClick={()=>setAdjust(true)}>调整</Button>}</div>
           <dl><dt>Temperature</dt><dd>{effective.temperature??defaults?.temperature??'服务默认'}</dd>
             <dt>最大输出</dt><dd>{effective.max_tokens??defaults?.max_tokens??'服务默认'}</dd>
-            <dt>TTS 绑定</dt><dd>{app?.tts_model_id?'API TTS':'本地 TTS'}</dd>
+            <dt>TTS 绑定</dt><dd>{app?.tts_model_id?ttsModel?modelName(ttsModel):ttsCatalog.isPending?'读取中…':'当前绑定不可用':localModel(localInventory,app,'tts')??'本地 TTS'}</dd>
             <dt>发音人</dt><dd>{app?.tts_model_id?(effective.tts_parameters?.voice??app.tts_parameters?.voice??'模型默认'):(effective.tts_speaker??defaults?.tts_speaker??'服务默认')}</dd>
             <dt>打断策略</dt><dd>{overlap==='semantic_interrupt'?'语义打断':overlap==='listen_only'?'播放期间聆听':overlap==='barge_in_on_speech'?immediateInterruptLabel:'服务默认'}</dd></dl>
           <label className="pgPrompt">系统提示词<Input.TextArea rows={3} maxLength={8000} value={prompt} readOnly={busy||!canOverride} aria-label="系统提示词"

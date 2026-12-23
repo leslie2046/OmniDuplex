@@ -1,0 +1,73 @@
+import {expect,test,type Page} from '@playwright/test'
+import {modelSchema} from './config-fixture'
+
+const localApp={id:'mixed',name:'语音组合',enabled:true,model:'cascade',version:3,active_keys:1,
+  provider_model_id:null,asr_model_id:'pm_internal_asr',tts_model_id:null,owner_id:1}
+const catalog={cascade:{local:{asr:'Local/Local-ASR',llm:'Local/Local-LLM',tts:'Local/Local-TTS',judge:'Local/Local-Judge'},
+  managed:{asr:'Qwen/Managed-ASR',llm:'Qwen/Managed-LLM',tts:'Qwen/Managed-TTS',judge:'Qwen/Managed-Judge'}},aura:{local:{}}}
+
+async function appFixture(page:Page,inventory:unknown=catalog){
+  await modelSchema(page)
+  await page.route('**/api/me',r=>r.fulfill({json:{csrf:'demo',user:{id:1,name:'用户',role:'user',status:'active'}}}))
+  await page.route('**/api/me/apps',r=>r.fulfill({json:[localApp]}))
+  await page.route('**/api/me/apps/local-models',r=>r.fulfill({json:inventory}))
+  await page.route('**/api/me/apps/mixed/defaults',r=>r.fulfill({json:{version:3,model:'cascade',defaults:{allow_override:true},
+    inherits_override:true,service_defaults:{allow_override:true},stage_defaults:{judge:{temperature:0}}}}))
+  await page.route('**/api/me/apps/mixed/mcp',r=>r.fulfill({json:{tools:[],version:3}}))
+  await page.route('**/api/me/apps/available-api-models',r=>r.fulfill({json:[
+    {id:'default-llm',label:'本地 LLM · 服务端默认路由',alias:'本地 LLM',model_id:'local',provider_name:'本地推理',binding_id:null,binding_ids:[null],default_for_api_speech:false},
+    {id:'local-llm',label:'本地 LLM · 托管实例',alias:'本地 LLM',model_id:'local',provider_name:'本地推理',binding_id:'local-llm',binding_ids:['local-llm'],default_for_api_speech:true,profile:{features:[],parameters:[]}}
+  ]}))
+  await page.route('**/api/me/apps/available-api-asr-models',r=>r.fulfill({json:[
+    {id:'pm_internal_asr',model_id:'Qwen/Qwen3-ASR-1.7B',alias:'远程 ASR',provider_name:'硅基流动',profile:{features:[],parameters:[]}}
+  ]}))
+  await page.route('**/api/me/apps/available-api-tts-models*',r=>r.fulfill({json:[]}))
+}
+
+for(const width of [1440,390])test('Quick Access、三个模型选择器与 Playground 不冒充模型或泄露绑定 ID · '+width,async({page})=>{
+  await page.setViewportSize({width,height:920})
+  if(width===390)await page.addInitScript(()=>localStorage.setItem('od-theme','dark'))
+  await appFixture(page)
+  await page.goto('/apps/mixed')
+  const info=page.getByRole('region',{name:'应用信息'})
+  await expect(info).toContainText('Qwen / Managed-LLM')
+  await expect(info).toContainText('硅基流动 / Qwen/Qwen3-ASR-1.7B')
+  await expect(info).toContainText('Qwen / Managed-TTS')
+  await expect(info).not.toContainText('pm_internal_asr')
+  await page.getByRole('link',{name:'模型配置',exact:true}).click()
+  const models=page.locator('.cfgPipeline')
+  await expect(models).toContainText('Qwen / Managed-Judge')
+  const asr=page.getByRole('combobox',{name:'语音识别（ASR）'})
+  await asr.press('ArrowDown')
+  await expect(page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText(/本地 ASR · Local \/ Local-ASR/)).toBeVisible()
+  await asr.press('Escape')
+  const tts=page.getByRole('combobox',{name:'TTS 模型'})
+  await tts.press('ArrowDown')
+  await expect(page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText(/本地 TTS · Qwen \/ Managed-TTS/)).toBeVisible()
+  await tts.press('Escape')
+  const llm=page.getByRole('combobox',{name:'语言模型（LLM）'})
+  await llm.press('ArrowDown')
+  await expect(page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText(/托管实例 · Qwen \/ Managed-LLM/)).toBeVisible()
+  await llm.press('Escape')
+  await page.goto('/playground/mixed')
+  await expect(page.getByRole('tabpanel',{name:'会话参数'})).toContainText('Qwen / Managed-TTS')
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+})
+
+test('型号未上报不使用仓库默认猜测；历史展示连接快照而不是当前模型',async({page})=>{
+  await appFixture(page,{cascade:{local:{},managed:{}},aura:{local:{}}})
+  const session={app_id:'mixed',app_name:'历史应用',source:'browser',status:'ended',model:'cascade',
+    started_at:'2026-12-23T00:10:00Z',duration_seconds:5,can_read_messages:false}
+  const params={asr:null,llm:'local',tts:null,speaker:null,temperature:null,max_tokens:null,detection:null,overlap:null,modalities:['audio','text']}
+  await page.route('**/api/me/sessions/ses_old',r=>r.fulfill({json:{...session,id:'ses_old',parameters:params}}))
+  await page.route('**/api/me/sessions/ses_new',r=>r.fulfill({json:{...session,id:'ses_new',
+    parameters:{...params,model_names:{asr:'Qwen / ASR-at-connect',llm:'Vllm / Original-LLM',tts:'本地推理 / voice-original'}}}}))
+  await page.route('**/api/me/sessions/*/responses?*',r=>r.fulfill({json:{items:[],total:0}}))
+  await page.goto('/sessions/ses_new')
+  await expect(page.locator('.sessionParameters:visible')).toContainText('Qwen / ASR-at-connect')
+  await expect(page.locator('.sessionParameters:visible')).toContainText('Vllm / Original-LLM')
+  await expect(page.locator('.sessionParameters:visible')).toContainText('本地推理 / voice-original')
+  await page.goto('/sessions/ses_old')
+  await expect(page.getByText('服务默认（型号未记录）',{exact:true}).filter({visible:true})).toHaveCount(3)
+  await expect(page.locator('.sessionParameters:visible')).not.toContainText('Managed-')
+})
