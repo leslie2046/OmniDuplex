@@ -16,7 +16,7 @@ const messages=[
 ])
 const traces=[0,1,2].map(i=>({id:'r'+i,input_ref:'u'+i,origin:'asr',started_at:time(5+i*10),ended_at:time(9+i*10),
   status:'completed',ttft_ms:624+i,ttfa_ms:908+i,endpoint_to_audio_ms:966+i,input_tokens:595,output_tokens:48,
-  token_source:'native_stage',stages:{},trace_detail:{native_requests:[],gateway:{
+  token_source:'native_stage',stages:{0:{omni_observed_submit_ms:0,omni_observed_first_ms:25,omni_observed_finish_ms:45}},trace_detail:{native_requests:[],gateway:{
     input_ms:0,endpoint_ms:null,response_created_ms:58,first_text_ms:624+i,first_audio_ms:908+i,response_end_ms:4312}}}))
 const tools=['get_weather','find_station','get_air_quality','find_bikes'].map((tool_name,i)=>({
   tool_name,id:'call'+i,response_ref:['r0','r1','r1','r2'][i],server_id:'weather-service',started_at:time(5),
@@ -32,17 +32,23 @@ async function fixture(page:Page){
   await page.route(root+'/responses?*',r=>r.fulfill({json:{model:'cascade',trace_enabled:true,mcp_trace_enabled:true,items:traces,total:3}}))
   await page.route(root+'/messages?*',r=>r.fulfill({json:{items:messages,total:6}}))
   await page.route(root+'/mcp-calls?*',r=>r.fulfill({json:{items:tools,total:4}}))
-  await page.route(root+'/asr-calls?*',r=>r.fulfill({json:{items:[],total:0}}))
+  const asrReads:string[]=[]
+  await page.route(root+'/asr-calls?*',r=>{
+    asrReads.push(r.request().url())
+    return r.fulfill({json:{items:[],total:0}})
+  })
+  return asrReads
 }
 
 for(const mobile of [false,true])test.describe(mobile?'触屏':'鼠标',()=>{
   test.use({viewport:mobile?{width:390,height:844}:{width:1440,height:920},hasTouch:mobile})
   for(const drawer of [true,false])test('对话消息、悬停信息与独立性能 '+(drawer?'抽屉':'页面'),async({page})=>{
-    await fixture(page)
+    const asrReads=await fixture(page)
     await page.goto(drawer?'/dashboard':'/sessions/ses_demo')
     if(drawer)await page.getByRole('button',{name:'详情',exact:true}).click()
     const chat=page.locator('.sessionChat')
     await expect(chat.locator('.historyBubble')).toHaveCount(6)
+    await expect(chat.getByText('ASR 识别记录',{exact:true})).toHaveCount(0)
     await expect(chat).not.toContainText(/第\s*\d+\s*轮/)
     if(drawer||mobile)await page.locator('.sessionBrief summary').click()
     await expect(page.locator('.sessionParameters:visible')).toContainText('Vivian')
@@ -64,6 +70,8 @@ for(const mobile of [false,true])test.describe(mobile?'触屏':'鼠标',()=>{
     const panel=page.locator('.sessionPerformance')
     await expect(panel).toContainText('625')
     await expect(panel).not.toContainText(/工具调用|浏览器首播/)
+    await expect(panel.getByText('ASR',{exact:true})).toBeVisible()
+    expect(asrReads).toEqual([])
     await expect(panel.getByRole('button',{name:'下一轮'})).toBeVisible()
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy()
     await page.keyboard.press('Escape')

@@ -1,7 +1,5 @@
-import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Empty, Icon, Notice, Pagination, Spin, Table } from './ui'
-import { formatTime, request } from './client'
+import { Button, Icon, Notice } from './ui'
+import { formatTime } from './client'
 import type { BrowserPlaybackMetrics } from './browser-playback'
 import type { ApiResponse } from './api-contract'
 import './performance.css'
@@ -68,33 +66,6 @@ function NativeRequests({detail,model}:{detail:TraceDetail;model?:string|null}){
   </section>
 }
 
-type AsrPage=ApiResponse<'/api/me/sessions/{session_id}/asr-calls'>
-type AsrCall=AsrPage['items'][number]
-const asrStatus:Record<AsrCall['status'],string>={unknown:'未知终态',succeeded:'成功',empty:'空结果',failed:'失败',cancelled:'取消'}
-export function AsrAttempts({sessionId}:{sessionId:string}){
-  const [page,setPage]=useState(1)
-  const query=useQuery({queryKey:['session-asr-calls',sessionId,page],
-    queryFn:()=>request<AsrPage>('/api/me/sessions/'+sessionId+'/asr-calls?page='+page),refetchInterval:15000})
-  const rows=query.data?.items||[]
-  if(query.data&&!query.data.asr_model&&!query.data.total)return null
-  return <section className="perfSection" aria-label="ASR 识别请求"><div className="title"><h3>ASR 识别请求</h3><Button type="link" onClick={()=>void query.refetch()}>刷新</Button></div>
-    {query.isPending?<Spin/>:query.isError?<Alert type="error" message="无法读取 ASR 识别记录"/>:query.data&&<>
-      <small>历史 ASR 模型：{query.data.asr_model||'未记录'} · 共 {query.data.total} 次识别尝试</small>
-      {!rows.length?<Empty description="暂无已观测的远程识别请求"/>:<>
-      <div className="wide"><Table<AsrCall> flat rowKey="id" dataSource={rows} pagination={false} columns={[
-        {title:'识别请求 / 时间',render:(_,r)=><><code title={r.id}>{r.id.slice(0,12)}…</code><small>{formatTime(r.observed_at)}</small></>},
-        {title:'终态',render:(_,r)=><span className={'state '+(r.status==='succeeded'?'active':r.status==='failed'||r.status==='empty'?'pending':'')}>{asrStatus[r.status]}</span>},
-        {title:'识别耗时',render:(_,r)=>ms(r.total_ms)},
-        {title:'关联响应 Trace',render:(_,r)=>r.response_trace_observed===null?'无法关联':r.response_trace_observed?'已观测到':'未观测到'}
-      ]}/></div>
-      <div className="narrow">{rows.map(r=><article key={r.id}><div className="title"><code>{r.id.slice(0,12)}…</code><span className={'state '+(r.status==='succeeded'?'active':r.status==='failed'?'pending':'')}>{asrStatus[r.status]}</span></div>
-      <dl><dt>时间</dt><dd>{formatTime(r.observed_at)}</dd><dt>识别耗时</dt><dd>{ms(r.total_ms)}</dd><dt>关联响应 Trace</dt><dd>{r.response_trace_observed===null?'无法关联':r.response_trace_observed?'已观测到':'未观测到'}</dd></dl></article>)}</div>
-      <Pagination simple current={page} total={query.data.total} pageSize={10} hideOnSinglePage showSizeChanger={false} onChange={setPage}/>
-      </>}
-      <Notice>记录不含音频或转录正文。没有关联响应 Trace 不代表 Judge 拒绝；未知终态和缺失耗时不按失败或 0 处理。</Notice>
-    </>}
-  </section>
-}
 export function HistoryPerformance({rows,index,model,onSelect,onClose}:{
   rows:PersistedTrace[];index:number;model?:string|null;onSelect:(row:PersistedTrace)=>void;onClose:()=>void
 }){

@@ -4,7 +4,7 @@ import {Alert,Button,Empty,Icon,Notice,Spin} from './ui'
 import {currentConsoleZone,formatTime,request} from './client'
 import {zonedClock} from './console-time'
 import type {Schema} from './api-contract'
-import {AsrAttempts,ms} from './performance'
+import {ms} from './performance'
 import McpTraces from './mcp-traces'
 
 type Trace=Schema['ResponseTrace']
@@ -117,7 +117,6 @@ export function Conversation({session,history,selected,onSelect,onRefresh,childr
   onRefresh:()=>void;children?:ReactNode
 }){
   const {entries,unlinked}=conversationEntries(history)
-  const [showAsr,setShowAsr]=useState(false)
   const parts=[history.responses,history.messages,history.tools].filter(q=>q.enabled)
   const busy=parts.some(q=>q.isFetching),loading=parts.some(q=>q.isPending)
   const failed=parts.some(q=>q.isError)
@@ -137,8 +136,6 @@ export function Conversation({session,history,selected,onSelect,onRefresh,childr
       {entries.map(entry=><Bubble key={entry.id} entry={entry} selected={entry.id===selected} onSelect={onSelect}/>)}
       {!!unlinked.length&&<div><h3>{history.responses.hasNextPage?'尚未匹配已加载回复的调用':'未关联回复的调用'}</h3><McpTraces calls={unlinked}/></div>}
       {more&&<Button loading={busy} onClick={()=>parts.forEach(q=>{if(q.hasNextPage)void q.fetchNextPage()})}>加载更多</Button>}
-      {history.meta?.model==='cascade'&&<details className="historyAsr" onToggle={e=>setShowAsr(e.currentTarget.open)}><summary>ASR 识别记录<Icon name="ChevronDown"/></summary>
-        {showAsr&&<AsrAttempts sessionId={session.id}/>}</details>}
     </>}
   </div>
 }

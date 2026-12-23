@@ -10,7 +10,7 @@ const row=(app:typeof a,role:'admin'|'user'='user')=>({id:'session_'+app.id,app_
   source:app.owned?'browser':'sdk',status:app.owned?'open':'ended',active:app.owned,
   started_at:stamp,ended_at:app.owned?null:stamp,duration_seconds:app.owned?null:12})
 
-async function fixture(page:Page,role:'admin'|'user',empty=false){
+async function fixture(page:Page,role:'admin'|'user',empty=false,tokenValues=[7880,2250]){
   let next:URLSearchParams|null=null
   let calls=0
   await page.route('**/api/me',r=>r.fulfill({json:{user:{id:1,name:'演示',username:'demo',role,status:'active'},csrf:'test'}}))
@@ -23,7 +23,7 @@ async function fixture(page:Page,role:'admin'|'user',empty=false){
     const rows=[a,b].filter(x=>!term||x.name.includes(term)).map(x=>row(x,role))
     return r.fulfill({json:{session_history_scope:"issuer",platform_apps:catalog,apps,start:stamp.slice(0,10),end:stamp.slice(0,10),
       sessions:app==='removed'?0:app?1:2,active_sessions:app===b.id?0:1,completed_sessions:app===a.id?0:1,turns:4,
-      input_tokens:7880,output_tokens:2250,browser_sessions:app===b.id||app==='removed'?0:1,
+      input_tokens:tokenValues[0],output_tokens:tokenValues[1],browser_sessions:app===b.id||app==='removed'?0:1,
       sdk_sessions:app===a.id||app==='removed'?0:1,closed_duration_seconds:24,hours:[
         {hour:`${stamp.slice(0,10)}T00:00:00Z`,sessions:1,completed_sessions:1,turns:3},
         {hour:`${stamp.slice(0,10)}T01:00:00Z`,sessions:1,completed_sessions:0,turns:1},
@@ -38,7 +38,10 @@ for(const role of ['admin','user'] as const)test('平台汇总和明细共享同
   await expect(page.getByRole('img',{name:/浏览器 1 次，SDK 1 次/})).toBeVisible()
   const aggregate=page.getByRole('combobox',{name:'筛选平台用量应用'})
   await aggregate.press('ArrowDown')
-  await page.locator('.ant-select-dropdown:visible').getByText('SDK 应用',{exact:true}).click()
+  const dropdown=page.locator('.ant-select-dropdown:visible')
+  await expect(dropdown.getByText('全部应用',{exact:true})).toBeVisible()
+  await expect(dropdown.getByText('平台 · 全部应用',{exact:true})).toHaveCount(0)
+  await dropdown.getByText('SDK 应用',{exact:true}).click()
   await expect(page.getByRole('img',{name:/浏览器 0 次，SDK 1 次/})).toBeVisible()
   expect(request()?.get('app_id')).toBe(b.id)
   expect(request()?.get('detail_app_id')).toBeNull()
@@ -117,6 +120,29 @@ test('已完成会话趋势、联动数据点、Token 明细和刷新频率',asy
   await expect(tokenDetails).toBeHidden()
   await expect(page.getByRole('region',{name:'Token 用量'})).toContainText('10.1 K')
 })
+
+for(const [width,theme] of [[1440,'light'],[390,'dark']] as const){
+  test(`Token 的 K/M/B 使用与时长相同的小号常规字，数字不缩小 · ${width} ${theme}`,async({page})=>{
+    await page.setViewportSize({width,height:920})
+    await page.addInitScript(value=>localStorage.setItem('od-theme',value),theme)
+    await fixture(page,'admin',false,[9800,1_200_000])
+    await page.goto('/dashboard')
+    const token=page.getByRole('region',{name:'Token 用量'})
+    const units=token.locator('dd small')
+    const reference=page.getByRole('region',{name:'通话时长'}).locator('.dashboardNumber small')
+    const font=(element:Element)=>[getComputedStyle(element).fontSize,getComputedStyle(element).fontWeight]
+    await expect(units).toHaveText(['M','K','M'])
+    for(const unit of await units.all()){
+      expect(await unit.evaluate(font)).toEqual(await reference.evaluate(font))
+      expect(await unit.evaluate(el=>parseFloat(getComputedStyle(el).fontSize)<parseFloat(getComputedStyle(el.parentElement!).fontSize))).toBe(true)
+    }
+    await expect(token.getByText('—',{exact:true})).toBeVisible()
+    await fixture(page,'admin',false,[1_400_000_000,15])
+    await page.reload()
+    await expect(units).toHaveText(['B','B'])
+    await expect(token.getByText('15',{exact:true})).toBeVisible()
+  })
+}
 
 test('关闭定时刷新后可手动刷新，也可重启定时任务',async({page})=>{
   const {calls}=await fixture(page,'admin')
