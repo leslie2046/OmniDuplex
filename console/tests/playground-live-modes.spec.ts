@@ -28,6 +28,7 @@ test.beforeEach(async({page})=>{
 function transport() {
   const received:any[]=[]
   let emit=(_e:object)=>{}
+  let end=(_code:number,_reason:string)=>{}
   let audio=true
   let synth=0
   let turns=0
@@ -35,6 +36,7 @@ function transport() {
   return {
     install:(page:Page,autoStart=true)=>page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
       emit=e=>ws.send(JSON.stringify(e))
+      end=(code,reason)=>ws.close({code,reason})
       ws.onMessage(raw=>{
         const e=JSON.parse(String(raw))
         received.push(e)
@@ -54,6 +56,7 @@ function transport() {
       })
     }),
     emit:(e:object)=>emit(e),
+    close:(code:number,reason:string)=>end(code,reason),
     ackOpen:(options?:{audio?:boolean;hot?:boolean})=>{
       const open=received.find(e=>e.type==='session.update')
       audio=options?.audio??audio
@@ -197,6 +200,104 @@ test('匹配确认才更新小喇叭，旧回复继续播而下一次不要求�
   await expect(page.getByRole('log')).toContainText('回答 1')
   expect(upstream.synth()).toBe(0)
   expect(upstream.frames('output_audio_buffer.clear')).toHaveLength(0)
+})
+
+for(const [width,theme] of [[1280,'light'],[390,'dark']] as const)
+  test(`两种输出成功提示在会话时间线上居中，未确认不显示 ${width} ${theme}`,async({page})=>{
+    await page.setViewportSize({width,height:800})
+    await page.addInitScript(value=>localStorage.setItem('od-theme',value),theme)
+    const upstream=transport()
+    await upstream.install(page)
+    await page.goto('/playground')
+    await selectPlaygroundText(page)
+    await page.getByRole('button',{name:'开始通话',exact:true}).click()
+    await expect(page.getByRole('button',{name:'结束通话',exact:true})).toBeVisible()
+    const composer=page.getByRole('form',{name:'消息输入'})
+    const log=page.getByRole('log',{name:'对话消息'})
+    const speaker=page.getByRole('button',{name:'语音输出'})
+    const say=async(text:string)=>{
+      await page.getByRole('textbox',{name:'输入消息'}).fill(text)
+      await page.getByRole('button',{name:'发送文字'}).click()
+    }
+    await say('旧对话')
+    await expect(log).toContainText('回答 1')
+    await speaker.click()
+    const off='已切换至文本输出模式，从下一条新回复生效。'
+    await expect(log.getByText(off,{exact:true})).toHaveCount(0)
+    await expect(composer).toContainText('正在切换输出，等待服务端确认。')
+    upstream.ackUpdate(upstream.frames('console.output.update')[0].request_id,false)
+    const notice=log.getByText(off,{exact:true})
+    await expect(notice).toBeVisible()
+    await expect(notice).toHaveCSS('text-align','center')
+    expect(await notice.evaluate(el=>parseFloat(getComputedStyle(el).fontSize)))
+      .toBeLessThan(await log.getByText('回答 1',{exact:true}).evaluate(el=>parseFloat(getComputedStyle(el).fontSize)))
+    await expect(composer.getByText(off,{exact:true})).toHaveCount(0)
+    await say('新对话')
+    await expect(log).toContainText('回答 2')
+    await expect(log).toContainText(/回答 1.*已切换至文本输出模式.*回答 2/)
+    await speaker.click()
+    const on='已切换至语音＋文本输出，从下一条新回复生效。'
+    await expect(log.getByText(on,{exact:true})).toHaveCount(0)
+    upstream.ackUpdate(upstream.frames('console.output.update')[1].request_id,true)
+    await expect(log.getByText(on,{exact:true})).toBeVisible()
+    await expect(composer.getByText(on,{exact:true})).toHaveCount(0)
+    await expect(log).toContainText(/回答 2.*已切换至语音＋文本输出/)
+  })
+
+const connectionMessages=[
+  {cause:'空闲',event:{type:'session.closed',reason:'audio_idle_timeout'},text:'长时间没有发送语音或文字'},
+  {cause:'权限',close:{code:1008,reason:'revoked'},text:'应用或账号的通话权限已变更'},
+  {cause:'容量',event:{type:'error',error:{code:'capacity_exhausted',message:'do-not-copy /pii'}},text:'平台通话并发已满'},
+  {cause:'未知',close:{code:1000,reason:'unsupported-private-reason'},text:'连接已断开，未收到明确原因'},
+  {cause:'离线',close:{code:1000,reason:''},text:'浏览器已离线'},
+] as const
+for(const item of connectionMessages)
+  test(`通话错误在会话里仅显示一次并说明可核验原因：${item.cause}`,async({page})=>{
+    const upstream=transport()
+    await upstream.install(page)
+    if(item.cause==='离线')await page.addInitScript(()=>Object.defineProperty(navigator,'onLine',{get:()=>false}))
+    await page.goto('/playground')
+    await selectPlaygroundText(page)
+    await page.getByRole('button',{name:'开始通话',exact:true}).click()
+    await expect(page.getByRole('button',{name:'结束通话',exact:true})).toBeVisible()
+    const log=page.getByRole('log',{name:'对话消息'})
+    if(item.cause==='权限'){
+      await page.getByRole('textbox',{name:'输入消息'}).fill('断线前的消息')
+      await page.getByRole('button',{name:'发送文字'}).click()
+      await expect(log).toContainText('回答 1')
+    }
+    if('event' in item)upstream.emit(item.event)
+    else upstream.close(item.close.code,item.close.reason)
+    const error=log.getByRole('alert')
+    await expect(error).toHaveCount(1)
+    await expect(error).toContainText(item.text)
+    await expect(error).toHaveAttribute('data-kind','error')
+    expect(await error.evaluate(el=>{
+      const sample=el.ownerDocument.createElement('span')
+      sample.style.color='var(--od-danger)'
+      el.append(sample)
+      const matches=getComputedStyle(el).color===getComputedStyle(sample).color
+      sample.remove()
+      return matches
+    })).toBe(true)
+    await expect(error).not.toContainText(/unsupported-private-reason|do-not-copy|\/pii/)
+    await expect(page.getByRole('form',{name:'消息输入'}).getByRole('alert')).toHaveCount(0)
+    await expect(page.getByRole('button',{name:'开始通话',exact:true})).toBeEnabled()
+    if(item.cause==='权限')await expect(log).toContainText('回答 1')
+    if(item.cause==='未知')await expect(error).not.toContainText('超时')
+  })
+
+test('正常手动结束通话不显示红字错误',async({page})=>{
+  const upstream=transport()
+  await upstream.install(page)
+  await page.goto('/playground')
+  await selectPlaygroundText(page)
+  await page.getByRole('button',{name:'开始通话',exact:true}).click()
+  const hang=page.getByRole('button',{name:'结束通话',exact:true})
+  await expect(hang).toBeVisible()
+  await hang.click()
+  await expect(page.getByRole('button',{name:'开始通话',exact:true})).toBeEnabled()
+  await expect(page.getByRole('log',{name:'对话消息'}).getByRole('alert')).toHaveCount(0)
 })
 
 test('拒绝可再试；超时未知必须重连，断线不显示未确认的设置',async({page})=>{

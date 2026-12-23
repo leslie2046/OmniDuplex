@@ -1,6 +1,7 @@
+import {callDisconnected,knownCallFailure} from './playground-call-errors'
 import type { ApiBody } from './api-contract'
 import captureUrl from './capture.js?url&no-inline'
-import { request } from './client'
+import { ApiError, request } from './client'
 import type { RealtimeModel } from './app-modes'
 import { BrowserPlayback, type BrowserPlaybackRecord } from './browser-playback'
 import type { LiveTrace, RealtimeResponseLink } from './playground-turns'
@@ -28,6 +29,7 @@ type Events = {
   interruptible?:(value:boolean)=>void
   speaking?:(value:boolean)=>void
   output?:(mode:OutputMode)=>void
+  outputChanged?:(message:string)=>void
   audioBlocked?:(blocked:boolean)=>void
   connected:()=>void
   ended:(error?:string)=>void
@@ -154,7 +156,9 @@ export class Call {
       try {
         await request('/v1/realtime/tickets',csrf,{app_id:appId} satisfies ApiBody<'/v1/realtime/tickets','post'>,'POST',this.abort.signal)
       } catch (cause) {
-        if (model==='aura'&&cause instanceof Error) error=cause.message
+        if(cause instanceof ApiError&&cause.status===403)error='无法获取通话票据：当前账号没有此应用的通话权限。请确认权限后重试。'
+        if(model==='aura'&&cause instanceof ApiError&&cause.message==='AURA 2 上游尚未配置，请联系管理员。')
+          error='AURA 2 推理服务尚未配置，请联系管理员。'
         throw cause
       }
       if(this.abort.signal.aborted) return
@@ -195,9 +199,7 @@ export class Call {
           ...(semanticOverride?{overlap_policy:'listen_only',turn_detection:{type:vadMode,interrupt_response:false,create_response:true}}:
             override.overlap_policy&&override.overlap_policy!=='semantic_interrupt'?{overlap_policy:override.overlap_policy}:{})}
       socket.onopen=()=>this.send({type:'session.update',session})
-      socket.onclose=event=>this.stop(event.code===1013&&event.reason==='capacity_exhausted'?'平台并发已满，请稍后重新连接。':
-        event.reason==='semantic_interrupt_unavailable'?'当前推理服务不支持语义打断。请改选其他策略后重新连接。':
-        this.ready?'连接已断开，请重新连接。':error)
+      socket.onclose=event=>this.stop(callDisconnected(event.reason,navigator.onLine===false,this.ready))
       socket.onmessage=({data})=>{
         const received=performance.now()
         let payload
@@ -279,8 +281,8 @@ export class Call {
     clearTimeout(change.timer)
     this.outputChange=undefined
     if(!ack){this.publishOutput({...old,pending:false,message:'切换失败，继续使用原输出模式。'});return}
-    this.publishOutput({audio:ack.audio,canUpdate:ack.can_update&&Boolean(this.context),
-      message:(ack.audio?'已切换至语音＋文本输出':'已切换至文本输出模式')+'，从下一条新回复生效。'})
+    this.publishOutput({audio:ack.audio,canUpdate:ack.can_update&&Boolean(this.context)})
+    this.events.outputChanged?.((ack.audio?'已切换至语音＋文本输出':'已切换至文本输出模式')+'，从下一条新回复生效。')
     if(ack.audio&&this.context?.state!=='running')this.events.audioBlocked?.(true)
   }
 
@@ -408,11 +410,12 @@ export class Call {
       this.textResponses.set(id,link.inputId)
     }
     if(id&&(link.inputId||link.conflict||type==='response.done'))this.events.response?.({id,...link,status:type==='response.done'?e.response?.status:undefined})
-    if(type==='error'&&e.error?.code==='capacity_exhausted') return this.stop('平台并发已满，请稍后重新连接。')
-    if(type==='error'&&this.duck&&!this.ready)
-      return this.stop('当前推理服务未确认语义打断。请检查推理服务或改选其他策略。')
-    if(type==='error'||(type==='response.done'&&e.response?.status==='failed'))
-      return this.stop('实时服务处理失败，请重试。')
+    if(type==='session.closed'||type==='session.expired')
+      return this.stop(callDisconnected(e.reason,navigator.onLine===false,this.ready))
+    if(type==='error')return this.stop(knownCallFailure(e.error?.code)??
+      '实时服务处理失败，未返回可识别的原因。请点「开始通话」重试；持续出现时请联系管理员。')
+    if(type==='response.done'&&e.response?.status==='failed')
+      return this.stop('推理服务未能完成这一条回复。请重新开始通话后重试。')
     if(type==='console.performance.response') {
       if(e.trace&&typeof e.trace.id==='string'&&e.trace.stages&&typeof e.trace.stages==='object') {
         this.events.performance?.({...e.trace,responseId:realtimeId(e.playback_response_id)})

@@ -182,7 +182,7 @@ test('文本调试不申请麦克风，支持多轮、流式回复和断线重�
   await expect(page.getByText('结束通话')).toBeVisible()
   expect(tickets).toBe(1)
   disconnect()
-  await expect(page.getByRole('alert')).toContainText('连接已断开')
+  await expect(page.getByRole('log').getByRole('alert')).toContainText('连接已断开，未收到明确原因')
   await input.fill('重新连接后发送')
   await input.press('Enter')
   expect(tickets).toBe(1)
@@ -203,7 +203,7 @@ test('不可用应用和票据拒绝',async({page})=>{
   await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:403,json:{}}))
   await page.goto('/playground')
   await page.getByRole('button',{name:'开始通话',exact:true}).click()
-  await expect(page.getByRole('alert')).toContainText('无法获取通话票据')
+  await expect(page.getByRole('log').getByRole('alert')).toContainText('无法获取通话票据')
 })
 
 test('取消等待授权的通话会释放迟到的麦克风',async({page})=>{

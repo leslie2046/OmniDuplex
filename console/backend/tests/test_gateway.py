@@ -72,10 +72,12 @@ def verify_stream(ws, model):
     assert ws.receive_json() == {"type": "response.create"}
 
 
-def assert_closed(ws):
+def assert_closed(ws, *, reason=None):
     with pytest.raises(WebSocketDisconnect) as closed:
         ws.receive_text()
     assert closed.value.code == 1008
+    if reason is not None:
+        assert closed.value.reason == reason
 
 
 def assert_record(cfg, app_id, source, key_id=None, *, user_id=None):
@@ -116,7 +118,7 @@ def test_browser_stream(setup, gateway):
         with pytest.raises(WebSocketDisconnect), proxy.websocket_connect(url, headers=headers.copy()):
             pytest.fail("ticket replay accepted")
         assert client.post("/auth/logout").status_code == 204
-        assert_closed(ws)
+        assert_closed(ws, reason="revoked")
     assert_record(setup, app["id"], "browser", user_id=user_id)
 
 
