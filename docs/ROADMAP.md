@@ -42,6 +42,7 @@
 | Console 身份、应用与接入 | **已完成开发（现有 Console）**：OIDC/本地管理员、审批与审计、应用与 API Key、短期票据、语音/文本 Playground；[应用 V6 #112](https://github.com/leslie2046/OmniDuplex/pull/112)、[逐轮气泡与瀑布图 #115](https://github.com/leslie2046/OmniDuplex/pull/115)。 | 真实 OIDC、撤权时限、跨账号隔离、真实推理播放及届时新 Gateway 等价性。合入实现不保证现网已部署或视觉反馈已解决。 |
 | 托管供应商、MCP 与授权 | **已完成开发（现有 Console）**：凭据和 MCP 目录入库、应用授权、模型参数及按请求解析托管凭据；现有兼容配置不等于 2.0 新部署选项。 | 真实供应商与 MCP 验证多步调用、超时/取消、撤权及凭据隔离；P5 验证 Head 接管后语义不变，[配置边界](CONSOLE.md)。 |
 | Stage/会话观测与发布运维 | **已完成开发（现有底座）**：Node Agent、会话/逐轮观测、可选 OTLP、维护/排空、容器备份和受限发布。 | 真实 GPU、Collector（启用时）、实际播放与时钟口径、跨主机运维、恢复演练；2.0 租约和容量信号不由现有仪表盘数据代替。见 [部署](DEPLOYMENT.md)、[遥测](OPENTELEMETRY.md)。 |
+| 推理资源：宿主机 CPU／内存 | **待开发**。每台 Linux 推理主机由现有 [Node Agent](../scripts/node_agent.py) 从宿主机只读采样：以 `/proc/stat` 相邻样本计算整机 CPU 使用率，以 `/proc/meminfo` 的 `MemTotal - MemAvailable` 计算系统内存已用量，同时记录总量和采样时间。控制台「推理服务 → 资源」在 GPU 区块上方独立显示「宿主机资源」，先按 [AGENTS.md](../AGENTS.md) 提交原型审核。 | 同一宿主机的多个 Pipeline 共用同一观测，不按 Pipeline 归属或重复汇总；API Worker 的「CPU」仅表示运行类型。实机核对 CPU 使用率和内存已用／总量与宿主机一致，验证负载变化、首次或缺失采样、过期和旧版 Agent 兼容；无有效数据不显示为 0，原有 GPU 图表不受影响。 |
 
 一般实验、早期控制台原型和旧发布流水账不列为 2.0 工作项。已有兼容能力的运行/迁移限制由部署手册维护；已批准的设计稿和必要的审计证据仍保留。
 
