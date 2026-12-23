@@ -39,15 +39,21 @@
 .historyResponse { display:grid;grid-template-columns:minmax(0,1fr);justify-items:start;gap:var(--od-space-2) }
 .historyBubble { pointer-events:auto;padding:var(--od-space-3) var(--od-space-4);background:var(--od-bg);border-radius:var(--od-space-1) var(--od-panel-radius) var(--od-panel-radius);line-height:1.75 }
 .historyUtterance { min-width:0;max-width:100%;pointer-events:none }
-.historyFootnote time { font-size:var(--od-caption);color:var(--od-muted);white-space:nowrap }
+.historyUtterance time { font-size:var(--od-caption);color:var(--od-muted);white-space:nowrap }
 .right .historyFootnote { justify-content:flex-end;min-height:var(--od-title) }
 .right .historyBubble { background:var(--od-selected);border-radius:var(--od-panel-radius) var(--od-space-1) var(--od-panel-radius) var(--od-panel-radius) }
-/* 预留操作行，不让后续消息在悬停时移位。 */
-.historyFootnote { display:flex;align-items:center;gap:var(--od-space-3);flex-wrap:wrap;opacity:0;pointer-events:none }
-.historyUtterance.revealed .historyFootnote,.historyUtterance:has(:focus-visible) .historyFootnote { opacity:1;pointer-events:auto }
-@media(hover:hover) {
-  .historyUtterance:hover .historyFootnote { opacity:1;pointer-events:auto }
-}
+.historyFootnote { display:flex;align-items:center;gap:var(--od-space-3);flex-wrap:wrap }
+.historyUtterance time { display:block;opacity:0 }
+.historyUtterance:is(.revealed,:hover,:focus-within) time { opacity:1 }
+.historyTurn+.historyTurn { border-top:1px solid var(--od-line);padding-top:var(--od-space-4);margin-top:var(--od-space-4) }
+.historyTurn>.title { font-size:var(--od-caption);flex-wrap:wrap }
+.historyChart>div:not(.historySpan) { border-top:1px solid var(--od-line);padding-block:var(--od-space-2);font-size:var(--od-caption) }
+.historySpan { display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) minmax(0,.85fr);align-items:center;gap:var(--od-space-2);min-height:var(--od-compact);font-variant-numeric:tabular-nums }
+.historySpan>:last-child { text-align:end }
+.historySpan svg { width:100%;height:var(--od-space-2);color:var(--od-blue) }
+.historySpan[data-kind=reply] svg { color:var(--od-success) }
+.historySpan[data-kind=tool] svg { color:var(--od-violet) }
+.historySpan[data-kind=first] svg { color:var(--od-action) }
 .historyFootnote button { gap:var(--od-space-1);font-weight:600 }
 .nativeHistory>summary,.sessionChat summary { cursor:pointer;list-style:none;display:flex;align-items:center;gap:var(--od-space-2);min-height:var(--od-control) }
 .sessionChat summary::-webkit-details-marker { display:none }

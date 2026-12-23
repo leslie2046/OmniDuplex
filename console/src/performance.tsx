@@ -1,3 +1,5 @@
+import {offset,toolStart,type HistoryTurn} from './history-turns'
+import {formatWaterfallTime} from './waterfall-viewport'
 import { Button, Icon, Notice } from './ui'
 import { formatTime } from './client'
 import type { BrowserPlaybackMetrics } from './browser-playback'
@@ -73,10 +75,83 @@ function NativeRequests({detail,model}:{detail:TraceDetail;model?:string|null}){
   </section>
 }
 
+type Segment={name:string;start:number|null;length:number|null;kind:string}
+function TurnChart({turn}:{turn:HistoryTurn}){
+  const sections:{name:string;segments:Segment[]}[]=[]
+  let batch=0
+  if(turn.ignored)sections.push({name:'响应判定',segments:[
+    {name:'Judge',start:0,length:turn.ignored.duration_ms,kind:'model'}]})
+  for(const [i,{trace,calls}] of turn.parts.entries()){
+    const start=offset(trace,'response_created_ms'),end=offset(trace,'response_end_ms')
+    const g=trace.trace_detail?.gateway
+    const length=g&&valid(g.response_end_ms)&&valid(g.response_created_ms)&&g.response_end_ms>=g.response_created_ms
+      ?g.response_end_ms-g.response_created_ms:null
+    sections.push({name:'请求 '+(i+1)+' · '+(calls.length?'发起工具调用':'生成回答'),
+      segments:[{name:calls.length?'模型处理':'回复生成',start:end==null?null:start,length,kind:calls.length?'model':'reply'}]})
+    if(!calls.length)continue
+    const segments=calls.map(c=>({name:c.tool_name,start:toolStart(trace,c),length:c.total_ms,kind:'tool'}))
+    const starts=segments.map(s=>s.start)
+    const ends=segments.map(s=>s.start!=null&&valid(s.length)?s.start+s.length:null)
+    let parallel=''
+    if(starts.every(valid)&&ends.every(valid)&&starts.some((v,j)=>j>0&&v<ends[j-1]))
+      parallel=' · 并行 '+formatWaterfallTime(Math.max(...ends)-Math.min(...starts))
+    sections.push({name:'第 '+(++batch)+' 批工具'+parallel,segments})
+  }
+  if(!turn.ignored)sections.push({name:'整轮首包',segments:[
+    {name:'首字',start:0,length:turn.firstText,kind:'first'},
+    {name:'首音',start:0,length:turn.firstAudio,kind:'first'}]})
+  const segments=sections.flatMap(g=>g.segments)
+  const limit=Math.max(0,...segments.map(s=>valid(s.start)&&valid(s.length)?s.start+s.length:0))
+  const scale=Math.max(1,limit)
+  return <section className="historyChart">
+    <h3>整轮性能瀑布图<small>{turn.ignored?'未生成回复':turn.parts.length+' 次响应 · '+turn.parts.reduce((n,p)=>n+p.calls.length,0)+' 次工具调用'}</small></h3>
+    <div className="historySpan"><small>阶段</small><small className="title">0<span>{limit?formatWaterfallTime(limit,true):'—'}</span></small><small>耗时</small></div>
+    {sections.map(group=><div key={group.name}>
+      <b>{group.name}</b>
+      {group.segments.map(({name,start,length,kind},i)=><div className="historySpan" key={i} data-kind={kind}>
+        <span>{name}</span>
+        <svg viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden>
+          <path d="M0 4H100" stroke="var(--od-bg)" strokeWidth="6"/>
+          {valid(start)&&valid(length)&&<line x1={100*start/scale} x2={100*(start+length)/scale} y1="4" y2="4" stroke="currentColor" strokeWidth="6"/>}
+        </svg><span>{formatWaterfallTime(length)}</span></div>)}
+    </div>)}
+    <small>{turn.ignored?'明确判定无需回应，本轮到此结束。':
+      (turn.parts[0].trace.origin==='text'?'从文字提交起算。':'从网关收到 ASR 完成事件起算。')+
+      (batch?'工具位置按服务端记录估算，并行耗时不累加。':'')}
+      {segments.some(s=>!valid(s.start))&&'缺少时间锚点的阶段不绘制位置。'}</small>
+  </section>
+}
+
 export function HistoryPerformance({rows,index,model,onSelect,onClose}:{
-  rows:PersistedTrace[];index:number;model?:string|null;onSelect:(row:PersistedTrace)=>void;onClose:()=>void
+  rows:HistoryTurn[];index:number;model?:string|null;onSelect:(row:HistoryTurn)=>void;onClose:()=>void
 }){
-  const row=rows[index], detail=row.trace_detail, g=detail?.gateway
+  const turn=rows[index],last=turn.parts.at(-1)?.trace
+  const linked=rows.filter(t=>t.input)
+  const pos=linked.indexOf(turn)
+  const metric=(label:string,value:number|null)=><div><small>{label}</small><b>{formatWaterfallTime(value)}</b></div>
+  return <div className="sessionPerformance" key={turn.id}>
+    <div className="title"><h2 tabIndex={-1}>{turn.input?'第 '+turn.number+' 轮':'未关联回复'} · 性能详情</h2>
+      <Button type="text" aria-label="关闭性能详情" icon={<Icon name="X"/>} onClick={onClose}/></div>
+    <div className="title"><small>{formatTime(turn.at)} · {turn.ignored?'已忽略':turn.interrupted?'已打断':status[last?.status??'']||'未知'}</small>
+      {pos>=0&&<div className="tools">
+        <Button type="text" aria-label="上一轮" icon={<Icon name="ChevronLeft"/>} disabled={!pos} onClick={()=>onSelect(linked[pos-1])}/>
+        <Button type="text" aria-label="下一轮" icon={<Icon name="ChevronRight"/>} disabled={pos===linked.length-1} onClick={()=>onSelect(linked[pos+1])}/>
+      </div>}</div>
+    {!turn.input&&<Notice>缺少可靠输入标识，仅显示本次响应的记录。</Notice>}
+    {turn.input&&!turn.ignored&&<div className="sessionMetrics">{metric('首字 TTFT',turn.firstText)}{metric('首音 TTFA',turn.firstAudio)}
+      {metric(turn.interrupted?'打断时刻（估算）':last?.status==='cancelled'?'取消时刻':'整轮结束',turn.end)}</div>}
+    {turn.input&&<><TurnChart turn={turn}/>
+      <details className="nativeHistory"><summary>输入关联 <code>{turn.input.slice(0,12)}…</code><Icon name="ChevronDown" size={16}/></summary>
+        <code>{turn.input}</code></details></>}
+    {turn.parts.map(({trace},i)=><details className="nativeHistory" key={trace.id} open={turn.parts.length===1}>
+      <summary>请求 {i+1} · {status[trace.status]||'未知'}<small>网关与原生阶段</small><Icon name="ChevronDown" size={16}/></summary>
+      <RequestDetails row={trace} model={model}/>
+    </details>)}
+  </div>
+}
+
+function RequestDetails({row,model}:{row:PersistedTrace;model?:string|null}){
+  const detail=row.trace_detail,g=detail?.gateway
   const events:[string,number|null][] = g ? [
     ['轮次结束',g.endpoint_ms],[row.origin==='text'?'文字提交':'ASR 完成',g.input_ms],
     ['响应创建',g.response_created_ms],['首文本',g.first_text_ms],
@@ -84,16 +159,8 @@ export function HistoryPerformance({rows,index,model,onSelect,onClose}:{
   ] : []
   events.sort((a,b)=>(a[1]??Infinity)-(b[1]??Infinity))
   const scale=Math.max(1,...events.map(([,v])=>v??0))
-  const metric=(label:string,value:number|null|undefined)=><div><small>{label}</small>
-    <b>{value==null?'未记录':<>{value} <small>ms</small></>}</b></div>
-  return <div className="sessionPerformance">
-    <div className="title"><h2 tabIndex={-1}>第 {index+1} 轮 · 性能详情</h2>
-      <Button type="text" aria-label="关闭性能详情" icon={<Icon name="X"/>} onClick={onClose}/></div>
-    <div className="title"><small>{formatTime(row.started_at)} · {status[row.status]||'未知'}</small><div className="tools">
-      <Button type="text" aria-label="上一轮" icon={<Icon name="ChevronLeft"/>} disabled={!index} onClick={()=>onSelect(rows[index-1])}/>
-      <Button type="text" aria-label="下一轮" icon={<Icon name="ChevronRight"/>} disabled={index===rows.length-1} onClick={()=>onSelect(rows[index+1])}/>
-    </div></div>
-    <div className="sessionMetrics">{metric('首字 TTFT',row.ttft_ms)}{metric('首音 TTFA',row.ttfa_ms)}{metric('响应结束',g?.response_end_ms)}</div>
+  return <div>
+    <small>{formatTime(row.started_at)} · 首字 {ms(row.ttft_ms)} · 首音 {ms(row.ttfa_ms)}</small>
     {g&&<section aria-label="网关响应时间轴"><h3>网关时间轴<small>从最早关联事件起算</small></h3>
       <div className="sessionTiming" role="img" aria-label="网关事件时间轴">
         {events.map(([name,time])=><div key={name} className={name==='首文本'||name==='首音频包'?'firstOutput':''}>{name}

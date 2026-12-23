@@ -63,12 +63,17 @@ class ResponseTrace(StageMetadata):
     trace_detail: LocalTraceDetail | None
 
 
+class IgnoredJudge(BaseModel):
+    duration_ms: float | None
+
+
 class HistoryMessage(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str
     role: Literal["user", "assistant"]
     observed_at: datetime
     content: str
+    ignored_judge: IgnoredJudge | None = None
 
 
 class MessagePage(BaseModel):

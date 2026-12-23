@@ -240,6 +240,19 @@ class Collector:
         if t in {"session.created", "session.updated"} and not self.ready:
             self.ready = True
             self.emit(("ready", now()))
+        if t == "response.listen" and self.history:
+            metadata = obj(response.get("metadata"))
+            source = obj(metadata.get("vllm_omni")).get("listen_source") or metadata.get("reason")
+            refs = response_input_refs(event)
+            if source == "response_judge" and len(refs) == 1:
+                key = refs.pop()
+                stage = obj(stage_snapshot(event).get("1"))
+                start = metric(stage.get("omni_observed_submit_ms"))
+                end = metric(stage.get("omni_observed_finish_ms"))
+                duration = end - start if start is not None and end is not None and end >= start else None
+                self.emit(("judge", {"id": self.ref("input", key), "duration_ms": duration,
+                                     "session_id": self.session_id}))
+            return
         if t in ASR_EVENTS or t == "input_audio_buffer.speech_stopped":
             key = identifier(event.get("item_id")) or identifier(event.get("input_item_id"))
             if not key and self.history and t in ASR_EVENTS:
@@ -393,6 +406,7 @@ class Collector:
 def persist(engine, session_id, batch):
     rows = [value for kind, value in batch if kind == "response"]
     messages = [v for k, v in batch if k == "message" and v["session_id"] == session_id]
+    decisions = [v for k, v in batch if k == "judge" and v["session_id"] == session_id]
     parameters = next((v for k, v in batch if k == "parameters"), None)
     ready = next((value for kind, value in batch if kind == "ready"), None)
     usage = [value for kind, value in batch if kind == "provider_usage" and value["session_id"] == session_id]
@@ -419,13 +433,18 @@ def persist(engine, session_id, batch):
         if parameters is not None:
             conn.execute(update(RealtimeSession).where(RealtimeSession.id == session_id,
                          RealtimeSession.connection_parameters.is_(None)).values(connection_parameters=parameters))
-        if messages:
+        if messages or decisions:
             session = conn.execute(select(RealtimeSession.user_id, RealtimeSession.browser_user_id)
                                    .where(RealtimeSession.id == session_id)).one_or_none()
             if session:
                 owner, actor = session
                 table = RealtimeSharedMessage if actor is not None and actor != owner else RealtimeMessage
-                conn.execute(insert(table).values(messages).on_conflict_do_nothing(index_elements=["id"]))
+                if messages:
+                    conn.execute(insert(table).values(messages).on_conflict_do_nothing(index_elements=["id"]))
+                for decision in decisions:
+                    conn.execute(update(table).where(table.session_id == session_id, table.role == "user",
+                                 table.id == decision["id"], table.ignored_judge.is_(None))
+                                 .values(ignored_judge={"duration_ms": decision["duration_ms"]}))
         if rows:
             conn.execute(insert(RealtimeResponse).values(rows).on_conflict_do_nothing(index_elements=["id"]))
         if usage:

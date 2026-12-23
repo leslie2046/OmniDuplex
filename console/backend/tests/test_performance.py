@@ -127,9 +127,16 @@ def test_trace_persistence_scope_and_dashboard(setup):
             tick = [0.0]
             writer.collector.clock = lambda: tick[0]
             writer.observe({"type": "session.updated"})
+            writer.observe({"type": "conversation.item.input_audio_transcription.completed",
+                            "item_id": "ignored", "transcript": "ignored input"})
+            listen = {"type": "response.listen", "response": {"metadata": {"vllm_omni": {
+                "listen_source": "response_judge", "omniduplex_input_item_id": "ignored",
+                "stage_metrics": {"1": {"omni_observed_submit_ms": 100, "omni_observed_finish_ms": 172}}}}}}
             writer.upload({"type": "conversation.item.create", "item": {
                 "id": "user-input", "type": "message", "role": "user",
                 "content": [{"type": "input_text", "text": "private query"}]}})
+            writer.observe(listen)
+            writer.observe({**listen, "input_item_id": "user-input"})
             for i in range(2):
                 rid = "response-" + str(i)
                 writer.observe({"type": "response.created", "input_item_id": "user-input",
@@ -144,6 +151,9 @@ def test_trace_persistence_scope_and_dashboard(setup):
 
         asyncio.run(record())
         url = "/api/me/sessions/ses_observed/responses"
+        history = member.get("/api/me/sessions/ses_observed/messages").json()["items"]
+        decisions = {m["content"]:m.get("ignored_judge") for m in history}
+        assert decisions == {"ignored input":{"duration_ms":72}, "private query":None}
         page = member.get(url)
         assert page.status_code == 200
         data = page.json()

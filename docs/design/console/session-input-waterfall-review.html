@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>会话记录 · 整轮性能审核稿</title>
+<link rel="stylesheet" href="ui/tokens.css"><link rel="stylesheet" href="ui/controls.css"><link rel="stylesheet" href="ui/components.css">
+<script src="ui/icons.js"></script><script src="ui/components.js"></script>
+<style>
+*{box-sizing:border-box}
+body,dialog#demo{margin:0;background:var(--od-bg);font:var(--od-body)/1.6 var(--od-font);color:var(--od-text)}
+dialog#demo{width:100%;max-width:none;height:100dvh;max-height:none;border:0;border-radius:0;padding:0;overflow:auto}
+#demo>.between,#err,[hidden]{display:none!important}
+#demo form.stack{margin:0;display:block}
+button,select{font:inherit;color:inherit;cursor:pointer}
+nav select{width:auto;flex:1 1 auto;min-width:0;max-width:100%;border:1px solid var(--od-line);background:var(--od-surface);border-radius:var(--od-control-radius);height:var(--od-control);padding-inline:var(--od-space-2)}
+header,nav,.spread,.line,.meta,.rail,summary,.person,.actions{display:flex;align-items:center;gap:var(--od-space-2)}
+header,nav,.spread,summary{justify-content:space-between}
+nav{padding:var(--od-space-2) var(--od-space-4);background:var(--od-bg);flex-wrap:wrap;border-bottom:1px solid var(--od-line)}
+nav .line{flex-wrap:wrap}
+svg{width:18px;height:18px;flex:none;vertical-align:middle}
+button.flat{background:transparent;border-color:transparent;padding:var(--od-space-2);display:inline-flex;align-items:center;gap:var(--od-space-1)}
+button.flat:hover,.active{color:var(--od-link);background:var(--od-selected)}
+:focus-visible{outline:var(--od-focus) solid var(--od-link)}
+main{display:flex;justify-content:flex-end;min-height:calc(100dvh - var(--od-header));background:var(--od-overlay)}
+article,aside{background:var(--od-surface);padding:var(--od-gap) var(--od-space-6);min-width:0}
+article{width:min(100%,var(--od-drawer-width));border-left:1px solid var(--od-line)}
+aside{width:min(100%,calc(var(--od-trace-width) + var(--od-header)));box-shadow:var(--od-elevation)}
+.page main{flex-direction:row-reverse;justify-content:center;gap:var(--od-gap);background:var(--od-bg);padding:var(--od-space-4)}
+.page article,.page aside{border-radius:var(--od-panel-radius);border:1px solid var(--od-line);box-shadow:none}
+h2,h3,p{margin:0}h2{font-size:var(--od-heading)}h3{font-size:var(--od-body)}
+small,.dim,time,dt{color:var(--od-muted);font-size:var(--od-caption)}
+.ok{color:var(--od-success)}.warn{color:var(--od-warning)}
+hr{border:0;border-top:1px solid var(--od-line);margin:var(--od-space-4) 0}
+.meta{flex-wrap:wrap;font-size:var(--od-caption);color:var(--od-muted)}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);background:var(--od-bg);border-radius:var(--od-control-radius);padding:var(--od-space-3);margin:var(--od-space-3) 0 var(--od-gap)}
+.stats b{display:block;font-size:var(--od-heading);font-variant-numeric:tabular-nums}
+.stats b small{font-weight:400}
+.scale,.stage{display:grid;grid-template-columns:1fr 2.7fr .75fr;gap:var(--od-space-2);align-items:center;font-variant-numeric:tabular-nums;font-size:var(--od-caption)}
+.scale{margin-top:var(--od-space-2);color:var(--od-muted)}
+.stage{min-height:var(--od-compact)}
+.scale>:last-child,.stage>:last-child{text-align:right}
+.stage svg{width:100%;height:18px}
+.group{padding-top:var(--od-space-2);margin-top:var(--od-space-2);border-top:1px solid var(--od-line);font-weight:bold;font-size:var(--od-caption)}
+details{border-bottom:1px solid var(--od-line)}
+summary{cursor:pointer;min-height:var(--od-hit);list-style:none}
+details[open] svg.arrow{transform:rotate(180deg)}
+details p,.note{padding:var(--od-space-3);background:var(--od-bg);border-radius:var(--od-control-radius);font-size:var(--od-caption);overflow-wrap:anywhere}
+.person{align-items:flex-start;gap:var(--od-space-3);margin-top:var(--od-gap)}
+.person>i{border-radius:var(--od-round);background:var(--od-brand);color:var(--od-on-action);display:grid;place-items:center;width:var(--od-compact);height:var(--od-compact);flex:none}
+.person>div{flex:1;min-width:0}
+.ask{flex-direction:row-reverse;text-align:right}.ask>i{background:var(--od-bg);color:var(--od-muted)}
+.bubble{display:inline-block;text-align:left;padding:var(--od-space-3) var(--od-space-4);background:var(--od-bg);border-radius:var(--od-panel-radius);line-height:1.85}
+.ask .bubble{background:var(--od-selected)}
+.tool{border:1px solid var(--od-line);border-radius:var(--od-control-radius);margin-bottom:var(--od-space-2);padding-inline:var(--od-space-3)}
+.tool summary{font-size:var(--od-caption);flex-wrap:wrap}
+.tool svg:first-child{color:var(--od-violet)}
+.foot{margin-top:var(--od-space-2);flex-wrap:wrap}
+.foot button{color:var(--od-link);font-weight:bold}
+code{font:var(--od-caption) var(--od-mono)}
+@media(max-width:1000px){
+ main:has(aside:not([hidden])) article{display:none}
+ aside{width:100%}.page main{padding:0}
+ nav strong,nav small{display:none}
+ nav{gap:var(--od-space-1);padding:var(--od-space-2)}
+ nav .line{width:100%;gap:var(--od-space-1)}nav select{width:40%}
+ article,aside{padding:var(--od-space-3)}
+ .stage,.scale{grid-template-columns:1fr 1.55fr .77fr;gap:var(--od-space-1)}
+ .stats{padding:var(--od-space-2);gap:var(--od-space-1)}
+ .stats b{font-size:var(--od-body)}
+ button,select{min-height:var(--od-hit)}
+ .meta{gap:var(--od-space-1)}
+}
+</style>
+<button id="openDemo">查看会话记录原型</button><dialog id="demo" aria-label="会话记录整轮性能审核稿"></dialog>
+<script>
+const cases=['单次工具 · 续答取消','语音 · 多批工具','判定忽略','下一轮 · 文字','打断与迟到','旧记录 · 未关联','跨页加载','加载失败','无访问权限','暂无记录']
+const $=s=>document.querySelector(s)
+let index=0,shown=true,page=false
+const icon=k=>icons[k]||''
+const btn=(label,action,body,disabled=false)=>'<button type="button" class="flat" aria-label="'+label+'" data-a="'+action+'" '+(disabled?'disabled':'')+'>'+body+'</button>'
+const arrow=icon('ChevronDown').replace('<svg','<svg class="arrow"')
+const detail=(title,info,kind='')=>'<details class="'+kind+'"><summary>'+title+arrow+'</summary><p>'+info+'</p></details>'
+function start(){
+odDialog($('#demo'),{title:'会话详情',content:'<nav><strong>会话记录　<small>整轮性能 · 审核稿 / 模拟数据</small></strong><div class="line"><select aria-label="场景">'+cases.map((c,i)=>'<option value="'+i+'">'+c+'</option>').join('')+'</select>'+btn('切换布局','page','独立页')+btn('切换主题','theme','深色')+btn('退出审核','exit',icon('X'))+'</div></nav><main><aside></aside><article></article></main>'})
+$('select').onchange=e=>{index=+e.target.value;shown=true;draw()}
+draw()
+}
+function draw(){
+const multi=index===1,ignored=index===2,text=index===3,cut=index===4,old=index===5
+const n=index+7,title=old?'未关联回复':'第 '+n+' 轮',time=['18:20:35','18:21:02','18:21:30','18:21:38','18:22:04','18:23:01'][index]
+const status=ignored?'已忽略':cut?'已打断':old||index===0?'已取消':'已完成'
+const q=['帮我看一下今天的天气。','查一下天气和空气质量，再推荐一条步行路线。','嗯……','那附近有哪些公园？','再查一下明天的天气。',''][index]
+const a=['今天多云，气温 3°C，傍晚有风。<br>如果要出门散步，建议在下午四点前出发，记得……<br><small class="warn">续答已取消</small>','天气晴朗，空气质量良好。建议从公园南门出发，沿湖走到观景台，全程约 2 公里。','','附近有湖滨公园和植物园，步行约十分钟。','我来查一下。','下午会有小雨，出门记得带伞。'][index]
+const tools=multi?[['天气查询',579],['空气质量',420],['路线规划',360]]:ignored||old?[]:text?[['地点查询',410]]:cut?[['天气查询',360]]:[['天气查询',579]]
+const count=multi?3:ignored?0:cut||old?1:2
+const measures=multi?[2350,2700,4100]:text?[1170,null,1550]:cut?[310,460,1080]:ignored?[null,null,null]:old?[null,null,null]:[1607,1998,8300]
+const fmt=v=>v==null?'—':v>1000?Number((v/1000).toFixed(3))+' s':v+' ms'
+const foot=btn('查看本轮性能','show',icon('Activity')+(ignored?'查看判定耗时':old?'本次回复性能':'整轮性能')+icon('ChevronRight'))
+$('select').value=index
+$('article').innerHTML='<header><div class="line"><h2>会话详情</h2><small>● 已结束</small></div>'+btn('关闭会话','exit',icon('X'))+'</header><div class="spread"><code>ses_7ab2…9c14</code><small>语音助手 · 2026-12-23</small></div><hr>'
+if(index>=6){
+$('aside').hidden=true
+$('article').innerHTML+='<p class="note">'+['正在读取其余响应和工具记录，整轮指标将在加载完成后显示。','未能读取后续响应，暂不显示整轮耗时。','你没有查看此会话的权限。','此会话暂无消息或性能记录。'][index-6]+'</p>'+(index<8?btn('读取记录','load',index===6?'模拟加载完成':'重试'):'')
+return
+}
+$('article').innerHTML+='<div class="spread"><b>'+title+'</b><small>'+time+' · '+(old?'缺少输入关联':text?'文字输入':'语音输入')+'</small></div>'+
+(q?'<div class="person ask"><i>'+icon('UserRound')+'</i><div><div class="bubble">'+q+'</div></div></div>':'')+
+(ignored?'<div class="spread foot"><small>已忽略 · 没有生成回复</small>'+foot+'</div>':
+'<div class="person"><i>'+icon('AudioLines')+'</i><div>'+tools.map(([name,ms],j)=>detail('<b class="line">'+icon('Mcp')+name+'</b><span class="'+(cut?'warn':'ok')+'">'+(cut?'已打断':'成功')+'　'+fmt(ms)+'</span>','请求 '+(j===2?2:1)+' · 第 '+(j===2?2:1)+' 批 · '+(cut?'打断后返回，结果未用于续答。':'执行成功，仅展示调用元数据。'),'tool')).join('')+
+'<div class="bubble">'+a+'</div><div class="spread foot"><small>'+(old?'已取消 · 输入未关联':'首字 '+fmt(measures[0])+'　首音 '+fmt(measures[1]))+'</small>'+foot+'</div></div></div>')+
+(index<4?'<hr><div class="spread"><small>第 '+(n+1)+' 轮 · '+(ignored?'文字输入':'语音输入')+'</small>'+btn('查看下一轮','next','查看下一轮'+icon('ChevronRight'))+'</div><div class="person ask"><i>'+icon('UserRound')+'</i><div><div class="bubble">'+['查一下天气和空气质量，再推荐一条步行路线。','嗯……','那附近有哪些公园？','再查一下明天的天气。'][index]+'</div></div></div>':'')
+$('aside').hidden=!shown
+const span=old?6800:ignored?220:measures[2],stage=(label,start,end,color='success')=>'<div class="stage"><span>'+label+'</span><svg viewBox="0 0 100 18" preserveAspectRatio="none"><path d="M0 9H100" stroke="var(--od-bg)" stroke-width="6"/><path d="M'+100*start/span+' 9H'+100*end/span+'" stroke="var(--od-'+color+')" stroke-width="6"/></svg><span>'+fmt(end-start)+'</span></div>'
+const group=s=>'<div class="group">'+s+'</div>'
+const bars=old?stage('首文本',0,107,'action')+stage('首音频包',0,498,'action')+stage('响应结束',0,6800,'blue'):ignored?stage('响应判定',0,220,'blue'):
+group('请求 1 · '+(cut?'生成回答':'发起工具调用'))+stage('模型处理',0,cut?720:text?400:850,'blue')+
+group('第 1 批工具'+(multi?' · 并行 579 ms':''))+stage(tools[0][0],cut?720:text?400:850,cut?1080:text?810:1429,'violet')+
+(multi?stage('空气质量',850,1270,'violet')+group('请求 2 · 继续查询')+stage('模型处理',1500,1900,'blue')+group('第 2 批工具')+stage('路线规划',1900,2260,'violet'):'')+
+(cut?'':group('请求 '+count+' · 生成回答')+stage('回复生成',multi?2300:text?860:1500,span))+
+group('整轮首包')+stage('首字',0,measures[0],'action')+(text?'':stage('首音',0,measures[1],'action'))
+$('aside').innerHTML='<header><h2 tabindex="-1">'+title+' · 性能详情</h2>'+btn('关闭性能详情','close',icon('X'))+'</header>'+
+'<div class="spread"><div class="meta">'+time+' · '+(old?'独立记录':text?'文字':'语音')+' · <b class="'+(cut||old||index===0?'warn':'ok')+'">'+status+'</b></div><div class="line">'+(old?'':btn('上一轮','prev',icon('ChevronLeft'),!index)+btn('下一轮','next',icon('ChevronRight'),index===4))+'</div></div>'+
+(ignored||old||cut?'<p class="note">'+(ignored?'判定无需回应。保留第 9 轮的输入和判定，不计入首字、首音。':old?'缺少可靠输入标识，仅展示此响应的网关记录，不并入相邻轮次。':'已停止等待工具。打断后收到的结果只保留在原调用记录中。')+'</p>':'')+
+(ignored?'':'<div class="stats">'+['首字 TTFT','首音 TTFA',cut?'打断时刻':index===0?'取消时刻':'整轮结束'].map((s,i)=>'<div><small>'+s+'</small><b>'+fmt(measures[i])+'</b></div>').join('')+'</div>')+
+'<div class="spread"><h3>'+(old?'网关时间轴':'整轮性能瀑布图')+'</h3><small>'+(ignored?'判定耗时':count+' 次响应 · '+tools.length+' 次工具调用')+'</small></div>'+
+'<div class="scale"><span>阶段</span><div class="spread"><span>0</span><span>'+fmt(span/2)+'</span><span>'+fmt(span)+'</span></div><span>耗时</span></div>'+bars+
+'<small>'+(old?'以响应创建为零点。':text?'从文字提交起算，本轮仅输出文字。':'从网关收到 ASR 完成事件起算。并行耗时不累加。')+'</small><hr>'+
+(!old?detail('输入关联　<code>in_0'+n+'…</code>','会话内输入摘要 · 第 '+n+' 轮。'+(ignored?'下一轮独立使用 in_010…。':'首字和首音取各自首次有效输出。')):'')+
+Array.from({length:count},(_,j)=>detail('请求 '+(j+1)+' · '+(j===count-1?status:'已完成')+'　<small>网关与原生阶段</small>','响应摘要 r_'+n+'_'+(j+1)+' · 输入 / 输出 Token　'+(j===count-1?'352 / 65':'240 / 18')+'<br>'+(old?'原生阶段未记录。':j===0&&!text?'ASR 410 ms · Judge 62 ms · LLM 280 ms':'LLM 265 ms')+(j===count-1&&!text&&!old&&!cut?'<br>语音合成 · 首输出 391 ms':'')+(index===0&&j===1?'<br>从本次响应创建起算，首字 107 ms，首音 498 ms，响应结束 6.8 s。':''))).join('')
+}
+$('#openDemo').onclick=start
+$('#demo').onclick=e=>{
+const b=e.target.closest('button');if(!b)return
+const k=b.dataset.a
+if(k==='exit')return $('#demo').close()
+if(k==='theme'){const root=document.documentElement;root.dataset.theme=root.dataset.theme==='dark'?'light':'dark';b.textContent=root.dataset.theme==='light'?'深色':'浅色';return}
+if(k==='page'){page=!page;$('#demo').classList.toggle('page',page);b.textContent=page?'双抽屉':'独立页';return}
+if(k==='load')index=0
+if(k==='next')index++
+if(k==='prev')index--
+shown=k!=='close';draw()
+$(shown?'aside h2':'[data-a=show]')?.focus()
+}
+$('#demo').oncancel=e=>{if(shown&&index<6){e.preventDefault();$('[data-a=close]').click()}}
+start()
+</script></html>
