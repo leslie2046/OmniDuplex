@@ -10,6 +10,7 @@ class StageEvent:
     request_id: str
     output: object = None
     error: str | None = None
+    recoverable: bool = False
 
 
 class ApiStageClient:
@@ -56,13 +57,14 @@ class ApiStageClient:
             # A transport that silently ends must not leave a native request active.
             if self._active.get(request_id) is fence:
                 await self.outputs_queue.put((fence, StageEvent(request_id,
-                    error=f"{self.stage_name} stream ended without completion")))
+                    error=f"{self.stage_name} stream ended without completion", recoverable=True)))
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             error = str(exc) if isinstance(exc, self.error_type) else f"{self.stage_name} request failed"
             if self._active.get(request_id) is fence:
-                await self.outputs_queue.put((fence, StageEvent(request_id, error=error)))
+                await self.outputs_queue.put((fence, StageEvent(request_id, error=error,
+                                                                recoverable=isinstance(exc, self.error_type))))
         finally:
             if self._tasks.get(request_id) is asyncio.current_task():
                 self._tasks.pop(request_id, None)

@@ -8,6 +8,7 @@ from vllm.v1.engine import FinishReason
 from vllm.v1.engine.output_processor import OutputProcessorOutput
 from vllm_omni.engine import OmniEngineCoreOutput, OmniEngineCoreOutputs
 from omniduplex_native.api_profile import REQUEST_KEY, TIMEOUT_ENV
+from omniduplex_native.provider_turn_failure import stage_marker
 from omniduplex_native.api_stage_client import ApiStageClient
 from omniduplex_native.api_worker import SOCKET_PATH, WorkerEndpoint, stream_worker
 
@@ -88,13 +89,14 @@ class NativeApiStageClient:
             reason = FinishReason.ERROR
         elif event.output.finish_reason is not None:
             reason = FinishReason.LENGTH if event.output.finish_reason == "length" else FinishReason.STOP
-        return self._pack(event, reason)
+        return self._pack(event, reason, provider_stage="llm")
 
     @staticmethod
-    def _pack(event, reason):
+    def _pack(event, reason, *, provider_stage):
         return OmniEngineCoreOutputs(outputs=[ApiRawOutput(
             request_id=event.request_id, new_token_ids=[],
-            finish_reason=reason, stop_reason=event.error, api_event=event)])
+            finish_reason=reason, stop_reason=stage_marker(provider_stage) if event.recoverable else event.error,
+            api_event=event)])
 
     async def abort_requests_async(self, request_ids):
         await self._transport.abort_requests_async(request_ids)

@@ -29,7 +29,7 @@ class NativeTTSStageClient(NativeApiStageClient):
     async def get_output_async(self):
         event = await self._transport.get_output_async()
         reason = FinishReason.ERROR if event.error else FinishReason.STOP if event.output.finish_reason else None
-        return self._pack(event, reason)
+        return self._pack(event, reason, provider_stage="tts")
 
     async def collective_rpc_async(self, method, timeout=None, args=(), kwargs=None):
         return {"supported": False, "error": "API TTS does not own a local engine"}

@@ -8,7 +8,8 @@ import asyncio
 from time import perf_counter
 from uuid import uuid4
 
-from omniduplex_native.api_asr_worker import EmptyASRTranscript
+from omniduplex_native.api_asr_worker import EmptyASRTranscript, ManagedASRRequestFailure
+from omniduplex_native.provider_turn_failure import TurnFailure
 
 EVENT = "omniduplex.api_asr.observed"
 # A successful provider request with no usable words is distinct from a
@@ -52,7 +53,8 @@ async def recognize_current_turn(recognize, route, payload, emit, *, epoch, is_c
     """Cancel remote recognition once the native turn is no longer current.
 
     Return None for stale turns or EMPTY_ASR_TURN for a successful but empty
-    recognition. Preserve every real failure and external task cancellation.
+    recognition. An admitted API request failure is returned distinctly;
+    integrity errors and external task cancellation still propagate.
     """
     if not is_current():
         return None
@@ -68,6 +70,8 @@ async def recognize_current_turn(recognize, route, payload, emit, *, epoch, is_c
                     return task.result()
                 except EmptyASRTranscript:
                     return EMPTY_ASR_TURN
+                except ManagedASRRequestFailure:
+                    return TurnFailure("api_asr_turn_failed")
     finally:
         if not task.done():
             task.cancel()

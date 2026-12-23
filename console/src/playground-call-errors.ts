@@ -26,3 +26,14 @@ export function callDisconnected(reason:unknown,offline:boolean,connected:boolea
     :connected?'连接已断开，未收到明确原因。请点「开始通话」重连；持续出现时请联系管理员。'
     :'实时连接未建立，未收到明确原因。请检查网络后点「开始通话」重试。')
 }
+
+const turnFailures=new Map<string,string>([
+  ['api_asr_turn_failed','这一轮语音识别失败，通话保持连接。'],
+  ['api_llm_turn_failed','这一轮语言模型请求失败，通话保持连接。'],
+  ['api_tts_turn_failed','这一轮语音合成失败，通话保持连接。'],
+  ['request_context_budget_exceeded','这一轮内容超出模型上下文限制，请缩短后再试。'],
+])
+
+export function knownTurnFailure(reason:unknown){
+  return typeof reason==='string'?turnFailures.get(reason):undefined
+}

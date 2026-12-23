@@ -8,7 +8,7 @@ import json
 
 import httpx
 
-from omniduplex_native.api_llm import ApiLLMError, ApiLLMTimeout, ApiLLMNetworkError, ApiLLMProtocolError, ApiLLMOutput, http_error, sse_data, bounded_sse_lines
+from omniduplex_native.api_llm import ApiLLMError, ApiLLMTimeout, ApiLLMNetworkError, ApiLLMProtocolError, ApiLLMOutput, StreamDiagnostics, http_error, sse_data, bounded_sse_lines
 
 
 def messages_payload(config, messages, tools, sampling):
@@ -81,17 +81,26 @@ async def stream_minimax(config, messages, *, tools=(), sampling=None, client=No
     usage = {}
     stop_reason = None
     started = stopped = False
+    diag = StreamDiagnostics(phase="request_validation")
     try:
         payload = messages_payload(config, messages, tools, sampling)
+        diag.phase = "connect"
         async with asyncio.timeout(config.timeout):
             async with client.stream("POST", config.endpoint, headers=headers, json=payload,
                                      timeout=config.timeout) as response:
+                diag.phase, diag.http_status = "http_status", response.status_code
                 if response.status_code != 200:
                     raise await http_error(response)
+                diag.phase = "sse_read"
                 async for data in sse_data(bounded_sse_lines(response)):
+                    diag.phase = "sse_decode"
                     event = json.loads(data)
+                    if isinstance(event, dict):
+                        diag.first_sse = True
+                    diag.phase = "sse_schema"
                     kind = event["type"]
                     if kind == "ping":
+                        diag.phase = "sse_read"
                         continue
                     if kind == "error":
                         raise ApiLLMError("Remote LLM returned an error")
@@ -100,6 +109,7 @@ async def stream_minimax(config, messages, *, tools=(), sampling=None, client=No
                             raise ValueError
                         started = True
                         usage.update(event["message"].get("usage") or {})
+                        diag.phase = "sse_read"
                         continue
                     if not started or stopped:
                         raise ValueError
@@ -119,6 +129,7 @@ async def stream_minimax(config, messages, *, tools=(), sampling=None, client=No
                                 raise ValueError
                             if value:
                                 text += value
+                                diag.first_text = True
                                 yield ApiLLMOutput(text=text)
                         elif block["type"] == "tool_use":
                             fragments[index] = ""
@@ -142,6 +153,7 @@ async def stream_minimax(config, messages, *, tools=(), sampling=None, client=No
                             block[field] = block.get(field, "") + delta[field]
                             if field == "text" and delta[field]:
                                 text += delta[field]
+                                diag.first_text = True
                                 yield ApiLLMOutput(text=text)
                     elif kind == "content_block_stop":
                         index = event["index"]
@@ -166,8 +178,11 @@ async def stream_minimax(config, messages, *, tools=(), sampling=None, client=No
                         break
                     else:
                         raise ValueError
+                    diag.phase = "sse_read"
+        diag.phase = "terminal_validation"
         finish = {"end_turn": "stop", "stop_sequence": "stop", "max_tokens": "length",
                   "tool_use": "tool_calls"}.get(stop_reason)
+        diag.terminal = finish or ("unsupported" if stop_reason is not None else None)
         if not stopped or finish is None:
             raise ApiLLMProtocolError("Remote LLM stream ended without a supported terminal reason")
         allowed = {t["function"]["name"] for t in tools}
@@ -198,14 +213,17 @@ async def stream_minimax(config, messages, *, tools=(), sampling=None, client=No
                                 and bool(block["thinking"].strip())) or
                                (block["type"] == "redacted_thinking" and isinstance(block.get("data"), str)
                                 and bool(block["data"])) for block in ordered))
-    except (TimeoutError, httpx.TimeoutException):
-        raise ApiLLMTimeout("Remote LLM timeout") from None
-    except (httpx.NetworkError, httpx.ProxyError):
-        raise ApiLLMNetworkError("Remote LLM network failure") from None
-    except (httpx.ProtocolError, httpx.DecodingError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
-        raise ApiLLMProtocolError("Remote LLM transport or protocol failure") from None
-    except httpx.HTTPError:
-        raise ApiLLMError("Remote LLM transport or protocol failure") from None
+    except ApiLLMError as exc:
+        diag.attach(exc, exc)
+        raise
+    except (TimeoutError, httpx.TimeoutException) as exc:
+        raise diag.attach(ApiLLMTimeout("Remote LLM timeout"), exc) from None
+    except (httpx.NetworkError, httpx.ProxyError) as exc:
+        raise diag.attach(ApiLLMNetworkError("Remote LLM network failure"), exc) from None
+    except (httpx.ProtocolError, httpx.DecodingError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
+        raise diag.attach(ApiLLMProtocolError("Remote LLM transport or protocol failure"), exc) from None
+    except httpx.HTTPError as exc:
+        raise diag.attach(ApiLLMError("Remote LLM transport or protocol failure"), exc) from None
     finally:
         if owned:
             await client.aclose()

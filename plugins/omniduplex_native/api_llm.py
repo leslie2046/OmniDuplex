@@ -36,6 +36,23 @@ class ApiLLMProtocolError(ApiLLMError):
     outcome = "protocol_error"
 
 
+@dataclass
+class StreamDiagnostics:
+    phase: str = "connect"
+    http_status: int | None = None
+    first_sse: bool = False
+    first_text: bool = False
+    terminal: str | None = None
+
+    def attach(self, error, source):
+        # Internal logging only: no upstream exception message or payload.
+        error.diagnostics = (
+            self.phase, self.http_status, self.first_sse, self.first_text,
+            self.terminal or "none", type(source).__name__,
+        )
+        return error
+
+
 @dataclass(frozen=True)
 class ApiLLMConfig:
     base_url: str = field(repr=False)
@@ -201,16 +218,23 @@ async def stream_chat(config, messages, *, tools=(), sampling=None, client=None)
     client = client or httpx.AsyncClient(timeout=config.timeout, follow_redirects=False, trust_env=False)
     text, calls, finish, usage = "", {}, None, {}
     reasoning = None
+    diag = StreamDiagnostics()
     try:
         async with asyncio.timeout(config.timeout):
             async with client.stream("POST", config.endpoint, json=payload, headers=headers,
                                      timeout=config.timeout) as response:
+                diag.phase, diag.http_status = "http_status", response.status_code
                 if response.status_code != 200:
                     raise await http_error(response)
+                diag.phase = "sse_read"
                 async for data in sse_data(bounded_sse_lines(response)):
                     if data == "[DONE]":
                         break
+                    diag.phase = "sse_decode"
                     event = json.loads(data)
+                    if isinstance(event, dict):
+                        diag.first_sse = True
+                    diag.phase = "sse_schema"
                     if event.get("error"):
                         raise ApiLLMError("Remote LLM returned an error")
                     if isinstance(event.get("usage"), dict):
@@ -234,6 +258,7 @@ async def stream_chat(config, messages, *, tools=(), sampling=None, client=None)
                             if not isinstance(content, str):
                                 raise ApiLLMProtocolError("Unsupported remote LLM content")
                             text += content
+                            diag.first_text = True
                             yield ApiLLMOutput(text=text)
                         for part in delta.get("tool_calls") or []:
                             index = part["index"]
@@ -250,6 +275,10 @@ async def stream_chat(config, messages, *, tools=(), sampling=None, client=None)
                         finish = choice.get("finish_reason")
                         if config.provider == "qwen" and finish == "null":
                             finish = None
+                        if finish is not None:
+                            diag.terminal = finish if finish in ("stop", "length", "tool_calls") else "unsupported"
+                    diag.phase = "sse_read"
+        diag.phase = "terminal_validation"
         if finish not in ("stop", "length", "tool_calls"):
             raise ApiLLMProtocolError("Remote LLM stream ended without a supported terminal reason")
         allowed = {t["function"]["name"] for t in tools}
@@ -267,14 +296,17 @@ async def stream_chat(config, messages, *, tools=(), sampling=None, client=None)
         yield ApiLLMOutput(text, tuple(calls[i] for i in sorted(calls)), finish,
                            count("prompt_tokens"), count("completion_tokens"), reasoning if calls else None,
                            reasoning_observed=bool(reasoning and reasoning.strip()))
-    except (TimeoutError, httpx.TimeoutException):
-        raise ApiLLMTimeout("Remote LLM timeout") from None
-    except (httpx.NetworkError, httpx.ProxyError):
-        raise ApiLLMNetworkError("Remote LLM network failure") from None
-    except (httpx.ProtocolError, httpx.DecodingError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
-        raise ApiLLMProtocolError("Remote LLM transport or protocol failure") from None
-    except httpx.HTTPError:
-        raise ApiLLMError("Remote LLM transport or protocol failure") from None
+    except ApiLLMError as exc:
+        diag.attach(exc, exc)
+        raise
+    except (TimeoutError, httpx.TimeoutException) as exc:
+        raise diag.attach(ApiLLMTimeout("Remote LLM timeout"), exc) from None
+    except (httpx.NetworkError, httpx.ProxyError) as exc:
+        raise diag.attach(ApiLLMNetworkError("Remote LLM network failure"), exc) from None
+    except (httpx.ProtocolError, httpx.DecodingError, ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
+        raise diag.attach(ApiLLMProtocolError("Remote LLM transport or protocol failure"), exc) from None
+    except httpx.HTTPError as exc:
+        raise diag.attach(ApiLLMError("Remote LLM transport or protocol failure"), exc) from None
     finally:
         if owned:
             await client.aclose()

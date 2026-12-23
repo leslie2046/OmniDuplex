@@ -444,3 +444,57 @@ test('混合预演：仅文本＋语音使用缓冲，热关闭时旧的待播�
   expect(upstream.frames('input_audio_buffer.append')).toEqual([])
   await expect(page.locator('html')).not.toHaveAttribute('data-playground-mic')
 })
+
+test('外部模型失败只结束所属轮次，旧的延迟事件不影响同连接下一轮',async({page})=>{
+  const frames:{type:string;item?:{id?:string};response_id?:string}[]=[]
+  let emit=(_event:object)=>{}
+  let connections=0
+  await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
+    connections++
+    emit=event=>ws.send(JSON.stringify(event))
+    ws.onMessage(raw=>{
+      const event=JSON.parse(String(raw))
+      frames.push(event)
+      if(event.type==='session.update')emit(playgroundOpened(event))
+    })
+  })
+  await page.goto('/playground')
+  await selectPlaygroundText(page)
+  await page.getByRole('button',{name:'开始通话',exact:true}).click()
+  const end=page.getByRole('button',{name:'结束通话',exact:true})
+  const send=page.getByRole('button',{name:'发送文字'})
+  const text=page.getByRole('textbox',{name:'输入消息'})
+  await expect(end).toBeVisible()
+  const acked=()=>frames.filter(e=>e.type==='playback.ack').map(e=>e.response_id)
+  const start=async(value:string,id:string,count:number)=>{
+    await text.fill(value)
+    await send.click()
+    await expect.poll(()=>frames.filter(e=>e.type==='response.create').length).toBe(count)
+    const inputId=frames.filter(e=>e.type==='conversation.item.create').at(-1)?.item?.id
+    emit({type:'response.created',response:{id,metadata:{duplex_event:{input_item_id:inputId}}}})
+  }
+  const failed=(id:string,code:string)=>emit({type:'response.done',
+    response:{id,status:'failed',status_details:{reason:code}}})
+  const first='api_llm_turn_failed'
+  await start('第一轮','failed-turn',1)
+  emit({type:'response.audio.delta',response_id:'failed-turn',delta:pcm})
+  emit({type:'error',error:{code:first}})
+  failed('failed-turn',first)
+  await expect(page.getByRole('log')).toContainText('这一轮语言模型请求失败')
+  await expect(end).toBeVisible()
+  expect(acked()).toEqual([])
+
+  await start('第二轮','good-turn',2)
+  failed('failed-turn',first)
+  emit({type:'response.audio.delta',response_id:'failed-turn',delta:pcm})
+  await expect(send).toBeDisabled()
+  emit({type:'response.output_text.delta',response_id:'good-turn',delta:'有效的下一轮'})
+  emit({type:'response.audio.delta',response_id:'good-turn',delta:pcm})
+  emit({type:'response.done',response:{id:'good-turn',status:'completed'}})
+  await expect.poll(acked).toEqual(['good-turn'])
+  await expect(page.getByRole('log')).toContainText('有效的下一轮')
+  expect(connections).toBe(1)
+
+  emit({type:'error',error:{code:'unknown_fatal_fixture'}})
+  await expect(page.getByRole('button',{name:'开始通话',exact:true})).toBeVisible()
+})

@@ -440,13 +440,18 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
                 or accepted_interrupt):
             input_source_id = session_config.get("conversation_user_source_ids", {}).get(payload.get("realtime_item_id"))
             input_item_id = request_input_item_id(payload)
+        streaming_text = payload.get('_streaming_asr_text') if (self.streaming_asr or self.api_asr) else None
+        # Budget rejection before binding a request cannot leave a stale stage
+        # reservation. Later-stage audio forwarding is cleaned by the orchestrator.
+        direct_api_prompt = api_prompt(info, history, exchanges) if (
+            not streaming_text and not audio and history and use_api(info)
+        ) else None
         self.data_plane.set_request(request_id, session_config.get("modalities", ["text", "audio"]),
                                     tools, input_source_id=input_source_id, input_item_id=input_item_id)
         if TTS_INFO in runtime_config:
             self.data_plane.requests[request_id].tts_configuration = {
                 "route": runtime_config.get(TTS_INFO), "parameters": runtime_config.get(TTS_PARAMETERS, {})
             }
-        streaming_text = payload.get('_streaming_asr_text') if (self.streaming_asr or self.api_asr) else None
         if streaming_text:
             info['streaming_asr_text'] = streaming_text
             info['streaming_asr_reject_label'] = str(self.streaming_judge_spec.options.get('reject_label', 'NO'))
@@ -464,8 +469,8 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         else:
             if not history:
                 raise DuplexRuntimeConfigError("No text conversation to answer")
-            if use_api(info):
-                prompt = api_prompt(info, history, exchanges)
+            if direct_api_prompt is not None:
+                prompt = direct_api_prompt
             else:
                 prompt = {"prompt": native_prompt(self.llm_tokenizer, info["instructions"], history, tools, exchanges,
                                                   budget=budget, history_turns=info.get("cascade_history_turns")),

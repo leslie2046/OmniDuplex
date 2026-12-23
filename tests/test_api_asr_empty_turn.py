@@ -8,9 +8,11 @@ from unittest.mock import patch
 
 from omniduplex_native import patch_empty_asr_turn as empty_patch
 from omniduplex_native import patch_streaming_asr as asr_patch
+from omniduplex_native import patch_provider_turn_failure as turn_patch
+from omniduplex_native.provider_turn_failure import TurnFailure
 from omniduplex_native.api_asr import ApiASRError, ApiASRTimeout
 from omniduplex_native.api_asr_routes import ASR_INFO
-from omniduplex_native.api_asr_worker import EmptyASRTranscript
+from omniduplex_native.api_asr_worker import EmptyASRTranscript, ManagedASRRequestFailure
 
 
 MODEL_FIXTURE = """
@@ -19,9 +21,12 @@ class Model:
         session = self._ctx.session
         try:
             payload, remaining_input = self._ctx.plugin.split_transcription_input(payload)
+            if self.fail_budget:
+                raise TurnFailure("request_context_budget_exceeded")
             self.submissions.append(payload["_streaming_asr_text"])
         except Exception as exc:
-            self._out.emit({"type":"error", "code":"runtime_append_failed"})
+            logger.exception("Failed to append duplex runtime input: %s", exc)
+            self.send_runtime_error("runtime_append_failed", exc)
             return False, False
         self._mark_accepted_append_request_start(payload)
         return True, True
@@ -60,6 +65,7 @@ class ApiASREmptyTurn(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(compiled, path.read_text())
             env = {
                 "DuplexSessionState": Box(OPEN="open"),
+                "logger": Box(exception=lambda *a:None), "TurnFailure":TurnFailure,
                 "DuplexTurnEventType": Box(USER_STARTED=Box(value="user_started")),
                 "settle_response_runtime": lambda *a, **kw: self.settled.append(kw["response_id"]),
             }
@@ -71,14 +77,17 @@ class ApiASREmptyTurn(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch.dict(sys.modules, {
             "omniduplex_native.streaming_asr": Box(StreamingCommitBuffer=type("FixtureStreamingBuffer", (), {})),
         }))
-        self.model = load("model_channel", asr_patch.EDITS)["Model"]()
+        self.model = load("model_channel", asr_patch.EDITS + turn_patch.MODEL_EDITS)["Model"]()
         self.attempt_cls = load("append_task", empty_patch.ATTEMPT_EDITS)["Attempt"]
         self.events, self.settled, self.removed, self.released, self.ended = [], [], [], [], []
         self.items = {}
         self.model.submissions = []
+        self.model.fail_budget = False
+        self.model.send_runtime_error = lambda code, exc:self.events.append({"type":"error","code":code})
         self.model._mark_accepted_append_request_start = lambda _: None
         self.session = Box(
-            epoch=1, state="open", runtime_config={ASR_INFO:"api-asr"},
+            epoch=1, state="open", config={}, runtime_config={ASR_INFO:"api-asr"},
+            replace_runtime_config=lambda candidate:setattr(self.session,"runtime_config",candidate),
             session_id="fixture", active_request_id=None, active_response_id=None,
             playback=Box(as_dict=lambda:{"sent_ms":0}),
             signal_turn=lambda event:{"type":"turn", "event":event},
@@ -89,10 +98,12 @@ class ApiASREmptyTurn(unittest.IsolatedAsyncioTestCase):
         self.ctx = Box(
             run=Box(closing=False), session=self.session,
             model_state=Box(audio_buffer=None, context_locked=False, explicit_response_create_id=None),
-            plugin=Box(split_transcription_input=lambda payload:(payload,None)),
+            plugin=Box(split_transcription_input=lambda payload:(payload,None),
+                       retire_pending_function_output=lambda _, config:{**config, "cascade_batch":[]}),
         )
         self.model._ctx = self.ctx
-        self.model._out = Box(emit=self.events.append, emit_events=self.events.extend)
+        self.model._out = Box(emit=self.events.append, emit_events=self.events.extend,
+                              emit_error=lambda code, _:self.events.append({"type":"error","code":code}))
 
     def _clear_request(self, id_):
         if self.session.active_request_id == id_:
@@ -168,6 +179,28 @@ class ApiASREmptyTurn(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.events[-1], {"type":"turn","event":"user_started"})
         self.assertFalse(any(event["type"].startswith("response.") for event in self.events))
         self.assertEqual(self.removed, ["input-1"])
+
+    async def test_admitted_api_failure_and_budget_error_are_single_turn_errors(self):
+        for code in ("api_asr_turn_failed", "request_context_budget_exceeded"):
+            with self.subTest(code=code):
+                async def transcribe(_, payload):
+                    if code == "api_asr_turn_failed" and payload["realtime_item_id"] == "input-1":
+                        raise ManagedASRRequestFailure("provider failed")
+                    return "valid fixture"
+                with patch("omniduplex_native.api_asr_worker.committed_transcript", transcribe):
+                    self.session.runtime_config["cascade_batch"] = ["previous-tool"]
+                    self.model.fail_budget = code == "request_context_budget_exceeded"
+                    self.assertTrue(await self.attempt(1, owned="failed", active="failed").run())
+                    self.assertEqual(self.events[-2]["code"], code)
+                    self.assertEqual(self.events[-1]["status_details"], {"type":"failed","reason":code})
+                    self.assertIsNone(self.session.active_request_id)
+                    self.assertIsNone(self.session.active_response_id)
+                    self.assertEqual(self.session.runtime_config["cascade_batch"],
+                                     [] if self.model.fail_budget else ["previous-tool"])
+                    self.model.fail_budget = False
+                    self.assertTrue(await self.attempt(2).run())
+                self.assertEqual(self.model.submissions, ["valid fixture"])
+                self.model.submissions.clear()
 
     async def test_non_empty_recognition_errors_remain_errors(self):
         for failure in (ApiASRError("invalid response"), ApiASRTimeout("timeout")):
