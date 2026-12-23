@@ -1,13 +1,15 @@
 import asyncio
 import json
 import unittest
+from itertools import product
 from types import SimpleNamespace as Box
 from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
 from app import gateway
 from app.playground_modes import ERROR, START, NATIVE_CAPABLE, NATIVE_ID, OPEN_ACK, UPDATE, PlaygroundModes
-from app.protocol import LLM_ACK_FIELD
+from app.protocol import ASR_ACK_FIELD, ASR_ROUTE_FIELD, LLM_ACK_FIELD, ROUTE_FIELD
+from app.api_route_proof import TTS_ACK_FIELD, TTS_ROUTE_FIELD, TTS_WIRE_PARAMETERS
 from app.session_defaults import SessionDefaults
 from tests.test_shared_cascade import settings
 
@@ -30,8 +32,39 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
             with self.subTest(input=input_mode, audio=initial_audio):
                 await asyncio.wait_for(self.exercise(input_mode, initial_audio), timeout=2)
 
-    async def exercise(self, input_mode, initial_audio):
-        grant = gateway.Grant("s", 1, "app", 1, "cascade", "ws://fixture", None, "session", defaults={})
+    async def test_routed_gateway_keeps_admitted_stages_and_temporary_tts_on_hot_change(self):
+        for api_asr, api_llm, api_tts in product((False, True), repeat=3):
+            if not any((api_asr, api_llm, api_tts)):
+                continue
+            for initial_audio in (False, True):
+                for input_mode in ("text", "voice"):
+                    with self.subTest(asr=api_asr, llm=api_llm, tts=api_tts, audio=initial_audio, input=input_mode):
+                        await asyncio.wait_for(self.exercise(input_mode, initial_audio, api_asr, api_llm, api_tts), timeout=2)
+
+    async def test_hot_ack_with_changed_tts_route_closes_without_claiming_success(self):
+        await asyncio.wait_for(self.exercise("text", True, api_tts=True, wrong_tts_ack=True), timeout=2)
+
+    async def test_routed_old_head_declines_output_change_without_sending_it(self):
+        await asyncio.wait_for(self.exercise("text", False, api_asr=True, api_llm=True,
+                                             api_tts=True, old_head=True), timeout=2)
+
+    async def test_default_dedicated_local_gateway(self):
+        await asyncio.wait_for(self.exercise("text", False, dedicated=True), timeout=2)
+
+    async def exercise(self, input_mode, initial_audio, api_asr=False, api_llm=False, api_tts=False,
+                       wrong_tts_ack=False, old_head=False, dedicated=False):
+        llm = Box(id="llm", worker_route="managed", connection_ref="model:f", model_id="f") if api_llm else None
+        asr = Box(worker_route="speech", connection_ref="asr:f", model_id="f") if api_asr else None
+        tts = Box(worker_route="odt_"+"e"*60, connection_ref="tts:f", model_id="f") if api_tts else None
+        grant = gateway.Grant("s", 1, "app", 1, "cascade", "ws://fixture", None, "session", defaults={},
+                              binding=llm, asr_binding=asr, tts_binding=tts, tts_parameters={"voice":"default"},
+                              tts_profile=(Box(), "fixture") if api_tts else None)
+        bound_options = {"voice":"temporary", "speed_ratio":1.1}
+        proof_fields = {LLM_ACK_FIELD:llm.worker_route if llm else "local"}
+        if asr:
+            proof_fields[ASR_ACK_FIELD] = asr.worker_route
+        if tts:
+            proof_fields[TTS_ACK_FIELD] = tts.worker_route
         client, native, outgoing = asyncio.Queue(), asyncio.Queue(), asyncio.Queue()
         messages, synthesis = [], []
         applied_audio = initial_audio
@@ -55,23 +88,35 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
                     session = event["session"]
                     expected_audio = event["event_id"] == first and initial_audio or event["event_id"] == change and not initial_audio
                     self.assertion(session, expected_audio)
-                    applied_audio = expected_audio
+                    expected_routes = {ROUTE_FIELD:api_llm, ASR_ROUTE_FIELD:api_asr, TTS_ROUTE_FIELD:api_tts}
                     extra = session.get("extra_body", {})
                     if event["event_id"] == first:
-                        applied_tts.update({key: extra[key] for key in local_tts})
+                        for field, expected in expected_routes.items():
+                            assert (field in extra) == expected
+                        if api_tts:
+                            assert extra.get(TTS_WIRE_PARAMETERS) == bound_options
+                    else:
+                        assert not set(expected_routes).intersection(extra), "hot update must not reauthorize route"
+                        assert TTS_WIRE_PARAMETERS not in extra, "hot update must not overwrite admitted TTS options"
+                    applied_audio = expected_audio
+                    if event["event_id"] == first:
+                        applied_tts.update(extra[TTS_WIRE_PARAMETERS] if api_tts
+                                           else {key: extra[key] for key in local_tts})
                     else:
                         assert not local_tts.keys() & extra.keys(), "output update must not overwrite TTS options"
-                    if event["event_id"] == change:
+                    if event["event_id"] == change and not wrong_tts_ack:
                         # An unmatched previous event must not complete the current request.
                         await native.put({
                             "type": "session.updated", "session": {
-                                LLM_ACK_FIELD: "local", "modalities": ["text", "audio"] if initial_audio else ["text"],
+                                **proof_fields, "modalities": ["text", "audio"] if initial_audio else ["text"],
                                 "metadata": {NATIVE_ID: first}, NATIVE_CAPABLE: True,
                             },
                         })
                     await native.put({"type": "session.updated", "session": {
-                        LLM_ACK_FIELD: "local", "modalities": session["modalities"],
-                        "metadata": session["metadata"], NATIVE_CAPABLE: True,
+                        **proof_fields,
+                        **({TTS_ACK_FIELD:"different-route"} if wrong_tts_ack and event["event_id"] == change else {}),
+                        "modalities": session["modalities"],
+                        "metadata": session["metadata"], **({} if old_head else {NATIVE_CAPABLE:True}),
                     }})
                 if event["type"] == "response.create":
                     response_number += 1
@@ -96,14 +141,19 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
 
         socket = Box(receive=receive, send_text=text, send_json=outgoing.put)
         trace = Mock(close=AsyncMock(), drain=Mock(return_value=[]))
-        with patch.object(gateway, "TraceWriter", return_value=trace):
-            task = asyncio.create_task(gateway.relay(socket, Upstream(), None, settings(), grant))
+        cfg = settings(shared_cascade=False, cascade_managed_upstream=None,
+                       api_llm_resolve_token="", api_asr_resolve_token="", api_tts_resolve_token="") if dedicated else settings()
+        with patch.object(gateway, "TraceWriter", return_value=trace), patch.object(gateway, "validate_choice"):
+            task = asyncio.create_task(gateway.relay(socket, Upstream(), None, cfg, grant))
             try:
                 initial = browser_open(first, input_mode, initial_audio)
-                initial["session"]["extra_body"].update(local_tts)
+                if api_tts:
+                    initial["session"]["extra_body"]["tts_parameters"] = bound_options
+                else:
+                    initial["session"]["extra_body"].update(local_tts)
                 await client.put(initial)
                 a = await outgoing.get()
-                self.assertEqual(a[OPEN_ACK], {"request_id": first, "audio": initial_audio, "can_update": True})
+                self.assertEqual(a[OPEN_ACK], {"request_id": first, "audio": initial_audio, "can_update": not old_head})
                 self.assertNotIn(NATIVE_ID, json.dumps(a))
                 self.assertEqual(messages[0]["session"]["turn_detection"] is None, input_mode == "text")
                 if input_mode == "voice":
@@ -113,6 +163,16 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await outgoing.get())["type"], "response.done")
                 self.assertEqual(len(synthesis), int(initial_audio))
                 await client.put({"type": UPDATE, "request_id": change, "audio": not initial_audio})
+                if old_head:
+                    self.assertEqual((await outgoing.get())["type"], ERROR)
+                    self.assertEqual([event["event_id"] for event in messages if event["type"] == "session.update"], [first])
+                    await client.put(None)
+                    self.assertEqual(await task, ("client_closed", 1000))
+                    return
+                if wrong_tts_ack:
+                    self.assertEqual(await task, ("tts_route_unconfirmed", 1011))
+                    self.assertTrue(outgoing.empty())
+                    return
                 stale = await outgoing.get()
                 self.assertNotIn(OPEN_ACK, stale)
                 b = await outgoing.get()
@@ -123,7 +183,7 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
                 await client.put({"type": "response.create"})
                 self.assertEqual((await outgoing.get())["type"], "response.created")
                 self.assertEqual((await outgoing.get())["type"], "response.done")
-                self.assertEqual(synthesis, [local_tts])
+                self.assertEqual(synthesis, [bound_options if api_tts else local_tts])
                 await client.put(None)
                 self.assertEqual(await task, ("client_closed", 1000))
             finally:
@@ -132,7 +192,7 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
 
     def bridge(self, **kwargs):
         return PlaygroundModes(browser=kwargs.pop("browser", True), cascade=kwargs.pop("cascade", True),
-                               local_cascade=kwargs.pop("local_cascade", True), defaults=SessionDefaults(**kwargs))
+                               defaults=SessionDefaults(**kwargs))
 
     def confirm(self, b, key, audio, capable=True, **fields):
         return b.reconcile({"type": "session.updated", "session": {
@@ -149,11 +209,11 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(self.confirm(b, key, locked_audio)[OPEN_ACK]["can_update"])
                 self.assertEqual(b.next_output({"type": UPDATE, "request_id": rid(), "audio": not locked_audio})["type"], ERROR)
 
-    def test_remote_old_semantic_and_unconfirmed_do_not_open_hot_mode(self):
-        for route, capable, extras in (
+    def test_incompatible_old_semantic_and_unconfirmed_do_not_open_hot_mode(self):
+        for cascade, capable, extras in (
             (False, True, {}), (True, False, {}), (True, True, {"omniduplex_semantic_interrupt": True}),
         ):
-            b, key = self.bridge(local_cascade=route), rid()
+            b, key = self.bridge(cascade=cascade), rid()
             b.initial(browser_open(key, "text", False))
             self.assertFalse(self.confirm(b, key, False, capable, **extras)[OPEN_ACK]["can_update"])
         b = self.bridge()

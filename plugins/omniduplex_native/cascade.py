@@ -307,13 +307,12 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         else:
             updated.pop(SEMANTIC_RUNTIME, None)
         # Only the authenticated Gateway uses this private metadata envelope.
-        # Derive capability from the actual Native route, never from a requested
-        # client output value. Unverified and incompatible paths stay cold.
+        # Local and admitted API routes share Cascade's response-scoped
+        # modality snapshot. An output-only update retains existing routes.
+        # Experimental streaming ASR and semantic interrupt remain excluded.
         metadata = extra.get("realtime_metadata")
         if (isinstance(metadata, dict) and isinstance(metadata.get(METADATA_ID), str)
-                and not self.streaming_asr and not any(updated.get(name) for name in (
-                    SEMANTIC_RUNTIME, ASR_INFO, ROUTE_INFO, TTS_INFO,
-                ))):
+                and not self.streaming_asr and not updated.get(SEMANTIC_RUNTIME)):
             updated[CONSOLE_OUTPUT_RUNTIME] = True
         else:
             updated.pop(CONSOLE_OUTPUT_RUNTIME, None)

@@ -1,11 +1,57 @@
 """CPU-only check of the actual Cascade response routing methods."""
 import ast
+from itertools import product
 from pathlib import Path
 from types import SimpleNamespace as Box
 import unittest
 
 
 class CascadeOutputRoute(unittest.TestCase):
+    def test_hot_ack_preserves_admitted_routes_and_only_enables_supported_cascade(self):
+        path = (Path(__file__).resolve().parents[1]
+                / "plugins/omniduplex_native/cascade.py")
+        cls = next(node for node in ast.parse(path.read_text()).body
+                   if isinstance(node, ast.ClassDef) and node.name == "CascadeDuplexPlugin")
+        method = next(node for node in cls.body if isinstance(node, ast.FunctionDef)
+                      and node.name == "runtime_config_for_update")
+        # Compile the plugin's actual update code without importing vLLM/GPU.
+        # Route admission is tested by the project's separate transport tests.
+        keys = ("tts_speaker", "tts_language", "tts_instruct")
+        namespace = {"TTS_FIELD":"tts_proof", "TTS_WIRE_PARAMETERS":"tts_wire",
+                     "ROUTE_FIELD":"llm_proof", "ASR_FIELD":"asr_proof",
+                     "ASR_INFO":"asr", "ROUTE_INFO":"llm", "TTS_INFO":"tts",
+                     "SEMANTIC_FIELD":"semantic", "SEMANTIC_RUNTIME":"semantic_state",
+                     "METADATA_ID":"output_id", "CONSOLE_OUTPUT_RUNTIME":"hot",
+                     "TTS_KEYS":keys, "DEFAULT_PROMPT":"default prompt",
+                     "api_stage_enabled":lambda _:False, "shared":lambda _:True,
+                     "DuplexRuntimeConfigError":ValueError}
+        exec(compile(ast.Module(body=[method], type_ignores=[]), str(path), "exec"), namespace)
+        update = namespace["runtime_config_for_update"]
+        config = Box(extra_body={"realtime_metadata":{"output_id":"fixture"}}, instructions=None, voice=None)
+        plugin = Box(llm=2, streaming_asr=False, tts_default_voice="Vivian",
+                     tts_default_language="Chinese", tts_default_instruct="",
+                     validate_client_extra_body=lambda _:None, semantic_judge_stage=None)
+        for use_asr, use_llm, use_tts in product((False, True), repeat=3):
+            with self.subTest(asr=use_asr, llm=use_llm, tts=use_tts):
+                admitted = {name:object() for name, on in
+                            (("asr",use_asr),("llm",use_llm),("tts",use_tts)) if on}
+                if use_tts:
+                    admitted["tts_parameters"] = {"voice":"temporary", "speed_ratio":1.1}
+                admitted.update(zip(keys, ("Serena", "Chinese", "Read softly")))
+                updated = update(plugin, config, admitted)
+                self.assertTrue(updated["hot"])
+                for key, value in admitted.items():
+                    self.assertIs(updated[key], value)
+                self.assertNotIn("hot", admitted)
+        plugin.streaming_asr = True
+        self.assertNotIn("hot", update(plugin, config, {"hot":True}))
+        plugin.streaming_asr = False
+        config.extra_body = {}
+        self.assertNotIn("hot", update(plugin, config, {"hot":True}))
+        config.extra_body = {"realtime_metadata":{"output_id":"fixture"}, "semantic":True}
+        with self.assertRaisesRegex(ValueError, "Semantic interrupt is unavailable"):
+            update(plugin, config, {"hot":True})
+
     def test_text_request_finishes_at_llm_without_tts_and_prior_audio_request_is_unchanged(self):
         path = (Path(__file__).resolve().parents[1]
                 / "plugins/omniduplex_native/cascade.py")
