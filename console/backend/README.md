@@ -246,7 +246,7 @@ text 模式验证实际文本生成是否返回随机标识；function 模式验
 
 管理员 GET /api/admin/providers/{provider_id}/usage 支持按控制台时区解释的日期 start/end（含首尾，最长 31 天，默认当天）、历史 model_id（目录 ID）、app_id、key_id 筛选，返回会话数、观察到的完成请求数、有效用量请求数、缺失用量数、输入/输出 token 及按模型目录 ID 和历史上游模型名分组的明细。仅同一 issuer 可查，普通用户不可读取跨应用 Provider 用量。
 
-GET /api/admin/providers/{provider_id}/balance 可选 model_id 查询独立模型密钥所对应的账户，否则查询 Provider 默认密钥；模型无独立密钥时继承 Provider 密钥。DeepSeek 使用官方只读 GET https://api.deepseek.com/user/balance（https://api-docs.deepseek.com/api/get-user-balance/），保留币种、总余额、赠金、充值余额及是否可调用，不聚合不同账户余额。固定官方地址，不跟随重定向，超时及限长，不持久化余额或原始响应，凭据轮换后旧查询结果标为 stale；只有管理员可发起。其他供应商返回 unsupported，不猜测私有接口：硅基流动于 2026-08-14 停止旧 /user/info（https://docs.siliconflow.cn/docs/release-notes/overview?release=api-service-adjustment-userinfo-endpoint-deprecation）；千问相关云账务需要独立的 RAM 授权（https://www.alibabacloud.com/help/en/user-center/developer-reference/api-bssopenapi-2017-12-14-queryaccountbalance）；未确认 MiniMax 的标准推理 Key 账户余额 API；vLLM/Xinference 自托管无统一云余额。余额不是模型可用性探测。
+GET /api/admin/providers/{provider_id}/balance 可选 model_id 查询独立模型密钥所对应的账户，否则查询 Provider 默认密钥；模型无独立密钥时继承 Provider 密钥。仅允许管理员查询同身份域供应商。DeepSeek 使用[官方余额 API](https://api-docs.deepseek.com/api/get-user-balance/)，保留总余额、赠金、充值余额及是否可调用。MiniMax 按[官方 CLI 按量钱包](https://github.com/MiniMax-AI/cli/blob/v1.0.28/src/client/endpoints.ts#L46-L85)使用 `sk-api-` 密钥：国内连接查询 `api.minimax.cn`（CNY），国际查询 `api.minimax.io`（USD）；余额取 `available_amount`，另保留现金、代金券、信用、欠款字段。不查询 M Plan 套餐次数，不用金额推断模型是否可用。仅访问固定官方地址，不跟随重定向，无数据库持久化；凭据或配置变化使旧结果标为 stale。真实零值/负余额照常返回，缺字段或请求失败不显示为 0。其他供应商返回 unsupported：硅基流动已停止旧 `/user/info`，千问需独立 RAM 账务授权，自托管无统一账号余额。
 
 需先升级数据库及 Console，再同步升级 Native Head 以采集新增请求级标记；现有 API LLM Worker 保持官方推理适配器。未改 UI 页面、组件、布局、交互或视觉基线。新增界面仍需原型审核。回归测试覆盖请求去重、缺失用量、历史模型归属、租户隔离、会话清理、官方余额请求契约、模型凭据继承/隔离和轮换；真实供应商及部署验收待完成。
 
