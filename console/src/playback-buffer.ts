@@ -30,7 +30,7 @@ type IO<T>={
   report:(metrics:PlaybackDiagnostics)=>void
   failed:()=>void
 }
-const presets={
+export const playbackPresets={
   balanced:{initial:240,refill:240,wait:400},
   stable:{initial:320,refill:400,wait:600}
 }
@@ -78,7 +78,7 @@ export class PlaybackBuffer<T> {
     this.open(id)
     const row=this.rows.get(id)
     if(!row)return
-    const config=presets[this.preset]
+    const config=playbackPresets[this.preset]
     const audioNow=this.io.clock()
     if(row.scheduledEnd!==undefined&&row.gapStart===undefined){
       if(audioNow>row.scheduledEnd+drainTolerance){

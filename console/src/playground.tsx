@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { memo, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -13,7 +13,7 @@ import { LatencySummary, PlaygroundResponse } from './playground-performance'
 import { PlaygroundOverrideDialog, usePlaygroundToolGrants } from './playground-settings'
 import { recordResponseLink, usePlaygroundTurns, type LiveTrace, type ResponseLinks, type Turn } from './playground-turns'
 import { LiveBrandWave } from './playground-wave'
-import { PlaybackBufferSetting } from './playground-playback-setting'
+import { DuckVolumeSetting,PlaybackBufferSetting,loadDuckVolume,saveDuckVolume } from './playground-playback-setting'
 import { loadPlaybackPreset,savePlaybackPreset,type PlaybackDiagnostics } from './playback-buffer'
 import { appModes, isRealtimeModel, canConnectApp, type RealtimeModel } from './app-modes'
 import './playground.css'
@@ -186,7 +186,16 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const [overrides,setOverrides]=useState<PlaygroundOverrides>({})
   const [adjust,setAdjust]=useState(false)
   const [playbackPreset,setPlaybackPreset]=useState(loadPlaybackPreset)
-  const [playbackDiagnostics,setPlaybackDiagnostics]=useState<PlaybackDiagnostics>()
+  const playbackDiagnostics=useRef<PlaybackDiagnostics|undefined>(undefined)
+  const [duckVolume,setDuckVolume]=useState(loadDuckVolume)
+  const [settingsTab,setSettingsTab]=useState<'session'|'client'>('session')
+  function navigateSettingsTab(event:KeyboardEvent,active:'session'|'client'){
+    if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return
+    event.preventDefault()
+    const target=event.key==='Home'?'session':event.key==='End'?'client':active==='client'?'session':'client'
+    setSettingsTab(target)
+    event.currentTarget.parentElement?.querySelector<HTMLElement>('#pg-settings-tab-'+target)?.focus()
+  }
   const [textOnly,setTextOnly]=useState(false)
   const [outputDraft,setOutputDraft]=useState<boolean>()
   const [outputMode,setOutputMode]=useState<OutputMode>()
@@ -221,6 +230,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const defaultAudio=auraText&&canOverride?false:defaults?.output_audio??!auraText
   const desiredAudio=canOverride&&app?.model==='cascade'?(outputDraft??defaultAudio):defaultAudio
   const audioOn=connected?outputMode?.audio??desiredAudio:desiredAudio
+  const showDuck=Boolean(app?.model==='cascade'&&canOverride&&semantic&&desiredAudio)
   const incompatible=(!canOverride&&defaults?.output_text===false)||(semantic&&!desiredAudio)||(auraText&&desiredAudio)
   const canChangeOutput=Boolean(app&&canOverride&&(connected?outputMode?.canUpdate:
     phase!=='连接中'&&app.model==='cascade'&&!semantic))
@@ -250,13 +260,13 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     setInputs(new Map())
     setPackets(new Map())
     setDetail(undefined)
-    setPlaybackDiagnostics(undefined)
+    playbackDiagnostics.current=undefined
     level.current=0
     const seenLines=new Set<string>()
     let lastLine:string|undefined
     const call=new Call({
       waiting:setWaiting,
-      playbackDiagnostics:setPlaybackDiagnostics,
+      playbackDiagnostics:metrics=>{playbackDiagnostics.current=metrics},
       interruptible:setInterruptible,
       level:rms=>{level.current=rms},
       response:record=>setLinks(previous=>recordResponseLink(previous,record)),
@@ -305,7 +315,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     },textOnly,playbackPreset)
     active.current=call
     void call.start(app.id,app.model,csrf,defaults?.allow_override===false?'':instructions??'',
-      desiredAudio,effective,defaults?.vad_mode??'semantic_vad')
+      desiredAudio,showDuck?{...effective,duck_volume:duckVolume}:effective,defaults?.vad_mode??'semantic_vad')
   }
 
   function submitText(){
@@ -442,20 +452,34 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
         </form>
       </section>
       {config&&<div className="labConfig" id="labControls">
-        <section className="panel appForm">
+        <section className="panel">
+          <div className="pgSettingsTabs" role="tablist" aria-label="Playground 配置">
+            {(['session','client'] as const).map(id=><Button key={id}
+              type="text" role="tab" id={'pg-settings-tab-'+id} aria-selected={id===settingsTab}
+              aria-controls={'pg-settings-'+id} tabIndex={id===settingsTab?0:-1}
+              onClick={()=>setSettingsTab(id)} onKeyDown={event=>navigateSettingsTab(event,id)}>
+              {id==='session'?'会话参数':'客户端设置'}
+            </Button>)}
+          </div>
+          <div id="pg-settings-session" className="appForm" role="tabpanel" tabIndex={0} hidden={settingsTab!=='session'} aria-labelledby="pg-settings-tab-session">
           <div className="title"><h2>会话参数</h2>{app&&<Button type="link" icon={<Icon name="SlidersHorizontal" size={16}/>} disabled={busy||!canOverride} onClick={()=>setAdjust(true)}>调整</Button>}</div>
           <dl><dt>Temperature</dt><dd>{effective.temperature??defaults?.temperature??'服务默认'}</dd>
             <dt>最大输出</dt><dd>{effective.max_tokens??defaults?.max_tokens??'服务默认'}</dd>
             <dt>TTS 绑定</dt><dd>{app?.tts_model_id?'API TTS':'本地 TTS'}</dd>
             <dt>发音人</dt><dd>{app?.tts_model_id?(effective.tts_parameters?.voice??app.tts_parameters?.voice??'模型默认'):(effective.tts_speaker??defaults?.tts_speaker??'服务默认')}</dd>
             <dt>打断策略</dt><dd>{overlap==='semantic_interrupt'?'语义打断':overlap==='listen_only'?'播放期间聆听':overlap==='barge_in_on_speech'?'立即打断':'服务默认'}</dd></dl>
-          <PlaybackBufferSetting preset={playbackPreset} locked={busy} metrics={playbackDiagnostics}
-            update={value=>{setPlaybackPreset(value);savePlaybackPreset(value)}}/>
           <label className="pgPrompt">系统提示词<Input.TextArea rows={3} maxLength={8000} value={prompt} readOnly={busy||!canOverride} aria-label="系统提示词"
             onChange={e=>setInstructions(e.target.value)}/></label>
           <small>{defaults?.allow_override===false?'应用禁止客户端覆盖。':instructions===undefined?'应用默认 · 修改后用于下次调试连接':'临时提示词用于下次调试连接。'}</small>
           {!busy&&canOverride&&instructions!==undefined&&<Button type="link" onClick={()=>setInstructions(undefined)}>恢复应用提示词</Button>}
           {preferences.error&&<Notice>暂时无法读取配置预览，实际参数以网关为准。</Notice>}
+          </div>
+          <div id="pg-settings-client" className="appForm" role="tabpanel" tabIndex={0} hidden={settingsTab!=='client'} aria-labelledby="pg-settings-tab-client">
+            <PlaybackBufferSetting preset={playbackPreset} locked={busy} audioOut={audioOn}
+              update={value=>{setPlaybackPreset(value);savePlaybackPreset(value)}}/>
+            {showDuck&&<DuckVolumeSetting value={duckVolume} locked={busy}
+              update={value=>{setDuckVolume(value);saveDuckVolume(value)}}/>}
+          </div>
         </section>
         <section className="panel"><div className="title"><h2>会话工具</h2>{app&&<Button type="link" href={'/apps/'+app.id+'/tools'}>授权</Button>}</div>
           {grants.isPending&&app?<small>正在加载已授权工具…</small>:grants.isError?<Alert type="error" message="无法读取应用工具授权"

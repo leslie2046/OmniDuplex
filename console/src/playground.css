@@ -123,6 +123,13 @@
 }
 
 .pgPlaybackSetting { display:grid;min-width:0;gap:var(--od-space-2) }
-.pgPlaybackDiagnostics { border-block-start:1px solid var(--od-line);min-width:0 }
-.pgPlaybackDiagnostics summary { align-content:center;min-block-size:var(--od-hit);cursor:pointer }
-.pgPlaybackDiagnostics dl { margin-block:0 var(--od-space-2) }
+.pgSettingsTabs { display:flex;gap:var(--od-space-2);border-bottom:1px solid var(--od-line);margin-bottom:var(--od-space-3) }
+.pgSettingsTabs [role=tab][aria-selected=true] { color:var(--od-link);border-bottom:2px solid currentColor }
+.labConfig [role=tabpanel][hidden] { display:none }
+.pgPlaybackSetting h3 { margin:var(--od-space-2) 0 0 }
+.pgPlaybackPresets { width:100%;border-collapse:collapse;table-layout:fixed;font-size:var(--od-caption);font-variant-numeric:tabular-nums }
+.pgPlaybackPresets th,.pgPlaybackPresets td { padding:var(--od-space-2) var(--od-space-1);text-align:center;overflow-wrap:anywhere;border-bottom:1px solid var(--od-line) }
+.pgPlaybackPresets tr>:first-child { width:39%;text-align:start }
+.pgPlaybackPresets tbody th { font-weight:400;color:var(--od-muted) }
+.pgPlaybackPresets [data-selected=true] { background:var(--od-selected);color:var(--od-link);font-weight:600 }
+.pgClientDuck { border-top:1px solid var(--od-line);padding-top:var(--od-space-3) }

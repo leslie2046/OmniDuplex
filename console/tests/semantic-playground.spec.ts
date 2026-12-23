@@ -31,8 +31,11 @@ async function chooseSemantic(page:Page) {
   await expect(page.getByRole('option',{name:'立即打断'})).toBeVisible()
   await expect(page.getByRole('option',{name:'播放期间聆听'})).toBeVisible()
   await page.getByRole('option',{name:'语义打断'}).click()
-  await expect(slider).toHaveAttribute('aria-valuenow','30')
+  await expect(slider).toHaveCount(0)
   await dialog.getByRole('button',{name:/^应\s*用$/}).click()
+  await page.getByRole('tab',{name:'客户端设置'}).click()
+  const gain=page.getByRole('slider',{name:'降低音量至'})
+  await expect(gain).toHaveAttribute('aria-valuenow','30')
   await page.getByRole('button',{name:'开始通话',exact:true}).click()
 }
 
@@ -137,7 +140,7 @@ test('仍可选播放期间聆听；没有降音量选项或新协议字段',asy
   const strategy=dialog.getByRole('combobox',{name:'调试打断策略'})
   await strategy.press('ArrowDown')
   await page.getByRole('option',{name:'语义打断'}).click()
-  await expect(dialog.getByRole('slider',{name:'降低音量至'})).toBeVisible()
+  await expect(dialog.getByRole('slider',{name:'降低音量至'})).toHaveCount(0)
   await strategy.press('ArrowDown')
   await page.getByRole('option',{name:'播放期间聆听'}).click()
   await expect(dialog.getByRole('slider',{name:'降低音量至'})).toHaveCount(0)
@@ -155,5 +158,43 @@ test('应用禁止覆盖时不能选择语义打断',async({page})=>{
     defaults:{allow_override:false,overlap_policy:'listen_only'}}}))
   await page.goto('/playground')
   await expect(page.getByRole('button',{name:'调整',exact:true})).toBeDisabled()
+  await page.getByRole('tab',{name:'客户端设置'}).click()
   await expect(page.getByRole('slider',{name:'降低音量至'})).toHaveCount(0)
+})
+
+for(const remote of [false,true])test(`客户端设置降低音量仅在浏览器并在连线期间锁定：${remote?'API ASR':'本地 ASR'}`,async({page})=>{
+  if(remote)await useApiAsr(page)
+  const updates:Record<string,unknown>[]=[]
+  await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
+    ws.onMessage(raw=>{
+      const event=JSON.parse(String(raw))
+      if(event.type==='session.update'){
+        updates.push(event.session)
+        ws.send(JSON.stringify(playgroundOpened(event,{omniduplex_semantic_interrupt:true})))
+      }
+    })
+  })
+  async function choose(){
+    await page.getByRole('button',{name:'调整',exact:true}).click()
+    const dialog=page.getByRole('dialog')
+    await dialog.getByRole('combobox',{name:'调试打断策略'}).press('ArrowDown')
+    await page.getByRole('option',{name:'语义打断'}).click()
+    await dialog.getByRole('button',{name:/^应\s*用$/}).click()
+    await page.getByRole('tab',{name:'客户端设置'}).click()
+  }
+  await page.goto('/playground')
+  await choose()
+  const gain=page.getByRole('slider',{name:'降低音量至'})
+  await gain.focus()
+  await gain.press('ArrowRight')
+  await expect(gain).toHaveAttribute('aria-valuenow','31')
+  await page.reload()
+  await choose()
+  await expect(gain).toHaveAttribute('aria-valuenow','31')
+  await page.getByRole('button',{name:'开始通话',exact:true}).click()
+  await expect(page.getByRole('button',{name:'结束通话',exact:true})).toBeVisible()
+  await expect(gain).toHaveAttribute('aria-disabled','true')
+  expect(updates).toHaveLength(1)
+  expect(updates[0].extra_body).not.toHaveProperty('duck_volume')
+  await page.getByRole('button',{name:'结束通话',exact:true}).click()
 })
