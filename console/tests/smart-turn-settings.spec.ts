@@ -31,44 +31,25 @@ async function mock(page:Page,{mode='cascade',legacy=700,available=true,saved}:{
   })
   return writes
 }
-async function pick(page:Page,field:string,label:string){
-  const trigger=page.getByRole('combobox',{name:field,exact:true})
-  if(await trigger.getAttribute('aria-expanded')!=='true')await trigger.press('ArrowDown')
+const combo=(page:Page,field:string)=>page.getByRole('combobox',{name:field,exact:true})
+
+async function ownedMenu(page:Page,field:string){
+  const trigger=combo(page,field)
   await expect(trigger).toHaveAttribute('aria-expanded','true')
-  // The previous popup can still be mounted while changing modes remounts this
-  // combobox. Read options and focus from the live trigger's owned popup together.
-  const readMenu=()=>trigger.evaluate(el=>{
-    const popup=el.ownerDocument.getElementById(el.getAttribute('aria-controls')??'')
-    const choices=Array.from(popup?.querySelectorAll('[role="option"]:not([aria-disabled="true"])')??[])
-    return {
-      labels:choices.map(choice=>choice.getAttribute('aria-label')??choice.textContent?.trim()??''),
-      selected:choices.findIndex(choice=>choice.getAttribute('aria-selected')==='true'),
-      active:choices.findIndex(choice=>choice.id===el.getAttribute('aria-activedescendant')),
-    }
-  })
-  // rc-select may briefly highlight the first item before restoring the saved
-  // selection. Start keyboard navigation only once that state has settled.
-  let menu:{labels:string[];selected:number;active:number}
-  await expect.poll(async ()=>{
-    menu=await readMenu()
-    return menu.labels.includes(label)&&menu.active>=0&&(menu.selected<0||menu.selected===menu.active)
-  }).toBe(true)
-  const target=menu!.labels.indexOf(label)
-  let current=menu!.active
-  while(current!==target){
-    const offset=current<target?1:-1
-    await trigger.press(offset===1?'ArrowDown':'ArrowUp')
-    current+=offset
-    await expect.poll(async ()=>{
-      const live=await readMenu()
-      return live.labels[live.active]
-    }).toBe(menu!.labels[current])
-  }
-  await expect.poll(async ()=>{
-    const live=await readMenu()
-    return live.labels[live.active]
-  }).toBe(label)
-  await trigger.press('Enter')
+  const id=await trigger.getAttribute('aria-controls')
+  expect(id).toBeTruthy()
+  const menu=page.locator('[role="listbox"][id='+JSON.stringify(id)+']')
+  await expect(menu).toBeVisible()
+  return {trigger,menu}
+}
+
+async function pick(page:Page,field:string,label:string){
+  const trigger=combo(page,field)
+  if(await trigger.getAttribute('aria-expanded')!=='true')await trigger.press('ArrowDown')
+  const {menu}=await ownedMenu(page,field)
+  // Verify the configuration flow independently from the widget's asynchronously
+  // restored keyboard highlight; select the actual option of the open trigger.
+  await menu.getByRole('option',{name:label,exact:true}).click()
   await expect(trigger).toHaveAttribute('aria-expanded','false')
 }
 async function confirm(page:Page){
@@ -114,8 +95,8 @@ test('不提供沿用当前选项，已有静音及锁保留，保存无关字�
   expect(writes[0].defaults).not.toHaveProperty('smart_turn')
 })
 
-test('键盘选择只读取当前组合框关联的菜单，不读取残留菜单',async({page})=>{
-  await mock(page)
+test('键盘方向键与 Enter 只操作当前组合框，不读取残留菜单',async({page})=>{
+  await mock(page,{saved:{preset:'fast',preset_version:'console_v1'}})
   await page.goto('/apps/smart-turn/defaults')
   // Represent a departing portal with the same option and a different ID.
   await page.evaluate(()=>{
@@ -130,9 +111,24 @@ test('键盘选择只读取当前组合框关联的菜单，不读取残留菜�
     stale.append(fake)
     document.body.prepend(stale)
   })
-  await pick(page,'轮次判停档位','更快')
-  await expectParameters(page,['300','900','0.5'])
-  await expect(presetLabel(page,'更快')).toBeVisible()
+  const field='轮次判停档位'
+  await combo(page,field).press('ArrowDown')
+  const {trigger,menu}=await ownedMenu(page,field)
+  const fast=menu.getByRole('option',{name:'更快',exact:true})
+  const balanced=menu.getByRole('option',{name:'均衡',exact:true})
+  const patient=menu.getByRole('option',{name:'更耐心',exact:true})
+  await expect(fast).toHaveAttribute('aria-selected','true')
+  await expect(trigger).toHaveAttribute('aria-activedescendant',(await fast.getAttribute('id'))!)
+  await page.keyboard.press('ArrowDown')
+  await expect(trigger).toHaveAttribute('aria-activedescendant',(await balanced.getAttribute('id'))!)
+  await page.keyboard.press('ArrowDown')
+  await expect(trigger).toHaveAttribute('aria-activedescendant',(await patient.getAttribute('id'))!)
+  await page.keyboard.press('ArrowUp')
+  await expect(trigger).toHaveAttribute('aria-activedescendant',(await balanced.getAttribute('id'))!)
+  await page.keyboard.press('Enter')
+  await expect(trigger).toHaveAttribute('aria-expanded','false')
+  await expectParameters(page,['500','1500','0.5'])
+  await expect(presetLabel(page,'均衡')).toBeVisible()
   await expect(page.getByRole('listbox',{name:'残留菜单样本'})).toBeVisible()
 })
 
@@ -140,9 +136,10 @@ for(const width of [1280,800])test(`语义VAD 自定义校验、切换 VAD 保�
   await page.setViewportSize({width,height:720})
   const writes=await mock(page)
   await page.goto('/apps/smart-turn/defaults')
-  await page.getByRole('combobox',{name:'轮次检测',exact:true}).press('ArrowDown')
-  await expect(page.getByRole('option',{name:'语义VAD',exact:true})).toBeVisible()
-  await expect(page.getByRole('option',{name:'VAD',exact:true})).toBeVisible()
+  await combo(page,'轮次检测').press('ArrowDown')
+  const {menu}=await ownedMenu(page,'轮次检测')
+  await expect(menu.getByRole('option',{name:'语义VAD',exact:true})).toBeVisible()
+  await expect(menu.getByRole('option',{name:'VAD',exact:true})).toBeVisible()
   await pick(page,'轮次检测','语义VAD')
   await pick(page,'轮次判停档位','更快')
   await expectParameters(page,['300','900','0.5'])
