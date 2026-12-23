@@ -1,3 +1,4 @@
+import {playgroundOpened, startPlaygroundText} from './playground-mode-fixture'
 import {createHash} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
 import {localLlmCatalog,modelSchema} from './config-fixture'
@@ -27,7 +28,8 @@ test('应用直达、音频收发、转写、挂断与重新签票',async({page}
       const event=JSON.parse(String(raw))
       if(event.type==='session.update') {
         expect(event.session.model).toBe(app.model)
-        ws.send(JSON.stringify({type:tickets===1?'session.created':'session.updated'}))
+        if(tickets===1)ws.send(JSON.stringify({type:'session.created'}))
+        ws.send(JSON.stringify(playgroundOpened(event)))
       }
       if(event.type==='playback.ack') acks++
       if(event.type==='conversation.item.create'&&event.item.content?.[0]?.text==='通话内的文字')typedId=event.item.id
@@ -73,7 +75,6 @@ test('应用直达、音频收发、转写、挂断与重新签票',async({page}
     expect(Buffer.from(packet.audio??packet.delta,'base64')).toHaveLength(bytes)
   }
   await page.keyboard.press('Escape')
-  await page.getByRole('button',{name:'文本输入',exact:true}).click()
   await page.getByLabel('输入消息').fill('通话内的文字')
   await page.getByRole('button',{name:'发送文字'}).click()
   await expect(page.getByRole('log').locator('strong')).toHaveText('通话内的回复')
@@ -115,7 +116,7 @@ test('文本调试不申请麦克风，支持多轮、流式回复和断线重�
       if(e.type==='session.update'){
         expect(e.session).toMatchObject({model:app.model,modalities:['text'],turn_detection:null,
           instructions:'简短回复',extra_body:{auto_response:false}})
-        ws.send(JSON.stringify({type:'session.created'}))
+        ws.send(JSON.stringify(playgroundOpened(e)))
       }else if(e.type==='conversation.item.create'){
         expect(e.item.role).toBe('user')
         expect(e.item.content[0].type).toBe('input_text')
@@ -133,7 +134,7 @@ test('文本调试不申请麦克风，支持多轮、流式回复和断线重�
   await page.setViewportSize({width:390,height:844})
   await page.goto('/playground')
   await page.getByLabel('系统提示词').fill('简短回复')
-  await page.getByRole('button',{name:'文本输入'}).click()
+  await startPlaygroundText(page,true)
   const input=page.getByLabel('输入消息')
   await expect(input).toBeVisible()
   await expect(page.getByRole('button',{name:'静音',exact:true})).toHaveCount(0)
@@ -178,16 +179,21 @@ test('文本调试不申请麦克风，支持多轮、流式回复和断线重�
   await page.keyboard.press('Escape')
   await expect(showEvents).toBeFocused()
   await expect(page.getByRole('log')).toContainText('回答1')
-  await expect(page.getByText('结束对话')).toBeVisible()
+  await expect(page.getByText('结束通话')).toBeVisible()
   expect(tickets).toBe(1)
   disconnect()
   await expect(page.getByRole('alert')).toContainText('连接已断开')
   await input.fill('重新连接后发送')
   await input.press('Enter')
+  expect(tickets).toBe(1)
+  await page.getByRole('button',{name:'开始通话',exact:true}).click()
+  await expect(page.getByRole('button',{name:'结束通话',exact:true})).toBeVisible()
+  await expect(input).toHaveValue('重新连接后发送')
+  await input.press('Enter')
   await expect(page.getByRole('log')).toContainText('重新连接后发送')
   await expect(page.getByRole('log')).not.toContainText('回答1')
   expect(tickets).toBe(2)
-  await page.getByText('结束对话').click()
+  await page.getByText('结束通话').click()
   await expect(page).not.toHaveTitle('请求了麦克风')
 })
 
@@ -262,7 +268,7 @@ test('创建 AURA 应用并在线使用文本和语音',async({page})=>{
             model:'aura',modalities:++sessions===1?['text']:['text','audio'],
             extra_body:{auto_response:false,presence_penalty:0,repetition_penalty:1}
           })
-          send({type:'session.updated'})
+          send(playgroundOpened(event))
           break
         case 'conversation.item.create':
           expect(event.item.content).toEqual([{type:'input_text',text:'你好 AURA'}])
@@ -301,12 +307,14 @@ test('创建 AURA 应用并在线使用文本和语音',async({page})=>{
   await expect(page.getByText(/\/v1\/realtime\?model=aura/)).toBeVisible()
   await page.getByRole('link',{name:'在线调试'}).click()
   await expect(page.getByText(/AURA 2\s*·\s*aura/)).toBeVisible()
-  await page.getByRole('button',{name:'文本输入',exact:true}).click()
+  await startPlaygroundText(page)
   const input=page.getByLabel('输入消息')
   await input.fill('你好 AURA')
   await input.press('Enter')
   await expect(page.getByRole('log')).toContainText('AURA 文本回复')
-  await page.getByRole('button',{name:'结束对话'}).click()
+  await page.getByRole('button',{name:'结束通话'}).click()
+  await page.getByRole('combobox',{name:'输入模式'}).press('ArrowDown')
+  await page.getByRole('option',{name:'语音＋文本输入',exact:true}).click()
   await page.getByRole('button',{name:'开始通话'}).click()
   await expect(page.getByRole('log')).toContainText('语音输入')
   await expect(page.getByRole('log')).toContainText('AURA 语音回复')
@@ -327,7 +335,7 @@ test('云端工具保留等待状态，显示 Logo、结果与输入输出',asyn
     ws.onMessage(raw=>{
       const e=JSON.parse(String(raw))
       const send=(event:object)=>ws.send(JSON.stringify(event))
-      if(e.type==='session.update') send({type:'session.updated'})
+      if(e.type==='session.update') send(playgroundOpened(e))
       if(e.type==='response.create'){
         send({type:'response.done',response:{id:'r1',status:'completed'},console_mcp_pending:true})
         send({type:'console.mcp.started',response_id:'r1',call_id:'c1',name:'juhe__get_weather',request_id:'request-1',status:'running',arguments:'{"city":"杭州"}'})
@@ -341,7 +349,7 @@ test('云端工具保留等待状态，显示 Logo、结果与输入输出',asyn
     })
   })
   await page.goto('/playground')
-  await page.getByRole('button',{name:'文本输入',exact:true}).click()
+  await startPlaygroundText(page)
   const input=page.getByLabel('输入消息')
   await input.fill('查询')
   await input.press('Enter')
@@ -375,7 +383,7 @@ test('云端工具保留等待状态，显示 Logo、结果与输入输出',asyn
   expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe('**工具调用完成**')
   await input.fill('下一轮')
   await expect(page.getByRole('button',{name:'发送文字',exact:true})).toBeEnabled()
-  await page.getByRole('button',{name:'结束对话'}).click()
+  await page.getByRole('button',{name:'结束通话'}).click()
 })
 
 
@@ -404,7 +412,7 @@ test('应用会话默认值保存并由 Playground 继承锁定字段',async({pa
         expect(event.session).not.toHaveProperty('temperature')
         expect(event.session).not.toHaveProperty('max_tokens')
         initialized=true
-        ws.send(JSON.stringify({type:'session.updated'}))
+        ws.send(JSON.stringify(playgroundOpened(event)))
       }
     })
   })
@@ -437,12 +445,12 @@ test('应用会话默认值保存并由 Playground 继承锁定字段',async({pa
   await expect(page.getByLabel('系统提示词')).toHaveValue('应用默认提示词')
   await expect(page.getByLabel('系统提示词')).toHaveAttribute('readonly','')
   await expect(page.getByText('Vivian',{exact:true})).toBeVisible()
-  await page.getByRole('button',{name:'文本输入',exact:true}).click()
+  await startPlaygroundText(page)
   await page.getByLabel('输入消息').fill('测试已保存的提示词')
   await page.getByLabel('输入消息').press('Enter')
   await expect.poll(()=>initialized).toBe(true)
   await expect(page.getByLabel('输入消息')).toBeVisible()
-  await page.getByRole('button',{name:'结束对话'}).click()
+  await page.getByRole('button',{name:'结束通话'}).click()
 })
 
 
@@ -452,7 +460,7 @@ test('Playground 展示真实响应性能并保留未上报字段',async({page})
     ws.onMessage(raw=>{
       const event=JSON.parse(String(raw))
       const send=(e:object)=>ws.send(JSON.stringify(e))
-      if(event.type==='session.update') send({type:'session.updated'})
+      if(event.type==='session.update') send(playgroundOpened(event))
       if(event.type==='response.create'){
         send({type:'response.output_text.delta',response_id:'r',delta:'有阶段观测的回复'})
         send({type:'response.done',response:{id:'r',status:'completed'}})
@@ -464,7 +472,7 @@ test('Playground 展示真实响应性能并保留未上报字段',async({page})
     })
   })
   await page.goto('/playground')
-  await page.getByRole('button',{name:'文本输入',exact:true}).click()
+  await startPlaygroundText(page)
   await page.getByLabel('输入消息').fill('查询性能')
   await page.getByLabel('输入消息').press('Enter')
   await page.getByRole('button',{name:'第 1 轮性能指标'}).click()
@@ -476,7 +484,7 @@ test('Playground 展示真实响应性能并保留未上报字段',async({page})
   await expect(details).not.toContainText('浏览器首播')
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  await page.getByRole('button',{name:'结束对话'}).click()
+  await page.getByRole('button',{name:'结束通话'}).click()
 })
 
 test('Playground 按协议标识关联气泡与性能，保留无关联、取消及无观测状态',async({page})=>{
@@ -499,7 +507,7 @@ test('Playground 按协议标识关联气泡与性能，保留无关联、取消
     }
     ws.onMessage(raw=>{
       const e=JSON.parse(String(raw))
-      if(e.type==='session.update')send({type:'session.updated'})
+      if(e.type==='session.update')send(playgroundOpened(e))
       if(e.type==='conversation.item.create')input=e.item.id
       if(e.type==='response.create'){
         const i=++turn,id='r-'+i
@@ -519,7 +527,7 @@ test('Playground 按协议标识关联气泡与性能，保留无关联、取消
     })
   })
   await page.goto('/playground')
-  await page.getByRole('button',{name:'文本输入',exact:true}).click()
+  await startPlaygroundText(page)
   const input=page.getByLabel('输入消息')
   await input.fill('第一问')
   await input.press('Enter')
@@ -581,7 +589,7 @@ test('语音 Native 明确回填轮次、空状态保持指标布局，打断不
     }
     ws.onMessage(raw=>{
       const event=JSON.parse(String(raw))
-      if(event.type==='session.update')send({type:'session.updated'})
+      if(event.type==='session.update')send(playgroundOpened(event))
       if(event.type==='input_audio_buffer.append'&&!sent){
         sent=true
         send({type:'conversation.item.input_audio_transcription.completed',item_id:'voice-one',transcript:'第一轮语音'})
@@ -656,7 +664,7 @@ test('授权工具、临时参数实际进入连接，波形仅随输入讲话�
       const event=JSON.parse(String(raw))
       if(event.type==='session.update'){
         session=event.session
-        emit({type:'session.created'})
+        emit(playgroundOpened(event))
       }
     })
   })

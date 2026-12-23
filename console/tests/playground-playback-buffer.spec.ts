@@ -58,7 +58,7 @@ async function wire(page:Page){
     ws.onMessage(raw=>{
       const event:Event=JSON.parse(String(raw))
       outbound.push(event)
-      if(event.type==='session.update')emit({type:'session.updated',session:{omniduplex_semantic_interrupt:true}})
+      if(event.type==='session.update')emit(playgroundOpened(event,{omniduplex_semantic_interrupt:true}))
     })
   })
   return {emit:(e:object)=>emit(e),outbound, acks:()=>outbound.filter(e=>e.type===sentType)}
@@ -189,3 +189,4 @@ for(const width of [1440,390])for(const theme of ['light','dark'])test(`播放�
   await expect(page.getByText('预计首播等待',{exact:true})).toBeVisible()
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
 })
+import {playgroundOpened} from './playground-mode-fixture'

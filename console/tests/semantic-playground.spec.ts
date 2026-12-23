@@ -1,3 +1,4 @@
+import {playgroundOpened} from './playground-mode-fixture'
 import {expect,test,type Page} from '@playwright/test'
 import {modelSchema} from './config-fixture'
 
@@ -58,7 +59,7 @@ test('开口先降音，No 恢复同一播放；确认清除时不误给旧回�
           turn_detection:{type:'server_vad',interrupt_response:false,create_response:true}})
         expect(event.session.extra_body).not.toHaveProperty('duck_volume')
         emit({type:'session.created'})
-        emit({type:'session.updated',session:{omniduplex_semantic_interrupt:true}})
+        emit(playgroundOpened(event,{omniduplex_semantic_interrupt:true}))
       }
     })
   })
@@ -102,7 +103,7 @@ test('旧 Head 不确认时明确提示，不上传麦克风帧',async({page})=>
       types.push(event.type)
       if(event.type==='session.update'){
         ws.send(JSON.stringify({type:'session.created'}))
-        ws.send(JSON.stringify({type:'session.updated',session:{}}))
+        ws.send(JSON.stringify(playgroundOpened(event)))
       }
     })
   })
@@ -120,7 +121,7 @@ test('仍可选播放期间聆听；没有降音量选项或新协议字段',asy
       const event=JSON.parse(String(raw))
       if(event.type==='session.update'){
         sent.push(event.session)
-        ws.send(JSON.stringify({type:'session.updated'}))
+        ws.send(JSON.stringify(playgroundOpened(event)))
       }
     })
   })

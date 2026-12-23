@@ -12,6 +12,8 @@ on:
       - 'plugins/omniduplex_native/patch_streaming_asr.py'
       - 'plugins/omniduplex_native/*semantic_interrupt*.py'
       - 'tests/test_semantic_interrupt*.py'
+      - 'plugins/omniduplex_native/patch_console_output_modes.py'
+      - 'tests/test_console_output_modes.py'
       - 'plugins/omniduplex_native/patch_aura_parity.py'
       - 'scripts/_stages.sh'
       - 'scripts/shared_smoke.py'
@@ -82,6 +84,7 @@ jobs:
       - run: python -m unittest discover -s tests -p 'test_semantic_interrupt*.py' -v
         env:
           PYTHONPATH: plugins
+      - run: python -m unittest discover -s tests -p 'test_console_output_modes.py' -v
       - run: python -m unittest discover -s tests -p test_otel_logs.py -v
         env:
           PYTHONPATH: plugins
