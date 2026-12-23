@@ -137,10 +137,11 @@ async def transcribe(config, wav, *, transport=None):
                                          follow_redirects=False) as client:
                 async with client.stream("POST", config.endpoint, headers=headers,
                         data={"model": config.model}, files={"file": ("turn.wav", wav, "audio/wav")}) as response:
-                    if response.status_code == 429:
-                        raise ApiASRRateLimited("ASR provider HTTP 429")
                     if response.status_code != 200:
-                        raise ApiASRError("ASR provider request failed")
+                        failure = (ApiASRRateLimited("ASR provider HTTP 429") if response.status_code == 429
+                                   else ApiASRError("ASR provider request failed"))
+                        failure.http_status = response.status_code
+                        raise failure
                     raw = bytearray()
                     async for chunk in response.aiter_bytes(chunk_size=8192):
                         if len(raw) + len(chunk) > MAX_RESPONSE:

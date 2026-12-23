@@ -10,7 +10,9 @@ ATTEMPT_EDITS = [
      "    owned_precreated_response_id: str | None = None\n"),
     ("            if append_ok:\n                model_state.context_locked = True\n",
      """            from omniduplex_native.api_asr_observation import EMPTY_ASR_TURN
-            if emitted_response is EMPTY_ASR_TURN:
+            from omniduplex_native.provider_turn_failure import TurnFailure
+            failure = emitted_response if isinstance(emitted_response, TurnFailure) else None
+            if emitted_response is EMPTY_ASR_TURN or failure is not None:
                 if self.pcm_reservation is not None and self.pcm_reservation.active:
                     self.pcm_reservation.commit()
                     session.release_input_bytes(self.pcm_reservation.byte_count)
@@ -26,10 +28,24 @@ ATTEMPT_EDITS = [
                         session.delete_history_item(item_id)
                     owned_request = self.owns_request and session.clear_request(self.request_id)
                     response_id = self.owned_precreated_response_id
+                    owns_response = response_id is not None and response_id == session.active_response_id
+                    if failure is not None and (owned_request or owns_response):
+                        # A rejected direct/tool-continuation prompt has not
+                        # installed its normal runtime patch: drop its pending
+                        # tool batch, or the next text turn would consume it.
+                        if failure.code == "request_context_budget_exceeded":
+                            candidate = self.ctx.plugin.retire_pending_function_output(
+                                session.config, dict(session.runtime_config)
+                            )
+                            if candidate is not None:
+                                session.replace_runtime_config(candidate)
+                        self.out.emit_error(failure.code, str(failure))
                     if response_id is not None and response_id == session.active_response_id:
                         # Complete only an already announced empty placeholder,
                         # not an older audible response. No text/audio was sent.
-                        session.end_response(commit_text=False, preserve_request=True, seal_status="cancelled")
+                        status = "failed" if failure is not None else "cancelled"
+                        reason = failure.code if failure is not None else "no_utterance"
+                        session.end_response(commit_text=False, preserve_request=True, seal_status=status)
                         if model_state.explicit_response_create_id == response_id:
                             model_state.explicit_response_create_id = None
                         settle_response_runtime(
@@ -38,8 +54,8 @@ ATTEMPT_EDITS = [
                         self.out.emit({
                             "type": "response.done", "session_id": session.session_id,
                             "response_id": response_id, "epoch": session.epoch,
-                            "committed": False, "status": "cancelled",
-                            "status_details": {"type": "cancelled", "reason": "no_utterance"},
+                            "committed": False, "status": status,
+                            "status_details": {"type": status, "reason": reason},
                             "playback": session.playback.as_dict(),
                         })
                     elif owned_request and self.final and session.active_response_id is None:

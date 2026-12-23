@@ -1,5 +1,6 @@
 """Server-owned API profile helpers; no credentials in native YAML or client payload."""
 import json
+import logging
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -114,6 +115,8 @@ def api_prompt(info, history, exchanges=()):
     context limit is authoritative. Drop only complete old user-led turns.
     """
     from omniduplex_native.prompt import complete_turns
+    from omniduplex_native.provider_turn_failure import TurnFailure
+
     turns = complete_turns(history, info.get("cascade_history_turns"))
     if not turns:
         raise ValueError("No user turn to send to API LLM")
@@ -126,10 +129,16 @@ def api_prompt(info, history, exchanges=()):
         elif signing_key():
             raise ValueError("API route authorization required")
         raw = json.dumps(payload, ensure_ascii=False)
-        if len(raw.encode("utf-8")) <= int(info["cascade_prompt_budget"]) * 3:
+        payload_bytes, budget_bytes = len(raw.encode("utf-8")), int(info["cascade_prompt_budget"]) * 3
+        if payload_bytes <= budget_bytes:
             break
         if len(turns) == 1:
-            raise ValueError("Current user turn and tool context exceed API context budget")
+            logging.getLogger(__name__).warning(
+                "API LLM current turn exceeds context budget (payload_bytes=%s, budget_bytes=%s)",
+                payload_bytes, budget_bytes,
+            )
+            raise TurnFailure("request_context_budget_exceeded",
+                              "Current user turn and tool context exceed API context budget")
         turns.pop(0)
     # The literal placeholder is only for the existing ingress processor.
     # The API client never forwards placeholder tokens or interprets them as usage.

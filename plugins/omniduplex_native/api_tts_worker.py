@@ -190,7 +190,9 @@ def create_app(resolver, *, max_concurrent=4):
             raise
         except (TTSError, TimeoutError, ValueError, TypeError, KeyError) as exc:
             outcome = "timeout" if isinstance(exc, TimeoutError) else "failed"
-            logger.warning("API TTS synthesis failed provider=%s", provider)
+            logger.warning("API TTS synthesis failed provider=%s phase=%s outcome=%s exception_class=%s",
+                           provider, "synthesis" if response is not None else "admission",
+                           outcome, type(exc).__name__)
             try:
                 await ws.send_json({"error": "API TTS synthesis failed"})
             except (WebSocketDisconnect, OSError, RuntimeError):

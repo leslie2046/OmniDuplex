@@ -10,6 +10,8 @@ on:
       - 'plugins/omniduplex_native/shared_llm.py'
       - 'plugins/omniduplex_native/patch_api_stage.py'
       - 'plugins/omniduplex_native/patch_streaming_asr.py'
+      - 'plugins/omniduplex_native/patch_empty_asr_turn.py'
+      - 'plugins/omniduplex_native/*provider_turn_failure.py'
       - 'plugins/omniduplex_native/*semantic_interrupt*.py'
       - 'tests/test_semantic_interrupt*.py'
       - 'plugins/omniduplex_native/patch_console_output_modes.py'

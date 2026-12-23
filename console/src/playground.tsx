@@ -297,6 +297,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
         if(!mode.pending&&!mode.unknown)setOutputDraft(mode.audio)
       },
       outputChanged:message=>addNotice(message,'output'),
+      turnFailed:message=>addNotice(message,'error'),
       audioBlocked:setSoundBlocked,
       event:(direction,type,raw)=>{
         events.current.push({id:nextEventId.current++,at:new Date().toISOString(),direction,type,raw})

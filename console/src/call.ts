@@ -1,4 +1,4 @@
-import {callDisconnected,knownCallFailure} from './playground-call-errors'
+import {callDisconnected,knownCallFailure,knownTurnFailure} from './playground-call-errors'
 import type { ApiBody } from './api-contract'
 import captureUrl from './capture.js?url&no-inline'
 import { ApiError, request } from './client'
@@ -33,6 +33,7 @@ type Events = {
   speaking?:(value:boolean)=>void
   output?:(mode:OutputMode)=>void
   outputChanged?:(message:string)=>void
+  turnFailed?:(message:string)=>void
   audioBlocked?:(blocked:boolean)=>void
   connected:()=>void
   ended:(error?:string)=>void
@@ -362,7 +363,7 @@ export class Call {
     }
   }
 
-  private receive(e:RealtimeInputReference & {type:string,response_id?:string,response?:{id:string,status:string},item_id?:string,
+  private receive(e:RealtimeInputReference & {type:string,response_id?:string,response?:{id:string,status:string,status_details?:{reason?:unknown}},item_id?:string,
     console_playground_output?:OutputAck,
     session?:{omniduplex_semantic_interrupt?:boolean},reason?:string,metadata?:{input_item_id?:string,response_id?:string},
     input_item_id?:string,console_mcp_pending?:boolean,trace?:LiveTrace,playback_response_id?:string,error?:{code?:string},call_id?:string,name?:string,request_id?:string,status?:string,elapsed_ms?:number,delta?:string,text?:string,transcript?:string,audio?:string,sample_rate_hz?:number,arguments?:string,output?:string,item?:{id?:string},is_final?:boolean},received:number) {
@@ -395,19 +396,26 @@ export class Call {
       else if(type==='input_audio_buffer.speech_stopped'||type==='input_audio_buffer.committed'||type==='input_audio_buffer.cleared')this.events.speaking?.(false)
     }
     const id=realtimeId(e.response_id)||realtimeId(e.response?.id)||''
+    const wasActive=Boolean(id&&id===this.currentResponse)
+    const recoverableFailed=type==='response.done'&&e.response?.status==='failed'&&this.ready&&
+      Boolean(knownTurnFailure(e.response.status_details?.reason))
     if(type==='response.created'&&id&&!this.interrupted.has(id)&&!this.buffer.isClosed(id)){
       this.buffer.open(id)
       this.currentResponse=id
       this.syncInterrupt()
     }else if(type==='response.done'&&id){
       if(e.response?.status==='completed'&&!this.interrupted.has(id))this.buffer.done(id)
-      else if(e.response?.status!=='failed'&&e.response?.status!=='cancelled')this.buffer.discard(id)
+      else if(recoverableFailed){
+        this.interrupted.add(id)
+        if(this.interrupted.size>128)this.interrupted.delete(this.interrupted.values().next().value!)
+        this.clearOutput(id)
+      }else if(e.response?.status!=='failed'&&e.response?.status!=='cancelled')this.buffer.discard(id)
       if(this.currentResponse===id)this.currentResponse=undefined
       if(![...this.playback.values()].includes(id))this.duck?.finished(id)
       this.syncInterrupt()
     }
     const reference=responseInputReference(e)
-    const link=this.textOnly&&this.pendingInput&&!reference.inputId&&!reference.conflict?{inputId:this.pendingInput}:reference
+    const link=this.textOnly&&this.pendingInput&&(!recoverableFailed||wasActive)&&!reference.inputId&&!reference.conflict?{inputId:this.pendingInput}:reference
     if(id&&link.inputId&&(link.inputId===this.pendingInput||this.textResponses.has(id))){
       if(this.textResponses.size>=128&&!this.textResponses.has(id))this.textResponses.delete(this.textResponses.keys().next().value!)
       this.textResponses.set(id,link.inputId)
@@ -415,9 +423,13 @@ export class Call {
     if(id&&(link.inputId||link.conflict||type==='response.done'))this.events.response?.({id,...link,status:type==='response.done'?e.response?.status:undefined})
     if(type==='session.closed'||type==='session.expired')
       return this.stop(callDisconnected(e.reason,navigator.onLine===false,this.ready))
-    if(type==='error')return this.stop(knownCallFailure(e.error?.code)??
-      '实时服务处理失败，未返回可识别的原因。请点「开始通话」重试；持续出现时请联系管理员。')
-    if(type==='response.done'&&e.response?.status==='failed')
+    if(type==='error'){
+      const turnMessage=this.ready?knownTurnFailure(e.error?.code):undefined
+      if(turnMessage){this.events.turnFailed?.(turnMessage);return}
+      return this.stop(knownCallFailure(e.error?.code)??
+        '实时服务处理失败，未返回可识别的原因。请点「开始通话」重试；持续出现时请联系管理员。')
+    }
+    if(type==='response.done'&&e.response?.status==='failed'&&!recoverableFailed)
       return this.stop('推理服务未能完成这一条回复。请重新开始通话后重试。')
     if(type==='console.performance.response') {
       if(e.trace&&typeof e.trace.id==='string'&&e.trace.stages&&typeof e.trace.stages==='object') {
@@ -434,7 +446,8 @@ export class Call {
       return
     }
     if(this.pendingInput&&type==='response.done'&&e.console_mcp_pending!==true&&
-      (this.textOnly||link.inputId===this.pendingInput||this.textResponses.get(id)===this.pendingInput)) {
+      ((this.textOnly&&(!recoverableFailed||wasActive))||link.inputId===this.pendingInput||
+        this.textResponses.get(id)===this.pendingInput)) {
       clearTimeout(this.replyTimeout)
       this.replyTimeout=undefined
       this.pendingInput=undefined

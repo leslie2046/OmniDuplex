@@ -3,6 +3,7 @@ import argparse
 import asyncio
 from contextlib import nullcontext
 import json
+import logging
 from pathlib import Path
 
 import httpx
@@ -102,11 +103,19 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None)
             except (ValueError, TypeError, KeyError, RecursionError, UnicodeError):
                 outcome = "invalid"
                 return Response(status_code=400)
-            except (TimeoutError, ApiASRTimeout):
+            except (TimeoutError, ApiASRTimeout) as exc:
                 outcome = "timeout"
+                logging.getLogger("uvicorn.error").warning(
+                    "API ASR request failed phase=transcription outcome=timeout exception_class=%s",
+                    type(exc).__name__,
+                )
                 return Response(status_code=504)
             except ApiASRError as exc:
                 outcome = getattr(exc, "outcome", "failed")
+                logging.getLogger("uvicorn.error").warning(
+                    "API ASR request failed phase=transcription outcome=%s http_status=%s exception_class=%s",
+                    outcome, getattr(exc, "http_status", None), type(exc).__name__,
+                )
                 return Response(status_code=502)
         except asyncio.CancelledError:
             outcome = "cancelled"
@@ -161,6 +170,10 @@ class EmptyASRTranscript(ApiASRError):
     """A successful upstream request yielded no usable text."""
 
 
+class ManagedASRRequestFailure(ApiASRError):
+    """The admitted ASR call failed; the session and route remain valid."""
+
+
 async def committed_transcript(route_json, payload):
     if (not isinstance(payload, dict) or payload.get("format") != "pcm_f32le"
             or payload.get("sample_rate_hz") != 16000):
@@ -169,7 +182,10 @@ async def committed_transcript(route_json, payload):
         route = asr_descriptor(json.loads(route_json))
     except (ValueError, TypeError, RecursionError):
         raise ApiASRError("Invalid ASR route") from None
-    text = await recognize(route, payload.get("audio"))
+    try:
+        text = await recognize(route, payload.get("audio"))
+    except ApiASRError as exc:
+        raise ManagedASRRequestFailure(str(exc)) from None
     if not text:
         # Do not manufacture an utterance or silently reroute empty results.
         raise EmptyASRTranscript("API ASR returned no transcript")

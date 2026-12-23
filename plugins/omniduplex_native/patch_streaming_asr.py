@@ -29,6 +29,7 @@ EDITS = [
                     return True, False
                 from omniduplex_native.api_asr_worker import committed_transcript
                 from omniduplex_native.api_asr_observation import EMPTY_ASR_TURN, recognize_current_turn
+                from omniduplex_native.provider_turn_failure import TurnFailure
                 from time import perf_counter
                 epoch = session.epoch
                 def asr_is_current():
@@ -41,8 +42,8 @@ EDITS = [
                 asr_finished = perf_counter()
                 if streaming_text is None or not asr_is_current():
                     return True, False
-                if streaming_text is EMPTY_ASR_TURN:
-                    return True, EMPTY_ASR_TURN
+                if streaming_text is EMPTY_ASR_TURN or isinstance(streaming_text, TurnFailure):
+                    return True, streaming_text
                 payload["_streaming_asr_text"] = streaming_text
                 payload["_api_asr_timing"] = (asr_started, asr_finished)
 """
@@ -138,7 +139,10 @@ def patch():
     edit("vllm_omni.engine.duplex.session.model_channel", EDITS)
     from omniduplex_native.patch_empty_asr_turn import patch as patch_empty_asr_turn
 
+    from omniduplex_native.patch_provider_turn_failure import patch as patch_provider_turn_failure
+
     patch_empty_asr_turn()
+    patch_provider_turn_failure()
     path = module_path(SESSION_MODULE)
     source = session_ack_source(path.read_text())
     compile(source, str(path), "exec")

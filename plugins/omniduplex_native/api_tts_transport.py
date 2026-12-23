@@ -1,10 +1,12 @@
 """Head-side transport for the native TTS stage."""
 
 import asyncio
+from contextlib import aclosing
 from dataclasses import dataclass
 import json
 
 from websockets.asyncio.client import unix_connect
+from websockets.exceptions import WebSocketException
 
 from omniduplex_native.api_stage_client import ApiStageClient, StageEvent
 from omniduplex_native.api_tts_profile import MAX_TEXT, SOCKET_PATH
@@ -22,6 +24,15 @@ class PCMOutput:
 
 
 async def stream_worker(path, session, initial, updates):
+    try:
+        async with aclosing(_worker_events(path, session, initial, updates)) as events:
+            async for output in events:
+                yield output
+    except (OSError, TimeoutError, WebSocketException, json.JSONDecodeError):
+        raise TTSWorkerError("API TTS worker transport or protocol failure") from None
+
+
+async def _worker_events(path, session, initial, updates):
     async with unix_connect(path=path, uri="ws://tts-api/synthesize", proxy=None,
                             open_timeout=3, close_timeout=0.25, max_size=2**20, max_queue=4) as socket:
         async def send():
@@ -95,7 +106,7 @@ class TTSStageTransport(ApiStageClient):
                 try:
                     await asyncio.gather(task, return_exceptions=True)
                     if self._active.get(rid) is fence:
-                        await self.outputs_queue.put((fence, StageEvent(rid, error="API TTS input backpressure exceeded")))
+                        await self.outputs_queue.put((fence, StageEvent(rid, error="API TTS input backpressure exceeded", recoverable=True)))
                 finally:
                     if self._tasks.get(rid) is asyncio.current_task():
                         self._tasks.pop(rid, None)

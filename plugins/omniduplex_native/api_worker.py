@@ -108,8 +108,15 @@ def create_app(resolver, provider_stream=stream_chat, *, max_concurrent=None):
                 raise ApiLLMError("Remote LLM stream ended without completion")
             except ApiLLMError as exc:
                 outcome = getattr(exc, "outcome", "failed")
-                logger.warning("Stage 2 provider request failed (tools=%d, last_role=%s): %s",
-                               len(tools), messages[-1]["role"], exc)
+                fields = getattr(exc, "diagnostics", ("worker", None, None, None, "none", type(exc).__name__))
+                last_role = messages[-1]["role"]
+                if last_role not in ("assistant", "user", "tool", "system"):
+                    last_role = "unknown"
+                logger.warning(
+                    "Stage 2 provider request failed outcome=%s tools=%d last_role=%s "
+                    "phase=%s http_status=%s first_sse=%s first_text=%s terminal=%s exception_class=%s",
+                    outcome, len(tools), last_role, *fields,
+                )
                 yield json.dumps({"error": str(exc)}) + "\n"
             except Exception:
                 outcome = "failed"
