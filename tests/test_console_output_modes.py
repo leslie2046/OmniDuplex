@@ -60,6 +60,17 @@ class CascadeOutputRoute(unittest.TestCase):
         negotiated = update(plugin, config, {})
         self.assertTrue(negotiated["hot"])
         self.assertTrue(negotiated["semantic_state"])
+        config.resolved_modalities = ["text"]
+        negotiated = update(plugin, config, {})
+        self.assertTrue(negotiated["hot"])
+        self.assertTrue(negotiated["semantic_state"])
+        config.extra_body.pop("realtime_metadata")
+        with self.assertRaisesRegex(ValueError, "Semantic interrupt is unavailable"):
+            update(plugin, config, {})
+        config.extra_body["realtime_metadata"] = {"output_id":"fixture"}
+        plugin.streaming_asr = True
+        with self.assertRaisesRegex(ValueError, "Semantic interrupt is unavailable"):
+            update(plugin, config, {})
 
     def test_text_request_finishes_at_llm_without_tts_and_prior_audio_request_is_unchanged(self):
         path = (Path(__file__).resolve().parents[1]

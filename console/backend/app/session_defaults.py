@@ -190,7 +190,7 @@ class SessionPolicy:
             # The app enum is not a Native overlap-policy value.
             self.values.pop("overlap_policy")
 
-    def apply(self, event, *, playground_text_input=False, semantic_route=False):
+    def apply(self, event, *, playground_text_input=False, playground_voice_input=False, semantic_route=False):
         if (event["type"] == "input_audio_buffer.append" and self.defaults.video_input is False
                 and not self.defaults.allow_override and event.get("video_frames")):
             raise ValueError("video_input_disabled")
@@ -318,7 +318,10 @@ class SessionPolicy:
 
         if app_semantic:
             modalities = session.get("modalities")
-            if ((first or modalities is not None) and
+            # Only the authenticated voice Playground handshake expressly
+            # separates microphone input from the initial reply modalities.
+            text_output = first and playground_voice_input and modalities == ["text"]
+            if ((first or modalities is not None) and not text_output and
                     (not isinstance(modalities, list) or "audio" not in modalities)):
                 # Native defaults to both channels if the first SDK request
                 # omits modalities and the app has no explicit output limit.
