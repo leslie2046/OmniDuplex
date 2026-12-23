@@ -475,7 +475,7 @@ test('Playground 展示真实响应性能并保留未上报字段',async({page})
         send({type:'console.performance.response',playback_response_id:'r',trace:{id:'trace-1',input_ref:'opaque',origin:'text',
           started_at:'2026-12-14T00:00:00Z',ended_at:'2026-12-14T00:00:01Z',status:'completed',
           ttft_ms:120,ttfa_ms:null,endpoint_to_audio_ms:null,input_tokens:10,output_tokens:5,
-          token_source:'native_stage',stages:{'1':{omni_observed_submit_ms:5,omni_observed_first_ms:100,omni_observed_finish_ms:250,omni_llm_output_tokens:5}}}})
+          token_source:'native_stage',stages:{'2':{omni_observed_submit_ms:5,omni_observed_first_ms:100,omni_observed_finish_ms:250,omni_llm_output_tokens:5}}}})
       }
     })
   })
@@ -718,3 +718,70 @@ test('授权工具、临时参数实际进入连接，波形仅随输入讲话�
   await page.getByRole('button',{name:'结束通话'}).click()
   await expect(wave).toHaveCount(0)
 })
+
+
+for(const [remoteAsr,remoteTts] of [[false,false],[false,true],[true,false],[true,true]] as const){
+  test(`全级联瀑布图按实际阶段命名：${remoteAsr?'API':'本地'} ASR + ${remoteTts?'API':'本地'} TTS`,async({page})=>{
+    if(remoteAsr) await page.setViewportSize({width:390,height:844})
+    // Hosted LLM is also stage 2; usage may not be reported on either route.
+    const hosted=remoteAsr
+    await page.route('**/api/me/apps',r=>r.fulfill({json:[{...app,
+      provider_model_id:hosted?'hosted-model':null}]}))
+    const observed=(start:number,first:number,end:number)=>({omni_observed_submit_ms:start,
+      omni_observed_first_ms:first,omni_observed_finish_ms:end})
+    const stages={
+      '0':{...observed(5,30,40),...(remoteAsr?{omni_api_asr_completed:true}:{})},
+      '1':observed(40,60,70),
+      '2':hosted&&remoteTts?{omni_observed_submit_ms:70}:
+        {...observed(70,78,110),...(!hosted&&!remoteTts?{omni_llm_output_tokens:7}:{})},
+      ...(remoteTts?{'5':observed(80,120,198)}:{
+        '3':{...observed(80,99,130),omni_codec_first_ms:100},
+        '4':{...observed(85,140,160),omni_codec_recv_ms:110}}),
+      '9':{omni_observed_submit_ms:175},
+    }
+    await page.route('**/v1/realtime/tickets',r=>r.fulfill({status:204}))
+    await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
+      ws.onMessage(raw=>{
+        const event=JSON.parse(String(raw))
+        const send=(e:object)=>ws.send(JSON.stringify(e))
+        if(event.type==='session.update')send(playgroundOpened(event))
+        if(event.type==='response.create'){
+          send({type:'response.output_text.delta',response_id:'r-labelled',delta:'阶段行验证'})
+          send({type:'response.done',response:{id:'r-labelled',status:'completed'}})
+          send({type:'console.performance.response',playback_response_id:'r-labelled',trace:{
+            id:'trace-labelled',status:'completed',stages:{},trace_detail:{native_requests:[{request_ref:'trace-request',stages}]}}})
+        }
+      })
+    })
+    await page.goto('/playground')
+    await startPlaygroundText(page)
+    await page.getByLabel('输入消息').fill('阶段命名')
+    await page.getByLabel('输入消息').press('Enter')
+    await page.getByRole('button',{name:'第 1 轮性能指标'}).click()
+    const dialog=page.getByRole('dialog')
+    const stage=(id:number)=>dialog.locator(`[data-stage-id="${id}"]`)
+    const label=(id:number)=>stage(id).locator('span').first()
+    await expect(label(0)).toHaveText(remoteAsr?'API ASR':'ASR')
+    await expect(label(1)).toHaveText('响应判定（Judge）')
+    await expect(label(1)).toHaveAttribute('title','Stage 1')
+    await expect(stage(1).locator('code')).toHaveText(['20','30'])
+    await expect(label(2)).toHaveText('LLM')
+    await expect(label(2)).toHaveAttribute('title','Stage 2')
+    await expect(stage(2).locator('code')).toHaveText(hosted&&remoteTts?['—','—']:['8','40'])
+    if(remoteTts){
+      await expect(label(5)).toHaveText('API 语音合成')
+      await expect(label(5)).toHaveAttribute('title','Stage 5')
+      await expect(stage(5).locator('code')).toHaveText(['40','118'])
+      await expect(stage(3).or(stage(4))).toHaveCount(0)
+    }else{
+      await expect(label(3)).toHaveText('Talker')
+      await expect(stage(3).locator('code')).toHaveText(['20','50'])
+      await expect(label(4)).toHaveText('Code2Wav')
+      await expect(stage(4).locator('code')).toHaveText(['30','50'])
+      await expect(stage(5)).toHaveCount(0)
+    }
+    await expect(label(9)).toHaveText('Stage 9')
+    await expect(stage(9).locator('code')).toHaveText(['—','—'])
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+  })
+}
