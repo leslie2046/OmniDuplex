@@ -11,6 +11,9 @@ from uuid import uuid4
 from omniduplex_native.api_asr_worker import EmptyASRTranscript
 
 EVENT = "omniduplex.api_asr.observed"
+# A successful provider request with no usable words is distinct from a
+# stale turn, vendor failure or a successfully submitted model request.
+EMPTY_ASR_TURN = object()
 
 
 async def observe_committed(recognize, route, payload, emit, *, epoch, clock=perf_counter):
@@ -48,8 +51,8 @@ async def recognize_current_turn(recognize, route, payload, emit, *, epoch, is_c
                                  check_interval=0.05):
     """Cancel remote recognition once the native turn is no longer current.
 
-    Return None for stale turns, but preserve real failures and external task
-    cancellation. Await child cleanup before returning to the submission path.
+    Return None for stale turns or EMPTY_ASR_TURN for a successful but empty
+    recognition. Preserve every real failure and external task cancellation.
     """
     if not is_current():
         return None
@@ -61,7 +64,10 @@ async def recognize_current_turn(recognize, route, payload, emit, *, epoch, is_c
             if not is_current():
                 return None
             if done:
-                return task.result()
+                try:
+                    return task.result()
+                except EmptyASRTranscript:
+                    return EMPTY_ASR_TURN
     finally:
         if not task.done():
             task.cancel()

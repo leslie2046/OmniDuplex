@@ -168,7 +168,7 @@ class RunnerSemanticInterrupt:
                 # the ordinary Worker transport, but do not emit a transcript
                 # or submit a normal turn before the Judge votes.
                 from .api_asr_observation import observe_committed
-                from .api_asr_worker import committed_transcript
+                from .api_asr_worker import EmptyASRTranscript, committed_transcript
 
                 def current():
                     return (not r.run.closing and self.owner() == probe.owner
@@ -177,10 +177,15 @@ class RunnerSemanticInterrupt:
 
                 if not current():
                     return None
-                text = await observe_committed(
-                    committed_transcript, asr_route, {**item.payload, "realtime_item_id": item.input_id},
-                    r.emit, epoch=probe.owner.epoch,
-                )
+                try:
+                    text = await observe_committed(
+                        committed_transcript, asr_route, {**item.payload, "realtime_item_id": item.input_id},
+                        r.emit, epoch=probe.owner.epoch,
+                    )
+                except EmptyASRTranscript:
+                    # Existing no-verdict path restores the owned old reply.
+                    # Never promote this input or call Judge for empty text.
+                    return None
                 return text if current() else None
 
             self.stages = NativeSemanticProbeStages(
