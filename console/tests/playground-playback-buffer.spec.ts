@@ -68,6 +68,7 @@ async function start(page:Page){
   await expect(page.getByRole('button',{name:'结束通话',exact:true})).toBeVisible()
 }
 async function select(page:Page,name:string) {
+  await page.getByRole('tab',{name:'客户端设置'}).click()
   await page.getByRole('combobox',{name:'播放缓冲'}).press('ArrowDown')
   await page.getByRole('option',{name,exact:true}).click()
 }
@@ -78,6 +79,7 @@ const done=(id:string,status='completed')=>({type:'response.done',response:{id,s
 test('默认均衡，同一次连接锁定；短尾排程后才在实际 ended 时发送 ACK',async({page})=>{
   const w=await wire(page)
   await page.goto('/playground')
+  await page.getByRole('tab',{name:'客户端设置'}).click()
   await expect(page.getByText('均衡（默认）',{exact:true})).toBeVisible()
   await start(page)
   expect(w.outbound[0].session?.playback_commit_policy).toBe('ack_only')
@@ -93,9 +95,7 @@ test('默认均衡，同一次连接锁定；短尾排程后才在实际 ended �
   expect(w.acks()).toHaveLength(0)
   await page.evaluate(()=>{(window as unknown as {bufferProbe:AudioProbe}).bufferProbe.releaseEnded.shift()?.()})
   await expect.poll(()=>w.acks()).toMatchObject([{response_id:'short',played_ms:180}])
-  await page.getByText('播放诊断',{exact:true}).click()
-  await expect(page.getByText('预计首播等待',{exact:true})).toBeVisible()
-  await expect(page.getByText('0 次 · 0 毫秒',{exact:true})).toBeVisible()
+  await expect(page.getByText('播放诊断',{exact:true})).toHaveCount(0)
   await page.getByRole('button',{name:'结束通话',exact:true}).click()
 })
 
@@ -104,6 +104,7 @@ test('更稳的缓存中语义降音；No 恢复，Yes／挂断不重播旧回�
   await page.goto('/playground')
   await select(page,'更稳')
   const dialog=page.getByRole('dialog')
+  await page.getByRole('tab',{name:'会话参数'}).click()
   await page.getByRole('button',{name:'调整',exact:true}).click()
   await dialog.getByRole('combobox',{name:'调试打断策略'}).press('ArrowDown')
   await page.getByRole('option',{name:'语义打断'}).click()
@@ -137,6 +138,7 @@ test('已降音回复经过续播欠载后，仍保留同一回复的降音，�
   const w=await wire(page)
   await page.goto('/playground')
   const dialog=page.getByRole('dialog')
+  await page.getByRole('tab',{name:'会话参数'}).click()
   await page.getByRole('button',{name:'调整',exact:true}).click()
   await dialog.getByRole('combobox',{name:'调试打断策略'}).press('ArrowDown')
   await page.getByRole('option',{name:'语义打断'}).click()
@@ -156,8 +158,7 @@ test('已降音回复经过续播欠载后，仍保留同一回复的降音，�
   await expect.poll(async()=> (await audio(page)).gainChanges).toContain(1)
   w.emit(done('gap'))
   await expect.poll(()=>w.acks().at(-1)?.played_ms).toBe(720)
-  await page.getByText('播放诊断',{exact:true}).click()
-  await expect(page.getByText(/^1 次 · [1-9][0-9]* 毫秒$/)).toBeVisible()
+  await expect(page.getByText('播放诊断',{exact:true})).toHaveCount(0)
 })
 
 test('缓冲设置跨刷新保留，不缓冲保持原直排，停止后不确认未播片段',async({page})=>{
@@ -165,7 +166,9 @@ test('缓冲设置跨刷新保留，不缓冲保持原直排，停止后不确�
   await page.goto('/playground')
   await select(page,'不缓冲')
   await page.reload()
-  await expect(page.getByText('不缓冲',{exact:true})).toBeVisible()
+  await page.getByRole('tab',{name:'客户端设置'}).click()
+  await expect(page.getByRole('combobox',{name:'播放缓冲'})).toBeVisible()
+  await expect(page.getByRole('status').filter({hasText:'下次连接：不缓冲'})).toBeVisible()
   await start(page)
   w.emit(create('raw'));w.emit(delta('raw',1000))
   await expect.poll(async()=> (await audio(page)).starts.length).toBe(1)
@@ -178,15 +181,23 @@ test('缓冲设置跨刷新保留，不缓冲保持原直排，停止后不确�
   expect(w.acks()).toHaveLength(0)
 })
 
-for(const width of [1440,390])for(const theme of ['light','dark'])test(`播放缓冲布局与键盘 ${width} ${theme}`,async({page})=>{
+for(const width of [1440,390,320])for(const theme of ['light','dark'])test(`播放缓冲布局与键盘 ${width} ${theme}`,async({page})=>{
   await page.setViewportSize({width,height:920})
   await page.addInitScript(mode=>localStorage.setItem('od-theme',mode),theme)
   await page.goto('/playground')
   await expect(page.locator('html')).toHaveAttribute('data-theme',theme)
   await select(page,'更稳')
-  const details=page.getByText('播放诊断',{exact:true})
-  await details.focus();await details.press('Enter')
-  await expect(page.getByText('预计首播等待',{exact:true})).toBeVisible()
+  const session=page.getByRole('tab',{name:'会话参数'})
+  const client=page.getByRole('tab',{name:'客户端设置'})
+  await session.focus();await session.press('ArrowRight')
+  await expect(client).toBeFocused()
+  await expect(client).toHaveAttribute('aria-selected','true')
+  const table=page.getByRole('table',{name:'三档播放缓冲只读参数'})
+  await expect(table.getByRole('row').nth(1)).toHaveText('P1 · 首播攒包不适用240 ms320 ms')
+  await expect(table.getByRole('row').nth(2)).toHaveText('P2 · 欠载恢复不适用240 ms400 ms')
+  await expect(table.getByRole('row').nth(3)).toHaveText('P3 · 等待上限不适用400 ms600 ms')
+  await expect(table.getByRole('row').nth(4)).toHaveText('P4 · 自适应关开开')
+  await expect(page.getByText('播放诊断',{exact:true})).toHaveCount(0)
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
 })
 import {playgroundOpened} from './playground-mode-fixture'

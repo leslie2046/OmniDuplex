@@ -1,6 +1,6 @@
 import {useCallback,useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
-import {Alert,Button,Dialog,Input,Notice,Select,Slider,Spin} from './ui'
+import {Alert,Button,Dialog,Input,Notice,Select,Spin} from './ui'
 import {request} from './client'
 import type {ApiResponse,Schema} from './api-contract'
 import type {PlaygroundOverrides} from './call'
@@ -27,7 +27,6 @@ function Editor({rules,baseline,initial,prompt,locked,tts,appTTS,semantic,onAppl
   const [instructions,setInstructions]=useState(prompt||baseline.instructions||'')
   const savedOverlap=initial.overlap_policy==='semantic_interrupt'&&!semantic?undefined:initial.overlap_policy
   const [overlap,setOverlap]=useState<PlaygroundOverrides['overlap_policy']>(savedOverlap??baseline.overlap_policy??undefined)
-  const [duckVolume,setDuckVolume]=useState(initial.duck_volume??30)
   const [speaker,setSpeaker]=useState(initial.tts_speaker??baseline.tts_speaker??undefined)
   const defaultInstruct=localTtsPrompt(baseline.tts_instruct)
   const [instruct,setInstruct]=useState(()=>initial.tts_instruct?.trim()?initial.tts_instruct:defaultInstruct)
@@ -40,7 +39,6 @@ function Editor({rules,baseline,initial,prompt,locked,tts,appTTS,semantic,onAppl
     set({temperature:String(baseline.temperature??''),max_tokens:String(baseline.max_tokens??'')})
     setInstructions(baseline.instructions??'')
     setOverlap(baseline.overlap_policy??undefined)
-    setDuckVolume(30)
     setSpeaker(baseline.tts_speaker??undefined)
     setInstruct(defaultInstruct)
     setTTS({})
@@ -50,7 +48,6 @@ function Editor({rules,baseline,initial,prompt,locked,tts,appTTS,semantic,onAppl
 
   function apply(){
     const output:PlaygroundOverrides=overlap&&overlap!==baseline.overlap_policy?{overlap_policy:overlap}:{}
-    if(overlap==='semantic_interrupt'&&semantic)output.duck_volume=duckVolume
     for(const key of keys){
       const rule=rules[key], value=values[key].trim()
       if(!rule||!value)continue
@@ -82,11 +79,6 @@ function Editor({rules,baseline,initial,prompt,locked,tts,appTTS,semantic,onAppl
       options={[{value:'barge_in_on_speech',label:'立即打断'},
         ...(semantic?[{value:'semantic_interrupt',label:'语义打断'}]:[]),
         {value:'listen_only',label:'播放期间聆听'}]}/><small>仅适用于语音调试。</small></label>
-    {overlap==='semantic_interrupt'&&semantic&&<div>
-      <label htmlFor="pg-duck-volume">降低音量至 {duckVolume}%</label>
-      <Slider id="pg-duck-volume" ariaLabelForHandle="降低音量至" min={0} max={100} value={duckVolume} onChange={setDuckVolume}/>
-      <small>检测到你开口时先降低正在播放的音量；服务确认需要接话才停止旧回复。</small>
-    </div>}
     <label>系统提示词<Input.TextArea value={instructions} disabled={locked} rows={3} maxLength={8000}
       onChange={e=>setInstructions(e.target.value)}/></label>
     {tts?<details><summary>语音合成 · {tts.model_id}</summary>
@@ -123,7 +115,7 @@ export function PlaygroundOverrideDialog({app,userId,open,baseline,initial,promp
   return <Dialog title="调整会话参数" open={open} footer={null} onCancel={onClose}>{loading?<Spin/>:unavailable?
     <Alert type="error" message="无法确认当前模型支持的参数，暂不应用覆盖。" action={<Button onClick={()=>{void schema.refetch();if(cascade)void choices.refetch();if(app.tts_model_id)void tts.refetch()}}>重试</Button>}/>:
     locked?<Notice>应用已禁止客户端覆盖，继续使用已保存配置。</Notice>:
-    <Editor rules={rules} baseline={baseline} initial={{...Object.fromEntries(fieldNames(initial).filter(key=>rules[key]).map(key=>[key,initial[key]])),overlap_policy:initial.overlap_policy,duck_volume:initial.duck_volume,tts_speaker:initial.tts_speaker,tts_instruct:initial.tts_instruct,tts_parameters:initial.tts_parameters}}
+    <Editor rules={rules} baseline={baseline} initial={{...Object.fromEntries(fieldNames(initial).filter(key=>rules[key]).map(key=>[key,initial[key]])),overlap_policy:initial.overlap_policy,tts_speaker:initial.tts_speaker,tts_instruct:initial.tts_instruct,tts_parameters:initial.tts_parameters}}
       prompt={prompt} locked={locked} tts={ttsModel} appTTS={app.tts_parameters} semantic={semantic}
       onApply={onApply} onCancel={onClose}/>}</Dialog>
 }
