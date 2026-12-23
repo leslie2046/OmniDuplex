@@ -34,6 +34,9 @@
   --od-caption: 13px;
   --od-warning: #965509;
   --od-blue: #4767a8;
+  --od-chart-line: #3488ed;
+  --od-chart-fade: rgb(52 136 237 / 30%);
+  --od-chart-bar: #61aff6;
   --od-violet: #7856ae;
   --od-space-1: 4px;
   --od-space-2: 8px;
@@ -62,6 +65,9 @@
   --od-elevation:0 18px 64px rgb(0 0 0 / 32%);
   --od-warning: #f8bf71;
   --od-blue: #91b4ff;
+  --od-chart-line: #72b6ff;
+  --od-chart-fade: rgb(114 182 255 / 30%);
+  --od-chart-bar: #61aff6;
   --od-violet: #bfabff;
   --od-bg: #0e1214;
   --od-surface: #151b1e;
