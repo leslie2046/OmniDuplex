@@ -179,8 +179,10 @@ export class Call {
         ...(override.temperature!=null?{temperature:override.temperature}:{}),
         ...(override.max_tokens!=null?{[model==='aura'?'max_response_output_tokens':'max_tokens']:override.max_tokens}:{})
       }
-      const extras={...extra_body,...(!this.textOnly&&override.tts_speaker?{tts_speaker:override.tts_speaker}:{}),
-        ...(!this.textOnly&&override.tts_instruct?{tts_instruct:override.tts_instruct}:{}),
+      // Cascade can enable speech later in a text-input session. Keep its session TTS settings even when it starts with text output.
+      const supportsTtsOverrides=!this.textOnly||model==='cascade'
+      const extras={...extra_body,...(supportsTtsOverrides&&override.tts_speaker?{tts_speaker:override.tts_speaker}:{}),
+        ...(supportsTtsOverrides&&override.tts_instruct?{tts_instruct:override.tts_instruct}:{}),
         ...(override.tts_parameters&&Object.keys(override.tts_parameters).length?{tts_parameters:override.tts_parameters}:{}),
         ...(semantic?{omniduplex_semantic_interrupt:true}:{}),
         console_playground_mode:{id:outputId,input:this.textOnly?'text':'voice',audio:outputAudio}}

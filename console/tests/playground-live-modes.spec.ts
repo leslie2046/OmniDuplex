@@ -1,5 +1,6 @@
 import {expect,test,type Page} from '@playwright/test'
 import {playgroundOpened,selectPlaygroundText} from './playground-mode-fixture'
+import {modelSchema} from './config-fixture'
 
 test.use({launchOptions:{args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']}})
 const app={id:'mode',name:'输入输出验收',enabled:true,model:'cascade',version:1}
@@ -113,6 +114,59 @@ for(const input of ['voice','text'])
       await expect(page.getByRole('combobox',{name:'输入模式'})).toBeEnabled()
     })
 
+for (const startsWithAudio of [true,false])
+  test(`仅文本输入保留临时本地 TTS 音色和提示词（初始语音=${startsWithAudio}）`,async({page})=>{
+    const upstream=transport()
+    await upstream.install(page)
+    await modelSchema(page)
+    await page.route('**/api/me/apps/*/defaults',r=>r.fulfill({json:{version:1,model:'cascade',
+      defaults:{allow_override:true,tts_speaker:'Vivian',tts_instruct:'自然朗读'}}}))
+    await page.goto('/playground')
+    await selectPlaygroundText(page)
+    await page.getByRole('button',{name:'调整',exact:true}).click()
+    const dialog=page.getByRole('dialog',{name:'调整会话参数'})
+    await dialog.getByRole('combobox',{name:'发音人'}).click()
+    await page.getByRole('option',{name:'Serena'}).click()
+    await dialog.getByLabel('合成提示词').fill('温柔朗读')
+    await dialog.getByRole('button',{name:/^应\s*用$/}).click()
+    await expect(dialog).toBeHidden()
+
+    const speaker=page.getByRole('button',{name:'语音输出'})
+    if(!startsWithAudio)await speaker.click()
+    await page.getByRole('button',{name:'开始通话',exact:true}).click()
+    await expect(page.getByRole('button',{name:'结束通话',exact:true})).toBeVisible()
+    expect(upstream.frames('session.update')).toHaveLength(1)
+    expect(upstream.frames('session.update')[0].session).toMatchObject({
+      modalities:startsWithAudio?['text','audio']:['text'],
+      turn_detection:null,
+      extra_body:{tts_speaker:'Serena',tts_instruct:'温柔朗读'},
+    })
+
+    const send=async(value:string)=>{
+      await page.getByRole('textbox',{name:'输入消息'}).fill(value)
+      await page.getByRole('button',{name:'发送文字'}).click()
+    }
+    if(!startsWithAudio){
+      await send('先用文字回复')
+      await expect(page.getByRole('log')).toContainText('回答 1')
+      expect(upstream.synth()).toBe(0)
+      expect(upstream.frames('playback.ack')).toHaveLength(0)
+      await speaker.click()
+      await expect(speaker).toHaveAttribute('aria-pressed','false')
+      await expect(speaker).toHaveAttribute('aria-busy','true')
+      const change=upstream.frames('console.output.update')[0]
+      expect(change).toEqual({type:'console.output.update',request_id:expect.any(String),audio:true})
+      upstream.ackUpdate(change.request_id,true)
+      await expect(speaker).toHaveAttribute('aria-pressed','true')
+    }
+    await send('用语音回复')
+    await expect.poll(()=>upstream.frames('playback.ack').length).toBe(1)
+    expect(upstream.synth()).toBe(1)
+    expect(upstream.frames('session.update')).toHaveLength(1)
+    expect(upstream.frames('input_audio_buffer.append')).toHaveLength(0)
+    await expect(page.locator('html')).not.toHaveAttribute('data-playground-mic')
+  })
+
 test('匹配确认才更新小喇叭，旧回复继续播而下一次不要求合成',async({page})=>{
   const upstream=transport()
   await upstream.install(page)
@@ -177,6 +231,8 @@ test('旧服务或应用锁不启用热切换；按实际 ACK 而非请求模式
   await selectPlaygroundText(page)
   await page.getByRole('button',{name:'开始通话',exact:true}).click()
   await expect.poll(()=>upstream.frames('session.update').length).toBe(1)
+  expect(upstream.frames('session.update')[0].session.extra_body).not.toHaveProperty('tts_speaker')
+  expect(upstream.frames('session.update')[0].session.extra_body).not.toHaveProperty('tts_instruct')
   upstream.ackOpen({audio:false,hot:false})
   await expect(page.getByRole('button',{name:'结束通话',exact:true})).toBeVisible()
   const speaker=page.getByRole('button',{name:'语音输出'})
