@@ -152,6 +152,7 @@ class RealtimeMessage(Base):
     role: Mapped[str] = mapped_column(String(12))
     observed_at: Mapped[datetime]
     content: Mapped[str] = mapped_column(Text)
+    ignored_judge: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
 
 
 class RealtimeSharedMessage(Base):
@@ -166,6 +167,7 @@ class RealtimeSharedMessage(Base):
     role: Mapped[str] = mapped_column(String(12))
     observed_at: Mapped[datetime]
     content: Mapped[str] = mapped_column(Text)
+    ignored_judge: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
 
 
 class ProviderUsageSample(Base):

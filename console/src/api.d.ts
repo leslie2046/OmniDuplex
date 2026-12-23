@@ -2362,6 +2362,7 @@ export interface components {
             content: string;
             /** Id */
             id: string;
+            ignored_judge?: components["schemas"]["IgnoredJudge"] | null;
             /**
              * Observed At
              * Format: date-time
@@ -2396,6 +2397,11 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** IgnoredJudge */
+        IgnoredJudge: {
+            /** Duration Ms */
+            duration_ms: number | null;
         };
         /** ImportItem */
         ImportItem: {

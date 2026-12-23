@@ -37,7 +37,7 @@ test('会话详情展示平台 MCP 历史跨度与响应关联',async({page})=>{
   await expect(row.getByText('100 ms',{exact:true})).toBeVisible()
   await expect(row.locator('dl').getByText('125 ms',{exact:true})).toBeVisible()
   await expect(row.locator('code[title="'+response.id+'"]')).toBeVisible()
-  await drawer.locator('.historyResponse .historyBubble').hover()
+  await expect(drawer.locator('.historyResponse .historyBubble')).toHaveCount(0)
   await drawer.getByRole('button',{name:'性能详情'}).click()
   await expect(drawer.locator('.sessionPerformance')).toBeVisible()
   await expect(drawer.locator('.sessionPerformance')).not.toContainText(/首播|537 ms|test__lookup|工具调用/)

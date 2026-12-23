@@ -80,12 +80,13 @@ function SessionView({sessionId,userId,fromApp,drawer}:{
     refetchInterval:q=>q.state.data?.active?15000:false})
   const data=query.isError?undefined:query.data
   const history=useConversation(userId,data)
-  const index=history.rows.findIndex(row=>row.id===selected)
+  const index=history.turns.findIndex(row=>row.id===selected)
   const appHref=data?.app_name?'/apps/'+encodeURIComponent(data.app_id)+'/logs':null
   const back=fromApp&&appHref?appHref:'/dashboard'
   const closePerf=()=>{
     setSelected(undefined)
-    requestAnimationFrame(()=>trigger.current?.focus({preventScroll:true}))
+    const target=trigger.current
+    requestAnimationFrame(()=>target?.focus({preventScroll:true}))
   }
   useEffect(()=>{
     const media=matchMedia('(max-width:900px)')
@@ -98,7 +99,7 @@ function SessionView({sessionId,userId,fromApp,drawer}:{
     const scroll=drawer?panel.current:panel.current?.parentElement
     scroll?.scrollTo(0,0)
     panel.current?.querySelector('h2')?.focus({preventScroll:true})
-  },[index,narrow])
+  },[index,narrow,selected])
   useEffect(()=>{
     if(index<0||drawer||narrow)return
     const escape=(e:KeyboardEvent)=>{if(e.key==='Escape')closePerf()}
@@ -106,7 +107,7 @@ function SessionView({sessionId,userId,fromApp,drawer}:{
     return ()=>document.removeEventListener('keydown',escape)
   },[index,drawer,narrow])
   const performance=index>=0?<div className="sessionInspector" ref={panel}>
-    <HistoryPerformance rows={history.rows} index={index} model={history.meta?.model}
+    <HistoryPerformance rows={history.turns} index={index} model={history.meta?.model}
       onSelect={row=>setSelected(row.id)} onClose={closePerf}/>
   </div>:null
   const appLink=!fromApp&&appHref&&<Button type="link" href={appHref}>查看应用日志</Button>

@@ -1,14 +1,13 @@
-import {useLayoutEffect,useRef,useState,type ReactNode} from 'react'
+import {historyTurns,type HistoryTurn} from './history-turns'
+import {Fragment,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
 import {useInfiniteQuery} from '@tanstack/react-query'
 import {Alert,Button,Empty,Icon,Notice,Spin} from './ui'
 import {currentConsoleZone,formatTime,request} from './client'
 import {zonedClock} from './console-time'
 import type {Schema} from './api-contract'
-import {ms} from './performance'
+import {formatWaterfallTime as ms} from './waterfall-viewport'
 import McpTraces from './mcp-traces'
 
-type Trace=Schema['ResponseTrace']
-type Call=Schema['McpCallTrace']
 type Connection=Schema['SessionDetail']
 
 type Pages={
@@ -35,89 +34,72 @@ export function useConversation(user:number,session?:Connection){
   const messages=useHistory(user,id,'messages',!!session?.can_read_messages,live)
   const meta=responses.data?.pages[0]
   const tools=useHistory(user,id,'mcp-calls',!!meta?.mcp_trace_enabled,live)
-  return {responses,messages,tools,meta,rows:Array.from(responses.items.values())}
+  const parts=[responses,messages,tools].filter(q=>q.enabled)
+  const partial=parts.some(q=>q.isPending||q.isError||q.hasNextPage)
+  const groups=historyTurns(responses.items,messages.items,tools.items)
+  return {responses,messages,tools,meta,parts,partial,...groups,turns:partial?[]:groups.turns}
 }
 
 type History=ReturnType<typeof useConversation>
-type Entry={id:string;role:'assistant'|'user';at?:string;content:string;trace?:Trace;calls?:Call[]}
 
-// Only explicit session-scoped IDs establish a relationship. An input may
-// produce several responses, and a tool-only response may have no text.
-function conversationEntries({rows,messages,tools,responses}:History){
-  const entries:Entry[]=[]
-  const inputTimes=new Map<string,string>()
-  const calls=new Map<string,Call[]>(),unlinked:Call[]=[]
-  for(const call of tools.items.values()){
-    const id=call.response_ref
-    if(!id||!responses.items.has(id)){unlinked.push(call);continue}
-    const list=calls.get(id)??[]
-    list.push(call)
-    calls.set(id,list)
-  }
-  for(const trace of rows){
-    const input=trace.input_ref
-    if(input&&!inputTimes.has(input)){
-      const message=messages.items.get(input)
-      entries.push({id:input,role:'user',at:message?.observed_at,content:message?.content??
-        (trace.origin==='asr'?'用户语音输入':'用户输入')})
-      inputTimes.set(input,trace.started_at)
-    }
-    const reply=messages.items.get(trace.id)
-    entries.push({id:trace.id,role:'assistant',trace,at:reply?.observed_at??trace.started_at,
-      content:reply?.content??(trace.status==='cancelled'?'回复已取消':trace.status==='failed'?'回复失败':
-        calls.has(trace.id)?'工具调用':'助手回复'),calls:calls.get(trace.id)})
-  }
-  for(const m of messages.items.values()){
-    if(!inputTimes.has(m.id)&&!responses.items.has(m.id)){
-      const entry={id:m.id,role:m.role,content:m.content,at:m.observed_at}
-      entries.push(entry)
-    }
-  }
-  // Keep legacy inputs without timestamps immediately before their known response.
-  const time=(e:Entry)=>Date.parse(e.at??inputTimes.get(e.id)??'')
-  entries.sort((a,b)=>time(a)-time(b))
-  return {entries,unlinked}
+function Utterance({content,at,children}:{content:string;at?:string;children?:ReactNode}){
+  const [revealed,setRevealed]=useState(false)
+  return <div className={'historyUtterance'+(revealed?' revealed':'')}
+    onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setRevealed(false)}}>
+    {content&&<div className="historyBubble" tabIndex={0} onPointerUp={e=>{
+      if(e.pointerType!=='mouse'){e.currentTarget.focus({preventScroll:true});setRevealed(!revealed)}
+    }}>{content}</div>}
+    {at&&<time dateTime={at} title={formatTime(at)}>{zonedClock(at,currentConsoleZone())}</time>}
+    {children}
+  </div>
 }
 
-function Bubble({entry,selected,onSelect}:{entry:Entry;selected:boolean;onSelect:(id:string,trigger:HTMLElement)=>void}){
-  const {at,trace,content}=entry
-  const [revealed,setRevealed]=useState(false)
-  const user=entry.role==='user'
-  const message=useRef<HTMLDivElement>(null)
+function Bubble({entry,selected,onSelect,partial}:{entry:HistoryTurn;selected:boolean;partial:boolean;onSelect:(id:string,trigger:HTMLElement)=>void}){
+  const message=useRef<HTMLElement>(null)
   useLayoutEffect(()=>{
     if(selected)message.current?.scrollIntoView({block:'nearest'})
   },[selected])
-  const bubble=<div className={'historyUtterance'+(revealed?' revealed':'')}
-    onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setRevealed(false)}}>
-    <div className="historyBubble" tabIndex={0} onPointerUp={e=>{
-      if(e.pointerType!=='mouse'){
-        e.currentTarget.focus({preventScroll:true})
-        setRevealed(!revealed)
-      }
-    }}>{content}</div>
-    <div className="historyFootnote">
-      {at?<time dateTime={at} title={formatTime(at)}>{zonedClock(at,currentConsoleZone())}</time>:<small>时间未记录</small>}
-      {trace&&<>
-        <small>首字 {ms(trace.ttft_ms)}　首音 {ms(trace.ttfa_ms)}</small>
-        <Button type="link" size="small" aria-expanded={selected} icon={<Icon name="Activity" size={16}/>}
-          onClick={e=>onSelect(trace.id,e.currentTarget)}>性能详情<Icon name="ChevronRight" size={16}/></Button>
-      </>}
-    </div>
+  const last=entry.parts.at(-1)
+  const terminal=last?.trace.status
+  const foot=<div className="historyFootnote">
+    {entry.ignored?<small>已忽略 · 没有生成回复</small>:entry.input&&!partial?
+      <small>首字 {ms(entry.firstText)}　首音 {ms(entry.firstAudio)}</small>:null}
+    {partial?<small>整轮指标待加载</small>:<Button type="link" size="small" aria-label="性能详情" aria-expanded={selected}
+      icon={<Icon name="Activity" size={16}/>} onClick={e=>onSelect(entry.id,e.currentTarget)}>
+      {entry.ignored?'查看判定耗时':entry.input?'整轮性能':'本次回复性能'}<Icon name="ChevronRight" size={16}/></Button>}
   </div>
-  return <div ref={message} className={'historyMessage'+(user?' right':'')} aria-label={user?'用户':'助手'}>
-    <span className="historySpeaker"><Icon name={user?'UserRound':'AudioLines'}/></span>
-    {user?bubble:<div className="historyResponse">
-      <McpTraces calls={entry.calls??[]}/>{bubble}
+  return <article className="historyTurn" ref={message}>
+    <div className="title"><b>{entry.number&&!partial?'第 '+entry.number+' 轮':entry.input?'用户输入':'未关联回复'}</b>
+      <small>{formatTime(entry.at)}{last?.trace.origin==='text'?' · 文字输入':last?.trace.origin==='asr'?' · 语音输入':''}</small></div>
+    {entry.input&&<div className="historyMessage right" aria-label="用户">
+      <span className="historySpeaker"><Icon name="UserRound"/></span>
+      <Utterance at={entry.message?.observed_at} content={entry.message?.content??(last?.trace.origin==='asr'?'用户语音输入':'用户输入')}/>
     </div>}
-  </div>
+    {entry.ignored&&foot}
+    {(last||!entry.input)&&<div className="historyMessage" aria-label="助手">
+      <span className="historySpeaker"><Icon name="AudioLines"/></span>
+      <div className="historyResponse">
+        {!last&&entry.message&&<Utterance content={entry.message.content} at={entry.at}/>}
+        {entry.parts.map(part=><Fragment key={part.trace.id}>
+          <McpTraces calls={part.calls}/>
+          {part.reply?.content.trim()&&<Utterance content={part.reply.content} at={part.reply.observed_at}/>}
+        </Fragment>)}
+        {last&&!entry.parts.some(p=>p.reply?.content.trim())&&(entry.firstText!=null||!entry.parts.some(p=>p.calls.length))&&
+          <Utterance content="助手回复" at={last.trace.started_at}/>}
+        {entry.interrupted&&<small>工具调用已打断</small>}
+        {terminal==='cancelled'&&<small>回复已取消</small>}
+        {terminal==='failed'&&<small>回复失败</small>}
+        {last&&foot}
+      </div>
+    </div>}
+  </article>
 }
 
 export function Conversation({session,history,selected,onSelect,onRefresh,children}:{
   session:Connection;history:History;selected?:string;onSelect:(id:string,trigger:HTMLElement)=>void
   onRefresh:()=>void;children?:ReactNode
 }){
-  const {entries,unlinked}=conversationEntries(history)
-  const parts=[history.responses,history.messages,history.tools].filter(q=>q.enabled)
+  const {entries,unlinked,parts,partial}=history
   const busy=parts.some(q=>q.isFetching),loading=parts.some(q=>q.isPending)
   const failed=parts.some(q=>q.isError)
   const more=parts.some(q=>q.hasNextPage)
@@ -125,7 +107,7 @@ export function Conversation({session,history,selected,onSelect,onRefresh,childr
   return <div className="sessionChat">
     {children}
     <div className="title historyHeading"><div className="tools"><h2>对话记录</h2>
-      {!loading&&!failed&&<small>{more?'已加载 ':''}{entries.length} 条消息{history.meta?.mcp_trace_enabled?' · '+history.tools.items.size+' 次工具调用':''}</small>}
+      {!loading&&!failed&&<small>{more?'已加载 ':''}{entries.length} 组记录{history.meta?.mcp_trace_enabled?' · '+history.tools.items.size+' 次工具调用':''}</small>}
     </div><Button type="text" size="small" loading={busy} onClick={refresh} icon={<Icon name="RotateCcw" size={16}/>}>刷新</Button></div>
     {failed&&<Alert type="warning" message="部分会话记录加载失败" action={<Button onClick={refresh}>重试</Button>}/>}
     {loading?<Spin/>:<>
@@ -133,7 +115,7 @@ export function Conversation({session,history,selected,onSelect,onRefresh,childr
         {session.can_read_messages===false?'你可以查看追踪信息，对话正文不可见。':'本次会话未留存正文，可查看已有的工具调用和性能。'}
       </Notice>}
       {!entries.length&&!failed&&!unlinked.length&&<Empty description={history.meta?.trace_enabled===false?'此历史连接未启用性能采集':'暂无对话记录'}/>}
-      {entries.map(entry=><Bubble key={entry.id} entry={entry} selected={entry.id===selected} onSelect={onSelect}/>)}
+      {entries.map(entry=><Bubble partial={partial} key={entry.id} entry={entry} selected={entry.id===selected} onSelect={onSelect}/>)}
       {!!unlinked.length&&<div><h3>{history.responses.hasNextPage?'尚未匹配已加载回复的调用':'未关联回复的调用'}</h3><McpTraces calls={unlinked}/></div>}
       {more&&<Button loading={busy} onClick={()=>parts.forEach(q=>{if(q.hasNextPage)void q.fetchNextPage()})}>加载更多</Button>}
     </>}
