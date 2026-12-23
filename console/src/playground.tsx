@@ -1,9 +1,10 @@
+import {MAX_EVENT_COUNT,MAX_EVENT_HISTORY_BYTES,RealtimeEventHistory,type WireEvent} from './realtime-event-history'
 import {immediateInterruptLabel} from './interruption-labels'
-import { Fragment, memo, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { Fragment, memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Select, Spin, Notice } from './ui'
+import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Select, NativeSelect, Spin, Notice } from './ui'
 import { currentConsoleZone, request, type Session } from './client'
 import { consoleZone, zonedClock, type ConsoleTimeZone } from './console-time'
 import { navigate } from './router'
@@ -24,7 +25,6 @@ type RealtimeApp = App & { model: RealtimeModel }
 type Detail = { turn?: Turn; line: Line }
 type Phase = '未连接' | '连接中' | '通话中' | '已结束'
 
-type WireEvent={id:number;at:string;direction:string;type:string;raw:string}
 type PositionedTool=ToolRecord & {afterLine?:string}
 const EventRow=memo(function EventRow({entry,zone}:{entry:WireEvent;zone:ConsoleTimeZone}){
   const [open,setOpen]=useState(!['input_audio_buffer.append','response.audio.delta','response.output_audio.delta'].includes(entry.type))
@@ -35,22 +35,33 @@ const EventRow=memo(function EventRow({entry,zone}:{entry:WireEvent;zone:Console
   </details>
 })
 
-function EventLog({events}:{events:{current:WireEvent[]}}){
-  const [rows,setRows]=useState(()=>events.current.slice())
+function EventLog({events}:{events:RealtimeEventHistory}){
+  const [history,setHistory]=useState(()=>({rows:events.snapshot(),dropped:events.dropped}))
+  const {rows,dropped}=history
+  const [direction,setDirection]=useState<''|WireEvent['direction']>('')
+  const [type,setType]=useState('')
+  const filtered=Boolean(direction||type)
+  const types=useMemo(()=>[...new Set([...rows.map(row=>row.type),...(type?[type]:[])])].sort(),[rows,type])
+  const visible=useMemo(()=>filtered?rows.filter(row=>(!direction||row.direction===direction)&&(!type||row.type===type)):rows,[rows,direction,type,filtered])
+  const filterFocus=useRef<HTMLSelectElement>(null)
   const [confirmClear,setConfirmClear]=useState(false)
   const count=useRef<HTMLElement>(null)
   const zone=currentConsoleZone()
   useEffect(()=>{
-    const timer=window.setInterval(()=>{
-      const current=events.current
-      setRows(old=>old.length===current.length&&old[0]===current[0]?old:current.slice())
-    },150)
+    let revision=-1
+    const refresh=()=>{
+      if(revision!==events.revision){
+        revision=events.revision
+        setHistory({rows:events.snapshot(),dropped:events.dropped})
+      }
+    }
+    const timer=window.setInterval(refresh,150)
     return ()=>window.clearInterval(timer)
   },[events])
 
   function exportEvents(){
-    if(!events.current.length)return
-    const contents=JSON.stringify(events.current.map(({at,direction,type,raw})=>({
+    if(!events.length)return
+    const contents=JSON.stringify(events.snapshot().map(({at,direction,type,raw})=>({
       at:zonedClock(at,zone,true),direction,type,raw
     })),null,2)
     const url=URL.createObjectURL(new Blob([contents],{type:'application/json'}))
@@ -66,24 +77,37 @@ function EventLog({events}:{events:{current:WireEvent[]}}){
 
   return <div className="eventPanel">
     <div className="eventToolbar">
-      <small ref={count} tabIndex={-1}>{rows.length} 条事件 · {consoleZone(zone).label}</small>
+      <small ref={count} tabIndex={-1}>{filtered?'显示 '+visible.length+'／保留 '+rows.length:rows.length} 条事件 · {consoleZone(zone).label}</small>
       <div className="eventActions">
         <Button type="text" danger disabled={!rows.length} icon={<Icon name="Trash2" size={16}/>} onClick={()=>setConfirmClear(true)}>清空</Button>
         <Button type="primary" disabled={!rows.length} onClick={exportEvents}>批量导出</Button>
       </div>
     </div>
-    {rows.length?<div className="eventLog" role="region" tabIndex={0} aria-label="Realtime 事件记录">
-      {rows.map(entry=><EventRow key={entry.id} entry={entry} zone={zone}/>)}
-    </div>:<p className="eventEmpty" role="status">暂无连接事件</p>}
+    <div className="eventFilters">
+      <label><small>方向</small><NativeSelect ref={filterFocus} value={direction}
+        onChange={event=>setDirection(event.target.value as typeof direction)}>
+        <option value="">全部方向</option><option>发送</option><option>接收</option>
+      </NativeSelect></label>
+      <label><small>事件类型</small><NativeSelect value={type} onChange={event=>setType(event.target.value)}>
+        <option value="">全部类型</option>{types.map(value=><option key={value}>{value}</option>)}
+      </NativeSelect></label>
+      <Button disabled={!filtered} onClick={()=>{setDirection('');setType('');filterFocus.current?.focus()}}>重置筛选</Button>
+    </div>
+    <small className="eventLimits">最多保留 {MAX_EVENT_COUNT.toLocaleString('en-US')} 条或 {MAX_EVENT_HISTORY_BYTES/1024**2} MiB，先达到的限制生效。媒体只显示占位，导出只包含保留的事件。{dropped>0&&' 已移除 '+dropped+' 条较早事件。'}</small>
+    {visible.length?<div className="eventLog" role="region" tabIndex={0} aria-label="Realtime 事件记录">
+      {visible.map(entry=><EventRow key={entry.id} entry={entry} zone={zone}/>)}
+    </div>:<p className="eventEmpty" role="status">{rows.length?'没有符合条件的事件。可重置筛选。':'暂无连接事件'}</p>}
     <Dialog title="清空 Realtime 事件？" open={confirmClear} danger okText="确认清空"
       onCancel={()=>setConfirmClear(false)}
       onOk={()=>{
-        events.current=[]
-        setRows([])
+        events.clear()
+        setHistory({rows:[],dropped:0})
+        setDirection('')
+        setType('')
         setConfirmClear(false)
       }}
       afterClose={()=>{if(!rows.length)count.current?.focus({preventScroll:true})}}>
-      <p>清空当前记录的全部 Realtime 事件。对话和通话状态会保留，后续事件会继续记录。</p>
+      <p>清空当前记录的全部 Realtime 事件，不限于当前筛选结果。对话和通话状态会保留，后续事件会继续记录。</p>
     </Dialog>
   </div>
 }
@@ -212,8 +236,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const [links,setLinks]=useState<ResponseLinks>({})
   const [detail,setDetail]=useState<Detail>()
   const [tools,setTools]=useState<PositionedTool[]>([])
-  const events=useRef<WireEvent[]>([])
-  const nextEventId=useRef(0)
+  const [events]=useState(()=>new RealtimeEventHistory())
   const [inputs,setInputs]=useState(new Map<string,InputTiming>())
   const [packets,setPackets]=useState(new Map<string,PacketTiming>())
   const trigger=useRef<HTMLElement>(null)
@@ -256,7 +279,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     setSoundBlocked(false)
     setLines([])
     setConversationNotices([])
-    events.current=[]
+    events.clear()
     setTools([])
     setTraces([])
     setLinks({})
@@ -310,9 +333,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
       outputChanged:message=>addNotice(message,'output'),
       turnFailed:message=>addNotice(message,'error'),
       audioBlocked:setSoundBlocked,
-      event:(direction,type,raw)=>{
-        events.current.push({id:nextEventId.current++,at:new Date().toISOString(),direction,type,raw})
-      },
+      event:(direction,type,payload,characters,binaryBytes)=>events.append(direction,type,payload,characters,binaryBytes),
       ended:message=>{
         const endedAt=performance.now()
         setTools(previous=>previous.map(t=>t.status==='running'?{...t,status:'cancelled',endedAt}:t))

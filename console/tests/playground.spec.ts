@@ -67,12 +67,13 @@ test('应用直达、音频收发、转写、挂断与重新签票',async({page}
   const exported=JSON.parse(await readFile(await download.path(),'utf8')) as {at:string;direction:string;type:string;raw:string}[]
   expect(exported[0]).toEqual({at:expect.stringMatching(/^\d{2}:\d{2}:\d{2}\.\d{3}$/),direction:'发送',type:'session.update',raw:expect.any(String)})
   expect(exported.filter(event=>event.type==='response.listen').map(event=>JSON.parse(event.raw).index)).toEqual(Array.from({length:201},(_,index)=>index))
-  expect(exported.find(event=>event.type==='response.audio.delta')?.raw).toBe(JSON.stringify({type:'response.audio.delta',response_id:'r',delta:Buffer.alloc(960).toString('base64')}))
+  expect(JSON.parse(exported.find(event=>event.type==='response.audio.delta')!.raw)).toEqual({type:'response.audio.delta',response_id:'r',delta:{omitted:'media',characters:1280}})
+  expect(exported.find(event=>event.type==='input_audio_buffer.append')?.raw).not.toMatch(/["']audio["']:["']/)
   for(const [type,bytes] of [['input_audio_buffer.append',640],['response.audio.delta',960]] as const){
     const row=events.locator('details').filter({hasText:type}).first()
     await row.locator('summary').click()
     const packet=JSON.parse(await row.locator('pre').innerText())
-    expect(Buffer.from(packet.audio??packet.delta,'base64')).toHaveLength(bytes)
+    expect(packet.audio??packet.delta).toEqual({omitted:'media',characters:4*Math.ceil(bytes/3)})
   }
   await page.keyboard.press('Escape')
   await page.getByLabel('输入消息').fill('通话内的文字')
@@ -175,7 +176,7 @@ test('文本调试不申请麦克风，支持多轮、流式回复和断线重�
   await expect(eventDialog.getByRole('button',{name:'批量导出'})).toBeDisabled()
   sendEvent('{ "type": "response.listen", "demo": true }')
   await expect(eventLog.locator('summary')).toHaveCount(1)
-  await expect(eventLog).toContainText('{ "type": "response.listen", "demo": true }')
+  expect(JSON.parse(await eventLog.locator('pre').innerText())).toEqual({type:'response.listen',demo:true})
   await page.keyboard.press('Escape')
   await expect(showEvents).toBeFocused()
   await expect(page.getByRole('log')).toContainText('回答1')

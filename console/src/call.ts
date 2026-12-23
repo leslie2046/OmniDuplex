@@ -38,7 +38,7 @@ type Events = {
   connected:()=>void
   ended:(error?:string)=>void
   transcript:(line:Line,append:boolean)=>void
-  event?:(direction:'发送'|'接收',type:string,raw:string)=>void
+  event?:(direction:'发送'|'接收',type:string,payload:unknown,characters:number,binaryBytes?:number)=>void
 }
 
 const settings = {
@@ -212,13 +212,15 @@ export class Call {
       socket.onmessage=({data})=>{
         const received=performance.now()
         let payload
+        const characters=typeof data==='string'?data.length:0
         try { payload=JSON.parse(data) }
         catch {
-          this.events.event?.('接收','无效 JSON',String(data))
+          this.events.event?.('接收','无效 JSON',undefined,characters,
+            data instanceof Blob?data.size:data instanceof ArrayBuffer?data.byteLength:undefined)
           this.stop('无法处理实时服务返回的数据。')
           return
         }
-        this.events.event?.('接收',typeof payload?.type==='string'?payload.type:'unknown',data)
+        this.events.event?.('接收',typeof payload?.type==='string'?payload.type:'unknown',payload,characters)
         try { this.receive(payload,received) }
         catch { this.stop('无法处理实时服务返回的数据。') }
       }
@@ -384,7 +386,7 @@ export class Call {
     if(this.socket?.readyState===WebSocket.OPEN) {
       const raw=JSON.stringify(event)
       this.socket.send(raw)
-      this.events.event?.('发送',event.type,raw)
+      this.events.event?.('发送',event.type,event,raw.length)
     }
   }
 
