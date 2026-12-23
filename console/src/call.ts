@@ -12,6 +12,9 @@ import {PlaybackBuffer,defaultPlaybackPreset,type PlaybackDiagnostics,type Playb
 export type Line = {id:string, speaker:string, text:string, channel:string, inputId?:string, responseId?:string, at?:string}
 export type PlaygroundOverrides={temperature?:number;max_tokens?:number;tts_speaker?:string;tts_instruct?:string;tts_parameters?:Record<string,string|number|boolean>;overlap_policy?:'barge_in_on_speech'|'listen_only'|'semantic_interrupt';duck_volume?:number}
 export type ToolRecord = {call_id:string;name:string;request_id:string;status:string;elapsed_ms?:number;responseId?:string;inputId?:string;arguments?:string;output?:string}
+// Existing client-side active-frame threshold; used for visualization as well as timing.
+export const PLAYGROUND_ACTIVE_INPUT_RMS=.008
+
 export type InputTiming={startedAt?:number;endpointAt?:number;speechEndAt?:number}
 export type PacketTiming={textAt?:number;audioAt?:number}
 type OutputAck={request_id:string;audio:boolean;can_update:boolean}
@@ -129,7 +132,7 @@ export class Call {
       this.events.level?.(rms)
       const now=performance.now()
       // Match WebUI's estimate from at least five active frames in one speech run.
-      if(rms>=.008) {
+      if(rms>=PLAYGROUND_ACTIVE_INPUT_RMS) {
         if(this.lastSpeech===undefined||now-this.lastSpeech>=300){this.speechFrames=0;this.speechEnd=undefined}
         this.lastSpeech=now
         if(++this.speechFrames>=5)this.speechEnd=now
