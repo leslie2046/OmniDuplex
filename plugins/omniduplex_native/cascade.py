@@ -23,7 +23,7 @@ from omniduplex_native.judge_context import contextual_transcript
 from omniduplex_native.judge_config import resolve_judge_config
 from omniduplex_native.text import DEFAULT_PROMPT, clean_asr, output_text, render_prompt, speech_prefix
 from omniduplex_native.projection import CascadeDataPlane
-from omniduplex_native.request_trace import request_input_item_id
+from omniduplex_native.request_trace import cascade_input
 from omniduplex_native.stage_timing import (has_pcm, llm_token_counts, llm_reasoning_observed, llm_api_usage,
     talker_output_visible, talker_terminal_success)
 from omniduplex_native.tts_stream import plan as plan_tts, plan_api as plan_api_tts
@@ -45,7 +45,7 @@ TTS_KEYS = ("tts_speaker", "tts_language", "tts_instruct")
 PRIVATE = frozenset({ROUTE_INFO, "_api_route_proof_hash", "_shared_local", "cascade_batch", "cascade_results", "cascade_exchanges", "cascade_api_calls", ASR_INFO, ASR_HASH, ASR_ACK_FIELD})
 PRIVATE |= {TTS_INFO, TTS_HASH, TTS_PARAMETERS}
 PRIVATE |= {SEMANTIC_RUNTIME}
-PRIVATE |= {CONSOLE_OUTPUT_RUNTIME}
+PRIVATE |= {CONSOLE_OUTPUT_RUNTIME, "cascade_input_item_id"}
 
 
 def register():
@@ -409,7 +409,9 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         # A new speech or typed turn retires prior tool outputs. A bare create
         # with a completed batch continues directly at the LLM stage.
         accepted_interrupt = runtime_config.get(SEMANTIC_RUNTIME) and payload.get("type") == "semantic_interrupt"
-        continuing = not audio and not accepted_interrupt and self.has_pending_tool_followup(runtime_config)
+        continuing = (payload.get("type") == "conversation" and "_cascade_typed_sources" not in payload
+                      and not audio and not payload.get("_streaming_asr_text") and not accepted_interrupt
+                      and self.has_pending_tool_followup(runtime_config))
         if continuing:
             pending = {r["call_id"]: r for r in runtime_config["cascade_results"]}
             exchanges = [*runtime_config.get("cascade_exchanges", []),
@@ -435,11 +437,10 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             elif signing_key():
                 raise DuplexRuntimeConfigError("API route authorization required")
         input_source_id = None
-        input_item_id = None
+        input_item_id = cascade_input(payload, session_config, runtime_config, following=continuing)
         if (audio or ((self.streaming_asr or self.api_asr) and payload.get("_streaming_asr_text"))
                 or accepted_interrupt):
             input_source_id = session_config.get("conversation_user_source_ids", {}).get(payload.get("realtime_item_id"))
-            input_item_id = request_input_item_id(payload)
         streaming_text = payload.get('_streaming_asr_text') if (self.streaming_asr or self.api_asr) else None
         # Budget rejection before binding a request cannot leave a stale stage
         # reservation. Later-stage audio forwarding is cleaned by the orchestrator.
@@ -475,6 +476,8 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
                 prompt = {"prompt": native_prompt(self.llm_tokenizer, info["instructions"], history, tools, exchanges,
                                                   budget=budget, history_turns=info.get("cascade_history_turns")),
                           "additional_information": info}
+        # Consumed by runtime_patch_for_submitted_prompt before worker submission.
+        prompt["_cascade_input_item_id"] = input_item_id
         prompt["_cascade_exchanges"] = exchanges
         return DuplexAppendPlan(prompt=prompt)
 
@@ -483,6 +486,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             return None
         local = shared() and ROUTE_INFO not in prompt.get("additional_information", {})
         return {**({"_shared_local": True} if local else {}), "cascade_batch": [], "cascade_results": [], "cascade_api_calls": {},
+                "cascade_input_item_id": prompt.pop("_cascade_input_item_id", None),
                 "cascade_exchanges": prompt.pop("_cascade_exchanges")}
 
     def user_transcript(self, *, stage_id, output, prompt, finished):
@@ -558,4 +562,4 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
 
     def retire_pending_function_output(self, config, current):
         return {**current, "cascade_batch": [], "cascade_results": [],
-                "cascade_exchanges": [], "cascade_api_calls": {}}
+                "cascade_exchanges": [], "cascade_api_calls": {}, "cascade_input_item_id": None}

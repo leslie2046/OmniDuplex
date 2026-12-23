@@ -86,10 +86,10 @@
 .turnClock { display:grid;gap:var(--od-space-1);min-width:0;border-top:1px solid var(--od-line);padding-block:var(--od-space-2) }
 .turnClock h4 { color:var(--od-muted);font-size:var(--od-caption) }
 .turnTimingControls,.turnTimingReadingHead { display:flex;align-items:center;gap:var(--od-space-2);flex-wrap:wrap }
-.turnTimingControls .ant-btn[aria-pressed="true"],.turnTimingItem[aria-pressed="true"] { background:var(--od-selected);color:var(--od-link) }
+.turnTimingControls .ant-btn[aria-pressed="true"] { background:var(--od-selected);color:var(--od-link) }
 .turnTimingWindow { color:var(--od-muted);font-variant-numeric:tabular-nums }
 .turnTiming { width:100%;min-width:0 }
-.turnTimingRow { display:grid;grid-template-columns:minmax(102px,1fr) minmax(0,4.8fr) 75px 75px;align-items:center;gap:var(--od-space-2);text-align:right;min-height:var(--od-compact);font-size:var(--od-caption);padding-inline:var(--od-space-2) }
+.turnTimingRow { display:grid;grid-template-columns:minmax(140px,1.2fr) minmax(0,3fr) 75px 75px;align-items:center;gap:var(--od-space-2);text-align:right;min-height:var(--od-compact);font-size:var(--od-caption);padding-inline:var(--od-space-2) }
 .turnTimingRow>span:first-child { text-align:left;overflow-wrap:anywhere }
 .turnTimingRow>code { white-space:normal;overflow-wrap:anywhere;font-variant-numeric:tabular-nums }
 .turnTimingHead { color:var(--od-muted) }
@@ -106,7 +106,6 @@
 .turnTimingReading dt,.turnTimingReading dd { text-align:start }
 .turnTimingReading dd { margin:0;font-weight:600;overflow-wrap:anywhere;font-variant-numeric:tabular-nums }
 @media (max-width:700px) {
-  .turnTimingRow { grid-template-columns:68px minmax(0,1fr) 40px 44px;gap:var(--od-space-1);padding-inline:var(--od-space-1) }
   .turnTimingReading dl { grid-template-columns:repeat(2,minmax(0,1fr)) }
 }
 .turnTimingTrack { display:block;width:100%;height:var(--od-space-4);min-width:0 }
@@ -154,3 +153,36 @@
 .pgPlaybackPresets tbody th { font-weight:400;color:var(--od-muted) }
 .pgPlaybackPresets [data-selected=true] { background:var(--od-selected);color:var(--od-link);font-weight:600 }
 .pgClientDuck { border-top:1px solid var(--od-line);padding-top:var(--od-space-3) }
+.turnDrawerMeta { flex-wrap:wrap }
+.turnDrawerMeta small,.turnStats dt,.turnStats small,.turnInfo { color:var(--od-muted);font-size:var(--od-caption) }
+.turnDrawerMeta .turnStatus { color:var(--od-success) }
+.turnStats { display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:0;gap:var(--od-space-2);font-variant-numeric:tabular-nums }
+.turnStats div:not(:first-child) { border-left:1px solid var(--od-line);padding-left:var(--od-space-4) }
+.turnStats dd { text-align:start;font-size:calc(var(--od-heading) + var(--od-space-1));font-weight:600;margin:0 }
+.turnStats small { display:inline;font-weight:400 }
+.turnNotice,.turnInfo p { background:var(--od-bg);padding:var(--od-space-3);margin:0;border-radius:var(--od-control-radius);font-size:var(--od-caption) }
+.turnNotice { border-inline-start:var(--od-space-1) solid var(--od-warning) }
+.turnInfo summary { cursor:pointer;line-height:var(--od-hit);font-weight:600;color:var(--od-text) }
+.turnLegend { display:flex;align-items:center;flex-wrap:wrap;gap:var(--od-space-1) }
+.turnLegend i { display:inline-block;width:var(--od-space-3);height:var(--od-space-2);margin-left:var(--od-space-1);background:var(--od-success);border-radius:var(--od-focus) }
+.turnLegend i:first-child { opacity:.36 }
+.turnLegend i:nth-child(2) { width:var(--od-focus);height:var(--od-space-3);background:var(--od-text) }
+.turnLegend i:nth-child(4) { background:var(--od-violet) }
+.turnTimingItem>span { display:flex;align-items:center;gap:var(--od-space-1);min-width:0 }
+.turnTimingItem>span svg { color:var(--od-muted);flex:none }
+.turnTimingItem[data-tool=completed]>span svg:last-child { color:var(--od-success) }
+.turnTimingItem[aria-expanded=true] { background:var(--od-bg) }
+.turnTimingItem[data-stage="API 语音合成"] .turnTimingBar { fill:var(--od-action) }
+.turnTimingItem:is([data-stage^="TT"],[data-stage^="E2E"]) .turnTimingBar { fill:var(--od-blue) }
+.turnTimingItem[data-tool] .turnTimingBar { fill:var(--od-violet) }
+@media (max-width:700px) {
+  .turnStats { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .turnStats div:nth-child(odd) { padding:0;border:0 }
+  .turnStats dd { font-size:var(--od-heading) }
+  .turnTimingRow { gap:var(--od-space-1);padding-inline:var(--od-space-1);grid-template-columns:minmax(0,1.3fr) minmax(0,2fr) minmax(0,.75fr);min-height:var(--od-hit) }
+  .turnTimingRow>:nth-child(3) { display:none }
+  .turnTimingItem>span { display:block }
+  .turnTimingItem>span svg { vertical-align:middle }
+  .turnTimingItem>span small { display:inline }
+  .turnTimingControls .ant-btn,.turnTimingReading .ant-btn,.pgMessageActions .pgPerfButton { min-height:var(--od-hit) }
+}

@@ -86,6 +86,16 @@ class DashboardView(UsageRollup):
     total: int
 
 
+def first_audio_by_input(scope):
+    """One first packet per linked turn. Keep legacy unlinked samples separate."""
+    trace = RealtimeResponse
+    return (select(trace.session_id, func.min(trace.ttfa_ms).label("latency"))
+            .join(scope, scope.c.id == trace.session_id)
+            .where(trace.status == "completed", trace.ttfa_ms.is_not(None))
+            .group_by(trace.session_id, trace.input_ref, case((trace.input_ref.is_(None), trace.id)))
+            .subquery())
+
+
 def rollup(db: Session, platform_scope, start: date, end: date, lower: datetime, upper: datetime,
            stamp: datetime) -> UsageRollup:
     log = RealtimeSession
@@ -115,14 +125,13 @@ def rollup(db: Session, platform_scope, start: date, end: date, lower: datetime,
 
     trace = RealtimeResponse
     scoped = select(log.id).join(User, User.id == log.user_id).where(*base).subquery()
-    complete = trace.status == "completed"
+    audio = first_audio_by_input(scoped)
+    average, audio_count = db.execute(select(func.avg(audio.c.latency), func.count(audio.c.latency))).one()
     samples = db.execute(select(
         func.count(trace.id),
         func.count(distinct(tuple_(trace.session_id, trace.input_ref))).filter(trace.input_ref.is_not(None)),
         func.sum(trace.input_tokens), func.sum(trace.output_tokens),
         func.count(trace.input_tokens),
-        func.avg(trace.ttfa_ms).filter(complete),
-        func.count(trace.ttfa_ms).filter(complete)
     ).join(scoped, scoped.c.id == trace.session_id)).one()
     ready = db.execute(select(
         func.count(log.id).filter(log.trace_enabled, log.ready_at.is_not(None)),
@@ -172,8 +181,8 @@ def rollup(db: Session, platform_scope, start: date, end: date, lower: datetime,
         responses=samples[0], linked_inputs=samples[1],
         input_tokens=int(samples[2]) if samples[2] is not None else None,
         output_tokens=int(samples[3]) if samples[3] is not None else None,
-        token_samples=samples[4], avg_ttfa_ms=round(samples[5]) if samples[5] is not None else None,
-        ttfa_samples=samples[6], ready_sessions=ready[0], measured_attempts=ready[2]
+        token_samples=samples[4], avg_ttfa_ms=round(average) if average is not None else None,
+        ttfa_samples=audio_count, ready_sessions=ready[0], measured_attempts=ready[2]
     )
 
 
@@ -238,12 +247,10 @@ def dashboard_router(database, current):
                      (log.end_reason.in_(("client_closed", "upstream_closed", "revoked")), "ended"),
                      else_="failed")
         active = log.ended_at.is_(None) & (log.lease_until > stamp)
-        trace = RealtimeResponse
-        complete = trace.status == "completed"
         detail_sessions = select(log.id).join(User, User.id == log.user_id).where(*detail).subquery()
-        per_session = (select(trace.session_id, func.avg(trace.ttfa_ms).label("avg_ttfa"))
-                       .join(detail_sessions, detail_sessions.c.id == trace.session_id)
-                       .where(complete).group_by(trace.session_id).subquery())
+        audio = first_audio_by_input(detail_sessions)
+        per_session = (select(audio.c.session_id, func.avg(audio.c.latency).label("avg_ttfa"))
+                       .group_by(audio.c.session_id).subquery())
 
         initiator = aliased(User)
         actor_id = func.coalesce(log.browser_user_id, log.user_id)

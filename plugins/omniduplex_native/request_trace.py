@@ -75,3 +75,29 @@ def request_input_item_id(payload):
                 return None
             values.add(key)
     return next(iter(values)) if len(values) == 1 else None
+
+
+def cascade_input(payload, session_config, runtime_config, *, following):
+    """Resolve only the current append's source, before the send to workers."""
+    if "_cascade_typed_sources" in payload:
+        sources = payload["_cascade_typed_sources"]
+        if not isinstance(sources, tuple) or len(sources) != 1:
+            return None
+        owners = session_config.get("conversation_user_source_ids", {})
+        keys = [key for key, source in owners.items() if source == sources[0]]
+        return request_input_item_id({"realtime_item_id": keys[0]}) if len(keys) == 1 else None
+    if following:
+        return runtime_config.get("cascade_input_item_id")
+    return request_input_item_id(payload)
+
+
+def tool_metadata(result):
+    """Tool-only replies may have no text/audio event to carry the input ID."""
+    metadata = {}
+    snapshot = request_trace_snapshot(result)
+    if snapshot:
+        metadata["omniduplex_request_trace"] = snapshot
+    item = result.get("omniduplex_input_item_id")
+    if isinstance(item, str) and 1 <= len(item) <= 256:
+        metadata["omniduplex_input_item_id"] = item
+    return metadata

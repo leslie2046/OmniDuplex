@@ -22,10 +22,10 @@ NEW = PREVIOUS.replace(OLD, '''        input_item_id = model_result.get("omnidup
 TOOL_EDITS = {
     "engine/duplex/session/model_channel.py": [
         ('''        await self._expose_function_call(function_call, response_id=response_id, model_turn_id=model_turn_id)''',
-         '''        from omniduplex_native.request_trace import request_trace_snapshot
+         '''        from omniduplex_native.request_trace import tool_metadata
         await self._expose_function_call(
             function_call, response_id=response_id, model_turn_id=model_turn_id,
-            request_trace=request_trace_snapshot(model_result),
+            request_metadata=tool_metadata(model_result),
         )'''),
         ('''    async def _expose_function_call(
         self,
@@ -40,27 +40,27 @@ TOOL_EDITS = {
         *,
         response_id: str | None = None,
         model_turn_id: int | None = None,
-        request_trace: Mapping[str, object] | None = None,
+        request_metadata: Mapping[str, object] | None = None,
     ) -> None:'''),
         ('''        if session.capabilities.supports_input_processing_ack and model_turn_id is not None:
             event["model_turn_id"] = model_turn_id
         self._out.emit(event)''',
          '''        if session.capabilities.supports_input_processing_ack and model_turn_id is not None:
             event["model_turn_id"] = model_turn_id
-        if request_trace is not None:
-            event["vllm_omni"] = {"omniduplex_request_trace": request_trace}
+        if request_metadata:
+            event["vllm_omni"] = dict(request_metadata)
         self._out.emit(event)'''),
         ('''                await self._expose_function_call(
                     function_call,
                     response_id=speech_response_id if isinstance(speech_response_id, str) else None,
                     model_turn_id=coerce_int(model_result.get("model_turn_id")),
                 )''',
-         '''                from omniduplex_native.request_trace import request_trace_snapshot
+         '''                from omniduplex_native.request_trace import tool_metadata
                 await self._expose_function_call(
                     function_call,
                     response_id=speech_response_id if isinstance(speech_response_id, str) else None,
                     model_turn_id=coerce_int(model_result.get("model_turn_id")),
-                    request_trace=request_trace_snapshot(model_result),
+                    request_metadata=tool_metadata(model_result),
                 )'''),
     ],
     "engine/duplex/realtime_events.py": [

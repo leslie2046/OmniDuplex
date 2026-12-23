@@ -96,7 +96,10 @@ class McpRelay:
             if item.get("role") == "user":
                 self.reset(new_turn=True)
         if kind in RESET_INPUT:
-            self.reset(new_turn=True)
+            # A scoped clear can arrive after the next batch has already started.
+            target = event.get("response_id")
+            if kind not in {"response.cancel", "output_audio_buffer.clear", "playback.interrupted"} or not target or target == self.response:
+                self.reset(new_turn=True)
         if kind == "playback.ack" and event.get("response_id") == self.response:
             played = event.get("committed_ms", event.get("played_ms"))
             if type(played) in (int, float) and math.isfinite(played):
@@ -232,7 +235,8 @@ class McpRelay:
             self.reset()
             self.response = rid
         elif kind in RESET_OUTPUT and not pending_semantic_commit(event):
-            self.reset(new_turn=True)
+            if kind != "output_audio_buffer.cleared" or not rid or rid == self.response:
+                self.reset(new_turn=True)
         elif kind in {"response.output_audio.delta", "response.audio.delta"} and rid == self.response and rid:
             data = event.get("delta") or event.get("audio")
             rate = event.get("sample_rate_hz", 24000)

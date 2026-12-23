@@ -189,6 +189,49 @@ class IndependentCascadeTests(unittest.TestCase):
         self.assertEqual(parser_name_for_model("Qwen/Qwen3.5-9B", "Qwen3_5ForConditionalGeneration"), "qwen3_xml")
         self.assertIn("你好", render_prompt("system", [{"role": "user", "content": "你好"}], []))
 
+    def test_tool_batches_keep_explicit_input_and_retire_on_new_turn(self):
+        plugin = CascadeDuplexPlugin(lambda *_: None)
+        plugin.configure_pipeline(build_pipeline())
+        plugin.llm_context_limit = 8192
+        runtime = {"instructions": "test", "tts_speaker": "Vivian", "tts_language": "Chinese", "tts_instruct": ""}
+        config = {"conversation": [{"role": "user", "content": "test"}],
+                  "conversation_user_source_ids": {"ignored": 2, "typed": 5, "other": 11},
+                  "stage_sampling_params": [None, None, SimpleNamespace(max_tokens=512)]}
+
+        def submit(rid, payload, expected):
+            with patch("omniduplex_native.cascade.native_prompt", return_value="prompt"):
+                prompt = plugin.plan_append(request_id=rid, fence=None, session_config=config,
+                    runtime_config=runtime, seq=0, turn_seq=0, payload=payload, final=True, sampling_params=None).prompt
+            self.assertEqual(plugin.data_plane.requests[rid].input_item_id, expected)
+            runtime.update(plugin.runtime_patch_for_submitted_prompt(prompt))
+            self.assertNotIn("_cascade_input_item_id", prompt)
+
+        def batch(*calls):
+            for cid in calls:
+                runtime.update(plugin.note_published_function_call(runtime, call_id=cid, history_len=1))
+            for cid in reversed(calls):
+                runtime.update(plugin.runtime_config_for_function_output(None, runtime, {
+                    "call_id":cid, "name":"lookup", "arguments":"{}", "output":"ok"}))
+            self.assertTrue(plugin.has_pending_tool_followup(runtime))
+
+        bare = {"type": "conversation"}
+        submit("voice", {"realtime_item_id":"voice-id", "audio":base64.b64encode(bytes(4)).decode(),
+                         "format":"pcm_f32le", "sample_rate_hz":16000}, "voice-id")
+        batch("weather","air")
+        submit("follow-1", bare, "voice-id")
+        batch("route")
+        submit("follow-2", bare, "voice-id")
+        self.assertEqual(len(runtime["cascade_exchanges"]), 2)
+        batch("stale")
+        submit("new-text", {**bare, "_cascade_typed_sources": (5,)}, "typed")
+        self.assertFalse(runtime["cascade_exchanges"])
+        batch("lookup")
+        submit("text-follow", bare, "typed")
+        batch("cancelled")
+        runtime.update(plugin.retire_pending_function_output(None, runtime))
+        self.assertIsNone(runtime["cascade_input_item_id"])
+        submit("ambiguous", {**bare, "_cascade_typed_sources": (5,11)}, None)
+
     def test_judge_rejection_removes_only_that_input_from_future_prompts(self):
         plugin = CascadeDuplexPlugin(lambda *_: None)
         plugin.configure_pipeline(build_pipeline())
@@ -235,6 +278,7 @@ class IndependentCascadeTests(unittest.TestCase):
         self.assertEqual(channel._out.emit.call_args.args[0]["type"], "response.listen")
         self.assertTrue(plugin.data_plane.is_terminal("listen-only"))
         source = audio_prompt("accepted-next", "next")
+        self.assertEqual(plugin.data_plane.requests["accepted-next"].input_item_id, "next")
         with patch("omniduplex_native.bridge.output_text", return_value="讲个故事。"):
             judge_input = json.loads(judge_transcript(None, source))
             self.assertEqual(judge_input["current_utterance"], "讲个故事。")

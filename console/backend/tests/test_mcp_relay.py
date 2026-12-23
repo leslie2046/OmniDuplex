@@ -208,3 +208,57 @@ def test_cancel_and_reject_forged_cloud_output(monkeypatch):
         assert not sent
 
     asyncio.run(scenario())
+
+
+def test_late_clear_and_tool_output_cannot_advance_or_cancel_next_batch(monkeypatch):
+    async def scenario():
+        sent, browser = [], []
+        first_started, release = asyncio.Event(), asyncio.Event()
+
+        async def execute(*args):
+            if args[4] == "old":
+                first_started.set()
+                try:
+                    await asyncio.Future()
+                except asyncio.CancelledError:
+                    pass  # A remote call still returns after cancellation.
+            else:
+                await release.wait()
+            return SimpleNamespace(request_id=args[-1], status="completed", elapsed_ms=20, output="result")
+
+        async def forward(raw):
+            sent.append(json.loads(raw))
+
+        async def send(event):
+            browser.append(event)
+
+        monkeypatch.setattr(mcp_executor, "execute", execute)
+        relay = McpRelay(None, None, SimpleNamespace(key_id=None), SimpleNamespace(send=forward),
+                         SimpleNamespace(send_json=send))
+        relay.routes = {"test__lookup": object()}
+
+        async def publish(kind, **data):
+            await relay.observe(json.dumps({"type":kind, **data}))
+
+        async def batch(rid):
+            await publish("response.created", response={"id":rid})
+            await publish("response.function_call_arguments.done", response_id=rid,
+                          name="test__lookup", arguments=rid, call_id="call-"+rid)
+            await publish("response.done", response={"id":rid,"status":"completed"})
+
+        await batch("old")
+        await asyncio.wait_for(first_started.wait(), 2)
+        await relay.input({"type":"output_audio_buffer.clear","response_id":"old"})
+        await batch("new")
+        await publish("output_audio_buffer.cleared", response_id="old")
+        await relay.input({"type":"response.cancel","response_id":"old"})
+        await publish("conversation.item.created", item={"type":"function_call_output","call_id":"call-old"})
+        release.set()
+        await asyncio.wait_for(asyncio.gather(*list(relay.tasks)), 2)
+        assert [event["item"]["call_id"] for event in sent] == ["call-new"]
+        assert [event["response_id"] for event in browser if event["type"]=="console.mcp.completed"] == ["new"]
+        await publish("conversation.item.created", item={"type":"function_call_output","call_id":"call-new"})
+        assert [event["type"] for event in sent] == ["conversation.item.create","response.create"]
+        await relay.close()
+
+    asyncio.run(scenario())
