@@ -4,6 +4,17 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 SUPPORTED_MODELS = {"cascade", "aura"}
+SEMANTIC_APP_POLICY = "semantic_interrupt"
+SEMANTIC_WIRE_FIELD = "omniduplex_semantic_interrupt"
+
+
+def semantic_route_supported(cfg, model, upstream, asr_binding=None):
+    """Structural support only; actual Judge and ASR support require Native ACKs."""
+    return bool(model == "cascade" and upstream and (
+        (asr_binding is None and upstream in (
+            *cfg.upstreams_for("cascade"), cfg.cascade_managed_upstream,
+        )) or (asr_binding is not None and upstream == cfg.cascade_managed_upstream)
+    ))
 TOP = {"instructions": "instructions", "temperature": "temperature",
        "overlap_policy": "overlap_policy"}
 EXTRA = {"top_p": "top_p", "top_k": "top_k", "min_p": "min_p",
@@ -110,6 +121,7 @@ class SmartTurnOverride(BaseModel):
 class SessionDefaults(ServiceSessionDefaults):
     # App-owned JSONB only. None leaves existing Gateway/native defaults untouched.
     smart_turn: SmartTurnOverride | None = None
+    overlap_policy: Literal["barge_in_on_speech", "listen_only", "semantic_interrupt"] | None = None
 
 
 class DefaultsEdit(BaseModel):
@@ -130,6 +142,7 @@ class DefaultsView(DefaultsEdit):
     stage_defaults: dict[str, dict[str, str | float | int]]
     smart_turn_presets: dict[Preset, SmartTurnParameters] | None = None
     smart_turn_legacy: SmartTurnParameters | None = None
+    semantic_interrupt_supported: bool = False
 
     model: Literal["cascade", 'minicpm-o', 'aura']
 
@@ -154,12 +167,20 @@ class SessionPolicy:
         self.values = self.defaults.model_dump(exclude_none=True)
         self.has_defaults = bool(self.values.keys() - {"allow_override"})
         self.top, self.extra = native_fields(model)
+        self.app_semantic = self.defaults.overlap_policy == SEMANTIC_APP_POLICY
+        self.semantic_turn = None
+        self.semantic_sdk_text = False
+        if self.app_semantic:
+            # The app enum is not a Native overlap-policy value.
+            self.values.pop("overlap_policy")
 
-    def apply(self, event, *, playground_text_input=False):
+    def apply(self, event, *, playground_text_input=False, semantic_route=False):
         if (event["type"] == "input_audio_buffer.append" and self.defaults.video_input is False
                 and not self.defaults.allow_override and event.get("video_frames")):
             raise ValueError("video_input_disabled")
         if event["type"] != "session.update":
+            if self.semantic_sdk_text and event["type"] in {"input_audio_buffer.append", "input_audio_buffer.commit"}:
+                raise ValueError("semantic_interrupt_reconnect_required")
             if not self.initialized and self.has_defaults:
                 if event["type"] not in {"session.close", "session.heartbeat"}:
                     raise ValueError("session_update_required")
@@ -169,6 +190,23 @@ class SessionPolicy:
         self.initialized = True
         values = self.values
         locked = not self.defaults.allow_override
+
+        if self.semantic_sdk_text and (
+            session.get("modalities", ["text"]) != ["text"] or session.get("turn_detection") is not None
+            or "audio" in session
+        ):
+            raise ValueError("semantic_interrupt_reconnect_required")
+        requested_overlap = session.get("overlap_policy")
+        app_semantic = self.app_semantic and (
+            self.semantic_turn is not None or (first and (locked or requested_overlap is None))
+        )
+        if app_semantic:
+            if not first and requested_overlap not in (None, "listen_only"):
+                raise ValueError("semantic_interrupt_reconnect_required")
+            # A locked app owns the interruption strategy; a conflicting raw
+            # overlap override cannot suppress its semantic policy.
+            if first and locked:
+                session.pop("overlap_policy", None)
 
         # Normalize AURA public aliases before merging. Conflicting aliases are rejected.
         if self.model == "aura":
@@ -196,7 +234,7 @@ class SessionPolicy:
 
         app_mode = values.get("vad_mode", "semantic_vad")
         smart = self.defaults.smart_turn if self.model == "cascade" and app_mode == "semantic_vad" else None
-        if smart is not None:
+        if smart is not None or app_semantic:
             # The pinned Native contract accepts both locations. Apply app
             # policy to either form before forwarding a single canonical value.
             audio = session.get("audio")
@@ -211,6 +249,21 @@ class SessionPolicy:
                 # authenticated Playground can negotiate text input separately.
                 if not playground_text_input and session.get("modalities") != ["text"]:
                     raise ValueError("turn_detection_locked")
+
+        # Text-only input has nothing to interrupt. Realtime SDK clients using
+        # pure text retain the established explicit-null/text-only convention.
+        if app_semantic:
+            text_session = (first and session.get("turn_detection", {}) is None
+                            and (playground_text_input or session.get("modalities") == ["text"]))
+            if text_session:
+                self.semantic_sdk_text = not playground_text_input
+                app_semantic = False
+            else:
+                if (not semantic_route or session.get("turn_detection", {}) is None
+                        or (not first and "modalities" in session and "audio" not in session["modalities"])):
+                    raise ValueError("semantic_interrupt_route_unavailable")
+                if self.semantic_turn is not None and "turn_detection" not in session:
+                    session["turn_detection"] = dict(self.semantic_turn)
 
         # Preserve explicit text sessions; never enable the camera implicitly.
         if session.get("turn_detection", {}) is not None:
@@ -246,6 +299,26 @@ class SessionPolicy:
                     session["modalities"] = [m for m in ("text", "audio") if values.get("output_" + m, True)]
             if locked and values.get("video_input") is False and isinstance(session.get("modalities"), list):
                 session["modalities"] = [m for m in session["modalities"] if m != "video"]
+
+        if app_semantic:
+            modalities = session.get("modalities")
+            if ((first or modalities is not None) and
+                    (not isinstance(modalities, list) or "audio" not in modalities)):
+                # Native defaults to both channels if the first SDK request
+                # omits modalities and the app has no explicit output limit.
+                if first and modalities is None and values.get("output_audio") is not False:
+                    session["modalities"] = ["text", "audio"]
+                else:
+                    raise ValueError("semantic_interrupt_route_unavailable")
+            turn = session.setdefault("turn_detection", {"type": app_mode})
+            if not isinstance(turn, dict) or turn.get("type", app_mode) not in ("semantic_vad", "server_vad"):
+                raise ValueError("invalid_turn_detection")
+            turn.setdefault("type", app_mode)
+            turn.update(interrupt_response=False, create_response=True)
+            self.semantic_turn = dict(turn)
+            session["overlap_policy"] = "listen_only"
+            session["playback_commit_policy"] = "ack_only"
+            session.setdefault("extra_body", {})[SEMANTIC_WIRE_FIELD] = True
 
         # A locked/default overlap strategy must also control VAD interruption.
         # Text-only sessions explicitly set turn_detection=null; keep that intact.

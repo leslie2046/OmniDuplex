@@ -89,7 +89,7 @@ function Editor({rules,baseline,initial,prompt,locked,tts,appTTS,semantic,onAppl
   </div>
 }
 
-export function PlaygroundOverrideDialog({app,userId,open,baseline,initial,prompt,onClose,onApply}:{app:App;userId:number|string;open:boolean;baseline:Defaults;
+export function PlaygroundOverrideDialog({app,userId,open,baseline,semanticSupported,initial,prompt,onClose,onApply}:{app:App;userId:number|string;open:boolean;baseline:Defaults;semanticSupported:boolean;
   initial:PlaygroundOverrides;prompt:string;onClose:()=>void;onApply:(value:PlaygroundOverrides,prompt:string)=>void}) {
   const schema=useQuery({queryKey:['pg-model-schema',userId],enabled:open,queryFn:()=>request<Schema['ModelCatalog']>(root+'/model-schema')})
   const cascade=app.model==='cascade'
@@ -111,7 +111,7 @@ export function PlaygroundOverrideDialog({app,userId,open,baseline,initial,promp
   const unavailable=schema.isError||(cascade&&!selected)||(Boolean(app.tts_model_id)&&!ttsModel)
   const locked=!baseline.allow_override
   // The Gateway gates API ASR audio on actual route and semantic-support ACKs.
-  const semantic=cascade&&baseline.output_audio!==false
+  const semantic=cascade&&semanticSupported&&baseline.output_audio!==false
   return <Dialog title="调整会话参数" open={open} footer={null} onCancel={onClose}>{loading?<Spin/>:unavailable?
     <Alert type="error" message="无法确认当前模型支持的参数，暂不应用覆盖。" action={<Button onClick={()=>{void schema.refetch();if(cascade)void choices.refetch();if(app.tts_model_id)void tts.refetch()}}>重试</Button>}/>:
     locked?<Notice>应用已禁止客户端覆盖，继续使用已保存配置。</Notice>:
