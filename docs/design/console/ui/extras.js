@@ -98,7 +98,7 @@ function playground(){
  <div class="voice room ${mic&&!l.muted?'live':''}">
  <div class="roomMeta">${e(modes[a.mode])}　·　${e(llm(a))}</div>
  <time>${elapsed()}</time>${wave}
- <div class="row labButtons">${mic?act('xmute',l.muted?'取消静音':'静音',l.muted?'MicOff':'Mic')+(!l.muted?act('xspeak','模拟说话','AudioLines'):'')+act('xinterrupt','打断','AudioLines'):''}${on?act('mic',mic?'结束通话':l.failed?'重新连接':'开始模拟通话',mic?'PhoneOff':'Mic',mic?'negative':'primary'):appStatus(a)}</div>
+ <div class="row labButtons">${mic?act('xmute',l.muted?'取消静音':'静音',l.muted?'MicOff':'Mic')+(!l.muted?act('xspeak','模拟说话','AudioLines'):'')+act('xinterrupt','打断','MessageCutoff'):''}${on?act('mic',mic?'结束通话':l.failed?'重新连接':'开始模拟通话',mic?'PhoneOff':'Mic',mic?'negative':'primary'):appStatus(a)}</div>
  </div>${l.failed?info('连接超时。重新连接会清除上次会话的调试记录。'):''}
  <div class="labNote"><small>使用短期票据模拟通话，不读取麦克风或连接外部服务。</small>${mic?act('xscenario','异常演示','','text'):!on?go('overview/'+active,'查看应用'):''}</div></section>`
  const panel=`<div class="stack" id="labControls" ${l.collapsed?'hidden':''}>${section('会话参数',
@@ -170,7 +170,7 @@ function extraAction(cmd,i,j,el){
  if(activeTools(a).includes('open_ticket'))return '名称与云端工具冲突'
  lab.fn=true;if(mic)lab.events.push(elapsed()+'  session.updated · open_ticket');dialog.close();render()
  },'注册')
- case 'xscenario':return modal('模拟异常',info('观察会话在打断与连接故障下的表现。')+act('xinterrupt','打断回复','AudioLines')+act('xdrop','模拟连接超时','CloudOff'))
+ case 'xscenario':return modal('模拟异常',info('观察会话在打断与连接故障下的表现。')+act('xinterrupt','打断回复','MessageCutoff')+act('xdrop','模拟连接超时','CloudOff'))
  case 'xinterrupt':dialog.close();lab.events.push(elapsed()+'  response.cancel');lab.turns.push([elapsed(),'我要补充一下。','已停止播放，等待新的输入。',samplePerformance(lab.turns.length,a.mode,'我要补充一下。','',true,'',true)]);lab.view=0;break
  case 'xdrop':dialog.close();toggleMic();lab.events.push(elapsed()+'  error · connection_timeout');lab.view=2;lab.failed=true;break
  case 'xmute':lab.muted=!lab.muted;break

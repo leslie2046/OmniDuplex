@@ -1,0 +1,174 @@
+<!doctype html><html lang="zh-CN" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OmniDuplex · Playground 打断回复图标评审</title><style>
+/* Apply data-theme to the console document root, including portal content. */
+:root {
+  color-scheme: light;
+  --od-brand: #e74c1d;
+  --od-bg: #f8f7f3;
+  --od-surface: #fffefa;
+  --od-text: #252420;
+  --od-muted: #6b6860;
+  --od-line: #e5e2da;
+  --od-action: #c83d15;
+  --od-on-action: #ffffff;
+  --od-link: #ad3514;
+  --od-selected: #fcebe2;
+  --od-success: #11795c;
+  --od-danger: #b42336;
+  --od-wave: #eb5221;
+  --od-hero: #fbf5ed;
+  --od-font: Arial, "Microsoft YaHei", "PingFang SC", sans-serif;
+  --od-metric: Georgia, serif;
+  --od-sidebar: 231px;
+  --od-header: 74px;
+  --od-panel-radius: 14px;
+  --od-control-radius: 9px;
+  --od-mono: Consolas, "SFMono-Regular", monospace;
+  --od-round: 50%;
+  --od-brand-ink: #ffffff;
+  --od-access-inset: 128px;
+  --od-display: 34px;
+  --od-brand-size: 40px;
+  --od-large-control: 52px;
+  --od-title: 26px;
+  --od-heading: 18px;
+  --od-body: 14px;
+  --od-caption: 13px;
+  --od-warning: #965509;
+  --od-blue: #4767a8;
+  --od-chart-line: #3488ed;
+  --od-chart-fade: rgb(52 136 237 / 30%);
+  --od-chart-bar: #61aff6;
+  --od-violet: #7856ae;
+  --od-space-1: 4px;
+  --od-space-2: 8px;
+  --od-space-3: 12px;
+  --od-space-4: 16px;
+  --od-space-6: 24px;
+  --od-gap: 20px;
+  --od-space-8: 32px;
+  --od-focus: 2px;
+  --od-row: 54px;
+  --od-trace-width: 560px;
+  --od-performance-width: 880px;
+  --od-overlay:rgb(13 19 23 / 40%);
+  --od-elevation:0 16px 56px rgb(12 20 23 / 16%);
+  --od-dialog-width:504px;
+  --od-drawer-width:520px;
+  --od-hit:44px;
+  --od-control:40px;
+  --od-compact:34px;
+  --od-fast:140ms;
+  --od-enter:200ms;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --od-overlay:rgb(0 5 8 / 62%);
+  --od-elevation:0 18px 64px rgb(0 0 0 / 32%);
+  --od-warning: #f8bf71;
+  --od-blue: #91b4ff;
+  --od-chart-line: #72b6ff;
+  --od-chart-fade: rgb(114 182 255 / 30%);
+  --od-chart-bar: #61aff6;
+  --od-violet: #bfabff;
+  --od-bg: #0e1214;
+  --od-surface: #151b1e;
+  --od-text: #e7edeb;
+  --od-muted: #9caaac;
+  --od-line: #293335;
+  --od-action: #65e7c2;
+  --od-on-action: #0c211c;
+  --od-link: #65e7c2;
+  --od-selected: #1c3932;
+  --od-success: #65e7c2;
+  --od-danger: #ff9096;
+  --od-wave: #68edc9;
+  --od-hero: #142320;
+  --od-metric: Consolas, "SFMono-Regular", monospace;
+}
+.od-wave {
+  color: var(--od-wave);
+  pointer-events: none;
+}
+
+:focus-visible { outline: 2px solid var(--od-link); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) {
+  /* A nonzero duration implicitly animates popup coordinates during layout measurement. */
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; scroll-behavior: auto !important; }
+}
+
+*{box-sizing:border-box}body{margin:0;background:var(--od-bg);color:var(--od-text);font:var(--od-body)/1.6 var(--od-font)} main{width:min(100% - 24px,900px);margin:24px auto}h1{font-size:var(--od-title);line-height:1.25;margin:0 0 7px}p{margin:.4em 0;color:var(--od-muted)}.bar,.head,.right,.controlRow,.controls,.toggle{display:flex;align-items:center;gap:var(--od-space-2);flex-wrap:wrap}.bar,.head,.controlRow{justify-content:space-between}.review{padding:var(--od-space-4);background:var(--od-surface);border:1px solid var(--od-line);border-radius:var(--od-panel-radius);margin:var(--od-space-4) 0}.review h2{font-size:var(--od-heading);margin:0 0 4px}.review button[aria-pressed=true]{background:var(--od-selected);color:var(--od-link);border-color:var(--od-action)}.panel{min-width:0;background:var(--od-surface);border:1px solid var(--od-line);border-radius:var(--od-panel-radius)}.head{border-bottom:1px solid var(--od-line);padding:var(--od-space-4);gap:var(--od-space-2);flex-wrap:nowrap}.head>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.head .right{flex:none;flex-wrap:nowrap}.state{color:var(--od-success);white-space:nowrap}.state::before{content:"";display:inline-block;vertical-align:middle;width:6px;height:6px;background:currentColor;border-radius:100%;margin-right:6px}.conversation{padding:var(--od-space-4);min-height:150px;display:grid;gap:var(--od-space-2);align-content:start}.msg{justify-self:start;max-width:95%;padding:var(--od-space-2) var(--od-space-3);background:var(--od-bg);border:1px solid var(--od-line);border-radius:var(--od-panel-radius)}.msg.mine{justify-self:end;background:var(--od-selected);border-color:transparent}.composer{margin:0 var(--od-space-4) var(--od-space-4);border:1px solid var(--od-line);background:var(--od-bg);border-radius:var(--od-panel-radius);padding:var(--od-space-2)}.composer textarea{display:block;width:100%;min-height:52px;border:0;background:transparent;color:var(--od-text);padding:var(--od-space-2);resize:none}.controls{gap:4px}.controls>*{flex:none}button,select,textarea{font:inherit}button,select{min-height:38px;border:1px solid var(--od-line);background:var(--od-surface);color:var(--od-text);border-radius:var(--od-control-radius);padding:0 var(--od-space-3)}button:not([disabled]){cursor:pointer}button:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--od-action);outline-offset:2px}button[disabled],select[disabled]{opacity:.45;cursor:default}.icon{width:16px;height:16px;vertical-align:middle;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.square{width:38px;padding:0;border-color:transparent;background:transparent}.square:not([disabled]):hover{background:var(--od-surface)}.square[aria-pressed=true]{color:var(--od-link);background:var(--od-selected)}.danger{color:var(--od-brand-ink);border-color:var(--od-danger);background:var(--od-danger)}.notes{display:grid;gap:var(--od-space-2);margin:var(--od-space-3) 0}.notes p{margin:0}.notes b{color:var(--od-text)}.explanation{padding:var(--od-space-3);margin-top:var(--od-space-3);min-height:3.5em;background:var(--od-bg);border-top:1px solid var(--od-line);color:var(--od-muted)}[hidden]{display:none!important}
+@media(max-width:420px){main{width:calc(100% - 16px);margin:12px auto}h1{font-size:22px}.review,.head,.conversation{padding:10px}.composer{margin-inline:8px}.composer button,.composer select{font-size:12px}.composer select{padding-inline:4px;max-width:111px}.controlRow{gap:6px}}
+ .ideas{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--od-space-2);margin-top:var(--od-space-3)}.ideas button{display:grid;align-content:start;gap:var(--od-space-1);text-align:start;min-width:0;padding:var(--od-space-3);min-height:104px}.ideas button .symbols{display:flex;gap:var(--od-space-3);align-items:center}.ideas button .symbols .icon{width:24px;height:24px}.ideas button .symbols .inactive{opacity:.45}.ideas button strong small{font-weight:400;margin-inline-start:4px}.ideas button>span:last-child{font-size:12px;color:var(--od-muted);line-height:1.5}.ideas button[aria-pressed=true]>span:last-child{color:var(--od-text)}
+@media(max-width:680px){.ideas{grid-template-columns:repeat(2,minmax(0,1fr))}.ideas button{min-height:96px}}
+</style></head><body><main>
+<div class="bar"><div><h1>Playground · 打断回复图标</h1><p>打断这一条回复，不是结束通话、静音或关闭语音输出。</p></div><button id="theme" type="button">切换深色</button></div>
+<section class="review" aria-label="评审控件"><div class="bar"><h2>四款图标</h2><button type="button" id="fixture">模拟一条新回复</button></div>
+<p>点选一款，下方真实大小的演示工具条会替换右侧图标。每款右边并排注明不可用时的灰态。</p>
+<div class="ideas" role="group" aria-label="图标方案">
+<button type="button" data-icon="bubble" aria-pressed="true"><span class="symbols" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 4H7a4 4 0 0 0-4 4v5a4 4 0 0 0 4 4h1v4l4-4h3.5M20 4v13M7 9h8.5M7 13h5.5"/></svg><span class="inactive"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 4H7a4 4 0 0 0-4 4v5a4 4 0 0 0 4 4h1v4l4-4h3.5M20 4v13M7 9h8.5M7 13h5.5"/></svg></span></span><strong>气泡截断 <small>首推</small></strong><span>把「这条回复」和「停在这里」画在同一个图标里。</span></button>
+<button type="button" data-icon="broken" aria-pressed="false"><span class="symbols" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h8m5 0h5M3 12h5m7 0h6M3 17h4m6 0h5m-5-12-5 14"/></svg><span class="inactive"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h8m5 0h5M3 12h5m7 0h6M3 17h4m6 0h5m-5-12-5 14"/></svg></span></span><strong>断开话轮</strong><span>从中间切开两行回复，强调不继续生成。</span></button>
+<button type="button" data-icon="wave" aria-pressed="false"><span class="symbols" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 11v2m4-5v8m4-11v14m4-9v4m5-8v12"/></svg><span class="inactive"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 11v2m4-5v8m4-11v14m4-9v4m5-8v12"/></svg></span></span><strong>停止声波</strong><span>播放波形在边界结束，声音停止最直观。</span></button>
+<button type="button" data-icon="arrow" aria-pressed="false"><span class="symbols" aria-hidden="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v2a5 5 0 0 0 5 5h7m-3-4 4 4-4 4m8-10v12"/></svg><span class="inactive"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v2a5 5 0 0 0 5 5h7m-3-4 4 4-4 4m8-10v12"/></svg></span></span><strong>截住回复</strong><span>向前的流碰到挡线，强调停止往下输出。</span></button>
+</div></section>
+<section class="panel" aria-label="Playground 对话">
+<div class="head"><span>级联语音示例 · Playground</span><div class="right"><span class="state" id="connected">通话中</span></div></div>
+<div class="conversation"><span class="msg mine">介绍一下这个应用。</span><span class="msg" id="reply">这是一条用于展示打断操作的演示回复。</span><span id="replyStatus" class="note" role="status">回复中</span></div>
+<div class="composer" role="group" aria-label="消息输入"><textarea aria-label="输入消息" placeholder="输入消息…" readonly></textarea>
+<div class="controlRow"><div class="controls"><button type="button" class="danger" id="hangup">结束通话</button>
+<select id="mode" aria-label="输入模式"><option value="voice">语音＋文本输入</option><option value="text">仅文本输入</option></select>
+<button id="mic" type="button" class="square" aria-label="取消静音" title="取消静音" aria-pressed="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 18 18M9 9v3a3 3 0 0 0 4 3m2-5V6a3 3 0 0 0-5.8-1M5 11v1a7 7 0 0 0 12 5m2-4v-2m-7 8v3"/></svg></button>
+<button id="interrupt" type="button" class="square" aria-label="打断回复" title="打断回复"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 4H7a4 4 0 0 0-4 4v5a4 4 0 0 0 4 4h1v4l4-4h3.5M20 4v13M7 9h8.5M7 13h5.5"/></svg></button></div>
+<div class="controls"><button id="speaker" type="button" class="square" aria-label="语音输出" title="语音输出" aria-pressed="true"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4zM15 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/></svg></button></div></div></div>
+<div class="explanation" id="result" aria-live="polite">离线演示：麦克风初始静音，右侧新图标可打断本条回复。不会连接服务器或读取麦克风。</div>
+</section>
+<section class="notes" aria-label="两个图标说明">
+<p><b>麦克风：</b>静音／取消静音只控制你的语音输入，不停助手正在播放的回复，也不结束通话。</p>
+<p><b>打断回复：</b>立即停掉该回复的本地播放并丢弃未播音频，同时向服务器请求结束该回复。通话和麦克风状态保留；没有可打断的回复时按钮呈灰色。</p>
+</section></main>
+<script>
+const $=id=>document.getElementById(id)
+const symbols={on:'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 8V6a4 4 0 0 1 8 0v4a4 4 0 0 1-8 0m-3 1a7 7 0 0 0 14 0m-7 7v4m0-16v4"/></svg>',off:'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 18 18M9 9v3a3 3 0 0 0 4 3m2-5V6a3 3 0 0 0-5.8-1M5 11v1a7 7 0 0 0 12 5m2-4v-2m-7 8v3"/></svg>',old:'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 11v2m4-6v10m4-14v18m4-12v6m4-10v14m4-8v2"/></svg>',speaker:'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4zM15 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12"/></svg>',speakerOff:'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4zm5 4 5 6m0-6-5 6"/></svg>'}
+const variants={bubble:'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 4H7a4 4 0 0 0-4 4v5a4 4 0 0 0 4 4h1v4l4-4h3.5M20 4v13M7 9h8.5M7 13h5.5"/></svg>',broken:'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h8m5 0h5M3 12h5m7 0h6M3 17h4m6 0h5m-5-12-5 14"/></svg>',wave:'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 11v2m4-5v8m4-11v14m4-9v4m5-8v12"/></svg>',arrow:'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5v2a5 5 0 0 0 5 5h7m-3-4 4 4-4 4m8-10v12"/></svg>'}
+let muted=true,replying=true,inCall=true,choice='bubble',speaker=true
+const voice=()=>inCall&&$('mode').value==='voice'
+function draw(){
+  document.querySelectorAll('[data-icon]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.icon===choice)))
+  $('interrupt').innerHTML=variants[choice]
+  $('interrupt').disabled=!replying
+  $('mic').hidden=$('interrupt').hidden=!voice()
+  $('mic').setAttribute('aria-pressed',String(muted))
+  $('mic').setAttribute('aria-label',muted?'取消静音':'静音')
+  $('mic').title=muted?'取消静音':'静音';$('mic').innerHTML=muted?symbols.off:symbols.on
+  $('connected').textContent=inCall?($('mode').value==='text'?'文字会话':muted?'麦克风已静音':'通话中'):'已结束'
+  $('hangup').textContent=inCall?'结束通话':'开始通话';$('mode').disabled=inCall
+  $('speaker').disabled=!inCall
+  $('speaker').setAttribute('aria-pressed',String(speaker));$('speaker').innerHTML=speaker?symbols.speaker:symbols.speakerOff
+  $('fixture').disabled=!inCall
+}
+document.querySelectorAll('[data-icon]').forEach(button=>button.onclick=()=>{choice=button.dataset.icon;draw()})
+$('mic').onclick=()=>{
+  if(!voice())return
+  muted=!muted;draw()
+  $('result').textContent=(muted?'已让麦克风静音。':'已恢复麦克风输入。')+' 助手回复状态、播放和连接不变。'
+}
+$('interrupt').onclick=()=>{
+  if(!voice()||!replying)return
+  replying=false;$('replyStatus').textContent='回复已打断';draw()
+  $('result').textContent='已停止本地播放、清空此回复待播音频，并请求服务端取消这条回复。通话仍在，麦克风状态不变（离线示意）。'
+}
+$('fixture').onclick=()=>{replying=true;$('replyStatus').textContent='回复中';$('result').textContent='模拟有一条新回复，按钮重新可用。';draw()}
+$('hangup').onclick=()=>{
+  inCall=!inCall;replying=false
+  $('replyStatus').textContent=inCall?'等待新一条回复':'通话已结束'
+  $('result').textContent=inCall?'模拟连接成功。':'模拟已结束通话，可选择输入模式后重新开始。';draw()
+}
+$('speaker').onclick=()=>{
+  speaker=!speaker;draw()
+  $('result').textContent='模拟服务端确认后，只调整后续新回复的输出方式；不改变麦克风或手动打断。'
+}
+$('theme').onclick=()=>{
+ const dark=document.documentElement.dataset.theme!=='dark'
+ document.documentElement.dataset.theme=dark?'dark':'light';$('theme').textContent=dark?'切换浅色':'切换深色'
+}
+draw()
+</script></body></html>

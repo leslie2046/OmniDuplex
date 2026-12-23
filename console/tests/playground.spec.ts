@@ -645,6 +645,53 @@ test('语音 Native 明确回填轮次、空状态保持指标布局，打断不
   await expect(page.getByRole('button',{name:'结束通话',exact:true})).toBeEnabled()
 })
 
+for(const [width,theme] of [[1440,'light'],[1440,'dark'],[390,'light'],[320,'dark']] as const){
+  test('气泡截断图标及打断行为保持独立 '+width+' '+theme,async({page})=>{
+    await page.setViewportSize({width,height:920})
+    await page.addInitScript(theme=>localStorage.setItem('od-theme',theme),theme)
+    await page.route('**/v1/realtime/tickets',route=>route.fulfill({status:204}))
+    let emit:(event:object)=>void=()=>{}
+    const commands:Record<string,unknown>[]=[]
+    await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
+      emit=event=>ws.send(JSON.stringify(event))
+      ws.onMessage(raw=>{
+        const event=JSON.parse(String(raw))
+        if(event.type==='session.update')emit(playgroundOpened(event))
+        if(['output_audio_buffer.clear','response.cancel','console.output.update'].includes(event.type))commands.push(event)
+      })
+    })
+    await page.goto('/playground')
+    await expect(page.locator('html')).toHaveAttribute('data-theme',theme)
+    const stop=page.getByRole('button',{name:'打断回复',exact:true})
+    await expect(stop).toHaveCount(0)
+    await page.getByRole('button',{name:'开始通话',exact:true}).click()
+    await expect(stop).toBeDisabled()
+    await expect(stop).toHaveAttribute('title','打断回复')
+    const path=stop.locator('svg path')
+    await expect(path).toHaveAttribute('d','M15.5 4H7a4 4 0 0 0-4 4v5a4 4 0 0 0 4 4h1v4l4-4h3.5M20 4v13M7 9h8.5M7 13h5.5')
+    await expect(stop.locator('svg')).toHaveAttribute('width','16')
+    await expect(stop.locator('svg')).toHaveAttribute('aria-hidden','true')
+    const disabledBox=await stop.boundingBox()
+    expect(disabledBox?.width).toBeGreaterThanOrEqual(32)
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    await page.getByRole('button',{name:'静音',exact:true}).click()
+    const mic=page.getByRole('button',{name:'取消静音',exact:true})
+    const speaker=page.getByRole('button',{name:'语音输出',exact:true})
+    await expect(mic).toHaveAttribute('aria-pressed','true')
+    await expect(speaker).toHaveAttribute('aria-pressed','true')
+    emit({type:'response.created',response:{id:'r-cut'}})
+    await expect(stop).toBeEnabled()
+    await expect(path).toHaveAttribute('d','M15.5 4H7a4 4 0 0 0-4 4v5a4 4 0 0 0 4 4h1v4l4-4h3.5M20 4v13M7 9h8.5M7 13h5.5')
+    expect(await stop.boundingBox()).toEqual(disabledBox)
+    await stop.press('Enter')
+    await expect.poll(()=>commands).toEqual([{type:'output_audio_buffer.clear',response_id:'r-cut'}])
+    await expect(stop).toBeDisabled()
+    await expect(mic).toHaveAttribute('aria-pressed','true')
+    await expect(speaker).toHaveAttribute('aria-pressed','true')
+    await expect(page.getByRole('button',{name:'结束通话',exact:true})).toBeEnabled()
+  })
+}
+
 test('授权工具、临时参数实际进入连接，波形仅随输入讲话变化',async({page})=>{
   await page.addInitScript(()=>{
     navigator.mediaDevices.getUserMedia=async()=>{
