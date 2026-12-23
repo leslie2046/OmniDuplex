@@ -100,6 +100,7 @@
 .turnTimingReadingHead { justify-content:space-between }
 .turnTimingReading dl { margin:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--od-space-2) }
 .turnTimingReading dt { color:var(--od-muted);font-size:var(--od-caption) }
+.turnTimingReading dt,.turnTimingReading dd { text-align:start }
 .turnTimingReading dd { margin:0;font-weight:600;overflow-wrap:anywhere;font-variant-numeric:tabular-nums }
 @media (max-width:700px) {
   .turnTimingRow { grid-template-columns:68px minmax(0,1fr) 40px 44px;gap:var(--od-space-1);padding-inline:var(--od-space-1) }

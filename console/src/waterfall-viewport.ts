@@ -3,6 +3,22 @@ export type TimeWindow = {from:number;to:number}
 export type TimeBounds = {start:number|null;first?:number|null;end:number|null}
 const observed=(n:unknown):n is number=>typeof n==='number'&&Number.isFinite(n)&&n>=0
 
+const axisMilliseconds=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:1})
+const axisSeconds=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:4})
+const preciseMilliseconds=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:2})
+const preciseSeconds=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:5})
+const nearSecondBoundary=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:15})
+
+/** Same precision in milliseconds and seconds; pick the unit before rounding. */
+export function formatWaterfallTime(value:number|null|undefined,compact=false){
+  if(!observed(value))return '—'
+  if(value<=1_000)return (compact?axisMilliseconds:preciseMilliseconds).format(value)+' ms'
+  const seconds=value/1_000
+  const label=(compact?axisSeconds:preciseSeconds).format(seconds)
+  // Do not hide the fact that a value just above the boundary exceeded 1,000 ms.
+  return (label==='1'?nearSecondBoundary.format(seconds):label)+' s'
+}
+
 export function observedEnd(rows:TimeBounds[]){
   let end:number|null=null
   for(const row of rows)for(const value of [row.start,row.first,row.end])if(observed(value))end=Math.max(end??0,value)
