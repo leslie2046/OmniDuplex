@@ -5,7 +5,7 @@ import re
 from pydantic import BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from .session_defaults import SessionDefaults, StageSampling
+from .session_defaults import ServiceSessionDefaults, StageSampling
 from .protocol import AURA_MODEL, PUBLIC_MODEL
 
 
@@ -123,9 +123,9 @@ class Settings(BaseSettings):
     admin_username: str = ''
     admin_password: SecretStr = SecretStr('')
     session_hours: int = Field(default=8, ge=1, le=168)
-    session_defaults: dict[Literal["cascade", "aura"], SessionDefaults] = Field(default_factory=dict)
+    session_defaults: dict[Literal["cascade", "aura"], ServiceSessionDefaults] = Field(default_factory=dict)
     # Separate sampling defaults preserve existing local vs hosted behavior.
-    cascade_hosted_session_defaults: SessionDefaults | None = None
+    cascade_hosted_session_defaults: ServiceSessionDefaults | None = None
     asr_defaults: StageSampling = StageSampling(temperature=0, max_tokens=256)
     judge_defaults: StageSampling = StageSampling(temperature=0, max_tokens=1)
 

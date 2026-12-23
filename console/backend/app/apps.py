@@ -15,8 +15,8 @@ from .console_time import configured_zone, date_bounds, zone_info
 from .api_binding import is_local, available, LOCAL_LLM, resolve
 from .asr_binding import available_asr, resolve_asr
 from .models import ApiKey, AppMcpGrant, Application, Audit, McpServer, McpTool, RealtimeSession, User
-from .service_defaults import display_defaults
-from .session_defaults import DefaultsEdit, DefaultsView, SessionDefaults
+from .service_defaults import configured_defaults, display_defaults
+from .session_defaults import SMART_TURN_PRESETS, DefaultsEdit, DefaultsView, SessionDefaults, legacy_smart_turn
 from .tts_catalog import ParameterValue, TTSChoice, available_tts, choice, resolve_tts, validated_tts
 
 
@@ -393,10 +393,20 @@ def router(database, current, cfg):
         db.delete(item)
         db.commit()
 
+    def supports_smart_turn(item, binding):
+        # Only the configured OmniDuplex Native Cascade route contract is
+        # supported. The instance version is not inferred from health alone.
+        if item.model != "cascade":
+            return False
+        return binding is not None if item.provider_model_id else bool(cfg.upstreams_for("cascade"))
+
     def check_defaults(db, item, defaults):
         if not defaults.supported_for(item.model):
             raise HTTPException(422, "unsupported_session_defaults")
         binding = resolve(db, cfg, item) if item.model == "cascade" and item.provider_model_id else None
+        if defaults.smart_turn is not None and not supports_smart_turn(item, binding):
+            if defaults.smart_turn.model_dump(exclude_none=True) != item.session_defaults.get("smart_turn"):
+                raise HTTPException(422, "smart_turn_route_unsupported")
         provider = db.get(ModelProvider, binding.provider_id) if binding and binding.provider_id else None
         model = db.get(ProviderModel, binding.id) if provider else None
         validate_parameters(defaults, item.model, provider.preset_id if provider else None,
@@ -444,7 +454,12 @@ def router(database, current, cfg):
             stages["remote_asr"] = {"识别语言": "供应商自动检测"}
         if item.model != "aura":
             stages["judge"] = {"模型": "Qwen/Qwen3.5-4B", **cfg.judge_defaults.model_dump()}
+        smart_supported = supports_smart_turn(item, binding)
+        runtime = configured_defaults(cfg, db, item.model, binding) if smart_supported else {}
         return DefaultsView(version=item.version, model=item.model, service_defaults=service,
+                            smart_turn_presets=SMART_TURN_PRESETS if smart_supported else None,
+                            smart_turn_legacy=legacy_smart_turn(item.session_defaults.get("silence_ms", runtime.get("silence_ms")))
+                            if smart_supported else None,
                             stage_defaults=stages, inherits_override="allow_override" not in item.session_defaults,
                             defaults=SessionDefaults.model_validate(
                                 {"allow_override": service.allow_override, **item.session_defaults}))

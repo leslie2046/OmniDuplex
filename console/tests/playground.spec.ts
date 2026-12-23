@@ -391,7 +391,12 @@ test('应用会话默认值保存并由 Playground 继承锁定字段',async({pa
   let version=1
   let defaults:Record<string,unknown>={allow_override:true}
   await modelSchema(page)
-  await page.route('**/api/me/apps/'+app.id+'/defaults',r=>r.fulfill({json:{version,model:app.model,defaults}}))
+  const smart_turn_presets={
+    fast:{candidate_silence_ms:300,max_silence_ms:2000,completion_threshold:.5},
+    balanced:{candidate_silence_ms:500,max_silence_ms:3000,completion_threshold:.5},
+    patient:{candidate_silence_ms:1500,max_silence_ms:8000,completion_threshold:.5},
+  }
+  await page.route('**/api/me/apps/'+app.id+'/defaults',r=>r.fulfill({json:{version,model:app.model,defaults,smart_turn_presets}}))
   await page.route('**/api/me/apps/'+app.id+'/configuration',async route=>{
     const update=route.request().postDataJSON()
     expect(update.version).toBe(version)
@@ -420,8 +425,11 @@ test('应用会话默认值保存并由 Playground 继承锁定字段',async({pa
   await page.getByLabel('系统提示词').fill('应用默认提示词')
   await page.getByRole('switch',{name:'允许客户端覆盖默认值'}).click()
   await page.getByRole('combobox',{name:'轮次检测'}).press('ArrowDown')
-  await page.locator('.ant-select-dropdown:visible').getByText('语义检测',{exact:true}).click()
-  await page.getByRole('switch',{name:'Smart Turn'}).click()
+  await page.locator('.ant-select-dropdown:visible').getByText('语义VAD',{exact:true}).click()
+  await expect(page.locator('.ant-select-selection-item[title="语义VAD"]')).toBeVisible()
+  await expect(page.getByRole('switch',{name:'Smart Turn'})).toHaveCount(0)
+  await page.getByRole('combobox',{name:'轮次检测'}).press('ArrowDown')
+  await page.locator('.ant-select-dropdown:visible').getByText('VAD',{exact:true}).click()
   await expect(page.locator('.ant-select-selection-item[title="VAD"]')).toBeVisible()
   await page.getByRole('link',{name:'模型配置'}).click()
   await page.getByRole('button',{name:'查看响应判定参数'}).click()

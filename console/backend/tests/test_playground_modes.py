@@ -190,6 +190,82 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
 
+    async def test_locked_smart_turn_keeps_negotiated_text_input_and_audio_output_independent(self):
+        for mic_event in ({"type": "input_audio_buffer.append", "audio": "AAAA"},
+                          {"type": "input_audio_buffer.commit"}):
+            with self.subTest(mic_event=mic_event):
+                reason, sent, visible = await self.locked_smart_turn_relay("text", mic_event=mic_event)
+                self.assertEqual(reason, ("invalid_frame", 1008))
+                self.assertEqual([e["type"] for e in sent], ["session.update", "response.create"])
+                self.assertEqual(sent[0]["session"]["modalities"], ["text", "audio"])
+                self.assertIsNone(sent[0]["session"]["turn_detection"])
+                self.assertTrue(visible[0][OPEN_ACK]["audio"])
+                self.assertFalse(visible[0][OPEN_ACK]["can_update"])
+
+    async def test_locked_smart_turn_raw_voice_and_sdk_still_cannot_disable_vad(self):
+        for mode, sdk in ((None, False), ("voice", False), (None, True), ("text", True)):
+            with self.subTest(mode=mode, sdk=sdk):
+                reason, sent, _ = await self.locked_smart_turn_relay(mode, sdk=sdk)
+                self.assertEqual(reason, ("invalid_frame", 1008))
+                self.assertEqual(sent, [])
+        _, sent, _ = await self.locked_smart_turn_relay("voice", override=True)
+        self.assertEqual(sent[0]["session"]["turn_detection"], {
+            "type": "semantic_vad", "create_response": True, "eagerness": "auto",
+            "candidate_silence_ms": 500, "max_silence_ms": 3000, "completion_threshold": .5,
+        })
+
+    async def locked_smart_turn_relay(self, mode, *, mic_event=None, sdk=False, override=False):
+        grant = gateway.Grant("s", 1, "app", 1, "cascade", "ws://fixture", "key" if sdk else None, "session",
+            defaults={"allow_override": False, "output_audio": True, "output_text": True,
+                      "vad_mode": "semantic_vad", "smart_turn": {"preset": "balanced"}})
+        key = rid()
+        initial = browser_open(key, mode, True) if mode else {"type": "session.update", "session": {
+            "modalities": ["text", "audio"],
+        }}
+        initial["session"]["turn_detection"] = {"type": "server_vad", "silence_duration_ms": 80} if override else None
+        sent, visible = [], []
+        opened, responded = asyncio.Event(), asyncio.Event()
+
+        async def receive():
+            if not sent:
+                event = initial
+            elif len(sent) == 1:
+                await opened.wait()
+                event = {"type": "response.create"}
+            else:
+                await responded.wait()
+                if not mic_event:
+                    return {"type": "websocket.disconnect"}
+                event = mic_event
+            return {"type": "websocket.receive", "text": json.dumps(event)}
+
+        async def send_text(wire):
+            message = json.loads(wire)
+            visible.append(message)
+            if message["type"] == "session.updated":
+                opened.set()
+
+        class Upstream:
+            async def send(self, wire):
+                event = json.loads(wire)
+                sent.append(event)
+                if event["type"] == "response.create":
+                    responded.set()
+
+            async def __aiter__(self):
+                while not sent:
+                    await asyncio.sleep(0)
+                yield json.dumps({"type": "session.updated", "session": {
+                    **sent[0]["session"], LLM_ACK_FIELD: "local", NATIVE_CAPABLE: True,
+                }})
+                await asyncio.Event().wait()
+
+        socket = Box(receive=receive, send_text=send_text, send_json=AsyncMock())
+        trace = Mock(close=AsyncMock(), drain=Mock(return_value=[]))
+        with patch.object(gateway, "TraceWriter", return_value=trace):
+            result = await asyncio.wait_for(gateway.relay(socket, Upstream(), None, settings(), grant), 2)
+        return result, sent, visible
+
     def bridge(self, **kwargs):
         return PlaygroundModes(browser=kwargs.pop("browser", True), cascade=kwargs.pop("cascade", True),
                                defaults=SessionDefaults(**kwargs))

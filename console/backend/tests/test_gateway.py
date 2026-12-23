@@ -402,3 +402,58 @@ def test_environment_defaults_and_reset(setup, gateway, monkeypatch):
             assert extra["tts_speaker"] == expected and extra["tts_language"] == "English"
             assert extra["cascade_history_turns"] == 0 and extra["cascade_max_tool_rounds"] == 2
             assert extra["tool_result_timeout_s"] == 13
+
+
+
+@pytest.mark.parametrize("gateway", ["cascade"], indirect=True)
+def test_app_smart_turn_save_relay_lock_and_legacy_roundtrip(setup, gateway):
+    proxy, model = gateway
+    client = signin(setup, "owner")
+    app = client.post("/api/me/apps", json={"name": "端点测试", "model": model}).json()
+    root = "/api/me/apps/" + app["id"]
+    auth = {"authorization": "Bearer " + client.post(root + "/keys", json={"name": "sdk"}).json()["secret"]}
+    original = client.get(root + "/defaults").json()
+    assert original["smart_turn_legacy"] is None
+    assert original["smart_turn_presets"]["balanced"]["candidate_silence_ms"] == 500
+    base = {"vad_mode": "semantic_vad", "silence_ms": 700, "allow_override": False}
+    legacy = client.patch(root + "/configuration", json={"version": original["version"], "defaults": base})
+    assert legacy.status_code == 200
+    inherited = client.get(root + "/defaults").json()
+    assert inherited["defaults"]["smart_turn"] is None
+    assert inherited["smart_turn_legacy"]["candidate_silence_ms"] == 700
+    with proxy.websocket_connect("/v1/realtime", headers=auth) as ws:
+        ws.send_json({"type": "session.update", "session": {"model": model}})
+        assert ws.receive_json()["session"]["turn_detection"]["candidate_silence_ms"] == 700
+    custom = {"candidate_silence_ms": 650, "max_silence_ms": 4200, "completion_threshold": .67}
+    invalid = client.patch(root + "/configuration", json={"version": inherited["version"],
+        "defaults": {**base, "smart_turn": {"preset": "custom", "parameters": {**custom, "max_silence_ms": 200}}}})
+    assert invalid.status_code == 422
+    saved = client.patch(root + "/configuration", json={"version": inherited["version"],
+        "defaults": {**base, "smart_turn": {"preset": "custom", "parameters": custom}}})
+    assert saved.status_code == 200
+    readback = client.get(root + "/defaults").json()
+    assert readback["defaults"]["smart_turn"] == {"preset": "custom", "parameters": custom}
+    assert readback["defaults"]["silence_ms"] == 700
+    with proxy.websocket_connect("/v1/realtime", headers=auth) as ws:
+        ws.send_json({"type": "session.update", "session": {
+            "model": model, "turn_detection": {"type": "semantic_vad", "completion_threshold": .1}}})
+        t = ws.receive_json()["session"]["turn_detection"]
+        assert all(t[key] == val for key, val in custom.items())
+    reset = client.patch(root + "/configuration", json={"version": readback["version"], "defaults": base})
+    assert reset.status_code == 200
+    with proxy.websocket_connect("/v1/realtime", headers=auth) as ws:
+        ws.send_json({"type": "session.update", "session": {"model": model}})
+        t = ws.receive_json()["session"]["turn_detection"]
+        assert t["candidate_silence_ms"] == 700 and "completion_threshold" not in t
+
+
+@pytest.mark.parametrize("gateway", ["aura"], indirect=True)
+def test_new_smart_turn_options_are_not_offered_or_accepted_on_aura(setup, gateway):
+    client = signin(setup, "owner")
+    app = client.post("/api/me/apps", json={"name": "不确定能力", "model": "aura"}).json()
+    root = "/api/me/apps/" + app["id"]
+    initial = client.get(root + "/defaults").json()
+    assert initial["smart_turn_presets"] is None
+    response = client.patch(root + "/configuration", json={"version": initial["version"],
+        "defaults": {"smart_turn": {"preset": "fast"}}})
+    assert response.status_code == 422 and response.json()["detail"] == "smart_turn_route_unsupported"
