@@ -303,10 +303,11 @@ async def relay(socket, upstream, engine, cfg, grant):
                     shared and playground.negotiated and playground.text is False
                     and grant.upstream == cfg.cascade_managed_upstream
                 )
+                initial_voice_playground = not output_change and request_id is not None and playground.text is False
                 semantic_allowed = (not route_update_sent and grant.key_id is None
                                     and (grant.asr_binding is None or managed_asr_playground)
                                     and policy.defaults.allow_override
-                                    and policy.defaults.output_audio is not False)
+                                    and (initial_voice_playground or policy.defaults.output_audio is not False))
                 def prepare_native(event):
                     # A browser output-only update must retain the already
                     # admitted route and TTS options, including temporary voice
@@ -323,6 +324,7 @@ async def relay(socket, upstream, engine, cfg, grant):
                 payload = native_event(event, grant.model, update_policy, internal_route=prepare_native,
                                        hosted_llm=grant.binding is not None and not is_local(grant.binding),
                                        semantic_allowed=semantic_allowed, semantic_route=app_semantic_route,
+                                       playground_voice_input=initial_voice_playground,
                                        playground_text_input=(
                                            not output_change and request_id is not None and playground.text is True
                                        ))

@@ -288,13 +288,19 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
                 raise DuplexRuntimeConfigError(str(exc)) from None
             extra.pop(ASR_FIELD)
         self.validate_client_extra_body(extra)
+        metadata = extra.get("realtime_metadata")
+        # The Gateway attaches a correlated ID only after validating the
+        # authenticated Playground handshake. Do not change bare SDK defaults.
+        playground_output = isinstance(metadata, dict) and isinstance(metadata.get(METADATA_ID), str)
         if SEMANTIC_FIELD in extra and type(extra[SEMANTIC_FIELD]) is not bool:
             raise DuplexRuntimeConfigError("Invalid semantic interrupt preference")
         if extra.get(SEMANTIC_FIELD) is True:
             turn = extra.get("realtime_turn_detection")
+            text_playground_output = playground_output and tuple(config.resolved_modalities) == ("text",)
             if (self.streaming_asr or self.semantic_judge_stage is None
                     or config.overlap_policy != "listen_only" or config.playback_commit_policy != "ack_only"
-                    or "audio" not in config.resolved_modalities or extra.get("clock") == "input"
+                    or ("audio" not in config.resolved_modalities and not text_playground_output)
+                    or extra.get("clock") == "input"
                     or not isinstance(turn, dict) or turn.get("create_response") is not True):
                 raise DuplexRuntimeConfigError("Semantic interrupt is unavailable for this Cascade session")
             if self.semantic_judge_spec is None:
@@ -310,9 +316,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         # Local and admitted API routes share Cascade's response-scoped
         # modality snapshot. An output-only update retains existing routes.
         # Experimental streaming ASR remains excluded until its boundary is verified.
-        metadata = extra.get("realtime_metadata")
-        if (isinstance(metadata, dict) and isinstance(metadata.get(METADATA_ID), str)
-                and not self.streaming_asr):
+        if playground_output and not self.streaming_asr:
             updated[CONSOLE_OUTPUT_RUNTIME] = True
         else:
             updated.pop(CONSOLE_OUTPUT_RUNTIME, None)

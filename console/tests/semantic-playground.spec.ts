@@ -157,6 +157,66 @@ for(const remote of [false,true])test(`语义打断可在旧音频及 Judge 等�
   expect(frames.some(frame=>frame.type==='output_audio_buffer.clear'||frame.type==='response.cancel')).toBe(false)
 })
 
+for(const saved of [false,true])test(`语义打断直接用文本输出开始，确认后可双向切换：${saved?'应用默认':'临时设置'}`,async({page})=>{
+  if(saved)await useApiAsr(page)
+  await page.route('**/api/me/apps/*/defaults',route=>route.fulfill({json:{version:1,model:app.model,
+    defaults:{allow_override:true,overlap_policy:saved?'semantic_interrupt':'listen_only',
+      output_audio:false,vad_mode:'server_vad'},
+    semantic_interrupt_supported:true}}))
+  let emit=(_event:object)=>{}
+  const frames:{type:string;response_id?:string;request_id?:string;audio?:boolean;session?:unknown}[]=[]
+  await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
+    emit=event=>ws.send(JSON.stringify(event))
+    ws.onMessage(raw=>{
+      const e=JSON.parse(String(raw))
+      frames.push(e)
+      if(e.type==='session.update'){
+        const ack=playgroundOpened(e,{omniduplex_semantic_interrupt:true})
+        emit({...ack,console_playground_output:{...ack.console_playground_output,can_update:true}})
+      }
+    })
+  })
+  await page.goto('/playground')
+  if(!saved){
+    await page.getByRole('button',{name:'调整',exact:true}).click()
+    const dialog=page.getByRole('dialog')
+    await dialog.getByRole('combobox',{name:'调试打断策略'}).press('ArrowDown')
+    await page.getByRole('option',{name:'语义打断'}).click()
+    await dialog.getByRole('button',{name:/^应\s*用$/}).click()
+  }
+  const speaker=page.getByRole('button',{name:'语音输出'})
+  await expect(speaker).toBeEnabled()
+  await expect(speaker).toHaveAttribute('aria-pressed','false')
+  await page.getByRole('button',{name:'开始通话',exact:true}).click()
+  await expect(speaker).toBeEnabled()
+  await expect(page.getByRole('button',{name:'结束通话',exact:true})).toBeVisible()
+  const start=frames.filter(e=>e.type==='session.update')
+  expect(start).toHaveLength(1)
+  expect(start[0].session).toMatchObject({modalities:['text'],
+    extra_body:{console_playground_mode:{input:'voice',audio:false},
+      ...(saved?{}:{omniduplex_semantic_interrupt:true})}})
+  await expect.poll(()=>frames.some(e=>e.type==='input_audio_buffer.append')).toBe(true)
+
+  emit({type:'response.created',response:{id:'first-text'}})
+  emit({type:'response.output_text.delta',response_id:'first-text',delta:'第一条只有文字'})
+  emit({type:'response.done',response:{id:'first-text',status:'completed'}})
+  await expect(page.getByRole('log')).toContainText('第一条只有文字')
+  expect(frames.filter(e=>e.type==='playback.ack')).toHaveLength(0)
+  const updates=()=>frames.filter(e=>e.type==='console.output.update')
+  for(const [index,audio] of [true,false].entries()){
+    await speaker.click()
+    await expect.poll(()=>updates().length).toBe(index+1)
+    expect(updates()[index].audio).toBe(audio)
+    await expect(speaker).toHaveAttribute('aria-pressed',String(!audio))
+    emit({type:'session.updated',session:{omniduplex_semantic_interrupt:true},
+      console_playground_output:{request_id:updates()[index].request_id,audio,can_update:true}})
+    await expect(speaker).toHaveAttribute('aria-pressed',String(audio))
+  }
+  await expect(page.getByText(/当前输出与已授权/)).toHaveCount(0)
+  await page.getByRole('button',{name:'结束通话',exact:true}).click()
+  await expect(page.getByRole('button',{name:'开始通话',exact:true})).toBeEnabled()
+})
+
 for(const remote of [false,true])test(`旧 Head 不确认时明确提示，不上传麦克风帧：${remote?'API ASR':'本地 ASR'}`,async({page})=>{
   if(remote)await useApiAsr(page)
   const types:string[]=[]

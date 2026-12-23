@@ -63,8 +63,6 @@ class PlaygroundModes:
             raise ValueError("playground_combination_unsupported")
         if self.text and session.get("turn_detection") is not None:
             raise ValueError("playground_input_locked")
-        if extra.get(SEMANTIC_INTERRUPT) is True and not audio:
-            raise ValueError("semantic_interrupt_requires_audio")
         session["modalities"] = output_modalities(audio)
         event["event_id"] = request["id"]
         self.pending = (request["id"], audio, True)

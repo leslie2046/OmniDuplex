@@ -43,10 +43,20 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
 
     async def test_semantic_output_only_keeps_local_and_signed_provider_bindings(self):
         for asr, llm, tts in product((False, True), repeat=3):
-            for semantic in ("app", "override"):
-                with self.subTest(asr=asr, llm=llm, tts=tts, semantic=semantic):
-                    await asyncio.wait_for(self.exercise("voice", True, asr, llm, tts,
+            for semantic, audio in product(("app", "override"), (False, True)):
+                with self.subTest(asr=asr, llm=llm, tts=tts, semantic=semantic, audio=audio):
+                    await asyncio.wait_for(self.exercise("voice", audio, asr, llm, tts,
                                                         semantic=semantic, output_only=True), 2)
+
+    def test_initial_text_output_needs_a_negotiated_voice_playground(self):
+        defaults = {"overlap_policy": "semantic_interrupt", "vad_mode": "semantic_vad"}
+        raw = {"type":"session.update", "session":{"modalities":["text"], "turn_detection":{"type":"server_vad"}}}
+        with self.assertRaisesRegex(ValueError, "semantic_interrupt_route_unavailable"):
+            gateway.SessionPolicy("cascade", defaults).apply(raw, semantic_route=True)
+        gateway.SessionPolicy("cascade", defaults).apply(raw, semantic_route=True, playground_voice_input=True)
+        self.assertTrue(raw["session"]["extra_body"][SEMANTIC_INTERRUPT])
+        self.assertEqual(raw["session"]["modalities"], ["text"])
+        self.assertEqual(raw["session"]["playback_commit_policy"], "ack_only")
 
     async def test_new_output_only_routes_both_input_modes_and_starting_outputs(self):
         for mode, audio in product(("voice", "text"), (False, True)):

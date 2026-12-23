@@ -232,10 +232,11 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const desiredAudio=canOverride&&app?.model==='cascade'?(outputDraft??defaultAudio):defaultAudio
   const audioOn=connected?outputMode?.audio??desiredAudio:desiredAudio
   const semanticSupported=preferences.data?.semantic_interrupt_supported!==false
-  const showDuck=Boolean(app?.model==='cascade'&&semantic&&semanticSupported&&desiredAudio)
-  const incompatible=(!canOverride&&defaults?.output_text===false)||(semantic&&(!desiredAudio||!semanticSupported))||(auraText&&desiredAudio)
+  const semanticActive=app?.model==='cascade'&&semantic&&semanticSupported
+  const showDuck=Boolean(semanticActive&&audioOn)
+  const incompatible=(!canOverride&&defaults?.output_text===false)||(semantic&&!semanticSupported)||(auraText&&desiredAudio)
   const canChangeOutput=Boolean(app&&canOverride&&(connected?outputMode?.canUpdate:
-    phase!=='连接中'&&app.model==='cascade'&&!semantic))
+    phase!=='连接中'&&app.model==='cascade'))
   const pendingSend=!connected||waiting||voice&&interruptible||outputMode?.pending||outputMode?.unknown
   useEffect(()=>{
     const leave=()=>active.current?.stop()
@@ -323,7 +324,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     },textOnly,playbackPreset)
     active.current=call
     void call.start(app.id,app.model,csrf,defaults?.allow_override===false?'':instructions??'',
-      desiredAudio,showDuck?{...effective,duck_volume:duckVolume}:effective,defaults?.vad_mode??'semantic_vad',
+      desiredAudio,semanticActive?{...effective,duck_volume:duckVolume}:effective,defaults?.vad_mode??'semantic_vad',
       semantic&&defaults?.overlap_policy==='semantic_interrupt'&&!effective.overlap_policy)
   }
 
@@ -488,7 +489,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
             <Button type="primary" htmlType="submit" aria-label="发送文字" title="发送文字" disabled={!app||!draft.trim()||pendingSend} icon={<Icon name="Send" size={16}/>}/>
           </div></div>
           <small className="pgOutputNotice" role="status">{outputMode?.message||outputNotice||
-            (incompatible?'当前输出与已授权的应用输出或语义打断策略不兼容，请先调整配置。':
+            (!busy&&incompatible?'当前输出与已授权的应用输出或语义打断策略不兼容，请先调整配置。':
               connected&&!canChangeOutput&&!outputMode?.unknown?'当前会话未开放语音输出切换。':'')}</small>
           {soundBlocked&&<Button type="link" onClick={()=>void active.current?.enablePlayback()}>启用声音</Button>}
         </form>
