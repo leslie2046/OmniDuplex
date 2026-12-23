@@ -132,7 +132,7 @@ def test_platform_rollup_and_read_only_trace_are_filterable_within_issuer(setup)
     views = {role: c.get(endpoint).json() for role, c in [("admin", admin), ("first", first),
                                                         ("second", second), ("empty", empty)]}
     for role, result in views.items():
-        assert result["active_users"] == 1
+        assert result["active_users"] == 2 and result["sdk_default_groups"] == 1
         assert (result["sessions"], result["browser_sessions"], result["sdk_sessions"]) == (2, 1, 1)
         assert result["closed_duration_seconds"] == 13
         assert result["platform_apps"] == expected_catalog
@@ -156,9 +156,11 @@ def test_platform_rollup_and_read_only_trace_are_filterable_within_issuer(setup)
     }
     assert all(row["user_id"] is None for row in views["empty"]["rows"])
     assert {row["id"]: row["user_username"] for row in views["admin"]["rows"]} == {
-        "own-browser-sess": profile(first)["username"], "other-sdk-private-sess": None,
+        "own-browser-sess": profile(first)["username"], "other-sdk-private-sess": "defaultUser",
     }
-    assert all(row["user_username"] is None for row in views["empty"]["rows"])
+    assert {row["id"]: row["user_username"] for row in views["empty"]["rows"]} == {
+        "own-browser-sess": None, "other-sdk-private-sess": "defaultUser",
+    }
     assert first.get(endpoint, params={"q": "other-owner-private"}).json()["total"] == 0
     for client in (admin, first, second, empty):
         filtered = client.get(endpoint, params={"app_id": b["id"]}).json()
@@ -183,7 +185,7 @@ def test_platform_rollup_and_read_only_trace_are_filterable_within_issuer(setup)
     unknown_root = "/api/me/sessions/unknown-sess/"
     app_root = "/api/me/apps/" + b["id"]
     monitor = first.get(app_root + "/monitor?days=7").json()
-    assert monitor["sessions"] == 1 and monitor["active_users"] == 0
+    assert monitor["sessions"] == 1 and monitor["active_users"] == monitor["sdk_default_groups"] == 1
     assert "rows" not in monitor and "apps" not in monitor
     assert first.get(app_root + "/monitor?days=2").status_code == 422
     assert first.get("/api/me/apps/outside-app/monitor").status_code == 404
@@ -210,7 +212,7 @@ def test_platform_rollup_and_read_only_trace_are_filterable_within_issuer(setup)
     assert first.get(app_root + "/sessions", params={"q": "private-sdk-name"}).json()["total"] == 0
     assert second.get(app_root + "/sessions").json()["items"][0]["key_name"] == "private-sdk-name"
     assert first.get(app_root + "/keys").status_code == 404
-    assert first.post("/v1/realtime/tickets", json={"app_id": b["id"]}).status_code == 404
+    assert first.post("/v1/realtime/tickets", json={"app_id": b["id"]}).status_code == 204
     assert first.delete(app_root + "?version=1").status_code == 404
     assert first.delete(other_root + "responses").status_code == 405
     assert first.get("/api/admin/audit-events").status_code == 403

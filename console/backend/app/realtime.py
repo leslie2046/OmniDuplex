@@ -1,10 +1,11 @@
 import secrets
+from dataclasses import dataclass
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, WebSocket
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from .access import digest, lock_access, now
 from .api_binding import resolve
@@ -32,7 +33,8 @@ def ticket_router(cfg: Settings, database, current):
               db: Session = Depends(database)):
         if user.status != "active":
             raise HTTPException(403, "approval_required")
-        app = db.scalar(select(Application).filter_by(id=value.app_id, owner_id=user.id))
+        app = db.scalar(select(Application).join(User, User.id == Application.owner_id).where(
+            Application.id == value.app_id, User.status == "active", User.issuer == user.issuer))
         if not app:
             raise HTTPException(404, "app_missing")
         if not app.enabled:
@@ -72,7 +74,13 @@ def ticket_router(cfg: Settings, database, current):
     return api
 
 
-def consume_ticket(db: Session, cfg: Settings, socket: WebSocket) -> Application | None:
+@dataclass(frozen=True)
+class BrowserTicket:
+    app: Application
+    actor_id: int
+
+
+def consume_ticket(db: Session, cfg: Settings, socket: WebSocket) -> BrowserTicket | None:
     """Call inside a fresh transaction and commit before accepting the socket."""
     if socket.headers.getlist("origin") != [cfg.origin]:
         return None
@@ -88,9 +96,13 @@ def consume_ticket(db: Session, cfg: Settings, socket: WebSocket) -> Application
     ).returning(RealtimeTicket.app_id, RealtimeTicket.app_version, RealtimeTicket.expires)).one_or_none()
     if not ticket or ticket.expires <= stamp:
         return None
-    return db.scalar(select(Application).join(User, User.id == Application.owner_id)
-                     .join(LoginSession, LoginSession.user_id == User.id).where(
+    actor = aliased(User)
+    row = db.execute(select(Application, actor.id).join(User, User.id == Application.owner_id)
+                     .join(LoginSession, LoginSession.digest == sid)
+                     .join(actor, LoginSession.user_id == actor.id).where(
                          Application.id == ticket.app_id, Application.version == ticket.app_version,
                          Application.enabled, Application.model.in_(NATIVE_MODELS),
-                         LoginSession.digest == sid, LoginSession.expires > stamp,
-                         User.status == "active", User.issuer == cfg.oidc_issuer))
+                         LoginSession.expires > stamp, actor.status == "active",
+                         actor.issuer == cfg.oidc_issuer, User.status == "active",
+                         User.issuer == cfg.oidc_issuer)).one_or_none()
+    return BrowserTicket(*row) if row else None

@@ -1706,6 +1706,11 @@ export interface components {
              * @default 0
              */
             responses: number;
+            /**
+             * Sdk Default Groups
+             * @default 0
+             */
+            sdk_default_groups: number;
             /** Sdk Sessions */
             sdk_sessions: number;
             /** Sessions */
@@ -1816,6 +1821,10 @@ export interface components {
             owner_id: number;
             /** Provider Model Id */
             provider_model_id?: string | null;
+            /** Today Active Users */
+            today_active_users?: number | null;
+            /** Today Sdk Default Groups */
+            today_sdk_default_groups?: number | null;
             /** Today Sessions */
             today_sessions?: number | null;
             /** Tts Model Id */
@@ -2122,6 +2131,11 @@ export interface components {
             responses: number;
             /** Rows */
             rows: components["schemas"]["DashboardRow"][];
+            /**
+             * Sdk Default Groups
+             * @default 0
+             */
+            sdk_default_groups: number;
             /** Sdk Sessions */
             sdk_sessions: number;
             /**

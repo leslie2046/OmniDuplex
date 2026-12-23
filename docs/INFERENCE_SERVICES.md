@@ -18,6 +18,29 @@
 4. 一个 WebSocket 固定一个服务。若 `session.update.model` 存在，须与公开标识一致，转发时改为该实例的原生值；缺省时沿用握手选择。会话事件中回传的模型标识对外保持一致，不修改工具参数和对话文本。切换服务重新建立连接。
 5. 客户端按部署能力提交提示词、采样、音色及轮次策略。部分字段仅建连时有效。外部模型名、上游 URL 和凭证由服务端管理，不允许客户端覆盖。公开服务标识与供应商的模型 ID 分开记录。
 
+
+### SDK 终端用户标识（可选）
+
+建连时将客户端的 `user_id` 放到 `X-OmniDuplex-User-Id` 握手请求头，不放入 URL，也不在 `session.update` 中传。示例（Python 服务端 SDK／客户端）：
+
+```python
+import os
+from websockets.asyncio.client import connect
+
+async def open_realtime(user_id: str):
+    async with connect(
+        "wss://voice.example.com/v1/realtime?model=cascade",
+        additional_headers={
+            "Authorization": f"Bearer {os.environ['OMNIDUPLEX_API_KEY']}",
+            "X-OmniDuplex-User-Id": user_id,
+        },
+    ) as ws:
+        # 按 Realtime 协议发送 session.update 并消费事件。
+        ...
+```
+
+使用 1–128 个 ASCII 字符（字母、数字、`_`、`-`、`.`、`:`），区分大小写；用不含手机号、邮箱等个人信息的稳定业务标识。空、重复或非法值拒绝，不能当成“未传”。省略或传保留字面值 `defaultUser` 共用同一应用的默认用户组。相同应用、不同密钥的相同标识合并，其他应用和 Console 登录账号不会自动合并。该声明只做统计，不用于鉴权、会话访问、越权修改或转发，也不存原值。反向代理应避免记录此头。浏览器原生 WebSocket 不支持自定义握手头；Console 使用同源短票据和可信登录账号，不应把应用密钥放进客户端网页。
+
 ## 控制台边界
 
 - 推理服务页按模式展示实例健康、连接数、首音延迟、连接示例、实际运行结构和能力。管理员查看全级联引用的供应商。从服务卡片进入详情，按实例查看模型与 Stage、资源、耗时与实时日志。切换实例只改变查看对象，不重启或重新配置服务。

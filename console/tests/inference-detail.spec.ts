@@ -181,7 +181,7 @@ for(const [width,theme] of [[1440,'light'],[390,'dark']] as const){
     }]}}))
     const typography=(el:Element)=>[getComputedStyle(el).fontFamily,getComputedStyle(el).fontSize,getComputedStyle(el).fontWeight]
     await page.goto('/apps')
-    const sample=page.locator('.appFacts .od-card-metric-value').nth(1)
+    const sample=page.locator('.appFacts>div').filter({hasText:'云端工具'}).locator('.od-card-metric-value')
     await expect(sample).toHaveText('4')
     const expected=await sample.evaluate(typography)
     await page.goto('/services')

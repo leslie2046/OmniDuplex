@@ -17,6 +17,7 @@ from .asr_binding import available_asr, resolve_asr
 from .models import ApiKey, AppMcpGrant, Application, Audit, McpServer, McpTool, RealtimeSession, User
 from .service_defaults import configured_defaults, display_defaults
 from .session_defaults import SMART_TURN_PRESETS, DefaultsEdit, DefaultsView, SessionDefaults, SmartTurnOverride, legacy_smart_turn, semantic_route_supported
+from .session_activity import active_user_count, sdk_default_groups, sdk_display_user
 from .tts_catalog import ParameterValue, TTSChoice, available_tts, choice, resolve_tts, validated_tts
 
 
@@ -102,6 +103,8 @@ class AppView(AppEdit):
     active_keys: int
     mcp_tool_count: int | None = None
     today_sessions: int | None = None
+    today_active_users: int | None = None
+    today_sdk_default_groups: int | None = None
     tts_model_id: str | None = None
     tts_parameters: dict[str, ParameterValue] = Field(default_factory=dict)
 
@@ -151,10 +154,11 @@ def revoke_owner_keys(db, owner_id):
                .values(revoked_at=now()))
 
 
-def app_view(item, count, mcp_count, creator, *, today_sessions=None):
+def app_view(item, count, mcp_count, creator, *, today_sessions=None, today_active_users=None, today_sdk_default_groups=None):
     return AppView(id=item.id, owner_id=item.owner_id, creator=creator, name=item.name, description=item.description, model=item.model,
                    enabled=item.enabled, version=item.version, created_at=item.created_at,
                    active_keys=count, mcp_tool_count=mcp_count, today_sessions=today_sessions,
+                   today_active_users=today_active_users, today_sdk_default_groups=today_sdk_default_groups,
                    provider_model_id=item.provider_model_id,
                    asr_model_id=item.asr_model_id, tts_model_id=item.tts_model_id, tts_parameters=item.tts_parameters)
 
@@ -321,21 +325,24 @@ def router(database, current, cfg):
         # Same cohort as Application Monitor: sessions started today within the
         # app owner's issuer. Aggregate before joining keys (one app has many keys).
         log = RealtimeSession
-        today = (select(log.app_id, func.count(log.id).label("sessions"))
+        today = (select(log.app_id, func.count(log.id).label("sessions"),
+                        active_user_count(log).label("users"), sdk_default_groups(log).label("defaults"))
                  .join(Application, (Application.id == log.app_id) & (Application.owner_id == log.user_id))
                  .join(User, User.id == Application.owner_id)
                  .where(User.issuer == user.issuer, log.started_at >= lower, log.started_at < upper,
                         log.started_at <= stamp)
                  .group_by(log.app_id).subquery())
         rows = db.execute(select(Application, active_count(), mcp_count_query(), User.username, User.name,
-                                 func.coalesce(today.c.sessions, 0))
+                                 func.coalesce(today.c.sessions, 0), func.coalesce(today.c.users, 0),
+                                 func.coalesce(today.c.defaults, 0))
                           .join(User, User.id == Application.owner_id)
                           .outerjoin(today, today.c.app_id == Application.id)
                           .outerjoin(ApiKey, ApiKey.app_id == Application.id)
-                          .where(User.issuer == user.issuer).group_by(Application.id, User.id, today.c.sessions)
+                          .where(User.issuer == user.issuer).group_by(Application.id, User.id, today.c.sessions, today.c.users, today.c.defaults)
                           .order_by(Application.created_at.desc()))
-        return [app_view(item, count, tools, username or name, today_sessions=sessions)
-                for item, count, tools, username, name, sessions in rows]
+        return [app_view(item, count, tools, username or name, today_sessions=sessions,
+                         today_active_users=active_users, today_sdk_default_groups=defaults)
+                for item, count, tools, username, name, sessions, active_users, defaults in rows]
 
     @api.post("", status_code=201)
     def create(value: AppInput, user: User = Depends(active), db: Session = Depends(database)) -> AppView:
@@ -566,7 +573,10 @@ def router(database, current, cfg):
         total = db.scalar(select(func.count()).select_from(query.subquery()))
         rows = db.execute(query.order_by(log.started_at.desc(), log.id.desc())
                           .offset((page - 1) * 10).limit(10)).all()
-        username = db.scalar(select(User.username).where(User.id == item.owner_id)) if actor.role == "admin" or own_app else None
+        visible_actors = {row.browser_user_id or row.user_id for row, _, _ in rows if row.source == "browser"
+                          and (actor.role == "admin" or actor.id == (row.browser_user_id or row.user_id))}
+        usernames = dict(db.execute(select(User.id, User.username)
+                                    .where(User.id.in_(visible_actors), User.issuer == actor.issuer)).all())
         response = RealtimeResponse
         metrics = {sid: (ttft, ttfa) for sid, ttft, ttfa in db.execute(
             select(response.session_id, response.ttft_ms, response.ttfa_ms)
@@ -578,7 +588,7 @@ def router(database, current, cfg):
         return SessionPage(total=total, items=[
             SessionLog(id=row.id, ttft_ms=metrics.get(row.id, (None, None))[0],
                        ttfa_ms=metrics.get(row.id, (None, None))[1], app_version=row.app_version, source=row.source, key_name=name,
-                       user_username=username if row.source == "browser" else None,
+                       user_username=usernames.get(row.browser_user_id or row.user_id) if row.source == "browser" else sdk_display_user(row),
                        started_at=row.started_at, ended_at=row.ended_at, end_reason=row.end_reason,
                        status=label, duration_seconds=max(0, int(((row.ended_at or stamp)
                                                                  - row.started_at).total_seconds())))

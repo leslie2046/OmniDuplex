@@ -4,11 +4,12 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import DateTime, case, false, func, literal_column, or_, select, distinct, tuple_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from .access import account_label, now
 from .console_time import configured_zone, date_bounds, zone_info
 from .apps import shared_application
+from .session_activity import active_user_count, sdk_default_groups, sdk_display_user
 from .models import Application, RealtimeResponse, RealtimeSession, User
 
 
@@ -51,6 +52,7 @@ class DashboardRow(BaseModel):
 
 class UsageRollup(BaseModel):
     active_users: int
+    sdk_default_groups: int = 0
     start: date
     end: date
     sessions: int
@@ -124,8 +126,9 @@ def rollup(db: Session, platform_scope, start: date, end: date, lower: datetime,
     ).join(scoped, scoped.c.id == trace.session_id)).one()
     ready = db.execute(select(
         func.count(log.id).filter(log.trace_enabled, log.ready_at.is_not(None)),
-        func.count(distinct(log.user_id)).filter(log.source == "browser"),
-        func.count(log.id).filter(log.trace_enabled, or_(log.ready_at.is_not(None), log.ended_at.is_not(None)))
+        active_user_count(log),
+        func.count(log.id).filter(log.trace_enabled, or_(log.ready_at.is_not(None), log.ended_at.is_not(None))),
+        sdk_default_groups(log)
     ).join(User, User.id == log.user_id).where(*base)).one()
     response_counts = {stamp.astimezone(timezone.utc): count for stamp, count in db.execute(select(hour, func.count(trace.id))
         .join(log, log.id == trace.session_id).join(User, User.id == log.user_id)
@@ -159,7 +162,7 @@ def rollup(db: Session, platform_scope, start: date, end: date, lower: datetime,
         point += timedelta(hours=1)
 
     return UsageRollup(
-        active_users=ready[1],
+        active_users=ready[1], sdk_default_groups=ready[3],
         start=start, end=end, sessions=sum(h.sessions for h in hours),
         active_sessions=sum(row.active for row in session_hours),
         completed_sessions=sum(h.completed_sessions for h in hours), turns=sum(turn_counts.values()),
@@ -242,8 +245,12 @@ def dashboard_router(database, current):
                        .join(detail_sessions, detail_sessions.c.id == trace.session_id)
                        .where(complete).group_by(trace.session_id).subquery())
 
-        query = (select(log, Application.name, User.username, state, active, per_session.c.avg_ttfa)
+        initiator = aliased(User)
+        actor_id = func.coalesce(log.browser_user_id, log.user_id)
+        query = (select(log, Application.name, User.username, initiator.username, state, active, per_session.c.avg_ttfa)
                  .join(User, User.id == log.user_id)
+                 .outerjoin(initiator, (initiator.id == actor_id) & (log.source == "browser") &
+                            (initiator.issuer == actor.issuer))
                  .outerjoin(Application, (Application.id == log.app_id) &
                             (Application.owner_id == log.user_id)).outerjoin(per_session, per_session.c.session_id == log.id).where(*detail))
         if term := q.strip():
@@ -251,7 +258,9 @@ def dashboard_router(database, current):
                        Application.name.icontains(term, autoescape=True)]
             if actor.role == "admin":
                 matches.extend([User.name.icontains(term, autoescape=True),
-                                User.username.icontains(term, autoescape=True)])
+                                User.username.icontains(term, autoescape=True),
+                                initiator.name.icontains(term, autoescape=True),
+                                initiator.username.icontains(term, autoescape=True)])
             query = query.where(or_(*matches))
         total = db.scalar(select(func.count()).select_from(query.subquery()))
         rows = db.execute(query.order_by(log.started_at.desc(), log.id.desc())
@@ -261,14 +270,15 @@ def dashboard_router(database, current):
             DashboardRow(id=row.id, app_id=row.app_id, app_name=name, owner=(account_label(owner, row.user_id)
                                 if actor.role == "admin" or row.user_id == actor.id else ""),
                          owned=row.user_id == actor.id, source=row.source, status=label,
-                         user_username=owner if row.source == "browser" and (actor.role == "admin" or row.user_id == actor.id) else None,
+                         user_username=(browser_name if actor.role == "admin" or (row.browser_user_id or row.user_id) == actor.id
+                                        else None) if row.source == "browser" else sdk_display_user(row),
                          user_id=row.user_id if actor.role == "admin" or row.user_id == actor.id else None,
                          active=bool(is_active),
                          started_at=row.started_at, ended_at=row.ended_at,
                          duration_seconds=max(0, int((row.ended_at - row.started_at).total_seconds()))
                          if row.ended_at is not None else None,
                          avg_ttfa_ms=round(avg_ttfa) if avg_ttfa is not None else None)
-            for row, name, owner, label, is_active, avg_ttfa in rows
+            for row, name, owner, browser_name, label, is_active, avg_ttfa in rows
         ])
 
     return api

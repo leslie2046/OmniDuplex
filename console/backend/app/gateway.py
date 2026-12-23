@@ -8,7 +8,7 @@ from uuid import uuid4
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from sqlalchemy import Engine, or_, select, update
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosedOK, WebSocketException
 
@@ -25,6 +25,7 @@ from .models import ApiKey, Application, LoginSession, ModelProvider, ProviderMo
 from .protocol import LLM_ACK_FIELD, NATIVE_MODELS, SEMANTIC_INTERRUPT, native_event, parse_event, to_public
 from .playground_modes import ERROR as PLAYGROUND_OUTPUT_ERROR, UPDATE as PLAYGROUND_OUTPUT_UPDATE, PlaygroundModes
 from .session_history import snapshot
+from .session_activity import SDK_DEFAULT_USER, SDK_USER_HEADER, SDK_USER_PATTERN
 from .performance import ASR_OBSERVATION_EVENT, PLAYBACK_EVENT, TraceWriter
 from .realtime import consume_ticket
 from .service_defaults import configured_defaults
@@ -80,6 +81,7 @@ class Grant:
     tts_parameters: dict = field(default_factory=dict, repr=False)
     tts_profile: tuple[TTSChoice, str] | None = field(default=None, repr=False)
     key_generation: int = 0
+    browser_user_id: int | None = None
 
 
 def active_apps(cfg):
@@ -99,7 +101,11 @@ def authorize(engine, cfg, socket):
     if set(params) - {"model"} or len(models) > 1 or (models and models[0] not in NATIVE_MODELS):
         return None
     headers = socket.headers.getlist("authorization")
-    sid = key_id = None
+    identities = socket.headers.getlist(SDK_USER_HEADER)
+    if identities and (not headers or len(identities) != 1 or not SDK_USER_PATTERN.fullmatch(identities[0])):
+        return None
+    sdk_user_id = identities[0] if identities else SDK_DEFAULT_USER
+    sid = key_id = browser_user_id = None
     key_generation = 0
     with Session(engine) as db, db.begin():
         if headers:
@@ -115,9 +121,10 @@ def authorize(engine, cfg, socket):
                 return None
             app, key_id, key_generation = row
         else:
-            app = consume_ticket(db, cfg, socket)
-            if not app:
+            ticket = consume_ticket(db, cfg, socket)
+            if not ticket:
                 return None
+            app, browser_user_id = ticket.app, ticket.actor_id
             sid = digest(socket.cookies[cfg.cookie("session")])
         binding = resolve(db, cfg, app) if app.model == 'cascade' else None
         if (models and models[0] != app.model) or (app.provider_model_id is not None and binding is None):
@@ -159,8 +166,12 @@ def authorize(engine, cfg, socket):
             # Legacy app disabling one modality takes precedence over an inherited off switch.
             defaults["output_audio" if "output_text" in app.session_defaults else "output_text"] = True
         grant = Grant("ses_" + uuid4().hex, app.owner_id, app.id, app.version, app.model, upstream, key_id, sid,
-                      defaults, binding, asr, tts, app.tts_parameters, tts_profile, key_generation=key_generation)
+                      defaults, binding, asr, tts, app.tts_parameters, tts_profile, key_generation=key_generation,
+                      browser_user_id=browser_user_id)
+        sdk_user_ref = (digest(f"realtime-sdk-user:{app.id}:{sdk_user_id}")
+                        if key_id and sdk_user_id != SDK_DEFAULT_USER else None)
         db.add(RealtimeSession(id=grant.id, user_id=app.owner_id, app_id=app.id,
+                               browser_user_id=browser_user_id, sdk_user_ref=sdk_user_ref,
                                app_version=app.version, source="sdk" if key_id else "browser",
                                key_id=key_id, model=app.model, llm_model=binding.model_id if binding and not is_local(binding) else None,
                                provider_id=binding.provider_id if binding and not is_local(binding) else None,
@@ -178,8 +189,11 @@ def still_authorized(engine, cfg, grant):
     if grant.key_id:
         query = with_key(query).where(ApiKey.id == grant.key_id, ApiKey.generation == grant.key_generation)
     else:
-        query = query.join(LoginSession, LoginSession.user_id == User.id).where(
-            LoginSession.digest == grant.session_digest, LoginSession.expires > now())
+        actor = aliased(User)
+        query = query.join(LoginSession, LoginSession.digest == grant.session_digest).join(
+            actor, LoginSession.user_id == actor.id).where(
+            LoginSession.expires > now(), actor.id == (grant.browser_user_id or grant.user_id),
+            actor.issuer == cfg.oidc_issuer, actor.status == "active")
     with Session(engine) as db:
         if not db.scalar(query.exists().select()):
             return False

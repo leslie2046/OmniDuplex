@@ -108,9 +108,14 @@ class RealtimeSession(Base):
     __table_args__ = (
         CheckConstraint("(source = 'browser' AND key_id IS NULL) OR "
                         "(source = 'sdk' AND key_id IS NOT NULL)"),
+        CheckConstraint("browser_user_id IS NULL OR source = 'browser'", name="ck_realtime_browser_identity"),
+        CheckConstraint("sdk_user_ref IS NULL OR source = 'sdk'", name="ck_realtime_sdk_identity"),
     )
     id: Mapped[str] = mapped_column(String(36), primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    # user_id is the application owner/routing scope, not the Playground actor.
+    browser_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    sdk_user_ref: Mapped[str | None] = mapped_column(String(64))
     # Preserve historical identifiers after an app and its keys are deleted.
     app_id: Mapped[str] = mapped_column(String(36), index=True)
     app_version: Mapped[int]
@@ -142,6 +147,20 @@ class RealtimeMessage(Base):
         Index("ix_realtime_messages_order", "session_id", "observed_at", "id"),
     )
     # Session-scoped input or response reference. Never store the wire ID.
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("realtime_sessions.id", ondelete="CASCADE"))
+    role: Mapped[str] = mapped_column(String(12))
+    observed_at: Mapped[datetime]
+    content: Mapped[str] = mapped_column(Text)
+
+
+class RealtimeSharedMessage(Base):
+    # Separate from the legacy owner-readable storage for safe mixed-version reads.
+    __tablename__ = "realtime_shared_messages"
+    __table_args__ = (
+        CheckConstraint("role IN ('user','assistant')"),
+        Index("ix_realtime_shared_messages_order", "session_id", "observed_at", "id"),
+    )
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     session_id: Mapped[str] = mapped_column(ForeignKey("realtime_sessions.id", ondelete="CASCADE"))
     role: Mapped[str] = mapped_column(String(12))

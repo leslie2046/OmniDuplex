@@ -48,7 +48,7 @@ for(const [width,theme] of [[1440,'light'],[1440,'dark'],[390,'light'],[390,'dar
     })).toBe(true)
     await expect(connection.getByRole('link',{name:'查看接入文档'})).toHaveAttribute('href','/guide/app_demo')
     await expect(connection.getByRole('link',{name:'管理密钥'})).toHaveCount(own?1:0)
-    await expect(page.getByRole('link',{name:'在线调试'})).toHaveCount(own?1:0)
+    await expect(page.getByRole('link',{name:'在线调试'})).toHaveAttribute('href','/playground/app_demo')
     const [a,b]=await Promise.all([connection.boundingBox(),metadata.boundingBox()])
     expect(a&&b).toBeTruthy()
     if(width===1440){expect(b!.x).toBeGreaterThan(a!.x+a!.width);expect(Math.abs(a!.y-b!.y)).toBeLessThan(2)}
