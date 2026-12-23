@@ -184,6 +184,7 @@ class Collector:
         self.ready = False
         self.browser = browser
         self.playback_offers = OrderedDict()
+        self.live_response_ids = OrderedDict()
         self.provider_usage = provider_usage
         self.provider_asr = provider_asr
         self.usage_seen = OrderedDict()
@@ -337,6 +338,9 @@ class Collector:
             if len(candidates) == 1:
                 pair, token_source = candidates[0], "native_stage"
         ref = self.ref("response", rid)
+        if self.browser:
+            # Browser-only routing for tool-only and text responses. Never persist raw IDs.
+            bounded_put(self.live_response_ids, ref, rid, 128)
         if self.browser and row.first_audio is not None:
             bounded_put(self.playback_offers, ref, (rid,
                 source is not None and source.origin == "asr" and at is not None and at <= row.first_audio,
@@ -476,6 +480,9 @@ class TraceWriter:
 
     def live_event(self, row):
         event = {"type": "console.performance.response", "trace": row}
+        rid = self.collector.live_response_ids.pop(row["id"], None)
+        if rid:
+            event["console_response_id"] = rid
         offer = self.collector.playback_offers.get(row["id"])
         if offer:
             # The raw response ID is already visible on the realtime connection;

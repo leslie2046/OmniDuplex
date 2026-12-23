@@ -87,8 +87,9 @@ export function usePlaygroundTurns(lines:Line[],links:ResponseLinks,traces:LiveT
     const unassociated:LiveTrace[]=[]
     for(const trace of traces){
       const input=sessionIds===references?.sessions&&trace.input_ref?references.values.get(trace.input_ref):undefined
+      const link=trace.responseId&&Object.hasOwn(links,trace.responseId)?links[trace.responseId]:undefined
       const turn=input?byInput.get(input):undefined
-      if(!turn){unassociated.push(trace);continue}
+      if(!turn||link?.conflict||(link?.inputId&&link.inputId!==input)){unassociated.push(trace);continue}
       turn.traces.push(trace)
     }
     return {turns:[...indexed.values()],entries,unassociated}

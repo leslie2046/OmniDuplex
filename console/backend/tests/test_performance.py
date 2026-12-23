@@ -1,5 +1,6 @@
 import asyncio
 import json
+from types import SimpleNamespace
 from datetime import timedelta
 
 from sqlalchemy import create_engine
@@ -158,8 +159,8 @@ def test_trace_persistence_scope_and_dashboard(setup):
         assert data["sessions"] == 2
         assert data["responses"] == 2 and data["linked_inputs"] == 1
         assert data["input_tokens"] == 20 and data["output_tokens"] == 10
-        assert data["token_samples"] == 2 and data["ttfa_samples"] == 2
-        assert data["avg_ttfa_ms"] == 600
+        assert data["token_samples"] == 2 and data["ttfa_samples"] == 1
+        assert data["avg_ttfa_ms"] == 100
         assert data["ready_sessions"] == data["measured_attempts"] == 1
     finally:
         engine.dispose()
@@ -192,3 +193,28 @@ def test_partial_reply_kept_on_close_without_duplicate_final_text():
     collector.close()
     assert output[0][0]=="message" and output[0][1]["content"]=="hello world"
     assert output[1][1]["status"]=="incomplete"
+
+
+def test_tool_only_and_multiple_followups_have_one_input_without_playback_offers():
+    rows = []
+    tick = [0.]
+    collector = Collector("session", rows.append, browser=True, clock=lambda:tick[0])
+    collector.upload({"type":"conversation.item.create","item":{"id":"typed-private","type":"message",
+        "role":"user","content":[{"type":"input_text","text":"test"}]}})
+    hint = {"vllm_omni":{"omniduplex_input_item_id":"typed-private"}}
+    for i in range(3):
+        rid = "private-response-"+str(i)
+        tick[0] += 1
+        collector.observe({"type":"response.created","response":{"id":rid}})
+        collector.observe({"type":"response.output_text.delta","response_id":rid,"delta":"\n\n"})
+        if i < 2:
+            collector.observe({"type":"response.function_call_arguments.done","response_id":rid,"metadata":hint})
+        else:
+            collector.observe({"type":"response.output_text.delta","response_id":rid,"delta":"ok","metadata":hint})
+        collector.observe({"type":"response.done","response":{"id":rid,"status":"completed"}})
+        row = rows[-1][1]
+        assert row["input_ref"] == collector.ref("input","typed-private")
+        assert row["origin"] == "text" and row["ttft_ms"] == (3000 if i==2 else None)
+        assert "private" not in repr(row)
+        live = TraceWriter.live_event(SimpleNamespace(collector=collector), row)
+        assert live["console_response_id"] == rid and "playback_response_id" not in live

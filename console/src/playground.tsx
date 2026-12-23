@@ -113,10 +113,10 @@ function MessageContent({line,children}:{line:Line;children?:ReactNode}){
   </div>
 }
 
-function UserMessage({line}:{line:Line}){
+function UserMessage({line,children}:{line:Line;children?:ReactNode}){
   return <div className="pgUtterance" data-speaker="user">
     <span className="pgAvatar"><Icon name="UserRound" size={16}/></span>
-    <div className="pgMessage"><small>我</small><MessageContent line={line}/></div>
+    <div className="pgMessage"><small>我</small><MessageContent line={line}>{children}</MessageContent></div>
   </div>
 }
 
@@ -144,7 +144,7 @@ function ToolCall({record,logo}:{record:ToolRecord;logo?:string|null}){
     <summary>
       <span className="pgToolIcon">{hasLogo?<img alt="" src={logo} onError={()=>setInvalidLogo(logo)} width={20} height={20}/>:<Icon name="Mcp" size={16}/>}</span>
       <span className="pgToolSummary"><code>{record.name}</code><span data-state={state}>
-        {state==='running'?'执行中':(state==='success'?'执行成功':'执行失败')+time}
+        {state==='running'?'执行中':record.status==='cancelled'?'已打断':(state==='success'?'执行成功':'执行失败')+time}
       </span></span>
       <span className="pgToolChevron"><Icon name="ChevronRight" size={16}/></span>
     </summary>
@@ -277,7 +277,14 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
       playbackDiagnostics:metrics=>{playbackDiagnostics.current=metrics},
       interruptible:setInterruptible,
       level:rms=>{level.current.rms=rms;level.current.sampledAt=performance.now()},
-      response:record=>setLinks(previous=>recordResponseLink(previous,record)),
+      response:record=>{
+        setLinks(previous=>recordResponseLink(previous,record))
+        if(record.status==='cancelled'){
+          const endedAt=performance.now()
+          setTools(previous=>previous.map(t=>t.responseId===record.id&&t.status==='running'
+            ?{...t,status:'cancelled',endedAt}:t))
+        }
+      },
       performance:record=>setTraces(previous=>[...previous.filter(r=>r.id!==record.id).slice(-99),record]),
       inputTiming:(id,row)=>setInputs(previous=>recordTiming(previous,id,row)),
       packetTiming:(id,row)=>setPackets(previous=>recordTiming(previous,id,row)),
@@ -285,8 +292,12 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
         // Capture the first appearance, even when React batches multiple socket callbacks.
         const afterLine=lastLine
         setTools(previous=>{
-          if(!previous.some(item=>item.call_id===record.call_id))return [...previous,{...record,afterLine}]
-          return previous.map(item=>item.call_id===record.call_id?{...item,...Object.fromEntries(Object.entries(record).filter(([,value])=>value!==undefined))}:item)
+          const old=previous.find(item=>item.call_id===record.call_id)
+          if(!old)return [...previous,{...record,afterLine}]
+          if(old.request_id!==record.request_id||old.responseId!==record.responseId||
+            old.status!=='running'||record.status==='running')return previous
+          const patch=Object.fromEntries(Object.entries(record).filter(([,value])=>value!==undefined))
+          return previous.map(item=>item===old?{...item,...patch}:item)
         })
       },
       connected:()=>{
@@ -303,11 +314,15 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
         events.current.push({id:nextEventId.current++,at:new Date().toISOString(),direction,type,raw})
       },
       ended:message=>{
+        const endedAt=performance.now()
+        setTools(previous=>previous.map(t=>t.status==='running'?{...t,status:'cancelled',endedAt}:t))
         active.current=null
         setPhase('已结束')
         if(message)addNotice(message,'error')
       },
       transcript:(line,append)=>{
+        // Keep whitespace deltas inside a real reply, never create a blank tool bubble.
+        if(!seenLines.has(line.id)&&!line.text.trim())return
         if(!seenLines.has(line.id)){
           seenLines.add(line.id)
           lastLine=line.id
@@ -355,7 +370,8 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   }
 
   const visibleTurn=detail?.turn?turns.find(turn=>turn.key===detail.turn?.key):undefined
-  const visibleTraces=detail?traces.filter(trace=>trace.responseId&&trace.responseId===detail.line.responseId):[]
+  const visibleTraces=detail?traces.filter(trace=>trace.responseId&&trace.responseId===detail.line.responseId&&
+    (!visibleTurn||!trace.session_id||!trace.input_ref)):[]
   const drawerTraces=visibleTurn?.traces.length?visibleTurn.traces:visibleTraces
   const turnByInput=new Map<string,Turn|null>()
   for(const turn of turns){
@@ -363,6 +379,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     if(id)turnByInput.set(id,turnByInput.has(id)?null:turn)
   }
   const responseLines=new Map(lines.flatMap(line=>line.responseId?[[line.responseId,line] as const]:[]))
+  const toolsByTurn=new Map<string,ToolRecord[]>()
   const toolsAfter=new Map<string|undefined,ToolRecord[]>()
   for(const tool of tools){
     const link=tool.responseId&&Object.hasOwn(links,tool.responseId)?links[tool.responseId]:undefined
@@ -372,10 +389,13 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     const conflicting=link?.conflict||Boolean(link?.inputId&&tool.inputId&&link.inputId!==tool.inputId)
     let anchor=response?.id
     if(turn&&!conflicting){
+      const batch=toolsByTurn.get(turn.key)??[]
+      batch.push(tool)
+      toolsByTurn.set(turn.key,batch)
       const previousReply=turn.messages.find(message=>message.id===tool.afterLine)
       anchor=previousReply?.id??turn.input.id
-    }else if(!anchor&&!input&&!conflicting){
-      anchor=tool.afterLine
+    }else if(conflicting){
+      anchor=undefined
     }
     const group=toolsAfter.get(anchor)
     if(group)group.push(tool)
@@ -399,12 +419,17 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     const group=toolsAfter.get(afterLine)
     return group&&<div key={'tools:'+afterLine} className="pgAssistantTools">{group.map(toolRow)}</div>
   }
-  function reply(line:Line,turn?:Turn){
-    return <MessageContent key={line.id} line={line}><Button type="text" className="pgPerfButton" aria-label={turn?'第 '+turn.index+' 轮性能指标':'查看本次回复性能指标'}
+  function performanceButton(line:Line,turn?:Turn,label?:string){
+    return <Button type="text" className="pgPerfButton" aria-label={turn?'第 '+turn.index+' 轮性能指标':'查看本次回复性能指标'}
       icon={<Icon name="Activity" size={16}/>} onClick={(event:MouseEvent<HTMLElement>)=>{
         trigger.current=event.currentTarget
         setDetail({turn,line})
-      }}><LatencySummary {...timing(line,turn)}/></Button></MessageContent>
+      }}>{label??<LatencySummary {...timing(line,turn)}/>}</Button>
+  }
+  function reply(line:Line,turn?:Turn){
+    return <MessageContent key={line.id} line={line}>
+      {(!turn||turn.messages.at(-1)===line)&&performanceButton(line,turn)}
+    </MessageContent>
   }
 
   function turnReplies(entry:Turn){
@@ -413,6 +438,10 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     let continuation=false
     const initialTools=toolRows(entry.input.id)
     if(initialTools)group.push(initialTools)
+    if(!entry.messages.length&&toolsByTurn.has(entry.key)){
+      const stopped=entry.cancelled||toolsByTurn.get(entry.key)?.some(t=>t.status==='cancelled')
+      group.push(<Fragment key="waiting">{performanceButton(entry.input,entry,stopped?'已打断 · 查看性能':'等待工具 · 查看性能')}</Fragment>)
+    }
     let nextGroup=0
     function flush(){
       if(!group.length)return
@@ -458,7 +487,10 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
               <AssistantGroup>{reply(entry)}{toolRows(entry.id)}</AssistantGroup>{noticeRows(entry.id)}
             </Fragment>
             return <article className="pgTurn" key={entry.key} aria-label={'第 '+entry.index+' 轮'}>
-              <UserMessage line={entry.input}/>
+              <UserMessage line={entry.input}>
+                {!entry.messages.length&&entry.input.inputId&&inputs.get(entry.input.inputId)?.ignored&&
+                  performanceButton(entry.input,entry,'已忽略 · 查看判定耗时')}
+              </UserMessage>
               {noticeRows(entry.input.id)}
               {turnReplies(entry)}
             </article>
@@ -543,7 +575,9 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     </Dialog>
     <Drawer variant="performance" closable={{placement:'end'}} title={visibleTurn?'第 '+visibleTurn.index+' 轮 · 性能指标':'回复性能指标'}
       open={Boolean(detail)} returnFocus={trigger} onClose={()=>setDetail(undefined)}>
-      {detail&&<div className="pgDrawer"><PlaygroundResponse key={detail.line.id} traces={drawerTraces} model={app?.model} {...timing(detail.line,visibleTurn)}/></div>}
+      {detail&&<div className="pgDrawer"><PlaygroundResponse key={visibleTurn?.key??detail.line.id} traces={drawerTraces} model={app?.model}
+        turn={visibleTurn} tools={visibleTurn?toolsByTurn.get(visibleTurn.key):undefined}
+        {...timing(detail.line,visibleTurn)}/></div>}
     </Drawer>
   </>
 }

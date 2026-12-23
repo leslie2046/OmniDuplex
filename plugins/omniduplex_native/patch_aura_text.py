@@ -6,7 +6,7 @@ from pathlib import Path
 EDITS = {
     "engine/duplex/session/runner.py": [
         ('            await self._start_append(\n                {"type": "conversation"},\n                final=True,\n                precreate_response=True,\n                unanswered_source_ids=unanswered_source_ids,',
-         '            payload = {"type": "conversation"}\n            if self.plugin.plugin_id == "aura":\n                payload["_omniduplex_aura_typed"] = unanswered_source_ids\n            await self._start_append(\n                payload,\n                final=True,\n                precreate_response=True,\n                unanswered_source_ids=unanswered_source_ids,'),
+         '            payload = {"type": "conversation"}\n            if self.plugin.plugin_id == "aura":\n                payload["_omniduplex_aura_typed"] = unanswered_source_ids\n            elif self.plugin.plugin_id == "omniduplex_cascade":\n                payload["_cascade_typed_sources"] = unanswered_source_ids\n            await self._start_append(\n                payload,\n                final=True,\n                precreate_response=True,\n                unanswered_source_ids=unanswered_source_ids,'),
     ],
     "engine/duplex/session/model_channel.py": [
         ('            if stage_id == 0:\n                self._ctx.run.concurrent_turn_requests_released = False',

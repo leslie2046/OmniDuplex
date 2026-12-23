@@ -186,6 +186,10 @@ def _function_call_done_events(state: RealtimeProjectionState, event: dict[str, 
             asyncio.run(instance.standalone(a, {"call_id": "a"}, "response-a", 1))
             asyncio.run(instance.spoken(b, {"call_id": "b"}, "response-b"))
             asyncio.run(instance.standalone({}, {"call_id": "c"}, "response-c", None))
+            asyncio.run(instance.standalone({"omniduplex_input_item_id":"voice-2"},
+                                            {"call_id":"only"}, "response-only", None))
+            only, = pn["_function_call_done_events"](None, emitted[3])
+            self.assertEqual(only.metadata, {"vllm_omni":{"omniduplex_input_item_id":"voice-2"}})
             for source, event in zip((a, b), emitted[:2]):
                 projected, = pn["_function_call_done_events"](None, event)
                 self.assertEqual(projected.wire_type, "response.function_call_arguments.done")

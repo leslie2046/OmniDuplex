@@ -2,7 +2,10 @@
  * Explicit request provenance exposed by Native. A response can carry the
  * link when created, or on a later model event from its own request.
  */
-type NativeHint = {vllm_omni?:{omniduplex_input_item_id?:unknown}}
+import type {ResponseTrace} from './performance'
+type NativeHint = {reason?:unknown;model_listen?:unknown;vllm_omni?:{
+  omniduplex_input_item_id?:unknown;listen_source?:unknown;stage_metrics?:ResponseTrace['stages']
+}}
 export type RealtimeInputReference = NativeHint & {
   input_item_id?:unknown
   metadata?:NativeHint

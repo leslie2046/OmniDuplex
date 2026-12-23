@@ -4,18 +4,18 @@ import captureUrl from './capture.js?url&no-inline'
 import { ApiError, request } from './client'
 import type { RealtimeModel } from './app-modes'
 import { BrowserPlayback, type BrowserPlaybackRecord } from './browser-playback'
-import type { LiveTrace, RealtimeResponseLink } from './playground-turns'
+import {recordResponseLink,type ResponseLinks,type LiveTrace,type RealtimeResponseLink} from './playground-turns'
 import {realtimeId, responseInputReference, type RealtimeInputReference} from './realtime-input-reference'
 import {SemanticPlayback} from './semantic-playback'
 import {PlaybackBuffer,defaultPlaybackPreset,type PlaybackDiagnostics,type PlaybackPreset} from './playback-buffer'
 
 export type Line = {id:string, speaker:string, text:string, channel:string, inputId?:string, responseId?:string, at?:string}
 export type PlaygroundOverrides={temperature?:number;max_tokens?:number;tts_speaker?:string;tts_instruct?:string;tts_parameters?:Record<string,string|number|boolean>;overlap_policy?:'barge_in_on_speech'|'listen_only'|'semantic_interrupt';duck_volume?:number}
-export type ToolRecord = {call_id:string;name:string;request_id:string;status:string;elapsed_ms?:number;responseId?:string;inputId?:string;arguments?:string;output?:string}
 // Existing client-side active-frame threshold; used for visualization as well as timing.
 export const PLAYGROUND_ACTIVE_INPUT_RMS=.008
 
-export type InputTiming={startedAt?:number;endpointAt?:number;speechEndAt?:number}
+export type ToolRecord = {call_id:string;name:string;request_id:string;status:string;startedAt?:number;endedAt?:number;elapsed_ms?:number;responseId?:string;inputId?:string;arguments?:string;output?:string}
+export type InputTiming={startedAt?:number;endpointAt?:number;speechEndAt?:number;ignored?:LiveTrace['stages']}
 export type PacketTiming={textAt?:number;audioAt?:number}
 type OutputAck={request_id:string;audio:boolean;can_update:boolean}
 export type OutputMode={audio:boolean;canUpdate:boolean;pending?:boolean;unknown?:boolean;message?:string}
@@ -77,7 +77,11 @@ export class Call {
   private lastSpeech?:number
   private speechFrames=0
   private speechEnd?:number
-  private textResponses=new Map<string,string>()
+  private responseLinks:ResponseLinks={}
+  private managedResponse?:string
+  private textInFlight?:string
+  private aura=false
+  private finishedResponses=new Set<string>()
 
   private timing:BrowserPlayback
   private buffer:PlaybackBuffer<{buffer:AudioBuffer;id:string;received:number;item?:string}>
@@ -170,6 +174,7 @@ export class Call {
       const url=new URL('/v1/realtime',location.origin)
       url.searchParams.set('model',model)
       url.protocol=location.protocol==='https:'?'wss:':'ws:'
+      this.aura=model==='aura'
       const socket=this.socket=new WebSocket(url)
       const outputId=this.initialOutputId=this.modeId()
       const semanticOverride=!this.textOnly&&model==='cascade'&&override.overlap_policy==='semantic_interrupt'
@@ -226,6 +231,7 @@ export class Call {
       this.socket?.readyState!==WebSocket.OPEN) return false
     const id='item_'+(++this.turn)
     this.pendingInput=id
+    this.textInFlight=undefined
     this.events.inputTiming?.(id,{startedAt:performance.now()})
     this.send({type:'conversation.item.create',item:{
       id,type:'message',role:'user',content:[{type:'input_text',text}]
@@ -246,6 +252,7 @@ export class Call {
   private interruptTarget() {
     if(!this.ready||this.textOnly)return
     if(this.currentResponse)return this.currentResponse
+    if(this.managedResponse)return this.managedResponse
     const ids=new Set([...this.playback.values()].filter(Boolean))
     if(ids.size===1)return ids.values().next().value
     if(!ids.size)return this.buffer.pendingTarget()
@@ -317,11 +324,29 @@ export class Call {
     if(!this.playback.size)this.nextStart=0
   }
 
+  private releaseText(){
+    clearTimeout(this.replyTimeout)
+    this.replyTimeout=undefined
+    this.pendingInput=undefined
+    this.textInFlight=undefined
+    this.events.waiting(false)
+  }
+
+  private markInterrupted(id:string){
+    if(this.interrupted.has(id))return
+    this.interrupted.add(id)
+    if(this.interrupted.size>128)this.interrupted.delete(this.interrupted.values().next().value!)
+    if(this.managedResponse===id)this.managedResponse=undefined
+    this.events.response?.({id,status:'cancelled'})
+    const link=this.responseLinks[id]
+    if(this.pendingInput&&(link?.inputId===this.pendingInput||
+      (id===this.textInFlight&&!link?.inputId&&!link?.conflict)))this.releaseText()
+  }
+
   interrupt() {
     const id=this.interruptTarget()
     if(!id||this.socket?.readyState!==WebSocket.OPEN)return
-    this.interrupted.add(id)
-    if(this.interrupted.size>128)this.interrupted.delete(this.interrupted.values().next().value!)
+    this.markInterrupted(id)
     if(this.currentResponse===id)this.currentResponse=undefined
     this.clearOutput(id)
     this.syncInterrupt()
@@ -366,7 +391,7 @@ export class Call {
   private receive(e:RealtimeInputReference & {type:string,response_id?:string,response?:{id:string,status:string,status_details?:{reason?:unknown}},item_id?:string,
     console_playground_output?:OutputAck,
     session?:{omniduplex_semantic_interrupt?:boolean},reason?:string,metadata?:{input_item_id?:string,response_id?:string},
-    input_item_id?:string,console_mcp_pending?:boolean,trace?:LiveTrace,playback_response_id?:string,error?:{code?:string},call_id?:string,name?:string,request_id?:string,status?:string,elapsed_ms?:number,delta?:string,text?:string,transcript?:string,audio?:string,sample_rate_hz?:number,arguments?:string,output?:string,item?:{id?:string},is_final?:boolean},received:number) {
+    input_item_id?:string,console_mcp_pending?:boolean,console_response_id?:string,event?:{semantic_interrupt_pending?:boolean},trace?:LiveTrace,playback_response_id?:string,error?:{code?:string},call_id?:string,name?:string,request_id?:string,status?:string,elapsed_ms?:number,delta?:string,text?:string,transcript?:string,audio?:string,sample_rate_hz?:number,arguments?:string,output?:string,item?:{id?:string},is_final?:boolean},received:number) {
     const type=e.type
     this.timing.observe(e,received)
     if(type==='console.output.error'){
@@ -399,11 +424,47 @@ export class Call {
     const wasActive=Boolean(id&&id===this.currentResponse)
     const recoverableFailed=type==='response.done'&&e.response?.status==='failed'&&this.ready&&
       Boolean(knownTurnFailure(e.response.status_details?.reason))
+    if(this.managedResponse&&type==='input_audio_buffer.committed'&&!e.event?.semantic_interrupt_pending){
+      this.markInterrupted(this.managedResponse)
+      this.syncInterrupt()
+    }
+    // A late terminal or delta must never acquire the next text input's ownership.
+    const terminal=id&&this.finishedResponses.has(id)
+    if(terminal&&type.startsWith('response.'))return
+    const reference=responseInputReference(e)
+    const known=id&&Object.hasOwn(this.responseLinks,id)?this.responseLinks[id]:undefined
+    // Legacy serial text sockets may omit response.created and all provenance.
+    // Never apply that fallback to tool reports, a tracked response or a cancelled ID.
+    const legacy=(!recoverableFailed||wasActive)&&this.textOnly&&this.pendingInput&&!known&&!reference.inputId&&!reference.conflict&&
+      !this.interrupted.has(id)&&((this.aura&&type==='response.created')||
+        (!this.textInFlight&&/^response\.(done|(output_)?(audio_transcript|text)\.delta)$/.test(type)))
+    const hint=legacy?{inputId:this.pendingInput}:reference
+    const status=type==='response.done'?e.response?.status:type==='response.created'?'in_progress':undefined
+    if(id&&(hint.inputId||hint.conflict||status)){
+      const next=recordResponseLink(this.responseLinks,{id,...hint,status:this.interrupted.has(id)?'cancelled':status})
+      if(next!==this.responseLinks)this.events.response?.({id,...next[id]})
+      this.responseLinks=next
+    }
+    const link=id&&Object.hasOwn(this.responseLinks,id)?this.responseLinks[id]:hint
+    const metadata=e.response?.metadata
+    if(type==='response.listen'&&link.inputId&&!link.conflict&&!this.interrupted.has(id)&&
+      (metadata?.vllm_omni?.listen_source==='response_judge'||metadata?.reason==='response_judge')){
+      this.events.inputTiming?.(link.inputId,{ignored:metadata.vllm_omni?.stage_metrics??{}})
+      if(link.inputId===this.pendingInput)this.releaseText()
+    }
     if(type==='response.created'&&id&&!this.interrupted.has(id)&&!this.buffer.isClosed(id)){
+      // Only for releasing the composer on early cancellation before any
+      // model event. This lifecycle handle never assigns a message or trace.
+      if(this.pendingInput&&!link.conflict&&(!link.inputId||link.inputId===this.pendingInput))this.textInFlight=id
+      this.managedResponse=undefined
       this.buffer.open(id)
       this.currentResponse=id
       this.syncInterrupt()
     }else if(type==='response.done'&&id){
+      this.finishedResponses.add(id)
+      if(this.finishedResponses.size>4096)this.finishedResponses.delete(this.finishedResponses.values().next().value!)
+      if(this.textInFlight===id&&e.console_mcp_pending)this.textInFlight=undefined
+      if(e.console_mcp_pending&&e.response?.status==='completed'&&!this.interrupted.has(id))this.managedResponse=id
       if(e.response?.status==='completed'&&!this.interrupted.has(id))this.buffer.done(id)
       else if(recoverableFailed){
         this.interrupted.add(id)
@@ -414,13 +475,6 @@ export class Call {
       if(![...this.playback.values()].includes(id))this.duck?.finished(id)
       this.syncInterrupt()
     }
-    const reference=responseInputReference(e)
-    const link=this.textOnly&&this.pendingInput&&(!recoverableFailed||wasActive)&&!reference.inputId&&!reference.conflict?{inputId:this.pendingInput}:reference
-    if(id&&link.inputId&&(link.inputId===this.pendingInput||this.textResponses.has(id))){
-      if(this.textResponses.size>=128&&!this.textResponses.has(id))this.textResponses.delete(this.textResponses.keys().next().value!)
-      this.textResponses.set(id,link.inputId)
-    }
-    if(id&&(link.inputId||link.conflict||type==='response.done'))this.events.response?.({id,...link,status:type==='response.done'?e.response?.status:undefined})
     if(type==='session.closed'||type==='session.expired')
       return this.stop(callDisconnected(e.reason,navigator.onLine===false,this.ready))
     if(type==='error'){
@@ -433,26 +487,23 @@ export class Call {
       return this.stop('推理服务未能完成这一条回复。请重新开始通话后重试。')
     if(type==='console.performance.response') {
       if(e.trace&&typeof e.trace.id==='string'&&e.trace.stages&&typeof e.trace.stages==='object') {
-        this.events.performance?.({...e.trace,responseId:realtimeId(e.playback_response_id)})
+        this.events.performance?.({...e.trace,responseId:realtimeId(e.console_response_id)??realtimeId(e.playback_response_id)})
         this.timing.offer(e.playback_response_id,e.trace.id)
       }
       return
     }
     if(type==='console.mcp.started'||type==='console.mcp.completed') {
+      if(this.interrupted.has(id))return
       if(realtimeId(e.call_id)&&typeof e.call_id==='string'&&typeof e.name==='string'&&typeof e.request_id==='string'&&typeof e.status==='string')
         this.events.tool?.({call_id:e.call_id,name:e.name,request_id:e.request_id,status:e.status,
+          startedAt:type==='console.mcp.started'?received:undefined,endedAt:type==='console.mcp.completed'?received:undefined,
           elapsed_ms:Number.isFinite(e.elapsed_ms)?e.elapsed_ms:undefined,responseId:id||undefined,inputId:link.inputId,
           arguments:typeof e.arguments==='string'?e.arguments:undefined,output:typeof e.output==='string'?e.output:undefined})
       return
     }
     if(this.pendingInput&&type==='response.done'&&e.console_mcp_pending!==true&&
-      ((this.textOnly&&(!recoverableFailed||wasActive))||link.inputId===this.pendingInput||
-        this.textResponses.get(id)===this.pendingInput)) {
-      clearTimeout(this.replyTimeout)
-      this.replyTimeout=undefined
-      this.pendingInput=undefined
-      this.events.waiting(false)
-    }
+      ((!id&&!recoverableFailed&&this.textOnly&&!this.textInFlight)||link.inputId===this.pendingInput||
+        (this.textInFlight===id&&!link.inputId&&!link.conflict)))this.releaseText()
     if(type==='session.updated'&&!this.ready) {
       const ack=e.console_playground_output
       if(!ack||ack.request_id!==this.initialOutputId||typeof ack.audio!=='boolean'||typeof ack.can_update!=='boolean')return
@@ -468,11 +519,8 @@ export class Call {
       this.heartbeat=window.setInterval(()=>this.send({type:'session.heartbeat'}),30000)
       this.events.connected()
     } else if(type==='output_audio_buffer.cleared'||(type==='response.done'&&e.response?.status==='cancelled')) {
-      if(id&&this.duck){
-        this.interrupted.add(id)
-        if(this.interrupted.size>128)this.interrupted.delete(this.interrupted.values().next().value!)
-      }
-      const cleared=id||this.currentResponse
+      const cleared=id||this.currentResponse||this.managedResponse
+      if(cleared)this.markInterrupted(cleared)
       if(!id||this.currentResponse===id)this.currentResponse=undefined
       if(!id&&cleared)this.buffer.discard(cleared)
       this.clearOutput(id||undefined)
@@ -486,15 +534,16 @@ export class Call {
     } else if(/input_audio_transcription|input_audio_transcript|asr\.transcript/.test(type)) {
       const text=e.transcript??e.text??e.delta
       const asrId=realtimeId(e.item_id)||realtimeId(e.input_item_id)
-      if(asrId&&text&&(/completed|done|final/.test(type)||e.is_final===true||type==='asr.transcript'))
+      if(asrId&&text?.trim()&&(/completed|done|final/.test(type)||e.is_final===true||type==='asr.transcript'))
         this.events.inputTiming?.(asrId,{startedAt:received})
       if(text) this.events.transcript({speaker:'我',channel:'asr',id:'in-'+(asrId||''),text,inputId:asrId},
         type.endsWith('.delta')&&e.transcript===undefined&&e.text===undefined)
     } else if(/^response\.(output_)?(audio_transcript|text)\.(delta|done)$/.test(type)) {
+      if(this.interrupted.has(id))return
       const text=e.transcript??e.text??e.delta
-      if(id&&text?.trim()&&!this.interrupted.has(id))this.events.packetTiming?.(id,{textAt:received})
+      if(id&&text?.trim())this.events.packetTiming?.(id,{textAt:received})
       if(text) this.events.transcript({speaker:'助手',channel:type.includes('audio')?'audio':'text',
-        id:'out-'+(this.textOnly?(this.textResponses.get(id)??this.pendingInput??id):id||e.item_id||''),
+        id:'out-'+(id||e.item_id||this.pendingInput||''),
         text,responseId:id||undefined},type.endsWith('.delta'))
     }
   }

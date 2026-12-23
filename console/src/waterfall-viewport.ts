@@ -54,7 +54,8 @@ export function axisTicks(window:TimeWindow,width:number,hasData:boolean){
   const rough=span/divisions,unit=10**Math.floor(Math.log10(rough))
   const step=([1,2,2.5,5,10].find(size=>size*unit>=rough)??10)*unit
   if(!Number.isFinite(step)||step<=0)return [from,to]
-  const clearance=span*Math.min(.32,50/Math.max(1,width))
+  // Leave room for the full end label plus half the neighbouring tick.
+  const clearance=span*(to>=10000?100:65)/Math.max(1,width)
   const ticks=[from]
   // Index cap is a second guard for untrusted or extremely large durations.
   for(let i=1;i<=divisions;i++){

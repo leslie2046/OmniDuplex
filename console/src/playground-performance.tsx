@@ -1,8 +1,9 @@
-import {useLayoutEffect,useRef,useState,type KeyboardEvent} from 'react'
-import {Button} from './ui'
-import { responseStages, type ResponseTrace } from './performance'
+import {Fragment,useEffect,useLayoutEffect,useRef,useState,type KeyboardEvent} from 'react'
+import {Button,Icon} from './ui'
+import { responseStages } from './performance'
 import {axisTicks,clippedInterval,formatWaterfallTime,fullWindow,inWindow,observedEnd,position,segmentWindow,type TimeWindow} from './waterfall-viewport'
-import type { InputTiming, PacketTiming } from './call'
+import type {LiveTrace,Turn} from './playground-turns'
+import type { InputTiming, PacketTiming, ToolRecord } from './call'
 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0
 const elapsed = (from: unknown, to: unknown) => finite(from) && finite(to) && to >= from ? to - from : null
@@ -15,6 +16,7 @@ type Row = {
   first?: number | null
   complete?: boolean
   estimate?: boolean
+  tool?:string
 }
 type Group = { id:string; label: string; rows: Row[] }
 type Timing = {input?: InputTiming; packet?: PacketTiming; typed: boolean}
@@ -63,8 +65,7 @@ function Timeline({groups,firstPacket}:{groups:Group[];firstPacket:number|null})
     return ()=>observer?.disconnect()
   },[])
   const items=groups.flatMap(group=>group.rows.map(row=>({row,key:group.id+':'+row.id})))
-  const selected=items.find(item=>item.key===selection)??items.find(item=>item.row.stageId==='1')??
-    items.find(item=>item.row.start!==null)??items[0]
+  const selected=items.find(item=>item.key===selection)
   const row=selected?.row
   const end=observedEnd(items.map(item=>item.row))
   const completeWindow=fullWindow(end)
@@ -78,7 +79,9 @@ function Timeline({groups,firstPacket}:{groups:Group[];firstPacket:number|null})
     const index=buttons.indexOf(event.currentTarget)
     if(index<0)return
     event.preventDefault()
-    buttons[Math.min(buttons.length-1,Math.max(0,index+(event.key==='ArrowDown'?1:-1)))]?.focus()
+    const next=Math.min(buttons.length-1,Math.max(0,index+(event.key==='ArrowDown'?1:-1)))
+    setSelection(items[next]?.key)
+    buttons[next]?.focus()
   }
   return <>
     <div className="turnTimingControls" role="group" aria-label="瀑布图时间视图">
@@ -103,10 +106,11 @@ function Timeline({groups,firstPacket}:{groups:Group[];firstPacket:number|null})
           const running=clippedInterval(finite(first)?first:start,end,view)
           const firstOutput=formatWaterfallTime(elapsed(start,first))
           const total=duration(row,formatWaterfallTime)
-          return <button type="button" className="turnTimingRow turnTimingItem" key={key} data-timing-row
-            data-stage={row.label} data-stage-id={row.stageId} aria-pressed={key===selected?.key}
-            onFocus={()=>setSelection(key)} onClick={()=>setSelection(key)} onKeyDown={step}>
-            <span title={row.stageId===undefined?undefined:'Stage '+row.stageId}>{row.label}</span>
+          return <Fragment key={key}><button type="button" className="turnTimingRow turnTimingItem" data-tool={row.tool} data-timing-row
+            data-stage={row.label} data-stage-id={row.stageId} aria-expanded={key===selection}
+            onClick={()=>setSelection(current=>current===key?undefined:key)} onKeyDown={step}>
+            <span title={row.stageId===undefined?undefined:'Stage '+row.stageId}><Icon name={key===selection?'ChevronDown':'ChevronRight'} size={16}/>{row.label}
+              {row.tool&&(row.tool==='completed'?<Icon name="Check" size={16}/>:<small>{row.tool==='running'?'执行中':row.tool==='cancelled'?'已打断':'失败'}</small>)}</span>
             <svg className="turnTimingTrack" viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true">
               {ticks.map(tick=><path key={tick} d={'M'+position(tick,view)+' 0 V20'} className="turnTimingGrid" vectorEffect="non-scaling-stroke"/>)}
               {running&&<rect {...running} y="6" height="8" rx="1" className={row.complete===false?'turnTimingBar turnTimingPartial':'turnTimingBar'}/>}
@@ -115,49 +119,155 @@ function Timeline({groups,firstPacket}:{groups:Group[];firstPacket:number|null})
             </svg>
             <code title={firstOutput==='—'?undefined:firstOutput}>{firstOutput}</code><code title={total==='—'?undefined:total}>{total}</code>
           </button>
+          {key===selection&&<section className="turnTimingReading" aria-label="选中阶段的精确时间">
+            <div className="turnTimingReadingHead"><b>{row.label}</b>
+              <Button size="small" disabled={!focusWindow} onClick={()=>{if(focusWindow){setFocused(focusWindow);setMode('focus')}}}>放大此段</Button></div>
+            {row.start!==null&&row.end!==null&&(row.end<view.from||row.start>view.to)&&<small>此段在当前窗口外，原始读数仍保留。</small>}
+            <dl><div><dt>开始</dt><dd>{formatWaterfallTime(row.start)}</dd></div>
+              <div><dt>首输出时刻</dt><dd>{formatWaterfallTime(row.first)}</dd></div>
+              <div><dt>完成／末次观测</dt><dd>{formatWaterfallTime(row.end)}</dd></div>
+              <div><dt>全部耗时</dt><dd>{duration(row,formatWaterfallTime)}</dd></div></dl>
+          </section>}
+          </Fragment>
         })}
       </div>)}
     </div>
-    {row&&<section className="turnTimingReading" aria-label="选中阶段的精确时间">
-      <div className="turnTimingReadingHead"><b>{row.label}</b>
-        <Button size="small" disabled={!focusWindow} onClick={()=>{if(focusWindow){setFocused(focusWindow);setMode('focus')}}}>放大此段</Button></div>
-      {row.start!==null&&row.end!==null&&(row.end<view.from||row.start>view.to)&&<small>此段在当前窗口外，原始读数仍保留。</small>}
-      <dl><div><dt>开始</dt><dd>{formatWaterfallTime(row.start)}</dd></div>
-        <div><dt>首输出时刻</dt><dd>{formatWaterfallTime(row.first)}</dd></div>
-        <div><dt>完成／末次观测</dt><dd>{formatWaterfallTime(row.end)}</dd></div>
-        <div><dt>全部耗时</dt><dd>{duration(row,formatWaterfallTime)}</dd></div></dl>
-    </section>}
   </>
 }
 
-export function PlaygroundResponse({traces,model,input,packet,typed}:Timing&{traces:ResponseTrace[];model?:string}){
-  const latency=latencyRows({input,packet,typed})
-  const anchor=elapsed(input?.speechEndAt,input?.startedAt)
-  const endpoint=elapsed(input?.speechEndAt,input?.endpointAt)
-  const requests=traces.flatMap(trace=>{
-    const detail=trace.trace_detail
-    return detail?.native_requests?.length
-      ? detail.native_requests.map(r=>({key:r.request_ref,rows:responseStages(r.stages,model),native:true}))
-      : Object.keys(trace.stages).length?[{key:trace.id,rows:responseStages(trace.stages,model),native:false}]:[]
+type DetailTiming=Timing&{traces:LiveTrace[];model?:string;turn?:Turn;tools?:ToolRecord[]}
+
+function toolGroup(batch:ToolRecord[],index:number,origin:number|undefined,now:number):Group {
+  const rows=batch.map(t=>{
+    const offset=elapsed(origin,t.startedAt)
+    const observed=elapsed(t.startedAt,t.endedAt??(t.status==='running'?now:undefined))
+    const length=finite(t.elapsed_ms)?t.elapsed_ms:observed
+    const start=offset??(length!==null?0:null)
+    return {id:t.call_id,label:t.name,tool:t.status,start,end:start!==null&&length!==null?start+length:null,
+      complete:t.status!=='running'&&t.status!=='cancelled'}
   })
-  const asr=requests.length===1&&requests[0].native?requests[0].rows.find(row=>row.asr):undefined
-  const shift=!typed&&anchor!==null&&asr?.complete&&asr.end!==null&&anchor>=asr.end?anchor-asr.end:null
-  const move=(value:number|null)=>value===null?null:value+(shift??0)
-  const groups:Group[]=[
-    ...(endpoint===null?[]:[{id:'client-endpoint',label:'轮次检测 · 客户端',rows:[{id:'endpoint',label:'轮次检测等待',start:0,end:endpoint,estimate:true}]}]),
-    ...requests.map((request,index)=>({
-      id:'native-'+request.key,
-      label:'模型 Stage'+(requests.length>1?' · 请求 '+(index+1):'')+
-        (shift!==null?' · ASR 锚点对齐（估算）':request.native?' · 原生请求独立零点':' · 兼容响应汇总'),
-      rows:request.rows.map(row=>({...row,start:move(row.start),first:move(row.first),end:move(row.end)})),
-    })),
-    {id:'client-latency',label:'首包延迟 · '+(typed?'文字提交':anchor===null?'ASR 完成事件':'发声结束（估算）'),rows:latency},
-  ]
+  const independent=batch.some(t=>elapsed(origin,t.startedAt)===null)
+  const starts=rows.map(r=>r.start).filter(finite), ends=rows.map(r=>r.end).filter(finite)
+  const parallel=rows.some((r,i)=>rows.slice(0,i).some(p=>r.start!==null&&p.end!==null&&r.start<p.end))
+  const summary=!independent&&parallel&&ends.length===rows.length
+    ?' · 并行 · 共 '+number(Math.max(...ends)-Math.min(...starts))+' ms':''
+  return {id:'tools:'+batch[0].call_id,label:'工具 · 第 '+index+' 批'+(independent?' · 独立零点':summary),rows}
+}
+
+function timelineGroups({traces,input,typed,model,tools=[],turn}:DetailTiming,now:number){
+  const anchor=elapsed(input?.speechEndAt,input?.startedAt)
+  const origin=typed?input?.startedAt:input?.speechEndAt??input?.startedAt
+  const endpoint=elapsed(input?.speechEndAt,input?.endpointAt)
+  const groups:Group[]=[]
+  const batches=new Map<string,ToolRecord[]>()
+  for(const tool of tools){
+    const key=tool.responseId??tool.call_id
+    const batch=batches.get(key)??[]
+    batch.push(tool)
+    batches.set(key,batch)
+  }
+  let requestIndex=0,batchIndex=0
+  const addBatch=(id:string)=>{
+    const batch=batches.get(id)
+    if(!batch)return
+    groups.push(toolGroup(batch,++batchIndex,origin,now))
+    batches.delete(id)
+  }
+  const voice:Row[]=endpoint===null?[]:[{id:'endpoint',label:'轮次检测等待',start:0,end:endpoint,estimate:true}]
+  let aligned=false,independent=false
+  // Each response has its own gateway zero. Subtract its own input time before
+  // adding the browser ASR offset. Never sum model or parallel tool durations.
+  const offset=(trace:LiveTrace)=>{
+    const g=trace.trace_detail?.gateway
+    return g&&finite(g.input_ms)&&finite(g.response_created_ms)?g.response_created_ms-g.input_ms:null
+  }
+  const sorted=[...traces].sort((a,b)=>(offset(a)??Infinity)-(offset(b)??Infinity))
+  for(const trace of sorted){
+    const native=trace.trace_detail?.native_requests
+    const requests=native?.length?native:Object.keys(trace.stages).length?[{request_ref:trace.id,stages:trace.stages}]:[]
+    for(const req of requests){
+      const rows=responseStages(req.stages,model)
+      const asr=rows.find(r=>r.asr)
+      const gateway=offset(trace)
+      let shift:number|null=null
+      if(native?.length===1&&!trace.trace_detail?.native_requests_truncated){
+        if(!typed&&anchor!==null&&asr?.complete&&asr.end!==null&&anchor>=asr.end)shift=anchor-asr.end
+        else if(!asr&&trace.responseId&&gateway!==null&&gateway>=0&&input?.startedAt!==undefined)
+          shift=(anchor??0)+gateway
+      }
+      const move=(value:number|null)=>value===null?null:value+(shift??0)
+      const moved=rows.map(r=>({...r,start:move(r.start),first:move(r.first),end:move(r.end)}))
+      const split=shift!==null&&model==='cascade'&&!typed&&asr&&requestIndex===0
+      const body=split?moved.filter(r=>r.id!=='0'&&r.id!=='1'):moved
+      if(split)voice.push(...moved.filter(r=>r.id==='0'||r.id==='1'))
+      if(shift===null)independent=true
+      else aligned=true
+      requestIndex++
+      const calling=trace.responseId&&batches.has(trace.responseId)
+      const name=tools.length||sorted.length>1||requests.length>1?'请求 '+requestIndex:'模型 Stage'
+      const suffix=!native?.length?'兼容响应汇总':shift===null?'原生请求独立零点':calling?'发起工具调用':'生成回答'
+      if(body.length)groups.push({id:req.request_ref,label:name+' · '+suffix,rows:body})
+    }
+    if(trace.responseId)addBatch(trace.responseId)
+  }
+  if(input?.ignored&&!requestIndex){
+    const rows=responseStages(input.ignored,model)
+    const asr=rows.find(r=>r.asr)
+    const shift=anchor!==null&&asr?.complete&&asr.end!==null&&anchor>=asr.end?anchor-asr.end:null
+    if(shift===null&&rows.length)groups.push({id:'ignored',label:'响应判定 · 独立零点',rows})
+    else if(shift!==null){
+      aligned=true
+      const move=(v:number|null)=>v===null?null:v+shift
+      voice.push(...rows.map(r=>({...r,start:move(r.start),first:move(r.first),end:move(r.end)})))
+    }
+  }
+  if(voice.length)groups.unshift({id:'voice',label:'语音输入',rows:voice})
+  for(const id of batches.keys())addBatch(id)
+  const status=!turn?'未关联':input?.ignored?'已忽略':turn.cancelled?'已打断':
+    tools.some(t=>t.status==='cancelled')?'已打断':tools.some(t=>t.status==='running')?'等待工具':
+    !turn.messages.length&&tools.length?'等待续答':turn.messages.length&&!traces.length?'等待性能上报':'已完成'
+  return {groups,requestIndex,aligned,independent,status}
+}
+
+export function PlaygroundResponse(props:DetailTiming){
+  const {input,typed,turn,tools=[]}=props
+  const [now,setNow]=useState(performance.now())
+  const running=tools.some(t=>t.status==='running')
+  useEffect(()=>{
+    if(!running)return
+    const timer=window.setInterval(()=>setNow(performance.now()),250)
+    return ()=>window.clearInterval(timer)
+  },[running])
+  const {groups,requestIndex,aligned,independent,status}=timelineGroups(props,now)
+  const latency=latencyRows(props)
   const firstPacket=latency.reduce<number|null>((latest,row)=>row.end===null?latest:Math.max(latest??0,row.end),null)
-  return <section className="turnWaterfall">
-    <div className="turnDrawerMeta"><h3>性能瀑布图</h3></div>
-    <small>{shift!==null?'统一零点 · 发声结束（客户端估算） · ASR 完成事件对齐（含网络误差）':'统一时间刻度 · 服务端与客户端各用独立零点'}</small>
-    <Timeline groups={groups} firstPacket={firstPacket}/>
-    <small>横轴按实际时间线性缩放。浅色为等待首输出，实色为后续处理，竖线为首输出。≈ 为估算，≥ 为已观测下限。语音 TTFT / TTFA 从 ASR 完成起算，E2E 从估算发声结束起算。文字从提交起算。缺失值显示为 —。</small>
-  </section>
+  if(!input?.ignored)groups.push({id:'client-latency',label:'首包延迟 · '+(typed?'文字提交':'ASR 完成事件'),rows:latency})
+  const explanation=status==='已忽略'?'响应判定已确认本次输入无需回应。此轮到此结束，未生成文字或音频。':
+    status==='已打断'?'已保留打断前的观测。后续输入单独计时。':
+    status==='未关联'?'无法确认属于哪条输入，仅显示本次请求的观测。':
+    status==='等待工具'?'工具仍在执行，续答和首包指标会更新在这一轮。':''
+  return <>
+    <div className="turnDrawerMeta"><small>{turn?<><Icon name={typed?'CodeXml':'Mic'} size={16}/> {typed?'文字输入':'语音输入'}
+        {input?.ignored?' · 无输出':props.packet?.audioAt!==undefined?' · 语音及文字输出':turn.messages.length?' · 文字回复':''}</>:'输入未关联'}
+      {requestIndex>0&&' · '+requestIndex+' 次模型请求'}{tools.length>0&&' · '+tools.length+' 次工具调用'}</small>
+      <small className="turnStatus">{status}</small></div>
+    {turn&&<b>{turn.input.text}</b>}
+    {explanation&&<p className="turnNotice">{explanation}</p>}
+    <section className="turnWaterfall">
+      <div className="turnDrawerMeta"><h3>性能瀑布图</h3>
+        <small className="turnLegend"><i/>等待首输出 <i/>首输出 <i/>后续处理 {tools.length>0&&<><i/>工具</>}</small>
+      </div>
+      {firstPacket!==null&&<dl className="turnStats">{latency.map(r=><div key={r.id}>
+        <dt>{r.label}</dt><dd>{r.end===null||r.start===null?'—':(r.estimate?'≈ ':'')+formatWaterfallTime(r.end-r.start,true)}
+          </dd></div>)}</dl>}
+      <Timeline groups={groups} firstPacket={firstPacket}/>
+      <small>{aligned?(typed?'零点为文字提交。':'ASR 完成事件对齐，发声结束为估算值。')+'跨请求位置为估算值。':''}
+        {(independent||!aligned)&&'独立零点的各组不可横向比较。'}点击阶段查看起止时间。≈ 为估算，≥ 为已观测下限。缺失值显示为 —。</small>
+    </section>
+    <details className="turnInfo"><summary>关联与计时说明</summary>
+      {turn?.input.inputId&&<p>输入 ID <code>{turn.input.inputId}</code></p>}
+      <p>{typed?'文字从本次提交起算，E2E 同值。':'语音 TTFT / TTFA 从 ASR 完成起算，E2E 从估算发声结束起算。'}
+        首包取本轮最早的有效文字和音频，排除工具参数与空白字符。工具按实际调用单独记录，重叠时间不累加。</p>
+    </details>
+  </>
 }
