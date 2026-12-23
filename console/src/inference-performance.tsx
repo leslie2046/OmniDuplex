@@ -10,8 +10,8 @@ type Bucket=History['buckets'][number]
 const metrics=[
   {name:'首字延迟（TTFT）',unit:'ms',labels:['平均','P95'],values:(b:Bucket)=>[b.ttft_avg_ms,b.ttft_p95_ms]},
   {name:'首音延迟（TTFA）',unit:'ms',labels:['平均','P95'],values:(b:Bucket)=>[b.ttfa_avg_ms,b.ttfa_p95_ms]},
-  {name:'响应失败率',unit:'%',labels:['失败率'],ceiling:100,values:(b:Bucket)=>[b.measured?100*b.failed/b.measured:null]},
-  {name:'响应量',unit:'次',labels:['已测响应'],values:(b:Bucket)=>[b.measured]}
+  {name:'响应失败率',unit:'%',labels:['失败率'],variant:'failure' as const,values:(b:Bucket)=>[b.measured?100*b.failed/b.measured:null]},
+  {name:'响应量',unit:'次',labels:['已测响应'],variant:'bar' as const,values:(b:Bucket)=>[b.measured]}
 ]
 export const historyHours=[{value:1,label:'最近 1 小时'},{value:6,label:'最近 6 小时'},{value:24,label:'最近 24 小时'},{value:168,label:'最近 7 天'}]
 export const historyInteractionHelp='悬停看数值，点击或点触固定。键盘可用 ← / → 选点，回车固定，Esc 清除。'
@@ -44,7 +44,7 @@ export default function InferencePerformance({service,hours,setHours}:{service:s
         <small>{historyInteractionHelp}</small>
         <div className="inferenceHistoryCharts">
           {metrics.map((m,i)=><HistoryTrend key={m.name} title={m.name} unit={m.unit} labels={m.labels} points={charts.chartPoints[i]} range={charts.range}
-            kind="bucket" reading={reading} onReadingChange={setReading} zone={zone} ceiling={m.ceiling} empty="该指标暂无有效样本"/>)}
+            kind="bucket" reading={reading} onReadingChange={setReading} zone={zone} variant={m.variant} note={m.variant==='failure'?'纵轴随范围调整 · 无测量时留空':m.variant==='bar'?'每根柱代表一个时间桶':'平均值与 P95 同轴显示'} empty="该指标暂无有效样本"/>)}
         </div>
         <small>TTFT 有效样本 {charts.count.ttft} · TTFA 有效样本 {charts.count.ttfa} · 失败 {charts.count.failed} / {charts.count.measured}</small>
       </>}

@@ -8,12 +8,12 @@ import {historyHours,historyInteractionHelp} from './inference-performance'
 
 type History=ApiResponse<'/api/admin/inference/gpu-history'>
 type Point=History['points'][number]
-type Metric={name:string;unit:string;labels:string[];value:(p:Point)=>number|null;ceiling?:number}
+type Metric={name:string;unit:string;labels:string[];value:(p:Point)=>number|null;ceiling?:number;variant?:'area'|'temperature'}
 const metrics:Metric[]=[
-  {name:'显存占用',unit:'GiB',labels:['显存占用'],value:p=>p.memory_used_mib==null?null:p.memory_used_mib/1024},
+  {name:'显存占用',unit:'GiB',labels:['显存占用'],variant:'area',value:p=>p.memory_used_mib==null?null:p.memory_used_mib/1024},
   {name:'GPU 利用率',unit:'%',labels:['GPU 利用率'],ceiling:100,value:p=>p.utilization_percent},
-  {name:'温度',unit:'°C',labels:['温度'],value:p=>p.temperature_c},
-  {name:'功耗',unit:'W',labels:['功耗'],value:p=>p.power_w}
+  {name:'温度',unit:'°C',labels:['温度'],variant:'temperature',value:p=>p.temperature_c},
+  {name:'功耗',unit:'W',labels:['功耗'],variant:'area',value:p=>p.power_w}
 ]
 const num=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:1})
 const valueLabel=(v:number,unit:string)=>num.format(v)+' '+unit
@@ -65,7 +65,7 @@ export default function GpuHistory({monitorId,hours,setHours,device,setDevice}:{
         <small>{historyInteractionHelp}</small>
         <div className="inferenceHistoryCharts">{metrics.map((m,i)=><HistoryTrend key={m.name} title={m.name} unit={m.unit} labels={m.labels}
           points={charts.metrics[i].points} note={charts.metrics[i].note} range={charts.range} zone={zone} reading={reading} onReadingChange={setReading}
-          ceiling={m.ceiling} kind="sample" empty="该指标暂无有效历史采样"/>)}</div>
+          variant={m.variant} ceiling={m.ceiling} kind="sample" empty="该指标暂无有效历史采样"/>)}</div>
       </>}
       <Notice>数据来自 Console PostgreSQL，保留 {data.retention_days} 天。缺失区间不连线、不填零。7 天视图取每 5 分钟最后一条实际样本（非平均值）。GPU 为主机级物理设备指标，不代表 Stage 的资源归属。设备选项包含近期历史设备，不代表当前在线状态。</Notice>
     </>}

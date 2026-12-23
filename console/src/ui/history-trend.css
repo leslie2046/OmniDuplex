@@ -1,9 +1,16 @@
-.od-history-trend.panel { padding:var(--od-space-4);gap:var(--od-space-2);border-radius:var(--od-control-radius);grid-template-rows:auto auto 1fr auto }
-.od-history-stat,.od-history-legends { display:flex;flex-wrap:wrap;gap:var(--od-space-2) var(--od-gap) }
-.od-history-stat strong { display:block;font:600 var(--od-title)/1.15 var(--od-font);font-variant-numeric:lining-nums tabular-nums }
-.od-history-stat strong small { display:inline;font:400 var(--od-caption)/1.2 var(--od-font) }
-.od-history-legends .od-hourly-legend::before { border-top-color:var(--od-blue) }
+.od-history-trend.panel { padding:var(--od-gap);gap:var(--od-space-2);border-radius:var(--od-panel-radius);grid-template-rows:auto 1fr auto }
+.od-history-header,.od-history-stat,.od-history-legends { display:flex;align-items:center;flex-wrap:wrap;gap:var(--od-space-2) var(--od-space-3) }
+.od-history-header { justify-content:space-between }
+.od-history-header h2 { margin:0 }
+.od-history-stat { font-variant-numeric:tabular-nums }
+.od-history-stat strong { font:600 var(--od-title)/1.15 var(--od-font) }
+.od-history-legends .od-hourly-legend::before { block-size:0;background:none;border-top-color:var(--od-chart-line) }
 .od-history-legends .od-history-secondary::before { border-top-style:dashed;border-top-color:var(--od-violet) }
+.od-history-trend[data-variant="temperature"] .od-hourly-legend::before { border-top-color:var(--od-warning) }
+.od-history-trend[data-variant="failure"] .od-hourly-legend::before { border-top-color:var(--od-danger) }
+.od-history-trend[data-variant="area"] .od-hourly-legend::before { block-size:var(--od-space-2);background:var(--od-chart-fade) }
+.od-history-trend[data-variant="bar"] .od-hourly-legend::before { inline-size:var(--od-space-2);block-size:var(--od-space-3);border:0;background:var(--od-chart-bar) }
+.od-history-trend .od-hourly-plot canvas { block-size:calc(var(--od-row) * 3 + var(--od-space-6)) }
 .od-history-tip dl { grid-template-columns:minmax(0,1fr) }
 .od-history-tip dl div { display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--od-space-3) }
 @media(max-width:700px){ .od-history-trend.panel { padding:var(--od-space-3) } }
