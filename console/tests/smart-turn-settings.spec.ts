@@ -35,33 +35,39 @@ async function pick(page:Page,field:string,label:string){
   const trigger=page.getByRole('combobox',{name:field,exact:true})
   if(await trigger.getAttribute('aria-expanded')!=='true')await trigger.press('ArrowDown')
   await expect(trigger).toHaveAttribute('aria-expanded','true')
-  const menu=page.getByRole('listbox')
-  const option=menu.getByRole('option',{name:label,exact:true})
-  const id=await option.getAttribute('id')
-  expect(id).toBeTruthy()
-  const enabledIds=await menu.getByRole('option').evaluateAll(nodes=>
-    nodes.filter(node=>node.getAttribute('aria-disabled')!=='true').map(node=>node.id))
-  const selected=menu.getByRole('option',{selected:true})
-  // rc-select first opens on the first option, then asynchronously highlights
-  // the saved option. Wait for that state before deciding which arrows to send.
-  const selectedId=await selected.count()?await selected.getAttribute('id'):null
-  if(selectedId)await expect(trigger).toHaveAttribute('aria-activedescendant',selectedId)
-  const target=enabledIds.indexOf(id!)
-  expect(target).toBeGreaterThanOrEqual(0)
-  // With no selected value (including an older preset placeholder), rc-select
-  // may retain the last active index. In that case, use the actual focus.
-  let current=-1
-  await expect.poll(async()=>{
-    current=enabledIds.indexOf(await trigger.getAttribute('aria-activedescendant')??'')
-    return current
-  }).toBeGreaterThanOrEqual(0)
+  // The previous popup can still be mounted while changing modes remounts this
+  // combobox. Read options and focus from the live trigger's owned popup together.
+  const readMenu=()=>trigger.evaluate(el=>{
+    const popup=el.ownerDocument.getElementById(el.getAttribute('aria-controls')??'')
+    const choices=Array.from(popup?.querySelectorAll('[role="option"]:not([aria-disabled="true"])')??[])
+    return {
+      labels:choices.map(choice=>choice.getAttribute('aria-label')??choice.textContent?.trim()??''),
+      selected:choices.findIndex(choice=>choice.getAttribute('aria-selected')==='true'),
+      active:choices.findIndex(choice=>choice.id===el.getAttribute('aria-activedescendant')),
+    }
+  })
+  // rc-select may briefly highlight the first item before restoring the saved
+  // selection. Start keyboard navigation only once that state has settled.
+  let menu:{labels:string[];selected:number;active:number}
+  await expect.poll(async ()=>{
+    menu=await readMenu()
+    return menu.labels.includes(label)&&menu.active>=0&&(menu.selected<0||menu.selected===menu.active)
+  }).toBe(true)
+  const target=menu!.labels.indexOf(label)
+  let current=menu!.active
   while(current!==target){
     const offset=current<target?1:-1
     await trigger.press(offset===1?'ArrowDown':'ArrowUp')
     current+=offset
-    await expect(trigger).toHaveAttribute('aria-activedescendant',enabledIds[current])
+    await expect.poll(async ()=>{
+      const live=await readMenu()
+      return live.labels[live.active]
+    }).toBe(menu!.labels[current])
   }
-  await expect(trigger).toHaveAttribute('aria-activedescendant',id!)
+  await expect.poll(async ()=>{
+    const live=await readMenu()
+    return live.labels[live.active]
+  }).toBe(label)
   await trigger.press('Enter')
   await expect(trigger).toHaveAttribute('aria-expanded','false')
 }
@@ -106,6 +112,28 @@ test('不提供沿用当前选项，已有静音及锁保留，保存无关字�
   expect(writes).toHaveLength(1)
   expect(writes[0].defaults).toMatchObject({silence_ms:700,allow_override:false,instructions:'合成测试提示'})
   expect(writes[0].defaults).not.toHaveProperty('smart_turn')
+})
+
+test('键盘选择只读取当前组合框关联的菜单，不读取残留菜单',async({page})=>{
+  await mock(page)
+  await page.goto('/apps/smart-turn/defaults')
+  // Represent a departing portal with the same option and a different ID.
+  await page.evaluate(()=>{
+    const stale=document.createElement('div')
+    stale.setAttribute('role','listbox')
+    stale.setAttribute('aria-label','残留菜单样本')
+    const fake=document.createElement('div')
+    fake.id='old-synthetic-option'
+    fake.setAttribute('role','option')
+    fake.setAttribute('aria-selected','true')
+    fake.textContent='更快'
+    stale.append(fake)
+    document.body.prepend(stale)
+  })
+  await pick(page,'轮次判停档位','更快')
+  await expectParameters(page,['300','900','0.5'])
+  await expect(presetLabel(page,'更快')).toBeVisible()
+  await expect(page.getByRole('listbox',{name:'残留菜单样本'})).toBeVisible()
 })
 
 for(const width of [1280,800])test(`语义VAD 自定义校验、切换 VAD 保留草稿、保存重载和撤销 ${width}`,async({page})=>{
