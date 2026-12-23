@@ -16,7 +16,7 @@ from .api_binding import is_local, available, LOCAL_LLM, resolve
 from .asr_binding import available_asr, resolve_asr
 from .models import ApiKey, AppMcpGrant, Application, Audit, McpServer, McpTool, RealtimeSession, User
 from .service_defaults import configured_defaults, display_defaults
-from .session_defaults import SMART_TURN_PRESETS, DefaultsEdit, DefaultsView, SessionDefaults, legacy_smart_turn
+from .session_defaults import SMART_TURN_PRESETS, DefaultsEdit, DefaultsView, SessionDefaults, legacy_smart_turn, semantic_route_supported
 from .tts_catalog import ParameterValue, TTSChoice, available_tts, choice, resolve_tts, validated_tts
 
 
@@ -360,6 +360,7 @@ def router(database, current, cfg):
                                          if k not in {"presence_penalty", "repetition_penalty"}}
         old_model = item.model
         old_binding = item.provider_model_id
+        old_asr = item.asr_model_id
         item.name, item.description, item.model = value.name, value.description, value.model
         if "provider_model_id" in value.model_fields_set:
             item.provider_model_id = value.provider_model_id
@@ -373,6 +374,11 @@ def router(database, current, cfg):
             item.tts_model_id, item.tts_parameters = None, {}
         if item.asr_model_id or item.tts_model_id or {"provider_model_id", "asr_model_id"} & value.model_fields_set:
             validate_binding(db, item)
+        if (item.session_defaults.get("overlap_policy") == "semantic_interrupt"
+                and (old_model, old_binding, old_asr) != (item.model, item.provider_model_id, item.asr_model_id)):
+            with db.no_autoflush:
+                if not supports_semantic_interrupt(db, item, resolve(db, cfg, item)):
+                    raise HTTPException(422, "semantic_interrupt_route_unsupported")
         if item.model == "cascade" and old_model == item.model and old_binding != item.provider_model_id:
             llm_parameters = catalog().profiles["cascade"].parameters
             item.session_defaults = {k: v for k, v in item.session_defaults.items() if k not in llm_parameters}
@@ -400,10 +406,26 @@ def router(database, current, cfg):
             return False
         return binding is not None if item.provider_model_id else bool(cfg.upstreams_for("cascade"))
 
+    def supports_semantic_interrupt(db, item, binding):
+        asr = resolve_asr(db, cfg, item, binding) if item.asr_model_id else None
+        if item.asr_model_id and asr is None:
+            return False
+        if item.provider_model_id and not binding:
+            return False
+        upstreams = (binding.upstream,) if binding else cfg.upstreams_for(item.model)
+        return bool(upstreams and all(semantic_route_supported(cfg, item.model, url, asr) for url in upstreams))
+
     def check_defaults(db, item, defaults):
         if not defaults.supported_for(item.model):
             raise HTTPException(422, "unsupported_session_defaults")
-        binding = resolve(db, cfg, item) if item.model == "cascade" and item.provider_model_id else None
+        binding = resolve(db, cfg, item) if (
+            item.model == "cascade" and (item.provider_model_id or item.asr_model_id or item.tts_model_id)
+        ) else None
+        if defaults.overlap_policy == "semantic_interrupt":
+            service = display_defaults(cfg, item.model, hosted=binding is not None and not is_local(binding))
+            if (not supports_semantic_interrupt(db, item, binding) or defaults.output_audio is False
+                    or (defaults.output_audio is None and service.output_audio is False)):
+                raise HTTPException(422, "semantic_interrupt_route_unsupported")
         if defaults.smart_turn is not None and not supports_smart_turn(item, binding):
             if defaults.smart_turn.model_dump(exclude_none=True) != item.session_defaults.get("smart_turn"):
                 raise HTTPException(422, "smart_turn_route_unsupported")
@@ -460,6 +482,7 @@ def router(database, current, cfg):
                             smart_turn_presets=SMART_TURN_PRESETS if smart_supported else None,
                             smart_turn_legacy=legacy_smart_turn(item.session_defaults.get("silence_ms", runtime.get("silence_ms")))
                             if smart_supported else None,
+                            semantic_interrupt_supported=supports_semantic_interrupt(db, item, binding),
                             stage_defaults=stages, inherits_override="allow_override" not in item.session_defaults,
                             defaults=SessionDefaults.model_validate(
                                 {"allow_override": service.allow_override, **item.session_defaults}))

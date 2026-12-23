@@ -139,7 +139,7 @@ export class Call {
   }
 
   async start(appId:string,model:RealtimeModel,csrf:string,instructions:string,outputAudio:boolean,override:PlaygroundOverrides={},
-      vadMode:'semantic_vad'|'server_vad'='semantic_vad') {
+      vadMode:'semantic_vad'|'server_vad'='semantic_vad', appSemantic=false) {
     let error=this.textOnly?'无法初始化浏览器音频。':'无法使用麦克风，请检查浏览器权限、音频设备和 HTTPS 连接。'
     try {
       // Reserve/resume playback in the Start gesture, also for text input.
@@ -164,7 +164,8 @@ export class Call {
       url.protocol=location.protocol==='https:'?'wss:':'ws:'
       const socket=this.socket=new WebSocket(url)
       const outputId=this.initialOutputId=this.modeId()
-      const semantic=!this.textOnly&&model==='cascade'&&override.overlap_policy==='semantic_interrupt'
+      const semanticOverride=!this.textOnly&&model==='cascade'&&override.overlap_policy==='semantic_interrupt'
+      const semantic=semanticOverride||(!this.textOnly&&model==='cascade'&&appSemantic)
       if(semantic) this.duck=new SemanticPlayback((override.duck_volume??30)/100,
         {schedule:(callback,delay)=>window.setTimeout(callback,delay),clear:id=>window.clearTimeout(Number(id))},
         (id,fraction)=>{
@@ -184,14 +185,14 @@ export class Call {
       const extras={...extra_body,...(supportsTtsOverrides&&override.tts_speaker?{tts_speaker:override.tts_speaker}:{}),
         ...(supportsTtsOverrides&&override.tts_instruct?{tts_instruct:override.tts_instruct}:{}),
         ...(override.tts_parameters&&Object.keys(override.tts_parameters).length?{tts_parameters:override.tts_parameters}:{}),
-        ...(semantic?{omniduplex_semantic_interrupt:true}:{}),
+        ...(semanticOverride?{omniduplex_semantic_interrupt:true}:{}),
         console_playground_mode:{id:outputId,input:this.textOnly?'text':'voice',audio:outputAudio}}
       const prompt=instructions.trim()?{instructions}:{}
       const modalities=outputAudio?['text','audio']:['text']
       const session=this.textOnly?
         {...(outputAudio?settings:{}),model,modalities,turn_detection:null,extra_body:extras,...sampling,...prompt}:
         {...settings,model,modalities,extra_body:extras,...sampling,...prompt,
-          ...(semantic?{overlap_policy:'listen_only',turn_detection:{type:vadMode,interrupt_response:false,create_response:true}}:
+          ...(semanticOverride?{overlap_policy:'listen_only',turn_detection:{type:vadMode,interrupt_response:false,create_response:true}}:
             override.overlap_policy&&override.overlap_policy!=='semantic_interrupt'?{overlap_policy:override.overlap_policy}:{})}
       socket.onopen=()=>this.send({type:'session.update',session})
       socket.onclose=event=>this.stop(event.code===1013&&event.reason==='capacity_exhausted'?'平台并发已满，请稍后重新连接。':

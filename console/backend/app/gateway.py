@@ -28,7 +28,7 @@ from .session_history import snapshot
 from .performance import ASR_OBSERVATION_EVENT, PLAYBACK_EVENT, TraceWriter
 from .realtime import consume_ticket
 from .service_defaults import configured_defaults
-from .session_defaults import SessionPolicy
+from .session_defaults import SessionPolicy, semantic_route_supported
 from .service_maintenance import paused
 from .route_identity import route_ref, route_leases
 from .shared_session import SharedSession
@@ -196,6 +196,7 @@ async def relay(socket, upstream, engine, cfg, grant):
     trace = TraceWriter(engine, grant.id, browser=grant.key_id is None,
                         provider_usage=grant.binding is not None and not is_local(grant.binding), provider_asr=grant.asr_binding is not None)
     policy = SessionPolicy(grant.model, grant.defaults)
+    app_semantic_route = semantic_route_supported(cfg, grant.model, grant.upstream, grant.asr_binding)
     playground = PlaygroundModes(browser=grant.key_id is None, cascade=grant.model == "cascade", defaults=policy.defaults)
     def internal_route(event):
         key = cfg.cascade_route_secret.get_secret_value()
@@ -296,7 +297,7 @@ async def relay(socket, upstream, engine, cfg, grant):
 
                 payload = native_event(event, grant.model, policy, internal_route=prepare_native,
                                        hosted_llm=grant.binding is not None and not is_local(grant.binding),
-                                       semantic_allowed=semantic_allowed,
+                                       semantic_allowed=semantic_allowed, semantic_route=app_semantic_route,
                                        playground_text_input=(
                                            not output_change and request_id is not None and playground.text is True
                                        ))
@@ -304,7 +305,9 @@ async def relay(socket, upstream, engine, cfg, grant):
                     semantic_requested = event["session"].get("extra_body", {}).get(SEMANTIC_INTERRUPT) is True
                     initial_parameters = snapshot(event["session"], grant)
                     route_update_sent = True
-            except (ValueError, RecursionError):
+            except (ValueError, RecursionError) as error:
+                if str(error) == "semantic_interrupt_route_unavailable":
+                    return "semantic_interrupt_unavailable", 1011
                 return "invalid_frame", 1008
             if not mcp:
                 if event["type"] == "conversation.item.create":

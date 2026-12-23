@@ -2167,6 +2167,11 @@ export interface components {
              * @enum {string}
              */
             model: "cascade" | "minicpm-o" | "aura";
+            /**
+             * Semantic Interrupt Supported
+             * @default false
+             */
+            semantic_interrupt_supported: boolean;
             service_defaults: components["schemas"]["SessionDefaults"];
             smart_turn_legacy?: components["schemas"]["SmartTurnParameters"] | null;
             /** Smart Turn Presets */
@@ -3782,7 +3787,7 @@ export interface components {
             /** Output Text */
             output_text?: boolean | null;
             /** Overlap Policy */
-            overlap_policy?: ("barge_in_on_speech" | "listen_only") | null;
+            overlap_policy?: ("barge_in_on_speech" | "listen_only" | "semantic_interrupt") | null;
             /** Presence Penalty */
             presence_penalty?: number | null;
             /** Repetition Penalty */

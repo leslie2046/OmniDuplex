@@ -230,8 +230,9 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const defaultAudio=auraText&&canOverride?false:defaults?.output_audio??!auraText
   const desiredAudio=canOverride&&app?.model==='cascade'?(outputDraft??defaultAudio):defaultAudio
   const audioOn=connected?outputMode?.audio??desiredAudio:desiredAudio
-  const showDuck=Boolean(app?.model==='cascade'&&canOverride&&semantic&&desiredAudio)
-  const incompatible=(!canOverride&&defaults?.output_text===false)||(semantic&&!desiredAudio)||(auraText&&desiredAudio)
+  const semanticSupported=preferences.data?.semantic_interrupt_supported!==false
+  const showDuck=Boolean(app?.model==='cascade'&&semantic&&semanticSupported&&desiredAudio)
+  const incompatible=(!canOverride&&defaults?.output_text===false)||(semantic&&(!desiredAudio||!semanticSupported))||(auraText&&desiredAudio)
   const canChangeOutput=Boolean(app&&canOverride&&(connected?outputMode?.canUpdate:
     phase!=='连接中'&&app.model==='cascade'&&!semantic))
   const pendingSend=!connected||waiting||voice&&interruptible||outputMode?.pending||outputMode?.unknown
@@ -315,7 +316,8 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     },textOnly,playbackPreset)
     active.current=call
     void call.start(app.id,app.model,csrf,defaults?.allow_override===false?'':instructions??'',
-      desiredAudio,showDuck?{...effective,duck_volume:duckVolume}:effective,defaults?.vad_mode??'semantic_vad')
+      desiredAudio,showDuck?{...effective,duck_volume:duckVolume}:effective,defaults?.vad_mode??'semantic_vad',
+      semantic&&defaults?.overlap_policy==='semantic_interrupt'&&!effective.overlap_policy)
   }
 
   function submitText(){
@@ -491,7 +493,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
         </section>
       </div>}
     </div>
-    {app&&defaults&&<PlaygroundOverrideDialog app={app} userId={userId} open={adjust} baseline={defaults} initial={overrides} prompt={instructions??''}
+    {app&&defaults&&<PlaygroundOverrideDialog app={app} userId={userId} open={adjust} baseline={defaults} semanticSupported={semanticSupported} initial={overrides} prompt={instructions??''}
       onClose={()=>setAdjust(false)} onApply={(value,prompt)=>{setOverrides(value);setInstructions(prompt||undefined);setAdjust(false)}}/>}
     <Dialog title="Realtime 事件" width="min(1120px, calc(100% - 2 * var(--od-space-4)))"
       open={showEvents} footer={null} onCancel={()=>setShowEvents(false)}>
