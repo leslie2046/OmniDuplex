@@ -2168,6 +2168,11 @@ export interface components {
              */
             model: "cascade" | "minicpm-o" | "aura";
             service_defaults: components["schemas"]["SessionDefaults"];
+            smart_turn_legacy?: components["schemas"]["SmartTurnParameters"] | null;
+            /** Smart Turn Presets */
+            smart_turn_presets?: {
+                [key: string]: components["schemas"]["SmartTurnParameters"];
+            } | null;
             /** Stage Defaults */
             stage_defaults: {
                 [key: string]: {
@@ -3784,6 +3789,7 @@ export interface components {
             repetition_penalty?: number | null;
             /** Silence Ms */
             silence_ms?: number | null;
+            smart_turn?: components["schemas"]["SmartTurnOverride"] | null;
             /** Temperature */
             temperature?: number | null;
             /** Tool Result Timeout S */
@@ -3946,6 +3952,24 @@ export interface components {
             time_zones: components["schemas"]["ConsoleZoneOption"][];
             /** Version */
             version: number;
+        };
+        /** SmartTurnOverride */
+        SmartTurnOverride: {
+            parameters?: components["schemas"]["SmartTurnParameters"] | null;
+            /**
+             * Preset
+             * @enum {string}
+             */
+            preset: "fast" | "balanced" | "patient" | "custom";
+        };
+        /** SmartTurnParameters */
+        SmartTurnParameters: {
+            /** Candidate Silence Ms */
+            candidate_silence_ms: number;
+            /** Completion Threshold */
+            completion_threshold: number;
+            /** Max Silence Ms */
+            max_silence_ms: number;
         };
         /** Snapshot */
         Snapshot: {

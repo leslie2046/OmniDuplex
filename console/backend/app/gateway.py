@@ -296,7 +296,10 @@ async def relay(socket, upstream, engine, cfg, grant):
 
                 payload = native_event(event, grant.model, policy, internal_route=prepare_native,
                                        hosted_llm=grant.binding is not None and not is_local(grant.binding),
-                                       semantic_allowed=semantic_allowed)
+                                       semantic_allowed=semantic_allowed,
+                                       playground_text_input=(
+                                           not output_change and request_id is not None and playground.text is True
+                                       ))
                 if event["type"] == "session.update" and not route_update_sent:
                     semantic_requested = event["session"].get("extra_body", {}).get(SEMANTIC_INTERRUPT) is True
                     initial_parameters = snapshot(event["session"], grant)

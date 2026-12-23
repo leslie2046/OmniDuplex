@@ -12,7 +12,7 @@ EXTRA = {"top_p": "top_p", "top_k": "top_k", "min_p": "min_p",
          "tts_instruct": "tts_instruct", "tool_result_timeout_s": "tool_result_timeout_s"}
 
 
-class SessionDefaults(BaseModel):
+class ServiceSessionDefaults(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
     allow_override: bool = Field(default=True, strict=True)
     instructions: str | None = Field(default=None, max_length=8000)
@@ -61,6 +61,57 @@ class SessionDefaults(BaseModel):
         return model != "aura" or (self.presence_penalty is None and self.repetition_penalty is None)
 
 
+class SmartTurnParameters(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, frozen=True)
+    candidate_silence_ms: int = Field(ge=32, le=8000, strict=True)
+    max_silence_ms: int = Field(ge=32, le=30000, strict=True)
+    completion_threshold: float = Field(gt=0, le=1, strict=True)
+
+    @model_validator(mode="after")
+    def ordered_pause(self):
+        if self.max_silence_ms < self.candidate_silence_ms:
+            raise ValueError("max_silence_ms cannot be shorter than candidate_silence_ms")
+        return self
+
+
+Preset = Literal["fast", "balanced", "patient"]
+SMART_TURN_PRESETS: dict[Preset, SmartTurnParameters] = {
+    "fast": SmartTurnParameters(candidate_silence_ms=300, max_silence_ms=2000, completion_threshold=.5),
+    "balanced": SmartTurnParameters(candidate_silence_ms=500, max_silence_ms=3000, completion_threshold=.5),
+    "patient": SmartTurnParameters(candidate_silence_ms=1500, max_silence_ms=8000, completion_threshold=.5),
+}
+
+
+def legacy_smart_turn(silence_ms: int | None) -> SmartTurnParameters | None:
+    if silence_ms is None:
+        return None
+    return SmartTurnParameters(candidate_silence_ms=silence_ms,
+                               max_silence_ms=max(3000, silence_ms), completion_threshold=.5)
+
+
+class SmartTurnOverride(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    preset: Literal["fast", "balanced", "patient", "custom"]
+    parameters: SmartTurnParameters | None = None
+
+    @model_validator(mode="after")
+    def custom_only(self):
+        if (self.preset == "custom") != (self.parameters is not None):
+            raise ValueError("parameters must be supplied exactly for the custom preset")
+        return self
+
+    def native_values(self):
+        if self.preset == "custom":
+            assert self.parameters is not None
+            return self.parameters.model_dump()
+        return SMART_TURN_PRESETS[self.preset].model_dump()
+
+
+class SessionDefaults(ServiceSessionDefaults):
+    # App-owned JSONB only. None leaves existing Gateway/native defaults untouched.
+    smart_turn: SmartTurnOverride | None = None
+
+
 class DefaultsEdit(BaseModel):
     model_config = ConfigDict(extra="forbid")
     version: int = Field(ge=1, strict=True)
@@ -77,6 +128,8 @@ class DefaultsView(DefaultsEdit):
     service_defaults: SessionDefaults
     inherits_override: bool
     stage_defaults: dict[str, dict[str, str | float | int]]
+    smart_turn_presets: dict[Preset, SmartTurnParameters] | None = None
+    smart_turn_legacy: SmartTurnParameters | None = None
 
     model: Literal["cascade", 'minicpm-o', 'aura']
 
@@ -102,7 +155,7 @@ class SessionPolicy:
         self.has_defaults = bool(self.values.keys() - {"allow_override"})
         self.top, self.extra = native_fields(model)
 
-    def apply(self, event):
+    def apply(self, event, *, playground_text_input=False):
         if (event["type"] == "input_audio_buffer.append" and self.defaults.video_input is False
                 and not self.defaults.allow_override and event.get("video_frames")):
             raise ValueError("video_input_disabled")
@@ -141,18 +194,45 @@ class SessionPolicy:
         if extra or "extra_body" in session:
             session["extra_body"] = extra
 
+        app_mode = values.get("vad_mode", "semantic_vad")
+        smart = self.defaults.smart_turn if self.model == "cascade" and app_mode == "semantic_vad" else None
+        if smart is not None:
+            # The pinned Native contract accepts both locations. Apply app
+            # policy to either form before forwarding a single canonical value.
+            audio = session.get("audio")
+            audio_input = audio.get("input") if isinstance(audio, dict) else None
+            if isinstance(audio_input, dict) and "turn_detection" in audio_input:
+                turn = audio_input.pop("turn_detection")
+                if "turn_detection" in session and session["turn_detection"] != turn:
+                    raise ValueError("conflicting_turn_detection")
+                session["turn_detection"] = turn
+            if locked and "turn_detection" in session and session["turn_detection"] is None:
+                # Output modalities do not identify the input mode. Only the
+                # authenticated Playground can negotiate text input separately.
+                if not playground_text_input and session.get("modalities") != ["text"]:
+                    raise ValueError("turn_detection_locked")
+
         # Preserve explicit text sessions; never enable the camera implicitly.
         if session.get("turn_detection", {}) is not None:
-            if (first or locked) and ("vad_mode" in values or "silence_ms" in values):
+            if (first or locked) and ("vad_mode" in values or "silence_ms" in values or smart is not None):
                 turn = session.get("turn_detection", {})
                 if not isinstance(turn, dict):
                     raise ValueError("invalid_turn_detection")
-                mode = values.get("vad_mode", "semantic_vad")
-                if locked and turn.get("type") != mode:
+                if locked and turn.get("type") != app_mode:
                     turn = {}
-                mode = turn.setdefault("type", mode)
+                mode = turn.setdefault("type", app_mode)
                 turn.setdefault("create_response", True)
-                if "silence_ms" in values:
+                if smart is not None and app_mode == mode == "semantic_vad":
+                    # These explicit app options take precedence over the legacy
+                    # silence-derived pair; an unlocked client keeps explicit fields.
+                    if locked:
+                        turn["eagerness"] = "auto"
+                        turn.update(smart.native_values())
+                    else:
+                        turn.setdefault("eagerness", "auto")
+                        for field, setting in smart.native_values().items():
+                            turn.setdefault(field, setting)
+                elif "silence_ms" in values:
                     field = "candidate_silence_ms" if mode == "semantic_vad" else "silence_duration_ms"
                     if locked or field not in turn:
                         turn[field] = values["silence_ms"]
