@@ -47,7 +47,7 @@ export default function DeveloperGuide({session,appId}:{session:Session;appId?:s
         </section></div>
         <section className="panel"><h2>当前应用</h2><dl><dt>名称</dt><dd>{current.name}</dd>
           <dt>模式</dt><dd>{appModes[current.model]}</dd>{own&&<><dt>有效密钥</dt><dd>{current.active_keys} 把</dd></>}</dl>
-          {own&&current.enabled&&url&&<Button type="primary" href={'/playground/'+encodeURIComponent(current.id)} icon={<Icon name="Mic"/>}>在线调试</Button>}
+          {current.enabled&&url&&<Button type="primary" href={'/playground/'+encodeURIComponent(current.id)} icon={<Icon name="Mic"/>}>在线调试</Button>}
         </section>
       </div>}
   </>

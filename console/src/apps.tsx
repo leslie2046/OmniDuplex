@@ -308,8 +308,8 @@ export default function Apps({session,route}:{session:Session;route:string}){
             <Button type="text" aria-label={'管理应用 '+a.name} icon={<Icon name="Ellipsis"/>} onClick={()=>setManagedId(a.id)}/></div>
           <div className="title"><Tag>{appModes[a.model]}</Tag><small>创建者 · {owns(a)?'我':a.creator}</small>{state(a)}</div>
           <div className="appModel"><Icon name="BrainCircuit" size={16}/>{a.model}</div>
-          <div className="appFacts"><div><small>今日会话</small><b className="od-card-metric-value" title={a.today_sessions==null?"统计不可用":"按控制台时区与连接开始时间统计"}>{a.today_sessions??"—"}</b></div><div><small>云端工具</small><b className="od-card-metric-value" title="已授权且目录可用的工具">{a.mcp_tool_count??"—"}</b></div><div><small>有效密钥</small><b className="od-card-metric-value">{a.active_keys}</b></div></div>
-          <div className="title appCardActions"><Button type="link" href={address(a.id)} icon={<Icon name="ArrowUpRight" size={16}/>}>应用详情</Button><div className="tools">{owns(a)?toggle(a):<Button href={address(a.id)+'/model'}>编辑配置</Button>}{owns(a)&&a.enabled&&canConnectApp(a)&&<Button href={'/playground/'+a.id} icon={<Icon name="Mic"/>}>调试</Button>}</div></div>
+          <div className="appFacts"><div><small>今日会话</small><b className="od-card-metric-value" title={a.today_sessions==null?"统计不可用":"按控制台时区与连接开始时间统计"}>{a.today_sessions??"—"}</b></div><div><small>今日活跃用户</small><b className="od-card-metric-value" title={a.today_active_users==null?"统计不可用":"按控制台时区统计；Console 账号与 SDK 用户标识分别去重，SDK 未传标识按每个应用一个 defaultUser 统计"}>{a.today_active_users??"—"}</b></div><div><small>云端工具</small><b className="od-card-metric-value" title="已授权且目录可用的工具">{a.mcp_tool_count??"—"}</b></div></div>
+          <div className="title appCardActions"><Button type="link" href={address(a.id)} icon={<Icon name="ArrowUpRight" size={16}/>}>应用详情</Button><div className="tools">{owns(a)?toggle(a):<Button href={address(a.id)+'/model'}>编辑配置</Button>}{a.enabled&&canConnectApp(a)&&<Button href={'/playground/'+a.id} icon={<Icon name="Mic"/>}>调试</Button>}</div></div>
         </article>)}</div>:<section className="panel"><Empty description="没有匹配的应用"/><Button onClick={()=>{setQuery('');setModeFilter('')}}>清除筛选</Button></section>}
       </>}</>:!current?(session.user.role==='admin'&&tab==='model'?<ReferencedApplication key={id} id={id} session={session}/>:<section className="panel"><Empty description={list.isFetching?'正在读取应用':'应用不存在或无权访问'}/><Button href="/apps">返回应用</Button></section>):
     <>
@@ -318,7 +318,7 @@ export default function Apps({session,route}:{session:Session;route:string}){
           <div className="appHeadHeading"><h1 className="appHeadName" aria-label={current.name}><Select aria-label="切换应用" variant="borderless" value={current.id} options={(list.data||[]).map(a=>({value:a.id,label:a.name}))} onChange={(value:string)=>{navigate(tabAddress(value,tab))}}/></h1>{state(current)}</div>
           <dl className="appHeadMeta"><div><dt>App ID</dt><dd><code>{current.id}</code></dd></div><div><dt>推理模式</dt><dd>{appModes[current.model]}</dd></div><div><dt>版本</dt><dd>v{current.version}</dd></div></dl></div></div>
           <div className="tools appHeadActions"><Button icon={<Icon name="Settings2"/>} onClick={()=>setManagedId(current.id)}>管理</Button>
-          {!own&&<Tag>创建者 · {current.creator}</Tag>}{own&&canConnect&&current.enabled&&<Button type="primary" href={'/playground/'+current.id} icon={<Icon name="Mic"/>}>在线调试</Button>}</div>
+          {!own&&<Tag>创建者 · {current.creator}</Tag>}{canConnect&&current.enabled&&<Button type="primary" href={'/playground/'+current.id} icon={<Icon name="Mic"/>}>在线调试</Button>}</div>
         </div>
         <nav className="appNav" aria-label="应用详情">{appTabs.filter(([value])=>own||value!=='keys').map(([value,label])=><a key={value} href={tabAddress(current.id,value)} onClick={followLink} aria-current={tab===value?'page':undefined}>{label}</a>)}</nav>
       </section>

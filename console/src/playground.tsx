@@ -90,7 +90,7 @@ function EventLog({events}:{events:{current:WireEvent[]}}){
 
 export default function Playground({session,appId}:{session:Session;appId?:string}) {
   const list=useQuery({queryKey:['apps',session.user.id],queryFn:()=>request<App[]>('/api/me/apps')})
-  const apps=list.data?.filter((a):a is RealtimeApp=>(a.owner_id==null||a.owner_id===session.user.id)&&a.enabled&&isRealtimeModel(a.model)&&canConnectApp(a))??[]
+  const apps=list.data?.filter((a):a is RealtimeApp=>a.enabled&&isRealtimeModel(a.model)&&canConnectApp(a))??[]
   const current=appId?apps.find(a=>a.id===appId):apps[0]
   if(list.isPending)return <Spin/>
   if(list.error)return <Alert type="error" message="无法读取应用" action={<Button onClick={()=>list.refetch()}>重试</Button>}/>

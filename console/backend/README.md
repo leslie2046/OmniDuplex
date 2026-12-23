@@ -38,15 +38,17 @@ Copy-Item .env.example .env
 
 迁移 0003 新增 realtime_tickets，降级到 0002 会丢弃所有未消费票据。应用或登录会话删除时级联删除对应票据，签发时清理过期记录。
 
-同源 POST /v1/realtime/tickets 携带登录 Cookie、Origin、X-CSRF-Token 和 JSON 请求体 `{"app_id":"app_…"}`。仅已批准用户可为本人启用的 `cascade` 或 `aura` 应用申请。成功返回 204，通过 HttpOnly、SameSite=Strict Cookie 下发 30 秒票据，HTTPS 下启用 Secure。每个登录会话仅保留最后一次签发的票据，多标签页共享此限制。禁止记录 Cookie 和 Set-Cookie。
+同源 POST /v1/realtime/tickets 携带登录 Cookie、Origin、X-CSRF-Token 和 JSON 请求体 `{"app_id":"app_…"}`。已批准用户可为同一身份域内已启用、所属账号有效且路由可用的 `cascade` 或 `aura` 应用申请。票据绑定实际发起者的登录会话，不把应用所有者的身份授予访客。成功返回 204，通过 HttpOnly、SameSite=Strict Cookie 下发 30 秒票据，HTTPS 下启用 Secure。每个登录会话仅保留最后一次签发的票据，多标签页共享此限制。禁止记录 Cookie 和 Set-Cookie。
 
 ## Native Cascade 与 AURA 2 实时网关
 
 安装更新后的 requirements.txt 并执行 Alembic upgrade head。用 `OD_CASCADE_UPSTREAM` 配置内部 Native Cascade 实例，用 `OD_AURA_UPSTREAM` 配置内部 AURA 2 实例。两者都使用 `/v1/realtime`，地址不带查询参数。跨非可信网络使用 wss。未配置时拒绝 WebSocket 握手。禁止将上游直接暴露到公网或指向网关自身。Vite 已转发 /v1/realtime 和票据接口。生产反向代理需保留 Origin、Cookie、Authorization 和 WebSocket 升级头，并关闭敏感头和消息体日志。
 
-连接同源 `/v1/realtime`，可以省略 `model`。显式传入时须与应用绑定的 `cascade` 或 `aura` 一致。浏览器握手需要精确匹配的 Origin、登录 Cookie 和一次性票据，重连需重新申请。服务端 SDK 仅发送 `Authorization: Bearer <应用密钥>`，不发送 Origin。接入示例见「开发文档」，WebSocket 地址可在应用详情的「接入检查」复制。网关只向固定上游传递原生模型、duplex=1 和 autostart=0，客户端需发送 session.update。支持 JSON 文本事件和客户端 function 工具，暂不接受 MCP、外部模型配置、带自定义参数的 response.create 或二进制帧。
+连接同源 `/v1/realtime`，可以省略 `model`。显式传入时须与应用绑定的 `cascade` 或 `aura` 一致。浏览器握手需要精确匹配的 Origin、登录 Cookie 和一次性票据，重连需重新申请。服务端 SDK 发送 `Authorization: Bearer <应用密钥>`，可选发送 `X-OmniDuplex-User-Id`（连接参数 `user_id`），不发送 Origin。身份字段格式、默认组、示例和限制见[对外协议](../../docs/INFERENCE_SERVICES.md#对外协议)。接入示例见「开发文档」，WebSocket 地址可在应用详情的「接入检查」复制。网关只向固定上游传递原生模型、duplex=1 和 autostart=0，客户端需发送 session.update。支持 JSON 文本事件和客户端 function 工具，暂不接受 MCP、外部模型配置、带自定义参数的 response.create 或二进制帧。
 
 迁移 0004 新增 realtime_sessions，记录授权成功的连接尝试、归属、应用版本、凭证类型、起止时间和结束原因。删除应用后保留历史标识。降级到 0003 会删除连接记录。进程异常退出时可能缺少结束时间。网关在开始转发前以及连接期间每秒查询数据库复核权限。退出登录会断开对应浏览器连接，密钥轮换、过期或吊销会断开相关 SDK 连接，保存应用修改、停用或删除应用会断开该应用全部连接。权限失效或消息不合规关闭码为 1008，上游连接失败为 1011。
+
+迁移 0046 先于新版 Console API/Gateway 启用。应用所有者字段与历史关系不改；新增发起者引用、SDK 应用内统计摘要和独立访客正文表。旧进程不会采集新的 SDK 用户标识；按同一应用默认组统计，不应混跑后声称身份明细完整。独立表让旧版 API 也无法以应用所有者身份读取访客正文。回退应用镜像可保留新结构；写入访客会话或明确 SDK 标识后，迁移拒绝会损失历史的 schema 降级。
 
 日志返回连接元数据；仅应用所有人可看到该应用的密钥名称。接口不返回密钥前缀、密钥原文或对话内容。open 表示没有结束记录，进程异常退出后无法仅据此确认在线。正常关闭和权限失效归入 ended，消息格式、上游或权限复核异常归入 failed。
 
@@ -55,7 +57,7 @@ Copy-Item .env.example .env
 先备份数据库并执行 `alembic upgrade head`，再更新 Console API、网关和 Web。升级后新会话开始记录正文。既有记录不回填，不用最新应用设置推断历史配置。退回 0044 会删除正文表及参数列。
 
 - `GET /api/me/sessions/{session_id}` 返回应用版本、用户可见名称、连接状态和起止事件。首次 `session.update` 合并应用策略并经 `session.updated` 确认后，`realtime_sessions.connection_parameters` 保存绑定模型、音色、温度、输出上限、轮次检测、打断策略和输出模态的白名单快照。服务内部未回传的默认值可能缺失，后续热更新不覆盖初始值。
-- `GET /api/me/sessions/{session_id}/messages?page=1` 按观测时间每页返回 20 条。先校验当前身份域与启用状态，再校验会话归属。浏览器和 SDK 会话都以连接当时的应用所有者为归属账号。仅该账号的 `can_read_messages` 为真，响应禁止缓存。跨域返回 404，同域非所有者返回 403。原有 Trace 接口和实时性能事件不携带正文。
+- `GET /api/me/sessions/{session_id}/messages?page=1` 按观测时间每页返回 20 条。先校验当前身份域与启用状态，再校验会话归属。浏览器会话只有实际发起者能读取正文（旧浏览器记录沿用当时的所有者）；SDK 正文阅读权限沿用连接当时的应用所有者。SDK 报送的 `user_id` 只参与统计，从不用于登录或正文读取。管理员也不能凭角色读取访客正文。响应禁止缓存，跨域返回 404，同域非授权账号返回 403。原有 Trace 接口和实时性能事件不携带正文。
 - `realtime_messages` 保存用户文字、最终语音转写及助手文本或语音转写。时间为网关接收输入或观察到首段回复文本的时间。每条限 16,384 个字符，超过时标明截断。按会话内摘要与 `input_ref`、响应 ID 关联，多个响应可共享一次输入。MCP 仍仅记录平台网关执行的调用元数据，通过 `response_ref` 关联。
 - 正文在数据库中按文本保存，随会话级联清理。部署前请确认告知、访问和备份策略，按需设置会话保留天数，默认 0 表示不自动清理。不会直接采集音频、系统提示、工具入参或结果。对话本身可能含敏感信息，已知格式的 Console 密钥和 Bearer 值会尽力遮盖，无法自动识别所有敏感内容。
 
@@ -85,7 +87,7 @@ Copy-Item .env.example .env
 
 `GET /api/me/dashboard` 仅允许已启用用户。管理员与普通用户看到同一当前 OIDC issuer 的平台汇总。汇总应用目录 `platform_apps` 只含同域应用 ID 与名称，沿用应用目录可见性；`app_id` 只筛选平台汇总，域外、已删除和不存在的应用 ID 均为空汇总，不回显其信息。
 
-会话明细 `rows` 与 `total` 对管理员和普通用户均限当前身份域，以 `session_history_scope: issuer` 说明接口版本。明细应用选项沿用 `platform_apps`；`apps` 保留本人信息用于首次使用引导（管理员保留同域旧目录）。普通用户的记录不返回其他账号名称。仪表盘和应用日志返回浏览器会话的 `user_username`，仅对会话本人和同域管理员可见。SDK 会话不提供此字段的值。独立参数 `detail_app_id`、`q` 与 `page`（每页 10 条）仅影响明细；`start`、`end`（控制台时区的自然日，含首尾，默认今天，至多 31 天）同时约束两者。已删除应用的历史会话可在有权查看的明细中显示 ID，但不出现在应用选项。接口不返回密钥、内容或凭据，不新增数据库迁移。
+会话明细 `rows` 与 `total` 对管理员和普通用户均限当前身份域，以 `session_history_scope: issuer` 说明接口版本。明细应用选项沿用 `platform_apps`；`apps` 保留本人信息用于首次使用引导（管理员保留同域旧目录）。普通用户的记录不返回其他账号名称。仪表盘和应用日志返回浏览器会话的 `user_username`，仅对会话本人和同域管理员可见。SDK 未提供用户标识或明确传入保留值 `defaultUser` 时仅显示固定默认组名；其他 SDK 标识不显示。独立参数 `detail_app_id`、`q` 与 `page`（每页 10 条）仅影响明细；`start`、`end`（控制台时区的自然日，含首尾，默认今天，至多 31 天）同时约束两者。已删除应用的历史会话可在有权查看的明细中显示 ID，但不出现在应用选项。接口不返回密钥、内容或凭据。
 
 会话数为已授权连接尝试；饼图按浏览器／SDK 会话数，不反推历史推理模式。时长仅累计有结束记录的连接；响应、Token、首音及连接成功率基于已采集的样本。未结束不等于在线。
 

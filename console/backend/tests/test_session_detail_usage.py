@@ -47,7 +47,7 @@ def test_detail_and_trend_are_read_only_and_app_scoped(setup):
         assert detail.is_success
         assert detail.json() == {
             "id":"ses_yesterday", "app_id":app["id"], "app_name":"Scoped app", "source":"sdk", "status":"ended",
-            "app_version":1, "can_read_messages":False, "user_username":None, "model":None,
+            "app_version":1, "can_read_messages":False, "user_username":"defaultUser", "model":None,
             "duration_seconds":12, "end_reason":"client_closed", "active":False, "parameters":None,
             "started_at":yesterday.isoformat().replace("+00:00", "Z"), "ready_at":None,
             "ended_at":(yesterday+timedelta(seconds=12)).isoformat().replace("+00:00", "Z")

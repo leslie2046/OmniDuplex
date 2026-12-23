@@ -12,7 +12,7 @@ const descriptions={
   duration:['通话时长','累计所选范围内已有结束记录的会话时长。'],
   ttfa:['平均首音延迟','统计已完成且已采集首音的响应样本。'],
   success:['连接成功率','已就绪连接占可判定结果连接的比例。'],
-  users:['活跃用户数','在所选时间和应用范围内至少发起一次会话的已登录 Console 用户数。同一用户只计一次，无法识别实际用户的 SDK 会话不计入。'],
+  users:['活跃用户数','按所选范围内的连接开始时间统计。Console 账号去重，SDK user_id 在各应用内去重；未传或传 defaultUser 时每个应用计一个默认用户组。不同渠道不会自动合并，不代表独立自然人数。'],
   usage:['用量分布','按浏览器与 SDK 的连接次数统计。点击图例可以固定对应来源的数量和占比。'],
 }
 type Help=keyof typeof descriptions
@@ -70,7 +70,7 @@ export function UsageMetrics({data,zone,monitor=false}:{data:Usage;zone:ConsoleT
     <strong className="dashboardNumber">{value} {value!=='—'&&<small>{unit}</small>}</strong>
   </section>
   const duration=metric('duration',count(Math.round(data.closed_duration_seconds/60)),'分钟')
-  const users=metric('users',count(data.active_users),'人')
+  const users=metric('users',count(data.active_users),data.sdk_default_groups?'':'人')
   const latency=metric('ttfa',count(data.avg_ttfa_ms),'ms')
   const success=metric('success',data.measured_attempts?count(Math.round(100*(data.ready_sessions??0)/data.measured_attempts)):'—','%')
   return <>

@@ -9,12 +9,12 @@ from dataclasses import dataclass, field
 from time import monotonic
 from uuid import uuid4
 
-from sqlalchemy import func, update
+from sqlalchemy import select, func, update
 from sqlalchemy.dialects.postgresql import insert
 
 from .access import now
 from .session_history import LIMIT, Reply, message
-from .models import RealtimeMessage, ProviderAsrSample, ProviderUsageSample, RealtimeMcpCall, RealtimeResponse, RealtimeSession
+from .models import RealtimeMessage, RealtimeSharedMessage, ProviderAsrSample, ProviderUsageSample, RealtimeMcpCall, RealtimeResponse, RealtimeSession
 
 log = logging.getLogger(__name__)
 MAX_MS = 86_400_000
@@ -416,7 +416,12 @@ def persist(engine, session_id, batch):
             conn.execute(update(RealtimeSession).where(RealtimeSession.id == session_id,
                          RealtimeSession.connection_parameters.is_(None)).values(connection_parameters=parameters))
         if messages:
-            conn.execute(insert(RealtimeMessage).values(messages).on_conflict_do_nothing(index_elements=["id"]))
+            session = conn.execute(select(RealtimeSession.user_id, RealtimeSession.browser_user_id)
+                                   .where(RealtimeSession.id == session_id)).one_or_none()
+            if session:
+                owner, actor = session
+                table = RealtimeSharedMessage if actor is not None and actor != owner else RealtimeMessage
+                conn.execute(insert(table).values(messages).on_conflict_do_nothing(index_elements=["id"]))
         if rows:
             conn.execute(insert(RealtimeResponse).values(rows).on_conflict_do_nothing(index_elements=["id"]))
         if usage:

@@ -8,7 +8,8 @@ from sqlalchemy.orm import Session
 
 from .access import now
 from .session_history import ConnectionParameters
-from .models import Application, RealtimeMessage, ProviderAsrSample, RealtimeMcpCall, RealtimeResponse, RealtimeSession, User
+from .session_activity import sdk_display_user
+from .models import Application, RealtimeMessage, RealtimeSharedMessage, ProviderAsrSample, RealtimeMcpCall, RealtimeResponse, RealtimeSession, User
 from .performance import merge_stages, obj
 
 
@@ -150,6 +151,10 @@ def platform_trace_session(db, actor, session_id):
     return record
 
 
+def message_actor(record):
+    return record.browser_user_id if record.browser_user_id is not None else record.user_id
+
+
 def performance_router(database, current):
     api = APIRouter()
 
@@ -161,16 +166,16 @@ def performance_router(database, current):
         state = ("open" if record.ended_at is None else
                  "ended" if record.end_reason in ("client_closed", "upstream_closed", "revoked") else "failed")
         stamp = now()
-        owner = record.user_id == actor.id
-        username = None
-        if record.source == "browser" and (owner or actor.role == "admin"):
-            username = db.scalar(select(User.username).where(User.id == record.user_id))
+        can_read = message_actor(record) == actor.id
+        username = sdk_display_user(record)
+        if record.source == "browser" and (can_read or actor.role == "admin"):
+            username = db.scalar(select(User.username).where(User.id == message_actor(record)))
         return SessionDetail(id=record.id, app_id=record.app_id, app_name=app_name,
                              app_version=record.app_version, model=record.model, user_username=username,
                              active=not record.ended_at and bool(record.lease_until and record.lease_until > stamp),
                              duration_seconds=max(0, int(((record.ended_at or stamp)-record.started_at).total_seconds())),
                              end_reason=record.end_reason, parameters=record.connection_parameters,
-                             can_read_messages=owner,
+                             can_read_messages=can_read,
                              source=record.source, status=state, started_at=record.started_at,
                              ready_at=record.ready_at, ended_at=record.ended_at)
 
@@ -178,13 +183,14 @@ def performance_router(database, current):
     def messages(session_id: str, response: Response, actor: User = Depends(current),
                  db: Session = Depends(database), page: int = Query(1, ge=1, le=1000000)) -> MessagePage:
         record = platform_trace_session(db, actor, session_id)
-        if record.user_id != actor.id:
+        if message_actor(record) != actor.id:
             raise HTTPException(403, "session_owner_required")
         response.headers["Cache-Control"] = "private, no-store"
-        scope = RealtimeMessage.session_id == record.id
-        total = db.scalar(select(func.count()).select_from(RealtimeMessage).where(scope))
-        items = db.scalars(select(RealtimeMessage).where(scope)
-            .order_by(RealtimeMessage.observed_at, RealtimeMessage.id).offset((page-1)*20).limit(20)).all()
+        table = RealtimeSharedMessage if message_actor(record) != record.user_id else RealtimeMessage
+        scope = table.session_id == record.id
+        total = db.scalar(select(func.count()).select_from(table).where(scope))
+        items = db.scalars(select(table).where(scope)
+            .order_by(table.observed_at, table.id).offset((page-1)*20).limit(20)).all()
         return MessagePage(total=total, items=items)
 
     @api.get("/api/me/sessions/{session_id}/responses")

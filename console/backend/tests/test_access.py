@@ -167,7 +167,7 @@ def test_realtime_tickets(setup):
     payload = {"app_id": app_id}
     assert user.post(endpoint, json=payload).status_code == 403
     assert change(admin, profile(user), "approve").status_code == 200
-    assert user.post(endpoint, json=payload).status_code == 404
+    assert user.post(endpoint, json=payload).status_code == 204
     assert admin.post(endpoint, json=payload, headers={"x-csrf-token": "bad"}).status_code == 403
     other = admin.post("/api/me/apps", json={"name": "端到端", "model": "minicpm-o"}).json()
     assert admin.post(endpoint, json={"app_id": other["id"]}).status_code == 409
@@ -189,7 +189,7 @@ def test_realtime_tickets(setup):
             (b"origin", origin.encode()), (b"cookie", cookies.encode())]}, None, None)
         with Session(engine) as db, db.begin():
             item = consume_ticket(db, setup, socket)
-            return item.id if item else None
+            return item.app.id if item else None
 
     try:
         old, fresh = issue(), issue()

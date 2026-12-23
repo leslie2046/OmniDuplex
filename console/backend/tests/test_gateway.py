@@ -25,6 +25,7 @@ def gateway(setup, monkeypatch, request):
     def upstream(ws):
         assert "authorization" not in ws.request.headers
         assert "cookie" not in ws.request.headers
+        assert "x-omniduplex-user-id" not in ws.request.headers
         assert parse_qs(urlsplit(ws.request.path).query) == {
             "model": [native], "duplex": ["1"], "autostart": ["0"]}
         for raw in ws:
@@ -523,3 +524,140 @@ def test_new_smart_turn_default_respects_unavailable_route_and_ordinary_vad(setu
         view = client.get("/api/me/apps/" + created.json()["id"] + "/defaults").json()
         assert view["service_defaults"]["vad_mode"] == service_mode
         assert view["defaults"]["smart_turn"] is None
+
+
+@pytest.mark.parametrize("gateway", ["cascade"], indirect=True)
+def test_shared_playground_actor_and_private_messages(setup, gateway):
+    from app.models import Application, RealtimeMessage, RealtimeSharedMessage, User
+
+    proxy, model = gateway
+    owner, visitor, bystander, pending = (signin(setup, sub) for sub in ("owner", "visitor", "stays", "pending"))
+    assert change(owner, profile(visitor), "approve").is_success
+    assert change(owner, profile(bystander), "approve").is_success
+    visitor_id, other_id = profile(visitor)["id"], profile(bystander)["id"]
+    app = owner.post("/api/me/apps", json={"name": "shared", "model": model}).json()
+    aid = app["id"]
+    path = "/api/me/apps/" + aid
+    assert pending.post("/v1/realtime/tickets", json={"app_id": aid}).status_code == 403
+    assert visitor.get(path + "/keys").status_code in (403, 404)
+    engine = create_engine(setup.database_url.get_secret_value())
+    try:
+        with Session(engine) as db, db.begin():
+            foreign = User(issuer="https://foreign.test", subject="owner", name="Outside",
+                           role="user", status="active")
+            db.add(foreign)
+            db.flush()
+            db.add(Application(id="app_foreign", owner_id=foreign.id, name="Foreign", description="", model=model))
+        assert visitor.post("/v1/realtime/tickets", json={"app_id": "app_foreign"}).status_code == 404
+
+        def connect_headers(client):
+            assert client.post("/v1/realtime/tickets", json={"app_id": aid}).status_code == 204
+            return {"origin": setup.origin, "cookie": "; ".join(
+                f"{name}={value}" for name, value in client.cookies.items())}
+
+        headers = connect_headers(visitor)
+        with pytest.raises(WebSocketDisconnect), proxy.websocket_connect("/v1/realtime", headers={
+                **headers, "X-OmniDuplex-User-Id": "spoof"}):
+            pytest.fail("Browser ticket accepted an SDK identity")
+        with proxy.websocket_connect("/v1/realtime", headers=headers) as a, proxy.websocket_connect(
+                "/v1/realtime", headers=connect_headers(bystander)) as b:
+            verify_stream(a, model)
+            verify_stream(b, model)
+            with Session(engine) as db:
+                first = db.scalar(select(RealtimeSession).filter_by(browser_user_id=visitor_id))
+                second = db.scalar(select(RealtimeSession).filter_by(browser_user_id=other_id))
+                assert first and second and first.user_id == second.user_id == profile(owner)["id"]
+                first_id, second_id = first.id, second.id
+            first_url = f"/api/me/sessions/{first_id}"
+            assert visitor.get(first_url).json()["can_read_messages"]
+            assert not owner.get(first_url).json()["can_read_messages"]
+            assert owner.get(first_url + "/messages").status_code == 403
+            assert bystander.get(first_url + "/messages").status_code == 403
+            assert owner.get(first_url + "/responses").is_success
+            assert visitor.post("/auth/logout").status_code == 204
+            assert_closed(a, reason="revoked")
+            b.send_json({"type": "response.create"})
+            assert b.receive_json() == {"type": "response.create"}
+        with Session(engine) as db:
+            assert not db.scalar(select(RealtimeMessage.id).filter_by(session_id=first_id))
+            assert db.scalar(select(RealtimeSharedMessage.content).filter_by(session_id=first_id)) == "你好"
+            assert db.scalar(select(RealtimeSharedMessage.id).filter_by(session_id=second_id))
+        visitor = signin(setup, "visitor")
+        own_messages = visitor.get(first_url + "/messages")
+        assert own_messages.json()["items"][0]["content"] == "你好"
+        assert "no-store" in own_messages.headers["cache-control"]
+        with Session(engine) as db, db.begin():
+            db.get(Application, aid).enabled = False
+        assert visitor.post("/v1/realtime/tickets", json={"app_id": aid}).status_code == 409
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("gateway", ["cascade"], indirect=True)
+def test_sdk_connection_identity_dedupes_by_app_and_displays_default(setup, gateway):
+    from app.models import RealtimeSharedMessage
+
+    proxy, model = gateway
+    owner, b, c = (signin(setup, sub) for sub in ("owner", "visitor-b", "visitor-c"))
+    for browser in (b, c):
+        assert change(owner, profile(browser), "approve").is_success
+    aids = [owner.post("/api/me/apps", json={"name": name, "model": model}).json()["id"]
+            for name in ("app-one", "app-two")]
+    keys = [[owner.post(f"/api/me/apps/{aid}/keys", json={"name": str(i)}).json()["secret"]
+             for i in range(2)] for aid in aids]
+    url = "/v1/realtime"
+
+    def browser_call(browser):
+        assert browser.post("/v1/realtime/tickets", json={"app_id": aids[0]}).status_code == 204
+        with proxy.websocket_connect(url, headers={"origin": setup.origin,
+                "cookie": "; ".join(f"{k}={v}" for k, v in browser.cookies.items())}) as ws:
+            verify_stream(ws, model)
+
+    def sdk_call(key, *identities, query=""):
+        headers = {"authorization": "Bearer " + key}
+        # HTTP field names are case-insensitive; HTTPX keeps both values on the wire.
+        headers.update(dict(zip(("X-OmniDuplex-User-Id", "x-omniduplex-user-id"), identities, strict=False)))
+        with proxy.websocket_connect(url + query, headers=headers) as ws:
+            verify_stream(ws, model)
+
+    browser_call(b)
+    browser_call(b)
+    browser_call(c)
+    # Numeric identity equal to Console account ID still differs.
+    marker = str(profile(b)["id"])
+    sdk_call(keys[0][0], marker)
+    sdk_call(keys[0][1], marker)
+    sdk_call(keys[0][0])
+    sdk_call(keys[0][1], "defaultUser")
+    for bad in ("", "a b", "x"*129):
+        with pytest.raises(WebSocketDisconnect):
+            sdk_call(keys[0][0], bad)
+    with pytest.raises(WebSocketDisconnect):
+        sdk_call(keys[0][0], "one", "two")
+    with pytest.raises(WebSocketDisconnect):
+        sdk_call(keys[0][0], query="?user_id=legacy-location")
+    sdk_call(keys[1][0], marker)
+    sdk_call(keys[1][0])
+    sdk_call(keys[1][0], "different-fake-id")
+
+    cards = {app["id"]: app for app in b.get("/api/me/apps").json()}
+    assert (cards[aids[0]]["today_active_users"], cards[aids[0]]["today_sdk_default_groups"]) == (4, 1)
+    assert (cards[aids[1]]["today_active_users"], cards[aids[1]]["today_sdk_default_groups"]) == (3, 1)
+    dashboard = c.get("/api/me/dashboard").json()
+    assert (dashboard["active_users"], dashboard["sdk_default_groups"]) == (7, 2)
+    monitor = c.get(f"/api/me/apps/{aids[0]}/monitor").json()
+    assert (monitor["active_users"], monitor["sdk_default_groups"]) == (4, 1)
+    log = c.get(f"/api/me/apps/{aids[0]}/sessions", params={"source": "sdk"}).json()
+    assert sorted(row["user_username"] or "" for row in log["items"]) == ["", "", "defaultUser", "defaultUser"]
+    engine = create_engine(setup.database_url.get_secret_value())
+    try:
+        with Session(engine) as db:
+            refs = db.scalars(select(RealtimeSession.sdk_user_ref).filter_by(app_id=aids[0], source="sdk")).all()
+            assert len(refs) == 4 and refs.count(None) == 2
+            assert len({v for v in refs if v}) == 1 and all(len(v) == 64 for v in refs if v)
+            intro = db.scalars(select(RealtimeSession.sdk_user_ref).filter_by(app_id=aids[1], source="sdk")).all()
+            assert not (set(intro) - {None}) & (set(refs) - {None})
+            assert not any(ref and ref in str(dashboard) for ref in refs)
+            assert not db.scalar(select(RealtimeSharedMessage.id).join(RealtimeSession).filter(RealtimeSession.source == "sdk"))
+    finally:
+        engine.dispose()
