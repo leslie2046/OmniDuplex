@@ -1,8 +1,10 @@
 import type {Page} from '@playwright/test'
 
-export function playgroundOpened(event:{session:{extra_body:{console_playground_mode:{id:string;audio:boolean}}}},
+export function playgroundOpened(event:{session?:Record<string,unknown>},
     session:Record<string,unknown>={}, appliedAudio?:boolean) {
-  const mode=event.session.extra_body.console_playground_mode
+  const extra=event.session?.extra_body as {console_playground_mode?:{id:string;audio:boolean}}|undefined
+  const mode=extra?.console_playground_mode
+  if(typeof mode?.id!=='string'||typeof mode.audio!=='boolean')throw new Error('Missing Playground mode in session.update fixture')
   const audio=appliedAudio??mode.audio
   return {type:'session.updated',session:{modalities:audio?['text','audio']:['text'],...session},
     console_playground_output:{request_id:mode.id,audio,can_update:session.omniduplex_semantic_interrupt!==true}}

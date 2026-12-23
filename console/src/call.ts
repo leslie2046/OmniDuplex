@@ -6,6 +6,7 @@ import { BrowserPlayback, type BrowserPlaybackRecord } from './browser-playback'
 import type { LiveTrace, RealtimeResponseLink } from './playground-turns'
 import {realtimeId, responseInputReference, type RealtimeInputReference} from './realtime-input-reference'
 import {SemanticPlayback} from './semantic-playback'
+import {PlaybackBuffer,defaultPlaybackPreset,type PlaybackDiagnostics,type PlaybackPreset} from './playback-buffer'
 
 export type Line = {id:string, speaker:string, text:string, channel:string, inputId?:string, responseId?:string, at?:string}
 export type PlaygroundOverrides={temperature?:number;max_tokens?:number;tts_speaker?:string;tts_instruct?:string;tts_parameters?:Record<string,string|number|boolean>;overlap_policy?:'barge_in_on_speech'|'listen_only'|'semantic_interrupt';duck_volume?:number}
@@ -18,6 +19,7 @@ type Events = {
   performance?:(record:LiveTrace)=>void
   response?:(link:RealtimeResponseLink)=>void
   playback?:(record:BrowserPlaybackRecord)=>void
+  playbackDiagnostics?:(metrics:PlaybackDiagnostics)=>void
   tool?:(record:ToolRecord)=>void
   inputTiming?:(id:string,timing:InputTiming)=>void
   packetTiming?:(id:string,timing:PacketTiming)=>void
@@ -72,9 +74,21 @@ export class Call {
   private textResponses=new Map<string,string>()
 
   private timing:BrowserPlayback
+  private buffer:PlaybackBuffer<{buffer:AudioBuffer;id:string;received:number;item?:string}>
 
-  constructor(private events:Events,private textOnly:boolean) {
+  constructor(private events:Events,private textOnly:boolean,preset:PlaybackPreset=defaultPlaybackPreset) {
     this.timing=new BrowserPlayback(record=>this.events.playback?.(record),event=>this.send(event))
+    // Capture mode does not own the playback path. Text sessions may request
+    // speech initially, or turn it on after a confirmed output switch.
+    this.buffer=new PlaybackBuffer(preset,{
+      schedule:chunk=>this.scheduleAudio(chunk.buffer,chunk.id,chunk.received,chunk.item),
+      clock:()=>this.context!.currentTime,
+      wall:()=>performance.now(),
+      setTimer:(callback,delay)=>window.setTimeout(callback,delay),
+      clearTimer:timer=>window.clearTimeout(timer),
+      report:metrics=>this.events.playbackDiagnostics?.(metrics),
+      failed:()=>this.stop('无法播放实时音频，请重试。'),
+    })
   }
 
   private openPlayback() {
@@ -225,6 +239,7 @@ export class Call {
     if(this.currentResponse)return this.currentResponse
     const ids=new Set([...this.playback.values()].filter(Boolean))
     if(ids.size===1)return ids.values().next().value
+    if(!ids.size)return this.buffer.pendingTarget()
   }
 
   private syncInterrupt() { this.events.interruptible?.(Boolean(this.interruptTarget())) }
@@ -275,9 +290,11 @@ export class Call {
       if(id&&start<=now&&now<end)ids.add(id)
     }
     if(ids.size===1)return ids.values().next().value
+    if(!ids.size)return this.buffer.pendingTarget()
   }
 
   private clearOutput(id?:string) {
+    this.buffer.discard(id)
     this.timing.cancel(id)
     if(id)this.duck?.finished(id)
     else this.duck?.reset(false)
@@ -307,7 +324,7 @@ export class Call {
     this.abort.abort()
     this.ready=false
     this.duck?.setConfirmed(false)
-    this.duckSources.clear()
+    this.clearOutput()
     this.events.speaking?.(false)
     this.syncInterrupt()
     clearTimeout(this.timeout)
@@ -319,7 +336,6 @@ export class Call {
     if(changedUnconfirmed&&this.outputState)
       this.publishOutput({...this.outputState,canUpdate:false,pending:false,message:'连接已断开，保留上次确认的输出设置。'})
     this.events.audioBlocked?.(false)
-    this.timing.cancel()
     this.stream?.getTracks().forEach(track=>track.stop())
     this.capture?.port.close()
     if(this.socket) {
@@ -371,11 +387,14 @@ export class Call {
       else if(type==='input_audio_buffer.speech_stopped'||type==='input_audio_buffer.committed'||type==='input_audio_buffer.cleared')this.events.speaking?.(false)
     }
     const id=realtimeId(e.response_id)||realtimeId(e.response?.id)||''
-    if(type==='response.created'&&id&&!this.interrupted.has(id)){
+    if(type==='response.created'&&id&&!this.interrupted.has(id)&&!this.buffer.isClosed(id)){
+      this.buffer.open(id)
       this.currentResponse=id
       this.syncInterrupt()
-    }else if(type==='response.done'&&this.currentResponse===id){
-      this.currentResponse=undefined
+    }else if(type==='response.done'&&id){
+      if(e.response?.status==='completed'&&!this.interrupted.has(id))this.buffer.done(id)
+      else if(e.response?.status!=='failed'&&e.response?.status!=='cancelled')this.buffer.discard(id)
+      if(this.currentResponse===id)this.currentResponse=undefined
       if(![...this.playback.values()].includes(id))this.duck?.finished(id)
       this.syncInterrupt()
     }
@@ -431,13 +450,17 @@ export class Call {
         this.interrupted.add(id)
         if(this.interrupted.size>128)this.interrupted.delete(this.interrupted.values().next().value!)
       }
+      const cleared=id||this.currentResponse
       if(!id||this.currentResponse===id)this.currentResponse=undefined
+      if(!id&&cleared)this.buffer.discard(cleared)
       this.clearOutput(id||undefined)
       this.syncInterrupt()
     } else if(type==='response.output_audio.delta'||type==='response.audio.delta') {
       const data=e.delta||e.audio
-      if(id&&data&&!this.interrupted.has(id))this.events.packetTiming?.(id,{audioAt:received})
-      if(this.ready&&data&&!this.interrupted.has(id))this.play(data,e.sample_rate_hz??24000,id,received,e.item_id)
+      if(data&&!this.interrupted.has(id)&&!this.buffer.isClosed(id)){
+        if(id)this.events.packetTiming?.(id,{audioAt:received})
+        if(this.ready)this.play(data,e.sample_rate_hz??24000,id,received,e.item_id)
+      }
     } else if(/input_audio_transcription|input_audio_transcript|asr\.transcript/.test(type)) {
       const text=e.transcript??e.text??e.delta
       const asrId=realtimeId(e.item_id)||realtimeId(e.input_item_id)
@@ -465,6 +488,12 @@ export class Call {
     const buffer=ctx.createBuffer(1,pcm.length,rate)
     const channel=buffer.getChannelData(0)
     for(let i=0;i<pcm.length;i++) channel[i]=pcm[i]/32768
+    this.buffer.append(id,{buffer,id,received,item},buffer.duration*1000,received)
+    this.syncInterrupt()
+  }
+
+  private scheduleAudio(buffer:AudioBuffer,id:string,received:number,item?:string) {
+    const ctx=this.context!
     const source=ctx.createBufferSource()
     source.buffer=buffer
     this.nextStart=Math.max(ctx.currentTime,this.nextStart)
@@ -482,13 +511,15 @@ export class Call {
       this.duckSources.get(source)?.gain.disconnect()
       this.duckSources.delete(source)
       if(!this.playback.delete(source))return
-      if(id&&this.currentResponse!==id&&![...this.playback.values()].includes(id))this.duck?.finished(id)
+      if(id&&!this.buffer.isOpen(id)&&![...this.playback.values()].includes(id))this.duck?.finished(id)
       this.syncInterrupt()
       if(!id||!this.ready)return
       this.send({type:'playback.ack',response_id:id,item_id:item,played_ms:Math.round(end),committed_ms:Math.round(end)})
     }
     source.start(this.nextStart)
     this.timing.track(ctx,id,this.nextStart,received)
+    const start=this.nextStart
     this.nextStart+=buffer.duration
+    return {start,end:this.nextStart}
   }
 }

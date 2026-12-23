@@ -221,3 +221,42 @@ test('挂断等待中的更新，不把目标设置带进新连接',async({page}
   await expect(speaker).toHaveAttribute('aria-pressed','true')
   expect(upstream.frames('session.update').every(e=>e.session.extra_body.console_playground_mode.audio)).toBe(true)
 })
+
+
+test('混合预演：仅文本＋语音使用缓冲，热关闭时旧的待播语音仍按原 ACK 结束',async({page})=>{
+  await page.addInitScript(()=>{
+    localStorage.setItem('omniduplex.playground.playback-preset','stable')
+    const normal=window.setTimeout.bind(window)
+    window.setTimeout=((callback:TimerHandler,delay?:number,...args:unknown[])=>{
+      if(typeof delay==='number'&&delay>=560&&delay<=600){
+        document.documentElement.dataset.heldPlaybackTimer='1'
+        return normal(callback,5000,...args)
+      }
+      return normal(callback,delay,...args)
+    }) as typeof window.setTimeout
+  })
+  const upstream=transport()
+  await upstream.install(page)
+  await page.goto('/playground')
+  await selectPlaygroundText(page)
+  await page.getByRole('button',{name:'开始通话',exact:true}).click()
+  await expect(page.getByRole('button',{name:'结束通话',exact:true})).toBeVisible()
+  const speaker=page.getByRole('button',{name:'语音输出'})
+  upstream.emit({type:'response.created',response:{id:'held-old'}})
+  upstream.emit({type:'response.audio.delta',response_id:'held-old',delta:pcm})
+  await expect(page.locator('html')).toHaveAttribute('data-held-playback-timer','1')
+  expect(upstream.frames('playback.ack')).toEqual([])
+  await speaker.click()
+  await expect.poll(()=>upstream.frames('console.output.update').length).toBe(1)
+  upstream.ackUpdate(upstream.frames('console.output.update')[0].request_id,false)
+  await expect(speaker).toHaveAttribute('aria-pressed','false')
+  expect(upstream.frames('playback.ack')).toEqual([])
+  upstream.emit({type:'response.done',response:{id:'held-old',status:'completed'}})
+  await expect.poll(()=>upstream.frames('playback.ack').map(e=>e.response_id)).toEqual(['held-old'])
+  await page.getByRole('textbox',{name:'输入消息'}).fill('下一条不要合成')
+  await page.getByRole('button',{name:'发送文字'}).click()
+  await expect(page.getByRole('log')).toContainText('回答 1')
+  expect(upstream.synth()).toBe(0)
+  expect(upstream.frames('input_audio_buffer.append')).toEqual([])
+  await expect(page.locator('html')).not.toHaveAttribute('data-playground-mic')
+})

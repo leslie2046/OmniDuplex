@@ -121,3 +121,8 @@
   .turnTimingRow { grid-template-columns:76px minmax(0,1fr) 36px 40px;gap:var(--od-space-1) }
 
 }
+
+.pgPlaybackSetting { display:grid;min-width:0;gap:var(--od-space-2) }
+.pgPlaybackDiagnostics { border-block-start:1px solid var(--od-line);min-width:0 }
+.pgPlaybackDiagnostics summary { align-content:center;min-block-size:var(--od-hit);cursor:pointer }
+.pgPlaybackDiagnostics dl { margin-block:0 var(--od-space-2) }
