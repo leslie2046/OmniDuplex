@@ -21,10 +21,9 @@ def output_modalities(audio):
 
 
 class PlaygroundModes:
-    def __init__(self, *, browser, cascade, local_cascade, defaults):
+    def __init__(self, *, browser, cascade, defaults):
         self.browser = browser
         self.cascade = cascade
-        self.local_cascade = local_cascade
         self.defaults = defaults
         self.text = None
         self.audio = None
@@ -131,7 +130,7 @@ class PlaygroundModes:
             return event
         self.pending = None
         self.audio = audio
-        self.hot = bool(capability and self.local_cascade and self.defaults.allow_override
+        self.hot = bool(capability and self.cascade and self.defaults.allow_override
                         and session.get(SEMANTIC_INTERRUPT) is not True)
         event[OPEN_ACK] = {"request_id": id_, "audio": audio, "can_update": self.hot}
         return event

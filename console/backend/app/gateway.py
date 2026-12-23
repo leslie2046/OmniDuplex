@@ -196,10 +196,7 @@ async def relay(socket, upstream, engine, cfg, grant):
     trace = TraceWriter(engine, grant.id, browser=grant.key_id is None,
                         provider_usage=grant.binding is not None and not is_local(grant.binding), provider_asr=grant.asr_binding is not None)
     policy = SessionPolicy(grant.model, grant.defaults)
-    playground = PlaygroundModes(browser=grant.key_id is None, cascade=grant.model == "cascade", defaults=policy.defaults,
-                                local_cascade=grant.model == "cascade" and grant.asr_binding is None
-                                and grant.tts_binding is None
-                                and (grant.binding is None or is_local(grant.binding)))
+    playground = PlaygroundModes(browser=grant.key_id is None, cascade=grant.model == "cascade", defaults=policy.defaults)
     def internal_route(event):
         key = cfg.cascade_route_secret.get_secret_value()
         if grant.binding and grant.binding.worker_route:
@@ -267,7 +264,8 @@ async def relay(socket, upstream, engine, cfg, grant):
                                 "tts_route_unconfirmed" if grant.tts_binding else "asr_route_unconfirmed"), 1011
                 if guard and not mcp and not guard.upload(event):
                     continue
-                if event["type"] == PLAYGROUND_OUTPUT_UPDATE:
+                output_change = event["type"] == PLAYGROUND_OUTPUT_UPDATE
+                if output_change:
                     event = playground.next_output(event)
                     if event["type"] == PLAYGROUND_OUTPUT_ERROR:
                         await socket.send_json(event)
@@ -280,12 +278,20 @@ async def relay(socket, upstream, engine, cfg, grant):
                                     and grant.asr_binding is None and policy.defaults.allow_override
                                     and policy.defaults.output_audio is not False)
                 def prepare_native(event):
-                    internal_route(event)
+                    # A browser output-only update must retain the already
+                    # admitted route and TTS options, including temporary voice
+                    # overrides. The next upstream acknowledgement is still
+                    # checked against the original route bindings below.
+                    if not output_change:
+                        internal_route(event)
                     playground.prepare_native(event, request_id)
 
                 payload = native_event(event, grant.model, policy, internal_route=prepare_native,
                                        hosted_llm=grant.binding is not None and not is_local(grant.binding),
-                                       semantic_allowed=semantic_allowed)
+                                       semantic_allowed=semantic_allowed,
+                                       playground_text_input=(
+                                           not output_change and request_id is not None and playground.text is True
+                                       ))
                 if event["type"] == "session.update" and not route_update_sent:
                     semantic_requested = event["session"].get("extra_body", {}).get(SEMANTIC_INTERRUPT) is True
                     initial_parameters = snapshot(event["session"], grant)

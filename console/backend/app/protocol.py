@@ -48,7 +48,7 @@ def to_native(raw: str, model: str = PUBLIC_MODEL, policy=None, observer=None, *
     return native_event(parse_event(raw), model, policy, observer, internal_route=internal_route, hosted_llm=hosted_llm)
 
 
-def native_event(event: dict, model: str = PUBLIC_MODEL, policy=None, observer=None, *, internal_route=None, hosted_llm=False, semantic_allowed=False) -> str:
+def native_event(event: dict, model: str = PUBLIC_MODEL, policy=None, observer=None, *, internal_route=None, hosted_llm=False, semantic_allowed=False, playground_text_input=False) -> str:
     kind = event["type"]
     if kind not in CLIENT_EVENTS:
         raise ValueError("unsupported_event")
@@ -93,7 +93,7 @@ def native_event(event: dict, model: str = PUBLIC_MODEL, policy=None, observer=N
     elif event.keys() & {"session", "model", "tools", "extra_body", "response"}:
         raise ValueError("unexpected_options")
     if policy is not None:
-        policy.apply(event)
+        policy.apply(event, playground_text_input=playground_text_input)
     if internal_route is not None and kind == 'session.update':
         internal_route(event)
     if observer is not None and kind == "conversation.item.create":

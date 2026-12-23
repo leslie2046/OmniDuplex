@@ -155,7 +155,7 @@ class SessionPolicy:
         self.has_defaults = bool(self.values.keys() - {"allow_override"})
         self.top, self.extra = native_fields(model)
 
-    def apply(self, event):
+    def apply(self, event, *, playground_text_input=False):
         if (event["type"] == "input_audio_buffer.append" and self.defaults.video_input is False
                 and not self.defaults.allow_override and event.get("video_frames")):
             raise ValueError("video_input_disabled")
@@ -207,7 +207,9 @@ class SessionPolicy:
                     raise ValueError("conflicting_turn_detection")
                 session["turn_detection"] = turn
             if locked and "turn_detection" in session and session["turn_detection"] is None:
-                if session.get("modalities") != ["text"]:
+                # Output modalities do not identify the input mode. Only the
+                # authenticated Playground can negotiate text input separately.
+                if not playground_text_input and session.get("modalities") != ["text"]:
                     raise ValueError("turn_detection_locked")
 
         # Preserve explicit text sessions; never enable the camera implicitly.
