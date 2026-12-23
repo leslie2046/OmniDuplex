@@ -479,7 +479,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
               onChange={value=>{setTextOnly(value==='text');setOutputNotice('')}}/>
             {voice&&<><Button type="text" aria-label={muted?'取消静音':'静音'} title={muted?'取消静音':'静音'} aria-pressed={muted}
               icon={<Icon name={muted?'MicOff':'Mic'} size={16}/>} onClick={()=>{active.current?.mute(!muted);setMuted(!muted)}}/>
-              <Button type="text" aria-label="打断回复" title="打断回复" disabled={!interruptible} icon={<Icon name="AudioLines" size={16}/>} onClick={()=>active.current?.interrupt()}/></>}
+              <Button type="text" aria-label="打断回复" title="打断回复" disabled={!interruptible} icon={<Icon name="MessageCutoff" size={16}/>} onClick={()=>active.current?.interrupt()}/></>}
           </div>
           <div className="tools">
             <Button type="text" aria-label="语音输出" aria-pressed={audioOn} aria-busy={outputMode?.pending===true}
