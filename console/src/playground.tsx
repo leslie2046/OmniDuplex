@@ -542,7 +542,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     </Dialog>
     <Drawer variant="performance" closable={{placement:'end'}} title={visibleTurn?'第 '+visibleTurn.index+' 轮 · 性能指标':'回复性能指标'}
       open={Boolean(detail)} returnFocus={trigger} onClose={()=>setDetail(undefined)}>
-      {detail&&<div className="pgDrawer"><PlaygroundResponse traces={drawerTraces} model={app?.model} {...timing(detail.line,visibleTurn)}/></div>}
+      {detail&&<div className="pgDrawer"><PlaygroundResponse key={detail.line.id} traces={drawerTraces} model={app?.model} {...timing(detail.line,visibleTurn)}/></div>}
     </Drawer>
   </>
 }

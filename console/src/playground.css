@@ -82,15 +82,29 @@
 .turnDrawerMeta h3,.turnClock h4 { margin:0 }
 .turnClock { display:grid;gap:var(--od-space-1);min-width:0;border-top:1px solid var(--od-line);padding-block:var(--od-space-2) }
 .turnClock h4 { color:var(--od-muted);font-size:var(--od-caption) }
-.turnTimingScroll { min-width:0;overflow-x:auto }
-.turnTiming { width:max-content;min-width:100% }
-.turnTimingRow { display:grid;grid-template-columns:minmax(68px,126px) minmax(0,1fr) minmax(48px,68px) minmax(54px,78px);align-items:center;gap:var(--od-space-2);text-align:right;min-height:var(--od-compact);font-size:var(--od-caption) }
-.turnTimingRow>span:first-child { text-align:left }
+.turnTimingControls,.turnTimingReadingHead { display:flex;align-items:center;gap:var(--od-space-2);flex-wrap:wrap }
+.turnTimingControls .ant-btn[aria-pressed="true"],.turnTimingItem[aria-pressed="true"] { background:var(--od-selected);color:var(--od-link) }
+.turnTimingWindow { color:var(--od-muted);font-variant-numeric:tabular-nums }
+.turnTiming { width:100%;min-width:0 }
+.turnTimingRow { display:grid;grid-template-columns:minmax(102px,1fr) minmax(0,4.8fr) 75px 75px;align-items:center;gap:var(--od-space-2);text-align:right;min-height:var(--od-compact);font-size:var(--od-caption);padding-inline:var(--od-space-2) }
+.turnTimingRow>span:first-child { text-align:left;overflow-wrap:anywhere }
+.turnTimingRow>code { white-space:normal;overflow-wrap:anywhere;font-variant-numeric:tabular-nums }
 .turnTimingHead { color:var(--od-muted) }
-.turnTimingTicks { display:flex;justify-content:space-between;font-variant-numeric:tabular-nums;white-space:nowrap }
-.turnTimingTicks small { flex:1 0 5ch;min-width:5ch;text-align:left }
-.turnTimingTicks small:last-child { flex:0 0 0;min-width:0 }
-.turnTimingTicks small span { display:inline-block;transform:translateX(-50%) }
+.turnTimingItem { width:100%;border:0;border-radius:var(--od-control-radius);background:transparent;color:inherit;font-family:inherit;cursor:pointer }
+.turnTimingItem:hover { background:var(--od-bg) }
+.turnTimingItem:focus-visible { outline:2px solid var(--od-link);outline-offset:-2px }
+.turnTimingTicks { display:block;min-width:0;font-variant-numeric:tabular-nums }
+.turnTimingTicks>svg { display:block }
+.turnTimingTicks text { fill:var(--od-muted);font-size:var(--od-caption) }
+.turnTimingReading { display:grid;gap:var(--od-space-2);padding:var(--od-space-3);border-radius:var(--od-control-radius);background:var(--od-bg);min-width:0 }
+.turnTimingReadingHead { justify-content:space-between }
+.turnTimingReading dl { margin:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--od-space-2) }
+.turnTimingReading dt { color:var(--od-muted);font-size:var(--od-caption) }
+.turnTimingReading dd { margin:0;font-weight:600;overflow-wrap:anywhere;font-variant-numeric:tabular-nums }
+@media (max-width:700px) {
+  .turnTimingRow { grid-template-columns:68px minmax(0,1fr) 40px 44px;gap:var(--od-space-1);padding-inline:var(--od-space-1) }
+  .turnTimingReading dl { grid-template-columns:repeat(2,minmax(0,1fr)) }
+}
 .turnTimingTrack { display:block;width:100%;height:var(--od-space-4);min-width:0 }
 .turnTimingGrid { stroke:var(--od-line);fill:none }
 .turnTimingBar { fill:var(--od-success) }
@@ -121,8 +135,6 @@
   .pgComposer { margin-inline:var(--od-space-3);padding:var(--od-space-2) }
   .pgMessage { max-width:calc(100% - var(--od-compact) - var(--od-space-2)) }
   .turnWaterfall { padding:var(--od-space-2) }
-  .turnTimingRow { grid-template-columns:76px minmax(0,1fr) 36px 40px;gap:var(--od-space-1) }
-
 }
 
 .pgPlaybackSetting { display:grid;min-width:0;gap:var(--od-space-2) }
