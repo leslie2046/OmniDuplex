@@ -234,8 +234,10 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
   const invalidNumber=([d.history_turns,d.silence_ms,d.max_tool_rounds,d.tool_result_timeout_s]).some((value,i)=>
     value!=null&&(!Number.isFinite(value)||value<[0,32,1,1][i]||value>[1000,8000,5,120][i]||(i!==3&&!Number.isInteger(value))))
   const semanticMode=effective.vad_mode==='semantic_vad'
+  const semanticInterruptAvailable=initial?.semantic_interrupt_supported===true&&effective.output_audio!==false
+  const semanticInterruptSelected=effective.overlap_policy==='semantic_interrupt'
   const invalidSmartTurn=tuneSmartTurn&&semanticMode&&!!smartTurnIssue(d.smart_turn)
-  const invalid=invalidNumber||invalidSmartTurn||(effective.output_audio===false&&effective.output_text===false)||selected.length>32
+  const invalid=invalidNumber||invalidSmartTurn||(semanticInterruptSelected&&!semanticInterruptAvailable)||(effective.output_audio===false&&effective.output_text===false)||selected.length>32
   async function refresh(){
     await Promise.all([['apps',user],['app-mcp',user,app.id],defaultsKey(user,app.id),['providers'],['provider-app-references']].map(queryKey=>queries.invalidateQueries({queryKey})))
   }
@@ -277,8 +279,13 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
           </Dialog>
         </section>
         <section className="panel"><h2>轮次与打断</h2>
-          <Row title="打断策略" hint={'默认 '+overlap+' · '+(effective.overlap_policy==='listen_only'?'播放时继续聆听，等待当前回复结束。':'用户说话时可中止当前回复。')}>
-            <Select aria-label="打断策略" allowClear placeholder={overlap} value={effective.overlap_policy??undefined} options={[{value:'barge_in_on_speech',label:'允许打断'},{value:'listen_only',label:'播放期间聆听'}]} onChange={v=>edit({overlap_policy:v??null})}/>
+          <Row title="打断策略" hint={'默认 '+overlap+' · '+(semanticInterruptSelected?
+            (semanticInterruptAvailable?'开口时先降低旧回复音量，Judge 确认接话后停止旧回复。':'当前路由或输出不支持语义打断，请改选其他策略。'):
+            effective.overlap_policy==='listen_only'?'播放时继续聆听，等待当前回复结束。':'用户说话时可中止当前回复。')}>
+            <Select aria-label="打断策略" allowClear virtual={false} placeholder={overlap} value={effective.overlap_policy??undefined}
+              options={[{value:'barge_in_on_speech',label:'允许打断'},
+                ...((semanticInterruptAvailable||semanticInterruptSelected)?[{value:'semantic_interrupt',label:'语义打断',disabled:!semanticInterruptAvailable}]:[]),
+                {value:'listen_only',label:'播放期间聆听'}]} onChange={v=>edit({overlap_policy:v??null})}/>
           </Row>
           <Row title="轮次检测" hint={'默认 '+vad+' · '+(semantic?'VAD 检测人声和停顿；Smart Turn 判断用户是否说完。':'按连续静音判停。')}>
             <Select aria-label="轮次检测" allowClear virtual={false} disabled={!tuneSmartTurn} placeholder={vad} value={effective.vad_mode??undefined}

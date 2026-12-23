@@ -1,0 +1,169 @@
+from contextlib import ExitStack
+import json
+from threading import Thread
+
+import pytest
+from fastapi import WebSocketDisconnect
+from fastapi.testclient import TestClient
+from websockets.sync.server import serve
+
+from app.api_route_proof import ASR_ACK_FIELD, ASR_ROUTE_FIELD
+from app.main import create_app
+from app.playground_modes import NATIVE_CAPABLE, OPEN_ACK, START
+from app.protocol import LLM_ACK_FIELD, SEMANTIC_INTERRUPT
+from tests.test_access import setup, signin
+from tests.test_api_asr_binding import asr_settings
+from tests.test_managed_api_routes import descriptor
+
+APP_POLICY = "semantic_interrupt"
+OPEN = {"type": "session.update", "session": {"modalities": ["text", "audio"]}}
+PG_ID = "pg-12345678-1234-1234-1234-123456789123"
+
+
+@pytest.mark.parametrize("remote", [False, True])
+def test_persisted_app_strategy_reaches_real_gateway_without_private_client_fields(setup, remote):
+    received = []
+    supported = [True]
+
+    def head(ws):
+        for raw in ws:
+            event = json.loads(raw)
+            received.append(event)
+            if event["type"] == "session.update":
+                session = dict(event["session"])
+                session[LLM_ACK_FIELD] = "local"
+                session[NATIVE_CAPABLE] = True
+                extras = session.get("extra_body", {})
+                route = extras.get(ASR_ROUTE_FIELD)
+                if route:
+                    session[ASR_ACK_FIELD] = descriptor(route)["route"]
+                if extras.get(SEMANTIC_INTERRUPT) and supported[0]:
+                    session[SEMANTIC_INTERRUPT] = True
+                ws.send(json.dumps({"type": "session.updated", "session": session}))
+            else:
+                ws.send(json.dumps(event))
+
+    with ExitStack() as stack:
+        listener = stack.enter_context(serve(head, "127.0.0.1", 0))
+        thread = Thread(target=listener.serve_forever, daemon=True)
+        thread.start()
+        stack.callback(thread.join, 3)
+        stack.callback(listener.shutdown)
+        cfg = asr_settings(setup, f"ws://127.0.0.1:{listener.socket.getsockname()[1]}/v1/realtime")
+        cfg.shared_cascade_max_sessions = 16  # These independent fixture connections test policy, not capacity.
+        client = signin(cfg, "owner")
+        asr = {}
+        if remote:
+            p = client.post("/api/admin/providers", json={
+                "name": "vllm", "base_url": "http://router:8099/v1", "api_key": "fake-asr-key",
+            })
+            assert p.is_success, p.text
+            m = client.post(f"/api/admin/providers/{p.json()['id']}/models", json={
+                "model_id": "audio-model", "kind": "asr",
+            })
+            assert m.is_success, m.text
+            asr = {"asr_model_id": m.json()["id"]}
+        created = client.post("/api/me/apps", json={"name": "semantic-app", "model": "cascade", **asr})
+        assert created.is_success, created.text
+        root = "/api/me/apps/" + created.json()["id"]
+        view = client.get(root + "/defaults").json()
+        assert view["semantic_interrupt_supported"]
+        assert view["defaults"]["overlap_policy"] is None
+        key = client.post(root+"/keys", json={"name": "fixture-sdk"}).json()["secret"]
+        saved = client.patch(root+"/configuration", json={"version": view["version"], "defaults":{
+            "overlap_policy": APP_POLICY, "allow_override": False, "vad_mode": "server_vad",
+        }})
+        assert saved.is_success, saved.text
+        view = client.get(root+"/defaults").json()
+        assert view["defaults"]["overlap_policy"] == APP_POLICY
+        assert view["defaults"]["allow_override"] is False
+        assert "duck_volume" not in view["defaults"]
+        assert client.patch(root+"/configuration", json={"version": view["version"], "defaults":{
+            "overlap_policy": APP_POLICY, "output_audio": False,
+        }}).status_code == 422
+        model_change = client.patch(root, json={"name":"semantic-app","model":"aura","enabled":True,
+            "version":view["version"]})
+        assert model_change.status_code == 422
+        assert model_change.json()["detail"] == "semantic_interrupt_route_unsupported"
+        proxy = stack.enter_context(TestClient(create_app(cfg)))
+        auth = {"authorization":"Bearer " + key}
+
+        def browser():
+            assert client.post("/v1/realtime/tickets", json={"app_id": created.json()["id"]}).status_code == 204
+            return {"origin":cfg.origin, "cookie":"; ".join(f"{k}={v}" for k,v in client.cookies.items())}
+
+        with proxy.websocket_connect("/v1/realtime", headers=auth) as ws:
+            ws.send_json({**OPEN, "session": {**OPEN["session"], "overlap_policy": "barge_in_on_speech"}})
+            ack = ws.receive_json()
+            assert ack["session"][SEMANTIC_INTERRUPT] is True
+            native = received[-1]["session"]
+            assert native["overlap_policy"] == "listen_only" and native["playback_commit_policy"] == "ack_only"
+            assert native["turn_detection"]["create_response"] is True
+            assert native["turn_detection"]["interrupt_response"] is False
+            assert (ASR_ROUTE_FIELD in native["extra_body"]) == remote
+            assert ASR_ROUTE_FIELD not in json.dumps(ack)
+            ws.send_json({"type": "session.update", "session":{"instructions":"followup"}})
+            assert ws.receive_json()["session"][SEMANTIC_INTERRUPT] is True
+
+        for mode in ("voice", "text"):
+            with proxy.websocket_connect("/v1/realtime", headers=browser()) as ws:
+                session = {**OPEN["session"], "extra_body": {START: {"id":PG_ID, "input":mode,"audio":True}}}
+                if mode == "text":
+                    session["turn_detection"] = None
+                ws.send_json({**OPEN,"session":session})
+                ack = ws.receive_json()
+                assert ack[OPEN_ACK] == {"request_id":PG_ID,"audio":True,"can_update":False}
+                assert (ack["session"].get(SEMANTIC_INTERRUPT) is True) == (mode=="voice")
+
+        with proxy.websocket_connect("/v1/realtime", headers=auth) as ws:
+            ws.send_json({**OPEN,"session":{"modalities":["text"],"turn_detection":None}})
+            assert ws.receive_json()["session"].get(SEMANTIC_INTERRUPT) is not True
+            ws.send_json(OPEN)
+            with pytest.raises(WebSocketDisconnect) as close:
+                ws.receive_json()
+            assert close.value.code == 1008
+
+        supported[0] = False
+        with proxy.websocket_connect("/v1/realtime", headers=auth) as ws:
+            count = len(received)
+            ws.send_json(OPEN)
+            with pytest.raises(WebSocketDisconnect) as close:
+                ws.receive_json()
+            assert close.value.code == 1011
+            assert [row["type"] for row in received[count:]] == ["session.update"]
+
+        view = client.get(root+"/defaults").json()
+        assert client.patch(root+"/configuration",json={"version":view["version"],"defaults":{
+            "overlap_policy":APP_POLICY,"allow_override":True,
+        }}).is_success
+        with proxy.websocket_connect("/v1/realtime", headers=auth) as ws:
+            ws.send_json({**OPEN,"session":{**OPEN["session"],"overlap_policy":"barge_in_on_speech"}})
+            assert ws.receive_json()["session"].get(SEMANTIC_INTERRUPT) is not True
+            assert received[-1]["session"]["overlap_policy"] == "barge_in_on_speech"
+
+        for policy in ("barge_in_on_speech","listen_only"):
+            view = client.get(root+"/defaults").json()
+            saved = client.patch(root+"/configuration", json={"version":view["version"],"defaults":{
+                "overlap_policy":policy, "allow_override":False,
+            }})
+            assert saved.is_success
+            with proxy.websocket_connect("/v1/realtime", headers=auth) as ws:
+                ws.send_json(OPEN)
+                ack = ws.receive_json()
+                assert ack["type"] == "session.updated", ack
+                assert ack["session"].get(SEMANTIC_INTERRUPT) is not True
+                assert received[-1]["session"]["overlap_policy"] == policy
+
+
+def test_unsupported_apps_cannot_save_semantic_interruption(setup):
+    client = signin(setup, "owner")
+    for model in ("aura","cascade"):
+        app = client.post("/api/me/apps", json={"name":"unsupported-"+model,"model":model}).json()
+        root = "/api/me/apps/"+app["id"]
+        view = client.get(root+"/defaults").json()
+        assert view["semantic_interrupt_supported"] is False
+        rejected = client.patch(root+"/configuration", json={"version":view["version"],"defaults":{
+            "overlap_policy":APP_POLICY,
+        }})
+        assert rejected.status_code == 422
+        assert rejected.json()["detail"] == "semantic_interrupt_route_unsupported"
