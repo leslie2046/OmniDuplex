@@ -86,10 +86,17 @@ class SmartTurnParameters(BaseModel):
 
 
 Preset = Literal["fast", "balanced", "patient"]
-SMART_TURN_PRESETS: dict[Preset, SmartTurnParameters] = {
+# Unversioned application rows keep their original behavior indefinitely.
+_LEGACY_SMART_TURN_PRESETS: dict[Preset, SmartTurnParameters] = {
     "fast": SmartTurnParameters(candidate_silence_ms=300, max_silence_ms=2000, completion_threshold=.5),
     "balanced": SmartTurnParameters(candidate_silence_ms=500, max_silence_ms=3000, completion_threshold=.5),
     "patient": SmartTurnParameters(candidate_silence_ms=1500, max_silence_ms=8000, completion_threshold=.5),
+}
+# Console selections, independent of the standalone WebUI's Native profiles.
+SMART_TURN_PRESETS: dict[Preset, SmartTurnParameters] = {
+    "fast": SmartTurnParameters(candidate_silence_ms=300, max_silence_ms=900, completion_threshold=.5),
+    "balanced": SmartTurnParameters(candidate_silence_ms=500, max_silence_ms=1500, completion_threshold=.5),
+    "patient": SmartTurnParameters(candidate_silence_ms=1000, max_silence_ms=3000, completion_threshold=.5),
 }
 
 
@@ -104,18 +111,26 @@ class SmartTurnOverride(BaseModel):
     model_config = ConfigDict(extra="forbid")
     preset: Literal["fast", "balanced", "patient", "custom"]
     parameters: SmartTurnParameters | None = None
+    # Older rows stored only the name; no version means the original values.
+    preset_version: Literal["console_v1"] | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def custom_only(self):
         if (self.preset == "custom") != (self.parameters is not None):
             raise ValueError("parameters must be supplied exactly for the custom preset")
+        if self.preset == "custom" and self.preset_version is not None:
+            raise ValueError("custom parameters do not use a preset version")
         return self
 
-    def native_values(self):
+    def resolved_parameters(self) -> SmartTurnParameters:
         if self.preset == "custom":
             assert self.parameters is not None
-            return self.parameters.model_dump()
-        return SMART_TURN_PRESETS[self.preset].model_dump()
+            return self.parameters
+        presets = _LEGACY_SMART_TURN_PRESETS if self.preset_version is None else SMART_TURN_PRESETS
+        return presets[self.preset]
+
+    def native_values(self):
+        return self.resolved_parameters().model_dump()
 
 
 class SessionDefaults(ServiceSessionDefaults):
@@ -142,6 +157,7 @@ class DefaultsView(DefaultsEdit):
     stage_defaults: dict[str, dict[str, str | float | int]]
     smart_turn_presets: dict[Preset, SmartTurnParameters] | None = None
     smart_turn_legacy: SmartTurnParameters | None = None
+    smart_turn_saved_parameters: SmartTurnParameters | None = None
     semantic_interrupt_supported: bool = False
 
     model: Literal["cascade", 'minicpm-o', 'aura']

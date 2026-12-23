@@ -393,7 +393,7 @@ test('应用会话默认值保存并由 Playground 继承锁定字段',async({pa
   await modelSchema(page)
   const smart_turn_presets={
     fast:{candidate_silence_ms:300,max_silence_ms:2000,completion_threshold:.5},
-    balanced:{candidate_silence_ms:500,max_silence_ms:3000,completion_threshold:.5},
+    balanced:{candidate_silence_ms:1200,max_silence_ms:4000,completion_threshold:.5},
     patient:{candidate_silence_ms:1500,max_silence_ms:8000,completion_threshold:.5},
   }
   await page.route('**/api/me/apps/'+app.id+'/defaults',r=>r.fulfill({json:{version,model:app.model,defaults,smart_turn_presets}}))

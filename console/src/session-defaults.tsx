@@ -1,3 +1,4 @@
+import {immediateInterruptLabel} from './interruption-labels'
 import { useState, useEffect, useRef, type ComponentRef, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Notice, Select, Slider, Spin, Switch, Tag } from './ui'
@@ -226,7 +227,7 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
   const effective={...service,...Object.fromEntries(Object.entries(d).filter(([,v])=>v!=null))} as Defaults
   const state=(value?:boolean|null)=>value==null?'未声明':value?'开':'关'
   const vad=service?.vad_mode==='semantic_vad'?'语义VAD':service?.vad_mode==='server_vad'?'VAD':'未声明'
-  const overlap=service?.overlap_policy==='listen_only'?'播放期间聆听':service?.overlap_policy==='barge_in_on_speech'?'允许打断':'未声明'
+  const overlap=service?.overlap_policy==='listen_only'?'播放期间聆听':service?.overlap_policy==='barge_in_on_speech'?immediateInterruptLabel:'未声明'
   const change=(patch:Partial<Draft>)=>{setError('');setPending({...draft,...patch})}
   const edit=(fields:Partial<Defaults>)=>change({defaults:{...d,...fields}})
   const selected=draft.tool_ids??grants.data?.tools.filter(t=>t.selected).map(t=>t.id)??[]
@@ -283,7 +284,7 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
             (semanticInterruptAvailable?'开口时先降低旧回复音量，Judge 确认接话后停止旧回复。':'当前路由或输出不支持语义打断，请改选其他策略。'):
             effective.overlap_policy==='listen_only'?'播放时继续聆听，等待当前回复结束。':'用户说话时可中止当前回复。')}>
             <Select aria-label="打断策略" allowClear virtual={false} placeholder={overlap} value={effective.overlap_policy??undefined}
-              options={[{value:'barge_in_on_speech',label:'允许打断'},
+              options={[{value:'barge_in_on_speech',label:immediateInterruptLabel},
                 ...((semanticInterruptAvailable||semanticInterruptSelected)?[{value:'semantic_interrupt',label:'语义打断',disabled:!semanticInterruptAvailable}]:[]),
                 {value:'listen_only',label:'播放期间聆听'}]} onChange={v=>edit({overlap_policy:v??null})}/>
           </Row>
@@ -293,6 +294,7 @@ export default function ConfigurationPanel({session,app,tab}:{session:Session;ap
           </Row>
           {!tuneSmartTurn&&<Notice>此路由未确认支持原生语义轮次设置。保留已有配置，不自动切换为 VAD。</Notice>}
           {semantic&&smartPresets&&tuneSmartTurn&&<SmartTurnSettings presets={smartPresets} value={d.smart_turn}
+            saved={initial?.smart_turn_saved_parameters}
             legacy={d.silence_ms==null?initial?.smart_turn_legacy:{
               candidate_silence_ms:d.silence_ms,max_silence_ms:Math.max(3000,d.silence_ms),completion_threshold:.5
             }} onChange={smart_turn=>edit({smart_turn})}/>}

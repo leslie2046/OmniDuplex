@@ -15,15 +15,16 @@ def forwarded(defaults, session, *, model="cascade", policy=None):
                                   model, policy or SessionPolicy(model, defaults)))["session"]
 
 
-@pytest.mark.parametrize(("preset", "timing"), [("fast", (300, 2000)), ("balanced", (500, 3000)), ("patient", (1500, 8000))])
+@pytest.mark.parametrize(("preset", "timing"), [("fast", (300, 900)), ("balanced", (500, 1500)), ("patient", (1000, 3000))])
 def test_preset_is_the_exact_native_turn_policy(preset, timing):
-    result = forwarded({"smart_turn": {"preset": preset}}, {})
+    result = forwarded({"smart_turn": {"preset": preset, "preset_version": "console_v1"}}, {})
     assert result["turn_detection"] == {
         "type": "semantic_vad", "create_response": True, "eagerness": "auto",
         **SMART_TURN_PRESETS[preset].model_dump(),
     }
     assert (result["turn_detection"]["candidate_silence_ms"], result["turn_detection"]["max_silence_ms"]) == timing
     assert "smart_turn" not in result and "extra_body" not in result
+    assert "preset_version" not in result["turn_detection"]
 
 
 def test_unchanged_legacy_and_server_vad_do_not_get_new_fields():
@@ -96,3 +97,16 @@ def test_tuned_apps_apply_policy_to_native_audio_input_alias():
         forwarded(defaults, {"turn_detection": {"type": "semantic_vad"}, **payload})
     with pytest.raises(ValueError, match="turn_detection_locked"):
         forwarded(defaults, {"turn_detection": None, "modalities": ["audio", "text"]})
+
+
+@pytest.mark.parametrize(("preset", "timing"), [("fast", (300, 2000)), ("balanced", (500, 3000)), ("patient", (1500, 8000))])
+def test_old_preset_is_unchanged_and_revision_is_app_only(preset, timing):
+    legacy = {"smart_turn": {"preset": preset}, "allow_override": False}
+    wire = forwarded(legacy, {})["turn_detection"]
+    assert (wire["candidate_silence_ms"], wire["max_silence_ms"], wire["completion_threshold"]) == (*timing, .5)
+    assert SessionDefaults.model_validate(legacy).model_dump(exclude_none=True) == legacy
+    custom = {"candidate_silence_ms": 650, "max_silence_ms": 3000, "completion_threshold": .5}
+    with pytest.raises(ValidationError):
+        SessionDefaults(smart_turn={"preset": "custom", "parameters": custom, "preset_version": "console_v1"})
+    with pytest.raises(ValidationError):
+        SessionDefaults(smart_turn={"preset": "balanced", "preset_version": "future"})
