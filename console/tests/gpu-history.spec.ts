@@ -42,6 +42,9 @@ test('离线主机仍可查看数据库历史，缺失区间与 N/A 不补零',a
   const card=panel.getByRole('region',{name:'显存占用',exact:true})
   const use=panel.getByRole('region',{name:'GPU 利用率',exact:true})
   await expect(memory).toBeVisible()
+  const charts=panel.locator('.od-history-trend')
+  await expect(charts).toHaveCount(4)
+  await expect.poll(()=>charts.evaluateAll(nodes=>nodes.map(node=>node.getAttribute('data-variant')))).toEqual(['area', 'line', 'temperature', 'area'])
   await expect(util).toBeVisible()
   await expect(panel.getByText('该指标暂无有效历史采样',{exact:true})).toBeVisible()
   await expect(card.getByText('27.3 GiB',{exact:true})).toBeVisible()
@@ -90,4 +93,3 @@ test('离线主机仍可查看数据库历史，缺失区间与 N/A 不补零',a
   await expect(memory).toBeVisible()
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
 })
-

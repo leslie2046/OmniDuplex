@@ -5,12 +5,12 @@ import './hourly-chart.css'
 export type HourlyPoint = {hour:string; value:number | null}
 export type HourlyReading = {hour:string; pinned:boolean; announce:boolean}
 
-const padding = {left:32,right:16,top:16,bottom:30}
+const padding = {left:42,right:16,top:16,bottom:30}
 const number = new Intl.NumberFormat('zh-CN')
 const seriesOptions = {
-  sessions:{label:'发起会话', color:'--od-blue', dash:[6,4], empty:'所选范围暂无发起会话'},
-  completed:{label:'已完成', color:'--od-blue', dash:[6,4], empty:'所选范围暂无已完成会话'},
-  turns:{label:'对话轮数', color:'--od-violet', dash:[], empty:'所选范围暂无对话轮次'},
+  sessions:{label:'发起会话', color:'--od-chart-line', empty:'所选范围暂无发起会话'},
+  completed:{label:'已完成', color:'--od-chart-line', empty:'所选范围暂无已完成会话'},
+  turns:{label:'对话轮数', color:'--od-chart-bar', empty:'所选范围暂无对话轮次'},
 }
 export function HourlyChart({points,title,note,series,reading,onReadingChange,zone='UTC'}: {
   points:HourlyPoint[]; title:string; note?:string; series:keyof typeof seriesOptions
@@ -20,7 +20,7 @@ export function HourlyChart({points,title,note,series,reading,onReadingChange,zo
   const canvasRef=useRef<HTMLCanvasElement>(null)
   const tipRef=useRef<HTMLDivElement>(null)
   const instructions=useId()
-  const {label,color,dash,empty}=seriesOptions[series]
+  const {label,color,empty}=seriesOptions[series]
   const available=points.some(point=>point.value!==null)
   const maximum=Math.max(0,...points.map(point=>point.value??0))
   const index=reading?points.findIndex(point=>point.hour===reading.hour):-1
@@ -46,9 +46,10 @@ export function HourlyChart({points,title,note,series,reading,onReadingChange,zo
       ctx.font=`${theme.getPropertyValue('--od-caption').trim()} ${theme.getPropertyValue('--od-font').trim()}`
       const {left,top}=padding
       const right=width-padding.right, bottom=height-padding.bottom
-      const step=maximum<6?Math.max(1,Math.ceil(maximum/3)):Math.ceil(maximum/15)*5
+      const step=maximum<6?Math.max(1,Math.ceil(maximum/3)):Math.ceil(maximum/20)*5
       const ceiling=Math.ceil(maximum/step)*step
-      const x=(i:number)=>points.length===1?(left+right)/2:left+(right-left)*i/(points.length-1)
+      const slot=(right-left)/points.length
+      const x=(i:number)=>left+slot*(i+.5)
       const y=(value:number)=>bottom-(bottom-top)*value/ceiling
       ctx.strokeStyle=grid
       ctx.fillStyle=muted
@@ -65,24 +66,66 @@ export function HourlyChart({points,title,note,series,reading,onReadingChange,zo
         const hour=points[tick].hour
         ctx.fillText(points.length>24?zonedDate(hour,zone).slice(5):zonedClock(hour,zone).slice(0,5),x(tick),bottom+19)
       }
-      if(index>=0){
-        ctx.strokeStyle=muted;ctx.setLineDash([3,4]);ctx.beginPath()
-        ctx.moveTo(x(index),top);ctx.lineTo(x(index),bottom);ctx.stroke()
-      }
-      ctx.strokeStyle=ink;ctx.lineWidth=2;ctx.setLineDash(dash);ctx.beginPath()
-      let connected=false
-      points.forEach(({value},i)=>{
-        if(value===null){connected=false;return}
-        if(connected)ctx.lineTo(x(i),y(value))
-        else ctx.moveTo(x(i),y(value))
-        connected=true
-      })
-      ctx.stroke();ctx.setLineDash([])
       ctx.fillStyle=ink
-      points.forEach(({value},i)=>{
-        if(value===null||(points.length>24&&i!==index))return
-        ctx.beginPath();ctx.arc(x(i),y(value),i===index?5:3,0,2*Math.PI);ctx.fill()
-      })
+      if(series==='turns'){
+        const barWidth=Math.min(32,slot*.64)
+        points.forEach(({value},i)=>{
+          if(!value)return
+          const h=bottom-y(value)
+          ctx.beginPath()
+          ctx.roundRect(x(i)-barWidth/2,y(value),barWidth,h,[2,2,0,0])
+          ctx.fill()
+        })
+      }else{
+        const shade=ctx.createLinearGradient(0,top,0,bottom)
+        shade.addColorStop(0,ink)
+        shade.addColorStop(1,theme.getPropertyValue('--od-chart-fade').trim())
+        ctx.strokeStyle=ink
+        ctx.lineWidth=2
+        // Fill each contiguous run independently so missing hours remain gaps.
+        let start=0
+        points.forEach(({value},i)=>{
+          if(value===null){start=i+1;return}
+          const previous=points[i-1]?.value
+          if(previous==null){
+            ctx.beginPath()
+            ctx.moveTo(x(i),y(value))
+          }else{
+            const mid=x(i)-slot/2
+            ctx.bezierCurveTo(mid,y(previous),mid,y(value),x(i),y(value))
+          }
+          if(points[i+1]?.value!=null)return
+          if(start===i){
+            ctx.beginPath()
+            ctx.arc(x(i),y(value),3,0,2*Math.PI)
+            ctx.fill()
+            return
+          }
+          ctx.stroke()
+          ctx.lineTo(x(i),bottom)
+          ctx.lineTo(x(start),bottom)
+          ctx.save()
+          ctx.fillStyle=shade
+          ctx.globalAlpha=.53
+          ctx.fill()
+          ctx.restore()
+        })
+      }
+      if(index>=0){
+        ctx.lineWidth=1
+        ctx.strokeStyle=ink
+        ctx.setLineDash([3,4])
+        ctx.beginPath()
+        ctx.moveTo(x(index),top);ctx.lineTo(x(index),bottom);ctx.stroke()
+        if(selected?.value!=null){
+          ctx.setLineDash([])
+          ctx.strokeStyle=theme.getPropertyValue('--od-surface').trim()
+          ctx.beginPath()
+          ctx.arc(x(index),y(selected.value),4,0,2*Math.PI)
+          ctx.fill()
+          ctx.stroke()
+        }
+      }
       const tip=tipRef.current
       if(tip&&index>=0){
         const pointX=x(index),tipWidth=tip.offsetWidth
@@ -96,12 +139,12 @@ export function HourlyChart({points,title,note,series,reading,onReadingChange,zo
     const theme=new MutationObserver(draw)
     theme.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']})
     return ()=>{resize.disconnect();theme.disconnect()}
-  },[points,index,maximum,color,dash,zone])
+  },[points,index,maximum,color,series,selected,zone,reading?.pinned])
 
   function pointAt(event:PointerEvent<HTMLCanvasElement>|MouseEvent<HTMLCanvasElement>){
     const bounds=event.currentTarget.getBoundingClientRect()
     const ratio=(event.clientX-bounds.left-padding.left)/Math.max(1,bounds.width-padding.left-padding.right)
-    return points[Math.max(0,Math.min(points.length-1,Math.round(ratio*(points.length-1))))]
+    return points[Math.max(0,Math.min(points.length-1,Math.floor(ratio*points.length)))]
   }
 
   function selectPoint(point:HourlyPoint,pinned:boolean,announce:boolean){

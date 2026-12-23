@@ -6,7 +6,12 @@ import './history-trend.css'
 export type TrendPoint={slot:number;x:number;time:number;values:readonly (number|null)[];observed?:boolean}
 export type TrendReading={slot:number;pinned:boolean;announce:boolean}
 export type TrendWindow={start:number;end:number}
+const variants={
+  line:'--od-chart-line',area:'--od-chart-line',bar:'--od-chart-bar',
+  failure:'--od-danger',temperature:'--od-warning',
+}
 type Props={
+  variant?:keyof typeof variants
   title:string;unit:string;labels:readonly string[];points:readonly TrendPoint[];range:TrendWindow;zone:ConsoleTimeZone;
   reading:TrendReading|null;onReadingChange:(reading:TrendReading|null)=>void;
   ceiling?:number;kind:'bucket'|'sample';note?:string;latestNote?:string;empty:string
@@ -18,7 +23,7 @@ const valueLabel=(value:number|null,unit:string)=>value==null?'—':number.forma
 const usable=(v:number|null|undefined):v is number=>typeof v==='number'&&Number.isFinite(v)
 const timestamp=(time:number,zone:ConsoleTimeZone)=>zonedDate(time,zone)+' '+zonedClock(time,zone)
 
-export function HistoryTrend({title,unit,labels,points,range,zone,reading,onReadingChange,ceiling,kind,note,latestNote,empty}:Props){
+export function HistoryTrend({title,unit,labels,points,range,zone,variant='line',reading,onReadingChange,ceiling,kind,note,latestNote,empty}:Props){
   const instructions=useId()
   const canvas=useRef<HTMLCanvasElement>(null)
   const tooltip=useRef<HTMLDivElement>(null)
@@ -26,9 +31,9 @@ export function HistoryTrend({title,unit,labels,points,range,zone,reading,onRead
     const latest:({point:TrendPoint;value:number}|null)[]=labels.map(()=>null)
     let min=0,max=0
     for(const point of points)point.values.forEach((v,i)=>{if(usable(v)){latest[i]={point,value:v};min=Math.min(min,v);max=Math.max(max,v)}})
-    const step=Math.max(0.25,Math.ceil((max-min)/4))
+    const step=variant==='failure'?Math.max(.25,Math.ceil(max)/4):Math.max(.25,Math.ceil((max-min)/4))
     return {latest,min:Math.floor(min/step)*step,max:Math.max(ceiling??0,Math.ceil(max/step)*step,1),valid:latest.some(Boolean)}
-  },[points,labels,ceiling])
+  },[points,labels,ceiling,variant])
   const current=reading?points.findIndex(p=>p.slot===reading.slot):-1
   const point=current<0?null:points[current]
   const fullTime=(time:number)=>timestamp(time,zone)+' '+consoleZone(zone).label
@@ -48,7 +53,7 @@ export function HistoryTrend({title,unit,labels,points,range,zone,reading,onRead
       ctx.scale(ratio,ratio)
       const style=getComputedStyle(el)
       const token=(name:string)=>style.getPropertyValue(name).trim()
-      const colors=[token('--od-blue'),token('--od-violet')]
+      const colors=[token(variants[variant]),token('--od-violet')]
       const bottom=height-pad.bottom,right=width-pad.right
       const y=(v:number)=>bottom-(bottom-pad.top)*(v-stats.min)/(stats.max-stats.min)
       ctx.font=token('--od-caption')+' '+token('--od-font')
@@ -66,28 +71,69 @@ export function HistoryTrend({title,unit,labels,points,range,zone,reading,onRead
         const label=range.end-range.start>86400000?zonedDate(time,zone).slice(5):zonedClock(time,zone).slice(0,5)
         ctx.fillText(label,pad.left+fraction*(right-pad.left),bottom+19)
       }
-      if(point){
-        const x=localX(point.x,width)
-        ctx.strokeStyle=token('--od-muted');ctx.setLineDash([3,4]);ctx.beginPath();ctx.moveTo(x,pad.top);ctx.lineTo(x,bottom);ctx.stroke()
-      }
       labels.forEach((_,i)=>{
-        ctx.strokeStyle=colors[i%colors.length];ctx.fillStyle=colors[i%colors.length];ctx.lineWidth=2
-        ctx.setLineDash(i?[6,4]:[]);ctx.beginPath()
-        let prev=false
-        for(const p of points){
-          const v=p.values[i]
-          if(!usable(v)){prev=false;continue}
-          const px=localX(p.x,width)
-          if(prev)ctx.lineTo(px,y(v));else ctx.moveTo(px,y(v))
-          prev=true
+        const ink=colors[i%colors.length]
+        ctx.strokeStyle=ink
+        ctx.fillStyle=ink
+        if(variant==='bar'){
+          const slot=(right-pad.left)/points.length
+          for(const p of points){
+            const v=p.values[i]
+            if(!usable(v)||v<=0)continue
+            const px=localX(p.x,width)
+            // Keep partial first and last buckets inside the selected interval.
+            const half=Math.min(slot*.34,px-pad.left,right-px)
+            ctx.fillRect(px-half,y(v),2*half,bottom-y(v))
+          }
+          return
         }
-        ctx.stroke();ctx.setLineDash([])
+        ctx.lineWidth=1.7
+        ctx.setLineDash(i?[5,4]:[])
+        const shade=ctx.createLinearGradient(0,pad.top,0,bottom)
+        shade.addColorStop(0,ink)
+        shade.addColorStop(1,token('--od-chart-fade'))
+        let start=0
         points.forEach((p,j)=>{
-          const v=p.values[i],active=p===point
-          if(!usable(v)||(!active&&points.length>32&&(usable(points[j-1]?.values[i])||usable(points[j+1]?.values[i]))))return
-          ctx.beginPath();ctx.arc(localX(p.x,width),y(v),active?4:2.5,0,2*Math.PI);ctx.fill()
+          const v=p.values[i]
+          if(!usable(v)){start=j+1;return}
+          const px=localX(p.x,width)
+          if(start===j){
+            ctx.beginPath()
+            ctx.moveTo(px,y(v))
+          }else ctx.lineTo(px,y(v))
+          if(usable(points[j+1]?.values[i]))return
+          if(start===j){
+            ctx.beginPath()
+            ctx.arc(px,y(v),2.5,0,2*Math.PI)
+            ctx.fill()
+            return
+          }
+          ctx.stroke()
+          // Close each sampled run separately. Missing readings must stay blank.
+          if(variant==='area'){
+            ctx.lineTo(px,bottom)
+            ctx.lineTo(localX(points[start].x,width),bottom)
+            ctx.save()
+            ctx.fillStyle=shade
+            ctx.globalAlpha=.42
+            ctx.fill()
+            ctx.restore()
+          }
         })
       })
+      if(point){
+        const x=localX(point.x,width)
+        ctx.lineWidth=1
+        ctx.strokeStyle=token('--od-muted')
+        ctx.setLineDash([3,4])
+        ctx.beginPath();ctx.moveTo(x,pad.top);ctx.lineTo(x,bottom);ctx.stroke()
+        ctx.setLineDash([])
+        point.values.forEach((v,i)=>{
+          if(!usable(v))return
+          ctx.fillStyle=colors[i%colors.length]
+          ctx.beginPath();ctx.arc(x,y(v),4,0,2*Math.PI);ctx.fill()
+        })
+      }
       const tip=tooltip.current
       if(tip&&point){
         const px=localX(point.x,width),w=tip.offsetWidth,preferred=px>width*.57?px-w-12:px+12
@@ -99,7 +145,7 @@ export function HistoryTrend({title,unit,labels,points,range,zone,reading,onRead
     resize.observe(el)
     theme.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']})
     return ()=>{resize.disconnect();theme.disconnect()}
-  },[points,point,range,labels,zone,stats])
+  },[points,point,range,labels,zone,stats,variant,reading?.pinned])
   const select=(i:number,pinned:boolean,announce:boolean)=>{
     const next=points[Math.max(0,Math.min(points.length-1,i))]
     if(next&&(next.slot!==reading?.slot||reading.pinned!==pinned||reading.announce!==announce))onReadingChange({slot:next.slot,pinned,announce})
@@ -117,12 +163,19 @@ export function HistoryTrend({title,unit,labels,points,range,zone,reading,onRead
     const dest=({ArrowLeft:i-1,ArrowRight:i+1,Home:0,End:points.length-1} as Record<string,number>)[e.key]
     if(dest!==undefined){e.preventDefault();select(dest,!!reading?.pinned,true)}
   }
-  return <section className="panel od-hourly-chart od-history-trend" aria-label={title}>
-    <div className="title"><h2>{title}</h2></div>
+  const latest=stats.latest[0]
+  const displayTime=point?.time??latest?.point.time
+  return <section className="panel od-hourly-chart od-history-trend" data-variant={variant} aria-label={title}>
+    <div className="od-history-header">
+      <div><h2>{title}</h2>
+        <div className="od-history-legends">{labels.map((label,i)=><small key={label} className={'od-hourly-legend'+(i?' od-history-secondary':'')}>{label}</small>)}</div>
+      </div>
+      {stats.valid&&<div className="od-history-stat">
+        <small title={displayTime==null?undefined:fullTime(displayTime)}>{point?zonedClock(point.time,zone).slice(0,5):latestNote??(kind==='sample'?'最近有效采样':'最近有效桶')}</small>
+        <strong>{valueLabel(point?point.values[0]:latest?.value??null,unit)}</strong>
+      </div>}
+    </div>
     {!stats.valid?<p className="od-hourly-empty" role="status">{empty}</p>:<>
-      <div className="od-history-stat">{stats.latest.map((item,i)=><div key={labels[i]}><small>{labels[i]} · {latestNote??(kind==='sample'?'最近有效采样':'最近有效桶')}</small>
-        <strong>{item?number.format(item.value):'—'} {item&&<small>{unit}</small>}</strong>
-        {item&&<small>{timestamp(item.point.time,zone)}</small>}</div>)}</div>
       <div className="od-hourly-plot"><canvas ref={canvas} tabIndex={0} aria-label={title+'图表'} aria-describedby={instructions}
         onPointerMove={e=>{if(e.pointerType==='mouse'&&!reading?.pinned)select(hit(e),false,false)}}
         onPointerLeave={()=>{if(reading&&!reading.pinned)onReadingChange(null)}}
@@ -135,7 +188,6 @@ export function HistoryTrend({title,unit,labels,points,range,zone,reading,onRead
           <dl>{labels.map((label,i)=><div key={label}><dt>{label}</dt><dd>{valueLabel(point.values[i]??null,unit)}</dd></div>)}</dl>
           {reading?.pinned&&<small>已固定 · 再点取消 / Esc</small>}
         </div>}</div>
-      <div className="od-history-legends">{labels.map((label,i)=><small key={label} className={'od-hourly-legend'+(i?' od-history-secondary':'')}>{label}{i?'（虚线）':''}</small>)}</div>
       {note&&<small>{note}</small>}
     </>}
     <span id={instructions} className="od-chart-sr">使用左右方向键选点，回车固定，按 Esc 清除选中。</span>
