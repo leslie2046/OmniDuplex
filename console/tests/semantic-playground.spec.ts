@@ -103,6 +103,60 @@ for(const remote of [false,true])test(`开口先降音，No 恢复同一播放�
   await page.getByRole('button',{name:'结束通话',exact:true}).click()
 })
 
+for(const remote of [false,true])test(`语义打断可在旧音频及 Judge 等待时热切输出：${remote?'API ASR':'本地 ASR'}`,async({page})=>{
+  if(remote)await useApiAsr(page)
+  let emit=(_event:object)=>{}
+  const frames:{type:string;response_id?:string;request_id?:string;audio?:boolean}[]=[]
+  await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
+    emit=event=>ws.send(JSON.stringify(event))
+    ws.onMessage(raw=>{
+      const event=JSON.parse(String(raw))
+      frames.push(event)
+      if(event.type==='session.update'){
+        const ack=playgroundOpened(event,{omniduplex_semantic_interrupt:true})
+        emit({...ack,console_playground_output:{...ack.console_playground_output,can_update:true}})
+      }
+    })
+  })
+  await chooseSemantic(page)
+  const speaker=page.getByRole('button',{name:'语音输出'})
+  await expect(speaker).toBeEnabled()
+  emit({type:'response.created',response:{id:'speaking'}})
+  emit({type:'response.audio.delta',response_id:'speaking',delta:longPcm})
+  emit({type:'input_audio_buffer.speech_started',item_id:'probing'})
+  emit({type:'input_audio_buffer.speech_stopped',item_id:'probing'})
+  await speaker.click()
+  const updates=()=>frames.filter(frame=>frame.type==='console.output.update')
+  await expect.poll(()=>updates().length).toBe(1)
+  expect(updates()[0].audio).toBe(false)
+  await expect(speaker).toHaveAttribute('aria-pressed','true')
+  const acknowledge=(i:number,audio:boolean)=>emit({type:'session.updated',session:{omniduplex_semantic_interrupt:true},
+    console_playground_output:{request_id:updates()[i].request_id,audio,can_update:true}})
+  acknowledge(0,false)
+  await expect(speaker).toHaveAttribute('aria-pressed','false')
+  emit({type:'overlap.decision',reason:'semantic_interrupt_restore',metadata:{input_item_id:'probing',response_id:'speaking'}})
+  emit({type:'response.done',response:{id:'speaking',status:'completed'}})
+  const playback=()=>frames.filter(frame=>frame.type==='playback.ack').map(frame=>frame.response_id)
+  await expect.poll(playback).toEqual(['speaking'])
+  emit({type:'response.created',response:{id:'text-only'}})
+  emit({type:'response.output_text.delta',response_id:'text-only',delta:'现在仅回复文本'})
+  emit({type:'response.done',response:{id:'text-only',status:'completed'}})
+  await expect(page.getByRole('log')).toContainText('现在仅回复文本')
+  expect(playback()).toEqual(['speaking'])
+  await speaker.click()
+  await expect.poll(()=>updates().length).toBe(2)
+  expect(updates()[1].audio).toBe(true)
+  acknowledge(1,true)
+  await expect(speaker).toHaveAttribute('aria-pressed','true')
+  emit({type:'response.created',response:{id:'audio-again'}})
+  emit({type:'response.audio.delta',response_id:'audio-again',delta:shortPcm})
+  emit({type:'response.done',response:{id:'audio-again',status:'completed'}})
+  await expect.poll(playback).toEqual(['speaking','audio-again'])
+  expect(frames.some(frame=>frame.type==='input_audio_buffer.append')).toBe(true)
+  expect(frames.filter(frame=>frame.type==='session.update')).toHaveLength(1)
+  expect(frames.some(frame=>frame.type==='output_audio_buffer.clear'||frame.type==='response.cancel')).toBe(false)
+})
+
 for(const remote of [false,true])test(`旧 Head 不确认时明确提示，不上传麦克风帧：${remote?'API ASR':'本地 ASR'}`,async({page})=>{
   if(remote)await useApiAsr(page)
   const types:string[]=[]

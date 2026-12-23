@@ -24,7 +24,9 @@ class CascadeOutputRoute(unittest.TestCase):
                      "METADATA_ID":"output_id", "CONSOLE_OUTPUT_RUNTIME":"hot",
                      "TTS_KEYS":keys, "DEFAULT_PROMPT":"default prompt",
                      "api_stage_enabled":lambda _:False, "shared":lambda _:True,
-                     "DuplexRuntimeConfigError":ValueError}
+                     "DuplexRuntimeConfigError":ValueError,
+                     "resolve_judge_config":lambda stage: stage,
+                     "JudgeSpec":Box(for_model_config=lambda _:Box(format="chat_yes_no"))}
         exec(compile(ast.Module(body=[method], type_ignores=[]), str(path), "exec"), namespace)
         update = namespace["runtime_config_for_update"]
         config = Box(extra_body={"realtime_metadata":{"output_id":"fixture"}}, instructions=None, voice=None)
@@ -48,9 +50,16 @@ class CascadeOutputRoute(unittest.TestCase):
         plugin.streaming_asr = False
         config.extra_body = {}
         self.assertNotIn("hot", update(plugin, config, {"hot":True}))
-        config.extra_body = {"realtime_metadata":{"output_id":"fixture"}, "semantic":True}
+        config.extra_body = {"realtime_metadata":{"output_id":"fixture"}, "semantic":True,
+                             "realtime_turn_detection":{"type":"semantic_vad", "create_response":True}}
+        config.overlap_policy, config.playback_commit_policy = "listen_only", "ack_only"
+        config.resolved_modalities = ["text", "audio"]
         with self.assertRaisesRegex(ValueError, "Semantic interrupt is unavailable"):
             update(plugin, config, {"hot":True})
+        plugin.semantic_judge_stage, plugin.semantic_judge_spec = object(), None
+        negotiated = update(plugin, config, {})
+        self.assertTrue(negotiated["hot"])
+        self.assertTrue(negotiated["semantic_state"])
 
     def test_text_request_finishes_at_llm_without_tts_and_prior_audio_request_is_unchanged(self):
         path = (Path(__file__).resolve().parents[1]

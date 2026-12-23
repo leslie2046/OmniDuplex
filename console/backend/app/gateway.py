@@ -36,6 +36,13 @@ from .gateway_routing import choose
 
 CHECK_INTERVAL = 1.0
 AUTH_TIMEOUT = 5.0
+# Expose only stable Gateway-owned categories to authenticated Playground
+# connections. Never surface exceptions, provider text or addressing details.
+BROWSER_CLOSE_REASONS = frozenset({
+    "asr_route_unconfirmed", "authorization_error", "invalid_frame", "lease_expired",
+    "llm_route_unconfirmed", "revoked", "semantic_interrupt_unavailable",
+    "tts_route_unconfirmed", "upstream_closed", "upstream_error",
+})
 
 
 class ServiceUnderMaintenance(Exception):
@@ -295,7 +302,11 @@ async def relay(socket, upstream, engine, cfg, grant):
                         internal_route(event)
                     playground.prepare_native(event, request_id)
 
-                payload = native_event(event, grant.model, policy, internal_route=prepare_native,
+                # This browser-only command was already validated against the
+                # admission snapshot by next_output. The proven Native narrow
+                # path must not rebuild turn settings, route or provider bindings.
+                update_policy = None if output_change and playground.output_only else policy
+                payload = native_event(event, grant.model, update_policy, internal_route=prepare_native,
                                        hosted_llm=grant.binding is not None and not is_local(grant.binding),
                                        semantic_allowed=semantic_allowed, semantic_route=app_semantic_route,
                                        playground_text_input=(
@@ -463,6 +474,9 @@ def gateway_router(cfg: Settings, engine: Engine):
             with suppress(SQLAlchemyError, TimeoutError):
                 await asyncio.wait_for(asyncio.to_thread(finish, engine, grant, reason), AUTH_TIMEOUT)
             with suppress(WebSocketDisconnect, RuntimeError):
-                await socket.close(code=code)
+                if grant.key_id is None and reason in BROWSER_CLOSE_REASONS:
+                    await socket.close(code=code, reason=reason)
+                else:
+                    await socket.close(code=code)
 
     return api

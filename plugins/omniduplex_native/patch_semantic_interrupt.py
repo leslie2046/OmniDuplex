@@ -41,8 +41,11 @@ EDITS = [
 """),
     ("        elif isinstance(command, UpdateSession):\n            await self.control.on_session_update(dict(command.patch), realtime_event_id=command.event_id)\n",
      """        elif isinstance(command, UpdateSession):
-            self._semantic_interrupt.invalidate()
-            await self.control.on_session_update(dict(command.patch), realtime_event_id=command.event_id)
+            from omniduplex_native.patch_console_output_modes import apply_output_only
+            payload = dict(command.patch)
+            if not apply_output_only(self, payload, event_id=command.event_id):
+                self._semantic_interrupt.invalidate()
+                await self.control.on_session_update(payload, realtime_event_id=command.event_id)
 """),
     ("    def _on_clear_input(self) -> None:\n",
      """    def _on_clear_input(self) -> None:

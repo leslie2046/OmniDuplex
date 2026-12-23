@@ -9,6 +9,7 @@ UPDATE = "console.output.update"
 ERROR = "console.output.error"
 NATIVE_ID = "omniduplex_console_output_id"
 NATIVE_CAPABLE = "omniduplex_console_output_updates"
+NATIVE_OUTPUT_ONLY = "omniduplex_console_output_only"
 _VALID_ID = re.compile(r"pg-[a-f0-9-]{36}")
 
 
@@ -28,6 +29,7 @@ class PlaygroundModes:
         self.text = None
         self.audio = None
         self.hot = False
+        self.output_only = False
         self.pending = None
         self.seen_ids = set()
 
@@ -89,7 +91,10 @@ class PlaygroundModes:
             # This metadata is not on the public client allowlist. Native
             # persists it through normal configuration and echoes it with the
             # effective modalities in the actual session.updated.
-            event["session"]["metadata"] = {NATIVE_ID: request_id}
+            metadata = {NATIVE_ID: request_id}
+            if self.output_only and self.pending and request_id == self.pending[0] and not self.pending[2]:
+                metadata[NATIVE_OUTPUT_ONLY] = True
+            event["session"]["metadata"] = metadata
 
     def reconcile(self, event):
         if not self.negotiated:
@@ -106,10 +111,13 @@ class PlaygroundModes:
         if not isinstance(session, dict):
             return event
         capability = session.pop(NATIVE_CAPABLE, None) is True
+        orthogonal = session.pop(NATIVE_OUTPUT_ONLY, None) is True
         meta = session.get("metadata")
         echoed = meta.pop(NATIVE_ID, None) if isinstance(meta, dict) else None
-        if isinstance(meta, dict) and not meta:
-            session.pop("metadata", None)
+        if isinstance(meta, dict):
+            meta.pop(NATIVE_OUTPUT_ONLY, None)
+            if not meta:
+                session.pop("metadata", None)
         if pending is None or echoed != pending[0]:
             return event
         id_, requested, initial = pending
@@ -128,9 +136,15 @@ class PlaygroundModes:
                 self.pending = None
                 return {"type": ERROR, "request_id": id_, "code": "playground_output_rejected"}
             return event
+        was_output_only = self.output_only
+        if not initial and was_output_only and not (orthogonal and capability):
+            return event
         self.pending = None
         self.audio = audio
+        # A new Head positively acknowledges the output-only path. Never use
+        # the ordinary update on a semantic session, or silently downgrade.
+        self.output_only = bool(capability and orthogonal and self.cascade and self.defaults.allow_override)
         self.hot = bool(capability and self.cascade and self.defaults.allow_override
-                        and session.get(SEMANTIC_INTERRUPT) is not True)
+                        and (self.output_only or session.get(SEMANTIC_INTERRUPT) is not True))
         event[OPEN_ACK] = {"request_id": id_, "audio": audio, "can_update": self.hot}
         return event

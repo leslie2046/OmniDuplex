@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
 from app import gateway
-from app.playground_modes import ERROR, START, NATIVE_CAPABLE, NATIVE_ID, OPEN_ACK, UPDATE, PlaygroundModes
-from app.protocol import ASR_ACK_FIELD, ASR_ROUTE_FIELD, LLM_ACK_FIELD, ROUTE_FIELD
+from app.playground_modes import ERROR, START, NATIVE_CAPABLE, NATIVE_ID, NATIVE_OUTPUT_ONLY, OPEN_ACK, UPDATE, PlaygroundModes
+from app.protocol import ASR_ACK_FIELD, ASR_ROUTE_FIELD, LLM_ACK_FIELD, ROUTE_FIELD, SEMANTIC_INTERRUPT
 from app.api_route_proof import TTS_ACK_FIELD, TTS_ROUTE_FIELD, TTS_WIRE_PARAMETERS
 from app.session_defaults import SessionDefaults
 from tests.test_shared_cascade import settings
@@ -41,6 +41,18 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
                     with self.subTest(asr=api_asr, llm=api_llm, tts=api_tts, audio=initial_audio, input=input_mode):
                         await asyncio.wait_for(self.exercise(input_mode, initial_audio, api_asr, api_llm, api_tts), timeout=2)
 
+    async def test_semantic_output_only_keeps_local_and_signed_provider_bindings(self):
+        for asr, llm, tts in product((False, True), repeat=3):
+            for semantic in ("app", "override"):
+                with self.subTest(asr=asr, llm=llm, tts=tts, semantic=semantic):
+                    await asyncio.wait_for(self.exercise("voice", True, asr, llm, tts,
+                                                        semantic=semantic, output_only=True), 2)
+
+    async def test_new_output_only_routes_both_input_modes_and_starting_outputs(self):
+        for mode, audio in product(("voice", "text"), (False, True)):
+            with self.subTest(mode=mode, audio=audio):
+                await asyncio.wait_for(self.exercise(mode, audio, True, True, True, output_only=True), 2)
+
     async def test_hot_ack_with_changed_tts_route_closes_without_claiming_success(self):
         await asyncio.wait_for(self.exercise("text", True, api_tts=True, wrong_tts_ack=True), timeout=2)
 
@@ -52,11 +64,12 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(self.exercise("text", False, dedicated=True), timeout=2)
 
     async def exercise(self, input_mode, initial_audio, api_asr=False, api_llm=False, api_tts=False,
-                       wrong_tts_ack=False, old_head=False, dedicated=False):
+                       wrong_tts_ack=False, old_head=False, dedicated=False, semantic=None, output_only=False):
         llm = Box(id="llm", worker_route="managed", connection_ref="model:f", model_id="f") if api_llm else None
         asr = Box(worker_route="speech", connection_ref="asr:f", model_id="f") if api_asr else None
         tts = Box(worker_route="odt_"+"e"*60, connection_ref="tts:f", model_id="f") if api_tts else None
-        grant = gateway.Grant("s", 1, "app", 1, "cascade", "ws://fixture", None, "session", defaults={},
+        defaults = {"overlap_policy": "semantic_interrupt", "vad_mode": "semantic_vad"} if semantic == "app" else {}
+        grant = gateway.Grant("s", 1, "app", 1, "cascade", settings().cascade_managed_upstream, None, "session", defaults=defaults,
                               binding=llm, asr_binding=asr, tts_binding=tts, tts_parameters={"voice":"default"},
                               tts_profile=(Box(), "fixture") if api_tts else None)
         bound_options = {"voice":"temporary", "speed_ratio":1.1}
@@ -65,12 +78,17 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
             proof_fields[ASR_ACK_FIELD] = asr.worker_route
         if tts:
             proof_fields[TTS_ACK_FIELD] = tts.worker_route
+        if semantic:
+            proof_fields[SEMANTIC_INTERRUPT] = True
+        capabilities = {} if old_head else {NATIVE_CAPABLE: True}
+        if output_only:
+            capabilities[NATIVE_OUTPUT_ONLY] = True
         client, native, outgoing = asyncio.Queue(), asyncio.Queue(), asyncio.Queue()
         messages, synthesis = [], []
         applied_audio = initial_audio
         local_tts = {"tts_speaker": "Serena", "tts_instruct": "温柔朗读"}
         applied_tts = {}
-        first, change = rid(), rid()
+        first, change, reverse = rid(), rid(), rid()
         response_number = 0
 
         async def receive():
@@ -86,8 +104,8 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
                 messages.append(event)
                 if event["type"] == "session.update":
                     session = event["session"]
-                    expected_audio = event["event_id"] == first and initial_audio or event["event_id"] == change and not initial_audio
-                    self.assertion(session, expected_audio)
+                    expected_audio = not initial_audio if event["event_id"] == change else initial_audio
+                    self.assertion(session, expected_audio, output_only and event["event_id"] != first)
                     expected_routes = {ROUTE_FIELD:api_llm, ASR_ROUTE_FIELD:api_asr, TTS_ROUTE_FIELD:api_tts}
                     extra = session.get("extra_body", {})
                     if event["event_id"] == first:
@@ -95,8 +113,11 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
                             assert (field in extra) == expected
                         if api_tts:
                             assert extra.get(TTS_WIRE_PARAMETERS) == bound_options
+                        assert bool(extra.get(SEMANTIC_INTERRUPT)) == bool(semantic)
                     else:
                         assert not set(expected_routes).intersection(extra), "hot update must not reauthorize route"
+                        if output_only:
+                            assert set(session) == {"model", "modalities", "metadata"}, session
                         assert TTS_WIRE_PARAMETERS not in extra, "hot update must not overwrite admitted TTS options"
                     applied_audio = expected_audio
                     if event["event_id"] == first:
@@ -116,7 +137,7 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
                         **proof_fields,
                         **({TTS_ACK_FIELD:"different-route"} if wrong_tts_ack and event["event_id"] == change else {}),
                         "modalities": session["modalities"],
-                        "metadata": session["metadata"], **({} if old_head else {NATIVE_CAPABLE:True}),
+                        "metadata": {NATIVE_ID: session["metadata"][NATIVE_ID]}, **capabilities,
                     }})
                 if event["type"] == "response.create":
                     response_number += 1
@@ -127,9 +148,9 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
                     await native.put({"type": "response.done", "response": {"id": response_id, "status": "completed"}})
 
             @staticmethod
-            def assertion(session, audio):
+            def assertion(session, audio, narrow):
                 assert session["modalities"] == (["text", "audio"] if audio else ["text"])
-                assert set(session["metadata"]) == {NATIVE_ID}
+                assert set(session["metadata"]) == ({NATIVE_ID, NATIVE_OUTPUT_ONLY} if narrow else {NATIVE_ID})
                 assert START not in session.get("extra_body", {})
 
             async def __aiter__(self):
@@ -147,6 +168,10 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
             task = asyncio.create_task(gateway.relay(socket, Upstream(), None, cfg, grant))
             try:
                 initial = browser_open(first, input_mode, initial_audio)
+                if semantic == "override":
+                    initial["session"]["overlap_policy"] = "listen_only"
+                    initial["session"]["turn_detection"].update(create_response=True, interrupt_response=False)
+                    initial["session"]["extra_body"][SEMANTIC_INTERRUPT] = True
                 if api_tts:
                     initial["session"]["extra_body"]["tts_parameters"] = bound_options
                 else:
@@ -155,6 +180,7 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
                 a = await outgoing.get()
                 self.assertEqual(a[OPEN_ACK], {"request_id": first, "audio": initial_audio, "can_update": not old_head})
                 self.assertNotIn(NATIVE_ID, json.dumps(a))
+                self.assertNotIn(NATIVE_OUTPUT_ONLY, json.dumps(a))
                 self.assertEqual(messages[0]["session"]["turn_detection"] is None, input_mode == "text")
                 if input_mode == "voice":
                     await client.put({"type": "input_audio_buffer.append", "audio": "AAAA"})
@@ -183,7 +209,20 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
                 await client.put({"type": "response.create"})
                 self.assertEqual((await outgoing.get())["type"], "response.created")
                 self.assertEqual((await outgoing.get())["type"], "response.done")
-                self.assertEqual(synthesis, [bound_options if api_tts else local_tts])
+                expected_options = bound_options if api_tts else local_tts
+                self.assertEqual(synthesis, [expected_options])
+                if output_only:
+                    # Repeated request IDs are rejected; a fresh reverse still
+                    # works after a real audio append and a text-only response.
+                    if input_mode == "voice":
+                        await client.put({"type": "input_audio_buffer.append", "audio": "AAAA"})
+                    await client.put({"type": UPDATE, "request_id": reverse, "audio": initial_audio})
+                    self.assertEqual((await outgoing.get())[OPEN_ACK],
+                                     {"request_id": reverse, "audio": initial_audio, "can_update": True})
+                    await client.put({"type": "response.create"})
+                    self.assertEqual((await outgoing.get())["type"], "response.created")
+                    self.assertEqual((await outgoing.get())["type"], "response.done")
+                    self.assertEqual(synthesis, [expected_options] * (1 + int(initial_audio)))
                 await client.put(None)
                 self.assertEqual(await task, ("client_closed", 1000))
             finally:
@@ -302,6 +341,21 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
                                 (dict(allow_override=False, output_text=False), False)):
             with self.subTest(options=options), self.assertRaises(ValueError):
                 self.bridge(**options).initial(browser_open(rid(), "text", True), already_open=opened)
+
+    def test_new_ack_is_never_advertised_when_locked_or_used_without_sticky_permission(self):
+        for app_lock, model, native_cap in ((True, True, True), (False, False, True), (False, True, False)):
+            b, key = self.bridge(allow_override=not app_lock, cascade=model), rid()
+            b.initial(browser_open(key, "voice", True))
+            event = self.confirm(b, key, True, native_cap, **{NATIVE_OUTPUT_ONLY: True, SEMANTIC_INTERRUPT: True})
+            self.assertFalse(event[OPEN_ACK]["can_update"])
+            self.assertNotIn(NATIVE_OUTPUT_ONLY, event["session"])
+        b, key, change = self.bridge(), rid(), rid()
+        b.initial(browser_open(key, "voice", True))
+        self.assertTrue(self.confirm(b, key, True, **{NATIVE_OUTPUT_ONLY: True, SEMANTIC_INTERRUPT: True})[OPEN_ACK]["can_update"])
+        b.next_output({"type": UPDATE, "request_id": change, "audio": False})
+        self.assertNotIn(OPEN_ACK, self.confirm(b, change, False, **{SEMANTIC_INTERRUPT: True}))
+        self.assertIsNotNone(b.pending)
+        self.assertTrue(b.audio)
 
     def test_only_own_error_releases_pending(self):
         b, key, change = self.bridge(), rid(), rid()

@@ -1,5 +1,5 @@
 import {immediateInterruptLabel} from './interruption-labels'
-import { memo, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { Fragment, memo, useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -120,10 +120,10 @@ function UserMessage({line}:{line:Line}){
   </div>
 }
 
-function AssistantGroup({children}:{children:ReactNode}){
+function AssistantGroup({children,continuation=false}:{children:ReactNode;continuation?:boolean}){
   return <div className="pgUtterance" data-speaker="assistant">
-    <span className="pgAvatar"><Icon name="AudioLines" size={16}/></span>
-    <div className="pgMessage pgAssistantContent"><small>助手</small>{children}</div>
+    {continuation?<span className="pgAvatar pgAvatarSpacer" aria-hidden="true"/>:<span className="pgAvatar"><Icon name="AudioLines" size={16}/></span>}
+    <div className="pgMessage pgAssistantContent">{!continuation&&<small>助手</small>}{children}</div>
   </div>
 }
 
@@ -181,7 +181,6 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const active=useRef<Call|null>(null)
   const level=useRef(0)
   const [phase,setPhase]=useState<Phase>('未连接')
-  const [error,setError]=useState<string>()
   const [muted,setMuted]=useState(false)
   const [interruptible,setInterruptible]=useState(false)
   const [overrides,setOverrides]=useState<PlaygroundOverrides>({})
@@ -205,6 +204,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const [waiting,setWaiting]=useState(false)
   const [draft,setDraft]=useState('')
   const [lines,setLines]=useState<Line[]>([])
+  const [conversationNotices,setConversationNotices]=useState<{id:number;afterLine?:string;message:string;kind:'output'|'error' }[]>([])
   const [instructions,setInstructions]=useState<string>()
   const [config,setConfig]=useState(true)
   const [showEvents,setShowEvents]=useState(false)
@@ -242,12 +242,11 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     window.addEventListener('pagehide',leave)
     return ()=>{window.removeEventListener('pagehide',leave);leave()}
   },[])
-  useEffect(()=>{if(logRef.current)logRef.current.scrollTop=logRef.current.scrollHeight},[lines,tools])
+  useEffect(()=>{if(logRef.current)logRef.current.scrollTop=logRef.current.scrollHeight},[lines,tools,conversationNotices])
 
   function start(){
     if(!app||active.current||incompatible)return
     setWaiting(false)
-    setError(undefined)
     setPhase('连接中')
     setMuted(false)
     setInterruptible(false)
@@ -255,6 +254,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     setOutputNotice('')
     setSoundBlocked(false)
     setLines([])
+    setConversationNotices([])
     events.current=[]
     setTools([])
     setTraces([])
@@ -266,6 +266,11 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     level.current=0
     const seenLines=new Set<string>()
     let lastLine:string|undefined
+    let nextNotice=0
+    function addNotice(message:string,kind:'output'|'error'){
+      const notice={id:nextNotice++,afterLine:lastLine,message,kind}
+      setConversationNotices(previous=>[...previous,notice])
+    }
     const call=new Call({
       waiting:setWaiting,
       playbackDiagnostics:metrics=>{playbackDiagnostics.current=metrics},
@@ -290,6 +295,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
         setOutputMode(mode)
         if(!mode.pending&&!mode.unknown)setOutputDraft(mode.audio)
       },
+      outputChanged:message=>addNotice(message,'output'),
       audioBlocked:setSoundBlocked,
       event:(direction,type,raw)=>{
         events.current.push({id:nextEventId.current++,at:new Date().toISOString(),direction,type,raw})
@@ -297,7 +303,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
       ended:message=>{
         active.current=null
         setPhase('已结束')
-        setError(message)
+        if(message)addNotice(message,'error')
       },
       transcript:(line,append)=>{
         if(!seenLines.has(line.id)){
@@ -373,6 +379,15 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     if(group)group.push(tool)
     else toolsAfter.set(anchor,[tool])
   }
+  const noticesAfter=new Map<string|undefined,typeof conversationNotices>()
+  for(const notice of conversationNotices){
+    const group=noticesAfter.get(notice.afterLine)
+    if(group)group.push(notice)
+    else noticesAfter.set(notice.afterLine,[notice])
+  }
+  function noticeRows(after?:string){
+    return noticesAfter.get(after)?.map(notice=><small key={'notice:'+notice.id} className="pgSystemNotice" data-kind={notice.kind} role={notice.kind==='error'?'alert':'status'}>{notice.message}</small>)
+  }
   function toolRow(tool:ToolRecord){
     const logo=authorized.find(grant=>grant.name===tool.name)?.icon_data
     const record=phase==='已结束'&&tool.status==='running'?{...tool,status:'cancelled'}:tool
@@ -388,6 +403,30 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
         trigger.current=event.currentTarget
         setDetail({turn,line})
       }}><LatencySummary {...timing(line,turn)}/></Button></MessageContent>
+  }
+
+  function turnReplies(entry:Turn){
+    const nodes:ReactNode[]=[]
+    let group:ReactNode[]=[]
+    let continuation=false
+    const initialTools=toolRows(entry.input.id)
+    if(initialTools)group.push(initialTools)
+    let nextGroup=0
+    function flush(){
+      if(!group.length)return
+      nodes.push(<AssistantGroup key={'group:'+nextGroup++} continuation={continuation}>{group}</AssistantGroup>)
+      group=[]
+      continuation=true
+    }
+    for(const line of entry.messages){
+      group.push(reply(line,entry),toolRows(line.id))
+      if(noticesAfter.has(line.id)){
+        flush()
+        nodes.push(...noticeRows(line.id)!)
+      }
+    }
+    flush()
+    return nodes
   }
 
   return <>
@@ -409,22 +448,22 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
           </div>
         </div>
         <div ref={logRef} className="pgConversation" role="log" aria-label="对话消息" aria-live="off">
-          {!entries.length&&!tools.length&&<Empty description="选择输入方式，然后开始通话。"/>}
+          {!entries.length&&!tools.length&&!conversationNotices.length&&<Empty description="选择输入方式，然后开始通话。"/>}
           {toolsAfter.has(undefined)&&<AssistantGroup>{toolRows(undefined)}</AssistantGroup>}
+          {noticeRows()}
           {entries.map(entry=>{
-            if(!('input' in entry))return <AssistantGroup key={entry.id}>{reply(entry)}{toolRows(entry.id)}</AssistantGroup>
+            if(!('input' in entry))return <Fragment key={entry.id}>
+              <AssistantGroup>{reply(entry)}{toolRows(entry.id)}</AssistantGroup>{noticeRows(entry.id)}
+            </Fragment>
             return <article className="pgTurn" key={entry.key} aria-label={'第 '+entry.index+' 轮'}>
               <UserMessage line={entry.input}/>
-              {(toolsAfter.has(entry.input.id)||entry.messages.length>0)&&<AssistantGroup>
-                {toolRows(entry.input.id)}
-                {entry.messages.flatMap(message=>[reply(message,entry),toolRows(message.id)])}
-              </AssistantGroup>}
+              {noticeRows(entry.input.id)}
+              {turnReplies(entry)}
             </article>
           })}
         </div>
         <form className="pgComposer" aria-label="消息输入" onSubmit={event=>{event.preventDefault();submitText()}}>
           {!app&&<Alert type="warning" message="应用不可用或无权访问，请重新选择。"/>}
-          {error&&<Alert type="error" message={error}/>}
           <Input.TextArea aria-label="输入消息" rows={2} maxLength={500} value={draft}
             placeholder={connected?'输入消息…':'可先写草稿，开始通话后发送'} onChange={event=>setDraft(event.target.value)}
             onKeyDown={event=>{

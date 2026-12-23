@@ -1,12 +1,32 @@
 import asyncio
 import unittest
+from dataclasses import dataclass
 from types import SimpleNamespace as Box
+from uuid import uuid4
 from unittest.mock import AsyncMock, Mock, patch
 
 from omniduplex_native.api_asr_routes import ASR_INFO
+from omniduplex_native.patch_console_output_modes import (
+    ACK as OUTPUT_ACK, METADATA_ID, OUTPUT_ONLY, RUNTIME as OUTPUT_RUNTIME, apply_output_only,
+)
 from omniduplex_native.semantic_interrupt import Effect
 from omniduplex_native.semantic_interrupt_native_port import NativeBindings
 from omniduplex_native.semantic_interrupt_runner import RUNTIME, RunnerSemanticInterrupt
+
+
+@dataclass
+class OutputConfig:
+    modalities: list
+    model: str = "nativecascade"
+
+    def with_output_capabilities(self, capabilities):
+        if not capabilities:
+            raise ValueError("unsupported output")
+        return self
+
+    @property
+    def resolved_modalities(self):
+        return self.modalities
 
 
 class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
@@ -19,7 +39,10 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
         self.session = Box(
             active_response_id="resp-old", last_response_id="resp-old", epoch=3, config_revision=1,
             config_generation=1, fence="old-fence", session_id="native", request_resources={},
-            capabilities=Box(chunk_period_ms=1000), runtime_config={RUNTIME: True},
+            capabilities=Box(chunk_period_ms=1000), runtime_config={RUNTIME: True, OUTPUT_RUNTIME: True},
+            config=OutputConfig(["text", "audio"]), playback=object(),
+            as_public_dict=lambda: {OUTPUT_ACK: True, OUTPUT_ONLY: True,
+                                    "omniduplex_semantic_interrupt": True, "id": "native"},
             history_for_prompt=lambda: ((), ()), user_source_ids_for_items=lambda _: (),
             release_input_bytes=Mock(), update_input_transcript=Mock(return_value=True),
             input_audio_part=Mock(return_value={"type": "audio_url"}),
@@ -37,7 +60,7 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
             run=Box(closing=False), session=self.session, _input_clock=None, _barge_in_for_overlap=self.stop,
             emit=lambda event: self.events.append(event["type"]),
             _emit_events=lambda events: self.events.extend(events),
-            _start_append=AsyncMock(side_effect=lambda payload, **_: self.events.append(("llm", payload))),
+            _emit_error=Mock(), _start_append=AsyncMock(side_effect=lambda payload, **_: self.events.append(("llm", payload))),
             model_state=Box(speech_since_commit=True, input_since_commit=True, audio_buffer=Box(
                 prepare_commit=Mock(return_value=Box(
                     payload={"audio": "unexposed", "is_speech": True}, byte_count=640,
@@ -91,6 +114,107 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
         kind, payload = await asyncio.wait_for(self.ready.get(), 1)
         self.assertEqual(kind, "semantic_interrupt_verdict")
         return await self.bridge.coord.result(payload["result"])
+
+    def switch_output(self, audio):
+        request_id = "pg-" + str(uuid4())
+        modes = ["text", "audio"] if audio else ["text"]
+        previous = self.session.config
+        runtime = self.session.runtime_config
+        playback = self.session.playback
+        generation = self.session.config_generation
+        owner = self.bridge.owner()
+        probe = self.bridge.coord.gate.pending
+        retained = self.bridge.retained
+        messages = []
+        with patch.object(self.runner, "emit", messages.append):
+            self.assertTrue(apply_output_only(self.runner, {
+                "modalities": modes, "model": self.session.config.model,
+                "metadata": {METADATA_ID: request_id, OUTPUT_ONLY: True},
+            }, event_id=request_id))
+        self.assertEqual(self.session.config.resolved_modalities, modes)
+        self.assertIsNot(self.session.config, previous)
+        self.assertIs(self.session.runtime_config, runtime)
+        self.assertIs(self.session.playback, playback)
+        self.assertEqual(self.session.config_generation, generation)
+        self.assertEqual(self.bridge.owner(), owner)
+        self.assertIs(self.bridge.coord.gate.pending, probe)
+        self.assertIs(self.bridge.retained, retained)
+        self.assertEqual(messages, [{"type": "session.updated", "session": {
+            "id": "native", "modalities": modes, "metadata": {METADATA_ID: request_id},
+            OUTPUT_ACK: True, OUTPUT_ONLY: True, "omniduplex_semantic_interrupt": True,
+        }}])
+        self.runner._emit_error.assert_not_called()
+
+    async def test_output_off_preserves_old_audio_snapshot_and_inflight_yes(self):
+        old_response = self.session.config
+        self.start()
+        await asyncio.wait_for(self.entered_judge.wait(), 1)
+        self.switch_output(False)
+        self.assertEqual(old_response.resolved_modalities, ["text", "audio"])
+        self.assertEqual(self.session.active_response_id, "resp-old")
+        self.assertEqual(self.events, ["input.committed"])
+        self.assertIs(await self.apply(), Effect.REPLACE)
+        self.runner._start_append.assert_awaited_once()
+        self.assertEqual(self.session.config.resolved_modalities, ["text"])
+        self.assertEqual(self.events.count(("cancel", "resp-old")), 1)
+
+    async def test_output_back_on_while_no_preserves_the_old_text_response(self):
+        self.switch_output(False)
+        old_response = self.session.config
+        self.start()
+        await asyncio.wait_for(self.entered_judge.wait(), 1)
+        self.verdict = "NO"
+        self.switch_output(True)
+        self.assertEqual(old_response.resolved_modalities, ["text"])
+        self.assertIs(await self.apply(), Effect.RESTORE)
+        self.assertEqual(self.session.active_response_id, "resp-old")
+        self.assertEqual(self.session.config.resolved_modalities, ["text", "audio"])
+        self.runner._start_append.assert_not_called()
+
+    async def test_output_switch_during_managed_asr_timeout_does_not_cancel_old_reply(self):
+        self.session.runtime_config[ASR_INFO] = "fixture-signed-route"
+        started = asyncio.Event()
+        async def recognize(*_args):
+            started.set()
+            await asyncio.Future()
+        with (patch("omniduplex_native.api_asr_worker.committed_transcript", side_effect=recognize),
+              patch("omniduplex_native.semantic_interrupt_runner.TIMEOUT_S", .10)):
+            self.start()
+            await asyncio.wait_for(started.wait(), 1)
+            self.switch_output(False)
+            _, payload = await asyncio.wait_for(self.ready.get(), 1)
+            self.assertIs(await self.bridge.coord.result(payload["result"]), Effect.RESTORE)
+        self.assertEqual(self.session.active_response_id, "resp-old")
+        self.runner._start_append.assert_not_called()
+        self.session.release_input_bytes.assert_called_once_with(640)
+
+    async def test_output_switch_cannot_attach_to_stale_owner_after_disconnect(self):
+        self.start()
+        await asyncio.wait_for(self.entered_judge.wait(), 1)
+        self.switch_output(False)
+        self.runner.run.closing = True
+        task = self.bridge.invalidate(restore=False)
+        await asyncio.gather(task, return_exceptions=True)
+        request_id = "pg-" + str(uuid4())
+        self.assertTrue(apply_output_only(self.runner, {
+            "modalities": ["text", "audio"], "metadata": {METADATA_ID: request_id, OUTPUT_ONLY: True},
+        }, event_id=request_id))
+        self.runner._emit_error.assert_called_once()
+        self.assertEqual(self.session.config.resolved_modalities, ["text"])
+        self.assertTrue(self.ready.empty())
+        self.runner._start_append.assert_not_called()
+
+    def test_invalid_output_update_cannot_mutate_routes_or_change_other_settings(self):
+        request_id = "pg-" + str(uuid4())
+        self.assertFalse(apply_output_only(self.runner, {"modalities": ["text"]}, event_id=request_id))
+        valid = {"modalities": ["text"], "metadata": {METADATA_ID: request_id, OUTPUT_ONLY: True}}
+        for payload, id_ in ((valid, "wrong"), ({**valid, "turn_detection": None}, request_id),
+                             ({**valid, "modalities": ["audio"]}, request_id),
+                             ({**valid, "extra_body": {"api": True}}, request_id)):
+            with self.subTest(payload=payload, event=id_):
+                self.assertTrue(apply_output_only(self.runner, payload, event_id=id_))
+                self.assertEqual(self.session.config.resolved_modalities, ["text", "audio"])
+        self.assertEqual(self.runner._emit_error.call_count, 4)
 
     async def test_yes_cancels_then_submits_one_owned_turn(self):
         self.start()
