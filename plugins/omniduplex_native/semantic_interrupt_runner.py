@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import logging
 from uuid import uuid4
 
+from .api_asr_routes import ASR_INFO
 from .semantic_interrupt import Owner
 from .semantic_interrupt_mailbox import SemanticInterruptMailbox
 from .semantic_interrupt_native_port import NativeSemanticProbeStages
@@ -160,10 +161,33 @@ class RunnerSemanticInterrupt:
                 item.transcript = transcript
                 return r.plugin.semantic_judge_prompt(transcript, history)
 
+            asr_route = session.runtime_config.get(ASR_INFO)
+
+            async def remote_transcribe(probe):
+                # Route and retained PCM are exclusively session-owned. Use
+                # the ordinary Worker transport, but do not emit a transcript
+                # or submit a normal turn before the Judge votes.
+                from .api_asr_observation import observe_committed
+                from .api_asr_worker import committed_transcript
+
+                def current():
+                    return (not r.run.closing and self.owner() == probe.owner
+                            and self._owned(probe) is item
+                            and session.runtime_config.get(ASR_INFO) == asr_route)
+
+                if not current():
+                    return None
+                text = await observe_committed(
+                    committed_transcript, asr_route, {**item.payload, "realtime_item_id": item.input_id},
+                    r.emit, epoch=probe.owner.epoch,
+                )
+                return text if current() else None
+
             self.stages = NativeSemanticProbeStages(
                 r.ctx, asr_stage=0, judge_stage=r.plugin.judge, asr_prompt=asr_prompt,
                 judge_prompt=judge_prompt, asr_text=r.plugin.semantic_asr_text,
                 judge_text=r.plugin.semantic_judge_text,
+                remote_transcribe=remote_transcribe if asr_route else None,
             )
             yes, no = r.plugin.semantic_judge_labels()
             started = self.coord.start(

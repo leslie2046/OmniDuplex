@@ -7,6 +7,10 @@ const app={id:'semantic',name:'语义打断验收',enabled:true,model:'cascade',
 const longPcm=Buffer.alloc(3*48_000).toString('base64')
 const shortPcm=Buffer.alloc(4_800).toString('base64')
 
+async function useApiAsr(page:Page){
+  await page.route('**/api/me/apps',route=>route.fulfill({json:[{...app,asr_model_id:'mock-managed-asr'}]}))
+}
+
 test.beforeEach(async({page})=>{
   await page.route('**/api/me/apps/*/mcp',route=>route.fulfill({json:{executor_enabled:true,version:1,tools:[]}}))
   await page.route('**/api/me',route=>route.fulfill({json:{csrf:'test',user:{id:1,name:'演示',role:'user',status:'active'}}}))
@@ -32,7 +36,8 @@ async function chooseSemantic(page:Page) {
   await page.getByRole('button',{name:'开始通话',exact:true}).click()
 }
 
-test('开口先降音，No 恢复同一播放；确认清除时不误给旧回复 ACK',async({page})=>{
+for(const remote of [false,true])test(`开口先降音，No 恢复同一播放；确认清除时不误给旧回复 ACK：${remote?'API ASR':'本地 ASR'}`,async({page})=>{
+  if(remote)await useApiAsr(page)
   await page.addInitScript(()=>{
     const set=AudioParam.prototype.setTargetAtTime
     const stop=AudioBufferSourceNode.prototype.stop
@@ -95,7 +100,8 @@ test('开口先降音，No 恢复同一播放；确认清除时不误给旧回�
   await page.getByRole('button',{name:'结束通话',exact:true}).click()
 })
 
-test('旧 Head 不确认时明确提示，不上传麦克风帧',async({page})=>{
+for(const remote of [false,true])test(`旧 Head 不确认时明确提示，不上传麦克风帧：${remote?'API ASR':'本地 ASR'}`,async({page})=>{
+  if(remote)await useApiAsr(page)
   const types:string[]=[]
   await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
     ws.onMessage(raw=>{

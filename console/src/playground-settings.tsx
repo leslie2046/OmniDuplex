@@ -118,7 +118,8 @@ export function PlaygroundOverrideDialog({app,userId,open,baseline,initial,promp
   const loading=schema.isPending||(cascade&&choices.isPending)||(Boolean(app.tts_model_id)&&tts.isPending)
   const unavailable=schema.isError||(cascade&&!selected)||(Boolean(app.tts_model_id)&&!ttsModel)
   const locked=!baseline.allow_override
-  const semantic=cascade&&!app.asr_model_id&&baseline.output_audio!==false
+  // The Gateway gates API ASR audio on actual route and semantic-support ACKs.
+  const semantic=cascade&&baseline.output_audio!==false
   return <Dialog title="调整会话参数" open={open} footer={null} onCancel={onClose}>{loading?<Spin/>:unavailable?
     <Alert type="error" message="无法确认当前模型支持的参数，暂不应用覆盖。" action={<Button onClick={()=>{void schema.refetch();if(cascade)void choices.refetch();if(app.tts_model_id)void tts.refetch()}}>重试</Button>}/>:
     locked?<Notice>应用已禁止客户端覆盖，继续使用已保存配置。</Notice>:
