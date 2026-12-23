@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type ComponentPropsWithRef } from 'react'
 import { Button as AntButton, ConfigProvider, Drawer as AntDrawer, Dropdown, Empty as AntEmpty, Modal, Table as AntTable, theme } from 'antd'
 import type { ButtonProps, DrawerProps, ModalProps, TableProps, ThemeConfig } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
@@ -200,6 +200,11 @@ export function UsagePie({browser,sdk,compact=false}:{browser:number;sdk:number;
 }
 
 export { Input, Select, Alert, Spin, Pagination, Empty, Tag, Popover, Slider, Switch } from 'antd'
+
+/** A native picker for compact filters where a popover would compete with the dialog's scroll layer. */
+export function NativeSelect({className='',...props}:ComponentPropsWithRef<'select'>) {
+  return <select className={'od-native-select '+className} {...props}/>
+}
 
 export type NavigationGroup = {
   label: string

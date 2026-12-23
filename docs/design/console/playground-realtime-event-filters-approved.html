@@ -1,0 +1,141 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OmniDuplex · Realtime 事件筛选评审</title><style>/* Apply data-theme to the console document root, including portal content. */
+:root {
+  color-scheme: light;
+  --od-brand: #e74c1d;
+  --od-bg: #f8f7f3;
+  --od-surface: #fffefa;
+  --od-text: #252420;
+  --od-muted: #6b6860;
+  --od-line: #e5e2da;
+  --od-action: #c83d15;
+  --od-on-action: #ffffff;
+  --od-link: #ad3514;
+  --od-selected: #fcebe2;
+  --od-success: #11795c;
+  --od-danger: #b42336;
+  --od-wave: #eb5221;
+  --od-hero: #fbf5ed;
+  --od-font: Arial, "Microsoft YaHei", "PingFang SC", sans-serif;
+  --od-metric: Georgia, serif;
+  --od-sidebar: 231px;
+  --od-header: 74px;
+  --od-panel-radius: 14px;
+  --od-control-radius: 9px;
+  --od-mono: Consolas, "SFMono-Regular", monospace;
+  --od-round: 50%;
+  --od-brand-ink: #ffffff;
+  --od-access-inset: 128px;
+  --od-display: 34px;
+  --od-brand-size: 40px;
+  --od-large-control: 52px;
+  --od-title: 26px;
+  --od-heading: 18px;
+  --od-body: 14px;
+  --od-caption: 13px;
+  --od-warning: #965509;
+  --od-blue: #4767a8;
+  --od-chart-line: #3488ed;
+  --od-chart-fade: rgb(52 136 237 / 30%);
+  --od-chart-bar: #61aff6;
+  --od-violet: #7856ae;
+  --od-space-1: 4px;
+  --od-space-2: 8px;
+  --od-space-3: 12px;
+  --od-space-4: 16px;
+  --od-space-6: 24px;
+  --od-gap: 20px;
+  --od-space-8: 32px;
+  --od-focus: 2px;
+  --od-row: 54px;
+  --od-trace-width: 560px;
+  --od-performance-width: 880px;
+  --od-overlay:rgb(13 19 23 / 40%);
+  --od-elevation:0 16px 56px rgb(12 20 23 / 16%);
+  --od-dialog-width:504px;
+  --od-drawer-width:520px;
+  --od-hit:44px;
+  --od-control:40px;
+  --od-compact:34px;
+  --od-fast:140ms;
+  --od-enter:200ms;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --od-overlay:rgb(0 5 8 / 62%);
+  --od-elevation:0 18px 64px rgb(0 0 0 / 32%);
+  --od-warning: #f8bf71;
+  --od-blue: #91b4ff;
+  --od-chart-line: #72b6ff;
+  --od-chart-fade: rgb(114 182 255 / 30%);
+  --od-chart-bar: #61aff6;
+  --od-violet: #bfabff;
+  --od-bg: #0e1214;
+  --od-surface: #151b1e;
+  --od-text: #e7edeb;
+  --od-muted: #9caaac;
+  --od-line: #293335;
+  --od-action: #65e7c2;
+  --od-on-action: #0c211c;
+  --od-link: #65e7c2;
+  --od-selected: #1c3932;
+  --od-success: #65e7c2;
+  --od-danger: #ff9096;
+  --od-wave: #68edc9;
+  --od-hero: #142320;
+  --od-metric: Consolas, "SFMono-Regular", monospace;
+}
+.od-wave {
+  color: var(--od-wave);
+  pointer-events: none;
+}
+
+:focus-visible { outline: 2px solid var(--od-link); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) {
+  /* A nonzero duration implicitly animates popup coordinates during layout measurement. */
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; scroll-behavior: auto !important; }
+}
+/* Shared control base. Specialized sizes follow in the page styles. */
+button,.btn{background:var(--od-surface);border:1px solid var(--od-line);border-radius:var(--od-control-radius);min-height:var(--od-control);justify-content:center;padding:7px 15px;gap:7px;white-space:nowrap}
+button:not(:disabled):hover,.btn:hover,.navlink:hover,.ghost:hover{color:var(--od-link);background:var(--od-selected)}button:disabled{opacity:.55;cursor:default}
+button.primary,.btn.primary{background:var(--od-action);color:var(--od-on-action);border-color:transparent;font-weight:600}button.primary:not(:disabled):hover,.btn.primary:hover{background:var(--od-action);color:var(--od-on-action);filter:brightness(.94)}
+
+*{box-sizing:border-box}body{margin:0;background:var(--od-bg);color:var(--od-text);font:var(--od-body)/1.55 var(--od-font)}h1,h2,p{margin:0}button,input,select{font:inherit;color:inherit}button,select{cursor:pointer}button:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--od-link);outline-offset:3px}header{min-height:var(--od-header);padding:var(--od-space-3) var(--od-gap);border-bottom:1px solid var(--od-line);display:flex;gap:var(--od-space-3);align-items:center;justify-content:space-between}.brand{font-weight:700}.brand span{color:var(--od-link)}main{max-width:1440px;margin:auto;padding:var(--od-space-6);display:grid;gap:var(--od-space-4)}h1{font-size:var(--od-title)}.small{font-size:var(--od-caption);color:var(--od-muted)}.layout{display:grid;grid-template-columns:minmax(0,2.3fr) minmax(0,1fr);gap:var(--od-space-4)}.card{min-width:0;padding:var(--od-space-4);background:var(--od-surface);border:1px solid var(--od-line);border-radius:var(--od-panel-radius)}.card h2{font-size:var(--od-heading);margin-bottom:var(--od-space-2)}.cardbar{display:flex;justify-content:space-between;align-items:center;gap:var(--od-space-2)}.chat{min-height:270px;display:grid;gap:var(--od-space-4);align-content:start}.bubble{justify-self:start;border-radius:var(--od-control-radius);padding:var(--od-space-2) var(--od-space-3);background:var(--od-bg)}.bubble.user{justify-self:end;background:var(--od-selected)}.chat-foot{margin-top:var(--od-space-8);display:flex;justify-content:space-between;align-items:center;gap:var(--od-space-2)}.iconbutton{padding-inline:var(--od-space-3)}dialog{border:1px solid var(--od-line);border-radius:var(--od-panel-radius);background:var(--od-surface);color:var(--od-text);padding:var(--od-space-4);width:min(1120px,calc(100% - 32px));max-width:none;max-height:calc(100dvh - 24px);overflow:auto;overscroll-behavior:contain}dialog::backdrop{background:rgb(0 0 0/.45)}dialog h2{font-size:var(--od-heading)}.bar,.filters,.actions{display:flex;align-items:center;gap:var(--od-space-2);flex-wrap:wrap}.bar{justify-content:space-between;margin:var(--od-space-3) 0}.filters{border-top:1px solid var(--od-line);padding-block:var(--od-space-3);align-items:end}.filters label{display:grid;gap:var(--od-space-1);min-width:0}.filters label:nth-child(2){flex:0 1 270px}.filters select{min-height:var(--od-control);border:1px solid var(--od-line);border-radius:var(--od-control-radius);background:var(--od-surface);padding:0 var(--od-space-2);width:100%}.danger{color:var(--od-danger)}.limits{padding:0 0 var(--od-space-3);line-height:1.6}.records{max-height:46dvh;overflow:auto;border-top:1px solid var(--od-line);font:var(--od-caption)/1.55 var(--od-mono);overscroll-behavior:contain}.records details+details{border-top:1px solid var(--od-line)}summary{cursor:pointer;display:grid;grid-template-columns:auto 12ch 4ch minmax(0,1fr);align-items:center;overflow-wrap:anywhere;list-style:none;gap:var(--od-space-2);padding:var(--od-space-2);min-height:var(--od-hit)}summary::-webkit-details-marker{display:none}summary:before{content:'›';font-size:20px;color:var(--od-muted)}details[open]>summary:before{transform:rotate(90deg)}summary:hover{background:var(--od-selected)}.direction{color:var(--od-success)}.send{color:var(--od-link)}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--od-bg);margin:0 0 var(--od-space-1);padding:var(--od-space-3);border-radius:var(--od-control-radius)}.empty{padding:var(--od-space-6) var(--od-space-3);text-align:center}.review{padding:0 var(--od-space-3) var(--od-space-3)}.review label{display:flex;gap:var(--od-space-2);align-items:center}#confirmation{width:min(432px,calc(100% - 32px))}#confirmation p{margin:var(--od-space-3) 0}@media(max-width:700px){.layout{grid-template-columns:1fr}main{padding:var(--od-space-3)}.records{max-height:40dvh}summary{grid-template-columns:auto 12ch minmax(0,1fr)}summary code{grid-column:2 / -1}.filters label:nth-child(2){flex:1 0 55%}.filters .reset{width:auto}.actions{margin-left:auto}}@media(pointer:coarse){button,select{min-height:44px}}
+</style></head><body><header><div class="brand">OmniDuplex <span>·</span> Playground</div><button id="theme" type="button">切换深色</button></header>
+<main><section><h1>Playground</h1><p class="small">交互评审稿 · 模拟事件，不连接任何服务</p></section><div class="layout"><section class="card"><div class="cardbar"><h2>对话 · 语音助手</h2><button id="open" type="button" class="iconbutton">Realtime 事件</button></div><div class="chat" aria-label="示例对话"><p class="bubble user">请简单介绍一下。</p><p class="bubble">你好，我可以帮你处理日常问题。</p></div><div class="chat-foot"><span class="small">此处仅演示事件弹窗</span><button type="button" disabled>开始通话</button></div></section><aside class="card"><h2>会话参数</h2><p class="small">保持现有面板和通话操作不变。</p></aside></div></main>
+<dialog id="events" aria-labelledby="title"><div class="cardbar"><h2 id="title">Realtime 事件</h2><button id="close" type="button" class="iconbutton" aria-label="关闭 Realtime 事件">×</button></div>
+<div class="bar"><small id="counter" class="small" role="status"></small><div class="actions"><button id="clear" class="danger" type="button">清空</button><button id="export" class="primary" type="button">批量导出</button></div></div>
+<div class="filters"><label>方向<select id="direction"><option value="">全部方向</option><option>发送</option><option>接收</option></select></label><label>事件类型<select id="kind"><option value="">全部类型</option></select></label><button class="reset" id="reset" type="button">重置筛选</button></div>
+<p class="limits small" id="limits"></p><div id="records" class="records" role="region" aria-label="Realtime 事件记录" tabindex="0"></div>
+</dialog>
+<dialog id="confirmation" aria-labelledby="confirm-title"><h2 id="confirm-title">清空 Realtime 事件？</h2><p>这会清除所有保留的事件，不限于当前筛选结果。</p><div class="actions"><button id="cancel" type="button" autofocus>取消</button><button id="confirm" class="danger" type="button">确认清空</button></div></dialog>
+<script>
+const $=id=>document.getElementById(id), dialog=$('events'), confirmation=$('confirmation');
+const seed=[
+ ['发送','session.update',{session:{modalities:['text','audio']}}],
+ ['接收','session.updated',{session:{id:'session_demo'}}],
+ ['发送','input_audio_buffer.append',{event_id:'event_3',audio:{omitted:'media',characters:856}}],
+ ['接收','response.output_text.delta',{response_id:'reply_demo',delta:'你好，我可以帮你处理日常问题。'}],
+ ['接收','response.audio.delta',{response_id:'reply_demo',delta:{omitted:'media',characters:1280}}],
+ ['接收','response.done',{response:{id:'reply_demo',status:'completed'}}],
+ ['接收','error',{error:{code:'request_rejected',message:'示例请求被拒绝。'}}],
+ ['接收','provider.trace',{request_id:'request_demo',omitted:'event_too_large',characters:98633}]
+].map(([direction,type,body],i)=>({direction,type,body:{type,...body},at:'10:24:0'+(i+1)+'.000'}));
+let data=seed.slice(), dropped=124;const openRows=new Set();const kinds=[...new Set(seed.map(x=>x.type))].sort();
+for(const type of kinds){const option=document.createElement('option');option.textContent=type;$('kind').append(option)}
+function render(){const direction=$('direction').value,kind=$('kind').value;const visible=data.filter(x=>(!direction||x.direction===direction)&&(!kind||x.type===kind));
+ $('counter').textContent=(direction||kind?'显示 '+visible.length+'／保留 '+data.length+' 条':data.length+' 条事件')+' · Asia/Shanghai';
+ $('limits').textContent='最多保留 5,000 条或 2 MiB，先达到的限制生效。媒体只显示占位，导出只包含保留的事件。'+(dropped?' 已移除 '+dropped+' 条较早事件。':'');
+ $('export').disabled=$('clear').disabled=!data.length;$('reset').disabled=!direction&&!kind;$('records').replaceChildren();
+ if(!visible.length){const p=document.createElement('p');p.className='empty small';p.textContent=data.length?'没有符合条件的事件。可重置筛选。':'暂无连接事件';$('records').append(p);return}
+ for(const row of visible){const details=document.createElement('details'), summary=document.createElement('summary'),time=document.createElement('time'),direction=document.createElement('span'),code=document.createElement('code'),pre=document.createElement('pre');details.open=openRows.has(row);details.addEventListener('toggle',()=>details.open?openRows.add(row):openRows.delete(row));time.textContent=row.at;direction.className='direction'+(row.direction==='发送'?' send':'');direction.textContent=row.direction;code.textContent=row.type;pre.textContent=JSON.stringify(row.body,null,2);summary.append(time,direction,code);details.append(summary,pre);$('records').append(details)}
+}
+function reset(){$('direction').value='';$('kind').value='';render()}
+$('direction').onchange=$('kind').onchange=render;$('reset').onclick=()=>{reset();$('direction').focus()};
+$('theme').onclick=()=>{const dark=document.documentElement.dataset.theme!=='dark';document.documentElement.dataset.theme=dark?'dark':'light';$('theme').textContent=dark?'切换浅色':'切换深色'};
+$('open').onclick=()=>{if(!dialog.open){render();dialog.showModal();$('direction').focus()}};
+$('close').onclick=()=>dialog.close();dialog.addEventListener('close',()=>$('open').focus());
+$('clear').onclick=()=>confirmation.showModal();$('cancel').onclick=()=>confirmation.close();$('confirm').onclick=()=>{data=[];dropped=0;openRows.clear();confirmation.close();reset();$('direction').focus()};
+$('export').onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(data.map(({at,direction,type,body})=>({at,direction,type,raw:JSON.stringify(body)})),null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='realtime-events-demo.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
+render();dialog.showModal();$('direction').focus();
+</script></body></html>

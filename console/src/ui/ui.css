@@ -4,10 +4,11 @@ body {
   background: var(--od-bg);
   font: var(--od-body)/1.55 var(--od-font);
 }
-.ant-btn:focus-visible, summary:focus-visible {
+.ant-btn:focus-visible, summary:focus-visible, .od-native-select:focus-visible {
   outline: var(--od-focus) solid var(--od-link);
   outline-offset: var(--od-focus);
 }
+.od-native-select { inline-size:100%;min-inline-size:0;min-block-size:var(--od-control);padding-inline:var(--od-space-3);border:1px solid var(--od-line);border-radius:var(--od-control-radius);background:var(--od-surface);color:var(--od-text);font:inherit }
 .ant-modal-mask, .ant-drawer-mask { backdrop-filter: blur(3px); }
 .ant-drawer-content-wrapper { max-width: 100vw; }
 .ant-drawer-right .ant-drawer-content {
@@ -48,7 +49,7 @@ article.od-detail-row:is(:hover,:focus-within) { background: var(--od-bg); }
 .od-trend[data-series="turns"] polyline { stroke-dasharray: 6 4; }
 .od-trend summary { cursor: pointer; color: var(--od-link); }
 @media (max-width: 1000px), (pointer: coarse) {
-  body :is(.ant-btn,.ant-input-affix-wrapper,.ant-select,.ant-drawer-close,.ant-modal-close,.od-trend summary) {
+  body :is(.ant-btn,.ant-input-affix-wrapper,.ant-select,.ant-drawer-close,.ant-modal-close,.od-trend summary,.od-native-select) {
     min-width: var(--od-hit);
     min-height: var(--od-hit);
   }
