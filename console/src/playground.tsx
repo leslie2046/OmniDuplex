@@ -13,7 +13,7 @@ import { useAppDefaults } from './session-defaults'
 import { LatencySummary, PlaygroundResponse } from './playground-performance'
 import { PlaygroundOverrideDialog, usePlaygroundToolGrants } from './playground-settings'
 import { recordResponseLink, usePlaygroundTurns, type LiveTrace, type ResponseLinks, type Turn } from './playground-turns'
-import { LiveBrandWave } from './playground-wave'
+import { LiveBrandWave, type WaveInput } from './playground-wave'
 import { DuckVolumeSetting,PlaybackBufferSetting,loadDuckVolume,saveDuckVolume } from './playground-playback-setting'
 import { loadPlaybackPreset,savePlaybackPreset,type PlaybackDiagnostics } from './playback-buffer'
 import { appModes, isRealtimeModel, canConnectApp, type RealtimeModel } from './app-modes'
@@ -179,7 +179,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     ...Object.fromEntries(Object.entries(preferences.data.defaults).filter(([,value])=>value!=null))
   } as Schema['SessionDefaults']|undefined
   const active=useRef<Call|null>(null)
-  const level=useRef(0)
+  const level=useRef<WaveInput>({rms:0,sampledAt:-Infinity})
   const [phase,setPhase]=useState<Phase>('未连接')
   const [muted,setMuted]=useState(false)
   const [interruptible,setInterruptible]=useState(false)
@@ -264,7 +264,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     setPackets(new Map())
     setDetail(undefined)
     playbackDiagnostics.current=undefined
-    level.current=0
+    level.current={rms:0,sampledAt:-Infinity}
     const seenLines=new Set<string>()
     let lastLine:string|undefined
     let nextNotice=0
@@ -276,7 +276,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
       waiting:setWaiting,
       playbackDiagnostics:metrics=>{playbackDiagnostics.current=metrics},
       interruptible:setInterruptible,
-      level:rms=>{level.current=rms},
+      level:rms=>{level.current.rms=rms;level.current.sampledAt=performance.now()},
       response:record=>setLinks(previous=>recordResponseLink(previous,record)),
       performance:record=>setTraces(previous=>[...previous.filter(r=>r.id!==record.id).slice(-99),record]),
       inputTiming:(id,row)=>setInputs(previous=>recordTiming(previous,id,row)),
@@ -432,19 +432,19 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
 
   return <>
     <div className="title pgHeading">
-      {connected&&<LiveBrandWave level={level} voice={voice}/>}
       <h1>Playground</h1>
       <Button icon={<Icon name="SlidersHorizontal" size={16}/>} aria-expanded={config} aria-controls={config?'labControls':undefined} onClick={()=>setConfig(!config)}>{config?'收起配置':'展开配置'}</Button>
     </div>
     <div className={config?'studio expanded':'studio'}>
       <section className="panel pgChat" aria-label="Playground 对话">
-        <div className="title pgChatHead">
+        <div className="pgChatHead">
           <div className="identity labPicker"><i><Icon name="Headset" size={24}/></i><div>
             <Select variant="borderless" aria-label="调试应用" disabled={busy} value={app?.id} placeholder="选择应用"
               options={apps.map(a=>({value:a.id,label:a.name}))} onChange={id=>navigate('/playground/'+id)}/>
             {app&&<small>{appModes[app.model]} · {app.model}</small>}
           </div></div>
-          <div className="tools"><span className={'state '+(connected&&!muted?'active':'')} role="status">{connected?(textOnly?'文字会话':muted?'麦克风已静音':'通话中'):phase}</span>
+          <div className="pgChatWaveSlot" aria-hidden="true">{voice&&<LiveBrandWave level={level} muted={muted}/>}</div>
+          <div className="tools pgChatStatus"><span className={'state '+(connected&&!muted?'active':'')} role="status">{connected?(textOnly?'文字会话':muted?'麦克风已静音':'通话中'):phase}</span>
             <Button type="text" aria-label="查看 Realtime 事件" title="Realtime 事件" icon={<Icon name="Terminal" size={16}/>} onClick={()=>setShowEvents(true)}/>
           </div>
         </div>

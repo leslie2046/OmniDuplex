@@ -1,13 +1,16 @@
-.pgHeading { position:relative;isolation:isolate;min-block-size:var(--od-hit) }
-.pgBrandWave { position:absolute;inset-inline:8%;inset-block:calc(-1 * var(--od-header)) 0;z-index:-1;pointer-events:none;opacity:.46 }
-.pgBrandWave svg { display:block;width:100%;height:100%;max-height:132px;color:var(--od-wave) }
+.pgHeading { min-block-size:var(--od-hit) }
 .studio,.labConfig { display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:var(--od-gap);min-width:0 }
 .pgChat { display:grid;grid-template-rows:auto minmax(0,1fr) auto;min-width:0;block-size:clamp(560px,calc(100dvh - 158px),840px);padding:0 }
-.pgChatHead { min-width:0;margin:0;padding:var(--od-space-4) var(--od-space-6);border-bottom:1px solid var(--od-line) }
-.labPicker { flex:1;min-width:0 }
+.pgChatHead { display:flex;align-items:center;gap:var(--od-space-3);min-width:0;margin:0;padding:var(--od-space-4) var(--od-space-6);border-bottom:1px solid var(--od-line) }
+.pgChatHead .labPicker { flex:0 1 auto;min-width:0;max-width:min(245px,37vw) }
 .labPicker>div { display:grid;min-width:0 }
 .labPicker .ant-select { width:min(100%,245px);font-weight:600 }
-.labPicker small { padding-inline:var(--od-space-2) }
+.labPicker small { padding-inline:var(--od-space-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
+.pgChatWaveSlot { flex:1 1 0;min-width:0;padding-inline:var(--od-space-2) }
+.pgBrandWave { block-size:34px;pointer-events:none;opacity:.54;color:var(--od-wave) }
+.pgBrandWave[data-muted=true] { opacity:.32;color:var(--od-muted) }
+.pgBrandWave svg { display:block;width:100%;height:100% }
+.pgChatHead .pgChatStatus { flex:none;flex-wrap:nowrap;white-space:nowrap }
 .pgConversation { display:grid;align-content:start;gap:var(--od-space-4);padding:var(--od-gap) var(--od-space-6);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;min-width:0 }
 .pgTurn { display:grid;gap:var(--od-space-3);min-width:0 }
 .pgUtterance { display:flex;align-items:start;gap:var(--od-space-2);min-width:0 }
@@ -130,7 +133,9 @@
 @media(max-width:700px) {
   .eventLog summary { grid-template-columns:auto 12ch minmax(0,1fr) }
   .eventLog summary>code { grid-column:2 / -1 }
-  .pgBrandWave { inset-inline:6%;opacity:.30 }
+  .pgChatHead { gap:var(--od-space-1) }
+  .pgChatWaveSlot { min-inline-size:calc(var(--od-space-8) + var(--od-space-3));padding-inline:var(--od-space-1) }
+  .pgBrandWave { block-size:20px }
   .pgChat { block-size:max(550px,calc(100dvh - 145px)) }
   .pgChatHead,.pgConversation { padding-inline:var(--od-space-3) }
   .pgComposer { margin-inline:var(--od-space-3);padding:var(--od-space-2) }
