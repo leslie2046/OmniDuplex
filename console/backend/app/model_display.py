@@ -4,7 +4,6 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field
 
 Role = Literal["asr", "judge", "llm", "tts", "codec"]
-MODEL_FIELD = "omniduplex_local_models"
 MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*(?:/[A-Za-z0-9][A-Za-z0-9_.-]*)?")
 PublicModels = dict[Role, Annotated[str, Field(max_length=120, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*(?:/[A-Za-z0-9][A-Za-z0-9_.-]*)?$")]]
 ROLES = {"asr", "judge", "llm", "tts", "codec"}

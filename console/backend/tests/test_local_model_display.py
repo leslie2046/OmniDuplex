@@ -6,7 +6,8 @@ import httpx
 from app.api_binding import LOCAL_LLM
 from app.config import InferenceMonitor
 from app.inference_runtime import probe
-from app.model_display import MODEL_FIELD, local_models, model_label
+from app.model_display import local_models, model_label
+from app.protocol import LOCAL_MODELS_FIELD
 from app.model_inventory import LocalInventoryReader, common_models
 from app.protocol import to_public
 from app.session_history import ConnectionParameters, confirm_local_models, snapshot
@@ -27,7 +28,7 @@ def test_proven_history_stores_provider_and_model_without_changing_route_or_lega
     assert first["model_names"] == {"llm":"Qwen / LLM-on-this-head","tts":"本地推理 / local-voice"}
     old = ConnectionParameters.model_validate({k:v for k,v in first.items() if k!="model_names"})
     assert old.model_names is None
-    assert MODEL_FIELD not in to_public('{"type":"session.updated","session":{"omniduplex_local_models":{"llm":"Qwen/A"}}}')
+    assert LOCAL_MODELS_FIELD not in to_public('{"type":"session.updated","session":{"omniduplex_local_models":{"llm":"Qwen/A"}}}')
     assert local_models({"asr":"od_sk_credential","judge":"https://private","llm":"a/../../../secret"}) == {}
     assert model_label("硅基流动","Qwen/Qwen3-ASR-1.7B") == "硅基流动 / Qwen/Qwen3-ASR-1.7B"
 
@@ -97,7 +98,7 @@ def test_gateway_persists_first_ack_local_names_but_keeps_public_wire_unchanged(
             assert request["session"]["model"] == NATIVE_MODELS["cascade"]
             index=self.acks.qsize()
             await self.acks.put(json.dumps({"type":"session.updated","session":{
-                "model":request["session"]["model"], MODEL_FIELD:{"llm":f"Qwen/Connect-{index}"},
+                "model":request["session"]["model"], LOCAL_MODELS_FIELD:{"llm":f"Qwen/Connect-{index}"},
             }}))
         def __aiter__(self):
             return self
