@@ -1,0 +1,112 @@
+<!doctype html><html lang="zh-CN" data-theme="light"><meta charset="utf-8"><link rel="stylesheet" href="ui/tokens.css"><link rel="stylesheet" href="ui/controls.css"><link rel="stylesheet" href="ui/components.css"><!-- 2026-12-23: approved Playground sizing/time windows; synthetic routes and samples only. -->
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OmniDuplex · 性能瀑布图宽度评审</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:var(--od-bg);color:var(--od-text);font:14px/1.5 var(--od-font)}main{max-width:1166px;margin:auto;padding:var(--od-space-4)}h1,h2,h3,p{margin:0}h1{font-size:23px}h2{font-size:18px}h3{font-size:13px;color:var(--od-muted)}small,.muted,.desc{color:var(--od-muted)}header,.toolbar,.controls,.readhead{display:flex;align-items:center;justify-content:space-between;gap:var(--od-space-3);flex-wrap:wrap}button,select{font:inherit;color:var(--od-text);background:var(--od-surface);border:1px solid var(--od-line);border-radius:var(--od-control-radius);min-height:34px;padding:var(--od-space-1) var(--od-space-3);cursor:pointer}button[aria-pressed=true],.row[aria-pressed=true]{background:var(--od-selected);color:var(--od-link)}button:focus-visible,select:focus-visible{outline:2px solid var(--od-link);outline-offset:1px}button:disabled{cursor:default}button[hidden]{display:none} .card{margin-top:var(--od-space-4);border:1px solid var(--od-line);border-radius:var(--od-panel-radius);background:var(--od-surface);padding:var(--od-space-4);min-width:0}.desc{margin:.4rem 0 1rem}.toolbar{justify-content:flex-start;border-bottom:1px solid var(--od-line);padding-bottom:var(--od-space-3);gap:var(--od-space-2)}.controls{justify-content:flex-start;gap:var(--od-space-1)}.explain{margin:var(--od-space-3) 0;display:block}.matrix,.row,.axis{min-width:0}.matrix{font-variant-numeric:tabular-nums}.row,.axis{display:grid;grid-template-columns:minmax(102px,1fr) minmax(0,4.8fr) 75px 75px;align-items:center;gap:var(--od-space-2);text-align:left;width:100%}.axis{font-size:12px;color:var(--od-muted);height:32px;padding:0 var(--od-space-2);margin-bottom:var(--od-space-1)}.group{border-top:1px solid var(--od-line);padding:var(--od-space-2) 0}.row{border:0;border-radius:var(--od-control-radius);background:transparent;padding:var(--od-space-1) var(--od-space-2);min-height:37px}.row:hover{background:var(--od-bg)}.rowName{overflow-wrap:anywhere;min-width:0}.row span:nth-last-child(-n+2),.axis>span:nth-last-child(-n+2){text-align:right;white-space:nowrap}.val{font-family:var(--od-mono);font-size:12px}.axisTrack,.barTrack{min-width:0;position:relative;height:23px}.axisTrack .mark{position:absolute;font-size:11px;transform:translateX(-50%);white-space:nowrap}.axisTrack .mark:first-child{transform:none}.axisTrack .mark:last-child{transform:translateX(-100%)}.barTrack .line{position:absolute;top:3px;bottom:3px;border-left:1px solid var(--od-line)}.barTrack .fill,.barTrack .waiting,.barTrack .point{position:absolute;top:7px;height:8px;border-radius:2px;background:var(--bar,var(--od-success))}.barTrack .waiting{opacity:.38}.barTrack .partial{opacity:.57}.barTrack .point{top:5px;width:1px;height:12px;background:var(--od-text)}.readout{margin-top:var(--od-space-2);background:var(--od-bg);border-radius:var(--od-control-radius);padding:var(--od-space-3)}.readout dl{margin:var(--od-space-2) 0 0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--od-space-2)}.readout dd{margin:0;font-weight:bold}.readout dt{color:var(--od-muted);font-size:12px} .note{margin-top:var(--od-space-3)} @media(max-width:620px){main,.card{padding:var(--od-space-2)}h1{font-size:18px}.row,.axis{grid-template-columns:78px minmax(0,1fr) 39px 43px;column-gap:var(--od-space-1);padding-inline:var(--od-space-1)}.row{font-size:12px}.barTrack,.axisTrack{min-width:0}.row span:nth-last-child(-n+2),.axis>span:nth-last-child(-n+2){font-size:11px}.axisTrack .mark{font-size:10px}.readout dl{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+<main>
+<header><div><small>Playground · 合成数据，不连接推理服务</small><h1>第 1 轮 · 性能指标</h1></div><button id="theme" aria-pressed="false">切换深色</button></header>
+<section class="card" aria-labelledby="hei">
+<h2 id="hei">性能瀑布图</h2>
+<p class="desc">阶段名和数值固定，横轴自动适应可用宽度。默认显示全程，不用拖横轴。</p>
+<div class="toolbar"><div class="controls" aria-label="时间视图"><button id="all" aria-pressed="true">完整过程</button><button id="first" aria-pressed="false">只看首包</button></div>
+<label>切换示例 <select id="sample"><option value="long">长通话 · 13.8 秒</option><option value="short">短通话 · 1.3 秒</option><option value="missing">未上报首音</option></select></label></div>
+<small class="explain" id="window" aria-live="polite"></small>
+<div class="matrix" id="matrix">
+<div class="axis"><span>指标（ms）</span><div id="axis" class="axisTrack" aria-hidden="true"></div><span>首输出</span><span>耗时</span></div><div id="stages"></div>
+</div>
+<section class="readout" aria-label="选中阶段的精确时间">
+<div class="readhead"><b id="selected"></b><button id="zoom" type="button">放大此段</button></div>
+<small id="stageNote"></small><dl id="read"></dl>
+</section>
+<p class="note muted">位置按真实毫秒线性缩放；浅色为等首输出，深色为后续，竖线为首输出。点击或触屏选行，键盘 ↑ ↓ 可换行。缺失显示「—」，≈ 为客户端估算，≥ 为已观测下限；窗口变窄不改变原始数值。没有可靠的 ASR 锚点时，各组保留各自零点，不拼成同一真实时间。</p>
+</section></main>
+<script>
+const $=id=>document.getElementById(id);
+const row=(id,name,start,first,end,color,estimate=false,partial=false)=>({id,name,start,first,end,color,estimate,partial});
+const groups=(length,notAudio)=>{
+  const f=length==='short'?0.095:1;
+  const t=n=>Math.round(n*f);
+  return [
+    ['轮次检测 · 客户端',[row('vad','轮次检测等待',0,null,t(640),'--od-muted',true)]],
+    ['模型 Stage · ASR 锚点对齐（估算）',[
+      row('asr','API ASR',t(640),t(1200),t(1200),'--od-blue'),
+      row('judge','响应判定（Judge）',t(1200),t(1237),t(1255),'--od-violet'),
+      row('llm','LLM',t(1270),t(1503),t(6980),'--od-success'),
+      row('tts','API 语音合成',t(1536),notAudio?null:t(5270),t(13840),'--od-wave',false,notAudio)
+    ]],
+    ['首包延迟 · 发声结束（估算）',[
+      row('ttft','E2E-TTFT',0,null,t(1610),'--od-success',true),
+      row('ttfa','E2E-TTFA',notAudio?null:0,null,notAudio?null:t(5270),'--od-wave',true),
+    ]]
+  ]
+};
+let mode='all',sample='long', selected='judge', bounds=[0,13840];
+const entries=()=>groups(sample,sample==='missing').flatMap(([,r])=>r);
+const duration=r=>r.start==null||r.end==null?'—':(r.partial?'≥ ':r.estimate?'≈ ':'')+(r.end-r.start).toLocaleString('en-US');
+const fmt=n=>n==null?'—':n.toLocaleString('en-US')+' ms';
+const get=id=>entries().find(r=>r.id===id);
+const full=()=>Math.max(100,...entries().flatMap(r=>[r.start??0,r.first??0,r.end??0]));
+const latency=()=>Math.max(get('ttft').end??0,get('ttfa').end??0);
+const found=r=>r.start!==null&&r.end!==null;
+function marks(width,lo,hi){
+  const spans=width<175?2:width<350?3:5, wanted=(hi-lo)/spans, factor=10**Math.floor(Math.log10(wanted));
+  const step=([1,2,2.5,5,10].find(m=>m*factor>=wanted)||10)*factor;
+  const safe=(hi-lo)*Math.min(0.22,50/Math.max(width,1));
+  const vals=[lo]; for(let v=Math.ceil(lo/step)*step;v<hi;v+=step)if(v-lo>safe&&hi-v>safe)vals.push(v); return [...vals,hi];
+}
+const at=t=>(t-bounds[0])/(bounds[1]-bounds[0])*100;
+const clip=t=>Math.max(bounds[0],Math.min(t,bounds[1]));
+function strip(a,b,base,paint){
+  if(a==null||b==null||b<bounds[0]||a>bounds[1])return '';
+  const x=at(clip(a)),w=at(clip(b))-x;
+  return w>0?`<i class="${base}" style="left:${x}%;width:${w}%;--bar:var(${paint})"></i>`:'';
+}
+function select(id){
+  selected=id;
+  for(const button of $('stages').querySelectorAll('button'))button.setAttribute('aria-pressed',String(button.dataset.id===id));
+  const r=get(id);
+  $('selected').textContent=r.name;
+  $('stageNote').textContent=(found(r)&&(r.end<bounds[0]||r.start>bounds[1])?'此段在当前窗口外；原始读数仍保留。':'')+(r.partial?'仅观测到当前下限。':'');
+  $('zoom').disabled=!found(r)||r.end<=r.start;
+  $('read').innerHTML=[['开始',fmt(r.start)],['首输出时刻',fmt(r.first)],['完成/末次观测',fmt(r.end)],['全部耗时',duration(r)==='—'?'—':duration(r)+' ms']].map(([k,v])=>`<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
+}
+function render(){
+  if(mode==='all')bounds=[0,full()];
+  if(mode==='first')bounds=[0,Math.max(100,latency())];
+  const zone=bounds.map(n=>n.toLocaleString('en-US')).join(' 至 ');
+  $('window').textContent=(mode==='all'?'完整过程':mode==='first'?'截至最后一个已观测首包（缺失不补）':'局部放大 · 仍使用原始时间')+' · '+zone+' ms'+(mode==='all'?'':'；右侧保留完整耗时');
+  for(const id of ['all','first'])$(id).setAttribute('aria-pressed',String(id===mode));
+  const ticks=marks($('axis').getBoundingClientRect().width,...bounds);
+  $('axis').innerHTML=ticks.map(v=>`<span class="mark" style="left:${at(v)}%">${v.toLocaleString('en-US')}</span>`).join('');
+  $('stages').innerHTML=groups(sample,sample==='missing').map(([group,rows])=>`<section class="group"><h3>${group}</h3>${rows.map(r=>{
+    const lines=ticks.filter(v=>v!==bounds[1]).map(v=>`<i class="line" style="left:${at(v)}%"></i>`).join('');
+    const first=r.first!==null&&r.first>=bounds[0]&&r.first<=bounds[1]?`<i class="point" style="left:${at(r.first)}%"></i>`:'';
+    const bar=strip(r.start,r.first??r.end,r.first!==null?'waiting':'fill'+(r.partial?' partial':''),r.color)+
+      (r.first===null?'':strip(r.first,r.end,'fill'+(r.partial?' partial':''),r.color))+first;
+    return `<button type="button" class="row" data-id="${r.id}" aria-pressed="false"><span class="rowName">${r.name}</span><span class="barTrack" aria-hidden="true">${lines}${bar}</span><span class="val">${r.first==null||r.start==null?'—':(r.first-r.start).toLocaleString('en-US')}</span><span class="val">${duration(r)}</span></button>`
+  }).join('')}</section>`).join('');
+  select(selected);
+}
+$('stages').addEventListener('click',e=>{const r=e.target.closest('button');if(r)select(r.dataset.id)});
+$('stages').addEventListener('focusin',e=>{if(e.target.dataset.id)select(e.target.dataset.id)});
+$('stages').addEventListener('keydown',e=>{
+  if(!['ArrowDown','ArrowUp'].includes(e.key)||!e.target.dataset.id)return;
+  e.preventDefault();const buttons=[...$('stages').querySelectorAll('button')],direction=e.key==='ArrowDown'?1:-1,
+    index=Math.max(0,Math.min(buttons.length-1,buttons.indexOf(e.target)+direction));buttons[index].focus();
+});
+for(const id of ['all','first'])$(id).onclick=()=>{mode=id;render()};
+$('zoom').onclick=()=>{
+  const r=get(selected);if(!found(r)||r.end<=r.start)return;
+  const pad=Math.max(5,Math.round((r.end-r.start)*0.2));
+  bounds=[Math.max(0,r.start-pad),Math.min(full(),r.end+pad)];mode='zoom';render();
+};
+$('sample').onchange=()=>{sample=$('sample').value;mode='all';render()};
+$('theme').onclick=e=>{
+  const root=document.documentElement, dark=root.dataset.theme!=='dark';root.dataset.theme=dark?'dark':'light';
+  e.currentTarget.setAttribute('aria-pressed',String(dark));e.currentTarget.textContent=dark?'切换浅色':'切换深色';
+};
+let width=-1;new ResizeObserver(res=>{const current=Math.round(res[0].contentRect.width);if(width===current)return;width=current;render()}).observe($('axis'));
+render();
+</script>
+</html>
