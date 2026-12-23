@@ -27,6 +27,8 @@ API_WORKER_FIELDS = {"llm-api": "api_llm_worker", "asr-api": "api_asr_worker", "
 STATES = {"created", "running", "paused", "restarting", "removing", "exited", "dead"}
 HEALTH = {"healthy", "unhealthy", "starting"}
 ENDPOINT = "/v1/monitor/snapshot"
+# Console rejects larger snapshots before JSON validation.
+MAX_COMPAT_SNAPSHOT_BYTES = 64 * 1024
 DOCKER = ["docker", "--host", "unix:///var/run/docker.sock"]
 # Docker's inspect formatter uses strict map lookup: containers without a
 # healthcheck omit State.Health entirely. Use index for optional fields.
@@ -328,13 +330,18 @@ def handler_for(sampler, token):
             if data is None:
                 self.send_error(503)
                 return
-            if self.path == ENDPOINT:
+            if self.path == ENDPOINT and len(data) <= MAX_COMPAT_SNAPSHOT_BYTES:
                 # Old Console snapshots are strict; only new clients opt in.
-                snapshot = json.loads(data)
-                native = snapshot.get("native_readiness")
-                if native and "local_models" in native:
+                # Keep invalid payloads intact so the Console can report them
+                # as invalid, rather than losing the HTTP response altogether.
+                try:
+                    snapshot = json.loads(data)
+                except (ValueError, RecursionError):
+                    snapshot = None
+                native = snapshot.get("native_readiness") if isinstance(snapshot, dict) else None
+                if isinstance(native, dict) and "local_models" in native:
                     native.pop("local_models")
-                    data = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")).encode()
+                    data = json.dumps(snapshot, separators=(",", ":")).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))

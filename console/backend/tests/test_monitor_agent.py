@@ -102,6 +102,7 @@ def test_api_workers_stay_separate_from_native_stages():
 def test_private_http_and_admin_endpoint(setup):
     native = native_snapshot()
     native["stages"].append({"stage_id":5,"mode":"local","attached":1,"routable":1})
+    native["local_models"] = {"llm": "Qwen/Demo"}
     data = sample(workers=("asr-api", "llm-api", "tts-api"), readiness=native)
     sampler = SimpleNamespace(payload=json.dumps(data).encode())
     server = HTTPServer(("127.0.0.1",0), agent.handler_for(sampler,TOKEN))
@@ -114,7 +115,11 @@ def test_private_http_and_admin_endpoint(setup):
             assert client.get(url).status_code == 401
             assert client.get(url+"?command=anything",headers=auth).status_code == 404
             assert client.post(url,headers=auth).status_code == 501
-            assert client.get(url,headers=auth).status_code == 200
+            legacy = client.get(url,headers=auth)
+            opted_in = client.get(url+"?local_models=1",headers=auth)
+            assert legacy.status_code == opted_in.status_code == 200
+            assert "local_models" not in legacy.json()["native_readiness"]
+            assert opted_in.json()["native_readiness"]["local_models"] == {"llm": "Qwen/Demo"}
         setup.inference_monitors = {"host-a":InferenceMonitor(service="cascade",profile=PROFILE,
                 endpoint=url,token=TOKEN,allow_http=True)}
         admin, member = signin(setup,"owner"), signin(setup,"member")
@@ -136,6 +141,8 @@ def test_private_http_and_admin_endpoint(setup):
         view = admin.get(path).json()["monitors"][0]
         assert view["status"] == "stale" and view["snapshot"] is None
         sampler.payload = b"{}"
+        assert admin.get(path).json()["monitors"][0]["status"] == "invalid"
+        sampler.payload = b"not JSON"
         assert admin.get(path).json()["monitors"][0]["status"] == "invalid"
         sampler.payload = b"x"*65537
         assert admin.get(path).json()["monitors"][0]["status"] == "invalid"
