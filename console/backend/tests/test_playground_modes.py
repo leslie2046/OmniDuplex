@@ -35,6 +35,8 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
         client, native, outgoing = asyncio.Queue(), asyncio.Queue(), asyncio.Queue()
         messages, synthesis = [], []
         applied_audio = initial_audio
+        local_tts = {"tts_speaker": "Serena", "tts_instruct": "温柔朗读"}
+        applied_tts = {}
         first, change = rid(), rid()
         response_number = 0
 
@@ -54,6 +56,11 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
                     expected_audio = event["event_id"] == first and initial_audio or event["event_id"] == change and not initial_audio
                     self.assertion(session, expected_audio)
                     applied_audio = expected_audio
+                    extra = session.get("extra_body", {})
+                    if event["event_id"] == first:
+                        applied_tts.update({key: extra[key] for key in local_tts})
+                    else:
+                        assert not local_tts.keys() & extra.keys(), "output update must not overwrite TTS options"
                     if event["event_id"] == change:
                         # An unmatched previous event must not complete the current request.
                         await native.put({
@@ -70,7 +77,7 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
                     response_number += 1
                     response_id = f"demo-{response_number}"
                     if applied_audio:
-                        synthesis.append("TTS called in fixture")
+                        synthesis.append(dict(applied_tts))
                     await native.put({"type": "response.created", "response": {"id": response_id}})
                     await native.put({"type": "response.done", "response": {"id": response_id, "status": "completed"}})
 
@@ -92,7 +99,9 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
         with patch.object(gateway, "TraceWriter", return_value=trace):
             task = asyncio.create_task(gateway.relay(socket, Upstream(), None, settings(), grant))
             try:
-                await client.put(browser_open(first, input_mode, initial_audio))
+                initial = browser_open(first, input_mode, initial_audio)
+                initial["session"]["extra_body"].update(local_tts)
+                await client.put(initial)
                 a = await outgoing.get()
                 self.assertEqual(a[OPEN_ACK], {"request_id": first, "audio": initial_audio, "can_update": True})
                 self.assertNotIn(NATIVE_ID, json.dumps(a))
@@ -114,7 +123,7 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
                 await client.put({"type": "response.create"})
                 self.assertEqual((await outgoing.get())["type"], "response.created")
                 self.assertEqual((await outgoing.get())["type"], "response.done")
-                self.assertEqual(len(synthesis), 1)
+                self.assertEqual(synthesis, [local_tts])
                 await client.put(None)
                 self.assertEqual(await task, ("client_closed", 1000))
             finally:
