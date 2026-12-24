@@ -1,6 +1,6 @@
 # 控制台身份与准入服务
 
-本服务管理身份、应用与授权，并承载当前 Realtime Relay；推理服务独立部署。参见[2.0 实施计划](../../docs/ROADMAP.md)。使用 Python 3.14、Node.js 24 和 PostgreSQL。以下命令从 console/backend 执行，PowerShell 示例。
+本服务管理身份、应用与授权，并承载当前 Realtime Relay；推理服务独立部署。参见[OmniDuplex Development](https://github.com/users/leslie2046/projects/1)。使用 Python 3.14、Node.js 24 和 PostgreSQL。以下命令从 console/backend 执行，PowerShell 示例。
 
 ## 配置与启动
 

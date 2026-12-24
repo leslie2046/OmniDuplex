@@ -1,6 +1,6 @@
 # 推理服务与统一入口
 
-第 04 页[交互原型](design/console/04-services.html)。[控制台网关](../console/backend/README.md)提供现有统一入口；Node Agent 已接入 Stage 观测。当前部署方式和 2.0 的目标调度边界不同，进度见 [2.0 实施计划](ROADMAP.md)。
+第 04 页[交互原型](design/console/04-services.html)。[控制台网关](../console/backend/README.md)提供现有统一入口；Node Agent 已接入 Stage 观测。当前部署方式和 2.0 的目标调度边界不同，进度见 [OmniDuplex Development](https://github.com/users/leslie2046/projects/1)。
 
 | 服务 | 对外 model | 目标部署 | 原生上游 model |
 | --- | --- | --- | --- |

@@ -6,7 +6,7 @@
 | --- | --- |
 | 原生引擎与 Stage 共享审计 | [P0-AUDIT](P0-AUDIT.md) |
 | 系统架构 | [ARCHITECTURE](ARCHITECTURE.md) |
-| 实施计划、状态和验收 | [2.0 ROADMAP](ROADMAP.md)、[验收矩阵](VALIDATION.md#20-验证矩阵) |
+| 实施计划、状态和验收 | [OmniDuplex Development](https://github.com/users/leslie2046/projects/1)、[技术规划](ROADMAP.md)、[验收矩阵](VALIDATION.md#20-验证矩阵) |
 | 构建、部署与运维 | [DEPLOYMENT](DEPLOYMENT.md)、[原生构建补充](../deploy/native/README.md) |
 | 控制台功能设计 | [CONSOLE](CONSOLE.md)、[应用](APPS.md) |
 | 推理服务 | [INFERENCE_SERVICES](INFERENCE_SERVICES.md)、[API LLM](API_LLM.md)、[API TTS](API_TTS.md)、[AURA](NATIVE_AURA.md)、[端到端](END_TO_END.md) |
