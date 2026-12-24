@@ -61,6 +61,24 @@ def apply(root):
         if "input_stream" in tts_info:
             non_streaming_mode = False
 """)
+    # The runner owns real session close/expire/runtime-failure/shutdown, not
+    # response cancellation. Keep the close hook separate from audio fences.
+    runner = root / "engine/duplex/session/runner.py"
+    source = runner.read_text()
+    close_hook = ("        from omniduplex_native.api_tts_transport import close_realtime_tts\n"
+                  "        await close_realtime_tts(self.session)\n")
+    cleanup = "        self._cleanup_duplex_session_state()\n"
+    shutdown = "        self.session.close()\n        # shutdown clears runners without the normal close path"
+    if close_hook not in source:
+        if source.count(cleanup) != 3 or source.count(shutdown) != 1:
+            raise RuntimeError("Unexpected upstream TTS session close hooks")
+        source = source.replace(cleanup, cleanup + close_hook)
+        source = source.replace(shutdown, close_hook + shutdown)
+        ast.parse(source, filename=str(runner))
+        changes[runner] = source
+    elif source.count(close_hook) != 4:
+        raise RuntimeError("Incomplete existing TTS session close hooks")
+
     for path, source in changes.items():
         path.write_text(source)
 

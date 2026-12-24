@@ -19,6 +19,7 @@ from starlette.websockets import WebSocketDisconnect
 from omniduplex_native import otel_logs
 from omniduplex_native.api_capacity import Admission, capacity_from_env
 from omniduplex_native.api_tts import ADAPTERS, ResponseTTS, TTSError
+from omniduplex_native.api_tts_connections import SessionConnections, connection_scope
 from omniduplex_native.api_tts_profile import MAX_TEXT, SOCKET_PATH, parameter_rules, resolve_parameters
 from omniduplex_native.api_tts_routes import descriptor, resolver_from_env
 
@@ -59,10 +60,12 @@ def input_frame(message, *, first):
 
 def create_app(resolver, *, max_concurrent=4):
     capacity = Admission(max_concurrent)
-    connections = {}
+    connections = SessionConnections()
 
-    async def close_pool(pool):
-        await asyncio.gather(*(ws.close() for ws in pool.values()), return_exceptions=True)
+    async def sweep_idle():
+        while True:
+            await asyncio.sleep(2)
+            await connections.sweep()
 
     @asynccontextmanager
     async def lifespan(app):
@@ -73,10 +76,13 @@ def create_app(resolver, *, max_concurrent=4):
             async with httpx.AsyncClient(timeout=httpx.Timeout(120, connect=5),
                                          trust_env=False, follow_redirects=False) as http:
                 app.state.http = http
+                sweep = asyncio.create_task(sweep_idle())
                 try:
                     yield
                 finally:
-                    await asyncio.gather(*(close_pool(pool) for _, pool in connections.values()))
+                    sweep.cancel()
+                    await asyncio.gather(sweep, return_exceptions=True)
+                    await connections.shutdown()
         finally:
             if logs:
                 await asyncio.to_thread(otel_logs.shutdown, "tts")
@@ -88,13 +94,29 @@ def create_app(resolver, *, max_concurrent=4):
         return JSONResponse(capacity.snapshot(),
                             headers={"Cache-Control": "no-store"})
 
+    async def close_session(request):
+        try:
+            raw = bytearray()
+            async for chunk in request.stream():
+                if len(raw) + len(chunk) > 2048:
+                    raise ValueError
+                raw.extend(chunk)
+            payload = json.loads(raw)
+            session = payload.get("session")
+            if not isinstance(session, str) or not 1 <= len(session) <= 256 or set(payload) != {"session"}:
+                raise ValueError
+        except (ValueError, AttributeError, TypeError):
+            return Response(status_code=400)
+        await connections.close_session(session)
+        return Response(status_code=204)
+
     async def synthesize(ws):
         if not capacity.try_acquire():
             otel_logs.emit("tts", "worker.capacity_rejected")
             await ws.close(code=1013)
             return
-        response = reader = None
-        pool = {}
+        response = reader = closing = resolution = None
+        lease = None
         provider = None
         outcome = "failed"
         started = time.monotonic()
@@ -108,8 +130,15 @@ def create_app(resolver, *, max_concurrent=4):
                 outcome = "invalid"
                 await ws.send_json({"error": "API TTS requires an application model binding"})
                 return
-            selected, active_env, active_voices = await resolver.select(route, http)
-            session += ":" + route["route"]
+            lease = connections.begin(session)
+            closing = asyncio.create_task(lease.closing.wait())
+            resolution = asyncio.create_task(resolver.select(route, http))
+            await asyncio.wait((resolution, closing), return_when=asyncio.FIRST_COMPLETED)
+            if closing.done():
+                outcome = "cancelled"
+                await ws.close(code=1000)
+                return
+            selected, active_env, active_voices = await resolution
             request_profile, request_voice, request_language, request_instruct, request_mode, fallback = selected
             provider = request_profile.name
             if overrides:
@@ -121,19 +150,16 @@ def create_app(resolver, *, max_concurrent=4):
                 values = resolve_parameters(request_profile.name, request_profile.model, request_voice, {**baseline, **overrides})
                 request_profile = replace(request_profile, parameters=values)
                 request_language, request_instruct = values.get("language"), values.get("instructions", "")
-            stored_at, pool = connections.pop(session, (started, {}))
-            if started - stored_at > 30:
-                await close_pool(pool)
-                pool = {}
+            scope = connection_scope(route, request_profile, request_voice, request_language, request_instruct, active_env)
+            await connections.take(lease, provider, scope)
+            if lease.session_closed:
+                outcome = "cancelled"
+                await ws.close(code=1000)
+                return
             primary = ADAPTERS[request_profile.name](request_profile, request_voice, request_language, request_instruct,
-                                                     pool, env=active_env, http=http)
-            alternate = None
-            if fallback:
-                alternate_profile, alternate_voice = fallback
-                alternate = ADAPTERS[alternate_profile.name](alternate_profile, alternate_voice,
-                                                              alternate_profile.parameters.get("language", "Chinese"),
-                                                              "", pool, env={}, http=http)
-            response = ResponseTTS(primary, alternate)
+                                                     lease.pool, env=active_env, http=http, managed=True,
+                                                     reuse_meta=lease.meta)
+            response = ResponseTTS(primary)
 
             async def metric(name, **fields):
                 timings[name] = round((time.monotonic() - started) * 1000)
@@ -170,17 +196,17 @@ def create_app(resolver, *, max_concurrent=4):
                     text, final, _, _, _ = input_frame(await ws.receive_text(), first=False)
 
             reader = asyncio.create_task(feed())
-            await asyncio.wait((reader, response.worker), return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait((reader, response.worker, closing), return_when=asyncio.FIRST_COMPLETED)
+            if closing.done():
+                outcome = "cancelled"
+                await ws.close(code=1000)
+                return
             if reader.done():
                 await reader
             await response.worker
             logger.info("API TTS completed provider=%s %s", provider, timings)
-            if pool and session not in connections:
-                if len(connections) >= 64:
-                    _, oldest = connections.pop(next(iter(connections)))
-                    await close_pool(oldest)
-                connections[session] = (time.monotonic(), pool)
-                pool = {}
+            await connections.finish(lease, True)
+            lease = None
             await ws.send_json({"done": True, "timings": timings})
             outcome = "success"
         except (WebSocketDisconnect, OSError):
@@ -199,18 +225,22 @@ def create_app(resolver, *, max_concurrent=4):
                 pass
         finally:
             try:
-                if reader is not None:
-                    reader.cancel()
-                    await asyncio.gather(reader, return_exceptions=True)
+                tasks = [task for task in (reader, closing, resolution) if task is not None]
+                for task in tasks:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
                 if response is not None:
                     await response.cancel()
-                await close_pool(pool)
+                if lease is not None:
+                    await connections.finish(lease, outcome == "success")
             finally:
                 capacity.release()
                 otel_logs.emit("tts", "request.finished", outcome=outcome,
                                duration_ms=(time.monotonic() - started) * 1000)
 
     return Starlette(routes=[Route("/health", health), Route("/status", status),
+                             Route("/session/close", close_session, methods=["POST"]),
                              WebSocketRoute("/synthesize", synthesize)], lifespan=lifespan)
 
 

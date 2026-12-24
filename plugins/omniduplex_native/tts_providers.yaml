@@ -35,7 +35,7 @@ vllm:
   endpoint: /audio/speech/stream
   streaming_input: true
   streaming_output: true
-  session_reuse: false
+  session_reuse: true
   cancel: disconnect
   input_mode: model_incremental
   transport: websocket
@@ -998,7 +998,7 @@ volcengine_seed3:
   endpoint: wss://voice.cn-beijing.volces.com/api/v3/text-to-speech
   streaming_input: true
   streaming_output: true
-  session_reuse: false
+  session_reuse: true
   cancel: disconnect
   input_mode: server_sentence
   transport: websocket

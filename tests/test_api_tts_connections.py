@@ -1,0 +1,445 @@
+"""GPU-free session pool, per-provider terminal boundaries and private close RPC."""
+import asyncio
+import base64
+import json
+from dataclasses import replace
+from types import SimpleNamespace
+import unittest
+from unittest.mock import AsyncMock, patch
+
+from starlette.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+from websockets.protocol import State
+from websockets.exceptions import InvalidStatus, WebSocketException
+from websockets.http11 import Response as HandshakeResponse
+from websockets.datastructures import Headers
+
+from omniduplex_native.api_tts import ADAPTERS, ResponseTTS, TTSError, settings_from_config
+from omniduplex_native.api_tts_connections import SessionConnections, connection_scope
+from omniduplex_native.api_tts_routes import TTS_INFO
+from omniduplex_native.api_tts_transport import close_realtime_tts
+from omniduplex_native.api_tts_worker import create_app
+
+ROUTE = {"route": "odt_" + "a" * 60, "connection_ref": "tts:model", "model_id": "fixture-model"}
+
+
+class Socket:
+    def __init__(self, provider="vllm", *, legacy=False, wrong_index=False, error_after_audio=False):
+        self.provider, self.legacy, self.wrong_index = provider, legacy, wrong_index
+        self.error_after_audio = error_after_audio
+        self.state = State.OPEN
+        self.messages = []
+        self.responses = asyncio.Queue()
+        self.index = 0
+        self.audio_started = False
+        self.close_count = 0
+
+    def emit(self, **event):
+        self.responses.put_nowait(json.dumps(event))
+
+    async def send(self, raw):
+        data = json.loads(raw)
+        self.messages.append(data)
+        kind = data.get("type") or data.get("event")
+        if self.provider == "volcengine_seed3":
+            if kind == "init":
+                self.emit(event="ready", session_id="fixture")
+            elif kind == "text":
+                self.emit(event="audio", audio=base64.b64encode(b"\x01\x02").decode())
+            elif kind in {"flush", "close"}:
+                reason = "FLUSHED" if kind == "flush" else "CLOSED"
+                self.emit(event="final", is_final=True, reason="TTS_STREAM_FINAL_REASON_" + reason)
+            return
+        idx = self.index + int(self.wrong_index)
+        ids = {} if self.legacy else {"utterance_index": idx, "sentence_index": 0}
+        if kind == "input.text":
+            if not self.audio_started:
+                self.emit(type="audio.start", format="pcm", **ids)
+                self.audio_started = True
+            self.responses.put_nowait(b"\x03\x04")
+        elif kind == "input.done":
+            if self.error_after_audio:
+                self.emit(type="error", message="fixture failure")
+                return
+            if not self.legacy:
+                self.emit(type="audio.done", error=False, total_bytes=2, **ids)
+            self.emit(type="session.done", total_sentences=1,
+                      **({} if self.legacy else {"utterance_index": idx}))
+            self.index += 1
+            self.audio_started = False
+
+    async def recv(self):
+        return await self.responses.get()
+
+    async def close(self):
+        self.state = State.CLOSED
+        self.close_count += 1
+
+
+def env_for(provider):
+    model = {"vllm": "fixture-model", "volcengine_seed3": "doubao-seed-tts-3.0",
+             "qwen_audio": "qwen-audio-3.1-tts-flash", "cosyvoice": "cosyvoice-v3.5-flash",
+             "volcengine": "seed-icl-2.0"}[provider]
+    return {"OMNI_TTS_API_PROVIDER": provider, "OMNI_TTS_API_MODEL": model,
+            "OMNI_TTS_API_VOICE": "fixture-voice", "OMNI_TTS_API_KEY": "mock-key",
+            "OMNI_TTS_API_BASE_URL": "http://127.0.0.1:8000/v1"}
+
+
+async def run_response(adapter):
+    pcm = []
+    async def audio(value):
+        pcm.append(value)
+    async def metric(*_, **__):
+        pass
+    response = ResponseTTS(adapter)
+    response.start(audio=audio, metric=metric)
+    await response.append_text("测试")
+    await response.send_eof()
+    await response.worker
+    return pcm
+
+
+class PoolTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.now = 1
+        self.pool = SessionConnections(now=lambda: self.now, max_idle=2)
+
+    async def store(self, session, provider="qwen_audio", scope=b"auth", ws=None):
+        lease = self.pool.begin(session)
+        await self.pool.take(lease, provider, scope)
+        ws = ws or Socket()
+        lease.pool[provider] = ws
+        await self.pool.finish(lease, True)
+        return ws
+
+    async def test_same_session_and_scope_only(self):
+        ws = await self.store("a")
+        other = self.pool.begin("b")
+        await self.pool.take(other, "qwen_audio", b"auth")
+        self.assertFalse(other.pool)
+        await self.pool.finish(other, False)
+        same = self.pool.begin("a")
+        await self.pool.take(same, "qwen_audio", b"auth")
+        self.assertIs(same.pool["qwen_audio"], ws)
+        await self.pool.finish(same, True)
+        changed = self.pool.begin("a")
+        await self.pool.take(changed, "qwen_audio", b"rotated")
+        self.assertFalse(changed.pool)
+        self.assertEqual(ws.close_count, 1)
+        await self.pool.finish(changed, False)
+
+    async def test_expiry_sweep_and_active_age_boundary(self):
+        ws = await self.store("a")
+        self.now = 52
+        await self.pool.sweep()
+        self.assertEqual(ws.close_count, 1)
+        ws = await self.store("a")
+        for t in range(92, 353, 40):
+            self.now = t
+            lease = self.pool.begin("a")
+            await self.pool.take(lease, "qwen_audio", b"auth")
+            self.assertIs(lease.pool["qwen_audio"], ws)
+            await self.pool.finish(lease, True)
+        # At the total-age limit no active lease was killed midway.
+        self.now = 353
+        await self.pool.sweep()
+        self.assertEqual(ws.close_count, 1)
+
+    async def test_active_task_crosses_soft_age_without_interrupt(self):
+        ws = await self.store("a")
+        self.now = 2
+        lease = self.pool.begin("a")
+        await self.pool.take(lease, "qwen_audio", b"auth")
+        self.now = 302
+        await self.pool.sweep()
+        self.assertEqual(ws.state, State.OPEN)
+        await self.pool.finish(lease, True)
+        self.assertEqual(ws.state, State.CLOSED)
+        self.assertFalse(self.pool.idle)
+
+    async def test_overlap_old_completion_cannot_overwrite_new(self):
+        old = self.pool.begin("a")
+        await self.pool.take(old, "qwen_audio", b"auth")
+        older_socket = Socket()
+        old.pool["qwen_audio"] = older_socket
+        new = self.pool.begin("a")
+        await self.pool.take(new, "qwen_audio", b"auth")
+        self.assertFalse(new.pool)
+        newer_socket = Socket()
+        new.pool["qwen_audio"] = newer_socket
+        await self.pool.finish(new, True)
+        await self.pool.finish(old, False)
+        self.assertIs(self.pool.idle["a"].pool["qwen_audio"], newer_socket)
+        self.assertEqual(older_socket.close_count, 1)
+
+    async def test_limit_close_tombstone_and_failure(self):
+        a = await self.store("a")
+        b = await self.store("b")
+        c = await self.store("c")
+        self.assertEqual(a.close_count, 1)
+        await self.pool.close_session("b")
+        self.assertEqual(b.close_count, 1)
+        with self.assertRaises(ValueError):
+            self.pool.begin("b")
+        denied = self.pool.begin("c")
+        await self.pool.finish(denied, False)
+        self.assertEqual(c.close_count, 1)
+        self.assertFalse(self.pool.idle)
+
+    async def test_explicit_close_cancels_active_and_other_session_survives(self):
+        ready = asyncio.Event()
+        async def work():
+            lease = self.pool.begin("a")
+            await self.pool.take(lease, "qwen_audio", b"auth")
+            lease.pool["qwen_audio"] = Socket()
+            ready.set()
+            try:
+                await lease.closing.wait()
+            finally:
+                self.assertTrue(lease.session_closed)
+                await self.pool.finish(lease, False)
+        task = asyncio.create_task(work())
+        await ready.wait()
+        other = await self.store("b")
+        await self.pool.close_session("a")
+        self.assertTrue(task.done())
+        self.assertEqual(other.state, State.OPEN)
+        await self.pool.shutdown()
+        self.assertEqual(other.state, State.CLOSED)
+
+    def test_scope_auth_rotation_and_sticky_parameters(self):
+        for provider in ("qwen_audio", "cosyvoice", "volcengine", "volcengine_seed3", "vllm"):
+            env = env_for(provider)
+            profile, voice, language, instruct, *_ = settings_from_config(env)
+            baseline = connection_scope(ROUTE, profile, voice, language, instruct, env)
+            self.assertNotEqual(baseline, connection_scope(ROUTE, profile, voice, language, instruct,
+                {**env, "OMNI_TTS_API_KEY": "rotated"}))
+            changed = connection_scope(ROUTE, profile, "new-voice", language, instruct, env)
+            self.assertEqual(baseline == changed, provider in {"qwen_audio", "cosyvoice", "volcengine"})
+
+
+class AdapterTests(unittest.IsolatedAsyncioTestCase):
+    async def test_seed3_and_vllm_reuse_complete_boundaries_and_fresh_preview(self):
+        for provider in ("vllm", "volcengine_seed3"):
+            env = env_for(provider)
+            profile, voice, language, instruct, *_ = settings_from_config(env)
+            pool, meta = {}, {}
+            ws = Socket(provider)
+            with patch("omniduplex_native.api_tts.connect", AsyncMock(return_value=ws)) as connect:
+                for _ in range(2):
+                    adapter = ADAPTERS[provider](profile, voice, language, instruct, pool, env=env,
+                                                managed=True, reuse_meta=meta)
+                    self.assertEqual(len(await run_response(adapter)), 1)
+                    self.assertIs(pool[provider], ws)
+                self.assertEqual(connect.await_count, 1)
+            field = "type" if provider == "vllm" else "event"
+            msgs = [m[field] for m in ws.messages]
+            self.assertEqual(msgs.count("session.config" if provider == "vllm" else "init"), 1)
+            self.assertEqual(msgs.count("input.done" if provider == "vllm" else "flush"), 2)
+            await meta["close"](ws)
+            self.assertEqual(ws.state, State.CLOSED)
+            direct = Socket(provider)
+            with patch("omniduplex_native.api_tts.connect", AsyncMock(return_value=direct)):
+                self.assertEqual(len(await run_response(ADAPTERS[provider](profile, voice, language, instruct,
+                                                                           {}, env=env))), 1)
+            self.assertEqual(direct.state, State.CLOSED)
+            if provider == "volcengine_seed3":
+                self.assertEqual(direct.messages[-1], {"event": "close"})
+
+    async def test_vllm_legacy_fallback_and_wrong_utterance_rejected(self):
+        env = env_for("vllm")
+        profile, voice, language, instruct, *_ = settings_from_config(env)
+        for wrong in (False, True):
+            ws = Socket("vllm", legacy=not wrong, wrong_index=wrong)
+            pool = {}
+            with patch("omniduplex_native.api_tts.connect", AsyncMock(return_value=ws)):
+                adapter = ADAPTERS["vllm"](profile, voice, language, instruct, pool, env=env, managed=True)
+                if wrong:
+                    with self.assertRaises(TTSError):
+                        await run_response(adapter)
+                else:
+                    self.assertEqual(len(await run_response(adapter)), 1)
+            self.assertFalse(pool)
+            self.assertEqual(ws.state, State.CLOSED)
+
+    async def test_seed3_closed_cannot_be_returned_as_flush_completion(self):
+        env = env_for("volcengine_seed3")
+        profile, voice, language, instruct, *_ = settings_from_config(env)
+        ws = Socket("volcengine_seed3")
+        adapter = ADAPTERS["volcengine_seed3"](profile, voice, language, instruct, {}, env=env, managed=True)
+        with patch("omniduplex_native.api_tts.connect", AsyncMock(return_value=ws)):
+            await adapter.start()
+        ws.emit(event="final", is_final=True, reason="TTS_STREAM_FINAL_REASON_CLOSED")
+        with self.assertRaises(TTSError):
+            await adapter.read_event()
+        await adapter.cancel()
+
+    async def test_close_hook_is_private_optional_and_bounded(self):
+        fake = AsyncMock()
+        fake.__aenter__.return_value.post.return_value.raise_for_status = lambda: None
+        with patch("omniduplex_native.api_tts_transport.httpx.AsyncClient", return_value=fake):
+            await close_realtime_tts(SimpleNamespace(runtime_config={}, session_id="plain"))
+            fake.__aenter__.assert_not_awaited()
+            await close_realtime_tts(SimpleNamespace(runtime_config={TTS_INFO: {}}, session_id="owned"))
+            fake.__aenter__.return_value.post.assert_awaited_once_with(
+                "http://tts-api/session/close", json={"session": "owned"})
+
+
+class WorkerRPC(unittest.TestCase):
+    def test_same_session_multiple_replies_close_and_readmission(self):
+        env = env_for("vllm")
+        resolver = AsyncMock()
+        resolver.select.return_value = (settings_from_config(env), env, ["fixture-voice"])
+        sockets = []
+        async def connect(*_, **__):
+            ws = Socket("vllm")
+            sockets.append(ws)
+            return ws
+        with patch("omniduplex_native.api_tts.connect", side_effect=connect), TestClient(create_app(resolver)) as client:
+            def call(session, route=ROUTE):
+                with client.websocket_connect("/synthesize") as ws:
+                    ws.send_json({"session": session, "route": route, "text": "测试", "done": True})
+                    self.assertEqual(ws.receive_bytes(), b"\x03\x04")
+                    self.assertTrue(ws.receive_json()["done"])
+            call("a")
+            call("a")
+            self.assertEqual(len(sockets), 1)
+            call("b")
+            self.assertEqual(len(sockets), 2)
+            self.assertEqual(client.post("/session/close", json={"session": "a"}).status_code, 204)
+            self.assertEqual(sockets[0].state, State.CLOSED)
+            self.assertEqual(sockets[1].state, State.OPEN)
+            with client.websocket_connect("/synthesize") as ws:
+                ws.send_json({"session": "a", "route": ROUTE, "text": "late", "done": True})
+                self.assertIn("error", ws.receive_json())
+            call("b")
+            self.assertEqual(len(sockets), 2)
+            self.assertEqual(resolver.select.await_count, 4)
+            self.assertEqual(client.get("/status").json()["active"], 0)
+        self.assertEqual(sockets[1].state, State.CLOSED)
+
+    def test_route_rotation_remote_close_and_one_failed_turn(self):
+        env = env_for("vllm")
+        resolver = AsyncMock()
+        resolver.select.return_value = (settings_from_config(env), env, ["fixture-voice"])
+        sockets = []
+        async def connect(*_, **__):
+            ws = Socket("vllm", wrong_index=(len(sockets) == 2))
+            sockets.append(ws)
+            return ws
+        with patch("omniduplex_native.api_tts.connect", side_effect=connect), TestClient(create_app(resolver)) as client:
+            def call(route, *, error=False):
+                with client.websocket_connect("/synthesize") as ws:
+                    ws.send_json({"session":"a", "route":route, "text":"测试", "done":True})
+                    if error:
+                        self.assertIn("error", ws.receive_json())
+                    else:
+                        self.assertEqual(ws.receive_bytes(), b"\x03\x04")
+                        self.assertTrue(ws.receive_json()["done"])
+            call(ROUTE)
+            changed = {**ROUTE, "route":"odt_" + "b" * 60}
+            call(changed)
+            self.assertEqual(sockets[0].state, State.CLOSED)
+            sockets[1].state = State.CLOSED  # upstream closed idle connection
+            call(changed, error=True)
+            self.assertEqual(len(sockets), 3)  # no replay/retry
+            self.assertEqual(sockets[2].state, State.CLOSED)
+            call(changed)
+            self.assertEqual(len(sockets), 4)
+            self.assertEqual(client.get("/status").json()["active"], 0)
+
+    def test_private_close_cancels_active_worker_and_keeps_other_session(self):
+        env = env_for("vllm")
+        resolver = AsyncMock()
+        resolver.select.return_value = (settings_from_config(env), env, ["fixture-voice"])
+        sockets = []
+        async def connect(*_, **__):
+            ws = Socket("vllm")
+            sockets.append(ws)
+            return ws
+        with patch("omniduplex_native.api_tts.connect", side_effect=connect), TestClient(create_app(resolver)) as client:
+            with client.websocket_connect("/synthesize") as other:
+                other.send_json({"session":"b","route":ROUTE,"text":"测试","done":True})
+                self.assertEqual(other.receive_bytes(), b"\x03\x04")
+                self.assertTrue(other.receive_json()["done"])
+            with client.websocket_connect("/synthesize") as active:
+                active.send_json({"session":"a","route":ROUTE,"text":"测试","done":False})
+                self.assertEqual(active.receive_bytes(), b"\x03\x04")
+                self.assertEqual(client.post("/session/close", json={"session":"a"}).status_code, 204)
+                with self.assertRaises(WebSocketDisconnect):
+                    active.receive_json()
+            self.assertEqual(sockets[1].state, State.CLOSED)
+            self.assertEqual(sockets[0].state, State.OPEN)
+            self.assertEqual(client.get("/status").json()["active"], 0)
+
+    def test_provider_handshake_transport_timeout_and_auth_failures_are_per_turn(self):
+        env = env_for("vllm")
+        resolver = AsyncMock()
+        resolver.select.return_value = (settings_from_config(env), env, ["fixture-voice"])
+        failures = [OSError("fixture DNS"), TimeoutError("fixture timeout"),
+                    InvalidStatus(HandshakeResponse(401, "Unauthorized", Headers())),
+                    WebSocketException("fixture protocol")]
+        for failure in failures:
+            attempts = []
+            async def connect(*_, **__):
+                attempts.append(1)
+                if len(attempts) == 1:
+                    raise failure
+                return Socket("vllm")
+            with self.subTest(failure=type(failure).__name__):
+                with patch("omniduplex_native.api_tts.connect", side_effect=connect), TestClient(create_app(resolver)) as client:
+                    with client.websocket_connect("/synthesize") as ws:
+                        ws.send_json({"session":"a","route":ROUTE,"text":"测试","done":True})
+                        self.assertEqual(ws.receive_json(), {"error":"API TTS synthesis failed"})
+                    self.assertEqual(len(attempts), 1)
+                    with client.websocket_connect("/synthesize") as ws:
+                        ws.send_json({"session":"a","route":ROUTE,"text":"下一轮","done":True})
+                        self.assertEqual(ws.receive_bytes(), b"\x03\x04")
+                        self.assertTrue(ws.receive_json()["done"])
+                    self.assertEqual(len(attempts), 2)
+
+    def test_seed3_sticky_parameter_change_reopens_connection(self):
+        env = env_for("volcengine_seed3")
+        resolver = AsyncMock()
+        resolver.select.return_value = (settings_from_config(env), env, ["fixture-voice"])
+        sockets = []
+        async def connect(*_, **__):
+            ws = Socket("volcengine_seed3")
+            sockets.append(ws)
+            return ws
+        route = {**ROUTE, "model_id":env["OMNI_TTS_API_MODEL"]}
+        with patch("omniduplex_native.api_tts.connect", side_effect=connect), TestClient(create_app(resolver)) as client:
+            def call(rate):
+                with client.websocket_connect("/synthesize") as ws:
+                    ws.send_json({"session":"a","route":route,"text":"测试","done":True,
+                                  "parameters":{"rate":rate}})
+                    self.assertEqual(ws.receive_bytes(), b"\x01\x02")
+                    self.assertTrue(ws.receive_json()["done"])
+            call(1.0)
+            call(1.0)
+            self.assertEqual(len(sockets), 1)
+            call(1.25)
+            self.assertEqual(len(sockets), 2)
+            self.assertEqual(sockets[0].messages[-1], {"event":"close"})
+            self.assertEqual(sockets[0].state, State.CLOSED)
+            self.assertEqual(sockets[1].messages[0]["voice_settings"]["speed"], 1.25)
+
+    def test_partial_audio_failure_has_no_replay_and_next_reply_recovers(self):
+        env = env_for("vllm")
+        resolver = AsyncMock()
+        resolver.select.return_value = (settings_from_config(env), env, ["fixture-voice"])
+        sockets = []
+        async def connect(*_, **__):
+            ws = Socket("vllm", error_after_audio=not sockets)
+            sockets.append(ws)
+            return ws
+        with patch("omniduplex_native.api_tts.connect", side_effect=connect), TestClient(create_app(resolver)) as client:
+            for expected in ({"error":"API TTS synthesis failed"}, {"done":True}):
+                with client.websocket_connect("/synthesize") as ws:
+                    ws.send_json({"session":"a","route":ROUTE,"text":"测试","done":True})
+                    self.assertEqual(ws.receive_bytes(), b"\x03\x04")
+                    terminal = ws.receive_json()
+                    self.assertEqual({k:terminal[k] for k in expected}, expected)
+            self.assertEqual(len(sockets), 2)
+            self.assertEqual(sockets[0].state, State.CLOSED)
+            self.assertEqual(sum(msg["type"] == "input.text" for msg in sockets[0].messages), 1)
