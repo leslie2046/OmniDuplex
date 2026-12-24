@@ -51,9 +51,10 @@
 **状态：同一 Head 已支持应用选择原生 TTS 或 API TTS，现有功能部分已验收（火山引擎待验收）。** 专项保持 P0–P9 实施顺序。按各接口分别记录文本追加、音频流式输出和模型级增量推理。 [配置、协议及验收](API_TTS.md)
 
 - [x] 云端 TTS 现有适配：**已验收**（用户确认千问 Audio 3.1 Flash、Qwen3-TTS Realtime、CosyVoice、MiniMax Turbo）；不代表所有账号、音色、区域和并发指标均已验证。
-- [x] 火山引擎 3.0：**已实现**（[#200](https://github.com/leslie2046/OmniDuplex/pull/200)）。新增 `doubao-seed-tts-3.0` JSON 双向 WebSocket 增量文本/24 kHz PCM 合成、69 个去重官方系统音色、复用既有音色管理与试听；使用现有 API Key 尝试默认项目已购复刻音色的分页读取和 3.0 状态/型号校验，支持已知 ID 校验，失败保留上次成功目录；无新增凭据字段或数据库迁移。退役 `seed-tts-2.0` 合成资源，保留 `seed-icl-2.0` 复刻合成及旧二进制 WebSocket，既有数据不自动迁移。
+- [x] 火山引擎 3.0：**已实现**（[#200](https://github.com/leslie2046/OmniDuplex/pull/200)）。新增 `doubao-seed-tts-3.0` JSON 双向 WebSocket 增量文本/24 kHz PCM 合成、69 个去重官方系统音色、复用既有音色管理与试听；退役 `seed-tts-2.0` 合成资源，保留 `seed-icl-2.0` 复刻合成及旧二进制 WebSocket，既有数据不自动迁移。
 - [x] 火山引擎复刻音色分页：**已实现**（[#202](https://github.com/leslie2046/OmniDuplex/pull/202)）。统一 `PageNumber` / `PageSize` 页码模式，去除与 `NextToken` 配套的 `MaxResults`，避免混用分页参数；分别读取 `Success` / `Active`，校验页数、总量及重复项，失败保留上次成功目录。官方服务鉴权及 Console 实机刷新仍待验收。
-- [ ] 火山引擎豆包合成/复刻：**待验收**。仍须实测 3.0 WS、系统音色/试听、默认项目自动列表鉴权（具体分页文档示例为 IAM 签名，通用 API Key 文档支持 `x-api-key`）、真实复刻音色、增量/取消性能及旧 ICL；非默认项目及未购槽位自动枚举尚未实现或证明，不能视为全账号音色已获取。
+- [x] 火山引擎官方及复刻音色目录：**已实现**（[#203](https://github.com/leslie2046/OmniDuplex/pull/203)）。使用独立 IAM AK/SK＋项目名称（连接配置无额外开关、独立加密且不回显），请求官方 `ListSpeakers` 及 `BatchListMegaTTSTrainStatus` API，沿用 #202 页码修复；Seed TTS 3.0 同步可确认的系统音色＋项目内兼容复刻，Seed ICL 2.0 仅同步兼容复刻，以资源 ID/支持模型及相应语音状态校验区分。原合成 API Key / 旧鉴权独立不变，继续支持搜索、分页、手工音色与对应 WS 试听；错误、空或不匹配系统目录保留正确既有快照/69 项预置，凭据或项目变更隔离旧目录。已在隔离数据库成功执行迁移 0048，后端模拟及浏览器回归通过；生产升级与真实火山权限/配置尚未验证。
+- [ ] 火山引擎豆包合成/复刻：**待验收**。仍须在实际部署并完成迁移 0048 后，使用获授权的 IAM AK/SK 和项目名称验证 ListSpeakers 官方系统音色（3.0 映射）及 BatchListMegaTTSTrainStatus 项目复刻目录、两模型列表过滤/刷新/试听、语音 API Key / 旧鉴权合成、3.0 WS 与 ICL2 WS 增量/取消性能。此前用户通过 API Explorer 验证复刻列表响应，不等同于 OmniDuplex 真实同步或合成已验收；不保证未授权项目、未购槽位或全账号音色枚举。
 - [x] 讯飞一句话复刻：现有 x5 标准版分段输入、x6 多风格版一次性文本输入功能，**已验收**（用户确认）。
 - [ ] 讯飞 x6 增量输入需供方能力实测确认；未提供独立首包、会话时限与取消耗时的量化记录。
 - [x] 本地推理：已对接的 vLLM-Omni Qwen3-TTS WebSocket 增量输入和 HTTP 完整文本接口，**已验收**（用户确认）。
