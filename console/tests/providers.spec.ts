@@ -3,7 +3,7 @@ import type { ApiResponse } from '../src/api-contract'
 
 type Catalog=ApiResponse<'/api/admin/providers'>
 const admin={id:1,name:'管理员',role:'admin',status:'active',version:1}
-const names=['硅基流动','DeepSeek','Xinference','vLLM','千问','MiniMax','OpenAI','火山引擎','讯飞开放平台']
+const names=['硅基流动','DeepSeek','Xinference','vLLM','千问','MiniMax','火山引擎','讯飞开放平台']
 
 for(const width of [1440,390])test(`预置 TTS 模型与自定义音色 · ${width}`,async({page})=>{
   await page.setViewportSize({width,height:width===390?844:920})
@@ -496,7 +496,6 @@ const voiceProviders=[
   {id:'vllm',name:'vLLM',model:'Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice'},
   {id:'minimax',name:'MiniMax',model:'speech-2.8-hd',sync:true},
   {id:'qwen',name:'千问',model:'qwen-audio-3.1-tts-flash',sync:true},
-  {id:'openai',name:'OpenAI',model:'gpt-4o-mini-tts'},
   {id:'volcengine',name:'火山引擎',model:'doubao-seed-tts-3.0',sync:true},
   {id:'xfyun',name:'讯飞开放平台',model:'x5_clone'},
 ]
