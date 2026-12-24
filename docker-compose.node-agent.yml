@@ -22,7 +22,7 @@ services:
       - /proc/meminfo:/run/host-resources/meminfo:ro
       - /proc/cpuinfo:/run/host-resources/cpuinfo:ro
       - type: bind
-        source: ${NODE_AGENT_STORAGE_BIND:?Use pipeline.sh agent}
+        source: ${NODE_AGENT_STORAGE_BIND:-/dev/null}
         target: /run/host-resources/storage
         read_only: true
         bind:

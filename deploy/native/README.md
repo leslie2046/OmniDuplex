@@ -77,4 +77,4 @@ The original distributed deployment already uses native CLI flags; pulling these
 
 ### Node Agent 宿主机资源
 
-以 `pipeline.sh agent start` 启动。默认仅挂载宿主 /proc/stat、/proc/meminfo、/proc/cpuinfo 与 checkout/cache 所在文件系统的空探针目录（均只读）。若需独立数据盘，先创建挂载点下空目录，例如 `mkdir -p /data/.omniduplex-monitor`，确认 `mountpoint /data`，再在每次 agent 命令前 export NODE_AGENT_STORAGE_PROBE_DIR=/data/.omniduplex-monitor。缺失、非空或未实际挂载则不显示存储。不要将业务文件目录或整盘映射为探针。保留 agent-state volume 维持主机身份；新节点不得复制此 volume。仅升级 Console API/Web 与 Node Agent，先执行数据库迁移0050；回滚0050只删除新宿主机历史表及绑定，不删除 GPU 历史。旧 Agent 不上报宿主机指标但原功能保持。真实 Docker 挂载和实际 GPU 主机需上线前实机验证。
+以 `pipeline.sh agent start` 启动。默认仅挂载宿主 /proc/stat、/proc/meminfo、/proc/cpuinfo 与 checkout/cache 所在文件系统的空探针目录（均只读）。若需独立数据盘，先创建挂载点下空目录，例如 `mkdir -p /data/.omniduplex-monitor`，确认 `mountpoint /data`，再在每次 agent 命令前 export NODE_AGENT_STORAGE_PROBE_DIR=/data/.omniduplex-monitor。缺失、非空或未实际挂载则不显示存储。直接执行 Compose 配置检查无需新增变量；未使用脚本时默认绑定无数据的 /dev/null，存储关闭；仅采用经脚本核对的真实目录采样。不要将业务文件目录或整盘映射为探针。保留 agent-state volume 维持主机身份；新节点不得复制此 volume。仅升级 Console API/Web 与 Node Agent，先执行数据库迁移0050；回滚0050只删除新宿主机历史表及绑定，不删除 GPU 历史。旧 Agent 不上报宿主机指标但原功能保持。真实 Docker 挂载和实际 GPU 主机需上线前实机验证。

@@ -62,7 +62,7 @@ class HostSampler:
                 raise ValueError("Invalid CPU counters")
             values["cpu_percent"]=cpu_delta(self.previous,current)
             self.previous=current
-            values["cpu_threads"]=sum(l.split()[0][3:].isdigit() for l in lines if l.startswith("cpu"))
+            values["cpu_threads"]=sum(l.split()[0][3:].isdigit() for l in lines if l.startswith("cpu")) or None
         except (OSError,ValueError,StopIteration,IndexError):
             self.previous=None
         try:
@@ -93,7 +93,7 @@ class HostSampler:
             pass
         try:
             path=self.root/"storage"
-            if os.environ.get("NODE_AGENT_STORAGE_ENABLED")=="1" and self.is_mounted(path):
+            if os.environ.get("NODE_AGENT_STORAGE_ENABLED")=="1" and self.is_mounted(path) and path.is_dir():
                 fs=os.statvfs(path)
                 total=fs.f_blocks*fs.f_frsize
                 used=(fs.f_blocks-fs.f_bfree)*fs.f_frsize

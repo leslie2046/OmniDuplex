@@ -140,7 +140,8 @@ def history(db,cfg,issuer,name,hours):
         if raw and any(b.current and b.host_ref==selected.host_ref for b in bindings):
             sample=HostSample.model_validate_json(json.dumps(raw))
             if -10<=(now-sample.sampled_at).total_seconds()<=MAX_AGE:
-                latest=sample
+                if any(v is not None for v in (sample.cpu_percent,sample.cpu_threads,sample.memory_total_bytes,sample.storage_total_bytes)):
+                    latest=sample
         for bucket,raw in db.execute(select(row.bucket,row.metrics).where(*conditions,row.bucket>=start,row.bucket<end).order_by(row.bucket)):
             slots[int(bucket.timestamp())//(step*60)]=HostSample.model_validate_json(json.dumps(raw))
     return HostHistory(bindings=bindings,latest=latest,start=start,end=end,step_minutes=step,points=list(slots.values()))
