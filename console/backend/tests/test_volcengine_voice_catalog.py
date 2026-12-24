@@ -189,14 +189,46 @@ async def test_system_pagination_uses_requested_resource_and_never_fetches_audio
 
 
 @run_async
-async def test_system_directory_rejects_inconsistent_resource_or_total():
+async def test_system_directory_rejects_incomplete_or_unauthorized_results():
+    from app.volcengine_voice_catalog import CatalogResponseError, list_system_voices
+    for status, payload, expected in (
+        (200, {"ResponseMetadata":{}, "Result":{"Total":2,"Speakers":[]}}, CatalogResponseError),
+        (200, {"ResponseMetadata":{}, "Result":{"Total":2,"Speakers":None}}, CatalogResponseError),
+        (200, {"ResponseMetadata":{}, "Result":{"Total":0}}, CatalogResponseError),
+        (200, {"ResponseMetadata":{"Error":{"Code":"InvalidAccessKey"}}, "Result":{"Total":0,"Speakers":[]}}, CatalogResponseError),
+        (401, {"ResponseMetadata":{"Error":{"Code":"InvalidAccessKey"}}}, httpx.HTTPStatusError)):
+        async def request(url, body):
+            return httpx.Response(status,request=httpx.Request("POST",url),json=payload)
+        with pytest.raises(expected):
+            await list_system_voices(request)
+
+
+@run_async
+async def test_complete_system_directory_without_3_0_coverage_returns_empty_subset():
     from app.volcengine_voice_catalog import list_system_voices
-    for result in ({"Total":0,"Speakers":[]},{"Total":2,"Speakers":[]},
+    for result in ({"Total":0,"Speakers":[]},{"Total":0,"Speakers":None},
                    {"Total":1,"Speakers":[{"VoiceType":"old","Name":"old","ResourceID":"seed-tts-2.0"}]}):
         async def request(url, body):
             return httpx.Response(200,request=httpx.Request("POST",url),json={"ResponseMetadata":{},"Result":result})
-        with pytest.raises(ValueError):
-            await list_system_voices(request)
+        assert await list_system_voices(request) == []
+
+
+@run_async
+async def test_successful_zero_count_clone_null_is_valid_but_missing_and_partial_are_not():
+    from app.volcengine_voice_catalog import CatalogResponseError, list_clone_candidates
+    for result, accepted in (
+        ({"Statuses":None,"TotalCount":0,"PageNumber":1,"PageSize":100}, True),
+        ({"Statuses":[],"TotalCount":0,"PageNumber":1,"PageSize":100}, True),
+        ({"TotalCount":0,"PageNumber":1,"PageSize":100}, False),
+        ({"Statuses":None,"TotalCount":1,"PageNumber":1,"PageSize":100}, False),
+        ({"Statuses":None,"TotalCount":0,"PageNumber":2,"PageSize":100}, False)):
+        async def request(url, body):
+            return httpx.Response(200,request=httpx.Request("POST",url),json={"ResponseMetadata":{},"Result":result})
+        if accepted:
+            assert await list_clone_candidates(request,"fixture",SEED3_MODEL) == {}
+        else:
+            with pytest.raises(CatalogResponseError, match="invalid_clone_page"):
+                await list_clone_candidates(request,"fixture",SEED3_MODEL)
 
 
 @run_async
@@ -272,3 +304,53 @@ def test_iam_punctuation_is_signed_as_exact_opaque_bytes():
     expected = hmac.new(signing_key, message.encode(), hashlib.sha256).hexdigest()
     assert headers["Authorization"].endswith("Signature=" + expected)
     assert secret not in str(headers)
+
+
+@run_async
+async def test_system_catalog_supports_observed_3050_records_with_bounded_serial_pages():
+    from app.volcengine_voice_catalog import list_system_voices, SYSTEM_PAGE_SIZE
+    pages = []
+    total = 3050
+    async def request(url,body):
+        assert body["ResourceIDs"] == [] and body["Limit"] == SYSTEM_PAGE_SIZE == 30
+        page = body["Page"]
+        assert page == len(pages) + 1
+        pages.append(page)
+        rows = [{"ResourceID":"volc.seedtts3.default" if i < 3000 else "seed-tts-2.0",
+                 "VoiceType":f"fixture_{i}","Name":f"Fixture {i}"}
+                for i in range((page-1)*30,min(page*30,total))]
+        return httpx.Response(200,request=httpx.Request("POST",url),
+            json={"ResponseMetadata":{},"Result":{"Total":total,"Speakers":rows}})
+    voices = await list_system_voices(request)
+    assert len(pages) == 102
+    assert len(voices) == 3000
+    assert [v.id for v in voices] == [f"fixture_{i}" for i in range(3000)]
+
+
+@run_async
+async def test_system_catalog_rejects_over_budget_without_fetching_more_pages():
+    from app.volcengine_voice_catalog import CatalogResponseError, list_system_voices, MAX_SYSTEM_VOICES
+    calls = []
+    async def request(url,body):
+        calls.append(body)
+        return httpx.Response(200,request=httpx.Request("POST",url),
+            json={"ResponseMetadata":{},"Result":{"Total":MAX_SYSTEM_VOICES+1,"Speakers":[]}})
+    with pytest.raises(CatalogResponseError,match="system_catalog_limit"):
+        await list_system_voices(request)
+    assert len(calls) == 1
+
+
+@run_async
+async def test_observed_success_eight_and_active_null_returns_all_compatible_clones():
+    from app.volcengine_voice_catalog import list_clone_candidates
+    async def request(url,body):
+        assert body["PageNumber"] == 1 and body["PageSize"] == 100
+        active = body["State"] == "Active"
+        rows = None if active else [{"SpeakerID":f"S_fixture{i}","State":"Success","ModelTypeDetails":[
+            {"ModelType":5,"ResourceID":"volc.seedtts3.default","SupportedModels":[{"Model":"doubao-seed-tts-3.0"}]},
+            {"ModelType":5,"ResourceID":"seed-icl-2.0","SupportedModels":[{"Model":"seed-tts-2.0-standard"}]}
+        ]} for i in range(8)]
+        return httpx.Response(200,request=httpx.Request("POST",url),json={"ResponseMetadata":{},
+            "Result":{"Statuses":rows,"TotalCount":0 if active else 8,"PageNumber":1,"PageSize":100}})
+    for model in (SEED3_MODEL,ICL2_MODEL):
+        assert set(await list_clone_candidates(request,"fixture-project",model)) == {f"S_fixture{i}" for i in range(8)}
