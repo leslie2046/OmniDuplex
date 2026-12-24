@@ -1,6 +1,7 @@
 """Console administrator access to the matching Node Agent capacity record."""
 import asyncio
 import json
+import logging
 import secrets
 from typing import Literal
 from urllib.parse import urlsplit
@@ -13,6 +14,9 @@ from .models import Audit
 
 Service = Literal['head', 'asr', 'judge', 'llm', 'talker', 'code2wav', 'asr-api', 'llm-api', 'tts-api']
 ROOT = '/api/admin/inference/capacity'
+log = logging.getLogger(__name__)
+CONFLICT_CODES = {'stale_capacity_revision','capacity_readback_unavailable','maintenance_in_progress','maintenance_lock_unavailable','invalid_capacity_request'}
+SAVE_CODES = {'capacity_storage_unavailable','capacity_save_unconfirmed'}
 
 
 class CapacityWrite(BaseModel):
@@ -77,19 +81,34 @@ async def remote(cfg, mid, body=None):
                 async with client.stream('POST' if body else 'GET', control.endpoint + '/capacity',
                     headers={'Authorization':'Bearer '+control.token.get_secret_value(), 'Accept-Encoding':'identity'},
                     json=body.model_dump() if body else None) as response:
-                    if response.status_code != 200 or response.headers.get('Content-Encoding','identity') != 'identity':
-                        raise HTTPException(409 if response.status_code==409 else 502, 'capacity_unavailable')
+                    if response.headers.get('Content-Encoding','identity').lower() != 'identity':
+                        raise ValueError()
                     raw=bytearray()
                     async for chunk in response.aiter_bytes():
                         raw.extend(chunk)
                         if len(raw)>8192:
                             raise ValueError()
+                    if response.status_code != 200:
+                        try:
+                            error=json.loads(raw)
+                            code=error.get('code') if isinstance(error,dict) else None
+                        except (ValueError,UnicodeError):
+                            code=None
+                        if response.status_code==409:
+                            raise HTTPException(409,code if isinstance(code,str) and code in CONFLICT_CODES else 'capacity_unavailable')
+                        if body and response.status_code==503 and isinstance(code,str) and code in SAVE_CODES:
+                            raise HTTPException(503,code)
+                        # Do not forward arbitrary upstream messages or assume
+                        # that HTTP failure means a requested write was not applied.
+                        raise HTTPException(502,'capacity_save_unconfirmed' if body else 'capacity_unavailable')
         result=CapacityView.model_validate_json(raw)
         if result.project != project or result.profile not in (monitor.profile, 'cascade_shared' if monitor.profile=='cascade_judge_9b' else monitor.profile):
             raise ValueError()
         return result
-    except (httpx.HTTPError, TimeoutError, ValidationError, ValueError):
-        raise HTTPException(502, 'capacity_unavailable') from None
+    except (httpx.HTTPError, TimeoutError, ValidationError, ValueError) as exc:
+        if body:
+            log.warning("capacity_save_unconfirmed reason=%s",type(exc).__name__)
+        raise HTTPException(502, 'capacity_save_unconfirmed' if body else 'capacity_unavailable') from None
 
 
 def capacity_router(cfg, database, admin):

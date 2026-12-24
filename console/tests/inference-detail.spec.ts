@@ -247,3 +247,40 @@ test('并发上限只读实际值与运维保存后重启生效',async({page})=>
   await page.getByRole('navigation',{name:'服务详情'}).getByRole('link',{name:'运行概览'}).click()
   await expect(stage.getByRole('row').filter({hasText:'Head'})).toContainText('4 会话')
 })
+
+test('容量写入拒绝与超时未确认提示，刷新后只显示实际启动配置',async({page})=>{
+  await mock(page)
+  let startup=4,revision=0,posts=0
+  const rows=()=>stageIds.map(service=>({service,startup:service==='head'?startup:1,effective:service==='head'?4:1,loaded_revision:0,maximum:1024,editable:true}))
+  await page.route('**/api/admin/inference/capacity/gpu-node-a',route=>{
+    if(route.request().method()==='POST'){
+      posts++
+      expect(route.request().postDataJSON()).toEqual({service:'head',value:8,revision:0})
+      if(posts===1)return route.fulfill({status:503,json:{detail:'capacity_storage_unavailable'}})
+      // The Agent persisted the desired value, but Console never received confirmation.
+      startup=8;revision=1
+      return route.fulfill({status:502,json:{detail:'capacity_save_unconfirmed'}})
+    }
+    return route.fulfill({json:{project:'node-a',profile:'cascade_judge_9b',revision,rows:rows()}})
+  })
+  await page.route('**/api/admin/inference/stage-operations/targets',r=>r.fulfill({json:['gpu-node-a']}))
+  await page.route('**/api/admin/inference/stage-operations',r=>r.fulfill({json:[]}))
+  await page.goto('/services/cascade/operations')
+  const dialog=page.getByRole('dialog',{name:'设置 · Head'})
+  const open=()=>page.getByRole('button',{name:'设置 Head',exact:true}).click()
+  const close=()=>dialog.getByRole('button',{name:'Close',exact:true}).click()
+  const save=async()=>{await dialog.getByRole('spinbutton').fill('8');await dialog.getByRole('button',{name:/^保\s*存$/}).click()}
+  await open();await save()
+  await expect(dialog).toContainText('并发配置目录无法写入')
+  await expect(dialog.getByRole('button',{name:/^保\s*存$/})).toBeDisabled()
+  expect(posts).toBe(1)
+  await close();await open()
+  await expect(dialog.getByRole('spinbutton')).toHaveValue('4')
+  await save()
+  await expect(dialog).toContainText('未收到推理实例的保存确认')
+  await expect(dialog.getByRole('button',{name:/^保\s*存$/})).toBeDisabled()
+  expect(posts).toBe(2)
+  await close();await open()
+  await expect(dialog.getByRole('spinbutton')).toHaveValue('8')
+  await expect(dialog).toContainText('4 会话')
+})

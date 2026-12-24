@@ -36,3 +36,36 @@ def test_capacity_admin_only_save_audit_and_cas(setup,monkeypatch):
     assert saved.is_success,saved.text
     assert saved.json()['rows'][0]['startup']==7 and saved.json()['rows'][0]['effective']==4
     assert remote.await_args.args[2].revision==0
+
+
+def test_remote_save_safe_error_mapping(monkeypatch):
+    import asyncio
+    import httpx
+    from pydantic import SecretStr
+    from app.inference_capacity import remote,CapacityWrite
+    cfg=SimpleNamespace(inference_monitors={'a':SimpleNamespace(endpoint='https://agent.test/projects/a/v1/monitor/snapshot',
+        profile='cascade_judge_9b')},stage_controls={'a':SimpleNamespace(endpoint='https://agent.test/projects/a/v1/control',token=SecretStr('fixture'))})
+    write=CapacityWrite(service='head',value=8,revision=0)
+    actual=httpx.AsyncClient
+    for code,raw,expected in [
+        (503,{'code':'capacity_storage_unavailable'},(503,'capacity_storage_unavailable')),
+        (503,{'code':'capacity_save_unconfirmed'},(503,'capacity_save_unconfirmed')),
+        (409,{'code':'stale_capacity_revision'},(409,'stale_capacity_revision')),
+        (409,{'code':'maintenance_in_progress'},(409,'maintenance_in_progress')),
+        (503,{'code':['not a string'],'secret':'private'},(502,'capacity_save_unconfirmed')),
+        (502,{'code':'private-upstream-raw'},(502,'capacity_save_unconfirmed')),
+    ]:
+        def reply(req):
+            assert req.method=='POST'
+            assert req.url.path=='/projects/a/v1/control/capacity'
+            return httpx.Response(code,json=raw)
+        monkeypatch.setattr('app.inference_capacity.httpx.AsyncClient',lambda **kw:actual(transport=httpx.MockTransport(reply),**kw))
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(remote(cfg,'a',write))
+        assert (exc.value.status_code,exc.value.detail)==expected
+    def timeout(req):
+        raise httpx.ReadTimeout('private upstream',request=req)
+    monkeypatch.setattr('app.inference_capacity.httpx.AsyncClient',lambda **kw:actual(transport=httpx.MockTransport(timeout),**kw))
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(remote(cfg,'a',write))
+    assert (exc.value.status_code,exc.value.detail)==(502,'capacity_save_unconfirmed')
