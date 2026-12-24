@@ -34,8 +34,6 @@ processors:
     send_batch_max_size: 32
 
 exporters:
-  debug/standalone_smoke:
-    verbosity: basic
   file/native_logs:
     path: /var/lib/omniduplex/otel/native-logs.jsonl
     rotation:
@@ -48,14 +46,6 @@ service:
     metrics:
       level: none
   pipelines:
-    traces/standalone_smoke:
-      receivers: [otlp]
-      processors: [memory_limiter]
-      exporters: [debug/standalone_smoke]
-    metrics/standalone_smoke:
-      receivers: [otlp]
-      processors: [memory_limiter]
-      exporters: [debug/standalone_smoke]
     logs/native:
       receivers: [otlp]
       processors: [memory_limiter, filter/native_logs, transform/native_logs, batch/native_logs]

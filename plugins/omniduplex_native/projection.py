@@ -2,7 +2,7 @@
 from dataclasses import dataclass, field
 import json
 import time
-from omniduplex_native.telemetry import emit_request
+from omniduplex_native.otel_logs import request_finished
 from collections.abc import Mapping
 import numpy as np
 from vllm_omni.engine.duplex.contracts import duplex_resource_request_belongs_to_session, duplex_turn_id_from_request_id
@@ -22,7 +22,6 @@ class Request:
     calls_emitted: bool = False
     timing: StageTiming = field(default_factory=StageTiming)
     started_perf: float = field(default_factory=time.perf_counter)
-    started_ns: int = field(default_factory=time.time_ns)
     input_source_id: int | None = None
     input_item_id: str | None = None
     tts_configuration: dict = field(default_factory=dict)
@@ -40,9 +39,6 @@ class CascadeDataPlane(DuplexDataPlane):
     def configure(self, llm, codec, *, api_tts_stage=None):
         self.llm, self.codec = llm, codec
         self.api_tts_stage = api_tts_stage
-        self.stage_roles = {"asr": 0, "response_judge": 1, "llm": llm, "talker": llm + 1, "code2wav": codec}
-        if api_tts_stage is not None:
-            self.stage_roles["api_tts"] = api_tts_stage
 
     def set_request(self, request_id, modalities, tools, *, input_source_id=None, input_item_id=None):
         self.closed.discard(request_id)
@@ -59,9 +55,7 @@ class CascadeDataPlane(DuplexDataPlane):
         state = self.requests.pop(request_id, None)
         self.closed.add(request_id)
         if state is not None:
-            emit_request(request_id, state.timing, started_perf=state.started_perf,
-                         started_ns=state.started_ns, roles=self.stage_roles,
-                         outcome=outcome, modalities=state.modalities)
+            request_finished("cascade", state.started_perf, outcome)
 
     def close_stream(self, request_id):
         self.mark_terminal(request_id)

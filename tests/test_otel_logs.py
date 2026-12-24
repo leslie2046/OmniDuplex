@@ -13,7 +13,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from omniduplex_native import launch, otel_logs, stage_otel, stage_readiness, telemetry
+from omniduplex_native import launch, otel_logs, stage_otel, stage_readiness
 from omniduplex_native.api_request_metrics import RequestMetrics
 
 SECRET = "synthetic-private-prompt-audio-header-tool-provider-body"
@@ -22,6 +22,10 @@ try:
     from opentelemetry.proto.collector.logs.v1.logs_service_pb2 import ExportLogsServiceRequest
 except ImportError:
     ExportLogsServiceRequest = None
+
+# The existing native CI target also discovers this full-runtime wire regression.
+if ExportLogsServiceRequest is not None:
+    from test_otel_logs_only import LogsOnlyTests
 
 
 @unittest.skipIf(ExportLogsServiceRequest is None, "optional OpenTelemetry SDK not installed")
@@ -58,7 +62,6 @@ class LogsTest(unittest.TestCase):
                     self.assertEqual(otel_logs._endpoint(), expected)
         with patch.dict(os.environ, {"OMNI_OTEL_ENABLED": "TRUE", "OMNI_OTEL_LOGS_ENABLED": "0"}):
             self.assertTrue(otel_logs.enabled())
-            self.assertTrue(telemetry.enabled())
 
     def test_bad_endpoint_fails_open_without_sensitive_diagnostic(self):
         for endpoint in ("ftp://collector.invalid", "http:///missing", "http://127.0.0.1:0/base",
@@ -101,8 +104,7 @@ class LogsTest(unittest.TestCase):
                         logging.getLogger("uvicorn.error").warning("raw provider response: %s", SECRET)
                     otel_logs.emit("cascade", SECRET)
                     # A raw request identifier and provider error-like value must not leak.
-                    telemetry.emit_request(SECRET, None, started_perf=time.perf_counter(),
-                                           started_ns=time.time_ns(), roles={}, outcome=SECRET)
+                    otel_logs.request_finished("cascade", time.perf_counter(), SECRET)
                     metrics = RequestMetrics("llm")
                     observation = metrics.begin()
                     observation.finish("rate_limited")

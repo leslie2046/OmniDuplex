@@ -14,9 +14,7 @@ from starlette.requests import ClientDisconnect
 
 from omniduplex_native import otel_logs
 from omniduplex_native.api_capacity import Admission, DEFAULT_CAPACITY, capacity_from_env
-from omniduplex_native.api_worker_metrics import worker_lifespan
 from omniduplex_native.api_request_metrics import RequestMetrics
-from omniduplex_native.api_rpc_trace import trace_head_call, finish_span
 from omniduplex_native.api_asr import (ApiASRError, ApiASRTimeout, MAX_AUDIO_B64, MAX_RESPONSE, TIMEOUT,
                                         pcm_to_wav, transcribe, transcript)
 from omniduplex_native.api_asr_routes import asr_descriptor, resolver_from_env
@@ -68,12 +66,10 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None)
 
     async def recognize(request):
         # Bound concurrent accepted bodies and upstream calls.
-        span = metrics.tracing.start("asr", request.headers.getlist("traceparent"))
         if not capacity.try_acquire():
             otel_logs.emit("asr", "worker.capacity_rejected")
-            finish_span(span, "capacity_exhausted")
             return Response(status_code=503)
-        observation = metrics.begin(span=span)
+        observation = metrics.begin()
         outcome = "failed"
         try:
             try:
@@ -127,11 +123,10 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None)
             observation.finish(outcome)
 
     return Starlette(routes=[Route("/health", health), Route("/status", status), Route("/transcribe", recognize, methods=["POST"])],
-                     lifespan=worker_lifespan("asr", capacity, metrics))
+                     lifespan=otel_logs.worker_lifespan("asr"))
 
 
-@trace_head_call("asr")
-async def recognize(route, audio, *, socket_path=SOCKET_PATH, transport=None, _trace_headers=None):
+async def recognize(route, audio, *, socket_path=SOCKET_PATH, transport=None):
     """Head client; only opaque route and one normalized PCM payload cross UDS."""
     try:
         route = asr_descriptor(route)
@@ -141,8 +136,7 @@ async def recognize(route, audio, *, socket_path=SOCKET_PATH, transport=None, _t
             async with httpx.AsyncClient(transport=transport or httpx.AsyncHTTPTransport(uds=socket_path),
                     base_url=INTERNAL_URL, timeout=httpx.Timeout(TIMEOUT + 5, connect=2),
                     trust_env=False, follow_redirects=False) as client:
-                async with client.stream("POST", "/transcribe", json={"route": route, "audio": audio},
-                                         headers=_trace_headers) as response:
+                async with client.stream("POST", "/transcribe", json={"route": route, "audio": audio}) as response:
                     failures = {
                         400: "API ASR worker rejected invalid request",
                         413: "API ASR worker request too large",

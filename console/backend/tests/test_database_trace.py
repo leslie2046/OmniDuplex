@@ -1,6 +1,8 @@
 import asyncio
 from datetime import timedelta
 
+import pytest
+
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
@@ -99,9 +101,10 @@ def test_tool_only_response_retains_originating_native_snapshot():
     assert row["input_tokens"] is None
 
 
-def test_local_trace_database_history_and_response_mcp_filter(setup,monkeypatch):
-    monkeypatch.setenv("OMNI_OTEL_ENABLED","0")
-    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT",raising=False)
+@pytest.mark.parametrize("logs_enabled", ["0", "1"])
+def test_local_trace_database_history_and_response_mcp_filter(setup,monkeypatch,logs_enabled):
+    monkeypatch.setenv("OMNI_OTEL_ENABLED",logs_enabled)
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT","http://127.0.0.1:1/unavailable")
     admin,member=signin(setup,"owner"),signin(setup,"member")
     assert change(admin,profile(member),"approve").is_success
     pending=signin(setup,"pending")
