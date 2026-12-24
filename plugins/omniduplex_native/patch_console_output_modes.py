@@ -8,6 +8,30 @@ ACK = "omniduplex_console_output_updates"
 RUNTIME = "_console_output_updates"
 METADATA_ID = "omniduplex_console_output_id"
 OUTPUT_ONLY = "omniduplex_console_output_only"
+TURN_ACK = "omniduplex_console_turn_detection"
+
+
+def adopted_turn(control, public):
+    """Attest live detector configuration after control's successful commit.
+    No model execution or lazy backend loading is implied.
+    """
+    session = control._ctx.session
+    if session.runtime_config.get(RUNTIME) is not True:
+        return
+    config, detector = control._config, control._detector
+    if config is None or detector is None or detector.config != config:
+        return
+    if config.type == "server_vad":
+        silence = detector._vad.config.silence_duration_ms
+        if silence == config.silence_duration_ms:
+            public[TURN_ACK] = {"type": "server_vad", "silence_duration_ms": silence}
+    elif config.type == "semantic_vad":
+        candidate = detector._candidate_silence_ms
+        maximum = detector._max_silence_ms
+        threshold = detector._completion_threshold
+        if candidate == detector._vad.config.silence_duration_ms:
+            public[TURN_ACK] = {"type": "semantic_vad", "candidate_silence_ms": candidate,
+                                "max_silence_ms": maximum, "completion_threshold": threshold}
 _ALLOWED = {("text",), ("text", "audio")}
 
 
@@ -50,6 +74,12 @@ def apply_output_only(runner, payload, *, event_id):
 
 
 def patch():
+    edit("vllm_omni.engine.duplex.session.control", [(
+        '            self._out.emit({"type": "session.updated", "session": public})\n        except Exception:',
+        '            from omniduplex_native.patch_console_output_modes import adopted_turn\n'
+        '            adopted_turn(self, public)\n'
+        '            self._out.emit({"type": "session.updated", "session": public})\n        except Exception:',
+    )])
     edit("vllm_omni.engine.duplex.session.engine_session", [(
         "        realtime_tool_choice = extra_body.get(\"realtime_tool_choice\")\n",
         """        from omniduplex_native.local_models import FIELD, public_models

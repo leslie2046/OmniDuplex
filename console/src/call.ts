@@ -10,7 +10,9 @@ import {SemanticPlayback} from './semantic-playback'
 import {PlaybackBuffer,defaultPlaybackPreset,type PlaybackDiagnostics,type PlaybackPreset} from './playback-buffer'
 
 export type Line = {id:string, speaker:string, text:string, channel:string, inputId?:string, responseId?:string, at?:string}
-export type PlaygroundOverrides={temperature?:number;max_tokens?:number;tts_speaker?:string;tts_instruct?:string;tts_parameters?:Record<string,string|number|boolean>;overlap_policy?:'barge_in_on_speech'|'listen_only'|'semantic_interrupt';duck_volume?:number}
+export type TurnParameters={type:'server_vad';silence_duration_ms:number}|{type:'semantic_vad';candidate_silence_ms:number;max_silence_ms:number;completion_threshold:number}
+export type TurnOverride={parameters:TurnParameters;preset?:'fast'|'balanced'|'patient'|'custom'}
+export type PlaygroundOverrides={turn?:TurnOverride;temperature?:number;max_tokens?:number;tts_speaker?:string;tts_instruct?:string;tts_parameters?:Record<string,string|number|boolean>;overlap_policy?:'barge_in_on_speech'|'listen_only'|'semantic_interrupt';duck_volume?:number}
 // Existing client-side active-frame threshold; used for visualization as well as timing.
 export const PLAYGROUND_ACTIVE_INPUT_RMS=.008
 
@@ -59,6 +61,7 @@ export class Call {
   private heartbeat?:number
   private ready=false
   private initialOutputId?:string
+  private requestedTurn?:TurnParameters
   private outputState?:OutputMode
   private outputChange?:{id:string;target:boolean;timer:number}
   private playback=new Map<AudioBufferSourceNode,string>()
@@ -200,6 +203,8 @@ export class Call {
         ...(override.tts_parameters&&Object.keys(override.tts_parameters).length?{tts_parameters:override.tts_parameters}:{}),
         ...(semanticOverride?{omniduplex_semantic_interrupt:true}:{}),
         console_playground_mode:{id:outputId,input:this.textOnly?'text':'voice',audio:outputAudio}}
+      this.requestedTurn=!this.textOnly&&model==='cascade'?override.turn?.parameters:undefined
+      if(this.requestedTurn)Object.assign(extras.console_playground_mode,{turn:this.requestedTurn})
       const prompt=instructions.trim()?{instructions}:{}
       const modalities=outputAudio?['text','audio']:['text']
       const session=this.textOnly?
@@ -391,7 +396,7 @@ export class Call {
   }
 
   private receive(e:RealtimeInputReference & {type:string,response_id?:string,response?:{id:string,status:string,status_details?:{reason?:unknown}},item_id?:string,
-    console_playground_output?:OutputAck,
+    console_playground_output?:OutputAck,console_playground_turn?:{request_id:string;parameters:TurnParameters},
     session?:{omniduplex_semantic_interrupt?:boolean},reason?:string,metadata?:{input_item_id?:string,response_id?:string},
     input_item_id?:string,console_mcp_pending?:boolean,console_response_id?:string,event?:{semantic_interrupt_pending?:boolean},trace?:LiveTrace,playback_response_id?:string,error?:{code?:string},call_id?:string,name?:string,request_id?:string,status?:string,elapsed_ms?:number,delta?:string,text?:string,transcript?:string,audio?:string,sample_rate_hz?:number,arguments?:string,output?:string,item?:{id?:string},is_final?:boolean},received:number) {
     const type=e.type
@@ -509,6 +514,13 @@ export class Call {
     if(type==='session.updated'&&!this.ready) {
       const ack=e.console_playground_output
       if(!ack||ack.request_id!==this.initialOutputId||typeof ack.audio!=='boolean'||typeof ack.can_update!=='boolean')return
+      if(this.requestedTurn){
+        const turn=e.console_playground_turn
+        if(turn?.request_id!==this.initialOutputId||!turn.parameters||
+          Object.keys(this.requestedTurn).length!==Object.keys(turn.parameters).length||
+          Object.entries(this.requestedTurn).some(([key,value])=>(turn.parameters as unknown as Record<string,unknown>)[key]!==value))
+          return this.stop('推理服务未确认临时轮次参数，请恢复应用配置或更新推理服务后重连。')
+      }
       if(this.duck){
         if(e.session?.omniduplex_semantic_interrupt!==true)
           return this.stop('当前推理服务不支持语义打断。请改选其他策略后重新连接。')

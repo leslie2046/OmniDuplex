@@ -1,0 +1,564 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Playground · 应用参数全量盘点与分区审核</title>
+<!-- 自包含审核稿。以下三个块内联自 OmniDuplex 共享 UI 样式，便于离线查看。 -->
+<style>/* Apply data-theme to the console document root, including portal content. */
+:root {
+  color-scheme: light;
+  --od-brand: #e74c1d;
+  --od-bg: #f8f7f3;
+  --od-surface: #fffefa;
+  --od-text: #252420;
+  --od-muted: #6b6860;
+  --od-line: #e5e2da;
+  --od-action: #c83d15;
+  --od-on-action: #ffffff;
+  --od-link: #ad3514;
+  --od-selected: #fcebe2;
+  --od-success: #11795c;
+  --od-danger: #b42336;
+  --od-wave: #eb5221;
+  --od-hero: #fbf5ed;
+  --od-font: Arial, "Microsoft YaHei", "PingFang SC", sans-serif;
+  --od-metric: Georgia, serif;
+  --od-sidebar: 231px;
+  --od-header: 74px;
+  --od-panel-radius: 14px;
+  --od-control-radius: 9px;
+  --od-mono: Consolas, "SFMono-Regular", monospace;
+  --od-round: 50%;
+  --od-brand-ink: #ffffff;
+  --od-access-inset: 128px;
+  --od-display: 34px;
+  --od-brand-size: 40px;
+  --od-large-control: 52px;
+  --od-title: 26px;
+  --od-heading: 18px;
+  --od-body: 14px;
+  --od-caption: 13px;
+  --od-warning: #965509;
+  --od-blue: #4767a8;
+  --od-chart-line: #3488ed;
+  --od-chart-fade: rgb(52 136 237 / 30%);
+  --od-chart-bar: #61aff6;
+  --od-violet: #7856ae;
+  --od-space-1: 4px;
+  --od-space-2: 8px;
+  --od-space-3: 12px;
+  --od-space-4: 16px;
+  --od-space-6: 24px;
+  --od-gap: 20px;
+  --od-space-8: 32px;
+  --od-focus: 2px;
+  --od-row: 54px;
+  --od-trace-width: 560px;
+  --od-performance-width: 880px;
+  --od-overlay:rgb(13 19 23 / 40%);
+  --od-elevation:0 16px 56px rgb(12 20 23 / 16%);
+  --od-dialog-width:504px;
+  --od-drawer-width:520px;
+  --od-hit:44px;
+  --od-control:40px;
+  --od-compact:34px;
+  --od-fast:140ms;
+  --od-enter:200ms;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --od-overlay:rgb(0 5 8 / 62%);
+  --od-elevation:0 18px 64px rgb(0 0 0 / 32%);
+  --od-warning: #f8bf71;
+  --od-blue: #91b4ff;
+  --od-chart-line: #72b6ff;
+  --od-chart-fade: rgb(114 182 255 / 30%);
+  --od-chart-bar: #61aff6;
+  --od-violet: #bfabff;
+  --od-bg: #0e1214;
+  --od-surface: #151b1e;
+  --od-text: #e7edeb;
+  --od-muted: #9caaac;
+  --od-line: #293335;
+  --od-action: #65e7c2;
+  --od-on-action: #0c211c;
+  --od-link: #65e7c2;
+  --od-selected: #1c3932;
+  --od-success: #65e7c2;
+  --od-danger: #ff9096;
+  --od-wave: #68edc9;
+  --od-hero: #142320;
+  --od-metric: Consolas, "SFMono-Regular", monospace;
+}
+.od-wave {
+  color: var(--od-wave);
+  pointer-events: none;
+}
+
+:focus-visible { outline: 2px solid var(--od-link); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) {
+  /* A nonzero duration implicitly animates popup coordinates during layout measurement. */
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; scroll-behavior: auto !important; }
+}
+
+/* Shared control base. Specialized sizes follow in the page styles. */
+button,.btn{background:var(--od-surface);border:1px solid var(--od-line);border-radius:var(--od-control-radius);min-height:var(--od-control);justify-content:center;padding:7px 15px;gap:7px;white-space:nowrap}
+button:not(:disabled):hover,.btn:hover,.navlink:hover,.ghost:hover{color:var(--od-link);background:var(--od-selected)}button:disabled{opacity:.55;cursor:default}
+button.primary,.btn.primary{background:var(--od-action);color:var(--od-on-action);border-color:transparent;font-weight:600}button.primary:not(:disabled):hover,.btn.primary:hover{background:var(--od-action);color:var(--od-on-action);filter:brightness(.94)}
+
+:where(button,a,input,select,textarea){
+  transition:background-color var(--od-fast),border-color var(--od-fast),color var(--od-fast);
+}
+:focus-visible{outline:2px solid var(--od-link);outline-offset:3px}
+:where(body):has(dialog[open]){overflow:hidden}
+dialog,dialog.drawer{
+  box-sizing:border-box;
+  background:var(--od-surface);
+  color:var(--od-text);
+  border:1px solid var(--od-line);
+  box-shadow:var(--od-elevation);
+  padding:var(--od-space-6,24px);
+  width:min(var(--od-dialog-width),calc(100vw - 32px));
+  max-width:100vw;
+  max-height:90dvh;
+  border-radius:var(--od-panel-radius);
+  overscroll-behavior:contain;
+  overflow:auto;
+  overflow-wrap:anywhere;
+  font:14px/1.55 var(--od-font);
+}
+dialog::backdrop{background:var(--od-overlay);backdrop-filter:blur(3px)}
+dialog[open]{animation:od-appear var(--od-enter) ease-out}
+dialog.drawer{
+  height:100dvh;
+  max-height:100dvh;
+  margin:0 0 0 auto;
+  width:min(var(--drawer-width,var(--od-drawer-width)),100vw);
+  border-radius:var(--od-panel-radius) 0 0 var(--od-panel-radius);
+  animation-name:od-slide;
+}
+dialog.drawer.turnDrawer{--drawer-width:var(--od-trace-width)}
+dialog>.between,dialog .actions{display:flex;align-items:center;gap:10px}
+dialog>.between{justify-content:space-between}
+dialog>.between h2{margin:0;font:700 18px/28px var(--od-font)}
+dialog>.between button:is(.ghost,.icon){
+  display:grid;place-items:center;width:36px;height:36px;min-height:36px;
+  flex:none;color:var(--od-muted);border:none;background:none;padding:0;border-radius:var(--od-control-radius)
+}
+dialog>.between button:is(.ghost,.icon):hover{background:var(--od-selected);color:var(--od-link)}
+dialog>form.stack{display:grid;grid-template-columns:minmax(0,1fr);margin-top:16px;gap:16px}
+dialog .actions{justify-content:flex-end;flex-wrap:wrap;margin-top:8px}
+dialog [role=alert],.danger{color:var(--od-danger)}
+dialog label input:not([type=checkbox],[type=range]),dialog select{width:100%;min-height:var(--od-control);box-sizing:border-box}
+button.negative,button.negative:not(:disabled):hover{background:var(--od-danger);color:var(--od-surface);border-color:transparent;font-weight:600}
+button.negative:not(:disabled):hover{filter:brightness(.94)}
+#toast,#notice:not(:empty){
+  position:fixed;bottom:max(24px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);
+  background:var(--od-text);color:var(--od-surface);padding:12px 18px;border-radius:var(--od-control-radius);
+  box-shadow:var(--od-elevation);max-width:90vw;width:max-content;z-index:9;pointer-events:none
+}
+.pill{font-size:12px;padding:4px 9px;background:var(--od-bg);color:var(--od-muted);border-radius:6px;display:inline-flex;gap:6px;align-items:center;white-space:nowrap}
+.pill.tint{background:var(--od-selected);color:var(--od-link)}
+.hourPlot[data-field=sessions] .spark{color:var(--od-success)!important}
+.hourPlot[data-field=turns] polyline{stroke-dasharray:5 4}
+@keyframes od-appear{from{opacity:0;transform:translateY(6px)}}
+@keyframes od-slide{from{opacity:0;transform:translateX(20px)}}
+@media(max-width:600px){
+  dialog,dialog.drawer{padding:16px}
+  dialog.drawer{border-radius:0;width:100vw}
+}
+@media(max-width:1000px),(pointer:coarse){
+  body :is(button,.btn,.navlink,.tabs a,select,input:not([type=checkbox],[type=range]),.search,label:has(input[type=checkbox])){
+    min-height:var(--od-hit)!important;
+  }
+  body :is(button,.btn,.navlink,.tabs a){min-width:var(--od-hit)}
+  body .pvSwitch{position:relative;width:44px;height:44px;background:transparent!important;padding:0;justify-content:center!important}
+  body .pvSwitch::after{content:"";width:36px;height:21px;background:var(--od-muted);border-radius:16px}
+  body .pvSwitch[aria-checked=true]::after{background:var(--od-action)}
+  body .pvSwitch::before{position:absolute;left:6px}
+  body .pvSwitch[aria-checked=true]::before{left:21px}
+  body .search input[type=search]{min-height:36px!important}
+}
+@media(prefers-reduced-motion:reduce){
+  dialog[open],dialog.drawer[open]{animation:none}
+  :where(button,a,input,select,textarea){transition:none}
+}
+
+.skeleton i{display:block;background:var(--od-bg);height:15px;border-radius:6px;margin:16px 0}
+.skeleton i:first-child{height:42px;width:42px}
+.skeleton i:last-child{width:60%}
+dialog .actions button.negative:focus-visible{outline-color:var(--od-danger)}
+@media(max-width:1000px),(pointer:coarse){
+  dialog>.between button:is(.ghost,.icon){width:44px;height:44px}
+}
+.issueState{display:grid;justify-items:center;text-align:center;gap:var(--od-space-3);padding:clamp(24px,7vw,88px) 0}
+.issueState>svg{color:var(--od-warning)}
+.issueState p{max-width:38em}
+.issueState .row{justify-content:center;margin-top:var(--od-space-2)}
+.adminFilters select{max-width:100%}
+#issueLinks a{display:inline-flex;align-items:center;color:var(--od-link)}
+@media(max-width:600px){.adminFilters{width:100%}.adminFilters select{flex:1}}
+</style>
+<style>
+*{box-sizing:border-box} [hidden]{display:none!important} body{margin:0;background:var(--od-bg);color:var(--od-text);font:var(--od-body)/1.6 var(--od-font)} a{color:var(--od-link)} h1,h2,h3,p,dl{margin:0} h1{font-size:var(--od-title)} h2{font-size:var(--od-heading)} h3{font-size:var(--od-body)} small,.muted{color:var(--od-muted);font-size:var(--od-caption);line-height:1.5} button,select,textarea,input{font:inherit;color:inherit} button{display:inline-flex;align-items:center;cursor:pointer} textarea,input[type=number],select{display:block;width:100%;min-height:var(--od-control);background:var(--od-surface);border:1px solid var(--od-line);border-radius:var(--od-control-radius);padding:var(--od-space-2) var(--od-space-3)} textarea{resize:vertical} :where(input,select,textarea):disabled{color:var(--od-muted)} svg{flex:none;vertical-align:middle} summary{cursor:pointer} .mainrow,.toolbar,.between,.tools{display:flex;align-items:center;gap:var(--od-space-2);min-width:0} .between,.toolbar{justify-content:space-between} .mainrow{align-items:stretch;min-height:100vh}.side{width:var(--od-sidebar);padding:var(--od-space-6) var(--od-space-4);border-right:1px solid var(--od-line);background:var(--od-surface);flex:none}.brand{display:flex;align-items:center;gap:var(--od-space-3);font-size:var(--od-heading);font-weight:700;margin-bottom:var(--od-space-8)}.brand i{display:grid;place-items:center;width:var(--od-brand-size);height:var(--od-brand-size);border-radius:50%;background:var(--od-brand);color:var(--od-brand-ink)} .navlink{display:flex;align-items:center;gap:var(--od-space-2);padding:var(--od-space-2) var(--od-space-3);margin-top:var(--od-space-1);border-radius:var(--od-control-radius);color:var(--od-muted)}.navlink[aria-current]{background:var(--od-selected);color:var(--od-link);font-weight:600}
+.workspace{flex:1;min-width:0}.top{height:var(--od-header);padding:0 3%;border-bottom:1px solid var(--od-line);background:var(--od-surface)} main{padding:var(--od-space-6) 3% var(--od-space-8);display:grid;gap:var(--od-gap)}.studio{display:grid;grid-template-columns:minmax(0,1fr) minmax(290px,360px);gap:var(--od-gap);align-items:start}.studio:has(aside[hidden]){grid-template-columns:minmax(0,1fr)}.stack{display:grid;gap:var(--od-space-3);min-width:0}.panel,.review{background:var(--od-surface);border:1px solid var(--od-line);border-radius:var(--od-panel-radius);padding:var(--od-gap);min-width:0}.pgchat{min-height:570px;display:grid;grid-template-rows:auto minmax(235px,1fr) auto;gap:var(--od-space-4)}.identity{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:var(--od-space-3)} .identity>i{color:var(--od-link);background:var(--od-selected);border-radius:var(--od-control-radius);padding:var(--od-space-2)}.identity small{display:block}.status{display:inline-flex;align-items:center;gap:var(--od-space-1);white-space:nowrap;color:var(--od-muted);font-size:var(--od-caption)}.status::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}.status[data-active=true]{color:var(--od-success)}.wave{height:2px;background:var(--od-wave);opacity:.56;flex:1;min-width:var(--od-space-4);margin:0 var(--od-space-2)}.conversation{border-block:1px solid var(--od-line);display:grid;place-content:center;text-align:center;padding:var(--od-space-6);min-width:0}.conversation svg{margin:0 auto var(--od-space-3);color:var(--od-link)}.speaker[aria-pressed=true]{color:var(--od-link);background:var(--od-selected)}.composer{display:grid;gap:var(--od-space-2)} .composer .tools{flex-wrap:wrap}.composer select{width:auto}.composer button.primary{border-radius:100px}.composer .end{border-color:var(--od-danger);color:var(--od-danger)}.icon{padding:0;width:var(--od-hit);height:var(--od-hit);flex:none}.linkbtn{border:none;background:transparent;color:var(--od-link);padding:0 var(--od-space-2)} .compact{min-height:var(--od-compact)}
+.tabs{display:flex;border-bottom:1px solid var(--od-line);gap:var(--od-space-2)} .tabs button{border:0;border-radius:0;background:transparent;padding-inline:var(--od-space-2);border-bottom:2px solid transparent;color:var(--od-muted)} .tabs [aria-selected=true]{color:var(--od-link);border-color:var(--od-link);font-weight:700}
+.values{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);align-items:baseline;gap:var(--od-space-2) var(--od-space-3)}dt{color:var(--od-muted)}dd{margin:0;text-align:right;overflow-wrap:anywhere}.prompt>textarea{margin-top:var(--od-space-1)} .notice{border-radius:var(--od-control-radius);background:var(--od-selected);padding:var(--od-space-2) var(--od-space-3);color:var(--od-text);font-size:var(--od-caption)}.field{display:grid;gap:var(--od-space-1);min-width:0}.toolrow{display:flex;align-items:center;justify-content:space-between;gap:var(--od-space-2);padding-top:var(--od-space-2);border-top:1px solid var(--od-line)}.toolrow strong{overflow-wrap:anywhere}
+details{min-width:0;border-top:1px solid var(--od-line)} summary{min-height:var(--od-hit);padding:var(--od-space-2) 0;font-weight:600} summary small{font-weight:400;margin-left:var(--od-space-1)} details>div{padding:0 0 var(--od-space-2)} table{border-collapse:collapse;table-layout:fixed;width:100%;font-size:12px;line-height:1.35;text-align:center} th,td{padding:var(--od-space-2) var(--od-space-1);border-bottom:1px solid var(--od-line);overflow-wrap:anywhere} th:first-child{text-align:left;width:30%} [data-sel=true]{background:var(--od-selected)} input[type=range]{width:100%;accent-color:var(--od-action);height:var(--od-hit);margin:0} .review{display:grid;gap:var(--od-space-2);font-size:var(--od-caption)}.review .tools{flex-wrap:wrap}.check{display:flex;align-items:center;min-height:var(--od-hit);gap:var(--od-space-2)}.check input{accent-color:var(--od-action)} .tag{background:var(--od-selected);color:var(--od-link);padding:var(--od-space-1) var(--od-space-2);border-radius:var(--od-control-radius);font-size:var(--od-caption);white-space:nowrap}.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--od-space-3)}.ducker{padding-top:var(--od-space-3);border-top:1px solid var(--od-line)}.popupContent{display:grid;gap:var(--od-space-3)}.popupContent .advanced{margin-top:var(--od-space-1)}.popupContent .advanced>div{border-radius:var(--od-control-radius);background:var(--od-bg);padding:var(--od-space-3)}.popupContent .actions{margin-top:var(--od-space-2)}.start{min-height:var(--od-hit)} .floating{display:none}
+@media(max-width:999px){.side{display:none}.floating{display:inline}}
+@media(max-width:735px){main{padding:var(--od-space-4);gap:var(--od-space-4)}.top{height:var(--od-large-control);padding:0 var(--od-space-4)}.studio{grid-template-columns:minmax(0,1fr);gap:var(--od-space-4)}.panel,.review{padding:var(--od-space-4)}.pgchat{min-height:360px;grid-template-rows:auto minmax(142px,1fr) auto}.composer>.between{justify-content:flex-start;flex-wrap:wrap}.composer .tools:last-child{margin-left:auto}.composer button:not(.icon),.composer select{min-height:var(--od-hit)}.titlebar h1{font-size:var(--od-heading)}.titlebar{gap:var(--od-space-2)}.pgchat .head .icon{width:var(--od-compact);min-height:var(--od-compact);height:var(--od-compact)}.identity>i{display:none}.wave{display:none}.review .tools{gap:0 var(--od-space-4)}.popupContent .actions{gap:var(--od-space-1)}}
+
+.routeSummary{display:grid;gap:var(--od-space-2);padding-top:var(--od-space-3);border-top:1px solid var(--od-line)}.summaryText{color:var(--od-muted);font-size:var(--od-caption);font-weight:400}.popupContent .advanced>div.openStack{display:grid;gap:var(--od-space-2)}
+.policyPanel{display:grid;gap:var(--od-space-3)}.policyIntro{display:grid;gap:var(--od-space-1)}.policyFilters{display:flex;flex-wrap:wrap;gap:var(--od-space-2)}.policyFilters [aria-pressed=true]{background:var(--od-selected);border-color:var(--od-action);color:var(--od-link);font-weight:600}.matrix{table-layout:auto;text-align:left;width:100%;font-size:var(--od-caption);line-height:1.55}.matrix th,.matrix td{padding:var(--od-space-2);text-align:left;vertical-align:top}.matrix th:first-child{width:auto}.matrix .pcat{width:12%;min-width:88px}.matrix .pfield{width:25%}.matrix .pmark{width:13%;min-width:90px}.matrix .why{color:var(--od-muted)}.matrix .tag{display:inline-block}.matrix .tag[data-status=fold]{background:var(--od-bg);color:var(--od-text)}.matrix .tag[data-status=hide]{background:transparent;border:1px solid var(--od-line);color:var(--od-muted)}.matrix th{font-weight:600}.matrix tr:nth-child(odd) td{background:color-mix(in srgb,var(--od-bg) 40%,var(--od-surface))}.muted a{overflow-wrap:anywhere}.routeValues{font-size:var(--od-caption)} .routeValues dd{text-align:left}.noteTag{color:var(--od-warning);font-size:var(--od-caption)}.branch{margin:var(--od-space-1) 0}.branch:not([hidden]){display:grid;gap:var(--od-space-2)}.modelDisclosure{scroll-margin:var(--od-space-3)}.mobileMatrixName{display:none}
+@media(max-width:735px){
+  .policyPanel{gap:var(--od-space-2)}.matrix,.matrix tbody{display:block}.matrix thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.matrix tr{display:grid;grid-template-columns:1fr auto;gap:var(--od-space-1) var(--od-space-2);padding:var(--od-space-2) 0;border-top:1px solid var(--od-line)}.matrix tr td{border:0;padding:0;width:auto;min-width:0;background:transparent!important}.matrix td.pcat{grid-column:1;font-size:12px;color:var(--od-muted)}.matrix td.pmark{grid-row:1;grid-column:2;text-align:right}.matrix td.pfield,.matrix td.why{grid-column:1/-1;width:auto}.matrix td.pfield{font-weight:600}.policyFilters button{min-height:var(--od-hit)}
+}
+.tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px}.tabs button{min-width:0;padding-inline:1px;font-size:var(--od-caption);white-space:nowrap}.routeValues{grid-template-columns:minmax(0,0.9fr) minmax(0,1.35fr)}.routeValues dt{align-self:start}.routeValues dd{overflow-wrap:anywhere}
+</style></head>
+<body><div class="mainrow">
+<aside class="side" aria-label="导航示意"><div class="brand"><i data-icon="AudioLines"></i>OmniDuplex</div><small>个人</small><div class="navlink"><i data-icon="ChartNoAxesCombined"></i>仪表盘</div><div class="navlink" aria-current="page"><i data-icon="Mic"></i>Playground</div><div class="navlink"><i data-icon="Blocks"></i>应用</div><div class="navlink"><i data-icon="Network"></i>MCP</div></aside>
+<div class="workspace">
+<header class="top toolbar"><div class="tools"><strong class="floating">OmniDuplex</strong><span class="muted">个人 / Playground</span></div><button id="theme" class="icon" type="button" aria-label="切换深色主题" data-icon="Moon"></button></header>
+<main><div class="between titlebar"><div class="tools"><h1>Playground</h1><small class="tag">审核稿</small></div><button type="button" id="togglesettings" aria-controls="settings" aria-expanded="true"><i data-icon="SlidersHorizontal"></i><span>收起配置</span></button></div>
+<div class="studio">
+<section class="panel pgchat" aria-label="Playground 对话">
+<div class="between head"><div class="identity"><i data-icon="Headset"></i><div><strong>客服语音助手</strong><small id="demoRoute">全级联 · cascade</small></div></div><span class="wave" id="wave" hidden aria-hidden="true"></span><div class="tools"><span class="status" data-active="false" id="status" role="status">未连接</span><span data-icon="Terminal" aria-hidden="true"></span></div></div>
+<div class="conversation"><i data-icon="AudioLines"></i><small id="conversation">选择输入方式，然后开始通话。</small></div>
+<div class="composer"><textarea aria-label="输入消息" placeholder="可先写草稿，开始通话后发送" rows="2"></textarea>
+<div class="between"><div class="tools"><button type="button" id="call" class="primary start"><i data-icon="Phone"></i><span>开始通话</span></button>
+<select id="inputMode" aria-label="输入模式"><option value="voice">语音＋文本输入</option><option value="text">仅文本输入</option></select></div>
+<div class="tools"><button type="button" id="output" class="icon speaker" aria-label="语音输出" aria-pressed="true" data-icon="Volume2"></button><button type="button" disabled class="icon primary" aria-label="发送文字" data-icon="Send"></button></div></div></div>
+</section>
+<aside id="settings" class="stack" aria-label="Playground 配置">
+<section class="panel stack">
+<div class="tabs" role="tablist" aria-label="Playground 配置"><button type="button" role="tab" id="tab-session" aria-controls="session" aria-selected="true" tabindex="0">会话参数</button><button type="button" role="tab" id="tab-client" aria-controls="client" aria-selected="false" tabindex="-1">客户端设置</button><button type="button" role="tab" id="tab-model" aria-controls="model" aria-selected="false" tabindex="-1">模型配置</button><button type="button" role="tab" id="tab-tools" aria-controls="tools" aria-selected="false" tabindex="-1">会话工具</button></div>
+<div id="session" class="stack" role="tabpanel" aria-labelledby="tab-session" tabindex="0">
+<div class="between"><h2>会话参数</h2><button type="button" class="linkbtn" id="adjust"><i data-icon="SlidersHorizontal"></i>调整</button></div>
+<div class="notice" id="scope">调整只用于下次调试连接，不改应用默认值。</div>
+
+<div class="routeSummary"><h3>轮次与打断</h3>
+<dl class="values"><dt>打断策略</dt><dd id="overlapValue">语义打断</dd><dt>轮次检测</dt><dd id="turnValue">语义VAD</dd><dt id="presetName">轮次判停</dt><dd id="presetValue">均衡</dd></dl>
+<details id="turn-details"><summary>轮次参数</summary><small id="turnExact"></small></details><small id="turnSource">应用配置 · 下次连接生效</small>
+</div>
+<div class="field"><label for="prompt"><strong>对话 · 系统提示词</strong></label><textarea id="prompt" rows="3" maxlength="8000">你是客服语音助手。回答简洁，必要时先确认用户的问题。</textarea><div class="between"><small id="promptSource">应用默认</small><button id="restorePrompt" type="button" class="linkbtn compact" hidden>恢复应用提示词</button></div></div>
+
+</div>
+<div id="client" class="stack" role="tabpanel" aria-labelledby="tab-client" tabindex="0" hidden>
+<div class="between"><h2>客户端设置</h2></div>
+<div class="field"><label for="buffer"><strong>播放缓冲</strong></label><select id="buffer" aria-describedby="bufferHelp bufferState"><option value="none">不缓冲</option><option value="balanced" selected>均衡（默认）</option><option value="stable">更稳</option></select>
+<small id="bufferHelp">略等一小段再播放，兼顾延迟和网络波动。</small><small id="bufferState">仅保存在当前浏览器，下次语音连接生效。</small></div>
+<div id="duckField" class="field ducker"><div class="between"><label for="duck"><strong>降低音量至</strong></label><output id="duckValue" for="duck">30%</output></div>
+<input type="range" id="duck" min="0" max="100" value="30"><small>仅语义打断与语音输出同时启用时显示。下次语音连接生效。</small></div>
+<details id="bufferDetails"><summary>三档参数对照</summary><div class="stack">
+<table aria-label="三档播放缓冲仅展示参数"><thead><tr><th scope="col">参数</th><th scope="col" data-preset="none">不缓冲</th><th scope="col" data-preset="balanced">均衡</th><th scope="col" data-preset="stable">更稳</th></tr></thead>
+<tbody><tr><th scope="row">P1 首播攒包</th><td data-preset="none">不适用</td><td data-preset="balanced">240 ms</td><td data-preset="stable">320 ms</td></tr>
+<tr><th scope="row">P2 欠载恢复</th><td data-preset="none">不适用</td><td data-preset="balanced">240 ms</td><td data-preset="stable">400 ms</td></tr>
+<tr><th scope="row">P3 等待上限</th><td data-preset="none">不适用</td><td data-preset="balanced">400 ms</td><td data-preset="stable">600 ms</td></tr>
+<tr><th scope="row">P4 自适应</th><td data-preset="none">关</td><td data-preset="balanced">开</td><td data-preset="stable">开</td></tr></tbody></table><small>P1、P2 是攒够的音频时长，不是固定等待；P3 是单次攒包等待上限。不改变首包到达时间。</small></div></details>
+</div>
+<div id="model" class="stack" role="tabpanel" aria-labelledby="tab-model" tabindex="0" hidden><h2>模型配置</h2><dl class="values routeValues"><dt>推理模式</dt><dd id="modelRoute">全级联</dd><dt>语音识别</dt><dd id="asrModel">本地ASR/Qwen3-ASR-1.7B</dd><dt>语言模型</dt><dd id="llmModel">本地LLM/Qwen3.5-9B</dd><dt>语音合成</dt><dd id="ttsModel">本地TTS/Qwen3-TTS-12Hz-1.7B-CustomVoice</dd><dt id="judgeModelLabel">响应判定</dt><dd id="judgeModel">本地Judge/Qwen3.5-4B</dd></dl></div>
+<div id="tools" class="stack" role="tabpanel" aria-labelledby="tab-tools" tabindex="0" hidden><div class="between"><h2>会话工具</h2><span class="muted">应用内授权</span></div><details id="authorized-tools"><summary>已授权工具<small>1 项</small></summary><div class="stack" role="list" aria-label="已授权工具"><div class="toolrow" role="listitem"><strong>知识库检索</strong><small>MCP 示例 · 已授权</small></div></div></details><details><summary>调用限制</summary><div class="stack"><dl class="values"><dt>最大调用轮数</dt><dd>5</dd><dt>结果等待</dt><dd>30 秒</dd></dl><small>显示应用配置，不修改授权或网关独立限制。</small></div></details></div></section>
+</aside></div>
+<section class="review" aria-label="原型说明"><div class="between"><h3>原型体验</h3><small>离线演示，不请求麦克风或推理服务</small></div>
+<div class="tools"><label class="check"><input type="checkbox" id="lock">模拟应用禁止覆盖</label><label class="check"><input type="checkbox" id="api">模拟 API TTS</label><label class="check"><input type="checkbox" id="apiAsr">模拟标准 API ASR</label><label class="check"><input type="checkbox" id="aura">模拟 AURA 2 / 不支持路由</label><label class="check"><input type="checkbox" id="future" checked>模拟路由支持覆盖</label></div>
+<p class="muted">本次只调整「会话参数 → 调整」内的轮次设置。语音输入、允许客户端覆盖且路由支持时，可选择 VAD / 语义VAD，三档或自定义；只影响下次连接。未确认路由保留应用设置，拒绝或无法确认时不能继续发送音频，不降级、不伪造已生效。勾选模拟项可查看权限、路由和连接锁定；不连麦克风、不执行工具、不写应用。</p><p><a href="#matrixHeading">查看逐项取舍与现有支持 →</a></p></section>
+<section class="panel policyPanel" id="matrixPanel" aria-labelledby="matrixHeading">
+  <div class="policyIntro"><h2 id="matrixHeading">应用参数逐项决策</h2><p class="muted">直接显示 ≠ 可编辑。仅展示展示当前应用的实际值或明确的未确认状态；不显示只指 Playground 不新增入口，不删除应用设置。</p></div>
+  <div class="policyFilters" role="group" aria-label="筛选参数展示策略"><button type="button" data-filter="all" aria-pressed="true">全部</button><button type="button" data-filter="show" aria-pressed="false">直接显示</button><button type="button" data-filter="fold" aria-pressed="false">折叠</button><button type="button" data-filter="hide" aria-pressed="false">不显示</button></div><small id="matrixCount" role="status">29 组参数</small>
+  <table class="matrix" aria-label="应用参数逐项决策"><thead><tr><th scope="col">分区</th><th scope="col">字段</th><th scope="col">方案</th><th scope="col">支持情况与生效规则</th></tr></thead><tbody>
+  <tr data-policy="show"><td class="pcat">对话与轮次</td><td class="pfield">系统提示词（instructions）</td><td class="pmark"><span class="tag" data-status="show">直接显示</span></td><td class="why">首屏可编辑，保留唯一入口。空值沿用应用／运行时，支持恢复；仅建连前，已有。</td></tr>
+<tr data-policy="show"><td class="pcat">对话与轮次</td><td class="pfield">打断策略（overlap_policy）</td><td class="pmark"><span class="tag" data-status="show">直接显示</span></td><td class="why">首屏显示当前值，「调整」第一层。立即打断／播放期间聆听／语义打断；语义只在确认路线和 Judge 能力时开放。仅语音输入、仅建连前，已有。</td></tr>
+<tr data-policy="show"><td class="pcat">对话与轮次</td><td class="pfield">轮次检测：VAD／语义VAD（vad_mode）</td><td class="pmark"><span class="tag" data-status="show">直接显示</span></td><td class="why">先应用预览值或临时指定值；连接时须由实际 Head 确认后才标为已生效。</td></tr>
+<tr data-policy="fold"><td class="pcat">对话与轮次</td><td class="pfield">VAD · 结束静音时长（silence_ms）</td><td class="pmark"><span class="tag" data-status="fold">折叠</span></td><td class="why">普通 VAD 临时覆盖，数值范围 32–8000 ms。协议映射 silence_duration_ms；仅普通 VAD，不把值写进 Smart Turn。</td></tr>
+<tr data-policy="show"><td class="pcat">对话与轮次</td><td class="pfield">语义VAD · 轮次判停档位（smart_turn.preset）</td><td class="pmark"><span class="tag" data-status="show">直接显示</span></td><td class="why">建连前可临时切换（更快、均衡、更耐心、自定义）；保留原应用档位版本，后端接收具体 turn_detection 参数。</td></tr>
+<tr data-policy="fold"><td class="pcat">对话与轮次</td><td class="pfield">语义VAD · 首次静音阈值、最大静音等待、完成概率（candidate_silence_ms / max_silence_ms / completion_threshold）</td><td class="pmark"><span class="tag" data-status="fold">折叠</span></td><td class="why">放「轮次细调」。改数值自动自定义，首阈值≤上限，完成概率不是人声阈值；须验证本地/API 路由、锁定与 ACK。</td></tr>
+<tr data-policy="fold"><td class="pcat">对话与轮次</td><td class="pfield">最大历史轮数（history_turns）</td><td class="pmark"><span class="tag" data-status="fold">折叠</span></td><td class="why">放「上下文」，先展示。按容量／指定轮数，0 是不带历史而非无限；内部 cascade_history_turns / aura_history_turns 已有映射。若开放临时覆盖，单独验收裁剪和工具续答，不热改。</td></tr>
+<tr data-policy="fold"><td class="pcat">生成参数</td><td class="pfield">Temperature / 最大输出 Token（temperature / max_tokens）</td><td class="pmark"><span class="tag" data-status="fold">折叠</span></td><td class="why">放「生成与上下文」首层折叠；当前两项均可在建连前临时覆盖，仅显示模型支持项，AURA 使用对应原生别名。</td></tr>
+<tr data-policy="fold"><td class="pcat">生成参数</td><td class="pfield">Top P（top_p）</td><td class="pmark"><span class="tag" data-status="fold">折叠</span></td><td class="why">放高级采样，初期仅展示可解析值。之后可按模型 schema 增补建连前覆盖；不能因通用协议允许就对所有供应商开放。</td></tr>
+<tr data-policy="fold"><td class="pcat">生成参数</td><td class="pfield">Top K / Min P / 重复惩罚（top_k / min_p / repetition_penalty）</td><td class="pmark"><span class="tag" data-status="fold">折叠</span></td><td class="why">随模型能力仅展示；托管 LLM 网关会剔除这些 wire 选项；AURA 不提供重复惩罚。无实际参数时不展示，不做统一可编辑开关。</td></tr>
+<tr data-policy="fold"><td class="pcat">生成参数</td><td class="pfield">话题惩罚（presence_penalty）</td><td class="pmark"><span class="tag" data-status="fold">折叠</span></td><td class="why">随模型能力仅展示；AURA 不支持、供应商能力不同。暂不临时开放。</td></tr>
+<tr data-policy="hide"><td class="pcat">生成参数</td><td class="pfield">思考模式／推理强度／输出格式等上游参数</td><td class="pmark"><span class="tag" data-status="hide">不显示</span></td><td class="why">不是通用应用会话调试字段；scope: upstream 不进入会话覆盖。留在供应商或模型配置，不能从猜测能力添加。</td></tr>
+<tr data-policy="fold"><td class="pcat">语音合成</td><td class="pfield">本地发音人／语音风格／合成提示词（tts_speaker / tts_instruct）</td><td class="pmark"><span class="tag" data-status="fold">折叠</span></td><td class="why">「语音合成」展开后可调，现有；摘要显示当前发音人。语音风格只是提示词预设，不新增线上字段。建连前，能输出语音的路线。</td></tr>
+<tr data-policy="hide"><td class="pcat">语音合成</td><td class="pfield">本地合成语言（tts_language）</td><td class="pmark"><span class="tag" data-status="hide">不显示</span></td><td class="why">底层兼容历史字段，但当前本地 TTS 应用设置不展示，不借此恢复。</td></tr>
+<tr data-policy="fold"><td class="pcat">语音合成</td><td class="pfield">API 音色、语速、情绪、音调、音量、合成语言等</td><td class="pmark"><span class="tag" data-status="fold">折叠</span></td><td class="why">展开后编辑已绑定模型／音色支持的 tts_parameters（现有建连前能力）；音色排首，其他收「更多供应商参数」。按 schema 保留语言／语种增强／方言、合成提示词、Markdown 预处理、英文或数字朗读等支持项，不生造通用字段。</td></tr>
+<tr data-policy="show"><td class="pcat">模型与判定</td><td class="pfield">推理模式与 ASR／LLM／TTS 模型绑定</td><td class="pmark"><span class="tag" data-status="show">直接显示</span></td><td class="why">放独立「模型配置」标签，展示供应商 / 模型名；无权或未确认时显示状态，不猜。切换模型仍在应用，不能把语音静默改派给供应商。</td></tr>
+<tr data-policy="hide"><td class="pcat">模型与判定</td><td class="pfield">ASR 识别语言／温度／最大输出／整段转录方式</td><td class="pmark"><span class="tag" data-status="hide">不显示</span></td><td class="why">不在模型配置附加识别方式、语言、温度或输出上限说明；仍由推理服务或供应商决定。</td></tr>
+<tr data-policy="show"><td class="pcat">模型与判定</td><td class="pfield">Response Judge 模型、温度、输出上限、判定提示词／阈值</td><td class="pmark"><span class="tag" data-status="show">直接显示</span></td><td class="why">全级联在「模型配置」展示 Judge 模型名称；温度、输出上限和提示词等不提供 Playground 控件；AURA 不造独立 Judge 项。实际判定结果继续看逐轮性能／事件。</td></tr>
+<tr data-policy="show"><td class="pcat">输入输出</td><td class="pfield">语音＋文本／仅文本、语音输出</td><td class="pmark"><span class="tag" data-status="show">直接显示</span></td><td class="why">保留输入区已有入口，不在侧栏重复。输入建连后锁定；支持且允许覆盖的连接，小喇叭收到确认后只影响下一条新回复。</td></tr>
+<tr data-policy="hide"><td class="pcat">输入输出</td><td class="pfield">应用级 output_audio / output_text / video_input</td><td class="pmark"><span class="tag" data-status="hide">不显示</span></td><td class="why">应用默认和权限不在调试区复制开关；Playground 不加纯语音／视频入口。输出是否可切仍取决于路由及应用限制。</td></tr>
+<tr data-policy="show"><td class="pcat">客户端设置</td><td class="pfield">播放缓冲：不缓冲／均衡／更稳</td><td class="pmark"><span class="tag" data-status="show">直接显示</span></td><td class="why">客户端直接可选，健全默认保留，只存当前浏览器、下次连接生效，不改变服务端首包。</td></tr>
+<tr data-policy="fold"><td class="pcat">客户端设置</td><td class="pfield">三档缓冲仅展示参数 P1–P4</td><td class="pmark"><span class="tag" data-status="fold">折叠</span></td><td class="why">「客户端设置」底部折叠。展开展示实际排程常量，可在通话中仅展示查看。</td></tr>
+<tr data-policy="show"><td class="pcat">客户端设置</td><td class="pfield">降低音量至（duck_volume）</td><td class="pmark"><span class="tag" data-status="show">直接显示</span></td><td class="why">语义打断、语音输入、语音输出同时满足才显示；客户端 0–100%，默认 30%，下次连接，不属于 TTS 音量。</td></tr>
+<tr data-policy="hide"><td class="pcat">客户端设置</td><td class="pfield">回声消除／降噪／自动增益（3A）</td><td class="pmark"><span class="tag" data-status="hide">不显示</span></td><td class="why">保留浏览器默认启用请求，不加设置面板；实际支持由设备决定。</td></tr>
+<tr data-policy="fold"><td class="pcat">工具与知识库</td><td class="pfield">已授权 MCP 工具、配置的知识库工具</td><td class="pmark"><span class="tag" data-status="fold">折叠</span></td><td class="why">「会话工具」默认收起列表，摘要显示授权数量（含已授权但暂不可用的工具）。展开后仅展示展示原列表与可用状态；不提供 MCP 或知识库授权开关。不把示例知识库工具当作独立配置功能。</td></tr>
+<tr data-policy="fold"><td class="pcat">工具与知识库</td><td class="pfield">最大调用轮数／结果等待（max_tool_rounds / tool_result_timeout_s）</td><td class="pmark"><span class="tag" data-status="fold">折叠</span></td><td class="why">工具区放「调用限制」仅展示，用于解释续轮和超时，不能提高权限、绕过网关独立上限或在现连接热改。</td></tr>
+<tr data-policy="hide"><td class="pcat">工具与知识库</td><td class="pfield">MCP 管理、云端授权、客户端 Function 注册、知识库检索策略／高分直答</td><td class="pmark"><span class="tag" data-status="hide">不显示</span></td><td class="why">云端工具与凭据由平台／应用管理；SDK Function 是另一种协议角色，Playground 不注册。当前主线未找到独立知识库高分直答设置，不新增 UI。</td></tr>
+<tr data-policy="hide"><td class="pcat">权限与运维</td><td class="pfield">允许客户端覆盖（allow_override）</td><td class="pmark"><span class="tag" data-status="hide">不显示</span></td><td class="why">仅把结果当作调试控制状态，禁止时保留仅展示预览。此开关不在 Playground 编辑；浏览器缓冲与降音不写应用。</td></tr>
+<tr data-policy="hide"><td class="pcat">权限与运维</td><td class="pfield">应用启停／API Key／凭据／部署资源、并发与模型运行参数</td><td class="pmark"><span class="tag" data-status="hide">不显示</span></td><td class="why">留各自管理页面，不显示敏感值，不增加调试覆盖。</td></tr>
+  </tbody></table><p class="muted">核对源：<a href="https://github.com/leslie2046/OmniDuplex/blob/ae623c27d75807240770d4b88b2d770f6dae9a58/console/src/session-defaults.tsx">应用配置</a>、<a href="https://github.com/leslie2046/OmniDuplex/blob/ae623c27d75807240770d4b88b2d770f6dae9a58/console/src/call.ts">Playground 会话下发</a>、<a href="https://github.com/leslie2046/OmniDuplex/blob/ae623c27d75807240770d4b88b2d770f6dae9a58/console/backend/app/session_defaults.py">网关默认值与协议规则</a>。审核稿中的模型和数值均为示例，不代表实际运行实例。</p>
+</section>
+</main></div></div>
+<dialog id="adjustDialog" aria-labelledby="dialogTitle"></dialog>
+<script>// OmniDuplex · 24-unit outlines. The second path carries the signal detail.
+const odPaths = {
+ChartNoAxesCombined:"M3 17V8Q3 4 7 4H17Q21 4 21 8V16Q21 20 17 20H7|M7 14V12M12 16V8M17 14V10",
+Mic:"M8 8V6A4 4 0 0 1 16 6V10A4 4 0 0 1 8 10M5 11A7 7 0 0 0 19 11M12 18V22|M12 6V10",
+Blocks:"M3 7Q3 4 6 4H10V11H3ZM3 15H10V21H6Q3 21 3 18ZM14 14H21V18Q21 21 18 21H14Z|M14 6L18 2L22 6L18 10Z",
+Workflow:"M3 6Q3 3 6 3H10V10H3ZM14 14H21V18Q21 21 18 21H14Z|M6 10V14Q6 18 10 18H11M14 6H16Q18 6 18 8V10",
+Boxes:"M12 2L21 7V17L12 22L3 17V7ZM3 7L12 12L21 7M12 12V22|M8 12V16M16 14V16M8 5L16 9",
+Users:"M3 20V18C3 11 15 11 15 18V20M9 10A3.5 3.5 0 1 1 9.01 10Z|M16 4C20 4 20 10 16 10M18 14Q21 15 21 19",
+Network:"M9 3H15V9H9ZM2 16H8V21H2ZM16 16H22V21H16Z|M12 9V12M5 16V15Q5 12 8 12H16Q19 12 19 15V16",
+ScrollText:"M17 21H7Q4 21 4 18V6Q4 3 7 3H15Q18 3 18 6V12M17 21Q14 21 14 16H21Q21 21 17 21Z|M8 8H14M8 12H11",
+SlidersHorizontal:"M3 7H6M11 7H21M3 17H13M18 17H21|M6 5Q6 3 8.5 3T11 5V9Q11 11 8.5 11T6 9ZM13 15Q13 13 15.5 13T18 15V19Q18 21 15.5 21T13 19Z",
+AudioLines:"M2 11V13M6 7V17M10 3V21M14 9V15M18 5V19M22 11V13",
+PanelsTopLeft:"M3 17V7Q3 4 6 4H18Q21 4 21 7V17Q21 20 18 20H6Q3 20 3 17ZM3 9H21|M9 9V20",
+PanelLeft:"M3 16V8Q3 4 7 4H17Q21 4 21 8V16Q21 20 17 20H7Q3 20 3 16Z|M9 4V20",
+LayoutGrid:"M4 4H10V10H4ZM14 4H20V10H14ZM4 14H10V20H4Z|M14 14H20V20H14Z",
+Cable:"M7 3V6M3 6H11V8A4 4 0 0 1 3 8ZM17 21V18M13 18H21V16A4 4 0 0 0 13 16Z|M7 12V16Q7 18 9 18M17 12V8Q17 6 15 6",
+History:"M3 10A9 9 0 1 1 4 17M3 5V10H8|M12 7V12L15 14",
+Activity:"M2 12H6L9 5L13 20L17 9L19 12H22",
+Cpu:"M6 6H18V18H6ZM9 3V6M15 3V6M9 18V21M15 18V21M3 9H6M3 15H6M18 9H21M18 15H21|M10 11V13M14 10V14",
+ShieldCheck:"M12 2L20 5V11Q20 18 12 22Q4 18 4 11V5Z|M8 12L11 15L16 9",
+ShieldAlert:"M12 2L20 5V11Q20 18 12 22Q4 18 4 11V5Z|M12 8V12M12 16V16.1",
+BrainCircuit:"M10 20C6 23 2 18 4 15Q1 11 5 8C4 3 10 1 12 5C15 1 21 5 19 9C23 11 21 16 19 16Q19 22 14 20|M12 5V12H16M8 10V15H12V20",
+Wrench:"M13 15L7 21A3 3 0 0 1 3 17L9 11Q7 3 15 3L12 7L17 12L21 9Q21 17 13 15Z",
+KeyRound:"M13 14L10 17H7V21H3V17L10 10A6 6 0 1 1 13 14Z|M16 7V9",
+Route:"M5 9V15Q5 21 11 21H13M19 15V9Q19 3 13 3H11|M5 9A3 3 0 1 1 5.01 9ZM19 21A3 3 0 1 1 19.01 21Z",
+UserRound:"M4 21Q4 13 12 13T20 21M12 10A4 4 0 1 1 12.01 10Z",
+BookOpen:"M12 20Q8 17 3 18V4Q8 3 12 6Q16 3 21 4V18Q16 17 12 20Z|M12 6V20",
+Bell:"M5 11Q5 4 12 4T19 11L21 17H3ZM12 2V4|M10 20Q12 22 14 20",
+Plus:"M4 12H20M12 4V20",
+Info:"M12 21A9 9 0 1 1 12.01 21Z|M11 11H12V16M12 7.5V7.6",
+Inbox:"M3 13L6 5H18L21 13V17Q21 20 18 20H6Q3 20 3 17Z|M3 13H8Q12 19 16 13H21",
+RotateCcw:"M4 10A8.5 8.5 0 1 1 5 17M4 4V10H10",
+Search:"M10.5 18A7.5 7.5 0 1 1 10.51 18ZM16 16L21 21",
+ChevronLeft:"M15 6L9 12L15 18",
+ChevronRight:"M9 6L15 12L9 18",
+ChevronDown:"M6 9L12 15L18 9",
+Database:"M4 7C4 2 20 2 20 7S4 12 4 7V17C4 22 20 22 20 17V7|M4 12C4 17 20 17 20 12",
+CloudSun:"M7 20C1 20 2 12 7 12C9 5 18 7 18 13C23 13 23 20 18 20Z|M4 9Q4 5 9 5M3 4L2 3M8 2V3",
+CalendarDays:"M4 9H20V18Q20 21 17 21H7Q4 21 4 18V5H20V9M8 3V7M16 3V7|M8 13H10M14 13H16M8 17H10",
+Clock3:"M12 21A9 9 0 1 1 12.01 21Z|M12 7V12H16",
+Headset:"M3 15V12A9 9 0 0 1 21 12V17Q21 21 17 21H12|M3 11H7V17H5Q3 17 3 15ZM21 11H17V17H21",
+Monitor:"M3 7Q3 4 6 4H18Q21 4 21 7V14Q21 17 18 17H6Q3 17 3 14ZM12 17V21H8M12 21H16",
+Phone:"M4 3H8L10 9L7 11Q9 15 13 17L15 14L21 16V20C21 24 1 19 3 4Z",
+Bot:"M3 11Q3 7 7 7H17Q21 7 21 11V16Q21 20 17 20H7Q3 20 3 16ZM12 7V3H15|M9 12V15M15 12V15",
+CodeXml:"M7 7L2 12L7 17M17 7L22 12L17 17|M14 4L10 20",
+ArrowUpRight:"M5 19L19 5M7 5H19V17",
+Ellipsis:"M5 12H5.5M12 12H12.5M19 12H19.5",
+Check:"M4 12L9 17L20 6",
+ArrowLeft:"M20 12H4L11 5M4 12L11 19",
+ArrowRight:"M4 12H20L13 5M20 12L13 19",
+Settings2:"M3 8H12M18 8H21M3 16H6M12 16H21|M15 11A3 3 0 1 1 15.01 11ZM9 19A3 3 0 1 1 9.01 19Z",
+Copy:"M8 11Q8 8 11 8H18Q21 8 21 11V18Q21 21 18 21H11Q8 21 8 18Z|M4 15V6Q4 3 7 3H15",
+Cloud:"M7 19C0 19 1 10 6 10C8 2 19 4 19 12C24 13 22 19 18 19Z",
+Plug:"M5 9H19V11Q19 18 12 18T5 11ZM12 18V22|M9 3V9M15 3V9",
+LogOut:"M10 4H5V20H10M10 12H21L16 7M21 12L16 17",
+Sun:"M12 17A5 5 0 1 1 12.01 17Z|M12 2V4M12 20V22M2 12H4M20 12H22M5 5L6 6M18 18L19 19M5 19L6 18M18 6L19 5",
+Moon:"M10 3Q7 17 21 14A9.2 9.2 0 1 1 10 3Z|M17 4V8M15 6H19",
+X:"M6 6L18 18M18 6L6 18",
+Pencil:"M4 15L16 3L21 8L9 20L3 21Z|M13 6L18 11",
+Volume2:"M11 5L6 9H3V15H6L11 19Z|M15.5 9A4 4 0 0 1 15.5 15|M19 6A8 8 0 0 1 19 18",
+VolumeX:"M11 5L6 9H3V15H6L11 19Z|M16 9L22 15|M22 9L16 15",
+Power:"M7 5A9 9 0 1 0 17 5|M12 2V12",
+Trash2:"M3 6H21M6 6L7 21H17L18 6M9 6V3H15V6|M10 11V16M14 11V16",
+Braces:"M9 3Q6 3 6 7T3 12Q6 12 6 17T9 21M15 3Q18 3 18 7T21 12Q18 12 18 17T15 21",
+ScanSearch:"M3 8V3H8M16 3H21V8M3 16V21H8M16 21H21V16|M11 15A4 4 0 1 1 11.01 15ZM14 14L17 17",
+Terminal:"M4 6L10 12L4 18M12 18H20",
+Radio:"M5 5Q0 12 5 19M19 5Q24 12 19 19M8 8Q5 12 8 16M16 8Q19 12 16 16|M12 10V14",
+Waves:"M2 8Q7 3 12 8T22 8M2 16Q7 11 12 16T22 16",
+FileQuestion:"M5 3H14L19 8V21H5ZM14 3V8H19|M9 11C9 7 16 9 13 12L12 14M12 17V17.1",
+ServerCrash:"M3 4H21V10H3ZM10 14H3V20H10M7 7H8M7 17H8|M14 14L20 20M20 14L14 20",
+LockKeyhole:"M5 10H19V21H5ZM8 10V7A4 4 0 0 1 16 7V10|M12 14V17",
+Fingerprint:"M4 15V11A8 8 0 1 1 20 11V15M7 19Q8 16 8 11A4 4 0 1 1 16 11Q16 17 15 20|M12 11Q12 18 11 21",
+Gauge:"M5 19A9 9 0 1 1 19 19H5Z|M12 15L17 9M7 12H8M10 8V9",
+Archive:"M3 4H21V9H3ZM5 9V20H19V9|M10 13H14",
+Loader:"M12 3A9 9 0 1 1 3 12",
+CloudOff:"M3 3L21 21M15 19H7C1 19 1 11 6 11M10 6C15 3 19 8 19 12Q23 13 21 16",
+PhoneOff:"M3 3L21 21M15 19C8 17 3 12 3 7M10 6L9 3H6M18 14L21 15V17",
+MicOff:"M3 3L21 21M9 4Q16 0 16 7V11M5 11Q6 19 15 18M19 11V13M12 18V22",
+Send:"M3 9L21 3L15 21L11 13ZM11 13L21 3",
+Play:"M6 4Q6 2 8 3L21 12L8 21Q6 22 6 20Z",
+Pause:"M8 5V19M16 5V19",
+Help:"M12 21A9 9 0 1 1 12.01 21Z|M9 9C9 5 16 6 15 10Q15 11 12 13M12 16V16.1",
+LogIn:"M10 17L15 12L10 7M15 12H3|M14 3H18Q20 3 20 5V19Q20 21 18 21H14",
+Eye:"M2 12S5.5 5 12 5S22 12 22 12S18.5 19 12 19S2 12 2 12Z|M15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12Z",
+EyeOff:"M2 2L22 22M10 10A2.8 2.8 0 0 0 14 14|M3 12S6.5 5 12 5Q14 5 16 6M21 12S17.5 19 12 19Q7 19 3 12",
+Mcp:"M3.1466 11.3671L11.4936 3.0201C12.6461 1.8676 14.5147 1.8676 15.6671 3.0201C16.8196 4.1726 16.8196 6.0411 15.6671 7.1936L9.3634 13.4973|M9.4505 13.4104L15.6672 7.1936C16.8197 6.0411 18.6884 6.0411 19.8408 7.1936L19.8843 7.2371C21.0368 8.3895 21.0368 10.2581 19.8843 11.4106L12.3352 18.9597C11.951 19.3439 11.951 19.9667 12.3352 20.3508L13.8853 21.9009|M13.5804 5.1068L7.4071 11.2801C6.2546 12.4326 6.2546 14.3011 7.4071 15.4536C8.5595 16.6061 10.4281 16.6061 11.5806 15.4536L17.7539 9.2803",
+MessageCutoff:"M15.5 4H7a4 4 0 0 0-4 4v5a4 4 0 0 0 4 4h1v4l4-4h3.5M20 4v13M7 9h8.5M7 13h5.5"
+}
+const icons = Object.fromEntries(Object.entries(odPaths).map(([key,d])=>[key,
+  '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+
+  d.split('|').map(path=>'<path d="'+path+'"/>').join('')+'</svg>'
+]))
+
+
+// Shared markup preserves the console's data-do and form dispatch contracts.
+function odDialog(node,{title,content,submit='',danger=false,drawer=false}){
+  node.className=drawer?'drawer':''
+  node.innerHTML=`<div class="between"><h2 id="dialogTitle">${title}</h2>
+    <button type="button" class="ghost" aria-label="关闭" data-do="close">${icons.X}</button></div>
+    <form data-form="dialog" class="stack topspace">${content}
+    <small class="danger" role="alert" id="err" hidden></small>
+    ${submit?`<div class="actions"><button type="button" data-do="close">取消</button>
+    <button class="${danger?'negative':'primary'}">${submit}</button></div>`:''}</form>`
+  if(!node.open)node.showModal()
+  node.scrollTop=0
+  const focus=danger?node.querySelector('.actions [data-do=close]'):node.querySelector('input:not([disabled],[type=hidden]),textarea:not([disabled]),select:not([disabled])')
+  ;(focus||node.querySelector('[data-do=close]')).focus({preventScroll:true})
+}
+
+const $=id=>document.getElementById(id);
+const nodes={call:$('call'),input:$('inputMode'),output:$('output'),prompt:$('prompt'),restore:$('restorePrompt'),adjust:$('adjust'),buffer:$('buffer'),duck:$('duck'),dialog:$('adjustDialog'),lock:$('lock'),api:$('api')};
+const initialPrompt=nodes.prompt.value; const baseline={overlap:'semantic',temperature:'0.7',max:'1024',speaker:'Vivian',style:'calm',instruct:'用自然、平静、温和的语气说话，保持音高、音量和语速稳定，避免夸张的情绪表达。',apiVoice:'female-shaonv',speed:'1'};
+
+const overlaps={semantic:'语义打断',immediate:'立即打断',listen:'播放期间聆听'};
+const smartValues={fast:['300','900','0.5'],balanced:['500','1500','0.5'],patient:['1000','3000','0.5']};
+const smartNames={fast:'更快',balanced:'均衡',patient:'更耐心',custom:'自定义'};
+const defaultTurn={mode:'semantic',preset:'balanced',first:'500',wait:'1500',score:'0.5',silence:'500'};
+let tune={...defaultTurn};
+const future=$('future'),aura=$('aura'),apiAsr=$('apiAsr');
+
+const presets={none:['不缓冲','不额外等待，沿用原来的浏览器排程。'],balanced:['均衡','略等一小段再播放，兼顾延迟和网络波动。'],stable:['更稳','多留一些缓冲，首播和断音恢复可能更慢。']};
+let connected=false,audio=true,config=Object.assign({},baseline),draftPrompt=initialPrompt;
+function icon(node,key){node.innerHTML=icons[key]||''}
+document.querySelectorAll('[data-icon]').forEach(node=>icon(node,node.dataset.icon));
+function refresh(){
+  
+  const locked=nodes.lock.checked, voice=nodes.input.value==='voice', isAura=aura.checked, routeAPI=apiAsr.checked&&!isAura;
+  const using=locked?baseline:config,turn=locked||!future.checked||!voice?defaultTurn:tune;
+  const overlap=isAura&&using.overlap==='semantic'?'immediate':using.overlap;
+  const overrideTurn=future.checked&&!locked&&!isAura;const changed=overrideTurn&&Object.keys(defaultTurn).some(key=>tune[key]!==defaultTurn[key]);
+  $('turnValue').textContent=!voice?'仅文本 · 不适用':isAura?'由该路由控制':turn.mode==='semantic'?'语义VAD':'VAD';
+  $('presetName').hidden=$('presetValue').hidden=!voice||isAura;
+  $('presetName').textContent=turn.mode==='semantic'?'轮次判停':'结束静音时长';
+  $('presetValue').textContent=turn.mode==='semantic'?smartNames[turn.preset]:turn.silence+' ms';
+  $('turn-details').hidden=!voice||isAura;$('turnExact').textContent=turn.mode==='semantic'?'首次静音 '+turn.first+' ms / 最大静音 '+turn.wait+' ms / 完成概率 '+turn.score:'结束静音时长 '+turn.silence+' ms';
+  $('turnSource').textContent=!voice?'仅文本输入不做语音判停或打断。':isAura?'此路由未开放原生轮次临时覆盖。':locked?'应用禁止客户端覆盖。':!future.checked?'该路由未确认支持临时调整，显示应用配置。':changed?(connected?'已生效（模拟 Head 确认）':'临时调整 · 下次连接生效'):'应用配置 · '+(connected?'当前连接':'下次连接生效');
+  $('demoRoute').textContent=isAura?'AURA 2 · aura':'全级联 · cascade';
+  $('modelRoute').textContent=isAura?'AURA 2':'全级联';
+  $('asrModel').textContent=isAura?'由推理服务提供':routeAPI?'硅基流动 / Qwen3-ASR-1.7B':'本地ASR/Qwen3-ASR-1.7B';
+  $('llmModel').textContent=isAura?'AURA Team / AURA_2':'本地LLM/Qwen3.5-9B';
+  $('ttsModel').textContent=isAura?'由推理服务提供':nodes.api.checked?'MiniMax / speech-2.6-turbo':'本地TTS/Qwen3-TTS-12Hz-1.7B-CustomVoice';
+  $('judgeModelLabel').hidden=$('judgeModel').hidden=isAura;
+  nodes.api.disabled=apiAsr.disabled=connected||isAura;
+
+  nodes.adjust.disabled=connected||locked;nodes.prompt.readOnly=connected||locked;nodes.prompt.value=locked?initialPrompt:draftPrompt;
+  nodes.restore.hidden=connected||locked||draftPrompt===initialPrompt;
+  $('promptSource').textContent=locked||draftPrompt===initialPrompt?'应用默认':'调试覆盖';
+  $('overlapValue').textContent=voice?overlaps[overlap]:'不适用';
+  $('scope').textContent=locked?'应用禁止客户端覆盖，继续使用应用配置。':connected?'会话已连接，结束通话后可调整。':'调整只用于下次调试连接，不改应用默认值。';
+  nodes.input.disabled=connected;
+  nodes.output.disabled=locked||isAura;nodes.output.setAttribute('aria-pressed',String(audio));icon(nodes.output,audio?'Volume2':'VolumeX');
+  $('status').dataset.active=String(connected);$('status').textContent=connected?(voice?'通话中':'文字会话'):'未连接';
+  nodes.call.className=connected?'end start':'primary start';
+  nodes.call.innerHTML=(icons[connected?'PhoneOff':'Phone']||'')+'<span>'+(connected?'结束通话':'开始通话')+'</span>';
+  $('wave').hidden=!connected||!voice;
+  $('duckField').hidden=!(voice&&audio&&overlap==='semantic'&&!isAura);
+  nodes.duck.disabled=nodes.buffer.disabled=connected;
+  $('duckValue').textContent=nodes.duck.value+'%';
+  const preset=presets[nodes.buffer.value];
+  $('bufferHelp').textContent=preset[1];
+  $('bufferState').textContent=connected?(audio?'本次生效：'+preset[0]+'（通话中不可调整）':'本次语音输出关闭；启用后使用：'+preset[0]):'仅保存在当前浏览器，下次语音连接生效。';
+  $('bufferDetails').querySelectorAll('[data-preset]').forEach(n=>n.dataset.sel=String(n.dataset.preset===nodes.buffer.value));
+}
+const settingsTabs=['session','client','model','tools'];
+function tabs(target,focus){
+  for(const name of settingsTabs){
+    const is=name===target,t=$('tab-'+name);t.setAttribute('aria-selected',String(is));t.tabIndex=is?0:-1;$(name).hidden=!is;if(is&&focus)t.focus();
+  }
+}
+for(const id of settingsTabs){
+  $('tab-'+id).onclick=()=>tabs(id,false);
+  $('tab-'+id).onkeydown=e=>{
+    if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;
+    e.preventDefault();tabs(e.key==='Home'?'session':e.key==='End'?'tools':settingsTabs[(settingsTabs.indexOf(id)+(e.key==='ArrowRight'?1:settingsTabs.length-1))%settingsTabs.length],true);
+  };
+}
+nodes.adjust.onclick=()=>{ 
+  const apiTts=nodes.api.checked&&!aura.checked, voice=nodes.input.value==='voice', editTurn=future.checked&&!aura.checked&&voice&&!nodes.lock.checked;
+  const voiceOptions=apiTts
+    ?'<label class="field">发音人<select id="draft-apiVoice"><option value="female-shaonv">female-shaonv</option><option value="male-qn-qingse">male-qn-qingse</option></select></label><details><summary>更多供应商参数<small>按模型和音色</small></summary><div class="field"><label class="field">语速<input type="number" min="0.5" max="2" step="0.1" id="draft-speed" required></label><small>此处用语速示意。其他字段由模型与音色 schema 决定。</small></div></details>'
+    :'<label class="field">发音人<select id="draft-speaker"><option>Vivian</option><option>Serena</option><option>Dylan</option></select></label><label class="field">语音风格<select id="draft-style"><option value="calm">自然平稳（默认）</option><option value="service">专业客服</option><option value="neutral">冷静理性</option><option value="custom">自定义</option></select></label><label class="field">合成提示词<textarea rows="3" id="draft-instruct" maxlength="1000"></textarea></label>';
+  const turnInputs=editTurn?
+    '<label class="field"><span>轮次检测</span><select id="turn-mode"><option value="semantic">语义VAD</option><option value="vad">VAD</option></select></label>'+
+    '<div id="semantic-branch" class="branch"><label class="field">轮次判停<select id="turn-preset"><option value="fast">更快</option><option value="balanced">均衡</option><option value="patient">更耐心</option><option value="custom">自定义</option></select></label>'+
+    '<details id="smart-detail"><summary>轮次细调<small>修改后自动自定义</small></summary><div class="stack"><label class="field">首次静音阈值（ms）<input type="number" id="turn-first" min="32" max="8000" step="1" required></label><label class="field">最大静音等待（ms）<input type="number" id="turn-wait" min="32" max="30000" step="1" required></label><label class="field">完成概率阈值<input type="number" id="turn-score" min="0.000001" max="1" step="any" required></label></div></details></div>'+
+    '<div id="vad-branch" class="branch"><label class="field">结束静音时长（ms）<input type="number" id="turn-silence" min="32" max="8000" step="1" required></label></div>':
+    (!voice?'<small>仅文本输入不使用语音轮次参数。</small>':(aura.checked||!future.checked)?'<small>当前路由未确认支持临时轮次调整，使用应用配置。</small>':
+      '<details><summary>应用轮次参数</summary><div class="stack"><small>语义VAD · 均衡：首次静音 500 ms ／ 最大静音 1,500 ms ／ 完成概率 0.5（演示应用）。</small></div></details>');
+  const dialogForm='<div class="popupContent"><small>只用于下次调试连接，不改应用默认值。</small>'+
+    '<label class="field">打断策略<select id="draft-overlap"'+(!voice?' disabled':'')+'>'+
+    (aura.checked?'':'<option value="semantic">语义打断</option>')+'<option value="immediate">立即打断</option><option value="listen">播放期间聆听</option></select><small>仅适用于语音调试。</small></label>'+turnInputs+
+    '<details class="advanced" id="generation"><summary>生成与上下文<small id="generateSummary"></small></summary><div class="openStack"><div class="two"><label class="field">Temperature<input type="number" id="draft-temperature" min="0" max="2" step=".1" required></label><label class="field">最大输出 Token<input type="number" id="draft-max" min="1" max="32768" step="1" required></label></div>'+
+    '<details><summary>高级采样</summary><div class="stack"><dl class="values"><dt>Top P</dt><dd>'+(aura.checked?'1':'0.8')+'</dd><dt>Top K</dt><dd>'+(aura.checked?'-1':'20')+'</dd><dt>Min P</dt><dd>0</dd>'+
+    (aura.checked?'':'<dt>Presence Penalty</dt><dd>0</dd><dt>Repetition Penalty</dt><dd>1</dd>')+'</dl></div></details><div class="between"><span>最大历史轮数</span><small>按上下文容量</small></div></div></details>'+
+    '<details class="advanced" id="synthesis"><summary>语音合成<small id="ttsSummary"></small></summary><div class="stack">'+voiceOptions+'</div></details>'+
+    '<div class="actions"><button id="restoreDialog" class="linkbtn" type="button">恢复本弹窗默认</button><button type="button" data-do="close">取消</button><button type="submit" class="primary">应用</button></div></div>';
+  odDialog(nodes.dialog,{title:'调整会话参数',content:dialogForm});
+  const fields=Object.keys(baseline).filter(k=>$('draft-'+k));
+  const set=data=>fields.forEach(k=>$('draft-'+k).value=k==='overlap'&&aura.checked&&data[k]==='semantic'?'immediate':data[k]);
+  const get=()=>Object.fromEntries(fields.map(k=>[k,$('draft-'+k).value]));
+  const update=()=>{const v=get();$('generateSummary').textContent=v.temperature+' / '+v.max+' tokens';$('ttsSummary').textContent=apiTts?'API TTS · '+v.apiVoice:'本地 TTS · '+v.speaker;};
+  set(config);update();
+
+  function refreshTurn(){
+    if(!editTurn)return;
+    const smart=$('turn-mode').value==='semantic';
+    $('semantic-branch').hidden=!smart;$('vad-branch').hidden=smart;
+    for(const id of ['first','wait','score'])$('turn-'+id).disabled=!smart;
+    $('turn-silence').disabled=smart;
+    const wait=$('turn-wait'), first=$('turn-first');
+    wait.min=first.value||32;
+    wait.setCustomValidity(smart&&+wait.value<+first.value?'最大静音等待不能小于首次阈值。':'');
+  }
+  function loadTurn(tr){
+    if(editTurn)Object.keys(defaultTurn).forEach(k=>$('turn-'+k).value=tr[k]);
+    refreshTurn();
+  }
+  loadTurn(tune);
+  if(editTurn){
+    $('turn-mode').onchange=refreshTurn;
+    $('turn-preset').onchange=()=>{
+      const v=$('turn-preset').value;
+      if(v==='custom')$('smart-detail').open=true;
+      else ['first','wait','score'].forEach((k,i)=>$('turn-'+k).value=smartValues[v][i]);
+      refreshTurn();
+    };
+    for(const k of ['first','wait','score'])$('turn-'+k).oninput=()=>{$('turn-preset').value='custom';refreshTurn()};
+  }
+  $('restoreDialog').onclick=()=>{set(baseline);loadTurn(defaultTurn);update()};
+
+  nodes.dialog.querySelectorAll('[data-do=close]').forEach(b=>b.onclick=()=>nodes.dialog.close());
+  const form=nodes.dialog.querySelector('form');
+  if(editTurn){const a=$('turn-first'),b=$('turn-wait');const validate=()=>b.setCustomValidity(Number(b.value)<Number(a.value)?'最大静音等待不能小于首次静音阈值':'');a.addEventListener('input',validate);b.addEventListener('input',validate);$('turn-preset').addEventListener('change',validate);$('turn-mode').addEventListener('change',()=>{if($('turn-mode').value==='vad')b.setCustomValidity('');else validate()});$('restoreDialog').addEventListener('click',validate);validate();}
+  form.oninput=update;
+  if($('draft-style')){
+    const snippets={calm:baseline.instruct,service:'以专业客服的口吻说话，亲切而克制，吐字清晰，语速适中，保持平稳的语调。',neutral:'用冷静、理性、客观的语气说话，保持情绪中性，避免明显的音调变化和戏剧化表达。'};
+    $('draft-style').onchange=()=>{const select=$('draft-style'),field=$('draft-instruct');if(snippets[select.value])field.value=snippets[select.value];else field.focus()};
+    $('draft-instruct').oninput=()=>{$('draft-style').value=Object.keys(snippets).find(k=>snippets[k]===$('draft-instruct').value)||'custom';};
+  }
+  form.addEventListener('invalid',e=>{const box=e.target.closest('details');if(box)box.open=true},true);
+  form.onsubmit=e=>{e.preventDefault();const edits=get();if(!voice)delete edits.overlap;if(aura.checked&&config.overlap==='semantic'&&edits.overlap==='immediate')delete edits.overlap;Object.assign(config,edits);if(editTurn)tune=Object.fromEntries(Object.keys(defaultTurn).map(k=>[k,$('turn-'+k).value]));nodes.dialog.close();refresh();};
+};
+nodes.dialog.onclose=()=>nodes.adjust.focus();
+nodes.prompt.oninput=()=>{draftPrompt=nodes.prompt.value;refresh()};
+nodes.restore.onclick=()=>{draftPrompt=initialPrompt;refresh();nodes.prompt.focus()};
+nodes.input.onchange=nodes.buffer.onchange=nodes.duck.oninput=refresh;
+nodes.lock.onchange=()=>{if(nodes.lock.checked)audio=true;refresh()};
+nodes.api.onchange=apiAsr.onchange=aura.onchange=future.onchange=refresh;
+nodes.call.onclick=()=>{
+  connected=!connected;nodes.lock.disabled=aura.disabled=future.disabled=connected;
+  $('conversation').textContent=connected?'模拟连接已建立。可试切换小喇叭，或查看锁定状态。':'选择输入方式，然后开始通话。';
+  refresh();
+};
+nodes.output.onclick=()=>{
+  audio=!audio;if(connected)$('conversation').textContent=audio?'已切换为语音文本输出模式（演示）':'已切换为文本输出模式（演示）';refresh();
+};
+$('togglesettings').onclick=()=>{const v=!$('settings').hidden;$('settings').hidden=v;$('togglesettings').setAttribute('aria-expanded',String(!v));$('togglesettings').querySelector('span').textContent=v?'展开配置':'收起配置';};
+$('theme').onclick=()=>{const d=document.documentElement.dataset.theme!=='dark';document.documentElement.dataset.theme=d?'dark':'light';$('theme').setAttribute('aria-label',d?'切换浅色主题':'切换深色主题');icon($('theme'),d?'Sun':'Moon');};
+for(const filter of document.querySelectorAll('[data-filter]'))filter.onclick=()=>{
+  const key=filter.dataset.filter;let shown=0;
+  for(const btn of document.querySelectorAll('[data-filter]'))btn.setAttribute('aria-pressed',String(btn===filter));
+  for(const row of document.querySelectorAll('[data-policy]')){row.hidden=key!=='all'&&row.dataset.policy!==key;if(!row.hidden)shown++}
+  $('matrixCount').textContent=shown+' 组参数';
+};
+refresh();
+</script></body></html>

@@ -4,7 +4,8 @@ import {useQuery} from '@tanstack/react-query'
 import {Alert,Button,Dialog,Input,Notice,Select,Spin} from './ui'
 import {request} from './client'
 import type {ApiResponse,Schema} from './api-contract'
-import type {PlaygroundOverrides} from './call'
+import type {PlaygroundOverrides,TurnOverride} from './call'
+import {SmartTurnSettings,smartTurnIssue} from './smart-turn-settings'
 import {TTSParameters,useTtsCatalog,type TTSChoice,type TTSValues} from './tts-settings'
 import {findLlmChoice,useLlmCatalog} from './llm-catalog'
 import {LocalTtsFields,localTtsPrompt} from './local-tts-fields'
@@ -20,7 +21,13 @@ const aliases={temperature:'Temperature',max_tokens:'最大输出'}
 const root='/api/me/apps'
 const fieldNames=(value:PlaygroundOverrides):Keys[]=>keys.filter(key=>value[key]!=null)
 
-export function turnPreview(view?: View,baseline?:Defaults){
+export function turnPreview(view?: View,baseline?:Defaults,override?:TurnOverride){
+  if(override){
+    const p=override.parameters
+    if(p.type==='server_vad')return {mode:'VAD',preset:p.silence_duration_ms+' ms',detail:'结束静音时长：'+p.silence_duration_ms+' ms'}
+    const names={fast:'更快',balanced:'均衡',patient:'更耐心',custom:'自定义'}
+    return {mode:'语义VAD',preset:names[override.preset??'custom'],detail:'首次静音 '+p.candidate_silence_ms+' ms / 最大静音 '+p.max_silence_ms+' ms / 完成概率 '+p.completion_threshold}
+  }
   if(!baseline||!view)return {mode:'服务默认'}
   if(view.model==='aura')return {mode:'由推理服务决定'}
   const mode=baseline.vad_mode==='server_vad'?'VAD':baseline.vad_mode==='semantic_vad'?'语义VAD':'服务默认'
@@ -40,6 +47,36 @@ function Editor({rules,baseline,preferences,profile,initial,locked,tts,localTTS,
   onApply:(patch:PlaygroundOverrides)=>void;onCancel:()=>void}) {
   const generation=useRef<HTMLDetailsElement>(null)
   const turn=turnPreview(preferences,baseline)
+  // These view fields describe the configured route, not the selected interruption strategy.
+  // The actual detector must still confirm the temporary values on connection.
+  const turnAvailable=Boolean(preferences?.smart_turn_presets&&preferences.semantic_interrupt_supported===true)
+  const presets=preferences?.smart_turn_presets
+  const [turnOverride,setTurnOverride]=useState<TurnOverride|undefined>(initial.turn)
+  const turnDrafts=useRef<Partial<Record<'server_vad'|'semantic_vad',TurnOverride>>>(initial.turn?{[initial.turn.parameters.type]:initial.turn}:{})
+  function changeTurn(value?:TurnOverride){
+    if(value)turnDrafts.current[value.parameters.type]=value
+    else turnDrafts.current={}
+    setTurnOverride(value)
+  }
+  const mode=turnOverride?.parameters.type??baseline.vad_mode??undefined
+  const smart=turnOverride?.parameters.type==='semantic_vad'?
+    {preset:turnOverride.preset??'custom',parameters:turnOverride.parameters} as Schema['SmartTurnOverride']:baseline.smart_turn
+  const smartIssue=turnOverride?.parameters.type==='semantic_vad'?
+    smartTurnIssue({preset:'custom',parameters:turnOverride.parameters}):undefined
+  const silence=turnOverride?.parameters.type==='server_vad'?turnOverride.parameters.silence_duration_ms:baseline.silence_ms
+  const silenceInvalid=turnOverride?.parameters.type==='server_vad'&&(!Number.isInteger(silence)||Number(silence)<32||Number(silence)>8000)
+  function chooseMode(value:'server_vad'|'semantic_vad'){
+    if(value===mode)return
+    if(turnDrafts.current[value]){setTurnOverride(turnDrafts.current[value]);return}
+    if(value===baseline.vad_mode){setTurnOverride(undefined);return}
+    if(value==='server_vad')changeTurn({parameters:{type:value,silence_duration_ms:baseline.silence_ms??500}})
+    else if(presets)changeTurn({preset:'balanced',parameters:{type:value,...presets.balanced}})
+  }
+  function chooseSmart(value?:Schema['SmartTurnOverride']){
+    if(!value||!presets)return
+    const params=value.preset==='custom'?value.parameters:presets[value.preset]
+    if(params)changeTurn({preset:value.preset,parameters:{type:'semantic_vad',...params}})
+  }
   const supportedKeys=keys.filter(key=>rules[key])
   const advanced=advancedKeys.filter(key=>profile?.parameters.includes(key))
   const [values,set]=useState<Record<Keys,string>>({
@@ -58,6 +95,7 @@ function Editor({rules,baseline,preferences,profile,initial,locked,tts,localTTS,
   function restore(){
     set({temperature:String(baseline.temperature??''),max_tokens:String(baseline.max_tokens??'')})
     setOverlap(baseline.overlap_policy??undefined)
+    changeTurn(undefined)
     setSpeaker(baseline.tts_speaker??undefined)
     setInstruct(defaultInstruct)
     setTTS({})
@@ -66,7 +104,9 @@ function Editor({rules,baseline,preferences,profile,initial,locked,tts,localTTS,
   }
 
   function apply(){
+    if(!textOnly&&turnAvailable&&(smartIssue||silenceInvalid)){setInvalid(smartIssue??'结束静音时长须为 32–8000 ms 的整数。');return}
     const output:PlaygroundOverrides=overlap&&overlap!==baseline.overlap_policy?{overlap_policy:overlap}:{}
+    if(turnOverride&&(textOnly||turnAvailable))output.turn=turnOverride
     for(const key of keys){
       const rule=rules[key], value=values[key].trim()
       if(!rule||!value)continue
@@ -92,7 +132,19 @@ function Editor({rules,baseline,preferences,profile,initial,locked,tts,localTTS,
       options={[{value:'barge_in_on_speech',label:immediateInterruptLabel},
         ...(semantic?[{value:'semantic_interrupt',label:'语义打断'}]:[]),
         {value:'listen_only',label:'播放期间聆听'}]}/><small>仅适用于语音调试。</small></label>
-    {!textOnly&&<details className="pgSettingsSection"><summary>应用轮次参数</summary><small>{turn.mode}{turn.preset?' · '+turn.preset:''}{turn.detail?'：'+turn.detail:''}</small></details>}
+    {!textOnly&&(turnAvailable&&presets?<div className="pgSettingsSection pgAdvancedBody">
+      <label>轮次检测<Select aria-label="调试轮次检测" virtual={false} value={mode} placeholder="沿用应用配置"
+        options={[{value:'server_vad',label:'VAD'},{value:'semantic_vad',label:'语义VAD'}]} onChange={chooseMode}/></label>
+      {mode==='server_vad'&&<label>结束静音时长（ms）<Input aria-label="调试结束静音时长" type="number" min={32} max={8000} step={1}
+        value={silence!=null&&Number.isFinite(silence)?silence:''} placeholder="由推理服务决定"
+        onChange={e=>changeTurn({parameters:{type:'server_vad',silence_duration_ms:e.target.valueAsNumber}})}/></label>}
+      {mode==='semantic_vad'&&<SmartTurnSettings presets={presets}
+        value={turnOverride?.parameters.type==='semantic_vad'&&turnOverride.preset!=='custom'?{preset:turnOverride.preset??'custom',preset_version:'console_v1'}:smart}
+        saved={turnOverride?undefined:preferences?.smart_turn_saved_parameters} legacy={preferences?.smart_turn_legacy}
+        onChange={chooseSmart}/>}
+      <small>{turnOverride?'临时调整 · 下次连接生效':'应用配置'}</small>
+      {turnOverride&&<Button type="link" onClick={()=>{changeTurn(undefined);setInvalid(undefined)}}>恢复应用轮次设置</Button>}
+    </div>:<details className="pgSettingsSection"><summary>应用轮次参数</summary><small>{turn.mode}{turn.preset?' · '+turn.preset:''}{turn.detail?'：'+turn.detail:''}</small><small>当前路由未确认支持临时轮次调整。</small></details>)}
     <details className="pgSettingsSection" ref={generation}><summary>生成与上下文 <small>{supportedKeys.map(key=>values[key]||'服务默认').join(' / ')}{rules.max_tokens?' tokens':''}</small></summary>
       <div className="pgAdvancedBody">
         <div className="pgSamplingFields">{supportedKeys.map(key=>{const rule=rules[key]!;return <label key={key}>{key==='max_tokens'?'最大输出 Token':aliases[key]}
@@ -138,7 +190,7 @@ export function PlaygroundOverrideDialog({app,userId,open,baseline,semanticSuppo
   return <Dialog title="调整会话参数" open={open} footer={null} onCancel={onClose}>{!open?null:loading?<Spin/>:unavailable?
     <Alert type="error" message="无法确认当前模型支持的参数，暂不应用覆盖。" action={<Button onClick={()=>{void schema.refetch();if(cascade)void choices.refetch();if(app.tts_model_id)void tts.refetch()}}>重试</Button>}/>:
     locked?<Notice>应用已禁止客户端覆盖，继续使用已保存配置。</Notice>:
-    <Editor rules={rules} baseline={baseline} initial={{...Object.fromEntries(fieldNames(initial).filter(key=>rules[key]).map(key=>[key,initial[key]])),overlap_policy:initial.overlap_policy,tts_speaker:initial.tts_speaker,tts_instruct:initial.tts_instruct,tts_parameters:initial.tts_parameters}}
+    <Editor rules={rules} baseline={baseline} initial={{...Object.fromEntries(fieldNames(initial).filter(key=>rules[key]).map(key=>[key,initial[key]])),overlap_policy:initial.overlap_policy,turn:initial.turn,tts_speaker:initial.tts_speaker,tts_instruct:initial.tts_instruct,tts_parameters:initial.tts_parameters}}
       preferences={preferences} profile={profile} textOnly={textOnly} locked={locked} tts={ttsModel} localTTS={localModel(inventory,app,'tts')} appTTS={app.tts_parameters} semantic={semantic}
       onApply={onApply} onCancel={onClose}/>}</Dialog>
 }

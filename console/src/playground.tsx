@@ -229,6 +229,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const [muted,setMuted]=useState(false)
   const [interruptible,setInterruptible]=useState(false)
   const [overrides,setOverrides]=useState<PlaygroundOverrides>({})
+  const [activeTurn,setActiveTurn]=useState<PlaygroundOverrides['turn']>()
   const [adjust,setAdjust]=useState(false)
   const [playbackPreset,setPlaybackPreset]=useState(loadPlaybackPreset)
   const playbackDiagnostics=useRef<PlaybackDiagnostics|undefined>(undefined)
@@ -276,9 +277,12 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const desiredAudio=canOverride&&app?.model==='cascade'?(outputDraft??defaultAudio):defaultAudio
   const audioOn=connected?outputMode?.audio??desiredAudio:desiredAudio
   const semanticSupported=preferences.data?.semantic_interrupt_supported!==false
+  const turnSupported=Boolean(preferences.data?.smart_turn_presets&&preferences.data.semantic_interrupt_supported===true)
+  const turnOverride=busy?activeTurn:!textOnly&&turnSupported?effective.turn:undefined
+  const turn=turnPreview(preferences.data,defaults,turnOverride)
   const semanticActive=app?.model==='cascade'&&semantic&&semanticSupported
   const showDuck=Boolean(semanticActive&&audioOn)
-  const incompatible=(!canOverride&&defaults?.output_text===false)||(semantic&&!semanticSupported)||(auraText&&desiredAudio)
+  const incompatible=(!textOnly&&!!effective.turn&&!turnSupported)||(!canOverride&&defaults?.output_text===false)||(semantic&&!semanticSupported)||(auraText&&desiredAudio)
   const canChangeOutput=Boolean(app&&canOverride&&(connected?outputMode?.canUpdate:
     phase!=='连接中'&&app.model==='cascade'))
   const pendingSend=!connected||waiting||voice&&interruptible||outputMode?.pending||outputMode?.unknown
@@ -292,6 +296,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   function start(){
     if(!app||active.current||incompatible)return
     setWaiting(false)
+    setActiveTurn(turnOverride)
     setPhase('连接中')
     setMuted(false)
     setInterruptible(false)
@@ -359,6 +364,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
         const endedAt=performance.now()
         setTools(previous=>previous.map(t=>t.status==='running'?{...t,status:'cancelled',endedAt}:t))
         active.current=null
+        setActiveTurn(undefined)
         setPhase('已结束')
         if(message)addNotice(message,'error')
       },
@@ -584,9 +590,12 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
           <small>{busy?'会话已连接，结束通话后可调整。':'调整只用于下次调试连接，不改应用默认值。'}</small>
           <div className="pgSettingsSection"><h3>轮次与打断</h3>
             <dl><dt>打断策略</dt><dd>{textOnly?'不适用':overlap==='semantic_interrupt'?'语义打断':overlap==='listen_only'?'播放期间聆听':overlap==='barge_in_on_speech'?immediateInterruptLabel:'服务默认'}</dd>
-              <dt>轮次检测</dt><dd>{textOnly?'不适用':turnPreview(preferences.data,defaults).mode}</dd>
-              {!textOnly&&turnPreview(preferences.data,defaults).preset&&<><dt>{defaults?.vad_mode==='server_vad'?'结束静音时长':'轮次判停'}</dt><dd>{turnPreview(preferences.data,defaults).preset}</dd></>}
+              <dt>轮次检测</dt><dd>{textOnly?'不适用':turn.mode}</dd>
+              {!textOnly&&turn.preset&&<><dt>{turn.mode==='VAD'?'结束静音时长':'轮次判停'}</dt><dd>{turn.preset}</dd></>}
             </dl>
+            {!textOnly&&turn.detail&&<details className="pgSettingsSection"><summary>轮次参数</summary><small>{turn.detail}</small></details>}
+            {!textOnly&&<small>{turnOverride?(connected?'临时轮次参数 · 已生效':busy?'临时轮次参数 · 等待服务确认':'临时调整 · 下次连接生效'):'应用配置'}</small>}
+            {!textOnly&&effective.turn&&!turnSupported&&<Notice>当前路由未确认支持临时轮次调整，请恢复应用轮次设置后连接。<Button type="link" disabled={busy} onClick={()=>setOverrides(previous=>({...previous,turn:undefined}))}>恢复应用轮次设置</Button></Notice>}
           </div>
           <label className="pgPrompt">对话 · 系统提示词<Input.TextArea rows={3} maxLength={8000} value={prompt} readOnly={busy||!canOverride} aria-label="系统提示词"
             onChange={e=>setInstructions(e.target.value)}/></label>

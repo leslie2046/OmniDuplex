@@ -45,6 +45,7 @@ BROWSER_CLOSE_REASONS = frozenset({
     "asr_route_unconfirmed", "authorization_error", "invalid_frame", "lease_expired",
     "llm_route_unconfirmed", "revoked", "semantic_interrupt_unavailable",
     "tts_route_unconfirmed", "upstream_closed", "upstream_error",
+    "playground_turn_unconfirmed", "playground_turn_unavailable",
 })
 
 
@@ -220,7 +221,7 @@ async def relay(socket, upstream, engine, cfg, grant):
                         provider_usage=grant.binding is not None and not is_local(grant.binding), provider_asr=grant.asr_binding is not None)
     policy = SessionPolicy(grant.model, grant.defaults)
     app_semantic_route = semantic_route_supported(cfg, grant.model, grant.upstream, grant.asr_binding)
-    playground = PlaygroundModes(browser=grant.key_id is None, cascade=grant.model == "cascade", defaults=policy.defaults)
+    playground = PlaygroundModes(browser=grant.key_id is None, cascade=grant.model == "cascade", defaults=policy.defaults, turn_route=app_semantic_route)
     def internal_route(event):
         key = cfg.cascade_route_secret.get_secret_value()
         if grant.binding and grant.binding.worker_route:
@@ -251,6 +252,7 @@ async def relay(socket, upstream, engine, cfg, grant):
     route_update_sent = False
     semantic_requested = False
     semantic_ready = asyncio.Event()
+    turn_ready = asyncio.Event()
     initial_parameters = None
     if grant.asr_binding is None and grant.tts_binding is None and not shared:
         route_ready.set()
@@ -271,6 +273,11 @@ async def relay(socket, upstream, engine, cfg, grant):
                         return 'invalid_frame', 1008
                     trace.report_playback(event)
                     continue  # Console-local telemetry never reaches the inference service.
+                if playground.turn is not None and not playground.turn_confirmed and event["type"] != "session.update":
+                    try:
+                        await asyncio.wait_for(turn_ready.wait(), AUTH_TIMEOUT)
+                    except TimeoutError:
+                        return "playground_turn_unconfirmed", 1011
                 if semantic_requested and event["type"] != "session.update":
                     try:
                         await asyncio.wait_for(semantic_ready.wait(), AUTH_TIMEOUT)
@@ -335,6 +342,8 @@ async def relay(socket, upstream, engine, cfg, grant):
                     initial_parameters = snapshot(event["session"], grant)
                     route_update_sent = True
             except (ValueError, RecursionError) as error:
+                if str(error) == "playground_turn_unavailable":
+                    return "playground_turn_unavailable", 1008
                 if str(error) == "semantic_interrupt_route_unavailable":
                     return "semantic_interrupt_unavailable", 1011
                 return "invalid_frame", 1008
@@ -392,7 +401,12 @@ async def relay(socket, upstream, engine, cfg, grant):
                 trace.enqueue(("parameters", initial_parameters))
                 initial_parameters = None
             if playground.negotiated:
-                event = playground.reconcile(event)
+                try:
+                    event = playground.reconcile(event)
+                except ValueError:
+                    return "playground_turn_unconfirmed", 1011
+                if playground.turn_confirmed:
+                    turn_ready.set()
                 raw = json.dumps(event, allow_nan=False, separators=(",", ":"))
             if not mcp:
                 await socket.send_text(to_public(raw, grant.model, trace.observe))
