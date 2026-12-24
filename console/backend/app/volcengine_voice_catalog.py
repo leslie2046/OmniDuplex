@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import hashlib
 import hmac
 import json
+import logging
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -33,6 +34,7 @@ ICL2_SUPPORTED = frozenset({"seed-tts-2.0-standard", "seed-tts-2.0-omni"})
 # wire-model identifier if a newer public directory uses it as ResourceID.
 SEED3_RESOURCES = frozenset({SEED3_RESOURCE, SEED3_MODEL, "seed-tts-3.0"})
 OPENAPI_HOST = "open.volcengineapi.com"
+log = logging.getLogger(__name__)
 
 
 class CatalogResponseError(ValueError):
@@ -139,6 +141,8 @@ def voice_catalog_entry(row, resource):
 async def list_system_voices(request, *, page_size=SYSTEM_PAGE_SIZE):
     """Explorer accepts no model filter: enumerate, then scope to 3.0."""
     voices, seen = {}, set()
+    page_fingerprints = set()
+    scanned_rows = 0
     expected_total = None
     for page in range(1, MAX_SYSTEM_PAGES + 1):
         response = await request(SYSTEM_LIST_URL, {"ResourceIDs":[], "Page":page,"Limit":page_size})
@@ -153,9 +157,12 @@ async def list_system_voices(request, *, page_size=SYSTEM_PAGE_SIZE):
         if count > min(MAX_SYSTEM_VOICES, MAX_SYSTEM_PAGES * page_size):
             raise CatalogResponseError("system_catalog_limit")
         expected_total = count
-        remaining = count - len(seen)
+        # Total refers to raw upstream records, not distinct voice identities.
+        # A catalog can legitimately expose the same voice in multiple records.
+        remaining = count - scanned_rows
         if remaining < 0 or len(rows) != min(page_size, remaining):
             raise CatalogResponseError("incomplete_system_page")
+        page_identities = []
         for row in rows:
             if not isinstance(row, dict):
                 raise CatalogResponseError("invalid_system_voice")
@@ -163,14 +170,28 @@ async def list_system_voices(request, *, page_size=SYSTEM_PAGE_SIZE):
             vid = row.get("VoiceType")
             if not isinstance(resource, str) or not isinstance(vid, str) or not vid:
                 raise CatalogResponseError("invalid_system_voice")
-            identity = (resource, vid)
-            if identity in seen:
-                raise CatalogResponseError("repeated_system_voice")
-            seen.add(identity)
+            page_identities.append((resource, vid))
             if resource in SEED3_RESOURCES:
+                # Validate every matching record, including duplicates, then
+                # keep one display row per synthesize-able voice ID.
                 voice = voice_catalog_entry(row, resource)
                 voices.setdefault(voice.id, voice)
-        if len(seen) == expected_total:
+        # Do not turn a stuck/replayed page into a falsely complete snapshot.
+        # An individual overlap is fine; an identical page (even reordered)
+        # or an entire full page of previously seen identities is not progress.
+        identities = set(page_identities)
+        fingerprint = tuple(sorted(page_identities))
+        if fingerprint in page_fingerprints:
+            raise CatalogResponseError("repeated_system_page")
+        if page > 1 and len(rows) == page_size and not identities.difference(seen):
+            raise CatalogResponseError("system_page_no_progress")
+        page_fingerprints.add(fingerprint)
+        seen.update(identities)
+        scanned_rows += len(rows)
+        if scanned_rows == expected_total:
+            if len(seen) < scanned_rows:
+                log.info("volcengine_voice_system_deduplicated scanned_rows=%d duplicate_records=%d unique_model_voices=%d",
+                         scanned_rows, scanned_rows - len(seen), len(voices))
             # A complete public catalog can contain no 3.0 coverage. Return
             # the verified empty subset; caller retains only known 3.0 presets.
             return list(voices.values())
