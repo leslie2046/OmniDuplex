@@ -394,3 +394,14 @@ async def test_system_directory_rejects_replayed_or_stalled_full_page():
         with pytest.raises(CatalogResponseError,match=expected):
             await list_system_voices(request,page_size=2)
         assert calls == [1,2]
+
+    # A non-adjacent replay must also be rejected, even if reordered.
+    calls=[]
+    async def nonadjacent(url,body):
+        calls.append(body["Page"])
+        rows = {1:["one","two"],2:["three","four"],3:["two","one"]}[body["Page"]]
+        return httpx.Response(200,request=httpx.Request("POST",url),
+            json={"ResponseMetadata":{},"Result":{"Total":8,"Speakers":[row(x) for x in rows]}})
+    with pytest.raises(CatalogResponseError,match="repeated_system_page"):
+        await list_system_voices(nonadjacent,page_size=2)
+    assert calls == [1,2,3]
