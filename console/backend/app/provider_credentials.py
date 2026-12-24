@@ -108,7 +108,7 @@ def existing_credentials(db, issuer):
     replace a missing private key while any ciphertext still references it.
     """
     from sqlalchemy import select, func
-    from .models import McpServer, ModelProvider, ProviderModel
+    from .models import McpServer, ModelProvider, ProviderModel, ManagedAlertWebhook
 
     return (
         db.scalar(select(func.count()).select_from(ModelProvider).where(
@@ -118,6 +118,8 @@ def existing_credentials(db, issuer):
         + db.scalar(select(func.count()).select_from(ProviderModel).join(
             ModelProvider, ModelProvider.id == ProviderModel.provider_id).where(
             ModelProvider.issuer == issuer, ProviderModel.credential_ciphertext.is_not(None)))
+        + db.scalar(select(func.count()).select_from(ManagedAlertWebhook).where(
+            ManagedAlertWebhook.issuer_ref == hashlib.sha256(issuer.encode()).hexdigest()))
         + db.scalar(select(func.count()).select_from(McpServer).where(
             McpServer.issuer == issuer, McpServer.connection_ciphertext.is_not(None)))
     )

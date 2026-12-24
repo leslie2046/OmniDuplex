@@ -431,6 +431,23 @@ export interface paths {
         patch: operations["edit_api_admin_inference_webhook_channels__name__patch"];
         trace?: never;
     };
+    "/api/admin/inference/webhook-channels/{name}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test Channel */
+        post: operations["test_channel_api_admin_inference_webhook_channels__name__test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/inference/webhook-deliveries": {
         parameters: {
             query?: never;
@@ -446,6 +463,41 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/admin/inference/webhook-managed-channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create */
+        post: operations["create_api_admin_inference_webhook_managed_channels_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/inference/webhook-managed-channels/{channel_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove */
+        delete: operations["remove_api_admin_inference_webhook_managed_channels__channel_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update */
+        patch: operations["update_api_admin_inference_webhook_managed_channels__channel_id__patch"];
         trace?: never;
     };
     "/api/admin/mcp": {
@@ -1937,6 +1989,11 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** ChannelAction */
+        ChannelAction: {
+            /** Version */
+            version: number;
+        };
         /** ChannelEdit */
         ChannelEdit: {
             /** Critical Only */
@@ -1945,6 +2002,13 @@ export interface components {
             enabled: boolean;
             /** Services */
             services: ("cascade" | "minicpm-o" | "aura")[];
+            /** Version */
+            version: number;
+        };
+        /** ChannelTest */
+        ChannelTest: {
+            /** Managed Id */
+            managed_id?: string | null;
             /** Version */
             version: number;
         };
@@ -1959,10 +2023,22 @@ export interface components {
              * @enum {string}
              */
             format: "generic" | "wecom" | "dingtalk" | "feishu";
+            /** Host */
+            host?: string | null;
+            /** Managed Id */
+            managed_id?: string | null;
             /** Name */
             name: string;
             /** Services */
             services: ("cascade" | "minicpm-o" | "aura")[];
+            /** Signed */
+            signed?: boolean | null;
+            /**
+             * Source
+             * @default deployment
+             * @enum {string}
+             */
+            source: "deployment" | "console";
             /** Version */
             version: number;
         };
@@ -2237,21 +2313,33 @@ export interface components {
             /** Error Code */
             error_code: string | null;
             /** Event Id */
-            event_id: number;
+            event_id: number | null;
             /** Finished At */
             finished_at: string | null;
             /** Id */
             id: number;
             /**
+             * Kind
+             * @default alert
+             * @enum {string}
+             */
+            kind: "alert" | "test";
+            /**
              * Next Attempt
              * Format: date-time
              */
             next_attempt: string;
+            /** Rule */
+            rule?: string | null;
+            /** Severity */
+            severity?: string | null;
             /**
              * Status
              * @enum {string}
              */
             status: "pending" | "sending" | "sent" | "failed";
+            /** Transition */
+            transition?: ("firing" | "resolved" | "test") | null;
         };
         /** Discovery */
         Discovery: {
@@ -2720,6 +2808,28 @@ export interface components {
             state: "accepting" | "draining" | "gateway_drained";
             /** Updated At */
             updated_at: string | null;
+            /** Version */
+            version: number;
+        };
+        /** ManagedChannelEdit */
+        ManagedChannelEdit: {
+            /** Critical Only */
+            critical_only: boolean;
+            /** Enabled */
+            enabled: boolean;
+            /** Endpoint */
+            endpoint?: string | null;
+            /**
+             * Format
+             * @enum {string}
+             */
+            format: "generic" | "wecom" | "dingtalk" | "feishu";
+            /** Name */
+            name: string;
+            /** Services */
+            services: ("cascade" | "minicpm-o" | "aura")[];
+            /** Signing Secret */
+            signing_secret?: string | null;
             /** Version */
             version: number;
         };
@@ -5095,6 +5205,41 @@ export interface operations {
             };
         };
     };
+    test_channel_api_admin_inference_webhook_channels__name__test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChannelTest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     history_api_admin_inference_webhook_deliveries_get: {
         parameters: {
             query?: never;
@@ -5111,6 +5256,111 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WebhookHistory"];
+                };
+            };
+        };
+    };
+    create_api_admin_inference_webhook_managed_channels_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManagedChannelEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_api_admin_inference_webhook_managed_channels__channel_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChannelAction"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: boolean;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_api_admin_inference_webhook_managed_channels__channel_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManagedChannelEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

@@ -161,3 +161,43 @@ test('服务与告警中心按恢复记录分页并在关闭后返回原按钮',
     await expect(page.locator('.alertRecordNarrow:visible article')).toHaveCount(2)
   }
 })
+
+test('管理员创建托管渠道，测试通知只显式排队并在通知记录区分',async({page})=>{
+  await page.route('**/api/me',r=>r.fulfill({json:{user:{id:1,name:'管理员',role:'admin',status:'active',version:1},csrf:'test'}}))
+  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:[]}))
+  const stamp=new Date().toISOString()
+  let channels:object[]=[],deliveries:object[]=[]
+  let tests=0
+  await page.route('**/api/admin/inference/webhook-managed-channels',r=>{
+    expect(r.request().method()).toBe('POST')
+    expect(r.request().postDataJSON()).toMatchObject({name:'测试运维',format:'generic',enabled:false,endpoint:'https://example.test/hooks',signing_secret:'test-key-'.repeat(4)})
+    const c={name:'测试运维',format:'generic',source:'console',managed_id:'managed',host:'example.test',signed:true,version:1,enabled:false,services:[],critical_only:false}
+    channels=[c];return r.fulfill({status:201,json:c})
+  })
+  await page.route('**/api/admin/inference/webhook-channels/*/test',r=>{
+    expect(r.request().method()).toBe('POST');expect(r.request().postDataJSON()).toEqual({version:1,managed_id:'managed'});tests++
+    const record={id:1,event_id:null,kind:'test',transition:'test',channel:'测试运维',status:'pending',attempts:0,created_at:stamp,next_attempt:stamp,finished_at:null,error_code:null}
+    deliveries=[record];return r.fulfill({status:202,json:record})
+  })
+  await page.route('**/api/admin/inference/webhook-deliveries',r=>r.fulfill({json:{channels,deliveries}}))
+  await page.goto('/settings/alerts')
+  const area=page.getByRole('region',{name:'Webhook 通知'})
+  await area.getByRole('button',{name:'添加渠道'}).click()
+  const drawer=page.getByRole('dialog',{name:'添加通知渠道'})
+  await drawer.getByLabel('渠道名称').fill('测试运维')
+  await drawer.getByLabel('Webhook 地址（HTTPS）').fill('https://example.test/hooks')
+  await drawer.getByLabel('签名密钥').fill('test-key-'.repeat(4))
+  await drawer.getByRole('button',{name:'保存渠道'}).click()
+  await expect(area.getByText('已停用',{exact:true})).toBeVisible()
+  expect(tests).toBe(0)
+  await area.getByRole('button',{name:'测试测试运维'}).click()
+  await page.getByRole('dialog',{name:'测试通知'}).getByRole('button',{name:'发送测试通知'}).click()
+  await expect.poll(()=>tests).toBe(1)
+  await area.getByRole('link',{name:'通知记录'}).click()
+  await expect(page.getByRole('region',{name:'通知记录'}).getByText('测试通知',{exact:true}).first()).toBeVisible()
+  await page.getByRole('region',{name:'通知记录'}).getByRole('button',{name:/详\s*情/}).first().click()
+  await expect(page.getByRole('dialog',{name:'通知详情'})).toContainText('测试通知')
+  await page.keyboard.press('Escape')
+  await page.setViewportSize({width:390,height:844})
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
+})

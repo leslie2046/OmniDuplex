@@ -135,6 +135,8 @@ def create_app(settings: Settings | None = None, *, transport=None):
     async def safe_validation_error(request, exc):
         if request.url.path == "/api/admin/mcp" or request.url.path.startswith("/api/admin/mcp/"):
             return JSONResponse({"detail": "mcp_invalid_input"}, status_code=422)
+        if request.url.path.startswith("/api/admin/inference/webhook"):
+            return JSONResponse({"detail": "invalid_webhook_configuration"}, status_code=422)
         if request.url.path.startswith("/api/admin/providers"):
             # Pydantic validation errors can contain the raw request input.
             return JSONResponse({"detail": "invalid_provider_request"}, status_code=422)

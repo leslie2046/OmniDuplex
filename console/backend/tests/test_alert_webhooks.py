@@ -160,3 +160,169 @@ def test_channel_controls(setup):
         assert channels[0]["version"]==0 and channels[0]["enabled"]
     finally:
         engine.dispose()
+
+
+def test_managed_channel_and_test_isolation(setup):
+    from app.models import ManagedAlertWebhook, InferenceAlertEvent
+    from app.provider_credentials import decrypt
+    from sqlalchemy import func
+    admin,member=signin(setup,"owner"),signin(setup,"member")
+    root="/api/admin/inference/webhook-managed-channels"
+    history="/api/admin/inference/webhook-deliveries"
+    body={"version":0,"name":"managed","format":"generic","enabled":True,"services":[],
+        "critical_only":False,"endpoint":"https://alerts.example.test/private?token=unprintable",
+        "signing_secret":"private-key"*4}
+    assert member.post(root,json=body).status_code==403
+    invalid=admin.post(root,json={**body,"endpoint":["private-data"]})
+    assert invalid.status_code==422 and "private-data" not in invalid.text
+    assert admin.post(root,json={**body,"endpoint":"https://127.0.0.1/alerts"}).status_code==422
+    malformed=admin.post(root,json={**body,"endpoint":"https://bad.example.test:NOT_A_PORT/private?token=unprintable"})
+    assert malformed.status_code==422 and "unprintable" not in malformed.text
+    created=admin.post(root,json=body)
+    assert created.status_code==201,created.text
+    c=created.json()
+    assert not c["enabled"] and c["host"]=="alerts.example.test" and c["source"]=="console"
+    assert "unprintable" not in created.text and "private-key" not in created.text
+    cid=c["managed_id"]
+    path=root+"/"+cid
+    engine=create_engine(setup.database_url.get_secret_value())
+    issuer=digest(setup.oidc_issuer)
+    try:
+        with Session(engine) as db:
+            row=db.get(ManagedAlertWebhook,cid)
+            assert "unprintable" not in row.credential_ciphertext and "private-key" not in row.credential_ciphertext
+            assert "unprintable" in decrypt(setup.provider_key_dir,setup.oidc_issuer,"alert-webhook:"+cid,row.credential_ciphertext)
+        test_path="/api/admin/inference/webhook-channels/managed/test"
+        assert member.post(test_path,json={"version":c["version"],"managed_id":cid}).status_code==403
+        queued=admin.post(test_path,json={"version":c["version"],"managed_id":cid})
+        assert queued.status_code==202,queued.text
+        assert queued.json()["kind"]=="test" and queued.json()["event_id"] is None
+        assert admin.post(test_path,json={"version":c["version"],"managed_id":cid}).status_code==429
+        job=claim(engine,setup)
+        assert job and job[2]["kind"]=="test" and job[2]["_managed_destination"]
+        finish(engine,setup,job[0],job[1],"http_503",True)
+        with Session(engine) as db:
+            assert db.get(InferenceAlertDelivery,job[0]).status=="failed"
+            assert db.scalar(select(func.count()).select_from(InferenceAlertEvent))==0
+        edit={"name":c["name"],"format":c["format"],"version":c["version"],"enabled":True,
+            "services":[],"critical_only":False}
+        enabled=admin.patch(path,json=edit)
+        assert enabled.is_success,enabled.text
+        assert enabled.json()["enabled"]
+        now_stamp=now()
+        with Session(engine) as db,db.begin():
+            event=InferenceAlertEvent(issuer_ref=issuer,alert_key="test-managed",service="cascade",subject="fixture",
+                rule="no_routable_replica",severity="critical",transition="firing",created_at=now_stamp)
+            db.add(event);enqueue(db,setup,issuer,[event],now_stamp)
+        # Disable then enable before worker claims: queued old generation must
+        # never revive, even though credentials and enabled value match again.
+        disabled=admin.patch(path,json={**edit,"version":enabled.json()["version"],"enabled":False}).json()
+        enabled=admin.patch(path,json={**edit,"version":disabled["version"]})
+        assert enabled.is_success
+        assert claim(engine,setup) is None
+        old=admin.get(history).json()["deliveries"][0]
+        assert old["kind"]=="alert" and old["status"]=="failed" and old["error_code"]=="channel_changed"
+        # A -> B -> A target transitions also rotate generation and require explicit new credentials.
+        ev=enabled.json()
+        assert admin.patch(path,json={**edit,"version":ev["version"],"endpoint":"https://other.example.test"}).status_code==422
+        changed=admin.patch(path,json={**edit,"version":ev["version"],"endpoint":"https://other.example.test",
+            "signing_secret":"other-key"*4}).json()
+        assert changed["enabled"] is False
+        restored=admin.patch(path,json={**edit,"version":changed["version"],"endpoint":body["endpoint"],
+            "signing_secret":body["signing_secret"]})
+        assert restored.is_success and not restored.json()["enabled"]
+        assert "private-key" not in admin.get(history).text and "unprintable" not in admin.get(history).text
+        assert admin.request("DELETE",path,json={"version":restored.json()["version"]}).is_success
+        assert not admin.get(history).json()["channels"]
+    finally:
+        engine.dispose()
+
+
+def test_managed_destination_dns_pinning(monkeypatch):
+    from app.webhook_network import pinned_url, UnsafeWebhookTarget
+    from app import alert_webhooks
+    import socket
+    payload={"version":1,"event_id":"test-123","kind":"test","service":"test","subject":"test",
+        "rule":"test_notification","severity":"test","transition":"test","created_at":"2026-12-24T00:00:00+00:00",
+        "_managed_destination":True}
+    channel=AlertWebhook(endpoint="https://alerts.example.test/hook?token=mock-secret",signing_secret="a"*40)
+    async def exercise():
+        loop=asyncio.get_running_loop()
+        async def mixed(*args,**kwargs):
+            return [(socket.AF_INET,socket.SOCK_STREAM,6,"",("8.8.8.8",443)),
+                (socket.AF_INET,socket.SOCK_STREAM,6,"",("127.0.0.1",443))]
+        monkeypatch.setattr(loop,"getaddrinfo",mixed)
+        with pytest.raises(UnsafeWebhookTarget):
+            await pinned_url(httpx.URL("https://alerts.example.test/hook"))
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda req:pytest.fail("unexpected network"))) as client:
+            assert await deliver(client,1,payload,channel)==("unsafe_webhook_target",False)
+        async def unavailable(*args,**kwargs):
+            raise socket.gaierror("mock DNS temporarily unavailable")
+        monkeypatch.setattr(loop,"getaddrinfo",unavailable)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda req:pytest.fail("unexpected network"))) as client:
+            assert await deliver(client,1,payload,channel)==("transport_error",True)
+        async def public(*args,**kwargs):
+            return [(socket.AF_INET,socket.SOCK_STREAM,6,"",("8.8.8.8",443))]
+        monkeypatch.setattr(loop,"getaddrinfo",public)
+        def receiver(req):
+            assert req.url.host=="8.8.8.8"
+            assert req.headers["host"]=="alerts.example.test"
+            assert req.extensions["sni_hostname"]=="alerts.example.test"
+            assert b"_managed_destination" not in req.content
+            assert "mock-secret" not in req.content.decode()
+            return httpx.Response(302,headers={"location":"https://127.0.0.1"})
+        monkeypatch.setattr(alert_webhooks.httpx,"AsyncHTTPTransport",lambda **kwargs:httpx.MockTransport(receiver))
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda req:pytest.fail("legacy client used"))) as client:
+            assert await deliver(client,1,payload,channel)==("http_302",False)
+    asyncio.run(exercise())
+
+
+def test_deployment_generation_and_managed_name_shadow(setup):
+    from app.alert_webhooks import sync_bindings
+    from app.models import ManagedAlertWebhook
+    admin=signin(setup,"owner")
+    secret="a"*40
+    endpoint="https://legacy.example.test/hook"
+    setup.alert_webhooks={"ops":AlertWebhook(endpoint=endpoint,signing_secret=secret)}
+    engine=create_engine(setup.database_url.get_secret_value())
+    issuer=digest(setup.oidc_issuer)
+    try:
+        stamp=now()
+        with Session(engine) as db,db.begin():
+            ev=InferenceAlertEvent(issuer_ref=issuer,alert_key="deployment-aba",service="cascade",subject="fixture",
+                rule="no_routable_replica",severity="critical",transition="firing",created_at=stamp)
+            db.add(ev);enqueue(db,setup,issuer,[ev],stamp)
+        setup.alert_webhooks={"ops":AlertWebhook(endpoint="https://other.example.test/hook",signing_secret=secret)}
+        with Session(engine) as db,db.begin():
+            sync_bindings(db,setup,issuer)
+        setup.alert_webhooks={"ops":AlertWebhook(endpoint=endpoint,signing_secret=secret)}
+        assert claim(engine,setup) is None
+        assert admin.get("/api/admin/inference/webhook-deliveries").json()["deliveries"][0]["error_code"]=="channel_changed"
+
+        root="/api/admin/inference/webhook-managed-channels"
+        body={"version":0,"name":"managed","format":"generic","enabled":False,"services":[],
+            "critical_only":False,"endpoint":"https://managed.example.test","signing_secret":secret}
+        c=admin.post(root,json=body).json()
+        test_path="/api/admin/inference/webhook-channels/managed/test"
+        assert admin.post(test_path,json={"version":c["version"],"managed_id":"old-id"}).status_code==409
+        assert admin.post(test_path,json={"version":c["version"],"managed_id":c["managed_id"]}).status_code==202
+        # Observe a temporary deployment collision without dispatch; the
+        # managed channel's old test must not revive after collision removal.
+        setup.alert_webhooks["managed"]=AlertWebhook(endpoint=endpoint,signing_secret=secret)
+        with Session(engine) as db,db.begin():
+            sync_bindings(db,setup,issuer)
+        setup.alert_webhooks.pop("managed")
+        assert claim(engine,setup) is None
+        with Session(engine) as db:
+            assert not db.get(ManagedAlertWebhook,c["managed_id"]).enabled
+        assert admin.get("/api/admin/inference/webhook-deliveries").json()["deliveries"][0]["error_code"]=="channel_changed"
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("address",["127.0.0.1","169.254.169.254","10.0.0.2","100.64.0.1","224.0.0.1",
+    "::1","::ffff:127.0.0.1","64:ff9b::7f00:1","64:ff9b:1::a00:1","fe80::1","fc00::1"])
+def test_managed_webhook_rejects_special_networks(address):
+    from app.webhook_network import public_address,UnsafeWebhookTarget
+    with pytest.raises(UnsafeWebhookTarget):
+        public_address(address)
