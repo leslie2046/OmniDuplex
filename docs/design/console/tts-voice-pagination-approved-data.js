@@ -15,7 +15,7 @@ const ttsCatalogReview = {
     ['cosyvoice-v3.5-plus', 0, []],
   ]},
   volcengine: {name:'火山引擎', logo:'volcengine.svg', url:'https://openspeech.bytedance.com', models:[
-    ['seed-tts-2.0', 266, ['zh_female_vv_uranus_bigtts','zh_female_tuanzi_uranus_bigtts','zh_female_xiaohe_uranus_bigtts']],
+    ['doubao-seed-tts-3.0', 69, ['multi_female_tuanzi_v3_uranus_bigtts','multi_male_taocheng_v3_uranus_bigtts','multi_male_m191_v3_uranus_bigtts']],
     ['seed-icl-2.0', 0, []],
   ]},
   openai: {name:'OpenAI', url:'https://api.openai.com/v1', models:[

@@ -35,10 +35,12 @@ TTS_ADAPTERS = {"vllm": "vllm", "minimax": "minimax", "openai": "openai",
 QWEN_TTS_ADAPTERS = ("qwen_audio", "qwen_realtime", "cosyvoice")
 VOICE_SYNC_MODELS = {
     "minimax": {"speech-2.8-hd", "speech-2.8-turbo"},
+    "volcengine": {"doubao-seed-tts-3.0"},
     "qwen": {"qwen-audio-3.1-tts-flash", "cosyvoice-v3.5-flash", "cosyvoice-v3.5-plus"},
 }
 CURRENT_TTS_MODELS = {
     **VOICE_SYNC_MODELS,
+    "volcengine": VOICE_SYNC_MODELS["volcengine"] | {"seed-icl-2.0"},
     "qwen": VOICE_SYNC_MODELS["qwen"] | {"qwen3-tts-flash-realtime"},
 }
 
@@ -122,6 +124,8 @@ class TTSChoice(BaseModel):
 
 
 def adapter_for(preset, model):
+    if preset == "volcengine":
+        return {"doubao-seed-tts-3.0": "volcengine_seed3", "seed-icl-2.0": "volcengine"}.get(model)
     if preset == "qwen":
         return next((name for name in QWEN_TTS_ADAPTERS
                      if model in provider_catalog()[name]["models"]), None)
@@ -130,6 +134,8 @@ def adapter_for(preset, model):
 
 def preset_tts_models(preset):
     adapters = QWEN_TTS_ADAPTERS if preset == "qwen" else (TTS_ADAPTERS.get(preset),)
+    if preset == "volcengine":
+        adapters = ("volcengine", "volcengine_seed3")
     spec = provider_catalog()
     return {model: profile for adapter in adapters if adapter
             for model, profile in spec[adapter]["models"].items() if listed_tts_model(preset, model)}
@@ -167,7 +173,7 @@ def initialize_tts_presets(engine, cfg):
 
 
 def official_voices(profile):
-    return [VoiceView(id=vid, name=vid, preset=True, default=vid == profile.get("default_voice"))
+    return [VoiceView(id=vid, name=profile.get("voice_names", {}).get(vid, vid), preset=True, default=vid == profile.get("default_voice"))
             for vid in profile.get("voices", ())]
 
 
@@ -177,7 +183,7 @@ def voice_directory(db, model, provider, adapter):
     synced = {voice["id"]: VoiceView.model_validate(voice) for voice in snapshot["voices"]} if snapshot else {}
     # MiniMax supplies the system directory. Keep bundled voices until the first successful refresh.
     presets = ([] if snapshot and adapter == "minimax" else profile.get("voices", []))
-    voices = {voice.id: voice for voice in official_voices({"voices": presets})}
+    voices = {voice.id: voice for voice in official_voices({**profile, "voices": presets})}
     voices.update(synced)
     rows = db.scalars(select(ProviderVoice).where(ProviderVoice.model_id == model.id)
                       .order_by(ProviderVoice.created_at, ProviderVoice.voice_id))
@@ -219,6 +225,13 @@ def available_tts(db, cfg, model_id=None, *, existing_model_id=None):
             continue
         adapter = adapter_for(p.preset_id, m.model_id)
         if adapter and configured(p, m) and voice_directory(db, m, p, adapter)[1]:
+            if adapter == "volcengine_seed3":
+                try:
+                    key = tts_api_key(cfg, p, m)
+                    if not key or key.lstrip().startswith("{"):
+                        continue
+                except CredentialError:
+                    continue
             yield m, p
 
 
@@ -280,6 +293,8 @@ def upstream_env(cfg, m, p, selected):
         credentials = xfyun_credentials(key)
         env.update({"OMNI_TTS_API_APP_ID": credentials["app_id"], "OMNI_TTS_API_KEY": credentials["key"],
                     "OMNI_TTS_API_SECRET": credentials["secret"]})
+    elif adapter == "volcengine_seed3" and key.lstrip().startswith("{"):
+        raise ValueError("Seed TTS 3.0 requires API Key authentication")
     elif adapter == "volcengine" and key.lstrip().startswith("{"):
         credentials = credential_fields(key, {"app_id", "key"})
         env.update({"OMNI_TTS_API_APP_ID": credentials["app_id"], "OMNI_TTS_API_KEY": credentials["key"]})

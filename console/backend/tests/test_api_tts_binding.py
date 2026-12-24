@@ -91,7 +91,7 @@ def test_volcengine_legacy_auth_uses_console_credentials(monkeypatch):
     cfg = SimpleNamespace(provider_key_dir=None)
     provider = SimpleNamespace(preset_id="volcengine", connection_ref=None, base_url="https://openspeech.bytedance.com",
                                credential_ciphertext="stored", issuer="issuer", id="provider")
-    model = SimpleNamespace(model_id="seed-tts-2.0", credential_ciphertext=None)
+    model = SimpleNamespace(model_id="seed-icl-2.0", credential_ciphertext=None)
     selected = SimpleNamespace(default_voice="zh_female_vv_uranus_bigtts")
     config = upstream_env(cfg, model, provider, selected)
     assert config["OMNI_TTS_API_APP_ID"] == "legacy-app"
@@ -503,3 +503,85 @@ def test_minimax_voice_refresh_diagnostics_do_not_leak_untrusted_values(setup, m
         assert result.status_code == 502 and result.json() == {"detail": "voice_sync_failed"}
         assert sent == ["system", "voice_cloning"]
         expect_log("voice_cloning", "deadline_exceeded")
+
+
+def test_seed3_existing_key_catalog_scope_preview_and_retirement(setup, monkeypatch):
+    import httpx
+    cfg = settings(setup, "ws://localhost:8030/v1/realtime")
+    admin, member = signin(cfg,"owner"), signin(cfg,"member")
+    assert change(admin, profile(member), "approve").is_success
+    catalog = admin.get(PROVIDER_ROOT).json()["tts_presets"]["volcengine"]
+    assert set(catalog) == {"doubao-seed-tts-3.0","seed-icl-2.0"}
+    assert catalog["doubao-seed-tts-3.0"]["official_voices"] == 69
+    provider = admin.post(PROVIDER_ROOT, json={"name":"火山引擎","base_url":"https://openspeech.bytedance.com",
+                                                "api_key":"fixture-key"}).json()
+    p = f'{PROVIDER_ROOT}/{provider["id"]}'
+    rows = {m["model_id"]:m for m in provider["models"]}
+    path = p + '/models/' + rows["doubao-seed-tts-3.0"]["id"] + '/voices'
+    assert admin.post(p + "/models",json={"kind":"tts","model_id":"seed-tts-2.0"}).status_code == 422
+    failure = False
+    calls = []
+    def upstream(req):
+        nonlocal failure
+        assert req.headers["X-Api-Key"] == "fixture-key"
+        data = json.loads(req.content)
+        calls.append((req.url.host,data))
+        if req.url.host == "open.volcengineapi.com":
+            assert data["ProjectName"] == "default"
+            if failure:
+                return httpx.Response(403)
+            state = data["State"]
+            rows = [{"SpeakerID":"S_clone","Alias":"复刻","State":state},
+                    {"SpeakerID":"S_old","State":state}] if state == "Success" else []
+            return httpx.Response(200,json={"ResponseMetadata":{},"Result":{"Statuses":rows,
+                                                                            "NextToken":"","TotalCount":len(rows)}})
+        assert req.url.host == "voice.cn-beijing.volces.com"
+        vid = data["speaker_id"]
+        return httpx.Response(200,json={"speaker_id":vid,"status":2,"speaker_status":[{"model_type":4 if vid=="S_old" else 5}]})
+    monkeypatch.setattr("app.tts_admin.httpx",SimpleNamespace(HTTPError=httpx.HTTPError,
+        AsyncClient=lambda **kw:httpx.AsyncClient(transport=httpx.MockTransport(upstream),**kw)))
+    assert member.post(path+"/refresh").status_code == 403
+    assert not calls
+    result = admin.post(path+"/refresh")
+    assert result.is_success, result.text
+    by_id = {v["id"]:v for v in result.json()}
+    assert by_id["S_clone"]["source"] == "clone"
+    assert "S_old" not in by_id and len(by_id) == 70
+    assert by_id["multi_female_tuanzi_v3_uranus_bigtts"]["name"] == "团子 3.0"
+    failure = True
+    assert admin.post(path+"/refresh").status_code == 502
+    assert {v["id"] for v in admin.get(path).json()} == set(by_id)
+    assert admin.post(path,json={"voices":[{"id":"S_old","name":"不可用于3.0"}]}).status_code == 422
+    assert admin.post(path,json={"voices":[{"id":"S_manual","name":"手动验证"}]}).is_success
+    # Only the model-scoped selected key and clone ID enter synthesis, not the catalog.
+    actual = []
+    class Socket:
+        def __init__(self): self.events = []
+        async def send(self, data): self.events.append(json.loads(data))
+        async def recv(self):
+            if not any(e["event"] == "text" for e in self.events):
+                return '{"event":"ready","session_id":"mock"}'
+            if not getattr(self,"audio_sent",False):
+                self.audio_sent = True
+                return '{"event":"audio","audio":"AQI="}'
+            while not any(e["event"] == "close" for e in self.events):
+                await asyncio.sleep(0)
+            return '{"event":"final","is_final":true,"reason":"TTS_STREAM_FINAL_REASON_CLOSED"}'
+        async def close(self): pass
+    async def connect(url, **kwargs):
+        sock = Socket()
+        actual.append((url,kwargs,sock))
+        return sock
+    monkeypatch.setattr("omniduplex_native.api_tts.connect",connect)
+    preview = admin.post(path+"/preview",json={"voice":"S_clone"})
+    assert preview.is_success, preview.text
+    assert actual[0][0] == "wss://voice.cn-beijing.volces.com/api/v3/text-to-speech/S_clone/streaming-input"
+    assert actual[0][1]["additional_headers"]["X-Api-Key"] == "fixture-key"
+    assert actual[0][2].events[0]["model_id"] == "doubao-seed-tts-3.0"
+    with wave.open(BytesIO(preview.content)) as audio:
+        assert audio.getframerate() == 24000 and audio.readframes(audio.getnframes()) == b"\x01\x02"
+    # Replacing the synthesis credential invalidates the old account snapshot.
+    current = next(x for x in admin.get(PROVIDER_ROOT).json()["providers"] if x["id"]==provider["id"])
+    assert admin.patch(p,json={"name":"火山引擎","base_url":current["base_url"],"version":current["version"],
+                              "api_key":"replacement-key"}).is_success
+    assert "S_clone" not in {v["id"] for v in admin.get(path).json()}

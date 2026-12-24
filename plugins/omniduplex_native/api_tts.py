@@ -8,7 +8,7 @@ from email.utils import formatdate
 import hmac
 import json
 import struct
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 from uuid import uuid4
 
 import httpx
@@ -74,6 +74,10 @@ def provider_config(name, catalog, local_url, model, *, env):
         raise ValueError("Invalid TTS endpoint")
     if name == "xfyun_clone" and model not in {"x5_clone", "x6_clone"}:
         raise ValueError("Select the Xfyun clone version using tts.model")
+    if name == "volcengine" and model != "seed-icl-2.0":
+        raise ValueError("Select the supported Volcengine clone resource")
+    if name == "volcengine_seed3" and (model != "doubao-seed-tts-3.0" or env.get("OMNI_TTS_API_APP_ID")):
+        raise ValueError("Seed TTS 3.0 requires the current model and API Key authentication")
     if not profile.local:
         required = ("APP_ID", "KEY", "SECRET") if name == "xfyun_clone" else ("KEY",)
         for key in required:
@@ -530,10 +534,56 @@ class VolcengineTTS(WebSocketTTS):
         return event, payload if kind == 11 and event == self.tts_response else None
 
 
+class VolcengineSeed3TTS(WebSocketTTS):
+    """The 3.0 JSON streaming-input API uses one connection per response."""
+    done = "closed"
+
+    async def start(self):
+        endpoint = self.profile.endpoint.rstrip("/") + "/" + quote(self.voice, safe="") + "/streaming-input"
+        await self.open(endpoint=endpoint, headers={"X-Api-Key": self.env["OMNI_TTS_API_KEY"],
+                                                    "X-Request-Id": str(uuid4())})
+        voice_settings = provider_fields(self.profile, self.voice, ("rate", "volume", "pitch"))
+        if self.instruct:
+            voice_settings["instructions"] = [self.instruct]
+        await self.send(event="init", model_id=self.profile.model,
+                        output_format={"format": "pcm", "sample_rate": RATE},
+                        voice_settings=voice_settings)
+        await self.started("ready")
+
+    async def append_text(self, text):
+        if text:
+            await self.send(event="text", content=text)
+
+    async def finish(self):
+        await self.send(event="close")
+
+    async def read_event(self):
+        event = self.json(await self.recv())
+        kind = event.get("event")
+        if kind == "error":
+            raise TTSError("Seed TTS 3.0 request failed")
+        if kind == "audio":
+            audio = event.get("audio")
+            if not isinstance(audio, str):
+                raise TTSError("Invalid Seed TTS 3.0 audio")
+            return kind, base64.b64decode(audio, validate=True)
+        if kind == "final":
+            if event.get("is_final") is not True:
+                raise TTSError("Invalid Seed TTS 3.0 final event")
+            reason = event.get("reason")
+            if reason == "TTS_STREAM_FINAL_REASON_CLOSED":
+                return self.done, None
+            if reason != "TTS_STREAM_FINAL_REASON_FLUSHED":
+                raise TTSError("Unexpected Seed TTS 3.0 final reason")
+        elif kind not in {"ready", "alignment"}:
+            raise TTSError("Unknown Seed TTS 3.0 event")
+        return kind, None
+
+
 ADAPTERS = {"vllm": VllmTTS, "vllm_http": CompleteSpeechTTS, "openai": CompleteSpeechTTS,
             "qwen_realtime": QwenRealtimeTTS, "qwen_audio": DashScopeDuplexTTS,
             "cosyvoice": DashScopeDuplexTTS, "minimax": MiniMaxTTS, "xfyun_clone": XfyunCloneTTS,
-            "volcengine": VolcengineTTS}
+            "volcengine": VolcengineTTS, "volcengine_seed3": VolcengineSeed3TTS}
 
 
 class ResponseTTS:
