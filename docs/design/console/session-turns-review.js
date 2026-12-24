@@ -153,12 +153,15 @@ function performancePanel(n) {
         <line x1="0" y1="4" x2="${time/t.end*100}" y2="4" stroke="currentColor" stroke-width="6"/>
         </svg>`}<span>${ms(time)}</span></div>`).join('')}</div>
     ${kv([['轮次结束事件 → 首音',ms(audio==null?null:audio+58)],['输入 / 输出 Token',t.tokens.join(' / ')]])}
-    ${traceId('输入关联 ID',sampleId('a',n))}
-    ${traceId('响应关联 ID',sampleId('b',n))}
     <section class="extra"><b>原生请求 · 1 个</b>
-      ${traceId('原生请求 ID',sampleId('c',n))}
-      <small>相对请求开始，独立计时</small>
+      <small>原生请求 1 · 相对请求开始，独立计时</small>
       ${kv([['LLM','0 – '+(t.text-80)+' ms'],['Talker',missing(n)?'未记录':(t.text-80)+' – '+(audio-60)+' ms']])}</section>
+    <section class="trace-ids extra" aria-label="关联 ID"><h3>关联 ID</h3>
+      ${traceId('输入关联 ID',sampleId('a',n))}
+      <b>请求 1 · 已完成</b>
+      ${traceId('响应关联 ID',sampleId('b',n))}
+      <small>原生请求 1</small>
+      ${traceId('原生请求 ID',sampleId('c',n))}</section>
     </div>`
 }
 

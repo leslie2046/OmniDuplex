@@ -79,7 +79,8 @@ for(const mobile of [false,true])test.describe(mobile?'触屏':'鼠标',()=>{
     await expect(panel).toContainText('625')
     await expect(panel).toContainText('1 次响应 · 2 次工具调用')
     await expect(panel).not.toContainText('浏览器首播')
-    const input=panel.locator('.traceId').filter({has:page.getByText('输入关联 ID',{exact:true})})
+    await expect(panel.locator(':scope > :last-child')).toHaveClass('traceIds')
+    const input=panel.getByRole('region',{name:'关联 ID',exact:true}).locator('.traceId').filter({has:page.getByText('输入关联 ID',{exact:true})})
     await expect(input.locator('code')).toHaveText('u1')
     await expect(panel.locator('details')).toHaveCount(0)
     await input.getByRole('button',{name:'复制输入关联 ID'}).press('Enter')
@@ -167,7 +168,7 @@ test('两批工具、已取消续答、忽略后的文字和未关联回复独�
   await fixture(page)
   const root='**/api/me/sessions/ses_demo'
   const rows=traces.map((trace,i)=>({...trace,input_ref:'u0',status:i===2?'cancelled':'completed',
-    ttft_ms:i===2?1607:null,ttfa_ms:i===2?1998:null,trace_detail:{native_requests:[],gateway:{
+    ttft_ms:i===2?1607:null,ttfa_ms:i===2?1998:null,trace_detail:{native_requests:i===0?[{request_ref:'a'.repeat(64),stages:trace.stages},{request_ref:'b'.repeat(64),stages:trace.stages}]:i===2?[{request_ref:'c'.repeat(64),stages:trace.stages}]:[],gateway:{
       input_ms:200,response_created_ms:[200,1200,1700][i],response_end_ms:[700,1500,8500][i]}}}))
   const typed={...traces[0],id:'typed',input_ref:'new',origin:'text',started_at:time(34),ttfa_ms:null}
   const orphan={...traces[0],id:'unknown',input_ref:null,started_at:time(14)}
@@ -186,9 +187,15 @@ test('两批工具、已取消续答、忽略后的文字和未关联回复独�
   const panel=page.locator('.sessionPerformance')
   await expect(panel).toContainText('第 1 轮')
   await expect(panel).toContainText('3 次响应 · 3 次工具调用')
-  const responses=panel.locator('.traceId').filter({has:page.getByText('响应关联 ID',{exact:true})})
+  const ids=panel.getByRole('region',{name:'关联 ID',exact:true})
+  await expect(panel.locator(':scope > :last-child')).toHaveClass('traceIds')
+  const responses=ids.locator('.traceId').filter({has:page.getByText('响应关联 ID',{exact:true})})
   await expect(responses.locator('code')).toHaveText(['r0','r1','r2'])
-  await expect(panel.getByRole('button',{name:'复制原生请求 ID'})).toHaveCount(0)
+  for(const [i,expected] of [['r0','a'.repeat(64),'b'.repeat(64)],['r1'],['r2','c'.repeat(64)]].entries())
+    await expect(ids.getByRole('region',{name:'请求 '+(i+1)+' 关联 ID'}).locator('code')).toHaveText(expected)
+  await expect(panel.getByRole('button',{name:'复制原生请求 ID'})).toHaveCount(3)
+  await expect(panel.locator('.traceId')).toHaveCount(7)
+  await expect(panel.locator('.perfResponse .traceId')).toHaveCount(0)
   await expect(panel.locator('details')).toHaveCount(0)
   for(const id of ['r0','r1','r2']){
     await responses.filter({has:page.getByText(id,{exact:true})}).getByRole('button',{name:'复制响应关联 ID'}).press('Enter')

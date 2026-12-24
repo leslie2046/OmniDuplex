@@ -131,8 +131,8 @@ $('aside').innerHTML='<header><h2 tabindex="-1">'+title+' · 性能详情</h2>'+
 '<div class="spread"><h3>'+(old?'网关时间轴':'整轮性能瀑布图')+'</h3><small>'+(ignored?'判定耗时':count+' 次响应 · '+tools.length+' 次工具调用')+'</small></div>'+
 '<div class="scale"><span>阶段</span><div class="spread"><span>0</span><span>'+fmt(span/2)+'</span><span>'+fmt(span)+'</span></div><span>耗时</span></div>'+bars+
 '<small>'+(old?'以响应创建为零点。':text?'从文字提交起算，本轮仅输出文字。':'从网关收到 ASR 完成事件起算。并行耗时不累加。')+'</small><hr>'+
-(!old?traceId('输入关联 ID',demoId('a',n)):'')+
-Array.from({length:count},(_,j)=>'<section class="trace-request"><div class="spread"><b>请求 '+(j+1)+' · '+(j===count-1?status:'已完成')+'</b><small>网关与原生阶段</small></div><p>输入 / 输出 Token　'+(j===count-1?'352 / 65':'240 / 18')+'</p>'+traceId('响应关联 ID',demoId('b',n,j))+(old?'原生阶段未记录。':traceId('原生请求 ID',demoId('c',n,j))+(j===0&&!text?'ASR 410 ms · Judge 62 ms · LLM 280 ms':'LLM 265 ms'))+(j===count-1&&!text&&!old&&!cut?'<br>语音合成 · 首输出 391 ms':'')+(index===0&&j===1?'<br>从本次响应创建起算，首字 107 ms，首音 498 ms，响应结束 6.8 s。':'')+'</section>').join('')
+Array.from({length:count},(_,j)=>'<section class="trace-request"><div class="spread"><b>请求 '+(j+1)+' · '+(j===count-1?status:'已完成')+'</b><small>网关与原生阶段</small></div><p>输入 / 输出 Token　'+(j===count-1?'352 / 65':'240 / 18')+'</p>'+(old?'原生阶段未记录。':'<p>原生请求 1</p>'+(j===0&&!text?'ASR 410 ms · Judge 62 ms · LLM 280 ms':'LLM 265 ms'))+(j===count-1&&!text&&!old&&!cut?'<br>语音合成 · 首输出 391 ms':'')+(index===0&&j===1?'<br>从本次响应创建起算，首字 107 ms，首音 498 ms，响应结束 6.8 s。':'')+'</section>').join('')+
+'<section class="trace-ids" aria-label="关联 ID"><h3>关联 ID</h3>'+(!old?traceId('输入关联 ID',demoId('a',n)):'')+Array.from({length:count},(_,j)=>'<div class="trace-request"><b>请求 '+(j+1)+' · '+(j===count-1?status:'已完成')+'</b>'+traceId('响应关联 ID',demoId('b',n,j))+(old?'':'<small>原生请求 1</small>'+traceId('原生请求 ID',demoId('c',n,j)))+'</div>').join('')+'</section>'
 }
 $('#openDemo').onclick=start
 $('#demo').onclick=async e=>{

@@ -71,8 +71,8 @@ function TraceId({label,value}:{label:string;value:string}){
 function NativeRequests({detail,model}:{detail:TraceDetail;model?:string|null}){
   return <section className="perfSection" aria-label="原生请求 Trace"><h3>原生请求 Trace</h3>
     <small>已关联 {detail.native_requests.length} 个独立原生请求。每个请求使用自己的时间轴。</small>
-    {detail.native_requests.map(r=><section className="perfResponse" key={r.request_ref}>
-      <TraceId label="原生请求 ID" value={r.request_ref}/>
+    {detail.native_requests.map((r,i)=><section className="perfResponse" key={r.request_ref}>
+      <b>原生请求 {i+1}</b>
       <Waterfall stages={r.stages} model={model} requestScoped/>
     </section>)}
     {detail.native_requests_truncated&&<Notice>该响应超过 8 个原生请求，仅保留前 8 个已关联请求的观测。</Notice>}
@@ -144,12 +144,23 @@ export function HistoryPerformance({rows,index,model,onSelect,onClose}:{
     {!turn.input&&<Notice>缺少可靠输入标识，仅显示本次响应的记录。</Notice>}
     {turn.input&&!turn.ignored&&<div className="sessionMetrics">{metric('首字 TTFT',turn.firstText)}{metric('首音 TTFA',turn.firstAudio)}
       {metric(turn.interrupted?'打断时刻（估算）':last?.status==='cancelled'?'取消时刻':'整轮结束',turn.end)}</div>}
-    {turn.input&&<><TurnChart turn={turn}/>
-      <section className="nativeHistory"><TraceId label="输入关联 ID" value={turn.input}/></section></>}
+    {turn.input&&<TurnChart turn={turn}/>}
     {turn.parts.map(({trace},i)=><section className="nativeHistory" key={trace.id}>
       <div className="traceGroupHeading"><b>请求 {i+1} · {status[trace.status]||'未知'}</b><small>网关与原生阶段</small></div>
       <RequestDetails row={trace} model={model}/>
     </section>)}
+    <section className="traceIds" aria-label="关联 ID">
+      <h3>关联 ID</h3>
+      {turn.input&&<TraceId label="输入关联 ID" value={turn.input}/>}
+      {turn.parts.map(({trace},i)=><section key={trace.id} className="traceIdResponse" aria-label={'请求 '+(i+1)+' 关联 ID'}>
+        <b>请求 {i+1} · {status[trace.status]||'未知'}</b>
+        <TraceId label="响应关联 ID" value={trace.id}/>
+        {trace.trace_detail?.native_requests.map((r,j)=><div className="traceIdNative" key={r.request_ref} aria-label={'原生请求 '+(j+1)}>
+          <small>原生请求 {j+1}</small>
+          <TraceId label="原生请求 ID" value={r.request_ref}/>
+        </div>)}
+      </section>)}
+    </section>
   </div>
 }
 
@@ -175,7 +186,6 @@ function RequestDetails({row,model}:{row:PersistedTrace;model?:string|null}){
     </section>}
     <dl><dt>轮次结束事件 → 首音</dt><dd>{ms(row.endpoint_to_audio_ms)}</dd>
       <dt>输入 / 输出 Token</dt><dd>{row.input_tokens??'—'} / {row.output_tokens??'—'}</dd></dl>
-    <TraceId label="响应关联 ID" value={row.id}/>
     {detail?.native_requests.length?<section className="nativeHistory" key={row.id}>
       <div className="traceGroupHeading"><b>原生请求 · {detail.native_requests.length} 个</b></div>
       <NativeRequests detail={detail} model={model}/></section>:

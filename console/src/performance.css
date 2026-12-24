@@ -22,3 +22,7 @@
 @media(max-width:1000px),(pointer:coarse) {
   .traceIdValue button { min-height:var(--od-hit);min-width:var(--od-hit) }
 }
+
+.traceIds,.traceIdResponse,.traceIdNative { display:grid;gap:var(--od-space-2);min-width:0 }
+.traceIdResponse { border-top:1px solid var(--od-line);padding-top:var(--od-space-2);margin-top:var(--od-space-2) }
+.traceIdNative { padding-top:var(--od-space-1) }
