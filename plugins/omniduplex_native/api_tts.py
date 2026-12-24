@@ -138,22 +138,30 @@ def b64(data):
 
 
 class WebSocketTTS:
-    def __init__(self, profile, voice, language, instruct, connection, *, env, **_):
+    def __init__(self, profile, voice, language, instruct, connection, *, env, managed=False, reuse_meta=None, **_):
         self.profile = profile
         self.voice, self.language, self.instruct = voice, language, instruct
         self.connection = connection
         self.env = env
         self.ws = None
+        self.managed = managed
+        self.reuse_meta = {} if reuse_meta is None else reuse_meta
+        self.reuse_enabled = profile.session_reuse
+        if profile.name in {"vllm", "volcengine_seed3"} and not managed:
+            self.reuse_enabled = False
 
     async def open(self, endpoint=None, headers=None):
-        if self.profile.session_reuse:
+        if self.reuse_enabled:
             ws = self.connection.pop(self.profile.name, None)
             if ws is not None and ws.state is State.OPEN:
                 self.ws = ws
                 return True
+            if ws is not None:
+                await ws.close()
+        self.reuse_meta.clear()
         self.ws = await connect(endpoint or self.profile.endpoint, additional_headers=headers,
                                 open_timeout=10, close_timeout=1, max_size=2**20, max_queue=4,
-                                proxy=None)
+                                proxy=None, ping_interval=None if self.reuse_enabled else 20)
         return False
 
     def bearer(self):
@@ -187,8 +195,13 @@ class WebSocketTTS:
             if event == self.done:
                 return
 
+    @staticmethod
+    async def close_idle(ws):
+        await ws.close()
+
     async def release(self):
-        if self.profile.session_reuse and self.ws.state is State.OPEN and self.profile.name not in self.connection:
+        if self.reuse_enabled and self.ws is not None and self.ws.state is State.OPEN and self.profile.name not in self.connection:
+            self.reuse_meta["close"] = type(self).close_idle
             self.connection[self.profile.name], self.ws = self.ws, None
         else:
             await self.cancel()
@@ -204,12 +217,17 @@ class VllmTTS(WebSocketTTS):
 
     async def start(self):
         self.audio_started = False
+        self.audio_finished = False
+        self.audio_bytes = 0
+        self.modern = None
         headers = self.bearer() if self.env.get("OMNI_TTS_API_KEY") else None
-        await self.open(headers=headers)
-        await self.send(type="session.config", model=self.profile.model, voice=self.voice.lower(),
-                        language=self.language, task_type="CustomVoice", model_input_mode="incremental",
-                        text_input_mode="commitment", split_granularity="none", stream_audio=True,
-                        response_format="pcm", **({"instructions": self.instruct} if self.instruct else {}))
+        reused = await self.open(headers=headers)
+        self.utterance = self.reuse_meta.get("utterance", 0)
+        if not reused:
+            await self.send(type="session.config", model=self.profile.model, voice=self.voice.lower(),
+                            language=self.language, task_type="CustomVoice", model_input_mode="incremental",
+                            text_input_mode="commitment", split_granularity="none", stream_audio=True,
+                            response_format="pcm", **({"instructions": self.instruct} if self.instruct else {}))
 
     async def append_text(self, text):
         await self.send(type="input.text", text=text)
@@ -220,8 +238,9 @@ class VllmTTS(WebSocketTTS):
     async def read_event(self):
         message = await self.recv()
         if isinstance(message, bytes):
-            if not self.audio_started:
-                raise TTSError("vLLM audio arrived before audio.start")
+            if not self.audio_started or self.audio_finished:
+                raise TTSError("vLLM audio outside audio.start/audio.done")
+            self.audio_bytes += len(message)
             return None, message
         event = self.json(message)
         kind = event.get("type")
@@ -231,10 +250,44 @@ class VllmTTS(WebSocketTTS):
             if (self.audio_started or event.get("format") != "pcm"
                     or event.get("sample_rate", RATE) != RATE or event.get("channels", 1) != 1):
                 raise TTSError("Expected one incremental vLLM PCM stream")
+            self.modern = "utterance_index" in event
+            if not self.modern and self.utterance:
+                raise TTSError("Missing vLLM utterance identity")
             self.audio_started = True
-        if kind == self.done and (not self.audio_started or event.get("total_sentences") != 1):
+        if kind in {"audio.start", "audio.done", self.done} and self.modern:
+            if type(event.get("utterance_index")) is not int or event["utterance_index"] != self.utterance:
+                raise TTSError("Unexpected vLLM utterance")
+            if kind != self.done and (type(event.get("sentence_index")) is not int or event["sentence_index"] != 0):
+                raise TTSError("Unexpected vLLM sentence")
+        if kind == "audio.done":
+            if not self.audio_started or self.audio_finished:
+                raise TTSError("Unexpected vLLM audio completion")
+            if self.modern and (type(event.get("total_bytes")) is not int or event["total_bytes"] != self.audio_bytes):
+                raise TTSError("Incomplete incremental vLLM PCM byte count")
+            self.audio_finished = True
+        if kind == self.done and (not self.audio_started or event.get("total_sentences") != 1
+                                  or (self.modern and not self.audio_finished)):
             raise TTSError("Incomplete incremental vLLM TTS stream")
         return kind, None
+
+    async def release(self):
+        # Older self-hosted versions without explicit utterance boundaries still
+        # work, but cannot safely reuse a connection for a second response.
+        if self.modern and self.audio_finished:
+            self.reuse_meta["utterance"] = self.utterance + 1
+        else:
+            self.reuse_enabled = False
+        await super().release()
+
+    @staticmethod
+    async def close_idle(ws):
+        try:
+            if ws.state is State.OPEN:
+                with suppress(TimeoutError, WebSocketException, OSError):
+                    async with asyncio.timeout(0.2):
+                        await ws.send(json.dumps({"type": "session.close"}))
+        finally:
+            await ws.close()
 
 
 class QwenRealtimeTTS(WebSocketTTS):
@@ -481,14 +534,30 @@ class VolcengineTTS(WebSocketTTS):
         return event, payload if kind == 11 and event == self.tts_response else None
 
 
+    @staticmethod
+    async def close_idle(ws):
+        try:
+            if ws.state is State.OPEN:
+                with suppress(TimeoutError, WebSocketException, OSError):
+                    async with asyncio.timeout(0.2):
+                        data = b"{}"
+                        await ws.send(b"\x11\x14\x10\x00" + struct.pack(">II", 2, len(data)) + data)
+                        await ws.recv()  # bounded ConnectionFinished handshake
+        finally:
+            await ws.close()
+
+
 class VolcengineSeed3TTS(WebSocketTTS):
-    """The 3.0 JSON streaming-input API uses one connection per response."""
+    """Serial flush batches for an unchanged authenticated Realtime session."""
     done = "closed"
 
     async def start(self):
         endpoint = self.profile.endpoint.rstrip("/") + "/" + quote(self.voice, safe="") + "/streaming-input"
-        await self.open(endpoint=endpoint, headers={"X-Api-Key": self.env["OMNI_TTS_API_KEY"],
-                                                    "X-Request-Id": str(uuid4())})
+        self.done = "flushed" if self.reuse_enabled else "closed"
+        reused = await self.open(endpoint=endpoint, headers={"X-Api-Key": self.env["OMNI_TTS_API_KEY"],
+                                                           "X-Request-Id": str(uuid4())})
+        if reused:
+            return
         voice_settings = provider_fields(self.profile, self.voice, ("rate", "volume", "pitch"))
         if self.instruct:
             voice_settings["instructions"] = [self.instruct]
@@ -502,7 +571,7 @@ class VolcengineSeed3TTS(WebSocketTTS):
             await self.send(event="text", content=text)
 
     async def finish(self):
-        await self.send(event="close")
+        await self.send(event="flush" if self.reuse_enabled else "close")
 
     async def read_event(self):
         event = self.json(await self.recv())
@@ -518,13 +587,30 @@ class VolcengineSeed3TTS(WebSocketTTS):
             if event.get("is_final") is not True:
                 raise TTSError("Invalid Seed TTS 3.0 final event")
             reason = event.get("reason")
-            if reason == "TTS_STREAM_FINAL_REASON_CLOSED":
+            if reason == "TTS_STREAM_FINAL_REASON_CLOSED" and self.done == "closed":
                 return self.done, None
-            if reason != "TTS_STREAM_FINAL_REASON_FLUSHED":
-                raise TTSError("Unexpected Seed TTS 3.0 final reason")
+            if reason == "TTS_STREAM_FINAL_REASON_FLUSHED" and self.done == "flushed":
+                return self.done, None
+            # A CLOSED event is not a reusable FLUSHED boundary.
+            raise TTSError("Unexpected Seed TTS 3.0 final reason")
         elif kind not in {"ready", "alignment"}:
             raise TTSError("Unknown Seed TTS 3.0 event")
         return kind, None
+
+
+    @staticmethod
+    async def close_idle(ws):
+        try:
+            if ws.state is State.OPEN:
+                with suppress(TimeoutError, WebSocketException, OSError, TTSError, ValueError):
+                    async with asyncio.timeout(0.2):
+                        await ws.send(json.dumps({"event": "close"}))
+                        while True:
+                            frame = WebSocketTTS.json(await ws.recv())
+                            if frame.get("event") in {"final", "error"}:
+                                break
+        finally:
+            await ws.close()
 
 
 ADAPTERS = {"vllm": VllmTTS,

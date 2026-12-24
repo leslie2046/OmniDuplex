@@ -4,6 +4,7 @@ import asyncio
 from contextlib import aclosing
 from dataclasses import dataclass
 import json
+import httpx
 
 from websockets.asyncio.client import unix_connect
 from websockets.exceptions import WebSocketException
@@ -14,6 +15,23 @@ from omniduplex_native.api_tts_profile import MAX_TEXT, SOCKET_PATH
 
 class TTSWorkerError(RuntimeError):
     pass
+
+
+async def close_realtime_tts(session):
+    """Best-effort close of the private Worker pool at real session teardown."""
+    from omniduplex_native.api_tts_routes import TTS_INFO
+    if TTS_INFO not in session.runtime_config:
+        return
+    try:
+        async with asyncio.timeout(0.5), httpx.AsyncClient(
+                transport=httpx.AsyncHTTPTransport(uds=SOCKET_PATH),
+                timeout=0.4, trust_env=False, follow_redirects=False) as client:
+            response = await client.post("http://tts-api/session/close", json={"session": session.session_id})
+            response.raise_for_status()
+    except (httpx.HTTPError, OSError, TimeoutError):
+        # Worker loss/old version cannot obstruct closing the Realtime session.
+        # Provider-side idle and bounded worker sweep remain the fallback.
+        return
 
 
 @dataclass(frozen=True)

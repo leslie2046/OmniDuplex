@@ -1,0 +1,187 @@
+"""Bounded, session-owned, idle-only provider connections.
+
+The worker event loop owns this manager. An active synthesis owns its socket
+exclusively; newer overlapping requests fence older leases from returning it.
+"""
+import asyncio
+from collections import OrderedDict
+from dataclasses import dataclass, field
+import hashlib
+import json
+import logging
+import time
+
+from websockets.protocol import State
+
+logger = logging.getLogger("uvicorn.error")
+IDLE_S = {"qwen_audio": 50, "cosyvoice": 50, "volcengine": 30,
+          "volcengine_seed3": 30, "vllm": 25}
+MAX_AGE_S = 300
+MAX_IDLE = 64
+CLOSED_TTL_S = 120
+MAX_CLOSED = 256
+
+
+def connection_scope(route, profile, voice, language, instruct, env):
+    # Hash only in memory. Never emit the digest or credential values to logs.
+    # These providers establish task parameters anew on each reply.
+    sticky = ([voice, language, instruct, profile.parameters]
+              if profile.name in {"volcengine_seed3", "vllm"} else None)
+    authorization = [env.get("OMNI_TTS_API_" + key, "")
+                     for key in ("KEY", "APP_ID", "SECRET")]
+    identity = [route, profile.name, profile.endpoint, profile.model, authorization, sticky]
+    return hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()).digest()
+
+
+@dataclass(eq=False)
+class Lease:
+    session: str
+    valid: bool = True
+    session_closed: bool = False
+    finished: asyncio.Event = field(default_factory=asyncio.Event)
+    closing: asyncio.Event = field(default_factory=asyncio.Event)
+    pool: dict = field(default_factory=dict)
+    meta: dict = field(default_factory=dict)
+    born: float = 0
+    provider: str | None = None
+    scope: bytes | None = None
+
+
+@dataclass
+class Idle:
+    pool: dict
+    meta: dict
+    born: float
+    stored: float
+    provider: str
+    scope: bytes
+
+
+class SessionConnections:
+    def __init__(self, *, now=time.monotonic, max_idle=MAX_IDLE):
+        self.now = now
+        self.max_idle = max_idle
+        self.idle = OrderedDict()
+        self.active = {}
+        self.closed = OrderedDict()
+        self.stopping = False
+
+    async def _close(self, pool, provider, reason, meta=None):
+        if pool:
+            logger.info("API TTS pool provider=%s action=close reason=%s", provider, reason)
+        closer = (meta or {}).get("close")
+        await asyncio.gather(*(closer(ws) if closer else ws.close() for ws in pool.values()), return_exceptions=True)
+        pool.clear()
+
+    def _forget_closed(self):
+        now = self.now()
+        for session, deadline in list(self.closed.items()):
+            if deadline <= now:
+                self.closed.pop(session, None)
+
+    def begin(self, session):
+        self._forget_closed()
+        if self.stopping or session in self.closed:
+            raise ValueError("API TTS session has closed")
+        # A newer request can overlap a prior one, but never share its socket
+        # or accept a subsequent return of the older socket.
+        active = self.active.setdefault(session, set())
+        for previous in active:
+            previous.valid = False
+        lease = Lease(session, born=self.now())
+        active.add(lease)
+        return lease
+
+    def _expired(self, entry):
+        now = self.now()
+        if now - entry.born >= MAX_AGE_S:
+            return "age"
+        if now - entry.stored >= IDLE_S.get(entry.provider, 0):
+            return "idle"
+        if not all(ws.state is State.OPEN for ws in entry.pool.values()):
+            return "remote_closed"
+        return None
+
+    async def take(self, lease, provider, scope):
+        lease.provider, lease.scope = provider, scope
+        # Pop synchronously before any await to avoid lending the same socket.
+        entry = self.idle.pop(lease.session, None) if lease.valid else None
+        if entry:
+            reason = self._expired(entry) or ("scope_changed" if entry.scope != scope else None)
+            if reason:
+                await self._close(entry.pool, entry.provider, reason, entry.meta)
+            else:
+                lease.pool, lease.meta, lease.born = entry.pool, entry.meta, entry.born
+                logger.info("API TTS pool provider=%s action=reuse", provider)
+        if not lease.pool:
+            lease.born = self.now()
+            if provider in IDLE_S:
+                logger.info("API TTS pool provider=%s action=miss", provider)
+
+    async def finish(self, lease, success):
+        try:
+            await self._finish(lease, success)
+        finally:
+            lease.finished.set()
+
+    async def _finish(self, lease, success):
+        active = self.active.get(lease.session)
+        if active is not None:
+            active.discard(lease)
+            if not active:
+                self.active.pop(lease.session, None)
+        if (not self.stopping and lease.valid and success and lease.provider in IDLE_S
+                and lease.pool and lease.scope is not None
+                and lease.session not in self.closed and lease.session not in self.idle):
+            entry = Idle(lease.pool, lease.meta, lease.born, self.now(), lease.provider, lease.scope)
+            if not self._expired(entry):
+                self.idle[lease.session] = entry
+                lease.pool = {}
+                while len(self.idle) > self.max_idle:
+                    _, oldest = self.idle.popitem(last=False)
+                    await self._close(oldest.pool, oldest.provider, "capacity", oldest.meta)
+                return
+        await self._close(lease.pool, lease.provider, "failed_or_retired", lease.meta)
+        # If authorization failed before checkout, don't retain a previous
+        # route on this session. Older concurrent requests cannot evict newer.
+        if lease.valid and not success and lease.session in self.idle:
+            entry = self.idle.pop(lease.session)
+            await self._close(entry.pool, entry.provider, "request_failed", entry.meta)
+
+    async def sweep(self):
+        self._forget_closed()
+        expired = []
+        for session, entry in list(self.idle.items()):
+            if reason := self._expired(entry):
+                del self.idle[session]
+                expired.append((entry, reason))
+        await asyncio.gather(*(self._close(e.pool, e.provider, reason, e.meta)
+                               for e, reason in expired))
+
+    async def close_session(self, session):
+        self._forget_closed()
+        self.closed[session] = self.now() + CLOSED_TTL_S
+        self.closed.move_to_end(session)
+        while len(self.closed) > MAX_CLOSED:
+            self.closed.popitem(last=False)
+        entry = self.idle.pop(session, None)
+        waiters = []
+        for lease in list(self.active.get(session, ())):
+            lease.valid = False
+            lease.session_closed = True
+            lease.closing.set()
+            waiters.append(lease.finished.wait())
+        if entry:
+            await self._close(entry.pool, entry.provider, "session_closed", entry.meta)
+        # Wait for worker-owned resource cleanup, not the outer ASGI task.
+        if waiters:
+            try:
+                async with asyncio.timeout(1.5):
+                    await asyncio.gather(*waiters)
+            except TimeoutError:
+                logger.warning("API TTS pool action=close reason=cleanup_timeout")
+
+    async def shutdown(self):
+        self.stopping = True
+        for session in list(set(self.active) | set(self.idle)):
+            await self.close_session(session)

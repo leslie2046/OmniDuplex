@@ -66,15 +66,30 @@ sh scripts/pipeline.sh cascade restart tts-api
 | `qwen_realtime` | `qwen3-tts-flash-realtime` | Realtime WebSocket，`server_commit`；`session.finish` 刷新尾部 | 是 | 是 | 否 | 否 |
 | `cosyvoice` | `cosyvoice-v3.5-flash`、`cosyvoice-v3.5-plus` | 双向 WebSocket，持续追加文本，完整句触发合成 | 是 | 是 | 是 | 否 |
 | `volcengine` | `seed-icl-2.0` | 旧二进制双向 WebSocket，增量文本 | 是 | 是 | 是 | 否 |
-| `volcengine_seed3` | `doubao-seed-tts-3.0` | JSON 双向 WebSocket：init/ready、增量 text、close 后 CLOSED | 是 | 是 | 否 | 否 |
+| `volcengine_seed3` | `doubao-seed-tts-3.0` | JSON 双向 WebSocket：init/ready、增量 text、flush 后 FLUSHED（逐批次）；独立试听 close 后 CLOSED | 是 | 是 | 是（初始化参数不变） | 否 |
 | `minimax` | `speech-2.8-hd`、`speech-2.8-turbo` | WebSocket，客户端默认断句、`task_continue` 逐段提交，逐段音频，不是同一合成段内追加 token | 是（有完整分段时） | 是 | 否 | 否 |
 | `xfyun_clone` | `x5_clone` 标准版 | WebSocket 分段输入，`status=0/1/2`、递增 `seq` | 是 | 是 | 否 | 否 |
 | `xfyun_clone` | `x6_clone` 多风格版 | 完整文本后发一帧 WebSocket，头部和文本均 `status=2`、`seq=0`；Base64 编码后最多 8000 字节 | 否 | 是 | 否 | 否 |
-| `vllm` | 兼容增量输入的 Qwen3-TTS CustomVoice 模型 | `/v1/audio/speech/stream` WebSocket，`model_input_mode=incremental`；Console 服务地址以 `/v1` 结尾 | 是 | 是 | 否 | 否 |
+| `vllm` | 兼容增量输入的 Qwen3-TTS CustomVoice 模型 | `/v1/audio/speech/stream` WebSocket，`model_input_mode=incremental`；Console 服务地址以 `/v1` 结尾 | 是 | 是 | 是（明确 utterance 边界） | 否 |
 
 表中「是」表示客户端可在 LLM 文本 EOF 前发送增量文本，不保证任意短文本一定已产出首音；首音、听感、增量和取消时延须实机验证。MiniMax 默认以标点断句。讯飞两版使用训练音色、请求时限 55 秒，取消时关闭连接。
 
-所有 Provider 合成连接均在收到该回复首段有效文本后才建立，不在 Realtime 建连时预连。支持跨回复复用的三个 adapter 使用同一 Realtime 会话及授权路由范围的连接池，每回复创建独立任务/合成会话；成功连接可在入池后 30 秒内取出复用，超期取出时关闭，池容量上限 64，取消/失败或 Worker 关闭时清理，不跨用户/路由复用。其他适配器每条回复新建合成连接。
+### 会话内连接管理与供应商限制
+
+一个 Realtime 会话可连续多轮共用供应商 WebSocket，但不等于复用一次推理任务。Worker 首次收到该回复的有效文本后才建立合成连接；不默认预连接，不发送占位文本或语音保活。每次真实合成重新验证授权路由，连接按 Realtime session、路由、供应商端点/模型和有效凭据隔离。需要固定初始化参数的 Seed TTS 3.0、vLLM 另按音色、语言和参数快照隔离。仅在收到当前回复的明确成功终止标志后归池；新任务不得同时写同一连接，重叠的旧任务不会抢占新任务的池连接。
+
+| 模型或路径 | 官方空闲/任务限制（不等于单连接总寿命） | 项目策略 |
+| --- | --- | --- |
+| Qwen Audio 3.1 / CosyVoice 3.5 | 每个任务完成后 60 秒无新任务断开；流式任务发送文本间隔不超过 23 秒。总连接时长未公开确认。 [百炼最佳实践](https://www.alibabacloud.com/help/zh/model-studio/tts-high-concurrency-best-practices) · [Qwen Audio 客户端事件](https://www.alibabacloud.com/help/zh/model-studio/qwen-audio-tts-client-events) · [CosyVoice 客户端事件](https://www.alibabacloud.com/help/en/model-studio/cosyvoice-client-events) | 闲置 50 秒主动回收；连续新任务各用独立 task_id。 |
+| Seed ICL 2.0 | 同 WS 串行 StartSession / SessionFinished；不允许并行多个合成会话；空闲/总龄具体官方值未确认。[V3 双向流式](https://www.volcengine.com/docs/6561/1329505) | 闲置 30 秒回收，任务独立 session_id。 |
+| Seed TTS 3.0 | 同一初始化会话可连续提交批次，FLUSHED 确认该批次全部音频已返回；打断之后能否继续同一连接尚无确定契约。空闲/总龄具体官方值未确认。[JSON WS](https://docs.volcengine.com/docs/doubao-voice/seed-tts-3-0-websocket) | 固定音色/初始化参数下每轮 FLUSHED 后复用，闲置 30 秒回收；错误、打断或参数变化关闭，不复用不明确的终止。 |
+| vLLM-Omni WS | 当前固定源码中默认空闲 30 秒、初始配置 10 秒、单次增量 utterance 300 秒；部署可有其他配置。 [固定版本源码](https://github.com/vllm-project/vllm-omni/blob/01f5a2e29a4b5ee3717a152122e33ae645950a97/vllm_omni/entrypoints/openai/serving_speech_stream.py) · [协议](https://github.com/vllm-project/vllm-omni/blob/01f5a2e29a4b5ee3717a152122e33ae645950a97/docs/serving/speech_api.md) | 闲置 25 秒回收；校验 utterance_index、audio.done 字节及 session.done 后才归池；缺少可验证索引的旧服务仍逐回复新建。 |
+| Qwen3 TTS Realtime | session.finish 刷新音频并结束连接，具体空闲/总龄未确认。[Realtime 客户端事件](https://www.alibabacloud.com/help/en/model-studio/qwen-tts-realtime-client-events) | 保留逐回复建连，现有任务时限 120 秒。 |
+| MiniMax Speech 2.8 | 获取上次结果后 120 秒未发新事件自动断开；task_finish 排空任务后关闭 WS。[MiniMax WS](https://platform.minimax.io/docs/api-reference/speech-t2a-websocket) | 现有逐段合成为一个响应任务，task_finish 后不跨回复复用，任务时限 120 秒。 |
+| 讯飞 x5 / x6 | x5 标准版文档给出 60 秒会话上限及 10/14 秒上行数据超时错误；x6 具体总连接限制未独立确认。 [x5](https://www.xfyun.cn/doc/spark/reproduction.html) · [x6](https://www.xfyun.cn/doc/spark/voiceclone.html) | 两版保留逐回复连接，任务时限 55 秒；x6 仍为完整文本。 |
+
+上述闲置时限是项目本地连接池策略，不延长供应商约束；现有单次 Worker 合成任务时限保持：讯飞两版 55 秒，其余 120 秒。空闲连接每 2 秒主动检查，超过 300 秒物理连接年龄仅在当前任务完成或下一任务前回收，不中途截断合成。闲置池最多 64 个 Realtime 会话；空闲不占活跃合成并发计数。真实 Realtime 关闭（挂断、超时、撤权导致的关闭、退出）通过本机私有 Worker close RPC 回收空闲连接并取消本会话尚活跃的私有流；无响应或旧 Worker 时有界闲置回收兜底。供应商断连、异常响帧、任务失败或打断均关闭不健康连接，后续新回复按需重建，不重放已提交文本、不终止整个 Realtime 会话。保留脱敏 provider 与池命中、回收类别日志；不含授权凭据、原始会话 ID 或文本。实机可用时长和性能需按实际服务验证。
+
 
 旧版 MiniMax、Qwen Audio 3.0、CosyVoice v2/v3 模型仅保留历史绑定兼容，沿用同一 adapter 的上述传输行为，不在新模型选择中出现。开放接口文档：[Qwen Audio](https://www.alibabacloud.com/help/en/model-studio/qwen-audio-tts-client-events) · [Qwen Realtime](https://www.alibabacloud.com/help/en/model-studio/qwen-tts-realtime-client-events) · [CosyVoice](https://www.alibabacloud.com/help/en/model-studio/cosyvoice-websocket-api) · [Seed ICL](https://www.volcengine.com/docs/6561/1329505) · [Seed TTS 3.0](https://docs.volcengine.com/docs/doubao-voice/seed-tts-3-0-websocket) · [MiniMax](https://platform.minimaxi.com/docs/api-reference/speech-t2a-websocket) · [讯飞 x5](https://www.xfyun.cn/doc/spark/reproduction.html) · [讯飞 x6](https://www.xfyun.cn/doc/spark/voiceclone.html)。
 
