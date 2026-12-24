@@ -14,6 +14,8 @@ description: 设计、实现、修改或评审 OmniDuplex 管理控制台的页�
 3. React 业务页只从公共入口使用设计组件。原型使用 ui/controls.css、ui/components.css、ui/components.js。新增 CSS 颜色、间距、圆角、阴影与字体值从共享变量取用。不要写入生成目录或用内联样式绕过检查。
 4. 按[工程手册](../../../console/README.md)执行检查。修改规范时同步示例、说明和受影响的截图。任何未验证项都要明确说明。
 
+图表设计与验收必须遵循[图表显示规范](references/patterns.md#图表显示规范)，选型、主题变量、单位、时间与交互按已批准的现行页面执行，不因技术规范新增图表或改变统计口径。
+
 ## 视觉基准
 
 按 [UI 1.2 浮层示例](../../../docs/design/console/design-system.html#layers)检查对话框、抽屉、提示和异常状态。原型引入 ui/controls.css、ui/components.css 和 ui/components.js，复用 odDialog。登录、准入保留原生帮助窗口并共用主题和浮层样式。交付时核对键盘焦点、窄屏滚动、触控目标和减少动态效果，导出已完成进入动画的静态快照。
