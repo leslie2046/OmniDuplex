@@ -517,7 +517,9 @@ for(const {id,name,model,sync} of voiceProviders)for(const width of [1440,390]){
       const search=library.getByRole('textbox',{name:'搜索音色名称或 ID'})
       const row=library.getByRole('button',{name:'试听 示例音色'})
       await expect(search).toBeVisible()
-      const syncHint=library.getByText(new RegExp('保存 '+name+' API Key 后，系统将'+(id==='volcengine'?'尝试读取默认项目':'自动读取')))
+      const syncHint=id==='volcengine'
+        ? library.getByText('保存火山引擎 API Key 后，系统将尝试读取默认项目的复刻音色；系统音色来自官方目录。',{exact:true})
+        : library.getByText(new RegExp('保存 '+name+' API Key 后，系统将自动读取'))
       if(sync&&!configured)await expect(syncHint).toBeVisible()
       else await expect(syncHint).toHaveCount(0)
       if(configured)await expect(row).toBeEnabled()
