@@ -50,13 +50,9 @@ export function TTSVoiceLibrary({session,providerId,providerName,providerLogo,pr
       void queries.invalidateQueries({queryKey:['available-api-tts-models']})
     }
   })
-  const started=useRef(false)
+  // Opening, switching models and reloading the page only read the saved
+  // directory above. The provider sync mutation is an explicit button action.
   const refresh=sync.mutate
-  useEffect(()=>{
-    if(!syncSupported||!saved||!connected||!catalogReady||started.current)return
-    started.current=true
-    refresh()
-  },[syncSupported,saved,connected,catalogReady,refresh])
   const voices=list.data??[]
   const canManage=saved&&connected&&!list.isError&&!list.isPending
   const canListen=canManage&&providerEnabled&&model.enabled
@@ -167,8 +163,8 @@ export function TTSVoiceLibrary({session,providerId,providerName,providerLogo,pr
         <Button onClick={()=>open({type:'import'})}>批量导入</Button>
         <Button type="primary" icon={<Icon name="Plus"/>} onClick={()=>open({type:'add'})}>添加自定义音色</Button>
       </div>}</div>
-      {volcengine&&syncSupported&&!catalogReady&&<Notice>配置火山引擎 AK/SK 与项目名称后，系统将自动读取{seed3?'官方预置及复刻':'复刻'}音色。{connected&&'已有音色仍可使用，也可按 ID 添加。'}{connected&&<Button type="link" onClick={onConfigure}>连接配置</Button>}</Notice>}
-      {!volcengine&&!connected&&syncSupported&&<Notice>{'保存 '+providerName+' API Key 后，系统将自动读取'+(qwen?'账号':'系统与复刻')+'音色。'}</Notice>}
+      {volcengine&&syncSupported&&!catalogReady&&<Notice>配置火山引擎 AK/SK 与项目名称后，点击「刷新音色」读取{seed3?'官方预置及复刻':'复刻'}音色。{connected&&'已有音色仍可使用，也可按 ID 添加。'}{connected&&<Button type="link" onClick={onConfigure}>连接配置</Button>}</Notice>}
+      {!volcengine&&!connected&&syncSupported&&<Notice>{'保存 '+providerName+' API Key 后，点击「刷新音色」读取'+(qwen?'账号':'系统与复刻')+'音色。'}</Notice>}
       {systemCatalog&&<small>系统音色来自百炼官方目录。{syncSupported&&'账号音色包括复刻与设计。'}</small>}
       {sync.isPending&&<div role="status"><Spin size="small"/> 正在读取{volcengine?(seed3?'系统与复刻':'复刻'):qwen?'账号':'系统与复刻'}音色</div>}
       {sync.isSuccess&&<small role="status">{volcengine?'已读取'+(seed3?'官方预置及':'')+'当前项目可用的复刻音色。':'已从 '+providerName+' 读取'+(qwen?'账号':'')+'音色'}</small>}
@@ -211,7 +207,9 @@ export function TTSVoiceLibrary({session,providerId,providerName,providerLogo,pr
         </div>}
       </div></>:
         <Empty description={syncSupported&&!query.trim()&&(source===(qwen?'account':'clone')||!voices.length)&&!sync.isPending&&!sync.isError
-          ? qwen?'此模型暂无可用的账号音色。已有音色 ID 时可手动添加。':'暂无复刻音色。MiniMax 会列出已用于语音合成的复刻音色。'
+          ? connected&&catalogReady&&!model.tts_inventory?.voice_synced&&!sync.isSuccess?'尚未同步音色，点击「刷新音色」读取。'
+            : qwen?'此模型暂无可用的账号音色。已有音色 ID 时可手动添加。'
+              : volcengine?'暂无可用的复刻音色。已有音色 ID 时可手动添加。':'暂无复刻音色。MiniMax 会列出已用于语音合成的复刻音色。'
           : voices.length?'没有匹配的音色':accountVoices&&canManage?'暂无自定义音色，添加从供应商取得的音色 ID':'此模型暂无音色'}/>}
       {status&&<small role="status">{status}</small>}
       </>}
