@@ -17,9 +17,7 @@ const metrics=[
   {name:'内存使用率',unit:'%',ceiling:100,value:(p:Sample)=>usage(p.memory_used_bytes,p.memory_total_bytes)},
 ]
 
-export default function HostResources({monitors,userId,hours,setHours}:{monitors:Monitor[];userId:number;hours:number;setHours:(n:number)=>void}){
-  const [chosen,setChosen]=useState<string>()
-  const [device,setDevice]=useState<string>()
+export default function HostResources({monitors,userId,chosen,selectMonitor,hours,setHours,device,setDevice}:{monitors:Monitor[];userId:number;chosen?:string;selectMonitor:(id:string)=>void;hours:number;setHours:(n:number)=>void;device?:string;setDevice:(id?:string)=>void}){
   const [reading,setReading]=useState<TrendReading|null>(null)
   const monitor=monitors.find(m=>m.id===chosen)??monitors[0]
   const query=useQuery({queryKey:['host-resources',userId,monitor?.id,hours],enabled:!!monitor,
@@ -32,7 +30,7 @@ export default function HostResources({monitors,userId,hours,setHours}:{monitors
       const ref=data?.bindings.find(b=>b.monitor_id===m.id)?.host_ref??('unknown:'+m.id)
       groups.set(ref,[...(groups.get(ref)??[]),m])
     }
-    return [...groups.values()].map(g=>g.sort((a,b)=>Number(!!data?.bindings.find(x=>x.monitor_id===b.id)?.current)-Number(!!data?.bindings.find(x=>x.monitor_id===a.id)?.current)))
+    return [...groups.values()].map(g=>g.sort((a,b)=>a.id.localeCompare(b.id)))
   },[monitors,data])
   const group=groups.find(g=>g.some(m=>m.id===monitor?.id))
   const active=group?.[0]
@@ -58,10 +56,18 @@ export default function HostResources({monitors,userId,hours,setHours}:{monitors
     <div className="title inferenceInstanceBar"><div className="tools"><b>宿主机</b>
       <Select aria-label="选择宿主机" virtual={false} value={active?.id??monitor.id}
         options={groups.map(g=>({value:g[0].id,label:g.map(m=>m.id).join(' / ')}))}
-        onChange={v=>{setChosen(v);setDevice(undefined);setReading(null)}}/>
+        onChange={v=>{
+          // A host selection may choose its representative, but metadata
+          // refresh or grouping must never replace a specifically chosen alias.
+          const next=groups.find(g=>g[0].id===v)
+          if(!next||next.some(m=>m.id===monitor.id))return
+          const representative=next.find(m=>data?.bindings.find(b=>b.monitor_id===m.id)?.current)??next[0]
+          selectMonitor(representative.id);setReading(null)
+        }}/>
       <span className={'state '+(current?'active':'pending')}>{current?'采集正常':binding?.host_ref?'采样缺失或过期':'宿主机未上报'}</span></div>
       <small>{current?'采样 '+formatTime(current.sampled_at):'历史样本仍可查看，不代表当前在线'}</small>
     </div>
+    {chosen&&chosen!==monitor.id&&<Notice>监控实例 {chosen} 暂不可用，当前显示 {monitor.id}。原选择保留。</Notice>}
     <section className="panel inferenceHistorySection" aria-label="宿主机资源">
       <div className="title"><h2>宿主机资源</h2><small>整机资源 · 非流水线占用</small></div>
       {query.isError&&<Alert type="warning" message="无法读取宿主机资源，GPU 历史仍可查看。"/>}
@@ -77,6 +83,6 @@ export default function HostResources({monitors,userId,hours,setHours}:{monitors
         ceiling={m.ceiling} kind="sample" empty="该指标暂无有效历史采样"/>)}</div>:<Empty description="暂无宿主机历史采样"/>}
       <Notice>同一 Node Agent 的监控实例合并为一台宿主机；存储仅统计配置的一个真实文件系统。缺测不填零。历史保留 7 天。</Notice>
     </section>
-    <GpuHistory key={active?.id??monitor.id} monitorId={active?.id??monitor.id} hours={hours} setHours={v=>{setReading(null);setHours(v)}} device={device} setDevice={setDevice}/>
+    <GpuHistory key={monitor.id} monitorId={monitor.id} hours={hours} setHours={v=>{setReading(null);setHours(v)}} device={device} setDevice={setDevice}/>
   </>
 }

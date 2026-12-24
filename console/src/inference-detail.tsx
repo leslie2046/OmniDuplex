@@ -41,11 +41,13 @@ export default function InferenceDetail({service,session,monitors,detailTab,poli
   const [chosen,setChosen]=useState<string|undefined>(undefined)
   const [performanceHours,setPerformanceHours]=useState(24)
   const [resourceHours,setResourceHours]=useState(6)
+  const [gpu,setGpu]=useState<{monitorId:string;device:string}>()
   const [showDeployment,setShowDeployment]=useState(false)
   const history=useAlertHistory(session.user.id)
   const maintenance=useMaintenance(session)
   const maintenanceRow=maintenance.isError?undefined:maintenance.data?.find(m=>m.service===service.id)
   const monitor=monitors.find(m=>m.id===chosen)??monitors[0]
+  const selectMonitor=(id:string)=>{setChosen(id);setGpu(previous=>previous?.monitorId===id?previous:undefined)}
   const snap=fresh(monitor)
   const profile=monitor?.profile??profiles[service.id]
   const active=history.isError?undefined:history.data?.active.filter(a=>a.service===service.id)
@@ -69,12 +71,12 @@ export default function InferenceDetail({service,session,monitors,detailTab,poli
     {tab!=='performance'&&tab!=='resources'&&<Metrics service={service} monitor={monitor}/>}
     <PageTabs label="服务详情" current={tab} items={items}/>
     {tab!=='alerts'&&tab!=='performance'&&tab!=='resources'&&<div className="title inferenceInstanceBar"><div className="tools"><b>实例</b>
-      {monitors.length?<Select aria-label="选择监控实例" virtual={false} value={monitor?.id} options={monitors.map(m=>({value:m.id,label:m.id}))} onChange={setChosen}/>:<small>尚未配置采集器</small>}
+      {monitors.length?<Select aria-label="选择监控实例" virtual={false} value={monitor?.id} options={monitors.map(m=>({value:m.id,label:m.id}))} onChange={selectMonitor}/>:<small>尚未配置采集器</small>}
       <span className={'state '+(status==='采集正常'?'active':status==='未配置'?'':'pending')}>{status}</span></div>
       <small>采样 {formatTime(snap?.sampled_at??null)} · 30 秒刷新</small></div>}
     {tab==='overview'&&<>
       <RuntimeOverview monitor={monitor} profile={profile} sharedCascade={sharedCascade} session={session} pending={runtimePending} error={runtimeError} refresh={refresh}
-        deployment={()=>setShowDeployment(true)} history={()=>go('resources')}/>
+        deployment={()=>setShowDeployment(true)} history={()=>{if(monitor)selectMonitor(monitor.id);go('resources')}}/>
       {active?.length?<div className="inferenceAlertStrip"><Icon name="Info"/><div><b>{active.length} 条活动告警待确认</b><small>{rules[active[0].rule]||active[0].rule} · 最后有效观测 {formatTime(active[0].last_evaluation)}</small></div><Button type="link" onClick={()=>go('alerts')}>查看告警 →</Button></div>:
         history.isError||engine?.status!=='running'?<div className="inferenceAlertStrip"><Icon name="Info"/><small>后台告警状态未知，不能据此判定无故障。</small><Button type="link" onClick={()=>go('alerts')}>查看告警 →</Button></div>:null}
     </>}
@@ -89,7 +91,7 @@ export default function InferenceDetail({service,session,monitors,detailTab,poli
       </section>
       <InferencePerformance key={service.id} service={service.id} hours={performanceHours} setHours={setPerformanceHours}/>
     </>}
-    {tab==='resources'&&<HostResources key={service.id} monitors={monitors} userId={session.user.id} hours={resourceHours} setHours={setResourceHours}/>}
+    {tab==='resources'&&<HostResources key={service.id} monitors={monitors} userId={session.user.id} chosen={chosen} selectMonitor={selectMonitor} hours={resourceHours} setHours={setResourceHours} device={gpu?.monitorId===monitor?.id?gpu?.device:undefined} setDevice={device=>setGpu(device&&monitor?{monitorId:monitor.id,device}:undefined)}/>}
     {tab==='alerts'&&<section className="panel serviceAlerts" aria-label="服务告警">
       <InferenceAlerts services={[service]} monitors={monitors} sampledAt={sampledAt} runtimeError={runtimeError} runtimePending={runtimePending} policies={policies}/>
       <AlertHistory key={service.id} service={service.id} userId={session.user.id}/>

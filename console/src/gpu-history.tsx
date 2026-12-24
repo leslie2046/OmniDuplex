@@ -50,7 +50,7 @@ export default function GpuHistory({monitorId,hours,setHours,device,setDevice}:{
   },[data])
   const refresh=()=>void query.refetch()
   return <section className="panel inferenceHistorySection" aria-label="GPU 历史趋势">
-    <div className="title"><div><h2>GPU 历史趋势</h2><small>所选实例 · 所选物理 GPU</small></div>
+    <div className="title"><div><h2>GPU 历史趋势</h2><small>监控实例 {monitorId} · 所选物理 GPU</small></div>
       <div className="tools inferenceHistoryFilters">
         <Select aria-label="历史时间范围" value={hours} onChange={v=>{setReading(null);setHours(v);setDevice(undefined)}} options={historyHours}/>
         {data?.devices.length?<Select className="inferenceGpuDevice" aria-label="历史 GPU 设备" virtual={false} value={device??data.selected_device_ref??undefined}
