@@ -7,7 +7,11 @@ from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, patch
 
 from omniduplex_native.api_tts_profile import REQUEST_KEY, SpeechUpdate
-from omniduplex_native.tts_stream import Append, TextStream, api_prompt, aura_plan, condition, plan, plan_api, submit_append
+from omniduplex_native.tts_stream import Append, TextStream, api_prompt, aura_plan, condition, plan, plan_api, route_native_append, submit_append
+
+
+class OmniClientError(ValueError):
+    pass
 
 
 class StreamTests(unittest.IsolatedAsyncioTestCase):
@@ -21,6 +25,7 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
             "vllm.tokenizers": NS(cached_tokenizer_from_config=lambda _: NS(
                 encode=lambda s, add_special_tokens: list(s.encode()))),
             "vllm_omni.engine.messages": NS(TextInputUpdate=NS),
+            "vllm_omni.errors": NS(OmniClientError=OmniClientError),
             "vllm_omni.engine.duplex.plugin": NS(PartialStageForward=NS),
             "vllm_omni.engine.duplex.sentence_tts": NS(
                 SentenceTtsOutput=lambda rid, text: NS(request_id=rid, text=text)),
@@ -126,3 +131,252 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(first.output.tts_final)
         self.req.final_stage_id = 2
         self.assertIsNone(feed("只输出文字", True))
+
+    def router_for_append(self):
+        self.router.request_states = {"turn": self.req}
+        self.router.duplex_session_config = NS(max_sessions=4)
+        self.router.plugin = NS(capabilities=lambda **kw: NS(supports_core_resumable_request=False))
+        self.router._handle_forward_failure = AsyncMock(return_value=True)
+        return self.router
+
+    async def test_native_append_rejection_is_scoped_to_exact_turn_and_next_is_usable(self):
+        router = self.router_for_append()
+        other = NS(request_id="parallel", session_owned=True)
+        router.request_states["parallel"] = other
+        async def reject_or_work(update):
+            if update.request_id == "turn":
+                raise OmniClientError("No active input stream for request turn")
+        self.pool.append_text.side_effect = reject_or_work
+        async def fail(request_id, stage, req, exc):
+            self.assertEqual(request_id, "turn")
+            self.assertEqual(stage, 3)
+            self.assertIs(req, self.req)
+            self.assertEqual(exc.code, "native_tts_input_stream_closed")
+            self.assertNotIn("request " + request_id, str(exc))
+            router.request_states.pop(request_id)
+            return True
+        router._handle_forward_failure.side_effect = fail
+        failed, succeeded = await asyncio.gather(
+            route_native_append(router, 3, self.req, Append([1], False)),
+            route_native_append(router, 3, other, Append([2], False)))
+        self.assertFalse(failed)
+        self.assertTrue(succeeded)
+        self.assertEqual(router._handle_forward_failure.await_count, 1)
+        next_request = NS(request_id="next", session_owned=True)
+        router.request_states["next"] = next_request
+        self.assertTrue(await route_native_append(router, 3, next_request, Append([], True)))
+        self.assertEqual([x.args[0].request_id for x in self.pool.append_text.await_args_list],
+                         ["turn","parallel","next"])
+
+    async def test_retired_request_is_not_forwarded_or_reported_as_new_turn(self):
+        router = self.router_for_append()
+        # A new owner has the same key but a different state, so even the
+        # original request ID is insufficient to justify a stale append.
+        router.request_states["turn"] = NS(request_id="turn")
+        self.assertFalse(await route_native_append(router, 3, self.req, Append([1], False)))
+        self.pool.append_text.assert_not_awaited()
+        router.request_states["turn"] = self.req
+        async def cancel_while_appending(update):
+            router.request_states.pop(update.request_id)
+            raise OmniClientError("No active input stream for request turn")
+        self.pool.append_text.side_effect = cancel_while_appending
+        self.assertFalse(await route_native_append(router, 3, self.req, Append([1], False)))
+        router._handle_forward_failure.assert_not_awaited()
+
+    async def test_unknown_failure_and_resident_scope_are_not_swallowed(self):
+        router = self.router_for_append()
+        for exc in (OmniClientError("No active input stream for request other"),
+                    OmniClientError("unrelated invalid input"), RuntimeError("engine dead"),
+                    asyncio.CancelledError()):
+            self.pool.append_text.side_effect = exc
+            with self.assertRaises(type(exc)):
+                await route_native_append(router, 3, self.req, Append([1], False))
+        router.plugin.capabilities = lambda **kw: NS(supports_core_resumable_request=True)
+        self.pool.append_text.side_effect = OmniClientError("No active input stream for request turn")
+        with self.assertRaises(OmniClientError):
+            await route_native_append(router, 3, self.req, Append([1], False))
+        router._handle_forward_failure.assert_not_awaited()
+
+
+class PinnedNativeAppendTests(unittest.IsolatedAsyncioTestCase):
+    async def test_actual_native_scheduler_router_and_runner_across_two_sessions(self):
+        """Run the pinned methods rather than translating their exception contract.
+
+        CPU CI can run the other fixtures without vLLM. The Native image build
+        (and OMNI_TTS_PINNED_SOURCE locally) runs this extracted-method test
+        against the actual patched package without GPU imports.
+        """
+        import ast
+        from pathlib import Path
+        from importlib.util import find_spec
+        from typing import cast
+        from unittest.mock import patch
+        root = os.environ.get("OMNI_TTS_PINNED_SOURCE")
+        if not root:
+            spec = find_spec("vllm_omni")
+            if spec is None or not spec.origin:
+                self.skipTest("pinned Native package not installed")
+            root = str(Path(spec.origin).parent)
+        root = Path(root)
+        from vllm_omni.errors import OmniClientError as NativeClientError
+
+        def methods(path, *names):
+            tree = ast.parse((root / path).read_text())
+            results = []
+            for name in names:
+                found = [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                         and n.name == name]
+                self.assertEqual(len(found), 1, (path,name))
+                results.append(found[0])
+            return results
+
+        def native_class(name, base, body, **values):
+            cls = ast.ClassDef(name=name,bases=[ast.Name(id="Base",ctx=ast.Load())],
+                               keywords=[],body=body,decorator_list=[],type_params=[])
+            module = ast.Module(body=[ast.ImportFrom(module="__future__",names=[ast.alias(name="annotations")],level=0),
+                                      cls],type_ignores=[])
+            scope = {"Base":base,**values}
+            exec(compile(ast.fix_missing_locations(module), "<pinned native methods>", "exec"),scope)
+            return scope[name]
+
+        update_cls = NS
+        scheduler_cls = native_class("Scheduler",object,
+            methods("core/sched/omni_ar_scheduler.py","append_text"))
+        core_cls = native_class("Core",object,
+            methods("engine/stage_engine_core_proc.py","omni_append_text"),
+            TextInputUpdate=update_cls,msgspec=NS(ValidationError=ValueError))
+        client_cls = native_class("Client",object,
+            methods("engine/stage_engine_core_client.py","append_text_async"),
+            cast=cast,AsyncMPClient=object,OmniClientError=NativeClientError)
+        pool_cls = native_class("StagePool",object,
+            methods("engine/stage_pool.py","append_text"),StageUnavailableError=RuntimeError)
+
+        class BaseRouter:
+            async def _route_output(self, stage, replica, output, req, metrics):
+                self.routed.append(req.request_id)
+        router_cls = native_class("Router",BaseRouter,
+            methods("engine/duplex_orchestrator.py","_route_output","_handle_forward_failure"),
+            duplex_is_auxiliary_request=lambda rid:False)
+        runner_cls = native_class("Runner",object,
+            methods("engine/duplex/session/runner.py","on_stage_failure"),
+            DuplexSessionState=NS(CLOSED="closed"),
+            settle_response_runtime=lambda *a,**kw:None)
+
+        scheduler=scheduler_cls()
+        scheduler.requests={}
+        scheduler._model_input_streams={}
+        core=core_cls()
+        core.scheduler=scheduler
+        client=client_cls()
+        gate=asyncio.Event()
+        pending=asyncio.Event()
+        wait_for={"a-old","a-stale"}
+        async def utility(method, update):
+            self.assertEqual(method,"omni_append_text")
+            if update.request_id in wait_for:
+                pending.set()
+                await gate.wait()
+            return core.omni_append_text(update)
+        client.call_utility_async=utility
+        pool=pool_cls()
+        pool.stage_type="ar"
+        pool.clients=[client]
+        pool.get_bound_replica_id=lambda rid:0
+        pool._llm_client=lambda index:client
+        router=router_cls()
+        router.stage_pools={3:pool}
+        router.duplex_session_config=NS(max_sessions=4)
+        router.plugin=NS(plan_partial_stage_output=lambda *a:Append([1],False),
+                         capabilities=lambda **kw:NS(supports_core_resumable_request=False))
+        router.request_states={}
+        router.routed=[]
+        router._cfg_tracker=NS(cleanup_parent=lambda rid:[])
+        retired, submitted, owners = [], [], {}
+
+        def make_runner(session_id):
+            runner=runner_cls()
+            events=[]
+            runner.session=NS(session_id=session_id,state="open",epoch=1,
+                capabilities=NS(supports_core_resumable_request=False),
+                active_request_id=None,active_response_id=None,
+                is_draining_request=lambda rid:False,
+                playback_for_response=lambda rid:NS(as_dict=lambda:{}),
+                release_zero_audio_response=lambda rid:None)
+            def end_response(**kw):
+                self.assertEqual(kw,{"commit_text":False,"seal_status":"failed"})
+                runner.session.active_response_id=None
+                runner.session.active_request_id=None
+            runner.session.end_response=end_response
+            runner.memory=NS(on_error=lambda *a:False)
+            runner._semantic_interrupt=NS(offer_error=lambda *a:False)
+            runner._retire_pending_function_output=lambda:True
+            runner._emit_error=lambda code,message:events.append(("error",code))
+            runner.emit=lambda event:events.append(("done",event["response_id"],event["status"],event["status_details"]["reason"]))
+            runner.plugin=router.plugin
+            return runner,events
+
+        a,a_events=make_runner("session-a")
+        b,b_events=make_runner("session-b")
+        def make_request(runner,rid,stream=True):
+            req=NS(request_id=rid,session_id=runner.session.session_id,session_owned=True,
+                   skip_legacy_stage_forward=False)
+            owners[rid]=runner
+            router.request_states[rid]=req
+            runner.session.active_request_id=rid
+            runner.session.active_response_id=rid+"-response"
+            scheduler.requests[rid]=NS(is_finished=lambda:False)
+            if stream:
+                scheduler._model_input_streams[rid]=NS(append=lambda tokens,final:submitted.append(rid))
+            return req
+        async def cleanup(ids,**kw):
+            self.assertTrue(kw["abort"])
+            self.assertFalse(kw["release_owners"])
+            retired.extend(ids)
+            for rid in ids:
+                router.request_states.pop(rid,None)
+                scheduler.requests.pop(rid,None)
+                scheduler._model_input_streams.pop(rid,None)
+        router._cleanup_request_ids=cleanup
+        router.session_manager=NS(runner_for_request_id=owners.get)
+        async def send(req):
+            await router._route_output(2,0,NS(),req,None)
+
+        with patch.dict(sys.modules,{"vllm_omni.engine.messages":NS(TextInputUpdate=update_cls)}):
+            bad=make_request(a,"a-old")
+            parallel=make_request(b,"b-turn")
+            # A is in the utility await. B can complete its distinct append;
+            # its next turn has independent scheduler and response identity.
+            first=asyncio.create_task(send(bad))
+            await asyncio.wait_for(pending.wait(),1)
+            await send(parallel)
+            second=make_request(b,"b-next")
+            scheduler._model_input_streams.pop("a-old")
+            gate.set()
+            await first
+            self.assertEqual(a_events,[
+                ("error","native_tts_input_stream_closed"),
+                ("done","a-old-response","failed","native_tts_input_stream_closed")])
+            self.assertFalse(b_events)
+            self.assertEqual(retired,["a-old"])
+            await send(second)
+            await send(make_request(a,"a-next"))
+            # Cancellation/VAD changes A's ownership during a later utility
+            # call. The same real native rejection may retire only its old
+            # state; it must not fail A's new response or B's current turn.
+            stale=make_request(a,"a-stale")
+            gate.clear()
+            pending.clear()
+            old=asyncio.create_task(send(stale))
+            await asyncio.wait_for(pending.wait(),1)
+            current=make_request(a,"a-new")
+            scheduler._model_input_streams.pop("a-stale")
+            gate.set()
+            await old
+            await send(current)
+            self.assertEqual(len(a_events),2)
+            self.assertFalse(b_events)
+            self.assertEqual(retired,["a-old","a-stale"])
+            self.assertEqual(submitted,["b-turn","b-next","a-next","a-new"])
+            self.assertEqual(router.routed,submitted)
+            self.assertEqual(a.session.active_request_id,"a-new")
+            self.assertEqual(b.session.active_request_id,"b-next")

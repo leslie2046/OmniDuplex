@@ -31,6 +31,7 @@ const turnFailures=new Map<string,string>([
   ['api_asr_turn_failed','这一轮语音识别失败，通话保持连接。'],
   ['api_llm_turn_failed','这一轮语言模型请求失败，通话保持连接。'],
   ['api_tts_turn_failed','这一轮语音合成失败，通话保持连接。'],
+  ['native_tts_input_stream_closed','这一轮本地语音合成提前结束，通话保持连接。'],
   ['request_context_budget_exceeded','这一轮内容超出模型上下文限制，请缩短后再试。'],
 ])
 

@@ -12,8 +12,12 @@ def apply(root):
         source = path.read_text()
         if body in source:
             return
-        if previous is not None and source.count(previous) == 1:
-            updated = source.replace(previous, body, 1)
+        previous = (previous,) if isinstance(previous, str) else (previous or ())
+        matches = [candidate for candidate in previous if source.count(candidate) == 1]
+        if len(matches) == 1:
+            updated = source.replace(matches[0], body, 1)
+        elif matches:
+            raise RuntimeError(f"Ambiguous TTS source in {relative}")
         else:
             if source.count(start) != 1:
                 raise RuntimeError(f"Unexpected TTS source in {relative}")
@@ -23,7 +27,7 @@ def apply(root):
         ast.parse(updated, filename=str(path))
         changes[path] = updated
 
-    routing = """        from omniduplex_native.tts_stream import Append, submit_append
+    old_routing = """        from omniduplex_native.tts_stream import Append, submit_append
         from omniduplex_native.api_tts_profile import SpeechUpdate
         if isinstance(plan, SpeechUpdate):
             if plan.text or plan.final:
@@ -34,10 +38,13 @@ def apply(root):
             req_state.skip_legacy_stage_forward = True
         elif plan is not None:
 """
+    routing = old_routing.replace("Append, submit_append", "Append, route_native_append").replace(
+        "            await submit_append(self.stage_pools[stage_id + 1], req_state.request_id, plan)",
+        "            if not await route_native_append(self, stage_id + 1, req_state, plan):\n                return")
     replace("engine/duplex_orchestrator.py",
             "        if plan is not None:\n            source_stage_id = self._partial_forward_source_stage",
             "            source_stage_id = self._partial_forward_source_stage",
-            routing, previous=routing.replace("[req_state.final_stage_id]", "[stage_id + 1]"))
+            routing, previous=(old_routing, old_routing.replace("[req_state.final_stage_id]", "[stage_id + 1]")))
     replace("model_executor/models/aura_omni/duplex/plugin.py",
             "        from vllm_omni.model_executor.models.aura_omni.duplex.sentence_tts import (",
             "    def commit_model_context(",

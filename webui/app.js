@@ -597,7 +597,7 @@ function receive(e){
    return;
  }
  if(t==="error"&&e.error?.code==="tool_result_timeout")return;
- if(t==="error"&&["api_asr_turn_failed","api_llm_turn_failed","api_tts_turn_failed","request_context_budget_exceeded"].includes(e.error?.code)){
+ if(t==="error"&&["api_asr_turn_failed","api_llm_turn_failed","api_tts_turn_failed","native_tts_input_stream_closed","request_context_budget_exceeded"].includes(e.error?.code)){
    // The owning response, if one exists, is retired by its failed response.done.
    // An isolated request error must not restore/stop another reply's audio.
    say(e.error.message||"本轮模型请求失败，可以继续对话。");return;
