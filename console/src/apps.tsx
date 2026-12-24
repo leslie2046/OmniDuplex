@@ -357,7 +357,7 @@ export default function Apps({session,route}:{session:Session;route:string}){
         {issuing&&<label>到期时间（{consoleZone(session.time_zone).label}，留空长期有效）<Input type="datetime-local" value={expiry} onChange={e=>setExpiry(e.target.value)}/></label>}
         {operation==='delete'&&<p>永久删除「{target?.name}」及其全部密钥？此操作无法撤销。</p>}
         {operation==='toggle'&&<p>{target?.enabled?'停用后断开当前连接，暂停密钥使用，保留配置。':'启用后将恢复未停用、未到期且未吊销的密钥。'}</p>}
-        {operation==='removeKey'&&<><p>永久删除「{key?.name}」的密钥 {key?.prefix}…？</p>
+        {operation==='removeKey'&&<>
           {key?.status==='active'&&<p>删除后密钥立即失效，依赖此密钥的客户端需要更换凭据。</p>}<Notice>立即生效，无法撤销。历史会话与审计记录将保留。</Notice></>}
         {operation==='disableKey'&&<p>停用密钥会让使用此密钥的连接将断开，可在列表重新启用。</p>}
         {error&&<Alert type="error" message={error}/>}
