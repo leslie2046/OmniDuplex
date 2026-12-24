@@ -65,7 +65,10 @@ sh scripts/pipeline.sh cascade restart tts-api
 | `qwen_audio` | `qwen-audio-3.1-tts-flash` | DashScope 双向 WebSocket，服务端处理文本边界。 [客户端事件](https://www.alibabacloud.com/help/en/model-studio/qwen-audio-tts-client-events) |
 | `qwen_realtime` | `qwen3-tts-flash-realtime` | Realtime WebSocket，以 `server_commit` 处理缓冲，`session.finish` 刷新尾部。 [客户端事件](https://www.alibabacloud.com/help/en/model-studio/qwen-tts-realtime-client-events) |
 | `cosyvoice` | `cosyvoice-v3.5-flash`、`cosyvoice-v3.5-plus` | DashScope 双向 WebSocket。文档明确完整句触发合成，结束时刷新尾部。 [WebSocket API](https://www.alibabacloud.com/help/en/model-studio/cosyvoice-websocket-api) |
-| `volcengine` | 账号开通的 `X-Api-Resource-Id`，如 `seed-tts-2.0` | 豆包合成或复刻的 V3 双向 WebSocket。 [V3 协议](https://www.volcengine.com/docs/6561/1329505) |
+| `volcengine` | `seed-icl-2.0`（复刻合成资源 ID） | 旧二进制双向 WebSocket。 [V3 协议](https://www.volcengine.com/docs/6561/1329505) |
+| `volcengine_seed3` | `doubao-seed-tts-3.0` | 新 JSON 双向 WebSocket：init/ready、增量 text、close 后收到 CLOSED 终止；API Key 鉴权、24 kHz PCM，逐回复连接。 [官方协议](https://docs.volcengine.com/docs/doubao-voice/seed-tts-3-0-websocket) · [系统音色列表](https://docs.volcengine.com/docs/doubao-voice/voice-list-3-0-1) |
+
+原 `seed-tts-2.0` 合成资源已退役，不再提供新选择或推理；旧数据库记录保留供管理员识别和手动更换。不会将既有应用或音色自动迁移至 3.0。
 | `minimax` | `speech-2.8-hd`、`speech-2.8-turbo` | `task_continue` 提交独立分段，默认使用客户端断句，逐段接收音频。 [WebSocket API](https://platform.minimaxi.com/docs/api-reference/speech-t2a-websocket) |
 | `xfyun_clone` | `x5_clone` 标准版 | WebSocket 分段输入，按 `status=0/1/2` 发送并递增 `seq`。 [标准版](https://www.xfyun.cn/doc/spark/reproduction.html) |
 | `xfyun_clone` | `x6_clone` 多风格版 | 确认完整文本后通过 WebSocket 发送一帧，头部和文本字段均为 `status=2`，`seq=0`。Base64 编码后最多 8000 字节，音频可分帧返回。 [多风格版](https://www.xfyun.cn/doc/spark/voiceclone.html) |
@@ -95,3 +98,5 @@ Worker 探针记录首次提交、首包、文本 EOF、音频时长、最大包
 托管 API TTS 的应用参数由 Console 网关校验，与 TTS 路由证明绑定后送到 Head。Head 验证证明后再写入私有运行配置。浏览器／SDK 的既有配置字段、供应商凭证和数据库结构不变。
 
 升级时将 Console API 与所有承接托管 API TTS 的 Native Head 配套发布。新旧混用不是托管 TTS 的兼容组合：先排空相关实例并暂缓接入，确认使用同版本后用原供应商新建会话，看到 `session.updated` 再恢复流量。不能只看 `/health`。不匹配时拒绝会话，不会静默回退到本地 TTS。
+
+火山 3.0 音色目录使用现有新版 API Key，不增加连接配置项：69 个去重系统音色从官方目录登记；打开音色管理时，按官方 [API Key 使用说明](https://docs.volcengine.com/docs/doubao-voice/api-key-usage) 和 [已购音色分页接口](https://docs.volcengine.com/docs/doubao-voice/batch-list-mega-tts-train-status-page-query-speaker-id-status)，尝试读取官方默认项目 `default` 的 Success / Active 已购复刻槽位，再通过 [3.0 音色查询](https://docs.volcengine.com/docs/doubao-voice/seed-tts-3-0-voice-query) 检验实际可用于 3.0 的 ID。接口具体示例仍为 IAM 签名，API Key 自动列表兼容性未获真实供应商验证，且不覆盖其他项目或未购买槽位；拒绝、接口错误及分页不全不会覆盖上次成功目录。已知 ID 可以在原页面添加并验证；试听复用同一 3.0 双向 WS。试听属于正式合成调用，可能产生费用或激活后付费音色，自动目录刷新不会试听或激活音色。

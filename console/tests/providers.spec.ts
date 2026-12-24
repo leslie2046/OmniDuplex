@@ -463,12 +463,12 @@ for(const width of [1440,390])test('vLLM 红线：保留模型和音色，去说
 test('火山引擎未配置：保留模型和状态，移除预置 TTS 提示',async({page})=>{
   await page.route('**/api/me',r=>r.fulfill({json:{csrf:'test',user:admin}}))
   await page.route('**/api/admin/providers',r=>r.fulfill({json:{providers:[],connections:[],
-    tts_presets:{volcengine:{'seed-tts-2.0':{preset:true,official_voices:266,custom_voices:0}}}}}))
+    tts_presets:{volcengine:{'doubao-seed-tts-3.0':{preset:true,official_voices:69,custom_voices:0}}}}}))
   await page.goto('/providers')
   await page.getByRole('button',{name:'TTS',exact:true}).click()
   await page.locator('.providerRail').getByRole('button',{name:/火山引擎/}).click()
   const presets=page.getByRole('region',{name:'预置 TTS 模型'})
-  await expect(presets).toContainText('seed-tts-2.0')
+  await expect(presets).toContainText('doubao-seed-tts-3.0')
   await expect(presets).toContainText('待配置连接')
   await expect(presets).not.toContainText('保存供应商连接后可管理自定义音色')
 })
@@ -478,7 +478,7 @@ const voiceProviders=[
   {id:'minimax',name:'MiniMax',model:'speech-2.8-hd',sync:true},
   {id:'qwen',name:'千问',model:'qwen-audio-3.1-tts-flash',sync:true},
   {id:'openai',name:'OpenAI',model:'gpt-4o-mini-tts'},
-  {id:'volcengine',name:'火山引擎',model:'seed-tts-2.0'},
+  {id:'volcengine',name:'火山引擎',model:'doubao-seed-tts-3.0',sync:true},
   {id:'xfyun',name:'讯飞开放平台',model:'x5_clone'},
 ]
 for(const {id,name,model,sync} of voiceProviders)for(const width of [1440,390]){
@@ -517,7 +517,9 @@ for(const {id,name,model,sync} of voiceProviders)for(const width of [1440,390]){
       const search=library.getByRole('textbox',{name:'搜索音色名称或 ID'})
       const row=library.getByRole('button',{name:'试听 示例音色'})
       await expect(search).toBeVisible()
-      const syncHint=library.getByText(new RegExp('保存 '+name+' API Key 后，系统将自动读取'))
+      const syncHint=id==='volcengine'
+        ? library.getByText('保存火山引擎 API Key 后，系统将尝试读取默认项目的复刻音色；系统音色来自官方目录。',{exact:true})
+        : library.getByText(new RegExp('保存 '+name+' API Key 后，系统将自动读取'))
       if(sync&&!configured)await expect(syncHint).toBeVisible()
       else await expect(syncHint).toHaveCount(0)
       if(configured)await expect(row).toBeEnabled()

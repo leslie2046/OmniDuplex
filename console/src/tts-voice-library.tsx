@@ -37,6 +37,7 @@ export function TTSVoiceLibrary({session,providerId,providerName,providerLogo,pr
   const list=useQuery({queryKey:key,queryFn:({signal})=>request<Voice[]>(root,undefined,undefined,undefined,signal)})
   const syncSupported=Boolean(model.tts_inventory?.voice_sync)
   const qwen=presetId==='qwen'
+  const seed3=presetId==='volcengine'&&model.model_id==='doubao-seed-tts-3.0'
   const systemCatalog=presetId==='qwen'&&(!syncSupported||model.model_id==='qwen-audio-3.1-tts-flash')
   const sync=useMutation({
     mutationFn:()=>request<Voice[]>(root+'/refresh',session.csrf,undefined,'POST'),
@@ -164,12 +165,12 @@ export function TTSVoiceLibrary({session,providerId,providerName,providerLogo,pr
         <Button onClick={()=>open({type:'import'})}>批量导入</Button>
         <Button type="primary" icon={<Icon name="Plus"/>} onClick={()=>open({type:'add'})}>添加自定义音色</Button>
       </div>}</div>
-      {!connected&&syncSupported&&<Notice>{'保存 '+providerName+' API Key 后，系统将自动读取'+(qwen?'账号':'系统与复刻')+'音色。'}</Notice>}
+      {!connected&&syncSupported&&<Notice>{seed3?'保存火山引擎 API Key 后，系统将尝试读取默认项目的复刻音色；系统音色来自官方目录。':'保存 '+providerName+' API Key 后，系统将自动读取'+(qwen?'账号':'系统与复刻')+'音色。'}</Notice>}
       {systemCatalog&&<small>系统音色来自百炼官方目录。{syncSupported&&'账号音色包括复刻与设计。'}</small>}
-      {sync.isPending&&<div role="status"><Spin size="small"/> 正在读取{qwen?'账号':'系统与复刻'}音色</div>}
-      {sync.isSuccess&&<small role="status">已从 {providerName} 读取{qwen?'账号':''}音色</small>}
+      {sync.isPending&&<div role="status"><Spin size="small"/> 正在读取{seed3?'默认项目复刻':qwen?'账号':'系统与复刻'}音色</div>}
+      {sync.isSuccess&&<small role="status">{seed3?'已读取默认项目中已购且可用的 3.0 复刻音色。':'已从 '+providerName+' 读取'+(qwen?'账号':'')+'音色'}</small>}
       {sync.isError&&<Alert type="error" message={model.tts_inventory?.voice_synced
-        ? '刷新失败，正在显示上次成功读取的音色。' : '无法读取'+(qwen?'账号':providerName)+'音色。'}
+        ? '刷新失败，正在显示上次成功读取的音色。' : seed3?'无法读取默认项目的复刻音色，请检查 API Key 权限或在本页按 ID 添加。':'无法读取'+(qwen?'账号':providerName)+'音色。'}
         action={<Button type="text" onClick={onConfigure}>连接配置</Button>}/>}
       {connected&&!canListen&&!list.isPending&&!list.isError&&<Notice>启用供应商和模型后可试听。</Notice>}
       {accountVoices&&!syncSupported&&<small>此模型使用账号音色。请在供应商平台取得与该模型匹配的音色 ID。</small>}

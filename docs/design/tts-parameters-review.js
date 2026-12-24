@@ -36,13 +36,12 @@ const ttsReview = (() => {
       instruction, language('Auto',[['Auto','自动'],['zh','中文'],['en','英语']]),
       ratio('rate','语速'), ratio('pitch','音调'), volume(), filter
     ]},
-    volcengine: {label:'火山引擎 · 豆包', model:'seed-tts-2.0', fields:[
-      speaker('zh_female_vv_uranus_bigtts',[['zh_female_vv_uranus_bigtts','Vivi 2.0'],['zh_female_xiaohe_uranus_bigtts','小何 2.0']]),
+    volcengine: {label:'火山引擎 · 豆包', model:'doubao-seed-tts-3.0', fields:[
+      speaker('multi_female_tuanzi_v3_uranus_bigtts',[['multi_female_tuanzi_v3_uranus_bigtts','团子 3.0'],['multi_male_taocheng_v3_uranus_bigtts','小天 3.0']]),
       instruction,
-      language('Auto',[['Auto','自动'],['zh-cn','中文'],['ja','日语'],['id','印尼语']],'可选语种随音色变化。'),
-      number('rate','语速',0,-50,100,1,'%', '0% 为原始语速，相当于 1×。'),
+      number('rate','语速',1,.5,2,.1,'倍'),
       number('pitch','音调',0,-12,12,1,'半音'),
-      number('volume','音量',0,-50,100,1,'%', '0% 为原始音量，相当于 1×。')
+      number('volume','音量',1,.5,2,.1,'倍')
     ]},
     minimax: {label:'MiniMax', model:'speech-2.8-turbo', fields:[
       speaker('female-shaonv',[['female-shaonv','少女音色 · female-shaonv'],['Chinese (Mandarin)_Gentle_Youth','温润青年']]),

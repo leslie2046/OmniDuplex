@@ -398,8 +398,8 @@ class CatalogTest(unittest.TestCase):
             ("xfyun_clone", "x5_clone", "clone", {"english_reading": False}),
             ("openai", "tts-1", "alloy", {"instructions": "calm"}),
             ("cosyvoice", "cosyvoice-v2", "longyingxiao", {"markdown": True}),
-            ("volcengine", "seed-tts-2.0", "zh_female_xiaohe_uranus_bigtts", {"dialect": "sichuan"}),
-            ("volcengine", "seed-tts-2.0", "zh_female_vv_uranus_bigtts", {"dialect": "sichuan", "language": "ja"}),
+            ("volcengine", "seed-icl-2.0", "zh_female_xiaohe_uranus_bigtts", {"dialect": "sichuan"}),
+            ("volcengine", "seed-icl-2.0", "zh_female_vv_uranus_bigtts", {"dialect": "sichuan", "language": "ja"}),
         ):
             with self.subTest(provider=provider, fields=fields), self.assertRaises(ValueError):
                 resolve_parameters(provider, model, voice, fields)
@@ -445,8 +445,13 @@ class CatalogTest(unittest.TestCase):
         for name in ADAPTERS:
             with self.subTest(name=name):
                 model = "x5_clone" if name == "xfyun_clone" else "model"
-                profile, *_, mode, fallback = settings_from_config({
-                    **common, "OMNI_TTS_API_PROVIDER": name, "OMNI_TTS_API_MODEL": model})
+                env = dict(common, OMNI_TTS_API_PROVIDER=name, OMNI_TTS_API_MODEL=model)
+                if name == "volcengine":
+                    env["OMNI_TTS_API_MODEL"] = "seed-icl-2.0"
+                if name == "volcengine_seed3":
+                    env["OMNI_TTS_API_MODEL"] = "doubao-seed-tts-3.0"
+                    env.pop("OMNI_TTS_API_APP_ID")
+                profile, *_, mode, fallback = settings_from_config(env)
                 self.assertNotIn("fake-key", repr(profile))
                 self.assertIsNone(fallback)
                 if not profile.streaming_input:

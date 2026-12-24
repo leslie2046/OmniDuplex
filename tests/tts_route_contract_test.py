@@ -26,7 +26,8 @@ CASES = {
     "qwen_audio": ("websocket", "qwen-audio-3.1-tts-flash"),
     "cosyvoice": ("websocket", "cosyvoice-v3.5-flash"),
     "minimax": ("websocket", "speech-2.8-turbo"),
-    "volcengine": ("websocket_binary", "seed-tts-2.0"),
+    "volcengine": ("websocket_binary", "seed-icl-2.0"),
+    "volcengine_seed3": ("websocket", "doubao-seed-tts-3.0"),
     "xfyun_clone": ("websocket", "x5_clone", "x6_clone"),
 }
 
