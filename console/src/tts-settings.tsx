@@ -12,9 +12,9 @@ export function useTtsCatalog(userId:number|string,enabled:boolean,appId?:string
     queryFn:()=>request<TTSChoice[]>('/api/me/apps/available-api-tts-models'+(appId?'?'+new URLSearchParams({app_id:appId}):''))})
 }
 
-export function TTSParameters({model,values,onApply,onDraft,inherited={},locked=false}:{
+export function TTSParameters({model,values,onApply,onDraft,inherited={},locked=false,groupAdvanced=false}:{
   model:TTSChoice;values:TTSValues;onApply?:(values:TTSValues)=>void;onDraft?:(values:TTSValues,invalid:boolean)=>void;
-  inherited?:TTSValues;locked?:boolean
+  inherited?:TTSValues;locked?:boolean;groupAdvanced?:boolean
 }){
   const [draft,setDraft]=useState(values)
   const change=(id:string,value:TTSValues[string]|undefined)=>setDraft(old=>{
@@ -52,17 +52,7 @@ export function TTSParameters({model,values,onApply,onDraft,inherited={},locked=
   }
   const defaultVoice=String(inherited.voice??model.default_voice??'')
   const voiceLabel=(v:string)=>model.voices.find(item=>item.id===v)?.name??v
-  return <div className="cfgParams appForm">
-    <div className="cfgScroll">
-      <div className="cfgRow"><div><strong>音色</strong><small>{inherited.voice!=null?'应用默认':'模型默认'} · {voiceLabel(defaultVoice)||'未设置'}</small></div>
-        <div className="cfgControl">
-          <Switch aria-label="自定义音色" checked={draft.voice!=null} disabled={locked} onChange={yes=>selectVoice(yes?voice:undefined)}/>
-          <Select aria-label="音色" showSearch optionFilterProp="label" disabled={locked||draft.voice==null} value={voice||undefined}
-            options={model.voices.map(v=>({value:v.id,label:v.name+' · '+v.id+' · '+(v.preset?'预置':'自定义')}))}
-            onChange={selectVoice}/>
-        </div>
-      </div>
-      {fields.map(([id,rule])=>{
+  const parameterFields=fields.map(([id,rule])=>{
         const active=draft[id]!==undefined
         const value=draft[id]??inherited[id]??rule.default
         const disabled=locked||!active
@@ -85,7 +75,18 @@ export function TTSParameters({model,values,onApply,onDraft,inherited={},locked=
                 onChange={e=>change(id,e.target.valueAsNumber)}/>}
           </div>
         </div>
-      })}
+      })
+  return <div className="cfgParams appForm">
+    <div className="cfgScroll">
+      <div className="cfgRow"><div><strong>音色</strong><small>{inherited.voice!=null?'应用默认':'模型默认'} · {voiceLabel(defaultVoice)||'未设置'}</small></div>
+        <div className="cfgControl">
+          <Switch aria-label="自定义音色" checked={draft.voice!=null} disabled={locked} onChange={yes=>selectVoice(yes?voice:undefined)}/>
+          <Select aria-label="音色" showSearch optionFilterProp="label" disabled={locked||draft.voice==null} value={voice||undefined}
+            options={model.voices.map(v=>({value:v.id,label:v.name+' · '+v.id+' · '+(v.preset?'预置':'自定义')}))}
+            onChange={selectVoice}/>
+        </div>
+      </div>
+      {groupAdvanced&&parameterFields.length?<details className="pgSettingsSection"><summary>更多供应商参数</summary>{parameterFields}</details>:parameterFields}
       {invalid&&<Alert type="error" message="请检查语音合成参数或音色。"/>}
     </div>
     {!locked&&onApply&&<div className="appFormActions">

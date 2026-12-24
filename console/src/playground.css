@@ -150,8 +150,8 @@
 }
 
 .pgPlaybackSetting { display:grid;min-width:0;gap:var(--od-space-2) }
-.pgSettingsTabs { display:flex;gap:var(--od-space-2);border-bottom:1px solid var(--od-line);margin-bottom:var(--od-space-3) }
-.pgSettingsTabs [role=tab][aria-selected=true] { color:var(--od-link);border-bottom:2px solid currentColor }
+.pgSettingsTabs { display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;border-bottom:1px solid var(--od-line);margin-bottom:var(--od-space-3) }
+.pgSettingsTabs [role=tab][aria-selected=true],.pgSettingsTabs [role=tab][aria-selected=true]:is(:hover,:focus-visible) { color:var(--od-link);border-bottom:2px solid currentColor }
 .labConfig [role=tabpanel][hidden] { display:none }
 .pgPlaybackSetting h3 { margin:var(--od-space-2) 0 0 }
 .pgPlaybackPresets { width:100%;border-collapse:collapse;table-layout:fixed;font-size:var(--od-caption);font-variant-numeric:tabular-nums }
@@ -193,3 +193,14 @@
   .turnTimingItem>span small { display:inline }
   .turnTimingControls .ant-btn,.turnTimingReading .ant-btn,.pgMessageActions .pgPerfButton { min-height:var(--od-hit) }
 }
+
+.pgSettingsTabs [role=tab] { min-width:0;padding-inline:0;font-size:var(--od-caption);white-space:nowrap;min-height:var(--od-hit) }
+.pgSettingsSection { border-top:1px solid var(--od-line);padding-block-start:var(--od-space-2);min-width:0 }
+.pgSettingsSection>summary { cursor:pointer;line-height:var(--od-hit);font-weight:600;overflow-wrap:anywhere }
+.pgSettingsSection>summary small { display:inline;font-weight:400;color:var(--od-muted) }
+.pgAdvancedBody { display:grid;gap:var(--od-space-3);padding:var(--od-space-3);background:var(--od-bg);border-radius:var(--od-control-radius);min-width:0 }
+.pgSamplingFields { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--od-space-2) }
+.pgModels dl { grid-template-columns:minmax(0,.9fr) minmax(0,1.35fr);gap:var(--od-space-2) var(--od-space-3) }
+.pgModels dd { text-align:start }
+.pgModels dd,.pgToolGrants code { overflow-wrap:anywhere }
+.pgOverrideFields dl { display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--od-space-2) }

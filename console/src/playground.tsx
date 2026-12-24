@@ -1,5 +1,6 @@
 import {localModel,modelName,useLocalModels} from './model-display'
 import {useTtsCatalog} from './tts-settings'
+import {findLlmChoice,useLlmCatalog} from './llm-catalog'
 import {MAX_EVENT_COUNT,MAX_EVENT_HISTORY_BYTES,RealtimeEventHistory,type WireEvent} from './realtime-event-history'
 import {immediateInterruptLabel} from './interruption-labels'
 import { Fragment, memo, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
@@ -10,14 +11,14 @@ import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Select, NativeSelect
 import { currentConsoleZone, request, type Session } from './client'
 import { consoleZone, zonedClock, type ConsoleTimeZone } from './console-time'
 import { navigate } from './router'
-import type { Schema } from './api-contract'
+import type { ApiResponse,Schema } from './api-contract'
 import { Call, type InputTiming, type Line, type OutputMode, type PacketTiming, type ToolRecord, type PlaygroundOverrides } from './call'
 import { useAppDefaults } from './session-defaults'
 import { LatencySummary, PlaygroundResponse } from './playground-performance'
-import { PlaygroundOverrideDialog, usePlaygroundToolGrants } from './playground-settings'
+import { PlaygroundOverrideDialog, usePlaygroundToolGrants, turnPreview } from './playground-settings'
 import { recordResponseLink, usePlaygroundTurns, type LiveTrace, type ResponseLinks, type Turn } from './playground-turns'
 import { LiveBrandWave, type WaveInput } from './playground-wave'
-import { DuckVolumeSetting,PlaybackBufferSetting,loadDuckVolume,saveDuckVolume } from './playground-playback-setting'
+import { DuckVolumeSetting,PlaybackBufferSetting,PlaybackBufferDetails,loadDuckVolume,saveDuckVolume } from './playground-playback-setting'
 import { loadPlaybackPreset,savePlaybackPreset,type PlaybackDiagnostics } from './playback-buffer'
 import { appModes, isRealtimeModel, canConnectApp, type RealtimeModel } from './app-modes'
 import './playground.css'
@@ -25,6 +26,9 @@ import './playground.css'
 type App = Schema['AppView']
 type RealtimeApp = App & { model: RealtimeModel }
 type Detail = { turn?: Turn; line: Line }
+const settingsTabs=['session','client','model','tools'] as const
+type SettingsTab=typeof settingsTabs[number]
+const settingsLabels={session:'会话参数',client:'客户端设置',model:'模型配置',tools:'会话工具'}
 type Phase = '未连接' | '连接中' | '通话中' | '已结束'
 
 type PositionedTool=ToolRecord & {afterLine?:string}
@@ -198,9 +202,21 @@ function recordTiming<T extends object>(history:Map<string,T>,id:string,update:T
 
 function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf:string;userId:number|string}) {
   const preferences=useAppDefaults(userId,app?.id)
-  const localInventory=useLocalModels(userId,Boolean(app)).data
+  const inventoryQuery=useLocalModels(userId,Boolean(app))
+  const localInventory=inventoryQuery.data
+  const llmCatalog=useLlmCatalog(userId,Boolean(app?.provider_model_id))
+  const asrCatalog=useQuery({queryKey:['available-api-asr-models',userId],enabled:Boolean(app?.asr_model_id),
+    queryFn:()=>request<ApiResponse<'/api/me/apps/available-api-asr-models'>>('/api/me/apps/available-api-asr-models')})
   const ttsCatalog=useTtsCatalog(userId,Boolean(app?.tts_model_id),app?.tts_model_id?app.id:undefined)
   const ttsModel=ttsCatalog.data?.find(item=>item.id===app?.tts_model_id)
+  const llmChoice=findLlmChoice(llmCatalog.choices,app?.provider_model_id??null,Boolean(app?.asr_model_id||app?.tts_model_id))
+  const asrModel=asrCatalog.data?.find(item=>item.id===app?.asr_model_id)
+  const localLabel=(role:Parameters<typeof localModel>[2])=>inventoryQuery.isPending?'读取中…':inventoryQuery.isError?'型号读取失败':localModel(localInventory,app,role)??'型号未上报'
+  const llmLabel=app?.provider_model_id&&app.provider_model_id!=='local-llm'
+    ?llmChoice?(llmChoice.model_id==='local'?localLabel('llm'):modelName(llmChoice)):llmCatalog.isPending?'读取中…':'当前绑定不可用'
+    :localLabel('llm')
+  const asrLabel=app?.asr_model_id?asrModel?modelName(asrModel):asrCatalog.isPending?'读取中…':'当前绑定不可用':localLabel('asr')
+  const ttsLabel=app?.tts_model_id?ttsModel?modelName(ttsModel):ttsCatalog.isPending?'读取中…':'当前绑定不可用':localLabel('tts')
   const grants=usePlaygroundToolGrants(app?.id,userId)
   const authorized=grants.data?.tools.filter(tool=>tool.selected)??[]
   const defaults=preferences.data&&{
@@ -217,11 +233,11 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const [playbackPreset,setPlaybackPreset]=useState(loadPlaybackPreset)
   const playbackDiagnostics=useRef<PlaybackDiagnostics|undefined>(undefined)
   const [duckVolume,setDuckVolume]=useState(loadDuckVolume)
-  const [settingsTab,setSettingsTab]=useState<'session'|'client'>('session')
-  function navigateSettingsTab(event:KeyboardEvent,active:'session'|'client'){
+  const [settingsTab,setSettingsTab]=useState<SettingsTab>('session')
+  function navigateSettingsTab(event:KeyboardEvent,active:SettingsTab){
     if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return
     event.preventDefault()
-    const target=event.key==='Home'?'session':event.key==='End'?'client':active==='client'?'session':'client'
+    const target=event.key==='Home'?'session':event.key==='End'?'tools':settingsTabs[(settingsTabs.indexOf(active)+(event.key==='ArrowRight'?1:settingsTabs.length-1))%settingsTabs.length]
     setSettingsTab(target)
     event.currentTarget.parentElement?.querySelector<HTMLElement>('#pg-settings-tab-'+target)?.focus()
   }
@@ -556,21 +572,23 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
       {config&&<div className="labConfig" id="labControls">
         <section className="panel">
           <div className="pgSettingsTabs" role="tablist" aria-label="Playground 配置">
-            {(['session','client'] as const).map(id=><Button key={id}
+            {settingsTabs.map(id=><Button key={id}
               type="text" role="tab" id={'pg-settings-tab-'+id} aria-selected={id===settingsTab}
               aria-controls={'pg-settings-'+id} tabIndex={id===settingsTab?0:-1}
               onClick={()=>setSettingsTab(id)} onKeyDown={event=>navigateSettingsTab(event,id)}>
-              {id==='session'?'会话参数':'客户端设置'}
+              {settingsLabels[id]}
             </Button>)}
           </div>
           <div id="pg-settings-session" className="appForm" role="tabpanel" tabIndex={0} hidden={settingsTab!=='session'} aria-labelledby="pg-settings-tab-session">
           <div className="title"><h2>会话参数</h2>{app&&<Button type="link" icon={<Icon name="SlidersHorizontal" size={16}/>} disabled={busy||!canOverride} onClick={()=>setAdjust(true)}>调整</Button>}</div>
-          <dl><dt>Temperature</dt><dd>{effective.temperature??defaults?.temperature??'服务默认'}</dd>
-            <dt>最大输出</dt><dd>{effective.max_tokens??defaults?.max_tokens??'服务默认'}</dd>
-            <dt>TTS 绑定</dt><dd>{app?.tts_model_id?ttsModel?modelName(ttsModel):ttsCatalog.isPending?'读取中…':'当前绑定不可用':localModel(localInventory,app,'tts')??'本地 TTS'}</dd>
-            <dt>发音人</dt><dd>{app?.tts_model_id?(effective.tts_parameters?.voice??app.tts_parameters?.voice??'模型默认'):(effective.tts_speaker??defaults?.tts_speaker??'服务默认')}</dd>
-            <dt>打断策略</dt><dd>{overlap==='semantic_interrupt'?'语义打断':overlap==='listen_only'?'播放期间聆听':overlap==='barge_in_on_speech'?immediateInterruptLabel:'服务默认'}</dd></dl>
-          <label className="pgPrompt">系统提示词<Input.TextArea rows={3} maxLength={8000} value={prompt} readOnly={busy||!canOverride} aria-label="系统提示词"
+          <small>{busy?'会话已连接，结束通话后可调整。':'调整只用于下次调试连接，不改应用默认值。'}</small>
+          <div className="pgSettingsSection"><h3>轮次与打断</h3>
+            <dl><dt>打断策略</dt><dd>{textOnly?'不适用':overlap==='semantic_interrupt'?'语义打断':overlap==='listen_only'?'播放期间聆听':overlap==='barge_in_on_speech'?immediateInterruptLabel:'服务默认'}</dd>
+              <dt>轮次检测</dt><dd>{textOnly?'不适用':turnPreview(preferences.data,defaults).mode}</dd>
+              {!textOnly&&turnPreview(preferences.data,defaults).preset&&<><dt>{defaults?.vad_mode==='server_vad'?'结束静音时长':'轮次判停'}</dt><dd>{turnPreview(preferences.data,defaults).preset}</dd></>}
+            </dl>
+          </div>
+          <label className="pgPrompt">对话 · 系统提示词<Input.TextArea rows={3} maxLength={8000} value={prompt} readOnly={busy||!canOverride} aria-label="系统提示词"
             onChange={e=>setInstructions(e.target.value)}/></label>
           <small>{defaults?.allow_override===false?'应用禁止客户端覆盖。':instructions===undefined?'应用默认 · 修改后用于下次调试连接':'临时提示词用于下次调试连接。'}</small>
           {!busy&&canOverride&&instructions!==undefined&&<Button type="link" onClick={()=>setInstructions(undefined)}>恢复应用提示词</Button>}
@@ -581,20 +599,33 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
               update={value=>{setPlaybackPreset(value);savePlaybackPreset(value)}}/>
             {showDuck&&<DuckVolumeSetting value={duckVolume} locked={busy}
               update={value=>{setDuckVolume(value);saveDuckVolume(value)}}/>}
+            <PlaybackBufferDetails preset={playbackPreset}/>
           </div>
-        </section>
-        <section className="panel"><div className="title"><h2>会话工具</h2>{app&&<Button type="link" href={'/apps/'+app.id+'/tools'}>授权</Button>}</div>
-          {grants.isPending&&app?<small>正在加载已授权工具…</small>:grants.isError?<Alert type="error" message="无法读取应用工具授权"
-            action={<Button type="link" onClick={()=>void grants.refetch()}>重试</Button>}/>:authorized.length?
-              <ul className="pgToolGrants" aria-label="已授权工具">{authorized.map(tool=><li key={tool.id}>
+          <div id="pg-settings-model" className="appForm pgModels" role="tabpanel" tabIndex={0} hidden={settingsTab!=='model'} aria-labelledby="pg-settings-tab-model">
+            <h2>模型配置</h2>
+            {app?<dl><dt>推理模式</dt><dd>{appModes[app.model]}</dd><dt>语音识别</dt><dd>{asrLabel}</dd>
+              <dt>语言模型</dt><dd>{llmLabel}</dd><dt>语音合成</dt><dd>{ttsLabel}</dd>
+              {app.model!=='aura'&&<><dt>响应判定</dt><dd>{localLabel('judge')}</dd></>}
+            </dl>:<small>请选择应用。</small>}
+          </div>
+          <div id="pg-settings-tools" className="appForm" role="tabpanel" tabIndex={0} hidden={settingsTab!=='tools'} aria-labelledby="pg-settings-tab-tools">
+          <div className="title"><h2>会话工具</h2>{app&&<small>应用内授权</small>}</div>
+          {!app?<small>请选择应用。</small>:grants.isPending?<small>正在加载已授权工具…</small>:grants.isError?<Alert type="error" message="无法读取应用工具授权"
+            action={<Button type="link" onClick={()=>void grants.refetch()}>重试</Button>}/>:
+            <details className="pgSettingsSection"><summary>已授权工具 <small>{authorized.length} 项</small></summary>
+              {authorized.length?<ul className="pgToolGrants" aria-label="已授权工具">{authorized.map(tool=><li key={tool.id}>
                 <div><code>{tool.name}</code><small>{tool.server}</small></div>
                 <small>{!grants.data?.executor_enabled?'执行器未启用':tool.available?'已授权':'暂不可用'}</small>
               </li>)}</ul>:<small>当前应用未授权云端工具。</small>}
+            </details>}
+            <details className="pgSettingsSection"><summary>调用限制</summary><dl><dt>最大调用轮数</dt><dd>{defaults?.max_tool_rounds??'服务默认'}</dd><dt>结果等待</dt><dd>{defaults?.tool_result_timeout_s!=null?defaults.tool_result_timeout_s+' 秒':'服务默认'}</dd></dl>
+              <small>显示应用配置，不修改授权或网关独立限制。</small></details>
+          </div>
         </section>
       </div>}
     </div>
-    {app&&defaults&&<PlaygroundOverrideDialog app={app} userId={userId} open={adjust} baseline={defaults} semanticSupported={semanticSupported} initial={overrides} prompt={instructions??''}
-      onClose={()=>setAdjust(false)} onApply={(value,prompt)=>{setOverrides(value);setInstructions(prompt||undefined);setAdjust(false)}}/>}
+    {app&&defaults&&<PlaygroundOverrideDialog app={app} userId={userId} open={adjust} baseline={defaults} semanticSupported={semanticSupported} initial={overrides} preferences={preferences.data} textOnly={textOnly}
+      onClose={()=>setAdjust(false)} onApply={value=>{setOverrides(value);setAdjust(false)}}/>}
     <Dialog title="Realtime 事件" width="min(1120px, calc(100% - 2 * var(--od-space-4)))"
       open={showEvents} footer={null} onCancel={()=>setShowEvents(false)}>
       {showEvents&&<EventLog events={events}/>}

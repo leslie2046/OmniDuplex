@@ -50,7 +50,14 @@ for(const width of [1440,390])test('Quick Access、三个模型选择器与 Play
   await expect(page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText(/本地LLM\/Qwen\/Managed-LLM · 托管实例/)).toBeVisible()
   await llm.press('Escape')
   await page.goto('/playground/mixed')
-  await expect(page.getByRole('tabpanel',{name:'会话参数'})).toContainText('本地TTS/Qwen/Managed-TTS')
+  await page.getByRole('tab',{name:'模型配置'}).click()
+  const model=page.getByRole('tabpanel',{name:'模型配置'})
+  await expect(model).toContainText('本地TTS/Qwen/Managed-TTS')
+  await expect(model).toContainText('本地LLM/Qwen/Managed-LLM')
+  await expect(model).toContainText('硅基流动 / Qwen/Qwen3-ASR-1.7B')
+  await expect(model).toContainText('本地Judge/Qwen/Managed-Judge')
+  await expect(model).not.toContainText('pm_internal_asr')
+  await expect(model.getByRole('combobox')).toHaveCount(0)
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
 })
 
@@ -92,4 +99,25 @@ test('全本地流水线四行显示真实型号，未上报时明确标记',asy
   for(const role of ['ASR','Judge','LLM','TTS'])
     await expect(models).toContainText('本地'+role+'/型号未上报')
   await expect(models).not.toContainText('Qwen3')
+})
+
+test('Playground 模型页按真实 API 绑定展示且不猜测未上报本地 Judge',async({page})=>{
+  await appFixture(page,{cascade:{local:{},managed:{}},aura:{local:{}}})
+  await page.route('**/api/me/apps',r=>r.fulfill({json:[{...localApp,provider_model_id:'pm_llm',tts_model_id:'pm_tts'}]}))
+  await page.route('**/api/me/apps/available-api-models',r=>r.fulfill({json:[
+    {id:'pm_llm',label:'硅基流动 / Qwen/Qwen3.5-9B',model_id:'Qwen/Qwen3.5-9B',provider_name:'硅基流动',binding_id:'pm_llm',binding_ids:['pm_llm'],profile:{features:[],parameters:[]}}
+  ]}))
+  await page.route('**/api/me/apps/available-api-tts-models*',r=>r.fulfill({json:[
+    {id:'pm_tts',provider_name:'MiniMax',model_id:'MiniMax/speech-2.6-turbo',parameters:{},voices:[]}
+  ]}))
+  await page.goto('/playground/mixed')
+  await page.getByRole('tab',{name:'模型配置'}).click()
+  const model=page.getByRole('tabpanel',{name:'模型配置'})
+  await expect(model).toContainText('硅基流动 / Qwen/Qwen3.5-9B')
+  await expect(model).toContainText('MiniMax / speech-2.6-turbo')
+  await expect(model).toContainText('本地Judge/型号未上报')
+  await expect(model.getByRole('combobox')).toHaveCount(0)
+  await expect(model).not.toContainText('pm_llm')
+  await expect(model).not.toContainText('pm_tts')
+  await expect(model).not.toContainText('MiniMax / MiniMax')
 })

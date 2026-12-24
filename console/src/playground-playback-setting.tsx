@@ -34,8 +34,13 @@ export function PlaybackBufferSetting({preset,locked,audioOut,update}:{
       value={preset} options={choices} virtual={false} disabled={locked} onChange={update}/>
     <small id="pgPlaybackPresetHelp">{help[preset]} 仅保存在当前浏览器，下次语音连接生效。</small>
     <small role="status">{locked?(audioOut?'本次生效：'+titles[preset]+'（通话中不可调整）':'本次语音输出关闭；启用后使用：'+titles[preset]):'下次连接：'+titles[preset]}</small>
-    <h3>三档参数对照 <small>只读</small></h3>
-    <table className="pgPlaybackPresets" aria-label="三档播放缓冲只读参数">
+  </div>
+}
+
+export function PlaybackBufferDetails({preset}:{preset:PlaybackPreset}){
+  return <details className="pgSettingsSection">
+    <summary>三档参数对照</summary>
+    <table className="pgPlaybackPresets" aria-label="三档播放缓冲参数">
       <thead><tr><th scope="col">参数</th>{columns.map(col=><th key={col} scope="col"
         aria-current={col===preset?'true':undefined} data-selected={col===preset}>{titles[col]}
         {col==='balanced'&&<><br/><small>默认</small></>}</th>)}</tr></thead>
@@ -44,7 +49,7 @@ export function PlaybackBufferSetting({preset,locked,audioOut,update}:{
           col==='none'?'不适用':playbackPresets[col][key]+' ms'}</td>)}</tr>)}</tbody>
     </table>
     <small>P1、P2 是攒够的音频时长，不是固定等待；P3 是单次攒包等待上限。只影响浏览器播放排程，不改变首包到达时间或应用设置。</small>
-  </div>
+  </details>
 }
 
 export function DuckVolumeSetting({value,locked,update}:{value:number;locked:boolean;update:(value:number)=>void}){
