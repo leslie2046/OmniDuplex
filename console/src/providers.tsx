@@ -106,6 +106,10 @@ export default function ProvidersPanel({session}:{session:Session}){
   const [authMode,setAuthMode]=useState<'api_key'|'app_access'>('api_key')
   const [checkCredentials,setCheckCredentials]=useState(false)
   const [clearKey,setClearKey]=useState(false)
+  const [catalogAK,setCatalogAK]=useState('')
+  const [catalogSK,setCatalogSK]=useState('')
+  const [catalogProject,setCatalogProject]=useState('')
+  const [clearCatalog,setClearCatalog]=useState(false)
   const [enabled,setEnabled]=useState(true)
   const [modelId,setModelId]=useState('')
   const [modelKind,setModelKind]=useState<Kind>('llm')
@@ -165,6 +169,7 @@ export default function ProvidersPanel({session}:{session:Session}){
     setApiKey(id==='xfyun'||id==='volcengine'?'':maskedApiKey(next.provider))
     setAuthMode(next.provider?.credential_mode??'api_key')
     setAppId('');setApiSecret('');setKeyVisible(false);setSecretVisible(false);setClearKey(false);setCheckCredentials(false)
+    setCatalogAK('');setCatalogSK('');setCatalogProject(next.provider?.voice_catalog_project??'');setClearCatalog(false)
     setEnabled(true);setModelId('');setModelKind(next.type==='model'?next.kind??'llm':'llm')
   }
   async function refresh(){
@@ -202,15 +207,26 @@ export default function ProvidersPanel({session}:{session:Session}){
         return
       }
     }
+    if(editor.type==='provider'&&isVolcengine&&!clearCatalog){
+      const savedProject=editor.provider?.voice_catalog_project
+      const ak=catalogAK.trim(),sk=catalogSK.trim(),project=catalogProject.trim()
+      if(Boolean(ak)!==Boolean(sk)||((ak||sk||project||savedProject)&&(!project||(!savedProject&&!ak)))){
+        setError('音色目录配置需要项目名称及完整 AK/SK；已保存的密钥留空可保留。')
+        return
+      }
+    }
     void run(async()=>{
       if(editor.type==='provider'){
         const p=editor.provider
         const changed=clearKey||!!apiKey&&(isXfyun||isVolcengine||apiKey!==maskedApiKey(p))
         if(changed&&!clearKey&&[apiKey,appId,apiSecret].some(containsMask))throw Error('请输入完整的新凭据，不要保留脱敏占位符。')
         const credential=clearKey?'':structured?JSON.stringify({app_id:appId.trim(),key:apiKey.trim(),...(isXfyun?{secret:apiSecret.trim()}:{})}):apiKey.trim()
-        const spec={name:p?.name||editor.preset?.name||'',base_url:url.trim(),enabled:p?.enabled??true,...(changed?{api_key:credential}:{})} satisfies ApiBody<'/api/admin/providers','post'>
+        const catalogChanged=isVolcengine&&(clearCatalog||!!catalogAK.trim()||catalogProject.trim()!==(p?.voice_catalog_project??''))
+        const catalogValue=clearCatalog?null:{project:catalogProject.trim(),...(catalogAK.trim()?{access_key_id:catalogAK.trim(),secret_access_key:catalogSK.trim()}:{})}
+        const spec={name:p?.name||editor.preset?.name||'',base_url:url.trim(),enabled:p?.enabled??true,...(changed?{api_key:credential}:{}),
+          ...(catalogChanged?{voice_catalog:catalogValue}:{})} satisfies ApiBody<'/api/admin/providers','post'>
         const result=await request<Provider>(p?root+'/'+p.id:root,session.csrf,p?{...spec,version:p.version}:spec,p?'PATCH':'POST')
-        setApiKey('');setAppId('');setApiSecret('');setSelected(result.id);reset()
+        setApiKey('');setAppId('');setApiSecret('');setCatalogAK('');setCatalogSK('');setSelected(result.id);reset()
       }else if(editor.type==='model'){
         const spec={model_id:modelId.trim(),alias:modelId.trim(),kind:modelKind,enabled} satisfies ApiBody<'/api/admin/providers/{provider_id}/models','post'>
         await request(root+'/'+editor.provider.id+'/models',session.csrf,spec,'POST')
@@ -273,7 +289,7 @@ export default function ProvidersPanel({session}:{session:Session}){
   if(voiceProvider&&voiceModel)return <TTSVoiceLibrary key={voiceModel.id} session={session}
     providerId={voiceProvider.id} providerName={voiceProvider.name} providerLogo={<ProviderLogo name={voiceProvider.name}/>}
     presetId={presetFor(voiceProvider.name)?.id} connected={connected(voiceProvider,voiceModel)}
-    providerEnabled={voiceProvider.enabled} model={voiceModel} onConfigure={()=>{
+    providerEnabled={voiceProvider.enabled} voiceCatalogConfigured={!!voiceProvider.voice_catalog_project} model={voiceModel} onConfigure={()=>{
       setVoiceLibrary(undefined)
       open({type:'provider',provider:voiceProvider,preset:pendingPreset(voiceProvider)})
     }} onClose={()=>{restoreVoiceFocus.current=voiceModel.id;setVoiceLibrary(undefined)}}/>
@@ -356,7 +372,7 @@ export default function ProvidersPanel({session}:{session:Session}){
     </>}
     <Dialog {...(editor?.type==='import'?{width:940}:{})} open={!!editor} title={title} confirmLoading={busy} danger={editor?.type==='disable'||editor?.type==='remove'} okText={editor?.type==='remove'?'确认移除':editor?.type==='import'?'添加所选模型':editor?.type==='model'?'添加模型':editor?.type==='disable'?'确认停用':'保存配置'}
       okButtonProps={{disabled:busy|| (editor?.type==='provider'?!url.trim():editor?.type==='model'?!modelId.trim():editor?.type==='import'?!picked.length||!!error:false)}} onOk={save}
-      onCancel={()=>{if(!busy){setApiKey('');setAppId('');setApiSecret('');setEditor(undefined)}}}>
+      onCancel={()=>{if(!busy){setApiKey('');setAppId('');setApiSecret('');setCatalogAK('');setCatalogSK('');setEditor(undefined)}}}>
       {editor&&<div className="appForm">
         {editor.type==='provider'&&<><label>服务器 URL<Input autoFocus maxLength={1024} value={url} onChange={e=>setUrl(e.target.value)} placeholder="https://gateway.example.com/v1"/></label>
           <small>{(editor.preset||presetFor(editor.provider?.name||''))?.local?'自托管地址须从生产 Worker 可达。':'仅允许官方 API 地址。'}</small>
@@ -372,6 +388,20 @@ export default function ProvidersPanel({session}:{session:Session}){
               setClearKey(v=>!v);setApiKey(clearKey&&!isXfyun&&!isVolcengine?maskedApiKey(editor.provider):'')
               setAppId('');setApiSecret('');setKeyVisible(false);setSecretVisible(false);setCheckCredentials(false)
             }}>{clearKey?'撤销清除':isXfyun||isVolcengine?'清除凭据':'清除 API Key'}</Button></div>}
+          {isVolcengine&&<>
+            <small>音色目录 · 仅使用具备指定项目音色查询权限的 IAM 凭据，不用于合成。</small>
+            <label>Access Key ID<Input aria-label="音色目录 Access Key ID" type="password" autoComplete="new-password"
+              value={catalogAK} maxLength={256} disabled={clearCatalog} onChange={e=>setCatalogAK(e.target.value)}
+              placeholder={editor.provider?.voice_catalog_project?'已保存，留空保留':'填写 Access Key ID'}/></label>
+            <label>Secret Access Key<Input aria-label="音色目录 Secret Access Key" type="password" autoComplete="new-password"
+              value={catalogSK} maxLength={256} disabled={clearCatalog} onChange={e=>setCatalogSK(e.target.value)}
+              placeholder={editor.provider?.voice_catalog_project?'已保存，留空保留':'填写 Secret Access Key'}/></label>
+            <label>项目名称<Input aria-label="音色目录项目名称" value={catalogProject} maxLength={128} disabled={clearCatalog}
+              onChange={e=>setCatalogProject(e.target.value)} placeholder="填写火山引擎项目名称"/></label>
+            {!!editor.provider?.voice_catalog_project&&<div className="catalogLine"><small>{clearCatalog?'保存后清除音色目录凭据':'目录凭据已保存'}</small>
+              <Button type="link" danger={!clearCatalog} onClick={()=>{setClearCatalog(v=>!v);setCatalogAK('');setCatalogSK('');setCatalogProject(editor.provider?.voice_catalog_project??'')}}>
+                {clearCatalog?'撤销清除':'清除目录凭据'}</Button></div>}
+          </>}
           {editor.provider?.connection_ref&&<Notice>保存后将由静态连接迁移到数据库凭据，请确认托管 Head 已配置。</Notice>}</>}
         {editor.type==='model'&&<><label>模型类型<Select aria-label="模型类型" value={modelKind} options={editor.kind==='tts'
           ?[{value:'tts',label:'TTS'}]:[{value:'llm',label:'LLM'},{value:'asr',label:'ASR'}]} onChange={setModelKind}/></label>

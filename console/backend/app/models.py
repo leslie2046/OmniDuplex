@@ -260,6 +260,7 @@ class ModelProvider(Base):
     connection_ref: Mapped[str | None] = mapped_column(String(64))  # Cleared when a legacy provider is reconfigured.
     preset_id: Mapped[str | None] = mapped_column(String(32))
     credential_ciphertext: Mapped[str | None] = mapped_column(Text)
+    voice_catalog_ciphertext: Mapped[str | None] = mapped_column(Text)
     enabled: Mapped[bool] = mapped_column(default=True)
     version: Mapped[int] = mapped_column(default=1)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())

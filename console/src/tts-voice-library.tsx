@@ -25,9 +25,9 @@ function csv(source:string, existing:Voice[]){
   })
 }
 
-export function TTSVoiceLibrary({session,providerId,providerName,providerLogo,presetId,connected,providerEnabled,model,onClose,onConfigure}:{
+export function TTSVoiceLibrary({session,providerId,providerName,providerLogo,presetId,connected,providerEnabled,voiceCatalogConfigured,model,onClose,onConfigure}:{
   session:Session;providerId:string;providerName:string;providerLogo:ReactNode;presetId?:string;
-  connected:boolean;providerEnabled:boolean;model:Schema['ModelView'];onClose:()=>void;onConfigure:()=>void
+  connected:boolean;providerEnabled:boolean;voiceCatalogConfigured?:boolean;model:Schema['ModelView'];onClose:()=>void;onConfigure:()=>void
 }){
   const saved=model.version>0
   const providerRoot='/api/admin/providers'
@@ -37,7 +37,9 @@ export function TTSVoiceLibrary({session,providerId,providerName,providerLogo,pr
   const list=useQuery({queryKey:key,queryFn:({signal})=>request<Voice[]>(root,undefined,undefined,undefined,signal)})
   const syncSupported=Boolean(model.tts_inventory?.voice_sync)
   const qwen=presetId==='qwen'
-  const seed3=presetId==='volcengine'&&model.model_id==='doubao-seed-tts-3.0'
+  const volcengine=presetId==='volcengine'
+  const seed3=volcengine&&model.model_id==='doubao-seed-tts-3.0'
+  const catalogReady=!volcengine||Boolean(voiceCatalogConfigured)
   const systemCatalog=presetId==='qwen'&&(!syncSupported||model.model_id==='qwen-audio-3.1-tts-flash')
   const sync=useMutation({
     mutationFn:()=>request<Voice[]>(root+'/refresh',session.csrf,undefined,'POST'),
@@ -51,10 +53,10 @@ export function TTSVoiceLibrary({session,providerId,providerName,providerLogo,pr
   const started=useRef(false)
   const refresh=sync.mutate
   useEffect(()=>{
-    if(!syncSupported||!saved||!connected||started.current)return
+    if(!syncSupported||!saved||!connected||!catalogReady||started.current)return
     started.current=true
     refresh()
-  },[syncSupported,saved,connected,refresh])
+  },[syncSupported,saved,connected,catalogReady,refresh])
   const voices=list.data??[]
   const canManage=saved&&connected&&!list.isError&&!list.isPending
   const canListen=canManage&&providerEnabled&&model.enabled
@@ -75,7 +77,7 @@ export function TTSVoiceLibrary({session,providerId,providerName,providerLogo,pr
   const previewCall=useRef<{controller:AbortController;url?:string}|undefined>(undefined)
   const voiceSource=(v:Voice)=>syncSupported?v.source??(v.preset?'system':'manual'):v.preset?'preset':'custom'
   const sourceLabels:Record<string,string>={system:'系统',clone:'复刻',account:'账号音色',manual:'手动添加',preset:'官方预置',custom:'自定义'}
-  const sources=syncSupported?[...(!qwen||systemCatalog?['system']:[]),qwen?'account':'clone','manual']:['preset','custom']
+  const sources=syncSupported?[...((!qwen&&!volcengine)||systemCatalog||seed3?['system']:[]),qwen?'account':'clone','manual']:['preset','custom']
   const table=voices.filter(v=>(!source||source===voiceSource(v))&&
     (v.name+' '+v.id).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
   const pages=Math.max(1,Math.ceil(table.length/PAGE_SIZE))
@@ -158,19 +160,20 @@ export function TTSVoiceLibrary({session,providerId,providerName,providerLogo,pr
     </div>
     <section className="panel ttsVoiceContent" aria-labelledby="tts-voice-title">
       <div className="title"><h2 id="tts-voice-title">音色管理</h2>{syncSupported?<div className="tools">
-        {connected?<><Button disabled={busy||sync.isPending} onClick={()=>refresh()}>{sync.isPending?'正在读取':'刷新音色'}</Button>
+        {connected?<><Button disabled={busy||sync.isPending||!catalogReady} onClick={()=>refresh()}>{sync.isPending?'正在读取':'刷新音色'}</Button>
           <Button disabled={!canManage||sync.isPending} onClick={()=>open({type:'add'})}>添加音色 ID</Button></>:
           <Button type="primary" onClick={onConfigure}>连接配置</Button>}
       </div>:canManage&&<div className="tools">
         <Button onClick={()=>open({type:'import'})}>批量导入</Button>
         <Button type="primary" icon={<Icon name="Plus"/>} onClick={()=>open({type:'add'})}>添加自定义音色</Button>
       </div>}</div>
-      {!connected&&syncSupported&&<Notice>{seed3?'保存火山引擎 API Key 后，系统将尝试读取默认项目的复刻音色；系统音色来自官方目录。':'保存 '+providerName+' API Key 后，系统将自动读取'+(qwen?'账号':'系统与复刻')+'音色。'}</Notice>}
+      {volcengine&&syncSupported&&!catalogReady&&<Notice>配置火山引擎 AK/SK 与项目名称后，系统将自动读取{seed3?'官方预置及复刻':'复刻'}音色。{connected&&'已有音色仍可使用，也可按 ID 添加。'}{connected&&<Button type="link" onClick={onConfigure}>连接配置</Button>}</Notice>}
+      {!volcengine&&!connected&&syncSupported&&<Notice>{'保存 '+providerName+' API Key 后，系统将自动读取'+(qwen?'账号':'系统与复刻')+'音色。'}</Notice>}
       {systemCatalog&&<small>系统音色来自百炼官方目录。{syncSupported&&'账号音色包括复刻与设计。'}</small>}
-      {sync.isPending&&<div role="status"><Spin size="small"/> 正在读取{seed3?'默认项目复刻':qwen?'账号':'系统与复刻'}音色</div>}
-      {sync.isSuccess&&<small role="status">{seed3?'已读取默认项目中已购且可用的 3.0 复刻音色。':'已从 '+providerName+' 读取'+(qwen?'账号':'')+'音色'}</small>}
+      {sync.isPending&&<div role="status"><Spin size="small"/> 正在读取{volcengine?(seed3?'系统与复刻':'复刻'):qwen?'账号':'系统与复刻'}音色</div>}
+      {sync.isSuccess&&<small role="status">{volcengine?'已读取'+(seed3?'官方预置及':'')+'当前项目可用的复刻音色。':'已从 '+providerName+' 读取'+(qwen?'账号':'')+'音色'}</small>}
       {sync.isError&&<Alert type="error" message={model.tts_inventory?.voice_synced
-        ? '刷新失败，正在显示上次成功读取的音色。' : seed3?'无法读取默认项目的复刻音色，请检查 API Key 权限或在本页按 ID 添加。':'无法读取'+(qwen?'账号':providerName)+'音色。'}
+        ? '刷新失败，正在显示上次成功读取的音色。' : volcengine?'无法读取音色，请检查目录凭据、项目及语音合成授权，也可按 ID 添加。':'无法读取'+(qwen?'账号':providerName)+'音色。'}
         action={<Button type="text" onClick={onConfigure}>连接配置</Button>}/>}
       {connected&&!canListen&&!list.isPending&&!list.isError&&<Notice>启用供应商和模型后可试听。</Notice>}
       {accountVoices&&!syncSupported&&<small>此模型使用账号音色。请在供应商平台取得与该模型匹配的音色 ID。</small>}

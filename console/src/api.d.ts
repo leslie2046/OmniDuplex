@@ -3348,6 +3348,7 @@ export interface components {
             name: string;
             /** Version */
             version: number;
+            voice_catalog?: components["schemas"]["VoiceCatalogCredentials"] | null;
         };
         /** ProviderInput */
         ProviderInput: {
@@ -3364,6 +3365,7 @@ export interface components {
             enabled: boolean;
             /** Name */
             name: string;
+            voice_catalog?: components["schemas"]["VoiceCatalogCredentials"] | null;
         };
         /** ProviderProbeRequest */
         ProviderProbeRequest: {
@@ -3498,6 +3500,8 @@ export interface components {
             name: string;
             /** Version */
             version: number;
+            /** Voice Catalog Project */
+            voice_catalog_project?: string | null;
         };
         /** RecoveryRequest */
         RecoveryRequest: {
@@ -4272,6 +4276,18 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /**
+         * VoiceCatalogCredentials
+         * @description Separate read-only management credential; never sent to the TTS worker.
+         */
+        VoiceCatalogCredentials: {
+            /** Access Key Id */
+            access_key_id?: string | null;
+            /** Project */
+            project: string;
+            /** Secret Access Key */
+            secret_access_key?: string | null;
         };
         /** VoiceDelete */
         VoiceDelete: {

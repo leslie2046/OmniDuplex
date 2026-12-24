@@ -5,7 +5,13 @@ from unittest.mock import patch
 
 import httpx
 import pytest
-from app.volcengine_voice_catalog import list_clone_candidates, query_clone
+from app.volcengine_voice_catalog import (list_clone_candidates, query_clone, openapi_request, SEED3_MODEL, ICL2_MODEL)
+
+
+async def fetch_clones(client, model=SEED3_MODEL):
+    async def request(url, body):
+        return await openapi_request(client, {"ak":"fixture-ak","sk":"fixture-sk"},url,body)
+    return await list_clone_candidates(request,"project-fixture",model)
 
 
 def run_async(fn):
@@ -22,9 +28,9 @@ async def test_paginated_read_only_discovery_and_distinct_account_key():
         body = json.loads(req.content)
         calls.append((req.url.host, body))
         if req.url.host == "open.volcengineapi.com":
-            assert req.headers["X-Api-Key"] == "fixture-tts"
-            assert "Authorization" not in req.headers
-            assert body["ProjectName"] == "default"
+            assert "fixture-ak/" in req.headers["Authorization"]
+            assert "X-Api-Key" not in req.headers and "fixture-sk" not in str(req.headers)
+            assert body["ProjectName"] == "project-fixture"
             state = body["State"]
             assert "MaxResults" not in body and "NextToken" not in body
             page = body["PageNumber"]
@@ -43,7 +49,7 @@ async def test_paginated_read_only_discovery_and_distinct_account_key():
         return httpx.Response(200,json={"speaker_id":vid,"status":2,"speaker_status":[{"model_type":5 if vid=="S_1" else 4,"demo_audio":"do not fetch"}]})
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         with patch("app.volcengine_voice_catalog.PAGE_SIZE",1):
-            candidates = await list_clone_candidates(client,"fixture-tts")
+            candidates = await fetch_clones(client)
         assert candidates == {"S_1":"One","S_2":"Two","S_3":"Three"}
         assert (await query_clone(client,"fixture-tts","S_1","One")).source == "clone"
         assert await query_clone(client,"fixture-tts","S_2","Two") is None
@@ -59,7 +65,7 @@ async def test_invalid_or_unavailable_directory_is_not_empty_success():
                             (200,{"ResponseMetadata":{},"Result":{"ProjectName":"other","Statuses":[],"NextToken":""}})]:
         async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _:httpx.Response(status,json=payload))) as client:
             with pytest.raises((httpx.HTTPError,ValueError)):
-                await list_clone_candidates(client,"fixture-tts")
+                await fetch_clones(client)
 
 
 @run_async
@@ -85,7 +91,7 @@ async def test_page_number_mode_avoids_explorer_invalid_parameter():
             "PageNumber":1,"PageSize":100,"TotalCount":0,"Statuses":[],
             "NextToken":None if body["State"]=="Active" else ""}})
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-        assert await list_clone_candidates(client,"fixture-tts") == {}
+        assert await fetch_clones(client) == {}
     assert [body["State"] for body in requests] == ["Success","Active"]
     assert all(set(body) == {"ProjectName","SpeakerIDs","State","PageNumber","PageSize"} for body in requests)
 
@@ -106,4 +112,114 @@ async def test_partial_or_repeated_pages_rejected():
         with patch("app.volcengine_voice_catalog.PAGE_SIZE",1):
             async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
                 with pytest.raises(ValueError):
-                    await list_clone_candidates(client,"fixture-tts")
+                    await fetch_clones(client)
+
+
+def test_actual_model_details_distinguish_icl2_and_seed3():
+    from app.volcengine_voice_catalog import clone_supports_model, ICL2_MODEL, SEED3_MODEL
+    # Sanitized structure from user's HTTP 200 response; no account IDs,
+    # signed audio URLs, avatar URLs, or personal names from the attachment.
+    icl = {"ModelType":5,"IclSpeakerId":"ICL_fixture_2","ResourceID":"seed-icl-2.0",
+           "SupportedModels":[{"Model":"seed-tts-2.0-standard","SupportedLanguages":["zh-cn"]},
+                              {"Model":"seed-tts-2.0-omni","SupportedLanguages":["zh-cn"]}]}
+    seed3 = {"ModelType":5,"IclSpeakerId":"ICL_fixture_3","ResourceID":"volc.seedtts3.default",
+             "SupportedModels":[{"Model":"doubao-seed-tts-3.0","SupportedLanguages":["zh-cn"]}]}
+    old = {"ModelType":1,"IclSpeakerId":"ICL_fixture_1","ResourceID":"seed-icl-1.0",
+           "SupportedModels":[{"Model":"","SupportedLanguages":["zh-cn"]}]}
+    def row(*models):
+        return {"SpeakerID":"S_fixture","ResourceID":"seed-icl-2.0","State":"Success",
+                "Alias":"fixture","ModelTypeDetails":list(models)}
+    assert clone_supports_model(row(icl,seed3,old),ICL2_MODEL) is True
+    assert clone_supports_model(row(icl,seed3,old),SEED3_MODEL) is True
+    assert clone_supports_model(row(icl),SEED3_MODEL) is False
+    assert clone_supports_model(row(seed3),ICL2_MODEL) is False
+    assert clone_supports_model(row(old),ICL2_MODEL) is False
+    assert clone_supports_model(row(),SEED3_MODEL) is False
+    assert clone_supports_model({"SpeakerID":"S_fixture"},SEED3_MODEL) is None
+    with pytest.raises(ValueError):
+        clone_supports_model(row({"ModelType":5,"ResourceID":"seed-icl-2.0"}),ICL2_MODEL)
+
+
+def test_system_catalog_requires_exact_resource():
+    from app.volcengine_voice_catalog import voice_catalog_entry
+    row = {"VoiceType":"multi_fixture_v3_uranus_bigtts","Name":"fixture","ResourceID":"volc.seedtts3.default"}
+    voice = voice_catalog_entry(row,"volc.seedtts3.default")
+    assert voice.source == "system" and voice.preset and voice.name == "fixture"
+    with pytest.raises(ValueError):
+        voice_catalog_entry(row,"seed-icl-2.0")
+
+
+@run_async
+async def test_icl2_independent_voice_validation_uses_legacy_speech_domain_not_openapi():
+    from app.volcengine_voice_catalog import ICL2_MODEL, SEED3_MODEL
+    hosts = []
+    def handler(req):
+        hosts.append(req.url.host)
+        assert req.headers["X-Api-Key"] == "fixture-tts"
+        assert "Authorization" not in req.headers
+        value = json.loads(req.content)
+        assert value["speaker_id"] == "S_fixture"
+        return httpx.Response(200,json={"speaker_id":"S_fixture","status":2,
+            "speaker_status":[{"model_type":5 if req.url.host=="openspeech.bytedance.com" else 1}]})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        assert (await query_clone(client,"fixture-tts","S_fixture",model=ICL2_MODEL)).source == "clone"
+        assert await query_clone(client,"fixture-tts","S_fixture",model=SEED3_MODEL) is None
+        with pytest.raises(ValueError):
+            await query_clone(client,'{"app_id":"fixture","key":"secret"}',"S_fixture",model=SEED3_MODEL)
+    assert hosts == ["openspeech.bytedance.com","voice.cn-beijing.volces.com"]
+
+
+@run_async
+async def test_system_pagination_uses_requested_resource_and_never_fetches_audio():
+    from app.volcengine_voice_catalog import list_system_voices
+    calls = []
+    async def request(url, body):
+        calls.append((url, body))
+        assert url.endswith("Action=ListSpeakers&Version=2025-05-20")
+        resource = "volc.seedtts3.default"
+        page = body["Page"]
+        assert body == {"ResourceIDs":[],"Page":page,"Limit":1}
+        return httpx.Response(200,request=httpx.Request("POST",url),json={"ResponseMetadata":{},
+            "Result":{"Total":2,"Speakers":[{"VoiceType":f"multi_fixture{page}","Name":f"Voice {page}",
+                                              "ResourceID":resource,"TrialURL":"never fetched"}]}})
+    voices = await list_system_voices(request,page_size=1)
+    assert [v.id for v in voices] == ["multi_fixture1","multi_fixture2"]
+    assert [v.source for v in voices] == ["system","system"]
+    assert len(calls) == 2
+
+
+@run_async
+async def test_system_directory_rejects_inconsistent_resource_or_total():
+    from app.volcengine_voice_catalog import list_system_voices
+    for result in ({"Total":0,"Speakers":[]},{"Total":2,"Speakers":[]},
+                   {"Total":1,"Speakers":[{"VoiceType":"old","Name":"old","ResourceID":"seed-tts-2.0"}]}):
+        async def request(url, body):
+            return httpx.Response(200,request=httpx.Request("POST",url),json={"ResponseMetadata":{},"Result":result})
+        with pytest.raises(ValueError):
+            await list_system_voices(request)
+
+
+@run_async
+async def test_system_directory_filters_mixed_resources_without_following_media():
+    from app.volcengine_voice_catalog import list_system_voices
+    async def request(url, body):
+        assert body["ResourceIDs"] == []
+        rows = [{"VoiceType":"old","Name":"旧","ResourceID":"seed-tts-2.0"},
+                {"VoiceType":"v3","Name":"新","ResourceID":"volc.seedtts3.default"},
+                {"VoiceType":"private","Name":"旧复刻","ResourceID":"seed-icl-2.0"}]
+        return httpx.Response(200,request=httpx.Request("POST",url),
+                              json={"ResponseMetadata":{},"Result":{"Total":len(rows),"Speakers":rows}})
+    assert [v.id for v in await list_system_voices(request)] == ["v3"]
+
+
+@run_async
+async def test_legacy_icl_query_has_separate_documented_headers():
+    def handler(req):
+        assert req.url.host == "openspeech.bytedance.com"
+        assert req.headers["X-Api-App-Key"] == "fixture-app"
+        assert req.headers["X-Api-Access-Key"] == "fixture-token"
+        assert req.headers["X-Api-Resource-Id"] == ICL2_MODEL
+        assert "X-Api-Key" not in req.headers and "Authorization" not in req.headers
+        return httpx.Response(200,json={"speaker_id":"S_fixture","status":4,"speaker_status":[{"model_type":5}]})
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        assert await query_clone(client,'{"app_id":"fixture-app","key":"fixture-token"}',"S_fixture",model=ICL2_MODEL)

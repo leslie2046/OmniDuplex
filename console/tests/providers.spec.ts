@@ -495,6 +495,7 @@ for(const {id,name,model,sync} of voiceProviders)for(const width of [1440,390]){
     await page.route('**/api/admin/providers',r=>{
       const catalog:Catalog={connections:[],tts_presets:{[id]:{[model]:inventory}},providers:connected?[{
         id:'pv_fixture',name,base_url:'https://example.test',configured:true,enabled:true,has_api_key:true,version:1,
+        ...(id==='volcengine'?{voice_catalog_project:'fixture-project'}:{}),
         models:[{id:'pm_fixture',alias:model,model_id:model,kind:'tts',enabled:true,version:1,tts_inventory:inventory}]
       }]:[]}
       return r.fulfill({json:catalog})
@@ -518,7 +519,7 @@ for(const {id,name,model,sync} of voiceProviders)for(const width of [1440,390]){
       const row=library.getByRole('button',{name:'试听 示例音色'})
       await expect(search).toBeVisible()
       const syncHint=id==='volcengine'
-        ? library.getByText('保存火山引擎 API Key 后，系统将尝试读取默认项目的复刻音色；系统音色来自官方目录。',{exact:true})
+        ? library.getByText('配置火山引擎 AK/SK 与项目名称后，系统将自动读取官方预置及复刻音色。',{exact:true})
         : library.getByText(new RegExp('保存 '+name+' API Key 后，系统将自动读取'))
       if(sync&&!configured)await expect(syncHint).toBeVisible()
       else await expect(syncHint).toHaveCount(0)
@@ -658,3 +659,68 @@ for(const [width,theme,currency] of [[1440,'light','CNY'],[390,'dark','USD']] as
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBe(width)
   })
 }
+
+
+test('火山连接独立目录凭据，无开关，留空保留与项目更新',async({page})=>{
+  await page.route('**/api/me',r=>r.fulfill({json:{csrf:'test',user:admin}}))
+  let saved=false, requests:Record<string,unknown>[]=[]
+  const row=()=>({id:'pv_volc',name:'火山引擎',base_url:'https://openspeech.bytedance.com',configured:true,enabled:true,
+    has_api_key:true,credential_mode:'api_key',voice_catalog_project:saved?'fixture-project':null,version:saved?2:1,models:[]})
+  await page.route('**/api/admin/providers',r=>r.fulfill({json:{providers:[row()],connections:[]}}))
+  await page.route('**/api/admin/providers/pv_volc',r=>{
+    requests.push(r.request().postDataJSON())
+    saved=true
+    return r.fulfill({json:row()})
+  })
+  await page.goto('/providers')
+  await page.locator('.providerRail').getByRole('button',{name:/火山引擎/}).click()
+  await page.getByRole('button',{name:'连接配置',exact:true}).click()
+  const dlg=page.getByRole('dialog')
+  const ak=dlg.getByLabel('音色目录 Access Key ID')
+  const sk=dlg.getByLabel('音色目录 Secret Access Key')
+  const project=dlg.getByLabel('音色目录项目名称')
+  await expect(ak).toBeVisible()
+  await expect(sk).toHaveAttribute('type','password')
+  await expect(project).toBeVisible()
+  await expect(dlg.getByRole('switch')).toHaveCount(0)
+  await ak.fill('fixture-ak')
+  await project.fill('fixture-project')
+  await dlg.getByRole('button',{name:'保存配置'}).click()
+  await expect(dlg.getByText(/完整 AK\/SK/)).toBeVisible()
+  expect(requests).toHaveLength(0)
+  await sk.fill('fixture-sk')
+  await dlg.getByRole('button',{name:'保存配置'}).click()
+  await expect(dlg).toHaveCount(0)
+  expect(requests[0]).toMatchObject({voice_catalog:{project:'fixture-project',access_key_id:'fixture-ak',secret_access_key:'fixture-sk'}})
+  expect(requests[0]).not.toHaveProperty('api_key')
+  await page.getByRole('button',{name:'连接配置',exact:true}).click()
+  await expect(ak).toHaveValue('')
+  await expect(sk).toHaveValue('')
+  await expect(project).toHaveValue('fixture-project')
+  await dlg.getByRole('button',{name:'保存配置'}).click()
+  expect(requests[1]).not.toHaveProperty('voice_catalog')
+  expect(requests[1]).not.toHaveProperty('api_key')
+})
+
+test('ICL 2.0 自动同步仅显示复刻与手工音色来源',async({page})=>{
+  await page.route('**/api/me',r=>r.fulfill({json:{csrf:'test',user:admin}}))
+  const provider={id:'pv_icl',name:'火山引擎',base_url:'https://openspeech.bytedance.com',configured:true,enabled:true,has_api_key:true,
+    voice_catalog_project:'fixture-project',version:1,models:[{id:'pm_icl',alias:'seed-icl-2.0',model_id:'seed-icl-2.0',kind:'tts',enabled:true,version:1,
+      tts_inventory:{preset:true,official_voices:0,custom_voices:0,voice_sync:true,voice_synced:false}}]}
+  const clone={id:'S_fixture',name:'复刻示例',preset:false,default:true,references:0,source:'clone'}
+  let refresh=0
+  await page.route('**/api/admin/providers',r=>r.fulfill({json:{providers:[provider],connections:[]}}))
+  await page.route('**/api/admin/providers/pv_icl/models/pm_icl/voices',r=>r.fulfill({json:[]}))
+  await page.route('**/api/admin/providers/pv_icl/models/pm_icl/voices/refresh',r=>{refresh++;return r.fulfill({json:[clone]})})
+  await page.goto('/providers')
+  await page.getByRole('button',{name:'TTS',exact:true}).click()
+  await page.locator('.providerRail').getByRole('button',{name:/火山引擎/}).click()
+  await page.getByRole('button',{name:'管理音色',exact:true}).click()
+  const library=page.getByRole('region',{name:'音色管理'})
+  await expect(library.getByRole('button',{name:'试听 复刻示例'})).toBeVisible()
+  await expect(library.getByRole('status').filter({hasText:'已读取当前项目可用的复刻音色'})).toBeVisible()
+  expect(refresh).toBe(1)
+  await library.getByRole('combobox',{name:'音色来源'}).click()
+  await expect(page.locator('.ant-select-dropdown').getByText('复刻',{exact:true})).toBeVisible()
+  await expect(page.locator('.ant-select-dropdown').getByText('系统',{exact:true})).toHaveCount(0)
+})

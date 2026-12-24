@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OmniDuplex · 火山音色目录连接配置</title>
+<link rel="stylesheet" href="ui/tokens.css"><link rel="stylesheet" href="ui/controls.css"><link rel="stylesheet" href="ui/components.css">
+<style>
+*{box-sizing:border-box}body{margin:0;padding:var(--od-space-4);background:var(--od-bg);color:var(--od-text);font:var(--od-body)/1.5 var(--od-font)}
+h2{font-size:var(--od-heading);margin:0}.between,.actions{display:flex;gap:var(--od-space-2);justify-content:space-between;align-items:center;flex-wrap:wrap}.actions{justify-content:flex-end}
+.stack,.field{display:grid;gap:var(--od-space-2)}.stack{gap:var(--od-space-3)}.topspace{margin-top:var(--od-space-4)}.ghost{border:0;background:none}.ghost svg{width:18px;height:18px;stroke:currentColor;fill:none}
+small{color:var(--od-muted)}.danger{color:var(--od-danger)}input,select{min-width:0;width:100%;font:inherit;color:inherit;background:var(--od-surface);border:1px solid var(--od-line);border-radius:var(--od-control-radius);min-height:var(--od-control);padding:var(--od-space-2)}
+dialog{max-height:calc(100dvh - 32px);overflow:auto}
+</style></head>
+<body><h2>模型供应商 · 火山引擎</h2><p><small>审核存档：使用现有语音合成认证，额外的三项目录凭据始终显示，无启用开关。演示数据。</small></p>
+<button id="edit">编辑连接</button> <button id="theme">切换主题</button>
+<dialog aria-labelledby="dialogTitle"></dialog>
+<script src="ui/icons.js"></script><script src="ui/components.js"></script>
+<script>
+const dlg=document.querySelector('dialog');let saved=false,cleared=false;
+function open(){odDialog(dlg,{title:'连接配置 · 火山引擎',submit:'保存配置',content:
+'<label class="field">服务器 URL<input value="https://openspeech.bytedance.com" required></label><small>仅允许官方 API 地址。</small>'+
+'<label class="field">鉴权方式<select><option>API Key（新版）</option><option>App ID + Access Key（旧版）</option></select></label>'+
+'<label class="field">API Key<input type="password" placeholder="已保存，留空保留"></label>'+
+'<small>音色目录 · 仅使用具备指定项目音色查询权限的 IAM 凭据，不用于合成。</small>'+
+'<label class="field">Access Key ID<input id="ak" type="password" placeholder="'+(saved?'已保存，留空保留':'填写 Access Key ID')+'"></label>'+
+'<label class="field">Secret Access Key<input id="sk" type="password" placeholder="'+(saved?'已保存，留空保留':'填写 Secret Access Key')+'"></label>'+
+'<label class="field">项目名称<input id="project" value="'+(saved?'demo-project':'')+'" placeholder="填写火山引擎项目名称"></label>'+
+(saved?'<div class="between"><small id="state">目录凭据已保存</small><button type="button" class="danger" id="clear">清除目录凭据</button></div>':'')})
+dlg.querySelector('#clear')?.addEventListener('click',e=>{cleared=!cleared;['ak','sk','project'].forEach(id=>dlg.querySelector('#'+id).disabled=cleared);dlg.querySelector('#state').textContent=cleared?'保存后清除音色目录凭据':'目录凭据已保存';e.target.textContent=cleared?'撤销清除':'清除目录凭据'})
+dlg.querySelector('form').onsubmit=e=>{e.preventDefault();const ak=dlg.querySelector('#ak').value,sk=dlg.querySelector('#sk').value,project=dlg.querySelector('#project').value;if(!cleared&&(Boolean(ak)!==Boolean(sk)||((ak||sk||project||saved)&&(!project||(!saved&&!ak))))){const err=dlg.querySelector('#err');err.hidden=false;err.textContent='音色目录配置需要项目名称及完整 AK/SK；已保存的密钥留空可保留。';return};saved=!cleared&&Boolean(project);cleared=false;dlg.close()}
+}
+document.getElementById('edit').onclick=open;document.getElementById('theme').onclick=()=>document.documentElement.dataset.theme=document.documentElement.dataset.theme==='light'?'dark':'light';dlg.addEventListener('click',e=>{if(e.target.closest('[data-do=close]'))dlg.close()});open()
+</script></body></html>

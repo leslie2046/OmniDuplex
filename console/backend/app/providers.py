@@ -1,6 +1,7 @@
 from .model_display import model_label
 """Admin-only fixed provider catalog and encrypted database credentials."""
 import secrets
+import json
 import re
 from typing import Literal
 from urllib.parse import urlsplit
@@ -24,6 +25,30 @@ from .tts_catalog import (VoiceView, XfyunCredentialError, adapter_for, credenti
                           listed_tts_model, preset_tts_models, VOICE_SYNC_MODELS, voice_directory, voice_snapshot, xfyun_credentials)
 
 
+class VoiceCatalogCredentials(BaseModel):
+    """Separate read-only management credential; never sent to the TTS worker."""
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    project: str = Field(min_length=1, max_length=128)
+    access_key_id: SecretStr | None = None
+    secret_access_key: SecretStr | None = None
+
+    @field_validator("access_key_id", "secret_access_key")
+    @classmethod
+    def valid_secret(cls, value):
+        if value is not None:
+            raw = value.get_secret_value()
+            if not re.fullmatch(r"[A-Za-z0-9_+/=-]{1,256}", raw) or contains_mask(raw):
+                raise ValueError("Invalid voice catalog credentials")
+        return value
+
+    @field_validator("project")
+    @classmethod
+    def valid_project(cls, value):
+        if not value.isprintable():
+            raise ValueError("Invalid project")
+        return value
+
+
 class ProviderInput(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=64)
@@ -32,6 +57,8 @@ class ProviderInput(BaseModel):
     enabled: bool = True
     # Omitted/null preserves a saved credential; explicit empty string clears it.
     api_key: SecretStr | None = None
+    # Omit to retain; explicit null clears this separate management credential.
+    voice_catalog: VoiceCatalogCredentials | None = None
 
     @field_validator("api_key")
     @classmethod
@@ -113,6 +140,7 @@ class ProviderView(BaseModel):
     api_key_preview: str | None = None
     credential_mode: Literal["api_key", "app_access"] | None = None
     app_count: int | None = None
+    voice_catalog_project: str | None = None
     models: list[ModelView]
 
 
@@ -235,7 +263,14 @@ def provider_router(cfg, database, admin):
                     preview = key_preview(raw)
             except CredentialError:
                 preview = "********"
-        return ProviderView(id=p.id, name=p.name, base_url=p.base_url, connection_ref=p.connection_ref,
+        project = None
+        if p.preset_id == "volcengine" and p.voice_catalog_ciphertext:
+            try:
+                project = json.loads(decrypt(cfg.provider_key_dir, p.issuer, "voice-catalog:" + p.id,
+                                             p.voice_catalog_ciphertext))["project"]
+            except (CredentialError, ValueError, TypeError, KeyError):
+                pass
+        return ProviderView(voice_catalog_project=project, id=p.id, name=p.name, base_url=p.base_url, connection_ref=p.connection_ref,
                             enabled=p.enabled, version=p.version, configured=configured(p),
                             has_api_key=bool(p.credential_ciphertext), api_key_preview=preview, credential_mode=credential_mode,
                             app_count=db.scalar(select(func.count(func.distinct(app_references(db, p).c.app_id)))),
@@ -286,6 +321,36 @@ def provider_router(cfg, database, admin):
         try:
             p.credential_ciphertext = encrypt(cfg.provider_key_dir, p.issuer, p.id, raw, create=not existing)
         except CredentialError:
+            raise HTTPException(503, "provider_credential_unavailable") from None
+
+    def save_voice_catalog(db, p, value):
+        if "voice_catalog" not in value.model_fields_set:
+            return
+        if p.preset_id != "volcengine":
+            raise HTTPException(422, "voice_catalog_unsupported")
+        entry = value.voice_catalog
+        if entry is None:
+            p.voice_catalog_ciphertext = None
+            return
+        if (entry.access_key_id is None) != (entry.secret_access_key is None):
+            raise HTTPException(422, "voice_catalog_credentials_incomplete")
+        try:
+            if entry.access_key_id is not None:
+                raw = {"ak": entry.access_key_id.get_secret_value(), "sk": entry.secret_access_key.get_secret_value()}
+            elif p.voice_catalog_ciphertext:
+                raw = json.loads(decrypt(cfg.provider_key_dir, p.issuer, "voice-catalog:" + p.id,
+                                         p.voice_catalog_ciphertext))
+                if set(raw) != {"project", "ak", "sk"}:
+                    raise ValueError()
+                if raw["project"] == entry.project:
+                    return
+            else:
+                raise HTTPException(422, "voice_catalog_credentials_incomplete")
+            raw["project"] = entry.project
+            p.voice_catalog_ciphertext = encrypt(cfg.provider_key_dir, p.issuer, "voice-catalog:" + p.id,
+                                                 json.dumps(raw, separators=(",", ":")),
+                                                 create=not existing_credentials(db, p.issuer))
+        except (CredentialError, ValueError, TypeError, KeyError):
             raise HTTPException(503, "provider_credential_unavailable") from None
 
     def save_model_key(db, p, m, value):
@@ -378,6 +443,7 @@ def provider_router(cfg, database, admin):
         p = ModelProvider(id="pv_" + uuid4().hex, issuer=actor.issuer, preset_id=preset,
                           name=PRESETS[preset][0], base_url=value.base_url, enabled=value.enabled)
         save_key(db, p, value)
+        save_voice_catalog(db, p, value)
         db.add(p)
         ensure_tts_presets(db, p)
         commit(db, actor, "provider.configure", p.id)
@@ -399,6 +465,7 @@ def provider_router(cfg, database, admin):
             # Do not forward an old model-specific key to a different server.
             raise HTTPException(422, "provider_model_keys_must_be_cleared")
         save_key(db, p, value)
+        save_voice_catalog(db, p, value)
         p.base_url = value.base_url
         p.name = PRESETS[p.preset_id][0]
         p.enabled = value.enabled
