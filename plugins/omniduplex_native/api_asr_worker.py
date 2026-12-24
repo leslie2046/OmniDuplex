@@ -56,6 +56,8 @@ async def recognize_until_disconnect(request, resolver, route, wav, provider_tra
 
 def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None):
     capacity = Admission(MAX_CONCURRENT if max_concurrent is None else max_concurrent)
+    from omniduplex_native.inference_capacity import report_loaded
+    report_loaded(capacity.limit, "worker")
     metrics = RequestMetrics("asr")
 
     async def health(request):

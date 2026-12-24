@@ -36,6 +36,8 @@ class WorkerEndpoint:
 
 def create_app(resolver, provider_stream=stream_chat, *, max_concurrent=None):
     capacity = Admission(MAX_CONCURRENT if max_concurrent is None else max_concurrent)
+    from omniduplex_native.inference_capacity import report_loaded
+    report_loaded(capacity.limit, "worker")
     metrics = RequestMetrics("llm")
     async def health(request):
         return Response(status_code=204)

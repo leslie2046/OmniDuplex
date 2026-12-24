@@ -166,7 +166,7 @@ def validate(body, profile, release_enabled=False):
         raise control.Rejected("invalid_generation") from None
 
 
-def handler(journal, credential):
+def handler(journal, credential, capacity=None):
     expected = ("Bearer " + credential).encode()
     class Handler(BaseHTTPRequestHandler):
         def setup(self):
@@ -198,6 +198,12 @@ def handler(journal, credential):
             if self.path == "/v1/control/health":
                 self.reply(200, {"version":1,"profile":journal.profile})
                 return
+            if self.path == "/v1/control/capacity":
+                try:
+                    self.reply(200, capacity.inspect()) if capacity else self.reply(404, {"code":"capacity_disabled"})
+                except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError, control.Rejected):
+                    self.reply(409, {"code":"capacity_unavailable"})
+                return
             if self.path == "/v1/control/release":
                 if journal.release is None:
                     self.reply(404, {"code":"release_disabled"})
@@ -222,7 +228,7 @@ def handler(journal, credential):
         def do_POST(self):
             if not self.authorized():
                 return
-            if self.path not in ("/v1/control/restart","/v1/control/upgrade"):
+            if self.path not in ("/v1/control/restart","/v1/control/upgrade","/v1/control/capacity"):
                 self.reply(404, {"code":"not_found"})
                 return
             try:
@@ -233,8 +239,16 @@ def handler(journal, credential):
                 if not 1 <= length <= 2048 or self.headers.get_content_type() != "application/json":
                     raise ValueError()
                 body = json.loads(self.rfile.read(length))
+                if self.path == "/v1/control/capacity":
+                    if capacity is None:
+                        self.reply(404,{"code":"capacity_disabled"}); return
+                    with journal.mutex, maintenance_lock(MAINTENANCE_LOCK):
+                        self.reply(200, capacity.save(body))
+                    return
                 if not isinstance(body,dict) or (body.get("service")=="release")!=(self.path=="/v1/control/upgrade"):
                     raise control.Rejected("invalid_operation")
+                if capacity and self.path == "/v1/control/restart":
+                    capacity.guard_restart(body.get("service"))
                 self.reply(202, journal.submit(body))
             except control.Rejected as exc:
                 self.reply(409, {"code":str(exc)})

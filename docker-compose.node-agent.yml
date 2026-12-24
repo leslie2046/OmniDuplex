@@ -16,6 +16,7 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - agent-state:/state
+      - ./deploy/native/capacity-state:/capacity-state
       - ${NODE_AGENT_CONFIG:-./deploy/native/node-agent.yaml}:/etc/omniduplex/node-agent.yaml:ro
       - type: bind
         source: ${CONTROL_MAINTENANCE_LOCK:?Use pipeline.sh agent}

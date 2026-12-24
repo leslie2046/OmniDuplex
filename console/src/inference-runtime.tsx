@@ -6,6 +6,7 @@ import StageOperations,{useStageTargets} from './stage-operations'
 import {StageLogButton,useStageLogTargets} from './stage-logs'
 import type {ApiResponse} from './api-contract'
 import {apiWorkers,apiWorkerLabel,sampledWorkers} from './inference-workers'
+import {CapacityValue,useCapacity} from './inference-capacity'
 
 export type RuntimeInventory=ApiResponse<'/api/admin/inference/runtime'>
 export type Monitor=RuntimeInventory['monitors'][number]
@@ -124,6 +125,8 @@ function StagePanel({monitor,profile,sharedCascade,session,deployment,refresh}:{
   const trigger=useRef<HTMLElement|null>(null)
   const cascade=profile==='cascade_judge_9b'
   const snap=fresh(monitor)
+  const capacity=useCapacity(session,monitor?.id)
+  const capacityRows=snap&&!capacity.isError?capacity.data?.rows:undefined
   const native=readySnapshot(snap)
   const rows=monitor&&snap?.docker_status==='ok'?rowsFor(monitor,snap,native):[]
   const workers:StageRow[]=sampledWorkers(snap).map(worker=>({...worker,nativeExpected:false,warming:false,memory:[],apiWorker:true}))
@@ -141,17 +144,19 @@ function StagePanel({monitor,profile,sharedCascade,session,deployment,refresh}:{
   const actions=(row:StageRow)=><div className="tools inferenceRowActions"><Button size="small" type="link"
     aria-label={`${stageLabel(row.service,profile)} 详情`} onClick={e=>show(row.service,e.currentTarget)}>详情</Button>{rowOffersLog(row)&&rowLog(row,row.replicas[0])}</div>
   const columns:ComponentProps<typeof Table<StageRow>>['columns']=[
-    {title:'阶段',width:cascade?'25%':undefined,render:(_,r)=>label(r)},
-    {title:'Docker',width:cascade?'15%':undefined,render:(_,r)=>dockerLabel(r)},
-    {title:'Native 可路由',width:cascade?'14%':undefined,render:(_,r)=>readyLabel(r.ready)},
-    {title:'显存',width:cascade?'14%':undefined,align:'right',render:(_,r)=>memoryLabel(r.memory)},
-    {title:'健康状态',width:cascade?'17%':undefined,render:(_,r)=>healthSummary(observeHealth(r))},
-    {title:'操作',width:cascade?'15%':undefined,align:'right',render:(_,r)=>actions(r)},
+    {title:'阶段',width:cascade?'21%':undefined,render:(_,r)=>label(r)},
+    {title:'Docker',width:cascade?'12%':undefined,render:(_,r)=>dockerLabel(r)},
+    {title:'Native 可路由',width:cascade?'13%':undefined,render:(_,r)=>readyLabel(r.ready)},
+    {title:'显存',width:cascade?'12%':undefined,align:'right',render:(_,r)=>memoryLabel(r.memory)},
+    {title:'健康状态',width:cascade?'16%':undefined,render:(_,r)=>healthSummary(observeHealth(r))},
+    {title:'并发上限',width:cascade?'13%':undefined,render:(_,r)=><CapacityValue service={r.service} rows={capacityRows}/>},
+    {title:'操作',width:cascade?'13%':undefined,align:'right',render:(_,r)=>actions(r)},
   ]
   const narrowRows=(group:StageRow[])=>group.map(row=><article key={row.service}>
     <div className="title">{label(row)}{dockerLabel(row)}</div>
     <div className="title"><small>{row.apiWorker?healthSummary(observeHealth(row)):
       <>Native 可路由 {readyLabel(row.ready)} · 显存 {memoryLabel(row.memory)} · {healthSummary(observeHealth(row))}</>}</small>{actions(row)}</div>
+    <div className="title"><small>并发上限</small><CapacityValue service={row.service} rows={capacityRows}/></div>
   </article>)
   return <section className={'panel inferenceStagePanel'+(cascade?' inferenceCascadeStage':'')} aria-label="流水线与 Stage">
     <div className="title"><h2>流水线与 Stage</h2><Button type="link" size="small" onClick={deployment}>部署信息</Button></div>

@@ -46,6 +46,10 @@ export OMNI_TTS_API_ENABLED
 export OMNI_STAGE_PROFILE OMNI_STAGE_MODEL OMNI_LLM_STAGE_ID OMNI_TALKER_STAGE_ID OMNI_CODEC_STAGE_ID
 PROJECT=${OMNI_PROJECT:-omniduplex-stages}
 printf "%s\n" "$PROJECT" | grep -Eq "^[a-z0-9][a-z0-9_-]{0,63}$" || exit 2
+OMNI_CAPACITY_PROJECT="$PROJECT"
+OMNI_CAPACITY_PROFILE="$OMNI_STAGE_PROFILE"
+if [ "$OMNIDUPLEX_SHARED_LLM" = 1 ]; then OMNI_CAPACITY_PROFILE=cascade_shared; fi
+export OMNI_CAPACITY_PROJECT OMNI_CAPACITY_PROFILE
 if [ "${OMNI_EXTERNAL_RUNTIME:-0}" != 0 ]; then
   echo 'Experimental external runtime was removed; use native headless deployment.' >&2
   exit 2
@@ -515,6 +519,11 @@ case "${2:-}" in
       wait_stage tts-api "$OMNI_API_TTS_STAGE_ID"
       check_generation
     else
+      if [ -e "deploy/native/capacity-state/$PROJECT.json" ]; then
+        # A native stage restart must not load a new capacity generation while
+        # the Head retains its previous profile. Use coordinated stop/start.
+        compose exec -T head python -c 'from omniduplex_native.inference_capacity import configured, loaded; r=configured(); assert r is not None and loaded()["revision"] == r["revision"]' || { echo "Capacity changed; coordinated Pipeline stop/start required." >&2; exit 2; }
+      fi
       restart_worker "$service"
     fi
     ;;

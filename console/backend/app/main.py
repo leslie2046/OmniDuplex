@@ -33,6 +33,7 @@ from .alert_webhooks import webhook_router, maintain_webhooks
 from .alert_policies import policy_router
 from .inference_runtime import runtime_router
 from .stage_operations import stage_router
+from .inference_capacity import capacity_router
 from .service_maintenance import maintenance_router
 from .native_probes import native_probe_router
 from .rolling import rolling_router,maintain_rolling
@@ -348,6 +349,7 @@ def create_app(settings: Settings | None = None, *, transport=None):
     app.include_router(policy_router(database, admin))
     app.include_router(runtime_router(cfg, admin))
     app.include_router(stage_router(cfg, database, admin))
+    app.include_router(capacity_router(cfg, database, admin))
     app.include_router(maintenance_router(cfg, database, admin))
     app.include_router(native_probe_router(cfg, database, admin))
     app.include_router(rolling_router(cfg, database, admin))

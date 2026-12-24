@@ -23,3 +23,5 @@ __pycache__/
 /.omniduplex-stage.lock
 .env.build
 .env.pipeline
+
+/deploy/native/capacity-state/

@@ -14,6 +14,7 @@ import threading
 
 import stage_control_agent as control
 from stage_release import Release
+from stage_capacity import CapacityStore
 from pipeline_config import load_instances
 
 monitor = runpy.run_path(str(Path(__file__).with_name("inference-monitor.py")))
@@ -65,7 +66,7 @@ def router(routes):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", nargs="?", choices=("serve", "token", "health"), default="serve")
+    parser.add_argument("action", nargs="?", choices=("serve", "token", "health", "capacity-rollback"), default="serve")
     parser.add_argument("project", nargs="?")
     parser.add_argument("scope", nargs="?", choices=("monitor", "control"))
     args = parser.parse_args()
@@ -76,6 +77,15 @@ def main():
         if args.project not in projects or not args.scope or (projects[args.project] == "e2e" and args.scope == "control"):
             parser.error("Specify a configured project and scope")
         print(credential(ROOT, args.project, args.scope))
+        return
+    if args.action == "capacity-rollback":
+        profile = projects.get(args.project)
+        if profile not in ("cascade_judge_9b", "cascade_shared", "aura") or args.scope:
+            parser.error("Specify a managed Native project")
+        normalized = "cascade_judge_9b" if profile == "cascade_shared" else profile
+        with control.maintenance_lock(control.MAINTENANCE_LOCK):
+            revision = CapacityStore(args.project, profile, normalized).rollback()
+        print("Saved previous capacity values for next coordinated restart; revision", revision)
         return
     if args.action == "health":
         for project, profile in projects.items():
@@ -116,9 +126,10 @@ def main():
             release = (Release(release_dir, project, profile)
                        if not shared and release_dir and project == "omniduplex-stages" and profile in ("aura", "cascade_judge_9b")
                        and not instances[project]["environment"] else None)
+            capacity = CapacityStore(project, instances[project]["profile"], profile)
             journal = control.Journal(ROOT / project / "control", project, profile,
-                                      execute=control.guarded_restart, release=release)
-            routes[project, "control"] = control.handler(journal, write)
+                                      execute=capacity.restart, release=release)
+            routes[project, "control"] = control.handler(journal, write, capacity)
         with ThreadingHTTPServer(("0.0.0.0", 8187), router(routes)) as server:
             for sampler in samplers:
                 threading.Thread(target=sampler.loop, daemon=True).start()

@@ -2,6 +2,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 [ -f .env.pipeline ] || { echo 'Run pipeline.sh init first' >&2; exit 2; }
+mkdir -p deploy/native/capacity-state
 export CONTROL_MAINTENANCE_LOCK="${OMNI_STAGE_LOCK_FILE:-$PWD/.omniduplex-stage.lock}"
 case "$CONTROL_MAINTENANCE_LOCK" in /*) ;; *) CONTROL_MAINTENANCE_LOCK="$PWD/$CONTROL_MAINTENANCE_LOCK" ;; esac
 [ ! -L "$CONTROL_MAINTENANCE_LOCK" ] || exit 2
@@ -33,6 +34,7 @@ case "$action" in
     compose up -d --no-build agent
     ;;
   logs) [ "$#" -eq 0 ]; compose logs --tail 100 agent ;;
+  capacity-rollback) [ "$#" -eq 1 ]; compose exec -T agent python /srv/control/node_agent.py capacity-rollback "$1" ;;
   token) [ "$#" -eq 2 ]; compose exec -T agent python /srv/control/node_agent.py token "$@" ;;
   *) echo 'pipeline.sh agent {start|stop|ps|logs|pull|upgrade|restart|down|token PROJECT monitor|control}' >&2; exit 2 ;;
 esac

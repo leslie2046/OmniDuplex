@@ -18,6 +18,8 @@ async function mock(page:Page,role='admin'){
   let currentPolicy=policy
   await page.route('**/api/me',r=>r.fulfill({json:{user:{...admin,role},csrf:'test',auto_approve:false}}))
   await page.route('**/api/admin/inference/services',r=>r.fulfill({json:{sampled_at:timestamp(),services:[service]}}))
+  // Legacy Node Agent / unconfigured control does not expose capacity.
+  await page.route('**/api/admin/inference/capacity/*',r=>r.fulfill({status:404,json:{detail:'capacity_unavailable'}}))
   await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:timestamp(),monitors:[
     {id:'gpu-node-a',profile:'cascade_judge_9b',service:service.id,status:'ok',snapshot:snapshot()},
     {id:'gpu-node-b',profile:'cascade_judge_9b',service:service.id,status:'ok',snapshot:snapshot(true)}
@@ -56,6 +58,8 @@ test('审核稿五个独立页签、实例观测、详情抽屉和告警编辑',
   await expect(metrics).not.toContainText(/含 Head|Native Stage 与 API Worker/)
   await expect(metrics).toContainText('服务级 · 当前')
   await expect(stage).toContainText('8.88 GiB')
+  await expect(stage.getByRole('columnheader',{name:'并发上限'})).toBeVisible()
+  await expect(stage.getByRole('row').filter({hasText:'Head'}).getByRole('cell').nth(5)).toHaveText('—')
   await expect(stage.getByRole('row').filter({hasText:'Response Judge'}).getByText('健康',{exact:true})).toBeVisible()
   await expect(stage.getByText('Native 就绪',{exact:true})).toHaveCount(0)
   await expect(gpu).toContainText('24.51 GiB')
@@ -205,3 +209,41 @@ for(const [width,theme] of [[1440,'light'],[390,'dark']] as const){
     }
   })
 }
+
+test('并发上限只读实际值与运维保存后重启生效',async({page})=>{
+  await mock(page)
+  let post:unknown, revision=0, startup=4
+  const rows=()=>stageIds.map(service=>({service,startup:service==='head'?startup:1,effective:service==='head'?4:1,loaded_revision:0,maximum:1024,editable:true}))
+  await page.route('**/api/admin/inference/capacity/gpu-node-a',route=>{
+    if(route.request().method()==='POST'){
+      expect(route.request().headers()['x-csrf-token']).toBe('test')
+      post=route.request().postDataJSON();expect(post).toEqual({service:'head',value:7,revision:0});startup=7;revision++
+    }
+    return route.fulfill({json:{project:'node-a',profile:'cascade_judge_9b',revision,rows:rows()}})
+  })
+  await page.route('**/api/admin/inference/stage-operations/targets',r=>r.fulfill({json:['gpu-node-a']}))
+  await page.route('**/api/admin/inference/stage-operations',r=>r.fulfill({json:[]}))
+  await page.goto('/services/cascade')
+  const stage=page.getByRole('region',{name:'流水线与 Stage'})
+  await expect(stage.getByRole('columnheader',{name:'并发上限'})).toBeVisible()
+  await expect(stage.getByRole('row').filter({hasText:'Head'})).toContainText('4 会话')
+  await page.getByRole('navigation',{name:'服务详情'}).getByRole('link',{name:'运维'}).click()
+  await page.getByRole('button',{name:'设置 Head',exact:true}).click()
+  const dialog=page.getByRole('dialog',{name:'设置 · Head'})
+  await expect(dialog).toContainText('保存后重启生效')
+  await expect(dialog.getByRole('button',{name:'Close',exact:true})).toBeVisible()
+  await expect(dialog.getByRole('button',{name:'取消',exact:true})).not.toBeVisible()
+  await expect(dialog).not.toContainText('仓库默认')
+  await dialog.getByRole('spinbutton').fill('7')
+  await dialog.getByRole('button',{name:/^保\s*存$/}).click()
+  await expect(dialog).not.toBeVisible()
+  expect(post).toEqual({service:'head',value:7,revision:0})
+  await page.getByRole('button',{name:'设置 Head',exact:true}).click()
+  await expect(dialog.getByRole('spinbutton')).toHaveValue('7')
+  await expect(dialog).toContainText('4 会话')
+  await dialog.getByRole('spinbutton').focus()
+  await page.keyboard.press('Escape')
+  await expect(dialog).not.toBeVisible()
+  await page.getByRole('navigation',{name:'服务详情'}).getByRole('link',{name:'运行概览'}).click()
+  await expect(stage.getByRole('row').filter({hasText:'Head'})).toContainText('4 会话')
+})
