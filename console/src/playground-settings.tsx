@@ -1,5 +1,5 @@
 import {immediateInterruptLabel} from './interruption-labels'
-import {useCallback,useState} from 'react'
+import {Fragment,useCallback,useRef,useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
 import {Alert,Button,Dialog,Input,Notice,Select,Spin} from './ui'
 import {request} from './client'
@@ -12,6 +12,7 @@ import {modelName,localModel,useLocalModels} from './model-display'
 
 type App=Schema['AppView']
 type Defaults=Schema['SessionDefaults']
+type View=Schema['DefaultsView']
 type Rule=Schema['ModelCatalog']['rules'][string]
 type Keys='temperature'|'max_tokens'
 const keys:Keys[]=['temperature','max_tokens']
@@ -19,14 +20,31 @@ const aliases={temperature:'Temperature',max_tokens:'最大输出'}
 const root='/api/me/apps'
 const fieldNames=(value:PlaygroundOverrides):Keys[]=>keys.filter(key=>value[key]!=null)
 
-function Editor({rules,baseline,initial,prompt,locked,tts,localTTS,appTTS,semantic,onApply,onCancel}:{rules:Partial<Record<Keys,Rule>>;baseline:Defaults;
-  initial:PlaygroundOverrides;prompt:string;locked:boolean;tts?:TTSChoice;localTTS?:string;appTTS?:TTSValues;
-  semantic:boolean;
-  onApply:(patch:PlaygroundOverrides,prompt:string)=>void;onCancel:()=>void}) {
+export function turnPreview(view?: View,baseline?:Defaults){
+  if(!baseline||!view)return {mode:'服务默认'}
+  if(view.model==='aura')return {mode:'由推理服务决定'}
+  const mode=baseline.vad_mode==='server_vad'?'VAD':baseline.vad_mode==='semantic_vad'?'语义VAD':'服务默认'
+  if(baseline.vad_mode==='server_vad')return {mode,preset:baseline.silence_ms!=null?baseline.silence_ms+' ms':undefined,detail:baseline.silence_ms!=null?'结束静音时长：'+baseline.silence_ms+' ms':'由推理服务决定'}
+  if(baseline.vad_mode!=='semantic_vad')return {mode}
+  const labels={fast:'更快',balanced:'均衡',patient:'更耐心',custom:'自定义'}
+  const saved=baseline.smart_turn?view.smart_turn_saved_parameters:view.smart_turn_legacy
+  const setting=baseline.smart_turn
+  const preset=setting?labels[setting.preset]+(setting.preset!=='custom'&&setting.preset_version==null?'（原设置）':''):'未设置档位'
+  return {mode,preset,detail:saved?'首次静音 '+saved.candidate_silence_ms+' ms / 最大静音 '+saved.max_silence_ms+' ms / 完成概率 '+saved.completion_threshold:'轮次参数由推理服务决定'}
+}
+const advancedKeys=['top_p','top_k','min_p','presence_penalty','repetition_penalty'] as const
+
+function Editor({rules,baseline,preferences,profile,initial,locked,tts,localTTS,appTTS,semantic,textOnly,onApply,onCancel}:{rules:Partial<Record<Keys,Rule>>;baseline:Defaults;preferences?:View;
+  profile?:Schema['ModelProfile']|null;initial:PlaygroundOverrides;locked:boolean;tts?:TTSChoice;localTTS?:string;appTTS?:TTSValues;
+  semantic:boolean;textOnly:boolean;
+  onApply:(patch:PlaygroundOverrides)=>void;onCancel:()=>void}) {
+  const generation=useRef<HTMLDetailsElement>(null)
+  const turn=turnPreview(preferences,baseline)
+  const supportedKeys=keys.filter(key=>rules[key])
+  const advanced=advancedKeys.filter(key=>profile?.parameters.includes(key))
   const [values,set]=useState<Record<Keys,string>>({
     temperature:String(initial.temperature??baseline.temperature??''),max_tokens:String(initial.max_tokens??baseline.max_tokens??''),
   })
-  const [instructions,setInstructions]=useState(prompt||baseline.instructions||'')
   const savedOverlap=initial.overlap_policy==='semantic_interrupt'&&!semantic?undefined:initial.overlap_policy
   const [overlap,setOverlap]=useState<PlaygroundOverrides['overlap_policy']>(savedOverlap??baseline.overlap_policy??undefined)
   const [speaker,setSpeaker]=useState(initial.tts_speaker??baseline.tts_speaker??undefined)
@@ -39,7 +57,6 @@ function Editor({rules,baseline,initial,prompt,locked,tts,localTTS,appTTS,semant
   const changeTTS=useCallback((values:TTSValues,invalid:boolean)=>{setTTS(values);setTTSInvalid(invalid)},[])
   function restore(){
     set({temperature:String(baseline.temperature??''),max_tokens:String(baseline.max_tokens??'')})
-    setInstructions(baseline.instructions??'')
     setOverlap(baseline.overlap_policy??undefined)
     setSpeaker(baseline.tts_speaker??undefined)
     setInstruct(defaultInstruct)
@@ -56,6 +73,7 @@ function Editor({rules,baseline,initial,prompt,locked,tts,localTTS,appTTS,semant
       const n=Number(value)
       if(!Number.isFinite(n)||n<(rule.min??0)||n>(rule.max??(key==='temperature'?2:32768))||
          (key==='max_tokens'&&!Number.isInteger(n))||rule.exclude?.includes(n)){
+        if(generation.current)generation.current.open=true
         setInvalid('请检查'+aliases[key]+'的取值范围。')
         return
       }
@@ -64,35 +82,37 @@ function Editor({rules,baseline,initial,prompt,locked,tts,localTTS,appTTS,semant
     if(tts&&Object.keys(ttsDraft).length)output.tts_parameters=ttsDraft
     if(!tts&&speaker&&speaker!==baseline.tts_speaker)output.tts_speaker=speaker
     const ttsPrompt=instruct.trim()?instruct:defaultInstruct
-    if(!tts&&ttsPrompt!==baseline.tts_instruct)output.tts_instruct=ttsPrompt
-    onApply(output,instructions===baseline.instructions?'':instructions)
+    if(!tts&&ttsPrompt!==defaultInstruct)output.tts_instruct=ttsPrompt
+    onApply(output)
   }
   return <div className="appForm pgOverrideFields">
-    <small>当前值已填入。调整仅用于下次调试连接。</small>
-    {keys.map(key=>{
-      const rule=rules[key]
-      return <label key={key}>{aliases[key]}{!rule?<small>当前模型未声明支持此参数，保持原值。</small>:
-        <Input aria-label={'调试'+aliases[key]} value={values[key]} disabled={locked} type="number"
-          min={rule.min??undefined} max={rule.max??undefined} step={rule.step??undefined}
-          onChange={e=>{set({...values,[key]:e.target.value});setInvalid(undefined)}}/>}</label>
-    })}
-    <label>打断策略<Select aria-label="调试打断策略" virtual={false} allowClear
+    <small>只用于下次调试连接，不改应用默认值。</small>
+    <label>打断策略<Select aria-label="调试打断策略" virtual={false} allowClear disabled={textOnly||locked}
       value={overlap} placeholder="沿用应用配置" onChange={setOverlap}
       options={[{value:'barge_in_on_speech',label:immediateInterruptLabel},
         ...(semantic?[{value:'semantic_interrupt',label:'语义打断'}]:[]),
         {value:'listen_only',label:'播放期间聆听'}]}/><small>仅适用于语音调试。</small></label>
-    <label>系统提示词<Input.TextArea value={instructions} disabled={locked} rows={3} maxLength={8000}
-      onChange={e=>setInstructions(e.target.value)}/></label>
-    {tts?<details><summary>语音合成 · {modelName(tts)}</summary>
-      <TTSParameters key={ttsReset} model={tts} values={ttsDraft} inherited={appTTS} onDraft={changeTTS}/></details>:
-      <><h3>语音合成 · {localTTS??'本地 TTS'}</h3><LocalTtsFields speaker={speaker} instruct={instruct} onSpeaker={setSpeaker} onInstruct={setInstruct}/></>}
+    {!textOnly&&<details className="pgSettingsSection"><summary>应用轮次参数</summary><small>{turn.mode}{turn.preset?' · '+turn.preset:''}{turn.detail?'：'+turn.detail:''}</small></details>}
+    <details className="pgSettingsSection" ref={generation}><summary>生成与上下文 <small>{supportedKeys.map(key=>values[key]||'服务默认').join(' / ')}{rules.max_tokens?' tokens':''}</small></summary>
+      <div className="pgAdvancedBody">
+        <div className="pgSamplingFields">{supportedKeys.map(key=>{const rule=rules[key]!;return <label key={key}>{key==='max_tokens'?'最大输出 Token':aliases[key]}
+          <Input aria-label={'调试'+aliases[key]} value={values[key]} disabled={locked} type="number"
+            min={rule.min??undefined} max={rule.max??undefined} step={rule.step??undefined}
+            onChange={e=>{set({...values,[key]:e.target.value});setInvalid(undefined)}}/></label>})}</div>
+        {advanced.length>0&&<details className="pgSettingsSection"><summary>高级采样</summary><dl>{advanced.map(key=><Fragment key={key}><dt>{({top_p:'Top P',top_k:'Top K',min_p:'Min P',presence_penalty:'Presence Penalty',repetition_penalty:'Repetition Penalty'})[key]}</dt><dd>{baseline[key]??'服务默认'}</dd></Fragment>)}</dl></details>}
+        <dl><dt>最大历史轮数</dt><dd>{baseline.history_turns??'按上下文容量'}</dd></dl>
+      </div>
+    </details>
+    <details className="pgSettingsSection"><summary>语音合成 <small>{tts?modelName(tts)+' · '+String(ttsDraft.voice??appTTS?.voice??tts.default_voice??'模型默认'):(localTTS??'本地 TTS')+' · '+(speaker??'服务默认')}</small></summary>
+      <div className="pgAdvancedBody">{tts?<TTSParameters key={ttsReset} model={tts} values={ttsDraft} inherited={appTTS} onDraft={changeTTS} groupAdvanced/>:
+      <LocalTtsFields speaker={speaker} instruct={instruct} onSpeaker={setSpeaker} onInstruct={setInstruct}/>}</div></details>
     {invalid&&<Alert type="error" message={invalid}/>}
-    <div className="tools pgOverrideActions"><Button type="link" onClick={restore}>恢复应用配置</Button><Button onClick={onCancel}>取消</Button><Button type="primary" disabled={locked||ttsInvalid} onClick={apply}>应用</Button></div>
+    <div className="tools pgOverrideActions"><Button type="link" onClick={restore}>恢复本弹窗默认</Button><Button onClick={onCancel}>取消</Button><Button type="primary" disabled={locked||ttsInvalid} onClick={apply}>应用</Button></div>
   </div>
 }
 
-export function PlaygroundOverrideDialog({app,userId,open,baseline,semanticSupported,initial,prompt,onClose,onApply}:{app:App;userId:number|string;open:boolean;baseline:Defaults;semanticSupported:boolean;
-  initial:PlaygroundOverrides;prompt:string;onClose:()=>void;onApply:(value:PlaygroundOverrides,prompt:string)=>void}) {
+export function PlaygroundOverrideDialog({app,userId,open,baseline,semanticSupported,initial,preferences,textOnly,onClose,onApply}:{app:App;userId:number|string;open:boolean;baseline:Defaults;semanticSupported:boolean;
+  initial:PlaygroundOverrides;preferences?:View;textOnly:boolean;onClose:()=>void;onApply:(value:PlaygroundOverrides)=>void}) {
   const schema=useQuery({queryKey:['pg-model-schema',userId],enabled:open,queryFn:()=>request<Schema['ModelCatalog']>(root+'/model-schema')})
   const cascade=app.model==='cascade'
   const choices=useLlmCatalog(userId,open&&cascade)
@@ -115,11 +135,11 @@ export function PlaygroundOverrideDialog({app,userId,open,baseline,semanticSuppo
   const locked=!baseline.allow_override
   // The Gateway gates API ASR audio on actual route and semantic-support ACKs.
   const semantic=cascade&&semanticSupported
-  return <Dialog title="调整会话参数" open={open} footer={null} onCancel={onClose}>{loading?<Spin/>:unavailable?
+  return <Dialog title="调整会话参数" open={open} footer={null} onCancel={onClose}>{!open?null:loading?<Spin/>:unavailable?
     <Alert type="error" message="无法确认当前模型支持的参数，暂不应用覆盖。" action={<Button onClick={()=>{void schema.refetch();if(cascade)void choices.refetch();if(app.tts_model_id)void tts.refetch()}}>重试</Button>}/>:
     locked?<Notice>应用已禁止客户端覆盖，继续使用已保存配置。</Notice>:
     <Editor rules={rules} baseline={baseline} initial={{...Object.fromEntries(fieldNames(initial).filter(key=>rules[key]).map(key=>[key,initial[key]])),overlap_policy:initial.overlap_policy,tts_speaker:initial.tts_speaker,tts_instruct:initial.tts_instruct,tts_parameters:initial.tts_parameters}}
-      prompt={prompt} locked={locked} tts={ttsModel} localTTS={localModel(inventory,app,'tts')} appTTS={app.tts_parameters} semantic={semantic}
+      preferences={preferences} profile={profile} textOnly={textOnly} locked={locked} tts={ttsModel} localTTS={localModel(inventory,app,'tts')} appTTS={app.tts_parameters} semantic={semantic}
       onApply={onApply} onCancel={onClose}/>}</Dialog>
 }
 
