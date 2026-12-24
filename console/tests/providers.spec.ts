@@ -385,14 +385,19 @@ for(const width of [1440,390]){
 
 for(const {name,model,width,source,label} of [
   {name:'MiniMax',model:'speech-2.8-hd',width:1440,source:'clone',label:'复刻'},
+  {name:'MiniMax',model:'speech-2.8-turbo',width:390,source:'clone',label:'复刻'},
   {name:'千问',model:'qwen-audio-3.1-tts-flash',width:390,source:'account',label:'账号音色'},
-])test(`供应商音色自动读取与失败重试 · ${name}`,async({page})=>{
+  {name:'千问',model:'cosyvoice-v3.5-flash',width:1440,source:'account',label:'账号音色'},
+  {name:'千问',model:'cosyvoice-v3.5-plus',width:390,source:'account',label:'账号音色'},
+  {name:'火山引擎',model:'doubao-seed-tts-3.0',width:1440,source:'clone',label:'复刻'},
+])test(`供应商音色仅手动刷新与失败重试 · ${name} · ${model}`,async({page})=>{
   await page.setViewportSize({width,height:920})
   const system={id:'system',name:'系统示例',preset:true,default:true,references:0}
   const remote={id:'remote',name:'账号示例',preset:false,default:false,references:0,source}
   const inventory={preset:true,official_voices:1,custom_voices:0,voice_sync:true,voice_synced:false}
   const catalog:Catalog={connections:[],tts_presets:{},providers:[{
     id:'pv_sync',name,base_url:'https://example.test',configured:true,enabled:true,has_api_key:true,version:1,
+    ...(name==='火山引擎'?{voice_catalog_project:'fixture-project'}:{}),
     models:[{id:'pm_sync',alias:model,model_id:model,kind:'tts',enabled:true,version:1,tts_inventory:inventory}]
   }]}
   let calls=0
@@ -414,6 +419,10 @@ for(const {name,model,width,source,label} of [
   await page.getByRole('button',{name:'TTS',exact:true}).click()
   await page.locator('.providerRail').getByRole('button',{name:new RegExp(name)}).click()
   await page.getByRole('button',{name:'管理音色'}).click()
+  await expect(page.getByRole('button',{name:'试听 系统示例'})).toBeEnabled()
+  await expect(page.getByRole('button',{name:'试听 账号示例'})).toHaveCount(0)
+  expect(calls).toBe(0)
+  await page.getByRole('button',{name:'刷新音色'}).press('Enter')
   await expect(page.getByRole('button',{name:'试听 账号示例'})).toBeEnabled()
   expect(calls).toBe(1)
   await page.getByRole('combobox',{name:'音色来源'}).press('ArrowDown')
@@ -424,6 +433,16 @@ for(const {name,model,width,source,label} of [
   await expect(page.getByRole('button',{name:'试听 账号示例'})).toBeEnabled()
   await page.getByRole('button',{name:'刷新音色'}).click()
   await expect(page.getByText('刷新失败，正在显示上次成功读取的音色。')).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'试听 账号示例'})).toBeEnabled()
+  expect(calls).toBe(3)
+  await page.getByRole('button',{name:'返回模型目录'}).click()
+  await page.getByRole('button',{name:'管理音色'}).click()
+  await expect(page.getByRole('button',{name:'试听 账号示例'})).toBeEnabled()
+  expect(calls).toBe(3)
+  await page.reload()
+  await page.getByRole('button',{name:'TTS',exact:true}).click()
+  await page.locator('.providerRail').getByRole('button',{name:new RegExp(name)}).click()
+  await page.getByRole('button',{name:'管理音色'}).click()
   await expect(page.getByRole('button',{name:'试听 账号示例'})).toBeEnabled()
   expect(calls).toBe(3)
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
@@ -519,8 +538,8 @@ for(const {id,name,model,sync} of voiceProviders)for(const width of [1440,390]){
       const row=library.getByRole('button',{name:'试听 示例音色'})
       await expect(search).toBeVisible()
       const syncHint=id==='volcengine'
-        ? library.getByText('配置火山引擎 AK/SK 与项目名称后，系统将自动读取官方预置及复刻音色。',{exact:true})
-        : library.getByText(new RegExp('保存 '+name+' API Key 后，系统将自动读取'))
+        ? library.getByText('配置火山引擎 AK/SK 与项目名称后，点击「刷新音色」读取官方预置及复刻音色。',{exact:true})
+        : library.getByText(new RegExp('保存 '+name+' API Key 后，点击「刷新音色」读取'))
       if(sync&&!configured)await expect(syncHint).toBeVisible()
       else await expect(syncHint).toHaveCount(0)
       if(configured)await expect(row).toBeEnabled()
@@ -571,14 +590,14 @@ for(const {id,name,model,sync} of voiceProviders)for(const width of [1440,390]){
     await filter.press('ArrowDown')
     await page.locator('.ant-select-dropdown').getByText('全部来源',{exact:true}).click()
     await expect(pager).toContainText('第 1–10 项 · 共 13 个音色')
-    expect(refreshes).toBe(sync?1:0)
+    expect(refreshes).toBe(0)
     if(sync){
       await pager.getByRole('button',{name:'下一页'}).click()
       limit=4
       await library.getByRole('button',{name:'刷新音色',exact:true}).click()
       await expect(pager).toContainText('第 1–4 项 · 共 4 个音色')
       await expect(pager.getByRole('button',{name:'下一页'})).toHaveCount(0)
-      expect(refreshes).toBe(2)
+      expect(refreshes).toBe(1)
     }
   })
 }
@@ -702,7 +721,7 @@ test('火山连接独立目录凭据，无开关，留空保留与项目更新',
   expect(requests[1]).not.toHaveProperty('api_key')
 })
 
-test('ICL 2.0 自动同步仅显示复刻与手工音色来源',async({page})=>{
+test('ICL 2.0 手动同步仅显示复刻与手工音色来源',async({page})=>{
   await page.route('**/api/me',r=>r.fulfill({json:{csrf:'test',user:admin}}))
   const provider={id:'pv_icl',name:'火山引擎',base_url:'https://openspeech.bytedance.com',configured:true,enabled:true,has_api_key:true,
     voice_catalog_project:'fixture-project',version:1,models:[{id:'pm_icl',alias:'seed-icl-2.0',model_id:'seed-icl-2.0',kind:'tts',enabled:true,version:1,
@@ -717,10 +736,54 @@ test('ICL 2.0 自动同步仅显示复刻与手工音色来源',async({page})=>{
   await page.locator('.providerRail').getByRole('button',{name:/火山引擎/}).click()
   await page.getByRole('button',{name:'管理音色',exact:true}).click()
   const library=page.getByRole('region',{name:'音色管理'})
+  await expect(library.getByText('尚未同步音色，点击「刷新音色」读取。',{exact:true})).toBeVisible()
+  expect(refresh).toBe(0)
+  await library.getByRole('button',{name:'刷新音色'}).press('Enter')
   await expect(library.getByRole('button',{name:'试听 复刻示例'})).toBeVisible()
   await expect(library.getByRole('status').filter({hasText:'已读取当前项目可用的复刻音色'})).toBeVisible()
   expect(refresh).toBe(1)
   await library.getByRole('combobox',{name:'音色来源'}).press('ArrowDown')
   await expect(page.locator('.ant-select-dropdown').getByText('复刻',{exact:true})).toBeVisible()
   await expect(page.locator('.ant-select-dropdown').getByText('系统',{exact:true})).toHaveCount(0)
+})
+
+test('切换同一供应商不同TTS模型仅读取各自已保存目录，刷新仅作用于当前模型',async({page})=>{
+  await page.setViewportSize({width:1440,height:920})
+  const first='speech-2.8-hd',second='speech-2.8-turbo'
+  const makeInventory=()=>({preset:true,official_voices:0,custom_voices:0,voice_sync:true,voice_synced:true})
+  const provider={id:'pv_multi',name:'MiniMax',base_url:'https://example.test',configured:true,enabled:true,has_api_key:true,version:1,
+    models:[first,second].map((model,i)=>({id:'pm_'+i,alias:model,model_id:model,kind:'tts',enabled:true,version:1,tts_inventory:makeInventory()}))}
+  const makeVoice=(id:string,name:string)=>({id,name,preset:false,default:true,references:0,source:'clone'})
+  const snapshots=[[makeVoice('a','模型A已保存')],[makeVoice('b','模型B已保存')]]
+  const upstream:number[]=[]
+  await page.route('**/api/me',r=>r.fulfill({json:{csrf:'test',user:admin}}))
+  await page.route('**/api/admin/providers',r=>r.fulfill({json:{providers:[provider],connections:[],tts_presets:{}}}))
+  for(const i of [0,1]){
+    const path='**/api/admin/providers/pv_multi/models/pm_'+i+'/voices'
+    await page.route(path,r=>r.fulfill({json:snapshots[i]}))
+    await page.route(path+'/refresh',r=>{
+      upstream.push(i)
+      snapshots[i]=[makeVoice('new-'+i,'模型刷新结果 '+i)]
+      return r.fulfill({json:snapshots[i]})
+    })
+  }
+  await page.goto('/providers')
+  await page.getByRole('button',{name:'TTS',exact:true}).click()
+  await page.locator('.providerRail').getByRole('button',{name:/MiniMax/}).click()
+  const open=async (model:string)=>page.getByRole('row').filter({hasText:model}).getByRole('button',{name:'管理音色',exact:true}).click()
+  await open(first)
+  await expect(page.getByRole('button',{name:'试听 模型A已保存'})).toBeVisible()
+  expect(upstream).toEqual([])
+  await page.getByRole('button',{name:'刷新音色'}).click()
+  await expect(page.getByRole('button',{name:'试听 模型刷新结果 0'})).toBeVisible()
+  expect(upstream).toEqual([0])
+  await page.getByRole('button',{name:'返回模型目录'}).click()
+  await open(second)
+  await expect(page.getByRole('button',{name:'试听 模型B已保存'})).toBeVisible()
+  await expect(page.getByRole('button',{name:'试听 模型刷新结果 0'})).toHaveCount(0)
+  expect(upstream).toEqual([0])
+  await page.getByRole('button',{name:'返回模型目录'}).click()
+  await open(first)
+  await expect(page.getByRole('button',{name:'试听 模型刷新结果 0'})).toBeVisible()
+  expect(upstream).toEqual([0])
 })
