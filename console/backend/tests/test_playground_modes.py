@@ -28,18 +28,24 @@ def browser_open(key, input_mode, audio):
 
 class GatewayModes(unittest.IsolatedAsyncioTestCase):
     async def test_turn_override_adopted_for_local_and_api_asr_and_output_hot_switch(self):
-        for api_asr, mode, semantic in product((False, True), ("server_vad", "semantic_vad"), (None, "app", "override")):
+        for (asr, llm, tts), mode, semantic, audio in product(
+            product((False, True), repeat=3), ("server_vad", "semantic_vad"),
+            (None, "app", "override"), (False, True),
+        ):
             turn = ({"type": mode, "silence_duration_ms": 640} if mode == "server_vad" else
                     {"type": mode, "candidate_silence_ms": 300, "max_silence_ms": 900, "completion_threshold": .65})
-            with self.subTest(asr=api_asr, turn=mode, semantic=semantic):
-                await asyncio.wait_for(self.exercise("voice", True, api_asr=api_asr, semantic=semantic,
-                                                     output_only=True, turn=turn), timeout=2)
+            with self.subTest(asr=asr, llm=llm, tts=tts, turn=mode, semantic=semantic, audio=audio):
+                await asyncio.wait_for(self.exercise("voice", audio, api_asr=asr, api_llm=llm, api_tts=tts,
+                                                     semantic=semantic, output_only=True, turn=turn), timeout=2)
 
     async def test_turn_override_rejects_unconfirmed_before_audio(self):
-        for wrong in (None, {"type": "server_vad", "silence_duration_ms": 500}):
-            await asyncio.wait_for(self.exercise("voice", True, api_asr=True,
-                output_only=True, turn={"type": "server_vad", "silence_duration_ms": 640},
-                wrong_turn=True, wrong_turn_value=wrong), 2)
+        for api_asr, requested, wrong in product((False,True), (
+            {"type":"server_vad","silence_duration_ms":640},
+            {"type":"semantic_vad","candidate_silence_ms":1000,"max_silence_ms":3000,"completion_threshold":.5}),
+            (None, {"type":"server_vad","silence_duration_ms":500})):
+            with self.subTest(asr=api_asr, requested=requested, wrong=wrong):
+                await asyncio.wait_for(self.exercise("voice", True, api_asr=api_asr,
+                    output_only=True, turn=requested, wrong_turn=True, wrong_turn_value=wrong), 2)
 
     def test_turn_override_rejects_locked_text_sdk_unmanaged_and_invalid_numbers(self):
         good = {"type": "semantic_vad", "candidate_silence_ms": 300, "max_silence_ms": 900, "completion_threshold": .5}
@@ -137,6 +143,7 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
         applied_tts = {}
         first, change, reverse = rid(), rid(), rid()
         response_number = 0
+        outgoing_created = asyncio.Event()
 
         async def receive():
             event = await client.get()
@@ -185,14 +192,20 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
                                 "metadata": {NATIVE_ID: first}, NATIVE_CAPABLE: True,
                             },
                         })
-                    await native.put({"type": "session.updated", "session": {
+                    snapshot = {
                         **proof_fields,
                         **({TTS_ACK_FIELD:"different-route"} if wrong_tts_ack and event["event_id"] == change else {}),
                         "modalities": session["modalities"],
                         "metadata": {NATIVE_ID: session["metadata"][NATIVE_ID]}, **capabilities,
                         **({NATIVE_TURN: wrong_turn_value if wrong_turn else turn}
                            if turn and event["event_id"] == first else {}),
-                    }})
+                    }
+                    if turn and event["event_id"] == first:
+                        # vLLM-Omni first projects session.created and then
+                        # session.updated from one actual open snapshot.
+                        # Test the real order, not only a fabricated update.
+                        await native.put({"type":"session.created","session":snapshot})
+                    await native.put({"type":"session.updated","session":snapshot})
                 if event["type"] == "response.create":
                     response_number += 1
                     response_id = f"demo-{response_number}"
@@ -209,7 +222,15 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
 
             async def __aiter__(self):
                 while True:
-                    yield json.dumps(await native.get())
+                    next_event = await native.get()
+                    # Keep the upload coroutine free after the initial send:
+                    # it must actually wait for the update proof while we hold
+                    # the projected session.updated back.
+                    if (turn and next_event["type"] == "session.updated" and
+                            next_event.get("session",{}).get("metadata",{}).get(NATIVE_ID) == first and not outgoing_created.is_set()):
+                        await outgoing_created.wait()
+                        assert not any(e["type"] == "input_audio_buffer.append" for e in messages)
+                    yield json.dumps(next_event)
 
         async def text(wire):
             await outgoing.put(json.loads(wire))
@@ -233,8 +254,19 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
                 if turn:
                     initial["session"]["extra_body"][START]["turn"] = turn
                 await client.put(initial)
+                if turn:
+                    created = await outgoing.get()
+                    self.assertEqual(created["type"], "session.created")
+                    self.assertNotIn(OPEN_ACK, created)
+                    self.assertNotIn(TURN_ACK, created)
+                    for private in (NATIVE_TURN,NATIVE_ID,NATIVE_CAPABLE,NATIVE_OUTPUT_ONLY):
+                        self.assertNotIn(private,json.dumps(created))
+                    await client.put({"type":"input_audio_buffer.append","audio":"AAAA"})
+                    # Give the upload coroutine a chance to reach the ACK gate.
+                    await asyncio.sleep(0)
+                    self.assertEqual([e["type"] for e in messages],["session.update"])
+                    outgoing_created.set()
                 if wrong_turn:
-                    await client.put({"type": "input_audio_buffer.append", "audio": "AAAA"})
                     self.assertEqual(await task, ("playground_turn_unconfirmed", 1011))
                     self.assertEqual([e["type"] for e in messages], ["session.update"])
                     self.assertTrue(outgoing.empty())

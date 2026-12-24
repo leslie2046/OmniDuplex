@@ -12,7 +12,7 @@ TURN_ACK = "omniduplex_console_turn_detection"
 
 
 def adopted_turn(control, public):
-    """Attest live detector configuration after control's successful commit.
+    """Attest live detector configuration after initial setup or successful commit.
     No model execution or lazy backend loading is implied.
     """
     session = control._ctx.session
@@ -74,6 +74,17 @@ def apply_output_only(runner, payload, *, event_id):
 
 
 def patch():
+    # The first Realtime session.update opens the session instead of calling
+    # SessionControl.on_session_update. Start has just installed the detector;
+    # the projector emits both session.created and the initial session.updated
+    # from this snapshot. Never attest requested settings before initialization.
+    edit("vllm_omni.engine.duplex.session.runner", [(
+        '        self.emit({"type": "session.created", "session": session.as_public_dict()})\n',
+        '        from omniduplex_native.patch_console_output_modes import adopted_turn\n'
+        '        public = session.as_public_dict()\n'
+        '        adopted_turn(self.control, public)\n'
+        '        self.emit({"type": "session.created", "session": public})\n',
+    )])
     edit("vllm_omni.engine.duplex.session.control", [(
         '            self._out.emit({"type": "session.updated", "session": public})\n        except Exception:',
         '            from omniduplex_native.patch_console_output_modes import adopted_turn\n'

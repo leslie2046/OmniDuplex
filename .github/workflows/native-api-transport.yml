@@ -83,18 +83,20 @@ jobs:
           pin=$(sed -n 's/^ARG OMNI_SOURCE_COMMIT=//p' Dockerfile.unified)
           printf '%s\n' "$pin" | grep -Eq '^[0-9a-f]{40}$'
           root=$(mktemp -d)
-          for path in engine/duplex_orchestrator.py engine/duplex/session/runner.py engine/duplex/session/control.py engine/duplex/session/engine_session.py engine/duplex/session/model_channel.py model_executor/models/aura_omni/duplex/plugin.py model_executor/stage_input_processors/aura_omni.py errors.py core/sched/omni_ar_scheduler.py engine/stage_engine_core_proc.py engine/stage_engine_core_client.py engine/stage_pool.py; do
+          for path in engine/duplex_orchestrator.py engine/duplex/session/runner.py engine/duplex/session/control.py engine/duplex/session/engine_session.py engine/duplex/session/emitter.py engine/duplex/turn_detection.py engine/duplex/realtime_events.py protocol/realtime/events.py protocol/duplex/events.py engine/duplex/session/model_channel.py model_executor/models/aura_omni/duplex/plugin.py model_executor/stage_input_processors/aura_omni.py errors.py core/sched/omni_ar_scheduler.py engine/stage_engine_core_proc.py engine/stage_engine_core_client.py engine/stage_pool.py; do
             mkdir -p "$root/vllm_omni/$(dirname "$path")"
             curl --retry 2 --max-time 30 -fsSL "https://raw.githubusercontent.com/vllm-project/vllm-omni/$pin/vllm_omni/$path" > "$root/vllm_omni/$path"
           done
           touch "$root/vllm_omni/__init__.py"
           export PYTHONPATH="plugins:$root"
+          python -m omniduplex_native.patch_listen_only
           python -m omniduplex_native.patch_tts_stream
           python -m omniduplex_native.patch_tts_stream
           python -m omniduplex_native.patch_console_output_modes
           python -m omniduplex_native.patch_console_output_modes
           python -c 'from omniduplex_native.patch_provider_turn_failure import patch; patch(); patch()'
           OMNI_TTS_PINNED_SOURCE="$root/vllm_omni" python -m unittest discover -s tests -p test_tts_stream.py -v
+          OMNI_CONSOLE_PINNED_SOURCE="$root/vllm_omni" python -m unittest discover -s tests -p test_console_output_modes.py -v
       - run: python -m unittest discover -s tests -p test_request_trace.py -v
         env:
           PYTHONPATH: plugins
