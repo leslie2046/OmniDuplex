@@ -51,7 +51,7 @@ for(const width of [1440,390])test('应用详情草稿与密钥删除 · '+width
       await expect(page.locator('.cfgParams .appFormActions button')).toBeInViewport({ratio:1})
       await page.keyboard.press('Escape')
       await page.getByRole('button',{name:'配置语音合成'}).click()
-      await expect(page.getByText('本地 TTS',{exact:true}).last()).toBeVisible()
+      await expect(page.getByText('本地TTS/型号未上报',{exact:true}).last()).toBeVisible()
       await expect(page.getByLabel('合成提示词')).toHaveValue('清楚自然')
       await page.getByRole('combobox',{name:'语音风格'}).press('ArrowDown')
       await page.getByRole('option',{name:'专业客服',exact:true}).click()

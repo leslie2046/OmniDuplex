@@ -10,7 +10,7 @@ import { LocalTtsFields, localTtsPrompt } from './local-tts-fields'
 import { findLlmChoice, llmPlaceholder, selectableLlmChoices, useLlmCatalog } from './llm-catalog'
 import type { Schema, ApiResponse } from './api-contract'
 import {SmartTurnSettings,smartTurnIssue} from './smart-turn-settings'
-import {llmChoiceName,localModel,modelName,useLocalModels} from './model-display'
+import {llmChoiceName,llmChoiceId,localModel,localModelId,localName,modelName,useLocalModels} from './model-display'
 import './session-defaults.css'
 
 type App=Schema['AppView']
@@ -36,10 +36,10 @@ function Row({title,hint,children}:{title:string;hint?:string;children:ReactNode
   return <div className="cfgRow"><div><strong>{title}</strong>{hint&&<small>{hint}</small>}</div>{children}</div>
 }
 
-function ModelName({item,empty,label}:{item?:Choice;empty:string;label?:string}){
+function ModelName({item,empty,label,identity}:{item?:Choice;empty:string;label?:string;identity?:string}){
   const provider=item?.provider_name||'本地推理'
   const logo=providerPresets.find(p=>p.id===item?.preset_id)?.logo||presetFor(provider)?.logo
-  return <span className="cfgName">{logo?<img src={logo} alt=""/>:<Icon name={item&&item.provider_name!=='本地推理'?'Cloud':'Blocks'}/>}
+  return <span className="cfgName" title={identity??item?.model_id}>{logo?<img src={logo} alt=""/>:<Icon name={item&&item.provider_name!=='本地推理'?'Cloud':'Blocks'}/>}
     <span>{label??(item?modelName(item):empty)}</span></span>
 }
 
@@ -113,7 +113,8 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
   const api=app.model==='cascade'
   const inventory=useLocalModels(session.user.id,true).data
   const route={model:app.model,provider_model_id:draft.provider_model_id,asr_model_id:draft.asr_model_id,tts_model_id:draft.tts_model_id}
-  const local=(role:Stage,patch:Partial<typeof route>={})=>localModel(inventory,{...route,...patch},role)
+  const local=(role:Stage,patch:Partial<typeof route>={})=>localModel(inventory,{...route,...patch},role)??localName(undefined,role)
+  const raw=(role:Stage,patch:Partial<typeof route>={})=>localModelId(inventory,{...route,...patch},role)
   const llms=useLlmCatalog(session.user.id,api)
   const apiSpeech=!!(draft.asr_model_id||draft.tts_model_id)
   const llmOptions=selectableLlmChoices(llms.choices,apiSpeech)
@@ -129,12 +130,12 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
       const settingsOpen=open===stage&&!unavailable
       const unavailableLabel=api&&tts.isPending&&!tts.isError?'正在读取当前绑定…':tts.isError?'无法读取当前绑定':'当前绑定不可用'
       const localTTS=local('tts',{tts_model_id:null})
-      const options=[{value:'',label:<ModelName empty={localTTS?'本地 TTS · '+localTTS:'本地 TTS'}/>},
+      const options=[{value:'',label:<ModelName empty={localTTS} identity={raw('tts',{tts_model_id:null})}/>},
         ...choices.map(m=>({value:m.id,label:<ModelName item={m} empty=""/>})),
         ...(unavailable?[{value:id,label:<ModelName empty={unavailableLabel}/>,disabled:true}]:[])]
       const apply=(patch:Partial<Draft>)=>{change(patch);setOpen(undefined)}
       const form=!unavailable&&<div className="appForm">
-        <small>{current?modelName(current):localTTS??'本地 TTS'}</small>
+        <small>{current?modelName(current):localTTS}</small>
         {current?<TTSParameters key={id} model={current} values={draft.tts_parameters??{}}
           onApply={(values:TTSValues)=>apply({tts_parameters:values})}/>:
           <LocalTtsSettings key="local" draft={draft} service={view.service_defaults} onApply={defaults=>apply({defaults})}/>}
@@ -167,8 +168,8 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
     const selected=llm?llmChoice:editable?asrs.data?.find(m=>m.id===id):undefined
     const profile=selected?.profile??spec.profiles[llm?app.model:stage]
     const localASR=local('asr',{asr_model_id:null})
-    const options=llm?llmOptions.map(m=>({value:m.id,label:<ModelName item={m} label={llmChoiceName(m,inventory)} empty=""/>})):
-      [{value:'',label:<ModelName empty={localASR?'本地 ASR · '+localASR:'本地 ASR'}/>},...(asrs.data??[]).map(m=>({value:m.id,label:<ModelName item={m} empty=""/>}))]
+    const options=llm?llmOptions.map(m=>({value:m.id,label:<ModelName item={m} label={llmChoiceName(m,inventory)} identity={llmChoiceId(m,inventory)} empty=""/>})):
+      [{value:'',label:<ModelName empty={localASR} identity={raw('asr',{asr_model_id:null})}/>},...(asrs.data??[]).map(m=>({value:m.id,label:<ModelName item={m} empty=""/>}))]
     if(asr&&id&&!selected)options.push({value:id,label:<span>当前绑定不可用</span>})
     function select(value:string){
       setOpen(undefined)
@@ -190,7 +191,7 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
         {editable?<Select aria-label={llm?'语言模型（LLM）':'语音识别（ASR）'} variant="borderless"
           placeholder={llm?llmPlaceholder(llms,id):'选择模型'}
           value={llm?llmChoice?.id:id??''} disabled={llm&&!options.length} options={options} loading={source.isFetching} onChange={select}/>:
-          <ModelName empty={local(stage)??'服务端配置 · '+stage.toUpperCase()}/>}
+          <ModelName empty={local(stage)} identity={raw(stage)}/>}
         <Tag>{stage.toUpperCase()}</Tag>
         {trigger}
         {mobile?<Drawer placement="bottom" height="auto" title={labels[stage]+'参数'} open={showParameters} onClose={()=>setOpen(undefined)}>{showParameters&&parameters}</Drawer>:

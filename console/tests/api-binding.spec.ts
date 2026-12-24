@@ -27,7 +27,7 @@ test('全级联创建应用绑定模型并显示接入地址',async({page})=>{
   await page.goto('/apps/create')
   await page.getByRole('textbox',{name:'应用名称'}).fill('API Demo')
   await expect(page.getByText('选择模型',{exact:true})).toBeVisible()
-  await expect(page.getByText(/本地 LLM/)).toHaveCount(0)
+  await expect(page.getByText(/本地LLM\//)).toHaveCount(0)
   await expect(page.getByRole('button',{name:'创建应用',exact:true})).toBeEnabled()
   // Ant Design renders the placeholder behind its actual readonly combobox.
   // Exercise the accessible keyboard interaction instead of clicking covered text.
@@ -91,5 +91,5 @@ test('LLM 目录读取失败可重试，失效旧绑定使用后端选项修复'
   await dialog.getByRole('button',{name:'编辑应用'}).click()
   await expect(page.getByRole('dialog',{name:'编辑应用'})).toHaveCount(0)
   await expect(page.getByRole('main').getByText('后端可用选项',{exact:true})).toBeVisible()
-  await expect(page.getByText(/本地 LLM/)).toHaveCount(0)
+  await expect(page.getByText(/本地LLM\//)).toHaveCount(0)
 })

@@ -26,7 +26,7 @@ test('应用列表可按 App ID 搜索，快速接入可复制同源地址',asyn
   await expect(page.getByRole('link',{name:'端到端应用'})).toHaveCount(0)
   await page.getByRole('link',{name:'测试应用'}).click()
   await expect(page.getByRole('region',{name:'应用信息'}).getByText(app.id,{exact:true})).toBeVisible()
-  await expect(page.getByText('本地 TTS',{exact:true})).toBeVisible()
+  await expect(page.getByText('本地TTS/型号未上报',{exact:true})).toBeVisible()
   await expect(page.getByRole('link',{name:'管理密钥'})).toHaveAttribute('href','/apps/app_local/keys')
   await expect(page.getByRole('link',{name:'查看接入文档'})).toHaveAttribute('href','/guide/app_local')
   await expect(page.getByRole('button',{name:/^(Python|Node\.js|复制示例)$/})).toHaveCount(0)
