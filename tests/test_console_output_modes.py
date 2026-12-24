@@ -33,6 +33,153 @@ class AdoptedTurn(unittest.TestCase):
             self.assertNotIn(TURN_ACK, public)
 
 
+class PinnedPlaygroundOpen(unittest.IsolatedAsyncioTestCase):
+    async def test_first_session_update_projects_actual_open_detector(self):
+        """Execute the pinned open path, not a synthetic session.updated ACK.
+
+        Use the patched detector-config classes, actual SessionControl setup,
+        runner.start, Realtime projector and typed event wire renderer. Only
+        heavyweight model/audio storage and the mailbox worker are stubbed.
+        """
+        import asyncio
+        from collections.abc import Mapping
+        from dataclasses import dataclass
+        import os
+        import runpy
+        import sys
+        from types import ModuleType
+        from typing import cast
+        from unittest.mock import Mock, patch
+        from importlib.util import find_spec
+        from omniduplex_native.patch_console_output_modes import TURN_ACK, RUNTIME, ACK, OUTPUT_ONLY
+
+        root = os.environ.get("OMNI_CONSOLE_PINNED_SOURCE")
+        if not root:
+            spec = find_spec("vllm_omni")
+            if spec is None or not spec.origin:
+                self.skipTest("pinned Native package not installed")
+            root = str(Path(spec.origin).parent)
+        root = Path(root)
+
+        def module(path):
+            return ast.parse((root / path).read_text())
+
+        def top(tree, name):
+            matches = [n for n in tree.body if isinstance(n, (ast.ClassDef, ast.FunctionDef)) and n.name == name]
+            self.assertEqual(len(matches), 1, name)
+            return matches[0]
+
+        def methods(tree, cls, *names):
+            body = top(tree, cls)
+            body.body = [n for n in body.body if isinstance(n, ast.FunctionDef) and n.name in names]
+            self.assertEqual(len(body.body), len(names), (cls, names))
+            # The extracted class has no heavyweight upstream base.
+            body.bases, body.keywords, body.decorator_list = [], [], []
+            return body
+
+        def execute(name, nodes, **scope):
+            m = ModuleType(name)
+            m.__dict__.update(scope)
+            future = ast.ImportFrom(module="__future__", names=[ast.alias(name="annotations")], level=0)
+            tree = ast.fix_missing_locations(ast.Module(body=[future, *nodes], type_ignores=[]))
+            with patch.dict(sys.modules, {name:m}):
+                exec(compile(tree, "<pinned " + name + ">", "exec"), m.__dict__)
+            return m.__dict__
+
+        detector_src = module("engine/duplex/turn_detection.py")
+        constants = [n for n in detector_src.body if isinstance(n, ast.Assign) and
+                     any(isinstance(t, ast.Name) and t.id in {
+                         "SEMANTIC_VAD_CANDIDATE_SILENCE_MS", "SEMANTIC_VAD_MAX_SILENCE_MS",
+                         "SEMANTIC_VAD_COMPLETION_THRESHOLD"} for t in n.targets)]
+        self.assertEqual(len(constants), 3)
+        fail_init = False
+
+        def vad(config, **kwargs):
+            if fail_init:
+                raise RuntimeError("simulated detector construction failure")
+            return Box(config=config)
+
+        detector = execute("od_pinned_detectors", [
+            *constants, top(detector_src, "TurnDetectionConfig"),
+            methods(detector_src, "ServerTurnDetector", "__init__"),
+            methods(detector_src, "SemanticTurnDetector", "__init__", "_clear_turn"),
+        ], dataclass=dataclass, cast=cast, Mapping=Mapping,
+           SileroStreamingVAD=vad, SileroVADConfig=Box, _TurnAudio=object)
+
+        control = execute("od_pinned_control", [methods(
+            module("engine/duplex/session/control.py"), "SessionControl",
+            "init_turn_detection", "_vad_backend_provider", "_semantic_vad_backend_provider", "_semantic_vad_unsupported",
+        )], TurnDetectionConfig=detector["TurnDetectionConfig"], logger=Mock(),
+           session_auto_responds=lambda *_: False)["SessionControl"]
+
+        # The real typed event serializers keep the arbitrary session mapping,
+        # including the proof attached after the live detector is installed.
+        wire = runpy.run_path(str(root / "protocol/realtime/events.py"))
+        created = execute("od_pinned_created", [top(module("protocol/duplex/events.py"), "SessionCreated")],
+                          dataclass=dataclass, realtime_events=Box(SessionCreated=wire["SessionCreated"]))["SessionCreated"]
+        proj_src = module("engine/duplex/realtime_events.py")
+        projector = execute("od_pinned_projection", [
+            top(proj_src, n) for n in ("_str_or_none", "realtime_session_payload", "project_internal_event", "_project")
+        ], Mapping=Mapping, cast=cast, SessionCreated=created, SessionUpdated=wire["SessionUpdated"],
+           realtime_audio_format_object=lambda *_args, **_kw: {"type":"audio/pcm"})
+
+        def projection(**kw):
+            return Box(**kw, input_audio_format="pcm16", output_audio_format="pcm16",
+                       input_sample_rate_hz=16000, output_sample_rate_hz=24000)
+
+        runner_cls = execute("od_pinned_runner", [methods(
+            module("engine/duplex/session/runner.py"), "DuplexSessionRunner", "start"
+        )], asyncio=asyncio, Mapping=Mapping, LoopTimerScheduler=lambda loop:loop,
+           RealtimeProjectionState=projection,
+           DuplexPlaybackCommitPolicy=Box(ACK_ONLY=Box(value="ack_only")))["DuplexSessionRunner"]
+
+        async def worker():
+            return
+
+        cases = (
+            {"type": "server_vad", "silence_duration_ms": 640},
+            {"type": "semantic_vad", "candidate_silence_ms": 300, "max_silence_ms": 900, "completion_threshold": .5},
+            {"type": "semantic_vad", "candidate_silence_ms": 500, "max_silence_ms": 1500, "completion_threshold": .5},
+            {"type": "semantic_vad", "candidate_silence_ms": 1000, "max_silence_ms": 3000, "completion_threshold": .5},
+            {"type": "semantic_vad", "candidate_silence_ms": 723, "max_silence_ms": 2140, "completion_threshold": .65},
+        )
+        for requested, route, failure, capable in product(cases, ("local", "managed-api"), (False, True), (True, False)):
+            with self.subTest(requested=requested, route=route, failure=failure, capable=capable):
+                fail_init = failure
+                metadata = {"omniduplex_console_output_id":"pg-fixture"}
+                extra = {"realtime_turn_detection":dict(requested, create_response=True, interrupt_response=False),
+                         "realtime_metadata":metadata}
+                session = Box(session_id="fixture", config=Box(model="native", extra_body=extra),
+                              capabilities=Box(), runtime_config={RUNTIME: capable, "asr_route":route})
+                session.as_public_dict = lambda: {"id":session.session_id, "metadata":metadata,
+                    "modalities":["text","audio"], ACK:capable, OUTPUT_ONLY:capable}
+                c = control()
+                c._ctx = Box(session=session, manager=Box())
+                c._config, c._detector = None, None
+                runner = runner_cls()
+                runner.session, runner.control = session,c
+                runner.tool_calls, runner.out = Box(set_scheduler=Mock()),Box(projector=None)
+                runner._run = worker
+                events=[]
+                runner.emit = lambda internal: events.extend(
+                    e.to_realtime() for e in projector["project_internal_event"](runner.out.projector, internal)
+                )
+                runner.start()
+                await runner._worker
+                self.assertEqual([e["type"] for e in events], ["session.created","session.updated"])
+                for e in events:
+                    snapshot = e["session"]
+                    self.assertEqual(snapshot["metadata"], metadata)
+                    if capable and not failure:
+                        self.assertEqual(snapshot[TURN_ACK], requested)
+                        self.assertIsNotNone(c._detector)
+                    else:
+                        self.assertNotIn(TURN_ACK, snapshot)
+                        if failure:
+                            self.assertIsNone(c._detector)
+                self.assertFalse(runner.out.projector.initial_session_update)
+
+
 class CascadeOutputRoute(unittest.TestCase):
     def test_hot_ack_preserves_admitted_routes_and_only_enables_supported_cascade(self):
         path = (Path(__file__).resolve().parents[1]

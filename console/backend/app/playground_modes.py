@@ -142,7 +142,7 @@ class PlaygroundModes:
             if isinstance(details, dict) and details.get("event_id") == pending[0]:
                 self.pending = None
                 return {"type": ERROR, "request_id": pending[0], "code": "playground_output_rejected"}
-        if event["type"] != "session.updated":
+        if event["type"] not in ("session.created", "session.updated"):
             return event
         session = event.get("session")
         if not isinstance(session, dict):
@@ -156,7 +156,10 @@ class PlaygroundModes:
             meta.pop(NATIVE_OUTPUT_ONLY, None)
             if not meta:
                 session.pop("metadata", None)
-        if pending is None or echoed != pending[0]:
+        # On first open the upstream projector emits both events from the
+        # same snapshot. Strip private proof from either, but only a matched
+        # session.updated may confirm the requested turn and open input.
+        if event["type"] == "session.created" or pending is None or echoed != pending[0]:
             return event
         id_, requested, initial = pending
         modes = session.get("modalities")
