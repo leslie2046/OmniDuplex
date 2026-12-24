@@ -525,12 +525,19 @@ def test_seed3_existing_key_catalog_scope_preview_and_retirement(setup, monkeypa
     assert admin.post(path+"/refresh").status_code == 409
     assert len(admin.get(path).json()) == 69
     assert not admin.get(icl_path).json()
-    catalog_config = {"project":"fixture-project","access_key_id":"fixture-ak","secret_access_key":"fixture-sk"}
+    catalog_config = {"project":"fixture-project","access_key_id":"fixture-ak","secret_access_key":"fixture-sk.!:@#%"}
     saved = admin.patch(p,json={"name":"火山引擎","base_url":provider["base_url"],"version":provider["version"],
                                 "voice_catalog":catalog_config})
     assert saved.is_success, saved.text
     assert saved.json()["voice_catalog_project"] == "fixture-project"
-    assert "fixture-ak" not in saved.text and "fixture-sk" not in saved.text
+    # Reject invalid SK without leaking its value or replacing the saved key.
+    invalid = admin.patch(p, json={"name":"火山引擎","base_url":provider["base_url"],
+        "version":saved.json()["version"],"voice_catalog":{**catalog_config,
+        "secret_access_key":"invalid fixture private value"}})
+    assert invalid.status_code == 422
+    assert invalid.json() == {"detail":"invalid_provider_request"}
+    assert "invalid fixture private value" not in invalid.text
+    assert "fixture-ak" not in saved.text and "fixture-sk.!:@#%" not in saved.text
     from app.models import ModelProvider
     from app.provider_credentials import decrypt
     engine = create_engine(cfg.database_url.get_secret_value())
@@ -538,12 +545,12 @@ def test_seed3_existing_key_catalog_scope_preview_and_retirement(setup, monkeypa
         with Session(engine) as db:
             actual_provider = db.get(ModelProvider, provider["id"])
             assert actual_provider.voice_catalog_ciphertext != actual_provider.credential_ciphertext
-            assert "fixture-sk" not in actual_provider.voice_catalog_ciphertext
+            assert "fixture-sk.!:@#%" not in actual_provider.voice_catalog_ciphertext
             assert decrypt(cfg.provider_key_dir, actual_provider.issuer, actual_provider.id,
                            actual_provider.credential_ciphertext) == "fixture-key"
             assert json.loads(decrypt(cfg.provider_key_dir, actual_provider.issuer, "voice-catalog:"+actual_provider.id,
                                       actual_provider.voice_catalog_ciphertext)) == {
-                "ak":"fixture-ak","sk":"fixture-sk","project":"fixture-project"}
+                "ak":"fixture-ak","sk":"fixture-sk.!:@#%","project":"fixture-project"}
     finally:
         engine.dispose()
     assert member.patch(p,json={"name":"火山引擎","base_url":provider["base_url"],"version":saved.json()["version"],
@@ -557,7 +564,7 @@ def test_seed3_existing_key_catalog_scope_preview_and_retirement(setup, monkeypa
         calls.append((req.url.host,data))
         if req.url.host == "open.volcengineapi.com":
             assert "fixture-ak/" in req.headers["Authorization"]
-            assert "fixture-sk" not in str(req.headers)
+            assert "fixture-sk.!:@#%" not in str(req.headers)
             assert "X-Api-Key" not in req.headers
             if failure:
                 return httpx.Response(403)

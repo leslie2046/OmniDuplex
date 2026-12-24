@@ -32,12 +32,25 @@ class VoiceCatalogCredentials(BaseModel):
     access_key_id: SecretStr | None = None
     secret_access_key: SecretStr | None = None
 
-    @field_validator("access_key_id", "secret_access_key")
+    @field_validator("access_key_id")
     @classmethod
-    def valid_secret(cls, value):
+    def valid_access_key_id(cls, value):
+        # The AK is inserted into the Authorization Credential field. Keep its
+        # existing delimiter restrictions, unlike the opaque HMAC secret.
         if value is not None:
             raw = value.get_secret_value()
             if not re.fullmatch(r"[A-Za-z0-9_+/=-]{1,256}", raw) or contains_mask(raw):
+                raise ValueError("Invalid voice catalog credentials")
+        return value
+
+    @field_validator("secret_access_key", mode="before")
+    @classmethod
+    def valid_secret_access_key(cls, value):
+        # The SK is only a HMAC key, never interpolated into an HTTP header.
+        # Validate before Pydantic strips whitespace so the bytes are exact.
+        raw = value.get_secret_value() if isinstance(value, SecretStr) else value
+        if isinstance(raw, str):
+            if len(raw) > 256 or not re.fullmatch(r"[!-~]+", raw) or contains_mask(raw):
                 raise ValueError("Invalid voice catalog credentials")
         return value
 
