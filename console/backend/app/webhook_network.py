@@ -33,7 +33,7 @@ def public_address(value):
 def validate_url(endpoint):
     try:
         url = httpx.URL(endpoint)
-        if url.scheme != "https" or not url.host or url.port not in (None, 443) or url.username or url.password or url.fragment:
+        if url.scheme != "https" or not url.host or (url.port is not None and not 1 <= url.port <= 65535) or url.username or url.password or url.fragment:
             raise ValueError
         # No single-label, trailing dot/scope or literal-IP shortcuts. A DNS
         # name must still resolve entirely to valid public addresses at send.
@@ -54,7 +54,7 @@ async def pinned_url(url):
     dns_host=original.raw_host.decode("ascii")
     try:
         answers = await asyncio.wait_for(asyncio.get_running_loop().getaddrinfo(
-            dns_host, 443, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP), timeout=5)
+            dns_host, original.port or 443, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP), timeout=5)
         ips = sorted({public_address(answer[4][0]) for answer in answers})
     except (OSError, TimeoutError):
         raise WebhookResolutionError("webhook_dns_unavailable") from None

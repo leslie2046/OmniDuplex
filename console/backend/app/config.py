@@ -99,10 +99,10 @@ class AlertWebhook(BaseModel):
                 or target.username is not None or target.fragment or target.port == 0):
             raise ValueError("Invalid alert webhook HTTPS endpoint")
         size = len(self.signing_secret.get_secret_value().encode())
-        if size > 1024 or (self.format == 'generic' and size < 32) or (self.format in ('dingtalk','feishu') and not size):
+        if size > 1024 or (self.format == 'generic' and 0 < size < 32):
             raise ValueError('Invalid alert webhook signing secret')
         hosts = {'wecom': 'qyapi.weixin.qq.com', 'dingtalk': 'oapi.dingtalk.com', 'feishu': 'open.feishu.cn'}
-        if self.format != 'generic' and (target.hostname != hosts[self.format] or target.port not in (None,443)):
+        if self.format != 'generic' and target.hostname != hosts[self.format]:
             raise ValueError('Unexpected robot endpoint host')
         if self.format == 'dingtalk':
             from urllib.parse import parse_qs

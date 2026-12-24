@@ -238,22 +238,24 @@ def test_managed_channel_and_test_isolation(setup):
         engine.dispose()
 
 
-def test_managed_destination_dns_pinning(monkeypatch):
+@pytest.mark.parametrize("port",[443,8443])
+def test_managed_destination_dns_pinning(monkeypatch,port):
     from app.webhook_network import pinned_url, UnsafeWebhookTarget
     from app import alert_webhooks
     import socket
     payload={"version":1,"event_id":"test-123","kind":"test","service":"test","subject":"test",
         "rule":"test_notification","severity":"test","transition":"test","created_at":"2026-12-24T00:00:00+00:00",
         "_managed_destination":True}
-    channel=AlertWebhook(endpoint="https://alerts.example.test/hook?token=mock-secret",signing_secret="a"*40)
+    channel=AlertWebhook(endpoint=f"https://alerts.example.test:{port}/hook?token=mock-secret",signing_secret="a"*40)
     async def exercise():
         loop=asyncio.get_running_loop()
         async def mixed(*args,**kwargs):
-            return [(socket.AF_INET,socket.SOCK_STREAM,6,"",("8.8.8.8",443)),
-                (socket.AF_INET,socket.SOCK_STREAM,6,"",("127.0.0.1",443))]
+            assert args[1]==port
+            return [(socket.AF_INET,socket.SOCK_STREAM,6,"",("8.8.8.8",port)),
+                (socket.AF_INET,socket.SOCK_STREAM,6,"",("127.0.0.1",port))]
         monkeypatch.setattr(loop,"getaddrinfo",mixed)
         with pytest.raises(UnsafeWebhookTarget):
-            await pinned_url(httpx.URL("https://alerts.example.test/hook"))
+            await pinned_url(httpx.URL(f"https://alerts.example.test:{port}/hook"))
         async with httpx.AsyncClient(transport=httpx.MockTransport(lambda req:pytest.fail("unexpected network"))) as client:
             assert await deliver(client,1,payload,channel)==("unsafe_webhook_target",False)
         async def unavailable(*args,**kwargs):
@@ -262,11 +264,13 @@ def test_managed_destination_dns_pinning(monkeypatch):
         async with httpx.AsyncClient(transport=httpx.MockTransport(lambda req:pytest.fail("unexpected network"))) as client:
             assert await deliver(client,1,payload,channel)==("transport_error",True)
         async def public(*args,**kwargs):
-            return [(socket.AF_INET,socket.SOCK_STREAM,6,"",("8.8.8.8",443))]
+            assert args[1]==port
+            return [(socket.AF_INET,socket.SOCK_STREAM,6,"",("8.8.8.8",port))]
         monkeypatch.setattr(loop,"getaddrinfo",public)
         def receiver(req):
             assert req.url.host=="8.8.8.8"
-            assert req.headers["host"]=="alerts.example.test"
+            assert (req.url.port or 443)==port
+            assert req.headers["host"]==("alerts.example.test" if port==443 else f"alerts.example.test:{port}")
             assert req.extensions["sni_hostname"]=="alerts.example.test"
             assert b"_managed_destination" not in req.content
             assert "mock-secret" not in req.content.decode()
@@ -326,3 +330,79 @@ def test_managed_webhook_rejects_special_networks(address):
     from app.webhook_network import public_address,UnsafeWebhookTarget
     with pytest.raises(UnsafeWebhookTarget):
         public_address(address)
+
+
+@pytest.mark.parametrize("fmt,endpoint",[
+    ("generic","https://alerts.example.test:8443/hook"),
+    ("wecom","https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=fixture"),
+    ("dingtalk","https://oapi.dingtalk.com/robot/send?access_token=fixture"),
+    ("feishu","https://open.feishu.cn/open-apis/bot/v2/hook/fixture")])
+def test_unsigned_webhook_contract(fmt,endpoint):
+    import json
+    from app.alert_webhooks import prepare_request
+    channel=AlertWebhook(endpoint=endpoint,format=fmt)
+    payload={"version":1,"event_id":"42","service":"cascade","subject":"fixture",
+        "rule":"no_routable_replica","severity":"critical","transition":"firing","created_at":"2026-12-24T00:00:00Z"}
+    url,body,headers=prepare_request(10,payload,channel,1700000000)
+    data=json.loads(body)
+    assert not any(key.lower() in ("x-omniduplex-timestamp","x-omniduplex-signature") for key in headers)
+    assert "timestamp" not in url.params and "sign" not in url.params
+    assert "timestamp" not in data and "sign" not in data
+    assert headers["Idempotency-Key"]=="omniduplex-alert-10"
+    if fmt=="generic":
+        assert data==payload and url.port==8443
+    elif fmt=="feishu":
+        assert data["msg_type"]=="text" and "触发" in data["content"]["text"]
+    else:
+        assert data["msgtype"]=="text" and "触发" in data["text"]["content"]
+    async def send():
+        def recv(req):
+            assert req.url==url and req.content==body
+            return httpx.Response(200,json={"code":0} if fmt=="feishu" else {"errcode":0})
+        async with httpx.AsyncClient(transport=httpx.MockTransport(recv)) as client:
+            return await deliver(client,10,payload,channel)
+    assert asyncio.run(send())==(None,False)
+
+
+def test_optional_signature_save_preserve_clear_and_target_change(setup):
+    admin=signin(setup,"owner")
+    root="/api/admin/inference/webhook-managed-channels"
+    body={"version":0,"name":"optional","format":"generic","enabled":False,"services":[],
+        "critical_only":False,"endpoint":"https://alerts.example.test:8443/private"}
+    created=admin.post(root,json=body)
+    assert created.status_code==201,created.text
+    c=created.json()
+    assert not c["signed"] and not c["enabled"]
+    path=root+"/"+c["managed_id"]
+    fields={k:body[k] for k in ("name","format","enabled","services","critical_only")}
+    changed=admin.patch(path,json={**fields,"version":c["version"],"endpoint":"https://other.example.test:9443/hook"})
+    assert changed.is_success and not changed.json()["signed"]
+    signed=admin.patch(path,json={**fields,"version":changed.json()["version"],"signing_secret":"mock-signing-key-"*3})
+    assert signed.is_success and signed.json()["signed"]
+    kept=admin.patch(path,json={**fields,"version":signed.json()["version"],"enabled":True})
+    assert kept.is_success and kept.json()["signed"] and kept.json()["enabled"]
+    assert admin.patch(path,json={**fields,"version":kept.json()["version"],"endpoint":"https://other.example.test:8443/hook"}).status_code==422
+    test=admin.post("/api/admin/inference/webhook-channels/optional/test",json={"version":kept.json()["version"],"managed_id":c["managed_id"]})
+    assert test.status_code==202
+    unsigned=admin.patch(path,json={**fields,"version":kept.json()["version"],"enabled":True,"signing_secret":""})
+    assert unsigned.is_success and not unsigned.json()["signed"] and not unsigned.json()["enabled"]
+    engine=create_engine(setup.database_url.get_secret_value())
+    try:
+        assert claim(engine,setup) is None
+        with Session(engine) as db:
+            row=db.get(InferenceAlertDelivery,test.json()["id"])
+            assert row.status=="failed" and row.error_code=="channel_changed"
+    finally:
+        engine.dispose()
+    assert admin.patch(path,json={**fields,"version":unsigned.json()["version"],"endpoint":"https://other.example.test:0/hook"}).status_code==422
+    assert admin.patch(path,json={**fields,"version":unsigned.json()["version"],"endpoint":"http://other.example.test:8443/hook"}).status_code==422
+
+
+@pytest.mark.parametrize("endpoint",[
+    "https://example.test:0/hook","https://example.test:65536/hook",
+    "https://example.test:-1/hook","https://127.0.0.1:8443/hook",
+    "https://[::1]:8443/hook","http://example.test:8443/hook"])
+def test_managed_webhook_port_validation_does_not_relax_ssrf(endpoint):
+    from app.webhook_network import validate_url,UnsafeWebhookTarget
+    with pytest.raises(UnsafeWebhookTarget):
+        validate_url(endpoint)

@@ -31,18 +31,19 @@ function ChannelEditor({channel,session,busy,setBusy,cancel,done,stale}:{channel
   const [format,setFormat]=useState<Channel['format']>(initial?.format??'generic')
   const [endpoint,setEndpoint]=useState('')
   const [secret,setSecret]=useState('')
+  const [clearSecret,setClearSecret]=useState(false)
   const [error,setError]=useState('')
   const modes=Object.keys(appModes) as Channel['services']
-  const needKey=format!=='wecom'&&(!initial||endpoint.trim()!==''||format!==initial.format)
-  const valid=services.length>0&&(!editable||(name.trim()!==''&&(initial&&!endpoint.trim()||endpoint.trim().startsWith('https://'))&&(!needKey||secret.length>0)))
+  const needDecision=format!=='wecom'&&initial?.signed&&(endpoint.trim()!==''||format!==initial.format)
+  const valid=services.length>0&&(!editable||(name.trim()!==''&&(initial&&!endpoint.trim()||endpoint.trim().startsWith('https://'))&&(!needDecision||secret.length>0||clearSecret)))
   async function save(){
     if(busy||stale||!valid)return
     setBusy(true);setError('')
     try{
       const fields={version:initial?.version??0,enabled,services:services.length===modes.length?[]:services,critical_only:critical}
-      const body=editable?{...fields,name:name.trim(),format,...(endpoint.trim()?{endpoint:endpoint.trim()}:{}),...(secret?{signing_secret:secret}:{})}:fields
+      const body=editable?{...fields,name:name.trim(),format,...(endpoint.trim()?{endpoint:endpoint.trim()}:{}),...(format!=='wecom'&&(clearSecret||secret)?{signing_secret:clearSecret?'':secret}:{})}:fields
       const result=await request<Channel>(initial?route(initial):managed,session.csrf,body,initial?'PATCH':'POST')
-      setEndpoint('');setSecret('');done(result)
+      setEndpoint('');setSecret('');setClearSecret(false);done(result)
     }catch(e){setError(e instanceof Error?e.message:'保存失败')}
     finally{setBusy(false)}
   }
@@ -50,8 +51,10 @@ function ChannelEditor({channel,session,busy,setBusy,cancel,done,stale}:{channel
     <label>渠道名称<Input value={name} disabled={!editable||busy} maxLength={64} onChange={e=>setName(e.target.value)} placeholder="例如：推理运维"/></label>
     <label>渠道类型<Select aria-label="渠道类型" disabled={!editable||busy} value={format} onChange={setFormat} options={Object.entries(formats).map(([value,label])=>({value,label}))}/></label>
     {editable?<><label>Webhook 地址（HTTPS）<Input.Password value={endpoint} autoComplete="new-password" disabled={busy} onChange={e=>setEndpoint(e.target.value)} placeholder={initial?'已配置 · 留空保持不变':'https://alerts.example.com/webhook'}/></label>
-      {format!=='wecom'&&<label>签名密钥<Input.Password value={secret} autoComplete="new-password" disabled={busy} onChange={e=>setSecret(e.target.value)} placeholder={initial?.signed?'已配置 · 留空保持不变':'填写接收端签名密钥'}/></label>}
-      <small>{format==='generic'?'通用 Webhook：HMAC-SHA256，密钥至少32字节。':format==='wecom'?'企业微信使用机器人 URL 鉴权。':'使用对应机器人的签名规则。'}</small></>:<Notice>发送目标与签名密钥由部署配置管理，不在控制台修改。</Notice>}
+      {format!=='wecom'&&<><label>签名密钥（可选）<Input.Password value={secret} autoComplete="new-password" disabled={busy||clearSecret} onChange={e=>setSecret(e.target.value)} placeholder={initial?.signed?'已配置 · 留空保持不变':'留空不使用签名'}/></label>
+      {initial?.signed&&<label><input type="checkbox" checked={clearSecret} disabled={busy} onChange={e=>{setClearSecret(e.target.checked);if(e.target.checked)setSecret('')}}/>清除签名密钥（不使用签名）</label>}
+      {needDecision&&<Notice>更换已签名的目标或渠道类型时，请重新填写签名密钥，或明确清除签名密钥。</Notice>}</>}
+      <small>{format==='generic'?'通用 Webhook：签名可选；如启用 HMAC-SHA256，密钥至少32字节。':format==='wecom'?'企业微信使用机器人 URL 鉴权。':'签名可选，若接收端要求签名则需填写对应密钥。'}</small></>:<Notice>发送目标与签名密钥由部署配置管理，不在控制台修改。</Notice>}
     {initial&&<label><input type="checkbox" checked={enabled} onChange={e=>setEnabled(e.target.checked)} disabled={busy}/>启用渠道</label>}
     <strong>推理服务</strong>
     {modes.map(mode=><label key={mode}><input type="checkbox" disabled={busy} checked={services.includes(mode)} onChange={e=>setServices(e.target.checked?[...services,mode]:services.filter(s=>s!==mode))}/>{appModes[mode]}</label>)}
@@ -116,7 +119,7 @@ export default function WebhookSettings({session,onSaved}:{session:Session;onSav
       {editor!==undefined&&<ChannelEditor channel={editor??undefined} session={session} busy={busy} setBusy={setBusy} stale={stale} cancel={()=>setEditor(undefined)} done={c=>void saved(c)}/>}
     </Drawer>
     <Drawer title="通知渠道详情" open={detail!==null} returnFocus={trigger} onClose={()=>setDetail(null)}>
-      {detail&&<div className="appForm"><dl><dt>渠道名称</dt><dd>{detail.name}</dd><dt>类型</dt><dd>{formats[detail.format]}</dd><dt>发送目标</dt><dd>{detail.host?detail.host+' / ••••':'部署配置 · 已隐藏'}</dd><dt>签名</dt><dd>{detail.signed===true?'已配置 · 不回显':detail.format==='wecom'?'机器人地址鉴权':'已隐藏'}</dd><dt>来源</dt><dd>{source(detail)}</dd><dt>告警通知</dt><dd>触发与恢复</dd></dl><div className="tools">{isManaged(detail)&&<Button danger onClick={()=>{setError('');setConfirm({kind:'delete',channel:detail})}}>删除</Button>}</div></div>}
+      {detail&&<div className="appForm"><dl><dt>渠道名称</dt><dd>{detail.name}</dd><dt>类型</dt><dd>{formats[detail.format]}</dd><dt>发送目标</dt><dd>{detail.host?detail.host+' / ••••':'部署配置 · 已隐藏'}</dd><dt>签名</dt><dd>{detail.signed===true?'已配置 · 不回显':detail.format==='wecom'?'机器人地址鉴权':isManaged(detail)?'未启用签名':'部署配置 · 已隐藏'}</dd><dt>来源</dt><dd>{source(detail)}</dd><dt>告警通知</dt><dd>触发与恢复</dd></dl><div className="tools">{isManaged(detail)&&<Button danger onClick={()=>{setError('');setConfirm({kind:'delete',channel:detail})}}>删除</Button>}</div></div>}
     </Drawer>
     <Dialog title={confirm?.kind==='test'?'测试通知':confirm?.kind==='delete'?'删除渠道':confirm?.channel.enabled?'停用渠道':'启用渠道'} open={confirm!==null} danger={confirm?.kind==='delete'||confirm?.kind==='toggle'&&!!confirm.channel.enabled} onCancel={()=>{if(!busy)setConfirm(null)}} onOk={()=>void execute()} confirmLoading={busy} okText={confirm?.kind==='test'?'发送测试通知':'确认'} >
       {confirm&&<><p>{confirm.channel.name} · {formats[confirm.channel.format]}</p><p>{confirm.kind==='test'?'发送一条专用测试通知到已保存的目标，不触发或恢复真实告警。':confirm.kind==='delete'?'删除控制台配置，不删除既有通知记录。':confirm.channel.enabled?'停用后不再创建新通知，旧排队任务不再投递，已发请求无法撤回。':'启用后，后续符合规则的告警将发送通知。'}</p>{error&&<Alert type="error" message={error}/>}</>}

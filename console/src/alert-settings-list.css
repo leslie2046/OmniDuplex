@@ -7,7 +7,8 @@
 .alertSettingsRow:not(:first-child)>span:first-child { font-weight:600 }
 .alertSettingsRow>:last-child { justify-self:end;padding-inline:0 }
 .alertSettingsEditor { display:grid;gap:var(--od-space-4) }
-.alertSettingsEditor>label:has(.ant-input) { display:grid;grid-template-columns:3fr 2fr;align-items:center;gap:var(--od-space-2) }
+.alertSettingsEditor>label:has(.ant-input,.ant-select) { display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);align-items:center;gap:var(--od-space-2) }
+.alertSettingsEditor>label .ant-select {width:100%;min-width:0}
 .alertSettingsEditor .tools { flex-wrap:wrap }
 .platformToast.alertSettingsToast { top:var(--od-space-6);bottom:auto;max-width:90vw;overflow-wrap:anywhere }
 @container (max-width: 760px) {
