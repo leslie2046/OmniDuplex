@@ -446,7 +446,10 @@ test('混合预演：仅文本＋语音使用缓冲，热关闭时旧的待播�
   await expect(page.locator('html')).not.toHaveAttribute('data-playground-mic')
 })
 
-test('外部模型失败只结束所属轮次，旧的延迟事件不影响同连接下一轮',async({page})=>{
+for(const failure of [
+  {code:'api_llm_turn_failed',notice:'这一轮语言模型请求失败'},
+  {code:'native_tts_input_stream_closed',notice:'这一轮本地语音合成提前结束'},
+])test(`模型失败只结束所属轮次，旧的延迟事件不影响同连接下一轮 · ${failure.code}`,async({page})=>{
   const frames:{type:string;item?:{id?:string};response_id?:string}[]=[]
   let emit=(_event:object)=>{}
   let connections=0
@@ -476,12 +479,12 @@ test('外部模型失败只结束所属轮次，旧的延迟事件不影响同�
   }
   const failed=(id:string,code:string)=>emit({type:'response.done',
     response:{id,status:'failed',status_details:{reason:code}}})
-  const first='api_llm_turn_failed'
+  const first=failure.code
   await start('第一轮','failed-turn',1)
   emit({type:'response.audio.delta',response_id:'failed-turn',delta:pcm})
   emit({type:'error',error:{code:first}})
   failed('failed-turn',first)
-  await expect(page.getByRole('log')).toContainText('这一轮语言模型请求失败')
+  await expect(page.getByRole('log')).toContainText(failure.notice)
   await expect(end).toBeVisible()
   expect(acked()).toEqual([])
 

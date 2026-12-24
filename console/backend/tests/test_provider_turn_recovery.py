@@ -16,7 +16,7 @@ from tests.test_shared_cascade import settings
 class ProviderTurnRelay(unittest.IsolatedAsyncioTestCase):
     async def test_failed_turn_then_success_reuses_authorized_relay_and_lease(self):
         for code in ("api_asr_turn_failed", "api_llm_turn_failed", "api_tts_turn_failed",
-                     "request_context_budget_exceeded"):
+                     "request_context_budget_exceeded", "native_tts_input_stream_closed"):
             with self.subTest(code=code):
                 await asyncio.wait_for(self.exercise(code), 3)
 

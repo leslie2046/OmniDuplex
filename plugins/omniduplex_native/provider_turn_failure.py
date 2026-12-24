@@ -2,6 +2,7 @@
 
 _CODES = frozenset({
     "api_asr_turn_failed", "api_llm_turn_failed", "api_tts_turn_failed", "request_context_budget_exceeded",
+    "native_tts_input_stream_closed",
 })
 _STAGE_CODES = {"llm":"api_llm_turn_failed", "tts":"api_tts_turn_failed"}
 _PREFIX = "omniduplex_provider_turn:"
@@ -9,6 +10,7 @@ _MESSAGES = {
     "api_asr_turn_failed":"API ASR request failed",
     "api_llm_turn_failed":"API LLM request failed",
     "api_tts_turn_failed":"API TTS request failed",
+    "native_tts_input_stream_closed":"Native TTS input stream closed before turn completion",
     "request_context_budget_exceeded":"Current turn exceeds the API context budget",
 }
 

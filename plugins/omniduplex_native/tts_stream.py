@@ -1,6 +1,7 @@
 """One native Qwen3-TTS text input per duplex response."""
 from dataclasses import dataclass
 import json
+import logging
 import os
 
 from omniduplex_native.text import output_text, speech_prefix
@@ -39,6 +40,46 @@ async def submit_append(pool, request_id, update):
     if update.token_ids or update.final:
         await pool.append_text(TextInputUpdate(
             request_id=request_id, token_ids=update.token_ids, final=update.final))
+
+
+async def route_native_append(orchestrator, stage_id, req, update):
+    """Contain the known request-scoped rejection; never mask engine failures."""
+    from vllm_omni.errors import OmniClientError
+    from omniduplex_native.provider_turn_failure import TurnFailure
+
+    rid = req.request_id
+    if orchestrator.request_states.get(rid) is not req:
+        # Cancellation may have retired the old request while the output was
+        # already scheduled. Never send its tokens to a replacement owner.
+        return False
+    try:
+        await submit_append(orchestrator.stage_pools[stage_id], rid, update)
+    except OmniClientError as exc:
+        # Exact request-specific utility rejection, not general engine/transport
+        # death, an arbitrary client error, or a different request's error.
+        if type(exc) is not OmniClientError or str(exc) != f"No active input stream for request {rid}":
+            raise
+        if not req.session_owned:
+            raise
+        if orchestrator.request_states.get(rid) is not req:
+            return False
+        capabilities = orchestrator.plugin.capabilities(
+            max_sessions=orchestrator.duplex_session_config.max_sessions)
+        if capabilities.supports_core_resumable_request:
+            # The resident request is shared across turns; it cannot use the
+            # ephemeral turn cleanup path without an additional contract.
+            raise
+        # Runner's known-turn failure handler verifies exact active/draining
+        # ownership before emitting any event. For a retired request it only
+        # cleans up that request. An active request gets a failed terminal
+        # response; no late chunk, replay, or global shutdown.
+        failure = TurnFailure("native_tts_input_stream_closed")
+        handled = await orchestrator._handle_forward_failure(rid, stage_id, req, failure)
+        if not handled:
+            raise
+        logging.getLogger(__name__).warning("Native TTS input stream no longer available; turn retired")
+        return False
+    return orchestrator.request_states.get(rid) is req
 
 
 def condition(info, output):
