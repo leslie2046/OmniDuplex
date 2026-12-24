@@ -211,6 +211,23 @@ class GpuHistorySample(Base):
     gpus: Mapped[dict] = mapped_column(JSONB)
 
 
+class HostResourceSample(Base):
+    __tablename__ = "host_resource_samples"
+    issuer_ref: Mapped[str] = mapped_column(String(64),primary_key=True)
+    host_ref: Mapped[str] = mapped_column(String(64),primary_key=True)
+    bucket: Mapped[datetime] = mapped_column(primary_key=True,index=True)
+    sampled_at: Mapped[datetime]
+    metrics: Mapped[dict] = mapped_column(JSONB)
+
+
+class HostMonitorBinding(Base):
+    __tablename__ = "host_monitor_bindings"
+    issuer_ref: Mapped[str] = mapped_column(String(64),primary_key=True)
+    monitor_ref: Mapped[str] = mapped_column(String(64),primary_key=True)
+    host_ref: Mapped[str] = mapped_column(String(64))
+    observed_at: Mapped[datetime]
+
+
 class RealtimeMcpCall(Base):
     __tablename__ = "realtime_mcp_calls"
     id: Mapped[str] = mapped_column(String(32), primary_key=True)

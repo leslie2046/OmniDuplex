@@ -125,3 +125,7 @@
 ### 推理实例并发上限
 
 以[用户批准 v3 交互稿](inference-capacity-approved.html)的运行概览并发列、运维每 Stage 设置按钮、单保存动作和重启生效提示为准（2026-12-24）。原型为模拟数据，真实实现保留旧版未上报时的缺值与权限限制；没有独立应用动作或自动重启。
+
+## 宿主机资源
+
+以[用户批准 v3](inference-host-resources-approved.html)为准。资源页只展示整机 CPU、内存、选定文件系统及物理 GPU；运行概览保留 Pipeline / Stage。缺测不填零。

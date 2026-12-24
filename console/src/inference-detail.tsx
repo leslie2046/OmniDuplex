@@ -8,7 +8,7 @@ import {type Policy} from './inference-alert-policies'
 import AlertHistory,{rules,useAlertHistory} from './inference-alert-history'
 import InferenceAlerts from './inference-alerts'
 import InferencePerformance from './inference-performance'
-import GpuHistory from './gpu-history'
+import HostResources from './host-resources'
 import {fresh,monitorStatus,runtimeCounts,RuntimeOperations,RuntimeOverview,type Monitor} from './inference-runtime'
 import ServiceMaintenance,{useMaintenance} from './service-maintenance'
 import RollingJobs from './rolling-jobs'
@@ -41,7 +41,6 @@ export default function InferenceDetail({service,session,monitors,detailTab,poli
   const [chosen,setChosen]=useState<string|undefined>(undefined)
   const [performanceHours,setPerformanceHours]=useState(24)
   const [resourceHours,setResourceHours]=useState(6)
-  const [gpu,setGpu]=useState<{monitorId:string;device:string}>()
   const [showDeployment,setShowDeployment]=useState(false)
   const history=useAlertHistory(session.user.id)
   const maintenance=useMaintenance(session)
@@ -69,10 +68,10 @@ export default function InferenceDetail({service,session,monitors,detailTab,poli
     {tab!=='performance'&&!monitor&&!runtimePending&&!runtimeError&&service.id==='cascade'&&<Notice>请在 OD_INFERENCE_MONITORS 中为全级联的实际运行实例配置采集端点。</Notice>}
     {tab!=='performance'&&tab!=='resources'&&<Metrics service={service} monitor={monitor}/>}
     <PageTabs label="服务详情" current={tab} items={items}/>
-    {tab!=='alerts'&&tab!=='performance'&&<div className="title inferenceInstanceBar"><div className="tools"><b>实例</b>
-      {monitors.length?<Select aria-label="选择监控实例" virtual={false} value={monitor?.id} options={monitors.map(m=>({value:m.id,label:m.id}))} onChange={value=>{setChosen(value);setGpu(undefined)}}/>:<small>尚未配置采集器</small>}
+    {tab!=='alerts'&&tab!=='performance'&&tab!=='resources'&&<div className="title inferenceInstanceBar"><div className="tools"><b>实例</b>
+      {monitors.length?<Select aria-label="选择监控实例" virtual={false} value={monitor?.id} options={monitors.map(m=>({value:m.id,label:m.id}))} onChange={setChosen}/>:<small>尚未配置采集器</small>}
       <span className={'state '+(status==='采集正常'?'active':status==='未配置'?'':'pending')}>{status}</span></div>
-      <small>{tab==='resources'&&!snap?monitor?'历史样本仍可查看，不代表当前在线':'暂无实时采样':<>采样 {formatTime(snap?.sampled_at??null)} · 30 秒刷新</>}</small></div>}
+      <small>采样 {formatTime(snap?.sampled_at??null)} · 30 秒刷新</small></div>}
     {tab==='overview'&&<>
       <RuntimeOverview monitor={monitor} profile={profile} sharedCascade={sharedCascade} session={session} pending={runtimePending} error={runtimeError} refresh={refresh}
         deployment={()=>setShowDeployment(true)} history={()=>go('resources')}/>
@@ -90,9 +89,7 @@ export default function InferenceDetail({service,session,monitors,detailTab,poli
       </section>
       <InferencePerformance key={service.id} service={service.id} hours={performanceHours} setHours={setPerformanceHours}/>
     </>}
-    {tab==='resources'&&(monitor?<GpuHistory key={monitor.id} monitorId={monitor.id} hours={resourceHours} setHours={setResourceHours}
-      device={gpu?.monitorId===monitor.id?gpu.device:undefined} setDevice={device=>setGpu(device?{monitorId:monitor.id,device}:undefined)}/>:
-      <section className="panel inferenceHistorySection" aria-label="GPU 历史趋势"><h2>GPU 历史趋势</h2><Empty description="尚未配置监控实例"/></section>)}
+    {tab==='resources'&&<HostResources key={service.id} monitors={monitors} userId={session.user.id} hours={resourceHours} setHours={setResourceHours}/>}
     {tab==='alerts'&&<section className="panel serviceAlerts" aria-label="服务告警">
       <InferenceAlerts services={[service]} monitors={monitors} sampledAt={sampledAt} runtimeError={runtimeError} runtimePending={runtimePending} policies={policies}/>
       <AlertHistory key={service.id} service={service.id} userId={session.user.id}/>

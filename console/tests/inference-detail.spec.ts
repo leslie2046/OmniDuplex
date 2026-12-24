@@ -42,6 +42,7 @@ async function mock(page:Page,role='admin'){
   })
   await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{engine:{status:'running',last_success:timestamp(),observations:15,checked_at:timestamp(),stale_after_seconds:180},active:[{service:service.id,subject:service.id,rule:'upstream_unreachable',severity:'critical',last_evaluation:timestamp()}],events:[]}}))
   await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:new Date(Date.now()-86400000).toISOString(),end:timestamp(),step_minutes:60,buckets:[]}}))
+  await page.route('**/api/admin/inference/host-resources?*',r=>r.fulfill({json:{bindings:[],latest:null,start:new Date(Date.now()-3600000).toISOString(),end:timestamp(),step_minutes:1,points:[]}}))
   await page.route('**/api/admin/inference/gpu-history?*',r=>r.fulfill({json:{enabled:true,retention_days:7,start:new Date(Date.now()-3600000).toISOString(),end:timestamp(),step_minutes:1,devices:[],selected_device_ref:null,points:[]}}))
   return ()=>saved
 }
@@ -98,7 +99,7 @@ test('审核稿五个独立页签、实例观测、详情抽屉和告警编辑',
   await expect(page).toHaveURL(/\/resources$/)
   await expect(page.getByRole('region',{name:'GPU 历史趋势'})).toBeVisible()
   await expect(page.getByRole('region',{name:'历史响应性能'})).toHaveCount(0)
-  await expect(page.getByRole('combobox',{name:'选择监控实例'})).toBeVisible()
+  await expect(page.getByRole('combobox',{name:'选择宿主机'})).toBeVisible()
   await page.goBack()
   await expect(page).toHaveURL(/\/performance$/)
   await page.goForward()

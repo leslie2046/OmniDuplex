@@ -13,6 +13,41 @@ import node_agent
 
 
 class NodeAgentTests(unittest.TestCase):
+    def test_host_sampler_shared_and_isolated(self):
+        from host_resources import HostSampler, handler_for
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            (root/"stat").write_text("cpu 10 0 10 80 0 0 0 0\ncpu0 0 0\n")
+            (root/"meminfo").write_text("MemTotal: 1000 kB\nMemAvailable: 400 kB\n")
+            (root/"cpuinfo").write_text("processor: 0\nphysical id: 0\ncore id: 0\n")
+            host=HostSampler(root,15,root=root,is_mounted=lambda p:p.name!="storage")
+            first=host.sample()
+            self.assertIsNone(first["cpu_percent"])
+            self.assertEqual(first["memory_used_bytes"],600*1024)
+            self.assertEqual(first["cpu_cores"],1)
+            self.assertIsNone(first["storage_total_bytes"])
+            (root/"stat").write_text("cpu 20 0 20 160 0 0 0 0\ncpu0 0 0\n")
+            self.assertEqual(host.sample()["cpu_percent"],20)
+            self.assertEqual(HostSampler(root,15).host_ref,host.host_ref)
+            (root/"stat").write_text("cpu 1 0 1 8 0 0 0 0\ncpu0 0 0\n")
+            self.assertIsNone(host.sample()["cpu_percent"])
+            tokens={p:node_agent.credential(root,p,"monitor") for p in ("one","two")}
+            routes={(p,"host"):handler_for(host,t) for p,t in tokens.items()}
+            with ThreadingHTTPServer(("127.0.0.1",0),node_agent.router(routes)) as server:
+                thread=threading.Thread(target=server.serve_forever,daemon=True)
+                thread.start()
+                try:
+                    def get(p,t):
+                        request=urllib.request.Request(f"http://127.0.0.1:{server.server_port}/projects/{p}/v1/monitor/host-resources",
+                            headers={"Authorization":"Bearer "+t})
+                        with urllib.request.urlopen(request,timeout=3) as response:return json.load(response)
+                    self.assertEqual(get("one",tokens["one"]),get("two",tokens["two"]))
+                    with self.assertRaises(urllib.error.HTTPError) as failure:get("two",tokens["one"])
+                    self.assertEqual(failure.exception.code,401)
+                finally:
+                    server.shutdown()
+                    thread.join()
+
     def test_project_scope_and_credentials(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -15,6 +15,7 @@ import threading
 import stage_control_agent as control
 from stage_release import Release
 from stage_capacity import CapacityStore
+import host_resources
 from pipeline_config import load_instances
 
 monitor = runpy.run_path(str(Path(__file__).with_name("inference-monitor.py")))
@@ -47,7 +48,7 @@ def router(routes):
                 self.send_error(404)
                 return
             project, path = match.groups()
-            scope = "monitor" if path in ("/v1/monitor/snapshot", "/v1/monitor/snapshot?local_models=1") else "control"
+            scope = "host" if path == host_resources.ENDPOINT else "monitor" if path in ("/v1/monitor/snapshot", "/v1/monitor/snapshot?local_models=1") else "control"
             handler = routes.get((project, scope))
             method = getattr(handler, "do_" + self.command, None)
             if method is None or (scope == "control" and not path.startswith("/v1/control/")):
@@ -110,6 +111,12 @@ def main():
     with ExitStack() as stack:
         guard = stack.enter_context((ROOT / "agent.lock").open("a"))
         fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            host = host_resources.HostSampler(ROOT, interval)
+        except (OSError, ValueError):
+            host = None
+        if host is not None:
+            samplers.append(host)
         for project, profile in projects.items():
             shared = profile == "cascade_shared"
             if shared:
@@ -119,6 +126,8 @@ def main():
             sampler = monitor["Sampler"](project, profile, interval, readiness=True, stage_memory=True)
             samplers.append(sampler)
             routes[project, "monitor"] = monitor["handler_for"](sampler, read)
+            if host is not None:
+                routes[project, "host"] = host_resources.handler_for(host, read)
             if profile not in control.control.PROFILES:
                 continue
             write = credential(ROOT, project, "control")
