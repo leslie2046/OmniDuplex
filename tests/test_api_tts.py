@@ -384,8 +384,7 @@ class CatalogTest(unittest.TestCase):
         })
         self.assertEqual(local["default_voice"], "vivian")
         self.assertEqual(local, voice_profile("vllm", model))
-        self.assertEqual(local, voice_profile("vllm_http", model))
-        for provider in ("native_qwen3_tts", "vllm", "vllm_http"):
+        for provider in ("native_qwen3_tts", "vllm"):
             rules = parameter_rules(provider, model, "vivian")
             self.assertEqual(set(rules), {"language", "instructions"})
             self.assertEqual(rules["language"]["default"], "Chinese")
@@ -396,7 +395,6 @@ class CatalogTest(unittest.TestCase):
             ("minimax", "speech-2.8-turbo", "female-shaonv", {"emotion": "whisper"}),
             ("qwen_realtime", "qwen3-tts-flash-realtime", "Cherry", {"pitch": float("nan")}),
             ("xfyun_clone", "x5_clone", "clone", {"english_reading": False}),
-            ("openai", "tts-1", "alloy", {"instructions": "calm"}),
             ("cosyvoice", "cosyvoice-v2", "longyingxiao", {"markdown": True}),
             ("volcengine", "seed-icl-2.0", "zh_female_xiaohe_uranus_bigtts", {"dialect": "sichuan"}),
             ("volcengine", "seed-icl-2.0", "zh_female_vv_uranus_bigtts", {"dialect": "sichuan", "language": "ja"}),
@@ -425,18 +423,29 @@ class CatalogTest(unittest.TestCase):
 
     def test_worker_uses_model_default_but_accepts_explicit_account_voice(self):
         env = {"OMNI_TTS_API_PROVIDER": "qwen_audio", "OMNI_TTS_API_MODEL": "qwen-audio-3.1-tts-flash",
-               "OMNI_TTS_API_KEY": "fake-key",
-               "OMNI_TTS_API_FALLBACK_BASE_URL": "http://127.0.0.1:8000/v1",
-               "OMNI_TTS_API_FALLBACK_MODEL": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"}
+               "OMNI_TTS_API_KEY": "fake-key"}
         _, voice, _, _, _, fallback = settings_from_config(env)
         self.assertEqual(voice, "longanhuan_v3.1")
-        self.assertEqual(fallback[1], "vivian")
+        self.assertIsNone(fallback)
         self.assertEqual(settings_from_config({**env, "OMNI_TTS_API_VOICE": "custom-voice-id"})[1], "custom-voice-id")
         clone = {**env, "OMNI_TTS_API_PROVIDER": "xfyun_clone", "OMNI_TTS_API_MODEL": "x5_clone",
                  "OMNI_TTS_API_APP_ID": "app", "OMNI_TTS_API_SECRET": "secret"}
         with self.assertRaisesRegex(ValueError, "OMNI_TTS_API_VOICE"):
             settings_from_config(clone)
         self.assertEqual(settings_from_config({**clone, "OMNI_TTS_API_VOICE": "account-voice"})[1], "account-voice")
+
+    def test_retired_http_adapters_and_fallback_are_rejected(self):
+        for provider in ("openai", "vllm_http"):
+            self.assertNotIn(provider, ADAPTERS)
+            self.assertNotIn(provider, provider_catalog())
+            with self.assertRaisesRegex(ValueError, "Unknown TTS provider"):
+                settings_from_config({"OMNI_TTS_API_PROVIDER": provider,
+                                      "OMNI_TTS_API_MODEL": "fixture"})
+        with self.assertRaisesRegex(ValueError, "HTTP TTS fallback has been retired"):
+            settings_from_config({"OMNI_TTS_API_PROVIDER": "qwen_audio",
+                                  "OMNI_TTS_API_MODEL": "qwen-audio-3.1-tts-flash",
+                                  "OMNI_TTS_API_KEY": "fixture",
+                                  "OMNI_TTS_API_FALLBACK_BASE_URL": "http://127.0.0.1:8000/v1"})
 
     def test_all_profiles_load_and_keep_credentials_out_of_profile(self):
         common = {"OMNI_TTS_API_KEY": "fake-key", "OMNI_TTS_API_APP_ID": "app",
