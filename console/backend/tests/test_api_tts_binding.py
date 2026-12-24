@@ -557,6 +557,8 @@ def test_seed3_existing_key_catalog_scope_preview_and_retirement(setup, monkeypa
                                 "voice_catalog":catalog_config}).status_code == 403
     provider = saved.json()
     failure = False
+    system_mode = "old_only"
+    clone_invalid = False
     calls = []
     def upstream(req):
         nonlocal failure
@@ -570,9 +572,17 @@ def test_seed3_existing_key_catalog_scope_preview_and_retirement(setup, monkeypa
                 return httpx.Response(403)
             if req.url.params["Action"] == "ListSpeakers":
                 assert data["ResourceIDs"] == []
-                return httpx.Response(200,json={"ResponseMetadata":{},"Result":{"Total":2,"Speakers":[
-                    {"VoiceType":"multi_female_tuanzi_v3_uranus_bigtts","Name":"团子 3.0","ResourceID":"volc.seedtts3.default"},
-                    {"VoiceType":"old-system","Name":"旧","ResourceID":"seed-tts-2.0"}]}})
+                if system_mode == "large":
+                    assert data["Limit"] == 30
+                    page = data["Page"]
+                    rows = [{"ResourceID":"volc.seedtts3.default" if i < 3000 else "seed-tts-2.0",
+                             "VoiceType":f"fixture_{i}","Name":f"Fixture {i}"}
+                            for i in range((page-1)*30,min(page*30,3050))]
+                    return httpx.Response(200,json={"ResponseMetadata":{},"Result":{"Total":3050,"Speakers":rows}})
+                rows = [{"VoiceType":"old-system","Name":"旧","ResourceID":"seed-tts-2.0"}]
+                if system_mode == "mixed":
+                    rows.append({"VoiceType":"multi_female_tuanzi_v3_uranus_bigtts","Name":"团子 3.0","ResourceID":"volc.seedtts3.default"})
+                return httpx.Response(200,json={"ResponseMetadata":{},"Result":{"Total":len(rows),"Speakers":rows}})
             assert data["ProjectName"] == "fixture-project"
             state = data["State"]
             seed3 = {"ModelType":5,"ResourceID":"volc.seedtts3.default","SupportedModels":[{"Model":"doubao-seed-tts-3.0"}]}
@@ -580,8 +590,8 @@ def test_seed3_existing_key_catalog_scope_preview_and_retirement(setup, monkeypa
             rows = [{"SpeakerID":"S_clone","Alias":"复刻","State":state,"ModelTypeDetails":[seed3,icl2]},
                     {"SpeakerID":"S_old","State":state,"ModelTypeDetails":[icl2]}] if state == "Success" else []
             # Actual user's success payload in page mode omits NextToken.
-            return httpx.Response(200,json={"ResponseMetadata":{},"Result":{"Statuses":rows,
-                                  "PageNumber":1,"PageSize":100,"TotalCount":len(rows)}})
+            return httpx.Response(200,json={"ResponseMetadata":{},"Result":{"Statuses":None if state == "Active" else rows,
+                                  "PageNumber":1,"PageSize":100,"TotalCount":len(rows)+(1 if clone_invalid and state == "Active" else 0)}})
         assert req.url.host in {"voice.cn-beijing.volces.com","openspeech.bytedance.com"}
         assert req.headers["X-Api-Key"] == "fixture-key"
         assert "Authorization" not in req.headers
@@ -591,6 +601,20 @@ def test_seed3_existing_key_catalog_scope_preview_and_retirement(setup, monkeypa
         AsyncClient=lambda **kw:httpx.AsyncClient(transport=httpx.MockTransport(upstream),**kw)))
     assert member.post(path+"/refresh").status_code == 403
     assert not calls
+    # The complete older public catalog must not gate compatible clone refresh.
+    fallback = admin.post(path+"/refresh")
+    assert fallback.is_success, fallback.text
+    assert len(fallback.json()) == 70 and "S_clone" in {v["id"] for v in fallback.json()}
+    assert "old-system" not in {v["id"] for v in fallback.json()}
+    # Exercise the user's observed 3,050-row public catalog through the actual
+    # save/read route, not just the page helper.
+    system_mode = "large"
+    large = admin.post(path+"/refresh")
+    assert large.is_success, large.text
+    actual_ids = {v["id"] for v in large.json()}
+    assert actual_ids == {f"fixture_{i}" for i in range(3000)} | {"S_clone"}
+    assert {v["id"] for v in admin.get(path).json()} == actual_ids
+    system_mode = "mixed"
     result = admin.post(path+"/refresh")
     assert result.is_success, result.text
     by_id = {v["id"]:v for v in result.json()}
@@ -601,6 +625,14 @@ def test_seed3_existing_key_catalog_scope_preview_and_retirement(setup, monkeypa
     assert icl.is_success, icl.text
     assert {v["id"] for v in icl.json()} == {"S_clone","S_old"}
     assert by_id["multi_female_tuanzi_v3_uranus_bigtts"]["name"] == "团子 3.0"
+    system_mode = "old_only"
+    fallback = admin.post(path+"/refresh")
+    assert fallback.is_success and {v["id"] for v in fallback.json()} == set(by_id)
+    # Invalid clone pages are real errors, never replace a previously valid directory.
+    clone_invalid = True
+    assert admin.post(path+"/refresh").status_code == 502
+    assert {v["id"] for v in admin.get(path).json()} == set(by_id)
+    clone_invalid = False
     failure = True
     assert admin.post(path+"/refresh").status_code == 502
     assert {v["id"] for v in admin.get(path).json()} == set(by_id)

@@ -17,6 +17,12 @@ ICL2_VOICE_URL = "https://openspeech.bytedance.com/api/v3/tts/get_voice"
 PAGE_SIZE = 100
 MAX_PAGES = 100
 MAX_VOICES = 2000
+# ListSpeakers has a much larger public catalog than a project's purchased
+# clone slots (observed 3,050 records). Keep the documented page size and
+# separate bounded budgets; the existing refresh deadline still applies.
+SYSTEM_PAGE_SIZE = 30
+MAX_SYSTEM_PAGES = 200
+MAX_SYSTEM_VOICES = SYSTEM_PAGE_SIZE * MAX_SYSTEM_PAGES
 
 
 SEED3_MODEL = "doubao-seed-tts-3.0"
@@ -27,6 +33,26 @@ ICL2_SUPPORTED = frozenset({"seed-tts-2.0-standard", "seed-tts-2.0-omni"})
 # wire-model identifier if a newer public directory uses it as ResourceID.
 SEED3_RESOURCES = frozenset({SEED3_RESOURCE, SEED3_MODEL, "seed-tts-3.0"})
 OPENAPI_HOST = "open.volcengineapi.com"
+
+
+class CatalogResponseError(ValueError):
+    """Internal fixed diagnostic code only; never build this from upstream data."""
+
+
+def catalog_result(response):
+    response.raise_for_status()
+    try:
+        payload = response.json()
+    except (ValueError, TypeError):
+        raise CatalogResponseError("invalid_json") from None
+    if not isinstance(payload, dict) or not isinstance(payload.get("ResponseMetadata"), dict):
+        raise CatalogResponseError("invalid_metadata")
+    if payload["ResponseMetadata"].get("Error"):
+        raise CatalogResponseError("provider_error")
+    result = payload.get("Result")
+    if not isinstance(result, dict):
+        raise CatalogResponseError("invalid_result")
+    return result
 
 
 def sign_openapi(url, credentials, body, *, now=None):
@@ -72,26 +98,26 @@ def clone_supports_model(row, model):
         return None
     details = row["ModelTypeDetails"]
     if not isinstance(details, list):
-        raise ValueError("Invalid clone model details")
+        raise CatalogResponseError("invalid_clone_model_details")
     resource = SEED3_RESOURCE if model == SEED3_MODEL else ICL2_MODEL
     supported = {SEED3_MODEL} if model == SEED3_MODEL else ICL2_SUPPORTED
     matched = False
     for detail in details:
         if not isinstance(detail, dict):
-            raise ValueError("Invalid clone model detail")
+            raise CatalogResponseError("invalid_clone_model_detail")
         detail_resource = detail.get("ResourceID")
         model_type = detail.get("ModelType")
         entries = detail.get("SupportedModels")
         if not isinstance(detail_resource, str):
-            raise ValueError("Invalid clone model compatibility")
+            raise CatalogResponseError("invalid_clone_compatibility")
         if detail_resource != resource:
             continue
         if type(model_type) is not int or not isinstance(entries, list):
-            raise ValueError("Invalid clone model compatibility")
+            raise CatalogResponseError("invalid_clone_compatibility")
         names = []
         for entry in entries:
             if not isinstance(entry, dict) or not isinstance(entry.get("Model"), str):
-                raise ValueError("Invalid clone supported model")
+                raise CatalogResponseError("invalid_clone_supported_model")
             names.append(entry["Model"])
         if model_type == 5 and supported.intersection(names):
             matched = True
@@ -101,51 +127,54 @@ def clone_supports_model(row, model):
 def voice_catalog_entry(row, resource):
     """Return a verified public preset from the exact requested model resource."""
     if not isinstance(row, dict) or row.get("ResourceID") != resource:
-        raise ValueError("Unexpected system voice resource")
+        raise CatalogResponseError("unexpected_system_resource")
     voice = row.get("VoiceType")
     name = row.get("Name")
     if (not isinstance(voice, str) or not voice.strip() or len(voice) > 128 or not voice.isprintable()
             or not isinstance(name, str) or not name.strip()):
-        raise ValueError("Invalid system voice")
+        raise CatalogResponseError("invalid_system_voice")
     return VoiceView(id=voice, name=name[:100], preset=True, source="system")
 
 
-async def list_system_voices(request, *, page_size=30):
+async def list_system_voices(request, *, page_size=SYSTEM_PAGE_SIZE):
     """Explorer accepts no model filter: enumerate, then scope to 3.0."""
     voices, seen = {}, set()
     expected_total = None
-    for page in range(1, MAX_PAGES + 1):
+    for page in range(1, MAX_SYSTEM_PAGES + 1):
         response = await request(SYSTEM_LIST_URL, {"ResourceIDs":[], "Page":page,"Limit":page_size})
-        response.raise_for_status()
-        payload = response.json()
-        if payload["ResponseMetadata"].get("Error"):
-            raise ValueError("System directory failed")
-        result = payload["Result"]
+        result = catalog_result(response)
         rows, count = result.get("Speakers"), result.get("Total")
-        if (not isinstance(rows, list) or type(count) is not int or not 0 < count <= MAX_VOICES
+        # An explicit successful empty result permits the known system fallback.
+        if "Speakers" in result and rows is None and type(count) is int and count == 0 and page == 1:
+            rows = []
+        if (not isinstance(rows, list) or type(count) is not int or count < 0
                 or expected_total is not None and count != expected_total):
-            raise ValueError("Invalid system voice page")
+            raise CatalogResponseError("invalid_system_page")
+        if count > min(MAX_SYSTEM_VOICES, MAX_SYSTEM_PAGES * page_size):
+            raise CatalogResponseError("system_catalog_limit")
         expected_total = count
         remaining = count - len(seen)
         if remaining < 0 or len(rows) != min(page_size, remaining):
-            raise ValueError("Incomplete system voice page")
+            raise CatalogResponseError("incomplete_system_page")
         for row in rows:
+            if not isinstance(row, dict):
+                raise CatalogResponseError("invalid_system_voice")
             resource = row.get("ResourceID")
             vid = row.get("VoiceType")
             if not isinstance(resource, str) or not isinstance(vid, str) or not vid:
-                raise ValueError("Invalid system voice")
+                raise CatalogResponseError("invalid_system_voice")
             identity = (resource, vid)
             if identity in seen:
-                raise ValueError("Repeated system voice")
+                raise CatalogResponseError("repeated_system_voice")
             seen.add(identity)
             if resource in SEED3_RESOURCES:
                 voice = voice_catalog_entry(row, resource)
                 voices.setdefault(voice.id, voice)
         if len(seen) == expected_total:
-            if not voices:
-                raise ValueError("No verified Seed TTS 3.0 system voices")
+            # A complete public catalog can contain no 3.0 coverage. Return
+            # the verified empty subset; caller retains only known 3.0 presets.
             return list(voices.values())
-    raise ValueError("System voice page limit")
+    raise CatalogResponseError("system_page_limit")
 
 
 async def list_clone_candidates(request, project, model):
@@ -164,54 +193,60 @@ async def list_clone_candidates(request, project, model):
             body = {"ProjectName": project, "SpeakerIDs": [], "State": state,
                     "PageNumber": page, "PageSize": PAGE_SIZE}
             response = await request(LIST_URL, body)
-            response.raise_for_status()
-            payload = response.json()
-            if payload["ResponseMetadata"].get("Error"):
-                raise ValueError("Voice directory request failed")
-            result = payload["Result"]
+            result = catalog_result(response)
             if result.get("ProjectName", project) != project:
-                raise ValueError("Unexpected directory project")
-            rows = result["Statuses"]
+                raise CatalogResponseError("unexpected_project")
+            rows = result.get("Statuses")
             # The API may return a cursor even in page-number mode. Never
             # send it back or use it to decide completeness in this mode.
             number = result.get("PageNumber", page)
             size = result.get("PageSize", PAGE_SIZE)
             count = result.get("TotalCount")
+            # A successful first page with explicit, consistent zero-count
+            # pagination may encode an empty collection as null or omit it.
+            # Never accept an absent/null collection with missing pagination
+            # evidence, positive total, or on an intermediate page.
+            if (rows is None and type(count) is int and count == 0 and page == 1
+                    and type(result.get("PageNumber")) is int and result["PageNumber"] == 1
+                    and type(result.get("PageSize")) is int and 1 <= result["PageSize"] <= PAGE_SIZE):
+                rows = []
             if (not isinstance(rows, list) or
                     type(number) is not int or number != page or
                     type(size) is not int or not 1 <= size <= PAGE_SIZE or
                     (effective_size is not None and size != effective_size) or
                     type(count) is not int or not 0 <= count <= MAX_VOICES or
                     (expected_total is not None and count != expected_total)):
-                raise ValueError("Invalid directory page")
+                raise CatalogResponseError("invalid_clone_page")
             effective_size, expected_total = size, count
             # Reject short intermediary pages and premature exhaustion rather
             # than replacing a good directory with a partial result.
             remaining = count - len(state_ids)
             if remaining < 0 or len(rows) != min(size, remaining):
-                raise ValueError("Incomplete directory page sequence")
+                raise CatalogResponseError("incomplete_clone_page")
             for row in rows:
-                voice = row["SpeakerID"]
+                if not isinstance(row, dict):
+                    raise CatalogResponseError("invalid_clone_voice")
+                voice = row.get("SpeakerID")
                 if (not isinstance(voice, str) or not voice or len(voice) > 128 or
-                        not voice.isprintable() or row["State"] != state or row.get("ProjectName", project) != project):
-                    raise ValueError("Invalid directory voice")
+                        not voice.isprintable() or row.get("State") != state or row.get("ProjectName", project) != project):
+                    raise CatalogResponseError("invalid_clone_voice")
                 if voice in state_ids:
-                    raise ValueError("Repeated directory voice")
+                    raise CatalogResponseError("repeated_clone_voice")
                 state_ids.add(voice)
                 label = row.get("Alias") or voice
                 if not isinstance(label, str):
-                    raise ValueError("Invalid voice name")
+                    raise CatalogResponseError("invalid_clone_name")
                 compatible = clone_supports_model(row, model)
                 # Older responses lack details. Use the speech model endpoint
                 # for a second check on these, as on all positive candidates.
                 if compatible is not False:
                     candidates[voice] = label[:100]
                 if len(candidates) > MAX_VOICES:
-                    raise ValueError("Voice directory limit")
+                    raise CatalogResponseError("clone_directory_limit")
             if len(state_ids) == expected_total:
                 break
         else:
-            raise ValueError("Voice directory page limit")
+            raise CatalogResponseError("clone_page_limit")
     return candidates
 
 
@@ -235,14 +270,14 @@ async def query_clone(client, key, speaker_id, name=None, *, model=SEED3_MODEL):
     response.raise_for_status()
     body = response.json()
     if body.get("code") not in (None, 0):
-        raise ValueError("Voice query failed")
+        raise CatalogResponseError("voice_status_provider_error")
     status = body["status"]
     if type(status) is not int or status not in (0, 2, 4):
-        raise ValueError("Invalid clone voice status")
+        raise CatalogResponseError("invalid_voice_status")
     if status == 0:
         return None
     if body["speaker_id"] != speaker_id or not isinstance(body["speaker_status"], list):
-        raise ValueError("Invalid clone voice identity")
+        raise CatalogResponseError("invalid_voice_identity")
     models = [item["model_type"] for item in body["speaker_status"]]
     if not all(type(value) is int for value in models):
         raise ValueError("Invalid clone voice model")
