@@ -414,6 +414,8 @@ Console 网关只持久化会话域内的标识摘要，实时性能事件另带
 
 ## 应用详情与 Provider 参数定义（V6）
 
+模型配置、快速接入、创建／编辑应用和 Playground 的模型标签统一用「模型供应商 / 模型名」。本地型号来自实际启动的 Native Head 配置，不用仓库示例猜测。连接前读取当前身份域中与网关上游明确关联的 Node Agent（`gateway_upstream`）快照；多实例不一致、未配置监控或型号未知时仅显示本地／服务默认，不显示假型号。API 绑定只展示已有目录名称，不用内部绑定 ID 替代。连接历史只使用该连接初次确认时保存的模型身份，旧会话未记录的型号不会回填，当时已记录的旧型号仍可查看。需升级 Native、Node Agent 和 Console；无需新增数据库迁移。
+
 应用详情保留快速接入、模型配置、会话配置、工具、API 密钥和日志。推理模式从管理 → 编辑应用修改。全级联可绑定已授权的 LLM、ASR 和 TTS。本地模型由服务指定，Judge 仅查看。模型配置通过右侧图标打开参数，关闭参数开关代表沿用服务或模型默认值。切换 LLM 或 TTS 后清空该阶段的参数覆盖。ASR 暂无可调字段。工具只配置授权、调用轮数和结果等待时间。 [托管 API TTS 配置](API_TTS.md)
 
 后端从 `console/backend/app/providers/models.yaml` 读取公共参数规则和各阶段的默认配置。每个预置模型在 `console/backend/app/providers/<preset_id>/` 下有独立的 YAML。千问、DeepSeek、MiniMax、硅基流动、vLLM 和 Xinference 均有语言模型定义，后三者还包含 ASR 模型。预置文件只描述模型能力与 Console 支持的参数，不会注册连接、授予访问权限或自动部署模型。

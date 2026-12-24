@@ -2,6 +2,7 @@ import unittest
 from types import SimpleNamespace
 
 from omniduplex_native.stage_readiness import snapshot
+from omniduplex_native.local_models import configure, public_models
 
 
 class Pool:
@@ -48,6 +49,25 @@ class ReadinessTest(unittest.TestCase):
         pool.candidates = [(SimpleNamespace(last_heartbeat=106), 0),
                            (SimpleNamespace(last_heartbeat=float("nan")), 2)]
         self.assertEqual(snapshot(SimpleNamespace(stage_pools=[pool]), now=100)["stages"][0]["routable"], 0)
+
+
+    def test_cascade_and_aura_read_declared_local_names_not_the_cli_alias_or_api_placeholder(self):
+        configure({"pipeline":"omniduplex_cascade_judged", "stages":[
+            {"stage_id":0,"model":"Qwen/ASR-Custom"},
+            {"stage_id":1,"model":"/home/private/weights"},
+            {"stage_id":2,"backend":"api","model":"namespace/placeholder"},
+            {"stage_id":3,"model":"Qwen/Local-Voice"},
+            {"stage_id":4,"model":"od_sk_credential"},
+        ]})
+        assert public_models()=={"asr":"Qwen/ASR-Custom","tts":"Qwen/Local-Voice"}
+        configure({"pipeline":"aura_omni", "stages":[
+            {"stage_id":1,"model":"aurateam/AURA_2"}, {"stage_id":2,"model":"model-local"},
+        ]})
+        assert public_models()=={"llm":"aurateam/AURA_2","tts":"model-local"}
+        public_models().clear()
+        assert public_models()["llm"]=="aurateam/AURA_2"
+        configure({"pipeline":"unsupported","stages":[{"stage_id":1,"model":"unknown"}]})
+        assert public_models()=={}
 
 
 if __name__ == "__main__":

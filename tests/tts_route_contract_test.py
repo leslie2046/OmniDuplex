@@ -43,26 +43,28 @@ def outbound(selected, parameters):
 
 
 class TTSRouteContract(unittest.TestCase):
-    def test_console_protocol_imports_without_native_modules(self):
+    def test_console_protocol_imports_without_native_or_console_schema_modules(self):
         # Enforce the import boundary even though this suite also runs with both
         # source directories on PYTHONPATH for the interoperability tests.
         backend = Path(__file__).resolve().parents[1] / "console" / "backend"
         scenario = textwrap.dedent("""\
             import sys
 
-            class ConsoleOnly:
+            class ProtocolOnly:
                 def find_spec(self, fullname, path=None, target=None):
-                    if fullname == "omniduplex_native" or fullname.startswith("omniduplex_native."):
-                        raise ModuleNotFoundError("Native modules are deliberately unavailable", name=fullname)
+                    if fullname.split(".", 1)[0] in {"omniduplex_native", "pydantic"}:
+                        raise ModuleNotFoundError("Optional modules are deliberately unavailable", name=fullname)
 
             sys.path.insert(0, sys.argv[1])
-            sys.meta_path.insert(0, ConsoleOnly())
+            sys.meta_path.insert(0, ProtocolOnly())
             from app import api_route_proof, protocol
 
             assert protocol.PUBLIC_MODEL == "cascade"
             wire = api_route_proof.TTS_WIRE_PARAMETERS
             raw = '{"type":"session.updated","session":{"extra_body":{"' + wire + '":{}}}}'
             assert wire not in protocol.to_public(raw)
+            raw = '{"type":"session.updated","session":{"omniduplex_local_models":{"llm":"Qwen/Demo"}}}'
+            assert "omniduplex_local_models" not in protocol.to_public(raw)
         """)
         result = subprocess.run([sys.executable, "-I", "-c", scenario, str(backend)],
                                 capture_output=True, text=True, check=False)

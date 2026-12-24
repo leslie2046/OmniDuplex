@@ -23,7 +23,8 @@ class NodeAgentTests(unittest.TestCase):
                     self.assertEqual(token, node_agent.credential(root, project, scope))
                     if scope == "monitor":
                         sampler = node_agent.monitor["Sampler"](project, "aura", 15)
-                        sampler.payload = json.dumps({"project": project}).encode()
+                        sampler.payload = json.dumps({"project": project, "native_readiness": {
+                            "local_models": {"llm":"Qwen/Model-"+project}, "stages":[]}}).encode()
                         handler = node_agent.monitor["handler_for"](sampler, token)
                     else:
                         journal = node_agent.control.Journal(root / project / scope, project, "aura")
@@ -46,7 +47,12 @@ class NodeAgentTests(unittest.TestCase):
                             return exc.code, None
                     reader = node_agent.credential(root, "one", "monitor")
                     writer = node_agent.credential(root, "one", "control")
-                    self.assertEqual(request("one", "monitor/snapshot", reader), (200, {"project": "one"}))
+                    self.assertEqual(request("one", "monitor/snapshot", reader),
+                                     (200, {"project": "one","native_readiness":{"stages":[]}}))
+                    self.assertEqual(request("one", "monitor/snapshot?local_models=1", reader)[1]
+                                     ["native_readiness"]["local_models"], {"llm":"Qwen/Model-one"})
+                    self.assertEqual(request("two", "monitor/snapshot?local_models=1", reader)[0], 401)
+                    self.assertEqual(request("one", "monitor/snapshot?local_models=1", writer)[0], 401)
                     self.assertEqual(request("two", "monitor/snapshot", reader)[0], 401)
                     self.assertEqual(request("one", "monitor/snapshot", writer)[0], 401)
                     self.assertEqual(request("one", "control/health", writer)[0], 200)

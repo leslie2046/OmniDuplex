@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from .config import Settings, InferenceMonitor
 from .models import User
+from .model_display import PublicModels, local_models
 
 PROFILES = {
     "e2e": ("omni",),
@@ -80,6 +81,7 @@ class NativeReadiness(StrictModel):
     sampled_at: float
     warmup_pending: bool
     stages: list[NativeStageReadiness] = Field(max_length=6)
+    local_models: PublicModels | None = None
 
 
 class ComputeMemory(StrictModel):
@@ -187,13 +189,16 @@ class RuntimeInventory(BaseModel):
     monitors: list[MonitorView]
 
 
-async def probe(name, monitor: InferenceMonitor, client):
+async def probe(name, monitor: InferenceMonitor, client, *, include_local_models=False):
     fields = dict(id=name, service=monitor.service, profile=monitor.profile)
     try:
         async with asyncio.timeout(3):
-            async with client.stream("GET", monitor.endpoint,
+            endpoint = monitor.endpoint + ("?local_models=1" if include_local_models else "")
+            async with client.stream("GET", endpoint,
                     headers={"Authorization":"Bearer " + monitor.token.get_secret_value(),
                              "Accept":"application/json", "Accept-Encoding":"identity"}) as response:
+                if response.status_code == 404 and include_local_models:
+                    return await probe(name, monitor, client)
                 if response.status_code in (401, 403):
                     return MonitorView(**fields, status="unauthorized")
                 if response.status_code != 200:
@@ -215,6 +220,8 @@ async def probe(name, monitor: InferenceMonitor, client):
                     return MonitorView(**fields, status="stale")
                 if snap.native_readiness is not None and not -5 <= datetime.now(timezone.utc).timestamp() - snap.native_readiness.sampled_at <= 45:
                     snap.native_readiness = None
+                if snap.native_readiness and snap.native_readiness.local_models is not None:
+                    snap.native_readiness.local_models = local_models(snap.native_readiness.local_models)
                 if snap.stage_memory is not None and not -5 <= datetime.now(timezone.utc).timestamp() - snap.stage_memory.sampled_at <= 60:
                     snap.stage_memory = None
                 return MonitorView(**fields, status="ok", snapshot=snap)

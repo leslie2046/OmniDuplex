@@ -581,6 +581,7 @@ function receive(e){
  }
  if((native()||nativeAura())&&t==="input_audio_buffer.speech_stopped"){if(nativeMetrics())rememberNativeEndpoint(e,receivedAt);else nativeClock.serverEnd(receivedAt);voicePending=false;return;}
  if((native()||cascade()||nativeAura())&&t==="error"&&!sessionConfigured){say(e.error?.message||"会话配置失败");void disconnect();return;}
+ if((t==="session.created"||t==="session.updated")&&e.session?.omniduplex_local_models){displayLocalASR(e.session.omniduplex_local_models.asr);}
  if((t==="session.created"||t==="session.updated")&&e.session?.capabilities){
    sessionCapabilities=e.session.capabilities;
    videoRequired=requiresVideoInput(sessionCapabilities);
@@ -766,7 +767,12 @@ function stopLocal(ids){
  nextPlay=Math.max(now,...[...sources].map(m=>m.start+m.duration));
  if(ready&&!playbackBusy())setPhase(responsePending?"thinking":"listening");
 }
-async function disconnect(){apiTtsValues=renderTtsSettings($("apiTtsSettings"),null);$("legacyTtsSettings").hidden=false;finishTtsUpdate("连接后可热更新；已开始的合成不改变。");clearInterval(heartbeat);heartbeat=null;callCollector.reset();nativeClock.reset();nativeEndpoints.clear();nativeCommitted.length=0;sessionCapabilities=null;sessionUpdateId=null;activeToolTimeout=null;sessionConfigured=false;if(textPending)failText("连接已断开");toolLoop.cancel();void registry.close();ready=false;visionAwait=null;visionResponses.clear();voicePending=false;sessionGeneration++;responseAudio.clear();duckPlayback();stopLocal();if(ws?.readyState===WebSocket.OPEN){send({type:"session.close"});ws.close();}else ws?.close();ws=null;mic?.getTracks().forEach(t=>t.stop());mic=null;closeCamera();node?.disconnect();if(ctx&&ctx.state!=="closed")await ctx.close();ctx=null;$("status").textContent="Disconnected";$("connect").disabled=false;setPhase("idle");syncCamera();syncControls();}
+function displayLocalASR(id){
+ const supported=typeof id==="string"&&id.length<=120&&/^[A-Za-z0-9][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9][A-Za-z0-9_.-]*)?$/.test(id)&&!id.split("/").some(part=>/^(od_sk_|sk-)/i.test(part));
+ const name=supported?(id.includes("/")?id.replace("/"," / "):"本地推理 / "+id):"型号未上报";
+ for(const el of document.querySelectorAll("[data-bound-local-asr]"))el.textContent=name;
+}
+async function disconnect(){displayLocalASR();apiTtsValues=renderTtsSettings($("apiTtsSettings"),null);$("legacyTtsSettings").hidden=false;finishTtsUpdate("连接后可热更新；已开始的合成不改变。");clearInterval(heartbeat);heartbeat=null;callCollector.reset();nativeClock.reset();nativeEndpoints.clear();nativeCommitted.length=0;sessionCapabilities=null;sessionUpdateId=null;activeToolTimeout=null;sessionConfigured=false;if(textPending)failText("连接已断开");toolLoop.cancel();void registry.close();ready=false;visionAwait=null;visionResponses.clear();voicePending=false;sessionGeneration++;responseAudio.clear();duckPlayback();stopLocal();if(ws?.readyState===WebSocket.OPEN){send({type:"session.close"});ws.close();}else ws?.close();ws=null;mic?.getTracks().forEach(t=>t.stop());mic=null;closeCamera();node?.disconnect();if(ctx&&ctx.state!=="closed")await ctx.close();ctx=null;$("status").textContent="Disconnected";$("connect").disabled=false;setPhase("idle");syncCamera();syncControls();}
 function readNativeTurnSettings(){
  const number=id=>$(id).value===""?null:$(id).valueAsNumber;
  return {eagerness:$("nativeEagerness").value,turnDetection:$("nativeTurnDetection").value,

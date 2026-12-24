@@ -1210,6 +1210,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/apps/local-models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Local Model Inventory */
+        get: operations["local_model_inventory_api_me_apps_local_models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/apps/model-schema": {
         parameters: {
             query?: never;
@@ -1990,6 +2007,10 @@ export interface components {
             max_tokens: number | null;
             /** Modalities */
             modalities: ("audio" | "text")[];
+            /** Model Names */
+            model_names?: {
+                [key: string]: string;
+            } | null;
             /** Overlap */
             overlap: ("barge_in_on_speech" | "listen_only" | "semantic_interrupt") | null;
             /** Speaker */
@@ -2614,6 +2635,11 @@ export interface components {
             /** Enabled */
             enabled: boolean;
         };
+        /** LocalModelInventory */
+        LocalModelInventory: {
+            aura?: components["schemas"]["ModelRoutes"];
+            cascade?: components["schemas"]["ModelRoutes"];
+        };
         /** LocalTraceDetail */
         LocalTraceDetail: {
             gateway: components["schemas"]["GatewayTimeline"];
@@ -2895,6 +2921,17 @@ export interface components {
             /** Parameters */
             parameters: string[];
         };
+        /** ModelRoutes */
+        ModelRoutes: {
+            /** Local */
+            local?: {
+                [key: string]: string;
+            };
+            /** Managed */
+            managed?: {
+                [key: string]: string;
+            };
+        };
         /** ModelView */
         ModelView: {
             /**
@@ -2949,6 +2986,10 @@ export interface components {
         };
         /** NativeReadiness */
         NativeReadiness: {
+            /** Local Models */
+            local_models?: {
+                [key: string]: string;
+            } | null;
             /** Sampled At */
             sampled_at: number;
             /** Stages */
@@ -6894,6 +6935,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    local_model_inventory_api_me_apps_local_models_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LocalModelInventory"];
                 };
             };
         };

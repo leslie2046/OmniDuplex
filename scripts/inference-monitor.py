@@ -27,6 +27,8 @@ API_WORKER_FIELDS = {"llm-api": "api_llm_worker", "asr-api": "api_asr_worker", "
 STATES = {"created", "running", "paused", "restarting", "removing", "exited", "dead"}
 HEALTH = {"healthy", "unhealthy", "starting"}
 ENDPOINT = "/v1/monitor/snapshot"
+# Console rejects larger snapshots before JSON validation.
+MAX_COMPAT_SNAPSHOT_BYTES = 64 * 1024
 DOCKER = ["docker", "--host", "unix:///var/run/docker.sock"]
 # Docker's inspect formatter uses strict map lookup: containers without a
 # healthcheck omit State.Health entirely. Use index for optional fields.
@@ -122,7 +124,7 @@ HEAD_READINESS_CODE = """import http.client, os
 port = int(os.environ.get("OMNI_PORT", "8090"))
 conn = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
 try:
-    conn.request("GET", "/internal/omniduplex/stage-readiness")
+    conn.request("GET", "/internal/omniduplex/stage-readiness?local_models=1")
     response = conn.getresponse()
     if response.status != 200:
         raise SystemExit(1)
@@ -149,7 +151,7 @@ def sample_readiness(profile, stages, runner=run):
         if len(raw) > 8192:
             return None
         data = json.loads(raw)
-        if set(data) != {"version", "sampled_at", "warmup_pending", "stages"}:
+        if set(data) - {"local_models"} != {"version", "sampled_at", "warmup_pending", "stages"}:
             return None
         stamp = data["sampled_at"]
         if (type(data["version"]) is not int or data["version"] != 1
@@ -157,6 +159,12 @@ def sample_readiness(profile, stages, runner=run):
                 or not -5 <= datetime.now(timezone.utc).timestamp() - stamp <= 15
                 or type(data["warmup_pending"]) is not bool):
             return None
+        names = data.get("local_models")
+        if (not isinstance(names, dict) or set(names) - {"asr","judge","llm","tts","codec"}
+                or any(not isinstance(n,str) or len(n)>120
+                    or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*(?:/[A-Za-z0-9][A-Za-z0-9_.-]*)?",n)
+                    or any(p.lower().startswith(("od_sk_","sk-")) for p in n.split("/")) for n in names.values())):
+            data.pop("local_models", None)
         stages = data["stages"]
         count = len(PROFILES[profile]) - 1
         lengths = (count, count + 1) if profile == "cascade_judge_9b" else (count,)
@@ -311,7 +319,7 @@ def handler_for(sampler, token):
             pass
 
         def do_GET(self):
-            if self.path != ENDPOINT:
+            if self.path not in (ENDPOINT, ENDPOINT + "?local_models=1"):
                 self.send_error(404)
                 return
             headers = self.headers.get_all("Authorization") or []
@@ -322,6 +330,18 @@ def handler_for(sampler, token):
             if data is None:
                 self.send_error(503)
                 return
+            if self.path == ENDPOINT and len(data) <= MAX_COMPAT_SNAPSHOT_BYTES:
+                # Old Console snapshots are strict; only new clients opt in.
+                # Keep invalid payloads intact so the Console can report them
+                # as invalid, rather than losing the HTTP response altogether.
+                try:
+                    snapshot = json.loads(data)
+                except (ValueError, RecursionError):
+                    snapshot = None
+                native = snapshot.get("native_readiness") if isinstance(snapshot, dict) else None
+                if isinstance(native, dict) and "local_models" in native:
+                    native.pop("local_models")
+                    data = json.dumps(snapshot, separators=(",", ":")).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))

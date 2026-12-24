@@ -8,6 +8,7 @@ import type {PlaygroundOverrides} from './call'
 import {TTSParameters,useTtsCatalog,type TTSChoice,type TTSValues} from './tts-settings'
 import {findLlmChoice,useLlmCatalog} from './llm-catalog'
 import {LocalTtsFields,localTtsPrompt} from './local-tts-fields'
+import {modelName,localModel,useLocalModels} from './model-display'
 
 type App=Schema['AppView']
 type Defaults=Schema['SessionDefaults']
@@ -18,8 +19,8 @@ const aliases={temperature:'Temperature',max_tokens:'最大输出'}
 const root='/api/me/apps'
 const fieldNames=(value:PlaygroundOverrides):Keys[]=>keys.filter(key=>value[key]!=null)
 
-function Editor({rules,baseline,initial,prompt,locked,tts,appTTS,semantic,onApply,onCancel}:{rules:Partial<Record<Keys,Rule>>;baseline:Defaults;
-  initial:PlaygroundOverrides;prompt:string;locked:boolean;tts?:TTSChoice;appTTS?:TTSValues;
+function Editor({rules,baseline,initial,prompt,locked,tts,localTTS,appTTS,semantic,onApply,onCancel}:{rules:Partial<Record<Keys,Rule>>;baseline:Defaults;
+  initial:PlaygroundOverrides;prompt:string;locked:boolean;tts?:TTSChoice;localTTS?:string;appTTS?:TTSValues;
   semantic:boolean;
   onApply:(patch:PlaygroundOverrides,prompt:string)=>void;onCancel:()=>void}) {
   const [values,set]=useState<Record<Keys,string>>({
@@ -82,9 +83,9 @@ function Editor({rules,baseline,initial,prompt,locked,tts,appTTS,semantic,onAppl
         {value:'listen_only',label:'播放期间聆听'}]}/><small>仅适用于语音调试。</small></label>
     <label>系统提示词<Input.TextArea value={instructions} disabled={locked} rows={3} maxLength={8000}
       onChange={e=>setInstructions(e.target.value)}/></label>
-    {tts?<details><summary>语音合成 · {tts.model_id}</summary>
+    {tts?<details><summary>语音合成 · {modelName(tts)}</summary>
       <TTSParameters key={ttsReset} model={tts} values={ttsDraft} inherited={appTTS} onDraft={changeTTS}/></details>:
-      <><h3>语音合成 · 本地 TTS</h3><LocalTtsFields speaker={speaker} instruct={instruct} onSpeaker={setSpeaker} onInstruct={setInstruct}/></>}
+      <><h3>语音合成 · {localTTS??'本地 TTS'}</h3><LocalTtsFields speaker={speaker} instruct={instruct} onSpeaker={setSpeaker} onInstruct={setInstruct}/></>}
     {invalid&&<Alert type="error" message={invalid}/>}
     <div className="tools pgOverrideActions"><Button type="link" onClick={restore}>恢复应用配置</Button><Button onClick={onCancel}>取消</Button><Button type="primary" disabled={locked||ttsInvalid} onClick={apply}>应用</Button></div>
   </div>
@@ -96,6 +97,7 @@ export function PlaygroundOverrideDialog({app,userId,open,baseline,semanticSuppo
   const cascade=app.model==='cascade'
   const choices=useLlmCatalog(userId,open&&cascade)
   const tts=useTtsCatalog(userId,open&&Boolean(app.tts_model_id),app.tts_model_id?app.id:undefined)
+  const inventory=useLocalModels(userId,open).data
   const catalog=schema.data
   const selected=findLlmChoice(choices.choices,app.provider_model_id??null,!!(app.asr_model_id||app.tts_model_id))
   const profile=cascade?selected?.profile:catalog?.profiles[app.model]
@@ -117,7 +119,7 @@ export function PlaygroundOverrideDialog({app,userId,open,baseline,semanticSuppo
     <Alert type="error" message="无法确认当前模型支持的参数，暂不应用覆盖。" action={<Button onClick={()=>{void schema.refetch();if(cascade)void choices.refetch();if(app.tts_model_id)void tts.refetch()}}>重试</Button>}/>:
     locked?<Notice>应用已禁止客户端覆盖，继续使用已保存配置。</Notice>:
     <Editor rules={rules} baseline={baseline} initial={{...Object.fromEntries(fieldNames(initial).filter(key=>rules[key]).map(key=>[key,initial[key]])),overlap_policy:initial.overlap_policy,tts_speaker:initial.tts_speaker,tts_instruct:initial.tts_instruct,tts_parameters:initial.tts_parameters}}
-      prompt={prompt} locked={locked} tts={ttsModel} appTTS={app.tts_parameters} semantic={semantic}
+      prompt={prompt} locked={locked} tts={ttsModel} localTTS={localModel(inventory,app,'tts')} appTTS={app.tts_parameters} semantic={semantic}
       onApply={onApply} onCancel={onClose}/>}</Dialog>
 }
 

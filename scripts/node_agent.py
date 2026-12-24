@@ -46,7 +46,7 @@ def router(routes):
                 self.send_error(404)
                 return
             project, path = match.groups()
-            scope = "monitor" if path == "/v1/monitor/snapshot" else "control"
+            scope = "monitor" if path in ("/v1/monitor/snapshot", "/v1/monitor/snapshot?local_models=1") else "control"
             handler = routes.get((project, scope))
             method = getattr(handler, "do_" + self.command, None)
             if method is None or (scope == "control" and not path.startswith("/v1/control/")):
