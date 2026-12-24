@@ -720,7 +720,7 @@ test('ICL 2.0 自动同步仅显示复刻与手工音色来源',async({page})=>{
   await expect(library.getByRole('button',{name:'试听 复刻示例'})).toBeVisible()
   await expect(library.getByRole('status').filter({hasText:'已读取当前项目可用的复刻音色'})).toBeVisible()
   expect(refresh).toBe(1)
-  await library.getByRole('combobox',{name:'音色来源'}).click()
+  await library.getByRole('combobox',{name:'音色来源'}).press('ArrowDown')
   await expect(page.locator('.ant-select-dropdown').getByText('复刻',{exact:true})).toBeVisible()
   await expect(page.locator('.ant-select-dropdown').getByText('系统',{exact:true})).toHaveCount(0)
 })
