@@ -88,7 +88,7 @@ class ProviderTurnRelay(unittest.IsolatedAsyncioTestCase):
 
         upstream = Upstream()
         socket = Box(receive=receive, send_text=send_text, send_json=visible.put)
-        trace = Mock(close=AsyncMock(), drain=Mock(return_value=[]))
+        trace = Mock(close=AsyncMock(), drain=Mock(return_value=[]), drain_latency=Mock(return_value=[]))
         with (patch.object(gateway, "TraceWriter", return_value=trace),
               patch.object(gateway, "still_authorized", return_value=True),
               patch.object(gateway, "renew", side_effect=renew),
