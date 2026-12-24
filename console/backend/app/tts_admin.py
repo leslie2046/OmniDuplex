@@ -19,7 +19,7 @@ from .provider_presets import configured
 from .tts_catalog import (VOICE_SYNC_MODELS, VoiceView, XfyunCredentialError, adapter_for, choice, tts_api_key,
                           upstream_env, voice_directory, voice_sync_scope)
 from .tts_voice_sync import MiniMaxSyncDiagnostic, fetch_voices
-from .volcengine_voice_catalog import (list_clone_candidates, query_clone, list_system_voices, openapi_request, SEED3_MODEL, ICL2_MODEL)
+from .volcengine_voice_catalog import (CatalogResponseError, list_clone_candidates, query_clone, list_system_voices, openapi_request, SEED3_MODEL, ICL2_MODEL)
 
 import httpx
 from httpx import HTTPStatusError
@@ -161,6 +161,16 @@ def mount_voice_routes(api, cfg, database, admin, owned, owned_model, commit):
                         if values[3] == SEED3_MODEL:
                             phase = "system_catalog"
                             voices = await list_system_voices(request)
+                            if not voices:
+                                # Only a fully validated catalog with no 3.0
+                                # matches reaches this branch. Keep known
+                                # previous system rows for this exact scope,
+                                # or use bundled presets; still refresh clones.
+                                if original_snapshot and original_snapshot.get("scope") == scope:
+                                    voices = [VoiceView.model_validate(row) for row in original_snapshot["voices"]
+                                              if row.get("source") == "system"]
+                                log.info("volcengine_voice_system_coverage fallback=%s",
+                                         "previous_snapshot" if voices else "bundled_presets")
                         phase = "clone_catalog"
                         candidates = await list_clone_candidates(request, catalog_credential["project"], values[3])
                         phase = "voice_status"
@@ -179,8 +189,9 @@ def mount_voice_routes(api, cfg, database, admin, owned, owned_model, commit):
                 status = exc.response.status_code if isinstance(exc, HTTPStatusError) else "-"
                 reason = "http_status" if isinstance(exc, HTTPStatusError) else "timeout" if isinstance(exc, TimeoutError) else (
                     "transport" if isinstance(exc, httpx.HTTPError) else "invalid_response")
-                log.warning("volcengine_voice_sync_failed phase=%s reason=%s upstream_http_status=%s elapsed_ms=%d",
-                            phase, reason, status, (monotonic() - started) * 1000)
+                detail = str(exc) if isinstance(exc, CatalogResponseError) else "-"
+                log.warning("volcengine_voice_sync_failed phase=%s reason=%s upstream_http_status=%s detail=%s elapsed_ms=%d",
+                            phase, reason, status, detail, (monotonic() - started) * 1000)
             raise HTTPException(502, "voice_sync_failed") from None
         return await run_in_threadpool(store_refresh, db, actor, provider_id, model_id, scope, original_snapshot, voices)
 
