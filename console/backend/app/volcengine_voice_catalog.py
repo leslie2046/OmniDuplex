@@ -202,9 +202,13 @@ async def list_clone_candidates(request, project, model):
             number = result.get("PageNumber", page)
             size = result.get("PageSize", PAGE_SIZE)
             count = result.get("TotalCount")
-            # Some successful zero-count pages encode the empty array as null.
-            # Do not accept a missing Statuses key or null on a nonzero page.
-            if "Statuses" in result and rows is None and type(count) is int and count == 0 and page == 1:
+            # A successful first page with explicit, consistent zero-count
+            # pagination may encode an empty collection as null or omit it.
+            # Never accept an absent/null collection with missing pagination
+            # evidence, positive total, or on an intermediate page.
+            if (rows is None and type(count) is int and count == 0 and page == 1
+                    and type(result.get("PageNumber")) is int and result["PageNumber"] == 1
+                    and type(result.get("PageSize")) is int and 1 <= result["PageSize"] <= PAGE_SIZE):
                 rows = []
             if (not isinstance(rows, list) or
                     type(number) is not int or number != page or
