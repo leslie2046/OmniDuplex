@@ -17,7 +17,8 @@ def capacity_from_env(name):
     value = os.environ.get(name, str(DEFAULT_CAPACITY))
     if not re.fullmatch(r"[0-9]{1,3}", value):
         raise ValueError("Invalid API worker capacity")
-    return validate_capacity(int(value))
+    from omniduplex_native.inference_capacity import api_override
+    return validate_capacity(api_override(name, validate_capacity(int(value))))
 
 
 class Admission:

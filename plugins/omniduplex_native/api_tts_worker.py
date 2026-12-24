@@ -60,6 +60,8 @@ def input_frame(message, *, first):
 
 def create_app(resolver, *, max_concurrent=4):
     capacity = Admission(max_concurrent)
+    from omniduplex_native.inference_capacity import report_loaded
+    report_loaded(capacity.limit, "worker")
     connections = SessionConnections()
 
     async def sweep_idle():

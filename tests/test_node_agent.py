@@ -86,3 +86,83 @@ class NodeAgentTests(unittest.TestCase):
             path.write_text('{"local":{"profile":"aura","environment":{"OMNI_LLM_API_RESOLVE_TOKEN":"secret"}}}')
             with self.assertRaises(ValueError):
                 load_instances(path)
+
+
+from unittest.mock import patch
+from stage_capacity import CapacityStore, config, control
+
+
+class CapacityTests(unittest.TestCase):
+    def test_save_is_desired_only_and_isolated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            rev = 0
+            values = {'head':4,'llm':1,'asr-api':4}
+            def inventory(*_):
+                return [{'service':s,'id':str(i)*64,'running':True,'external':None} for i,s in enumerate(values)]
+            def runner(argv):
+                name = list(values)[int(argv[1][0])]
+                return json.dumps({'project':'one','profile':'cascade_shared','service':name,'revision':rev,'value':values[name],'startup':values[name]})
+            store=CapacityStore('one','cascade_shared','cascade_judge_9b',root,runner)
+            with patch.object(control,'inventory',inventory):
+                rows=store.inspect()['rows'];self.assertTrue(all(r['editable'] for r in rows))
+                result=store.save({'service':'head','value':7,'revision':0})
+                head=next(r for r in result['rows'] if r['service']=='head')
+                self.assertEqual((head['startup'],head['effective']), (7,4))
+                with self.assertRaises(control.Rejected): store.guard_restart('llm')
+                with self.assertRaises(control.Rejected): store.save({'service':'head','value':8,'revision':0})
+                self.assertFalse((root/'two.json').exists())
+                rev=1;values['head']=7
+                self.assertEqual(next(r for r in store.inspect()['rows'] if r['service']=='head')['effective'],7)
+                store.guard_restart('llm')
+                rollback=store.rollback('head');self.assertEqual((rollback['before'],rollback['after']),(7,4));self.assertEqual(config.read(root,'one','cascade_shared')['values']['head'],4)
+
+    def test_worker_only_restart_and_staggered_rollback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);rev=0
+            values={'head':4,'asr':1,'llm':1,'asr-api':4}
+            def inventory(*_):
+                return [{'service':s,'id':str(i)*64,'running':True,'external':None} for i,s in enumerate(values)]
+            def runner(argv):
+                name=list(values)[int(argv[1][0])]
+                return json.dumps({'project':'one','profile':'cascade_shared','service':name,'revision':rev,'value':values[name],'startup':values[name]})
+            store=CapacityStore('one','cascade_shared','cascade_judge_9b',root,runner)
+            with patch.object(control,'inventory',inventory):
+                store.save({'service':'asr-api','value':5,'revision':0});values['asr-api']=5;rev=1
+                self.assertEqual(config.native_targets(config.read(root,'one','cascade_shared')),{})
+                store.guard_restart('llm')  # Worker-only saves may not block an unrelated Native restart.
+                store.save({'service':'asr','value':2,'revision':1});rev=2;values['asr']=2
+                store.guard_restart('llm')
+                store.save({'service':'llm','value':3,'revision':2})  # failed startup; actual remains 1
+                with self.assertRaises(control.Rejected):store.guard_restart('asr')
+                r=store.rollback('llm');self.assertEqual((r['before'],r['after']),(3,1))
+                self.assertEqual(config.read(root,'one','cascade_shared')['values'],{'asr-api':5,'asr':2,'llm':1})
+                store.guard_restart('asr')
+                with self.assertRaises(control.Rejected):store.rollback('head')
+
+    def test_invalid_targets_and_corrupt_config(self):
+        for value in (True,-1,0,129,'5'):
+            with self.assertRaises(ValueError): config.validate_values('cascade_shared',{'tts-api':value})
+        with self.assertRaises(ValueError): config.validate_values('aura',{'judge':1})
+        with self.assertRaises(ValueError): config.record_path('/tmp','../other')
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/'one.json';p.write_text('{"values":{"head":999999}}')
+            with patch.dict('os.environ',{'OMNI_CAPACITY_PROJECT':'one','OMNI_CAPACITY_PROFILE':'cascade_shared'}):
+                self.assertIsNone(config.configured(Path(tmp)))
+
+    def test_loaded_report_matches_role_and_live_pid(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(config, 'REPORT', Path(tmp)/'report.json'), patch.dict('os.environ',{
+                'OMNI_CAPACITY_PROJECT':'one','OMNI_CAPACITY_PROFILE':'cascade_shared','OMNI_CAPACITY_SERVICE':'head','OMNI_CAPACITY_LOADED_REVISION':'2','OMNI_CAPACITY_STARTUP_VALUE':'6'}):
+            config.report_loaded(99, 'stage')
+            self.assertFalse(config.REPORT.exists())
+            config.report_loaded(5, 'head')
+            self.assertEqual(config.loaded(),{'project':'one','profile':'cascade_shared','service':'head','revision':2,'value':5,'startup':6})
+            data=json.loads(config.REPORT.read_text());data['start']='stale';config.REPORT.write_text(json.dumps(data))
+            with self.assertRaises(ValueError):config.loaded()
+
+    def test_profile_only_updates_declared_capacity(self):
+        source={'pipeline':'omniduplex_cascade_judged','duplex_session':{'max_sessions':4},'stages':[{'stage_id':2,'max_num_seqs':1,'model':'fixed'}]}
+        self.assertTrue(config.apply_native(source,{'profile':'cascade_shared','values':{'head':6,'llm':3}}))
+        self.assertEqual(source,{'pipeline':'omniduplex_cascade_judged','duplex_session':{'max_sessions':6},'stages':[{'stage_id':2,'max_num_seqs':3,'model':'fixed'}]})
+
+

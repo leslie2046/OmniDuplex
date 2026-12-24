@@ -7,3 +7,8 @@
 !scripts/stage_release.py
 !scripts/_stages.sh
 !scripts/pipeline_config.py
+
+!scripts/stage_capacity.py
+!plugins/
+!plugins/omniduplex_native/
+!plugins/omniduplex_native/inference_capacity.py

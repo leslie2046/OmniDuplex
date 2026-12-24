@@ -87,6 +87,8 @@ def test_gateway_persists_first_ack_local_names_but_keeps_public_wire_unchanged(
             pass
         def drain(self):
             return []
+        def drain_latency(self):
+            return []
         async def close(self):
             pass
 

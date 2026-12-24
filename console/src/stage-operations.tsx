@@ -7,6 +7,7 @@ import {useMaintenance} from './service-maintenance'
 import {useInstanceMaintenance} from './instance-maintenance'
 import type {Monitor} from './inference-runtime'
 import {apiWorkerLabel,sampledWorkers} from './inference-workers'
+import {CapacitySettings} from './inference-capacity'
 
 const root='/api/admin/inference/stage-operations' as const
 type Body=ApiBody<typeof root,'post'>
@@ -132,8 +133,7 @@ export default function StageOperations({monitor,session}:{monitor:Monitor;sessi
             const reason=!supported(stage.service)?'不支持远程重启':!fresh?'运行状态未知':
               !target?'目标副本不符合条件':!drained||(serviceOnly&&!serviceDrained)?drainReason(serviceOnly):
               blocked?'存在未结束的任务':busy?'正在提交重启':undefined
-            if(reason||!target)return <UnavailableRestart service={stage.service} reason={reason??'目标副本不符合条件'}/>
-            return <Button danger size="small" autoInsertSpace={false} aria-label={'重启 '+stage.service} onClick={()=>select(target)}>重启</Button>
+            return <div className="tools"><CapacitySettings session={session} mid={monitor.id} service={stage.service} fresh={!!fresh} label={apiWorkerLabel(stage.service)??(stage.service==='judge'?'Response Judge':stage.service==='head'?'Head':stage.service)}/>{reason||!target?<UnavailableRestart service={stage.service} reason={reason??'目标副本不符合条件'}/>:<Button danger size="small" autoInsertSpace={false} aria-label={'重启 '+stage.service} onClick={()=>select(target)}>重启</Button>}</div>
           }},
         ]}/>}
       {!candidates.length&&<Notice>当前没有符合重启条件的单副本 Stage。</Notice>}

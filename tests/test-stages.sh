@@ -60,6 +60,8 @@ case "$*" in
     if [ "${MOCK_IMAGE_MISMATCH:-0}" = 1 ]; then printf 'sha256:%064d\n' 2; else printf 'sha256:%064d\n' 1; fi ;;
   "inspect --format {{.State.Running}} "*) echo false ;;
   *"pull head") [ "${MOCK_PULL_FAIL:-0}" != 1 ] ;;
+  *"from omniduplex_native.inference_capacity import configured,native_targets"*) printf "%s\n" "${MOCK_NATIVE_TARGETS:-}" ;;
+  *"native_loaded_matches"*) exit "${MOCK_NATIVE_MISMATCH:-0}" ;;
   *"exec -T head python -c "*) exit "${MOCK_UNROUTABLE:-0}" ;;
   "inspect --format {{.State.Status}} worker-"*)
     if [ "${MOCK_EXIT:-}" = "${*##*worker-}" ]; then echo exited; else echo running; fi ;;
@@ -93,6 +95,22 @@ MOCK_HEAD=1 run cascade_judge_9b restart llm
 grep -F 'up -d --no-build --no-deps --force-recreate llm' "$DOCKER_LOG"
 test "$(grep -c 'up -d' "$DOCKER_LOG")" -eq 1
 grep -F "logs --since " "$DOCKER_LOG"
+# Worker-only saved/apply does not change native target subset. A genuine
+# pending native target blocks before Docker recreate; a matched one permits it.
+mkdir -p "$tmp/deploy/native/capacity-state"
+printf '%s\n' '{"values":{"asr-api":5}}' > "$tmp/deploy/native/capacity-state/omniduplex-stages.json"
+: > "$DOCKER_LOG"
+MOCK_HEAD=1 run cascade_judge_9b restart llm
+grep -F 'force-recreate llm' "$DOCKER_LOG"
+! grep -F 'native_loaded_matches' "$DOCKER_LOG"
+: > "$DOCKER_LOG"
+if MOCK_HEAD=1 MOCK_NATIVE_TARGETS=asr MOCK_NATIVE_MISMATCH=1 run cascade_judge_9b restart llm; then exit 1; fi
+! grep -F 'force-recreate llm' "$DOCKER_LOG"
+: > "$DOCKER_LOG"
+MOCK_HEAD=1 MOCK_NATIVE_TARGETS=asr run cascade_judge_9b restart llm
+grep -F 'exec -T asr python -c' "$DOCKER_LOG"
+grep -F 'force-recreate llm' "$DOCKER_LOG"
+rm -f "$tmp/deploy/native/capacity-state/omniduplex-stages.json"
 : > "$DOCKER_LOG"
 if MOCK_HEAD=1 MOCK_FAIL=1 OMNI_STAGE_WAIT_SECONDS=0 run cascade_judge_9b restart llm; then exit 1; fi
 test "$(grep -c 'up -d' "$DOCKER_LOG")" -eq 1

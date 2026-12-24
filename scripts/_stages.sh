@@ -46,6 +46,10 @@ export OMNI_TTS_API_ENABLED
 export OMNI_STAGE_PROFILE OMNI_STAGE_MODEL OMNI_LLM_STAGE_ID OMNI_TALKER_STAGE_ID OMNI_CODEC_STAGE_ID
 PROJECT=${OMNI_PROJECT:-omniduplex-stages}
 printf "%s\n" "$PROJECT" | grep -Eq "^[a-z0-9][a-z0-9_-]{0,63}$" || exit 2
+OMNI_CAPACITY_PROJECT="$PROJECT"
+OMNI_CAPACITY_PROFILE="$OMNI_STAGE_PROFILE"
+if [ "$OMNIDUPLEX_SHARED_LLM" = 1 ]; then OMNI_CAPACITY_PROFILE=cascade_shared; fi
+export OMNI_CAPACITY_PROJECT OMNI_CAPACITY_PROFILE
 if [ "${OMNI_EXTERNAL_RUNTIME:-0}" != 0 ]; then
   echo 'Experimental external runtime was removed; use native headless deployment.' >&2
   exit 2
@@ -515,6 +519,16 @@ case "${2:-}" in
       wait_stage tts-api "$OMNI_API_TTS_STAGE_ID"
       check_generation
     else
+      if [ -e "deploy/native/capacity-state/$PROJECT.json" ]; then
+        # API Worker changes are not native configuration changes. Verify only
+        # saved native targets against the same live readback predicate as Agent.
+        targets=$(compose exec -T head python -c 'from omniduplex_native.inference_capacity import configured,native_targets; r=configured(); assert r is not None; print("\n".join(sorted(native_targets(r))))') || { echo 'Cannot verify native capacity; coordinated Pipeline stop/start required.' >&2; exit 2; }
+        if ! printf '%s\n' "$targets" | while IFS= read -r target; do
+          [ -n "$target" ] || continue
+          case "$target" in head|asr|judge|llm|talker|code2wav) ;; *) exit 1 ;; esac
+          compose exec -T "$target" python -c 'import sys; from omniduplex_native.inference_capacity import configured,loaded,native_loaded_matches; r=configured(); assert r is not None and native_loaded_matches(r,sys.argv[1],loaded())' "$target" || exit 1
+        done; then echo 'Native capacity changed; coordinated Pipeline stop/start required.' >&2; exit 2; fi
+      fi
       restart_worker "$service"
     fi
     ;;

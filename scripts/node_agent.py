@@ -14,6 +14,7 @@ import threading
 
 import stage_control_agent as control
 from stage_release import Release
+from stage_capacity import CapacityStore
 from pipeline_config import load_instances
 
 monitor = runpy.run_path(str(Path(__file__).with_name("inference-monitor.py")))
@@ -65,17 +66,26 @@ def router(routes):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", nargs="?", choices=("serve", "token", "health"), default="serve")
+    parser.add_argument("action", nargs="?", choices=("serve", "token", "health", "capacity-rollback"), default="serve")
     parser.add_argument("project", nargs="?")
-    parser.add_argument("scope", nargs="?", choices=("monitor", "control"))
+    parser.add_argument("scope", nargs="?")
     args = parser.parse_args()
     os.umask(0o077)
     instances = load_instances(CONFIG)
     projects = {project: instance["profile"] for project, instance in instances.items()}
     if args.action == "token":
-        if args.project not in projects or not args.scope or (projects[args.project] == "e2e" and args.scope == "control"):
+        if args.project not in projects or args.scope not in ("monitor", "control") or (projects[args.project] == "e2e" and args.scope == "control"):
             parser.error("Specify a configured project and scope")
         print(credential(ROOT, args.project, args.scope))
+        return
+    if args.action == "capacity-rollback":
+        profile = projects.get(args.project)
+        if profile not in ("cascade_judge_9b", "cascade_shared", "aura") or not args.scope:
+            parser.error("Specify a managed Native project and Stage")
+        normalized = "cascade_judge_9b" if profile == "cascade_shared" else profile
+        with control.maintenance_lock(control.MAINTENANCE_LOCK):
+            result = CapacityStore(args.project, profile, normalized).rollback(args.scope)
+        print("Saved previous capacity for next restart:", json.dumps(result, separators=(",", ":")))
         return
     if args.action == "health":
         for project, profile in projects.items():
@@ -116,9 +126,10 @@ def main():
             release = (Release(release_dir, project, profile)
                        if not shared and release_dir and project == "omniduplex-stages" and profile in ("aura", "cascade_judge_9b")
                        and not instances[project]["environment"] else None)
+            capacity = CapacityStore(project, instances[project]["profile"], profile)
             journal = control.Journal(ROOT / project / "control", project, profile,
-                                      execute=control.guarded_restart, release=release)
-            routes[project, "control"] = control.handler(journal, write)
+                                      execute=capacity.restart, release=release)
+            routes[project, "control"] = control.handler(journal, write, capacity)
         with ThreadingHTTPServer(("0.0.0.0", 8187), router(routes)) as server:
             for sampler in samplers:
                 threading.Thread(target=sampler.loop, daemon=True).start()

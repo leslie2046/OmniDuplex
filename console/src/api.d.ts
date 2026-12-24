@@ -89,6 +89,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/inference/capacity/{monitor_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get */
+        get: operations["get_api_admin_inference_capacity__monitor_id__get"];
+        put?: never;
+        /** Save */
+        post: operations["save_api_admin_inference_capacity__monitor_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/inference/gpu-history": {
         parameters: {
             query?: never;
@@ -1978,6 +1996,53 @@ export interface components {
         BrandingView: {
             /** Site Name */
             site_name: string;
+        };
+        /** CapacityRow */
+        CapacityRow: {
+            /** Editable */
+            editable: boolean;
+            /** Effective */
+            effective: number | null;
+            /** Loaded Revision */
+            loaded_revision: number | null;
+            /**
+             * Maximum
+             * @enum {integer}
+             */
+            maximum: 128 | 1024;
+            /**
+             * Service
+             * @enum {string}
+             */
+            service: "head" | "asr" | "judge" | "llm" | "talker" | "code2wav" | "asr-api" | "llm-api" | "tts-api";
+            /** Startup */
+            startup: number | null;
+        };
+        /** CapacityView */
+        CapacityView: {
+            /**
+             * Profile
+             * @enum {string}
+             */
+            profile: "aura" | "cascade_judge_9b" | "cascade_shared";
+            /** Project */
+            project: string;
+            /** Revision */
+            revision: number;
+            /** Rows */
+            rows: components["schemas"]["CapacityRow"][];
+        };
+        /** CapacityWrite */
+        CapacityWrite: {
+            /** Revision */
+            revision: number;
+            /**
+             * Service
+             * @enum {string}
+             */
+            service: "head" | "asr" | "judge" | "llm" | "talker" | "code2wav" | "asr-api" | "llm-api" | "tts-api";
+            /** Value */
+            value: number;
         };
         /** Change */
         Change: {
@@ -4592,6 +4657,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AlertHistory"];
+                };
+            };
+        };
+    };
+    get_api_admin_inference_capacity__monitor_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                monitor_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapacityView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_api_admin_inference_capacity__monitor_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                monitor_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CapacityWrite"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CapacityView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

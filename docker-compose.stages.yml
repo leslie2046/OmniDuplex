@@ -12,6 +12,8 @@ x-runtime: &runtime
     io.omniduplex.shared-llm: "${OMNIDUPLEX_SHARED_LLM:-0}"
     io.omniduplex.stage-profile: "${OMNI_STAGE_PROFILE:?select a native stage profile}"
   environment: &runtime-env
+    OMNI_CAPACITY_PROJECT: "${OMNI_CAPACITY_PROJECT:-}"
+    OMNI_CAPACITY_PROFILE: "${OMNI_CAPACITY_PROFILE:-}"
     OD_ASR_DEFAULTS:
     OD_JUDGE_DEFAULTS:
     HF_HOME: /root/.cache/huggingface
@@ -71,6 +73,8 @@ services:
               capabilities: [gpu]
     command: ["serve", "${OMNI_STAGE_MODEL:-Qwen/Qwen3-ASR-1.7B}", "--omni", "--deploy-config", "/config/${OMNI_STAGE_PROFILE}.yaml", "--trust-remote-code", "--stage-id", "none", "--worker-backend", "multi_process", "--omni-master-address", "127.0.0.1", "--omni-master-port", "${OMNI_MASTER_PORT:-29580}", "--stage-init-timeout", "${OMNI_STAGE_INIT_TIMEOUT:-1200}", "--init-timeout", "${OMNI_INIT_TIMEOUT:-1800}", "--host", "127.0.0.1", "--port", "${OMNI_PORT:-8090}"]
     environment:
+      OMNI_CAPACITY_PROJECT: "${OMNI_CAPACITY_PROJECT:-}"
+      OMNI_CAPACITY_PROFILE: "${OMNI_CAPACITY_PROFILE:-}"
       OD_ASR_DEFAULTS:
       OD_JUDGE_DEFAULTS:
       HF_HOME: /root/.cache/huggingface
@@ -156,6 +160,8 @@ services:
       io.omniduplex.stage-profile: "${OMNI_STAGE_PROFILE:?select a native stage profile}"
     entrypoint: ["python", "-m", "omniduplex_native.api_asr_worker"]
     environment:
+      OMNI_CAPACITY_PROJECT: "${OMNI_CAPACITY_PROJECT:-}"
+      OMNI_CAPACITY_PROFILE: "${OMNI_CAPACITY_PROFILE:-}"
       OMNI_ASR_API_MAX_CONCURRENT: "${OMNI_ASR_API_MAX_CONCURRENT:-4}"
       OMNI_OTEL_ENABLED: "${OMNI_OTEL_ENABLED:-0}"
       OMNI_OTEL_SAMPLE_RATIO: "${OMNI_OTEL_SAMPLE_RATIO:-1}"
@@ -165,6 +171,7 @@ services:
       OMNI_ASR_API_RESOLVE_URL: "${OMNI_ASR_API_RESOLVE_URL:-}"
       OMNI_ASR_API_RESOLVE_TOKEN: "${OMNI_ASR_API_RESOLVE_TOKEN:-}"
     volumes:
+      - ./deploy/native/capacity-state:/config/capacity-state:ro
       - api-stage-socket:/run/omniduplex-api
     healthcheck:
       test: ["CMD", "python", "-m", "omniduplex_native.api_asr_worker", "--check"]
@@ -183,6 +190,8 @@ services:
     entrypoint: ["python", "-m", "omniduplex_native.api_worker"]
     command: ["--deploy-config", "/config/llm-worker.yaml"]
     environment:
+      OMNI_CAPACITY_PROJECT: "${OMNI_CAPACITY_PROJECT:-}"
+      OMNI_CAPACITY_PROFILE: "${OMNI_CAPACITY_PROFILE:-}"
       OMNI_LLM_API_MAX_CONCURRENT: "${OMNI_LLM_API_MAX_CONCURRENT:-4}"
       OMNI_OTEL_ENABLED: "${OMNI_OTEL_ENABLED:-0}"
       OMNI_OTEL_SAMPLE_RATIO: "${OMNI_OTEL_SAMPLE_RATIO:-1}"
@@ -210,6 +219,8 @@ services:
       io.omniduplex.stage-profile: "${OMNI_STAGE_PROFILE:?select a native stage profile}"
     entrypoint: ["python", "-m", "omniduplex_native.api_tts_worker"]
     environment:
+      OMNI_CAPACITY_PROJECT: "${OMNI_CAPACITY_PROJECT:-}"
+      OMNI_CAPACITY_PROFILE: "${OMNI_CAPACITY_PROFILE:-}"
       OMNI_OTEL_ENABLED: "${OMNI_OTEL_ENABLED:-0}"
       OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf"
       OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-http://127.0.0.1:4318}"
@@ -217,6 +228,7 @@ services:
       OMNI_TTS_API_RESOLVE_TOKEN: "${OMNI_TTS_API_RESOLVE_TOKEN:-}"
       OMNI_TTS_API_MAX_CONCURRENT: "${OMNI_TTS_API_MAX_CONCURRENT:-4}"
     volumes:
+      - ./deploy/native/capacity-state:/config/capacity-state:ro
       - api-stage-socket:/run/omniduplex-api
     healthcheck:
       test: ["CMD", "python", "-m", "omniduplex_native.api_tts_worker", "--check"]
