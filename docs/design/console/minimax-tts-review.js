@@ -10,7 +10,7 @@ const models = qwen
   : ['speech-2.8-hd', 'speech-2.8-turbo'];
 const accountLabel = qwen ? '账号音色' : '复刻';
 const scenarios = [
-  ['ready', '读取成功'], ['loading', '正在读取'], ['empty', qwen ? '暂无账号音色' : '暂无复刻音色'],
+  ['ready', '读取成功'], ['idle', '尚未同步'], ['loading', '正在读取'], ['empty', qwen ? '暂无账号音色' : '暂无复刻音色'],
   ['error', '首次读取失败'], ['stale', '刷新失败 · 有上次结果'], ['unconfigured', '未配置 API Key'],
   ['forbidden', '无管理权限'],
 ];
@@ -38,7 +38,7 @@ function samples() {
     ['产品导览（设计）', model + '-vd-demo-002', accountLabel]];
 }
 function canShowList() {
-  return manual.some(voice => voice.model === model) || ['ready', 'empty', 'stale'].includes(state) ||
+  return manual.some(voice => voice.model === model) || ['ready', 'idle', 'empty', 'stale'].includes(state) ||
     (qwen && systemAvailable() && ['loading', 'error', 'unconfigured'].includes(state));
 }
 let dialogTrigger;
@@ -92,11 +92,12 @@ function render() {
         <button data-action="add">添加音色 ID</button>` : '<button class="primary" data-action="connection">连接配置</button>'}</div></div>
       ${syncSupported() ? `<div class="review-feedback" role="${['error', 'stale'].includes(state) ? 'alert' : 'status'}">${{
         ready: `<small>已从 ${provider} 读取${qwen ? '账号' : ''}音色</small>`,
+        idle: '<small>尚未同步音色，点击「刷新音色」读取。</small>',
         loading: '<div class="skeleton" aria-label="正在读取音色"><i></i><i></i><i></i></div>',
         empty: `<small>已从 ${provider} 读取${qwen ? '账号' : ''}音色</small>`,
         error: `<p class="info">无法读取${qwen ? '账号' : ' MiniMax '}音色。请重试或检查 <button class="text" data-action="connection">连接配置</button>。</p>`,
         stale: '<p class="info">刷新失败，正在显示上次成功读取的音色。请重试或检查 <button class="text" data-action="connection">连接配置</button>。</p>',
-        unconfigured: `<p class="info">保存 ${provider} API Key 后，系统将自动读取${qwen ? '账号' : '系统与复刻'}音色。</p>`,
+        unconfigured: `<p class="info">保存 ${provider} API Key 后，点击「刷新音色」读取${qwen ? '账号' : '系统与复刻'}音色。</p>`,
       }[state]}</div>` : '<p class="review-caption">系统音色来自百炼官方目录。</p>'}
       ${qwen && model === qwenFlash ? '<p class="review-caption">系统音色来自百炼官方目录。账号音色包括复刻与设计。</p>' : ''}
       ${hasList ? `<div class="row review-filters">
@@ -129,7 +130,7 @@ function renderList() {
     `<p class="info" role="status">${!query && source === accountLabel && state === 'empty'
       ? qwen ? '此模型暂无可用的账号音色。已有音色 ID 时可手动添加。'
         : '暂无复刻音色。MiniMax 会列出已用于语音合成的复刻音色。已有音色 ID 时可手动添加。'
-      : '没有匹配的音色。请调整搜索或来源筛选。'}</p>`;
+      : !query && state === 'idle' ? '尚未同步音色，点击「刷新音色」读取。' : '没有匹配的音色。请调整搜索或来源筛选。'}</p>`;
   results.onclick = event => {
     const button = event.target.closest('[data-action=preview]');
     if (!button) return;
@@ -176,8 +177,7 @@ main.addEventListener('click', event => {
   switch (button.dataset.action) {
     case 'open':
       previousModel = model = button.dataset.model;
-      if (state === 'ready' && syncSupported()) refresh();
-      else render();
+      render();
       $('[data-action=back]').focus();
       break;
     case 'back':
@@ -213,8 +213,9 @@ dialog.addEventListener('submit', event => {
   event.preventDefault();
   if (dialog.dataset.kind === 'connection') {
     dialog.close();
-    if (model && syncSupported()) refresh();
-    else { state = 'ready'; render(); $('[data-action=connection]').focus(); }
+    state = 'idle'; render();
+    if (model && syncSupported()) $('[data-action=refresh]')?.focus();
+    else $('[data-action=connection]')?.focus();
     return;
   }
   const fields = new FormData(event.target);
