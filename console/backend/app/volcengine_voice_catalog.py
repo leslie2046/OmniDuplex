@@ -17,15 +17,14 @@ async def list_clone_candidates(client, key):
         raise ValueError("Seed TTS 3.0 requires API Key")
     candidates = {}
     for state in ("Success", "Active"):
-        cursor = ""
-        seen = set()
         state_ids = set()
         expected_total = None
-        for _ in range(MAX_PAGES):
+        effective_size = None
+        # Select page-number pagination exclusively. The provider rejects
+        # MaxResults without NextToken, even on its own Explorer's first page.
+        for page in range(1, MAX_PAGES + 1):
             body = {"ProjectName": PROJECT, "SpeakerIDs": [], "State": state,
-                    "PageNumber": 1, "PageSize": PAGE_SIZE, "MaxResults": PAGE_SIZE}
-            if cursor:
-                body["NextToken"] = cursor
+                    "PageNumber": page, "PageSize": PAGE_SIZE}
             # The public API Key usage guide advertises x-api-key for all
             # speech APIs. The listing reference itself still shows IAM signing;
             # a rejected key is an explicit refresh error, never an empty catalog.
@@ -39,14 +38,24 @@ async def list_clone_candidates(client, key):
             if result.get("ProjectName", PROJECT) != PROJECT:
                 raise ValueError("Unexpected directory project")
             rows = result["Statuses"]
-            cursor = result["NextToken"]
-            if not isinstance(rows, list) or not isinstance(cursor, str):
-                raise ValueError("Invalid directory response")
-            if "TotalCount" in result:
-                count = result["TotalCount"]
-                if type(count) is not int or count < 0 or (expected_total is not None and count != expected_total):
-                    raise ValueError("Invalid directory total")
-                expected_total = count
+            # The API may return a cursor even in page-number mode. Never
+            # send it back or use it to decide completeness in this mode.
+            number = result.get("PageNumber", page)
+            size = result.get("PageSize", PAGE_SIZE)
+            count = result.get("TotalCount")
+            if (not isinstance(rows, list) or
+                    type(number) is not int or number != page or
+                    type(size) is not int or not 1 <= size <= PAGE_SIZE or
+                    (effective_size is not None and size != effective_size) or
+                    type(count) is not int or not 0 <= count <= MAX_VOICES or
+                    (expected_total is not None and count != expected_total)):
+                raise ValueError("Invalid directory page")
+            effective_size, expected_total = size, count
+            # Reject short intermediary pages and premature exhaustion rather
+            # than replacing a good directory with a partial result.
+            remaining = count - len(state_ids)
+            if remaining < 0 or len(rows) != min(size, remaining):
+                raise ValueError("Incomplete directory page sequence")
             for row in rows:
                 voice = row["SpeakerID"]
                 if (not isinstance(voice, str) or not voice or len(voice) > 128 or
@@ -61,13 +70,8 @@ async def list_clone_candidates(client, key):
                 candidates[voice] = label[:100]
                 if len(candidates) > MAX_VOICES:
                     raise ValueError("Voice directory limit")
-            if not cursor:
-                if expected_total is not None and len(state_ids) != expected_total:
-                    raise ValueError("Incomplete directory page sequence")
+            if len(state_ids) == expected_total:
                 break
-            if cursor in seen:
-                raise ValueError("Repeated directory cursor")
-            seen.add(cursor)
         else:
             raise ValueError("Voice directory page limit")
     return candidates
