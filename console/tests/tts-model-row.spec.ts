@@ -102,7 +102,7 @@ for(const [width,theme] of [[1440,'light'],[390,'dark']] as const){
     expect(patches).toHaveLength(1)
     await save(page)
     expect(patches[1]).toMatchObject({tts_model_id:'binding_b',tts_parameters:{volume:1.12}})
-    await selectModel(page,'本地 TTS')
+    await selectModel(page,'本地TTS/型号未上报')
     await settings.click()
     await expect(modal.getByRole('combobox',{name:'发音人'})).toBeVisible()
     await expect(modal.getByRole('textbox',{name:'合成提示词'})).toHaveValue(before.tts_instruct)

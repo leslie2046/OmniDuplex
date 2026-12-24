@@ -11,7 +11,7 @@ import ConfigurationPanel from './session-defaults'
 import { appModes, canConnectApp } from './app-modes'
 import { findLlmChoice, llmPlaceholder, selectableLlmChoices, useLlmCatalog } from './llm-catalog'
 import { useTtsCatalog } from './tts-settings'
-import {llmChoiceName,localModel,modelName,useLocalModels,type LocalInventory} from './model-display'
+import {llmChoiceName,localModel,localName,modelName,useLocalModels,type LocalInventory} from './model-display'
 import './apps.css'
 
 type App = Schema['AppView']
@@ -34,7 +34,7 @@ function LlmChoice({value,onChange,models,apiSpeech,inventory}:{inventory?:Local
       models.isSuccess&&value&&!selected?<small role="alert">原绑定已不可用，请重新选择。</small>:
       models.isSuccess&&!choices.length?<small>请检查全级联服务或供应商配置。</small>:null}</>
 }
-const asrOptions=(rows:ApiModel[]|undefined,local?:string)=>[{value:'',label:'本地 ASR · '+(local??'服务端配置')},...apiOptions(rows)]
+const asrOptions=(rows:ApiModel[]|undefined,local?:string)=>[{value:'',label:local??localName(undefined,'asr')},...apiOptions(rows)]
 function AsrChoice({value,onChange,models,local}:{local?:string;value:string;onChange:(value:string)=>void;models:ReturnType<typeof useApiAsrModels>}){
   const options=asrOptions(models.data,local)
   if(value&&!options.some(o=>o.value===value))options.push({value,label:'当前绑定不可用（请选择可用模型）'})
@@ -69,7 +69,7 @@ function ReferencedApplication({id,session}:{id:string;session:Session}){
   return <><div className="title"><div><h1>{detail.data?.name||'引用应用'} · 模型配置</h1><p>供应商引用应用的只读配置</p></div><Button href="/providers" icon={<Icon name="ArrowLeft"/>}>返回模型供应商</Button></div>
     {detail.isPending?<Spin/>:detail.isError?<section className="panel"><Empty description="应用不存在、已解除引用或无权访问"/><Button onClick={()=>detail.refetch()}>重试</Button></section>:
       <section className="panel"><div className="title"><div className="identity"><i><Icon name="Blocks" size={24}/></i><div><h2>{detail.data.name}</h2><small>{detail.data.id}</small></div></div><span className={'state '+(detail.data.enabled?'active':'')}>{detail.data.enabled?'已启用':'已停用'}</span></div>
-      <h2>当前生效配置</h2><dl><dt>推理模式</dt><dd>{appModes[detail.data.model]}</dd><dt>服务标识</dt><dd>{detail.data.model}</dd><dt>LLM</dt><dd>{detail.data.llm_model||localModel(inventory,route,'llm')||'本地 LLM'}</dd><dt>ASR</dt><dd>{detail.data.asr_model||localModel(inventory,route,'asr')||'本地 ASR · 服务端配置'}</dd><dt>TTS</dt><dd>{detail.data.tts_model||localModel(inventory,route,'tts')||'服务端默认 TTS'}</dd><dt>应用版本</dt><dd>v{detail.data.version}</dd></dl>
+      <h2>当前生效配置</h2><dl><dt>推理模式</dt><dd>{appModes[detail.data.model]}</dd><dt>服务标识</dt><dd>{detail.data.model}</dd><dt>LLM</dt><dd>{detail.data.llm_model||localModel(inventory,route,'llm')||localName(undefined,'llm')}</dd><dt>ASR</dt><dd>{detail.data.asr_model||localModel(inventory,route,'asr')||localName(undefined,'asr')}</dd><dt>TTS</dt><dd>{detail.data.tts_model||localModel(inventory,route,'tts')||localName(undefined,'tts')}</dd><dt>应用版本</dt><dd>v{detail.data.version}</dd></dl>
       <Notice>此应用由其他用户管理。仅显示当前引用及模型配置，不开放密钥、工具、会话或修改权限。</Notice></section>}</>
 }
 
@@ -279,9 +279,9 @@ export default function Apps({session,route}:{session:Session;route:string}){
   const canConnect=current!==undefined&&canConnectApp(current)
   const ttsModel=ttsCatalog.data?.find(item=>item.id===current?.tts_model_id)
   const ttsBinding=ttsModel?modelName(ttsModel):
-    !current?.tts_model_id?localModel(inventory,current,'tts')??'本地 TTS':ttsCatalog.isPending?'读取中…':ttsCatalog.isError?'无法读取绑定':'当前绑定不可用'
+    !current?.tts_model_id?localModel(inventory,current,'tts')??localName(undefined,'tts'):ttsCatalog.isPending?'读取中…':ttsCatalog.isError?'无法读取绑定':'当前绑定不可用'
   const asrModel=asrs.data?.find(item=>item.id===current?.asr_model_id)
-  const asrBinding=asrModel?modelName(asrModel):current?.asr_model_id?(asrs.isPending?'读取中…':asrs.isError?'无法读取绑定':'当前绑定不可用'):localModel(inventory,current,'asr')??'本地 ASR'
+  const asrBinding=asrModel?modelName(asrModel):current?.asr_model_id?(asrs.isPending?'读取中…':asrs.isError?'无法读取绑定':'当前绑定不可用'):localModel(inventory,current,'asr')??localName(undefined,'asr')
   const llmModel=findLlmChoice(models.choices,current?.provider_model_id??null,!!(current?.asr_model_id||current?.tts_model_id))
   const wsUrl=endpoint.origin+'/v1/realtime?model='+current?.model
   // Keep retry available after transient failures, but never display cached app details after a denial.

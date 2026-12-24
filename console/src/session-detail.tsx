@@ -1,3 +1,4 @@
+import {historyModel} from './model-display'
 import {immediateInterruptLabel} from './interruption-labels'
 import {useEffect,useLayoutEffect,useRef,useState,type RefObject} from 'react'
 import {useQuery} from '@tanstack/react-query'
@@ -47,8 +48,8 @@ function Parameters({data:d}:{data:Detail}){
       <dt>推理模式</dt><dd>{mode(d)}</dd><dt>连接时长</dt><dd>{duration(d)}</dd></dl>
     <h3>连接时生效的配置</h3>
     {!p?<Notice>这次连接未记录参数快照。</Notice>:<dl>
-      <dt>语音识别</dt><dd>{p.model_names?.asr??p.asr??'服务默认（型号未记录）'}</dd><dt>语言模型</dt><dd>{p.model_names?.llm??(p.llm==='local'?null:p.llm)??'服务默认（型号未记录）'}</dd>
-      <dt>语音合成</dt><dd>{p.model_names?.tts??p.tts??'服务默认（型号未记录）'}</dd><dt>发音人</dt><dd>{p.speaker||'未记录'}</dd>
+      <dt>语音识别</dt><dd>{historyModel(p.model_names?.asr,p.asr,'asr')}</dd><dt>语言模型</dt><dd>{historyModel(p.model_names?.llm,p.llm,'llm')}</dd>
+      <dt>语音合成</dt><dd>{historyModel(p.model_names?.tts,p.tts,'tts')}</dd><dt>发音人</dt><dd>{p.speaker||'未记录'}</dd>
       <dt>温度</dt><dd>{p.temperature??'未记录'}</dd><dt>最大输出</dt><dd>{p.max_tokens==null?'未记录':p.max_tokens.toLocaleString()+' Token'}</dd>
       <dt>轮次检测</dt><dd>{p.detection?{semantic_vad:'语义检测',server_vad:'VAD',manual:'手动'}[p.detection]:'未记录'}</dd>
       <dt>打断策略</dt><dd>{p.overlap?{barge_in_on_speech:immediateInterruptLabel,listen_only:'只听不打断',semantic_interrupt:'语义打断'}[p.overlap]:'未记录'}</dd>

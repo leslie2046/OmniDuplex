@@ -769,8 +769,9 @@ function stopLocal(ids){
 }
 function displayLocalASR(id){
  const supported=typeof id==="string"&&id.length<=120&&/^[A-Za-z0-9][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9][A-Za-z0-9_.-]*)?$/.test(id)&&!id.split("/").some(part=>/^(od_sk_|sk-)/i.test(part));
- const name=supported?(id.includes("/")?id.replace("/"," / "):"本地推理 / "+id):"型号未上报";
- for(const el of document.querySelectorAll("[data-bound-local-asr]"))el.textContent=name;
+ const [namespace,model]=supported?id.split("/"):[];
+ const name=supported?(model&&model.toLowerCase().startsWith(namespace.toLowerCase())?model:id):"型号未上报";
+ for(const el of document.querySelectorAll("[data-bound-local-asr]")){el.textContent="本地ASR/"+name;el.title=supported?id:"";}
 }
 async function disconnect(){displayLocalASR();apiTtsValues=renderTtsSettings($("apiTtsSettings"),null);$("legacyTtsSettings").hidden=false;finishTtsUpdate("连接后可热更新；已开始的合成不改变。");clearInterval(heartbeat);heartbeat=null;callCollector.reset();nativeClock.reset();nativeEndpoints.clear();nativeCommitted.length=0;sessionCapabilities=null;sessionUpdateId=null;activeToolTimeout=null;sessionConfigured=false;if(textPending)failText("连接已断开");toolLoop.cancel();void registry.close();ready=false;visionAwait=null;visionResponses.clear();voicePending=false;sessionGeneration++;responseAudio.clear();duckPlayback();stopLocal();if(ws?.readyState===WebSocket.OPEN){send({type:"session.close"});ws.close();}else ws?.close();ws=null;mic?.getTracks().forEach(t=>t.stop());mic=null;closeCamera();node?.disconnect();if(ctx&&ctx.state!=="closed")await ctx.close();ctx=null;$("status").textContent="Disconnected";$("connect").disabled=false;setPhase("idle");syncCamera();syncControls();}
 function readNativeTurnSettings(){

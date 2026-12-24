@@ -30,27 +30,27 @@ for(const width of [1440,390])test('Quick Access、三个模型选择器与 Play
   await appFixture(page)
   await page.goto('/apps/mixed')
   const info=page.getByRole('region',{name:'应用信息'})
-  await expect(info).toContainText('Qwen / Managed-LLM')
+  await expect(info).toContainText('本地LLM/Qwen/Managed-LLM')
   await expect(info).toContainText('硅基流动 / Qwen/Qwen3-ASR-1.7B')
-  await expect(info).toContainText('Qwen / Managed-TTS')
+  await expect(info).toContainText('本地TTS/Qwen/Managed-TTS')
   await expect(info).not.toContainText('pm_internal_asr')
   await page.getByRole('link',{name:'模型配置',exact:true}).click()
   const models=page.locator('.cfgPipeline')
-  await expect(models).toContainText('Qwen / Managed-Judge')
+  await expect(models).toContainText('本地Judge/Qwen/Managed-Judge')
   const asr=page.getByRole('combobox',{name:'语音识别（ASR）'})
   await asr.press('ArrowDown')
-  await expect(page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText(/本地 ASR · Local \/ Local-ASR/)).toBeVisible()
+  await expect(page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText(/本地ASR\/Local-ASR/)).toBeVisible()
   await asr.press('Escape')
   const tts=page.getByRole('combobox',{name:'TTS 模型'})
   await tts.press('ArrowDown')
-  await expect(page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText(/本地 TTS · Qwen \/ Managed-TTS/)).toBeVisible()
+  await expect(page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText(/本地TTS\/Qwen\/Managed-TTS/)).toBeVisible()
   await tts.press('Escape')
   const llm=page.getByRole('combobox',{name:'语言模型（LLM）'})
   await llm.press('ArrowDown')
-  await expect(page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText(/托管实例 · Qwen \/ Managed-LLM/)).toBeVisible()
+  await expect(page.locator('.ant-select-dropdown:visible .ant-select-item-option').getByText(/本地LLM\/Qwen\/Managed-LLM · 托管实例/)).toBeVisible()
   await llm.press('Escape')
   await page.goto('/playground/mixed')
-  await expect(page.getByRole('tabpanel',{name:'会话参数'})).toContainText('Qwen / Managed-TTS')
+  await expect(page.getByRole('tabpanel',{name:'会话参数'})).toContainText('本地TTS/Qwen/Managed-TTS')
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
 })
 
@@ -64,10 +64,32 @@ test('型号未上报不使用仓库默认猜测；历史展示连接快照而�
     parameters:{...params,model_names:{asr:'Qwen / ASR-at-connect',llm:'Vllm / Original-LLM',tts:'本地推理 / voice-original'}}}}))
   await page.route('**/api/me/sessions/*/responses?*',r=>r.fulfill({json:{items:[],total:0}}))
   await page.goto('/sessions/ses_new')
-  await expect(page.locator('.sessionParameters:visible')).toContainText('Qwen / ASR-at-connect')
-  await expect(page.locator('.sessionParameters:visible')).toContainText('Vllm / Original-LLM')
-  await expect(page.locator('.sessionParameters:visible')).toContainText('本地推理 / voice-original')
+  await expect(page.locator('.sessionParameters:visible')).toContainText('本地ASR/Qwen/ASR-at-connect')
+  await expect(page.locator('.sessionParameters:visible')).toContainText('本地LLM/Vllm/Original-LLM')
+  await expect(page.locator('.sessionParameters:visible')).toContainText('本地TTS/voice-original')
   await page.goto('/sessions/ses_old')
   await expect(page.getByText('服务默认（型号未记录）',{exact:true}).filter({visible:true})).toHaveCount(3)
   await expect(page.locator('.sessionParameters:visible')).not.toContainText('Managed-')
+})
+
+test('全本地流水线四行显示真实型号，未上报时明确标记',async({page})=>{
+  const inventory={cascade:{local:{asr:'Qwen/Qwen3-ASR-1.7B',judge:'Qwen/Qwen3.5-4B',
+    llm:'Qwen/Qwen3.5-9B',tts:'Qwen/Qwen3-TTS'},managed:{}},aura:{local:{}}}
+  await appFixture(page,inventory)
+  await page.route('**/api/me/apps',r=>r.fulfill({json:[{...localApp,asr_model_id:null}]}))
+  await page.goto('/apps/mixed/model')
+  const models=page.locator('.cfgPipeline')
+  for(const [label,id] of [
+    ['本地ASR/Qwen3-ASR-1.7B','Qwen/Qwen3-ASR-1.7B'],
+    ['本地Judge/Qwen3.5-4B','Qwen/Qwen3.5-4B'],
+    ['本地LLM/Qwen3.5-9B','Qwen/Qwen3.5-9B'],
+    ['本地TTS/Qwen3-TTS','Qwen/Qwen3-TTS'],
+  ]){
+    await expect(models.locator('[title="'+id+'"]').filter({hasText:label})).toBeVisible()
+  }
+  await page.route('**/api/me/apps/local-models',r=>r.fulfill({json:{cascade:{local:{},managed:{}},aura:{local:{}}}}))
+  await page.reload()
+  for(const role of ['ASR','Judge','LLM','TTS'])
+    await expect(models).toContainText('本地'+role+'/型号未上报')
+  await expect(models).not.toContainText('Qwen3')
 })
