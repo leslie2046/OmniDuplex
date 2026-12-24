@@ -9,7 +9,10 @@ probe="${NODE_AGENT_STORAGE_PROBE_DIR:-$PWD/cache/.omniduplex-monitor}"
 fallback="$PWD/deploy/native/.host-storage-unavailable"
 export NODE_AGENT_STORAGE_ENABLED=0
 mkdir -p "$fallback"
-[ ! -L "$fallback" ] && [ -z "$(find "$fallback" -mindepth 1 -maxdepth 1 -print -quit)" ] || exit 2
+if [ -L "$fallback" ] || [ -n "$(find "$fallback" -mindepth 1 -maxdepth 1 -print -quit)" ]; then
+  # A broken optional probe must never disable existing Agent monitoring/control.
+  fallback="$(mktemp -d)"
+fi
 export NODE_AGENT_STORAGE_BIND="$fallback"
 if [ -z "${NODE_AGENT_STORAGE_PROBE_DIR:-}" ]; then
   mkdir -p "$probe" || :

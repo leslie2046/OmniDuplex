@@ -13,7 +13,7 @@ test('宿主机去重、当前及缺测、历史和窄屏',async({page})=>{
       {monitor_id:'node-a',host_ref:hostA,observed_at:ts(),current:true},
       {monitor_id:'node-a2',host_ref:hostA,observed_at:ts(),current:true},
       {monitor_id:'node-b',host_ref:hostB,observed_at:ts(),current:false}],
-      latest:name==='node-b'?null:sample,points:[sample],start:new Date(Date.now()-3600000).toISOString(),end:ts(),step_minutes:1}})
+      latest:name==='node-b'?null:sample,points:[{...sample,host_ref:name==='node-b'?hostB:hostA}],start:new Date(Date.now()-3600000).toISOString(),end:ts(),step_minutes:1}})
   })
   await page.route('**/api/admin/inference/gpu-history?*',r=>r.fulfill({json:{enabled:true,retention_days:7,start:new Date(Date.now()-3600000).toISOString(),end:ts(),step_minutes:1,devices:[],selected_device_ref:null,points:[]}}))
   await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:[]}))

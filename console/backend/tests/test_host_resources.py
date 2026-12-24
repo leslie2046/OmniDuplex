@@ -80,3 +80,23 @@ def test_host_migration(monkeypatch):
         scoped.dispose()
         with root.begin() as db:db.execute(text("DROP SCHEMA "+schema+" CASCADE"))
         root.dispose()
+
+def test_probe_rejects_invalid_stale_and_oversize():
+    import asyncio
+    import httpx
+    from app.host_resources import probe_host
+    from datetime import datetime,timezone
+    target=config("one")
+    valid=sample("a"*64,datetime.now(timezone.utc)).model_dump(mode="json")
+    async def run():
+        cases=[(200,valid,True),(404,{},False),
+               (200,{**valid,"sampled_at":(now()-timedelta(minutes=5)).isoformat()},False),
+               (200,{**valid,"cpu_percent":101},False),(200,{**valid,"unexpected":"x"*9000},False)]
+        for status,payload,good in cases:
+            def reply(request):
+                assert request.url.path=="/v1/monitor/host-resources"
+                assert request.headers["authorization"]=="Bearer "+TOKEN
+                return httpx.Response(status,json=payload)
+            async with httpx.AsyncClient(transport=httpx.MockTransport(reply),follow_redirects=False) as client:
+                assert (await probe_host(target,client) is not None)==good
+    asyncio.run(run())
