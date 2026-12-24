@@ -223,3 +223,52 @@ async def test_legacy_icl_query_has_separate_documented_headers():
         return httpx.Response(200,json={"speaker_id":"S_fixture","status":4,"speaker_status":[{"model_type":5}]})
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         assert await query_clone(client,'{"app_id":"fixture-app","key":"fixture-token"}',"S_fixture",model=ICL2_MODEL)
+
+
+@pytest.mark.parametrize("secret", ["fixture-legacy_+/=", "fixture.opaque!:@#%", "fixture?&{}[]|", "x" * 256])
+def test_iam_secret_accepts_opaque_visible_ascii_without_normalization(secret):
+    from app.providers import VoiceCatalogCredentials
+    value = VoiceCatalogCredentials(project="fixture", access_key_id="fixture-ak", secret_access_key=secret)
+    assert value.secret_access_key.get_secret_value() == secret
+
+
+@pytest.mark.parametrize("secret", ["", "x" * 257, "has space", " leading", "trailing ", "line\nfeed",
+                                     "carriage\rreturn", "tab\tstop", "nul\x00", "delete\x7f", "非 ASCII", "********"])
+def test_iam_secret_rejects_invalid_input(secret):
+    from app.providers import VoiceCatalogCredentials
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        VoiceCatalogCredentials(project="fixture", access_key_id="fixture-ak", secret_access_key=secret)
+
+
+@pytest.mark.parametrize("ak", ["fixture,ak", "fixture.ak", "fixture:ak", "fixture ak", "line\nfeed", "********"])
+def test_iam_access_key_id_retains_header_delimiter_restrictions(ak):
+    from app.providers import VoiceCatalogCredentials
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        VoiceCatalogCredentials(project="fixture", access_key_id=ak, secret_access_key="fixture-sk.!:@")
+
+
+def test_iam_punctuation_is_signed_as_exact_opaque_bytes():
+    from datetime import datetime, timezone
+    import hashlib
+    import hmac
+    from app.volcengine_voice_catalog import LIST_URL, sign_openapi
+    from app.providers import VoiceCatalogCredentials
+    secret = "fixture-sk.!:@#%"
+    value = VoiceCatalogCredentials(project="fixture", access_key_id="fixture-ak", secret_access_key=secret)
+    data, headers = sign_openapi(LIST_URL, {"ak":value.access_key_id.get_secret_value(),
+        "sk":value.secret_access_key.get_secret_value()}, {"ProjectName":"fixture"},
+        now=datetime(2026,1,1,tzinfo=timezone.utc))
+    digest = hashlib.sha256(data).hexdigest()
+    scope = "20260101/cn-beijing/speech_saas_prod/request"
+    canonical = ("POST\n/\nAction=BatchListMegaTTSTrainStatus&Version=2025-05-21\n"
+                 "host:open.volcengineapi.com\nx-content-sha256:" + digest +
+                 "\nx-date:20260101T000000Z\n\nhost;x-content-sha256;x-date\n" + digest)
+    signing_key = secret.encode("ascii")
+    for part in ("20260101", "cn-beijing", "speech_saas_prod", "request"):
+        signing_key = hmac.new(signing_key, part.encode("ascii"), hashlib.sha256).digest()
+    message = "HMAC-SHA256\n20260101T000000Z\n" + scope + "\n" + hashlib.sha256(canonical.encode()).hexdigest()
+    expected = hmac.new(signing_key, message.encode(), hashlib.sha256).hexdigest()
+    assert headers["Authorization"].endswith("Signature=" + expected)
+    assert secret not in str(headers)
