@@ -65,8 +65,8 @@ function Bubble({entry,selected,onSelect,partial}:{entry:HistoryTurn;selected:bo
     {entry.ignored?<small>已忽略 · 没有生成回复</small>:entry.input&&!partial?
       <small>首字 {ms(entry.firstText)}　首音 {ms(entry.firstAudio)}</small>:null}
     {partial?<small>整轮指标待加载</small>:<Button type="link" size="small" aria-label="性能详情" aria-expanded={selected}
-      icon={<Icon name="Activity" size={16}/>} onClick={e=>onSelect(entry.id,e.currentTarget)}>
-      {entry.ignored?'查看判定耗时':entry.input?'整轮性能':'本次回复性能'}<Icon name="ChevronRight" size={16}/></Button>}
+      title={entry.ignored?'查看判定耗时':entry.input?'整轮性能':'本次回复性能'}
+      icon={<Icon name="Activity" size={16}/>} onClick={e=>onSelect(entry.id,e.currentTarget)}/>}
   </div>
   return <article className="historyTurn" ref={message}>
     <div className="title"><b>{entry.number&&!partial?'第 '+entry.number+' 轮':entry.input?'用户输入':'未关联回复'}</b>

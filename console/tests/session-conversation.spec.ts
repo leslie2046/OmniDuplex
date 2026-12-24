@@ -42,10 +42,11 @@ async function fixture(page:Page){
 
 for(const mobile of [false,true])test.describe(mobile?'触屏':'鼠标',()=>{
   test.use({viewport:mobile?{width:390,height:844}:{width:1440,height:920},hasTouch:mobile})
-  for(const drawer of [true,false])test('对话消息、悬停信息与独立性能 '+(drawer?'抽屉':'页面'),async({page,context})=>{
+  for(const drawer of [true,false])for(const theme of ['light','dark'])test('对话消息、悬停信息与独立性能 '+(drawer?'抽屉':'页面')+' · '+theme,async({page,context})=>{
     await context.grantPermissions(['clipboard-read','clipboard-write'])
     const asrReads=await fixture(page)
     await page.goto(drawer?'/dashboard':'/sessions/ses_demo')
+    if(theme==='dark')await page.getByLabel('切换主题').click()
     if(drawer)await page.getByRole('button',{name:'详情',exact:true}).click()
     const chat=page.locator('.sessionChat')
     await expect(chat.locator('.historyBubble')).toHaveCount(6)
@@ -66,9 +67,15 @@ for(const mobile of [false,true])test.describe(mobile?'触屏':'鼠标',()=>{
     await expect(info).toContainText('首字 625 ms')
     await expect(reply.locator('time')).toHaveAttribute('datetime',time(16))
     const perf=info.getByRole('button',{name:'性能详情'})
+    await expect(perf).toHaveText('')
+    await expect(perf).toHaveAttribute('title','整轮性能')
+    await expect(perf.locator('svg')).toHaveCount(1)
+    await expect(perf.locator('svg')).toBeVisible()
+    await expect(info).toContainText('首音 909 ms')
     if(mobile)await perf.tap()
-    else await perf.click()
+    else await perf.press('Enter')
     const panel=page.locator('.sessionPerformance')
+    await expect(info.locator('button[aria-label="性能详情"]')).toHaveAttribute('aria-expanded','true')
     await expect(panel).toContainText('625')
     await expect(panel).toContainText('1 次响应 · 2 次工具调用')
     await expect(panel).not.toContainText('浏览器首播')

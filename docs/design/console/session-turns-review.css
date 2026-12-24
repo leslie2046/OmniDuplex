@@ -118,7 +118,7 @@ dialog.turnDrawer>form.stack { margin:0 }
   .bubble { padding:var(--od-space-2) var(--od-space-3) }
   .footnote { gap:0 var(--od-space-1);justify-content:space-between;width:100% }
   .footnote .text { padding:0 }
-  .footnote button>svg:last-child { display:none }
+  .footnote button { min-width:var(--od-hit);min-height:var(--od-hit) }
   .brief { padding:var(--od-space-2) var(--od-space-3) }
   .tool { padding:0 var(--od-space-2) }
   .tool summary { gap:var(--od-space-1) }

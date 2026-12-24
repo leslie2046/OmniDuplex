@@ -116,7 +116,7 @@ function turn(t,n) {
         <div class="calls">${t.tools.map(tool).join('')}</div>
         ${bubble(hidden?'助手回复':t.answer,t.replyAt,`
           <small>首字 ${ms(t.text)}　首音 ${time}</small>
-          ${btn('perf-'+n,icons.Activity+'性能详情'+icons.ChevronRight,'text','查看 '+t.replyAt+' 回复的性能详情')}`)}
+          ${btn('perf-'+n,icons.Activity,'text','查看 '+t.replyAt+' 回复的性能详情')}`)}
       </div>
     </div>
   </article>`

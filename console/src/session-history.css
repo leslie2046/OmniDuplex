@@ -122,7 +122,7 @@
   .historyBubble { padding:var(--od-space-2) var(--od-space-3) }
   .historyFootnote { gap:0 var(--od-space-1);justify-content:space-between;width:100% }
   .historyFootnote .ant-btn { padding:0 }
-  .historyFootnote button>svg:last-child { display:none }
+  .historyFootnote .ant-btn { min-width:var(--od-hit);min-height:var(--od-hit) }
   .sessionBrief { padding:var(--od-space-2) var(--od-space-3) }
   .sessionTool { padding:0 var(--od-space-2) }
   .sessionTool summary { gap:var(--od-space-1) }

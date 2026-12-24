@@ -101,7 +101,7 @@ const tools=multi?[['天气查询',579],['空气质量',420],['路线规划',360
 const count=multi?3:ignored?0:cut||old?1:2
 const measures=multi?[2350,2700,4100]:text?[1170,null,1550]:cut?[310,460,1080]:ignored?[null,null,null]:old?[null,null,null]:[1607,1998,8300]
 const fmt=v=>v==null?'—':v>1000?Number((v/1000).toFixed(3))+' s':v+' ms'
-const foot=btn('查看本轮性能','show',icon('Activity')+(ignored?'查看判定耗时':old?'本次回复性能':'整轮性能')+icon('ChevronRight'))
+const foot=btn('查看本轮性能','show',icon('Activity'))
 $('select').value=index
 $('article').innerHTML='<header><div class="line"><h2>会话详情</h2><small>● 已结束</small></div>'+btn('关闭会话','exit',icon('X'))+'</header><div class="spread"><code>ses_7ab2…9c14</code><small>语音助手 · 2026-12-23</small></div><hr>'
 if(index>=6){
