@@ -20,7 +20,7 @@ from websockets.sync.server import serve
 from app.api_route_proof import TTS_ACK_FIELD, TTS_ROUTE_FIELD, TTS_WIRE_PARAMETERS
 from app.config import Settings
 from app.main import create_app
-from app.models import Application, ProviderModel
+from app.models import Application, ProviderModel, ProviderVoice
 from app.protocol import LLM_ACK_FIELD
 from app.provider_credentials import encrypt, model_identity
 from app.tts_catalog import upstream_env
@@ -100,7 +100,6 @@ def test_volcengine_legacy_auth_uses_console_credentials(monkeypatch):
 
 @pytest.mark.parametrize(("provider", "url", "key"), [
     ("MiniMax", "https://api.minimaxi.com/v1", "fixture-key"),
-    ("OpenAI", "https://api.openai.com/v1", "fixture-key"),
     ("火山引擎", "https://openspeech.bytedance.com", '{"app_id":"fixture-app","key":"fixture-key"}'),
 ])
 def test_hosted_tts_catalog_rejects_custom_model_ids(setup, provider, url, key):
@@ -116,6 +115,48 @@ def test_hosted_tts_catalog_rejects_custom_model_ids(setup, provider, url, key):
     rejected = admin.post(path, json={"model_id": "custom-id", "kind": "tts"})
     assert rejected.status_code == 422
     assert rejected.json() == {"detail": "unsupported_tts_model"}
+
+
+def test_retired_openai_tts_preserves_legacy_data_and_denies_routes(setup):
+    cfg = settings(setup, "ws://localhost:8030/v1/realtime")
+    admin, member = signin(cfg, "owner"), signin(cfg, "member")
+    assert change(admin, profile(member), "approve").is_success
+    assert "openai" not in admin.get(PROVIDER_ROOT).json()["tts_presets"]
+    added = admin.post(PROVIDER_ROOT, json={"name": "OpenAI",
+                       "base_url": "https://api.openai.com/v1", "api_key": "fixture-key"})
+    assert added.status_code == 201
+    saved = added.json()
+    assert not saved["models"]
+    path = f'{PROVIDER_ROOT}/{saved["id"]}/models'
+    for mid in ("gpt-4o-mini-tts", "tts-1", "tts-1-hd"):
+        rejected = admin.post(path, json={"model_id": mid, "kind": "tts"})
+        assert rejected.status_code == 422
+        assert rejected.json() == {"detail": "unsupported_tts_model"}
+    app = member.post(APP_ROOT, json={"name":"Historical HTTP TTS", "model":"cascade"}).json()
+    legacy = "pm_legacy_http"
+    engine = create_engine(cfg.database_url.get_secret_value())
+    try:
+        with Session(engine) as db, db.begin():
+            db.add(ProviderModel(id=legacy, provider_id=saved["id"], model_id="tts-1",
+                                 alias="legacy", kind="tts"))
+            db.flush()
+            db.add(ProviderVoice(model_id=legacy, voice_id="alloy", name="Legacy voice"))
+            db.get(Application, app["id"]).tts_model_id = legacy
+        assert all(m["id"] != legacy for m in member.get(APP_ROOT + "/available-api-tts-models",
+                       params={"app_id":app["id"]}).json())
+        assert admin.get(path + "/" + legacy + "/voices").status_code == 404
+        assert member.post("/v1/realtime/tickets", json={"app_id":app["id"]}).json() == {
+            "detail":"api_tts_model_unavailable"}
+        result = member.patch(APP_ROOT+"/"+app["id"]+"/configuration",
+                              json={"version":app["version"],"tts_model_id":None,"tts_parameters":{},"defaults":{}})
+        assert result.is_success, result.text
+        with Session(engine) as db:
+            assert db.get(ProviderModel, legacy) is not None
+            assert db.get(ProviderVoice, (legacy, "alloy")) is not None
+            assert db.get(Application, app["id"]).tts_model_id is None
+    finally:
+        engine.dispose()
+
 
 
 @pytest.mark.parametrize("model_id", ["x5_clone", "x6_clone"])
