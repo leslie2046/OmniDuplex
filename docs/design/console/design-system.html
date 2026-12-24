@@ -39,8 +39,8 @@
 <section id="data"><h2>06　列表与图表</h2><p>表头使用页面底色，行间仅保留细分隔线。名称与 ID 分层显示，操作固定在末列。窄屏转为带字段名的记录卡片。表头高 40 px，数据行最小高度 54 px。</p>
 <article><table><thead><tr><th>应用</th><th>状态</th><th>会话数</th><th>轮次数</th><th>操作</th></tr></thead>
 <tbody id="rows"></tbody></table></article>
-<div class="pair"><article><h3 id="trend">每小时会话数</h3><div id="plot"></div><small>悬停或聚焦数据点查看数值</small></article>
-<article><h3>用量分布</h3><div id="bars"></div><p>横轴按时间递增，纵轴从零起。会话用实线，轮次用蓝色虚线。占比条统一以 100% 为满宽，保留数值。</p></article></div></section>
+<p>完整规则见 <a href="../../../.agents/skills/omniduplex-frontend-design/references/patterns.md#图表显示规范">图表显示规范</a>。现行样式见 <a href="dashboard-usage-approved.html">仪表盘与应用监测</a>、<a href="inference-performance-resources-approved.html">推理性能与资源</a>及 <a href="playground-waterfall-fit-approved.html">逐轮瀑布图</a>。本节下方为基础组件示意，不代替业务页的批准原型。</p><div class="pair"><article><h3 id="trend">趋势组件示意</h3><div id="plot"></div><small>悬停或聚焦数据点查看数值</small></article>
+<article><h3>占比条组件示意</h3><div id="bars"></div><p>横轴按时间递增，纵轴从零起。仪表盘／应用监测会话数用蓝色平滑面积图，轮数用蓝色细柱，独立用量分布保留环形图。占比条示例以 100% 为满宽，保留数值。</p></article></div></section>
 <section id="layers">
 <h2>07　弹窗与抽屉</h2>
 <p>短任务居中处理，保留背后的页面位置。需要对照列表的详情从右侧展开。点击下方按钮体验真实浮层，Esc 关闭并返回触发位置。</p>
