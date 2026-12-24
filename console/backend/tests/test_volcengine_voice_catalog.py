@@ -320,15 +320,16 @@ async def test_system_catalog_supports_observed_3050_records_with_bounded_serial
         page = body["Page"]
         assert page == len(pages) + 1
         pages.append(page)
-        rows = [{"ResourceID":"volc.seedtts3.default" if i < 3000 else "seed-tts-2.0",
-                 "VoiceType":f"fixture_{i}","Name":f"Fixture {i}"}
+        rows = [{"ResourceID":"seed-tts-3.0" if i == 1502 else "volc.seedtts3.default" if i < 3000 else "seed-tts-2.0",
+                 "VoiceType":f"fixture_{1499 if i in (1500,1501,1502) else i}","Name":f"Fixture {i}"}
                 for i in range((page-1)*30,min(page*30,total))]
         return httpx.Response(200,request=httpx.Request("POST",url),
             json={"ResponseMetadata":{},"Result":{"Total":total,"Speakers":rows}})
     voices = await list_system_voices(request)
     assert len(pages) == 102
-    assert len(voices) == 3000
-    assert [v.id for v in voices] == [f"fixture_{i}" for i in range(3000)]
+    assert len(voices) == 2997
+    assert [v.id for v in voices] == [f"fixture_{i}" for i in range(3000) if i not in (1500,1501,1502)]
+    assert next(v.name for v in voices if v.id == "fixture_1499") == "Fixture 1499"
 
 
 @run_async
@@ -358,3 +359,49 @@ async def test_observed_success_eight_and_active_null_returns_all_compatible_clo
             "Result":{"Statuses":rows,"TotalCount":0 if active else 8,"PageNumber":1,"PageSize":100}})
     for model in (SEED3_MODEL,ICL2_MODEL):
         assert set(await list_clone_candidates(request,"fixture-project",model)) == {f"S_fixture{i}" for i in range(8)}
+
+
+@run_async
+async def test_system_directory_deduplicates_late_short_page_and_rejects_malformed_duplicate():
+    from app.volcengine_voice_catalog import CatalogResponseError, list_system_voices
+    def voice(vid, name="valid", resource="volc.seedtts3.default"):
+        return {"ResourceID":resource,"VoiceType":vid,"Name":name}
+    async def request(url,body):
+        rows = [voice("one"),voice("two")] if body["Page"] == 1 else [voice("one")]
+        return httpx.Response(200,request=httpx.Request("POST",url),
+            json={"ResponseMetadata":{},"Result":{"Total":3,"Speakers":rows}})
+    assert [v.id for v in await list_system_voices(request,page_size=2)] == ["one","two"]
+    async def malformed(url,body):
+        rows = [voice("one"),voice("one",name="")]
+        return httpx.Response(200,request=httpx.Request("POST",url),
+            json={"ResponseMetadata":{},"Result":{"Total":2,"Speakers":rows}})
+    with pytest.raises(CatalogResponseError,match="invalid_system_voice"):
+        await list_system_voices(malformed,page_size=2)
+
+
+@run_async
+async def test_system_directory_rejects_replayed_or_stalled_full_page():
+    from app.volcengine_voice_catalog import CatalogResponseError, list_system_voices
+    def row(vid):
+        return {"ResourceID":"volc.seedtts3.default","VoiceType":vid,"Name":"valid"}
+    for second,expected in ((["two","one"],"repeated_system_page"),(["one","one"],"system_page_no_progress")):
+        calls=[]
+        async def request(url,body):
+            calls.append(body["Page"])
+            rows = ["one","two"] if body["Page"] == 1 else second
+            return httpx.Response(200,request=httpx.Request("POST",url),
+                json={"ResponseMetadata":{},"Result":{"Total":6,"Speakers":[row(x) for x in rows]}})
+        with pytest.raises(CatalogResponseError,match=expected):
+            await list_system_voices(request,page_size=2)
+        assert calls == [1,2]
+
+    # A non-adjacent replay must also be rejected, even if reordered.
+    calls=[]
+    async def nonadjacent(url,body):
+        calls.append(body["Page"])
+        rows = {1:["one","two"],2:["three","four"],3:["two","one"]}[body["Page"]]
+        return httpx.Response(200,request=httpx.Request("POST",url),
+            json={"ResponseMetadata":{},"Result":{"Total":8,"Speakers":[row(x) for x in rows]}})
+    with pytest.raises(CatalogResponseError,match="repeated_system_page"):
+        await list_system_voices(nonadjacent,page_size=2)
+    assert calls == [1,2,3]

@@ -575,8 +575,8 @@ def test_seed3_existing_key_catalog_scope_preview_and_retirement(setup, monkeypa
                 if system_mode == "large":
                     assert data["Limit"] == 30
                     page = data["Page"]
-                    rows = [{"ResourceID":"volc.seedtts3.default" if i < 3000 else "seed-tts-2.0",
-                             "VoiceType":f"fixture_{i}","Name":f"Fixture {i}"}
+                    rows = [{"ResourceID":"seed-tts-3.0" if i == 1502 else "volc.seedtts3.default" if i < 3000 else "seed-tts-2.0",
+                             "VoiceType":f"fixture_{1499 if i in (1500,1501,1502) else i}","Name":f"Fixture {i}"}
                             for i in range((page-1)*30,min(page*30,3050))]
                     return httpx.Response(200,json={"ResponseMetadata":{},"Result":{"Total":3050,"Speakers":rows}})
                 rows = [{"VoiceType":"old-system","Name":"旧","ResourceID":"seed-tts-2.0"}]
@@ -612,7 +612,7 @@ def test_seed3_existing_key_catalog_scope_preview_and_retirement(setup, monkeypa
     large = admin.post(path+"/refresh")
     assert large.is_success, large.text
     actual_ids = {v["id"] for v in large.json()}
-    assert actual_ids == {f"fixture_{i}" for i in range(3000)} | {"S_clone"}
+    assert actual_ids == {f"fixture_{i}" for i in range(3000) if i not in (1500,1501,1502)} | {"S_clone"}
     assert {v["id"] for v in admin.get(path).json()} == actual_ids
     system_mode = "mixed"
     result = admin.post(path+"/refresh")
