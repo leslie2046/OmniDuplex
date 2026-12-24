@@ -1,6 +1,5 @@
 """Encrypted MCP connections, scoped grants and administrator diagnostics."""
 import asyncio
-from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import json
 import re
@@ -23,6 +22,7 @@ from .provider_credentials import CredentialError, decrypt, encrypt, existing_cr
 from .access import lock_access
 from .credential_preview import authorization_preview, contains_mask, endpoint_preview
 from .mcp_metadata import connection_redactor, discover_icon, tool_metadata
+from .mcp_transport import mcp_session
 
 NAME = re.compile(r"^[A-Za-z0-9_-]+$")
 
@@ -161,70 +161,6 @@ def save_connection(db, cfg, row, connection):
 
 
 
-@asynccontextmanager
-async def mcp_session(connection):
-    """One bounded Streamable HTTP session to an administrator-registered endpoint."""
-    headers = {"Accept": "application/json, text/event-stream"}
-    if auth := connection.authorization.get_secret_value():
-        headers["Authorization"] = auth
-    endpoint = connection.endpoint.get_secret_value()
-    async with asyncio.timeout(12):
-        async with httpx.AsyncClient(timeout=3, follow_redirects=False, trust_env=False) as client:
-            async def rpc(method, params=None, rid=None):
-                payload = {"jsonrpc": "2.0", "method": method}
-                if params is not None:
-                    payload["params"] = params
-                if rid is not None:
-                    payload["id"] = rid
-                async with client.stream("POST", endpoint, headers=headers, json=payload) as response:
-                    if response.status_code not in (200, 202, 204):
-                        raise ValueError("HTTP failure")
-                    if session := response.headers.get("Mcp-Session-Id"):
-                        headers["Mcp-Session-Id"] = session
-                    if rid is None:
-                        return None
-                    size = 0
-                    if "text/event-stream" in response.headers.get("content-type", ""):
-                        data = []
-                        async for line in response.aiter_lines():
-                            size += len(line)
-                            if size > 1048576:
-                                raise ValueError("response too large")
-                            if line.startswith("data:"):
-                                data.append(line[5:].lstrip())
-                            elif not line and data:
-                                event = json.loads("\n".join(data))
-                                data = []
-                                if isinstance(event, dict) and event.get("id") == rid:
-                                    return event["result"]
-                        raise ValueError("missing response")
-                    body = bytearray()
-                    async for chunk in response.aiter_bytes(chunk_size=8192):
-                        body.extend(chunk)
-                        if len(body) > 1048576:
-                            raise ValueError("response too large")
-                    event = json.loads(body)
-                    if not isinstance(event, dict) or event.get("id") != rid:
-                        raise ValueError("unexpected response")
-                    return event["result"]
-
-            try:
-                init = await rpc("initialize", {"protocolVersion": "2025-06-18",
-                    "capabilities": {}, "clientInfo": {"name": "OmniDuplex Console", "version": "1"}}, 1)
-                version = init["protocolVersion"]
-                if version not in ("2025-03-26", "2025-06-18", "2025-11-25"):
-                    raise ValueError("unsupported protocol")
-                headers["MCP-Protocol-Version"] = version
-                await rpc("notifications/initialized")
-                rpc.server_info = init.get("serverInfo", {})
-                yield rpc
-            finally:
-                if "Mcp-Session-Id" in headers:
-                    try:
-                        async with client.stream("DELETE", endpoint, headers=headers):
-                            pass
-                    except httpx.HTTPError:
-                        pass
 
 
 async def list_remote_tools(rpc, label):

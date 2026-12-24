@@ -5,6 +5,8 @@ call to an upstream function-call event, never directly to a client frame.
 """
 import asyncio
 import json
+import logging
+from contextlib import asynccontextmanager
 import re
 from dataclasses import dataclass
 from time import monotonic
@@ -17,6 +19,8 @@ from .access import now
 from .api_binding import resolve
 from .mcp_catalog import mcp_session, list_remote_tools, stored_connection
 from .models import ApiKey, AppMcpGrant, Application, LoginSession, McpServer, McpTool, User
+
+log = logging.getLogger("uvicorn.error.omniduplex.mcp")
 
 MAX_ARGUMENTS = 16384
 MAX_RESULT = 65536
@@ -96,9 +100,22 @@ def connection_for_route(engine, cfg, route):
         return stored_connection(cfg, server)
 
 
-async def definitions(engine, cfg, grant):
+@asynccontextmanager
+async def session_scope(connection, route, sessions):
+    if sessions is None:
+        async with mcp_session(connection) as rpc:
+            yield rpc, False
+    else:
+        async with asyncio.timeout(12):
+            async with sessions.session(route, connection, mcp_session) as pair:
+                yield pair
+
+
+async def definitions(engine, cfg, grant, sessions=None):
     """Discover live schemas only for the granted names, with no secrets in output."""
     allowed = await asyncio.to_thread(routes, engine, cfg, grant)
+    if sessions is not None:
+        sessions.prune(allowed)
     groups = {}
     for route in allowed.values():
         groups.setdefault((route.server_id, route.label), []).append(route)
@@ -109,7 +126,7 @@ async def definitions(engine, cfg, grant):
     async def group(label, items):
         async with semaphore:
             connection = await asyncio.to_thread(connection_for_route, engine, cfg, items[0])
-            async with mcp_session(connection) as rpc:
+            async with session_scope(connection, items[0], sessions) as (rpc, _):
                 remote = await list_remote_tools(rpc, label)
             definitions = []
             for route in items:
@@ -137,7 +154,10 @@ async def definitions(engine, cfg, grant):
     current = await asyncio.to_thread(routes, engine, cfg, grant)
     specs = sorted([d for d in result if current.get(d["name"]) == allowed[d["name"]]],
                    key=lambda d: d["name"])
-    return specs, {d["name"]: allowed[d["name"]] for d in specs}
+    advertised = {d["name"]: allowed[d["name"]] for d in specs}
+    if sessions is not None:
+        sessions.restrict(advertised)
+    return specs, advertised
 
 
 def error_output(code):
@@ -145,7 +165,7 @@ def error_output(code):
                       separators=(",", ":"))
 
 
-async def execute(engine, cfg, grant, name, arguments, expected_route, request_id=None):
+async def execute(engine, cfg, grant, name, arguments, expected_route, request_id=None, sessions=None):
     """Execute an upstream-owned call against a previously advertised tool route.
 
     Recheck authorization immediately before dispatch and before releasing the result.
@@ -154,8 +174,27 @@ async def execute(engine, cfg, grant, name, arguments, expected_route, request_i
     request_id = request_id or uuid4().hex
     started = monotonic()
 
+    auth_ms = 0
+    acquire_ms = 0
+    call_ms = 0
+    warm = False
+
+    async def authorized():
+        nonlocal auth_ms
+        stamp = monotonic()
+        try:
+            current = await asyncio.to_thread(routes, engine, cfg, grant)
+            if sessions is not None:
+                sessions.prune(current)
+            return current
+        finally:
+            auth_ms += round((monotonic()-stamp)*1000)
+
     def result(status, output=None):
-        return Execution(request_id, status, round((monotonic() - started) * 1000),
+        elapsed = round((monotonic() - started) * 1000)
+        log.info("mcp_tool outcome=%s warm=%s auth_ms=%d acquire_ms=%d tools_call_ms=%d elapsed_ms=%d",
+                 status, warm, auth_ms, acquire_ms, call_ms, elapsed)
+        return Execution(request_id, status, elapsed,
                          output if output is not None else error_output(status))
 
     try:
@@ -170,17 +209,27 @@ async def execute(engine, cfg, grant, name, arguments, expected_route, request_i
     except (ValueError, RecursionError, UnicodeError):
         return result("invalid_tool_arguments")
     try:
-        allowed = await asyncio.to_thread(routes, engine, cfg, grant)
+        allowed = await authorized()
         route = allowed.get(name)
         if not route or route != expected_route:
             return result("tool_not_authorized")
-        connection = await asyncio.to_thread(connection_for_route, engine, cfg, route)
-        async with mcp_session(connection) as rpc:
-            current = await asyncio.to_thread(routes, engine, cfg, grant)
+        stamp = monotonic()
+        try:
+            connection = await asyncio.to_thread(connection_for_route, engine, cfg, route)
+        finally:
+            auth_ms += round((monotonic()-stamp)*1000)
+        stamp = monotonic()
+        async with session_scope(connection, route, sessions) as (rpc, warm):
+            acquire_ms = round((monotonic()-stamp)*1000)
+            current = await authorized()
             if current.get(name) != route:
                 return result("tool_not_authorized")
-            remote = await rpc("tools/call", {"name": route.remote_name, "arguments": args}, 2)
-        current = await asyncio.to_thread(routes, engine, cfg, grant)
+            stamp = monotonic()
+            try:
+                remote = await rpc("tools/call", {"name": route.remote_name, "arguments": args}, 2)
+            finally:
+                call_ms = round((monotonic()-stamp)*1000)
+        current = await authorized()
         if current.get(name) != route:
             return result("tool_not_authorized")
         if not isinstance(remote, dict):
