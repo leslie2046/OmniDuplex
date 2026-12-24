@@ -12,7 +12,7 @@ const groups = [
   {name:'阿里云百炼', logo:'qianwen.svg', models:['qwen_audio','qwen_realtime','cosyvoice']},
   {name:'火山引擎', logo:'volcengine.svg', models:['volcengine']},
   {name:'MiniMax', logo:'minimax.svg', models:['minimax']},
-  {name:'vLLM-Omni', logo:'vllm.ico', models:['vllm','vllm_http']},
+  {name:'vLLM-Omni', logo:'vllm.ico', models:['vllm']},
   {name:'讯飞开放平台', logo:'xunfei.ico', models:['xfyun_clone']},
 ];
 const states = [['ready','正常'],['empty','空目录'],['loading','读取中'],['error','读取失败'],
