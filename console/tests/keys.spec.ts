@@ -139,3 +139,47 @@ test('API Key 无复制和重置入口，只显示一次完整值；停用、重
   expect(created).toBe(1);expect(resets).toBe(0)
   expect(await page.evaluate(()=>(globalThis as typeof globalThis&{writes:number}).writes)).toBe(0)
 })
+
+for(const width of [1440,390])for(const theme of ['light','dark'])test('删除密钥确认不重复展示名称和前缀，保留风险及明确确认 · '+width+' '+theme,async({page})=>{
+  await page.setViewportSize({width,height:width===390?844:920})
+  const app={id:'local',name:'应用',enabled:true,model:'cascade',version:1}
+  const active={id:'active',name:'活动测试密钥',prefix:'od_demo_ACTIVE',status:'active',created_at:'2026-01-01T00:00:00Z'}
+  const disabled={...active,id:'disabled',name:'停用测试密钥',prefix:'od_demo_DISABLED',status:'disabled'}
+  let rows=[active,disabled]
+  const removed:string[]=[]
+  await page.route('**/api/me',r=>r.fulfill({json:{csrf:'test',user:{id:1,name:'用户',role:'user',status:'active'}}}))
+  await page.route('**/api/me/apps',r=>r.fulfill({json:[app]}))
+  await page.route('**/api/me/apps/local/keys',r=>r.fulfill({json:rows}))
+  await page.route('**/api/me/apps/local/keys/*',r=>{
+    expect(r.request().method()).toBe('DELETE')
+    const id=new URL(r.request().url()).pathname.split('/').at(-1)!
+    removed.push(id);rows=rows.filter(key=>key.id!==id)
+    return r.fulfill({status:204})
+  })
+  await page.goto('/apps/local/keys')
+  if(theme==='dark')await page.getByRole('button',{name:'切换主题'}).click()
+  for(const key of [active,disabled]){
+    const row=page.locator('.wide:visible tbody tr[data-row-key], .keyCards:visible article').filter({hasText:key.name})
+    const trigger=row.getByRole('button',{name:/^删\s*除$/})
+    await trigger.press('Enter')
+    const dialog=page.getByRole('dialog',{name:'删除密钥'})
+    await expect(dialog).toBeVisible()
+    await expect(dialog).not.toContainText('永久删除')
+    await expect(dialog).not.toContainText(key.name)
+    await expect(dialog).not.toContainText(key.prefix)
+    await expect(dialog).toContainText('立即生效，无法撤销。历史会话与审计记录将保留。')
+    if(key.status==='active')await expect(dialog).toContainText('删除后密钥立即失效，依赖此密钥的客户端需要更换凭据。')
+    else await expect(dialog).not.toContainText('删除后密钥立即失效')
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
+    const count=removed.length
+    await dialog.getByRole('button',{name:/^取\s*消$/}).click()
+    await expect(dialog).not.toBeVisible()
+    await expect(trigger).toBeFocused()
+    expect(removed).toHaveLength(count)
+    await trigger.click()
+    await dialog.getByRole('button',{name:'删除密钥',exact:true}).click()
+    await expect(row).toHaveCount(0)
+    expect(removed.at(-1)).toBe(key.id)
+  }
+  expect(removed).toEqual(['active','disabled'])
+})

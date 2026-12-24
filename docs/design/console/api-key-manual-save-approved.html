@@ -1354,8 +1354,9 @@ if (view === 'keys') {
         +'</dd><dt>API Key 前缀</dt><dd><code>'+key.prefix+'…</code></dd><dt>密钥状态</dt><dd>'+states[key.state]
         +'</dd><dt>所属应用</dt><dd>API 级联应用</dd><dt>到期日期</dt><dd>'+controls(key).expiry+'</dd><dt>权限范围</dt><dd>当前应用</dd></dl>'})
     } else if (kind === 'delete') {
-      odDialog(dialog,{title:'删除 API 密钥？',
-        content:'<p>删除「'+escapeName(key.name)+'」后，使用该密钥的连接将断开。这项操作无法撤销。</p>',submit:'确认删除',danger:true})
+      odDialog(dialog,{title:'删除密钥',
+        content:(key.state==='on'?'<p>删除后密钥立即失效，依赖此密钥的客户端需要更换凭据。</p>':'')
+          +'<div class="info"><span>立即生效，无法撤销。历史会话与审计记录将保留。</span></div>',submit:'删除密钥',danger:true})
     } else if (kind === 'disable') {
       odDialog(dialog,{title:'停用 API Key？',
         content:'<p>停用密钥会让使用此密钥的连接将断开，可在列表重新启用。</p><p><small>目标：'+escapeName(key.name)+' · '+key.prefix+'…。不影响其他密钥或浏览器票据连接，重新启用后客户端须重新连接。</small></p>',submit:'确认停用',danger:true})
