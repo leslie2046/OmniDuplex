@@ -251,6 +251,7 @@ for(const scope of ['service','instance'] as const)test('管理员 Stage 重启�
     operation={...operation,state:'service_routable',readiness_verified:true}
     return r.fulfill({json:operation})
   })
+  await page.route('**/api/admin/inference/capacity/*',r=>r.fulfill({status:404,json:{detail:'capacity_unavailable'}}))
   await page.goto('/services/cascade/operations')
   const stageTable=page.getByRole('table',{name:'Stage 独立运维'})
   const restart=stageTable.getByRole('button',{name:'重启 judge',exact:true})
@@ -260,7 +261,11 @@ for(const scope of ['service','instance'] as const)test('管理员 Stage 重启�
   const activeModal=page.locator('.ant-modal-wrap:visible')
   const readOnlyWorkers=[['llm-api','API LLM Worker'],['tts-api','API TTS Worker']]
   await expect(stageTable.getByRole('columnheader')).toHaveText(['Stage','操作'])
-  await expect(stageTable.getByRole('button')).toHaveText(Array(scope==='service'?9:7).fill('重启'))
+  const restartButtons=stageTable.getByRole('button',{name:/^重启 /})
+  const settingsButtons=stageTable.getByRole('button',{name:/^设置 /})
+  await expect(restartButtons).toHaveText(Array(scope==='service'?9:7).fill('重启'))
+  await expect(settingsButtons).toHaveText(Array(scope==='service'?9:7).fill('设置'))
+  for(const setting of await settingsButtons.all())await expect(setting).toBeDisabled()
   for(const [,label] of readOnlyWorkers){
     await expect(stageTable.getByRole('rowheader',{name:label,exact:true})).toHaveCount(scope==='service'?1:0)
   }
