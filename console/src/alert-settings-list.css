@@ -18,3 +18,10 @@
 }
 
 .alertSettingsEditor label:has(input[type=checkbox]) { display:flex;gap:var(--od-space-2);align-items:center }
+.webhookSettingsList .alertSettingsRow {cursor:default;grid-template-columns:1.3fr 1.2fr .75fr 1fr 1fr .8fr 1.4fr}
+.webhookActions {display:flex;justify-content:flex-end;flex-wrap:wrap}
+.webhookActions .ant-btn {padding-inline:var(--od-space-1)}
+@container (max-width: 760px) {
+  .webhookSettingsList .alertSettingsRow {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .webhookSettingsList .alertSettingsRow>:last-child {grid-area:auto;grid-column:1/-1;justify-self:start}
+}

@@ -236,7 +236,7 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
             await outgoing.put(json.loads(wire))
 
         socket = Box(receive=receive, send_text=text, send_json=outgoing.put)
-        trace = Mock(close=AsyncMock(), drain=Mock(return_value=[]))
+        trace = Mock(close=AsyncMock(), drain=Mock(return_value=[]), drain_latency=Mock(return_value=[]))
         cfg = settings(shared_cascade=False, cascade_managed_upstream=None,
                        api_llm_resolve_token="", api_asr_resolve_token="", api_tts_resolve_token="") if dedicated else settings()
         with patch.object(gateway, "TraceWriter", return_value=trace), patch.object(gateway, "validate_choice"):
@@ -397,7 +397,7 @@ class GatewayModes(unittest.IsolatedAsyncioTestCase):
                 await asyncio.Event().wait()
 
         socket = Box(receive=receive, send_text=send_text, send_json=AsyncMock())
-        trace = Mock(close=AsyncMock(), drain=Mock(return_value=[]))
+        trace = Mock(close=AsyncMock(), drain=Mock(return_value=[]), drain_latency=Mock(return_value=[]))
         with patch.object(gateway, "TraceWriter", return_value=trace):
             result = await asyncio.wait_for(gateway.relay(socket, Upstream(), None, settings(), grant), 2)
         return result, sent, visible

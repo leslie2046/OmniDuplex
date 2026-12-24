@@ -14,6 +14,7 @@ from .access import now
 from .config import Settings
 from .models import Application, RealtimeSession, RealtimeResponse, User
 from .protocol import NATIVE_MODELS
+from .turn_latency import completed_turn_latency
 
 ServiceId = Literal["cascade", "minicpm-o", "aura"]
 Health = Literal["healthy", "unreachable", "unknown", "unconfigured", "unsupported"]
@@ -71,25 +72,33 @@ def performance_history(db, issuer, model, hours):
     interval = literal_column(f"INTERVAL '{step} minutes'")
     bucket = func.date_bin(interval, trace.ended_at,
                            literal_column("TIMESTAMPTZ '1970-01-01 00:00:00+00'"))
+    scope = select(log.id).join(User, User.id == log.user_id).where(
+        User.issuer == issuer, log.model == model).subquery()
+    turn = completed_turn_latency(scope)
+    turn_bucket = func.date_bin(interval, turn.c.ended_at,
+                               literal_column("TIMESTAMPTZ '1970-01-01 00:00:00+00'"))
     metrics = []
-    for field in (trace.ttft_ms, trace.ttfa_ms):
-        valid = (trace.status == "completed") & field.is_not(None)
-        metrics.extend((func.avg(field).filter(valid),
-                        func.percentile_cont(0.95).within_group(field).filter(valid),
-                        func.count(trace.id).filter(valid)))
-    rows = db.execute(select(bucket, *metrics,
-                func.count(trace.id).filter(trace.status == "failed"),
-                func.count(trace.id))
+    for field in (turn.c.ttft_ms, turn.c.ttfa_ms):
+        metrics.extend((func.avg(field), func.percentile_cont(0.95).within_group(field),
+                        func.count(field)))
+    turn_rows = db.execute(select(turn_bucket, *metrics)
+        .where(turn.c.ended_at >= start, turn.c.ended_at < end)
+        .group_by(turn_bucket)).all()
+    latencies = {row[0]: row[1:] for row in turn_rows}
+    # Response throughput/failure counts are an independent existing metric.
+    rows = db.execute(select(bucket, func.count(trace.id).filter(trace.status == "failed"),
+                             func.count(trace.id))
         .join(log, log.id == trace.session_id).join(User, User.id == log.user_id)
         .where(User.issuer == issuer, log.model == model,
                trace.ended_at >= start, trace.ended_at < end,
                trace.status.in_(("completed", "failed")))
-        .group_by(bucket).order_by(bucket)).all()
+        .group_by(bucket)).all()
     values = {row[0]: row[1:] for row in rows}
     result = []
     stamp = first
     while stamp < end:
-        ft, fp, fn, fa, ap, an, failed, measured = values.get(stamp, (None,None,0,None,None,0,0,0))
+        ft, fp, fn, fa, ap, an = latencies.get(stamp, (None,None,0,None,None,0))
+        failed, measured = values.get(stamp, (0,0))
         result.append(PerformanceBucket(start=stamp,
             ttft_avg_ms=round(ft) if ft is not None else None,
             ttft_p95_ms=round(fp) if fp is not None else None, ttft_samples=fn,
@@ -138,20 +147,23 @@ def inference_router(cfg: Settings, database, admin):
             .join(User, User.id == log.user_id)
             .where(User.issuer == actor.issuer, log.ended_at.is_(None),
                    log.lease_until > func.clock_timestamp()).group_by(log.model)).all())
-        valid_ttfa = (trace.status == "completed") & trace.ttfa_ms.is_not(None)
         metrics = {}
-        for model, average, p95, count, failures, measured in db.execute(select(
-                log.model, func.avg(trace.ttfa_ms).filter(valid_ttfa),
-                func.percentile_cont(0.95).within_group(trace.ttfa_ms).filter(valid_ttfa),
-                func.count(trace.id).filter(valid_ttfa),
-                func.count(trace.id).filter(trace.status == "failed"),
+        scope = select(log.id).join(User, User.id == log.user_id).where(User.issuer == actor.issuer).subquery()
+        turn = completed_turn_latency(scope)
+        for model, average, p95, count in db.execute(select(log.model, func.avg(turn.c.ttfa_ms),
+                func.percentile_cont(0.95).within_group(turn.c.ttfa_ms), func.count(turn.c.ttfa_ms))
+            .join(turn, turn.c.session_id == log.id)
+            .where(turn.c.ended_at >= now() - timedelta(hours=24), turn.c.ended_at <= now())
+            .group_by(log.model)):
+            metrics[model] = dict(avg_ttfa_ms=round(average) if average is not None else None,
+                p95_ttfa_ms=round(p95) if p95 is not None else None, ttfa_samples=count)
+        for model, failures, measured in db.execute(select(
+                log.model, func.count(trace.id).filter(trace.status == "failed"),
                 func.count(trace.id).filter(trace.status.in_(("completed", "failed"))))
             .join(log, log.id == trace.session_id).join(User, User.id == log.user_id)
             .where(User.issuer == actor.issuer, trace.ended_at >= now() - timedelta(hours=24))
             .group_by(log.model)):
-            metrics[model] = dict(avg_ttfa_ms=round(average) if average is not None else None,
-                p95_ttfa_ms=round(p95) if p95 is not None else None, ttfa_samples=count,
-                failed_responses=failures, measured_responses=measured)
+            metrics.setdefault(model, {}).update(failed_responses=failures, measured_responses=measured)
 
         result = []
         for model in SERVICES:

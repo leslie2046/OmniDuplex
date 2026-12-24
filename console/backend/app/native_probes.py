@@ -139,7 +139,7 @@ async def generate(endpoint,model,mode):
                                 "response.output_audio_transcript.delta","response.audio_transcript.delta"):
                         delta=msg.get("delta")
                         if isinstance(delta,str) and delta:
-                            if first_text is None:
+                            if first_text is None and delta.strip():
                                 first_text=elapsed()
                             output+=delta
                             if len(output)>4096:

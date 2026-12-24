@@ -88,20 +88,32 @@ def test_browser_gateway_report_is_private_persistent_and_idempotent(setup,model
             assert admin.post("/v1/realtime/tickets",json={"app_id":app["id"]}).is_success
             browser={"origin":setup.origin,"cookie":"; ".join(f"{k}={v}" for k,v in admin.cookies.items())}
             sdk={"authorization":"Bearer "+admin.post("/api/me/apps/"+app["id"]+"/keys",json={"name":"sdk"}).json()["secret"]}
-            def reply(ws):
+            def reply(ws, live=False):
+                measurements = []
                 ws.send_json({"type":"session.update","session":{"model":model}})
                 assert ws.receive_json()["type"]=="session.updated"
                 ws.send_json({"type":"response.create"})
                 for kind in ("input_audio_buffer.speech_stopped","conversation.item.input_audio_transcription.completed",
                              "response.created","response.output_text.delta","response.audio.delta","response.done"):
                     assert ws.receive_json()["type"]==kind
+                    if live and kind in ("response.output_text.delta", "response.audio.delta"):
+                        sample=ws.receive_json()
+                        assert set(sample)=={"type", "response_id", "ttft_ms", "ttfa_ms"}
+                        assert sample["type"]=="console.performance.first_packet"
+                        assert sample["response_id"]=="private-response"
+                        measurements.append(sample)
                 event=ws.receive_json()
+                if live:
+                    first, final=measurements
+                    assert first["ttft_ms"] >= 0 and first["ttfa_ms"] is None
+                    assert final["ttfa_ms"] >= 0 and final["ttft_ms"]==first["ttft_ms"]
+                    assert final["ttfa_ms"]==event["trace"]["ttfa_ms"] and final["ttft_ms"]==event["trace"]["ttft_ms"]
                 assert event["type"]=="console.performance.response"
                 assert "private-reply" not in str(event) and "secret-text" not in str(event)
                 return event
             with TestClient(create_app(setup)) as proxy:
                 with proxy.websocket_connect("/v1/realtime",headers=browser) as ws:
-                    event=reply(ws)
+                    event=reply(ws,live=True)
                     assert event["playback_response_id"]=="private-response"
                     ref=event["trace"]["id"]
                     report={"type":PLAYBACK_EVENT,"response_ref":ref,**FIELDS}

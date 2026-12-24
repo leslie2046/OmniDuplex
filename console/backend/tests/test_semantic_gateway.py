@@ -63,7 +63,7 @@ class SemanticGatewayTests(unittest.IsolatedAsyncioTestCase):
             return {"type": "websocket.receive", "text": json.dumps(event)}
 
         socket = Box(receive=receive, send_text=AsyncMock())
-        trace = Mock(close=AsyncMock(), drain=Mock(return_value=[]))
+        trace = Mock(close=AsyncMock(), drain=Mock(return_value=[]), drain_latency=Mock(return_value=[]))
         with patch.object(gateway, "TraceWriter", return_value=trace):
             outcome = await asyncio.wait_for(gateway.relay(socket, Upstream(), None, cfg, grant), 2)
         return outcome, sent, socket

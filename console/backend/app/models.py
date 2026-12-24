@@ -408,7 +408,8 @@ class InferenceAlertDelivery(Base):
     )
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     issuer_ref: Mapped[str] = mapped_column(String(64))
-    event_id: Mapped[int] = mapped_column(BigInteger)
+    event_id: Mapped[int | None] = mapped_column(BigInteger)
+    kind: Mapped[str] = mapped_column(String(8), default="alert", server_default="alert")
     channel: Mapped[str] = mapped_column(String(64))
     target_ref: Mapped[str] = mapped_column(String(64))
     payload: Mapped[dict] = mapped_column(JSONB)
@@ -420,6 +421,32 @@ class InferenceAlertDelivery(Base):
     lease_token: Mapped[str | None] = mapped_column(String(32))
     finished_at: Mapped[datetime | None]
     error_code: Mapped[str | None] = mapped_column(String(32))
+
+
+class ManagedAlertWebhook(Base):
+    __tablename__ = "managed_alert_webhooks"
+    __table_args__ = (UniqueConstraint("issuer_ref", "name", name="managed_alert_channel_unique"),)
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    issuer_ref: Mapped[str] = mapped_column(String(64), index=True)
+    name: Mapped[str] = mapped_column(String(64))
+    format: Mapped[str] = mapped_column(String(16))
+    credential_ciphertext: Mapped[str] = mapped_column(Text)
+    host: Mapped[str] = mapped_column(String(253))
+    signed: Mapped[bool]
+    version: Mapped[int]
+    generation: Mapped[str] = mapped_column(String(64))
+    shadowed: Mapped[bool] = mapped_column(default=False,server_default="false")
+    enabled: Mapped[bool]
+    services: Mapped[list] = mapped_column(JSONB)
+    critical_only: Mapped[bool]
+
+
+class AlertWebhookBinding(Base):
+    __tablename__ = "alert_webhook_bindings"
+    issuer_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    channel: Mapped[str] = mapped_column(String(64), primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    generation: Mapped[str] = mapped_column(String(64))
 
 
 class InferenceWebhookPreference(Base):

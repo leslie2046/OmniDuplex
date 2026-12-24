@@ -36,6 +36,11 @@ export async function request<T>(url: string, csrf?: string, change?: object, me
     const data = await response.json().catch(()=>({}))
     if (response.status === 403 && url !== '/api/me') void queries.invalidateQueries({queryKey:['me']})
     const messages: Record<string,string> = {
+      invalid_webhook_configuration:'Webhook 地址、签名或渠道参数无效，请检查配置。',
+      channel_name_conflict:'渠道名称已存在，请使用其他名称。',
+      channel_limit:'通知渠道最多8个。',
+      webhook_credential_unavailable:'签名或目标凭据不可用，请检查服务端密钥。',
+      webhook_test_rate_limited:'已有测试任务或刚刚发起过测试，请稍后重试。',
       invalid_console_time_zone:'该时区已不可用，请刷新后重新选择。',
       service_maintenance:'推理服务正在维护，请稍后连接。',
       recovery_cooldown:'任务最后状态变化不足25分钟，暂不能人工解除。',
