@@ -3970,10 +3970,6 @@ export interface components {
              * @enum {string}
              */
             status: "open" | "ended" | "failed";
-            /** Ttfa Ms */
-            ttfa_ms?: number | null;
-            /** Ttft Ms */
-            ttft_ms?: number | null;
             /** User Username */
             user_username?: string | null;
         };

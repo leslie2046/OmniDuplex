@@ -37,8 +37,6 @@ class SessionLog(BaseModel):
     end_reason: str | None
     status: LogStatus
     duration_seconds: int
-    ttft_ms: int | None = None
-    ttfa_ms: int | None = None
 
 
 class SessionPage(BaseModel):
@@ -585,17 +583,9 @@ def router(database, current, cfg):
                           and (actor.role == "admin" or actor.id == (row.browser_user_id or row.user_id))}
         usernames = dict(db.execute(select(User.id, User.username)
                                     .where(User.id.in_(visible_actors), User.issuer == actor.issuer)).all())
-        response = RealtimeResponse
-        metrics = {sid: (ttft, ttfa) for sid, ttft, ttfa in db.execute(
-            select(response.session_id, response.ttft_ms, response.ttfa_ms)
-            .where(response.session_id.in_([row.id for row, _, _ in rows]))
-            .distinct(response.session_id)
-            .order_by(response.session_id, response.started_at.desc(), response.id.desc())
-        )}
         stamp = now()
         return SessionPage(total=total, items=[
-            SessionLog(id=row.id, ttft_ms=metrics.get(row.id, (None, None))[0],
-                       ttfa_ms=metrics.get(row.id, (None, None))[1], app_version=row.app_version, source=row.source, key_name=name,
+            SessionLog(id=row.id, app_version=row.app_version, source=row.source, key_name=name,
                        user_username=usernames.get(row.browser_user_id or row.user_id) if row.source == "browser" else sdk_display_user(row),
                        started_at=row.started_at, ended_at=row.ended_at, end_reason=row.end_reason,
                        status=label, duration_seconds=max(0, int(((row.ended_at or stamp)

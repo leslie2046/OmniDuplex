@@ -12,7 +12,7 @@ import { currentConsoleZone, request, type Session } from './client'
 import { consoleZone, zonedClock, type ConsoleTimeZone } from './console-time'
 import { navigate } from './router'
 import type { ApiResponse,Schema } from './api-contract'
-import { Call, type InputTiming, type Line, type OutputMode, type PacketTiming, type ToolRecord, type PlaygroundOverrides } from './call'
+import { Call, type InputTiming, type Line, type OutputMode, type PacketTiming,type GatewayLatency, type ToolRecord, type PlaygroundOverrides } from './call'
 import { useAppDefaults } from './session-defaults'
 import { LatencySummary, PlaygroundResponse } from './playground-performance'
 import { PlaygroundOverrideDialog, usePlaygroundToolGrants, turnPreview } from './playground-settings'
@@ -261,6 +261,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   const [events]=useState(()=>new RealtimeEventHistory())
   const [inputs,setInputs]=useState(new Map<string,InputTiming>())
   const [packets,setPackets]=useState(new Map<string,PacketTiming>())
+  const [gatewayLatencies,setGatewayLatencies]=useState(new Map<string,GatewayLatency>())
   const trigger=useRef<HTMLElement>(null)
   const logRef=useRef<HTMLDivElement>(null)
   const {turns,entries}=usePlaygroundTurns(lines,links,traces)
@@ -311,6 +312,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
     setLinks({})
     setInputs(new Map())
     setPackets(new Map())
+    setGatewayLatencies(new Map())
     setDetail(undefined)
     playbackDiagnostics.current=undefined
     level.current={rms:0,sampledAt:-Infinity}
@@ -337,6 +339,9 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
       performance:record=>setTraces(previous=>[...previous.filter(r=>r.id!==record.id).slice(-99),record]),
       inputTiming:(id,row)=>setInputs(previous=>recordTiming(previous,id,row)),
       packetTiming:(id,row)=>setPackets(previous=>recordTiming(previous,id,row)),
+      gatewayLatency:(id,row)=>setGatewayLatencies(previous=>{
+        const next=new Map(previous);next.set(id,row);if(next.size>200)next.delete(next.keys().next().value!);return next
+      }),
       tool:record=>{
         // Capture the first appearance, even when React batches multiple socket callbacks.
         const afterLine=lastLine
@@ -408,13 +413,18 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   function timing(line:Line,turn?:Turn){
     const inputId=turn?.input.inputId
     const responses=new Set(line.responseId?[line.responseId]:[])
-    if(inputId)for(const [response,link] of Object.entries(links))if(link.inputId===inputId)responses.add(response)
+    if(inputId)for(const [response,link] of Object.entries(links))if(link.inputId===inputId&&!link.conflict)responses.add(response)
     const observed=[...responses].flatMap(response=>packets.get(response)??[])
     function first(key:keyof PacketTiming){
       const values=observed.flatMap(mark=>mark[key]===undefined?[]:[mark[key]])
       return values.length?Math.min(...values):undefined
     }
-    return {input:inputId?inputs.get(inputId):undefined,packet:{textAt:first('textAt'),audioAt:first('audioAt')},typed:turn?.input.channel==='text'}
+    const gatewayFirst=(name:keyof GatewayLatency)=>{
+      const sample=[...responses].flatMap(id=>{const value=gatewayLatencies.get(id)?.[name];return typeof value==='number'&&Number.isFinite(value)&&value>=0?[value]:[]})
+      return sample.length?Math.min(...sample):null
+    }
+    return {input:inputId?inputs.get(inputId):undefined,packet:{textAt:first('textAt'),audioAt:first('audioAt')},
+      gateway:{ttft_ms:gatewayFirst('ttft_ms'),ttfa_ms:gatewayFirst('ttfa_ms')},typed:turn?.input.channel==='text'}
   }
 
   const visibleTurn=detail?.turn?turns.find(turn=>turn.key===detail.turn?.key):undefined

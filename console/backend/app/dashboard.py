@@ -11,6 +11,7 @@ from .console_time import configured_zone, date_bounds, zone_info
 from .apps import shared_application
 from .session_activity import active_user_count, sdk_default_groups, sdk_display_user
 from .models import Application, RealtimeResponse, RealtimeSession, User
+from .turn_latency import completed_turn_latency
 
 
 class DashboardApp(BaseModel):
@@ -87,13 +88,9 @@ class DashboardView(UsageRollup):
 
 
 def first_audio_by_input(scope):
-    """One first packet per linked turn. Keep legacy unlinked samples separate."""
-    trace = RealtimeResponse
-    return (select(trace.session_id, func.min(trace.ttfa_ms).label("latency"))
-            .join(scope, scope.c.id == trace.session_id)
-            .where(trace.status == "completed", trace.ttfa_ms.is_not(None))
-            .group_by(trace.session_id, trace.input_ref, case((trace.input_ref.is_(None), trace.id)))
-            .subquery())
+    turn = completed_turn_latency(scope)
+    return select(turn.c.session_id, turn.c.ended_at, turn.c.ttfa_ms.label("latency")).where(
+        turn.c.ttfa_ms.is_not(None)).subquery()
 
 
 def rollup(db: Session, platform_scope, start: date, end: date, lower: datetime, upper: datetime,
@@ -125,8 +122,11 @@ def rollup(db: Session, platform_scope, start: date, end: date, lower: datetime,
 
     trace = RealtimeResponse
     scoped = select(log.id).join(User, User.id == log.user_id).where(*base).subquery()
-    audio = first_audio_by_input(scoped)
-    average, audio_count = db.execute(select(func.avg(audio.c.latency), func.count(audio.c.latency))).one()
+    # Latency follows turn completion, not when the containing connection opened.
+    latency_scope = select(log.id).join(User, User.id == log.user_id).where(*platform_scope).subquery()
+    audio = first_audio_by_input(latency_scope)
+    average, audio_count = db.execute(select(func.avg(audio.c.latency), func.count(audio.c.latency))
+        .where(audio.c.ended_at >= lower, audio.c.ended_at < upper, audio.c.ended_at <= stamp)).one()
     samples = db.execute(select(
         func.count(trace.id),
         func.count(distinct(tuple_(trace.session_id, trace.input_ref))).filter(trace.input_ref.is_not(None)),

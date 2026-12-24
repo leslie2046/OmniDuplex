@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Concurrent native Realtime admission and turn benchmark (requires websockets).
 
-Explicit commits measure post-input response latency, not Smart Turn delay.
+Explicit commits bypass Smart Turn. Direct Native metrics use the benchmark client clock, not Gateway metrics; voice first-packet latency starts at final ASR.
 Audio is sent at real-time pace. No model or server configuration is modified.
 """
 import argparse
@@ -93,15 +93,20 @@ async def worker(index, args, pcm, ready, go, results):
                     await send("response.create")
                     deadline = start + args.timeout
                     first_text = first_audio = None
+                    metric_start = None if pcm else start
                     output = []
                     audio_bytes = 0
                     while True:
                         at, msg = await receive(deadline)
                         kind = msg.get("type")
-                        if kind in {"response.output_text.delta", "response.text.delta",
+                        if kind in {"conversation.item.input_audio_transcription.completed", "conversation.item.input_audio_transcription.done", "input_audio_transcript.done", "asr.transcript"}:
+                            transcript = msg.get("transcript") or msg.get("text") or msg.get("delta")
+                            if isinstance(transcript,str) and transcript.strip() and metric_start is None:
+                                metric_start = at
+                        elif kind in {"response.output_text.delta", "response.text.delta",
                                     "response.output_audio_transcript.delta", "response.audio_transcript.delta"}:
                             delta = msg.get("delta", "")
-                            if delta:
+                            if isinstance(delta,str) and delta.strip():
                                 first_text = first_text or at
                                 output.append(delta)
                         elif kind in {"response.output_audio.delta", "response.audio.delta"}:
@@ -113,8 +118,9 @@ async def worker(index, args, pcm, ready, go, results):
                             raise RuntimeError("Unexpected response.listen")
                         elif kind == "response.done":
                             status = msg.get("response", {}).get("status")
-                            row.update(ttft_ms=round((first_text-start)*1000, 1) if first_text else None,
-                                       ttfa_ms=round((first_audio-start)*1000, 1) if first_audio else None,
+                            row.update(metric_source="native_direct_client",
+                                       ttft_ms=round((first_text-metric_start)*1000, 1) if first_text is not None and metric_start is not None and first_text>=metric_start else None,
+                                       ttfa_ms=round((first_audio-metric_start)*1000, 1) if first_audio is not None and metric_start is not None and first_audio>=metric_start else None,
                                        total_ms=round((at-start)*1000, 1), audio_bytes=audio_bytes,
                                        text="".join(output), status=status)
                             if status != "completed" or (pcm and not audio_bytes) or (not pcm and not first_text):

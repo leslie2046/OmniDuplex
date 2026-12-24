@@ -228,3 +228,53 @@ def test_tool_only_and_multiple_followups_have_one_input_without_playback_offers
         assert "private" not in repr(row)
         live = TraceWriter.live_event(SimpleNamespace(collector=collector), row)
         assert live["console_response_id"] == rid and "playback_response_id" not in live
+
+
+def test_authoritative_latency_uses_receive_tick_and_done_fallback():
+    events, live = [], []
+    c = Collector("session", events.append, clock=lambda: 100.0, latency=live.append)
+    c.observe({"type":"conversation.item.input_audio_transcription.completed","item_id":"i","transcript":" "}, 1)
+    c.observe({"type":"conversation.item.input_audio_transcription.completed","item_id":"i","transcript":"hello"}, 2)
+    c.observe({"type":"response.created","response":{"id":"r"},"input_item_id":"i"}, 2.1)
+    c.observe({"type":"response.function_call_arguments.delta","response_id":"r","delta":"private"}, 2.2)
+    c.observe({"type":"response.output_text.delta","response_id":"r","delta":" "}, 2.3)
+    c.observe({"type":"response.output_text.done","response_id":"r","text":"reply"}, 2.4)
+    c.observe({"type":"response.output_audio.delta","response_id":"r","delta":"invalid"}, 2.5)
+    c.observe({"type":"response.output_audio.delta","response_id":"r","delta":"AAAAAA=="}, 2.6)
+    c.observe({"type":"response.output_text.delta","response_id":"r","delta":"later"}, 2.7)
+    assert [(x["ttft_ms"],x["ttfa_ms"]) for x in live] == [(400,None),(400,600)]
+    c.observe({"type":"response.done","response":{"id":"r","status":"completed"}}, 3)
+    assert events[-1][1]["ttft_ms"] == 400 and events[-1][1]["ttfa_ms"] == 600
+
+
+def test_completed_round_keeps_cancelled_prefix_and_filters_by_last_end(setup):
+    from sqlalchemy import select
+    from app.turn_latency import completed_turn_latency
+    from app.models import RealtimeResponse
+    member = signin(setup, "owner")
+    app = member.post("/api/me/apps", json={"name":"round metrics","model":"cascade"}).json()
+    uid = profile(member)["id"]
+    stamp = now()
+    engine = create_engine(setup.database_url.get_secret_value())
+    try:
+        with Session(engine) as db, db.begin():
+            db.add(RealtimeSession(id="ses_turn_test", user_id=uid, app_id=app["id"],
+                app_version=1, source="browser", model="cascade", trace_enabled=True, started_at=stamp-timedelta(days=1)))
+            db.flush()
+            def record(id, group, status, offset, ttft, ttfa, pending=False):
+                return RealtimeResponse(id=id,session_id="ses_turn_test",input_ref=group,status=status,
+                    started_at=stamp+timedelta(seconds=offset-1),ended_at=stamp+timedelta(seconds=offset),
+                    ttft_ms=ttft,ttfa_ms=ttfa,trace_detail={"turn_pending":pending})
+            db.add_all([record("prefix","same","cancelled",-1,90,120),
+                record("continuation","same","completed",1,800,900),
+                record("waiting","pending","completed",2,20,30,True),
+                record("failed","bad","failed",3,10,15),
+                record("missing","none","completed",4,None,None)])
+            db.flush()
+            scope=select(RealtimeSession.id).where(RealtimeSession.id=="ses_turn_test").subquery()
+            turn=completed_turn_latency(scope)
+            rows=db.execute(select(turn.c.ttft_ms,turn.c.ttfa_ms).where(turn.c.ended_at>=stamp)
+                            .order_by(turn.c.ended_at)).all()
+            assert [tuple(x) for x in rows] == [(90,120),(None,None)]
+    finally:
+        engine.dispose()
