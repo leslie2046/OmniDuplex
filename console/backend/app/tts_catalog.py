@@ -30,7 +30,7 @@ from omniduplex_native.api_tts_profile import parameter_rules, provider_catalog,
 REF = "tts:"
 ROUTE = re.compile(r"odt_[0-9a-f]{60}")
 ParameterValue = str | bool | int | float
-TTS_ADAPTERS = {"vllm": "vllm", "minimax": "minimax", "openai": "openai",
+TTS_ADAPTERS = {"vllm": "vllm", "minimax": "minimax",
                 "volcengine": "volcengine", "xfyun": "xfyun_clone"}
 QWEN_TTS_ADAPTERS = ("qwen_audio", "qwen_realtime", "cosyvoice")
 VOICE_SYNC_MODELS = {
@@ -39,6 +39,7 @@ VOICE_SYNC_MODELS = {
     "qwen": {"qwen-audio-3.1-tts-flash", "cosyvoice-v3.5-flash", "cosyvoice-v3.5-plus"},
 }
 CURRENT_TTS_MODELS = {
+    "openai": set(),  # Retired HTTP TTS; preserve historical records.
     **VOICE_SYNC_MODELS,
     "qwen": VOICE_SYNC_MODELS["qwen"] | {"qwen3-tts-flash-realtime"},
 }

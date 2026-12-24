@@ -56,11 +56,6 @@ const ttsReview = (() => {
       number('rate','语速',50,0,100,1),number('pitch','音调',50,0,100,1),volume()
     ]},
     vllm: {label:'vLLM-Omni · 增量', model:localModel,fields:localFields},
-    vllm_http: {label:'vLLM-Omni · HTTP', model:localModel,fields:localFields},
-    openai: {label:'OpenAI',model:'gpt-4o-mini-tts',fields:[
-      speaker('marin',[['marin','marin'],['cedar','cedar'],['alloy','alloy']]),
-      instruction, number('rate','语速',1,.25,4,.05,'×')
-    ]},
     native: {label:'本地 Qwen3-TTS',model:localModel,fields:localFields}
   };
   const catalogKey = 'omni-tts-review-voices';

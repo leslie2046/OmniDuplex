@@ -25,7 +25,7 @@ export function presetFor(name:string){
 // Keep real provider records authoritative. Missing presets are placeholders,
 // never database IDs, and cannot be used by model or inference operations.
 export function withProviderPresets(catalog:Catalog|undefined):Provider[]{
-  return providerPresets.map(p=>{
+  return providerPresets.filter(p=>p.id!=='openai'||catalog?.providers.some(row=>presetFor(row.name)?.id===p.id)).map(p=>{
     const saved=catalog?.providers.find(row=>presetFor(row.name)?.id===p.id)
     const models=saved?.models??[]
     const known=new Set(models.filter(model=>model.kind==='tts').map(model=>model.model_id))

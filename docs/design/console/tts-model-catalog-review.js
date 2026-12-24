@@ -11,7 +11,7 @@ const providerReview = {
   xinference: { name: 'Xinference', logo: 'xinference.png', url: 'http://127.0.0.1:9997/v1', models: [] },
 }
 const llmExamples = { minimax: 'MiniMax-M2.5', qwen: 'qwen-plus', deepseek: 'deepseek-chat' }
-const ttsOnly = ['xfyun', 'volcengine', 'openai']
+const ttsOnly = ['xfyun', 'volcengine']
 const asrProviders = ['siliconflow', 'xinference', 'vllm']
 const connections = new Map()
 const otherModels = new Map()

@@ -43,63 +43,6 @@ vllm:
   parameters: *qwen3_customvoice_parameters
   models: *qwen3_customvoice_models
 
-vllm_http:
-  endpoint: /audio/speech
-  streaming_input: false
-  streaming_output: true
-  session_reuse: false
-  cancel: disconnect
-  input_mode: complete
-  transport: http
-  timeout: 120
-  parameters: *qwen3_customvoice_parameters
-  models: *qwen3_customvoice_models
-
-openai:
-  endpoint: https://api.openai.com/v1/audio/speech
-  streaming_input: false
-  streaming_output: true
-  session_reuse: false
-  cancel: disconnect
-  input_mode: complete
-  transport: http
-  timeout: 120
-  parameters:
-    rate: {label: 语速, type: number, default: 1.0, min: 0.25, max: 4.0, unit: "×", field: speed}
-  models:
-    gpt-4o-mini-tts:
-      parameters:
-        instructions: *instructions
-      voice_source: "system"
-      default_voice: "marin"
-      source: "https://developers.openai.com/api/docs/guides/text-to-speech#voice-options"
-      voices:
-        - "alloy"
-        - "ash"
-        - "ballad"
-        - "coral"
-        - "echo"
-        - "sage"
-        - "shimmer"
-        - "verse"
-        - "marin"
-        - "cedar"
-        - "fable"
-        - "onyx"
-        - "nova"
-    tts-1: &openai_legacy_voices
-      voice_source: "system"
-      default_voice: "alloy"
-      source: "https://developers.openai.com/api/docs/guides/text-to-speech#voice-options"
-      voices:
-        - "alloy"
-        - "echo"
-        - "fable"
-        - "onyx"
-        - "nova"
-        - "shimmer"
-    tts-1-hd: *openai_legacy_voices
-
 qwen_realtime:
   endpoint: wss://dashscope.aliyuncs.com/api-ws/v1/realtime
   streaming_input: true

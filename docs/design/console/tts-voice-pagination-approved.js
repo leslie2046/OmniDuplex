@@ -3,7 +3,7 @@ const $ = selector => document.querySelector(selector);
 const url = new URLSearchParams(location.search);
 const dialog = $('#voice-dialog');
 const sample = $('#voice-sample');
-let catalogProviderId = Object.hasOwn(ttsCatalogReview,url.get('provider'))?url.get('provider'):'openai';
+let catalogProviderId = Object.hasOwn(ttsCatalogReview,url.get('provider'))?url.get('provider'):'vllm';
 let catalogProvider = ttsCatalogReview[catalogProviderId];
 let catalogModel = catalogProvider.models.find(([id])=>id===url.get('model')) ?? catalogProvider.models[0];
 let officialVoices = catalogModel?.[2].map((id,index)=>({id,name:id,source:'preset',modelDefault:index===0})) ?? [];
@@ -20,8 +20,8 @@ function generate() {
     const fromSystem=catalogProviderId==='minimax'||catalogModel[0]==='qwen-audio-3.1-tts-flash';
     return [...(fromSystem?make(1,12,'system'):[]),...make(1,16,catalogProviderId==='minimax'?'clone':'account'),...make(1,3,'manual')];
   }
-  let presetCount=catalogProviderId==='openai'?catalogModel[1]:Math.min(catalogModel[1],17);
-  return [...officialVoices,...make(officialVoices.length+1,presetCount,'preset'),...make(1,catalogProviderId==='openai'?0:14,'custom')];
+  let presetCount=Math.min(catalogModel[1],17);
+  return [...officialVoices,...make(officialVoices.length+1,presetCount,'preset'),...make(1,14,'custom')];
 }
 function selectModel(id){
   catalogModel=catalogProvider.models.find(m=>m[0]===id)??catalogProvider.models[0];
@@ -32,7 +32,7 @@ const groups = [
   {name:'阿里云百炼', logo:'qianwen.svg', models:['qwen_audio','qwen_realtime','cosyvoice']},
   {name:'火山引擎', logo:'volcengine.svg', models:['volcengine']},
   {name:'MiniMax', logo:'minimax.svg', models:['minimax']},
-  {name:'vLLM-Omni', logo:'vllm.ico', models:['vllm','vllm_http']},
+  {name:'vLLM-Omni', logo:'vllm.ico', models:['vllm']},
   {name:'讯飞开放平台', logo:'xunfei.ico', models:['xfyun_clone']},
 ];
 const states = [['ready','正常'],['empty','空目录'],['loading','读取中'],['error','读取失败'],

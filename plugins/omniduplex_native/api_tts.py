@@ -41,7 +41,7 @@ class Provider:
 
     @property
     def local(self):
-        return self.name in {"vllm", "vllm_http"}
+        return self.name == "vllm"
 
 
 def provider_config(name, catalog, local_url, model, *, env):
@@ -122,19 +122,9 @@ def settings_from_config(env):
     mode = env.get("OMNI_TTS_API_INPUT_MODE") or default_mode
     if mode not in {"delta", "sentence", "complete"} or (not profile.streaming_input and mode != "complete"):
         raise ValueError("Invalid API TTS input mode")
-    fallback_base = env.get("OMNI_TTS_API_FALLBACK_BASE_URL", "")
-    fallback = None
-    if fallback_base:
-        fallback_model = env.get("OMNI_TTS_API_FALLBACK_MODEL", "")
-        fallback_voice = env.get("OMNI_TTS_API_FALLBACK_VOICE", "").strip() or voice_profile(
-            "vllm_http", fallback_model, catalog=catalog).get("default_voice", "")
-        if not fallback_voice or len(fallback_voice) > 128:
-            raise ValueError("Invalid API TTS fallback voice")
-        alternate = provider_config("vllm_http", catalog, fallback_base, fallback_model, env=env)
-        fallback = (replace(alternate, parameters=resolve_parameters("vllm_http", fallback_model,
-                                                                    fallback_voice, {}, catalog=catalog)),
-                    fallback_voice)
-    return profile, voice, language, instruct, mode, fallback
+    if any(env.get("OMNI_TTS_API_FALLBACK_" + key) for key in ("BASE_URL", "MODEL", "VOICE")):
+        raise ValueError("HTTP TTS fallback has been retired; select a supported TTS route")
+    return profile, voice, language, instruct, mode, None
 
 
 def provider_fields(profile, voice, keys):
@@ -245,49 +235,6 @@ class VllmTTS(WebSocketTTS):
         if kind == self.done and (not self.audio_started or event.get("total_sentences") != 1):
             raise TTSError("Incomplete incremental vLLM TTS stream")
         return kind, None
-
-
-class CompleteSpeechTTS:
-    def __init__(self, profile, voice, language, instruct, _, *, http, env):
-        self.profile, self.http = profile, http
-        key = env.get("OMNI_TTS_API_KEY")
-        self.headers = {"Authorization": "Bearer " + key} if key else {}
-        self.body = {"model": profile.model, "voice": voice, "response_format": "pcm",
-                     "stream_format": "audio",
-                     **({"instructions": instruct} if instruct else {})}
-        if profile.local:
-            self.body.update(voice=voice.lower(), language=language, task_type="CustomVoice", sample_rate=RATE)
-        else:
-            self.body.update(provider_fields(profile, voice, ("rate",)))
-        self.text = []
-        self.ready = asyncio.Event()
-
-    async def start(self):
-        pass
-
-    async def append_text(self, text):
-        self.text.append(text)
-
-    async def finish(self):
-        self.ready.set()
-
-    async def receive_audio(self):
-        await self.ready.wait()
-        async with self.http.stream("POST", self.profile.endpoint,
-                                    json={**self.body, "input": "".join(self.text)},
-                                    headers=self.headers, follow_redirects=False) as response:
-            response.raise_for_status()
-            if response.headers.get("content-type", "").split(";")[0] not in {
-                    "audio/pcm", "audio/raw", "application/octet-stream"}:
-                raise TTSError("Unexpected vLLM speech response format")
-            async for chunk in response.aiter_bytes():
-                yield chunk
-
-    async def cancel(self):
-        # The receive task owns the HTTP response context.
-        pass
-
-    release = cancel
 
 
 class QwenRealtimeTTS(WebSocketTTS):
@@ -580,7 +527,7 @@ class VolcengineSeed3TTS(WebSocketTTS):
         return kind, None
 
 
-ADAPTERS = {"vllm": VllmTTS, "vllm_http": CompleteSpeechTTS, "openai": CompleteSpeechTTS,
+ADAPTERS = {"vllm": VllmTTS,
             "qwen_realtime": QwenRealtimeTTS, "qwen_audio": DashScopeDuplexTTS,
             "cosyvoice": DashScopeDuplexTTS, "minimax": MiniMaxTTS, "xfyun_clone": XfyunCloneTTS,
             "volcengine": VolcengineTTS, "volcengine_seed3": VolcengineSeed3TTS}

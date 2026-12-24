@@ -20,8 +20,6 @@ from omniduplex_native.tts_route_parameters import TTS_WIRE_PARAMETERS
 KEY = "fixture-TTS-route-signing-key-for-boundary-tests"
 CASES = {
     "vllm": ("websocket", "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"),
-    "vllm_http": ("http", "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"),
-    "openai": ("http", "gpt-4o-mini-tts"),
     "qwen_realtime": ("websocket", "qwen3-tts-flash-realtime"),
     "qwen_audio": ("websocket", "qwen-audio-3.1-tts-flash"),
     "cosyvoice": ("websocket", "cosyvoice-v3.5-flash"),
