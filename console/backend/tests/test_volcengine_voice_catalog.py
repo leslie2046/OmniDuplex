@@ -214,14 +214,18 @@ async def test_complete_system_directory_without_3_0_coverage_returns_empty_subs
 
 
 @run_async
-async def test_successful_zero_count_clone_null_is_valid_but_missing_and_partial_are_not():
+async def test_successful_explicit_zero_count_clone_null_or_omitted_is_valid_but_partial_is_not():
     from app.volcengine_voice_catalog import CatalogResponseError, list_clone_candidates
     for result, accepted in (
         ({"Statuses":None,"TotalCount":0,"PageNumber":1,"PageSize":100}, True),
         ({"Statuses":[],"TotalCount":0,"PageNumber":1,"PageSize":100}, True),
-        ({"TotalCount":0,"PageNumber":1,"PageSize":100}, False),
+        ({"TotalCount":0,"PageNumber":1,"PageSize":100}, True),
+        ({"TotalCount":1,"PageNumber":1,"PageSize":100}, False),
         ({"Statuses":None,"TotalCount":1,"PageNumber":1,"PageSize":100}, False),
-        ({"Statuses":None,"TotalCount":0,"PageNumber":2,"PageSize":100}, False)):
+        ({"Statuses":None,"TotalCount":0,"PageNumber":2,"PageSize":100}, False),
+        ({"Statuses":None,"TotalCount":0,"PageSize":100}, False),
+        ({"TotalCount":0,"PageNumber":1}, False),
+        ({"TotalCount":False,"PageNumber":1,"PageSize":100}, False)):
         async def request(url, body):
             return httpx.Response(200,request=httpx.Request("POST",url),json={"ResponseMetadata":{},"Result":result})
         if accepted:
