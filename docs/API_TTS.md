@@ -38,7 +38,7 @@ sh scripts/pipeline.sh cascade restart tts-api
 
 可用字段、数值范围、单位、语言选项和默认值由 Provider 与模型共同决定。应用未设置的参数继承 YAML 默认值。供应商可按音色、授权和资源版本进一步限制可用语言及风格。 [参数目录](../plugins/omniduplex_native/tts_providers.yaml)
 
-语音合成提示词使用 `instructions` 字段，可描述播报的语气、情绪和风格。千问 Audio 和适用的 CosyVoice 模型使用 `instruction`，豆包 TTS 2.0 使用 `context_texts`，OpenAI 及 vLLM-Omni 使用 `instructions`。留空使用模型默认风格。
+语音合成提示词使用 `instructions` 字段，可描述播报的语气、情绪和风格。千问 Audio 和适用的 CosyVoice 模型使用 `instruction`，豆包 Seed ICL 2.0 使用 `context_texts`，Seed TTS 3.0 使用 `voice_settings.instructions`，vLLM-Omni 使用 `instructions`。留空使用模型默认风格。
 
 ## Console 托管模型
 
@@ -58,28 +58,31 @@ sh scripts/pipeline.sh cascade restart tts-api
 
 ## Provider
 
-接口能力、默认地址和系统音色按 Provider 和模型版本登记。`voices` 是可选的公开音色 ID，大小写和内部空格以 YAML 为准。账号新增、设计或复刻的音色可在 Console 配置。下表描述已对接的协议，真实模型和音色的首包触发条件待逐项实测。 [Provider YAML](../plugins/omniduplex_native/tts_providers.yaml)
+接口能力、默认地址和系统音色按 Provider 和模型版本登记。下表是当前 OmniDuplex 适配器的实现（并非对供应商所有接口的能力承诺）。账号新增、设计或复刻的音色可在 Console 配置。 [Provider YAML](../plugins/omniduplex_native/tts_providers.yaml) · [合成适配器](../plugins/omniduplex_native/api_tts.py)
 
-| Provider | 选用的模型或资源 ID | 文本输入与合成方式 |
-| --- | --- | --- |
-| `qwen_audio` | `qwen-audio-3.1-tts-flash` | DashScope 双向 WebSocket，服务端处理文本边界。 [客户端事件](https://www.alibabacloud.com/help/en/model-studio/qwen-audio-tts-client-events) |
-| `qwen_realtime` | `qwen3-tts-flash-realtime` | Realtime WebSocket，以 `server_commit` 处理缓冲，`session.finish` 刷新尾部。 [客户端事件](https://www.alibabacloud.com/help/en/model-studio/qwen-tts-realtime-client-events) |
-| `cosyvoice` | `cosyvoice-v3.5-flash`、`cosyvoice-v3.5-plus` | DashScope 双向 WebSocket。文档明确完整句触发合成，结束时刷新尾部。 [WebSocket API](https://www.alibabacloud.com/help/en/model-studio/cosyvoice-websocket-api) |
-| `volcengine` | `seed-icl-2.0`（复刻合成资源 ID） | 旧二进制双向 WebSocket。 [V3 协议](https://www.volcengine.com/docs/6561/1329505) |
-| `volcengine_seed3` | `doubao-seed-tts-3.0` | 新 JSON 双向 WebSocket：init/ready、增量 text、close 后收到 CLOSED 终止；API Key 鉴权、24 kHz PCM，逐回复连接。 [官方协议](https://docs.volcengine.com/docs/doubao-voice/seed-tts-3-0-websocket) · [系统音色列表](https://docs.volcengine.com/docs/doubao-voice/voice-list-3-0-1) |
+| Provider | 当前新绑定可选模型/资源 ID | 合成协议与文本输入方式 | LLM 完成前可送文本合成 | 流式音频输出 | 同一 Realtime 会话跨回复复用 WS | Realtime 建连时预连 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `qwen_audio` | `qwen-audio-3.1-tts-flash` | 双向 WebSocket，持续追加文本，服务端断句 | 是 | 是 | 是 | 否 |
+| `qwen_realtime` | `qwen3-tts-flash-realtime` | Realtime WebSocket，`server_commit`；`session.finish` 刷新尾部 | 是 | 是 | 否 | 否 |
+| `cosyvoice` | `cosyvoice-v3.5-flash`、`cosyvoice-v3.5-plus` | 双向 WebSocket，持续追加文本，完整句触发合成 | 是 | 是 | 是 | 否 |
+| `volcengine` | `seed-icl-2.0` | 旧二进制双向 WebSocket，增量文本 | 是 | 是 | 是 | 否 |
+| `volcengine_seed3` | `doubao-seed-tts-3.0` | JSON 双向 WebSocket：init/ready、增量 text、close 后 CLOSED | 是 | 是 | 否 | 否 |
+| `minimax` | `speech-2.8-hd`、`speech-2.8-turbo` | WebSocket，客户端默认断句、`task_continue` 逐段提交，逐段音频，不是同一合成段内追加 token | 是（有完整分段时） | 是 | 否 | 否 |
+| `xfyun_clone` | `x5_clone` 标准版 | WebSocket 分段输入，`status=0/1/2`、递增 `seq` | 是 | 是 | 否 | 否 |
+| `xfyun_clone` | `x6_clone` 多风格版 | 完整文本后发一帧 WebSocket，头部和文本均 `status=2`、`seq=0`；Base64 编码后最多 8000 字节 | 否 | 是 | 否 | 否 |
+| `vllm` | 兼容增量输入的 Qwen3-TTS CustomVoice 模型 | `/v1/audio/speech/stream` WebSocket，`model_input_mode=incremental`；Console 服务地址以 `/v1` 结尾 | 是 | 是 | 否 | 否 |
 
-原 `seed-tts-2.0` 合成资源已退役，不再提供新选择或推理；旧数据库记录保留供管理员识别和手动更换。不会将既有应用或音色自动迁移至 3.0。
-| `minimax` | `speech-2.8-hd`、`speech-2.8-turbo` | `task_continue` 提交独立分段，默认使用客户端断句，逐段接收音频。 [WebSocket API](https://platform.minimaxi.com/docs/api-reference/speech-t2a-websocket) |
-| `xfyun_clone` | `x5_clone` 标准版 | WebSocket 分段输入，按 `status=0/1/2` 发送并递增 `seq`。 [标准版](https://www.xfyun.cn/doc/spark/reproduction.html) |
-| `xfyun_clone` | `x6_clone` 多风格版 | 确认完整文本后通过 WebSocket 发送一帧，头部和文本字段均为 `status=2`，`seq=0`。Base64 编码后最多 8000 字节，音频可分帧返回。 [多风格版](https://www.xfyun.cn/doc/spark/voiceclone.html) |
-| `vllm` | 支持增量输入的 Qwen3-TTS CustomVoice 模型 | `/v1/audio/speech/stream` 使用 `model_input_mode=incremental`。在 Console 填写以 `/v1` 结尾的服务地址，并使用支持该字段的 vLLM-Omni 版本。 |
-| `openai` | OpenAI TTS 模型 | Speech 端点接收完整文本请求，分块返回 PCM。 |
+表中「是」表示客户端可在 LLM 文本 EOF 前发送增量文本，不保证任意短文本一定已产出首音；首音、听感、增量和取消时延须实机验证。MiniMax 默认以标点断句。讯飞两版使用训练音色、请求时限 55 秒，取消时关闭连接。
 
-HTTP Provider 和讯飞 x6 使用完整文本。讯飞两版均使用训练后的音色 ID，请求时限为 55 秒，取消时关闭连接。有复用能力的 WebSocket 在同一 Realtime 会话内复用，任务 ID 逐响应分配。
+所有 Provider 合成连接均在收到该回复首段有效文本后才建立，不在 Realtime 建连时预连。支持跨回复复用的三个 adapter 使用同一 Realtime 会话及授权路由范围的连接池，每回复创建独立任务/合成会话；成功连接可在入池后 30 秒内取出复用，超期取出时关闭，池容量上限 64，取消/失败或 Worker 关闭时清理，不跨用户/路由复用。其他适配器每条回复新建合成连接。
+
+旧版 MiniMax、Qwen Audio 3.0、CosyVoice v2/v3 模型仅保留历史绑定兼容，沿用同一 adapter 的上述传输行为，不在新模型选择中出现。开放接口文档：[Qwen Audio](https://www.alibabacloud.com/help/en/model-studio/qwen-audio-tts-client-events) · [Qwen Realtime](https://www.alibabacloud.com/help/en/model-studio/qwen-tts-realtime-client-events) · [CosyVoice](https://www.alibabacloud.com/help/en/model-studio/cosyvoice-websocket-api) · [Seed ICL](https://www.volcengine.com/docs/6561/1329505) · [Seed TTS 3.0](https://docs.volcengine.com/docs/doubao-voice/seed-tts-3-0-websocket) · [MiniMax](https://platform.minimaxi.com/docs/api-reference/speech-t2a-websocket) · [讯飞 x5](https://www.xfyun.cn/doc/spark/reproduction.html) · [讯飞 x6](https://www.xfyun.cn/doc/spark/voiceclone.html)。
+
+`openai` HTTP TTS、`vllm_http` HTTP TTS 及旧静态 HTTP TTS fallback 均退役。已有数据库绑定、凭据和音色记录不删除、不自动迁移；管理员须在应用语音合成配置手工改绑受支持模型，或者选择本地默认模型，旧绑定会明确不可用。旧静态配置中的 `OMNI_TTS_API_FALLBACK_*` 不再支持。保留 vLLM WebSocket TTS、OpenAI-compatible LLM 及音色管理 HTTP API。原 `seed-tts-2.0` 同样保持退役。
 
 供应商失败沿原生 Stage 错误路径结束。取消会关闭该响应的私有流和对应合成，同时沿用播放队列的响应隔离。火山在结束帧前会尝试发送 `CancelSession`。
 
-本地 Qwen3-TTS 1.7B CustomVoice 的音色、语言和风格指令位于 `native_qwen3_tts`，原生 Talker 与 `vllm`、`vllm_http` 共用该定义。走本地 Talker 时，Realtime 客户端通过 `extra_body` 的 `tts_speaker`、`tts_language`、`tts_instruct` 设置。音色由已加载模型的 `spk_id` 校验。 [本地 CustomVoice 定义](../plugins/omniduplex_native/tts_providers.yaml)
+本地 Qwen3-TTS 1.7B CustomVoice 的音色、语言和风格指令位于 `native_qwen3_tts`，原生 Talker 与 `vllm` WebSocket 共用该定义。走本地 Talker 时，Realtime 客户端通过 `extra_body` 的 `tts_speaker`、`tts_language`、`tts_instruct` 设置。音色由已加载模型的 `spk_id` 校验。 [本地 CustomVoice 定义](../plugins/omniduplex_native/tts_providers.yaml)
 
 ## 实机验收
 
