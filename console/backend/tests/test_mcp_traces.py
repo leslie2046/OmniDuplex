@@ -74,7 +74,7 @@ def test_browser_mcp_preview_payload_is_not_persisted(monkeypatch):
         done = asyncio.Event()
 
         async def execute(*args):
-            return SimpleNamespace(request_id=args[-1], status="completed", elapsed_ms=300, output='{"result":"test weather"}')
+            return SimpleNamespace(request_id=args[-2], status="completed", elapsed_ms=300, output='{"result":"test weather"}')
 
         async def publish(event):
             browser.append(event)

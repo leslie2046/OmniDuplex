@@ -421,6 +421,13 @@ async def relay(socket, upstream, engine, cfg, grant):
                     if not await asyncio.wait_for(asyncio.to_thread(renew, engine, grant), AUTH_TIMEOUT):
                         return "lease_expired", 1013
                     next_renewal = loop.time() + RENEW_SECONDS
+                    if mcp:
+                        try:
+                            await asyncio.wait_for(mcp.refresh_permissions(), AUTH_TIMEOUT)
+                        except (TimeoutError, SQLAlchemyError):
+                            # A failed tool-authorization refresh cannot authorize
+                            # or keep cached credentials, but needn't terminate voice.
+                            mcp.sessions.invalidate_all()
             except (TimeoutError, SQLAlchemyError):
                 return "authorization_error", 1011
 

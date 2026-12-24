@@ -3,11 +3,16 @@ import asyncio
 import base64
 import json
 import math
+import logging
+from time import monotonic
 from uuid import uuid4
 
 from . import mcp_executor
 from .protocol import parse_event, pending_semantic_commit
 from .mcp_trace import CallObservation
+from .mcp_sessions import SessionPool
+
+log = logging.getLogger("uvicorn.error.omniduplex.mcp")
 
 MAX_CALLS = 4096
 MAX_ROUNDS = 4
@@ -35,6 +40,7 @@ class McpRelay:
         self.done = self.followed = False
         self.audio_ms = self.played_ms = 0
         self.semaphore = asyncio.Semaphore(4)
+        self.sessions = SessionPool()
 
     def reset(self, new_turn=False):
         self.generation += 1
@@ -52,7 +58,17 @@ class McpRelay:
 
     async def close(self):
         self.reset()
-        await asyncio.gather(*list(self.tasks), return_exceptions=True)
+        try:
+            await asyncio.gather(*list(self.tasks), return_exceptions=True)
+        finally:
+            await self.sessions.close()
+
+    async def refresh_permissions(self):
+        # Piggyback on existing lease renewal to retire idle credentials even
+        # if the current user has not invoked another tool.
+        if self.sessions.entries or self.sessions.pending:
+            current = await asyncio.to_thread(mcp_executor.routes, self.engine, self.cfg, self.grant)
+            self.sessions.prune(current)
 
     def cloud_turn(self):
         return any(c["name"] in self.routes for c in self.calls.values())
@@ -67,7 +83,7 @@ class McpRelay:
             session = event["session"]
             if not self.initialized:
                 self.initialized = True
-                specs, routes = await mcp_executor.definitions(self.engine, self.cfg, self.grant)
+                specs, routes = await mcp_executor.definitions(self.engine, self.cfg, self.grant, self.sessions)
                 if routes:
                     local = session.get("tools", [])
                     names = [t.get("name") for t in local]
@@ -140,11 +156,13 @@ class McpRelay:
                     await self.socket.send_json({"type": "console.mcp.started", "call_id": cid, "name": name,
                         "request_id": request_id, "status": "running", "response_id": response_id,
                         "arguments": call["arguments"]})
+            queued = monotonic()
             async with self.semaphore:
+                log.info("mcp_tool_queue elapsed_ms=%d", round((monotonic()-queued)*1000))
                 if observation is not None:
                     observation.enter()
                 result = await mcp_executor.execute(self.engine, self.cfg, self.grant,
-                    name, call["arguments"], self.routes[name], request_id)
+                    name, call["arguments"], self.routes[name], request_id, self.sessions)
             if observation is not None:
                 # Record the actual executor result, even if an interruption prevents forwarding.
                 observation.finish(result.status)

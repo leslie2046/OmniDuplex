@@ -86,3 +86,49 @@ def test_executor_rechecks_live_permissions(setup, monkeypatch):
         assert len(calls) == 3
     finally:
         engine.dispose()
+
+
+def test_reuse_preserves_every_authorization_check_and_never_replays(monkeypatch):
+    from app.mcp_sessions import SessionPool
+
+    async def scenario():
+        route = mcp_executor.ToolRoute("test__lookup","lookup","test","tool","server",1)
+        active = {route.name:route}
+        opened, invoked, checks = [], [], []
+        cred = object()
+        def allowed(*args):
+            checks.append(True)
+            return dict(active)
+        monkeypatch.setattr(mcp_executor, "routes", allowed)
+        monkeypatch.setattr(mcp_executor, "connection_for_route", lambda *a:cred)
+        @asynccontextmanager
+        async def session(connection, persistent=False):
+            assert persistent and connection is cred
+            opened.append(True)
+            async def rpc(method, params, rid):
+                if method == "tools/list":
+                    return {"tools":[{"name":"lookup","inputSchema":{"type":"object"}}]}
+                invoked.append(params)
+                if len(invoked) == 2:
+                    active.clear()  # revoked while remote execution was in flight
+                return {"content":[{"type":"text","text":"fixture-only"}]}
+            yield rpc
+        monkeypatch.setattr(mcp_executor, "mcp_session", session)
+        pool = SessionPool()
+        try:
+            _, advertised = await mcp_executor.definitions(None,None,None,pool)
+            assert advertised == {route.name:route}
+            checks.clear()
+            first = await mcp_executor.execute(None,None,None,route.name,"{}",route,"first",pool)
+            assert first.status == "completed" and len(checks) == 3
+            checks.clear()
+            second = await mcp_executor.execute(None,None,None,route.name,"{}",route,"second",pool)
+            assert second.status == "tool_not_authorized" and len(checks) == 3
+            assert "fixture-only" not in second.output
+            third = await mcp_executor.execute(None,None,None,route.name,"{}",route,"third",pool)
+            assert third.status == "tool_not_authorized"
+            assert len(invoked) == 2 and len(opened) == 1
+        finally:
+            await pool.close()
+
+    asyncio.run(scenario())

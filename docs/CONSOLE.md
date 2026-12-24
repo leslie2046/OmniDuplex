@@ -108,6 +108,10 @@ MCP 服务标识在同一身份域中唯一，用于拼接工具名。新增或�
 
 执行前由 MCP Executor 复核账号、应用、调用凭证、应用工具授权、启停状态和工具白名单。拒绝时返回可检索的原因码与请求 ID。当前 Native Cascade 由 Head 直接访问 MCP 服务。平台模式需改由 Executor 执行，禁止客户端指定未经授权的地址。推理 Head 和 Executor 只暴露在内部网络。
 
+Console Gateway 管理的 MCP 工具在同一 Realtime 连接内复用已完成工具发现的 Streamable HTTP 会话和连接池；不同连接、服务或凭据版本不共享。每次调用仍复核实时授权，续租时复核已打开的工具连接，空闲 60 秒、撤权、失败或断线时释放资源。服务端未提供 Session ID 时仍先初始化；有 Session ID 时按已协商的版本使用该会话，失效后下一次合法调用重新初始化，不自动重发可能已执行的工具。无工具结果缓存，独立 Native/WebUI 直连路径不在此优化范围。
+
+Playground 工具耗时是整个 Executor 的执行耗时（不是供应商 HTTP 耗时），不含等待执行信号量的排队时间。Console API 日志的 `mcp_tool_queue`、`mcp_handshake`、`mcp_tool`（`warm`、`auth_ms`、`acquire_ms`、`tools_call_ms`、`elapsed_ms`）和 `mcp_session_close` 分别用于排查排队、握手、执行和关闭；不记录凭据、请求或响应内容。
+
 ## 技术选型与接口边界
 
 **前端选 React + TypeScript + Vite + Ant Design。** 主要页面是筛选表格、详情抽屉、授权表单与确认弹窗，适合共用组件。使用浏览器 History API 管理同源页面路由（无额外路由依赖），TanStack Query 管理查询和失效刷新，基于 FastAPI OpenAPI 生成请求类型。仪表盘、应用监测及推理服务图表由当前 Console 组件实现，支持共享交互，不依赖 ECharts。登录后使用的单页应用可以静态部署，无需额外的服务端渲染进程。

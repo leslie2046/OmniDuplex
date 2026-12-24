@@ -25,10 +25,12 @@ def test_gateway_mcp_and_client_function(setup, monkeypatch, model):
     async def discovery(connection, label):
         return {"lookup": (None, None)}, None
     monkeypatch.setattr(mcp_catalog, "discover_tools", discovery)
-    calls = []
+    calls, lifetimes = [], []
 
     @asynccontextmanager
-    async def session(connection):
+    async def session(connection, **kwargs):
+        assert kwargs == {"persistent":True}
+        lifetimes.append("open")
         assert connection.endpoint.get_secret_value() == "https://mcp.test/mcp"
         assert connection.authorization.get_secret_value() == "Bearer private-test"
         async def rpc(method, params, rid):
@@ -37,7 +39,10 @@ def test_gateway_mcp_and_client_function(setup, monkeypatch, model):
             assert method == "tools/call"
             calls.append(params)
             return {"content": [{"type": "text", "text": "cloud-result"}]}
-        yield rpc
+        try:
+            yield rpc
+        finally:
+            lifetimes.append("close")
 
     monkeypatch.setattr(mcp_executor, "mcp_session", session)
     admin = signin(setup, "owner")
@@ -152,6 +157,7 @@ def test_gateway_mcp_and_client_function(setup, monkeypatch, model):
                 assert closed.value.code == 1000
             assert observed == ["continued"]
             assert calls == [{"name": "lookup", "arguments": {}}]
+            assert lifetimes == ["open", "close"]  # discovery and execution reused one MCP session
             engine = create_engine(setup.database_url.get_secret_value())
             try:
                 with Session(engine) as db:
@@ -224,7 +230,7 @@ def test_late_clear_and_tool_output_cannot_advance_or_cancel_next_batch(monkeypa
                     pass  # A remote call still returns after cancellation.
             else:
                 await release.wait()
-            return SimpleNamespace(request_id=args[-1], status="completed", elapsed_ms=20, output="result")
+            return SimpleNamespace(request_id=args[-2], status="completed", elapsed_ms=20, output="result")
 
         async def forward(raw):
             sent.append(json.loads(raw))
