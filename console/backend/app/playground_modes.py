@@ -1,7 +1,10 @@
 """Browser-only Playground input and correlated Native output updates."""
 import re
 
+from pydantic import ValidationError
+
 from .protocol import SEMANTIC_INTERRUPT
+from .session_defaults import SmartTurnParameters
 
 START = "console_playground_mode"
 OPEN_ACK = "console_playground_output"
@@ -10,6 +13,27 @@ ERROR = "console.output.error"
 NATIVE_ID = "omniduplex_console_output_id"
 NATIVE_CAPABLE = "omniduplex_console_output_updates"
 NATIVE_OUTPUT_ONLY = "omniduplex_console_output_only"
+NATIVE_TURN = "omniduplex_console_turn_detection"
+TURN_ACK = "console_playground_turn"
+
+
+def turn_parameters(value):
+    """Only explicit complete values; do not let app default injection fill a partial trial."""
+    if not isinstance(value, dict):
+        raise ValueError("invalid_playground_turn")
+    if value.get("type") == "server_vad" and set(value) == {"type", "silence_duration_ms"}:
+        n = value["silence_duration_ms"]
+        if type(n) is int and 32 <= n <= 8000:
+            return dict(value)
+    if value.get("type") == "semantic_vad":
+        try:
+            params = SmartTurnParameters.model_validate({k: v for k, v in value.items() if k != "type"})
+        except ValidationError:
+            raise ValueError("invalid_playground_turn") from None
+        return {"type": "semantic_vad", **params.model_dump()}
+    raise ValueError("invalid_playground_turn")
+
+
 _VALID_ID = re.compile(r"pg-[a-f0-9-]{36}")
 
 
@@ -22,10 +46,13 @@ def output_modalities(audio):
 
 
 class PlaygroundModes:
-    def __init__(self, *, browser, cascade, defaults):
+    def __init__(self, *, browser, cascade, defaults, turn_route=False):
         self.browser = browser
         self.cascade = cascade
         self.defaults = defaults
+        self.turn_route = turn_route
+        self.turn = None
+        self.turn_confirmed = False
         self.text = None
         self.audio = None
         self.hot = False
@@ -49,7 +76,8 @@ class PlaygroundModes:
         if not isinstance(extra, dict) or START not in extra:
             return None
         request = extra.pop(START)
-        if (already_open or not self.browser or not isinstance(request, dict) or set(request) != {"id", "input", "audio"}
+        if (already_open or not self.browser or not isinstance(request, dict)
+                or not {"id", "input", "audio"} <= set(request) <= {"id", "input", "audio", "turn"}
                 or not valid_id(request["id"]) or request["input"] not in ("voice", "text")
                 or type(request["audio"]) is not bool or "event_id" in event):
             raise ValueError("invalid_playground_options")
@@ -63,6 +91,17 @@ class PlaygroundModes:
             raise ValueError("playground_combination_unsupported")
         if self.text and session.get("turn_detection") is not None:
             raise ValueError("playground_input_locked")
+        if "turn" in request:
+            if (self.text or not self.cascade or not self.turn_route or not self.defaults.allow_override):
+                raise ValueError("playground_turn_unavailable")
+            self.turn = turn_parameters(request["turn"])
+            policy = session.get("overlap_policy", self.defaults.overlap_policy)
+            session["turn_detection"] = {
+                **self.turn, "create_response": True,
+                "interrupt_response": policy not in ("listen_only", "semantic_interrupt"),
+            }
+            if self.turn["type"] == "semantic_vad":
+                session["turn_detection"]["eagerness"] = "auto"
         session["modalities"] = output_modalities(audio)
         event["event_id"] = request["id"]
         self.pending = (request["id"], audio, True)
@@ -108,6 +147,7 @@ class PlaygroundModes:
         session = event.get("session")
         if not isinstance(session, dict):
             return event
+        confirmed_turn = session.pop(NATIVE_TURN, None)
         capability = session.pop(NATIVE_CAPABLE, None) is True
         orthogonal = session.pop(NATIVE_OUTPUT_ONLY, None) is True
         meta = session.get("metadata")
@@ -134,6 +174,12 @@ class PlaygroundModes:
                 self.pending = None
                 return {"type": ERROR, "request_id": id_, "code": "playground_output_rejected"}
             return event
+        if initial and self.turn is not None:
+            # This field is generated from the adopted detector, not the request/config echo.
+            if turn_parameters(confirmed_turn) != self.turn or not (capability and orthogonal):
+                raise ValueError("playground_turn_unconfirmed")
+            self.turn_confirmed = True
+            event[TURN_ACK] = {"request_id": id_, "parameters": confirmed_turn}
         was_output_only = self.output_only
         if not initial and was_output_only and not (orthogonal and capability):
             return event

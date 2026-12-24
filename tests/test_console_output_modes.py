@@ -6,6 +6,33 @@ from types import SimpleNamespace as Box
 import unittest
 
 
+class AdoptedTurn(unittest.TestCase):
+    def test_actual_detector_values_not_echo(self):
+        from omniduplex_native.patch_console_output_modes import adopted_turn, TURN_ACK, RUNTIME
+        for mode in ("server_vad", "semantic_vad"):
+            config = Box(type=mode, silence_duration_ms=640)
+            detector = Box(config=config, _vad=Box(config=Box(silence_duration_ms=640)),
+                           _candidate_silence_ms=640, _max_silence_ms=1500, _completion_threshold=.65)
+            control = Box(_ctx=Box(session=Box(runtime_config={RUNTIME: True})), _config=config, _detector=detector)
+            public = {}
+            adopted_turn(control, public)
+            self.assertEqual(public[TURN_ACK], {"type": mode, **(
+                {"silence_duration_ms": 640} if mode == "server_vad" else
+                {"candidate_silence_ms": 640, "max_silence_ms": 1500, "completion_threshold": .65})})
+            detector._vad.config.silence_duration_ms = 500
+            public = {}
+            adopted_turn(control, public)
+            self.assertNotIn(TURN_ACK, public)
+            detector._vad.config.silence_duration_ms = 640
+            control._ctx.session.runtime_config = {}
+            adopted_turn(control, public)
+            self.assertNotIn(TURN_ACK, public)
+            control._ctx.session.runtime_config = {RUNTIME: True}
+            control._detector = None
+            adopted_turn(control, public)
+            self.assertNotIn(TURN_ACK, public)
+
+
 class CascadeOutputRoute(unittest.TestCase):
     def test_hot_ack_preserves_admitted_routes_and_only_enables_supported_cascade(self):
         path = (Path(__file__).resolve().parents[1]

@@ -123,6 +123,7 @@ def to_public(raw: str, model: str = PUBLIC_MODEL, observer=None) -> str:
                     obj["extra_body"].pop(TTS_ROUTE_FIELD, None)
                     obj["extra_body"].pop(TTS_WIRE_PARAMETERS, None)
                     obj["extra_body"].pop(TTS_ACK_FIELD, None)
+                obj.pop("omniduplex_console_turn_detection", None)
                 obj.pop(LOCAL_MODELS_FIELD, None)
                 obj.pop(ROUTE_FIELD, None)
                 obj.pop(ASR_ROUTE_FIELD, None)

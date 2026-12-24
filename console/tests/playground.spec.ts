@@ -14,6 +14,74 @@ test.beforeEach(async({page})=>{
   await page.route('**/api/me/apps/*/defaults',route=>route.fulfill({json:{version:1,model:route.request().url().includes('aura-demo')?'aura':'cascade',defaults:{allow_override:true}}}))
 })
 
+test('Playground 临时 VAD 正确传入、确认、锁定及恢复继承',async({page})=>{
+  await modelSchema(page)
+  const presets={fast:{candidate_silence_ms:300,max_silence_ms:900,completion_threshold:.5},
+    balanced:{candidate_silence_ms:500,max_silence_ms:1500,completion_threshold:.5},
+    patient:{candidate_silence_ms:1000,max_silence_ms:3000,completion_threshold:.5}}
+  await page.route('**/api/me/apps/'+app.id+'/defaults',r=>r.fulfill({json:{version:1,model:'cascade',
+    defaults:{allow_override:true,vad_mode:'semantic_vad',smart_turn:{preset:'balanced',preset_version:'console_v1'}},
+    smart_turn_presets:presets,smart_turn_saved_parameters:presets.balanced,semantic_interrupt_supported:true}}))
+  await page.route('**/v1/realtime/tickets',r=>r.fulfill({status:204}))
+  const requests:any[]=[]
+  let frames=0,confirmTurn=true,rejectedFrames=0
+  await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
+    let rejected=false
+    ws.onMessage(raw=>{
+      const event=JSON.parse(String(raw))
+      if(event.type==='session.update'){
+        const mode=event.session.extra_body.console_playground_mode
+        requests.push(mode)
+        rejected=!!mode.turn&&!confirmTurn
+        const ack=playgroundOpened(event)
+        ws.send(JSON.stringify({...ack,...(mode.turn&&confirmTurn?{console_playground_turn:{request_id:mode.id,parameters:mode.turn}}:{})}))
+      }
+      if(event.type==='input_audio_buffer.append'){frames++;if(rejected)rejectedFrames++}
+    })
+  })
+  await page.goto('/apps/'+app.id)
+  await page.getByText('在线调试').click()
+  await page.getByRole('button',{name:'调整',exact:true}).click()
+  const dialog=page.getByRole('dialog',{name:'调整会话参数'})
+  await dialog.getByRole('combobox',{name:'轮次判停档位'}).press('ArrowDown')
+  await page.getByRole('option',{name:'更快',exact:true}).click()
+  await dialog.getByText('轮次判停参数',{exact:true}).click()
+  await dialog.getByRole('spinbutton',{name:'首次静音阈值（ms）'}).fill('700')
+  await expect(dialog.locator('.ant-select-selection-item[title="自定义"]')).toBeVisible()
+  await dialog.getByRole('button',{name:/^应\s*用$/}).click()
+  const panel=page.getByRole('tabpanel',{name:'会话参数'})
+  await expect(panel.getByText('临时调整 · 下次连接生效',{exact:true})).toBeVisible()
+  await page.getByRole('button',{name:'开始通话',exact:true}).click()
+  await expect(page.getByRole('button',{name:'结束通话',exact:true})).toBeVisible()
+  await expect(page.getByText('临时轮次参数 · 已生效',{exact:true})).toBeVisible()
+  await expect(page.getByRole('button',{name:'调整',exact:true})).toBeDisabled()
+  expect(requests[0].turn).toEqual({type:'semantic_vad',candidate_silence_ms:700,max_silence_ms:900,completion_threshold:.5})
+  await expect.poll(()=>frames).toBeGreaterThan(0)
+  await page.getByRole('button',{name:'结束通话',exact:true}).click()
+  await page.getByRole('button',{name:'调整',exact:true}).click()
+  await dialog.getByRole('button',{name:'恢复应用轮次设置'}).click()
+  await dialog.getByRole('button',{name:/^应\s*用$/}).click()
+  await page.getByRole('button',{name:'开始通话',exact:true}).click()
+  await expect(page.getByRole('button',{name:'结束通话',exact:true})).toBeVisible()
+  expect(requests[1]).not.toHaveProperty('turn')
+  await page.getByRole('button',{name:'结束通话',exact:true}).click()
+  await page.getByRole('button',{name:'调整',exact:true}).click()
+  await dialog.getByRole('combobox',{name:'调试轮次检测'}).press('ArrowDown')
+  await page.getByRole('option',{name:'VAD',exact:true}).click()
+  await dialog.getByRole('spinbutton',{name:'调试结束静音时长'}).fill('640')
+  await dialog.getByRole('button',{name:/^应\s*用$/}).click()
+  await expect(panel.getByText('640 ms',{exact:true})).toBeVisible()
+  confirmTurn=false
+  await page.getByRole('button',{name:'开始通话',exact:true}).click()
+  await expect(page.getByRole('log')).toContainText('推理服务未确认临时轮次参数')
+  expect(requests[2].turn).toEqual({type:'server_vad',silence_duration_ms:640})
+  expect(rejectedFrames).toBe(0)
+  await startPlaygroundText(page)
+  expect(requests[3]).not.toHaveProperty('turn')
+  await expect(panel.getByText('不适用',{exact:true}).first()).toBeVisible()
+  await page.getByRole('button',{name:'结束通话',exact:true}).click()
+})
+
 test('应用直达、音频收发、转写、挂断与重新签票',async({page})=>{
   let tickets=0,frames=0,acks=0
   await page.route('**/v1/realtime/tickets',route=>{
