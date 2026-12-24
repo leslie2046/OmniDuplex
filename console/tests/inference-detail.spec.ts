@@ -268,17 +268,17 @@ test('容量写入拒绝与超时未确认提示，刷新后只显示实际启�
   await page.goto('/services/cascade/operations')
   const dialog=page.getByRole('dialog',{name:'设置 · Head'})
   const open=()=>page.getByRole('button',{name:'设置 Head',exact:true}).click()
-  const close=()=>dialog.getByRole('button',{name:'Close',exact:true}).click()
-  const save=async()=>{await dialog.getByRole('spinbutton').fill('8');await dialog.getByRole('button',{name:/^保\s*存$/}).click()}
+  const close=async()=>{await dialog.getByRole('button',{name:'Close',exact:true}).click();await expect(dialog).not.toBeVisible()}
+  const save=async()=>{await dialog.getByRole('spinbutton').fill('8');await dialog.getByRole('button',{name:/保\s*存$/}).click()}
   await open();await save()
   await expect(dialog).toContainText('并发配置目录无法写入')
-  await expect(dialog.getByRole('button',{name:/^保\s*存$/})).toBeDisabled()
+  await expect(dialog.getByRole('button',{name:/保\s*存$/})).toBeDisabled()
   expect(posts).toBe(1)
   await close();await open()
   await expect(dialog.getByRole('spinbutton')).toHaveValue('4')
   await save()
   await expect(dialog).toContainText('未收到推理实例的保存确认')
-  await expect(dialog.getByRole('button',{name:/^保\s*存$/})).toBeDisabled()
+  await expect(dialog.getByRole('button',{name:/保\s*存$/})).toBeDisabled()
   expect(posts).toBe(2)
   await close();await open()
   await expect(dialog.getByRole('spinbutton')).toHaveValue('8')
