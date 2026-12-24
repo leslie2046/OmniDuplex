@@ -1,6 +1,7 @@
 """Admin routes for an individual Provider TTS model's voice directory."""
 import asyncio
 import logging
+import json
 from io import BytesIO
 from time import monotonic
 import wave
@@ -13,12 +14,12 @@ from starlette.concurrency import run_in_threadpool
 
 from .access import lock_access
 from .models import Application, ProviderVoice, User
-from .provider_credentials import CredentialError
+from .provider_credentials import CredentialError, decrypt
 from .provider_presets import configured
 from .tts_catalog import (VOICE_SYNC_MODELS, VoiceView, XfyunCredentialError, adapter_for, choice, tts_api_key,
                           upstream_env, voice_directory, voice_sync_scope)
 from .tts_voice_sync import MiniMaxSyncDiagnostic, fetch_voices
-from .volcengine_voice_catalog import list_clone_candidates, query_clone
+from .volcengine_voice_catalog import (list_clone_candidates, query_clone, list_system_voices, openapi_request, SEED3_MODEL, ICL2_MODEL)
 
 import httpx
 from httpx import HTTPStatusError
@@ -97,11 +98,23 @@ def mount_voice_routes(api, cfg, database, admin, owned, owned_model, commit):
             raise HTTPException(409, "voice_sync_unconfigured") from None
         if adapter == "volcengine_seed3" and (not key or key.lstrip().startswith("{")):
             raise HTTPException(409, "voice_sync_unconfigured")
+        catalog_credential = None
+        if p.preset_id == "volcengine":
+            if not p.voice_catalog_ciphertext:
+                raise HTTPException(409, "voice_catalog_unconfigured")
+            try:
+                catalog_credential = json.loads(decrypt(cfg.provider_key_dir, p.issuer, "voice-catalog:" + p.id,
+                                                       p.voice_catalog_ciphertext))
+                if set(catalog_credential) != {"ak", "sk", "project"} or not all(
+                        isinstance(x, str) and x.strip() for x in catalog_credential.values()):
+                    raise ValueError()
+            except (CredentialError, ValueError, TypeError):
+                raise HTTPException(409, "voice_catalog_unconfigured") from None
         values = (p.preset_id, p.base_url, key, m.model_id)
         scope = voice_sync_scope(p, m)
         original_snapshot = m.tts_voice_snapshot
         db.rollback()
-        return values, scope, original_snapshot
+        return values, scope, original_snapshot, catalog_credential
 
     def store_refresh(db, actor, provider_id, model_id, scope, original_snapshot, voices):
         lock_access(db)
@@ -133,7 +146,7 @@ def mount_voice_routes(api, cfg, database, admin, owned, owned_model, commit):
     async def refresh_voices(provider_id: str, model_id: str, actor: User = Depends(admin),
                              db: Session = Depends(database)) -> list[VoiceView]:
         started = monotonic()
-        values, scope, original_snapshot = await run_in_threadpool(prepare_refresh, db, actor, provider_id, model_id, started)
+        values, scope, original_snapshot, catalog_credential = await run_in_threadpool(prepare_refresh, db, actor, provider_id, model_id, started)
         diagnostic = MiniMaxSyncDiagnostic() if values[0] == "minimax" else None
         phase = "catalog"
         try:
@@ -142,15 +155,23 @@ def mount_voice_routes(api, cfg, database, admin, owned, owned_model, commit):
                     voices = await fetch_voices(*values, diagnostic=diagnostic)
                 else:
                     async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
-                        candidates = await list_clone_candidates(client, values[2])
+                        async def request(url, body):
+                            return await openapi_request(client, catalog_credential, url, body)
+                        voices = []
+                        if values[3] == SEED3_MODEL:
+                            phase = "system_catalog"
+                            voices = await list_system_voices(request)
+                        phase = "clone_catalog"
+                        candidates = await list_clone_candidates(request, catalog_credential["project"], values[3])
                         phase = "voice_status"
                         # Bound concurrent requests without a task per directory entry.
-                        voices = []
                         entries = list(candidates.items())
                         for offset in range(0, len(entries), 8):
-                            checked = await asyncio.gather(*(query_clone(client, values[2], vid, name)
+                            checked = await asyncio.gather(*(query_clone(client, values[2], vid, name, model=values[3])
                                                            for vid, name in entries[offset:offset+8]))
                             voices.extend(voice for voice in checked if voice is not None)
+                        if len({v.id for v in voices}) != len(voices):
+                            raise ValueError("Conflicting voice catalog IDs")
         except (httpx.HTTPError, ValueError, KeyError, AttributeError, TypeError, TimeoutError) as exc:
             if diagnostic:
                 diagnostic.report(started, exc)
@@ -189,28 +210,29 @@ def mount_voice_routes(api, cfg, database, admin, owned, owned_model, commit):
         p, m, adapter = target(db, actor, provider_id, model_id)
         if adapter != "volcengine_seed3":
             db.rollback()
-            return None, None
+            return None, None, None
         if not configured(p, m):
             raise HTTPException(409, "voice_sync_unconfigured")
         try:
             key = tts_api_key(cfg, p, m)
         except CredentialError:
             raise HTTPException(409, "voice_sync_unconfigured") from None
-        if not key or key.lstrip().startswith("{"):
+        if not key or (adapter == "volcengine_seed3" and key.lstrip().startswith("{")):
             raise HTTPException(409, "voice_sync_unconfigured")
         scope = voice_sync_scope(p, m)
+        model = m.model_id
         db.rollback()
-        return key, scope
+        return key, scope, model
 
     @api.post(root)
     async def add_voices(provider_id: str, model_id: str, value: VoiceImport, actor: User = Depends(admin),
                          db: Session = Depends(database)) -> list[VoiceView]:
-        key, scope = await run_in_threadpool(prepare_add, db, actor, provider_id, model_id)
+        key, scope, model = await run_in_threadpool(prepare_add, db, actor, provider_id, model_id)
         if key is not None:
             try:
                 async with asyncio.timeout(60), refresh_capacity, httpx.AsyncClient(timeout=10, trust_env=False) as client:
                     for i in range(0, len(value.voices), 8):
-                        checked = await asyncio.gather(*(query_clone(client, key, v.id, v.name)
+                        checked = await asyncio.gather(*(query_clone(client, key, v.id, v.name, model=model)
                                                        for v in value.voices[i:i+8]))
                         if any(voice is None for voice in checked):
                             raise HTTPException(422, "unsupported_voice")

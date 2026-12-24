@@ -113,6 +113,8 @@ def existing_credentials(db, issuer):
     return (
         db.scalar(select(func.count()).select_from(ModelProvider).where(
             ModelProvider.issuer == issuer, ModelProvider.credential_ciphertext.is_not(None)))
+        + db.scalar(select(func.count()).select_from(ModelProvider).where(
+            ModelProvider.issuer == issuer, ModelProvider.voice_catalog_ciphertext.is_not(None)))
         + db.scalar(select(func.count()).select_from(ProviderModel).join(
             ModelProvider, ModelProvider.id == ProviderModel.provider_id).where(
             ModelProvider.issuer == issuer, ProviderModel.credential_ciphertext.is_not(None)))

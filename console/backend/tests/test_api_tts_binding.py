@@ -518,26 +518,68 @@ def test_seed3_existing_key_catalog_scope_preview_and_retirement(setup, monkeypa
     p = f'{PROVIDER_ROOT}/{provider["id"]}'
     rows = {m["model_id"]:m for m in provider["models"]}
     path = p + '/models/' + rows["doubao-seed-tts-3.0"]["id"] + '/voices'
+    icl_path = p + '/models/' + rows["seed-icl-2.0"]["id"] + '/voices'
     assert admin.post(p + "/models",json={"kind":"tts","model_id":"seed-tts-2.0"}).status_code == 422
+    # Existing installations retain bundled presets and manual IDs, but do not
+    # export a speech key as directory authorization.
+    assert admin.post(path+"/refresh").status_code == 409
+    assert len(admin.get(path).json()) == 69
+    assert not admin.get(icl_path).json()
+    catalog_config = {"project":"fixture-project","access_key_id":"fixture-ak","secret_access_key":"fixture-sk"}
+    saved = admin.patch(p,json={"name":"火山引擎","base_url":provider["base_url"],"version":provider["version"],
+                                "voice_catalog":catalog_config})
+    assert saved.is_success, saved.text
+    assert saved.json()["voice_catalog_project"] == "fixture-project"
+    assert "fixture-ak" not in saved.text and "fixture-sk" not in saved.text
+    from app.models import ModelProvider
+    from app.provider_credentials import decrypt
+    engine = create_engine(cfg.database_url.get_secret_value())
+    try:
+        with Session(engine) as db:
+            actual_provider = db.get(ModelProvider, provider["id"])
+            assert actual_provider.voice_catalog_ciphertext != actual_provider.credential_ciphertext
+            assert "fixture-sk" not in actual_provider.voice_catalog_ciphertext
+            assert decrypt(cfg.provider_key_dir, actual_provider.issuer, actual_provider.id,
+                           actual_provider.credential_ciphertext) == "fixture-key"
+            assert json.loads(decrypt(cfg.provider_key_dir, actual_provider.issuer, "voice-catalog:"+actual_provider.id,
+                                      actual_provider.voice_catalog_ciphertext)) == {
+                "ak":"fixture-ak","sk":"fixture-sk","project":"fixture-project"}
+    finally:
+        engine.dispose()
+    assert member.patch(p,json={"name":"火山引擎","base_url":provider["base_url"],"version":saved.json()["version"],
+                                "voice_catalog":catalog_config}).status_code == 403
+    provider = saved.json()
     failure = False
     calls = []
     def upstream(req):
         nonlocal failure
-        assert req.headers["X-Api-Key"] == "fixture-key"
         data = json.loads(req.content)
         calls.append((req.url.host,data))
         if req.url.host == "open.volcengineapi.com":
-            assert data["ProjectName"] == "default"
+            assert "fixture-ak/" in req.headers["Authorization"]
+            assert "fixture-sk" not in str(req.headers)
+            assert "X-Api-Key" not in req.headers
             if failure:
                 return httpx.Response(403)
+            if req.url.params["Action"] == "ListSpeakers":
+                assert data["ResourceIDs"] == []
+                return httpx.Response(200,json={"ResponseMetadata":{},"Result":{"Total":2,"Speakers":[
+                    {"VoiceType":"multi_female_tuanzi_v3_uranus_bigtts","Name":"团子 3.0","ResourceID":"volc.seedtts3.default"},
+                    {"VoiceType":"old-system","Name":"旧","ResourceID":"seed-tts-2.0"}]}})
+            assert data["ProjectName"] == "fixture-project"
             state = data["State"]
-            rows = [{"SpeakerID":"S_clone","Alias":"复刻","State":state},
-                    {"SpeakerID":"S_old","State":state}] if state == "Success" else []
+            seed3 = {"ModelType":5,"ResourceID":"volc.seedtts3.default","SupportedModels":[{"Model":"doubao-seed-tts-3.0"}]}
+            icl2 = {"ModelType":5,"ResourceID":"seed-icl-2.0","SupportedModels":[{"Model":"seed-tts-2.0-standard"}]}
+            rows = [{"SpeakerID":"S_clone","Alias":"复刻","State":state,"ModelTypeDetails":[seed3,icl2]},
+                    {"SpeakerID":"S_old","State":state,"ModelTypeDetails":[icl2]}] if state == "Success" else []
+            # Actual user's success payload in page mode omits NextToken.
             return httpx.Response(200,json={"ResponseMetadata":{},"Result":{"Statuses":rows,
-                                                                            "NextToken":"","TotalCount":len(rows)}})
-        assert req.url.host == "voice.cn-beijing.volces.com"
+                                  "PageNumber":1,"PageSize":100,"TotalCount":len(rows)}})
+        assert req.url.host in {"voice.cn-beijing.volces.com","openspeech.bytedance.com"}
+        assert req.headers["X-Api-Key"] == "fixture-key"
+        assert "Authorization" not in req.headers
         vid = data["speaker_id"]
-        return httpx.Response(200,json={"speaker_id":vid,"status":2,"speaker_status":[{"model_type":4 if vid=="S_old" else 5}]})
+        return httpx.Response(200,json={"speaker_id":vid,"status":2,"speaker_status":[{"model_type":4 if vid=="S_old" and req.url.host=="voice.cn-beijing.volces.com" else 5}]})
     monkeypatch.setattr("app.tts_admin.httpx",SimpleNamespace(HTTPError=httpx.HTTPError,
         AsyncClient=lambda **kw:httpx.AsyncClient(transport=httpx.MockTransport(upstream),**kw)))
     assert member.post(path+"/refresh").status_code == 403
@@ -546,7 +588,11 @@ def test_seed3_existing_key_catalog_scope_preview_and_retirement(setup, monkeypa
     assert result.is_success, result.text
     by_id = {v["id"]:v for v in result.json()}
     assert by_id["S_clone"]["source"] == "clone"
-    assert "S_old" not in by_id and len(by_id) == 70
+    assert "S_old" not in by_id and len(by_id) == 2
+    assert "old-system" not in by_id
+    icl = admin.post(icl_path+"/refresh")
+    assert icl.is_success, icl.text
+    assert {v["id"] for v in icl.json()} == {"S_clone","S_old"}
     assert by_id["multi_female_tuanzi_v3_uranus_bigtts"]["name"] == "团子 3.0"
     failure = True
     assert admin.post(path+"/refresh").status_code == 502
@@ -580,8 +626,78 @@ def test_seed3_existing_key_catalog_scope_preview_and_retirement(setup, monkeypa
     assert actual[0][2].events[0]["model_id"] == "doubao-seed-tts-3.0"
     with wave.open(BytesIO(preview.content)) as audio:
         assert audio.getframerate() == 24000 and audio.readframes(audio.getnframes()) == b"\x01\x02"
+    # ICL2 uses the existing legacy binary WebSocket, not the 3.0 JSON path.
+    import struct
+    from websockets.protocol import State
+    class BinarySocket:
+        state = State.OPEN
+        def __init__(self):
+            self.events = []
+            self.session_id = b""
+            self.audio_sent = False
+        async def send(self, packet):
+            assert packet[:4] == b"\x11\x14\x10\x00"
+            event = struct.unpack_from(">I",packet,4)[0]
+            self.events.append(event)
+            if event == 100:
+                size = struct.unpack_from(">I",packet,8)[0]
+                self.session_id = packet[12:12+size]
+                offset = 12+size
+                length = struct.unpack_from(">I",packet,offset)[0]
+                params = json.loads(packet[offset+4:offset+4+length])
+                assert params["req_params"]["speaker"] == "S_clone"
+        def frame(self,event,payload=b"{}",audio=False):
+            sid = self.session_id if event != 50 else b"connection-id"
+            header = b"\x11\xb4\x00\x00" if audio else b"\x11\x94\x10\x00"
+            return header + struct.pack(">II",event,len(sid)) + sid + struct.pack(">I",len(payload)) + payload
+        async def recv(self):
+            if 100 not in self.events:
+                return self.frame(50)
+            if not getattr(self,"started",False):
+                self.started=True
+                return self.frame(150)
+            if not self.audio_sent:
+                while 200 not in self.events:
+                    await asyncio.sleep(0)
+                self.audio_sent=True
+                return self.frame(352,b"\x01\x02",audio=True)
+            while 102 not in self.events:
+                await asyncio.sleep(0)
+            return self.frame(152)
+        async def close(self):
+            self.state = State.CLOSED
+    async def connect_binary(url, **kwargs):
+        assert url == "wss://openspeech.bytedance.com/api/v3/tts/bidirection"
+        assert kwargs["additional_headers"]["X-Api-Resource-Id"] == "seed-icl-2.0"
+        assert kwargs["additional_headers"]["X-Api-Key"] == "fixture-key"
+        assert "Authorization" not in kwargs["additional_headers"]
+        return BinarySocket()
+    monkeypatch.setattr("omniduplex_native.api_tts.connect",connect_binary)
+    icl_preview = admin.post(icl_path+"/preview",json={"voice":"S_clone"})
+    assert icl_preview.is_success, icl_preview.text
+    with wave.open(BytesIO(icl_preview.content)) as audio:
+        assert audio.getframerate() == 24000 and audio.readframes(audio.getnframes()) == b"\x01\x02"
+    # Unrelated edits preserve directory secrets; changing project explicitly
+    # invalidates snapshots for both models, without sending AK/SK back.
+    current = next(x for x in admin.get(PROVIDER_ROOT).json()["providers"] if x["id"]==provider["id"])
+    retained = admin.patch(p,json={"name":"火山引擎","base_url":current["base_url"],"version":current["version"]})
+    assert retained.is_success and retained.json()["voice_catalog_project"] == "fixture-project"
+    assert "S_clone" in {v["id"] for v in admin.get(path).json()}
+    changed = admin.patch(p,json={"name":"火山引擎","base_url":current["base_url"],"version":retained.json()["version"],
+                                 "voice_catalog":{"project":"fixture-other"}})
+    assert changed.is_success and changed.json()["voice_catalog_project"] == "fixture-other"
+    assert "S_clone" not in {v["id"] for v in admin.get(path).json()}
+    assert "S_clone" not in {v["id"] for v in admin.get(icl_path).json()}
     # Replacing the synthesis credential invalidates the old account snapshot.
     current = next(x for x in admin.get(PROVIDER_ROOT).json()["providers"] if x["id"]==provider["id"])
     assert admin.patch(p,json={"name":"火山引擎","base_url":current["base_url"],"version":current["version"],
                               "api_key":"replacement-key"}).is_success
     assert "S_clone" not in {v["id"] for v in admin.get(path).json()}
+
+    current = next(x for x in admin.get(PROVIDER_ROOT).json()["providers"] if x["id"]==provider["id"])
+    clear = admin.patch(p,json={"name":"火山引擎","base_url":current["base_url"],"version":current["version"],
+                               "voice_catalog":None})
+    assert clear.is_success and clear.json()["voice_catalog_project"] is None
+    assert clear.json()["has_api_key"] is True
+    assert admin.post(path+"/refresh").status_code == 409
+    assert "S_manual" in {v["id"] for v in admin.get(path).json()}

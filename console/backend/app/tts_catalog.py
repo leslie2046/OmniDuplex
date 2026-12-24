@@ -35,12 +35,11 @@ TTS_ADAPTERS = {"vllm": "vllm", "minimax": "minimax", "openai": "openai",
 QWEN_TTS_ADAPTERS = ("qwen_audio", "qwen_realtime", "cosyvoice")
 VOICE_SYNC_MODELS = {
     "minimax": {"speech-2.8-hd", "speech-2.8-turbo"},
-    "volcengine": {"doubao-seed-tts-3.0"},
+    "volcengine": {"doubao-seed-tts-3.0", "seed-icl-2.0"},
     "qwen": {"qwen-audio-3.1-tts-flash", "cosyvoice-v3.5-flash", "cosyvoice-v3.5-plus"},
 }
 CURRENT_TTS_MODELS = {
     **VOICE_SYNC_MODELS,
-    "volcengine": VOICE_SYNC_MODELS["volcengine"] | {"seed-icl-2.0"},
     "qwen": VOICE_SYNC_MODELS["qwen"] | {"qwen3-tts-flash-realtime"},
 }
 
@@ -52,6 +51,8 @@ def listed_tts_model(preset, model):
 def voice_sync_scope(provider, model):
     # Scope the persisted catalog to the effective account and regional endpoint.
     value = json.dumps([provider.base_url, model.model_id, model.credential_ciphertext or provider.credential_ciphertext])
+    if getattr(provider, "preset_id", None) == "volcengine" and getattr(provider, "voice_catalog_ciphertext", None):
+        value += json.dumps(provider.voice_catalog_ciphertext)
     return hashlib.sha256(value.encode()).hexdigest()
 
 
@@ -182,7 +183,8 @@ def voice_directory(db, model, provider, adapter):
     snapshot = voice_snapshot(provider, model)
     synced = {voice["id"]: VoiceView.model_validate(voice) for voice in snapshot["voices"]} if snapshot else {}
     # MiniMax supplies the system directory. Keep bundled voices until the first successful refresh.
-    presets = ([] if snapshot and adapter == "minimax" else profile.get("voices", []))
+    replace_system = snapshot and (adapter == "minimax" or (adapter == "volcengine_seed3" and any(v.source == "system" for v in synced.values())))
+    presets = [] if replace_system else profile.get("voices", [])
     voices = {voice.id: voice for voice in official_voices({**profile, "voices": presets})}
     voices.update(synced)
     rows = db.scalars(select(ProviderVoice).where(ProviderVoice.model_id == model.id)
