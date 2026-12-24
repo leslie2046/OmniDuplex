@@ -19,18 +19,23 @@ type Row = {
   tool?:string
 }
 type Group = { id:string; label: string; rows: Row[] }
-type Timing = {input?: InputTiming; packet?: PacketTiming; typed: boolean}
+type Timing = {input?: InputTiming; packet?: PacketTiming; typed: boolean;gateway?:{ttft_ms:number|null;ttfa_ms:number|null}}
 
-function latencyRows({input,packet,typed}:Timing) {
+function latencyRows({input,packet,typed,gateway}:Timing) {
   const speech = typed ? input?.startedAt : input?.speechEndAt
   const origin = speech ?? input?.startedAt
   const add = (name:string,start:number|undefined,end:number|undefined,estimate=false):Row => {
     const valid = elapsed(start,end) !== null && elapsed(origin,start) !== null
     return {id:name,label:name,start:valid ? elapsed(origin,start) : null,end:valid ? elapsed(origin,end) : null,estimate}
   }
+  // Gateway duration has its own measurement clock. Place on the gateway's independent axis,
+  // not on the client speech-end timeline as if the clocks were synchronized.
+  const authoritative=(label:string,value:number|null|undefined):Row=>({
+    id:label,label,start:typeof value==='number'?0:null,end:typeof value==='number'?value:null
+  })
   return [
-    add('TTFT',input?.startedAt,packet?.textAt),
-    add('TTFA',input?.startedAt,packet?.audioAt),
+    authoritative('TTFT',gateway?.ttft_ms),
+    authoritative('TTFA',gateway?.ttfa_ms),
     add('E2E-TTFT',speech,packet?.textAt,!typed),
     add('E2E-TTFA',speech,packet?.audioAt,!typed),
   ]
@@ -40,8 +45,8 @@ const number = (value:number|null) => value === null ? '—' : String(Math.round
 const duration = (row:Row,format=number) => row.start === null || row.end === null ? '—'
   : (row.estimate?'≈':row.complete===false?'≥':'')+format(row.end-row.start)
 
-export function LatencySummary({input,packet,typed}:Timing){
-  return <span className="pgLatency">{latencyRows({input,packet,typed}).map(row=>
+export function LatencySummary({input,packet,typed,gateway}:Timing){
+  return <span className="pgLatency">{latencyRows({input,packet,typed,gateway}).map(row=>
     <span key={row.id}>{row.label} {duration(row)}{row.end!==null?' ms':''}</span>)}</span>
 }
 
@@ -241,7 +246,8 @@ export function PlaygroundResponse(props:DetailTiming){
   const {groups,requestIndex,aligned,independent,status}=timelineGroups(props,now)
   const latency=latencyRows(props)
   const firstPacket=latency.reduce<number|null>((latest,row)=>row.end===null?latest:Math.max(latest??0,row.end),null)
-  if(!input?.ignored)groups.push({id:'client-latency',label:'首包延迟 · '+(typed?'文字提交':'ASR 完成事件'),rows:latency})
+  if(!input?.ignored)groups.push({id:'client-latency',label:'首包延迟 · 网关独立零点',rows:latency.slice(0,2)})
+  if(!input?.ignored)groups.push({id:'client-e2e',label:'E2E · 客户端估算零点',rows:latency.slice(2)})
   const explanation=status==='已忽略'?'响应判定已确认本次输入无需回应。此轮到此结束，未生成文字或音频。':
     status==='已打断'?'已保留打断前的观测。后续输入单独计时。':
     status==='未关联'?'无法确认属于哪条输入，仅显示本次请求的观测。':
@@ -266,7 +272,7 @@ export function PlaygroundResponse(props:DetailTiming){
     </section>
     <details className="turnInfo"><summary>关联与计时说明</summary>
       {turn?.input.inputId&&<p>输入 ID <code>{turn.input.inputId}</code></p>}
-      <p>{typed?'文字从本次提交起算，E2E 同值。':'语音 TTFT / TTFA 从 ASR 完成起算，E2E 从估算发声结束起算。'}
+      <p>{typed?'TTFT / TTFA 从网关收到本次文字提交起算。':'语音 TTFT / TTFA 从网关收到 ASR 最终转写起算，E2E 仍按客户端原有估算。'}
         首包取本轮最早的有效文字和音频，排除工具参数与空白字符。工具按实际调用单独记录，重叠时间不累加。</p>
     </details>
   </>

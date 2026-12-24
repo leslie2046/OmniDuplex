@@ -1,5 +1,7 @@
 """Bounded gateway observations. Private messages stay separate from performance traces."""
 import asyncio
+import base64
+import binascii
 import hashlib
 import logging
 import math
@@ -171,11 +173,13 @@ class ResponseObservation:
     native_requests_truncated: bool = False
     usage: tuple | None = None
     input_ambiguous: bool = False
+    tool_pending: bool = False
+    last_latency: tuple | None = None
     reply: Reply = field(default_factory=Reply, repr=False)
 
 
 class Collector:
-    def __init__(self, session_id, emit, *, clock=monotonic, history=False, browser=False, provider_usage=False, provider_asr=False):
+    def __init__(self, session_id, emit, *, clock=monotonic, history=False, browser=False, provider_usage=False, provider_asr=False, latency=None):
         self.session_id, self.emit, self.clock = session_id, emit, clock
         self.history = history
         self.inputs = OrderedDict()
@@ -187,12 +191,13 @@ class Collector:
         self.live_response_ids = OrderedDict()
         self.provider_usage = provider_usage
         self.provider_asr = provider_asr
+        self.latency = latency
         self.usage_seen = OrderedDict()
 
     def ref(self, kind, value):
         return hashlib.sha256((self.session_id + "\0" + kind + "\0" + value).encode()).hexdigest()
 
-    def upload(self, event):
+    def upload(self, event, stamp=None):
         # Text anchor is the forwarded user item, not response.create or a tool result.
         item = obj(event.get("item"))
         if event["type"] == "conversation.item.create" and item.get("type") == "message" and item.get("role") == "user":
@@ -209,7 +214,7 @@ class Collector:
                         break
             if text.strip():
                 if key:
-                    bounded_put(self.inputs, key, InputObservation("text", self.clock()), 128)
+                    bounded_put(self.inputs, key, InputObservation("text", self.clock() if stamp is None else stamp), 128)
                 if self.history:
                     self.emit(message(self.session_id, self.ref("input", key or uuid4().hex), "user", text))
 
@@ -229,12 +234,12 @@ class Collector:
             "session_id": self.session_id, "input_ref": self.ref("input", item) if item else None,
             "observed_at": now(), "status": status, "total_ms": duration}))
 
-    def observe(self, event):
+    def observe(self, event, stamp=None):
         t = event.get("type")
         if t == ASR_OBSERVATION_EVENT:
             self.observe_asr(event)
             return
-        stamp = self.clock()
+        stamp = self.clock() if stamp is None else stamp
         response = obj(event.get("response"))
         rid = identifier(event.get("response_id")) or identifier(response.get("id"))
         if t in {"session.created", "session.updated"} and not self.ready:
@@ -299,8 +304,9 @@ class Collector:
                 row.input_id = next(iter(refs))
         if self.history and (t in TEXT_EVENTS or t in TEXT_DONE):
             row.reply.receive(event)
-        if t in TEXT_EVENTS and row.first_text is None:
-            delta = event.get("delta")
+        if t in (TEXT_EVENTS | TEXT_DONE) and row.first_text is None:
+            # A final reply is fallback only when no nonblank delta was observed.
+            delta = event.get("delta") if t in TEXT_EVENTS else event.get("text") or event.get("transcript") or event.get("delta")
             if isinstance(delta, str) and delta.strip():
                 row.first_text = stamp
         if t in AUDIO_EVENTS and row.first_audio is None:
@@ -309,7 +315,25 @@ class Collector:
                     and re.fullmatch(r'[A-Za-z0-9+/]+={0,2}', data)):
                 size = len(data) // 4 * 3 - (2 if data.endswith('==') else 1 if data.endswith('=') else 0)
                 if size > 0 and size % 2 == 0:
-                    row.first_audio = stamp
+                    try:
+                        decoded = base64.b64decode(data, validate=True)
+                    except (ValueError, binascii.Error):
+                        decoded = b""
+                    if len(decoded) == size:
+                        row.first_audio = stamp
+        if (t.startswith("response.function_call_arguments.") or
+                (t in {"response.output_item.added", "response.output_item.done"}
+                 and obj(event.get("item")).get("type") == "function_call")):
+            row.tool_pending = True
+        if self.latency and (row.first_text is not None or row.first_audio is not None):
+            source = self.inputs.get(row.input_id)
+            at = source.at if source else None
+            metrics = (span(at, row.first_text), span(at, row.first_audio))
+            if metrics != row.last_latency:
+                row.last_latency = metrics
+                # Response ID already visible on this socket; no input ID or content.
+                self.latency({"type": "console.performance.first_packet", "response_id": rid,
+                              "ttft_ms": metrics[0], "ttfa_ms": metrics[1]})
         # Legacy upstream response aggregate is kept for compatibility only.
         merge_stages(row.stages, stage_snapshot(event))
         # Group request-local snapshots only when the native service explicitly
@@ -328,9 +352,13 @@ class Collector:
             status = response.get("status")
             if status not in ("completed", "cancelled", "failed", "incomplete"):
                 status = "incomplete"
-            self.finish(rid, status, response)
+            output = response.get("output")
+            if (event.get("console_mcp_pending") is True or (isinstance(output, list) and any(
+                    obj(item).get("type") == "function_call" for item in output))):
+                row.tool_pending = True
+            self.finish(rid, status, response, stamp)
 
-    def finish(self, rid, status, response=None):
+    def finish(self, rid, status, response=None, stamp=None):
         row = self.active.pop(rid)
         bounded_put(self.seen, rid, True, 4096)
         source = self.inputs.get(row.input_id)
@@ -370,7 +398,8 @@ class Collector:
             "endpoint_to_audio_ms": span(endpoint, row.first_audio),
             "input_tokens": pair[0] if pair else None, "output_tokens": pair[1] if pair else None,
             "token_source": token_source, "stages": row.stages,
-            "trace_detail": {"gateway": gateway_timeline(row, source, self.clock()),
+            "trace_detail": {"gateway": gateway_timeline(row, source, self.clock() if stamp is None else stamp),
+                "turn_pending": status == "completed" and row.tool_pending,
                 "native_requests": [{"request_ref": ref, "stages": values} for ref, values in row.native_requests.items()],
                 "native_requests_truncated": row.native_requests_truncated},
         }))
@@ -479,8 +508,9 @@ class TraceWriter:
         self.queue = asyncio.Queue(maxsize=256)
         self.dropped = 0
         self.live = []
+        self.latencies = []
         self.collector = Collector(session_id, self.enqueue, history=True, browser=browser, provider_usage=provider_usage,
-                                   provider_asr=provider_asr)
+                                   provider_asr=provider_asr, latency=self.latencies.append if browser else None)
         self.task = asyncio.create_task(self.run())
 
     def enqueue(self, value):
@@ -495,6 +525,11 @@ class TraceWriter:
 
     def drain(self):
         rows, self.live = self.live, []
+        return rows
+
+    def drain_latency(self):
+        rows = self.latencies[:]
+        self.latencies.clear()
         return rows
 
     def live_event(self, row):
@@ -516,15 +551,15 @@ class TraceWriter:
             self.dropped += 1
             return False
 
-    def upload(self, event):
+    def upload(self, event, stamp=None):
         try:
-            self.collector.upload(event)
+            self.collector.upload(event, stamp)
         except Exception:
             self.dropped += 1
 
-    def observe(self, event):
+    def observe(self, event, stamp=None):
         try:
-            self.collector.observe(event)
+            self.collector.observe(event, stamp)
         except Exception:
             self.dropped += 1
 

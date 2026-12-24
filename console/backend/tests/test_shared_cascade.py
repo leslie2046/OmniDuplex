@@ -75,7 +75,7 @@ class SharedGatewayTests(unittest.TestCase):
             return {"type": "websocket.receive", "text": json.dumps(frame)}
 
         socket = NS(receive=receive, send_text=AsyncMock())
-        trace = Mock(close=AsyncMock(), drain=Mock(return_value=[]))
+        trace = Mock(close=AsyncMock(), drain=Mock(return_value=[]), drain_latency=Mock(return_value=[]))
         with patch.object(gateway, "TraceWriter", return_value=trace), patch.object(gateway, "SessionPolicy"):
             cfg = settings()
             reason, _ = await gateway.relay(socket, Upstream(), None, cfg, grant)
@@ -174,7 +174,7 @@ class SharedOwnershipTests(unittest.TestCase):
             start, cancelled = asyncio.Event(), asyncio.Event()
             queue = asyncio.Queue()
             queue.put_nowait({"type": "session.update", "session": {}})
-            trace = Mock(close=AsyncMock(), drain=Mock(return_value=[]))
+            trace = Mock(close=AsyncMock(), drain=Mock(return_value=[]), drain_latency=Mock(return_value=[]))
 
             class Upstream:
                 async def send(self, raw):

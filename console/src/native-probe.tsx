@@ -48,11 +48,11 @@ export default function NativeProbe({session,monitorId,drained}:{session:Session
   const blocked=!drained||query.isPending||query.isError||active||busy||!!cooling
   return <section aria-label="Native 实际生成探测">
     <div className="title"><h3>Native 实际生成探测</h3>{result&&!query.isError&&<Tag>{labels[result.state]}</Tag>}</div>
-    <Notice>仅在维护排空后执行固定合成测试，不使用用户消息。文本与音频模式验证文本输入到模型生成及语音输出，不覆盖麦克风、流式 ASR、打断或完整双工链路。</Notice>
+    <Notice>仅在维护排空后执行固定合成测试，不使用用户消息。文本与音频模式验证文本输入到模型生成及语音输出，不覆盖麦克风、流式 ASR、打断或完整双工链路。首字、首音是 Native 直连探测端观测，不计入网关 TTFT/TTFA。</Notice>
     {query.isPending?<Spin/>:query.isError?<Alert type="error" message="无法读取探测结果" action={<Button onClick={()=>{void query.refetch()}}>重试</Button>}/>:<>
       {result?<dl>
         <dt>最近探测</dt><dd>{formatTime(result.started_at)} · {result.mode==='text'?'文本':'文本与音频'}</dd>
-        <dt>TTFT</dt><dd>{ms(result.ttft_ms)}</dd><dt>TTFA</dt><dd>{ms(result.ttfa_ms)}</dd><dt>总耗时</dt><dd>{ms(result.total_ms)}</dd>
+        <dt>直连首字</dt><dd>{ms(result.ttft_ms)}</dd><dt>直连首音</dt><dd>{ms(result.ttfa_ms)}</dd><dt>总耗时</dt><dd>{ms(result.total_ms)}</dd>
         {result.code&&result.code!=='ok'&&<><dt>结果原因</dt><dd>{codes[result.code]??'未确认'}</dd></>}
       </dl>:<Notice>尚无实际生成探测记录。</Notice>}
       {!drained&&<Notice>请先暂停接入并等待网关会话排空。</Notice>}

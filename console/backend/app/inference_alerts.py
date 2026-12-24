@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from .gpu_history import digest, monitor_ref
 from .inference import probe_health
+from .turn_latency import completed_turn_latency
 from .alert_policies import default_policy, load_policies
 from .alert_webhooks import enqueue
 from .inference_runtime import probe
@@ -70,15 +71,23 @@ def monitor_observations(name, scope, view, stamp, policy=None):
 
 def performance_observations(db, issuer, stamp, policies=None):
     r, s = RealtimeResponse, RealtimeSession
-    valid = (r.status == "completed") & r.ttfa_ms.is_not(None)
-    rows = db.execute(select(s.model,
-        func.percentile_cont(.95).within_group(r.ttfa_ms).filter(valid),
-        func.count(r.id).filter(valid), func.count(r.id).filter(r.status=="failed"), func.count(r.id))
+    scope = select(s.id).join(User, User.id == s.user_id).where(User.issuer == issuer,
+        s.model.in_(("cascade","aura","minicpm-o"))).subquery()
+    turn = completed_turn_latency(scope)
+    latencies = {model:(p95,n) for model,p95,n in db.execute(select(s.model,
+        func.percentile_cont(.95).within_group(turn.c.ttfa_ms), func.count(turn.c.ttfa_ms))
+        .join(turn, turn.c.session_id == s.id)
+        .where(turn.c.ended_at>=stamp-timedelta(hours=24),turn.c.ended_at<stamp)
+        .group_by(s.model))}
+    responses = {model:(failed,total) for model,failed,total in db.execute(select(s.model,
+        func.count(r.id).filter(r.status=="failed"), func.count(r.id))
         .join(s,s.id==r.session_id).join(User,User.id==s.user_id)
         .where(User.issuer==issuer,r.ended_at>=stamp-timedelta(hours=24),r.ended_at<stamp,
                r.status.in_(("completed","failed")),s.model.in_(("cascade","aura","minicpm-o")))
-        .group_by(s.model)).all()
-    for service,p95,n,failed,total in rows:
+        .group_by(s.model))}
+    for service in sorted(latencies.keys() | responses.keys()):
+        p95,n = latencies.get(service,(None,0))
+        failed,total = responses.get(service,(0,0))
         policy = (policies or {}).get(service) or default_policy(service)
         yield observe(service,service,service,"ttfa_high","warning",p95>=policy.ttfa_ms if n>=policy.min_samples and p95 is not None else None,stamp)
         yield observe(service,service,service,"failure_rate_high","warning",failed*100>=total*policy.failure_percent if total>=policy.min_samples else None,stamp)

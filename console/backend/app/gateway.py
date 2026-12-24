@@ -1,4 +1,5 @@
 import asyncio
+from time import monotonic
 import json
 from contextlib import suppress
 from dataclasses import dataclass, field
@@ -261,6 +262,7 @@ async def relay(socket, upstream, engine, cfg, grant):
         nonlocal route_update_sent, initial_parameters, semantic_requested
         while True:
             message = await socket.receive()
+            received_tick = monotonic()
             if message["type"] == "websocket.disconnect":
                 return "client_closed", 1000
             raw = message.get("text")
@@ -349,7 +351,7 @@ async def relay(socket, upstream, engine, cfg, grant):
                 return "invalid_frame", 1008
             if not mcp:
                 if event["type"] == "conversation.item.create":
-                    trace.upload(event)
+                    trace.upload(event, received_tick)
                 await upstream.send(payload)
                 continue
             try:
@@ -359,7 +361,7 @@ async def relay(socket, upstream, engine, cfg, grant):
                         continue
                     if await mcp.input(event):
                         if event["type"] == "conversation.item.create":
-                            trace.upload(event)
+                            trace.upload(event, received_tick)
                         await mcp.send(event)
                     await mcp.maybe_follow()
             except (ValueError, RecursionError, TimeoutError):
@@ -368,15 +370,19 @@ async def relay(socket, upstream, engine, cfg, grant):
     async def download():
         nonlocal initial_parameters
         async for raw in upstream:
+            received_tick = monotonic()
             if not isinstance(raw, str):
                 return "upstream_error", 1011
             event = parse_event(raw)
+            # Only this authenticated Gateway can publish its measurement events.
+            if event["type"].startswith("console.performance."):
+                continue
             if guard and not mcp and not guard.download(event):
                 continue
             if event["type"] == ASR_OBSERVATION_EVENT:
                 # Private Native telemetry, never forwarded to SDK/browser/MCP.
                 if grant.asr_binding and route_ready.is_set():
-                    trace.observe(event)
+                    trace.observe(event, received_tick)
                 continue
             if route_update_sent and event["type"] == "session.updated" and (shared or grant.asr_binding or grant.tts_binding):
                 session = event.get("session")
@@ -409,7 +415,9 @@ async def relay(socket, upstream, engine, cfg, grant):
                     turn_ready.set()
                 raw = json.dumps(event, allow_nan=False, separators=(",", ":"))
             if not mcp:
-                await socket.send_text(to_public(raw, grant.model, trace.observe))
+                await socket.send_text(to_public(raw, grant.model, lambda item: trace.observe(item, received_tick)))
+                for metric in trace.drain_latency():
+                    await socket.send_json(metric)
                 for row in trace.drain():
                     await socket.send_json(trace.live_event(row))
                 continue
@@ -417,8 +425,10 @@ async def relay(socket, upstream, engine, cfg, grant):
                 if guard and not guard.download(event):
                     continue
                 event = await mcp.observe(raw)
-                trace.observe(event)
+                trace.observe(event, received_tick)
                 await socket.send_text(to_public(json.dumps(event, allow_nan=False), grant.model))
+                for metric in trace.drain_latency():
+                    await socket.send_json(metric)
                 for row in trace.drain():
                     await socket.send_json(trace.live_event(row))
         return "upstream_closed", 1000

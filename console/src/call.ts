@@ -19,6 +19,7 @@ export const PLAYGROUND_ACTIVE_INPUT_RMS=.008
 export type ToolRecord = {call_id:string;name:string;request_id:string;status:string;startedAt?:number;endedAt?:number;elapsed_ms?:number;responseId?:string;inputId?:string;arguments?:string;output?:string}
 export type InputTiming={startedAt?:number;endpointAt?:number;speechEndAt?:number;ignored?:LiveTrace['stages']}
 export type PacketTiming={textAt?:number;audioAt?:number}
+export type GatewayLatency={ttft_ms:number|null;ttfa_ms:number|null}
 type OutputAck={request_id:string;audio:boolean;can_update:boolean}
 export type OutputMode={audio:boolean;canUpdate:boolean;pending?:boolean;unknown?:boolean;message?:string}
 type Events = {
@@ -29,6 +30,7 @@ type Events = {
   tool?:(record:ToolRecord)=>void
   inputTiming?:(id:string,timing:InputTiming)=>void
   packetTiming?:(id:string,timing:PacketTiming)=>void
+  gatewayLatency?:(id:string,timing:GatewayLatency)=>void
   level?:(rms:number)=>void
   waiting:(value:boolean)=>void
   interruptible?:(value:boolean)=>void
@@ -398,7 +400,7 @@ export class Call {
   private receive(e:RealtimeInputReference & {type:string,response_id?:string,response?:{id:string,status:string,status_details?:{reason?:unknown}},item_id?:string,
     console_playground_output?:OutputAck,console_playground_turn?:{request_id:string;parameters:TurnParameters},
     session?:{omniduplex_semantic_interrupt?:boolean},reason?:string,metadata?:{input_item_id?:string,response_id?:string},
-    input_item_id?:string,console_mcp_pending?:boolean,console_response_id?:string,event?:{semantic_interrupt_pending?:boolean},trace?:LiveTrace,playback_response_id?:string,error?:{code?:string},call_id?:string,name?:string,request_id?:string,status?:string,elapsed_ms?:number,delta?:string,text?:string,transcript?:string,audio?:string,sample_rate_hz?:number,arguments?:string,output?:string,item?:{id?:string},is_final?:boolean},received:number) {
+    input_item_id?:string,console_mcp_pending?:boolean,console_response_id?:string,event?:{semantic_interrupt_pending?:boolean},trace?:LiveTrace,ttft_ms?:unknown,ttfa_ms?:unknown,playback_response_id?:string,error?:{code?:string},call_id?:string,name?:string,request_id?:string,status?:string,elapsed_ms?:number,delta?:string,text?:string,transcript?:string,audio?:string,sample_rate_hz?:number,arguments?:string,output?:string,item?:{id?:string},is_final?:boolean},received:number) {
     const type=e.type
     this.timing.observe(e,received)
     if(type==='console.output.error'){
@@ -492,9 +494,17 @@ export class Call {
     }
     if(type==='response.done'&&e.response?.status==='failed'&&!recoverableFailed)
       return this.stop('推理服务未能完成这一条回复。请重新开始通话后重试。')
+    if(type==='console.performance.first_packet') {
+      const measured=(value:unknown):value is number|null=>value===null||(typeof value==='number'&&Number.isInteger(value)&&value>=0&&value<=86400000)
+      if(id&&measured(e.ttft_ms)&&measured(e.ttfa_ms))this.events.gatewayLatency?.(id,{ttft_ms:e.ttft_ms,ttfa_ms:e.ttfa_ms})
+      return
+    }
     if(type==='console.performance.response') {
       if(e.trace&&typeof e.trace.id==='string'&&e.trace.stages&&typeof e.trace.stages==='object') {
-        this.events.performance?.({...e.trace,responseId:realtimeId(e.console_response_id)??realtimeId(e.playback_response_id)})
+        const responseId=realtimeId(e.console_response_id)??realtimeId(e.playback_response_id)
+        this.events.performance?.({...e.trace,responseId})
+        // Old Gateways may report only on response.done; never use client timings as fallback.
+        if(responseId&&e.trace.ttft_ms!==undefined&&e.trace.ttfa_ms!==undefined)this.events.gatewayLatency?.(responseId,{ttft_ms:e.trace.ttft_ms,ttfa_ms:e.trace.ttfa_ms})
         this.timing.offer(e.playback_response_id,e.trace.id)
       }
       return

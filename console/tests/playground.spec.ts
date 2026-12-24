@@ -615,7 +615,7 @@ test('Playground 按协议标识关联气泡与性能，保留无关联、取消
   const open=a.getByRole('button',{name:'第 1 轮性能指标'})
   await open.click()
   let drawer=page.getByRole('dialog')
-  await expect(drawer).toContainText('首包延迟 · 文字提交')
+  await expect(drawer).toContainText('首包延迟 · 网关独立零点')
   await expect(drawer.getByText('模型 Stage')).toHaveCount(0)
   await page.keyboard.press('Escape')
   await expect(open).toBeFocused()
