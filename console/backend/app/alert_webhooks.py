@@ -226,16 +226,18 @@ def prepare_request(delivery_id,payload,channel,seconds):
             "事件: "+payload["event_id"],
         ])
         if channel.format=="feishu":
-            signature=base64.b64encode(hmac.new((timestamp+"\n"+secret).encode(),b"",hashlib.sha256).digest()).decode()
-            data={"msg_type":"text","content":{"text":message},"timestamp":timestamp,"sign":signature}
+            data={"msg_type":"text","content":{"text":message}}
+            if secret:
+                signature=base64.b64encode(hmac.new((timestamp+"\n"+secret).encode(),b"",hashlib.sha256).digest()).decode()
+                data.update({"timestamp":timestamp,"sign":signature})
         else:
             data={"msgtype":"text","text":{"content":message}}
-            if channel.format=="dingtalk":
+            if channel.format=="dingtalk" and secret:
                 millis=str(int(seconds*1000))
                 signature=base64.b64encode(hmac.new(secret.encode(),(millis+"\n"+secret).encode(),hashlib.sha256).digest()).decode()
                 url=url.copy_merge_params({"timestamp":millis,"sign":signature})
     body=json.dumps(data,ensure_ascii=False,sort_keys=True,separators=(",",":")).encode()
-    if channel.format=="generic":
+    if channel.format=="generic" and secret:
         signature=hmac.new(secret.encode(),timestamp.encode()+b"."+body,hashlib.sha256).hexdigest()
         headers.update({"X-OmniDuplex-Timestamp":timestamp,"X-OmniDuplex-Signature":"sha256="+signature})
     return url,body,headers
@@ -278,7 +280,7 @@ async def deliver(client,delivery_id,payload,channel,*,worker=False):
         async with asyncio.timeout(10):
             if managed:
                 pinned,host=await pinned_url(url)
-                headers["Host"]=host
+                headers["Host"]=host if pinned.port in (None,443) else f"{host}:{pinned.port}"
                 # Dedicated connection: no pool reuse across original TLS names.
                 # Direct HTTP transport avoids the client INFO log which
                 # would otherwise contain the credential-bearing request URL.
@@ -483,7 +485,10 @@ def webhook_router(cfg,database,admin):
             # A new destination or protocol must never inherit the secret
             # from a previously saved endpoint without explicit replacement.
             changed=old is None or endpoint!=old.endpoint.get_secret_value() or value.format!=old.format
-            if changed and old and value.format!="wecom" and value.signing_secret is None:
+            # An explicitly empty SecretStr is the deliberate unsigned mode.
+            # Omitted credentials retain a previously saved signature only
+            # when the destination/protocol has not changed.
+            if changed and old and old.signing_secret.get_secret_value() and value.format!="wecom" and value.signing_secret is None:
                 raise ValueError
             if value.format=="wecom":
                 secret=""

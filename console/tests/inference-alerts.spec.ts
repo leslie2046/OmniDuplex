@@ -201,3 +201,59 @@ test('管理员创建托管渠道，测试通知只显式排队并在通知记�
   await page.setViewportSize({width:390,height:844})
   await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
 })
+
+test('Webhook 渠道类型同列对齐，非443地址与可选密钥，明确清除而非留空清除',async({page})=>{
+  await page.route('**/api/me',r=>r.fulfill({json:{user:{id:1,name:'管理员',role:'admin',status:'active',version:1},csrf:'test'}}))
+  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:[]}))
+  const stored={name:'已签名渠道',format:'generic',source:'console',managed_id:'signed',host:'example.test',signed:true,version:1,enabled:true,services:[],critical_only:false}
+  let channels:object[]=[stored]
+  await page.route('**/api/admin/inference/webhook-deliveries',r=>r.fulfill({json:{channels,deliveries:[]}}))
+  await page.route('**/api/admin/inference/webhook-managed-channels',r=>{
+    const value=r.request().postDataJSON()
+    expect(value.endpoint).toBe('https://example.test:8443/hooks')
+    expect(value).not.toHaveProperty('signing_secret')
+    channels=[...channels,{...stored,name:'无签名渠道',managed_id:'unsigned',signed:false,enabled:false}]
+    return r.fulfill({status:201,json:channels[1]})
+  })
+  let patchCount=0
+  await page.route('**/api/admin/inference/webhook-managed-channels/signed',r=>{
+    const value=r.request().postDataJSON()
+    patchCount++
+    if(patchCount===1) expect(value).not.toHaveProperty('signing_secret')
+    else expect(value.signing_secret).toBe('')
+    channels=[{...stored,version:patchCount+1,signed:patchCount===1,enabled:patchCount===1},channels[1]]
+    return r.fulfill({json:channels[0]})
+  })
+  await page.goto('/settings/alerts')
+  const region=page.getByRole('region',{name:'Webhook 通知'})
+  await region.getByRole('button',{name:'添加渠道'}).click()
+  const drawer=page.getByRole('dialog',{name:'添加通知渠道'})
+  await drawer.getByLabel('渠道名称').fill('无签名渠道')
+  await drawer.getByLabel('Webhook 地址（HTTPS）').fill('https://example.test:8443/hooks')
+  const position=await drawer.locator('.alertSettingsEditor').evaluate(el=>{
+    const name=el.querySelector('label .ant-input')!.getBoundingClientRect()
+    const select=el.querySelector('label .ant-select')!.getBoundingClientRect()
+    const endpoint=el.querySelector('label .ant-input-affix-wrapper')!.getBoundingClientRect()
+    return [Math.abs(name.left-select.left),Math.abs(endpoint.left-select.left),Math.abs(name.width-select.width)]
+  })
+  expect(position.every(v=>v<=1)).toBeTruthy()
+  await expect(drawer.getByRole('button',{name:'保存渠道'})).toBeEnabled()
+  await drawer.getByRole('button',{name:'保存渠道'}).click()
+  await expect(region.getByText('无签名渠道 · 通用 Webhook')).toBeVisible()
+  await region.getByRole('button',{name:'编辑已签名渠道'}).click()
+  let edit=page.getByRole('dialog',{name:'编辑通知渠道'})
+  await expect(edit.getByLabel('签名密钥（可选）')).toHaveValue('')
+  await edit.getByRole('button',{name:'保存渠道'}).click()
+  await expect.poll(()=>patchCount).toBe(1)
+  await expect(edit).toBeHidden()
+  await region.getByRole('button',{name:'编辑已签名渠道'}).click()
+  await edit.getByLabel('Webhook 地址（HTTPS）').fill('https://example.test:9443/hooks')
+  await expect(edit.getByRole('button',{name:'保存渠道'})).toBeDisabled()
+  await edit.getByRole('checkbox',{name:'清除签名密钥（不使用签名）'}).check()
+  await expect(edit.getByLabel('签名密钥（可选）')).toBeDisabled()
+  await edit.getByRole('button',{name:'保存渠道'}).click()
+  await expect.poll(()=>patchCount).toBe(2)
+  await page.setViewportSize({width:390,height:844})
+  await region.getByRole('button',{name:'添加渠道'}).click()
+  await expect.poll(()=>page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
+})
