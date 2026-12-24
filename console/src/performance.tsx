@@ -71,7 +71,6 @@ function NativeRequests({detail,model}:{detail:TraceDetail;model?:string|null}){
       <Waterfall stages={r.stages} model={model} requestScoped/>
     </details>)}
     {detail.native_requests_truncated&&<Notice>该响应超过 8 个原生请求，仅保留前 8 个已关联请求的观测。</Notice>}
-    <Notice>原生阶段观测不是 GPU 内核执行时间。终态或阶段边界未上报时不补估算值。</Notice>
   </section>
 }
 
@@ -172,7 +171,6 @@ function RequestDetails({row,model}:{row:PersistedTrace;model?:string|null}){
     </section>}
     <dl><dt>轮次结束事件 → 首音</dt><dd>{ms(row.endpoint_to_audio_ms)}</dd>
       <dt>输入 / 输出 Token</dt><dd>{row.input_tokens??'—'} / {row.output_tokens??'—'}</dd>
-      <dt>Token 来源</dt><dd>{row.token_source==='response_usage'?'原生 response.usage':row.token_source==='native_stage'?'原生 Stage 计数':'未上报'}</dd>
       <dt>响应关联 ID</dt><dd><code title={row.id}>{row.id.slice(0,12)}…</code></dd></dl>
     {detail?.native_requests.length?<details className="nativeHistory" key={row.id}>
       <summary>原生请求 · {detail.native_requests.length} 个<Icon name="ChevronDown" size={16}/></summary>

@@ -150,7 +150,7 @@ function performancePanel(n) {
         <line x1="0" y1="4" x2="100" y2="4" stroke="var(--od-bg)" stroke-width="6"/>
         <line x1="0" y1="4" x2="${time/t.end*100}" y2="4" stroke="currentColor" stroke-width="6"/>
         </svg>`}<span>${ms(time)}</span></div>`).join('')}</div>
-    ${kv([['轮次结束事件 → 首音',ms(audio==null?null:audio+58)],['输入 / 输出 Token',t.tokens.join(' / ')],['Token 来源','原生 Stage 计数'],['响应关联 ID','demo_resp_0'+(n+1)]])}
+    ${kv([['轮次结束事件 → 首音',ms(audio==null?null:audio+58)],['输入 / 输出 Token',t.tokens.join(' / ')],['响应关联 ID','demo_resp_0'+(n+1)]])}
     <details class="extra"><summary>原生请求 · 1 个${icons.ChevronDown}</summary>
       <small>请求 01 · 相对请求开始，独立计时</small>
       ${kv([['LLM','0 – '+(t.text-80)+' ms'],['Talker',missing(n)?'未记录':(t.text-80)+' – '+(audio-60)+' ms']])}</details>
