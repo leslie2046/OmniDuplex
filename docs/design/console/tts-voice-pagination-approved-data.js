@@ -18,11 +18,6 @@ const ttsCatalogReview = {
     ['doubao-seed-tts-3.0', 69, ['multi_female_tuanzi_v3_uranus_bigtts','multi_male_taocheng_v3_uranus_bigtts','multi_male_m191_v3_uranus_bigtts']],
     ['seed-icl-2.0', 0, []],
   ]},
-  openai: {name:'OpenAI', url:'https://api.openai.com/v1', models:[
-    ['gpt-4o-mini-tts', 13, ['marin','cedar','alloy']],
-    ['tts-1', 6, ['alloy','echo','fable']],
-    ['tts-1-hd', 6, ['alloy','onyx','nova']],
-  ]},
   vllm: {name:'vLLM', logo:'vllm.ico', url:'http://127.0.0.1:8000/v1', models:[
     ['Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice', 9, ['vivian','serena','uncle_fu']],
   ]},
