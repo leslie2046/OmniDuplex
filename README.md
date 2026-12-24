@@ -42,7 +42,7 @@ sh scripts/console.sh start
 
 - [完整文档索引](docs/README.md)
 - [系统架构](docs/ARCHITECTURE.md)
-- [实施计划与完成进度](docs/ROADMAP.md)
+- [2.0 技术规划](docs/ROADMAP.md) · [开发与验收（私有 Project）](https://github.com/users/leslie2046/projects/1)
 - [构建、部署与运维](docs/DEPLOYMENT.md)
 - [控制台设计](docs/CONSOLE.md)
 - [开发协作规则](AGENTS.md)

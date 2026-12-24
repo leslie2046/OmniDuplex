@@ -36,7 +36,7 @@ Other pipelines: `cascade`, `e2e`, `aura`. Stop existing GPU workloads before sw
 
 - [Documentation index](docs/README.md)
 - [Architecture](docs/ARCHITECTURE.md)
-- [Implementation plan and progress](docs/ROADMAP.md)
+- [2.0 technical roadmap](docs/ROADMAP.md) · [Development and acceptance (private project)](https://github.com/users/leslie2046/projects/1)
 - [Deployment](docs/DEPLOYMENT.md)
 - [Console design](docs/CONSOLE.md)
 - [Contributor instructions](AGENTS.md)

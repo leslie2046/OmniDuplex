@@ -24,4 +24,4 @@
 
 [choose](https://github.com/leslie2046/OmniDuplex/blob/afd45098a76545753e4ea23315471f79dfae21ca/console/backend/app/gateway_routing.py#L73-L89) 已检查维护状态，配置池内按健康与租约数选路，但 binding 存在时初始集合只有 binding.upstream。应先把模型授权与物理地址分离。[relay](https://github.com/leslie2046/OmniDuplex/blob/afd45098a76545753e4ea23315471f79dfae21ca/console/backend/app/gateway.py#L163-L282) 还负责协议转换、默认策略、路由签名、ASR 确认、MCP、播放遥测、Trace、撤权和续租。直接替换代理会丢失这些行为。迁移分工见[架构](ARCHITECTURE.md)，验证见[验收](VALIDATION.md)。
 
-本次未接入部署主机、GPU 或实时客户端，无法给出显存节省、可承载并发或延迟收益。运行时证据按[实施计划](ROADMAP.md)补齐。
+本次未接入部署主机、GPU 或实时客户端，无法给出显存节省、可承载并发或延迟收益。运行时证据按[OmniDuplex Development](https://github.com/users/leslie2046/projects/1)补齐。

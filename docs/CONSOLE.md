@@ -6,7 +6,7 @@
 
 打开[完整控制台原型](design/console/console.html)后可通过头像切换角色。[现行 API 密钥原型](design/console/api-key-manual-save-approved.html)在「应用 → 选择应用 → API 密钥」内创建、启停或删除。应用所有者可直接在「应用」停用或恢复应用。原型使用模拟数据，修改在刷新后重置。登录页可模拟成功并进入仪表盘，不会向身份服务提交请求。
 
-登录、准入、应用、密钥管理及浏览器语音/文本调试已实现；开发和现场验收状态见 [2.0 实施计划](ROADMAP.md)，配置与验证见[后端手册](../console/backend/README.md)。单实例部署，只有管理员和普通用户。无需租户、组织、成员关系、空间切换或自定义角色。
+登录、准入、应用、密钥管理及浏览器语音/文本调试已实现；开发和现场验收状态见 [OmniDuplex Development](https://github.com/users/leslie2046/projects/1)，配置与验证见[后端手册](../console/backend/README.md)。单实例部署，只有管理员和普通用户。无需租户、组织、成员关系、空间切换或自定义角色。
 
 用户登录获批后可以直接试通话，开发者可以用应用密钥接入 SDK，管理员可以查清谁在使用服务并撤销访问。
 
@@ -30,7 +30,7 @@
 
 ## 入口与页面
 
-UI 1.2 设计稿已归档。[验收记录](design/console/REVIEW.md)列出交互检查及演示边界，[业务异常](design/console/design-system.html#business)提供 9 个可恢复的示例。下表记录主线代码的现有能力；「已实现」不代表已部署或已通过真实供应商、GPU、浏览器音频与现场验收。2.0 阶段状态以 [ROADMAP](ROADMAP.md) 为准。
+UI 1.2 设计稿已归档。[验收记录](design/console/REVIEW.md)列出交互检查及演示边界，[业务异常](design/console/design-system.html#business)提供 9 个可恢复的示例。下表记录主线代码的现有能力；「已实现」不代表已部署或已通过真实供应商、GPU、浏览器音频与现场验收。2.0 阶段状态以 [OmniDuplex Development](https://github.com/users/leslie2046/projects/1) 为准。
 
 以[应用](APPS.md)为配置和授权单位。每个应用绑定一种推理模式，拥有自己的密钥、默认会话参数与云端工具。
 
@@ -57,7 +57,7 @@ UI 1.2 设计稿已归档。[验收记录](design/console/REVIEW.md)列出交互
 
 管理员侧栏包含「推理服务」「模型供应商」和「告警中心」。统一网关按公开 `model` 和当前配置路由；可配置多个监控实例，而监控实例不等于 Agent 进程、Pipeline 模式或 Stage 副本。性能页展示服务级响应统计，资源页按实例和 GPU 设备展示历史，两个页签独立筛选，可悬停、点按和用方向键读点；缺测不补零。Stage 详情和副本不提供日志入口，有限的概览入口与受控运维 API 不变。详见[推理服务设计](INFERENCE_SERVICES.md)。
 
-当前资源页未接入宿主机 CPU／系统内存采样；系统设置中的网关会话上限不是 Native Head、Stage 或 API Worker 上限。已有告警通知、审计和会话 Trace 不是跨节点运行日志检索。P7 拟展示的统一实例声明、能力、共享资源及租约仍依赖 [2.0 实施计划](ROADMAP.md#20-实施顺序)的调度与注册能力。
+当前资源页未接入宿主机 CPU／系统内存采样；系统设置中的网关会话上限不是 Native Head、Stage 或 API Worker 上限。已有告警通知、审计和会话 Trace 不是跨节点运行日志检索。P7 拟展示的统一实例声明、能力、共享资源及租约仍依赖 [2.0 技术规划](ROADMAP.md#20-实施顺序)的调度与注册能力。
 
 ## 三条关键流程
 

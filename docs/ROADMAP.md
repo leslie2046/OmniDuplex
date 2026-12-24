@@ -1,70 +1,19 @@
-# 2.0 实施计划与完成进度
+# 2.0 技术规划与项目入口
 
-本文件是 **2.0 开发计划和状态的唯一入口**。[目标架构](ARCHITECTURE.md#20-目标架构与边界) · [P0 源码证据](P0-AUDIT.md) · [现场验收标准](VALIDATION.md#20-验证矩阵)。
+开发计划、进度及人工验收请查看 GitHub Project [OmniDuplex Development](https://github.com/users/leslie2046/projects/1) 和关联 Issues。访问受阻时按 [协作规则](../AGENTS.md) 报告。
 
-| 开发标记 | 含义 |
-| --- | --- |
-| 已完成开发 | 表中明确列出的范围已实现，不代表已在生产或真实 GPU 上验收 |
-| 开发中 | 已有一部分实现，尚未达到 2.0 目标 |
-| 待开发 | 尚未看到 2.0 目标对应的实现 |
-| 已冻结 | 保留技术目标，待上游支持或方案调整；不作为当前上线承诺 |
+[全部开发计划](https://github.com/users/leslie2046/projects/1/views/1) · [开发进度看板](https://github.com/users/leslie2046/projects/1/views/6) · [人工验收看板](https://github.com/users/leslie2046/projects/1/views/7) · [2.0 Roadmap](https://github.com/users/leslie2046/projects/1/views/4) · [冻结任务](https://github.com/users/leslie2046/projects/1/views/5)
 
-是否可上线另看**验收状态**。CI、镜像构建和模拟测试不是现场验收；没有可追溯实机证据时不标为已通过。在描述里把已完成的子项和整阶段放行条件分开。
+Project 为私有项目。公开的 [仓库 Issues](https://github.com/leslie2046/OmniDuplex/issues) 保留任务范围、依赖与验证证据。请分别读取「开发状态」与「验收状态」，不要根据默认 Status 或 Issue 是否关闭推断验收结果。
 
 ## 2.0 实施顺序
 
-下表 P0–P9 是阶段，不是优先级。现有 Python Relay 是迁移对照和回滚入口，不再规划第二套独立网关。
+P0 源码审计与基线 → P1 原生生命周期 → P2 同一运行时全级联分流 → P3 并发隔离 → P4 异构实例与资源调度 → P5 协议职责迁移 → P6 Envoy 网关 → P7 控制面适配 → P8 部署迁移 → P9 验收与放量。
 
-| 阶段 | 开发状态及证据 | 尚需实现或放行条件 |
-| --- | --- | --- |
-| P0 源码审计与基线 | **源码审计已完成**：[源码与风险审计](P0-AUDIT.md)。 | 基线采集待现场执行：记录精确镜像/上游版本、单路指标及原生故障行为。 |
-| P1 原生生命周期 | **同代 Worker 重启防护已完成开发**：[生命周期脚本](../scripts/_stages.sh)、[Node Agent](DEPLOYMENT.md#node-agent)。 | 实测同代重注册且不影响其他 Worker；独立开展入口分进程试验。不能证明 Master 重启保留权重时，仍采用排空、整代恢复。 |
-| P2 同一运行时全级联分流 | **共享 Head 与本地/托管 API 分流已完成开发**：[部署与回退](DEPLOYMENT.md#cascade_shared)。 | 在同一运行时采样证明共享 ASR、Judge、Talker、Code2Wav 只有一套。核对实际路由、取消隔离和单 Worker 恢复；失败回退已验证的独立 Profile。 |
-| P3 并发隔离 | **共享准入、取消/迟到帧隔离、工具归属和探针已完成开发**：[PR #108](https://github.com/leslie2046/OmniDuplex/pull/108)、[测试入口](../scripts/shared_smoke.py)。 **本地 Talker 输入流关闭后的异常隔离：已实现**（[PR #198](https://github.com/leslie2046/OmniDuplex/pull/198)，晚到 append 不影响其他会话，仍活动的故障回复按单轮错误处理，保留真正致命错误；用户实际两路并发触发过，根因触发条件尚未证实，真实 GPU 双路重测待完成，P3 不标已验收，P4 不提前放行）。 | [P3 验收](VALIDATION.md#p3-并发隔离)：单槽竞争、双会话工具续推、双向取消、真实播放，实机通过前不开放共享流量。 |
-| P4 异构实例与资源调度 | **开发中**。现有网关已有[路由池与健康筛选](../console/backend/app/gateway_routing.py)。 | 解耦模型授权与物理实例地址；按能力和代次摘除、排空，对实例及共享池原子预留、续期和回收；实测本地 LLM 离线不影响可独立执行的 API 路径。 |
-| P5 协议职责迁移 | **待开发**。既有 Relay 能力作为对照，不视为已经迁移至 Head。 | 逐项迁移授权复核、模型映射、取消、工具、播放反馈、Trace 与用量；回放验证原有事件及指标等价。 |
-| P6 Envoy 网关 | **待开发**。 | 验证握手分配、受信上游、租约、动态配置滞后和回滚；只灰度新连接，不改派已升级会话。 |
-| P7 控制面适配 | **开发中**。Console 的身份、授权及运维底座见下；不把现有路由数据视为 2.0 注册表。 | 呈现实例声明、能力及共享资源引用，显示真实租约和排空状态。UI 变更先按 [AGENTS.md](../AGENTS.md) 提交原型审核。 |
-| P8 部署迁移 | **开发中**。统一的构建/Console/推理入口和每主机 Node Agent 已实现。 | 验证同机网络重建、跨主机实例注册、固定摘要的滚动升级及旧部署配置回退；此处不是重新开发现有入口。 |
-| P9 验收与放量 | **待开发**。 | 实测负载、延迟与故障恢复并通过 [2.0 验证矩阵](VALIDATION.md#20-验证矩阵)，再逐步放量，最后退役 Python Relay。 |
+阶段编号不表示优先级。Python Relay 保留为迁移对照与回滚入口。共享流量须先通过 P3 实机隔离验证。网关灰度仅面向新连接，已升级会话不改派。双向流式 TTS 分别验证文本追加、音频流式输出和模型级增量推理。
 
-## 可复用的 2.0 交付与剩余验收
+## 技术文档
 
-以下只记录直接进入 2.0 或影响放行的能力。使用方式与接口以[文档索引](README.md)及 OpenAPI 为准。
-
-| 范围 | 开发状态 | 现场验收与未完成边界 |
-| --- | --- | --- |
-| 原生 Realtime、轮次、生成取消和文本/语音模态 | **已完成开发（基础协议与轮次）**：标准 WebSocket 事件、Smart Turn、Response Judge、Overlap、文本/音频输出与独立 Stage。 | 用独立客户端与 WebUI 验证真实语音、打断、旁人说话、自然停顿、仅音频输出和取消后无迟到播放；不宣称所有模型支持视频。 |
-| 生成与播放 | **已完成开发（现有链路）**：增量 TTS、音色/提示词、按响应排序和首播/欠载缓冲、FC/ReAct。 | 原计划记录 FC/ReAct 已在实际部署确认；持续回归。其余按模型验证参数/音色、听感、跨轮上下文、打断停播及真实首包。 |
-| 双向流式 TTS 与模型级增量合成 | **已完成首版，部分已验收**：原生 API Stage 统一接收逐步生成的文本，并按各 Provider 支持的方式合成。 | 已获用户确认的现有功能范围见下方专项计划；火山引擎、尚未证实的模型增量能力及量化实机验收保留。 |
-| 说话期间流式 ASR | **已冻结**：独立实验已获得增量输出，正式 Cascade 集成不开放。 | 待上游可用的增量音频接口和短窗口准确率。最终化服从 Smart Turn，同轮只提交一次；不能把提交后的转写当作流式。见 [ASR 实验与限制](../REALTIME_ASR.md)。 |
-| 本地、托管 API、AURA 与端到端能力 | **已完成开发（已有 Profile 与适配）**：[部署](DEPLOYMENT.md)、[API LLM](API_LLM.md)、[AURA](NATIVE_AURA.md)、[端到端](END_TO_END.md)。 | 验证真实供应商请求、ASR 失败/取消、模型能力与各独立 Profile 的 GPU/多轮表现；AURA 和端到端暂各自部署，不承诺与全级联共享模型。 |
-| Console 身份、应用与接入 | **已完成开发（现有 Console）**：OIDC/本地管理员、审批与审计、应用与 API Key、短期票据、语音/文本 Playground；[应用 V6 #112](https://github.com/leslie2046/OmniDuplex/pull/112)、[逐轮气泡与瀑布图 #115](https://github.com/leslie2046/OmniDuplex/pull/115)；**模型名称统一：已实现**，本地模型统一为角色前缀／实际型号（本地ASR、LLM、TTS、Judge），托管 API 模型统一为供应商／模型 ID；覆盖应用配置、快速接入（LLM／ASR／TTS 绑定）、Playground、会话历史及独立 WebUI 的现有模型字段；未知型号明确未上报、历史缺记录不回填，[#189](https://github.com/leslie2046/OmniDuplex/pull/189)、[#192](https://github.com/leslie2046/OmniDuplex/pull/192)；**Playground 参数分区：已实现**，会话参数／客户端设置／模型配置／会话工具四页签，去除重复系统提示词入口，现有生成与语音合成临时覆盖分组折叠，打断策略独立设置，轮次检测、判停参数、高级采样与历史轮数仅展示，播放缓冲三档对照及已授权工具列表默认折叠（含不可用授权计数），保留建连锁定和既有权限，[#191](https://github.com/leslie2046/OmniDuplex/pull/191)。 | 真实 OIDC、撤权时限、跨账号隔离、真实推理播放及届时新 Gateway 等价性。合入实现不保证现网已部署或视觉反馈已解决；**本地 Cascade 型号显示：已验收**（2026-12-24 10:19 UTC+8）：用户在自己的 Console 部署确认应用详情「模型配置」与 Playground「模型配置」两页的本地 ASR、Judge、LLM、TTS 真实型号正确显示（#189／#192，含 #191 模型页签）；#189／#192 的其他页面（快速接入、会话历史、独立 WebUI）、API 模型及其他路由仍待用户验收；#191 的其他页签、临时覆盖、权限、连接状态与调试行为仍待实机验收；**Playground 临时 VAD／Smart Turn 覆盖：待开发**，须单独确认 Native Head 本地／API ASR 路由、权限和会话确认后再开放编辑。 |
-| 托管供应商、MCP 与授权 | **已完成开发（现有 Console）**：凭据和 MCP 目录入库、应用授权、模型参数及按请求解析托管凭据；现有兼容配置不等于 2.0 新部署选项。**Realtime MCP 会话复用：已实现**（[#195](https://github.com/leslie2046/OmniDuplex/pull/195)，Console Gateway 同一连接内复用已初始化的 MCP 会话及 HTTP 连接，保留授权复核、版本隔离、空闲回收、取消且不重发和脱敏分段耗时日志）。 | **聚合数据油价查询：已验收**（2026-12-24 10:41 UTC+8，用户自己的 Console Playground 确认解决）：同一 `get_oil_price` 工具此前单次 615 ms，本次执行成功 286 ms，单次观测减少 329 ms（约 53.5%，非重复或同条件受控基准）；不代表天气、其他 MCP 服务、并发或端到端延迟已验收。真实供应商与 MCP 验证多步调用、超时/取消、撤权及凭据隔离；P5 验证 Head 接管后语义不变，[配置边界](CONSOLE.md)。 |
-| Stage/会话观测与发布运维 | **已完成开发（现有底座）**：Node Agent、会话/逐轮观测、可选 OTLP、维护/排空、容器备份和受限发布。 | 真实 GPU、Collector（启用时）、实际播放与时钟口径、跨主机运维、恢复演练；2.0 租约和容量信号不由现有仪表盘数据代替。见 [部署](DEPLOYMENT.md)、[遥测](OPENTELEMETRY.md)。 |
-| 推理资源：宿主机 CPU／内存 | **待开发**。每台 Linux 推理主机由现有 [Node Agent](../scripts/node_agent.py) 从宿主机只读采样：以 `/proc/stat` 相邻样本计算整机 CPU 使用率，以 `/proc/meminfo` 的 `MemTotal - MemAvailable` 计算系统内存已用量，同时记录总量和采样时间。控制台「推理服务 → 资源」在 GPU 区块上方独立显示「宿主机资源」，先按 [AGENTS.md](../AGENTS.md) 提交原型审核。 | 同一宿主机的多个 Pipeline 共用同一观测，不按 Pipeline 归属或重复汇总；API Worker 的「CPU」仅表示运行类型。实机核对 CPU 使用率和内存已用／总量与宿主机一致，验证负载变化、首次或缺失采样、过期和旧版 Agent 兼容；无有效数据不显示为 0，原有 GPU 图表不受影响。 |
-
-一般实验、早期控制台原型和旧发布流水账不列为 2.0 工作项。已有兼容能力的运行/迁移限制由部署手册维护；已批准的设计稿和必要的审计证据仍保留。
-
-## 双向流式 TTS 专项计划
-
-**状态：同一 Head 已支持应用选择原生 TTS 或 API TTS，现有功能部分已验收（火山引擎待验收）。** 专项保持 P0–P9 实施顺序。按各接口分别记录文本追加、音频流式输出和模型级增量推理。 [配置、协议及验收](API_TTS.md)
-
-- [x] 云端 TTS 现有适配：**已验收**（用户确认千问 Audio 3.1 Flash、Qwen3-TTS Realtime、CosyVoice、MiniMax Turbo）；不代表所有账号、音色、区域和并发指标均已验证。
-- [x] 火山引擎 3.0：**已实现**（[#200](https://github.com/leslie2046/OmniDuplex/pull/200)）。新增 `doubao-seed-tts-3.0` JSON 双向 WebSocket 增量文本/24 kHz PCM 合成、69 个去重官方系统音色、复用既有音色管理与试听；退役 `seed-tts-2.0` 合成资源，保留 `seed-icl-2.0` 复刻合成及旧二进制 WebSocket，既有数据不自动迁移。
-- [x] 火山引擎复刻音色分页：**已实现**（[#202](https://github.com/leslie2046/OmniDuplex/pull/202)）。统一 `PageNumber` / `PageSize` 页码模式，去除与 `NextToken` 配套的 `MaxResults`，避免混用分页参数；分别读取 `Success` / `Active`，校验页数、总量及重复项，失败保留上次成功目录。官方服务鉴权及 Console 实机刷新仍待验收。
-- [x] 火山引擎官方及复刻音色目录：**已实现**（[#203](https://github.com/leslie2046/OmniDuplex/pull/203)）。使用独立 IAM AK/SK＋项目名称（连接配置无额外开关、独立加密且不回显），请求官方 `ListSpeakers` 及 `BatchListMegaTTSTrainStatus` API，沿用 #202 页码修复；Seed TTS 3.0 同步可确认的系统音色＋项目内兼容复刻，Seed ICL 2.0 仅同步兼容复刻，以资源 ID/支持模型及相应语音状态校验区分。原合成 API Key / 旧鉴权独立不变，继续支持搜索、分页、手工音色与对应 WS 试听；错误、空或不匹配系统目录保留正确既有快照/69 项预置，凭据或项目变更隔离旧目录。已在隔离数据库成功执行迁移 0048，后端模拟及浏览器回归通过；生产升级与真实火山权限/配置尚未验证。
-- [ ] 火山引擎豆包合成/复刻：**待验收**。仍须在实际部署并完成迁移 0048 后，使用获授权的 IAM AK/SK 和项目名称验证 ListSpeakers 官方系统音色（3.0 映射）及 BatchListMegaTTSTrainStatus 项目复刻目录、两模型列表过滤/刷新/试听、语音 API Key / 旧鉴权合成、3.0 WS 与 ICL2 WS 增量/取消性能。此前用户通过 API Explorer 验证复刻列表响应，不等同于 OmniDuplex 真实同步或合成已验收；不保证未授权项目、未购槽位或全账号音色枚举。
-- [x] 讯飞一句话复刻：现有 x5 标准版分段输入、x6 多风格版一次性文本输入功能，**已验收**（用户确认）。
-- [ ] 讯飞 x6 增量输入需供方能力实测确认；未提供独立首包、会话时限与取消耗时的量化记录。
-- [x] 本地推理：已对接的 vLLM-Omni Qwen3-TTS WebSocket 增量输入和 HTTP 完整文本接口，**已验收**（用户确认）。
-- [ ] 本地 CosyVoice 2/3 适配与 vLLM-Omni 模型级增量推理 GPU 表现：未获得独立模型能力及量化证据，保留待验证。
-- [x] 统一 TTS Adapter：在 API Stage 支持 LLM delta、并行收发、背压、尾部刷新、连接复用、超时和首音前回退。CPU 测试覆盖收发、回退和取消隔离。现有功能 **已验收**（火山引擎除外，用户确认）。
-- [x] Provider YAML：登记输入输出能力、音色、参数定义和默认值。API TTS Worker 查询及校验使用同一套定义。原生级联默认使用本地 Talker 和 Code2Wav。现有功能 **已验收**（火山引擎除外，用户确认）。
-- [x] Provider 现有 TTS 模型及音色管理、应用模型绑定、Playground 和 WebUI 参数覆盖：**已验收**（火山引擎除外，用户确认）。 [交互原型](design/tts-parameters-review.md)
-- [x] 全双工联动：API TTS 复用原生 Smart Turn、Response Judge、listen_only / allow_overlap、语义打断、工具续推与播放队列。现有真实推理及客户端功能 **已验收**（火山引擎除外，用户确认）；不等于各路径均有独立性能测量。
-验收记录（2026-12-24 10:30 UTC+8）：用户明确确认上述原计划红框内已有功能已验收，火山引擎除外；未提供独立时延／并发／资源测量或模型能力扩展证据，下列量化验收与放行条件不变。
-
-- [ ] 实机验收：固定模型、音色、文本和网络条件，对照现有断句链路；记录 LLM TTFT、TTS 首次文本提交、首次音频包、端到端 TTFA、最小触发文本长度、断句等待、句中停顿、音频连续性、取消到停播耗时、并发 P50/P95 与资源占用。分别验证无标点短片段、持续追加、尾部刷新、多轮复用、工具续推和打断后无迟到播放。
-
-放行条件：通过真实供应商和本地 GPU 测试，证明在 LLM 结束前已输出可播放音频，且相对现有链路有可复现的延迟收益，不牺牲可接受的听感与会话隔离。具体量化阈值待基线测试后确定；未验证的模型能力不得标记为已完成。
+- [目标架构](ARCHITECTURE.md#20-目标架构与边界) · [源码审计](P0-AUDIT.md) · [部署与回退](DEPLOYMENT.md)
+- [验证矩阵](VALIDATION.md#20-验证矩阵) · [P3 并发隔离](VALIDATION.md#p3-并发隔离) · [TTS 实机验收](API_TTS.md#实机验收)
+- [控制台边界](CONSOLE.md) · [流式 ASR 实验](../REALTIME_ASR.md) · [文档索引](README.md)
