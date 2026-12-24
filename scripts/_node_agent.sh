@@ -34,7 +34,7 @@ case "$action" in
     compose up -d --no-build agent
     ;;
   logs) [ "$#" -eq 0 ]; compose logs --tail 100 agent ;;
-  capacity-rollback) [ "$#" -eq 1 ]; compose exec -T agent python /srv/control/node_agent.py capacity-rollback "$1" ;;
+  capacity-rollback) [ "$#" -eq 2 ]; compose exec -T agent python /srv/control/node_agent.py capacity-rollback "$1" "$2" ;;
   token) [ "$#" -eq 2 ]; compose exec -T agent python /srv/control/node_agent.py token "$@" ;;
   *) echo 'pipeline.sh agent {start|stop|ps|logs|pull|upgrade|restart|down|token PROJECT monitor|control}' >&2; exit 2 ;;
 esac

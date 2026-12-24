@@ -18,7 +18,7 @@ class CapacityStore:
         self.project, self.profile, self.inventory_profile = project, profile, inventory_profile
         self.root, self.runner = root, runner
 
-    def inspect(self):
+    def inspect(self, include_loaded=False):
         record = config.read(self.root, self.project, self.profile)
         inventory = control.inventory(self.project, self.inventory_profile, self.runner)
         rows = []
@@ -44,6 +44,8 @@ class CapacityStore:
                     pass
             rows.append({'service': service, 'startup': record['values'].get(service, startup), 'effective': value,
                          'loaded_revision': loaded_revision, 'maximum': maximum, 'editable': value is not None})
+            if include_loaded:
+                rows[-1]['loaded_startup'] = startup
         return {'project': self.project, 'profile': self.profile, 'revision': record['revision'], 'rows': rows}
 
     def save(self, body):
@@ -52,7 +54,7 @@ class CapacityStore:
             raise control.Rejected('invalid_capacity_request')
         service, value = body['service'], body['value']
         config.validate_values(self.profile, {service: value})
-        observed = self.inspect()
+        observed = self.inspect(include_loaded=True)
         if observed['revision'] != body['revision']:
             raise control.Rejected('stale_capacity_revision')
         row = next((r for r in observed['rows'] if r['service'] == service), None)
@@ -63,9 +65,7 @@ class CapacityStore:
             raise control.Rejected('stale_capacity_revision')
         if row['startup'] != value:
             # Retain previous known runtime numbers per target, not another untested pending value.
-            record['previous'].setdefault(service, row['startup'])
-            if row['loaded_revision'] == record['revision'] or row['effective'] == row['startup']:
-                record['previous'][service] = row['startup']
+            record['previous'][service] = row['loaded_startup']
             record['values'][service] = value
             record['revision'] += 1
             config.write(self.root, record)
@@ -75,18 +75,23 @@ class CapacityStore:
         if service not in config.NATIVE.get(self.profile, {}):
             return
         record = config.read(self.root, self.project, self.profile)
-        native = (set(config.NATIVE[self.profile]) | {'head'}) & record['values'].keys()
+        native = config.native_targets(record)
         if native:
             rows = {r['service']: r for r in self.inspect()['rows']}
-            if any(rows.get(key, {}).get('effective') != record['values'][key] for key in native):
+            if any(not config.native_loaded_matches(record, key, {'service':key, 'value':rows.get(key, {}).get('effective')}) for key in native):
                 raise control.Rejected('pipeline_restart_required')
 
-    def rollback(self):
+    def rollback(self, service):
+        config.max_value(self.profile, service)
         record = config.read(self.root, self.project, self.profile)
-        record['values'] = {**record['values'], **record['previous']}
-        record['revision'] += 1
-        config.write(self.root, record)
-        return record['revision']
+        if service not in record['previous'] or service not in record['values']:
+            raise control.Rejected('capacity_rollback_unavailable')
+        before, after = record['values'][service], record['previous'][service]
+        if before != after:
+            record['values'][service] = after
+            record['revision'] += 1
+            config.write(self.root, record)
+        return {'service':service, 'before':before, 'after':after, 'revision':record['revision']}
 
     def restart(self, project, profile, service, replica, started_at):
         import stage_control_agent

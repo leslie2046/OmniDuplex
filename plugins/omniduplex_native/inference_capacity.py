@@ -93,6 +93,17 @@ def configured(root=RUNTIME_ROOT):
         return None
 
 
+def native_targets(record):
+    """Only the Head and GPU-native Stage overrides need a coordinated restart."""
+    allowed = {'head', *NATIVE[record['profile']]}
+    return {k:v for k,v in record['values'].items() if k in allowed}
+
+
+def native_loaded_matches(record, service, observed):
+    desired = native_targets(record)
+    return service in desired and observed.get('service') == service and observed.get('value') == desired[service]
+
+
 def apply_native(config, record):
     if record is None:
         return False

@@ -520,9 +520,14 @@ case "${2:-}" in
       check_generation
     else
       if [ -e "deploy/native/capacity-state/$PROJECT.json" ]; then
-        # A native stage restart must not load a new capacity generation while
-        # the Head retains its previous profile. Use coordinated stop/start.
-        compose exec -T head python -c 'from omniduplex_native.inference_capacity import configured, loaded; r=configured(); assert r is not None and loaded()["revision"] == r["revision"]' || { echo "Capacity changed; coordinated Pipeline stop/start required." >&2; exit 2; }
+        # API Worker changes are not native configuration changes. Verify only
+        # saved native targets against the same live readback predicate as Agent.
+        targets=$(compose exec -T head python -c 'from omniduplex_native.inference_capacity import configured,native_targets; r=configured(); assert r is not None; print("\n".join(sorted(native_targets(r))))') || { echo 'Cannot verify native capacity; coordinated Pipeline stop/start required.' >&2; exit 2; }
+        if ! printf '%s\n' "$targets" | while IFS= read -r target; do
+          [ -n "$target" ] || continue
+          case "$target" in head|asr|judge|llm|talker|code2wav) ;; *) exit 1 ;; esac
+          compose exec -T "$target" python -c 'import sys; from omniduplex_native.inference_capacity import configured,loaded,native_loaded_matches; r=configured(); assert r is not None and native_loaded_matches(r,sys.argv[1],loaded())' "$target" || exit 1
+        done; then echo 'Native capacity changed; coordinated Pipeline stop/start required.' >&2; exit 2; fi
       fi
       restart_worker "$service"
     fi

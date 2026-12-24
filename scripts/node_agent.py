@@ -68,24 +68,24 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("action", nargs="?", choices=("serve", "token", "health", "capacity-rollback"), default="serve")
     parser.add_argument("project", nargs="?")
-    parser.add_argument("scope", nargs="?", choices=("monitor", "control"))
+    parser.add_argument("scope", nargs="?")
     args = parser.parse_args()
     os.umask(0o077)
     instances = load_instances(CONFIG)
     projects = {project: instance["profile"] for project, instance in instances.items()}
     if args.action == "token":
-        if args.project not in projects or not args.scope or (projects[args.project] == "e2e" and args.scope == "control"):
+        if args.project not in projects or args.scope not in ("monitor", "control") or (projects[args.project] == "e2e" and args.scope == "control"):
             parser.error("Specify a configured project and scope")
         print(credential(ROOT, args.project, args.scope))
         return
     if args.action == "capacity-rollback":
         profile = projects.get(args.project)
-        if profile not in ("cascade_judge_9b", "cascade_shared", "aura") or args.scope:
-            parser.error("Specify a managed Native project")
+        if profile not in ("cascade_judge_9b", "cascade_shared", "aura") or not args.scope:
+            parser.error("Specify a managed Native project and Stage")
         normalized = "cascade_judge_9b" if profile == "cascade_shared" else profile
         with control.maintenance_lock(control.MAINTENANCE_LOCK):
-            revision = CapacityStore(args.project, profile, normalized).rollback()
-        print("Saved previous capacity values for next coordinated restart; revision", revision)
+            result = CapacityStore(args.project, profile, normalized).rollback(args.scope)
+        print("Saved previous capacity for next restart:", json.dumps(result, separators=(",", ":")))
         return
     if args.action == "health":
         for project, profile in projects.items():
