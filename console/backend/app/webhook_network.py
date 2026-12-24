@@ -51,9 +51,10 @@ def validate_url(endpoint):
 
 async def pinned_url(url):
     original = validate_url(str(url))
+    dns_host=original.raw_host.decode("ascii")
     try:
         answers = await asyncio.wait_for(asyncio.get_running_loop().getaddrinfo(
-            original.host, 443, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP), timeout=5)
+            dns_host, 443, type=socket.SOCK_STREAM, proto=socket.IPPROTO_TCP), timeout=5)
         ips = sorted({public_address(answer[4][0]) for answer in answers})
     except (OSError, TimeoutError):
         raise WebhookResolutionError("webhook_dns_unavailable") from None
@@ -61,4 +62,4 @@ async def pinned_url(url):
         raise UnsafeWebhookTarget("unsafe_webhook_target") from None
     if not ips:
         raise UnsafeWebhookTarget("unsafe_webhook_target")
-    return original.copy_with(host=ips[0]), original.host
+    return original.copy_with(host=ips[0]), dns_host
