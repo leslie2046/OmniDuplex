@@ -42,7 +42,8 @@ async function fixture(page:Page){
 
 for(const mobile of [false,true])test.describe(mobile?'触屏':'鼠标',()=>{
   test.use({viewport:mobile?{width:390,height:844}:{width:1440,height:920},hasTouch:mobile})
-  for(const drawer of [true,false])test('对话消息、悬停信息与独立性能 '+(drawer?'抽屉':'页面'),async({page})=>{
+  for(const drawer of [true,false])test('对话消息、悬停信息与独立性能 '+(drawer?'抽屉':'页面'),async({page,context})=>{
+    await context.grantPermissions(['clipboard-read','clipboard-write'])
     const asrReads=await fixture(page)
     await page.goto(drawer?'/dashboard':'/sessions/ses_demo')
     if(drawer)await page.getByRole('button',{name:'详情',exact:true}).click()
@@ -71,7 +72,12 @@ for(const mobile of [false,true])test.describe(mobile?'触屏':'鼠标',()=>{
     await expect(panel).toContainText('625')
     await expect(panel).toContainText('1 次响应 · 2 次工具调用')
     await expect(panel).not.toContainText('浏览器首播')
-    await expect(panel.getByText('输入关联',{exact:false})).toBeVisible()
+    const input=panel.locator('.traceId').filter({has:page.getByText('输入关联 ID',{exact:true})})
+    await expect(input.locator('code')).toHaveText('u1')
+    await expect(panel.locator('details')).toHaveCount(0)
+    await input.getByRole('button',{name:'复制输入关联 ID'}).press('Enter')
+    await expect(input.getByRole('status')).toHaveText('已复制')
+    expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe('u1')
     await expect(panel.getByText('Token 来源',{exact:true})).toHaveCount(0)
     await expect(panel.getByText('响应关联 ID',{exact:true})).toBeVisible()
     await expect(panel.getByText('ASR',{exact:true})).toBeVisible()
@@ -149,7 +155,8 @@ for(const profile of ['cascade','aura',null] as const){
   })
 }
 
-test('两批工具、已取消续答、忽略后的文字和未关联回复独立计时',async({page})=>{
+test('两批工具、已取消续答、忽略后的文字和未关联回复独立计时',async({page,context})=>{
+  await context.grantPermissions(['clipboard-read','clipboard-write'])
   await fixture(page)
   const root='**/api/me/sessions/ses_demo'
   const rows=traces.map((trace,i)=>({...trace,input_ref:'u0',status:i===2?'cancelled':'completed',
@@ -172,6 +179,14 @@ test('两批工具、已取消续答、忽略后的文字和未关联回复独�
   const panel=page.locator('.sessionPerformance')
   await expect(panel).toContainText('第 1 轮')
   await expect(panel).toContainText('3 次响应 · 3 次工具调用')
+  const responses=panel.locator('.traceId').filter({has:page.getByText('响应关联 ID',{exact:true})})
+  await expect(responses.locator('code')).toHaveText(['r0','r1','r2'])
+  await expect(panel.getByRole('button',{name:'复制原生请求 ID'})).toHaveCount(0)
+  await expect(panel.locator('details')).toHaveCount(0)
+  for(const id of ['r0','r1','r2']){
+    await responses.filter({has:page.getByText(id,{exact:true})}).getByRole('button',{name:'复制响应关联 ID'}).press('Enter')
+    expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(id)
+  }
   await expect(panel).toContainText('第 1 批工具 · 并行 184 ms')
   await expect(panel).toContainText('第 2 批工具')
   await expect(panel.locator('.sessionMetrics b')).toHaveText(['1.607 s','1.998 s','8.3 s'])
@@ -180,6 +195,8 @@ test('两批工具、已取消续答、忽略后的文字和未关联回复独�
   await expect(panel).toContainText('已忽略')
   await expect(panel).toContainText('72 ms')
   await expect(panel.locator('.sessionMetrics')).toHaveCount(0)
+  await expect(panel.getByRole('button',{name:'复制输入关联 ID'})).toBeVisible()
+  await expect(panel.getByRole('button',{name:'复制响应关联 ID'})).toHaveCount(0)
   await panel.getByRole('button',{name:'下一轮'}).click()
   await expect(panel).toContainText('第 3 轮')
   await expect(panel).toContainText('从文字提交起算')

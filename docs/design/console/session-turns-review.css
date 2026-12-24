@@ -142,3 +142,7 @@ dialog.turnDrawer>form.stack { margin:0 }
   .tool summary>svg:last-child { grid-column:4;grid-row:1 / 3 }
   .tool .result { grid-column:2;margin-left:0 }
 }
+
+.trace-id { display:grid;gap:var(--od-space-1);min-width:0;margin-block:var(--od-space-2) }
+.trace-id>div { display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:var(--od-space-1) }
+.trace-id code { min-width:0;overflow-wrap:anywhere;white-space:normal }

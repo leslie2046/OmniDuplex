@@ -1,8 +1,9 @@
 import {expect,test} from '@playwright/test'
 
-for(const theme of ['light','dark'])for(const tokenSource of ['native_stage','response_usage',null])test('数据库内部 Trace 分离网关和多个原生请求，保留ID和计数 · '+theme+' '+tokenSource,async({page})=>{
+for(const theme of ['light','dark'])for(const tokenSource of ['native_stage','response_usage',null])test('数据库内部 Trace 分离网关和多个原生请求，保留ID和计数 · '+theme+' '+tokenSource,async({page,context})=>{
   const stamp=new Date().toISOString(),day=stamp.slice(0,10),rid='a'.repeat(64)
   const ref1='b'.repeat(64),ref2='c'.repeat(64)
+  await context.grantPermissions(['clipboard-read','clipboard-write'])
   const user={id:1,name:'管理员',role:'admin',status:'active',email:null,version:1,last_login:null,auth_source:'oidc'}
   await page.route('**/api/me',r=>r.fulfill({json:{user,csrf:'test',auto_approve:false,site_name:'OmniDuplex'}}))
   await page.route('**/api/me/dashboard?*',r=>r.fulfill({json:{apps:[{id:'voice',name:'语音应用',owner:'管理员',owned:true}],
@@ -39,15 +40,25 @@ for(const theme of ['light','dark'])for(const tokenSource of ['native_stage','re
   const panel=drawer.locator('.sessionPerformance')
   await expect(panel.getByText('Token 来源',{exact:true})).toHaveCount(0)
   await expect(panel.getByText('输入 / 输出 Token',{exact:true}).locator('xpath=following-sibling::dd[1]')).toHaveText(tokenSource?'618 / 5':'— / —')
-  await expect(panel.getByText('响应关联 ID',{exact:true}).locator('xpath=following-sibling::dd[1]/code')).toHaveAttribute('title',rid)
-  await drawer.locator('.nativeHistory>summary').filter({hasText:'原生请求 ·'}).click()
+  const response=panel.locator('.traceId').filter({has:page.getByText('响应关联 ID',{exact:true})})
+  await expect(response.locator('code')).toHaveText(rid)
+  await expect(panel.getByRole('button',{name:'复制输入关联 ID'})).toHaveCount(0)
+  await response.getByRole('button',{name:'复制响应关联 ID'}).click()
+  await expect(response.getByRole('status')).toHaveText('已复制')
+  expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(rid)
   const native=drawer.getByRole('region',{name:'原生请求 Trace'})
   await expect(native.getByText('已关联 2 个独立原生请求。',{exact:false})).toBeVisible()
   await expect(native.getByText('原生阶段观测不是 GPU 内核执行时间。',{exact:false})).toHaveCount(0)
-  const first=native.locator('details').filter({has:page.locator('code[title="'+ref1+'"]')})
-  const second=native.locator('details').filter({has:page.locator('code[title="'+ref2+'"]')})
-  await first.locator('summary').click()
-  await second.locator('summary').click()
+  const first=native.locator('.perfResponse').filter({has:page.getByText(ref1,{exact:true})})
+  const second=native.locator('.perfResponse').filter({has:page.getByText(ref2,{exact:true})})
+  await expect(first.locator('code')).toHaveText(ref1)
+  await expect(second.locator('code')).toHaveText(ref2)
+  await expect(native.locator('details')).toHaveCount(0)
+  for(const [section,ref] of [[first,ref1],[second,ref2]] as const){
+    await section.getByRole('button',{name:'复制原生请求 ID'}).press('Enter')
+    await expect(section.getByRole('status')).toHaveText('已复制')
+    expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(ref)
+  }
   await expect(first.getByText('Stage 瀑布图 · 原生请求零点（ms）',{exact:true})).toBeVisible()
   await expect(second.getByText('Stage 瀑布图 · 原生请求零点（ms）',{exact:true})).toBeVisible()
   await expect(native.getByText('Stage 瀑布图 · 兼容响应汇总（ms）',{exact:true})).toHaveCount(0)
@@ -58,5 +69,11 @@ for(const theme of ['light','dark'])for(const tokenSource of ['native_stage','re
   await expect(drawer.locator('.sessionPerformance')).not.toContainText('test__lookup')
   await page.setViewportSize({width:390,height:844})
   await expect(first.getByRole('img',{name:'各阶段提交、首输出、完成时间'})).toBeVisible()
+  await expect(first.locator('code')).toBeVisible()
+  await expect(second.locator('code')).toBeVisible()
+  expect(await second.locator('code').evaluate(e=>e.scrollWidth<=e.clientWidth)).toBeTruthy()
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw new Error('clipboard denied')}}}))
+  await second.getByRole('button',{name:'复制原生请求 ID'}).click()
+  await expect(second.getByRole('status')).toHaveText('请手动复制')
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
 })

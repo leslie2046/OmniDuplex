@@ -1,7 +1,5 @@
 .perfSection,.perfStages,.perfLegend { display:grid;gap:var(--od-space-3);min-width:0 }
 .perfResponse { border-top:1px solid var(--od-line);padding-block:var(--od-space-3);overflow-wrap:anywhere }
-.perfResponse summary { cursor:pointer;color:var(--od-text);font-weight:600 }
-.perfResponse summary small { display:block;font-weight:400 }
 .perfResponse dl { display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--od-space-2) }
 .perfResponse dd { margin:0;overflow-wrap:anywhere }
 .perfWaterfall { margin:0;min-width:0 }
@@ -14,3 +12,13 @@
 .perfFirst { stroke:var(--od-text);stroke-width:1.5 }
 .perfLegend>div { display:grid;gap:var(--od-space-1) }
 
+
+.traceGroupHeading { display:flex;justify-content:space-between;gap:var(--od-space-2);align-items:center;flex-wrap:wrap;min-height:var(--od-control) }
+.traceId { display:grid;gap:var(--od-space-1);min-width:0 }
+.traceIdValue { display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0 var(--od-space-1) }
+.traceIdValue code { min-width:0;overflow-wrap:anywhere;white-space:normal;user-select:text }
+.traceIdValue small { grid-column:1 / -1 }
+.traceIdValue small:empty { min-height:0 }
+@media(max-width:1000px),(pointer:coarse) {
+  .traceIdValue button { min-height:var(--od-hit);min-width:var(--od-hit) }
+}

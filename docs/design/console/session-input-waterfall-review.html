@@ -55,6 +55,12 @@ details p,.note{padding:var(--od-space-3);background:var(--od-bg);border-radius:
 .foot{margin-top:var(--od-space-2);flex-wrap:wrap}
 .foot button{color:var(--od-link);font-weight:bold}
 code{font:var(--od-caption) var(--od-mono)}
+.trace-id{display:grid;gap:var(--od-space-1);min-width:0;margin-block:var(--od-space-2)}
+.trace-id>div{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:var(--od-space-1)}
+.trace-id code{min-width:0;overflow-wrap:anywhere;white-space:normal}
+.trace-id small{grid-column:1/-1}
+.trace-request{border-top:1px solid var(--od-line);padding-block:var(--od-space-2)}
+
 @media(max-width:1000px){
  main:has(aside:not([hidden])) article{display:none}
  aside{width:100%}.page main{padding:0}
@@ -77,6 +83,8 @@ let index=0,shown=true,page=false
 const icon=k=>icons[k]||''
 const btn=(label,action,body,disabled=false)=>'<button type="button" class="flat" aria-label="'+label+'" data-a="'+action+'" '+(disabled?'disabled':'')+'>'+body+'</button>'
 const arrow=icon('ChevronDown').replace('<svg','<svg class="arrow"')
+const demoId=(seed,n,j=0)=>(seed+n.toString(16)+j.toString(16)).padEnd(64,seed)
+const traceId=(label,value)=>'<div class="trace-id"><b>'+label+'</b><div><code>'+value+'</code>'+btn('复制'+label,'copy-trace',icon('Copy')).replace('data-a="copy-trace"','data-a="copy-trace" data-copy="'+value+'"')+'<small role="status"></small></div></div>'
 const detail=(title,info,kind='')=>'<details class="'+kind+'"><summary>'+title+arrow+'</summary><p>'+info+'</p></details>'
 function start(){
 odDialog($('#demo'),{title:'会话详情',content:'<nav><strong>会话记录　<small>整轮性能 · 审核稿 / 模拟数据</small></strong><div class="line"><select aria-label="场景">'+cases.map((c,i)=>'<option value="'+i+'">'+c+'</option>').join('')+'</select>'+btn('切换布局','page','独立页')+btn('切换主题','theme','深色')+btn('退出审核','exit',icon('X'))+'</div></nav><main><aside></aside><article></article></main>'})
@@ -123,13 +131,14 @@ $('aside').innerHTML='<header><h2 tabindex="-1">'+title+' · 性能详情</h2>'+
 '<div class="spread"><h3>'+(old?'网关时间轴':'整轮性能瀑布图')+'</h3><small>'+(ignored?'判定耗时':count+' 次响应 · '+tools.length+' 次工具调用')+'</small></div>'+
 '<div class="scale"><span>阶段</span><div class="spread"><span>0</span><span>'+fmt(span/2)+'</span><span>'+fmt(span)+'</span></div><span>耗时</span></div>'+bars+
 '<small>'+(old?'以响应创建为零点。':text?'从文字提交起算，本轮仅输出文字。':'从网关收到 ASR 完成事件起算。并行耗时不累加。')+'</small><hr>'+
-(!old?detail('输入关联　<code>in_0'+n+'…</code>','会话内输入摘要 · 第 '+n+' 轮。'+(ignored?'下一轮独立使用 in_010…。':'首字和首音取各自首次有效输出。')):'')+
-Array.from({length:count},(_,j)=>detail('请求 '+(j+1)+' · '+(j===count-1?status:'已完成')+'　<small>网关与原生阶段</small>','响应摘要 r_'+n+'_'+(j+1)+' · 输入 / 输出 Token　'+(j===count-1?'352 / 65':'240 / 18')+'<br>'+(old?'原生阶段未记录。':j===0&&!text?'ASR 410 ms · Judge 62 ms · LLM 280 ms':'LLM 265 ms')+(j===count-1&&!text&&!old&&!cut?'<br>语音合成 · 首输出 391 ms':'')+(index===0&&j===1?'<br>从本次响应创建起算，首字 107 ms，首音 498 ms，响应结束 6.8 s。':''))).join('')
+(!old?traceId('输入关联 ID',demoId('a',n)):'')+
+Array.from({length:count},(_,j)=>'<section class="trace-request"><div class="spread"><b>请求 '+(j+1)+' · '+(j===count-1?status:'已完成')+'</b><small>网关与原生阶段</small></div><p>输入 / 输出 Token　'+(j===count-1?'352 / 65':'240 / 18')+'</p>'+traceId('响应关联 ID',demoId('b',n,j))+(old?'原生阶段未记录。':traceId('原生请求 ID',demoId('c',n,j))+(j===0&&!text?'ASR 410 ms · Judge 62 ms · LLM 280 ms':'LLM 265 ms'))+(j===count-1&&!text&&!old&&!cut?'<br>语音合成 · 首输出 391 ms':'')+(index===0&&j===1?'<br>从本次响应创建起算，首字 107 ms，首音 498 ms，响应结束 6.8 s。':'')+'</section>').join('')
 }
 $('#openDemo').onclick=start
-$('#demo').onclick=e=>{
+$('#demo').onclick=async e=>{
 const b=e.target.closest('button');if(!b)return
 const k=b.dataset.a
+if(k==='copy-trace'){const result=b.parentElement.querySelector('[role=status]');try{await navigator.clipboard.writeText(b.dataset.copy);result.textContent='已复制'}catch{result.textContent='请手动复制'}return}
 if(k==='exit')return $('#demo').close()
 if(k==='theme'){const root=document.documentElement;root.dataset.theme=root.dataset.theme==='dark'?'light':'dark';b.textContent=root.dataset.theme==='light'?'深色':'浅色';return}
 if(k==='page'){page=!page;$('#demo').classList.toggle('page',page);b.textContent=page?'双抽屉':'独立页';return}

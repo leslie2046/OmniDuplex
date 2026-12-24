@@ -1,6 +1,6 @@
 import {offset,toolStart,type HistoryTurn} from './history-turns'
 import {formatWaterfallTime} from './waterfall-viewport'
-import { Button, Icon, Notice } from './ui'
+import { Button, CopyButton, Icon, Notice } from './ui'
 import { formatTime } from './client'
 import type { BrowserPlaybackMetrics } from './browser-playback'
 import type { ApiResponse } from './api-contract'
@@ -63,13 +63,18 @@ function Waterfall({stages,model,requestScoped=false}:{stages:Record<string,Stag
   </div>
 }
 
+function TraceId({label,value}:{label:string;value:string}){
+  return <div className="traceId"><b>{label}</b><div className="traceIdValue"><code>{value||'—'}</code>
+    {value&&<CopyButton key={value} label={'复制'+label} value={value} iconOnly/>}</div></div>
+}
+
 function NativeRequests({detail,model}:{detail:TraceDetail;model?:string|null}){
   return <section className="perfSection" aria-label="原生请求 Trace"><h3>原生请求 Trace</h3>
     <small>已关联 {detail.native_requests.length} 个独立原生请求。每个请求使用自己的时间轴。</small>
-    {detail.native_requests.map(r=><details className="perfResponse" key={r.request_ref}>
-      <summary>请求 <code title={r.request_ref}>{r.request_ref.slice(0,12)}…</code></summary>
+    {detail.native_requests.map(r=><section className="perfResponse" key={r.request_ref}>
+      <TraceId label="原生请求 ID" value={r.request_ref}/>
       <Waterfall stages={r.stages} model={model} requestScoped/>
-    </details>)}
+    </section>)}
     {detail.native_requests_truncated&&<Notice>该响应超过 8 个原生请求，仅保留前 8 个已关联请求的观测。</Notice>}
   </section>
 }
@@ -140,12 +145,11 @@ export function HistoryPerformance({rows,index,model,onSelect,onClose}:{
     {turn.input&&!turn.ignored&&<div className="sessionMetrics">{metric('首字 TTFT',turn.firstText)}{metric('首音 TTFA',turn.firstAudio)}
       {metric(turn.interrupted?'打断时刻（估算）':last?.status==='cancelled'?'取消时刻':'整轮结束',turn.end)}</div>}
     {turn.input&&<><TurnChart turn={turn}/>
-      <details className="nativeHistory"><summary>输入关联 <code>{turn.input.slice(0,12)}…</code><Icon name="ChevronDown" size={16}/></summary>
-        <code>{turn.input}</code></details></>}
-    {turn.parts.map(({trace},i)=><details className="nativeHistory" key={trace.id} open={turn.parts.length===1}>
-      <summary>请求 {i+1} · {status[trace.status]||'未知'}<small>网关与原生阶段</small><Icon name="ChevronDown" size={16}/></summary>
+      <section className="nativeHistory"><TraceId label="输入关联 ID" value={turn.input}/></section></>}
+    {turn.parts.map(({trace},i)=><section className="nativeHistory" key={trace.id}>
+      <div className="traceGroupHeading"><b>请求 {i+1} · {status[trace.status]||'未知'}</b><small>网关与原生阶段</small></div>
       <RequestDetails row={trace} model={model}/>
-    </details>)}
+    </section>)}
   </div>
 }
 
@@ -170,11 +174,11 @@ function RequestDetails({row,model}:{row:PersistedTrace;model?:string|null}){
       </div>
     </section>}
     <dl><dt>轮次结束事件 → 首音</dt><dd>{ms(row.endpoint_to_audio_ms)}</dd>
-      <dt>输入 / 输出 Token</dt><dd>{row.input_tokens??'—'} / {row.output_tokens??'—'}</dd>
-      <dt>响应关联 ID</dt><dd><code title={row.id}>{row.id.slice(0,12)}…</code></dd></dl>
-    {detail?.native_requests.length?<details className="nativeHistory" key={row.id}>
-      <summary>原生请求 · {detail.native_requests.length} 个<Icon name="ChevronDown" size={16}/></summary>
-      <NativeRequests detail={detail} model={model}/></details>:
+      <dt>输入 / 输出 Token</dt><dd>{row.input_tokens??'—'} / {row.output_tokens??'—'}</dd></dl>
+    <TraceId label="响应关联 ID" value={row.id}/>
+    {detail?.native_requests.length?<section className="nativeHistory" key={row.id}>
+      <div className="traceGroupHeading"><b>原生请求 · {detail.native_requests.length} 个</b></div>
+      <NativeRequests detail={detail} model={model}/></section>:
       <Waterfall stages={row.stages} model={model}/>}
   </div>
 }

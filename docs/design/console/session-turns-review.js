@@ -135,6 +135,8 @@ function chat() {
       ${kv([['11:57:05','成功 · 142 ms'],['11:57:16','成功 · 153 ms'],['11:57:25','成功 · 128 ms']])}</details>`}`
 }
 
+const traceId=(label,value)=>'<div class="trace-id"><b>'+label+'</b><div><code>'+value+'</code>'+btn('copy-trace',icons.Copy,'ghost','复制'+label).replace('data-do="copy-trace"','data-do="copy-trace" data-copy="'+value+'"')+'</div></div>'
+const sampleId=(seed,n)=>(seed+String(n+1)).padEnd(64,seed)
 function performancePanel(n) {
   const t=turns[n], audio=missing(n)?null:t.audio
   const events = [['ASR 完成',0],['响应创建',58],['首文本',t.text],['首音频包',audio],['响应结束',t.end]]
@@ -150,10 +152,13 @@ function performancePanel(n) {
         <line x1="0" y1="4" x2="100" y2="4" stroke="var(--od-bg)" stroke-width="6"/>
         <line x1="0" y1="4" x2="${time/t.end*100}" y2="4" stroke="currentColor" stroke-width="6"/>
         </svg>`}<span>${ms(time)}</span></div>`).join('')}</div>
-    ${kv([['轮次结束事件 → 首音',ms(audio==null?null:audio+58)],['输入 / 输出 Token',t.tokens.join(' / ')],['响应关联 ID','demo_resp_0'+(n+1)]])}
-    <details class="extra"><summary>原生请求 · 1 个${icons.ChevronDown}</summary>
-      <small>请求 01 · 相对请求开始，独立计时</small>
-      ${kv([['LLM','0 – '+(t.text-80)+' ms'],['Talker',missing(n)?'未记录':(t.text-80)+' – '+(audio-60)+' ms']])}</details>
+    ${kv([['轮次结束事件 → 首音',ms(audio==null?null:audio+58)],['输入 / 输出 Token',t.tokens.join(' / ')]])}
+    ${traceId('输入关联 ID',sampleId('a',n))}
+    ${traceId('响应关联 ID',sampleId('b',n))}
+    <section class="extra"><b>原生请求 · 1 个</b>
+      ${traceId('原生请求 ID',sampleId('c',n))}
+      <small>相对请求开始，独立计时</small>
+      ${kv([['LLM','0 – '+(t.text-80)+' ms'],['Talker',missing(n)?'未记录':(t.text-80)+' – '+(audio-60)+' ms']])}</section>
     </div>`
 }
 
@@ -317,6 +322,9 @@ document.addEventListener('click',async event=>{
   }else if(action==='copy'){
     try{await navigator.clipboard.writeText(sid);notify('会话 ID 已复制')}
     catch{notify('复制失败，请手动选择会话 ID')}
+  }else if(action==='copy-trace'){
+    try{await navigator.clipboard.writeText(b.dataset.copy);notify('已复制')}
+    catch{notify('请手动复制')}
   }else if(action==='review'){
     if(current>=0)dismiss()
     review()
