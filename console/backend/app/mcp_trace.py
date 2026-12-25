@@ -1,4 +1,4 @@
-"""Gateway-local MCP observations; never capture arguments/results or remote IDs."""
+"""Gateway-local MCP summaries and optional isolated private terminal capture."""
 import hashlib
 from time import monotonic
 
@@ -22,8 +22,9 @@ def response_ref(session_id, response_id):
 
 
 class CallObservation:
-    def __init__(self, emit, session_id, request_id, route, response_id, *, clock=monotonic):
+    def __init__(self, emit, session_id, request_id, route, response_id, *, clock=monotonic, content=None):
         self.emit, self.clock = emit, clock
+        self.content, self.arguments = content, None
         self.started, self.entered = clock(), None
         self.row = dict(id=request_id, session_id=session_id,
             response_ref=response_ref(session_id, response_id),
@@ -39,11 +40,12 @@ class CallObservation:
         except Exception:
             pass
 
-    def enter(self):
+    def enter(self, arguments=None):
         if self.entered is None and self.row["ended_at"] is None:
             self.entered = self.clock()
+            self.arguments = arguments
 
-    def finish(self, status):
+    def finish(self, status, output=None):
         if self.row["ended_at"] is not None:
             return
         stamp = self.clock()
@@ -51,3 +53,10 @@ class CallObservation:
             ended_at=now(), queue_ms=span(self.started, self.entered if self.entered is not None else stamp),
             execution_ms=span(self.entered, stamp), total_ms=span(self.started, stamp))
         self.write()
+        if self.content is not None:
+            try:
+                self.content(self.row["id"], self.arguments if self.row["status"] not in {"tool_not_authorized", "cancelled"} else None,
+                             output if self.row["status"] in {"completed", "tool_error"} else None, self.row["status"])
+            except Exception:
+                pass
+        self.arguments = None

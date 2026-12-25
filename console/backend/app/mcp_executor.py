@@ -8,7 +8,7 @@ import json
 import logging
 from contextlib import asynccontextmanager
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from time import monotonic
 from uuid import uuid4
 
@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from .access import now
 from .api_binding import resolve
 from .mcp_catalog import mcp_session, list_remote_tools, stored_connection
+from .mcp_metadata import connection_redactor
 from .models import ApiKey, AppMcpGrant, Application, LoginSession, McpServer, McpTool, User
 
 log = logging.getLogger("uvicorn.error.omniduplex.mcp")
@@ -43,6 +44,8 @@ class Execution:
     status: str
     elapsed_ms: int
     output: str
+    private_arguments: str | None = field(default=None, repr=False)
+    private_output: str | None = field(default=None, repr=False)
 
 
 def routes(engine, cfg, grant):
@@ -178,6 +181,7 @@ async def execute(engine, cfg, grant, name, arguments, expected_route, request_i
     acquire_ms = 0
     call_ms = 0
     warm = False
+    redact = None
 
     async def authorized():
         nonlocal auth_ms
@@ -194,8 +198,17 @@ async def execute(engine, cfg, grant, name, arguments, expected_route, request_i
         elapsed = round((monotonic() - started) * 1000)
         log.info("mcp_tool outcome=%s warm=%s auth_ms=%d acquire_ms=%d tools_call_ms=%d elapsed_ms=%d",
                  status, warm, auth_ms, acquire_ms, call_ms, elapsed)
+        private_arguments = private_output = None
+        if redact is not None and status != "tool_not_authorized":
+            try:
+                private_arguments = redact(arguments)
+                if status in {"completed", "tool_error"} and output is not None:
+                    private_output = redact(output)
+            except Exception:
+                private_arguments = private_output = None
         return Execution(request_id, status, elapsed,
-                         output if output is not None else error_output(status))
+                         output if output is not None else error_output(status),
+                         private_arguments, private_output)
 
     try:
         if not isinstance(name, str) or not isinstance(arguments, str) or not expected_route:
@@ -216,6 +229,10 @@ async def execute(engine, cfg, grant, name, arguments, expected_route, request_i
         stamp = monotonic()
         try:
             connection = await asyncio.to_thread(connection_for_route, engine, cfg, route)
+            try:
+                redact = connection_redactor(connection)
+            except Exception:
+                redact = None
         finally:
             auth_ms += round((monotonic()-stamp)*1000)
         stamp = monotonic()

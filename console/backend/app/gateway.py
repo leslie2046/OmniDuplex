@@ -36,6 +36,7 @@ from .session_defaults import SessionPolicy, semantic_route_supported
 from .service_maintenance import paused
 from .route_identity import route_ref, route_leases
 from .shared_session import SharedSession
+from .tool_io import ToolIOWriter
 from .stage_io import PROOF_FIELD, Writer as StageIOWriter, extract_private, has_private, proof as stage_io_proof
 from .gateway_routing import choose
 
@@ -243,7 +244,8 @@ async def relay(socket, upstream, engine, cfg, grant):
             attach_tts(event, grant.tts_binding, key, values)
         elif overrides is not None:
             raise ValueError("api_tts_binding_required")
-    mcp = McpRelay(engine, cfg, grant, upstream, socket, trace.enqueue) if cfg.mcp_executor_enabled else None
+    tool_io = ToolIOWriter(engine, cfg, grant.id) if cfg.mcp_executor_enabled else None
+    mcp = McpRelay(engine, cfg, grant, upstream, socket, trace.enqueue, tool_io.observe) if tool_io else None
     # A managed API Head defaults to local until the signed update is applied.
     managed = getattr(grant.binding, "connection_ref", "").startswith(MANAGED_REF)
     shared = (cfg.shared_cascade or managed or is_local(grant.binding)) and grant.model == "cascade"
@@ -498,6 +500,8 @@ async def relay(socket, upstream, engine, cfg, grant):
             await mcp.close()
         if stage_io:
             await stage_io.close()
+        if tool_io:
+            await tool_io.close()
         await trace.close()
 
 

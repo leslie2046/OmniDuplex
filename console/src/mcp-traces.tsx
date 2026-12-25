@@ -1,3 +1,5 @@
+import {useState} from 'react'
+import {ToolIODetail} from './stage-io'
 import {CorrelationId} from './correlation-id-view'
 import {Icon} from './ui'
 import {formatTime} from './client'
@@ -10,10 +12,13 @@ const labels:Record<string,string>={
 }
 const ms=(n:number|null)=>n==null?'—':n+' ms'
 
-export default function McpTraces({calls}:{calls:Schema['McpCallTrace'][]}){
+export default function McpTraces({calls,sessionId,canRead,showBody=false}:{calls:Schema['McpCallTrace'][];sessionId?:string;canRead?:boolean;showBody?:boolean}){
   if(!calls.length)return null
-  return <div className="sessionCalls">{calls.map(row=>
-    <details className="sessionTool" key={row.id}>
+  return <div className="sessionCalls">{calls.map(row=><McpRow key={row.id} row={row} calls={calls} sessionId={sessionId} canRead={canRead} showBody={showBody}/>)}</div>
+}
+function McpRow({row,calls,sessionId,canRead,showBody}:{row:Schema["McpCallTrace"];calls:Schema["McpCallTrace"][];sessionId?:string;canRead?:boolean;showBody:boolean}){
+ const [open,setOpen]=useState(false)
+ return <details className="sessionTool" onToggle={e=>setOpen(e.currentTarget.open)}>
       <summary><Icon name="Wrench" size={16}/><code>{row.tool_name}</code>
         <span className={row.status==='completed'?'active':'pending'}>
           <Icon name={row.status==='completed'?'Check':'Clock3'} size={16}/>{labels[row.status]||'未知'}</span>
@@ -22,8 +27,9 @@ export default function McpTraces({calls}:{calls:Schema['McpCallTrace'][]}){
         <dt>开始时间</dt><dd>{formatTime(row.started_at)}</dd>
         <dt>排队</dt><dd>{ms(row.queue_ms)}</dd><dt>执行</dt><dd>{ms(row.execution_ms)}</dd>
         <dt>总耗时</dt><dd>{ms(row.total_ms)}</dd>
-        <dt>请求 ID</dt><dd><CorrelationId kind="req" value={row.id} peers={calls.map(c=>c.id)} copyLabel="复制请求 ID"/></dd>
-        <dt>关联响应</dt><dd>{row.response_ref?<CorrelationId kind="res" value={row.response_ref} peers={calls.map(c=>c.response_ref)} copyLabel="复制关联响应 ID"/>:'未关联'}</dd>
+        <dt>请求 ID</dt><dd><CorrelationId kind="req" value={row.id} peers={calls.map(c=>c.id)} copyLabel="复制请求 ID" clickToCopy={showBody}/></dd>
+        <dt>关联响应</dt><dd>{row.response_ref?<CorrelationId kind="res" value={row.response_ref} peers={calls.map(c=>c.response_ref)} copyLabel="复制关联响应 ID" clickToCopy={showBody}/>:'未关联'}</dd>
       </dl>
-    </details>)}</div>
+      {showBody&&open&&<ToolIODetail sessionId={sessionId} requestRef={row.id} canRead={!!canRead} status={row.status}/>}
+    </details>
 }

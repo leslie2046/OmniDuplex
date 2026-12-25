@@ -10,9 +10,10 @@ from sqlalchemy.orm import Session
 from .access import now
 from .session_history import ConnectionParameters
 from .session_activity import sdk_display_user
-from .models import Application, RealtimeMessage, RealtimeSharedMessage, ProviderAsrSample, RealtimeMcpCall, RealtimeResponse, RealtimeSession, RealtimeStageIO, User, Audit
+from .models import Application, RealtimeMessage, RealtimeSharedMessage, ProviderAsrSample, RealtimeMcpCall, RealtimeResponse, RealtimeSession, RealtimeStageIO, RealtimeToolIO, User, Audit
 from .performance import merge_stages, obj
 from .stage_io import read as read_stage_io
+from .tool_io import read as read_tool_io
 
 
 class GatewayTimeline(BaseModel):
@@ -182,6 +183,15 @@ class StageIOView(BaseModel):
     fields: list[StageIOField]
 
 
+class ToolIOField(StageIOField):
+    redacted: bool
+
+
+class ToolIOView(BaseModel):
+    status: Literal["recorded", "partial", "unavailable"]
+    fields: list[ToolIOField]
+
+
 def performance_router(database, current, cfg):
     api = APIRouter()
 
@@ -237,6 +247,24 @@ def performance_router(database, current, cfg):
             # Only identifiers and actor, never the contents, enter the audit.
             db.add(Audit(actor_id=actor.id, user_id=actor.id, action="stage_io.read",
                          after=f"{record.id}/{request_ref}/{stage_id}", request_id=secrets.token_hex(16)))
+            db.commit()
+        return view
+
+    @api.get("/api/me/sessions/{session_id}/tool-io/{request_id}")
+    def tool_io(session_id: str, response: Response,
+                request_id: str = Path(pattern=r"^[0-9a-f]{32}$"),
+                actor: User = Depends(current), db: Session = Depends(database)) -> ToolIOView:
+        record = platform_trace_session(db, actor, session_id)
+        if message_actor(record) != actor.id:
+            raise HTTPException(403, "session_owner_required")
+        response.headers["Cache-Control"] = "private, no-store"
+        row = db.get(RealtimeToolIO, (record.id, request_id))
+        if row is None:
+            return ToolIOView(status="unavailable", fields=[])
+        view = ToolIOView.model_validate(read_tool_io(cfg, actor.issuer, row))
+        if view.status != "unavailable":
+            db.add(Audit(actor_id=actor.id, user_id=actor.id, action="tool_io.read",
+                         after=f"{record.id}/{request_id}", request_id=secrets.token_hex(16)))
             db.commit()
         return view
 
