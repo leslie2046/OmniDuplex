@@ -1,3 +1,4 @@
+import {correlationLabel} from './correlation-id'
 import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button, Empty, Icon, Input, Pagination, Select, Spin, Table, drawerRow } from './ui'
@@ -62,7 +63,7 @@ export default function SessionLogs({appId,userId,ownApp}:{appId:string;userId:n
     {list.error?<Alert type="error" message="无法加载会话日志，请刷新重试。"/>:
       list.isPending?<Spin/>:!rows.length?<Empty description={filtered?'没有匹配的会话':'暂无会话记录'}/>:<>
         <div className="wide"><Table<Log> rowKey="id" dataSource={rows} onRow={rowAction} pagination={false} columns={[
-          {title:'会话 ID',render:(_,row)=><code title={row.id}>{row.id.slice(0,12)}…{row.id.slice(-6)}</code>},
+          {title:'会话 ID',render:(_,row)=><code title={row.id}>{correlationLabel('ses',row.id,rows.map(item=>item.id))}</code>},
           {title:'用户',render:(_,row)=>row.user_username??'—'},
           {title:'状态',render:(_,row)=>badge(row)},
           {title:'时长',render:(_,row)=>duration(row.duration_seconds)},
@@ -70,7 +71,7 @@ export default function SessionLogs({appId,userId,ownApp}:{appId:string;userId:n
           {title:'操作',align:'right',render:(_,row)=>action(row)}
         ]}/></div>
         <div className="narrow">{rows.map(row=><article key={row.id} {...rowAction(row)}>
-          <div className="title"><code>{row.id.slice(0,12)}…{row.id.slice(-6)}</code>{badge(row)}</div>
+          <div className="title"><code title={row.id}>{correlationLabel('ses',row.id,rows.map(item=>item.id))}</code>{badge(row)}</div>
           <dl><dt>用户</dt><dd>{row.user_username??'—'}</dd>
             <dt>时长</dt><dd>{duration(row.duration_seconds)}</dd>
             <dt>开始时间</dt><dd>{formatTime(row.started_at)}</dd></dl>

@@ -51,7 +51,8 @@ async function connect(page:Page,typed=false){
   return {send:send!,submit,cleared}
 }
 
-test('语音并行工具及连续两批，乱序 Trace 与纯空白中间输出归到唯一一轮',async({page})=>{
+test('语音并行工具及连续两批，乱序 Trace 与纯空白中间输出归到唯一一轮',async({page,context})=>{
+  await context.grantPermissions(['clipboard-read','clipboard-write'])
   const {send}=await connect(page)
   send(asr('voice','天气、空气和路线'))
   send(created('a'))
@@ -84,6 +85,12 @@ test('语音并行工具及连续两批，乱序 Trace 与纯空白中间输出�
   await expect(turn.locator('.pgBubble')).toHaveCount(2)
   await expect(turn.locator('.pgPerfButton')).toHaveCount(1)
   await expect(turn.locator('.pgToolCall')).toHaveCount(3)
+  const weather=turn.locator('.pgToolCall').filter({hasText:'weather'})
+  await weather.locator('summary').click()
+  await expect(weather.locator('code[title="call-weather"]')).toHaveText('call_weather')
+  await expect(weather.locator('code[title="request-weather"]')).toHaveText('req_weather')
+  await weather.getByRole('button',{name:'复制调用 ID'}).click()
+  expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe('call-weather')
   await expect(page.getByRole('button',{name:'查看本次回复性能指标'})).toHaveCount(0)
 })
 

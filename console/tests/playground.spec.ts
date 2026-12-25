@@ -448,7 +448,7 @@ test('云端工具保留等待状态，显示 Logo、结果与输入输出',asyn
   expect(Math.abs(aligned[0]-aligned[1])).toBeLessThan(1)
   await expect(page.getByRole('log')).toHaveText(/查询[\s\S]*执行成功[\s\S]*工具调用完成/)
   await reply.getByRole('button',{name:'复制消息'}).click()
-  await expect(reply.getByRole('status')).toHaveText('已复制')
+  await expect(reply.locator('.pgMessageActions').getByRole('status')).toHaveText('已复制')
   expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe('**工具调用完成**')
   await input.fill('下一轮')
   await expect(page.getByRole('button',{name:'发送文字',exact:true})).toBeEnabled()

@@ -1,3 +1,4 @@
+import {CorrelationId} from './correlation-id-view'
 import {Icon} from './ui'
 import {formatTime} from './client'
 import type {Schema} from './api-contract'
@@ -21,8 +22,8 @@ export default function McpTraces({calls}:{calls:Schema['McpCallTrace'][]}){
         <dt>开始时间</dt><dd>{formatTime(row.started_at)}</dd>
         <dt>排队</dt><dd>{ms(row.queue_ms)}</dd><dt>执行</dt><dd>{ms(row.execution_ms)}</dd>
         <dt>总耗时</dt><dd>{ms(row.total_ms)}</dd>
-        <dt>请求 ID</dt><dd><code>{row.id}</code></dd>
-        <dt>关联响应</dt><dd>{row.response_ref?<code title={row.response_ref}>{row.response_ref.slice(0,12)}…</code>:'未关联'}</dd>
+        <dt>请求 ID</dt><dd><CorrelationId kind="req" value={row.id} peers={calls.map(c=>c.id)} copyLabel="复制请求 ID"/></dd>
+        <dt>关联响应</dt><dd>{row.response_ref?<CorrelationId kind="res" value={row.response_ref} peers={calls.map(c=>c.response_ref)} copyLabel="复制关联响应 ID"/>:'未关联'}</dd>
       </dl>
     </details>)}</div>
 }

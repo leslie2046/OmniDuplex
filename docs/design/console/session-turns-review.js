@@ -7,6 +7,7 @@ const source = params.get('from') === 'app' ? 'app' : 'dashboard'
 const admin = params.get('role') !== 'user'
 let state = params.get('state') || 'full'
 const sid = 'ses_demo_86a21fba0458ce76c407'
+const demoSid = n => n<=0 ? sid : 'ses_'+String(n).padEnd(32,'0')
 const app = '出行助手'
 const states = {
   full:'含正文与参数', legacy:'旧会话 · 仅追踪', partial:'部分缺测与未关联调用',
@@ -33,7 +34,7 @@ const btn = (action,content,cls='',label='') =>
   `<button type="button" class="${cls}" data-do="${action}" ${label ? `aria-label="${label}" title="${label}"` : ''}>${content}</button>`
 const kv = rows => '<dl>'+rows.map(([k,v])=>`<dt>${k}</dt><dd>${v}</dd>`).join('')+'</dl>'
 const status = '<span class="session-status">已结束</span>'
-const idRow = () => `<div class="id-row"><code>${sid}</code>${btn('copy',icons.Copy,'ghost','复制会话 ID')}</div>`
+const idRow = () => `<div class="id-row"><code title="${demoSid(current)}">${shortId('ses',demoSid(current))}</code>${btn('copy',icons.Copy,'ghost','复制会话 ID')}</div>`
 const dark = () => document.documentElement.dataset.theme === 'dark'
 const themeIcon = () => dark() ? icons.Sun : icons.Moon
 const viewName = () => source==='app' ? '应用日志' : '仪表盘'
@@ -135,7 +136,9 @@ function chat() {
       ${kv([['11:57:05','成功 · 142 ms'],['11:57:16','成功 · 153 ms'],['11:57:25','成功 · 128 ms']])}</details>`}`
 }
 
-const traceId=(label,value)=>'<div class="trace-id"><b>'+label+'</b><div><code>'+value+'</code>'+btn('copy-trace',icons.Copy,'ghost','复制'+label).replace('data-do="copy-trace"','data-do="copy-trace" data-copy="'+value+'"')+'</div></div>'
+const shortId=(kind,value)=>kind+'_'+(value.startsWith(kind+'_')?value.slice(kind.length+1):value).slice(0,12)
+const traceKind=label=>({'输入关联 ID':'input','响应关联 ID':'res','原生请求 ID':'native'})[label]
+const traceId=(label,value)=>'<div class="trace-id"><b>'+label+'</b><div><code title="'+value+'">'+shortId(traceKind(label),value)+'</code>'+btn('copy-trace',icons.Copy,'ghost','复制'+label).replace('data-do="copy-trace"','data-do="copy-trace" data-copy="'+value+'"')+'</div></div>'
 const sampleId=(seed,n)=>(seed+String(n+1)).padEnd(64,seed)
 function performancePanel(n) {
   const t=turns[n], audio=missing(n)?null:t.audio
@@ -206,7 +209,7 @@ function listView() {
     <section><div class="between"><h2>${logs?'会话日志':'会话记录'}</h2><small>中国标准时间</small></div>
     <div class="list-row muted"><span>会话 ID</span><span class="wide">${logs?'用户':'应用'}</span><span>状态</span><span class="wide">开始时间</span><span>操作</span></div>
     ${Object.entries(states).map(([key,value],n)=>`
-      <div class="list-row"><div><code>ses_demo_…${n===0?'c407':'00'+n}</code><br><small>${value}</small></div>
+      <div class="list-row"><div><code title="${demoSid(n)}">${shortId('ses',demoSid(n))}</code><br><small>${value}</small></div>
       <span class="wide">${logs?(admin?'林舟':'—'):app}</span>${status}<span class="wide">2026-12-22 11:57:03</span>
       ${btn('open-'+key,'详情','text')}</div>`).join('')}
     </section>`
@@ -323,11 +326,11 @@ document.addEventListener('click',async event=>{
     document.documentElement.dataset.theme=dark()?'light':'dark'
     b.innerHTML=themeIcon()
   }else if(action==='copy'){
-    try{await navigator.clipboard.writeText(sid);notify('会话 ID 已复制')}
-    catch{notify('复制失败，请手动选择会话 ID')}
+    try{await navigator.clipboard.writeText(demoSid(current));notify('会话 ID 已复制')}
+    catch{b.parentElement.querySelector('code').textContent=demoSid(current);notify('复制失败，请手动选择会话 ID')}
   }else if(action==='copy-trace'){
     try{await navigator.clipboard.writeText(b.dataset.copy);notify('已复制')}
-    catch{notify('请手动复制')}
+    catch{b.parentElement.querySelector('code').textContent=b.dataset.copy;notify('请手动复制')}
   }else if(action==='review'){
     if(current>=0)dismiss()
     review()

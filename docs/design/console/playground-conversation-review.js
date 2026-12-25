@@ -110,7 +110,10 @@ function showTool(state, hasPayload = true) {
   status.dataset.state = state
   status.textContent = running ? '执行中' : `${state === 'completed' ? '执行成功' : '执行失败'}（${duration}）`
   byId('tool-time').textContent = running ? '—' : toolElapsedMs + ' ms'
-  byId('tool-request').textContent = running ? '—' : 'req_demo_94a82f1'
+  const requestId = byId('tool-request')
+  requestId.textContent = running ? '—' : 'req_demo_94a82f1'
+  requestId.title = running ? '' : 'req_demo_94a82f1a1b2c3d4e5f6'
+  requestId.parentElement.querySelector('[data-copy-id]').hidden = running
   showPayload('input', hasPayload ? weatherInput : undefined, '未收到工具输入。')
   const output = !hasPayload || running ? undefined : state === 'failed' ? toolErrorOutput : weatherOutput
   showPayload('output', output, running ? '等待工具返回…' : '未收到工具输出。')
@@ -515,7 +518,7 @@ conversation.addEventListener('click', async event => {
     const button = event.target.closest('[data-copy]')
     if (!button) return
     const source = button.dataset.copy
-    const contents = source === 'reply' ? replyMarkdown
+    const contents = source === 'id' ? button.dataset.copyId : source === 'reply' ? replyMarkdown
       : source === 'typed' ? button.closest('article').querySelector('.typed-response').textContent
       : byId(source).textContent
     try {
@@ -529,7 +532,8 @@ conversation.addEventListener('click', async event => {
       }, 1800))
       notice.textContent = '已复制'
     } catch {
-      notice.textContent = '复制失败，请重试'
+      if(source === 'id') button.parentElement.querySelector('code').textContent = contents
+      notice.textContent = source === 'id' ? '请手动复制' : '复制失败，请重试'
     }
     clearTimeout(noticeTimer)
     noticeTimer = setTimeout(() => { notice.textContent = '' }, 1800)

@@ -84,11 +84,11 @@ export function Button(props: ButtonProps) {
   }}/>
 }
 
-export function CopyButton({value,label,iconOnly=false}:{value:string;label:string;iconOnly?:boolean}){
+export function CopyButton({value,label,iconOnly=false,onCopyError}:{value:string;label:string;iconOnly?:boolean;onCopyError?:()=>void}){
   const [status,setStatus]=useState('')
   const copy=async()=>{
     try { await navigator.clipboard.writeText(value);setStatus('已复制') }
-    catch {setStatus('请手动复制')}
+    catch {setStatus('请手动复制');onCopyError?.()}
   }
   if(iconOnly)return <><Button type="text" aria-label={label} title={label} icon={<Icon name="Copy" size={16}/>} onClick={copy}/><small role="status">{status}</small></>
   return <Button icon={<Icon name="Copy"/>} onClick={copy}>{status||label}</Button>

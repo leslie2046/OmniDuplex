@@ -81,7 +81,7 @@ for(const mobile of [false,true])test.describe(mobile?'触屏':'鼠标',()=>{
     await expect(panel).not.toContainText('浏览器首播')
     await expect(panel.locator(':scope > :last-child')).toHaveClass('traceIds')
     const input=panel.getByRole('region',{name:'关联 ID',exact:true}).locator('.traceId').filter({has:page.getByText('输入关联 ID',{exact:true})})
-    await expect(input.locator('code')).toHaveText('u1')
+    await expect(input.locator('code')).toHaveText('input_u1')
     await expect(panel.locator('details.perfGateway')).toHaveCount(1)
     await expect(panel.locator('details[open]')).toHaveCount(0)
     await input.getByRole('button',{name:'复制输入关联 ID'}).press('Enter')
@@ -193,8 +193,8 @@ test('两批工具、已取消续答、忽略后的文字和未关联回复独�
   const ids=panel.getByRole('region',{name:'关联 ID',exact:true})
   await expect(panel.locator(':scope > :last-child')).toHaveClass('traceIds')
   const responses=ids.locator('.traceId').filter({has:page.getByText('响应关联 ID',{exact:true})})
-  await expect(responses.locator('code')).toHaveText(['r0','r1','r2'])
-  for(const [i,expected] of [['r0','a'.repeat(64),'b'.repeat(64)],['r1'],['r2','c'.repeat(64)]].entries())
+  await expect(responses.locator('code')).toHaveText(['res_r0','res_r1','res_r2'])
+  for(const [i,expected] of [['res_r0','native_'+'a'.repeat(12),'native_'+'b'.repeat(12)],['res_r1'],['res_r2','native_'+'c'.repeat(12)]].entries())
     await expect(ids.getByRole('region',{name:'请求 '+(i+1)+' 关联 ID'}).locator('code')).toHaveText(expected)
   await expect(panel.getByRole('button',{name:'复制原生请求 ID'})).toHaveCount(3)
   await expect(panel.locator('.traceId')).toHaveCount(7)
@@ -203,7 +203,7 @@ test('两批工具、已取消续答、忽略后的文字和未关联回复独�
   await expect(panel.locator('details.perfStage')).toHaveCount(4)
   await expect(panel.locator('details[open]')).toHaveCount(0)
   for(const id of ['r0','r1','r2']){
-    await responses.filter({has:page.getByText(id,{exact:true})}).getByRole('button',{name:'复制响应关联 ID'}).press('Enter')
+    await responses.filter({has:page.locator('code[title="'+id+'"]')}).getByRole('button',{name:'复制响应关联 ID'}).press('Enter')
     expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(id)
   }
   await expect(panel).toContainText('第 1 批工具 · 并行 184 ms')

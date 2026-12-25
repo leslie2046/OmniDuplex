@@ -1,3 +1,4 @@
+import {correlationLabel} from './correlation-id'
 import {useRef,useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
 import {Alert,Button,Empty,Icon,Input,Notice,Pagination,Select,Spin,Table,drawerRow} from './ui'
@@ -82,7 +83,7 @@ export default function DashboardPanel({session}:{session:Session}){
         {!platformHistory&&<Notice>当前 Console API 版本未提供平台会话记录，请同步更新 Console API 和 Web。</Notice>}
         {!data.rows.length?<Empty description="没有匹配的会话"/>:<>
           <div className="wide"><Table<Row> flat rowKey="id" dataSource={data.rows} onRow={rowAction} pagination={false} columns={[
-            {title:'会话 ID',render:(_,r)=><code title={r.id}>{r.id.slice(0,12)}…{r.id.slice(-6)}</code>},
+            {title:'会话 ID',render:(_,r)=><code title={r.id}>{correlationLabel('ses',r.id,data.rows.map(item=>item.id))}</code>},
             {title:'应用',render:(_,r)=>appName(r)},
             {title:'用户',render:(_,r)=>r.user_username??'—'},
             {title:'状态',render:(_,r)=>badge(r)},
@@ -90,7 +91,7 @@ export default function DashboardPanel({session}:{session:Session}){
             {title:'结束时间',render:(_,r)=>zonedStamp(r.ended_at,zone)},
             {title:'操作',render:(_,r)=>action(r)},
           ]}/></div>
-          <div className="narrow">{data.rows.map(r=><article key={r.id} {...rowAction(r)}><code title={r.id}>{r.id.slice(0,12)}…{r.id.slice(-6)}</code>
+          <div className="narrow">{data.rows.map(r=><article key={r.id} {...rowAction(r)}><code title={r.id}>{correlationLabel('ses',r.id,data.rows.map(item=>item.id))}</code>
             <dl className="dashboardRecordFacts">
               <div><dt>应用</dt><dd>{appName(r)}</dd></div><div><dt>用户</dt><dd>{r.user_username??'—'}</dd></div>
               <div><dt>状态</dt><dd>{badge(r)}</dd></div><div><dt>开始时间</dt><dd>{zonedStamp(r.started_at,zone)}</dd></div>

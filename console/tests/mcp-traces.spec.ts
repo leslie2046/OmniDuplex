@@ -12,7 +12,8 @@ const response={id:'a'.repeat(64),input_ref:null,origin:null,started_at:stamp,en
 const call={id:'b'.repeat(32),response_ref:response.id,tool_name:'test__lookup',server_id:'server_1',tool_id:'tool_1',
   started_at:stamp,ended_at:stamp,status:'completed',queue_ms:25,execution_ms:100,total_ms:125}
 
-test('会话详情展示平台 MCP 历史跨度与响应关联',async({page})=>{
+test('会话详情展示平台 MCP 历史跨度与响应关联',async({page,context})=>{
+  await context.grantPermissions(['clipboard-read','clipboard-write'])
   await page.route('**/api/me',r=>r.fulfill({json:{csrf:'test',user,auto_approve:false}}))
   await page.route('**/api/me/dashboard?*',r=>r.fulfill({json:dashboard}))
   await page.route('**/api/me/sessions/ses_observed',r=>r.fulfill({json:session}))
@@ -36,7 +37,12 @@ test('会话详情展示平台 MCP 历史跨度与响应关联',async({page})=>{
   await expect(row.getByText('25 ms',{exact:true})).toBeVisible()
   await expect(row.getByText('100 ms',{exact:true})).toBeVisible()
   await expect(row.locator('dl').getByText('125 ms',{exact:true})).toBeVisible()
-  await expect(row.locator('code[title="'+response.id+'"]')).toBeVisible()
+  await expect(row.locator('code[title="'+response.id+'"]')).toHaveText('res_'+'a'.repeat(12))
+  await expect(row.locator('code[title="'+call.id+'"]')).toHaveText('req_'+'b'.repeat(12))
+  await row.getByRole('button',{name:'复制请求 ID'}).click()
+  expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(call.id)
+  await row.getByRole('button',{name:'复制关联响应 ID'}).click()
+  expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(response.id)
   await expect(drawer.locator('.historyResponse .historyBubble')).toHaveCount(0)
   await drawer.getByRole('button',{name:'性能详情'}).click()
   await expect(drawer.locator('.sessionPerformance')).toBeVisible()
