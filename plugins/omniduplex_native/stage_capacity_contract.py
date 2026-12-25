@@ -18,6 +18,67 @@ _manager = None
 _report = None
 
 
+# The worker-side session state budget is derived upstream from the Head's
+# startup duplex_session (legacy policy), not the Stage scheduler limit.
+# Obtain it from the existing private master deployment-id query so a
+# pending Head change never leaks into a single Stage restart.
+_HEAD_QUERY_FIELD = "_od_worker_session_budget"
+_remote_budget = None
+
+
+def install_head_worker_budget(master, plans):
+    project, profile = os.getenv("OMNI_CAPACITY_PROJECT"), os.getenv("OMNI_CAPACITY_PROFILE")
+    if os.getenv("OMNI_CAPACITY_SERVICE") != "head" or not project or profile not in PROFILE:
+        return
+    values = {}
+    for plan in plans:
+        if plan.stage_id not in cap.NATIVE[profile].values() or len(plan.replicas) != 1:
+            continue
+        value = getattr(plan.replicas[0].stage_cfg.model_config, "duplex_max_sessions", None)
+        if type(value) is int and value > 0:
+            values[str(plan.stage_id)] = value
+    master._od_worker_budget = {"project": project, "profile": profile, "stages": values}
+
+
+def deployment_query_response(master):
+    result = {"deployment_id": master.deployment_id}
+    budget = getattr(master, "_od_worker_budget", None)
+    if budget is not None:
+        result[_HEAD_QUERY_FIELD] = budget
+    return result
+
+
+def remember_head_worker_budget(response):
+    global _remote_budget
+    _remote_budget = (response.get("deployment_id"), response.get(_HEAD_QUERY_FIELD)) if isinstance(response, dict) else None
+
+
+def apply_head_worker_budget(stage_cfg, deployment_id):
+    project, profile = os.getenv("OMNI_CAPACITY_PROJECT"), os.getenv("OMNI_CAPACITY_PROFILE")
+    service = os.getenv("OMNI_CAPACITY_SERVICE")
+    if not project or profile not in PROFILE or service not in cap.NATIVE[profile]:
+        return
+    record = cap.configured()
+    if _remote_budget is None or _remote_budget[0] != deployment_id:
+        raise ValueError("stage_capacity_head_budget_unverified")
+    budget = _remote_budget[1]
+    if budget is None:
+        if record is not None and "head" in record["values"]:
+            raise ValueError("stage_capacity_head_budget_unavailable")
+        return  # Old Head and unmodified admission baseline.
+    sid = cap.NATIVE[profile][service]
+    if (not isinstance(budget, dict) or set(budget) != {"project", "profile", "stages"}
+            or budget["project"] != project or budget["profile"] != profile
+            or stage_cfg.stage_id != sid or not isinstance(budget["stages"], dict)):
+        raise ValueError("stage_capacity_head_budget_identity_mismatch")
+    value = budget["stages"].get(str(sid))
+    if type(value) is not int or not 1 <= value <= cap.max_value(profile, "head"):
+        raise ValueError("stage_capacity_head_budget_invalid")
+    # Apply before constructing the actual worker VllmConfig. Registration
+    # compares the resulting full model_config, including this exact field.
+    stage_cfg.model_config.duplex_max_sessions = value
+
+
 def initialize_head_contract(manager, pools, frontend_count=1):
     global _manager, _report
     project, profile = os.getenv("OMNI_CAPACITY_PROJECT"), os.getenv("OMNI_CAPACITY_PROFILE")
@@ -116,7 +177,7 @@ def prepare_remote_capacity(ctx, registered, replica_id, serialize):
             right = {k: v for k, v in right.items() if k != "max_num_seqs"}
         if left != right:
             if old_value == value: return ctx, None
-            raise ValueError("stage_capacity_config_mismatch")
+            raise ValueError("stage_capacity_config_mismatch:" + key)
     # Parallel topology must not silently change. Remote local-rank details
     # may differ from the Head, which keeps its existing values.
     lp, rp = local.get("parallel_config"), registered.get("parallel_config")
