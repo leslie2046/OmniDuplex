@@ -39,7 +39,7 @@ EDITS = {
         ('from dataclasses import dataclass, field\n',
          'from dataclasses import dataclass, field\nimport time\nfrom omniduplex_native.stage_timing import StageTiming\nfrom omniduplex_native.aura_timing import snapshot, retire\n'),
         ('    audio_output: bool = True\n',
-         '    audio_output: bool = True\n    modalities: tuple[str, ...] = ("text", "audio")\n    allow_tool_calls: bool = True\n    timing: StageTiming = field(default_factory=StageTiming)\n    started_perf: float = field(default_factory=time.perf_counter)\n    started_ns: int = field(default_factory=time.time_ns)\n'),
+         '    audio_output: bool = True\n    modalities: tuple[str, ...] = ("text", "audio")\n    allow_tool_calls: bool = True\n    timing: StageTiming = field(default_factory=StageTiming)\n    started_perf: float = field(default_factory=time.perf_counter)\n'),
         ('        self._requests.pop(request_id, None)\n        self._closed.add(request_id)',
          '        state = self._requests.pop(request_id, None)\n        self._closed.add(request_id)\n        if state is not None:\n            outcome = "listen" if state.silent else "completed" if state.terminal else "retired"\n            retire(state, request_id, self._stages, outcome)'),
         ('        if active_request_id is not None:\n            self._requests.pop(active_request_id, None)\n        for request_id in list(self._requests):\n            if duplex_resource_request_belongs_to_session(request_id, session_id):\n                self._requests.pop(request_id, None)',

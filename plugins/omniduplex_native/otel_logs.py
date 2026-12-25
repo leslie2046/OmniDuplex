@@ -1,4 +1,6 @@
 """Opt-in OTLP operational events. Never attach an exporter to the Python log tree."""
+import asyncio
+from contextlib import asynccontextmanager
 from functools import lru_cache
 import logging
 import math
@@ -239,3 +241,25 @@ def _close(sink):
         sink.provider.shutdown()
     except Exception:
         pass
+
+
+def request_finished(component, started_perf, outcome):
+    """Only emit the whitelisted lifecycle log; stage timing stays local."""
+    duration = ((time.perf_counter() - started_perf) * 1000
+                if type(started_perf) in (int, float) else None)
+    emit(component, "request.finished", outcome=outcome, duration_ms=duration)
+
+
+def worker_lifespan(component):
+    """ASR/LLM CPU workers use the same optional, bounded log lifecycle."""
+    @asynccontextmanager
+    async def lifespan(app):
+        logs = configure(component)
+        if logs:
+            emit(component, "runtime.started")
+        try:
+            yield
+        finally:
+            if logs:
+                await asyncio.to_thread(shutdown, component)
+    return lifespan

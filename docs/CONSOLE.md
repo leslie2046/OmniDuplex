@@ -133,7 +133,7 @@ Playground 工具耗时是整个 Executor 的执行耗时（不是供应商 HTTP
 - P0 建立 `users`、`login_sessions`、`audit_events`。用户表包含唯一身份对、展示信息、角色、状态、最后登录时间。角色仅 `admin/user`，状态仅 `pending/active/disabled`。
 - P1 增加 `apps`、`api_keys`、`realtime_tickets`、`realtime_sessions`。密钥保存所属应用、前缀、哈希、有效期和吊销时间。实时连接记录关联用户、应用、配置版本和可选密钥，区分浏览器与 SDK。票据原子消费并清理过期记录。
 - P2 增加 `mcp_servers`、`mcp_tools`、`app_tool_grants`。服务统一全局注册，仅管理员可写。授权按应用和工具关联。凭证加密，解密密钥与数据库分离。
-- P3 使用 OpenTelemetry 关联会话和 Trace。单独标记客户端首音延迟与服务端阶段耗时，按数据来源分别统计。
+- P3 使用现有会话内标识及原生请求元数据关联 Trace。单独标记客户端首音延迟与服务端阶段耗时，按数据来源分别统计。
 
 ## 发布验收
 
@@ -216,7 +216,7 @@ npm run verify
 
 ## Console 自有数据库 Trace（待验证）
 
-架构约定：Console 的会话、响应性能、Token、MCP 调用、客户端首播和内部 Trace 由自身 PostgreSQL 保存和查询，不依赖 Collector、Tempo、Jaeger、Grafana 或其采样率。Native Head 的 OTEL 导出保持可选（OMNI_OTEL_ENABLED 默认 0；启用时使用标准 OTLP 向用户配置的 Collector 导出）。外部遥测与 Console 数据生命周期相互独立，不从外部 Trace 存储回读或导入，不新增 OD_TRACE_QUERY。主机 GPU/容器即时状态仍由私有只读采集器读取，历史 GPU 时序数据尚待持久化。
+架构约定：Console 的会话、响应性能、Token、MCP 调用、客户端首播和内部 Trace 由自身 PostgreSQL 保存和查询，不依赖 Collector、Tempo、Jaeger、Grafana 或其采样率。Native 的 OTEL 出口仅为可选的安全 Logs（OMNI_OTEL_ENABLED 默认0，开启后使用标准 OTLP/HTTP 向用户配置的 Collector 导出；不导出外部 Trace/Metrics）。外部遥测与 Console 数据生命周期相互独立，不从外部 Trace 存储回读或导入，不新增 OD_TRACE_QUERY。主机 GPU/容器即时状态仍由私有只读采集器读取，GPU 历史沿用独立后台采集入库。
 
 迁移 0016 在 realtime_responses 新增可空 trace_detail JSONB，沿用现有异步有界队列、响应关联 ID、租户权限和会话保留策略。每条已结束/停止观测的响应保存网关单调时钟事件（最早明确关联事件为零点：输入提交或 ASR 完成、轮次结束、响应创建、首文本、首音频、响应观测结束），缺失不补零。浏览器首播和网关原有 TTFT/TTFA 保持独立口径。
 
@@ -226,7 +226,7 @@ npm run verify
 
 语音以网关收到 ASR 完成事件为起点，文字以提交为起点。首字、首音分别取本轮最早的有效观测。整轮结束取各次响应结束相对同一输入的最晚偏移。工具位置按服务端开始时间估算，并行耗时取整批跨度。取消保留已观测的首包，工具等待期间被打断时单独标明估算时刻。缺少时间锚点的阶段只显示已知耗时。展开各请求可查看网关时间轴、Token 和独立原生请求瀑布图。
 
-升级 Console API 前先执行数据库迁移 0047，再更新 Web。两类会话消息表新增可空的 ignored_judge，仅对有明确输入标识的 Judge 忽略事件记录判定及可用耗时，沿用消息阅读权限，不生成虚构的响应或首包样本。已有明确关联的历史回复可直接归组，旧记录缺失的标识与判定不补猜。浏览器首播仅用于原有观测，不在该面板展示。Playground 继续使用网关实时观测。所有历史读取均来自 PostgreSQL，不需要外部遥测后端。原生请求没有对外响应或没有元数据的 Stage 不在此响应 Trace 中，不能将本功能视为全量 OTLP Span 采集器。采集失败/进程崩溃可能缺失观测，继续沿用现有尽力而为写入与保留清理。
+升级 Console API 前先执行数据库迁移 0047，再更新 Web。两类会话消息表新增可空的 ignored_judge，仅对有明确输入标识的 Judge 忽略事件记录判定及可用耗时，沿用消息阅读权限，不生成虚构的响应或首包样本。已有明确关联的历史回复可直接归组，旧记录缺失的标识与判定不补猜。浏览器首播仅用于原有观测，不在该面板展示。Playground 继续使用网关实时观测。所有历史读取均来自 PostgreSQL，不需要外部遥测后端。原生请求没有对外响应或没有元数据的 Stage 不在此响应 Trace 中，不能将本功能视为全部原生内部请求的完整采集。采集失败/进程崩溃可能缺失观测，继续沿用现有尽力而为写入与保留清理。
 
 Console API/UI 升级后即支持网关时间轴与关联工具历史；要使用新的原生独立请求轴，还需构建新 Native 镜像并按原生阶段协调流程升级。测试覆盖 OTEL 关闭时原生元数据、guarded patch、多个独立请求、数据库权限/历史兼容、响应关联工具查询和移动端。实际 pinned Native 构建与真实语音链路仍需实机验证。
 
@@ -362,7 +362,7 @@ Stage Control 与本地主机维护使用同一个空锁文件，保留 inode；
 
 ### 纯工具调用的原生请求 Trace（待验证）
 
-在 Native Cascade / AURA 的 function call 发布路径上，将产生该 call 的 model_result 自身的 Stage 快照附加到现有 `response.function_call_arguments.done` 的可选 metadata。纯工具调用响应及带播报前缀的工具调用都使用明确的请求引用，不借用最近的文本或音频请求。旧版上游、没有有效 Stage 快照时保持原有事件；不在工具参数、历史消息中写入 Trace，不导出原始请求 ID、工具参数或结果。Console 继续通过 response ID 将工具记录与对应响应关联，数据库按请求引用分别保存 Stage 快照；多请求响应不合并 Token 计数。本批不新增数据库迁移、不依赖 OTEL 或外部监控，也不宣称建立了 MCP 与原生 Request 的 OTEL 父子 Span 或精确工具续接关系。固定上游两处发布路径的守卫检查和数据库采集回归覆盖本批；真实模型工具调用与镜像构建待验证。
+在 Native Cascade / AURA 的 function call 发布路径上，将产生该 call 的 model_result 自身的 Stage 快照附加到现有 `response.function_call_arguments.done` 的可选 metadata。纯工具调用响应及带播报前缀的工具调用都使用明确的请求引用，不借用最近的文本或音频请求。旧版上游、没有有效 Stage 快照时保持原有事件；不在工具参数、历史消息中写入 Trace，不导出原始请求 ID、工具参数或结果。Console 继续通过 response ID 将工具记录与对应响应关联，数据库按请求引用分别保存 Stage 快照；多请求响应不合并 Token 计数。本批不新增数据库迁移、不依赖 OTEL 或外部监控，也不宣称建立了 MCP 与原生 Request 的精确工具续接关系。固定上游两处发布路径的守卫检查和数据库采集回归覆盖本批；真实模型工具调用与镜像构建待验证。
 
 ## Console History 路由（待验证）
 

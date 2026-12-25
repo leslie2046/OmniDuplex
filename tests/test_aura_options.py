@@ -199,7 +199,7 @@ class AuraOptionsTest(unittest.TestCase):
             with self.assertRaises(DuplexRuntimeConfigError):
                 validated_options(DuplexSessionConfig(extra_body={"aura_max_tool_rounds":bad}))
 
-    def test_stage_metrics_and_otel_retire_once(self):
+    def test_stage_metrics_and_log_retire_once(self):
         import time
         plugin = AuraDuplexPlugin(Mock())
         state = _RequestState(audio_output=False, modalities=("text",))
@@ -214,12 +214,12 @@ class AuraOptionsTest(unittest.TestCase):
         events = list(plugin.data_plane.project_output(out))
         self.assertTrue(any(e.get("stage_metrics",{}).get("1",{}).get("omni_llm_input_tokens")==3 for e in events))
         self.assertNotIn("0",state.timing.stages)
-        with patch("omniduplex_native.aura_timing.emit_request") as emit:
+        with patch("omniduplex_native.aura_timing.request_finished") as emit:
             plugin.data_plane.mark_terminal("timed")
             plugin.data_plane.mark_terminal("timed")
             emit.assert_called_once()
-            self.assertEqual(emit.call_args.kwargs["pipeline"],"aura")
-            self.assertEqual(emit.call_args.kwargs["modalities"],("text",))
+            self.assertEqual(emit.call_args.args[0],"aura")
+            self.assertEqual(emit.call_args.args[1],state.started_perf)
 
     def test_typed_turn_selects_current_user_and_commits_only_after_submit(self):
         from vllm_omni.engine.duplex.contracts import DuplexFence

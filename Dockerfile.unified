@@ -45,7 +45,7 @@ RUN python -m omniduplex_native.patch_aura_options && python -m omniduplex_nativ
 # Run regression tests against the runtime dependencies, without GPU/network.
 # Preserve the repository layout for tests that load a deploy fixture by path.
 RUN --mount=type=bind,source=tests/test_server_mcp_diagnostics.py,target=/tmp/omniduplex-build-checks/tests/test_server_mcp_diagnostics.py,readonly \
-    --mount=type=bind,source=tests/test_telemetry.py,target=/tmp/omniduplex-build-checks/tests/test_telemetry.py,readonly \
+    --mount=type=bind,source=tests/test_otel_logs_only.py,target=/tmp/omniduplex-build-checks/tests/test_otel_logs_only.py,readonly \
     --mount=type=bind,source=tests/test_api_llm.py,target=/tmp/omniduplex-build-checks/tests/test_api_llm.py,readonly \
     --mount=type=bind,source=tests/test_api_shared_llm.py,target=/tmp/omniduplex-build-checks/tests/test_api_shared_llm.py,readonly \
     --mount=type=bind,source=tests/test_api_routes.py,target=/tmp/omniduplex-build-checks/tests/test_api_routes.py,readonly \

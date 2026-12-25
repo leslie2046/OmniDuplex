@@ -126,20 +126,12 @@ ASR 与 LLM Worker 在私有 Unix Socket 提供 `/status`，输出进程内准�
 
 Head 侧区分私有 Worker 的容量耗尽（503）、请求过大（413）、非法输入（400）、远程 ASR 失败（502）和 Worker 超时；ASR Worker 外层执行期限超时返回 504，连接及读取超时单独分类。保留固定脱敏错误文本，不读取上游错误响应正文，不自动重试或回退。新增 CPU 测试覆盖状态码和 socket 超时。当前分类只保证 Native 内部错误边界，不新增 Console UI、数据库字段或公开协议错误码；实际部署与 CI 待验证。需重建 Native 镜像。
 
-### API Worker 独立 OTEL 指标及部署诊断（待验证）
+### API Worker 内部准入计数与部署诊断
 
-启用 `OMNI_OTEL_ENABLED=1` 时，ASR 与 LLM CPU Worker 使用独立 OTLP HTTP/protobuf metrics provider，每 15 秒导出进程准入指标 `omniduplex.api_worker.{limit,active,available,accepted,rejected,released}`；服务名分别为 `omniduplex-asr-api`、`omniduplex-llm-api`，标签仅包含固定 stage。默认关闭；Exporter 初始化故障不阻断推理，退出时尝试有界关闭。指标不包含请求内容、凭据或用户标识，计数重启清零；不等同于端到端推理成功率。通过 `sh scripts/pipeline.sh cascade api-status` 查询 LLM 及已启用的 ASR Worker，也可指定 `llm-api` 或 `asr-api`。查询不重启容器；失败返回非零。CPU 回归包含真实 SDK 内存采集、禁用/启用/异常生命周期、容量同步快照；实际 OTLP Collector 联调及 GPU 部署待验证。无 UI、数据库迁移，需重建 Native 镜像。
+ASR 与 LLM CPU Worker 保留进程级准入计数 limit、active、available、accepted、rejected、released、saturated；重启时清零。通过 `sh scripts/pipeline.sh cascade api-status` 查询已启用的 Worker，也可指定 llm-api 或 asr-api；查询不重启容器。查询不重启容器；失败返回非零。Worker 私有 /status 与准入逻辑不依赖 OTEL，不等同于端到端推理成功率。外部 OTEL metrics 导出已移除，不再定时导出进程容量直方图或计数；Console 当前不是全量 Worker 进程指标时序库。
 
-### API Worker 请求结果与延迟指标（待验证）
+### API Worker 请求局部观测与安全日志
 
-独立于容量准入统计，已准入的请求在结束时记录一次 `omniduplex.api_worker.requests`（Counter）和 `omniduplex.api_worker.request_duration`（Histogram，ms），LLM 有可见文本时额外记录 `omniduplex.api_worker.first_text`（Histogram，ms）。固定标签为 stage、outcome；结果分类 success、empty、failed、cancelled、timeout、invalid、too_large。容量拒绝继续使用 rejected 指标，不计入已准入请求分母。耗时从 Worker 准入开始，包含请求体、路由解析及上游调用，LLM 总耗时还包含本地流式响应释放；first_text 是首个可见文本 delta，并非模型首 token、Head TTFT 或 TTFA。工具调用正常终态属于 success，即使无可见文本；ASR 空转录独立分类。上游与路由解析超时使用专门异常类型，保留脱敏错误。默认沿用 OMNI_OTEL_ENABLED，不新增 UI、数据库迁移或公开协议字段。跨进程 Trace、供应商 HTTP 限流细分、真实 Collector 和并发压测仍待验证或开发。
+保留请求准入后的单调时钟、可见文本起点与已进入阶段的局部观测：ASR（request_parse、audio_encode、route_resolve、provider_total）和 LLM（request_parse、route_resolve、provider_total，确有可见文本时 provider_first_text / provider_after_first_text）。失败、取消只记录已进入的阶段，不补造样本；阶段数据不新增数据库或外部指标导出。provider_total 包括本地流迭代与响应背压，不等同供应商 GPU 时间。固定结果分类 success、empty、failed、cancelled、timeout、invalid、too_large、rate_limited（上游429）、network_error（连接/读写故障）、protocol_error（畸形响应/不完整生成）不变，容量拒绝不计入已准入请求。工具调用正常终态属于 success，即便无可见文本；ASR 空转录单独分类，first_text 并非模型首 token、Head TTFT 或 TTFA。上游和路由解析超时仍用固定脱敏异常，未自动重试或回退。启用 OMNI_OTEL_ENABLED 时，只输出原有白名单 request.finished（结果、总耗时）及 worker.capacity_rejected 等运行日志，详见 [OTEL Logs](OPENTELEMETRY.md)。
 
-### API Worker 分阶段延迟与上游故障分类（待验证）
-
-在请求结果指标中补充固定 outcome：rate_limited（上游 HTTP 429）、network_error（HTTP 连接或读写网络故障）、protocol_error（畸形响应、协议错误或不完整生成）。OpenAI-compatible、MiniMax、ASR 共享分类口径；路由解析错误仍沿用原有分类。ASR 上游错误继续通过内部 502 传递，不把供应商响应正文暴露给 Head；不自动重试或回退。
-
-新增 Histogram `omniduplex.api_worker.phase_duration`（ms），固定标签 stage、outcome、phase。ASR 采集 request_parse、audio_encode、route_resolve、provider_total；LLM 采集 request_parse、route_resolve、provider_total，并在确有可见文本时补充 provider_first_text 与 provider_after_first_text。失败和取消时记录已进入阶段的实际持续时间；未进入阶段不产生样本。provider_total 包含本地流迭代与响应背压，不等于供应商 GPU 执行耗时，两个 first_text 指标也分别以 Worker 准入和 Provider 调用为起点。分阶段和总耗时属于不同统计口径，不直接将所有 Histogram 相加。新增确定性时钟、真实 SDK 内存采集、HTTP 模拟及 Worker 回归覆盖。CI 和真实 Collector/GPU 环境待验证，无 UI 或数据库迁移。
-
-### Native API Head / Worker RPC 跨进程 Trace（待验证）
-
-沿用 `OMNI_OTEL_ENABLED=1`、`OMNI_OTEL_SAMPLE_RATIO` 和 OTLP HTTP/protobuf 配置。Head 复用既有 tracer，在 ASR / LLM 私有 RPC 建立 CLIENT Span `omniduplex.api_rpc.asr` / `omniduplex.api_rpc.llm`，仅通过 Unix Socket HTTP header 传递合法的 W3C v00 traceparent。Worker 独立批量导出 SERVER Span `omniduplex.api_worker.asr` / `omniduplex.api_worker.llm`，服务名保持 omniduplex-asr-api、omniduplex-llm-api；合法父上下文继承采样，缺失或非法/重复 header 作为独立根 Span，不转发 baggage、tracestate 或供应商请求内容。请求结果、首可见文本及已测量阶段耗时作为固定属性，满载请求保留独立 capacity_exhausted Worker Span，不改变已准入请求指标分母。追踪初始化故障不影响推理或独立指标采集，默认关闭，队列有界。Head 的 RPC Span 与对应 Worker Span 共享 trace ID；现有 Head 请求结束时重建的 omniduplex.request Trace 仍独立，不宣称已贯通整条语音轮次、GPU Stage 或供应商内部 Trace。Head 侧仍采用现有错误传递口径，细分上游结果以 Worker Span 为准。新增真实 SDK 内存采集、ASGI 传输、取消清理及采样验证；实际 UDS/Collector/GPU 环境验收待完成。无 UI 或数据库迁移，需重建 Native 镜像。
+Head 的 ASR/LLM 私有 Unix Socket 仍按现有 JSON/NDJSON 协议调用 Worker，移除外部 OTEL CLIENT/SERVER Span 及 traceparent 注入/解析，不改变真实响应或取消边界。原生 StageTiming、独立 request trace 元数据、API ASR 尝试事件及 Console Trace/Token/延迟统计保持原样。平台并不完整拥有过去的跨进程 RPC Span 或 Worker 级细分时序；如需补充，另行设计。无需新增 UI、数据库迁移或环境变量。
