@@ -47,13 +47,7 @@
 .historyUtterance:is(.revealed,:hover,:focus-within) time { opacity:1 }
 .historyTurn+.historyTurn { border-top:1px solid var(--od-line);padding-top:var(--od-space-4);margin-top:var(--od-space-4) }
 .historyTurn>.title { font-size:var(--od-caption);flex-wrap:wrap }
-.historyChart>div:not(.historySpan) { border-top:1px solid var(--od-line);padding-block:var(--od-space-2);font-size:var(--od-caption) }
-.historySpan { display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) minmax(0,.85fr);align-items:center;gap:var(--od-space-2);min-height:var(--od-compact);font-variant-numeric:tabular-nums }
-.historySpan>:last-child { text-align:end }
-.historySpan svg { width:100%;height:var(--od-space-2);color:var(--od-blue) }
-.historySpan[data-kind=reply] svg { color:var(--od-success) }
-.historySpan[data-kind=tool] svg { color:var(--od-violet) }
-.historySpan[data-kind=first] svg { color:var(--od-action) }
+.historyTurn>.title>small { margin-inline-start:auto }
 .historyFootnote button { gap:var(--od-space-1);font-weight:600 }
 .nativeHistory>summary,.sessionChat summary { cursor:pointer;list-style:none;display:flex;align-items:center;gap:var(--od-space-2);min-height:var(--od-control) }
 .sessionChat summary::-webkit-details-marker { display:none }

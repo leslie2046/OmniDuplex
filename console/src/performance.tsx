@@ -2,7 +2,7 @@ import {useState} from 'react'
 import {StageIODetail} from './stage-io'
 import {CorrelationId} from './correlation-id-view'
 import type {CorrelationKind} from './correlation-id'
-import {offset,toolStart,knownOffset,visibleInterval,type HistoryTurn} from './history-turns'
+import {toolStart,knownOffset,type HistoryTurn} from './history-turns'
 import {formatWaterfallTime,observedEnd} from './waterfall-viewport'
 import { Button, Icon, Notice } from './ui'
 import { formatTime } from './client'
@@ -98,53 +98,6 @@ function NativeRequests({detail,model,sessionId,canRead,nativePeers}:{detail:Tra
   </section>
 }
 
-type Segment={name:string;start:number|null;length:number|null;kind:string}
-function TurnChart({turn}:{turn:HistoryTurn}){
-  const sections:{name:string;segments:Segment[]}[]=[]
-  let batch=0
-  if(turn.ignored)sections.push({name:'响应判定',segments:[
-    {name:'Judge',start:0,length:turn.ignored.duration_ms,kind:'model'}]})
-  for(const [i,{trace,calls}] of turn.parts.entries()){
-    const start=offset(trace,'response_created_ms'),end=offset(trace,'response_end_ms')
-    const g=trace.trace_detail?.gateway
-    const length=g&&valid(g.response_end_ms)&&valid(g.response_created_ms)&&g.response_end_ms>=g.response_created_ms
-      ?g.response_end_ms-g.response_created_ms:null
-    sections.push({name:'请求 '+(i+1)+' · '+(calls.length?'发起工具调用':'生成回答'),
-      segments:[{name:calls.length?'模型处理':'回复生成',start:end==null?null:start,length,kind:calls.length?'model':'reply'}]})
-    if(!calls.length)continue
-    const segments=calls.map(c=>({name:c.tool_name,start:toolStart(trace,c),length:c.total_ms,kind:'tool'}))
-    const starts=segments.map(s=>s.start)
-    const ends=segments.map(s=>s.start!=null&&valid(s.length)?s.start+s.length:null)
-    let parallel=''
-    if(starts.every(knownOffset)&&ends.every(knownOffset)&&starts.some((v,j)=>j>0&&v<ends[j-1]))
-      parallel=' · 并行 '+formatWaterfallTime(Math.max(...ends)-Math.min(...starts))
-    sections.push({name:'第 '+(++batch)+' 批工具'+parallel,segments})
-  }
-  const segments=sections.flatMap(g=>g.segments)
-  const limit=Math.max(0,turn.firstText??0,turn.firstAudio??0,turn.end??0,...segments.map(s=>visibleInterval(s.start,s.length)?.[1]??0))
-  const scale=Math.max(1,limit)
-  return <section className="historyChart">
-    <h3>整轮性能瀑布图<small>{turn.ignored?'未生成回复':turn.parts.length+' 次响应 · '+turn.parts.reduce((n,p)=>n+p.calls.length,0)+' 次工具调用'}</small></h3>
-    <div className="historySpan"><small>阶段</small><small className="title">0<span>{limit?formatWaterfallTime(limit,true):'—'}</span></small><small>耗时</small></div>
-    {sections.map(group=><div key={group.name}>
-      <b>{group.name}</b>
-      {group.segments.map(({name,start,length,kind},i)=>{
-        const visible=visibleInterval(start,length)
-        return <div className="historySpan" key={i} data-kind={kind}>
-        <span>{name}</span>
-        <svg viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden>
-          <path d="M0 4H100" stroke="var(--od-bg)" strokeWidth="6"/>
-          {visible&&<line x1={100*visible[0]/scale} x2={100*visible[1]/scale} y1="4" y2="4" stroke="currentColor" strokeWidth="6"/>}
-        </svg><span>{formatWaterfallTime(length)}</span></div>})}
-    </div>)}
-    <small>{turn.ignored?'明确判定无需回应，本轮到此结束。':
-      (turn.parts[0].trace.origin==='text'?'从文字提交起算。':'从网关收到 ASR 最终转写起算，不包含语音识别耗时。')+
-      (batch?'工具位置按服务端记录估算，并行耗时不累加。':'')}
-      {segments.some(s=>knownOffset(s.start)&&s.start<0)&&'跨越零点的区间仅绘制零点之后的部分，耗时保留完整观测。'}
-      {segments.some(s=>!knownOffset(s.start)||!valid(s.length))&&'缺少时间锚点的阶段不绘制位置。'}</small>
-  </section>
-}
-
 export function HistoryPerformance({rows,index,model,onSelect,onClose,sessionId,canRead}:{
   rows:HistoryTurn[];index:number;model?:string|null;sessionId?:string;canRead?:boolean;onSelect:(row:HistoryTurn)=>void;onClose:()=>void
 }){
@@ -163,12 +116,12 @@ export function HistoryPerformance({rows,index,model,onSelect,onClose,sessionId,
     {!turn.input&&<Notice>缺少可靠输入标识，仅显示本次响应的记录。</Notice>}
     {turn.input&&!turn.ignored&&<div className="sessionMetrics">{metric('首字 TTFT',turn.firstText)}{metric('首音 TTFA',turn.firstAudio)}
       {metric(turn.interrupted?'打断时刻（估算）':last?.status==='cancelled'?'取消时刻':'整轮结束',turn.end)}</div>}
-    {turn.input&&<TurnChart turn={turn}/>}
+    {turn.ignored&&!turn.ignored.native_request&&<section className="perfRequests" aria-label="响应判定"><h3>响应判定</h3><div className="perfRequestMeta"><small>判定耗时</small><b>{formatWaterfallTime(turn.ignored.duration_ms)}</b></div><small>明确判定无需回应，本轮到此结束。</small></section>}
     {turn.ignored?.native_request&&<section className="perfRequests" aria-label="请求与 Stage 明细"><h3>响应判定 · Stage 明细</h3><Waterfall model={model} stages={turn.ignored.native_request.stages} requestNumber={1} requestRef={turn.ignored.native_request.request_ref} sessionId={sessionId} canRead={canRead}/></section>}
     {turn.parts.length>0&&<section className="perfRequests" aria-label="请求与 Stage 明细"><h3>请求与 Stage 明细</h3>
-      {turn.parts.map(({trace},i)=><section className="perfRequest" key={trace.id} aria-label={'请求 '+(i+1)}>
+      {turn.parts.map(({trace,calls},i)=><section className="perfRequest" key={trace.id} aria-label={'请求 '+(i+1)}>
         <div className="traceGroupHeading"><b>请求 {i+1} · {status[trace.status]||'未知'}</b></div>
-        <RequestDetails row={trace} model={model} sessionId={sessionId} canRead={canRead} nativePeers={turn.parts.flatMap(p=>p.trace.trace_detail?.native_requests.map(n=>n.request_ref)??[])} orphan={!turn.input} asrMissing={i===0&&trace.origin==='asr'&&!turn.parts.some(({trace:t})=>{
+        <RequestDetails row={trace} calls={calls} model={model} sessionId={sessionId} canRead={canRead} nativePeers={turn.parts.flatMap(p=>p.trace.trace_detail?.native_requests.map(n=>n.request_ref)??[])} orphan={!turn.input} asrMissing={i===0&&trace.origin==='asr'&&!turn.parts.some(({trace:t})=>{
           const requests=t.trace_detail?.native_requests
           return requests?.length?requests.some(r=>responseStages(r.stages,model).some(s=>s.asr)):responseStages(t.stages,model).some(s=>s.asr)
         })}/>
@@ -185,7 +138,7 @@ export function HistoryPerformance({rows,index,model,onSelect,onClose,sessionId,
   </div>
 }
 
-function RequestDetails({row,model,orphan,asrMissing,sessionId,canRead,nativePeers}:{row:PersistedTrace;model?:string|null;orphan:boolean;asrMissing:boolean;sessionId?:string;canRead?:boolean;nativePeers?:readonly string[]}){
+function RequestDetails({row,calls,model,orphan,asrMissing,sessionId,canRead,nativePeers}:{row:PersistedTrace;calls:HistoryTurn["parts"][number]["calls"];model?:string|null;orphan:boolean;asrMissing:boolean;sessionId?:string;canRead?:boolean;nativePeers?:readonly string[]}){
   const detail=row.trace_detail,g=detail?.gateway
   const events:[string,number|null][] = g ? [
     ['轮次结束',g.endpoint_ms],[row.origin==='text'?'文字提交':'ASR 完成',g.input_ms],
@@ -193,6 +146,12 @@ function RequestDetails({row,model,orphan,asrMissing,sessionId,canRead,nativePee
     ['首音频包',g.first_audio_ms],['响应结束',g.response_end_ms]
   ] : []
   events.sort((a,b)=>(a[1]??Infinity)-(b[1]??Infinity))
+  const responseDuration=g&&valid(g.response_created_ms)&&valid(g.response_end_ms)&&g.response_end_ms>=g.response_created_ms
+    ?g.response_end_ms-g.response_created_ms:null
+  const toolStarts=calls.map(call=>toolStart(row,call))
+  const toolEnds=calls.map((call,i)=>toolStarts[i]!=null&&valid(call.total_ms)?toolStarts[i]!+call.total_ms:null)
+  const parallel=toolStarts.every(knownOffset)&&toolEnds.every(knownOffset)&&toolStarts.some((v,j)=>j>0&&v<toolEnds[j-1])
+    ?Math.max(...toolEnds)-Math.min(...toolStarts):null
   return <>
     <div className="perfRequestMeta"><small>{formatTime(row.started_at)}</small>
       {orphan&&<small>首字 {formatWaterfallTime(row.ttft_ms)} · 首音 {formatWaterfallTime(row.ttfa_ms)}</small>}
@@ -205,7 +164,11 @@ function RequestDetails({row,model,orphan,asrMissing,sessionId,canRead,nativePee
       <dl className="perfGatewayEvents">{events.map(([name,time])=><div key={name}><dt>{name}</dt><dd>{formatWaterfallTime(time)}</dd></div>)}
         <div><dt>轮次结束事件 → 首音</dt><dd>{formatWaterfallTime(row.endpoint_to_audio_ms)}</dd></div>
         <div><dt>本响应首字 / 首音</dt><dd>{formatWaterfallTime(row.ttft_ms)} / {formatWaterfallTime(row.ttfa_ms)}</dd></div>
+        <div><dt>本响应耗时</dt><dd>{formatWaterfallTime(responseDuration)}</dd></div>
       </dl>
+      {!orphan&&!!calls.length&&<><small>本请求工具调用{parallel!==null?' · 并行 '+formatWaterfallTime(parallel):''}</small>
+        <dl className="perfGatewayEvents">{calls.map(call=><div key={call.id}><dt>{call.tool_name}{call.status==='cancelled'?' · 已取消':call.status==='completed'?' · 成功':call.status==='pending'?' · 未记录结束':' · 失败'}</dt><dd>{formatWaterfallTime(call.total_ms)}</dd></div>)}</dl></>}
+
     </details>
     {detail?.native_requests?.length?<NativeRequests detail={detail} model={model} sessionId={sessionId} canRead={canRead} nativePeers={nativePeers}/>:<>
       <Waterfall stages={row.stages} model={model} canRead={canRead}/>

@@ -96,7 +96,7 @@ function Bubble({entry,selected,onSelect,partial}:{entry:HistoryTurn;selected:bo
       icon={<Icon name="Activity" size={16}/>} onClick={e=>onSelect(entry.id,e.currentTarget)}/>}
   </div>
   return <article className="historyTurn" ref={message}>
-    <div className="title"><b>{entry.number&&!partial?'第 '+entry.number+' 轮':entry.input?'用户输入':'未关联回复'}</b>
+    <div className="title">{(!entry.input||partial||entry.number===undefined)&&<b>{entry.input?'用户输入':'未关联回复'}</b>}
       <small>{formatTime(entry.at)}{last?.trace.origin==='text'?' · 文字输入':last?.trace.origin==='asr'?' · 语音输入':''}</small></div>
     {entry.input&&<div className="historyMessage right" aria-label="用户">
       <span className="historySpeaker"><Icon name="UserRound"/></span>
