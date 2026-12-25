@@ -235,3 +235,59 @@ def test_api_asr_worker_restart_requires_maintenance_and_current_healthy_invento
     assert result.json()["service"]=="asr-api" and result.json()["readiness_verified"]
     assert admin.post(operations.ROOT,json=body).json()==result.json()
     assert len(calls)==1 and calls[0][2]["service"]=="asr-api"
+
+
+def test_capacity_rejection_reconciliation_requires_exact_result(setup, monkeypatch):
+    setup.inference_monitors = {"host-a": InferenceMonitor(service="aura", profile="aura",
+        endpoint="https://monitor.internal/v1/monitor/snapshot", token="m"*48)}
+    setup.stage_controls = {"host-a": StageControlConnection(
+        endpoint="https://control.internal/v1/control", token="c"*48)}
+    admin = signin(setup, "owner")
+    actor = admin.get("/api/me").json()["user"]["id"]
+    maintenance = "/api/admin/inference/maintenance/aura"
+    assert admin.patch(maintenance, json={"paused": True, "version": 0, "confirm": True}).is_success
+    engine = create_engine(setup.database_url.get_secret_value())
+    stamp = datetime.now(timezone.utc)
+    op_id = "7"*32
+    try:
+        with Session(engine) as db, db.begin():
+            db.add(StageOperation(issuer_ref=operations.digest(setup.oidc_issuer), id=op_id,
+                actor_id=actor, monitor_id="host-a", target_ref=operations.target_ref(setup,"host-a"),
+                service="asr", replica="a"*12, started_at=stamp, state="unknown",
+                code="agent_result_unavailable", created_at=stamp, updated_at=stamp))
+        import httpx
+        real_client = httpx.AsyncClient
+        valid = dict(id=op_id, service="asr", replica="a"*12, state="rejected",
+                     code="pipeline_restart_required", created_at=stamp.isoformat(),
+                     updated_at=stamp.isoformat(), readiness_verified=False)
+        reply = [409, {"code": "pipeline_restart_required"}]
+        def handle(request):
+            assert request.method == "GET"
+            assert request.url.path == "/v1/control/operations/" + op_id
+            return httpx.Response(reply[0], json=reply[1])
+        def client(**kwargs):
+            return real_client(transport=httpx.MockTransport(handle), **kwargs)
+        path = operations.ROOT + "/" + op_id
+        resume = {"paused": False, "version": 1, "confirm": True}
+        for code, data in ((409, {"code": "pipeline_restart_required"}),
+                           (404, {"code": "not_found"}),
+                           (200, dict(valid, id="8"*32)),
+                           (200, dict(valid, replica="b"*12)),
+                           (200, dict(valid, readiness_verified=True))):
+            reply[:] = [code, data]
+            with monkeypatch.context() as patch:
+                patch.setattr(operations.httpx, "AsyncClient", client)
+                assert admin.get(path).json()["state"] == "unknown"
+            assert admin.patch(maintenance, json=resume).json()["detail"] == "maintenance_operation_unresolved"
+        reply[:] = [200, valid]
+        with monkeypatch.context() as patch:
+            patch.setattr(operations.httpx, "AsyncClient", client)
+            result = admin.get(path).json()
+        assert (result["state"], result["code"], result["readiness_verified"]) == (
+            "rejected", "pipeline_restart_required", False)
+        # Terminal refusal is not a claim of readiness and does not itself
+        # resume admission. The explicit resume still follows normal guards.
+        assert admin.get(path).json()["state"] == "rejected"
+        assert admin.patch(maintenance, json=resume).json()["state"] == "accepting"
+    finally:
+        engine.dispose()

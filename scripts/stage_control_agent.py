@@ -257,8 +257,11 @@ def handler(journal, credential, capacity=None):
                     return
                 if not isinstance(body,dict) or (body.get("service")=="release")!=(self.path=="/v1/control/upgrade"):
                     raise control.Rejected("invalid_operation")
-                if capacity and self.path == "/v1/control/restart":
-                    capacity.guard_restart(body.get("service"))
+                # Journal the validated, idempotent intent before any capacity
+                # decision. CapacityStore.restart rechecks under the maintenance
+                # lock; a refusal there is a durable, correlated rejected result
+                # even if the POST response is lost. Never return an unjournaled
+                # capacity 409 that Console cannot distinguish from uncertainty.
                 self.reply(202, journal.submit(body))
             except control.Rejected as exc:
                 self.reply(409, {"code":str(exc)})
