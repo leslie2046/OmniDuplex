@@ -41,10 +41,16 @@ def apply(root):
     routing = old_routing.replace("Append, submit_append", "Append, route_native_append").replace(
         "            await submit_append(self.stage_pools[stage_id + 1], req_state.request_id, plan)",
         "            if not await route_native_append(self, stage_id + 1, req_state, plan):\n                return")
+    capture_routing = routing.replace(
+        "                await self.stage_pools[req_state.final_stage_id].append_text(plan)",
+        """                await self.stage_pools[req_state.final_stage_id].append_text(plan)
+                observe = getattr(self.plugin, "observe_stage_append", None)
+                if callable(observe) and self.request_states.get(req_state.request_id) is req_state:
+                    observe(req_state.request_id, req_state.final_stage_id, plan.text)""")
     replace("engine/duplex_orchestrator.py",
             "        if plan is not None:\n            source_stage_id = self._partial_forward_source_stage",
             "            source_stage_id = self._partial_forward_source_stage",
-            routing, previous=(old_routing, old_routing.replace("[req_state.final_stage_id]", "[stage_id + 1]")))
+            capture_routing, previous=(routing, old_routing, old_routing.replace("[req_state.final_stage_id]", "[stage_id + 1]")))
     replace("model_executor/models/aura_omni/duplex/plugin.py",
             "        from vllm_omni.model_executor.models.aura_omni.duplex.sentence_tts import (",
             "    def commit_model_context(",

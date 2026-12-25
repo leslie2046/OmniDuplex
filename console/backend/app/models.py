@@ -266,6 +266,19 @@ class RealtimeResponse(Base):
     trace_detail: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
 
 
+class RealtimeStageIO(Base):
+    """Private encrypted Stage content, never included in response metrics."""
+    __tablename__ = "realtime_stage_io"
+    __table_args__ = (CheckConstraint("status IN ('recorded','partial')"),
+                      CheckConstraint("size_bytes > 0 AND size_bytes <= 65536"))
+    session_id: Mapped[str] = mapped_column(ForeignKey("realtime_sessions.id", ondelete="CASCADE"), primary_key=True)
+    request_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    stage_id: Mapped[str] = mapped_column(String(2), primary_key=True)
+    status: Mapped[str] = mapped_column(String(8))
+    ciphertext: Mapped[str] = mapped_column(Text)
+    size_bytes: Mapped[int]
+
+
 class ModelProvider(Base):
     __tablename__ = "model_providers"
     __table_args__ = (UniqueConstraint("issuer", "name"),

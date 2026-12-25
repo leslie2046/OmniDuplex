@@ -123,7 +123,7 @@ def test_trace_persistence_scope_and_dashboard(setup):
             ])
 
         async def record():
-            writer = TraceWriter(engine, "ses_observed")
+            writer = TraceWriter(engine, "ses_observed", browser=True)
             tick = [0.0]
             writer.collector.clock = lambda: tick[0]
             writer.observe({"type": "session.updated"})
@@ -132,11 +132,19 @@ def test_trace_persistence_scope_and_dashboard(setup):
             listen = {"type": "response.listen", "response": {"metadata": {"vllm_omni": {
                 "listen_source": "response_judge", "omniduplex_input_item_id": "ignored",
                 "stage_metrics": {"1": {"omni_observed_submit_ms": 100, "omni_observed_finish_ms": 172}}}}}}
+            listen["response"]["metadata"]["vllm_omni"]["omniduplex_request_trace"] = {
+                "request_ref": "f" * 64,
+                "stages": {"1": {"omni_observed_submit_ms": 100, "omni_observed_finish_ms": 172}}}
             writer.upload({"type": "conversation.item.create", "item": {
                 "id": "user-input", "type": "message", "role": "user",
                 "content": [{"type": "input_text", "text": "private query"}]}})
             writer.observe(listen)
             writer.observe({**listen, "input_item_id": "user-input"})
+            ignored_events = writer.drain_latency()
+            assert len(ignored_events) == 1
+            assert ignored_events[0]["type"] == "console.performance.ignored"
+            assert ignored_events[0]["input_item_id"] == "ignored"
+            assert ignored_events[0]["native_request"]["request_ref"] == writer.collector.ref("native_request", "f" * 64)
             for i in range(2):
                 rid = "response-" + str(i)
                 writer.observe({"type": "response.created", "input_item_id": "user-input",
@@ -153,7 +161,11 @@ def test_trace_persistence_scope_and_dashboard(setup):
         url = "/api/me/sessions/ses_observed/responses"
         history = member.get("/api/me/sessions/ses_observed/messages").json()["items"]
         decisions = {m["content"]:m.get("ignored_judge") for m in history}
-        assert decisions == {"ignored input":{"duration_ms":72}, "private query":None}
+        assert decisions["private query"] is None
+        assert decisions["ignored input"]["duration_ms"] == 72
+        assert decisions["ignored input"]["native_request"]["stages"] == {
+            "1": {"omni_observed_submit_ms": 100, "omni_observed_finish_ms": 172}}
+        assert len(decisions["ignored input"]["native_request"]["request_ref"]) == 64
         page = member.get(url)
         assert page.status_code == 200
         data = page.json()

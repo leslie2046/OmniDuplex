@@ -36,6 +36,7 @@ from .session_defaults import SessionPolicy, semantic_route_supported
 from .service_maintenance import paused
 from .route_identity import route_ref, route_leases
 from .shared_session import SharedSession
+from .stage_io import PROOF_FIELD, Writer as StageIOWriter, extract_private, has_private, proof as stage_io_proof
 from .gateway_routing import choose
 
 CHECK_INTERVAL = 1.0
@@ -220,6 +221,9 @@ def finish(engine, grant, reason):
 async def relay(socket, upstream, engine, cfg, grant):
     trace = TraceWriter(engine, grant.id, browser=grant.key_id is None,
                         provider_usage=grant.binding is not None and not is_local(grant.binding), provider_asr=grant.asr_binding is not None)
+    stage_secret = cfg.cascade_route_secret.get_secret_value()
+    stage_io = None
+    stage_io_requested = False
     policy = SessionPolicy(grant.model, grant.defaults)
     app_semantic_route = semantic_route_supported(cfg, grant.model, grant.upstream, grant.asr_binding)
     playground = PlaygroundModes(browser=grant.key_id is None, cascade=grant.model == "cascade", defaults=policy.defaults, turn_route=app_semantic_route)
@@ -259,7 +263,7 @@ async def relay(socket, upstream, engine, cfg, grant):
         route_ready.set()
 
     async def upload():
-        nonlocal route_update_sent, initial_parameters, semantic_requested
+        nonlocal route_update_sent, initial_parameters, semantic_requested, stage_io, stage_io_requested
         while True:
             message = await socket.receive()
             received_tick = monotonic()
@@ -320,12 +324,16 @@ async def relay(socket, upstream, engine, cfg, grant):
                                     and policy.defaults.allow_override
                                     and (initial_voice_playground or policy.defaults.output_audio is not False))
                 def prepare_native(event):
+                    nonlocal stage_io_requested
                     # A browser output-only update must retain the already
                     # admitted route and TTS options, including temporary voice
                     # overrides. The next upstream acknowledgement is still
                     # checked against the original route bindings below.
                     if not output_change:
                         internal_route(event)
+                        if not route_update_sent and grant.model == "cascade" and len(stage_secret.encode()) >= 32:
+                            event["session"].setdefault("extra_body", {})[PROOF_FIELD] = stage_io_proof(stage_secret)
+                            stage_io_requested = True
                     playground.prepare_native(event, request_id)
 
                 # This browser-only command was already validated against the
@@ -368,12 +376,23 @@ async def relay(socket, upstream, engine, cfg, grant):
                 return "invalid_frame", 1008
 
     async def download():
-        nonlocal initial_parameters
+        nonlocal initial_parameters, stage_io
         async for raw in upstream:
             received_tick = monotonic()
             if not isinstance(raw, str):
                 return "upstream_error", 1011
             event = parse_event(raw)
+            # Remove private content before guard, MCP, public projections, and
+            # the ordinary performance observer. Never trust a client copy.
+            if has_private(event):
+                snapshots = extract_private(event)
+                if snapshots and stage_io_requested and route_update_sent and route_ready.is_set():
+                    if stage_io is None:
+                        stage_io = StageIOWriter(engine, cfg, grant.id, trace.collector.ref)
+                    stage_io.observe(snapshots)
+                raw = json.dumps(event, allow_nan=False, separators=(",", ":"))
+            if event["type"] == "omniduplex.stage_io":
+                continue  # Reject the unnegotiated standalone event form.
             # Only this authenticated Gateway can publish its measurement events.
             if event["type"].startswith("console.performance."):
                 continue
@@ -477,6 +496,8 @@ async def relay(socket, upstream, engine, cfg, grant):
         await asyncio.gather(*tasks, return_exceptions=True)
         if mcp:
             await mcp.close()
+        if stage_io:
+            await stage_io.close()
         await trace.close()
 
 

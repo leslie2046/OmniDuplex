@@ -20,7 +20,7 @@ def complete_turns(history, history_turns=None):
     # The last user-led group is the current turn.
     return turns if history_turns is None else turns[-(history_turns + 1):]
 
-def native_prompt(tokenizer, system, history, tools, exchanges=(), *, budget, thinking=False, history_turns=None):
+def native_prompt(tokenizer, system, history, tools, exchanges=(), *, budget, thinking=False, history_turns=None, capture=None):
     turns = complete_turns(history, history_turns)
     if not turns:
         raise ValueError("No user turn to render")
@@ -42,11 +42,20 @@ def native_prompt(tokenizer, system, history, tools, exchanges=(), *, budget, th
         size = len(tokenizer.encode(rendered, add_special_tokens=False))
         return rendered, size
 
+    def observe():
+        if capture is not None:
+            try:
+                from .stage_io import messages_fields
+                capture.extend(messages_fields([{"role": "system", "content": system}, *[m for turn in turns for m in turn], *suffix]))
+            except Exception:
+                pass
+
     rendered, size = render()
     while size > budget and len(turns) > 1:
         turns.pop(0)
         rendered, size = render()
     if size <= budget:
+        observe()
         return rendered
 
     # Preserve every call ID, name, argument and observation position. Only
@@ -76,6 +85,7 @@ def native_prompt(tokenizer, system, history, tools, exchanges=(), *, budget, th
         if size <= budget:
             logger.warning("Compacted tool context: tokens=%d->%d budget=%d observations=%d preview_chars=%d",
                            original_size, size, budget, len(observations), cap)
+            observe()
             return rendered
     raise ValueError(
         f"Current user turn, system prompt and tool context exceed LLM token budget "

@@ -180,3 +180,24 @@ test('普通首包仅消费网关权威值，缺测不退化为浏览器计时',
   await expect(turn.locator('.pgPerfButton')).toContainText('TTFT —')
   send(done('metric'))
 })
+
+test('Playground 单独展开原生 Stage 内容使用实际会话与请求 ID',async({page})=>{
+  const requests:string[]=[]
+  await page.route('**/api/me/sessions/*/stage-io/**',r=>{
+    requests.push(new URL(r.request().url()).pathname)
+    return r.fulfill({json:{status:'recorded',fields:[{label:'Final Answer',value:'仅该原生请求的模拟回答'}]}})
+  })
+  const {send,submit}=await connect(page,true)
+  const id=await submit('输入测试')
+  send(created('stage-r'));send(text('stage-r','答案',id));send(done('stage-r'))
+  send(trace('stage-r',id,20,{'2':stage(0,200)}));send(packet('stage-r',120,null))
+  await page.getByRole('article',{name:'第 1 轮'}).locator('.pgPerfButton').click()
+  const dialog=page.getByRole('dialog')
+  await expect(dialog.locator('[data-stage=LLM]')).toHaveCount(1)
+  expect(requests).toEqual([])
+  await dialog.locator('[data-stage=LLM]').click()
+  await expect(dialog.locator('.stageIO')).toContainText('仅该原生请求的模拟回答')
+  expect(requests).toEqual(['/api/me/sessions/'+session+'/stage-io/req-stage-r/2'])
+  await dialog.locator('[data-stage=LLM]').click()
+  await expect(dialog.locator('.stageIO')).toHaveCount(0)
+})

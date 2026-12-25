@@ -17,7 +17,7 @@ export type PlaygroundOverrides={turn?:TurnOverride;temperature?:number;max_toke
 export const PLAYGROUND_ACTIVE_INPUT_RMS=.008
 
 export type ToolRecord = {call_id:string;name:string;request_id:string;status:string;startedAt?:number;endedAt?:number;elapsed_ms?:number;responseId?:string;inputId?:string;arguments?:string;output?:string}
-export type InputTiming={startedAt?:number;endpointAt?:number;speechEndAt?:number;ignored?:LiveTrace['stages']}
+export type InputTiming={startedAt?:number;endpointAt?:number;speechEndAt?:number;ignored?:LiveTrace['stages'];ignoredNative?:{sessionId:string;requestRef:string}}
 export type PacketTiming={textAt?:number;audioAt?:number}
 export type GatewayLatency={ttft_ms:number|null;ttfa_ms:number|null}
 type OutputAck={request_id:string;audio:boolean;can_update:boolean}
@@ -400,7 +400,7 @@ export class Call {
   private receive(e:RealtimeInputReference & {type:string,response_id?:string,response?:{id:string,status:string,status_details?:{reason?:unknown}},item_id?:string,
     console_playground_output?:OutputAck,console_playground_turn?:{request_id:string;parameters:TurnParameters},
     session?:{omniduplex_semantic_interrupt?:boolean},reason?:string,metadata?:{input_item_id?:string,response_id?:string},
-    input_item_id?:string,console_mcp_pending?:boolean,console_response_id?:string,event?:{semantic_interrupt_pending?:boolean},trace?:LiveTrace,ttft_ms?:unknown,ttfa_ms?:unknown,playback_response_id?:string,error?:{code?:string},call_id?:string,name?:string,request_id?:string,status?:string,elapsed_ms?:number,delta?:string,text?:string,transcript?:string,audio?:string,sample_rate_hz?:number,arguments?:string,output?:string,item?:{id?:string},is_final?:boolean},received:number) {
+    input_item_id?:string,session_id?:string,native_request?:{request_ref?:unknown;stages?:LiveTrace["stages"]},console_mcp_pending?:boolean,console_response_id?:string,event?:{semantic_interrupt_pending?:boolean},trace?:LiveTrace,ttft_ms?:unknown,ttfa_ms?:unknown,playback_response_id?:string,error?:{code?:string},call_id?:string,name?:string,request_id?:string,status?:string,elapsed_ms?:number,delta?:string,text?:string,transcript?:string,audio?:string,sample_rate_hz?:number,arguments?:string,output?:string,item?:{id?:string},is_final?:boolean},received:number) {
     const type=e.type
     this.timing.observe(e,received)
     if(type==='console.output.error'){
@@ -494,6 +494,12 @@ export class Call {
     }
     if(type==='response.done'&&e.response?.status==='failed'&&!recoverableFailed)
       return this.stop('推理服务未能完成这一条回复。请重新开始通话后重试。')
+    if(type==='console.performance.ignored') {
+      const ref=e.native_request?.request_ref,input=realtimeId(e.input_item_id)
+      if(input&&typeof e.session_id==='string'&&typeof ref==='string'&&/^[a-f0-9]{64}$/.test(ref)&&e.native_request?.stages&&typeof e.native_request.stages==='object')
+        this.events.inputTiming?.(input,{ignored:e.native_request.stages,ignoredNative:{sessionId:e.session_id,requestRef:ref}})
+      return
+    }
     if(type==='console.performance.first_packet') {
       const measured=(value:unknown):value is number|null=>value===null||(typeof value==='number'&&Number.isInteger(value)&&value>=0&&value<=86400000)
       if(id&&measured(e.ttft_ms)&&measured(e.ttfa_ms))this.events.gatewayLatency?.(id,{ttft_ms:e.ttft_ms,ttfa_ms:e.ttfa_ms})

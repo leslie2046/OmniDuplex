@@ -316,9 +316,18 @@ class Collector:
                 start = metric(stage.get("omni_observed_submit_ms"))
                 end = metric(stage.get("omni_observed_finish_ms"))
                 duration = end - start if start is not None and end is not None and end >= start else None
+                ref, measurements = request_snapshot(event)
+                observed = {}
+                if ref:
+                    merge_stages(observed, {k: v for k, v in measurements.items() if k in {"0", "1"}})
+                native = ({"request_ref": self.ref("native_request", ref), "stages": observed}
+                          if ref and observed.get("1") else None)
                 if self.history:
                     self.emit(("judge", {"id": self.ref("input", key), "duration_ms": duration,
-                                         "session_id": self.session_id}))
+                                         "session_id": self.session_id, "native_request": native}))
+                if native and self.latency:
+                    self.latency({"type": "console.performance.ignored", "input_item_id": key,
+                                  "session_id": self.session_id, "native_request": native})
                 # A precreated response may be a silent Judge lifecycle shell.
                 # Require the same response and an actual, uniquely owned input.
                 row = self.active.get(rid)
@@ -585,7 +594,9 @@ def persist(engine, session_id, batch):
                 for decision in decisions:
                     conn.execute(update(table).where(table.session_id == session_id, table.role == "user",
                                  table.id == decision["id"], table.ignored_judge.is_(None))
-                                 .values(ignored_judge={"duration_ms": decision["duration_ms"]}))
+                                 .values(ignored_judge={"duration_ms": decision["duration_ms"],
+                                                        **({"native_request": decision["native_request"]}
+                                                           if decision.get("native_request") else {})}))
         if rows:
             conn.execute(insert(RealtimeResponse).values(rows).on_conflict_do_nothing(index_elements=["id"]))
         if usage:

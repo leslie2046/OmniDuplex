@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="ui/controls.css">
 <link rel="stylesheet" href="ui/components.css">
 <script src="ui/icons.js"></script>
-<script src="ui/components.js"></script>
+<script src="ui/components.js"></script><link rel="stylesheet" href="stage-io-review.css"><script src="stage-io-review.js"></script>
 <style>
 *{box-sizing:border-box}
 body,dialog#review{margin:0;background:var(--od-bg);color:var(--od-text);font:var(--od-body)/1.55 var(--od-font);font-variant-numeric:tabular-nums}
@@ -252,18 +252,18 @@ function track(c,r){
  const bars=r.first!=null?bar(r.a,r.first,'wait')+bar(r.first,r.b,'')+`<i class="first" style="left:${pct(r.first)}"></i>`:bar(r.a,r.b,r.status&&['执行中','已打断'].includes(r.status)?'partial':'')
  return `<div class="track ${r.kind}" aria-hidden="true">${grid+bars}</div>`
 }
-function row(c,r){
+function row(c,r,toolRequest=false,nativeIndex=0){
  const first=r.first==null?'—':fmt(r.first-r.a)
  const limited=['执行中','已打断'].includes(r.status)
  const span=(limited?'≥':r.kind==='det'?'≈':'')+fmt(r.b-r.a)
  const state=r.status? (r.status==='成功'?'<span class="state" aria-label="成功">'+icons.Check+'</span>':'<small class="warn">'+r.status+'</small>'):''
  return `<details class="stage"><summary><span class="label">${icons.ChevronRight}${r.name}${state}</span>${track(c,r)}<span>${first}</span><span>${span}</span></summary>
- <p>${r.note?r.note+'<br>':''}${r.status?'工具'+r.status+'　':''}开始 ${fmt(r.a)} ms　${limited?'观测至':'结束'} ${fmt(r.b)} ms　${r.first==null?'':'首输出耗时 '+first+' ms　'}${limited?'已观测':'耗时'} ${span} ms</p></details>`
+ <p>${r.note?r.note+'<br>':''}${r.status?'工具'+r.status+'　':''}开始 ${fmt(r.a)} ms　${limited?'观测至':'结束'} ${fmt(r.b)} ms　${r.first==null?'':'首输出耗时 '+first+' ms　'}${limited?'已观测':'耗时'} ${span} ms</p>${['asr','model','tts'].includes(r.kind)&&!c.orphan?stageIOReviewNativeId((nativeIndex.toString(16)+c.turn.toString(16)).padEnd(64,'a')):''}${['asr','model','tts'].includes(r.kind)?stageIOReview(r.name,c.q,c.answer,{ignored:c.ignored,partial:c.cut,missing:c.orphan,tool:toolRequest}):''}</details>`
 }
 function chart(c){
  const m=metrics(c)
  const any=c.txt!=null||c.aud!=null
- const labels=c.groups.map(g=>`<div class="group">${g.name}${g.tag?'<span class="note">· '+g.tag+'</span>':''}${c.local?'<span class="note">· 独立零点</span>':''}</div>${g.rows.map(r=>row(c,r)).join('')}`).join('')
+ const labels=c.groups.map((g,i)=>`<div class="group">${g.name}${g.tag?'<span class="note">· '+g.tag+'</span>':''}${c.local?'<span class="note">· 独立零点</span>':''}</div>${g.rows.map(r=>row(c,r,g.name.startsWith('请求')&&g.tag!=='生成回答',i)).join('')}`).join('')
  const lat=any?`<div class="group">客户端首包 <span class="note">· ${c.typed?'从文字提交起算，E2E 同值':'TTFT / TTFA 从 ASR 完成起算'}</span></div>`+m.filter((v,i)=>v.b!=null&&(!c.typed||i<2)).map(v=>`<div class="packet"><span class="label">${v.k}</span>${track(c,{...v,kind:'latency'})}<span></span><span>${v.value}</span></div>`).join(''):''
  const stats=any?`<dl class="stats">${m.map(v=>`<div><dt>${v.k}</dt><dd>${v.value}${v.b!=null?' <small>ms</small>':''}</dd></div>`).join('')}</dl>`:''
  const origin=c.orphan?'零点为本次请求开始。':c.local?'各组独立计时，横向位置不可跨组比较。':c.typed?'零点为文字提交。':c.ignored?'零点为估算发声结束。':'零点为估算发声结束，跨请求位置为估算值。'

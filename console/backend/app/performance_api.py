@@ -1,7 +1,8 @@
 from datetime import datetime
+import secrets
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from pydantic import BaseModel, ConfigDict, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -9,8 +10,9 @@ from sqlalchemy.orm import Session
 from .access import now
 from .session_history import ConnectionParameters
 from .session_activity import sdk_display_user
-from .models import Application, RealtimeMessage, RealtimeSharedMessage, ProviderAsrSample, RealtimeMcpCall, RealtimeResponse, RealtimeSession, User
+from .models import Application, RealtimeMessage, RealtimeSharedMessage, ProviderAsrSample, RealtimeMcpCall, RealtimeResponse, RealtimeSession, RealtimeStageIO, User, Audit
 from .performance import merge_stages, obj
+from .stage_io import read as read_stage_io
 
 
 class GatewayTimeline(BaseModel):
@@ -65,6 +67,7 @@ class ResponseTrace(StageMetadata):
 
 class IgnoredJudge(BaseModel):
     duration_ms: float | None
+    native_request: NativeRequestTrace | None = None
 
 
 class HistoryMessage(BaseModel):
@@ -168,7 +171,18 @@ def message_actor(record):
     return record.browser_user_id if record.browser_user_id is not None else record.user_id
 
 
-def performance_router(database, current):
+class StageIOField(BaseModel):
+    label: str
+    value: str
+    truncated: bool
+
+
+class StageIOView(BaseModel):
+    status: Literal["recorded", "partial", "unavailable"]
+    fields: list[StageIOField]
+
+
+def performance_router(database, current, cfg):
     api = APIRouter()
 
     @api.get("/api/me/sessions/{session_id}")
@@ -205,6 +219,26 @@ def performance_router(database, current):
         items = db.scalars(select(table).where(scope)
             .order_by(table.observed_at, table.id).offset((page-1)*20).limit(20)).all()
         return MessagePage(total=total, items=items)
+
+    @api.get("/api/me/sessions/{session_id}/stage-io/{request_ref}/{stage_id}")
+    def stage_io(session_id: str, response: Response,
+                 request_ref: str = Path(pattern=r"^[0-9a-f]{64}$"),
+                 stage_id: str = Path(pattern=r"^(?:[0-9]|[12][0-9]|3[01])$"),
+                 actor: User = Depends(current), db: Session = Depends(database)) -> StageIOView:
+        record = platform_trace_session(db, actor, session_id)
+        if message_actor(record) != actor.id:
+            raise HTTPException(403, "session_owner_required")
+        response.headers["Cache-Control"] = "private, no-store"
+        row = db.get(RealtimeStageIO, (record.id, request_ref, stage_id))
+        if row is None:
+            return StageIOView(status="unavailable", fields=[])
+        view = StageIOView.model_validate(read_stage_io(cfg, actor.issuer, row))
+        if view.status != "unavailable":
+            # Only identifiers and actor, never the contents, enter the audit.
+            db.add(Audit(actor_id=actor.id, user_id=actor.id, action="stage_io.read",
+                         after=f"{record.id}/{request_ref}/{stage_id}", request_id=secrets.token_hex(16)))
+            db.commit()
+        return view
 
     @api.get("/api/me/sessions/{session_id}/responses")
     def traces(session_id: str, actor: User = Depends(current), db: Session = Depends(database),

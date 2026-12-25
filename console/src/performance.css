@@ -38,15 +38,20 @@
   .perfStageRow { min-height:var(--od-hit) }
 }
 .traceGroupHeading { display:flex;justify-content:space-between;gap:var(--od-space-2);align-items:center;flex-wrap:wrap;min-height:var(--od-control) }
-.traceId { display:grid;gap:var(--od-space-1);min-width:0 }
-.traceIdValue { display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0 var(--od-space-1) }
-.traceIdValue code { min-width:0;overflow-wrap:anywhere;white-space:normal;user-select:text }
-.traceIdValue small { grid-column:1 / -1 }
-.traceIdValue small:empty { min-height:0 }
+.traceId { display:flex;align-items:baseline;gap:var(--od-space-2);min-width:0 }
+.traceId>b { flex:none;white-space:nowrap }
+.traceIdValue { display:flex;align-items:baseline;gap:var(--od-space-1);flex:1;min-width:0 }
+.traceIdValue .correlationIdCopy { display:block;padding:0;border:0;background:none;color:var(--od-text);font:inherit;min-width:0;overflow:auto;cursor:pointer;text-align:start }
+.traceIdValue .correlationIdCopy:hover code { text-decoration:underline }
+.traceIdValue code { min-width:0;white-space:nowrap;user-select:text }
+.traceIdValue small { flex:none;white-space:nowrap }
+.traceIdValue small:empty { display:none }
 @media(max-width:1000px),(pointer:coarse) {
-  .traceIdValue button { min-height:var(--od-hit);min-width:var(--od-hit) }
+  .traceIdValue button { min-height:var(--od-hit) }
 }
 
-.traceIds,.traceIdResponse,.traceIdNative { display:grid;gap:var(--od-space-2);min-width:0 }
+.traceIds,.traceIdResponse { display:grid;gap:var(--od-space-2);min-width:0 }
 .traceIdResponse { border-top:1px solid var(--od-line);padding-top:var(--od-space-2);margin-top:var(--od-space-2) }
-.traceIdNative { padding-top:var(--od-space-1) }
+.perfNativeId { margin-top:var(--od-space-1);min-width:0 }
+.perfNativeId summary { display:flex;align-items:center;gap:var(--od-space-1);font-size:var(--od-caption);color:var(--od-muted);cursor:pointer }
+.perfNativeId .traceId { padding-top:var(--od-space-1) }

@@ -1538,6 +1538,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/sessions/{session_id}/stage-io/{request_ref}/{stage_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Stage Io */
+        get: operations["stage_io_api_me_sessions__session_id__stage_io__request_ref___stage_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/callback": {
         parameters: {
             query?: never;
@@ -2726,6 +2743,7 @@ export interface components {
         IgnoredJudge: {
             /** Duration Ms */
             duration_ms: number | null;
+            native_request?: components["schemas"]["NativeRequestTrace"] | null;
         };
         /** ImportItem */
         ImportItem: {
@@ -4463,6 +4481,25 @@ export interface components {
             service: "head" | "asr" | "judge" | "llm" | "llm-api" | "talker" | "code2wav" | "omni";
             /** Unknown Processes */
             unknown_processes: number;
+        };
+        /** StageIOField */
+        StageIOField: {
+            /** Label */
+            label: string;
+            /** Truncated */
+            truncated: boolean;
+            /** Value */
+            value: string;
+        };
+        /** StageIOView */
+        StageIOView: {
+            /** Fields */
+            fields: components["schemas"]["StageIOField"][];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "recorded" | "partial" | "unavailable";
         };
         /** StageMemory */
         StageMemory: {
@@ -7943,6 +7980,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TracePage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stage_io_api_me_sessions__session_id__stage_io__request_ref___stage_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_ref: string;
+                session_id: string;
+                stage_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StageIOView"];
                 };
             };
             /** @description Validation Error */

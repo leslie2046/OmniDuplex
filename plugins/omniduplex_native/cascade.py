@@ -21,9 +21,12 @@ from omniduplex_native.streaming_asr import enabled, StreamingCommitBuffer
 from vllm_omni.engine.duplex.response_judge import JudgeSpec, _chat_prompt, _chat_rejects
 from omniduplex_native.judge_context import contextual_transcript
 from omniduplex_native.judge_config import resolve_judge_config
-from omniduplex_native.text import DEFAULT_PROMPT, clean_asr, output_text, render_prompt, speech_prefix
+from omniduplex_native.text import DEFAULT_PROMPT, clean_asr, clean_reply, output_text, render_prompt, speech_prefix
 from omniduplex_native.projection import CascadeDataPlane
 from omniduplex_native.request_trace import cascade_input
+from omniduplex_native.stage_io import (Capture, FIELD as IO_PROOF, ENABLED as IO_ENABLED, PROMPT_FIELDS, proof_update, fields, messages_fields)
+from omniduplex_native.api_profile import REQUEST_KEY as API_CHAT_KEY
+from omniduplex_native.api_tts_profile import REQUEST_KEY as API_SPEECH_KEY
 from omniduplex_native.stage_timing import (has_pcm, llm_token_counts, llm_reasoning_observed, llm_api_usage,
     talker_output_visible, talker_terminal_success)
 from omniduplex_native.tts_stream import plan as plan_tts, plan_api as plan_api_tts
@@ -143,6 +146,61 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             return None
         return plan_tts(orchestrator, stage_id, output, req_state, llm=self.llm)
 
+    def observe_stage_input(self, request_id, stage_id, prompt, captured=None):
+        """Observe exact constructed input after the upstream renderer succeeds."""
+        try:
+            state = self.data_plane.requests.get(request_id)
+            if state is None or state.stage_io is None or not isinstance(prompt, Mapping):
+                return
+            info = prompt.get("additional_information") or {}
+            if captured:
+                state.stage_io.input(stage_id, captured)
+            elif stage_id == 0:
+                state.stage_io.input(stage_id, fields(("输入", "[音频]")))
+            elif stage_id == self.llm and isinstance(info.get(API_CHAT_KEY), str):
+                data = json.loads(info[API_CHAT_KEY])
+                state.stage_io.input(stage_id, messages_fields(data.get("messages")))
+            elif stage_id == self.api_tts_stage and isinstance(info.get(API_SPEECH_KEY), str):
+                state.stage_io.input(stage_id, fields(("输入", json.loads(info[API_SPEECH_KEY]).get("text"))))
+            elif stage_id == self.llm + 1:
+                text = info.get("text")
+                if isinstance(text, list) and len(text) == 1:
+                    state.stage_io.input(stage_id, fields(("输入", text[0])))
+        except Exception:
+            # Observations must not affect inference.
+            return
+
+    def observe_stage_append(self, request_id, stage_id, text):
+        try:
+            state = self.data_plane.requests.get(request_id)
+            if state is not None and state.stage_io is not None and text:
+                state.stage_io.input(stage_id, fields(("输入", text)), append=True)
+        except Exception:
+            return
+
+    def observe_stage_content(self, stage_id, output, state, finished):
+        io = state.stage_io
+        if io is None:
+            return
+        if stage_id == 0 and finished:
+            io.output(0, fields(("输出", clean_asr(output_text(output)))), finished=True)
+        elif stage_id == self.judge and finished:
+            io.output(stage_id, fields(("输出 · 判定结果", clean_reply(output_text(output)))), finished=True)
+        elif stage_id == self.llm and finished:
+            # Capture final visible text only. Do not repeatedly sanitize the
+            # growing LLM buffer on every token; the actual tool parser adds
+            # terminal tool names without exposing arguments/reasoning.
+            answer = speech_prefix(output_text(output))
+            if answer:
+                io.output(stage_id, fields(("Final Answer", answer)), finished=False)
+        elif stage_id in (self.codec, self.api_tts_stage) and has_pcm(output):
+            target = self.api_tts_stage if stage_id == self.api_tts_stage else self.llm + 1
+            io.output(target, fields(("输出", "[音频]")), finished=finished)
+        elif stage_id in (self.codec, self.api_tts_stage) and finished:
+            target = self.api_tts_stage if stage_id == self.api_tts_stage else self.llm + 1
+            if "输出" in io.rows.get(target, {}):
+                io.done.add(target)
+
     def observe_stage_timing(self, stage_id, output, req_state, pool):
         state = self.data_plane.requests.get(req_state.request_id)
         if state is None or self.data_plane.is_terminal(req_state.request_id):
@@ -164,6 +222,10 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
                 segment_finished = bool(req_state.streaming.enabled and
                                         req_state.streaming.segment(stage_id).finished)
             finished = bool(getattr(output, "finished", False)) and not segment_finished
+            try:
+                self.observe_stage_content(stage_id, output, state, finished)
+            except Exception:
+                pass
             state.timing.observe(stage_id, req_state.stage_submit_perf, now,
                                  nonempty=nonempty, finished=finished,
                                  output_kind=output_kind)
@@ -262,6 +324,11 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
     def runtime_config_for_update(self, config, current):
         updated = dict(current)
         extra = dict(config.extra_body or {})
+        if IO_PROOF in extra:
+            try:
+                updated.update(proof_update(extra, current, signing_key()))
+            except ValueError as exc:
+                raise DuplexRuntimeConfigError(str(exc)) from None
         if TTS_FIELD in extra or TTS_WIRE_PARAMETERS in extra:
             if self.api_tts_stage is None:
                 raise DuplexRuntimeConfigError("API TTS is unavailable")
@@ -386,11 +453,16 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         options = self.semantic_judge_spec.options
         return str(options.get("accept_label", "YES")), str(options.get("reject_label", "NO"))
 
-    def semantic_judge_prompt(self, transcript, history):
+    def semantic_judge_prompt(self, transcript, history, *, capture=False):
         history = [{"role": role, "content": text} for role, text in duplex_text_history(history)
                    if role in ("user", "assistant") and text.strip()]
-        return _chat_prompt(self.semantic_judge_spec, contextual_transcript(transcript, history),
-                            self.semantic_judge_config)
+        captured = [] if capture else None
+        prompt = _chat_prompt(self.semantic_judge_spec, contextual_transcript(transcript, history),
+                              self.semantic_judge_config,
+                              **({"stage_io_capture": captured} if capture else {}))
+        if captured:
+            prompt[PROMPT_FIELDS] = captured
+        return prompt
 
     def plan_append(self, *, request_id, fence, session_config, runtime_config, seq, turn_seq, payload, final, sampling_params):
         if not final or not isinstance(payload, Mapping) or payload.get("video_frames"):
@@ -429,6 +501,8 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         info = {"instructions": runtime_config["instructions"], "cascade_history": history,
                 "cascade_prompt_budget": budget,
                 "cascade_tools": tools, **{key: runtime_config[key] for key in TTS_KEYS}}
+        if runtime_config.get(IO_ENABLED) is True:
+            info[IO_ENABLED] = True
         if "cascade_history_turns" in runtime_config:
             info["cascade_history_turns"] = runtime_config["cascade_history_turns"]
         if use_api(runtime_config):
@@ -449,6 +523,9 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         ) else None
         self.data_plane.set_request(request_id, session_config.get("modalities", ["text", "audio"]),
                                     tools, input_source_id=input_source_id, input_item_id=input_item_id)
+        state = self.data_plane.requests[request_id]
+        if runtime_config.get(IO_ENABLED) is True:
+            state.stage_io = Capture()
         if TTS_INFO in runtime_config:
             self.data_plane.requests[request_id].tts_configuration = {
                 "route": runtime_config.get(TTS_INFO), "parameters": runtime_config.get(TTS_PARAMETERS, {})
@@ -460,7 +537,14 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             state.streaming_asr = True
             if runtime_config.get(ASR_INFO):
                 state.timing.seed_api_asr(payload.get("_api_asr_timing"))
-            prompt = _chat_prompt(self.streaming_judge_spec, contextual_transcript(streaming_text, history), self.streaming_judge_config)
+            capture = [] if state.stage_io is not None else None
+            prompt = _chat_prompt(self.streaming_judge_spec, contextual_transcript(streaming_text, history), self.streaming_judge_config,
+                                  **({"stage_io_capture": capture} if capture is not None else {}))
+            if capture:
+                prompt[PROMPT_FIELDS] = capture
+            if state.stage_io is not None:
+                state.stage_io.input(0, fields(("输入", "[音频]")))
+                state.stage_io.output(0, fields(("输出", streaming_text)), finished=True)
             prompt['additional_information'] = info
         elif audio:
             info["is_speech"] = bool(payload.get("is_speech", True))
@@ -473,9 +557,11 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             if direct_api_prompt is not None:
                 prompt = direct_api_prompt
             else:
-                prompt = {"prompt": native_prompt(self.llm_tokenizer, info["instructions"], history, tools, exchanges,
-                                                  budget=budget, history_turns=info.get("cascade_history_turns")),
-                          "additional_information": info}
+                capture = [] if state.stage_io is not None else None
+                rendered = native_prompt(self.llm_tokenizer, info["instructions"], history, tools, exchanges,
+                                         budget=budget, history_turns=info.get("cascade_history_turns"), capture=capture)
+                prompt = {"prompt": rendered, "additional_information": info,
+                          **({PROMPT_FIELDS: capture} if capture else {})}
         # Consumed by runtime_patch_for_submitted_prompt before worker submission.
         prompt["_cascade_input_item_id"] = input_item_id
         prompt["_cascade_exchanges"] = exchanges
