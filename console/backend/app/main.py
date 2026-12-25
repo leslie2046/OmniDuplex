@@ -39,6 +39,7 @@ from .native_probes import native_probe_router
 from .rolling import rolling_router,maintain_rolling
 from .stage_logs import log_router
 from .gpu_history import gpu_history_router, maintain_gpu_history
+from .host_resources import host_resources_router, maintain_host_resources
 from .models import Audit, LoginFlow, LoginSession, User
 from .oidc import IdentityProvider, preferred_username
 from .realtime import ticket_router
@@ -118,6 +119,7 @@ def create_app(settings: Settings | None = None, *, transport=None):
         await asyncio.to_thread(initialize_tts_presets, engine, cfg)
         tasks = [asyncio.create_task(maintain(engine, cfg)),
                  asyncio.create_task(maintain_gpu_history(engine, cfg)),
+                 asyncio.create_task(maintain_host_resources(engine, cfg)),
                  asyncio.create_task(maintain_alerts(engine, cfg)),
                  asyncio.create_task(maintain_webhooks(engine, cfg)),
                  asyncio.create_task(maintain_route_health(engine, cfg)),
@@ -357,6 +359,7 @@ def create_app(settings: Settings | None = None, *, transport=None):
     app.include_router(rolling_router(cfg, database, admin))
     app.include_router(log_router(cfg, database, admin))
     app.include_router(gpu_history_router(cfg, database, admin))
+    app.include_router(host_resources_router(cfg, database, admin))
     app.include_router(dashboard_router(database, current))
     app.include_router(performance_router(database, current))
     app.include_router(router(database, current, cfg))

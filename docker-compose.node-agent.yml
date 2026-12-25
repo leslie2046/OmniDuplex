@@ -11,11 +11,22 @@ services:
     environment:
       NVIDIA_VISIBLE_DEVICES: all
       NVIDIA_DRIVER_CAPABILITIES: utility
+      NODE_AGENT_HOST_HASH: ${NODE_AGENT_HOST_HASH:-}
+      NODE_AGENT_STORAGE_ENABLED: ${NODE_AGENT_STORAGE_ENABLED:-0}
       NODE_AGENT_INTERVAL: ${NODE_AGENT_INTERVAL:-15}
     gpus: all
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - agent-state:/state
+      - /proc/stat:/run/host-resources/stat:ro
+      - /proc/meminfo:/run/host-resources/meminfo:ro
+      - /proc/cpuinfo:/run/host-resources/cpuinfo:ro
+      - type: bind
+        source: ${NODE_AGENT_STORAGE_BIND:-/dev/null}
+        target: /run/host-resources/storage
+        read_only: true
+        bind:
+          create_host_path: false
       - ./deploy/native/capacity-state:/capacity-state
       - ${NODE_AGENT_CONFIG:-./deploy/native/node-agent.yaml}:/etc/omniduplex/node-agent.yaml:ro
       - type: bind

@@ -124,6 +124,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/inference/host-resources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** View */
+        get: operations["view_api_admin_inference_host_resources_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/inference/maintenance": {
         parameters: {
             query?: never;
@@ -2548,6 +2565,63 @@ export interface components {
              */
             role: "user" | "assistant";
         };
+        /** HostBinding */
+        HostBinding: {
+            /** Current */
+            current: boolean;
+            /** Host Ref */
+            host_ref: string | null;
+            /** Monitor Id */
+            monitor_id: string;
+            /** Observed At */
+            observed_at: string | null;
+        };
+        /** HostHistory */
+        HostHistory: {
+            /** Bindings */
+            bindings: components["schemas"]["HostBinding"][];
+            /**
+             * End
+             * Format: date-time
+             */
+            end: string;
+            latest: components["schemas"]["HostSample"] | null;
+            /** Points */
+            points: components["schemas"]["HostSample"][];
+            /**
+             * Start
+             * Format: date-time
+             */
+            start: string;
+            /** Step Minutes */
+            step_minutes: number;
+        };
+        /** HostSample */
+        HostSample: {
+            /** Cpu Cores */
+            cpu_cores: number | null;
+            /** Cpu Percent */
+            cpu_percent: number | null;
+            /** Cpu Threads */
+            cpu_threads: number | null;
+            /** Host Ref */
+            host_ref: string;
+            /** Memory Total Bytes */
+            memory_total_bytes: number | null;
+            /** Memory Used Bytes */
+            memory_used_bytes: number | null;
+            /**
+             * Sampled At
+             * Format: date-time
+             */
+            sampled_at: string;
+            /** Storage Total Bytes */
+            storage_total_bytes: number | null;
+            /** Storage Used Bytes */
+            storage_used_bytes: number | null;
+            /** Version */
+            version: number;
+        };
         /** HourBucket */
         HourBucket: {
             /** Completed Sessions */
@@ -4747,6 +4821,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GpuHistory"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    view_api_admin_inference_host_resources_get: {
+        parameters: {
+            query: {
+                hours?: number;
+                monitor_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostHistory"];
                 };
             };
             /** @description Validation Error */

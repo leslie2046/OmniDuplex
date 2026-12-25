@@ -1,0 +1,579 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OmniDuplex · 宿主机与推理实例 · 新版审核稿</title><style>/* Apply data-theme to the console document root, including portal content. */
+:root {
+  color-scheme: light;
+  --od-brand: #e74c1d;
+  --od-bg: #f8f7f3;
+  --od-surface: #fffefa;
+  --od-text: #252420;
+  --od-muted: #6b6860;
+  --od-line: #e5e2da;
+  --od-action: #c83d15;
+  --od-on-action: #ffffff;
+  --od-link: #ad3514;
+  --od-selected: #fcebe2;
+  --od-success: #11795c;
+  --od-danger: #b42336;
+  --od-wave: #eb5221;
+  --od-hero: #fbf5ed;
+  --od-font: Arial, "Microsoft YaHei", "PingFang SC", sans-serif;
+  --od-metric: Georgia, serif;
+  --od-sidebar: 231px;
+  --od-header: 74px;
+  --od-panel-radius: 14px;
+  --od-control-radius: 9px;
+  --od-mono: Consolas, "SFMono-Regular", monospace;
+  --od-round: 50%;
+  --od-brand-ink: #ffffff;
+  --od-access-inset: 128px;
+  --od-display: 34px;
+  --od-brand-size: 40px;
+  --od-large-control: 52px;
+  --od-title: 26px;
+  --od-heading: 18px;
+  --od-body: 14px;
+  --od-caption: 13px;
+  --od-warning: #965509;
+  --od-blue: #4767a8;
+  --od-violet: #7856ae;
+  --od-space-1: 4px;
+  --od-space-2: 8px;
+  --od-space-3: 12px;
+  --od-space-4: 16px;
+  --od-space-6: 24px;
+  --od-gap: 20px;
+  --od-space-8: 32px;
+  --od-focus: 2px;
+  --od-row: 54px;
+  --od-trace-width: 560px;
+  --od-performance-width: 880px;
+  --od-overlay:rgb(13 19 23 / 40%);
+  --od-elevation:0 16px 56px rgb(12 20 23 / 16%);
+  --od-dialog-width:504px;
+  --od-drawer-width:520px;
+  --od-hit:44px;
+  --od-control:40px;
+  --od-compact:34px;
+  --od-fast:140ms;
+  --od-enter:200ms;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --od-overlay:rgb(0 5 8 / 62%);
+  --od-elevation:0 18px 64px rgb(0 0 0 / 32%);
+  --od-warning: #f8bf71;
+  --od-blue: #91b4ff;
+  --od-violet: #bfabff;
+  --od-bg: #0e1214;
+  --od-surface: #151b1e;
+  --od-text: #e7edeb;
+  --od-muted: #9caaac;
+  --od-line: #293335;
+  --od-action: #65e7c2;
+  --od-on-action: #0c211c;
+  --od-link: #65e7c2;
+  --od-selected: #1c3932;
+  --od-success: #65e7c2;
+  --od-danger: #ff9096;
+  --od-wave: #68edc9;
+  --od-hero: #142320;
+  --od-metric: Consolas, "SFMono-Regular", monospace;
+}
+.od-wave {
+  color: var(--od-wave);
+  pointer-events: none;
+}
+
+:focus-visible { outline: 2px solid var(--od-link); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) {
+  /* A nonzero duration implicitly animates popup coordinates during layout measurement. */
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition: none !important; scroll-behavior: auto !important; }
+}
+</style><style>/* Shared control base. Specialized sizes follow in the page styles. */
+button,.btn{background:var(--od-surface);border:1px solid var(--od-line);border-radius:var(--od-control-radius);min-height:var(--od-control);justify-content:center;padding:7px 15px;gap:7px;white-space:nowrap}
+button:not(:disabled):hover,.btn:hover,.navlink:hover,.ghost:hover{color:var(--od-link);background:var(--od-selected)}button:disabled{opacity:.55;cursor:default}
+button.primary,.btn.primary{background:var(--od-action);color:var(--od-on-action);border-color:transparent;font-weight:600}button.primary:not(:disabled):hover,.btn.primary:hover{background:var(--od-action);color:var(--od-on-action);filter:brightness(.94)}
+</style><style>:where(button,a,input,select,textarea){
+  transition:background-color var(--od-fast),border-color var(--od-fast),color var(--od-fast);
+}
+:focus-visible{outline:2px solid var(--od-link);outline-offset:3px}
+:where(body):has(dialog[open]){overflow:hidden}
+dialog,dialog.drawer{
+  box-sizing:border-box;
+  background:var(--od-surface);
+  color:var(--od-text);
+  border:1px solid var(--od-line);
+  box-shadow:var(--od-elevation);
+  padding:var(--od-space-6,24px);
+  width:min(var(--od-dialog-width),calc(100vw - 32px));
+  max-width:100vw;
+  max-height:90dvh;
+  border-radius:var(--od-panel-radius);
+  overscroll-behavior:contain;
+  overflow:auto;
+  overflow-wrap:anywhere;
+  font:14px/1.55 var(--od-font);
+}
+dialog::backdrop{background:var(--od-overlay);backdrop-filter:blur(3px)}
+dialog[open]{animation:od-appear var(--od-enter) ease-out}
+dialog.drawer{
+  height:100dvh;
+  max-height:100dvh;
+  margin:0 0 0 auto;
+  width:min(var(--drawer-width,var(--od-drawer-width)),100vw);
+  border-radius:var(--od-panel-radius) 0 0 var(--od-panel-radius);
+  animation-name:od-slide;
+}
+dialog.drawer.turnDrawer{--drawer-width:var(--od-trace-width)}
+dialog>.between,dialog .actions{display:flex;align-items:center;gap:10px}
+dialog>.between{justify-content:space-between}
+dialog>.between h2{margin:0;font:700 18px/28px var(--od-font)}
+dialog>.between button:is(.ghost,.icon){
+  display:grid;place-items:center;width:36px;height:36px;min-height:36px;
+  flex:none;color:var(--od-muted);border:none;background:none;padding:0;border-radius:var(--od-control-radius)
+}
+dialog>.between button:is(.ghost,.icon):hover{background:var(--od-selected);color:var(--od-link)}
+dialog>form.stack{display:grid;grid-template-columns:minmax(0,1fr);margin-top:16px;gap:16px}
+dialog .actions{justify-content:flex-end;flex-wrap:wrap;margin-top:8px}
+dialog [role=alert],.danger{color:var(--od-danger)}
+dialog label input:not([type=checkbox],[type=range]),dialog select{width:100%;min-height:var(--od-control);box-sizing:border-box}
+button.negative,button.negative:not(:disabled):hover{background:var(--od-danger);color:var(--od-surface);border-color:transparent;font-weight:600}
+button.negative:not(:disabled):hover{filter:brightness(.94)}
+#toast,#notice:not(:empty){
+  position:fixed;bottom:max(24px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);
+  background:var(--od-text);color:var(--od-surface);padding:12px 18px;border-radius:var(--od-control-radius);
+  box-shadow:var(--od-elevation);max-width:90vw;width:max-content;z-index:9;pointer-events:none
+}
+.pill{font-size:12px;padding:4px 9px;background:var(--od-bg);color:var(--od-muted);border-radius:6px;display:inline-flex;gap:6px;align-items:center;white-space:nowrap}
+.pill.tint{background:var(--od-selected);color:var(--od-link)}
+.hourPlot[data-field=sessions] .spark{color:var(--od-success)!important}
+.hourPlot[data-field=turns] polyline{stroke-dasharray:5 4}
+@keyframes od-appear{from{opacity:0;transform:translateY(6px)}}
+@keyframes od-slide{from{opacity:0;transform:translateX(20px)}}
+@media(max-width:600px){
+  dialog,dialog.drawer{padding:16px}
+  dialog.drawer{border-radius:0;width:100vw}
+}
+@media(max-width:1000px),(pointer:coarse){
+  body :is(button,.btn,.navlink,.tabs a,select,input:not([type=checkbox],[type=range]),.search,label:has(input[type=checkbox])){
+    min-height:var(--od-hit)!important;
+  }
+  body :is(button,.btn,.navlink,.tabs a){min-width:var(--od-hit)}
+  body .pvSwitch{position:relative;width:44px;height:44px;background:transparent!important;padding:0;justify-content:center!important}
+  body .pvSwitch::after{content:"";width:36px;height:21px;background:var(--od-muted);border-radius:16px}
+  body .pvSwitch[aria-checked=true]::after{background:var(--od-action)}
+  body .pvSwitch::before{position:absolute;left:6px}
+  body .pvSwitch[aria-checked=true]::before{left:21px}
+  body .search input[type=search]{min-height:36px!important}
+}
+@media(prefers-reduced-motion:reduce){
+  dialog[open],dialog.drawer[open]{animation:none}
+  :where(button,a,input,select,textarea){transition:none}
+}
+
+.skeleton i{display:block;background:var(--od-bg);height:15px;border-radius:6px;margin:16px 0}
+.skeleton i:first-child{height:42px;width:42px}
+.skeleton i:last-child{width:60%}
+dialog .actions button.negative:focus-visible{outline-color:var(--od-danger)}
+@media(max-width:1000px),(pointer:coarse){
+  dialog>.between button:is(.ghost,.icon){width:44px;height:44px}
+}
+.issueState{display:grid;justify-items:center;text-align:center;gap:var(--od-space-3);padding:clamp(24px,7vw,88px) 0}
+.issueState>svg{color:var(--od-warning)}
+.issueState p{max-width:38em}
+.issueState .row{justify-content:center;margin-top:var(--od-space-2)}
+.adminFilters select{max-width:100%}
+#issueLinks a{display:inline-flex;align-items:center;color:var(--od-link)}
+@media(max-width:600px){.adminFilters{width:100%}.adminFilters select{flex:1}}
+</style><style>.od-hourly-chart { min-width:0 }
+.od-hourly-plot { position:relative;min-width:0 }
+.od-hourly-plot canvas { display:block;width:100%;block-size:calc(var(--od-row) * 4);touch-action:pan-y }
+.od-hourly-plot canvas:focus-visible { outline:var(--od-focus) solid var(--od-link);outline-offset:var(--od-focus);border-radius:var(--od-control-radius) }
+.od-hourly-tooltip { position:absolute;inset-block-start:var(--od-space-2);z-index:1;pointer-events:none;min-inline-size:calc(var(--od-row) * 2);max-inline-size:calc(100% - var(--od-space-4));padding:var(--od-space-2) var(--od-space-3);border:1px solid var(--od-line);border-radius:var(--od-control-radius);background:var(--od-surface);box-shadow:var(--od-elevation);font-variant-numeric:lining-nums tabular-nums }
+.od-hourly-tooltip b { font-size:var(--od-caption) }
+.od-hourly-tooltip dl { display:grid;grid-template-columns:auto auto;gap:var(--od-space-3);margin:0 }
+.od-hourly-tooltip dd { margin:0;text-align:end;font-weight:600 }
+.od-hourly-empty { display:grid;place-items:center;min-block-size:calc(var(--od-row) * 4);color:var(--od-muted) }
+.od-hourly-legend { display:flex;align-items:center;gap:var(--od-space-2);min-height:var(--od-compact) }
+.od-hourly-legend::before { content:'';inline-size:var(--od-space-3);border-top:2px solid var(--od-violet) }
+.od-hourly-chart[data-series="completed"] .od-hourly-legend::before { border-top-style:dashed;border-top-color:var(--od-blue) }
+.od-chart-sr { position:absolute;inline-size:1px;block-size:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0 }
+@media (max-width:700px){
+  .od-hourly-plot canvas,.od-hourly-empty { block-size:calc(var(--od-row) * 3 + var(--od-space-4));min-block-size:0 }
+}
+</style>
+<style>
+*{box-sizing:border-box}body{margin:0;background:var(--od-bg);color:var(--od-text);font:var(--od-body)/1.55 var(--od-font);overflow-wrap:anywhere}h1,h2,p{margin:0}h1{font-size:var(--od-title)}h2{font-size:var(--od-heading)}small{display:block;color:var(--od-muted);font-size:var(--od-caption)}a{color:var(--od-link)}button,select{font:inherit;color:inherit}button{cursor:pointer;display:inline-flex;align-items:center}button[disabled]{cursor:default}select{border:1px solid var(--od-line);background:var(--od-surface);min-height:var(--od-control);border-radius:var(--od-control-radius);padding:0 var(--od-space-3);max-width:100%}.icon{display:inline-flex}.icon svg{width:18px;height:18px;flex:none}
+.side{position:fixed;inset:0 auto 0 0;width:var(--od-sidebar);background:var(--od-surface);border-inline-end:1px solid var(--od-line);padding:var(--od-space-4) var(--od-space-3);z-index:3;overflow:auto}
+.brand{display:flex;gap:var(--od-space-2);align-items:center;font-size:var(--od-space-6);font-weight:700;margin:0 var(--od-space-2) var(--od-space-6);white-space:nowrap}.mark{display:grid;place-items:center;width:var(--od-brand-size);height:var(--od-brand-size);flex:none;color:var(--od-brand-ink);background:var(--od-brand);border-radius:var(--od-round)}.group{margin:var(--od-space-6) var(--od-space-3) var(--od-space-2);color:var(--od-muted);font-size:var(--od-caption)}.nav{display:flex;align-items:center;gap:var(--od-space-3);min-height:var(--od-hit);margin-block-end:var(--od-space-1);padding:var(--od-space-2) var(--od-space-3);border-radius:var(--od-control-radius)}.nav.active{background:var(--od-selected);font-weight:600;color:var(--od-link)}
+.workspace{margin-inline-start:var(--od-sidebar);min-width:0}.top,.title,.tools{display:flex;align-items:center;gap:var(--od-space-3);flex-wrap:wrap}.title,.top{justify-content:space-between}.top{min-height:var(--od-header);padding:0 var(--od-space-8);border-bottom:1px solid var(--od-line)}.crumb{color:var(--od-muted);font-size:var(--od-caption)}.top button{min-width:var(--od-control);padding-inline:var(--od-space-2)}.avatar{width:var(--od-compact);height:var(--od-compact);border-radius:var(--od-round);background:var(--od-selected);color:var(--od-link);display:grid;place-items:center;font-weight:600;flex:none}.menu-button{display:none}
+main{padding:var(--od-gap) var(--od-space-8) var(--od-space-8);display:grid;gap:var(--od-space-4);min-width:0;max-width:1600px;margin:auto}.panel{display:grid;gap:var(--od-space-4);align-content:start;min-width:0;padding:var(--od-space-6);background:var(--od-surface);border:1px solid var(--od-line);border-radius:var(--od-panel-radius)}.page-heading{align-items:flex-start}.page-heading p{margin-top:var(--od-space-1)}.title-name{gap:var(--od-space-2)}.state{color:var(--od-success);display:inline-flex;gap:var(--od-space-2);align-items:center;font-size:var(--od-caption)}.state:before{content:'';width:6px;height:6px;flex:none;border-radius:50%;background:currentColor}.state.warning{color:var(--od-warning)}.tag{border:1px solid var(--od-line);background:var(--od-bg);padding:var(--od-space-1) var(--od-space-2);border-radius:var(--od-control-radius);color:var(--od-muted);font-size:var(--od-caption);font-weight:400}.tabs{display:flex;align-items:stretch;gap:var(--od-space-6);min-width:0;flex-wrap:wrap;border-bottom:1px solid var(--od-line)}.tabs>*{display:grid;align-items:center;min-height:var(--od-hit);text-decoration:none;color:var(--od-muted);border-bottom:2px solid transparent;white-space:nowrap}.tabs [aria-current=page]{color:var(--od-link);border-bottom-color:var(--od-link);font-weight:600}.tabs [aria-disabled=true]{opacity:.76}
+#pages,.monitor-stack{display:grid;gap:var(--od-space-4);min-width:0}.tiles{display:grid;gap:var(--od-space-3);grid-template-columns:repeat(3,minmax(0,1fr))}.tile{display:grid;gap:var(--od-space-1);padding:var(--od-space-3);min-width:0;background:var(--od-bg);border:1px solid var(--od-line);border-radius:var(--od-control-radius)}.number{font:600 var(--od-title)/1.15 var(--od-font);font-variant-numeric:lining-nums tabular-nums}.number small{display:inline;font:400 var(--od-caption)/1.2 var(--od-font)}
+.instance-bar{padding-block:var(--od-space-1)}.instance-bar select{max-width:56vw}.filter-fields label{display:flex;align-items:center;gap:var(--od-space-2)}.chart-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--od-gap);min-width:0}.chart-grid .panel{padding:var(--od-space-4);gap:var(--od-space-2);border-radius:var(--od-control-radius);grid-template-rows:auto auto 1fr auto}.chart-grid .title{align-items:flex-start}.chart-stat{min-height:calc(var(--od-title) + var(--od-caption) * 2);display:flex;align-items:flex-start;gap:var(--od-gap);flex-wrap:wrap}.chart-stat>div{min-width:0}.chart-stat .number{display:block}.chart-stat .number small{display:inline}.od-hourly-plot canvas{height:calc(var(--od-row) * 4);border-radius:var(--od-control-radius)}.od-hourly-legend{display:inline-flex}.od-hourly-legend::before{border-top-color:var(--od-blue)}.od-hourly-legend.secondary::before{border-top-color:var(--od-violet);border-top-style:dashed}.legend-set{display:flex;gap:var(--od-space-4);flex-wrap:wrap}.readout{pointer-events:none}.readout[hidden]{display:none}.readout div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--od-space-4);padding-top:var(--od-space-1)}.readout dd,.readout dl{margin:0}.readout dt{color:var(--od-muted)}.caption{color:var(--od-muted);margin:0;font-size:var(--od-caption)}.context{background:var(--od-hero);padding:var(--od-space-3);border-radius:var(--od-control-radius);line-height:1.6}.empty-status{min-height:140px;display:grid;justify-items:center;align-content:center;gap:var(--od-space-2);text-align:center}.empty-status p{color:var(--od-muted)}.error-status{border-inline-start:3px solid var(--od-danger)}.loading-status{border-inline-start:3px solid var(--od-blue)}.review-details{border:1px dashed var(--od-line);border-radius:var(--od-control-radius);padding:var(--od-space-3);color:var(--od-muted);font-size:var(--od-caption)}.review-details summary{color:var(--od-link);cursor:pointer}.review-details p{margin-block:var(--od-space-3)}.review-details label{display:flex;gap:var(--od-space-2);align-items:center}.review-note{justify-self:start}.veil{display:none}.mobile-path{display:none}
+@media(max-width:1000px){.menu-button{display:inline-flex}.side{visibility:hidden;transform:translateX(-100%)}body.menu-open .side{visibility:visible;transform:none}body.menu-open .veil{display:block;position:fixed;inset:0;background:var(--od-overlay);z-index:2;border:0;border-radius:0}.workspace{margin-inline-start:0}.top{padding-inline:var(--od-gap);min-height:60px}main{padding-inline:var(--od-gap)}}
+@media(max-width:700px){main{padding-inline:var(--od-space-3);gap:var(--od-space-3)}.top{padding-inline:var(--od-space-3)}.top .label{display:none}.top button{min-height:var(--od-hit)}.stack-button button,select{min-height:var(--od-hit)}.crumb{display:none}.mobile-path{display:inline}.tabs{gap:var(--od-space-3)}.tabs>*{font-size:var(--od-caption)}.panel{padding:var(--od-space-4)}.chart-grid{grid-template-columns:minmax(0,1fr);gap:var(--od-space-3)}.chart-grid .panel{padding:var(--od-space-3)}.chart-grid .panel select{width:100%}.tiles{gap:var(--od-space-2)}.tile{padding:var(--od-space-2)}.tile small:first-child{min-height:2lh}.tiles .number{font-size:var(--od-heading)}.od-hourly-plot canvas{height:calc(var(--od-row)*3 + var(--od-space-4))}.filter-fields{width:100%;gap:var(--od-space-2)}.filter-fields label{flex:1 1 135px;align-items:stretch;flex-direction:column;min-width:0}.filter-fields select{max-width:100%}.review-note{margin-block-end:var(--od-space-1)}}
+@media(max-width:460px){[data-page=resources] .filter-fields{display:grid;grid-template-columns:minmax(0,1fr) auto}[data-page=resources] .filter-fields label:nth-child(2){grid-column:1/-1;grid-row:1}[data-page=resources] .filter-fields select{width:100%}[data-page=resources] .filter-fields button{padding-inline:var(--od-space-2)}.chart-guide{line-height:1.45}}
+@media(max-width:360px){.tabs{gap:var(--od-space-2)}.top .tools{gap:var(--od-space-2)}}
+ .hosttiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--od-space-4)} .hostTable{max-width:100%;overflow:auto} .hostTable table{width:100%;border-collapse:collapse;font-size:var(--od-caption);font-variant-numeric:tabular-nums}.hostTable th,.hostTable td{padding:var(--od-space-2);border-bottom:1px solid var(--od-line);text-align:left;white-space:nowrap}.hostTable progress{width:70px;accent-color:var(--od-action)} @media(max-width:600px){.hosttiles{grid-template-columns:repeat(2,minmax(0,1fr))}.hostTable th,.hostTable td{white-space:normal;overflow-wrap:anywhere}.hostTable progress{width:36px}}
+.stageTable td:nth-child(2){white-space:normal;overflow-wrap:anywhere}.hostTable button[aria-pressed=true]{background:var(--od-selected);color:var(--od-link)}@media(max-width:600px){.hostTable td,.hostTable th{padding:var(--od-space-1);font-size:var(--od-caption)}.hostTable button{padding:4px 8px;min-height:44px}}
+</style></head><body>
+<button class="veil" aria-label="关闭导航"></button>
+<aside class="side" id="side-panel" aria-label="控制台导航（示意）"><div class="brand"><span class="mark"><span class="icon" data-icon="Activity"></span></span>OmniDuplex</div>
+<div class="group">个人</div><div class="nav"><span class="icon" data-icon="ChartNoAxesCombined"></span>仪表盘</div><div class="nav"><span class="icon" data-icon="Mic"></span>Playground</div><div class="nav"><span class="icon" data-icon="Blocks"></span>应用</div><div class="nav"><span class="icon" data-icon="Mcp"></span>MCP</div>
+<div class="group">推理管理</div><div class="nav active"><span class="icon" data-icon="Boxes"></span>推理服务</div><div class="nav"><span class="icon" data-icon="Cloud"></span>模型供应商</div><div class="nav"><span class="icon" data-icon="ShieldAlert"></span>告警中心</div>
+<div class="group">系统管理</div><div class="nav"><span class="icon" data-icon="Users"></span>用户管理</div><div class="nav"><span class="icon" data-icon="ScrollText"></span>审计日志</div><div class="nav"><span class="icon" data-icon="SlidersHorizontal"></span>系统设置</div></aside>
+<div class="workspace"><header class="top"><div class="tools"><button class="menu-button" aria-label="打开导航" aria-controls="side-panel" aria-expanded="false"><span class="icon" data-icon="PanelLeft"></span></button><span class="crumb">推理管理 / 推理服务 / 全级联</span><span class="mobile-path">推理服务详情</span></div><div class="tools"><button id="theme" type="button" aria-label="切换深色主题"><span class="icon" data-icon="Moon"></span><span class="label">深色</span></button><span class="avatar" aria-label="管理员演示账号">管</span></div></header>
+<main><header class="title page-heading"><div><div class="tools title-name"><h1>全级联</h1><span class="state">健康端点正常</span></div><p><code>cascade</code> · 正常接入 · 2 台宿主机 · 3 条 Pipeline（演示）</p></div><span class="tag review-note">设计评审稿 · 模拟数据</span></header>
+<nav class="tabs" aria-label="服务详情"><a href="#overview">运行概览</a><a href="#performance">性能</a><a href="#resources">资源</a><span aria-disabled="true" title="保持现状，不在本稿评审范围">告警</span><span aria-disabled="true" title="保持现状，不在本稿评审范围">运维</span></nav>
+<div id="pages"></div>
+<details class="review-details"><summary>评审说明与异常状态演示</summary><p>仅拆分原「性能与资源」。响应性能按服务统计，GPU 按实例和物理设备统计；不改接口、采样或权限。运行概览仍保留实时 GPU，查看历史进入「资源」。原性能链接保留，资源有独立入口。应用 → 监测仅作为字体和交互基准，不修改该页。其他截图中的告警、运维、API Key 和音色标注不混入此稿。</p><p>性能历史和资源历史沿用当前采样粒度与范围；本稿统一按 Console 统计时区显示，示例为 UTC+08:00。所有数值、机器名和刷新均为本地模拟。</p><label>模拟历史接口
+<select id="mock-state" aria-label="模拟历史接口"><option value="ready">有数据</option><option value="empty">空数据</option><option value="error">失败</option><option value="loading">加载中</option></select></label></details>
+</main></div><div class="od-chart-sr" id="review-message" role="status"></div>
+<script>// OmniDuplex · 24-unit outlines. The second path carries the signal detail.
+const odPaths = {
+ChartNoAxesCombined:"M3 17V8Q3 4 7 4H17Q21 4 21 8V16Q21 20 17 20H7|M7 14V12M12 16V8M17 14V10",
+Mic:"M8 8V6A4 4 0 0 1 16 6V10A4 4 0 0 1 8 10M5 11A7 7 0 0 0 19 11M12 18V22|M12 6V10",
+Blocks:"M3 7Q3 4 6 4H10V11H3ZM3 15H10V21H6Q3 21 3 18ZM14 14H21V18Q21 21 18 21H14Z|M14 6L18 2L22 6L18 10Z",
+Workflow:"M3 6Q3 3 6 3H10V10H3ZM14 14H21V18Q21 21 18 21H14Z|M6 10V14Q6 18 10 18H11M14 6H16Q18 6 18 8V10",
+Boxes:"M12 2L21 7V17L12 22L3 17V7ZM3 7L12 12L21 7M12 12V22|M8 12V16M16 14V16M8 5L16 9",
+Users:"M3 20V18C3 11 15 11 15 18V20M9 10A3.5 3.5 0 1 1 9.01 10Z|M16 4C20 4 20 10 16 10M18 14Q21 15 21 19",
+Network:"M9 3H15V9H9ZM2 16H8V21H2ZM16 16H22V21H16Z|M12 9V12M5 16V15Q5 12 8 12H16Q19 12 19 15V16",
+ScrollText:"M17 21H7Q4 21 4 18V6Q4 3 7 3H15Q18 3 18 6V12M17 21Q14 21 14 16H21Q21 21 17 21Z|M8 8H14M8 12H11",
+SlidersHorizontal:"M3 7H6M11 7H21M3 17H13M18 17H21|M6 5Q6 3 8.5 3T11 5V9Q11 11 8.5 11T6 9ZM13 15Q13 13 15.5 13T18 15V19Q18 21 15.5 21T13 19Z",
+AudioLines:"M2 11V13M6 7V17M10 3V21M14 9V15M18 5V19M22 11V13",
+PanelsTopLeft:"M3 17V7Q3 4 6 4H18Q21 4 21 7V17Q21 20 18 20H6Q3 20 3 17ZM3 9H21|M9 9V20",
+PanelLeft:"M3 16V8Q3 4 7 4H17Q21 4 21 8V16Q21 20 17 20H7Q3 20 3 16Z|M9 4V20",
+LayoutGrid:"M4 4H10V10H4ZM14 4H20V10H14ZM4 14H10V20H4Z|M14 14H20V20H14Z",
+Cable:"M7 3V6M3 6H11V8A4 4 0 0 1 3 8ZM17 21V18M13 18H21V16A4 4 0 0 0 13 16Z|M7 12V16Q7 18 9 18M17 12V8Q17 6 15 6",
+History:"M3 10A9 9 0 1 1 4 17M3 5V10H8|M12 7V12L15 14",
+Activity:"M2 12H6L9 5L13 20L17 9L19 12H22",
+Cpu:"M6 6H18V18H6ZM9 3V6M15 3V6M9 18V21M15 18V21M3 9H6M3 15H6M18 9H21M18 15H21|M10 11V13M14 10V14",
+ShieldCheck:"M12 2L20 5V11Q20 18 12 22Q4 18 4 11V5Z|M8 12L11 15L16 9",
+ShieldAlert:"M12 2L20 5V11Q20 18 12 22Q4 18 4 11V5Z|M12 8V12M12 16V16.1",
+BrainCircuit:"M10 20C6 23 2 18 4 15Q1 11 5 8C4 3 10 1 12 5C15 1 21 5 19 9C23 11 21 16 19 16Q19 22 14 20|M12 5V12H16M8 10V15H12V20",
+Wrench:"M13 15L7 21A3 3 0 0 1 3 17L9 11Q7 3 15 3L12 7L17 12L21 9Q21 17 13 15Z",
+KeyRound:"M13 14L10 17H7V21H3V17L10 10A6 6 0 1 1 13 14Z|M16 7V9",
+Route:"M5 9V15Q5 21 11 21H13M19 15V9Q19 3 13 3H11|M5 9A3 3 0 1 1 5.01 9ZM19 21A3 3 0 1 1 19.01 21Z",
+UserRound:"M4 21Q4 13 12 13T20 21M12 10A4 4 0 1 1 12.01 10Z",
+BookOpen:"M12 20Q8 17 3 18V4Q8 3 12 6Q16 3 21 4V18Q16 17 12 20Z|M12 6V20",
+Bell:"M5 11Q5 4 12 4T19 11L21 17H3ZM12 2V4|M10 20Q12 22 14 20",
+Plus:"M4 12H20M12 4V20",
+Info:"M12 21A9 9 0 1 1 12.01 21Z|M11 11H12V16M12 7.5V7.6",
+Inbox:"M3 13L6 5H18L21 13V17Q21 20 18 20H6Q3 20 3 17Z|M3 13H8Q12 19 16 13H21",
+RotateCcw:"M4 10A8.5 8.5 0 1 1 5 17M4 4V10H10",
+Search:"M10.5 18A7.5 7.5 0 1 1 10.51 18ZM16 16L21 21",
+ChevronLeft:"M15 6L9 12L15 18",
+ChevronRight:"M9 6L15 12L9 18",
+ChevronDown:"M6 9L12 15L18 9",
+Database:"M4 7C4 2 20 2 20 7S4 12 4 7V17C4 22 20 22 20 17V7|M4 12C4 17 20 17 20 12",
+CloudSun:"M7 20C1 20 2 12 7 12C9 5 18 7 18 13C23 13 23 20 18 20Z|M4 9Q4 5 9 5M3 4L2 3M8 2V3",
+CalendarDays:"M4 9H20V18Q20 21 17 21H7Q4 21 4 18V5H20V9M8 3V7M16 3V7|M8 13H10M14 13H16M8 17H10",
+Clock3:"M12 21A9 9 0 1 1 12.01 21Z|M12 7V12H16",
+Headset:"M3 15V12A9 9 0 0 1 21 12V17Q21 21 17 21H12|M3 11H7V17H5Q3 17 3 15ZM21 11H17V17H21",
+Monitor:"M3 7Q3 4 6 4H18Q21 4 21 7V14Q21 17 18 17H6Q3 17 3 14ZM12 17V21H8M12 21H16",
+Phone:"M4 3H8L10 9L7 11Q9 15 13 17L15 14L21 16V20C21 24 1 19 3 4Z",
+Bot:"M3 11Q3 7 7 7H17Q21 7 21 11V16Q21 20 17 20H7Q3 20 3 16ZM12 7V3H15|M9 12V15M15 12V15",
+CodeXml:"M7 7L2 12L7 17M17 7L22 12L17 17|M14 4L10 20",
+ArrowUpRight:"M5 19L19 5M7 5H19V17",
+Ellipsis:"M5 12H5.5M12 12H12.5M19 12H19.5",
+Check:"M4 12L9 17L20 6",
+ArrowLeft:"M20 12H4L11 5M4 12L11 19",
+ArrowRight:"M4 12H20L13 5M20 12L13 19",
+Settings2:"M3 8H12M18 8H21M3 16H6M12 16H21|M15 11A3 3 0 1 1 15.01 11ZM9 19A3 3 0 1 1 9.01 19Z",
+Copy:"M8 11Q8 8 11 8H18Q21 8 21 11V18Q21 21 18 21H11Q8 21 8 18Z|M4 15V6Q4 3 7 3H15",
+Cloud:"M7 19C0 19 1 10 6 10C8 2 19 4 19 12C24 13 22 19 18 19Z",
+Plug:"M5 9H19V11Q19 18 12 18T5 11ZM12 18V22|M9 3V9M15 3V9",
+LogOut:"M10 4H5V20H10M10 12H21L16 7M21 12L16 17",
+Sun:"M12 17A5 5 0 1 1 12.01 17Z|M12 2V4M12 20V22M2 12H4M20 12H22M5 5L6 6M18 18L19 19M5 19L6 18M18 6L19 5",
+Moon:"M10 3Q7 17 21 14A9.2 9.2 0 1 1 10 3Z|M17 4V8M15 6H19",
+X:"M6 6L18 18M18 6L6 18",
+Pencil:"M4 15L16 3L21 8L9 20L3 21Z|M13 6L18 11",
+Power:"M7 5A9 9 0 1 0 17 5|M12 2V12",
+Trash2:"M3 6H21M6 6L7 21H17L18 6M9 6V3H15V6|M10 11V16M14 11V16",
+Braces:"M9 3Q6 3 6 7T3 12Q6 12 6 17T9 21M15 3Q18 3 18 7T21 12Q18 12 18 17T15 21",
+ScanSearch:"M3 8V3H8M16 3H21V8M3 16V21H8M16 21H21V16|M11 15A4 4 0 1 1 11.01 15ZM14 14L17 17",
+Terminal:"M4 6L10 12L4 18M12 18H20",
+Radio:"M5 5Q0 12 5 19M19 5Q24 12 19 19M8 8Q5 12 8 16M16 8Q19 12 16 16|M12 10V14",
+Waves:"M2 8Q7 3 12 8T22 8M2 16Q7 11 12 16T22 16",
+FileQuestion:"M5 3H14L19 8V21H5ZM14 3V8H19|M9 11C9 7 16 9 13 12L12 14M12 17V17.1",
+ServerCrash:"M3 4H21V10H3ZM10 14H3V20H10M7 7H8M7 17H8|M14 14L20 20M20 14L14 20",
+LockKeyhole:"M5 10H19V21H5ZM8 10V7A4 4 0 0 1 16 7V10|M12 14V17",
+Fingerprint:"M4 15V11A8 8 0 1 1 20 11V15M7 19Q8 16 8 11A4 4 0 1 1 16 11Q16 17 15 20|M12 11Q12 18 11 21",
+Gauge:"M5 19A9 9 0 1 1 19 19H5Z|M12 15L17 9M7 12H8M10 8V9",
+Archive:"M3 4H21V9H3ZM5 9V20H19V9|M10 13H14",
+Loader:"M12 3A9 9 0 1 1 3 12",
+CloudOff:"M3 3L21 21M15 19H7C1 19 1 11 6 11M10 6C15 3 19 8 19 12Q23 13 21 16",
+PhoneOff:"M3 3L21 21M15 19C8 17 3 12 3 7M10 6L9 3H6M18 14L21 15V17",
+MicOff:"M3 3L21 21M9 4Q16 0 16 7V11M5 11Q6 19 15 18M19 11V13M12 18V22",
+Send:"M3 9L21 3L15 21L11 13ZM11 13L21 3",
+Play:"M6 4Q6 2 8 3L21 12L8 21Q6 22 6 20Z",
+Pause:"M8 5V19M16 5V19",
+Help:"M12 21A9 9 0 1 1 12.01 21Z|M9 9C9 5 16 6 15 10Q15 11 12 13M12 16V16.1",
+LogIn:"M10 17L15 12L10 7M15 12H3|M14 3H18Q20 3 20 5V19Q20 21 18 21H14",
+Eye:"M2 12S5.5 5 12 5S22 12 22 12S18.5 19 12 19S2 12 2 12Z|M15 12A3 3 0 1 1 9 12A3 3 0 1 1 15 12Z",
+EyeOff:"M2 2L22 22M10 10A2.8 2.8 0 0 0 14 14|M3 12S6.5 5 12 5Q14 5 16 6M21 12S17.5 19 12 19Q7 19 3 12",
+Mcp:"M3.1466 11.3671L11.4936 3.0201C12.6461 1.8676 14.5147 1.8676 15.6671 3.0201C16.8196 4.1726 16.8196 6.0411 15.6671 7.1936L9.3634 13.4973|M9.4505 13.4104L15.6672 7.1936C16.8197 6.0411 18.6884 6.0411 19.8408 7.1936L19.8843 7.2371C21.0368 8.3895 21.0368 10.2581 19.8843 11.4106L12.3352 18.9597C11.951 19.3439 11.951 19.9667 12.3352 20.3508L13.8853 21.9009|M13.5804 5.1068L7.4071 11.2801C6.2546 12.4326 6.2546 14.3011 7.4071 15.4536C8.5595 16.6061 10.4281 16.6061 11.5806 15.4536L17.7539 9.2803"
+}
+const icons = Object.fromEntries(Object.entries(odPaths).map(([key,d])=>[key,
+  '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+
+  d.split('|').map(path=>'<path d="'+path+'"/>').join('')+'</svg>'
+]))
+</script><script>
+// Shared markup preserves the console's data-do and form dispatch contracts.
+function odDialog(node,{title,content,submit='',danger=false,drawer=false}){
+  node.className=drawer?'drawer':''
+  node.innerHTML=`<div class="between"><h2 id="dialogTitle">${title}</h2>
+    <button type="button" class="ghost" aria-label="关闭" data-do="close">${icons.X}</button></div>
+    <form data-form="dialog" class="stack topspace">${content}
+    <small class="danger" role="alert" id="err" hidden></small>
+    ${submit?`<div class="actions"><button type="button" data-do="close">取消</button>
+    <button class="${danger?'negative':'primary'}">${submit}</button></div>`:''}</form>`
+  if(!node.open)node.showModal()
+  node.scrollTop=0
+  const focus=danger?node.querySelector('.actions [data-do=close]'):node.querySelector('input:not([disabled],[type=hidden]),textarea:not([disabled]),select:not([disabled])')
+  ;(focus||node.querySelector('[data-do=close]')).focus({preventScroll:true})
+}
+</script><script>
+'use strict'
+const $=(s,root=document)=>root.querySelector(s)
+const $$=(s,root=document)=>[...root.querySelectorAll(s)]
+const hour=3600000,minute=60000,zone='Asia/Shanghai'
+const fastNum=new Intl.NumberFormat('zh-CN',{maximumFractionDigits:1})
+const full=new Intl.DateTimeFormat('zh-CN',{timeZone:zone,month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+const clock=new Intl.DateTimeFormat('zh-CN',{timeZone:zone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
+const monthDay=new Intl.DateTimeFormat('zh-CN',{timeZone:zone,month:'2-digit',day:'2-digit'})
+const perf=[{id:'ttft',name:'首字延迟（TTFT）',unit:'ms',labels:['平均','P95']},{id:'ttfa',name:'首音延迟（TTFA）',unit:'ms',labels:['平均','P95']},{id:'failure',variant:'failure',name:'响应失败率',unit:'%',labels:['失败率'],ceiling:100},{id:'volume',variant:'bar',name:'响应量',unit:'次',labels:['已测响应']}]
+const gpu=[{id:'memory',variant:'area',name:'显存占用',unit:'GiB',labels:['显存占用']},{id:'utilization',name:'GPU 利用率',unit:'%',labels:['GPU 利用率'],ceiling:100},{id:'temperature',variant:'temperature',name:'温度',unit:'°C',labels:['温度']},{id:'power',variant:'area',name:'功耗',unit:'W',labels:['功耗']}]
+const hostMetrics=[{id:'hostcpu',name:'CPU 使用率',unit:'%',labels:['CPU 使用率'],ceiling:100},{id:'hostmem',name:'系统内存使用率',unit:'%',labels:['内存使用率'],ceiling:100},{id:'hostdisk',name:'磁盘读写吞吐',unit:'MiB/s',labels:['读取','写入']},{id:'hostnet',name:'网络收发吞吐',unit:'Mbit/s',labels:['接收','发送']}]
+const hosts=[
+ {id:'host-01',agent:'node-agent-a',healthy:true,devices:[['GPU 0','NVIDIA L20'],['GPU 1','NVIDIA L20']],pipelines:[
+  {id:'cascade-a',monitor:'monitor-cascade-a',head:'Head A',profile:'全级联',health:'健康',gpu:'GPU 0',sessions:2,limit:4,stages:[['Head','—',4,'会话','—'],['ASR','本地ASR/Qwen3-ASR-1.7B',1,'序列','4.6 GiB'],['Judge','本地Judge/Qwen3.5-4B',1,'序列','8.8 GiB'],['LLM','本地LLM/Qwen3.5-9B',1,'序列','21.0 GiB'],['TTS Talker','本地TTS/Qwen3-TTS-12Hz',1,'序列','4.3 GiB'],['API ASR Worker','API ASR',4,'在途请求','—']]},
+  {id:'cascade-b',monitor:'monitor-cascade-b',head:'Head B',profile:'全级联',health:'预热中',gpu:'GPU 1',sessions:0,limit:4,stages:[['Head','—',4,'会话','—'],['ASR','本地ASR/Qwen3-ASR-1.7B',1,'序列','4.6 GiB'],['Judge','本地Judge/Qwen3.5-4B',1,'序列','8.8 GiB'],['LLM','本地LLM/Qwen3.5-4B',1,'序列','8.8 GiB'],['TTS Talker','本地TTS/Qwen3-TTS-12Hz',1,'序列','4.3 GiB']]}
+ ]},
+ {id:'host-02',agent:'node-agent-b',healthy:false,devices:[['GPU 0','NVIDIA A100']],pipelines:[
+  {id:'cascade-c',monitor:'monitor-cascade-c',head:'Head C',profile:'全级联',health:'状态未知',gpu:'GPU 0',sessions:null,limit:null,stages:[['Head','—',null,'会话','—'],['ASR','—',null,'序列','—'],['LLM','—',null,'序列','—'],['TTS Talker','—',null,'序列','—']]}
+ ]}
+]
+const ranges=[1,6,24,168]
+const rangeLabel=h=>h===168?'最近 7 天':'最近 '+h+' 小时'
+const state={performance:24,resources:6,overview:'',host:0,device:0,disk:0,iface:0,pipeline:0,hostFresh:'fresh',mode:'ready',rev:0,read:null}
+let liveView=null,range=null,plots=[],observer,tab
+const stamp=ms=>full.format(ms)
+const addUnit=(n,unit)=>n==null?'—':fastNum.format(n)+' '+unit
+const endOf=()=>Date.parse('2026-12-21T14:33:26Z')+state.rev*minute
+const icon=name=>icons[name]??icons.Help
+const mockStateName={empty:'空数据',error:'失败',loading:'加载中'}
+const view=()=>['overview','resources','performance'].includes(location.hash.slice(1))?location.hash.slice(1):'resources'
+const hiddenTabLabel='图表操作：左右方向键按时间查看，Home/End 跳到首尾，回车固定或取消，Esc 清除。鼠标悬停，或点击／点触固定读数。'
+function titled(s){return '<span class="icon">'+icon(s)+'</span>'}
+function announce(t){$('#review-message').textContent=t}
+function setTheme(toggle=false){
+ if(toggle)document.documentElement.dataset.theme=document.documentElement.dataset.theme==='dark'?'light':'dark'
+ const dark=document.documentElement.dataset.theme==='dark'
+ $('#theme').innerHTML=titled(dark?'Sun':'Moon')+'<span class="label">'+(dark?'浅色':'深色')+'</span>'
+ $('#theme').setAttribute('aria-label',dark?'切换浅色主题':'切换深色主题')
+ redraw()
+}
+function menu(open,restore){document.body.classList.toggle('menu-open',open);$('.menu-button').setAttribute('aria-expanded',String(open));if(restore)$('.menu-button').focus()}
+function getData(isResource,h){
+ const end=endOf(), start=end-h*hour, step=isResource?(h===168?5:1):({1:5,6:15,24:60,168:360})[h]
+ const interval=step*minute, buckets=[], raw=Math.floor(start/interval)*interval, off=state.host*9+state.device*16
+ for(let i=0,t=raw;t<end;i++,t+=interval){
+   if(!isResource){
+     const absent=(i%11===4)||(i%11===5), noLatency=absent||i%13===9
+     const waves=Math.sin(i*.62+state.rev*.065)*.39+Math.cos(i*.21)*.34
+     const measured=absent?0:Math.max(1,Math.round(17+waves*18+(i%6)*2))
+     const failed=measured===0?0:i%9===8?Math.max(1,Math.floor(measured*.17)):i%7===0?1:0
+     const avgFT=Math.round(243+waves*143+(i%12===7?115:0)),avgFA=Math.round(532+waves*244+(i%12===7?167:0))
+     buckets.push({time:t,xTime:(Math.max(t,start)+Math.min(t+interval,end))/2,measured,failed, samples:noLatency?0:Math.max(1,measured-failed-(i%4)),
+       ttft:[noLatency?null:avgFT,noLatency?null:avgFT+Math.round(100+waves*80+(i%8)*22)],
+       ttfa:[noLatency?null:avgFA,noLatency?null:avgFA+Math.round(250+waves*130+(i%8)*36)],
+       failure:[measured?100*failed/measured:null],volume:[measured]})
+   }else{
+     const sample=t+Math.floor(interval/2)
+     if(sample<start||sample>end)continue
+     const period=Math.max(38,Math.floor(h*60/step/5)), f=i%period/period, missing=f>.34&&f<.42
+     const n=(Math.sin(i/Math.max(9,period*.11))+Math.sin(i/Math.max(4,period*.036))*.22+1.24)/2.48
+     const spikes=Math.max(0,Math.sin(i/Math.max(6,period*.075)))*12
+     const val=v=>missing?null:Math.round(v*10)/10
+     const hn=(Math.sin(i/Math.max(9,period*.11)+state.host)+1)/2, d=state.disk*23, net=state.iface*12;
+     const hv=v=>(missing||state.hostFresh==='missing')?null:Math.round(v*10)/10;
+     buckets.push({time:sample,xTime:sample,hostcpu:[hv(15+state.host*7+hn*50)],hostmem:[hv(42+state.host*3+hn*14)],hostdisk:[hv(4+d+hn*38),hv(2+d/2+hn*25)],hostnet:[hv(6+net+hn*31),hv(3+net+hn*18)],memory:[val(13+off*.30+n*8.5)],utilization:[val(12+off*.65+n*22+spikes)],temperature:[val(38+off*.14+n*13)],power:[missing||f>.76&&f<.87?null:val(70+off*1.6+n*48+spikes*.7)]})
+   }
+ }
+ return {end,start,step,buckets}
+}
+function tile(label,value,unit,note){return '<div class="tile"><small>'+label+'</small><strong class="number">'+value+(unit?' <small>'+unit+'</small>':'')+'</strong>'+(note?'<small>'+note+'</small>':'')+'</div>'}
+function scopeTag(text){return '<span class="tag">'+text+'</span>'}
+function rangeSelect(h,label){return '<select id="range" aria-label="'+label+'">'+ranges.map(r=>'<option value="'+r+'" '+(h===r?'selected':'')+'>'+rangeLabel(r)+'</option>').join('')+'</select>'}
+function hostBar(showRelation=false){
+ const host=hosts[state.host]
+ return '<div class="title instance-bar"><div class="tools"><b>宿主机</b><select id="host" aria-label="选择宿主机">'+hosts.map((h,i)=>'<option value="'+i+'" '+(i===state.host?'selected':'')+'>'+h.id+'</option>').join('')+'</select><span class="state '+(host.healthy?'':'warning')+'">'+(host.healthy?'Agent 在线':'Agent 当前不可达')+'</span><small>'+host.agent+(showRelation?' · '+host.pipelines.length+' 条 Pipeline':'')+'</small></div><small>'+(host.healthy?'实时采样 '+stamp(endOf())+' · 30 秒刷新':'历史样本仍可查看，不代表当前在线')+'</small></div>'
+}
+function deviceSelect(){return '<label><small>GPU 设备</small><select id="device" aria-label="GPU 设备">'+hosts[state.host].devices.map(([id,name],i)=>'<option value="'+i+'" '+(i===state.device?'selected':'')+'>'+id+' · '+name+'</option>').join('')+'</select></label>'}
+function pipelineSection(){
+ const host=hosts[state.host],p=host.pipelines[state.pipeline],unknown=!host.healthy||state.hostFresh!=='fresh';
+ const num=v=>unknown||v==null?'—':v;
+ const stages=p.stages.map(r=>'<tr><td><b>'+r[0]+'</b></td><td>'+(unknown?'—':r[1])+'</td><td>'+num(r[2])+(num(r[2])==='—'?'':' <small style="display:inline">'+r[3]+'</small>')+'</td><td>'+(unknown?'—':r[4])+'</td></tr>').join('');
+ return '<section class="panel monitor-stack" aria-label="所属推理实例"><div class="title"><div><h2>所属推理实例</h2><small>同一 Agent 管理多个独立 Head / Pipeline。以下资源为实例／Stage 归属，不是整机资源。</small></div><span class="tag">示例关联 · 非动态注册表</span></div><div class="hostTable"><table><thead><tr><th>推理实例</th><th>Head / Profile</th><th>状态</th><th>会话中 / 上限</th><th>部署 GPU</th><th>操作</th></tr></thead><tbody>'+host.pipelines.map((x,i)=>'<tr><td><b>'+x.id+'</b><small>'+x.monitor+'</small></td><td>'+x.head+' / '+x.profile+'</td><td><span class="state '+(!unknown&&x.health==='健康'?'':'warning')+'">'+(unknown?'状态未知':x.health)+'</span></td><td>'+num(x.sessions)+' / '+num(x.limit)+'</td><td>'+x.gpu+'</td><td><button data-pipeline="'+i+'" aria-pressed="'+(i===state.pipeline)+'">'+(i===state.pipeline?'已选':'查看')+'</button></td></tr>').join('')+'</tbody></table></div><div class="title"><div><h2>'+p.id+' · 流水线与 Stage</h2><small>'+p.head+' · '+p.gpu+' · '+(unknown?'无法核实当前生效值':p.health)+'</small></div><small>并发设置仍在独立运维页，此处只读</small></div><div class="hostTable stageTable"><table><thead><tr><th>阶段</th><th>实际模型</th><th>并发上限</th><th>进程显存</th></tr></thead><tbody>'+stages+'</tbody></table></div><small>Head 以会话计，Native Stage 以序列计，API Worker 以请求计。显存为实例关联进程的已核实采样，不从主机 GPU 容量按比例分摊；当前只是使用合成样本的可见关系。</small></section>'
+}
+function hostSection(data){
+ const stale=!hosts[state.host].healthy||state.hostFresh==='stale', absent=state.hostFresh==='missing'||state.mode!=='ready', last=data.buckets.findLast(b=>b.hostcpu?.[0]!=null), f=n=>fastNum.format(n), total=state.host===0?96:128, cpu=last?.hostcpu[0], mem=last?.hostmem[0];
+ const ok=!stale&&!absent&&last;
+ const value=x=>ok?f(x):'—';
+ const mounts=state.host===0?[['/','/dev/vda1',100,42],['/data','/dev/vdb',787,376]]:[['/','/dev/nvme0n1p1',120,38],['/data','/dev/nvme1n1',1024,512]];
+ return '<section class="panel monitor-stack" aria-labelledby="hostTitle"><div class="title"><div><h2 id="hostTitle">宿主机资源</h2><small>按所选物理主机 · 只统计一次 · 不分摊到 Pipeline / Stage</small></div><label><small>审核场景</small><select id="host-fresh" aria-label="宿主机采样状态"><option value="fresh" '+(state.hostFresh==='fresh'?'selected':'')+'>正常采样</option><option value="stale" '+(state.hostFresh==='stale'?'selected':'')+'>采样已过期</option><option value="missing" '+(state.hostFresh==='missing'?'selected':'')+'>旧 Agent 未上报</option></select></label></div><p class="caption">'+(ok?'实时采样 '+stamp(last.time)+' UTC+08:00 · 30 秒刷新':absent?'暂无宿主机指标（不能视为 0）':'主机当前数据已过期；以下趋势为历史样本，不代表当前资源状态')+'</p><div class="hosttiles">'+tile('CPU 使用率',value(cpu),'%',ok?(state.host===0?'16 核 / 32 线程':'32 核 / 64 线程'):'核心数 —')+tile('内存已用',value(total*mem/100),'GiB',ok?'总量 '+total+' GiB · 可用 '+f(total*(1-mem/100))+' GiB':'总量、可用量 —')+tile('数据盘 /data',value(mounts[1][3]),'GiB',ok?'总量 '+mounts[1][2]+' GiB · '+f(100*mounts[1][3]/mounts[1][2])+'% 已用':'容量未知')+'</div><div class="title"><div><h2>宿主机历史趋势</h2><small>'+rangeLabel(state.resources)+' · 与下方 GPU 共用时间范围</small></div></div>'+(state.mode==='ready'&&state.hostFresh!=='missing'?chartCards(hostMetrics.filter(m=>m.id==='hostcpu'||m.id==='hostmem'),data):'<div class="empty-status">暂无有效宿主机历史指标</div>')+'</section>'
+}
+function statusPanel(isResource){
+ if(state.mode==='loading')return '<div class="empty-status loading-status" role="status"><b>正在加载'+(isResource?' GPU 历史':'性能历史')+'…</b></div>'
+ if(state.mode==='error')return '<div class="empty-status error-status" role="alert"><b>无法读取'+(isResource?'该设备的历史指标':'历史响应性能')+'</b><button type="button" id="retry">重试</button></div>'
+ return '<div class="empty-status" role="status"><b>'+(isResource?'暂无历史采样':'所选范围内暂无已测响应')+'</b><p>'+(isResource?'可尝试调整时间范围或 GPU 设备。':'可尝试调整时间范围。')+'</p></div>'
+}
+function stats(metric,data){
+ const needed=metric.labels.map((_,i)=>data.buckets.findLast(b=>b[metric.id][i]!=null))
+ const main=needed.map((b,i)=>'<div><small>'+metric.labels[i]+' · '+(tab==='resources'?'最近有效采样':'最近有效桶')+'</small><strong class="number">'+(b?fastNum.format(b[metric.id][i]):'—')+(b?' <small>'+metric.unit+'</small>':'')+'</strong>'+(b?'<small>'+stamp(b.time)+'</small>':'')+'</div>').join('')
+ return main
+}
+function gpuChartNote(metric,data){
+ const values=data.buckets.map(b=>b[metric.id][0]).filter(v=>v!=null)
+ return values.length?'<small>有效样本 '+fastNum.format(values.length)+' · 范围 '+addUnit(Math.min(...values),metric.unit)+' – '+addUnit(Math.max(...values),metric.unit)+'</small>':''
+}
+function chartCards(charts,data){
+ const helpId='read-help-'+charts[0].id;
+ return '<div class="chart-grid"><span id="'+helpId+'" class="od-chart-sr">'+hiddenTabLabel+'</span>'+charts.map(m=>'<section class="panel od-hourly-chart" aria-labelledby="title-'+m.id+'"><div class="title"><h2 id="title-'+m.id+'">'+m.name+'</h2></div><div class="chart-stat">'+stats(m,data)+'</div><div class="od-hourly-plot"><canvas tabindex="0" aria-label="'+m.name+'图表" aria-describedby="'+helpId+'" data-chart="'+m.id+'"></canvas><div class="od-hourly-tooltip readout" hidden aria-hidden="true"></div></div><div class="legend-set">'+m.labels.map((l,i)=>'<small class="od-hourly-legend '+(i?'secondary':'')+'">'+l+(i?'（虚线）':'')+'</small>').join('')+'</div>'+(tab==='resources'?gpuChartNote(m,data):'')+'</section>').join('')+'</div>'
+}
+function render(keep=''){
+ if(observer)observer.disconnect()
+ plots=[];state.read=null;tab=view()
+ $$('.tabs a').forEach(a=>a.hash==='#'+tab?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'))
+ liveView=$('#pages'); liveView.dataset.page=tab
+ if(tab==='overview'){
+   liveView.innerHTML=hostBar(true)+pipelineSection()+'<section class="panel"><div class="title"><h2>GPU 资源 <small style="display:inline">· 主机级</small></h2><a id="history-link" href="#resources">查看 GPU 历史趋势 →</a></div><p class="context caption">运行概览保留现有实时 GPU 卡片；点击查看物理设备历史趋势。</p></section>'
+ }else{
+   const isResource=tab==='resources', charts=isResource?gpu:perf, h=state[tab]
+   range=getData(isResource,h)
+   const n=range.buckets.filter(b=>b.memory?.[0]!=null||b.utilization?.[0]!=null||b.temperature?.[0]!=null||b.power?.[0]!=null).length
+   const hoursNote=stamp(range.start)+' — '+stamp(range.end)+' · '+(isResource?'每 '+range.step+' 分钟最多一个实际样本 · '+n+' 条':'每 '+range.step+' 分钟聚合')+' · UTC+08:00'
+   const totals=range.buckets.reduce((a,b)=>({failed:a.failed+(b.failed??0), measured:a.measured+(b.measured??0), samples:a.samples+(b.samples??0)}),{failed:0,measured:0,samples:0})
+   liveView.innerHTML=(isResource?hostBar()+hostSection(range):'<section class="panel" aria-label="响应性能概览"><div class="title"><h2>响应性能</h2>'+scopeTag('服务级 · 近 24 小时')+'</div><div class="tiles">'+tile('平均 TTFA','618','ms','')+tile('TTFA P95','1,166','ms','')+tile('失败率','1.4','%','')+'</div><small>TTFA 有效样本 218 · 已测响应 285 · 固定近 24 小时，不随历史筛选变化</small></section>')+
+   '<section class="panel monitor-stack" aria-labelledby="history-title"><div class="title"><div><h2 id="history-title">'+(isResource?'GPU 历史趋势':'历史响应性能')+'</h2><small>'+(isResource?'所选宿主机 · 所选物理 GPU':'服务级 · 不按实例筛选')+'</small></div><div class="tools filter-fields"><label>'+rangeSelect(h,isResource?'资源时间范围':'性能时间范围')+'</label>'+(isResource?deviceSelect():'')+'<button type="button" id="refresh">'+titled('RotateCcw')+(isResource?'刷新历史指标':'刷新性能')+'</button></div></div>'+
+   (state.mode==='ready'?'<p class="caption">'+hoursNote+'</p><p class="caption chart-guide">悬停看数值，点击或点触固定。键盘可用 ← / → 选点，回车固定，Esc 清除。</p>'+chartCards(charts,range)+(isResource?'':'<small>TTFT 有效样本 '+totals.samples+' · TTFA 有效样本 '+totals.samples+' · 失败 '+totals.failed+' / '+totals.measured+'</small>'):statusPanel(isResource))+
+   '<p class="caption context">'+(isResource?'历史保留 7 天。长范围取每 5 分钟最后一个实际样本，不是平均值。缺失区间不连线、不填零；物理 GPU 数据包含主机其他进程，不等同于 Stage 独占。':'按完成或失败响应的结束时间分桶；首尾可能是不完整时间桶。延迟只统计已完成且有对应测量的响应；失败率不含取消和未完成。没有测量时延迟和失败率显示为 —，响应量为实际记录数。')+'</p></section>'
+   if(state.mode==='ready'){
+      plots=$$('canvas',liveView).map(c=>({c,tip:$('.readout',c.parentNode),m:[...charts,...hostMetrics].find(m=>m.id===c.dataset.chart),left:44,right:16}))
+      observer=new ResizeObserver(redraw)
+      plots.forEach(p=>{observer.observe(p.c);bindPlot(p)})
+      redraw()
+   }
+ }
+ if(keep)document.getElementById(keep)?.focus()
+}
+function pointX(reading,p){return p.left+Math.max(0,Math.min(1,(reading.xTime-range.start)/(range.end-range.start)))*(p.w-p.left-p.right)}
+function redraw(){
+ if(!plots.length)return
+ for(const p of plots){
+  const {c,m}=p, box=c.getBoundingClientRect(), w=Math.round(box.width), h=Math.round(box.height)
+  if(w<80||h<50)continue
+  p.w=w
+  const ratio=devicePixelRatio||1, selected=state.read&&range.buckets[state.read.i], end=h-30, begin=16
+  c.width=Math.round(w*ratio);c.height=Math.round(h*ratio)
+  const ctx=c.getContext('2d'), style=getComputedStyle(c), val=name=>style.getPropertyValue(name).trim()
+  ctx.scale(ratio,ratio)
+  const values=range.buckets.flatMap(b=>b[m.id]).filter(v=>v!=null)
+  if(!values.length){ctx.font=val('--od-caption')+' '+val('--od-font');ctx.fillStyle=val('--od-muted');ctx.textAlign='center';ctx.fillText('该指标暂无有效样本',w/2,h/2,w-16);continue}
+  const nice=Math.max(1,Math.ceil(Math.max(m.ceiling??1,...values)/4))
+  const ceil=(m.ceiling??nice*4)
+  const fy=v=>end-(end-begin)*v/ceil
+  const colors=[val(m.variant==='failure'?'--od-danger':m.variant==='temperature'?'--od-warning':m.variant==='bar'?'--od-chart-bar':'--od-chart-line'),val('--od-violet')]
+  ctx.font=val('--od-caption')+' '+val('--od-font')
+  ctx.fillStyle=val('--od-muted');ctx.strokeStyle=val('--od-line')
+  ctx.lineWidth=1;ctx.textAlign='right'
+  for(let i=0;i<5;i++){const v=ceil*i/4, y=fy(v);ctx.beginPath();ctx.moveTo(p.left,y);ctx.lineTo(w-p.right,y);ctx.stroke();ctx.fillText(fastNum.format(v),p.left-7,y+4,p.left-8)}
+  const ticks=w>=470?5:3
+  for(let i=0;i<ticks;i++){
+   const f=i/(ticks-1), time=range.start+(range.end-range.start)*f
+   ctx.textAlign=i===0?'left':i===ticks-1?'right':'center'
+   ctx.fillText((state[tab]===168?monthDay:clock).format(time),p.left+f*(w-p.left-p.right),end+19)
+  }
+  if(selected){const x=pointX(selected,p);ctx.strokeStyle=val('--od-muted');ctx.setLineDash([3,4]);ctx.beginPath();ctx.moveTo(x,begin);ctx.lineTo(x,end);ctx.stroke()}
+  m.labels.forEach((_,j)=>{
+   ctx.strokeStyle=colors[j];ctx.fillStyle=colors[j];ctx.lineWidth=1.7;ctx.setLineDash(j?[5,4]:[]);ctx.beginPath()
+   let last=null
+   for(const reading of range.buckets){
+    const y=reading[m.id][j]
+    if(y==null){last=null;continue}
+    const x=pointX(reading,p)
+    if(last!=null&&reading.time-last<=range.step*minute)ctx.lineTo(x,fy(y))
+    else ctx.moveTo(x,fy(y))
+    last=reading.time
+   }
+   ctx.stroke();ctx.setLineDash([])
+   range.buckets.forEach((reading,i)=>{
+    const y=reading[m.id][j]
+    if(y==null)return
+    const chosen=selected===reading, prev=range.buckets[i-1]?.[m.id][j], next=range.buckets[i+1]?.[m.id][j]
+    if(range.buckets.length>30&&!chosen&&!(prev==null&&next==null))return
+    ctx.beginPath();ctx.arc(pointX(reading,p),fy(y),chosen?4:2.5,0,2*Math.PI);ctx.fill()
+   })
+  })
+  p.tip.hidden=!selected
+  if(!selected)continue
+  const x=pointX(selected,p)
+  p.tip.innerHTML='<b>'+stamp(selected.time)+' UTC+08:00'+(tab==='performance'?' · 时间桶':' · 采样')+'</b><dl>'+m.labels.map((label,j)=>'<div><dt>'+label+'</dt><dd>'+addUnit(selected[m.id][j],m.unit)+'</dd></div>').join('')+'</dl>'+(state.read.pinned?'<small>已固定 · 再点取消 / Esc</small>':'')
+  const n=p.tip.offsetWidth
+  p.tip.style.insetInlineStart=Math.max(4,Math.min(w-n-4,x>w*.55?x-n-12:x+12))+'px'
+ }
+}
+function setReading(i,pinned,p,speak=false){
+ i=Math.max(0,Math.min(range.buckets.length-1,i))
+ if(state.read?.i!==i||state.read?.pinned!==pinned){state.read={i,pinned};redraw()}
+ else if(state.read===null)redraw()
+ if(speak){const point=range.buckets[i];announce(stamp(point.time)+'，'+p.m.name+'，'+p.m.labels.map((l,j)=>l+' '+(point[p.m.id][j]==null?'暂无数据':addUnit(point[p.m.id][j],p.m.unit))).join('，')+(pinned?'，已固定':''))}
+}
+function clearReading(message=''){if(state.read){state.read=null;redraw()}if(message)announce(message)}
+function bindPlot(p){
+ const {c}=p
+ const hit=e=>{
+   const target=e.clientX-c.getBoundingClientRect().left
+   let l=0,r=range.buckets.length-1
+   while(l<r){const i=(l+r)>>1;if(pointX(range.buckets[i],p)<target)l=i+1;else r=i}
+   if(l>0&&Math.abs(pointX(range.buckets[l-1],p)-target)<Math.abs(pointX(range.buckets[l],p)-target))l--
+   return l
+ }
+ c.onpointermove=e=>{if(e.pointerType==='mouse'&&!state.read?.pinned)setReading(hit(e),false,p)}
+ c.onpointerleave=()=>{if(!state.read?.pinned)clearReading()}
+ c.onfocus=()=>{if(!state.read)setReading(range.buckets.length-1,false,p,true)}
+ c.onblur=()=>{if(!state.read?.pinned)clearReading()}
+ c.onclick=e=>{const i=e.detail===0?state.read?.i??range.buckets.length-1:hit(e);if(state.read?.pinned&&state.read.i===i)clearReading('已取消固定');else setReading(i,true,p,true)}
+ c.onkeydown=e=>{
+   const i=state.read?.i??range.buckets.length-1, pinned=Boolean(state.read?.pinned)
+   if(e.key==='Escape'){e.preventDefault();clearReading('已清除读数');return}
+   if(e.key==='Enter'||e.key===' '){e.preventDefault();if(pinned)clearReading('已取消固定');else setReading(i,true,p,true);return}
+   const next={ArrowLeft:i-1,ArrowRight:i+1,Home:0,End:range.buckets.length-1}[e.key]
+   if(next===undefined)return
+   e.preventDefault();setReading(next,pinned,p,true)
+ }
+}
+document.addEventListener('change',e=>{
+ let el=e.target
+ if(el.id==='range'){state[tab]=+el.value;if(tab==='resources')state.device=0;render(el.id)}
+ if(el.id==='host'){state.host=+el.value;state.pipeline=0;state.device=0;state.disk=0;state.iface=0;render(el.id)}
+ if(el.id==='host-fresh'){state.hostFresh=el.value;render(el.id)}
+ if(el.id==='device'){state.device=+el.value;render(el.id)}
+ if(el.id==='mock-state'){state.mode=el.value;render();announce(state.mode==='ready'?'已切回有数据的演示':mockStateName[state.mode]+'演示')}
+})
+document.addEventListener('click',e=>{
+ const pipeline=e.target.closest('[data-pipeline]');if(pipeline){state.pipeline=+pipeline.dataset.pipeline;render();document.querySelector('[data-pipeline="'+state.pipeline+'"]')?.focus();return}
+ if(e.target.closest('#theme'))setTheme(true)
+ if(e.target.closest('.menu-button'))menu(!document.body.classList.contains('menu-open'))
+ if(e.target.closest('.veil'))menu(false,true)
+ if(e.target.closest('#refresh,#retry')){
+  state.rev++;state.mode='ready';$('#mock-state').value='ready';render('refresh')
+  announce('已刷新演示数据；未访问真实服务')
+ }
+})
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.body.classList.contains('menu-open'))menu(false,true)})
+window.addEventListener('hashchange',()=>{render();$('.tabs [aria-current=page]').focus({preventScroll:true});window.scrollTo(0,0)})
+$$('[data-icon]').forEach(e=>{e.innerHTML=icon(e.dataset.icon)})
+setTheme();render()
+</script></body></html>
