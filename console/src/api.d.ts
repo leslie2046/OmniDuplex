@@ -1927,6 +1927,8 @@ export interface components {
             provider_model_id?: string | null;
             /** Today Active Users */
             today_active_users?: number | null;
+            /** Today P50 Ttfa Ms */
+            today_p50_ttfa_ms?: number | null;
             /** Today Sdk Default Groups */
             today_sdk_default_groups?: number | null;
             /** Today Sessions */

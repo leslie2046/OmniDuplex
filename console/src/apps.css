@@ -26,6 +26,7 @@ pre.snippet { white-space:pre-wrap;max-height:45vh;overflow:auto }
 .appFacts { display:flex;gap:var(--od-space-2);background:var(--od-bg);padding:var(--od-space-3);border-radius:var(--od-control-radius) }
 .appFacts>div { flex:1;min-width:0 }
 .appFacts b { display:block;margin-top:var(--od-space-1) }
+.appFacts b small { display:inline;font:400 var(--od-caption)/1.2 var(--od-font) }
 .appCardActions { border-top:1px solid var(--od-line);padding-top:var(--od-space-4);margin-top:auto }
 .appCardActions>.ant-btn { padding-inline:0 }
 .appOnboarding { position:relative;overflow:hidden;background:var(--od-hero);padding:var(--od-space-8) }

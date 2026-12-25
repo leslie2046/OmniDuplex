@@ -179,15 +179,15 @@ for(const [width,theme] of [[1440,'light'],[390,'dark']] as const){
     await page.addInitScript(value=>localStorage.setItem('od-theme',value),theme)
     await mock(page)
     await page.route('**/api/me/apps',r=>r.fulfill({json:[{id:'app_demo',name:'演示助手',owner_id:1,creator:'demo',
-      enabled:true,model:'cascade',version:1,active_keys:4,mcp_tool_count:4}]}))
+      enabled:true,model:'cascade',version:1,active_keys:4,mcp_tool_count:4,today_p50_ttfa_ms:840}]}))
     let health='healthy'
     await page.route('**/api/admin/inference/services',r=>r.fulfill({json:{sampled_at:timestamp(),services:[{
       ...service,health,avg_ttfa_ms:2480,p95_ttfa_ms:4095,measured_responses:3,failed_responses:0
     }]}}))
     const typography=(el:Element)=>[getComputedStyle(el).fontFamily,getComputedStyle(el).fontSize,getComputedStyle(el).fontWeight]
     await page.goto('/apps')
-    const sample=page.locator('.appFacts>div').filter({hasText:'云端工具'}).locator('.od-card-metric-value')
-    await expect(sample).toHaveText('4')
+    const sample=page.locator('.appFacts>div').filter({hasText:'P50 首音'}).locator('.od-card-metric-value')
+    await expect(sample).toHaveText('840 ms')
     const expected=await sample.evaluate(typography)
     await page.goto('/services')
     const facts=page.locator('.serviceFacts')
