@@ -12,6 +12,7 @@ on:
       - 'plugins/omniduplex_native/inference_capacity.py'
       - 'plugins/omniduplex_native/stage_capacity_contract.py'
       - 'tests/test_stage_control.py'
+      - 'tests/test_wait_head_http.py'
       - 'tests/test-stages.sh'
       - 'tests/test_build_all.py'
       - 'tests/test_host_lifecycle.py'
@@ -33,6 +34,7 @@ jobs:
           python -m unittest discover -s tests -p test_node_agent.py -v
           python -m unittest discover -s tests -p test_stage_capacity_contract.py -v
           python -m unittest discover -s tests -p test_stage_control.py -v
+          python -m unittest discover -s tests -p test_wait_head_http.py -v
           python -m unittest discover -s tests -p test_build_all.py -v
           python -m unittest discover -s tests -p test_host_lifecycle.py -v
           sh tests/test-stages.sh

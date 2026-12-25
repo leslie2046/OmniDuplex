@@ -5,7 +5,9 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 mkdir -p "$tmp/scripts" "$tmp/bin"
-cp scripts/pipeline.sh scripts/_stages.sh scripts/_unified.sh scripts/_node_agent.sh scripts/image_upgrade.py scripts/prepare_capacity_state.py "$tmp/scripts/"
+cp scripts/pipeline.sh scripts/_stages.sh scripts/_unified.sh scripts/_node_agent.sh scripts/image_upgrade.py scripts/prepare_capacity_state.py scripts/wait_head_http.py "$tmp/scripts/"
+mkdir -p "$tmp/plugins/omniduplex_native"
+cp plugins/omniduplex_native/verify_listen_only.py "$tmp/plugins/omniduplex_native/"
 touch "$tmp/.env.pipeline"
 cat > "$tmp/bin/docker" <<'MOCK'
 #!/bin/sh
@@ -63,6 +65,10 @@ case "$*" in
   *"pull head") [ "${MOCK_PULL_FAIL:-0}" != 1 ] ;;
   *"from omniduplex_native.inference_capacity import configured,native_targets"*) printf "%s\n" "${MOCK_NATIVE_TARGETS:-}" ;;
   *"native_loaded_matches"*) exit "${MOCK_NATIVE_MISMATCH:-0}" ;;
+  "ps -q --no-trunc --filter label=com.docker.compose.project=omniduplex-stages --filter label=com.docker.compose.service=head") echo head-id ;;
+  "exec head-id python -c "*)
+    if [ "${MOCK_HEAD_REFUSED_ONCE:-0}" = 1 ] && [ "$(grep -c '^exec head-id python -c ' "$DOCKER_LOG")" -eq 1 ]; then exit 75; fi ;;
+  "exec -i head-id python -c "*"/internal/omniduplex/stage-readiness"*) exit "${MOCK_UNROUTABLE:-0}" ;;
   *"exec -T head python -c "*) exit "${MOCK_UNROUTABLE:-0}" ;;
   "inspect --format {{.State.Status}} worker-"*)
     if [ "${MOCK_EXIT:-}" = "${*##*worker-}" ]; then echo exited; else echo running; fi ;;
@@ -239,3 +245,17 @@ grep -F 'dst=/capacity-state' "$DOCKER_LOG"
 run agent start
 # The helper must be invoked before the normal Agent start.
 test "$(grep -n 'cap-add CHOWN' "$DOCKER_LOG" | cut -d: -f1)" -lt "$(grep -n 'up -d --no-build agent' "$DOCKER_LOG" | cut -d: -f1)"
+
+# Final verify waits for the selected Head's HTTP listener before any Stage read.
+: > "$DOCKER_LOG"
+MOCK_HEAD=1 MOCK_HEAD_REFUSED_ONCE=1 run cascade verify
+test "$(grep -c '^exec head-id python -c ' "$DOCKER_LOG")" -eq 2
+test "$(grep -c '^exec -i head-id python -c ' "$DOCKER_LOG")" -eq 7
+test "$(grep -c '^exec -i head-id python -m omniduplex_native.api_' "$DOCKER_LOG")" -eq 3
+! grep -E ' up -d| down| restart| pull' "$DOCKER_LOG"
+# Once HTTP is ready, an actual Stage failure must not be retried or bypassed.
+: > "$DOCKER_LOG"
+if MOCK_HEAD=1 MOCK_UNROUTABLE=1 run cascade verify; then exit 1; fi
+test "$(grep -c '^exec head-id python -c ' "$DOCKER_LOG")" -eq 1
+test "$(grep -c '^exec -i head-id python -c ' "$DOCKER_LOG")" -eq 1
+! grep -F 'python -m omniduplex_native.api_' "$DOCKER_LOG"

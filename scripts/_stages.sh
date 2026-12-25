@@ -1,6 +1,7 @@
 #!/bin/sh
 # Native headless stages, with explicit service-level lifecycle operations.
 set -eu
+verify_head_id=
 cd "${OMNI_STAGE_DEPLOY_DIR:-$(dirname "$0")/..}"
 [ -f .env.pipeline ] || { echo 'cp .env.pipeline.example .env.pipeline first' >&2; exit 2; }
 usage() {
@@ -312,12 +313,19 @@ head_generation() {
 check_generation() {
   [ "$(compose ps -q head)" = "$head_id" ] &&
     [ "$(head_generation "$head_id")" = "$generation" ] || {
-      echo 'Head generation changed during worker restart' >&2
+      echo "Head generation changed during ${1:-worker restart}" >&2
       return 1
     }
 }
+head_exec() {
+  if [ -n "${verify_head_id:-}" ]; then
+    docker exec -i "$verify_head_id" "$@"
+  else
+    compose exec -T head "$@"
+  fi
+}
 worker_routable() {
-  compose exec -T head python -c 'import json, os, sys, time, urllib.request
+  head_exec python -c 'import json, os, sys, time, urllib.request
 with urllib.request.urlopen("http://127.0.0.1:"+os.environ["OMNI_PORT"]+"/internal/omniduplex/stage-readiness",timeout=3) as r:
     data=json.loads(r.read(8193))
 sid=int(sys.argv[1])
@@ -576,16 +584,26 @@ case "${2:-}" in
     exit "$failed"
     ;;
   verify)
+    # Registered workers can precede the Head's HTTP listener.
+    # Pin the actual generation before waiting or reading any Stage state.
+    check_profile
+    check_head_generation
+    head_id=$(compose ps -q head)
+    [ -n "$head_id" ] || { echo 'Head is not running' >&2; exit 1; }
+    generation=$(head_generation "$head_id")
+    python3 scripts/wait_head_http.py "$PROJECT" "$generation"
+    check_generation verification
+    verify_head_id=${generation%% *}
     if [ "$OMNIDUPLEX_SHARED_LLM" = 1 ]; then
       for sid in 0 1 2 3 4; do worker_routable "$sid"; done
     fi
     if [ "$OMNI_TTS_API_ENABLED" = 1 ]; then worker_routable "$OMNI_API_TTS_STAGE_ID" local; fi
-    check_profile
-    if [ "$API_LLM" = 1 ]; then compose exec -T head python -m omniduplex_native.api_worker --check; fi
-    if [ "$OMNI_ASR_API_ENABLED" = 1 ]; then compose exec -T head python -m omniduplex_native.api_asr_worker --check; fi
-    if [ "$OMNI_TTS_API_ENABLED" = 1 ]; then compose exec -T head python -m omniduplex_native.api_tts_worker --check; fi
-    compose exec -T head python - < plugins/omniduplex_native/verify_listen_only.py
-    compose exec -T head python -c 'import os, urllib.request; print(urllib.request.urlopen("http://127.0.0.1:"+os.environ["OMNI_PORT"]+"/health",timeout=10).status)'
+    if [ "$API_LLM" = 1 ]; then head_exec python -m omniduplex_native.api_worker --check; fi
+    if [ "$OMNI_ASR_API_ENABLED" = 1 ]; then head_exec python -m omniduplex_native.api_asr_worker --check; fi
+    if [ "$OMNI_TTS_API_ENABLED" = 1 ]; then head_exec python -m omniduplex_native.api_tts_worker --check; fi
+    head_exec python - < plugins/omniduplex_native/verify_listen_only.py
+    head_exec python -c 'import os, urllib.request; print(urllib.request.urlopen("http://127.0.0.1:"+os.environ["OMNI_PORT"]+"/health",timeout=10).status)'
+    check_generation verification
     ;;
   *) usage ;;
 esac
