@@ -220,7 +220,9 @@ npm run verify
 
 迁移 0016 在 realtime_responses 新增可空 trace_detail JSONB，沿用现有异步有界队列、响应关联 ID、租户权限和会话保留策略。每条已结束/停止观测的响应保存网关单调时钟事件（最早明确关联事件为零点：输入提交或 ASR 完成、轮次结束、响应创建、首文本、首音频、响应观测结束），缺失不补零。浏览器首播和网关原有 TTFT/TTFA 保持独立口径。
 
-新 Native 镜像通过 guarded patch 在现有 vllm_omni 元数据中增加 omniduplex_request_trace，仅包含 SHA-256 原生请求引用和该 model_result 自身的数值 Stage 快照（不是上游 response 聚合快照）。不需要初始化 OTEL，不引用真实 Trace ID，不发送原始请求 ID 或文本、音频、凭据。Console 将引用再次按会话哈希，按响应内明确请求关联分组，最多 8 个请求、每请求最多 32 个 Stage；保留首值及后续观测，超过上限显式标记。每个请求时间轴独立，未收到终态/完成边界不补齐。Native 旧镜像没有独立请求引用时仍展示兼容响应汇总，明确不能保证同一请求零点。旧数据库记录 trace_detail=NULL，仍显示原有指标，不回填时间轴。多原生请求且无完整 response.usage 时不将单请求 Token 当整条响应 Token 数。
+新 Native 镜像通过 guarded patch 在现有 vllm_omni 元数据中增加 omniduplex_request_trace，仅包含 SHA-256 原生请求引用和该 model_result 自身的数值 Stage 快照（不是上游 response 聚合快照）。不需要初始化 OTEL，不引用真实 Trace ID，不发送原始请求 ID 或文本、音频、凭据。Console 将引用再次按会话哈希，按响应内明确请求关联分组，最多 8 个请求、每请求最多 32 个 Stage；保留首值及后续观测，超过上限显式标记。每个请求时间轴独立，未收到终态/完成边界不补齐。Native 旧镜像没有独立请求引用时仍展示兼容响应汇总，明确不能保证同一请求零点。旧数据库记录 trace_detail=NULL，仍显示原有指标，不回填时间轴。
+
+语义打断预检的 ASR 与 Judge 是独立的辅助请求，已通过判定且仍拥有该输入时，Head 将它们各自实际提交至完成的单调时钟观测通过内部事件交给 Gateway；Gateway 仅在已确认语义打断/路由的连接内消费，按明确的 ASR 输入 ID 一次性关联被接受的新响应。各辅助请求保留自身零点；API ASR 记录 Head 至 Worker 往返的真实耗时而不是供应商内核耗时。未接受、空转写、超时、过期结果与缺测不关联其他响应；旧历史不回填。辅助观测不会参与 LLM Token 计量或改写网关 TTFT/TTFA。整轮瀑布以最终转写/文字提交为零点；确有负偏移且跨零点的响应只绘制可见交集，右侧耗时仍为完整观测。除独立辅助观测外，多个实际生成请求且无完整 response.usage 时不将单请求 Token 当整条响应 Token 数。
 
 历史响应接口返回 trace_detail；GET /api/me/sessions/{session_id}/mcp-calls 可选 response_ref 过滤且先核对会话与响应归属，原分页不变。[会话记录的整轮性能](design/console/session-input-waterfall-review.html)在仪表盘、应用日志和独立会话详情使用同一规则。以会话内的 input_ref 归组，以 response_ref 绑定工具。每次输入只显示一个助手区域及一个性能入口，按输入顺序翻轮。无输入关联的响应独立查看，不分配轮号。记录跨页时先加载其余页，数据不全时暂不展示汇总。悬停、聚焦或轻点气泡查看时间。
 

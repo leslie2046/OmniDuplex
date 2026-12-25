@@ -1,6 +1,6 @@
 import {CorrelationId} from './correlation-id-view'
 import type {CorrelationKind} from './correlation-id'
-import {offset,toolStart,type HistoryTurn} from './history-turns'
+import {offset,toolStart,knownOffset,visibleInterval,type HistoryTurn} from './history-turns'
 import {formatWaterfallTime,observedEnd} from './waterfall-viewport'
 import { Button, Icon, Notice } from './ui'
 import { formatTime } from './client'
@@ -104,29 +104,32 @@ function TurnChart({turn}:{turn:HistoryTurn}){
     const starts=segments.map(s=>s.start)
     const ends=segments.map(s=>s.start!=null&&valid(s.length)?s.start+s.length:null)
     let parallel=''
-    if(starts.every(valid)&&ends.every(valid)&&starts.some((v,j)=>j>0&&v<ends[j-1]))
+    if(starts.every(knownOffset)&&ends.every(knownOffset)&&starts.some((v,j)=>j>0&&v<ends[j-1]))
       parallel=' · 并行 '+formatWaterfallTime(Math.max(...ends)-Math.min(...starts))
     sections.push({name:'第 '+(++batch)+' 批工具'+parallel,segments})
   }
   const segments=sections.flatMap(g=>g.segments)
-  const limit=Math.max(0,turn.firstText??0,turn.firstAudio??0,turn.end??0,...segments.map(s=>valid(s.start)&&valid(s.length)?s.start+s.length:0))
+  const limit=Math.max(0,turn.firstText??0,turn.firstAudio??0,turn.end??0,...segments.map(s=>visibleInterval(s.start,s.length)?.[1]??0))
   const scale=Math.max(1,limit)
   return <section className="historyChart">
     <h3>整轮性能瀑布图<small>{turn.ignored?'未生成回复':turn.parts.length+' 次响应 · '+turn.parts.reduce((n,p)=>n+p.calls.length,0)+' 次工具调用'}</small></h3>
     <div className="historySpan"><small>阶段</small><small className="title">0<span>{limit?formatWaterfallTime(limit,true):'—'}</span></small><small>耗时</small></div>
     {sections.map(group=><div key={group.name}>
       <b>{group.name}</b>
-      {group.segments.map(({name,start,length,kind},i)=><div className="historySpan" key={i} data-kind={kind}>
+      {group.segments.map(({name,start,length,kind},i)=>{
+        const visible=visibleInterval(start,length)
+        return <div className="historySpan" key={i} data-kind={kind}>
         <span>{name}</span>
         <svg viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden>
           <path d="M0 4H100" stroke="var(--od-bg)" strokeWidth="6"/>
-          {valid(start)&&valid(length)&&<line x1={100*start/scale} x2={100*(start+length)/scale} y1="4" y2="4" stroke="currentColor" strokeWidth="6"/>}
-        </svg><span>{formatWaterfallTime(length)}</span></div>)}
+          {visible&&<line x1={100*visible[0]/scale} x2={100*visible[1]/scale} y1="4" y2="4" stroke="currentColor" strokeWidth="6"/>}
+        </svg><span>{formatWaterfallTime(length)}</span></div>})}
     </div>)}
     <small>{turn.ignored?'明确判定无需回应，本轮到此结束。':
       (turn.parts[0].trace.origin==='text'?'从文字提交起算。':'从网关收到 ASR 最终转写起算，不包含语音识别耗时。')+
       (batch?'工具位置按服务端记录估算，并行耗时不累加。':'')}
-      {segments.some(s=>!valid(s.start))&&'缺少时间锚点的阶段不绘制位置。'}</small>
+      {segments.some(s=>knownOffset(s.start)&&s.start<0)&&'跨越零点的区间仅绘制零点之后的部分，耗时保留完整观测。'}
+      {segments.some(s=>!knownOffset(s.start)||!valid(s.length))&&'缺少时间锚点的阶段不绘制位置。'}</small>
   </section>
 }
 

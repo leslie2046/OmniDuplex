@@ -1,4 +1,5 @@
 import {expect,test,type Page} from '@playwright/test'
+import {visibleInterval} from '../src/history-turns'
 
 const time=(s:number)=>'2026-12-22T03:57:'+String(s).padStart(2,'0')+'Z'
 const detail={id:'ses_demo',app_id:'app_fixture',app_name:'出行助手',source:'browser',status:'ended',
@@ -273,4 +274,59 @@ for(const scenario of ['local','api','missing','text'] as const)test('精简整�
   }
   await page.setViewportSize({width:320,height:844})
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
+})
+
+
+test('整轮相对零点：负偏移有真实锚点，完全在零点前/缺测不补画',()=>{
+  expect(visibleInterval(-69,25417)).toEqual([0,25348])
+  expect(visibleInterval(0,1846)).toEqual([0,1846])
+  expect(visibleInterval(100,25)).toEqual([100,125])
+  expect(visibleInterval(-70,20)).toBeNull()
+  expect(visibleInterval(null,120)).toBeNull()
+  expect(visibleInterval(-69,null)).toBeNull()
+})
+
+for(const remote of [false,true])test('语义预检与取消回复正确绘制，独立原生请求 · '+(remote?'API ASR':'本地 ASR'),async({page})=>{
+  await fixture(page)
+  const root='**/api/me/sessions/ses_demo'
+  const observed=(duration:number)=>({omni_observed_submit_ms:0,omni_observed_finish_ms:duration})
+  const stages={'0':{...observed(63.55),...(remote?{omni_api_asr_completed:true,omni_api_asr_total_ms:63.55}:{})}}
+  const judge={'1':observed(36.55)},llm={'2':{...observed(630.45),omni_llm_output_tokens:42}}
+  const cancelled={...traces[0],status:'cancelled',ttft_ms:86,ttfa_ms:205,trace_detail:{native_requests:[],
+    gateway:{endpoint_ms:0,input_ms:71,response_created_ms:2,first_text_ms:157,first_audio_ms:275,response_end_ms:25419}}}
+  const accepted={...traces[1],ttft_ms:60,ttfa_ms:186,trace_detail:{native_requests:[
+    {request_ref:'a'.repeat(64),stages},{request_ref:'b'.repeat(64),stages:judge},{request_ref:'c'.repeat(64),stages:llm}],
+    gateway:{endpoint_ms:0,input_ms:248,response_created_ms:248,first_text_ms:308,first_audio_ms:434,response_end_ms:2094}}}
+  const unknown={...traces[2],ttft_ms:null,ttfa_ms:null,trace_detail:{native_requests:[],
+    gateway:{endpoint_ms:0,input_ms:null,response_created_ms:2,first_text_ms:null,first_audio_ms:null,response_end_ms:1200}}}
+  await page.route(root+'/responses?*',r=>r.fulfill({json:{model:'cascade',trace_enabled:true,mcp_trace_enabled:false,total:3,items:[cancelled,accepted,unknown]}}))
+  await page.route(root+'/mcp-calls?*',r=>r.fulfill({json:{items:[],total:0}}))
+  await page.goto('/sessions/ses_demo')
+  await page.locator('.historyResponse').first().getByRole('button',{name:'性能详情'}).click()
+  const panel=page.locator('.sessionPerformance')
+  await expect(panel.locator('.sessionMetrics b')).toHaveText(['86 ms','205 ms','25.348 s'])
+  const reply=panel.locator('.historySpan[data-kind="reply"]')
+  await expect(reply).toContainText('25.417 s')
+  await expect(reply.locator('line')).toHaveAttribute('x1','0')
+  await expect(reply.locator('line')).toHaveAttribute('x2','100')
+  await expect(panel).toContainText('跨越零点的区间')
+  await expect(panel).not.toContainText('缺少时间锚点')
+  await panel.getByRole('button',{name:'下一轮'}).click()
+  await expect(panel.locator('.sessionMetrics b')).toHaveText(['60 ms','186 ms','1.846 s'])
+  await expect(reply.locator('line')).toHaveAttribute('x1','0')
+  await expect(reply.locator('line')).toHaveAttribute('x2','100')
+  const native=panel.getByRole('region',{name:'原生请求 Trace'})
+  await expect(native.locator('figure')).toHaveCount(3)
+  await expect(native.locator('.perfStage[data-stage-id="0"] b')).toHaveText(remote?'语音识别（API ASR）':'语音识别（ASR）')
+  await expect(native.locator('.perfStage[data-stage-id="0"] .perfDuration')).toHaveText('63.55 ms')
+  await expect(native.locator('.perfStage[data-stage-id="1"] .perfDuration')).toHaveText('36.55 ms')
+  await expect(native.locator('.perfStage[data-stage-id="2"] .perfDuration')).toHaveText('630.45 ms')
+  await expect(panel.getByText('语音识别耗时 —（未上报）',{exact:true})).toHaveCount(0)
+  await expect(panel.getByRole('button',{name:'复制原生请求 ID'})).toHaveCount(3)
+  await panel.getByRole('button',{name:'下一轮'}).click()
+  await expect(reply).toContainText('1.198 s')
+  await expect(reply.locator('line')).toHaveCount(0)
+  await expect(panel).toContainText('缺少时间锚点')
+  await page.setViewportSize({width:390,height:844})
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy()
 })

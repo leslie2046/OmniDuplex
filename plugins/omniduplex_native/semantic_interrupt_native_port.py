@@ -8,11 +8,13 @@ public capability negotiation until the mailbox lifecycle is wired.
 import asyncio
 import logging
 import uuid
+from time import perf_counter
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from .semantic_interrupt import Probe
+from .request_trace import request_trace_snapshot
 
 
 log = logging.getLogger(__name__)
@@ -41,6 +43,8 @@ class Awaited:
     stage_id: int
     fence: object
     done: asyncio.Future
+    submitted_at: float | None = None
+    finished_at: float | None = None
 
 
 class NativeSemanticProbeStages:
@@ -52,7 +56,8 @@ class NativeSemanticProbeStages:
                  asr_text: Callable[[Any], str | None],
                  judge_text: Callable[[Any], str | None],
                  bindings: NativeBindings | None = None,
-                 remote_transcribe: Callable[[Probe], Awaitable[str | None]] | None = None):
+                 remote_transcribe: Callable[[Probe], Awaitable[str | None]] | None = None,
+                 clock: Callable[[], float] = perf_counter):
         if (
             type(asr_stage) is not int or type(judge_stage) is not int
             or not 0 <= asr_stage < judge_stage < ctx.stage_port.stage_count
@@ -68,6 +73,8 @@ class NativeSemanticProbeStages:
         self.judge_text = judge_text
         self.bindings = bindings or NativeBindings.pinned()
         self.waiting: dict[str, Awaited] = {}
+        self.clock = clock
+        self.observations: list[dict] = []
 
     def offer_output(self, request_id: str, *, stage_id: int, fence: object,
                      finished: bool, output: Any) -> bool:
@@ -76,6 +83,7 @@ class NativeSemanticProbeStages:
         if slot is None:
             return False
         if finished and stage_id == slot.stage_id and fence == slot.fence and not slot.done.done():
+            slot.finished_at = self.clock()
             slot.done.set_result(output)
         return True
 
@@ -91,14 +99,33 @@ class NativeSemanticProbeStages:
         if self.remote_transcribe is not None:
             if not self._is_current(probe):
                 raise RuntimeError("semantic_probe_not_current")
+            started = self.clock()
             transcript = await self.remote_transcribe(probe)
+            ended = self.clock()
             if not self._is_current(probe):
                 raise RuntimeError("semantic_probe_not_current")
+            if isinstance(transcript, str) and transcript.strip():
+                self._observed("semantic-api-asr:" + probe.request_id, self.asr_stage, started, ended, api=True)
             return transcript
         return self.asr_text(await self._submit(probe, self.asr_stage, self.asr_prompt(probe)))
 
     async def judge_only(self, probe: Probe, transcript: str) -> str | None:
         return self.judge_text(await self._submit(probe, self.judge_stage, self.judge_prompt(probe, transcript)))
+
+    def _observed(self, request_id, stage_id, started, ended, *, api=False):
+        # A completed auxiliary request has its own zero point. No measurement
+        # from another request, GPU kernel, or guessed first-output boundary.
+        if started is None or ended is None or not 0 <= ended - started <= 60:
+            return
+        elapsed = (ended - started) * 1000
+        row = {"omni_observed_submit_ms": 0.0, "omni_observed_finish_ms": elapsed}
+        if api:
+            row.update(omni_api_asr_completed=True, omni_api_asr_total_ms=elapsed,
+                       omni_observed_first_ms=elapsed, omni_observed_last_ms=elapsed)
+        snapshot = request_trace_snapshot({"data_plane_request_id": request_id,
+                                           "stage_metrics": {str(stage_id): row}})
+        if snapshot is not None and len(self.observations) < 2:
+            self.observations.append(snapshot)
 
     def _is_current(self, probe: Probe) -> bool:
         session = self.ctx.session
@@ -128,6 +155,7 @@ class NativeSemanticProbeStages:
             session.request_resources[key].submitted = True
             stage_port.ensure_request(context)
             manager.register_request(request_id, session.session_id)
+            slot.submitted_at = self.clock()
             submitted = await stage_port.submit(
                 self.bindings.submission(context, prompt, already_submitted=False, resumable=False),
             )
@@ -136,6 +164,7 @@ class NativeSemanticProbeStages:
             result = await slot.done
             if not self._is_current(probe):
                 raise RuntimeError("semantic_probe_not_current")
+            self._observed(request_id, stage_id, slot.submitted_at, slot.finished_at)
             return result
         finally:
             self.waiting.pop(request_id, None)

@@ -22,7 +22,7 @@ def semantic_session(model="cascade"):
 
 class SemanticGatewayTests(unittest.IsolatedAsyncioTestCase):
     async def relay(self, *, confirmed=True, key=None, defaults=None, model="cascade", remote=False,
-                    browser_voice=False, asr_confirmed=True, wrong_head=False, managed_llm=False):
+                    browser_voice=False, asr_confirmed=True, wrong_head=False, managed_llm=False, preflight=None):
         cfg = settings()
         upstream = "ws://fixture" if wrong_head or not remote else cfg.cascade_managed_upstream
         asr = Box(worker_route="speech", connection_ref="asr:fixture", model_id="fixture") if remote else None
@@ -48,6 +48,8 @@ class SemanticGatewayTests(unittest.IsolatedAsyncioTestCase):
                     session[SEMANTIC_INTERRUPT] = True
                 yield json.dumps({"type": "session.updated", "session": session})
                 await audio.wait()
+                if preflight is not None:
+                    yield json.dumps(preflight)
 
         opening = semantic_session(model)
         if browser_voice:
@@ -64,6 +66,7 @@ class SemanticGatewayTests(unittest.IsolatedAsyncioTestCase):
 
         socket = Box(receive=receive, send_text=AsyncMock())
         trace = Mock(close=AsyncMock(), drain=Mock(return_value=[]), drain_latency=Mock(return_value=[]))
+        self.last_trace = trace
         with patch.object(gateway, "TraceWriter", return_value=trace):
             outcome = await asyncio.wait_for(gateway.relay(socket, Upstream(), None, cfg, grant), 2)
         return outcome, sent, socket
@@ -75,6 +78,15 @@ class SemanticGatewayTests(unittest.IsolatedAsyncioTestCase):
         client_session = json.loads(socket.send_text.await_args.args[0])["session"]
         self.assertIs(client_session[SEMANTIC_INTERRUPT], True)
         self.assertNotIn(LLM_ACK_FIELD, client_session)
+
+    async def test_private_semantic_preflight_event_consumed_not_forwarded(self):
+        event={"type":gateway.SEMANTIC_PREFLIGHT_EVENT,"event":{"type":"omniduplex.semantic_preflight.observed",
+            "input_item_id":"speech","requests":[]}}
+        for remote in (False,True):
+            _,_,socket=await self.relay(preflight=event,remote=remote,browser_voice=remote)
+            self.assertTrue(any(call.args[0]==event for call in self.last_trace.observe.call_args_list))
+            self.assertFalse(any(gateway.SEMANTIC_PREFLIGHT_EVENT in call.args[0]
+                                 for call in socket.send_text.await_args_list))
 
     async def test_old_head_cannot_treat_semantic_as_listen_only(self):
         outcome, sent, socket = await self.relay(confirmed=False)
