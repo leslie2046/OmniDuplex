@@ -69,7 +69,16 @@ class CapacityStore:
             record['values'][service] = value
             record['revision'] += 1
             config.write(self.root, record)
-        return self.inspect()
+        # A single authenticated runtime snapshot suffices: the operation
+        # changes only startup state, not the actual running process. Do not
+        # re-run serial Docker exec against every Stage after writing; that
+        # can exhaust the caller deadline after the record has been saved.
+        observed['revision'] = record['revision']
+        for item in observed['rows']:
+            item.pop('loaded_startup', None)
+            if item['service'] in record['values']:
+                item['startup'] = record['values'][item['service']]
+        return observed
 
     def guard_restart(self, service):
         if service not in config.NATIVE.get(self.profile, {}):

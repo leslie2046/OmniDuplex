@@ -152,6 +152,70 @@ class CapacityTests(unittest.TestCase):
                 store.guard_restart('llm')
                 rollback=store.rollback('head');self.assertEqual((rollback['before'],rollback['after']),(7,4));self.assertEqual(config.read(root,'one','cascade_shared')['values']['head'],4)
 
+    def test_save_reads_each_runtime_once_and_preserves_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);values={'head':4,'asr':1,'judge':1,'llm':1,'talker':1,'code2wav':1,'asr-api':4,'llm-api':4,'tts-api':4}
+            reads=[]
+            def inventory(*_):
+                return [{'service':s,'id':str(i)*64,'running':True,'external':None} for i,s in enumerate(values)]
+            def runner(argv):
+                name=list(values)[int(argv[1][0])]
+                reads.append(name)
+                return json.dumps({'project':'one','profile':'cascade_shared','service':name,'revision':0,'value':values[name],'startup':values[name]})
+            store=CapacityStore('one','cascade_shared','cascade_judge_9b',root,runner)
+            with patch.object(control,'inventory',inventory):
+                saved=store.save({'service':'tts-api','value':8,'revision':0})
+                self.assertEqual(sorted(reads),sorted(values))
+                self.assertEqual(saved['revision'],1)
+                self.assertTrue(all('loaded_startup' not in r for r in saved['rows']))
+                tts=next(r for r in saved['rows'] if r['service']=='tts-api')
+                self.assertEqual((tts['startup'],tts['effective'],tts['loaded_revision']),(8,4,0))
+                self.assertEqual(config.read(root,'one','cascade_shared')['values'],{'tts-api':8})
+
+    def test_preparation_preserves_records_and_skips_unsafe_links(self):
+        import os,stat
+        from prepare_capacity_state import prepare
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)/'capacity';root.mkdir()
+            row=root/'one.json';row.write_bytes(b'{"existing":1}');row.chmod(0o644)
+            unrelated=Path(tmp)/'other';unrelated.write_bytes(b'unchanged');unrelated.chmod(0o644)
+            (root/'symlink.json').symlink_to(unrelated)
+            os.link(unrelated,root/'hard.json')
+            (root/'subdir.json').mkdir()
+            prepare(root,os.geteuid(),os.getegid())
+            self.assertEqual(stat.S_IMODE(root.stat().st_mode),0o755)
+            self.assertEqual(stat.S_IMODE(row.stat().st_mode),0o600)
+            self.assertEqual(row.read_bytes(),b'{"existing":1}')
+            self.assertEqual(unrelated.read_bytes(),b'unchanged')
+            self.assertEqual(stat.S_IMODE(unrelated.stat().st_mode),0o644)
+            self.assertTrue((root/'symlink.json').is_symlink())
+
+    def test_capacity_storage_error_is_structured_and_does_not_leak(self):
+        import errno
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);lock=root/'lock';lock.touch()
+            token=node_agent.credential(root,'one','control')
+            journal=node_agent.control.Journal(root/'one'/'control','one','aura')
+            fake=Mock()
+            handler=node_agent.control.handler(journal,token,fake)
+            with patch.object(node_agent.control,'MAINTENANCE_LOCK',lock),ThreadingHTTPServer(('127.0.0.1',0),handler) as server:
+                thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+                try:
+                    for exc,code in [(PermissionError(errno.EACCES,'private path','secret'), 'capacity_storage_unavailable'),
+                                     (OSError(errno.EIO,'private detail'), 'capacity_save_unconfirmed')]:
+                        fake.save.side_effect=exc
+                        req=urllib.request.Request(f'http://127.0.0.1:{server.server_port}/v1/control/capacity',
+                            headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'},
+                            data=b'{"service":"head","value":8,"revision":0}',method='POST')
+                        with self.assertRaises(urllib.error.HTTPError) as response:
+                            urllib.request.urlopen(req,timeout=3)
+                        self.assertEqual(response.exception.code,503)
+                        self.assertEqual(json.load(response.exception),{'code':code})
+                finally:
+                    server.shutdown();thread.join()
+
     def test_worker_only_restart_and_staggered_rollback(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);rev=0

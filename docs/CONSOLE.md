@@ -446,6 +446,8 @@ Console 网关只持久化会话域内的标识摘要，实时性能事件另带
 
 运行概览的流水线与 Stage 表中，「并发上限」是运行进程已加载的配置上限：Head 为会话、Native Stage 为序列、API Worker 为在途请求。不是 Gateway 共享 admission cap、平台总会话数或可承载实时语音路数，不能跨 Stage 相加。旧镜像、旧 Agent、无可靠独占项目对应关系、缺测或多副本不显示猜测值，也不能提交设置。仅管理员可在该实例「运维」的单 Stage 行打开设置。保存只原子写入该 Node Agent 对应 Compose 项目/profile 的类型化配置（`deploy/native/capacity-state` 专用目录），不修改供应商、模型、环境变量或原始 YAML，不自动重启，不改变运行中的会话。Native 启动独立于 Console 数据库，缺失或损坏配置记录时使用原始部署基线；系统不把就绪或重新挂载当成生效凭据。
 
+若保存请求未收到确认，不自动重试：刷新并重新打开设置核对启动配置是否已变更，当前生效仍以运行进程读回；确认本地配置目录无法写入时，按部署手册准备容量目录后再提交。
+
 保存后重启生效。在现有维护入口暂停接入、确认排空（包括直连和 Native 在途请求）。Head 或 Native 序列配置更改需在运维端执行对应 **整条 Pipeline** 协调 stop/start，不能仅重启一个原生 Stage。API Worker 仅通过已有受支持的 Worker 生命周期重启。模拟/真实启动完成后以进程内 admission 或 scheduler 的数值和运行代际读回；不匹配则继续保持维护，人工核实，不自动恢复接入。若启动失败，运维人员可在拥有本机 Docker 权限的部署终端运行 `sh scripts/pipeline.sh agent capacity-rollback PROJECT STAGE`（仅恢复指定 Stage 先前已读回的启动值，输出前后数值，不回退其他已成功配置，不重启），再按既有维护流程协调重启。原始部署 YAML/.env.pipeline 不被改写。该 bind mount 在同一部署目录重建容器时保留；迁移主机或 checkout 时须随部署备份/恢复 `deploy/native/capacity-state/`，Console 数据库单独备份不包含该目录。API Worker 单独修改不阻塞无其他待应用原生参数的 Native Stage 重启。多 Pipeline 必须以各自明确配置的 project 路径和 monitor/control 独立凭据建立关系；未完成的动态注册和跨节点调度不在此功能范围。
 
 ### 宿主机资源监控

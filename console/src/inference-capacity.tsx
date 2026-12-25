@@ -23,21 +23,21 @@ export function CapacitySettings({session,mid,service,fresh,label}:{session:Sess
   const [draft,setDraft]=useState<{row:Row;revision:number;value:string}|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('')
   const valid=!!draft&&/^\d+$/.test(draft.value)&&Number(draft.value)>=1&&Number(draft.value)<=draft.row.maximum
   async function save(){
-    if(!draft||busy||!valid||!fresh||!row?.editable||query.data?.revision!==draft.revision)return
+    if(!draft||busy||error||query.isFetching||!valid||!fresh||!row?.editable||query.data?.revision!==draft.revision)return
     setBusy(true);setError('')
     try{
       const body:Body={service:draft.row.service,value:Number(draft.value),revision:draft.revision}
       const updated=await request<View>(endpoint+encodeURIComponent(mid),session.csrf,body,'POST')
       client.setQueryData(['inference-capacity',session.user.id,mid],updated)
       setDraft(null)
-    }catch(e){setError(e instanceof Error?e.message:'保存失败，请刷新后重试');void query.refetch()}
+    }catch(e){setError(e instanceof Error?e.message:'保存结果未确认，请刷新启动配置后重试');void query.refetch()}
     finally{setBusy(false)}
   }
   return <><Button type="link" size="small" aria-label={'设置 '+label} disabled={!fresh||!row?.editable||!query.data} onClick={()=>{
     if(row&&query.data){setError('');setDraft({row,revision:query.data.revision,value:row.startup==null?'':String(row.startup)})}
   }}>设置</Button>
   <Dialog open={!!draft} title={'设置 · '+label} okText="保存" cancelButtonProps={{style:{display:'none'}}}
-    confirmLoading={busy} okButtonProps={{disabled:!valid||!fresh||!row?.editable||query.data?.revision!==draft?.revision}} onCancel={()=>{if(!busy)setDraft(null)}} onOk={()=>void save()}>
+    confirmLoading={busy} okButtonProps={{disabled:!!error||query.isFetching||!valid||!fresh||!row?.editable||query.data?.revision!==draft?.revision}} onCancel={()=>{if(!busy)setDraft(null)}} onOk={()=>void save()}>
     {draft&&<><small>实例 {mid}</small><dl><dt>启动配置</dt><dd>{display(draft.row.startup,service)}</dd><dt>当前生效</dt><dd>{display(row?.effective,service)}</dd></dl>
       <label>并发上限（{unit(service)}）<input type="number" min={1} max={draft.row.maximum} step={1} value={draft.value} onChange={e=>setDraft({...draft,value:e.target.value})}/></label>
       <Notice>保存后重启生效。{service.endsWith('-api')?'通过支持的 Worker 运维重启。':'需协调停止并启动整条 Pipeline。'}</Notice>

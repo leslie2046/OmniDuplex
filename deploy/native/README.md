@@ -63,6 +63,14 @@ populates the cache. Later starts can reuse compatible artifacts. A Compose
 
 The original distributed deployment already uses native CLI flags; pulling these cleanup changes does not itself require restarting running containers. Rebuild the image when changing installed Python code.
 
+### 并发上限配置目录权限
+
+容量覆盖仍保存在本部署 checkout 的 `deploy/native/capacity-state/`，不查询 Console 数据库。
+运行 UID0 且移除全部 Linux capabilities 的 Node Agent 无法向普通宿主用户创建的 0755 目录写文件，即使 bind 表示 RW。新脚本在显式 `agent start`、`agent upgrade`、`agent restart` 前准备此专用目录；现有部署可仅执行 `sh scripts/pipeline.sh agent prepare-capacity`（不重启 Agent、Stage 或 Pipeline）。准备使用同一 Agent 镜像中的临时无网络容器，只映射该专用目录和只读准备脚本，不映射 Docker socket；仅临时 CHOWN 权限，不增加常驻 Agent 的 capabilities。目录归 Agent 实际 UID/GID，0755 保留宿主脚本路径查询、仅属主可写；已存在的普通单链接项目 JSON 保留字节，归同一属主并限制为0600，非合规链接或其它数据不递归修改。Native 运行时保持只读挂载。迁移部署目录或主机时先以具有记录读取权限的备份流程备份原记录，再执行此准备命令。若采用 rootless Docker/user namespace，请确认实际 UID 映射并在失败时人工核实，不使用 chmod 777。
+
+只读检查（从仓库根目录）：`stat -c '%u:%g %a' deploy/native/capacity-state`；在 Agent 容器内用 `os.access('/capacity-state', os.W_OK | os.X_OK)` 验证写入权限而不创建文件。保存错误时先刷新确认启动配置，不自动重试、不中断当前会话、不触发重启。
+
+
 ## Managed API ASR：应用级远程识别（待验证，迁移 0036）
 
 详见 [console/backend/README.md](../../console/backend/README.md)。

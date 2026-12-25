@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 mkdir -p "$tmp/scripts" "$tmp/bin"
-cp scripts/pipeline.sh scripts/_stages.sh scripts/_unified.sh scripts/_node_agent.sh scripts/image_upgrade.py "$tmp/scripts/"
+cp scripts/pipeline.sh scripts/_stages.sh scripts/_unified.sh scripts/_node_agent.sh scripts/image_upgrade.py scripts/prepare_capacity_state.py "$tmp/scripts/"
 touch "$tmp/.env.pipeline"
 cat > "$tmp/bin/docker" <<'MOCK'
 #!/bin/sh
@@ -17,6 +17,7 @@ if [ "${OMNI_TTS_API_ENABLED:-0}" = 1 ]; then
   services="$services tts-api"
 fi
 case "$*" in
+  *"config --images") echo node-agent-fixture:latest ;;
   *"config --format json")
     case "$*" in
       *"-p omniduplex-unified "*) project=omniduplex-unified service=omni ;;
@@ -205,3 +206,15 @@ done
 : > "$DOCKER_LOG"
 if MOCK_HEAD=1 MOCK_CHANGED=1 run cascade restart llm; then exit 1; fi
 if MOCK_HEAD=1 MOCK_UNROUTABLE=1 OMNI_STAGE_WAIT_SECONDS=1 run cascade restart llm; then exit 1; fi
+
+# Provision only the dedicated mount; explicit prepare never restarts Agent.
+: > "$DOCKER_LOG"
+run agent prepare-capacity
+grep -F 'run --rm --pull missing --network none --read-only --user 0:0 --cap-drop ALL --cap-add CHOWN --security-opt no-new-privileges' "$DOCKER_LOG"
+grep -F 'dst=/capacity-state' "$DOCKER_LOG"
+! grep -F '/var/run/docker.sock' "$DOCKER_LOG"
+! grep -E ' up -d| compose .* restart| compose .* stop' "$DOCKER_LOG"
+: > "$DOCKER_LOG"
+run agent start
+# The helper must be invoked before the normal Agent start.
+test "$(grep -n 'cap-add CHOWN' "$DOCKER_LOG" | cut -d: -f1)" -lt "$(grep -n 'up -d --no-build agent' "$DOCKER_LOG" | cut -d: -f1)"

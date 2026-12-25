@@ -4,6 +4,7 @@ The durable journal is also the idempotency registry. Interrupted operations
 are marked unknown on startup and are never automatically replayed.
 """
 import argparse
+import errno
 from datetime import datetime, timezone
 import fcntl
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -242,8 +243,17 @@ def handler(journal, credential, capacity=None):
                 if self.path == "/v1/control/capacity":
                     if capacity is None:
                         self.reply(404,{"code":"capacity_disabled"}); return
-                    with journal.mutex, maintenance_lock(MAINTENANCE_LOCK):
-                        self.reply(200, capacity.save(body))
+                    try:
+                        with journal.mutex, maintenance_lock(MAINTENANCE_LOCK):
+                            result = capacity.save(body)
+                    except (OSError, subprocess.SubprocessError) as exc:
+                        code = ("capacity_storage_unavailable" if isinstance(exc, OSError)
+                                and exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS)
+                                else "capacity_save_unconfirmed")
+                        print("capacity_save_failed code=" + code, flush=True)
+                        self.reply(503, {"code":code})
+                        return
+                    self.reply(200, result)
                     return
                 if not isinstance(body,dict) or (body.get("service")=="release")!=(self.path=="/v1/control/upgrade"):
                     raise control.Rejected("invalid_operation")
