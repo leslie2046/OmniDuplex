@@ -135,9 +135,20 @@ test('同一输入的多个响应不重复用户气泡，分页后按 ID 绑定�
   const panel=page.locator('.sessionPerformance')
   await expect(panel.locator('.perfRequest')).toHaveCount(2)
   await expect(panel.locator('.historyChart')).toHaveCount(0)
-  await expect(panel.locator('.perfRequest').nth(0)).toContainText('get_weather · 成功')
-  await expect(panel.locator('.perfRequest').nth(1)).toContainText('find_station · 成功')
-  await expect(panel.locator('.perfRequest').nth(1)).toContainText('get_air_quality · 成功')
+  // Tool name and status are separate labels in the approved independent
+  // detail section. Assert exact per-response rows, not a concatenated label.
+  const first=panel.getByRole('region',{name:'请求 1',exact:true}).getByRole('region',{name:'工具调用'})
+  const second=panel.getByRole('region',{name:'请求 2',exact:true}).getByRole('region',{name:'工具调用'})
+  await expect(first.locator('.sessionTool')).toHaveCount(1)
+  await expect(second.locator('.sessionTool')).toHaveCount(2)
+  for(const [section,name] of [[first,'get_weather'],[second,'find_station'],[second,'get_air_quality']] as const){
+    const summary=section.locator('.sessionTool summary').filter({has:page.getByText(name,{exact:true})})
+    await expect(summary).toHaveCount(1)
+    await expect(summary.getByText('成功',{exact:true})).toBeVisible()
+  }
+  await expect(first.getByText('find_station',{exact:true})).toHaveCount(0)
+  await expect(first.getByText('get_air_quality',{exact:true})).toHaveCount(0)
+  await expect(second.getByText('get_weather',{exact:true})).toHaveCount(0)
   await page.keyboard.press('Escape')
   await page.getByRole('button',{name:'加载更多'}).click()
   await expect.poll(()=>responsePages).toEqual(['1','2'])
