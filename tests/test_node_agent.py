@@ -90,7 +90,8 @@ class NodeAgentTests(unittest.TestCase):
                     self.assertEqual(request("one", "monitor/snapshot?local_models=1", writer)[0], 401)
                     self.assertEqual(request("two", "monitor/snapshot", reader)[0], 401)
                     self.assertEqual(request("one", "monitor/snapshot", writer)[0], 401)
-                    self.assertEqual(request("one", "control/health", writer)[0], 200)
+                    self.assertEqual(request("one", "control/health", writer),
+                        (200,{"version":1,"profile":"aura","parallel_restart":False,"api_worker_restart":False}))
                     self.assertEqual(request("one", "control/restart", reader, "POST")[0], 401)
                     self.assertEqual(request("two", "control/health", writer)[0], 401)
                     self.assertEqual(request("unknown", "monitor/snapshot", reader)[0], 404)
@@ -265,7 +266,7 @@ class CapacityTests(unittest.TestCase):
                 return json.dumps(data)
             store=CapacityStore('one','cascade_shared','cascade_judge_9b',root,runner)
             lock=root/'lock';lock.touch()
-            def restarted(*_):
+            def restarted(*_, **kwargs):
                 generations['asr']='2026-12-25T00:01:00+00:00'
                 values['asr']=8;loaded_revision['asr']=4
                 contracts['asr']={'value':8,'revision':4,'attachment':'b'*32,'nonce':'a'*32}
@@ -277,6 +278,12 @@ class CapacityTests(unittest.TestCase):
                 self.assertEqual(store.restart('one','cascade_judge_9b','asr',ids['asr'][:12],generations['asr'])['state'],'service_routable')
                 restart.assert_called_once()
                 self.assertTrue(store.verify_target(plan))
+                # Existing host CLI uses Compose recreate, whereas remote Agent
+                # restarts must keep the immutable Docker container identity.
+                old_id=ids['asr'];ids['asr']='d'*64
+                self.assertTrue(store.verify_target(plan))
+                self.assertFalse(store.verify_target(plan,parallel=True))
+                ids['asr']=old_id
                 self.assertEqual((values['head'],values['llm'],values['asr-api']),(4,7,4))
                 self.assertEqual(config.read(root,'one','cascade_shared')['values'],desired)
                 for key,val in [('nonce','c'*32),('revision',3),('value',9),('attachment',None)]:
@@ -292,9 +299,88 @@ class CapacityTests(unittest.TestCase):
                 self.assertEqual(store.guard_restart('llm')['value'],9)
                 # A failed verification must never become a terminal successful operation.
                 values['asr']=10
-                restart.side_effect=lambda *_:{'state':'service_routable'}
+                restart.side_effect=lambda *_,**kwargs:{'state':'service_routable'}
                 result=store.restart('one','cascade_judge_9b','asr',ids['asr'][:12],generations['asr'])
                 self.assertEqual(result,{'state':'unknown','code':'capacity_apply_unverified'})
+
+    def test_parallel_native_and_api_worker_capacity_readback(self):
+        import concurrent.futures
+        import time
+        import stage_control as control
+        import stage_control_agent as agent
+        from stage_capacity import CapacityStore, config
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); lock=root/"maintenance.lock";lock.touch()
+            base={'head':4,'asr':10,'llm':7,'tts-api':4}
+            desired={'head':5,'asr':8,'llm':9,'tts-api':6}
+            config.write(root,{'version':1,'project':'one','profile':'cascade_shared','revision':4,
+                               'values':desired,'previous':base})
+            ids={s:format(i+1,'064x') for i,s in enumerate(base)}
+            original='2026-12-25T00:00:00+00:00'
+            updated='2026-12-25T00:01:00+00:00'
+            generations={s:original for s in base}
+            values=base.copy(); rev={s:0 for s in base}
+            contracts={s:{'value':values[s],'revision':None,'attachment':None,'nonce':None} for s in ('asr','llm')}
+            mutex=threading.RLock()
+            arrived=threading.Barrier(3); changed=threading.Barrier(3)
+            def inventory(*_):
+                with mutex:return [{'service':s,'id':ids[s],'running':True,'external':None,'started':generations[s]} for s in values]
+            def runner(args):
+                service=next(s for s in values if ids[s]==args[1])
+                with mutex:
+                    if args[-1]=='--head-contract':
+                        return json.dumps({'protocol':1,'project':'one','profile':'cascade_shared','stages':contracts})
+                    result={'project':'one','profile':'cascade_shared','service':service,
+                            'revision':rev[service],'value':values[service],'startup':values[service]}
+                    if args[-1]=='--stage-contract':result['nonce']=('a' if service=='asr' else 'b')*32
+                    return json.dumps(result)
+            def restart(project,profile,service,replica,started_at,**kwargs):
+                rows={r['service']:r for r in inventory()}
+                kwargs['on_dispatch'](rows['head'],rows[service])
+                arrived.wait(3)
+                with mutex:
+                    generations[service]=updated
+                    values[service]=desired[service]
+                    rev[service]=4
+                    if service in contracts:
+                        contracts[service]={'value':desired[service],'revision':4,'attachment':'c'*32,
+                            'nonce':('a' if service=='asr' else 'b')*32}
+                    # Deliberate one-target readback failure must not poison peers.
+                    if service=='tts-api':values[service]=4
+                changed.wait(3)
+                return {'state':'service_routable'}
+            store=CapacityStore('one','cascade_shared','cascade_judge_9b',root,runner)
+            with patch.object(control,'inventory',inventory),patch.object(agent,'MAINTENANCE_LOCK',lock),patch.object(control,'restart',side_effect=restart):
+                with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+                    result={s:pool.submit(store.restart,'one','cascade_judge_9b',s,ids[s][:12],original) for s in ('asr','llm','tts-api')}
+                    result={s:f.result(timeout=5) for s,f in result.items()}
+                self.assertEqual(result['asr']['state'],'service_routable')
+                self.assertEqual(result['llm']['state'],'service_routable')
+                self.assertEqual(result['tts-api'],{'state':'unknown','code':'capacity_apply_unverified'})
+                self.assertEqual(generations['head'],original)
+                self.assertEqual(config.read(root,'one','cascade_shared')['values'],desired)
+
+    def test_parallel_peer_authorization_is_exact_and_epoch_bound(self):
+        from stage_capacity import RestartEpoch
+        epoch=RestartEpoch();head=['h','ts']
+        old={'llm':['l','old',True],'talker':['t','old',True]}
+        changed={'llm':['l','new',False],'talker':['t','old',True]}
+        epoch.begin('asr');epoch.begin('llm')
+        self.assertFalse(epoch.permits(old,changed,head))
+        epoch.dispatch('llm',{'id':'h','started':'ts'},{'id':'l','started':'old'})
+        with self.assertRaisesRegex(__import__('stage_control').Rejected,'head_generation_changed'):
+            epoch.dispatch('asr',{'id':'h','started':'changed'},{'id':'a','started':'old'})
+        self.assertTrue(epoch.permits(old,changed,head))
+        self.assertFalse(epoch.permits(old,{**changed,'talker':['t','new',True]},head))
+        self.assertFalse(epoch.permits(old,{**changed,'llm':['different','new',True]},head))
+        self.assertFalse(epoch.permits(old,changed,['h','other']))
+        epoch.end('llm',['l','new',True])
+        self.assertTrue(epoch.permits(old,{**changed,'llm':['l','new',True]},head))
+        self.assertFalse(epoch.permits(old,{**changed,'llm':['l','unapproved',True]},head))
+        epoch.end('asr',None);epoch.begin('talker')
+        self.assertFalse(epoch.permits(old,changed,head))
+        epoch.end('talker',None)
 
     def test_restart_capacity_refusal_is_durable_and_correlated(self):
         import time
@@ -310,7 +396,7 @@ class CapacityTests(unittest.TestCase):
                                 "values": {"head": 5, "asr": 8}, "previous": {"head": 4, "asr": 10}})
             readback = {"rows": [{"service": "head", "effective": 4}, {"service": "asr", "effective": 10}]}
             journal = node_agent.control.Journal(root / "one" / "control", "one", "cascade_judge_9b",
-                                                  execute=store.restart)
+                                                  execute=store.restart, parallel=True)
             routes = {("one", "control"): node_agent.control.handler(journal, credential, store)}
             restart = Mock(return_value={"state": "service_routable"})
             with (patch.object(node_agent.control, "MAINTENANCE_LOCK", lock),
@@ -327,6 +413,10 @@ class CapacityTests(unittest.TestCase):
                             data=json.dumps(body).encode() if body is not None else None)
                         with urllib.request.urlopen(req, timeout=3) as response:
                             return response.status, json.load(response)
+                    status, capabilities = request("health")
+                    self.assertEqual(status,200)
+                    self.assertIs(capabilities["parallel_restart"],True)
+                    self.assertIs(capabilities["api_worker_restart"],True)
                     def terminal(op_id):
                         deadline = time.monotonic() + 3
                         while time.monotonic() < deadline:
@@ -368,10 +458,11 @@ class CapacityTests(unittest.TestCase):
                     self.assertEqual(inspect.call_count, 2)  # exactly one check per accepted intent
                     # A supported API Worker is independent of Native pending capacity.
                     worker = dict(body, id="3"*32, service="asr-api")
-                    self.assertEqual(request("restart", worker)[0], 202)
-                    self.assertEqual(terminal(worker["id"])["state"], "service_routable")
-                    restart.assert_called_once_with("one", "cascade_judge_9b", "asr-api",
-                                                    body["replica"], body["started_at"])
+                    with patch.object(store,"_worker_plan",return_value=None), patch.object(store,"_verify_worker",return_value=True):
+                        self.assertEqual(request("restart", worker)[0], 202)
+                        self.assertEqual(terminal(worker["id"])["state"], "service_routable")
+                    restart.assert_called_once()
+                    self.assertEqual(restart.call_args.args,("one","cascade_judge_9b","asr-api",body["replica"],body["started_at"]))
                     restart.reset_mock()
                     # A competing maintenance lock must remain a durable refusal.
                     with node_agent.control.maintenance_lock(lock):

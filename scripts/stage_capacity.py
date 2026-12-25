@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import subprocess
+import threading
 
 import stage_control as control
 try:
@@ -13,10 +14,93 @@ except ImportError:
     spec.loader.exec_module(config)
 
 
+class RestartEpoch:
+    """In-memory authorization ledger for overlapping, journaled restarts.
+
+    The existing host flock is held shared for the entire operation; writes,
+    CLI maintenance and releases still need the exclusive flock. A process
+    crash leaves the durable Agent operations unknown, never replays them.
+    Accept peer generation movement only across explicit dispatches in this
+    same overlapping epoch, not a general relaxation of the peer invariant.
+    """
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.active = set()
+        self.transitions = {}
+        self.head = None
+
+    def begin(self, service):
+        with self.lock:
+            if service in self.active:
+                raise control.Rejected("operation_in_progress")
+            if not self.active:
+                self.transitions.clear()
+                self.head = None
+            self.active.add(service)
+
+    def dispatch(self, service, head, target):
+        with self.lock:
+            generation = [head['id'], head['started']]
+            if self.head is not None and self.head != generation:
+                raise control.Rejected('head_generation_changed')
+            self.head = generation
+            self.transitions.setdefault(service, []).append({
+                'before': [target['id'], target['started'], True],
+                'head': generation, 'after': None, 'running': True})
+
+    def end(self, service, observed):
+        with self.lock:
+            if service in self.transitions and self.transitions[service][-1]['running']:
+                entry = self.transitions[service][-1]
+                entry['after'] = observed
+                entry['running'] = False
+            self.active.discard(service)
+            if not self.active:
+                self.transitions.clear()
+                self.head = None
+
+    def permits(self, before, after, head):
+        if before.keys() != after.keys():
+            return False
+        with self.lock:
+            for service, original in before.items():
+                current = after[service]
+                if original == current:
+                    continue
+                if original[0] != current[0]:
+                    return False
+                # A finite chain of known dispatches permits several successive
+                # restarts of one peer while a separate target still verifies.
+                position = original
+                for entry in self.transitions.get(service, []):
+                    if position == current:
+                        break
+                    prior, later = entry['before'], entry['after']
+                    if entry['head'] != head or position[0] != prior[0]:
+                        continue
+                    if position[:2] != prior[:2]:
+                        # The plan may have sampled a peer during the same
+                        # already-dispatched restart after its new start time.
+                        if later is not None and position[:2] == later[:2]:
+                            position = later
+                        elif entry['running'] and position[:2] == current[:2]:
+                            position = current
+                        continue
+                    if entry['running']:
+                        position = current
+                        break
+                    if later is not None:
+                        position = later
+                if position != current:
+                    return False
+            return True
+
+
 class CapacityStore:
     def __init__(self, project, profile, inventory_profile, root=Path('/capacity-state'), runner=control.run):
         self.project, self.profile, self.inventory_profile = project, profile, inventory_profile
         self.root, self.runner = root, runner
+        self.epoch = RestartEpoch()
 
     def inspect(self, include_loaded=False):
         record = config.read(self.root, self.project, self.profile)
@@ -99,9 +183,13 @@ class CapacityStore:
         targets = [r for r in rows if r['service'] == service and r['running'] and r['external'] != '1']
         if len(heads) != 1 or len(targets) != 1:
             raise ValueError('ambiguous_capacity_inventory')
-        peers = {r['service']: self._generation(r) for r in rows
-                 if r['service'] in {*config.NATIVE[self.profile], *config.API} and r['service'] != service and r['running']}
-        if len(peers) != sum(r['service'] in {*config.NATIVE[self.profile], *config.API} and r['service'] != service and r['running'] for r in rows):
+        # Keep even temporarily stopped peers in the identity snapshot.
+        # A known parallel Docker restart may briefly change their Running flag,
+        # but a deleted/replaced peer or an undeclared generation still fails.
+        peer_rows = [r for r in rows if r['service'] in {*config.NATIVE[self.profile], *config.API}
+                     and r['service'] != service]
+        peers = {r['service']: [*self._generation(r), r['running']] for r in peer_rows}
+        if len(peers) != len(peer_rows):
             raise ValueError('ambiguous_capacity_peers')
         return heads[0], targets[0], peers
 
@@ -148,7 +236,7 @@ class CapacityStore:
                 'head': self._generation(head), 'target': self._generation(target),
                 'peers': peers, 'attachment': attachment}
 
-    def verify_target(self, plan):
+    def verify_target(self, plan, *, parallel=False):
         """Never confuse registration/readiness with independently applied capacity."""
         if plan is None:
             return True
@@ -158,8 +246,9 @@ class CapacityStore:
             if record['revision'] != revision or record['values'].get(service) != value:
                 return False
             head, target, peers = self._inventory(service)
-            if (self._generation(head) != plan['head'] or peers != plan['peers']
-                    or self._generation(target) == plan['target'] or target['started'] == plan['target'][1]):
+            if (self._generation(head) != plan['head']
+                    or (not self.epoch.permits(plan['peers'], peers, plan['head']) if parallel else peers != plan['peers'])
+                    or (parallel and target['id'] != plan['target'][0]) or target['started'] == plan['target'][1]):
                 return False
             loaded = json.loads(self.runner(['exec', target['id'], 'python', '-m', 'omniduplex_native.inference_capacity', '--stage-contract']))
             if (set(loaded) != {'project','profile','service','revision','value','startup','nonce'}
@@ -192,14 +281,89 @@ class CapacityStore:
             config.write(self.root, record)
         return {'service':service, 'before':before, 'after':after, 'revision':record['revision']}
 
+    def _read_worker_capacity(self, row, service, record):
+        data = json.loads(self.runner(['exec', row['id'], 'python', '-m',
+                                      'omniduplex_native.inference_capacity']))
+        if (set(data) != {'project','profile','service','revision','value','startup'}
+                or data['project'] != self.project or data['profile'] != self.profile
+                or data['service'] != service
+                or type(data['revision']) is not int or not 0 <= data['revision'] <= record['revision']
+                or any(type(data[k]) is not int or not 1 <= data[k] <= config.max_value(self.profile, service)
+                       for k in ('value','startup'))):
+            raise ValueError('worker_capacity_readback_unavailable')
+        return data
+
+    def _worker_plan(self, service):
+        try:
+            record = config.read(self.root, self.project, self.profile)
+            head, target, peers = self._inventory(service)
+            data = self._read_worker_capacity(target, service, record)
+            return {'service':service, 'revision':record['revision'],
+                    'value':record['values'].get(service, data['startup']),
+                    'head':self._generation(head), 'target':self._generation(target), 'peers':peers}
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, control.Rejected):
+            raise control.Rejected('capacity_readback_unavailable') from None
+
+    def _verify_worker(self, plan):
+        try:
+            service = plan['service']
+            record = config.read(self.root, self.project, self.profile)
+            head, target, peers = self._inventory(service)
+            if (record['revision'] != plan['revision']
+                    or self._generation(head) != plan['head']
+                    or target['id'] != plan['target'][0] or target['started'] == plan['target'][1]
+                    or not self.epoch.permits(plan['peers'], peers, plan['head'])):
+                return False
+            data = self._read_worker_capacity(target, service, record)
+            return data['revision'] == plan['revision'] and data['value'] == plan['value'] == data['startup']
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, control.Rejected):
+            return False
+
     def restart(self, project, profile, service, replica, started_at):
         import stage_control_agent
-        with stage_control_agent.maintenance_lock(stage_control_agent.MAINTENANCE_LOCK):
-            plan = self.guard_restart(service)
-            result = control.restart(project, profile, service, replica, started_at)
-            if result['state'] == 'service_routable' and not self.verify_target(plan):
-                return {'state': 'unknown', 'code': 'capacity_apply_unverified'}
-            return result
+        with stage_control_agent.maintenance_lock(stage_control_agent.MAINTENANCE_LOCK, shared=True):
+            self.epoch.begin(service)
+            dispatched = False
+            def dispatch(head, target):
+                nonlocal dispatched
+                if plan is not None and (self._generation(head) != plan['head']
+                                         or self._generation(target) != plan['target']):
+                    raise control.Rejected('stale_target')
+                self.epoch.dispatch(service, head, target)
+                dispatched = True
+            try:
+                worker = service in config.API
+                plan = self._worker_plan(service) if worker else self.guard_restart(service)
+                # An unchanged/default Cascade scheduler still needs actual
+                # process readback after a restart. The full Head attachment
+                # contract is mandatory whenever a pending Native value differs.
+                basic_readback = worker
+                if (not worker and plan is None and self.profile in ('cascade_shared', 'cascade_judge_9b')
+                        and service in config.NATIVE[self.profile]):
+                    plan = self._worker_plan(service)
+                    basic_readback = True
+                result = control.restart(project, profile, service, replica, started_at,
+                                         runner=self.runner, on_dispatch=dispatch)
+                if result['state'] == 'service_routable':
+                    verified = self._verify_worker(plan) if basic_readback else self.verify_target(plan, parallel=True)
+                    if not verified:
+                        return {'state': 'unknown', 'code': 'capacity_apply_unverified'}
+                return result
+            finally:
+                observed = None
+                if dispatched:
+                    try:
+                        # Capture a precise generation before another same-target
+                        # restart can be admitted. No missing/replaced target is
+                        # accepted as an authorized transition.
+                        rows = control.inventory(self.project, self.inventory_profile, self.runner)
+                        targets = [r for r in rows if r['service'] == service]
+                        if len(targets) == 1:
+                            row = targets[0]
+                            observed = [*self._generation(row), row['running']]
+                    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, control.Rejected):
+                        pass
+                self.epoch.end(service, observed)
 
 
 if __name__ == '__main__':

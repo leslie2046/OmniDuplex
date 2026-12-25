@@ -52,6 +52,7 @@ def test_remote_save_safe_error_mapping(monkeypatch):
         (503,{'code':'capacity_save_unconfirmed'},(503,'capacity_save_unconfirmed')),
         (409,{'code':'stale_capacity_revision'},(409,'stale_capacity_revision')),
         (409,{'code':'maintenance_in_progress'},(409,'maintenance_in_progress')),
+        (409,{'code':'operation_in_progress'},(409,'operation_in_progress')),
         (503,{'code':['not a string'],'secret':'private'},(502,'capacity_save_unconfirmed')),
         (502,{'code':'private-upstream-raw'},(502,'capacity_save_unconfirmed')),
     ]:

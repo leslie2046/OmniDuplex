@@ -27,7 +27,7 @@ MAINTENANCE_LOCK = Path("/run/stage-maintenance.lock")
 
 
 @contextmanager
-def maintenance_lock(path):
+def maintenance_lock(path, *, shared=False):
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
@@ -36,7 +36,7 @@ def maintenance_lock(path):
         if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
             raise control.Rejected("maintenance_lock_unavailable")
         try:
-            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(stream, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
         except BlockingIOError:
             raise control.Rejected("maintenance_in_progress") from None
         except OSError:
@@ -77,11 +77,13 @@ def stamp():
 
 
 class Journal:
-    def __init__(self, root, project, profile, execute=control.restart, release=None):
+    def __init__(self, root, project, profile, execute=control.restart, release=None, *, parallel=False):
         self.path = root / "operations.sqlite3"
         self.project, self.profile, self.execute = project, profile, execute
         self.release=release
+        self.parallel=parallel
         self.mutex = threading.Lock()
+        self.batch_uncertain = False
         with self.connect() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS operations (
                 id TEXT PRIMARY KEY, request TEXT NOT NULL,
@@ -106,6 +108,8 @@ class Journal:
 
     def submit(self, body):
         validate(body, self.profile, release_enabled=self.release is not None)
+        if body["service"] in ("llm-api","tts-api") and not self.parallel:
+            raise control.Rejected("unsupported_stage")
         op = body["id"]
         encoded = json.dumps(body, sort_keys=True, separators=(",", ":"))
         with self.mutex:
@@ -115,14 +119,21 @@ class Journal:
                     if old["request"] != encoded:
                         raise control.Rejected("idempotency_conflict")
                     return self.get(op)
-                if db.execute("SELECT 1 FROM operations WHERE state='running'").fetchone():
-                    raise control.Rejected("operation_in_progress")
+                running = [json.loads(row["request"]) for row in db.execute("SELECT request FROM operations WHERE state='running'")]
+                blocked = bool(running and (self.batch_uncertain or not self.parallel)) or any(
+                    body["service"] == "release" or entry["service"] in ("release", body["service"]) for entry in running)
                 # Keep idempotency records permanently, fail closed at capacity.
                 if db.execute("SELECT count(*) FROM operations").fetchone()[0] >= 10000:
                     raise control.Rejected("journal_full")
                 now = stamp()
-                db.execute("INSERT INTO operations VALUES (?,?,?,?,?,NULL)", (op, encoded, "running", now, now))
-            threading.Thread(target=self.work, args=(body,), daemon=True).start()
+                # A validated competing intent is explicitly and durably rejected
+                # before Docker, even if the HTTP response is lost. Do not
+                # turn an authenticated, definite refusal into a false unknown.
+                db.execute("INSERT INTO operations VALUES (?,?,?,?,?,?)",
+                           (op, encoded, "rejected" if blocked else "running", now, now,
+                            "operation_in_progress" if blocked else None))
+            if not blocked:
+                threading.Thread(target=self.work, args=(body,), daemon=True).start()
             return self.get(op)
 
     def work(self, body):
@@ -138,8 +149,17 @@ class Journal:
             # A timeout or failed Docker command may have changed the target.
             # Never retry a disruptive operation automatically.
             pass
-        with self.connect() as db:
-            db.execute("UPDATE operations SET state=?,code=?,updated=? WHERE id=?", (state, code, stamp(), body["id"]))
+        with self.mutex:
+            with self.connect() as db:
+                db.execute("UPDATE operations SET state=?,code=?,updated=? WHERE id=?", (state, code, stamp(), body["id"]))
+                # Keep already-running peers independent; no new dispatch is
+                # admitted in a cohort with an uncertain result. After the
+                # cohort ends, Console's durable unresolved guard controls
+                # audited recovery (old Agent unknown rows are never replayed).
+                if db.execute("SELECT 1 FROM operations WHERE state='running'").fetchone():
+                    self.batch_uncertain = self.batch_uncertain or state == "unknown"
+                else:
+                    self.batch_uncertain = False
 
 
 def validate(body, profile, release_enabled=False):
@@ -197,7 +217,10 @@ def handler(journal, credential, capacity=None):
             if not self.authorized():
                 return
             if self.path == "/v1/control/health":
-                self.reply(200, {"version":1,"profile":journal.profile})
+                self.reply(200, {"version":1,"profile":journal.profile,
+                                 "parallel_restart":bool(journal.parallel and capacity is not None),
+                                 "api_worker_restart":bool(journal.parallel and capacity is not None and
+                                                           journal.profile=="cascade_judge_9b")})
                 return
             if self.path == "/v1/control/capacity":
                 try:
@@ -245,6 +268,9 @@ def handler(journal, credential, capacity=None):
                         self.reply(404,{"code":"capacity_disabled"}); return
                     try:
                         with journal.mutex, maintenance_lock(MAINTENANCE_LOCK):
+                            with journal.connect() as db:
+                                if db.execute("SELECT 1 FROM operations WHERE state='running'").fetchone():
+                                    raise control.Rejected("operation_in_progress")
                             result = capacity.save(body)
                     except (OSError, subprocess.SubprocessError) as exc:
                         code = ("capacity_storage_unavailable" if isinstance(exc, OSError)

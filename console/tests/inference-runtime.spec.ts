@@ -235,6 +235,8 @@ for(const scope of ['service','instance'] as const)test('管理员 Stage 重启�
     })
   }
   await page.route(root+'/targets',r=>r.fulfill({json:['gpu-node-a']}))
+  await page.route(root+'/page?*',r=>r.fulfill({json:{items:operation?[operation]:[],total:operation?1:0,page:1,page_size:10}}))
+  await page.route(root+'/active?*',r=>r.fulfill({json:{items:operation&&operation.state==='running'?[operation]:[],blocked:false}}))
   await page.route(root,async r=>{
     if(r.request().method()==='POST'){
       posts++
@@ -259,14 +261,14 @@ for(const scope of ['service','instance'] as const)test('管理员 Stage 重启�
   const worker=stageTable.getByRole('button',{name:'重启 asr-api',exact:true})
   const reason=page.getByRole('tooltip')
   const activeModal=page.locator('.ant-modal-wrap:visible')
-  const readOnlyWorkers=[['llm-api','API LLM Worker'],['tts-api','API TTS Worker']]
+  const extraWorkers=[['llm-api','API LLM Worker'],['tts-api','API TTS Worker']]
   await expect(stageTable.getByRole('columnheader')).toHaveText(['Stage','操作'])
   const restartButtons=stageTable.getByRole('button',{name:/^重启 /})
   const settingsButtons=stageTable.getByRole('button',{name:/^设置 /})
   await expect(restartButtons).toHaveText(Array(scope==='service'?9:7).fill('重启'))
   await expect(settingsButtons).toHaveText(Array(scope==='service'?9:7).fill('设置'))
   for(const setting of await settingsButtons.all())await expect(setting).toBeDisabled()
-  for(const [,label] of readOnlyWorkers){
+  for(const [,label] of extraWorkers){
     await expect(stageTable.getByRole('rowheader',{name:label,exact:true})).toHaveCount(scope==='service'?1:0)
   }
   await expect(restart).toBeDisabled()
@@ -293,23 +295,28 @@ for(const scope of ['service','instance'] as const)test('管理员 Stage 重启�
   await expect(restart).toBeEnabled()
   await expect(head).toBeDisabled()
   if(scope==='instance'){
-    await expect(worker).toBeDisabled()
-    await worker.focus()
-    await expect(worker).toBeFocused()
-    await expect(reason).toHaveText('未进入整服务维护')
+    // The backend proves this selected mapped instance is drained, even
+    // when the service itself keeps accepting connections on healthy peers.
+    await expect(worker).toBeEnabled()
+    await worker.click()
+    await expect(page.getByRole('dialog',{name:'确认重启 Stage'})).toContainText('asr-api')
+    await page.getByRole('dialog',{name:'确认重启 Stage'}).getByRole('button',{name:/^取\s*消$/}).click()
+    await expect(activeModal).toHaveCount(0)
+    expect(posts).toBe(0)
   }else{
     await expect(worker).toBeEnabled()
-    for(const [service] of readOnlyWorkers){
-      const unsupported=stageTable.getByRole('button',{name:'重启 '+service,exact:true})
-      await expect(unsupported).toBeDisabled()
-      await unsupported.focus()
-      await expect(unsupported).toBeFocused()
-      await expect(reason).toHaveText('不支持远程重启')
-      await unsupported.press('Enter')
+    for(const [service] of extraWorkers){
+      const available=stageTable.getByRole('button',{name:'重启 '+service,exact:true})
+      await expect(available).toBeEnabled()
+      await available.focus()
+      await expect(available).toBeFocused()
+      await available.press('Enter')
+      const confirmWorker=page.getByRole('dialog',{name:'确认重启 Stage'})
+      await expect(confirmWorker).toBeVisible()
+      await expect(confirmWorker).toContainText(service)
+      await confirmWorker.getByRole('button',{name:/^取\s*消$/}).click()
       await expect(activeModal).toHaveCount(0)
       expect(posts).toBe(0)
-      await unsupported.press('Escape')
-      await expect(reason).toHaveCount(0)
     }
   }
   await restart.click()
@@ -326,7 +333,7 @@ for(const scope of ['service','instance'] as const)test('管理员 Stage 重启�
   expect(posts).toBe(1)
   await page.setViewportSize({width:390,height:844})
   await head.click({force:true})
-  await expect(reason).toHaveText('不支持远程重启')
+  await expect(page.getByRole('tooltip',{name:'Head 重启须协调停止并启动整条 Pipeline',exact:true})).toBeVisible()
   await expect(dialog).not.toBeVisible()
   expect(posts).toBe(1)
   const targetSize=await head.boundingBox()
@@ -540,4 +547,133 @@ for(const release of [false,true])test('自动滚动任务展示固定实例顺�
   expect(stopped).toBe(1)
   await page.setViewportSize({width:390,height:844})
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
+})
+
+for(const width of [1440,390] as const)test('Stage 并行重启、页外任务阻断与独立终态 · '+width,async({page})=>{
+  await page.setViewportSize({width,height:width===390?844:920})
+  const root='**/api/admin/inference/stage-operations'
+  const now=new Date().toISOString()
+  const historyRows=Array.from({length:118},(_,index)=>({
+    id:(index+1).toString(16).padStart(32,'0'),monitor_id:'gpu-node-a',service:'asr',replica:'demo'+index.toString(16).padStart(8,'0'),
+    started_at:now,actor_id:1,state:'service_routable',code:null,created_at:new Date(Date.now()-index*60000).toISOString(),updated_at:now,readiness_verified:true
+  }))
+  const jobs=new Map<string,Record<string,unknown>>()
+  const posts:string[]=[]
+  let releaseJudge!:()=>void
+  const judgeGate=new Promise<void>(resolve=>{releaseJudge=resolve})
+  let delayed=true,abortNext=false
+  let uncertainId:string|undefined
+  const scopeRows=()=>[...Array.from(jobs.values()).reverse(),...historyRows]
+  const activeRows=()=>Array.from(jobs.values()).filter(op=>['running','submitting','unknown','restart_returned'].includes(String(op.state)))
+  const maintenance={service:'cascade',paused:width!==390,version:1,active_sessions:width===390?2:0,updated_at:now,state:width===390?'accepting':'gateway_drained'}
+  await page.route('**/api/me',r=>r.fulfill({json:{user:admin,csrf:'test',auto_approve:false}}))
+  await page.route('**/api/admin/inference/services',r=>r.fulfill({json:inventory}))
+  await page.route('**/api/admin/inference/alert-policies',r=>r.fulfill({json:['cascade','minicpm-o','aura'].map(service=>({service,version:0,gpu_percent:95,ttfa_ms:2000,failure_percent:5,min_samples:20,consecutive:2}))}))
+  await page.route('**/api/admin/inference/alerts',r=>r.fulfill({json:{active:[],events:[]}}))
+  await page.route('**/api/admin/inference/maintenance',r=>r.fulfill({json:[maintenance]}))
+  await page.route('**/api/admin/inference/maintenance/instances/list',r=>r.fulfill({json:[{monitor_id:'gpu-node-a',service:'cascade',paused:true,version:1,active_sessions:0,unknown_sessions:0,service_paused:width!==390,route_health:'healthy',state:'gateway_drained'}]}))
+  await page.route('**/api/admin/inference/performance-history?*',r=>r.fulfill({json:{start:now,end:now,step_minutes:60,buckets:[]}}))
+  await page.route('**/api/admin/inference/runtime',r=>r.fulfill({json:{sampled_at:now,monitors:[{id:'gpu-node-a',service:'cascade',profile:'cascade_judge_9b',status:'ok',snapshot:{...snapshot,sampled_at:new Date().toISOString(),api_asr_worker:[{...replica,id:'abcdef012345'}],api_llm_worker:[{...replica,id:'bbbcccddd001'}],api_tts_worker:[{...replica,id:'bbbcccddd002'}]}}]}}))
+  await page.route('**/api/admin/inference/capacity/*',r=>r.fulfill({status:404,json:{detail:'capacity_unavailable'}}))
+  await page.route(root+'/targets',r=>r.fulfill({json:['gpu-node-a']}))
+  await page.route(root+'/active?*',r=>{
+    expect(new URL(r.request().url()).searchParams.get('monitor_id')).toBe('gpu-node-a')
+    const items=activeRows()
+    return r.fulfill({json:{items,blocked:items.some(op=>op.state==='unknown'||op.state==='restart_returned')}})
+  })
+  await page.route(root+'/page?*',r=>{
+    const q=new URL(r.request().url()).searchParams
+    expect(q.get('monitor_id')).toBe('gpu-node-a')
+    const rows=scopeRows(),number=Number(q.get('page'))
+    return r.fulfill({json:{items:rows.slice((number-1)*10,number*10),total:rows.length,page:number,page_size:10}})
+  })
+  await page.route(root,async r=>{
+    expect(r.request().method()).toBe('POST')
+    const body=r.request().postDataJSON()
+    posts.push(body.service)
+    if(body.service==='llm')return r.fulfill({status:409,json:{detail:'stale_target'}})
+    if(body.service==='llm-api'){
+      if(abortNext){abortNext=false;uncertainId=body.id;return width===390?r.fulfill({status:409,json:{}}):r.abort('connectionreset')}
+      expect(body.id).toBe(uncertainId)
+    }
+    const op={...body,state:'running',actor_id:1,code:null,created_at:now,updated_at:now,readiness_verified:false}
+    jobs.set(body.id,op)
+    if(body.service==='judge'&&delayed)await judgeGate
+    return r.fulfill({status:202,json:op})
+  })
+  await page.route(/\/api\/admin\/inference\/stage-operations\/[0-9a-f]{32}$/,r=>{
+    const op=jobs.get(r.request().url().split('/').pop()!)
+    return op?r.fulfill({json:op}):r.fulfill({status:404,json:{detail:'operation_not_found'}})
+  })
+  await page.goto('/services/cascade/operations')
+  if(width===390)await page.getByRole('button',{name:'切换主题'}).click()
+  const table=page.getByRole('table',{name:'Stage 独立运维'})
+  const record=page.getByRole('region',{name:'Stage 操作记录'})
+  const restart=(service:string)=>table.getByRole('button',{name:'重启 '+service,exact:true})
+  async function confirm(service:string){await restart(service).click();await page.getByRole('dialog',{name:'确认重启 Stage'}).getByRole('button',{name:'确认重启'}).click();await expect(page.getByRole('dialog',{name:'确认重启 Stage'})).toHaveCount(0)}
+  await expect(record).toContainText('共 118 条 · 第 1 / 12 页')
+  await expect(record.locator('article')).toHaveCount(10)
+  await expect(restart('head')).toBeDisabled()
+  try{
+    await confirm('judge')
+    const restartingJudge=table.getByRole('button',{name:'重启中 judge'})
+    await expect(restartingJudge).toBeDisabled()
+    await expect(restart('tts-api')).toBeEnabled()
+    // A second, different Worker starts before the first POST response returns.
+    await confirm('tts-api')
+    await expect(table.getByRole('button',{name:'重启中 tts-api'})).toBeDisabled()
+    await expect(restartingJudge).toBeDisabled()
+    await expect.poll(()=>posts).toEqual(['judge','tts-api'])
+    if(width!==390)await expect(page.getByRole('button',{name:'恢复服务接入'})).toBeDisabled()
+    await expect(page.getByRole('button',{name:'恢复实例接入'})).toBeDisabled()
+    await expect(restart('llm-api')).toBeEnabled()
+  }finally{delayed=false;releaseJudge()}
+  await expect(record).toContainText('共 120 条')
+  // History pagination is real; active controls and records remain on every page.
+  await record.locator('.ant-pagination-item').filter({hasText:/^12$/}).click()
+  await expect(record).toContainText('第 12 / 12 页')
+  await expect(record.getByRole('region',{name:'页外未结束任务'}).locator('article')).toHaveCount(2)
+  const find=(service:string)=>Array.from(jobs.values()).find(op=>op.service===service)!
+  Object.assign(find('judge'),{state:'service_routable',readiness_verified:true,updated_at:new Date().toISOString()})
+  await record.getByRole('button',{name:'刷新操作记录'}).click()
+  await expect(restart('judge')).toBeEnabled()
+  await expect(table.getByRole('button',{name:'重启中 tts-api'})).toBeDisabled()
+  await expect(record).toContainText('第 12 / 12 页')
+  Object.assign(find('tts-api'),{state:'unknown',code:'agent_result_unavailable',updated_at:new Date().toISOString()})
+  await record.getByRole('button',{name:'刷新操作记录'}).click()
+  await expect(table.getByRole('button',{name:'结果不确定 tts-api'})).toBeDisabled()
+  await expect(restart('llm-api')).toBeDisabled()
+  if(width!==390)await expect(page.getByRole('button',{name:'恢复服务接入'})).toBeDisabled()
+  await expect(record).toContainText('第 12 / 12 页')
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
+  expect(posts).toEqual(['judge','tts-api'])
+  // Reload cannot release an unknown task (nor re-send a restart).
+  await page.reload()
+  await expect(table.getByRole('button',{name:'结果不确定 tts-api'})).toBeDisabled()
+  await expect(restart('judge')).toBeDisabled()
+  expect(posts).toEqual(['judge','tts-api'])
+  // Losing the HTTP response with no confirmed operation record leaves a local
+  // uncertainty guard even after reload; explicit reconfirmation reuses the ID.
+  Object.assign(find('tts-api'),{state:'manually_resolved',updated_at:new Date().toISOString()})
+  await record.getByRole('button',{name:'刷新操作记录'}).click()
+  await expect(restart('llm-api')).toBeEnabled()
+  abortNext=true
+  await confirm('llm-api')
+  await expect(table.getByRole('button',{name:'结果不确定 llm-api'})).toBeDisabled()
+  expect(uncertainId).toMatch(/^[0-9a-f]{32}$/)
+  await page.reload()
+  await expect(table.getByRole('button',{name:'结果不确定 llm-api'})).toBeDisabled()
+  await expect(restart('judge')).toBeDisabled()
+  if(width!==390)await expect(page.getByRole('button',{name:'恢复服务接入'})).toBeDisabled()
+  await record.getByRole('button',{name:'再次确认（同一操作 ID）'}).click()
+  await page.getByRole('dialog',{name:'确认重启 Stage'}).getByRole('button',{name:'确认重启'}).click()
+  await expect(table.getByRole('button',{name:'重启中 llm-api'})).toBeDisabled()
+  expect(posts).toEqual(['judge','tts-api','llm-api','llm-api'])
+  // A genuine application preflight rejection is different from generic
+  // HTTP failure: its target can be retried after a fresh observation.
+  await confirm('llm')
+  await expect(page.getByText('目标运行状态或容器代际已变化，请刷新监控后重新确认。',{exact:true})).toBeVisible()
+  await expect(restart('llm')).toBeEnabled()
+  await expect(table.getByRole('button',{name:'重启中 llm-api'})).toBeDisabled()
+  expect(posts).toEqual(['judge','tts-api','llm-api','llm-api','llm'])
 })

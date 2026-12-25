@@ -9,24 +9,31 @@
   <link rel="stylesheet" href="ui/controls.css">
   <link rel="stylesheet" href="ui/components.css">
   <style>
-    .restart-table { table-layout: fixed; }
-    .restart-table th:last-child, .restart-table td:last-child { width: var(--od-access-inset); }
-    .restart-table tbody th { background: var(--od-surface); color: var(--od-text); font-weight: 600; text-align: start; }
-    .restart-table tbody :is(th, td) { height: var(--od-row); border-block-end: 1px solid var(--od-line); }
-    .restart-table tbody tr:last-child :is(th, td) { border-block-end: 0; }
-    .restart-action { position: relative; display: inline-flex; }
-    .restart-action button { min-height: var(--od-compact); padding: var(--od-space-1) var(--od-space-3); }
-    .restart-action button:not([aria-disabled]) { color: var(--od-danger); border-color: var(--od-danger); }
-    .restart-action button[aria-disabled] { color: var(--od-muted); background: var(--od-bg); cursor: not-allowed; }
-    .restart-tip {
-      position: absolute; z-index: 2; inset-inline-end: 0;
-      inset-block-end: calc(100% + var(--od-space-2)); width: max-content;
-      max-width: min(var(--od-sidebar), calc(100vw - var(--od-space-8))); white-space: normal;
-      background: var(--od-surface); color: var(--od-text); border: 1px solid var(--od-line);
-      border-radius: var(--od-control-radius); padding: var(--od-space-2) var(--od-space-3);
-      text-align: start; box-shadow: var(--od-elevation);
-    }
-    @media (max-width: 1000px) { .restart-action button { min-height: var(--od-hit); } }
+    .restart-table { table-layout: fixed; width:100%; }
+    .restart-table tbody th { background: var(--od-surface); color: var(--od-text); font-weight:600; text-align:start; }
+    .restart-table tbody :is(th,td) { height:var(--od-row); border-block-end:1px solid var(--od-line); }
+    .reviewbar,.title,.maintenance,.opbuttons,.historyMeta,.historyPager,.historyPager .pages { display:flex; align-items:center; gap:var(--od-space-2); flex-wrap:wrap; }
+    .title,.historyPager { justify-content:space-between; }
+    .maintenance { align-items:stretch; }
+    .maintenance>section { flex:1 1 calc(var(--od-sidebar)); }
+    .opbuttons { justify-content:flex-end; }
+    .restart { min-height:var(--od-compact); color:var(--od-danger); border-color:var(--od-danger); }
+    .restart:is([aria-disabled=true],:disabled) { background:var(--od-bg); color:var(--od-muted); border-color:var(--od-line); cursor:not-allowed; }
+    .restart.active { font-weight:600; }
+    .ops-row.active { background:var(--od-bg); }
+    .opstatus { border-radius:var(--od-control-radius); padding:var(--od-space-1) var(--od-space-2); background:var(--od-bg); color:var(--od-muted); font-size:var(--od-caption); }
+    .opstatus.success,.good { color:var(--od-success); } .opstatus.warn { color:var(--od-warning); } .opstatus.error { color:var(--od-danger); }
+    .opRecord { padding:var(--od-space-3) 0; border-block-end:1px solid var(--od-line); }
+    .opRecord:last-child { border-block-end:0; }
+    .reason,.record-time,.pageInfo { color:var(--od-muted); font-size:var(--od-caption); }
+    .preview-label { padding:var(--od-space-3); border:1px dashed var(--od-line); border-radius:var(--od-control-radius); }
+    .reviewbar { margin-top:var(--od-space-2); }
+    .historyPager { padding-top:var(--od-space-3); }
+    .historyPager button[aria-current=page] { background:var(--od-selected); border-color:var(--od-action); color:var(--od-link); font-weight:600; }
+    .historyPager button { min-width:var(--od-compact); min-height:var(--od-compact); padding:var(--od-space-1) var(--od-space-2); }
+    .historyPager .pages { gap:var(--od-space-1); }
+    .notice { margin:var(--od-space-2) 0; }
+    @media(max-width:600px) { .restart-table th:first-child { width:40%; } .opbuttons{flex-wrap:nowrap;gap:var(--od-space-1)} .opbuttons button { padding:var(--od-space-1) var(--od-space-2); } .historyPager button,.restart { min-height:var(--od-hit); min-width:var(--od-hit); } }
   </style>
 </head>
 <body>
@@ -45,130 +52,47 @@
   <header><div class="row crumb"><span>推理管理</span><span aria-hidden="true">›</span><strong>推理服务</strong></div>
     <button id="theme" type="button" class="ghost" aria-label="切换主题"></button></header>
   <main>
-    <div class="between"><div><h1>全级联</h1><small>运维 · gpu-node-a</small></div>
-      <label class="row"><span class="pill">原型</span><select id="scenario" aria-label="模拟维护状态">
-        <option value="accepting">未进入维护</option><option value="draining">会话排空中</option>
-        <option value="instance">实例已排空</option><option value="service">整服务已排空</option>
-        <option value="stale">运行状态未知</option><option value="busy">已有重启任务</option>
-        <option value="legacy">旧采集器</option>
-      </select></label></div>
-    <section class="stack" aria-labelledby="restart-heading">
-      <h2 id="restart-heading">Stage 远程运维</h2>
-      <p class="info">实验功能，仅供已断开会话的受控测试。重启可能中断会话。Head、API LLM Worker 和 API TTS Worker 不支持远程重启。API ASR Worker 要求整服务维护排空，重启后验证 Head 到 Worker 的 socket 通信。可路由不代表实际推理成功。路由池在线滚动重启需保留健康的其他实例，重启后需通过实际生成探测再恢复。</p>
-      <p id="maintenance" class="info" role="status"></p>
-      <table class="restart-table">
-        <thead><tr><th scope="col">Stage</th><th scope="col">操作</th></tr></thead>
-        <tbody id="restart-rows"></tbody>
-      </table>
-    </section>
-    <section class="stack" aria-labelledby="history-heading">
-      <h2 id="history-heading">操作记录</h2>
-      <div class="between"><div><strong>asr · bcc03f551ea1</strong><br><small>操作者 #1 · 2026/12/15 20:53:28</small></div>
-        <span class="pill">Stage 已恢复可路由</span></div>
-      <p id="feedback" role="status" hidden></p>
-    </section>
+<div class="preview-label"><b>交互审核稿</b> · 模拟状态，不连接真实服务器。已审核：不同 Stage 并行重启，包括 API LLM / API TTS；操作记录每页 10 条。恢复接入仍需核查全部运维任务及实际推理。<div class="reviewbar" ><span>演示任务：</span><select id="taskChoice" aria-label="选择演示任务" disabled><option>暂无任务</option></select><button id="success" disabled>任务成功</button><button id="reject" disabled>任务拒绝</button><button id="unknown" disabled>结果不确定</button><button id="reset">重置</button></div></div>
+<div class="title"><div><h1>全级联</h1><p class="modelSummary">推理实例 · demo-node-a <span class="good">● 健康</span></p></div><button class="demo-select">demo-node-a ▾</button></div>
+<nav class="tabs"><button>运行概览</button><button>性能</button><button>资源</button><button>告警</button><button aria-selected="true">运维</button></nav>
+<div class="maintenance"><section class="panel"><h2>服务维护</h2><p class="good">网关已排空</p><small>有效会话 0</small><button class="primary" id="resume">恢复接入</button></section><section class="panel"><h2>实例维护</h2><p class="good">网关已排空</p><small>有效会话 0</small><button id="resumeLocal">恢复接入</button></section></div>
+<section class="panel"><h2>Stage 远程运维</h2><div class="info notice">网关已排空。请确认不存在直连或 Native 在途请求，再提交维护操作。</div>
+<table class="restart-table" aria-label="Stage 独立运维"><thead><tr><th>Stage</th><th>操作</th></tr></thead><tbody id="stages"></tbody></table><div id="reason" class="reason" role="status" aria-live="polite"></div></section>
+<section class="panel"><div class="title"><h2>操作记录</h2><button class="link" id="refresh">刷新操作记录</button></div><div class="historyMeta"><small id="activeCount" aria-live="polite"></small></div><section id="offPage" hidden aria-label="页外未结束任务"></section><div id="records"><p class="muted">暂无运维操作</p></div><nav class="historyPager" aria-label="操作记录分页"><span class="pageInfo" id="pageInfo" aria-live="polite"></span><div class="pages" id="pageButtons"></div></nav></section>
   </main>
-  <dialog id="restart-dialog" aria-labelledby="dialogTitle"></dialog>
+  <dialog id="confirm" aria-labelledby="dialogTitle"></dialog>
   <script src="ui/icons.js"></script>
   <script src="ui/components.js"></script>
-  <script>
-    const $=selector=>document.querySelector(selector)
-    const stages=[
-      {id:'head',label:'head',unsupported:true},
-      {id:'asr',label:'asr'},
-      {id:'judge',label:'Response Judge'},
-      {id:'llm',label:'llm'},
-      {id:'talker',label:'talker'},
-      {id:'code2wav',label:'code2wav'},
-      {id:'asr-api',label:'API ASR Worker',serviceOnly:true},
-      {id:'llm-api',label:'API LLM Worker',unsupported:true},
-      {id:'tts-api',label:'API TTS Worker',unsupported:true},
-    ]
-    const notices={
-      accepting:'未进入维护。暂停新连接后，已有网关会话自然结束，不强制断开。',
-      draining:'会话排空中 · 剩余 2 路。',
-      instance:'当前实例的网关已排空。API ASR Worker 仍须等待整服务排空。',
-      service:'网关已排空。请确认直连和 Native 在途请求均已结束。',
-      stale:'运行状态未知。请刷新监控后再尝试。',
-      busy:'当前实例有未结束的重启任务。',
-      legacy:'未进入维护。暂停新连接后，已有网关会话自然结束，不强制断开。',
-    }
-    const params=new URLSearchParams(location.search)
-    const scenario=$('#scenario')
-    const dialog=$('#restart-dialog')
-    const theme=$('#theme')
-    let activeTip
-    let trigger
-    let selected
-    scenario.value=Object.hasOwn(notices,params.get('state'))?params.get('state'):'accepting'
-    function setTheme(mode) {
-      document.documentElement.dataset.theme=mode
-      theme.innerHTML=mode==='dark'?icons.Sun:icons.Moon
-    }
-    function reason(stage) {
-      if(stage.unsupported)return '不支持远程重启'
-      switch(scenario.value){
-        case 'stale':return '运行状态未知'
-        case 'busy':return '存在未结束的任务'
-        case 'draining':return '会话排空中 · 剩余 2 路'
-        case 'legacy':
-        case 'accepting':return stage.serviceOnly?'未进入整服务维护':'未进入维护'
-        case 'instance':return stage.serviceOnly?'未进入整服务维护':''
-        default:return ''
-      }
-    }
-    function hideTip(){
-      if(activeTip)activeTip.hidden=true
-      activeTip=undefined
-    }
-    function showTip(button){
-      hideTip()
-      activeTip=document.getElementById(button.getAttribute('aria-describedby'))
-      activeTip.hidden=false
-    }
-    function render(){
-      hideTip()
-      $('#maintenance').textContent=notices[scenario.value]
-      const inventory=scenario.value==='legacy'?stages.filter(stage=>stage.id!=='llm-api'&&stage.id!=='tts-api'):stages
-      $('#restart-rows').innerHTML=inventory.map(stage=>{
-        const blocked=reason(stage)
-        return `<tr><th scope="row">${stage.label}</th><td><span class="restart-action">
-          <button type="button" data-stage="${stage.id}" aria-label="重启 ${stage.label}"
-            ${blocked?`aria-disabled="true" aria-describedby="why-${stage.id}"`:''}>重启</button>
-          ${blocked?`<small class="restart-tip" role="tooltip" id="why-${stage.id}" hidden>${blocked}</small>`:''}
-        </span></td></tr>`
-      }).join('')
-      $('#restart-rows').querySelectorAll('button[aria-disabled]').forEach(button=>{
-        button.onfocus=button.onpointerenter=()=>showTip(button)
-        button.onblur=hideTip
-        button.onpointerleave=()=>{if(document.activeElement!==button)hideTip()}
-      })
-    }
-    $('#restart-rows').onclick=event=>{
-      const button=event.target.closest('[data-stage]')
-      if(!button)return
-      if(button.hasAttribute('aria-disabled'))return showTip(button)
-      hideTip()
-      trigger=button
-      selected=stages.find(stage=>stage.id===button.dataset.stage)
-      odDialog(dialog,{title:'确认重启 Stage',danger:true,submit:'确认重启',content:`
-        <dl><dt>实例</dt><dd>gpu-node-a</dd><dt>Stage</dt><dd>${selected.id}</dd><dt>容器</dt><dd><code>bcc03f551ea1</code></dd></dl>
-        <p class="info">请确认已断开活动会话，且当前没有其他维护操作。重启仅作用于目标容器。</p>`})
-    }
-    dialog.onclick=event=>{if(event.target.closest('[data-do="close"]'))dialog.close()}
-    dialog.onclose=()=>trigger?.focus()
-    dialog.onsubmit=event=>{
-      event.preventDefault()
-      $('#feedback').textContent=`已模拟提交 ${selected.id} 重启。`
-      $('#feedback').hidden=false
-      dialog.close()
-    }
-    document.addEventListener('keydown',event=>{if(event.key==='Escape')hideTip()})
-    scenario.onchange=render
-    theme.onclick=()=>setTheme(document.documentElement.dataset.theme==='dark'?'light':'dark')
-    document.querySelectorAll('[data-icon]').forEach(node=>{node.innerHTML=icons[node.dataset.icon]||''})
-    setTheme(params.get('theme')==='dark'?'dark':'light')
-    render()
-  </script>
-</body>
-</html>
+<script>
+const $=id=>document.getElementById(id);
+const stages=[['head','Head',false],['asr','asr',true],['judge','Response Judge',true],['llm','llm',true],['talker','talker',true],['code2wav','code2wav',true],['asr-api','API ASR Worker',true],['llm-api','API LLM Worker',true],['tts-api','API TTS Worker',true]];
+let target=null,returnFocus=null,ops=new Map(),serial=200,page=1;const PAGE_SIZE=10;
+const historical=Array.from({length:118},(_,i)=>{const [key,name]=stages[1+i%(stages.length-1)];return {key,name,replica:'demo-'+(i+1).toString().padStart(4,'0'),state:i%8===0?'rejected':'success',serial:118-i,createdAt:new Date(Date.UTC(2026,11,25,5,30-i*3)).toISOString()};});let history=historical.slice();
+function dateText(iso){return new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date(iso));}
+function paginate(){const max=Math.max(1,Math.ceil(history.length/PAGE_SIZE));page=Math.min(Math.max(page,1),max);const start=(page-1)*PAGE_SIZE;$('pageInfo').textContent='共 '+history.length+' 条 · 第 '+page+' / '+max+' 页';const nav=$('pageButtons');nav.replaceChildren();function button(label,destination,disabled,selected=false){const b=document.createElement('button');b.textContent=label;b.disabled=disabled;if(selected)b.setAttribute('aria-current','page');b.onclick=()=>{page=destination;render();const focus=[...$('pageButtons').querySelectorAll('button')].find(x=>x.getAttribute('aria-current')==='page');focus?.focus();};nav.append(b);}button('上一页',Math.max(1,page-1),page===1);const pages=[...new Set([1,max,page-1,page,page+1].filter(n=>n>=1&&n<=max))].sort((a,b)=>a-b);let prev=0;for(const n of pages){if(n-prev>1){const e=document.createElement('span');e.className='ellipsis';e.textContent='…';nav.append(e);}button(String(n),n,false,n===page);prev=n;}button('下一页',Math.min(max,page+1),page===max);return history.slice(start,start+PAGE_SIZE);}
+const liveOps=()=>[...ops.values()].filter(o=>o.state==='running'||o.state==='unknown');
+const unknown=()=>liveOps().some(o=>o.state==='unknown');
+const safeText=txt=>$('reason').textContent=txt;
+function taskOptions(){const selector=$('taskChoice');const previous=selector.value;selector.replaceChildren();const active=[...ops.values()].filter(o=>o.state==='running');if(!active.length){const option=document.createElement('option');option.textContent='暂无运行任务';selector.append(option);}else for(const o of active){const option=document.createElement('option');option.value=o.key;option.textContent=o.name;selector.append(option);}
+ if(active.some(o=>o.key===previous))selector.value=previous;selector.disabled=!active.length;
+ for(const n of ['success','reject','unknown'])$(n).disabled=!active.length;}
+function render(){const tbody=$('stages');tbody.replaceChildren();
+ for(const [key,name,supported] of stages){const own=ops.get(key);const tr=document.createElement('tr');tr.className='ops-row';const th=document.createElement('th');th.scope='row';th.className='stageName';th.textContent=name;const td=document.createElement('td'),buttons=document.createElement('div');buttons.className='opbuttons';const setting=document.createElement('button');setting.textContent='设置';setting.addEventListener('click',()=>safeText('示例：设置入口沿用原界面；有未结束的任务时不能更改本次配置快照。'));if(liveOps().length)setting.disabled=true;buttons.append(setting);
+ const btn=document.createElement('button');btn.className='restart danger';btn.setAttribute('aria-label','重启 '+name);
+ if(own&&(own.state==='running'||own.state==='unknown')){tr.classList.add('active');btn.disabled=true;btn.classList.add('active');btn.textContent=own.state==='running'?'重启中':'结果不确定';btn.setAttribute('aria-label',name+' '+btn.textContent);}
+ else{btn.textContent='重启';if(!supported||unknown()){btn.setAttribute('aria-disabled','true');btn.classList.remove('danger');const why=!supported?'Head 重启需要整个流水线协调停止和启动；不支持这里的独立重启。':'存在结果不确定的运维操作，禁止新增任务；运行中的其他任务继续核查。';btn.title=why;btn.addEventListener('click',()=>safeText(why));btn.addEventListener('focus',()=>safeText(why));}else btn.addEventListener('click',()=>ask(key,name,btn));}
+ buttons.append(btn);td.append(buttons);tr.append(th,td);tbody.append(tr);}
+ $('resume').disabled=!!liveOps().length;$('resumeLocal').disabled=!!liveOps().length;taskOptions();
+ $('activeCount').textContent='进行中 '+liveOps().filter(o=>o.state==='running').length+' 项 · 结果不确定 '+liveOps().filter(o=>o.state==='unknown').length+' 项';const visible=paginate();const outside=liveOps().filter(record=>!visible.some(item=>item.serial===record.serial));$('offPage').hidden=!outside.length;$('offPage').replaceChildren();if(outside.length){const title=document.createElement('h3');title.textContent='未结束任务';$('offPage').append(title);for(const record of outside){const item=document.createElement('p');item.textContent=record.name+' · '+(record.state==='unknown'?'结果不确定':'重启中');$('offPage').append(item);}}$('records').replaceChildren();if(!visible.length){const p=document.createElement('p');p.className='muted';p.textContent='暂无运维操作';$('records').append(p);}else for(const record of visible){const item=document.createElement('article');item.className='opRecord';const line=document.createElement('div');line.className='title';const b=document.createElement('b');b.textContent=record.name+' · '+record.replica;const badge=document.createElement('span');badge.className='opstatus '+({running:'warn',success:'success',rejected:'error',unknown:'warn'}[record.state]||'');badge.textContent={running:'重启或等待注册',success:record.key.endsWith('-api')?'Worker 通信就绪':'Stage 已恢复可路由',rejected:'已拒绝',unknown:'结果不确定'}[record.state];line.append(b,badge);item.append(line);const time=document.createElement('div');time.className='record-time';time.textContent='操作者 #1 · '+dateText(record.createdAt);item.append(time);const detail=document.createElement('small');detail.textContent=record.state==='unknown'?'请核查实际容器和 Native 状态，不要盲目重复重启。':record.state==='rejected'?'未执行重启 · 示例：基线就绪不可用':record.state==='success'?(record.key.endsWith('-api')?'已确认目标 Worker 新一代、健康及 Head 到 Worker 通信；真实供应商调用仍需验证。':'已确认同代目标恢复可路由；实际推理仍需验证。'):'等待 Node Agent 返回并确认重新注册。';item.append(detail);$('records').append(item);}
+}
+function ask(key,name,button){target={key,name,replica:'demo-'+(stages.findIndex(x=>x[0]===key)+1).toString().padStart(2,'0')};returnFocus=button;odDialog($('confirm'),{title:'确认重启 Stage',danger:true,submit:'确认重启',content:'<dl><dt>实例</dt><dd>demo-node-a</dd><dt>Stage</dt><dd>'+name+'</dd><dt>容器</dt><dd><code>'+target.replica+'</code></dd></dl><p class="info">请确认已经断开活动会话。重启仅限目标容器，其他独立 Stage 可以并行重启；Head 或整条 Pipeline 运维必须排他。Native Stage 重新注册可能需要数分钟，API Worker 须验证通信。</p>'});}
+$('confirm').onclick=e=>{if(e.target.closest('[data-do="close"]'))$('confirm').close()};
+$('confirm').onclose=()=>{if(returnFocus?.isConnected)returnFocus.focus()};
+$('confirm').onsubmit=e=>{e.preventDefault();if(!target||unknown()||liveOps().some(x=>x.key===target.key))return;const newOp={...target,state:'running',serial:++serial,createdAt:new Date().toISOString()};ops.set(newOp.key,newOp);history.unshift(newOp);page=1;target=null;$('confirm').close();safeText(newOp.name+' 正在重启；其他符合条件的 Stage 可独立操作。');render();$('taskChoice').value=newOp.key;$('records').setAttribute('tabindex','-1');$('records').focus();};
+function end(state){const op=ops.get($('taskChoice').value);if(!op||op.state!=='running')return;const updated={...op,state};ops.set(op.key,updated);history=history.map(x=>x.serial===op.serial?updated:x);render();safeText(state==='unknown'?'结果不确定，禁止新增任务；已有并行任务继续核查，恢复接入保持禁用。':state==='success'?op.name+' 已确认完成；其他运行中任务按自身状态继续。':op.name+' 已被明确拒绝，其他任务不受影响。');}
+$('success').onclick=()=>end('success');$('reject').onclick=()=>end('rejected');$('unknown').onclick=()=>end('unknown');$('reset').onclick=()=>{ops.clear();history=historical.slice();page=1;target=null;safeText('');render();};
+$('refresh').onclick=()=>{render();safeText('已刷新当前页；进行中/结果不确定的任务仍独立跟踪。');};
+$('resume').onclick=$('resumeLocal').onclick=()=>safeText('演示不实际恢复接入；全部运维任务结束后仍需实际推理与容量读回验证，再人工恢复。');
+$('theme').onclick=()=>{const dark=document.documentElement.dataset.theme==='dark';document.documentElement.dataset.theme=dark?'light':'dark';$('theme').innerHTML=dark?icons.Moon:icons.Sun;};
+document.querySelectorAll('[data-icon]').forEach(node=>{node.innerHTML=icons[node.dataset.icon]||''});$('theme').innerHTML=icons.Moon;render();
+</script></body></html>

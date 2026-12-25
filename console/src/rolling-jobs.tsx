@@ -11,7 +11,7 @@ type Targets=ApiResponse<'/api/admin/inference/rolling-jobs/targets'>
 const terminal=(job:Job)=>['completed','failed','stopped'].includes(job.state)
 const labels:Record<Job['state'],string>={queued:'等待健康实例',draining:'正在排空',restarting:'重启与注册中',checking:'等待健康恢复',probing:'实际生成探测',restoring:'正在恢复接入',completed:'滚动重启完成',failed:'滚动任务失败',stopped:'滚动任务已停止'}
 
-export default function RollingJobs({session,service}:{session:Session;service:string}){
+export default function RollingJobs({session,service,restartBlocked=false}:{session:Session;service:string;restartBlocked?:boolean}){
   const enabled=service==='aura'||service==='cascade'
   const key=['rolling-jobs',session.user.id]
   const client=useQueryClient()
@@ -28,7 +28,7 @@ export default function RollingJobs({session,service}:{session:Session;service:s
   const guard=useRef(false)
   const stage=selected&&target?.stages.includes(selected)?selected:target?.stages[0]
   async function submit(){
-    if(!draft||guard.current)return
+    if(!draft||guard.current||restartBlocked)return
     guard.current=true
     setBusy(true)
     setError('')
@@ -63,8 +63,8 @@ export default function RollingJobs({session,service}:{session:Session;service:s
       <Alert type="error" message="无法读取滚动任务" action={<Button onClick={()=>{void targets.refetch();void history.refetch()}}>重试</Button>}/>:<>
         {active&&active.service!==service&&<Notice>其他服务正在滚动维护；同一身份域只允许一个任务。</Notice>}
         {target&&stage&&<div className="tools">
-          <Select aria-label="滚动重启 Stage" value={stage} disabled={!!active||busy} options={target.stages.map(value=>({value,label:value==='release'?'整实例版本发布':value}))} onChange={(v:Body['stage'])=>setSelected(v)}/>
-          <Button danger disabled={!!active||busy} onClick={()=>{setError('');setDraft({id:crypto.randomUUID().replaceAll('-',''),service:target.service,stage,confirm:true,...(stage==='release'?{expected_release_ref:target.release_ref}: {})})}}>{stage==='release'?'启动滚动版本发布':'启动滚动重启'}</Button>
+          <Select aria-label="滚动重启 Stage" value={stage} disabled={!!active||busy||restartBlocked} options={target.stages.map(value=>({value,label:value==='release'?'整实例版本发布':value}))} onChange={(v:Body['stage'])=>setSelected(v)}/>
+          <Button danger disabled={!!active||busy||restartBlocked} onClick={()=>{setError('');setDraft({id:crypto.randomUUID().replaceAll('-',''),service:target.service,stage,confirm:true,...(stage==='release'?{expected_release_ref:target.release_ref}: {})})}}>{stage==='release'?'启动滚动版本发布':'启动滚动重启'}</Button>
           <Button onClick={()=>{void history.refetch()}}>刷新任务</Button>
         </div>}
         {stage==='release'&&target?.release_image&&<section aria-label="批准的发布版本"><h3>批准的发布版本</h3><pre className="snippet">{target.release_image}</pre><Notice>每台宿主机须提前配置并拉取同一固定 digest。逐实例重建全部 Head/Stage；不更新控制台、WebUI 或部署配置，不自动回滚。</Notice></section>}
@@ -78,7 +78,7 @@ export default function RollingJobs({session,service}:{session:Session;service:s
           {!terminal(job)&&<Button danger disabled={busy||job.stop_requested} onClick={()=>{setError('');setStop(job)}}>{job.stop_requested?'停止请求已提交':'停止后续任务'}</Button>}
         </article>):<Notice>暂无自动滚动任务。</Notice>}
       </>}
-    <Dialog open={!!draft} danger title={draft?.stage==='release'?'确认启动滚动版本发布':'确认启动自动滚动重启'} okText="启动任务" confirmLoading={busy} closable={!busy} keyboard={!busy}
+    <Dialog open={!!draft} danger title={draft?.stage==='release'?'确认启动滚动版本发布':'确认启动自动滚动重启'} okText="启动任务" confirmLoading={busy} okButtonProps={{disabled:restartBlocked}} closable={!busy} keyboard={!busy}
       cancelButtonProps={{disabled:busy}} onCancel={()=>{if(!busy)setDraft(null)}} onOk={()=>{void submit()}}>
       <p>{draft?.stage==='release'?'整实例版本发布（Head 与全部 Native Stage）':'Stage：'+draft?.stage}。按以下顺序执行，每次只维护一个实例。</p>
       {draft?.stage==='release'&&<pre className="snippet">{target?.release_image}</pre>}

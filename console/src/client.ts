@@ -15,7 +15,7 @@ export const auditActorLabel=(id:number|null,username?:string|null)=>id==null?'�
 export const queries = new QueryClient({defaultOptions:{queries:{retry:false}}})
 
 export class ApiError extends Error {
-  constructor(message:string, readonly status:number){super(message)}
+  constructor(message:string, readonly status:number, readonly detail?:string){super(message)}
 }
 
 export async function request<T>(url: string, csrf?: string, change?: object, method?: 'POST'|'DELETE'|'PATCH', signal?: AbortSignal): Promise<T> {
@@ -74,6 +74,13 @@ export async function request<T>(url: string, csrf?: string, change?: object, me
       maintenance_draining:'仍有有效网关会话，请等待排空。',
       maintenance_stale:'维护状态已变更，请关闭弹窗并刷新。',
       maintenance_operation_unresolved:'仍有未解决的 Stage 运维任务，暂不能恢复接入或再次重启。',
+      maintenance_readiness_unverified:'重启后目标尚无新的、有效的运行及就绪观测，请刷新监控并完成核查后再恢复接入。',
+      maintenance_operation_target_changed:'维护期间实例或目标身份已变更，请先核查当前部署及运维记录。',
+      operation_in_progress:'目标已有未结束的运维任务，请刷新任务状态。',
+      stale_target:'目标运行状态或容器代际已变化，请刷新监控后重新确认。',
+      control_not_configured:'此实例未配置目标 Stage 的远程运维。',
+      control_upgrade_required:'此 Node Agent 版本尚不支持该 Worker 或并行重启。请更新 Node Agent 后刷新监控再试。',
+      invalid_generation:'目标容器代际无效，请刷新监控后重新确认。',
       provider_duplicate:'供应商名称、模型别名或模型标识重复。',
       provider_stale:'配置已变更，请刷新后重试。',
       provider_unconfigured:'请先配置并启用供应商。',
@@ -114,7 +121,7 @@ export async function request<T>(url: string, csrf?: string, change?: object, me
       csrf:'会话已更新，请刷新后重试。',
       admin_required:'当前账号没有管理权限。'
     }
-    throw new ApiError(messages[data.detail] || '请求失败，请稍后重试。', response.status)
+    throw new ApiError(messages[data.detail] || '请求失败，请稍后重试。',response.status,typeof data.detail==='string'?data.detail:undefined)
   }
   return response.status === 204 ? undefined as T : response.json()
 }

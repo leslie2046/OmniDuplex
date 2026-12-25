@@ -114,7 +114,8 @@
 .inferenceOperationTable .ant-table-tbody > tr > th[scope="row"] { background:var(--od-surface);color:var(--od-text);padding:var(--od-space-3) }
 .inferenceOperationTable .ant-table-tbody > tr:last-child > th[scope="row"] { border-block-end:0 }
 .inferenceOperationTable .ant-table-cell .ant-btn { min-height:var(--od-compact) }
-.inferenceOperationTable .ant-table-cell .ant-btn[aria-disabled="true"] {
+.inferenceOperationPagination .ant-pagination { display:flex;flex-wrap:wrap;max-width:100%;gap:var(--od-space-1) }
+.inferenceOperationTable .ant-table-cell .ant-btn:is([aria-disabled="true"],:disabled):not(.ant-btn-link) {
   color:var(--od-muted);background:var(--od-bg);border-color:var(--od-line);cursor:not-allowed
 }
 @media(max-width:1000px){.inferenceOperationTable .ant-table-cell .ant-btn { min-height:var(--od-hit);min-width:var(--od-hit) }}
