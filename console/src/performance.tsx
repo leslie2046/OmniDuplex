@@ -1,5 +1,5 @@
 import {offset,toolStart,type HistoryTurn} from './history-turns'
-import {formatWaterfallTime} from './waterfall-viewport'
+import {formatWaterfallTime,observedEnd} from './waterfall-viewport'
 import { Button, CopyButton, Icon, Notice } from './ui'
 import { formatTime } from './client'
 import type { BrowserPlaybackMetrics } from './browser-playback'
@@ -42,25 +42,32 @@ export function responseStages(stages:Record<string,Stage>,model?:string|null){
   })
 }
 
-function Waterfall({stages,model,requestScoped=false}:{stages:Record<string,Stage>;model?:string|null;requestScoped?:boolean}){
+function Waterfall({stages,model,requestNumber}:{stages:Record<string,Stage>;model?:string|null;requestNumber?:number}){
   const rows=responseStages(stages,model)
-  if(!rows.length)return <small className="sessionStageMissing">本响应未上报 Stage 观测</small>
-  const scale=Math.max(1,...rows.flatMap(r=>[r.start??0,r.first??0,r.end??0]))
-  const x=(v:number)=>v/scale*360
-  return <div className="perfStages">
-    <figure className="perfWaterfall"><figcaption>{requestScoped?'Stage 瀑布图 · 原生请求零点（ms）':'Stage 瀑布图 · 兼容响应汇总（ms）'}</figcaption>
-      <svg viewBox={'0 0 360 '+(24+rows.length*34)} role="img" aria-label="各阶段提交、首输出、完成时间">
-        {[0,1,2,3,4].map(i=><g key={i}><path d={'M'+(i*90)+' 20 V'+(24+rows.length*34)} className="perfGridLine"/><text x={i*90} y="13" textAnchor={i===0?'start':i===4?'end':'middle'}>{Math.round(scale*i/4)}</text></g>)}
-        {rows.map((r,i)=><g key={r.id}>
-          {r.start!==null&&r.end!==null&&<rect x={x(r.start)} y={28+i*34} width={Math.max(0,x(r.end)-x(r.start))} height="20" rx="3" className={r.complete?'perfComplete':'perfPartial'}/>}
-          {r.start!==null&&r.first!==null&&<rect x={x(r.start)} y={28+i*34} width={Math.max(0,x(r.first)-x(r.start))} height="20" rx="3" className="perfWait"/>}
-          {r.first!==null&&<path d={'M'+x(r.first)+' '+(25+i*34)+' v26'} className="perfFirst"/>}
-        </g>)}
-      </svg>
-      <div className="perfLegend">{rows.map(r=><div key={r.id} data-stage-id={r.stageId}><b title={'Stage '+r.stageId}>{r.label}</b><small>提交 {ms(r.start)} · 首输出 {ms(r.first)} · {r.complete?'完成':'末次观测'} {ms(r.end)} · 耗时 {r.start!==null&&r.end!==null?(r.complete?'':'≥ ')+ms(r.end-r.start):'—'}</small></div>)}</div>
-    </figure>
-    <Notice>条形为已观测区间，竖线为首输出。未完成或无可靠边界不补齐。{requestScoped?'该请求的原生时钟与网关独立。':'旧版响应汇总可能包含多个原生请求，不保证共用请求零点。'}</Notice>
-  </div>
+  const max=observedEnd(rows)
+  const scale=Math.max(1,max??0)
+  const x=(v:number)=>v/scale*100
+  return <figure className="perfWaterfall">
+    <figcaption>{requestNumber===undefined?'Stage 瀑布图 · 兼容响应汇总':'原生请求 '+requestNumber+' · Stage 瀑布图（独立零点）'}</figcaption>
+    {!rows.length?<small className="sessionStageMissing">本响应未上报 Stage 观测</small>:<>
+      <div className="perfStageAxis"><small>阶段</small><small>{formatWaterfallTime(0,true)}<span>{max!==null&&max>0?formatWaterfallTime(max/2,true):''}</span>{formatWaterfallTime(max,true)}</small><small>耗时</small></div>
+      <div className="perfLegend">{rows.map(r=>{
+        const duration=r.start!==null&&r.end!==null?(r.complete?'':'≥ ')+formatWaterfallTime(r.end-r.start):'—'
+        return <details key={r.id} className="perfStage" data-stage-id={r.stageId}>
+          <summary className="perfStageRow">
+            <b title={'Stage '+r.stageId}>{r.asr?'语音识别（'+r.label+'）':r.label}</b>
+            <svg viewBox="0 0 100 20" preserveAspectRatio="none" role="img" aria-label="各阶段提交、首输出、完成时间">
+              <rect x="0" y="4" width="100" height="12" rx="1" className="perfTrack"/>
+              {r.start!==null&&r.end!==null&&<rect x={x(r.start)} y="4" width={Math.max(0,x(r.end)-x(r.start))} height="12" rx="1" className={r.complete?'perfComplete':'perfPartial'}/>}
+              {r.start!==null&&r.first!==null&&<rect x={x(r.start)} y="4" width={Math.max(0,x(r.first)-x(r.start))} height="12" rx="1" className="perfWait"/>}
+              {r.first!==null&&<path d={'M'+x(r.first)+' 1 v18'} className="perfFirst" vectorEffect="non-scaling-stroke"/>}
+            </svg><span className="perfDuration">{duration}<Icon name="ChevronDown"/></span>
+          </summary>
+          <small className="perfStageTimes">提交 {formatWaterfallTime(r.start)} · 首输出 {formatWaterfallTime(r.first)} · {r.complete?'完成':'末次观测'} {formatWaterfallTime(r.end)} · 耗时 {duration}</small>
+        </details>
+      })}</div>
+    </>}
+  </figure>
 }
 
 function TraceId({label,value}:{label:string;value:string}){
@@ -69,12 +76,11 @@ function TraceId({label,value}:{label:string;value:string}){
 }
 
 function NativeRequests({detail,model}:{detail:TraceDetail;model?:string|null}){
-  return <section className="perfSection" aria-label="原生请求 Trace"><h3>原生请求 Trace</h3>
-    <small>已关联 {detail.native_requests.length} 个独立原生请求。每个请求使用自己的时间轴。</small>
+  return <section className="perfSection" aria-label="原生请求 Trace">
     {detail.native_requests.map((r,i)=><section className="perfResponse" key={r.request_ref}>
-      <b>原生请求 {i+1}</b>
-      <Waterfall stages={r.stages} model={model} requestScoped/>
+      <Waterfall stages={r.stages} model={model} requestNumber={i+1}/>
     </section>)}
+    <small>各原生请求时钟与网关独立。条形为观测区间，竖线为首输出；未完成或缺测不补齐。</small>
     {detail.native_requests_truncated&&<Notice>该响应超过 8 个原生请求，仅保留前 8 个已关联请求的观测。</Notice>}
   </section>
 }
@@ -101,11 +107,8 @@ function TurnChart({turn}:{turn:HistoryTurn}){
       parallel=' · 并行 '+formatWaterfallTime(Math.max(...ends)-Math.min(...starts))
     sections.push({name:'第 '+(++batch)+' 批工具'+parallel,segments})
   }
-  if(!turn.ignored)sections.push({name:'整轮首包',segments:[
-    {name:'首字',start:0,length:turn.firstText,kind:'first'},
-    {name:'首音',start:0,length:turn.firstAudio,kind:'first'}]})
   const segments=sections.flatMap(g=>g.segments)
-  const limit=Math.max(0,...segments.map(s=>valid(s.start)&&valid(s.length)?s.start+s.length:0))
+  const limit=Math.max(0,turn.firstText??0,turn.firstAudio??0,turn.end??0,...segments.map(s=>valid(s.start)&&valid(s.length)?s.start+s.length:0))
   const scale=Math.max(1,limit)
   return <section className="historyChart">
     <h3>整轮性能瀑布图<small>{turn.ignored?'未生成回复':turn.parts.length+' 次响应 · '+turn.parts.reduce((n,p)=>n+p.calls.length,0)+' 次工具调用'}</small></h3>
@@ -120,7 +123,7 @@ function TurnChart({turn}:{turn:HistoryTurn}){
         </svg><span>{formatWaterfallTime(length)}</span></div>)}
     </div>)}
     <small>{turn.ignored?'明确判定无需回应，本轮到此结束。':
-      (turn.parts[0].trace.origin==='text'?'从文字提交起算。':'从网关收到 ASR 完成事件起算。')+
+      (turn.parts[0].trace.origin==='text'?'从文字提交起算。':'从网关收到 ASR 最终转写起算，不包含语音识别耗时。')+
       (batch?'工具位置按服务端记录估算，并行耗时不累加。':'')}
       {segments.some(s=>!valid(s.start))&&'缺少时间锚点的阶段不绘制位置。'}</small>
   </section>
@@ -145,10 +148,15 @@ export function HistoryPerformance({rows,index,model,onSelect,onClose}:{
     {turn.input&&!turn.ignored&&<div className="sessionMetrics">{metric('首字 TTFT',turn.firstText)}{metric('首音 TTFA',turn.firstAudio)}
       {metric(turn.interrupted?'打断时刻（估算）':last?.status==='cancelled'?'取消时刻':'整轮结束',turn.end)}</div>}
     {turn.input&&<TurnChart turn={turn}/>}
-    {turn.parts.map(({trace},i)=><section className="nativeHistory" key={trace.id}>
-      <div className="traceGroupHeading"><b>请求 {i+1} · {status[trace.status]||'未知'}</b><small>网关与原生阶段</small></div>
-      <RequestDetails row={trace} model={model}/>
-    </section>)}
+    {turn.parts.length>0&&<section className="perfRequests" aria-label="请求与 Stage 明细"><h3>请求与 Stage 明细</h3>
+      {turn.parts.map(({trace},i)=><section className="perfRequest" key={trace.id} aria-label={'请求 '+(i+1)}>
+        <div className="traceGroupHeading"><b>请求 {i+1} · {status[trace.status]||'未知'}</b></div>
+        <RequestDetails row={trace} model={model} orphan={!turn.input} asrMissing={i===0&&trace.origin==='asr'&&!turn.parts.some(({trace:t})=>{
+          const requests=t.trace_detail?.native_requests
+          return requests?.length?requests.some(r=>responseStages(r.stages,model).some(s=>s.asr)):responseStages(t.stages,model).some(s=>s.asr)
+        })}/>
+      </section>)}
+    </section>}
     <section className="traceIds" aria-label="关联 ID">
       <h3>关联 ID</h3>
       {turn.input&&<TraceId label="输入关联 ID" value={turn.input}/>}
@@ -164,7 +172,7 @@ export function HistoryPerformance({rows,index,model,onSelect,onClose}:{
   </div>
 }
 
-function RequestDetails({row,model}:{row:PersistedTrace;model?:string|null}){
+function RequestDetails({row,model,orphan,asrMissing}:{row:PersistedTrace;model?:string|null;orphan:boolean;asrMissing:boolean}){
   const detail=row.trace_detail,g=detail?.gateway
   const events:[string,number|null][] = g ? [
     ['轮次结束',g.endpoint_ms],[row.origin==='text'?'文字提交':'ASR 完成',g.input_ms],
@@ -172,23 +180,24 @@ function RequestDetails({row,model}:{row:PersistedTrace;model?:string|null}){
     ['首音频包',g.first_audio_ms],['响应结束',g.response_end_ms]
   ] : []
   events.sort((a,b)=>(a[1]??Infinity)-(b[1]??Infinity))
-  const scale=Math.max(1,...events.map(([,v])=>v??0))
-  return <div>
-    <small>{formatTime(row.started_at)} · 首字 {ms(row.ttft_ms)} · 首音 {ms(row.ttfa_ms)}</small>
-    {g&&<section aria-label="网关响应时间轴"><h3>网关时间轴<small>从最早关联事件起算</small></h3>
-      <div className="sessionTiming" role="img" aria-label="网关事件时间轴">
-        {events.map(([name,time])=><div key={name} className={name==='首文本'||name==='首音频包'?'firstOutput':''}>{name}
-          <svg viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden>
-            <line x1="0" x2="100" y1="4" y2="4" stroke="var(--od-bg)" strokeWidth="6"/>
-            {time!=null&&<line x1="0" x2={100*time/scale} y1="4" y2="4" stroke="currentColor" strokeWidth="6"/>}
-          </svg><span>{ms(time)}</span></div>)}
-      </div>
-    </section>}
-    <dl><dt>轮次结束事件 → 首音</dt><dd>{ms(row.endpoint_to_audio_ms)}</dd>
-      <dt>输入 / 输出 Token</dt><dd>{row.input_tokens??'—'} / {row.output_tokens??'—'}</dd></dl>
-    {detail?.native_requests.length?<section className="nativeHistory" key={row.id}>
-      <div className="traceGroupHeading"><b>原生请求 · {detail.native_requests.length} 个</b></div>
-      <NativeRequests detail={detail} model={model}/></section>:
-      <Waterfall stages={row.stages} model={model}/>}
-  </div>
+  return <>
+    <div className="perfRequestMeta"><small>{formatTime(row.started_at)}</small>
+      {orphan&&<small>首字 {formatWaterfallTime(row.ttft_ms)} · 首音 {formatWaterfallTime(row.ttfa_ms)}</small>}
+      <dl><dt>输入 / 输出 Token</dt><dd>{row.input_tokens??'—'} / {row.output_tokens??'—'}</dd>
+        <dt>原生请求</dt><dd>{detail?.native_requests?.length?detail.native_requests.length+' 个':'未记录'}</dd></dl>
+    </div>
+    <details className="perfGateway" aria-label="网关响应时间轴">
+      <summary>网关时间轴明细<Icon name="ChevronDown"/></summary>
+      <small>{g?'从最早关联事件起算。以下为事件时刻，不是阶段耗时。':'未上报网关时间轴。'}</small>
+      <dl className="perfGatewayEvents">{events.map(([name,time])=><div key={name}><dt>{name}</dt><dd>{formatWaterfallTime(time)}</dd></div>)}
+        <div><dt>轮次结束事件 → 首音</dt><dd>{formatWaterfallTime(row.endpoint_to_audio_ms)}</dd></div>
+        <div><dt>本响应首字 / 首音</dt><dd>{formatWaterfallTime(row.ttft_ms)} / {formatWaterfallTime(row.ttfa_ms)}</dd></div>
+      </dl>
+    </details>
+    {detail?.native_requests?.length?<NativeRequests detail={detail} model={model}/>:<>
+      <Waterfall stages={row.stages} model={model}/>
+      {Object.keys(row.stages).length>0&&<small>旧版响应汇总可能包含多个原生请求，不保证共用请求零点。</small>}
+    </>}
+    {asrMissing&&<small>语音识别耗时 —（未上报）</small>}
+  </>
 }

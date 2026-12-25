@@ -1,18 +1,42 @@
-.perfSection,.perfStages,.perfLegend { display:grid;gap:var(--od-space-3);min-width:0 }
-.perfResponse { border-top:1px solid var(--od-line);padding-block:var(--od-space-3);overflow-wrap:anywhere }
-.perfResponse dl { display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--od-space-2) }
-.perfResponse dd { margin:0;overflow-wrap:anywhere }
+.perfSection,.perfLegend,.perfRequests,.perfRequest { display:grid;gap:var(--od-space-2);min-width:0 }
+.perfRequest { border:1px solid var(--od-line);border-radius:var(--od-control-radius);padding:var(--od-space-3);overflow-wrap:anywhere }
+.perfResponse+.perfResponse { border-top:1px solid var(--od-line);padding-top:var(--od-space-2) }
+.perfRequestMeta { display:flex;align-items:baseline;gap:var(--od-space-2);flex-wrap:wrap }
+.sessionPerformance .perfRequestMeta dl { display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--od-space-1) var(--od-space-2);margin:0;font-size:var(--od-caption) }
+.perfRequestMeta dd,.perfGatewayEvents dd { margin:0;font-variant-numeric:tabular-nums }
+.perfGateway { border-top:1px solid var(--od-line);border-bottom:1px solid var(--od-line) }
+.perfGateway>summary,.perfStage>summary { list-style:none;cursor:pointer }
+.perfGateway>summary::-webkit-details-marker,.perfStage>summary::-webkit-details-marker { display:none }
+.perfGateway>summary { display:flex;justify-content:space-between;align-items:center;gap:var(--od-space-2);min-height:var(--od-control);font-weight:600 }
+.perfGateway[open]>summary>svg,.perfStage[open] .perfDuration svg { transform:rotate(180deg) }
+.sessionPerformance .perfGatewayEvents { display:grid;gap:var(--od-space-1);margin:var(--od-space-2) 0 var(--od-space-3);font-size:var(--od-caption) }
+.perfGatewayEvents>div { display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--od-space-2);align-items:baseline }
+.perfGatewayEvents dd { text-align:end }
 .perfWaterfall { margin:0;min-width:0 }
-.perfWaterfall>svg { width:100%;display:block;color:var(--od-muted) }
-.perfWaterfall text { fill:currentColor;font-size:var(--od-caption) }
-.perfGridLine { stroke:var(--od-line);fill:none }
-.perfComplete,.perfPartial { fill:var(--od-link);opacity:.7 }
+.perfWaterfall figcaption { font-size:var(--od-caption);font-weight:600;margin-bottom:var(--od-space-1) }
+.perfStageAxis,.perfStageRow { display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,2fr) minmax(0,1fr);align-items:center;gap:var(--od-space-2);font-size:var(--od-caption);font-variant-numeric:tabular-nums }
+.perfStageAxis>small:nth-child(2) { display:flex;justify-content:space-between;gap:var(--od-space-1);white-space:nowrap;overflow:hidden }
+.perfStageAxis>small:last-child { text-align:end }
+.perfStageRow { min-height:var(--od-compact) }
+.perfStageRow>b { overflow-wrap:anywhere }
+.perfStageRow>svg { display:block;width:100%;height:var(--od-compact);min-width:0 }
+.perfDuration { display:flex;justify-content:flex-end;gap:var(--od-space-1);align-items:center;min-width:0;overflow-wrap:anywhere;text-align:end }
+.perfDuration svg { flex:none;width:var(--od-space-4);height:var(--od-space-4);color:var(--od-muted) }
+.perfTrack { fill:var(--od-bg) }
+.perfComplete,.perfPartial { fill:var(--od-chart-line);opacity:.75 }
 .perfPartial { opacity:.35 }
-.perfWait { fill:var(--od-bg);opacity:.8 }
+.perfWait { fill:var(--od-chart-fade) }
 .perfFirst { stroke:var(--od-text);stroke-width:1.5 }
-.perfLegend>div { display:grid;gap:var(--od-space-1) }
-
-
+.perfStageTimes { display:block;padding:0 0 var(--od-space-2);overflow-wrap:anywhere;font-variant-numeric:tabular-nums }
+.perfLegend { gap:0 }
+.perfWaterfall .sessionStageMissing { display:block;margin:0;border:0;padding:0 }
+@media(max-width:600px) {
+  .perfStageAxis>small:nth-child(2)>span { display:none }
+  .perfRequest { padding:var(--od-space-2) }
+}
+@media(max-width:1000px),(pointer:coarse) {
+  .perfStageRow { min-height:var(--od-hit) }
+}
 .traceGroupHeading { display:flex;justify-content:space-between;gap:var(--od-space-2);align-items:center;flex-wrap:wrap;min-height:var(--od-control) }
 .traceId { display:grid;gap:var(--od-space-1);min-width:0 }
 .traceIdValue { display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:0 var(--od-space-1) }
