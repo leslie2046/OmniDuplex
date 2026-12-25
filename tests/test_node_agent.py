@@ -239,6 +239,96 @@ class CapacityTests(unittest.TestCase):
                 store.guard_restart('asr')
                 with self.assertRaises(control.Rejected):store.rollback('head')
 
+    def test_restart_capacity_refusal_is_durable_and_correlated(self):
+        import time
+        from http.client import HTTPConnection
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            lock = root / "maintenance.lock"
+            lock.touch()
+            credential = node_agent.credential(root, "one", "control")
+            store = CapacityStore("one", "cascade_shared", "cascade_judge_9b", root)
+            config.write(root, {"version": 1, "project": "one", "profile": "cascade_shared", "revision": 1,
+                                "values": {"head": 5, "asr": 8}, "previous": {"head": 4, "asr": 10}})
+            readback = {"rows": [{"service": "head", "effective": 4}, {"service": "asr", "effective": 10}]}
+            journal = node_agent.control.Journal(root / "one" / "control", "one", "cascade_judge_9b",
+                                                  execute=store.restart)
+            routes = {("one", "control"): node_agent.control.handler(journal, credential, store)}
+            restart = Mock(return_value={"state": "service_routable"})
+            with (patch.object(node_agent.control, "MAINTENANCE_LOCK", lock),
+                  patch.object(store, "inspect", return_value=readback) as inspect,
+                  patch.object(control, "restart", restart),
+                  ThreadingHTTPServer(("127.0.0.1", 0), node_agent.router(routes)) as server):
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    def request(path, body=None):
+                        req = urllib.request.Request(
+                            f"http://127.0.0.1:{server.server_port}/projects/one/v1/control/{path}",
+                            headers={"Authorization": "Bearer " + credential, "Content-Type": "application/json"},
+                            data=json.dumps(body).encode() if body is not None else None)
+                        with urllib.request.urlopen(req, timeout=3) as response:
+                            return response.status, json.load(response)
+                    def terminal(op_id):
+                        deadline = time.monotonic() + 3
+                        while time.monotonic() < deadline:
+                            try:
+                                status, result = request("operations/" + op_id)
+                            except urllib.error.HTTPError as exc:
+                                if exc.code != 404:
+                                    raise
+                                time.sleep(.01)
+                                continue
+                            self.assertEqual(status, 200)
+                            if result["state"] != "running":
+                                return result
+                            time.sleep(.01)
+                        self.fail("Journal did not record a terminal result")
+                    body = dict(id="1"*32, service="asr", replica="a"*12,
+                                started_at="2026-12-25T00:00:00+00:00", confirm=True)
+                    for op_id in ("1"*32, "2"*32):
+                        intent = dict(body, id=op_id)
+                        if op_id == "1"*32:
+                            status, _ = request("restart", intent)
+                            self.assertEqual(status, 202)
+                        else:
+                            # Send the entire POST then drop the transport before reading.
+                            # Polling by the exact ID must recover the durable refusal.
+                            connection = HTTPConnection("127.0.0.1", server.server_port, timeout=3)
+                            connection.request("POST", "/projects/one/v1/control/restart",
+                                               body=json.dumps(intent),
+                                               headers={"Authorization": "Bearer " + credential,
+                                                        "Content-Type": "application/json"})
+                            connection.close()
+                        result = terminal(op_id)
+                        self.assertEqual((result["id"], result["service"], result["replica"],
+                                          result["state"], result["code"], result["readiness_verified"]),
+                                         (op_id, "asr", body["replica"], "rejected",
+                                          "pipeline_restart_required", False))
+                        self.assertEqual(request("restart", intent), (202, result))
+                    restart.assert_not_called()
+                    self.assertEqual(inspect.call_count, 2)  # exactly one check per accepted intent
+                    # A supported API Worker is independent of Native pending capacity.
+                    worker = dict(body, id="3"*32, service="asr-api")
+                    self.assertEqual(request("restart", worker)[0], 202)
+                    self.assertEqual(terminal(worker["id"])["state"], "service_routable")
+                    restart.assert_called_once_with("one", "cascade_judge_9b", "asr-api",
+                                                    body["replica"], body["started_at"])
+                    restart.reset_mock()
+                    # A competing maintenance lock must remain a durable refusal.
+                    with node_agent.control.maintenance_lock(lock):
+                        blocked = dict(body, id="4"*32)
+                        self.assertEqual(request("restart", blocked)[0], 202)
+                        self.assertEqual(terminal(blocked["id"])["code"], "maintenance_in_progress")
+                    restart.assert_not_called()
+                    with self.assertRaises(urllib.error.HTTPError) as missing:
+                        request("operations/" + "5"*32)
+                    self.assertEqual(missing.exception.code, 404)
+                finally:
+                    server.shutdown()
+                    thread.join()
+
     def test_invalid_targets_and_corrupt_config(self):
         for value in (True,-1,0,129,'5'):
             with self.assertRaises(ValueError): config.validate_values('cascade_shared',{'tts-api':value})
@@ -263,5 +353,3 @@ class CapacityTests(unittest.TestCase):
         source={'pipeline':'omniduplex_cascade_judged','duplex_session':{'max_sessions':4},'stages':[{'stage_id':2,'max_num_seqs':1,'model':'fixed'}]}
         self.assertTrue(config.apply_native(source,{'profile':'cascade_shared','values':{'head':6,'llm':3}}))
         self.assertEqual(source,{'pipeline':'omniduplex_cascade_judged','duplex_session':{'max_sessions':6},'stages':[{'stage_id':2,'max_num_seqs':3,'model':'fixed'}]})
-
-
