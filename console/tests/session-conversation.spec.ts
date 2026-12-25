@@ -82,13 +82,14 @@ for(const mobile of [false,true])test.describe(mobile?'触屏':'鼠标',()=>{
     await expect(panel.locator(':scope > :last-child')).toHaveClass('traceIds')
     const input=panel.getByRole('region',{name:'关联 ID',exact:true}).locator('.traceId').filter({has:page.getByText('输入关联 ID',{exact:true})})
     await expect(input.locator('code')).toHaveText('u1')
-    await expect(panel.locator('details')).toHaveCount(0)
+    await expect(panel.locator('details.perfGateway')).toHaveCount(1)
+    await expect(panel.locator('details[open]')).toHaveCount(0)
     await input.getByRole('button',{name:'复制输入关联 ID'}).press('Enter')
     await expect(input.getByRole('status')).toHaveText('已复制')
     expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe('u1')
     await expect(panel.getByText('Token 来源',{exact:true})).toHaveCount(0)
     await expect(panel.getByText('响应关联 ID',{exact:true})).toBeVisible()
-    await expect(panel.getByText('ASR',{exact:true})).toBeVisible()
+    await expect(panel.getByText('语音识别（ASR）',{exact:true})).toBeVisible()
     expect(asrReads).toEqual([])
     await expect(panel.getByRole('button',{name:'下一轮'})).toBeVisible()
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy()
@@ -159,6 +160,8 @@ for(const profile of ['cascade','aura',null] as const){
     await expect(stage(2).locator('b')).toHaveText(profile==='cascade'?'LLM':profile==='aura'?'Talker':'Stage 2')
     await expect(stage(5).locator('b')).toHaveText(profile==='cascade'?'API 语音合成':'Stage 5')
     await expect(stage(1).locator('b')).toHaveAttribute('title','Stage 1')
+    await expect(stage(5).locator('.perfDuration')).toHaveText('8 ms')
+    await stage(5).locator('summary').press('Enter')
     await expect(stage(5)).toContainText('提交 12 ms · 首输出 16 ms · 完成 20 ms · 耗时 8 ms')
   })
 }
@@ -196,7 +199,9 @@ test('两批工具、已取消续答、忽略后的文字和未关联回复独�
   await expect(panel.getByRole('button',{name:'复制原生请求 ID'})).toHaveCount(3)
   await expect(panel.locator('.traceId')).toHaveCount(7)
   await expect(panel.locator('.perfResponse .traceId')).toHaveCount(0)
-  await expect(panel.locator('details')).toHaveCount(0)
+  await expect(panel.locator('details.perfGateway')).toHaveCount(3)
+  await expect(panel.locator('details.perfStage')).toHaveCount(4)
+  await expect(panel.locator('details[open]')).toHaveCount(0)
   for(const id of ['r0','r1','r2']){
     await responses.filter({has:page.getByText(id,{exact:true})}).getByRole('button',{name:'复制响应关联 ID'}).press('Enter')
     expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(id)
@@ -238,4 +243,34 @@ test('中途打断的工具保留原轮次，迟到记录不污染下一轮',asy
   await expect(panel).toContainText('第 2 轮')
   await expect(panel).not.toContainText('get_weather')
   await expect(panel.locator('.sessionMetrics b').first()).toHaveText('625 ms')
+})
+
+
+for(const scenario of ['local','api','missing','text'] as const)test('精简整轮性能：ASR 独立观测与缺测 · '+scenario,async({page})=>{
+  await fixture(page)
+  const root='**/api/me/sessions/ses_demo'
+  const observed={omni_observed_submit_ms:0,omni_observed_first_ms:410,omni_observed_finish_ms:410}
+  const stages=scenario==='local'?{'0':observed}:scenario==='api'?{'0':{...observed,omni_api_asr_completed:true,omni_api_asr_total_ms:598,omni_observed_first_ms:598,omni_observed_finish_ms:598}}:{}
+  await page.route(root+'/responses?*',r=>r.fulfill({json:{model:'cascade',trace_enabled:true,mcp_trace_enabled:false,total:1,items:[{
+    ...traces[0],origin:scenario==='text'?'text':'asr',stages:{},trace_detail:{
+      native_requests:scenario==='missing'?[]:[{request_ref:'a'.repeat(64),stages}],
+      native_requests_truncated:false,gateway:{input_ms:0,endpoint_ms:null,response_created_ms:10,first_text_ms:624,first_audio_ms:908,response_end_ms:4312}}}]}}))
+  await page.goto('/sessions/ses_demo')
+  await page.locator('.historyResponse').first().getByRole('button',{name:'性能详情'}).click()
+  const panel=page.locator('.sessionPerformance')
+  await expect(panel.locator('.sessionMetrics b')).toHaveText(['624 ms','908 ms','4.312 s'])
+  await expect(panel.getByText('整轮首包',{exact:true})).toHaveCount(0)
+  await expect(panel.locator('.perfGateway')).not.toHaveAttribute('open','')
+  const stage=panel.locator('.perfStage[data-stage-id="0"]')
+  if(scenario==='local'||scenario==='api'){
+    await expect(stage.locator('b')).toHaveText(scenario==='api'?'语音识别（API ASR）':'语音识别（ASR）')
+    await expect(stage.locator('.perfDuration')).toHaveText(scenario==='api'?'598 ms':'410 ms')
+    await stage.locator('summary').press('Enter')
+    await expect(stage.locator('.perfStageTimes')).toBeVisible()
+  }else{
+    await expect(stage).toHaveCount(0)
+    await expect(panel.getByText('语音识别耗时 —（未上报）',{exact:true})).toHaveCount(scenario==='missing'?1:0)
+  }
+  await page.setViewportSize({width:320,height:844})
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
 })
