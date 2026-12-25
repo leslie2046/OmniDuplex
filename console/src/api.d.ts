@@ -1467,6 +1467,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/sessions/{session_id}/history-round": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * History Round
+         * @description Resolve only the current visible group, by exact stored identity.
+         */
+        get: operations["history_round_api_me_sessions__session_id__history_round_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/sessions/{session_id}/mcp-calls": {
         parameters: {
             query?: never;
@@ -2607,6 +2627,19 @@ export interface components {
              * @enum {string}
              */
             role: "user" | "assistant";
+        };
+        /** HistoryRound */
+        HistoryRound: {
+            /** Calls */
+            calls: components["schemas"]["McpCallTrace"][];
+            /** Complete */
+            complete: boolean;
+            /** Group Id */
+            group_id: string;
+            /** Messages */
+            messages: components["schemas"]["HistoryMessage"][];
+            /** Responses */
+            responses: components["schemas"]["ResponseTrace"][];
         };
         /** HostBinding */
         HostBinding: {
@@ -7776,6 +7809,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AsrCallPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    history_round_api_me_sessions__session_id__history_round_get: {
+        parameters: {
+            query?: {
+                input_ref?: string | null;
+                response_ref?: string | null;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryRound"];
                 };
             };
             /** @description Validation Error */

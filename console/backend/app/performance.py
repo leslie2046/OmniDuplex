@@ -86,6 +86,20 @@ def response_input_refs(event):
     return {value for raw in candidates if (value := identifier(raw)) is not None}
 
 
+def substantive_part(part):
+    """Unknown or nonempty content is never classified as a silent placeholder."""
+    return (not isinstance(part, dict)
+            or part.get("type") not in ("text", "output_text", "audio", "output_audio")
+            or any(part.get(field) for field in ("text", "transcript", "audio", "data")))
+
+
+def substantive_item(item):
+    if not isinstance(item, dict) or item.get("type") != "message":
+        return True
+    content = item.get("content")
+    return content is not None and (not isinstance(content, list) or any(map(substantive_part, content)))
+
+
 def stage_snapshot(event):
     response = obj(event.get("response"))
     for container in (obj(response.get("metadata")), obj(event.get("metadata"))):
@@ -175,6 +189,8 @@ class ResponseObservation:
     native_requests_truncated: bool = False
     usage: tuple | None = None
     input_ambiguous: bool = False
+    ignored_input: str | None = None
+    saw_output_or_error: bool = False
     tool_pending: bool = False
     last_latency: tuple | None = None
     reply: Reply = field(default_factory=Reply, repr=False)
@@ -290,7 +306,7 @@ class Collector:
         if t in {"session.created", "session.updated"} and not self.ready:
             self.ready = True
             self.emit(("ready", now()))
-        if t == "response.listen" and self.history:
+        if t == "response.listen":
             metadata = obj(response.get("metadata"))
             source = obj(metadata.get("vllm_omni")).get("listen_source") or metadata.get("reason")
             refs = response_input_refs(event)
@@ -300,8 +316,27 @@ class Collector:
                 start = metric(stage.get("omni_observed_submit_ms"))
                 end = metric(stage.get("omni_observed_finish_ms"))
                 duration = end - start if start is not None and end is not None and end >= start else None
-                self.emit(("judge", {"id": self.ref("input", key), "duration_ms": duration,
-                                     "session_id": self.session_id}))
+                if self.history:
+                    self.emit(("judge", {"id": self.ref("input", key), "duration_ms": duration,
+                                         "session_id": self.session_id}))
+                # A precreated response may be a silent Judge lifecycle shell.
+                # Require the same response and an actual, uniquely owned input.
+                row = self.active.get(rid)
+                observation = self.inputs.get(key)
+                if (row is not None and not row.input_ambiguous
+                        and metadata.get("model_listen") is True
+                        and row.input_id in (None, key) and row.ignored_input in (None, key)
+                        and observation is not None
+                        and observation.at is not None):
+                    row.ignored_input = key
+                elif row is not None:
+                    row.ignored_input = None
+                    row.saw_output_or_error = True
+            else:
+                row = self.active.get(rid)
+                if row is not None and row.ignored_input is not None:
+                    row.ignored_input = None
+                    row.saw_output_or_error = True
             return
         if t in ASR_EVENTS or t == "input_audio_buffer.speech_stopped":
             key = identifier(event.get("item_id")) or identifier(event.get("input_item_id"))
@@ -335,6 +370,10 @@ class Collector:
                 self.emit(("provider_usage", {"id": self.ref("provider_usage", ref),
                     "session_id": self.session_id, "observed_at": now(),
                     "input_tokens": pair[0], "output_tokens": pair[1]}))
+        if t == "error":
+            # An unscoped error is conservatively retained on all open rows.
+            for active in ([self.active[rid]] if rid in self.active else self.active.values() if not rid else []):
+                active.saw_output_or_error = True
         row = self.active.get(rid)
         if not row:
             return
@@ -350,8 +389,16 @@ class Collector:
                 row.input_id = next(iter(refs))
                 if not row.preflight_requests:
                     row.preflight_requests = self.preflight_pending.pop(row.input_id, {})
-        if self.history and (t in TEXT_EVENTS or t in TEXT_DONE):
-            row.reply.receive(event)
+        if t in TEXT_EVENTS or t in TEXT_DONE:
+            if self.history:
+                row.reply.receive(event)
+            if any(isinstance(event.get(k), str) and event[k].strip() for k in ("text", "delta", "transcript")):
+                row.saw_output_or_error = True
+        if (t == "response.speak"
+                or t in AUDIO_EVENTS and (event.get("delta") or event.get("audio"))
+                or t in {"response.output_item.added", "response.output_item.done"} and substantive_item(event.get("item"))
+                or t in {"response.content_part.added", "response.content_part.done"} and substantive_part(event.get("part"))):
+            row.saw_output_or_error = True
         if t in (TEXT_EVENTS | TEXT_DONE) and row.first_text is None:
             # A final reply is fallback only when no nonblank delta was observed.
             delta = event.get("delta") if t in TEXT_EVENTS else event.get("text") or event.get("transcript") or event.get("delta")
@@ -404,6 +451,18 @@ class Collector:
             if (event.get("console_mcp_pending") is True or (isinstance(output, list) and any(
                     obj(item).get("type") == "function_call" for item in output))):
                 row.tool_pending = True
+            # A response.done may contain text/audio/function outputs without
+            # deltas. Retain any unknown/nonempty output, failure or usage.
+            if output is not None and (not isinstance(output, list) or any(map(substantive_item, output))):
+                row.saw_output_or_error = True
+            if (status == "completed" and not response.get("status_details")
+                    and row.ignored_input and not row.input_ambiguous
+                    and row.input_id in (None, row.ignored_input) and not row.saw_output_or_error
+                    and not row.tool_pending and row.first_text is None and row.first_audio is None
+                    and not row.reply.final(response).strip() and not (row.usage and row.usage[1])):
+                self.active.pop(rid)
+                bounded_put(self.seen, rid, True, 4096)
+                return
             self.finish(rid, status, response, stamp)
 
     def finish(self, rid, status, response=None, stamp=None):

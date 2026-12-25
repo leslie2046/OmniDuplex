@@ -19,7 +19,7 @@ const status:Record<string,string>={completed:'已完成',cancelled:'已取消',
 export const ms=(n:number|null|undefined)=>n==null?'—':Math.round(n)+' ms'
 const valid=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v)&&v>=0
 // Native Cascade topology: local/API LLM share 2 even when token usage is absent.
-const cascadeStageLabels=new Map([['1','响应判定（Judge）'],['2','LLM'],['5','API 语音合成']])
+const cascadeStageLabels=new Map([['1','响应判定（Judge）'],['2','LLM'],['3','Talker'],['4','Code2Wav'],['5','API 语音合成']])
 
 
 export function responseStages(stages:Record<string,Stage>,model?:string|null){
@@ -40,12 +40,16 @@ export function responseStages(stages:Record<string,Stage>,model?:string|null){
     const f=start!==null&&valid(first)&&first>=start?first:null
     const complete=start!==null&&valid(finish)&&finish>=start&&(f===null||finish>=f)
     const end=complete?finish as number:f!==null&&valid(last)&&last>=f?last:null
-    return {id,label,stageId:id,asr:timingRole==='ASR'||timingRole==='API ASR',start,first:f,end,complete}
+    const submitOnly=model==='cascade'&&id==='4'&&start!==null
+      &&!valid(s.omni_codec_recv_ms)&&!valid(s.omni_observed_first_ms)&&!valid(s.omni_observed_last_ms)&&!valid(s.omni_observed_finish_ms)
+    return {id,label,stageId:id,submitOnly,asr:timingRole==='ASR'||timingRole==='API ASR',start,first:f,end,complete}
   })
 }
 
 function Waterfall({stages,model,requestNumber}:{stages:Record<string,Stage>;model?:string|null;requestNumber?:number}){
-  const rows=responseStages(stages,model)
+  const all=responseStages(stages,model)
+  const rows=all.filter(row=>!row.submitOnly)
+  const deferred=all.filter(row=>row.submitOnly)
   const max=observedEnd(rows)
   const scale=Math.max(1,max??0)
   const x=(v:number)=>v/scale*100
@@ -69,6 +73,9 @@ function Waterfall({stages,model,requestNumber}:{stages:Record<string,Stage>;mod
         </details>
       })}</div>
     </>}
+    {!!deferred.length&&<details className="perfGateway"><summary>未观测到输出的 Stage（{deferred.length}）<Icon name="ChevronDown"/></summary>
+      {deferred.map(row=><small key={row.id}>{row.label} · 已提交 {formatWaterfallTime(row.start)} · 未观测到输出或完成，耗时 —</small>)}
+    </details>}
   </figure>
 }
 
@@ -141,7 +148,7 @@ export function HistoryPerformance({rows,index,model,onSelect,onClose}:{
   const pos=linked.indexOf(turn)
   const metric=(label:string,value:number|null)=><div><small>{label}</small><b>{formatWaterfallTime(value)}</b></div>
   return <div className="sessionPerformance" key={turn.id}>
-    <div className="title"><h2 tabIndex={-1}>{turn.input?'第 '+turn.number+' 轮':'未关联回复'} · 性能详情</h2>
+    <div className="title"><h2 tabIndex={-1}>{turn.input?(turn.number===undefined?'用户输入':'第 '+turn.number+' 轮'):'未关联回复'} · 性能详情</h2>
       <Button type="text" aria-label="关闭性能详情" icon={<Icon name="X"/>} onClick={onClose}/></div>
     <div className="title"><small>{formatTime(turn.at)} · {turn.ignored?'已忽略':turn.interrupted?'已打断':status[last?.status??'']||'未知'}</small>
       {pos>=0&&<div className="tools">
