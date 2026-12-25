@@ -118,7 +118,7 @@ dialog.turnDrawer>form.stack { margin:0 }
   .bubble { padding:var(--od-space-2) var(--od-space-3) }
   .footnote { gap:0 var(--od-space-1);justify-content:space-between;width:100% }
   .footnote .text { padding:0 }
-  .footnote button>svg:last-child { display:none }
+  .footnote button { min-width:var(--od-hit);min-height:var(--od-hit) }
   .brief { padding:var(--od-space-2) var(--od-space-3) }
   .tool { padding:0 var(--od-space-2) }
   .tool summary { gap:var(--od-space-1) }
@@ -142,3 +142,7 @@ dialog.turnDrawer>form.stack { margin:0 }
   .tool summary>svg:last-child { grid-column:4;grid-row:1 / 3 }
   .tool .result { grid-column:2;margin-left:0 }
 }
+
+.trace-id { display:grid;gap:var(--od-space-1);min-width:0;margin-block:var(--od-space-2) }
+.trace-id>div { display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:var(--od-space-1) }
+.trace-id code { min-width:0;overflow-wrap:anywhere;white-space:normal }

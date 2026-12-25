@@ -42,9 +42,11 @@ async function fixture(page:Page){
 
 for(const mobile of [false,true])test.describe(mobile?'触屏':'鼠标',()=>{
   test.use({viewport:mobile?{width:390,height:844}:{width:1440,height:920},hasTouch:mobile})
-  for(const drawer of [true,false])test('对话消息、悬停信息与独立性能 '+(drawer?'抽屉':'页面'),async({page})=>{
+  for(const drawer of [true,false])for(const theme of ['light','dark'])test('对话消息、悬停信息与独立性能 '+(drawer?'抽屉':'页面')+' · '+theme,async({page,context})=>{
+    await context.grantPermissions(['clipboard-read','clipboard-write'])
     const asrReads=await fixture(page)
     await page.goto(drawer?'/dashboard':'/sessions/ses_demo')
+    if(theme==='dark')await page.getByLabel('切换主题').click()
     if(drawer)await page.getByRole('button',{name:'详情',exact:true}).click()
     const chat=page.locator('.sessionChat')
     await expect(chat.locator('.historyBubble')).toHaveCount(6)
@@ -65,12 +67,27 @@ for(const mobile of [false,true])test.describe(mobile?'触屏':'鼠标',()=>{
     await expect(info).toContainText('首字 625 ms')
     await expect(reply.locator('time')).toHaveAttribute('datetime',time(16))
     const perf=info.getByRole('button',{name:'性能详情'})
+    await expect(perf).toHaveText('')
+    await expect(perf).toHaveAttribute('title','整轮性能')
+    await expect(perf.locator('svg')).toHaveCount(1)
+    await expect(perf.locator('svg')).toBeVisible()
+    await expect(info).toContainText('首音 909 ms')
     if(mobile)await perf.tap()
-    else await perf.click()
+    else await perf.press('Enter')
     const panel=page.locator('.sessionPerformance')
+    await expect(info.locator('button[aria-label="性能详情"]')).toHaveAttribute('aria-expanded','true')
     await expect(panel).toContainText('625')
     await expect(panel).toContainText('1 次响应 · 2 次工具调用')
     await expect(panel).not.toContainText('浏览器首播')
+    await expect(panel.locator(':scope > :last-child')).toHaveClass('traceIds')
+    const input=panel.getByRole('region',{name:'关联 ID',exact:true}).locator('.traceId').filter({has:page.getByText('输入关联 ID',{exact:true})})
+    await expect(input.locator('code')).toHaveText('u1')
+    await expect(panel.locator('details')).toHaveCount(0)
+    await input.getByRole('button',{name:'复制输入关联 ID'}).press('Enter')
+    await expect(input.getByRole('status')).toHaveText('已复制')
+    expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe('u1')
+    await expect(panel.getByText('Token 来源',{exact:true})).toHaveCount(0)
+    await expect(panel.getByText('响应关联 ID',{exact:true})).toBeVisible()
     await expect(panel.getByText('ASR',{exact:true})).toBeVisible()
     expect(asrReads).toEqual([])
     await expect(panel.getByRole('button',{name:'下一轮'})).toBeVisible()
@@ -146,11 +163,12 @@ for(const profile of ['cascade','aura',null] as const){
   })
 }
 
-test('两批工具、已取消续答、忽略后的文字和未关联回复独立计时',async({page})=>{
+test('两批工具、已取消续答、忽略后的文字和未关联回复独立计时',async({page,context})=>{
+  await context.grantPermissions(['clipboard-read','clipboard-write'])
   await fixture(page)
   const root='**/api/me/sessions/ses_demo'
   const rows=traces.map((trace,i)=>({...trace,input_ref:'u0',status:i===2?'cancelled':'completed',
-    ttft_ms:i===2?1607:null,ttfa_ms:i===2?1998:null,trace_detail:{native_requests:[],gateway:{
+    ttft_ms:i===2?1607:null,ttfa_ms:i===2?1998:null,trace_detail:{native_requests:i===0?[{request_ref:'a'.repeat(64),stages:trace.stages},{request_ref:'b'.repeat(64),stages:trace.stages}]:i===2?[{request_ref:'c'.repeat(64),stages:trace.stages}]:[],gateway:{
       input_ms:200,response_created_ms:[200,1200,1700][i],response_end_ms:[700,1500,8500][i]}}}))
   const typed={...traces[0],id:'typed',input_ref:'new',origin:'text',started_at:time(34),ttfa_ms:null}
   const orphan={...traces[0],id:'unknown',input_ref:null,started_at:time(14)}
@@ -169,6 +187,20 @@ test('两批工具、已取消续答、忽略后的文字和未关联回复独�
   const panel=page.locator('.sessionPerformance')
   await expect(panel).toContainText('第 1 轮')
   await expect(panel).toContainText('3 次响应 · 3 次工具调用')
+  const ids=panel.getByRole('region',{name:'关联 ID',exact:true})
+  await expect(panel.locator(':scope > :last-child')).toHaveClass('traceIds')
+  const responses=ids.locator('.traceId').filter({has:page.getByText('响应关联 ID',{exact:true})})
+  await expect(responses.locator('code')).toHaveText(['r0','r1','r2'])
+  for(const [i,expected] of [['r0','a'.repeat(64),'b'.repeat(64)],['r1'],['r2','c'.repeat(64)]].entries())
+    await expect(ids.getByRole('region',{name:'请求 '+(i+1)+' 关联 ID'}).locator('code')).toHaveText(expected)
+  await expect(panel.getByRole('button',{name:'复制原生请求 ID'})).toHaveCount(3)
+  await expect(panel.locator('.traceId')).toHaveCount(7)
+  await expect(panel.locator('.perfResponse .traceId')).toHaveCount(0)
+  await expect(panel.locator('details')).toHaveCount(0)
+  for(const id of ['r0','r1','r2']){
+    await responses.filter({has:page.getByText(id,{exact:true})}).getByRole('button',{name:'复制响应关联 ID'}).press('Enter')
+    expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(id)
+  }
   await expect(panel).toContainText('第 1 批工具 · 并行 184 ms')
   await expect(panel).toContainText('第 2 批工具')
   await expect(panel.locator('.sessionMetrics b')).toHaveText(['1.607 s','1.998 s','8.3 s'])
@@ -177,6 +209,8 @@ test('两批工具、已取消续答、忽略后的文字和未关联回复独�
   await expect(panel).toContainText('已忽略')
   await expect(panel).toContainText('72 ms')
   await expect(panel.locator('.sessionMetrics')).toHaveCount(0)
+  await expect(panel.getByRole('button',{name:'复制输入关联 ID'})).toBeVisible()
+  await expect(panel.getByRole('button',{name:'复制响应关联 ID'})).toHaveCount(0)
   await panel.getByRole('button',{name:'下一轮'}).click()
   await expect(panel).toContainText('第 3 轮')
   await expect(panel).toContainText('从文字提交起算')

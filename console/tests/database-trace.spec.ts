@@ -1,8 +1,9 @@
 import {expect,test} from '@playwright/test'
 
-test('数据库内部 Trace 分离网关和多个原生请求，按响应读取 MCP',async({page})=>{
+for(const theme of ['light','dark'])for(const tokenSource of ['native_stage','response_usage',null])test('数据库内部 Trace 分离网关和多个原生请求，保留ID和计数 · '+theme+' '+tokenSource,async({page,context})=>{
   const stamp=new Date().toISOString(),day=stamp.slice(0,10),rid='a'.repeat(64)
   const ref1='b'.repeat(64),ref2='c'.repeat(64)
+  await context.grantPermissions(['clipboard-read','clipboard-write'])
   const user={id:1,name:'管理员',role:'admin',status:'active',email:null,version:1,last_login:null,auth_source:'oidc'}
   await page.route('**/api/me',r=>r.fulfill({json:{user,csrf:'test',auto_approve:false,site_name:'OmniDuplex'}}))
   await page.route('**/api/me/dashboard?*',r=>r.fulfill({json:{apps:[{id:'voice',name:'语音应用',owner:'管理员',owned:true}],
@@ -13,7 +14,7 @@ test('数据库内部 Trace 分离网关和多个原生请求，按响应读取 
   await page.route('**/api/me/sessions/ses_observed/responses?*',r=>r.fulfill({json:{
     model:'cascade',trace_enabled:true,mcp_trace_enabled:true,ready_at:stamp,total:1,items:[
       {id:rid,input_ref:null,origin:'asr',started_at:stamp,ended_at:stamp,status:'completed',ttft_ms:200,ttfa_ms:400,
-       endpoint_to_audio_ms:600,input_tokens:null,output_tokens:null,token_source:null,stages:{},trace_detail:{
+       endpoint_to_audio_ms:600,input_tokens:tokenSource?618:null,output_tokens:tokenSource?5:null,token_source:tokenSource,stages:{},trace_detail:{
          gateway:{input_ms:200,endpoint_ms:0,response_created_ms:300,first_text_ms:400,first_audio_ms:600,response_end_ms:1000},
          native_requests:[{request_ref:ref1,stages:{'0':{omni_observed_submit_ms:0,omni_observed_first_ms:12,omni_observed_finish_ms:100}}},
           {request_ref:ref2,stages:{'0':{omni_observed_submit_ms:0,omni_observed_first_ms:40,omni_observed_finish_ms:80}}}],
@@ -27,6 +28,7 @@ test('数据库内部 Trace 分离网关和多个原生请求，按响应读取 
       status:'completed',queue_ms:25,execution_ms:100,total_ms:125}]}})
   })
   await page.goto('/dashboard')
+  if(theme==='dark')await page.getByLabel('切换主题').click()
   await page.getByRole('button',{name:'详情',exact:true}).click()
   const drawer=page.getByRole('dialog',{name:'会话详情'})
   await expect(drawer.getByText('test__lookup')).toBeVisible()
@@ -35,21 +37,52 @@ test('数据库内部 Trace 分离网关和多个原生请求，按响应读取 
   const gateway=drawer.getByRole('region',{name:'网关响应时间轴'})
   await expect(gateway.getByRole('img',{name:'网关事件时间轴'})).toBeVisible()
   await expect(gateway.getByText('1000 ms',{exact:true})).toBeVisible()
-  await drawer.locator('.nativeHistory>summary').filter({hasText:'原生请求 ·'}).click()
+  const panel=drawer.locator('.sessionPerformance')
+  await expect(panel.getByText('Token 来源',{exact:true})).toHaveCount(0)
+  await expect(panel.getByText('输入 / 输出 Token',{exact:true}).locator('xpath=following-sibling::dd[1]')).toHaveText(tokenSource?'618 / 5':'— / —')
+  const ids=panel.getByRole('region',{name:'关联 ID',exact:true})
+  await expect(panel.locator(':scope > :last-child')).toHaveClass('traceIds')
+  const response=ids.locator('.traceId').filter({has:page.getByText('响应关联 ID',{exact:true})})
+  await expect(response.locator('code')).toHaveText(rid)
+  await expect(panel.getByRole('button',{name:'复制输入关联 ID'})).toHaveCount(0)
+  await response.getByRole('button',{name:'复制响应关联 ID'}).click()
+  await expect(response.getByRole('status')).toHaveText('已复制')
+  expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(rid)
   const native=drawer.getByRole('region',{name:'原生请求 Trace'})
   await expect(native.getByText('已关联 2 个独立原生请求。',{exact:false})).toBeVisible()
-  const first=native.locator('details').filter({has:page.locator('code[title="'+ref1+'"]')})
-  const second=native.locator('details').filter({has:page.locator('code[title="'+ref2+'"]')})
-  await first.locator('summary').click()
-  await second.locator('summary').click()
+  await expect(native.getByText('原生阶段观测不是 GPU 内核执行时间。',{exact:false})).toHaveCount(0)
+  const first=native.locator('.perfResponse').nth(0)
+  const second=native.locator('.perfResponse').nth(1)
+  await expect(first.getByText('原生请求 1',{exact:true})).toBeVisible()
+  await expect(second.getByText('原生请求 2',{exact:true})).toBeVisible()
+  await expect(native.locator('.traceId')).toHaveCount(0)
+  await expect(panel.locator('.traceId')).toHaveCount(3)
+  const idGroup=ids.getByRole('region',{name:'请求 1 关联 ID'})
+  const firstId=idGroup.locator('.traceIdNative').filter({has:page.getByText('原生请求 1',{exact:true})})
+  const secondId=idGroup.locator('.traceIdNative').filter({has:page.getByText('原生请求 2',{exact:true})})
+  await expect(firstId.locator('code')).toHaveText(ref1)
+  await expect(secondId.locator('code')).toHaveText(ref2)
+  await expect(native.locator('details')).toHaveCount(0)
+  for(const [section,ref] of [[firstId,ref1],[secondId,ref2]] as const){
+    await section.getByRole('button',{name:'复制原生请求 ID'}).press('Enter')
+    await expect(section.getByRole('status')).toHaveText('已复制')
+    expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe(ref)
+  }
   await expect(first.getByText('Stage 瀑布图 · 原生请求零点（ms）',{exact:true})).toBeVisible()
   await expect(second.getByText('Stage 瀑布图 · 原生请求零点（ms）',{exact:true})).toBeVisible()
   await expect(native.getByText('Stage 瀑布图 · 兼容响应汇总（ms）',{exact:true})).toHaveCount(0)
   await expect(first.getByText('首输出 12 ms',{exact:false})).toBeVisible()
   await expect(second.getByText('首输出 40 ms',{exact:false})).toBeVisible()
+  await expect(first.getByText('该请求的原生时钟与网关独立。',{exact:false})).toBeVisible()
   expect(filtered).toEqual([])
   await expect(drawer.locator('.sessionPerformance')).not.toContainText('test__lookup')
   await page.setViewportSize({width:390,height:844})
   await expect(first.getByRole('img',{name:'各阶段提交、首输出、完成时间'})).toBeVisible()
+  await expect(firstId.locator('code')).toBeVisible()
+  await expect(secondId.locator('code')).toBeVisible()
+  expect(await secondId.locator('code').evaluate(e=>e.scrollWidth<=e.clientWidth)).toBeTruthy()
+  await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw new Error('clipboard denied')}}}))
+  await secondId.getByRole('button',{name:'复制原生请求 ID'}).click()
+  await expect(secondId.getByRole('status')).toHaveText('请手动复制')
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBeTruthy()
 })
