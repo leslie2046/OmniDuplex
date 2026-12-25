@@ -3,11 +3,13 @@
 The access transaction lock serializes admission and maintenance changes.
 Existing leases continue renewing; no forced disconnection.
 """
+import asyncio
 import json
 import secrets
 from datetime import datetime, timezone
 from typing import Literal
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
@@ -21,6 +23,7 @@ from .route_identity import route_ref, monitor_leases, unknown_leases, route_pau
 from .gateway_routing import health_status,healthy_after
 from .probe_guard import probe_running,generation_passed_after
 from .rolling_guard import require_no_rolling
+from .inference_runtime import API_WORKER_FIELDS, PROFILES, probe, service_replicas
 
 ROOT = "/api/admin/inference/maintenance"
 Service = Literal["cascade","aura"]
@@ -98,6 +101,120 @@ def require_pool_recovery(db,cfg,name,monitor,paused_at):
         raise HTTPException(409,"rolling_probe_required")
 
 
+def terminal_time(db,row):
+    """Read the exact correlated successful Agent's UTC terminal audit time.
+
+    This is an upper bound on the verified restart generation, not an
+    archived exact new StartedAt. Older operation audits lack this field;
+    the conservative legacy bound is Console's observed terminal timestamp.
+    """
+    records=db.scalars(select(Audit.after).where(
+        Audit.actor_id==row.actor_id,Audit.user_id==row.actor_id,
+        Audit.action=="inference.stage_restart.observe",
+        Audit.after.contains('"id": "'+row.id+'"'))
+        .order_by(Audit.id.desc()))
+    for record in records:
+        try:
+            detail=json.loads(record)
+            if (detail.get("id")!=row.id or detail.get("monitor_id")!=row.monitor_id
+                    or detail.get("state")!="service_routable"):
+                continue
+            value=datetime.fromisoformat(detail["agent_updated_at"])
+            if value.utcoffset() is not None and value>row.started_at:
+                return value
+        except (AttributeError,KeyError,TypeError,ValueError):
+            continue
+    return row.updated_at
+
+
+async def require_non_pool_recovery(db,cfg,service,paused_at,monitor_id=None):
+    """Recheck observed readiness after successful operations in this pause.
+
+    The Agent's correlated terminal result already proves applied capacity
+    and target registration at completion. Do not call a supplier or require
+    pending future desired settings to be applied. A start later than the
+    Agent's recorded terminal time (or conservative legacy Console bound) or
+    changed mapping cannot inherit that evidence. This is a fresh observed
+    generation window, not an exact persisted post-restart timestamp. Preserve
+    the existing
+    explicit audited manual recovery path and the stronger route-pool gate.
+    """
+    rows=db.scalars(select(StageOperation).where(
+        StageOperation.issuer_ref==digest(cfg.oidc_issuer),
+        StageOperation.state.in_(("service_routable","manually_resolved")),
+        StageOperation.updated_at>=paused_at)
+        .order_by(StageOperation.updated_at.desc(),StageOperation.id.desc()))
+    latest={}
+    for row in rows:
+        latest.setdefault((row.monitor_id,row.target_ref,row.service),row)
+    targets={}
+    for row in latest.values():
+        # The administrator's recorded manual verification is intentionally
+        # the recovery authority for the exact uncertain operation.
+        if row.state=="manually_resolved":
+            continue
+        if not target_matches(cfg,row):
+            # An old terminal identity cannot certify a replacement instance.
+            raise HTTPException(409,"maintenance_operation_target_changed")
+        monitor=cfg.inference_monitors[row.monitor_id]
+        if monitor.service!=service or (monitor_id is not None and row.monitor_id!=monitor_id):
+            continue
+        if monitor_id is None and route_paused(db,cfg,monitor.gateway_upstream):
+            # This route remains paused by its independent maintenance gate.
+            # Its own subsequent resume will check the operation history.
+            continue
+        if (monitor.service in cfg.gateway_route_pools
+                and monitor.gateway_upstream in cfg.upstreams_for(service)):
+            continue
+        targets.setdefault(row.monitor_id,[]).append(row)
+    if not targets:
+        return
+    # Configured private Monitor endpoints only; probe already bounds transport,
+    # validates identities and age, and rejects unvalidated/stale samples.
+    async with httpx.AsyncClient(timeout=2,follow_redirects=False,trust_env=False) as client:
+        observed=await asyncio.gather(*(probe(name,cfg.inference_monitors[name],client)
+                                       for name in targets))
+    for name, observation in zip(targets,observed):
+        snapshot=observation.snapshot
+        if (observation.id!=name or observation.status!="ok" or snapshot is None
+                or snapshot.profile!=cfg.inference_monitors[name].profile
+                or snapshot.docker_status!="ok"):
+            raise HTTPException(409,"maintenance_readiness_unverified")
+        heads=service_replicas(snapshot,"head")
+        if len(heads)!=1 or heads[0].state!="running" or heads[0].health in ("unhealthy","starting"):
+            raise HTTPException(409,"maintenance_readiness_unverified")
+        for row in targets[name]:
+            verified_by=terminal_time(db,row)
+            replicas=service_replicas(snapshot,row.service)
+            if (snapshot.sampled_at<verified_by or len(replicas)!=1
+                    or replicas[0].id!=row.replica or replicas[0].state!="running"
+                    or replicas[0].started_at is None
+                    or not row.started_at<replicas[0].started_at<=verified_by):
+                raise HTTPException(409,"maintenance_readiness_unverified")
+            if row.service in API_WORKER_FIELDS:
+                # Worker Docker probes invoke its actual private protocol
+                # check. A merely running Head is not sufficient: either its
+                # actual Docker health check or fresh no-warmup Native
+                # readiness must also be present.
+                native=snapshot.native_readiness
+                head_ready=(heads[0].health=="healthy"
+                    or (native is not None and not native.warmup_pending
+                        and native.sampled_at>=verified_by.timestamp()
+                        and all(stage.routable==stage.attached==1 for stage in native.stages)))
+                if replicas[0].health!="healthy" or not head_ready:
+                    raise HTTPException(409,"maintenance_readiness_unverified")
+            else:
+                native=snapshot.native_readiness
+                stages=PROFILES[snapshot.profile][1:]
+                if row.service not in stages or native is None or native.warmup_pending:
+                    raise HTTPException(409,"maintenance_readiness_unverified")
+                stage=next((item for item in native.stages
+                            if item.stage_id==stages.index(row.service)),None)
+                if (native.sampled_at<verified_by.timestamp() or stage is None
+                        or stage.mode!="coordinator" or stage.attached!=1 or stage.routable!=1):
+                    raise HTTPException(409,"maintenance_readiness_unverified")
+
+
 class MaintenanceEdit(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
     paused: bool
@@ -143,7 +260,7 @@ def maintenance_router(cfg,database,admin):
         return [view(db,cfg,service) for service in NATIVE_MODELS]
 
     @api.patch(ROOT+"/{service}")
-    def change(service: Service,value: MaintenanceEdit,actor: User=Depends(admin),
+    async def change(service: Service,value: MaintenanceEdit,actor: User=Depends(admin),
                db: Session=Depends(database)) -> MaintenanceView:
         require_no_rolling(db,cfg)
         # current() holds lock_access for authenticated mutations.
@@ -160,6 +277,7 @@ def maintenance_router(cfg,database,admin):
             for name,monitor in cfg.inference_monitors.items():
                 if monitor.service==service and monitor.gateway_upstream and not route_paused(db,cfg,monitor.gateway_upstream):
                     require_pool_recovery(db,cfg,name,monitor,row.updated_at)
+            await require_non_pool_recovery(db,cfg,service,row.updated_at)
         if bool(row and row.paused)!=value.paused:
             if row is None:
                 row=ServiceMaintenance(issuer_ref=key[0],service=service,version=0)
@@ -179,7 +297,7 @@ def maintenance_router(cfg,database,admin):
                 if monitor.gateway_upstream is not None]
 
     @api.patch(ROOT+"/instances/{monitor_id}")
-    def change_instance(monitor_id: str,value: MaintenanceEdit,actor: User=Depends(admin),
+    async def change_instance(monitor_id: str,value: MaintenanceEdit,actor: User=Depends(admin),
                         db: Session=Depends(database)) -> InstanceMaintenanceView:
         require_no_rolling(db,cfg)
         monitor=cfg.inference_monitors.get(monitor_id)
@@ -198,6 +316,7 @@ def maintenance_router(cfg,database,admin):
             # The global gate may remain closed; in that case the global
             # resume also checks the restart history within its own window.
             require_pool_recovery(db,cfg,monitor_id,monitor,row.updated_at)
+            await require_non_pool_recovery(db,cfg,monitor.service,row.updated_at,monitor_id)
         if bool(row and row.paused)!=value.paused:
             if row is None:
                 row=ServiceMaintenance(issuer_ref=key[0],service=key[1],version=0)

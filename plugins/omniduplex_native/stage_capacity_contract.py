@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import secrets
+import threading
 
 from omniduplex_native import inference_capacity as cap
 
@@ -16,6 +17,7 @@ REPORT = Path("/run/omniduplex-stage-capacity-contract.json")
 PROFILE = ("cascade_shared", "cascade_judge_9b")
 _manager = None
 _report = None
+_report_lock = threading.RLock()
 
 
 # The worker-side session state budget is derived upstream from the Head's
@@ -243,5 +245,8 @@ def report_remote_capacity_attached(client):
     if committed is None or _report is None:
         return
     service, value, revision, nonce = committed
-    _report["stages"][service] = {"value": value, "revision": revision, "attachment": secrets.token_hex(16), "nonce": nonce}
-    _publish()
+    # Independent Stage registrations can complete together. Serialize the
+    # shared report update and atomic publication; never lose a peer attestation.
+    with _report_lock:
+        _report["stages"][service] = {"value": value, "revision": revision, "attachment": secrets.token_hex(16), "nonce": nonce}
+        _publish()

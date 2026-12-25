@@ -13,6 +13,7 @@ import {fresh,monitorStatus,runtimeCounts,RuntimeOperations,RuntimeOverview,type
 import ServiceMaintenance,{useMaintenance} from './service-maintenance'
 import RollingJobs from './rolling-jobs'
 import InstanceMaintenance from './instance-maintenance'
+import {useStageOperationGuards} from './stage-operations'
 
 type Inventory=ApiResponse<'/api/admin/inference/services'>
 type Service=Inventory['services'][number]
@@ -47,6 +48,7 @@ export default function InferenceDetail({service,session,monitors,detailTab,poli
   const maintenance=useMaintenance(session)
   const maintenanceRow=maintenance.isError?undefined:maintenance.data?.find(m=>m.service===service.id)
   const monitor=monitors.find(m=>m.id===chosen)??monitors[0]
+  const operationGuards=useStageOperationGuards(session,monitors.map(m=>m.id),tab==='operations')
   const selectMonitor=(id:string)=>{setChosen(id);setGpu(previous=>previous?.monitorId===id?previous:undefined)}
   const snap=fresh(monitor)
   const profile=monitor?.profile??profiles[service.id]
@@ -96,9 +98,9 @@ export default function InferenceDetail({service,session,monitors,detailTab,poli
       <InferenceAlerts services={[service]} monitors={monitors} sampledAt={sampledAt} runtimeError={runtimeError} runtimePending={runtimePending} policies={policies}/>
       <AlertHistory key={service.id} service={service.id} userId={session.user.id}/>
     </section>}
-    {tab==='operations'&&<><div className="inferenceMaintenanceGrid"><ServiceMaintenance key={service.id} session={session} service={service.id}/><section className="panel">{monitor?<InstanceMaintenance key={monitor.id} monitorId={monitor.id} session={session}/>:<><h2>实例维护</h2><Notice>尚未配置运维实例。</Notice></>}</section></div>
+    {tab==='operations'&&<><div className="inferenceMaintenanceGrid"><ServiceMaintenance key={service.id} session={session} service={service.id} restartBlocked={operationGuards.service}/><section className="panel">{monitor?<InstanceMaintenance key={monitor.id} monitorId={monitor.id} session={session} restartBlocked={operationGuards.instance(monitor.id)}/>:<><h2>实例维护</h2><Notice>尚未配置运维实例。</Notice></>}</section></div>
       {<RuntimeOperations key={monitor?.id??profile} monitor={monitor} session={session}/>}
-      <RollingJobs key={'rolling-'+service.id} session={session} service={service.id}/></>}
+      <RollingJobs key={'rolling-'+service.id} session={session} service={service.id} restartBlocked={operationGuards.service}/></>}
     <Drawer open={showDeployment} title="部署信息" onClose={()=>setShowDeployment(false)}><div className="appForm">
       <dl>{service.id==='cascade'&&<><dt>实例</dt><dd>{monitor?.id??'—'}</dd>{sharedCascade&&<><dt>运行模式</dt><dd>共享全级联</dd></>}</>}
         <dt>公开服务标识</dt><dd><code>{service.id}</code></dd><dt>网关原生模型映射</dt><dd>{service.native_model||'待接入'}</dd><dt>部署 profile</dt><dd>{profile}</dd><dt>上游配置</dt><dd>{service.configured?'已配置':'未配置'}</dd><dt>应用绑定</dt><dd>{service.bound_apps}</dd><dt>已启用应用</dt><dd>{service.enabled_apps}</dd><dt>服务采样时间</dt><dd>{formatTime(sampledAt)}</dd></dl>

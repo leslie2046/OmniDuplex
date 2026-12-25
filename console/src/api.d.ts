@@ -432,6 +432,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/inference/stage-operations/active": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Active */
+        get: operations["active_api_admin_inference_stage_operations_active_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/inference/stage-operations/page": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** History Page */
+        get: operations["history_page_api_admin_inference_stage_operations_page_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/inference/stage-operations/targets": {
         parameters: {
             query?: never;
@@ -1590,6 +1624,13 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** ActiveOperations */
+        ActiveOperations: {
+            /** Blocked */
+            blocked: boolean;
+            /** Items */
+            items: components["schemas"]["OperationView"][];
+        };
         /** AlertEngineHealth */
         AlertEngineHealth: {
             /**
@@ -3278,6 +3319,21 @@ export interface components {
             /** Stage Id */
             stage_id: number;
         };
+        /** OperationPage */
+        OperationPage: {
+            /** Items */
+            items: components["schemas"]["OperationView"][];
+            /** Page */
+            page: number;
+            /**
+             * Page Size
+             * @default 10
+             * @constant
+             */
+            page_size: 10;
+            /** Total */
+            total: number;
+        };
         /** OperationView */
         OperationView: {
             /** Actor Id */
@@ -3301,7 +3357,7 @@ export interface components {
              * Service
              * @enum {string}
              */
-            service: "asr" | "judge" | "llm" | "talker" | "code2wav" | "asr-api" | "release";
+            service: "asr" | "judge" | "llm" | "talker" | "code2wav" | "asr-api" | "llm-api" | "tts-api" | "release";
             /**
              * Started At
              * Format: date-time
@@ -3885,7 +3941,7 @@ export interface components {
              * Service
              * @enum {string}
              */
-            service: "asr" | "judge" | "llm" | "talker" | "code2wav" | "asr-api";
+            service: "asr" | "judge" | "llm" | "talker" | "code2wav" | "asr-api" | "llm-api" | "tts-api";
             /** Started At */
             started_at: string;
         };
@@ -5372,6 +5428,69 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OperationView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    active_api_admin_inference_stage_operations_active_get: {
+        parameters: {
+            query: {
+                monitor_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActiveOperations"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    history_page_api_admin_inference_stage_operations_page_get: {
+        parameters: {
+            query: {
+                monitor_id: string;
+                page?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationPage"];
                 };
             };
             /** @description Validation Error */

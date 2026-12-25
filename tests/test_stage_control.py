@@ -37,6 +37,10 @@ class ControlTests(unittest.TestCase):
                         self.fail("Duplicate acquisition")
             result=subprocess.run(["flock","-n",str(path),"true"],check=False)
             self.assertEqual(result.returncode,0)
+            with agent.maintenance_lock(path, shared=True):
+                with agent.maintenance_lock(path, shared=True):
+                    self.assertNotEqual(subprocess.run(["flock","-n",str(path),"true"],check=False).returncode,0)
+                    self.assertEqual(subprocess.run(["flock","-s","-n",str(path),"true"],check=False).returncode,0)
             with self.assertRaisesRegex(control.Rejected,"maintenance_lock_unavailable"):
                 with agent.maintenance_lock(path.with_name("missing")):
                     self.fail("Missing lock must fail closed")
@@ -139,7 +143,8 @@ class ControlTests(unittest.TestCase):
                     self.assertEqual(result["state"],"service_routable")
                     self.assertEqual([c for c in calls if c[0]=="restart"],[["restart","--time","30",WORKER]])
                     self.assertTrue(result["readiness_verified"])
-                    with self.assertRaisesRegex(control.Rejected,"unsupported_stage"):
+                    with self.assertRaisesRegex(control.Rejected,"ambiguous_replica"):
+                        # A Head-local stage 5 alone is not an API TTS container.
                         control.restart("omniduplex-stages",profile,"tts-api",WORKER[:12],STAMP,runner)
 
     def test_cascade_native_restart_rejects_inconsistent_topology_before_docker(self):
@@ -223,6 +228,95 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(result["code"],"readiness_timeout")
         self.assertFalse(result["readiness_verified"])
 
+    def test_api_llm_tts_independent_socket_and_exact_generation(self):
+        for service,label,module in (("llm-api","api-worker","api_worker"),("tts-api","api-tts","api_tts_worker")):
+            with self.subTest(service=service):
+                calls=[]
+                restarted=False
+                enabled=True
+                healthy=True
+                socket=True
+                topology="shared"
+                def runner(args, timeout=5):
+                    nonlocal restarted
+                    calls.append(args)
+                    if args[0]=="ps":
+                        return HEAD+"\n"+WORKER
+                    if args[0]=="inspect":
+                        if args[2]==control.FORMAT:
+                            return "\n".join(map(json.dumps,[row(HEAD,"head",profile="cascade_judge_9b"),
+                                row(WORKER,service,profile="cascade_judge_9b",
+                                    started="2026-12-14T00:01:00+00:00" if restarted else STAMP)]))
+                        if "api-tts-topology" in args[2]:
+                            return topology
+                        if "io.omniduplex."+label in args[2]:
+                            return "1" if enabled else "0"
+                        if args[2]=="{{.State.Health.Status}}":
+                            return "healthy" if healthy else "unhealthy"
+                    if args[0]=="exec":
+                        self.assertEqual(args,["exec",HEAD,"python","-m","omniduplex_native."+module,"--check"])
+                        if not socket: raise subprocess.CalledProcessError(1,args)
+                        return ""
+                    if args[0]=="restart":
+                        restarted=True
+                        return WORKER
+                    raise AssertionError(args)
+                for failure in ("disabled","unhealthy","socket")+ (("legacy",) if service=="tts-api" else ()):
+                    enabled,healthy,socket= failure!="disabled",failure!="unhealthy",failure!="socket"
+                    topology="legacy" if failure=="legacy" else "shared"
+                    with self.assertRaisesRegex(control.Rejected,"baseline_readiness_unavailable"):
+                        control.restart("omniduplex-stages","cascade_judge_9b",service,WORKER[:12],STAMP,runner)
+                self.assertFalse(restarted)
+                enabled=healthy=socket=True;topology="shared"
+                result=control.restart("omniduplex-stages","cascade_judge_9b",service,WORKER[:12],STAMP,runner)
+                self.assertEqual(result["state"],"service_routable")
+                self.assertEqual([x for x in calls if x[0]=="restart"],[["restart","--time","30",WORKER]])
+                self.assertFalse(any(x[0]=="logs" for x in calls))
+
+    def test_journal_runs_distinct_targets_in_parallel_rejects_duplicate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            entered={k:threading.Event() for k in ("asr","talker","tts-api")}
+            finish={k:threading.Event() for k in entered}
+            calls=[]
+            def execute(project,profile,service,replica,started):
+                calls.append(service);entered[service].set()
+                finish[service].wait(3)
+                if service=="talker":return {"state":"unknown","code":"readiness_timeout"}
+                return {"state":"service_routable"}
+            class NoRelease:
+                def run(self,_):raise AssertionError("release must remain exclusive")
+            journal=agent.Journal(Path(tmp),"omniduplex-stages","cascade_judge_9b",execute,release=NoRelease())
+            body=dict(id="1"*32,service="asr",replica=WORKER[:12],started_at=STAMP,confirm=True)
+            try:
+                self.assertEqual(journal.submit(body)["state"],"running")
+                self.assertTrue(entered["asr"].wait(1))
+                for n,service in enumerate(("talker","tts-api"),2):
+                    self.assertEqual(journal.submit(dict(body,id=str(n)*32,service=service))["state"],"running")
+                    self.assertTrue(entered[service].wait(1))
+                duplicate=journal.submit(dict(body,id="4"*32))
+                self.assertEqual((duplicate["state"],duplicate["code"]),("rejected","operation_in_progress"))
+                self.assertEqual(journal.submit(dict(body,id="4"*32)),duplicate)
+                released=journal.submit(dict(body,id="6"*32,service="release",replica=HEAD[:12],release_ref="c"*64))
+                self.assertEqual((released["state"],released["code"]),("rejected","operation_in_progress"))
+                self.assertEqual(journal.submit(body)["state"],"running")
+                finish["talker"].set()
+                for _ in range(100):
+                    if journal.get("2"*32)["state"]!="running":break
+                    time.sleep(.01)
+                self.assertEqual(journal.get("2"*32)["state"],"unknown")
+                refused=journal.submit(dict(body,id="5"*32,service="judge"))
+                self.assertEqual((refused["state"],refused["code"]),("rejected","operation_in_progress"))
+                self.assertEqual(journal.get("1"*32)["state"],"running")
+                self.assertEqual(journal.get("3"*32)["state"],"running")
+            finally:
+                for event in finish.values():event.set()
+                for _ in range(100):
+                    if all(journal.get(str(n)*32)["state"]!="running" for n in (1,2,3)):break
+                    time.sleep(.01)
+            self.assertEqual(journal.get("1"*32)["state"],"service_routable")
+            self.assertEqual(journal.get("3"*32)["state"],"service_routable")
+            self.assertCountEqual(calls,["asr","talker","tts-api"])
+
     def test_no_fresh_event_never_reports_ready(self):
         ticks=[0]
         def runner(args,timeout=5):
@@ -264,8 +358,8 @@ class ControlTests(unittest.TestCase):
                 journal.submit(body)
                 with self.assertRaises(control.Rejected):
                     journal.submit(dict(body,service="llm"))
-                with self.assertRaises(control.Rejected):
-                    journal.submit(dict(body,id="2"*32))
+                duplicate=journal.submit(dict(body,id="2"*32))
+                self.assertEqual((duplicate["state"],duplicate["code"]),("rejected","operation_in_progress"))
             finally:
                 release.set()
             for _ in range(100):
@@ -276,7 +370,7 @@ class ControlTests(unittest.TestCase):
             journal.submit(body)
             self.assertEqual(len(calls),1)
             with journal.connect() as db:
-                db.execute("UPDATE operations SET state='running'")
+                db.execute("UPDATE operations SET state='running' WHERE id=?", (body["id"],))
             recovered=agent.Journal(Path(tmp),"omniduplex-stages","aura",execute)
             self.assertEqual(recovered.get(body["id"])["state"],"unknown")
             recovered.submit(body)

@@ -286,11 +286,11 @@ sh scripts/console.sh backup-stop
 
 #### 本地与远程 Stage 维护互斥（待验证）
 
-从同一个推理主机仓库路径执行 pipeline.sh 和 pipeline.sh agent。两者默认共用仓库根目录 .omniduplex-stage.lock；如需跨工作目录使用，必须在两侧设置同一个绝对路径 OMNI_STAGE_LOCK_FILE。Agent 启动脚本预先创建该普通文件，Compose 以只读单文件 bind mount 传入 /run/stage-maintenance.lock。Agent 在调用 Docker 前申请非阻塞排他 flock，持有到就绪验证结束；已有本地维护操作则 rejected / maintenance_in_progress，缺失锁则拒绝操作。不要删除、替换、移动锁文件或在 Agent 运行中改用另一锁路径，否则 inode 不同会使互斥失效。升级 Agent 镜像并重新执行 pipeline.sh agent start（不是仅 restart），确保挂载生效。Linux 本地文件系统部署；手工 docker 命令不受此锁保护。Agent 被强制终止时内核释放锁，但已发出的 Docker 操作可能仍在执行，须先人工确认状态再继续维护。共享锁不是会话排空机制，实际 GPU 环境验证仍需完成。
+从同一个推理主机仓库路径执行 pipeline.sh 和 pipeline.sh agent。两者默认共用仓库根目录 .omniduplex-stage.lock；如需跨工作目录使用，必须在两侧设置同一个绝对路径 OMNI_STAGE_LOCK_FILE。Agent 启动脚本预先创建该普通文件，Compose 以只读单文件 bind mount 传入 /run/stage-maintenance.lock。独立 Stage/Worker 重启在调用 Docker 前申请非阻塞共享 flock，持有到就绪与适用容量读回结束；同一项目的持久 Journal/目标级执行门禁止重复目标，两项不同目标可并行。同一 Head 代际内，容量核验只容许当前并行批次已明确调度的同容器代际变化；未授权的代际/拓扑变更仍失败。容量保存、整条 Pipeline 启停升级、Head/整实例发布以及原有本地维护命令均继续排他；已有排他维护操作则 rejected / maintenance_in_progress，缺失锁则拒绝操作。不要删除、替换、移动锁文件或在 Agent 运行中改用另一锁路径，否则 inode 不同会使互斥失效。升级 Agent 镜像并重新执行 pipeline.sh agent start（不是仅 restart），确保挂载生效。Linux 本地文件系统部署；手工 docker 命令不受此锁保护。Agent 被强制终止时内核释放锁，但已发出的 Docker 操作可能仍在执行，须先人工确认状态再继续维护。共享锁不是会话排空机制，实际 GPU 环境验证仍需完成。
 
 #### Console Stage 运维 API（待验证）
 
-可选配置 OD_STAGE_CONTROLS='{"host-a":{"endpoint":"https://control.internal/v1/control","token":"<independent-control-token>"}}'，键必须对应 OD_INFERENCE_MONITORS 中同一推理实例，凭据不得相同。默认未配置，不开放目标；仅受信任加密私网可明确设置 allow_http=true。重建 Console API 使配置生效；数据库迁移 0023。仅管理员可读取/提交，写入受 CSRF 保护。POST /api/admin/inference/stage-operations 接收操作 ID、monitor_id、service、replica、started_at、confirm；先重新检查监控快照与目标代际，持久化提交意图和审计，再发送固定 Agent 请求。相同 ID 不自动重发；同一目标有提交中或运行中任务则拒绝新任务。GET 同路径返回最近100条；GET /targets 返回可运维监控 ID；GET /{id} 查询并保存远端状态，失败时保留已知 running 或标记 unknown。已知终态不重新查询，目标配置变更不向新端点查询旧任务。操作与状态变更记录写入 PostgreSQL 审计，凭据与端点不出现在 API 返回。没有自动恢复/重试或会话排空，尚未接入前端；实际 GPU 验证之前仅供受控测试。
+可选配置 OD_STAGE_CONTROLS='{"host-a":{"endpoint":"https://control.internal/v1/control","token":"<independent-control-token>"}}'，键必须对应 OD_INFERENCE_MONITORS 中同一推理实例，凭据不得相同。默认未配置，不开放目标；仅受信任加密私网可明确设置 allow_http=true。重建 Console API 使配置生效；数据库迁移 0023。仅管理员可读取/提交，写入受 CSRF 保护。POST /api/admin/inference/stage-operations 接收操作 ID、monitor_id、service、replica、started_at、confirm；先重新检查监控快照与目标代际，持久化提交意图和审计，再发送固定 Agent 请求。相同 ID 不自动重发；同一目标有提交中或运行中任务则拒绝新任务。GET 同路径保留最近100条旧客户端兼容；运维页使用 GET /page?monitor_id=…&page=…，按实例、身份域和创建时间／操作 ID 稳定排序，每页10条并返回总数；GET /active?monitor_id=… 独立读取所有未终态任务及安全阻塞标记，不受历史页限制。GET /targets 返回可运维监控 ID；GET /{id} 查询并保存远端状态，失败时保留已知 running 或标记 unknown。已知终态不重新查询，目标配置变更不向新端点查询旧任务。操作与状态变更记录写入 PostgreSQL 审计，凭据与端点不出现在 API 返回。不自动恢复/重试。前端使用现有服务或实例维护排空流程，分别显示目标重启状态；实际 GPU 验证之前仅供受控测试。
 
 #### Stage 日志预览 Agent 协议（待验证）
 
@@ -316,7 +316,7 @@ Stage 详情及其容器副本区域不提供日志入口。全级联运行概�
 
 #### 维护与 Stage 重启联动（待验证）
 
-推理服务详情新增服务维护面板，显示正常接入、会话排空中、网关已排空，5秒刷新有效租约；管理员确认进入维护或恢复接入。Stage 重启在未排空时禁用，后端在共享 access 锁内再次校验服务暂停且有效租约归零，写入任务后保持准入关闭。同一服务未解决任务（submitting、running、unknown、restart_returned）阻止新重启及恢复接入；配置中已消失的实例的未解决任务保守阻止恢复。Agent service_routable 仅代表服务级注册观测，管理员仍需验证实际推理后手动恢复；rejected 表示未执行，允许恢复。旧任务不自动重发；未解决任务无自动强制解除，本阶段需继续查询并人工核查，后续增加受审计的恢复机制。无新增迁移或 HTTP schema 变更。直连 Native、其他网关及本地维护命令不受 Console 准入约束。部署需同步升级 Console API/Web，真实 GPU 和完整 CI 待验证。
+推理服务详情新增服务维护面板，显示正常接入、会话排空中、网关已排空，5秒刷新有效租约；管理员确认进入维护或恢复接入。Stage 重启在未排空时禁用，后端在共享 access 锁内再次校验服务暂停且有效租约归零，写入任务后保持准入关闭。同一服务已提交、运行中的不同且可准确归属目标允许并行重启；相同目标、发布、未确认结果（unknown、restart_returned）或不明确的部署身份阻止新增任务。任何未解决任务（submitting、running、unknown、restart_returned）仍阻止恢复接入；配置中已消失的实例的未解决任务保守阻止恢复。Agent service_routable 证明本次目标容器新代已就绪，并完成适用的有效容量读回，但不替代真实端到端推理。恢复接入前服务端继续检查全部未解决任务；对本次维护期间成功执行的非池目标另核新鲜监控、同一目标容器及其重启后的时间区间和就绪状态，不以旧历史成功冒充当前健康。路由池原有健康和实际生成探测要求不变。管理员仍须确认直连和真实推理并手动恢复；明确 rejected 表示未执行命令，不代表模型验证成功。旧任务不自动重发；未解决任务不自动强制解除；人工核查解除必须遵循现有操作时限、审计、无其他相关在途任务及宿主机核查。无需新增数据库迁移；新页和活跃查询及 Worker 请求字段需要匹配的新 Console API/Web 与 Node Agent。直连 Native、其他网关及本地维护命令不受 Console 准入约束。部署需同步升级 Console API/Web，真实 GPU 和完整 CI 待验证。
 
 #### 运维异常恢复与路由归属（待验证）
 
@@ -326,7 +326,7 @@ Stage 详情及其容器副本区域不提供日志入口。全级联运行概�
 
 #### 实例级维护与 Stage 运维联动（待验证）
 
-迁移 0026 扩展 service_maintenance.service 字段以容纳 r: 加 64 位路由哈希；暂停状态持久化且与服务级门控独立。数据库降级前必须解除所有实例暂停，否则拒绝降级。Console 管理员 GET /api/admin/inference/maintenance/instances/list 读取显式绑定 gateway_upstream 的 Monitor；PATCH /api/admin/inference/maintenance/instances/{monitor_id} 采用与服务级一致的 paused/version/confirm，并写 inference.instance.pause/resume 审计。实例面板每5秒刷新当前端点有效租约和本服务未归属租约数。只有端点暂停且两项均归零时显示实例网关排空。未配置绑定不提供实例控制；必须配置直接、独占的实际 Head 端点，不能把负载均衡器地址当成物理主机。服务暂停仍优先，恢复某实例不会恢复整个服务。SDK 与浏览器票据/连接均执行端点门控，已有连接保持续租，拒绝不消耗已有票据。Stage 新重启或人工解除允许服务整体排空或实例独立排空；同服务未解决任务继续阻止新重启及恢复，配置身份发生变化时保守阻止所有服务恢复。真实模型运行、直连客户端及其他网关需管理员独立核实。修改绑定前先结束维护任务和解除旧实例暂停；否则旧路由暂停记录会保留，需恢复原绑定处理。当前仍使用固定路由，暂未实现同模式多实例负载均衡或自动摘除，暂停唯一可用路由会拒绝其新连接。前后端及真实 WebSocket 模拟上游回归用例已添加，生产 GPU 和完整 CI 待验证。
+迁移 0026 扩展 service_maintenance.service 字段以容纳 r: 加 64 位路由哈希；暂停状态持久化且与服务级门控独立。数据库降级前必须解除所有实例暂停，否则拒绝降级。Console 管理员 GET /api/admin/inference/maintenance/instances/list 读取显式绑定 gateway_upstream 的 Monitor；PATCH /api/admin/inference/maintenance/instances/{monitor_id} 采用与服务级一致的 paused/version/confirm，并写 inference.instance.pause/resume 审计。实例面板每5秒刷新当前端点有效租约和本服务未归属租约数。只有端点暂停且两项均归零时显示实例网关排空。未配置绑定不提供实例控制；必须配置直接、独占的实际 Head 端点，不能把负载均衡器地址当成物理主机。服务暂停仍优先，恢复某实例不会恢复整个服务。SDK 与浏览器票据/连接均执行端点门控，已有连接保持续租，拒绝不消耗已有票据。Stage 新重启或人工解除允许服务整体排空或实例独立排空；只在同一明确排空的实例或已证实隔离的其他实例允许不同目标并行；未确认结果阻止进一步提交，任何未解决任务阻止恢复，配置身份发生变化仍保守阻止所有服务恢复。真实模型运行、直连客户端及其他网关需管理员独立核实。修改绑定前先结束维护任务和解除旧实例暂停；否则旧路由暂停记录会保留，需恢复原绑定处理。当前仍使用固定路由，暂未实现同模式多实例负载均衡或自动摘除，暂停唯一可用路由会拒绝其新连接。前后端及真实 WebSocket 模拟上游回归用例已添加，生产 GPU 和完整 CI 待验证。
 
 #### 多实例路由池及自动摘除（待验证）
 
@@ -392,7 +392,7 @@ MCP V3 展示修复：原始 Schema 解析 JSON 后格式化，显示可读中�
 
 Native Stage 没有独立 HTTP Docker 探针时，使用 Head 的真实 readiness 观测：监控快照 120 秒、Native 45 秒新鲜度；区分无可路由、部分可路由、启动预热与未知，容器运行不能推断模型已就绪。Docker 探针与阶段级 readiness 分开标注。LLM API 本地适配器就绪不代表远端生成正常。历史响应性能、GPU 趋势各自独立全宽面板，双列图表，移动端单列；平均与 P95 实线/虚线、GPU 显存 GiB，缺测不填零，真实零保留。
 
-Stage 运维表保留「Stage」和「操作」两列，各行显示「重启」。未进入维护、排空中、观测缺失或不支持重启等禁用原因可悬停、聚焦或点按按钮查看。网关排空后仍需核对直连和原生请求。API ASR Worker 要求整服务排空。Head、API LLM Worker、API TTS Worker 的重启入口显示为禁用。仅展示采集器实际返回的 Worker，旧采集器缺少对应字段时省略该行。 [Stage 重启操作审核稿](design/console/stage-restart-actions-review.html)
+Stage 运维表保留「Stage」和「操作」两列；确认后仅目标行显示置灰「重启中」，服务器独立跟踪状态，其他满足排空和健康要求的不同 Stage/Worker 可真正并行。相同目标不重复提交，结果不确定的任务保持保护；操作记录服务端按实例每页10条，刷新保留当前页，活跃任务独立查询且不受分页影响。原生 ASR/Judge/LLM/Talker/Code2Wav 与 API ASR/LLM/TTS Worker 各自独立；API Worker 校验实际单容器代际、Docker health、Head 到对应 Worker 的私有通信以及运行进程并发读回，不把 Head-local Stage5 当作独立 GPU 容器或把通信就绪当真实供应商推理。Head 独立重启仍禁用，须整条 Pipeline 排他停启。未进入维护、排空中、观测缺失、不支持重启等禁用原因可悬停、聚焦或点按查看。网关排空后仍需核对直连及 Native 在途请求。仅展示采集器实际返回的 Worker，旧采集器缺少字段时省略该行。 [Stage 重启操作审核稿](design/console/stage-restart-actions-review.html)
 
 新增管理员独立菜单「推理管理 → 告警中心」：当前告警为未恢复状态；历史告警为已恢复生命周期，通过既有持久化 alert_key 关联触发及恢复事件，缺失触发时不估算时间或持续时长。返回最近 100 条事件及最多 500 当前状态；保留 30 天。通知记录单独查看投递状态、错误码、累计尝试次数、时间与详情，无完整逐次请求日志或密钥。系统设置 → 告警通知提供规则及管控通知渠道，支持显式测试通知和脱敏投递详情；配置、协议及安全规则见 [管理员告警通知设置](console-alert-settings.md)。MCP 在个人分组提供受身份域隔离的目录和授权配置，连接、发现、启停和删除仍仅管理员。
 
@@ -448,7 +448,7 @@ Console 网关只持久化会话域内的标识摘要，实时性能事件另带
 
 若保存请求未收到确认，不自动重试：刷新并重新打开设置核对启动配置是否已变更，当前生效仍以运行进程读回；确认本地配置目录无法写入时，按部署手册准备容量目录后再提交。
 
-保存后重启生效。在现有维护入口暂停接入、确认排空（包括直连和 Native 在途请求）。Head 会话数上限仍需对应 **整条 Pipeline** 协调 stop/start。全级联的 Native Stage（ASR、Judge、LLM、Talker、Code2Wav）在 Head、Stage 和 Node Agent 均具备独立容量协商能力时，可独立重启目标 Stage；其它待生效 Stage 或 Head 配置不由该操作应用。旧版本及尚未验证协商的 AURA 保留协调重启保护。Head 保持同一代际；目标 Worker 启动时通过现有 Native master deployment-id 查询继承该 Head 已加载的模型会话状态容量（不是仍待应用的 Head 配置，也不是 YAML 默认），并验证所属 project/profile/deployment。重新注册时只接受本机已保存、目标 Stage 私有启动身份匹配的 max_num_seqs，不采用远端模型/拓扑/其它配置；实际 worker scheduler 值和 Head client/StagePool 容量契约均经读回验证，其他 Stage 代际保持。API Worker 仅通过已有受支持的 Worker 生命周期重启。若拒绝、无法证明容量、实际启动失败或状态不确定，保持维护并依原操作记录人工核查，不自动回滚或恢复接入。若启动失败，运维人员可在拥有本机 Docker 权限的部署终端运行 `sh scripts/pipeline.sh agent capacity-rollback PROJECT STAGE`（仅恢复指定 Stage 先前已读回的启动值，输出前后数值，不回退其他已成功配置，不重启），再按既有维护流程协调重启。原始部署 YAML/.env.pipeline 不被改写。该 bind mount 在同一部署目录重建容器时保留；迁移主机或 checkout 时须随部署备份/恢复 `deploy/native/capacity-state/`，Console 数据库单独备份不包含该目录。API Worker 单独修改不阻塞 Native Stage 重启；Head 与其他 Stage 的待应用配置只在各自受支持的操作中生效。多 Pipeline 必须以各自明确配置的 project 路径和 monitor/control 独立凭据建立关系；未完成的动态注册和跨节点调度不在此功能范围。
+保存后重启生效。在现有维护入口暂停接入、确认排空（包括直连和 Native 在途请求）。Head 会话数上限仍需对应 **整条 Pipeline** 协调 stop/start。全级联的 Native Stage（ASR、Judge、LLM、Talker、Code2Wav）在 Head、Stage 和 Node Agent 均具备独立容量协商能力时，可独立重启目标 Stage；其它待生效 Stage 或 Head 配置不由该操作应用。旧版本及尚未验证协商的 AURA 保留协调重启保护。Head 保持同一代际；目标 Worker 启动时通过现有 Native master deployment-id 查询继承该 Head 已加载的模型会话状态容量（不是仍待应用的 Head 配置，也不是 YAML 默认），并验证所属 project/profile/deployment。重新注册时只接受本机已保存、目标 Stage 私有启动身份匹配的 max_num_seqs，不采用远端模型/拓扑/其它配置；实际 worker scheduler 值和 Head client/StagePool 容量契约均经读回验证；并行时，只允许当前受控批次准确匹配的其他目标代际变化，禁止未授权变化。API Worker 通过独立容器重启、健康、Head 私有通信及实际并发读回验证；保存、整条 Pipeline 及发布保持排他。若拒绝、无法证明容量、实际启动失败或状态不确定，保持维护并依原操作记录人工核查，不自动回滚或恢复接入。若启动失败，运维人员可在拥有本机 Docker 权限的部署终端运行 `sh scripts/pipeline.sh agent capacity-rollback PROJECT STAGE`（仅恢复指定 Stage 先前已读回的启动值，输出前后数值，不回退其他已成功配置，不重启），再按既有维护流程协调重启。原始部署 YAML/.env.pipeline 不被改写。该 bind mount 在同一部署目录重建容器时保留；迁移主机或 checkout 时须随部署备份/恢复 `deploy/native/capacity-state/`，Console 数据库单独备份不包含该目录。API Worker 单独修改不阻塞 Native Stage 重启；Head 与其他 Stage 的待应用配置只在各自受支持的操作中生效。升级并行运维时先排空且结束既有任务，更新 Console API/Web、Node Agent 与带并行 Head 容量报告保护的兼容 Native 镜像；不混用新旧控制组件。多 Pipeline 必须以各自明确配置的 project 路径和 monitor/control 独立凭据建立关系；未完成的动态注册和跨节点调度不在此功能范围。
 
 ### 宿主机资源监控
 

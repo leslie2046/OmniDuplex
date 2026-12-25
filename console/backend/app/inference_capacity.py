@@ -15,7 +15,7 @@ from .models import Audit
 Service = Literal['head', 'asr', 'judge', 'llm', 'talker', 'code2wav', 'asr-api', 'llm-api', 'tts-api']
 ROOT = '/api/admin/inference/capacity'
 log = logging.getLogger(__name__)
-CONFLICT_CODES = {'stale_capacity_revision','capacity_readback_unavailable','maintenance_in_progress','maintenance_lock_unavailable','invalid_capacity_request'}
+CONFLICT_CODES = {'stale_capacity_revision','capacity_readback_unavailable','maintenance_in_progress','operation_in_progress','maintenance_lock_unavailable','invalid_capacity_request'}
 SAVE_CODES = {'capacity_storage_unavailable','capacity_save_unconfirmed'}
 
 

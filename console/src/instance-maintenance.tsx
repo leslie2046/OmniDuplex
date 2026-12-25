@@ -19,7 +19,7 @@ export function useInstanceMaintenance(session:Session){
     queryFn:()=>request<Inventory>(root+'/list'),enabled:session.user.role==='admin',refetchInterval:5000})
 }
 
-export default function InstanceMaintenance({monitorId,session}:{monitorId:string;session:Session}){
+export default function InstanceMaintenance({monitorId,session,restartBlocked=false}:{monitorId:string;session:Session;restartBlocked?:boolean}){
   const query=useInstanceMaintenance(session)
   const services=useMaintenance(session)
   const client=useQueryClient()
@@ -29,7 +29,7 @@ export default function InstanceMaintenance({monitorId,session}:{monitorId:strin
   const [error,setError]=useState('')
   const guard=useRef(false)
   async function submit(){
-    if(!draft||guard.current)return
+    if(!draft||guard.current||(!draft.paused&&restartBlocked))return
     guard.current=true
     setBusy(true)
     setError('')
@@ -54,12 +54,12 @@ export default function InstanceMaintenance({monitorId,session}:{monitorId:strin
       {row.route_health!=='not_pooled'&&<Notice>路由池仅选择 HTTP 健康检查与 Native Stage 注册就绪均通过的实例。健康不代表实际生成成功；维护暂停仍优先。</Notice>}
       <Notice>只控制绑定端点的新连接。未归属会话必须自然结束，不能据此推断物理 GPU 或 Native 请求已排空。</Notice>
       {row.service_paused&&<Notice>服务级维护仍生效，单独恢复实例不会解除服务级暂停。</Notice>}
-      <div className="tools"><Button danger={!row.paused} disabled={busy} onClick={()=>{setError('');setDraft({paused:!row.paused,version:row.version,confirm:true})}}>{row.paused?'恢复实例接入':'进入实例维护'}</Button>
+      <div className="tools"><Button danger={!row.paused} disabled={busy||!!row.paused&&restartBlocked} onClick={()=>{setError('');setDraft({paused:!row.paused,version:row.version,confirm:true})}}>{row.paused?'恢复实例接入':'进入实例维护'}</Button>
         <Button onClick={()=>{void query.refetch()}}>刷新实例状态</Button></div>
       {<NativeProbe session={session} monitorId={monitorId} drained={row.state==='gateway_drained'||(!services.isError&&services.data?.find(s=>s.service===row.service)?.state==='gateway_drained')}/> }
     </>}
     <Dialog open={!!draft} danger title={draft?.paused?'确认进入实例维护':'确认恢复实例接入'}
-      okText={draft?.paused?'暂停实例新连接':'恢复实例接入'} confirmLoading={busy} closable={!busy} keyboard={!busy}
+      okText={draft?.paused?'暂停实例新连接':'恢复实例接入'} confirmLoading={busy} okButtonProps={{disabled:!!draft&&!draft.paused&&restartBlocked}} closable={!busy} keyboard={!busy}
       cancelButtonProps={{disabled:busy}} onCancel={()=>{if(!busy)setDraft(null)}} onOk={()=>{void submit()}}>
       <p>实例：{monitorId}</p>
       <p>{draft?.paused?'暂停这个实例对应端点的新连接，已有会话不会被强制断开。无可用替代路由时，对应客户端会收到维护错误。':'请确认该端点的实际推理已经恢复、运维任务已结束。服务级暂停仍会阻止接入。'}</p>

@@ -13,9 +13,12 @@ from datetime import datetime, timezone
 
 PROFILES = {
     "aura": ("asr", "llm", "talker", "code2wav"),
-    "cascade_judge_9b": ("asr", "judge", "llm", "talker", "code2wav", "asr-api"),
+    "cascade_judge_9b": ("asr", "judge", "llm", "talker", "code2wav", "asr-api", "llm-api", "tts-api"),
 }
 DOCKER = ["docker", "--host", "unix:///var/run/docker.sock"]
+API_WORKERS = {"asr-api": ("api-asr", "api_asr_worker"),
+               "llm-api": ("api-worker", "api_worker"),
+               "tts-api": ("api-tts", "api_tts_worker")}
 ID = re.compile(r"[0-9a-f]{64}")
 FORMAT = ('{"id":{{json .Id}},"project":{{json (index .Config.Labels "com.docker.compose.project")}},'
           '"profile":{{json (index .Config.Labels "io.omniduplex.stage-profile")}},'
@@ -50,7 +53,7 @@ def inventory(project, profile, runner):
     return rows
 
 
-def restart(project, profile, service, replica, started_at, runner=run, *, wait_seconds=1200, clock=time.monotonic, sleep=time.sleep):
+def restart(project, profile, service, replica, started_at, runner=run, *, wait_seconds=1200, clock=time.monotonic, sleep=time.sleep, on_dispatch=None):
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", project):
         raise Rejected("invalid_project")
     if service not in PROFILES.get(profile, ()):
@@ -75,8 +78,8 @@ def restart(project, profile, service, replica, started_at, runner=run, *, wait_
     if expected.tzinfo is None or not target["id"].startswith(replica) or expected != observed:
         raise Rejected("stale_target")
     head = heads[0]
-    if service == "asr-api":
-        if not api_asr_ready(head["id"], target["id"], runner):
+    if service in API_WORKERS:
+        if not api_worker_ready(service, head["id"], target["id"], runner):
             raise Rejected("baseline_readiness_unavailable")
     else:
         before = readiness(head["id"], profile, service, runner)
@@ -84,6 +87,8 @@ def restart(project, profile, service, replica, started_at, runner=run, *, wait_
             raise Rejected("baseline_readiness_unavailable")
     # Full immutable ID, not a service name or a mutable container alias.
     # Docker restart does not recreate dependencies or apply new config.
+    if on_dispatch is not None:
+        on_dispatch(head, target)
     runner(["restart", "--time", "30", target["id"]], timeout=120)
     return verify_restart(project, profile, service, head, target, runner,
                           wait_seconds, clock, sleep)
@@ -145,16 +150,23 @@ def readiness(head, profile, service, runner):
         return None
 
 
-def api_asr_ready(head, worker, runner):
-    # Do not inspect environment variables or print the resolver credential.
-    # An optional CPU service has no native coordinator stage id.
+def api_worker_ready(service, head, worker, runner):
+    # Each CPU worker is independent of the Head-local Stage bridges.
+    # Use only its actual deployment label, container health and its Head-side
+    # socket/HTTP probe (no provider credentials or external vendor requests).
     try:
+        label, module = API_WORKERS[service]
         enabled = runner(["inspect", "--format",
-            '{{index .Config.Labels "io.omniduplex.api-asr"}}', head]).strip()
+            '{{index .Config.Labels "io.omniduplex.' + label + '"}}', head]).strip()
         health = runner(["inspect", "--format", "{{.State.Health.Status}}", worker]).strip()
         if enabled != "1" or health != "healthy":
             return False
-        runner(["exec", head, "python", "-m", "omniduplex_native.api_asr_worker", "--check"])
+        if service == "tts-api":
+            topology = runner(["inspect", "--format",
+                '{{index .Config.Labels "io.omniduplex.api-tts-topology"}}', head]).strip()
+            if topology != "shared":
+                return False
+        runner(["exec", head, "python", "-m", "omniduplex_native." + module, "--check"])
         return True
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, Rejected):
         return False
@@ -163,7 +175,7 @@ def api_asr_ready(head, worker, runner):
 def verify_restart(project, profile, service, head, target, runner, wait_seconds, clock, sleep):
     deadline=clock()+wait_seconds
     generation=None
-    event = None if service == "asr-api" else re.compile(r"\[MembershipController\] attached remote replica stage="+str(STAGES[profile].index(service))+r" replica=[0-9]+ addr=")
+    event = None if service in API_WORKERS else re.compile(r"\[MembershipController\] attached remote replica stage="+str(STAGES[profile].index(service))+r" replica=[0-9]+ addr=")
     # Service-level observation, not an identity proof of a native replica.
     while clock()<deadline:
         try:
@@ -182,8 +194,8 @@ def verify_restart(project, profile, service, head, target, runner, wait_seconds
                 if generation is not None and generation!=current["started"]:
                     return {"state":"unknown","code":"target_generation_changed"}
                 generation=current["started"]
-                if service == "asr-api":
-                    if api_asr_ready(head["id"], current["id"], runner):
+                if service in API_WORKERS:
+                    if api_worker_ready(service, head["id"], current["id"], runner):
                         return {"state":"service_routable","code":None,"readiness_verified":True}
                 else:
                     logs=runner(["logs","--since",generation,"--tail","2000",head["id"]])

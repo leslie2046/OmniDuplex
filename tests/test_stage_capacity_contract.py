@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import patch
@@ -41,6 +42,23 @@ def ctx_for(stage, value):
 
 
 class ContractTests(unittest.TestCase):
+
+    def test_parallel_capacity_reports_preserve_each_stage(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(contract,'REPORT',Path(tmp)/'head.json'), patch.object(contract,'_report',{'stages':{}}):
+            start=threading.Barrier(3)
+            def attach(service,value,nonce):
+                start.wait(1)
+                client=NS(_od_capacity_contract_committed=(service,value,7,nonce))
+                contract.report_remote_capacity_attached(client)
+            threads=[threading.Thread(target=attach,args=(name,value,nonce))
+                     for name,value,nonce in (('asr',8,'a'*32),('llm',9,'b'*32))]
+            for thread in threads:thread.start()
+            start.wait(1)
+            for thread in threads:thread.join(2);self.assertFalse(thread.is_alive())
+            result=json.loads((Path(tmp)/'head.json').read_text())['stages']
+            self.assertEqual({k:(v['value'],v['revision'],v['nonce']) for k,v in result.items()},
+                             {'asr':(8,7,'a'*32),'llm':(9,7,'b'*32)})
+            self.assertNotEqual(result['asr']['attachment'],result['llm']['attachment'])
 
     def test_head_worker_budget_inherited_before_engine_construction(self):
         with patch.dict(os.environ, {"OMNI_CAPACITY_PROJECT":"one","OMNI_CAPACITY_PROFILE":"cascade_shared","OMNI_CAPACITY_SERVICE":"head"}), patch.object(contract,"_remote_budget",None):
