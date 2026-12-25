@@ -45,6 +45,29 @@ REPLACEMENTS = {
 }
 
 
+BUDGET_REPLACEMENTS = (
+ ('vllm_omni.engine.stage_runtime',
+    '        self._omni_master_server.start()\n',
+    '        from omniduplex_native.stage_capacity_contract import install_head_worker_budget\n'
+    '        install_head_worker_budget(self._omni_master_server, stage_plans)\n'
+    '        self._omni_master_server.start()\n'),
+ ('vllm_omni.engine.stage_engine_startup',
+    '            reg_socket.send_multipart([identity, msgspec.msgpack.encode({"deployment_id": self.deployment_id})])\n',
+    '            from omniduplex_native.stage_capacity_contract import deployment_query_response\n'
+    '            reg_socket.send_multipart([identity, msgspec.msgpack.encode(deployment_query_response(self))])\n'),
+ ('vllm_omni.engine.stage_engine_startup',
+    '            return deployment_id\n',
+    '            from omniduplex_native.stage_capacity_contract import remember_head_worker_budget\n'
+    '            remember_head_worker_budget(response)\n'
+    '            return deployment_id\n'),
+ ('vllm_omni.entrypoints.cli.serve',
+    '    omni_transfer_config = load_omni_transfer_config_for_model(\n        model,\n        config_path,\n        deployment_scope=expected_deployment_id,\n    )\n',
+    '    from omniduplex_native.stage_capacity_contract import apply_head_worker_budget\n'
+    '    apply_head_worker_budget(stage_cfg, expected_deployment_id)\n'
+    '    omni_transfer_config = load_omni_transfer_config_for_model(\n        model,\n        config_path,\n        deployment_scope=expected_deployment_id,\n    )\n'),
+)
+
+
 def patch():
     for module, (anchor, hook) in HOOKS.items():
         spec = importlib.util.find_spec(module)
@@ -70,7 +93,7 @@ def patch():
             source = source.replace(anchor, hook + anchor)
         compile(source, str(path), 'exec')
         path.write_text(source)
-    for module, (anchor, replacement) in REPLACEMENTS.items():
+    for module, anchor, replacement in (*((m, a, r) for m, (a, r) in REPLACEMENTS.items()), *BUDGET_REPLACEMENTS):
         spec = importlib.util.find_spec(module)
         if spec is None or spec.origin is None:
             raise RuntimeError('Unsupported upstream capacity contract hook')

@@ -41,6 +41,46 @@ def ctx_for(stage, value):
 
 
 class ContractTests(unittest.TestCase):
+
+    def test_head_worker_budget_inherited_before_engine_construction(self):
+        with patch.dict(os.environ, {"OMNI_CAPACITY_PROJECT":"one","OMNI_CAPACITY_PROFILE":"cascade_shared","OMNI_CAPACITY_SERVICE":"head"}), patch.object(contract,"_remote_budget",None):
+            contexts=[ctx_for(i,6) for i in range(5)]
+            for c in contexts:
+                c.stage_cfg.model_config.duplex_max_sessions=5
+                c.stage_cfg.stage_id=c.stage_id
+            plans=[NS(stage_id=c.stage_id,replicas=[NS(stage_cfg=c.stage_cfg)]) for c in contexts]
+            master=NS(deployment_id="live-head")
+            contract.install_head_worker_budget(master,plans)
+            response=contract.deployment_query_response(master)
+            contract.remember_head_worker_budget(response)
+            record={"values":{"head":9,"asr":8},"revision":8}
+            with patch.object(cap,"configured",return_value=record):
+                for service,sid in cap.NATIVE["cascade_shared"].items():
+                    os.environ["OMNI_CAPACITY_SERVICE"]=service
+                    worker=copy.deepcopy(contexts[sid].stage_cfg)
+                    worker.model_config.duplex_max_sessions=4  # YAML default, NOT current Head
+                    worker.scheduler_config.max_num_seqs=8
+                    contract.apply_head_worker_budget(worker,"live-head")
+                    self.assertEqual(worker.model_config.duplex_max_sessions,5)
+                    self.assertEqual(worker.scheduler_config.max_num_seqs,8)
+                    self.assertEqual(serialize(worker.model_config),serialize(contexts[sid].stage_cfg.model_config))
+                    self.assertEqual(contexts[sid].stage_cfg.model_config.duplex_max_sessions,5)
+                with self.assertRaisesRegex(ValueError,"head_budget_unverified"):
+                    contract.apply_head_worker_budget(worker,"changed-head")
+                contract.remember_head_worker_budget({"deployment_id":"live-head"})
+                with self.assertRaisesRegex(ValueError,"head_budget_unavailable"):
+                    contract.apply_head_worker_budget(worker,"live-head")
+                response[contract._HEAD_QUERY_FIELD]["project"]="other"
+                contract.remember_head_worker_budget(response)
+                with self.assertRaisesRegex(ValueError,"head_budget_identity_mismatch"):
+                    contract.apply_head_worker_budget(worker,"live-head")
+                response[contract._HEAD_QUERY_FIELD]["project"]="one"
+                response[contract._HEAD_QUERY_FIELD]["stages"][str(sid)]=True
+                contract.remember_head_worker_budget(response)
+                with self.assertRaisesRegex(ValueError,"head_budget_invalid"):
+                    contract.apply_head_worker_budget(worker,"live-head")
+
+
     def test_target_context_and_pool_sync_without_touching_other_stages(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(contract,'REPORT',Path(tmp)/'head.json'), patch.object(contract,'_report',None), patch.object(contract,'_manager',None), patch.dict(os.environ,{
                 'OMNI_CAPACITY_PROJECT':'one','OMNI_CAPACITY_PROFILE':'cascade_shared','OMNI_CAPACITY_SERVICE':'head'}):
