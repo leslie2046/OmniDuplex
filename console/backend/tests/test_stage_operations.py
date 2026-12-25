@@ -394,6 +394,13 @@ def test_parallel_remote_worker_and_native(setup, monkeypatch, worker, field):
     monkeypatch.setattr(maintenance_api,"probe",probe)
     first_remote=threading.Event()
     second_remote=threading.Event()
+    upgraded=[False]
+    health_checks=[]
+    async def capabilities(connection,profile):
+        health_checks.append((connection.endpoint,profile))
+        return {"version":1,"profile":profile,**(
+            {"parallel_restart":True,"api_worker_restart":True} if upgraded[0] else {})}
+    monkeypatch.setattr(operations,"control_capabilities",capabilities)
     seen={}
     phases={}
     async def remote(connection,method,path,body=None):
@@ -402,7 +409,7 @@ def test_parallel_remote_worker_and_native(setup, monkeypatch, worker, field):
             seen[body["id"]]=body
             if body["service"]=="asr":
                 first_remote.set()
-                assert await asyncio.to_thread(second_remote.wait,8),"Distinct target never reached Agent concurrently"
+                assert await asyncio.to_thread(second_remote.wait,15),"Distinct target never reached Agent concurrently"
             else:
                 second_remote.set()
             phases[body["id"]]="running"
@@ -424,15 +431,27 @@ def test_parallel_remote_worker_and_native(setup, monkeypatch, worker, field):
     assert admin.post(root,json=second).json()["detail"]=="stale_target"
     raw[field][0]["health"]="healthy"
     assert admin.post(root,json={**second,"service":"head"}).status_code==422
+    if worker in ("llm-api","tts-api"):
+        # Old Agent health shape deliberately cannot receive new Worker ops.
+        assert admin.post(root,json=second).json()["detail"]=="control_upgrade_required"
+        assert not seen and admin.get(root).json()==[]
+    health_checks.clear()
     with ThreadPoolExecutor(max_workers=2) as executor:
         future=executor.submit(admin.post,root,json=first)
-        assert first_remote.wait(8)
+        assert first_remote.wait(10)
+        # First old Native operation needs no capability probe. The second
+        # distinct operation on that Agent must not reach its old global lock.
+        assert not health_checks
+        assert admin.post(root,json=second).json()["detail"]=="control_upgrade_required"
+        assert set(seen)=={first["id"]}
+        assert [row["id"] for row in admin.get(root).json()]==[first["id"]]
+        upgraded[0]=True
         blocked=admin.post(root,json={**first,"id":"3"*32})
         assert blocked.json()["detail"]=="operation_in_progress"
         assert admin.patch(maintenance,json={"paused":False,"version":1,"confirm":True}).json()["detail"]=="maintenance_operation_unresolved"
         result=admin.post(root,json=second)
         assert result.status_code==202,result.text
-        result2=future.result(timeout=10)
+        result2=future.result(timeout=18)
         assert result2.status_code==202,result2.text
     assert set(seen)=={first["id"],second["id"]}
     active=admin.get(root+"/active",params={"monitor_id":"host-a"}).json()
@@ -484,6 +503,13 @@ def test_parallel_native_targets_and_instance_isolation(setup, monkeypatch):
             state="running",code=None,created_at=stamp,updated_at=stamp,readiness_verified=False)
     monkeypatch.setattr(operations,"probe",probe)
     monkeypatch.setattr(operations,"remote",remote)
+    upgrades={"host-a":True,"host-b":True}
+    checks=[]
+    async def capabilities(connection,profile):
+        name=next(name for name,c in setup.stage_controls.items() if c.endpoint==connection.endpoint)
+        checks.append(name)
+        return {"version":1,"profile":profile,"parallel_restart":upgrades[name],"api_worker_restart":False}
+    monkeypatch.setattr(operations,"control_capabilities",capabilities)
     admin=signin(setup,"owner")
     root=operations.ROOT
     assert admin.patch("/api/admin/inference/maintenance/aura",json={"paused":True,"version":0,"confirm":True}).is_success
@@ -492,6 +518,11 @@ def test_parallel_native_targets_and_instance_isolation(setup, monkeypatch):
     # Another model Stage in the same instance, and the same service name on
     # a distinct explicitly mapped instance, are distinct execution targets.
     assert admin.post(root,json=dict(body,id="2"*32,service="llm",replica="b"*12)).is_success
+    upgrades["host-a"]=False
+    assert admin.post(root,json=dict(body,id="3"*32,monitor_id="host-b",replica="c"*12)).json()["detail"]=="control_upgrade_required"
+    assert len(calls)==2
+    assert "host-a" in checks and "host-b" in checks
+    upgrades["host-a"]=True
     assert admin.post(root,json=dict(body,id="3"*32,monitor_id="host-b",replica="c"*12)).is_success
     assert admin.post(root,json=dict(body,id="4"*32)).json()["detail"]=="operation_in_progress"
     assert len(calls)==3 and calls[2][0].startswith("https://host-b-control")
@@ -566,3 +597,40 @@ def test_history_real_server_pagination_and_old_unknown_lock(setup):
         assert admin.patch(maintenance,json={"paused":False,"version":1,"confirm":True}).json()["detail"]=="maintenance_operation_unresolved"
     finally:
         engine.dispose()
+
+
+
+def test_authenticated_control_health_capabilities_parsing(monkeypatch):
+    import asyncio
+    import httpx
+    connection=StageControlConnection(endpoint="https://control.internal/projects/a/v1/control",token="c"*48)
+    actual=httpx.AsyncClient
+    old={"version":1,"profile":"cascade_judge_9b"}
+    upgraded={**old,"parallel_restart":True,"api_worker_restart":True}
+    cases=[
+        (200,old,old),
+        (200,upgraded,upgraded),
+        (200,{**upgraded,"version":True},None),
+        (200,{**upgraded,"profile":"aura"},None),
+        (401,upgraded,None),
+        (200,{**upgraded,"padding":"x"*2048},None),
+    ]
+    for status,body,expected in cases:
+        def respond(req):
+            assert req.method=="GET" and req.url.path=="/projects/a/v1/control/health"
+            assert req.headers["authorization"]=="Bearer "+"c"*48
+            assert req.headers["accept-encoding"]=="identity"
+            return httpx.Response(status,json=body)
+        monkeypatch.setattr(operations.httpx,"AsyncClient",lambda **kwargs:actual(transport=httpx.MockTransport(respond),**kwargs))
+        assert asyncio.run(operations.control_capabilities(connection,"cascade_judge_9b"))==expected
+    # Exact True is mandatory, never truthy strings/numbers from an Agent.
+    from types import SimpleNamespace
+    cfg=SimpleNamespace(inference_monitors={"a":SimpleNamespace(service="cascade",profile="cascade_judge_9b")},
+        stage_controls={"a":connection})
+    async def invalid(*_):
+        return {**upgraded,"api_worker_restart":"true"}
+    monkeypatch.setattr(operations,"control_capabilities",invalid)
+    from fastapi import HTTPException
+    with pytest.raises(HTTPException) as error:
+        asyncio.run(operations.require_control_upgrade(cfg,"a","tts-api",[]))
+    assert error.value.status_code==409 and error.value.detail=="control_upgrade_required"

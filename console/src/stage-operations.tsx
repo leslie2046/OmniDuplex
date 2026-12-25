@@ -25,7 +25,7 @@ const unresolved=(op:Operation)=>follow(op)||op.state==='restart_returned'
 const unsafe=(op:Operation)=>op.service==='release'||op.state==='unknown'||op.state==='restart_returned'
 // Only documented Console preflight responses prove a fresh request was not
 // admitted. A generic HTTP error can originate in an intermediary.
-const explicitPreflight=new Set(['invalid_generation','idempotency_conflict','rolling_in_progress','control_not_configured','maintenance_required','maintenance_draining','probe_in_progress','rolling_peer_required','maintenance_operation_unresolved','operation_in_progress','stale_target','admin_required','csrf'])
+const explicitPreflight=new Set(['invalid_generation','idempotency_conflict','rolling_in_progress','control_not_configured','control_upgrade_required','maintenance_required','maintenance_draining','probe_in_progress','rolling_peer_required','maintenance_operation_unresolved','operation_in_progress','stale_target','admin_required','csrf'])
 const definitiveRefusal=(error:unknown)=>error instanceof ApiError&&[403,409,422].includes(error.status)&&!!error.detail&&explicitPreflight.has(error.detail)
 
 const operationKey=(user:number,id:string)=>['stage-operation',user,id]

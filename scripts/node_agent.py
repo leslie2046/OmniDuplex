@@ -137,7 +137,7 @@ def main():
                        and not instances[project]["environment"] else None)
             capacity = CapacityStore(project, instances[project]["profile"], profile)
             journal = control.Journal(ROOT / project / "control", project, profile,
-                                      execute=capacity.restart, release=release)
+                                      execute=capacity.restart, release=release, parallel=True)
             routes[project, "control"] = control.handler(journal, write, capacity)
         with ThreadingHTTPServer(("0.0.0.0", 8187), router(routes)) as server:
             for sampler in samplers:

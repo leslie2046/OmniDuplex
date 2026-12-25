@@ -45,7 +45,7 @@ def maintenance_lock(path, *, shared=False):
 
 
 def guarded_restart(*args):
-    with maintenance_lock(MAINTENANCE_LOCK, shared=True):
+    with maintenance_lock(MAINTENANCE_LOCK):
         return control.restart(*args)
 TERMINAL = ("rejected", "unknown", "restart_returned", "service_routable")
 TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{32,128}")
@@ -77,10 +77,11 @@ def stamp():
 
 
 class Journal:
-    def __init__(self, root, project, profile, execute=control.restart, release=None):
+    def __init__(self, root, project, profile, execute=control.restart, release=None, *, parallel=False):
         self.path = root / "operations.sqlite3"
         self.project, self.profile, self.execute = project, profile, execute
         self.release=release
+        self.parallel=parallel
         self.mutex = threading.Lock()
         self.batch_uncertain = False
         with self.connect() as db:
@@ -107,6 +108,8 @@ class Journal:
 
     def submit(self, body):
         validate(body, self.profile, release_enabled=self.release is not None)
+        if body["service"] in ("llm-api","tts-api") and not self.parallel:
+            raise control.Rejected("unsupported_stage")
         op = body["id"]
         encoded = json.dumps(body, sort_keys=True, separators=(",", ":"))
         with self.mutex:
@@ -117,7 +120,7 @@ class Journal:
                         raise control.Rejected("idempotency_conflict")
                     return self.get(op)
                 running = [json.loads(row["request"]) for row in db.execute("SELECT request FROM operations WHERE state='running'")]
-                blocked = bool(running and self.batch_uncertain) or any(
+                blocked = bool(running and (self.batch_uncertain or not self.parallel)) or any(
                     body["service"] == "release" or entry["service"] in ("release", body["service"]) for entry in running)
                 # Keep idempotency records permanently, fail closed at capacity.
                 if db.execute("SELECT count(*) FROM operations").fetchone()[0] >= 10000:
@@ -214,7 +217,10 @@ def handler(journal, credential, capacity=None):
             if not self.authorized():
                 return
             if self.path == "/v1/control/health":
-                self.reply(200, {"version":1,"profile":journal.profile})
+                self.reply(200, {"version":1,"profile":journal.profile,
+                                 "parallel_restart":bool(journal.parallel and capacity is not None),
+                                 "api_worker_restart":bool(journal.parallel and capacity is not None and
+                                                           journal.profile=="cascade_judge_9b")})
                 return
             if self.path == "/v1/control/capacity":
                 try:

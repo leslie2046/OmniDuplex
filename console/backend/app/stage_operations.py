@@ -4,6 +4,7 @@ import json
 import secrets
 from datetime import datetime, timezone, timedelta
 from typing import Literal
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -186,6 +187,63 @@ def pending_operations(db, cfg):
         StageOperation.state.in_(UNRESOLVED))))
 
 
+def control_origin(connection):
+    endpoint=urlsplit(connection.endpoint)
+    return (endpoint.scheme.lower(),endpoint.hostname,endpoint.port or (443 if endpoint.scheme=="https" else 80))
+
+
+async def control_capabilities(connection, profile):
+    """Read only advertised operations on the matching authenticated Agent."""
+    try:
+        async with asyncio.timeout(4):
+            async with httpx.AsyncClient(timeout=3,follow_redirects=False,trust_env=False) as client:
+                async with client.stream("GET",connection.endpoint+"/health",
+                    headers={"Authorization":"Bearer "+connection.token.get_secret_value(),
+                             "Accept-Encoding":"identity","Accept":"application/json"}) as response:
+                    if (response.status_code!=200
+                            or response.headers.get("Content-Encoding","identity").lower()!="identity"):
+                        return None
+                    raw=bytearray()
+                    async for chunk in response.aiter_bytes():
+                        raw.extend(chunk)
+                        if len(raw)>2048:
+                            return None
+                    data=json.loads(raw)
+                    if (not isinstance(data,dict) or type(data.get("version")) is not int
+                            or data["version"]!=1 or data.get("profile")!=profile):
+                        return None
+                    return data
+    except (httpx.HTTPError,TimeoutError,ValueError,RecursionError):
+        return None
+
+
+async def require_control_upgrade(cfg, monitor_id, service, pending):
+    monitor=cfg.inference_monitors[monitor_id]
+    target=cfg.stage_controls[monitor_id]
+    peer_ids=set()
+    for row in pending:
+        if row.state not in ("submitting","running") or not target_matches(cfg,row):
+            continue
+        peer=cfg.inference_monitors[row.monitor_id]
+        peer_control=cfg.stage_controls[row.monitor_id]
+        if (peer.service==monitor.service or control_origin(peer_control)==control_origin(target)):
+            peer_ids.add(row.monitor_id)
+    needs_worker=service in ("llm-api","tts-api")
+    if not peer_ids and not needs_worker:
+        # Legacy first Native/ASR operation is still supported.
+        return
+    requests={monitor_id,*peer_ids}
+    names=sorted(requests)
+    observed=await asyncio.gather(*(control_capabilities(cfg.stage_controls[name],
+                         cfg.inference_monitors[name].profile) for name in names))
+    for name,features in zip(names,observed):
+        if (features is None or (peer_ids and features.get("parallel_restart") is not True)
+                or (name==monitor_id and needs_worker and features.get("api_worker_restart") is not True)):
+            # No intent/POST is sent to an Agent whose current capability is
+            # unknown or from the older global exclusive-lock rollout.
+            raise HTTPException(409,"control_upgrade_required")
+
+
 def restart_block_reason(db, cfg, monitor_id, *, service=None, replica=None, rows=None):
     """Allow only known, drained, distinct targets; unresolved ambiguity wins.
 
@@ -209,6 +267,8 @@ def restart_block_reason(db, cfg, monitor_id, *, service=None, replica=None, row
             if ((peer.gateway_upstream is not None and peer.gateway_upstream==monitor.gateway_upstream)
                     or peer.endpoint==monitor.endpoint
                     or cfg.stage_controls[row.monitor_id].endpoint==cfg.stage_controls[monitor_id].endpoint
+                    or (control_origin(cfg.stage_controls[row.monitor_id])==control_origin(cfg.stage_controls[monitor_id])
+                        and (row.state not in ("submitting","running") or not restart_supported(peer,row.service)))
                     or (replica is not None and row.replica==replica)):
                 return "maintenance_operation_unresolved"
             continue
@@ -265,7 +325,8 @@ async def submit_stage(cfg,db,actor,value,*,rolling=False,observed=None):
     # be concurrent, but only on distinct targets in a proved drained scope.
     if rolling and unresolved_operations(db,cfg,monitor.service):
         raise HTTPException(409,"maintenance_operation_unresolved")
-    reason=restart_block_reason(db,cfg,value.monitor_id,service=value.service,replica=value.replica)
+    pending=pending_operations(db,cfg)
+    reason=restart_block_reason(db,cfg,value.monitor_id,service=value.service,replica=value.replica,rows=pending)
     if reason:
         raise HTTPException(409,reason)
     # Fresh inventory, never trust the browser's claimed container generation.
@@ -279,6 +340,7 @@ async def submit_stage(cfg,db,actor,value,*,rolling=False,observed=None):
             or replicas[0].state!="running"
             or (value.service in API_WORKER_FIELDS and replicas[0].health != "healthy")):
         raise HTTPException(409,"stale_target")
+    await require_control_upgrade(cfg,value.monitor_id,value.service,pending)
     # current() holds the access advisory lock until this commit.
     row=StageOperation(issuer_ref=issuer,id=value.id,actor_id=actor.id,monitor_id=value.monitor_id,
         target_ref=target_ref(cfg,value.monitor_id),service=value.service,replica=value.replica,

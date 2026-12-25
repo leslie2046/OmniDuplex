@@ -90,7 +90,8 @@ class NodeAgentTests(unittest.TestCase):
                     self.assertEqual(request("one", "monitor/snapshot?local_models=1", writer)[0], 401)
                     self.assertEqual(request("two", "monitor/snapshot", reader)[0], 401)
                     self.assertEqual(request("one", "monitor/snapshot", writer)[0], 401)
-                    self.assertEqual(request("one", "control/health", writer)[0], 200)
+                    self.assertEqual(request("one", "control/health", writer),
+                        (200,{"version":1,"profile":"aura","parallel_restart":False,"api_worker_restart":False}))
                     self.assertEqual(request("one", "control/restart", reader, "POST")[0], 401)
                     self.assertEqual(request("two", "control/health", writer)[0], 401)
                     self.assertEqual(request("unknown", "monitor/snapshot", reader)[0], 404)
@@ -395,7 +396,7 @@ class CapacityTests(unittest.TestCase):
                                 "values": {"head": 5, "asr": 8}, "previous": {"head": 4, "asr": 10}})
             readback = {"rows": [{"service": "head", "effective": 4}, {"service": "asr", "effective": 10}]}
             journal = node_agent.control.Journal(root / "one" / "control", "one", "cascade_judge_9b",
-                                                  execute=store.restart)
+                                                  execute=store.restart, parallel=True)
             routes = {("one", "control"): node_agent.control.handler(journal, credential, store)}
             restart = Mock(return_value={"state": "service_routable"})
             with (patch.object(node_agent.control, "MAINTENANCE_LOCK", lock),
@@ -412,6 +413,10 @@ class CapacityTests(unittest.TestCase):
                             data=json.dumps(body).encode() if body is not None else None)
                         with urllib.request.urlopen(req, timeout=3) as response:
                             return response.status, json.load(response)
+                    status, capabilities = request("health")
+                    self.assertEqual(status,200)
+                    self.assertIs(capabilities["parallel_restart"],True)
+                    self.assertIs(capabilities["api_worker_restart"],True)
                     def terminal(op_id):
                         deadline = time.monotonic() + 3
                         while time.monotonic() < deadline:

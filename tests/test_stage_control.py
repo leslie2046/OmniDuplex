@@ -285,7 +285,7 @@ class ControlTests(unittest.TestCase):
                 return {"state":"service_routable"}
             class NoRelease:
                 def run(self,_):raise AssertionError("release must remain exclusive")
-            journal=agent.Journal(Path(tmp),"omniduplex-stages","cascade_judge_9b",execute,release=NoRelease())
+            journal=agent.Journal(Path(tmp),"omniduplex-stages","cascade_judge_9b",execute,release=NoRelease(),parallel=True)
             body=dict(id="1"*32,service="asr",replica=WORKER[:12],started_at=STAMP,confirm=True)
             try:
                 self.assertEqual(journal.submit(body)["state"],"running")
