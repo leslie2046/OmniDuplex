@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import tempfile
 
 PROJECT = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
@@ -17,6 +18,7 @@ API = {"asr-api": "OMNI_ASR_API_MAX_CONCURRENT", "llm-api": "OMNI_LLM_API_MAX_CO
        "tts-api": "OMNI_TTS_API_MAX_CONCURRENT"}
 RUNTIME_ROOT = Path('/config/capacity-state')
 REPORT = Path('/run/omniduplex-capacity.json')
+BOOT = Path('/run/omniduplex-stage-capacity-boot.json')
 
 
 def max_value(profile, service):
@@ -140,6 +142,43 @@ def process_start(pid):
     return text.rsplit(')', 1)[1].split()[19]
 
 
+def _boot_identity(service=None):
+    data = json.loads(BOOT.read_text())
+    if (data['project'] != os.getenv('OMNI_CAPACITY_PROJECT')
+            or data['profile'] != os.getenv('OMNI_CAPACITY_PROFILE')
+            or data['service'] != (service or os.getenv('OMNI_CAPACITY_SERVICE'))
+            or data['start'] != process_start(data['pid'])
+            or type(data['revision']) is not int
+            or not isinstance(data['nonce'], str) or not re.fullmatch(r'[0-9a-f]{32}', data['nonce'])):
+        raise ValueError('stale_stage_capacity_boot')
+    return {k: data[k] for k in ('project', 'profile', 'service', 'revision', 'nonce')}
+
+
+def _seed_boot(project, profile, service, revision):
+    if revision < 0 or service not in NATIVE.get(profile, {}):
+        return
+    try:
+        pid = os.getpid()
+        data = {'project':project, 'profile':profile, 'service':service, 'revision':revision,
+                'nonce':secrets.token_hex(16), 'pid':pid, 'start':process_start(pid)}
+        path = BOOT.with_name(BOOT.name + '.' + str(pid))
+        path.write_text(json.dumps(data, separators=(',', ':')))
+        os.replace(path, BOOT)
+    except (OSError, ValueError, IndexError):
+        # Legacy startup must remain possible; new individual apply will fail closed.
+        pass
+
+
+def add_registration_capacity(serialized):
+    if not isinstance(serialized, dict):
+        return serialized
+    try:
+        boot = _boot_identity()
+    except (OSError, ValueError, TypeError, KeyError, IndexError):
+        return serialized
+    return {**serialized, '_od_stage_capacity': boot}
+
+
 def report_loaded(value, kind):
     """Called only after actual runtime admission/scheduler construction."""
     project, profile = os.getenv('OMNI_CAPACITY_PROJECT'), os.getenv('OMNI_CAPACITY_PROFILE')
@@ -159,6 +198,13 @@ def report_loaded(value, kind):
             return
         data = {'project': project, 'profile': profile, 'service': service,
                 'revision': revision, 'value': value, 'startup': startup, 'pid': pid, 'start': process_start(pid)}
+        if kind == 'stage':
+            try:
+                identity = _boot_identity()
+                if identity['revision'] == revision:
+                    data['nonce'] = identity['nonce']
+            except (OSError, ValueError, TypeError, KeyError, IndexError):
+                pass
         # Container-private /run, no shared stage-tmp visibility.
         temp = REPORT.with_name(REPORT.name + '.' + str(pid))
         temp.write_text(json.dumps(data, separators=(',', ':')))
@@ -168,13 +214,19 @@ def report_loaded(value, kind):
         return
 
 
-def loaded():
+def loaded(stage_contract=False):
     data = json.loads(REPORT.read_text())
     if (data['project'] != os.getenv('OMNI_CAPACITY_PROJECT') or
             data['profile'] != os.getenv('OMNI_CAPACITY_PROFILE') or
             data['start'] != process_start(data['pid'])):
         raise ValueError('stale_capacity_report')
-    return {k: data[k] for k in ('project','profile','service','revision','value','startup')}
+    result = {k: data[k] for k in ('project','profile','service','revision','value','startup')}
+    if stage_contract:
+        boot = _boot_identity(data['service'])
+        if (data.get('nonce') != boot['nonce'] or data['revision'] != boot['revision'] or data['service'] != boot['service']):
+            raise ValueError('stage_capacity_boot_unverified')
+        result['nonce'] = boot['nonce']
+    return result
 
 
 def configure_native(config, argv):
@@ -188,7 +240,11 @@ def configure_native(config, argv):
     record = configured()
     os.environ['OMNI_CAPACITY_SERVICE'] = service
     os.environ['OMNI_CAPACITY_LOADED_REVISION'] = str(record['revision'] if record else -1)
-    changed = apply_native(config, record)
+    # A headless Stage consumes only its own saved capacity. Head retains
+    # the complete startup plan; independent reattachment negotiates the one
+    # authorized scheduler field, not unrelated pending settings.
+    selected = record if service == "head" or record is None else {**record, "values": {service: record["values"][service]} if service in record["values"] else {}}
+    changed = apply_native(config, selected)
     if service == 'head':
         startup = config.get('duplex_session', {}).get('max_sessions')
     else:
@@ -197,11 +253,23 @@ def configure_native(config, argv):
         os.environ['OMNI_CAPACITY_STARTUP_VALUE'] = str(startup)
     else:
         os.environ.pop('OMNI_CAPACITY_STARTUP_VALUE', None)
+    if service != 'head':
+        _seed_boot(project, profile, service, record['revision'] if record else -1)
     return changed
 
 
 if __name__ == '__main__':
     try:
-        print(json.dumps(loaded(), separators=(',', ':')))
+        import sys
+        if sys.argv[1:] == ["--head-contract"]:
+            from omniduplex_native.stage_capacity_contract import loaded_head_contract
+            result = loaded_head_contract()
+        elif sys.argv[1:] == ["--stage-contract"]:
+            result = loaded(stage_contract=True)
+        elif not sys.argv[1:]:
+            result = loaded()
+        else:
+            raise ValueError("unsupported_capacity_readback")
+        print(json.dumps(result, separators=(',', ':')))
     except (OSError, ValueError, KeyError, TypeError, IndexError):
         raise SystemExit(1) from None

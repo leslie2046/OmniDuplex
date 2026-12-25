@@ -80,15 +80,105 @@ class CapacityStore:
                 item['startup'] = record['values'][item['service']]
         return observed
 
+    @staticmethod
+    def _generation(row):
+        return [row['id'], row['started']]
+
+    def _head_contract(self, head):
+        data = json.loads(self.runner(['exec', head['id'], 'python', '-m',
+            'omniduplex_native.inference_capacity', '--head-contract']))
+        if (set(data) != {'protocol', 'project', 'profile', 'stages'}
+                or type(data['protocol']) is not int or data['protocol'] != 1 or data['project'] != self.project or data['profile'] != self.profile
+                or not isinstance(data['stages'], dict)):
+            raise ValueError('invalid_head_capacity_contract')
+        return data['stages']
+
+    def _inventory(self, service):
+        rows = control.inventory(self.project, self.inventory_profile, self.runner)
+        heads = [r for r in rows if r['service'] == 'head' and r['running'] and r['external'] != '1']
+        targets = [r for r in rows if r['service'] == service and r['running'] and r['external'] != '1']
+        if len(heads) != 1 or len(targets) != 1:
+            raise ValueError('ambiguous_capacity_inventory')
+        peers = {r['service']: self._generation(r) for r in rows
+                 if r['service'] in {*config.NATIVE[self.profile], *config.API} and r['service'] != service and r['running']}
+        if len(peers) != sum(r['service'] in {*config.NATIVE[self.profile], *config.API} and r['service'] != service and r['running'] for r in rows):
+            raise ValueError('ambiguous_capacity_peers')
+        return heads[0], targets[0], peers
+
     def guard_restart(self, service):
+        """Return only a pending target's immutable capacity verification plan."""
         if service not in config.NATIVE.get(self.profile, {}):
-            return
-        record = config.read(self.root, self.project, self.profile)
-        native = config.native_targets(record)
-        if native:
+            return None
+        try:
+            record = config.read(self.root, self.project, self.profile)
+        except (OSError, ValueError, TypeError, KeyError):
+            raise control.Rejected('invalid_capacity_record') from None
+        desired = record['values'].get(service)
+        # Preserve the previous coordinated guard for unverified legacy profiles.
+        if self.profile not in ('cascade_shared', 'cascade_judge_9b'):
             rows = {r['service']: r for r in self.inspect()['rows']}
-            if any(not config.native_loaded_matches(record, key, {'service':key, 'value':rows.get(key, {}).get('effective')}) for key in native):
+            if any(not config.native_loaded_matches(record, key, {'service':key, 'value':rows.get(key, {}).get('effective')})
+                   for key in config.native_targets(record)):
                 raise control.Rejected('pipeline_restart_required')
+            return None
+        if desired is None:
+            return None
+        rows = {r['service']: r for r in self.inspect()['rows']}
+        already_loaded = rows.get(service, {}).get('effective') == desired
+        try:
+            head, target, peers = self._inventory(service)
+            contract = self._head_contract(head).get(service)
+            if not isinstance(contract, dict) or set(contract) != {'value','revision','attachment','nonce'}:
+                raise ValueError('head_capacity_contract_missing')
+            if type(contract['value']) is not int or not 1 <= contract['value'] <= config.max_value(self.profile, service):
+                raise ValueError('head_capacity_contract_invalid')
+            attachment = contract['attachment']
+            if attachment is not None and (type(attachment) is not str or len(attachment) != 32):
+                raise ValueError('head_capacity_attachment_invalid')
+            if rows.get(service, {}).get('effective') is None:
+                raise ValueError('target_capacity_unavailable')
+            if already_loaded and contract['value'] == desired:
+                return None
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, control.Rejected):
+            if already_loaded:
+                # Existing matching override on a legacy deployment remains a normal restart.
+                return None
+            raise control.Rejected('pipeline_restart_required') from None
+        return {'service': service, 'value': desired, 'revision': record['revision'],
+                'head': self._generation(head), 'target': self._generation(target),
+                'peers': peers, 'attachment': attachment}
+
+    def verify_target(self, plan):
+        """Never confuse registration/readiness with independently applied capacity."""
+        if plan is None:
+            return True
+        try:
+            service, value, revision = plan['service'], plan['value'], plan['revision']
+            record = config.read(self.root, self.project, self.profile)
+            if record['revision'] != revision or record['values'].get(service) != value:
+                return False
+            head, target, peers = self._inventory(service)
+            if (self._generation(head) != plan['head'] or peers != plan['peers']
+                    or self._generation(target) == plan['target'] or target['started'] == plan['target'][1]):
+                return False
+            loaded = json.loads(self.runner(['exec', target['id'], 'python', '-m', 'omniduplex_native.inference_capacity', '--stage-contract']))
+            if (set(loaded) != {'project','profile','service','revision','value','startup','nonce'}
+                    or loaded['project'] != self.project or loaded['profile'] != self.profile
+                    or loaded['service'] != service or loaded['revision'] != revision
+                    or loaded['startup'] != value or loaded['value'] != value
+                    or any(type(loaded[k]) is not int for k in ('revision','value','startup'))):
+                return False
+            contract = self._head_contract(head).get(service)
+            if not isinstance(contract, dict) or set(contract) != {'value','revision','attachment','nonce'}:
+                return False
+            attachment = contract['attachment']
+            return (type(contract['value']) is int and contract['value'] == value
+                    and type(contract['revision']) is int and contract['revision'] == revision
+                    and type(attachment) is str and len(attachment) == 32 and attachment != plan['attachment']
+                    and isinstance(loaded['nonce'], str) and len(loaded['nonce']) == 32
+                    and contract['nonce'] == loaded['nonce'])
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError, control.Rejected):
+            return False
 
     def rollback(self, service):
         config.max_value(self.profile, service)
@@ -105,5 +195,26 @@ class CapacityStore:
     def restart(self, project, profile, service, replica, started_at):
         import stage_control_agent
         with stage_control_agent.maintenance_lock(stage_control_agent.MAINTENANCE_LOCK):
-            self.guard_restart(service)
-            return control.restart(project, profile, service, replica, started_at)
+            plan = self.guard_restart(service)
+            result = control.restart(project, profile, service, replica, started_at)
+            if result['state'] == 'service_routable' and not self.verify_target(plan):
+                return {'state': 'unknown', 'code': 'capacity_apply_unverified'}
+            return result
+
+
+if __name__ == '__main__':
+    import sys
+    # Local deployment CLI holds its existing host maintenance lock.
+    try:
+        action, project, profile, inventory_profile, root = sys.argv[1:6]
+        store = CapacityStore(project, profile, inventory_profile, Path(root))
+        if action == 'plan' and len(sys.argv) == 7:
+            print(json.dumps(store.guard_restart(sys.argv[6]), separators=(',', ':')))
+        elif action == 'verify' and len(sys.argv) == 7:
+            if not store.verify_target(json.loads(sys.argv[6])):
+                raise control.Rejected('capacity_apply_unverified')
+        else:
+            raise ValueError('invalid_capacity_command')
+    except (control.Rejected, OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+        print(str(exc) if isinstance(exc, control.Rejected) else 'capacity_apply_unverified', file=sys.stderr)
+        raise SystemExit(1) from None

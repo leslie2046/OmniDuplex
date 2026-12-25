@@ -10,7 +10,38 @@ HOOKS = {
  'vllm_omni.engine.duplex_orchestrator': (
     '    def duplex_stage_names(self) -> list[str]:\n',
     '        from omniduplex_native.inference_capacity import report_loaded\n'
-    '        report_loaded(min(admission_limit, duplex_session_config.max_sessions) if admission_limit is not None else duplex_session_config.max_sessions, "head")\n\n'),
+    '        report_loaded(min(admission_limit, duplex_session_config.max_sessions) if admission_limit is not None else duplex_session_config.max_sessions, "head")\n'
+    '        from omniduplex_native.stage_capacity_contract import initialize_head_contract\n'
+    '        initialize_head_contract(self.session_manager, self.stage_pools, frontend_count)\n\n'),
+}
+
+
+REPLACEMENTS = {
+ 'vllm_omni.engine.stage_engine_startup': (
+    '            payload: dict[str, Any] = {\n                "stage_id": omni_stage_id,\n                "replica_id": wire_replica_id,\n                "stage_config": _serialize_stage_config(omni_stage_config),\n',
+    '            from omniduplex_native.inference_capacity import add_registration_capacity\n'
+    '            payload: dict[str, Any] = {\n                "stage_id": omni_stage_id,\n                "replica_id": wire_replica_id,\n                "stage_config": add_registration_capacity(_serialize_stage_config(omni_stage_config)),\n'),
+
+ 'vllm_omni.engine.stage_runtime': (
+    '        return self._create_remote_replica_client(ctx, replica_id)\n\n    def _create_remote_replica_client(',
+    '        from omniduplex_native.stage_capacity_contract import prepare_remote_capacity\n'
+    '        from vllm_omni.engine.stage_engine_startup import _serialize_stage_config\n'
+    '        registered = self._omni_master_server.get_stage_config(stage_id, replica_id=replica_id)\n'
+    '        client_ctx, capacity_contract = prepare_remote_capacity(ctx, registered, replica_id, _serialize_stage_config)\n'
+    '        client = self._create_remote_replica_client(client_ctx, replica_id)\n'
+    '        if capacity_contract is not None:\n'
+    '            client._od_capacity_contract = capacity_contract\n'
+    '        return client\n\n    def _create_remote_replica_client('),
+ 'vllm_omni.engine.membership_controller': (
+    '            pool.add_client(input_addr, client, replica_id=replica_id)\n',
+    '            from omniduplex_native.stage_capacity_contract import commit_remote_capacity, report_remote_capacity_attached, rollback_remote_capacity\n'
+    '            previous = commit_remote_capacity(pool, client)\n'
+    '            try:\n'
+    '                pool.add_client(input_addr, client, replica_id=replica_id)\n'
+    '            except Exception:\n'
+    '                rollback_remote_capacity(client, previous)\n'
+    '                raise\n'
+    '            report_remote_capacity_attached(client)\n'),
 }
 
 
@@ -23,12 +54,33 @@ def patch():
         source = path.read_text()
         if hook in source:
             continue
+        # Replace the pre-negotiation head hook on an already patched source.
+        if module.endswith('duplex_orchestrator'):
+            previous = hook.split('        from omniduplex_native.stage_capacity_contract')[0] + '\n'
+            if previous in source:
+                source = source.replace(previous, hook, 1)
+                compile(source, str(path), 'exec')
+                path.write_text(source)
+                continue
         if source.count(anchor) != 1:
             raise RuntimeError('Unsupported upstream capacity anchor')
         if module.endswith('stage_engine_core_proc'):
             source = source.replace(anchor, anchor + hook)
         else:
             source = source.replace(anchor, hook + anchor)
+        compile(source, str(path), 'exec')
+        path.write_text(source)
+    for module, (anchor, replacement) in REPLACEMENTS.items():
+        spec = importlib.util.find_spec(module)
+        if spec is None or spec.origin is None:
+            raise RuntimeError('Unsupported upstream capacity contract hook')
+        path = Path(spec.origin)
+        source = path.read_text()
+        if replacement in source:
+            continue
+        if source.count(anchor) != 1:
+            raise RuntimeError('Unsupported upstream capacity contract anchor')
+        source = source.replace(anchor, replacement)
         compile(source, str(path), 'exec')
         path.write_text(source)
 
