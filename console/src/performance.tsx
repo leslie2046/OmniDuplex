@@ -1,6 +1,8 @@
+import {CorrelationId} from './correlation-id-view'
+import type {CorrelationKind} from './correlation-id'
 import {offset,toolStart,type HistoryTurn} from './history-turns'
 import {formatWaterfallTime,observedEnd} from './waterfall-viewport'
-import { Button, CopyButton, Icon, Notice } from './ui'
+import { Button, Icon, Notice } from './ui'
 import { formatTime } from './client'
 import type { BrowserPlaybackMetrics } from './browser-playback'
 import type { ApiResponse } from './api-contract'
@@ -70,9 +72,8 @@ function Waterfall({stages,model,requestNumber}:{stages:Record<string,Stage>;mod
   </figure>
 }
 
-function TraceId({label,value}:{label:string;value:string}){
-  return <div className="traceId"><b>{label}</b><div className="traceIdValue"><code>{value||'—'}</code>
-    {value&&<CopyButton key={value} label={'复制'+label} value={value} iconOnly/>}</div></div>
+function TraceId({label,value,kind,peers}:{label:string;value:string;kind:CorrelationKind;peers?:readonly string[]}){
+  return <div className="traceId"><b>{label}</b><div className="traceIdValue"><CorrelationId kind={kind} value={value} peers={peers} copyLabel={'复制'+label}/></div></div>
 }
 
 function NativeRequests({detail,model}:{detail:TraceDetail;model?:string|null}){
@@ -159,13 +160,13 @@ export function HistoryPerformance({rows,index,model,onSelect,onClose}:{
     </section>}
     <section className="traceIds" aria-label="关联 ID">
       <h3>关联 ID</h3>
-      {turn.input&&<TraceId label="输入关联 ID" value={turn.input}/>}
+      {turn.input&&<TraceId label="输入关联 ID" kind="input" value={turn.input}/>}
       {turn.parts.map(({trace},i)=><section key={trace.id} className="traceIdResponse" aria-label={'请求 '+(i+1)+' 关联 ID'}>
         <b>请求 {i+1} · {status[trace.status]||'未知'}</b>
-        <TraceId label="响应关联 ID" value={trace.id}/>
+        <TraceId label="响应关联 ID" kind="res" value={trace.id} peers={turn.parts.map(p=>p.trace.id)}/>
         {trace.trace_detail?.native_requests.map((r,j)=><div className="traceIdNative" key={r.request_ref} aria-label={'原生请求 '+(j+1)}>
           <small>原生请求 {j+1}</small>
-          <TraceId label="原生请求 ID" value={r.request_ref}/>
+          <TraceId label="原生请求 ID" kind="native" value={r.request_ref} peers={turn.parts.flatMap(p=>p.trace.trace_detail?.native_requests.map(n=>n.request_ref)??[])}/>
         </div>)}
       </section>)}
     </section>

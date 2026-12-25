@@ -86,7 +86,9 @@ const icon=k=>icons[k]||''
 const btn=(label,action,body,disabled=false)=>'<button type="button" class="flat" aria-label="'+label+'" data-a="'+action+'" '+(disabled?'disabled':'')+'>'+body+'</button>'
 const arrow=icon('ChevronDown').replace('<svg','<svg class="arrow"')
 const demoId=(seed,n,j=0)=>(seed+n.toString(16)+j.toString(16)).padEnd(64,seed)
-const traceId=(label,value)=>'<div class="trace-id"><b>'+label+'</b><div><code>'+value+'</code>'+btn('复制'+label,'copy-trace',icon('Copy')).replace('data-a="copy-trace"','data-a="copy-trace" data-copy="'+value+'"')+'<small role="status"></small></div></div>'
+const shortId=(kind,value)=>kind+'_'+(value.startsWith(kind+'_')?value.slice(kind.length+1):value).slice(0,12)
+const traceKind=label=>({'输入关联 ID':'input','响应关联 ID':'res','原生请求 ID':'native'})[label]
+const traceId=(label,value)=>'<div class="trace-id"><b>'+label+'</b><div><code title="'+value+'">'+shortId(traceKind(label),value)+'</code>'+btn('复制'+label,'copy-trace',icon('Copy')).replace('data-a="copy-trace"','data-a="copy-trace" data-copy="'+value+'"')+'<small role="status"></small></div></div>'
 const detail=(title,info,kind='')=>'<details class="'+kind+'"><summary>'+title+arrow+'</summary><p>'+info+'</p></details>'
 function start(){
 odDialog($('#demo'),{title:'会话详情',content:'<nav><strong>会话记录　<small>整轮性能 · 审核稿 / 模拟数据</small></strong><div class="line"><select aria-label="场景">'+cases.map((c,i)=>'<option value="'+i+'">'+c+'</option>').join('')+'</select>'+btn('切换布局','page','独立页')+btn('切换主题','theme','深色')+btn('退出审核','exit',icon('X'))+'</div></nav><main><aside></aside><article></article></main>'})
@@ -105,7 +107,7 @@ const measures=multi?[2350,2700,4100]:text?[1170,null,1550]:cut?[310,460,1080]:i
 const fmt=v=>v==null?'—':v>1000?Number((v/1000).toFixed(3))+' s':v+' ms'
 const foot=btn('查看本轮性能','show',icon('Activity'))
 $('select').value=index
-$('article').innerHTML='<header><div class="line"><h2>会话详情</h2><small>● 已结束</small></div>'+btn('关闭会话','exit',icon('X'))+'</header><div class="spread"><code>ses_7ab2…9c14</code><small>语音助手 · 2026-12-23</small></div><hr>'
+$('article').innerHTML='<header><div class="line"><h2>会话详情</h2><small>● 已结束</small></div>'+btn('关闭会话','exit',icon('X'))+'</header><div class="spread"><code title="ses_7ab2a17f04ef129c14">ses_7ab2a17f04ef</code><small>语音助手 · 2026-12-23</small></div><hr>'
 if(index>=6){
 $('aside').hidden=true
 $('article').innerHTML+='<p class="note">'+['正在读取其余响应和工具记录，整轮指标将在加载完成后显示。','未能读取后续响应，暂不显示整轮耗时。','你没有查看此会话的权限。','此会话暂无消息或性能记录。'][index-6]+'</p>'+(index<8?btn('读取记录','load',index===6?'模拟加载完成':'重试'):'')
@@ -148,7 +150,7 @@ $('#openDemo').onclick=start
 $('#demo').onclick=async e=>{
 const b=e.target.closest('button');if(!b)return
 const k=b.dataset.a
-if(k==='copy-trace'){const result=b.parentElement.querySelector('[role=status]');try{await navigator.clipboard.writeText(b.dataset.copy);result.textContent='已复制'}catch{result.textContent='请手动复制'}return}
+if(k==='copy-trace'){const result=b.parentElement.querySelector('[role=status]');try{await navigator.clipboard.writeText(b.dataset.copy);result.textContent='已复制'}catch{b.parentElement.querySelector('code').textContent=b.dataset.copy;result.textContent='请手动复制'}return}
 if(k==='exit')return $('#demo').close()
 if(k==='theme'){const root=document.documentElement;root.dataset.theme=root.dataset.theme==='dark'?'light':'dark';b.textContent=root.dataset.theme==='light'?'深色':'浅色';return}
 if(k==='page'){page=!page;$('#demo').classList.toggle('page',page);b.textContent=page?'双抽屉':'独立页';return}

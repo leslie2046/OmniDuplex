@@ -1,3 +1,4 @@
+import {CorrelationId} from './correlation-id-view'
 import {localModel,modelName,useLocalModels} from './model-display'
 import {useTtsCatalog} from './tts-settings'
 import {findLlmChoice,useLlmCatalog} from './llm-catalog'
@@ -165,7 +166,7 @@ function payload(value:string|undefined,empty:string){
   return <pre tabIndex={0}>{formatted}</pre>
 }
 
-function ToolCall({record,logo}:{record:ToolRecord;logo?:string|null}){
+function ToolCall({record,logo,peers}:{record:ToolRecord;logo?:string|null;peers:ToolRecord[]}){
   const [invalidLogo,setInvalidLogo]=useState<string>()
   const hasLogo=logo&&invalidLogo!==logo&&/^data:image\/(?:png|jpeg|gif|webp|x-icon);base64,[A-Za-z0-9+/=]+$/.test(logo)
   const state=record.status==='running'?'running':record.status==='completed'?'success':'failed'
@@ -183,8 +184,8 @@ function ToolCall({record,logo}:{record:ToolRecord;logo?:string|null}){
       <div><h4>输出</h4>{payload(record.output,state==='running'?'等待工具返回…':'未收到工具输出。')}</div>
       <dl>
         <dt>执行耗时</dt><dd>{record.elapsed_ms===undefined?'—':record.elapsed_ms+' ms'}</dd>
-        <dt>请求 ID</dt><dd><code>{record.request_id}</code></dd>
-        <dt>调用 ID</dt><dd><code>{record.call_id}</code></dd>
+        <dt>请求 ID</dt><dd><CorrelationId kind="req" value={record.request_id} peers={peers.map(t=>t.request_id)} copyLabel="复制请求 ID"/></dd>
+        <dt>调用 ID</dt><dd><CorrelationId kind="call" value={record.call_id} peers={peers.map(t=>t.call_id)} copyLabel="复制调用 ID"/></dd>
       </dl>
     </div>
   </details>
@@ -471,7 +472,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
   function toolRow(tool:ToolRecord){
     const logo=authorized.find(grant=>grant.name===tool.name)?.icon_data
     const record=phase==='已结束'&&tool.status==='running'?{...tool,status:'cancelled'}:tool
-    return <ToolCall key={'tool:'+tool.call_id} record={record} logo={logo}/>
+    return <ToolCall key={'tool:'+tool.call_id} record={record} logo={logo} peers={tools}/>
   }
   function toolRows(afterLine:string|undefined){
     const group=toolsAfter.get(afterLine)

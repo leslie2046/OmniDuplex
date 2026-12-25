@@ -1,3 +1,4 @@
+import {CorrelationId} from './correlation-id-view'
 import {historyModel} from './model-display'
 import {immediateInterruptLabel} from './interruption-labels'
 import {useEffect,useLayoutEffect,useRef,useState,type RefObject} from 'react'
@@ -32,11 +33,7 @@ function Status({data:d}:{data?:Detail}){
 }
 
 function SessionId({id}:{id:string}){
-  const [result,setResult]=useState('')
-  return <div className="sessionId"><code>{id}</code>
-    <Button type="text" aria-label="复制会话 ID" icon={<Icon name="Copy" size={16}/>} onClick={async()=>{
-      try{await navigator.clipboard.writeText(id);setResult('已复制')}catch{setResult('请手动复制')}
-    }}/><small role="status">{result}</small></div>
+  return <div className="sessionId"><CorrelationId kind="ses" value={id} copyLabel="复制会话 ID"/></div>
 }
 
 function Parameters({data:d}:{data:Detail}){
