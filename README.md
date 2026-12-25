@@ -4,6 +4,10 @@
 
 基于 vLLM-Omni 原生 Duplex Runtime 和 Realtime 协议的自部署全双工语音交互平台，支持全级联（ASR 和 LLM 支持按应用选本地或 API）、MiniCPM-o 端到端及 AURA 2，并提供独立管理控制台。
 
+[![说话的时候，也在听。下载 OmniDuplex 1.0 中文发布片](docs/media/omniduplex-1.0-zh.jpg)](docs/media/omniduplex-1.0-zh.mp4?raw=true)
+
+**OmniDuplex 1.0 发布片**（60 秒） · [下载中文版 MP4](docs/media/omniduplex-1.0-zh.mp4?raw=true) · [English MP4](docs/media/omniduplex-1.0-en.mp4?raw=true)
+
 ![架构](docs/architecture-current.svg)
 
 ## 构建与部署
