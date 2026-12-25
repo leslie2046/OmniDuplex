@@ -14,6 +14,7 @@ on:
       - 'tests/test_stage_control.py'
       - 'tests/test-stages.sh'
       - 'tests/test_build_all.py'
+      - 'tests/test_host_lifecycle.py'
       - '.github/workflows/node-agent.yml'
   pull_request:
     paths: *paths
@@ -33,6 +34,7 @@ jobs:
           python -m unittest discover -s tests -p test_stage_capacity_contract.py -v
           python -m unittest discover -s tests -p test_stage_control.py -v
           python -m unittest discover -s tests -p test_build_all.py -v
+          python -m unittest discover -s tests -p test_host_lifecycle.py -v
           sh tests/test-stages.sh
           for s in scripts/*.sh; do sh -n "$s"; done
       - run: |

@@ -42,6 +42,31 @@ sh scripts/console.sh start --admin-subject "YOUR_OIDC_SUB"
 
 构建机需 Docker、Python 3、已有 `omniduplex-base:native`（或显式设置上游基础镜像和源码参数），推送时须有目标仓库权限。构建阶段任一步失败即停止，不开始推送；推送不是跨镜像原子事务，中途失败时可能已有部分镜像上传。不会启动部署服务、迁移数据库、重新创建运行容器或重启模型。PostgreSQL、Nginx 等第三方基础镜像由 Docker 按需获取，不作为项目自建镜像重复构建或推送。新增无 Docker daemon 的编排回归测试，实际完整镜像构建及推送待验证。
 
+### 同机一键启动、停止、升级
+
+仅用于同一 Linux 宿主机上的 Console、Node Agent 和一条目标推理流水线，默认全级联 `cascade`。先按上面的说明准备 `.env.console`、`.env.pipeline` 和已有镜像；新脚本不会初始化配置、构建镜像、创建管理员或修改数据库配置。
+
+```sh
+# 已准备好镜像的正常启动：Agent → Console → 全级联 → verify
+sh scripts/start-all.sh
+
+# 先在 Console 暂停接入、确认所有受影响实例/直连客户端与运维任务排空
+sh scripts/stop-all.sh --drained
+
+# 日常标签镜像升级：先预拉取全部项目镜像，再由原入口按镜像 ID 升级
+sh scripts/upgrade-all.sh --drained
+
+# 其他正式 profile 或 Node Agent 中已有的明确项目
+sh scripts/start-all.sh aura
+sh scripts/upgrade-all.sh --instance my-project --drained
+```
+
+`--drained` 是操作者已经完成暂停和排空的确认，**不是自动排空或解除维护**。无确认不停止或升级；升级仅用于运行中的目标部署，不用于首次安装。启动已完整运行的目标仅执行配置/Native 检查，不重建容器；部分运行时先按原运维路径核对，确已排空再传 `--drained`。启动/升级在 Agent 和 Console 已有 Docker 健康检查真正通过后才继续启动流水线；健康检查不等于 Console 到各 Agent 的授权正常，登录后仍须检查监控和运维状态。正常启动/升级执行已有 `pipeline.sh ... verify`（仍需实际登录和文本/音频探测）；失败立即停止后续命令，不自动回滚或恢复接入。
+
+这些入口只编排已有 `console.sh` 和 `pipeline.sh`，不会遍历远程节点，也不默认停止其他本机推理项目；检测到其他正在运行的本机项目时拒绝操作。Console/Agent 是共享组件，跨机或多流水线部署请继续用原分组件命令逐节点运维，操作者需自行核实所有共享依赖。停止顺序为目标流水线、Console、Agent，沿用原命令保留持久卷；独立备份任务仍按 `console.sh backup-start/backup-stop` 管理。若 Backup Worker 或一次性维护容器正在运行，涉及 Console 的启停/升级会拒绝执行，先用原备份入口停止或等待任务完成；需要时由操作者用原配置单独重启备份，不隐式启停或删除数据。
+
+日常 `upgrade-all` 仍采用已配置标签的常规更新，原有按不可变 digest 且 `OMNI_CONFIRM_DRAINED=1` 的受控发布继续使用 `pipeline.sh <profile> upgrade`，不是一键包装的替代。所有命令必须通过本机 Unix Docker socket 执行。无新增环境变量或配置文件。
+
 ### 镜像与部署配置
 
 构建机的 `.env.build` 供 build-all、单独 build 和 push 使用，Shell 显式覆盖优先。Console 继承 BUILD_REGISTRY，也可单独设置 CONSOLE_REGISTRY。构建机无需部署凭据。
