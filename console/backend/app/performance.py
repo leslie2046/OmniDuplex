@@ -26,6 +26,7 @@ BROWSER_FIELDS = ('browser_packet_to_playback_ms', 'browser_asr_to_playback_ms',
                   'browser_endpoint_to_playback_ms')
 PLAYBACK_EVENT = 'console.performance.playback'
 ASR_OBSERVATION_EVENT = 'duplex.omniduplex.api_asr.observed'
+SEMANTIC_PREFLIGHT_EVENT = 'duplex.omniduplex.semantic_preflight.observed'
 ASR_OBSERVATION_STATUSES = frozenset({'unknown','succeeded','empty','failed','cancelled'})
 STAGE_FIELDS = {
     "omni_observed_submit_ms", "omni_observed_first_ms", "omni_observed_last_ms",
@@ -170,6 +171,7 @@ class ResponseObservation:
     first_audio: float | None = None
     stages: dict = field(default_factory=dict)
     native_requests: dict = field(default_factory=dict)
+    preflight_requests: dict = field(default_factory=dict)
     native_requests_truncated: bool = False
     usage: tuple | None = None
     input_ambiguous: bool = False
@@ -183,6 +185,8 @@ class Collector:
         self.session_id, self.emit, self.clock = session_id, emit, clock
         self.history = history
         self.inputs = OrderedDict()
+        self.preflight_pending = OrderedDict()
+        self.preflight_seen = OrderedDict()
         self.active = OrderedDict()
         self.seen = OrderedDict()
         self.ready = False
@@ -234,10 +238,51 @@ class Collector:
             "session_id": self.session_id, "input_ref": self.ref("input", item) if item else None,
             "observed_at": now(), "status": status, "total_ms": duration}))
 
+    def observe_preflight(self, event):
+        """Private Head observations of a Judge-accepted, explicitly owned input."""
+        value = obj(event.get("event"))
+        item = identifier(value.get("input_item_id"))
+        source = self.inputs.get(item)
+        snapshots = value.get("requests")
+        if (value.get("type") != "omniduplex.semantic_preflight.observed"
+                or not item or item in self.preflight_seen
+                or source is None or source.origin != "asr" or source.at is None
+                or not isinstance(snapshots, list) or not 0 < len(snapshots) <= 2):
+            return
+        requests = {}
+        stages_seen = set()
+        for snapshot in snapshots:
+            snapshot = obj(snapshot)
+            ref = snapshot.get("request_ref")
+            stages = obj(snapshot.get("stages"))
+            if not isinstance(ref, str) or not re.fullmatch(r"[0-9a-f]{64}", ref) or len(stages) != 1:
+                return
+            stage, values = next(iter(stages.items()))
+            values = obj(values)
+            duration = metric(values.get("omni_observed_finish_ms"), 60000)
+            key = self.ref("native_request", ref)
+            if (stage not in {"0", "1"} or stage in stages_seen or key in requests
+                    or metric(values.get("omni_observed_submit_ms")) != 0 or duration is None):
+                return
+            stages_seen.add(stage)
+            # Only genuine auxiliary submit/finish observations; never accept
+            # LLM usage, arbitrary fields, or invented first-output boundaries.
+            observed = {"omni_observed_submit_ms": 0.0, "omni_observed_finish_ms": duration}
+            if (stage == "0" and values.get("omni_api_asr_completed") is True
+                    and metric(values.get("omni_api_asr_total_ms"), 60000) == duration):
+                observed.update(omni_api_asr_completed=True, omni_api_asr_total_ms=duration,
+                                omni_observed_first_ms=duration, omni_observed_last_ms=duration)
+            requests[key] = {stage: observed}
+        bounded_put(self.preflight_seen, item, True, 4096)
+        bounded_put(self.preflight_pending, item, requests, 128)
+
     def observe(self, event, stamp=None):
         t = event.get("type")
         if t == ASR_OBSERVATION_EVENT:
             self.observe_asr(event)
+            return
+        if t == SEMANTIC_PREFLIGHT_EVENT:
+            self.observe_preflight(event)
             return
         stamp = self.clock() if stamp is None else stamp
         response = obj(event.get("response"))
@@ -300,8 +345,11 @@ class Collector:
             if len(refs) > 1:
                 row.input_id = None
                 row.input_ambiguous = True
+                row.preflight_requests.clear()
             elif refs:
                 row.input_id = next(iter(refs))
+                if not row.preflight_requests:
+                    row.preflight_requests = self.preflight_pending.pop(row.input_id, {})
         if self.history and (t in TEXT_EVENTS or t in TEXT_DONE):
             row.reply.receive(event)
         if t in (TEXT_EVENTS | TEXT_DONE) and row.first_text is None:
@@ -378,6 +426,11 @@ class Collector:
                           and tokens(s.get("omni_llm_output_tokens")) is not None]
             if len(candidates) == 1:
                 pair, token_source = candidates[0], "native_stage"
+        # Preflight requests are independent clocks, not part of the LLM
+        # response's Token-usage calculation. Keep the existing total cap.
+        requests = dict(row.preflight_requests) if origin == "asr" and not row.input_ambiguous else {}
+        requests.update(row.native_requests)
+        truncated = row.native_requests_truncated or len(requests) > 8
         ref = self.ref("response", rid)
         if self.browser:
             # Browser-only routing for tool-only and text responses. Never persist raw IDs.
@@ -400,8 +453,8 @@ class Collector:
             "token_source": token_source, "stages": row.stages,
             "trace_detail": {"gateway": gateway_timeline(row, source, self.clock() if stamp is None else stamp),
                 "turn_pending": status == "completed" and row.tool_pending,
-                "native_requests": [{"request_ref": ref, "stages": values} for ref, values in row.native_requests.items()],
-                "native_requests_truncated": row.native_requests_truncated},
+                "native_requests": [{"request_ref": ref, "stages": values} for ref, values in list(requests.items())[:8]],
+                "native_requests_truncated": truncated},
         }))
 
     def report_playback(self, event):

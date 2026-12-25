@@ -64,6 +64,8 @@ class NativePortUsesExactlyOneStageAtATime(unittest.IsolatedAsyncioTestCase):
             ))
             return Box(request_id=key, stage_id=stage)
 
+        ticks=iter([10.0,10.125,20.0,20.25])
+        self.adapter.clock=lambda:next(ticks)
         self.ctx.stage_port.submit.side_effect = submit
         result = await run_judge_preflight(self.probe, self.adapter, yes_label="YES", no_label="NO")
         self.assertIs(result, Verdict.YES)
@@ -72,6 +74,11 @@ class NativePortUsesExactlyOneStageAtATime(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.ctx.manager.unregister_request.call_count, 2)
         self.assertEqual(self.ctx.session.request_resources, {})
         self.assertEqual(self.adapter.waiting, {})
+        first,second=self.adapter.observations
+        self.assertNotEqual(first["request_ref"],second["request_ref"])
+        self.assertEqual(first["stages"],{"0":{"omni_observed_submit_ms":0,"omni_observed_finish_ms":125}})
+        self.assertEqual(second["stages"],{"1":{"omni_observed_submit_ms":0,"omni_observed_finish_ms":250}})
+        self.assertNotIn("private",str(self.adapter.observations))
 
     async def test_join_cancel_cleanup_without_releasing_other_requests(self):
         self.setup_ctx()

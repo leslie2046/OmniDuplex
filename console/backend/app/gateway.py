@@ -29,7 +29,7 @@ from .protocol import (
 from .playground_modes import ERROR as PLAYGROUND_OUTPUT_ERROR, UPDATE as PLAYGROUND_OUTPUT_UPDATE, PlaygroundModes
 from .session_history import confirm_local_models, snapshot
 from .session_activity import SDK_DEFAULT_USER, SDK_USER_HEADER, SDK_USER_PATTERN
-from .performance import ASR_OBSERVATION_EVENT, PLAYBACK_EVENT, TraceWriter
+from .performance import ASR_OBSERVATION_EVENT, PLAYBACK_EVENT, SEMANTIC_PREFLIGHT_EVENT, TraceWriter
 from .realtime import consume_ticket
 from .service_defaults import configured_defaults
 from .session_defaults import SessionPolicy, semantic_route_supported
@@ -382,6 +382,12 @@ async def relay(socket, upstream, engine, cfg, grant):
             if event["type"] == ASR_OBSERVATION_EVENT:
                 # Private Native telemetry, never forwarded to SDK/browser/MCP.
                 if grant.asr_binding and route_ready.is_set():
+                    trace.observe(event, received_tick)
+                continue
+            if event["type"] == SEMANTIC_PREFLIGHT_EVENT:
+                # Never expose private timing to SDK, browser or MCP. Accept
+                # only on the acknowledged semantic-interrupt route.
+                if semantic_requested and semantic_ready.is_set() and route_ready.is_set():
                     trace.observe(event, received_tick)
                 continue
             if route_update_sent and event["type"] == "session.updated" and (shared or grant.asr_binding or grant.tts_binding):

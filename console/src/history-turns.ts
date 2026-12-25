@@ -8,7 +8,13 @@ export type HistoryTurn={
   id:string;input?:string;message?:Message;parts:Part[];at:string;number?:number
   interrupted?:boolean;firstText:number|null;firstAudio:number|null;end:number|null;ignored?:Message['ignored_judge']
 }
-export const valid=(v:number|null|undefined):v is number=>v!=null&&Number.isFinite(v)&&v>=0
+export const knownOffset=(v:number|null|undefined):v is number=>v!=null&&Number.isFinite(v)
+export const valid=(v:number|null|undefined):v is number=>knownOffset(v)&&v>=0
+// Signed positions are real observations. Intersect with the chart's ASR/text zero, without rebasing durations.
+export function visibleInterval(start:number|null,length:number|null):[number,number]|null{
+  if(!knownOffset(start)||!valid(length)||!Number.isFinite(start+length)||start+length<0)return null
+  return [Math.max(0,start),start+length]
+}
 export function offset(trace:Trace,field:'response_created_ms'|'response_end_ms'){
   const g=trace.trace_detail?.gateway
   return g&&valid(g.input_ms)&&valid(g[field])?g[field]-g.input_ms:null
@@ -65,7 +71,7 @@ export function historyTurns(responses:Map<string,Trace>,messages:Map<string,Mes
       turn.interrupted=true
       for(const call of cancelled){
         const start=toolStart(last.trace,call)
-        ends.push(valid(start)&&valid(call.total_ms)?start+call.total_ms:null)
+        ends.push(knownOffset(start)&&valid(call.total_ms)?start+call.total_ms:null)
       }
     }
     if(ends.every(valid))turn.end=Math.max(...ends)

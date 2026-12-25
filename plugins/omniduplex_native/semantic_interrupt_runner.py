@@ -12,6 +12,7 @@ from .semantic_interrupt_native_port import NativeSemanticProbeStages
 FIELD = "omniduplex_semantic_interrupt"
 RUNTIME = "_semantic_interrupt_enabled"
 TIMEOUT_S = 4.0
+PREFLIGHT_EVENT = "omniduplex.semantic_preflight.observed"
 log = logging.getLogger(__name__)
 
 
@@ -23,6 +24,7 @@ class Retained:
     payload: dict
     bytes: int
     transcript: str | None = None
+    stages: NativeSemanticProbeStages | None = None
 
 
 @dataclass(frozen=True)
@@ -194,6 +196,7 @@ class RunnerSemanticInterrupt:
                 judge_text=r.plugin.semantic_judge_text,
                 remote_transcribe=remote_transcribe if asr_route else None,
             )
+            item.stages = self.stages
             yes, no = r.plugin.semantic_judge_labels()
             started = self.coord.start(
                 request_id=operation_id, input_id=input_id, old_response_id=response,
@@ -238,6 +241,16 @@ class RunnerSemanticInterrupt:
             return
         r.emit({"type": "input.transcribed", "transcript": transcript, "epoch": session.epoch,
                 "realtime_item_id": item.input_id})
+        # Emit only a Judge-accepted input, never a NO, timeout or stale probe.
+        # The Gateway consumes this private event before forwarding any client
+        # events and associates the bounded request observations by input ID.
+        if item.stages is not None and item.stages.observations:
+            try:
+                r.emit({"type": PREFLIGHT_EVENT, "epoch": session.epoch,
+                        "input_item_id": item.input_id,
+                        "requests": item.stages.observations})
+            except Exception:
+                log.warning("semantic interrupt performance observation unavailable")
         # Stage 2, not a second ASR/Judge trip. Cascade builds this prompt
         # from the authenticated conversation, including the accepted audio item.
         await r._start_append({"type": "semantic_interrupt", "realtime_item_id": item.input_id},

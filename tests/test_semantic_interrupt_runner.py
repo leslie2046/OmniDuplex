@@ -11,7 +11,7 @@ from omniduplex_native.patch_console_output_modes import (
 )
 from omniduplex_native.semantic_interrupt import Effect
 from omniduplex_native.semantic_interrupt_native_port import NativeBindings
-from omniduplex_native.semantic_interrupt_runner import RUNTIME, RunnerSemanticInterrupt
+from omniduplex_native.semantic_interrupt_runner import PREFLIGHT_EVENT, RUNTIME, RunnerSemanticInterrupt
 
 
 @dataclass
@@ -32,6 +32,7 @@ class OutputConfig:
 class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.events = []
+        self.preflight_events = []
         self.ready = asyncio.Queue()
         self.verdict = "YES"
         self.entered_judge = asyncio.Event()
@@ -58,7 +59,7 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
                          cleanup=AsyncMock())
         self.runner = Box(
             run=Box(closing=False), session=self.session, _input_clock=None, _barge_in_for_overlap=self.stop,
-            emit=lambda event: self.events.append(event["type"]),
+            emit=lambda event: (self.preflight_events.append(event) if event["type"] == PREFLIGHT_EVENT else self.events.append(event["type"])),
             _emit_events=lambda events: self.events.extend(events),
             _emit_error=Mock(), _start_append=AsyncMock(side_effect=lambda payload, **_: self.events.append(("llm", payload))),
             model_state=Box(speech_since_commit=True, input_since_commit=True, audio_buffer=Box(
@@ -186,6 +187,7 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
             self.assertIs(await self.bridge.coord.result(payload["result"]), Effect.RESTORE)
         self.assertEqual(self.session.active_response_id, "resp-old")
         self.runner._start_append.assert_not_called()
+        self.assertEqual(self.preflight_events,[])
         self.session.release_input_bytes.assert_called_once_with(640)
 
     async def test_output_switch_cannot_attach_to_stale_owner_after_disconnect(self):
@@ -224,6 +226,13 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.events, ["input.committed", ("cancel", "resp-old"), "input.transcribed",
                                        ("llm", {"type": "semantic_interrupt", "realtime_item_id": "speech-1"})])
         self.assertEqual(self.stage.submit.await_count, 2)
+        self.assertEqual(len(self.preflight_events),1)
+        event=self.preflight_events[0]
+        self.assertEqual(event["input_item_id"],"speech-1")
+        self.assertEqual(event["epoch"],4)
+        self.assertEqual([tuple(r["stages"]) for r in event["requests"]],[("0",),("1",)])
+        self.assertNotIn("新问题",str(event))
+        self.assertEqual(len({r["request_ref"] for r in event["requests"]}),2)
         self.assertEqual(self.session.request_resources, {})
         self.session.release_input_bytes.assert_called_once_with(640)
 
@@ -235,6 +244,7 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
                                                            "input_item_id": "speech-1", "response_id": "resp-old"}])
         self.helper.commit_audio_input.assert_not_called()
         self.runner._start_append.assert_not_called()
+        self.assertEqual(self.preflight_events,[])
         self.session.release_input_bytes.assert_called_once_with(640)
 
     async def test_old_drains_during_judge_new_reply_still_never_cancels(self):
@@ -278,6 +288,11 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(recognize.await_args.args[1]["audio"], "unexposed")
         self.assertEqual(self.stage.submit.await_count, 1)
         self.assertEqual(self.stage.submit.await_args.args[0].context.stage_id, 1)
+        self.assertEqual(len(self.preflight_events),1)
+        asr,judge=self.preflight_events[0]["requests"]
+        self.assertTrue(asr["stages"]["0"]["omni_api_asr_completed"])
+        self.assertEqual(asr["stages"]["0"]["omni_api_asr_total_ms"],asr["stages"]["0"]["omni_observed_finish_ms"])
+        self.assertEqual(tuple(judge["stages"]),("1",))
         self.runner._start_append.assert_awaited_once()
         self.session.release_input_bytes.assert_called_once_with(640)
 
@@ -291,6 +306,7 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.session.active_response_id, "resp-old")
         self.session.update_input_transcript.assert_not_called()
         self.runner._start_append.assert_not_called()
+        self.assertEqual(self.preflight_events,[])
         self.session.release_input_bytes.assert_called_once_with(640)
 
     async def test_probe_timeout_cancels_bound_api_recognition_then_restores(self):
@@ -312,6 +328,7 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.session.active_response_id, "resp-old")
         self.stage.submit.assert_not_called()
         self.runner._start_append.assert_not_called()
+        self.assertEqual(self.preflight_events,[])
         self.session.release_input_bytes.assert_called_once_with(640)
 
     async def test_late_bound_api_result_is_ignored_when_route_changes(self):
@@ -332,4 +349,5 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
             self.assertIs(await self.bridge.coord.result(payload["result"]), Effect.RESTORE)
         self.stage.submit.assert_not_called()
         self.runner._start_append.assert_not_called()
+        self.assertEqual(self.preflight_events,[])
         self.session.release_input_bytes.assert_called_once_with(640)

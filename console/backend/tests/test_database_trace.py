@@ -10,7 +10,7 @@ from app.access import now
 from app.mcp_executor import ToolRoute
 from app.mcp_trace import CallObservation
 from app.models import RealtimeResponse, RealtimeSession
-from app.performance import Collector, TraceWriter
+from app.performance import Collector, TraceWriter, SEMANTIC_PREFLIGHT_EVENT
 from tests.test_access import change, profile, setup, signin
 
 A="a"*64
@@ -69,6 +69,83 @@ def test_independent_request_clocks_and_gateway_anchors():
     assert row["trace_detail"]["gateway"]["input_ms"] is None
     assert row["trace_detail"]["gateway"]["first_audio_ms"] is None
 
+
+
+def test_accepted_semantic_preflight_observations_only_follow_the_owned_input_once():
+    for remote in (False, True):
+        rows = []
+        c = Collector("session", rows.append)
+        def speech(item, at):
+            c.observe({"type": "conversation.item.input_audio_transcription.completed", "item_id": item,
+                       "transcript": "private"}, at)
+        def create(rid, item, at):
+            c.observe({"type": "response.created", "input_item_id": item, "response": {"id":rid}}, at)
+        def done(rid, at, status="completed", metadata=None):
+            c.observe({"type": "response.done", "response":{"id":rid,"status":status,
+                        "metadata":metadata or {}}}, at)
+        speech("old", 1)
+        create("old-response", "old", 1.1)
+        done("old-response", 2, "cancelled")
+        speech("accepted", 3)
+        asr={"omni_observed_submit_ms":0,"omni_observed_finish_ms":63.5}
+        if remote:
+            asr.update(omni_api_asr_completed=True,omni_api_asr_total_ms=63.5)
+        event={"type":SEMANTIC_PREFLIGHT_EVENT, "event":{
+            "type":"omniduplex.semantic_preflight.observed","input_item_id":"accepted","requests":[
+            {"request_ref":A,"stages":{"0":asr}},
+            {"request_ref":B,"stages":{"1":{"omni_observed_submit_ms":0,"omni_observed_finish_ms":36.5}}}]}}
+        c.observe(event,3.01)
+        c.observe(event,3.01)  # retransmission is not another probe
+        create("new-response","accepted",3.02)
+        # The LLM output is its own valid request; prior probes must not change
+        # response usage fallback or Gateway latency.
+        llm_ref="c"*64
+        c.observe({"type":"response.text.delta","response_id":"new-response","delta":"reply"},3.06)
+        done("new-response",4,metadata=sample(llm_ref,12,30))
+        row=rows[-1][1]
+        requests=row["trace_detail"]["native_requests"]
+        assert [r["request_ref"] for r in requests]==[c.ref("native_request",x) for x in (A,B,llm_ref)]
+        assert [next(iter(r["stages"])) for r in requests[:2]]==["0","1"]
+        assert requests[0]["stages"]["0"]["omni_observed_finish_ms"]==63.5
+        assert requests[1]["stages"]["1"]["omni_observed_finish_ms"]==36.5
+        assert bool(requests[0]["stages"]["0"].get("omni_api_asr_completed"))==remote
+        assert row["ttft_ms"]==60 and row["ttfa_ms"] is None
+        assert (row["input_tokens"],row["output_tokens"])==(10,5)
+        assert not row["trace_detail"]["native_requests_truncated"]
+        # Old reply, later tool continuation same input, and next normal turn:
+        # never take the same probe metadata twice.
+        assert rows[0][1]["trace_detail"]["native_requests"]==[]
+        c.observe(event,4.01)
+        create("continuation","accepted",4.02)
+        done("continuation",4.1)
+        assert rows[-1][1]["trace_detail"]["native_requests"]==[]
+        speech("ordinary",5)
+        create("ordinary-response","ordinary",5.1)
+        done("ordinary-response",6)
+        assert rows[-1][1]["trace_detail"]["native_requests"]==[]
+
+
+def test_semantic_preflight_rejects_missing_or_ambiguous_inputs_and_invalid_observation():
+    c=Collector("session", lambda value: output.append(value))
+    output=[]
+    def payload(item, stage="0"):
+        return {"type":SEMANTIC_PREFLIGHT_EVENT,"event":{
+            "type":"omniduplex.semantic_preflight.observed","input_item_id":item,"requests":[
+            {"request_ref":A,"stages":{stage:{"omni_observed_submit_ms":0,"omni_observed_finish_ms":50}}}]}}
+    c.observe(payload("not-accepted")) # no observed final transcript
+    assert not c.preflight_pending
+    c.observe({"type":"conversation.item.input_audio_transcription.completed","item_id":"accepted","transcript":"words"})
+    c.observe(payload("accepted","2")) # cannot introduce LLM observation
+    assert not c.preflight_pending
+    c.observe(payload("accepted"))
+    c.observe({"type":"response.created","response":{"id":"r"},"input_item_id":"accepted"})
+    c.observe({"type":"response.text.delta","response_id":"r","input_item_id":"different","delta":"reply"})
+    c.observe({"type":"response.done","response":{"id":"r","status":"completed"}})
+    assert output[-1][1]["input_ref"] is None
+    assert output[-1][1]["trace_detail"]["native_requests"]==[]
+    c.observe({"type":"response.created","response":{"id":"r2"},"input_item_id":"new"})
+    c.observe({"type":"response.done","response":{"id":"r2","status":"completed"}})
+    assert output[-1][1]["trace_detail"]["native_requests"]==[]
 
 
 def test_tool_only_response_retains_originating_native_snapshot():
