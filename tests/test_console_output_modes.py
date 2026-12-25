@@ -190,9 +190,22 @@ class CascadeOutputRoute(unittest.TestCase):
                       and node.name == "runtime_config_for_update")
         # Compile the plugin's actual update code without importing vLLM/GPU.
         # Route admission is tested by the project's separate transport tests.
+        from omniduplex_native.stage_io import FIELD as IO_PROOF, ENABLED as IO_ENABLED, DOMAIN, proof_update
+        import base64
+        import hashlib
+        import hmac
+        import json
+        import time
+
+        proof_secret = "fixture-stage-io-signing-key-only"
+        claims = {"exp": int(time.time()) + 60, "nonce": "a" * 32}
+        encoded = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+        signature = hmac.new(proof_secret.encode(), DOMAIN + encoded.encode(), hashlib.sha256).hexdigest()
+        proof = "odr1_" + encoded + "." + signature
         keys = ("tts_speaker", "tts_language", "tts_instruct")
         namespace = {"TTS_FIELD":"tts_proof", "TTS_WIRE_PARAMETERS":"tts_wire",
                      "ROUTE_FIELD":"llm_proof", "ASR_FIELD":"asr_proof",
+                     "IO_PROOF":IO_PROOF, "proof_update":proof_update, "signing_key":lambda:proof_secret,
                      "ASR_INFO":"asr", "ROUTE_INFO":"llm", "TTS_INFO":"tts",
                      "SEMANTIC_FIELD":"semantic", "SEMANTIC_RUNTIME":"semantic_state",
                      "METADATA_ID":"output_id", "CONSOLE_OUTPUT_RUNTIME":"hot",
@@ -219,6 +232,19 @@ class CascadeOutputRoute(unittest.TestCase):
                 for key, value in admitted.items():
                     self.assertIs(updated[key], value)
                 self.assertNotIn("hot", admitted)
+                self.assertNotIn(IO_ENABLED, updated)
+        # Execute the real authorization path in the same actual config code.
+        validated = []
+        plugin.validate_client_extra_body = lambda extra: validated.append(dict(extra))
+        config.extra_body[IO_PROOF] = proof
+        admitted = update(plugin, config, {})
+        self.assertTrue(admitted[IO_ENABLED])
+        self.assertNotIn(IO_PROOF, validated[-1])
+        config.extra_body[IO_PROOF] = proof + "bad"
+        with self.assertRaisesRegex(ValueError, "Invalid private stage observation authorization"):
+            update(plugin, config, {})
+        config.extra_body.pop(IO_PROOF)
+        self.assertTrue(update(plugin, config, admitted)[IO_ENABLED])
         plugin.streaming_asr = True
         self.assertNotIn("hot", update(plugin, config, {"hot":True}))
         plugin.streaming_asr = False
