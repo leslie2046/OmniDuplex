@@ -33,6 +33,14 @@ class StageTimingTest(unittest.TestCase):
         self.assertAlmostEqual(row["omni_observed_last_ms"],1200)
         self.assertNotIn("omni_observed_finish_ms",row)
 
+    def test_tool_only_prewarms_codec_without_fabricating_output(self):
+        from omniduplex_native.request_trace import request_trace_snapshot
+        t=StageTiming()
+        t.observe(2,{2:10,4:10.125},10.25,nonempty=True,finished=True)
+        trace=request_trace_snapshot({"data_plane_request_id":"tool-only","stage_metrics":t.snapshot()})
+        self.assertEqual(trace["stages"]["4"],{"omni_observed_submit_ms":125})
+        self.assertEqual(trace["stages"]["2"]["omni_observed_finish_ms"],250)
+
     def test_empty_output_and_independent_request(self):
         a, b = StageTiming(), StageTiming()
         a.observe(4,{0:10,4:10.1},10.2)

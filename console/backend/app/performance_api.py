@@ -146,6 +146,14 @@ class McpCallPage(BaseModel):
     items: list[McpCallTrace]
 
 
+class HistoryRound(BaseModel):
+    group_id: str
+    complete: bool
+    responses: list[ResponseTrace]
+    messages: list[HistoryMessage]
+    calls: list[McpCallTrace]
+
+
 def platform_trace_session(db, actor, session_id):
     if actor.status != "active":
         raise HTTPException(403, "active_required")
@@ -208,6 +216,44 @@ def performance_router(database, current):
                            .offset((page - 1) * 10).limit(10)).all()
         return TracePage(model=record.model, llm_model=record.llm_model, trace_enabled=record.trace_enabled,
                          mcp_trace_enabled=record.mcp_trace_enabled, ready_at=record.ready_at, total=total, items=items)
+
+    @api.get("/api/me/sessions/{session_id}/history-round")
+    def history_round(session_id: str, response: Response, actor: User = Depends(current), db: Session = Depends(database),
+                      input_ref: str | None = Query(None, pattern=r'^[0-9a-f]{64}$'),
+                      response_ref: str | None = Query(None, pattern=r'^[0-9a-f]{64}$')) -> HistoryRound:
+        """Resolve only the current visible group, by exact stored identity."""
+        record = platform_trace_session(db, actor, session_id)
+        if bool(input_ref) == bool(response_ref):
+            raise HTTPException(422, "one_group_ref_required")
+        response.headers["Cache-Control"] = "private, no-store"
+        scope = RealtimeResponse.session_id == record.id
+        if response_ref:
+            linked = db.scalar(select(RealtimeResponse).where(scope, RealtimeResponse.id == response_ref))
+            if linked is not None:
+                input_ref = linked.input_ref
+        group_id = "input:" + input_ref if input_ref else "response:" + response_ref
+        # Bound pathological tool chains; never show a partial aggregate as
+        # complete. Existing paginated history remains a complete fallback.
+        rows = list(db.scalars(select(RealtimeResponse).where(scope,
+            RealtimeResponse.input_ref == input_ref if input_ref else RealtimeResponse.id == response_ref)
+            .order_by(RealtimeResponse.started_at, RealtimeResponse.id).limit(65)).all())
+        ids = [row.id for row in rows]
+        calls = list(db.scalars(select(RealtimeMcpCall).where(
+            RealtimeMcpCall.session_id == record.id, RealtimeMcpCall.response_ref.in_(ids))
+            .order_by(RealtimeMcpCall.started_at, RealtimeMcpCall.id).limit(257)).all()) if record.mcp_trace_enabled and ids else []
+        if len(rows) > 64 or len(calls) > 256:
+            return HistoryRound(group_id=group_id, complete=False, responses=[], messages=[], calls=[])
+        messages = []
+        if message_actor(record) == actor.id:
+            table = RealtimeSharedMessage if message_actor(record) != record.user_id else RealtimeMessage
+            keys = [*ids, *([input_ref] if input_ref else [response_ref])]
+            messages = list(db.scalars(select(table).where(table.session_id == record.id, table.id.in_(keys))
+                .order_by(table.observed_at, table.id)).all())
+        # A historical message-only orphan remains a message-only group.
+        if not rows and not input_ref:
+            group_id = "message:" + response_ref
+        return HistoryRound(group_id=group_id, complete=True,
+                            responses=rows, messages=messages, calls=calls)
 
     @api.get("/api/me/sessions/{session_id}/asr-calls")
     def asr_calls(session_id: str, actor: User = Depends(current), db: Session = Depends(database),

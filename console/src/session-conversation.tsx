@@ -1,6 +1,6 @@
 import {historyTurns,type HistoryTurn} from './history-turns'
 import {Fragment,useLayoutEffect,useRef,useState,type ReactNode} from 'react'
-import {useInfiniteQuery} from '@tanstack/react-query'
+import {useInfiniteQuery,useQueries} from '@tanstack/react-query'
 import {Alert,Button,Empty,Icon,Notice,Spin} from './ui'
 import {currentConsoleZone,formatTime,request} from './client'
 import {zonedClock} from './console-time'
@@ -36,8 +36,35 @@ export function useConversation(user:number,session?:Connection){
   const tools=useHistory(user,id,'mcp-calls',!!meta?.mcp_trace_enabled,live)
   const parts=[responses,messages,tools].filter(q=>q.enabled)
   const partial=parts.some(q=>q.isPending||q.isError||q.hasNextPage)
-  const groups=historyTurns(responses.items,messages.items,tools.items)
-  return {responses,messages,tools,meta,parts,partial,...groups,turns:partial?[]:groups.turns}
+  const initial=historyTurns(responses.items,messages.items,tools.items)
+  // Independent pages may split a turn's responses and tools. Resolve only
+  // groups already on screen; do not fetch all remaining pages or infer by time.
+  const targets=partial?initial.entries.map(entry=>({
+    kind:entry.input?'input_ref':'response_ref',
+    ref:entry.input??entry.parts[0]?.trace.id??entry.message?.id
+  })).filter((target):target is {kind:string;ref:string}=>!!target.ref):[]
+  const roundReads=useQueries({queries:targets.map(target=>({
+    queryKey:['session-history-round',user,id,target.kind,target.ref],
+    enabled:!!id&&!parts.some(q=>q.isPending||q.isError),gcTime:0,
+    queryFn:({signal})=>request<Schema['HistoryRound']>('/api/me/sessions/'+encodeURIComponent(id)+'/history-round?'+target.kind+'='+encodeURIComponent(target.ref),undefined,undefined,undefined,signal),
+    refetchInterval:live?15000:false,retry:false
+  }))})
+  const hydratedResponses=new Map(responses.items),hydratedMessages=new Map(messages.items),hydratedTools=new Map(tools.items)
+  const complete=new Set<string>()
+  for(const query of roundReads){
+    const round=query.data
+    if(!round?.complete||query.isError)continue
+    complete.add(round.group_id)
+    for(const trace of round.responses)hydratedResponses.set(trace.id,trace)
+    if(session?.can_read_messages)for(const message of round.messages)hydratedMessages.set(message.id,message)
+    for(const call of round.calls)hydratedTools.set(call.id,call)
+  }
+  const groups=historyTurns(hydratedResponses,hydratedMessages,hydratedTools)
+  // A complete visible group does not prove all earlier ignored inputs have
+  // been paged in. Don't assign a potentially changing global turn number.
+  if(partial)for(const entry of groups.entries)entry.number=undefined
+  const isPartial=(entry:HistoryTurn)=>partial&&!complete.has(entry.id)
+  return {responses,messages,tools,meta,parts,partial,roundReads,isPartial,...groups,turns:groups.turns.filter(entry=>!isPartial(entry))}
 }
 
 type History=ReturnType<typeof useConversation>
@@ -99,23 +126,24 @@ export function Conversation({session,history,selected,onSelect,onRefresh,childr
   session:Connection;history:History;selected?:string;onSelect:(id:string,trigger:HTMLElement)=>void
   onRefresh:()=>void;children?:ReactNode
 }){
-  const {entries,unlinked,parts,partial}=history
+  const {entries,unlinked,parts}=history
   const busy=parts.some(q=>q.isFetching),loading=parts.some(q=>q.isPending)
   const failed=parts.some(q=>q.isError)
   const more=parts.some(q=>q.hasNextPage)
-  const refresh=()=>{onRefresh();parts.forEach(q=>void q.refetch())}
+  const refresh=()=>{onRefresh();parts.forEach(q=>void q.refetch());history.roundReads.forEach(q=>void q.refetch())}
   return <div className="sessionChat">
     {children}
     <div className="title historyHeading"><div className="tools"><h2>对话记录</h2>
       {!loading&&!failed&&<small>{more?'已加载 ':''}{entries.length} 组记录{history.meta?.mcp_trace_enabled?' · '+history.tools.items.size+' 次工具调用':''}</small>}
     </div><Button type="text" size="small" loading={busy} onClick={refresh} icon={<Icon name="RotateCcw" size={16}/>}>刷新</Button></div>
+    {history.roundReads.some(q=>q.isError)&&<Alert type="warning" message="部分轮次指标加载失败" action={<Button onClick={refresh}>重试</Button>}/>}
     {failed&&<Alert type="warning" message="部分会话记录加载失败" action={<Button onClick={refresh}>重试</Button>}/>}
     {loading?<Spin/>:<>
       {!!entries.length&&!history.messages.items.size&&!history.messages.isError&&<Notice>
         {session.can_read_messages===false?'你可以查看追踪信息，对话正文不可见。':'本次会话未留存正文，可查看已有的工具调用和性能。'}
       </Notice>}
       {!entries.length&&!failed&&!unlinked.length&&<Empty description={history.meta?.trace_enabled===false?'此历史连接未启用性能采集':'暂无对话记录'}/>}
-      {entries.map(entry=><Bubble partial={partial} key={entry.id} entry={entry} selected={entry.id===selected} onSelect={onSelect}/>)}
+      {entries.map(entry=><Bubble partial={history.isPartial(entry)} key={entry.id} entry={entry} selected={entry.id===selected} onSelect={onSelect}/>)}
       {!!unlinked.length&&<div><h3>{history.responses.hasNextPage?'尚未匹配已加载回复的调用':'未关联回复的调用'}</h3><McpTraces calls={unlinked}/></div>}
       {more&&<Button loading={busy} onClick={()=>parts.forEach(q=>{if(q.hasNextPage)void q.fetchNextPage()})}>加载更多</Button>}
     </>}

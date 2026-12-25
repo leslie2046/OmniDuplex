@@ -107,15 +107,30 @@ for(const mobile of [false,true])test.describe(mobile?'触屏':'鼠标',()=>{
 test('同一输入的多个响应不重复用户气泡，分页后按 ID 绑定工具',async({page})=>{
   await fixture(page)
   const root='**/api/me/sessions/ses_demo'
+  const responsePages:string[]=[]
   await page.route(root+'/responses?*',r=>{
+    responsePages.push(new URL(r.request().url()).searchParams.get('page')??'')
     const first=r.request().url().endsWith('page=1')
     return r.fulfill({json:{model:'cascade',trace_enabled:true,mcp_trace_enabled:true,total:2,
       items:first?[traces[0]]:[{...traces[1],input_ref:'u0'}]}})
   })
+  const groupReads:string[]=[]
+  await page.route(root+'/history-round?*',r=>{
+    const url=new URL(r.request().url());groupReads.push(url.search)
+    return r.fulfill({json:{group_id:'input:u0',complete:true,responses:[traces[0],{...traces[1],input_ref:'u0'}],
+      messages:[messages[0],messages[1],messages[3]],calls:tools.slice(0,3)}})
+  })
   await page.route(root+'/messages?*',r=>r.fulfill({json:{items:[messages[0],messages[1],messages[3]],total:3}}))
   await page.goto('/sessions/ses_demo')
-  await expect(page.getByText('整轮指标待加载')).toBeVisible()
+  await expect(page.getByText('首字 624 ms')).toBeVisible()
+  await expect(page.getByText('整轮指标待加载')).toHaveCount(0)
+  expect(groupReads.length).toBeGreaterThan(0)
+  expect(responsePages).toEqual(['1'])
+  await page.getByRole('button',{name:'性能详情'}).click()
+  await expect(page.locator('.sessionPerformance')).toContainText('2 次响应 · 3 次工具调用')
+  await page.keyboard.press('Escape')
   await page.getByRole('button',{name:'加载更多'}).click()
+  await expect.poll(()=>responsePages).toEqual(['1','2'])
   const chat=page.locator('.sessionChat')
   await expect(chat.locator('.historyMessage.right')).toHaveCount(1)
   await expect(chat.locator('.historyResponse')).toHaveCount(1)
@@ -329,4 +344,18 @@ for(const remote of [false,true])test('语义预检与取消回复正确绘制�
   await expect(panel).toContainText('缺少时间锚点')
   await page.setViewportSize({width:390,height:844})
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy()
+})
+
+test('工具请求中仅提交的 Code2Wav 折叠为诊断，未知路由不猜名称',async({page})=>{
+  await fixture(page)
+  const values={'2':{omni_observed_submit_ms:0,omni_observed_first_ms:5,omni_observed_finish_ms:10},
+    '4':{omni_observed_submit_ms:1}}
+  await page.route('**/api/me/sessions/ses_demo/responses?*',r=>r.fulfill({json:{model:'cascade',trace_enabled:true,mcp_trace_enabled:true,total:1,
+    items:[{...traces[0],stages:values}]}}))
+  await page.goto('/sessions/ses_demo')
+  await page.getByRole('button',{name:'性能详情'}).first().click()
+  const panel=page.locator('.sessionPerformance')
+  await expect(panel.locator('[data-stage-id="4"]')).toHaveCount(0)
+  await panel.getByText('未观测到输出的 Stage（1）').click()
+  await expect(panel).toContainText('Code2Wav · 已提交 1 ms · 未观测到输出或完成，耗时 —')
 })

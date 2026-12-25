@@ -178,6 +178,51 @@ def test_tool_only_response_retains_originating_native_snapshot():
     assert row["input_tokens"] is None
 
 
+@pytest.mark.parametrize("history", [False, True])
+@pytest.mark.parametrize("case", ["silent", "text", "audio", "tool", "error", "failed", "cancelled", "conflict", "unknown", "final_text", "output_item", "content_part", "second_no", "missing_ref"])
+def test_silent_judge_lifecycle_does_not_create_ghost_response(history, case):
+    events=[]
+    c=Collector("session",events.append,history=history)
+    c.observe({"type":"response.created","response":{"id":"r"}},1)
+    c.observe({"type":"conversation.item.input_audio_transcription.completed","item_id":"u","transcript":"private"},1.1)
+    c.observe({"type":"response.listen","response":{"id":"r","status":"listening","metadata":{
+        "reason":"response_judge","model_listen":case!="unknown","vllm_omni":{
+            "listen_source":"response_judge","omniduplex_input_item_id":"u",
+            "stage_metrics":{"1":{"omni_observed_submit_ms":12,"omni_observed_finish_ms":49}}}}}},1.15)
+    if case=="text":
+        c.observe({"type":"response.text.delta","response_id":"r","delta":"nonempty"},1.16)
+    elif case=="audio":
+        c.observe({"type":"response.output_audio.delta","response_id":"r","delta":"AAAAAA=="},1.16)
+    elif case=="tool":
+        c.observe({"type":"response.function_call_arguments.done","response_id":"r"},1.16)
+    elif case=="error":
+        c.observe({"type":"error"},1.16)
+    elif case=="conflict":
+        c.observe({"type":"response.output_item.done","response_id":"r","input_item_id":"other"},1.16)
+    elif case=="output_item":
+        c.observe({"type":"response.output_item.done","response_id":"r","item":{"type":"message","content":[{"type":"output_text","text":"real"}]}},1.16)
+    elif case=="content_part":
+        c.observe({"type":"response.content_part.done","response_id":"r","part":{"type":"output_audio","transcript":"real"}},1.16)
+    elif case=="second_no":
+        c.observe({"type":"conversation.item.input_audio_transcription.completed","item_id":"other","transcript":"different"},1.16)
+        c.observe({"type":"response.listen","response":{"id":"r","metadata":{"reason":"response_judge","model_listen":True,
+            "vllm_omni":{"omniduplex_input_item_id":"other"}}}},1.17)
+    elif case=="missing_ref":
+        c.observe({"type":"response.listen","response":{"id":"r","metadata":{"reason":"response_judge","model_listen":True}}},1.16)
+    done={"id":"r","status":case if case in ("failed","cancelled") else "completed","output":[
+        {"type":"message","role":"assistant","content":[{"type":"output_audio","transcript":""}]}]}
+    if case=="final_text":
+        done["output"][0]["content"]=[{"type":"output_text","text":"real answer"}]
+    c.observe({"type":"response.done","response":done},1.2)
+    c.observe({"type":"response.done","response":done},1.21)
+    assert len([row for kind,row in events if kind=="judge"])==int(history)*(2 if case=="second_no" else 1)
+    rows=[row for kind,row in events if kind=="response"]
+    assert len(rows)==int(case!="silent")
+    c.observe({"type":"response.created","response":{"id":"real"}},2)
+    c.observe({"type":"response.done","response":{"id":"real","status":"completed"}},2.1)
+    assert len([row for kind,row in events if kind=="response"])==int(case!="silent")+1
+
+
 @pytest.mark.parametrize("logs_enabled", ["0", "1"])
 def test_local_trace_database_history_and_response_mcp_filter(setup,monkeypatch,logs_enabled):
     monkeypatch.setenv("OMNI_OTEL_ENABLED",logs_enabled)
@@ -199,7 +244,8 @@ def test_local_trace_database_history_and_response_mcp_filter(setup,monkeypatch,
             writer=TraceWriter(engine,"own")
             for i,ref in enumerate((A,B)):
                 rid=f"private-{i}"
-                writer.observe({"type":"response.created","response":{"id":rid}})
+                writer.observe({"type":"conversation.item.input_audio_transcription.completed","item_id":"shared-input","transcript":"private text"})
+                writer.observe({"type":"response.created","input_item_id":"shared-input","response":{"id":rid}})
                 writer.observe({"type":"response.speak","response_id":rid,"metadata":sample(ref,10,20)})
                 obs=CallObservation(writer.enqueue,"own",f"{i+1:032x}",
                     ToolRoute(name="test__lookup", remote_name="lookup", label="test",
@@ -223,6 +269,22 @@ def test_local_trace_database_history_and_response_mcp_filter(setup,monkeypatch,
             assert result.json()["total"]==1
             assert result.json()["items"][0]["response_ref"]==row["id"]
             assert admin.get(root+"/mcp-calls",params={"response_ref":row["id"]}).is_success
+        linked_rows=[r for r in items if r["id"]!="f"*64]
+        query={"input_ref":linked_rows[0]["input_ref"]}
+        round=member.get(root+"/history-round",params=query)
+        assert round.is_success, round.text
+        group=round.json()
+        assert group["group_id"]=="input:"+query["input_ref"] and group["complete"]
+        assert {r["id"] for r in group["responses"]}=={r["id"] for r in linked_rows}
+        assert len(group["calls"])==2 and len(group["messages"])==1
+        assert member.get(root+"/history-round",params={"response_ref":linked_rows[1]["id"]}).json()==group
+        denied_text=admin.get(root+"/history-round",params=query)
+        assert denied_text.is_success and denied_text.json()["messages"]==[]
+        assert len(denied_text.json()["responses"])==2
+        assert pending.get(root+"/history-round",params=query).status_code==403
+        assert member.get(root+"/history-round").status_code==422
+        assert member.get(root+"/history-round",params={**query,"response_ref":linked_rows[0]["id"]}).status_code==422
+        assert member.get("/api/me/sessions/other/history-round",params=query).json()["responses"]==[]
         assert member.get(root+"/mcp-calls").json()["total"]==2
         assert member.get(root+"/mcp-calls",params={"response_ref":"f"*64}).json()["total"]==0
         assert member.get(root+"/mcp-calls",params={"response_ref":"e"*64}).status_code==404
@@ -232,5 +294,11 @@ def test_local_trace_database_history_and_response_mcp_filter(setup,monkeypatch,
         assert "private-" not in history.text and "secret" not in history.text
         with Session(engine) as db:
             assert len(db.scalars(select(RealtimeResponse).where(RealtimeResponse.session_id=="own")).all())==3
+        # Oversize groups are explicitly incomplete, never a partial metric.
+        with Session(engine) as db, db.begin():
+            db.add_all([RealtimeResponse(id=f"{i+1:064x}",session_id="own",input_ref="a"*64,
+                status="completed",started_at=stamp,ended_at=stamp,stages={}) for i in range(65)])
+        cap=member.get(root+"/history-round",params={"input_ref":"a"*64}).json()
+        assert not cap["complete"] and cap["responses"]==cap["calls"]==cap["messages"]==[]
     finally:
         engine.dispose()

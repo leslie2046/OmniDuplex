@@ -96,11 +96,12 @@ $('select').onchange=e=>{index=+e.target.value;shown=true;draw()}
 draw()
 }
 function draw(){
-const multi=index===1,ignored=index===2,text=index===3,cut=index===4,old=index===5
-const n=index+7,title=old?'未关联回复':'第 '+n+' 轮',time=['18:20:35','18:21:02','18:21:30','18:21:38','18:22:04','18:23:01'][index]
-const status=ignored?'已忽略':cut?'已打断':old||index===0?'已取消':'已完成'
-const q=['帮我看一下今天的天气。','查一下天气和空气质量，再推荐一条步行路线。','嗯……','那附近有哪些公园？','再查一下明天的天气。',''][index]
-const a=['今天多云，气温 3°C，傍晚有风。<br>如果要出门散步，建议在下午四点前出发，记得……<br><small class="warn">续答已取消</small>','天气晴朗，空气质量良好。建议从公园南门出发，沿湖走到观景台，全程约 2 公里。','','附近有湖滨公园和植物园，步行约十分钟。','我来查一下。','下午会有小雨，出门记得带伞。'][index]
+const paging=index===6,scene=paging?1:index
+const multi=scene===1,ignored=scene===2,text=scene===3,cut=scene===4,old=scene===5
+const n=scene+7,title=old?'未关联回复':paging?'用户输入':'第 '+n+' 轮',time=['18:20:35','18:21:02','18:21:30','18:21:38','18:22:04','18:23:01'][scene]
+const status=ignored?'已忽略':cut?'已打断':old||scene===0?'已取消':'已完成'
+const q=['帮我看一下今天的天气。','查一下天气和空气质量，再推荐一条步行路线。','嗯……','那附近有哪些公园？','再查一下明天的天气。',''][scene]
+const a=['今天多云，气温 3°C，傍晚有风。<br>如果要出门散步，建议在下午四点前出发，记得……<br><small class="warn">续答已取消</small>','天气晴朗，空气质量良好。建议从公园南门出发，沿湖走到观景台，全程约 2 公里。','','附近有湖滨公园和植物园，步行约十分钟。','我来查一下。','下午会有小雨，出门记得带伞。'][scene]
 const tools=multi?[['天气查询',579],['空气质量',420],['路线规划',360]]:ignored||old?[]:text?[['地点查询',410]]:cut?[['天气查询',360]]:[['天气查询',579]]
 const count=multi?3:ignored?0:cut||old?1:2
 const measures=multi?[2350,2700,4100]:text?[1170,null,1550]:cut?[310,460,1080]:ignored?[null,null,null]:old?[null,null,null]:[1607,1998,8300]
@@ -108,9 +109,9 @@ const fmt=v=>v==null?'—':v>1000?Number((v/1000).toFixed(3))+' s':v+' ms'
 const foot=btn('查看本轮性能','show',icon('Activity'))
 $('select').value=index
 $('article').innerHTML='<header><div class="line"><h2>会话详情</h2><small>● 已结束</small></div>'+btn('关闭会话','exit',icon('X'))+'</header><div class="spread"><code title="ses_7ab2a17f04ef129c14">ses_7ab2a17f04ef</code><small>语音助手 · 2026-12-23</small></div><hr>'
-if(index>=6){
+if(scene>=6){
 $('aside').hidden=true
-$('article').innerHTML+='<p class="note">'+['正在读取其余响应和工具记录，整轮指标将在加载完成后显示。','未能读取后续响应，暂不显示整轮耗时。','你没有查看此会话的权限。','此会话暂无消息或性能记录。'][index-6]+'</p>'+(index<8?btn('读取记录','load',index===6?'模拟加载完成':'重试'):'')
+$('article').innerHTML+='<p class="note">'+['本页完整指标独立读取。','本轮指标读取失败，其他能完整关联的轮次仍可查看。','你没有查看此会话的权限。','此会话暂无消息或性能记录。'][scene-6]+'</p>'+(scene<8?btn('读取记录','load',scene===6?'模拟加载完成':'重试'):'')
 return
 }
 $('article').innerHTML+='<div class="spread"><b>'+title+'</b><small>'+time+' · '+(old?'缺少输入关联':text?'文字输入':'语音输入')+'</small></div>'+
@@ -118,7 +119,8 @@ $('article').innerHTML+='<div class="spread"><b>'+title+'</b><small>'+time+' · 
 (ignored?'<div class="spread foot"><small>已忽略 · 没有生成回复</small>'+foot+'</div>':
 '<div class="person"><i>'+icon('AudioLines')+'</i><div>'+tools.map(([name,ms],j)=>detail('<b class="line">'+icon('Mcp')+name+'</b><span class="'+(cut?'warn':'ok')+'">'+(cut?'已打断':'成功')+'　'+fmt(ms)+'</span>','请求 '+(j===2?2:1)+' · 第 '+(j===2?2:1)+' 批 · '+(cut?'打断后返回，结果未用于续答。':'执行成功，仅展示调用元数据。'),'tool')).join('')+
 '<div class="bubble">'+a+'</div><div class="spread foot"><small>'+(old?'已取消 · 输入未关联':'首字 '+fmt(measures[0])+'　首音 '+fmt(measures[1]))+'</small>'+foot+'</div></div></div>')+
-(index<4?'<hr><div class="spread"><small>第 '+(n+1)+' 轮 · '+(ignored?'文字输入':'语音输入')+'</small>'+btn('查看下一轮','next','查看下一轮'+icon('ChevronRight'))+'</div><div class="person ask"><i>'+icon('UserRound')+'</i><div><div class="bubble">'+['查一下天气和空气质量，再推荐一条步行路线。','嗯……','那附近有哪些公园？','再查一下明天的天气。'][index]+'</div></div></div>':'')
+(!paging&&scene<4?'<hr><div class="spread"><small>第 '+(n+1)+' 轮 · '+(ignored?'文字输入':'语音输入')+'</small>'+btn('查看下一轮','next','查看下一轮'+icon('ChevronRight'))+'</div><div class="person ask"><i>'+icon('UserRound')+'</i><div><div class="bubble">'+['查一下天气和空气质量，再推荐一条步行路线。','嗯……','那附近有哪些公园？','再查一下明天的天气。'][scene]+'</div></div></div>':'')
+if(paging)$('article').innerHTML+='<hr>'+btn('加载更多','load','加载更多')
 $('aside').hidden=!shown
 const span=old?6800:ignored?220:measures[2],stage=(label,start,end,color='success')=>'<div class="stage"><span>'+label+'</span><svg viewBox="0 0 100 18" preserveAspectRatio="none"><path d="M0 9H100" stroke="var(--od-bg)" stroke-width="6"/>'+(end>=0?'<path d="M'+100*Math.max(0,start)/span+' 9H'+100*end/span+'" stroke="var(--od-'+color+')" stroke-width="6"/>':'')+</svg><span>'+fmt(end-start)+'</span></div>'
 const group=s=>'<div class="group">'+s+'</div>'
@@ -134,12 +136,12 @@ const stageMax=Math.max(1,...stages.map(r=>r[3]))
 const stageRow=([name,submit,first,end])=>'<details class="stage-detail"><summary class="stage"><b>'+name+'</b><svg viewBox="0 0 100 18" preserveAspectRatio="none" role="img" aria-label="观测区间"><path d="M0 9H100" stroke="var(--od-bg)" stroke-width="6"/><path d="M'+100*submit/stageMax+' 9H'+100*end/stageMax+'" stroke="var(--od-chart-line)" stroke-width="6"/><path d="M'+100*first/stageMax+' 3V15" stroke="var(--od-text)" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg><span>'+fmt(end-submit)+'</span></summary><small>提交 '+fmt(submit)+' · 首输出 '+fmt(first)+' · 完成 '+fmt(end)+'</small></details>'
 const final=j===count-1
 const gateway=old?'<small>旧记录未上报网关时间轴。</small>':'<small>最早关联事件为零点，单位为事件时刻。</small><dl>'+[[text?'文字提交':'ASR 完成',0],['响应创建',50],['首文本',final?measures[0]:null],['首音频包',final?measures[1]:null],['响应结束',final?span:400],['轮次结束事件 → 首音',null]].map(([key,val])=>'<dt>'+key+'</dt><dd>'+fmt(val)+'</dd>').join('')+'</dl>'
-return '<section class="trace-request compact-request"><div class="spread"><b>请求 '+(j+1)+' · '+(final?status:'已完成')+'</b></div><div class="meta">输入 / 输出 Token　'+(old?'— / —':final?'352 / 65':'240 / 18')+'　原生请求 '+(old?'未记录':'1 个')+'</div><details class="gateway-detail"><summary>网关时间轴明细'+arrow+'</summary>'+gateway+'</details>'+(old?'<small>语音识别耗时 —（未上报）</small>':'<b class="dim">原生请求 1 · Stage 瀑布图（独立零点）</b><div class="scale"><span>阶段</span><div class="spread"><span>0 ms</span><span>'+fmt(stageMax)+'</span></div><span>耗时</span></div>'+stages.map(stageRow).join('')+'<small>原生请求时钟与网关独立，缺测不补齐。</small>')+'</section>'
+return '<section class="trace-request compact-request"><div class="spread"><b>请求 '+(j+1)+' · '+(final?status:'已完成')+'</b></div><div class="meta">输入 / 输出 Token　'+(old?'— / —':final?'352 / 65':'240 / 18')+'　原生请求 '+(old?'未记录':'1 个')+'</div><details class="gateway-detail"><summary>网关时间轴明细'+arrow+'</summary>'+gateway+'</details>'+(old?'<small>语音识别耗时 —（未上报）</small>':'<b class="dim">原生请求 1 · Stage 瀑布图（独立零点）</b><div class="scale"><span>阶段</span><div class="spread"><span>0 ms</span><span>'+fmt(stageMax)+'</span></div><span>耗时</span></div>'+stages.map(stageRow).join('')+(!final&&!text?'<details class="gateway-detail"><summary>未观测到输出的 Stage（1）'+arrow+'</summary><small>Code2Wav · 已提交 1 ms · 未观测到输出或完成，耗时 —</small></details>':'')+'<small>原生请求时钟与网关独立，缺测不补齐。</small>')+'</section>'
 }
-$('aside').innerHTML='<header><h2 tabindex="-1">'+title+' · 性能详情</h2>'+btn('关闭性能详情','close',icon('X'))+'</header>'+
-'<div class="spread"><div class="meta">'+time+' · '+(old?'独立记录':text?'文字':'语音')+' · <b class="'+(cut||old||index===0?'warn':'ok')+'">'+status+'</b></div><div class="line">'+(old?'':btn('上一轮','prev',icon('ChevronLeft'),!index)+btn('下一轮','next',icon('ChevronRight'),index===4))+'</div></div>'+
+$('aside').innerHTML='<header><h2 tabscene="-1">'+title+' · 性能详情</h2>'+btn('关闭性能详情','close',icon('X'))+'</header>'+
+'<div class="spread"><div class="meta">'+time+' · '+(old?'独立记录':text?'文字':'语音')+' · <b class="'+(cut||old||scene===0?'warn':'ok')+'">'+status+'</b></div><div class="line">'+(old||paging?'':btn('上一轮','prev',icon('ChevronLeft'),!scene)+btn('下一轮','next',icon('ChevronRight'),scene===4))+'</div></div>'+
 (ignored||old||cut?'<p class="note">'+(ignored?'判定无需回应。保留第 9 轮的输入和判定，不计入首字、首音。':old?'缺少可靠输入标识，仅展示此响应的网关记录，不并入相邻轮次。':'已停止等待工具。打断后收到的结果只保留在原调用记录中。')+'</p>':'')+
-(ignored?'':'<div class="stats">'+['首字 TTFT','首音 TTFA',cut?'打断时刻':index===0?'取消时刻':'整轮结束'].map((s,i)=>'<div><small>'+s+'</small><b>'+fmt(measures[i])+'</b></div>').join('')+'</div>')+
+(ignored?'':'<div class="stats">'+['首字 TTFT','首音 TTFA',cut?'打断时刻':scene===0?'取消时刻':'整轮结束'].map((s,i)=>'<div><small>'+s+'</small><b>'+fmt(measures[i])+'</b></div>').join('')+'</div>')+
 '<div class="spread"><h3>'+'整轮性能瀑布图'+'</h3><small>'+(ignored?'判定耗时':count+' 次响应 · '+tools.length+' 次工具调用')+'</small></div>'+
 '<div class="scale"><span>阶段</span><div class="spread"><span>0</span><span>'+fmt(span/2)+'</span><span>'+fmt(span)+'</span></div><span>耗时</span></div>'+bars+
 '<small>'+(old?'以响应创建为零点。':text?'从文字提交起算，本轮仅输出文字。':'从网关收到 ASR 最终转写起算，不含识别耗时；并行耗时不累加。')+(cut?'跨越零点的区间仅绘制零点之后的部分，耗时保留完整观测。':'')+'</small><hr>'+
@@ -154,12 +156,12 @@ if(k==='copy-trace'){const result=b.parentElement.querySelector('[role=status]')
 if(k==='exit')return $('#demo').close()
 if(k==='theme'){const root=document.documentElement;root.dataset.theme=root.dataset.theme==='dark'?'light':'dark';b.textContent=root.dataset.theme==='light'?'深色':'浅色';return}
 if(k==='page'){page=!page;$('#demo').classList.toggle('page',page);b.textContent=page?'双抽屉':'独立页';return}
-if(k==='load')index=0
+if(k==='load')index=index===6?1:0
 if(k==='next')index++
 if(k==='prev')index--
 shown=k!=='close';draw()
 $(shown?'aside h2':'[data-a=show]')?.focus()
 }
-$('#demo').oncancel=e=>{if(shown&&index<6){e.preventDefault();$('[data-a=close]').click()}}
+$('#demo').oncancel=e=>{if(shown&&index<=6){e.preventDefault();$('[data-a=close]').click()}}
 start()
 </script></html>
