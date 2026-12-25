@@ -15,9 +15,8 @@ from sqlalchemy.dialects.postgresql import insert
 from .models import RealtimeSession, RealtimeStageIO, User
 from .provider_credentials import CredentialError, decrypt, encrypt
 
-PROOF_FIELD = "omniduplex_stage_io_proof"
-CONTENT_FIELD = "omniduplex_stage_io"
-PROOF_DOMAIN = b"omniduplex-stage-io-v1\0"
+from .stage_io_wire import PROOF_FIELD, CONTENT_FIELD, PROOF_DOMAIN, extract_private, has_private, strip_private
+
 STAGE_LIMIT = 64 * 1024
 SESSION_LIMIT = 512 * 1024
 MAX_RECORDS = 128
@@ -53,40 +52,6 @@ def proof(key, *, clock=time.time):
     claims = {"exp": int(clock()) + 60, "nonce": secrets.token_hex(16)}
     encoded = base64.urlsafe_b64encode(json.dumps(claims, separators=(",", ":"), ensure_ascii=True).encode()).decode().rstrip("=")
     return "odr1_" + encoded + "." + hmac.new(key.encode(), PROOF_DOMAIN + encoded.encode(), hashlib.sha256).hexdigest()
-
-
-def has_private(value):
-    if isinstance(value, dict):
-        return any(k in (PROOF_FIELD, CONTENT_FIELD) or has_private(v) for k, v in value.items())
-    if isinstance(value, list):
-        return any(has_private(v) for v in value)
-    return False
-
-
-def strip_private(value):
-    """Unexpected placements are removed too, but never collected."""
-    if isinstance(value, dict):
-        for key in list(value):
-            if key in (PROOF_FIELD, CONTENT_FIELD):
-                value.pop(key)
-            else:
-                strip_private(value[key])
-    elif isinstance(value, list):
-        for entry in value:
-            strip_private(entry)
-
-
-def extract_private(event):
-    """Return only canonical upstream snapshots; erase all private markers."""
-    snapshots = []
-    for container in (event, event.get("response"), event.get("item")):
-        metadata = container.get("metadata") if isinstance(container, dict) else None
-        namespace = metadata.get("vllm_omni") if isinstance(metadata, dict) else None
-        value = namespace.get(CONTENT_FIELD) if isinstance(namespace, dict) else None
-        if isinstance(value, list) and len(value) <= 5:
-            snapshots.extend(value)
-    strip_private(event)
-    return snapshots
 
 
 def clean_text(value):

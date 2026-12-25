@@ -6,7 +6,7 @@ from .api_route_proof import (
     ROUTE_FIELD, ASR_ROUTE_FIELD, ASR_ACK_FIELD, TTS_ROUTE_FIELD, TTS_WIRE_PARAMETERS, TTS_ACK_FIELD, redact,
 )
 
-from .stage_io import has_private, strip_private
+from .stage_io_wire import has_private, strip_private
 
 LOCAL_MODELS_FIELD = "omniduplex_local_models"
 LLM_ACK_FIELD = "omniduplex_llm_bound_route"

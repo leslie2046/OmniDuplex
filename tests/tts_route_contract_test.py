@@ -51,7 +51,7 @@ class TTSRouteContract(unittest.TestCase):
 
             class ProtocolOnly:
                 def find_spec(self, fullname, path=None, target=None):
-                    if fullname.split(".", 1)[0] in {"omniduplex_native", "pydantic"}:
+                    if fullname.split(".", 1)[0] in {"omniduplex_native", "pydantic", "sqlalchemy", "cryptography"}:
                         raise ModuleNotFoundError("Optional modules are deliberately unavailable", name=fullname)
 
             sys.path.insert(0, sys.argv[1])
@@ -64,6 +64,18 @@ class TTSRouteContract(unittest.TestCase):
             assert wire not in protocol.to_public(raw)
             raw = '{"type":"session.updated","session":{"omniduplex_local_models":{"llm":"Qwen/Demo"}}}'
             assert "omniduplex_local_models" not in protocol.to_public(raw)
+            raw = '{"type":"response.done","response":{"metadata":{"vllm_omni":{"omniduplex_stage_io":[{"fields":[{"value":"fixture-private"}]}]}}}}'
+            public = protocol.to_public(raw)
+            assert "omniduplex_stage_io" not in public
+            assert "fixture-private" not in public
+            raw = '{"type":"session.updated","session":{"extra_body":{"omniduplex_stage_io_proof":"fixture-proof"}}}'
+            assert "fixture-proof" not in protocol.to_public(raw)
+            try:
+                protocol.native_event({"type":"session.update","session":{"extra_body":{"omniduplex_stage_io_proof":"forged"}}})
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("A client-supplied Stage proof was accepted")
         """)
         result = subprocess.run([sys.executable, "-I", "-c", scenario, str(backend)],
                                 capture_output=True, text=True, check=False)
