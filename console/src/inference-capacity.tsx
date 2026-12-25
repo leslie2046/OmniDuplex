@@ -40,7 +40,7 @@ export function CapacitySettings({session,mid,service,fresh,label}:{session:Sess
     confirmLoading={busy} okButtonProps={{disabled:!!error||query.isFetching||!valid||!fresh||!row?.editable||query.data?.revision!==draft?.revision}} onCancel={()=>{if(!busy)setDraft(null)}} onOk={()=>void save()}>
     {draft&&<><small>实例 {mid}</small><dl><dt>启动配置</dt><dd>{display(draft.row.startup,service)}</dd><dt>当前生效</dt><dd>{display(row?.effective,service)}</dd></dl>
       <label>并发上限（{unit(service)}）<input type="number" min={1} max={draft.row.maximum} step={1} value={draft.value} onChange={e=>setDraft({...draft,value:e.target.value})}/></label>
-      <Notice>保存后重启生效。{service.endsWith('-api')?'通过支持的 Worker 运维重启。':'需协调停止并启动整条 Pipeline。'}</Notice>
+      <Notice>保存后重启生效。{service.endsWith('-api')?'通过支持的 Worker 运维重启。':service==='head'?'Head 会话上限仍需协调停止并启动整条 Pipeline。':'支持容量协商的全级联实例可在排空后重启对应 Stage；旧版或不支持的实例需协调停止并启动整条 Pipeline。'}</Notice>
       {query.data?.revision!==draft.revision&&<Alert type="warning" message="配置已变更，请关闭后重新打开。"/>}{error&&<Alert type="error" message={error}/>}</>}
   </Dialog></>
 }

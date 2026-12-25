@@ -144,7 +144,7 @@ class CapacityTests(unittest.TestCase):
                 result=store.save({'service':'head','value':7,'revision':0})
                 head=next(r for r in result['rows'] if r['service']=='head')
                 self.assertEqual((head['startup'],head['effective']), (7,4))
-                with self.assertRaises(control.Rejected): store.guard_restart('llm')
+                self.assertIsNone(store.guard_restart('llm'))  # unrelated Head pending is not applied
                 with self.assertRaises(control.Rejected): store.save({'service':'head','value':8,'revision':0})
                 self.assertFalse((root/'two.json').exists())
                 rev=1;values['head']=7
@@ -233,11 +233,68 @@ class CapacityTests(unittest.TestCase):
                 store.save({'service':'asr','value':2,'revision':1});rev=2;values['asr']=2
                 store.guard_restart('llm')
                 store.save({'service':'llm','value':3,'revision':2})  # failed startup; actual remains 1
-                with self.assertRaises(control.Rejected):store.guard_restart('asr')
+                self.assertIsNone(store.guard_restart('asr'))  # unrelated pending LLM is not applied
+                with self.assertRaises(control.Rejected):store.guard_restart('llm')
                 r=store.rollback('llm');self.assertEqual((r['before'],r['after']),(3,1))
                 self.assertEqual(config.read(root,'one','cascade_shared')['values'],{'asr-api':5,'asr':2,'llm':1})
                 store.guard_restart('asr')
                 with self.assertRaises(control.Rejected):store.rollback('head')
+
+    def test_independent_target_apply_requires_worker_and_head_contract(self):
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            values={'head':4,'asr':10,'llm':7,'asr-api':4}
+            desired={'head':5,'asr':8,'llm':9,'asr-api':5}
+            config.write(root,{'version':1,'project':'one','profile':'cascade_shared','revision':4,
+                               'values':desired,'previous':values})
+            generations={s:'2026-12-25T00:00:00+00:00' for s in values}
+            ids={s:format(i+1,'064x') for i,s in enumerate(values)}
+            contracts={'asr':{'value':10,'revision':None,'attachment':None,'nonce':None},
+                       'llm':{'value':7,'revision':None,'attachment':None,'nonce':None}}
+            loaded_revision={s:0 for s in values}
+            def inventory(*_):
+                return [{'service':s,'id':ids[s],'running':True,'external':None,'started':generations[s]} for s in values]
+            def runner(argv):
+                service=next(s for s in values if ids[s]==argv[1])
+                if argv[-1]=='--head-contract':
+                    return json.dumps({'protocol':1,'project':'one','profile':'cascade_shared','stages':contracts})
+                data={'project':'one','profile':'cascade_shared','service':service,'revision':loaded_revision[service],
+                      'value':values[service],'startup':values[service]}
+                if argv[-1]=='--stage-contract':data['nonce']='a'*32
+                return json.dumps(data)
+            store=CapacityStore('one','cascade_shared','cascade_judge_9b',root,runner)
+            lock=root/'lock';lock.touch()
+            def restarted(*_):
+                generations['asr']='2026-12-25T00:01:00+00:00'
+                values['asr']=8;loaded_revision['asr']=4
+                contracts['asr']={'value':8,'revision':4,'attachment':'b'*32,'nonce':'a'*32}
+                return {'state':'service_routable'}
+            with patch.object(control,'inventory',inventory),patch.object(node_agent.control,'MAINTENANCE_LOCK',lock),patch.object(control,'restart',side_effect=restarted) as restart:
+                plan=store.guard_restart('asr')
+                self.assertEqual((plan['service'],plan['value'],plan['revision']),('asr',8,4))
+                self.assertFalse(store.verify_target(plan))
+                self.assertEqual(store.restart('one','cascade_judge_9b','asr',ids['asr'][:12],generations['asr'])['state'],'service_routable')
+                restart.assert_called_once()
+                self.assertTrue(store.verify_target(plan))
+                self.assertEqual((values['head'],values['llm'],values['asr-api']),(4,7,4))
+                self.assertEqual(config.read(root,'one','cascade_shared')['values'],desired)
+                for key,val in [('nonce','c'*32),('revision',3),('value',9),('attachment',None)]:
+                    before=contracts['asr'][key];contracts['asr'][key]=val
+                    self.assertFalse(store.verify_target(plan));contracts['asr'][key]=before
+                vals=values['asr'];values['asr']=10
+                self.assertFalse(store.verify_target(plan));values['asr']=vals
+                before=generations['head'];generations['head']='2026-12-25T00:02:00+00:00'
+                self.assertFalse(store.verify_target(plan));generations['head']=before
+                before=generations['llm'];generations['llm']='2026-12-25T00:02:00+00:00'
+                self.assertFalse(store.verify_target(plan));generations['llm']=before
+                self.assertIsNone(store.guard_restart('asr-api'))
+                self.assertEqual(store.guard_restart('llm')['value'],9)
+                # A failed verification must never become a terminal successful operation.
+                values['asr']=10
+                restart.side_effect=lambda *_:{'state':'service_routable'}
+                result=store.restart('one','cascade_judge_9b','asr',ids['asr'][:12],generations['asr'])
+                self.assertEqual(result,{'state':'unknown','code':'capacity_apply_unverified'})
 
     def test_restart_capacity_refusal_is_durable_and_correlated(self):
         import time

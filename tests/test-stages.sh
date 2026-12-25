@@ -74,6 +74,22 @@ case "$*" in
 esac
 MOCK
 chmod +x "$tmp/bin/docker"
+export REAL_PYTHON="$(command -v python3)"
+cat > "$tmp/bin/python3" <<'MOCK_PY'
+#!/bin/sh
+if [ "${1:-}" = scripts/stage_capacity.py ]; then
+  printf '%s\n' "$*" >> "$DOCKER_LOG"
+  case "$2" in
+    plan) [ "${MOCK_PLAN_FAIL:-0}" != 1 ] || exit 2
+      printf '%s\n' "${MOCK_CAPACITY_PLAN:-null}" ;;
+    verify) [ "${MOCK_VERIFY_FAIL:-0}" != 1 ] ;;
+    *) exit 2 ;;
+  esac
+  exit $?
+fi
+exec "$REAL_PYTHON" "$@"
+MOCK_PY
+chmod +x "$tmp/bin/python3"
 export PATH="$tmp/bin:$PATH" DOCKER_LOG="$tmp/log"
 run() { sh "$tmp/scripts/pipeline.sh" "$@"; }
 run cascade_judge_9b start
@@ -96,21 +112,26 @@ MOCK_HEAD=1 run cascade_judge_9b restart llm
 grep -F 'up -d --no-build --no-deps --force-recreate llm' "$DOCKER_LOG"
 test "$(grep -c 'up -d' "$DOCKER_LOG")" -eq 1
 grep -F "logs --since " "$DOCKER_LOG"
-# Worker-only saved/apply does not change native target subset. A genuine
-# pending native target blocks before Docker recreate; a matched one permits it.
+# Shell delegates only the selected target to the same validated Python plan
+# as Agent. Python behavior is exercised end-to-end in test_node_agent.py.
 mkdir -p "$tmp/deploy/native/capacity-state"
-printf '%s\n' '{"values":{"asr-api":5}}' > "$tmp/deploy/native/capacity-state/omniduplex-stages.json"
+printf '%s\n' '{"version":1,"project":"omniduplex-stages","profile":"cascade_judge_9b","revision":1,"values":{"asr-api":5},"previous":{}}' > "$tmp/deploy/native/capacity-state/omniduplex-stages.json"
 : > "$DOCKER_LOG"
 MOCK_HEAD=1 run cascade_judge_9b restart llm
+grep -F "stage_capacity.py plan omniduplex-stages cascade_judge_9b cascade_judge_9b" "$DOCKER_LOG" | grep -F ' llm'
 grep -F 'force-recreate llm' "$DOCKER_LOG"
-! grep -F 'native_loaded_matches' "$DOCKER_LOG"
+! grep -F 'stage_capacity.py verify' "$DOCKER_LOG"
 : > "$DOCKER_LOG"
-if MOCK_HEAD=1 MOCK_NATIVE_TARGETS=asr MOCK_NATIVE_MISMATCH=1 run cascade_judge_9b restart llm; then exit 1; fi
+if MOCK_HEAD=1 MOCK_PLAN_FAIL=1 run cascade_judge_9b restart llm; then exit 1; fi
 ! grep -F 'force-recreate llm' "$DOCKER_LOG"
 : > "$DOCKER_LOG"
-MOCK_HEAD=1 MOCK_NATIVE_TARGETS=asr run cascade_judge_9b restart llm
-grep -F 'exec -T asr python -c' "$DOCKER_LOG"
+MOCK_HEAD=1 MOCK_CAPACITY_PLAN='{"service":"llm","revision":1}' run cascade_judge_9b restart llm
 grep -F 'force-recreate llm' "$DOCKER_LOG"
+grep -F 'stage_capacity.py verify omniduplex-stages cascade_judge_9b cascade_judge_9b' "$DOCKER_LOG"
+: > "$DOCKER_LOG"
+if MOCK_HEAD=1 MOCK_CAPACITY_PLAN='{"service":"llm","revision":1}' MOCK_VERIFY_FAIL=1 run cascade_judge_9b restart llm; then exit 1; fi
+grep -F 'force-recreate llm' "$DOCKER_LOG"
+grep -F 'stage_capacity.py verify' "$DOCKER_LOG"
 rm -f "$tmp/deploy/native/capacity-state/omniduplex-stages.json"
 : > "$DOCKER_LOG"
 if MOCK_HEAD=1 MOCK_FAIL=1 OMNI_STAGE_WAIT_SECONDS=0 run cascade_judge_9b restart llm; then exit 1; fi

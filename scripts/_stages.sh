@@ -519,17 +519,15 @@ case "${2:-}" in
       wait_stage tts-api "$OMNI_API_TTS_STAGE_ID"
       check_generation
     else
+      capacity_plan=null
       if [ -e "deploy/native/capacity-state/$PROJECT.json" ]; then
-        # API Worker changes are not native configuration changes. Verify only
-        # saved native targets against the same live readback predicate as Agent.
-        targets=$(compose exec -T head python -c 'from omniduplex_native.inference_capacity import configured,native_targets; r=configured(); assert r is not None; print("\n".join(sorted(native_targets(r))))') || { echo 'Cannot verify native capacity; coordinated Pipeline stop/start required.' >&2; exit 2; }
-        if ! printf '%s\n' "$targets" | while IFS= read -r target; do
-          [ -n "$target" ] || continue
-          case "$target" in head|asr|judge|llm|talker|code2wav) ;; *) exit 1 ;; esac
-          compose exec -T "$target" python -c 'import sys; from omniduplex_native.inference_capacity import configured,loaded,native_loaded_matches; r=configured(); assert r is not None and native_loaded_matches(r,sys.argv[1],loaded())' "$target" || exit 1
-        done; then echo 'Native capacity changed; coordinated Pipeline stop/start required.' >&2; exit 2; fi
+        capacity_plan=$(python3 scripts/stage_capacity.py plan "$PROJECT" "$OMNI_CAPACITY_PROFILE" "$OMNI_STAGE_PROFILE" "$PWD/deploy/native/capacity-state" "$service") || exit 2
       fi
       restart_worker "$service"
+      if [ "$capacity_plan" != null ]; then
+        python3 scripts/stage_capacity.py verify "$PROJECT" "$OMNI_CAPACITY_PROFILE" "$OMNI_STAGE_PROFILE" "$PWD/deploy/native/capacity-state" "$capacity_plan" || {
+          echo 'Stage restarted but capacity was not proven; keep maintenance closed.' >&2; exit 2; }
+      fi
     fi
     ;;
   upgrade)
