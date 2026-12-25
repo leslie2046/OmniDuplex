@@ -11,6 +11,7 @@ from vllm_omni.outputs.duplex import get_duplex_output_decision
 from omniduplex_native.text import completion, output_text, speech_prefix, clean_reply
 from omniduplex_native.tool_parser import extract_native_calls
 from omniduplex_native.stage_timing import StageTiming
+from omniduplex_native.stage_io import Capture, WIRE, fields
 
 
 @dataclass
@@ -25,6 +26,7 @@ class Request:
     input_source_id: int | None = None
     input_item_id: str | None = None
     tts_configuration: dict = field(default_factory=dict)
+    stage_io: Capture | None = None
 
 
 class CascadeDataPlane(DuplexDataPlane):
@@ -89,7 +91,16 @@ class CascadeDataPlane(DuplexDataPlane):
         def event(**fields):
             wire_input = {"omniduplex_input_item_id": state.input_item_id} if state.input_item_id else {}
             timing = state.timing.snapshot() if api_tts else state.timing.codec_snapshot(rid, self.llm + 1, self.codec)
-            return {"data_plane_request_id": rid, "model_turn_id": turn, **wire_input, "stage_metrics": timing, **fields}
+            private = {}
+            if state.stage_io is not None:
+                try:
+                    rows = state.stage_io.flush(rid, terminal=fields.get("end_of_turn") is True)
+                    if rows:
+                        private[WIRE] = rows
+                except Exception:
+                    pass
+            return {"data_plane_request_id": rid, "model_turn_id": turn, **wire_input, "stage_metrics": timing,
+                    **private, **fields}
 
         decision = get_duplex_output_decision(output)
         meta = getattr(decision, "metadata", {}) or {}
@@ -114,6 +125,23 @@ class CascadeDataPlane(DuplexDataPlane):
                     api_calls if api_calls is not None else extract_native_calls(
                         clean_reply(raw), rid, state.tools, self.tokenizer, self.parser_name))
                 state.calls_emitted = True
+                if state.stage_io is not None:
+                    try:
+                        names = []
+                        for call in calls:
+                            if isinstance(call, Mapping):
+                                name = call.get("name") or (call.get("function") or {}).get("name")
+                                if isinstance(name, str):
+                                    names.append(name[:128])
+                        stage = state.stage_io
+                        if names:
+                            stage.output(self.llm, fields(("输出 · 工具调用", ", ".join(names))), finished=False)
+                        if spoken:
+                            stage.output(self.llm, fields(("Final Answer", spoken)), finished=True)
+                        elif names:
+                            stage.done.add(self.llm)
+                    except Exception:
+                        pass
                 direct = "audio" not in state.modalities or not state.text.strip()
                 if calls:
                     for i, call in enumerate(calls):

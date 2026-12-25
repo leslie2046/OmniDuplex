@@ -97,6 +97,10 @@ def tool_metadata(result):
     snapshot = request_trace_snapshot(result)
     if snapshot:
         metadata["omniduplex_request_trace"] = snapshot
+    from .stage_io import WIRE
+    private = result.get(WIRE)
+    if isinstance(private, list) and private:
+        metadata[WIRE] = private[:5]
     item = result.get("omniduplex_input_item_id")
     if isinstance(item, str) and 1 <= len(item) <= 256:
         metadata["omniduplex_input_item_id"] = item

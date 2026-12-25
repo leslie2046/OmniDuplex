@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, Mock
 from omniduplex_native.semantic_interrupt import Owner, SemanticInterruptGate, Verdict
 from omniduplex_native.semantic_interrupt_native_port import NativeBindings, NativeSemanticProbeStages
 from omniduplex_native.semantic_interrupt_probe import run_judge_preflight
+from omniduplex_native.stage_io import ENABLED, PROMPT_FIELDS, fields
 
 
 class NativePortUsesExactlyOneStageAtATime(unittest.IsolatedAsyncioTestCase):
@@ -44,6 +45,10 @@ class NativePortUsesExactlyOneStageAtATime(unittest.IsolatedAsyncioTestCase):
 
     async def test_only_owned_stage_terminal_unblocks_probe(self):
         self.setup_ctx()
+        self.ctx.session.runtime_config = {ENABLED: True}
+        self.adapter.judge_prompt = lambda probe, transcript: {
+            PROMPT_FIELDS: fields(("输入", transcript), ("系统提示词", "actual judge prompt"))
+        }
 
         async def submit(req):
             self.assertEqual(req.context.stage_id, req.context.final_stage_id)
@@ -79,6 +84,13 @@ class NativePortUsesExactlyOneStageAtATime(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first["stages"],{"0":{"omni_observed_submit_ms":0,"omni_observed_finish_ms":125}})
         self.assertEqual(second["stages"],{"1":{"omni_observed_submit_ms":0,"omni_observed_finish_ms":250}})
         self.assertNotIn("private",str(self.adapter.observations))
+        asr, judge = self.adapter.stage_io_observations
+        self.assertEqual(asr["request_ref"], first["request_ref"])
+        self.assertEqual(judge["request_ref"], second["request_ref"])
+        self.assertEqual(asr["fields"], fields(("输入", "[音频]"), ("输出", "say something")))
+        self.assertEqual(judge["fields"], fields(("输入", "say something"),
+                                               ("系统提示词", "actual judge prompt"),
+                                               ("输出 · 判定结果", "YES")))
 
     async def test_join_cancel_cleanup_without_releasing_other_requests(self):
         self.setup_ctx()

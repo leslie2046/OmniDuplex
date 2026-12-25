@@ -2,7 +2,7 @@
 <html lang="zh-CN" data-theme="light"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>会话记录 · 整轮性能审核稿</title>
 <link rel="stylesheet" href="ui/tokens.css"><link rel="stylesheet" href="ui/controls.css"><link rel="stylesheet" href="ui/components.css">
-<script src="ui/icons.js"></script><script src="ui/components.js"></script>
+<script src="ui/icons.js"></script><script src="ui/components.js"></script><link rel="stylesheet" href="stage-io-review.css"><script src="stage-io-review.js"></script>
 <style>
 *{box-sizing:border-box}
 body,dialog#demo{margin:0;background:var(--od-bg);font:var(--od-body)/1.6 var(--od-font);color:var(--od-text)}
@@ -55,9 +55,9 @@ details p,.note{padding:var(--od-space-3);background:var(--od-bg);border-radius:
 .foot{margin-top:var(--od-space-2);flex-wrap:wrap}
 .foot button{color:var(--od-link);font-weight:bold}
 code{font:var(--od-caption) var(--od-mono)}
-.trace-id{display:grid;gap:var(--od-space-1);min-width:0;margin-block:var(--od-space-2)}
-.trace-id>div{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:var(--od-space-1)}
-.trace-id code{min-width:0;overflow-wrap:anywhere;white-space:normal}
+.trace-id{display:flex;align-items:baseline;gap:var(--od-space-2);min-width:0;margin-block:var(--od-space-2)}.trace-id>b{flex:none;white-space:nowrap}
+.trace-id>div{display:flex;align-items:baseline;flex:1;min-width:0;gap:var(--od-space-1)}.trace-id button{min-width:0;overflow:auto;padding:0;white-space:nowrap;display:block}
+.trace-id code{min-width:0;white-space:nowrap;user-select:text}
 .trace-id small{grid-column:1/-1}
 .trace-request{border-top:1px solid var(--od-line);padding-block:var(--od-space-2)}
 
@@ -88,7 +88,7 @@ const arrow=icon('ChevronDown').replace('<svg','<svg class="arrow"')
 const demoId=(seed,n,j=0)=>(seed+n.toString(16)+j.toString(16)).padEnd(64,seed)
 const shortId=(kind,value)=>kind+'_'+(value.startsWith(kind+'_')?value.slice(kind.length+1):value).slice(0,12)
 const traceKind=label=>({'输入关联 ID':'input','响应关联 ID':'res','原生请求 ID':'native'})[label]
-const traceId=(label,value)=>'<div class="trace-id"><b>'+label+'</b><div><code title="'+value+'">'+shortId(traceKind(label),value)+'</code>'+btn('复制'+label,'copy-trace',icon('Copy')).replace('data-a="copy-trace"','data-a="copy-trace" data-copy="'+value+'"')+'<small role="status"></small></div></div>'
+const traceId=(label,value)=>'<div class="trace-id"><b>'+label+'</b><div>'+btn('复制'+label,'copy-trace','<code title="'+value+'">'+shortId(traceKind(label),value)+'</code>').replace('data-a="copy-trace"','data-a="copy-trace" data-copy="'+value+'"')+'<small role="status"></small></div></div>'
 const detail=(title,info,kind='')=>'<details class="'+kind+'"><summary>'+title+arrow+'</summary><p>'+info+'</p></details>'
 function start(){
 odDialog($('#demo'),{title:'会话详情',content:'<nav><strong>会话记录　<small>整轮性能 · 审核稿 / 模拟数据</small></strong><div class="line"><select aria-label="场景">'+cases.map((c,i)=>'<option value="'+i+'">'+c+'</option>').join('')+'</select>'+btn('切换布局','page','独立页')+btn('切换主题','theme','深色')+btn('退出审核','exit',icon('X'))+'</div></nav><main><aside></aside><article></article></main>'})
@@ -133,10 +133,10 @@ function requestDetail(j){
 const includeAsr=j===0&&!text&&!old,asrMs=multi?598:410,asrName=multi?'语音识别（API ASR）':'语音识别（ASR）',anchor=includeAsr?asrMs:0
 const stages=old?[]:[...(includeAsr?[[asrName,0,asrMs,asrMs]]:[]),['响应判定',anchor,anchor+40,anchor+62],['LLM',anchor+62,anchor+160,anchor+342],...(j===count-1&&!text&&!cut?[['语音合成',anchor+162,anchor+480,anchor+800]]:[])]
 const stageMax=Math.max(1,...stages.map(r=>r[3]))
-const stageRow=([name,submit,first,end])=>'<details class="stage-detail"><summary class="stage"><b>'+name+'</b><svg viewBox="0 0 100 18" preserveAspectRatio="none" role="img" aria-label="观测区间"><path d="M0 9H100" stroke="var(--od-bg)" stroke-width="6"/><path d="M'+100*submit/stageMax+' 9H'+100*end/stageMax+'" stroke="var(--od-chart-line)" stroke-width="6"/><path d="M'+100*first/stageMax+' 3V15" stroke="var(--od-text)" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg><span>'+fmt(end-submit)+'</span></summary><small>提交 '+fmt(submit)+' · 首输出 '+fmt(first)+' · 完成 '+fmt(end)+'</small></details>'
+const stageRow=([name,submit,first,end])=>'<details class="stage-detail"><summary class="stage"><b>'+name+'</b><svg viewBox="0 0 100 18" preserveAspectRatio="none" role="img" aria-label="观测区间"><path d="M0 9H100" stroke="var(--od-bg)" stroke-width="6"/><path d="M'+100*submit/stageMax+' 9H'+100*end/stageMax+'" stroke="var(--od-chart-line)" stroke-width="6"/><path d="M'+100*first/stageMax+' 3V15" stroke="var(--od-text)" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg><span>'+fmt(end-submit)+'</span></summary><small>提交 '+fmt(submit)+' · 首输出 '+fmt(first)+' · 完成 '+fmt(end)+'</small>'+stageIOReview(name,q,a.replace(/<[^>]+>/g,''),{missing:old,ignored,tool:j<count-1,partial:cut})+'</details>'
 const final=j===count-1
 const gateway=old?'<small>旧记录未上报网关时间轴。</small>':'<small>最早关联事件为零点，单位为事件时刻。</small><dl>'+[[text?'文字提交':'ASR 完成',0],['响应创建',50],['首文本',final?measures[0]:null],['首音频包',final?measures[1]:null],['响应结束',final?span:400],['轮次结束事件 → 首音',null]].map(([key,val])=>'<dt>'+key+'</dt><dd>'+fmt(val)+'</dd>').join('')+'</dl>'
-return '<section class="trace-request compact-request"><div class="spread"><b>请求 '+(j+1)+' · '+(final?status:'已完成')+'</b></div><div class="meta">输入 / 输出 Token　'+(old?'— / —':final?'352 / 65':'240 / 18')+'　原生请求 '+(old?'未记录':'1 个')+'</div><details class="gateway-detail"><summary>网关时间轴明细'+arrow+'</summary>'+gateway+'</details>'+(old?'<small>语音识别耗时 —（未上报）</small>':'<b class="dim">原生请求 1 · Stage 瀑布图（独立零点）</b><div class="scale"><span>阶段</span><div class="spread"><span>0 ms</span><span>'+fmt(stageMax)+'</span></div><span>耗时</span></div>'+stages.map(stageRow).join('')+(!final&&!text?'<details class="gateway-detail"><summary>未观测到输出的 Stage（1）'+arrow+'</summary><small>Code2Wav · 已提交 1 ms · 未观测到输出或完成，耗时 —</small></details>':'')+'<small>原生请求时钟与网关独立，缺测不补齐。</small>')+'</section>'
+return '<section class="trace-request compact-request"><div class="spread"><b>请求 '+(j+1)+' · '+(final?status:'已完成')+'</b></div><div class="meta">输入 / 输出 Token　'+(old?'— / —':final?'352 / 65':'240 / 18')+'　原生请求 '+(old?'未记录':'1 个')+'</div><details class="gateway-detail"><summary>网关时间轴明细'+arrow+'</summary>'+gateway+'</details>'+(old?'<small>语音识别耗时 —（未上报）</small>':'<b class="dim">原生请求 1 · Stage 瀑布图（独立零点）</b><div class="scale"><span>阶段</span><div class="spread"><span>0 ms</span><span>'+fmt(stageMax)+'</span></div><span>耗时</span></div>'+stages.map(stageRow).join('')+(!final&&!text?'<details class="gateway-detail"><summary>未观测到输出的 Stage（1）'+arrow+'</summary><small>Code2Wav · 已提交 1 ms · 未观测到输出或完成，耗时 —</small></details>':'')+'<details class="gateway-detail"><summary>查看原生请求 ID'+arrow+'</summary>'+traceId('原生请求 ID',demoId('c',n,j))+'</details><small>原生请求时钟与网关独立，缺测不补齐。</small>')+'</section>'
 }
 $('aside').innerHTML='<header><h2 tabindex="-1">'+title+' · 性能详情</h2>'+btn('关闭性能详情','close',icon('X'))+'</header>'+
 '<div class="spread"><div class="meta">'+time+' · '+(old?'独立记录':text?'文字':'语音')+' · <b class="'+(cut||old||scene===0?'warn':'ok')+'">'+status+'</b></div><div class="line">'+(old||paging?'':btn('上一轮','prev',icon('ChevronLeft'),!scene)+btn('下一轮','next',icon('ChevronRight'),scene===4))+'</div></div>'+
@@ -146,7 +146,7 @@ $('aside').innerHTML='<header><h2 tabindex="-1">'+title+' · 性能详情</h2>'+
 '<div class="scale"><span>阶段</span><div class="spread"><span>0</span><span>'+fmt(span/2)+'</span><span>'+fmt(span)+'</span></div><span>耗时</span></div>'+bars+
 '<small>'+(old?'以响应创建为零点。':text?'从文字提交起算，本轮仅输出文字。':'从网关收到 ASR 最终转写起算，不含识别耗时；并行耗时不累加。')+(cut?'跨越零点的区间仅绘制零点之后的部分，耗时保留完整观测。':'')+'</small><hr>'+
 (count?'<h3>请求与 Stage 明细</h3>'+Array.from({length:count},(_,j)=>requestDetail(j)).join(''):'')+
-'<section class="trace-ids" aria-label="关联 ID"><h3>关联 ID</h3>'+(!old?traceId('输入关联 ID',demoId('a',n)):'')+Array.from({length:count},(_,j)=>'<div class="trace-request"><b>请求 '+(j+1)+' · '+(j===count-1?status:'已完成')+'</b>'+traceId('响应关联 ID',demoId('b',n,j))+(old?'':'<small>原生请求 1</small>'+traceId('原生请求 ID',demoId('c',n,j)))+'</div>').join('')+'</section>'
+'<section class="trace-ids" aria-label="关联 ID"><h3>关联 ID</h3>'+(!old?traceId('输入关联 ID',demoId('a',n)):'')+Array.from({length:count},(_,j)=>'<div class="trace-request"><b>请求 '+(j+1)+' · '+(j===count-1?status:'已完成')+'</b>'+traceId('响应关联 ID',demoId('b',n,j))+'</div>').join('')+'</section>'
 }
 $('#openDemo').onclick=start
 $('#demo').onclick=async e=>{

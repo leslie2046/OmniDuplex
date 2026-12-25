@@ -6,6 +6,8 @@ from .api_route_proof import (
     ROUTE_FIELD, ASR_ROUTE_FIELD, ASR_ACK_FIELD, TTS_ROUTE_FIELD, TTS_WIRE_PARAMETERS, TTS_ACK_FIELD, redact,
 )
 
+from .stage_io import has_private, strip_private
+
 LOCAL_MODELS_FIELD = "omniduplex_local_models"
 LLM_ACK_FIELD = "omniduplex_llm_bound_route"
 SEMANTIC_INTERRUPT = "omniduplex_semantic_interrupt"
@@ -51,7 +53,7 @@ def to_native(raw: str, model: str = PUBLIC_MODEL, policy=None, observer=None, *
 
 def native_event(event: dict, model: str = PUBLIC_MODEL, policy=None, observer=None, *, internal_route=None, hosted_llm=False, semantic_allowed=False, playground_text_input=False, playground_voice_input=False, semantic_route=False) -> str:
     kind = event["type"]
-    if kind not in CLIENT_EVENTS:
+    if kind not in CLIENT_EVENTS or has_private(event):
         raise ValueError("unsupported_event")
     if kind == "session.update":
         session = event.get("session")
@@ -108,6 +110,9 @@ def to_public(raw: str, model: str = PUBLIC_MODEL, observer=None) -> str:
     if model == 'cascade' and 'odr1_' in raw:
         raw = redact(raw)
     event = parse_event(raw)
+    if has_private(event):
+        strip_private(event)
+        raw = json.dumps(event, allow_nan=False, separators=(",", ":"))
     if observer is not None:
         observer(event)
     if event["type"].startswith("session."):

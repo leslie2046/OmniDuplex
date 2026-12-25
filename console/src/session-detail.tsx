@@ -100,12 +100,12 @@ function SessionView({sessionId,userId,fromApp,drawer}:{
   },[index,narrow,selected])
   useEffect(()=>{
     if(index<0||drawer||narrow)return
-    const escape=(e:KeyboardEvent)=>{if(e.key==='Escape')closePerf()}
+    const escape=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!(e.target instanceof Element&&e.target.closest('.ant-modal-wrap')))closePerf()}
     document.addEventListener('keydown',escape)
     return ()=>document.removeEventListener('keydown',escape)
   },[index,drawer,narrow])
   const performance=index>=0?<div className="sessionInspector" ref={panel}>
-    <HistoryPerformance rows={history.turns} index={index} model={history.meta?.model}
+    <HistoryPerformance rows={history.turns} index={index} model={history.meta?.model} sessionId={sessionId} canRead={data?.can_read_messages===true}
       onSelect={row=>setSelected(row.id)} onClose={closePerf}/>
   </div>:null
   const appLink=!fromApp&&appHref&&<Button type="link" href={appHref}>查看应用日志</Button>

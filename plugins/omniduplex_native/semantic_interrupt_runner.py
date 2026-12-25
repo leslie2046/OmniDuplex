@@ -5,6 +5,7 @@ import logging
 from uuid import uuid4
 
 from .api_asr_routes import ASR_INFO
+from .stage_io import ENABLED, WIRE
 from .semantic_interrupt import Owner
 from .semantic_interrupt_mailbox import SemanticInterruptMailbox
 from .semantic_interrupt_native_port import NativeSemanticProbeStages
@@ -161,7 +162,7 @@ class RunnerSemanticInterrupt:
                 if self._owned(probe) is not item:
                     raise RuntimeError("semantic_interrupt_input_retired")
                 item.transcript = transcript
-                return r.plugin.semantic_judge_prompt(transcript, history)
+                return r.plugin.semantic_judge_prompt(transcript, history, **({"capture": True} if session.runtime_config.get(ENABLED) is True else {}))
 
             asr_route = session.runtime_config.get(ASR_INFO)
 
@@ -248,7 +249,9 @@ class RunnerSemanticInterrupt:
             try:
                 r.emit({"type": PREFLIGHT_EVENT, "epoch": session.epoch,
                         "input_item_id": item.input_id,
-                        "requests": item.stages.observations})
+                        "requests": item.stages.observations,
+                        **({"metadata": {"vllm_omni": {WIRE: item.stages.stage_io_observations}}}
+                           if item.stages.stage_io_observations else {})})
             except Exception:
                 log.warning("semantic interrupt performance observation unavailable")
         # Stage 2, not a second ASR/Judge trip. Cascade builds this prompt

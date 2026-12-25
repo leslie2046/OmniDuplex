@@ -1,6 +1,7 @@
+import {StageIODetail} from './stage-io'
 import {Fragment,useEffect,useLayoutEffect,useRef,useState,type KeyboardEvent} from 'react'
 import {Button,Icon} from './ui'
-import { responseStages } from './performance'
+import { responseStages,TraceId } from './performance'
 import {axisTicks,clippedInterval,formatWaterfallTime,fullWindow,inWindow,observedEnd,position,segmentWindow,type TimeWindow} from './waterfall-viewport'
 import type {LiveTrace,Turn} from './playground-turns'
 import type { InputTiming, PacketTiming, ToolRecord } from './call'
@@ -11,6 +12,7 @@ type Row = {
   id: string
   label: string
   stageId?: string
+  stageIO?: {sessionId?:string;requestRef?:string}
   start: number | null
   end: number | null
   first?: number | null
@@ -132,6 +134,8 @@ function Timeline({groups,firstPacket}:{groups:Group[];firstPacket:number|null})
               <div><dt>首输出时刻</dt><dd>{formatWaterfallTime(row.first)}</dd></div>
               <div><dt>完成／末次观测</dt><dd>{formatWaterfallTime(row.end)}</dd></div>
               <div><dt>全部耗时</dt><dd>{duration(row,formatWaterfallTime)}</dd></div></dl>
+            {row.stageIO?.requestRef&&<TraceId label="原生请求 ID" value={row.stageIO.requestRef} kind="native" peers={items.flatMap(item=>item.row.stageIO?.requestRef?[item.row.stageIO.requestRef]:[])}/>}
+            {row.stageId!==undefined&&<StageIODetail key={group.id+':'+row.id} stageId={row.stageId} {...row.stageIO}/>}
           </section>}
           </Fragment>
         })}
@@ -201,7 +205,7 @@ function timelineGroups({traces,input,typed,model,tools=[],turn}:DetailTiming,no
           shift=(anchor??0)+gateway
       }
       const move=(value:number|null)=>value===null?null:value+(shift??0)
-      const moved=rows.map(r=>({...r,start:move(r.start),first:move(r.first),end:move(r.end)}))
+      const moved=rows.map(r=>({...r,start:move(r.start),first:move(r.first),end:move(r.end),stageIO:native?.length?{sessionId:typeof trace.session_id==='string'?trace.session_id:undefined,requestRef:req.request_ref}:undefined}))
       const split=shift!==null&&model==='cascade'&&!typed&&asr&&requestIndex===0
       const body=split?moved.filter(r=>r.id!=='0'&&r.id!=='1'):moved
       if(split)voice.push(...moved.filter(r=>r.id==='0'||r.id==='1'))
@@ -216,7 +220,7 @@ function timelineGroups({traces,input,typed,model,tools=[],turn}:DetailTiming,no
     if(trace.responseId)addBatch(trace.responseId)
   }
   if(input?.ignored&&!requestIndex){
-    const rows=responseStages(input.ignored,model)
+    const rows=responseStages(input.ignored,model).map(row=>({...row,stageIO:input.ignoredNative}))
     const asr=rows.find(r=>r.asr)
     const shift=anchor!==null&&asr?.complete&&asr.end!==null&&anchor>=asr.end?anchor-asr.end:null
     if(shift===null&&rows.length)groups.push({id:'ignored',label:'响应判定 · 独立零点',rows})

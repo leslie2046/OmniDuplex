@@ -9,6 +9,7 @@ from omniduplex_native.prompt import native_prompt
 from omniduplex_native.api_profile import enabled as api_stage_enabled, api_prompt, shared
 from omniduplex_native.api_routes import ROUTE_INFO
 from omniduplex_native.tts_stream import condition
+from omniduplex_native.stage_io import ENABLED, PROMPT_FIELDS
 
 
 def source_prompts(outputs, prompt):
@@ -45,10 +46,12 @@ def asr2llm(source_outputs, prompt=None, requires_multimodal_data=False, *, targ
         else:
             if tokenizer is None:
                 tokenizer = cached_tokenizer_from_config(target_model_config)
-            result.append({"prompt": native_prompt(tokenizer, info.get("instructions", DEFAULT_PROMPT), history,
-                                                  info.get("cascade_tools", []), budget=int(info["cascade_prompt_budget"]),
-                                                  history_turns=info.get("cascade_history_turns")),
-                           "additional_information": info})
+            capture = [] if info.get(ENABLED) is True else None
+            prompt_text = native_prompt(tokenizer, info.get("instructions", DEFAULT_PROMPT), history,
+                                        info.get("cascade_tools", []), budget=int(info["cascade_prompt_budget"]),
+                                        history_turns=info.get("cascade_history_turns"), capture=capture)
+            result.append({"prompt": prompt_text, "additional_information": info,
+                           **({PROMPT_FIELDS: capture} if capture else {})})
     return result
 
 

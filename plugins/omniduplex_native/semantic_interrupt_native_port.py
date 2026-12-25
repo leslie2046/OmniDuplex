@@ -15,6 +15,7 @@ from typing import Any
 
 from .semantic_interrupt import Probe
 from .request_trace import request_trace_snapshot
+from .stage_io import ENABLED, PROMPT_FIELDS, fields, snapshot
 
 
 log = logging.getLogger(__name__)
@@ -75,6 +76,7 @@ class NativeSemanticProbeStages:
         self.waiting: dict[str, Awaited] = {}
         self.clock = clock
         self.observations: list[dict] = []
+        self.stage_io_observations: list[dict] = []
 
     def offer_output(self, request_id: str, *, stage_id: int, fence: object,
                      finished: bool, output: Any) -> bool:
@@ -106,6 +108,7 @@ class NativeSemanticProbeStages:
                 raise RuntimeError("semantic_probe_not_current")
             if isinstance(transcript, str) and transcript.strip():
                 self._observed("semantic-api-asr:" + probe.request_id, self.asr_stage, started, ended, api=True)
+                self._observe_io("semantic-api-asr:" + probe.request_id, self.asr_stage, {}, transcript)
             return transcript
         return self.asr_text(await self._submit(probe, self.asr_stage, self.asr_prompt(probe)))
 
@@ -126,6 +129,22 @@ class NativeSemanticProbeStages:
                                            "stage_metrics": {str(stage_id): row}})
         if snapshot is not None and len(self.observations) < 2:
             self.observations.append(snapshot)
+
+    def _observe_io(self, request_id, stage_id, prompt, output):
+        try:
+            if getattr(self.ctx.session, "runtime_config", {}).get(ENABLED) is not True:
+                return
+            if stage_id == self.asr_stage:
+                entries = fields(("输入", "[音频]"), ("输出", output))
+            else:
+                entries = list(prompt.get(PROMPT_FIELDS, []))
+                entries += fields(("输出 · 判定结果", output))
+            row = snapshot(request_id, stage_id, entries,
+                           "recorded" if any(f["label"] == "输入" for f in entries) and isinstance(output, str) else "partial")
+            if row and len(self.stage_io_observations) < 2:
+                self.stage_io_observations.append(row)
+        except Exception:
+            log.warning("semantic interrupt stage observation unavailable")
 
     def _is_current(self, probe: Probe) -> bool:
         session = self.ctx.session
@@ -165,6 +184,12 @@ class NativeSemanticProbeStages:
             if not self._is_current(probe):
                 raise RuntimeError("semantic_probe_not_current")
             self._observed(request_id, stage_id, slot.submitted_at, slot.finished_at)
+            if getattr(session, "runtime_config", {}).get(ENABLED) is True:
+                try:
+                    self._observe_io(request_id, stage_id, prompt,
+                                     (self.asr_text if stage_id == self.asr_stage else self.judge_text)(result))
+                except Exception:
+                    log.warning("semantic interrupt stage observation unavailable")
             return result
         finally:
             self.waiting.pop(request_id, None)

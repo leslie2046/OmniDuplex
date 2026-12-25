@@ -1,5 +1,5 @@
 """One native Qwen3-TTS text input per duplex response."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import logging
 import os
@@ -32,6 +32,7 @@ class TextStream:
 class Append:
     token_ids: list[int]
     final: bool
+    text: str = field(default="", compare=False)
 
 
 async def submit_append(pool, request_id, update):
@@ -79,7 +80,11 @@ async def route_native_append(orchestrator, stage_id, req, update):
             raise
         logging.getLogger(__name__).warning("Native TTS input stream no longer available; turn retired")
         return False
-    return orchestrator.request_states.get(rid) is req
+    current = orchestrator.request_states.get(rid) is req
+    observe = getattr(orchestrator.plugin, "observe_stage_append", None)
+    if current and update.text and callable(observe):
+        observe(rid, stage_id, update.text)
+    return current
 
 
 def condition(info, output):
@@ -173,7 +178,7 @@ def plan(orchestrator, stage_id, output, req, *, llm, aura=False):
     if delta and not ids:
         raise ValueError("Talker tokenizer returned an empty text update")
     if started:
-        return Append(ids, final)
+        return Append(ids, final, delta)
 
     from vllm_omni.engine.duplex.plugin import PartialStageForward
     from vllm_omni.engine.duplex.sentence_tts import SentenceTtsOutput

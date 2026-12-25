@@ -13,9 +13,13 @@ PREVIOUS = '''        from omniduplex_native.request_trace import request_trace_
         if request_trace is not None:
             metadata["omniduplex_request_trace"] = request_trace
 ''' + OLD
-NEW = PREVIOUS.replace(OLD, '''        input_item_id = model_result.get("omniduplex_input_item_id")
+LAST = PREVIOUS.replace(OLD, '''        input_item_id = model_result.get("omniduplex_input_item_id")
         if isinstance(input_item_id, str) and 1 <= len(input_item_id) <= 256:
             metadata["omniduplex_input_item_id"] = input_item_id
+''' + OLD)
+NEW = LAST.replace(OLD, '''        private_stage_io = model_result.get("omniduplex_stage_io")
+        if isinstance(private_stage_io, list) and private_stage_io:
+            metadata["omniduplex_stage_io"] = private_stage_io[:5]
 ''' + OLD)
 
 
@@ -110,7 +114,7 @@ def apply(root):
     source = path.read_text()
     if source.count(NEW) == 1:
         return
-    original = PREVIOUS if source.count(PREVIOUS) == 1 else OLD
+    original = LAST if source.count(LAST) == 1 else PREVIOUS if source.count(PREVIOUS) == 1 else OLD
     if source.count(original) != 1:
         raise RuntimeError("Unexpected native runtime metadata source for request trace correlation")
     source = source.replace(original, NEW, 1)
