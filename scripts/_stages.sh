@@ -594,10 +594,11 @@ case "${2:-}" in
     python3 scripts/wait_head_http.py "$PROJECT" "$generation"
     check_generation verification
     verify_head_id=${generation%% *}
-    if [ "$OMNIDUPLEX_SHARED_LLM" = 1 ]; then
-      for sid in 0 1 2 3 4; do worker_routable "$sid"; done
+    if [ "$OMNIDUPLEX_SHARED_LLM" = 1 ] || [ "$OMNI_TTS_API_ENABLED" = 1 ]; then
+      expected=$((5 + OMNI_TTS_API_ENABLED))
+      python3 scripts/wait_head_http.py "$PROJECT" "$generation" --stages "$expected"
+      check_generation verification
     fi
-    if [ "$OMNI_TTS_API_ENABLED" = 1 ]; then worker_routable "$OMNI_API_TTS_STAGE_ID" local; fi
     if [ "$API_LLM" = 1 ]; then head_exec python -m omniduplex_native.api_worker --check; fi
     if [ "$OMNI_ASR_API_ENABLED" = 1 ]; then head_exec python -m omniduplex_native.api_asr_worker --check; fi
     if [ "$OMNI_TTS_API_ENABLED" = 1 ]; then head_exec python -m omniduplex_native.api_tts_worker --check; fi
