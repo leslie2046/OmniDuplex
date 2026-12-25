@@ -97,6 +97,86 @@ class ControlTests(unittest.TestCase):
             control.restart("omniduplex-stages","aura","asr",WORKER[:12],"2026-12-13T00:00:00Z",runner)
         self.assertEqual(sum(c[0]=="restart" for c in calls),1)
 
+    def test_cascade_native_restart_matches_deployed_api_tts_topology(self):
+        # Exercise the same preflight + post-restart observation as Control API.
+        for enabled in ("0", "1", "<no value>"):
+            for service, stage_id in (("asr", 0), ("talker", 3)):
+                with self.subTest(enabled=enabled, service=service):
+                    calls = []
+                    restarted = False
+                    ticks = [0]
+                    profile = "cascade_judge_9b"
+                    def runner(args, timeout=5):
+                        nonlocal restarted
+                        calls.append(args)
+                        if args[0]=="ps":
+                            return HEAD+"\n"+WORKER
+                        if args[0]=="inspect":
+                            if args[2]==control.FORMAT:
+                                return "\n".join(map(json.dumps, [
+                                    row(HEAD,"head",profile=profile),
+                                    row(WORKER,service,profile=profile,
+                                        started="2026-12-14T00:01:00Z" if restarted else STAMP)]))
+                            if "api-tts-topology" in args[2]:
+                                self.assertEqual(args[-1], HEAD)
+                                return "shared"
+                            if "api-tts" in args[2]:
+                                self.assertEqual(args[-1], HEAD)
+                                return enabled
+                        if args[0]=="exec":
+                            stages=[dict(stage_id=i,mode="coordinator",attached=1,routable=1) for i in range(5)]
+                            if enabled=="1":
+                                stages.append(dict(stage_id=5,mode="local",attached=1,routable=1))
+                            return json.dumps(dict(version=1,sampled_at=time.time(),warmup_pending=False,stages=stages))
+                        if args[0]=="logs":
+                            return f"[MembershipController] attached remote replica stage={stage_id} replica=1 addr=private"
+                        if args[0]=="restart":
+                            restarted=True
+                            return WORKER
+                        raise AssertionError(args)
+                    result=control.restart("omniduplex-stages",profile,service,WORKER[:12],STAMP,runner,
+                        wait_seconds=4,clock=lambda:ticks[0],sleep=lambda s:ticks.__setitem__(0,ticks[0]+s))
+                    self.assertEqual(result["state"],"service_routable")
+                    self.assertEqual([c for c in calls if c[0]=="restart"],[["restart","--time","30",WORKER]])
+                    self.assertTrue(result["readiness_verified"])
+                    with self.assertRaisesRegex(control.Rejected,"unsupported_stage"):
+                        control.restart("omniduplex-stages",profile,"tts-api",WORKER[:12],STAMP,runner)
+
+    def test_cascade_native_restart_rejects_inconsistent_topology_before_docker(self):
+        for failure in ("missing_bridge","unexpected_bridge","wrong_bridge_mode","wrong_bridge_id",
+                        "wrong_remote_mode","extra_stage","bad_counts","target_unroutable",
+                        "target_multiple","stale","warming","legacy_topology","bad_label"):
+            with self.subTest(failure=failure):
+                calls=[]
+                profile="cascade_judge_9b"
+                enabled="0" if failure=="unexpected_bridge" else "invalid" if failure=="bad_label" else "1"
+                ds=[dict(stage_id=i,mode="coordinator",attached=1,routable=1) for i in range(5)]
+                if failure!="missing_bridge":
+                    ds.append(dict(stage_id=5,mode="local",attached=1,routable=1))
+                if failure=="wrong_bridge_mode": ds[5]["mode"]="coordinator"
+                if failure=="wrong_bridge_id": ds[5]["stage_id"]=4
+                if failure=="wrong_remote_mode": ds[0]["mode"]="local"
+                if failure=="extra_stage": ds.append(dict(stage_id=6,mode="local",attached=1,routable=1))
+                if failure=="bad_counts": ds[5]["routable"]=2
+                if failure=="target_unroutable": ds[0]["routable"]=0
+                if failure=="target_multiple": ds[0].update(attached=2,routable=2)
+                def runner(args,timeout=5):
+                    calls.append(args)
+                    if args[0]=="ps": return HEAD+"\n"+WORKER
+                    if args[0]=="inspect":
+                        if args[2]==control.FORMAT:
+                            return "\n".join(map(json.dumps,[
+                                row(HEAD,"head",profile=profile),row(WORKER,"asr",profile=profile)]))
+                        if "api-tts-topology" in args[2]: return "legacy" if failure=="legacy_topology" else "shared"
+                        if "api-tts" in args[2]: return enabled
+                    if args[0]=="exec":
+                        return json.dumps(dict(version=1,sampled_at=time.time()-(30 if failure=="stale" else 0),
+                            warmup_pending=failure=="warming",stages=ds))
+                    raise AssertionError(args)
+                with self.assertRaisesRegex(control.Rejected,"baseline_readiness_unavailable"):
+                    control.restart("omniduplex-stages",profile,"asr",WORKER[:12],STAMP,runner)
+                self.assertFalse(any(c[0]=="restart" for c in calls))
+
     def test_api_asr_restart_checks_real_socket_and_new_generation(self):
         calls = []
         restarted = False

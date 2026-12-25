@@ -110,16 +110,33 @@ STAGES = {
 
 def readiness(head, profile, service, runner):
     try:
+        # Cascade can include a Head-local API TTS bridge (stage 5). The
+        # immutable Head container's deployment labels, not the response length,
+        # define the expected topology. It is never a standalone restart target.
+        if service not in STAGES[profile]:
+            return None
+        expected_modes = ["coordinator"] * len(STAGES[profile])
+        if profile == "cascade_judge_9b":
+            api_tts = runner(["inspect", "--format",
+                '{{index .Config.Labels "io.omniduplex.api-tts"}}', head]).strip()
+            if api_tts == "1":
+                topology = runner(["inspect", "--format",
+                    '{{index .Config.Labels "io.omniduplex.api-tts-topology"}}', head]).strip()
+                if topology != "shared":
+                    return None
+                expected_modes.append("local")
+            elif api_tts not in ("0", "", "<no value>"):
+                return None
         data=json.loads(runner(["exec",head,"python","-c",READINESS_CODE]))
         age=datetime.now(timezone.utc).timestamp()-data["sampled_at"]
         if (data["version"]!=1 or not math.isfinite(age) or not -5<=age<=15
                 or data["warmup_pending"] is not False):
             return None
         stages=data["stages"]
-        if len(stages)!=len(STAGES[profile]):
+        if len(stages)!=len(expected_modes):
             return None
         for i,row in enumerate(stages):
-            if (row["stage_id"]!=i or row["mode"] != "coordinator"
+            if (type(row["stage_id"]) is not int or row["stage_id"]!=i or row["mode"] != expected_modes[i]
                     or type(row["attached"]) is not int or type(row["routable"]) is not int
                     or not 0<=row["routable"]<=row["attached"]<=64):
                 return None
