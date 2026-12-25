@@ -22,10 +22,10 @@ RESET_OUTPUT = {"input_audio_buffer.committed", "output_audio_buffer.cleared"}
 
 
 class McpRelay:
-    def __init__(self, engine, cfg, grant, upstream, socket, trace=None):
+    def __init__(self, engine, cfg, grant, upstream, socket, trace=None, content=None):
         self.engine, self.cfg, self.grant = engine, cfg, grant
         self.upstream, self.socket = upstream, socket
-        self.trace = trace
+        self.trace, self.content = trace, content
         self.lock = asyncio.Lock()
         self.failed = asyncio.Event()
         self.initialized = False
@@ -132,7 +132,7 @@ class McpRelay:
         observation = None
         if self.trace is not None:
             observation = CallObservation(self.trace, self.grant.id, request_id,
-                                          self.routes[call["name"]], self.response)
+                                          self.routes[call["name"]], self.response, content=self.content)
             call["observation"] = observation
         task = asyncio.create_task(self.execute(cid, call, self.generation, request_id, observation))
         self.tasks.add(task)
@@ -165,7 +165,12 @@ class McpRelay:
                     name, call["arguments"], self.routes[name], request_id, self.sessions)
             if observation is not None:
                 # Record the actual executor result, even if an interruption prevents forwarding.
-                observation.finish(result.status)
+                if result.request_id == request_id:
+                    observation.arguments = getattr(result, "private_arguments", None)
+                    observation.finish(result.status, getattr(result, "private_output", None))
+                else:
+                    observation.arguments = None
+                    observation.finish("tool_execution_failed")
             async with self.lock:
                 if generation != self.generation or self.calls.get(cid) is not call:
                     return

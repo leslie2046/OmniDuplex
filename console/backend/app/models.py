@@ -244,6 +244,18 @@ class RealtimeMcpCall(Base):
     total_ms: Mapped[int | None]
 
 
+class RealtimeToolIO(Base):
+    """Private, bounded tool content, separate from public MCP metrics."""
+    __tablename__ = "realtime_tool_io"
+    __table_args__ = (CheckConstraint("status IN ('recorded','partial')"),
+                      CheckConstraint("size_bytes > 0 AND size_bytes <= 65536"))
+    session_id: Mapped[str] = mapped_column(ForeignKey("realtime_sessions.id", ondelete="CASCADE"), primary_key=True)
+    request_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    status: Mapped[str] = mapped_column(String(8))
+    ciphertext: Mapped[str] = mapped_column(Text)
+    size_bytes: Mapped[int]
+
+
 class RealtimeResponse(Base):
     __tablename__ = "realtime_responses"
     id: Mapped[str] = mapped_column(String(64), primary_key=True)

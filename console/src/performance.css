@@ -39,7 +39,7 @@
 }
 .traceGroupHeading { display:flex;justify-content:space-between;gap:var(--od-space-2);align-items:center;flex-wrap:wrap;min-height:var(--od-control) }
 .traceId { display:flex;align-items:baseline;gap:var(--od-space-2);min-width:0 }
-.traceId>b { flex:none;white-space:nowrap }
+.traceId>b { flex:none;white-space:nowrap;font-weight:400 }
 .traceIdValue { display:flex;align-items:baseline;gap:var(--od-space-1);flex:1;min-width:0 }
 .traceIdValue .correlationIdCopy { display:block;padding:0;border:0;background:none;color:var(--od-text);font:inherit;min-width:0;overflow:auto;cursor:pointer;text-align:start }
 .traceIdValue .correlationIdCopy:hover code { text-decoration:underline }
@@ -55,3 +55,15 @@
 .perfNativeId { margin-top:var(--od-space-1);min-width:0 }
 .perfNativeId summary { display:flex;align-items:center;gap:var(--od-space-1);font-size:var(--od-caption);color:var(--od-muted);cursor:pointer }
 .perfNativeId .traceId { padding-top:var(--od-space-1) }
+
+.perfTools { display:grid;gap:var(--od-space-2);border-top:1px solid var(--od-line);padding-top:var(--od-space-3);min-width:0 }
+.perfTools .sessionTool { min-width:0 }
+.perfTools .sessionTool summary code { overflow-wrap:anywhere;min-width:0 }
+.perfTools .sessionTool>summary { display:flex;align-items:center;cursor:pointer;list-style:none;min-width:0;min-height:var(--od-compact) }
+.perfTools .sessionTool>summary::-webkit-details-marker { display:none }
+.perfTools .sessionTool[open]>summary>svg:last-child { transform:rotate(180deg) }
+.perfTools .sessionTool>dl { display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto);gap:var(--od-space-1) }
+.perfTools .sessionTool>dl dd { min-width:0;margin:0;text-align:right;overflow-wrap:anywhere }
+@media(max-width:600px),(pointer:coarse) {
+ .perfTools .sessionTool>summary { min-height:var(--od-hit);flex-wrap:wrap }
+}

@@ -1555,6 +1555,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/sessions/{session_id}/tool-io/{request_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Tool Io */
+        get: operations["tool_io_api_me_sessions__session_id__tool_io__request_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/callback": {
         parameters: {
             query?: never;
@@ -4522,6 +4539,27 @@ export interface components {
         TicketRequest: {
             /** App Id */
             app_id: string;
+        };
+        /** ToolIOField */
+        ToolIOField: {
+            /** Label */
+            label: string;
+            /** Redacted */
+            redacted: boolean;
+            /** Truncated */
+            truncated: boolean;
+            /** Value */
+            value: string;
+        };
+        /** ToolIOView */
+        ToolIOView: {
+            /** Fields */
+            fields: components["schemas"]["ToolIOField"][];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "recorded" | "partial" | "unavailable";
         };
         /** ToolView */
         ToolView: {
@@ -8013,6 +8051,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StageIOView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    tool_io_api_me_sessions__session_id__tool_io__request_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolIOView"];
                 };
             };
             /** @description Validation Error */

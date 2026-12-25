@@ -33,3 +33,9 @@ document.addEventListener('click',async e=>{
    close.onclick=()=>dialog.close();dialog.onclose=()=>{dialog.remove();b.focus()};dialog.showModal()
  }
 },true)
+
+// Tool activity is separate from Native Stage. Content here is synthetic only.
+function toolIOReviewExample(name,status){
+ const fields=[['输入',JSON.stringify({query:name},null,2)],['输出',status==='执行中'?'未记录：等待工具返回':status==='已打断'?'未记录：本调用已取消':JSON.stringify(status==='超时'?{error:'tool_timeout'}:{result:'模拟结果'},null,2)]]
+ return '<section class="stageIOReview"><small>工具输入与输出 · 模拟数据</small>'+fields.map(([label,value])=>'<div class="stageIOReviewBlock"><div class="stageIOReviewHead"><b>'+label+'</b><div><button type="button" data-stage-io="copy" aria-label="复制 '+label+'">'+icons.Copy+'</button><button type="button" data-stage-io="zoom" aria-label="放大 '+label+'">'+icons.ArrowUpRight+'</button></div></div><pre tabindex="0">'+stageIOEscape(value)+'</pre></div>').join('')+'<small>仅展示该调用已实际记录且有权查看的内容。</small></section>'
+}

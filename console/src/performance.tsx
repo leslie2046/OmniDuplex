@@ -3,6 +3,7 @@ import {StageIODetail} from './stage-io'
 import {CorrelationId} from './correlation-id-view'
 import type {CorrelationKind} from './correlation-id'
 import {toolStart,knownOffset,type HistoryTurn} from './history-turns'
+import McpTraces from './mcp-traces'
 import {formatWaterfallTime,observedEnd} from './waterfall-viewport'
 import { Button, Icon, Notice } from './ui'
 import { formatTime } from './client'
@@ -116,25 +117,20 @@ export function HistoryPerformance({rows,index,model,onSelect,onClose,sessionId,
     {!turn.input&&<Notice>缺少可靠输入标识，仅显示本次响应的记录。</Notice>}
     {turn.input&&!turn.ignored&&<div className="sessionMetrics">{metric('首字 TTFT',turn.firstText)}{metric('首音 TTFA',turn.firstAudio)}
       {metric(turn.interrupted?'打断时刻（估算）':last?.status==='cancelled'?'取消时刻':'整轮结束',turn.end)}</div>}
+    {turn.input&&<section className="traceIds" aria-label="输入关联标识"><TraceId label="输入关联 ID" kind="input" value={turn.input}/></section>}
     {turn.ignored&&!turn.ignored.native_request&&<section className="perfRequests" aria-label="响应判定"><h3>响应判定</h3><div className="perfRequestMeta"><small>判定耗时</small><b>{formatWaterfallTime(turn.ignored.duration_ms)}</b></div><small>明确判定无需回应，本轮到此结束。</small></section>}
     {turn.ignored?.native_request&&<section className="perfRequests" aria-label="请求与 Stage 明细"><h3>响应判定 · Stage 明细</h3><Waterfall model={model} stages={turn.ignored.native_request.stages} requestNumber={1} requestRef={turn.ignored.native_request.request_ref} sessionId={sessionId} canRead={canRead}/></section>}
     {turn.parts.length>0&&<section className="perfRequests" aria-label="请求与 Stage 明细"><h3>请求与 Stage 明细</h3>
       {turn.parts.map(({trace,calls},i)=><section className="perfRequest" key={trace.id} aria-label={'请求 '+(i+1)}>
         <div className="traceGroupHeading"><b>请求 {i+1} · {status[trace.status]||'未知'}</b></div>
+        <TraceId label="响应关联 ID" kind="res" value={trace.id} peers={turn.parts.map(p=>p.trace.id)}/>
         <RequestDetails row={trace} calls={calls} model={model} sessionId={sessionId} canRead={canRead} nativePeers={turn.parts.flatMap(p=>p.trace.trace_detail?.native_requests.map(n=>n.request_ref)??[])} orphan={!turn.input} asrMissing={i===0&&trace.origin==='asr'&&!turn.parts.some(({trace:t})=>{
           const requests=t.trace_detail?.native_requests
           return requests?.length?requests.some(r=>responseStages(r.stages,model).some(s=>s.asr)):responseStages(t.stages,model).some(s=>s.asr)
         })}/>
       </section>)}
     </section>}
-    <section className="traceIds" aria-label="关联 ID">
-      <h3>关联 ID</h3>
-      {turn.input&&<TraceId label="输入关联 ID" kind="input" value={turn.input}/>}
-      {turn.parts.map(({trace},i)=><section key={trace.id} className="traceIdResponse" aria-label={'请求 '+(i+1)+' 关联 ID'}>
-        <b>请求 {i+1} · {status[trace.status]||'未知'}</b>
-        <TraceId label="响应关联 ID" kind="res" value={trace.id} peers={turn.parts.map(p=>p.trace.id)}/>
-      </section>)}
-    </section>
+
   </div>
 }
 
@@ -166,8 +162,7 @@ function RequestDetails({row,calls,model,orphan,asrMissing,sessionId,canRead,nat
         <div><dt>本响应首字 / 首音</dt><dd>{formatWaterfallTime(row.ttft_ms)} / {formatWaterfallTime(row.ttfa_ms)}</dd></div>
         <div><dt>本响应耗时</dt><dd>{formatWaterfallTime(responseDuration)}</dd></div>
       </dl>
-      {!orphan&&!!calls.length&&<><small>本请求工具调用{parallel!==null?' · 并行 '+formatWaterfallTime(parallel):''}</small>
-        <dl className="perfGatewayEvents">{calls.map(call=><div key={call.id}><dt>{call.tool_name}{call.status==='cancelled'?' · 已取消':call.status==='completed'?' · 成功':call.status==='pending'?' · 未记录结束':' · 失败'}</dt><dd>{formatWaterfallTime(call.total_ms)}</dd></div>)}</dl></>}
+
 
     </details>
     {detail?.native_requests?.length?<NativeRequests detail={detail} model={model} sessionId={sessionId} canRead={canRead} nativePeers={nativePeers}/>:<>
@@ -175,5 +170,6 @@ function RequestDetails({row,calls,model,orphan,asrMissing,sessionId,canRead,nat
       {Object.keys(row.stages).length>0&&<small>旧版响应汇总可能包含多个原生请求，不保证共用请求零点。</small>}
     </>}
     {asrMissing&&<small>语音识别耗时 —（未上报）</small>}
+    {!!calls.length&&<section className="perfTools" aria-label="工具调用"><div className="title"><b>工具调用</b><small>{calls.length} 次{parallel!==null?" · 并行 "+formatWaterfallTime(parallel):""}</small></div><McpTraces calls={calls} sessionId={sessionId} canRead={canRead} showBody/></section>}
   </>
 }

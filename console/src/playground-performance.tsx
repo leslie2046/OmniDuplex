@@ -1,4 +1,4 @@
-import {StageIODetail} from './stage-io'
+import {StageIODetail,ToolIODetail} from './stage-io'
 import {Fragment,useEffect,useLayoutEffect,useRef,useState,type KeyboardEvent} from 'react'
 import {Button,Icon} from './ui'
 import { responseStages,TraceId } from './performance'
@@ -19,6 +19,7 @@ type Row = {
   complete?: boolean
   estimate?: boolean
   tool?:string
+  toolIO?:{sessionId?:string;requestRef:string;responseId?:string}
 }
 type Group = { id:string; label: string; rows: Row[] }
 type Timing = {input?: InputTiming; packet?: PacketTiming; typed: boolean;gateway?:{ttft_ms:number|null;ttfa_ms:number|null}}
@@ -135,6 +136,11 @@ function Timeline({groups,firstPacket}:{groups:Group[];firstPacket:number|null})
               <div><dt>完成／末次观测</dt><dd>{formatWaterfallTime(row.end)}</dd></div>
               <div><dt>全部耗时</dt><dd>{duration(row,formatWaterfallTime)}</dd></div></dl>
             {row.stageIO?.requestRef&&<TraceId label="原生请求 ID" value={row.stageIO.requestRef} kind="native" peers={items.flatMap(item=>item.row.stageIO?.requestRef?[item.row.stageIO.requestRef]:[])}/>}
+            {row.toolIO&&<>
+              <TraceId label="请求 ID" value={row.toolIO.requestRef} kind="req" peers={items.flatMap(item=>item.row.toolIO?[item.row.toolIO.requestRef]:[])}/>
+              {row.toolIO.responseId&&<TraceId label="关联响应 ID" value={row.toolIO.responseId} kind="res"/>}
+              <ToolIODetail sessionId={row.toolIO.sessionId} requestRef={row.toolIO.requestRef} status={row.tool}/>
+            </>}
             {row.stageId!==undefined&&<StageIODetail key={group.id+':'+row.id} stageId={row.stageId} {...row.stageIO}/>}
           </section>}
           </Fragment>
@@ -146,14 +152,14 @@ function Timeline({groups,firstPacket}:{groups:Group[];firstPacket:number|null})
 
 type DetailTiming=Timing&{traces:LiveTrace[];model?:string;turn?:Turn;tools?:ToolRecord[]}
 
-function toolGroup(batch:ToolRecord[],index:number,origin:number|undefined,now:number):Group {
+function toolGroup(batch:ToolRecord[],index:number,origin:number|undefined,now:number,sessionId?:string):Group {
   const rows=batch.map(t=>{
     const offset=elapsed(origin,t.startedAt)
     const observed=elapsed(t.startedAt,t.endedAt??(t.status==='running'?now:undefined))
     const length=finite(t.elapsed_ms)?t.elapsed_ms:observed
     const start=offset??(length!==null?0:null)
     return {id:t.call_id,label:t.name,tool:t.status,start,end:start!==null&&length!==null?start+length:null,
-      complete:t.status!=='running'&&t.status!=='cancelled'}
+      complete:t.status!=='running'&&t.status!=='cancelled',toolIO:{sessionId,requestRef:t.request_id,responseId:t.responseId}}
   })
   const independent=batch.some(t=>elapsed(origin,t.startedAt)===null)
   const starts=rows.map(r=>r.start).filter(finite), ends=rows.map(r=>r.end).filter(finite)
@@ -179,7 +185,10 @@ function timelineGroups({traces,input,typed,model,tools=[],turn}:DetailTiming,no
   const addBatch=(id:string)=>{
     const batch=batches.get(id)
     if(!batch)return
-    groups.push(toolGroup(batch,++batchIndex,origin,now))
+    const matches=traces.filter(trace=>trace.responseId===id&&typeof trace.session_id==='string')
+    const sessions=new Set(matches.map(trace=>trace.session_id))
+    const sessionId=sessions.size===1&&typeof matches[0].session_id==='string'?matches[0].session_id:undefined
+    groups.push(toolGroup(batch,++batchIndex,origin,now,sessionId))
     batches.delete(id)
   }
   const voice:Row[]=endpoint===null?[]:[{id:'endpoint',label:'轮次检测等待',start:0,end:endpoint,estimate:true}]

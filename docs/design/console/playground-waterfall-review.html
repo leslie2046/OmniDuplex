@@ -258,7 +258,7 @@ function row(c,r,toolRequest=false,nativeIndex=0){
  const span=(limited?'≥':r.kind==='det'?'≈':'')+fmt(r.b-r.a)
  const state=r.status? (r.status==='成功'?'<span class="state" aria-label="成功">'+icons.Check+'</span>':'<small class="warn">'+r.status+'</small>'):''
  return `<details class="stage"><summary><span class="label">${icons.ChevronRight}${r.name}${state}</span>${track(c,r)}<span>${first}</span><span>${span}</span></summary>
- <p>${r.note?r.note+'<br>':''}${r.status?'工具'+r.status+'　':''}开始 ${fmt(r.a)} ms　${limited?'观测至':'结束'} ${fmt(r.b)} ms　${r.first==null?'':'首输出耗时 '+first+' ms　'}${limited?'已观测':'耗时'} ${span} ms</p>${['asr','model','tts'].includes(r.kind)&&!c.orphan?stageIOReviewNativeId((nativeIndex.toString(16)+c.turn.toString(16)).padEnd(64,'a')):''}${['asr','model','tts'].includes(r.kind)?stageIOReview(r.name,c.q,c.answer,{ignored:c.ignored,partial:c.cut,missing:c.orphan,tool:toolRequest}):''}</details>`
+ <p>${r.note?r.note+'<br>':''}${r.status?'工具'+r.status+'　':''}开始 ${fmt(r.a)} ms　${limited?'观测至':'结束'} ${fmt(r.b)} ms　${r.first==null?'':'首输出耗时 '+first+' ms　'}${limited?'已观测':'耗时'} ${span} ms</p>${['asr','model','tts'].includes(r.kind)&&!c.orphan?stageIOReviewNativeId((nativeIndex.toString(16)+c.turn.toString(16)).padEnd(64,'a')):''}${['asr','model','tts'].includes(r.kind)?stageIOReview(r.name,c.q,c.answer,{ignored:c.ignored,partial:c.cut,missing:c.orphan,tool:toolRequest}):''}${r.kind==='tool'?toolIOReviewExample(r.name,r.status):''}</details>`
 }
 function chart(c){
  const m=metrics(c)
