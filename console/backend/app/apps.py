@@ -20,6 +20,7 @@ from .models import ApiKey, AppMcpGrant, Application, Audit, McpServer, McpTool,
 from .service_defaults import configured_defaults, display_defaults
 from .session_defaults import SMART_TURN_PRESETS, DefaultsEdit, DefaultsView, SessionDefaults, SmartTurnOverride, legacy_smart_turn, semantic_route_supported
 from .session_activity import active_user_count, sdk_default_groups, sdk_display_user
+from .turn_latency import completed_turn_latency
 from .tts_catalog import ParameterValue, TTSChoice, available_tts, choice, resolve_tts, validated_tts
 
 
@@ -104,6 +105,7 @@ class AppView(AppEdit):
     mcp_tool_count: int | None = None
     today_sessions: int | None = None
     today_active_users: int | None = None
+    today_p50_ttfa_ms: int | None = None
     today_sdk_default_groups: int | None = None
     tts_model_id: str | None = None
     tts_parameters: dict[str, ParameterValue] = Field(default_factory=dict)
@@ -154,11 +156,12 @@ def revoke_owner_keys(db, owner_id):
                .values(revoked_at=now()))
 
 
-def app_view(item, count, mcp_count, creator, *, today_sessions=None, today_active_users=None, today_sdk_default_groups=None):
+def app_view(item, count, mcp_count, creator, *, today_sessions=None, today_active_users=None, today_sdk_default_groups=None, today_p50_ttfa_ms=None):
     return AppView(id=item.id, owner_id=item.owner_id, creator=creator, name=item.name, description=item.description, model=item.model,
                    enabled=item.enabled, version=item.version, created_at=item.created_at,
                    active_keys=count, mcp_tool_count=mcp_count, today_sessions=today_sessions,
                    today_active_users=today_active_users, today_sdk_default_groups=today_sdk_default_groups,
+                   today_p50_ttfa_ms=today_p50_ttfa_ms,
                    provider_model_id=item.provider_model_id,
                    asr_model_id=item.asr_model_id, tts_model_id=item.tts_model_id, tts_parameters=item.tts_parameters)
 
@@ -338,17 +341,37 @@ def router(database, current, cfg):
                  .where(User.issuer == user.issuer, log.started_at >= lower, log.started_at < upper,
                         log.started_at <= stamp)
                  .group_by(log.app_id).subquery())
+        # Gateway TTFA uses the completed turn's timestamp, not the session
+        # start. Narrow to sessions with a response in today's window, while
+        # retaining every fragment of those turns for the shared deduplication.
+        response = RealtimeResponse
+        candidates = (select(log.id, log.app_id)
+            .join(Application, (Application.id == log.app_id) & (Application.owner_id == log.user_id))
+            .join(User, User.id == Application.owner_id)
+            .where(User.issuer == user.issuer,
+                   select(response.id).where(response.session_id == log.id,
+                       response.ended_at >= lower, response.ended_at < upper,
+                       response.ended_at <= stamp).exists()).subquery())
+        turn = completed_turn_latency(candidates)
+        latency = (select(candidates.c.app_id,
+                          func.percentile_cont(.5).within_group(turn.c.ttfa_ms).label("p50"))
+                   .select_from(turn).join(candidates, candidates.c.id == turn.c.session_id)
+                   .where(turn.c.ended_at >= lower, turn.c.ended_at < upper,
+                          turn.c.ended_at <= stamp, turn.c.ttfa_ms.is_not(None))
+                   .group_by(candidates.c.app_id).subquery())
         rows = db.execute(select(Application, active_count(), mcp_count_query(), User.username, User.name,
                                  func.coalesce(today.c.sessions, 0), func.coalesce(today.c.users, 0),
-                                 func.coalesce(today.c.defaults, 0))
+                                 func.coalesce(today.c.defaults, 0), latency.c.p50)
                           .join(User, User.id == Application.owner_id)
                           .outerjoin(today, today.c.app_id == Application.id)
+                          .outerjoin(latency, latency.c.app_id == Application.id)
                           .outerjoin(ApiKey, ApiKey.app_id == Application.id)
-                          .where(User.issuer == user.issuer).group_by(Application.id, User.id, today.c.sessions, today.c.users, today.c.defaults)
+                          .where(User.issuer == user.issuer).group_by(Application.id, User.id, today.c.sessions, today.c.users, today.c.defaults, latency.c.p50)
                           .order_by(Application.created_at.desc()))
         return [app_view(item, count, tools, username or name, today_sessions=sessions,
-                         today_active_users=active_users, today_sdk_default_groups=defaults)
-                for item, count, tools, username, name, sessions, active_users, defaults in rows]
+                         today_active_users=active_users, today_sdk_default_groups=defaults,
+                         today_p50_ttfa_ms=round(p50) if p50 is not None else None)
+                for item, count, tools, username, name, sessions, active_users, defaults, p50 in rows]
 
     @api.post("", status_code=201)
     def create(value: AppInput, user: User = Depends(active), db: Session = Depends(database)) -> AppView:

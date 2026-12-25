@@ -1,0 +1,37 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OmniDuplex 应用卡片 P50 首音 · 当前参考</title><!-- 2026-12-25: 按项目负责人明确标注修订第三项指标本，演示数据、不发出连接请求。 -->
+<link rel="stylesheet" href="ui/tokens.css"><link rel="stylesheet" href="ui/controls.css"><link rel="stylesheet" href="ui/components.css">
+<style>
+*{box-sizing:border-box} body{margin:0;background:var(--od-bg);color:var(--od-text);font:14px/1.55 var(--od-font)}
+main{max-width:1110px;margin:auto;padding:var(--od-space-6) var(--od-space-5)} header,.row,.controls,.actions{display:flex;align-items:center;gap:var(--od-space-3);flex-wrap:wrap}header,.between,.actions{justify-content:space-between} h1{margin:0;font-size:26px} h2{margin:0;font-size:19px} .note,small{color:var(--od-muted)} .cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--od-space-4)} .card{border:1px solid var(--od-line);background:var(--od-surface);border-radius:var(--od-panel-radius);min-width:0;padding:var(--od-space-4)} .identity{display:flex;align-items:center;gap:var(--od-space-3)} .appIcon{width:38px;height:38px;background:var(--od-selected);color:var(--od-link);border-radius:var(--od-control-radius);display:grid;place-items:center;font-size:20px} .appmeta{margin-top:var(--od-space-3);font-size:12px} .live{color:var(--od-success)} .facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--od-space-2);padding:var(--od-space-3);margin:var(--od-space-4) 0;background:var(--od-bg);border-radius:var(--od-control-radius)} .facts small,.facts b{display:block} .facts b{margin-top:var(--od-space-1);font:600 18px var(--od-metric);font-variant-numeric:tabular-nums} .actions{border-top:1px solid var(--od-line);padding-top:var(--od-space-3)} .controls{margin-bottom:var(--od-space-4)} button,select{appearance:auto;color:var(--od-text);background:var(--od-surface);border:1px solid var(--od-line);border-radius:var(--od-control-radius);padding:7px 10px;font:inherit} button{cursor:pointer} button:focus-visible,select:focus-visible{outline:2px solid var(--od-link);outline-offset:2px} .primary{border-color:var(--od-action);background:var(--od-action);color:var(--od-on-action)} .note{margin-top:var(--od-space-5);max-width:72ch} [hidden]{display:none!important} @media(max-width:660px){main{padding:var(--od-space-4) var(--od-space-3)}.cards{grid-template-columns:1fr}}
+.p50Unit{font:400 var(--od-caption)/1.2 var(--od-font)}
+</style>
+<main><header><div><small>管理控制台 · 模拟数据</small><h1>应用卡片 · P50 首音</h1></div><button id="theme" aria-pressed="false">切换深色</button></header>
+<p class="note">中间保留「今日活跃用户」，右侧改为「P50 首音」，按控制台时区统计今日完成轮次的 Gateway TTFA 中位数；无有效首音样本显示 —。不改变工具或密钥管理。</p>
+<div class="controls"><label>统计 <select id="state"><option value="with">含默认用户</option><option value="known">均提供身份</option><option value="empty">今日无会话</option><option value="unavailable">统计不可用</option></select></label>
+<label>预览视角 <select id="role"><option value="member">同域普通用户</option><option value="owner">应用所有者</option><option value="private">其他身份域／未登录</option></select></label></div>
+<div class="cards" id="cards"></div><p class="note" id="permission"></p><p class="note" id="countNote"></p>
+<section class="card" id="play" hidden aria-labelledby="play-title"><div class="row between"><h2 id="play-title" tabindex="-1">Playground · 模拟</h2><button id="close">返回应用列表</button></div><p>用当前登录账号开始通话，沿用应用配置与授权。不会发起真实网络或推理请求。</p><button id="start" class="primary">开始通话</button><p id="started" role="status"></p></section>
+</main>
+<script>
+const d=document, by=(id)=>d.getElementById(id);
+const fixture=[["语音客服演示",18,840,7,8,true],["门店语音助手",12,310,3,4,false]];
+let source;
+function draw(){
+ const shown=by('role').value, state=by('state').value;
+ by('play').hidden=true;by('cards').hidden=false;
+ by('cards').innerHTML=shown==='private'?'':fixture.map(([name,sessions,p50,known,mixed,enabled],i)=>`<article class="card" aria-label="${name}">
+ <div class="identity"><span class="appIcon" aria-hidden="true">⊞</span><h2>${name}</h2></div>
+ <div class="row between appmeta"><span>全级联</span><small>创建者 · ${shown==='owner'?'我':'产品团队'}</small><span class="${enabled?'live':''}">${enabled?'已启用':'已停用'}</span></div>
+ <div class="facts"><div><small>今日会话</small><b>${state==='unavailable'?'—':state==='empty'?'0':sessions}</b></div>
+ <div><small>今日活跃用户</small><b>${({with:mixed,known,empty:0,unavailable:'—'})[state]}</b></div>
+ <div><small>P50 首音</small><b>${state==="empty"||state==="unavailable"?"—":p50+' <small class="p50Unit">ms</small>'}</b></div></div>
+ <div class="actions"><span>应用详情</span>${enabled?'<button class="primary" data-test="'+i+'">调试</button>':'<small>应用已停用</small>'}</div></article>`).join('');
+ by('permission').textContent=shown==='private'?'无权查看此身份域的应用，不能打开 Playground。':'同身份域已登录且获准入站的用户可以调试已启用的受支持应用。不会获得应用密钥、额外配置权限或他人会话正文。';
+ by('countNote').textContent='按控制台时区统计当日连接。Console 按可信登录账号去重；SDK 在同一应用内按连接传入的 user_id 去重。未传或传 defaultUser 的 SDK 会话只算同一个默认用户组。不同渠道不会自动合并为同一人。“—”表示不可用，不等于零。';
+ by('cards').querySelectorAll('[data-test]').forEach(b=>b.onclick=()=>{source=b;by('play-title').textContent='Playground · '+fixture[Number(b.dataset.test)][0];by('started').textContent='';by('play').hidden=false;by('cards').hidden=true;by('play-title').focus()});
+}
+by('theme').onclick=e=>{const root=d.documentElement, dark=root.dataset.theme!=='dark';root.dataset.theme=dark?'dark':'light';e.currentTarget.setAttribute('aria-pressed',String(dark));e.currentTarget.textContent=dark?'切换浅色':'切换深色'};
+by('state').onchange=by('role').onchange=draw;
+by('start').onclick=()=>by('started').textContent='已模拟使用当前账号开始通话。';
+by('close').onclick=()=>{by('play').hidden=true;by('cards').hidden=false;source?.focus()};draw();
+</script></html>
