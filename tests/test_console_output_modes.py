@@ -299,7 +299,9 @@ class CascadeOutputRoute(unittest.TestCase):
         nodes = [node for node in cls.body if isinstance(node, ast.FunctionDef) and node.name in names]
         output = "still generating coherent text"
         seen = []
+        from omniduplex_native.tts_text import spoken_text
         namespace = {"output_text": lambda value: value.text, "speech_prefix": lambda text: text,
+                     "spoken_text": spoken_text,
                      "DuplexOutputAction": Box(DIRECT_RESPONSE="direct"),
                      "DuplexOutputDecision": lambda **kwargs: Box(**kwargs),
                      "plan_tts": lambda *args, **kwargs: seen.append("native_tts"),
@@ -324,5 +326,10 @@ class CascadeOutputRoute(unittest.TestCase):
                         self.assertFalse(namespace["prewarms_downstream_stages"](plugin, request_id))
                     else:
                         self.assertIsNone(decision)
+                silent = namespace["decide_output"](
+                    plugin, stage_id=2, final_stage_id=5, segment_finished=True,
+                    segment_token_ids=(), segment_output_metadata={},
+                    output=Box(request_id="old", text="🌳☕"))
+                self.assertEqual(silent.action, "direct")
                 self.assertEqual(seen.pop(), "api_tts" if remote else "native_tts")
                 self.assertEqual(seen, [])
