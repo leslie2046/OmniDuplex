@@ -222,18 +222,21 @@ class LogsTest(unittest.TestCase):
                 "OTEL_EXPORTER_OTLP_HEADERS": generic, "OTEL_EXPORTER_OTLP_LOGS_HEADERS": specific,
             }):
                 self.assertEqual(otel_logs._configured_headers("https://collector.example/v1/logs"), expected)
-        for invalid in (
+        invalid_headers = (
             f"Host={SECRET}", f"%48ost={SECRET}", f"Cookie={SECRET}", f"Proxy-Authorization={SECRET}",
             f"X-Forwarded-Host={SECRET}", f"X-HTTP-Method-Override={SECRET}", f"Content-Type={SECRET}",
             f"Transfer-Encoding={SECRET}", f"Traceparent={SECRET}", f"Authorization={SECRET}%0d%0a",
             f"Authorization={SECRET}%xx", f"Authorization={SECRET},authorization=second",
-            f"Authorization={SECRET};metadata", f"Authorization={SECRET}\\n",
+            f"Authorization={SECRET};metadata", f"Authorization={SECRET}\n",
             "Authorization=", f"Malformed-{SECRET}",
-        ):
-            with self.subTest(case=invalid.split("=")[0]), patch.dict(os.environ, {
+        )
+        for index, invalid in enumerate(invalid_headers):
+            with self.subTest(case=index), patch.dict(os.environ, {
                 "OTEL_EXPORTER_OTLP_ENDPOINT": "https://collector.example",
                 "OTEL_EXPORTER_OTLP_LOGS_HEADERS": invalid,
             }):
+                with self.assertRaises(ValueError):
+                    otel_logs._configured_headers("https://collector.example/v1/logs")
                 with self.assertLogs(otel_logs.__name__, "WARNING") as output:
                     self.assertFalse(otel_logs.configure("cascade"))
                 self.assertNotIn(SECRET, str(output.output))
@@ -241,6 +244,8 @@ class LogsTest(unittest.TestCase):
             "OTEL_EXPORTER_OTLP_ENDPOINT": "http://10.10.10.20:4318",
             "OTEL_EXPORTER_OTLP_LOGS_HEADERS": f"Authorization={SECRET}",
         }):
+            with self.assertRaises(ValueError):
+                otel_logs._configured_headers("http://10.10.10.20:4318/v1/logs")
             with self.assertLogs(otel_logs.__name__, "WARNING") as output:
                 self.assertFalse(otel_logs.configure("cascade"))
             self.assertNotIn(SECRET, str(output.output))
