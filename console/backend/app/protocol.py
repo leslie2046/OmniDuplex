@@ -7,7 +7,6 @@ from .api_route_proof import (
 )
 
 from .stage_io_wire import has_private, strip_private
-from .model_schema import validate_sampling_values
 
 LOCAL_MODELS_FIELD = "omniduplex_local_models"
 LLM_ACK_FIELD = "omniduplex_llm_bound_route"
@@ -33,6 +32,13 @@ EXTRA_FIELDS = {
     "min_p", "presence_penalty", "repetition_penalty", "tool_result_timeout_s",
     "tts_task_type", "tts_speaker", "tts_language", "tts_instruct", "tts_parameters",
 }
+
+
+def _validate_managed_sampling(profile, values):
+    # Keep the public wire codec importable without Console data/schema dependencies.
+    # A managed Gateway grant explicitly supplies the selected model profile.
+    from .model_schema import validate_sampling_values
+    validate_sampling_values(profile, values)
 
 
 def pending_semantic_commit(event):
@@ -71,7 +77,7 @@ def native_event(event: dict, model: str = PUBLIC_MODEL, policy=None, observer=N
         if not isinstance(extra, dict) or extra.keys() - extra_fields:
             raise ValueError("unsupported_options")
         if llm_profile is not None:
-            validate_sampling_values(llm_profile, {**extra, **{key:session[key] for key in ("temperature","max_tokens") if key in session}})
+            _validate_managed_sampling(llm_profile, {**extra, **{key:session[key] for key in ("temperature","max_tokens") if key in session}})
         if SEMANTIC_INTERRUPT in extra:
             turn = session.get("turn_detection")
             if (extra[SEMANTIC_INTERRUPT] is not True or session.get("overlap_policy") != "listen_only"
@@ -103,7 +109,7 @@ def native_event(event: dict, model: str = PUBLIC_MODEL, policy=None, observer=N
                      playground_voice_input=playground_voice_input, semantic_route=semantic_route)
     if kind == "session.update" and llm_profile is not None:
         session = event["session"]
-        validate_sampling_values(llm_profile, {**session.get("extra_body", {}), **{key:session[key] for key in ("temperature","max_tokens") if key in session}})
+        _validate_managed_sampling(llm_profile, {**session.get("extra_body", {}), **{key:session[key] for key in ("temperature","max_tokens") if key in session}})
     if internal_route is not None and kind == 'session.update':
         internal_route(event)
     if observer is not None and kind == "conversation.item.create":
