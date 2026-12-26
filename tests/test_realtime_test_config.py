@@ -251,6 +251,9 @@ class NoArgumentCLI(unittest.IsolatedAsyncioTestCase):
             replied = False
             async for raw in ws:
                 event = json.loads(raw)
+                if event["type"] == "session.close":
+                    await ws.send(json.dumps({"type":"session.closed","session_id":session,"reason":"client_close"}))
+                    break
                 if event["type"] == "playback.ack":
                     continue
                 self.assertEqual(event["type"], "input_audio_buffer.append")

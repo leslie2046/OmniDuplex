@@ -47,7 +47,25 @@ SAFE_ERRORS = {"capacity_exhausted", "service_maintenance", "no_healthy_instance
                "authorization_error", "invalid_frame", "upstream_error",
                "semantic_interrupt_unavailable", "llm_route_unconfirmed",
                "asr_route_unconfirmed", "tts_route_unconfirmed", "provider_error",
-               "invalid_request_error", "server_error", "rate_limit_exceeded"}
+               "invalid_request_error", "server_error", "rate_limit_exceeded",
+               "resource_exhausted", "replica_unavailable", "session_exists", "session_closed",
+               "internal_error", "runtime_append_failed", "runtime_data_plane_stream_failed",
+               "response_already_active", "response_create_without_input",
+               "request_context_budget_exceeded", "context_length_exceeded",
+               "api_asr_turn_failed", "api_llm_turn_failed", "api_tts_turn_failed",
+               "native_tts_input_stream_closed"}
+ADMISSION_BLOCKERS = {"capacity_exhausted", "resource_exhausted", "replica_unavailable"}
+SAFE_EVENTS = ASR_FINAL | AUDIO | TEXT | {
+    "session.created", "session.updated", "session.closed", "session.expired",
+    "input_audio_buffer.speech_started", "input_audio_buffer.speech_stopped",
+    "input_audio_buffer.committed", "conversation.item.input_audio_transcription.partial",
+    "conversation.item.input_audio_transcription.failed", "response.created",
+    "response.done", "response.listen", "response.function_call_arguments.delta",
+    "response.function_call_arguments.done", "response.output_item.added",
+    "response.output_item.done", "console.mcp.started", "console.mcp.completed",
+    "console.performance.response", "console.performance.first_packet",
+    "console.performance.ignored", "error",
+}
 STAGES = {
     "local": {"0": "Local ASR", "1": "Response Judge (local)", "2": "Local LLM",
               "3": "Talker", "4": "Code2Wav"},
@@ -58,7 +76,7 @@ TURN_METRICS = ("e2e_ttfa_estimate_ms", "client_asr_to_audio_ms",
                 "client_endpoint_to_audio_ms", "client_e2e_total_ms",
                 "gateway_ttft_ms", "gateway_ttfa_ms", "gateway_endpoint_to_audio_ms")
 STAGE_METRICS = ("first_output_ms", "total_ms")
-FATAL = {"unexpected_tool", "unexpected_response", "foreign_response",
+FATAL = {"unexpected_tool", "unexpected_session_tools", "unexpected_session_end", "unexpected_response", "foreign_response",
          "duplicate_input", "duplicate_response", "invalid_target", "auth_rejected",
          "session_contract", "unsafe_rate_limit", "invalid_audio", "output_limit",
          "response_before_input", "unexpected_stage", "authorization_error",
@@ -337,19 +355,42 @@ class Client:
         self.seen_responses = set()
         self.audio_cursor = 0
         self.output_rate = None
+        self.session_id = None
+        self.admission_evidence = {"phase": "connect", "received_event_counts": {}}
+        self.close_status = "NOT_OBSERVED"
+        self.closed = False
 
     async def send(self, kind, **fields):
         await self.ws.send(json.dumps({"type": kind, "event_id": uuid.uuid4().hex, **fields},
                                       allow_nan=False, separators=(",", ":")))
 
-    async def receive(self):
+    async def receive(self, evidence, *, closing=False):
         raw = await self.ws.recv()
         stamp = time.monotonic()
         e = decode(raw)
-        if e["type"] == "error":
-            code = obj(e.get("error")).get("code")
-            raise Check(code if isinstance(code, str) and code in SAFE_ERRORS else "server_error")
-        require(not has_tool(e), "unexpected_tool")
+        kind = e["type"]
+        event_key = kind if kind in SAFE_EVENTS else "other"
+        counts = evidence.setdefault("received_event_counts", {})
+        counts[event_key] = counts.get(event_key, 0) + 1
+        if kind == "session.created" and not closing:
+            self.session_id = ident(obj(e.get("session")).get("id"))
+        if kind == "error":
+            error = obj(e.get("error"))
+            code = error.get("code")
+            safe_code = code if isinstance(code, str) and code in SAFE_ERRORS else "server_error"
+            evidence["server_error_code"] = safe_code
+            if safe_code == "resource_exhausted":
+                message = error.get("message")
+                match = re.fullmatch(r"duplex_session_capacity_exhausted: limit=([1-9][0-9]{0,5})", message) if isinstance(message, str) and len(message) < 100 else None
+                if match:
+                    evidence.update(capacity_scope="head", capacity_limit=int(match.group(1)))
+                elif message == "replica_capacity_exhausted: no replica group has capacity on every stage":
+                    evidence["capacity_scope"] = "native_replica"
+            if not closing:
+                raise Check(safe_code)
+        if not closing:
+            require(kind not in ("session.closed", "session.expired"), "unexpected_session_end")
+            require(not has_tool(e), "unexpected_tool")
         return stamp, e
 
     def requested_session(self):
@@ -370,12 +411,13 @@ class Client:
         self.ws = await FixedTarget(self.url, additional_headers={"Authorization": "Bearer "+self.key},
                                     proxy=None, open_timeout=self.args.timeout, close_timeout=1,
                                     max_size=MAX_FRAME, max_queue=16)
+        self.admission_evidence["phase"] = "session_update"
         body = self.requested_session()
         await self.send("session.update", session=body)
         created = updated = None
         async with asyncio.timeout(self.args.timeout):
             for _ in range(128):
-                _, e = await self.receive()
+                _, e = await self.receive(self.admission_evidence)
                 if e["type"] in ("session.created", "session.updated"):
                     if e["type"] == "session.created":
                         created = obj(e.get("session"))
@@ -387,7 +429,12 @@ class Client:
                 and ident(created.get("id")) and created.get("id") == updated.get("id")
                 and updated.get("model") == "cascade"
                 and set(updated.get("modalities", [])) == {"audio", "text"}, "session_contract")
-        require(not updated.get("tools"), "unexpected_tool")
+        # This is a pre-input configuration refusal, distinct from observing
+        # an actual function-call event. Never echo tools or permit a call.
+        self.admission_evidence["phase"] = "session_contract"
+        if isinstance(updated.get("tools"), list):
+            self.admission_evidence["exposed_tools_count"] = len(updated["tools"])
+        require(not updated.get("tools"), "unexpected_session_tools")
         # Echoes are optional in the public session shape. If supplied, compare
         # only the shared requested fields; never store prompt or tool contents.
         turn = updated.get("turn_detection")
@@ -406,18 +453,48 @@ class Client:
         self.session_report = {"vad_readback": "confirmed" if observed else "NOT_OBSERVED",
                                "output_cap_readback": "confirmed" if "max_tokens" in updated else "NOT_OBSERVED",
                                "route_identity": "operator_configured_not_verified"}
+        self.admission_evidence["phase"] = "ready"
 
     async def close(self):
+        if self.closed:
+            return self.close_status
+        self.closed = True
         if self.ws is not None:
             try:
-                await self.ws.close()
+                # Native Cascade supports detached/resumable lease on a bare
+                # transport close (#328). Explicit close only this socket.
+                if self.session_id is not None:
+                    self.close_status = "unconfirmed"
+                    if self.ws.close_code is None:
+                        async with asyncio.timeout(min(5, self.args.timeout)):
+                            await self.send("session.close")
+                            evidence = {}
+                            for _ in range(128):
+                                _, event = await self.receive(evidence, closing=True)
+                                if event["type"] == "session.closed":
+                                    if (event.get("reason") == "client_close"
+                                            and event.get("session_id", self.session_id) == self.session_id):
+                                        self.close_status = "confirmed"
+                                    break
             except Exception:
+                # Do not replace the original failure or retry a close.
                 pass
+            finally:
+                try:
+                    await self.ws.close()
+                except Exception:
+                    pass
+        return self.close_status
 
     async def turn(self, fixture, row, go):
         # A shared monotonic schedule sets every admitted socket's first
         # capture slot; record its actual send timestamp and pacing lag.
         stamps = {}
+        evidence = {"received_event_counts": {}, "input_chunks_sent": 0,
+                    "input_samples_sent": 0, "input_feed_complete": False,
+                    "speech_end_sent": False, "output_pcm_bytes_received": 0,
+                    "final_transcript_nonempty": False}
+        row["diagnostics"] = evidence
         async def feed():
             offset_start = self.audio_cursor
             for stop, pcm in fixture.chunks():
@@ -429,9 +506,13 @@ class Client:
                 await self.send("input_audio_buffer.append", audio=base64.b64encode(pcm).decode("ascii"),
                                 format="pcm16", sample_rate_hz=RATE,
                                 duration_ms=len(pcm)/32, audio_end_ms=(offset_start+stop)/16)
+                evidence["input_chunks_sent"] += 1
+                evidence["input_samples_sent"] += len(pcm)//2
                 if stop == fixture.speech_end_sample:
                     stamps["speech_end"] = time.monotonic()
+                    evidence["speech_end_sent"] = True
             self.audio_cursor += fixture.frames
+            evidence["input_feed_complete"] = True
 
         async def read():
             rid = input_id = None
@@ -443,12 +524,12 @@ class Client:
             while count < MAX_EVENTS:
                 try:
                     if done is None:
-                        at, e = await self.receive()
+                        at, e = await self.receive(evidence)
                     else:
                         left = done + self.args.trace_grace - time.monotonic()
                         if left <= 0:
                             break
-                        at, e = await asyncio.wait_for(self.receive(), left)
+                        at, e = await asyncio.wait_for(self.receive(evidence), left)
                 except TimeoutError:
                     if done is not None:
                         break
@@ -456,19 +537,31 @@ class Client:
                 count += 1
                 kind = e["type"]
                 erid = response_id(e)
-                if kind == "input_audio_buffer.speech_stopped":
+                if kind == "input_audio_buffer.speech_started":
+                    stamps.setdefault("speech_started", at)
+                elif kind == "input_audio_buffer.speech_stopped":
                     endpoint = endpoint if endpoint is not None else at
+                    stamps.setdefault("endpoint", at)
+                elif kind == "input_audio_buffer.committed":
+                    stamps.setdefault("committed", at)
                 elif kind in ASR_FINAL:
                     text = e.get("transcript") or e.get("text") or e.get("delta")
                     if isinstance(text, str) and text.strip():
                         item = ident(e.get("item_id")) or ident(e.get("input_item_id"))
                         require(item is not None and input_id in (None, item), "duplicate_input")
                         input_id, asr_final = item, asr_final if asr_final is not None else at
+                        evidence["final_transcript_nonempty"] = True
+                        stamps.setdefault("asr_final", at)
                 elif kind == "response.created":
                     require(erid and erid not in self.seen_responses and rid in (None, erid), "duplicate_response")
                     rid = erid
+                    stamps.setdefault("response_created", at)
                 elif kind == "response.listen":
-                    raise Check("no_response")
+                    metadata = obj(obj(e.get("response")).get("metadata"))
+                    source = obj(metadata.get("vllm_omni")).get("listen_source") or metadata.get("reason")
+                    evidence["listen_source"] = source if source in ("asr_empty", "response_judge") else "other"
+                    raise Check("judge_no_response" if source == "response_judge" else
+                                "asr_empty" if source == "asr_empty" else "no_response")
                 elif kind in AUDIO:
                     require(rid is not None and erid == rid and done is None, "foreign_response")
                     b64 = e.get("delta") or e.get("audio")
@@ -482,6 +575,8 @@ class Client:
                     require(len(pcm) > 0 and len(pcm) % 2 == 0, "invalid_audio")
                     first_audio = first_audio if first_audio is not None else at
                     audio_bytes += len(pcm)
+                    evidence["output_pcm_bytes_received"] = audio_bytes
+                    stamps.setdefault("first_audio", at)
                     # Match the shipped Console/client PCM24k fallback when
                     # the server does not put a sample rate on each delta.
                     reported = e.get("sample_rate_hz")
@@ -502,7 +597,10 @@ class Client:
                     await self.send("playback.ack", **fields)
                 elif kind == "response.done":
                     require(rid and erid == rid and done is None, "duplicate_response")
-                    require(obj(e.get("response")).get("status") == "completed", "response_not_completed")
+                    terminal = obj(e.get("response")).get("status")
+                    evidence["response_status"] = terminal if terminal in ("completed", "failed", "cancelled", "incomplete") else "other"
+                    stamps.setdefault("done", at)
+                    require(terminal == "completed", "response_not_completed")
                     require(first_audio is not None, "no_audio")
                     done = at
                     self.seen_responses.add(rid)
@@ -517,6 +615,8 @@ class Client:
                         candidate_traces.append(trace)
                 elif kind in TEXT:
                     require(erid == rid and done is None, "foreign_response")
+                    if isinstance(e.get("delta"), str) and e["delta"].strip():
+                        stamps.setdefault("first_text", at)
                 if done is not None and candidate_traces:
                     for trace in candidate_traces:
                         candidate = match_trace(self.profile, trace, rid, input_id)
@@ -554,6 +654,32 @@ class Client:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            # Timing offsets are same-client monotonic evidence, not server
+            # timing. Keep them on failed turns but exclude those from latency
+            # statistics; unknown/unforwarded events remain unobserved.
+            row["diagnostics"]["event_offsets_ms"] = {
+                name: elapsed(go, stamps.get(name)) for name in
+                ("first_send", "speech_end", "speech_started", "endpoint", "committed",
+                 "asr_final", "response_created", "first_text", "first_audio", "done")
+            }
+            if not evidence["input_feed_complete"]:
+                evidence["phase"] = "input_feed"
+            elif "done" in stamps:
+                evidence["phase"] = "terminal_observed"
+            elif "first_audio" in stamps:
+                evidence["phase"] = "await_response_done"
+            elif "response_created" in stamps and evidence["final_transcript_nonempty"]:
+                evidence["phase"] = "await_first_audio"
+            elif evidence["final_transcript_nonempty"]:
+                evidence["phase"] = "await_response_created"
+            elif "committed" in stamps or "response_created" in stamps:
+                evidence["phase"] = "await_asr_final"
+            elif "endpoint" in stamps:
+                evidence["phase"] = "await_turn_commit"
+            else:
+                evidence["phase"] = "await_speech_endpoint"
+            if evidence.get("listen_source"):
+                evidence["phase"] = "listen_decision"
             row["feed_max_lag_ms"] = round(stamps["max_feed_lag_ms"], 3) if "max_feed_lag_ms" in stamps else None
             row["first_send_offset_ms"] = elapsed(go, stamps.get("first_send"))
             row["pacing_status"] = ("degraded" if (row["feed_max_lag_ms"] or 0) > 100 else
@@ -618,10 +744,11 @@ async def run_group(args, fixture, key, profile, concurrency, rows):
             for i in range(1, concurrency+1):
                 row = lookup[n, i]
                 row.update(admitted_concurrency=admitted,
-                           admission_ms=admission[i][1])
+                           admission_ms=admission[i][1],
+                           admission_diagnostics=clients[i-1].admission_evidence)
                 if i not in active:
                     row["reason"] = admission[i][0] if admission[i][0] != "admitted" else "prior_turn_failed"
-                    row["outcome"] = ("rejected" if row["reason"] == "capacity_exhausted" and n == 1 else
+                    row["outcome"] = ("rejected" if row["reason"] in ADMISSION_BLOCKERS and n == 1 else
                                       "failed" if admission[i][0] != "admitted" and n == 1 else "not_run")
                 elif not fatal:
                     row.update(active[i].session_report)
@@ -642,9 +769,15 @@ async def run_group(args, fixture, key, profile, concurrency, rows):
                     await active.pop(i).close()
             if fatal:
                 break
-        return fatal
     finally:
         await asyncio.gather(*(c.close() for c in clients), return_exceptions=True)
+        for row in rows:
+            row["session_close_status"] = clients[row["client"]-1].close_status
+        # Do not advance to the next load group if a known session's close
+        # cannot be confirmed: a detached lease would contaminate its load.
+        if any(c.close_status == "unconfirmed" for c in clients):
+            fatal = True
+    return fatal
 
 
 async def run_matrix(args, fixture, keys, rows):
@@ -671,7 +804,7 @@ def write_report(report, directory):
     write("report.json", lambda f: json.dump(report, f, ensure_ascii=False, allow_nan=False, indent=2))
     common = ("sample", "profile", "requested_concurrency", "admitted_concurrency", "round", "client", "warmup")
     fields = (*common, "outcome", "reason", "metrics_status", "admission_ms",
-              "first_send_offset_ms", "feed_max_lag_ms", "pacing_status", "round_elapsed_ms",
+              "first_send_offset_ms", "feed_max_lag_ms", "pacing_status", "round_elapsed_ms", "session_close_status",
               "output_audio_ms", "output_sample_rate_hz", "output_rate_source", *TURN_METRICS)
     def turns(f):
         w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
