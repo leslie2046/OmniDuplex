@@ -50,11 +50,12 @@ class RichSafetyTest(unittest.TestCase):
                 with patch.dict(os.environ, {"_OD_OTEL_LOG_PIPELINE": "cascade", "_OD_OTEL_LOG_STAGE": ""}):
                     scope = stage_otel.begin_core(index)
                     try:
-                        logging.getLogger("vllm_omni.engine.fixture").error("Stage error: %s", "SECRET_INTERPOLATED")
+                        logging.getLogger("vllm_omni.engine.fixture").error("Stage error: %s\nTraceback: PRIVATE_STACK", "SECRET_INTERPOLATED")
                     finally:
                         scope.finish()
                 self.assertEqual(emit.call_args.args, ("stage_" + stage, "stage.error"))
                 self.assertNotIn("SECRET_INTERPOLATED", str(emit.call_args))
+                self.assertNotIn("PRIVATE_STACK", str(emit.call_args))
             before = emit.call_count
             logging.getLogger("unrelated.fixture").error("unrelated")
             self.assertEqual(emit.call_count, before)
@@ -108,7 +109,7 @@ class RichWireTest(unittest.TestCase):
                                 try:
                                     raise RuntimeError("CUDA out of memory")
                                 except RuntimeError:
-                                    logging.getLogger("vllm_omni.engine.fixture").exception("Engine core failed")
+                                    logging.getLogger("vllm_omni.engine.fixture").exception("Engine core failed\nTraceback: PRIVATE_STACK")
                             finally:
                                 scope.finish()
                     for component in ("asr", "llm", "tts"):
@@ -124,7 +125,7 @@ class RichWireTest(unittest.TestCase):
         for path, wire in captured:
             self.assertEqual(path, "/v1/logs")
             self.assertLessEqual(len(wire), 65536)
-            for forbidden in (b"RAW_TTS_AUDIO", b"SYNTHETIC_SECRET", b"raw-private-request-id", b"CONTENT_DISABLED"):
+            for forbidden in (b"RAW_TTS_AUDIO", b"SYNTHETIC_SECRET", b"raw-private-request-id", b"CONTENT_DISABLED", b"PRIVATE_STACK"):
                 self.assertNotIn(forbidden, wire)
             request = ExportLogsServiceRequest.FromString(wire)
             for resource in request.resource_logs:

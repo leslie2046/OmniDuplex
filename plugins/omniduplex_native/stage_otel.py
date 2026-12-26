@@ -66,7 +66,7 @@ _EXCEPTION_DETAIL = re.compile(
     r"handshake|engine core|enginecore|registration|failed to start|fatal error|scheduler|driver error)"
 )
 _CONTENT_HINT = re.compile(r"(?i)(?:system prompt|system message|conversation history|"
-                           r"transcript|tool arguments|reasoning content|request body|audio data)")
+                           r"transcript|tool arguments|reasoning content|request body|audio data|traceback|stack trace)")
 
 
 def exception_details(exc):
@@ -74,8 +74,11 @@ def exception_details(exc):
         return None, None
     error_type = type(exc).__name__
     first = exc.args[0] if exc.args else None
-    if type(first) is str and _EXCEPTION_DETAIL.search(first[:512]) and not _CONTENT_HINT.search(first[:512]):
-        return error_type, first
+    if type(first) is str:
+        # Never publish a multiline traceback carried in an exception string.
+        first = first.split("\n", 1)[0].split("\r", 1)[0][:512]
+        if _EXCEPTION_DETAIL.search(first) and not _CONTENT_HINT.search(first):
+            return error_type, first
     return error_type, None
 
 
@@ -89,7 +92,7 @@ class OperationalErrors(logging.Handler):
         try:
             if self.pid != os.getpid() or record.levelno < logging.ERROR:
                 return
-            msg = record.msg if type(record.msg) is str else None
+            msg = record.msg[:512].split("\n", 1)[0].split("\r", 1)[0] if type(record.msg) is str else None
             # Never format logging args or tracebacks. Require an operational
             # diagnostic marker for free-form templates; other errors still
             # expose their class and a fixed reason.
