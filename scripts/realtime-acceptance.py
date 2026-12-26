@@ -53,7 +53,16 @@ SAFE_ERRORS = {
     "authorization_error", "invalid_frame", "upstream_error", "server_error",
     "invalid_request_error", "provider_error", "semantic_interrupt_unavailable",
     "llm_route_unconfirmed", "asr_route_unconfirmed", "tts_route_unconfirmed",
+    # Fixed native manager/runner and OmniDuplex provider failure codes.
+    "resource_exhausted", "replica_unavailable", "session_exists", "session_closed",
+    "internal_error", "runtime_append_failed", "runtime_data_plane_stream_failed",
+    "response_already_active", "response_create_without_input",
+    "text_only_turn_unsupported", "request_context_budget_exceeded",
+    "context_length_exceeded", "api_asr_turn_failed", "api_llm_turn_failed",
+    "api_tts_turn_failed", "native_tts_input_stream_closed",
 }
+ADMISSION_BLOCKERS = {"capacity_exhausted", "resource_exhausted", "replica_unavailable",
+                      "service_maintenance", "no_healthy_instance"}
 TERMINAL_STATUSES = {"completed", "cancelled", "failed", "incomplete"}
 SESSION_CONFIG = {
     "model": "cascade", "modalities": ["text"], "turn_detection": None,
@@ -68,7 +77,7 @@ CASES = {
 }
 SUITES = {
     "protocol": ("P01", "P02"),
-    "smoke": ("P01", "P02", "T01", "C01"),
+    "smoke": ("P01", "T01", "C01", "P02"),
     "concurrency": ("C01",),
     "capacity": ("C02",),
 }
@@ -251,6 +260,10 @@ class Evidence:
     turns: list = field(default_factory=list)
     checks: dict = field(default_factory=dict)
     server_error: str | None = None
+    server_errors: list = field(default_factory=list)
+    ready_connections: int = 0
+    graceful_close_attempts: int = 0
+    graceful_close_acks: int = 0
 
 
 @dataclass
@@ -306,8 +319,22 @@ class Runner:
     async def session(self, ev):
         async with self.open(self.key) as ws:
             session = Session(self, ws, ev)
-            await session.ready()
-            yield session
+            try:
+                await session.ready()
+                yield session
+            except BaseException:
+                # Preserve the original test failure/cancellation. If admission
+                # already happened, try a bounded explicit close of this session
+                # rather than keeping its detached/resumable lease alive.
+                if session.session_id is not None and ws.close_code is None:
+                    try:
+                        await session.graceful_close(aborting=True)
+                    except Exception:
+                        pass
+                raise
+            else:
+                if not session.policy_closed:
+                    await session.graceful_close()
 
     async def auth_admission(self, ev):
         from websockets.exceptions import InvalidStatus, ConnectionClosed
@@ -340,6 +367,7 @@ class Runner:
                     event = await s.receive(allow_error=True)
                 except ConnectionClosed as exc:
                     require(exc.rcvd is not None and exc.rcvd.code == 1008, "invalid_event_not_rejected")
+                    s.policy_closed = True
                     break
                 require(event["type"] not in {"response.created", "response.done"} | TEXT_DELTAS,
                         "invalid_event_generated_response")
@@ -418,6 +446,7 @@ class Runner:
     async def case(self, case_id):
         from websockets.exceptions import InvalidStatus, ConnectionClosed, WebSocketException
         ev = Evidence()
+        before = (self.budget.connections, self.budget.turns, self.budget.response_creates)
         name = CASES[case_id][0]
         started = time.monotonic()
         status, reason = "PASS", "all_assertions_passed"
@@ -446,7 +475,15 @@ class Runner:
             "id": case_id, "name": name, "status": status, "reason": reason,
             "elapsed_ms": round((time.monotonic() - started) * 1000, 2),
             "events": dict(ev.events), "checks": ev.checks, "turns": ev.turns,
-            "server_error": ev.server_error,
+            "server_error": ev.server_error, "server_errors": ev.server_errors,
+            "attempts": {
+                "connections": self.budget.connections - before[0],
+                "input_turns": self.budget.turns - before[1],
+                "response_creates": self.budget.response_creates - before[2],
+                "ready_connections": ev.ready_connections,
+                "graceful_close_attempts": ev.graceful_close_attempts,
+                "graceful_close_acks": ev.graceful_close_acks,
+            },
         }
 
 
@@ -457,23 +494,37 @@ class Session:
         self.finished = set()
         self.inputs = set()
         self.events = 0
+        self.phase = "session_update"
+        self.policy_closed = False
 
     async def send(self, kind, **fields):
         await self.ws.send(json.dumps({"type": kind, "event_id": secrets.token_hex(12), **fields},
                                       ensure_ascii=False, allow_nan=False))
 
-    async def receive(self, *, allow_error=False):
+    async def receive(self, *, allow_error=False, allow_session_closed=False):
         event = decode_event(await self.ws.recv())
         self.events += 1
         require(self.events <= MAX_EVENTS, "event_budget_exhausted")
         kind = event["type"]
         self.ev.events[kind if kind in SAFE_TYPES else "other"] += 1
         if kind == "error":
-            self.ev.server_error = error_code(event)
+            code = error_code(event)
+            if self.ev.server_error is None:
+                self.ev.server_error = code
+            entry = {"code": code, "phase": self.phase}
+            if code == "resource_exhausted":
+                message = obj(event.get("error")).get("message")
+                match = re.fullmatch(r"duplex_session_capacity_exhausted: limit=([1-9][0-9]{0,5})", message) if isinstance(message, str) and len(message) < 100 else None
+                if match:
+                    entry.update(capacity_scope="head", capacity_limit=int(match.group(1)))
+                elif message == "replica_capacity_exhausted: no replica group has capacity on every stage":
+                    entry["capacity_scope"] = "native_replica"
+            if len(self.ev.server_errors) < 16:
+                self.ev.server_errors.append(entry)
             if not allow_error:
-                blocked = self.ev.server_error in ("capacity_exhausted", "service_maintenance", "no_healthy_instance")
+                blocked = self.phase == "session_update" and code in ADMISSION_BLOCKERS
                 raise CheckError("server_error", blocked=blocked)
-        if kind in ("session.closed", "session.expired"):
+        if kind == "session.expired" or (kind == "session.closed" and not allow_session_closed):
             raise CheckError("unexpected_session_end")
         return event
 
@@ -510,7 +561,33 @@ class Session:
                             "manual_turn_unconfirmed", blocked=True)
                 if "tools" in session:
                     require(session["tools"] == [], "unexpected_session_tools", blocked=True)
+                self.ev.ready_connections += 1
+                self.phase = "ready"
                 return
+
+    async def graceful_close(self, *, aborting=False):
+        # Native Cascade supports session resume: closing the WS alone may
+        # keep a detached lease. The explicit close ACK is emitted after
+        # cleanup has been attempted. It is not proof of successful teardown
+        # if the server's cleanup failed, so don't retry admission blindly.
+        self.phase = "session_close"
+        self.ev.graceful_close_attempts += 1
+        try:
+            async with asyncio.timeout(min(5, self.runner.args.timeout)):
+                await self.send("session.close")
+                while True:
+                    event = await self.receive(allow_error=aborting, allow_session_closed=True)
+                    if event["type"] == "session.closed":
+                        require(event.get("reason") == "client_close", "unexpected_session_end")
+                        require(event.get("session_id", self.session_id) == self.session_id,
+                                "foreign_session_close")
+                        self.ev.graceful_close_acks += 1
+                        return
+                    if not aborting:
+                        require(event["type"] not in AUDIO_EVENTS and not event["type"].startswith("response.")
+                                and no_tool(event), "late_response_event")
+        except TimeoutError:
+            raise CheckError("session_close_unconfirmed", blocked=True) from None
 
     async def observe_tail(self, duration=0.25):
         # Finite observation window, not proof of infinite absence of late data.
@@ -527,6 +604,7 @@ class Session:
     async def turn(self, prompt, expected):
         # Reserve before sending even the input item: an incorrectly configured
         # app might auto-respond to an input. No automatic retries.
+        self.phase = "input_ack"
         self.runner.budget.generation()
         item_id = "item_" + secrets.token_hex(12)
         await self.send("conversation.item.create", item={
@@ -548,6 +626,7 @@ class Session:
                 require(item.get("id") == item_id, "foreign_user_item")
                 if kind == "conversation.item.created":
                     break
+        self.phase = "response"
         self.runner.budget.response_create()
         sent = time.monotonic()
         await self.send("response.create")
@@ -674,7 +753,9 @@ class Session:
                 if channel == "transcript":
                     require(audio_done and final is not None, "missing_transcript_terminal")
                 require(matched, "answer_mismatch")
+                self.phase = "response_tail"
                 await self.observe_tail()
+                self.phase = "ready"
                 return started, at
 
 

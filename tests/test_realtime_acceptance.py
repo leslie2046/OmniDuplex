@@ -26,7 +26,7 @@ SECRET = "not-for-report-private-supplier-details"
 
 class Fixture:
     """A test oracle, not a real Gateway or model."""
-    def __init__(self, *, fault=None, capacity=20):
+    def __init__(self, *, fault=None, capacity=20, retain_detached=False, native_limit=False):
         self.fault = fault
         self.capacity = capacity
         self.active = 0
@@ -34,6 +34,10 @@ class Fixture:
         self.requests = 0
         self.connections = 0
         self.response_gate = asyncio.Lock()
+        self.retain_detached = retain_detached
+        self.detached = 0
+        self.native_limit = native_limit
+        self.closed_explicitly = 0
 
     async def __call__(self, ws):
         self.connections += 1
@@ -43,8 +47,17 @@ class Fixture:
                 return
             await ws.close(code=1008)
             return
-        if self.active >= self.capacity:
-            await ws.send(json.dumps({"type": "error", "error": {"code": "capacity_exhausted"}}))
+        if self.active + self.detached >= self.capacity:
+            if self.native_limit:
+                # The fixed upstream sends the retryable Native admission error
+                # after the client starts session.update.
+                event = json.loads(await ws.recv())
+                assert event["type"] == "session.update"
+                await ws.send(json.dumps({"type": "error", "error": {
+                    "code": "resource_exhausted",
+                    "message": f"duplex_session_capacity_exhausted: limit={self.capacity}"}}))
+            else:
+                await ws.send(json.dumps({"type": "error", "error": {"code": "capacity_exhausted"}}))
             await ws.close(code=1013)
             return
         self.active += 1
@@ -53,6 +66,7 @@ class Fixture:
         prompt = item_id = remembered = None
         turn = 0
         held_gate = False
+        explicit = False
         async def emit(kind, **fields):
             await ws.send(json.dumps({"type": kind, **fields}, ensure_ascii=False))
         try:
@@ -69,6 +83,15 @@ class Fixture:
                     if self.fault == "unexpected_session_tools":
                         session["tools"] = [{"name": "external"}]
                     await emit("session.updated", session=session)
+                elif kind == "session.close":
+                    if self.fault == "missing_close_ack":
+                        continue
+                    explicit = True
+                    self.active -= 1
+                    self.closed_explicitly += 1
+                    await emit("session.closed", session_id=sid, reason="client_close")
+                    await ws.close(code=1000)
+                    return
                 elif kind == "acceptance.unsupported_event":
                     if self.fault == "invalid_event_ignored":
                         continue
@@ -176,7 +199,10 @@ class Fixture:
         finally:
             if held_gate:
                 self.response_gate.release()
-            self.active -= 1
+            if not explicit:
+                self.active -= 1
+                if self.retain_detached:
+                    self.detached += 1
 
 
 def args_for(*extra):
@@ -227,7 +253,7 @@ class ContractTests(unittest.TestCase):
                 report = json.loads(result.stdout)
                 self.assertEqual(report["status"], "BLOCKED")
                 self.assertEqual(report["reason"], "plan_over_budget")
-                self.assertEqual(report["selected_cases"], ["P01", "P02", "T01", "C01"])
+                self.assertEqual(report["selected_cases"], ["P01", "T01", "C01", "P02"])
                 self.assertEqual(report["parallel"], 4)
                 self.assertEqual(report["planned_turns"], 6)
                 self.assertEqual(report["max_turns"], max_turns)
@@ -295,9 +321,41 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report["actual_response_create_attempts"], 4)
         self.assertEqual(fixture.connections, 8)
         self.assertEqual(report["actual_connection_attempts"], 8)
-        c01 = report["cases"][-1]
+        c01 = next(c for c in report["cases"] if c["id"] == "C01")
         self.assertEqual(c01["checks"]["matching_distinct_answers"], 2)
         self.assertTrue(c01["checks"]["observed_response_overlap"])
+
+    async def test_smoke_graceful_close_avoids_detached_capacity(self):
+        fixture = Fixture(capacity=2, retain_detached=True, native_limit=True)
+        code, report = await self.run_fixture(fixture)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(fixture.requests, 4)
+        self.assertEqual(fixture.connections, 8)
+        # Six authenticated sessions; the deliberately rejected P02 socket
+        # cannot explicitly close. It is isolated at the end of smoke.
+        self.assertEqual(fixture.closed_explicitly, 5)
+        self.assertEqual(fixture.detached, 1)
+        self.assertEqual(sum(c["attempts"]["graceful_close_acks"] for c in report["cases"]), 5)
+
+    async def test_native_admission_capacity_is_blocked_before_generation(self):
+        fixture = Fixture(capacity=1, retain_detached=True, native_limit=True)
+        code, report = await self.run_fixture(fixture, "--case", "C01")
+        case = report["cases"][0]
+        self.assertEqual(code, 2, report)
+        self.assertEqual(case["server_error"], "resource_exhausted")
+        self.assertEqual(case["server_errors"][0], {"code":"resource_exhausted", "phase":"session_update",
+                                                    "capacity_scope":"head", "capacity_limit":1})
+        self.assertEqual(case["attempts"]["connections"], 2)
+        self.assertEqual(case["attempts"]["input_turns"], 0)
+        self.assertEqual(fixture.requests, 0)
+
+    async def test_missing_graceful_close_not_sequentially_reused(self):
+        fixture = Fixture(fault="missing_close_ack", retain_detached=True)
+        code, report = await self.run_fixture(fixture, "--timeout", "1")
+        self.assertNotEqual(code, 0, report)
+        self.assertEqual(report["cases"][0]["id"], "P01")
+        self.assertEqual(report["cases"][0]["attempts"]["graceful_close_acks"], 0)
+        self.assertEqual(fixture.requests, 0)
 
     async def test_capacity_and_release(self):
         fixture = Fixture(capacity=1)

@@ -142,7 +142,7 @@ python scripts/realtime-acceptance.py \
   --suite capacity --expect-capacity 1 --max-turns 0 --max-connections 3
 ```
 
-`--release-wait` 是关闭后等待 Gateway 清理租约的有限时间（默认 2 秒）；未再次准入则报告失败/阻塞，不持续重连探测。
+正常完成的会话发送 `session.close` 并限时等待 `session.closed`（原因 `client_close`），而不是直接关闭 WebSocket。Native Cascade 可恢复会话的裸断连可能暂留 lease（固定上游默认 30 秒）；收到 close ACK 表示关闭/清理尝试已确认，不能替代服务端清理失败时的实际容量证据。P02 故意触发非法事件的 1008 强制断开，无法发送正常 close，默认 smoke 将该用例放最后，避免这种残留干扰并发；依然要求有限时间内的实际重连。 `--release-wait` 是关闭后等待 Gateway 清理租约的有限时间（默认 2 秒）；未再次准入则报告失败/阻塞，不持续重连探测。
 
 ### 当前版本用例与判定
 
@@ -154,11 +154,11 @@ python scripts/realtime-acceptance.py \
 | C01 | 多连接并发、会话隔离 | 所有会话 ready 后用 barrier 同时提交独立随机码任务；各自准确完成、不同 response ID，且观察到 response.created 至 response.done 的生命周期重叠 |
 | C02 | 单槽容量拒绝与释放 | 保持一个会话，第二个返回 capacity_exhausted/1013；释放后重新准入，不修改服务容量且无推理请求 |
 
-`--suite protocol` = P01/P02；`smoke` = P01/P02/T01/C01；`concurrency` = C01；`capacity` = C02。`--case T01` 等可单独选择（可重复参数选择多个不同 ID）。仅客户端观察到的生命周期重叠不能证明 GPU 调度实际重叠；若两轮过短不重叠，报告 BLOCKED，不能据此声称容量或 GPU 并发通过。固定 Native 上游对具备语音能力的模型，即使实际响应已确认仅文本，也可能以 `response.output_audio_transcript.delta/done` 传输文字并附带无媒体的 `response.output_audio.done` 与 transcript-only `output_audio` 终态部件；按真实文字内容进行同样的精确匹配及终态检查，任何实际 PCM delta、音频数据字段／非零播放时长或混合文本通道仍判失败。逐轮终态后观察 250ms 检查迟到响应事件，且后续轮次继续检查旧 response ID；不是永久没有迟到帧的证明。当前只测 Cascade 文本；语音固定 WAV、流式/非流式 ASR、TTS PCM、模态热切换、主动/语义打断、Function 工具续推、provider 故障注入、量化发布等用例列为 `not_implemented`，本次通过不覆盖这些专项。
+`--suite protocol` = P01/P02；`smoke` = P01/T01/C01/P02；`concurrency` = C01；`capacity` = C02。`--case T01` 等可单独选择（可重复参数选择多个不同 ID）。仅客户端观察到的生命周期重叠不能证明 GPU 调度实际重叠；若两轮过短不重叠，报告 BLOCKED，不能据此声称容量或 GPU 并发通过。固定 Native 上游对具备语音能力的模型，即使实际响应已确认仅文本，也可能以 `response.output_audio_transcript.delta/done` 传输文字并附带无媒体的 `response.output_audio.done` 与 transcript-only `output_audio` 终态部件；按真实文字内容进行同样的精确匹配及终态检查，任何实际 PCM delta、音频数据字段／非零播放时长或混合文本通道仍判失败。逐轮终态后观察 250ms 检查迟到响应事件，且后续轮次继续检查旧 response ID；不是永久没有迟到帧的证明。当前只测 Cascade 文本；语音固定 WAV、流式/非流式 ASR、TTS PCM、模态热切换、主动/语义打断、Function 工具续推、provider 故障注入、量化发布等用例列为 `not_implemented`，本次通过不覆盖这些专项。
 
 ### 机读报告与退出码
 
-每次运行输出独立 `acceptance-results/run-*/report.json`（可用 `--report-dir` 选择目录）。文件所在新目录仅当前用户可访问；默认不保存原始文本、音频、Base64、原始报错/URL、密钥或真实 ID，session/response 采用每次运行独立盐值的匿名关联；报告仅含安全事件分类、错误码白名单、预期是否相符、计数、耗时、状态与 runner SHA256。环境声明不是服务端镜像版本证明，需另行记录部署证据。首次文本、终态耗时均为**客户端**从 response.create 发送开始的观测，不能称为 Gateway ASR-final→首字 TTFT，更不等于模型推理或扬声器播放时间。
+每次运行输出独立 `acceptance-results/run-*/report.json`（可用 `--report-dir` 选择目录）。文件所在新目录仅当前用户可访问；默认不保存原始文本、音频、Base64、原始报错/URL、密钥或真实 ID，session/response 采用每次运行独立盐值的匿名关联；报告仅含安全事件分类、错误码白名单、预期是否相符、计数、耗时、状态与 runner SHA256。每个用例记录连接、输入和生成尝试、ready 数及显式关闭尝试/确认数；已知 Native admission `resource_exhausted`、`replica_unavailable` 按前置容量/可用性阻塞记录，`server_errors` 记录固定阶段；仅对精确匹配的固定容量消息提取 Head 数值/replica 分类，绝不保存原文。环境声明不是服务端镜像版本证明，需另行记录部署证据。首次文本、终态耗时均为**客户端**从 response.create 发送开始的观测，不能称为 Gateway ASR-final→首字 TTFT，更不等于模型推理或扬声器播放时间。
 
 - `0`：所选所有用例通过（`--list`、`--dry-run` 则仅列举/计划，无网络测试；区分报告状态 PLANNED）。
 - `1`：实际断言失败。按 case ID 与固定 reason 定位，未继续执行的用例单列 BLOCKED。
