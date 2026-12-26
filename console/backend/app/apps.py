@@ -541,10 +541,12 @@ def router(database, current, cfg):
     def defaults(item: Application = Depends(shared), db: Session = Depends(database)) -> DefaultsView:
         binding = resolve(db, cfg, item) if item.model == "cascade" else None
         service = display_defaults(cfg, item.model, hosted=binding is not None and not is_local(binding))
-        stages = {"asr": cfg.asr_defaults.model_dump()}
+        # Console environment is a configuration copy, never proof of the
+        # parameters loaded by a remote Head. Do not invent missing values.
+        stages = {"asr": cfg.asr_defaults.model_dump()} if "asr_defaults" in cfg.model_fields_set else {}
         if item.model == "cascade":
             stages["remote_asr"] = {"识别语言": "供应商自动检测"}
-        if item.model != "aura":
+        if item.model != "aura" and "judge_defaults" in cfg.model_fields_set:
             stages["judge"] = cfg.judge_defaults.model_dump()
         smart_supported = supports_smart_turn(item, binding)
         runtime = configured_defaults(cfg, db, item.model, binding) if smart_supported else {}

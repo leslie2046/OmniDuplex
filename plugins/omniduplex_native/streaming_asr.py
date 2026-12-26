@@ -9,7 +9,7 @@ import os
 import numpy as np
 
 from omniduplex_native.pcm import CommitBuffer
-from omniduplex_native.text import clean_asr
+from omniduplex_native.text import qwen_asr_text
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +80,7 @@ class Turn:
                     if kind == "transcription.done":
                         if not self.final_sent:
                             raise RuntimeError("Unexpected ASR terminal before commit")
-                        return clean_asr(event.get("text", ""))
+                        return qwen_asr_text(event.get("text", ""))
 
             reader = asyncio.create_task(receive())
             try:

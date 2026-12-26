@@ -52,7 +52,7 @@ test('全级联创建应用绑定模型并显示接入地址',async({page})=>{
   await expect(page.getByRole('button',{name:'保存配置'})).toHaveCount(0)
   await page.getByRole("button",{name:"设置语言模型参数"}).click()
   await expect(page.getByText("工具调用",{exact:true})).toBeVisible()
-  await expect(page.getByText("默认 0.7 · 0.01 – 1",{exact:true})).toBeVisible()
+  await expect(page.getByText("模型参考 0.7 · 0.01 – 1",{exact:true})).toBeVisible()
   await expect(page.getByRole("switch",{name:"自定义最大输出 Token"})).toHaveCount(0)
 })
 
