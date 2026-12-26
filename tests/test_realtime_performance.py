@@ -152,7 +152,10 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
             config = json.loads(await ws.recv())
             self.assertEqual(config["type"],"session.update")
             body = config["session"]
+            self.assertEqual(body["turn_detection"]["type"], "semantic_vad")
             self.assertIs(body["turn_detection"]["create_response"], True)
+            self.assertIs(body["extra_body"]["auto_response"], False)
+            self.assertEqual(body["playback_commit_policy"], "ack_only")
             for typ in ("session.created", "session.updated"):
                 await ws.send(json.dumps({"type":typ,"session":{"id":session,**body}}))
             total, round_index, replied = 0, 0, False
@@ -173,6 +176,7 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
                         max_active[profile] = max(max_active[profile],active[profile])
                         round_index += 1
                         replied=False
+                        await ws.send(json.dumps({"type":"response.listen", "reason":"silence_or_noise"}))
                     total += len(data)//2
                     self.assertEqual(event["audio_end_ms"], total/16)
                     frames[(session,round_index)] = frames.get((session,round_index),b"")+data
@@ -204,6 +208,8 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(connections,{"local":2,"api":2})
         self.assertEqual(explicit, {"local":2,"api":2})
         self.assertTrue(all(r["session_close_status"]=="confirmed" for r in rows))
+        self.assertTrue(all(r["turn_based_readback"]=="confirmed" for r in rows))
+        self.assertTrue(all(r["diagnostics"]["silence_or_noise_events"]==1 for r in rows))
         self.assertEqual(max_active,{"local":2,"api":2})
         self.assertTrue(all(pcm == fixture.pcm for pcm in frames.values()))
         self.assertEqual(len(rows),12)
@@ -302,6 +308,32 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(row["admission_diagnostics"]["exposed_tools_count"],1)
         self.assertEqual(row["session_close_status"],"confirmed")
         self.assertNotIn("private",json.dumps(row))
+
+    async def test_turn_based_contract_rejects_native_auto_response_before_audio(self):
+        from websockets.asyncio.server import serve
+        fixture=bench.Fixture(b"\x01\0"*321+b"\0\0"*320,321,320)
+        seen=[]
+        async def handler(ws):
+            body=json.loads(await ws.recv())["session"]
+            self.assertIs(body["extra_body"]["auto_response"], False)
+            body["extra_body"]={"auto_response": True}
+            for typ in ("session.created","session.updated"):
+                await ws.send(json.dumps({"type":typ,"session":{"id":"private-session",**body}}))
+            async for raw in ws:
+                e=json.loads(raw); seen.append(e["type"])
+                if e["type"]=="session.close":
+                    await ws.send(json.dumps({"type":"session.closed","session_id":"private-session","reason":"client_close"}))
+                    break
+        async with serve(handler,"127.0.0.1",0) as server:
+            args=SimpleNamespace(url=f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/realtime",
+                                 concurrency=[1],warmup=0,repeats=1,timeout=.5,trace_grace=.1,
+                                 max_output_tokens=128,max_output_seconds=30)
+            rows=[r for r in bench.make_rows(args) if r["profile"]=="local"]
+            self.assertTrue(await bench.run_group(args,fixture,"od_sk_test","local",1,rows))
+        self.assertEqual(seen,["session.close"])
+        self.assertEqual(rows[0]["admitted_concurrency"],0)
+        self.assertEqual(rows[0]["reason"],"session_contract")
+        self.assertEqual(rows[0]["session_close_status"],"confirmed")
 
     async def test_timeout_phases_and_explicit_listen_outcomes(self):
         from websockets.asyncio.server import serve
