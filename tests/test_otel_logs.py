@@ -28,12 +28,81 @@ if ExportLogsServiceRequest is not None:
     from test_otel_logs_only import LogsOnlyTests
 
 
+class LokiDeploymentAssetsTest(unittest.TestCase):
+    root = Path(__file__).resolve().parents[1]
+
+    def test_collector_template_reuses_safe_only_pipeline(self):
+        import yaml
+        path = self.root / "deploy/otel"
+        original = yaml.safe_load((path / "native-logs.yaml").read_text())
+        loki = yaml.safe_load((path / "native-logs-loki.yaml").read_text())
+        self.assertEqual(loki["receivers"], original["receivers"])
+        self.assertEqual(loki["processors"], original["processors"])
+        self.assertEqual(loki["service"]["telemetry"], original["service"]["telemetry"])
+        self.assertEqual(set(loki["service"]["pipelines"]), {"logs/native"})
+        pipeline = loki["service"]["pipelines"]["logs/native"]
+        self.assertEqual(pipeline["processors"], original["service"]["pipelines"]["logs/native"]["processors"])
+        self.assertEqual(pipeline["exporters"], ["otlphttp/native_loki"])
+        self.assertEqual(loki["exporters"]["otlphttp/native_loki"]["endpoint"],
+                         "http://127.0.0.1:3100/otlp")
+        self.assertTrue(loki["exporters"]["otlphttp/native_loki"]["sending_queue"]["enabled"])
+
+    @unittest.skipUnless(os.getenv("OTELCOL_BINARY"), "set OTELCOL_BINARY for real Collector config validation")
+    def test_optional_real_loki_collector_config_validation(self):
+        subprocess.run([os.environ["OTELCOL_BINARY"], "validate", "--config",
+                        str(self.root / "deploy/otel/native-logs-loki.yaml")],
+                       check=True, timeout=10)
+
+    def test_dashboard_uses_native_metadata_and_portable_datasource(self):
+        path = self.root / "deploy/otel/grafana/omniduplex-loki.json"
+        dashboard = json.loads(path.read_text())
+        self.assertEqual(dashboard["apiVersion"], "dashboard.grafana.app/v2")
+        variable = {v["spec"]["name"]: v["spec"] for v in dashboard["spec"]["variables"]}
+        self.assertEqual(variable["DS_LOKI"]["pluginId"], "loki")
+        self.assertFalse(variable["DS_LOKI"]["current"]["value"])
+        self.assertEqual(set(variable["service"]["query"].split(",")), set(otel_logs.SERVICES.values()))
+        self.assertEqual(set(variable["event"]["query"].split(",")), set(otel_logs.EVENTS))
+        self.assertEqual(set(variable["severity"]["query"].split(",")), {"INFO", "WARN", "ERROR"})
+        panel = dashboard["spec"]["elements"]["panel-1"]["spec"]
+        query = panel["data"]["spec"]["queries"][0]["spec"]["query"]
+        self.assertEqual(query["datasource"], {"name": "${DS_LOKI}"})
+        self.assertTrue(query["spec"]["expr"].startswith("{service_name=~"))
+        self.assertIn("severity_text=~", query["spec"]["expr"])
+        self.assertIn("omniduplex_event=~", query["spec"]["expr"])
+        self.assertIn("omniduplex_node=~", query["spec"]["expr"])
+        self.assertNotIn("| json", query["spec"]["expr"])
+        self.assertEqual(query["spec"]["maxLines"], 1000)
+        self.assertTrue(panel["vizConfig"]["spec"]["options"]["enablePagination"])
+
+    def test_deployments_map_both_optional_headers_to_every_otlp_environment(self):
+        import yaml
+        for name in ("docker-compose.stages.yml", "docker-compose.unified.yml"):
+            config = yaml.safe_load((self.root / name).read_text())
+            envs = []
+            def visit(value):
+                if isinstance(value, dict):
+                    if "OTEL_EXPORTER_OTLP_ENDPOINT" in value:
+                        envs.append(value)
+                    for child in value.values():
+                        visit(child)
+                elif isinstance(value, list):
+                    for child in value:
+                        visit(child)
+            visit(config)
+            self.assertTrue(envs, name)
+            for env in envs:
+                self.assertEqual(env.get("OTEL_EXPORTER_OTLP_HEADERS"), "${OTEL_EXPORTER_OTLP_HEADERS:-}")
+                self.assertEqual(env.get("OTEL_EXPORTER_OTLP_LOGS_HEADERS"), "${OTEL_EXPORTER_OTLP_LOGS_HEADERS:-}")
+
+
 @unittest.skipIf(ExportLogsServiceRequest is None, "optional OpenTelemetry SDK not installed")
 class LogsTest(unittest.TestCase):
     def setUp(self):
         self.env = patch.dict(os.environ, {"OMNI_OTEL_ENABLED": "1",
                                           "OTEL_EXPORTER_OTLP_ENDPOINT": otel_logs.DEFAULT_OTLP_BASE,
-                                          "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf"})
+                                          "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
+                                          "OTEL_EXPORTER_OTLP_HEADERS": "",
+                                          "OTEL_EXPORTER_OTLP_LOGS_HEADERS": ""})
         self.env.start()
         self.state = patch.object(otel_logs, "_sinks", {})
         self.state.start()
@@ -95,7 +164,8 @@ class LogsTest(unittest.TestCase):
                 with patch.dict(os.environ, {"OTEL_EXPORTER_OTLP_ENDPOINT": base,
                                              "OTEL_EXPORTER_OTLP_HEADERS": f"Authorization={SECRET}",
                                              "OTEL_RESOURCE_ATTRIBUTES": f"secret={SECRET}",
-                                             "OTEL_EXPORTER_OTLP_LOGS_HEADERS": f"Cookie={SECRET},X-Api-Key={SECRET}",
+                                             "OTEL_EXPORTER_OTLP_LOGS_HEADERS": "Authorization=Bearer%20test-collector-token,X-Collector-Token=example%2Ctoken%25",
+                                             "OTEL_EXPORTER_OTLP_TRACES_HEADERS": f"X-Trace-Secret={SECRET}",
                                              "HTTP_PROXY": "http://127.0.0.1:1"}):
                     self.assertTrue(otel_logs.configure("cascade"))
                     self.assertTrue(otel_logs.configure("llm"))
@@ -118,7 +188,13 @@ class LogsTest(unittest.TestCase):
         records = []
         for path, headers, wire in captured:
             self.assertEqual(path, "/otlp/v1/logs")
-            self.assertTrue({"authorization", "cookie", "x-api-key"}.isdisjoint(k.lower() for k in headers))
+            lower_headers = {k.lower(): v for k, v in headers.items()}
+            self.assertEqual(lower_headers["authorization"], "Bearer test-collector-token")
+            self.assertEqual(lower_headers["x-collector-token"], "example,token%")
+            self.assertTrue({"cookie", "x-api-key", "x-trace-secret"}.isdisjoint(lower_headers))
+            self.assertNotIn(SECRET, str(headers))
+            self.assertNotIn(b"test-collector-token", wire)
+            self.assertNotIn(b"example,token%", wire)
             self.assertNotIn(SECRET.encode(), wire)
             request = ExportLogsServiceRequest.FromString(wire)
             for resource in request.resource_logs:
@@ -134,6 +210,102 @@ class LogsTest(unittest.TestCase):
         outcomes = [a["omniduplex.outcome"] for a in records if "omniduplex.outcome" in a]
         self.assertCountEqual(outcomes, ["failed", "rate_limited"])
         self.assertEqual(sum(a["omniduplex.event"] == "worker.capacity_rejected" for a in records), 1)
+
+    def test_configured_headers_precedence_and_invalid_values(self):
+        for generic, specific, expected in (
+            ("Authorization=Basic%20Zm9vOmJhcg==", "", {"authorization": "Basic Zm9vOmJhcg=="}),
+            ("Authorization=obsolete,X-Old=old", "X-Api-Key=new%2Btoken",
+             {"x-api-key": "new+token"}),
+            ("", "", {}),
+        ):
+            with self.subTest(expected=expected), patch.dict(os.environ, {
+                "OTEL_EXPORTER_OTLP_HEADERS": generic, "OTEL_EXPORTER_OTLP_LOGS_HEADERS": specific,
+            }):
+                self.assertEqual(otel_logs._configured_headers("https://collector.example/v1/logs"), expected)
+        invalid_headers = (
+            f"Host={SECRET}", f"%48ost={SECRET}", f"Cookie={SECRET}", f"Proxy-Authorization={SECRET}",
+            f"X-Forwarded-Host={SECRET}", f"X-HTTP-Method-Override={SECRET}", f"Content-Type={SECRET}",
+            f"Transfer-Encoding={SECRET}", f"Traceparent={SECRET}", f"Authorization={SECRET}%0d%0a",
+            f"Authorization={SECRET}%xx", f"Authorization={SECRET},authorization=second",
+            f"Authorization={SECRET};metadata", f"Authorization={SECRET}\n",
+            "Authorization=", f"Malformed-{SECRET}",
+        )
+        for index, invalid in enumerate(invalid_headers):
+            with self.subTest(case=index), patch.dict(os.environ, {
+                "OTEL_EXPORTER_OTLP_ENDPOINT": "https://collector.example",
+                "OTEL_EXPORTER_OTLP_LOGS_HEADERS": invalid,
+            }):
+                with self.assertRaises(ValueError):
+                    otel_logs._configured_headers("https://collector.example/v1/logs")
+                with self.assertLogs(otel_logs.__name__, "WARNING") as output:
+                    self.assertFalse(otel_logs.configure("cascade"))
+                self.assertNotIn(SECRET, str(output.output))
+        with patch.dict(os.environ, {
+            "OTEL_EXPORTER_OTLP_ENDPOINT": "http://10.10.10.20:4318",
+            "OTEL_EXPORTER_OTLP_LOGS_HEADERS": f"Authorization={SECRET}",
+        }):
+            with self.assertRaises(ValueError):
+                otel_logs._configured_headers("http://10.10.10.20:4318/v1/logs")
+            with self.assertLogs(otel_logs.__name__, "WARNING") as output:
+                self.assertFalse(otel_logs.configure("cascade"))
+            self.assertNotIn(SECRET, str(output.output))
+
+    def test_no_redirect_or_sensitive_upstream_body_and_generic_header(self):
+        captured = []
+        class Receiver(BaseHTTPRequestHandler):
+            def do_POST(self):
+                captured.append((self.path, self.headers.get("Authorization"),
+                                 self.rfile.read(int(self.headers["Content-Length"]))))
+                if self.path == "/v1/logs" and len(captured) == 1:
+                    self.send_response(307, SECRET)
+                    self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/unexpected")
+                elif self.path == "/v1/logs":
+                    self.send_response(403, SECRET)
+                else:
+                    self.send_response(200)
+                self.end_headers()
+                try:
+                    self.wfile.write(SECRET.encode())
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+            def log_message(self, *args):
+                pass
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Receiver) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                with patch.dict(os.environ, {
+                    "OTEL_EXPORTER_OTLP_ENDPOINT": f"http://127.0.0.1:{server.server_port}",
+                    "OTEL_EXPORTER_OTLP_HEADERS": f"Authorization={SECRET}",
+                    "OTEL_EXPORTER_OTLP_LOGS_HEADERS": "",
+                }):
+                    with self.assertLogs(otel_logs.__name__, "WARNING") as output:
+                        self.assertTrue(otel_logs.configure("tts"))
+                        otel_logs.emit("tts", "runtime.started")
+                        otel_logs.shutdown("tts", stopping=False)
+                    self.assertIn("HTTP 307", str(output.output))
+                    self.assertNotIn(SECRET, str(output.output))
+                # No headers in default configuration, and no fallback to signal-specific
+                # traces/metrics env or ambient user credentials.
+                with patch.dict(os.environ, {
+                    "OTEL_EXPORTER_OTLP_ENDPOINT": f"http://127.0.0.1:{server.server_port}",
+                    "OTEL_EXPORTER_OTLP_HEADERS": "",
+                    "OTEL_EXPORTER_OTLP_LOGS_HEADERS": "",
+                    "OTEL_EXPORTER_OTLP_METRICS_HEADERS": f"Authorization={SECRET}",
+                }):
+                    with self.assertLogs(otel_logs.__name__, "WARNING") as output:
+                        self.assertTrue(otel_logs.configure("tts"))
+                        otel_logs.emit("tts", "runtime.started")
+                        otel_logs.shutdown("tts", stopping=False)
+                    self.assertIn("HTTP 403", str(output.output))
+                    self.assertNotIn(SECRET, str(output.output))
+            finally:
+                server.shutdown()
+                thread.join()
+        self.assertEqual([(p, h) for p, h, _ in captured],
+                         [("/v1/logs", SECRET), ("/v1/logs", None)])
+        self.assertTrue(all(SECRET.encode() not in wire for _, _, wire in captured))
 
     def test_overload_never_calls_exporter_on_request_thread(self):
         release, entered = threading.Event(), threading.Event()

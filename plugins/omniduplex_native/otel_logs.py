@@ -2,12 +2,14 @@
 import asyncio
 from contextlib import asynccontextmanager
 from functools import lru_cache
+import ipaddress
 import logging
 import math
 import os
+import re
 import threading
 import time
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 logger = logging.getLogger(__name__)
 SCOPE = "omniduplex.native.operational"
@@ -57,34 +59,120 @@ def _endpoint():
     return urlunsplit((parts.scheme, parts.netloc, parts.path.rstrip("/") + "/v1/logs", "", ""))
 
 
+# Explicitly configured transport headers only. HTTP routing, framing, ambient
+# credentials and tracing context cannot be overridden by this configuration.
+_HEADER_TOKEN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+_BAD_ESCAPE = re.compile(r"%(?![0-9A-Fa-f]{2})")
+_RESERVED_HEADERS = frozenset({
+    "host", "connection", "keep-alive", "transfer-encoding", "te", "trailer",
+    "upgrade", "expect", "forwarded", "via", "cookie", "set-cookie", "referer",
+    "origin", "user-agent", "accept", "accept-encoding", "traceparent",
+    "tracestate", "baggage", "x-real-ip", "x-http-method-override",
+    "x-http-method", "x-method-override",
+})
+_RESERVED_PREFIXES = ("content-", "proxy-", "x-forwarded-", "x-original-", "x-rewrite-", "sec-")
+
+
+def _decode_header_part(part):
+    if _BAD_ESCAPE.search(part) or ";" in part:
+        raise ValueError("Invalid OTLP header configuration")
+    return unquote(part, encoding="utf-8", errors="strict")
+
+
+def _configured_headers(endpoint):
+    """Read the explicit Logs-specific list, otherwise the generic OTLP list."""
+    raw = (os.getenv("OTEL_EXPORTER_OTLP_LOGS_HEADERS")
+           or os.getenv("OTEL_EXPORTER_OTLP_HEADERS") or "")
+    if not raw:
+        return {}
+    if len(raw) > 8192:
+        raise ValueError("Invalid OTLP header configuration")
+    parts = urlsplit(endpoint)
+    if parts.scheme != "https":
+        # Do not transmit configured credentials unencrypted outside a local
+        # process boundary. A remote Collector must use verified HTTPS.
+        host = parts.hostname
+        try:
+            local = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            local = host == "localhost"
+        if not local:
+            raise ValueError("Authenticated OTLP requires HTTPS or loopback")
+    headers = {}
+    for item in raw.split(","):
+        key, sep, value = item.partition("=")
+        if not sep:
+            raise ValueError("Invalid OTLP header configuration")
+        key = _decode_header_part(key.strip()).lower()
+        value = _decode_header_part(value.strip())
+        if (not _HEADER_TOKEN.fullmatch(key) or "%" in key or key in _RESERVED_HEADERS
+                or key.startswith(_RESERVED_PREFIXES) or key in headers
+                or not value or value != value.strip()
+                or any(not 32 <= ord(char) <= 126 for char in value)
+                or any(ord(char) < 32 or ord(char) == 127 for char in item)):
+            raise ValueError("Invalid OTLP header configuration")
+        headers[key] = value
+    return headers
+
+
 def _make_exporter(endpoint):
     import requests
     try:
-        from opentelemetry.exporter.otlp.proto.http.log_exporter import OTLPLogExporter
+        from opentelemetry.exporter.otlp.proto.common.log_encoder import encode_logs
     except ImportError:  # SDK 1.35
-        from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
+        from opentelemetry.exporter.otlp.proto.common._log_encoder import encode_logs
 
-    # requests normalizes the operator-provided host and URL encoding (e.g. IPv6).
+    # The SDK HTTP exporter may parse ambient headers and log untrusted
+    # response bodies. Keep its protobuf encoder, but own the transport so
+    # configured secrets never enter SDK diagnostics or redirect requests.
+    headers = _configured_headers(endpoint)
+    headers["Content-Type"] = "application/x-protobuf"
     expected_url = requests.Request("POST", endpoint).prepare().url
     ca = os.getenv("OTEL_EXPORTER_OTLP_CERTIFICATE") or True
+    _, export = _sdk()
+    exporter_type = getattr(export, "LogRecordExporter", None) or export.LogExporter
+    result_type = getattr(export, "LogRecordExportResult", None) or export.LogExportResult
 
-    class LogsSession(requests.Session):
-        def send(self, request, **kwargs):
-            if request.url != expected_url or request.method != "POST":
-                raise ValueError("Unexpected native logs destination")
-            # Some SDK versions merge inherited OTEL headers even when headers
-            # are explicit. Enforce the final wire allowlist after preparation.
-            for name in list(request.headers):
-                if name.lower() not in ("content-type", "content-length", "content-encoding"):
-                    request.headers.pop(name)
-            kwargs.update(allow_redirects=False, verify=ca, cert=None, proxies={})
-            return super().send(request, **kwargs)
+    class SafeLogsExporter(exporter_type):
+        def __init__(self):
+            self.adapter = requests.adapters.HTTPAdapter(max_retries=0)
+            self.closed = False
 
-    session = LogsSession()
-    session.trust_env = False
-    return OTLPLogExporter(endpoint=expected_url, timeout=1, session=session,
-                           headers={"Content-Type": "application/x-protobuf"})
+        def export(self, batch):
+            if self.closed:
+                return result_type.FAILURE
+            try:
+                wire = encode_logs(batch).SerializeToString()
+                if len(wire) > 65536:
+                    logger.warning("OmniDuplex safe OTLP logs batch exceeds limit")
+                    return result_type.FAILURE
+                request = requests.Request("POST", expected_url, data=wire, headers=headers).prepare()
+                if request.url != expected_url or request.method != "POST":
+                    raise ValueError("Unexpected native logs destination")
+                # Direct adapter send: no Session cookies, netrc, inherited
+                # proxy configuration, client certs, redirects or retry POSTs.
+                response = self.adapter.send(request, stream=True, timeout=1,
+                                             verify=ca, cert=None, proxies={})
+                try:
+                    if response.status_code == 200:
+                        return result_type.SUCCESS
+                    logger.warning("OmniDuplex safe OTLP logs rejected (HTTP %d)", response.status_code)
+                finally:
+                    # An upstream error response could echo the auth header;
+                    # do not read or include the body, headers or reason.
+                    response.close()
+            except Exception:
+                logger.warning("OmniDuplex safe OTLP logs transport failed")
+            return result_type.FAILURE
 
+        def force_flush(self, timeout_millis=10000):
+            return True
+
+        def shutdown(self, timeout_millis=30000, **kwargs):
+            self.closed = True
+            self.adapter.close()
+
+    return SafeLogsExporter()
 
 class _Sink:
     def __init__(self, component, exporter):

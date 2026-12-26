@@ -52,6 +52,7 @@ class LogsOnlyTests(unittest.TestCase):
                         "OMNI_OTEL_SAMPLE_RATIO":"invalid-retired-value",
                         "OMNI_OTEL_INCLUDE_REQUEST_ID":"1",
                         "OTEL_EXPORTER_OTLP_HEADERS":"Authorization=private-obsolete-header",
+                        "OTEL_EXPORTER_OTLP_LOGS_HEADERS":"Authorization=Bearer%20fixture-collector-key",
                         "OMNI_EXPERIMENTAL_CASCADE":"1"}))
                     stack.enter_context(patch.object(otel_logs, "_sinks", {}))
                     constructors = [
@@ -118,7 +119,9 @@ class LogsOnlyTests(unittest.TestCase):
         self.assertTrue(captured)
         for path, headers, wire in captured:
             self.assertEqual(path,"/otlp/v1/logs")
-            self.assertNotIn("authorization",{k.lower() for k in headers})
+            self.assertEqual({k.lower(): v for k, v in headers.items()}.get("authorization"),
+                             "Bearer fixture-collector-key")
+            self.assertNotIn(b"fixture-collector-key", wire)
             self.assertNotIn(b"private",wire)
             self.assertNotIn(b"fixture",wire)
             for resource in ExportLogsServiceRequest.FromString(wire).resource_logs:
