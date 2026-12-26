@@ -8,6 +8,7 @@ import json
 import os
 import re
 import ssl
+import stat
 import sys
 from urllib.parse import urlsplit, urlencode
 
@@ -38,7 +39,42 @@ class DiagnosticError(Exception):
     """Messages here are fixed, controlled diagnostics; never echo upstream data."""
 
 
+CONFIG_KEYS = frozenset({
+    "OD_LOKI_QUERY_URL", "OD_LOKI_QUERY_GRAFANA_UID", "OD_LOKI_QUERY_AUTHORIZATION",
+    "OD_LOKI_QUERY_API_KEY", "OD_LOKI_QUERY_TENANT", "OD_LOKI_QUERY_CA_FILE",
+})
+
+
+def operator_config(env):
+    """Read only the owner-selected private config file, never discover secrets."""
+    path = env.get("OD_LOKI_QUERY_CONFIG")
+    if not path:
+        return env
+    if os.name != "posix" or not hasattr(os, "O_NOFOLLOW"):
+        raise DiagnosticError("Private config file mode requires POSIX; use injected environment instead")
+    if any(env.get(k) for k in CONFIG_KEYS):
+        raise DiagnosticError("Use either private config file or injected query variables, not both")
+    try:
+        if not os.path.isabs(path):
+            raise ValueError()
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as f:
+            info = os.fstat(f.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise ValueError()
+            body = f.read(16385)
+            if len(body) > 16384:
+                raise ValueError()
+        values = json.loads(body)
+        if not isinstance(values, dict) or not set(values) <= CONFIG_KEYS or not all(isinstance(v, str) for v in values.values()):
+            raise ValueError()
+        return values
+    except (OSError, ValueError, UnicodeError, RecursionError):
+        raise DiagnosticError("Private Loki config unavailable or invalid; require owner-only regular JSON file") from None
+
+
 def config(env):
+    env = operator_config(env)
     base = env.get("OD_LOKI_QUERY_URL", "")
     if not base:
         raise DiagnosticError("OD_LOKI_QUERY_URL is not configured")
