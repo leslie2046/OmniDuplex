@@ -14,7 +14,7 @@ from app.api_route_proof import ASR_ACK_FIELD, ASR_ROUTE_FIELD, ROUTE_FIELD
 from app.protocol import LLM_ACK_FIELD
 from app.config import Settings
 from app.main import create_app
-from tests.test_access import change, profile, setup, signin
+from tests.test_access import change, profile, setup, signin, legacy_app
 from tests.test_gateway import assert_closed
 from tests.test_managed_api_routes import descriptor, settings, ASR_TOKEN, SIGNING, TOKEN, AUTH
 
@@ -107,14 +107,28 @@ def test_managed_asr_binding_ack_rotation_and_scope(setup, monkeypatch):
             assert local.is_success, local.text
             assert local.json()["provider_model_id"] == "local-llm"
             assert local.json()["asr_model_id"] == selected
-            assert member.patch(APPS+"/"+local.json()["id"], json={
-                "name": local.json()["name"], "version": local.json()["version"],
-                "model": "aura", "enabled": True}).json()["asr_model_id"] is None
+            local_path = APPS+"/"+local.json()["id"]
+            defaults = member.get(local_path+"/defaults").json()
+            # Both the local and standard API ASR routes qualify for the new
+            # default. Switching to AURA requires explicitly changing it.
+            assert defaults["defaults"]["overlap_policy"] == "semantic_interrupt"
+            requested = {"name": local.json()["name"], "version": defaults["version"],
+                         "model": "aura", "enabled": True}
+            rejected = member.patch(local_path, json=requested)
+            assert rejected.status_code == 422
+            assert rejected.json()["detail"] == "semantic_interrupt_route_unsupported"
+            saved = member.patch(local_path+"/configuration", json={"version": defaults["version"],
+                                  "defaults":{"overlap_policy":"barge_in_on_speech"}})
+            assert saved.is_success, saved.text
+            requested["version"] = member.get(local_path+"/defaults").json()["version"]
+            changed = member.patch(local_path, json=requested)
+            assert changed.is_success, changed.text
+            assert changed.json()["asr_model_id"] is None
         split = member.post(APPS,json={**spec, "name": "local LLM remote ASR", "provider_model_id": None})
         assert split.is_success, split.text
         assert split.json()["provider_model_id"] is None and split.json()["asr_model_id"] == asr["id"]
         assert member.delete(APPS+"/"+split.json()["id"]+"?version=1").is_success
-        response = member.post(APPS,json=spec)
+        response = legacy_app(cfg, member, spec)
         assert response.is_success,response.text
         app = response.json()
         assert app["asr_model_id"] == asr["id"]
@@ -124,7 +138,7 @@ def test_managed_asr_binding_ack_rotation_and_scope(setup, monkeypatch):
                                              "version":app["version"],"provider_model_id":llm["id"]})
         assert result.is_success and result.json()["asr_model_id"] == asr["id"]
         app = result.json()
-        local = member.post(APPS,json={"name":"local-asr","model":"cascade",
+        local = legacy_app(cfg, member, {"name":"local-asr","model":"cascade",
                                        "provider_model_id":llm["id"]}).json()
         remote_key = member.post(app_path+"/keys",json={"name":"sdk"}).json()["secret"]
         local_key = member.post(APPS+"/"+local["id"]+"/keys",json={"name":"sdk"}).json()["secret"]

@@ -68,8 +68,19 @@ def test_persisted_app_strategy_reaches_real_gateway_without_private_client_fiel
         root = "/api/me/apps/" + created.json()["id"]
         view = client.get(root + "/defaults").json()
         assert view["semantic_interrupt_supported"]
-        assert view["defaults"]["overlap_policy"] is None
+        assert view["defaults"]["overlap_policy"] == APP_POLICY
+        assert view["defaults"]["allow_override"] is True
         key = client.post(root+"/keys", json={"name": "fixture-sdk"}).json()["secret"]
+        proxy = stack.enter_context(TestClient(create_app(cfg)))
+        auth = {"authorization": "Bearer " + key}
+        with proxy.websocket_connect("/v1/realtime", headers=auth) as ws:
+            ws.send_json(OPEN)
+            assert ws.receive_json()["session"][SEMANTIC_INTERRUPT] is True
+        with proxy.websocket_connect("/v1/realtime", headers=auth) as ws:
+            ws.send_json({"type":"session.update","session":{"modalities":["text"],"turn_detection":None}})
+            ack = ws.receive_json()["session"]
+            assert ack.get(SEMANTIC_INTERRUPT) is not True
+            assert received[-1]["session"]["turn_detection"] is None
         saved = client.patch(root+"/configuration", json={"version": view["version"], "defaults":{
             "overlap_policy": APP_POLICY, "allow_override": False, "vad_mode": "server_vad",
         }})
@@ -85,8 +96,6 @@ def test_persisted_app_strategy_reaches_real_gateway_without_private_client_fiel
             "version":view["version"]})
         assert model_change.status_code == 422
         assert model_change.json()["detail"] == "semantic_interrupt_route_unsupported"
-        proxy = stack.enter_context(TestClient(create_app(cfg)))
-        auth = {"authorization":"Bearer " + key}
 
         def browser():
             assert client.post("/v1/realtime/tickets", json={"app_id": created.json()["id"]}).status_code == 204
@@ -162,8 +171,51 @@ def test_unsupported_apps_cannot_save_semantic_interruption(setup):
         root = "/api/me/apps/"+app["id"]
         view = client.get(root+"/defaults").json()
         assert view["semantic_interrupt_supported"] is False
+        assert view["defaults"]["overlap_policy"] is None
         rejected = client.patch(root+"/configuration", json={"version":view["version"],"defaults":{
             "overlap_policy":APP_POLICY,
         }})
         assert rejected.status_code == 422
         assert rejected.json()["detail"] == "semantic_interrupt_route_unsupported"
+
+@pytest.mark.parametrize("policy", [None, "barge_in_on_speech", "listen_only"])
+def test_existing_app_policy_is_preserved_on_edit_and_reset(setup, policy):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+    from app.models import Application
+    from tests.test_access import legacy_app
+
+    setup.cascade_upstream = "ws://127.0.0.1:19000/v1/realtime"
+    client = signin(setup, "owner")
+    app = legacy_app(setup, client, {"name":"existing", "model":"cascade"}).json()
+    root = "/api/me/apps/" + app["id"]
+    engine = create_engine(setup.database_url.get_secret_value())
+    try:
+        with Session(engine) as db, db.begin():
+            row = db.get(Application, app["id"])
+            if policy is not None:
+                row.session_defaults = {**row.session_defaults, "overlap_policy": policy}
+    finally:
+        engine.dispose()
+    before = client.get(root + "/defaults").json()
+    assert before["defaults"]["overlap_policy"] == policy
+    assert before["service_defaults"]["overlap_policy"] == "barge_in_on_speech"
+    result = client.patch(root, json={"name":"renamed","model":"cascade","enabled":True,"version":before["version"]})
+    assert result.is_success, result.text
+    view = client.get(root + "/defaults").json()
+    assert view["defaults"]["overlap_policy"] == policy
+    reset = client.patch(root + "/configuration", json={"version":view["version"],"defaults":{}})
+    assert reset.is_success, reset.text
+    assert client.get(root + "/defaults").json()["defaults"]["overlap_policy"] is None
+
+def test_new_app_respects_text_only_service_default(setup):
+    from app.session_defaults import ServiceSessionDefaults
+    setup.cascade_upstream = "ws://127.0.0.1:19000/v1/realtime"
+    setup.session_defaults = {"cascade":ServiceSessionDefaults(output_audio=False, output_text=True)}
+    client = signin(setup,"owner")
+    created = client.post("/api/me/apps",json={"name":"text-only","model":"cascade"})
+    assert created.is_success,created.text
+    view = client.get("/api/me/apps/"+created.json()["id"]+"/defaults").json()
+    assert view["semantic_interrupt_supported"]
+    assert view["service_defaults"]["output_audio"] is False
+    assert view["defaults"]["overlap_policy"] is None

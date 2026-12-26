@@ -13,7 +13,7 @@ from app.main import create_app
 from app.config import InferenceMonitor
 from app.models import RealtimeSession
 from app.protocol import NATIVE_MODELS, to_native
-from tests.test_access import change, profile, setup, signin
+from tests.test_access import change, profile, setup, signin, legacy_app
 
 
 @pytest.fixture
@@ -102,7 +102,7 @@ def test_browser_stream(setup, gateway):
     proxy, model = gateway
     client = signin(setup, "owner")
     user_id = profile(client)["id"]
-    app = client.post("/api/me/apps", json={"name": "voice", "model": model}).json()
+    app = legacy_app(setup, client, {"name": "voice", "model": model}).json()
     assert client.post("/v1/realtime/tickets", json={"app_id": app["id"]}).status_code == 204
     headers = {"origin": setup.origin, "cookie": "; ".join(
         f"{name}={value}" for name, value in client.cookies.items())}
@@ -127,7 +127,7 @@ def test_browser_stream(setup, gateway):
 def test_sdk_stream(setup, gateway):
     proxy, model = gateway
     client = signin(setup, "owner")
-    app = client.post("/api/me/apps", json={"name": "voice", "model": model}).json()
+    app = legacy_app(setup, client, {"name": "voice", "model": model}).json()
     keys = "/api/me/apps/" + app["id"] + "/keys"
     issued = client.post(keys, json={"name": "sdk"}).json()
     key_id = issued["key"]["id"]
@@ -290,7 +290,7 @@ def test_capacity_rejects_browser_without_consuming_ticket(setup, gateway):
     client = signin(setup, "owner")
     assert client.patch("/api/admin/settings", json={"version":0,"site_name":"OmniDuplex",
         "auto_approve":False,"max_sessions":1}).is_success
-    app = client.post("/api/me/apps",json={"name":"capacity","model":model}).json()
+    app = legacy_app(setup, client, {"name":"capacity","model":model}).json()
     key = client.post("/api/me/apps/"+app["id"]+"/keys",json={"name":"sdk"}).json()
     assert client.post("/v1/realtime/tickets",json={"app_id":app["id"]}).is_success
     browser_headers = {"origin":setup.origin, "cookie":"; ".join(
@@ -323,7 +323,7 @@ def test_maintenance_drains_without_disconnecting_and_blocks_new_admission(setup
             gateway_upstream=setup.upstream_for(model))}
     admin=signin(setup,"owner")
     member=signin(setup,"member")
-    app=admin.post("/api/me/apps",json={"name":"maintenance","model":model}).json()
+    app=legacy_app(setup, admin, {"name":"maintenance","model":model}).json()
     key=admin.post("/api/me/apps/"+app["id"]+"/keys",json={"name":"sdk"}).json()
     sdk={"authorization":"Bearer "+key["secret"]}
     assert admin.post("/v1/realtime/tickets",json={"app_id":app["id"]}).status_code==204
@@ -389,7 +389,7 @@ def test_environment_defaults_and_reset(setup, gateway, monkeypatch):
     setup.judge_defaults = configured.judge_defaults
     proxy, model = gateway
     client = signin(setup, "owner")
-    app = client.post("/api/me/apps", json={"name": "inherit", "model": model}).json()
+    app = legacy_app(setup, client, {"name": "inherit", "model": model}).json()
     root = "/api/me/apps/" + app["id"]
     initial = client.get(root + "/defaults").json()
     assert initial["stage_defaults"]["judge"]["max_tokens"] == 2
@@ -417,7 +417,7 @@ def test_environment_defaults_and_reset(setup, gateway, monkeypatch):
 def test_app_smart_turn_save_relay_lock_and_legacy_roundtrip(setup, gateway):
     proxy, model = gateway
     client = signin(setup, "owner")
-    app = client.post("/api/me/apps", json={"name": "端点测试", "model": model}).json()
+    app = legacy_app(setup, client, {"name": "端点测试", "model": model}).json()
     root = "/api/me/apps/" + app["id"]
     auth = {"authorization": "Bearer " + client.post(root + "/keys", json={"name": "sdk"}).json()["secret"]}
     original = client.get(root + "/defaults").json()
@@ -535,7 +535,7 @@ def test_shared_playground_actor_and_private_messages(setup, gateway):
     assert change(owner, profile(visitor), "approve").is_success
     assert change(owner, profile(bystander), "approve").is_success
     visitor_id, other_id = profile(visitor)["id"], profile(bystander)["id"]
-    app = owner.post("/api/me/apps", json={"name": "shared", "model": model}).json()
+    app = legacy_app(setup, owner, {"name": "shared", "model": model}).json()
     aid = app["id"]
     path = "/api/me/apps/" + aid
     assert pending.post("/v1/realtime/tickets", json={"app_id": aid}).status_code == 403
@@ -601,7 +601,7 @@ def test_sdk_connection_identity_dedupes_by_app_and_displays_default(setup, gate
     owner, b, c = (signin(setup, sub) for sub in ("owner", "visitor-b", "visitor-c"))
     for browser in (b, c):
         assert change(owner, profile(browser), "approve").is_success
-    aids = [owner.post("/api/me/apps", json={"name": name, "model": model}).json()["id"]
+    aids = [legacy_app(setup, owner, {"name": name, "model": model}).json()["id"]
             for name in ("app-one", "app-two")]
     keys = [[owner.post(f"/api/me/apps/{aid}/keys", json={"name": str(i)}).json()["secret"]
              for i in range(2)] for aid in aids]

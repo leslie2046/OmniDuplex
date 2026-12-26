@@ -385,6 +385,14 @@ def router(database, current, cfg):
             if supports_smart_turn(item, binding) and service.vad_mode == "semantic_vad":
                 item.session_defaults = {"smart_turn": SmartTurnOverride(
                     preset="balanced", preset_version="console_v1").model_dump(exclude_none=True)}
+            # Persist the new-app default only, not a service-level override
+            # or migration of existing applications. This only establishes
+            # route eligibility; the actual Head must still acknowledge it.
+            # An app-wide text-only output default is not yet supported by
+            # the authenticated SDK's semantic open contract.
+            if supports_semantic_interrupt(db, item, binding) and service.output_audio is not False:
+                item.session_defaults = {**(item.session_defaults or {}),
+                                         "overlap_policy": "semantic_interrupt"}
         return save(db, item, "app.create", user)
 
     @api.patch("/{app_id}")
