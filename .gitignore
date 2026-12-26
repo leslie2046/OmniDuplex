@@ -25,3 +25,6 @@ __pycache__/
 .env.pipeline
 
 /deploy/native/capacity-state/
+
+# Local black-box acceptance reports (no production data)
+/acceptance-results/

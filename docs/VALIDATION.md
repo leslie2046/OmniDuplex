@@ -79,3 +79,77 @@ sh scripts/pipeline.sh cascade smoke --isolation
 使用两套只供测试的应用，允许客户端工具、文本输出及音色参数，关闭与探针无关的 MCP。两路均完成 isolation_probe 调用后，脚本分别提供随机校验码。续轮必须只返回本会话的值，两轮都须有对应 LLM 路由证据。模型未按要求调用或复述也会失败，需查看报告区分原因。语音使用 Vivian、Ryan 和不同指令，交换 listen_only 与 barge_in_on_speech 设置，在终态后继续监听 500 ms。网关对取消、已结束或已替换的响应过滤流式输出，按连接维护工具归属。每连接最多记录 4096 个响应 ID 和 4096 个调用 ID，跨轮复用这些 ID 会拒绝处理。
 
 CI 在 PostgreSQL 上通过两个独立连接池争抢同一地址的最后一个名额，覆盖心跳过期、过期后续租、重复关闭、握手失败与重新准入。测试仅替换供应商绑定解析。现场仍需核对实际副本、回听 WAV、检查多轮历史，使用真实播放和连续麦克风输入验证重叠说话、增量合成及打断。显式 commit、手动取消和有限观察窗口不能替代这些验证。按能力在本地 LLM 离线时独立调度 API 归入 P4。
+
+## Realtime 系统级黑盒自动验收
+
+独立入口 `python scripts/realtime-acceptance.py` 通过 SDK 应用 Key 连接 **Console Gateway**（不是 Native Head 直连）。无需 GPU、Docker 或数据库管理权限即可在另一台机器上启动测试客户端，也不需要额外的 AI 判分器。保留上述 Native、MiniCPM-o 以及共享 Stage 专项工具，不以此入口替代独立的真实 GPU、混合模型路由、资源和物理播放验证。
+
+### 三层执行环境
+
+1. **Offline**：CI 和本地 unittest 启动临时 loopback WebSocket fixture，模拟成功、乱序、错误答案、鉴权失败、迟到帧、超时、连接释放等，验证判分器本身。这不验证实际 Gateway 或模型。
+2. **Staging**：操作者提供隔离的测试 Gateway，优先使用可控、无副作用的测试后端。脚本不创建应用、不部署 stub、不替操作者验证供应商是否真的被替换；`--mode staging` 是操作者声明，不保证免费。
+3. **Live 模型测试**：操作者提供独占测试应用，实际使用其 ASR/LLM/TTS 绑定，本阶段仅文本输出产生实际 LLM 调用；API LLM 可能计费。禁止自动对生产或未知目标运行。显式授权目标与费用预算后才执行。脚本不创建/修改 API Key 或容量，不启动/重启服务，不调用管理接口。
+
+### 前置条件及命令
+
+Python 3.11+，安装 `websockets==16.0`。使用全级联 `cascade` 测试应用，**不配置任何 MCP、云端或其他外部副作用工具**，允许文本模态、显式手动生成、至少一轮历史。建议测试专用低成本模型、短回复输出上限、供应商限额及独立资源；普通真实应用可能因系统提示词/历史设置导致答案不符合探针预期，报告模型行为失败不是协议错误。默认 smoke 及 concurrency 至少保留 2 个会话名额，容量专项则是专用 Gateway/Head/Stage 上限 1 的环境。不要变更真实部署的容量来满足测试。
+
+先列出并预览执行计划，不需要 Key，也不会发请求：
+
+```sh
+python -m pip install 'websockets==16.0'
+python scripts/realtime-acceptance.py --list
+python scripts/realtime-acceptance.py --dry-run
+python -m unittest discover -s tests -p test_realtime_acceptance.py -v
+```
+
+实际运行时，通过执行环境已有 secret 注入 `OD_REALTIME_TEST_API_KEY`。例如本地 bash 临时输入（关闭 shell trace，避免 Key 写入 shell 历史、仓库、CI 工件、报告或聊天）：
+
+```bash
+set +x
+read -rsp '专用测试应用 API Key: ' OD_REALTIME_TEST_API_KEY; echo
+export OD_REALTIME_TEST_API_KEY
+python scripts/realtime-acceptance.py \
+  --url 'wss://<test-gateway>/v1/realtime' \
+  --mode staging --confirm-test-target --suite smoke
+result=$?
+unset OD_REALTIME_TEST_API_KEY
+echo "exit code: $result"
+```
+
+将 `<test-gateway>` 替换为已经授权的测试域名。真实模型测试将 `--mode staging` 改为 `--mode live`。仅允许 WSS（TLS 验证保持开启），明文 WS 仅 `127.0.0.1` / `::1`，禁止 URL 内嵌用户信息或 Key，禁止自动跟随重定向和环境代理，程序不会自动打印 Key。测试进程读取的此变量不是部署环境变量，不修改任何 Console/Head/Worker 配置。
+
+默认 smoke 计划 8 次连接尝试、4 次输入轮生成机会、2 路并发，实际次数记录在报告；任何失败/阻塞后不继续后续用例、不自动重试或重发。用 `--max-turns`、`--max-connections`、`--timeout`（单用例）、`--global-timeout` 设置硬性客户端预算。计数在发送前保留，失败不返还；这些是**客户端尝试预算**，并不是供应商账单、模型内部重试或 Token 费用上限。必须同时依靠测试 App/供应商实际输出和费用限额。提高并发的上限为 8，需显式提高相应预算并确认专用测试目标容量。无音频上传。
+
+例如仅验证不触发生成的单槽准入和释放：
+
+```sh
+python scripts/realtime-acceptance.py \
+  --url 'wss://<test-gateway>/v1/realtime' \
+  --mode staging --confirm-test-target \
+  --suite capacity --expect-capacity 1 --max-turns 0 --max-connections 3
+```
+
+`--release-wait` 是关闭后等待 Gateway 清理租约的有限时间（默认 2 秒）；未再次准入则报告失败/阻塞，不持续重连探测。
+
+### 当前版本用例与判定
+
+| ID | 检查 | 通过条件 |
+| --- | --- | --- |
+| P01 | 缺 Key、随机无效 Key、正确 Key | 拒绝无效身份（HTTP 401/403 或 WS 1008），正确身份收到 `session.created` 与 `session.updated`，后者确认文本模态，不以建连即成功替代会话配置 |
+| P02 | 未知客户端事件、断开后重连 | 按 Gateway 当前 1008 策略拒绝非法事件，不生成响应；释放后新的会话正常建立 |
+| T01 | 算术 + 多轮历史 | 先正确回答 17+25，再准确复述仅首轮提供的随机校验码；关联用户项确认、响应 ID、增量与终态一致，不返回音频或调用工具 |
+| C01 | 多连接并发、会话隔离 | 所有会话 ready 后用 barrier 同时提交独立随机码任务；各自准确完成、不同 response ID，且观察到 response.created 至 response.done 的生命周期重叠 |
+| C02 | 单槽容量拒绝与释放 | 保持一个会话，第二个返回 capacity_exhausted/1013；释放后重新准入，不修改服务容量且无推理请求 |
+
+`--suite protocol` = P01/P02；`smoke` = P01/P02/T01/C01；`concurrency` = C01；`capacity` = C02。`--case T01` 等可单独选择（可重复参数选择多个不同 ID）。仅客户端观察到的生命周期重叠不能证明 GPU 调度实际重叠；若两轮过短不重叠，报告 BLOCKED，不能据此声称容量或 GPU 并发通过。逐轮终态后观察 250ms 检查迟到响应事件，且后续轮次继续检查旧 response ID；不是永久没有迟到帧的证明。当前只测 Cascade 文本；语音固定 WAV、流式/非流式 ASR、TTS PCM、模态热切换、主动/语义打断、Function 工具续推、provider 故障注入、量化发布等用例列为 `not_implemented`，本次通过不覆盖这些专项。
+
+### 机读报告与退出码
+
+每次运行输出独立 `acceptance-results/run-*/report.json`（可用 `--report-dir` 选择目录）。文件所在新目录仅当前用户可访问；默认不保存原始文本、音频、Base64、原始报错/URL、密钥或真实 ID，session/response 采用每次运行独立盐值的匿名关联；报告仅含安全事件分类、错误码白名单、预期是否相符、计数、耗时、状态与 runner SHA256。环境声明不是服务端镜像版本证明，需另行记录部署证据。首次文本、终态耗时均为**客户端**从 response.create 发送开始的观测，不能称为 Gateway ASR-final→首字 TTFT，更不等于模型推理或扬声器播放时间。
+
+- `0`：所选所有用例通过（`--list`、`--dry-run` 则仅列举/计划，无网络测试；区分报告状态 PLANNED）。
+- `1`：实际断言失败。按 case ID 与固定 reason 定位，未继续执行的用例单列 BLOCKED。
+- `2`：环境或预算阻塞、未观测必选证据、操作被取消。不能当作通过。
+
+CI 仅运行离线回放，不使用真实 Key。后续 AI 可读取报告自动定位和回归，但不得自动改变人工验收字段或将未覆盖的专项标为已验收。
