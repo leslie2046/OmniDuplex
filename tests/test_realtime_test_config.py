@@ -1,0 +1,265 @@
+"""The no-argument paths use only trusted local literal configuration."""
+import asyncio
+import base64
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+import wave
+
+from scripts import realtime_test_config as config
+from test_realtime_acceptance import Fixture, KEY
+from test_realtime_performance import trace
+from websockets.asyncio.server import serve
+
+ROOT = Path(__file__).resolve().parents[1]
+ENDPOINT = "ws://127.0.0.1:9/v1/realtime"
+PERF_LOCAL = "od_sk_local-fixture"
+PERF_API = "od_sk_api-fixture"
+
+
+def write_env(root, text):
+    path = root / ".env.test"
+    path.write_text(text, encoding="utf-8")
+    path.chmod(0o600)
+    return path
+
+
+def install_copy(root):
+    scripts = root / "scripts"
+    scripts.mkdir()
+    for filename in ("realtime-acceptance.py", "realtime-performance.py", "realtime_test_config.py"):
+        shutil.copyfile(ROOT / "scripts" / filename, scripts / filename)
+
+
+def clean_env(**overrides):
+    return {**{key: value for key, value in os.environ.items() if key not in config.ALLOWED}, **overrides}
+
+
+def wav_fixture(root):
+    path = root / "fixture.wav"
+    with wave.open(str(path), "wb") as wav:
+        wav.setparams((1, 2, 16000, 0, "NONE", ""))
+        wav.writeframes(b"\x01\x00" * 320)
+    return path
+
+
+def values_for_performance(endpoint=ENDPOINT):
+    return f"""OD_TEST_ENDPOINT={endpoint}
+OD_PERF_WAV=fixture.wav
+OD_PERF_SPEECH_END_SAMPLE=320
+OD_PERF_CONCURRENCY=1
+OD_PERF_REPEATS=1
+OD_PERF_WARMUP=0
+OD_PERF_TAIL_MS=2000
+OD_PERF_MAX_TURNS=2
+OD_PERF_TIMEOUT=5
+OD_PERF_MAX_RUN_SECONDS=20
+OD_PERF_LOCAL_KEY={PERF_LOCAL}
+OD_PERF_API_KEY={PERF_API}
+"""
+
+
+class LiteralConfig(unittest.TestCase):
+    def test_literal_no_interpolation_and_process_precedence(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = write_env(root, f"""# test
+OD_TEST_ENDPOINT="{ENDPOINT}"
+OD_PERF_LOCAL_KEY='{KEY}'
+OD_TEST_REPORT_DIR="folder $(touch harmless)"
+OD_ACCEPTANCE_MAX_TURNS=4
+""")
+            values = config.read_literal_file(path)
+            self.assertEqual(values["OD_TEST_REPORT_DIR"], "folder $(touch harmless)")
+            prepared = config.load_config("acceptance", root=root, environ={"OD_ACCEPTANCE_MAX_TURNS": "6"})
+            self.assertIn("--max-turns=6", prepared.argv)
+            self.assertIn("--dry-run", prepared.argv)
+            self.assertEqual(prepared.keys["OD_REALTIME_TEST_API_KEY"], KEY)
+            self.assertNotIn(KEY, repr(prepared))
+            self.assertFalse((root/"harmless").exists())
+
+    def test_missing_confirmation_and_invalid_values(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for body, reason in (
+                ("OD_TEST_RUN=1", "env_test_missing_OD_TEST_ENDPOINT"),
+                (f"OD_TEST_ENDPOINT={ENDPOINT}\nOD_TEST_RUN=1", "env_test_run_requires_confirmation"),
+                (f"OD_TEST_ENDPOINT={ENDPOINT}\nOD_TEST_RUN=yes", "env_test_invalid_boolean"),
+                (f"OD_TEST_ENDPOINT={ENDPOINT}\nOD_TEST_ENDPOINT=abc", "env_test_duplicate_option"),
+                ("SECRET_DO_NOT_PRINT=private", "env_test_unknown_option"),
+                ("export OD_TEST_RUN=1", "env_test_invalid_assignment"),
+                ('OD_TEST_ENDPOINT="unclosed', "env_test_invalid_quote"),
+            ):
+                write_env(root, body)
+                with self.subTest(reason=reason), self.assertRaisesRegex(config.TestConfigError, reason):
+                    config.load_config("acceptance", root=root, environ={})
+
+    def test_env_credentials_override_and_target_rebinding(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            write_env(root, f"OD_TEST_ENDPOINT={ENDPOINT}\nOD_TEST_RUN=1\nOD_TEST_CONFIRM_TARGET=1\n"
+                            f"OD_REALTIME_TEST_API_KEY={KEY}\n")
+            override = {"OD_TEST_ENDPOINT": "wss://alt.example.invalid/v1/realtime"}
+            with self.assertRaisesRegex(config.TestConfigError, "override_requires_env_confirmation"):
+                config.load_config("acceptance", root=root, environ=override)
+            override.update(OD_TEST_RUN="1", OD_TEST_CONFIRM_TARGET="1")
+            with self.assertRaisesRegex(config.TestConfigError, "override_requires_env_key"):
+                config.load_config("acceptance", root=root, environ=override)
+            override["OD_REALTIME_TEST_API_KEY"] = "od_sk_override-fixture"
+            prepared = config.load_config("acceptance", root=root, environ=override)
+            self.assertEqual(prepared.keys["OD_REALTIME_TEST_API_KEY"], "od_sk_override-fixture")
+            self.assertIn("--confirm-test-target", prepared.argv)
+            self.assertNotIn("--dry-run", prepared.argv)
+
+    def test_performance_unique_report_root_and_required_input(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            write_env(root, f"OD_TEST_ENDPOINT={ENDPOINT}\n")
+            with self.assertRaisesRegex(config.TestConfigError, "missing_OD_PERF_WAV"):
+                config.load_config("performance", root=root, environ={})
+            write_env(root, values_for_performance())
+            a = config.load_config("performance", root=root, environ={})
+            b = config.load_config("performance", root=root, environ={})
+            self.assertIsNotNone(a)
+            self.assertIn("--wav="+str(root/"fixture.wav"), a.argv)
+            self.assertNotEqual(a.argv, b.argv)
+            self.assertFalse((root/"test-results").exists())
+
+    @unittest.skipUnless(os.name == "posix", "POSIX file permission semantics")
+    def test_secret_file_permission_and_symlink(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = write_env(root, f"OD_PERF_LOCAL_KEY={KEY}")
+            path.chmod(0o644)
+            with self.assertRaisesRegex(config.TestConfigError, "permissions_use_chmod_600"):
+                config.read_literal_file(path)
+            path.rename(root/"other")
+            path.symlink_to(root/"other")
+            with self.assertRaisesRegex(config.TestConfigError, "symlink_not_allowed"):
+                config.read_literal_file(path)
+
+    def test_explicit_cli_ignores_file_and_bad_config_never_echoes_value(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            install_copy(root)
+            # Test that explicit flags don't acquire a standing dotenv authorization.
+            write_env(root, f"OD_TEST_ENDPOINT={ENDPOINT}\nOD_TEST_RUN=1\nOD_TEST_CONFIRM_TARGET=1\n"
+                            f"OD_ACCEPTANCE_MAX_TURNS={KEY}\n")
+            script = root/"scripts/realtime-acceptance.py"
+            result = subprocess.run([sys.executable, str(script)], cwd=root,
+                                    env=clean_env(), capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertNotIn(KEY, result.stdout+result.stderr)
+            self.assertIn("env_test_invalid_runner_option", result.stdout)
+            explicit = subprocess.run([sys.executable, str(script), "--dry-run"],
+                                      cwd=root, env=clean_env(), capture_output=True, text=True)
+            self.assertEqual(explicit.returncode, 0)
+            report = json.loads(explicit.stdout)
+            self.assertEqual(report["actual_connection_attempts"], 0)
+
+    def test_process_only_default_mode_no_network(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            install_copy(root)
+            result = subprocess.run([sys.executable, str(root/"scripts/realtime-acceptance.py")],
+                cwd=root, env=clean_env(OD_TEST_ENDPOINT=ENDPOINT), capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["status"], "PLANNED")
+
+
+class NoArgumentCLI(unittest.IsolatedAsyncioTestCase):
+    async def child(self, root, name, **env):
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable, str(root/"scripts"/name), cwd=str(root/"scripts"),
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            env=clean_env(**env),
+        )
+        out, err = await asyncio.wait_for(proc.communicate(), 25)
+        return proc.returncode, out.decode(), err.decode()
+
+    async def test_acceptance_no_args_and_configured_dry_run(self):
+        fixture = Fixture()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            install_copy(root)
+            async with serve(fixture, "127.0.0.1", 0) as server:
+                url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/realtime"
+                # Process key wins over wrong file key, defaults never run.
+                common = f"OD_TEST_ENDPOINT={url}\nOD_PERF_LOCAL_KEY=od_sk_wrong-fixture\n"
+                write_env(root, common)
+                code, out, err = await self.child(root, "realtime-acceptance.py")
+                self.assertEqual(code, 0, err)
+                self.assertEqual(json.loads(out)["status"], "PLANNED")
+                self.assertEqual(fixture.connections, 0)
+                write_env(root, common+"OD_TEST_RUN=1\nOD_TEST_CONFIRM_TARGET=1\n"
+                                     "OD_ACCEPTANCE_RELEASE_WAIT=0.1\n")
+                code, out, err = await self.child(root, "realtime-acceptance.py", OD_PERF_LOCAL_KEY=KEY)
+                self.assertEqual(code, 0, (out, err))
+            self.assertEqual(fixture.requests, 4)
+            report = json.loads(next((root/"test-results/acceptance").glob("run-*/report.json")).read_text())
+            self.assertEqual(report["status"], "PASS")
+            self.assertNotIn(KEY, json.dumps(report)+out+err)
+
+    async def test_performance_no_args_and_report(self):
+        calls = 0
+        async def handler(ws):
+            nonlocal calls
+            calls += 1
+            key = ws.request.headers.get("Authorization")
+            self.assertIn(key, ("Bearer "+PERF_LOCAL, "Bearer "+PERF_API))
+            profile = "local" if key == "Bearer "+PERF_LOCAL else "api"
+            session = "fixture-session-"+profile
+            first = json.loads(await ws.recv())["session"]
+            for kind in ("session.created", "session.updated"):
+                await ws.send(json.dumps({"type": kind, "session": {"id": session, **first}}))
+            replied = False
+            async for raw in ws:
+                event = json.loads(raw)
+                if event["type"] == "playback.ack":
+                    continue
+                self.assertEqual(event["type"], "input_audio_buffer.append")
+                if not replied:
+                    replied = True
+                    inp, rid = "fixture-input-"+profile, "fixture-response-"+profile
+                    await asyncio.sleep(.02)
+                    for row in (
+                        {"type": "input_audio_buffer.speech_stopped", "item_id": inp},
+                        {"type": "conversation.item.input_audio_transcription.completed", "item_id": inp, "transcript": "private"},
+                        {"type": "response.created", "response": {"id": rid}},
+                        {"type": "response.output_audio.delta", "response_id": rid, "sample_rate_hz": 24000,
+                         "delta": base64.b64encode(b"\x01\0"*100).decode()},
+                        {"type": "response.done", "response": {"id": rid, "status": "completed"}},
+                        {"type": "console.performance.response", "trace": trace(profile, rid, inp, session)},
+                    ):
+                        await ws.send(json.dumps(row))
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            install_copy(root)
+            wav_fixture(root)
+            async with serve(handler, "127.0.0.1", 0) as server:
+                url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/realtime"
+                common = values_for_performance(url)
+                write_env(root, common)
+                code, out, err = await self.child(root, "realtime-performance.py")
+                self.assertEqual(code, 0, err)
+                self.assertEqual(json.loads(out)["mode"], "dry_run")
+                self.assertEqual(calls, 0)
+                write_env(root, common+"OD_TEST_RUN=1\nOD_TEST_CONFIRM_TARGET=1\n")
+                code, out, err = await self.child(root, "realtime-performance.py")
+                self.assertEqual(code, 0, (out, err))
+            self.assertEqual(calls, 2)
+            report = next((root/"test-results/performance").glob("run-*/report.json"))
+            self.assertEqual(json.loads(report.read_text())["status"], "complete")
+            self.assertEqual({p.name for p in report.parent.iterdir()},
+                             {"report.json", "turns.csv", "stages.csv", "summary.csv"})
+            for key in (PERF_LOCAL, PERF_API):
+                self.assertNotIn(key, report.read_text()+out+err)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,177 @@
+"""Literal, project-local configuration for the two Realtime test runners.
+
+No shell evaluation, global environment mutation, or implicit network default.
+Only the no-argument invocation reads .env.test; explicit CLI remains isolated.
+"""
+from __future__ import annotations
+
+from contextlib import redirect_stderr
+from dataclasses import dataclass, field
+import io
+import os
+from pathlib import Path
+import re
+import stat
+import uuid
+
+ROOT = Path(__file__).resolve().parents[1]
+MAX_FILE = 32 * 1024
+KEYS = ("OD_REALTIME_TEST_API_KEY", "OD_PERF_LOCAL_KEY", "OD_PERF_API_KEY")
+COMMON = ("OD_TEST_ENDPOINT", "OD_TEST_RUN", "OD_TEST_CONFIRM_TARGET",
+          "OD_TEST_MODE", "OD_TEST_REPORT_DIR", *KEYS)
+ACCEPTANCE = {
+    "OD_ACCEPTANCE_SUITE": "--suite",
+    "OD_ACCEPTANCE_PARALLEL": "--parallel",
+    "OD_ACCEPTANCE_EXPECT_CAPACITY": "--expect-capacity",
+    "OD_ACCEPTANCE_TIMEOUT": "--timeout",
+    "OD_ACCEPTANCE_GLOBAL_TIMEOUT": "--global-timeout",
+    "OD_ACCEPTANCE_RELEASE_WAIT": "--release-wait",
+    "OD_ACCEPTANCE_MAX_TURNS": "--max-turns",
+    "OD_ACCEPTANCE_MAX_CONNECTIONS": "--max-connections",
+}
+PERFORMANCE = {
+    "OD_PERF_CONCURRENCY": "--concurrency",
+    "OD_PERF_REPEATS": "--repeats",
+    "OD_PERF_WARMUP": "--warmup",
+    "OD_PERF_TAIL_MS": "--tail-ms",
+    "OD_PERF_MAX_TURNS": "--max-turns",
+    "OD_PERF_MAX_RUN_SECONDS": "--max-run-seconds",
+    "OD_PERF_MAX_OUTPUT_TOKENS": "--max-output-tokens",
+    "OD_PERF_MAX_OUTPUT_SECONDS": "--max-output-seconds",
+    "OD_PERF_TIMEOUT": "--timeout",
+    "OD_PERF_TRACE_GRACE": "--trace-grace",
+}
+ALLOWED = set(COMMON) | set(ACCEPTANCE) | set(PERFORMANCE) | {
+    "OD_PERF_WAV", "OD_PERF_SPEECH_END_SAMPLE",
+}
+NAME = re.compile(r"[A-Z_][A-Z0-9_]*\Z")
+
+
+class TestConfigError(Exception):
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+def require(condition, code):
+    if not condition:
+        raise TestConfigError(code)
+
+
+@dataclass(frozen=True)
+class TestConfig:
+    argv: tuple[str, ...] = field(repr=False)
+    keys: dict[str, str] = field(repr=False)
+    report_base: Path = field(repr=False)
+
+
+def read_literal_file(path: Path):
+    """Read regular bounded UTF-8 file; quotes strip only, never expand."""
+    require(not path.is_symlink(), "env_test_symlink_not_allowed")
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except FileNotFoundError:
+        return {}
+    except OSError:
+        raise TestConfigError("env_test_unreadable") from None
+    try:
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            require(stat.S_ISREG(info.st_mode) and info.st_size <= MAX_FILE, "env_test_invalid_file")
+            raw = stream.read(MAX_FILE + 1)
+        require(len(raw) <= MAX_FILE, "env_test_too_large")
+        body = raw.decode("utf-8-sig")
+    except (OSError, UnicodeError):
+        raise TestConfigError("env_test_unreadable") from None
+    values = {}
+    for line in body.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        name, sep, value = line.partition("=")
+        name, value = name.strip(), value.strip()
+        require(sep and NAME.fullmatch(name), "env_test_invalid_assignment")
+        require(name in ALLOWED, "env_test_unknown_option")
+        require(name not in values, "env_test_duplicate_option")
+        if value.startswith(("'", '"')):
+            require(len(value) >= 2 and value.endswith(value[0]) and value[0] not in value[1:-1],
+                    "env_test_invalid_quote")
+            value = value[1:-1]
+        else:
+            require(not any(c in value for c in ("'", '"')), "env_test_invalid_quote")
+        require(len(value) <= 4096 and not any(ord(c) < 32 for c in value), "env_test_invalid_value")
+        values[name] = value
+    # Restrict persisted credentials on POSIX. Windows ACLs aren't expressed
+    # reliably by the POSIX mode bits, so document protecting that file there.
+    if os.name == "posix" and any(values.get(key) for key in KEYS):
+        require(not (info.st_mode & 0o077), "env_test_permissions_use_chmod_600")
+    return values
+
+
+def binary(values, name, default="0"):
+    value = values.get(name, default)
+    require(value in ("0", "1"), "env_test_invalid_boolean")
+    return value == "1"
+
+
+def load_config(kind, *, root=ROOT, environ=None):
+    """Map allowlisted config into the existing CLI; process env wins."""
+    require(kind in ("acceptance", "performance"), "env_test_invalid_runner")
+    root = Path(root)
+    file_values = read_literal_file(root / ".env.test")
+    source = os.environ if environ is None else environ
+    process = {name: source[name] for name in ALLOWED if name in source}
+    values = {**file_values, **process}
+    for value in values.values():
+        require(isinstance(value, str) and len(value) <= 4096
+                and not any(ord(c) < 32 for c in value), "env_test_invalid_value")
+    endpoint = values.get("OD_TEST_ENDPOINT")
+    require(endpoint, "env_test_missing_OD_TEST_ENDPOINT")
+    run = binary(values, "OD_TEST_RUN")
+    confirm = binary(values, "OD_TEST_CONFIRM_TARGET")
+    require(not run or confirm, "env_test_run_requires_confirmation")
+    mode = values.get("OD_TEST_MODE", "staging")
+    require(mode in ("staging", "live"), "env_test_invalid_mode")
+    # Changing target in process env must not send a stored file's Key to a
+    # newly pointed-to URL using the old file's standing confirmation.
+    if run and "OD_TEST_ENDPOINT" in process and endpoint != file_values.get("OD_TEST_ENDPOINT"):
+        require(process.get("OD_TEST_RUN") == "1" and process.get("OD_TEST_CONFIRM_TARGET") == "1",
+                "env_test_endpoint_override_requires_env_confirmation")
+        if kind == "acceptance":
+            key_name = "OD_REALTIME_TEST_API_KEY" if values.get("OD_REALTIME_TEST_API_KEY") else "OD_PERF_LOCAL_KEY"
+            require(bool(process.get(key_name)), "env_test_endpoint_override_requires_env_key")
+        else:
+            require(all(process.get(key) for key in KEYS[1:]), "env_test_endpoint_override_requires_env_key")
+    # Only build option values (not secrets) as literal single argv elements.
+    # --name=value cannot be interpreted as another option, even if malformed.
+    report_base = root / values.get("OD_TEST_REPORT_DIR", "test-results")
+    require(values.get("OD_TEST_REPORT_DIR", "test-results") != "", "env_test_empty_report_dir")
+    args = ["--url=" + endpoint]
+    if kind == "acceptance":
+        args += ["--mode=" + mode, "--report-dir=" + str(report_base / "acceptance")]
+        args += ["--confirm-test-target"] if run else ["--dry-run"]
+        mapping = ACCEPTANCE
+        keys = {KEYS[0]: values.get(KEYS[0]) or values.get(KEYS[1], "")}
+    else:
+        wav = values.get("OD_PERF_WAV")
+        speech_end = values.get("OD_PERF_SPEECH_END_SAMPLE")
+        require(wav and speech_end, "env_test_missing_OD_PERF_WAV_or_SPEECH_END_SAMPLE")
+        args += ["--wav=" + str(root / wav), "--speech-end-sample=" + speech_end]
+        args += ["--report-dir=" + str(report_base / "performance" / ("run-" + uuid.uuid4().hex))]
+        if run:
+            args += ["--run", "--confirm-test-target"]
+        mapping = PERFORMANCE
+        keys = {name: values.get(name, "") for name in KEYS[1:]}
+    for name, option in mapping.items():
+        if name in values and values[name] != "":
+            args.append(option + "=" + values[name])
+    return TestConfig(tuple(args), keys, report_base)
+
+
+def safe_parse(parser, argv):
+    """Do not allow argparse to echo a malformed dotenv value."""
+    with redirect_stderr(io.StringIO()):
+        try:
+            return parser(list(argv))
+        except SystemExit:
+            raise TestConfigError("env_test_invalid_runner_option") from None

@@ -3,6 +3,10 @@ on:
   push:
     paths: &paths
       - 'scripts/realtime-performance.py'
+      - 'scripts/realtime_test_config.py'
+      - 'tests/test_realtime_test_config.py'
+      - '.env.test.example'
+      - 'docs/REALTIME_TEST_CONFIG.md'
       - 'tests/test_realtime_performance.py'
       - '.github/workflows/realtime-performance.yml'
   pull_request:

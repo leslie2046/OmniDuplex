@@ -28,7 +28,11 @@
 
 ## 一键对照
 
-先生成无网络 dry-run，核对预计请求轮数：
+推荐使用[共享 .env.test 配置](REALTIME_TEST_CONFIG.md)，配置一次后只需运行
+`python scripts/realtime-performance.py`。默认 dry-run，确认目标及费用后在文件中同时
+开启运行与确认开关，再执行同一个命令。每次实测自动创建独立报告目录。
+
+以下为高级显式 CLI 模式，保留原行为、不读取 .env.test。先生成无网络 dry-run，核对预计请求轮数：
 
 ```bash
 python scripts/realtime-performance.py \

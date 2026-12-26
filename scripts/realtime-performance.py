@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Bounded two-application Realtime latency benchmark. Dry-run unless --run.
+"""Bounded two-application Realtime latency benchmark.
+
+No arguments: load the repository-root .env.test. Explicit CLI stays dry-run
+unless --run; configured execution requires OD_TEST_RUN=1 and confirmation.
 
 Measures a single client's PCM-feed/receive clock and exact correlated Gateway
 trace durations separately. No grade model, admin API, provider keys or audio
@@ -738,7 +741,21 @@ def parse(argv=None):
 
 
 def run(argv=None):
-    args = parse(argv)
+    argv = sys.argv[1:] if argv is None else argv
+    config = None
+    if not argv:
+        if __name__ == "__main__":
+            from realtime_test_config import TestConfigError, load_config, safe_parse
+        else:
+            from scripts.realtime_test_config import TestConfigError, load_config, safe_parse
+        try:
+            config = load_config("performance")
+            args = safe_parse(parse, config.argv)
+        except TestConfigError as exc:
+            print("benchmark blocked:", exc.code, file=sys.stderr)
+            return 2
+    else:
+        args = parse(argv)
     try:
         fixture = load_audio(args.wav, args.speech_end_sample, args.tail_ms)
         configuration = plan(args, fixture)
@@ -747,8 +764,13 @@ def run(argv=None):
             print(json.dumps({"version": VERSION, "mode": "dry_run", "plan": configuration}, indent=2))
             return 0
         require(args.url != "wss://YOUR_TEST_GATEWAY/v1/realtime", "invalid_target")
-        keys = {"local": os.environ.get(LOCAL_KEY, ""), "api": os.environ.get(API_KEY, "")}
+        secret_source = config.keys if config is not None else os.environ
+        keys = {"local": secret_source.get(LOCAL_KEY, ""), "api": secret_source.get(API_KEY, "")}
         require(all(KEY.fullmatch(k) for k in keys.values()) and keys["local"] != keys["api"], "test_keys_required")
+        if config is not None:
+            # Every configured run gets a fresh directory; only the parent is
+            # created here, and only after target / key preflight.
+            args.report_dir.parent.mkdir(parents=True, exist_ok=True)
         rows = make_rows(args)
         started = time.monotonic()
         async def bounded():
@@ -787,6 +809,8 @@ def run(argv=None):
                       f"first n={f['n']} P50={f['p50_ms']} P95={f['p95_ms']} | "
                       f"total n={t['n']} P50={t['p50_ms']} P95={t['p95_ms']}")
         print(f"status={status}; stop_reason={outcome}; JSON/CSV written")
+        if config is not None:
+            print("configured report run directory:", args.report_dir.name)
         return 0 if complete_metrics else 2 if success else 1
     except Check as exc:
         print("benchmark blocked:", exc.code, file=sys.stderr)
