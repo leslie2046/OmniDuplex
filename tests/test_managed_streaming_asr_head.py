@@ -62,8 +62,8 @@ ROUTE = json.dumps({"route": "oda_" + "a" * 60, "connection_ref":"asr:p", "model
 
 
 class FakeStream:
-    def __init__(self, route, *, on_partial):
-        self.route, self.on_partial = route, on_partial
+    def __init__(self, route, *, on_partial, session_id=None):
+        self.route, self.on_partial, self.scope = route, on_partial, session_id
         self.raw = []
         self.finishes = 0
         self.cancelled = False
@@ -96,12 +96,19 @@ class HeadLifecycle(IsolatedAsyncioTestCase):
     def setUp(self):
         self.events = []
         self.streams = []
+        self.scope_closes = []
+        self.close_barrier = asyncio.Event()
+        self.close_barrier.set()
 
-        def factory(route, on_partial):
-            stream = FakeStream(route, on_partial=on_partial)
+        async def close_scope(scope):
+            await self.close_barrier.wait()
+            self.scope_closes.append(scope)
+
+        def factory(route, on_partial, *, session_id):
+            stream = FakeStream(route, on_partial=on_partial, session_id=session_id)
             self.streams.append(stream)
             return stream
-        self.buffer = self.head.ManagedCommitBuffer(stream_factory=factory)
+        self.buffer = self.head.ManagedCommitBuffer(stream_factory=factory, scope_closer=close_scope)
         self.projector = B(active_input_item_id=None)
         self.runner = B(session=B(runtime_config={ASR_INFO: ROUTE}, epoch=1),
                         run=B(closing=False), out=B(projector=self.projector),
@@ -175,6 +182,76 @@ class HeadLifecycle(IsolatedAsyncioTestCase):
         with self.assertRaises(ManagedASRRequestFailure):
             await committed_recognition(self.buffer, ROUTE, p)
         self.assertEqual(len(self.streams), 1)
+
+    async def test_scope_reuse_only_after_native_adoption(self):
+        self.projector.active_input_item_id = "first"
+        self.accepted(b"a"*2048, onset=True)
+        old=self.streams[-1]
+        p=self.commit("first")
+        old.final.set()
+        self.assertEqual(await committed_recognition(self.buffer, ROUTE, p), "真实文本")
+        self.buffer.forget_managed_item("first")
+        self.assertEqual(self.scope_closes, [])
+        self.projector.active_input_item_id = "second"
+        self.accepted(b"b"*2048, onset=True)
+        newer=self.streams[-1]
+        self.assertEqual(old.scope,newer.scope)
+        p=self.commit("second")
+        newer.final.set()
+        self.assertEqual(await committed_recognition(self.buffer, ROUTE, p), "真实文本")
+        self.buffer.forget_managed_item("second")
+        self.buffer.clear()
+        await asyncio.sleep(0)
+        self.assertEqual(self.scope_closes, [old.scope])
+
+    async def test_overlap_never_reuses_unadopted_or_discarded_scope(self):
+        self.projector.active_input_item_id = "first"
+        self.accepted(b"a"*2048,onset=True)
+        first=self.streams[-1]
+        p=self.commit("first")
+        first.final.set()
+        self.assertEqual(await committed_recognition(self.buffer, ROUTE, p), "真实文本")
+        self.projector.active_input_item_id = "second"
+        self.accepted(b"b"*2048,onset=True)
+        second=self.streams[-1]
+        self.assertNotEqual(first.scope,second.scope)
+        # Simulate delayed old close RPC while a new scope is active.
+        self.close_barrier.clear()
+        self.buffer.forget_managed_item("first",discarded=True)
+        await asyncio.sleep(0)
+        self.assertFalse(second.cancelled)
+        p=self.commit("second")
+        second.final.set()
+        self.assertEqual(await committed_recognition(self.buffer, ROUTE, p), "真实文本")
+        self.buffer.forget_managed_item("second")
+        self.close_barrier.set()
+        await asyncio.sleep(0)
+        self.assertEqual(self.scope_closes,[first.scope])
+        self.projector.active_input_item_id="third"
+        self.accepted(b"c"*2048,onset=True)
+        third=self.streams[-1]
+        self.assertEqual(second.scope,third.scope)
+        await self.buffer.shutdown_asr_pool()
+        self.assertTrue(third.cancelled)
+        self.assertEqual(set(self.scope_closes),{first.scope,second.scope})
+        self.assertEqual(len(self.scope_closes),2)
+
+    async def test_rollback_scope_cannot_be_reused(self):
+        self.projector.active_input_item_id="bad"
+        self.accepted(b"a"*1280,onset=True)
+        first=self.streams[-1]
+        reservation=self.buffer.prepare_commit(operation_id="bad",chunk_period_ms=1000)
+        reservation.rollback()
+        self.assertTrue(first.cancelled)
+        self.buffer.clear()
+        self.projector.active_input_item_id="new"
+        self.accepted(b"b"*1280,onset=True)
+        second=self.streams[-1]
+        self.assertNotEqual(first.scope,second.scope)
+        await asyncio.sleep(0)
+        self.assertIn(first.scope,self.scope_closes)
+        self.assertNotIn(second.scope,self.scope_closes)
+        await self.buffer.shutdown_asr_pool()
 
     async def test_waiting_terminal_cleared_or_replaced_cannot_reach_judge(self):
         self.projector.active_input_item_id = "old"
@@ -321,9 +398,10 @@ class PinnedHeadPath(IsolatedAsyncioTestCase):
         exec(compile(ast.fix_missing_locations(ast.Module(body=[future,cls],type_ignores=[])),str(path),"exec"),namespace)
         runner=namespace["DuplexSessionRunner"]()
         streams=[]
-        def factory(route,on_partial):
-            stream=FakeStream(route,on_partial=on_partial); streams.append(stream); return stream
-        buffer=load_head().ManagedCommitBuffer(stream_factory=factory)
+        def factory(route,on_partial,*,session_id):
+            stream=FakeStream(route,on_partial=on_partial,session_id=session_id); streams.append(stream); return stream
+        async def close_scope(_): pass
+        buffer=load_head().ManagedCommitBuffer(stream_factory=factory,scope_closer=close_scope)
         projector=B(active_input_item_id=None)
         runner.session=B(state="open",epoch=1,config_generation=1,active_response_id="old",
             last_response_id=None,runtime_config={ASR_INFO:ROUTE},config=B(overlap_policy="barge_in_on_speech"),

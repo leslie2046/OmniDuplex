@@ -38,6 +38,10 @@ APPEND = "input_audio_buffer.append"
 COMMIT = "input_audio_buffer.commit"
 SUBCOMMIT = object()
 MIN_SUBCOMMIT_BYTES = 20 * 16000 * 4
+MIN_MANUAL_BYTES = 300 * 16 * 4
+# In manual mode the documented automatic segment window starts at 50s.
+# Beyond that boundary or after any subcommit, only session.close proves the tail.
+AUTO_SEGMENT_MIN_BYTES = 50 * 16000 * 4
 RECOVERABLE_COMMIT_CODES = frozenset({"input_audio_buffer_commit_empty", "input_audio_buffer_commit_capacity"})
 CLOSE = "session.close"
 PARTIAL = "conversation.item.input_audio_transcription.partial"
@@ -176,6 +180,7 @@ class Segments:
 
     The committed chain is canonical; provider item IDs remain private.
     """
+    anchor: str | None = None
     previous: dict = field(default_factory=dict)
     partial: dict = field(default_factory=dict)
     final: dict = field(default_factory=dict)
@@ -226,7 +231,7 @@ class Segments:
                 raise ApiASRProtocolError("Conflicting ASR segment branch")
             children[prev] = key
         chain = []
-        cur = children.get(None)
+        cur = children.get(self.anchor)
         while cur is not None:
             if cur in chain:
                 raise ApiASRProtocolError("Cyclic ASR segments")
@@ -265,18 +270,26 @@ class Segments:
         return self._text(chain, final_only=True)
 
 
-async def stream(config, frames, on_partial, *, connector=connect):
+async def stream(config, frames, on_partial, *, connector=connect, lease=None):
     """Read an async sequence of float32 PCM frames, then flush the same input.
 
     Partial snapshots are delivered as they are received, independently of
-    uploading further audio. A normal local finish sends exactly one close
-    and waits for all completed items and session.closed; errors never reroute.
+    uploading further audio. A scope lease permits a single proven manual
+    boundary: commit, one anchored completed item, then park the same socket.
+    Short or ambiguous tails always close; errors never reroute or replay.
     """
     if config.provider != "volcengine" or config.base_url != ROOT or config.model != MODEL or not config.api_key:
         raise ApiASRProtocolError("Invalid streaming ASR route")
     params = validate_parameters(config.parameters)
     closing = asyncio.Event()
-    segments = Segments()
+    from omniduplex_native.api_asr_connections import ProviderSocket
+    connection = lease.connection if lease is not None else None
+    reused = connection is not None
+    segments = Segments(anchor=connection.last_item if reused else None)
+    successful = False
+    final_mode = None
+    final_id = None
+    sent = 0
     started = perf_counter()
     timings = {}
     subcommit_ids = set()
@@ -293,9 +306,14 @@ async def stream(config, frames, on_partial, *, connector=connect):
         timings.setdefault(name, round((perf_counter() - started) * 1000))
     try:
         async with asyncio.timeout(MAX_STREAM_SECONDS):
-            async with connector(ENDPOINT, additional_headers={"X-Api-Key": config.api_key},
-                                 proxy=None, open_timeout=INIT_TIMEOUT, close_timeout=.25,
-                                 max_size=MAX_EVENT_BYTES, max_queue=8) as socket:
+            if connection is None:
+                ctx = connector(ENDPOINT, additional_headers={"X-Api-Key": config.api_key},
+                                proxy=None, open_timeout=INIT_TIMEOUT, close_timeout=.25,
+                                max_size=MAX_EVENT_BYTES, max_queue=8)
+                socket = await ctx.__aenter__()
+                connection = ProviderSocket(ctx, socket)
+                if lease is not None:
+                    lease.connection = connection
                 mark("ws_connected")
                 phase = "session_create"
                 async with asyncio.timeout(INIT_TIMEOUT):
@@ -309,85 +327,127 @@ async def stream(config, frames, on_partial, *, connector=connect):
                         raise ApiASRProtocolError("ASR session initialization rejected")
                     item_id(session.get("id"))
                     mark("session_created")
-                    phase = "stream"
-                async def upload():
-                    nonlocal phase
-                    sent = 0
-                    last_subcommit = 0
-                    async for frame in frames:
-                        if frame is SUBCOMMIT:
-                            if sent - last_subcommit >= MIN_SUBCOMMIT_BYTES:
-                                # Only a Head-confirmed natural pause can request this
-                                # boundary. It is an internal segmentation hint, not
-                                # a platform commit. Never retransmit audio.
-                                event_id = uuid4().hex
-                                subcommit_ids.add(event_id)
-                                last_subcommit = sent
-                                await send(socket, COMMIT, event_id=event_id)
-                            continue
-                        sent += len(frame)
-                        if sent > 16000 * 4 * (MAX_STREAM_SECONDS - FINAL_TIMEOUT):
-                            raise ApiASRProtocolError("ASR turn too large")
-                        await send(socket, APPEND, audio=encode_pcm(frame))
-                        mark("first_audio")
-                    closing.set()
-                    phase = "finalize"
-                    await send(socket, CLOSE)
-                    mark("session_close")
+            else:
+                socket = connection.ws
+                if not connection.usable or not connection.last_item:
+                    raise ApiASRProtocolError("ASR idle socket unavailable")
+            phase = "stream"
 
-                async def download():
-                    last_snapshot = None
-                    while True:
-                        event = read_event(await socket.recv())
-                        kind = event["type"]
-                        if kind in ("error", "session.failed"):
-                            error = event.get("error")
-                            if (kind == "error" and isinstance(error, dict)
-                                    and error.get("type") == "invalid_request_error"
-                                    and error.get("code") in RECOVERABLE_COMMIT_CODES
-                                    and isinstance(error.get("event_id"), str)
-                                    and error["event_id"] in subcommit_ids):
-                                # Official contract: rejected subcommit retains audio.
-                                # Auto-segmentation can race this hint. Continue same
-                                # upload; final close still flushes the actual tail.
-                                subcommit_ids.discard(error["event_id"])
+            async def send_close():
+                nonlocal final_mode
+                final_mode = "close"
+                await send(socket, CLOSE)
+                mark("session_close")
+
+            async def upload():
+                nonlocal phase, sent, final_mode, final_id
+                last_subcommit = 0
+                async for frame in frames:
+                    if frame is SUBCOMMIT:
+                        if sent - last_subcommit >= MIN_SUBCOMMIT_BYTES:
+                            event_id = uuid4().hex
+                            subcommit_ids.add(event_id)
+                            last_subcommit = sent
+                            await send(socket, COMMIT, event_id=event_id)
+                        continue
+                    sent += len(frame)
+                    if sent > 16000 * 4 * (MAX_STREAM_SECONDS - FINAL_TIMEOUT):
+                        raise ApiASRProtocolError("ASR turn too large")
+                    await send(socket, APPEND, audio=encode_pcm(frame))
+                    mark("first_audio")
+                closing.set()
+                phase = "finalize"
+                if (lease is not None and lease.valid and not lease.closing.is_set()
+                        and not connection.doomed and MIN_MANUAL_BYTES <= sent < AUTO_SEGMENT_MIN_BYTES
+                        and not subcommit_ids and not last_subcommit
+                        and not segments.previous and len(segments.observed) <= 1):
+                    # In this region manual mode has exactly one outstanding
+                    # item; a provider auto-submit is not due. Send one commit
+                    # instead of closing. No new audio can enter this lease.
+                    final_mode = "commit"
+                    final_id = uuid4().hex
+                    await send(socket, COMMIT, event_id=final_id)
+                    mark("provider_commit")
+                else:
+                    await send_close()
+
+            async def download():
+                last_snapshot = None
+                while True:
+                    event = read_event(await socket.recv())
+                    kind = event["type"]
+                    if kind in ("error", "session.failed"):
+                        error = event.get("error")
+                        if (kind == "error" and isinstance(error, dict)
+                                and error.get("type") == "invalid_request_error"
+                                and error.get("code") in RECOVERABLE_COMMIT_CODES
+                                and isinstance(error.get("event_id"), str)):
+                            rejected = error["event_id"]
+                            if rejected in subcommit_ids:
+                                subcommit_ids.discard(rejected)
                                 continue
-                            if (kind == "session.failed" and closing.is_set() and isinstance(error, dict)
-                                    and error.get("code") == "empty_audio" and not segments.observed):
-                                # Explicit official terminal empty-audio classification;
-                                # no recognized item exists and the full input was sent.
-                                return ""
-                            # Other errors do not escape as upstream text or trigger replay.
-                            raise UpstreamRejection(event)
-                        if kind == "session.closed":
-                            if not closing.is_set():
-                                raise ApiASRProtocolError("ASR provider closed before commit")
-                            mark("session_closed")
-                            return segments.finish()
-                        if kind in (PARTIAL, COMPLETED, "input_audio_buffer.committed"):
-                            segments.ingest(event)
-                            snapshot = segments.snapshot()
-                            if kind == PARTIAL and snapshot:
-                                mark("first_partial")
-                            if snapshot != last_snapshot and (snapshot or last_snapshot is not None):
-                                last_snapshot = snapshot
-                                await on_partial(snapshot)
+                            if final_mode == "commit" and rejected == final_id:
+                                # A correlated rejection leaves uncommitted
+                                # audio at the provider. Flush it with close,
+                                # never resend or add fabricated PCM.
+                                await send_close()
+                                continue
+                        if (kind == "session.failed" and final_mode == "close" and isinstance(error, dict)
+                                and error.get("code") == "empty_audio" and not segments.observed):
+                            return ""
+                        raise UpstreamRejection(event)
+                    if kind == "session.closed":
+                        if final_mode != "close":
+                            raise ApiASRProtocolError("ASR provider closed before commit")
+                        mark("session_closed")
+                        return segments.finish()
+                    if kind in (PARTIAL, COMPLETED, "input_audio_buffer.committed"):
+                        key = item_id(event.get("item_id"))
+                        if key in connection.retired:
+                            # Known previous turn: never publish it to this
+                            # input, and don't keep a socket with late events.
+                            connection.doomed = True
+                            continue
+                        if not sent:
+                            raise ApiASRProtocolError("ASR event before current input")
+                        segments.ingest(event)
+                        if final_mode == "commit" and len(segments.observed) > 1:
+                            # Unexpected split; only explicit close can prove
+                            # all audio and the actual tail. No retransmission.
+                            await send_close()
+                        snapshot = segments.snapshot()
+                        if kind == PARTIAL and snapshot:
+                            mark("first_partial")
+                        if snapshot != last_snapshot and (snapshot or last_snapshot is not None):
+                            last_snapshot = snapshot
+                            await on_partial(snapshot)
+                        if final_mode == "commit" and len(segments.observed) == 1:
+                            chain = segments._chain()
+                            if len(chain) == 1 and set(chain) == set(segments.final):
+                                result = segments.finish()
+                                connection.last_item = chain[0]
+                                connection.retired.add(chain[0])
+                                lease.reusable = not connection.doomed
+                                mark("provider_final")
+                                return result
 
-                sender = asyncio.create_task(upload())
-                reader = asyncio.create_task(download())
-                try:
-                    done, _ = await asyncio.wait((sender, reader), return_when=asyncio.FIRST_COMPLETED)
-                    if reader in done:
-                        result = reader.result()
-                        await sender
-                        return result
+            sender = asyncio.create_task(upload())
+            reader = asyncio.create_task(download())
+            try:
+                done, _ = await asyncio.wait((sender, reader), return_when=asyncio.FIRST_COMPLETED)
+                if reader in done:
+                    result = reader.result()
+                    await sender
+                else:
                     sender.result()
                     async with asyncio.timeout(FINAL_TIMEOUT):
-                        return await reader
-                finally:
-                    for task in (sender, reader):
-                        task.cancel()
-                    await asyncio.gather(sender, reader, return_exceptions=True)
+                        result = await reader
+                successful = True
+                return result
+            finally:
+                for task in (sender, reader):
+                    task.cancel()
+                await asyncio.gather(sender, reader, return_exceptions=True)
     except UpstreamRejection as exc:
         failure("upstream_rejected", error_type=exc.safe_type,
                 error_code=exc.safe_code, param=exc.safe_param)
@@ -419,9 +479,14 @@ async def stream(config, frames, on_partial, *, connector=connect):
         failure("protocol_error")
         raise
     finally:
+        if connection is not None and (lease is None or not successful or not lease.reusable):
+            if lease is not None:
+                lease.connection = None
+            await connection.close(graceful=successful and final_mode == "commit")
         LOGGER.info(
-            "stream_asr_timing ws_connected_ms=%s session_create_sent_ms=%s session_created_ms=%s first_audio_ms=%s first_partial_ms=%s session_close_ms=%s session_closed_ms=%s total_ms=%d",
+            "stream_asr_timing ws_connected_ms=%s session_create_sent_ms=%s session_created_ms=%s first_audio_ms=%s first_partial_ms=%s session_close_ms=%s session_closed_ms=%s total_ms=%d reused=%s provider_commit_ms=%s provider_final_ms=%s",
             *(timings.get(name) for name in ("ws_connected", "session_create_sent", "session_created",
                                               "first_audio", "first_partial", "session_close", "session_closed")),
-            round((perf_counter() - started) * 1000),
+            round((perf_counter() - started) * 1000), reused,
+            timings.get("provider_commit"), timings.get("provider_final"),
         )

@@ -1,6 +1,6 @@
 """Install the managed streaming hook on the pinned runner, after all other
 runner patches. Only a ManagedCommitBuffer exposes the opt-in callbacks."""
-from omniduplex_native.patch_streaming_asr import edit
+from omniduplex_native.patch_streaming_asr import edit, module_path
 
 RUNNER = "vllm_omni.engine.duplex.session.runner"
 EVENTS = "vllm_omni.engine.duplex.realtime_events"
@@ -180,12 +180,34 @@ MODEL_EDITS = [
 # the old assistant response's epoch changes after a qualified barge-in.
 
 
+ASR_CLOSE_ANCHOR = "        await close_realtime_tts(self.session)\n"
+ASR_CLOSE = """        shutdown_asr_pool = getattr(getattr(self.model_state, "audio_buffer", None), "shutdown_asr_pool", None)
+        if shutdown_asr_pool is not None:
+            await shutdown_asr_pool()
+"""
+
+
+def close_source(source):
+    combined = ASR_CLOSE_ANCHOR + ASR_CLOSE
+    if source.count(ASR_CLOSE_ANCHOR) != 4:
+        raise RuntimeError("Unsupported Realtime ASR teardown boundary")
+    if source.count(combined) == 4:
+        return source
+    if ASR_CLOSE in source:
+        raise RuntimeError("Incomplete Realtime ASR teardown hooks")
+    return source.replace(ASR_CLOSE_ANCHOR, combined)
+
+
 def patch():
     edit(RUNNER, RUNNER_EDITS)
     edit(EVENTS, EVENT_EDITS)
     edit(EVENT_TYPES, TYPE_EDITS)
     edit(DELIVERY, DELIVERY_EDITS)
     edit(MODEL, MODEL_EDITS)
+    path = module_path(RUNNER)
+    source = close_source(path.read_text())
+    compile(source, str(path), "exec")
+    path.write_text(source)
 
 
 if __name__ == "__main__":
