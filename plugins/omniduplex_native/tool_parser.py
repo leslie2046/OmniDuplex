@@ -4,18 +4,11 @@ import json
 from vllm.entrypoints.openai.chat_completion.protocol import ChatCompletionRequest
 from vllm.tool_parsers import ToolParserManager
 
+from omniduplex_native.tool_parser_config import declared_parser
 
-def parser_name_for_model(model, architecture, override=None):
-    if override:
-        return override
-    # Qwen3 uses JSON/Hermes tags; Qwen3.5 uses the Qwen XML tool template.
-    arch = str(architecture or "").lower()
-    name = str(model or "").lower()
-    if "qwen3_5" in arch or "qwen3.5" in name:
-        return "qwen3_xml"
-    if "qwen3" in arch or "qwen3" in name:
-        return "qwen3_json"
-    return None
+
+def parser_name_for_config(model_config, override=None):
+    return declared_parser(model_config, override=override, lookup=ToolParserManager.get_tool_parser)
 
 
 def extract_native_calls(text, request_id, tools, tokenizer, parser_name):

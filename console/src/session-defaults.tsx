@@ -174,7 +174,7 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
     const source=llm?llms:asrs
     const id=llm?draft.provider_model_id:asr?draft.asr_model_id:null
     const selected=llm?llmChoice:editable?asrs.data?.find(m=>m.id===id):undefined
-    const localAsrEditable=asr&&!id&&api&&view.local_asr_options_supported===true&&raw("asr",{asr_model_id:null})==="Qwen/Qwen3-ASR-1.7B"&&!!spec.profiles.local_asr
+    const localAsrEditable=asr&&!id&&api&&view.local_asr_options_supported===true&&!!spec.profiles.local_asr?.models?.includes(raw("asr",{asr_model_id:null})??"")
     const localProfile=localAsrEditable?{...spec.profiles.local_asr,asr_parameters:spec.profiles.local_asr.asr_parameters?.map(p=>({...p,default:view.stage_defaults.asr?.[p.name]??p.default}))}:undefined
     const profile=selected?.profile??localProfile??spec.profiles[llm?app.model:stage]
     const localASR=local('asr',{asr_model_id:null})

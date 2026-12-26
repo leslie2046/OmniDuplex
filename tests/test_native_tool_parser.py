@@ -1,15 +1,15 @@
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
-from omniduplex_native.tool_parser import extract_native_calls, parser_name_for_model
+from omniduplex_native.tool_parser import extract_native_calls, parser_name_for_config
 
 
 class NativeToolParserTests(unittest.TestCase):
     def test_dispatch(self):
-        self.assertEqual(parser_name_for_model("Qwen/Qwen3.5-9B", None), "qwen3_xml")
-        self.assertEqual(parser_name_for_model("Qwen/Qwen3-1.7B", None), "qwen3_json")
-        self.assertEqual(parser_name_for_model("other", None, "hermes"), "hermes")
-        self.assertIsNone(parser_name_for_model("other", None))
+        self.assertEqual(parser_name_for_config(SimpleNamespace(hf_overrides={"omniduplex_tool_parser":"qwen3_xml"})), "qwen3_xml")
+        self.assertEqual(parser_name_for_config(SimpleNamespace(hf_overrides={"omniduplex_tool_parser":"qwen3_json"})), "qwen3_json")
+        self.assertEqual(parser_name_for_config(SimpleNamespace(hf_overrides={"omniduplex_tool_parser":"qwen3_xml"}), "hermes"), "hermes")
+        self.assertIsNone(parser_name_for_config(SimpleNamespace(model="Qwen/Qwen3.5-9B", hf_overrides={})))
 
     def test_official_parser_and_allowlist(self):
         tools = [{"type": "function", "function": {"name": "weather", "parameters": {"type": "object"}}}]

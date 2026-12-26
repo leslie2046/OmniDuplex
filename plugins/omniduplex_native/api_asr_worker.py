@@ -20,6 +20,7 @@ from omniduplex_native.api_request_metrics import RequestMetrics
 from omniduplex_native.api_asr import (ApiASRError, ApiASRTimeout, MAX_AUDIO_B64, MAX_RESPONSE, TIMEOUT,
                                         pcm_to_wav, transcribe, transcript)
 from omniduplex_native.api_asr_routes import asr_descriptor, resolver_from_env
+from omniduplex_native.asr_model_profiles import streaming_model
 from omniduplex_native.api_asr_connections import ASRSessionConnections, session_scope, valid_session
 
 SOCKET_PATH = "/run/omniduplex-api/asr-worker/stage.sock"
@@ -128,6 +129,8 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None,
                         if not isinstance(body, dict) or set(body) != {"route", "audio"}:
                             raise ValueError
                         route = asr_descriptor(body["route"])
+                        if streaming_model(route["model_id"]):
+                            raise ValueError("Streaming route cannot use batch worker")
                     try:
                         with observation.phase("audio_encode"):
                             wav = pcm_to_wav(body["audio"])
@@ -309,6 +312,8 @@ async def recognize(route, audio, *, socket_path=SOCKET_PATH, transport=None):
     """Head client; only opaque route and one normalized PCM payload cross UDS."""
     try:
         route = asr_descriptor(route)
+        if streaming_model(route["model_id"]):
+            raise ValueError("Streaming route cannot use batch recognition")
         if not isinstance(audio, str) or not audio or len(audio) > MAX_AUDIO_B64:
             raise ValueError
         async with asyncio.timeout(TIMEOUT + 6):

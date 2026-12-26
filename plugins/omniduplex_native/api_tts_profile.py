@@ -21,6 +21,63 @@ def provider_catalog():
     return yaml.safe_load(Path(__file__).with_name("tts_providers.yaml").read_text(encoding="utf-8"))
 
 
+def preset_adapters(preset, *, catalog=None):
+    catalog = provider_catalog() if catalog is None else catalog
+    return tuple(name for name,entry in catalog.items() if entry.get("preset_id") == preset)
+
+
+def tts_presets():
+    return tuple(dict.fromkeys(entry["preset_id"] for entry in provider_catalog().values()
+                               if entry.get("preset_id")))
+
+
+def catalog_model(preset, model, *, catalog=None):
+    catalog = provider_catalog() if catalog is None else catalog
+    adapters = preset_adapters(preset, catalog=catalog)
+    matches = [(adapter, catalog[adapter]["models"][model]) for adapter in adapters
+               if model in catalog[adapter].get("models", {})]
+    if len(matches) > 1:
+        raise ValueError("Ambiguous TTS model declaration")
+    if matches:
+        adapter, profile = matches[0]
+        return adapter, profile
+    generic = [adapter for adapter in adapters if catalog[adapter].get("allow_unlisted_model")]
+    if len(generic) > 1:
+        raise ValueError("Ambiguous TTS fallback adapter")
+    return (generic[0], {}) if generic else None
+
+
+def listed_tts_model(preset, model):
+    spec = provider_catalog()
+    choice = catalog_model(preset, model, catalog=spec)
+    if choice is None:
+        return False
+    adapter, profile = choice
+    if model not in spec[adapter].get("models", {}):
+        return spec[adapter].get("list_unlisted_model", True)
+    return profile.get("console_enabled", True)
+
+
+
+def preset_tts_models(preset):
+    spec = provider_catalog()
+    return {model:profile for adapter in preset_adapters(preset, catalog=spec)
+            for model, profile in spec[adapter].get("models", {}).items()
+            if listed_tts_model(preset, model)}
+
+
+def voice_catalog_capabilities(preset, model):
+    choice = catalog_model(preset, model)
+    profile = choice[1] if choice else {}
+    sync = profile.get("voice_sync", False)
+    return {"voice_sync": sync,
+            "voice_sources": profile.get("voice_sources", ["preset", "custom"]),
+            "voice_catalog_credentials": profile.get("voice_catalog_credentials"),
+            "system_catalog": profile.get("system_catalog", False),
+            "sync_voice_kind": profile.get("sync_voice_kind"),
+            "voice_catalog_adapter": profile.get("voice_catalog_adapter")}
+
+
 def voice_profile(provider, model, *, catalog=None):
     if catalog is None:
         catalog = provider_catalog()

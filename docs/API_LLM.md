@@ -135,3 +135,7 @@ ASR 与 LLM CPU Worker 保留进程级准入计数 limit、active、available、
 保留请求准入后的单调时钟、可见文本起点与已进入阶段的局部观测：ASR（request_parse、audio_encode、route_resolve、provider_total）和 LLM（request_parse、route_resolve、provider_total，确有可见文本时 provider_first_text / provider_after_first_text）。失败、取消只记录已进入的阶段，不补造样本；阶段数据不新增数据库或外部指标导出。provider_total 包括本地流迭代与响应背压，不等同供应商 GPU 时间。固定结果分类 success、empty、failed、cancelled、timeout、invalid、too_large、rate_limited（上游429）、network_error（连接/读写故障）、protocol_error（畸形响应/不完整生成）不变，容量拒绝不计入已准入请求。工具调用正常终态属于 success，即便无可见文本；ASR 空转录单独分类，first_text 并非模型首 token、Head TTFT 或 TTFA。上游和路由解析超时仍用固定脱敏异常，未自动重试或回退。启用 OMNI_OTEL_ENABLED 时，只输出原有白名单 request.finished（结果、总耗时）及 worker.capacity_rejected 等运行日志，详见 [OTEL Logs](OPENTELEMETRY.md)。
 
 Head 的 ASR/LLM 私有 Unix Socket 仍按现有 JSON/NDJSON 协议调用 Worker，移除外部 OTEL CLIENT/SERVER Span 及 traceparent 注入/解析，不改变真实响应或取消边界。原生 StageTiming、独立 request trace 元数据、API ASR 尝试事件及 Console Trace/Token/延迟统计保持原样。平台并不完整拥有过去的跨进程 RPC Span 或 Worker 级细分时序；如需补充，另行设计。无需新增 UI、数据库迁移或环境变量。
+
+### 模型参数声明与实际发送
+
+Console 选定模型的 YAML 参数规则（含版本别名、供应商已声明回退及思考模式）用于保存应用配置和 Gateway 显式请求校验。不支持或越界的明确用户参数被拒绝，不静默删除。Native Worker 使用同一打包目录构建模型规则并与实际 API 适配器 wire key 交集验证；无法区分来源的未声明或越界 Stage 隐式默认值不发送，合法值原样保留。供应商必需的协议字段仍按已验证规则补齐。此机制不改变现有上下文预算、路由签名结构、协议端点或凭据。新增规则须验证同时得到 Console 和真实 Worker 支持，而非仅添加名称。

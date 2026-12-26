@@ -7,6 +7,7 @@ from .api_route_proof import (
 )
 
 from .stage_io_wire import has_private, strip_private
+from .model_schema import validate_sampling_values
 
 LOCAL_MODELS_FIELD = "omniduplex_local_models"
 LLM_ACK_FIELD = "omniduplex_llm_bound_route"
@@ -51,7 +52,7 @@ def to_native(raw: str, model: str = PUBLIC_MODEL, policy=None, observer=None, *
     return native_event(parse_event(raw), model, policy, observer, internal_route=internal_route, hosted_llm=hosted_llm)
 
 
-def native_event(event: dict, model: str = PUBLIC_MODEL, policy=None, observer=None, *, internal_route=None, hosted_llm=False, semantic_allowed=False, playground_text_input=False, playground_voice_input=False, semantic_route=False) -> str:
+def native_event(event: dict, model: str = PUBLIC_MODEL, policy=None, observer=None, *, internal_route=None, hosted_llm=False, semantic_allowed=False, playground_text_input=False, playground_voice_input=False, semantic_route=False, llm_profile=None) -> str:
     kind = event["type"]
     if kind not in CLIENT_EVENTS or has_private(event):
         raise ValueError("unsupported_event")
@@ -69,6 +70,8 @@ def native_event(event: dict, model: str = PUBLIC_MODEL, policy=None, observer=N
             extra_fields = extra_fields - {"top_k", "min_p", "repetition_penalty"}
         if not isinstance(extra, dict) or extra.keys() - extra_fields:
             raise ValueError("unsupported_options")
+        if llm_profile is not None:
+            validate_sampling_values(llm_profile, {**extra, **{key:session[key] for key in ("temperature","max_tokens") if key in session}})
         if SEMANTIC_INTERRUPT in extra:
             turn = session.get("turn_detection")
             if (extra[SEMANTIC_INTERRUPT] is not True or session.get("overlap_policy") != "listen_only"
@@ -98,6 +101,9 @@ def native_event(event: dict, model: str = PUBLIC_MODEL, policy=None, observer=N
     if policy is not None:
         policy.apply(event, playground_text_input=playground_text_input,
                      playground_voice_input=playground_voice_input, semantic_route=semantic_route)
+    if kind == "session.update" and llm_profile is not None:
+        session = event["session"]
+        validate_sampling_values(llm_profile, {**session.get("extra_body", {}), **{key:session[key] for key in ("temperature","max_tokens") if key in session}})
     if internal_route is not None and kind == 'session.update':
         internal_route(event)
     if observer is not None and kind == "conversation.item.create":

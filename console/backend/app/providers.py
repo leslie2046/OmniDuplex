@@ -18,12 +18,12 @@ from .access import lock_access
 from .provider_credentials import CredentialError, decrypt, encrypt, existing_credentials, model_identity
 from .provider_presets import PRESETS, TTS_ONLY_PRESETS, configured, preset_id, valid_root
 from .provider_discovery import discover_models, supports_discovery
-from .asr_parameters import STREAM_MODEL, streaming_model
+from .asr_parameters import asr_presets, is_stream_model, streaming_model
 from .probe_guard import provider_probe_running
 from .credential_preview import contains_mask, key_preview
 from .tts_admin import mount_voice_routes
 from .tts_catalog import (VoiceView, XfyunCredentialError, adapter_for, credential_fields, ensure_tts_presets, official_voices,
-                          listed_tts_model, preset_tts_models, VOICE_SYNC_MODELS, voice_directory, voice_snapshot, xfyun_credentials)
+                          listed_tts_model, preset_tts_models, voice_catalog_capabilities, voice_directory, voice_snapshot, xfyun_credentials)
 
 
 class VoiceCatalogCredentials(BaseModel):
@@ -130,6 +130,11 @@ class TTSInventory(BaseModel):
     custom_voices: int = 0
     voice_sync: bool = False
     voice_synced: bool = False
+    voice_sources: list[str] | None = None
+    voice_catalog_credentials: Literal["ak_sk_project", "api_key"] | None = None
+    voice_catalog_adapter: Literal["qwen", "volcengine", "minimax"] | None = None
+    sync_voice_kind: Literal["account", "clone"] | None = None
+    system_catalog: bool | None = None
     description: str | None = None
 
 
@@ -255,7 +260,7 @@ def provider_router(cfg, database, admin):
             official = sum(v.preset for v in voices)
             inventory = TTSInventory(preset=spec is not None, official_voices=official,
                                      custom_voices=len(voices)-official,
-                                     voice_sync=m.model_id in VOICE_SYNC_MODELS.get(p.preset_id, ()),
+                                     **voice_catalog_capabilities(p.preset_id, m.model_id),
                                      voice_synced=voice_snapshot(p, m) is not None,
                                      description=spec.get("description") if spec else None)
         return ModelView(id=m.id, model_id=m.model_id, alias=m.alias, kind=m.kind,
@@ -419,13 +424,12 @@ def provider_router(cfg, database, admin):
     def validate_tts_kind(p, value, existing=None):
         if value.kind == "tts":
             unchanged = existing is not None and existing.kind == value.kind and existing.model_id == value.model_id
-            preset_only = p.preset_id in {"minimax", "qwen", "volcengine", "openai"}
             if (not adapter_for(p.preset_id, value.model_id) or
-                    preset_only and not unchanged and value.model_id not in preset_tts_models(p.preset_id)):
+                    not unchanged and not listed_tts_model(p.preset_id, value.model_id)):
                 raise HTTPException(422, "unsupported_tts_model")
         elif value.kind == "asr" and streaming_model(p.preset_id, value.model_id):
             return
-        elif p.preset_id in TTS_ONLY_PRESETS or value.kind == "asr" and value.model_id == STREAM_MODEL:
+        elif p.preset_id in TTS_ONLY_PRESETS or value.kind == "asr" and is_stream_model(value.model_id):
             raise HTTPException(422, "provider_model_category_mismatch")
 
     @api.get("")
@@ -434,12 +438,12 @@ def provider_router(cfg, database, admin):
                           ModelProvider.preset_id.is_not(None))
                           .order_by(ModelProvider.name, ModelProvider.id)).all()
         presets = {preset: {mid: TTSInventory(preset=True, official_voices=len(profile.get("voices", ())),
-                                               voice_sync=mid in VOICE_SYNC_MODELS.get(preset, ()),
+                                               **voice_catalog_capabilities(preset, mid),
                                                description=profile.get("description"))
                             for mid, profile in models.items()}
                    for preset in PRESETS if (models := preset_tts_models(preset))}
         return Catalog(providers=[view(db, p) for p in rows], connections=[], tts_presets=presets,
-                       asr_presets={"volcengine":[STREAM_MODEL]})
+                       asr_presets=asr_presets())
 
     @api.get("/tts-presets/{preset}/voices")
     def preset_voices(preset: str, model_id: str = Query(max_length=120),

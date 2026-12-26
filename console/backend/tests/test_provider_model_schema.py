@@ -99,7 +99,8 @@ def test_invalid_preset(tmp_path, bad):
 
 
 def test_streaming_asr_parameters_are_model_specific():
-    from app.asr_parameters import STREAM_MODEL, validated_asr
+    from app.asr_parameters import validated_asr
+    STREAM_MODEL = "seed-asr-realtime-2.0"
     profile = model_profile("volcengine", STREAM_MODEL, "asr")
     assert profile.model_properties.asr_mode == "streaming"
     defaults = validated_asr("volcengine", STREAM_MODEL, {})
@@ -148,3 +149,43 @@ def test_local_asr_yaml_bounds_and_partial_overrides():
     for invalid in ({"max_tokens":2.5},{"max_tokens":0},{"temperature":True},{"temperature":float("nan")},{"temperature":2.1},{"delay":"low"}):
         with pytest.raises(ValueError):
             validated_local_asr(invalid)
+
+
+def test_hosted_realtime_sdk_sampling_uses_admitted_model_profile():
+    import json
+    from app.protocol import native_event
+    from app.session_defaults import SessionPolicy
+
+    def wire(profile, session, policy=None):
+        return json.loads(native_event({"type":"session.update","session":session},
+                                       llm_profile=profile, hosted_llm=True, policy=policy))
+    qwen = model_profile("qwen", "qwen-plus")
+    accepted = wire(qwen, {"temperature":0.3,"extra_body":{"top_p":0.8},"max_tokens":128})
+    assert accepted["session"]["extra_body"]["top_p"]==0.8
+    assert accepted["session"]["max_tokens"]==128
+    for invalid in ({"extra_body":{"top_p":0.91}},{"temperature":True},{"max_tokens":3.5},
+                    {"extra_body":{"top_k":10}}):
+        with pytest.raises(ValueError):
+            wire(qwen,invalid,SessionPolicy("cascade",{"temperature":0,"allow_override":False}))
+    deepseek = model_profile("deepseek","deepseek-v4-pro",thinking=True)
+    with pytest.raises(ValueError):
+        wire(deepseek,{"temperature":0.2})
+    assert wire(deepseek,{"max_tokens":64})["session"]["max_tokens"]==64
+    with pytest.raises(ValueError):
+        wire(qwen,{},SessionPolicy("cascade",{"top_p":0.95}))
+
+
+def test_tts_catalog_capabilities_follow_admitted_manifest():
+    from app.tts_catalog import adapter_for, listed_tts_model, voice_catalog_capabilities, preset_tts_models
+
+    icl = voice_catalog_capabilities("volcengine", "seed-icl-2.0")
+    assert set(icl["voice_sources"]) == {"clone", "manual"}
+    assert icl["voice_sync"] and icl["voice_catalog_credentials"] == "ak_sk_project"
+    seed3 = voice_catalog_capabilities("volcengine", "doubao-seed-tts-3.0")
+    assert set(seed3["voice_sources"]) == {"system", "clone", "manual"}
+    assert seed3["voice_sync"]
+    assert adapter_for("qwen", "cosyvoice-v2")
+    assert not listed_tts_model("qwen", "cosyvoice-v2")
+    assert "cosyvoice-v2" not in preset_tts_models("qwen")
+    assert listed_tts_model("vllm", "custom-model")
+    assert not listed_tts_model("openai", "tts-1")

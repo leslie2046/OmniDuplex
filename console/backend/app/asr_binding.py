@@ -9,10 +9,10 @@ from sqlalchemy import select
 from .api_binding import Binding, MANAGED_REF, is_local
 from .models import ModelProvider, ProviderModel
 from .provider_credentials import CredentialError, decrypt, model_identity
-from .provider_presets import configured
-from .asr_parameters import STREAM_MODEL, streaming_model, validated_asr
+from .provider_presets import PRESETS, configured
+from .asr_parameters import admitted_model, supported_provider, streaming_model, validated_asr
 
-ASR_PRESETS = frozenset(("siliconflow", "vllm", "xinference", "volcengine"))
+
 ASR_REF = "asr:"
 ASR_ROUTE = re.compile(r"oda_[0-9a-f]{60}")
 
@@ -24,12 +24,11 @@ def available_asr(db, cfg, model_id=None):
              .join(ModelProvider, ModelProvider.id == ProviderModel.provider_id)
              .where(ModelProvider.issuer == cfg.oidc_issuer, ModelProvider.enabled,
                     ProviderModel.enabled, ProviderModel.kind == "asr",
-                    ModelProvider.preset_id.in_(ASR_PRESETS)))
+                    ModelProvider.preset_id.in_(tuple(p for p in PRESETS if supported_provider(p)))))
     if model_id is not None:
         query = query.where(ProviderModel.id == model_id)
     for m, p in db.execute(query.order_by(ModelProvider.name, ProviderModel.alias, ProviderModel.id)):
-        if (not configured(p, m) or (p.preset_id == "volcengine" or m.model_id == STREAM_MODEL)
-                and not streaming_model(p.preset_id, m.model_id)):
+        if not configured(p, m) or not admitted_model(p.preset_id, m.model_id):
             continue
         if streaming_model(p.preset_id, m.model_id):
             try:

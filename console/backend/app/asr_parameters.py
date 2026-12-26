@@ -1,24 +1,30 @@
-"""Application-owned ASR options from trusted model YAML."""
-from .model_schema import catalog, model_profile
-import math
+"""Shared runtime-compatible application-owned ASR model parameters."""
+import sys
+from pathlib import Path
 
-STREAM_MODEL = "seed-asr-realtime-2.0"
-LOCAL_ASR_MODEL = "Qwen/Qwen3-ASR-1.7B"
+# Match the trusted plugin package used by Console and the native image.
+plugins = Path(__file__).resolve().parents[3] / "plugins"
+if plugins.is_dir():
+    sys.path.append(str(plugins))
+
+from omniduplex_native.asr_model_profiles import (
+    admitted_model, asr_presets, local_asr_profile, local_asr_values,
+    streaming_model as is_stream_model, supported_provider, validated_parameters,
+)
 
 def streaming_model(preset, model):
-    return preset == "volcengine" and model == STREAM_MODEL
+    return preset is not None and is_stream_model(model, preset)
+
+def local_asr_model():
+    # Existing wire contract has one immutable local ASR model identity. Do
+    # not guess which model is loaded if a future declaration lists several.
+    models = local_asr_profile()[0]
+    if len(models) != 1:
+        raise ValueError("ambiguous local ASR model")
+    return models[0]
 
 def validated_local_asr(values):
-    rules = {p.name:p for p in catalog().profiles["local_asr"].asr_parameters}
-    if not isinstance(values, dict):
-        raise ValueError("invalid local ASR parameters")
-    for key,value in values.items():
-        rule=rules.get(key)
-        if (rule is None or type(value) not in (int,float) or not math.isfinite(value)
-                or rule.type == "int" and type(value) is not int or not rule.min <= value <= rule.max):
-            raise ValueError("invalid local ASR parameters")
-    return dict(values)
-
+    return local_asr_values(values)
 
 def validated_asr(preset, model, values):
     if not isinstance(values, dict):
@@ -27,10 +33,4 @@ def validated_asr(preset, model, values):
         if values:
             raise ValueError("unsupported ASR parameters")
         return {}
-    profile = model_profile(preset, model, "asr")
-    rules = {p.name: p for p in profile.asr_parameters}
-    for key, value in values.items():
-        rule = rules.get(key)
-        if rule is None or rule.type == "boolean" and type(value) is not bool or rule.type == "string" and (type(value) is not str or value not in rule.options):
-            raise ValueError("unsupported ASR parameters")
-    return {**{p.name:p.default for p in rules.values() if p.default is not None}, **values}
+    return validated_parameters(model, values)

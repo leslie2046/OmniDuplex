@@ -32,3 +32,5 @@
 !plugins/omniduplex_native/tts_providers.yaml
 !plugins/omniduplex_native/provider_observation.py
 !plugins/omniduplex_native/otel_logs.py
+
+!plugins/omniduplex_native/asr_model_profiles.py

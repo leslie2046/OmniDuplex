@@ -26,7 +26,7 @@ def session_scope(route, config):
     # Only in memory; never emit the digest, key, or user/session identifiers.
     from omniduplex_native.volcengine_asr import validate_parameters
     fields = [route, config.provider, config.base_url, config.model, config.api_key,
-              validate_parameters(config.parameters)]
+              validate_parameters(config.parameters, config.model)]
     return hashlib.sha256(json.dumps(fields, sort_keys=True, separators=(",", ":")).encode()).digest()
 
 

@@ -291,7 +291,7 @@ nvidia-smi
 
 ### 工具解析器配置
 
-默认根据 Qwen3 / Qwen3.5 模型选择官方解析器；可在 .env.pipeline 通过 OMNI_TOOL_PARSER 指定上游注册名称（例如 qwen3_json、qwen3_xml）。其他模型需显式配置兼容解析器。Function Calling / ReAct 已经实际部署确认可用。当前完整工具调用在 LLM 结束时解析，尚未实现工具参数增量输出；支持的 Qwen 工具格式可使用增量 TTS。
+Native LLM 的工具解析器由部署 YAML 中 LLM Stage 的 `hf_overrides.omniduplex_tool_parser` 显式声明，默认 Qwen3.5-9B 配置为 `qwen3_xml`。已有 `.env.pipeline` 的 `OMNI_TOOL_PARSER` 非空值优先于 YAML；启动时校验是否为上游注册的解析器。自定义旧 YAML 若依赖按模型名称自动选择，升级时须添加与真实 chat template 匹配的声明（例如 Qwen3 JSON 模板用 `qwen3_json`）或沿用显式环境变量。没有声明且无覆盖时，不推测解析器，工具调用请求明确拒绝；无工具对话不受影响。只有已验证的解析器格式允许增量语音，其他已注册解析器需等待完整输出。Function Calling / ReAct 已经实际部署确认可用。当前完整工具调用在 LLM 结束时解析，尚未实现工具参数增量输出；支持的 Qwen 工具格式可使用增量 TTS。
 
 ### 6. 更新与回退
 

@@ -17,7 +17,7 @@ from .access import digest, lock_access, now
 from .api_binding import MANAGED_REF, Binding, is_local, resolve
 from .api_route_proof import attach, ASR_ROUTE_FIELD, ASR_ACK_FIELD
 from .asr_binding import resolve_asr
-from .asr_parameters import STREAM_MODEL, LOCAL_ASR_MODEL, validated_asr, validated_local_asr
+from .asr_parameters import is_stream_model, local_asr_model, validated_parameters, validated_local_asr
 from .api_route_proof import LOCAL_ASR_PROOF, LOCAL_ASR_ACK
 from types import SimpleNamespace
 from .api_route_proof import attach_tts, TTS_ACK_FIELD
@@ -35,6 +35,7 @@ from .session_activity import SDK_DEFAULT_USER, SDK_USER_HEADER, SDK_USER_PATTER
 from .performance import ASR_OBSERVATION_EVENT, PLAYBACK_EVENT, SEMANTIC_PREFLIGHT_EVENT, TraceWriter
 from .realtime import consume_ticket
 from .service_defaults import configured_defaults
+from .model_schema import ModelProfile, model_profile, validate_sampling_values
 from .session_defaults import SessionPolicy, semantic_route_supported
 from .service_maintenance import paused
 from .route_identity import route_ref, route_leases
@@ -91,6 +92,7 @@ class Grant:
     tts_profile: tuple[TTSChoice, str] | None = field(default=None, repr=False)
     key_generation: int = 0
     browser_user_id: int | None = None
+    llm_profile: ModelProfile | None = field(default=None, repr=False)
 
 
 def active_apps(cfg):
@@ -169,13 +171,20 @@ def authorize(engine, cfg, socket):
         deadline = reserve(db, cfg)
         if deadline is None:
             raise CapacityExhausted()  # Roll back ticket consumption; no upstream connected.
+        llm_profile = None
+        if binding is not None and not is_local(binding):
+            p = db.get(ModelProvider, binding.provider_id)
+            m = db.get(ProviderModel, binding.id)
+            llm_profile = model_profile(p.preset_id, m.model_id, thinking=m.enable_thinking)
         defaults = configured_defaults(cfg, db, app.model, binding)
         defaults.update(app.session_defaults)
         # Reject stale/unsupported parameter snapshots before opening the route.
         asr_values = defaults.get("asr_parameters") or {}
         try:
-            if asr and asr.model_id == STREAM_MODEL:
-                validated_asr("volcengine", STREAM_MODEL, asr_values)
+            if llm_profile is not None:
+                validate_sampling_values(llm_profile, defaults)
+            if asr and is_stream_model(asr.model_id):
+                validated_parameters(asr.model_id, asr_values)
             elif not asr and asr_values:
                 if app.model != "cascade" or len(cfg.cascade_route_secret.get_secret_value().encode()) < 32:
                     raise ValueError("local ASR options unavailable")
@@ -190,7 +199,7 @@ def authorize(engine, cfg, socket):
             defaults["output_audio" if "output_text" in app.session_defaults else "output_text"] = True
         grant = Grant("ses_" + uuid4().hex, app.owner_id, app.id, app.version, app.model, upstream, key_id, sid,
                       defaults, binding, asr, tts, app.tts_parameters, tts_profile, key_generation=key_generation,
-                      browser_user_id=browser_user_id)
+                      browser_user_id=browser_user_id, llm_profile=llm_profile)
         sdk_user_ref = (digest(f"realtime-sdk-user:{app.id}:{sdk_user_id}")
                         if key_id and sdk_user_id != SDK_DEFAULT_USER else None)
         db.add(RealtimeSession(id=grant.id, user_id=app.owner_id, app_id=app.id,
@@ -251,10 +260,10 @@ async def relay(socket, upstream, engine, cfg, grant):
         if grant.binding and grant.binding.worker_route:
             attach(event, grant.binding, key)
         if grant.asr_binding:
-            asr_values = validated_asr("volcengine", STREAM_MODEL, grant.defaults.get("asr_parameters") or {}) if grant.asr_binding.model_id == STREAM_MODEL else None
+            asr_values = validated_parameters(grant.asr_binding.model_id, grant.defaults.get("asr_parameters") or {}) if is_stream_model(grant.asr_binding.model_id) else None
             attach(event, grant.asr_binding, key, field=ASR_ROUTE_FIELD, asr_parameters=asr_values)
         elif local_asr_values:
-            attach(event, SimpleNamespace(worker_route="local_asr",connection_ref="asr:local",model_id=LOCAL_ASR_MODEL), key, field=LOCAL_ASR_PROOF, asr_parameters=local_asr_values)
+            attach(event, SimpleNamespace(worker_route="local_asr",connection_ref="asr:local",model_id=local_asr_model()), key, field=LOCAL_ASR_PROOF, asr_parameters=local_asr_values)
         extra = event["session"].get("extra_body", {})
         overrides = extra.pop("tts_parameters", None)
         if grant.tts_binding:
@@ -365,6 +374,7 @@ async def relay(socket, upstream, engine, cfg, grant):
                 update_policy = None if output_change and playground.output_only else policy
                 payload = native_event(event, grant.model, update_policy, internal_route=prepare_native,
                                        hosted_llm=grant.binding is not None and not is_local(grant.binding),
+                                       llm_profile=grant.llm_profile,
                                        semantic_allowed=semantic_allowed, semantic_route=app_semantic_route,
                                        playground_voice_input=initial_voice_playground,
                                        playground_text_input=(
@@ -423,7 +433,7 @@ async def relay(socket, upstream, engine, cfg, grant):
                 continue
             if event["type"] == "conversation.item.input_audio_transcription.partial":
                 # Partial snapshots are transient client display state only.
-                if grant.asr_binding and grant.asr_binding.model_id == STREAM_MODEL and route_ready.is_set():
+                if grant.asr_binding and is_stream_model(grant.asr_binding.model_id) and route_ready.is_set():
                     await socket.send_text(to_public(raw, grant.model))
                 continue
             if event["type"] == ASR_OBSERVATION_EVENT:

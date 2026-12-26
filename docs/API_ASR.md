@@ -21,6 +21,12 @@
 4. **资源及异常。** 仅在真实最终边界完成、任务结束后开始空闲计时；语音输入、上传、等最终结果的活跃阶段均不算空闲。按供应商官方约束与实测选择本地 TTL/总龄上限，未知值如实注明，不冒充官方超时；闲置远端关闭、迟到事件、路由/凭据/参数变化立即淘汰，取消/回滚/清空/重叠输入或会话关闭后不得继续使用旧输入所属 scope。对于尚无明确安全复用协议或适配证据的 Provider，默认逐轮按需建连，后续只有取得依据且验证通过才开启复用；这不是请求失败后的自动重试或模型降级。
 5. **放行验证。** 除通用连接测试外，需用独立 mock WebSocket 按真实事件语义覆盖首轮 VAD onset 即上传、跨轮提交及修订、短尾和中间多分句、自动提交竞争、完整 final 或报错、空转写不回复、关闭/取消时旧结果晚到、下一轮恢复且每轮最终转写至 Judge/LLM 仅一次；测试所有实际支持的 VAD/语义 VAD、打断、播放期间聆听与输出热切换。明确区分模拟通过和真实服务验证，报告实际首 partial、尾部最终识别延迟、隔离与正确性，不以未测量的性能或计费改善代替证据。错误仅记录脱敏阶段、文档错误码与资源状态，不输出语音、转写、凭据、响应正文。
 
+## 共享模型声明与路由
+
+Console 和 Native Head/Worker 从同一份仓库 `console/backend/app/providers` YAML 声明构建能力；Native 镜像打包该目录，必须与 Console 使用兼容版本的声明。新增已验证的流式模型需声明确切 `model`、`asr_mode: streaming`、已实现的 `adapter` 和参数规则。没有已验证的适配器实现则不能声明可用。当前编译适配器注册表只有火山 JSON Realtime 模式；适配器仍独立校验其官方地址、认证、协议参数字段与响应，不由 YAML 导入任意代码或客户端指定地址。签名 descriptor 保持原字段；其 streaming 模型 ID 必须全局唯一、准确拼写并绑定合法供应商。对已声明流式 ID 的错误参数、伪造供应商或大小写变体，不能走 HTTP batch，也绝不重传录音。既有非流式供应商的合法自定义模型继续使用 HTTP 适配器。
+
+本地 ASR 可调参数由 `models.yaml` 的 `profiles.local_asr.models` 与 `asr_parameters` 声明；Head 仍校验实际加载模型身份与签名一致。当前只验证现有单一模型；如扩展多模型，需要可验证的逐路实际模型身份后再开放对应选项，不把模型名称猜测当成已支持。
+
 ## 火山实时识别接口
 
 [官方 Realtime ASR](https://docs.volcengine.com/docs/doubao-voice/real-time-speech-recognition?lang=zh) 使用 `wss://openspeech.bytedance.com/api/v3/speech-to-text/realtime`，握手头 `X-Api-Key`。服务端允许的固定模型为 `seed-asr-realtime-2.0`，不使用旧版二进制协议或资源 ID。请使用语音控制台已开通该模型权限的 API Key；旧 APPID/Access Token、音色 IAM AK/SK 不可替代。启用模型不会购买套餐或调用识别。

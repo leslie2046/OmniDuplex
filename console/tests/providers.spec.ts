@@ -394,7 +394,10 @@ for(const {name,model,width,source,label} of [
   await page.setViewportSize({width,height:920})
   const system={id:'system',name:'系统示例',preset:true,default:true,references:0}
   const remote={id:'remote',name:'账号示例',preset:false,default:false,references:0,source}
-  const inventory={preset:true,official_voices:1,custom_voices:0,voice_sync:true,voice_synced:false}
+  const voiceCapabilities=name==='千问'
+    ?{voice_sources:model==='qwen-audio-3.1-tts-flash'?['system','account','manual']:['account','manual'],voice_catalog_credentials:'api_key' as const,sync_voice_kind:'account' as const,voice_catalog_adapter:'qwen' as const,system_catalog:model==='qwen-audio-3.1-tts-flash'}
+    :{voice_sources:['system','clone','manual'],voice_catalog_credentials:name==='火山引擎'?'ak_sk_project' as const:'api_key' as const,sync_voice_kind:'clone' as const,voice_catalog_adapter:name==='火山引擎'?'volcengine' as const:'minimax' as const}
+  const inventory={preset:true,official_voices:1,custom_voices:0,voice_sync:true,voice_synced:false,...voiceCapabilities}
   const catalog:Catalog={connections:[],tts_presets:{},providers:[{
     id:'pv_sync',name,base_url:'https://example.test',configured:true,enabled:true,has_api_key:true,version:1,
     ...(name==='火山引擎'?{voice_catalog_project:'fixture-project'}:{}),
@@ -506,7 +509,12 @@ for(const {id,name,model,sync} of voiceProviders)for(const width of [1440,390]){
     const official={id:'fixture-voice-id',name:'示例音色',preset:true,default:true,references:0}
     const all=[official,...Array.from({length:12},(_,i)=>({id:'fixture-pager-'+(i+1),
       name:'分页音色 '+(i+1),preset:true,default:false,references:0}))]
-    const inventory={preset:true,official_voices:all.length,custom_voices:0,voice_sync:!!sync,voice_synced:false}
+    const inventory={preset:true,official_voices:all.length,custom_voices:0,voice_sync:!!sync,voice_synced:false,
+      ...(sync?{voice_sources:id==='qwen'?['system','account','manual']:['system','clone','manual'],
+        voice_catalog_credentials:id==='volcengine'?'ak_sk_project' as const:'api_key' as const,
+        sync_voice_kind:id==='qwen'?'account' as const:'clone' as const,
+        voice_catalog_adapter:id==='qwen'?'qwen' as const:id==='volcengine'?'volcengine' as const:'minimax' as const,
+        system_catalog:id==='qwen'}:{})}
     let connected=false
     let refreshes=0,limit=all.length
     await page.route('**/api/me',r=>r.fulfill({json:{csrf:'fixture',user:admin}}))
@@ -724,7 +732,7 @@ test('ICL 2.0 手动同步仅显示复刻与手工音色来源',async({page})=>{
   await page.route('**/api/me',r=>r.fulfill({json:{csrf:'test',user:admin}}))
   const provider={id:'pv_icl',name:'火山引擎',base_url:'https://openspeech.bytedance.com',configured:true,enabled:true,has_api_key:true,
     voice_catalog_project:'fixture-project',version:1,models:[{id:'pm_icl',alias:'seed-icl-2.0',model_id:'seed-icl-2.0',kind:'tts',enabled:true,version:1,
-      tts_inventory:{preset:true,official_voices:0,custom_voices:0,voice_sync:true,voice_synced:false}}]}
+      tts_inventory:{preset:true,official_voices:0,custom_voices:0,voice_sync:true,voice_synced:false,voice_sources:["clone","manual"],voice_catalog_credentials:"ak_sk_project",voice_catalog_adapter:"volcengine",sync_voice_kind:"clone"}}]}
   const clone={id:'S_fixture',name:'复刻示例',preset:false,default:true,references:0,source:'clone'}
   let refresh=0
   await page.route('**/api/admin/providers',r=>r.fulfill({json:{providers:[provider],connections:[]}}))
