@@ -300,7 +300,7 @@ class SpokenInputTest(unittest.IsolatedAsyncioTestCase):
         adapter.start = AsyncMock()
         response = ResponseTTS(adapter)
         response.start(audio=AsyncMock(), metric=AsyncMock())
-        await response.append_text("🌳☕ 👨‍👩‍👧‍👦")
+        await response.append_text("🌳☕ 👨‍👩‍👧‍👦\n|价格|\n|---|\n|5|\n```py\n代码\n```")
         await response.send_eof()
         await response.worker
         adapter.start.assert_not_called()
@@ -312,11 +312,13 @@ class SpokenInputTest(unittest.IsolatedAsyncioTestCase):
             adapter.profile.name = name
             response = ResponseTTS(adapter)
             response.start(audio=AsyncMock(), metric=AsyncMock())
-            for text in ("<p>**你", "好**☕", "[主页](", "https://example.org)</p>"):
+            for text in ("<p>**你", "好**☕", "[主页](", "https://example.org)</p>",
+                         "<table><tr><td>不要读</td></tr></table>", "\n|价格|\n|---|\n|5|",
+                         "\n```py\n代码\n```\n正文"):
                 await response.append_text(text)
             await response.send_eof()
             await response.worker
-            self.assertEqual("".join(adapter.text), "你好主页")
+            self.assertEqual("".join(adapter.text), "你好主页\n正文")
 
 
 class ReplayTest(unittest.IsolatedAsyncioTestCase):

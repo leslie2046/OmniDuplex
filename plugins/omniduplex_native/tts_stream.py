@@ -22,7 +22,7 @@ class TextStream:
         if self.closed:
             return None
         # A byte-level decoder may end a partial UTF-8 character with U+FFFD.
-        text = text.strip()
+        text = text.rstrip()
         if not final:
             text = text.rstrip("\ufffd").rstrip()
         if not text.startswith(self.source):
@@ -31,8 +31,8 @@ class TextStream:
         self.source = text
         self.closed = final
         delta = self.speech.feed(delta, final=final)
-        if not self.started:
-            delta = delta.lstrip()
+        if not self.started and not delta.strip():
+            delta = ""
         self.started |= bool(delta)
         return delta if delta or (final and self.started) else None
 
@@ -106,7 +106,7 @@ def condition(info, output):
 def api_prompt(source_outputs, prompt=None, requires_multimodal_data=False):
     result = []
     for output in source_outputs:
-        text = speech_prefix(output_text(output)).strip()
+        text = speech_prefix(output_text(output)).rstrip()
         if not text:
             continue
         payload = {"text": text, "final": getattr(output, "tts_final", True),

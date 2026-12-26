@@ -105,18 +105,20 @@ sh scripts/pipeline.sh cascade restart tts-api
 |---|---|
 | 正文、标题、段落、列表、引用 | 保留文字，去掉常见格式标记，用换行分隔段落。停顿由模型决定。 |
 | Markdown 链接和图片、HTML 链接和图片 | 读链接文字或图片替代文字，跳过目标地址和属性。 |
-| 行内代码、围栏代码块、HTML pre | 保留行内内容，跳过围栏代码和 pre 内容。 |
-| 带首列竖线的 Markdown 表格、HTML 表格 | 按行读，单元格间以逗号分隔，跳过分隔线。 |
+| 行内代码、代码块 | 保留行内文字，整段跳过反引号或波浪线围栏、四空格或制表符缩进代码、HTML pre。 |
+| Markdown 表格、HTML table | 跳过表头、分隔行和数据行，保留前后正文。纯表格或代码块不发起供应商合成。 |
 | HTML 注释、脚本、样式、模板、显式隐藏元素 | 跳过。识别 hidden、aria-hidden=true 和常见的行内 display:none、visibility:hidden，不计算外部 CSS。 |
 | Emoji、肤色、旗帜与组合符 | 过滤，仅有表情且无正文时不发起供应商合成。 |
 
 参考 [CommonMark](https://spec.commonmark.org/0.31.2/)、[GFM 表格](https://github.github.com/gfm/#tables-extension-) 和 [HTML](https://html.spec.whatwg.org/multipage/interaction.html#the-hidden-attribute) 的常用结构。这里采用适合流式播报的子集，不保证还原完整网页布局、复杂嵌套或所有方言。已经送出的正文不会因后续分片而撤回。识别到可读文字就送出，不新增定时等待、整句门槛或延迟 flush。原有按句和整段输入的模型仍遵守各自的输入模式。
 
+流式输出建议让 Markdown 表格每行都以竖线开头，或使用 HTML table。行首竖线会让整行静音。省略首竖线时，若表头和分隔行在同一片中，可以跳过整张表。若先收到单独的表头文字，为保证正文首音不会等待下一行，可能已朗读部分或全部表头。识别出分隔行后跳过数据，建议表格后留空行再写正文。
+
 在仓库根目录安装 Native 测试依赖后可离线验证。仅运行以下两个命令时需要 Python 3.12 和 regex 包，不需要模型或 API Key。
 
 ```sh
 PYTHONPATH=plugins python3 tests/test_api_tts_text.py -v
-printf '%s\n' '## 出行提醒' '<p>明天**有雨**，请带伞。☔</p>' | PYTHONPATH=plugins python3 tests/test_api_tts_text.py --preview
+printf '%s\n' '## 出行提醒' '|城市|天气|' '|---|---|' '|北京|雨|' '<p>明天**有雨**，请带伞。☔</p>' | PYTHONPATH=plugins python3 tests/test_api_tts_text.py --preview
 ```
 
 ### 会话内连接管理与供应商限制

@@ -75,6 +75,21 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(self.feed("🌳**你好**。👩", aura=aura))
             self.assertEqual(self.feed("🌳**你好**。👩‍💻", True, aura=aura), Append([], True))
 
+    def test_initial_indented_code_is_not_spoken(self):
+        self.assertIsNone(self.feed("    print(1)"))
+        self.assertEqual(self.feed("    print(1)\n\n正文").output.text, "正文")
+
+    def test_table_and_fenced_code_never_reach_native_tokens(self):
+        for aura in (False, True):
+            self.req.streaming.bridge_states.clear()
+            source = "## 提醒\n|名称|价格|\n|---|---|\n|水|3|\n```py\nprint(1)\n```\n记得带伞。"
+            tokens = []
+            for n in range(1, len(source) + 1):
+                plan = self.feed(source[:n], final=n == len(source), aura=aura)
+                if plan is not None:
+                    tokens.extend(plan.token_ids if isinstance(plan, Append) else plan.output.omniduplex_input_ids)
+            self.assertEqual(bytes(tokens).decode(), "提醒\n记得带伞。")
+
     def test_no_speech_and_emoji_only_final(self):
         def api(text, final):
             return plan_api(2, NS(text=text, finished=final), self.req, llm=2)
@@ -110,7 +125,8 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
         }):
             from omniduplex_native.projection import CascadeDataPlane
             plane = CascadeDataPlane(None)
-            for rid, source in (("rich", "**喝茶**<br>☕"), ("silent", "🌳☕")):
+            for rid, source in (("rich", "**喝茶**<br>☕"), ("silent", "🌳☕"),
+                                ("tables", "|表头|\n|---|\n|值|\n```py\n代码\n```")):
                 plane.set_request(rid, ("text", "audio"), [])
                 events = []
                 for n in range(1, len(source)+1):
@@ -118,7 +134,7 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
                     events.extend(plane.project_output(output, None))
                 self.assertEqual("".join(e.get("text", "") for e in events), source)
                 self.assertEqual(plane.requests[rid].text, source)
-                self.assertEqual(sum(bool(e.get("end_of_turn")) for e in events), int(rid == "silent"))
+                self.assertEqual(sum(bool(e.get("end_of_turn")) for e in events), int(rid != "rich"))
 
     def test_tools_and_empty_eof(self):
         self.assertIsNone(self.feed("<think>hidden"))

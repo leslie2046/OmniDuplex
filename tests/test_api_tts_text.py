@@ -19,9 +19,20 @@ SAMPLES = [
     ("隐藏", "<style>body{}</style>你<!-- 内部 --><script>x()</script><span hidden>隐藏</span>好", "你好"),
     ("行内隐藏", '早<span style="display: none">秘密</span>上好', "早上好"),
     ("属性", '<a title="x > y" href="https://example.org">点这里</a><b aria-hidden="true">秘密</b>', "点这里"),
-    ("表格", "|名称|价格|\n|:---|---:|\n|水|3 元|", "名称，价格\n水，3 元"),
-    ("HTML表格", "<table><tr><td>水</td><td>3 元</td></tr></table>", "水，3 元"),
-    ("负数表格", "|温度|提示|\n|---|---|\n|-3℃|保暖|", "温度，提示\n-3℃，保暖"),
+    ("表格", "|名称|价格|\n|:---|---:|\n|水|3 元|", ""),
+    ("HTML表格", "<table><tr><td>水</td><td>3 元</td></tr></table>", ""),
+    ("负数表格", "|温度|提示|\n|---|---|\n|-3℃|保暖|", ""),
+    ("表格上下文", "前文。\n|商品|图|\n|---|---|\n|苹果|<img alt='苹果'>|\n后文。", "前文。\n后文。"),
+    ("代码表格相邻", "上文\n~~~sh\nls\n~~~\n|甲|乙|\n|---|---|\n|丙|丁|\n下文", "上文\n下文"),
+    ("嵌套表格", "上文<table><caption>标题</caption><tr><td><table><tr><td>数据</td></tr></table></td></tr></table>下文", "上文\n下文"),
+    ("HTML省略单元格结束标签", "上文<table><tr><td>项目<td>数字<tr><td>水<td>3</table>下文", "上文\n下文"),
+    ("未闭合表格", "保留<table><tr><td>隐藏", "保留"),
+    ("未闭合代码块", "正文。\n```python\nprint(1)", "正文。"),
+    ("缩进代码", "    print(42)\n\n正文。", "正文。"),
+    ("分片代码", "内容。\n\n    return 42\n    代码\n\n最后一句。", "内容。\n最后一句。"),
+    ("缩进表格", "  | 姓名 | 单价 |\n  | :--- | ---: |\n  | 水 | 5 |", ""),
+    ("正文竖线", "命令中 A | B 表示管道。", "命令中 A | B 表示管道。"),
+    ("标题与数据", "## 周末出行提醒\n\n明天有雨，请带好雨伞。", "周末出行提醒\n明天有雨，请带好雨伞。"),
     ("普通符号", "C++、AT&T", "C++、AT&T"),
     ("脚本和正文", "<p>一</p><script>console.log('no')</script><div>二</div>", "一\n二"),
     ("数字", "C#、-3.5、100%、2*3=6、3~5天、1 < 2。", "C#、-3.5、100%、2*3=6、3~5天、1 < 2。"),
@@ -43,6 +54,20 @@ class SpeechSamples(unittest.TestCase):
                     self.assertEqual(actual, expected, split)
                 speaker = SpeechText(markdown=True)
                 self.assertEqual("".join(speaker.feed(c) for c in source) + speaker.feed("", final=True), expected)
+
+    def test_gfm_table_without_edge_pipes(self):
+        source = "开头。\n\n商品 | 单价\n:--- | ---:\n水 | 3 元\n茶 | 5 元\n\n结尾。"
+        self.assertEqual(spoken_text(source), "开头。\n结尾。")
+        self.assertEqual(spoken_text("商品|单价\n---|---\n茶|5\n<p>结束。</p>"), "结束。")
+        self.assertEqual(spoken_text("商品|价格\n---|---\n茶|5"), "")
+        self.assertEqual(spoken_text("先看正文。\n\n    print(42)\n\n继续。"), "先看正文。\n继续。")
+
+    def test_fragmented_compact_table_stops_at_separator(self):
+        speaker = SpeechText()
+        self.assertEqual(speaker.feed("项目"), "项目")  # Ambiguous plain prefix.
+        speaker.feed(" | 费用\n")
+        tail = "---|---\n水|3 元\n咖啡|9 元\n\n正文。"
+        self.assertEqual("".join(speaker.feed(c) for c in tail), "\n正文。")
 
     def test_first_words_need_no_lookahead(self):
         for text in ("你好", "**你好", "<p>你好", "👋你好", "[你好", "你好<a href="):

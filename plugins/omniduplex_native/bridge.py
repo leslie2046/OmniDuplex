@@ -79,7 +79,7 @@ def llm2tts(source_outputs, prompt=None, requires_multimodal_data=False, *, targ
     result = []
     for output, source in source_prompts(source_outputs, prompt):
         info = (source or {}).get("additional_information") or {}
-        text = speech_prefix(output_text(output)).strip()
+        text = speech_prefix(output_text(output)).rstrip()
         if not getattr(output, "omniduplex_input_ids", None):
             text = spoken_text(text)
         if not text:
