@@ -1,0 +1,801 @@
+#!/usr/bin/env python3
+"""Bounded two-application Realtime latency benchmark. Dry-run unless --run.
+
+Measures a single client's PCM-feed/receive clock and exact correlated Gateway
+trace durations separately. No grade model, admin API, provider keys or audio
+capture. Workload input is supplied by the operator.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import base64
+import binascii
+from collections import Counter, defaultdict
+import csv
+from dataclasses import dataclass
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import sys
+import time
+from urllib.parse import parse_qsl, urlsplit
+import uuid
+import wave
+
+VERSION = 1
+RATE = 16000
+CHUNK = RATE * 20 // 1000  # 20 ms, PCM16 mono
+MAX_FRAME = 4 << 20
+MAX_EVENTS = 8192
+LOCAL_KEY = "OD_PERF_LOCAL_KEY"
+API_KEY = "OD_PERF_API_KEY"
+KEY = re.compile(r"od_sk_[A-Za-z0-9_-]{4,512}\Z")
+ASR_FINAL = {"conversation.item.input_audio_transcription.completed",
+             "conversation.item.input_audio_transcription.done",
+             "input_audio_transcript.done", "asr.transcript"}
+AUDIO = {"response.output_audio.delta", "response.audio.delta"}
+TEXT = {"response.output_text.delta", "response.text.delta",
+        "response.output_audio_transcript.delta", "response.audio_transcript.delta"}
+SAFE_ERRORS = {"capacity_exhausted", "service_maintenance", "no_healthy_instance",
+               "authorization_error", "invalid_frame", "upstream_error",
+               "semantic_interrupt_unavailable", "llm_route_unconfirmed",
+               "asr_route_unconfirmed", "tts_route_unconfirmed", "provider_error",
+               "invalid_request_error", "server_error", "rate_limit_exceeded"}
+STAGES = {
+    "local": {"0": "Local ASR", "1": "Response Judge (local)", "2": "Local LLM",
+              "3": "Talker", "4": "Code2Wav"},
+    "api": {"0": "API ASR", "1": "Response Judge (local)", "2": "API LLM",
+            "5": "API TTS"},
+}
+TURN_METRICS = ("e2e_ttfa_estimate_ms", "client_asr_to_audio_ms",
+                "client_endpoint_to_audio_ms", "client_e2e_total_ms",
+                "gateway_ttft_ms", "gateway_ttfa_ms", "gateway_endpoint_to_audio_ms")
+STAGE_METRICS = ("first_output_ms", "total_ms")
+FATAL = {"unexpected_tool", "unexpected_response", "foreign_response",
+         "duplicate_input", "duplicate_response", "invalid_target", "auth_rejected",
+         "session_contract", "unsafe_rate_limit", "invalid_audio", "output_limit",
+         "response_before_input", "unexpected_stage", "authorization_error",
+         "service_maintenance", "no_healthy_instance", "llm_route_unconfirmed",
+         "asr_route_unconfirmed", "tts_route_unconfirmed", "semantic_interrupt_unavailable"}
+
+
+class Check(Exception):
+    def __init__(self, code):
+        self.code = code
+        super().__init__(code)
+
+
+def require(condition, code):
+    if not condition:
+        raise Check(code)
+
+
+def obj(value):
+    return value if isinstance(value, dict) else {}
+
+
+def ident(value):
+    return value if isinstance(value, str) and 0 < len(value) <= 256 else None
+
+
+def num(value):
+    return value if type(value) in (int, float) and math.isfinite(value) and 0 <= value <= 86_400_000 else None
+
+
+def delta(start, end):
+    a, b = num(start), num(end)
+    return round(b-a, 3) if a is not None and b is not None and b >= a else None
+
+
+def elapsed(start, end):
+    # Both values from the same process monotonic clock, seconds.
+    return round((end-start)*1000, 3) if start is not None and end is not None and end >= start else None
+
+
+def ref(session, kind, value):
+    return hashlib.sha256((session+"\0"+kind+"\0"+value).encode()).hexdigest()
+
+
+def decode(raw):
+    def unique(pairs):
+        result = {}
+        for k, v in pairs:
+            if k in result:
+                raise ValueError("duplicate")
+            result[k] = v
+        return result
+    def reject(_):
+        raise ValueError("nonfinite")
+    require(isinstance(raw, str), "invalid_frame")
+    try:
+        e = json.loads(raw, object_pairs_hook=unique, parse_constant=reject)
+    except (ValueError, RecursionError):
+        raise Check("invalid_frame") from None
+    require(isinstance(e, dict) and ident(e.get("type")), "invalid_frame")
+    return e
+
+
+def response_id(e):
+    refs = [v for v in (e.get("response_id"), obj(e.get("response")).get("id")) if v is not None]
+    require(all(ident(v) for v in refs) and len(set(refs)) <= 1, "foreign_response")
+    return refs[0] if refs else None
+
+
+def has_tool(e):
+    return (e["type"].startswith(("response.function_call_arguments.", "console.mcp."))
+            or obj(e.get("item")).get("type") in ("function_call", "function_call_output")
+            or any(obj(v).get("type") == "function_call"
+                   for v in obj(e.get("response")).get("output", []) or []))
+
+
+def validate_url(url):
+    try:
+        p = urlsplit(url)
+        port = p.port
+    except ValueError:
+        raise Check("invalid_target") from None
+    require(p.scheme in ("wss", "ws") and p.hostname and p.username is None and p.password is None
+            and not p.fragment and p.path == "/v1/realtime"
+            and (not p.query or parse_qsl(p.query, keep_blank_values=True) == [("model", "cascade")])
+            and (port is None or port > 0)
+            and not any(c.isspace() or ord(c) < 32 for c in url), "invalid_target")
+    require(p.scheme == "wss" or p.hostname in ("127.0.0.1", "::1"), "insecure_remote_target")
+    return url
+
+
+@dataclass(frozen=True)
+class Fixture:
+    pcm: bytes
+    speech_end_sample: int
+    tail_samples: int
+
+    @property
+    def frames(self):
+        return self.speech_end_sample + self.tail_samples
+
+    def chunks(self):
+        # Split exactly at the annotated speech end, even mid-frame.
+        for start, end in ((0, self.speech_end_sample),
+                           (self.speech_end_sample, self.frames)):
+            for pos in range(start, end, CHUNK):
+                stop = min(end, pos+CHUNK)
+                yield stop, self.pcm[2*pos:2*stop]
+
+
+def load_audio(path, end_sample, tail_ms):
+    try:
+        with wave.open(str(path), "rb") as wav:
+            require((wav.getnchannels(), wav.getsampwidth(), wav.getframerate(), wav.getcomptype())
+                    == (1, 2, RATE, "NONE"), "invalid_wav_format")
+            count = wav.getnframes()
+            require(0 < end_sample <= count <= RATE * 30 and end_sample <= RATE*15,
+                    "invalid_speech_annotation")
+            data = wav.readframes(count)
+        require(len(data) == count*2 and any(data[:2*end_sample]), "invalid_wav")
+        # Require the supplied endpoint annotation to be unambiguous about
+        # discarded samples. A recorded noisy tail should first be trimmed.
+        require(not any(data[2*end_sample:]), "nonzero_annotated_tail")
+    except (OSError, wave.Error, EOFError):
+        raise Check("invalid_wav") from None
+    tail = RATE * tail_ms // 1000
+    return Fixture(data[:end_sample*2] + bytes(tail*2), end_sample, tail)
+
+
+def stage_rows(profile, trace):
+    """Only request-local timings, no merging clocks or inferring finish."""
+    data = obj(trace.get("trace_detail"))
+    requests = data.get("native_requests")
+    if not isinstance(requests, list) or len(requests) > 8:
+        return [], False
+    rows, seen = [], set()
+    for ordinal, request in enumerate(requests, 1):
+        request = obj(request)
+        request_ref = request.get("request_ref")
+        if not isinstance(request_ref, str) or not re.fullmatch(r"[a-f0-9]{64}", request_ref) or request_ref in seen:
+            return [], False
+        seen.add(request_ref)
+        stages = obj(request.get("stages"))
+        for sid, value in sorted(stages.items()):
+            if not re.fullmatch(r"(?:[0-9]|[12][0-9]|3[01])", sid):
+                continue
+            s = obj(value)
+            start_basis = "orchestrator_submit"
+            first_basis = "orchestrator_output"
+            start = s.get("omni_observed_submit_ms")
+            first = s.get("omni_observed_first_ms")
+            if sid == "3" and num(s.get("omni_codec_first_ms")) is not None:
+                first, first_basis = s["omni_codec_first_ms"], "codec_frame"
+            if sid == "4":
+                # Actual decoder receive is preferred; do not approximate
+                # receive from another Stage or from the request's zero.
+                start, start_basis = s.get("omni_codec_recv_ms"), "codec_receive"
+            if sid == "0" and s.get("omni_api_asr_completed") is True:
+                first_basis = "remote_recognition_result"
+            f = delta(start, first)
+            finish = s.get("omni_observed_finish_ms")
+            total = delta(start, finish)
+            if total is not None and f is not None and total < f:
+                total = None
+            # Explicit remote final recognition duration, not provider partial.
+            api_asr = s.get("omni_api_asr_completed") is True if sid == "0" else None
+            rows.append({"request": ordinal, "stage_id": sid,
+                         "stage": STAGES[profile].get(sid, "Unexpected Stage "+sid),
+                         "start_basis": start_basis, "first_basis": first_basis,
+                         "first_output_ms": f, "total_ms": total, "api_asr_completed": api_asr,
+                         "observation": "complete" if f is not None and total is not None else
+                             "partial" if f is not None or total is not None else "NOT_OBSERVED"})
+    return rows, data.get("native_requests_truncated") is not True and bool(requests)
+
+
+def match_trace(profile, trace, rid, input_id):
+    """SDK lacks browser-only raw response routing; verify Gateway salted refs."""
+    session = ident(trace.get("session_id"))
+    if not session or not rid or trace.get("id") != ref(session, "response", rid):
+        return None
+    if not input_id or trace.get("input_ref") != ref(session, "input", input_id) or trace.get("origin") != "asr":
+        return {"status": "UNLINKED"}
+    if trace.get("status") != "completed":
+        return {"status": "TERMINAL_MISMATCH"}
+    detail, complete = stage_rows(profile, trace)
+    if any(row["stage_id"] not in STAGES[profile] for row in detail):
+        raise Check("unexpected_stage")
+    if profile == "local" and any(row["api_asr_completed"] for row in detail):
+        raise Check("unexpected_stage")
+    observed = {row["stage_id"] for row in detail if row["observation"] != "NOT_OBSERVED"}
+    # Missing expected Stage rows must not disappear from the machine-readable
+    # output. The placeholder has no request ordinal or fabricated duration.
+    for sid, label in STAGES[profile].items():
+        if not any(row["stage_id"] == sid for row in detail):
+            detail.append({"request": None, "stage_id": sid, "stage": label,
+                           "start_basis": None, "first_basis": None, "first_output_ms": None,
+                           "total_ms": None, "api_asr_completed": None, "observation": "NOT_OBSERVED"})
+    gateway = {"gateway_ttft_ms": num(trace.get("ttft_ms")),
+               "gateway_ttfa_ms": num(trace.get("ttfa_ms")),
+               "gateway_endpoint_to_audio_ms": num(trace.get("endpoint_to_audio_ms"))}
+    complete = (complete and observed == set(STAGES[profile])
+                and all(any(row["stage_id"] == sid and row["first_output_ms"] is not None
+                            and row["total_ms"] is not None for row in detail) for sid in STAGES[profile])
+                and gateway["gateway_ttfa_ms"] is not None)
+    return {"status": "complete" if complete else "partial",
+            "stages": detail, **gateway, "native_requests_complete": bool(detail) and
+                obj(trace.get("trace_detail")).get("native_requests_truncated") is not True}
+
+
+def pct(values, fraction):
+    # Nearest-rank quantile, retain n. No claims of population SLOs.
+    return sorted(values)[max(0, math.ceil(len(values)*fraction)-1)] if values else None
+
+
+def describe(values):
+    values = [v for v in values if num(v) is not None]
+    return {"n": len(values), "p50_ms": pct(values, .5), "p95_ms": pct(values, .95),
+            "max_ms": max(values, default=None)}
+
+
+def summarize(rows):
+    groups = defaultdict(list)
+    for row in rows:
+        if not row["warmup"]:
+            groups[(row["profile"], row["requested_concurrency"], row.get("admitted_concurrency", 0))].append(row)
+    summaries = []
+    for (profile, requested, admitted), members in sorted(groups.items()):
+        ok = [row for row in members if row["outcome"] == "completed"]
+        stage_summaries = []
+        for sid, label in STAGES[profile].items():
+            selected = [(r, s) for r in ok for s in r.get("stages", []) if s["stage_id"] == sid]
+            bases = {(s["start_basis"], s["first_basis"]) for _, s in selected}
+            if not bases:
+                bases = {(None, None)}
+            for start_base, first_base in sorted(bases, key=str):
+                subset = [(r, s) for r, s in selected if (s["start_basis"], s["first_basis"]) == (start_base, first_base)]
+                stage_summaries.append({"stage_id": sid, "stage": label, "start_basis": start_base,
+                    "first_basis": first_base, "observed_turns": len({r["sample"] for r, s in subset
+                                                                    if s["observation"] != "NOT_OBSERVED"}),
+                    **{metric: describe([s[metric] for _, s in subset]) for metric in STAGE_METRICS}})
+        rounds = {r["round"]: r["round_elapsed_ms"] for r in members
+                  if num(r.get("round_elapsed_ms")) is not None}
+        elapsed_s = sum(rounds.values())/1000
+        summaries.append({"profile": profile, "requested_concurrency": requested,
+                          "admitted_concurrency": admitted, "attempts": len(members),
+                          "completed": len(ok), "measured_round_wall_seconds": round(elapsed_s, 3),
+                          "completed_turns_per_second": round(len(ok)/elapsed_s, 3) if elapsed_s > 0 else None,
+                          "outcomes": dict(Counter(r["outcome"] for r in members)),
+                          "reasons": dict(Counter(r["reason"] for r in members if r.get("reason"))),
+                          "trace_status": dict(Counter(r.get("metrics_status", "NOT_OBSERVED") for r in ok)),
+                          **{metric: describe([r.get(metric) for r in ok]) for metric in TURN_METRICS},
+                          "stages": stage_summaries})
+    return summaries
+
+
+def classify(exc):
+    if isinstance(exc, Check):
+        return exc.code
+    if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
+        return "timeout"
+    from websockets.exceptions import InvalidStatus, ConnectionClosed
+    if isinstance(exc, InvalidStatus):
+        status = getattr(exc.response, "status_code", None)
+        return "auth_rejected" if status in (401, 403) else (
+            "unsafe_rate_limit" if status == 429 else "handshake_failed")
+    if isinstance(exc, ConnectionClosed):
+        # Close reason may contain private provider content; never render it.
+        return "connection_closed"
+    return "transport_or_protocol_failure"
+
+
+class Client:
+    def __init__(self, url, key, profile, args):
+        self.url, self.key, self.profile, self.args = url, key, profile, args
+        self.ws = None
+        self.seen_responses = set()
+        self.audio_cursor = 0
+        self.output_rate = None
+
+    async def send(self, kind, **fields):
+        await self.ws.send(json.dumps({"type": kind, "event_id": uuid.uuid4().hex, **fields},
+                                      allow_nan=False, separators=(",", ":")))
+
+    async def receive(self):
+        raw = await self.ws.recv()
+        stamp = time.monotonic()
+        e = decode(raw)
+        if e["type"] == "error":
+            code = obj(e.get("error")).get("code")
+            raise Check(code if isinstance(code, str) and code in SAFE_ERRORS else "server_error")
+        require(not has_tool(e), "unexpected_tool")
+        return stamp, e
+
+    def requested_session(self):
+        return {"model": "cascade", "modalities": ["text", "audio"], "tools": [],
+                # Configure both test apps identically. Overrides may be locked.
+                "input_audio_format": "pcm16", "output_audio_format": "pcm16", "sample_rate_hz": RATE,
+                "audio": {"input": {"sample_rate_hz": RATE}, "output": {"sample_rate_hz": 24000}},
+                "turn_detection": {"type": "semantic_vad", "create_response": True,
+                                   "interrupt_response": False, "candidate_silence_ms": 500,
+                                   "max_silence_ms": 1500, "completion_threshold": .5},
+                "max_tokens": self.args.max_output_tokens, "extra_body": {"auto_response": True}}
+
+    async def open(self):
+        from websockets.asyncio.client import connect
+        class FixedTarget(connect):
+            def process_redirect(self, exc):
+                return exc
+        self.ws = await FixedTarget(self.url, additional_headers={"Authorization": "Bearer "+self.key},
+                                    proxy=None, open_timeout=self.args.timeout, close_timeout=1,
+                                    max_size=MAX_FRAME, max_queue=16)
+        body = self.requested_session()
+        await self.send("session.update", session=body)
+        created = updated = None
+        async with asyncio.timeout(self.args.timeout):
+            for _ in range(128):
+                _, e = await self.receive()
+                if e["type"] in ("session.created", "session.updated"):
+                    if e["type"] == "session.created":
+                        created = obj(e.get("session"))
+                    else:
+                        updated = obj(e.get("session"))
+                    if created is not None and updated is not None:
+                        break
+        require(created is not None and updated is not None
+                and ident(created.get("id")) and created.get("id") == updated.get("id")
+                and updated.get("model") == "cascade"
+                and set(updated.get("modalities", [])) == {"audio", "text"}, "session_contract")
+        require(not updated.get("tools"), "unexpected_tool")
+        # Echoes are optional in the public session shape. If supplied, compare
+        # only the shared requested fields; never store prompt or tool contents.
+        turn = updated.get("turn_detection")
+        if turn is None:
+            turn = obj(obj(updated.get("audio")).get("input")).get("turn_detection")
+        required = body["turn_detection"]
+        observed = isinstance(turn, dict) and all(k in turn for k in required)
+        if isinstance(turn, dict):
+            require(all(k not in turn or turn[k] == v for k, v in required.items()), "session_contract")
+        if "max_tokens" in updated:
+            require(updated["max_tokens"] == body["max_tokens"], "session_contract")
+        output = obj(obj(updated.get("audio")).get("output"))
+        rate = obj(output.get("format")).get("rate") or output.get("sample_rate_hz") or updated.get("output_sample_rate_hz")
+        if type(rate) is int and 8000 <= rate <= 96000:
+            self.output_rate = rate
+        self.session_report = {"vad_readback": "confirmed" if observed else "NOT_OBSERVED",
+                               "output_cap_readback": "confirmed" if "max_tokens" in updated else "NOT_OBSERVED",
+                               "route_identity": "operator_configured_not_verified"}
+
+    async def close(self):
+        if self.ws is not None:
+            try:
+                await self.ws.close()
+            except Exception:
+                pass
+
+    async def turn(self, fixture, row, go):
+        # A shared monotonic schedule sets every admitted socket's first
+        # capture slot; record its actual send timestamp and pacing lag.
+        stamps = {}
+        async def feed():
+            offset_start = self.audio_cursor
+            for stop, pcm in fixture.chunks():
+                scheduled = go + stop/RATE
+                await asyncio.sleep(max(0, scheduled-time.monotonic()))
+                tick = time.monotonic()
+                stamps.setdefault("first_send", tick)
+                stamps["max_feed_lag_ms"] = max(stamps.get("max_feed_lag_ms", 0), (tick-scheduled)*1000)
+                await self.send("input_audio_buffer.append", audio=base64.b64encode(pcm).decode("ascii"),
+                                format="pcm16", sample_rate_hz=RATE,
+                                duration_ms=len(pcm)/32, audio_end_ms=(offset_start+stop)/16)
+                if stop == fixture.speech_end_sample:
+                    stamps["speech_end"] = time.monotonic()
+            self.audio_cursor += fixture.frames
+
+        async def read():
+            rid = input_id = None
+            done = first_audio = asr_final = endpoint = None
+            audio_bytes = 0
+            trace_result = None
+            candidate_traces = []
+            count = 0
+            while count < MAX_EVENTS:
+                try:
+                    if done is None:
+                        at, e = await self.receive()
+                    else:
+                        left = done + self.args.trace_grace - time.monotonic()
+                        if left <= 0:
+                            break
+                        at, e = await asyncio.wait_for(self.receive(), left)
+                except TimeoutError:
+                    if done is not None:
+                        break
+                    raise
+                count += 1
+                kind = e["type"]
+                erid = response_id(e)
+                if kind == "input_audio_buffer.speech_stopped":
+                    endpoint = endpoint if endpoint is not None else at
+                elif kind in ASR_FINAL:
+                    text = e.get("transcript") or e.get("text") or e.get("delta")
+                    if isinstance(text, str) and text.strip():
+                        item = ident(e.get("item_id")) or ident(e.get("input_item_id"))
+                        require(item is not None and input_id in (None, item), "duplicate_input")
+                        input_id, asr_final = item, asr_final if asr_final is not None else at
+                elif kind == "response.created":
+                    require(erid and erid not in self.seen_responses and rid in (None, erid), "duplicate_response")
+                    rid = erid
+                elif kind == "response.listen":
+                    raise Check("no_response")
+                elif kind in AUDIO:
+                    require(rid is not None and erid == rid and done is None, "foreign_response")
+                    b64 = e.get("delta") or e.get("audio")
+                    if not b64:
+                        continue
+                    require(isinstance(b64, str), "invalid_audio")
+                    try:
+                        pcm = base64.b64decode(b64, validate=True)
+                    except (ValueError, binascii.Error):
+                        raise Check("invalid_audio") from None
+                    require(len(pcm) > 0 and len(pcm) % 2 == 0, "invalid_audio")
+                    first_audio = first_audio if first_audio is not None else at
+                    audio_bytes += len(pcm)
+                    # Match the shipped Console/client PCM24k fallback when
+                    # the server does not put a sample rate on each delta.
+                    reported = e.get("sample_rate_hz")
+                    rate = reported or self.output_rate or 24000
+                    row["output_rate_source"] = ("event" if reported is not None else
+                                                  "session_or_prior_event" if self.output_rate is not None
+                                                  else "client_default_24000")
+                    require((reported is None or type(reported) is int and reported == rate)
+                            and type(rate) is int and 8000 <= rate <= 96000, "invalid_audio")
+                    require(self.output_rate in (None, rate), "invalid_audio")
+                    self.output_rate = rate
+                    cursor = round(audio_bytes * 500 / rate)
+                    require(cursor <= self.args.max_output_seconds*1000, "output_limit")
+                    # Synthetic sink only, no claim of device playback.
+                    fields = {"response_id": rid, "played_ms": cursor, "committed_ms": cursor}
+                    if ident(e.get("item_id")):
+                        fields["item_id"] = e["item_id"]
+                    await self.send("playback.ack", **fields)
+                elif kind == "response.done":
+                    require(rid and erid == rid and done is None, "duplicate_response")
+                    require(obj(e.get("response")).get("status") == "completed", "response_not_completed")
+                    require(first_audio is not None, "no_audio")
+                    done = at
+                    self.seen_responses.add(rid)
+                elif kind == "console.performance.response":
+                    trace = obj(e.get("trace"))
+                    if rid and done is not None:
+                        candidate = match_trace(self.profile, trace, rid, input_id)
+                        if candidate:
+                            trace_result = candidate
+                            break
+                    elif len(candidate_traces) < 4:
+                        candidate_traces.append(trace)
+                elif kind in TEXT:
+                    require(erid == rid and done is None, "foreign_response")
+                if done is not None and candidate_traces:
+                    for trace in candidate_traces:
+                        candidate = match_trace(self.profile, trace, rid, input_id)
+                        if candidate:
+                            trace_result = candidate
+                            break
+                    candidate_traces.clear()
+                    if trace_result:
+                        break
+            require(count < MAX_EVENTS, "event_limit")
+            require(done is not None and first_audio is not None, "no_audio")
+            stamps.update(first_audio=first_audio, asr_final=asr_final, endpoint=endpoint, done=done)
+            row["output_audio_ms"] = round(audio_bytes*500/self.output_rate, 3)
+            row["output_sample_rate_hz"] = self.output_rate
+            row["event_count"] = count
+            row["metrics_status"] = (trace_result or {}).get("status", "NOT_OBSERVED")
+            if trace_result:
+                row.update({k: v for k, v in trace_result.items() if k != "status"})
+
+        tasks = [asyncio.create_task(feed()), asyncio.create_task(read())]
+        try:
+            async with asyncio.timeout(self.args.timeout + fixture.frames/RATE):
+                await asyncio.gather(*tasks)
+            require(stamps.get("speech_end") is not None and stamps.get("first_audio", 0) >= stamps["speech_end"],
+                    "response_before_input")
+            row.update(outcome="completed", reason=None,
+                       e2e_ttfa_estimate_ms=elapsed(stamps["speech_end"], stamps["first_audio"]),
+                       client_asr_to_audio_ms=elapsed(stamps.get("asr_final"), stamps["first_audio"]),
+                       client_endpoint_to_audio_ms=elapsed(stamps.get("endpoint"), stamps["first_audio"]),
+                       client_e2e_total_ms=elapsed(stamps["speech_end"], stamps["done"]))
+        except Exception as exc:
+            reason = classify(exc)
+            row.update(outcome="failed", reason=reason)
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            row["feed_max_lag_ms"] = round(stamps["max_feed_lag_ms"], 3) if "max_feed_lag_ms" in stamps else None
+            row["first_send_offset_ms"] = elapsed(go, stamps.get("first_send"))
+            row["pacing_status"] = ("degraded" if (row["feed_max_lag_ms"] or 0) > 100 else
+                                     "ok" if "max_feed_lag_ms" in stamps else "NOT_OBSERVED")
+
+
+def plan(args, fixture):
+    groups = len(args.concurrency)*2
+    connections = sum(args.concurrency)*2
+    turns = connections*(args.warmup+args.repeats)
+    require(turns <= args.max_turns and connections <= 64, "turn_budget_exceeded")
+    return {"groups": groups, "planned_connections": connections, "planned_turns": turns,
+            "max_audio_input_seconds": round(turns*fixture.frames/RATE, 3),
+            "requested_max_output_tokens_per_turn": args.max_output_tokens,
+            "max_received_audio_seconds_per_turn": args.max_output_seconds,
+            "max_run_seconds": args.max_run_seconds,
+            "concurrency": args.concurrency, "repeats": args.repeats, "warmup": args.warmup,
+            "wav_sha256": hashlib.sha256(fixture.pcm).hexdigest(),
+            "speech_end_sample": fixture.speech_end_sample, "tail_ms": args.tail_ms,
+            "audio_rate": RATE, "frame_ms": 20,
+            "workload": "synchronized_closed_loop_same_fixture_one_turn_per_session_per_round",
+            "route_identity": "operator_configured_not_verified",
+            "cost_boundary": "bounded stimulus count only; actual provider billing may differ; no retry"}
+
+
+def make_rows(args):
+    rows = []
+    for c in args.concurrency:
+        for profile in STAGES:
+            for round_index in range(args.warmup+args.repeats):
+                for client in range(c):
+                    rows.append({"sample": len(rows)+1, "profile": profile, "requested_concurrency": c,
+                                 "admitted_concurrency": 0, "round": round_index+1, "client": client+1,
+                                 "warmup": round_index < args.warmup, "outcome": "not_run", "reason": "not_started",
+                                 "metrics_status": "NOT_OBSERVED", "stages": [],
+                                 **{metric: None for metric in TURN_METRICS}})
+    return rows
+
+
+async def run_group(args, fixture, key, profile, concurrency, rows):
+    clients = [Client(args.url, key, profile, args) for _ in range(concurrency)]
+    active = {}
+    admission = {}
+    fatal = False
+    async def open_client(i, client):
+        t = time.monotonic()
+        try:
+            await client.open()
+            active[i] = client
+            admission[i] = ("admitted", elapsed(t, time.monotonic()))
+        except Exception as exc:
+            admission[i] = (classify(exc), elapsed(t, time.monotonic()))
+            await client.close()
+    try:
+        await asyncio.gather(*(open_client(i, c) for i, c in enumerate(clients, 1)))
+        lookup = {(r["round"], r["client"]): r for r in rows}
+        fatal = any(reason in FATAL or reason == "rate_limit_exceeded" for reason, _ in admission.values())
+        for n in range(1, args.warmup+args.repeats+1):
+            admitted = len(active)
+            pending = []
+            go = time.monotonic()+.05
+            for i in range(1, concurrency+1):
+                row = lookup[n, i]
+                row.update(admitted_concurrency=admitted,
+                           admission_ms=admission[i][1])
+                if i not in active:
+                    row["reason"] = admission[i][0] if admission[i][0] != "admitted" else "prior_turn_failed"
+                    row["outcome"] = ("rejected" if row["reason"] == "capacity_exhausted" and n == 1 else
+                                      "failed" if admission[i][0] != "admitted" and n == 1 else "not_run")
+                elif not fatal:
+                    row.update(active[i].session_report)
+                    row.update(reason="in_progress")
+                    pending.append((i, asyncio.create_task(active[i].turn(fixture, row, go))))
+                else:
+                    row["reason"] = "safety_stop"
+            if pending:
+                await asyncio.gather(*(t for _, t in pending))
+                duration = elapsed(go, time.monotonic())
+                for i, _ in pending:
+                    lookup[n, i]["round_elapsed_ms"] = duration
+            for i, _ in pending:
+                row = lookup[n, i]
+                if row["outcome"] != "completed":
+                    if row["reason"] in FATAL or row["reason"] == "rate_limit_exceeded":
+                        fatal = True
+                    await active.pop(i).close()
+            if fatal:
+                break
+        return fatal
+    finally:
+        await asyncio.gather(*(c.close() for c in clients), return_exceptions=True)
+
+
+async def run_matrix(args, fixture, keys, rows):
+    # Alternate which configuration runs first by concurrency level; groups
+    # never overlap each other or share history.
+    for index, concurrency in enumerate(args.concurrency):
+        profiles = ("local", "api") if index % 2 == 0 else ("api", "local")
+        for profile in profiles:
+            selected = [r for r in rows if r["profile"] == profile and r["requested_concurrency"] == concurrency]
+            if await run_group(args, fixture, keys[profile], profile, concurrency, selected):
+                return "safety_stop"
+    return "finished"
+
+
+def write_report(report, directory):
+    # Dedicated new directory only: avoid overwriting a previous run or
+    # traversing pre-existing report symlinks.
+    os.mkdir(directory, mode=0o700)
+    def write(name, fn):
+        path = directory / name
+        fd = os.open(path, os.O_WRONLY|os.O_CREAT|os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            fn(f)
+    write("report.json", lambda f: json.dump(report, f, ensure_ascii=False, allow_nan=False, indent=2))
+    common = ("sample", "profile", "requested_concurrency", "admitted_concurrency", "round", "client", "warmup")
+    fields = (*common, "outcome", "reason", "metrics_status", "admission_ms",
+              "first_send_offset_ms", "feed_max_lag_ms", "pacing_status", "round_elapsed_ms",
+              "output_audio_ms", "output_sample_rate_hz", "output_rate_source", *TURN_METRICS)
+    def turns(f):
+        w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(report["rows"])
+    def stages(f):
+        w = csv.DictWriter(f, fieldnames=(*common, "request", "stage_id", "stage", "start_basis", "first_basis",
+                                         "first_output_ms", "total_ms", "observation", "api_asr_completed"))
+        w.writeheader()
+        for row in report["rows"]:
+            for stage in row["stages"]:
+                w.writerow({**{k: row[k] for k in common}, **stage})
+    write("turns.csv", turns)
+    write("stages.csv", stages)
+    def summary(f):
+        header = ("profile", "requested_concurrency", "admitted_concurrency", "stage", "stage_id",
+                  "start_basis", "first_basis", "metric", "observed_turns", "n", "p50_ms", "p95_ms", "max_ms")
+        w = csv.DictWriter(f, fieldnames=header)
+        w.writeheader()
+        for group in report.get("summary", []):
+            common_group = {k: group[k] for k in header[:3]}
+            for metric in TURN_METRICS:
+                w.writerow({**common_group, "metric":metric, **group[metric]})
+            for stage in group["stages"]:
+                base = {k: stage[k] for k in ("stage","stage_id","start_basis","first_basis","observed_turns")}
+                for metric in STAGE_METRICS:
+                    w.writerow({**common_group, **base, "metric":metric, **stage[metric]})
+    write("summary.csv", summary)
+
+
+def parse(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--url", default="wss://YOUR_TEST_GATEWAY/v1/realtime")
+    parser.add_argument("--wav", required=True, type=Path)
+    parser.add_argument("--speech-end-sample", required=True, type=int,
+                        help="Exclusive sample index: last speech sample + 1 at 16 kHz")
+    parser.add_argument("--concurrency", default="1,2,4")
+    parser.add_argument("--repeats", type=int, default=2)
+    parser.add_argument("--warmup", type=int, default=1)
+    parser.add_argument("--tail-ms", type=int, default=3500)
+    parser.add_argument("--max-turns", type=int, default=64)
+    parser.add_argument("--max-run-seconds", type=int, default=600)
+    parser.add_argument("--max-output-tokens", type=int, default=128)
+    parser.add_argument("--max-output-seconds", type=int, default=30)
+    parser.add_argument("--timeout", type=int, default=30)
+    parser.add_argument("--trace-grace", type=float, default=2)
+    parser.add_argument("--report-dir", type=Path)
+    parser.add_argument("--run", action="store_true")
+    parser.add_argument("--confirm-test-target", action="store_true",
+                        help="Confirm two dedicated nonproduction test apps, tools disabled and billing authorized")
+    args = parser.parse_args(argv)
+    try:
+        args.concurrency = [int(v) for v in args.concurrency.split(",")]
+    except ValueError:
+        parser.error("invalid concurrency")
+    if not (1 <= len(args.concurrency) <= 8 and len(set(args.concurrency)) == len(args.concurrency)
+            and all(1 <= n <= 16 for n in args.concurrency)
+            and 1 <= args.repeats <= 50 and 0 <= args.warmup <= 5
+            and 2000 <= args.tail_ms <= 10000 and 1 <= args.max_turns <= 1000
+            and 10 <= args.max_run_seconds <= 7200 and 1 <= args.max_output_tokens <= 512
+            and 1 <= args.max_output_seconds <= 120 and 5 <= args.timeout <= 120
+            and .1 <= args.trace_grace <= 10):
+        parser.error("invalid benchmark bounds")
+    if args.run and (not args.confirm_test_target or not args.report_dir or args.report_dir.exists()):
+        parser.error("--run requires --confirm-test-target and a new --report-dir")
+    return args
+
+
+def run(argv=None):
+    args = parse(argv)
+    try:
+        fixture = load_audio(args.wav, args.speech_end_sample, args.tail_ms)
+        configuration = plan(args, fixture)
+        validate_url(args.url)
+        if not args.run:
+            print(json.dumps({"version": VERSION, "mode": "dry_run", "plan": configuration}, indent=2))
+            return 0
+        require(args.url != "wss://YOUR_TEST_GATEWAY/v1/realtime", "invalid_target")
+        keys = {"local": os.environ.get(LOCAL_KEY, ""), "api": os.environ.get(API_KEY, "")}
+        require(all(KEY.fullmatch(k) for k in keys.values()) and keys["local"] != keys["api"], "test_keys_required")
+        rows = make_rows(args)
+        started = time.monotonic()
+        async def bounded():
+            return await asyncio.wait_for(run_matrix(args, fixture, keys, rows), args.max_run_seconds)
+        try:
+            outcome = asyncio.run(bounded())
+        except TimeoutError:
+            outcome = "run_budget_exhausted"
+        except KeyboardInterrupt:
+            outcome = "interrupted"
+        for row in rows:
+            if row["reason"] in ("not_started", "in_progress") and outcome != "finished":
+                row["reason"] = outcome
+        summaries = summarize(rows)
+        measured = [r for r in rows if not r["warmup"]]
+        success = outcome == "finished" and all(r["outcome"] == "completed" for r in measured)
+        complete_metrics = success and all(r["metrics_status"] == "complete" and
+                                           r.get("pacing_status") == "ok" for r in measured)
+        status = "complete" if complete_metrics else "partial" if success else "failed"
+        report = {"version": VERSION, "mode": "live_test_gateway", "status": status,
+                  "stop_reason": outcome, "plan": configuration, "elapsed_s": round(time.monotonic()-started, 3),
+                  "rows": rows, "summary": summaries}
+        write_report(report, args.report_dir)
+        for s in summaries:
+            latency = s["e2e_ttfa_estimate_ms"]
+            print(f"{s['profile']} C={s['requested_concurrency']} admitted={s['admitted_concurrency']} "
+                  f"completed={s['completed']}/{s['attempts']} E2E-TTFA n={latency['n']} "
+                  f"P50={latency['p50_ms']}ms P95={latency['p95_ms']}ms")
+            print("  outcomes:", json.dumps(s["outcomes"]), "reasons:", json.dumps(s["reasons"]))
+            for metric in ("gateway_ttfa_ms", "gateway_ttft_ms", "gateway_endpoint_to_audio_ms"):
+                value = s[metric]
+                print(f"  {metric}: n={value['n']} P50={value['p50_ms']} P95={value['p95_ms']}")
+            for stage in s["stages"]:
+                f, t = stage["first_output_ms"], stage["total_ms"]
+                print(f"  Stage {stage['stage_id']} {stage['stage']} "
+                      f"first n={f['n']} P50={f['p50_ms']} P95={f['p95_ms']} | "
+                      f"total n={t['n']} P50={t['p50_ms']} P95={t['p95_ms']}")
+        print(f"status={status}; stop_reason={outcome}; JSON/CSV written")
+        return 0 if complete_metrics else 2 if success else 1
+    except Check as exc:
+        print("benchmark blocked:", exc.code, file=sys.stderr)
+        return 2
+    except (OSError, ValueError, ImportError):
+        # Avoid reflecting file paths, endpoint and provider text.
+        print("benchmark blocked: local_configuration_or_report_failure", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(run())

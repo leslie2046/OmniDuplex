@@ -1,0 +1,299 @@
+"""Offline fixtures and real-loopback public WS benchmark tests."""
+import asyncio
+import base64
+import importlib.util
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from types import SimpleNamespace
+import wave
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "realtime-performance.py"
+spec = importlib.util.spec_from_file_location("realtime_performance", SCRIPT)
+bench = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = bench
+spec.loader.exec_module(bench)
+
+
+def stage_fixture(profile, *, missing=False):
+    return {sid: {"omni_observed_submit_ms": 10, "omni_observed_first_ms": 20,
+                  "omni_observed_finish_ms": 40,
+                  **({"omni_codec_first_ms": 20} if sid == "3" else {}),
+                  **({"omni_codec_recv_ms": 12} if sid == "4" else {}),
+                  **({"omni_api_asr_completed": True} if sid == "0" and profile == "api" else {})}
+            for sid in bench.STAGES[profile] if not (missing and sid == "1")}
+
+
+def trace(profile, rid="raw-response-secret", inp="raw-input-secret", session="raw-session-secret",
+          *, missing=False, truncated=False):
+    return {"id": bench.ref(session, "response", rid),
+            "input_ref": bench.ref(session, "input", inp), "session_id": session,
+            "origin": "asr", "status": "completed", "ttft_ms": 30, "ttfa_ms": 90,
+            "endpoint_to_audio_ms": 120, "trace_detail": {
+                "native_requests_truncated": truncated,
+                "native_requests": [{"request_ref": "a"*64, "stages": stage_fixture(profile, missing=missing)}]},
+            "transcript": "untrusted-private-prompt"}
+
+
+class Units(unittest.TestCase):
+    def test_annotation_split_and_exact_tail(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)/"a.wav"
+            with wave.open(str(path), "wb") as wav:
+                wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+                wav.writeframes(b"\x01\0"*321 + b"\0\0"*19)
+            f = bench.load_audio(path, 321, 2000)
+            self.assertEqual(f.frames, 32321)
+            self.assertEqual([n for n, _ in f.chunks()][:3], [320, 321, 641])
+            self.assertEqual(b"".join(b for _, b in f.chunks()), f.pcm)
+            with self.assertRaisesRegex(bench.Check, "nonzero_annotated_tail"):
+                bench.load_audio(path, 320, 2000)
+
+    def test_exact_correlated_trace_no_raw_ids_and_per_stage_clock(self):
+        data = trace("local")
+        self.assertIsNone(bench.match_trace("local", data, "other", "raw-input-secret"))
+        self.assertEqual(bench.match_trace("local", data, "raw-response-secret", "other")["status"], "UNLINKED")
+        result = bench.match_trace("local", data, "raw-response-secret", "raw-input-secret")
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual(result["gateway_ttfa_ms"], 90)
+        self.assertEqual(result["stages"][4]["first_output_ms"], 8)
+        self.assertEqual(result["stages"][4]["total_ms"], 28)
+        self.assertNotIn("secret", json.dumps(result))
+        self.assertNotIn("untrusted", json.dumps(result))
+
+    def test_missing_and_finish_order(self):
+        data = trace("api", missing=True, truncated=True)
+        data["trace_detail"]["native_requests"][0]["stages"]["5"]["omni_observed_finish_ms"] = 11
+        result = bench.match_trace("api", data, "raw-response-secret", "raw-input-secret")
+        self.assertEqual(result["status"], "partial")
+        self.assertEqual(result["stages"][-1]["observation"], "NOT_OBSERVED")
+        tts = next(r for r in result["stages"] if r["stage_id"] == "5")
+        self.assertEqual(tts["first_output_ms"], 10)
+        self.assertIsNone(tts["total_ms"])
+
+    def test_requests_independent_no_aggregate_fallback(self):
+        data = trace("local")
+        data["trace_detail"]["native_requests"] += [{"request_ref": "b"*64,
+            "stages": {"2": {"omni_observed_submit_ms": 100, "omni_observed_finish_ms": 125}}}]
+        result = bench.match_trace("local", data, "raw-response-secret", "raw-input-secret")
+        rows = [r for r in result["stages"] if r["stage_id"] == "2"]
+        self.assertEqual([r["total_ms"] for r in rows], [30, 25])
+        self.assertEqual([r["first_output_ms"] for r in rows], [10, None])
+        data["trace_detail"] = {}
+        data["stages"] = stage_fixture("local")
+        self.assertIsNone(bench.match_trace("local", data, "raw-response-secret", "raw-input-secret")["stages"][0]["total_ms"])
+
+    def test_bad_route_and_malformed_trace(self):
+        with self.assertRaisesRegex(bench.Check, "unexpected_stage"):
+            bench.match_trace("api", trace("local"), "raw-response-secret", "raw-input-secret")
+        data = trace("local")
+        data["trace_detail"]["native_requests"] *= 2
+        self.assertEqual(bench.match_trace("local", data, "raw-response-secret", "raw-input-secret")["status"], "partial")
+
+    def test_statistics_exclude_warmup_failure_and_distinct_actual_concurrency(self):
+        args = SimpleNamespace(concurrency=[2], warmup=1, repeats=1)
+        rows = bench.make_rows(args)
+        for r in rows:
+            r["e2e_ttfa_estimate_ms"] = 10000 if r["warmup"] else 30
+            r["outcome"] = "completed"
+            r["admitted_concurrency"] = 2
+        rows[2]["outcome"] = "failed"
+        rows[2]["e2e_ttfa_estimate_ms"] = 1
+        local = next(g for g in bench.summarize(rows) if g["profile"] == "local")
+        self.assertEqual(local["attempts"], 2)
+        self.assertEqual(local["e2e_ttfa_estimate_ms"]["n"], 1)
+        self.assertEqual(local["e2e_ttfa_estimate_ms"]["p95_ms"], 30)
+        self.assertEqual(local["stages"][0]["total_ms"]["n"], 0)
+        self.assertIsNone(local["stages"][0]["total_ms"]["p95_ms"])
+        self.assertEqual(bench.describe([1, 2, 3])["p95_ms"], 3)
+
+    def test_bounded_plan_and_url(self):
+        args = SimpleNamespace(concurrency=[1, 2], warmup=1, repeats=2, max_turns=17)
+        f = bench.Fixture(b"\x01\0"*2, 1, 1)
+        with self.assertRaisesRegex(bench.Check, "turn_budget_exceeded"):
+            bench.plan(args, f)
+        for url in ("ws://public.example/v1/realtime", "https://test/v1/realtime",
+                    "wss://test/v1/realtime?token=private", "wss://a:key@test/v1/realtime"):
+            with self.assertRaises(bench.Check):
+                bench.validate_url(url)
+
+    def test_reporting_no_overwrite(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp)/"report"
+            row = {"sample": 1, "profile": "local", "requested_concurrency": 1, "admitted_concurrency": 1,
+                   "round": 1, "client": 1, "warmup": False, "stages": []}
+            bench.write_report({"rows":[row]}, target)
+            self.assertEqual(set(x.name for x in target.iterdir()), {"report.json","turns.csv","stages.csv","summary.csv"})
+            self.assertEqual(os.stat(target/"report.json").st_mode & 0o777, 0o600)
+            with self.assertRaises(FileExistsError):
+                bench.write_report({"rows":[]}, target)
+
+
+class Loopback(unittest.IsolatedAsyncioTestCase):
+    async def test_matrix_actual_protocol_rounds_association_and_overlap(self):
+        from websockets.asyncio.server import serve
+        connections = {"local": 0, "api": 0}
+        active = {"local": 0, "api": 0}
+        max_active = {"local": 0, "api": 0}
+        frames = {}
+        key_local, key_api = "od_sk_local-fixture", "od_sk_api-fixture"
+        fixture = bench.Fixture(b"\x01\0"*321+b"\0\0"*320,321,320)
+        async def handler(ws):
+            key = ws.request.headers.get("Authorization")
+            profile = "local" if key == "Bearer "+key_local else "api"
+            self.assertIn(key, ("Bearer "+key_local,"Bearer "+key_api))
+            connections[profile] += 1
+            index = connections[profile]
+            session = f"{profile}-private-session-{index}"
+            config = json.loads(await ws.recv())
+            self.assertEqual(config["type"],"session.update")
+            body = config["session"]
+            self.assertIs(body["turn_detection"]["create_response"], True)
+            for typ in ("session.created", "session.updated"):
+                await ws.send(json.dumps({"type":typ,"session":{"id":session,**body}}))
+            total, round_index, replied = 0, 0, False
+            try:
+                async for raw in ws:
+                    event=json.loads(raw)
+                    if event["type"] == "playback.ack":
+                        self.assertGreater(event["played_ms"],0)
+                        continue
+                    self.assertEqual(event["type"],"input_audio_buffer.append")
+                    data=base64.b64decode(event["audio"],validate=True)
+                    if total%fixture.frames == 0:
+                        active[profile] += 1
+                        max_active[profile] = max(max_active[profile],active[profile])
+                        round_index += 1
+                        replied=False
+                    total += len(data)//2
+                    self.assertEqual(event["audio_end_ms"], total/16)
+                    frames[(session,round_index)] = frames.get((session,round_index),b"")+data
+                    if (total%fixture.frames == fixture.speech_end_sample) and not replied:
+                        inp=f"{session}-input-{round_index}"
+                        rid=f"{session}-response-{round_index}"
+                        await asyncio.sleep(.005)
+                        events=[{"type":"input_audio_buffer.speech_stopped","item_id":inp},
+                                {"type":"conversation.item.input_audio_transcription.completed","item_id":inp,"transcript":"private"},
+                                {"type":"response.created","response":{"id":rid}},
+                                {"type":"response.output_audio.delta","response_id":rid,"sample_rate_hz":24000,
+                                 "delta":base64.b64encode(b"\x01\0"*100).decode()},
+                                {"type":"response.done","response":{"id":rid,"status":"completed"}},
+                                {"type":"console.performance.response","trace":trace(profile,rid,inp,session)}]
+                        for e in events:
+                            await ws.send(json.dumps(e))
+                        replied=True
+                    if total%fixture.frames == 0:
+                        active[profile] -= 1
+            except (ConnectionError, asyncio.CancelledError):
+                pass
+        async with serve(handler,"127.0.0.1",0) as server:
+            url=f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/realtime"
+            args=SimpleNamespace(url=url, concurrency=[2], warmup=1, repeats=2, timeout=2,
+                                 trace_grace=.2,max_output_tokens=128,max_output_seconds=30)
+            rows=bench.make_rows(args)
+            result=await bench.run_matrix(args,fixture,{"local":key_local,"api":key_api},rows)
+        self.assertEqual(result,"finished")
+        self.assertEqual(connections,{"local":2,"api":2})
+        self.assertEqual(max_active,{"local":2,"api":2})
+        self.assertTrue(all(pcm == fixture.pcm for pcm in frames.values()))
+        self.assertEqual(len(rows),12)
+        self.assertTrue(all(r["outcome"]=="completed" and r["metrics_status"]=="complete" for r in rows), rows)
+        self.assertTrue(all(r["e2e_ttfa_estimate_ms"]>=0 and r["gateway_ttfa_ms"]==90 for r in rows))
+        self.assertNotIn("private",json.dumps(rows))
+
+    async def test_cli_dry_run_then_explicit_fake_gateway(self):
+        from websockets.asyncio.server import serve
+        calls = 0
+        async def handler(ws):
+            nonlocal calls
+            calls += 1
+            key = ws.request.headers.get("Authorization")
+            profile = "local" if key == "Bearer od_sk_local-fixture" else "api"
+            session = "private-session-"+profile
+            first = json.loads(await ws.recv())["session"]
+            for typ in ("session.created","session.updated"):
+                await ws.send(json.dumps({"type":typ,"session":{"id":session,**first}}))
+            committed = False
+            async for raw in ws:
+                e=json.loads(raw)
+                if e["type"] == "playback.ack":
+                    continue
+                self.assertEqual(e["type"],"input_audio_buffer.append")
+                if not committed:
+                    committed = True
+                    inp, rid = "private-input-"+profile, "private-response-"+profile
+                    await asyncio.sleep(.02)
+                    for event in (
+                        {"type":"input_audio_buffer.speech_stopped","item_id":inp},
+                        {"type":"conversation.item.input_audio_transcription.completed","item_id":inp,"transcript":"private"},
+                        {"type":"response.created","response":{"id":rid}},
+                        {"type":"response.output_audio.delta","response_id":rid,"sample_rate_hz":24000,
+                         "delta":base64.b64encode(b"\x01\0"*100).decode()},
+                        {"type":"response.done","response":{"id":rid,"status":"completed"}},
+                        {"type":"console.performance.response","trace":trace(profile,rid,inp,session)}):
+                        await ws.send(json.dumps(event))
+        with tempfile.TemporaryDirectory() as temp:
+            temp=Path(temp)
+            path=temp/"fixture.wav"
+            with wave.open(str(path),"wb") as wav:
+                wav.setparams((1,2,16000,0,"NONE",""))
+                wav.writeframes(b"\x01\0"*320)
+            async with serve(handler,"127.0.0.1",0) as server:
+                url=f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/realtime"
+                cmd=[sys.executable,str(SCRIPT),"--url",url,"--wav",str(path),"--speech-end-sample","320",
+                     "--concurrency","1","--repeats","1","--warmup","0","--tail-ms","2000",
+                     "--timeout","5","--max-run-seconds","20","--report-dir",str(temp/"report")]
+                proc=await asyncio.create_subprocess_exec(*cmd,stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.PIPE)
+                out,err=await proc.communicate()
+                self.assertEqual(proc.returncode,0,err)
+                self.assertEqual(json.loads(out)["mode"],"dry_run")
+                self.assertEqual(calls,0)
+                proc=await asyncio.create_subprocess_exec(*cmd,"--run","--confirm-test-target",
+                    env={**os.environ,bench.LOCAL_KEY:"od_sk_local-fixture",bench.API_KEY:"od_sk_api-fixture"},
+                    stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.PIPE)
+                out,err=await proc.communicate()
+                self.assertEqual(proc.returncode,0,(out,err))
+            self.assertEqual(calls,2)
+            report=(temp/"report"/"report.json").read_text()
+            self.assertNotIn("private",report)
+            self.assertNotIn("od_sk_",report)
+            self.assertEqual(json.loads(report)["status"],"complete")
+            self.assertEqual(len(json.loads(report)["rows"]),2)
+            self.assertIn("Stage 5 API TTS",out.decode())
+
+    async def test_capacity_rejected_and_no_early_generation_before_updated(self):
+        from websockets.asyncio.server import serve
+        fixture=bench.Fixture(b"\x01\0"*321+b"\0\0"*320,321,320)
+        opened=0
+        async def handler(ws):
+            nonlocal opened
+            opened+=1
+            index=opened
+            await ws.recv()
+            if index==1:
+                await ws.send(json.dumps({"type":"error","error":{"code":"capacity_exhausted","message":"PRIVATE"}}))
+            else:
+                await ws.send(json.dumps({"type":"session.created","session":{"id":"fake"}}))
+                # No session.updated => must not send audio, even if created.
+                from websockets.exceptions import ConnectionClosed
+                try:
+                    raw = await asyncio.wait_for(ws.recv(), .15)
+                    self.fail("audio sent before session.updated")
+                except (TimeoutError, ConnectionClosed):
+                    pass
+        async with serve(handler,"127.0.0.1",0) as server:
+            args=SimpleNamespace(url=f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/realtime",
+                                 concurrency=[2],warmup=0,repeats=1,timeout=.12, trace_grace=.1,
+                                 max_output_tokens=128,max_output_seconds=30)
+            rows=[r for r in bench.make_rows(args) if r["profile"]=="local"]
+            await bench.run_group(args,fixture,"od_sk_test","local",2,rows)
+        self.assertTrue(all(r["outcome"] in ("rejected","failed","not_run") for r in rows))
+        self.assertIn("capacity_exhausted",{r["reason"] for r in rows})
+        self.assertNotIn("PRIVATE",json.dumps(rows))
+
+
+if __name__ == "__main__":
+    unittest.main()
