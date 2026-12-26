@@ -109,7 +109,7 @@ class RichWireTest(unittest.TestCase):
                                 try:
                                     raise RuntimeError("CUDA out of memory")
                                 except RuntimeError:
-                                    logging.getLogger("vllm_omni.engine.fixture").exception("Engine core failed")
+                                    logging.getLogger("vllm_omni.engine.fixture").exception("Engine core failed\nTraceback: PRIVATE_STACK")
                             finally:
                                 scope.finish()
                     for component in ("asr", "llm", "tts"):
@@ -125,7 +125,7 @@ class RichWireTest(unittest.TestCase):
         for path, wire in captured:
             self.assertEqual(path, "/v1/logs")
             self.assertLessEqual(len(wire), 65536)
-            for forbidden in (b"RAW_TTS_AUDIO", b"SYNTHETIC_SECRET", b"raw-private-request-id", b"CONTENT_DISABLED"):
+            for forbidden in (b"RAW_TTS_AUDIO", b"SYNTHETIC_SECRET", b"raw-private-request-id", b"CONTENT_DISABLED", b"PRIVATE_STACK"):
                 self.assertNotIn(forbidden, wire)
             request = ExportLogsServiceRequest.FromString(wire)
             for resource in request.resource_logs:
