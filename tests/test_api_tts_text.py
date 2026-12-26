@@ -48,6 +48,11 @@ class SpeechSamples(unittest.TestCase):
         for text in ("你好", "**你好", "<p>你好", "👋你好", "[你好", "你好<a href="):
             self.assertEqual(SpeechText(markdown=True).feed(text), "你好")
 
+    def test_first_body_after_split_attribute_does_not_wait_for_eof(self):
+        speaker = SpeechText()
+        self.assertEqual(speaker.feed('<p title="long attribute'), "")
+        self.assertEqual(speaker.feed('">早'), "早")
+
     def test_isolation(self):
         hidden = SpeechText(markdown=True)
         self.assertEqual(hidden.feed("<script>"), "")

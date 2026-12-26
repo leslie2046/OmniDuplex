@@ -42,6 +42,16 @@ class SpeechText(HTMLParser):
     def feed(self, text, *, final=False):
         self.out.clear()
         if self.markdown:
+            # Newer CPython defers parsing until an unfinished token doubles
+            # in size. Promptly drain completed short tags/entities, while
+            # retaining the parser's protection for long malformed input.
+            if hasattr(self, "_parse_threshold") and self.rawdata:
+                if final:
+                    # Drain pending deltas even for an empty EOF. close() would
+                    # emit a malformed trailing tag as ordinary spoken text.
+                    self._parse_threshold = 0
+                elif len(self.rawdata) <= 4096 and (">" in text or ";" in text):
+                    self._parse_threshold = 1
             super().feed(text)
             # Never flush an unfinished HTML tag or URL as literal text.
             if final and self.rawdata.startswith("&"):
