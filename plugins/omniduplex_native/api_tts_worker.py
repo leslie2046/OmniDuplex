@@ -18,7 +18,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from omniduplex_native import otel_logs
 from omniduplex_native.api_capacity import Admission, capacity_from_env
-from omniduplex_native.api_tts import ADAPTERS, ResponseTTS, TTSError
+from omniduplex_native.api_tts import ADAPTERS, ResponseTTS, Seed3Failure, TTSError
 from omniduplex_native.api_tts_connections import SessionConnections, connection_scope
 from omniduplex_native.api_tts_profile import MAX_TEXT, SOCKET_PATH, parameter_rules, resolve_parameters
 from omniduplex_native.api_tts_routes import descriptor, resolver_from_env
@@ -217,10 +217,18 @@ def create_app(resolver, *, max_concurrent=4):
             outcome = "cancelled"
             raise
         except (TTSError, TimeoutError, ValueError, TypeError, KeyError) as exc:
-            outcome = "timeout" if isinstance(exc, TimeoutError) else "failed"
-            logger.warning("API TTS synthesis failed provider=%s phase=%s outcome=%s exception_class=%s",
+            seed = exc if isinstance(exc, Seed3Failure) else None
+            outcome = "timeout" if isinstance(exc, TimeoutError) or (seed and seed.kind == "timeout") else "failed"
+            logger.warning("API TTS synthesis failed provider=%s phase=%s outcome=%s exception_class=%s "
+                           "upstream_phase=%s kind=%s reused=%s http_status=%s close_code=%s "
+                           "error_type=%s error_code=%s param=%s first_text_attempted=%s first_audio_attempted=%s",
                            provider, "synthesis" if response is not None else "admission",
-                           outcome, type(exc).__name__)
+                           outcome, type(exc).__name__,
+                           seed.phase if seed else None, seed.kind if seed else None,
+                           getattr(response.primary, "reused", None) if response is not None else None,
+                           seed.http_status if seed else None, seed.close_code if seed else None,
+                           seed.error_type if seed else None, seed.error_code if seed else None,
+                           seed.param if seed else None, "tts_first_text" in timings, "tts_first_audio" in timings)
             try:
                 await ws.send_json({"error": "API TTS synthesis failed"})
             except (WebSocketDisconnect, OSError, RuntimeError):

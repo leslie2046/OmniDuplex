@@ -443,3 +443,89 @@ class WorkerRPC(unittest.TestCase):
             self.assertEqual(len(sockets), 2)
             self.assertEqual(sockets[0].state, State.CLOSED)
             self.assertEqual(sum(msg["type"] == "input.text" for msg in sockets[0].messages), 1)
+
+
+    def test_seed3_failure_diagnostics_fresh_reused_and_next_turn(self):
+        env = env_for("volcengine_seed3")
+        resolver = AsyncMock()
+        resolver.select.return_value = (settings_from_config(env), env, ["fixture-voice"])
+        sockets = []
+        attempts = []
+        secret = "SENSITIVE_UPSTREAM_RESPONSE"
+        class SeedSocket(Socket):
+            def __init__(self, failure_batch=None, after_audio=False, unknown=False):
+                super().__init__("volcengine_seed3")
+                self.failure_batch = failure_batch
+                self.after_audio = after_audio
+                self.unknown = unknown
+                self.batch = 0
+
+            async def send(self, raw):
+                data = json.loads(raw)
+                if data.get("event") == "text":
+                    self.batch += 1
+                    if self.batch == self.failure_batch:
+                        self.messages.append(data)
+                        if self.after_audio:
+                            self.emit(event="audio", audio=base64.b64encode(b"\x01\x02").decode())
+                        self.emit(event="error", error={
+                            "type": secret if self.unknown else "validation_error",
+                            "code": secret if self.unknown else "invalid_text",
+                            "param": secret if self.unknown else "content",
+                            "message": secret, "request_id": secret,
+                        })
+                        return
+                await super().send(raw)
+
+        async def connect(*_, **__):
+            attempts.append(1)
+            if len(attempts) == 1:
+                raise InvalidStatus(HandshakeResponse(429, secret, Headers()))
+            ws = (SeedSocket(failure_batch=2) if len(attempts) == 2
+                  else SeedSocket(failure_batch=1, unknown=True) if len(attempts) == 3
+                  else SeedSocket(failure_batch=1, after_audio=True) if len(attempts) == 4
+                  else SeedSocket())
+            sockets.append(ws)
+            return ws
+
+        with patch("omniduplex_native.api_tts.connect", side_effect=connect), \
+                self.assertLogs("uvicorn.error", level="INFO") as logs, \
+                TestClient(create_app(resolver)) as client:
+            route = {**ROUTE, "model_id": env["OMNI_TTS_API_MODEL"]}
+            def call(success, audio=False):
+                with client.websocket_connect("/synthesize") as ws:
+                    ws.send_json({"session": "same-session", "route": route, "text": "测试", "done": True})
+                    if audio:
+                        self.assertEqual(ws.receive_bytes(), b"\x01\x02")
+                    terminal = ws.receive_json()
+                    if success:
+                        self.assertTrue(terminal["done"])
+                    else:
+                        self.assertEqual(terminal, {"error": "API TTS synthesis failed"})
+            call(False)  # new handshake rejected
+            self.assertEqual(len(attempts), 1)
+            call(True, audio=True)  # new success, available for reuse
+            call(False)  # reused provider error, no automatic replay
+            self.assertEqual(len(attempts), 2)
+            self.assertEqual(sockets[0].state, State.CLOSED)
+            call(False)  # new provider error, unknown sensitive fields
+            self.assertEqual(len(attempts), 3)
+            self.assertEqual(sockets[1].state, State.CLOSED)
+            call(False, audio=True)  # first PCM already attempted, no replay
+            self.assertEqual(len(attempts), 4)
+            self.assertEqual(sockets[2].state, State.CLOSED)
+            call(True, audio=True)  # same realtime session recovers
+            self.assertEqual(len(attempts), 5)
+            self.assertEqual(client.get("/status").json()["active"], 0)
+            self.assertEqual([sum(m["event"] == "text" for m in ws.messages) for ws in sockets], [2, 1, 1, 1])
+
+        failures = [line for line in logs.output if "API TTS synthesis failed" in line]
+        self.assertEqual(len(failures), 4)
+        self.assertIn("upstream_phase=handshake kind=http_rejected reused=False http_status=429", failures[0])
+        self.assertIn("kind=upstream_rejected reused=True", failures[1])
+        self.assertIn("error_type=validation_error error_code=invalid_text param=content", failures[1])
+        self.assertIn("error_type=unknown error_code=unknown param=unknown", failures[2])
+        self.assertIn("first_audio_attempted=True", failures[3])
+        self.assertNotIn(secret, "\n".join(logs.output))
+        self.assertNotIn("mock-key", "\n".join(logs.output))
+        self.assertNotIn("测试", "\n".join(logs.output))
