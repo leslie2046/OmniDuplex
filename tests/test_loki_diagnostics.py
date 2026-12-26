@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import threading
+import tempfile
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
@@ -114,6 +115,25 @@ class QueryTests(unittest.TestCase):
             with self.subTest(args=args):
                 self.assertNotEqual(self.cli(*args, **env).returncode, 0)
         self.assertFalse(self.seen)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX owner-only config")
+    def test_owner_authorized_config(self):
+        with tempfile.TemporaryDirectory() as d:
+            file = Path(d) / "credentials.json"
+            file.write_text(json.dumps({**self.env, "OD_LOKI_QUERY_AUTHORIZATION": "Bearer PRIVATE_TOKEN"}))
+            file.chmod(0o600)
+            r = self.cli(OD_LOKI_QUERY_CONFIG=str(file), OD_LOKI_QUERY_URL="")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(self.seen[0][1]["Authorization"], "Bearer PRIVATE_TOKEN")
+            self.assertNotIn("PRIVATE_TOKEN", r.stdout + r.stderr)
+            self.assertNotEqual(self.cli(OD_LOKI_QUERY_CONFIG=str(file)).returncode, 0)
+            file.chmod(0o644)
+            self.assertNotEqual(self.cli(OD_LOKI_QUERY_CONFIG=str(file), OD_LOKI_QUERY_URL="").returncode, 0)
+            file.chmod(0o600)
+            link = Path(d) / "credentials-link.json"
+            link.symlink_to(file)
+            self.assertNotEqual(self.cli(OD_LOKI_QUERY_CONFIG=str(link), OD_LOKI_QUERY_URL="").returncode, 0)
+            self.assertEqual(len(self.seen), 1)
 
     def test_size_and_row_limit(self):
         self.oversize = True
