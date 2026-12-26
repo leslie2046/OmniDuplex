@@ -4,13 +4,18 @@ import json
 import logging
 import os
 
+from omniduplex_native.tts_text import SpeechText
 from omniduplex_native.text import output_text, speech_prefix
 from omniduplex_native.api_tts_profile import REQUEST_KEY, SpeechUpdate
 
 
 @dataclass
 class TextStream:
-    sent: str = ""
+    # Keep the raw cursor separate from audio admission. A formatting-only
+    # prefix can advance the cursor without ever starting a Talker request.
+    source: str = ""
+    started: bool = False
+    speech: SpeechText = field(default_factory=SpeechText)
     closed: bool = False
 
     def advance(self, text, final):
@@ -20,12 +25,16 @@ class TextStream:
         text = text.strip()
         if not final:
             text = text.rstrip("\ufffd").rstrip()
-        if not text.startswith(self.sent):
+        if not text.startswith(self.source):
             raise ValueError("Cannot revise text already submitted to Talker")
-        delta = text[len(self.sent):]
-        self.sent = text
+        delta = text[len(self.source):]
+        self.source = text
         self.closed = final
-        return delta if delta or final else None
+        delta = self.speech.feed(delta, final=final)
+        if not self.started:
+            delta = delta.lstrip()
+        self.started |= bool(delta)
+        return delta if delta or (final and self.started) else None
 
 
 @dataclass
@@ -111,16 +120,21 @@ def api_prompt(source_outputs, prompt=None, requires_multimodal_data=False):
 def plan_api(stage_id, output, req, *, llm, terminal_only=False, configuration=None):
     if stage_id != llm or not req.session_owned or req.final_stage_id <= llm:
         return None
-    stream = req.streaming.bridge_states.setdefault("omniduplex_tts", TextStream())
+    # Worker owns rich-text parsing (also used for standalone synthesis).
+    # Do not parse escaped HTML or inline labels twice.
+    states = req.streaming.bridge_states
+    if "omniduplex_tts" not in states:
+        states["omniduplex_tts"] = TextStream(speech=SpeechText(markdown=False))
+    stream = states["omniduplex_tts"]
     if stream.closed:
-        return SpeechUpdate(req.request_id, "") if stream.sent else None
+        return SpeechUpdate(req.request_id, "") if stream.started else None
     final = bool(getattr(output, "finished", False) or getattr(output, "is_segment_finished", False))
     if terminal_only and not final:
         return None
     text = speech_prefix(output_text(output))
-    started = bool(stream.sent)
-    if final and not text.strip() and started:
-        text = stream.sent
+    started = stream.started
+    if final and not text.strip() and stream.source:
+        text = stream.source
     delta = stream.advance(text, final)
     if delta is None:
         return None
@@ -143,9 +157,11 @@ def plan(orchestrator, stage_id, output, req, *, llm, aura=False):
             or orchestrator._stage_receives_async_chunks(llm + 1)):
         return None
     states = req.streaming.bridge_states
-    stream = states.setdefault("omniduplex_tts", TextStream())
+    if "omniduplex_tts" not in states:
+        states["omniduplex_tts"] = TextStream()
+    stream = states["omniduplex_tts"]
     if stream.closed:
-        return Append([], False) if stream.sent else None
+        return Append([], False) if stream.started else None
     final = bool(getattr(output, "finished", False) or getattr(output, "is_segment_finished", False))
     if aura:
         from vllm_omni.model_executor.models.aura_omni.duplex.sentence_tts import (
@@ -157,14 +173,14 @@ def plan(orchestrator, stage_id, output, req, *, llm, aura=False):
                               aura_stage_id=llm)
         if "<" in raw.rsplit(">", 1)[-1]:
             raw = raw[:raw.rfind("<")]
-        text = "" if is_control_text_prefix(raw) or is_effectively_silent(raw) else _speech_text(raw)
+        text = "" if is_control_text_prefix(raw) or is_effectively_silent(raw) else _speech_text(raw, incremental=True)
     else:
         text = speech_prefix(output_text(output))
 
     # Some providers deliver EOF as an empty terminal event.
-    if final and not text and stream.sent:
-        text = stream.sent
-    started = bool(stream.sent)
+    if final and not text and stream.source:
+        text = stream.source
+    started = stream.started
     # A terminal-only result can take the ordinary complete-prompt path.
     if final and not started:
         return None

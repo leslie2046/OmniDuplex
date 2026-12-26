@@ -9,6 +9,7 @@ from omniduplex_native.prompt import native_prompt
 from omniduplex_native.api_profile import enabled as api_stage_enabled, api_prompt, shared
 from omniduplex_native.api_routes import ROUTE_INFO
 from omniduplex_native.tts_stream import condition
+from omniduplex_native.tts_text import spoken_text
 from omniduplex_native.stage_io import ENABLED, PROMPT_FIELDS
 
 
@@ -79,6 +80,8 @@ def llm2tts(source_outputs, prompt=None, requires_multimodal_data=False, *, targ
     for output, source in source_prompts(source_outputs, prompt):
         info = (source or {}).get("additional_information") or {}
         text = speech_prefix(output_text(output)).strip()
+        if not getattr(output, "omniduplex_input_ids", None):
+            text = spoken_text(text)
         if not text:
             continue
         speaker = str(info.get("tts_speaker", "Vivian")).strip().lower()
