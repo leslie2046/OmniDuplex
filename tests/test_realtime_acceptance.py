@@ -179,6 +179,34 @@ class ContractTests(unittest.TestCase):
             with self.assertRaises(runner.CheckError):
                 runner.prepare(args)
 
+    def test_budget_diagnostic_dry_run_and_zero_attempts(self):
+        # Every individual over-limit case (and both) identifies its exact
+        # required/configured budget, without raising the limits.
+        for max_turns, max_connections, exceeded in (
+            (4, 12, ["max_turns"]), (6, 9, ["max_connections"]),
+            (4, 9, ["max_turns", "max_connections"]),
+        ):
+            with self.subTest(exceeded=exceeded), tempfile.TemporaryDirectory() as directory:
+                result = subprocess.run([sys.executable, str(SCRIPT), "--dry-run",
+                    "--parallel", "4", "--max-turns", str(max_turns),
+                    "--max-connections", str(max_connections), "--report-dir", directory],
+                    capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                report = json.loads(result.stdout)
+                self.assertEqual(report["status"], "BLOCKED")
+                self.assertEqual(report["reason"], "plan_over_budget")
+                self.assertEqual(report["selected_cases"], ["P01", "P02", "T01", "C01"])
+                self.assertEqual(report["parallel"], 4)
+                self.assertEqual(report["planned_turns"], 6)
+                self.assertEqual(report["max_turns"], max_turns)
+                self.assertEqual(report["planned_connections"], 10)
+                self.assertEqual(report["max_connections"], max_connections)
+                self.assertEqual(report["over_budget"], exceeded)
+                for name in ("actual_turn_send_attempts", "actual_response_create_attempts",
+                             "actual_connection_attempts"):
+                    self.assertEqual(report[name], 0)
+                self.assertEqual(list(Path(directory).iterdir()), [])
+
     def test_dry_run_and_missing_key_cli(self):
         env = dict(os.environ)
         env.pop(runner.KEY_ENV, None)
