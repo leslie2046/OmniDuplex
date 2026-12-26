@@ -297,6 +297,24 @@ def selected_fields(fields, node, *, include_content=False, trusted_event=False,
             n = bounded_number(fields.get(key), low, high)
             if n is not None:
                 safe[key] = n
+        if event == "provider.request.finished" and safe.get("omniduplex_provider") == "volcengine_seed3":
+            for field in ("first_text_ms", "last_text_ms", "end_start_ms", "end_sent_ms",
+                          "first_audio_ms", "last_audio_ms", "terminal_ms", "text_chunks", "text_chars"):
+                key = "omniduplex_" + field
+                n = bounded_number(fields.get(key), 0, 86_400_000)
+                if n is not None:
+                    safe[key] = n
+            for field, allowed in (("end_command", ("flush", "close")),
+                                 ("end_state_at_terminal", ("not_started", "sending", "sent")),
+                                   ("terminal", ("flushed", "closed", "invalid_final", "error"))):
+                key = "omniduplex_" + field
+                if fields.get(key) in allowed:
+                    safe[key] = fields[key]
+        if event in ("stage.error", "runtime.error") and fields.get("omniduplex_source") in ("vllm", "vllm_omni"):
+            safe["omniduplex_source"] = fields["omniduplex_source"]
+            line = bounded_number(fields.get("omniduplex_source_line"), 1, 1_000_000)
+            if line is not None:
+                safe["omniduplex_source_line"] = line
         ref = fields.get("omniduplex_request_ref")
         if isinstance(ref, str) and REQUEST_REF.fullmatch(ref):
             safe["omniduplex_request_ref"] = ref

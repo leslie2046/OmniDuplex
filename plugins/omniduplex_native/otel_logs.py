@@ -468,7 +468,8 @@ def emit_detail(component, event, *, provider=None, model=None, transport=None,
                 phase=None, outcome=None, http_status=None, error_code=None,
                 error_type=None, message=None, text=None, result_kind=None,
                 audio_bytes=None, duration_ms=None, request_ref=None, reused=None,
-                stage=None, provider_request_id=None, connection_id=None):
+                stage=None, provider_request_id=None, connection_id=None,
+                protocol=None, source=None, source_line=None):
     """Explicit operational result/error observation, independent of inference."""
     try:
         if type(component) is not str or type(event) is not str or event not in DETAIL_EVENTS:
@@ -520,6 +521,21 @@ def emit_detail(component, event, *, provider=None, model=None, transport=None,
             attrs["omniduplex.audio_bytes"] = audio_bytes
         if type(duration_ms) in (int, float) and 0 <= duration_ms <= 86_400_000 and math.isfinite(duration_ms):
             attrs["omniduplex.duration_ms"] = round(duration_ms)
+        if event == "provider.request.finished" and component == "tts" and provider == "volcengine_seed3" and type(protocol) is dict:
+            for key in ("first_text_ms", "last_text_ms", "end_start_ms", "end_sent_ms",
+                        "first_audio_ms", "last_audio_ms", "terminal_ms", "text_chunks", "text_chars", "audio_bytes"):
+                value = protocol.get(key)
+                if type(value) is int and 0 <= value <= (1 << 40 if key == "audio_bytes" else 86_400_000):
+                    attrs["omniduplex." + key] = value
+            for key, allowed in (("end_command", ("flush", "close")),
+                                 ("end_state_at_terminal", ("not_started", "sending", "sent")),
+                                 ("terminal", ("flushed", "closed", "invalid_final", "error"))):
+                if protocol.get(key) in allowed:
+                    attrs["omniduplex." + key] = protocol[key]
+        if event in ("stage.error", "runtime.error") and source in ("vllm", "vllm_omni"):
+            attrs["omniduplex.source"] = source
+            if type(source_line) is int and 0 < source_line <= 1_000_000:
+                attrs["omniduplex.source_line"] = source_line
         if type(reused) is bool:
             attrs["omniduplex.reused"] = reused
         if event in ("provider.error", "provider.connection.failed", "stage.error", "runtime.error"):

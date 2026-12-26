@@ -164,11 +164,11 @@ class ProviderObservation:
         self.emit("provider.result", result_kind=kind,
                   duration_ms=(monotonic() - self.started) * 1000, **fields)
 
-    def finish(self, outcome, *, reused=None, http_status=None):
+    def finish(self, outcome, *, reused=None, http_status=None, protocol=None):
         if not self.ended:
             self.ended = True
             self.emit("provider.request.finished", outcome=outcome, reused=reused,
-                      http_status=http_status, duration_ms=(monotonic() - self.started) * 1000)
+                      http_status=http_status, protocol=protocol, duration_ms=(monotonic() - self.started) * 1000)
             # The socket may remain pooled; do not retain content or credentials.
             self._credentials = ()
             self._private_inputs.clear()

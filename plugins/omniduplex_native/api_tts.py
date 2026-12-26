@@ -10,6 +10,7 @@ import json
 import struct
 import socket
 import ssl
+from time import monotonic
 from urllib.parse import quote, urlencode, urlsplit
 from uuid import uuid4
 
@@ -668,7 +669,12 @@ class VolcengineSeed3TTS(WebSocketTTS):
     """Serial flush batches for an unchanged authenticated Realtime session."""
     done = "closed"
 
+    def _elapsed_ms(self):
+        return round((monotonic() - self._otel.started) * 1000)
+
     async def start(self):
+        # One bounded summary per attempt, including pooled sockets.
+        self.protocol = {"text_chunks": 0, "text_chars": 0, "audio_bytes": 0}
         endpoint = self.profile.endpoint.rstrip("/") + "/" + quote(self.voice, safe="") + "/streaming-input"
         self.done = "flushed" if self.reuse_enabled else "closed"
         self.reused = False
@@ -694,11 +700,21 @@ class VolcengineSeed3TTS(WebSocketTTS):
         if text:
             with seed3_guard("text"):
                 await self.send(event="text", content=text)
+            if self._otel:
+                self.protocol["text_chunks"] += 1
+                self.protocol["text_chars"] += len(text)
+                self.protocol["last_text_ms"] = self._elapsed_ms()
+                self.protocol.setdefault("first_text_ms", self.protocol["last_text_ms"])
 
     async def finish(self):
         self.final_requested = True
-        with seed3_guard("flush" if self.reuse_enabled else "close"):
-            await self.send(event="flush" if self.reuse_enabled else "close")
+        command = "flush" if self.reuse_enabled else "close"
+        if self._otel:
+            self.protocol.update(end_command=command, end_start_ms=self._elapsed_ms())
+        with seed3_guard(command):
+            await self.send(event=command)
+        if self._otel:
+            self.protocol["end_sent_ms"] = self._elapsed_ms()
 
     async def read_event(self):
         # On receipt this is the state of the duplex client, not a claim about
@@ -711,6 +727,21 @@ class VolcengineSeed3TTS(WebSocketTTS):
         kind = event.get("event")
         if not isinstance(kind, str):
             raise Seed3Failure(phase, "unknown_event")
+        terminal = "error" if kind == "error" else None
+        if kind == "final":
+            reason = event.get("reason")
+            terminal = "invalid_final"
+            if event.get("is_final") is True:
+                if reason == "TTS_STREAM_FINAL_REASON_FLUSHED":
+                    terminal = "flushed"
+                elif reason == "TTS_STREAM_FINAL_REASON_CLOSED":
+                    terminal = "closed"
+        if self._otel and terminal:
+            # The receive task may run while send() is suspended, even in the same ms.
+            end_state = ("sent" if "end_sent_ms" in self.protocol else
+                         "sending" if "end_start_ms" in self.protocol else "not_started")
+            self.protocol.update(terminal=terminal, terminal_ms=self._elapsed_ms(),
+                                 end_state_at_terminal=end_state)
         if kind == "error":
             detail = event.get("error")
             raise Seed3Failure(phase, "upstream_rejected", error=detail if isinstance(detail, dict) else {})
@@ -719,20 +750,22 @@ class VolcengineSeed3TTS(WebSocketTTS):
             if not isinstance(audio, str):
                 raise Seed3Failure(phase, "invalid_audio")
             try:
-                return kind, base64.b64decode(audio, validate=True)
+                chunk = base64.b64decode(audio, validate=True)
             except ValueError:
                 raise Seed3Failure(phase, "invalid_audio") from None
+            if chunk and self._otel:
+                self.protocol["audio_bytes"] += len(chunk)
+                self.protocol["last_audio_ms"] = self._elapsed_ms()
+                self.protocol.setdefault("first_audio_ms", self.protocol["last_audio_ms"])
+            return kind, chunk
         if kind == "final":
             if event.get("is_final") is not True:
                 raise Seed3Failure(phase, "invalid_final")
-            reason = event.get("reason")
-            if reason == "TTS_STREAM_FINAL_REASON_CLOSED" and self.done == "closed":
-                return self.done, None
-            if reason == "TTS_STREAM_FINAL_REASON_FLUSHED" and self.done == "flushed":
+            if terminal == self.done:
                 return self.done, None
             # A CLOSED event is not a reusable FLUSHED boundary.
-            raise Seed3Failure(phase, "unexpected_closed" if reason == "TTS_STREAM_FINAL_REASON_CLOSED"
-                               else "unexpected_flushed" if reason == "TTS_STREAM_FINAL_REASON_FLUSHED"
+            raise Seed3Failure(phase, "unexpected_closed" if terminal == "closed"
+                               else "unexpected_flushed" if terminal == "flushed"
                                else "unexpected_final_reason")
         elif kind not in {"ready", "alignment"}:
             raise Seed3Failure(phase, "unknown_event")
@@ -898,7 +931,8 @@ class ResponseTTS:
                     else:
                         await adapter.cancel()
                 finally:
-                    telemetry.finish(outcome, reused=getattr(adapter, "reused", None))
+                    telemetry.finish(outcome, reused=getattr(adapter, "reused", None),
+                                     protocol=getattr(adapter, "protocol", None))
 
         transport_errors = (TTSError, WebSocketException, httpx.HTTPError, OSError, ValueError, KeyError, TypeError)
         try:

@@ -17,6 +17,17 @@ spec.loader.exec_module(query)
 
 
 class QueryTests(unittest.TestCase):
+    def test_seed_protocol_summary(self):
+        fields = dict(omniduplex_event="provider.request.finished", omniduplex_provider="volcengine_seed3",
+                      omniduplex_text_chunks="2", omniduplex_end_command="flush", omniduplex_terminal="error",
+                      omniduplex_end_sent_ms="0", omniduplex_terminal_ms="-5", omniduplex_end_state_at_terminal="PRIVATE")
+        safe = query.selected_fields(fields, None, trusted_event=True)
+        self.assertEqual(safe["omniduplex_end_sent_ms"], 0)
+        self.assertEqual(safe["omniduplex_terminal"], "error")
+        self.assertNotIn("omniduplex_terminal_ms", safe)
+        self.assertNotIn("PRIVATE", str(safe))
+        self.assertNotIn("omniduplex_end_command", query.selected_fields(fields, None))
+
     def setUp(self):
         self.seen = []
         self.status = 200
