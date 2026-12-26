@@ -1,7 +1,7 @@
 """Separate CPU ASR worker. Audio and transcripts are transient, not logged."""
 import argparse
 import asyncio
-from contextlib import nullcontext
+from contextlib import asynccontextmanager, nullcontext
 import json
 import logging
 from pathlib import Path
@@ -19,6 +19,7 @@ from omniduplex_native.api_request_metrics import RequestMetrics
 from omniduplex_native.api_asr import (ApiASRError, ApiASRTimeout, MAX_AUDIO_B64, MAX_RESPONSE, TIMEOUT,
                                         pcm_to_wav, transcribe, transcript)
 from omniduplex_native.api_asr_routes import asr_descriptor, resolver_from_env
+from omniduplex_native.api_asr_connections import ASRSessionConnections, session_scope, valid_session
 
 SOCKET_PATH = "/run/omniduplex-api/asr-worker/stage.sock"
 INTERNAL_URL = "http://asr-api"
@@ -53,11 +54,38 @@ async def recognize_until_disconnect(request, resolver, route, wav, provider_tra
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None, provider_stream=None):
+def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None,
+               provider_stream=None, provider_connector=None, idle_seconds=None):
     capacity = Admission(MAX_CONCURRENT if max_concurrent is None else max_concurrent)
     from omniduplex_native.inference_capacity import report_loaded
     report_loaded(capacity.limit, "worker")
     metrics = RequestMetrics("asr")
+    connections = ASRSessionConnections(max_idle=capacity.limit, **(
+        {} if idle_seconds is None else {"idle_seconds": idle_seconds}))
+
+    @asynccontextmanager
+    async def lifespan(app):
+        async with otel_logs.worker_lifespan("asr")(app):
+            try:
+                yield
+            finally:
+                await connections.shutdown()
+
+    async def close_session(request):
+        try:
+            # Private Unix socket, intentionally no user-controlled upstream address.
+            raw = bytearray()
+            async for chunk in request.stream():
+                if len(raw) + len(chunk) > 2048:
+                    raise ValueError
+                raw.extend(chunk)
+            data = json.loads(raw)
+            if not isinstance(data, dict) or set(data) != {"session"} or not valid_session(data["session"]):
+                raise ValueError
+        except (ValueError, TypeError, KeyError, ClientDisconnect):
+            return Response(status_code=400)
+        await connections.close_session(data["session"])
+        return Response(status_code=204)
 
     async def health(request):
         return Response(status_code=204)
@@ -132,7 +160,9 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None,
             return
         observation = metrics.begin()
         outcome = "failed"
-        work = watcher = None
+        work = watcher = closing = None
+        lease = None
+        settled_session = None
         phase = "worker_request"
         try:
             await websocket.accept()
@@ -142,14 +172,22 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None,
                     if len(initial) > 4096:
                         raise ValueError
                     data = json.loads(initial)
-                    if not isinstance(data, dict) or set(data) != {"route"}:
+                    if (not isinstance(data, dict) or set(data) not in ({"route"}, {"route", "session"})
+                            or ("session" in data and not valid_session(data["session"]))):
                         raise ValueError
                     route = asr_descriptor(data["route"])
+                    session = data.get("session")
                     if not streaming_model(route["model_id"]):
                         raise ValueError
                     phase = "route_resolve"
                     config = await resolver.select(route)
                 phase = "provider_stream"
+                if session is not None and provider_stream is None:
+                    lease = connections.begin(session, session_scope(route, config))
+                    await connections.take(lease)
+                    if lease.closing.is_set():
+                        raise WebSocketDisconnect()
+                    closing = asyncio.create_task(lease.closing.wait())
                 finished = asyncio.Event()
 
                 async def frames():
@@ -179,17 +217,36 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None,
                     await websocket.receive()
                     raise WebSocketDisconnect()
 
-                work = asyncio.create_task((provider_stream or stream)(config, frames(), partial))
+                options = {}
+                if provider_stream is None:
+                    options["lease"] = lease
+                    if provider_connector is not None:
+                        options["connector"] = provider_connector
+                work = asyncio.create_task((provider_stream or stream)(config, frames(), partial, **options))
                 watcher = asyncio.create_task(disconnect_after_finish())
-                done, _ = await asyncio.wait((work, watcher), return_when=asyncio.FIRST_COMPLETED)
+                done, _ = await asyncio.wait(tuple(t for t in (work, watcher, closing) if t is not None),
+                                             return_when=asyncio.FIRST_COMPLETED)
+                if closing is not None and closing in done:
+                    raise WebSocketDisconnect()
                 if watcher in done:
                     watcher.result()
                 text = transcript(work.result())
                 if not finished.is_set():
                     raise ValueError
-                outcome = "success" if text else "empty"
+                # Publish a settled lease before the final. Head may immediately
+                # adopt the exact input and start its next turn using this scope.
+                if lease is not None:
+                    if lease.closing.is_set():
+                        raise WebSocketDisconnect()
+                    settled_session = lease.session
+                    await connections.finish(lease, True)
+                    lease = None
                 await websocket.send_json({"final": text})
-                await websocket.close()
+                outcome = "success" if text else "empty"
+                try:
+                    await websocket.close()
+                except (RuntimeError, OSError, WebSocketDisconnect):
+                    pass
         except WebSocketDisconnect:
             outcome = "cancelled"
         except asyncio.CancelledError:
@@ -214,17 +271,24 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None,
             except (RuntimeError, OSError, WebSocketDisconnect):
                 pass
         finally:
-            tasks = [task for task in (work, watcher) if task is not None]
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            capacity.release()
-            observation.finish(outcome)
+            try:
+                tasks = [task for task in (work, watcher, closing) if task is not None]
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                if lease is not None:
+                    await connections.finish(lease, False)
+                if settled_session is not None and outcome not in ("success", "empty"):
+                    await connections.close_session(settled_session)
+            finally:
+                capacity.release()
+                observation.finish(outcome)
 
     return Starlette(routes=[Route("/health", health), Route("/status", status),
                             Route("/transcribe", recognize, methods=["POST"]),
+                            Route("/session/close", close_session, methods=["POST"]),
                             WebSocketRoute("/stream", stream_recognition)],
-                     lifespan=otel_logs.worker_lifespan("asr"))
+                     lifespan=lifespan)
 
 
 async def recognize(route, audio, *, socket_path=SOCKET_PATH, transport=None):
@@ -271,15 +335,38 @@ class ManagedASRRequestFailure(ApiASRError):
     """The admitted ASR call failed; the session and route remain valid."""
 
 
+async def close_realtime_asr(scope, *, socket_path=SOCKET_PATH, transport=None):
+    """Best-effort tombstone of one private reuse scope.
+
+    Scope IDs are generated only by the owning Head's per-session buffer.
+    A delayed close cannot invalidate a newer scope. The Worker sweeps idle
+    sockets independently if it is unreachable during teardown.
+    """
+    if not isinstance(scope, str) or not 1 <= len(scope) <= 256:
+        return
+    try:
+        async with asyncio.timeout(.75), httpx.AsyncClient(
+            transport=transport or httpx.AsyncHTTPTransport(uds=socket_path),
+            timeout=.6, trust_env=False, follow_redirects=False,
+        ) as client:
+            response = await client.post(INTERNAL_URL + "/session/close", json={"session": scope})
+            response.raise_for_status()
+    except (httpx.HTTPError, OSError, TimeoutError):
+        return
+
+
 class RemoteASRStream:
     """Head-side one-input stream with bounded, nonblocking audio enqueue."""
 
-    def __init__(self, route, on_partial, *, socket_path=SOCKET_PATH, connector=None):
+    def __init__(self, route, on_partial, *, session_id=None, socket_path=SOCKET_PATH, connector=None):
         from omniduplex_native.volcengine_asr import streaming_model
         route = asr_descriptor(route)
         if not streaming_model(route["model_id"]):
             raise ValueError("Unsupported stream ASR route")
+        if session_id is not None and (not isinstance(session_id, str) or not 1 <= len(session_id) <= 256):
+            raise ValueError("Invalid private ASR session scope")
         self.route = route
+        self.session_id = session_id
         self.on_partial = on_partial
         self.socket_path = socket_path
         self.connector = connector
@@ -364,7 +451,10 @@ class RemoteASRStream:
                     path=self.socket_path, uri="ws://asr-api/stream", proxy=None,
                     open_timeout=3, close_timeout=.25, max_size=MAX_RESPONSE, max_queue=8,
                 ) as socket:
-                    await socket.send(json.dumps({"route": self.route}, separators=(",", ":")))
+                    initial = {"route": self.route}
+                    if self.session_id is not None:
+                        initial["session"] = self.session_id
+                    await socket.send(json.dumps(initial, separators=(",", ":")))
 
                     async def upload():
                         while True:

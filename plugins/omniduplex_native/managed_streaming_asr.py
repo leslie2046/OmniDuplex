@@ -12,8 +12,9 @@ import logging
 from collections import OrderedDict
 from dataclasses import dataclass
 from time import perf_counter
+from uuid import uuid4
 
-from .api_asr_worker import EmptyASRTranscript, ManagedASRRequestFailure
+from .api_asr_worker import EmptyASRTranscript, ManagedASRRequestFailure, close_realtime_asr
 from .asr_stream_binding import streaming_route
 from .pcm import CommitBuffer, Reservation
 from .asr_partial_event import project_partial
@@ -25,6 +26,7 @@ MAX_PREFIX = 16 * 4 * 300
 # Deferred user commits can legitimately coexist (listen-only). Bound all
 # per-session remote jobs, including completed-but-not-consumed results.
 MAX_RETAINED = 8
+MAX_PENDING_SCOPE_CLOSES = 16
 MAX_TEXT = 16384
 logger = logging.getLogger(__name__)
 
@@ -33,6 +35,7 @@ logger = logging.getLogger(__name__)
 class _Turn:
     item: str
     route_json: str
+    scope: str | None = None
     stream: object = None
     sent: int = 0
     digest: object = None
@@ -64,9 +67,19 @@ class _ManagedReservation(Reservation):
 
 
 class ManagedCommitBuffer(CommitBuffer):
-    def __init__(self, *, stream_factory=None):
+    def __init__(self, *, stream_factory=None, scope_closer=None):
         super().__init__()
         self._factory = stream_factory
+        self._scope_closer = scope_closer or close_realtime_asr
+        # Private scope belongs only to this real session buffer. At most
+        # one candidate is idle/reusable; overlapping unadopted turns get
+        # independent IDs so later discards cannot cancel newer speech.
+        self._scope_items = {}
+        self._adoptable = set()
+        self._idle_scope = None
+        self._latest_scope = None
+        self._scope_closes = {}
+        self._pool_closed = False
         self._live = None
         self._reserved = OrderedDict()
         self._committed = OrderedDict()
@@ -76,6 +89,69 @@ class ManagedCommitBuffer(CommitBuffer):
         self._poisoned = False
         self._runner = None
         self.managed_generation = 0
+
+    def _retire_scope(self, scope):
+        if scope is None:
+            return
+        if self._idle_scope is not None and self._idle_scope[0] == scope:
+            self._idle_scope = None
+        if scope in self._scope_closes or len(self._scope_closes) >= MAX_PENDING_SCOPE_CLOSES:
+            # This scope has already been detached from reuse. The Worker idle
+            # sweep is the fallback if a bounded cleanup task cannot be queued.
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        task = loop.create_task(self._scope_closer(scope))
+        self._scope_closes[scope] = task
+
+        def settled(done):
+            if self._scope_closes.get(scope) is done:
+                self._scope_closes.pop(scope, None)
+            if not done.cancelled():
+                done.exception()
+
+        task.add_done_callback(settled)
+
+    def _scope_for_turn(self, item, route_json):
+        idle, self._idle_scope = self._idle_scope, None
+        if idle is not None and idle[1] == route_json:
+            scope = idle[0]
+        else:
+            if idle is not None:
+                self._retire_scope(idle[0])
+            scope = "asr_" + uuid4().hex
+        self._latest_scope = scope
+        self._scope_items[item] = (scope, route_json)
+        return scope
+
+    def _settle_scope(self, item, *, adopted=False, expected=None):
+        if expected is not None and self._scope_items.get(item, (None,))[0] != expected:
+            return
+        self._adoptable.discard(item)
+        owned = self._scope_items.pop(item, None)
+        if owned is None:
+            return
+        scope, _ = owned
+        if adopted and scope == self._latest_scope and not self._pool_closed:
+            if self._idle_scope is not None and self._idle_scope[0] != scope:
+                self._retire_scope(self._idle_scope[0])
+            self._idle_scope = owned
+        else:
+            self._retire_scope(scope)
+
+    async def shutdown_asr_pool(self):
+        """Real Realtime teardown (including runtime failure/expire/shutdown)."""
+        self._pool_closed = True
+        self.invalidate_streams()
+        tasks = tuple(self._scope_closes.values())
+        if tasks:
+            try:
+                async with asyncio.timeout(1):
+                    await asyncio.gather(*tasks, return_exceptions=True)
+            except TimeoutError:
+                pass
 
     @staticmethod
     def active_route(runner):
@@ -132,7 +208,7 @@ class ManagedCommitBuffer(CommitBuffer):
     def accepted(self, runner, projector, vad, payload):
         """Called only *after* Head admission and commit-buffer charging."""
         route_json = self.active_route(runner)
-        if route_json is None or self._poisoned:
+        if route_json is None or self._poisoned or self._pool_closed:
             return
         item = projector.active_input_item_id
         if not isinstance(item, str) or not 0 < len(item) <= 256:
@@ -149,16 +225,21 @@ class ManagedCommitBuffer(CommitBuffer):
             turn = _Turn(item=item, route_json=route_json, digest=hashlib.sha256(), started=perf_counter())
             self._live = turn
             try:
-                if len(self._reserved) + len(self._committed) + len(self._inflight) >= MAX_RETAINED:
-                    raise ManagedASRRequestFailure("Too many retained ASR turns")
+                if (len(self._reserved) + len(self._committed) + len(self._inflight) >= MAX_RETAINED
+                        or len(self._scope_items) >= MAX_RETAINED or item in self._scope_items):
+                    raise ManagedASRRequestFailure("Too many retained or ambiguous ASR turns")
+                turn.scope = self._scope_for_turn(item, route_json)
                 factory = self._factory
                 if factory is None:
                     from .api_asr_worker import RemoteASRStream
                     factory = RemoteASRStream
-                turn.stream = factory(streaming_route(route_json), on_partial=lambda text: self._on_partial(turn, text))
+                turn.stream = factory(streaming_route(route_json), on_partial=lambda text: self._on_partial(turn, text),
+                                      session_id=turn.scope)
             except Exception:
                 turn.failed = True
                 self._report(turn, "failed")
+                if turn.scope is not None:
+                    self._settle_scope(item)
         turn = self._live
         # A new projection item with uncommitted old bytes is an ambiguity,
         # not a request to relabel/replay them.
@@ -251,12 +332,16 @@ class ManagedCommitBuffer(CommitBuffer):
             text = await turn.stream.finish()
         except asyncio.CancelledError:
             self._report(turn, "cancelled")
+            self._settle_scope(turn.item, expected=turn.scope)
             raise
         except Exception:
             self._report(turn, "failed")
+            self._settle_scope(turn.item, expected=turn.scope)
             raise
         turn.finished_at = perf_counter()
         self._report(turn, "success" if isinstance(text, str) and text.strip() else "empty")
+        if not isinstance(text, str) or not text.strip():
+            self._settle_scope(turn.item, expected=turn.scope)
         return text
 
     def _retire(self, turn):
@@ -276,6 +361,10 @@ class ManagedCommitBuffer(CommitBuffer):
                     turn.stream.cancel()
                 if turn.result is not None and not turn.result.done():
                     turn.result.cancel()
+        # Only an exact, successfully resolved final which Native has now
+        # adopted may make the scope reusable. A successful Worker result
+        # alone (before response-judge or merge verification) is insufficient.
+        self._settle_scope(item, adopted=not discarded and item in self._adoptable)
         revision = self._partials.pop(item, None)
         if revision is not None and discarded:
             self._emit_partial(item, revision + 1, "", discarded=True)
@@ -388,6 +477,7 @@ class ManagedCommitBuffer(CommitBuffer):
             # interim bubbles; the final is emitted once for its current ID.
             for item in items[:-1]:
                 self.forget_managed_item(item, discarded=True, cancel=False)
+            self._adoptable.add(items[-1])
             ok = True
             return text
         except EmptyASRTranscript:
@@ -430,6 +520,10 @@ class ManagedCommitBuffer(CommitBuffer):
         self._inflight.clear()
         for item in tuple(self._partials):
             self.forget_managed_item(item, discarded=True, cancel=False)
+        for item in tuple(self._scope_items):
+            self._settle_scope(item)
+        if self._idle_scope is not None:
+            self._retire_scope(self._idle_scope[0])
         self._prefix = b""
         self._poisoned = bool(self.buffer)
 
