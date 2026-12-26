@@ -16,7 +16,7 @@ from websockets.sync.server import serve
 from app import mcp_catalog, mcp_executor
 from app.main import create_app
 from app.mcp_relay import McpRelay
-from tests.test_access import setup, signin
+from tests.test_access import setup, signin, legacy_app
 
 
 @pytest.mark.parametrize("model", ["cascade", "aura"])
@@ -52,7 +52,7 @@ def test_gateway_mcp_and_client_function(setup, monkeypatch, model):
     server = admin.post(url + "/discover").json()
     tid = server["tools"][0]["id"]
     assert admin.patch(url + "/tools", json={"version": server["version"], "tool_ids": [tid]}).is_success
-    app = admin.post("/api/me/apps", json={"name": "Voice", "model": model}).json()
+    app = legacy_app(setup, admin, {"name": "Voice", "model": model}).json()
     root = "/api/me/apps/" + app["id"]
     assert admin.patch(root + "/mcp", json={"version": app["version"], "tool_ids": [tid]}).is_success
     issued = admin.post(root + "/keys", json={"name": "SDK"}).json()

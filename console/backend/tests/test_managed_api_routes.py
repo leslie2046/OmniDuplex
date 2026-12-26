@@ -17,7 +17,7 @@ from app.api_llm_resolver import PATH
 from app.api_route_proof import ROUTE_FIELD
 from app.models import Application, ModelProvider, ProviderModel
 from app.protocol import LLM_ACK_FIELD, NATIVE_MODEL, to_native, to_public
-from tests.test_access import setup, signin, change, profile
+from tests.test_access import setup, signin, change, profile, legacy_app
 from tests.test_gateway import assert_closed
 
 SIGNING = "fixture-route-signing-key-of-at-least-32-bytes"
@@ -140,7 +140,7 @@ def test_managed_application_keys_route_and_pin_versions(setup, monkeypatch, tmp
         assert SECRET not in choices.text and TOKEN not in choices.text
         assert SECRET not in admin.get("/api/admin/providers").text
         root = "/api/me/apps"
-        apps = [member.post(root, json={"name": m["model_id"], "model": "cascade",
+        apps = [legacy_app(cfg, member, {"name": m["model_id"], "model": "cascade",
                  "provider_model_id": m["id"]}).json() for m in (first, second)]
         response = member.patch(root+"/"+apps[0]["id"]+"/defaults", json={"version": apps[0]["version"],
             "defaults": {"temperature": .25, "top_p": .8, "max_tokens": 64, "allow_override": False}})

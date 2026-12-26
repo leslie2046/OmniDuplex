@@ -25,7 +25,7 @@ from app.protocol import LLM_ACK_FIELD
 from app.provider_credentials import encrypt, model_identity
 from app.tts_catalog import upstream_env
 from omniduplex_native.api_tts_routes import TTS_INFO, TTS_PARAMETERS, tts_route_for_update
-from tests.test_access import change, profile, setup, signin
+from tests.test_access import change, profile, setup, signin, legacy_app
 from tests.test_managed_api_routes import SIGNING, settings, TTS_TOKEN
 
 APP_ROOT = "/api/me/apps"
@@ -281,7 +281,7 @@ def test_tts_voice_catalog_and_managed_gateway(setup, shared, monkeypatch):
         by_id = {m["id"]: m for m in available}
         assert mid in by_id and "cosyvoice-v3.5-flash" not in {m["model_id"] for m in available}
         assert any(v["id"] == custom["id"] and not v["preset"] for v in by_id[mid]["voices"])
-        app = member.post(APP_ROOT, json={"name":"讲话","model":"cascade"}).json()
+        app = legacy_app(cfg, member, {"name":"讲话","model":"cascade"}).json()
         url = APP_ROOT+"/"+app["id"]
         settings_payload = {"version":app["version"], "tts_model_id":mid,
             "tts_parameters":{"voice":custom["id"], "volume":0, "instructions":""}, "defaults":{"allow_override":False}}

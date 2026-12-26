@@ -21,7 +21,7 @@ from app.performance import Collector
 from app.protocol import native_event, to_public
 from app.stage_io import (CONTENT_FIELD, PROOF_FIELD, STAGE_LIMIT, SESSION_LIMIT,
                           Writer, extract_private, has_private, persist, project, proof)
-from tests.test_access import change, profile, setup, signin
+from tests.test_access import change, profile, setup, signin, legacy_app
 
 REF = 'a' * 64
 KEY = 'stage-io-test-only-signing-secret-32+bytes'
@@ -207,7 +207,7 @@ def test_gateway_private_markers_not_forwarded_and_unproofed_dropped(setup, enab
         thread.start()
         try:
             client = signin(setup, "owner")
-            app = client.post("/api/me/apps", json={"name":"gateway", "model":"cascade"}).json()
+            app = legacy_app(setup, client, {"name":"gateway", "model":"cascade"}).json()
             assert client.post("/v1/realtime/tickets", json={"app_id":app["id"]}).status_code == 204
             headers = {"origin": setup.origin, "cookie": "; ".join(f"{k}={v}" for k,v in client.cookies.items())}
             with TestClient(create_app(setup)) as proxy, proxy.websocket_connect("/v1/realtime", headers=headers) as ws:

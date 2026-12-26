@@ -53,6 +53,21 @@ def setup(tmp_path, monkeypatch):
         engine.dispose()
 
 
+def legacy_app(cfg, client, value):
+    """Seed the pre-upgrade app JSON, preserving the original version and auth."""
+    from app.models import Application
+    result = client.post("/api/me/apps", json=value)
+    assert result.is_success, result.text
+    engine = create_engine(cfg.database_url.get_secret_value())
+    try:
+        with Session(engine) as db, db.begin():
+            app = db.get(Application, result.json()["id"])
+            app.session_defaults = {k: v for k, v in app.session_defaults.items() if k != "overlap_policy"}
+    finally:
+        engine.dispose()
+    return result
+
+
 def signin(cfg, sub, invalid=None, *, claims=None, userinfo=None):
     params = {}
 

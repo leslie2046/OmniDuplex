@@ -13,6 +13,10 @@ on:
       - 'plugins/omniduplex_native/tts_stream.py'
       - 'tests/test_tts_stream.py'
       - 'plugins/omniduplex_native/patch_streaming_asr.py'
+      - 'plugins/omniduplex_native/*barge_gate.py'
+      - 'plugins/omniduplex_native/pcm.py'
+      - 'plugins/omniduplex_native/streaming_asr.py'
+      - 'tests/test_barge_gate.py'
       - 'plugins/omniduplex_native/patch_empty_asr_turn.py'
       - 'plugins/omniduplex_native/*provider_turn_failure.py'
       - 'plugins/omniduplex_native/*semantic_interrupt*.py'
@@ -74,7 +78,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install 'PyYAML==6.0.5' 'httpx==0.28.1' 'starlette==0.52.1' 'uvicorn==0.40.0' 'websockets==16.0' 'opentelemetry-sdk>=1.35,<2' 'opentelemetry-exporter-otlp-proto-http>=1.35,<2'
+      - run: python -m pip install 'PyYAML==6.0.5' 'numpy==2.3.5' 'httpx==0.28.1' 'starlette==0.52.1' 'uvicorn==0.40.0' 'websockets==16.0' 'opentelemetry-sdk>=1.35,<2' 'opentelemetry-exporter-otlp-proto-http>=1.35,<2'
       - run: python -m compileall -q plugins/omniduplex_native console/backend/app
       - run: python -m unittest discover -s tests -p test_shared_smoke.py -v
       - run: python -m unittest discover -s tests -p 'test_api_*.py' -v
@@ -87,7 +91,7 @@ jobs:
           pin=$(sed -n 's/^ARG OMNI_SOURCE_COMMIT=//p' Dockerfile.unified)
           printf '%s\n' "$pin" | grep -Eq '^[0-9a-f]{40}$'
           root=$(mktemp -d)
-          for path in engine/duplex_orchestrator.py engine/duplex/session/runner.py engine/duplex/session/control.py engine/duplex/session/engine_session.py engine/duplex/session/emitter.py engine/duplex/turn_detection.py engine/duplex/realtime_events.py protocol/realtime/events.py protocol/duplex/events.py engine/duplex/session/model_channel.py model_executor/models/aura_omni/duplex/plugin.py model_executor/stage_input_processors/aura_omni.py errors.py core/sched/omni_ar_scheduler.py engine/stage_engine_core_proc.py engine/stage_engine_core_client.py engine/stage_pool.py engine/stage_engine_startup.py engine/stage_runtime.py engine/membership_controller.py entrypoints/cli/serve.py; do
+          for path in engine/duplex_orchestrator.py engine/duplex/session/runner.py engine/duplex/session/control.py engine/duplex/session/engine_session.py engine/duplex/session/emitter.py engine/duplex/turn_detection.py engine/duplex/vad.py engine/duplex/realtime_events.py protocol/realtime/events.py protocol/duplex/events.py engine/duplex/session/model_channel.py model_executor/models/aura_omni/duplex/plugin.py model_executor/stage_input_processors/aura_omni.py errors.py core/sched/omni_ar_scheduler.py engine/stage_engine_core_proc.py engine/stage_engine_core_client.py engine/stage_pool.py engine/stage_engine_startup.py engine/stage_runtime.py engine/membership_controller.py entrypoints/cli/serve.py; do
             mkdir -p "$root/vllm_omni/$(dirname "$path")"
             curl --retry 2 --max-time 30 -fsSL "https://raw.githubusercontent.com/vllm-project/vllm-omni/$pin/vllm_omni/$path" > "$root/vllm_omni/$path"
           done
@@ -96,11 +100,14 @@ jobs:
           python -m omniduplex_native.patch_inference_capacity
           python -m omniduplex_native.patch_inference_capacity
           python -m omniduplex_native.patch_listen_only
+          python -m omniduplex_native.patch_barge_gate
+          python -m omniduplex_native.patch_barge_gate
           python -m omniduplex_native.patch_tts_stream
           python -m omniduplex_native.patch_tts_stream
           python -m omniduplex_native.patch_console_output_modes
           python -m omniduplex_native.patch_console_output_modes
           python -c 'from omniduplex_native.patch_provider_turn_failure import patch; patch(); patch()'
+          OMNI_BARGE_PINNED_SOURCE="$root/vllm_omni" python -m unittest discover -s tests -p test_barge_gate.py -v
           OMNI_TTS_PINNED_SOURCE="$root/vllm_omni" python -m unittest discover -s tests -p test_tts_stream.py -v
           OMNI_CONSOLE_PINNED_SOURCE="$root/vllm_omni" python -m unittest discover -s tests -p test_console_output_modes.py -v
       - run: python -m unittest discover -s tests -p test_request_trace.py -v

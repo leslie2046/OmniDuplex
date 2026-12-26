@@ -13,7 +13,7 @@ from app.main import create_app
 from app.models import RealtimeSession
 from app.performance import BROWSER_FIELDS, Collector, PLAYBACK_EVENT
 from app.protocol import NATIVE_MODELS, to_native
-from tests.test_access import setup, signin
+from tests.test_access import setup, signin, legacy_app
 
 FIELDS = dict(zip(BROWSER_FIELDS, (40, 250, 320)))
 
@@ -84,7 +84,7 @@ def test_browser_gateway_report_is_private_persistent_and_idempotent(setup,model
         thread.start()
         try:
             admin=signin(setup,"owner")
-            app=admin.post("/api/me/apps",json={"name":"playback","model":model}).json()
+            app=legacy_app(setup, admin, {"name":"playback","model":model}).json()
             assert admin.post("/v1/realtime/tickets",json={"app_id":app["id"]}).is_success
             browser={"origin":setup.origin,"cookie":"; ".join(f"{k}={v}" for k,v in admin.cookies.items())}
             sdk={"authorization":"Bearer "+admin.post("/api/me/apps/"+app["id"]+"/keys",json={"name":"sdk"}).json()["secret"]}

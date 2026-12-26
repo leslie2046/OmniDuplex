@@ -46,6 +46,13 @@ class CommitBuffer(PcmAppendBuffer):
         self.reservations.clear()
         self.had_speech = False
 
+    def discard_uncommitted_prefix(self):
+        """Drop only the pending unconfirmed PCM, never earlier reservations."""
+        size = len(self.buffer)
+        self.buffer.clear()
+        self.had_speech = False
+        return size
+
     def clear_force_listen(self):
         pass
 

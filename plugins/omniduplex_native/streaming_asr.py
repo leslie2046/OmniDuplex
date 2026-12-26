@@ -168,6 +168,14 @@ class StreamingCommitBuffer(CommitBuffer):
             logger.warning("Streaming ASR: falling back to batch (%s)", type(exc).__name__)
         return None
 
+    def discard_uncommitted_prefix(self):
+        size = super().discard_uncommitted_prefix()
+        if self.live is not None:
+            self.live.cancel()
+            self.live = None
+        self.stream_bytes = 0
+        return size
+
     def clear(self):
         super().clear()
         if self.live is not None:
