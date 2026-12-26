@@ -40,7 +40,7 @@ class EarlyInterruptionGateTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(self.decisions), 1)
             self.assertTrue(self.gate.is_current(self.decisions[0]))
 
-    async def test_debounce_repeated_or_punctuation_revision_and_model_authority(self):
+    async def test_debounce_exact_duplicate_and_model_authority(self):
         self.verdict = EarlyVerdict.KEEP
         self.observe(1, "等")
         self.observe(2, "等一下")
@@ -49,7 +49,7 @@ class EarlyInterruptionGateTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([c.text for c in self.calls], ["等一下"])
         self.assertFalse(self.decisions)  # even an explicit stop phrase obeys the model
         self.observe(3, "等一下")
-        self.observe(4, "等一下。")
+        self.observe(4, " 等一下 ")
         await self.pause()
         self.assertEqual(len(self.calls), 1)
         self.verdict = EarlyVerdict.INTERRUPT
@@ -61,6 +61,39 @@ class EarlyInterruptionGateTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.gate.is_current(decision))
         self.observe(7, "我并不是要问问题")
         self.assertFalse(self.gate.is_current(decision))
+
+    async def test_punctuation_revision_reprobes_after_wait(self):
+        self.verdict = EarlyVerdict.WAIT
+        self.observe(1, "为什么")
+        await self.pause()
+        self.assertEqual(len(self.calls), 1)
+        self.assertFalse(self.decisions)
+        self.verdict = EarlyVerdict.INTERRUPT
+        self.observe(2, "为什么？")
+        await self.pause()
+        self.assertEqual([call.text for call in self.calls], ["为什么", "为什么？"])
+        self.assertEqual(len(self.decisions), 1)
+        self.assertTrue(self.gate.is_current(self.decisions[0]))
+
+    async def test_punctuation_revision_invalidates_pending_interrupt(self):
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def probe(evidence):
+            self.calls.append(evidence)
+            if evidence.revision == 1:
+                started.set()
+                await release.wait()
+                return EarlyVerdict.INTERRUPT
+            return EarlyVerdict.KEEP
+
+        self.gate._probe = probe
+        self.observe(1, "停一下")
+        await asyncio.wait_for(started.wait(), .5)
+        self.observe(2, "“停一下”")
+        release.set()
+        await self.pause()
+        self.assertEqual([call.text for call in self.calls], ["停一下", "“停一下”"])
+        self.assertFalse(self.decisions)
 
     async def test_keep_wait_and_rewrite(self):
         self.verdict = EarlyVerdict.KEEP

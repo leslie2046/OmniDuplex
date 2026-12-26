@@ -26,11 +26,13 @@ class EarlyEvidence:
     text: str
 
 
-def _meaning(text: str) -> str:
-    # Ignore punctuation-only ASR revisions, but preserve word boundaries.
-    return " ".join("".join(
-        ch for ch in text.casefold() if unicodedata.category(ch)[0] not in "PS"
-    ).split())
+def _snapshot_key(text: str) -> str:
+    # Punctuation, case and symbols can change the utterance's intent.
+    # Only ignore surrounding whitespace and entirely nonlinguistic input.
+    text = text.strip()
+    if not any(not ch.isspace() and unicodedata.category(ch)[0] not in "PS" for ch in text):
+        return ""
+    return text
 
 
 class EarlyInterruptionGate:
@@ -39,7 +41,7 @@ class EarlyInterruptionGate:
     The stable window is local evidence quiescence, not provider confidence.
     All languages and expressions use one rule: a stable current snapshot
     with an explicit model INTERRUPT verdict. No lexical fast path.
-    No retry for the same semantic snapshot; final judgement stays independent.
+    No retry for the same stable text snapshot; final judgement stays independent.
     """
 
     def __init__(
@@ -61,7 +63,7 @@ class EarlyInterruptionGate:
         self._timeout = timeout_s
         self._max_probes = max_probes
         self._latest = None
-        self._meaning = ""
+        self._snapshot_key = ""
         self._changed_at = 0.0
         self._last_started = float("-inf")
         self._last_probed = ""
@@ -75,7 +77,7 @@ class EarlyInterruptionGate:
         # until it has actually acknowledged cancellation.
         self._generation += 1
         self._latest = None
-        self._meaning = ""
+        self._snapshot_key = ""
         self._last_probed = ""
         self._last_started = float("-inf")
         self._confirmed = None
@@ -94,15 +96,13 @@ class EarlyInterruptionGate:
             previous = None
         if previous is not None and revision <= previous.revision:
             return
-        meaning = _meaning(text)
+        key = _snapshot_key(text)
         self._latest = EarlyEvidence(owner, revision, text)
         if previous is not None and text != previous.text:
             self._confirmed = None
             self._changed_at = self._now()
-            # Punctuation-only changes may affect intent: invalidate any
-            # posted decision, but don't schedule another identical probe.
-        if meaning != self._meaning:
-            self._meaning = meaning
+        if key != self._snapshot_key:
+            self._snapshot_key = key
             self._changed_at = self._now()
             self._confirmed = None
         self._schedule()
@@ -118,8 +118,8 @@ class EarlyInterruptionGate:
     def _ready(self):
         return (
             self._latest is not None
-            and self._meaning
-            and self._meaning != self._last_probed
+            and self._snapshot_key
+            and self._snapshot_key != self._last_probed
             and self._confirmed is None
             and self._attempts < self._max_probes
         )
@@ -146,9 +146,9 @@ class EarlyInterruptionGate:
             if remain > 0:
                 await asyncio.sleep(remain)
                 continue
-            evidence, meaning = self._latest, self._meaning
+            evidence, key = self._latest, self._snapshot_key
             self._last_started = self._now()
-            self._last_probed = meaning
+            self._last_probed = key
             self._attempts += 1
             try:
                 verdict = await asyncio.wait_for(self._probe(evidence), self._timeout)
