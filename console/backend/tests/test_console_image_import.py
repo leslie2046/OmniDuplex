@@ -19,6 +19,12 @@ def test_console_api_import_with_only_packaged_plugins(tmp_path):
     assert len(copies) == 1
     _, *sources, destination = copies[0]
     assert destination == "/opt/omniduplex/plugins/omniduplex_native/"
+    # Dockerfile-specific context denies everything by default. Ensure
+    # each explicitly copied Native source is also explicitly included.
+    context = (ROOT / "Dockerfile.console.dockerignore").read_text().splitlines()
+    assert context[0] == "**"
+    for source in sources:
+        assert f"!{source}" in context, f"Missing Docker build-context inclusion: {source}"
     site = tmp_path / "opt" / "omniduplex" / "plugins"
     package = site / "omniduplex_native"
     package.mkdir(parents=True)
