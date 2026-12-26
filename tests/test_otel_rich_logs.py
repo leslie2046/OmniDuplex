@@ -94,6 +94,10 @@ class RichWireTest(unittest.TestCase):
                     otel_logs.emit_detail("asr", "provider.request.finished", request_ref=ref, outcome="success")
                     otel_logs.emit_detail("tts", "provider.result", result_kind="audio_first", audio_bytes=640,
                                           text="RAW_TTS_AUDIO")
+                    otel_logs.emit_detail("tts", "provider.request.finished", provider="volcengine_seed3",
+                                          protocol={"end_command": "flush", "terminal": "PRIVATE",
+                                                    "text_chunks": 3, "end_sent_ms": 0,
+                                                    "last_audio_ms": -1, "text": "PRIVATE"})
                     otel_logs.emit_detail("tts", "provider.error", error_code="internal_error", http_status=500,
                                           message="Provider synthesis returned internal error",
                                           provider_request_id="a"*32, connection_id="b"*32)
@@ -152,7 +156,14 @@ class RichWireTest(unittest.TestCase):
         self.assertEqual(err["omniduplex.provider_request_id"], "a"*32)
         self.assertEqual(err["omniduplex.connection_id"], "b"*32)
         self.assertEqual(err["omniduplex.message"], "Provider synthesis returned internal error")
+        summary = next(a for a in records if a.get("omniduplex.end_command") == "flush")
+        self.assertEqual(summary["omniduplex.text_chunks"], 3)
+        self.assertEqual(summary["omniduplex.end_sent_ms"], 0)
+        self.assertNotIn("PRIVATE", str(summary))
+        self.assertNotIn("omniduplex.last_audio_ms", summary)
         stage_errors = [a for a in records if a.get("omniduplex.event") == "stage.error"]
+        self.assertTrue(all(a["omniduplex.source"] == "vllm_omni" and a["omniduplex.source_line"] > 0
+                            for a in stage_errors))
         self.assertEqual({a.get("omniduplex.stage") for a in stage_errors}, set(otel_logs.STAGE_ROLES))
         self.assertTrue(all("CUDA out of memory" in a.get("omniduplex.message", "") for a in stage_errors))
 

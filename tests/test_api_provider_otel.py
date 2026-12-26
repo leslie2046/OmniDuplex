@@ -124,6 +124,29 @@ class ProviderTelemetryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.values("tts","provider.error")[0]["message"],"fixture failure")
         self.assertEqual(len(self.values("tts","provider.connection.closed")),1)
 
+    async def test_seed3_error_while_flush_send_is_pending(self):
+        from omniduplex_native.api_tts import Seed3Failure
+
+        class PendingFlush(Socket):
+            async def send(self, raw):
+                if json.loads(raw).get("event") == "flush":
+                    self.emit(event="error", error={"code": "internal_error"})
+                    await asyncio.Future()  # Cancelled when the receiver sees the error.
+                await super().send(raw)
+
+        provider = "volcengine_seed3"
+        env = env_for(provider)
+        profile, voice, language, instruct, *_ = settings_from_config(env)
+        adapter = ADAPTERS[provider](profile, voice, language, instruct, {}, env=env, managed=True)
+        with patch("omniduplex_native.api_tts.connect", AsyncMock(return_value=PendingFlush(provider))):
+            with self.assertRaises(Seed3Failure):
+                await asyncio.wait_for(run_response(adapter), 2)
+        summary = self.values("tts", "provider.request.finished")[0]["protocol"]
+        self.assertEqual(summary["terminal"], "error")
+        self.assertEqual(summary["end_state_at_terminal"], "sending")
+        self.assertIn("end_start_ms", summary)
+        self.assertNotIn("end_sent_ms", summary)
+
     async def test_seed3_actual_support_request_id_and_connection_reuse_error(self):
         class FailingSecond(Socket):
             def __init__(self):
@@ -163,6 +186,17 @@ class ProviderTelemetryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.values("tts","provider.connection.reused")[0]["connection_id"],actual)
         self.assertEqual(self.values("tts","provider.connection.closed")[0]["connection_id"],actual)
         error = self.values("tts","provider.error")[0]
+        summaries = self.values("tts", "provider.request.finished")
+        self.assertEqual([x["protocol"]["terminal"] for x in summaries], ["flushed", "error"])
+        self.assertEqual(summaries[1]["request_ref"], error["request_ref"])
+        for item in summaries:
+            summary = item["protocol"]
+            self.assertEqual(summary["end_command"], "flush")
+            self.assertEqual(summary["end_state_at_terminal"], "sent")
+            self.assertEqual((summary["text_chunks"], summary["text_chars"], summary["audio_bytes"]), (1, 2, 2))
+            self.assertLessEqual(summary["last_text_ms"], summary["end_start_ms"])
+            self.assertLessEqual(summary["end_sent_ms"], summary["terminal_ms"])
+            self.assertNotIn("测试", str(summary))
         self.assertEqual(error["connection_id"],actual)
         self.assertEqual(error["provider_request_id"],"12345678-1234-1234-1234-123456789abc")
         self.assertEqual(error["message"],"Synthesis overloaded [redacted]")

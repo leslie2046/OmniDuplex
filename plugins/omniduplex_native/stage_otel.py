@@ -104,6 +104,7 @@ class OperationalErrors(logging.Handler):
             otel_logs.emit_detail(
                 self.component, "stage.error" if self.component in otel_logs.STAGE_COMPONENTS else "runtime.error",
                 error_type=error_type, error_code="upstream_error", phase="runtime",
+                source=record.name.partition(".")[0], source_line=record.lineno,
                 message=msg)
         except Exception:
             pass

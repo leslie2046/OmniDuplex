@@ -54,6 +54,10 @@ class Seed3Test(unittest.IsolatedAsyncioTestCase):
                 await response.send_eof()
                 await response.worker
                 self.assertFalse(pool)
+                summary = response.primary.protocol
+                self.assertEqual((summary["end_command"], summary["terminal"]), ("close", "closed"))
+                self.assertEqual((summary["text_chunks"], summary["text_chars"]), (2, 6))
+                self.assertLessEqual(summary["first_audio_ms"], summary["last_text_ms"])
             self.assertEqual(output,[b'\x01\x02']*2)
         self.assertEqual(events, [{"event":"text","content":"第一句"},{"event":"text","content":"第二句"},{"event":"close"}]*2)
 
@@ -62,8 +66,13 @@ class Seed3Test(unittest.IsolatedAsyncioTestCase):
         adapter = ADAPTERS[profile.name](profile, voice, language, instructions, {}, env=ENV)
         from unittest.mock import AsyncMock
         adapter.recv = AsyncMock(return_value='{"event":"error","error":{"message":"secret"}}')
-        with self.assertRaisesRegex(TTSError, "request failed"):
+        adapter.ready = True
+        adapter.final_requested = True
+        with self.assertRaises(TTSError) as caught:
             await adapter.read_event()
+        self.assertEqual(caught.exception.kind, "upstream_rejected")
+        self.assertEqual(caught.exception.phase, "await_final")
+        self.assertNotIn("secret", str(caught.exception))
 
     def test_legacy_auth_and_model_rejected(self):
         for changes in ({"OMNI_TTS_API_APP_ID":"old"}, {"OMNI_TTS_API_MODEL":"seed-icl-2.0"}):
