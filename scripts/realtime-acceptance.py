@@ -31,12 +31,12 @@ MAX_EVENTS = 4096
 MAX_TEXT = 16384
 KEY_PATTERN = re.compile(r"od_sk_[A-Za-z0-9_-]{4,512}\Z")
 TEXT_DELTAS = {"response.output_text.delta", "response.text.delta"}
-AUDIO_EVENTS = {
-    "response.output_audio.delta", "response.audio.delta",
-    "response.output_audio.done", "response.audio.done",
-    "response.output_audio_transcript.delta", "response.audio_transcript.delta",
-    "response.output_audio_transcript.done", "response.audio_transcript.done",
-}
+AUDIO_DELTAS = {"response.output_audio.delta", "response.audio.delta"}
+AUDIO_DONE = {"response.output_audio.done", "response.audio.done"}
+TRANSCRIPT_DELTAS = {"response.output_audio_transcript.delta", "response.audio_transcript.delta"}
+TRANSCRIPT_DONE = {"response.output_audio_transcript.done", "response.audio_transcript.done"}
+TEXT_DONE = {"response.output_text.done", "response.text.done"}
+AUDIO_EVENTS = AUDIO_DELTAS | AUDIO_DONE | TRANSCRIPT_DELTAS | TRANSCRIPT_DONE
 SAFE_TYPES = TEXT_DELTAS | AUDIO_EVENTS | {
     "session.created", "session.updated", "session.closed", "session.expired",
     "conversation.item.created", "conversation.item.added", "conversation.item.done",
@@ -201,33 +201,45 @@ def no_tool(event):
     return not (isinstance(outputs, list) and any(obj(value).get("type") == "function_call" for value in outputs))
 
 
-def message_text(item):
+def part_text(part, *, transcript_allowed=False):
+    require(isinstance(part, dict), "invalid_output_part")
+    kind = part.get("type")
+    if kind in ("output_audio", "audio"):
+        # The pinned Native projector can place text-only output in an
+        # output_audio transcript wrapper despite a confirmed text-only
+        # response. Never accept a media payload or playback evidence.
+        require(transcript_allowed, "unexpected_audio")
+        require(set(part) <= {"type", "transcript", "audio_duration_ms", "audio_text_marks"}
+                and part.get("audio_duration_ms") in (None, 0)
+                and not part.get("audio_text_marks"), "unexpected_audio")
+        value = part.get("transcript")
+    elif kind in ("text", "output_text"):
+        value = part.get("text")
+    else:
+        raise CheckError("unexpected_content_part")
+    require(isinstance(value, str) and len(value) <= MAX_TEXT, "invalid_text")
+    return value
+
+
+def message_text(item, *, transcript_allowed=False):
     require(isinstance(item, dict), "invalid_output_item")
     if item.get("type") != "message":
         return None
     content = item.get("content", [])
     require(isinstance(content, list), "invalid_output_content")
-    text = []
-    for part in content:
-        require(isinstance(part, dict), "invalid_output_part")
-        if part.get("type") in ("output_audio", "audio"):
-            raise CheckError("unexpected_audio")
-        if part.get("type") in ("output_text", "text"):
-            value = part.get("text")
-            require(isinstance(value, str) and len(value) <= MAX_TEXT, "invalid_text")
-            text.append(value)
+    text = [part_text(part, transcript_allowed=transcript_allowed) for part in content]
     value = "".join(text) if text else None
     require(value is None or len(value) <= MAX_TEXT, "text_budget_exhausted")
     return value
 
 
-def terminal_text(event):
+def terminal_text(event, *, transcript_allowed=False):
     # Public response.done may carry a complete message as well as deltas.
     outputs = obj(event.get("response")).get("output")
     if outputs is None:
         return None
     require(isinstance(outputs, list), "invalid_response_output")
-    parts = [value for item in outputs if (value := message_text(item)) is not None]
+    parts = [value for item in outputs if (value := message_text(item, transcript_allowed=transcript_allowed)) is not None]
     value = "".join(parts) if parts else None
     require(value is None or len(value) <= MAX_TEXT, "text_budget_exhausted")
     return value
@@ -548,16 +560,24 @@ class Session:
         length = 0
         final = None
         final_snapshots = []
+        channel = None
+        response_text_confirmed = False
+        audio_done = False
         while True:
             event = await self.receive()
             at = time.monotonic()
             kind = event["type"]
             require(no_tool(event), "unexpected_tool")
-            require(kind not in AUDIO_EVENTS, "unexpected_audio")
+            require(kind not in AUDIO_DELTAS, "unexpected_audio")
             if not kind.startswith("response."):
                 item = obj(event.get("item"))
                 if kind in ("conversation.item.added", "conversation.item.created", "conversation.item.done") and item.get("role") == "user":
                     require(item.get("id") == item_id, "foreign_user_item")
+                if kind in ("conversation.item.added", "conversation.item.created", "conversation.item.done") and item.get("role") == "assistant":
+                    value = message_text(item, transcript_allowed=channel == "transcript")
+                    if value is not None:
+                        require(kind == "conversation.item.done" and value.strip() == expected,
+                                "answer_mismatch")
                 continue
             found = response_id(event)
             if found is not None:
@@ -570,6 +590,7 @@ class Session:
                     require(response["status"] == "in_progress", "invalid_response_created")
                 if "modalities" in response:
                     require(response["modalities"] == ["text"], "unexpected_response_modalities")
+                    response_text_confirmed = True
                 rid = found
                 self.runner.responses.add(rid)
                 started = at
@@ -585,18 +606,22 @@ class Session:
                 assistant_item_id = ids[0]
             if kind in ("response.content_part.added", "response.content_part.done"):
                 part = obj(event.get("part"))
-                require(part.get("type") in ("text", "output_text"), "unexpected_content_part")
+                value = part_text(part, transcript_allowed=channel == "transcript")
                 if kind == "response.content_part.done":
-                    value = part.get("text")
-                    require(isinstance(value, str) and len(value) <= MAX_TEXT, "invalid_text_done")
                     final_snapshots.append(value)
-            if kind == "response.output_item.done":
-                value = message_text(item)
-                if value is not None:
+            if kind in ("response.output_item.added", "response.output_item.done"):
+                value = message_text(item, transcript_allowed=channel == "transcript")
+                if value is not None and kind == "response.output_item.done":
                     final_snapshots.append(value)
             require(len(final_snapshots) <= 2, "duplicate_final_snapshot")
-            if kind in TEXT_DELTAS:
-                require(final is None, "text_after_text_done")
+            if kind in TEXT_DELTAS | TRANSCRIPT_DELTAS:
+                incoming = "transcript" if kind in TRANSCRIPT_DELTAS else "text"
+                if incoming == "transcript":
+                    require(response_text_confirmed, "unexpected_response_modalities")
+                    require(not event.get("audio"), "unexpected_audio")
+                require(channel in (None, incoming), "mixed_text_channels")
+                channel = incoming
+                require(final is None and not audio_done, "text_after_text_done")
                 delta = event.get("delta")
                 require(isinstance(delta, str), "invalid_text_delta")
                 length += len(delta)
@@ -604,8 +629,19 @@ class Session:
                 chunks.append(delta)
                 if delta and first is None:
                     first = at
-            elif kind in ("response.output_text.done", "response.text.done"):
-                value = event.get("text")
+            elif kind in AUDIO_DONE:
+                # A transcript-only Native projection emits the empty media
+                # terminal marker even though no audio delta was emitted.
+                require(channel == "transcript" and not audio_done
+                        and not event.get("audio") and not event.get("delta"),
+                        "unexpected_audio")
+                audio_done = True
+            elif kind in TEXT_DONE | TRANSCRIPT_DONE:
+                incoming = "transcript" if kind in TRANSCRIPT_DONE else "text"
+                require(channel == incoming, "mixed_text_channels")
+                if incoming == "transcript":
+                    require(not event.get("audio"), "unexpected_audio")
+                value = event.get("transcript" if incoming == "transcript" else "text")
                 require(isinstance(value, str) and len(value) <= MAX_TEXT, "invalid_text_done")
                 require(final is None, "duplicate_text_done")
                 final = value
@@ -617,7 +653,7 @@ class Session:
                 status = raw_status if isinstance(raw_status, str) and raw_status in TERMINAL_STATUSES else "other"
                 self.finished.add(rid)
                 streamed = "".join(chunks)
-                visible = terminal_text(event)
+                visible = terminal_text(event, transcript_allowed=channel == "transcript")
                 for output in result.get("output") or []:
                     output_id = obj(output).get("id")
                     if output_id is not None:
@@ -635,6 +671,8 @@ class Session:
                 })
                 require(status == "completed", "response_not_completed")
                 require(bool(chunks) and first is not None, "missing_streamed_text")
+                if channel == "transcript":
+                    require(audio_done and final is not None, "missing_transcript_terminal")
                 require(matched, "answer_mismatch")
                 await self.observe_tail()
                 return started, at
