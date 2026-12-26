@@ -136,6 +136,7 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
     async def test_matrix_actual_protocol_rounds_association_and_overlap(self):
         from websockets.asyncio.server import serve
         connections = {"local": 0, "api": 0}
+        explicit = {"local": 0, "api": 0}
         active = {"local": 0, "api": 0}
         max_active = {"local": 0, "api": 0}
         frames = {}
@@ -158,6 +159,10 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
             try:
                 async for raw in ws:
                     event=json.loads(raw)
+                    if event["type"] == "session.close":
+                        explicit[profile] += 1
+                        await ws.send(json.dumps({"type":"session.closed", "session_id":session, "reason":"client_close"}))
+                        break
                     if event["type"] == "playback.ack":
                         self.assertGreater(event["played_ms"],0)
                         continue
@@ -197,6 +202,8 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
             result=await bench.run_matrix(args,fixture,{"local":key_local,"api":key_api},rows)
         self.assertEqual(result,"finished")
         self.assertEqual(connections,{"local":2,"api":2})
+        self.assertEqual(explicit, {"local":2,"api":2})
+        self.assertTrue(all(r["session_close_status"]=="confirmed" for r in rows))
         self.assertEqual(max_active,{"local":2,"api":2})
         self.assertTrue(all(pcm == fixture.pcm for pcm in frames.values()))
         self.assertEqual(len(rows),12)
@@ -219,6 +226,9 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
             committed = False
             async for raw in ws:
                 e=json.loads(raw)
+                if e["type"] == "session.close":
+                    await ws.send(json.dumps({"type":"session.closed","session_id":session,"reason":"client_close"}))
+                    break
                 if e["type"] == "playback.ack":
                     continue
                 self.assertEqual(e["type"],"input_audio_buffer.append")
@@ -264,6 +274,118 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(json.loads(report)["rows"]),2)
             self.assertIn("Stage 5 API TTS",out.decode())
 
+    async def test_diagnose_admission_tool_config_no_audio_and_close(self):
+        from websockets.asyncio.server import serve
+        fixture=bench.Fixture(b"\x01\0"*321+b"\0\0"*320,321,320)
+        seen=[]
+        async def handler(ws):
+            first=json.loads(await ws.recv())["session"]
+            await ws.send(json.dumps({"type":"session.created","session":{"id":"secret",**first}}))
+            await ws.send(json.dumps({"type":"session.updated","session":{"id":"secret",**first,
+                "tools":[{"name":"private_tool_name","parameters":{"anything":"private"}}]}}))
+            async for raw in ws:
+                e=json.loads(raw); seen.append(e["type"])
+                if e["type"]=="session.close":
+                    await ws.send(json.dumps({"type":"session.closed","session_id":"secret","reason":"client_close"}))
+                    break
+        async with serve(handler,"127.0.0.1",0) as server:
+            args=SimpleNamespace(url=f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/realtime",
+                                 concurrency=[1], warmup=0, repeats=1, timeout=.2, trace_grace=.1,
+                                 max_output_tokens=128,max_output_seconds=30)
+            rows=[r for r in bench.make_rows(args) if r["profile"]=="api"]
+            fatal=await bench.run_group(args,fixture,"od_sk_test","api",1,rows)
+        self.assertTrue(fatal)
+        self.assertEqual(seen,["session.close"])
+        row=rows[0]
+        self.assertEqual(row["admitted_concurrency"],0)
+        self.assertEqual(row["reason"],"unexpected_session_tools")
+        self.assertEqual(row["admission_diagnostics"]["exposed_tools_count"],1)
+        self.assertEqual(row["session_close_status"],"confirmed")
+        self.assertNotIn("private",json.dumps(row))
+
+    async def test_timeout_phases_and_explicit_listen_outcomes(self):
+        from websockets.asyncio.server import serve
+        fixture=bench.Fixture(b"\x01\0"*321+b"\0\0"*320,321,320)
+        cases = (
+            ([], "timeout", "await_speech_endpoint"),
+            (["stopped"], "timeout", "await_turn_commit"),
+            (["stopped","committed"], "timeout", "await_asr_final"),
+            (["stopped","committed","final"], "timeout", "await_response_created"),
+            (["stopped","committed","final","created"], "timeout", "await_first_audio"),
+            (["stopped","committed","final","created","audio"], "timeout", "await_response_done"),
+            (["stopped","committed","final","created","judge"], "judge_no_response", "listen_decision"),
+            (["stopped","committed","created","empty"], "asr_empty", "listen_decision"),
+        )
+        for events,reason,phase in cases:
+            with self.subTest(phase=phase, reason=reason):
+                async def handler(ws):
+                    body=json.loads(await ws.recv())["session"]
+                    for typ in ("session.created","session.updated"):
+                        await ws.send(json.dumps({"type":typ,"session":{"id":"private-session",**body}}))
+                    count=0
+                    async for raw in ws:
+                        e=json.loads(raw)
+                        if e["type"]=="session.close":
+                            await ws.send(json.dumps({"type":"session.closed","reason":"client_close","session_id":"private-session"}))
+                            break
+                        if e["type"]=="playback.ack":
+                            continue
+                        self.assertEqual(e["type"],"input_audio_buffer.append")
+                        count+=len(base64.b64decode(e["audio"]))//2
+                        if count!=fixture.frames:
+                            continue
+                        wire={
+                            "stopped":{"type":"input_audio_buffer.speech_stopped","item_id":"private"},
+                            "committed":{"type":"input_audio_buffer.committed","item_id":"private"},
+                            "final":{"type":"conversation.item.input_audio_transcription.completed","item_id":"private","transcript":"private"},
+                            "created":{"type":"response.created","response":{"id":"private"}},
+                            "audio":{"type":"response.output_audio.delta","response_id":"private","delta":"AQABAA=="},
+                            "judge":{"type":"response.listen","response":{"id":"private","metadata":{"vllm_omni":{"listen_source":"response_judge"}}}},
+                            "empty":{"type":"response.listen","response":{"id":"private","metadata":{"reason":"asr_empty"}}},
+                        }
+                        for k in events:
+                            await ws.send(json.dumps(wire[k]))
+                async with serve(handler,"127.0.0.1",0) as server:
+                    args=SimpleNamespace(url=f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/realtime",
+                                         concurrency=[1],warmup=0,repeats=1,timeout=.15,trace_grace=.1,
+                                         max_output_tokens=128,max_output_seconds=30)
+                    rows=[r for r in bench.make_rows(args) if r["profile"]=="local"]
+                    await bench.run_group(args,fixture,"od_sk_test","local",1,rows)
+                row=rows[0]
+                self.assertEqual(row["reason"],reason,row)
+                self.assertEqual(row["diagnostics"]["phase"],phase,row)
+                self.assertTrue(row["diagnostics"]["input_feed_complete"])
+                self.assertEqual(row["diagnostics"]["input_samples_sent"],fixture.frames)
+                self.assertEqual(row["session_close_status"],"confirmed")
+                self.assertIsNone(row["e2e_ttfa_estimate_ms"])
+                self.assertNotIn("private",json.dumps(row))
+
+    async def test_unconfirmed_close_stops_following_load_group(self):
+        from websockets.asyncio.server import serve
+        fixture=bench.Fixture(b"\x01\0"*321+b"\0\0"*320,321,320)
+        opened=0
+        async def handler(ws):
+            nonlocal opened
+            opened+=1
+            body=json.loads(await ws.recv())["session"]
+            for typ in ("session.created","session.updated"):
+                await ws.send(json.dumps({"type":typ,"session":{"id":"private-session",**body}}))
+            async for raw in ws:
+                e=json.loads(raw)
+                # Never acknowledge close.
+                if e["type"]=="session.close":
+                    continue
+        async with serve(handler,"127.0.0.1",0) as server:
+            args=SimpleNamespace(url=f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/realtime",
+                                 concurrency=[1],warmup=0,repeats=1,timeout=.15,trace_grace=.1,
+                                 max_output_tokens=128,max_output_seconds=30)
+            rows=bench.make_rows(args)
+            stop=await bench.run_matrix(args,fixture,{"local":"od_sk_local","api":"od_sk_api"},rows)
+        self.assertEqual(stop,"safety_stop")
+        self.assertEqual(opened,1)
+        self.assertEqual(rows[0]["session_close_status"],"unconfirmed")
+        self.assertEqual(rows[1]["outcome"],"not_run")
+
     async def test_capacity_rejected_and_no_early_generation_before_updated(self):
         from websockets.asyncio.server import serve
         fixture=bench.Fixture(b"\x01\0"*321+b"\0\0"*320,321,320)
@@ -280,8 +402,9 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
                 # No session.updated => must not send audio, even if created.
                 from websockets.exceptions import ConnectionClosed
                 try:
-                    raw = await asyncio.wait_for(ws.recv(), .15)
-                    self.fail("audio sent before session.updated")
+                    raw = await asyncio.wait_for(ws.recv(), .25)
+                    self.assertEqual(json.loads(raw)["type"],"session.close")
+                    await ws.send(json.dumps({"type":"session.closed","session_id":"fake","reason":"client_close"}))
                 except (TimeoutError, ConnectionClosed):
                     pass
         async with serve(handler,"127.0.0.1",0) as server:
