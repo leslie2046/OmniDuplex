@@ -30,3 +30,5 @@
 !plugins/omniduplex_native/api_tts_profile.py
 !plugins/omniduplex_native/tts_route_parameters.py
 !plugins/omniduplex_native/tts_providers.yaml
+!plugins/omniduplex_native/provider_observation.py
+!plugins/omniduplex_native/otel_logs.py
