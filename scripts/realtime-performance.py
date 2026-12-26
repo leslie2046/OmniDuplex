@@ -565,15 +565,31 @@ class Client:
                     rid = erid
                     stamps.setdefault("response_created", at)
                 elif kind == "response.listen":
+                    # Native Listen._wire_fields puts the entire internal event
+                    # in response.metadata; support the raw legacy form too.
                     metadata = obj(obj(e.get("response")).get("metadata"))
-                    source = obj(metadata.get("vllm_omni")).get("listen_source") or metadata.get("reason")
-                    # Native turn-based mode may report unassociated silent/noise
-                    # microphone chunks before onset or after a committed turn.
-                    # This is not a Judge rejection or an end-of-response event.
-                    if e.get("reason") == "silence_or_noise" and erid is None and source is None:
-                        evidence["silence_or_noise_events"] = evidence.get("silence_or_noise_events", 0) + 1
-                        continue
-                    evidence["listen_source"] = source if source in ("asr_empty", "response_judge") else "other"
+                    duplex = obj(metadata.get("duplex_event"))
+                    containers = (e, obj(e.get("metadata")), metadata, duplex)
+                    sources = [v for c in containers for v in (
+                        obj(c.get("vllm_omni")).get("listen_source"), c.get("reason"))
+                        if v is not None]
+                    source = next((v for v in sources if v in ("asr_empty", "response_judge")), None)
+                    # Check both public association and the native event echoed
+                    # under metadata. Never discard an owned input rejection.
+                    associated = erid is not None or any(
+                        c.get(k) is not None for c in containers
+                        for k in ("response_id", "input_item_id", "realtime_item_id", "item_id")) or any(
+                        obj(c.get("vllm_omni")).get("omniduplex_input_item_id") is not None for c in containers)
+                    if not associated and source is None:
+                        if sources and all(v == "silence_or_noise" for v in sources):
+                            evidence["silence_or_noise_events"] = evidence.get("silence_or_noise_events", 0) + 1
+                            continue
+                        if not any(k in stamps for k in ("speech_started", "endpoint", "committed", "asr_final", "response_created")):
+                            # Only before seeing any owned utterance; unknown
+                            # listening notifications after onset remain failures.
+                            evidence["unassociated_pre_input_listen_events"] = evidence.get("unassociated_pre_input_listen_events", 0) + 1
+                            continue
+                    evidence["listen_source"] = source if source is not None else "other"
                     raise Check("judge_no_response" if source == "response_judge" else
                                 "asr_empty" if source == "asr_empty" else "no_response")
                 elif kind in AUDIO:
@@ -582,6 +598,9 @@ class Client:
                     if not b64:
                         continue
                     require(isinstance(b64, str), "invalid_audio")
+                    # Explicit non-PCM formats must never be counted as PCM16
+                    # merely because their decoded byte length is even.
+                    require(e.get("format") is None or e.get("format") in ("pcm16", "pcm_s16le", "s16le"), "invalid_audio")
                     try:
                         pcm = base64.b64decode(b64, validate=True)
                     except (ValueError, binascii.Error):
