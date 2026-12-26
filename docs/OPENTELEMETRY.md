@@ -194,6 +194,18 @@ PY
 
 参考：[Loki 原生 OTLP 接收与字段映射](https://grafana.com/docs/loki/latest/send-data/otel/)、[Collector 配置](https://opentelemetry.io/docs/collector/configuration/)、[Loki 鉴权](https://grafana.com/docs/loki/latest/operations/authentication/)、[Grafana Loki 数据源](https://grafana.com/docs/grafana/latest/datasources/loki/configure/)。
 
+## AI 辅助日志排障 Skill
+
+仓库提供 [omniduplex-loki-diagnostics](../.agents/skills/omniduplex-loki-diagnostics/SKILL.md)，兼容 Codex 仓库级 `.agents/skills/` 发现机制。更新仓库后可在项目中调用 `$omniduplex-loki-diagnostics`，或在能够访问 Loki/Grafana 的已授权执行环境运行：
+
+```sh
+python3 .agents/skills/omniduplex-loki-diagnostics/scripts/query.py --service tts-api --level WARN --minutes 15
+```
+
+优先使用用户自行授权的 Grafana 专用、可撤销且有到期时间的只读 Service Account token，经现有 HTTPS 数据源代理查询指定 Loki 源；或使用私有 Loki／受保护的专用只读 HTTPS 入口。具体操作、UID 与变量、可选 POSIX 0600 私有 JSON 文件、查询界限和判读规则见 Skill。凭据不属于部署 `.env.pipeline`，不要复用 Collector 写入 token，也不要将查询 Token 粘贴到聊天或提交 Git。Skill 不创建账号、不开放端口、不自动获得网络或秘密访问权限。
+
+仅查询 Native 固定安全事件（不包括原始 stdout、供应商错误全文或请求/会话 ID）；一条有界 GET，不写日志、不访问其他服务或租户。配置和权限未就绪时报告阻塞，不把空查询当作无故障，不以真实秘密做测试。在开发环境执行 `python3 -m unittest discover -s tests -p test_loki_diagnostics.py -v` 验证回环模拟 Loki/Grafana API、认证、文件权限、数据裁剪和异常处理，无实际 Loki 访问。
+
 ## 验证
 
 使用仓库锁定的 CPU 测试依赖和日志 SDK，所有请求仅指向本地模拟端点。若有实际 Collector binary，可设置 `OTELCOL_BINARY=/usr/local/bin/otelcol-contrib` 运行可选的本机接收测试和新 Loki 导出模板配置验证；未设置时跳过实际 Collector：
