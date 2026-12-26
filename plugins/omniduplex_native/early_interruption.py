@@ -33,18 +33,12 @@ def _meaning(text: str) -> str:
     ).split())
 
 
-_FAST_COMMANDS = frozenset((
-    "等一下", "等一等", "停一下", "请停一下", "先停一下", "暂停一下",
-    "wait a second", "hold on", "please stop", "stop talking",
-))
-
-
 class EarlyInterruptionGate:
     """One asynchronous probe per owner, debounced and rate limited.
 
     The stable window is local evidence quiescence, not provider confidence.
-    Two affirmative votes must concern genuinely distinct, extending text.
-    A stable exact stop command still requires an affirmative model vote.
+    All languages and expressions use one rule: a stable current snapshot
+    with an explicit model INTERRUPT verdict. No lexical fast path.
     No retry for the same semantic snapshot; final judgement stays independent.
     """
 
@@ -71,7 +65,6 @@ class EarlyInterruptionGate:
         self._changed_at = 0.0
         self._last_started = float("-inf")
         self._last_probed = ""
-        self._yes = None
         self._attempts = 0
         self._task = None
         self._confirmed = None
@@ -85,7 +78,7 @@ class EarlyInterruptionGate:
         self._meaning = ""
         self._last_probed = ""
         self._last_started = float("-inf")
-        self._yes = self._confirmed = None
+        self._confirmed = None
         self._attempts = 0
         if self._task is not None:
             self._task.cancel()
@@ -106,16 +99,12 @@ class EarlyInterruptionGate:
         if previous is not None and text != previous.text:
             self._confirmed = None
             self._changed_at = self._now()
-            if meaning == self._meaning:
-                # Punctuation-only changes can alter intent. They don't count
-                # as a second affirmative vote or warrant another RPC.
-                self._yes = None
+            # Punctuation-only changes may affect intent: invalidate any
+            # posted decision, but don't schedule another identical probe.
         if meaning != self._meaning:
             self._meaning = meaning
             self._changed_at = self._now()
             self._confirmed = None
-            if self._yes is not None and not meaning.startswith(self._yes):
-                self._yes = None
         self._schedule()
 
     def is_current(self, evidence: EarlyEvidence) -> bool:
@@ -170,17 +159,9 @@ class EarlyInterruptionGate:
             if generation != self._generation:
                 return
             if self._latest.text != evidence.text or self._latest.owner != evidence.owner:
-                # A vote on obsolete text is not usable, even if it was YES.
-                self._yes = None
+                # A verdict on obsolete text is not usable.
                 continue
             if verdict is EarlyVerdict.INTERRUPT:
-                if evidence.text.strip().casefold().rstrip("。！？!?").strip() in _FAST_COMMANDS or (
-                    self._yes is not None and meaning != self._yes
-                    and meaning.startswith(self._yes)
-                ):
-                    self._confirmed = evidence
-                    self._decided(evidence)
-                    return
-                self._yes = meaning
-            else:
-                self._yes = None
+                self._confirmed = evidence
+                self._decided(evidence)
+                return

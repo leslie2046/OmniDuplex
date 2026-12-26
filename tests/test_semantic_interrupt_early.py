@@ -28,38 +28,39 @@ class EarlyInterruptionGateTest(unittest.IsolatedAsyncioTestCase):
     def observe(self, revision, text, owner="old-response/input-a"):
         self.gate.observe(owner, revision, text)
 
-    async def test_two_distinct_extending_votes_only(self):
-        self.observe(1, "你说错")
-        await self.pause()
-        self.assertEqual(len(self.calls), 1)
-        self.assertEqual(self.decisions, [])
-        self.observe(2, "你说错")
-        self.observe(3, "你说错。")
-        await self.pause()
-        self.assertEqual(len(self.calls), 1)
-        self.assertEqual(self.decisions, [])
-        self.observe(4, "你说错了")
-        await self.pause()
-        self.assertEqual(self.decisions, [])
-        self.observe(5, "你说错了我是说南京")
-        await self.pause()
-        self.assertEqual(len(self.decisions), 1)
-        evidence = self.decisions[0]
-        self.assertTrue(self.gate.is_current(evidence))
-        self.observe(6, "你没有说错")
-        self.assertFalse(self.gate.is_current(evidence))
+    async def test_all_languages_one_model_verdict_no_wordlist(self):
+        for i, text in enumerate(("我其实想换个话题", "Je voudrais interrompre", "ちょっと違います")):
+            self.gate.reset()
+            self.calls.clear()
+            self.decisions.clear()
+            self.observe(1, text, owner=f"input-{i}")
+            self.assertFalse(self.calls)
+            await self.pause()
+            self.assertEqual([c.text for c in self.calls], [text])
+            self.assertEqual(len(self.decisions), 1)
+            self.assertTrue(self.gate.is_current(self.decisions[0]))
 
-    async def test_fast_command_model_vote_and_debounce(self):
+    async def test_debounce_repeated_or_punctuation_revision_and_model_authority(self):
+        self.verdict = EarlyVerdict.KEEP
         self.observe(1, "等")
         self.observe(2, "等一下")
         self.assertEqual(self.calls, [])
         await self.pause()
         self.assertEqual([c.text for c in self.calls], ["等一下"])
-        self.assertEqual(len(self.decisions), 1)
+        self.assertFalse(self.decisions)  # even an explicit stop phrase obeys the model
         self.observe(3, "等一下")
-        self.assertTrue(self.gate.is_current(self.decisions[0]))
-        self.observe(4, "等一下不是说让你停")
-        self.assertFalse(self.gate.is_current(self.decisions[0]))
+        self.observe(4, "等一下。")
+        await self.pause()
+        self.assertEqual(len(self.calls), 1)
+        self.verdict = EarlyVerdict.INTERRUPT
+        self.observe(5, "请让我先问一个问题")
+        await self.pause()
+        self.assertEqual(len(self.decisions), 1)
+        decision = self.decisions[0]
+        self.observe(6, decision.text)
+        self.assertTrue(self.gate.is_current(decision))
+        self.observe(7, "我并不是要问问题")
+        self.assertFalse(self.gate.is_current(decision))
 
     async def test_keep_wait_and_rewrite(self):
         self.verdict = EarlyVerdict.KEEP
@@ -68,13 +69,15 @@ class EarlyInterruptionGateTest(unittest.IsolatedAsyncioTestCase):
         self.verdict = EarlyVerdict.WAIT
         self.observe(2, "嗯但是")
         await self.pause()
-        self.verdict = EarlyVerdict.INTERRUPT
+        self.verdict = EarlyVerdict.WAIT
         self.observe(3, "嗯但是你说错了")
         await self.pause()
+        self.verdict = EarlyVerdict.KEEP
         self.observe(4, "他说等一下")
         await self.pause()
         self.assertFalse(self.decisions)
         self.assertEqual(len(self.calls), 4)
+        self.verdict = EarlyVerdict.INTERRUPT
         self.observe(5, "请停一下")
         await self.pause()
         self.assertEqual(len(self.calls), 4)  # bounded per input, final stays independent
@@ -115,7 +118,7 @@ class EarlyInterruptionGateTest(unittest.IsolatedAsyncioTestCase):
             self.calls.append(evidence)
             started.set()
             await release.wait()
-            return EarlyVerdict.INTERRUPT
+            return EarlyVerdict.INTERRUPT if evidence.revision == 1 else EarlyVerdict.WAIT
 
         self.gate._probe = slow
         self.observe(1, "停一下")
