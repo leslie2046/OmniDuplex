@@ -1,0 +1,611 @@
+{
+  "apiVersion": "dashboard.grafana.app/v2",
+  "kind": "Dashboard",
+  "metadata": {
+    "name": "omniduplex-native-logs"
+  },
+  "spec": {
+    "annotations": [],
+    "cursorSync": "Off",
+    "description": "OmniDuplex 安全运行日志查询（Loki 原生 OTLP）。支持服务、级别、节点、事件和原始正文检索。不依赖固定 UID 或自定义脚本。",
+    "editable": true,
+    "elements": {
+      "panel-1": {
+        "kind": "Panel",
+        "spec": {
+          "id": 1,
+          "title": "OmniDuplex · Native 运行日志",
+          "description": "时间、服务、节点、日志级别、事件、日志。最多返回最近 1000 条；分页只在本次结果内，缩小时间范围继续查询。正文来自固定运行事件，追加真实结构化字段用于阅读，不含业务对话、音频或供应商响应。未配置节点标识显示 —。点击日志单元格查看完整内容。",
+          "links": [],
+          "data": {
+            "kind": "QueryGroup",
+            "spec": {
+              "queryOptions": {},
+              "queries": [
+                {
+                  "kind": "PanelQuery",
+                  "spec": {
+                    "hidden": false,
+                    "query": {
+                      "datasource": {
+                        "name": "${DS_LOKI}"
+                      },
+                      "group": "loki",
+                      "kind": "DataQuery",
+                      "spec": {
+                        "direction": "backward",
+                        "editorMode": "code",
+                        "expr": "{service_name=~\"omniduplex-(head|asr-api|llm-api|tts-api|stage-(asr|judge|llm|talker|code2wav))\"} |~ `(?i)${keyword:regex}` | service_name=~`^(${service:regex})$` | severity_text=~`^(${severity:regex})$` | omniduplex_node=~`(?i).*${node:regex}.*` | omniduplex_event=~`^(${event:regex})$` | label_format node_display=`{{.omniduplex_node | default \"—\"}}` | line_format `{{__line__}}{{if .omniduplex_component}} | 组件={{.omniduplex_component}}{{end}}{{if .omniduplex_stage}} | Stage={{.omniduplex_stage}}{{end}}{{if .omniduplex_outcome}} | 结果={{.omniduplex_outcome}}{{end}}{{if .omniduplex_duration_ms}} | 耗时={{.omniduplex_duration_ms}} ms{{end}}{{if .omniduplex_error_code}} | 错误码={{.omniduplex_error_code}}{{end}}`",
+                        "maxLines": 1000,
+                        "queryType": "range"
+                      },
+                      "version": "v0"
+                    },
+                    "refId": "A"
+                  }
+                }
+              ],
+              "transformations": [
+                {
+                  "group": "extractFields",
+                  "kind": "Transformation",
+                  "spec": {
+                    "options": {
+                      "format": "json",
+                      "jsonPaths": [
+                        {
+                          "alias": "service_name",
+                          "path": "service_name"
+                        },
+                        {
+                          "alias": "node_display",
+                          "path": "node_display"
+                        },
+                        {
+                          "alias": "severity_text",
+                          "path": "severity_text"
+                        },
+                        {
+                          "alias": "omniduplex_event",
+                          "path": "omniduplex_event"
+                        }
+                      ],
+                      "keepTime": false,
+                      "replace": false,
+                      "source": "labels"
+                    }
+                  }
+                },
+                {
+                  "group": "merge",
+                  "kind": "Transformation",
+                  "spec": {
+                    "options": {}
+                  }
+                },
+                {
+                  "group": "organize",
+                  "kind": "Transformation",
+                  "spec": {
+                    "options": {
+                      "excludeByName": {
+                        "id": true,
+                        "labelTypes": true,
+                        "labels": true,
+                        "tsNs": true
+                      },
+                      "includeByName": {
+                        "Time": true,
+                        "service_name": true,
+                        "node_display": true,
+                        "severity_text": true,
+                        "omniduplex_event": true,
+                        "Line": true
+                      },
+                      "indexByName": {
+                        "Time": 0,
+                        "service_name": 1,
+                        "node_display": 2,
+                        "severity_text": 3,
+                        "omniduplex_event": 4,
+                        "Line": 5
+                      },
+                      "renameByName": {
+                        "Time": "时间",
+                        "service_name": "服务",
+                        "node_display": "节点",
+                        "severity_text": "日志级别",
+                        "omniduplex_event": "事件",
+                        "Line": "日志"
+                      }
+                    }
+                  }
+                },
+                {
+                  "group": "sortBy",
+                  "kind": "Transformation",
+                  "spec": {
+                    "options": {
+                      "sort": [
+                        {
+                          "desc": true,
+                          "field": "时间"
+                        }
+                      ]
+                    }
+                  }
+                }
+              ]
+            }
+          },
+          "vizConfig": {
+            "group": "table",
+            "kind": "VizConfig",
+            "version": "13.3.0",
+            "spec": {
+              "fieldConfig": {
+                "defaults": {
+                  "custom": {
+                    "align": "left",
+                    "cellOptions": {
+                      "type": "auto"
+                    },
+                    "footer": {
+                      "reducers": []
+                    },
+                    "inspect": false,
+                    "minWidth": 80
+                  },
+                  "noValue": "—",
+                  "thresholds": {
+                    "mode": "absolute",
+                    "steps": [
+                      {
+                        "color": "green",
+                        "value": 0
+                      }
+                    ]
+                  }
+                },
+                "overrides": [
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "时间"
+                    },
+                    "properties": [
+                      {
+                        "id": "unit",
+                        "value": "time:YYYY-MM-DD HH:mm:ss.SSS"
+                      },
+                      {
+                        "id": "custom.width",
+                        "value": 215
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "服务"
+                    },
+                    "properties": [
+                      {
+                        "id": "custom.width",
+                        "value": 205
+                      },
+                      {
+                        "id": "custom.filterable",
+                        "value": true
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "节点"
+                    },
+                    "properties": [
+                      {
+                        "id": "custom.width",
+                        "value": 118
+                      },
+                      {
+                        "id": "custom.filterable",
+                        "value": true
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "日志级别"
+                    },
+                    "properties": [
+                      {
+                        "id": "custom.width",
+                        "value": 100
+                      },
+                      {
+                        "id": "custom.filterable",
+                        "value": true
+                      },
+                      {
+                        "id": "custom.align",
+                        "value": "center"
+                      },
+                      {
+                        "id": "custom.cellOptions",
+                        "value": {
+                          "type": "color-text"
+                        }
+                      },
+                      {
+                        "id": "custom.wrapText",
+                        "value": false
+                      },
+                      {
+                        "id": "mappings",
+                        "value": [
+                          {
+                            "type": "value",
+                            "options": {
+                              "INFO": {
+                                "color": "#5794F2",
+                                "index": 0,
+                                "text": "INFO"
+                              },
+                              "WARN": {
+                                "color": "#FFB357",
+                                "index": 1,
+                                "text": "WARN"
+                              },
+                              "ERROR": {
+                                "color": "#F2495C",
+                                "index": 2,
+                                "text": "ERROR"
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "事件"
+                    },
+                    "properties": [
+                      {
+                        "id": "custom.width",
+                        "value": 185
+                      },
+                      {
+                        "id": "custom.filterable",
+                        "value": true
+                      }
+                    ]
+                  },
+                  {
+                    "matcher": {
+                      "id": "byName",
+                      "options": "日志"
+                    },
+                    "properties": [
+                      {
+                        "id": "custom.minWidth",
+                        "value": 380
+                      },
+                      {
+                        "id": "custom.cellOptions",
+                        "value": {
+                          "type": "auto"
+                        }
+                      },
+                      {
+                        "id": "custom.wrapText",
+                        "value": true
+                      },
+                      {
+                        "id": "custom.inspect",
+                        "value": true
+                      }
+                    ]
+                  }
+                ]
+              },
+              "options": {
+                "cellHeight": "lg",
+                "enablePagination": true,
+                "frameIndex": 0,
+                "maxRowHeight": 200,
+                "showHeader": true,
+                "showTypeIcons": false,
+                "sortBy": [
+                  {
+                    "desc": true,
+                    "displayName": "时间"
+                  }
+                ],
+                "zebraStriping": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "layout": {
+      "kind": "GridLayout",
+      "spec": {
+        "items": [
+          {
+            "kind": "GridLayoutItem",
+            "spec": {
+              "element": {
+                "kind": "ElementReference",
+                "name": "panel-1"
+              },
+              "height": 25,
+              "width": 24,
+              "x": 0,
+              "y": 0
+            }
+          }
+        ]
+      }
+    },
+    "links": [],
+    "liveNow": false,
+    "preload": false,
+    "tags": [
+      "omniduplex",
+      "loki",
+      "opentelemetry",
+      "logs"
+    ],
+    "timeSettings": {
+      "autoRefresh": "30s",
+      "autoRefreshIntervals": [
+        "10s",
+        "30s",
+        "1m",
+        "5m",
+        "15m",
+        "30m",
+        "1h"
+      ],
+      "fiscalYearStartMonth": 0,
+      "from": "now/d",
+      "hideTimepicker": false,
+      "timezone": "Asia/Shanghai",
+      "to": "now",
+      "weekStart": "monday"
+    },
+    "title": "OmniDuplex · Loki 日志",
+    "variables": [
+      {
+        "kind": "DatasourceVariable",
+        "spec": {
+          "name": "DS_LOKI",
+          "label": "Loki 数据源",
+          "pluginId": "loki",
+          "refresh": "onDashboardLoad",
+          "regex": "",
+          "current": {
+            "text": "",
+            "value": ""
+          },
+          "options": [],
+          "multi": false,
+          "includeAll": false,
+          "hide": "dontHide",
+          "skipUrlSync": false,
+          "allowCustomValue": false,
+          "description": "请选择接收 OmniDuplex Native OTLP 日志的 Loki 数据源及正确租户。"
+        }
+      },
+      {
+        "kind": "CustomVariable",
+        "spec": {
+          "name": "service",
+          "label": "服务",
+          "description": "服务名来自 Native OTLP 固定 service.name，多选；All 仅检索 OmniDuplex 已知服务。",
+          "current": {
+            "text": "$__all",
+            "value": "$__all"
+          },
+          "hide": "dontHide",
+          "includeAll": true,
+          "allValue": ".*",
+          "multi": true,
+          "allowCustomValue": false,
+          "options": [
+            {
+              "selected": false,
+              "text": "omniduplex-head",
+              "value": "omniduplex-head"
+            },
+            {
+              "selected": false,
+              "text": "omniduplex-asr-api",
+              "value": "omniduplex-asr-api"
+            },
+            {
+              "selected": false,
+              "text": "omniduplex-llm-api",
+              "value": "omniduplex-llm-api"
+            },
+            {
+              "selected": false,
+              "text": "omniduplex-tts-api",
+              "value": "omniduplex-tts-api"
+            },
+            {
+              "selected": false,
+              "text": "omniduplex-stage-asr",
+              "value": "omniduplex-stage-asr"
+            },
+            {
+              "selected": false,
+              "text": "omniduplex-stage-judge",
+              "value": "omniduplex-stage-judge"
+            },
+            {
+              "selected": false,
+              "text": "omniduplex-stage-llm",
+              "value": "omniduplex-stage-llm"
+            },
+            {
+              "selected": false,
+              "text": "omniduplex-stage-talker",
+              "value": "omniduplex-stage-talker"
+            },
+            {
+              "selected": false,
+              "text": "omniduplex-stage-code2wav",
+              "value": "omniduplex-stage-code2wav"
+            }
+          ],
+          "query": "omniduplex-head,omniduplex-asr-api,omniduplex-llm-api,omniduplex-tts-api,omniduplex-stage-asr,omniduplex-stage-judge,omniduplex-stage-llm,omniduplex-stage-talker,omniduplex-stage-code2wav",
+          "skipUrlSync": false,
+          "valuesFormat": "csv"
+        }
+      },
+      {
+        "kind": "CustomVariable",
+        "spec": {
+          "name": "severity",
+          "label": "日志级别",
+          "description": "Native 安全 Logs 实际仅发送 INFO、WARN、ERROR，多选。",
+          "current": {
+            "text": "$__all",
+            "value": "$__all"
+          },
+          "hide": "dontHide",
+          "includeAll": true,
+          "allValue": ".*",
+          "multi": true,
+          "allowCustomValue": false,
+          "options": [
+            {
+              "selected": false,
+              "text": "INFO",
+              "value": "INFO"
+            },
+            {
+              "selected": false,
+              "text": "WARN",
+              "value": "WARN"
+            },
+            {
+              "selected": false,
+              "text": "ERROR",
+              "value": "ERROR"
+            }
+          ],
+          "query": "INFO,WARN,ERROR",
+          "skipUrlSync": false,
+          "valuesFormat": "csv"
+        }
+      },
+      {
+        "kind": "TextVariable",
+        "spec": {
+          "name": "node",
+          "label": "节点（可选）",
+          "description": "输入 Collector 可信配置的 omniduplex.node 别名的一部分，按 Enter 生效；留空不过滤。没有节点标识时显示 —。",
+          "query": "",
+          "current": {
+            "text": "",
+            "value": ""
+          },
+          "hide": "dontHide",
+          "skipUrlSync": false
+        }
+      },
+      {
+        "kind": "CustomVariable",
+        "spec": {
+          "name": "event",
+          "label": "事件",
+          "description": "仅限 Native 固定事件，按当前选择筛选。",
+          "current": {
+            "text": "$__all",
+            "value": "$__all"
+          },
+          "hide": "dontHide",
+          "includeAll": true,
+          "allValue": ".*",
+          "multi": true,
+          "allowCustomValue": false,
+          "options": [
+            {
+              "selected": false,
+              "text": "runtime.started",
+              "value": "runtime.started"
+            },
+            {
+              "selected": false,
+              "text": "runtime.stopping",
+              "value": "runtime.stopping"
+            },
+            {
+              "selected": false,
+              "text": "request.finished",
+              "value": "request.finished"
+            },
+            {
+              "selected": false,
+              "text": "worker.capacity_rejected",
+              "value": "worker.capacity_rejected"
+            },
+            {
+              "selected": false,
+              "text": "stage.starting",
+              "value": "stage.starting"
+            },
+            {
+              "selected": false,
+              "text": "stage.restarted",
+              "value": "stage.restarted"
+            },
+            {
+              "selected": false,
+              "text": "stage.exited",
+              "value": "stage.exited"
+            },
+            {
+              "selected": false,
+              "text": "stage.failed",
+              "value": "stage.failed"
+            },
+            {
+              "selected": false,
+              "text": "stage.routable",
+              "value": "stage.routable"
+            }
+          ],
+          "query": "runtime.started,runtime.stopping,request.finished,worker.capacity_rejected,stage.starting,stage.restarted,stage.exited,stage.failed,stage.routable",
+          "skipUrlSync": false,
+          "valuesFormat": "csv"
+        }
+      },
+      {
+        "kind": "TextVariable",
+        "spec": {
+          "name": "keyword",
+          "label": "日志关键词",
+          "description": "按原始日志正文进行不区分大小写的包含查询，留空不过滤；不要输入反引号。",
+          "query": "",
+          "current": {
+            "text": "",
+            "value": ""
+          },
+          "hide": "dontHide",
+          "skipUrlSync": false
+        }
+      }
+    ]
+  }
+}
