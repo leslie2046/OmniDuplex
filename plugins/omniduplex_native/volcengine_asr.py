@@ -12,11 +12,13 @@ import json
 import logging
 import math
 import sys
+import socket as network_socket
+import ssl
 from uuid import uuid4
 from time import perf_counter
 
 from websockets.asyncio.client import connect
-from websockets.exceptions import WebSocketException
+from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketException
 
 from omniduplex_native.api_asr import (
     ApiASRError, ApiASRProtocolError, ApiASRTimeout, MAX_TEXT_BYTES, transcript,
@@ -48,6 +50,65 @@ DEFAULTS = {
     "enable_accelerate_text": False,
 }
 BOOL_FIELDS = frozenset(DEFAULTS) - {"delay"}
+# Never echo an upstream response body, arbitrary code/param string, or
+# exception text: those may contain transcript data, credentials or PII.
+ERROR_TYPES = frozenset({"invalid_request_error", "server_error", "authentication_error",
+                         "authorization_error", "rate_limit_error"})
+ERROR_CODES = RECOVERABLE_COMMIT_CODES | frozenset({
+    "missing_required_parameter", "unknown_parameter", "invalid_type", "invalid_value",
+    "model_not_found", "session_conflict", "empty_audio", "unsupported_audio_format",
+    "invalid_audio", "audio_input_timeout", "session_closed", "session_expired",
+    "internal_error", "audio_decoder_error", "audio_processing_error", "server_overloaded",
+})
+ERROR_FIELDS = frozenset({
+    "type", "event_id", "session", "session.type", "session.audio", "session.audio.input",
+    "session.audio.input.format", "session.audio.input.format.type",
+    "session.audio.input.format.rate", "session.audio.input.transcription",
+    "session.audio.input.transcription.model", "session.audio.input.transcription.delay",
+    "session.audio.input.turn_detection", "extension", "extension.request", "audio",
+    *("extension.request." + k for k in BOOL_FIELDS | {"output_zh_variant"}),
+})
+LOGGER = logging.getLogger("uvicorn.error")
+
+
+def error_fields(event):
+    """Only documented, bounded fields can reach operational logs."""
+    detail = event.get("error")
+    if not isinstance(detail, dict):
+        return "unknown", "unknown", None
+    category, code, param = (detail.get(k) for k in ("type", "code", "param"))
+    return (
+        category if isinstance(category, str) and category in ERROR_TYPES else "unknown",
+        code if isinstance(code, str) and code in ERROR_CODES else "unknown",
+        param if isinstance(param, str) and param in ERROR_FIELDS else ("other" if param is not None else None),
+    )
+
+
+class UpstreamRejection(ApiASRProtocolError):
+    def __init__(self, event):
+        super().__init__("ASR upstream request rejected")
+        self.safe_type, self.safe_code, self.safe_param = error_fields(event)
+
+
+def create_fields(params):
+    """Use the documented minimal manual-mode request for default options.
+
+    The provider documents these defaults. Omit rather than send redundant
+    extension options; a non-default application choice is always forwarded.
+    """
+    fields = {"session": {
+        "type": "transcription",
+        "audio": {"input": {
+            "format": {"type": "pcm", "rate": 16000},
+            "transcription": {"model": MODEL, "delay": params["delay"]},
+            "turn_detection": None,
+        }},
+    }}
+    overrides = {k: v for k, v in params.items() if k != "delay" and v != DEFAULTS.get(k)}
+    if overrides:
+        fields["extension"] = {"request": overrides}
+    return fields
+
 
 
 def streaming_model(model):
@@ -219,6 +280,15 @@ async def stream(config, frames, on_partial, *, connector=connect):
     started = perf_counter()
     timings = {}
     subcommit_ids = set()
+    phase = "handshake"
+
+    def failure(kind, *, http_status=None, close_code=None, error_type=None, error_code=None, param=None):
+        # Static phase/category labels plus allowlisted metadata only.
+        LOGGER.warning(
+            "stream_asr_failure phase=%s kind=%s http_status=%s close_code=%s error_type=%s error_code=%s param=%s",
+            phase, kind, http_status, close_code, error_type, error_code, param,
+        )
+
     def mark(name):
         timings.setdefault(name, round((perf_counter() - started) * 1000))
     try:
@@ -226,22 +296,22 @@ async def stream(config, frames, on_partial, *, connector=connect):
             async with connector(ENDPOINT, additional_headers={"X-Api-Key": config.api_key},
                                  proxy=None, open_timeout=INIT_TIMEOUT, close_timeout=.25,
                                  max_size=MAX_EVENT_BYTES, max_queue=8) as socket:
+                mark("ws_connected")
+                phase = "session_create"
                 async with asyncio.timeout(INIT_TIMEOUT):
-                    await send(socket, "session.create", session={
-                        "type": "transcription",
-                        "audio": {"input": {
-                            "format": {"type": "pcm", "rate": 16000},
-                            "transcription": {"model": MODEL, "delay": params["delay"]},
-                            "turn_detection": None,
-                        }},
-                    }, extension={"request": {k: v for k, v in params.items() if k != "delay"}})
+                    await send(socket, "session.create", **create_fields(params))
+                    mark("session_create_sent")
                     event = read_event(await socket.recv())
+                    if event["type"] in ("error", "session.failed"):
+                        raise UpstreamRejection(event)
                     session = event.get("session")
                     if event["type"] != "session.created" or not isinstance(session, dict):
                         raise ApiASRProtocolError("ASR session initialization rejected")
                     item_id(session.get("id"))
                     mark("session_created")
+                    phase = "stream"
                 async def upload():
+                    nonlocal phase
                     sent = 0
                     last_subcommit = 0
                     async for frame in frames:
@@ -261,6 +331,7 @@ async def stream(config, frames, on_partial, *, connector=connect):
                         await send(socket, APPEND, audio=encode_pcm(frame))
                         mark("first_audio")
                     closing.set()
+                    phase = "finalize"
                     await send(socket, CLOSE)
                     mark("session_close")
 
@@ -287,7 +358,7 @@ async def stream(config, frames, on_partial, *, connector=connect):
                                 # no recognized item exists and the full input was sent.
                                 return ""
                             # Other errors do not escape as upstream text or trigger replay.
-                            raise ApiASRProtocolError("ASR upstream request failed")
+                            raise UpstreamRejection(event)
                         if kind == "session.closed":
                             if not closing.is_set():
                                 raise ApiASRProtocolError("ASR provider closed before commit")
@@ -317,13 +388,40 @@ async def stream(config, frames, on_partial, *, connector=connect):
                     for task in (sender, reader):
                         task.cancel()
                     await asyncio.gather(sender, reader, return_exceptions=True)
+    except UpstreamRejection as exc:
+        failure("upstream_rejected", error_type=exc.safe_type,
+                error_code=exc.safe_code, param=exc.safe_param)
+        raise ApiASRProtocolError("Streaming ASR upstream rejected") from None
+    except InvalidStatus as exc:
+        status = exc.response.status_code
+        failure("http_rejected", http_status=status if type(status) is int and 100 <= status <= 599 else None)
+        raise ApiASRError("Streaming ASR WebSocket handshake rejected") from None
+    except ConnectionClosed as exc:
+        code = exc.rcvd.code if exc.rcvd is not None else None
+        failure("socket_closed", close_code=int(code) if isinstance(code, int) and not isinstance(code, bool) and 1000 <= code <= 4999 else None)
+        raise ApiASRError("Streaming ASR socket closed") from None
     except TimeoutError:
+        failure("timeout")
         raise ApiASRTimeout("Streaming ASR timeout") from None
-    except (OSError, WebSocketException):
+    except ssl.SSLError:
+        failure("tls_error")
+        raise ApiASRError("Streaming ASR TLS failure") from None
+    except network_socket.gaierror:
+        failure("dns_error")
+        raise ApiASRError("Streaming ASR DNS failure") from None
+    except OSError:
+        failure("network_error")
         raise ApiASRError("Streaming ASR transport failure") from None
+    except WebSocketException:
+        failure("websocket_protocol_error")
+        raise ApiASRError("Streaming ASR WebSocket failure") from None
+    except ApiASRProtocolError:
+        failure("protocol_error")
+        raise
     finally:
-        logging.getLogger("uvicorn.error").info(
-            "stream_asr_timing session_created_ms=%s first_audio_ms=%s first_partial_ms=%s session_close_ms=%s session_closed_ms=%s total_ms=%d",
-            *(timings.get(name) for name in ("session_created", "first_audio", "first_partial", "session_close", "session_closed")),
+        LOGGER.info(
+            "stream_asr_timing ws_connected_ms=%s session_create_sent_ms=%s session_created_ms=%s first_audio_ms=%s first_partial_ms=%s session_close_ms=%s session_closed_ms=%s total_ms=%d",
+            *(timings.get(name) for name in ("ws_connected", "session_create_sent", "session_created",
+                                              "first_audio", "first_partial", "session_close", "session_closed")),
             round((perf_counter() - started) * 1000),
         )
