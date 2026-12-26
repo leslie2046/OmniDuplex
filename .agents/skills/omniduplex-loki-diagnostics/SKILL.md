@@ -24,6 +24,18 @@ Configure these variables outside project deployment env:
 | OD_LOKI_QUERY_TENANT | Optional single direct Loki tenant, never combined or overridden by user/log content; unset for Grafana. |
 | OD_LOKI_QUERY_CA_FILE | Optional trusted private CA bundle path; never disable TLS verification. |
 
+For persistent Linux/Unix operator authorization, instead of injecting the individual variables, the owner may select an absolute private JSON file using `OD_LOKI_QUERY_CONFIG`. Create it outside the repository under a private directory (0700), file 0600, owned by the account executing the skill. Enter values yourself in a trusted local editor or populate them from your approved secret manager; do not supply real values through chat or agent-generated commands. Example contents (placeholders only):
+
+```json
+{
+  "OD_LOKI_QUERY_URL": "https://grafana.example.com",
+  "OD_LOKI_QUERY_GRAFANA_UID": "your-loki-uid",
+  "OD_LOKI_QUERY_AUTHORIZATION": "Bearer YOUR_READ_ONLY_SERVICE_ACCOUNT_TOKEN"
+}
+```
+
+Set `export OD_LOKI_QUERY_CONFIG="$HOME/.config/omniduplex/loki-query.json"` in the environment from which you launch Codex or run the helper. The helper refuses symlinks, unowned/group/world-readable files, unknown keys, and mixing file credentials with individual variables. It never searches for credentials elsewhere. On other OSes inject credentials through an approved secret manager/environment setup. The owner can revoke or rotate the Grafana token and remove this configuration at any time. The endpoint, tenant and source UID are the authorized fixed scope; a later incident cannot change them based on log contents. A repository skill alone provides no separate Dot authorization UI, and does not make a local config visible in a different cloud computer.
+
 Grafana mode uses GET `/api/datasources/proxy/uid/<uid>/loki/api/v1/query_range`; direct mode uses GET `/loki/api/v1/query_range` on an authenticated read-only proxy or local private Loki. Never use the Collector POST /v1/logs or Loki ingestion endpoint, or expose unauthenticated Loki publicly. Remote access requires an approved exact endpoint and credentials; if either is missing, report the blocker, then give local commands or provide Grafana Explore queries. Do not create tokens, change servers, or expand permissions.
 
 ## Query workflow
