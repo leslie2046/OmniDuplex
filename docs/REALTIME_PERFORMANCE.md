@@ -61,6 +61,14 @@ unset OD_PERF_LOCAL_KEY OD_PERF_API_KEY
 开始每一轮，等本轮结束再进行下一轮（闭环负载，不是固定 QPS）；默认每会话一次预热、
 两次测量，历史和同会话连接池可继续复用。每轮实时每 20 ms 发送 PCM（末尾精确拆分
 标注边界），由真实 VAD/Smart Turn 自动提交与生成，不主动 commit / response.create。
+Cascade 采用 `extra_body.auto_response=false`（轮次式输入）且
+`turn_detection.create_response=true`（VAD 确认后的自动生成）；前者不能设置为
+端到端模型原生自动响应的 `true`，否则 Native 跳过 VAD 提交。与 Playground 一致的
+`playback_commit_policy=ack_only`、PCM16 16kHz 输入和 24kHz 输出请求口径保持不变。
+若服务器回显了 `extra_body.auto_response`，必须确认其为 false，否则零音频拒绝；
+未回显记为 `turn_based_readback=NOT_OBSERVED`，不能当作已核实。独立静音/噪声
+`response.listen`（顶层原因 `silence_or_noise` 且无响应关联）只计数，不作为拒答；
+有明确 Judge 拒答、ASR 空转写的事件仍按失败处理。
 预热不进分位统计。默认两套应用共 14 个连接、42 个用户输入（含预热），无重试。
 `--concurrency 1,2,4,8 --repeats 20` 这样的长测需显式增大预算并确认实机容量、费用。
 若需要每个样本冷连，设 `--warmup 0 --repeats 1` 并重复独立命令。重复同一问句可能

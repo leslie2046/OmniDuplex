@@ -53,7 +53,7 @@ SAFE_ERRORS = {"capacity_exhausted", "service_maintenance", "no_healthy_instance
                "response_already_active", "response_create_without_input",
                "request_context_budget_exceeded", "context_length_exceeded",
                "api_asr_turn_failed", "api_llm_turn_failed", "api_tts_turn_failed",
-               "native_tts_input_stream_closed"}
+               "native_tts_input_stream_closed", "unsupported_turn_detection"}
 ADMISSION_BLOCKERS = {"capacity_exhausted", "resource_exhausted", "replica_unavailable"}
 SAFE_EVENTS = ASR_FINAL | AUDIO | TEXT | {
     "session.created", "session.updated", "session.closed", "session.expired",
@@ -81,7 +81,8 @@ FATAL = {"unexpected_tool", "unexpected_session_tools", "unexpected_session_end"
          "session_contract", "unsafe_rate_limit", "invalid_audio", "output_limit",
          "response_before_input", "unexpected_stage", "authorization_error",
          "service_maintenance", "no_healthy_instance", "llm_route_unconfirmed",
-         "asr_route_unconfirmed", "tts_route_unconfirmed", "semantic_interrupt_unavailable"}
+         "asr_route_unconfirmed", "tts_route_unconfirmed", "semantic_interrupt_unavailable",
+         "unsupported_turn_detection"}
 
 
 class Check(Exception):
@@ -401,7 +402,10 @@ class Client:
                 "turn_detection": {"type": "semantic_vad", "create_response": True,
                                    "interrupt_response": False, "candidate_silence_ms": 500,
                                    "max_silence_ms": 1500, "completion_threshold": .5},
-                "max_tokens": self.args.max_output_tokens, "extra_body": {"auto_response": True}}
+                # Native model auto-response is for continuous model-native duplex,
+                # not Cascade. The VAD itself creates the response after commit.
+                "playback_commit_policy": "ack_only",
+                "max_tokens": self.args.max_output_tokens, "extra_body": {"auto_response": False}}
 
     async def open(self):
         from websockets.asyncio.client import connect
@@ -444,6 +448,9 @@ class Client:
         observed = isinstance(turn, dict) and all(k in turn for k in required)
         if isinstance(turn, dict):
             require(all(k not in turn or turn[k] == v for k, v in required.items()), "session_contract")
+        observed_auto = obj(updated.get("extra_body")).get("auto_response")
+        if "auto_response" in obj(updated.get("extra_body")):
+            require(observed_auto is False, "session_contract")
         if "max_tokens" in updated:
             require(updated["max_tokens"] == body["max_tokens"], "session_contract")
         output = obj(obj(updated.get("audio")).get("output"))
@@ -451,6 +458,7 @@ class Client:
         if type(rate) is int and 8000 <= rate <= 96000:
             self.output_rate = rate
         self.session_report = {"vad_readback": "confirmed" if observed else "NOT_OBSERVED",
+                               "turn_based_readback": "confirmed" if observed_auto is False else "NOT_OBSERVED",
                                "output_cap_readback": "confirmed" if "max_tokens" in updated else "NOT_OBSERVED",
                                "route_identity": "operator_configured_not_verified"}
         self.admission_evidence["phase"] = "ready"
@@ -559,6 +567,12 @@ class Client:
                 elif kind == "response.listen":
                     metadata = obj(obj(e.get("response")).get("metadata"))
                     source = obj(metadata.get("vllm_omni")).get("listen_source") or metadata.get("reason")
+                    # Native turn-based mode may report unassociated silent/noise
+                    # microphone chunks before onset or after a committed turn.
+                    # This is not a Judge rejection or an end-of-response event.
+                    if e.get("reason") == "silence_or_noise" and erid is None and source is None:
+                        evidence["silence_or_noise_events"] = evidence.get("silence_or_noise_events", 0) + 1
+                        continue
                     evidence["listen_source"] = source if source in ("asr_empty", "response_judge") else "other"
                     raise Check("judge_no_response" if source == "response_judge" else
                                 "asr_empty" if source == "asr_empty" else "no_response")
@@ -702,6 +716,7 @@ def plan(args, fixture):
             "audio_rate": RATE, "frame_ms": 20,
             "workload": "synchronized_closed_loop_same_fixture_one_turn_per_session_per_round",
             "route_identity": "operator_configured_not_verified",
+            "turn_mode": "cascade_turn_based_natural_vad",
             "cost_boundary": "bounded stimulus count only; actual provider billing may differ; no retry"}
 
 
