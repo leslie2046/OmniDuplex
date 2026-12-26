@@ -7,13 +7,22 @@ TOOL_TAG = "<tool_call>"
 TOOL_END = "</tool_call>"
 
 
-def clean_asr(text):
+def qwen_asr_text(text):
+    """Decode Qwen3-ASR's explicit raw-output delimiter, not ordinary speech.
+
+    The official parse_asr_output contract treats output without the
+    <asr_text> token as plain transcription, even if it starts with
+    "language ". Empty marked output is still an empty transcription.
+    Provider APIs supplying already-decoded text use their own validator.
+    https://github.com/QwenLM/Qwen3-ASR/blob/main/qwen_asr/inference/utils.py
+    """
     text = text.strip()
-    if "<asr_text>" in text:
-        return text.split("<asr_text>", 1)[1].strip()
-    if text.lower().startswith("language "):
-        return ""
-    return text
+    _, marker, spoken = text.partition("<asr_text>")
+    return spoken.strip() if marker else text
+
+
+# Compatibility for existing callers of the local Qwen decoder.
+clean_asr = qwen_asr_text
 
 
 def completion(output):

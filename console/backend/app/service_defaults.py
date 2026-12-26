@@ -11,7 +11,9 @@ def configured_defaults(cfg, db, mode, binding):
     configured = cfg.cascade_hosted_session_defaults if hosted else cfg.session_defaults.get(mode)
     if configured is None:
         return {}
-    values = display_defaults(cfg, mode, hosted=hosted).model_dump(exclude_none=True)
+    # Only explicit Console configuration may override Native deployment.
+    # In particular, an empty object is not a request to replace GPU defaults.
+    values = configured.model_dump(exclude_none=True, exclude_unset=True)
     if hosted:
         provider = db.get(ModelProvider, binding.provider_id) if binding.provider_id else None
         model = db.get(ProviderModel, binding.id) if provider else None
@@ -28,19 +30,12 @@ def configured_defaults(cfg, db, mode, binding):
 
 
 def display_defaults(cfg, mode, *, hosted=False):
-    # Native deployment defaults. Unbounded history and empty prompts stay unset.
+    # Reference policy defaults for the application editor, not reported GPU
+    # sampling. Unreported model values deliberately remain absent.
     values = dict(overlap_policy="barge_in_on_speech", vad_mode="semantic_vad",
                   silence_ms=500, output_audio=True, output_text=True, video_input=False,
-                  max_tool_rounds=5, tool_result_timeout_s=30,
-                  tts_speaker="Vivian", tts_language="Chinese")
-    if mode == "cascade" and hosted:
-        values.update(temperature=.7, max_tokens=1024, top_p=1, presence_penalty=0)
-    elif mode == "cascade":
-        values.update(temperature=.7, max_tokens=1024, top_p=.8, top_k=20,
-                      min_p=0, presence_penalty=0, repetition_penalty=1)
-    elif mode == "aura":
-        values.update(temperature=.2, max_tokens=1025, top_p=1, top_k=-1, min_p=0)
+                  max_tool_rounds=5, tool_result_timeout_s=30)
     configured = cfg.cascade_hosted_session_defaults if hosted else cfg.session_defaults.get(mode)
     if configured:
-        values.update(configured.model_dump(exclude_none=True))
+        values.update(configured.model_dump(exclude_none=True, exclude_unset=True))
     return SessionDefaults.model_validate(values)

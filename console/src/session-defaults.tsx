@@ -48,9 +48,10 @@ function Parameters({remoteAsr,view,profile,spec,defaults,onApply,stage,identity
   const fields=profile.parameters.map(name=>{
     const key=name as keyof Defaults
     const base=profile.overrides?.[name]??spec.rules[name]
-    const value=view.service_defaults?.[key]??base.default
+    const configured=view.service_defaults?.[key]
+    const value=configured??base.default
     const resolved=typeof value==='number'?Math.min(base.max??value,Math.max(base.min??value,value)):value
-    return {name,key,rule:{...base,default:resolved}}
+    return {name,key,rule:{...base,default:resolved},configured:configured!=null}
   })
   const readOnly=view.stage_defaults?.[remoteAsr?'remote_asr':stage]
   const invalid=fields.some(({key,rule})=>{
@@ -61,13 +62,13 @@ function Parameters({remoteAsr,view,profile,spec,defaults,onApply,stage,identity
     {identity&&<small>{identity}</small>}
     <div className="tools">{profile.features.map(f=><Tag key={f}>{f}</Tag>)}</div>
     {!fields.length&&readOnly?Object.entries(readOnly).map(([name,value])=>
-      <Row key={name} title={spec.rules[name]?.label??name} hint={'默认值 '+value}><Tag>只读</Tag></Row>
+      <Row key={name} title={spec.rules[name]?.label??name} hint={(stage==="asr"||stage==="judge")?"配置参考 "+value:"默认值 "+value}><Tag>只读</Tag></Row>
     ):!fields.length?<Notice>{stage==='judge'?'Judge 由推理服务指定，仅供查看。':'当前服务没有可调参数。'}</Notice>:<>
       <div className="cfgScroll"><small>关闭开关时沿用服务默认值。</small>
-      {fields.map(({name,key,rule:r})=>{
+      {fields.map(({name,key,rule:r,configured})=>{
         const v=values[key],active=v!=null
         const update=(value:unknown)=>set(prev=>({...prev,[name]:value}))
-        const hint='默认 '+(r.default??(r.length?'空':'供应商未声明'))+(r.min!=null?' · '+r.min+' – '+r.max+(r.exclude?.length?'，不含 '+r.exclude.join('、'):''):'')
+        const hint=(configured?'配置默认 ':'模型参考 ')+(r.default??'服务未上报')+(r.min!=null?' · '+r.min+' – '+r.max+(r.exclude?.length?'，不含 '+r.exclude.join('、'):''):'')
         return <Row key={name} title={r.label} hint={hint}>
           <div className="cfgControl"><Switch aria-label={'自定义'+r.label} checked={active} onChange={on=>update(on?r.default??(r.length?'':r.min):null)}/>
             {r.length?<Input aria-label={r.label} maxLength={r.length} disabled={!active} value={String(v??r.default??'')} placeholder="空" onChange={e=>update(e.target.value)}/>:<>

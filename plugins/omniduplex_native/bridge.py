@@ -3,7 +3,7 @@ from vllm_omni.engine.duplex.response_judge import after_judge, judge_input, Jud
 from vllm_omni.inputs.data import OmniTokensPrompt
 from vllm_omni.model_executor.models.qwen3_tts.prompt_embeds_builder import Qwen3TTSPromptEmbedsBuilder
 from vllm.tokenizers import cached_tokenizer_from_config
-from omniduplex_native.text import clean_asr, output_text, render_prompt, speech_prefix, DEFAULT_PROMPT
+from omniduplex_native.text import qwen_asr_text, output_text, render_prompt, speech_prefix, DEFAULT_PROMPT
 from omniduplex_native.judge_context import contextual_transcript
 from omniduplex_native.prompt import native_prompt
 from omniduplex_native.api_profile import enabled as api_stage_enabled, api_prompt, shared
@@ -23,7 +23,7 @@ def transcript(output, prompt):
         return str(info['streaming_asr_text'])
     if info.get("is_speech") is False:
         return ""
-    return clean_asr(output_text(output))
+    return qwen_asr_text(output_text(output))
 
 
 def judge_transcript(output, prompt):

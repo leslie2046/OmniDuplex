@@ -24,7 +24,7 @@ from omniduplex_native.local_asr_parameters import PROOF as LOCAL_ASR_PROOF, ACK
 from vllm_omni.engine.duplex.response_judge import JudgeSpec, _chat_prompt, _chat_rejects
 from omniduplex_native.judge_context import contextual_transcript
 from omniduplex_native.judge_config import resolve_judge_config
-from omniduplex_native.text import DEFAULT_PROMPT, clean_asr, clean_reply, output_text, render_prompt, speech_prefix
+from omniduplex_native.text import DEFAULT_PROMPT, qwen_asr_text, clean_reply, output_text, render_prompt, speech_prefix
 from omniduplex_native.projection import CascadeDataPlane
 from omniduplex_native.request_trace import cascade_input
 from omniduplex_native.stage_io import (Capture, FIELD as IO_PROOF, ENABLED as IO_ENABLED, PROMPT_FIELDS, proof_update, fields, messages_fields)
@@ -208,7 +208,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         if io is None:
             return
         if stage_id == 0 and finished:
-            io.output(0, fields(("输出", clean_asr(output_text(output)))), finished=True)
+            io.output(0, fields(("输出", qwen_asr_text(output_text(output)))), finished=True)
         elif stage_id == self.judge and finished:
             io.output(stage_id, fields(("输出 · 判定结果", clean_reply(output_text(output)))), finished=True)
         elif stage_id == self.llm and finished:
@@ -480,7 +480,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
 
     @staticmethod
     def semantic_asr_text(output):
-        return clean_asr(output_text(output))
+        return qwen_asr_text(output_text(output))
 
     @staticmethod
     def semantic_judge_text(output):
@@ -617,7 +617,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             return None
         if ((prompt or {}).get("additional_information") or {}).get("is_speech") is False:
             return None
-        return clean_asr(output_text(output)) or None
+        return qwen_asr_text(output_text(output)) or None
 
     def project_intermediate_output(self, *, stage_id, output, context):
         return stage_id == self.llm
@@ -627,7 +627,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         if not segment_finished:
             return None
         # An empty transcript must not trigger a reply to an earlier user turn.
-        if stage_id == 0 and not clean_asr(output_text(output)):
+        if stage_id == 0 and not qwen_asr_text(output_text(output)):
             return DuplexOutputDecision(action=DuplexOutputAction.DIRECT_RESPONSE,
                                         metadata={"model_listen": True, "listen_source": "asr_empty",
                                                   "duplex_direct_response": True})
