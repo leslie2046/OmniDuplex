@@ -89,6 +89,51 @@ class RunnerSemanticInterruptTests(unittest.IsolatedAsyncioTestCase):
         self.bridge = RunnerSemanticInterrupt(self.runner, self.helper,
                                               lambda kind, payload: self.ready.put_nowait((kind, payload)))
 
+    def early_fixture(self):
+        from omniduplex_native.semantic_interrupt_runner import EarlyOwner
+        self.session.runtime_config[ASR_INFO] = "signed-streaming-route"
+        self.runner.model_state.audio_buffer.early_live = Mock(return_value=True)
+        self.runner.out = Box(projector=Box(active_input_item_id="speech-1"))
+        self.bridge.note_events([Box(wire_type="input_audio_buffer.speech_started", item_id="speech-1")])
+        owner = EarlyOwner(self.bridge.owner(), "speech-1", "resp-old", 123, "signed-streaming-route")
+        self.bridge.early = Box(is_current=Mock(return_value=True), reset=Mock(), observe=Mock())
+        self.bridge.early_owner = owner
+        return Box(owner=owner, revision=2, text="停一下")
+
+    async def test_early_stop_preserves_input_and_final_judge_path(self):
+        evidence = self.early_fixture()
+        self.assertTrue(await self.bridge.early_stop(evidence))
+        self.assertEqual(self.session.epoch, 4)
+        self.assertEqual(self.events, [("cancel", "resp-old")])
+        self.assertTrue(self.runner.model_state.speech_since_commit)
+        self.assertTrue(self.runner.model_state.input_since_commit)
+        self.assertEqual(self.runner.model_state.audio_buffer.prepare_commit.call_count, 0)
+        self.assertEqual(self.bridge.speech.input_id, "speech-1")
+        self.assertIsNone(self.bridge.speech.response_id)
+        # Normal committed path remains responsible for ASR and Judge.
+        self.assertFalse(self.bridge.commit({"type": "input_audio_buffer.commit"},
+                                            input_id="speech-1", create_response=True))
+        self.assertEqual(self.runner._start_append.await_count, 0)
+        self.assertFalse(await self.bridge.early_stop(evidence))
+
+    async def test_early_result_stale_or_retired_never_cancels_reply(self):
+        for mutation in ("revision", "response", "stream", "clear", "commit"):
+            with self.subTest(mutation=mutation):
+                self.session.active_response_id = "resp-old"
+                evidence = self.early_fixture()
+                if mutation == "revision":
+                    self.bridge.early.is_current.return_value = False
+                elif mutation == "response":
+                    self.session.active_response_id = "new-response"
+                elif mutation == "stream":
+                    self.runner.model_state.audio_buffer.early_live.return_value = False
+                elif mutation == "clear":
+                    self.bridge.invalidate()
+                else:
+                    self.bridge.retire_early("speech-1", 123)
+                self.assertFalse(await self.bridge.early_stop(evidence))
+                self.assertFalse(self.events)
+
     async def submit(self, operation):
         ctx = operation.context
         self.assertEqual(ctx.stage_id, ctx.final_stage_id)

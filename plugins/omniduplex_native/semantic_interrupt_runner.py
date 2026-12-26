@@ -1,5 +1,5 @@
 """Bind isolated semantic overlap probes to the pinned Native Cascade runner."""
-from copy import deepcopy
+from copy import copy, deepcopy
 from dataclasses import dataclass
 import logging
 from uuid import uuid4
@@ -36,6 +36,15 @@ class SpeechOwner:
     response_id: str | None
 
 
+@dataclass(frozen=True)
+class EarlyOwner:
+    owner: Owner
+    input_id: str
+    response_id: str
+    stream: int
+    route: str
+
+
 class RunnerSemanticInterrupt:
     """One independently reserved audio item, never a listen-only promotion.
 
@@ -51,6 +60,9 @@ class RunnerSemanticInterrupt:
         self.speech = None
         self.stages = None
         self.coord = SemanticInterruptMailbox(self)
+        self.early = None
+        self.early_port = None
+        self.early_owner = None
 
     def owner(self):
         return Owner(self.r.session.epoch, self.r.session.config_revision)
@@ -75,12 +87,106 @@ class RunnerSemanticInterrupt:
         self._post("semantic_interrupt_verdict", {"result": result})
 
     def offer_output(self, request_id, *, stage_id, fence, finished, output):
+        if self.early_port is not None and self.early_port.offer_output(
+            request_id, stage_id=stage_id, fence=fence, finished=finished, output=output,
+        ):
+            return True
         return self.stages is not None and self.stages.offer_output(
             request_id, stage_id=stage_id, fence=fence, finished=finished, output=output,
         )
 
     def offer_error(self, request_id):
+        if self.early_port is not None and self.early_port.offer_error(request_id):
+            return True
         return self.stages is not None and self.stages.offer_error(request_id)
+
+    def _early_current(self, owner):
+        r = self.r
+        speech = self.speech
+        if (r.run.closing or r._input_clock is not None
+                or not r.session.runtime_config.get(RUNTIME)
+                or self.owner() != owner.owner or self.response_id() != owner.response_id
+                or speech != SpeechOwner(owner.owner, owner.input_id, owner.response_id)
+                or self.retained is not None or (self.stages is not None and self.stages.waiting)
+                or r.session.runtime_config.get(ASR_INFO) != owner.route):
+            return False
+        live = getattr(r.model_state.audio_buffer, "early_live", None)
+        return (live is not None and live(owner.input_id, owner.stream, owner.route)
+                and getattr(r.out.projector, "active_input_item_id", None) == owner.input_id)
+
+    def observe_early(self, item, stream, route, revision, text):
+        response = self.response_id()
+        if response is None:
+            return
+        owner = EarlyOwner(self.owner(), item, response, stream, route)
+        if not self._early_current(owner):
+            return
+        if self.early is None:
+            from .early_interruption import EarlyInterruptionGate
+            from .early_interruption_native_port import EarlyNativeProbe
+            self.early_port = EarlyNativeProbe(self.r.ctx, self.r.plugin, history=self._early_history)
+            self.early = EarlyInterruptionGate(
+                self._early_decide,
+                lambda evidence: self._post("semantic_early_stop_verdict", {"evidence": evidence}),
+            )
+        self.early_owner = owner
+        self.early.observe(owner, revision, text)
+
+    def _early_history(self, evidence):
+        if not self._early_current(evidence.owner):
+            return []
+        session = self.r.session
+        history, item_ids = session.history_for_prompt()
+        user_ids = tuple(id_ for msg, id_ in zip(history, item_ids, strict=True)
+                         if id_ is not None and msg.get("role") == "user")
+        # Cascade's history filter prunes rejected-user bookkeeping. Apply
+        # it to a detached snapshot, not the real session state.
+        state = copy(self.r.model_state)
+        if hasattr(state, "rejected_user_sources"):
+            state.rejected_user_sources = set(state.rejected_user_sources)
+        prompt_history = self.r.plugin.prepare_prompt_config(
+            {"conversation": history, "conversation_item_ids": item_ids,
+             "conversation_user_source_ids": dict(zip(user_ids, session.user_source_ids_for_items(user_ids)))},
+            state=state, payload={},
+        )
+        return deepcopy(prompt_history["conversation"])
+
+    async def _early_decide(self, evidence):
+        from .early_interruption import EarlyVerdict
+        if not self._early_current(evidence.owner):
+            return EarlyVerdict.WAIT
+        return await self.early_port.decide(evidence)
+
+    def reset_early(self):
+        self.early_owner = None
+        if self.early is not None:
+            self.early.reset()
+
+    def retire_early(self, item, stream):
+        owner = self.early_owner
+        if owner is not None and owner.input_id == item and owner.stream == stream:
+            self.reset_early()
+
+    async def early_stop(self, evidence):
+        # Only this mailbox action may mutate output. Never commit the input
+        # or call the final Judge here. A newer revision, final boundary,
+        # cancellation, replacement or finished response invalidates it.
+        owner = evidence.owner
+        if (self.early is None or self.early_owner != owner
+                or not self.early.is_current(evidence) or not self._early_current(owner)):
+            return False
+        self.reset_early()
+        stopped = await self.r._barge_in_for_overlap(
+            {}, {"cancel_reason": "semantic_early_interrupt", "preserve_live_input": True},
+        )
+        if not stopped or self.r.run.closing:
+            return False
+        live = getattr(self.r.model_state.audio_buffer, "early_live", None)
+        if live is not None and live(owner.input_id, owner.stream, owner.route):
+            # Rebase just the captured microphone item onto the new epoch.
+            # It now goes through ordinary ASR final + independent Judge.
+            self.speech = SpeechOwner(self.owner(), owner.input_id, None)
+        return True
 
     def note_events(self, events):
         if not self.r.session.runtime_config.get(RUNTIME):
@@ -89,6 +195,7 @@ class RunnerSemanticInterrupt:
             if getattr(event, "wire_type", None) == "input_audio_buffer.speech_started":
                 input_id = getattr(event, "item_id", None)
                 if isinstance(input_id, str) and 0 < len(input_id) <= 256:
+                    self.reset_early()
                     self.speech = SpeechOwner(self.owner(), input_id, self.response_id())
 
     def commit(self, event, *, input_id, create_response):
@@ -102,6 +209,7 @@ class RunnerSemanticInterrupt:
         speech = self.speech
         if speech is None or speech.input_id != input_id or speech.owner != self.owner():
             return False
+        self.reset_early()
         self.speech = None
         response = speech.response_id
         if response is None:
@@ -291,6 +399,7 @@ class RunnerSemanticInterrupt:
         )])
 
     def invalidate(self, *, restore=True):
+        self.reset_early()
         self.speech = None
         item = self.retained
         task = self.coord.cancel_pending()

@@ -24,6 +24,9 @@ EDITS = [
 """),
     ("    async def _on_internal(self, item: _Internal) -> None:\n",
      """    async def _on_internal(self, item: _Internal) -> None:
+        if item.kind == "semantic_early_stop_verdict":
+            await self._semantic_interrupt.early_stop(item.payload["evidence"])
+            return
         if item.kind == "semantic_interrupt_verdict":
             await self._semantic_interrupt.coord.result(item.payload["result"])
             return
@@ -50,6 +53,30 @@ EDITS = [
     ("    def _on_clear_input(self) -> None:\n",
      """    def _on_clear_input(self) -> None:
         self._semantic_interrupt.invalidate()
+"""),
+    ("        if new_epoch != old_epoch:\n            self.run.pending_interruptions = 0\n",
+     """        if new_epoch != old_epoch:
+            self._semantic_interrupt.reset_early()
+            self.run.pending_interruptions = 0
+"""),
+    ("""        model_state.audio_buffer.clear_force_listen()
+        session.reset_overlap_speech()
+        cancel_reason = str(decision.get("cancel_reason") or "barge_in")
+""",
+     """        preserve_live_input = decision.get("preserve_live_input") is True
+        if not preserve_live_input:
+            model_state.audio_buffer.clear_force_listen()
+            session.reset_overlap_speech()
+        cancel_reason = str(decision.get("cancel_reason") or "barge_in")
+"""),
+    ("""        model_state.input_since_commit = False
+        model_state.speech_since_commit = False
+        had_append = await self.tasks.cancel_append_tasks()
+""",
+     """        if not preserve_live_input:
+            model_state.input_since_commit = False
+            model_state.speech_since_commit = False
+        had_append = await self.tasks.cancel_append_tasks()
 """),
     ("        # A client cancel seals ``truncated_cancel``; other epoch advances interrupt.\n",
      """        self._semantic_interrupt.invalidate()

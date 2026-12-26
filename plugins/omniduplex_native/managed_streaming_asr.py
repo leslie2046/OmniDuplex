@@ -43,6 +43,8 @@ class _Turn:
     result: asyncio.Task | None = None
     started: float = 0.0
     last_partial_at: float = -1.0
+    early_revision: int = 0
+    loop: object = None
     last_segment_sent: int = 0
     silent_frames: int = 0
     first_partial_at: float | None = None
@@ -224,6 +226,7 @@ class ManagedCommitBuffer(CommitBuffer):
                 return
             turn = _Turn(item=item, route_json=route_json, digest=hashlib.sha256(), started=perf_counter())
             self._live = turn
+            turn.loop = asyncio.get_running_loop()
             try:
                 if (len(self._reserved) + len(self._committed) + len(self._inflight) >= MAX_RETAINED
                         or len(self._scope_items) >= MAX_RETAINED or item in self._scope_items):
@@ -233,7 +236,7 @@ class ManagedCommitBuffer(CommitBuffer):
                 if factory is None:
                     from .api_asr_worker import RemoteASRStream
                     factory = RemoteASRStream
-                turn.stream = factory(streaming_route(route_json), on_partial=lambda text: self._on_partial(turn, text),
+                turn.stream = factory(streaming_route(route_json), on_partial=lambda text: self._dispatch_partial(turn, text),
                                       session_id=turn.scope)
             except Exception:
                 turn.failed = True
@@ -277,6 +280,27 @@ class ManagedCommitBuffer(CommitBuffer):
                 turn.last_segment_sent = turn.sent
                 turn.silent_frames = 0
 
+    def _dispatch_partial(self, turn, text):
+        # Transport callbacks normally run on this loop. Never let another
+        # thread mutate a live input owner; callbacks queued after retirement
+        # are fenced again by _on_partial.
+        try:
+            current = asyncio.get_running_loop()
+        except RuntimeError:
+            current = None
+        if current is turn.loop:
+            self._on_partial(turn, text)
+        elif not turn.loop.is_closed():
+            try:
+                turn.loop.call_soon_threadsafe(self._on_partial, turn, text)
+            except RuntimeError:
+                pass
+
+    def early_live(self, item, token, route):
+        turn = self._live
+        return (turn is not None and not turn.failed and turn.item == item
+                and id(turn) == token and turn.route_json == route)
+
     def _on_partial(self, turn, text):
         # The callback belongs to this exact live input and route. Once
         # commit starts, partials are no longer forwarded; only the final
@@ -290,6 +314,13 @@ class ManagedCommitBuffer(CommitBuffer):
         now = perf_counter()
         if turn.first_partial_at is None and text.strip():
             turn.first_partial_at = now
+        bridge = getattr(runner, "_semantic_interrupt", None)
+        if bridge is not None:
+            turn.early_revision += 1
+            try:
+                bridge.observe_early(turn.item, id(turn), turn.route_json, turn.early_revision, text)
+            except Exception:
+                logger.warning("early interruption evidence unavailable")
         if now - turn.last_partial_at < 0.1:
             return
         turn.last_partial_at = now
@@ -344,7 +375,13 @@ class ManagedCommitBuffer(CommitBuffer):
             self._settle_scope(turn.item, expected=turn.scope)
         return text
 
+    def _reset_early(self, turn):
+        bridge = getattr(self._runner, "_semantic_interrupt", None)
+        if bridge is not None:
+            bridge.retire_early(turn.item, id(turn))
+
     def _retire(self, turn):
+        self._reset_early(turn)
         self._report(turn, "failed" if turn.failed else "cancelled")
         if turn.stream is not None:
             turn.stream.cancel()
@@ -377,6 +414,7 @@ class ManagedCommitBuffer(CommitBuffer):
         self._prefix = b""
         self._poisoned = False
         if turn is not None:
+            self._reset_early(turn)
             if (turn.failed or not reservation.payload or not reservation.payload.get("is_speech") or
                     turn.sent != len(reservation._raw) or turn.digest.digest() != hashlib.sha256(reservation._raw).digest()):
                 self._retire(turn)
