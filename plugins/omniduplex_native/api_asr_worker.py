@@ -133,6 +133,7 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None,
         observation = metrics.begin()
         outcome = "failed"
         work = watcher = None
+        phase = "worker_request"
         try:
             await websocket.accept()
             async with asyncio.timeout(MAX_STREAM_SECONDS + 8):
@@ -146,7 +147,9 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None,
                     route = asr_descriptor(data["route"])
                     if not streaming_model(route["model_id"]):
                         raise ValueError
+                    phase = "route_resolve"
                     config = await resolver.select(route)
+                phase = "provider_stream"
                 finished = asyncio.Event()
 
                 async def frames():
@@ -194,11 +197,18 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None,
             raise
         except (TimeoutError, ApiASRTimeout):
             outcome = "timeout"
+            logging.getLogger("uvicorn.error").warning(
+                "stream_asr_worker_failure phase=%s kind=timeout", phase)
             try:
                 await websocket.close(code=1011)
             except (RuntimeError, OSError, WebSocketDisconnect):
                 pass
-        except (ApiASRError, ValueError, TypeError, KeyError, RecursionError, UnicodeError, RuntimeError, OSError):
+        except (ApiASRError, ValueError, TypeError, KeyError, RecursionError, UnicodeError, RuntimeError, OSError) as exc:
+            status = getattr(exc, "http_status", None)
+            logging.getLogger("uvicorn.error").warning(
+                "stream_asr_worker_failure phase=%s kind=%s http_status=%s", phase,
+                "asr_error" if isinstance(exc, ApiASRError) else "invalid_request_or_transport",
+                status if type(status) is int and 100 <= status <= 599 else None)
             try:
                 await websocket.close(code=1011)
             except (RuntimeError, OSError, WebSocketDisconnect):

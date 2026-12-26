@@ -89,7 +89,9 @@ class ASRResolver:
                             headers={"Authorization": "Bearer " + self.token,
                                      "Accept": "application/json"}) as response:
                         if response.status_code != 200:
-                            raise ApiASRError("ASR model unavailable or stale")
+                            failure = ApiASRError("ASR model unavailable or stale")
+                            failure.http_status = response.status_code
+                            raise failure
                         raw = bytearray()
                         async for chunk in response.aiter_bytes(chunk_size=4096):
                             if len(raw) + len(chunk) > MAX_RESPONSE:

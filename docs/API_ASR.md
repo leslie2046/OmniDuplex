@@ -20,7 +20,7 @@
 - `enable_ddc` / `enable_accelerate_text`: 默认 false。
 - `output_zh_variant`: 未选择时不下发；可选 traditional / tw / hk。
 
-这些参数独立于 Head 的 VAD、Smart Turn、打断及客户端输出模态。配置在应用级保存，切换模型不会携带旧模型参数；供应商协议、内部地址及凭据不可由应用客户端覆盖。
+默认的文本处理选项使用官方默认行为，创建会话时省略冗余 extension；任何非默认设置按原值下发，不隐式取消配置或失败后重试。这些参数独立于 Head 的 VAD、Smart Turn、打断及客户端输出模态。配置在应用级保存，切换模型不会携带旧模型参数；供应商协议、内部地址及凭据不可由应用客户端覆盖。
 
 ### 轮次与双向流
 
@@ -52,3 +52,22 @@ PYTHONPATH=plugins python -m unittest discover -s tests -p 'test_api_asr*.py' -v
 ```
 
 供应商独立模拟验证初始化、音频先于提交、同句修订、多分句、短尾 flush、提前关闭、Worker 流及取消；需要用户实际验证账号权限、真实流式首条和尾部延迟、ASR 准确率、并发及打断等场景。模型目录的显式诊断使用真实流式路径并按 20ms 节奏上传已授权样本；不主动调用真实供应商。
+
+
+### 实时语音识别连接失败排查
+
+请先在豆包语音控制台开通「流式语音识别2.0」。已有 TTS API Key 能合成语音不代表同时具有 ASR 权限。必须使用该账号／项目具有对应 ASR 权限的 API Key，不是 IAM AK/SK 或旧资源 ID。官方 [接入必读](https://docs.volcengine.com/docs/doubao-voice/realtime-voice-access-guide?lang=zh) 和 [错误码](https://docs.volcengine.com/docs/doubao-voice/error-query-new?lang=zh)。
+
+部署最新兼容 ASR Worker（不需要修改环境变量或数据库）后，在应用 Playground 复现一轮，然后只查看安全诊断：
+
+```sh
+docker logs --since 2m omniduplex-stages-asr-api-1 2>&1 \
+  | grep -E 'stream_asr_(failure|worker_failure|timing)' | tail -30
+```
+
+- `stream_asr_worker_failure phase=route_resolve`：内部凭据解析、路由或配置校验失败；HTTP 状态若实际取得才显示，不是供应商 HTTP 状态。
+- `stream_asr_failure phase=handshake kind=http_rejected`：外部 WebSocket 升级请求被供应商拒绝，401 优先查 API Key，403 查开通/权限，429 查额度；DNS、TLS、网络、超时亦有独立固定分类。
+- `ws_connected_ms` 有值、`session_created_ms=None` 且 `phase=session_create`：握手成功，创建会话尚未成功。以官方错误类型、错误码和受控字段路径定位请求，不以无首包泛称 VAD 问题。
+- `session_created_ms` 有值后，检查 `first_audio_ms`、`first_partial_ms`、`session_close_ms` 与 `session_closed_ms` 定位上传、识别及收尾问题。所有时间均为实际本任务单调时钟的相对毫秒，未达到的里程碑保留 None。
+
+诊断不输出 Key、音频、转写、上游原始消息、响应体、未知任意字段字符串或关闭原因正文；错误码与字段采用固定白名单。每次失败仍局部隔离，下一真实用户输入独立重新建连。现网账户权限、实际响应码和真实识别性能须由使用者实际验证，不能从模拟推断。

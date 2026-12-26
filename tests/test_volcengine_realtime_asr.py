@@ -318,7 +318,76 @@ async def empty_audio_terminal_is_normal():
             connector=lambda _uri, **kw: connect(f"ws://127.0.0.1:{port}", **kw)) == ""
 
 
+async def rejected_handshake(logs):
+    from websockets.asyncio.client import connect
+    from websockets.http11 import Response
+    from websockets.datastructures import Headers
+    async def reject(_connection, _request):
+        return Response(401,"Unauthorized",Headers([("Content-Length","16")]),b"SECRET-ERRORBODY")
+    async def upstream(_ws):
+        raise AssertionError("rejected handshake must not upload")
+    async def frames():
+        raise AssertionError("audio must never be requested before authorization")
+        yield FRAME
+    async def partial(_):
+        raise AssertionError("partial must not be emitted")
+    async with serve(upstream, "127.0.0.1", 0, process_request=reject) as server:
+        port = server.sockets[0].getsockname()[1]
+        with unittest.TestCase().assertRaises(ApiASRError):
+            await stream(CONFIG, frames(), partial,
+                connector=lambda _uri, **kw: connect(f"ws://127.0.0.1:{port}", **kw))
+    joined = "\n".join(logs.output)
+    assert "phase=handshake kind=http_rejected http_status=401" in joined, joined
+    assert "ws_connected_ms=None" in joined
+    assert "SECRET-ERRORBODY" not in joined
+    assert "mock-key" not in joined
+
+
+async def rejected_session_create(logs, unsafe=False):
+    config = ASRConfig("volcengine",ROOT,MODEL,"mock-key",{})
+    async def upstream(ws):
+        request = json.loads(await ws.recv())
+        assert request["session"]["audio"]["input"]["transcription"] == {"model":MODEL,"delay":"high"}
+        assert request["session"]["audio"]["input"]["turn_detection"] is None
+        assert "extension" not in request  # exact official minimal default request
+        await ws.send(event("session.failed", error={
+            "type":"invalid_request_error",
+            "code":"SECRET-UNKNOWN-CODE" if unsafe else "invalid_value",
+            "param":"SECRET-FIELD" if unsafe else "session.audio.input.transcription.delay",
+            "message":"SECRET-DATA mock-key",
+        }))
+    async def frames():
+        raise AssertionError("audio must never be uploaded before session.created")
+        yield FRAME
+    async def partial(_):
+        raise AssertionError("partial must not be emitted")
+    async with serve(upstream, "127.0.0.1", 0) as server:
+        from websockets.asyncio.client import connect
+        port = server.sockets[0].getsockname()[1]
+        with unittest.TestCase().assertRaises(ApiASRProtocolError):
+            await stream(config, frames(), partial,
+                connector=lambda _uri, **kw: connect(f"ws://127.0.0.1:{port}", **kw))
+    joined = "\n".join(logs.output)
+    assert "phase=session_create kind=upstream_rejected" in joined
+    assert "session_created_ms=None" in joined and "ws_connected_ms=None" not in joined
+    if unsafe:
+        assert "error_code=unknown param=other" in joined
+    else:
+        assert "error_code=invalid_value param=session.audio.input.transcription.delay" in joined
+    assert "SECRET" not in joined and "mock-key" not in joined
+
+
 class VolcengineRealtimeASRTests(unittest.TestCase):
+    def test_http_rejection_safe_diagnostics(self):
+        with self.assertLogs("uvicorn.error", level="INFO") as logs:
+            asyncio.run(rejected_handshake(logs))
+
+    def test_create_rejection_categorized_and_minimal_default_request(self):
+        for unsafe in (False,True):
+            with self.subTest(unsafe=unsafe), self.assertLogs("uvicorn.error", level="INFO") as logs:
+                asyncio.run(rejected_session_create(logs, unsafe))
+
+
     def test_explicit_empty_audio_is_not_provider_failure(self):
         asyncio.run(empty_audio_terminal_is_normal())
 
