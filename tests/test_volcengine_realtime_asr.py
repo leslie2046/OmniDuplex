@@ -12,7 +12,7 @@ from websockets.asyncio.server import serve
 from omniduplex_native.api_asr import ASRConfig, ApiASRError, ApiASRProtocolError
 from omniduplex_native.api_asr_worker import RemoteASRStream, ManagedASRRequestFailure, create_app
 from omniduplex_native.volcengine_asr import (
-    MODEL, ROOT, ENDPOINT, COMPLETED, PARTIAL, Segments, encode_pcm, stream,
+    MODEL, ROOT, ENDPOINT, COMPLETED, PARTIAL, SUBCOMMIT, Segments, encode_pcm, stream,
 )
 
 CONFIG = ASRConfig("volcengine", ROOT, MODEL, "mock-key", {"delay": "low", "enable_itn": False})
@@ -256,7 +256,77 @@ async def missing_segment_rejected():
 
 
 
+async def auto_segment_races_hint(code):
+    snapshots = []
+    async def upstream(ws):
+        await ws.recv()
+        await ws.send(event("session.created", session={"id":"long"}))
+        received_bytes = 0
+        while True:
+            message = json.loads(await ws.recv())
+            kind = message["type"]
+            if kind == "input_audio_buffer.commit":
+                assert received_bytes == 50 * 16000 * 2
+                # Vendor auto-committed precisely before the internal hint.
+                await ws.send(event("input_audio_buffer.committed", "old", previous_item_id=None))
+                await ws.send(event(COMPLETED, "old", "第一段"))
+                await ws.send(event("error", error={"type":"invalid_request_error",
+                    "code":code, "event_id":message["event_id"]}))
+                continue
+            if kind == "session.close":
+                assert received_bytes == (50 * 16000 + 320) * 2
+                await ws.send(event("input_audio_buffer.committed", "tail", previous_item_id="old"))
+                await ws.send(event(COMPLETED, "tail", "短尾"))
+                await ws.send(event("session.closed"))
+                break
+            assert kind == "input_audio_buffer.append"
+            received_bytes += len(base64.b64decode(message["audio"]))
+
+    async def frames():
+        # Simulate the decoded length at the documented auto-split boundary.
+        for _ in range(2500):
+            yield FRAME
+        yield SUBCOMMIT
+        yield FRAME
+
+    async def partial(text):
+        snapshots.append(text)
+    async with serve(upstream, "127.0.0.1", 0) as server:
+        from websockets.asyncio.client import connect
+        port = server.sockets[0].getsockname()[1]
+        final = await stream(CONFIG, frames(), partial,
+            connector=lambda _uri, **kw: connect(f"ws://127.0.0.1:{port}", **kw))
+    assert final == "第一段短尾"
+    assert snapshots == ["第一段","第一段短尾"]
+
+
+async def empty_audio_terminal_is_normal():
+    async def upstream(ws):
+        await ws.recv()
+        await ws.send(event("session.created", session={"id":"empty"}))
+        await ws.recv()
+        assert json.loads(await ws.recv())["type"] == "session.close"
+        await ws.send(event("session.failed", error={"type":"invalid_request_error","code":"empty_audio"}))
+    async def frames():
+        yield FRAME
+    async def partial(_):
+        raise AssertionError("empty input must not emit text")
+    async with serve(upstream, "127.0.0.1", 0) as server:
+        from websockets.asyncio.client import connect
+        port = server.sockets[0].getsockname()[1]
+        assert await stream(CONFIG, frames(), partial,
+            connector=lambda _uri, **kw: connect(f"ws://127.0.0.1:{port}", **kw)) == ""
+
+
 class VolcengineRealtimeASRTests(unittest.TestCase):
+    def test_explicit_empty_audio_is_not_provider_failure(self):
+        asyncio.run(empty_audio_terminal_is_normal())
+
+    def test_automatic_segment_races_local_hint(self):
+        for code in ("input_audio_buffer_commit_empty", "input_audio_buffer_commit_capacity"):
+            with self.subTest(code=code):
+                asyncio.run(auto_segment_races_hint(code))
+
     def test_short_240ms_tail_flush(self):
         asyncio.run(short_tail_flush())
 

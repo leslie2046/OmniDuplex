@@ -123,6 +123,22 @@ class HeadLifecycle(IsolatedAsyncioTestCase):
         reservation.commit()
         return {**reservation.payload, "realtime_item_id":item}
 
+    async def test_optional_provider_segment_only_at_long_natural_pause(self):
+        stream = B(segment=lambda: calls.append(True))
+        calls = []
+        turn = B(stream=stream, sent=20*16000*4, last_segment_sent=0, silent_frames=0)
+        self.buffer._maybe_segment(turn, B(should_commit=False,speech_active=True,frame_speech=(True,)*15))
+        self.assertEqual(calls, [])
+        self.buffer._maybe_segment(turn, B(should_commit=False,speech_active=True,frame_speech=(False,)*9))
+        self.assertEqual(calls, [])
+        self.buffer._maybe_segment(turn, B(should_commit=False,speech_active=True,frame_speech=(False,)))
+        self.assertEqual(calls, [True])
+        self.buffer._maybe_segment(turn, B(should_commit=False,speech_active=True,frame_speech=(False,)*20))
+        self.assertEqual(calls, [True])
+        turn.sent += 20*16000*4
+        self.buffer._maybe_segment(turn, B(should_commit=True,speech_active=False,frame_speech=(False,)*20))
+        self.assertEqual(calls, [True])
+
     async def test_onset_precedes_barge_gate_and_continuous_partial_final_same_item(self):
         prefix = b"p" * 2048
         self.buffer.note_dropped_prefix(self.runner, self.payload(prefix, False),

@@ -125,7 +125,7 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None,
 
     async def stream_recognition(websocket):
         from omniduplex_native.volcengine_asr import (
-            stream, streaming_model, MAX_FRAME_BYTES, MAX_STREAM_SECONDS,
+            stream, streaming_model, MAX_FRAME_BYTES, MAX_STREAM_SECONDS, SUBCOMMIT,
         )
         if not capacity.try_acquire():
             await websocket.close(code=1013)
@@ -159,6 +159,8 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None,
                             if not binary or len(binary) > MAX_FRAME_BYTES or len(binary) % 4:
                                 raise ValueError
                             yield binary
+                        elif event.get("text") == '{"segment":true}':
+                            yield SUBCOMMIT
                         elif event.get("text") == '{"finish":true}':
                             finished.set()
                             return
@@ -300,6 +302,19 @@ class RemoteASRStream:
             self.cancel()
             raise ManagedASRRequestFailure("Streaming ASR input backlog exceeded") from None
 
+    def segment(self):
+        """Queue a provider-only boundary after already enqueued audio."""
+        from omniduplex_native.volcengine_asr import SUBCOMMIT
+        if self.ending or self.failed or self.task.done():
+            return
+        try:
+            # Keep the <20ms remainder for subsequent real audio or final flush.
+            self.frames.put_nowait(SUBCOMMIT)
+        except asyncio.QueueFull:
+            # Optional segment hint; omit it under pressure rather than losing
+            # admitted PCM. Provider auto-segmentation remains available.
+            return
+
     def cancel(self):
         self.failed = True
         self.pending_raw = b""
@@ -332,7 +347,7 @@ class RemoteASRStream:
     async def _run(self):
         from websockets.asyncio.client import unix_connect
         from websockets.exceptions import WebSocketException
-        from omniduplex_native.volcengine_asr import MAX_STREAM_SECONDS
+        from omniduplex_native.volcengine_asr import MAX_STREAM_SECONDS, SUBCOMMIT
         try:
             async with asyncio.timeout(MAX_STREAM_SECONDS + 8):
                 async with (self.connector or unix_connect)(
@@ -347,6 +362,9 @@ class RemoteASRStream:
                             if frame is None:
                                 await socket.send('{"finish":true}')
                                 return
+                            if frame is SUBCOMMIT:
+                                await socket.send('{"segment":true}')
+                                continue
                             await socket.send(frame)
 
                     async def download():

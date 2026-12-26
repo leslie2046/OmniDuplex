@@ -34,6 +34,9 @@ FINAL_TIMEOUT = 10
 MAX_STREAM_SECONDS = 120  # bounded local task, not a provider limit
 APPEND = "input_audio_buffer.append"
 COMMIT = "input_audio_buffer.commit"
+SUBCOMMIT = object()
+MIN_SUBCOMMIT_BYTES = 20 * 16000 * 4
+RECOVERABLE_COMMIT_CODES = frozenset({"input_audio_buffer_commit_empty", "input_audio_buffer_commit_capacity"})
 CLOSE = "session.close"
 PARTIAL = "conversation.item.input_audio_transcription.partial"
 COMPLETED = "conversation.item.input_audio_transcription.completed"
@@ -81,8 +84,8 @@ def encode_pcm(raw):
     return base64.b64encode(out.tobytes()).decode("ascii")
 
 
-async def send(socket, kind, **fields):
-    await socket.send(json.dumps({"type": kind, "event_id": uuid4().hex, **fields},
+async def send(socket, kind, *, event_id=None, **fields):
+    await socket.send(json.dumps({"type": kind, "event_id": event_id or uuid4().hex, **fields},
                                  ensure_ascii=False, separators=(",", ":")))
 
 
@@ -215,6 +218,7 @@ async def stream(config, frames, on_partial, *, connector=connect):
     segments = Segments()
     started = perf_counter()
     timings = {}
+    subcommit_ids = set()
     def mark(name):
         timings.setdefault(name, round((perf_counter() - started) * 1000))
     try:
@@ -239,7 +243,18 @@ async def stream(config, frames, on_partial, *, connector=connect):
                     mark("session_created")
                 async def upload():
                     sent = 0
+                    last_subcommit = 0
                     async for frame in frames:
+                        if frame is SUBCOMMIT:
+                            if sent - last_subcommit >= MIN_SUBCOMMIT_BYTES:
+                                # Only a Head-confirmed natural pause can request this
+                                # boundary. It is an internal segmentation hint, not
+                                # a platform commit. Never retransmit audio.
+                                event_id = uuid4().hex
+                                subcommit_ids.add(event_id)
+                                last_subcommit = sent
+                                await send(socket, COMMIT, event_id=event_id)
+                            continue
                         sent += len(frame)
                         if sent > 16000 * 4 * (MAX_STREAM_SECONDS - FINAL_TIMEOUT):
                             raise ApiASRProtocolError("ASR turn too large")
@@ -255,7 +270,23 @@ async def stream(config, frames, on_partial, *, connector=connect):
                         event = read_event(await socket.recv())
                         kind = event["type"]
                         if kind in ("error", "session.failed"):
-                            # Errors do not escape as upstream text or trigger replay.
+                            error = event.get("error")
+                            if (kind == "error" and isinstance(error, dict)
+                                    and error.get("type") == "invalid_request_error"
+                                    and error.get("code") in RECOVERABLE_COMMIT_CODES
+                                    and isinstance(error.get("event_id"), str)
+                                    and error["event_id"] in subcommit_ids):
+                                # Official contract: rejected subcommit retains audio.
+                                # Auto-segmentation can race this hint. Continue same
+                                # upload; final close still flushes the actual tail.
+                                subcommit_ids.discard(error["event_id"])
+                                continue
+                            if (kind == "session.failed" and closing.is_set() and isinstance(error, dict)
+                                    and error.get("code") == "empty_audio" and not segments.observed):
+                                # Explicit official terminal empty-audio classification;
+                                # no recognized item exists and the full input was sent.
+                                return ""
+                            # Other errors do not escape as upstream text or trigger replay.
                             raise ApiASRProtocolError("ASR upstream request failed")
                         if kind == "session.closed":
                             if not closing.is_set():
@@ -267,7 +298,7 @@ async def stream(config, frames, on_partial, *, connector=connect):
                             snapshot = segments.snapshot()
                             if kind == PARTIAL and snapshot:
                                 mark("first_partial")
-                            if snapshot != last_snapshot:
+                            if snapshot != last_snapshot and (snapshot or last_snapshot is not None):
                                 last_snapshot = snapshot
                                 await on_partial(snapshot)
 

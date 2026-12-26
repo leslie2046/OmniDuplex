@@ -40,6 +40,8 @@ class _Turn:
     result: asyncio.Task | None = None
     started: float = 0.0
     last_partial_at: float = -1.0
+    last_segment_sent: int = 0
+    silent_frames: int = 0
     first_partial_at: float | None = None
     committed_at: float | None = None
     finished_at: float | None = None
@@ -173,9 +175,26 @@ class ManagedCommitBuffer(CommitBuffer):
                 turn.stream.append(raw)
                 turn.digest.update(raw)
                 turn.sent += len(raw)
+                self._maybe_segment(turn, vad)
             except Exception:
                 turn.failed = True
                 self._retire(turn)
+
+    @staticmethod
+    def _maybe_segment(turn, vad):
+        # Reuse actual Silero evidence, not wall time or a second VAD.
+        # A Smart Turn rejected pause can be a useful provider-only boundary.
+        if vad is None or vad.should_commit or not vad.speech_active:
+            turn.silent_frames = 0
+            return
+        for frame_speech in getattr(vad, "frame_speech", ()):
+            turn.silent_frames = 0 if frame_speech else min(10, turn.silent_frames + 1)
+        if turn.sent - turn.last_segment_sent >= 20 * 16000 * 4 and turn.silent_frames >= 10:
+            segment = getattr(turn.stream, "segment", None)
+            if segment is not None:
+                segment()
+                turn.last_segment_sent = turn.sent
+                turn.silent_frames = 0
 
     def _on_partial(self, turn, text):
         # The callback belongs to this exact live input and route. Once

@@ -26,7 +26,7 @@
 
 1. Head 判定本轮有效发声后，对本轮实际已接纳的 PCM 创建流任务，补发已保留的前置样本。直接发送真实 16 kHz mono PCM（Head float32 转 PCM16 LE）并在同一 socket 接收结果；网络、队列与上游错误不阻塞正常采集，也不等待立即打断的 320 ms 门槛。
 2. 初始化只用 `session.create`；`session.audio.input.turn_detection=null`（手动分句），收到 `session.created` 后发送 `input_audio_buffer.append`（Base64 PCM16，20 ms 帧，尾帧按真实长度）。`extension.request` 为创建事件的同级扩展，识别档位在 `session.audio.input.transcription.delay`。
-3. 火山内部 partial/分句 completed 是识别进展，不是平台轮次结束。Head 的实际 commit 开始关闭本轮供应商任务。发送一次 `session.close`，可强制提交不足 300ms 的有效尾音；不等待厂商 VAD 静音窗，不人工填充静音。正常 Head 音频上限通常短于厂商的 50–60 秒自动切句；若厂商返回多个内部段，则按 `item_id`、`previous_item_id` 有序覆盖、汇总；等所有已观察段完成且收到 `session.closed` 才接受最终结果。厂商提前关闭、缺段、矛盾结果、超限或重放风险均拒绝本轮，不隐式降级或重传。
+3. 火山内部 partial/分句 completed 是识别进展，不是平台轮次结束。Head 的实际 commit 开始关闭本轮供应商任务。发送一次 `session.close`，可强制提交不足 300ms 的有效尾音；不等待厂商 VAD 静音窗，不人工填充静音。当累计发送真实音频达到 20 秒且 Head 已观测连续 320ms 自然停顿、仍未判停时，可发送一次内部 `input_audio_buffer.commit`；持续说话则继续发送，由厂商在 50–60 秒自动切句。自动切句与局部提交竞争时，仅对匹配本次提交事件 ID、官方明确保留当前音频的空缓冲／容量拒绝继续识别，不重传或结束整轮。若厂商返回多个内部段，则按 `item_id`、`previous_item_id` 有序覆盖、汇总；等所有已观察段完成且收到 `session.closed` 才接受最终结果。厂商提前关闭、缺段、矛盾结果、超限或重放风险均拒绝本轮，不隐式降级或重传。
 4. 每个 Head 输入有独立的 provider 生命周期。取消、回滚、输入清空、替换、挂断、异常或队列满均取消相应任务，忽略迟到事件，保留 Realtime 连接；没有识别内容是正常空转写，不请求 Judge/LLM。语义打断的预检复用同一个已接受转写，而不是再次上传语音。已接收的合法前后轮引用必须精确对应真实 buffer。
 5. Head 使用独立有界队列及任务/路由/输入身份保护。现有 API ASR Worker 容量覆盖 HTTP 与流式任务，共用当前配置；不建立全会话级共享 provider WS，也不增加付费音频重复上传。
 
@@ -42,7 +42,7 @@
 
 ## 升级与验证
 
-使用已启用 API ASR 的全级联部署，升级兼容的 Native Head/API ASR Worker 镜像及 Console API/Gateway/Web；无新增环境变量或数据库迁移。现有服务级 `OMNI_ASR_API_ENABLED` 及内部 Resolver 配置继续使用。实际可用性取决于供应商账号开通、计费、网络及模型能力响应；不假定官方未声明的连接限额。
+使用已启用 API ASR 的全级联部署，升级兼容的 Native Head/API ASR Worker 镜像及 Console API/Gateway/Web；无新增环境变量或数据库迁移。现有服务级 `OMNI_ASR_API_ENABLED` 及内部 Resolver 配置继续使用。实际可用性取决于供应商账号开通、计费、网络及模型能力响应。官方 [错误码文档](https://docs.volcengine.com/docs/doubao-voice/error-query-new?lang=zh) 列出累计解码音频 8 小时上限；本项目每轮 provider 任务设置更短的本地 120 秒硬截止，并受 Head 的已接纳音频与 Worker 容量约束。
 
 在仓库根目录运行：
 
