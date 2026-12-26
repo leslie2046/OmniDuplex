@@ -1,0 +1,366 @@
+"""Deterministic replay tests for the black-box verifier; no external models."""
+import asyncio
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from websockets.asyncio.server import serve
+from websockets.exceptions import ConnectionClosed
+from websockets.http11 import Response
+from websockets.datastructures import Headers
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts/realtime-acceptance.py"
+spec = importlib.util.spec_from_file_location("realtime_acceptance", SCRIPT)
+runner = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = runner
+spec.loader.exec_module(runner)
+KEY = "od_sk_fixture_not_a_real_key_123"
+SECRET = "not-for-report-private-supplier-details"
+
+
+class Fixture:
+    """A test oracle, not a real Gateway or model."""
+    def __init__(self, *, fault=None, capacity=20):
+        self.fault = fault
+        self.capacity = capacity
+        self.active = 0
+        self.serial = 0
+        self.requests = 0
+        self.connections = 0
+        self.response_gate = asyncio.Lock()
+
+    async def __call__(self, ws):
+        self.connections += 1
+        if ws.request.headers.get("Authorization") != "Bearer " + KEY:
+            if self.fault == "auth_accepts":
+                await ws.send(json.dumps({"type": "session.created", "session": {"id": "leaked"}}))
+                return
+            await ws.close(code=1008)
+            return
+        if self.active >= self.capacity:
+            await ws.send(json.dumps({"type": "error", "error": {"code": "capacity_exhausted"}}))
+            await ws.close(code=1013)
+            return
+        self.active += 1
+        self.serial += 1
+        sid = f"fixture-session-{self.serial}"
+        prompt = item_id = remembered = None
+        turn = 0
+        held_gate = False
+        async def emit(kind, **fields):
+            await ws.send(json.dumps({"type": kind, **fields}, ensure_ascii=False))
+        try:
+            async for frame in ws:
+                event = json.loads(frame)
+                kind = event["type"]
+                if kind == "session.update":
+                    session = dict(id=sid, model="cascade", modalities=["text"])
+                    await emit("session.created", session=session)
+                    if self.fault == "missing_updated":
+                        continue
+                    if self.fault == "unconfirmed_modality":
+                        session["modalities"] = ["audio", "text"]
+                    if self.fault == "unexpected_session_tools":
+                        session["tools"] = [{"name": "external"}]
+                    await emit("session.updated", session=session)
+                elif kind == "acceptance.unsupported_event":
+                    if self.fault == "invalid_event_ignored":
+                        continue
+                    await ws.close(code=1008)
+                    return
+                elif kind == "conversation.item.create":
+                    item_id = event["item"]["id"]
+                    prompt = event["item"]["content"][0]["text"]
+                    match = re.search(r"OD[A-F0-9]{12,16}", prompt)
+                    if match:
+                        remembered = match.group()
+                    if self.fault == "missing_input_ack":
+                        continue
+                    item = dict(event["item"])
+                    if self.fault == "foreign_user_ack":
+                        item["id"] = "foreign"
+                    await emit("conversation.item.added", item=item)
+                    await emit("conversation.item.created", item=item)
+                elif kind == "response.create":
+                    self.requests += 1
+                    turn += 1
+                    rid = f"{sid}-r{turn}"
+                    if self.fault == "serialized":
+                        await self.response_gate.acquire()
+                        held_gate = True
+                    answer = "42" if "17+25" in prompt else remembered
+                    if self.fault == "wrong_answer":
+                        answer = "43"
+                    if self.fault == "other_answer":
+                        answer = SECRET
+                    if self.fault == "server_error":
+                        await emit("error", error={"code": SECRET, "message": KEY+SECRET})
+                        continue
+                    if self.fault == "bad_order":
+                        await emit("response.output_text.delta", delta=answer, response_id=rid)
+                    out_id = "item_" + rid
+                    await emit("response.created", response={"id": rid, "status": "in_progress", "modalities": ["text"]})
+                    await emit("response.output_item.added", response_id=rid,
+                               item={"id": out_id, "type": "message", "role": "assistant"})
+                    await emit("response.content_part.added", response_id=rid, item_id=out_id, part={"type": "text", "text": ""})
+                    # The two sessions' client-visible intervals overlap.
+                    await asyncio.sleep(.07)
+                    if self.fault == "unexpected_audio":
+                        await emit("response.audio.delta", response_id=rid, delta="AAAA")
+                    if self.fault == "unexpected_tool":
+                        await emit("response.function_call_arguments.done", response_id=rid, name="external")
+                    await emit("response.output_text.delta", response_id=rid if self.fault != "foreign_id" else "foreign",
+                               input_item_id=item_id if self.fault != "foreign_input" else "foreign",
+                               item_id=out_id if self.fault != "foreign_output_item" else "foreign",
+                               delta=answer)
+                    await emit("response.output_text.done", response_id=rid, item_id=out_id, text=answer)
+                    if self.fault == "after_text_done":
+                        await emit("response.output_text.delta", response_id=rid, item_id=out_id, delta="late")
+                    await emit("response.content_part.done", response_id=rid, item_id=out_id,
+                               part={"type": "text", "text": "wrong" if self.fault == "part_mismatch" else answer})
+                    await emit("response.output_item.done", response_id=rid,
+                               item={"id": out_id, "type": "message", "role": "assistant",
+                                     "content": [{"type": "output_text", "text": "wrong" if
+                                                  self.fault == "item_mismatch" else answer}]})
+                    final = "incorrect" if self.fault == "final_mismatch" else answer
+                    await emit("response.done", response={"id": rid, "status": "completed" if self.fault != "failed_terminal" else "failed",
+                               "output": [{"id": out_id, "type": "message", "content": [{"type": "output_text", "text": final}]}]})
+                    await emit("rate_limits.updated", rate_limits=[])
+                    if held_gate:
+                        self.response_gate.release()
+                        held_gate = False
+                    if self.fault == "late_delta":
+                        await emit("response.output_text.delta", response_id=rid, delta="late")
+                    if self.fault == "duplicate_terminal":
+                        await emit("response.done", response={"id": rid, "status": "completed"})
+        except ConnectionClosed:
+            pass
+        finally:
+            if held_gate:
+                self.response_gate.release()
+            self.active -= 1
+
+
+def args_for(*extra):
+    return runner.parser().parse_args([
+        "--url", "ws://127.0.0.1:8090/v1/realtime", "--mode", "staging",
+        "--confirm-test-target", "--release-wait", "0.1", "--timeout", "2",
+        "--global-timeout", "10", *extra,
+    ])
+
+
+class ContractTests(unittest.TestCase):
+    def test_target_policy(self):
+        for url in ("ws://example.com/v1/realtime", "wss://a:b@example.com/v1/realtime",
+                    "wss://example.com/v1/realtime?token=secret",
+                    "wss://example.com/v1/realtime?model=cascade&model=cascade",
+                    "wss://example.com/wrong", "ws://localhost/v1/realtime",
+                    "wss://example.com/v1/realtime#secret"):
+            with self.subTest(url=url), self.assertRaises(runner.CheckError):
+                runner.validate_url(url)
+        runner.validate_url("wss://example.com/v1/realtime")
+        runner.validate_url("ws://127.0.0.1:1234/v1/realtime?model=cascade")
+
+    def test_invalid_json(self):
+        for raw in (b"binary", '{"type":"x","type":"y"}', '{"type":"x","bad":NaN}', "null", "{}"):
+            with self.assertRaises(runner.CheckError):
+                runner.decode_event(raw)
+
+    def test_budget_preflight(self):
+        for args in (args_for("--max-turns", "3"), args_for("--parallel", "9"),
+                     args_for("--max-connections", "5"), args_for("--timeout", "NaN"),
+                     args_for("--suite", "capacity"), args_for("--case", "T01", "--case", "T01")):
+            with self.assertRaises(runner.CheckError):
+                runner.prepare(args)
+
+    def test_dry_run_and_missing_key_cli(self):
+        env = dict(os.environ)
+        env.pop(runner.KEY_ENV, None)
+        with tempfile.TemporaryDirectory() as directory:
+            dry = subprocess.run([sys.executable, str(SCRIPT), "--dry-run", "--report-dir", directory],
+                                 capture_output=True, text=True, env=env, check=True)
+            report = json.loads(dry.stdout)
+            self.assertEqual(report["status"], "PLANNED")
+            self.assertEqual(report["planned_turns"], 4)
+            self.assertEqual(report["actual_connection_attempts"], 0)
+            self.assertEqual(list(Path(directory).iterdir()), [])
+            blocked = subprocess.run([sys.executable, str(SCRIPT), "--mode", "staging", "--confirm-test-target",
+                                      "--url", "ws://127.0.0.1:9/v1/realtime",
+                                      "--report-dir", directory], capture_output=True, text=True, env=env)
+            self.assertEqual(blocked.returncode, 2)
+            report = json.loads(next(Path(directory).glob("run-*/report.json")).read_text())
+            self.assertEqual(report["reason"], "missing_or_invalid_test_key")
+            self.assertEqual(report["actual_connection_attempts"], 0)
+
+    def test_requires_live_confirmation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            result = subprocess.run([sys.executable, str(SCRIPT), "--url", "ws://127.0.0.1:9/v1/realtime",
+                                     "--report-dir", directory], capture_output=True, text=True,
+                                    env=dict(os.environ, **{runner.KEY_ENV: KEY}))
+            self.assertEqual(result.returncode, 2)
+            report = json.loads(next(Path(directory).glob("run-*/report.json")).read_text())
+            self.assertEqual(report["reason"], "explicit_test_target_confirmation_required")
+            self.assertNotIn(KEY, result.stdout)
+
+
+class ReplayTests(unittest.IsolatedAsyncioTestCase):
+    async def run_fixture(self, fixture, *extra):
+        args = args_for(*extra)
+        async with serve(fixture, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            args.url = f"ws://127.0.0.1:{port}/v1/realtime"
+            cases, turns, connections = runner.prepare(args)
+            report = runner.report_base(args, cases, turns, connections)
+            # 'offline' evidence in unit tests, never claimed as a live pass.
+            report["mode"] = "offline_fixture"
+            code = await runner.execute(args, KEY, report, cases)
+        self.assertEqual(fixture.active, 0)
+        self.assertNotIn(KEY, json.dumps(report))
+        self.assertNotIn(SECRET, json.dumps(report))
+        return code, report
+
+    async def test_smoke_real_ws_fixture(self):
+        fixture = Fixture()
+        code, report = await self.run_fixture(fixture)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["status"], "PASS")
+        self.assertEqual(fixture.requests, 4)
+        self.assertEqual(report["actual_turn_send_attempts"], 4)
+        self.assertEqual(report["actual_response_create_attempts"], 4)
+        self.assertEqual(fixture.connections, 8)
+        self.assertEqual(report["actual_connection_attempts"], 8)
+        c01 = report["cases"][-1]
+        self.assertEqual(c01["checks"]["matching_distinct_answers"], 2)
+        self.assertTrue(c01["checks"]["observed_response_overlap"])
+
+    async def test_capacity_and_release(self):
+        fixture = Fixture(capacity=1)
+        code, report = await self.run_fixture(fixture, "--suite", "capacity", "--expect-capacity", "1")
+        self.assertEqual(code, 0, report)
+        self.assertEqual(fixture.requests, 0)
+        self.assertEqual(report["actual_connection_attempts"], 3)
+
+    async def test_missing_or_broken_ack_no_generation(self):
+        for fault, reason in (("missing_updated", "case_timeout"),
+                              ("unconfirmed_modality", "text_modality_unconfirmed"),
+                              ("unexpected_session_tools", "unexpected_session_tools")):
+            fixture = Fixture(fault=fault)
+            code, report = await self.run_fixture(fixture, "--case", "T01")
+            self.assertNotEqual(code, 0)
+            self.assertEqual(report["cases"][0]["reason"], reason)
+            self.assertEqual(fixture.requests, 0)
+
+    async def test_failure_regressions(self):
+        for fault, reason in (
+            ("bad_order", "response_out_of_order_or_foreign"),
+            ("foreign_id", "response_out_of_order_or_foreign"),
+            ("foreign_input", "foreign_input_reference"),
+            ("foreign_output_item", "foreign_output_item_id"),
+            ("after_text_done", "text_after_text_done"),
+            ("wrong_answer", "answer_mismatch"),
+            ("other_answer", "answer_mismatch"),
+            ("final_mismatch", "answer_mismatch"),
+            ("part_mismatch", "answer_mismatch"),
+            ("item_mismatch", "answer_mismatch"),
+            ("unexpected_audio", "unexpected_audio"),
+            ("unexpected_tool", "unexpected_tool"),
+            ("failed_terminal", "response_not_completed"),
+            ("late_delta", "late_response_event"),
+            ("duplicate_terminal", "late_response_event"),
+            ("server_error", "server_error"),
+        ):
+            with self.subTest(fault=fault):
+                fixture = Fixture(fault=fault)
+                code, report = await self.run_fixture(fixture, "--case", "T01")
+                self.assertEqual(code, 1, report)
+                self.assertEqual(report["cases"][0]["reason"], reason)
+                self.assertEqual(fixture.requests, 1)
+
+    async def test_missing_or_foreign_input_ack_blocks_create(self):
+        for fault, reason in (("missing_input_ack", "case_timeout"),
+                              ("foreign_user_ack", "foreign_user_item")):
+            fixture = Fixture(fault=fault)
+            code, report = await self.run_fixture(fixture, "--case", "T01")
+            self.assertEqual(code, 1, report)
+            self.assertEqual(report["cases"][0]["reason"], reason)
+            self.assertEqual(fixture.requests, 0)
+            self.assertEqual(report["actual_response_create_attempts"], 0)
+
+    async def test_concurrent_error_releases_siblings(self):
+        code, report = await self.run_fixture(Fixture(fault="foreign_id"), "--case", "C01")
+        self.assertEqual(code, 1, report)
+        self.assertEqual(report["cases"][0]["reason"], "response_out_of_order_or_foreign")
+
+    async def test_serial_lifecycles_not_claimed_as_overlap(self):
+        code, report = await self.run_fixture(Fixture(fault="serialized"), "--case", "C01")
+        self.assertEqual(code, 2, report)
+        self.assertEqual(report["cases"][0]["reason"], "response_overlap_not_observed")
+        self.assertEqual(report["cases"][0]["checks"]["matching_distinct_answers"], 2)
+
+    async def test_invalid_auth_cannot_pass(self):
+        code, report = await self.run_fixture(Fixture(fault="auth_accepts"), "--case", "P01")
+        self.assertEqual(code, 1, report)
+        self.assertEqual(report["cases"][0]["reason"], "unauthenticated_event")
+
+    async def test_wrong_capacity_fails(self):
+        # A target configured for two isn't a successful single-slot test.
+        code, report = await self.run_fixture(Fixture(capacity=2), "--suite", "capacity",
+                                              "--expect-capacity", "1", "--timeout", "1")
+        self.assertEqual(code, 1, report)
+        self.assertEqual(report["cases"][0]["reason"], "expected_capacity_rejection")
+
+    async def test_fail_fast_before_model_calls(self):
+        fixture = Fixture(fault="auth_accepts")
+        code, report = await self.run_fixture(fixture)
+        self.assertEqual(code, 1, report)
+        self.assertEqual(report["actual_turn_send_attempts"], 0)
+        self.assertEqual(fixture.requests, 0)
+        self.assertEqual(len(report["cases"]), 4)
+        self.assertEqual([r["status"] for r in report["cases"]], ["FAIL", "BLOCKED", "BLOCKED", "BLOCKED"])
+
+    async def test_no_redirect_with_bearer(self):
+        destination = Fixture()
+        async with serve(destination, "127.0.0.1", 0) as other:
+            target = f"ws://127.0.0.1:{other.sockets[0].getsockname()[1]}/v1/realtime"
+            def reject(connection, request):
+                return Response(302, "Found", Headers([("Location", target)]), b"")
+            async def should_not_open(ws):
+                self.fail("redirecting handshake upgraded")
+            async with serve(should_not_open, "127.0.0.1", 0, process_request=reject) as first:
+                args = args_for("--case", "T01")
+                args.url = f"ws://127.0.0.1:{first.sockets[0].getsockname()[1]}/v1/realtime"
+                cases, turns, conn = runner.prepare(args)
+                report = runner.report_base(args, cases, turns, conn)
+                code = await runner.execute(args, KEY, report, cases)
+            self.assertEqual(code, 2, report)
+            self.assertEqual(destination.connections, 0)
+            self.assertEqual(report["actual_connection_attempts"], 1)
+            self.assertEqual(report["actual_turn_send_attempts"], 0)
+
+    async def test_cli_entrypoint_and_report(self):
+        fixture = Fixture()
+        with tempfile.TemporaryDirectory() as directory:
+            async with serve(fixture, "127.0.0.1", 0) as server:
+                port = server.sockets[0].getsockname()[1]
+                child = await asyncio.create_subprocess_exec(sys.executable, str(SCRIPT),
+                    "--mode", "staging", "--confirm-test-target",
+                    "--url", f"ws://127.0.0.1:{port}/v1/realtime",
+                    "--case", "T01", "--report-dir", directory,
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                    env=dict(os.environ, **{runner.KEY_ENV: KEY}))
+                stdout, stderr = await asyncio.wait_for(child.communicate(), 10)
+            self.assertEqual(child.returncode, 0, stderr.decode())
+            evidence = json.loads(next(Path(directory).glob("run-*/report.json")).read_text())
+            self.assertEqual(evidence["status"], "PASS")
+            self.assertEqual(evidence["actual_turn_send_attempts"], 2)
+            self.assertNotIn(KEY, stdout.decode()+stderr.decode()+json.dumps(evidence))
+
+
+if __name__ == "__main__":
+    unittest.main()
