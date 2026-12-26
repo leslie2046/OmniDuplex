@@ -46,6 +46,10 @@
 - 待开发、开发中、待合入、已冻结，以及已实现但尚未通过全部验收的 Issue 均保持打开。验收不通过时继续整改。若因 PR 合并或自动化误关，AI 应重新打开并说明原因。
 - 仅当用户明确确认取消需求时，AI 才可记录取消依据并以 Not planned 关闭，不将取消记为已验收。关闭后保留 Project 卡片、PR 关联和历次验收记录，不因关闭改写验收状态。
 
+## Loki 日志排障
+
+- 排查已接入 OTEL Logs 的 Native Head、API Worker 或 GPU Stage 故障时，优先使用 [omniduplex-loki-diagnostics Skill](.agents/skills/omniduplex-loki-diagnostics/SKILL.md) 的只读有限查询；仅在用户实际授权且执行环境具备连接能力时读取。未配置、鉴权失败、缺少日志均不能当作已验证，禁止将凭据或原始会话数据写入仓库或交付记录。
+
 ## 文档与上下文控制
 
 - 按 [文档索引](docs/README.md) 选择当前任务相关的文档；不要默认读取 README 全文、全部 docs、历史 PR 或全部 HTML 原型。
