@@ -18,6 +18,8 @@ import wave
 
 import httpx
 
+from omniduplex_native.provider_observation import attach_error_detail, read_http_error_detail
+
 MAX_SECONDS = 30
 RATE = 16000
 MAX_PCM = MAX_SECONDS * RATE * 4
@@ -152,7 +154,8 @@ async def transcribe(config, wav, *, transport=None):
                         failure = (ApiASRRateLimited("ASR provider HTTP 429") if response.status_code == 429
                                    else ApiASRError("ASR provider request failed"))
                         failure.http_status = response.status_code
-                        raise failure
+                        detail, _ = await read_http_error_detail(response)
+                        raise attach_error_detail(failure, detail)
                     raw = bytearray()
                     async for chunk in response.aiter_bytes(chunk_size=8192):
                         if len(raw) + len(chunk) > MAX_RESPONSE:

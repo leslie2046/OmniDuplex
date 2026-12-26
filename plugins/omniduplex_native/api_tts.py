@@ -18,6 +18,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketException
 from websockets.protocol import State
 
+from omniduplex_native.provider_observation import ProviderObservation, safe_code, explicit_error_message, attach_error_detail, support_id
 from omniduplex_native.api_tts_profile import (
     MAX_TEXT, RATE, parameter_rules, provider_catalog, resolve_parameters, voice_profile,
 )
@@ -25,6 +26,14 @@ from omniduplex_native.api_tts_profile import (
 
 class TTSError(RuntimeError):
     """Provider failures that can be reported without exposing credentials."""
+
+
+def tts_failure(message, code, detail=None, error_type=None):
+    failure = TTSError(message)
+    failure.provider_code = safe_code(code)
+    failure.provider_message = explicit_error_message(detail)
+    failure.provider_error_type = safe_code(error_type)
+    return failure
 
 
 # Seed TTS 3.0 documents these error types/codes. Never log an arbitrary
@@ -65,6 +74,8 @@ class Seed3Failure(TTSError):
         self.http_status, self.close_code = http_status, close_code
         self.error_type = _seed3_field(detail.get("type"), SEED3_ERROR_TYPES) if detail is not None else None
         self.error_code = _seed3_field(detail.get("code"), SEED3_ERROR_CODES) if detail is not None else None
+        self.provider_message = explicit_error_message(detail.get("message")) if detail is not None else None
+        self.provider_request_id = support_id(detail.get("request_id")) if detail is not None else None
         param = detail.get("param") if detail is not None else None
         self.param = _seed3_field(param, SEED3_ERROR_FIELDS) if param is not None else None
 
@@ -216,6 +227,8 @@ class WebSocketTTS:
         self.connection = connection
         self.env = env
         self.ws = None
+        self._otel = None
+        self.reused = False
         self.managed = managed
         self.reuse_meta = {} if reuse_meta is None else reuse_meta
         self.reuse_enabled = profile.session_reuse
@@ -227,13 +240,38 @@ class WebSocketTTS:
             ws = self.connection.pop(self.profile.name, None)
             if ws is not None and ws.state is State.OPEN:
                 self.ws = ws
+                self.reused = True
+                if self._otel is not None:
+                    self._otel.connection_id = self.reuse_meta.get("connection_id")
+                    self._otel.emit("provider.connection.reused", reused=True)
                 return True
             if ws is not None:
                 await ws.close()
+                previous = self.reuse_meta.get("observation")
+                if previous is not None:
+                    previous.emit("provider.connection.closed", phase="retired")
         self.reuse_meta.clear()
-        self.ws = await connect(endpoint or self.profile.endpoint, additional_headers=headers,
-                                open_timeout=10, close_timeout=1, max_size=2**20, max_queue=4,
-                                proxy=None, ping_interval=None if self.reuse_enabled else 20)
+        self.reused = False
+        # Seed3 only: the exact request ID in a real upgrade, never a newly
+        # generated but unsent value on pool hit.
+        connection_id = support_id((headers or {}).get("X-Request-Id")) if self.profile.name == "volcengine_seed3" else None
+        try:
+            self.ws = await connect(endpoint or self.profile.endpoint, additional_headers=headers,
+                                    open_timeout=10, close_timeout=1, max_size=2**20, max_queue=4,
+                                    proxy=None, ping_interval=None if self.reuse_enabled else 20)
+        except Exception as exc:
+            if self._otel is not None:
+                status = exc.response.status_code if isinstance(exc, InvalidStatus) else None
+                if status is not None:
+                    self._otel.connection_id = connection_id
+                self._otel.emit("provider.connection.failed", phase="handshake", error_code=type(exc).__name__,
+                                http_status=status, error_type=type(exc).__name__, message=type(exc).__name__)
+            raise
+        if connection_id is not None:
+            self.reuse_meta["connection_id"] = connection_id
+        if self._otel is not None:
+            self._otel.connection_id = connection_id
+            self._otel.emit("provider.connection.opened", reused=False)
         return False
 
     def bearer(self):
@@ -274,6 +312,7 @@ class WebSocketTTS:
     async def release(self):
         if self.reuse_enabled and self.ws is not None and self.ws.state is State.OPEN and self.profile.name not in self.connection:
             self.reuse_meta["close"] = type(self).close_idle
+            self.reuse_meta["observation"] = self._otel
             self.connection[self.profile.name], self.ws = self.ws, None
         else:
             await self.cancel()
@@ -282,6 +321,8 @@ class WebSocketTTS:
         if self.ws is not None:
             ws, self.ws = self.ws, None
             await ws.close()
+            if self._otel is not None:
+                self._otel.emit("provider.connection.closed", phase="disconnect")
 
 
 class VllmTTS(WebSocketTTS):
@@ -317,7 +358,7 @@ class VllmTTS(WebSocketTTS):
         event = self.json(message)
         kind = event.get("type")
         if kind == "error" or (kind == "audio.done" and event.get("error")):
-            raise TTSError("vLLM TTS synthesis failed")
+            raise tts_failure("vLLM TTS synthesis failed", event.get("code"), event.get("message"), event.get("type"))
         if kind == "audio.start":
             if (self.audio_started or event.get("format") != "pcm"
                     or event.get("sample_rate", RATE) != RATE or event.get("channels", 1) != 1):
@@ -389,7 +430,10 @@ class QwenRealtimeTTS(WebSocketTTS):
         kind = event.get("type")
         if kind == "error" or (kind == "response.done"
                                and event.get("response", {}).get("status") in {"failed", "cancelled", "incomplete"}):
-            raise TTSError("Qwen Realtime TTS synthesis failed")
+            detail = event.get("error")
+            if not isinstance(detail, dict):
+                detail = ((event.get("response") or {}).get("status_details") or {}).get("error")
+            raise attach_error_detail(TTSError("Qwen Realtime TTS synthesis failed"), detail)
         return kind, base64.b64decode(event["delta"], validate=True) if kind == "response.audio.delta" else None
 
 
@@ -427,7 +471,7 @@ class DashScopeDuplexTTS(WebSocketTTS):
             return None, message
         header = self.json(message)["header"]
         if header.get("task_id") != self.task_id or header.get("event") == "task-failed":
-            raise TTSError("DashScope TTS task failed")
+            raise tts_failure("DashScope TTS task failed", header.get("error_code"), header.get("error_message"), header.get("event"))
         return header.get("event"), None
 
 
@@ -459,7 +503,8 @@ class MiniMaxTTS(WebSocketTTS):
         event = self.json(await self.recv())
         kind = event.get("event")
         if kind == "task_failed" or event.get("base_resp", {}).get("status_code", 0):
-            raise TTSError("MiniMax TTS task failed")
+            error = event.get("base_resp") or {}
+            raise tts_failure("MiniMax TTS task failed", error.get("status_code"), error.get("status_msg"), kind)
         if kind == "task_continued" and event.get("is_final") is True:
             self.segment_done.set()
         return kind, bytes.fromhex((event.get("data") or {}).get("audio") or "") if kind == "task_continued" else None
@@ -521,7 +566,7 @@ class XfyunCloneTTS(WebSocketTTS):
         header = event["header"]
         sid = header.get("sid")
         if header.get("code") != 0 or not sid or (self.sid is not None and self.sid != sid):
-            raise TTSError("Xfyun TTS session failed")
+            raise tts_failure("Xfyun TTS session failed", header.get("code"), header.get("message"))
         self.sid = sid
         audio = (event.get("payload") or {}).get("audio") or {}
         if audio.get("audio"):
@@ -602,7 +647,7 @@ class VolcengineTTS(WebSocketTTS):
         size = struct.unpack_from(">I", data, offset)[0]
         payload = data[offset+4:]
         if len(payload) != size or event in {51, 151, 153}:
-            raise TTSError("Volcengine TTS session failed")
+            raise tts_failure("Volcengine TTS session failed", event)
         return event, payload if kind == 11 and event == self.tts_response else None
 
 
@@ -774,6 +819,13 @@ class ResponseTTS:
             ok = False
             tail = b""
             total = 0
+            env = getattr(adapter, "env", {})
+            telemetry = ProviderObservation("tts", adapter.profile, "websocket",
+                                            credentials=(env.get(key) for key in ("OMNI_TTS_API_KEY", "OMNI_TTS_API_SECRET", "OMNI_TTS_API_APP_ID")),
+                                            private_inputs=(getattr(adapter, "instruct", None),))
+            adapter._otel = telemetry
+            telemetry.start()
+            outcome = "cancelled"
 
             async def feed():
                 nonlocal finishing, first_text, consumed_eof
@@ -785,6 +837,8 @@ class ResponseTTS:
                     if first_text:
                         await metric("tts_first_text", chars=len(text))
                         first_text = False
+                    if len(text) >= 4:
+                        telemetry.protect_input(text)
                     await adapter.append_text(text)
 
                 for text in pending:
@@ -808,8 +862,10 @@ class ResponseTTS:
                             played = True
                             replay.clear()
                             await metric("tts_first_audio")
+                            telemetry.result("audio_first", audio_bytes=end)
                         await audio(pcm[:end])
                         total += end
+                        telemetry.audio_progress(total)
                 if not finishing or tail or not total:
                     if isinstance(adapter, VolcengineSeed3TTS):
                         raise Seed3Failure("await_final", "premature_final" if not finishing
@@ -824,16 +880,25 @@ class ResponseTTS:
                     receiver = asyncio.create_task(receive())
                     await asyncio.gather(sender, receiver)
                     ok = True
+                    outcome = "success"
+                    telemetry.result("audio_final", audio_bytes=total)
+            except Exception as exc:
+                outcome = "timeout" if isinstance(exc, TimeoutError) or getattr(exc, "kind", None) == "timeout" else "failed"
+                telemetry.exception(exc, phase="synthesis", outcome=outcome)
+                raise
             finally:
                 tasks = [task for task in (sender, receiver) if task is not None]
                 for task in tasks:
                     if not task.done():
                         task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
-                if ok:
-                    await adapter.release()
-                else:
-                    await adapter.cancel()
+                try:
+                    if ok:
+                        await adapter.release()
+                    else:
+                        await adapter.cancel()
+                finally:
+                    telemetry.finish(outcome, reused=getattr(adapter, "reused", None))
 
         transport_errors = (TTSError, WebSocketException, httpx.HTTPError, OSError, ValueError, KeyError, TypeError)
         try:

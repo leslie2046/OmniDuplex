@@ -9,8 +9,12 @@ def main():
         raise SystemExit("Pass --deploy-config explicitly")
     config_path = Path(sys.argv[sys.argv.index("--deploy-config") + 1])
     config = yaml.safe_load(config_path.read_text())
-    from omniduplex_native.stage_otel import stage_process_logs
+    from omniduplex_native.stage_otel import stage_process_logs, stage_for
     pipeline = config.get("pipeline") if isinstance(config, dict) else None
+    # Internal identity inherited by Native engine core children. Explicitly
+    # overwrite inherited values; no new operator-facing environment settings.
+    os.environ["_OD_OTEL_LOG_PIPELINE"] = {"omniduplex_cascade_judged": "cascade", "aura_omni": "aura"}.get(pipeline, "")
+    os.environ["_OD_OTEL_LOG_STAGE"] = stage_for(pipeline, sys.argv) or ""
     with stage_process_logs(pipeline, sys.argv):
         run_config(config)
 
@@ -46,9 +50,24 @@ def run_config(config):
     logs = bool(component and "--headless" not in sys.argv and otel_logs.configure(component))
     if logs:
         otel_logs.emit(component, "runtime.started")
+    # Configure after upstream imports so upstream logging initialization
+    # cannot silently remove the scoped observer.
+    from omniduplex_native.stage_otel import OperationalScope, exception_details, stage_for
+    stage_role = stage_for(pipeline, sys.argv)
+    scope_component = "stage_" + stage_role if stage_role in otel_logs.STAGE_ROLES else component if logs else None
+    scope = OperationalScope(scope_component) if otel_logs.enabled() else None
     try:
         upstream_main()
+    except Exception as exc:
+        if logs:
+            error_type, message = exception_details(exc)
+            otel_logs.emit_detail(component, "runtime.error", phase="process",
+                                  error_code="head_uncaught_error", error_type=error_type,
+                                  message=message or "Native Head raised an uncaught exception")
+        raise
     finally:
+        if scope:
+            scope.finish()
         if logs:
             otel_logs.shutdown(component)
         if profile_dir is not None:
@@ -56,3 +75,4 @@ def run_config(config):
 
 if __name__ == "__main__":
     main()
+

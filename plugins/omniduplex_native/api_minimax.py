@@ -8,7 +8,7 @@ import json
 
 import httpx
 
-from omniduplex_native.api_llm import ApiLLMError, ApiLLMTimeout, ApiLLMNetworkError, ApiLLMProtocolError, ApiLLMOutput, StreamDiagnostics, http_error, sse_data, bounded_sse_lines
+from omniduplex_native.api_llm import ApiLLMError, ApiLLMTimeout, ApiLLMNetworkError, ApiLLMProtocolError, ApiLLMOutput, StreamDiagnostics, http_error, sse_data, bounded_sse_lines, provider_error
 
 
 def messages_payload(config, messages, tools, sampling):
@@ -103,7 +103,7 @@ async def stream_minimax(config, messages, *, tools=(), sampling=None, client=No
                         diag.phase = "sse_read"
                         continue
                     if kind == "error":
-                        raise ApiLLMError("Remote LLM returned an error")
+                        raise provider_error(event.get("error"))
                     if kind == "message_start":
                         if started or event["message"].get("content"):
                             raise ValueError

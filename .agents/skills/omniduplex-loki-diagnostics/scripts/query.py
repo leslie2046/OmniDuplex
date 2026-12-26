@@ -24,6 +24,16 @@ EVENTS = {
     "stage.exited": "Native GPU Stage process exit was observed",
     "stage.failed": "Native GPU Stage process reported a fixed failure code",
     "stage.routable": "Native Head observed a routable GPU Stage",
+    "provider.request.started": "Provider request started",
+    "provider.request.finished": "Provider request finished",
+    "provider.connection.opened": "Provider connection opened",
+    "provider.connection.reused": "Provider connection reused",
+    "provider.connection.closed": "Provider connection closed",
+    "provider.connection.failed": "Provider connection failed",
+    "provider.result": "Provider result received",
+    "provider.error": "Provider request failed",
+    "stage.error": "Native GPU Stage reported an error",
+    "runtime.error": "Native Head reported an error",
 }
 OUTCOMES = ("success", "closed", "session_closed", "empty", "failed", "cancelled",
             "timeout", "invalid", "too_large", "rate_limited", "network_error", "protocol_error")
@@ -32,6 +42,68 @@ COMPONENTS = ("cascade", "aura", "asr", "llm", "tts") + tuple("stage_" + s for s
 LEVELS = ("INFO", "WARN", "ERROR")
 ERRORS = ("stage_nonzero_exit", "stage_uncaught_error")
 MAX_BYTES = 1024 * 1024
+DETAIL_EVENTS = frozenset(e for e in EVENTS if e.startswith("provider.")) | {"stage.error", "runtime.error"}
+ERROR_EVENTS = frozenset({"provider.error", "provider.connection.failed", "stage.error", "runtime.error"})
+RESULT_KINDS = ("partial", "final", "audio_first", "audio_progress", "audio_final", "tool_calls")
+REQUEST_REF = re.compile(r"(?:provider|native)_[0-9a-f]{16}\Z")
+PROVIDER_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{7,63}\Z")
+CONNECTION_ID = re.compile(r"(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})\Z")
+CREDENTIAL_PREFIX = re.compile(r"(?i)^(?:sk-|ghp_|gho_|ghu_|ghs_|ghr_|glsa_|xox[baprs]-|AIza|AKIA|od_sk_|bearer|basic)")
+
+
+def clean_provider_id(value, secrets=(), *, connection=False):
+    # Explicit provider-support/transport IDs may legitimately be UUIDs/long
+    # hex strings. Do not apply general prose/blob matching to these two fields.
+    pattern = CONNECTION_ID if connection else PROVIDER_ID
+    if (isinstance(value, str) and pattern.fullmatch(value)
+            and not CREDENTIAL_PREFIX.search(value)
+            and not any(secret and secret in value for secret in secrets)):
+        return value
+    return None
+IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}\Z")
+SAFE_CODE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,95}\Z")
+# Defense in depth for untrusted stored data, not a guarantee that arbitrary human text is secret-free.
+# A value with credential/audio/blob/hidden-reasoning indicators is withheld in its entirety.
+SENSITIVE = re.compile(
+    r"(?i)(?:https?://|wss?://|data:[^,\s]{0,80};base64|data:audio|"
+    r"\b(?:bearer|basic)\s+\S+|\b(?:sk-|ghp_|glsa_|xox[baprs]-)[A-Za-z0-9_-]+|\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|"
+    r"-----BEGIN [A-Z ]+PRIVATE KEY-----|<(?:think|analysis|reasoning|system)(?:[ >])|"
+    r"\b(?:authorization|api[_-]?key|access[_-]?token|refresh[_-]?token|password|secret|credentials?|cookie|session[_-]?id|audio(?:[_-]?base64)?|pcm|wav|reasoning[_-]?content|system[_-]?prompt|tool[_-]?arguments)\s*[\"']?\s*[:=])"
+)
+BLOB = re.compile(r"(?:[A-Za-z0-9+/_=-]{32,}|(?:\b[0-9A-Fa-f]{2}\s+){16,}|(?:-?\d{1,6}\s*,\s*){16,})")
+
+
+def clean_detail(value, max_bytes, secrets=()):
+    if not isinstance(value, str) or not value or any(not c.isprintable() and c not in "\n\t" for c in value):
+        return None
+    if len(value.encode("utf-8")) > max_bytes:
+        return None
+    if (SENSITIVE.search(value) or BLOB.search(value)
+            or any(secret and secret in value for secret in secrets)):
+        return None
+    return value
+
+
+def clean_identifier(value, pattern, secrets=(), limit=64):
+    return clean_detail(value, limit, secrets) if isinstance(value, str) and pattern.fullmatch(value) else None
+
+
+def bounded_number(value, lower, upper):
+    if type(value) is int or (isinstance(value, str) and re.fullmatch(r"[0-9]{1,19}", value)):
+        n = int(value)
+        if lower <= n <= upper:
+            return n
+    return None
+
+
+def safe_bool(value):
+    if type(value) is bool:
+        return value
+    if isinstance(value, str) and value in ("true", "false"):
+        return value == "true"
+    return None
+
+
 ALIAS = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 
 
@@ -149,7 +221,11 @@ def parse(argv):
     p.add_argument("--event", choices=tuple(EVENTS))
     p.add_argument("--outcome", choices=OUTCOMES)
     p.add_argument("--stage", choices=STAGES)
-    p.add_argument("--error-code", choices=ERRORS)
+    p.add_argument("--error-code", help="Exact fixed/bounded error code (not full error text)")
+    p.add_argument("--request-ref", help="Exact synthetic provider_/native_ request reference")
+    p.add_argument("--provider-request-id", help="Exact safe provider support request ID, if observed")
+    p.add_argument("--connection-id", help="Exact safe actual connection ID, if observed")
+    p.add_argument("--include-content", action="store_true", help="Return bounded visible textual provider results only when specifically authorized")
     p.add_argument("--node", help="Known Collector alias; omit if node attribution unavailable")
     p.add_argument("--start", help="ISO 8601 with timezone; requires --end")
     p.add_argument("--end", help="ISO 8601 with timezone; requires --start")
@@ -160,6 +236,13 @@ def parse(argv):
         raise DiagnosticError("Query bounds: 1–60 minutes, 1–500 rows")
     if a.node and not ALIAS.fullmatch(a.node):
         raise DiagnosticError("Invalid node alias")
+    if a.error_code and not clean_identifier(a.error_code, SAFE_CODE):
+        raise DiagnosticError("Invalid error code")
+    if a.request_ref and not REQUEST_REF.fullmatch(a.request_ref):
+        raise DiagnosticError("Invalid synthetic request reference")
+    if ((a.provider_request_id and not clean_provider_id(a.provider_request_id))
+            or (a.connection_id and not clean_provider_id(a.connection_id, connection=True))):
+        raise DiagnosticError("Invalid provider support/connection ID")
     if bool(a.start) != bool(a.end):
         raise DiagnosticError("Supply both absolute start and end")
     end = utc_ns(a.end) if a.end else utc_ns(datetime.now(timezone.utc).isoformat())
@@ -170,13 +253,15 @@ def parse(argv):
              '{service_name=~"omniduplex-(' + "|".join(SERVICES) + ')"}')
     for field, value in (("severity_text", a.level), ("omniduplex_event", a.event),
                          ("omniduplex_outcome", a.outcome), ("omniduplex_stage", a.stage),
-                         ("omniduplex_error_code", a.error_code), ("omniduplex_node", a.node)):
+                         ("omniduplex_error_code", a.error_code), ("omniduplex_request_ref", a.request_ref),
+                         ("omniduplex_provider_request_id", a.provider_request_id),
+                         ("omniduplex_connection_id", a.connection_id), ("omniduplex_node", a.node)):
         if value:
             query += " | " + field + "=" + json.dumps(value)
-    return query, start, end, a.limit, a.node
+    return query, start, end, a.limit, a.node, a.include_content
 
 
-def selected_fields(fields, node):
+def selected_fields(fields, node, *, include_content=False, trusted_event=False, secrets=()):
     safe = {}
     for field, allowed in (
         ("service_name", tuple("omniduplex-" + s for s in SERVICES)),
@@ -195,10 +280,51 @@ def selected_fields(fields, node):
     # Report only the explicitly requested trusted alias, never arbitrary metadata.
     if node and fields.get("omniduplex_node") == node:
         safe["omniduplex_node"] = node
+    event = safe.get("omniduplex_event")
+    if trusted_event and event in DETAIL_EVENTS:
+        for field, pattern, limit in (("provider", IDENTIFIER, 48), ("model", IDENTIFIER, 128),
+                                      ("transport", IDENTIFIER, 16), ("phase", IDENTIFIER, 48),
+                                      ("error_type", IDENTIFIER, 64), ("error_code", IDENTIFIER, 64)):
+            key = "omniduplex_" + field
+            raw = fields.get(key)
+            if field == "error_code" and type(raw) is int and 0 <= raw <= 2**31 - 1:
+                raw = str(raw)
+            value = clean_identifier(raw, pattern, secrets, limit)
+            if value is not None:
+                safe[key] = value
+        for field, low, high in (("http_status", 100, 599), ("audio_bytes", 0, 1 << 40)):
+            key = "omniduplex_" + field
+            n = bounded_number(fields.get(key), low, high)
+            if n is not None:
+                safe[key] = n
+        ref = fields.get("omniduplex_request_ref")
+        if isinstance(ref, str) and REQUEST_REF.fullmatch(ref):
+            safe["omniduplex_request_ref"] = ref
+        if event.startswith("provider."):
+            for key in ("omniduplex_provider_request_id", "omniduplex_connection_id"):
+                provider_id = clean_provider_id(fields.get(key), secrets, connection=(key == "omniduplex_connection_id"))
+                if provider_id is not None:
+                    safe[key] = provider_id
+        for field in ("reused", "truncated"):
+            key = "omniduplex_" + field
+            value = safe_bool(fields.get(key))
+            if value is not None:
+                safe[key] = value
+        kind = fields.get("omniduplex_result_kind")
+        if event == "provider.result" and isinstance(kind, str) and kind in RESULT_KINDS:
+            safe["omniduplex_result_kind"] = kind
+            if (kind in ("partial", "final") and "omniduplex_text" in fields
+                    and safe.get("service_name") in ("omniduplex-asr-api", "omniduplex-llm-api")
+                    and fields.get("omniduplex_component") in (None, "asr", "llm")):
+                value = clean_detail(fields.get("omniduplex_text"), 2048, secrets) if include_content else None
+                safe["omniduplex_text"] = value if value is not None else "[content withheld]"
+        if event in ERROR_EVENTS and "omniduplex_message" in fields:
+            value = clean_detail(fields.get("omniduplex_message"), 512, secrets)
+            safe["omniduplex_message"] = value if value is not None else "[message withheld]"
     return safe
 
 
-def safe_rows(payload, start, end, limit, node):
+def safe_rows(payload, start, end, limit, node, include_content=False, secrets=()):
     if not isinstance(payload, dict) or payload.get("status") != "success":
         raise DiagnosticError("Unexpected Loki response status")
     data = payload.get("data")
@@ -220,8 +346,11 @@ def safe_rows(payload, start, end, limit, node):
                 continue
             fields = dict(stream["stream"])
             if len(value) >= 3 and isinstance(value[2], dict):
-                fields.update(value[2])
-            safe = selected_fields(fields, node)
+                fields.update({k: v for k, v in value[2].items() if k != "service_name"})
+            event = fields.get("omniduplex_event")
+            trusted_event = isinstance(event, str) and event in EVENTS and value[1] == EVENTS[event]
+            safe = selected_fields(fields, node, include_content=include_content,
+                                   trusted_event=trusted_event, secrets=secrets)
             if "service_name" not in safe:
                 continue
             # Never print raw body or unknown metadata, even for matching service.
@@ -233,8 +362,10 @@ def safe_rows(payload, start, end, limit, node):
 
 
 def run(argv, env):
-    query, start, end, limit, node = parse(argv)
+    query, start, end, limit, node, include_content = parse(argv)
     u, headers, ca, prefix = config(env)
+    auth = headers.get("Authorization", "")
+    secrets = (auth, auth.partition(" ")[2], headers.get("X-Api-Key", ""))
     # Explicit endpoint only; stdlib direct connection has no proxies or redirects.
     # TLS uses OS trust or an operator-supplied CA; verification cannot be disabled.
     conn = None
@@ -261,7 +392,7 @@ def run(argv, env):
             result = json.loads(body)
         except (UnicodeError, ValueError, RecursionError):
             raise DiagnosticError("Invalid Loki JSON response") from None
-        rows, seen = safe_rows(result, start, end, limit, node)
+        rows, seen = safe_rows(result, start, end, limit, node, include_content, secrets)
         return {"start_ns": str(start), "end_ns": str(end), "rows": rows,
                 "returned": len(rows), "source_rows": seen, "possibly_truncated": seen >= limit}
     except (OSError, http.client.HTTPException, ValueError):

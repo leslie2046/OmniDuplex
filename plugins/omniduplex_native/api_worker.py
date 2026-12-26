@@ -14,6 +14,7 @@ from starlette.routing import Route
 from starlette.requests import ClientDisconnect
 
 from omniduplex_native import otel_logs
+from omniduplex_native.provider_observation import ProviderObservation
 from omniduplex_native.api_capacity import Admission, DEFAULT_CAPACITY, capacity_from_env
 from omniduplex_native.api_request_metrics import RequestMetrics
 from omniduplex_native.api_llm import ApiLLMError, ApiLLMTimeout, ApiLLMOutput, stream_chat
@@ -84,12 +85,16 @@ def create_app(resolver, provider_stream=stream_chat, *, max_concurrent=None):
         async def events():
             nonlocal outcome
             previous_text = ""
+            telemetry = None
             try:
                 with observation.phase("route_resolve"):
                     route = data.get("route")
                     if not managed_route(route):
                         raise ApiLLMError("Managed API route required")
                     selected = await resolver.select(route)
+                telemetry = ProviderObservation("llm", selected, "http",
+                                                private_inputs=(m.get("content") for m in messages if m.get("role") in ("system", "user", "tool")))
+                telemetry.start()
                 with observation.phase("provider_total"):
                     async with aclosing(provider_stream(selected, messages, tools=tools, sampling=sampling)) as stream:
                         async for output in stream:
@@ -99,7 +104,12 @@ def create_app(resolver, provider_stream=stream_chat, *, max_concurrent=None):
                             if event["text"]:
                                 observation.visible_text()
                             if output.finish_reason is not None:
+                                telemetry.result("final", text=output.text)
+                                if output.tool_calls:
+                                    telemetry.result("tool_calls")  # no tool IDs, arguments or reasoning
                                 outcome = "success"
+                            elif event["text"]:
+                                telemetry.partial(output.text)
                             yield json.dumps(event, ensure_ascii=False) + "\n"
                             if output.finish_reason is not None:
                                 return
@@ -107,6 +117,8 @@ def create_app(resolver, provider_stream=stream_chat, *, max_concurrent=None):
             except ApiLLMError as exc:
                 outcome = getattr(exc, "outcome", "failed")
                 fields = getattr(exc, "diagnostics", ("worker", None, None, None, "none", type(exc).__name__))
+                if telemetry is not None:
+                    telemetry.exception(exc, phase="provider_stream", outcome=outcome)
                 last_role = messages[-1]["role"]
                 if last_role not in ("assistant", "user", "tool", "system"):
                     last_role = "unknown"
@@ -116,9 +128,14 @@ def create_app(resolver, provider_stream=stream_chat, *, max_concurrent=None):
                     outcome, len(tools), last_role, *fields,
                 )
                 yield json.dumps({"error": str(exc)}) + "\n"
-            except Exception:
+            except Exception as exc:
                 outcome = "failed"
+                if telemetry is not None:
+                    telemetry.exception(exc, phase="provider_stream")
                 yield json.dumps({"error": "Remote LLM request failed"}) + "\n"
+            finally:
+                if telemetry is not None:
+                    telemetry.finish(outcome)
 
         class OwnedResponse(StreamingResponse):
             async def __call__(self, scope, receive, send):

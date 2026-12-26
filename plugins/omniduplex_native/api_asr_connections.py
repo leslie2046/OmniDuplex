@@ -43,6 +43,7 @@ class ProviderSocket:
     retired: set = field(default_factory=set)
     doomed: bool = False
     close_task: asyncio.Task | None = None
+    observation: object | None = field(default=None, repr=False)
 
     @property
     def usable(self):
@@ -66,8 +67,11 @@ class ProviderSocket:
                 finally:
                     try:
                         await self.context.__aexit__(None, None, None)
-                    except Exception:
-                        pass
+                        if self.observation is not None:
+                            self.observation.emit("provider.connection.closed", phase="disconnect")
+                    except Exception as exc:
+                        if self.observation is not None:
+                            self.observation.error(phase="close", code=type(exc).__name__, message="socket_close_failed")
             self.close_task = asyncio.create_task(dispose())
         await asyncio.shield(self.close_task)
 

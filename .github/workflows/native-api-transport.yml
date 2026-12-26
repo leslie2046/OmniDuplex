@@ -51,10 +51,13 @@ on:
       - 'tests/test_api_*.py'
       - 'plugins/omniduplex_native/otel_logs.py'
       - 'plugins/omniduplex_native/stage_otel.py'
+      - 'plugins/omniduplex_native/patch_stage_otel.py'
+      - 'plugins/omniduplex_native/provider_observation.py'
       - 'plugins/omniduplex_native/launch.py'
       - 'plugins/omniduplex_native/telemetry.py'
       - 'deploy/otel/**'
       - 'tests/test_otel_logs.py'
+      - 'tests/test_otel_rich_logs.py'
       - 'plugins/omniduplex_native/request_trace.py'
       - 'plugins/omniduplex_native/patch_request_trace.py'
       - 'tests/test_request_trace.py'
@@ -107,7 +110,9 @@ jobs:
           done
           touch "$root/vllm_omni/__init__.py"
           export PYTHONPATH="plugins:$root"
+          python -m omniduplex_native.patch_stage_otel
           python -m omniduplex_native.patch_inference_capacity
+          python -m omniduplex_native.patch_stage_otel
           python -m omniduplex_native.patch_inference_capacity
           python -m omniduplex_native.patch_listen_only
           python -m omniduplex_native.patch_barge_gate
@@ -142,6 +147,9 @@ jobs:
         env:
           PYTHONPATH: plugins
       - run: python -m unittest discover -s tests -p test_otel_logs.py -v
+        env:
+          PYTHONPATH: plugins
+      - run: python -m unittest discover -s tests -p test_otel_rich_logs.py -v
         env:
           PYTHONPATH: plugins
       - run: sh -n scripts/_stages.sh
@@ -180,3 +188,4 @@ jobs:
           runtime = asr_route_for_update(event["session"]["extra_body"], {}, key)
           assert json.loads(runtime[ASR_INFO])["parameters"] == values
           PY
+

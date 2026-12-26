@@ -93,6 +93,7 @@ class LokiDeploymentAssetsTest(unittest.TestCase):
             for env in envs:
                 self.assertEqual(env.get("OTEL_EXPORTER_OTLP_HEADERS"), "${OTEL_EXPORTER_OTLP_HEADERS:-}")
                 self.assertEqual(env.get("OTEL_EXPORTER_OTLP_LOGS_HEADERS"), "${OTEL_EXPORTER_OTLP_LOGS_HEADERS:-}")
+                self.assertEqual(env.get("OMNI_OTEL_CONTENT_LOGS_ENABLED"), "${OMNI_OTEL_CONTENT_LOGS_ENABLED:-0}")
 
 
 @unittest.skipIf(ExportLogsServiceRequest is None, "optional OpenTelemetry SDK not installed")
@@ -511,3 +512,4 @@ class LogsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
