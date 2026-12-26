@@ -146,6 +146,48 @@ class HeadLifecycle(IsolatedAsyncioTestCase):
         self.buffer._maybe_segment(turn, B(should_commit=True,speech_active=False,frame_speech=(False,)*20))
         self.assertEqual(calls, [True])
 
+    async def test_early_stop_then_continue_same_live_stream_and_commit(self):
+        from omniduplex_native.semantic_interrupt_runner import EarlyOwner, RunnerSemanticInterrupt, RUNTIME
+        from unittest.mock import Mock, AsyncMock
+        r = self.runner
+        r.session.runtime_config[RUNTIME] = True
+        r.session.config_revision = 1
+        r.session.active_response_id = "old-reply"
+        r.session.last_response_id = "old-reply"
+        r._input_clock = None
+        r.model_state = B(audio_buffer=self.buffer, input_since_commit=True, speech_since_commit=True)
+        async def stop(event, decision):
+            self.assertEqual(decision, {"cancel_reason":"semantic_early_interrupt", "preserve_live_input":True})
+            r.session.epoch += 1
+            r.session.active_response_id = None
+            return True
+        r._barge_in_for_overlap = stop
+        r._start_append = AsyncMock()
+        bridge = r._semantic_interrupt = RunnerSemanticInterrupt(
+            r, B(assistant_playback_active=lambda _:False), lambda *_:None)
+        # Simulate authorised native mailbox verdict without provider/LLM.
+        bridge.early = B(reset=Mock(), observe=Mock(), is_current=lambda _:True)
+        self.projector.active_input_item_id = "item1"
+        bridge.note_events([B(wire_type="input_audio_buffer.speech_started", item_id="item1")])
+        self.accepted(b"a"*2048,onset=True)
+        stream = self.streams[0]
+        stream.on_partial("请停一下")
+        owner = bridge.early_owner
+        self.assertEqual(owner, EarlyOwner(bridge.owner(),"item1","old-reply",id(self.buffer._live),ROUTE))
+        self.assertTrue(await bridge.early_stop(B(owner=owner,revision=1,text="请停一下")))
+        self.assertEqual(r.session.epoch,2)
+        self.assertFalse(stream.cancelled)
+        self.assertEqual(len(self.streams),1)
+        self.accepted(b"b"*2048)
+        self.assertEqual(b"".join(stream.raw), b"a"*2048+b"b"*2048)
+        self.assertFalse(bridge.commit({"type":"input_audio_buffer.commit"},input_id="item1",create_response=True))
+        payload = self.commit("item1")
+        stream.final.set()
+        self.assertEqual(await committed_recognition(self.buffer, ROUTE, payload),"真实文本")
+        self.assertEqual(stream.finishes,1)
+        self.assertEqual(r._start_append.await_count,0)
+        self.assertFalse(await bridge.early_stop(B(owner=owner,revision=1,text="请停一下")))
+
     async def test_onset_precedes_barge_gate_and_continuous_partial_final_same_item(self):
         prefix = b"p" * 2048
         self.buffer.note_dropped_prefix(self.runner, self.payload(prefix, False),
@@ -365,6 +407,44 @@ class LocalSampling(TestCase):
 
 class PinnedHeadPath(IsolatedAsyncioTestCase):
     """Exercise the actual patched append path without loading GPU runtime."""
+    async def test_actual_early_barge_preserves_pcm_and_input_flags(self):
+        import ast
+        from unittest.mock import Mock, AsyncMock
+        from pathlib import Path
+        root=os.environ.get("OMNI_ASR_PINNED_SOURCE")
+        if not root:
+            import vllm_omni
+            root=str(Path(vllm_omni.__file__).parent)
+        path=Path(root)/"engine/duplex/session/runner.py"
+        tree=ast.parse(path.read_text())
+        cls=next(x for x in tree.body if isinstance(x,ast.ClassDef) and x.name=="DuplexSessionRunner")
+        cls.body=[x for x in cls.body if isinstance(x,ast.AsyncFunctionDef) and x.name=="_barge_in_for_overlap"]
+        ns={"helpers": B(assistant_playback_active=lambda _:True)}
+        exec(compile(ast.fix_missing_locations(ast.Module(body=[cls],type_ignores=[])),str(path),"exec"),ns)
+        r=ns["DuplexSessionRunner"]()
+        r.session=B(fence=B(epoch=3),epoch=3,reset_overlap_speech=Mock())
+        r.model_state=B(audio_buffer=B(clear_force_listen=Mock(),clear=Mock()),
+                        input_since_commit=True,speech_since_commit=True)
+        r.tasks=B(cancel_append_tasks=AsyncMock(return_value=True),active_response_task=object())
+        r.run=B(closing=False,stream_request_id=None)
+        r._input_clock=None
+        r.model=B(cancel_data_plane_stream=Mock(return_value=False),signal_cancel_fence=AsyncMock(return_value=True))
+        r._interrupt_resident_response=AsyncMock(return_value=False)
+        async def cancel(task,*,reason):
+            self.assertEqual(reason,"semantic_early_interrupt")
+            r.session.epoch=4
+            return True
+        r._cancel_active_response=cancel
+        r._settle_cancelled_units=Mock()
+        self.assertTrue(await r._barge_in_for_overlap({},{"cancel_reason":"semantic_early_interrupt","preserve_live_input":True}))
+        self.assertEqual(r.session.epoch,4)
+        self.assertTrue(r.model_state.speech_since_commit)
+        self.assertTrue(r.model_state.input_since_commit)
+        r.model_state.audio_buffer.clear.assert_not_called()
+        r.model_state.audio_buffer.clear_force_listen.assert_not_called()
+        r.session.reset_overlap_speech.assert_not_called()
+        self.assertIsNone(r.tasks.active_response_task)
+
     async def test_actual_runner_starts_at_onset_not_gate_threshold(self):
         import ast
         import uuid

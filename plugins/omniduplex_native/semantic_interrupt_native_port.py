@@ -154,13 +154,16 @@ class NativeSemanticProbeStages:
             and session.config_revision == probe.owner.config_revision
         )
 
-    async def _submit(self, probe: Probe, stage_id: int, prompt: Mapping[str, Any]) -> Any:
+    async def _submit(self, probe: Probe, stage_id: int, prompt: Mapping[str, Any], *,
+                      sampling_transform=None, observe=True, request_role="auxiliary-semantic") -> Any:
         if self.waiting or not self._is_current(probe):
             raise RuntimeError("semantic_probe_not_current")
         session, stage_port, manager = self.ctx.session, self.ctx.stage_port, self.ctx.manager
         fence = session.fence
-        request_id = self.bindings.request_id(fence, f"auxiliary-semantic-{uuid.uuid4().hex}")
+        request_id = self.bindings.request_id(fence, f"{request_role}-{uuid.uuid4().hex}")
         stage_sampling = tuple(manager.sampling_params_for(session))
+        if sampling_transform is not None:
+            stage_sampling = sampling_transform(stage_sampling, stage_id)
         context = self.bindings.context(
             request_id=request_id, session_id=session.session_id, fence=fence,
             stage_id=stage_id, final_stage_id=stage_id,
@@ -183,8 +186,9 @@ class NativeSemanticProbeStages:
             result = await slot.done
             if not self._is_current(probe):
                 raise RuntimeError("semantic_probe_not_current")
-            self._observed(request_id, stage_id, slot.submitted_at, slot.finished_at)
-            if getattr(session, "runtime_config", {}).get(ENABLED) is True:
+            if observe:
+                self._observed(request_id, stage_id, slot.submitted_at, slot.finished_at)
+            if observe and getattr(session, "runtime_config", {}).get(ENABLED) is True:
                 try:
                     self._observe_io(request_id, stage_id, prompt,
                                      (self.asr_text if stage_id == self.asr_stage else self.judge_text)(result))

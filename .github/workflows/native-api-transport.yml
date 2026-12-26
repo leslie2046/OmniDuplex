@@ -27,6 +27,7 @@ on:
       - 'plugins/omniduplex_native/patch_empty_asr_turn.py'
       - 'plugins/omniduplex_native/*provider_turn_failure.py'
       - 'plugins/omniduplex_native/*semantic_interrupt*.py'
+      - 'plugins/omniduplex_native/early_interruption*.py'
       - 'tests/test_semantic_interrupt*.py'
       - 'plugins/omniduplex_native/patch_console_output_modes.py'
       - 'tests/test_console_output_modes.py'
