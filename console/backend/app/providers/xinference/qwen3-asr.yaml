@@ -8,4 +8,5 @@ features:
 - multilingual
 model_properties:
   mode: transcription
+  asr_mode: non_streaming
 parameter_rules: []

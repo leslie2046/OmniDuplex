@@ -10,8 +10,9 @@ from .api_binding import Binding, MANAGED_REF, is_local
 from .models import ModelProvider, ProviderModel
 from .provider_credentials import CredentialError, decrypt, model_identity
 from .provider_presets import configured
+from .asr_parameters import STREAM_MODEL, streaming_model, validated_asr
 
-ASR_PRESETS = frozenset(("siliconflow", "vllm", "xinference"))
+ASR_PRESETS = frozenset(("siliconflow", "vllm", "xinference", "volcengine"))
 ASR_REF = "asr:"
 ASR_ROUTE = re.compile(r"oda_[0-9a-f]{60}")
 
@@ -27,8 +28,18 @@ def available_asr(db, cfg, model_id=None):
     if model_id is not None:
         query = query.where(ProviderModel.id == model_id)
     for m, p in db.execute(query.order_by(ModelProvider.name, ProviderModel.alias, ProviderModel.id)):
-        if not configured(p, m):
+        if (not configured(p, m) or (p.preset_id == "volcengine" or m.model_id == STREAM_MODEL)
+                and not streaming_model(p.preset_id, m.model_id)):
             continue
+        if streaming_model(p.preset_id, m.model_id):
+            try:
+                credential = decrypt(cfg.provider_key_dir, p.issuer,
+                    model_identity(p.id, m.id) if m.credential_ciphertext else p.id,
+                    m.credential_ciphertext or p.credential_ciphertext)
+            except CredentialError:
+                continue
+            if not credential or credential.lstrip().startswith("{"):
+                continue
         snapshot = json.dumps([cfg.oidc_issuer, p.id, p.version, m.id, m.version,
             p.preset_id, p.base_url, p.credential_ciphertext, m.model_id,
             m.credential_ciphertext, cfg.cascade_managed_upstream], separators=(",", ":")).encode()
@@ -47,8 +58,8 @@ def resolve_asr(db, cfg, app, llm_binding):
 
 
 def managed_asr_config(db, cfg, descriptor):
-    if (not isinstance(descriptor, dict) or set(descriptor) != {"route", "connection_ref", "model_id"}
-            or not all(isinstance(v, str) for v in descriptor.values())
+    if (not isinstance(descriptor, dict) or set(descriptor) not in ({"route", "connection_ref", "model_id"}, {"route","connection_ref","model_id","parameters"})
+            or not all(isinstance(descriptor.get(k), str) for k in ("route","connection_ref","model_id"))
             or not ASR_ROUTE.fullmatch(descriptor["route"])
             or not descriptor["connection_ref"].startswith(ASR_REF)
             or not 1 <= len(descriptor["model_id"]) <= 120):
@@ -71,4 +82,16 @@ def managed_asr_config(db, cfg, descriptor):
             m.credential_ciphertext or p.credential_ciphertext)
     except CredentialError:
         return None
-    return {"provider": p.preset_id, "base_url": p.base_url, "model": m.model_id, "api_key": key}
+    result = {"provider": p.preset_id, "base_url": p.base_url, "model": m.model_id, "api_key": key}
+    if streaming_model(p.preset_id, m.model_id):
+        if key.lstrip().startswith("{") or "parameters" not in descriptor:
+            return None
+        try:
+            result["parameters"] = validated_asr(p.preset_id, m.model_id, descriptor["parameters"])
+        except ValueError:
+            return None
+        if result["parameters"] != descriptor["parameters"]:
+            return None
+    elif "parameters" in descriptor:
+        return None
+    return result

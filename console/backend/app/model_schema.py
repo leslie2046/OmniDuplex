@@ -33,6 +33,7 @@ class Properties(BaseModel):
     context_size: int | None = Field(default=None, gt=0)
     file_upload_limit: int | None = Field(default=None, gt=0)
     supported_file_extensions: str | None = None
+    asr_mode: Literal["streaming", "non_streaming"] | None = None
 
 
 class ModelProfile(BaseModel):
@@ -42,6 +43,7 @@ class ModelProfile(BaseModel):
     overrides: dict[str, Rule] = Field(default_factory=dict)
     label: Localized | None = None
     model_properties: Properties | None = None
+    asr_parameters: list["Parameter"] = Field(default_factory=list)
 
 
 class Parameter(BaseModel):
@@ -84,6 +86,8 @@ class Preset(BaseModel):
 def compile_profile(entry: Preset, base: ModelProfile, rules: dict[str, Rule]) -> ModelProfile:
     if (entry.model_type == "llm") != (entry.model_properties.mode == "chat"):
         raise ValueError("model type does not match mode")
+    if entry.model_properties.asr_mode and entry.model_type != "speech2text":
+        raise ValueError("asr mode requires speech2text")
     if set(entry.features) - FEATURES.keys():
         raise ValueError("unknown model feature")
     profile = ModelProfile(features=[FEATURES[f] for f in entry.features], parameters=[],
@@ -98,6 +102,13 @@ def compile_profile(entry: Preset, base: ModelProfile, rules: dict[str, Rule]) -
                 raise ValueError(f"ambiguous upstream parameter: {param.name}")
             if param.options and param.default is not None and param.default not in param.options:
                 raise ValueError(f"invalid upstream option: {param.name}")
+            if entry.model_type == "speech2text" and entry.model_properties.asr_mode == "streaming":
+                if (not param.label or param.type not in {"string", "boolean"} or param.required
+                        or param.type == "string" and (not param.options or len(set(param.options)) != len(param.options))
+                        or param.type == "boolean" and (type(param.default) is not bool or param.options is not None)
+                        or any(value is not None for value in (param.min, param.max, param.step))):
+                    raise ValueError(f"invalid ASR parameter: {param.name}")
+                profile.asr_parameters.append(param)
             continue
         key = param.use_template
         if (key not in base.parameters or key in profile.overrides

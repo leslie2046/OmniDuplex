@@ -11,5 +11,6 @@ model_properties:
   file_upload_limit: 50
   supported_file_extensions: mp3,wav
   mode: transcription
+  asr_mode: non_streaming
 reference: models/siliconflow/models/speech2text/qwen3-asr-1.7b.yaml
 parameter_rules: []

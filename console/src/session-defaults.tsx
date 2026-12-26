@@ -40,7 +40,7 @@ function ModelName({item,empty,label,identity}:{item?:Choice;empty:string;label?
   const provider=item?.provider_name||'本地推理'
   const logo=providerPresets.find(p=>p.id===item?.preset_id)?.logo||presetFor(provider)?.logo
   return <span className="cfgName" title={identity??item?.model_id}>{logo?<img src={logo} alt=""/>:<Icon name={item&&item.provider_name!=='本地推理'?'Cloud':'Blocks'}/>}
-    <span>{label??(item?modelName(item):empty)}</span></span>
+    <span>{label??(item?modelName(item):empty)}</span>{item?.profile?.model_properties?.asr_mode==="streaming"&&<Tag>STREAM-ASR</Tag>}</span>
 }
 
 function Parameters({remoteAsr,view,profile,spec,defaults,onApply,stage,identity}:{identity?:string;remoteAsr:boolean;view:DefaultsView;profile:Schema['ModelProfile'];spec:Catalog;defaults:Defaults;onApply:(next:Defaults)=>void;stage:Stage}){
@@ -82,6 +82,14 @@ function Parameters({remoteAsr,view,profile,spec,defaults,onApply,stage,identity
       <Button type="primary" disabled={invalid} onClick={()=>onApply(values)}>确定</Button></div>
     </>}
   </div>
+}
+
+function AsrParameters({profile,values,onApply}:{profile:Schema["ModelProfile"];values:NonNullable<Defaults["asr_parameters"]>;onApply:(values:NonNullable<Defaults["asr_parameters"]>)=>void}){
+  const schema=profile.asr_parameters??[]
+  const [draft,setDraft]=useState(values)
+  const update=(name:string,value:string|boolean|number)=>setDraft(previous=>{const next={...previous};if(value==="")delete next[name];else next[name]=value;return next})
+  const invalid=schema.some(p=>["int","float"].includes(p.type)&&draft[p.name]!=null&&(typeof draft[p.name]!=="number"||!Number.isFinite(draft[p.name])||Number(draft[p.name])<Number(p.min)||Number(draft[p.name])>Number(p.max)||(p.type==="int"&&!Number.isInteger(draft[p.name]))))
+  return <div className="cfgParams appForm"><div className="cfgScroll">{schema.map(p=><Row key={p.name} title={p.label?.zh_Hans??p.name} hint={p.help?.zh_Hans??("默认 "+(p.default??"供应商默认"))}>{p.type==="boolean"?<Switch aria-label={p.label?.zh_Hans??p.name} checked={Boolean(draft[p.name]??p.default)} onChange={checked=>update(p.name,checked)}/>:["int","float"].includes(p.type)?<Input type="number" aria-label={p.label?.zh_Hans??p.name} min={p.min??undefined} max={p.max??undefined} step={p.step??undefined} value={draft[p.name]==null?String(p.default??""):String(draft[p.name])} onChange={e=>update(p.name,e.target.valueAsNumber)}/>:<Select aria-label={p.label?.zh_Hans??p.name} value={String(draft[p.name]??p.default??"")} options={[...(p.default==null?[{value:"",label:"供应商默认"}]:[]),...(p.options??[]).map(v=>({value:v,label:p.name==="delay"?({low:"低延迟",medium:"均衡",high:"高准确率"}[v]??v):v}))]} onChange={v=>update(p.name,v)}/>}</Row>)}</div><div className="appFormActions"><Button type="link" onClick={()=>setDraft({})}>恢复默认值</Button><Button type="primary" disabled={invalid} onClick={()=>onApply(draft)}>确定</Button></div></div>
 }
 
 function LocalTtsSettings({draft,service,onApply}:{draft:Draft;service?:Defaults;onApply:(defaults:Defaults)=>void}){
@@ -166,23 +174,26 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
     const source=llm?llms:asrs
     const id=llm?draft.provider_model_id:asr?draft.asr_model_id:null
     const selected=llm?llmChoice:editable?asrs.data?.find(m=>m.id===id):undefined
-    const profile=selected?.profile??spec.profiles[llm?app.model:stage]
+    const localAsrEditable=asr&&!id&&api&&view.local_asr_options_supported===true&&raw("asr",{asr_model_id:null})==="Qwen/Qwen3-ASR-1.7B"&&!!spec.profiles.local_asr
+    const localProfile=localAsrEditable?{...spec.profiles.local_asr,asr_parameters:spec.profiles.local_asr.asr_parameters?.map(p=>({...p,default:view.stage_defaults.asr?.[p.name]??p.default}))}:undefined
+    const profile=selected?.profile??localProfile??spec.profiles[llm?app.model:stage]
     const localASR=local('asr',{asr_model_id:null})
     const options=llm?llmOptions.map(m=>({value:m.id,label:<ModelName item={m} label={llmChoiceName(m,inventory)} identity={llmChoiceId(m,inventory)} empty=""/>})):
       [{value:'',label:<ModelName empty={localASR} identity={raw('asr',{asr_model_id:null})}/>},...(asrs.data??[]).map(m=>({value:m.id,label:<ModelName item={m} empty=""/>}))]
     if(asr&&id&&!selected)options.push({value:id,label:<span>当前绑定不可用</span>})
     function select(value:string){
       setOpen(undefined)
-      if(asr)return change({asr_model_id:value||null})
+      if(asr)return change({asr_model_id:value||null,defaults:{...draft.defaults,asr_parameters:null}})
       const choice=llmOptions.find(m=>m.id===value)
       if(!choice)return
       const next={...draft.defaults}
       for(const k of spec.profiles['cascade'].parameters)delete next[k as keyof Defaults]
       change({provider_model_id:choice.binding_id,defaults:next})
     }
-    const parameters=<Parameters identity={selected?(llm&&llmChoice?llmChoiceName(llmChoice,inventory):modelName(selected)):id?undefined:local(stage)} remoteAsr={asr&&!!id} view={view} key={stage+String(id)} stage={stage} profile={profile} spec={spec} defaults={draft.defaults} onApply={defaults=>{change({defaults});setOpen(undefined)}}/>
-    const readonly=!profile.parameters.length
-    const canSetParameters=!llm||!api||!!llmChoice
+    const streaming=asr&&profile.model_properties?.asr_mode==="streaming"
+    const parameters=streaming||localAsrEditable?<AsrParameters key={String(id)} profile={profile} values={draft.defaults.asr_parameters??{}} onApply={values=>{change({defaults:{...draft.defaults,asr_parameters:values}});setOpen(undefined)}}/>:<Parameters identity={selected?(llm&&llmChoice?llmChoiceName(llmChoice,inventory):modelName(selected)):id?undefined:local(stage)} remoteAsr={asr&&!!id} view={view} key={stage+String(id)} stage={stage} profile={profile} spec={spec} defaults={draft.defaults} onApply={defaults=>{change({defaults});setOpen(undefined)}}/>
+    const readonly=!streaming&&!localAsrEditable&&!profile.parameters.length
+    const canSetParameters=(!llm||!api||!!llmChoice)&&(!asr||!id||!!selected)
     const showParameters=canSetParameters&&open===stage
     const trigger=<Button type="text" aria-label={(readonly?'查看':'设置')+labels[stage]+'参数'} disabled={!canSetParameters}
       icon={<Icon name={readonly?'Eye':'SlidersHorizontal'}/>} onClick={()=>setOpen(stage)}/>
@@ -192,7 +203,7 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
           placeholder={llm?llmPlaceholder(llms,id):'选择模型'}
           value={llm?llmChoice?.id:id??''} disabled={llm&&!options.length} options={options} loading={source.isFetching} onChange={select}/>:
           <ModelName empty={local(stage)} identity={raw(stage)}/>}
-        <Tag>{stage.toUpperCase()}</Tag>
+        {!streaming&&<Tag>{stage.toUpperCase()}</Tag>}
         {trigger}
         {mobile?<Drawer placement="bottom" height="auto" title={labels[stage]+'参数'} open={showParameters} onClose={()=>setOpen(undefined)}>{showParameters&&parameters}</Drawer>:
           <Dialog title={<div className="title"><strong>{labels[stage]}参数</strong><Button type="text" aria-label="关闭参数" icon={<Icon name="X"/>} onClick={()=>setOpen(undefined)}/></div>} open={showParameters} onCancel={()=>setOpen(undefined)} footer={null} closable={false}>{canSetParameters&&parameters}</Dialog>}
@@ -202,7 +213,7 @@ function Pipeline({app,spec,draft,change,session,view}:{view:DefaultsView;app:Ap
   return <section className="panel cfgPipeline" onKeyDown={e=>{if(e.key==='Escape')setOpen(undefined)}}>
     <h2>流水线模型</h2>
     {stages.filter(stage=>stage!=='judge'||app.model!=='aura').map(stageRow)}
-    {api&&draft.asr_model_id&&<Notice>远程 ASR 会向供应商发送整段语音，失败不会回退到本地。</Notice>}
+    {api&&draft.asr_model_id&&<Notice>{asrs.data?.find(m=>m.id===draft.asr_model_id)?.profile?.model_properties?.asr_mode==="streaming"?"流式 ASR 在发声期间持续发送音频，Head 判停后完成本轮识别；失败不会回退到本地。":"远程 ASR 会向供应商发送整段语音，失败不会回退到本地。"}</Notice>}
     {api&&(llms.isError||asrs.isError)&&<Alert type="error" message="模型目录读取失败" action={<Button onClick={()=>{if(llms.isError)void llms.refetch();if(asrs.isError)void asrs.refetch()}}>重试</Button>}/>}
     {api&&llms.isSuccess&&draft.provider_model_id&&!llmChoice&&<Notice>原绑定已不可用，请重新选择。</Notice>}
   </section>

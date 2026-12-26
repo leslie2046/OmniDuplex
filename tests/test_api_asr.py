@@ -51,8 +51,8 @@ class AudioTests(unittest.TestCase):
     def test_signed_asr_is_immutable_and_cannot_reuse_llm_route(self):
         with patch("omniduplex_native.api_routes.time.time", return_value=1000), \
                 patch("omniduplex_native.api_asr_routes.verify",
-                      side_effect=lambda token, key: __import__("omniduplex_native.api_routes",
-                          fromlist=["verify"]).verify(token, key, clock=lambda: 1000)):
+                      side_effect=lambda token, key, **kwargs: __import__("omniduplex_native.api_routes",
+                          fromlist=["verify"]).verify(token, key, clock=lambda: 1000, **kwargs)):
             token = proof(ROUTE)
             runtime = asr_route_for_update({ASR_FIELD: token}, {}, KEY)
             self.assertEqual(json.loads(runtime[ASR_INFO]), ROUTE)

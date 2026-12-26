@@ -422,6 +422,8 @@ def router(database, current, cfg):
             item.asr_model_id = value.asr_model_id
         elif old_model != item.model:
             item.asr_model_id = None
+        if old_asr != item.asr_model_id or old_model != item.model:
+            item.session_defaults = {k:v for k,v in item.session_defaults.items() if k != "asr_parameters"}
         if old_model != item.model:
             item.tts_model_id, item.tts_parameters = None, {}
         if item.asr_model_id or item.tts_model_id or {"provider_model_id", "asr_model_id"} & value.model_fields_set:
@@ -469,6 +471,18 @@ def router(database, current, cfg):
         return bool(upstreams and all(semantic_route_supported(cfg, item.model, url, asr) for url in upstreams))
 
     def check_defaults(db, item, defaults):
+        from .asr_parameters import validated_asr, validated_local_asr
+        m = db.get(ProviderModel, item.asr_model_id) if item.asr_model_id else None
+        p = db.get(ModelProvider, m.provider_id) if m else None
+        try:
+            if not item.asr_model_id and defaults.asr_parameters:
+                if item.model != "cascade" or len(cfg.cascade_route_secret.get_secret_value().encode()) < 32:
+                    raise ValueError("local ASR overrides unavailable")
+                validated_local_asr(defaults.asr_parameters)
+            else:
+                validated_asr(p.preset_id if p else None, m.model_id if m else None, defaults.asr_parameters or {})
+        except ValueError:
+            raise HTTPException(422, "unsupported_asr_parameters") from None
         if not defaults.supported_for(item.model):
             raise HTTPException(422, "unsupported_session_defaults")
         binding = resolve(db, cfg, item) if (
@@ -492,9 +506,12 @@ def router(database, current, cfg):
                   actor: User = Depends(active), db: Session = Depends(database)) -> AppView:
         if item.version != value.version:
             raise HTTPException(409, "app_stale")
+        old_asr = item.asr_model_id
         for field in ("provider_model_id", "asr_model_id"):
             if field in value.model_fields_set:
                 setattr(item, field, getattr(value, field))
+        if old_asr != item.asr_model_id and "asr_parameters" not in value.defaults.model_fields_set:
+            value.defaults.asr_parameters = None
         new_tts_binding = "tts_model_id" in value.model_fields_set and value.tts_model_id != item.tts_model_id
         if new_tts_binding:
             item.tts_model_id, item.tts_parameters = value.tts_model_id, {}
@@ -540,6 +557,7 @@ def router(database, current, cfg):
                             smart_turn_legacy=legacy_smart_turn(item.session_defaults.get("silence_ms", runtime.get("silence_ms")))
                             if smart_supported else None,
                             semantic_interrupt_supported=supports_semantic_interrupt(db, item, binding),
+                            local_asr_options_supported=item.model == "cascade" and len(cfg.cascade_route_secret.get_secret_value().encode()) >= 32,
                             stage_defaults=stages, inherits_override="allow_override" not in item.session_defaults,
                             defaults=effective)
 

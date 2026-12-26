@@ -232,3 +232,91 @@ def test_managed_asr_binding_ack_rotation_and_scope(setup, monkeypatch):
         with proxy.websocket_connect("/v1/realtime",headers=sdk) as ws:
             check(ws,False)
         assert admin.delete(model_path,params={"version":asr["version"]}).status_code == 204
+
+
+def test_volcengine_streaming_app_options_are_signed_and_partial_is_forwarded(setup):
+    import base64
+    from app.asr_parameters import validated_asr, STREAM_MODEL
+    from app.api_route_proof import LOCAL_ASR_PROOF, LOCAL_ASR_ACK
+    received = []
+    ack_local = [True]
+    def claims(token):
+        payload = token.removeprefix("odr1_").split(".")[0]
+        return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload)%4)))
+    def head(ws):
+        for raw in ws:
+            event=json.loads(raw)
+            if event["type"]=="session.update":
+                session=event["session"]
+                extra=session.get("extra_body",{})
+                session[LLM_ACK_FIELD]="local"
+                if ASR_ROUTE_FIELD in extra:
+                    route=claims(extra[ASR_ROUTE_FIELD])
+                    received.append({k:route[k] for k in ("route","connection_ref","model_id","parameters")})
+                    session[ASR_ACK_FIELD]=route["route"]
+                if LOCAL_ASR_PROOF in extra and ack_local[0]:
+                    route=claims(extra[LOCAL_ASR_PROOF])
+                    assert route["route"]=="local_asr"
+                    assert route["model_id"]=="Qwen/Qwen3-ASR-1.7B"
+                    session[LOCAL_ASR_ACK]=route["parameters"]
+                ws.send(json.dumps({"type":"session.updated","session":session}))
+            elif event["type"]=="input_audio_buffer.append":
+                ws.send(json.dumps({"type":"conversation.item.input_audio_transcription.partial","item_id":"voice-item",
+                                    "revision":1,"partial_transcript":"临时文本"}))
+                ws.send(json.dumps({"type":"conversation.item.input_audio_transcription.completed","item_id":"voice-item",
+                                    "transcript":"最终文本"}))
+    with ExitStack() as stack:
+        server=stack.enter_context(serve(head,"127.0.0.1",0))
+        thread=Thread(target=server.serve_forever,daemon=True);thread.start()
+        stack.callback(thread.join,3);stack.callback(server.shutdown)
+        cfg=asr_settings(setup,f"ws://127.0.0.1:{server.socket.getsockname()[1]}/v1/realtime")
+        owner=signin(cfg,"owner")
+        p=owner.post(PROVIDERS,json={"name":"火山引擎","base_url":"https://openspeech.bytedance.com","api_key":PROVIDER_KEY}).json()
+        assert owner.get(PROVIDERS).json()["asr_presets"]["volcengine"]==[STREAM_MODEL]
+        path=PROVIDERS+"/"+p["id"]+"/models"
+        assert owner.post(path,json={"model_id":"unsupported","kind":"asr"}).status_code==422
+        model=owner.post(path,json={"model_id":STREAM_MODEL,"kind":"asr"}).json()
+        assert model["asr_streaming"]
+        choices=owner.get(APPS+"/available-api-asr-models").json()
+        assert choices[0]["profile"]["model_properties"]["asr_mode"]=="streaming"
+        app=owner.post(APPS,json={"name":"streaming","model":"cascade","provider_model_id":"local-llm",
+                                  "asr_model_id":model["id"]}).json()
+        app_path=APPS+"/"+app["id"]
+        invalid=owner.patch(app_path+"/configuration",json={"version":app["version"],"defaults":{
+            "overlap_policy":"barge_in_on_speech","asr_parameters":{"turn_detection":True}}})
+        assert invalid.status_code==422
+        values={"delay":"medium","enable_punc":False}
+        saved=owner.patch(app_path+"/configuration",json={"version":app["version"],"defaults":{
+            "overlap_policy":"barge_in_on_speech","asr_parameters":values}})
+        assert saved.is_success,saved.text
+        assert owner.get(app_path+"/defaults").json()["defaults"]["asr_parameters"]==values
+        key=owner.post(app_path+"/keys",json={"name":"sdk"}).json()["secret"]
+        sdk={"Authorization":"Bearer "+key}
+        proxy=stack.enter_context(TestClient(create_app(cfg)))
+        with proxy.websocket_connect("/v1/realtime",headers=sdk) as ws:
+            ws.send_json(SESSION)
+            updated=ws.receive_json()
+            assert updated["type"]=="session.updated"
+            assert ASR_ROUTE_FIELD not in json.dumps(updated)
+            route=received[-1]
+            assert route["parameters"]==validated_asr("volcengine",STREAM_MODEL,values)
+            resolved=proxy.post(ASR_PATH,json=route,headers=ASR_AUTH)
+            assert resolved.is_success,resolved.text
+            assert resolved.json()["config"]["parameters"]==route["parameters"]
+            ws.send_json(AUDIO)
+            assert ws.receive_json()["partial_transcript"]=="临时文本"
+            assert ws.receive_json()["transcript"]=="最终文本"
+        local=owner.patch(app_path+"/configuration",json={"version":saved.json()["version"],"asr_model_id":None,
+            "defaults":{"overlap_policy":"barge_in_on_speech","asr_parameters":{"temperature":0.1}}})
+        assert local.is_success,local.text
+        with proxy.websocket_connect("/v1/realtime",headers=sdk) as ws:
+            ws.send_json(SESSION)
+            public=ws.receive_json()
+            assert public["type"]=="session.updated"
+            assert LOCAL_ASR_PROOF not in json.dumps(public) and LOCAL_ASR_ACK not in json.dumps(public)
+        ack_local[0]=False
+        with proxy.websocket_connect("/v1/realtime",headers=sdk) as ws:
+            ws.send_json(SESSION)
+            with pytest.raises(WebSocketDisconnect) as closed:
+                ws.receive_json()
+            assert closed.value.code==1011

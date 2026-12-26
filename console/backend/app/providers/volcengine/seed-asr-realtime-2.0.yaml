@@ -1,0 +1,37 @@
+model: seed-asr-realtime-2.0
+label: {zh_Hans: 豆包实时语音识别 2.0, en_US: Seed ASR Realtime 2.0}
+model_type: speech2text
+features: [transcription, streaming, multilingual]
+model_properties: {mode: transcription, asr_mode: streaming}
+parameter_rules:
+  - name: delay
+    scope: upstream
+    type: string
+    label: {zh_Hans: 识别档位, en_US: Recognition latency}
+    default: high
+    options: [low, medium, high]
+  - name: enable_itn
+    scope: upstream
+    type: boolean
+    label: {zh_Hans: 文本规范化（ITN）, en_US: Inverse text normalization}
+    default: true
+  - name: enable_punc
+    scope: upstream
+    type: boolean
+    label: {zh_Hans: 标点预测, en_US: Punctuation}
+    default: true
+  - name: enable_ddc
+    scope: upstream
+    type: boolean
+    label: {zh_Hans: 语义顺滑, en_US: Disfluency removal}
+    default: false
+  - name: enable_accelerate_text
+    scope: upstream
+    type: boolean
+    label: {zh_Hans: 首字加速, en_US: Accelerate initial text}
+    default: false
+  - name: output_zh_variant
+    scope: upstream
+    type: string
+    label: {zh_Hans: 输出中文变体, en_US: Chinese output variant}
+    options: [traditional, tw, hk]

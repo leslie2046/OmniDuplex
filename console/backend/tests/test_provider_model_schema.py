@@ -96,3 +96,55 @@ def test_invalid_preset(tmp_path, bad):
     (folder / "foo.yaml").write_text(yaml.safe_dump(data), encoding="utf8")
     with pytest.raises(ValueError):
         load_catalog(tmp_path)
+
+
+def test_streaming_asr_parameters_are_model_specific():
+    from app.asr_parameters import STREAM_MODEL, validated_asr
+    profile = model_profile("volcengine", STREAM_MODEL, "asr")
+    assert profile.model_properties.asr_mode == "streaming"
+    defaults = validated_asr("volcengine", STREAM_MODEL, {})
+    assert defaults == {"delay":"high", "enable_itn":True, "enable_punc":True,
+                        "enable_ddc":False, "enable_accelerate_text":False}
+    assert validated_asr("volcengine",STREAM_MODEL,{"delay":"low","output_zh_variant":"tw"}) == {
+        **defaults, "delay":"low", "output_zh_variant":"tw"}
+    for bad in ({"delay":"fast"},{"enable_itn":"true"},{"turn_detection":None},
+                {"enable_nonstream":True},{"api_key":"private"}):
+        with pytest.raises(ValueError):
+            validated_asr("volcengine",STREAM_MODEL,bad)
+    for preset, model in (("vllm",STREAM_MODEL),("siliconflow","Qwen/Qwen3-ASR-1.7B"),(None,None)):
+        with pytest.raises(ValueError):
+            validated_asr(preset,model,{"delay":"low"})
+    assert model_profile("siliconflow","Qwen/Qwen3-ASR-1.7B","asr").model_properties.asr_mode=="non_streaming"
+
+
+def test_stream_options_are_internal_and_signed():
+    from types import SimpleNamespace
+    from app.api_route_proof import ASR_ROUTE_FIELD, attach
+    from app.protocol import native_event
+    from app.session_defaults import SessionPolicy
+
+    binding = SimpleNamespace(worker_route="oda_"+"a"*60,connection_ref="asr:model",
+                              model_id="seed-asr-realtime-2.0")
+    values={"delay":"low"}
+    def internal(e):
+        attach(e,binding,"fixture-secret",field=ASR_ROUTE_FIELD,asr_parameters=values)
+    import json,base64
+    wire=json.loads(native_event({"type":"session.update","session":{}},policy=SessionPolicy("cascade",{"asr_parameters":values}),internal_route=internal))
+    extra=wire["session"]["extra_body"]
+    assert "asr_parameters" not in extra
+    claims=extra[ASR_ROUTE_FIELD].removeprefix("odr1_").split(".")[0]
+    assert json.loads(base64.urlsafe_b64decode(claims+"="*(-len(claims)%4)))["parameters"]==values
+    with pytest.raises(ValueError):
+        native_event({"type":"session.update","session":{"extra_body":{"asr_parameters":values}}})
+
+
+def test_local_asr_yaml_bounds_and_partial_overrides():
+    from app.asr_parameters import validated_local_asr
+    rules = {v.name:v for v in catalog().profiles["local_asr"].asr_parameters}
+    assert (rules["temperature"].min,rules["temperature"].max)==(0,2)
+    assert (rules["max_tokens"].min,rules["max_tokens"].max)==(1,2048)
+    assert validated_local_asr({"temperature":0.3})=={"temperature":0.3}
+    assert validated_local_asr({"max_tokens":512})=={"max_tokens":512}
+    for invalid in ({"max_tokens":2.5},{"max_tokens":0},{"temperature":True},{"temperature":float("nan")},{"temperature":2.1},{"delay":"low"}):
+        with pytest.raises(ValueError):
+            validated_local_asr(invalid)

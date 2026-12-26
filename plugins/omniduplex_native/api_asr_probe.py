@@ -16,7 +16,8 @@ import unicodedata
 from omniduplex_native.api_asr import ApiASRError
 from omniduplex_native.api_asr_routes import asr_descriptor
 from omniduplex_native.api_routes import signing_key, verify
-from omniduplex_native.api_asr_worker import recognize
+from omniduplex_native.api_asr_worker import recognize, RemoteASRStream
+from omniduplex_native.volcengine_asr import streaming_model, FRAME_BYTES
 
 PATH = "/internal/omniduplex/api-asr/probe"
 PROOF_HEADER = "x-omniduplex-asr-proof"
@@ -81,7 +82,7 @@ def install(app, *, key=None, transcribe=recognize):
             return Response(status_code=401)
         proof = proofs[0]
         try:
-            route = asr_descriptor(verify(proof, secret))
+            route = asr_descriptor(verify(proof, secret, allow_asr_parameters=True))
         except ValueError:
             return Response(status_code=401)
         if capacity.locked():
@@ -98,7 +99,7 @@ def install(app, *, key=None, transcribe=recognize):
                 if not hmac.compare_digest(signatures[0], signature(secret, proof, raw)):
                     return Response(status_code=401)
                 # Recheck expiry after body IO; never accept a delayed/replayed probe.
-                asr_descriptor(verify(proof, secret))
+                asr_descriptor(verify(proof, secret, allow_asr_parameters=True))
                 current = time.monotonic()
                 for ref, expiry in list(used.items()):
                     if expiry <= current:
@@ -116,7 +117,20 @@ def install(app, *, key=None, transcribe=recognize):
             code = "asr_failed"
 
             async def recognize_only():
-                text = await transcribe(route, audio)
+                if streaming_model(route["model_id"]):
+                    # Explicit probe only; exercise the actual WS path and pace
+                    # sample upload rather than disguising a batch as a stream.
+                    stream = RemoteASRStream(route, lambda _: None)
+                    try:
+                        raw = base64.b64decode(audio, validate=True)
+                        for i in range(0, len(raw), FRAME_BYTES):
+                            stream.append(raw[i:i + FRAME_BYTES])
+                            await asyncio.sleep(.020)
+                        text = await stream.finish()
+                    finally:
+                        stream.cancel()
+                else:
+                    text = await transcribe(route, audio)
                 if not text.strip():
                     return "asr_empty"
                 return "ok" if canonical(text) == expected else "asr_mismatch"
@@ -128,7 +142,7 @@ def install(app, *, key=None, transcribe=recognize):
 
             tasks = (asyncio.create_task(recognize_only()), asyncio.create_task(disconnected()))
             try:
-                async with asyncio.timeout(23):
+                async with asyncio.timeout(25):
                     done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                     if tasks[1] in done:
                         return Response(status_code=400)

@@ -8,7 +8,7 @@ import { Fragment, memo, useEffect, useMemo, useRef, useState, type KeyboardEven
 import { useQuery } from '@tanstack/react-query'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Select, NativeSelect, Spin, Notice } from './ui'
+import { Alert, Button, Dialog, Drawer, Empty, Icon, Input, Select, NativeSelect, Spin, Notice, Tag } from './ui'
 import { currentConsoleZone, request, type Session } from './client'
 import { consoleZone, zonedClock, type ConsoleTimeZone } from './console-time'
 import { navigate } from './router'
@@ -147,7 +147,7 @@ function MessageContent({line,children}:{line:Line;children?:ReactNode}){
 function UserMessage({line,children}:{line:Line;children?:ReactNode}){
   return <div className="pgUtterance" data-speaker="user">
     <span className="pgAvatar"><Icon name="UserRound" size={16}/></span>
-    <div className="pgMessage"><small>我</small><MessageContent line={line}>{children}</MessageContent></div>
+    <div className="pgMessage"><small>{line.provisional?"我 · 识别中":"我"}</small><MessageContent line={line}>{children}</MessageContent></div>
   </div>
 }
 
@@ -372,8 +372,10 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
         active.current=null
         setActiveTurn(undefined)
         setPhase('已结束')
+        setLines(previous=>previous.filter(line=>!line.provisional))
         if(message)addNotice(message,'error')
       },
+      discardTranscript:id=>{seenLines.delete(id);if(lastLine===id)lastLine=undefined;setLines(previous=>previous.filter(row=>row.id!==id||!row.provisional))},
       transcript:(line,append)=>{
         // Keep whitespace deltas inside a real reply, never create a blank tool bubble.
         if(!seenLines.has(line.id)&&!line.text.trim())return
@@ -623,7 +625,7 @@ function Studio({apps,app,csrf,userId}:{apps:RealtimeApp[];app?:RealtimeApp;csrf
           </div>
           <div id="pg-settings-model" className="appForm pgModels" role="tabpanel" tabIndex={0} hidden={settingsTab!=='model'} aria-labelledby="pg-settings-tab-model">
             <h2>模型配置</h2>
-            {app?<dl><dt>推理模式</dt><dd>{appModes[app.model]}</dd><dt>语音识别</dt><dd>{asrLabel}</dd>
+            {app?<dl><dt>推理模式</dt><dd>{appModes[app.model]}</dd><dt>语音识别</dt><dd>{asrLabel}{asrModel?.profile?.model_properties?.asr_mode==="streaming"&&<Tag>STREAM-ASR</Tag>}</dd>
               <dt>语言模型</dt><dd>{llmLabel}</dd><dt>语音合成</dt><dd>{ttsLabel}</dd>
               {app.model!=='aura'&&<><dt>响应判定</dt><dd>{localLabel('judge')}</dd></>}
             </dl>:<small>请选择应用。</small>}

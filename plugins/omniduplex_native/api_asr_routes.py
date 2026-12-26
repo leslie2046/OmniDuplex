@@ -27,7 +27,20 @@ def enabled():
 
 
 def asr_descriptor(value):
+    params = None
+    if isinstance(value, dict) and "parameters" in value:
+        from omniduplex_native.volcengine_asr import streaming_model, validate_parameters
+        value = dict(value)
+        params = value.pop("parameters")
+        if not streaming_model(value.get("model_id")):
+            raise ValueError("Invalid streaming ASR model")
+        validate_parameters(params)
     route = route_descriptor(value)
+    from omniduplex_native.volcengine_asr import streaming_model
+    if streaming_model(route["model_id"]):
+        if params is None:
+            raise ValueError("Streaming ASR parameters missing")
+        route["parameters"] = params
     if not re.fullmatch(r"oda_[0-9a-f]{60}", route["route"]) or not route["connection_ref"].startswith("asr:"):
         raise ValueError("Invalid API ASR route")
     return route
@@ -46,7 +59,7 @@ def asr_route_for_update(extra, current, key):
     existing = current.get(ASR_INFO)
     if existing is not None and fingerprint and fingerprint == current.get(ASR_HASH):
         return {}
-    route = asr_descriptor(verify(token, key))
+    route = asr_descriptor(verify(token, key, allow_asr_parameters=True))
     if existing is not None and route != json.loads(existing):
         raise ValueError("API ASR route cannot change within a session")
     return {ASR_INFO: json.dumps(route, separators=(",", ":")), ASR_HASH: fingerprint}
@@ -86,8 +99,12 @@ class ASRResolver:
             if not isinstance(value, dict) or set(value) != {"descriptor", "config"} or value["descriptor"] != descriptor:
                 raise ValueError
             config = value["config"]
-            if (not isinstance(config, dict) or set(config) != {"provider", "base_url", "model", "api_key"}
-                    or config["model"] != descriptor["model_id"]):
+            fields = {"provider", "base_url", "model", "api_key"}
+            if "parameters" in descriptor:
+                fields.add("parameters")
+            if (not isinstance(config, dict) or set(config) != fields
+                    or config["model"] != descriptor["model_id"]
+                    or config.get("parameters") != descriptor.get("parameters")):
                 raise ValueError
             return ASRConfig(**config)
         except (TimeoutError, httpx.TimeoutException):

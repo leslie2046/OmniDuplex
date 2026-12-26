@@ -133,7 +133,8 @@ export default function ProvidersPanel({session}:{session:Session}){
   const preset=pendingPreset(current)
   const matching=current?.models.filter(m=>matches(current,m))||[]
   const ttsPresets=matching.filter(m=>m.tts_inventory?.preset)
-  const models=matching.filter(m=>!m.tts_inventory?.preset)
+  const asrPresets=matching.filter(m=>m.asr_streaming)
+  const models=matching.filter(m=>!m.tts_inventory?.preset&&!m.asr_streaming)
   const currentPreset=presetFor(current?.name??'')?.id
   const credentialSummary=currentPreset==='xfyun'?'APPID · APIKey · APISecret':
     current?.credential_mode==='app_access'?'App ID · Access Key':'API Key'
@@ -190,6 +191,9 @@ export default function ProvidersPanel({session}:{session:Session}){
   const providerSpec=(p:Provider,enabled:boolean):ApiBody<'/api/admin/providers/{provider_id}','patch'>=>({name:p.name,base_url:p.base_url,enabled,version:p.version})
   const modelSpec=(m:Model,enabled:boolean):ApiBody<'/api/admin/providers/{provider_id}/models/{model_id}','patch'>=>({model_id:m.model_id,alias:m.alias,kind:m.kind,enabled,version:m.version})
   async function setModelEnabled(p:Provider,m:Model){
+    if(m.version===0&&m.asr_streaming){
+      await request(root+'/'+p.id+'/models',session.csrf,{model_id:m.model_id,alias:m.alias,kind:"asr",enabled:true},"POST");return
+    }
     await request(root+'/'+p.id+'/models/'+m.id,session.csrf,modelSpec(m,!m.enabled),'PATCH')
   }
   function toggle(p:Provider,m:Model){
@@ -274,7 +278,7 @@ export default function ProvidersPanel({session}:{session:Session}){
   const modelLabel=(m:Model)=><label className="catalogLabel">
     {removing&&<input type="checkbox" disabled={m.app_count!==0} checked={!!removal?.includes(m.id)}
       onChange={e=>setRemoval(e.target.checked?[...removal,m.id]:removal.filter(id=>id!==m.id))}/>}
-    <code className="providerModelId" title={m.model_id}>{m.model_id}</code>
+    <code className="providerModelId" title={m.model_id}>{m.model_id}</code><Tag>{m.asr_streaming?"STREAM-ASR":kinds[m.kind]}</Tag>
   </label>
   const connected=(p:Provider,m:Model)=>m.version>0&&!p.connection_ref&&(p.configured||m.credential_source==='model')
   const manageVoices=(p:Provider,m:Model)=><Button type="text" size="small" data-voice-model={m.id}
@@ -313,7 +317,7 @@ export default function ProvidersPanel({session}:{session:Session}){
     {currentPreset==='minimax'?'系统、复刻':m.tts_inventory.official_voices?'系统预置、账号音色':'账号音色'}
   </span>:<span className="providerPresetDetails">{m.tts_inventory?.official_voices?m.tts_inventory.official_voices+' 个官方预置':'使用账号音色'}
     {!!m.tts_inventory?.custom_voices&&<small>{m.tts_inventory.custom_voices} 个自定义</small>}</span>
-  const presetLabel=(m:Model)=><div className="providerPresetDetails"><code className="providerModelId">{m.model_id}</code>
+  const presetLabel=(m:Model)=><div className="providerPresetDetails"><span className="catalogLabel"><code className="providerModelId">{m.model_id}</code><Tag>TTS</Tag></span>
     {m.tts_inventory?.description&&<small>{m.tts_inventory.description}</small>}</div>
   const title=editor?.type==='remove'?'移除 '+editor.items.length+' 个模型？':editor?.type==='provider'?'连接配置 · '+(editor.provider?.name||editor.preset?.name):editor?.type==='model'?'添加模型':
     editor?.type==='import'?'批量添加模型 · '+editor.provider.name:editor?.type==='disable'?(editor.model?'停用模型':'停用供应商'):''
@@ -330,6 +334,7 @@ export default function ProvidersPanel({session}:{session:Session}){
         <div className="providerMain"><section className="panel providerSummary"><div className="title"><div className="identity"><i><ProviderLogo name={current.name}/></i><div><h2>{current.name}</h2><span className={'state '+(current.enabled&&current.configured?'active':'')}>{status(current)}</span></div></div>
           <div className="tools providerActions"><Balance key={current.id} provider={current} session={session}/><Button icon={<Icon name="Settings2"/>} onClick={()=>open(preset?{type:'provider',preset}:{type:'provider',provider:current})}>连接配置</Button>
           {!preset&&current.configured&&!current.connection_ref&&<Button size="small" disabled={busy} onClick={()=>current.enabled?open({type:'disable',provider:current}):void run(async()=>{await request(root+'/'+current.id,session.csrf,providerSpec(current,true),'PATCH')})}>{current.enabled?'停用供应商':'启用供应商'}</Button>}</div></div><div className="providerConnectionFacts"><div><small>服务器 URL</small><code>{current.base_url}</code></div><div><small>{credentialSummary}</small><code>{credentialSummary==='API Key'?maskedApiKey(current)||(current.has_api_key?'已配置':'未配置'):current.has_api_key?'已配置':'未配置'}</code></div></div></section>
+          {!!asrPresets.length&&<section className="panel providerCatalog" aria-label="预置 ASR 模型"><div className="title"><h2>预置 ASR 模型</h2></div><Notice>采用官方 WebSocket Realtime 语音识别接口，启用仅保存模型配置。</Notice><div className="wide"><Table<Model> flat rowKey="id" className="providerModels" dataSource={asrPresets} pagination={false} columns={[{title:"模型 ID",render:(_,m)=>modelLabel(m)},{title:"启用",render:(_,m)=><Switch aria-label={m.model_id+" 启用"} checked={m.enabled} disabled={busy||!current.configured||!current.enabled||current.credential_mode==="app_access"} onChange={()=>toggle(current,m)}/>},{title:"引用应用",render:(_,m)=>m.version?refsFor(current,m):0},{title:"操作",render:()=>"—"}]}/></div><div className="narrow providerMobileModels">{asrPresets.map(m=><article key={m.id}>{modelLabel(m)}<div className="title"><Switch aria-label={m.model_id+" 启用"} checked={m.enabled} disabled={busy||!current.configured||!current.enabled||current.credential_mode==="app_access"} onChange={()=>toggle(current,m)}/><span>引用应用 {m.app_count??0}</span></div></article>)}</div></section>}
           {!!ttsPresets.length&&<section className="panel providerCatalog" aria-label="预置 TTS 模型">
             <div className="title"><h2>预置 TTS 模型</h2></div>
             <div className="wide"><Table<Model> flat rowKey="id" className="providerModels" dataSource={ttsPresets} pagination={false} columns={[
@@ -358,13 +363,13 @@ export default function ProvidersPanel({session}:{session:Session}){
             {!models.length?<Empty description={!current.configured?'保存供应商连接配置后可添加模型。':'没有匹配模型。'}/>:<>
               <div className="wide"><Table<Model> flat rowKey="id" className="providerModels" dataSource={displayed} pagination={false} columns={[
                 {title:'模型 ID',render:(_,m)=>modelLabel(m)},
-                {title:'类型',width:84,render:(_,m)=><Tag>{kinds[m.kind]}</Tag>},
+
                 {title:'启用',width:80,align:'center',render:(_,m)=>switchFor(current,m)},
                 {title:'引用应用',width:96,align:'center',render:(_,m)=>refsFor(current,m)},
                 {title:removing?'状态':'操作',width:models.some(m=>m.kind==='tts')?152:80,align:'center',render:(_,m)=>actionFor(current,m)}
               ]}/></div>
               <div className="narrow providerMobileModels">{displayed.map(m=><article key={m.id}>{modelLabel(m)}<div className="title">
-                <span><small>类型</small><Tag>{kinds[m.kind]}</Tag></span><span><small>启用</small>{switchFor(current,m)}</span><span><small>引用应用</small>{refsFor(current,m)}</span>{actionFor(current,m)}
+                <span><small>启用</small>{switchFor(current,m)}</span><span><small>引用应用</small>{refsFor(current,m)}</span>{actionFor(current,m)}
               </div></article>)}</div>
               <div className="title"><small>共 {models.length} 个模型</small><Pagination simple current={currentPage} total={models.length} pageSize={6} hideOnSinglePage showSizeChanger={false} onChange={setPage}/></div></>}
           </section>}

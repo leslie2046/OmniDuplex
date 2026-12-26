@@ -10,5 +10,6 @@ model_properties:
   file_upload_limit: 1
   supported_file_extensions: mp3,wav
   mode: transcription
+  asr_mode: non_streaming
 reference: models/siliconflow/models/speech2text/funaudio-sense-voice-small.yaml
 parameter_rules: []

@@ -9,7 +9,8 @@ from pathlib import Path
 import httpx
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse, Response
-from starlette.routing import Route
+from starlette.routing import Route, WebSocketRoute
+from starlette.websockets import WebSocketDisconnect
 from starlette.requests import ClientDisconnect
 
 from omniduplex_native import otel_logs
@@ -52,7 +53,7 @@ async def recognize_until_disconnect(request, resolver, route, wav, provider_tra
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None):
+def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None, provider_stream=None):
     capacity = Admission(MAX_CONCURRENT if max_concurrent is None else max_concurrent)
     from omniduplex_native.inference_capacity import report_loaded
     report_loaded(capacity.limit, "worker")
@@ -122,7 +123,95 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None)
             capacity.release()
             observation.finish(outcome)
 
-    return Starlette(routes=[Route("/health", health), Route("/status", status), Route("/transcribe", recognize, methods=["POST"])],
+    async def stream_recognition(websocket):
+        from omniduplex_native.volcengine_asr import (
+            stream, streaming_model, MAX_FRAME_BYTES, MAX_STREAM_SECONDS,
+        )
+        if not capacity.try_acquire():
+            await websocket.close(code=1013)
+            return
+        observation = metrics.begin()
+        outcome = "failed"
+        work = watcher = None
+        try:
+            await websocket.accept()
+            async with asyncio.timeout(MAX_STREAM_SECONDS + 8):
+                async with asyncio.timeout(3):
+                    initial = await websocket.receive_text()
+                    if len(initial) > 4096:
+                        raise ValueError
+                    data = json.loads(initial)
+                    if not isinstance(data, dict) or set(data) != {"route"}:
+                        raise ValueError
+                    route = asr_descriptor(data["route"])
+                    if not streaming_model(route["model_id"]):
+                        raise ValueError
+                    config = await resolver.select(route)
+                finished = asyncio.Event()
+
+                async def frames():
+                    while True:
+                        event = await websocket.receive()
+                        if event["type"] == "websocket.disconnect":
+                            raise WebSocketDisconnect()
+                        binary = event.get("bytes")
+                        if binary is not None:
+                            if not binary or len(binary) > MAX_FRAME_BYTES or len(binary) % 4:
+                                raise ValueError
+                            yield binary
+                        elif event.get("text") == '{"finish":true}':
+                            finished.set()
+                            return
+                        else:
+                            raise ValueError
+
+                async def partial(text):
+                    await websocket.send_json({"partial": transcript(text)})
+
+                async def disconnect_after_finish():
+                    await finished.wait()
+                    # frames() has now relinquished the receive side.
+                    await websocket.receive()
+                    raise WebSocketDisconnect()
+
+                work = asyncio.create_task((provider_stream or stream)(config, frames(), partial))
+                watcher = asyncio.create_task(disconnect_after_finish())
+                done, _ = await asyncio.wait((work, watcher), return_when=asyncio.FIRST_COMPLETED)
+                if watcher in done:
+                    watcher.result()
+                text = transcript(work.result())
+                if not finished.is_set():
+                    raise ValueError
+                outcome = "success" if text else "empty"
+                await websocket.send_json({"final": text})
+                await websocket.close()
+        except WebSocketDisconnect:
+            outcome = "cancelled"
+        except asyncio.CancelledError:
+            outcome = "cancelled"
+            raise
+        except (TimeoutError, ApiASRTimeout):
+            outcome = "timeout"
+            try:
+                await websocket.close(code=1011)
+            except (RuntimeError, OSError, WebSocketDisconnect):
+                pass
+        except (ApiASRError, ValueError, TypeError, KeyError, RecursionError, UnicodeError, RuntimeError, OSError):
+            try:
+                await websocket.close(code=1011)
+            except (RuntimeError, OSError, WebSocketDisconnect):
+                pass
+        finally:
+            tasks = [task for task in (work, watcher) if task is not None]
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            capacity.release()
+            observation.finish(outcome)
+
+    return Starlette(routes=[Route("/health", health), Route("/status", status),
+                            Route("/transcribe", recognize, methods=["POST"]),
+                            WebSocketRoute("/stream", stream_recognition)],
                      lifespan=otel_logs.worker_lifespan("asr"))
 
 
@@ -168,6 +257,132 @@ class EmptyASRTranscript(ApiASRError):
 
 class ManagedASRRequestFailure(ApiASRError):
     """The admitted ASR call failed; the session and route remain valid."""
+
+
+class RemoteASRStream:
+    """Head-side one-input stream with bounded, nonblocking audio enqueue."""
+
+    def __init__(self, route, on_partial, *, socket_path=SOCKET_PATH, connector=None):
+        from omniduplex_native.volcengine_asr import streaming_model
+        route = asr_descriptor(route)
+        if not streaming_model(route["model_id"]):
+            raise ValueError("Unsupported stream ASR route")
+        self.route = route
+        self.on_partial = on_partial
+        self.socket_path = socket_path
+        self.connector = connector
+        self.frames = asyncio.Queue(maxsize=128)
+        self.pending_raw = b""
+        self.ending = False
+        self.failed = False
+        self.task = asyncio.create_task(self._run())
+        self.task.add_done_callback(self._consume)
+
+    @staticmethod
+    def _consume(task):
+        if not task.cancelled():
+            task.exception()
+
+    def append(self, raw):
+        from omniduplex_native.volcengine_asr import FRAME_BYTES
+        if self.ending or self.failed or self.task.done() or not raw or len(raw) % 4:
+            self.cancel()
+            raise ManagedASRRequestFailure("Streaming ASR input unavailable")
+        try:
+            # Preserve nominal 20ms packet boundaries across arbitrary Head
+            # append sizes (e.g. 32ms scorer frames); flush only the real tail.
+            combined = self.pending_raw + bytes(raw)
+            full = len(combined) // FRAME_BYTES * FRAME_BYTES
+            for i in range(0, full, FRAME_BYTES):
+                self.frames.put_nowait(combined[i:i + FRAME_BYTES])
+            self.pending_raw = combined[full:]
+        except asyncio.QueueFull:
+            self.cancel()
+            raise ManagedASRRequestFailure("Streaming ASR input backlog exceeded") from None
+
+    def cancel(self):
+        self.failed = True
+        self.pending_raw = b""
+        self.task.cancel()
+        while not self.frames.empty():
+            self.frames.get_nowait()
+
+    async def finish(self):
+        if self.failed:
+            raise ManagedASRRequestFailure("Streaming ASR unavailable")
+        if not self.ending:
+            self.ending = True
+            try:
+                async with asyncio.timeout(2):
+                    if self.pending_raw:
+                        await self.frames.put(self.pending_raw)
+                        self.pending_raw = b""
+                    await self.frames.put(None)
+            except TimeoutError:
+                self.cancel()
+                raise ManagedASRRequestFailure("Streaming ASR input backlog exceeded") from None
+        try:
+            return await asyncio.shield(self.task)
+        except asyncio.CancelledError:
+            if self.failed:
+                raise ManagedASRRequestFailure("Streaming ASR cancelled") from None
+            self.cancel()
+            raise
+
+    async def _run(self):
+        from websockets.asyncio.client import unix_connect
+        from websockets.exceptions import WebSocketException
+        from omniduplex_native.volcengine_asr import MAX_STREAM_SECONDS
+        try:
+            async with asyncio.timeout(MAX_STREAM_SECONDS + 8):
+                async with (self.connector or unix_connect)(
+                    path=self.socket_path, uri="ws://asr-api/stream", proxy=None,
+                    open_timeout=3, close_timeout=.25, max_size=MAX_RESPONSE, max_queue=8,
+                ) as socket:
+                    await socket.send(json.dumps({"route": self.route}, separators=(",", ":")))
+
+                    async def upload():
+                        while True:
+                            frame = await self.frames.get()
+                            if frame is None:
+                                await socket.send('{"finish":true}')
+                                return
+                            await socket.send(frame)
+
+                    async def download():
+                        while True:
+                            message = await socket.recv()
+                            if not isinstance(message, str):
+                                raise ValueError
+                            value = json.loads(message)
+                            if not isinstance(value, dict):
+                                raise ValueError
+                            if set(value) == {"partial"}:
+                                text = transcript(value["partial"])
+                                if not self.failed:
+                                    self.on_partial(text)
+                            elif set(value) == {"final"} and self.ending:
+                                return transcript(value["final"])
+                            else:
+                                raise ValueError
+
+                    sender, reader = asyncio.create_task(upload()), asyncio.create_task(download())
+                    try:
+                        done, _ = await asyncio.wait((sender, reader), return_when=asyncio.FIRST_COMPLETED)
+                        if reader in done:
+                            result = reader.result()
+                            if not sender.done():
+                                await sender
+                            return result
+                        sender.result()
+                        return await reader
+                    finally:
+                        for task in (sender, reader):
+                            task.cancel()
+                        await asyncio.gather(sender, reader, return_exceptions=True)
+        except (OSError, TimeoutError, WebSocketException, ValueError, TypeError, KeyError, RecursionError, UnicodeError, ApiASRError):
+            raise ManagedASRRequestFailure("Streaming ASR transport or recognition failure") from None
+
 
 
 async def committed_transcript(route_json, payload):

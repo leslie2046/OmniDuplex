@@ -191,6 +191,7 @@ class CascadeOutputRoute(unittest.TestCase):
         # Compile the plugin's actual update code without importing vLLM/GPU.
         # Route admission is tested by the project's separate transport tests.
         from omniduplex_native.stage_io import FIELD as IO_PROOF, ENABLED as IO_ENABLED, DOMAIN, proof_update
+        from omniduplex_native import local_asr_parameters as local_asr
         import base64
         import hashlib
         import hmac
@@ -207,6 +208,8 @@ class CascadeOutputRoute(unittest.TestCase):
                      "ROUTE_FIELD":"llm_proof", "ASR_FIELD":"asr_proof",
                      "IO_PROOF":IO_PROOF, "proof_update":proof_update, "signing_key":lambda:proof_secret,
                      "ASR_INFO":"asr", "ROUTE_INFO":"llm", "TTS_INFO":"tts",
+                     "LOCAL_ASR_PROOF":local_asr.PROOF, "LOCAL_ASR_PARAMETERS":local_asr.PARAMETERS,
+                     "local_asr_update":local_asr.update,
                      "SEMANTIC_FIELD":"semantic", "SEMANTIC_RUNTIME":"semantic_state",
                      "METADATA_ID":"output_id", "CONSOLE_OUTPUT_RUNTIME":"hot",
                      "TTS_KEYS":keys, "DEFAULT_PROMPT":"default prompt",
@@ -245,6 +248,21 @@ class CascadeOutputRoute(unittest.TestCase):
             update(plugin, config, {})
         config.extra_body.pop(IO_PROOF)
         self.assertTrue(update(plugin, config, admitted)[IO_ENABLED])
+        # Verify the actual runtime method consumes a server-signed local
+        # Stage 0 proof and keeps it separate from API ASR selection.
+        plugin.local_asr_model = local_asr.MODEL
+        local_claims = {"route":"local_asr","connection_ref":"asr:local","model_id":local_asr.MODEL,
+                        "exp":int(time.time())+60,"nonce":"e"*32,"parameters":{"temperature":0.2,"max_tokens":512}}
+        encoded = base64.urlsafe_b64encode(json.dumps(local_claims).encode()).decode().rstrip("=")
+        signature = hmac.new(proof_secret.encode(), local_asr.DOMAIN+encoded.encode(), hashlib.sha256).hexdigest()
+        config.extra_body[local_asr.PROOF] = "odr1_"+encoded+"."+signature
+        with_local = update(plugin, config, {})
+        self.assertEqual(with_local[local_asr.PARAMETERS], local_claims["parameters"])
+        self.assertNotIn(local_asr.PROOF, validated[-1])
+        with self.assertRaisesRegex(ValueError, "Local ASR options require local ASR"):
+            update(plugin, config, {"asr":object()})
+        config.extra_body.pop(local_asr.PROOF)
+        self.assertEqual(update(plugin, config, with_local)[local_asr.PARAMETERS], local_claims["parameters"])
         plugin.streaming_asr = True
         self.assertNotIn("hot", update(plugin, config, {"hot":True}))
         plugin.streaming_asr = False

@@ -5,6 +5,7 @@ import logging
 from uuid import uuid4
 
 from .api_asr_routes import ASR_INFO
+from .asr_stream_binding import committed_recognition, forget_item
 from .stage_io import ENABLED, WIRE
 from .semantic_interrupt import Owner
 from .semantic_interrupt_mailbox import SemanticInterruptMailbox
@@ -135,6 +136,7 @@ class RunnerSemanticInterrupt:
             # Bounded first-probe wins. A second commit has no vote over the
             # existing response; its reservation and duck are released.
             session.release_input_bytes(reservation.byte_count)
+            forget_item(state.audio_buffer, input_id, discarded=True)
             self._restore_ids(input_id, response)
             return True
 
@@ -171,7 +173,10 @@ class RunnerSemanticInterrupt:
                 # the ordinary Worker transport, but do not emit a transcript
                 # or submit a normal turn before the Judge votes.
                 from .api_asr_observation import observe_committed
-                from .api_asr_worker import EmptyASRTranscript, committed_transcript
+                from .api_asr_worker import EmptyASRTranscript
+
+                async def recognize_owned(route, audio):
+                    return await committed_recognition(state.audio_buffer, route, audio)
 
                 def current():
                     return (not r.run.closing and self.owner() == probe.owner
@@ -182,7 +187,7 @@ class RunnerSemanticInterrupt:
                     return None
                 try:
                     text = await observe_committed(
-                        committed_transcript, asr_route, {**item.payload, "realtime_item_id": item.input_id},
+                        recognize_owned, asr_route, {**item.payload, "realtime_item_id": item.input_id},
                         r.emit, epoch=probe.owner.epoch,
                     )
                 except EmptyASRTranscript:
@@ -225,21 +230,26 @@ class RunnerSemanticInterrupt:
         if item is None:
             return
         transcript = item.transcript
-        self._release(item)
+        self._release(item, discard_partial=False)
         if r.run.closing or not transcript or self.response_id() is not None:
+            forget_item(r.model_state.audio_buffer, item.input_id, discarded=True)
             return
         session = r.session
         if session.config_revision != probe.owner.config_revision or session.epoch not in (
             probe.owner.epoch, probe.owner.epoch + 1,
         ):
+            forget_item(r.model_state.audio_buffer, item.input_id, discarded=True)
             return
         if not session.runtime_config.get(RUNTIME):
+            forget_item(r.model_state.audio_buffer, item.input_id, discarded=True)
             return
         self.helpers.commit_audio_input(session, realtime_item_id=item.input_id)
         if not session.update_input_transcript(
             item.input_id, transcript, audio_part=session.input_audio_part(item.input_id),
         ):
+            forget_item(r.model_state.audio_buffer, item.input_id, discarded=True)
             return
+        forget_item(r.model_state.audio_buffer, item.input_id)
         r.emit({"type": "input.transcribed", "transcript": transcript, "epoch": session.epoch,
                 "realtime_item_id": item.input_id})
         # Emit only a Judge-accepted input, never a NO, timeout or stale probe.
@@ -259,9 +269,11 @@ class RunnerSemanticInterrupt:
         await r._start_append({"type": "semantic_interrupt", "realtime_item_id": item.input_id},
                               final=True, precreate_response=True, operation_id=item.operation_id)
 
-    def _release(self, item):
+    def _release(self, item, *, discard_partial=True):
         if self.retained is item:
             self.retained = None
+            if discard_partial:
+                forget_item(self.r.model_state.audio_buffer, item.input_id, discarded=True)
             self.r.session.release_input_bytes(item.bytes)
 
     def discard(self, probe):

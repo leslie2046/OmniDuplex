@@ -36,7 +36,7 @@ def route_descriptor(value):
     return {k: value[k] for k in ("route", "connection_ref", "model_id")}
 
 
-def verify(token, key, *, clock=time.time, tts_parameter_digest=None):
+def verify(token, key, *, clock=time.time, tts_parameter_digest=None, allow_asr_parameters=False):
     if not key or not isinstance(token, str) or len(token) > 4096 or not token.startswith("odr1_"):
         raise ValueError("API route authorization required")
     try:
@@ -53,6 +53,14 @@ def verify(token, key, *, clock=time.time, tts_parameter_digest=None):
         if tts_parameter_digest is not None:
             if payload.pop(TTS_PARAMETER_DIGEST) != tts_parameter_digest:
                 raise ValueError
+        if allow_asr_parameters and "parameters" in payload:
+            from omniduplex_native.volcengine_asr import streaming_model, validate_parameters
+            params = payload.pop("parameters")
+            route = route_descriptor(payload)
+            if not streaming_model(route["model_id"]):
+                raise ValueError
+            validate_parameters(params)
+            return {**route, "parameters": params}
         return route_descriptor(payload)
     except (ValueError, TypeError, KeyError, AttributeError, UnicodeError, RecursionError):
         raise ValueError("Invalid or expired API route authorization") from None

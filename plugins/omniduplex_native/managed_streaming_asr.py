@@ -1,0 +1,420 @@
+"""Per-session streaming ASR ownership on the *accepted* Head PCM buffer.
+
+The ordinary commit buffer remains the byte accounting authority. No provider
+I/O is awaited by the append path. A reservation's exact bytes and input ID
+must match the actual submitted unit; unexpected merge, rollback, replacement
+or cancellation never causes replay or a second (batch) provider request.
+"""
+import asyncio
+import base64
+import hashlib
+import logging
+from collections import OrderedDict
+from dataclasses import dataclass
+from time import perf_counter
+
+from .api_asr_worker import EmptyASRTranscript, ManagedASRRequestFailure
+from .asr_stream_binding import streaming_route
+from .pcm import CommitBuffer, Reservation
+from .asr_partial_event import project_partial
+
+# At most 300 ms of previously dropped VAD pre-onset PCM. It is charged to
+# the normal upstream input-byte ledger only when prepended to an admitted
+# speech append. No provider task exists while the detector is pending.
+MAX_PREFIX = 16 * 4 * 300
+# Deferred user commits can legitimately coexist (listen-only). Bound all
+# per-session remote jobs, including completed-but-not-consumed results.
+MAX_RETAINED = 8
+MAX_TEXT = 16384
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class _Turn:
+    item: str
+    route_json: str
+    stream: object = None
+    sent: int = 0
+    digest: object = None
+    failed: bool = False
+    result: asyncio.Task | None = None
+    started: float = 0.0
+    last_partial_at: float = -1.0
+    first_partial_at: float | None = None
+    committed_at: float | None = None
+    finished_at: float | None = None
+    reported: bool = False
+
+
+class _ManagedReservation(Reservation):
+    def commit(self):
+        active = self.active
+        super().commit()
+        if active:
+            self._owner._settle_reservation(self, commit=True)
+
+    def rollback(self):
+        active = self.active
+        super().rollback()
+        if active:
+            # Rollback can restore this and every later reservation.
+            self._owner._settle_reservation(self, commit=False)
+
+
+class ManagedCommitBuffer(CommitBuffer):
+    def __init__(self, *, stream_factory=None):
+        super().__init__()
+        self._factory = stream_factory
+        self._live = None
+        self._reserved = OrderedDict()
+        self._committed = OrderedDict()
+        self._inflight = {}
+        self._partials = OrderedDict()
+        self._prefix = b""
+        self._poisoned = False
+        self._runner = None
+        self.managed_generation = 0
+
+    @staticmethod
+    def active_route(runner):
+        from .api_asr_routes import ASR_INFO
+        value = runner.session.runtime_config.get(ASR_INFO)
+        return value if streaming_route(value) is not None else None
+
+    def note_dropped_prefix(self, runner, payload, vad):
+        if self.active_route(runner) is None or vad is None or self.buffer or self._live is not None:
+            return
+        # Only inactive pre-onset samples. Never collect part of a retired turn.
+        if vad.speech_started or vad.speech_active or vad.should_commit or self._poisoned:
+            self._prefix = b""
+            return
+        try:
+            raw = base64.b64decode(payload.get("audio", ""), validate=True)
+            if len(raw) % 4 or payload.get("format") != "pcm_f32le" or payload.get("sample_rate_hz") != 16000:
+                return
+            self._prefix = (self._prefix + raw)[-MAX_PREFIX:]
+        except (ValueError, TypeError):
+            self._prefix = b""
+
+    def add_prefix(self, runner, payload, vad):
+        if self.active_route(runner) is None:
+            return payload
+        if self._poisoned or self._live is not None:
+            self._prefix = b""
+            return payload
+        # Confirmed onset only. Existing gated/accepted leading audio is
+        # already in self.buffer and must not be duplicated.
+        if vad is None or not vad.speech_started:
+            if self.buffer:
+                self._prefix = b""
+            return payload
+        raw_prefix, self._prefix = self._prefix, b""
+        if self.buffer or not raw_prefix:
+            return payload
+        prefix_ms = MAX_PREFIX // 64
+        detector = getattr(runner.control, "_detector", None)
+        setting = getattr(getattr(detector, "config", None), "prefix_padding_ms", prefix_ms)
+        if isinstance(setting, (int, float)):
+            prefix_ms = max(0, min(prefix_ms, int(setting)))
+        # Include the previously dropped confirmation frames even when
+        # prefix_padding_ms=0: Silero confirms after several scored frames.
+        prefix_bytes = min(MAX_PREFIX, (prefix_ms + 96) * 64)
+        try:
+            raw = base64.b64decode(payload["audio"], validate=True)
+            if len(raw) % 4:
+                return payload
+            return {**payload, "audio": base64.b64encode(raw_prefix[-prefix_bytes:] + raw).decode("ascii")}
+        except (KeyError, ValueError, TypeError):
+            return payload
+
+    def accepted(self, runner, projector, vad, payload):
+        """Called only *after* Head admission and commit-buffer charging."""
+        route_json = self.active_route(runner)
+        if route_json is None or self._poisoned:
+            return
+        item = projector.active_input_item_id
+        if not isinstance(item, str) or not 0 < len(item) <= 256:
+            return
+        self._runner = runner
+        self._prefix = b""
+        if self._live is None:
+            # Do not open on silence/noise or the unconfirmed 320ms gate
+            # prefix. Native clients without server VAD use their existing
+            # authoritative input speech classification.
+            onset = (vad.speech_started or vad.speech_active) if vad is not None else payload.get("is_speech") is True
+            if not onset:
+                return
+            turn = _Turn(item=item, route_json=route_json, digest=hashlib.sha256(), started=perf_counter())
+            self._live = turn
+            try:
+                if len(self._reserved) + len(self._committed) + len(self._inflight) >= MAX_RETAINED:
+                    raise ManagedASRRequestFailure("Too many retained ASR turns")
+                factory = self._factory
+                if factory is None:
+                    from .api_asr_worker import RemoteASRStream
+                    factory = RemoteASRStream
+                turn.stream = factory(streaming_route(route_json), on_partial=lambda text: self._on_partial(turn, text))
+            except Exception:
+                turn.failed = True
+                self._report(turn, "failed")
+        turn = self._live
+        # A new projection item with uncommitted old bytes is an ambiguity,
+        # not a request to relabel/replay them.
+        if turn.item != item or turn.route_json != route_json or turn.sent > len(self.buffer):
+            self._retire(turn)
+            self._live = None
+            self._poisoned = True
+            return
+        if turn.failed:
+            return
+        raw = bytes(self.buffer[turn.sent:])
+        if raw:
+            try:
+                turn.stream.append(raw)
+                turn.digest.update(raw)
+                turn.sent += len(raw)
+            except Exception:
+                turn.failed = True
+                self._retire(turn)
+
+    def _on_partial(self, turn, text):
+        # The callback belongs to this exact live input and route. Once
+        # commit starts, partials are no longer forwarded; only the final
+        # confirmed native transcript may modify that item.
+        runner = self._runner
+        if (self._live is not turn or turn.failed or runner is None or runner.run.closing
+                or self.active_route(runner) != turn.route_json
+                or getattr(runner.out.projector, "active_input_item_id", None) != turn.item
+                or not isinstance(text, str) or len(text) > MAX_TEXT):
+            return
+        now = perf_counter()
+        if turn.first_partial_at is None and text.strip():
+            turn.first_partial_at = now
+        if now - turn.last_partial_at < 0.1:
+            return
+        turn.last_partial_at = now
+        revision = self._partials.get(turn.item, 0) + 1
+        self._partials[turn.item] = revision
+        self._emit_partial(turn.item, revision, text)
+
+    def _emit_partial(self, item, revision, text, *, discarded=False):
+        runner = self._runner
+        if runner is None or runner.run.closing:
+            return
+        try:
+            runner.emit({"type": "input.transcribing", "epoch": runner.session.epoch,
+                         "realtime_item_id": item, "revision": revision,
+                         "partial_transcript": text, "discarded": discarded})
+        except Exception:
+            # Projection/optional UI must not cause a turn or session failure.
+            pass
+
+    @staticmethod
+    def _report(turn, outcome):
+        if turn.reported:
+            return
+        turn.reported = True
+
+        def elapsed(a, b):
+            return round((b - a) * 1000) if a is not None and b is not None and b >= a else None
+
+        # Local monotonic offsets only: no transcript, route, provider
+        # message, request body, IDs or credentials enter operational logs.
+        logger.info("streaming_asr_head outcome=%s onset_to_first_partial_ms=%s "
+                    "onset_to_commit_ms=%s onset_to_final_ms=%s commit_to_final_ms=%s",
+                    outcome, elapsed(turn.started, turn.first_partial_at),
+                    elapsed(turn.started, turn.committed_at),
+                    elapsed(turn.started, turn.finished_at),
+                    elapsed(turn.committed_at, turn.finished_at))
+
+    async def _finish(self, turn):
+        try:
+            text = await turn.stream.finish()
+        except asyncio.CancelledError:
+            self._report(turn, "cancelled")
+            raise
+        except Exception:
+            self._report(turn, "failed")
+            raise
+        turn.finished_at = perf_counter()
+        self._report(turn, "success" if isinstance(text, str) and text.strip() else "empty")
+        return text
+
+    def _retire(self, turn):
+        self._report(turn, "failed" if turn.failed else "cancelled")
+        if turn.stream is not None:
+            turn.stream.cancel()
+        if turn.result is not None and not turn.result.done():
+            turn.result.cancel()
+        self.forget_managed_item(turn.item, discarded=True, cancel=False)
+
+    def forget_managed_item(self, item, *, discarded=False, cancel=True):
+        if cancel:
+            turn = self._committed.pop(item, None) or self._inflight.get(item)
+            if turn is not None:
+                self._report(turn, "failed" if turn.failed else "cancelled")
+                if turn.stream is not None:
+                    turn.stream.cancel()
+                if turn.result is not None and not turn.result.done():
+                    turn.result.cancel()
+        revision = self._partials.pop(item, None)
+        if revision is not None and discarded:
+            self._emit_partial(item, revision + 1, "", discarded=True)
+
+    def prepare_commit(self, **kwargs):
+        original = super().prepare_commit(**kwargs)
+        reservation = _ManagedReservation(self, original.operation_id, original._raw, original.payload)
+        self.reservations[-1] = reservation
+        turn, self._live = self._live, None
+        self._prefix = b""
+        self._poisoned = False
+        if turn is not None:
+            if (turn.failed or not reservation.payload or not reservation.payload.get("is_speech") or
+                    turn.sent != len(reservation._raw) or turn.digest.digest() != hashlib.sha256(reservation._raw).digest()):
+                self._retire(turn)
+            else:
+                self._reserved[reservation.operation_id] = (reservation, turn)
+        return reservation
+
+    def _settle_reservation(self, reservation, *, commit):
+        entry = self._reserved.pop(reservation.operation_id, None)
+        if not commit:
+            doomed = [turn for reserved, turn in self._reserved.values() if not reserved.active]
+            self._reserved = OrderedDict((key, value) for key, value in self._reserved.items() if value[0].active)
+            if entry is not None:
+                doomed.append(entry[1])
+            if self._live is not None:
+                doomed.append(self._live)
+                self._live = None
+            for turn in doomed:
+                self._retire(turn)
+            self._poisoned = bool(self.buffer)
+            return
+        if entry is None:
+            return
+        _, turn = entry
+        old = self._committed.pop(turn.item, None)
+        if old is not None:
+            self._retire(old)
+            self._retire(turn)
+            return
+        # Actual native commit accepted the reserved PCM. End the provider
+        # task now, even if a previous reply is still playing.
+        turn.committed_at = perf_counter()
+        turn.result = asyncio.create_task(self._finish(turn))
+        turn.result.add_done_callback(lambda task: None if task.cancelled() else task.exception())
+        self._committed[turn.item] = turn
+
+    @staticmethod
+    def _segments(payload, raw):
+        segments = payload.get("committed_audio_segments")
+        last = payload.get("realtime_item_id")
+        if segments is None:
+            return [(last, raw)]
+        if not isinstance(segments, list) or not 1 <= len(segments) <= MAX_RETAINED:
+            raise ValueError
+        result, offset = [], 0
+        for segment in segments:
+            if not isinstance(segment, dict):
+                raise ValueError
+            item, n = segment.get("item_id"), segment.get("byte_count")
+            if (not isinstance(item, str) or type(n) is not int or n <= 0 or n % 4
+                    or offset + n > len(raw)):
+                raise ValueError
+            result.append((item, raw[offset:offset+n]))
+            offset += n
+        if offset != len(raw) or result[-1][0] != last or len({x[0] for x in result}) != len(result):
+            raise ValueError
+        return result
+
+    async def resolve_managed(self, route_json, payload):
+        turns = []
+        items = []
+        ok = False
+        try:
+            if (payload.get("format") != "pcm_f32le" or payload.get("sample_rate_hz") != 16000):
+                raise ValueError
+            raw = base64.b64decode(payload["audio"], validate=True)
+            segments = self._segments(payload, raw)
+            items = [item for item, _ in segments]
+            for item, chunk in segments:
+                turn = self._committed.pop(item, None)
+                if turn is None:
+                    raise ValueError
+                turns.append(turn)
+                self._inflight[item] = turn
+                if (turn.route_json != route_json or turn.sent != len(chunk)
+                        or turn.digest.digest() != hashlib.sha256(chunk).digest()):
+                    raise ValueError
+            values = []
+            for turn in turns:
+                # Cancelling this waiter propagates to the remote task; a
+                # cancelled remote job is a turn failure, not a session close.
+                try:
+                    value = await turn.result
+                except asyncio.CancelledError:
+                    if asyncio.current_task().cancelling():
+                        raise
+                    raise ManagedASRRequestFailure("Streaming ASR cancelled") from None
+                if not isinstance(value, str) or len(value) > MAX_TEXT:
+                    raise ValueError
+                values.append(value.strip())
+            text = " ".join(value for value in values if value)
+            if not text:
+                raise EmptyASRTranscript("API ASR returned no transcript")
+            if len(text) > MAX_TEXT:
+                raise ValueError
+            # Upstream's deferred merge is a single model submission. Keep
+            # that established aggregate contract and retire the prior
+            # interim bubbles; the final is emitted once for its current ID.
+            for item in items[:-1]:
+                self.forget_managed_item(item, discarded=True, cancel=False)
+            ok = True
+            return text
+        except EmptyASRTranscript:
+            raise
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            raise ManagedASRRequestFailure("Streaming ASR result unavailable for committed input") from None
+        finally:
+            for turn in turns:
+                self._inflight.pop(turn.item, None)
+                if not ok:
+                    self._retire(turn)
+            if not ok:
+                for item in items:
+                    self.forget_managed_item(item, discarded=True)
+
+    def discard_uncommitted_prefix(self):
+        size = super().discard_uncommitted_prefix()
+        if self._live is not None:
+            self._retire(self._live)
+            self._live = None
+        self._prefix = b""
+        self._poisoned = False
+        return size
+
+    def invalidate_streams(self):
+        self.managed_generation += 1
+        # Configuration updates may leave buffered PCM in the native owner;
+        # never resubmit a prefix already sent using an older configuration.
+        if self._live is not None:
+            self._retire(self._live)
+            self._live = None
+        for _, turn in self._reserved.values():
+            self._retire(turn)
+        for turn in (*self._committed.values(), *self._inflight.values()):
+            self._retire(turn)
+        self._reserved.clear()
+        self._committed.clear()
+        self._inflight.clear()
+        for item in tuple(self._partials):
+            self.forget_managed_item(item, discarded=True, cancel=False)
+        self._prefix = b""
+        self._poisoned = bool(self.buffer)
+
+    def clear(self):
+        self.invalidate_streams()
+        super().clear()
+        self._poisoned = False

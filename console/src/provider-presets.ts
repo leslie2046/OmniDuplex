@@ -32,8 +32,9 @@ export function withProviderPresets(catalog:Catalog|undefined):Provider[]{
     const previews=Object.entries(catalog?.tts_presets?.[p.id]??{}).filter(([id])=>!known.has(id))
       .map(([id,tts_inventory]):Provider['models'][number]=>({id:'preset:'+p.id+':'+id,model_id:id,alias:id,
         kind:'tts',enabled:false,version:0,app_count:0,tts_inventory}))
+    const asrs=(catalog?.asr_presets?.[p.id]??[]).filter(id=>!models.some(m=>m.kind==="asr"&&m.model_id===id)).map((id):Provider["models"][number]=>({id:"preset:"+p.id+":"+id,model_id:id,alias:id,kind:"asr",enabled:false,version:0,app_count:0,asr_streaming:true}))
     return {...(saved??{id:'preset:'+p.id,name:p.name,base_url:p.baseUrl,connection_ref:null,
-      enabled:false,configured:false,has_api_key:false,version:0}),models:[...models,...previews]}
+      enabled:false,configured:false,has_api_key:false,version:0}),models:[...models,...previews,...asrs]}
   })
 }
 
