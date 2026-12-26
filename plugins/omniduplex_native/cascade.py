@@ -24,6 +24,7 @@ from omniduplex_native.local_asr_parameters import PROOF as LOCAL_ASR_PROOF, ACK
 from vllm_omni.engine.duplex.response_judge import JudgeSpec, _chat_prompt, _chat_rejects
 from omniduplex_native.judge_context import contextual_transcript
 from omniduplex_native.judge_config import resolve_judge_config
+from omniduplex_native.tts_text import spoken_text
 from omniduplex_native.text import DEFAULT_PROMPT, qwen_asr_text, clean_reply, output_text, render_prompt, speech_prefix
 from omniduplex_native.projection import CascadeDataPlane
 from omniduplex_native.request_trace import cascade_input
@@ -645,7 +646,8 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         if stage_id == self.llm:
             state = self.data_plane.requests.get(getattr(output, "request_id", None))
             tts = (getattr(streaming_context, "bridge_states", None) or {}).get("omniduplex_tts")
-            spoken = speech_prefix(output_text(output)).strip() or getattr(tts, "sent", "")
+            spoken = getattr(tts, "started", False) or spoken_text(
+                speech_prefix(output_text(output)), markdown=final_stage_id != self.api_tts_stage)
             if not spoken or (state and "audio" not in state.modalities):
                 return DuplexOutputDecision(action=DuplexOutputAction.DIRECT_RESPONSE)
         return None

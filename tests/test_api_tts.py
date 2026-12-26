@@ -276,6 +276,51 @@ class FakeAdapter:
         await self.finished.wait()
 
 
+class SpokenInputTest(unittest.IsolatedAsyncioTestCase):
+    async def test_first_delta_and_emoji_tail_for_every_provider(self):
+        for name in ADAPTERS:
+            with self.subTest(provider=name):
+                adapter = FakeAdapter()
+                adapter.profile.name = name
+                response = ResponseTTS(adapter)
+                response.start(audio=AsyncMock(), metric=AsyncMock())
+                await response.append_text("喝茶。")
+                # No next delta or EOF has been produced yet.
+                await asyncio.wait_for(adapter.first.wait(), 1)
+                self.assertEqual(adapter.text, ["喝茶。"])
+                for part in (" ", "🌳", "☕", "👩", "🏽", "\u200d", "💻", "🇨", "🇳"):
+                    await response.append_text(part)
+                await response.send_eof()
+                await response.worker
+                self.assertEqual(adapter.text, ["喝茶。"])
+                self.assertTrue(adapter.finished.is_set())
+
+    async def test_empty_speech_skips_connection_and_finishes(self):
+        adapter = FakeAdapter()
+        adapter.start = AsyncMock()
+        response = ResponseTTS(adapter)
+        response.start(audio=AsyncMock(), metric=AsyncMock())
+        await response.append_text("🌳☕ 👨‍👩‍👧‍👦\n|价格|\n|---|\n|5|\n```py\n代码\n```")
+        await response.send_eof()
+        await response.worker
+        adapter.start.assert_not_called()
+        self.assertFalse(adapter.finished.is_set())
+
+    async def test_rich_input_is_projected_for_every_provider(self):
+        for name in ADAPTERS:
+            adapter = FakeAdapter()
+            adapter.profile.name = name
+            response = ResponseTTS(adapter)
+            response.start(audio=AsyncMock(), metric=AsyncMock())
+            for text in ("<p>**你", "好**☕", "[主页](", "https://example.org)</p>",
+                         "<table><tr><td>不要读</td></tr></table>", "\n|价格|\n|---|\n|5|",
+                         "\n```py\n代码\n```\n正文"):
+                await response.append_text(text)
+            await response.send_eof()
+            await response.worker
+            self.assertEqual("".join(adapter.text), "你好主页\n正文")
+
+
 class ReplayTest(unittest.IsolatedAsyncioTestCase):
     async def test_failover_only_before_audio(self):
         for position in ("before", "after"):

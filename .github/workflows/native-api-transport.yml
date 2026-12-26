@@ -22,6 +22,7 @@ on:
       - 'plugins/omniduplex_native/patch_api_stage.py'
       - 'plugins/omniduplex_native/patch_tts_stream.py'
       - 'plugins/omniduplex_native/tts_stream.py'
+      - 'plugins/omniduplex_native/tts_text.py'
       - 'tests/test_tts_stream.py'
       - 'plugins/omniduplex_native/patch_streaming_asr.py'
       - 'plugins/omniduplex_native/*barge_gate.py'
@@ -93,7 +94,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install 'PyYAML==6.0.5' 'numpy==2.3.5' 'httpx==0.28.1' 'starlette==0.52.1' 'uvicorn==0.40.0' 'websockets==16.0' 'opentelemetry-sdk>=1.35,<2' 'opentelemetry-exporter-otlp-proto-http>=1.35,<2'
+      - run: python -m pip install 'regex>=2025.7.34' 'PyYAML==6.0.5' 'numpy==2.3.5' 'httpx==0.28.1' 'starlette==0.52.1' 'uvicorn==0.40.0' 'websockets==16.0' 'opentelemetry-sdk>=1.35,<2' 'opentelemetry-exporter-otlp-proto-http>=1.35,<2'
       - run: python -m compileall -q plugins/omniduplex_native console/backend/app
       - run: python -m unittest discover -s tests -p test_shared_smoke.py -v
       - run: python -m unittest discover -s tests -p 'test_api_*.py' -v

@@ -8,6 +8,7 @@ import numpy as np
 from vllm_omni.engine.duplex.contracts import duplex_resource_request_belongs_to_session, duplex_turn_id_from_request_id
 from vllm_omni.engine.duplex.plugin import DuplexDataPlane
 from vllm_omni.outputs.duplex import get_duplex_output_decision
+from omniduplex_native.tts_text import spoken_text
 from omniduplex_native.text import completion, output_text, speech_prefix, clean_reply
 from omniduplex_native.tool_parser import extract_native_calls
 from omniduplex_native.stage_timing import StageTiming
@@ -142,7 +143,7 @@ class CascadeDataPlane(DuplexDataPlane):
                             stage.done.add(self.llm)
                     except Exception:
                         pass
-                direct = "audio" not in state.modalities or not state.text.strip()
+                direct = "audio" not in state.modalities or not spoken_text(state.text, markdown=not api_tts)
                 if calls:
                     for i, call in enumerate(calls):
                         yield event(stage_role="thinker", is_listen=False, end_of_turn=False,

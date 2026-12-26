@@ -21,7 +21,7 @@ EDITS = {
         ('        return plan_partial_stage_output(\n            orchestrator, stage_id, replica_id, output, req_state, aura_stage_id=self.stages.aura\n        )',
          '        if not self.prewarms_downstream_stages(req_state.request_id):\n            return None\n        return plan_partial_stage_output(\n            orchestrator, stage_id, replica_id, output, req_state, aura_stage_id=self.stages.aura\n        )'),
         ('        if spoken is not None:\n            return None',
-         '        if spoken is not None:\n            return None if self.prewarms_downstream_stages(str(getattr(output, "request_id", ""))) else DuplexOutputDecision(action=DuplexOutputAction.DIRECT_RESPONSE)'),
+         '        if spoken is not None:\n            from vllm_omni.model_executor.stage_input_processors.aura_omni import _speech_text\n            if not _speech_text(spoken):\n                return DuplexOutputDecision(action=DuplexOutputAction.DIRECT_RESPONSE)\n            return None if self.prewarms_downstream_stages(str(getattr(output, "request_id", ""))) else DuplexOutputDecision(action=DuplexOutputAction.DIRECT_RESPONSE)'),
         ('        if token_ids and respond_id is not None and token_ids[0] == respond_id:\n            return None',
          '        if token_ids and respond_id is not None and token_ids[0] == respond_id:\n            return None if self.prewarms_downstream_stages(str(getattr(output, "request_id", ""))) else DuplexOutputDecision(action=DuplexOutputAction.DIRECT_RESPONSE)'),
         ('        if not is_silent:\n            return None',
@@ -45,6 +45,13 @@ EDITS = {
          '    if session.config.overlap_policy == "listen_only" and session.capabilities.supports_turn_commit_only:\n        return False\n    return session.capabilities.supports_concurrent_turn_requests and concurrent_turn_requests_released'),
     ],
     "model_executor/stage_input_processors/aura_omni.py": [
+        # The display/history path uses _spoken_text and keeps the original.
+        # Incremental input is filtered by TextStream, including split markup.
+        ('def _speech_text(text: str) -> str:', 'def _speech_text(text: str, *, incremental: bool = False) -> str:'),
+        ('    return _strip_box_tokens_for_speech(spoken).strip()',
+         '    from omniduplex_native.tts_text import spoken_text\n    source = _strip_box_tokens_for_speech(spoken).strip()\n    return source if incremental else spoken_text(source)'),
+        ('        pass_token_ids = _first_bool(additional_info.get("tts_pass_token_ids"), False)',
+         '        pass_token_ids = text == raw_text and _first_bool(additional_info.get("tts_pass_token_ids"), False)'),
         ('            history = get_or_create_session_history(session_id)\n            current_video',
          '            history = get_or_create_session_history(session_id)\n            from omniduplex_native.aura_options import trim_history\n            trim_history(history, _first_value(additional_info.get("aura_history_turns"), None), followup=tool_followup)\n            current_video'),
     ],
