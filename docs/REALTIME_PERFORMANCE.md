@@ -1,0 +1,120 @@
+# Realtime 性能对照脚本
+
+独立于功能正确性自动验收：用同一客户端、同一 WAV、同一 VAD 和并发梯度对两套
+**专用测试应用**跑真实 Gateway，并读取 SDK WebSocket 已公开的 Gateway 性能事件。
+不改 Console、Head、Stage、Provider 或部署配置，不使用额外 AI 判分。
+
+## 前置条件
+
+- Python 3.11+，建议安装 `python -m pip install 'websockets==16.0'`。从仓库根目录执行。
+- 创建两套独立的 cascade **测试**应用：
+  - local：本地 ASR、Response Judge（本地）、本地 LLM、本地 TTS（Talker / Code2Wav）。
+  - api：API ASR、Response Judge（本地）、API LLM、API TTS（Stage 5）。
+- 两套应用使用相同提示词、生成长度限制、VAD、采样、无 MCP/客户端工具/副作用能力，
+  允许语音输入及文字+语音输出。建议提示词要求简短回答，一个明确的中文问题。
+  脚本请求 semantic_vad 均衡档 500/1500/0.5、不中断、自主回复、最多 128 输出 tokens；
+  若应用锁定参数，预先把两套设置为相同值，并核查配置。公开 ACK 未上报的参数标记
+  `NOT_OBSERVED`，不宣称实际模型/全部参数已独立验证。明确回读不一致则报错。
+- 只在独占或已批准的测试环境运行。每个应用各一把专用、最小权限的 SDK API Key；
+  不使用供应商凭据、管理员令牌、浏览器票据。两把 Key 必须不同，但无法仅靠 Key
+  证明真实路由；需在 Console 检查绑定、版本、容量及测试期间资源条件不变。
+- WAV：一轮非隐私的真实人声（同一短问句），16 kHz、单声道、PCM16、未压缩，最多
+  15 秒说话。人工用波形标注最后语音采样点的**后一采样索引**，从 0 开始；
+  注释不包含在语音里的尾部必须为纯零 PCM，否则请先裁剪。脚本保留标注前全部样本，
+  并补统一零静音尾巴（默认 3500 ms）。不自动 VAD 推断标注。若已严格裁剪到说话结束，
+  可用 WAV 文件帧数，不把带静音的整段长度直接当最后语音采样。
+- 同一测试机器、网络、网关、GPU 状态、模型/版本、应用配置保持稳定；记录部署 SHA、
+  镜像、GPU、及配置快照到受控测试记录（脚本报告不抓管理接口或凭据）。
+
+## 一键对照
+
+先生成无网络 dry-run，核对预计请求轮数：
+
+```bash
+python scripts/realtime-performance.py \
+  --url wss://YOUR_TEST_GATEWAY/v1/realtime \
+  --wav ./sample-16k-trimmed.wav --speech-end-sample 48000 \
+  --concurrency 1,2,4 --warmup 1 --repeats 2
+```
+
+48000 是三秒语音的示例，请替换为**实际波形标注**。确认测试环境和费用后，用
+Bash 不回显地读取凭据（不要写入命令、仓库或报告）：
+
+```bash
+read -rsp '本地测试应用 API Key: ' OD_PERF_LOCAL_KEY; echo
+read -rsp 'API 测试应用 API Key: ' OD_PERF_API_KEY; echo
+export OD_PERF_LOCAL_KEY OD_PERF_API_KEY
+python scripts/realtime-performance.py \
+  --url wss://YOUR_TEST_GATEWAY/v1/realtime \
+  --wav ./sample-16k-trimmed.wav --speech-end-sample 48000 \
+  --concurrency 1,2,4 --warmup 1 --repeats 2 \
+  --max-turns 64 --max-run-seconds 600 \
+  --report-dir ./perf-run-01 --run --confirm-test-target
+unset OD_PERF_LOCAL_KEY OD_PERF_API_KEY
+```
+
+应用不混跑：每档并发中两套应用按交替顺序各运行一个独立组，连接一次后在组内同步
+开始每一轮，等本轮结束再进行下一轮（闭环负载，不是固定 QPS）；默认每会话一次预热、
+两次测量，历史和同会话连接池可继续复用。每轮实时每 20 ms 发送 PCM（末尾精确拆分
+标注边界），由真实 VAD/Smart Turn 自动提交与生成，不主动 commit / response.create。
+预热不进分位统计。默认两套应用共 14 个连接、42 个用户输入（含预热），无重试。
+`--concurrency 1,2,4,8 --repeats 20` 这样的长测需显式增大预算并确认实机容量、费用。
+若需要每个样本冷连，设 `--warmup 0 --repeats 1` 并重复独立命令。重复同一问句可能
+触发上下文或模型缓存；它不是生产流量分布或供应商性能上限。
+
+限制：只连接明确配置的 `wss` Gateway（`ws` 仅允许数字环回地址），禁代理/重定向；
+默认 dry-run 不读 Key、不打开 socket。显式 `--run --confirm-test-target` 才运行。
+最多 16 路单组、64 个计划连接、1000 轮绝对上限，另有用户指定轮数预算、最大时长、
+每轮音频长度及请求的输出 token 上限。发生鉴权、路由确认、协议/重复回复、异常工具、
+限流等错误停止后续组，不重试。容量拒绝和普通错误保留结果，不把失败计入延迟分位。
+真实模型调用可能产生费用；限制的是客户端输入次数与请求长度，而非供应商费用保证。
+如果服务已开始合成，退出不保证供应商停止计费。
+
+## 指标口径（毫秒）
+
+| 字段 | 计算口径 |
+| --- | --- |
+| `e2e_ttfa_estimate_ms` | 主指标：客户端发送含最后标注语音样本的包完成 → 同一客户端收到首个非空合法 PCM16 音频包。含随后 VAD/Smart Turn、ASR、Judge、LLM、TTS 和返回网络；是发送边界估计，不是实际设备采音或首播。 |
+| `client_e2e_total_ms` | 同一标注发送边界 → 对应 response.done。 |
+| `client_asr_to_audio_ms` / `client_endpoint_to_audio_ms` | 客户端收到非空最终转写 / speech_stopped → 首包。不是 Gateway TTFA。 |
+| `gateway_ttft_ms` / `gateway_ttfa_ms` | 服务端 `console.performance.response`：Gateway 收到最终 ASR → 首有效文本 / 音频包，沿用平台口径。 |
+| `gateway_endpoint_to_audio_ms` | Gateway 收到 speech_stopped → 首音频包；不把它命名成真正的用户停说 E2E。 |
+| `first_output_ms` / `total_ms` | Native **独立原生请求**内 Stage submit → first / finish；Talker 优先 codec frame；Code2Wav 以 codec_receive 为起点。缺观察则为空；不把 last 当 finish。API ASR 远端最终识别观测与首个转写 partial 不等价。 |
+
+客户端仅通过同一 socket 收集事件和同进程 monotonic 时间；无设备/服务器绝对时钟对齐。
+Gateway trace 用已存在的 response/input salted reference 在内存准确校验（不是按先后
+顺序猜），不调用管理员历史接口；各 Native request 自有零点和 Stage 字段。
+一个 Stage 有多次请求则逐请求保留，并报告观察数量；不跨请求相加或拼接。
+仅汇总相同 start_basis/first_basis 的观测。没有相关 trace、仅提交的 Stage 或截断
+不能补 0；缺失的 Stage 输出 `NOT_OBSERVED`。Stage 2 共用本地/API 编号，标签描述
+预配置应用而非经脚本独立证明的 Provider 身份。无工具的一轮只允许对应一个有音频的
+回复。模拟播放器按收到 PCM 做 playback.ack（24 kHz 为当前客户端的默认回退值），
+不测真实扬声器听感、真正首播或打断；报告 max feed lag，超 100 ms 标为 degraded。
+
+## 报告
+
+每次执行用全新报告目录：`report.json` 包含计划、测量和每组摘要；`turns.csv` 每轮
+一个样本；`stages.csv` 每请求/Stage 一行；`summary.csv` 按应用、请求并发、实际准入
+并发、指标和时间基准列出 n/P50/P95/max。终端同时显示主指标与各 Stage。实际准入
+会话数和到达同轮的组分开记录，**不等于 GPU 同时运行的请求数**。预热排除，
+失败及未启动样本各自保留，P50/P95 使用 nearest-rank，可看样本量（少量样本时
+P95 只是最大值附近，不是统计放行）。吞吐量从测量轮的客户端墙钟计，含尾静音和
+trace 接收等待。缺失列为空/null，n=0；不推断 Stage 0ms。
+
+报告目录/文件以 0700/0600 创建，既有目录拒绝覆盖，不保存原始报文、音频、文本、
+凭据、真实会话/响应/请求 ID、目标 URL。保留固定错误分类及本地样本序号。
+
+退出码：0 为所有测量轮有音频且要求的相关 trace/Stage 观测完整、馈入不超延迟；
+1 为有失败/未完成或运行被中止；2 为参数/观测缺失/阻塞（可能语音成功但证据不足）。
+dry-run 0 仅代表计划可行，并非实机验收。较多的缺测应先检查当前 Runtime 上报情况，
+不要把 null 当低延迟，或比较不同实际准入并发分组。该工具不自动关闭 #263、#246、
+#298 等其他定量放行项；仍需按各项真实测量门槛独立验收。
+
+## 离线自测
+
+```bash
+python -m unittest discover -s tests -p test_realtime_performance.py -v
+```
+
+通过本地确定性 fixture 和 TCP WebSocket 假网关验证脚本，不访问真实测试应用、GPU
+或 Provider。CI 同样为离线测试，不在每个 PR 自动发起付费性能测试。
