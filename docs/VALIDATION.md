@@ -154,7 +154,7 @@ python scripts/realtime-acceptance.py \
 | C01 | 多连接并发、会话隔离 | 所有会话 ready 后用 barrier 同时提交独立随机码任务；各自准确完成、不同 response ID，且观察到 response.created 至 response.done 的生命周期重叠 |
 | C02 | 单槽容量拒绝与释放 | 保持一个会话，第二个返回 capacity_exhausted/1013；释放后重新准入，不修改服务容量且无推理请求 |
 
-`--suite protocol` = P01/P02；`smoke` = P01/P02/T01/C01；`concurrency` = C01；`capacity` = C02。`--case T01` 等可单独选择（可重复参数选择多个不同 ID）。仅客户端观察到的生命周期重叠不能证明 GPU 调度实际重叠；若两轮过短不重叠，报告 BLOCKED，不能据此声称容量或 GPU 并发通过。逐轮终态后观察 250ms 检查迟到响应事件，且后续轮次继续检查旧 response ID；不是永久没有迟到帧的证明。当前只测 Cascade 文本；语音固定 WAV、流式/非流式 ASR、TTS PCM、模态热切换、主动/语义打断、Function 工具续推、provider 故障注入、量化发布等用例列为 `not_implemented`，本次通过不覆盖这些专项。
+`--suite protocol` = P01/P02；`smoke` = P01/P02/T01/C01；`concurrency` = C01；`capacity` = C02。`--case T01` 等可单独选择（可重复参数选择多个不同 ID）。仅客户端观察到的生命周期重叠不能证明 GPU 调度实际重叠；若两轮过短不重叠，报告 BLOCKED，不能据此声称容量或 GPU 并发通过。固定 Native 上游对具备语音能力的模型，即使实际响应已确认仅文本，也可能以 `response.output_audio_transcript.delta/done` 传输文字并附带无媒体的 `response.output_audio.done` 与 transcript-only `output_audio` 终态部件；按真实文字内容进行同样的精确匹配及终态检查，任何实际 PCM delta、音频数据字段／非零播放时长或混合文本通道仍判失败。逐轮终态后观察 250ms 检查迟到响应事件，且后续轮次继续检查旧 response ID；不是永久没有迟到帧的证明。当前只测 Cascade 文本；语音固定 WAV、流式/非流式 ASR、TTS PCM、模态热切换、主动/语义打断、Function 工具续推、provider 故障注入、量化发布等用例列为 `not_implemented`，本次通过不覆盖这些专项。
 
 ### 机读报告与退出码
 

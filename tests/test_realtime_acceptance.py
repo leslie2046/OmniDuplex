@@ -105,9 +105,41 @@ class Fixture:
                     if self.fault == "bad_order":
                         await emit("response.output_text.delta", delta=answer, response_id=rid)
                     out_id = "item_" + rid
-                    await emit("response.created", response={"id": rid, "status": "in_progress", "modalities": ["text"]})
+                    response = {"id": rid, "status": "in_progress"}
+                    if self.fault != "transcript_missing_mode":
+                        response["modalities"] = ["text"]
+                    await emit("response.created", response=response)
                     await emit("response.output_item.added", response_id=rid,
                                item={"id": out_id, "type": "message", "role": "assistant"})
+                    if self.fault and self.fault.startswith("transcript"):
+                        # Reproduce the pinned Native text-only transcript projection:
+                        # no audio part or PCM at creation, textual delta, marker,
+                        # transcript final, terminal output_audio wrapper with text only.
+                        await asyncio.sleep(.07)
+                        await emit("response.output_audio_transcript.delta", response_id=rid,
+                                   item_id=out_id, delta=answer)
+                        if self.fault == "transcript_pcm":
+                            await emit("response.output_audio.delta", response_id=rid,
+                                       item_id=out_id, delta="AAAA")
+                        if self.fault == "transcript_mixed":
+                            await emit("response.output_text.delta", response_id=rid,
+                                       item_id=out_id, delta=answer)
+                        await emit("response.output_audio.done", response_id=rid, item_id=out_id)
+                        if self.fault != "transcript_missing_done":
+                            await emit("response.output_audio_transcript.done", response_id=rid,
+                                       item_id=out_id, transcript="wrong" if self.fault == "transcript_mismatch" else answer)
+                        part = {"type":"output_audio", "transcript": answer}
+                        if self.fault == "transcript_media_part":
+                            part["audio"] = "AAAA"
+                        if self.fault == "transcript_duration":
+                            part["audio_duration_ms"] = 10
+                        item = {"id": out_id, "type": "message", "role": "assistant", "content": [part]}
+                        await emit("response.output_item.done", response_id=rid, item=item)
+                        await emit("conversation.item.done", item=item)
+                        await emit("response.done", response={"id":rid,"status":"completed","output":[item]})
+                        if self.fault == "transcript_late":
+                            await emit("response.output_audio_transcript.delta", response_id=rid, item_id=out_id, delta="late")
+                        continue
                     await emit("response.content_part.added", response_id=rid, item_id=out_id, part={"type": "text", "text": ""})
                     # The two sessions' client-visible intervals overlap.
                     await asyncio.sleep(.07)
@@ -302,6 +334,33 @@ class ReplayTests(unittest.IsolatedAsyncioTestCase):
             ("late_delta", "late_response_event"),
             ("duplicate_terminal", "late_response_event"),
             ("server_error", "server_error"),
+        ):
+            with self.subTest(fault=fault):
+                fixture = Fixture(fault=fault)
+                code, report = await self.run_fixture(fixture, "--case", "T01")
+                self.assertEqual(code, 1, report)
+                self.assertEqual(report["cases"][0]["reason"], reason)
+                self.assertEqual(fixture.requests, 1)
+
+    async def test_native_transcript_only_projection(self):
+        code, report = await self.run_fixture(Fixture(fault="transcript"), "--case", "T01", "--case", "C01")
+        self.assertEqual(code, 0, report)
+        self.assertEqual([c["status"] for c in report["cases"]], ["PASS", "PASS"])
+        self.assertEqual(report["actual_turn_send_attempts"], 4)
+        for c in report["cases"]:
+            self.assertTrue(all(t["expected_answer_matched"] for t in c["turns"]))
+            self.assertNotIn("response.output_audio.delta", c["events"])
+
+    async def test_transcript_projection_rejects_audio_and_inconsistent_text(self):
+        for fault, reason in (
+            ("transcript_missing_mode", "unexpected_response_modalities"),
+            ("transcript_pcm", "unexpected_audio"),
+            ("transcript_mixed", "mixed_text_channels"),
+            ("transcript_mismatch", "answer_mismatch"),
+            ("transcript_missing_done", "missing_transcript_terminal"),
+            ("transcript_media_part", "unexpected_audio"),
+            ("transcript_duration", "unexpected_audio"),
+            ("transcript_late", "late_response_event"),
         ):
             with self.subTest(fault=fault):
                 fixture = Fixture(fault=fault)
