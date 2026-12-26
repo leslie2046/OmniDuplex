@@ -136,6 +136,7 @@ class SmartTurnOverride(BaseModel):
 class SessionDefaults(ServiceSessionDefaults):
     # App-owned JSONB only. None leaves existing Gateway/native defaults untouched.
     smart_turn: SmartTurnOverride | None = None
+    asr_parameters: dict[str, str | bool | int | float] | None = Field(default=None, max_length=8)
     overlap_policy: Literal["barge_in_on_speech", "listen_only", "semantic_interrupt"] | None = None
 
 
@@ -159,6 +160,7 @@ class DefaultsView(DefaultsEdit):
     smart_turn_legacy: SmartTurnParameters | None = None
     smart_turn_saved_parameters: SmartTurnParameters | None = None
     semantic_interrupt_supported: bool = False
+    local_asr_options_supported: bool | None = None
 
     model: Literal["cascade", 'minicpm-o', 'aura']
 

@@ -26,7 +26,7 @@ MAX_TEXT_BYTES = 16384
 MAX_RESPONSE = 65536
 TIMEOUT = 15
 SILICONFLOW_ROOTS = {"https://api.siliconflow.cn/v1", "https://api.siliconflow.com/v1"}
-PRESETS = {"siliconflow", "vllm", "xinference"}
+PRESETS = {"siliconflow", "vllm", "xinference", "volcengine"}
 
 
 class ApiASRError(RuntimeError):
@@ -57,6 +57,7 @@ class ASRConfig:
     base_url: str = field(repr=False)
     model: str
     api_key: str = field(default="", repr=False)
+    parameters: dict = field(default_factory=dict, repr=False)
 
     def __post_init__(self):
         if (self.provider not in PRESETS or not isinstance(self.base_url, str)
@@ -81,6 +82,14 @@ class ASRConfig:
             raise ValueError("Invalid ASR configuration")
         if self.provider == "siliconflow" and (root not in SILICONFLOW_ROOTS or not self.api_key.strip()):
             raise ValueError("Invalid cloud ASR configuration")
+        if self.provider == "volcengine":
+            from omniduplex_native.volcengine_asr import MODEL, ROOT, validate_parameters
+            if root != ROOT or self.model != MODEL or not self.api_key.strip():
+                raise ValueError("Invalid Volcengine ASR configuration")
+            validate_parameters(self.parameters)
+        elif self.parameters:
+            raise ValueError("Unsupported batch ASR parameters")
+        object.__setattr__(self, "parameters", dict(self.parameters))
         object.__setattr__(self, "base_url", root)
 
     @property
@@ -128,6 +137,8 @@ def transcript(value):
 
 async def transcribe(config, wav, *, transport=None):
     """One bounded multipart POST, no retries, redirect or environment proxy."""
+    if config.provider == "volcengine":
+        raise ApiASRError("Streaming ASR cannot use batch")
     headers = {"Accept": "application/json"}
     if config.api_key:
         headers["Authorization"] = "Bearer " + config.api_key

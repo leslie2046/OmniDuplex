@@ -1,0 +1,329 @@
+"""Official Volcengine Realtime JSON speech-to-text protocol (manual turn ownership).
+
+https://docs.volcengine.com/docs/doubao-voice/real-time-speech-recognition?lang=zh
+The external socket belongs to one accepted Head input, not the Realtime call.
+No credentials, audio, or transcript are logged.
+"""
+import asyncio
+from array import array
+import base64
+from dataclasses import dataclass, field
+import json
+import logging
+import math
+import sys
+from uuid import uuid4
+from time import perf_counter
+
+from websockets.asyncio.client import connect
+from websockets.exceptions import WebSocketException
+
+from omniduplex_native.api_asr import (
+    ApiASRError, ApiASRProtocolError, ApiASRTimeout, MAX_TEXT_BYTES, transcript,
+)
+
+MODEL = "seed-asr-realtime-2.0"
+ROOT = "https://openspeech.bytedance.com"
+ENDPOINT = "wss://openspeech.bytedance.com/api/v3/speech-to-text/realtime"
+FRAME_BYTES = 320 * 4  # 20 ms mono, float32 input
+MAX_FRAME_BYTES = 1600 * 4  # 100 ms
+MAX_EVENT_BYTES = 256 * 1024
+MAX_ITEMS = 128
+INIT_TIMEOUT = 5
+FINAL_TIMEOUT = 10
+MAX_STREAM_SECONDS = 120  # bounded local task, not a provider limit
+APPEND = "input_audio_buffer.append"
+COMMIT = "input_audio_buffer.commit"
+SUBCOMMIT = object()
+MIN_SUBCOMMIT_BYTES = 20 * 16000 * 4
+RECOVERABLE_COMMIT_CODES = frozenset({"input_audio_buffer_commit_empty", "input_audio_buffer_commit_capacity"})
+CLOSE = "session.close"
+PARTIAL = "conversation.item.input_audio_transcription.partial"
+COMPLETED = "conversation.item.input_audio_transcription.completed"
+DEFAULTS = {
+    "delay": "high",
+    "enable_itn": True,
+    "enable_punc": True,
+    "enable_ddc": False,
+    "enable_accelerate_text": False,
+}
+BOOL_FIELDS = frozenset(DEFAULTS) - {"delay"}
+
+
+def streaming_model(model):
+    return model == MODEL
+
+
+def validate_parameters(parameters):
+    if not isinstance(parameters, dict) or set(parameters) - (set(DEFAULTS) | {"output_zh_variant"}):
+        raise ValueError("Invalid streaming ASR parameters")
+    result = dict(DEFAULTS)
+    for name, value in parameters.items():
+        if name in BOOL_FIELDS and type(value) is not bool:
+            raise ValueError("Invalid streaming ASR parameter")
+        if name == "delay" and value not in ("low", "medium", "high"):
+            raise ValueError("Invalid ASR delay")
+        if name == "output_zh_variant" and value not in ("traditional", "tw", "hk"):
+            raise ValueError("Invalid ASR Chinese variant")
+        result[name] = value
+    return result
+
+
+def encode_pcm(raw):
+    if not raw or len(raw) % 4 or len(raw) > MAX_FRAME_BYTES:
+        raise ApiASRProtocolError("Invalid streaming ASR audio frame")
+    a = array("f")
+    a.frombytes(raw)
+    if sys.byteorder != "little":
+        a.byteswap()
+    if not all(math.isfinite(x) for x in a):
+        raise ApiASRProtocolError("Invalid streaming ASR samples")
+    out = array("h", (round(max(-1.0, min(1.0, x)) * 32767) for x in a))
+    if sys.byteorder != "little":
+        out.byteswap()
+    return base64.b64encode(out.tobytes()).decode("ascii")
+
+
+async def send(socket, kind, *, event_id=None, **fields):
+    await socket.send(json.dumps({"type": kind, "event_id": event_id or uuid4().hex, **fields},
+                                 ensure_ascii=False, separators=(",", ":")))
+
+
+def read_event(raw):
+    if type(raw) is not str or len(raw.encode("utf-8")) > MAX_EVENT_BYTES:
+        raise ApiASRProtocolError("Invalid ASR event frame")
+    try:
+        event = json.loads(raw)
+        if not isinstance(event, dict) or not isinstance(event.get("type"), str):
+            raise ValueError
+        return event
+    except (ValueError, TypeError, RecursionError, UnicodeError):
+        raise ApiASRProtocolError("Invalid ASR event") from None
+
+
+def item_id(value, nullable=False):
+    if nullable and value is None:
+        return value
+    if not isinstance(value, str) or not 1 <= len(value) <= 200:
+        raise ApiASRProtocolError("Invalid ASR item")
+    return value
+
+
+@dataclass
+class Segments:
+    """Accumulate complete snapshots, never concatenate repeated revisions.
+
+    The committed chain is canonical; provider item IDs remain private.
+    """
+    previous: dict = field(default_factory=dict)
+    partial: dict = field(default_factory=dict)
+    final: dict = field(default_factory=dict)
+    observed: list = field(default_factory=list)
+
+    def observe(self, item):
+        if item not in self.observed:
+            if len(self.observed) >= MAX_ITEMS:
+                raise ApiASRProtocolError("Too many ASR segments")
+            self.observed.append(item)
+
+    def ingest(self, event):
+        kind = event["type"]
+        if kind == "input_audio_buffer.committed":
+            key = item_id(event.get("item_id"))
+            prev = item_id(event.get("previous_item_id"), nullable=True)
+            self.observe(key)
+            if key in self.previous and self.previous[key] != prev:
+                raise ApiASRProtocolError("Conflicting ASR segment order")
+            self.previous[key] = prev
+        elif kind in (PARTIAL, COMPLETED):
+            key = item_id(event.get("item_id"))
+            if type(event.get("content_index")) is not int or event["content_index"] != 0:
+                raise ApiASRProtocolError("Invalid ASR content index")
+            self.observe(key)
+            field = "partial_transcript" if kind == PARTIAL else "transcript"
+            try:
+                value = transcript(event[field])
+            except (KeyError, ValueError, TypeError):
+                raise ApiASRProtocolError("Invalid ASR transcript") from None
+            if kind == PARTIAL:
+                if key not in self.final:
+                    self.partial[key] = value
+            else:
+                if key in self.final and self.final[key] != value:
+                    raise ApiASRProtocolError("Conflicting ASR final transcript")
+                self.final[key] = value
+                self.partial.pop(key, None)
+        elif kind in ("conversation.item.added", "conversation.item.done"):
+            return
+        else:
+            return
+
+    def _chain(self):
+        children = {}
+        for key, prev in self.previous.items():
+            if prev in children and children[prev] != key:
+                raise ApiASRProtocolError("Conflicting ASR segment branch")
+            children[prev] = key
+        chain = []
+        cur = children.get(None)
+        while cur is not None:
+            if cur in chain:
+                raise ApiASRProtocolError("Cyclic ASR segments")
+            chain.append(cur)
+            cur = children.get(cur)
+        return chain
+
+    def snapshot(self):
+        chain = self._chain()
+        # A currently spoken item can precede its committed event; show it
+        # provisionally in observation order, never establish final order here.
+        pending = [x for x in self.observed if x not in chain]
+        return self._text(chain + pending, final_only=False)
+
+    def _text(self, chain, final_only):
+        parts = [self.final.get(x, "" if final_only else self.partial.get(x, ""))
+                 for x in chain]
+        # Do not fabricate punctuation; insert a separator only between
+        # adjacent Latin word fragments where stripping would join words.
+        result = ""
+        for part in parts:
+            if not part:
+                continue
+            if result and result[-1].isascii() and result[-1].isalnum() and part[0].isascii() and part[0].isalnum():
+                result += " "
+            result += part
+        if len(result.encode("utf-8")) > MAX_TEXT_BYTES:
+            raise ApiASRProtocolError("ASR transcript too large")
+        return result
+
+    def finish(self):
+        chain = self._chain()
+        if (len(chain) != len(self.previous) or set(chain) != set(self.final)
+                or set(self.observed) != set(chain)):
+            raise ApiASRProtocolError("ASR closed before all segments completed")
+        return self._text(chain, final_only=True)
+
+
+async def stream(config, frames, on_partial, *, connector=connect):
+    """Read an async sequence of float32 PCM frames, then flush the same input.
+
+    Partial snapshots are delivered as they are received, independently of
+    uploading further audio. A normal local finish sends exactly one close
+    and waits for all completed items and session.closed; errors never reroute.
+    """
+    if config.provider != "volcengine" or config.base_url != ROOT or config.model != MODEL or not config.api_key:
+        raise ApiASRProtocolError("Invalid streaming ASR route")
+    params = validate_parameters(config.parameters)
+    closing = asyncio.Event()
+    segments = Segments()
+    started = perf_counter()
+    timings = {}
+    subcommit_ids = set()
+    def mark(name):
+        timings.setdefault(name, round((perf_counter() - started) * 1000))
+    try:
+        async with asyncio.timeout(MAX_STREAM_SECONDS):
+            async with connector(ENDPOINT, additional_headers={"X-Api-Key": config.api_key},
+                                 proxy=None, open_timeout=INIT_TIMEOUT, close_timeout=.25,
+                                 max_size=MAX_EVENT_BYTES, max_queue=8) as socket:
+                async with asyncio.timeout(INIT_TIMEOUT):
+                    await send(socket, "session.create", session={
+                        "type": "transcription",
+                        "audio": {"input": {
+                            "format": {"type": "pcm", "rate": 16000},
+                            "transcription": {"model": MODEL, "delay": params["delay"]},
+                            "turn_detection": None,
+                        }},
+                    }, extension={"request": {k: v for k, v in params.items() if k != "delay"}})
+                    event = read_event(await socket.recv())
+                    session = event.get("session")
+                    if event["type"] != "session.created" or not isinstance(session, dict):
+                        raise ApiASRProtocolError("ASR session initialization rejected")
+                    item_id(session.get("id"))
+                    mark("session_created")
+                async def upload():
+                    sent = 0
+                    last_subcommit = 0
+                    async for frame in frames:
+                        if frame is SUBCOMMIT:
+                            if sent - last_subcommit >= MIN_SUBCOMMIT_BYTES:
+                                # Only a Head-confirmed natural pause can request this
+                                # boundary. It is an internal segmentation hint, not
+                                # a platform commit. Never retransmit audio.
+                                event_id = uuid4().hex
+                                subcommit_ids.add(event_id)
+                                last_subcommit = sent
+                                await send(socket, COMMIT, event_id=event_id)
+                            continue
+                        sent += len(frame)
+                        if sent > 16000 * 4 * (MAX_STREAM_SECONDS - FINAL_TIMEOUT):
+                            raise ApiASRProtocolError("ASR turn too large")
+                        await send(socket, APPEND, audio=encode_pcm(frame))
+                        mark("first_audio")
+                    closing.set()
+                    await send(socket, CLOSE)
+                    mark("session_close")
+
+                async def download():
+                    last_snapshot = None
+                    while True:
+                        event = read_event(await socket.recv())
+                        kind = event["type"]
+                        if kind in ("error", "session.failed"):
+                            error = event.get("error")
+                            if (kind == "error" and isinstance(error, dict)
+                                    and error.get("type") == "invalid_request_error"
+                                    and error.get("code") in RECOVERABLE_COMMIT_CODES
+                                    and isinstance(error.get("event_id"), str)
+                                    and error["event_id"] in subcommit_ids):
+                                # Official contract: rejected subcommit retains audio.
+                                # Auto-segmentation can race this hint. Continue same
+                                # upload; final close still flushes the actual tail.
+                                subcommit_ids.discard(error["event_id"])
+                                continue
+                            if (kind == "session.failed" and closing.is_set() and isinstance(error, dict)
+                                    and error.get("code") == "empty_audio" and not segments.observed):
+                                # Explicit official terminal empty-audio classification;
+                                # no recognized item exists and the full input was sent.
+                                return ""
+                            # Other errors do not escape as upstream text or trigger replay.
+                            raise ApiASRProtocolError("ASR upstream request failed")
+                        if kind == "session.closed":
+                            if not closing.is_set():
+                                raise ApiASRProtocolError("ASR provider closed before commit")
+                            mark("session_closed")
+                            return segments.finish()
+                        if kind in (PARTIAL, COMPLETED, "input_audio_buffer.committed"):
+                            segments.ingest(event)
+                            snapshot = segments.snapshot()
+                            if kind == PARTIAL and snapshot:
+                                mark("first_partial")
+                            if snapshot != last_snapshot and (snapshot or last_snapshot is not None):
+                                last_snapshot = snapshot
+                                await on_partial(snapshot)
+
+                sender = asyncio.create_task(upload())
+                reader = asyncio.create_task(download())
+                try:
+                    done, _ = await asyncio.wait((sender, reader), return_when=asyncio.FIRST_COMPLETED)
+                    if reader in done:
+                        result = reader.result()
+                        await sender
+                        return result
+                    sender.result()
+                    async with asyncio.timeout(FINAL_TIMEOUT):
+                        return await reader
+                finally:
+                    for task in (sender, reader):
+                        task.cancel()
+                    await asyncio.gather(sender, reader, return_exceptions=True)
+    except TimeoutError:
+        raise ApiASRTimeout("Streaming ASR timeout") from None
+    except (OSError, WebSocketException):
+        raise ApiASRError("Streaming ASR transport failure") from None
+    finally:
+        logging.getLogger("uvicorn.error").info(
+            "stream_asr_timing session_created_ms=%s first_audio_ms=%s first_partial_ms=%s session_close_ms=%s session_closed_ms=%s total_ms=%d",
+            *(timings.get(name) for name in ("session_created", "first_audio", "first_partial", "session_close", "session_closed")),
+            round((perf_counter() - started) * 1000),
+        )

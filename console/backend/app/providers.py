@@ -18,6 +18,7 @@ from .access import lock_access
 from .provider_credentials import CredentialError, decrypt, encrypt, existing_credentials, model_identity
 from .provider_presets import PRESETS, TTS_ONLY_PRESETS, configured, preset_id, valid_root
 from .provider_discovery import discover_models, supports_discovery
+from .asr_parameters import STREAM_MODEL, streaming_model
 from .probe_guard import provider_probe_running
 from .credential_preview import contains_mask, key_preview
 from .tts_admin import mount_voice_routes
@@ -139,6 +140,7 @@ class ModelView(ModelMetadata):
     credential_source: Literal["model", "provider", "deployment", "none"] | None = None
     enable_thinking: bool | None = None
     tts_inventory: TTSInventory | None = None
+    asr_streaming: bool | None = None
 
 
 class ProviderView(BaseModel):
@@ -167,6 +169,7 @@ class Catalog(BaseModel):
     providers: list[ProviderView]
     connections: list[ConnectionSlot]
     tts_presets: dict[str, dict[str, TTSInventory]] = Field(default_factory=dict)
+    asr_presets: dict[str, list[str]] | None = None
 
 
 class ProviderAppReference(BaseModel):
@@ -257,7 +260,8 @@ def provider_router(cfg, database, admin):
                                      description=spec.get("description") if spec else None)
         return ModelView(id=m.id, model_id=m.model_id, alias=m.alias, kind=m.kind,
                          enabled=m.enabled, version=m.version, app_count=counts.get(m.id, 0),
-                         credential_source=source, enable_thinking=m.enable_thinking, tts_inventory=inventory)
+                         credential_source=source, enable_thinking=m.enable_thinking, tts_inventory=inventory,
+                         asr_streaming=m.kind == "asr" and streaming_model(p.preset_id, m.model_id))
 
     def view(db, p):
         rows = db.scalars(select(ProviderModel).where(ProviderModel.provider_id == p.id)
@@ -419,7 +423,9 @@ def provider_router(cfg, database, admin):
             if (not adapter_for(p.preset_id, value.model_id) or
                     preset_only and not unchanged and value.model_id not in preset_tts_models(p.preset_id)):
                 raise HTTPException(422, "unsupported_tts_model")
-        elif p.preset_id in TTS_ONLY_PRESETS:
+        elif value.kind == "asr" and streaming_model(p.preset_id, value.model_id):
+            return
+        elif p.preset_id in TTS_ONLY_PRESETS or value.kind == "asr" and value.model_id == STREAM_MODEL:
             raise HTTPException(422, "provider_model_category_mismatch")
 
     @api.get("")
@@ -432,7 +438,8 @@ def provider_router(cfg, database, admin):
                                                description=profile.get("description"))
                             for mid, profile in models.items()}
                    for preset in PRESETS if (models := preset_tts_models(preset))}
-        return Catalog(providers=[view(db, p) for p in rows], connections=[], tts_presets=presets)
+        return Catalog(providers=[view(db, p) for p in rows], connections=[], tts_presets=presets,
+                       asr_presets={"volcengine":[STREAM_MODEL]})
 
     @api.get("/tts-presets/{preset}/voices")
     def preset_voices(preset: str, model_id: str = Query(max_length=120),

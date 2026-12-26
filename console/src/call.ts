@@ -9,7 +9,7 @@ import {realtimeId, responseInputReference, type RealtimeInputReference} from '.
 import {SemanticPlayback} from './semantic-playback'
 import {PlaybackBuffer,defaultPlaybackPreset,type PlaybackDiagnostics,type PlaybackPreset} from './playback-buffer'
 
-export type Line = {id:string, speaker:string, text:string, channel:string, inputId?:string, responseId?:string, at?:string}
+export type Line = {id:string, speaker:string, text:string, channel:string, inputId?:string, responseId?:string, at?:string,provisional?:boolean}
 export type TurnParameters={type:'server_vad';silence_duration_ms:number}|{type:'semantic_vad';candidate_silence_ms:number;max_silence_ms:number;completion_threshold:number}
 export type TurnOverride={parameters:TurnParameters;preset?:'fast'|'balanced'|'patient'|'custom'}
 export type PlaygroundOverrides={turn?:TurnOverride;temperature?:number;max_tokens?:number;tts_speaker?:string;tts_instruct?:string;tts_parameters?:Record<string,string|number|boolean>;overlap_policy?:'barge_in_on_speech'|'listen_only'|'semantic_interrupt';duck_volume?:number}
@@ -42,6 +42,7 @@ type Events = {
   connected:()=>void
   ended:(error?:string)=>void
   transcript:(line:Line,append:boolean)=>void
+  discardTranscript?:(id:string)=>void
   event?:(direction:'发送'|'接收',type:string,payload:unknown,characters:number,binaryBytes?:number)=>void
 }
 
@@ -55,6 +56,14 @@ const settings = {
 
 export class Call {
   private abort = new AbortController()
+  private partials=new Map<string,number>()
+  private retiredInputs=new Set<string>()
+  private retireInput(id:string,discard:boolean){
+    if(this.partials.has(id)&&discard)this.events.discardTranscript?.("in-"+id)
+    this.partials.delete(id);this.retiredInputs.add(id)
+    if(this.retiredInputs.size>4096)this.retiredInputs.delete(this.retiredInputs.values().next().value!)
+  }
+  private discardPartials(){for(const id of this.partials.keys())this.retireInput(id,true)}
   private context?:AudioContext
   private stream?:MediaStream
   private capture?:AudioWorkletNode
@@ -400,7 +409,7 @@ export class Call {
   private receive(e:RealtimeInputReference & {type:string,response_id?:string,response?:{id:string,status:string,status_details?:{reason?:unknown}},item_id?:string,
     console_playground_output?:OutputAck,console_playground_turn?:{request_id:string;parameters:TurnParameters},
     session?:{omniduplex_semantic_interrupt?:boolean},reason?:string,metadata?:{input_item_id?:string,response_id?:string},
-    input_item_id?:string,session_id?:string,native_request?:{request_ref?:unknown;stages?:LiveTrace["stages"]},console_mcp_pending?:boolean,console_response_id?:string,event?:{semantic_interrupt_pending?:boolean},trace?:LiveTrace,ttft_ms?:unknown,ttfa_ms?:unknown,playback_response_id?:string,error?:{code?:string},call_id?:string,name?:string,request_id?:string,status?:string,elapsed_ms?:number,delta?:string,text?:string,transcript?:string,audio?:string,sample_rate_hz?:number,arguments?:string,output?:string,item?:{id?:string},is_final?:boolean},received:number) {
+    input_item_id?:string,session_id?:string,native_request?:{request_ref?:unknown;stages?:LiveTrace["stages"]},console_mcp_pending?:boolean,console_response_id?:string,event?:{semantic_interrupt_pending?:boolean},trace?:LiveTrace,ttft_ms?:unknown,ttfa_ms?:unknown,playback_response_id?:string,error?:{code?:string},call_id?:string,name?:string,request_id?:string,status?:string,elapsed_ms?:number,delta?:string,text?:string,transcript?:string,partial_transcript?:string,revision?:number,discarded?:boolean,audio?:string,sample_rate_hz?:number,arguments?:string,output?:string,item?:{id?:string},is_final?:boolean},received:number) {
     const type=e.type
     this.timing.observe(e,received)
     if(type==='console.output.error'){
@@ -416,7 +425,7 @@ export class Call {
       if(type==='input_audio_buffer.speech_started'&&this.ready&&!this.muted)
         this.duck?.speechStarted(speechId,this.playingResponse())
       if(type==='input_audio_buffer.speech_stopped')this.duck?.speechStopped(speechId)
-      if(type==='input_audio_buffer.cleared')this.duck?.reset()
+      if(type==='input_audio_buffer.cleared'){this.duck?.reset();this.discardPartials()}
       if(type==='overlap.decision'&&e.reason==='semantic_interrupt_restore')
         this.duck?.restoreDecision(e.metadata?.input_item_id,e.metadata?.response_id)
       if(type==='input_audio_buffer.speech_stopped'){
@@ -488,7 +497,7 @@ export class Call {
       return this.stop(callDisconnected(e.reason,navigator.onLine===false,this.ready))
     if(type==='error'){
       const turnMessage=this.ready?knownTurnFailure(e.error?.code):undefined
-      if(turnMessage){this.events.turnFailed?.(turnMessage);return}
+      if(turnMessage){this.discardPartials();this.events.turnFailed?.(turnMessage);return}
       return this.stop(knownCallFailure(e.error?.code)??
         '实时服务处理失败，未返回可识别的原因。请点「开始通话」重试；持续出现时请联系管理员。')
     }
@@ -561,12 +570,25 @@ export class Call {
         if(id)this.events.packetTiming?.(id,{audioAt:received})
         if(this.ready)this.play(data,e.sample_rate_hz??24000,id,received,e.item_id)
       }
+    } else if(type==='conversation.item.input_audio_transcription.partial') {
+      const asrId=realtimeId(e.item_id),rev=e.revision,text=e.partial_transcript
+      if(!asrId||this.retiredInputs.has(asrId)||typeof rev!=='number'||!Number.isSafeInteger(rev)||rev<1||rev<=(this.partials.get(asrId)??0)||typeof text!=='string'||text.length>65536)return
+      if(this.partials.size>=64&&!this.partials.has(asrId))return
+      if(e.discarded===true){this.retireInput(asrId,true);return}
+      this.partials.set(asrId,rev)
+      this.events.transcript({speaker:'我',channel:'asr',id:'in-'+asrId,text,inputId:asrId,provisional:true},false)
+    } else if(type==='conversation.item.input_audio_transcription.failed') {
+      const input=realtimeId(e.item_id);if(input)this.retireInput(input,true)
     } else if(/input_audio_transcription|input_audio_transcript|asr\.transcript/.test(type)) {
       const text=e.transcript??e.text??e.delta
       const asrId=realtimeId(e.item_id)||realtimeId(e.input_item_id)
-      if(asrId&&text?.trim()&&(/completed|done|final/.test(type)||e.is_final===true||type==='asr.transcript'))
-        this.events.inputTiming?.(asrId,{startedAt:received})
-      if(text) this.events.transcript({speaker:'我',channel:'asr',id:'in-'+(asrId||''),text,inputId:asrId},
+      const final=/completed|done|final/.test(type)||e.is_final===true||type==='asr.transcript'
+      if(asrId&&final){
+        if(this.retiredInputs.has(asrId))return
+        this.retireInput(asrId,!text?.trim())
+        if(text?.trim())this.events.inputTiming?.(asrId,{startedAt:received})
+      }
+      if(text) this.events.transcript({speaker:'我',channel:'asr',id:'in-'+(asrId||''),text,inputId:asrId,provisional:false},
         type.endsWith('.delta')&&e.transcript===undefined&&e.text===undefined)
     } else if(/^response\.(output_)?(audio_transcript|text)\.(delta|done)$/.test(type)) {
       if(this.interrupted.has(id))return

@@ -13,6 +13,13 @@ rules:
   tts_instruct: {label: 语音合成提示词, length: 1000}
 profiles:
   asr: {features: [语音转写], parameters: []}
+  local_asr:
+    features: [语音转写]
+    parameters: []
+    model_properties: {mode: transcription, asr_mode: non_streaming}
+    asr_parameters:
+      - {name: temperature, scope: upstream, type: float, label: {zh_Hans: 温度, en_US: Temperature}, min: 0, max: 2, step: 0.01}
+      - {name: max_tokens, scope: upstream, type: int, label: {zh_Hans: 最大输出 Token, en_US: Max output tokens}, min: 1, max: 2048, step: 1}
   judge: {features: [响应判定], parameters: []}
   tts: {features: [语音合成, 音色, 风格提示], parameters: [tts_speaker, tts_language, tts_instruct]}
   cascade:

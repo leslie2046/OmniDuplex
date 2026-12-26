@@ -18,6 +18,9 @@ from vllm_omni.engine.duplex.response_judge import judge_rejects
 from omniduplex_native.topology import build_pipeline
 from omniduplex_native.pcm import CommitBuffer
 from omniduplex_native.streaming_asr import enabled, StreamingCommitBuffer
+from omniduplex_native.managed_streaming_asr import ManagedCommitBuffer
+from omniduplex_native.asr_stream_binding import retire_payload, payload_items
+from omniduplex_native.local_asr_parameters import PROOF as LOCAL_ASR_PROOF, ACK as LOCAL_ASR_ACK, PARAMETERS as LOCAL_ASR_PARAMETERS, FINGERPRINT as LOCAL_ASR_HASH, update as local_asr_update
 from vllm_omni.engine.duplex.response_judge import JudgeSpec, _chat_prompt, _chat_rejects
 from omniduplex_native.judge_context import contextual_transcript
 from omniduplex_native.judge_config import resolve_judge_config
@@ -47,7 +50,7 @@ logger = logging.getLogger(__name__)
 TTS_KEYS = ("tts_speaker", "tts_language", "tts_instruct")
 PRIVATE = frozenset({ROUTE_INFO, "_api_route_proof_hash", "_shared_local", "cascade_batch", "cascade_results", "cascade_exchanges", "cascade_api_calls", ASR_INFO, ASR_HASH, ASR_ACK_FIELD})
 PRIVATE |= {TTS_INFO, TTS_HASH, TTS_PARAMETERS}
-PRIVATE |= {SEMANTIC_RUNTIME}
+PRIVATE |= {SEMANTIC_RUNTIME, LOCAL_ASR_PARAMETERS, LOCAL_ASR_HASH, LOCAL_ASR_ACK, "asr_parameters"}
 PRIVATE |= {CONSOLE_OUTPUT_RUNTIME, "cascade_input_item_id"}
 
 
@@ -58,6 +61,25 @@ def register():
 @dataclass(slots=True)
 class CascadeSessionState(DefaultDuplexModelSessionState):
     rejected_user_sources: set[int] = field(default_factory=set)
+
+    def clear_committed_audio(self):
+        # A dropped deferred turn (e.g. explicit cancellation/abandoned
+        # retain) owns provider work even when there is no pending PCM.
+        retire_payload(self.audio_buffer, self.committed_audio_payload)
+        for payload in self.commit_prefix_payloads:
+            retire_payload(self.audio_buffer, payload)
+        return super(CascadeSessionState, self).clear_committed_audio()
+
+    def retain_committed_audio(self, payload, *, operation_id, reserved_bytes=0):
+        # A legitimate listen-only merge explicitly carries each prior
+        # item's span. Discard only superseded, not-yet-consumed owners.
+        if not self.committed_audio_consume_started:
+            keep = payload_items(payload)
+            for prefix in self.commit_prefix_payloads:
+                keep |= payload_items(prefix)
+            retire_payload(self.audio_buffer, self.committed_audio_payload, keep=keep)
+        return super(CascadeSessionState, self).retain_committed_audio(
+            payload, operation_id=operation_id, reserved_bytes=reserved_bytes)
 
 
 class CascadeDuplexPlugin(DuplexModelPlugin):
@@ -82,6 +104,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         self.api_asr = api_asr_enabled()
         self.streaming_judge_config = None
         self.streaming_judge_spec = None
+        self.local_asr_model = None
         self.semantic_judge_stage = None
         self.semantic_judge_config = None
         self.semantic_judge_spec = None
@@ -99,6 +122,8 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
     def configure_resolved_stages(self, stages, *, local_full_pipeline):
         super().configure_resolved_stages(stages, local_full_pipeline=local_full_pipeline)
         self.semantic_judge_stage = next((s for s in stages if s.stage_id == self.judge), None)
+        local_asr_stage = next((s for s in stages if s.stage_id == 0), None)
+        self.local_asr_model = getattr(getattr(local_asr_stage, "model_config", None), "model", None)
         if self.api_asr and (not (api_stage_enabled(self.llm) or shared(self.llm)) or not signing_key() or self.streaming_asr):
             raise DuplexRuntimeConfigError("API ASR requires the signed API cascade Head without experimental streaming ASR")
         if self.streaming_asr or self.api_asr:
@@ -269,7 +294,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             return
 
     def create_session_state(self):
-        return CascadeSessionState(audio_buffer=StreamingCommitBuffer() if self.streaming_asr else CommitBuffer())
+        return CascadeSessionState(audio_buffer=StreamingCommitBuffer() if self.streaming_asr else (ManagedCommitBuffer() if self.api_asr else CommitBuffer()))
 
     def note_judge_rejection(self, state, request_id):
         request = self.data_plane.requests.get(request_id)
@@ -310,6 +335,9 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
                 params = params.clone()
                 params.output_kind = (RequestOutputKind.DELTA if i in (self.codec, self.api_tts_stage) or (self.incremental_tts and i == self.llm + 1) else
                                       RequestOutputKind.CUMULATIVE if i == self.llm else RequestOutputKind.FINAL_ONLY)
+                if i == 0 and LOCAL_ASR_PARAMETERS in runtime_config and ASR_INFO not in runtime_config:
+                    for key, value in runtime_config[LOCAL_ASR_PARAMETERS].items():
+                        setattr(params, key, value)
                 if i == self.llm:
                     params.skip_special_tokens = False
                     for key in ('temperature', 'max_tokens', 'top_p', 'top_k', 'min_p', 'presence_penalty', 'repetition_penalty'):
@@ -354,6 +382,15 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             except ValueError as exc:
                 raise DuplexRuntimeConfigError(str(exc)) from None
             extra.pop(ASR_FIELD)
+        if LOCAL_ASR_PROOF in extra:
+            if self.streaming_asr or ASR_INFO in updated:
+                raise DuplexRuntimeConfigError("Local ASR options require local ASR")
+            try:
+                updated.update(local_asr_update(extra.pop(LOCAL_ASR_PROOF), signing_key(), self.local_asr_model, current))
+            except ValueError as exc:
+                raise DuplexRuntimeConfigError(str(exc)) from None
+        if LOCAL_ASR_PARAMETERS in updated and ASR_INFO in updated:
+            raise DuplexRuntimeConfigError("Local and API ASR options cannot coexist")
         self.validate_client_extra_body(extra)
         metadata = extra.get("realtime_metadata")
         # The Gateway attaches a correlated ID only after validating the

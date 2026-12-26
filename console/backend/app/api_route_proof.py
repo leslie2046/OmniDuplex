@@ -10,6 +10,8 @@ import time
 ROUTE_FIELD = "omniduplex_route_proof"
 ASR_ROUTE_FIELD = "omniduplex_asr_route_proof"
 ASR_ACK_FIELD = "omniduplex_asr_bound_route"
+LOCAL_ASR_PROOF = "omniduplex_local_asr_proof"
+LOCAL_ASR_ACK = "omniduplex_local_asr_options"
 TTS_ROUTE_FIELD = "omniduplex_tts_route_proof"
 # Console must be able to import and redact the wire protocol without loading
 # Native modules. The cross-package test checks the Head sees the same field.
@@ -20,9 +22,11 @@ PROOF_PATTERN = re.compile(r'odr1_[A-Za-z0-9_-]{1,4096}\.[0-9a-f]{64}')
 DOMAIN = b"omniduplex-api-route-v1\0"
 
 
-def proof(binding, key, *, clock=time.time, tts_parameters=None):
+def proof(binding, key, *, clock=time.time, tts_parameters=None, asr_parameters=None):
     claims = {"route": binding.worker_route, "connection_ref": binding.connection_ref,
               "model_id": binding.model_id, "exp": int(clock()) + 60, "nonce": secrets.token_hex(16)}
+    if asr_parameters is not None:
+        claims["parameters"] = asr_parameters
     if tts_parameters is not None:
         # Only the managed TTS runtime needs the shared codec. Settings and the
         # offline OpenAPI exporter import this module before the TTS catalog.
@@ -34,8 +38,8 @@ def proof(binding, key, *, clock=time.time, tts_parameters=None):
     return PROOF_PREFIX + encoded + "." + signature
 
 
-def attach(event, binding, key, *, field=ROUTE_FIELD):
-    event["session"].setdefault("extra_body", {})[field] = proof(binding, key)
+def attach(event, binding, key, *, field=ROUTE_FIELD, asr_parameters=None):
+    event["session"].setdefault("extra_body", {})[field] = proof(binding, key, asr_parameters=asr_parameters)
 
 
 def attach_tts(event, binding, key, parameters):

@@ -1805,6 +1805,10 @@ export interface components {
         };
         /** Catalog */
         app__providers__Catalog: {
+            /** Asr Presets */
+            asr_presets?: {
+                [key: string]: string[];
+            } | null;
             /** Connections */
             connections: components["schemas"]["ConnectionSlot"][];
             /** Providers */
@@ -2452,6 +2456,8 @@ export interface components {
             defaults: components["schemas"]["SessionDefaults"];
             /** Inherits Override */
             inherits_override: boolean;
+            /** Local Asr Options Supported */
+            local_asr_options_supported?: boolean | null;
             /**
              * Model
              * @enum {string}
@@ -3270,6 +3276,8 @@ export interface components {
         };
         /** ModelProfile */
         ModelProfile: {
+            /** Asr Parameters */
+            asr_parameters?: components["schemas"]["Parameter"][];
             /** Features */
             features: string[];
             label?: components["schemas"]["Localized"] | null;
@@ -3301,6 +3309,8 @@ export interface components {
             alias: string;
             /** App Count */
             app_count?: number | null;
+            /** Asr Streaming */
+            asr_streaming?: boolean | null;
             /** Credential Source */
             credential_source?: ("model" | "provider" | "deployment" | "none") | null;
             /** Enable Thinking */
@@ -3442,6 +3452,40 @@ export interface components {
              */
             updated_at: string;
         };
+        /** Parameter */
+        Parameter: {
+            /** Default */
+            default?: number | string | boolean | null;
+            help?: components["schemas"]["Localized"] | null;
+            label?: components["schemas"]["Localized"] | null;
+            /** Max */
+            max?: number | null;
+            /** Min */
+            min?: number | null;
+            /** Name */
+            name: string;
+            /** Options */
+            options?: string[] | null;
+            /**
+             * Required
+             * @default false
+             */
+            required: boolean;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "session" | "upstream";
+            /** Step */
+            step?: number | null;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "int" | "float" | "string" | "boolean";
+            /** Use Template */
+            use_template?: string | null;
+        };
         /** PerformanceBucket */
         PerformanceBucket: {
             /** Failed */
@@ -3578,6 +3622,8 @@ export interface components {
         };
         /** Properties */
         Properties: {
+            /** Asr Mode */
+            asr_mode?: ("streaming" | "non_streaming") | null;
             /** Context Size */
             context_size?: number | null;
             /** File Upload Limit */
@@ -4231,6 +4277,10 @@ export interface components {
              * @default true
              */
             allow_override: boolean;
+            /** Asr Parameters */
+            asr_parameters?: {
+                [key: string]: string | boolean | number;
+            } | null;
             /** History Turns */
             history_turns?: number | null;
             /** Instructions */

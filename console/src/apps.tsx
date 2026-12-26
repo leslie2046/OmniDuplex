@@ -41,7 +41,7 @@ function AsrChoice({value,onChange,models,local}:{local?:string;value:string;onC
   return <><label>语音识别（ASR）<Select aria-label="语音识别（ASR）" value={value} options={options}
     loading={models.isFetching} onChange={onChange}/></label>
     {models.isError&&<Alert type="error" message="ASR 模型目录读取失败" action={<Button onClick={()=>models.refetch()}>重试</Button>}/>}
-    {value?<Notice>选择远程 ASR 会将提交的语音发送给该供应商。当前为整段转录；失败不会自动回退到本地 ASR。</Notice>:
+    {value?<Notice>{models.data?.find(m=>m.id===value)?.profile?.model_properties?.asr_mode==="streaming"?"选择流式 ASR 会在发声期间持续发送音频，Head 判停后完成识别；失败不会自动回退。":"选择远程 ASR 会将提交的语音发送给该供应商。当前为整段转录；失败不会自动回退到本地 ASR。"}</Notice>:
       <Notice>默认使用本地 ASR，保持原有语音识别路径。</Notice>}</>
 }
 function refreshProviderReferences(){

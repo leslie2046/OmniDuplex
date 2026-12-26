@@ -17,6 +17,9 @@ from .access import digest, lock_access, now
 from .api_binding import MANAGED_REF, Binding, is_local, resolve
 from .api_route_proof import attach, ASR_ROUTE_FIELD, ASR_ACK_FIELD
 from .asr_binding import resolve_asr
+from .asr_parameters import STREAM_MODEL, LOCAL_ASR_MODEL, validated_asr, validated_local_asr
+from .api_route_proof import LOCAL_ASR_PROOF, LOCAL_ASR_ACK
+from types import SimpleNamespace
 from .api_route_proof import attach_tts, TTS_ACK_FIELD
 from .tts_catalog import TTSChoice, adapter_for, choice, resolve_tts, validate_choice
 from .config import Settings
@@ -168,6 +171,20 @@ def authorize(engine, cfg, socket):
             raise CapacityExhausted()  # Roll back ticket consumption; no upstream connected.
         defaults = configured_defaults(cfg, db, app.model, binding)
         defaults.update(app.session_defaults)
+        # Reject stale/unsupported parameter snapshots before opening the route.
+        asr_values = defaults.get("asr_parameters") or {}
+        try:
+            if asr and asr.model_id == STREAM_MODEL:
+                validated_asr("volcengine", STREAM_MODEL, asr_values)
+            elif not asr and asr_values:
+                if app.model != "cascade" or len(cfg.cascade_route_secret.get_secret_value().encode()) < 32:
+                    raise ValueError("local ASR options unavailable")
+                validated_local_asr(asr_values)
+            elif asr_values:
+                raise ValueError("ASR options unavailable")
+        except ValueError:
+            db.rollback()
+            return None
         if defaults.get("output_audio") is False and defaults.get("output_text") is False:
             # Legacy app disabling one modality takes precedence over an inherited off switch.
             defaults["output_audio" if "output_text" in app.session_defaults else "output_text"] = True
@@ -228,12 +245,16 @@ async def relay(socket, upstream, engine, cfg, grant):
     policy = SessionPolicy(grant.model, grant.defaults)
     app_semantic_route = semantic_route_supported(cfg, grant.model, grant.upstream, grant.asr_binding)
     playground = PlaygroundModes(browser=grant.key_id is None, cascade=grant.model == "cascade", defaults=policy.defaults, turn_route=app_semantic_route)
+    local_asr_values = validated_local_asr(grant.defaults.get("asr_parameters") or {}) if grant.model == "cascade" and grant.asr_binding is None else {}
     def internal_route(event):
         key = cfg.cascade_route_secret.get_secret_value()
         if grant.binding and grant.binding.worker_route:
             attach(event, grant.binding, key)
         if grant.asr_binding:
-            attach(event, grant.asr_binding, key, field=ASR_ROUTE_FIELD)
+            asr_values = validated_asr("volcengine", STREAM_MODEL, grant.defaults.get("asr_parameters") or {}) if grant.asr_binding.model_id == STREAM_MODEL else None
+            attach(event, grant.asr_binding, key, field=ASR_ROUTE_FIELD, asr_parameters=asr_values)
+        elif local_asr_values:
+            attach(event, SimpleNamespace(worker_route="local_asr",connection_ref="asr:local",model_id=LOCAL_ASR_MODEL), key, field=LOCAL_ASR_PROOF, asr_parameters=local_asr_values)
         extra = event["session"].get("extra_body", {})
         overrides = extra.pop("tts_parameters", None)
         if grant.tts_binding:
@@ -261,7 +282,7 @@ async def relay(socket, upstream, engine, cfg, grant):
     semantic_ready = asyncio.Event()
     turn_ready = asyncio.Event()
     initial_parameters = None
-    if grant.asr_binding is None and grant.tts_binding is None and not shared:
+    if grant.asr_binding is None and grant.tts_binding is None and not shared and not local_asr_values:
         route_ready.set()
 
     async def upload():
@@ -291,7 +312,7 @@ async def relay(socket, upstream, engine, cfg, grant):
                         await asyncio.wait_for(semantic_ready.wait(), AUTH_TIMEOUT)
                     except TimeoutError:
                         return "semantic_interrupt_unavailable", 1011
-                if (grant.asr_binding or grant.tts_binding or shared) and event["type"] != "session.update":
+                if (grant.asr_binding or grant.tts_binding or shared or local_asr_values) and event["type"] != "session.update":
                     if not route_update_sent:
                         return "invalid_frame", 1008
                     # Old or incorrectly configured Heads must never silently
@@ -400,6 +421,11 @@ async def relay(socket, upstream, engine, cfg, grant):
                 continue
             if guard and not mcp and not guard.download(event):
                 continue
+            if event["type"] == "conversation.item.input_audio_transcription.partial":
+                # Partial snapshots are transient client display state only.
+                if grant.asr_binding and grant.asr_binding.model_id == STREAM_MODEL and route_ready.is_set():
+                    await socket.send_text(to_public(raw, grant.model))
+                continue
             if event["type"] == ASR_OBSERVATION_EVENT:
                 # Private Native telemetry, never forwarded to SDK/browser/MCP.
                 if grant.asr_binding and route_ready.is_set():
@@ -411,11 +437,13 @@ async def relay(socket, upstream, engine, cfg, grant):
                 if semantic_requested and semantic_ready.is_set() and route_ready.is_set():
                     trace.observe(event, received_tick)
                 continue
-            if route_update_sent and event["type"] == "session.updated" and (shared or grant.asr_binding or grant.tts_binding):
+            if route_update_sent and event["type"] == "session.updated" and (shared or grant.asr_binding or grant.tts_binding or local_asr_values):
                 session = event.get("session")
                 if grant.tts_binding and (not isinstance(session, dict)
                                           or session.get(TTS_ACK_FIELD) != grant.tts_binding.worker_route):
                     return "tts_route_unconfirmed", 1011
+                if local_asr_values and (not isinstance(session, dict) or session.get(LOCAL_ASR_ACK) != local_asr_values):
+                    return "asr_route_unconfirmed", 1011
                 if grant.asr_binding and (not isinstance(session, dict)
                                           or session.get(ASR_ACK_FIELD) != grant.asr_binding.worker_route):
                     return "asr_route_unconfirmed", 1011

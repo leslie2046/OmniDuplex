@@ -3,7 +3,7 @@
 import json
 
 from .api_route_proof import (
-    ROUTE_FIELD, ASR_ROUTE_FIELD, ASR_ACK_FIELD, TTS_ROUTE_FIELD, TTS_WIRE_PARAMETERS, TTS_ACK_FIELD, redact,
+    ROUTE_FIELD, ASR_ROUTE_FIELD, ASR_ACK_FIELD, TTS_ROUTE_FIELD, TTS_WIRE_PARAMETERS, TTS_ACK_FIELD, LOCAL_ASR_PROOF, LOCAL_ASR_ACK, redact,
 )
 
 from .stage_io_wire import has_private, strip_private
@@ -124,6 +124,8 @@ def to_public(raw: str, model: str = PUBLIC_MODEL, observer=None) -> str:
                     obj["extra_body"].pop(ROUTE_FIELD, None)
                     obj["extra_body"].pop(ASR_ROUTE_FIELD, None)
                     obj["extra_body"].pop(ASR_ACK_FIELD, None)
+                    obj["extra_body"].pop(LOCAL_ASR_PROOF, None)
+                    obj["extra_body"].pop(LOCAL_ASR_ACK, None)
                     obj["extra_body"].pop(LLM_ACK_FIELD, None)
                     obj["extra_body"].pop(TTS_ROUTE_FIELD, None)
                     obj["extra_body"].pop(TTS_WIRE_PARAMETERS, None)
@@ -133,6 +135,8 @@ def to_public(raw: str, model: str = PUBLIC_MODEL, observer=None) -> str:
                 obj.pop(ROUTE_FIELD, None)
                 obj.pop(ASR_ROUTE_FIELD, None)
                 obj.pop(ASR_ACK_FIELD, None)
+                obj.pop(LOCAL_ASR_PROOF, None)
+                obj.pop(LOCAL_ASR_ACK, None)
                 obj.pop(LLM_ACK_FIELD, None)
                 obj.pop(TTS_ROUTE_FIELD, None)
                 obj.pop(TTS_WIRE_PARAMETERS, None)
