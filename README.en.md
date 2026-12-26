@@ -4,9 +4,9 @@ English | [简体中文](README.md)
 
 Self-hosted full-duplex realtime voice platform based on native vLLM-Omni Duplex Runtime and Realtime API. Supports full cascade with per-app local or hosted ASR and LLM, MiniCPM-o end-to-end and AURA 2, with an independent management console.
 
-[![Speaking. Still listening. Download the OmniDuplex 1.0 launch film in English](docs/media/omniduplex-1.0-en.jpg)](docs/media/omniduplex-1.0-en.mp4?raw=true)
+[![Speaking. Still listening. Watch the OmniDuplex 1.0 launch film in English](docs/media/omniduplex-1.0-en.jpg)](https://obs.njueai.cn:8442/omniduplex/films/1.0/omniduplex-1.0-en.mp4)
 
-**OmniDuplex 1.0 launch film** (60 seconds) · [Download English MP4](docs/media/omniduplex-1.0-en.mp4?raw=true) · [中文版 MP4](docs/media/omniduplex-1.0-zh.mp4?raw=true)
+**OmniDuplex 1.0 launch film** (60 seconds) · [Watch in English](https://obs.njueai.cn:8442/omniduplex/films/1.0/omniduplex-1.0-en.mp4) · [中文版](https://obs.njueai.cn:8442/omniduplex/films/1.0/omniduplex-1.0-zh.mp4)
 
 ![Architecture](docs/architecture-current.svg)
 
