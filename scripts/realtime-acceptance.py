@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Independent, bounded Gateway black-box acceptance (no judge model).
 
-Run --list or --dry-run without network access. Live/staging runs require an
-explicit test-target confirmation; the API key is read from the environment.
+No arguments: load the repository-root .env.test (safe dry-run by default).
+Explicit --list / --dry-run do not read the file. Live/staging runs require
+explicit test-target confirmation; secrets aren't command-line arguments.
 """
 from __future__ import annotations
 
@@ -712,7 +713,22 @@ def write_report(directory, report):
 
 
 def main(argv=None):
-    args = parser().parse_args(argv)
+    argv = sys.argv[1:] if argv is None else argv
+    config = None
+    if not argv:
+        if __name__ == "__main__":
+            from realtime_test_config import TestConfigError, load_config, safe_parse
+        else:
+            from scripts.realtime_test_config import TestConfigError, load_config, safe_parse
+        try:
+            config = load_config("acceptance")
+            args = safe_parse(parser().parse_args, config.argv)
+            validate_url(args.url)
+        except (TestConfigError, CheckError) as exc:
+            print(json.dumps({"schema_version": VERSION, "status": "BLOCKED", "reason": exc.code}))
+            return 2
+    else:
+        args = parser().parse_args(argv)
     if args.list:
         print(json.dumps({"available_cases": CASES, "suites": SUITES, "not_implemented": PENDING},
                          ensure_ascii=False, indent=2))
@@ -741,7 +757,7 @@ def main(argv=None):
         require(args.mode and args.confirm_test_target, "explicit_test_target_confirmation_required", blocked=True)
         require(args.url, "missing_target", blocked=True)
         validate_url(args.url)
-        key = os.environ.get(KEY_ENV, "")
+        key = config.keys[KEY_ENV] if config is not None else os.environ.get(KEY_ENV, "")
         require(KEY_PATTERN.fullmatch(key), "missing_or_invalid_test_key", blocked=True)
         from websockets.asyncio.client import connect as _  # fail early without key disclosure
         from websockets import __version__

@@ -28,3 +28,9 @@ __pycache__/
 
 # Local black-box acceptance reports (no production data)
 /acceptance-results/
+
+# Dedicated Realtime test input/config contains local credentials.
+/.env.test
+/.env.test.*
+!/.env.test.example
+/test-results/
