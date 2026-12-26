@@ -24,7 +24,11 @@ from omniduplex_native.api_asr import (
     ApiASRError, ApiASRProtocolError, ApiASRTimeout, MAX_TEXT_BYTES, transcript,
 )
 
-MODEL = "seed-asr-realtime-2.0"
+from omniduplex_native.asr_model_profiles import asr_presets, streaming_model, validated_parameters
+
+# Compatibility alias for the existing single-model adapter/test API; actual
+# request identity always comes from the admitted model declaration.
+MODEL = next(iter(asr_presets().get("volcengine", ())), None)
 ROOT = "https://openspeech.bytedance.com"
 ENDPOINT = "wss://openspeech.bytedance.com/api/v3/speech-to-text/realtime"
 FRAME_BYTES = 320 * 4  # 20 ms mono, float32 input
@@ -97,7 +101,7 @@ class UpstreamRejection(ApiASRProtocolError):
         self.safe_message = explicit_error_message(detail.get("message")) if isinstance(detail, dict) else None
 
 
-def create_fields(params):
+def create_fields(params, model=MODEL):
     """Use the documented minimal manual-mode request for default options.
 
     The provider documents these defaults. Omit rather than send redundant
@@ -107,7 +111,7 @@ def create_fields(params):
         "type": "transcription",
         "audio": {"input": {
             "format": {"type": "pcm", "rate": 16000},
-            "transcription": {"model": MODEL, "delay": params["delay"]},
+            "transcription": {"model": model, "delay": params["delay"]},
             "turn_detection": None,
         }},
     }}
@@ -118,22 +122,21 @@ def create_fields(params):
 
 
 
-def streaming_model(model):
-    return model == MODEL
-
-
-def validate_parameters(parameters):
-    if not isinstance(parameters, dict) or set(parameters) - (set(DEFAULTS) | {"output_zh_variant"}):
+def validate_parameters(parameters, model=MODEL):
+    if not streaming_model(model, "volcengine"):
+        raise ValueError("Invalid streaming ASR model")
+    # Official protocol fields/defaults remain hard boundaries independently
+    # of the user-visible declaration; schema cannot invent wire fields.
+    result = validated_parameters(model, parameters)
+    if set(result) - (set(DEFAULTS) | {"output_zh_variant"}) or "delay" not in result:
         raise ValueError("Invalid streaming ASR parameters")
-    result = dict(DEFAULTS)
-    for name, value in parameters.items():
+    for name, value in result.items():
         if name in BOOL_FIELDS and type(value) is not bool:
             raise ValueError("Invalid streaming ASR parameter")
         if name == "delay" and value not in ("low", "medium", "high"):
             raise ValueError("Invalid ASR delay")
         if name == "output_zh_variant" and value not in ("traditional", "tw", "hk"):
             raise ValueError("Invalid ASR Chinese variant")
-        result[name] = value
     return result
 
 
@@ -281,9 +284,9 @@ async def stream(config, frames, on_partial, *, connector=connect, lease=None):
     boundary: commit, one anchored completed item, then park the same socket.
     Short or ambiguous tails always close; errors never reroute or replay.
     """
-    if config.provider != "volcengine" or config.base_url != ROOT or config.model != MODEL or not config.api_key:
+    if config.provider != "volcengine" or config.base_url != ROOT or not streaming_model(config.model, config.provider) or not config.api_key:
         raise ApiASRProtocolError("Invalid streaming ASR route")
-    params = validate_parameters(config.parameters)
+    params = validate_parameters(config.parameters, config.model)
     closing = asyncio.Event()
     from omniduplex_native.api_asr_connections import ProviderSocket
     connection = lease.connection if lease is not None else None
@@ -330,7 +333,7 @@ async def stream(config, frames, on_partial, *, connector=connect, lease=None):
                 mark("ws_connected")
                 phase = "session_create"
                 async with asyncio.timeout(INIT_TIMEOUT):
-                    await send(socket, "session.create", **create_fields(params))
+                    await send(socket, "session.create", **create_fields(params, config.model))
                     mark("session_create_sent")
                     event = read_event(await socket.recv())
                     if event["type"] in ("error", "session.failed"):

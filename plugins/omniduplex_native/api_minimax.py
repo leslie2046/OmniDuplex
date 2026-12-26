@@ -8,6 +8,8 @@ import json
 
 import httpx
 
+from omniduplex_native.llm_model_profiles import filter_sampling, required_max_tokens
+
 from omniduplex_native.api_llm import ApiLLMError, ApiLLMTimeout, ApiLLMNetworkError, ApiLLMProtocolError, ApiLLMOutput, StreamDiagnostics, http_error, sse_data, bounded_sse_lines, provider_error
 
 
@@ -51,9 +53,9 @@ def messages_payload(config, messages, tools, sampling):
             raise ValueError
     if not turns or turns[0]["role"] != "user":
         raise ValueError
-    sampling = sampling or {}
+    sampling = filter_sampling(config, sampling, ("max_tokens", "temperature", "top_p"))
     payload = {"model": config.model, "messages": turns, "stream": True,
-               "max_tokens": sampling.get("max_tokens") or 1024}
+               "max_tokens": sampling.get("max_tokens") or required_max_tokens(config, default=1024)}
     if system:
         payload["system"] = "\n\n".join(system)
     for key in ("temperature", "top_p"):

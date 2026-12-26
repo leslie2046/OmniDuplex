@@ -3,6 +3,11 @@ on:
   push:
     paths: &console_paths
       - 'console/**'
+      - 'plugins/omniduplex_native/asr_model_profiles.py'
+      - 'plugins/omniduplex_native/api_tts_profile.py'
+      - 'plugins/omniduplex_native/tts_providers.yaml'
+      - 'plugins/omniduplex_native/api_tts.py'
+      - 'Dockerfile.console*'
       - 'deploy/console/**'
       - 'docker-compose.console.yml'
       - '.env.console.example'

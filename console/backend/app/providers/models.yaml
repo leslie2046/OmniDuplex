@@ -14,6 +14,7 @@ rules:
 profiles:
   asr: {features: [语音转写], parameters: []}
   local_asr:
+    models: [Qwen/Qwen3-ASR-1.7B]
     features: [语音转写]
     parameters: []
     model_properties: {mode: transcription, asr_mode: non_streaming}

@@ -314,7 +314,7 @@ export default function ProvidersPanel({session}:{session:Session}){
       {missing&&<small role="alert">请填写 {label}</small>}</label>
   }
   const voiceCount=(m:Model)=>m.tts_inventory?.voice_sync?<span className="providerPresetDetails">
-    {currentPreset==='minimax'?'系统、复刻':m.tts_inventory.official_voices?'系统预置、账号音色':'账号音色'}
+    {m.tts_inventory.voice_catalog_adapter==='minimax'?'系统、复刻':m.tts_inventory.official_voices?'系统预置、账号音色':'账号音色'}
   </span>:<span className="providerPresetDetails">{m.tts_inventory?.official_voices?m.tts_inventory.official_voices+' 个官方预置':'使用账号音色'}
     {!!m.tts_inventory?.custom_voices&&<small>{m.tts_inventory.custom_voices} 个自定义</small>}</span>
   const presetLabel=(m:Model)=><div className="providerPresetDetails"><span className="catalogLabel"><code className="providerModelId">{m.model_id}</code><Tag>TTS</Tag></span>

@@ -34,9 +34,12 @@ def asr_descriptor(value):
         params = value.pop("parameters")
         if not streaming_model(value.get("model_id")):
             raise ValueError("Invalid streaming ASR model")
-        validate_parameters(params)
+        validate_parameters(params, value["model_id"])
     route = route_descriptor(value)
+    from omniduplex_native.asr_model_profiles import reserved_streaming_id
     from omniduplex_native.volcengine_asr import streaming_model
+    if reserved_streaming_id(route["model_id"]) and not streaming_model(route["model_id"]):
+        raise ValueError("Invalid streaming ASR model identity")
     if streaming_model(route["model_id"]):
         if params is None:
             raise ValueError("Streaming ASR parameters missing")

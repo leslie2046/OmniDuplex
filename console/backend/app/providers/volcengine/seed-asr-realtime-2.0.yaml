@@ -2,7 +2,7 @@ model: seed-asr-realtime-2.0
 label: {zh_Hans: 豆包实时语音识别 2.0, en_US: Seed ASR Realtime 2.0}
 model_type: speech2text
 features: [transcription, streaming, multilingual]
-model_properties: {mode: transcription, asr_mode: streaming}
+model_properties: {mode: transcription, asr_mode: streaming, adapter: volcengine_realtime}
 parameter_rules:
   - name: delay
     scope: upstream

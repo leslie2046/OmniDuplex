@@ -12,6 +12,8 @@ References (API LLM is text/function calling only):
 """
 from urllib.parse import urlsplit
 
+from omniduplex_native.llm_model_profiles import filter_sampling
+
 DEFAULT_URLS = {
     "siliconflow": "https://api.siliconflow.cn/v1",
     "deepseek": "https://api.deepseek.com",
@@ -51,10 +53,7 @@ def chat_payload(config, messages, tools, sampling):
     keys = COMMON_SAMPLING
     if config.provider == "siliconflow":
         keys = tuple(k for k in keys if k != "presence_penalty")
-    for key in keys:
-        value = (sampling or {}).get(key)
-        if value is not None:
-            payload[key] = value
+    payload.update(filter_sampling(config, sampling, keys))
     thinking = config.enable_thinking
     if config.provider == "deepseek":
         # DeepSeek thinking + tools requires full reasoning replay across

@@ -236,7 +236,8 @@ def test_managed_asr_binding_ack_rotation_and_scope(setup, monkeypatch):
 
 def test_volcengine_streaming_app_options_are_signed_and_partial_is_forwarded(setup):
     import base64
-    from app.asr_parameters import validated_asr, STREAM_MODEL
+    from app.asr_parameters import validated_asr
+    STREAM_MODEL = "seed-asr-realtime-2.0"
     from app.api_route_proof import LOCAL_ASR_PROOF, LOCAL_ASR_ACK
     received = []
     ack_local = [True]

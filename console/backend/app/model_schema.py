@@ -1,5 +1,6 @@
 """Trusted, packaged YAML only. Model names never become filesystem paths."""
 from functools import lru_cache
+import math
 from pathlib import Path
 from typing import Literal
 
@@ -8,6 +9,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from .provider_presets import PRESETS
+from .asr_parameters import is_stream_model
 
 
 class Rule(BaseModel):
@@ -34,12 +36,14 @@ class Properties(BaseModel):
     file_upload_limit: int | None = Field(default=None, gt=0)
     supported_file_extensions: str | None = None
     asr_mode: Literal["streaming", "non_streaming"] | None = None
+    adapter: str | None = None
 
 
 class ModelProfile(BaseModel):
     model_config = ConfigDict(extra="forbid")
     features: list[str]
     parameters: list[str]
+    models: list[str] = Field(default_factory=list)
     overrides: dict[str, Rule] = Field(default_factory=dict)
     label: Localized | None = None
     model_properties: Properties | None = None
@@ -86,6 +90,8 @@ class Preset(BaseModel):
 def compile_profile(entry: Preset, base: ModelProfile, rules: dict[str, Rule]) -> ModelProfile:
     if (entry.model_type == "llm") != (entry.model_properties.mode == "chat"):
         raise ValueError("model type does not match mode")
+    if entry.model_properties.adapter and (entry.model_type != "speech2text" or entry.model_properties.asr_mode != "streaming"):
+        raise ValueError("ASR adapter requires streaming speech2text")
     if entry.model_properties.asr_mode and entry.model_type != "speech2text":
         raise ValueError("asr mode requires speech2text")
     if set(entry.features) - FEATURES.keys():
@@ -152,12 +158,16 @@ def load_catalog(root: Path) -> ModelCatalog:
     for profile in result.profiles.values():
         if set(profile.parameters) - result.rules.keys():
             raise ValueError("unknown provider parameter")
+    from omniduplex_native.asr_model_profiles import load_stream_models
+    declared_streams = load_stream_models(root)
     for path in sorted(root.glob("*/*.yaml")):
         provider = path.parent.name
         if provider not in PRESETS:
             raise ValueError(f"unknown provider: {path}")
         entry = Preset.model_validate(yaml.safe_load(path.read_text(encoding="utf8")))
         asr = entry.model_type == "speech2text"
+        if asr and entry.model_properties.asr_mode == "streaming" and entry.model not in declared_streams:
+            raise ValueError("unsupported streaming ASR declaration")
         base = result.profiles["asr" if asr else provider if provider in result.profiles else "hosted_llm"]
         try:
             profile = compile_profile(entry, base, result.rules)
@@ -180,7 +190,11 @@ def model_profile(preset, model_id, kind="llm", thinking=False):
     spec = catalog()
     key = (model_id or "").casefold()
     if kind == "asr":
-        return spec.asr_providers.get(preset, {}).get(key, spec.profiles["asr"])
+        profile = spec.asr_providers.get(preset, {}).get(key, spec.profiles["asr"])
+        # The exact runtime identity, not casefold or an alias, controls admission.
+        if profile.model_properties and profile.model_properties.asr_mode == "streaming" and not is_stream_model(model_id, preset):
+            return spec.profiles["asr"]
+        return profile
     fallback = spec.profiles.get(preset) if preset in PRESETS else None
     profile = spec.providers.get(preset, {}).get(key, fallback or spec.profiles["hosted_llm"])
     if preset == "deepseek" and thinking:
@@ -193,11 +207,33 @@ def model_profile(preset, model_id, kind="llm", thinking=False):
     return profile
 
 
+def validate_sampling_values(profile, values):
+    """Reject explicit unsupported sampling. No worker inference defaults here."""
+    rules = catalog().rules
+    sampling = set(catalog().profiles["cascade"].parameters)
+    for key, value in values.items():
+        if key not in sampling or value is None:
+            continue
+        rule = profile.overrides.get(key) or rules.get(key)
+        if (key not in profile.parameters or rule is None
+                or type(value) not in (int, float) or type(value) is float and not math.isfinite(value)
+                or key in {"max_tokens", "top_k"} and type(value) is not int
+                or value in rule.exclude
+                or rule.min is not None and value < rule.min
+                or rule.max is not None and value > rule.max):
+            raise ValueError("unsupported_model_sampling")
+
+
 def validate_parameters(defaults, mode, preset=None, model_id=None, thinking=False):
     spec = catalog()
     profile = model_profile(preset, model_id, thinking=thinking) if mode == "cascade" and (preset or model_id not in (None, "local")) else spec.profiles[mode]
     allowed = set(profile.parameters + spec.profiles["tts"].parameters)
-    for key, value in defaults.model_dump(exclude_none=True).items():
+    values = defaults.model_dump(exclude_none=True)
+    try:
+        validate_sampling_values(profile, values)
+    except ValueError:
+        raise HTTPException(422, "unsupported_session_defaults") from None
+    for key, value in values.items():
         rule = profile.overrides.get(key) or spec.rules.get(key)
         if not rule:
             continue

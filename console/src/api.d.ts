@@ -3282,6 +3282,8 @@ export interface components {
             features: string[];
             label?: components["schemas"]["Localized"] | null;
             model_properties?: components["schemas"]["Properties"] | null;
+            /** Models */
+            models?: string[];
             /** Overrides */
             overrides?: {
                 [key: string]: components["schemas"]["Rule"];
@@ -3622,6 +3624,8 @@ export interface components {
         };
         /** Properties */
         Properties: {
+            /** Adapter */
+            adapter?: string | null;
             /** Asr Mode */
             asr_mode?: ("streaming" | "non_streaming") | null;
             /** Context Size */
@@ -4675,6 +4679,16 @@ export interface components {
             official_voices: number;
             /** Preset */
             preset: boolean;
+            /** Sync Voice Kind */
+            sync_voice_kind?: ("account" | "clone") | null;
+            /** System Catalog */
+            system_catalog?: boolean | null;
+            /** Voice Catalog Adapter */
+            voice_catalog_adapter?: ("qwen" | "volcengine" | "minimax") | null;
+            /** Voice Catalog Credentials */
+            voice_catalog_credentials?: ("ak_sk_project" | "api_key") | null;
+            /** Voice Sources */
+            voice_sources?: string[] | null;
             /**
              * Voice Sync
              * @default false

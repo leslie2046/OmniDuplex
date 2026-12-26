@@ -51,7 +51,7 @@ class TTSRouteContract(unittest.TestCase):
 
             class ProtocolOnly:
                 def find_spec(self, fullname, path=None, target=None):
-                    if fullname.split(".", 1)[0] in {"omniduplex_native", "pydantic", "sqlalchemy", "cryptography"}:
+                    if fullname.split(".", 1)[0] in {"omniduplex_native", "fastapi", "pydantic", "sqlalchemy", "cryptography", "yaml"}:
                         raise ModuleNotFoundError("Optional modules are deliberately unavailable", name=fullname)
 
             sys.path.insert(0, sys.argv[1])

@@ -135,7 +135,8 @@ def provider_config(name, catalog, local_url, model, *, env):
     if (not isinstance(model, str) or not model.strip() or len(model) > 128
             or any(ord(ch) < 32 for ch in model)):
         raise ValueError("Invalid TTS model")
-    properties = {key: value for key, value in entry.items() if key not in {"models", "parameters"}}
+    properties = {key: entry[key] for key in ("endpoint","streaming_input","streaming_output",
+        "session_reuse","cancel","input_mode","transport","timeout")}
     model_entry = voice_profile(name, model, catalog=catalog)
     properties.update({key: model_entry[key] for key in ("streaming_input", "input_mode") if key in model_entry})
     profile = Provider(name=name, model=model, **properties)
@@ -156,11 +157,9 @@ def provider_config(name, catalog, local_url, model, *, env):
             or not parts.hostname or parts.username is not None or parts.query or parts.fragment
             or any(ch.isspace() for ch in endpoint)):
         raise ValueError("Invalid TTS endpoint")
-    if name == "xfyun_clone" and model not in {"x5_clone", "x6_clone"}:
-        raise ValueError("Select the Xfyun clone version using tts.model")
-    if name == "volcengine" and model != "seed-icl-2.0":
-        raise ValueError("Select the supported Volcengine clone resource")
-    if name == "volcengine_seed3" and (model != "doubao-seed-tts-3.0" or env.get("OMNI_TTS_API_APP_ID")):
+    if entry.get("require_listed_runtime_model") and not model_entry:
+        raise ValueError("Select a declared model for this TTS adapter")
+    if name == "volcengine_seed3" and env.get("OMNI_TTS_API_APP_ID"):
         raise ValueError("Seed TTS 3.0 requires the current model and API Key authentication")
     if not profile.local:
         required = ("APP_ID", "KEY", "SECRET") if name == "xfyun_clone" else ("KEY",)

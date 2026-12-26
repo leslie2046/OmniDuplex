@@ -3,6 +3,10 @@ on:
   push:
     paths: &paths
       - 'plugins/omniduplex_native/api_*.py'
+      - 'plugins/omniduplex_native/*model_profiles.py'
+      - 'plugins/omniduplex_native/tool_parser*.py'
+      - 'console/backend/app/providers/**'
+      - 'deploy/native/*.yaml'
       - 'plugins/omniduplex_native/volcengine_asr.py'
       - 'plugins/omniduplex_native/*managed_streaming_asr.py'
       - 'plugins/omniduplex_native/asr_*event.py'

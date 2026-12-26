@@ -16,7 +16,7 @@ from .access import lock_access
 from .models import Application, ProviderVoice, User
 from .provider_credentials import CredentialError, decrypt
 from .provider_presets import configured
-from .tts_catalog import (VOICE_SYNC_MODELS, VoiceView, XfyunCredentialError, adapter_for, choice, tts_api_key,
+from .tts_catalog import (voice_catalog_capabilities, VoiceView, XfyunCredentialError, adapter_for, choice, tts_api_key,
                           upstream_env, voice_directory, voice_sync_scope)
 from .tts_voice_sync import MiniMaxSyncDiagnostic, fetch_voices
 from .volcengine_voice_catalog import (CatalogResponseError, list_clone_candidates, query_clone, list_system_voices, openapi_request, SEED3_MODEL, ICL2_MODEL)
@@ -84,7 +84,8 @@ def mount_voice_routes(api, cfg, database, admin, owned, owned_model, commit):
 
     def prepare_refresh(db, actor, provider_id, model_id, started):
         p, m, adapter = target(db, actor, provider_id, model_id)
-        if m.model_id not in VOICE_SYNC_MODELS.get(p.preset_id, ()):
+        capabilities = voice_catalog_capabilities(p.preset_id, m.model_id)
+        if not capabilities["voice_sync"]:
             raise HTTPException(404, "voice_sync_unsupported")
         if not configured(p, m):
             if p.preset_id == "minimax":
@@ -99,7 +100,7 @@ def mount_voice_routes(api, cfg, database, admin, owned, owned_model, commit):
         if adapter == "volcengine_seed3" and (not key or key.lstrip().startswith("{")):
             raise HTTPException(409, "voice_sync_unconfigured")
         catalog_credential = None
-        if p.preset_id == "volcengine":
+        if capabilities["voice_catalog_credentials"] == "ak_sk_project":
             if not p.voice_catalog_ciphertext:
                 raise HTTPException(409, "voice_catalog_unconfigured")
             try:

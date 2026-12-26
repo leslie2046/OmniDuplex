@@ -37,6 +37,7 @@ RUN --mount=type=cache,id=omniduplex-native-uv,target=/opt/uv/cache set -eu; \
 # pipeline registration. No weights, network or GPU are required here.
 RUN python -c 'from hyperpyyaml import load_hyperpyyaml; from vllm_omni.model_executor.models.step_audio2.step_audio2_token2wav import StepAudio2Token2WavCore; from cosyvoice2.flow.flow import CausalMaskedDiffWithXvec'
 COPY plugins/ /opt/omniduplex/plugins/
+COPY console/backend/app/providers/ /opt/omniduplex/plugins/omniduplex_native/model_declarations/
 ENV PYTHONPATH=/opt/omniduplex/plugins
 # Check the actual SDK-compatible HTTP client without accessing the network.
 RUN python -c 'import asyncio; from mcp import ClientSession; from omniduplex_native.server_mcp import safe_client, sdk_http_module; c = safe_client(timeout=sdk_http_module().Timeout(3)); assert isinstance(c, sdk_http_module().AsyncClient); asyncio.run(c.aclose())'

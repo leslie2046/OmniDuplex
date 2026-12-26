@@ -84,6 +84,8 @@ stages:
     hf_overrides:
       model_type: qwen3_5
       architectures: [Qwen3_5ForConditionalGeneration]
+      # Explicit matching adapter for this model's chat template; do not infer from model ID.
+      omniduplex_tool_parser: qwen3_xml
     limit_mm_per_prompt: {image: 0, video: 0}
     # Enable CUDA Graph for LLM decode; keep capture sizes small on shared L20.
     enforce_eager: false

@@ -57,6 +57,8 @@ sh scripts/pipeline.sh cascade restart tts-api
 
 `api-status` 显示 Worker 的并发容量、在途量和接收/拒绝/释放计数。`OMNI_TTS_API_MAX_CONCURRENT` 默认为 4。
 
+模型目录、供应商到实际适配器的关系和音色管理能力由同一份 `tts_providers.yaml` 声明。模型的 `console_enabled` 控制当前目录可见项，旧有合法直接绑定不因隐藏目录而被删除；已退役 HTTP TTS 仍无有效适配器。预置/复刻/账号音色的刷新能力、可见来源、目录凭据类别由已验证的模型配置决定，Console 无需针对具体模型 ID 重复维护判断。声明的适配器必须是已实现的协议，不能通过客户参数执行任意 adapter 或绕过认证／音色限制。
+
 可用字段、数值范围、单位、语言选项和默认值由 Provider 与模型共同决定。应用未设置的参数继承 YAML 默认值。供应商可按音色、授权和资源版本进一步限制可用语言及风格。 [参数目录](../plugins/omniduplex_native/tts_providers.yaml)
 
 语音合成提示词使用 `instructions` 字段，可描述播报的语气、情绪和风格。千问 Audio 和适用的 CosyVoice 模型使用 `instruction`，豆包 Seed ICL 2.0 使用 `context_texts`，Seed TTS 3.0 使用 `voice_settings.instructions`，vLLM-Omni 使用 `instructions`。留空使用模型默认风格。

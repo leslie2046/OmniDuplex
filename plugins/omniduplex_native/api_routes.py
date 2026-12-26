@@ -59,7 +59,7 @@ def verify(token, key, *, clock=time.time, tts_parameter_digest=None, allow_asr_
             route = route_descriptor(payload)
             if not streaming_model(route["model_id"]):
                 raise ValueError
-            validate_parameters(params)
+            validate_parameters(params, route["model_id"])
             return {**route, "parameters": params}
         return route_descriptor(payload)
     except (ValueError, TypeError, KeyError, AttributeError, UnicodeError, RecursionError):

@@ -10,7 +10,7 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx
 
 from .api_route_proof import proof
-from .asr_parameters import STREAM_MODEL, validated_asr
+from .asr_parameters import is_stream_model, validated_parameters
 
 PATH = "/internal/omniduplex/api-asr/probe"
 DOMAIN = b"omniduplex-asr-probe-v1\0"
@@ -38,7 +38,7 @@ async def run_asr_probe(binding, key, audio, expected, *, transport=None):
     if u.scheme not in ("ws", "wss") or not u.hostname or u.username or u.query or u.fragment:
         return "connection_failed", None
     endpoint = urlunsplit(("https" if u.scheme == "wss" else "http", u.netloc, PATH, "", ""))
-    parameters = validated_asr("volcengine", STREAM_MODEL, {}) if binding.model_id == STREAM_MODEL else None
+    parameters = validated_parameters(binding.model_id, {}) if is_stream_model(binding.model_id) else None
     token = proof(binding, key, asr_parameters=parameters)
     raw = json.dumps({"audio_pcm16":audio,"expected_text":expected}, ensure_ascii=True,
                      separators=(",",":")).encode()

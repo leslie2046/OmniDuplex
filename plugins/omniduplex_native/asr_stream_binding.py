@@ -1,7 +1,7 @@
 """Select the new ASR transport only from the verified server-owned route."""
 import json
 
-MODEL = "seed-asr-realtime-2.0"
+from .asr_model_profiles import reserved_streaming_id, streaming_model
 
 
 def streaming_route(route_json):
@@ -9,7 +9,7 @@ def streaming_route(route_json):
         return None
     try:
         route = json.loads(route_json)
-        if isinstance(route, dict) and route.get("model_id") == MODEL:
+        if isinstance(route, dict) and streaming_model(route.get("model_id")):
             from .api_asr_routes import asr_descriptor
             return asr_descriptor(route)
     except (ValueError, TypeError, RecursionError):
@@ -21,7 +21,7 @@ async def committed_recognition(buffer, route_json, payload):
     """Never fall back to a second upload for an admitted streaming route."""
     from .api_asr_worker import committed_transcript, ManagedASRRequestFailure
     try:
-        declared = isinstance(route_json, str) and isinstance(route := json.loads(route_json), dict) and route.get("model_id") == MODEL
+        declared = isinstance(route_json, str) and isinstance(route := json.loads(route_json), dict) and reserved_streaming_id(route.get("model_id"))
     except (ValueError, TypeError, RecursionError):
         declared = False
     if not declared:

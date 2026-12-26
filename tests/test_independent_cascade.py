@@ -14,7 +14,7 @@ from omniduplex_native.api_profile import REQUEST_KEY, prepare_profile
 from omniduplex_native.bridge import asr2llm, judge_transcript
 from omniduplex_native.text import clean_asr, render_prompt, speech_prefix
 from omniduplex_native.pcm import CommitBuffer
-from omniduplex_native.tool_parser import parser_name_for_model
+from omniduplex_native.tool_parser import parser_name_for_config
 from omniduplex_native.cascade import CascadeDuplexPlugin
 from omniduplex_native.topology import build_pipeline
 
@@ -121,6 +121,10 @@ class IndependentCascadeTests(unittest.TestCase):
                 self.assertEqual(stage.model, "Qwen/Qwen3.5-4B")
                 self.assertEqual(stage.model_arch, "Qwen3_5ForConditionalGeneration")
                 self.assertEqual(stage.limit_mm_per_prompt, {"image": 0, "video": 0})
+                llm = resolved.stage_by_id(2).model_config
+                self.assertEqual(llm.model_arch, "Qwen3_5ForConditionalGeneration")
+                self.assertEqual(llm.hf_overrides["omniduplex_tool_parser"], "qwen3_xml")
+                self.assertEqual(parser_name_for_config(llm), "qwen3_xml")
 
     def test_api_asr_submission_uses_verified_route_and_rejects_late_result(self):
         from omniduplex_native.api_asr_routes import ASR_INFO
@@ -185,8 +189,8 @@ class IndependentCascadeTests(unittest.TestCase):
         self.assertEqual(clean_asr("language Chinese<asr_text>你好"), "你好")
         self.assertEqual(speech_prefix("你好<tool_ca"), "你好")
         self.assertEqual(speech_prefix("<think>hidden</think>你好"), "你好")
-        self.assertEqual(parser_name_for_model("Qwen/Qwen3-1.7B", "Qwen3ForCausalLM"), "qwen3_json")
-        self.assertEqual(parser_name_for_model("Qwen/Qwen3.5-9B", "Qwen3_5ForConditionalGeneration"), "qwen3_xml")
+        self.assertEqual(parser_name_for_config(SimpleNamespace(hf_overrides={"omniduplex_tool_parser":"qwen3_json"})), "qwen3_json")
+        self.assertEqual(parser_name_for_config(SimpleNamespace(hf_overrides={"omniduplex_tool_parser":"qwen3_xml"})), "qwen3_xml")
         self.assertIn("你好", render_prompt("system", [{"role": "user", "content": "你好"}], []))
 
     def test_tool_batches_keep_explicit_input_and_retire_on_new_turn(self):

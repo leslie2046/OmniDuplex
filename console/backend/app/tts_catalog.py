@@ -25,30 +25,12 @@ plugins = Path(__file__).resolve().parents[3] / "plugins"
 if plugins.is_dir():
     sys.path.append(str(plugins))
 from omniduplex_native.api_tts import settings_from_config
-from omniduplex_native.api_tts_profile import parameter_rules, provider_catalog, resolve_parameters, voice_profile
+from omniduplex_native.api_tts_profile import (parameter_rules, provider_catalog, resolve_parameters, voice_profile,
+    catalog_model, listed_tts_model, preset_tts_models, tts_presets, voice_catalog_capabilities)
 
 REF = "tts:"
 ROUTE = re.compile(r"odt_[0-9a-f]{60}")
 ParameterValue = str | bool | int | float
-TTS_ADAPTERS = {"vllm": "vllm", "minimax": "minimax",
-                "volcengine": "volcengine", "xfyun": "xfyun_clone"}
-QWEN_TTS_ADAPTERS = ("qwen_audio", "qwen_realtime", "cosyvoice")
-VOICE_SYNC_MODELS = {
-    "minimax": {"speech-2.8-hd", "speech-2.8-turbo"},
-    "volcengine": {"doubao-seed-tts-3.0", "seed-icl-2.0"},
-    "qwen": {"qwen-audio-3.1-tts-flash", "cosyvoice-v3.5-flash", "cosyvoice-v3.5-plus"},
-}
-CURRENT_TTS_MODELS = {
-    "openai": set(),  # Retired HTTP TTS; preserve historical records.
-    **VOICE_SYNC_MODELS,
-    "qwen": VOICE_SYNC_MODELS["qwen"] | {"qwen3-tts-flash-realtime"},
-}
-
-
-def listed_tts_model(preset, model):
-    return preset not in CURRENT_TTS_MODELS or model in CURRENT_TTS_MODELS[preset]
-
-
 def voice_sync_scope(provider, model):
     # Scope the persisted catalog to the effective account and regional endpoint.
     value = json.dumps([provider.base_url, model.model_id, model.credential_ciphertext or provider.credential_ciphertext])
@@ -126,21 +108,8 @@ class TTSChoice(BaseModel):
 
 
 def adapter_for(preset, model):
-    if preset == "volcengine":
-        return {"doubao-seed-tts-3.0": "volcengine_seed3", "seed-icl-2.0": "volcengine"}.get(model)
-    if preset == "qwen":
-        return next((name for name in QWEN_TTS_ADAPTERS
-                     if model in provider_catalog()[name]["models"]), None)
-    return TTS_ADAPTERS.get(preset)
-
-
-def preset_tts_models(preset):
-    adapters = QWEN_TTS_ADAPTERS if preset == "qwen" else (TTS_ADAPTERS.get(preset),)
-    if preset == "volcengine":
-        adapters = ("volcengine", "volcengine_seed3")
-    spec = provider_catalog()
-    return {model: profile for adapter in adapters if adapter
-            for model, profile in spec[adapter]["models"].items() if listed_tts_model(preset, model)}
+    match = catalog_model(preset, model)
+    return match[0] if match else None
 
 
 def ensure_tts_presets(db, provider):
@@ -169,7 +138,7 @@ def initialize_tts_presets(engine, cfg):
     with Session(engine) as db, db.begin():
         lock_access(db)
         providers = db.scalars(select(ModelProvider).where(ModelProvider.issuer == cfg.oidc_issuer,
-                    ModelProvider.preset_id.in_((*TTS_ADAPTERS, "qwen")))).all()
+                    ModelProvider.preset_id.in_(tuple(tts_presets())))).all()
         for provider in providers:
             ensure_tts_presets(db, provider)
 

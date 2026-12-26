@@ -36,11 +36,12 @@ export function TTSVoiceLibrary({session,providerId,providerName,providerLogo,pr
   const key=['tts-voices',session.user.id,model.id]
   const list=useQuery({queryKey:key,queryFn:({signal})=>request<Voice[]>(root,undefined,undefined,undefined,signal)})
   const syncSupported=Boolean(model.tts_inventory?.voice_sync)
-  const qwen=presetId==='qwen'
-  const volcengine=presetId==='volcengine'
-  const seed3=volcengine&&model.model_id==='doubao-seed-tts-3.0'
+  const metadata=model.tts_inventory
+  const qwen=metadata?.sync_voice_kind==='account'
+  const volcengine=metadata?.voice_catalog_credentials==='ak_sk_project'
+  const seed3=volcengine&&metadata?.voice_sources?.includes('system')
   const catalogReady=!volcengine||Boolean(voiceCatalogConfigured)
-  const systemCatalog=presetId==='qwen'&&(!syncSupported||model.model_id==='qwen-audio-3.1-tts-flash')
+  const systemCatalog=Boolean(metadata?.system_catalog)
   const sync=useMutation({
     mutationFn:()=>request<Voice[]>(root+'/refresh',session.csrf,undefined,'POST'),
     onSuccess:async results=>{
@@ -73,7 +74,7 @@ export function TTSVoiceLibrary({session,providerId,providerName,providerLogo,pr
   const previewCall=useRef<{controller:AbortController;url?:string}|undefined>(undefined)
   const voiceSource=(v:Voice)=>syncSupported?v.source??(v.preset?'system':'manual'):v.preset?'preset':'custom'
   const sourceLabels:Record<string,string>={system:'系统',clone:'复刻',account:'账号音色',manual:'手动添加',preset:'官方预置',custom:'自定义'}
-  const sources=syncSupported?[...((!qwen&&!volcengine)||systemCatalog||seed3?['system']:[]),qwen?'account':'clone','manual']:['preset','custom']
+  const sources=metadata?.voice_sources??(syncSupported?['system','clone','manual']:['preset','custom'])
   const table=voices.filter(v=>(!source||source===voiceSource(v))&&
     (v.name+' '+v.id).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
   const pages=Math.max(1,Math.ceil(table.length/PAGE_SIZE))

@@ -33,7 +33,8 @@ from omniduplex_native.api_tts_profile import REQUEST_KEY as API_SPEECH_KEY
 from omniduplex_native.stage_timing import (has_pcm, llm_token_counts, llm_reasoning_observed, llm_api_usage,
     talker_output_visible, talker_terminal_success)
 from omniduplex_native.tts_stream import plan as plan_tts, plan_api as plan_api_tts
-from omniduplex_native.tool_parser import parser_name_for_model
+from omniduplex_native.tool_parser import parser_name_for_config
+from omniduplex_native.tool_parser_config import supports_streaming_speech
 from omniduplex_native.api_profile import enabled as api_stage_enabled, api_prompt, shared, use_api
 from omniduplex_native.api_tts_profile import parameter_rules, voice_profile
 from omniduplex_native.api_tts_routes import (
@@ -147,7 +148,10 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             self.llm_tokenizer = load_tokenizer(stage.load_config.tokenizer or mc.model,
                                                 mc.tokenizer_revision or mc.revision, mc.trust_remote_code)
             self.data_plane.tokenizer = self.llm_tokenizer
-            self.data_plane.parser_name = parser_name_for_model(mc.model, getattr(mc, 'model_arch', None), os.environ.get('OMNI_TOOL_PARSER'))
+            try:
+                self.data_plane.parser_name = parser_name_for_config(mc, os.environ.get('OMNI_TOOL_PARSER'))
+            except ValueError as exc:
+                raise DuplexRuntimeConfigError(str(exc)) from None
         self.llm_context_limit = stage.scheduler_config.max_model_len
         if not self.llm_context_limit or self.llm_context_limit < 1:
             raise DuplexRuntimeConfigError("Cascade requires an explicit positive LLM max_model_len")
@@ -163,7 +167,7 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
         # an unknown parser format into speech before its syntax is validated.
         if state is None or "audio" not in state.modalities:
             return None
-        terminal_only = bool(state.tools and self.data_plane.parser_name not in {"qwen3_json", "qwen3_xml", "openai_api"})
+        terminal_only = bool(state.tools and not supports_streaming_speech(self.data_plane.parser_name))
         if self.api_tts_stage is not None and req_state.final_stage_id == self.api_tts_stage:
             return plan_api_tts(stage_id, output, req_state, llm=self.llm, terminal_only=terminal_only,
                                 configuration=state.tts_configuration)
