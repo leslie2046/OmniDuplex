@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from omniduplex_native.provider_observation import attach_error_detail, read_http_error_detail
 from omniduplex_native.api_providers import CLOUD_PROVIDERS, chat_payload, provider_url
 
 
@@ -173,24 +174,24 @@ async def sse_data(lines):
         yield "\n".join(data)
 
 
+def provider_error(detail):
+    return attach_error_detail(ApiLLMError("Remote LLM returned an error"), detail)
+
+
 async def http_error(response):
     message = f"Remote LLM HTTP {response.status_code}"
+    detail, diagnostic = await read_http_error_detail(response)
     if response.status_code == 429:
-        return ApiLLMRateLimited(message)
-    if response.status_code == 400:
-        try:
-            async with asyncio.timeout(1):
-                async for chunk in response.aiter_bytes(chunk_size=4097):
-                    if len(chunk) <= 4096:
-                        # Provider bodies can echo request data. Report only known field names.
-                        diagnostic = chunk.lower()
-                        for field_name in ("reasoning_content", "thought_signature", "tool_call_id", "tool_calls"):
-                            if field_name.encode() in diagnostic:
-                                return ApiLLMError(f"{message} ({field_name})")
+        failure = ApiLLMRateLimited(message)
+    else:
+        if response.status_code == 400:
+            # Preserve existing safe worker-facing diagnostic field names.
+            for field_name in ("reasoning_content", "thought_signature", "tool_call_id", "tool_calls"):
+                if field_name.encode() in diagnostic.lower():
+                    message += f" ({field_name})"
                     break
-        except (TimeoutError, httpx.HTTPError):
-            pass
-    return ApiLLMError(message)
+        failure = ApiLLMError(message)
+    return attach_error_detail(failure, detail)
 
 
 async def stream_chat(config, messages, *, tools=(), sampling=None, client=None):
@@ -236,7 +237,7 @@ async def stream_chat(config, messages, *, tools=(), sampling=None, client=None)
                         diag.first_sse = True
                     diag.phase = "sse_schema"
                     if event.get("error"):
-                        raise ApiLLMError("Remote LLM returned an error")
+                        raise provider_error(event["error"])
                     if isinstance(event.get("usage"), dict):
                         usage = event["usage"]
                     for choice in event.get("choices") or []:

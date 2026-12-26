@@ -1,4 +1,4 @@
-"""Separate CPU ASR worker. Audio and transcripts are transient, not logged."""
+"""Separate CPU ASR worker; audio remains transient and never enters telemetry."""
 import argparse
 import asyncio
 from contextlib import asynccontextmanager, nullcontext
@@ -14,6 +14,7 @@ from starlette.websockets import WebSocketDisconnect
 from starlette.requests import ClientDisconnect
 
 from omniduplex_native import otel_logs
+from omniduplex_native.provider_observation import ProviderObservation
 from omniduplex_native.api_capacity import Admission, DEFAULT_CAPACITY, capacity_from_env
 from omniduplex_native.api_request_metrics import RequestMetrics
 from omniduplex_native.api_asr import (ApiASRError, ApiASRTimeout, MAX_AUDIO_B64, MAX_RESPONSE, TIMEOUT,
@@ -34,8 +35,21 @@ async def recognize_until_disconnect(request, resolver, route, wav, provider_tra
     async def work():
         with phase("route_resolve"):
             config = await resolver.select(route)
-        with phase("provider_total"):
-            return transcript(await provider_transcribe(config, wav))
+        telemetry = ProviderObservation("asr", config, "http")
+        telemetry.start()
+        outcome = "cancelled"
+        try:
+            with phase("provider_total"):
+                result = transcript(await provider_transcribe(config, wav))
+            telemetry.result("final", text=result)
+            outcome = "success" if result else "empty"
+            return result
+        except Exception as exc:
+            outcome = getattr(exc, "outcome", "failed")
+            telemetry.exception(exc, phase="transcription", outcome=outcome)
+            raise
+        finally:
+            telemetry.finish(outcome)
 
     async def disconnected():
         while True:

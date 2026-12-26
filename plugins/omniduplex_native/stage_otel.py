@@ -1,6 +1,8 @@
 """Bounded operational signals for Native GPU Stage processes and membership."""
 from contextlib import contextmanager
 import os
+import logging
+import re
 from pathlib import Path
 import stat
 
@@ -45,6 +47,108 @@ def relaunched(stage):
     return False
 
 
+# Use actual upstream error templates without interpolation (args may contain
+# model input, request IDs or tensors). Include exception class and selected
+# operational diagnostic messages, but never traceback, arbitrary repr or
+# request body. Attach only to upstream logger namespaces, not Python root.
+_OPERATIONAL = re.compile(
+    r"(?i)(?:cuda out of memory|cuda error|nccl error|failed to allocate|"
+    r"insufficient memory|no available memory|connection refused|connection reset|"
+    r"timed out|timeout|broken pipe|handshake|engine core|enginecore|registration|"
+    r"failed to start|fatal error|input stream validation|scheduler|driver error|"
+    r"error|failed|not found|invalid|unexpected|cannot|unable|unsupported|exceeded|unavailable|rejected|aborted|disconnected)"
+)
+
+
+_EXCEPTION_DETAIL = re.compile(
+    r"(?i)(?:cuda out of memory|cuda error|nccl error|failed to allocate|insufficient memory|"
+    r"no available memory|connection refused|connection reset|timed out|timeout|broken pipe|"
+    r"handshake|engine core|enginecore|registration|failed to start|fatal error|scheduler|driver error)"
+)
+_CONTENT_HINT = re.compile(r"(?i)(?:system prompt|system message|conversation history|"
+                           r"transcript|tool arguments|reasoning content|request body|audio data)")
+
+
+def exception_details(exc):
+    if not isinstance(exc, BaseException):
+        return None, None
+    error_type = type(exc).__name__
+    first = exc.args[0] if exc.args else None
+    if type(first) is str and _EXCEPTION_DETAIL.search(first[:512]) and not _CONTENT_HINT.search(first[:512]):
+        return error_type, first
+    return error_type, None
+
+
+class OperationalErrors(logging.Handler):
+    def __init__(self, component):
+        super().__init__(logging.ERROR)
+        self.component = component
+        self.pid = os.getpid()
+
+    def emit(self, record):
+        try:
+            if self.pid != os.getpid() or record.levelno < logging.ERROR:
+                return
+            msg = record.msg if type(record.msg) is str else None
+            # Never format logging args or tracebacks. Require an operational
+            # diagnostic marker for free-form templates; other errors still
+            # expose their class and a fixed reason.
+            if not msg or not _OPERATIONAL.search(msg[:512]) or _CONTENT_HINT.search(msg[:512]):
+                msg = "Upstream engine reported an error"
+            error_type, detail = exception_details(record.exc_info[1] if record.exc_info else None)
+            if detail:
+                msg = msg[:256] + " | " + detail[:256]
+            otel_logs.emit_detail(
+                self.component, "stage.error" if self.component in otel_logs.STAGE_COMPONENTS else "runtime.error",
+                error_type=error_type, error_code="upstream_error", phase="runtime",
+                message=msg)
+        except Exception:
+            pass
+
+
+class OperationalScope:
+    def __init__(self, component, *, configure=False):
+        self.component = component
+        self.owns_sink = configure
+        self.handler = None
+        self.loggers = []
+        if not component or (configure and not otel_logs.configure(component)):
+            return
+        try:
+            self.handler = OperationalErrors(component)
+            for name in ("vllm", "vllm_omni"):
+                log = logging.getLogger(name)
+                for old in list(log.handlers):
+                    if isinstance(old, OperationalErrors) and old.pid != os.getpid():
+                        log.removeHandler(old)
+                log.addHandler(self.handler)
+                self.loggers.append(log)
+        except Exception:
+            self.finish()
+
+    def finish(self):
+        for log in self.loggers:
+            if self.handler:
+                log.removeHandler(self.handler)
+        self.loggers.clear()
+        if self.handler:
+            self.handler.close()
+            self.handler = None
+        if self.owns_sink and self.component:
+            otel_logs.shutdown(self.component, stopping=False)
+            self.owns_sink = False
+
+
+def begin_core(stage_id):
+    # Values are internal launch identity, not credentials or user configuration.
+    stage = os.environ.get("_OD_OTEL_LOG_STAGE")
+    pipeline = os.environ.get("_OD_OTEL_LOG_PIPELINE")
+    if stage not in otel_logs.STAGE_ROLES:
+        roles = otel_logs.NATIVE_STAGES.get(pipeline, ())
+        stage = roles[stage_id] if type(stage_id) is int and 0 <= stage_id < len(roles) else None
+    return OperationalScope("stage_" + stage if stage else None, configure=True)
+
+
 @contextmanager
 def stage_process_logs(pipeline, args):
     stage = stage_for(pipeline, args)
@@ -60,9 +164,17 @@ def stage_process_logs(pipeline, args):
     except SystemExit as error:
         if error.code is not None and error.code != 0:
             otel_logs.emit(component, "stage.failed", error_code="stage_nonzero_exit")
+            otel_logs.emit_detail(component, "stage.error", phase="process",
+                                  error_type="SystemExit", error_code="stage_nonzero_exit",
+                                  message=("Stage process exited with code %d" % error.code
+                                           if type(error.code) is int else "Stage process exited abnormally"))
         raise
-    except Exception:
+    except Exception as exc:
         otel_logs.emit(component, "stage.failed", error_code="stage_uncaught_error")
+        error_type, message = exception_details(exc)
+        otel_logs.emit_detail(component, "stage.error", phase="process",
+                              error_type=error_type, error_code="stage_uncaught_error",
+                              message=message or "Stage process raised an uncaught exception")
         raise
     finally:
         # Only observed Python control flow reaches this path; SIGKILL does not.
@@ -86,3 +198,4 @@ def report_routable(result, seen):
         otel_logs.emit(component, "stage.routable", stage=roles[index])
     seen.clear()
     seen.update(now)
+

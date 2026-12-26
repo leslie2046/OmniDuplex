@@ -22,6 +22,7 @@ class QueryTests(unittest.TestCase):
         self.status = 200
         self.oversize = False
         self.extra = False
+        self.rich = False
         fixture = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -39,6 +40,49 @@ class QueryTests(unittest.TestCase):
                                    "omniduplex_duration_ms": "73"}],
                                 [ts, "SECRET_RAW_BODY", {"omniduplex_event": "unknown-secret"}]]}
                 ]}}
+                if fixture.rich:
+                    def entry(event, **attrs):
+                        return [ts, query.EVENTS[event], {"omniduplex_event": event, **attrs}]
+                    data["data"]["result"][0]["values"] += [
+                        entry("provider.connection.reused", omniduplex_provider="volcengine_seed3",
+                              omniduplex_model="doubao-seed-tts-3.0", omniduplex_transport="websocket",
+                              omniduplex_request_ref="provider_1234567890abcdef", omniduplex_reused="true",
+                              omniduplex_connection_id="a1234567-1234-aaaa-bbbb-1234567890ab"),
+                        entry("provider.error", omniduplex_provider="volcengine_seed3", omniduplex_phase="await_final",
+                              omniduplex_http_status="503", omniduplex_error_code="internal_error",
+                              omniduplex_message="Synthesis service unavailable", omniduplex_error_type="TTSError",
+                              omniduplex_provider_request_id="20261226123456789ABCDEF012345678",
+                              omniduplex_connection_id="a1234567-1234-aaaa-bbbb-1234567890ab"),
+                        entry("provider.result", omniduplex_result_kind="partial", omniduplex_text="你好，世界。"),
+                        entry("provider.result", omniduplex_result_kind="final", omniduplex_text="可见答复\n下一行", omniduplex_truncated="true"),
+                        entry("provider.result", omniduplex_result_kind="audio_first", omniduplex_audio_bytes="320",
+                              omniduplex_text="BAD_AUDIO_TEXT"),
+                        entry("provider.result", omniduplex_result_kind="audio_progress", omniduplex_audio_bytes="640", omniduplex_text="BAD_PROGRESS_TEXT"),
+                        entry("provider.result", omniduplex_result_kind="tool_calls", omniduplex_text="BAD_TOOL_CONTENT"),
+                        entry("provider.result", omniduplex_result_kind="final", omniduplex_text="data:audio/wav;base64,AAAA"),
+                        entry("provider.result", omniduplex_result_kind="final", omniduplex_text="A"*48),
+                        entry("provider.result", omniduplex_result_kind="final", omniduplex_text="password=HIDDEN_PASSWORD"),
+                        entry("provider.result", omniduplex_result_kind="final", omniduplex_text="prefix TEST_QUERY_KEY suffix"),
+                        entry("provider.result", omniduplex_result_kind="final", omniduplex_text="长"*2049),
+                        entry("provider.error", omniduplex_message="Bearer HIDDEN_TOKEN", omniduplex_provider="bad\nprovider",
+                              omniduplex_provider_request_id="sk-HIDDEN_SECRET", omniduplex_connection_id="not-a-valid-uuid"),
+                        entry("provider.error", omniduplex_provider_request_id="TEST_QUERY_KEY"),
+                        entry("stage.error", omniduplex_message="GPU initialization failed", omniduplex_stage="asr",
+                              omniduplex_error_type="RuntimeError", omniduplex_text="BAD_STAGE_TEXT"),
+                        [ts, "unknown raw body", {"omniduplex_event":"provider.result", "omniduplex_result_kind":"final",
+                                                  "omniduplex_text":"BAD_BODY_CONTENT"}],
+                    ]
+                    # Native only emits visible ASR/LLM text, never TTS text.
+                    values = data["data"]["result"][0]["values"]
+                    def visible(row):
+                        return (row[2].get("omniduplex_event") == "provider.result"
+                                and row[2].get("omniduplex_result_kind") in ("partial", "final"))
+                    data["data"]["result"][0]["values"] = [row for row in values if not visible(row)]
+                    data["data"]["result"].append({
+                        "stream": {"service_name":"omniduplex-asr-api", "severity_text":"INFO", "omniduplex_component":"asr"},
+                        "values": [row for row in values if visible(row)]})
+                    data["data"]["result"][0]["values"].append(
+                        entry("provider.result", omniduplex_result_kind="partial", omniduplex_text="BAD_TTS_TEXT"))
                 if fixture.extra:
                     data["data"]["result"][0]["values"] *= 3
                 body = (b"x" * (query.MAX_BYTES + 1) if fixture.oversize else
@@ -134,6 +178,56 @@ class QueryTests(unittest.TestCase):
             link.symlink_to(file)
             self.assertNotEqual(self.cli(OD_LOKI_QUERY_CONFIG=str(link), OD_LOKI_QUERY_URL="").returncode, 0)
             self.assertEqual(len(self.seen), 1)
+
+    def test_richer_fields_and_content_opt_in(self):
+        self.rich = True
+        r = self.cli("--request-ref", "provider_1234567890abcdef", "--error-code", "internal_error",
+                     "--provider-request-id", "20261226123456789ABCDEF012345678",
+                     "--connection-id", "a1234567-1234-aaaa-bbbb-1234567890ab",
+                     OD_LOKI_QUERY_AUTHORIZATION="Bearer TEST_QUERY_KEY")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        params = parse_qs(urlsplit(self.seen[-1][0]).query)
+        self.assertIn('omniduplex_request_ref="provider_1234567890abcdef"', params["query"][0])
+        self.assertIn('omniduplex_error_code="internal_error"', params["query"][0])
+        self.assertIn('omniduplex_provider_request_id="20261226123456789ABCDEF012345678"', params["query"][0])
+        self.assertIn('omniduplex_connection_id="a1234567-1234-aaaa-bbbb-1234567890ab"', params["query"][0])
+        rows = json.loads(r.stdout)["rows"]
+        reuse = next(row for row in rows if row.get("omniduplex_event") == "provider.connection.reused")
+        self.assertIs(reuse["omniduplex_reused"], True)
+        self.assertEqual(reuse["omniduplex_model"], "doubao-seed-tts-3.0")
+        err = next(row for row in rows if row.get("omniduplex_error_code") == "internal_error")
+        self.assertEqual(err["omniduplex_http_status"], 503)
+        self.assertEqual(err["omniduplex_message"], "Synthesis service unavailable")
+        self.assertEqual(err["omniduplex_error_type"], "TTSError")
+        self.assertEqual(err["omniduplex_provider_request_id"], "20261226123456789ABCDEF012345678")
+        self.assertEqual(reuse["omniduplex_connection_id"], err["omniduplex_connection_id"])
+        self.assertNotIn("你好，世界", r.stdout)
+        self.assertNotIn("可见答复", r.stdout)
+        r = self.cli("--include-content", OD_LOKI_QUERY_AUTHORIZATION="Bearer TEST_QUERY_KEY")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        rows = json.loads(r.stdout)["rows"]
+        self.assertIn("你好，世界。", [row.get("omniduplex_text") for row in rows])
+        self.assertIn("可见答复\n下一行", [row.get("omniduplex_text") for row in rows])
+        audio = next(row for row in rows if row.get("omniduplex_result_kind") == "audio_first")
+        self.assertEqual(audio["omniduplex_audio_bytes"], 320)
+        self.assertNotIn("omniduplex_text", audio)
+        progress = next(row for row in rows if row.get("omniduplex_result_kind") == "audio_progress")
+        self.assertEqual(progress["omniduplex_audio_bytes"], 640)
+        self.assertNotIn("omniduplex_text", progress)
+        for forbidden in ("BAD_AUDIO_TEXT", "BAD_PROGRESS_TEXT", "BAD_TOOL_CONTENT", "BAD_STAGE_TEXT", "BAD_BODY_CONTENT", "BAD_TTS_TEXT",
+                          "HIDDEN_PASSWORD", "HIDDEN_TOKEN", "HIDDEN_SECRET", "not-a-valid-uuid", "TEST_QUERY_KEY", "data:audio", "A"*48, "长"*2049):
+            self.assertNotIn(forbidden, r.stdout + r.stderr)
+        self.assertEqual(len(self.seen), 2)
+
+    def test_synthetic_reference_only(self):
+        for ref in ("raw-session-id", "provider_abc", 'native_" | json'):
+            with self.subTest(ref=ref):
+                self.assertNotEqual(self.cli("--request-ref", ref).returncode, 0)
+        for flag, value in (("--provider-request-id", "sk-EXAMPLESECRET"),
+                            ("--provider-request-id", 'unsafe" | json'),
+                            ("--connection-id", "not-a-uuid")):
+            self.assertNotEqual(self.cli(flag, value).returncode, 0)
+        self.assertEqual(self.seen, [])
 
     def test_size_and_row_limit(self):
         self.oversize = True

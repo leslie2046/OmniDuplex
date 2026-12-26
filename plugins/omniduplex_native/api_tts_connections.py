@@ -70,7 +70,14 @@ class SessionConnections:
         if pool:
             logger.info("API TTS pool provider=%s action=close reason=%s", provider, reason)
         closer = (meta or {}).get("close")
-        await asyncio.gather(*(closer(ws) if closer else ws.close() for ws in pool.values()), return_exceptions=True)
+        results = await asyncio.gather(*(closer(ws) if closer else ws.close() for ws in pool.values()), return_exceptions=True)
+        observation = (meta or {}).get("observation")
+        if observation is not None:
+            for result in results:
+                if isinstance(result, BaseException):
+                    observation.error(phase="close", code=type(result).__name__, message="socket_close_failed")
+                else:
+                    observation.emit("provider.connection.closed", phase=reason)
         pool.clear()
 
     def _forget_closed(self):

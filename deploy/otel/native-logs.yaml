@@ -18,7 +18,26 @@ processors:
       log_record:
         - 'instrumentation_scope.name != "omniduplex.native.operational"'
         - 'attributes["omniduplex.component"] != "cascade" and attributes["omniduplex.component"] != "aura" and attributes["omniduplex.component"] != "asr" and attributes["omniduplex.component"] != "llm" and attributes["omniduplex.component"] != "tts" and attributes["omniduplex.component"] != "stage_asr" and attributes["omniduplex.component"] != "stage_judge" and attributes["omniduplex.component"] != "stage_llm" and attributes["omniduplex.component"] != "stage_talker" and attributes["omniduplex.component"] != "stage_code2wav"'
-        - 'body != "Native process entered its service lifecycle" and body != "Native process is stopping" and body != "Native request reached its terminal state" and body != "API worker rejected a request at capacity" and body != "Native GPU Stage entered startup" and body != "Native GPU Stage process relaunched in the same container" and body != "Native GPU Stage process exit was observed" and body != "Native GPU Stage process reported a fixed failure code" and body != "Native Head observed a routable GPU Stage"'
+        - 'attributes["omniduplex.event"] != "runtime.started" and attributes["omniduplex.event"] != "runtime.stopping" and attributes["omniduplex.event"] != "request.finished" and attributes["omniduplex.event"] != "worker.capacity_rejected" and attributes["omniduplex.event"] != "stage.starting" and attributes["omniduplex.event"] != "stage.restarted" and attributes["omniduplex.event"] != "stage.exited" and attributes["omniduplex.event"] != "stage.failed" and attributes["omniduplex.event"] != "stage.routable" and attributes["omniduplex.event"] != "provider.request.started" and attributes["omniduplex.event"] != "provider.request.finished" and attributes["omniduplex.event"] != "provider.connection.opened" and attributes["omniduplex.event"] != "provider.connection.reused" and attributes["omniduplex.event"] != "provider.connection.closed" and attributes["omniduplex.event"] != "provider.connection.failed" and attributes["omniduplex.event"] != "provider.result" and attributes["omniduplex.event"] != "provider.error" and attributes["omniduplex.event"] != "stage.error" and attributes["omniduplex.event"] != "runtime.error"'
+        - 'attributes["omniduplex.event"] == "runtime.started" and body != "Native process entered its service lifecycle"'
+        - 'attributes["omniduplex.event"] == "runtime.stopping" and body != "Native process is stopping"'
+        - 'attributes["omniduplex.event"] == "request.finished" and body != "Native request reached its terminal state"'
+        - 'attributes["omniduplex.event"] == "worker.capacity_rejected" and body != "API worker rejected a request at capacity"'
+        - 'attributes["omniduplex.event"] == "stage.starting" and body != "Native GPU Stage entered startup"'
+        - 'attributes["omniduplex.event"] == "stage.restarted" and body != "Native GPU Stage process relaunched in the same container"'
+        - 'attributes["omniduplex.event"] == "stage.exited" and body != "Native GPU Stage process exit was observed"'
+        - 'attributes["omniduplex.event"] == "stage.failed" and body != "Native GPU Stage process reported a fixed failure code"'
+        - 'attributes["omniduplex.event"] == "stage.routable" and body != "Native Head observed a routable GPU Stage"'
+        - 'attributes["omniduplex.event"] == "provider.request.started" and body != "Provider request started"'
+        - 'attributes["omniduplex.event"] == "provider.request.finished" and body != "Provider request finished"'
+        - 'attributes["omniduplex.event"] == "provider.connection.opened" and body != "Provider connection opened"'
+        - 'attributes["omniduplex.event"] == "provider.connection.reused" and body != "Provider connection reused"'
+        - 'attributes["omniduplex.event"] == "provider.connection.closed" and body != "Provider connection closed"'
+        - 'attributes["omniduplex.event"] == "provider.connection.failed" and body != "Provider connection failed"'
+        - 'attributes["omniduplex.event"] == "provider.result" and body != "Provider result received"'
+        - 'attributes["omniduplex.event"] == "provider.error" and body != "Provider request failed"'
+        - 'attributes["omniduplex.event"] == "stage.error" and body != "Native GPU Stage reported an error"'
+        - 'attributes["omniduplex.event"] == "runtime.error" and body != "Native Head reported an error"'
   transform/native_logs:
     error_mode: propagate
     log_statements:
@@ -27,7 +46,15 @@ processors:
           - 'keep_keys(attributes, ["service.name", "omniduplex.component"])'
       - context: log
         statements:
-          - 'keep_keys(attributes, ["omniduplex.component", "omniduplex.event", "omniduplex.outcome", "omniduplex.duration_ms", "omniduplex.stage", "omniduplex.error_code"])'
+          - 'keep_keys(attributes, ["omniduplex.component", "omniduplex.event", "omniduplex.outcome", "omniduplex.duration_ms", "omniduplex.stage", "omniduplex.error_code", "omniduplex.provider", "omniduplex.model", "omniduplex.transport", "omniduplex.phase", "omniduplex.http_status", "omniduplex.message", "omniduplex.text", "omniduplex.result_kind", "omniduplex.audio_bytes", "omniduplex.request_ref", "omniduplex.reused", "omniduplex.truncated", "omniduplex.error_type", "omniduplex.provider_request_id", "omniduplex.connection_id"])'
+          # Text is emitted by Native only with explicit content logging opt-in.
+          # Keep it only on provider textual results; never on audio events.
+          - 'delete_key(attributes, "omniduplex.text") where attributes["omniduplex.event"] != "provider.result" or (attributes["omniduplex.component"] != "asr" and attributes["omniduplex.component"] != "llm") or (attributes["omniduplex.result_kind"] != "partial" and attributes["omniduplex.result_kind"] != "final")'
+          # Error messages are already bounded/redacted by Native.
+          - 'delete_key(attributes, "omniduplex.message") where attributes["omniduplex.event"] != "provider.error" and attributes["omniduplex.event"] != "provider.connection.failed" and attributes["omniduplex.event"] != "stage.error" and attributes["omniduplex.event"] != "runtime.error"'
+          # For installations that forbid storing user/assistant text in Loki at all,
+          # uncomment the next line (does not replace producer-side opt-in):
+          # - 'delete_key(attributes, "omniduplex.text")'
   batch/native_logs:
     timeout: 1s
     send_batch_size: 32

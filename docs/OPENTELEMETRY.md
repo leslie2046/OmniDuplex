@@ -6,14 +6,16 @@ Console 的会话、响应性能、Token、MCP 调用、客户端首播和原生
 
 ## 启用与升级
 
-部署配置复用 .env.pipeline 中的两项（默认关闭）；如接收端需要鉴权，另外配置下面的可选标准 OTLP Headers：
+部署配置复用 .env.pipeline 中的两项（默认关闭）；如接收端需要鉴权，另外配置下面的可选标准 OTLP Headers。日志内容采集另设显式开关：
 
 ```dotenv
 OMNI_OTEL_ENABLED=1
 OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+# 默认为 0：运维事件、错误信息及结果类型/音频大小等元数据仍采集；可见结果文本不采集。
+OMNI_OTEL_CONTENT_LOGS_ENABLED=0
 ```
 
-此开关语义从原 Trace/Metrics/Logs 总开关变为仅 Logs，仍使用 OTLP HTTP/protobuf（固定协议）。日志请求在基础地址追加 /v1/logs，带路径的地址如 https://collector.example/otlp 对应 /otlp/v1/logs。Stages 宿主机网络可使用 http://127.0.0.1:4318；Unified bridge 网络使用 http://host.docker.internal:4318，Collector 须配置相应可信监听地址。HTTPS 校验 CA，定制部署可继承已有标准 OTEL_EXPORTER_OTLP_CERTIFICATE。
+`OMNI_OTEL_ENABLED` 从原 Trace/Metrics/Logs 总开关变为仅 Logs，仍使用 OTLP HTTP/protobuf（固定协议）。日志请求在基础地址追加 /v1/logs，带路径的地址如 https://collector.example/otlp 对应 /otlp/v1/logs。Stages 宿主机网络可使用 http://127.0.0.1:4318；Unified bridge 网络使用 http://host.docker.internal:4318，Collector 须配置相应可信监听地址。HTTPS 校验 CA，定制部署可继承已有标准 OTEL_EXPORTER_OTLP_CERTIFICATE。
 
 **可选 Collector 鉴权：** 恢复标准 `OTEL_EXPORTER_OTLP_HEADERS`（仅作用于 Logs），增加 `OTEL_EXPORTER_OTLP_LOGS_HEADERS`：
 
@@ -25,7 +27,9 @@ OTEL_EXPORTER_OTLP_LOGS_HEADERS=Authorization=Bearer%20YOUR_COLLECTOR_TOKEN
 
 也可在 `OTEL_EXPORTER_OTLP_HEADERS` 中设置同样的 header，若 Logs-specific 非空则整组覆盖通用变量，不合并。两者默认均为空。若升级前仍保留旧通用变量，要先确认它只用于当前 Collector、值确实应重新启用；不用鉴权时显式清空两项。具体格式及网络约束见下方接收配置。
 
-**仍移除项目环境变量：** OMNI_OTEL_SERVICE_NAME、OMNI_OTEL_SAMPLE_RATIO、OMNI_OTEL_INCLUDE_REQUEST_ID；这些旧配置不再传入 Native 容器。日志服务名仍为固定组件名；原 Trace 采样、请求 ID 和服务名自定义不再适用。其他进程的 OTel 配置不由 OmniDuplex 管理。
+**可选结果文本采集：** `OMNI_OTEL_CONTENT_LOGS_ENABLED=1` 仅在 `OMNI_OTEL_ENABLED=1` 且目标是经证书校验的 HTTPS 或本机回环 HTTP 时开启。它可能采集用户的 ASR 可见转写、LLM 可见输出（含部分中间结果），属于敏感业务信息；启用前由运维方确认租户、用户数据授权、保留期限、访问权限和删除机制。默认仍关闭，关闭后新日志不再有可见结果文本，但不会删除此前已存入 Loki/JSONL 的内容。建议使用独立受保护的日志租户。Collector 与 Loki 之间也应使用可信私网/受保护传输；切忌公网开放匿名接收、查询或向不受信方展示整段对话。该开关不采集音频或 Base64，不能用于合规审计或完整会话归档。
+
+**仍移除项目环境变量：** OMNI_OTEL_SERVICE_NAME、OMNI_OTEL_SAMPLE_RATIO、OMNI_OTEL_INCLUDE_REQUEST_ID；这些旧配置不再传入 Native 容器。日志服务名仍为固定组件名；原 Trace 采样、原始请求 ID 和服务名自定义不再适用。新的 synthetic request_ref 仅用于本次运维链路关联，不恢复原始 ID。其他进程的 OTel 配置不由 OmniDuplex 管理。
 
 使用现有 Native 构建流程构建新镜像，按实例维护/排空后协调重建对应 Head、GPU Stage 和 API Worker（共用该镜像）。旧镜像仍可能导出旧 Trace/Metrics，升级前核查依赖这些指标的 Grafana/Prometheus/Tempo 告警；外部历史数据不删除、不迁入 Console。无数据库迁移，不需要仅为此项更新 Console API/Web；本次不部署。
 
@@ -33,11 +37,12 @@ OTEL_EXPORTER_OTLP_LOGS_HEADERS=Authorization=Bearer%20YOUR_COLLECTOR_TOKEN
 
 覆盖 Cascade/AURA Head、ASR/Judge/LLM/Talker/Code2Wav 原生 GPU Stage（AURA 无独立 Judge），以及已启用的 ASR、LLM、TTS API Worker。不接 Console/WebUI/Node Agent/第三方 stdout、stderr，也不采集 GPU Stage 的通用日志；现有 Node Agent Docker 尾读不变。
 
-- 只发送固定生命周期（启动入口、开始退出）、请求结束状态、Worker 满载。字段限组件、固定事件、白名单结果码和有界耗时；服务名也是固定值。「进入启动流程」不是模型就绪。不会发送自由文本、原始 request/trace/session ID、音频/Base64、转写、提示词、工具参数、请求头、凭据、URL 或供应商响应。既有通用容器日志未接入，仍需单独管理轮转。
-- GPU Stage 单独记录开始启动、Python 观察到的退出，以及固定失败代码 `stage_nonzero_exit` / `stage_uncaught_error`。不会发送异常正文、退出码原值或堆栈。进程启动不代表就绪，SIGKILL / 主机掉电无法补报进程退出。
+- 发送固定生命周期（启动入口、开始退出）、请求结束、Worker 满载，以及 Provider 请求、连接、返回结果及错误事件和 Native Stage/Head 已观测到的错误。正文始终是固定事件描述；细节在白名单结构化字段中。Provider 请求开始/结束是实际 HTTP 或 WebSocket 合成/识别/生成请求的生命周期，不代表每次都新建 TCP/WebSocket。适配器只有实际观测到 WebSocket 打开、复用、关闭或失败时才记相应连接事件。
+- `provider.error` / `provider.connection.failed` 提供实际供应商、模型、协议、阶段、HTTP 状态（仅收到时）、供应商错误码、错误类型及有界脱敏信息（仅已有且可安全公开时）。缺字段不是成功或失败的推断。GPU Stage 记录启动、同容器重启、退出，原固定失败码 `stage_nonzero_exit` / `stage_uncaught_error` 仍保留；`stage.error` / `runtime.error` 表示实际观测到的异常而非原始 traceback。进程启动不代表就绪，SIGKILL / 主机掉电无法补报。服务名保持固定。
+- `provider.result` 的 `partial` / `final` 结果在文本内容采集显式开启时可携带最多 2048 UTF-8 字节的可见文本；只发送确实取得的文本，不伪造内容。中间结果在高频时可能合并/限流，不保证每个 token。`audio_first` / `audio_progress` / `audio_final` 仅有实际音频字节数、耗时等元数据（progress 为实际收到的累计字节数，至少间隔 1 秒）；`tool_calls` 仅元数据，不发送工具参数。音频原始字节、Base64、音频 data URL、PCM/编码 blob、原始请求/响应对象、堆栈、系统提示、隐藏推理、请求头、凭据和原始 session/request/trace ID 均不进入 OTEL。脱敏错误信息最多 512 UTF-8 字节；超长/不可安全发送字段会被截断或省略，截断标识在相应记录可见。Synthetic `provider_<16 hex>` / `native_<16 hex>` 只用于有限生命周期内关联，不能反查平台原始请求 ID。对 Seed TTS 3 可记录实际观测到的供应商支持 `error.request_id` 和 WebSocket 握手的 `X-Request-Id`（连接内稳定、重连改变），仅接受严格有界格式，不采集任意请求头、会话 ID 或伪造缺失值；供应商请求 ID 与连接 ID、当前本地 attempt 的 synthetic request_ref 各自独立。脱敏无法保证任意用户文本不含个人信息，故结果文本仍须按敏感数据处理。既有通用容器日志未接入，仍需单独管理轮转。
 - `stage.routable` 是 Head 的私有就绪查询看到 GPU Stage 已附着、心跳新鲜并实际可路由后才发出的阶段级事件；等待 Head 预热完成，排除本地 CPU 适配器，同一阶段可路由期间不重复发送。没有就绪查询就没有这条日志；这不是逐副本证明，也不是生成/模型准确性探测。
 - `stage.restarted` 只在容器私有 `/run/omniduplex-otel` 的上次启动标记仍在时记录，证实该 Stage 进程在同一容器内再次启动；新建/重建容器或标记不可读时只报启动，既不猜重启原因，也不补写上一次退出。
-- 使用显式开启的独立 SDK 日志管线，不挂载 Python 全局日志处理器。每进程每组件最多缓冲 256 条，每批 32 条，速率约 20 条/秒（突发 40 条），超出会丢弃；发送异步，Collector 未运行不影响推理或网关。该管线不作为审计或计费数据源。
+- 使用显式开启的独立 SDK 日志管线，不挂载 Python 全局日志处理器。每进程每组件最多缓冲 256 条，每批 32 条，序列化大于 64 KiB 时分批（对已尝试的批次不重发）。原生命周期事件约 20 条/秒（突发 40 条），新普通/优先事件分别使用同等级别的限流桶，partial 使用独立桶（约 5 条/秒，突发 10 条），同一运维引用的 partial/audio_progress 共用计数，至少间隔 200ms 且最多 12 条（audio_progress 自身至少间隔 1 秒）；超出会丢弃。发送异步，Collector 未运行不影响推理或网关。该管线不作为审计或计费数据源。
 - 支持运维配置的 HTTP/HTTPS Collector 基础地址；私网 HTTP 只用于可信网络，跨主机优先 HTTPS 并校验证书。Logs 不跟随重定向、不走代理、不复用客户端私钥。只从显式配置的 Logs-specific 或通用 Headers 读取已校验的额外传输字段，不接入会话请求头或供应商密钥。带额外 header 的非回环连接必须采用 HTTPS。导出错误只记录无敏感内容的固定提示或数字 HTTP 状态，不打印上游响应正文或 header；日志发送为有界的异步单次尝试，Collector 下游重试独立配置。不要为接 Logs 关闭已有认证。若接收端拒绝 Logs，推理继续；不能把失败导出当作日志已送达。
 
 **已有 Collector：** 把样例中的 filter/native_logs、transform/native_logs、batch/native_logs、file/native_logs 与 logs/native 合并进去，使用已有 OTLP/HTTP receiver。只有确认所有生产者已切换且相关 traces/metrics pipelines 不被其他服务使用时才移除旧 pipeline；不要额外启动占用同一端口的 receiver，也不要直接覆盖现网配置。
@@ -95,7 +100,7 @@ service:
       exporters: [otlphttp/native_loki]
 ```
 
-使用模板中的全部 processor 定义：沿用已有固定 scope、component、body 白名单和属性裁剪；不会把其他应用的任意 stdout 或原始会话内容传给 Loki。Exporter 基础地址是 `/otlp` 而非 `/otlp/v1/logs`，Collector 自动追加 `/v1/logs`。不要使用 `/loki/api/v1/push` 接收 OTLP 请求。模板用兼容已有 Collector 版本的 `otlphttp` 类型；若所部署新版仅接受 `otlp_http` 类型，同时修改 exporter 定义和 pipeline 中的引用，再验证配置。
+使用模板中的全部 processor 定义：固定 scope、component、event/body 对应白名单和属性裁剪，保留新的细节字段；可见文本只保留于 API ASR/LLM `provider.result` 的 `partial` / `final`，不是 TTS/音频事件。模板不会把其他应用的 stdout 或原始完整会话传给 Loki。已经部署旧模板时须替换已有同名 processor 定义，否则新事件会被原白名单丢弃、字段会被裁掉；不要另外增加一条重复消费日志的 pipeline。生产者仍负责内容显式开启与脱敏；如中央 Collector 禁止保存任何可见业务文本，可额外取消 transform 中 `delete_key(attributes, "omniduplex.text")` 注释。Exporter 基础地址是 `/otlp` 而非 `/otlp/v1/logs`，Collector 自动追加 `/v1/logs`。不要使用 `/loki/api/v1/push` 接收 OTLP 请求。模板用兼容已有 Collector 版本的 `otlphttp` 类型；若所部署新版仅接受 `otlp_http` 类型，同时修改 exporter 定义和 pipeline 中的引用，再验证配置。
 
 - **已有 Collector：** 在备份的现网 YAML 内合并专用 exporter 与日志管线，不直接替换全局配置。已有 `logs/native` 时复用它、替换或追加 exporter（如仍需要 JSONL 可同时保留）；不要创建重复 receiver 或重复导出。同一个 OTLP receiver 可以按现有规划被多个 pipeline 使用，其他服务的 pipeline、鉴权、监听端口与 Collector 自身监控不动。若已有通用 logs pipeline 也接该 receiver，确认它不会重复发送 OmniDuplex 事件；必要时用独立受保护 listener 隔离。
 - **与 Loki 分属容器或主机：** 把 exporter endpoint 换成 Collector 可访问的内部 DNS（例如 `http://loki:3100/otlp`）或鉴权的 HTTPS 地址。容器内 `127.0.0.1` 指自身，不会自动指宿主机或另一容器。接收端同理，可用专用私网监听地址；不另开 4317 给 OmniDuplex，因为它只发送 HTTP/protobuf。
@@ -157,9 +162,15 @@ OTEL_EXPORTER_OTLP_LOGS_HEADERS=Authorization=Bearer%20YOUR_COLLECTOR_TOKEN
 | `omniduplex_component` | structured metadata：区分 Head cascade/aura 及各组件 |
 | `omniduplex_event`、`omniduplex_outcome` | 固定事件、终态结果 |
 | `omniduplex_stage`、`omniduplex_duration_ms`、`omniduplex_error_code` | 仅相应事件上有真实值；不是每条都包含 |
+| `omniduplex_provider`、`omniduplex_model`、`omniduplex_transport`、`omniduplex_phase` | structured metadata：实际供应商、模型、传输协议及阶段（可省略） |
+| `omniduplex_http_status`、`omniduplex_error_type`、`omniduplex_error_code`、`omniduplex_message` | structured metadata：已观测错误细节、有限脱敏信息，不是原始响应或异常堆栈 |
+| `omniduplex_result_kind`、`omniduplex_audio_bytes`、`omniduplex_reused`、`omniduplex_truncated` | structured metadata：结果类别、音频长度（非字节内容）、连接复用/截断标志，仅相应事件有值 |
+| `omniduplex_text` | structured metadata：仅明确启用的可见 partial/final 结果；按敏感数据控制，绝不设为索引 label |
+| `omniduplex_request_ref` | structured metadata：随机有界本地运维关联，不是原始 ID，绝不设为索引 label |
+| `omniduplex_provider_request_id`、`omniduplex_connection_id` | structured metadata：已观测且通过严格 ID 格式检查的供应商支持请求 ID、实际连接 ID（如 Seed TTS3 服务端错误 `request_id` 与该 WebSocket 握手的 `X-Request-Id`）；不同于本地 synthetic request_ref，不承诺所有供应商都有，不索引 |
 | `omniduplex_node` | 可选的 Collector 运维标签（structured metadata），Native 当前不发送节点/实例标识 |
 
-实际 Native 资源只有 `service.name` 与 `omniduplex.component`。同名服务分布于不同节点时，不能仅凭服务名区分节点。若有**每个可信采集入口只对应一台推理主机**的架构，可以启用模板中 `transform/native_logs` resource statement 的注释示例 `set(attributes["omniduplex.node"], "gpu-node-a")`，在白名单裁剪之后由该节点 Collector 赋予安全的运维别名。共享接收器不能将同一节点别名强加给来自多台主机的日志；未配置时仪表盘显示 —。不要索引 session、request、用户、IP、容器 ID、耗时或供应商错误正文。
+实际 Native 资源只有 `service.name` 与 `omniduplex.component`。同名服务分布于不同节点时，不能仅凭服务名区分节点。若有**每个可信采集入口只对应一台推理主机**的架构，可以启用模板中 `transform/native_logs` resource statement 的注释示例 `set(attributes["omniduplex.node"], "gpu-node-a")`，在白名单裁剪之后由该节点 Collector 赋予安全的运维别名。共享接收器不能将同一节点别名强加给来自多台主机的日志；未配置时仪表盘显示 —。不要索引 session、request、synthetic request_ref、供应商请求 ID、连接 ID、用户、IP、容器 ID、耗时、供应商错误正文或结果文本。
 
 Grafana Explore 可先执行以下查询确认有数据：
 
@@ -167,9 +178,13 @@ Grafana Explore 可先执行以下查询确认有数据：
 {service_name=~"omniduplex-(head|asr-api|llm-api|tts-api|stage-(asr|judge|llm|talker|code2wav))"}
 {service_name="omniduplex-tts-api"} | severity_text=~"WARN|ERROR"
 {service_name="omniduplex-head"} | omniduplex_event="stage.routable"
+{service_name="omniduplex-tts-api"} | omniduplex_event="provider.error"
+{service_name="omniduplex-tts-api"} | omniduplex_event="provider.connection.reused"
+{service_name="omniduplex-stage-asr"} | omniduplex_event="stage.error"
+{service_name="omniduplex-llm-api"} | omniduplex_event="provider.result" | omniduplex_result_kind="final"
 ```
 
-逐条执行而非合并为单条 LogQL。无需 `| json`：事件 Body 本身即日志文本，其他属性由 Loki 原生 OTLP 持久化为结构化元数据（点号会变为下划线）。按已知节点查询时可追加 `| omniduplex_node="gpu-node-a"`。现有安全 Logs 不包含普通 Python/stdout、完整 provider 报错、session/request ID 或音频内容；如需逐轮供应商失败详情，仍应查对应 Worker 的脱敏容器日志，不能假定 Loki 内已有这些正文。
+逐条执行而非合并为单条 LogQL。无需 `| json`：事件 Body 本身即日志文本，其他属性由 Loki 原生 OTLP 持久化为结构化元数据（点号会变为下划线）。按已知节点查询时可追加 `| omniduplex_node="gpu-node-a"`。Logs 不包含普通 Python/stdout、完整 provider 原始报错、原始 session/request ID 或音频内容；Provider 错误和返回的可见结果只按上述安全字段保存。如需完整逐轮数据，仍应只在授权范围内核对 Worker 脱敏日志或 Console 会话记录，不将 Loki 视为完整归档。
 
 ### 5. Grafana 导入仪表盘
 
@@ -177,8 +192,8 @@ Grafana Explore 可先执行以下查询确认有数据：
 
 1. Grafana 的 Connections → Data sources → Loki，URL 填 Loki 的查询基础地址（如 `http://loki:3100`，不要追加写入 API），配置查询凭据及同一租户，Save & test。
 2. Dashboards → New → Import，导入 `deploy/otel/grafana/omniduplex-loki.json`，选择顶部 Loki 数据源变量；若使用旧版 Grafana 不支持 v2 schema，则先按现网升级规范操作，不将旧版兼容性当作已测。
-3. 默认北京时间当天、每 30 秒刷新；服务、日志级别和事件可多选，节点/正文关键词输入后按 Enter。留空不过滤；关键词仅匹配原始安全日志正文，不输入反引号。可展开日志单元格查看完整文本及追加的真实结果、耗时、Stage、固定错误码。字段无值显示 —，分页仅针对本次查询返回的最多 1000 条，超过时缩小时间范围或增加筛选，分页不会直接查剩余历史。
-4. 在已接通的测试环境内执行一次正常实际 ASR/LLM/TTS 请求，核对对应 API Worker 的 `request.finished` 事件（若测试的是 Native GPU 路径，则看对应实际已发送的安全事件）。等待异步批次（通常数秒）后，在 Loki Explore 与 Dashboard 中都能找到相同时间范围的事件、固定服务名及真实级别。没有数据时先确认当前容器已开启 Logs、Collector 接收入口收到 HTTP POST、出口 Loki 地址和租户正确、查询时间及服务匹配。不要将仅 HTTP 200 或导入 JSON 成功当作已入库。
+3. 默认北京时间当天、每 30 秒刷新；服务、日志级别和事件可多选，节点/正文关键词输入后按 Enter。留空不过滤；关键词匹配固定正文及追加结构化字段（包括已有可见结果文本/脱敏错误），不输入反引号。可展开日志单元格查看本条有界文本、实际 Provider/模型/协议/阶段、HTTP 状态、错误类型/码/信息、结果类型、本地关联/供应商请求 ID/连接 ID、音频大小、截断标志及耗时。此处展示已入库内容，必须先限制 Grafana/Loki 数据源和租户访问；关闭查询端显示不等于限制 Loki 数据访问。字段无值显示 —，分页仅针对本次查询返回的最多 1000 条，超过时缩小时间范围或增加筛选，分页不会直接查剩余历史。
+4. 在已接通的测试环境内执行一次正常实际 ASR/LLM/TTS 请求，核对对应 API Worker 的 `request.finished`、`provider.request.started`、`provider.request.finished`、实际连接与结果类别；正常/错误、跨轮复用/关闭分别验证。对于非 WS 请求，不应凭空出现连接事件；对于 GPU 路径，查看实际已观测事件。开启/关闭内容采集分别验证 partial/final 可见文本是否符合开关，音频事件只有字节数等元数据，无音频 Base64。等待异步批次（通常数秒）后，在 Loki Explore 与 Dashboard 中都能找到相同时间范围的事件、固定服务名及真实级别。没有数据时先确认当前容器已开启 Logs、Collector 接收入口收到 HTTP POST、出口 Loki 地址和租户正确、查询时间及服务匹配。不要将仅 HTTP 200 或导入 JSON 成功当作已入库。
 5. 在独立测试接收器中运行下面的本地烟测（需要仓库测试依赖，不用于生产生成虚假事件）：
 
 ```sh
@@ -199,12 +214,14 @@ PY
 仓库提供 [omniduplex-loki-diagnostics](../.agents/skills/omniduplex-loki-diagnostics/SKILL.md)，兼容 Codex 仓库级 `.agents/skills/` 发现机制。更新仓库后可在项目中调用 `$omniduplex-loki-diagnostics`，或在能够访问 Loki/Grafana 的已授权执行环境运行：
 
 ```sh
-python3 .agents/skills/omniduplex-loki-diagnostics/scripts/query.py --service tts-api --level WARN --minutes 15
+python3 .agents/skills/omniduplex-loki-diagnostics/scripts/query.py --service tts-api --event provider.error --minutes 15
+# 明确授权查看已入库的可见结果文本时才使用：
+python3 .agents/skills/omniduplex-loki-diagnostics/scripts/query.py --service asr-api --event provider.result --include-content --minutes 5 --limit 20
 ```
 
 优先使用用户自行授权的 Grafana 专用、可撤销且有到期时间的只读 Service Account token，经现有 HTTPS 数据源代理查询指定 Loki 源；或使用私有 Loki／受保护的专用只读 HTTPS 入口。具体操作、UID 与变量、可选 POSIX 0600 私有 JSON 文件、查询界限和判读规则见 Skill。凭据不属于部署 `.env.pipeline`，不要复用 Collector 写入 token，也不要将查询 Token 粘贴到聊天或提交 Git。Skill 不创建账号、不开放端口、不自动获得网络或秘密访问权限。
 
-仅查询 Native 固定安全事件（不包括原始 stdout、供应商错误全文或请求/会话 ID）；一条有界 GET，不写日志、不访问其他服务或租户。配置和权限未就绪时报告阻塞，不把空查询当作无故障，不以真实秘密做测试。在开发环境执行 `python3 -m unittest discover -s tests -p test_loki_diagnostics.py -v` 验证回环模拟 Loki/Grafana API、认证、文件权限、数据裁剪和异常处理，无实际 Loki 访问。
+仅查询 Native 固定事件和有界脱敏错误、结果元数据（不包括原始 stdout、供应商原始错误全文或原始请求/会话 ID）；默认不显示可见结果文本，`--include-content` 是显式可选的查询输出开关，不会开启 Native 采集或跳过鉴权。可按 synthetic request_ref、实际观测的 provider_request_id 或 connection_id 精确查询；只在排障必要时跟踪这两个供应商支持字段，不将其当作平台原始请求/会话 ID。返回正文和任意未知字段始终不输出，对可疑 credential/blob 内容再保守抑制。每次一条有界 GET，不写日志、不访问其他服务或租户。配置和权限未就绪时报告阻塞，不把空查询当作无故障，不以真实秘密做测试。在开发环境执行 `python3 -m unittest discover -s tests -p test_loki_diagnostics.py -v` 验证回环模拟 Loki/Grafana API、认证、文件权限、数据裁剪和异常处理，无实际 Loki 访问。
 
 ## 验证
 
@@ -217,4 +234,4 @@ PYTHONPATH=plugins python -m unittest discover -s tests -p test_request_trace.py
 PYTHONPATH=plugins python -m unittest discover -s tests -p test_stage_timing.py -v
 ```
 
-日志开启时只允许 /v1/logs，明确配置的 Collector Header 只出现在该请求的传输层；旧 Trace/Metrics 环境设置不得引发相应 exporter 构造或泄露；Head、GPU Stage、各 API Worker 生命周期及终态日志照常。关闭开关时不初始化日志管线。检查 Console Playground/会话记录仍显示自身 Trace、性能统计和请求关联，/status 内部计数保持正常；真实 GPU 与授权 Collector 联调需单独验收。本方案不配置 Elasticsearch、Console 历史日志页或新的监控采集功能。
+日志开启时只允许 /v1/logs，明确配置的 Collector Header 只出现在该请求的传输层；在内容开关关闭、开启且明文非回环（不得发送文本）、开启且可信接收端三种条件下，分别核对生命周期/错误元数据和文本行为；检查音频/Base64、工具参数、系统提示词、原始 provider 响应/凭据从不进入 OTLP payload；旧 Trace/Metrics 环境设置不得引发相应 exporter 构造或泄露；Head、GPU Stage、各 API Worker 生命周期及终态日志照常。关闭开关时不初始化日志管线。检查 Console Playground/会话记录仍显示自身 Trace、性能统计和请求关联，/status 内部计数保持正常；真实 GPU 与授权 Collector 联调需单独验收。本方案不配置 Elasticsearch、Console 历史日志页或新的监控采集功能。

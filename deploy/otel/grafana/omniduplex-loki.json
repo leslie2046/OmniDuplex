@@ -15,7 +15,7 @@
         "spec": {
           "id": 1,
           "title": "OmniDuplex · Native 运行日志",
-          "description": "时间、服务、节点、日志级别、事件、日志。最多返回最近 1000 条；分页只在本次结果内，缩小时间范围继续查询。正文来自固定运行事件，追加真实结构化字段用于阅读，不含业务对话、音频或供应商响应。未配置节点标识显示 —。点击日志单元格查看完整内容。",
+          "description": "时间、服务、节点、日志级别、事件、日志。最多返回最近 1000 条；分页只在本次结果内，缩小时间范围继续查询。正文追加真实结构化字段，包括 Provider 请求/连接/结果/错误及可选文本。日志可能含已授权的用户转写、可见回复，按敏感数据控制访问；不含原始音频。未配置节点标识显示 —。点击日志单元格查看本条有界内容。",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -35,7 +35,7 @@
                       "spec": {
                         "direction": "backward",
                         "editorMode": "code",
-                        "expr": "{service_name=~\"omniduplex-(head|asr-api|llm-api|tts-api|stage-(asr|judge|llm|talker|code2wav))\"} |~ `(?i)${keyword:regex}` | service_name=~`^(${service:regex})$` | severity_text=~`^(${severity:regex})$` | omniduplex_node=~`(?i).*${node:regex}.*` | omniduplex_event=~`^(${event:regex})$` | label_format node_display=`{{.omniduplex_node | default \"—\"}}` | line_format `{{__line__}}{{if .omniduplex_component}} | 组件={{.omniduplex_component}}{{end}}{{if .omniduplex_stage}} | Stage={{.omniduplex_stage}}{{end}}{{if .omniduplex_outcome}} | 结果={{.omniduplex_outcome}}{{end}}{{if .omniduplex_duration_ms}} | 耗时={{.omniduplex_duration_ms}} ms{{end}}{{if .omniduplex_error_code}} | 错误码={{.omniduplex_error_code}}{{end}}`",
+                        "expr": "{service_name=~\"omniduplex-(head|asr-api|llm-api|tts-api|stage-(asr|judge|llm|talker|code2wav))\"} | service_name=~`^(${service:regex})$` | severity_text=~`^(${severity:regex})$` | omniduplex_node=~`(?i).*${node:regex}.*` | omniduplex_event=~`^(${event:regex})$` | label_format node_display=`{{.omniduplex_node | default \"—\"}}` | line_format `{{__line__}}{{if .omniduplex_component}} | 组件={{.omniduplex_component}}{{end}}{{if .omniduplex_stage}} | Stage={{.omniduplex_stage}}{{end}}{{if .omniduplex_outcome}} | 结果={{.omniduplex_outcome}}{{end}}{{if .omniduplex_duration_ms}} | 耗时={{.omniduplex_duration_ms}} ms{{end}}{{if .omniduplex_error_code}} | 错误码={{.omniduplex_error_code}}{{end}}{{if .omniduplex_provider}} | 供应商={{.omniduplex_provider}}{{end}}{{if .omniduplex_model}} | 模型={{.omniduplex_model}}{{end}}{{if .omniduplex_transport}} | 协议={{.omniduplex_transport}}{{end}}{{if .omniduplex_phase}} | 阶段={{.omniduplex_phase}}{{end}}{{if .omniduplex_request_ref}} | 关联={{.omniduplex_request_ref}}{{end}}{{if .omniduplex_provider_request_id}} | 供应商请求ID={{.omniduplex_provider_request_id}}{{end}}{{if .omniduplex_connection_id}} | 连接ID={{.omniduplex_connection_id}}{{end}}{{if .omniduplex_http_status}} | HTTP={{.omniduplex_http_status}}{{end}}{{if .omniduplex_error_type}} | 错误类型={{.omniduplex_error_type}}{{end}}{{if .omniduplex_result_kind}} | 结果类型={{.omniduplex_result_kind}}{{end}}{{if .omniduplex_audio_bytes}} | 音频字节={{.omniduplex_audio_bytes}}{{end}}{{if .omniduplex_reused}} | 连接复用={{.omniduplex_reused}}{{end}}{{if .omniduplex_message}} | 错误信息={{.omniduplex_message}}{{end}}{{if .omniduplex_text}} | 结果文本={{.omniduplex_text}}{{end}}{{if .omniduplex_truncated}} | 已截断={{.omniduplex_truncated}}{{end}}` |~ `(?i)${keyword:regex}`",
                         "maxLines": 1000,
                         "queryType": "range"
                       },
@@ -529,7 +529,7 @@
         "spec": {
           "name": "event",
           "label": "事件",
-          "description": "仅限 Native 固定事件，按当前选择筛选。",
+          "description": "仅限 Native 固定事件，包括 Provider 请求/连接/结果/错误及 Stage 错误。",
           "current": {
             "text": "$__all",
             "value": "$__all"
@@ -584,9 +584,59 @@
               "selected": false,
               "text": "stage.routable",
               "value": "stage.routable"
+            },
+            {
+              "selected": false,
+              "text": "provider.request.started",
+              "value": "provider.request.started"
+            },
+            {
+              "selected": false,
+              "text": "provider.request.finished",
+              "value": "provider.request.finished"
+            },
+            {
+              "selected": false,
+              "text": "provider.connection.opened",
+              "value": "provider.connection.opened"
+            },
+            {
+              "selected": false,
+              "text": "provider.connection.reused",
+              "value": "provider.connection.reused"
+            },
+            {
+              "selected": false,
+              "text": "provider.connection.closed",
+              "value": "provider.connection.closed"
+            },
+            {
+              "selected": false,
+              "text": "provider.connection.failed",
+              "value": "provider.connection.failed"
+            },
+            {
+              "selected": false,
+              "text": "provider.result",
+              "value": "provider.result"
+            },
+            {
+              "selected": false,
+              "text": "provider.error",
+              "value": "provider.error"
+            },
+            {
+              "selected": false,
+              "text": "stage.error",
+              "value": "stage.error"
+            },
+            {
+              "selected": false,
+              "text": "runtime.error",
+              "value": "runtime.error"
             }
           ],
-          "query": "runtime.started,runtime.stopping,request.finished,worker.capacity_rejected,stage.starting,stage.restarted,stage.exited,stage.failed,stage.routable",
+          "query": "runtime.started,runtime.stopping,request.finished,worker.capacity_rejected,stage.starting,stage.restarted,stage.exited,stage.failed,stage.routable,provider.request.started,provider.request.finished,provider.connection.opened,provider.connection.reused,provider.connection.closed,provider.connection.failed,provider.result,provider.error,stage.error,runtime.error",
           "skipUrlSync": false,
           "valuesFormat": "csv"
         }
@@ -596,7 +646,7 @@
         "spec": {
           "name": "keyword",
           "label": "日志关键词",
-          "description": "按原始日志正文进行不区分大小写的包含查询，留空不过滤；不要输入反引号。",
+          "description": "匹配固定正文及追加的结构化元数据（包括已授权存储的结果文本/脱敏错误），不区分大小写；留空不过滤，不要输入反引号。",
           "query": "",
           "current": {
             "text": "",

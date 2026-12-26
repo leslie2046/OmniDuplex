@@ -92,6 +92,9 @@ class UpstreamRejection(ApiASRProtocolError):
     def __init__(self, event):
         super().__init__("ASR upstream request rejected")
         self.safe_type, self.safe_code, self.safe_param = error_fields(event)
+        from omniduplex_native.provider_observation import explicit_error_message
+        detail = event.get("error")
+        self.safe_message = explicit_error_message(detail.get("message")) if isinstance(detail, dict) else None
 
 
 def create_fields(params):
@@ -294,9 +297,18 @@ async def stream(config, frames, on_partial, *, connector=connect, lease=None):
     timings = {}
     subcommit_ids = set()
     phase = "handshake"
+    from omniduplex_native.provider_observation import ProviderObservation
+    telemetry = ProviderObservation("asr", config, "websocket")
+    telemetry.start()
+    outcome = "failed"
 
-    def failure(kind, *, http_status=None, close_code=None, error_type=None, error_code=None, param=None):
+    def failure(kind, *, http_status=None, close_code=None, error_type=None, error_code=None, param=None, message=None):
         # Static phase/category labels plus allowlisted metadata only.
+        telemetry.error(phase=phase, code=error_code or close_code or kind,
+                        status=http_status, error_type=error_type or kind, message=message or kind, reused=reused)
+        if phase == "handshake" and connection is None:
+            telemetry.emit("provider.connection.failed", phase=phase, http_status=http_status,
+                           error_code=error_code or close_code or kind, error_type=error_type or kind, message=kind)
         LOGGER.warning(
             "stream_asr_failure phase=%s kind=%s http_status=%s close_code=%s error_type=%s error_code=%s param=%s",
             phase, kind, http_status, close_code, error_type, error_code, param,
@@ -311,7 +323,8 @@ async def stream(config, frames, on_partial, *, connector=connect, lease=None):
                                 proxy=None, open_timeout=INIT_TIMEOUT, close_timeout=.25,
                                 max_size=MAX_EVENT_BYTES, max_queue=8)
                 socket = await ctx.__aenter__()
-                connection = ProviderSocket(ctx, socket)
+                connection = ProviderSocket(ctx, socket, observation=telemetry)
+                telemetry.emit("provider.connection.opened", reused=False)
                 if lease is not None:
                     lease.connection = connection
                 mark("ws_connected")
@@ -331,6 +344,8 @@ async def stream(config, frames, on_partial, *, connector=connect, lease=None):
                 socket = connection.ws
                 if not connection.usable or not connection.last_item:
                     raise ApiASRProtocolError("ASR idle socket unavailable")
+                connection.observation = telemetry
+                telemetry.emit("provider.connection.reused", reused=True)
             phase = "stream"
 
             async def send_close():
@@ -383,6 +398,8 @@ async def stream(config, frames, on_partial, *, connector=connect, lease=None):
                                 and error.get("code") in RECOVERABLE_COMMIT_CODES
                                 and isinstance(error.get("event_id"), str)):
                             rejected = error["event_id"]
+                            if rejected in subcommit_ids or (final_mode == "commit" and rejected == final_id):
+                                failure("recoverable_commit_rejection", error_code=error.get("code"))
                             if rejected in subcommit_ids:
                                 subcommit_ids.discard(rejected)
                                 continue
@@ -420,6 +437,7 @@ async def stream(config, frames, on_partial, *, connector=connect, lease=None):
                             mark("first_partial")
                         if snapshot != last_snapshot and (snapshot or last_snapshot is not None):
                             last_snapshot = snapshot
+                            telemetry.partial(snapshot)
                             await on_partial(snapshot)
                         if final_mode == "commit" and len(segments.observed) == 1:
                             chain = segments._chain()
@@ -443,6 +461,8 @@ async def stream(config, frames, on_partial, *, connector=connect, lease=None):
                     async with asyncio.timeout(FINAL_TIMEOUT):
                         result = await reader
                 successful = True
+                outcome = "success" if result else "empty"
+                telemetry.result("final", text=result, reused=reused)
                 return result
             finally:
                 for task in (sender, reader):
@@ -450,7 +470,7 @@ async def stream(config, frames, on_partial, *, connector=connect, lease=None):
                 await asyncio.gather(sender, reader, return_exceptions=True)
     except UpstreamRejection as exc:
         failure("upstream_rejected", error_type=exc.safe_type,
-                error_code=exc.safe_code, param=exc.safe_param)
+                error_code=exc.safe_code, param=exc.safe_param, message=exc.safe_message)
         raise ApiASRProtocolError("Streaming ASR upstream rejected") from None
     except InvalidStatus as exc:
         status = exc.response.status_code
@@ -460,7 +480,11 @@ async def stream(config, frames, on_partial, *, connector=connect, lease=None):
         code = exc.rcvd.code if exc.rcvd is not None else None
         failure("socket_closed", close_code=int(code) if isinstance(code, int) and not isinstance(code, bool) and 1000 <= code <= 4999 else None)
         raise ApiASRError("Streaming ASR socket closed") from None
+    except asyncio.CancelledError:
+        outcome = "cancelled"
+        raise
     except TimeoutError:
+        outcome = "timeout"
         failure("timeout")
         raise ApiASRTimeout("Streaming ASR timeout") from None
     except ssl.SSLError:
@@ -483,6 +507,7 @@ async def stream(config, frames, on_partial, *, connector=connect, lease=None):
             if lease is not None:
                 lease.connection = None
             await connection.close(graceful=successful and final_mode == "commit")
+        telemetry.finish(outcome, reused=reused)
         LOGGER.info(
             "stream_asr_timing ws_connected_ms=%s session_create_sent_ms=%s session_created_ms=%s first_audio_ms=%s first_partial_ms=%s session_close_ms=%s session_closed_ms=%s total_ms=%d reused=%s provider_commit_ms=%s provider_final_ms=%s",
             *(timings.get(name) for name in ("ws_connected", "session_create_sent", "session_created",

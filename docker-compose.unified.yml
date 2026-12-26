@@ -12,6 +12,7 @@ services:
       HF_HUB_OFFLINE: "${HF_HUB_OFFLINE:-1}"
       VLLM_WORKER_MULTIPROC_METHOD: spawn
       OMNI_OTEL_ENABLED: "${OMNI_OTEL_ENABLED:-0}"
+      OMNI_OTEL_CONTENT_LOGS_ENABLED: "${OMNI_OTEL_CONTENT_LOGS_ENABLED:-0}"
       OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf"
       OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-http://127.0.0.1:4318}"
       OTEL_EXPORTER_OTLP_HEADERS: "${OTEL_EXPORTER_OTLP_HEADERS:-}"
@@ -58,3 +59,4 @@ services:
       - ./deploy/native/${OMNI_PROFILE:-minicpmo}.json:/etc/nginx/native-profile.json:ro
     depends_on:
       - omni
+

@@ -1,6 +1,7 @@
 """Opt-in OTLP operational events. Never attach an exporter to the Python log tree."""
 import asyncio
 from contextlib import asynccontextmanager
+from collections import OrderedDict
 from functools import lru_cache
 import ipaddress
 import logging
@@ -35,11 +36,39 @@ EVENTS = {"runtime.started": "Native process entered its service lifecycle",
           "stage.exited": "Native GPU Stage process exit was observed",
           "stage.failed": "Native GPU Stage process reported a fixed failure code",
           "stage.routable": "Native Head observed a routable GPU Stage"}
+LEGACY_EVENTS = frozenset(EVENTS)
+DETAIL_EVENTS = {
+    "provider.request.started": "Provider request started",
+    "provider.request.finished": "Provider request finished",
+    "provider.connection.opened": "Provider connection opened",
+    "provider.connection.reused": "Provider connection reused",
+    "provider.connection.closed": "Provider connection closed",
+    "provider.connection.failed": "Provider connection failed",
+    "provider.result": "Provider result received",
+    "provider.error": "Provider request failed",
+    "stage.error": "Native GPU Stage reported an error",
+    "runtime.error": "Native Head reported an error",
+}
+EVENTS.update(DETAIL_EVENTS)
+RESULT_KINDS = ("partial", "final", "audio_first", "audio_progress", "audio_final", "tool_calls")
+_MAX_TEXT, _MAX_MESSAGE = 2048, 512
 DEFAULT_OTLP_BASE = "http://127.0.0.1:4318"
 _QUEUE, _BATCH = 256, 32
 _RATE, _BURST = 20, 40
 _sinks = {}
 _lock = threading.Lock()
+
+
+def _after_fork():
+    # EngineCore can fork a parent whose SDK/queue/thread locks are active.
+    # Never use inherited exporters or locks in the child.
+    global _sinks, _lock
+    _sinks = {}
+    _lock = threading.Lock()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_after_fork)
 
 
 def enabled():
@@ -115,6 +144,85 @@ def _configured_headers(endpoint):
     return headers
 
 
+def _content_allowed(endpoint):
+    if os.getenv("OMNI_OTEL_CONTENT_LOGS_ENABLED", "0").lower() not in {"1", "true", "yes"}:
+        return False
+    parts = urlsplit(endpoint)
+    if parts.scheme == "https":
+        return True
+    try:
+        return ipaddress.ip_address(parts.hostname).is_loopback
+    except ValueError:
+        return parts.hostname == "localhost"
+
+
+# Result fields must be strings extracted from explicitly user-visible content,
+# never arbitrary response objects, prompts, role messages, exception reprs or
+# bytes. Defense in depth for data URIs, tagged hidden content, secret patterns,
+# sensitive JSON fields and encoded blobs in otherwise visible text.
+_PROTECTED = re.compile(
+    r'(?i)(?:data\s*:\s*(?:audio|application/octet-stream)|'
+    r'[\x22\x27]?(?:audio(?:_base64|_data|_bytes|_buffer|_pcm)?|pcm|base64|encoded_audio|'
+    r'reasoning_content|system_prompt|system_message|hidden_reasoning|input_audio|prompt|transcript_input|tool_arguments|'
+    r'authorization|cookie|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|'
+    r'client[_ -]?secret|secret[_ -]?key|password|credential)[\x22\x27]?\s*[:=])')
+_SECRET = re.compile(r'(?i)\b(?:Bearer|Basic)\s+[A-Za-z0-9+/_=.:-]{4,}|'
+                     r'\b(?:sk-|od_sk_|gh[pousr]_|glsa_|AIza|AKIA)[A-Za-z0-9_-]{8,}|'
+                     r'\beyJ[A-Za-z0-9_=-]{12,}\.[A-Za-z0-9_=-]+(?:\.[A-Za-z0-9_=-]+)?')
+_WRAPPED_ENCODING = re.compile(r"(?m)(?:^[A-Za-z0-9+/=_-]{12,}[ \t]*\n){2,}[A-Za-z0-9+/=_-]{12,}")
+_SHORT_PADDED_ENCODING = re.compile(r"(?<![A-Za-z0-9+/])[A-Za-z0-9+/]{16,}={1,2}(?![A-Za-z0-9+/])")
+_LONG = re.compile(r'[A-Za-z0-9+/_=-]{48,}')
+_URL = re.compile(r'(?i)(?:https?|wss?)://[^\s<>"]+')
+_TAG = re.compile(r'(?is)<(?:think|analysis|reasoning|tool_call|system)\b[^>]*>.*')
+_AUDIO_WORDS = re.compile(r'(?i)\b(?:audio|pcm|base64|binary)\b.{0,64}\b(?:[A-Za-z0-9+/]{12,}={0,2}|0x[0-9a-f]{8,})\b')
+_SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}\Z")
+_SAFE_REF = re.compile(r"(?:provider|native)_[a-f0-9]{16}\Z")
+_SUPPORT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{7,63}\Z")
+_CONNECTION_ID = re.compile(r"(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})\Z")
+
+
+def _support_id(value, *, connection=False):
+    pattern = _CONNECTION_ID if connection else _SUPPORT_ID
+    if type(value) is str and pattern.fullmatch(value) and not _SECRET.search(value):
+        return value
+    return None
+
+
+def safe_text(value, limit):
+    if type(value) is not str:
+        return None, False
+    if not value:
+        return None, False
+    # Do not slice off a sensitive prefix and retain its continuation. Scan a
+    # bounded prefix (up to four times the export limit), then crop in bytes.
+    truncated = len(value) > limit
+    value = value[:limit * 4]
+    if _PROTECTED.search(value) or _AUDIO_WORDS.search(value):
+        return "[protected content withheld]", True
+    value = _TAG.sub("[hidden/tool content withheld]", value)
+    value = _SECRET.sub("[credential withheld]", value)
+    value = _URL.sub("[URL withheld]", value)
+    value = _WRAPPED_ENCODING.sub("[encoded content withheld]", value)
+    value = _SHORT_PADDED_ENCODING.sub("[encoded content withheld]", value)
+    value = _LONG.sub("[encoded content withheld]", value)
+    # Reject remaining binary/control characters, retain legitimate newlines.
+    if any(ord(c) < 32 and c not in "\n\t" or ord(c) == 127 for c in value):
+        return "[binary/control content withheld]", True
+    raw = value.encode("utf-8", "replace")
+    if len(raw) > limit:
+        value = raw[:limit].decode("utf-8", "ignore")
+        truncated = True
+    return value, truncated
+
+
+def _identifier(value, limit=128):
+    if (type(value) is str and len(value) <= limit and _SAFE_ID.fullmatch(value)
+            and not _SECRET.search(value) and not _LONG.search(value)
+            and "://" not in value):
+        return value
+    return None
+
+
 def _make_exporter(endpoint):
     import requests
     try:
@@ -142,25 +250,33 @@ def _make_exporter(endpoint):
             if self.closed:
                 return result_type.FAILURE
             try:
-                wire = encode_logs(batch).SerializeToString()
-                if len(wire) > 65536:
-                    logger.warning("OmniDuplex safe OTLP logs batch exceeds limit")
-                    return result_type.FAILURE
-                request = requests.Request("POST", expected_url, data=wire, headers=headers).prepare()
-                if request.url != expected_url or request.method != "POST":
-                    raise ValueError("Unexpected native logs destination")
-                # Direct adapter send: no Session cookies, netrc, inherited
-                # proxy configuration, client certs, redirects or retry POSTs.
-                response = self.adapter.send(request, stream=True, timeout=1,
-                                             verify=ca, cert=None, proxies={})
-                try:
-                    if response.status_code == 200:
-                        return result_type.SUCCESS
-                    logger.warning("OmniDuplex safe OTLP logs rejected (HTTP %d)", response.status_code)
-                finally:
-                    # An upstream error response could echo the auth header;
-                    # do not read or include the body, headers or reason.
-                    response.close()
+                # Expanded bounded records may exceed the original 64 KiB
+                # receiver limit as one SDK batch. Partition before sending,
+                # never resend a previously attempted batch or record.
+                def partitions(records):
+                    wire = encode_logs(records).SerializeToString()
+                    if len(wire) <= 65536:
+                        yield wire
+                    elif len(records) > 1:
+                        mid = len(records) // 2
+                        yield from partitions(records[:mid])
+                        yield from partitions(records[mid:])
+                    else:
+                        raise ValueError("Native logs record exceeds limit")
+
+                for wire in partitions(batch):
+                    request = requests.Request("POST", expected_url, data=wire, headers=headers).prepare()
+                    if request.url != expected_url or request.method != "POST":
+                        raise ValueError("Unexpected native logs destination")
+                    response = self.adapter.send(request, stream=True, timeout=1,
+                                                 verify=ca, cert=None, proxies={})
+                    try:
+                        if response.status_code != 200:
+                            logger.warning("OmniDuplex safe OTLP logs rejected (HTTP %d)", response.status_code)
+                            return result_type.FAILURE
+                    finally:
+                        response.close()
+                return result_type.SUCCESS
             except Exception:
                 logger.warning("OmniDuplex safe OTLP logs transport failed")
             return result_type.FAILURE
@@ -175,7 +291,7 @@ def _make_exporter(endpoint):
     return SafeLogsExporter()
 
 class _Sink:
-    def __init__(self, component, exporter):
+    def __init__(self, component, exporter, *, content_enabled=False):
         sdk, export = _sdk()
         from opentelemetry.sdk.resources import Resource
 
@@ -189,6 +305,11 @@ class _Sink:
         self.log = self.provider.get_logger(SCOPE, "1")
         self.bucket = threading.Lock()
         self.tokens, self.refilled = _BURST, time.monotonic()
+        self.content_enabled = content_enabled
+        now = time.monotonic()
+        self.detail_buckets = {"ordinary": (40.0, now), "partial": (10.0, now),
+                               "priority": (40.0, now)}
+        self.partial_counts = OrderedDict()
 
     def allow(self):
         # Prefer dropping diagnostics to blocking the runtime at high request rates.
@@ -206,6 +327,38 @@ class _Sink:
             self.bucket.release()
 
 
+    def allow_detail(self, event, result_kind, request_ref):
+        if not self.bucket.acquire(blocking=False):
+            return False
+        try:
+            now = time.monotonic()
+            kind = ("partial" if result_kind in ("partial", "audio_progress") else
+                    "priority" if event.endswith((".error", ".failed", ".finished")) or
+                    result_kind in ("final", "audio_final") else "ordinary")
+            rate, burst = (5, 10) if kind == "partial" else (20, 40)
+            tokens, last = self.detail_buckets[kind]
+            tokens = min(burst, tokens + (now - last) * rate)
+            if tokens < 1:
+                self.detail_buckets[kind] = (tokens, now)
+                return False
+            if kind == "partial":
+                if not request_ref:
+                    return False
+                count, seen = self.partial_counts.get(request_ref, (0, -1e9))
+                if count >= 12 or now - seen < 0.2:
+                    return False
+                self.partial_counts[request_ref] = (count + 1, now)
+                self.partial_counts.move_to_end(request_ref)
+                while len(self.partial_counts) > 256:
+                    self.partial_counts.popitem(last=False)
+            elif event == "provider.request.finished" and request_ref:
+                self.partial_counts.pop(request_ref, None)
+            self.detail_buckets[kind] = (tokens - 1, now)
+            return True
+        finally:
+            self.bucket.release()
+
+
 def configure(component):
     if component not in SERVICES or not enabled():
         return False
@@ -216,7 +369,9 @@ def configure(component):
             old = _sinks.get(component)
             if old is not None and old.pid == os.getpid():
                 return True
-            _sinks[component] = _Sink(component, _make_exporter(_endpoint()))
+            endpoint = _endpoint()
+            _sinks[component] = _Sink(component, _make_exporter(endpoint),
+                                      content_enabled=_content_allowed(endpoint))
     except Exception:
         # Never include endpoint, exception body, or headers in diagnostics.
         logger.warning("OmniDuplex safe OTLP logs unavailable; native service continues")
@@ -266,7 +421,7 @@ def emit(component, event, *, outcome=None, duration_ms=None, error_code=None, s
     if type(component) is not str or type(event) is not str:
         return
     sink = _sinks.get(component)
-    if sink is None or sink.pid != os.getpid() or event not in EVENTS:
+    if sink is None or sink.pid != os.getpid() or event not in LEGACY_EVENTS:
         return
     if event == "worker.capacity_rejected" and component not in WORKERS:
         return
@@ -306,6 +461,91 @@ def emit(component, event, *, outcome=None, duration_ms=None, error_code=None, s
                               severity_number=severity, attributes=attrs))
     except Exception:
         # No retries or I/O in the inference or request path.
+        pass
+
+
+def emit_detail(component, event, *, provider=None, model=None, transport=None,
+                phase=None, outcome=None, http_status=None, error_code=None,
+                error_type=None, message=None, text=None, result_kind=None,
+                audio_bytes=None, duration_ms=None, request_ref=None, reused=None,
+                stage=None, provider_request_id=None, connection_id=None):
+    """Explicit operational result/error observation, independent of inference."""
+    try:
+        if type(component) is not str or type(event) is not str or event not in DETAIL_EVENTS:
+            return
+        sink = _sinks.get(component)
+        if sink is None or sink.pid != os.getpid():
+            return
+        if (event.startswith("provider.") and component not in WORKERS or
+                event == "stage.error" and component not in STAGE_COMPONENTS or
+                event == "runtime.error" and component not in NATIVE_STAGES):
+            return
+        ref = request_ref if type(request_ref) is str and _SAFE_REF.fullmatch(request_ref) else None
+        kind = result_kind if type(result_kind) is str and result_kind in RESULT_KINDS else None
+        if not sink.allow_detail(event, kind, ref):
+            return
+        from opentelemetry.context import Context
+        SeverityNumber = _api().SeverityNumber
+        attrs = {"omniduplex.component": component, "omniduplex.event": event}
+        if ref:
+            attrs["omniduplex.request_ref"] = ref
+        # These are explicitly observed protocol correlation identifiers, not
+        # arbitrary request/session IDs. Never promote to an index label.
+        if event.startswith("provider."):
+            support = _support_id(provider_request_id)
+            connection = _support_id(connection_id, connection=True)
+            if support:
+                attrs["omniduplex.provider_request_id"] = support
+            if connection:
+                attrs["omniduplex.connection_id"] = connection
+        if component in STAGE_COMPONENTS:
+            attrs["omniduplex.stage"] = component.removeprefix("stage_")
+        elif stage in STAGE_ROLES:
+            attrs["omniduplex.stage"] = stage
+        for field, value, max_len in (("provider", provider, 48), ("model", model, 128),
+                                      ("transport", transport, 16), ("phase", phase, 48),
+                                      ("error_code", error_code, 64), ("error_type", error_type, 64)):
+            if field == "error_code" and type(value) is int:
+                value = str(value)
+            valid = _identifier(value, max_len)
+            if valid:
+                attrs["omniduplex." + field] = valid
+        if outcome in OUTCOMES:
+            attrs["omniduplex.outcome"] = outcome
+        if kind:
+            attrs["omniduplex.result_kind"] = kind
+        if type(http_status) is int and 100 <= http_status <= 599:
+            attrs["omniduplex.http_status"] = http_status
+        if type(audio_bytes) is int and 0 <= audio_bytes <= 1 << 40:
+            attrs["omniduplex.audio_bytes"] = audio_bytes
+        if type(duration_ms) in (int, float) and 0 <= duration_ms <= 86_400_000 and math.isfinite(duration_ms):
+            attrs["omniduplex.duration_ms"] = round(duration_ms)
+        if type(reused) is bool:
+            attrs["omniduplex.reused"] = reused
+        if event in ("provider.error", "provider.connection.failed", "stage.error", "runtime.error"):
+            msg, truncated = safe_text(message, _MAX_MESSAGE)
+            if msg is not None:
+                attrs["omniduplex.message"] = msg
+                if truncated:
+                    attrs["omniduplex.truncated"] = True
+        # Audio/tool-call results only carry metadata. Text is only an
+        # approved API ASR or LLM visible output, and explicitly opted in.
+        if (sink.content_enabled and event == "provider.result"
+                and component in ("asr", "llm") and kind in ("partial", "final")):
+            visible, truncated = safe_text(text, _MAX_TEXT)
+            if visible is not None:
+                attrs["omniduplex.text"] = visible
+                if truncated:
+                    attrs["omniduplex.truncated"] = True
+        severity = (SeverityNumber.ERROR if event in ("stage.error", "runtime.error") else
+                    SeverityNumber.WARN if event in ("provider.error", "provider.connection.failed") or
+                    outcome in ("failed", "timeout", "invalid", "too_large", "rate_limited", "network_error", "protocol_error") else
+                    SeverityNumber.INFO)
+        sink.log.emit(_record(sink.provider.resource, timestamp=time.time_ns(), context=Context(),
+                              body=DETAIL_EVENTS[event], severity_text=severity.name,
+                              severity_number=severity, attributes=attrs))
+    except Exception:
+        # Diagnostic errors must never impact inference.
         pass
 
 
@@ -351,3 +591,4 @@ def worker_lifespan(component):
             if logs:
                 await asyncio.to_thread(shutdown, component)
     return lifespan
+
