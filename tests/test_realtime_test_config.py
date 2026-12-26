@@ -205,6 +205,37 @@ class NoArgumentCLI(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(report["status"], "PASS")
             self.assertNotIn(KEY, json.dumps(report)+out+err)
 
+    async def test_acceptance_no_args_budget_failure_safe_report(self):
+        fixture = Fixture()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            install_copy(root)
+            async with serve(fixture, "127.0.0.1", 0) as server:
+                url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/realtime"
+                write_env(root, f"OD_TEST_ENDPOINT={url}\nOD_REALTIME_TEST_API_KEY={KEY}\n"
+                                "OD_TEST_RUN=1\nOD_TEST_CONFIRM_TARGET=1\n"
+                                "OD_ACCEPTANCE_PARALLEL=4\nOD_ACCEPTANCE_MAX_TURNS=4\n"
+                                "OD_ACCEPTANCE_MAX_CONNECTIONS=9\n")
+                code, out, err = await self.child(root, "realtime-acceptance.py")
+                self.assertEqual(code, 2, (out, err))
+                screen = json.loads(out)
+                report = json.loads(next((root/"test-results/acceptance").glob("run-*/report.json")).read_text())
+                self.assertEqual(report["reason"], "plan_over_budget")
+                self.assertEqual(report["over_budget"], ["max_turns", "max_connections"])
+                self.assertEqual(report["planned_turns"], 6)
+                self.assertEqual(report["planned_connections"], 10)
+                self.assertEqual(report["max_turns"], 4)
+                self.assertEqual(report["max_connections"], 9)
+                self.assertEqual({k: v for k, v in screen.items() if k != "report"}, report)
+                for name in ("actual_turn_send_attempts", "actual_response_create_attempts",
+                             "actual_connection_attempts"):
+                    self.assertEqual(report[name], 0)
+                self.assertEqual(report["cases"], [])
+                self.assertNotIn(KEY, out+err+json.dumps(report))
+                self.assertNotIn(url, out+err+json.dumps(report))
+            self.assertEqual(fixture.connections, 0)
+            self.assertEqual(fixture.requests, 0)
+
     async def test_performance_no_args_and_report(self):
         calls = 0
         async def handler(ws):

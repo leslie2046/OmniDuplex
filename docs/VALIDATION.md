@@ -123,6 +123,14 @@ echo "exit code: $result"
 
 将 `<test-gateway>` 替换为已经授权的测试域名。真实模型测试将 `--mode staging` 改为 `--mode live`。仅允许 WSS（TLS 验证保持开启），明文 WS 仅 `127.0.0.1` / `::1`，禁止 URL 内嵌用户信息或 Key，禁止自动跟随重定向和环境代理，程序不会自动打印 Key。测试进程读取的此变量不是部署环境变量，不修改任何 Console/Head/Worker 配置。
 
+若收到 `plan_over_budget`，程序不会连接或提交任何输入。报告会给出
+`planned_turns` / `max_turns`、`planned_connections` / `max_connections`、`over_budget`
+（具体超限字段）及三个为零的实际尝试计数。smoke 选择 N 路时计划轮数为 N+2、连接数为
+N+6；例如 N=4 计划 6 轮、10 次连接。确认独立测试环境的容量及费用后，再将
+`OD_ACCEPTANCE_MAX_TURNS`、`OD_ACCEPTANCE_MAX_CONNECTIONS` 调至合理值，或者减少
+`OD_ACCEPTANCE_PARALLEL`。不要盲目增加预算。可先运行 `OD_TEST_RUN=0 python scripts/realtime-acceptance.py`
+检查配置计划（无真实请求），无需发送或打印 Key。
+
 默认 smoke 计划 8 次连接尝试、4 次输入轮生成机会、2 路并发，实际次数记录在报告；任何失败/阻塞后不继续后续用例、不自动重试或重发。用 `--max-turns`、`--max-connections`、`--timeout`（单用例）、`--global-timeout` 设置硬性客户端预算。计数在发送前保留，失败不返还；这些是**客户端尝试预算**，并不是供应商账单、模型内部重试或 Token 费用上限。必须同时依靠测试 App/供应商实际输出和费用限额。提高并发的上限为 8，需显式提高相应预算并确认专用测试目标容量。无音频上传。
 
 例如仅验证不触发生成的单槽准入和释放：

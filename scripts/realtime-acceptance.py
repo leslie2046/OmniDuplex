@@ -91,6 +91,28 @@ class CheckError(Exception):
         self.blocked = blocked
 
 
+class PlanOverBudget(CheckError):
+    """Only already-validated, nonsecret planner fields are exposed."""
+
+    def __init__(self, args, cases, planned_turns, planned_conn):
+        super().__init__("plan_over_budget", blocked=True)
+        self.summary = {
+            "suite": args.suite,
+            "selected_cases": list(cases),
+            "parallel": args.parallel,
+            "planned_turns": planned_turns,
+            "max_turns": args.max_turns,
+            "planned_connections": planned_conn,
+            "max_connections": args.max_connections,
+            "over_budget": [
+                field for field, planned, maximum in (
+                    ("max_turns", planned_turns, args.max_turns),
+                    ("max_connections", planned_conn, args.max_connections),
+                ) if planned > maximum
+            ],
+        }
+
+
 def obj(value):
     return value if isinstance(value, dict) else {}
 
@@ -652,8 +674,8 @@ def prepare(args):
     require("C02" not in cases or args.expect_capacity == 1, "single_slot_precondition_required", blocked=True)
     planned_turns = sum(args.parallel if c == "C01" else CASES[c][1] for c in cases)
     planned_conn = sum(args.parallel if c == "C01" else CASES[c][2] for c in cases)
-    require(planned_turns <= args.max_turns and planned_conn <= args.max_connections,
-            "plan_over_budget", blocked=True)
+    if planned_turns > args.max_turns or planned_conn > args.max_connections:
+        raise PlanOverBudget(args, cases, planned_turns, planned_conn)
     return cases, planned_turns, planned_conn
 
 
@@ -740,6 +762,8 @@ def main(argv=None):
         report = {"schema_version": VERSION, "status": "BLOCKED", "reason": exc.code,
                   "actual_turn_send_attempts": 0, "actual_response_create_attempts": 0,
                   "actual_connection_attempts": 0, "cases": []}
+        if isinstance(exc, PlanOverBudget):
+            report.update(exc.summary)
         if not args.dry_run:
             try:
                 path = write_report(args.report_dir, report)
