@@ -175,6 +175,12 @@ def authorize(engine, cfg, socket):
         if binding is not None and not is_local(binding):
             p = db.get(ModelProvider, binding.provider_id)
             m = db.get(ProviderModel, binding.id)
+            if (p is None or m is None or p.issuer != cfg.oidc_issuer or not p.enabled
+                    or not m.enabled or m.provider_id != p.id or m.kind != "llm"
+                    or p.version != binding.provider_version or m.version != binding.model_version
+                    or m.model_id != binding.model_id):
+                db.rollback()
+                return None
             llm_profile = model_profile(p.preset_id, m.model_id, thinking=m.enable_thinking)
         defaults = configured_defaults(cfg, db, app.model, binding)
         defaults.update(app.session_defaults)
