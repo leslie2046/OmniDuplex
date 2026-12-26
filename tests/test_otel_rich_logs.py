@@ -50,11 +50,12 @@ class RichSafetyTest(unittest.TestCase):
                 with patch.dict(os.environ, {"_OD_OTEL_LOG_PIPELINE": "cascade", "_OD_OTEL_LOG_STAGE": ""}):
                     scope = stage_otel.begin_core(index)
                     try:
-                        logging.getLogger("vllm_omni.engine.fixture").error("Stage error: %s", "SECRET_INTERPOLATED")
+                        logging.getLogger("vllm_omni.engine.fixture").error("Stage error: %s\nTraceback: PRIVATE_STACK", "SECRET_INTERPOLATED")
                     finally:
                         scope.finish()
                 self.assertEqual(emit.call_args.args, ("stage_" + stage, "stage.error"))
                 self.assertNotIn("SECRET_INTERPOLATED", str(emit.call_args))
+                self.assertNotIn("PRIVATE_STACK", str(emit.call_args))
             before = emit.call_count
             logging.getLogger("unrelated.fixture").error("unrelated")
             self.assertEqual(emit.call_count, before)
