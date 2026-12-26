@@ -91,6 +91,15 @@ sh scripts/pipeline.sh cascade restart tts-api
 上述闲置时限是项目本地连接池策略，不延长供应商约束；现有单次 Worker 合成任务时限保持：讯飞两版 55 秒，其余 120 秒。空闲连接每 2 秒主动检查，超过 300 秒物理连接年龄仅在当前任务完成或下一任务前回收，不中途截断合成。闲置池最多 64 个 Realtime 会话；空闲不占活跃合成并发计数。真实 Realtime 关闭（挂断、超时、撤权导致的关闭、退出）通过本机私有 Worker close RPC 回收空闲连接并取消本会话尚活跃的私有流；无响应或旧 Worker 时有界闲置回收兜底。供应商断连、异常响帧、任务失败或打断均关闭不健康连接，后续新回复按需重建，不重放已提交文本、不终止整个 Realtime 会话。保留脱敏 provider 与池命中、回收类别日志；不含授权凭据、原始会话 ID 或文本。实机可用时长和性能需按实际服务验证。
 
 
+Seed TTS 3.0 出现偶发单轮合成失败时，可在 API TTS Worker 查看脱敏诊断：
+
+```sh
+docker logs --since 5m omniduplex-stages-tts-api-1 2>&1 \
+  | grep -E 'API TTS (pool|completed|synthesis failed)' | tail -60
+```
+
+失败行的 `upstream_phase` 为本地观察到的握手、初始化、等待 ready、发送 text/flush/close、接收或等待 final 阶段；`kind` 区分 HTTP 拒绝、远端关闭、超时、TLS/DNS/网络、协议及供应商拒绝等；`reused` 为实际是否复用。仅记录数值 HTTP/关闭状态、[官方错误码](https://docs.volcengine.com/docs/doubao-voice/seed-tts-3-0-errors?lang=zh)及已知字段路径（未知值为 unknown），不记录原始错误正文、request_id、URL、密钥或输入音频/文本。`first_text_attempted`/`first_audio_attempted` 表示开始尝试发送，不保证对端已确认接收。失败只影响当前回复，旧连接丢弃，不自动重发文本或已播放音频；下一轮正常创建连接。诊断不修改复用时限。
+
 旧版 MiniMax、Qwen Audio 3.0、CosyVoice v2/v3 模型仅保留历史绑定兼容，沿用同一 adapter 的上述传输行为，不在新模型选择中出现。开放接口文档：[Qwen Audio](https://www.alibabacloud.com/help/en/model-studio/qwen-audio-tts-client-events) · [Qwen Realtime](https://www.alibabacloud.com/help/en/model-studio/qwen-tts-realtime-client-events) · [CosyVoice](https://www.alibabacloud.com/help/en/model-studio/cosyvoice-websocket-api) · [Seed ICL](https://www.volcengine.com/docs/6561/1329505) · [Seed TTS 3.0](https://docs.volcengine.com/docs/doubao-voice/seed-tts-3-0-websocket) · [MiniMax](https://platform.minimaxi.com/docs/api-reference/speech-t2a-websocket) · [讯飞 x5](https://www.xfyun.cn/doc/spark/reproduction.html) · [讯飞 x6](https://www.xfyun.cn/doc/spark/voiceclone.html)。
 
 `openai` HTTP TTS、`vllm_http` HTTP TTS 及旧静态 HTTP TTS fallback 均退役。已有数据库绑定、凭据和音色记录不删除、不自动迁移；管理员须在应用语音合成配置手工改绑受支持模型，或者选择本地默认模型，旧绑定会明确不可用。旧静态配置中的 `OMNI_TTS_API_FALLBACK_*` 不再支持。保留 vLLM WebSocket TTS、OpenAI-compatible LLM 及音色管理 HTTP API。原 `seed-tts-2.0` 同样保持退役。

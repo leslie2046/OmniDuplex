@@ -2,18 +2,20 @@
 
 import asyncio
 import base64
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from email.utils import formatdate
 import hmac
 import json
 import struct
+import socket
+import ssl
 from urllib.parse import quote, urlencode, urlsplit
 from uuid import uuid4
 
 import httpx
 from websockets.asyncio.client import connect
-from websockets.exceptions import WebSocketException
+from websockets.exceptions import ConnectionClosed, InvalidStatus, WebSocketException
 from websockets.protocol import State
 
 from omniduplex_native.api_tts_profile import (
@@ -23,6 +25,76 @@ from omniduplex_native.api_tts_profile import (
 
 class TTSError(RuntimeError):
     """Provider failures that can be reported without exposing credentials."""
+
+
+# Seed TTS 3.0 documents these error types/codes. Never log an arbitrary
+# upstream string, request body, reason, URL, credential or conversation.
+# https://docs.volcengine.com/docs/doubao-voice/seed-tts-3-0-errors
+SEED3_ERROR_TYPES = frozenset({
+    "validation_error", "invalid_request", "authentication_error", "payment_required",
+    "authorization_error", "not_found", "rate_limit_error", "internal_error",
+})
+SEED3_ERROR_CODES = frozenset({
+    "invalid_parameters", "missing_required_field", "invalid_voice_id", "invalid_voice_settings",
+    "unsupported_model", "text_too_long", "empty_text", "invalid_text", "invalid_output_format",
+    "bad_request", "malformed_json", "invalid_content_type", "request_too_large",
+    "invalid_api_key", "missing_api_key", "invalid_authorization_header", "unauthorized",
+    "insufficient_credits", "forbidden", "insufficient_permissions", "voice_access_denied",
+    "model_access_denied", "voice_not_found", "model_not_found", "pronunciation_dictionary_not_found",
+    "rate_limit_exceeded", "concurrent_limit_exceeded", "internal_error",
+})
+SEED3_ERROR_FIELDS = frozenset({
+    "event", "session_id", "model_id", "voice_id", "language_code", "content", "text",
+    "output_format", "output_format.format", "output_format.sample_rate", "output_format.bit_rate",
+    "voice_settings", "voice_settings.speed", "voice_settings.volume", "voice_settings.pitch",
+    "voice_settings.instructions", "voice_settings.similarity_boost", "text_normalization",
+    "enable_subtitle", "enable_markdown_filter", "enable_inline_tag",
+})
+
+
+def _seed3_field(value, allowed):
+    return value if isinstance(value, str) and value in allowed else "unknown"
+
+
+class Seed3Failure(TTSError):
+    """Safe diagnostic fields survive the synthesis boundary, not raw exceptions."""
+    def __init__(self, phase, kind, *, http_status=None, close_code=None, error=None):
+        super().__init__("Seed TTS 3.0 synthesis failed")
+        detail = error if isinstance(error, dict) else None
+        self.phase, self.kind = phase, kind
+        self.http_status, self.close_code = http_status, close_code
+        self.error_type = _seed3_field(detail.get("type"), SEED3_ERROR_TYPES) if detail is not None else None
+        self.error_code = _seed3_field(detail.get("code"), SEED3_ERROR_CODES) if detail is not None else None
+        param = detail.get("param") if detail is not None else None
+        self.param = _seed3_field(param, SEED3_ERROR_FIELDS) if param is not None else None
+
+
+@contextmanager
+def seed3_guard(phase):
+    try:
+        yield
+    except Seed3Failure:
+        raise
+    except InvalidStatus as exc:
+        status = exc.response.status_code
+        raise Seed3Failure(phase, "http_rejected",
+                           http_status=status if type(status) is int and 100 <= status <= 599 else None) from None
+    except ConnectionClosed as exc:
+        code = exc.rcvd.code if exc.rcvd else None
+        raise Seed3Failure(phase, "socket_closed",
+                           close_code=int(code) if isinstance(code, int) and 1000 <= code <= 4999 else None) from None
+    except TimeoutError:
+        raise Seed3Failure(phase, "timeout") from None
+    except ssl.SSLError:
+        raise Seed3Failure(phase, "tls_error") from None
+    except socket.gaierror:
+        raise Seed3Failure(phase, "dns_error") from None
+    except OSError:
+        raise Seed3Failure(phase, "network_error") from None
+    except WebSocketException:
+        raise Seed3Failure(phase, "websocket_protocol_error") from None
+    except (TTSError, ValueError, KeyError, TypeError):
+        raise Seed3Failure(phase, "protocol_error") from None
 
 
 @dataclass(frozen=True)
@@ -554,47 +626,71 @@ class VolcengineSeed3TTS(WebSocketTTS):
     async def start(self):
         endpoint = self.profile.endpoint.rstrip("/") + "/" + quote(self.voice, safe="") + "/streaming-input"
         self.done = "flushed" if self.reuse_enabled else "closed"
-        reused = await self.open(endpoint=endpoint, headers={"X-Api-Key": self.env["OMNI_TTS_API_KEY"],
-                                                           "X-Request-Id": str(uuid4())})
-        if reused:
+        self.reused = False
+        self.ready = self.final_requested = False
+        with seed3_guard("handshake"):
+            self.reused = await self.open(endpoint=endpoint, headers={"X-Api-Key": self.env["OMNI_TTS_API_KEY"],
+                                                                       "X-Request-Id": str(uuid4())})
+        if self.reused:
+            self.ready = True
             return
-        voice_settings = provider_fields(self.profile, self.voice, ("rate", "volume", "pitch"))
-        if self.instruct:
-            voice_settings["instructions"] = [self.instruct]
-        await self.send(event="init", model_id=self.profile.model,
-                        output_format={"format": "pcm", "sample_rate": RATE},
-                        voice_settings=voice_settings)
-        await self.started("ready")
+        with seed3_guard("init"):
+            voice_settings = provider_fields(self.profile, self.voice, ("rate", "volume", "pitch"))
+            if self.instruct:
+                voice_settings["instructions"] = [self.instruct]
+            await self.send(event="init", model_id=self.profile.model,
+                            output_format={"format": "pcm", "sample_rate": RATE},
+                            voice_settings=voice_settings)
+        with seed3_guard("ready"):
+            await self.started("ready")
+        self.ready = True
 
     async def append_text(self, text):
         if text:
-            await self.send(event="text", content=text)
+            with seed3_guard("text"):
+                await self.send(event="text", content=text)
 
     async def finish(self):
-        await self.send(event="flush" if self.reuse_enabled else "close")
+        self.final_requested = True
+        with seed3_guard("flush" if self.reuse_enabled else "close"):
+            await self.send(event="flush" if self.reuse_enabled else "close")
 
     async def read_event(self):
-        event = self.json(await self.recv())
+        # On receipt this is the state of the duplex client, not a claim about
+        # when the server first encountered the error.
+        phase = "ready" if not self.ready else ("await_final" if self.final_requested else "receive")
+        with seed3_guard(phase):
+            event = self.json(await self.recv())
+        # The sender may have flushed while recv() was suspended.
+        phase = "ready" if not self.ready else ("await_final" if self.final_requested else "receive")
         kind = event.get("event")
+        if not isinstance(kind, str):
+            raise Seed3Failure(phase, "unknown_event")
         if kind == "error":
-            raise TTSError("Seed TTS 3.0 request failed")
+            detail = event.get("error")
+            raise Seed3Failure(phase, "upstream_rejected", error=detail if isinstance(detail, dict) else {})
         if kind == "audio":
             audio = event.get("audio")
             if not isinstance(audio, str):
-                raise TTSError("Invalid Seed TTS 3.0 audio")
-            return kind, base64.b64decode(audio, validate=True)
+                raise Seed3Failure(phase, "invalid_audio")
+            try:
+                return kind, base64.b64decode(audio, validate=True)
+            except ValueError:
+                raise Seed3Failure(phase, "invalid_audio") from None
         if kind == "final":
             if event.get("is_final") is not True:
-                raise TTSError("Invalid Seed TTS 3.0 final event")
+                raise Seed3Failure(phase, "invalid_final")
             reason = event.get("reason")
             if reason == "TTS_STREAM_FINAL_REASON_CLOSED" and self.done == "closed":
                 return self.done, None
             if reason == "TTS_STREAM_FINAL_REASON_FLUSHED" and self.done == "flushed":
                 return self.done, None
             # A CLOSED event is not a reusable FLUSHED boundary.
-            raise TTSError("Unexpected Seed TTS 3.0 final reason")
+            raise Seed3Failure(phase, "unexpected_closed" if reason == "TTS_STREAM_FINAL_REASON_CLOSED"
+                               else "unexpected_flushed" if reason == "TTS_STREAM_FINAL_REASON_FLUSHED"
+                               else "unexpected_final_reason")
         elif kind not in {"ready", "alignment"}:
-            raise TTSError("Unknown Seed TTS 3.0 event")
+            raise Seed3Failure(phase, "unknown_event")
         return kind, None
 
 
@@ -715,6 +811,9 @@ class ResponseTTS:
                         await audio(pcm[:end])
                         total += end
                 if not finishing or tail or not total:
+                    if isinstance(adapter, VolcengineSeed3TTS):
+                        raise Seed3Failure("await_final", "premature_final" if not finishing
+                                           else "incomplete_pcm" if tail else "no_audio")
                     raise TTSError("Incomplete TTS PCM stream")
 
             sender = receiver = None
@@ -739,8 +838,12 @@ class ResponseTTS:
         transport_errors = (TTSError, WebSocketException, httpx.HTTPError, OSError, ValueError, KeyError, TypeError)
         try:
             await attempt(self.primary, [first], False, self.fallback is not None)
-        except transport_errors:
+        except transport_errors as exc:
             if played or self.fallback is None:
+                if isinstance(exc, Seed3Failure):
+                    raise
+                if isinstance(self.primary, VolcengineSeed3TTS) and isinstance(exc, TimeoutError):
+                    raise Seed3Failure("synthesis", "timeout") from None
                 raise TTSError("TTS synthesis failed") from None
             await metric("tts_fallback")
             try:
