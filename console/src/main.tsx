@@ -88,7 +88,7 @@ function App() {
   const disabled=!session&&outcome==='disabled'
   const isAdmin=user?.role==='admin'
   const groups=isAdmin?[personal,inference,system]:[personal]
-  const currentLink=sessionDetail?{id:'dashboard',label:'会话详情'}:guide?{id:'guide',label:'开发文档'}:dashboard?personal.links[0]:play?personal.links[1]:apps?personal.links[2]:
+  const currentLink=sessionDetail?{id:'dashboard',label:'会话详情'}:guide?{id:'guide',label:'API 文档'}:dashboard?personal.links[0]:play?personal.links[1]:apps?personal.links[2]:
     providers&&isAdmin?inference.links[1]:services&&isAdmin?inference.links[0]:
     page==='alerts'&&isAdmin?inference.links[2]:settings&&isAdmin?system.links[2]:audit&&isAdmin?system.links[1]:mcp?personal.links[3]:isAdmin&&route!==accountRoute?system.links[0]:undefined
   const settingsDetail=settings&&isAdmin?settingsTab(route):null
@@ -116,7 +116,7 @@ function App() {
       footer={<div className="od-footer-links">
         <a className="od-footer-icon-link" href="https://github.com/leslie2046/OmniDuplex" target="_blank" rel="noopener noreferrer"
           aria-label="GitHub 开源仓库（在新标签页打开）" title="GitHub 开源仓库"><GitHubMark/></a>
-        <a href="/guide" onClick={followLink}><Icon name="BookOpen"/>开发文档</a>
+        <a href="/guide" onClick={followLink} aria-current={guide?'page':undefined}><Icon name="BookOpen"/>API 文档</a>
       </div>}>
       {error&&<Alert type="error" message={error.message}/>}
       {sessionDetail?<SessionDetailPage key={appId} sessionId={appId} userId={user.id}/>:page==='alerts'?<AlertCenter key={user.id} session={session} route={route}/>:audit&&isAdmin?<AuditPanel key={user.id} session={session}/>:settings&&isAdmin?<PlatformSettingsPanel key={user.id} session={session} route={route}/>:mcp?<McpPanel key={user.id} session={session}/>:providers?<ProvidersPanel key={user.id} session={session}/>:services?<InferencePanel key={user.id} session={session} serviceId={appId} detailTab={detailTab}/>:dashboard?<DashboardPanel key={user.id} session={session}/>:play?<Playground key={user.id} session={session} appId={appId}/>:apps?<Apps key={user.id} session={session} route={route}/>:

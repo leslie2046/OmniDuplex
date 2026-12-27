@@ -36,7 +36,7 @@ from .performance import ASR_OBSERVATION_EVENT, PLAYBACK_EVENT, SEMANTIC_PREFLIG
 from .realtime import consume_ticket
 from .service_defaults import configured_defaults
 from .model_schema import ModelProfile, model_profile, validate_sampling_values
-from .session_defaults import SessionPolicy, semantic_route_supported
+from .session_defaults import SEMANTIC_APP_POLICY, SessionPolicy, semantic_route_supported
 from .service_maintenance import paused
 from .route_identity import route_ref, route_leases
 from .shared_session import SharedSession
@@ -277,7 +277,7 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
     stage_secret = cfg.cascade_route_secret.get_secret_value()
     stage_io = None
     stage_io_requested = False
-    policy = SessionPolicy(grant.model, grant.defaults)
+    policy = SessionPolicy(grant.model, grant.defaults, sdk=grant.key_id is not None)
     app_semantic_route = semantic_route_supported(cfg, grant.model, grant.upstream, grant.asr_binding)
     playground = PlaygroundModes(browser=grant.key_id is None, cascade=grant.model == "cascade", defaults=policy.defaults, turn_route=app_semantic_route)
     local_asr_values = validated_local_asr(grant.defaults.get("asr_parameters") or {}) if grant.model == "cascade" and grant.asr_binding is None else {}
@@ -317,6 +317,7 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
     route_update_sent = False
     semantic_requested = False
     semantic_ready = asyncio.Event()
+    input_ready = asyncio.Event()
     turn_ready = asyncio.Event()
     initial_parameters = None
     if grant.asr_binding is None and grant.tts_binding is None and not shared and not local_asr_values:
@@ -340,6 +341,11 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
                         return 'invalid_frame', 1008
                     trace.report_playback(event)
                     continue  # Console-local telemetry never reaches the inference service.
+                if policy.input_modalities is not None and not input_ready.is_set():
+                    try:
+                        await asyncio.wait_for(input_ready.wait(), AUTH_TIMEOUT)
+                    except TimeoutError:
+                        return "upstream_error", 1011
                 if playground.turn is not None and not playground.turn_confirmed and event["type"] != "session.update":
                     try:
                         await asyncio.wait_for(turn_ready.wait(), AUTH_TIMEOUT)
@@ -496,6 +502,19 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
                 if not isinstance(session, dict) or session.get(SEMANTIC_INTERRUPT) is not True:
                     return "semantic_interrupt_unavailable", 1011
                 semantic_ready.set()
+            if (route_update_sent and event["type"] == "session.updated"
+                    and (policy.input_modalities is not None or policy.sdk_semantic)):
+                session = event.get("session")
+                if not isinstance(session, dict):
+                    return "upstream_error", 1011
+                # The Gateway owns this input restriction. Confirm only after
+                # the actual Native session and required routes have acknowledged.
+                if policy.input_modalities is not None:
+                    session["input_modalities"] = policy.input_modalities
+                if policy.sdk_semantic:
+                    session["overlap_policy"] = SEMANTIC_APP_POLICY
+                raw = json.dumps(event, allow_nan=False, separators=(",", ":"))
+                input_ready.set()
             if initial_parameters is not None and event["type"] == "session.updated":
                 session = event.get("session")
                 if isinstance(session, dict):

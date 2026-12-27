@@ -49,7 +49,7 @@
   text-decoration: none;
 }
 .od-nav-group svg, .od-sidebar-footer svg { color: var(--od-muted); flex: none; }
-.od-nav-group a:hover, .od-nav-group a[aria-current="page"], .od-sidebar-footer a:hover {
+.od-nav-group a:hover, .od-nav-group a[aria-current="page"], .od-sidebar-footer a:hover, .od-sidebar-footer a[aria-current="page"] {
   background: var(--od-selected);
   color: var(--od-link);
 }

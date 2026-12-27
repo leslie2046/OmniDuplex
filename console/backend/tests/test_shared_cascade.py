@@ -76,7 +76,7 @@ class SharedGatewayTests(unittest.TestCase):
 
         socket = NS(receive=receive, send_text=AsyncMock())
         trace = Mock(close=AsyncMock(), drain=Mock(return_value=[]), drain_latency=Mock(return_value=[]))
-        with patch.object(gateway, "TraceWriter", return_value=trace), patch.object(gateway, "SessionPolicy"):
+        with patch.object(gateway, "TraceWriter", return_value=trace):
             cfg = settings()
             reason, _ = await gateway.relay(socket, Upstream(), None, cfg, grant)
         self.assertEqual(ASR_ROUTE_FIELD in sent[0]["session"].get("extra_body", {}), bool(remote_asr))

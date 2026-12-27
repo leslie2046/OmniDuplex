@@ -53,14 +53,14 @@ test('旧书签转换、嵌套详情导航和刷新',async({page})=>{
   await expect(page.getByRole('heading',{name:'应用密钥'})).toBeVisible()
 })
 
-for(const width of [1440,390])test(`侧栏 GitHub 图标与开发文档 · ${width}`,async({page,context})=>{
+for(const width of [1440,390])test(`侧栏 GitHub 图标与 API 文档 · ${width}`,async({page,context})=>{
   await page.setViewportSize({width,height:width===390?844:920})
   const repository='https://github.com/leslie2046/OmniDuplex'
   await context.route(repository,r=>r.fulfill({body:'GitHub'}))
   await page.goto('/providers')
   if(width===390)await page.getByRole('button',{name:'切换侧栏'}).click()
   const github=page.getByRole('link',{name:'GitHub 开源仓库（在新标签页打开）'})
-  const guide=page.getByRole('link',{name:'开发文档',exact:true})
+  const guide=page.getByRole('link',{name:'API 文档',exact:true})
   await expect(github).toBeVisible()
   await expect(github).toHaveText('')
   await expect(github.locator('svg')).toBeVisible()
