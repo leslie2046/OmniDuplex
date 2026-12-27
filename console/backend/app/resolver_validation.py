@@ -11,11 +11,11 @@ from types import SimpleNamespace
 
 from .api_binding import monitor_rows, validation_digest
 from .provider_credentials import key_fingerprint
+from omniduplex_native.api_resolver_cache_policy import cache_ttl_from_env, MAX_TTL_SECONDS
 
 CACHE_HEADER = "X-OD-Resolver-Cache"
 PROOF_HEADER = "X-OD-Resolver-Proof"
 VALIDATED_HEADER = "X-OD-Resolver-Validated"
-TTL = 60
 _PATTERN = re.compile(r"[A-Za-z0-9_-]{1,2048}\.[0-9a-f]{64}")
 
 
@@ -51,7 +51,7 @@ def policy_revision():
                   for p in (app/"providers").rglob("*.yaml")]
         files += [("native/"+name, native/name) for name in
                   ("api_tts.py", "api_tts_profile.py", "tts_providers.yaml", "tts_route_parameters.py",
-                   "asr_model_profiles.py")]
+                   "asr_model_profiles.py", "api_resolver_cache_policy.py")]
         declarations = asr_model_profiles.model_root()
         files += [("declarations/"+str(p.relative_to(declarations)),p)
                   for p in declarations.rglob("*.yaml")]
@@ -64,26 +64,29 @@ def policy_revision():
         return None
 
 
-def issue(cfg, kind, descriptor, compact, voice, binding, evidence):
+def issue(cfg, kind, descriptor, compact, voice, binding, evidence, *, ttl=None):
+    ttl = cache_ttl_from_env() if ttl is None else ttl
     policy = policy_revision()
-    if policy is None:
+    if policy is None or not ttl:
         return None
+    issued = int(time())
     claims = {"v": 1, "policy": policy, "kind": kind, "request": _request_digest(kind, descriptor, compact, voice),
               "id": binding.id, "pid": binding.provider_id, "mv": binding.model_version,
               "pv": binding.provider_version, "meta": evidence.metadata_digest.hex(),
               "key": evidence.key_digest.hex() if evidence.key_digest is not None else None,
-              "exp": int(time()) + TTL}
+              "iat": issued, "exp": issued + ttl}
     raw = base64.urlsafe_b64encode(_canonical(claims)).rstrip(b"=")
     return raw.decode() + "." + _signature(cfg, raw)
 
 
-def validate(db, cfg, kind, descriptor, compact, voice, proof):
+def validate(db, cfg, kind, descriptor, compact, voice, proof, *, ttl=None):
     """Return hit/refresh/denied. Every hit uses a new authoritative scalar read.
 
     The signature binds the exact previously validated request and issuer,
     route versions, credential/key-file state and deployment. The proof is
     useless without the cache's private resolved configuration.
     """
+    ttl = cache_ttl_from_env() if ttl is None else ttl
     try:
         if not isinstance(proof, str) or not _PATTERN.fullmatch(proof):
             return "denied"
@@ -92,7 +95,8 @@ def validate(db, cfg, kind, descriptor, compact, voice, proof):
         if not hmac.compare_digest(_signature(cfg, raw), signature):
             return "denied"
         claims = json.loads(base64.urlsafe_b64decode(raw + b"=" * (-len(raw) % 4)))
-        if (set(claims) != {"v","policy","kind","request","id","pid","mv","pv","meta","key","exp"}
+        fields = {"v","policy","kind","request","id","pid","mv","pv","meta","key","exp"}
+        if (set(claims) not in (fields, fields | {"iat"})
                 or claims["v"] != 1 or claims["kind"] != kind
                 or not re.fullmatch(r"[0-9a-f]{64}", claims["policy"])
                 or claims["request"] != _request_digest(kind, descriptor, compact, voice)
@@ -103,7 +107,15 @@ def validate(db, cfg, kind, descriptor, compact, voice, proof):
             return "denied"
     except (ValueError, TypeError, KeyError, RecursionError, UnicodeError):
         return "denied"
-    if claims["exp"] <= int(time()) or claims["policy"] != policy_revision():
+    # Old 60s proofs have no signed issuance time; never extend one. A
+    # changed Console TTL also requires a fresh full resolution, so a replica
+    # with a shorter policy cannot approve a longer outstanding lease.
+    issued = claims.get("iat")
+    now = int(time())
+    if (not ttl or type(issued) is not int or issued > now
+            or not 0 < claims["exp"] - issued <= MAX_TTL_SECONDS
+            or claims["exp"] - issued != ttl or claims["exp"] <= now
+            or claims["policy"] != policy_revision()):
         return "refresh"
     binding = SimpleNamespace(id=claims["id"], provider_id=claims["pid"],
                               provider_version=claims["pv"], model_version=claims["mv"])

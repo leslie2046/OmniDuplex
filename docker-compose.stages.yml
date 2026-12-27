@@ -169,6 +169,7 @@ services:
       OTEL_EXPORTER_OTLP_LOGS_HEADERS: "${OTEL_EXPORTER_OTLP_LOGS_HEADERS:-}"
       OMNI_ASR_API_RESOLVE_URL: "${OMNI_ASR_API_RESOLVE_URL:-}"
       OMNI_ASR_API_RESOLVE_TOKEN: "${OMNI_ASR_API_RESOLVE_TOKEN:-}"
+      OMNI_API_RESOLVER_CACHE_TTL_S: "${OMNI_API_RESOLVER_CACHE_TTL_S-600}"
     volumes:
       - ./deploy/native/capacity-state:/config/capacity-state:ro
       - api-stage-socket:/run/omniduplex-api
@@ -200,6 +201,7 @@ services:
       OTEL_EXPORTER_OTLP_LOGS_HEADERS: "${OTEL_EXPORTER_OTLP_LOGS_HEADERS:-}"
       OMNI_LLM_API_RESOLVE_URL: "${OMNI_LLM_API_RESOLVE_URL:-}"
       OMNI_LLM_API_RESOLVE_TOKEN: "${OMNI_LLM_API_RESOLVE_TOKEN:-}"
+      OMNI_API_RESOLVER_CACHE_TTL_S: "${OMNI_API_RESOLVER_CACHE_TTL_S-600}"
     volumes:
       - ./deploy/native:/config:ro
       - api-stage-socket:/run/omniduplex-api
@@ -229,6 +231,7 @@ services:
       OTEL_EXPORTER_OTLP_LOGS_HEADERS: "${OTEL_EXPORTER_OTLP_LOGS_HEADERS:-}"
       OMNI_TTS_API_RESOLVE_URL: "${OMNI_TTS_API_RESOLVE_URL:-}"
       OMNI_TTS_API_RESOLVE_TOKEN: "${OMNI_TTS_API_RESOLVE_TOKEN:-}"
+      OMNI_API_RESOLVER_CACHE_TTL_S: "${OMNI_API_RESOLVER_CACHE_TTL_S-600}"
       OMNI_TTS_API_MAX_CONCURRENT: "${OMNI_TTS_API_MAX_CONCURRENT:-4}"
     volumes:
       - ./deploy/native/capacity-state:/config/capacity-state:ro

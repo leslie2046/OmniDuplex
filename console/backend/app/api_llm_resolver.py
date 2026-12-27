@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from .api_binding import managed_route_config
 from . import resolver_validation as validation
 from omniduplex_native.tts_route_parameters import TTS_COMPACT_HEADER, compact_voice_selection
+from omniduplex_native.api_resolver_cache_policy import cache_ttl_from_env, TTL_HEADER
 
 PATH = "/internal/omniduplex/api-llm/resolve"
 MAX_BODY = 4096
@@ -18,6 +19,7 @@ MAX_BODY = 4096
 
 def resolver_router(cfg, engine, *, path=PATH, lookup_config=managed_route_config, token=None, tts_timing=False, kind="llm"):
     api = APIRouter(include_in_schema=False)
+    ttl = cache_ttl_from_env()  # fail startup for invalid deployment configuration
     if tts_timing:
         kind = "tts"
 
@@ -27,13 +29,13 @@ def resolver_router(cfg, engine, *, path=PATH, lookup_config=managed_route_confi
             timings["resolver_queue_ms"] = round((started - queued) * 1000)
         issued = None
         with Session(engine) as db:
-            status = "refresh" if proof is None else validation.validate(db, cfg, kind, descriptor, compact, voice, proof)
+            status = "refresh" if proof is None else validation.validate(db, cfg, kind, descriptor, compact, voice, proof, ttl=ttl)
             if status in ("hit", "denied"):
                 result = None
             else:
                 observations = []
                 options = {}
-                if cache:
+                if cache and ttl:
                     options["observe_validation"] = lambda binding, evidence: observations.append((binding, evidence))
                 if tts_timing:
                     options["timings"] = timings
@@ -41,7 +43,7 @@ def resolver_router(cfg, engine, *, path=PATH, lookup_config=managed_route_confi
                         options.update(compact=True, requested_voice=voice)
                 result = lookup_config(db, cfg, descriptor, **options)
                 if result is not None and observations:
-                    issued = validation.issue(cfg, kind, descriptor, compact, voice, *observations[0])
+                    issued = validation.issue(cfg, kind, descriptor, compact, voice, *observations[0], ttl=ttl)
         finished = monotonic()
         if tts_timing:
             timings["resolver_lookup_ms"] = round((finished - started) * 1000)
@@ -107,6 +109,7 @@ def resolver_router(cfg, engine, *, path=PATH, lookup_config=managed_route_confi
         headers = {"Cache-Control": "no-store"}
         if issued is not None:
             headers[validation.PROOF_HEADER] = issued
+            headers[TTL_HEADER] = str(ttl)
         response = JSONResponse(result, headers=headers)
         if tts_timing:
             encoded = monotonic()

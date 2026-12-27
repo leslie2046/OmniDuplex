@@ -11,6 +11,7 @@ import httpx
 from omniduplex_native.api_routes import route_descriptor, verify
 from omniduplex_native.api_tts import TTSError, settings_from_config
 from omniduplex_native.api_resolver_cache import cache_event, PROOF_HEADER
+from omniduplex_native.api_resolver_cache_policy import TTL_HEADER
 from omniduplex_native.tts_route_parameters import parameter_digest, TTS_COMPACT_HEADER, compact_voice_header
 
 TTS_FIELD = "omniduplex_tts_route_proof"
@@ -90,6 +91,7 @@ class TTSResolver:
                     headers.update(ticket.headers())
             hit = False
             proof = None
+            ttl_headers = ()
             async with asyncio.timeout_at(deadline), http.stream("POST", self.endpoint, json=route,
                     headers=headers,
                     extensions={"trace": trace} if timing is not None else None) as response:
@@ -119,6 +121,7 @@ class TTSResolver:
                         raise ValueError
                     raw = ticket.hit(response, raw)
                 proof = response.headers.get(PROOF_HEADER)
+                ttl_headers = response.headers.get_list(TTL_HEADER)
             result = json.loads(raw)
             if timing is not None:
                 timing.mark("resolver_json_ms")
@@ -149,7 +152,7 @@ class TTSResolver:
             if ticket is not None:
                 ticket.check_current()
                 if not hit:
-                    ticket.commit(raw, config, proof)
+                    ticket.commit(raw, config, proof, ttl_headers)
                 cache_event("tts", "hit" if hit else "full")
             return selected, env, voices
         except (httpx.HTTPError, TimeoutError, TypeError, KeyError, ValueError, AttributeError, RecursionError):

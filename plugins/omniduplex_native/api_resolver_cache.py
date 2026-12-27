@@ -9,10 +9,11 @@ import logging
 import re
 from time import monotonic
 
+from omniduplex_native.api_resolver_cache_policy import cache_ttl_from_env, authority_ttl
+
 CACHE_HEADER = "X-OD-Resolver-Cache"
 PROOF_HEADER = "X-OD-Resolver-Proof"
 VALIDATED_HEADER = "X-OD-Resolver-Validated"
-TTL_SECONDS = 60
 MAX_ENTRIES = 256
 _PROOF = re.compile(r"[A-Za-z0-9_-]{1,2048}\.[0-9a-f]{64}")
 logger = logging.getLogger("uvicorn.error")
@@ -41,6 +42,7 @@ class Ticket:
     key: tuple
     slot: _Slot
     entry: _Entry | None
+    started: float
     leader: bool = False
 
     def release(self):
@@ -72,11 +74,13 @@ class Ticket:
             raise ValueError("Resolver validation unavailable")
         return self.entry.body
 
-    def commit(self, body, config, proof):
+    def commit(self, body, config, proof, ttl_headers=()):
         self.check_current()
         # A legacy Console returned a full result without supporting caching.
         # Do not use or store the previous proof in that case.
-        if not isinstance(proof, str) or not _PROOF.fullmatch(proof):
+        ttl = min(self.cache.ttl, authority_ttl(ttl_headers))
+        expires = self.started + ttl
+        if not isinstance(proof, str) or not _PROOF.fullmatch(proof) or not ttl or expires <= self.cache.now():
             if self.entry is not None:
                 self.cache.invalidate_route(self.slot.route)
             else:
@@ -91,20 +95,24 @@ class Ticket:
             self.cache.invalidate_route(self.slot.route)
             raise ValueError("Resolver configuration changed")
         if current is None or (self.entry is current and current.proof != proof):
-            self.slot.entry = _Entry(bytes(body), proof, digest, self.cache.now() + self.cache.ttl)
+            self.slot.entry = _Entry(bytes(body), proof, digest, expires)
         # A full re-resolution can renew expiry/proof (e.g. issuer PEM file
         # changed but decrypted config is identical). A late concurrent miss
         # cannot replace another task's proof. A 204 never extends TTL.
 
 
 class ResolverCache:
-    def __init__(self, *, ttl=TTL_SECONDS, limit=MAX_ENTRIES, now=monotonic):
-        self.ttl, self.limit, self.now = ttl, limit, now
+    def __init__(self, *, ttl=None, limit=MAX_ENTRIES, now=monotonic):
+        self.ttl, self.limit, self.now = cache_ttl_from_env() if ttl is None else ttl, limit, now
         self.slots = OrderedDict()
 
     def sweep(self):
         now = self.now()
         for key, slot in list(self.slots.items()):
+            # A cold fill has no stored secret yet. A short configured TTL
+            # must not prematurely abort its otherwise bounded full request.
+            if slot.entry is None and slot.filling is not None:
+                continue
             if (slot.entry.expires if slot.entry is not None else slot.created + self.ttl) <= now:
                 self._remove(key)
 
@@ -127,7 +135,7 @@ class ResolverCache:
             while len(self.slots) > self.limit:
                 self._remove(next(iter(self.slots)))
         self.slots.move_to_end(key)
-        return Ticket(self, key, slot, slot.entry)
+        return Ticket(self, key, slot, slot.entry, self.now())
 
     async def acquire(self, route, variant=None):
         # Single-flight the initial *configuration fill*, not authorization.
@@ -157,6 +165,9 @@ class ResolverCache:
 @asynccontextmanager
 async def cache_lifespan():
     cache = ResolverCache()
+    if not cache.ttl:
+        yield None
+        return
     async def sweep():
         while True:
             await asyncio.sleep(2)

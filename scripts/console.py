@@ -173,9 +173,11 @@ def main():
         initialize()
         return
 
-    # Keep unrelated host database and OIDC settings out of Compose interpolation.
+    # Keep unrelated host database, OIDC and pipeline settings out of
+    # Console Compose interpolation; TTL belongs to its own .env.console.
     env = {k: v for k, v in os.environ.items()
-           if not k.startswith(("OD_", "CONSOLE_", "COMPOSE_")) and k != "POSTGRES_PASSWORD"}
+           if not k.startswith(("OD_", "CONSOLE_", "COMPOSE_"))
+           and k not in ("POSTGRES_PASSWORD", "OMNI_API_RESOLVER_CACHE_TTL_S")}
 
     def run(*command, **kwargs):
         return subprocess.run(["docker", *command], cwd=ROOT, env=env, check=True, **kwargs)

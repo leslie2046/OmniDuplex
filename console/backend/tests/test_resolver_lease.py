@@ -1,5 +1,7 @@
 """Actual private HTTP authority + SQL rows; no real provider requests."""
 from concurrent.futures import ThreadPoolExecutor
+import base64
+import json
 from statistics import median
 from time import perf_counter
 from unittest.mock import patch
@@ -14,6 +16,7 @@ from app import api_binding, asr_binding, tts_catalog, resolver_validation as va
 from app.api_llm_resolver import resolver_router
 from app.models import ModelProvider, ProviderModel, ProviderVoice
 from app.provider_credentials import encrypt
+from omniduplex_native.api_resolver_cache_policy import TTL_ENV, TTL_HEADER
 from omniduplex_native.tts_route_parameters import TTS_COMPACT_HEADER, compact_voice_header
 from tests.test_resolver_request_dedup import (add, asr_descriptor, describe, resolver_store,
                                               tts_descriptor, SEED3, STREAM_ASR)
@@ -21,7 +24,8 @@ from tests.test_gateway_light_authorization import monitor_store
 
 
 @pytest.fixture(params=["llm", "batch", "stream", "tts"])
-def authority(request, monitor_store):
+def authority(request, monitor_store, monkeypatch):
+    monkeypatch.delenv(TTL_ENV,raising=False)
     engine, config = monitor_store
     cfg = config()
     mode = request.param
@@ -128,8 +132,10 @@ def test_credential_rotation_new_route_and_late_proof(authority):
 def test_key_fingerprint_change_and_expiry_refresh(authority,monkeypatch):
     engine,cfg,mode,module,mid,pid,descriptor,client,headers=authority
     desc=descriptor()
+    monkeypatch.setattr(validation,"time",lambda:1000)
     full=get_proof(client,desc,headers)
     old=full.headers[validation.PROOF_HEADER]
+    assert full.headers[TTL_HEADER]=="600"
     path=provider_credentials._path(cfg.provider_key_dir,cfg.oidc_issuer)
     path.write_bytes(path.read_bytes()+b"\n")
     fresh=get_proof(client,desc,{**headers,validation.PROOF_HEADER:old})
@@ -137,8 +143,9 @@ def test_key_fingerprint_change_and_expiry_refresh(authority,monkeypatch):
     changed=fresh.headers[validation.PROOF_HEADER]
     assert changed!=old
     assert client.post("/resolve",json=desc,headers={**headers,validation.PROOF_HEADER:changed}).status_code==204
-    clock=validation.time()
-    monkeypatch.setattr(validation,"time",lambda:clock+61)
+    monkeypatch.setattr(validation,"time",lambda:1599)
+    assert client.post("/resolve",json=desc,headers={**headers,validation.PROOF_HEADER:changed}).status_code==204
+    monkeypatch.setattr(validation,"time",lambda:1600)
     fresh=get_proof(client,desc,{**headers,validation.PROOF_HEADER:changed})
     assert fresh.headers[validation.PROOF_HEADER]!=changed
 
@@ -183,3 +190,53 @@ def test_changed_deployment_policy_requires_full_resolution(authority,monkeypatc
     assert refreshed.json()["config"]==full.json()["config"]
     assert refreshed.headers[validation.PROOF_HEADER]!=proof
     assert client.post("/resolve",json=desc,headers={**headers,validation.PROOF_HEADER:refreshed.headers[validation.PROOF_HEADER]}).status_code==204
+
+
+def test_ttl_mismatch_old_proof_and_disable(authority,monkeypatch):
+    engine,cfg,mode,module,mid,pid,descriptor,client,headers=authority
+    desc=descriptor()
+    kind="asr" if mode in ("batch","stream") else mode
+    monkeypatch.setattr(validation,"time",lambda:1000)
+    original=get_proof(client,desc,headers)
+    proof=original.headers[validation.PROOF_HEADER]
+    encoded=proof.split(".")[0].encode()
+    claims=json.loads(base64.urlsafe_b64decode(encoded+b"="*(-len(encoded)%4)))
+    assert claims["iat"]==1000 and claims["exp"]==1600
+    # A previously deployed 60-second implementation had no issuance
+    # claim. It must refresh rather than extend the old proof.
+    legacy={k:v for k,v in claims.items() if k!="iat"}
+    raw=base64.urlsafe_b64encode(validation._canonical(legacy)).rstrip(b"=")
+    old=raw.decode()+"."+validation._signature(cfg,raw)
+    assert get_proof(client,desc,{**headers,validation.PROOF_HEADER:old}).headers[TTL_HEADER]=="600"
+    with Session(engine) as db:
+        assert validation.validate(db,cfg,kind,desc,mode=="tts",
+                                   "fixture-manual" if mode=="tts" else None,proof,ttl=120)=="refresh"
+    monkeypatch.setenv(TTL_ENV,"120")
+    app=FastAPI()
+    lookup={"tts":tts_catalog.managed_tts_config,"asr":asr_binding.managed_asr_config,
+            "llm":api_binding.managed_route_config}[kind]
+    app.include_router(resolver_router(cfg,engine,path="/resolve",lookup_config=lookup,
+                                      token="synthetic",tts_timing=mode=="tts",kind=kind))
+    with TestClient(app) as shorter:
+        fresh=get_proof(shorter,desc,{**headers,validation.PROOF_HEADER:proof})
+        assert fresh.headers[TTL_HEADER]=="120"
+        new=fresh.headers[validation.PROOF_HEADER]
+        assert shorter.post("/resolve",json=desc,headers={**headers,validation.PROOF_HEADER:new}).status_code==204
+        # TTL is not a revocation grace period.
+        with Session(engine) as db,db.begin():
+            db.get(ProviderModel,mid).enabled=False
+        assert shorter.post("/resolve",json=desc,headers={**headers,validation.PROOF_HEADER:new}).status_code==409
+        with Session(engine) as db,db.begin():
+            db.get(ProviderModel,mid).enabled=True
+    monkeypatch.setenv(TTL_ENV,"0")
+    disabled=FastAPI()
+    disabled.include_router(resolver_router(cfg,engine,path="/resolve",lookup_config=lookup,
+                                           token="synthetic",tts_timing=mode=="tts",kind=kind))
+    with TestClient(disabled) as no_cache:
+        fresh=no_cache.post("/resolve",json=desc,headers={**headers,validation.PROOF_HEADER:proof})
+        assert fresh.status_code==200
+        assert validation.PROOF_HEADER not in fresh.headers and TTL_HEADER not in fresh.headers
+    monkeypatch.setenv(TTL_ENV,"-1")
+    with pytest.raises(ValueError,match=TTL_ENV):
+        resolver_router(cfg,engine,path="/resolve",lookup_config=lookup,token="synthetic",
+                        tts_timing=mode=="tts",kind=kind)

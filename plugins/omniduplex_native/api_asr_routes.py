@@ -12,6 +12,7 @@ import httpx
 
 from omniduplex_native.api_resolver_http import request_client
 from omniduplex_native.api_resolver_cache import ResolverCache, cache_lifespan, cache_event, PROOF_HEADER
+from omniduplex_native.api_resolver_cache_policy import TTL_HEADER
 from omniduplex_native.api_asr import ASRConfig, ApiASRError, ApiASRTimeout
 from omniduplex_native.api_routes import verify, route_descriptor
 
@@ -106,6 +107,7 @@ class ASRResolver:
                 headers.update(ticket.headers())
             hit = False
             proof = None
+            ttl_headers = ()
             async with asyncio.timeout_at(deadline):
                 async with request_client(self.http_client, transport=self.transport) as client:
                     async with client.stream("POST", self.endpoint, json=descriptor,
@@ -125,6 +127,7 @@ class ASRResolver:
                                 raise ValueError
                             raw = ticket.hit(response, raw)
                         proof = response.headers.get(PROOF_HEADER)
+                        ttl_headers = response.headers.get_list(TTL_HEADER)
             value = json.loads(raw)
             if not isinstance(value, dict) or set(value) != {"descriptor", "config"} or value["descriptor"] != descriptor:
                 raise ValueError
@@ -140,7 +143,7 @@ class ASRResolver:
             if ticket is not None:
                 ticket.check_current()
                 if not hit:
-                    ticket.commit(raw, config, proof)
+                    ticket.commit(raw, config, proof, ttl_headers)
                 cache_event("asr", "hit" if hit else "full")
             return selected
         except (TimeoutError, httpx.TimeoutException):
