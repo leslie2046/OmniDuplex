@@ -223,11 +223,13 @@ def no_tool(event):
     return not (isinstance(outputs, list) and any(obj(value).get("type") == "function_call" for value in outputs))
 
 
-def part_text(part):
+def part_text(part, *, lifecycle=False):
     require(isinstance(part, dict), "invalid_output_part")
     kind = part.get("type")
     require(kind not in ("output_audio", "audio"), "unexpected_audio")
-    require(kind == "output_text", "unexpected_content_part")
+    # GA content-part events use text; assistant item snapshots use output_text.
+    # These are distinct schema locations, not legacy aliases.
+    require(kind == ("text" if lifecycle else "output_text"), "unexpected_content_part")
     value = part.get("text")
     require(isinstance(value, str) and len(value) <= MAX_TEXT, "invalid_text")
     return value
@@ -752,7 +754,7 @@ class Session:
                 output_added=True
             elif kind=="response.content_part.added":
                 require(output_added and not part_added,"content_part_out_of_order")
-                require(not part_text(obj(event.get("part"))),"unexpected_output_content")
+                require(not part_text(obj(event.get("part")), lifecycle=True),"unexpected_output_content")
                 part_added=True
             elif kind in TEXT_DELTAS:
                 require(part_added and not part_done and final is None,"text_after_text_done" if final is not None else "content_part_out_of_order")
@@ -770,7 +772,7 @@ class Session:
                 final=value
             elif kind=="response.content_part.done":
                 require(part_added and final is not None and not part_done,"content_part_out_of_order")
-                value=part_text(obj(event.get("part")))
+                value=part_text(obj(event.get("part")), lifecycle=True)
                 final_snapshots.append(value)
                 part_done=True
             elif kind=="response.output_item.done":

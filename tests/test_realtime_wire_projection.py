@@ -81,6 +81,26 @@ class PinnedWireProjection(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(terminal["response"]["output"][0]["content"][0]["text"],"hello world")
         self.assertEqual(types.count("response.done"),1)
         self.assertEqual(types.count("conversation.item.done"),1)
+        # Feed the actual typed wire serialization into the acceptance
+        # runner's strict content-part validator, not a hand-built event.
+        runner = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/realtime-acceptance.py"))
+        parts = [e for e in t if e["type"] in ("response.content_part.added", "response.content_part.done")]
+        self.assertEqual([e["type"] for e in parts], ["response.content_part.added", "response.content_part.done"])
+        self.assertEqual([runner["part_text"](e["part"], lifecycle=True) for e in parts], ["", "hello world"])
+        self.assertEqual([e["part"]["type"] for e in parts], ["text", "text"])
+        self.assertEqual(runner["terminal_text"](terminal), "hello world")
+        for event in t:
+            if event["type"] == "response.output_item.done" or (event["type"] == "conversation.item.done" and event["item"].get("role") == "assistant"):
+                self.assertEqual(runner["message_text"](event["item"]), "hello world")
+        with self.assertRaises(runner["CheckError"]) as rejected:
+            runner["part_text"]({"type": "text", "text": "hello world"})
+        self.assertEqual(rejected.exception.code, "unexpected_content_part")
+        with self.assertRaises(runner["CheckError"]) as rejected:
+            runner["part_text"]({"type": "output_text", "text": "hello world"}, lifecycle=True)
+        self.assertEqual(rejected.exception.code, "unexpected_content_part")
+        voice_parts = [e for e in v if e["type"] in ("response.content_part.added", "response.content_part.done")]
+        self.assertEqual([e["part"]["type"] for e in voice_parts], ["audio", "audio"])
+        self.assertEqual(voice_parts[-1]["part"]["transcript"], "hello world")
         self.assertEqual([e["delta"] for e in v if e["type"]=="response.output_audio_transcript.delta"],
                          ["hello"," world"])
         self.assertEqual(sum(e["type"]=="response.done" for e in v),1)

@@ -82,7 +82,7 @@ od-v2 的 GA 形状不默认把 24k 音频当 16k；只有明确以 16k PCM form
 | conversation.item.input_audio_transcription.completed / failed | 最终识别与错误 | 保留 |
 | conversation.item.input_audio_transcription.partial | OmniDuplex 可修订累计识别快照（不像 GA delta 追加）；revision/discarded | 保留并仅在流式 ASR 已授权且绑定确认时透传 |
 | response.created / done | 回复起止，done 的 status 可为 completed、failed、cancelled 等 | 保留 |
-| response.output_item.added / done、response.content_part.added / done | 回复中条目与内容分段 | 保留，不能用 Item done 互相替代 |
+| response.output_item.added / done、response.content_part.added / done | 回复中条目与内容分段 | 保留，不能用 Item done 互相替代；按 [GA 事件定义](https://developers.openai.com/api/reference/resources/realtime/server-events#response-content-part-done)，独立 `part.type` 为 `text` / `audio`，条目 `item.content[].type` 为 `output_text` / `output_audio`，二者不可混用，不是旧协议兼容别名 |
 | response.output_text.delta / done | 纯文本以 content_index 关联 | 保留 |
 | response.output_audio.delta / done | 音频增量与结束 | 保留 |
 | response.output_audio_transcript.delta / done | 音频对应文本 | 无内容且无 metadata 的空 delta 不发送；done 保留 |
