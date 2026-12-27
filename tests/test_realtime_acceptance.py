@@ -306,6 +306,27 @@ class ContractTests(unittest.TestCase):
         with self.assertRaises(runner.CheckError):
             runner.prepare(args_for("--suite","smoke","--max-turns","auto"))
 
+    def test_unified_capacity_ten_and_hard_bounds(self):
+        for n,parallel,turns,connections in ((8,2,20,45),(10,2,20,49),(16,8,26,67)):
+            with self.subTest(n=n,parallel=parallel):
+                args=args_for("--suite","all","--expect-capacity",str(n),"--parallel",str(parallel),
+                              "--max-turns","auto","--max-connections","auto")
+                self.assertEqual(runner.prepare(args)[1:],(turns,connections))
+                self.assertEqual((args.max_turns,args.max_connections),(turns,connections))
+        args=args_for("--suite","all","--expect-capacity","10","--max-turns","20","--max-connections","48")
+        with self.assertRaises(runner.PlanOverBudget):
+            runner.prepare(args)
+        for invalid in (0,17):
+            args=args_for("--suite","all","--max-turns","auto","--max-connections","auto")
+            args.expect_capacity=invalid
+            with self.assertRaisesRegex(runner.CheckError,"declared_capacity_out_of_range"):
+                runner.prepare(args)
+        with self.assertRaisesRegex(runner.CheckError,"invalid_budget"):
+            runner.prepare(args_for("--suite","all","--expect-capacity","16","--max-turns","auto",
+                                    "--max-connections","68"))
+        with self.assertRaisesRegex(runner.CheckError,"invalid_budget"):
+            runner.prepare(args_for("--suite","smoke","--max-connections","65"))
+
     def test_full_missing_batch_key_does_not_block_valid_shared_fixture(self):
         import wave
         with tempfile.TemporaryDirectory() as directory:

@@ -279,7 +279,7 @@ class RecoveryAcceptance(unittest.IsolatedAsyncioTestCase):
                 self.assertGreaterEqual(fixture.closed,1)
 
     async def test_multi_slot_c02_releases_only_selected_owner(self):
-        for n in (3, 5):
+        for n in (3, 5, 8, 10, 16):
             with self.subTest(n=n):
                 f=Gateway(capacity=n)
                 code,report=await self.execute(f,"capacity","--expect-capacity",str(n),
@@ -300,7 +300,7 @@ class RecoveryAcceptance(unittest.IsolatedAsyncioTestCase):
 
     async def test_multi_slot_r02_immediate_or_exact_head_retained(self):
         with patch.object(probes,"RECOVERY_WAIT_SECONDS",.3):
-            for n in (3,5):
+            for n in (3,5,10,16):
                 for retain in (0,.15):
                     with self.subTest(n=n,retain=retain):
                         f=Gateway(capacity=n,retain=retain,

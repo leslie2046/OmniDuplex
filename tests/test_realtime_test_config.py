@@ -344,6 +344,31 @@ class NoArgumentCLI(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn(KEY,out+err)
                 self.assertNotIn(PERF_API,out+err)
 
+    async def test_unified_capacity_ten_no_args_plan_no_network(self):
+        fixture=Fixture()
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            install_copy(root)
+            async with serve(fixture,"127.0.0.1",0) as server:
+                url=f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1/realtime"
+                common=(f"OD_TEST_ENDPOINT={url}\nOD_REALTIME_TEST_API_KEY={KEY}\n"
+                        "OD_ACCEPTANCE_SUITE=all\nOD_ACCEPTANCE_MAX_TURNS=auto\n"
+                        "OD_ACCEPTANCE_MAX_CONNECTIONS=auto\n")
+                for capacity,expected in ((10,49),(17,None)):
+                    write_env(root,common+f"OD_ACCEPTANCE_EXPECT_CAPACITY={capacity}\n")
+                    code,out,err=await self.child(root,"realtime-acceptance.py")
+                    report=json.loads(out)
+                    if expected is None:
+                        self.assertEqual(code,2,(out,err))
+                        self.assertEqual(report["reason"],"env_test_invalid_runner_option")
+                    else:
+                        self.assertEqual(code,0,(out,err))
+                        self.assertEqual(report["status"],"PLANNED")
+                        self.assertEqual((report["planned_turns"],report["max_turns"]),(20,20))
+                        self.assertEqual((report["planned_connections"],report["max_connections"]),(expected,expected))
+                    self.assertNotIn(KEY,out+err)
+                self.assertEqual(fixture.connections,0)
+
     async def test_unified_no_args_actual_loopback_retains_unverified(self):
         fixture=Fixture(full_protocol=True,capacity=3)
         with tempfile.TemporaryDirectory() as temp:

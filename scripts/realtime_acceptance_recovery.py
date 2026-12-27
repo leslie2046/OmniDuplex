@@ -2,7 +2,7 @@
 
 No provider fault injection, service configuration change or automatic retries.
 C02/R02 are zero-generation and only valid on an explicitly declared
-idle staging target with 1–8 slots. It proves admission recovery, not internal TTL or
+idle staging target with 1–16 slots. It proves admission recovery, not internal TTL or
 server-side resource accounting.
 """
 from __future__ import annotations
@@ -101,7 +101,7 @@ async def _slot_probe(runner, ev, api, *, capacity, known_ids, after_drop=False)
 
 def _capacity(runner, api):
     capacity = runner.args.expect_capacity
-    api.require(runner.args.mode == "staging" and type(capacity) is int and 1 <= capacity <= 8,
+    api.require(runner.args.mode == "staging" and type(capacity) is int and 1 <= capacity <= api.MAX_DECLARED_CAPACITY,
                 "declared_capacity_staging_required", blocked=True)
     return capacity
 
