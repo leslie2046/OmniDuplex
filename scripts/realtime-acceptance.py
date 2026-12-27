@@ -1017,6 +1017,7 @@ class Session:
         terminal_item_statuses=[]
         user_done=False
         assistant_added=output_added=part_added=part_done=output_done=assistant_done=False
+        guarded_cancel_terminal=False
         while True:
             event=await self.receive()
             at=time.monotonic()
@@ -1038,7 +1039,22 @@ class Session:
                         require(not assistant_added and not output_added and value is None,"assistant_item_out_of_order")
                         assistant_added=True
                     else:
-                        require(assistant_added and output_done and not assistant_done,"assistant_item_out_of_order")
+                        # The actual Gateway SharedSession guard stops forwarding
+                        # all response.output_* / response.content_part.* events
+                        # once an explicitly targeted cancel is uploaded. It
+                        # still forwards the correlated conversation.item.done
+                        # and response.done snapshots. Only the cancelled test
+                        # socket with a validated active text stream may use this
+                        # projection; normal replies keep the full lifecycle.
+                        guarded_cancel_terminal=(probe is not None and probe.cancel_requested
+                            and not output_done and assistant_added and output_added and part_added
+                            and first is not None)
+                        require(assistant_added and (output_done or guarded_cancel_terminal)
+                                and not assistant_done,"assistant_item_out_of_order")
+                        if guarded_cancel_terminal:
+                            require(item.get("role")=="assistant" and item.get("type")=="message"
+                                    and item.get("status") in ("cancelled","completed"),
+                                    "c03_invalid_guarded_terminal_item")
                         assistant_done=True
                         if probe is None:
                             require(value is not None and value.strip()==expected,"answer_mismatch")
@@ -1061,6 +1077,8 @@ class Session:
                 started=at
             else:
                 require(rid is not None and found==rid,"response_out_of_order_or_foreign")
+            if guarded_cancel_terminal:
+                require(kind=="response.done","late_response_event")
             refs |= check_input_ref(event,item_id)
             ids=[value for value in (event.get("item_id"),item.get("id")) if value is not None]
             require(all(ident(value) for value in ids) and len(set(ids))<=1,"invalid_output_item_id")
@@ -1133,8 +1151,29 @@ class Session:
                             "c03_wrong_cancel_reason")
                     require(terminal_item_statuses and all(v=="cancelled" for v in terminal_item_statuses),
                             "c03_conflicting_cancel_item_status")
-                    # Native emits the same partial text across all terminal
-                    # snapshots. It must be a prefix of the intended reply.
+                if guarded_cancel_terminal:
+                    outputs=result.get("output")
+                    # Item and response terminal snapshots are both mandatory.
+                    # They can include text formed before cancellation but not
+                    # forwarded after the Gateway guard closed. Require an
+                    # extension of the observed stream, never a changed prefix,
+                    # exact agreement among every received terminal snapshot
+                    # and an expected prefix (or a full completed answer on a
+                    # cancellation race). No normal/peer response can use this.
+                    require(isinstance(outputs,list) and len(outputs)==1
+                            and obj(outputs[0]).get("id")==assistant_item_id
+                            and obj(outputs[0]).get("role")=="assistant"
+                            and obj(outputs[0]).get("type")=="message"
+                            and terminal_item_statuses and all(v==status for v in terminal_item_statuses)
+                            and status in ("cancelled","completed"),
+                            "c03_invalid_guarded_response_terminal")
+                    matched=(isinstance(visible,str) and bool(streamed.strip()) and visible.startswith(streamed)
+                             and bool(final_snapshots) and all(v==visible for v in final_snapshots)
+                             and (final is None or final==streamed==visible)
+                             and (expected.startswith(visible.lstrip()) if cancelled
+                                  else visible.strip()==expected))
+                elif cancelled:
+                    # A full Native terminal chain must agree exactly.
                     matched=(bool(streamed.strip()) and expected.startswith(streamed.lstrip())
                              and all(v==streamed for v in candidates+final_snapshots))
                 else:
@@ -1144,12 +1183,14 @@ class Session:
                 self.ev.turns.append({"session_ref":self.runner.anonymous(self.session_id),
                     "response_ref":self.runner.anonymous(rid),"status":status,"expected_answer_matched":matched,
                     "user_item_ack_observed":True,"input_ref_observed":refs,
+                    **({"gateway_guarded_cancel_terminal":guarded_cancel_terminal} if probe is not None else {}),
                     "first_text_client_ms":round((first-sent)*1000,2) if first is not None else None,
                     "response_done_client_ms":round((at-sent)*1000,2)})
                 require(status=="completed" or cancelled,"response_not_completed")
                 require(bool(chunks) and first is not None,"missing_streamed_text")
-                require(assistant_added and output_added and part_added and final is not None and part_done
-                        and output_done and assistant_done and visible is not None,"incomplete_response_lifecycle")
+                require(assistant_added and output_added and part_added and assistant_done and visible is not None
+                        and (guarded_cancel_terminal or (final is not None and part_done and output_done)),
+                        "incomplete_response_lifecycle")
                 require(matched,"answer_mismatch")
                 self.phase="response_tail"
                 await self.observe_tail(response=rid, strict_items=probe is not None)
