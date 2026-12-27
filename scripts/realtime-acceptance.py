@@ -8,6 +8,7 @@ explicit test-target confirmation; secrets aren't command-line arguments.
 from __future__ import annotations
 
 import argparse
+import base64
 import asyncio
 from collections import Counter
 from contextlib import asynccontextmanager
@@ -55,6 +56,8 @@ SAFE_TYPES = TEXT_DELTAS | AUDIO_EVENTS | TEXT_DONE | {
     "console.performance.response", "console.performance.first_packet",
     "console.performance.ignored", "console.mcp.started", "console.mcp.completed",
     "rate_limits.updated", "error", "output_audio_buffer.cleared",
+    "playback.acknowledged", "overlap.decision", "session.heartbeat_ack", "session.stats", "turn.event",
+    "duplex.input.processing",
 }
 SAFE_UPSTREAM = {"session.update", "session.close", "session.heartbeat", "conversation.item.create",
                  "conversation.item.delete", "conversation.item.truncate", "response.create",
@@ -84,23 +87,31 @@ SESSION_CONFIG = {
 CASES = {
     "P01": ("auth_admission", 0, 3),
     "P02": ("unsupported_event_and_reconnect", 0, 2),
+    "P03": ("session_parameter_contract", 0, 5),
+    "P04": ("silent_audio_contract", 0, 1),
+    "V01": ("voice_roundtrip", 1, 1),
+    "V02": ("streaming_batch_asr", 2, 2),
+    "V03": ("live_modality_switch", 2, 1),
+    "F01": ("function_continuation", 2, 1),
     "T01": ("arithmetic_and_history", 2, 1),
     "C01": ("concurrent_distinct_answers", 2, 2),
     "C02": ("single_slot_rejection_release", 0, 3),
 }
 SUITES = {
-    "protocol": ("P01", "P02"),
+    "protocol": ("P01", "P03", "P04", "P02"),
     "smoke": ("P01", "T01", "C01", "P02"),
     "concurrency": ("C01",),
     "capacity": ("C02",),
+    "voice": ("V01", "V02", "V03"),
+    "tools": ("F01",),
+    # C02 needs incompatible capacity=1 and remains independent.
+    "full": ("P01", "P03", "P04", "T01", "C01", "V01", "V02", "V03", "F01", "P02"),
 }
 PENDING = {
     "C03": "active generation cancellation and peer survival",
-    "V01": "fixed voice fixture / ASR / PCM output",
-    "V02": "streaming versus batch ASR",
-    "V03": "live modality switching and semantic interruption",
-    "F01": "client Function calling and continuation",
+    "V04": "semantic interruption positive and negative acoustic cases",
     "R01": "provider fault injection and recovery",
+    "R02": "abnormal disconnect, expiry and resource release",
     "M01": "quantitative multi-sample performance gates",
 }
 
@@ -325,9 +336,12 @@ class Budget:
 
 
 class Runner:
-    def __init__(self, args, key):
+    def __init__(self, args, key, *, voice_keys=None, tool_key=None):
         self.args = args
         self.key = key
+        self.voice_keys = voice_keys or {}
+        self.tool_key = tool_key
+        self.voice_fixture = None
         self.budget = Budget(args.max_turns, args.max_connections)
         self.salt = secrets.token_bytes(32)
         self.sessions = set()
@@ -337,7 +351,7 @@ class Runner:
         return hashlib.sha256(self.salt + value.encode()).hexdigest()[:16]
 
     @asynccontextmanager
-    async def open(self, key, *, diagnostics=False):
+    async def open(self, key, *, diagnostics=False, protocol="od-v2"):
         from websockets.asyncio.client import connect
 
         class NoRedirect(connect):
@@ -347,7 +361,7 @@ class Runner:
         self.budget.connection()
         headers = {"Authorization": "Bearer " + key} if key else {}
         parsed = urlsplit(validate_url(self.args.url))
-        query = parse_qsl(parsed.query) + [("protocol","od-v2")]
+        query = parse_qsl(parsed.query) + [("protocol",protocol)]
         if diagnostics:
             query.append(("diagnostics","performance"))
         target = urlunsplit(parsed._replace(query=urlencode(query)))
@@ -357,11 +371,13 @@ class Runner:
             yield ws
 
     @asynccontextmanager
-    async def session(self, ev, *, diagnostics=False):
-        async with self.open(self.key, diagnostics=diagnostics) as ws:
+    async def session(self, ev, *, diagnostics=False, key=None, session_config=None, expected_modalities=None,
+                      allow_tools=False, expected_tools=None):
+        async with self.open(self.key if key is None else key, diagnostics=diagnostics) as ws:
             session = Session(self, ws, ev, diagnostics=diagnostics)
             try:
-                await session.ready()
+                await session.ready(session_config=session_config, expected_modalities=expected_modalities,
+                                    allow_tools=allow_tools, expected_tools=expected_tools)
                 yield session
             except BaseException:
                 # Preserve the original test failure/cancellation. If admission
@@ -417,6 +433,109 @@ class Runner:
         await asyncio.sleep(self.args.release_wait)
         async with self.session(ev):
             ev.checks["reconnected_after_policy_close"] = True
+
+    async def session_parameter_contract(self, ev):
+        from websockets.exceptions import ConnectionClosed, InvalidStatus
+        async with self.session(ev):
+            ev.checks["valid_session_readback"] = True
+        # Explicitly obsolete protocol must be rejected during admission.
+        try:
+            async with self.open(self.key, protocol="legacy") as ws:
+                try:
+                    event = receive_recorded(ev, await ws.recv())
+                    require(event["type"] == "error", "legacy_protocol_accepted")
+                    await ws.wait_closed()
+                    require(ws.close_code == 1008, "legacy_protocol_accepted")
+                except ConnectionClosed as exc:
+                    require(exc.rcvd is not None and exc.rcvd.code == 1008, "legacy_protocol_accepted")
+        except InvalidStatus as exc:
+            require(exc.response.status_code in (401, 403), "legacy_protocol_accepted")
+        ev.checks["legacy_protocol_rejected"] = True
+        # These fields are rejected before routing/generation by the Gateway.
+        # One fresh connection per malformed request avoids reliance on recovery
+        # after a 1008 policy close and never sends any model input.
+        invalid = (
+            ("invalid_session_type", {"type": "transcription"}),
+            ("unsupported_input_rate", {"audio": {"input": {"format": {"type": "audio/pcm", "rate": 24000}}}}),
+            ("unknown_server_parameter", {"extra_body": {"acceptance_unknown_option": True}}),
+        )
+        for check, overrides in invalid:
+            async with self.open(self.key) as ws:
+                probe = Session(self, ws, ev)
+                try:
+                    await probe.send("session.update", session={**SESSION_CONFIG, **overrides})
+                    while True:
+                        event = await probe.receive(allow_error=True)
+                        require(event["type"] not in ("session.updated", "session.created")
+                                and not event["type"].startswith("response."), "invalid_session_accepted")
+                except ConnectionClosed as exc:
+                    require(exc.rcvd is not None and exc.rcvd.code == 1008, "invalid_session_not_rejected")
+            ev.checks[check] = True
+
+    async def silent_audio_contract(self, ev):
+        # Natural VAD, with create_response disabled: no explicit generation
+        # opportunity, no microphone/private fixture, 50 fixed zero PCM frames.
+        config = {**SESSION_CONFIG, "output_modalities": ["audio"],
+                  "audio": {"input": {"format": {"type": "audio/pcm", "rate": 16000},
+                           "turn_detection": {"type": "server_vad", "create_response": False,
+                                              "interrupt_response": False}},
+                            "output": {"format": {"type": "audio/pcm", "rate": 24000}}}}
+        config.pop("turn_detection")
+        key = self.voice_keys.get("voice") or self.key
+        async with self.session(ev, key=key, session_config=config, expected_modalities=["audio"]) as session:
+            def check(event):
+                kind = event["type"]
+                require(not kind.startswith("response.") and kind not in AUDIO_EVENTS
+                        and kind not in ("input_audio_buffer.speech_started", "input_audio_buffer.speech_stopped",
+                                         "input_audio_buffer.committed", "conversation.item.input_audio_transcription.completed",
+                                         "conversation.item.input_audio_transcription.partial", "conversation.item.input_audio_transcription.failed"),
+                        "silence_generated_event")
+                require(no_tool(event), "unexpected_tool")
+            async def feed():
+                frame = base64.b64encode(bytes(640)).decode("ascii")
+                for _ in range(50):
+                    await session.send("input_audio_buffer.append", audio=frame)
+                    await asyncio.sleep(.02)
+            async def consume():
+                # All events are counted; only legitimate input flow-control and
+                # non-generation session events are permitted during silence.
+                while True:
+                    check(await session.receive())
+            reader = asyncio.create_task(consume())
+            sender = asyncio.create_task(feed())
+            try:
+                done, _ = await asyncio.wait({reader, sender}, return_when=asyncio.FIRST_COMPLETED)
+                if reader in done:
+                    reader.result()  # propagate fixed policy failure, not an ExceptionGroup
+                sender.result()
+                await asyncio.sleep(.5)
+                if reader.done():
+                    reader.result()
+            finally:
+                for task in (reader, sender):
+                    task.cancel()
+                await asyncio.gather(reader, sender, return_exceptions=True)
+            ev.checks["silent_frames_sent"] = 50
+            ev.checks["silence_no_response_or_vad"] = True
+            await session.send("input_audio_buffer.clear")
+            while True:
+                event = await session.receive()
+                check(event)
+                if event["type"] == "input_audio_buffer.cleared":
+                    break
+            ev.checks["input_buffer_clear_ack"] = True
+
+    async def voice_roundtrip(self, ev):
+        await extension("realtime_acceptance_voice").voice_roundtrip(self, ev, require)
+
+    async def streaming_batch_asr(self, ev):
+        await extension("realtime_acceptance_voice").streaming_batch_asr(self, ev, require)
+
+    async def live_modality_switch(self, ev):
+        await extension("realtime_acceptance_voice").live_modality_switch(self, ev, require)
+
+    async def function_continuation(self, ev):
+        await extension("realtime_acceptance_tools").run_function_call(self, ev, sys.modules[__name__])
 
     async def arithmetic_and_history(self, ev):
         marker = "OD" + secrets.token_hex(6).upper()
@@ -538,6 +657,7 @@ class Session:
         self.runner, self.ws, self.ev = runner, ws, ev
         self.diagnostics = diagnostics
         self.session_id = None
+        self.session_readback = None
         self.finished = set()
         self.inputs = set()
         self.events = 0
@@ -583,15 +703,17 @@ class Session:
             raise CheckError("unexpected_session_end")
         return event
 
-    async def ready(self):
+    async def ready(self, *, session_config=None, expected_modalities=None, allow_tools=False, expected_tools=None):
         # Native's first update starts its session; it then projects created
         # AND updated. Do not wait for created before sending the initial
         # update, or treat created as the configuration acknowledgement.
-        await self.send("session.update", session=SESSION_CONFIG)
+        config = SESSION_CONFIG if session_config is None else session_config
+        modes = ["text"] if expected_modalities is None else expected_modalities
+        await self.send("session.update", session=config)
         while True:
             event = await self.receive()
             kind = event["type"]
-            require(no_tool(event), "unexpected_tool")
+            require(allow_tools or no_tool(event), "unexpected_tool")
             require(kind not in AUDIO_EVENTS and not kind.startswith("response."),
                     "response_before_ready")
             if kind not in ("session.created", "session.updated"):
@@ -606,17 +728,33 @@ class Session:
                 self.runner.sessions.add(sid)
             else:
                 require(self.session_id is not None and sid == self.session_id, "invalid_session_update_ack")
-                require(session.get("type") == "realtime" and session.get("output_modalities") == ["text"],
-                        "text_modality_unconfirmed", blocked=True)
+                require(session.get("type") == "realtime" and session.get("output_modalities") == modes,
+                        "text_modality_unconfirmed" if modes == ["text"] else "audio_modality_unconfirmed", blocked=True)
                 if "model" in session:
                     require(session["model"] == "cascade", "unexpected_model")
-                if "turn_detection" in session:
+                if config.get("turn_detection") is None and "audio" not in config and "turn_detection" in session:
                     require(session["turn_detection"] is None, "manual_turn_unconfirmed", blocked=True)
+                if "audio" in config:
+                    audio = obj(session.get("audio"))
+                    for direction, requested in config["audio"].items():
+                        actual = obj(audio.get(direction))
+                        if "format" in requested:
+                            require(actual.get("format") == requested["format"], "audio_format_unconfirmed", blocked=True)
+                        if "turn_detection" in requested:
+                            turn = requested["turn_detection"]
+                            readback = actual.get("turn_detection")
+                            if turn is None:
+                                require("turn_detection" in actual and readback is None, "manual_turn_unconfirmed", blocked=True)
+                            else:
+                                require(isinstance(readback, dict) and all(readback.get(k) == v for k,v in turn.items()), "vad_unconfirmed", blocked=True)
                 if "auto_response" in obj(session.get("extra_body")):
                     require(session["extra_body"]["auto_response"] is False,
                             "manual_turn_unconfirmed", blocked=True)
-                if "tools" in session:
+                if expected_tools is not None:
+                    require(session.get("tools") == expected_tools, "tool_permission_unconfirmed", blocked=True)
+                elif "tools" in session:
                     require(session["tools"] == [], "unexpected_session_tools", blocked=True)
+                self.session_readback = session
                 self.ev.ready_connections += 1
                 self.phase = "ready"
                 return
@@ -812,6 +950,11 @@ class Session:
                 return started,at
 
 
+def extension(name):
+    import importlib
+    return importlib.import_module(name if __name__ == "__main__" else "scripts." + name)
+
+
 def parser():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--url")
@@ -821,6 +964,8 @@ def parser():
     p.add_argument("--suite", choices=tuple(SUITES), default="smoke")
     p.add_argument("--case", action="append", choices=tuple(CASES))
     p.add_argument("--profile", choices=("cascade-text",), default="cascade-text")
+    p.add_argument("--voice-wav", type=Path)
+    p.add_argument("--voice-expected-asr")
     p.add_argument("--parallel", type=int, default=2)
     p.add_argument("--expect-capacity", type=int, choices=(1,))
     p.add_argument("--timeout", type=float, default=30, help="per-case seconds")
@@ -856,8 +1001,12 @@ def report_base(args, cases, planned_turns, planned_conn):
         "schema_version": VERSION,
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-        "mode": args.mode, "profile": args.profile, "suite": args.suite,
+        "mode": args.mode, "profile": ("cascade-mixed" if "V03" in cases or
+                   (any(c in ("P04", "V01", "V02") for c in cases) and any(c in ("T01", "C01", "F01") for c in cases))
+                   else "cascade-voice" if any(c in ("V01", "V02") for c in cases)
+                   else "cascade-audio-control" if "P04" in cases else args.profile), "suite": args.suite,
         "selected_cases": list(cases), "planned_turns": planned_turns,
+        "planned_audio_input_seconds_upper_bound": sum({"P04":1,"V01":13.5,"V02":27}.get(c,0) for c in cases),
         "planned_connections": planned_conn, "actual_turn_send_attempts": 0,
         "actual_response_create_attempts": 0, "actual_connection_attempts": 0, "max_turns": args.max_turns,
         "max_connections": args.max_connections, "parallel": args.parallel,
@@ -869,8 +1018,18 @@ def report_base(args, cases, planned_turns, planned_conn):
     }
 
 
-async def execute(args, key, report, cases):
-    runner = Runner(args, key)
+async def execute(args, key, report, cases, *, voice_keys=None, tool_key=None):
+    runner = Runner(args, key, voice_keys=voice_keys, tool_key=tool_key)
+    try:
+        if any(case in ("V01", "V02", "V03") for case in cases):
+            runner.voice_fixture = extension("realtime_acceptance_voice").preflight(args, runner.voice_keys, cases, require)
+            if runner.voice_fixture is not None:
+                report["voice_fixture"] = {"pcm_sha256": hashlib.sha256(runner.voice_fixture.pcm).hexdigest(),
+                                           "samples": len(runner.voice_fixture.pcm)//2, "sample_rate_hz":16000}
+    except CheckError as exc:
+        report.update(status="BLOCKED", reason=exc.code)
+        report["cases"] = [{"id": case, "status":"BLOCKED", "reason":exc.code} for case in cases]
+        return 2
     reason = None
     try:
         async with asyncio.timeout(args.global_timeout):
@@ -961,7 +1120,14 @@ def main(argv=None):
         from websockets.asyncio.client import connect as _  # fail early without key disclosure
         from websockets import __version__
         require(__version__.split(".")[0] == "16", "unsupported_websockets_version", blocked=True)
-        code = asyncio.run(execute(args, key, report, cases))
+        source = config.keys if config is not None else os.environ
+        voice_keys = {name: source.get(env) for name, env in (
+            ("voice", "OD_ACCEPTANCE_VOICE_API_KEY"), ("streaming", "OD_ACCEPTANCE_STREAMING_API_KEY"),
+            ("batch", "OD_ACCEPTANCE_BATCH_API_KEY")) if source.get(env)}
+        tool_key = source.get("OD_ACCEPTANCE_TOOL_API_KEY") or None
+        for alternate in [*voice_keys.values(), tool_key]:
+            require(alternate is None or KEY_PATTERN.fullmatch(alternate), "invalid_specialized_test_key", blocked=True)
+        code = asyncio.run(execute(args, key, report, cases, voice_keys=voice_keys, tool_key=tool_key))
     except CheckError as exc:
         report.update(status="BLOCKED", reason=exc.code)
         code = 2

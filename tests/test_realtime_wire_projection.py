@@ -1,5 +1,7 @@
 """Exercise the pinned upstream projector on CPU without GPU/engine imports."""
 import ast
+import asyncio
+import json
 import os
 from pathlib import Path
 import runpy
@@ -45,7 +47,7 @@ class PinnedWireProjection(unittest.IsolatedAsyncioTestCase):
             self.skipTest("set OMNI_WIRE_PINNED_SOURCE to exact upstream vllm_omni source")
         self.root = Path(root)
 
-    def test_pinned_projection_uses_text_events_and_keeps_voice_lifecycle(self):
+    async def test_pinned_projection_uses_text_events_and_keeps_voice_lifecycle(self):
         wire = runpy.run_path(str(self.root/"protocol/realtime/events.py"))
         duplex = exec_module("od_duplex_wire",without_engine_imports(
             (self.root/"protocol/duplex/events.py").read_text()),
@@ -105,6 +107,40 @@ class PinnedWireProjection(unittest.IsolatedAsyncioTestCase):
                          ["hello"," world"])
         self.assertEqual(sum(e["type"]=="response.done" for e in v),1)
         self.assertEqual(sum(e["type"]=="response.output_audio_transcript.done" for e in v),1)
+
+        # Real producer -> actual Gateway wire projector -> full runner turn.
+        # No GPU, provider, or handcrafted assistant lifecycle. Only transport
+        # and the user's input event are controlled by a deterministic queue.
+        gateway = runpy.run_path(str(Path(__file__).resolve().parents[1] /
+                                     "console/backend/app/wire_profile.py"))["WireProfile"]()
+        state = projector.RealtimeProjectionState("session-c")
+        queue = asyncio.Queue()
+        async def publish(events):
+            for e in events:
+                raw = gateway.project(json.dumps(e), e["type"])
+                if raw is not None:
+                    await queue.put(raw)
+        async def send(raw):
+            e = json.loads(raw)
+            if e["type"] == "conversation.item.create":
+                item = {**e["item"], "status":"completed"}
+                typed = projector.project_internal_event(state, {"type":"conversation.item.created", "item":item})
+                await publish([e.to_realtime() for e in typed])
+            elif e["type"] == "response.create":
+                await publish(run(state, "response-real-projection", ["text"]))
+            else:
+                self.fail("unexpected probe request")
+        r = Box(budget=runner["Budget"](1, 1), responses=set(), anonymous=lambda value:"anonymous")
+        evidence = runner["Evidence"]()
+        session = runner["Session"](r, Box(send=send, recv=queue.get), evidence)
+        session.session_id = "session-c"
+        async with asyncio.timeout(2):
+            await session.turn("synthetic probe", "hello world")
+        self.assertEqual(r.budget.turns,1)
+        self.assertEqual(r.budget.response_creates,1)
+        self.assertTrue(evidence.turns[0]["expected_answer_matched"])
+        self.assertEqual(evidence.events["response.done"],1)
+
 
     async def test_actual_silent_append_branch_keeps_vad_commit_without_public_spam(self):
         source=(self.root/"engine/duplex/session/runner.py").read_text()

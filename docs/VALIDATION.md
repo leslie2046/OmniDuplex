@@ -88,7 +88,7 @@ CI 在 PostgreSQL 上通过两个独立连接池争抢同一地址的最后一�
 
 1. **Offline**：CI 和本地 unittest 启动临时 loopback WebSocket fixture，模拟成功、乱序、错误答案、鉴权失败、迟到帧、超时、连接释放等，验证判分器本身。这不验证实际 Gateway 或模型。
 2. **Staging**：操作者提供隔离的测试 Gateway，优先使用可控、无副作用的测试后端。脚本不创建应用、不部署 stub、不替操作者验证供应商是否真的被替换；`--mode staging` 是操作者声明，不保证免费。
-3. **Live 模型测试**：操作者提供独占测试应用，实际使用其 ASR/LLM/TTS 绑定，本阶段仅文本输出产生实际 LLM 调用；API LLM 可能计费。禁止自动对生产或未知目标运行。显式授权目标与费用预算后才执行。脚本不创建/修改 API Key 或容量，不启动/重启服务，不调用管理接口。
+3. **Live 模型测试**：操作者提供独占测试应用，实际使用其 ASR/LLM/TTS 绑定，文本、语音及客户端工具续推专项均可能产生实际模型调用；API LLM 可能计费。禁止自动对生产或未知目标运行。显式授权目标与费用预算后才执行。脚本不创建/修改 API Key 或容量，不启动/重启服务，不调用管理接口。
 
 ### 前置条件及命令
 
@@ -131,7 +131,7 @@ N+6；例如 N=4 计划 6 轮、10 次连接。确认独立测试环境的容量
 `OD_ACCEPTANCE_PARALLEL`。不要盲目增加预算。可先运行 `OD_TEST_RUN=0 python scripts/realtime-acceptance.py`
 检查配置计划（无真实请求），无需发送或打印 Key。
 
-默认 smoke 计划 8 次连接尝试、4 次输入轮生成机会、2 路并发，实际次数记录在报告；任何失败/阻塞后不继续后续用例、不自动重试或重发。用 `--max-turns`、`--max-connections`、`--timeout`（单用例）、`--global-timeout` 设置硬性客户端预算。计数在发送前保留，失败不返还；这些是**客户端尝试预算**，并不是供应商账单、模型内部重试或 Token 费用上限。必须同时依靠测试 App/供应商实际输出和费用限额。提高并发的上限为 8，需显式提高相应预算并确认专用测试目标容量。无音频上传。
+默认 smoke 计划 8 次连接尝试、4 次输入轮生成机会、2 路并发，实际次数记录在报告；任何失败/阻塞后不继续后续用例、不自动重试或重发。用 `--max-turns`、`--max-connections`、`--timeout`（单用例）、`--global-timeout` 设置硬性客户端预算。计数在发送前保留，失败不返还；这些是**客户端尝试预算**，并不是供应商账单、模型内部重试或 Token 费用上限。必须同时依靠测试 App/供应商实际输出和费用限额。提高并发的上限为 8，需显式提高相应预算并确认专用测试目标容量。默认 smoke 无音频上传；选择 protocol 或语音专项才发送固定静音或操作者授权 fixture。
 
 例如仅验证不触发生成的单槽准入和释放：
 
@@ -153,15 +153,22 @@ python scripts/realtime-acceptance.py \
 | T01 | 算术 + 多轮历史 | 先正确回答 17+25，再准确复述仅首轮提供的随机校验码；通过 canonical item.added ACK、Response 与内容生命周期、增量及终态精确一致；performance 显式订阅且仅文本无音频/工具 |
 | C01 | 多连接并发、会话隔离 | 所有会话 ready 后用 barrier 同时提交独立随机码任务；各自准确完成、不同 response ID，且观察到 response.created 至 response.done 的生命周期重叠 |
 | C02 | 单槽容量拒绝与释放 | 保持一个会话，第二个返回 capacity_exhausted/1013；释放后重新准入，不修改服务容量且无推理请求 |
+| P03 | 参数/旧协议拒绝 | 合法文本会话回读；显式 legacy 握手拒绝，无效 session.type、24k input、未知内部参数各独立 1008 拒绝，零生成 |
+| P04 | 静音及 clear | 确认音频格式和 VAD 后以 20ms 帧发送1秒全零 PCM；不得触发起音、提交、ASR 或 response.listen/生成；clear 必须确认，无主动生成 |
+| V01 | 固定语音问答 | 经自然 VAD 只提交一次，ASR final 与固定参考按窄归一化精确相符，严格关联与完整 PCM/转写/终态，不能声称自由回答语义准确 |
+| V02 | 流式/非流式 ASR | 两套独立应用 Key 配置相同 fixture；流式必须有提交前有效可修订 partial，非流式无 partial，最终转写精确一致，路由身份不由 SDK 证明 |
+| V03 | 同连接输出切换 | SDK 空闲文本轮后原连接 session.update 跳转语音输出，回读并生成确定性短语、有效 PCM 和转写，再切回文本只确认配置（不额外生成）；无能力或配置拒绝报告 BLOCKED；不代表播放中切换/语义打断 |
+| F01 | 客户端 Function Calling | 只允许固定无副作用本地探针，准确随机挑战参数和 call_id、工具结果 ACK，独立随机证明续答，完整响应生命周期、一次执行一次续答；不调用 MCP |
 
-`--suite protocol` = P01/P02；`smoke` = P01/T01/C01/P02；`concurrency` = C01；`capacity` = C02。`--case T01` 等可单独选择（可重复参数选择多个不同 ID）。仅客户端观察到的生命周期重叠不能证明 GPU 调度实际重叠；若两轮过短不重叠，报告 BLOCKED，不能据此声称容量或 GPU 并发通过。唯一 OD-v2：仅文本回复必须为 `response.output_text.delta/done` 及真实文本终态，不接受任何旧版别名、误标为音频转写的文字或 PCM。T01 订阅 performance，并对每轮串行终态后确认一条诊断；未订阅的 P01/C01 等若收到诊断事件判失败。SDK trace 不暴露浏览器专属播放关联标识时仅判断同一串行响应区间的一条诊断存在，不伪造精确 ID。逐轮终态后观察 250ms 检查迟到响应事件，且后续轮次继续检查旧 response ID；不是永久没有迟到帧的证明。当前只测 Cascade 文本；语音固定 WAV、流式/非流式 ASR、TTS PCM、模态热切换、主动/语义打断、Function 工具续推、provider 故障注入、量化发布等用例列为 `not_implemented`，本次通过不覆盖这些专项。
+
+`--suite protocol` = P01/P03/P04/P02（0 次主动生成，11 连接）；`smoke` = P01/T01/C01/P02（保持原4轮8连接）；`concurrency` = C01；`capacity` = C02；`voice` = V01/V02/V03（5轮4连接）；`tools` = F01（2轮1连接）；`full` = 已实现且容量前提一致的全部用例（并发2时11轮19连接，不含独立 C02 和未实现项）。`--case T01` 等可单独选择（可重复参数选择多个不同 ID）。仅客户端观察到的生命周期重叠不能证明 GPU 调度实际重叠；若两轮过短不重叠，报告 BLOCKED，不能据此声称容量或 GPU 并发通过。唯一 OD-v2：仅文本回复必须为 `response.output_text.delta/done` 及真实文本终态，不接受任何旧版别名、误标为音频转写的文字或 PCM。T01 订阅 performance，并对每轮串行终态后确认一条诊断；未订阅的 P01/C01 等若收到诊断事件判失败。SDK trace 不暴露浏览器专属播放关联标识时仅判断同一串行响应区间的一条诊断存在，不伪造精确 ID。逐轮终态后观察 250ms 检查迟到响应事件，且后续轮次继续检查旧 response ID；不是永久没有迟到帧的证明。Cascade 语音套件需操作者选择专用应用和本地授权短 WAV（0.3–10秒），固定3.5秒尾静音、20ms馈入、每轮最多15秒输出 PCM，读取/预检成功后复用同一内存 fixture；只比较归一化 ASR 文本或确定性输出，合成正确码并不证明物理播放听感。缺必要 fixture/不同 route Key 的实测在任何网络前 BLOCKED。C03、播放中/语义打断负正对照 V04、provider 故障注入 R01、异常断开/租约过期资源回收 R02 及量化放行仍未在本 runner 实现。既有 smoke 通过不覆盖语音和工具专项。
 
 ### 机读报告与退出码
 
-每次运行输出独立 `acceptance-results/run-*/report.json`（可用 `--report-dir` 选择目录）。文件所在新目录仅当前用户可访问；默认不保存原始文本、音频、Base64、原始报错/URL、密钥或真实 ID，session/response 采用每次运行独立盐值的匿名关联；报告仅含安全事件分类、错误码白名单、预期是否相符、计数、耗时、状态与 runner SHA256；schema_version 2 另含按上下行/安全事件类型的 JSON 消息数及 UTF-8 字节（上行发送尝试，不含 WebSocket/TLS 开销），未知类型聚合为 other。每个用例记录连接、输入和生成尝试、ready 数及显式关闭尝试/确认数；已知 Native admission `resource_exhausted`、`replica_unavailable` 按前置容量/可用性阻塞记录，`server_errors` 记录固定阶段；仅对精确匹配的固定容量消息提取 Head 数值/replica 分类，绝不保存原文。环境声明不是服务端镜像版本证明，需另行记录部署证据。首次文本、终态耗时均为**客户端**从 response.create 发送开始的观测，不能称为 Gateway ASR-final→首字 TTFT，更不等于模型推理或扬声器播放时间。
+每次运行输出独立 `acceptance-results/run-*/report.json`（可用 `--report-dir` 选择目录）。文件所在新目录仅当前用户可访问；默认不保存原始文本、音频、Base64、原始报错/URL、密钥或真实 ID，session/response 采用每次运行独立盐值的匿名关联；报告仅含安全事件分类、错误码白名单、预期是否相符、计数、耗时、状态与 runner SHA256；schema_version 2 另含用例对应的文本/语音/混合 profile、固定 fixture PCM SHA256/采样数（不含内容）及按上下行/安全事件类型的 JSON 消息数及 UTF-8 字节（上行发送尝试，不含 WebSocket/TLS 开销），未知类型聚合为 other。每个用例记录连接、输入和生成尝试、ready 数及显式关闭尝试/确认数；已知 Native admission `resource_exhausted`、`replica_unavailable` 按前置容量/可用性阻塞记录，`server_errors` 记录固定阶段；仅对精确匹配的固定容量消息提取 Head 数值/replica 分类，绝不保存原文。环境声明不是服务端镜像版本证明，需另行记录部署证据。首次文本、终态耗时均为**客户端**从 response.create 发送开始的观测，不能称为 Gateway ASR-final→首字 TTFT，更不等于模型推理或扬声器播放时间。
 
 - `0`：所选所有用例通过（`--list`、`--dry-run` 则仅列举/计划，无网络测试；区分报告状态 PLANNED）。
 - `1`：实际断言失败。按 case ID 与固定 reason 定位，未继续执行的用例单列 BLOCKED。
 - `2`：环境或预算阻塞、未观测必选证据、操作被取消。不能当作通过。
 
-CI 仅运行离线回放，不使用真实 Key。后续 AI 可读取报告自动定位和回归，但不得自动改变人工验收字段或将未覆盖的专项标为已验收。
+CI 仅运行离线回放及真实固定 Native typed producer → Gateway wire projector → 完整 runner turn 贯通检查（模拟 transport，不使用 GPU/供应商），不使用真实 Key。后续 AI 可读取报告自动定位和回归，但不得自动改变人工验收字段或将未覆盖的专项标为已验收。

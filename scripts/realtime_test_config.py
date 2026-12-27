@@ -17,8 +17,10 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 MAX_FILE = 32 * 1024
 KEYS = ("OD_REALTIME_TEST_API_KEY", "OD_PERF_LOCAL_KEY", "OD_PERF_API_KEY")
+ACCEPTANCE_KEYS = ("OD_ACCEPTANCE_VOICE_API_KEY", "OD_ACCEPTANCE_STREAMING_API_KEY",
+                   "OD_ACCEPTANCE_BATCH_API_KEY", "OD_ACCEPTANCE_TOOL_API_KEY")
 COMMON = ("OD_TEST_ENDPOINT", "OD_TEST_RUN", "OD_TEST_CONFIRM_TARGET",
-          "OD_TEST_MODE", "OD_TEST_REPORT_DIR", *KEYS)
+          "OD_TEST_MODE", "OD_TEST_REPORT_DIR", *KEYS, *ACCEPTANCE_KEYS)
 ACCEPTANCE = {
     "OD_ACCEPTANCE_SUITE": "--suite",
     "OD_ACCEPTANCE_PARALLEL": "--parallel",
@@ -28,6 +30,8 @@ ACCEPTANCE = {
     "OD_ACCEPTANCE_RELEASE_WAIT": "--release-wait",
     "OD_ACCEPTANCE_MAX_TURNS": "--max-turns",
     "OD_ACCEPTANCE_MAX_CONNECTIONS": "--max-connections",
+    "OD_ACCEPTANCE_VOICE_WAV": "--voice-wav",
+    "OD_ACCEPTANCE_VOICE_EXPECTED_ASR": "--voice-expected-asr",
 }
 PERFORMANCE = {
     "OD_PERF_PROFILE": "--profile",
@@ -104,7 +108,7 @@ def read_literal_file(path: Path):
         values[name] = value
     # Restrict persisted credentials on POSIX. Windows ACLs aren't expressed
     # reliably by the POSIX mode bits, so document protecting that file there.
-    if os.name == "posix" and any(values.get(key) for key in KEYS):
+    if os.name == "posix" and any(values.get(key) for key in (*KEYS, *ACCEPTANCE_KEYS)):
         require(not (info.st_mode & 0o077), "env_test_permissions_use_chmod_600")
     return values
 
@@ -146,6 +150,8 @@ def load_config(kind, *, root=ROOT, environ=None):
         if kind == "acceptance":
             key_name = "OD_REALTIME_TEST_API_KEY" if values.get("OD_REALTIME_TEST_API_KEY") else "OD_PERF_LOCAL_KEY"
             require(bool(process.get(key_name)), "env_test_endpoint_override_requires_env_key")
+            require(all(not values.get(name) or process.get(name) for name in ACCEPTANCE_KEYS),
+                    "env_test_endpoint_override_requires_env_key")
         else:
             require(all(process.get(key) for key in perf_keys), "env_test_endpoint_override_requires_env_key")
     # Only build option values (not secrets) as literal single argv elements.
@@ -157,7 +163,8 @@ def load_config(kind, *, root=ROOT, environ=None):
         args += ["--mode=" + mode, "--report-dir=" + str(report_base / "acceptance")]
         args += ["--confirm-test-target"] if run else ["--dry-run"]
         mapping = ACCEPTANCE
-        keys = {KEYS[0]: values.get(KEYS[0]) or values.get(KEYS[1], "")}
+        keys = {KEYS[0]: values.get(KEYS[0]) or values.get(KEYS[1], ""),
+                **{name: values[name] for name in ACCEPTANCE_KEYS if values.get(name)}}
     else:
         wav = values.get("OD_PERF_WAV")
         speech_end = values.get("OD_PERF_SPEECH_END_SAMPLE")
@@ -170,7 +177,8 @@ def load_config(kind, *, root=ROOT, environ=None):
         keys = {name: values.get(name, "") for name in perf_keys}
     for name, option in mapping.items():
         if name in values and values[name] != "":
-            args.append(option + "=" + values[name])
+            val = str(root / values[name]) if name == "OD_ACCEPTANCE_VOICE_WAV" else values[name]
+            args.append(option + "=" + val)
     return TestConfig(tuple(args), keys, report_base)
 
 

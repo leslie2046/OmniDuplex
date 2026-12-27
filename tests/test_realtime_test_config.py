@@ -116,6 +116,24 @@ OD_ACCEPTANCE_MAX_TURNS=4
             self.assertIn("--confirm-test-target", prepared.argv)
             self.assertNotIn("--dry-run", prepared.argv)
 
+    def test_specialized_acceptance_credentials_are_not_argv_or_rebound(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            write_env(root, f"OD_TEST_ENDPOINT={ENDPOINT}\nOD_TEST_RUN=1\nOD_TEST_CONFIRM_TARGET=1\n"
+                            f"OD_REALTIME_TEST_API_KEY={KEY}\nOD_ACCEPTANCE_STREAMING_API_KEY={PERF_API}\n"
+                            "OD_ACCEPTANCE_VOICE_WAV=fixture.wav\nOD_ACCEPTANCE_VOICE_EXPECTED_ASR=synthetic\n")
+            c = config.load_config("acceptance", root=root, environ={})
+            self.assertEqual(c.keys["OD_ACCEPTANCE_STREAMING_API_KEY"],PERF_API)
+            self.assertIn("--voice-wav="+str(root/"fixture.wav"),c.argv)
+            self.assertNotIn(PERF_API,str(c.argv))
+            override = {"OD_TEST_ENDPOINT":"wss://alt.example.invalid/v1/realtime", "OD_TEST_RUN":"1",
+                        "OD_TEST_CONFIRM_TARGET":"1", "OD_REALTIME_TEST_API_KEY":KEY}
+            with self.assertRaisesRegex(config.TestConfigError,"override_requires_env_key"):
+                config.load_config("acceptance",root=root,environ=override)
+            override["OD_ACCEPTANCE_STREAMING_API_KEY"] = PERF_LOCAL
+            c = config.load_config("acceptance",root=root,environ=override)
+            self.assertEqual(c.keys["OD_ACCEPTANCE_STREAMING_API_KEY"],PERF_LOCAL)
+
     def test_single_profile_target_rebinding_requires_only_selected_process_key(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
