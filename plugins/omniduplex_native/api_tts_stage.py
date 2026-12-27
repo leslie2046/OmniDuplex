@@ -43,6 +43,11 @@ class TTSOutputProcessor(ApiOutputProcessor):
         if data.pcm:
             payload = {"audio": np.frombuffer(data.pcm, dtype="<i2").astype(np.float32) / 32768.0,
                        "sr": RATE}
+        if data.finish_reason is not None:
+            from omniduplex_native.tts_performance import sanitize
+            diagnostic = sanitize(data.timings)
+            if diagnostic:
+                payload["_omni_api_tts_performance"] = diagnostic
         return OmniRequestOutput(request_id=request_id, finished=data.finish_reason is not None,
                                  final_output_type="audio", _multimodal_output=payload)
 

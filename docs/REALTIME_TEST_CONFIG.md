@@ -19,7 +19,7 @@ Windows 可手动复制文件，并在本地限制文件访问权限。请在本
 | `OD_REALTIME_TEST_API_KEY` | 基础测试 App SDK Key：P01/P02/P03/T01/C01/C02/F01（F01 动态声明客户端工具）。不再自动沿用 Local Key。 |
 | `OD_PERF_LOCAL_KEY` | Local App：P04/V01/V03、V02 非流式 ASR 分组及性能 local。 |
 | `OD_PERF_API_KEY` | API App：V02 流式 ASR 分组及性能 api。V02 和性能双组要求 Local/API Key 不同。 |
-| `OD_ACCEPTANCE_VOICE_EXPECTED_ASR` | V01/V02 的实际标准转写。默认共用 `OD_PERF_WAV`（16kHz 单声道 PCM16，0.3–10秒，单句，裁去多余静音，脚本再加3.5秒尾静音）；若不适用，只需可选覆盖 `OD_ACCEPTANCE_VOICE_WAV`。不自动猜测实际转写或语音末尾。 |
+| `OD_ACCEPTANCE_VOICE_EXPECTED_ASR` | V01/V02/V05 的实际标准转写。默认共用 `OD_PERF_WAV`（16kHz 单声道 PCM16，0.3–10秒，单句，裁去多余静音，脚本再加3.5秒尾静音）；若不适用，只需可选覆盖 `OD_ACCEPTANCE_VOICE_WAV`。不自动猜测实际转写或语音末尾。 |
 | `OD_PERF_PROFILE` | 性能测试范围：`both`（默认，两组分别测试）、`local` 或 `api`（只测试所选应用）。不改验收 runner；进程环境覆盖 `.env.test`。 |
 | `OD_PERF_WAV` / `OD_PERF_SPEECH_END_SAMPLE` | 性能测试 WAV 路径、最后语音采样点的后一采样索引；按实际音频标注填写，不能猜测。16kHz mono PCM16。 |
 | `OD_TEST_RUN` / `OD_TEST_CONFIRM_TARGET` | 默认均为 0，**不发出网络请求**。确认专用应用、目标和可能费用后，同时改为 1 才实际运行。 |
@@ -34,11 +34,22 @@ Windows 可手动复制文件，并在本地限制文件访问权限。请在本
 | Local | Cascade、非流式本地 ASR、本地 Response Judge / LLM / TTS、允许客户端覆盖默认值、播放期间聆听、不绑定 MCP；支持16k语音输入及文本/音频输出。提示词：普通语音问题只用一句简短回答（建议20个汉字以内），要求原样输出时严格照做，不加标点。 |
 | API | Cascade、流式 API ASR、本地 Response Judge、API LLM/TTS；其余配置和提示词与 Local 相同。两组性能对照使用同一音频/提示词和相同客户端限制。 |
 
-仅 smoke/concurrency/capacity/tools 需基础 Key；protocol 需基础+Local；voice 需 Local+API；full 需三者。独立受限的 C02 容量前置条件仍需另外满足；不能把 Key 值不同当作模型路由已验证。缺 Local/API 时 Full 保持对应专项 BLOCKED，不退回其他 App。
+仅 smoke/concurrency/capacity/tools/history/recovery 需基础 Key；protocol 需基础+Local；voice 需 Local+API；interrupt 仅需 API；playback 仅需 Local；full 需三者。独立受限的 C02 容量前置条件仍需另外满足；不能把 Key 值不同当作模型路由已验证。缺 Local/API 时 Full 保持对应专项 BLOCKED，不退回其他 App。
 
 旧 `.env.test` 迁移：将原来的 `OD_ACCEPTANCE_VOICE_API_KEY`、`OD_ACCEPTANCE_BATCH_API_KEY` 对应到 Local，`OD_ACCEPTANCE_STREAMING_API_KEY` 对应到 API，`OD_ACCEPTANCE_TOOL_API_KEY` 对应到基础 Key。确认所选 App 后删除四行及进程环境中的同名变量。为避免静默换目标，旧项留空或与对应新值相同可通过；相关旧项非空且不一致会报 `env_test_migrate_…`，在任何连接前停止，绝不自动采用旧值。只检查本次所选验收套件相关 Key；性能 runner 始终只读取所选性能 App 的新变量。不要覆盖已有文件或输出真实 Key。
 
+### 独立正确性专项（不改变 Full 的十项）
+
+- **T02 / history**：基础 App，3 次生成、2 连接。已有会话存入并复述随机挑战，明确 close ACK；新会话问相同问题但必须回答未提供校验码，不将原上下文、会话或回应 ID 复用当通过。配置 `OD_ACCEPTANCE_SUITE=history`，其余沿用明确授权及已配置预算。
+- **C02 / capacity**：只有独立、空闲且实际网关会话上限为1的测试目标才运行，`OD_ACCEPTANCE_EXPECT_CAPACITY=1`、`OD_ACCEPTANCE_MAX_TURNS=0`、`OD_ACCEPTANCE_MAX_CONNECTIONS=3`。不调整现网容量。
+- **R02 / recovery**：同样必须是独立、空闲且实际网关会话上限为1的 staging 目标；不要求另外把 Native Head 或 Stage 并发设为1。设 `OD_ACCEPTANCE_SUITE=recovery`、`OD_TEST_MODE=staging`、`OD_ACCEPTANCE_EXPECT_CAPACITY=1`、`OD_ACCEPTANCE_MAX_TURNS=0`、`OD_ACCEPTANCE_MAX_CONNECTIONS=4`、`OD_ACCEPTANCE_TIMEOUT=60`（全局超时不得小于该值）。先证明占槽拒绝，再有意中断仅自己的空闲测试 WS（不发 session.close 或正常 Close 帧）；只观察一次立即重入；若仍收到 Gateway capacity_exhausted/1013，或在未取得 session.created 时收到明确 Native Head `resource_exhausted`（精确 `duplex_session_capacity_exhausted: limit=1`，只允许在异常断开后），在35秒观察窗口后再尝试一次。首次占槽拒绝仍必须是 Gateway/1013；其他错误不算已知暂态。重入需正常 ACK 和明确 close。报告直接或延迟恢复，不把客户端重入当作内部 TTL 已测；无模型生成、不做真实生产故障注入。
+- **V04 / interrupt**：沿用 API App 的流式 ASR、允许客户端覆盖且支持语义打断，独立 SDK 会话明确协商语义策略；最多4次生成机会、2连接（2次显式 create，另外2次保留自动语音机会预算）。需两份用户授权、不同的16kHz mono PCM16 WAV 0.3–10秒及对应实际转写：`OD_ACCEPTANCE_INTERRUPT_POSITIVE_WAV` / `OD_ACCEPTANCE_INTERRUPT_POSITIVE_EXPECTED_ASR`、`OD_ACCEPTANCE_INTERRUPT_NEGATIVE_WAV` / `OD_ACCEPTANCE_INTERRUPT_NEGATIVE_EXPECTED_ASR`。正例明确要求停止旧回复并提出新问题（例如“等一下，我有个新问题……”）；负例为附和或请继续（例如“嗯，我在听，请继续。”）。使用实际录音的准确文本，不猜测标准值。两段均应给真实 partial 和仍活跃的旧生成留出时间；没有观察到所需重叠时 BLOCKED、不自动加长提示或补跑。严格验证同一输入的提前取消、新语音回复和负例不中断；仅客户端协议/合成 PCM 证据，不证明物理播放、私有 Judge KEEP/WAIT 分类或量化误断率。真实 fixture 未配置时网络前 BLOCKED。
+- **V05 / playback**：复用 Local App 的现有非流式 ASR WAV/参考转写，不新增 Key 或音频配置。两轮语音、同一连接，每轮最多15秒回复 PCM，先验证上一轮完整生成、最终累计 SDK 播放 ACK，再开始下一次录音，禁止迟到旧输出；只验证可观察的回执与下一轮生命周期，不代表物理扬声器已经播完。运行 `OD_ACCEPTANCE_SUITE=playback python scripts/realtime-acceptance.py`，若需要更长的观察时限可使用现有 per-case timeout（例如60s），不提高生成预算。
+- **R01**：故障隔离使用独立 localhost HTTP/SSE 确定性 fixture（见 VALIDATION），真实 Provider 故障验证仍需专用可安全受控的测试环境；没有通过故意错误密钥或生产注入的在线入口。
+
 其余的功能套件、并发、轮数、超时等参数见模板注释。模板中的功能 smoke 仍预计 4 轮、8连接；`protocol` 0 次主动生成、11连接（含静音 50 帧）；`voice` 5轮4连接，`tools` 2轮1连接；默认并发2的 `full` 11轮19连接，需显式提高预算。`capacity` 专用单槽不能混入 full。
+V04 在高吞吐真实 TTS 超过安全观察窗口时，可按 [受控真实链路专项](VALIDATION.md#v04-受控真实链路专项只在专用测试环境执行) 在同宿主机启动短时、仅 loopback、专用凭据的测试 TTS fixture；只更改专用测试 App 的 TTS 绑定并在测试后恢复。保持真实 ASR/Judge/LLM 和原预算；不要求增加 `.env.test` 变量或真实供应商凭据。
+
 性能对照默认并发 1、2，各应用每连接 1 轮，合计 6 轮，不自动预热；可自行调节。沿用各个测试程序的边界预检及退出码。真实模型测试可能收费，客户端预算不是供应商账单上限。
 
 ## 执行
@@ -55,7 +66,7 @@ python scripts/realtime-performance.py
 
 完整 `full` 在全局安全和预算满足后，会独立标记仅因缺样本、专用凭据或应用前置能力而阻塞的用例，并在确认会话已关闭时继续其他无依赖用例；整套依然 BLOCKED，不自动重试，也不会吞掉真实失败。默认 smoke 及其他专项保留 fail-fast。
 
-每次实测生成独立输出目录，不覆盖旧报告：功能验收 `test-results/acceptance/run-*/report.json`；性能测试 `test-results/performance/run-*/` 包含 report.json、turns.csv、stages.csv、summary.csv。
+每次实测生成独立输出目录，不覆盖旧报告：功能验收 `test-results/acceptance/run-*/report.json`；性能测试 `test-results/performance/run-*/` 保留 report.json、turns.csv、stages.csv、summary.csv，并新增 analysis.csv、milestones.csv，自动按真实缓存/WS/ASR 观测分组。无需调整命令、应用或新增环境变量；旧服务端相关字段缺失则标 unknown，不尝试自动补齐四种状态。
 
 ## 安全与高级用法
 

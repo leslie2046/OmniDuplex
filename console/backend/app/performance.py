@@ -138,11 +138,16 @@ def merge_stages(target, snapshot):
             value = tokens(values.get(name)) if name in TOKEN_FIELDS else metric(values.get(name))
             if value is not None and (name not in FIRST_FIELDS or name not in stage):
                 stage[name] = value
+        if stage_id == "5":
+            from omniduplex_native.tts_performance import sanitize
+            stage.update(sanitize(values))
         if stage_id == "0" and values.get("omni_api_asr_completed") is True:
             elapsed = metric(values.get("omni_api_asr_total_ms"), 60000)
             if elapsed is not None:
                 stage["omni_api_asr_completed"] = True
                 stage["omni_api_asr_total_ms"] = elapsed
+                if type(values.get("omni_asr_streaming")) is bool:
+                    stage["omni_asr_streaming"] = values["omni_asr_streaming"]
         if values.get("omni_llm_token_count_invalid") is True:
             stage["omni_llm_token_count_invalid"] = True
 

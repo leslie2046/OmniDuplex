@@ -152,7 +152,11 @@ python scripts/realtime-acceptance.py \
 | P02 | 未知客户端事件、断开后重连 | 按 Gateway 当前 1008 策略拒绝非法事件，不生成响应；释放后新的会话正常建立 |
 | T01 | 算术 + 多轮历史 | 先正确回答 17+25，再准确复述仅首轮提供的随机校验码；通过 canonical item.added ACK、Response 与内容生命周期、增量及终态精确一致；performance 显式订阅且仅文本无音频/工具 |
 | C01 | 多连接并发、会话隔离 | 所有会话 ready 后用 barrier 同时提交独立随机码任务；各自准确完成、不同 response ID，且观察到 response.created 至 response.done 的生命周期重叠 |
-| C02 | 单槽容量拒绝与释放 | 保持一个会话，第二个返回 capacity_exhausted/1013；释放后重新准入，不修改服务容量且无推理请求 |
+| C02 | 单槽容量拒绝与释放 | 保持一个会话，第二个返回 Gateway capacity_exhausted/1013；释放后重新准入，不修改服务容量且无推理请求 |
+| T02 | 关闭会话后的历史隔离 | 原连接存入挑战并准确回忆；正常关闭后新会话接入，不再提供挑战，必须精确返回 NONE；无重用旧会话 ID |
+| R02 | 异常断线、实际单槽恢复 | 独立 staging 单槽：先验证真实 capacity_exhausted/1013，随后只异常中断自己的空闲 WS（1006、无 Close ACK）；立即重入，若仍遭 Gateway capacity_exhausted/1013，或未取得 session.created 且精确 Native Head limit=1 的 resource_exhausted，则只在35秒有界观察期后再试一次；其他错误不得当成暂存槽；成功 ACK + close，不主动生成。仅证明客户端可观测恢复，不宣称实际内部租约过期原因 |
+| V04 | 流式语义打断正负对照 | 用两段不同的授权语音、原 API App 的实际流式 ASR：正例要求旧有声生成仍活跃，同输入提交前 partial 后、整段音频送完前公开 semantic_early_interrupt 取消，继续发送并确认同输入最终转写和新有声回复，禁止迟到旧事件；负例要求匹配参考 partial、旧 PCM 持续超过可观察窗口、同输入/回复恢复事件与旧回复正常结束，不产生额外回复；证据不足 BLOCKED，不推断私有 KEEP 或负例被丢弃的最终文本 |
+| V05 | 同连接连续语音 / SDK 播放回执 | 复用同一 WAV 与标准转写，两次自然 VAD 及独立关联响应；第一轮完整终态后确认最终累计 playback ACK（response/item及样本游标归属），确认后才发送下一轮，两轮无额外回复、无迟到旧输出；不声称物理播放 |
 | P03 | 参数/旧协议拒绝 | 合法文本会话回读；显式 legacy 握手拒绝，无效 session.type、24k input、未知内部参数各独立 1008 拒绝，零生成 |
 | P04 | 静音及 clear | 确认音频格式和 [VAD readback](REALTIME_WIRE.md) 后以 20ms 帧发送1秒全零 PCM；不得触发起音、提交、ASR 或 response.listen/生成；clear 必须确认，无主动生成 |
 | V01 | 固定语音问答 | 经自然 VAD 只提交一次，ASR final 与固定参考按窄归一化精确相符，严格关联与完整 PCM/转写/终态，不能声称自由回答语义准确 |
@@ -161,7 +165,80 @@ python scripts/realtime-acceptance.py \
 | F01 | 客户端 Function Calling | 只允许固定无副作用本地探针，准确随机挑战参数和 call_id、工具结果 ACK，独立随机证明续答，完整响应生命周期、一次执行一次续答；不调用 MCP |
 
 
-`--suite protocol` = P01/P03/P04/P02（0 次主动生成，11 连接）；`smoke` = P01/T01/C01/P02（保持原4轮8连接）；`concurrency` = C01；`capacity` = C02；`voice` = V01/V02/V03（5轮4连接）；`tools` = F01（2轮1连接）；`full` = 已实现且容量前提一致的全部用例（并发2时11轮19连接，不含独立 C02 和未实现项）。`--case T01` 等可单独选择（可重复参数选择多个不同 ID）。仅客户端观察到的生命周期重叠不能证明 GPU 调度实际重叠；若两轮过短不重叠，报告 BLOCKED，不能据此声称容量或 GPU 并发通过。唯一 OD-v2：仅文本回复必须为 `response.output_text.delta/done` 及真实文本终态，不接受任何旧版别名、误标为音频转写的文字或 PCM。T01 订阅 performance，并对每轮串行终态后确认一条诊断；未订阅的 P01/C01 等若收到诊断事件判失败。SDK trace 不暴露浏览器专属播放关联标识时仅判断同一串行响应区间的一条诊断存在，不伪造精确 ID。逐轮终态后观察 250ms 检查迟到响应事件，且后续轮次继续检查旧 response ID；不是永久没有迟到帧的证明。Cascade 语音套件需操作者选择专用应用和本地授权短 WAV（0.3–10秒），固定3.5秒尾静音、20ms馈入、每轮最多15秒输出 PCM，读取/预检成功后复用同一内存 fixture；只比较归一化 ASR 文本或确定性输出，合成正确码并不证明物理播放听感。缺必要 fixture/不同 route Key 的实测在任何网络前 BLOCKED。VAD 校验报告记录 `vad_readback_location` / `vad_readback_result` / `vad_readback_fields` 的固定分类，不回显实际配置值；P04 明确请求 `overlap_policy=listen_only` 来避免默认语义打断在允许客户端覆盖的应用内自动启用回复；若应用锁定或仍强制 `create_response=true`，严格读回不符时不发送任何音频并 BLOCKED。C03、播放中/语义打断负正对照 V04、provider 故障注入 R01、异常断开/租约过期资源回收 R02 及量化放行仍未在本 runner 实现。既有 smoke 通过不覆盖语音和工具专项。
+`--suite protocol` = P01/P03/P04/P02（0 次主动生成，11 连接）；`smoke` = P01/T01/C01/P02（保持原4轮8连接）；`concurrency` = C01；`capacity` = C02；`voice` = V01/V02/V03（5轮4连接）；`tools` = F01（2轮1连接）；`full` = 已实现且容量前提一致的全部用例（并发2时11轮19连接，不含独立 C02 和未实现项）。`--case T01` 等可单独选择（可重复参数选择多个不同 ID）。仅客户端观察到的生命周期重叠不能证明 GPU 调度实际重叠；若两轮过短不重叠，报告 BLOCKED，不能据此声称容量或 GPU 并发通过。唯一 OD-v2：仅文本回复必须为 `response.output_text.delta/done` 及真实文本终态，不接受任何旧版别名、误标为音频转写的文字或 PCM。T01 订阅 performance，并对每轮串行终态后确认一条诊断；未订阅的 P01/C01 等若收到诊断事件判失败。SDK trace 不暴露浏览器专属播放关联标识时仅判断同一串行响应区间的一条诊断存在，不伪造精确 ID。逐轮终态后观察 250ms 检查迟到响应事件，且后续轮次继续检查旧 response ID；不是永久没有迟到帧的证明。Cascade 语音套件需操作者选择专用应用和本地授权短 WAV（0.3–10秒），固定3.5秒尾静音、20ms馈入、每轮最多15秒输出 PCM，读取/预检成功后复用同一内存 fixture；只比较归一化 ASR 文本或确定性输出，合成正确码并不证明物理播放听感。缺必要 fixture/不同 route Key 的实测在任何网络前 BLOCKED。VAD 校验报告记录 `vad_readback_location` / `vad_readback_result` / `vad_readback_fields` 的固定分类，不回显实际配置值；P04 明确请求 `overlap_policy=listen_only` 来避免默认语义打断在允许客户端覆盖的应用内自动启用回复；若应用锁定或仍强制 `create_response=true`，严格读回不符时不发送任何音频并 BLOCKED。C03 另行开发、真实 Provider 故障注入 R01 与量化放行仍未在在线 runner 实现。T02、R02、V04、V05 独立 history/recovery/interrupt/playback 套件，分别预算3轮2连接、0轮4连接上限、4轮2连接、2轮1连接；原 Full 十项及预算不变。既有 smoke 通过不覆盖语音和工具专项。
+
+### V04 定速输出离线夹具（不调用真实 TTS）
+
+V04 的报告 `checks` 按 positive_/negative_ 分别记录 `fixture_samples`、`input_samples_sent`（客户端发送尝试）、`input_duration_ms`、`old_audio_bytes/samples/duration_ms` 和 `new_audio_bytes/samples/duration_ms`。各 control 下 `milestones_ms` 固定包含 first/last old/new audio、first uplink attempt、speech onset、first valid precommit partial、commit、cancelled/restore、old/new terminal 的客户端单调时钟相对毫秒数；未观察到为 null，不记录正文、实际 ID、音频或凭据。数值采集不修改严格断言，也不改变安全退出，最后一块解码有效但触发输出上限的 PCM 计入观察值。该计时不是 Gateway/供应商内部耗时、实际播放时长或服务实际接收确认。
+
+V04 真实语音测试必须观察到旧回复仍在生成，而不是客户端仍有待播放的音频。高吞吐 TTS 可能在测试语音尚未送完时就产生大量 PCM；每回复 15 秒输出预算依然是硬退出边界，不提高上限、不加速送入录音、不通过延迟 ACK 模拟仍在生成。
+
+`scripts/realtime_paced_tts_fixture.py` 提供进程内异步 context `PacedTTSFixture`，仅监听 127.0.0.1 临时端口，向真实 vLLM TTS adapter 提供确定性的 24kHz 单声道 PCM16 测试信号而非可听懂的语音；不使用真实凭据或用户 WAV，不储存输入正文。默认离线8秒流式输出，按单调时钟定速发出 PCM 分片，严格终态和 utterance 关联。实际 Worker 回归验证中途取消、停止旧数据及新请求续用；仅离线验证传输边界，不模拟或宣称通过真实 VAD、ASR、Interruption Judge、GPU 或物理播放。
+
+```sh
+# 在已安装 Native transport CI 固定依赖的独立测试 Python 环境执行
+PYTHONPATH=plugins OMNI_OTEL_ENABLED=0 python -B -m unittest discover -s tests -p 'test_api_tts_paced_fixture.py' -v
+python -B -m unittest discover -s tests -p 'test_realtime_acceptance_interrupt.py' -v
+```
+
+### V04 受控真实链路专项（只在专用测试环境执行）
+
+要求当前部署的 API TTS Worker 与操作者终端为同一台 Linux 宿主机，且实际容器使用仓库 compose 的 `network_mode: host`。先用只读命令确认：`docker inspect omniduplex-stages-tts-api-1 --format '{{.HostConfig.NetworkMode}}'` 预期 `host`。其他部署拓扑、远程 Worker 或不同网络命名空间不适用，不开放公网监听或变更容器网络。
+
+1. 在宿主机第一终端使用已有离线测试 Python 环境启动专用 fixture（不启动/重启任何业务容器）：
+
+   ```sh
+   ~/.venvs/omniduplex-offline-test/bin/python scripts/realtime-v04-tts-fixture.py --confirm-staging
+   ```
+
+   本次 fixture 只监听127.0.0.1随机端口、要求单次独立测试 Token（只向本地交互终端展示一次），输出确定性24k mono PCM16测试信号（不是语音合成质量测试），固定9秒/20ms、至多4次 utterance、8条授权连接、2并发、10分钟总生命周期。根据终端显示的地址/Token配置测试 Provider，不传入实际供应商密钥；不把 Token 发到聊天、仓库、日志或命令行。默认离线 fixture 仍拒绝任意 Authorization。
+
+2. Console「模型供应商」新增一个明确命名 `V04 测试夹具` 的独立 vLLM Provider，Base URL=上一步显示的 `http://127.0.0.1:<临时端口>/v1`，API Key=该次专用 Token。启用 TTS 模型 ID `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice`，voice=`vivian`，language=`Chinese`，合成 instructions 留空。不要修改已有业务 Provider，不要用测试夹具试听或绑定其他应用。Console容器无需实际访问该地址：负责真实合成的是同宿主机的 API TTS Worker；不要执行依赖 Console 自身网络的模型目录/试听探测。
+
+3. 只在专用 API 测试 App（现有 `OD_PERF_API_KEY` 所属且未接生产流量）暂时绑定该 TTS Provider/模型/音色；记录原测试App TTS配置以便恢复。ASR 保持真实 STREAM-ASR（例如 `seed-asr-realtime-2.0`）、Response Judge 保持真实本地模型、LLM保持正常配置，支持客户端覆盖语义打断策略、无外部MCP。ASR 必须具备可观察的前置 partial；若实际未出现，不将 BLOCKED 算作通过。没有更改任何生产 App 的要求。
+
+4. 第一终端保持 fixture 运行。在第二终端复用已经配置的 `.env.test` 的独立 API Test Key、正负两段 WAV及准确参考转写和原预算；可先预览：
+
+   ```sh
+   OD_TEST_RUN=0 OD_ACCEPTANCE_SUITE=interrupt ~/.venvs/omniduplex-test/bin/python scripts/realtime-acceptance.py
+   # 明确授权真实 ASR/Judge/LLM（供应商仍可能计费）后启动恰好一轮专项
+   OD_ACCEPTANCE_SUITE=interrupt ~/.venvs/omniduplex-test/bin/python scripts/realtime-acceptance.py
+   ```
+
+   原 V04 正例必须在同一输入 precommit partial 后且旧生成仍活跃观察到提前取消，再继续同一输入并取得新有声完整回复；负例必须同ID恢复且旧PCM继续、正常完成。仍为4次生成机会/2连接与每回复15秒硬上限，证据不足BLOCKED、不自动重试。若首次试验失败/阻塞，先分析报告与 fixture 安全统计，不盲目补跑。退出 fixture 后须核对仅为本次测试的汇总：预期 `accepted_utterances=3`、`cancelled_utterances=1`、`completed_utterances=2`、`rejected=0`、`active_connections=0`（正例旧回复取消1次，正例新回复及负例旧回复完成2次）；若计数不符或没有任何授权连接，不能把 runner PASS 当作受控 TTS 链路已证明。实际 TTS 是受控夹具而非真实供应商；其余真实链路语义判别的证据可测试，未覆盖物理播放、真实TTS质量/速度、GPU吞吐或真实故障。
+
+5. 无论 PASS/FAIL，先退出第一终端的 fixture（Ctrl-C，或等待其有限生命周期自动退出）；还原专用测试App的原TTS配置，停用本次测试 Provider或删除本次专用凭据。确认临时监听已结束，不需要任何生产容器重启。之后普通性能测试使用恢复后的真实 TTS 配置。
+
+### R01 离线故障隔离（不向真实 Provider 注入故障）
+
+独立 `tests/test_realtime_acceptance_faults.py` 使用进程自有 loopback HTTP/SSE 受控 Provider（`scripts/realtime_fault_provider_fixture.py`）：
+实际 ApiStageClient、API LLM 流处理、固定上游 Native 失败补丁及 typed projector、实际 Gateway relay
+和验收 Session 串成一次受控故障、同一会话恢复及健康 peer 的证据链；数据库授权/Trace 使用 fixture。
+构造 HTTP 503、收到部分输出后的非法 SSE 等固定故障，要求关联失败终态、无迟到输出、相同 WS 的后续随机校验答复正确。
+夹具固定127.0.0.1临时端口、固定合成请求、无真实鉴权 header、限制请求数量/并发/字节/等待时间；不提供部署入口，既不接受真实 prompt 也不保存用户数据。另 `PYTHONPATH=plugins python -B -m unittest discover -s tests -p test_api_llm_fault_fixture.py -v` 验证真实 API LLM adapter/StageClient 的 HTTP传输、取消、恢复及健康 peer。无真实 Provider、GPU、账单、用户凭据或生产故障；不把这项离线通过当真实供应商验收。
+原通用 offline-replay 默认运行纯 wire 负例；独立 `provider-fault-fixture` CI job 安装 Console 固定版本依赖、下载 Dockerfile.unified pin 的四个源码文件并运行跨层测试：
+
+```sh
+# 在独立 Python 测试环境安装 Console requirements，并使用固定 pin 源码目录。
+OMNI_R01_GATEWAY_FIXTURE=1 OMNI_WIRE_PINNED_SOURCE=<pinned-vllm_omni-dir> \
+PYTHONPATH=plugins:. python -B -m unittest discover -s tests -p test_realtime_acceptance_faults.py -v
+```
+
+R01 不提供真实网络故障注入 CLI；实际 Provider 故障/模型与生产资源恢复仍需另行明确授权的隔离测试环境。
+C03（用户另行安排）与 #322 量化性能保持独立。
+
+### V05 连续语音 / 播放回执回归
+
+无需新增应用、Key、Fixture。Local App 须允许客户端覆盖、支持 listen_only / ack_only；使用现有 WAV 和准确参考转写，必须取得第一次回复完整 PCM 和终态，并核对公开最终 `playback.acknowledged`，随后再发第二次录音，严格检查新的响应生命周期及旧帧。离线回归使用非整毫秒的 PCM 分片，游标按累计采样计算而非逐分片取整；不是重新配置真实 TTS 的分片，亦不证明物理扬声器播放。保持每轮15秒输出安全界限及两轮一连接预算，无自动重试；只在专用测试 App 明确确认后运行。
+
+```sh
+# 已配置 .env.test，先预览（零真实请求）
+OD_TEST_RUN=0 OD_ACCEPTANCE_SUITE=playback python scripts/realtime-acceptance.py
+# 明确授权及现有测试预算后，运行该专项即可
+OD_ACCEPTANCE_SUITE=playback python scripts/realtime-acceptance.py
+# 独立离线回归，不需要 API Key
+python -B -m unittest discover -s tests -p test_realtime_acceptance_playback.py -v
+```
 
 ### Full 独立阻塞策略
 

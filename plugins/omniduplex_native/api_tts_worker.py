@@ -21,7 +21,9 @@ from omniduplex_native.api_capacity import Admission, capacity_from_env
 from omniduplex_native.api_tts import ADAPTERS, ResponseTTS, Seed3Failure, TTSError, TTSTiming
 from omniduplex_native.api_tts_connections import SessionConnections, connection_scope
 from omniduplex_native.api_tts_profile import MAX_TEXT, SOCKET_PATH, parameter_rules, resolve_parameters
-from omniduplex_native.api_tts_routes import descriptor, resolver_from_env
+from omniduplex_native.api_tts_routes import TTSResolver, descriptor, resolver_from_env
+from omniduplex_native.api_resolver_cache import cache_lifespan
+from omniduplex_native.api_resolver_http import resolver_http_client
 
 INTERNAL_URL = "http://tts-api"
 MAX_MESSAGE = MAX_TEXT * 6 + 1024
@@ -76,8 +78,10 @@ def create_app(resolver, *, max_concurrent=4):
             otel_logs.emit("tts", "runtime.started")
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(120, connect=5),
-                                         trust_env=False, follow_redirects=False) as http:
+                                         trust_env=False, follow_redirects=False) as http, resolver_http_client() as resolver_http, cache_lifespan() as cache:
                 app.state.http = http
+                app.state.resolver_http = resolver_http
+                app.state.resolver_cache = cache
                 sweep = asyncio.create_task(sweep_idle())
                 try:
                     yield
@@ -137,8 +141,12 @@ def create_app(resolver, *, max_concurrent=4):
                 return
             lease = connections.begin(session)
             closing = asyncio.create_task(lease.closing.wait())
+            if "voice" in overrides and not isinstance(overrides["voice"], str):
+                raise ValueError("Invalid TTS voice")
             diagnostic.mark("resolver_start_ms")
-            resolution = asyncio.create_task(resolver.select(route, http, timing=diagnostic))
+            options = {"cache": ws.app.state.resolver_cache} if isinstance(resolver, TTSResolver) else {}
+            resolution = asyncio.create_task(resolver.select(route, ws.app.state.resolver_http, timing=diagnostic,
+                                                            compact=True, requested_voice=overrides.get("voice"), **options))
             await asyncio.wait((resolution, closing), return_when=asyncio.FIRST_COMPLETED)
             if closing.done():
                 outcome = "cancelled"
@@ -216,6 +224,10 @@ def create_app(resolver, *, max_concurrent=4):
             logger.info("API TTS completed provider=%s %s", provider, timings)
             await connections.finish(lease, True)
             lease = None
+            # This terminal metadata travels with this exact private Stage request.
+            # It cannot be inferred from round index, wall-clock logs or PCM.
+            from omniduplex_native.tts_performance import from_worker
+            timings.update(from_worker(diagnostic))
             await ws.send_json({"done": True, "timings": timings})
             outcome = "success"
         except (WebSocketDisconnect, OSError):
@@ -265,7 +277,12 @@ def create_app(resolver, *, max_concurrent=4):
                 otel_logs.emit("tts", "request.finished", outcome=outcome,
                                duration_ms=(time.monotonic() - started) * 1000)
 
-    return Starlette(routes=[Route("/health", health), Route("/status", status),
+    from omniduplex_native.api_resolver_prewarm import WarmupEndpoint, tts_input
+    warm = WarmupEndpoint(lambda app: app.state.resolver_cache if isinstance(resolver, TTSResolver) else None,
+        lambda app, route, voice, temporary: resolver.select(route, app.state.resolver_http, compact=True,
+                                                 requested_voice=voice, cache=temporary), tts_input)
+    return Starlette(routes=[Route("/resolver/prewarm", warm.endpoint, methods=["POST"]),
+                            Route("/health", health), Route("/status", status),
                              Route("/session/close", close_session, methods=["POST"]),
                              WebSocketRoute("/synthesize", synthesize)], lifespan=lifespan)
 

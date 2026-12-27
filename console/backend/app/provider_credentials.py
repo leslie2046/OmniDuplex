@@ -25,7 +25,25 @@ def _path(directory, issuer):
     return Path(directory) / (hashlib.sha256(issuer.encode()).hexdigest() + ".pem")
 
 
-def _key(directory, issuer, *, create=False):
+def _read_key_bytes(path):
+    if path.stat().st_mode & 0o077:
+        raise ValueError("Unsafe key file permissions")
+    return path.read_bytes()
+
+
+def key_fingerprint(directory, issuer):
+    """Fresh equality proof for the exact key bytes validated at admission.
+
+    Never returns key material. Missing, unreadable or unsafe files cannot
+    satisfy the lightweight path and must be checked by the normal resolver.
+    """
+    try:
+        return hashlib.sha256(_read_key_bytes(_path(directory, issuer))).digest()
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _key(directory, issuer, *, create=False, observe_key=None):
     path = _path(directory, issuer)
     try:
         if create and not path.exists():
@@ -49,11 +67,12 @@ def _key(directory, issuer, *, create=False):
                         pass
                 finally:
                     temporary.unlink(missing_ok=True)
-        if path.stat().st_mode & 0o077:
-            raise ValueError("Unsafe key file permissions")
-        private = serialization.load_pem_private_key(path.read_bytes(), password=None)
+        raw = _read_key_bytes(path)
+        private = serialization.load_pem_private_key(raw, password=None)
         if not isinstance(private, rsa.RSAPrivateKey) or private.key_size != 2048:
             raise ValueError("Invalid private key")
+        if observe_key is not None:
+            observe_key(hashlib.sha256(raw).digest())
         return private
     except (OSError, ValueError, TypeError):
         raise CredentialError("Provider credential key unavailable") from None
@@ -76,13 +95,13 @@ def encrypt(directory, issuer, provider_id, secret, *, create=False):
     return PREFIX + base64.b64encode(wrapped + nonce + payload).decode("ascii")
 
 
-def decrypt(directory, issuer, provider_id, ciphertext):
+def decrypt(directory, issuer, provider_id, ciphertext, *, observe_key=None):
     if not ciphertext:
         return ""
     try:
         if not ciphertext.startswith(PREFIX):
             raise ValueError
-        private = _key(directory, issuer)
+        private = _key(directory, issuer, observe_key=observe_key)
         data = base64.b64decode(ciphertext[len(PREFIX):], validate=True)
         offset = private.key_size // 8
         if len(data) < offset + NONCE_BYTES + 16:

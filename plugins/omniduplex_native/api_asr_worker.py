@@ -19,7 +19,7 @@ from omniduplex_native.api_capacity import Admission, DEFAULT_CAPACITY, capacity
 from omniduplex_native.api_request_metrics import RequestMetrics
 from omniduplex_native.api_asr import (ApiASRError, ApiASRTimeout, MAX_AUDIO_B64, MAX_RESPONSE, TIMEOUT,
                                         pcm_to_wav, transcribe, transcript)
-from omniduplex_native.api_asr_routes import asr_descriptor, resolver_from_env
+from omniduplex_native.api_asr_routes import ASRResolver, asr_descriptor, resolver_from_env
 from omniduplex_native.asr_model_profiles import streaming_model
 from omniduplex_native.api_asr_connections import ASRSessionConnections, session_scope, valid_session
 
@@ -81,10 +81,12 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None,
     @asynccontextmanager
     async def lifespan(app):
         async with otel_logs.worker_lifespan("asr")(app):
-            try:
-                yield
-            finally:
-                await connections.shutdown()
+            async with (resolver.lifespan() if isinstance(resolver, ASRResolver) else nullcontext(resolver)) as active:
+                app.state.resolver = active
+                try:
+                    yield
+                finally:
+                    await connections.shutdown()
 
     async def close_session(request):
         try:
@@ -137,7 +139,8 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None,
                     except ApiASRError:
                         outcome = "invalid"
                         return Response(status_code=400)
-                    text = await recognize_until_disconnect(request, resolver, route, wav, provider_transcribe,
+                    text = await recognize_until_disconnect(request, getattr(request.app.state, "resolver", resolver),
+                                                            route, wav, provider_transcribe,
                                                             observation=observation)
                     outcome = "success" if text else "empty"
                     return JSONResponse({"text": text}, headers={"Cache-Control": "no-store"})
@@ -180,6 +183,7 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None,
         work = watcher = closing = None
         lease = None
         settled_session = None
+        session = None
         phase = "worker_request"
         try:
             await websocket.accept()
@@ -197,7 +201,7 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None,
                     if not streaming_model(route["model_id"]):
                         raise ValueError
                     phase = "route_resolve"
-                    config = await resolver.select(route)
+                    config = await getattr(websocket.app.state, "resolver", resolver).select(route)
                 phase = "provider_stream"
                 if session is not None and provider_stream is None:
                     lease = connections.begin(session, session_scope(route, config))
@@ -295,13 +299,20 @@ def create_app(resolver, provider_transcribe=transcribe, *, max_concurrent=None,
                 await asyncio.gather(*tasks, return_exceptions=True)
                 if lease is not None:
                     await connections.finish(lease, False)
+                if phase == "route_resolve" and session is not None:
+                    await connections.retire_session(session)
                 if settled_session is not None and outcome not in ("success", "empty"):
                     await connections.close_session(settled_session)
             finally:
                 capacity.release()
                 observation.finish(outcome)
 
-    return Starlette(routes=[Route("/health", health), Route("/status", status),
+    from omniduplex_native.api_resolver_prewarm import WarmupEndpoint, route_input
+    from dataclasses import replace
+    warm = WarmupEndpoint(lambda app: getattr(app.state.resolver, "cache", None),
+        lambda app, route, _voice, temporary: replace(app.state.resolver, cache=temporary).select(route), route_input(asr_descriptor))
+    return Starlette(routes=[Route("/resolver/prewarm", warm.endpoint, methods=["POST"]),
+                            Route("/health", health), Route("/status", status),
                             Route("/transcribe", recognize, methods=["POST"]),
                             Route("/session/close", close_session, methods=["POST"]),
                             WebSocketRoute("/stream", stream_recognition)],

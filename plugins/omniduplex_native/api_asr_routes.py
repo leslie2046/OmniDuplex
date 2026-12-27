@@ -1,6 +1,7 @@
 """ASR authorization uses an ASR-only descriptor and private resolver token."""
 import asyncio
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from contextlib import asynccontextmanager
 import hashlib
 import json
 import os
@@ -8,6 +9,10 @@ import re
 from urllib.parse import urlsplit
 
 import httpx
+
+from omniduplex_native.api_resolver_http import request_client, ResolverTiming
+from omniduplex_native.api_resolver_cache import ResolverCache, cache_lifespan, cache_event, PROOF_HEADER
+from omniduplex_native.api_resolver_cache_policy import TTL_HEADER
 from omniduplex_native.api_asr import ASRConfig, ApiASRError, ApiASRTimeout
 from omniduplex_native.api_routes import verify, route_descriptor
 
@@ -73,6 +78,8 @@ class ASRResolver:
     endpoint: str = field(repr=False)
     token: str = field(repr=False)
     transport: object = field(default=None, repr=False, compare=False)
+    http_client: httpx.AsyncClient | None = field(default=None, repr=False, compare=False)
+    cache: ResolverCache | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self):
         u = urlsplit(self.endpoint)
@@ -82,16 +89,35 @@ class ASRResolver:
                 or not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", self.token)):
             raise ValueError("Invalid ASR resolver configuration")
 
+    @asynccontextmanager
+    async def lifespan(self):
+        async with request_client(transport=self.transport) as client, cache_lifespan() as cache:
+            yield replace(self, http_client=client, cache=cache)
+
     async def select(self, descriptor):
+        timing = ResolverTiming("asr")
+        ticket = None
         try:
             descriptor = asr_descriptor(descriptor)
-            async with asyncio.timeout(3):
-                async with httpx.AsyncClient(timeout=3, trust_env=False,
-                        follow_redirects=False, transport=self.transport) as client:
+            deadline = asyncio.get_running_loop().time() + 3
+            if self.cache is not None:
+                timing.mark("cache_wait_start_ms")
+                async with asyncio.timeout_at(deadline):
+                    ticket = await self.cache.acquire(descriptor)
+                timing.mark("cache_wait_end_ms")
+            headers = {"Authorization": "Bearer " + self.token, "Accept": "application/json"}
+            if ticket is not None:
+                headers.update(ticket.headers())
+            hit = False
+            proof = None
+            ttl_headers = ()
+            timing.mark("http_dispatch_ms")
+            async with asyncio.timeout_at(deadline):
+                async with request_client(self.http_client, transport=self.transport) as client:
                     async with client.stream("POST", self.endpoint, json=descriptor,
-                            headers={"Authorization": "Bearer " + self.token,
-                                     "Accept": "application/json"}) as response:
-                        if response.status_code != 200:
+                            headers=headers, extensions={"trace": timing.trace}) as response:
+                        timing.headers(response)
+                        if response.status_code not in (200, 204):
                             failure = ApiASRError("ASR model unavailable or stale")
                             failure.http_status = response.status_code
                             raise failure
@@ -100,6 +126,15 @@ class ASRResolver:
                             if len(raw) + len(chunk) > MAX_RESPONSE:
                                 raise ValueError
                             raw.extend(chunk)
+                        timing.mark("body_ms")
+                        timing.points["body_bytes"] = len(raw)
+                        hit = response.status_code == 204
+                        if hit:
+                            if ticket is None:
+                                raise ValueError
+                            raw = ticket.hit(response, raw)
+                        proof = response.headers.get(PROOF_HEADER)
+                        ttl_headers = response.headers.get_list(TTL_HEADER)
             value = json.loads(raw)
             if not isinstance(value, dict) or set(value) != {"descriptor", "config"} or value["descriptor"] != descriptor:
                 raise ValueError
@@ -111,11 +146,31 @@ class ASRResolver:
                     or config["model"] != descriptor["model_id"]
                     or config.get("parameters") != descriptor.get("parameters")):
                 raise ValueError
-            return ASRConfig(**config)
+            selected = ASRConfig(**config)
+            if ticket is not None:
+                ticket.check_current()
+                if not hit:
+                    ticket.commit(raw, config, proof, ttl_headers)
+                cache_event("asr", "hit" if hit else "full")
+            timing.outcome = "hit" if hit else "full"
+            timing.mark("validated_ms")
+            return selected
         except (TimeoutError, httpx.TimeoutException):
+            if ticket is not None:
+                ticket.invalidate()
             raise ApiASRTimeout("ASR resolver timeout") from None
+        except ApiASRError:
+            if ticket is not None:
+                ticket.invalidate()
+            raise
         except (httpx.HTTPError, ValueError, KeyError, TypeError, RecursionError):
+            if ticket is not None:
+                ticket.invalidate()
             raise ApiASRError("ASR resolver unavailable or invalid response") from None
+        finally:
+            if ticket is not None:
+                ticket.release()
+            timing.finish()
 
 
 def resolver_from_env():

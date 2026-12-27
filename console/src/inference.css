@@ -74,6 +74,10 @@
 .inferenceResponseMetrics strong { font-family:var(--od-font);font-variant-numeric:lining-nums tabular-nums;font-size:var(--od-title);font-weight:600;line-height:1.15;overflow-wrap:anywhere }
 .inferenceResponseMetrics strong small { display:inline;font:400 var(--od-caption)/1.2 var(--od-font) }
 .inferenceHistorySection { min-width:0 }
+.hostNetworkSection { display:grid;gap:var(--od-space-3);min-width:0;border-top:1px solid var(--od-line);padding-top:var(--od-space-3) }
+.hostNetworkMetrics { grid-template-columns:repeat(2,minmax(0,1fr)) }
+.hostNetworkSection .title { flex-wrap:wrap }
+.hostNetworkSection .title .tools { min-width:0;flex-wrap:wrap }
 .inferenceHistoryFilters { align-items:center;min-width:0 }
 .inferenceHistoryFilters .ant-select { min-width:0;max-width:100% }
 .inferenceHistoryCharts { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--od-gap);min-width:0 }

@@ -1,6 +1,6 @@
 """CPU-only worker for the API LLM stage and its private streaming transport."""
 import argparse
-from contextlib import aclosing
+from contextlib import aclosing, asynccontextmanager, nullcontext
 from dataclasses import asdict, dataclass
 import asyncio
 import json
@@ -18,7 +18,7 @@ from omniduplex_native.provider_observation import ProviderObservation
 from omniduplex_native.api_capacity import Admission, DEFAULT_CAPACITY, capacity_from_env
 from omniduplex_native.api_request_metrics import RequestMetrics
 from omniduplex_native.api_llm import ApiLLMError, ApiLLMTimeout, ApiLLMOutput, stream_chat
-from omniduplex_native.api_managed_routes import managed_route, resolver_from_env
+from omniduplex_native.api_managed_routes import ManagedResolver, managed_route, resolver_from_env
 
 SOCKET_PATH = "/run/omniduplex-api/worker/stage.sock"
 INTERNAL_URL = "http://llm-api"
@@ -38,6 +38,14 @@ def create_app(resolver, provider_stream=stream_chat, *, max_concurrent=None):
     from omniduplex_native.inference_capacity import report_loaded
     report_loaded(capacity.limit, "worker")
     metrics = RequestMetrics("llm")
+
+    @asynccontextmanager
+    async def lifespan(app):
+        async with otel_logs.worker_lifespan("llm")(app):
+            async with (resolver.lifespan() if isinstance(resolver, ManagedResolver) else nullcontext(resolver)) as active:
+                app.state.resolver = active
+                yield
+
     async def health(request):
         return Response(status_code=204)
 
@@ -91,7 +99,7 @@ def create_app(resolver, provider_stream=stream_chat, *, max_concurrent=None):
                     route = data.get("route")
                     if not managed_route(route):
                         raise ApiLLMError("Managed API route required")
-                    selected = await resolver.select(route)
+                    selected = await getattr(request.app.state, "resolver", resolver).select(route)
                 telemetry = ProviderObservation("llm", selected, "http",
                                                 private_inputs=(m.get("content") for m in messages if m.get("role") in ("system", "user", "tool")))
                 telemetry.start()
@@ -150,8 +158,14 @@ def create_app(resolver, provider_stream=stream_chat, *, max_concurrent=None):
 
         return OwnedResponse(events(), media_type="application/x-ndjson")
 
-    return Starlette(routes=[Route("/health", health), Route("/status", status), Route("/generate", generate, methods=["POST"])],
-                     lifespan=otel_logs.worker_lifespan("llm"))
+    from omniduplex_native.api_resolver_prewarm import WarmupEndpoint, route_input
+    from omniduplex_native.api_routes import route_descriptor
+    from dataclasses import replace
+    warm = WarmupEndpoint(lambda app: getattr(app.state.resolver, "cache", None),
+        lambda app, route, _voice, temporary: replace(app.state.resolver, cache=temporary).select(route), route_input(route_descriptor))
+    return Starlette(routes=[Route("/resolver/prewarm", warm.endpoint, methods=["POST"]),
+                            Route("/health", health), Route("/status", status), Route("/generate", generate, methods=["POST"])],
+                     lifespan=lifespan)
 
 
 async def stream_worker(endpoint, messages, *, tools=(), sampling=None, route=None):

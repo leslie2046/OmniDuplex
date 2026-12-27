@@ -12,7 +12,7 @@ from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
-from omniduplex_native.api_asr import ASRConfig
+from omniduplex_native.api_asr import ASRConfig, ApiASRError
 from omniduplex_native.api_asr_worker import create_app, RemoteASRStream
 from omniduplex_native.volcengine_asr import MODEL, ROOT, ENDPOINT, PARTIAL, COMPLETED
 
@@ -101,9 +101,14 @@ class ASRConnections(unittest.IsolatedAsyncioTestCase):
             assert kw["additional_headers"] == {"X-Api-Key":"fixture-key"}
             return connect(f"ws://127.0.0.1:{p}", **kw)
         class Resolver:
+            reject_once = False
             async def select(self, route):
+                if self.reject_once:
+                    self.reject_once = False
+                    raise ApiASRError("ASR model unavailable or stale")
                 return CONFIG
-        app = create_app(Resolver(), max_concurrent=2, provider_connector=connector, idle_seconds=.3)
+        self.resolver = Resolver()
+        app = create_app(self.resolver, max_concurrent=2, provider_connector=connector, idle_seconds=.3)
         self.worker = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0,
             lifespan="on", log_level="critical", access_log=False))
         self.task = asyncio.create_task(self.worker.serve())
@@ -144,6 +149,18 @@ class ASRConnections(unittest.IsolatedAsyncioTestCase):
                 return
             await asyncio.sleep(.01)
         self.fail("expected lifecycle transition not observed")
+
+    async def test_authorization_reject_retires_idle_without_tombstoning(self):
+        self.assertEqual((await self.turn("a"))[0], "句1-1")
+        self.assertEqual((await self.turn("b"))[0], "句2-1")
+        self.resolver.reject_once = True
+        with self.assertRaises(ConnectionClosed):
+            await self.turn("a")
+        await self.eventually(lambda: 1 in self.provider.closed)
+        self.assertNotIn(2, self.provider.closed)
+        self.assertEqual(self.provider.connections,2)
+        self.assertEqual((await self.turn("b"))[0], "句2-2")
+        self.assertEqual((await self.turn("a"))[0], "句3-1")
 
     async def test_same_scope_normal_commit_short_tail_retires_and_legacy(self):
         text1, _ = await self.turn("a", frames=15)  # exact 300ms

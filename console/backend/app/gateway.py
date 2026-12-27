@@ -15,14 +15,14 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosedOK, WebSocketException
 
 from .access import digest, lock_access, now
-from .api_binding import MANAGED_REF, Binding, is_local, resolve
+from .api_binding import MANAGED_REF, Binding, RouteValidation, is_local, resolve
 from .api_route_proof import attach, ASR_ROUTE_FIELD, ASR_ACK_FIELD
-from .asr_binding import resolve_asr
+from .asr_binding import resolve_asr, recheck_asr
 from .asr_parameters import is_stream_model, local_asr_model, validated_parameters, validated_local_asr
 from .api_route_proof import LOCAL_ASR_PROOF, LOCAL_ASR_ACK
 from types import SimpleNamespace
 from .api_route_proof import attach_tts, TTS_ACK_FIELD
-from .tts_catalog import TTSChoice, adapter_for, choice, resolve_tts, validate_choice
+from .tts_catalog import TTSChoice, adapter_for, choice, resolve_tts, recheck_tts, validate_choice
 from .config import Settings
 from .mcp_relay import McpRelay
 from .lifecycle import reserve, renew, RENEW_SECONDS
@@ -97,6 +97,8 @@ class Grant:
     key_generation: int = 0
     browser_user_id: int | None = None
     llm_profile: ModelProfile | None = field(default=None, repr=False)
+    asr_validation: RouteValidation | None = field(default=None, repr=False)
+    tts_validation: RouteValidation | None = field(default=None, repr=False)
 
 
 def active_apps(cfg):
@@ -149,11 +151,12 @@ def authorize(engine, cfg, socket):
         if (models and models[0] != app.model) or (app.provider_model_id is not None and binding is None):
             db.rollback()
             return None
-        asr = resolve_asr(db, cfg, app, binding) if app.asr_model_id else None
+        asr_validation, tts_validation = [], []
+        asr = resolve_asr(db, cfg, app, binding, observe_validation=asr_validation.append) if app.asr_model_id else None
         if app.asr_model_id and asr is None:
             db.rollback()
             return None
-        tts = resolve_tts(db, cfg, app, binding)
+        tts = resolve_tts(db, cfg, app, binding, observe_validation=tts_validation.append)
         if app.tts_model_id and tts is None:
             db.rollback()
             return None
@@ -213,7 +216,9 @@ def authorize(engine, cfg, socket):
             defaults["output_audio" if "output_text" in app.session_defaults else "output_text"] = True
         grant = Grant("ses_" + uuid4().hex, app.owner_id, app.id, app.version, app.model, upstream, key_id, sid,
                       defaults, binding, asr, tts, app.tts_parameters, tts_profile, key_generation=key_generation,
-                      browser_user_id=browser_user_id, llm_profile=llm_profile)
+                      browser_user_id=browser_user_id, llm_profile=llm_profile,
+                      asr_validation=asr_validation[0] if asr_validation else None,
+                      tts_validation=tts_validation[0] if tts_validation else None)
         sdk_user_ref = (digest(f"realtime-sdk-user:{app.id}:{sdk_user_id}")
                         if key_id and sdk_user_id != SDK_DEFAULT_USER else None)
         db.add(RealtimeSession(id=grant.id, user_id=app.owner_id, app_id=app.id,
@@ -248,8 +253,8 @@ def still_authorized(engine, cfg, grant):
             return (app is not None and (app.provider_model_id is None or grant.binding is not None)
                     and resolve(db, cfg, app) == grant.binding
                     and (not app.asr_model_id or grant.asr_binding is not None)
-                    and resolve_asr(db, cfg, app, grant.binding) == grant.asr_binding
-                    and resolve_tts(db, cfg, app, grant.binding) == grant.tts_binding)
+                    and recheck_asr(db, cfg, app, grant.binding, grant.asr_binding, grant.asr_validation)
+                    and recheck_tts(db, cfg, app, grant.binding, grant.tts_binding, grant.tts_validation))
         return True
 
 
@@ -554,7 +559,9 @@ async def relay(socket, upstream, engine, cfg, grant, wire=None):
                 if event["type"] in ("session.created", "session.updated", "response.done"):
                     raw = json.dumps(event, allow_nan=False, separators=(",", ":"))
             if not mcp:
-                await send_public(to_public(raw, grant.model, lambda item: trace.observe(item, received_tick)), event["type"])
+                await send_public(to_public(raw, grant.model, lambda item: trace.observe(item, received_tick),
+                                            parsed_audio=event if event["type"] == "response.output_audio.delta" else None),
+                                  event["type"])
                 await send_metrics()
                 continue
             async with mcp.lock:

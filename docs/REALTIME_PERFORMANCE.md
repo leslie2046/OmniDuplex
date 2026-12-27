@@ -148,6 +148,63 @@ dry-run 0 仅代表计划可行，并非实机验收。较多的缺测应先检�
 不要把 null 当低延迟，或比较不同实际准入并发分组。该工具不自动关闭 #263、#246、
 #298 等其他定量放行项；仍需按各项真实测量门槛独立验收。
 
+## P2 / P3：按实际状态分组及延迟分解（无需额外参数）
+
+沿用同一 `.env.test` 和 `python scripts/realtime-performance.py` 单命令，无需额外测试
+App、Key 或更改预算。不会为了补齐状态而自动清缓存、重启 Provider、调整 VAD 阈值、
+增加请求或等待冷却。想观察复用可在既有已授权预算内使用多轮；独立新 SDK 会话
+**不等于** Worker 配置缓存冷启动，第二轮也**不等于** Provider WS 已复用。
+
+- `report.json` 仍保留 version 2 及既有字段，新增 `performance_analysis.version=1`，
+  每轮的 `performance_analysis` 保留本轮实际观察和原因。原 turns/stages/summary.csv
+  列名和结构不改；新增 `milestones.csv`（每个原始样本的观测、状态/原因含失败）与
+  `analysis.csv`（相同 profile、请求及实际准入并发内的分组）。旧报告无新增字段时
+  属于 unknown，不能重新用轮序或缺字段猜状态。既有退出码/complete 仍指原核心指标
+  完整性；新增四状态覆盖单独以 `tts_state_coverage` 给出完成样本覆盖数、未观测状态，
+  不能由旧 complete 推定四状态全覆盖。
+- P2：仅从同一已经关联到输入和回复的 Native request Stage 5 观测，严格布尔
+  `omni_api_tts_config_cache_hit`（true 为经权威验证后真实缓存命中 warm；false 为实际
+  完整解析 cold/full，而非整个进程冷启动）、`omni_api_tts_ws_reused`（true 已实际复用，
+  false 已实际新建 Provider WebSocket）。缓存禁用、非 WS、旧端未上报等缺字段为 unknown；
+  不能从 SDK 会话、缓存/连接池的日志先后、未关联 Coordinator 标志或另一请求推断。
+  四组合 cold/fresh、cold/reused、warm/fresh、warm/reused 都会列出真实次数，包括零样本；
+  两维任一未知保留独立 unknown 分组。Native request 截断或同一回复有多次 Stage 5 观测，
+  保留逐请求观察，但不将其冒充唯一的一轮缓存/WS 状态。每组分开记录已计划、已开始、
+  成功、失败、拒绝、未运行、原因及成功样本 n/P50/P95；预热不进分位，失败即使有部分
+  毫秒值也不参与成功延迟分位。四态覆盖尚不足时不自动补跑。
+- P3：`client_offsets_ms` 是同一客户端单调时钟相对本轮 feed 起点的偏移。
+  按匹配非空最终 ASR 的唯一公开 input item ID 收集起音、speech_stopped、commit
+  及第一有效非 discarded partial；有多个候选、冲突/旧 ID 或最终识别缺失时，
+  相关精细指标为 null（仍保留既有客户端原始时间诊断和失败状态）。
+  首文字为本 socket 收到的有效音频转写 delta，首 PCM 为格式/长度/采样率通过检查后的
+  音频包，属于通过响应输入关联或准确 trace 确认的同一回复。
+  `client_speech_end_to_endpoint_ms`、`client_speech_end_to_commit_ms`、
+  `client_speech_end_to_asr_final_ms`、`client_endpoint_to_asr_final_ms`、
+  `client_endpoint_to_commit_ms`、`client_commit_to_asr_final_ms` 等是同一客户端的
+  收发差值，包含网络及消息投递；不是服务端 VAD、ASR 内部纯耗时。
+  `client_partial_lead_to_speech_end_ms` / `client_partial_lead_to_commit_ms` 为
+  partial 先于该边界时的非负领先量；如未先于该边界则 null，不把负数当延迟。
+  `asr_mode` 只有真实匹配的非空 partial 在 final 前到达，或同一完整 Native Stage0
+  生产端明确上报的严格布尔 `omni_asr_streaming` 才标 streaming/batch；缺 partial
+  **不能证明非流式**。若标志矛盾则 unknown。单独按真实模式分组比较；不同 ASR 模型、
+  具体验证条件或负载仍不能直接归因给流式本身。
+- `gateway_offsets_ms` 来自准确关联 trace 的 `trace_detail.gateway`，是另一条独立
+  monotonic 相对轴。可独立计算 Gateway endpoint→ASR final、首字→首音、创建→首音等；
+  原 Gateway TTFT/TTFA 仍从非空最终 ASR 到首有效输出，直接取原服务端指标。
+  response.created 可能先于 ASR final，此时 final→创建无非负时长（null）；保留真实偏移。
+- `worker_first_text_ms` / `worker_first_pcm_ms` / `worker_text_to_pcm_ms` 仅来自
+  对应 Stage5 已关联 Worker 计时字段，分别表示 Worker 请求起点到首段文本提交观察、
+  Worker 起点到首个有效 PCM 观察，以及同 Worker 两者间时长。不是 Provider 实际收到
+  文本时间，更不是客户端播放时间。多个 Stage5、截断或者无明确上报时 turn-level
+  Worker 指标 null；同源偏移与显式 duration 矛盾时不计算。所有 Native、Gateway、
+  客户端以及 Worker 相对轴分别呈现，不减不同来源的绝对时间、不将并行 Stage 直接相加，
+  不关联没有同一响应/input 的 Docker 日志，缺失不估算。实际失败 trace 如果在已观察
+  对应失败终态前已经送达也只保留精确关联的证据，不额外等待或重试。
+- 旧服务端仍可运行原性能测试，新分析依然只依据现有实际可见字段（unknown 不影响
+  原核心指标退出码）。P2/P3 的 Provider 缓存/复用/Worker 与实际 ASR mode 字段需部署
+  支持该正式 trace 观测契约的 Native/Gateway 后才能取得；本脚本自身不读取凭据、管理
+  接口、日志或新环境变量，不改变模型、VAD 或打断策略。
+
 ## 超时与准入排障
 
 正常结束和已知会话的异常退出都尝试发送 `session.close`，限时等待同会话的

@@ -168,6 +168,11 @@ class CascadeDataPlane(DuplexDataPlane):
             yield event(stage_role="tts", is_listen=False, text=state.speech, end_of_turn=False)
             state.speech = ""
         mm = getattr(output, "multimodal_output", None) or getattr(completion(output), "multimodal_output", None) or {}
+        if api_tts and finished and isinstance(mm, Mapping):
+            from omniduplex_native.tts_performance import sanitize
+            diagnostic = sanitize(mm.get("_omni_api_tts_performance"))
+            if diagnostic:
+                state.timing.stages.setdefault(str(stage), {}).update(diagnostic)
         audio = mm.get("audio") if isinstance(mm, Mapping) else None
         chunks = [] if audio is None else audio if isinstance(audio, (list, tuple)) else [audio]
         arrays = [np.asarray(chunk.detach().cpu().float().numpy() if hasattr(chunk, "detach") else chunk,

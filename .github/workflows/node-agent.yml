@@ -8,6 +8,7 @@ on:
       - '.env.*.example'
       - 'deploy/native/node-agent.yaml'
       - 'tests/test_node_agent.py'
+      - 'tests/test_host_network.py'
       - 'tests/test_stage_capacity_contract.py'
       - 'plugins/omniduplex_native/inference_capacity.py'
       - 'plugins/omniduplex_native/stage_capacity_contract.py'
@@ -32,6 +33,7 @@ jobs:
           python-version: '3.12'
       - run: |
           python -m unittest discover -s tests -p test_node_agent.py -v
+          python -m unittest discover -s tests -p test_host_network.py -v
           python -m unittest discover -s tests -p test_stage_capacity_contract.py -v
           python -m unittest discover -s tests -p test_stage_control.py -v
           python -m unittest discover -s tests -p test_wait_head_http.py -v
@@ -51,6 +53,12 @@ jobs:
           docker run -d --name node-agent-ci --read-only --cap-drop ALL --security-opt no-new-privileges -v node-agent-ci:/state -v "$PWD/deploy/native/node-agent.yaml:/etc/omniduplex/node-agent.yaml:ro" node-agent-ci
           docker exec node-agent-ci python -c 'import time; time.sleep(2)'
           docker exec node-agent-ci python -c 'import urllib.request; from pathlib import Path; token=Path("/state/omniduplex-stages/control/token").read_text().strip(); req=urllib.request.Request("http://127.0.0.1:8187/projects/omniduplex-stages/v1/control/health",headers={"Authorization":"Bearer "+token}); assert urllib.request.urlopen(req,timeout=5).status==200'
+      - name: Verify host network namespace and read-only binds
+        run: |
+          docker run --rm --pid host --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --mount type=bind,source=/proc/1/net/dev,target=/run/host-resources/net-dev,readonly \
+            --mount type=bind,source=/sys/class/net,target=/run/host-resources/net-class,readonly \
+            --entrypoint python node-agent-ci -c 'from host_network import HostNetworkSampler, parse_counters; from pathlib import Path; import time; root=Path("/run/host-resources"); s=HostNetworkSampler("a"*64); assert s.is_mounted(root/"net-dev") and s.is_mounted(root/"net-class"); assert parse_counters((root/"net-dev").read_text()).keys()==parse_counters(Path("/proc/1/net/dev").read_text()).keys(); s.sample(); time.sleep(1); result=s.sample(); assert all(x["rx_mbps"] is not None for x in result["current"]); assert set(x["name"] for x in result["current"])<=parse_counters((root/"net-dev").read_text()).keys()'
       - if: always()
         run: |
           docker rm -f node-agent-ci || true

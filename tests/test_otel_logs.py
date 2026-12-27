@@ -43,9 +43,14 @@ class LokiDeploymentAssetsTest(unittest.TestCase):
             filters = processors["filter/native_logs"]["logs"]["log_record"]
             self.assertIn('attributes["omniduplex.event"] != "provider.request.timing.finished"', filters[2])
             self.assertIn('attributes["omniduplex.event"] == "provider.request.timing.finished" and body != "API TTS worker phase timing finished"', filters)
+            self.assertIn('attributes["omniduplex.event"] != "provider.resolver.timing.finished"', filters[2])
+            self.assertIn('attributes["omniduplex.event"] == "provider.resolver.timing.finished" and body != "API worker resolver phase timing finished"', filters)
+            self.assertIn('attributes["omniduplex.event"] == "provider.resolver.timing.finished" and attributes["omniduplex.component"] != "asr" and attributes["omniduplex.component"] != "llm"', filters)
             statements = processors["transform/native_logs"]["log_statements"][1]["statements"]
             for field in otel_logs.TTS_TIMING_FIELDS:
                 self.assertIn('"omniduplex.tts_' + field + '"', statements[0])
+            for field in otel_logs.RESOLVER_TIMING_FIELDS:
+                self.assertIn('"omniduplex.resolver_' + field + '"', statements[0])
         self.assertEqual(loki["service"]["telemetry"], original["service"]["telemetry"])
         self.assertEqual(set(loki["service"]["pipelines"]), {"logs/native"})
         pipeline = loki["service"]["pipelines"]["logs/native"]

@@ -6,6 +6,7 @@ import json
 import re
 
 from sqlalchemy import select
+from types import SimpleNamespace
 
 from .models import ModelProvider, ProviderModel
 from .provider_presets import configured
@@ -52,7 +53,7 @@ def managed_binding(cfg, m, p):
                    cfg.cascade_managed_upstream, MANAGED_REF + m.id, identity)
 
 
-def available(db, cfg, model_id=None):
+def _llm_rows(db, cfg, model_id=None):
     if not cfg.cascade_managed_upstream:
         return
     query = (select(ProviderModel, ModelProvider)
@@ -61,7 +62,11 @@ def available(db, cfg, model_id=None):
                     ProviderModel.enabled, ProviderModel.kind == "llm"))
     if model_id is not None:
         query = query.where(ProviderModel.id == model_id)
-    for m, p in db.execute(query.order_by(ModelProvider.name, ProviderModel.alias, ProviderModel.id)):
+    yield from db.execute(query.order_by(ModelProvider.name, ProviderModel.alias, ProviderModel.id))
+
+
+def available(db, cfg, model_id=None):
+    for m, p in _llm_rows(db, cfg, model_id):
         binding = managed_binding(cfg, m, p)
         if binding is not None:
             yield binding
@@ -90,7 +95,61 @@ def resolve(db, cfg, app):
     return next(available(db, cfg, app.provider_model_id), None) if app.provider_model_id else None
 
 
-def managed_route_config(db, cfg, descriptor):
+def binding_is_current(db, cfg, binding, kind):
+    """Fresh scalar read, not an ORM identity-map hit or directory rebuild."""
+    return db.scalar(
+        select(ProviderModel.id).join(ModelProvider, ModelProvider.id == ProviderModel.provider_id)
+        .where(ModelProvider.issuer == cfg.oidc_issuer,
+               ModelProvider.id == binding.provider_id, ModelProvider.enabled,
+               ModelProvider.version == binding.provider_version, ModelProvider.connection_ref.is_(None),
+               ProviderModel.id == binding.id, ProviderModel.enabled,
+               ProviderModel.version == binding.model_version, ProviderModel.kind == kind,
+               ProviderModel.model_id == binding.model_id)
+    ) is not None
+
+
+def monitor_rows(db, cfg, binding, kind):
+    """Read current route metadata, deliberately excluding the voice snapshot."""
+    model_columns = (ProviderModel.id, ProviderModel.provider_id, ProviderModel.kind,
+                     ProviderModel.model_id, ProviderModel.alias, ProviderModel.version,
+                     ProviderModel.credential_ciphertext, ProviderModel.enable_thinking)
+    provider_columns = (ModelProvider.id, ModelProvider.issuer, ModelProvider.name,
+                        ModelProvider.preset_id, ModelProvider.base_url, ModelProvider.version,
+                        ModelProvider.connection_ref, ModelProvider.credential_ciphertext,
+                        ModelProvider.voice_catalog_ciphertext)
+    row = db.execute(
+        select(*model_columns, *provider_columns)
+        .join(ModelProvider, ModelProvider.id == ProviderModel.provider_id)
+        .where(ModelProvider.issuer == cfg.oidc_issuer,
+               ModelProvider.id == binding.provider_id, ModelProvider.enabled,
+               ModelProvider.version == binding.provider_version,
+               ProviderModel.id == binding.id, ProviderModel.enabled,
+               ProviderModel.version == binding.model_version, ProviderModel.kind == kind)
+    ).one_or_none()
+    if row is None:
+        return None
+    # Scalar projection cannot accidentally reuse an ORM identity-map row.
+    return (SimpleNamespace(**{col.key: value for col, value in zip(model_columns, row)}),
+            SimpleNamespace(**{col.key: value for col, value in zip(provider_columns, row[len(model_columns):])}))
+
+
+@dataclass(frozen=True)
+class RouteValidation:
+    # Authorization proof only, never a reusable credential or provider config.
+    metadata_digest: bytes = field(repr=False)
+    key_digest: bytes | None = field(default=None, repr=False)
+
+
+def validation_digest(m, p):
+    """Detect unversioned credential/metadata drift too; don't retain ciphertext."""
+    return hashlib.sha256(json.dumps([
+        p.issuer, p.id, p.name, p.version, p.preset_id, p.base_url, p.connection_ref,
+        p.credential_ciphertext, p.voice_catalog_ciphertext,
+        m.id, m.provider_id, m.kind, m.model_id, m.alias, m.version, m.credential_ciphertext, m.enable_thinking,
+    ], separators=(",", ":")).encode()).digest()
+
+
+def managed_route_config(db, cfg, descriptor, *, observe_validation=None):
     """Re-resolve the exact provider and model versions attached to the session."""
     if (not isinstance(descriptor, dict) or set(descriptor) != {"route", "connection_ref", "model_id"}
             or not all(isinstance(v, str) for v in descriptor.values())
@@ -101,27 +160,31 @@ def managed_route_config(db, cfg, descriptor):
     model_id = descriptor["connection_ref"][len(MANAGED_REF):]
     if not 1 <= len(model_id) <= 36:
         return None
-    binding = next(available(db, cfg, model_id), None)
+    rows = next(_llm_rows(db, cfg, model_id), None)
+    if rows is None:
+        return None
+    model, provider = rows
+    binding = managed_binding(cfg, model, provider)
     if (binding is None or binding.worker_route != descriptor["route"]
             or binding.connection_ref != descriptor["connection_ref"]
             or binding.model_id != descriptor["model_id"]):
         return None
-    provider = db.get(ModelProvider, binding.provider_id)
-    if (provider is None or provider.issuer != cfg.oidc_issuer
-            or not provider.enabled or provider.version != binding.provider_version):
-        return None
-    model = db.get(ProviderModel, binding.id)
-    if (model is None or model.provider_id != provider.id or not model.enabled
-            or model.version != binding.model_version or model.kind != "llm"
-            or model.model_id != binding.model_id):
-        return None
+    keys = []
+    options = {"observe_key": keys.append} if observe_validation is not None else {}
     try:
         if model.credential_ciphertext:
             key = decrypt(cfg.provider_key_dir, provider.issuer, model_identity(provider.id, model.id),
-                          model.credential_ciphertext)
+                          model.credential_ciphertext, **options)
         else:
-            key = decrypt(cfg.provider_key_dir, provider.issuer, provider.id, provider.credential_ciphertext)
+            key = decrypt(cfg.provider_key_dir, provider.issuer, provider.id, provider.credential_ciphertext, **options)
     except CredentialError:
         # Never fall back to the provider when an explicit override cannot be decrypted.
         return None
-    return managed_config(provider, model, key)
+    result = managed_config(provider, model, key)
+    # The original row pair came from the same authorized query. Check current
+    # issuer/enable/version before returning, not an ORM identity-map lookup.
+    if result is None or not binding_is_current(db, cfg, binding, "llm"):
+        return None
+    if observe_validation is not None:
+        observe_validation(binding, RouteValidation(validation_digest(model, provider), keys[0] if keys else None))
+    return result

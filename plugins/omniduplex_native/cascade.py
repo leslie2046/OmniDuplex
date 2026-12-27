@@ -585,6 +585,11 @@ class CascadeDuplexPlugin(DuplexModelPlugin):
             state.streaming_asr = True
             if runtime_config.get(ASR_INFO):
                 state.timing.seed_api_asr(payload.get("_api_asr_timing"))
+                # This is the successfully committed managed recognition, not a
+                # label inferred from whether a partial happened to arrive.
+                if state.timing.stages.get("0", {}).get("omni_api_asr_completed") is True:
+                    from omniduplex_native.asr_stream_binding import streaming_route
+                    state.timing.stages["0"]["omni_asr_streaming"] = streaming_route(runtime_config[ASR_INFO]) is not None
             capture = [] if state.stage_io is not None else None
             prompt = _chat_prompt(self.streaming_judge_spec, contextual_transcript(streaming_text, history), self.streaming_judge_config,
                                   **({"stage_io_capture": capture} if capture is not None else {}))
