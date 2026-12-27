@@ -212,7 +212,7 @@ async def generate(binding, signing_key, mode):
                         item = event.get("item")
                         status = event.get("event")
                         cid = next(iter(calls))
-                        accepted = (kind in ("conversation.item.created", "conversation.item.added", "conversation.item.done")
+                        accepted = (kind in ("conversation.item.added", "conversation.item.done")
                                     and isinstance(item, dict) and item.get("type") == "function_call_output"
                                     and item.get("call_id") == cid)
                         if kind == "duplex.function_call.settled" and isinstance(status, dict) and status.get("call_id") == cid:
@@ -231,8 +231,8 @@ async def generate(binding, signing_key, mode):
                         response_id = rid
                     if rid is not None and response_id is not None and rid != response_id:
                         return result("invalid_event")
-                    if kind in ("response.output_text.delta", "response.text.delta",
-                                "response.output_audio_transcript.delta", "response.audio_transcript.delta"):
+                    if kind in ("response.output_text.delta",
+                                "response.output_audio_transcript.delta"):
                         delta = event.get("delta")
                         if isinstance(delta, str) and delta:
                             if phase == "second" and (response_id is None or rid != response_id):

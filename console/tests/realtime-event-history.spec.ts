@@ -9,10 +9,10 @@ test('实时日志预览去除音频、图像和视频，保留协议 ID、文�
   const media=Buffer.from('synthetic media fixture').toString('base64')
   const input={type:'input_audio_buffer.append',event_id:'evt-1',audio:media,video_frames:[media]}
   const output={type:'response.output_audio.delta',response_id:'rsp-1',delta:media}
-  const legacy={type:'response.audio.delta',response_id:'rsp-2',delta:media}
+  const secondOutput={type:'response.output_audio.delta',response_id:'rsp-2',delta:media}
   append(history,input)
   append(history,output)
-  append(history,legacy)
+  append(history,secondOutput)
   append(history,{type:'provider.future',item:{content:[
     {type:'input_image',image_url:{url:'data:image/png;base64,'+media}},
     {type:'bytes',mime_type:'application/octet-stream',payload:media,bytes:23},
@@ -20,13 +20,13 @@ test('实时日志预览去除音频、图像和视频，保留协议 ID、文�
     {type:'output_text',text:'保留普通文本'},
     {type:'extension',source:'data:image/png;base64,'+media},
   ]}})
-  append(history,{type:'response.text.delta',response_id:'rsp-1',delta:'保留文字分片'})
+  append(history,{type:'response.output_text.delta',response_id:'rsp-1',delta:'保留文字分片'})
   append(history,{type:'error',error:{code:'bad_request',message:'参数不可用'}})
   const rows=history.snapshot()
   expect(JSON.stringify(rows)).not.toContain(media)
   expect(JSON.parse(rows[0].raw)).toEqual({type:input.type,event_id:'evt-1',audio:{omitted:'media',characters:media.length},video_frames:{omitted:'media',items:1}})
   expect(JSON.parse(rows[1].raw)).toEqual({type:output.type,response_id:'rsp-1',delta:{omitted:'media',characters:media.length}})
-  expect(JSON.parse(rows[2].raw)).toEqual({type:legacy.type,response_id:'rsp-2',delta:{omitted:'media',characters:media.length}})
+  expect(JSON.parse(rows[2].raw)).toEqual({type:secondOutput.type,response_id:'rsp-2',delta:{omitted:'media',characters:media.length}})
   expect(JSON.parse(rows[3].raw).item.content[1].bytes).toBe(23)
   expect(rows[3].raw).toContain('保留普通文本')
   expect(rows[4].raw).toContain('保留文字分片')

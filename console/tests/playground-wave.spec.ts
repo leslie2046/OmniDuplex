@@ -28,7 +28,7 @@ for(const [width,theme] of [[1440,'light'],[390,'dark'],[320,'light'],[1440,'dar
     await page.route('**/api/me/apps/wave-demo/mcp',r=>r.fulfill({json:{executor_enabled:true,tools:[]}}))
     await page.route('**/v1/realtime/tickets',r=>r.fulfill({status:204}))
     let send:(value:object)=>void=()=>{}
-    await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
+    await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
       send=value=>ws.send(JSON.stringify(value))
       ws.onMessage(raw=>{
         const event=JSON.parse(String(raw))
@@ -64,7 +64,7 @@ for(const [width,theme] of [[1440,'light'],[390,'dark'],[320,'light'],[1440,'dar
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
     const setGain=(value:number)=>page.evaluate(value=>(window as FakeMic).setWaveGain?.(value),value)
     const idle=await line.getAttribute('transform')
-    send({type:'response.audio.delta',response_id:'output-only',delta:Buffer.alloc(960,32).toString('base64')})
+    send({type:'response.output_audio.delta',response_id:'output-only',delta:Buffer.alloc(960,32).toString('base64')})
     await expect(wave).toHaveAttribute('data-active','false')
     await expect(line).toHaveAttribute('transform',idle!)
     await setGain(.2)

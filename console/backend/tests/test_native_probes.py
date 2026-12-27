@@ -39,10 +39,10 @@ def test_actual_generation_protocol(mode,case,expected):
             ws.send(json.dumps({"type":"error","error":{"message":"private backend detail"}}))
             return
         text="different" if case=="wrong" else marker
-        ws.send(json.dumps({"type":"response.text.delta","delta":text}))
+        ws.send(json.dumps({"type":"response.output_text.delta","delta":text}))
         if mode=="text_audio" and case!="no_audio":
             data="!!!" if case=="bad_audio" else base64.b64encode(bytes(320)).decode()
-            ws.send(json.dumps({"type":"response.audio.delta","delta":data}))
+            ws.send(json.dumps({"type":"response.output_audio.delta","delta":data}))
         ws.send(json.dumps({"type":"response.done","response":{"status":"failed" if case=="failed" else "completed"}}))
     with serve(upstream,"127.0.0.1",0) as server:
         thread=Thread(target=server.serve_forever,daemon=True)

@@ -246,6 +246,8 @@ class NoArgumentCLI(unittest.IsolatedAsyncioTestCase):
             profile = "local" if key == "Bearer "+PERF_LOCAL else "api"
             session = "fixture-session-"+profile
             first = json.loads(await ws.recv())["session"]
+            self.assertIn("protocol=od-v2&diagnostics=performance", ws.request.path)
+            self.assertEqual(first["output_modalities"], ["audio"])
             for kind in ("session.created", "session.updated"):
                 await ws.send(json.dumps({"type": kind, "session": {"id": session, **first}}))
             replied = False
@@ -264,7 +266,7 @@ class NoArgumentCLI(unittest.IsolatedAsyncioTestCase):
                     for row in (
                         {"type": "input_audio_buffer.speech_stopped", "item_id": inp},
                         {"type": "conversation.item.input_audio_transcription.completed", "item_id": inp, "transcript": "private"},
-                        {"type": "response.created", "response": {"id": rid}},
+                        {"type": "response.created", "response": {"id": rid, "output_modalities": ["audio"]}},
                         {"type": "response.output_audio.delta", "response_id": rid, "sample_rate_hz": 24000,
                          "delta": base64.b64encode(b"\x01\0"*100).decode()},
                         {"type": "response.done", "response": {"id": rid, "status": "completed"}},

@@ -102,7 +102,7 @@ def test_session_messages_are_owner_only_and_separate_from_trace(setup):
         writer.observe({"type":"response.done","response":{"id":"r","status":"completed"}})
         writer.observe({"type":"conversation.item.input_audio_transcription.completed","item_id":"mic","transcript":"语音"})
         writer.observe({"type":"response.created","input_item_id":"mic","response":{"id":"r2"}})
-        writer.observe({"type":"response.audio_transcript.done","response_id":"r2","transcript":"已收到"})
+        writer.observe({"type":"response.output_audio_transcript.done","response_id":"r2","transcript":"已收到"})
         writer.observe({"type":"response.done","response":{"id":"r2","status":"completed"}})
         assert "private " not in str(writer.drain())
         await writer.close()

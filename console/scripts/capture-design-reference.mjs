@@ -107,7 +107,7 @@ async function worker(w){
  if(e.type==='response.create'){
  const id='demo-response';const sid='rt-design-review';
  send({type:'response.created',response:{id,metadata:{duplex_event:{input_item_id:current}}}});
- send({type:'response.text.delta',response_id:id,delta:'预计多云。'});
+ send({type:'response.output_text.delta',response_id:id,delta:'预计多云。'});
  send({type:'response.done',response:{id,status:'completed'}});
  if(activeRow.id!=='playground-wait'){
  const ref=activeRow.id==='playground-unassociated'?'1'.repeat(64):createHash('sha256').update(sid+String.fromCharCode(0)+'input'+String.fromCharCode(0)+current).digest('hex');

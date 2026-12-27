@@ -135,8 +135,8 @@ async def generate(endpoint,model,mode):
                         return result("native_error")
                     if kind=="response.listen":
                         return result("no_response")
-                    if kind in ("response.output_text.delta","response.text.delta",
-                                "response.output_audio_transcript.delta","response.audio_transcript.delta"):
+                    if kind in ("response.output_text.delta",
+                                "response.output_audio_transcript.delta"):
                         delta=msg.get("delta")
                         if isinstance(delta,str) and delta:
                             if first_text is None and delta.strip():
@@ -144,7 +144,7 @@ async def generate(endpoint,model,mode):
                             output+=delta
                             if len(output)>4096:
                                 return result("output_limit")
-                    elif kind in ("response.output_audio.delta","response.audio.delta"):
+                    elif kind in ("response.output_audio.delta",):
                         delta=msg.get("delta") or msg.get("audio")
                         if isinstance(delta,str) and delta:
                             pcm=base64.b64decode(delta,validate=True)

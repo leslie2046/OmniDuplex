@@ -1,0 +1,78 @@
+"""Correct the pinned Realtime wire projection without changing turn ownership."""
+from omniduplex_native.patch_streaming_asr import edit
+
+RUNNER = "vllm_omni.engine.duplex.session.runner"
+EVENTS = "vllm_omni.engine.duplex.realtime_events"
+
+# Only the append branch emits unbound idle notices for every silent frame.
+# The explicit empty commit still emits its terminal decision/acknowledgement.
+RUNNER_EDITS = [(
+    '''                self.emit(
+                    {
+                        "type": "response.listen",
+                        "session_id": session.session_id,
+                        "epoch": session.epoch,
+                        "reason": "silence_or_noise",
+                    }
+                )
+                await self._maybe_commit_vad_turn(vad_result)''',
+    '''                # No public event per silent append: VAD edges and
+                # explicit commit/Judge decisions retain their own events.
+                await self._maybe_commit_vad_turn(vad_result)''',
+)]
+
+EVENT_EDITS = [
+    (
+        """    return [
+        ItemAdded(previous_item_id=previous_item_id, item=snapshot),
+        ItemCreated(previous_item_id=previous_item_id, item=snapshot),
+    ]""",
+        """    return [ItemAdded(previous_item_id=previous_item_id, item=snapshot)]""",
+    ),
+    (
+        '        return [ItemCreated(item=created_raw if isinstance(created_raw, Mapping) else {})]',
+        '        return []  # A malformed internal Item must not publish a legacy alias.',
+    ),
+    (
+        """    # vLLM-Omni does not expose a Realtime-specific quota budget; emit the
+    # terminal event with an empty list so clients that sequence on it work.
+    events.append(RateLimitsUpdated())""",
+        """    # No Realtime quota budget: do not emit an empty rate-limit event.""",
+    ),
+    (
+        """        if has_text:
+            _append_response_transcript(state, response_id, cast("str", text))
+""",
+        """        # The engine can emit text inside its audio-capable internal event
+        # even for a text-only response. Project the actual response modality,
+        # not model capability or the (possibly hot-updated) session modality.
+        projection = _response_state(state, response_id)
+        if projection is not None and not projection.audio_part_added and not has_audio_delta:
+            if has_text:
+                events.extend(_project(state, {**event, "type": "response.text.delta", "delta": text}))
+            if event.get("end_of_turn") is True:
+                events.extend(_project(state, {**event, "type": "response.done", "status": "completed",
+                    "status_details": {"type": "completed", "reason": event.get("finish_reason") or "stop"}}))
+            return events
+        if has_text:
+            _append_response_transcript(state, response_id, cast("str", text))
+""",
+    ),
+    (
+        """        # Keep the audio.delta + transcript.delta pair invariant even for
+        # text-less units so clients that treat the pair as unit-complete work.
+        if has_text or has_audio_delta:""",
+        """        # Audio packets are independently complete. Publish a transcript
+        # delta only when new text exists.
+        if has_text:""",
+    ),
+]
+
+
+def patch():
+    edit(RUNNER, RUNNER_EDITS)
+    edit(EVENTS, EVENT_EDITS)
+
+
+if __name__ == "__main__":
+    patch()

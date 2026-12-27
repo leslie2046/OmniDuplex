@@ -72,7 +72,7 @@ async def run(args):
                 event = await receive()
                 kind = event.get("type")
                 rid = event.get("response_id") or (event.get("response") or {}).get("id")
-                if kind in {"response.output_audio.delta", "response.audio.delta"} and rid:
+                if kind in {"response.output_audio.delta"} and rid:
                     raw = base64.b64decode(event.get("delta") or event.get("audio") or "", validate=True)
                     if not raw:
                         continue

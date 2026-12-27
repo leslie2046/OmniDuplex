@@ -31,7 +31,7 @@ test('应用列表可按 App ID 搜索，快速接入可复制同源地址',asyn
   await expect(page.getByRole('link',{name:'查看接入文档'})).toHaveAttribute('href','/guide/app_local')
   await expect(page.getByRole('button',{name:/^(Python|Node\.js|复制示例)$/})).toHaveCount(0)
   await expect(page.locator('pre')).toHaveCount(0)
-  const address='ws://127.0.0.1:4173/v1/realtime?model=cascade'
+  const address='ws://127.0.0.1:4173/v1/realtime?model=cascade&protocol=od-v2'
   await expect(page.getByText(address,{exact:true})).toBeVisible()
   await expectResponsiveLayout()
   await page.getByRole('button',{name:'复制地址'}).press('Enter')

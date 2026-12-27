@@ -4,11 +4,12 @@ import {request,type Session} from './client'
 import {appModes,canConnectApp} from './app-modes'
 import type {Schema} from './api-contract'
 import {navigate} from './router'
+import {realtimeGatewayUrl} from './realtime-wire'
 import './apps.css'
 
 const functionSample=JSON.stringify({
   type:'session.update',
-  session:{tools:[{type:'function',name:'open_ticket',description:'打开工单页面',
+  session:{type:'realtime',tools:[{type:'function',name:'open_ticket',description:'打开工单页面',
     parameters:{type:'object',properties:{},required:[]}}]}
 },null,2)
 
@@ -17,11 +18,7 @@ export default function DeveloperGuide({session,appId}:{session:Session;appId?:s
   const apps=list.data??[]
   const current=appId?apps.find(app=>app.id===appId):apps.find(app=>app.owner_id===session.user.id)??apps[0]
   if(list.isPending)return <Spin/>
-  const url=current&&canConnectApp(current)?new URL('/v1/realtime',location.origin):null
-  if(url&&current){
-    url.protocol=location.protocol==='https:'?'wss:':'ws:'
-    url.searchParams.set('model',current.model)
-  }
+  const url=current&&canConnectApp(current)?realtimeGatewayUrl(location.origin,current.model):null
   const example=url?url.toString()+'\nAuthorization: Bearer <APP_API_KEY>':''
   const own=current?.owner_id===session.user.id
   return <>

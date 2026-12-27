@@ -34,14 +34,14 @@ function transport() {
   let turns=0
   let currentInput=''
   return {
-    install:(page:Page,autoStart=true)=>page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
+    install:(page:Page,autoStart=true)=>page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
       emit=e=>ws.send(JSON.stringify(e))
       end=(code,reason)=>ws.close({code,reason})
       ws.onMessage(raw=>{
         const e=JSON.parse(String(raw))
         received.push(e)
         if(e.type==='session.update'){
-          emit({type:'session.created',session:{modalities:['audio']}})
+          emit({type:'session.created',session:{type:'realtime',output_modalities:['audio']}})
           audio=e.session.extra_body.console_playground_mode.audio
           if(autoStart)emit(playgroundOpened(e))
         }
@@ -49,8 +49,8 @@ function transport() {
         if(e.type==='response.create'){
           const id='reply-'+(++turns)
           emit({type:'response.created',response:{id,metadata:{duplex_event:{input_item_id:currentInput}}}})
-          emit({type:'response.output_text.delta',response_id:id,delta:'回答 '+turns})
-          if(audio){synth++;emit({type:'response.audio.delta',response_id:id,delta:pcm})}
+          emit({type:audio?'response.output_audio_transcript.delta':'response.output_text.delta',response_id:id,delta:'回答 '+turns})
+          if(audio){synth++;emit({type:'response.output_audio.delta',response_id:id,delta:pcm})}
           emit({type:'response.done',response:{id,status:'completed'}})
         }
       })
@@ -91,7 +91,12 @@ for(const input of ['voice','text'])
       await page.getByRole('button',{name:'开始通话',exact:true}).click()
       await expect.poll(()=>upstream.frames('session.update').length).toBe(1)
       const open=upstream.frames('session.update')[0]
-      expect(open.session.modalities).toEqual(audio?['text','audio']:['text'])
+      expect(open.session.type).toBe('realtime')
+      expect(open.session.output_modalities).toEqual(audio?['audio']:['text'])
+      if(input==='voice'||audio)expect(open.session.audio).toEqual({
+        input:{format:{type:'audio/pcm',rate:16000}},output:{format:{type:'audio/pcm',rate:24000}},
+      })
+      expect(open.session).not.toHaveProperty('modalities')
       expect(open.session.turn_detection===null).toBe(input==='text')
       await expect(page.getByRole('combobox',{name:'输入模式'})).toBeDisabled()
       // session.created is not the authority for effective modalities.
@@ -141,7 +146,7 @@ for (const startsWithAudio of [true,false])
     await expect(page.getByRole('button',{name:'结束通话',exact:true})).toBeVisible()
     expect(upstream.frames('session.update')).toHaveLength(1)
     expect(upstream.frames('session.update')[0].session).toMatchObject({
-      modalities:startsWithAudio?['text','audio']:['text'],
+      output_modalities:startsWithAudio?['audio']:['text'],
       turn_detection:null,
       extra_body:{tts_speaker:'Serena',tts_instruct:'温柔朗读'},
     })
@@ -188,7 +193,7 @@ test('API ASR 空转写只结束空占位，连接保留且下一条回复能播
   expect(upstream.frames('playback.ack')).toHaveLength(0)
   upstream.emit({type:'response.created',response:{id:'valid-asr'}})
   upstream.emit({type:'response.output_text.delta',response_id:'valid-asr',delta:'下一轮正常回复'})
-  upstream.emit({type:'response.audio.delta',response_id:'valid-asr',delta:pcm})
+  upstream.emit({type:'response.output_audio.delta',response_id:'valid-asr',delta:pcm})
   upstream.emit({type:'response.done',response:{id:'valid-asr',status:'completed'}})
   await expect(log).toContainText('下一轮正常回复')
   await expect(log.locator('.pgBubble')).toHaveCount(1)
@@ -207,13 +212,13 @@ test('匹配确认才更新小喇叭，旧回复继续播而下一次不要求�
   await expect(page.getByRole('button',{name:'结束通话',exact:true})).toBeVisible()
   const speaker=page.getByRole('button',{name:'语音输出'})
   upstream.emit({type:'response.created',response:{id:'old'}})
-  upstream.emit({type:'response.audio.delta',response_id:'old',delta:longPcm})
+  upstream.emit({type:'response.output_audio.delta',response_id:'old',delta:longPcm})
   await speaker.click()
   await expect(speaker).toHaveAttribute('aria-busy','true')
   const request=upstream.frames('console.output.update')[0]
   expect(request.audio).toBe(false)
   await expect(speaker).toHaveAttribute('aria-pressed','true')
-  upstream.emit({type:'session.updated',session:{modalities:['text']},
+  upstream.emit({type:'session.updated',session:{type:'realtime',output_modalities:['text']},
     console_playground_output:{request_id:'pg-00000000-0000-0000-0000-000000000000',audio:false,can_update:true}})
   await speaker.evaluate(el=>(el as HTMLButtonElement).click())
   expect(upstream.frames('console.output.update')).toHaveLength(1)
@@ -428,7 +433,7 @@ test('混合预演：仅文本＋语音使用缓冲，热关闭时旧的待播�
   await expect(page.getByRole('button',{name:'结束通话',exact:true})).toBeVisible()
   const speaker=page.getByRole('button',{name:'语音输出'})
   upstream.emit({type:'response.created',response:{id:'held-old'}})
-  upstream.emit({type:'response.audio.delta',response_id:'held-old',delta:pcm})
+  upstream.emit({type:'response.output_audio.delta',response_id:'held-old',delta:pcm})
   await expect(page.locator('html')).toHaveAttribute('data-held-playback-timer','1')
   expect(upstream.frames('playback.ack')).toEqual([])
   await speaker.click()
@@ -453,7 +458,7 @@ for(const failure of [
   const frames:{type:string;item?:{id?:string};response_id?:string}[]=[]
   let emit=(_event:object)=>{}
   let connections=0
-  await page.routeWebSocket('**/v1/realtime?model=cascade',ws=>{
+  await page.routeWebSocket('**/v1/realtime?model=cascade&protocol=od-v2&diagnostics=performance%2Cmcp',ws=>{
     connections++
     emit=event=>ws.send(JSON.stringify(event))
     ws.onMessage(raw=>{
@@ -481,7 +486,7 @@ for(const failure of [
     response:{id,status:'failed',status_details:{reason:code}}})
   const first=failure.code
   await start('第一轮','failed-turn',1)
-  emit({type:'response.audio.delta',response_id:'failed-turn',delta:pcm})
+  emit({type:'response.output_audio.delta',response_id:'failed-turn',delta:pcm})
   emit({type:'error',error:{code:first}})
   failed('failed-turn',first)
   await expect(page.getByRole('log')).toContainText(failure.notice)
@@ -490,10 +495,10 @@ for(const failure of [
 
   await start('第二轮','good-turn',2)
   failed('failed-turn',first)
-  emit({type:'response.audio.delta',response_id:'failed-turn',delta:pcm})
+  emit({type:'response.output_audio.delta',response_id:'failed-turn',delta:pcm})
   await expect(send).toBeDisabled()
   emit({type:'response.output_text.delta',response_id:'good-turn',delta:'有效的下一轮'})
-  emit({type:'response.audio.delta',response_id:'good-turn',delta:pcm})
+  emit({type:'response.output_audio.delta',response_id:'good-turn',delta:pcm})
   emit({type:'response.done',response:{id:'good-turn',status:'completed'}})
   await expect.poll(acked).toEqual(['good-turn'])
   await expect(page.getByRole('log')).toContainText('有效的下一轮')

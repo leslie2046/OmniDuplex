@@ -38,13 +38,10 @@ STAGE_FIELDS = {
 TOKEN_FIELDS = {"omni_llm_input_tokens", "omni_llm_output_tokens"}
 FIRST_FIELDS = {"omni_observed_submit_ms", "omni_observed_first_ms", "omni_codec_first_ms",
                 "omni_codec_recv_ms", "serving_time_to_first_output_ms"}
-TEXT_EVENTS = {"response.output_text.delta", "response.text.delta",
-               "response.output_audio_transcript.delta", "response.audio_transcript.delta"}
+TEXT_EVENTS = {"response.output_text.delta", "response.output_audio_transcript.delta"}
 TEXT_DONE = {kind.removesuffix("delta") + "done" for kind in TEXT_EVENTS}
-AUDIO_EVENTS = {"response.output_audio.delta", "response.audio.delta"}
-ASR_EVENTS = {"conversation.item.input_audio_transcription.completed",
-              "conversation.item.input_audio_transcription.done",
-              "input_audio_transcript.done", "asr.transcript"}
+AUDIO_EVENTS = {"response.output_audio.delta"}
+ASR_EVENTS = {"conversation.item.input_audio_transcription.completed"}
 
 
 def identifier(value):
@@ -404,7 +401,7 @@ class Collector:
             if any(isinstance(event.get(k), str) and event[k].strip() for k in ("text", "delta", "transcript")):
                 row.saw_output_or_error = True
         if (t == "response.speak"
-                or t in AUDIO_EVENTS and (event.get("delta") or event.get("audio"))
+                or t in AUDIO_EVENTS and event.get("delta")
                 or t in {"response.output_item.added", "response.output_item.done"} and substantive_item(event.get("item"))
                 or t in {"response.content_part.added", "response.content_part.done"} and substantive_part(event.get("part"))):
             row.saw_output_or_error = True
@@ -414,7 +411,7 @@ class Collector:
             if isinstance(delta, str) and delta.strip():
                 row.first_text = stamp
         if t in AUDIO_EVENTS and row.first_audio is None:
-            data = event.get("delta") or event.get("audio")
+            data = event.get("delta")
             if (isinstance(data, str) and data and len(data) % 4 == 0
                     and re.fullmatch(r'[A-Za-z0-9+/]+={0,2}', data)):
                 size = len(data) // 4 * 3 - (2 if data.endswith('==') else 1 if data.endswith('=') else 0)
