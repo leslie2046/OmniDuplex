@@ -110,6 +110,148 @@ class Units(unittest.TestCase):
         self.assertIsNone(local["stages"][0]["total_ms"]["p95_ms"])
         self.assertEqual(bench.describe([1, 2, 3])["p95_ms"], 3)
 
+    def test_cache_ws_classification_is_observation_not_round(self):
+        observed=[]
+        for cache_hit in (False,True):
+            for ws_reused in (False,True):
+                value=trace("api")
+                detail=value["trace_detail"]
+                detail["gateway"]={"endpoint_ms":0,"input_ms":30,"response_created_ms":10,
+                    "first_text_ms":60,"first_audio_ms":120,"response_end_ms":150}
+                stage=detail["native_requests"][0]["stages"]["5"]
+                stage.update(omni_api_tts_config_cache_hit=cache_hit,omni_api_tts_ws_reused=ws_reused,
+                    omni_api_tts_provider_first_text_ms=100,omni_api_tts_provider_first_audio_ms=250,
+                    omni_api_tts_provider_text_to_audio_ms=150)
+                result=bench.match_trace("api",value,"raw-response-secret","raw-input-secret")
+                a=result["performance_analysis"]
+                self.assertEqual(a["config_cache"],"warm" if cache_hit else "cold")
+                self.assertEqual(a["provider_ws"],"reused" if ws_reused else "fresh")
+                self.assertEqual(a["milestones_ms"]["worker_text_to_pcm_ms"],150)
+                self.assertEqual(a["milestones_ms"]["gateway_endpoint_to_asr_final_ms"],30)
+                self.assertIsNone(a["milestones_ms"]["gateway_asr_final_to_response_created_ms"])
+                # All four cases share the SAME client round: ordinal is
+                # not a cache or provider connection observation.
+                observed.append({"sample":len(observed)+1,"profile":"api","requested_concurrency":4,
+                    "admitted_concurrency":4,"round":1,"client":len(observed)+1,"warmup":False,
+                    "outcome":"completed","reason":None,"e2e_ttfa_estimate_ms":(len(observed)+1)*100,
+                    **result})
+        report=bench.analysis_summary(observed)
+        self.assertEqual(report["tts_state_coverage"][0]["status"],"complete")
+        self.assertEqual(len(report["tts_state_coverage"][0]["observed_completed_states"]),4)
+        groups=report["groups"]
+        states=[g for g in groups if g["cohort"]=="tts_state"]
+        self.assertEqual([(g["config_cache"],g["provider_ws"],g["completed"]) for g in states],
+            [("cold","fresh",1),("cold","reused",1),("warm","fresh",1),("warm","reused",1)])
+        self.assertEqual([g["metrics"]["e2e_ttfa_estimate_ms"]["p50_ms"] for g in states],[100,200,300,400])
+        self.assertTrue(all(g["metrics"]["worker_text_to_pcm_ms"]["n"]==1 for g in states))
+        self.assertNotIn("secret",json.dumps(groups))
+        self.assertNotIn("untrusted",json.dumps(groups))
+
+    def test_missing_invalid_multiple_requests_and_old_report_unknown(self):
+        data=trace("api")
+        stage=data["trace_detail"]["native_requests"][0]["stages"]["5"]
+        stage.update(omni_api_tts_config_cache_hit="hit",omni_api_tts_ws_reused=0,
+            omni_api_tts_provider_first_text_ms=20,omni_api_tts_provider_first_audio_ms=10,
+            omni_api_tts_provider_text_to_audio_ms=1,secret="private")
+        a=bench.match_trace("api",data,"raw-response-secret","raw-input-secret")["performance_analysis"]
+        self.assertEqual((a["config_cache"],a["provider_ws"]),("unknown","unknown"))
+        self.assertIsNone(a["milestones_ms"]["worker_first_pcm_ms"])
+        self.assertNotIn("private",json.dumps(a))
+        stage.update(omni_api_tts_config_cache_hit=False,omni_api_tts_ws_reused=True)
+        data["trace_detail"]["native_requests_truncated"]=True
+        a=bench.match_trace("api",data,"raw-response-secret","raw-input-secret")["performance_analysis"]
+        self.assertEqual(a["tts_state_evidence"],"native_requests_incomplete")
+        self.assertEqual(a["config_cache"],"unknown")
+        data["trace_detail"]["native_requests_truncated"]=False
+        data["trace_detail"]["native_requests"].append({"request_ref":"b"*64,"stages":{"5":stage}})
+        a=bench.match_trace("api",data,"raw-response-secret","raw-input-secret")["performance_analysis"]
+        self.assertEqual(a["tts_state_evidence"],"multiple_stage5_requests")
+        self.assertEqual(len(a["native_tts_requests"]),2)
+        self.assertEqual(a["provider_ws"],"unknown")
+        self.assertNotIn("performance_analysis",bench.match_trace("api",data,"raw-response-secret","wrong"))
+        old={"sample":1,"profile":"api","requested_concurrency":1,"admitted_concurrency":1,
+             "round":50,"warmup":False,"outcome":"completed","reason":None,"e2e_ttfa_estimate_ms":100}
+        failed={**old,"sample":2,"round":51,"outcome":"failed","reason":"timeout","e2e_ttfa_estimate_ms":1}
+        warmup={**old,"sample":3,"warmup":True,"e2e_ttfa_estimate_ms":9000}
+        report=bench.analysis_summary([old,failed,warmup])
+        self.assertEqual(report["tts_state_coverage"][0]["status"],"NOT_OBSERVED")
+        self.assertEqual(report["tts_state_coverage"][0]["unknown_attempts"],2)
+        groups=report["groups"]
+        states=[g for g in groups if g["cohort"]=="tts_state"]
+        self.assertEqual(len(states),5)
+        self.assertTrue(all(g["attempts"]==0 and g["metrics"]["e2e_ttfa_estimate_ms"]["p95_ms"] is None for g in states[:4]))
+        unknown=states[-1]
+        self.assertEqual((unknown["config_cache"],unknown["provider_ws"]),("unknown","unknown"))
+        self.assertEqual((unknown["attempts"],unknown["completed"],unknown["metrics"]["e2e_ttfa_estimate_ms"]["n"]),(2,1,1))
+        self.assertEqual(unknown["outcomes"],{"completed":1,"failed":1})
+        self.assertEqual(unknown["metrics"]["e2e_ttfa_estimate_ms"]["p95_ms"],100)
+
+    def test_owned_partial_and_client_timing_no_clock_or_id_mix(self):
+        owned=bench.OwnedInputMilestones()
+        def event(kind,t,item="current",**attrs):owned.observe({"type":kind,"item_id":item,**attrs},t)
+        event("input_audio_buffer.speech_started",1.1)
+        event("input_audio_buffer.speech_stopped",1.3,"late-other")
+        event("input_audio_buffer.speech_stopped",1.7)
+        event("input_audio_buffer.committed",1.8)
+        event("conversation.item.input_audio_transcription.partial",1.2,"late-other",revision=1,
+              discarded=False,partial_transcript="private other")
+        event("conversation.item.input_audio_transcription.partial",1.35,revision=1,discarded=False,
+              partial_transcript="private text")
+        # Conflicting public item aliases are ignored.
+        event("input_audio_buffer.committed",1.1,input_item_id="foreign")
+        stamps={"first_send":1.0,"speech_end":1.5,"asr_final":2,"analysis_asr_final":2,"response_created":1.9,
+                "first_text":2.2,"first_valid_pcm":2.3,"done":2.5}
+        row={"profile":"api","performance_analysis":bench.blank_analysis("api")}
+        bench.finish_analysis(row,1,stamps,owned,"current",set(),{"current"})
+        a=row["performance_analysis"];m=a["milestones_ms"]
+        self.assertEqual(a["asr_mode"],"streaming")
+        self.assertEqual(a["asr_mode_evidence"],"matched_public_partial")
+        self.assertEqual(m["client_speech_end_to_endpoint_ms"],200)
+        self.assertEqual(m["client_speech_end_to_commit_ms"],300)
+        self.assertEqual(m["client_commit_to_asr_final_ms"],200)
+        self.assertEqual(m["client_partial_lead_to_speech_end_ms"],150)
+        self.assertEqual(m["client_asr_final_to_first_text_ms"],200)
+        self.assertEqual(m["client_first_text_to_first_pcm_ms"],100)
+        self.assertIsNone(m["gateway_endpoint_to_asr_final_ms"])
+        self.assertNotIn("private",json.dumps(row))
+        empty={"profile":"api"}
+        bench.finish_analysis(empty,1,stamps,bench.OwnedInputMilestones(),"current",set(),{"other"})
+        self.assertEqual(empty["performance_analysis"]["asr_mode"],"unknown")
+        self.assertIsNone(empty["performance_analysis"]["milestones_ms"]["client_asr_final_to_first_text_ms"])
+        # Explicit batch cannot be invented from no partial; actual server
+        # flag plus a contradictory same-input partial is marked unknown.
+        batch=trace("api")
+        batch["trace_detail"]["native_requests"][0]["stages"]["0"]["omni_asr_streaming"]=False
+        match=bench.match_trace("api",batch,"raw-response-secret","raw-input-secret")
+        self.assertEqual(match["performance_analysis"]["asr_mode"],"batch")
+        row={"profile":"api",**match}
+        bench.finish_analysis(row,1,stamps,owned,"current",set(),{"current"})
+        self.assertEqual(row["performance_analysis"]["asr_mode_evidence"],"conflicting_observations")
+        self.assertEqual(row["performance_analysis"]["asr_mode"],"unknown")
+        for prior,refs,reason in (({"current"},{"current"},"reused_or_unconfirmed_input"),
+                                  (set(),{"other"},"conflicting_response_ownership")):
+            row={"profile":"api",**bench.match_trace("api",batch,"raw-response-secret","raw-input-secret")}
+            bench.finish_analysis(row,1,stamps,owned,"current",prior,refs)
+            self.assertEqual(row["performance_analysis"]["trace_association"],reason)
+            self.assertEqual(row["performance_analysis"]["config_cache"],"unknown")
+            self.assertIsNone(row["performance_analysis"]["milestones_ms"]["gateway_endpoint_to_asr_final_ms"])
+        event("conversation.item.input_audio_transcription.partial",1.45,revision=2,discarded=True,
+              partial_transcript="")
+        discarded={"profile":"api"}
+        bench.finish_analysis(discarded,1,stamps,owned,"current",set(),{"current"})
+        self.assertFalse(discarded["performance_analysis"]["partial_observed"])
+
+    def test_failed_trace_before_terminal_keeps_observed_state_not_latency(self):
+        data=trace("api")
+        data["status"]="failed"
+        stage=data["trace_detail"]["native_requests"][0]["stages"]["5"]
+        stage.update(omni_api_tts_config_cache_hit=True,omni_api_tts_ws_reused=False)
+        a=bench.matched_failed_analysis("api",[data],"raw-response-secret","raw-input-secret","failed")
+        self.assertEqual((a["config_cache"],a["provider_ws"]),("warm","fresh"))
+        self.assertIsNone(bench.matched_failed_analysis("api",[data],"other","raw-input-secret","failed"))
+        self.assertIsNone(bench.matched_failed_analysis("api",[data],"raw-response-secret","raw-input-secret","cancelled"))
+        self.assertNotIn("secret",json.dumps(a))
+
     def test_bounded_plan_and_url(self):
         args = SimpleNamespace(concurrency=[1, 2], warmup=1, repeats=2, max_turns=17)
         f = bench.Fixture(b"\x01\0"*2, 1, 1)
@@ -220,6 +362,16 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
                                    "content_index":0,"partial_transcript":"private draft","revision":1,"discarded":False},
                                   {"type":"conversation.item.input_audio_transcription.partial","item_id":inp,
                                    "content_index":0,"partial_transcript":"private revised draft","revision":2,"discarded":False}] if profile == "api" else []
+                        observed_trace=trace(profile,rid,inp,session)
+                        if profile=="api":
+                            stage=observed_trace["trace_detail"]["native_requests"][0]["stages"]["5"]
+                            # Four combinations deliberately independent of SDK
+                            # reuse: even the third round may open a new WS.
+                            stage.update(omni_api_tts_config_cache_hit=round_index==3,
+                                omni_api_tts_ws_reused=index==2,
+                                omni_api_tts_provider_first_text_ms=100,
+                                omni_api_tts_provider_first_audio_ms=250,
+                                omni_api_tts_provider_text_to_audio_ms=150)
                         events=partials+[{"type":"input_audio_buffer.speech_stopped","audio_end_ms":20,"item_id":inp},
                                 {"type":"input_audio_buffer.committed","item_id":inp,"previous_item_id":None,
                                  "event":{"type":"input.committed","realtime_item_id":inp}},
@@ -236,7 +388,7 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
                                 {"type":"response.output_audio_transcript.done","response_id":rid,"item_id":"private-output",
                                  "output_index":0,"content_index":0,"transcript":"private"},
                                 {"type":"response.done","response_id":rid,"response":{"id":rid,"status":"completed","output":[]}},
-                                {"type":"console.performance.response","trace":trace(profile,rid,inp,session)}]
+                                {"type":"console.performance.response","trace":observed_trace}]
                         for e in events:
                             await ws.send(json.dumps(e))
                         replied=True
@@ -274,6 +426,15 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(r["outcome"]=="completed" and r["metrics_status"]=="complete" for r in rows), rows)
         self.assertTrue(all(r["e2e_ttfa_estimate_ms"]>=0 and r["gateway_ttfa_ms"]==90 for r in rows))
         self.assertNotIn("private",json.dumps(rows))
+        analysis=bench.analysis_summary(rows)
+        groups=[g for g in analysis["groups"] if g["cohort"]=="tts_state"]
+        self.assertEqual([(g["config_cache"],g["provider_ws"],g["completed"]) for g in groups],
+            [("cold","fresh",1),("cold","reused",1),("warm","fresh",1),("warm","reused",1)])
+        self.assertTrue(all(r["performance_analysis"]["asr_mode"]=="streaming" for r in rows if r["profile"]=="api"))
+        self.assertTrue(all(r["performance_analysis"]["asr_mode"]=="unknown" for r in rows if r["profile"]=="local"))
+        self.assertTrue(all(r["performance_analysis"]["input_association"]=="matched_final_asr" for r in rows))
+        self.assertTrue(all(r["performance_analysis"]["response_association"]=="matched_public_input" for r in rows))
+
 
     async def test_cli_dry_run_then_explicit_fake_gateway(self):
         from websockets.asyncio.server import serve
@@ -336,6 +497,9 @@ class Loopback(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("od_sk_",report)
             self.assertEqual(json.loads(report)["status"],"complete")
             self.assertEqual(len(json.loads(report)["rows"]),2)
+            self.assertEqual(json.loads(report)["performance_analysis"]["version"],1)
+            self.assertTrue((temp/"report"/"analysis.csv").is_file())
+            self.assertTrue((temp/"report"/"milestones.csv").is_file())
             self.assertIn("Stage 5 API TTS",out.decode())
 
     async def test_diagnose_admission_tool_config_no_audio_and_close(self):

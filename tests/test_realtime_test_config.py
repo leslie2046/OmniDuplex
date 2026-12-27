@@ -559,7 +559,7 @@ class NoArgumentCLI(unittest.IsolatedAsyncioTestCase):
             report = next((root/"test-results/performance").glob("run-*/report.json"))
             self.assertEqual(json.loads(report.read_text())["status"], "complete")
             self.assertEqual({p.name for p in report.parent.iterdir()},
-                             {"report.json", "turns.csv", "stages.csv", "summary.csv"})
+                             {"report.json", "turns.csv", "stages.csv", "summary.csv", "analysis.csv", "milestones.csv"})
             for key in (PERF_LOCAL, PERF_API):
                 self.assertNotIn(key, report.read_text()+out+err)
 

@@ -84,6 +84,41 @@ TURN_METRICS = ("e2e_ttfa_estimate_ms", "client_asr_to_audio_ms",
                 "client_endpoint_to_audio_ms", "client_e2e_total_ms",
                 "gateway_ttft_ms", "gateway_ttfa_ms", "gateway_endpoint_to_audio_ms")
 STAGE_METRICS = ("first_output_ms", "total_ms")
+# Additive analysis version: keep report.version and the existing four CSV
+# contracts unchanged. These axes never share a clock with one another.
+ANALYSIS_VERSION = 1
+CLIENT_POINTS = ("first_send", "speech_end", "speech_started", "endpoint", "committed",
+                 "first_partial", "asr_final", "response_created", "first_text", "first_pcm", "done")
+GATEWAY_POINTS = ("endpoint_ms", "input_ms", "response_created_ms", "first_text_ms",
+                  "first_audio_ms", "response_end_ms")
+CLIENT_SPANS = {
+    "client_speech_end_to_endpoint_ms": ("speech_end", "endpoint"),
+    "client_speech_end_to_commit_ms": ("speech_end", "committed"),
+    "client_speech_end_to_asr_final_ms": ("speech_end", "asr_final"),
+    "client_endpoint_to_commit_ms": ("endpoint", "committed"),
+    "client_endpoint_to_asr_final_ms": ("endpoint", "asr_final"),
+    "client_commit_to_asr_final_ms": ("committed", "asr_final"),
+    "client_asr_final_to_first_text_ms": ("asr_final", "first_text"),
+    "client_first_text_to_first_pcm_ms": ("first_text", "first_pcm"),
+    "client_speech_started_to_first_partial_ms": ("speech_started", "first_partial"),
+    "client_first_send_to_first_partial_ms": ("first_send", "first_partial"),
+    "client_first_partial_to_asr_final_ms": ("first_partial", "asr_final"),
+    "client_partial_lead_to_speech_end_ms": ("first_partial", "speech_end"),
+    "client_partial_lead_to_commit_ms": ("first_partial", "committed"),
+}
+GATEWAY_SPANS = {
+    "gateway_endpoint_to_asr_final_ms": ("endpoint_ms", "input_ms"),
+    "gateway_asr_final_to_response_created_ms": ("input_ms", "response_created_ms"),
+    "gateway_response_created_to_audio_ms": ("response_created_ms", "first_audio_ms"),
+    "gateway_first_text_to_audio_ms": ("first_text_ms", "first_audio_ms"),
+    "gateway_first_audio_to_end_ms": ("first_audio_ms", "response_end_ms"),
+}
+WORKER_METRICS = ("worker_first_text_ms", "worker_first_pcm_ms", "worker_text_to_pcm_ms")
+ANALYSIS_METRICS = (*TURN_METRICS, *CLIENT_SPANS, *GATEWAY_SPANS, *WORKER_METRICS)
+CACHE_STATES = ("cold", "warm")
+WS_STATES = ("fresh", "reused")
+ASR_MODES = ("streaming", "batch", "unknown")
+
 FATAL = {"unexpected_tool", "unexpected_session_tools", "unexpected_session_end", "unexpected_response", "foreign_response",
          "duplicate_input", "duplicate_response", "invalid_target", "auth_rejected",
          "session_contract", "unsafe_rate_limit", "invalid_audio", "output_limit",
@@ -302,6 +337,242 @@ def stage_rows(profile, trace):
     return rows, data.get("native_requests_truncated") is not True and bool(requests)
 
 
+def blank_analysis(profile):
+    return {"config_cache": "unknown" if profile == "api" else "not_applicable",
+            "provider_ws": "unknown" if profile == "api" else "not_applicable",
+            "tts_state_evidence": "NOT_OBSERVED" if profile == "api" else "not_applicable",
+            "asr_mode": "unknown", "asr_mode_evidence": "NOT_OBSERVED",
+            "gateway_offsets_ms": dict.fromkeys(GATEWAY_POINTS),
+            "client_offsets_ms": dict.fromkeys(CLIENT_POINTS),
+            "native_tts_requests": [], "native_asr_requests": [],
+            "input_association": "NOT_OBSERVED", "response_association": "NOT_OBSERVED", "partial_observed": False,
+            "trace_association": "NOT_OBSERVED",
+            "milestones_ms": dict.fromkeys((*CLIENT_SPANS, *GATEWAY_SPANS, *WORKER_METRICS))}
+
+
+def tts_worker_evidence(stage):
+    """Only explicitly typed facts in the request-local Stage 5 trace.
+
+    A cache hit is a validated configuration reuse, and a new WS is an
+    actually established connection. No turn ordinal/pool miss/log guess.
+    The three timing fields use the SAME Worker monotonic origin.
+    """
+    cache = stage.get("omni_api_tts_config_cache_hit")
+    ws = stage.get("omni_api_tts_ws_reused")
+    first_text = num(stage.get("omni_api_tts_provider_first_text_ms"))
+    first_pcm = num(stage.get("omni_api_tts_provider_first_audio_ms"))
+    reported = num(stage.get("omni_api_tts_provider_text_to_audio_ms"))
+    calculated = delta(first_text, first_pcm)
+    # Explicit duration can exist without both offsets; when both are present
+    # they must agree (allow two ms of independently rounded timestamps).
+    if first_text is not None and first_pcm is not None:
+        if calculated is None or reported is not None and abs(reported - calculated) > 2:
+            first_text = first_pcm = reported = None
+        elif reported is None:
+            reported = calculated
+    return {"config_cache": ("warm" if cache else "cold") if type(cache) is bool else "unknown",
+            "provider_ws": ("reused" if ws else "fresh") if type(ws) is bool else "unknown",
+            "worker_first_text_ms": first_text, "worker_first_pcm_ms": first_pcm,
+            "worker_text_to_pcm_ms": reported}
+
+
+def correlated_trace_analysis(profile, trace, native_stages, native_complete):
+    result = blank_analysis(profile)
+    result["trace_association"] = "matched_response_and_input"
+    detail = obj(trace.get("trace_detail"))
+    gateway = obj(detail.get("gateway"))
+    offsets = {name: num(gateway.get(name)) for name in GATEWAY_POINTS}
+    result["gateway_offsets_ms"] = offsets
+    result["milestones_ms"].update({name: delta(offsets[a], offsets[b]) for name, (a,b) in GATEWAY_SPANS.items()})
+    # stage_rows has already validated request refs, bounds and no duplicate
+    # requests. Preserve individual observations without exposing identifiers.
+    requests = detail.get("native_requests")
+    if not isinstance(requests, list):
+        return result
+    for row in native_stages:
+        ordinal = row.get("request")
+        sid = row.get("stage_id")
+        if type(ordinal) is not int or not 1 <= ordinal <= len(requests):
+            continue
+        stage = obj(obj(obj(requests[ordinal-1]).get("stages")).get(sid))
+        if sid == "5" and profile == "api":
+            result["native_tts_requests"].append({"request": ordinal, **tts_worker_evidence(stage)})
+        if sid == "0":
+            # An explicit producer-observed mode can distinguish batch from
+            # streaming; the absence of partials never establishes batch.
+            mode = stage.get("omni_asr_streaming")
+            result["native_asr_requests"].append({
+                "request": ordinal,
+                "mode": ("streaming" if mode else "batch")
+                    if type(mode) is bool and row.get("observation") != "NOT_OBSERVED" else "unknown"})
+    # Do not elevate a single visible stage to a whole-turn claim when a
+    # native request was omitted/truncated or multiple TTS calls occurred.
+    trustworthy = native_complete and detail.get("native_requests_truncated") is False
+    tts = result["native_tts_requests"]
+    if profile == "api":
+        if not trustworthy:
+            result["tts_state_evidence"] = "native_requests_incomplete"
+        elif len(tts) == 1:
+            one = tts[0]
+            result.update(config_cache=one["config_cache"], provider_ws=one["provider_ws"],
+                          tts_state_evidence="matched_single_stage5")
+            result["milestones_ms"].update({k: one[k] for k in WORKER_METRICS})
+        elif len(tts) > 1:
+            result["tts_state_evidence"] = "multiple_stage5_requests"
+    asr = result["native_asr_requests"]
+    modes = {x["mode"] for x in asr}
+    if "batch" in modes and "streaming" in modes:
+        result["asr_mode_evidence"] = "conflicting_native_modes"
+    elif trustworthy and len(modes) == 1 and "unknown" not in modes:
+        result["asr_mode"] = next(iter(modes))
+        result["asr_mode_evidence"] = "matched_native_stage0_mode"
+    return result
+
+
+def input_event_ref(event):
+    # Exact public item fields only; reject conflicting aliases.
+    fields = [event.get("item_id"), event.get("input_item_id")]
+    if event.get("type") == "input_audio_buffer.committed":
+        fields.append(obj(event.get("event")).get("realtime_item_id"))
+    values = [v for v in fields if v is not None]
+    return values[0] if values and all(ident(v) and v == values[0] for v in values) else None
+
+
+def response_input_refs(event):
+    # Follow the current Gateway response ownership fields, not event arrival
+    # order. SDK projection may redact private aliases; absence is unknown.
+    response_meta = obj(obj(event.get("response")).get("metadata"))
+    duplex = obj(response_meta.get("duplex_event"))
+    candidates = (event.get("input_item_id"), duplex.get("input_item_id"),
+                  duplex.get("realtime_item_id"), *(
+        obj(container.get("vllm_omni")).get("omniduplex_input_item_id")
+        for container in (event, obj(event.get("metadata")), response_meta, duplex)))
+    return {v for v in candidates if ident(v)}
+
+
+def matched_failed_analysis(profile, candidates, rid, input_id, terminal):
+    """Opportunistic evidence already delivered BEFORE a failed terminal.
+    No added trace grace, no retry, and never changes the turn outcome.
+    """
+    if not rid or not input_id or terminal not in ("failed","cancelled","incomplete"):
+        return None
+    for trace in candidates:
+        session=ident(trace.get("session_id"))
+        if (not session or trace.get("id")!=ref(session,"response",rid)
+                or trace.get("input_ref")!=ref(session,"input",input_id)
+                or trace.get("origin")!="asr" or trace.get("status")!=terminal):
+            continue
+        stages,complete=stage_rows(profile,trace)
+        if any(r["stage_id"] not in STAGES[profile] or profile=="local" and r.get("api_asr_completed") for r in stages):
+            continue
+        return correlated_trace_analysis(profile,trace,stages,complete)
+    return None
+
+
+class OwnedInputMilestones:
+    """Bounded same-turn candidates; only publish timings matching final ASR.
+
+    A partial is a revisable public streaming snapshot. Text and raw IDs are
+    used only in memory; not stored in the report. Discarded input is not a
+    positive streaming observation.
+    """
+    KINDS = {"input_audio_buffer.speech_started": "speech_started",
+             "input_audio_buffer.speech_stopped": "endpoint",
+             "input_audio_buffer.committed": "committed",
+             "conversation.item.input_audio_transcription.partial": "first_partial"}
+    def __init__(self):
+        self.items = {}
+        self.overflow = False
+
+    def observe(self, event, at):
+        name = self.KINDS.get(event.get("type"))
+        if name is None:
+            return
+        item = input_event_ref(event)
+        if item is None:
+            return
+        if item not in self.items and len(self.items) >= 16:
+            self.overflow = True
+            return
+        entry = self.items.setdefault(item, {})
+        if name == "first_partial":
+            revision = event.get("revision")
+            if type(revision) is not int or revision <= entry.get("revision", 0):
+                return
+            if event.get("discarded") is True:
+                entry.update(revision=revision, discarded=True)
+                return
+            content_index=event.get("content_index", 0)
+            if (event.get("discarded") is not False or type(content_index) is not int or content_index != 0):
+                return
+            entry["revision"] = revision
+            text = event.get("partial_transcript")
+            if not isinstance(text, str) or not text.strip():
+                return
+        entry.setdefault(name, at)
+
+    def for_input(self, input_id, final_at):
+        if self.overflow or input_id is None or final_at is None:
+            return {}
+        entry = self.items.get(input_id, {})
+        result = {k: v for k, v in entry.items() if k in self.KINDS.values() and v <= final_at}
+        if entry.get("discarded"):
+            result.pop("first_partial", None)
+        return result
+
+
+def finish_analysis(row, go, stamps, owned, anchor, prior_inputs, response_refs=()):
+    result = row.setdefault("performance_analysis", blank_analysis(row["profile"]))
+    result.setdefault("milestones_ms", {})
+    final = stamps.get("analysis_asr_final")
+    exact = owned.for_input(anchor, final) if anchor not in prior_inputs else {}
+    # An owned, nonempty final ASR is the binding anchor. Do not use earlier
+    # unrelated/ambiguous speech events for this new breakdown, even if the
+    # legacy diagnostic event counters saw them.
+    anchored = anchor is not None and final is not None and anchor not in prior_inputs
+    if anchored:
+        result["input_association"] = "matched_final_asr"
+    local = {"first_send": stamps.get("first_send"), "speech_end": stamps.get("speech_end")}
+    local.update(exact)
+    if anchored:
+        local["asr_final"] = final
+    response_refs=set(response_refs)
+    if result["trace_association"]=="matched_response_and_input" and (
+            not anchored or response_refs and response_refs!={anchor}):
+        reason = "reused_or_unconfirmed_input" if not anchored else "conflicting_response_ownership"
+        # Keep the separate per-request evidence for debugging, but do not
+        # group a contradictory response as the measured input's provider path.
+        result.update(config_cache="unknown" if row["profile"]=="api" else "not_applicable",
+            provider_ws="unknown" if row["profile"]=="api" else "not_applicable",
+            tts_state_evidence=reason,trace_association=reason,
+            asr_mode="unknown",asr_mode_evidence=reason,
+            gateway_offsets_ms=dict.fromkeys(GATEWAY_POINTS))
+        result["milestones_ms"].update(dict.fromkeys((*GATEWAY_SPANS,*WORKER_METRICS)))
+    response_owned = anchored and (
+        response_refs=={anchor} or not response_refs and
+        result["trace_association"]=="matched_response_and_input")
+    if response_owned:
+        result["response_association"] = ("matched_public_input" if response_refs
+                                          else "matched_trace_input")
+        for name in ("response_created", "first_text", "done"):
+            local[name] = stamps.get(name)
+        local["first_pcm"] = stamps.get("first_valid_pcm")
+    offsets = {name: elapsed(go, local.get(name)) for name in CLIENT_POINTS}
+    result["client_offsets_ms"] = offsets
+    result["milestones_ms"].update({name: delta(offsets[a], offsets[b]) for name,(a,b) in CLIENT_SPANS.items()})
+    partial = exact.get("first_partial")
+    result["partial_observed"] = partial is not None
+    if partial is not None:
+        if result["asr_mode"] == "batch":
+            # An inconsistent producer/SDK observation is not a valid
+            # classification; keep the positive partial evidence separately.
+            result.update(asr_mode="unknown", asr_mode_evidence="conflicting_observations")
+        elif result["asr_mode"] == "unknown" and result["asr_mode_evidence"] != "conflicting_native_modes":
+            result.update(asr_mode="streaming", asr_mode_evidence="matched_public_partial")
+    if anchored:
+        prior_inputs.add(anchor)
+
+
 def match_trace(profile, trace, rid, input_id):
     """SDK lacks browser-only raw response routing; verify Gateway salted refs."""
     session = ident(trace.get("session_id"))
@@ -316,6 +587,7 @@ def match_trace(profile, trace, rid, input_id):
         raise Check("unexpected_stage")
     if profile == "local" and any(row["api_asr_completed"] for row in detail):
         raise Check("unexpected_stage")
+    analysis = correlated_trace_analysis(profile, trace, detail, complete)
     observed = {row["stage_id"] for row in detail if row["observation"] != "NOT_OBSERVED"}
     # Missing expected Stage rows must not disappear from the machine-readable
     # output. The placeholder has no request ordinal or fabricated duration.
@@ -332,7 +604,7 @@ def match_trace(profile, trace, rid, input_id):
                             and row["total_ms"] is not None for row in detail) for sid in STAGES[profile])
                 and gateway["gateway_ttfa_ms"] is not None)
     return {"status": "complete" if complete else "partial",
-            "stages": detail, **gateway, "native_requests_complete": bool(detail) and
+            "stages": detail, **gateway, "performance_analysis": analysis, "native_requests_complete": bool(detail) and
                 obj(trace.get("trace_detail")).get("native_requests_truncated") is not True}
 
 
@@ -383,6 +655,113 @@ def summarize(rows):
     return summaries
 
 
+def analysis_for(row):
+    """Old v2 report rows deliberately have unknown new observation fields."""
+    return obj(row.get("performance_analysis")) or blank_analysis(row["profile"])
+
+
+def analysis_measure(row, metric):
+    if metric in TURN_METRICS:
+        return num(row.get(metric))
+    return num(obj(analysis_for(row).get("milestones_ms")).get(metric))
+
+
+def analysis_summary(rows):
+    groups=defaultdict(list)
+    for row in rows:
+        if not row["warmup"]:
+            groups[(row["profile"],row["requested_concurrency"],row.get("admitted_concurrency",0))].append(row)
+    output=[]
+    coverage=[]
+    for (profile,requested,admitted), members in sorted(groups.items()):
+        shared={"profile":profile,"requested_concurrency":requested,"admitted_concurrency":admitted}
+        def cohort(kind, selected, **states):
+            ok=[r for r in selected if r["outcome"]=="completed"]
+            output.append({**shared,"cohort":kind,**states,"attempts":len(selected),
+                "started":sum(r["outcome"]!="not_run" for r in selected),"completed":len(ok),
+                "outcomes":dict(Counter(r["outcome"] for r in selected)),
+                "reasons":dict(Counter(r["reason"] for r in selected if r.get("reason"))),
+                "metrics":{m:describe([analysis_measure(r,m) for r in ok]) for m in ANALYSIS_METRICS}})
+        cohort("overall",members)
+        if profile=="api":
+            cache_ws=defaultdict(list)
+            for r in members:
+                a=analysis_for(r)
+                c=a.get("config_cache")
+                w=a.get("provider_ws")
+                pair=(c if c in CACHE_STATES else "unknown", w if w in WS_STATES else "unknown")
+                cache_ws[pair].append(r)
+            # Report missing known combinations explicitly, not synthetic
+            # attempts or zeros. Do not change workload/rounds to fill them.
+            pairs=[(c,w) for c in CACHE_STATES for w in WS_STATES]
+            known_pairs=list(pairs)
+            pairs+=sorted(set(cache_ws)-set(pairs))
+            observed=[c+"/"+w for c,w in known_pairs
+                      if any(r["outcome"]=="completed" for r in cache_ws[(c,w)])]
+            coverage.append({**shared,"observed_completed_states":observed,"states_total":4,
+                "status":"complete" if len(observed)==4 else "partial" if observed else "NOT_OBSERVED",
+                "unknown_attempts":sum(len(v) for k,v in cache_ws.items() if "unknown" in k)})
+            for c,w in pairs:
+                cohort("tts_state",cache_ws[(c,w)],config_cache=c,provider_ws=w)
+        modes=defaultdict(list)
+        for r in members:
+            mode=analysis_for(r).get("asr_mode")
+            modes[mode if mode in ASR_MODES else "unknown"].append(r)
+        for mode in ASR_MODES:
+            cohort("asr_mode",modes[mode],asr_mode=mode)
+    return {"version":ANALYSIS_VERSION,
+            "scope":"client_gateway_worker_separate_monotonic_axes",
+            "tts_state_coverage":coverage,"groups":output}
+
+
+def analysis_csv(report, f):
+    fields=("profile","requested_concurrency","admitted_concurrency","cohort","config_cache",
+            "provider_ws","asr_mode","attempts","started","completed","outcomes","reasons",
+            "metric","n","p50_ms","p95_ms","max_ms")
+    w=csv.DictWriter(f,fieldnames=fields,extrasaction="ignore")
+    w.writeheader()
+    for group in report["performance_analysis"]["groups"]:
+        base={**group,"outcomes":json.dumps(group["outcomes"],sort_keys=True),
+              "reasons":json.dumps(group["reasons"],sort_keys=True)}
+        for metric,stats in group["metrics"].items():
+            w.writerow({**base,"metric":metric,**stats})
+
+
+def milestones_csv(report, f):
+    common=("sample","profile","requested_concurrency","admitted_concurrency","round","client","warmup",
+            "outcome","reason","metrics_status")
+    keys=("config_cache","provider_ws","tts_state_evidence","asr_mode","asr_mode_evidence",
+          "partial_observed","input_association","response_association","trace_association")
+    w=csv.DictWriter(f,fieldnames=(*common,*keys,*(f"client_offset_{x}_ms" for x in CLIENT_POINTS),
+        *(f"gateway_offset_{x}" for x in GATEWAY_POINTS),*ANALYSIS_METRICS),extrasaction="ignore")
+    w.writeheader()
+    for row in report["rows"]:
+        a=analysis_for(row)
+        w.writerow({**{k:row.get(k) for k in common},**{k:a.get(k) for k in keys},
+            **{f"client_offset_{x}_ms":obj(a.get("client_offsets_ms")).get(x) for x in CLIENT_POINTS},
+            **{f"gateway_offset_{x}":obj(a.get("gateway_offsets_ms")).get(x) for x in GATEWAY_POINTS},
+            **{m:analysis_measure(row,m) for m in ANALYSIS_METRICS}})
+
+
+def print_analysis(analysis):
+    for c in analysis["tts_state_coverage"]:
+        print(f'  TTS state coverage C={c["requested_concurrency"]} admitted={c["admitted_concurrency"]}: '
+              f'{len(c["observed_completed_states"])}/4, unknown attempts={c["unknown_attempts"]}')
+    for group in analysis["groups"]:
+        if group["cohort"]=="overall":
+            print(f'  breakdown {group["profile"]} C={group["requested_concurrency"]} admitted={group["admitted_concurrency"]}')
+            for metric in ("client_speech_end_to_endpoint_ms","client_speech_end_to_commit_ms",
+                           "client_commit_to_asr_final_ms","gateway_endpoint_to_asr_final_ms",
+                           "worker_first_text_ms","worker_first_pcm_ms","worker_text_to_pcm_ms"):
+                v=group["metrics"][metric]
+                print(f'    {metric}: n={v["n"]} P50={v["p50_ms"]} P95={v["p95_ms"]}')
+        elif group["cohort"]=="tts_state" or group["cohort"]=="asr_mode" and group["attempts"]:
+            state=(group["config_cache"]+"/"+group["provider_ws"] if group["cohort"]=="tts_state" else group["asr_mode"])
+            v=group["metrics"]["e2e_ttfa_estimate_ms"]
+            print(f'  {group["cohort"]} {group["profile"]} C={group["requested_concurrency"]} admitted={group["admitted_concurrency"]} '
+                  f'{state} completed={group["completed"]}/{group["attempts"]} E2E n={v["n"]} P50={v["p50_ms"]} P95={v["p95_ms"]}')
+
+
 def classify(exc):
     if isinstance(exc, Check):
         return exc.code
@@ -404,6 +783,7 @@ class Client:
         self.url, self.key, self.profile, self.args = url, key, profile, args
         self.ws = None
         self.seen_responses = set()
+        self.analysis_seen_inputs = set()
         self.audio_cursor = 0
         self.output_rate = None
         self.session_id = None
@@ -559,6 +939,10 @@ class Client:
         # A shared monotonic schedule sets every admitted socket's first
         # capture slot; record its actual send timestamp and pacing lag.
         stamps = {}
+        owned = OwnedInputMilestones()
+        anchor = observed_rid = observed_terminal = None
+        response_refs = set()
+        candidate_traces = []
         evidence = {"received_event_counts": {}, "input_chunks_sent": 0,
                     "input_samples_sent": 0, "input_feed_complete": False,
                     "speech_end_sent": False, "output_pcm_bytes_received": 0,
@@ -584,11 +968,11 @@ class Client:
             evidence["input_feed_complete"] = True
 
         async def read():
+            nonlocal anchor, observed_rid, observed_terminal
             rid = input_id = None
             done = first_audio = asr_final = endpoint = None
             audio_bytes = 0
             trace_result = None
-            candidate_traces = []
             count = 0
             while count < MAX_EVENTS:
                 try:
@@ -606,6 +990,9 @@ class Client:
                 count += 1
                 kind = e["type"]
                 erid = response_id(e)
+                owned.observe(e, at)
+                if rid is not None and erid == rid and len(response_refs) < 2:
+                    response_refs.update(response_input_refs(e))
                 if kind == "input_audio_buffer.speech_started":
                     stamps.setdefault("speech_started", at)
                 elif kind == "input_audio_buffer.speech_stopped":
@@ -619,12 +1006,18 @@ class Client:
                         item = ident(e.get("item_id"))
                         require(item is not None and input_id in (None, item), "duplicate_input")
                         input_id, asr_final = item, asr_final if asr_final is not None else at
+                        content_index=e.get("content_index",0)
+                        if input_event_ref(e)==item and type(content_index) is int and content_index==0:
+                            anchor=item
+                            stamps.setdefault("analysis_asr_final", at)
                         evidence["final_transcript_nonempty"] = True
                         stamps.setdefault("asr_final", at)
                 elif kind == "response.created":
                     require(obj(e.get("response")).get("output_modalities") == ["audio"], "unexpected_output_modality")
                     require(erid and erid not in self.seen_responses and rid in (None, erid), "duplicate_response")
                     rid = erid
+                    observed_rid = rid
+                    response_refs.update(response_input_refs(e))
                     stamps.setdefault("response_created", at)
                 elif kind == "response.listen":
                     # Native Listen._wire_fields puts the entire internal event
@@ -684,6 +1077,7 @@ class Client:
                     self.output_rate = rate
                     cursor = round(audio_bytes * 500 / rate)
                     require(cursor <= self.args.max_output_seconds*1000, "output_limit")
+                    stamps.setdefault("first_valid_pcm", at)
                     # Synthetic sink only, no claim of device playback.
                     fields = {"response_id": rid, "played_ms": cursor, "committed_ms": cursor}
                     if ident(e.get("item_id")):
@@ -693,6 +1087,7 @@ class Client:
                     require(rid and erid == rid and done is None, "duplicate_response")
                     terminal = obj(e.get("response")).get("status")
                     evidence["response_status"] = terminal if terminal in ("completed", "failed", "cancelled", "incomplete") else "other"
+                    observed_terminal = evidence["response_status"]
                     stamps.setdefault("done", at)
                     require(terminal == "completed", "response_not_completed")
                     require(first_audio is not None, "no_audio")
@@ -774,6 +1169,11 @@ class Client:
                 evidence["phase"] = "await_speech_endpoint"
             if evidence.get("listen_source"):
                 evidence["phase"] = "listen_decision"
+            if row["outcome"] == "failed" and anchor not in self.analysis_seen_inputs:
+                observed = matched_failed_analysis(self.profile, candidate_traces, observed_rid, anchor, observed_terminal)
+                if observed is not None:
+                    row["performance_analysis"] = observed
+            finish_analysis(row, go, stamps, owned, anchor, self.analysis_seen_inputs, response_refs)
             row["feed_max_lag_ms"] = round(stamps["max_feed_lag_ms"], 3) if "max_feed_lag_ms" in stamps else None
             row["first_send_offset_ms"] = elapsed(go, stamps.get("first_send"))
             row["pacing_status"] = ("degraded" if (row["feed_max_lag_ms"] or 0) > 100 else
@@ -818,6 +1218,7 @@ def make_rows(args):
                                  "admitted_concurrency": 0, "round": round_index+1, "client": client+1,
                                  "warmup": round_index < args.warmup, "outcome": "not_run", "reason": "not_started",
                                  "metrics_status": "NOT_OBSERVED", "stages": [],
+                                 "performance_analysis": blank_analysis(profile),
                                  **{metric: None for metric in TURN_METRICS}})
     return rows
 
@@ -943,6 +1344,9 @@ def write_report(report, directory):
                 for metric in STAGE_METRICS:
                     w.writerow({**common_group, **base, "metric":metric, **stage[metric]})
     write("summary.csv", summary)
+    if "performance_analysis" in report:
+        write("analysis.csv", lambda f: analysis_csv(report, f))
+        write("milestones.csv", lambda f: milestones_csv(report, f))
 
 
 def parse(argv=None):
@@ -1040,7 +1444,8 @@ def run(argv=None):
         report = {"version": VERSION, "mode": "live_test_gateway", "status": status,
                   "stop_reason": outcome, "plan": configuration, "elapsed_s": round(time.monotonic()-started, 3),
                   "rows": rows, "summary": summaries, "wire_traffic": aggregate_wire(rows),
-                  "wire_traffic_groups": aggregate_wire_groups(rows)}
+                  "wire_traffic_groups": aggregate_wire_groups(rows),
+                  "performance_analysis": analysis_summary(rows)}
         write_report(report, args.report_dir)
         for s in summaries:
             latency = s["e2e_ttfa_estimate_ms"]
@@ -1056,6 +1461,7 @@ def run(argv=None):
                 print(f"  Stage {stage['stage_id']} {stage['stage']} "
                       f"first n={f['n']} P50={f['p50_ms']} P95={f['p95_ms']} | "
                       f"total n={t['n']} P50={t['p50_ms']} P95={t['p95_ms']}")
+        print_analysis(report["performance_analysis"])
         print(f"status={status}; stop_reason={outcome}; JSON/CSV written")
         if config is not None:
             print("configured report run directory:", args.report_dir.name)
